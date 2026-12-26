@@ -112,7 +112,7 @@ void Npc::tickTimedEvt(Animation::EvCount& ev) {
 
 void Npc::tickAnimationTags() {
   const auto ws = weaponState();
-  if((meleeShadow && (meleeShadow->window || meleeShadow->detached)) || meleeDownStrike ||
+  if((meleeShadow && (meleeShadow->window || meleeShadow->detached)) || isMeleeDownStrikeActive() ||
      (!meleeShadowSuspended && isHuman() && !isDown() && !isLiveRagdollFall() &&
       (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
       visual.pose().isAttackAnim() &&

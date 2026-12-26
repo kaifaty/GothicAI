@@ -57,7 +57,7 @@ bool Npc::nativeCombatMovement() const {
 
 bool Npc::hasNativeCombatActivity() const {
   return aiState.traits.has(AiStateTraits::Combat) || currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
-         fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
+         fightAlgo().hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
          isLiveRagdollFall() || isMeleeStunned() || visual.pose().isAttackAnim();
   }
 
@@ -76,7 +76,7 @@ bool Npc::canDeferIdleMonsterBody() const {
   const auto now = owner.tickCount();
   // Damage can arrive before a target or a hit reaction has been queued.
   return physicsNoiseUntilTime()<=now &&
-         (meleeRecentHits.empty() || now-meleeRecentHits.back().second>NpcSimTick::MaxPeriodMs);
+         (!meleeCombat || meleeCombat->recentHits.empty() || now-meleeCombat->recentHits.back().second>NpcSimTick::MaxPeriodMs);
   }
 
 auto Npc::simplifiedBodyState() const -> std::optional<BodyState> {
@@ -264,7 +264,7 @@ void Npc::beginSimpleGoTo(AiQueue::AiAction&& action, const WayPoint& point) {
   terminal.activity=action.activity;
   float distance=MoveAlgo::closeToPointThreshold*(mvAlgo.checkLastBounce() ? .5f : 1.5f);
   if(terminal.npc!=nullptr)
-    distance=fghAlgo.prefferedAttackDistance(*this,*terminal.npc,owner.rules());
+    distance=fightAlgo().prefferedAttackDistance(*this,*terminal.npc,owner.rules());
   else if(terminal.wp!=nullptr && terminal.wp->useCounter()>1)
     distance=float(MAX_AI_USE_DISTANCE);
   if(terminal.pointDistance>0.f)
@@ -311,7 +311,7 @@ void Npc::refreshSimpleGoTo() {
       terminal.set(pending->target,GT_Point);
       terminal.pointDistance=float(pending->i0);
       distance=terminal.pointDistance>0.f ? terminal.pointDistance :
-               fghAlgo.prefferedAttackDistance(*this,*terminal.npc,owner.rules());
+               fightAlgo().prefferedAttackDistance(*this,*terminal.npc,owner.rules());
       } else {
       terminal.flag=GT_Item;
       terminal.pos=target;
@@ -386,7 +386,7 @@ bool Npc::finishSimpleGoTo(uint64_t dt) {
   go2.activity=pending->activity;
   float distance=MoveAlgo::closeToPointThreshold*(mvAlgo.checkLastBounce() ? .5f : 1.5f);
   if(go2.npc!=nullptr)
-    distance=fghAlgo.prefferedAttackDistance(*this,*go2.npc,owner.rules());
+    distance=fightAlgo().prefferedAttackDistance(*this,*go2.npc,owner.rules());
   else if(go2.wp!=nullptr && go2.wp->useCounter()>1)
     distance=float(MAX_AI_USE_DISTANCE);
   if(go2.pointDistance>0.f)
@@ -413,7 +413,7 @@ bool Npc::implGoTo(uint64_t dt) {
     return false;
   float dist = 0;
   if(go2.npc) {
-    dist = fghAlgo.prefferedAttackDistance(*this,*go2.npc,owner.rules());
+    dist = fightAlgo().prefferedAttackDistance(*this,*go2.npc,owner.rules());
     } else {
     // use smaller threshold, to avoid edge-looping in script
     dist = MoveAlgo::closeToPointThreshold*0.5f;
@@ -806,7 +806,7 @@ void Npc::clearAiQueue() {
   aniWaitTime = 0;
   waitTime    = 0;
   faiWaitTime = 0;
-  fghAlgo.onClearTarget();
+  clearFightAlgoTarget();
   wayPath.clear();
   clearGoTo();
   }

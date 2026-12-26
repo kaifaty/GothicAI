@@ -506,8 +506,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float     staminaMax() const;
     float     staminaFraction() const;
     bool      isStaminaExhausted() const;
-    bool      isMeleeStunned() const { return meleeStunUntil!=0 && implIsMeleeStunned(); }
-    bool      meleeStunSecondBeat() const { return meleeStunBeat; }
+    bool      isMeleeStunned() const { return meleeCombat && meleeCombat->stunUntil!=0 && implIsMeleeStunned(); }
+    bool      meleeStunSecondBeat() const { return !meleeCombat || meleeCombat->stunBeat; }
     void      startMeleeStun(Npc& by, std::string_view reason);
     void      endMeleeAiSpecial();
     // Charged forward strike: transient windup/hold and an ordinary event-driven release.
@@ -615,9 +615,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isLie() const;
     bool      isUnconscious() const { return aiState.traits.has(AiStateTraits::Unconscious); }
     bool      isDown() const { return isDead() || isUnconscious(); }
-    bool      isMeleeKnockedDown() const { return meleeKnockdown; }
+    bool      isMeleeKnockedDown() const { return meleeCombat && meleeCombat->knockdown; }
     bool      isHighFallRagdoll() const { return highFallRagdoll; }
-    bool      isLiveRagdollFall() const { return meleeKnockdown || highFallRagdoll; }
+    bool      isLiveRagdollFall() const { return isMeleeKnockedDown() || highFallRagdoll; }
     bool      isParkourSkillpacksActive() const;
     void      setParkourControlInput(float forwardInput, float strafeInput, bool walkModeFlag, float facingRotRad);
     void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
@@ -657,7 +657,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       return enabled && !unconscious && !dead && !immortal;
       }
     Npc* bodyImpactCulprit() const;
-    bool hasBodyImpactSpellFlight() const { return bodyImpactSpellFlight; }
+    bool hasBodyImpactSpellFlight() const { return ragdollState && ragdollState->bodyImpactSpellFlight; }
     void recordBodyImpact(float speedCmMs, Npc* culprit, const char* source);
     static bool canAccumulateMeleePosture(bool enabled, bool blocked, bool knockedDown, bool down) {
       return enabled && !blocked && !knockedDown && !down;
@@ -751,6 +751,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      hasAiQueueOverlayAllocated() const noexcept { return bool(aiQueueOverlay); }
     bool      hasParkourInputAllocated() const noexcept { return bool(parkourInput); }
     bool      hasRangedAllocated() const noexcept { return bool(ranged); }
+    bool      hasRagdollStateAllocated() const noexcept { return bool(ragdollState); }
+    bool      hasMeleeCombatAllocated() const noexcept { return bool(meleeCombat); }
     uint32_t  perceptionTableIdForContract() const noexcept { return perceptionTableId; }
     uint32_t  talentTableIdForContract() const noexcept { return talentTableId; }
     void      setNonlethalFight(Npc& target);
@@ -859,9 +861,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool stickArrow(ItemView&& arrow, size_t bone, const Tempest::Matrix4x4& worldMatrix,
                     std::string_view visualName={}, const Tempest::Vec3* boneAt=nullptr);
     void addCorpseArrowImpulse(const Bullet& bullet);
-    const RagdollSave::QuestReturn& ragdollQuestReturnState() const { return ragdollQuestReturn; }
-    uint32_t ragdollQuestReturnCount() const { return ragdollQuestReturns; }
-    const Tempest::Vec3& ragdollQuestReturnFrom() const { return ragdollQuestFrom; }
+    const RagdollSave::QuestReturn& ragdollQuestReturnState() const {
+      static const RagdollSave::QuestReturn empty{};
+      return ragdollState ? ragdollState->questReturn : empty;
+      }
+    uint32_t ragdollQuestReturnCount() const { return ragdollState ? ragdollState->questReturns : 0; }
+    const Tempest::Vec3& ragdollQuestReturnFrom() const {
+      static const Tempest::Vec3 empty{};
+      return ragdollState ? ragdollState->questFrom : empty;
+      }
     void      prepareRagdoll();
     void      prepareLivingBody();
     void      prepareRagdollAndLiving();
@@ -1417,7 +1425,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     DynamicWorld::NpcItem          physic;
     std::unique_ptr<Ragdoll>       living;
-    MeleeFighter::State            meleeFighter;
     MeleeBenchMode                meleeBench = MeleeBenchMode::Off;
     bool                          meleeBenchDynamicPelvis = false;
     uint32_t                      ragdollPrepareIdx = uint32_t(-1);
@@ -1501,35 +1508,46 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       std::vector<Tempest::Matrix4x4> ragdollPose;
       Tempest::Matrix4x4              objectMatrix;
       HighFall                        highFall;
+      Tempest::Vec3                   pendingSpellImpulse = {};
+      std::weak_ptr<NpcRecord>        spellImpulseCulprit;
+      BodyImpactWindow                bodyImpactWindow;
+      std::weak_ptr<NpcRecord>        bodyImpactLaunchCulprit;
+      std::weak_ptr<NpcRecord>        bodyImpactPendingCulprit;
+      const char*                     bodyImpactSource = "ragdoll";
+      bool                            bodyImpactSpellFlight = false;
+      Tempest::Vec3                   lastPosition = {};
+      Tempest::Vec3                   lastVelocity = {};
+      uint64_t                        lastTick = 0;
+      bool                            hasLastPosition = false;
+      uint64_t                        startTick = 0;
+      bool                            legacyDown = false;
+      bool                            recovering = false;
+      RagdollSave::QuestReturn        questReturn;
+      bool                            questSpellThrow = false;
+      uint64_t                        questSampleTick = 0;
+      Tempest::Vec3                   questSamplePos = {};
+      bool                            questHasSamplePos = false;
+      uint32_t                        questReturns = 0;
+      Tempest::Vec3                   questFrom = {};
       };
     RagdollRuntimeState&           ensureRagdollState();
-    bool                           hasRagdollDormant() const { return ragdollState && ragdollState->dormant.has_value(); }
-    bool                           hasArrowImpacts() const { return ragdollState && !ragdollState->arrowImpacts.empty(); }
-    void                           clearArrowImpacts() { if(ragdollState) ragdollState->arrowImpacts.clear(); }
-    void                           clearRagdollDormant() { if(ragdollState) ragdollState->dormant.reset(); }
+    bool                           hasRagdollDormant() const noexcept { return ragdollState && ragdollState->dormant.has_value(); }
+    bool                           hasArrowImpacts() const noexcept { return ragdollState && !ragdollState->arrowImpacts.empty(); }
+    bool                           hasBodyImpactPending() const noexcept {
+      return ragdollState && (ragdollState->bodyImpactWindow.speed!=0.f || ragdollState->bodyImpactSpellFlight);
+      }
+    bool                           isRagdollLegacyDown() const noexcept { return ragdollState && ragdollState->legacyDown; }
+    bool                           isRagdollRecovering() const noexcept { return ragdollState && ragdollState->recovering; }
+    bool                           isRagdollQuestArmed() const noexcept { return ragdollState && ragdollState->questReturn.armed; }
+    bool                           isRagdollQuestSpellThrow() const noexcept { return ragdollState && ragdollState->questSpellThrow; }
+    void                           clearArrowImpacts() noexcept { if(ragdollState) ragdollState->arrowImpacts.clear(); }
+    void                           clearRagdollDormant() noexcept { if(ragdollState) ragdollState->dormant.reset(); }
     std::unique_ptr<RagdollRuntimeState> ragdollState;
-    Tempest::Vec3                  pendingSpellImpulse = {};
-    std::weak_ptr<NpcRecord>     spellImpulseCulprit;
-    BodyImpactWindow              bodyImpactWindow;
-    std::weak_ptr<NpcRecord>     bodyImpactLaunchCulprit,bodyImpactPendingCulprit;
-    const char*                   bodyImpactSource = "ragdoll";
-    bool                          bodyImpactSpellFlight = false;
     void                          applyBodyImpact();
     void                          tickBodyImpact();
     std::unique_ptr<Ragdoll>       ragdoll;
-    Tempest::Vec3                  ragdollLastPosition;
-    Tempest::Vec3                  ragdollLastVelocity;
-    uint64_t                      ragdollLastTick = 0;
-    bool                          ragdollHasLastPosition = false;
-    uint64_t                      ragdollStartTick = 0;
-    bool                          ragdollLegacyDown = false;
-    bool                          ragdollRecovering = false;
     void                          applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, bool blocked, float before);
     bool                          tickMeleePosture(uint64_t dt);
-    MeleeImpact::Posture           meleePosture;
-    MeleeStamina::State            meleeStamina;
-    uint64_t                       meleeDodgeOverrideOrigin = 0;
-    std::optional<uint64_t>        meleeDodgeIFrameEndOverride;
     struct ItemUse final {
       size_t item = 0;
       uint64_t started = 0;
@@ -1558,14 +1576,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void                          finishRagdollBrace(std::string_view end);
     std::string                   ragdollBraceField() const;
     enum class ChargePhase : uint8_t { None, Windup, Hold, Release };
-    ChargePhase                   meleeChargePhase = ChargePhase::None;
-    uint64_t                      meleeChargeStart = 0;
-    float                         meleeChargeMult = 1.f;
-    bool                          meleeChargeReleased = false;
     void                          tickMeleeCharge();
     void                          meleeChargeNote(const std::string& text, std::string_view phase, const std::string& fields = {});
     void                          tickMeleeStamina();
     float                         meleeAttackCost() const;
+    bool                          canActWithStamina(float cost, bool fullCost) const;
     bool                          allowStaminaAction(std::string_view action, float cost, bool fullCost = false);
     void                          spendStamina(std::string_view action, float cost);
     void                          waitForMeleeStamina(uint64_t dt);
@@ -1591,11 +1606,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     // Its dodge, jump back and parade against this attacker's melee blow, by MeleeDodge::guard
     MeleeDodge::Guard             meleeGuard(const Npc& attacker) const;
     void                          meleeDodgeNote(const std::string& text, std::string_view phase, const std::string& fields);
-    // Transient per-attacker awareness, sampled before damage perception changes combat state.
-    std::vector<std::pair<const Npc*,uint64_t>> meleeRecentHits;
-    std::string                   meleeStunReason;
-    bool                          meleeStunBeat = true; // the second beat of a lost balance is played
-    uint64_t                      meleeStunUntil = 0;
     struct MeleeAiDodgeTiming final {
       const Npc* target = nullptr;
       const Animation::Sequence* sequence = nullptr;
@@ -1603,29 +1613,85 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float errorMs = 0;
       MeleeDodge::Move move;
       };
-    std::unique_ptr<MeleeAiDodgeTiming> meleeAiDodgeTiming;
-    MeleeAi::DodgeStreak            meleeAiDodgeStreak;
-    MeleeAi::SpecialSlot           meleeAiSpecialSlot; // held by an attacker of this NPC
-    std::weak_ptr<NpcRecord>    meleeAiSpecialTarget;
-    MeleeAi::Special               meleeAiSpecial = MeleeAi::Special::None;
-    std::optional<uint64_t>        meleeAiSpecialEnded;
-    uint64_t                      meleeAiChargeHold = 0;
-    float                         meleeAiChargeYaw = 0.f, meleeAiChargeTurn = 0.f;
-    bool                          tryMeleeAiCharge();
-    bool                          meleeAiSpecialBusy(std::string_view move);
-    void                          beginMeleeAiSpecial(MeleeAi::Special move);
-    void                          tickMeleeAiSpecial();
-    std::optional<uint64_t>        meleeParadeOrigin;
-    uint64_t                      meleeParadeEnd = 0;
-    bool                          meleeParadeContact = false;
     struct MeleeParadeTiming final {
       const Npc*                 target = nullptr;
       const Animation::Sequence* sequence = nullptr;
       uint64_t                   origin = 0, began = 0, contact = 0;
       float                      errorMs = 0;
       };
-    std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
-    bool                          meleeKnockdown = false;
+    struct MeleeCombatState final {
+      MeleeFighter::State                         fighter;
+      MeleeImpact::Posture                        posture;
+      MeleeStamina::State                         stamina;
+      uint64_t                                    dodgeOverrideOrigin = 0;
+      std::optional<uint64_t>                     dodgeIFrameEndOverride;
+      ChargePhase                                 chargePhase = ChargePhase::None;
+      uint64_t                                    chargeStart = 0;
+      float                                       chargeMult = 1.f;
+      bool                                        chargeReleased = false;
+      // Transient per-attacker awareness, sampled before damage perception changes combat state.
+      std::vector<std::pair<const Npc*,uint64_t>> recentHits;
+      std::string                                 stunReason;
+      bool                                        stunBeat = true; // the second beat of a lost balance is played
+      uint64_t                                    stunUntil = 0;
+      std::unique_ptr<MeleeAiDodgeTiming>         aiDodgeTiming;
+      MeleeAi::DodgeStreak                        aiDodgeStreak;
+      MeleeAi::SpecialSlot                        aiSpecialSlot; // held by an attacker of this NPC
+      std::weak_ptr<NpcRecord>                    aiSpecialTarget;
+      MeleeAi::Special                            aiSpecial = MeleeAi::Special::None;
+      std::optional<uint64_t>                     aiSpecialEnded;
+      uint64_t                                    aiChargeHold = 0;
+      float                                       aiChargeYaw = 0.f, aiChargeTurn = 0.f;
+      std::optional<uint64_t>                     paradeOrigin;
+      uint64_t                                    paradeEnd = 0;
+      bool                                        paradeContact = false;
+      std::unique_ptr<MeleeParadeTiming>          paradeTiming; // native AI only, transient
+      bool                                        knockdown = false;
+      bool                                        downStrike = false; // the chop from above at one lying is playing
+      bool                                        getupForced = false;
+      uint64_t                                    fallTick = 0, riseTick = 0;
+      uint64_t                                    slowSince = 0;
+      uint32_t                                    returnCount = 0;
+      Tempest::Vec3                               savePosition = {};
+      FightAlgo                                   fghAlgo;
+      };
+    MeleeCombatState&             ensureMeleeCombat();
+    const FightAlgo&              fightAlgo() const noexcept {
+      static const FightAlgo empty{};
+      return meleeCombat ? meleeCombat->fghAlgo : empty;
+      }
+    FightAlgo&                    ensureFightAlgo() { return ensureMeleeCombat().fghAlgo; }
+    void                          clearFightAlgoTarget() noexcept { if(meleeCombat) meleeCombat->fghAlgo.onClearTarget(); }
+    bool                          hasActiveStaminaDrain() const {
+      return meleeCombat && meleeCombat->stamina.initialized && hasStamina() &&
+             (meleeCombat->stamina.exhausted || stamina()<staminaMax());
+      }
+    void                          syncMeleeStaminaTick(uint64_t tick) noexcept {
+      if(meleeCombat && meleeCombat->stamina.initialized)
+        meleeCombat->stamina.lastUpdate = tick;
+      }
+    bool                          isMeleeDownStrikeActive() const noexcept { return meleeCombat && meleeCombat->downStrike; }
+    bool                          hasMeleePostureValue() const noexcept { return meleeCombat && meleeCombat->posture.value!=0.f; }
+    bool                          hasMeleePostureWork() const noexcept {
+      return meleeCombat && (meleeCombat->knockdown || meleeCombat->posture.value!=0.f || meleeCombat->posture.lastHitMs!=0);
+      }
+    bool                          hasMeleeChargeActive() const noexcept {
+      return meleeCombat && meleeCombat->chargePhase!=ChargePhase::None;
+      }
+    bool                          hasMeleeAiSpecial() const noexcept {
+      return meleeCombat && meleeCombat->aiSpecial!=MeleeAi::Special::None;
+      }
+    bool                          isMeleeAiCharge() const noexcept {
+      return meleeCombat && meleeCombat->aiSpecial==MeleeAi::Special::Charge;
+      }
+    bool                          hasMeleeParryState() const noexcept {
+      return meleeCombat && (meleeCombat->stunUntil!=0 || meleeCombat->paradeTiming || meleeCombat->paradeOrigin);
+      }
+    std::unique_ptr<MeleeCombatState> meleeCombat;
+    bool                          tryMeleeAiCharge();
+    bool                          meleeAiSpecialBusy(std::string_view move);
+    void                          beginMeleeAiSpecial(MeleeAi::Special move);
+    void                          tickMeleeAiSpecial();
     bool                          highFallRagdoll = false;
     bool                          parkourActive = false;
     struct ParkourInputState final {
@@ -1644,19 +1710,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     struct TraversalXsomaState;
     struct TraversalXsomaDeleter { void operator()(TraversalXsomaState* p) const; };
     std::unique_ptr<TraversalXsomaState, TraversalXsomaDeleter> traversalXsoma;
-    bool                          meleeDownStrike = false; // the chop from above at one lying is playing
-    bool                          meleeGetupForced = false;
-    uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;
-    uint64_t                      meleeSlowSince = 0;
-    uint32_t                      meleeReturnCount = 0;
-    Tempest::Vec3                 meleeSavePosition;
-    RagdollSave::QuestReturn       ragdollQuestReturn;
-    bool                          ragdollQuestSpellThrow = false;
-    uint64_t                      ragdollQuestSampleTick = 0;
-    Tempest::Vec3                 ragdollQuestSamplePos;
-    bool                          ragdollQuestHasSamplePos = false;
-    uint32_t                      ragdollQuestReturns = 0;
-    Tempest::Vec3                 ragdollQuestFrom;
 
     WalkBit                        wlkMode                 =WalkBit::WM_Run;
     int32_t                        trGuild                 =GuildNone;
@@ -1807,7 +1860,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       } simpleMovement;
 
     MoveAlgo                       mvAlgo;
-    FightAlgo                      fghAlgo;
     uint64_t                       lastEventTime=0;
 
     float                          angleY   = 0.f;

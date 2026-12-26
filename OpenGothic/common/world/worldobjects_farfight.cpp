@@ -139,7 +139,7 @@ bool WorldObjects::canFightFar(Npc& npc, Npc& other) const {
     }
   if(w!=WeaponState::Fist && w!=WeaponState::W1H && w!=WeaponState::W2H)
     return false;
-  const auto reach=npc.fghAlgo.prefferedAttackDistance(npc,other,owner.rules());
+  const auto reach=npc.fightAlgo().prefferedAttackDistance(npc,other,owner.rules());
   return delta.quadLength()<=reach*reach || std::abs(delta.y)<=MaxApproachHeight;
   }
 
@@ -294,7 +294,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
   // Melee fighters out of strike reach perform a floor-checked approach step;
   // obstacles or cliffs hand control back to native pathfinding.
   if(!missile) {
-    const float reach=npc.fghAlgo.prefferedAttackDistance(npc,*target,rules);
+    const float reach=npc.fightAlgo().prefferedAttackDistance(npc,*target,rules);
     if(dist2>reach*reach) {
       const float horiz=std::hypot(delta.x,delta.z);
       if(horiz<1.f || std::abs(delta.y)>MaxApproachHeight) {

@@ -36,11 +36,20 @@ void FightAlgo::load(Serialize &fin) {
   fin.read(hitFlg);
   }
 
-void FightAlgo::save(Serialize &fout) {
+void FightAlgo::save(Serialize &fout) const {
   fout.write(int32_t(queueId));
   for(int i=0;i<MV_MAX;++i)
     fout.write(uint8_t(tr[i]));
   fout.write(hitFlg);
+  }
+
+bool FightAlgo::isDefault() const noexcept {
+  if(queueId!=Def::FightMove::NOP || hitFlg)
+    return false;
+  for(auto a : tr)
+    if(a!=MV_NULL)
+      return false;
+  return true;
   }
 
 void FightAlgo::fillQueue(Npc &npc, Npc &tg, GameRules& owner) {

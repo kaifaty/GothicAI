@@ -104,7 +104,7 @@ Vec3 Npc::GoTo::target() const {
 
 bool Npc::GoTo::isClose(const Npc& self, float dist) const {
   if(flag==GT_Enemy)
-    return self.fghAlgo.isInWRange(self, *npc, self.owner.rules()); // consistent with implAttack
+    return self.fightAlgo().isInWRange(self, *npc, self.owner.rules()); // consistent with implAttack
   if(npc!=nullptr && pointDistance>0.f && !self.canSeeNpc(*npc,true))
     return false;
   if(npc!=nullptr)
@@ -313,6 +313,12 @@ Npc::ParkourInputState& Npc::ensureParkourInput() {
   if(!parkourInput)
     parkourInput = std::make_unique<ParkourInputState>();
   return *parkourInput;
+  }
+
+Npc::MeleeCombatState& Npc::ensureMeleeCombat() {
+  if(!meleeCombat)
+    meleeCombat = std::make_unique<MeleeCombatState>();
+  return *meleeCombat;
   }
 
 std::string Npc::startupFloorDigest() const {
@@ -529,14 +535,14 @@ void Npc::refreshMeleeFighter() {
                             currentTarget!=nullptr && currentTarget->isDown(),delta.x*delta.x+delta.z*delta.z)) {
     if(currentTarget->actorSimulation.clock.idleParked)
       owner.noteIdleNpcChange(*currentTarget);
-    MeleeFighter::refresh(meleeFighter,currentTarget->meleeFighter,owner.tickCount());
+    MeleeFighter::refresh(ensureMeleeCombat().fighter,currentTarget->ensureMeleeCombat().fighter,owner.tickCount());
     owner.noteNpcRagdollPrepare(*this);
     owner.noteNpcRagdollPrepare(*currentTarget);
     }
   }
 
 bool Npc::isMeleeFighter() const {
-  return MeleeFighter::active(meleeFighter,owner.tickCount(),isPlayer());
+  return meleeCombat && MeleeFighter::active(meleeCombat->fighter,owner.tickCount(),isPlayer());
   }
 
 bool Npc::hasAutoroll() const {
@@ -637,7 +643,7 @@ void Npc::tick(uint64_t dt) {
     bodyBlood->bloodPoolDone = true;
     BloodSpawn::onDead(owner,*this);
     }
-  if(ragdoll || bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight)
+  if(ragdoll || hasBodyImpactPending())
     tickBodyImpact();
   if(itemUseFood) {
     if(itemUseFood->foodPool.remaining!=0)
@@ -645,19 +651,20 @@ void Npc::tick(uint64_t dt) {
     else
       itemUseFood->foodPoolTick = owner.tickCount();
     }
-  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
+  if(hasMeleeParryState() ||
      (isHuman() && !isDown() && !isLiveRagdollFall() && weaponState()!=WeaponState::NoWeapon))
     tickMeleeParry();
-  tickMeleeStamina();
-  if(meleeChargePhase!=ChargePhase::None)
+  if(meleeCombat)
+    tickMeleeStamina();
+  if(hasMeleeChargeActive())
     tickMeleeCharge();
-  if(meleeAiSpecial!=MeleeAi::Special::None)
+  if(hasMeleeAiSpecial())
     tickMeleeAiSpecial();
   // Only NPCs inserted in the live world are ticked. A restored NPC starts
   // with fresh shadow geometry, never a sweep from its former holding point.
   meleeShadowSuspended = physic.isLogical();
   headInput.reset();
-  if((meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0) && tickMeleePosture(dt))
+  if(hasMeleePostureWork() && tickMeleePosture(dt))
     return;
   if(highFallRagdoll && tickHighFallRagdoll(dt))
     return;
@@ -712,7 +719,7 @@ void Npc::tick(uint64_t dt) {
   if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
 
-  if(meleeAiSpecial==MeleeAi::Special::Charge) {
+  if(isMeleeAiCharge()) {
     if(isMeleeCharging() && currentTarget!=nullptr)
       implTurnToFai(*currentTarget,dt);
     mvAlgo.clearSpeed();
@@ -776,7 +783,7 @@ void Npc::tick(uint64_t dt) {
     }
 
   const bool physicalMovement = ragdoll ||
-      (!physic.isLogical() && Settings::physicsFlags().ragdoll && isDown() && !ragdollLegacyDown && !ragdollRecovering);
+      (!physic.isLogical() && Settings::physicsFlags().ragdoll && isDown() && !isRagdollLegacyDown() && !isRagdollRecovering());
 
   // A nearby impact briefly interrupts idle work, including an AI_Wait. Combat,
   // conversation and sleep immediately regain control if they begin meanwhile.
@@ -865,7 +872,7 @@ void Npc::tick(uint64_t dt) {
         }
       }
 
-    if((currentTarget!=nullptr || meleeParadeTiming || meleeAiDodgeTiming) && implAttack(dt))
+    if((currentTarget!=nullptr || (meleeCombat && (meleeCombat->paradeTiming || meleeCombat->aiDodgeTiming))) && implAttack(dt))
       return;
 
     if((!go2.empty() || aiQueue.size()!=0) && implGoTo(dt)) {
@@ -982,7 +989,7 @@ bool Npc::isTargetableBySpell(TargetType t) const {
   }
 
 bool Npc::checkGoToNpcdistance(const Npc &other) {
-  return fghAlgo.isInAttackRange(*this,other,owner.rules());
+  return fightAlgo().isInAttackRange(*this,other,owner.rules());
   }
 
 bool Npc::isEnemy(const Npc &other) const {

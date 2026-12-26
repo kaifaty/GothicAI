@@ -83,7 +83,7 @@ void Npc::finishRagdollBrace(std::string_view end) {
   ragdoll->endBrace();
   const auto value = [](float v) { return v>=0.f ? std::to_string(v) : std::string("null"); };
   writeMeleePosture("{\"event\":\"brace\",\"tick_ms\":"+std::to_string(owner.tickCount())+
-                    ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(meleeFallTick)+
+                    ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(meleeCombat ? meleeCombat->fallTick : 0)+
                     ",\"end\":\""+std::string(end)+"\",\"pose\":\""+std::string(RagdollBrace::clipName(r.kind))+"\""+
                     ",\"land_ms\":"+value(r.landMs)+",\"land_pose\":\""+std::string(RagdollBrace::landClipName(r.landKind))+"\""+
                     ",\"hand_l_ms\":"+value(r.handMs[0])+",\"hand_r_ms\":"+value(r.handMs[1])+
