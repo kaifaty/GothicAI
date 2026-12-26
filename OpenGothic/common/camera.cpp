@@ -178,6 +178,21 @@ void Camera::rotateRight(uint64_t dt) {
   implMove(KeyEvent::K_E,dt);
   }
 
+void Camera::moveFree(uint64_t dt, bool left, bool right, float turn, float forward) {
+  if(left)
+    return moveLeft(dt);
+  if(right)
+    return moveRight(dt);
+  if(turn > 0.f)
+    rotateRight(dt);
+  else if(turn < 0.f)
+    rotateLeft(dt);
+  if(forward > 0.f)
+    moveForward(dt);
+  else if(forward < 0.f)
+    moveBack(dt);
+  }
+
 void Camera::moveForward(uint64_t dt) {
   implMove(KeyEvent::K_W,dt);
   }
