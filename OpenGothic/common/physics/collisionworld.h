@@ -283,6 +283,10 @@ class CollisionWorld final {
     void accountMeleeReachTime(float milliseconds);
     void setWaterSurfaceCallback(std::function<bool(const Tempest::Vec3&,float,float&)> callback);
     void setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
+    // An authored channel current runs through this point.
+    bool hasSurfaceCurrent(const Tempest::Vec3& posCm) const {
+      return waterField && waterField->surfaceCurrent(posCm).quadLength()>0.f;
+      }
     WaterVelocityField::Sample sampleWaterVelocity(const Tempest::Vec3& posCm) const;
     void setBuoyancyEnabled(bool enabled);
     struct FlowBody { uint64_t id; Tempest::Vec3 center, halfSize, velocity; };
