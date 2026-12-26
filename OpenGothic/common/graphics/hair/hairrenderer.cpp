@@ -471,6 +471,8 @@ void HairRenderer::prepare(uint8_t fId) {
   const Tempest::Vec3 camPos      = scene.camPos();
   const int           dbgMode     = hairDebugMode();
 
+  if(lights != nullptr)
+    lights->ensureSpatialGrid(); // nobody moves a light until the frame is prepared: nearLightsReadOnly below
   for(Slot& s : slots) {
     if(!s.alive || !s.visible || s.ghost || s.asset == nullptr)
       continue;
@@ -609,8 +611,7 @@ void HairRenderer::prepare(uint8_t fId) {
       ig.bboxCenterWet = Tempest::Vec4(asset.bboxCenter().x, asset.bboxCenter().y, asset.bboxCenter().z, s.wetness);
       uint32_t localLightCount = 0;
       if(lights != nullptr) {
-        nearLightsBuf.clear();
-        lights->nearLights(cWorld, 1200.f, nearLightsBuf);
+        lights->nearLightsReadOnly(cWorld, 1200.f, nearLightsBuf);
         if(nearLightsBuf.size() > 4) {
           std::partial_sort(nearLightsBuf.begin(), nearLightsBuf.begin() + 4, nearLightsBuf.end(),
                             [&](const LightGroup::Near& a, const LightGroup::Near& b) {

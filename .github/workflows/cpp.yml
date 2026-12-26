@@ -250,6 +250,7 @@ jobs:
             gothic-knownroads-perf-contract \
             gothic-elemental-test \
             gothic-elemental-perf-contract \
+            gothic-render-lookup-contract \
             gothic-npccontactgrid-contract \
             gothic-worldcollision-chunks-contract \
             -- -k 0
@@ -378,6 +379,7 @@ jobs:
             gothic-knownroads-perf-contract
             gothic-elemental-test
             gothic-elemental-perf-contract
+            gothic-render-lookup-contract
             gothic-npccontactgrid-contract
           )
           failed=0
