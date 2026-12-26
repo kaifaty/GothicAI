@@ -27,7 +27,7 @@ Package facilities include the following:
 - **Declarative System UI (`ui/*.json`)** — HUD and system-screen layouts/themes (`ui_screens`, `ui_themes`) loaded in mod order without C++ or `MENU.DAT`.
 - **Data Stage Pass 2 (`patches/*.json`)** — granular cross-mod edits across all 27 domains with conflict tracking and provenance (`patchProvenance`).
 - **Content Overlay (`content/`)** — open-format visual, audio, font, animation, and media-table overlays (`.glb`, `.dds`, `.png`, `.wav`, `.ogg`, `.ttf`, `.gvideo`, `sfx.d/*.json`, `music.d/*.json`, `vfx.d/*.json`, `particles.d/*.json`, `meshes/meshes.json`, `animations/*.json`).
-- **AI WorldPack (`ai/*.json`)** — 16 declarative lore/persona/prompt/wrath/tool/policy files (`world.json`, `places.json`, `characters.json`, `lore.json`, `communities.json`, `gates.json`, `bandit_bounty.json`, `stash.json`, `quest_rewards.json`, `far_fight.json`, `svm_events.json`, `voices.json`, `prompts.json`, `wraths.json`, `tools.json`, `story_policy.json`) consumed by the AI server (`WorldPack` + `ModDesk v2`) with zero hardcoded Gothic assumptions.
+- **AI WorldPack (`ai/*.json`)** — 17 declarative lore/persona/prompt/wrath/tool/policy files (`world.json`, `places.json`, `characters.json`, `lore.json`, `communities.json`, `gates.json`, `bandit_bounty.json`, `stash.json`, `quest_rewards.json`, `far_fight.json`, `svm_events.json`, `voices.json`, `prompts.json`, `wraths.json`, `tools.json`, `story_policy.json`, `people.json`) consumed by the AI server (`WorldPack` + `ModDesk v2`) with zero hardcoded Gothic assumptions.
 - **Sandboxed Luau (`scripts/*.luau`)** — deterministic hooks, events, atomic transactions, status effects, timers, and native Mod-UI panels/HUD/settings/hotkeys.
 
 ### Hard Rules (Do Not Violate)
@@ -307,12 +307,13 @@ And for localized strings (`data/strings.json`, `sdk/v4/schemas/data/strings.sch
 
 ## 5. AI WorldPack Overlay (`ai/*.json`)
 
-The AI server (`WorldPack`) reads up to 13 declarative JSON files from `<mod>/ai/` (validated by `sdk/v4/schemas/ai/*.schema.json`). Mods overlay base world/lore data without touching Python:
+The AI server (`WorldPack`) reads up to 17 declarative JSON files from `<mod>/ai/` (validated by `sdk/v4/schemas/ai/*.schema.json`). Mods overlay base world/lore data without touching Python:
 - `ai/world.json`: `id`, `title`, `setting_en`, `setting_ru`, `hero_intro_en`, `hero_intro_ru`, `resident_fallback_en/ru`, `world_boundary_en/ru`, `is_gothic_default`.
 - `ai/places.json`: `{ "version": 2, "world": "WORLD.ZEN", "places": [{ "id": "square", "ru": "площадь", "where_ru": "на площади", "en": "square", "where_en": "at the square", "kind": "street" }], "points": { "WP_SQUARE_01": 0 } }` (each place requires `id`, `ru`, `where_ru`, `en`, `where_en`; `points` maps waypoint names to 0-based indices into `places`).
 - `ai/characters.json`: `{ "version": 1, "cards": { "<NPC_SYMBOL>": { "name": "...", "role": "...", "personality": "...", "speech_style": "..." } } }`.
 - `ai/lore.json`: `{ "version": 1, "world": "...", "names": {...}, "names_en": {...}, "npcs": { "<NPC_SYMBOL>": [{ "text": "..." }] }, "world_facts": [{ "text": "..." }] }` (each `npcs[sym]` value is an **array** of fact objects `{ "text": "...", "dialog"?: "" }` — or `{ "_op": "remove" }` to drop base lore — and each `world_facts` element is also a fact object).
 - Also supported: `communities.json`, `gates.json`, `bandit_bounty.json`, `stash.json`, `quest_rewards.json`, `far_fight.json`, `svm_events.json`, `voices.json`, `prompts.json`, `wraths.json` (data-driven `PatronWrathService` tempers), `tools.json` (active `ModDesk v2` conversational tools with declarative `fact`/`quest`/`reputation`/`intent`/`remember`/`give_item` effects), `story_policy.json` (world-specific guild/armor/currency/authoring policy).
+- `ai/people.json`: `{ "version": 1, "people": { "RANGER": ["my_mod:ranger_woods", "my_mod:ranger_town"] } }` lists the names of one character placed as several archetypes. He remembers talks, sightings and rumours under all of them. `null` removes an entry of the base. A shared display name or `ai_persona` never joins characters: archetypes with one `ai_persona` share its card, voice and community, and each has memories of his own under his archetype id. Use that id in `lore.json`, `story.json` and dialogs.
 - Note: `mod reload --data` reloads engine data/UI/scripts live; changes to `ai/*.json` require reconnecting the AI server session or running `mod reload --full`.
 
 ---

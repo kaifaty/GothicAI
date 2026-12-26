@@ -10,6 +10,9 @@ Events per npc: dialogue messages (`user` = the hero, `assistant` = the npc, `de
 summaries that fold older messages into a short recollection, the npc's intents (JSON, see
 executor.py): the latest one is what the npc wants now, and what it saw (JSON, sightings.py). Events of
 the branch as a whole: patches of the story graph (story.py), which follow the saves the same way.
+
+A person met under several script names (identity.py) has one memory of talks and sightings: an event keeps
+the name it happened under, a read takes those of all his names in order.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from .embeddings import EmbedClient, EmbedError
+from .identity import Identities
 from .llm import Message, Role
 
 log = logging.getLogger(__name__)
@@ -39,6 +43,7 @@ DEFAULT_PATH = Path(os.environ.get("GOTHIC_AI_DATA", Path.home() / ".local" / "s
     "memory.sqlite3"
 )
 LOAD_LIMIT = 100  # newest messages read back for one npc (older ones should be summarized already)
+PERSON = "person"  # the role of a summary that folds in the talks under all names of the person
 PATCHES = "*"  # the "npc" of story graph patches and facts: they belong to the branch
 SEARCH_SCAN = 2000  # how far back a search looks
 MEETING_NOTES = ("[You meet the hero again", "[Новая встреча с героем")
@@ -71,7 +76,7 @@ CREATE TABLE IF NOT EXISTS events (
     seq       INTEGER NOT NULL,
     npc       TEXT NOT NULL,
     kind      TEXT NOT NULL,          -- message|summary|intent|seen|chest; patch, fact (npc '*': JSON)
-    role      TEXT,                   -- message: user | assistant | developer
+    role      TEXT,                   -- message: user | assistant | developer; summary: `PERSON` or none
     content   TEXT NOT NULL,
     covers    INTEGER,                -- summary: messages up to this seq are folded in
     game_time TEXT,
@@ -139,7 +144,16 @@ class _SearchMatrix:
 
 
 class MemoryStore:
-    def __init__(self, path: str | Path = DEFAULT_PATH, *, embeddings: EmbedClient | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path = DEFAULT_PATH,
+        *,
+        embeddings: EmbedClient | None = None,
+        identities: Identities | None = None,
+    ) -> None:
+        # who is one person under several script names: talks and sightings are read under all of them and
+        # written under the current one; intents and chests stay with the name, they belong to its world
+        self.identities = identities or Identities()
         self._offload_io = str(path) != ":memory:"
         if self._offload_io:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -268,7 +282,7 @@ class MemoryStore:
         self, branch: str, npc: str, role: Role, content: str, game_time: str | None = None
     ) -> int:
         seq = self._insert(branch, npc, "message", role, content, None, game_time)
-        self._invalidate_matrix(branch, npc)
+        self._invalidate_matrix(branch, self._person(npc))
         return seq
 
     def append(self, branch: str, npc: str, role: Role, content: str, game_time: str | None = None) -> int:
@@ -287,36 +301,62 @@ class MemoryStore:
         return seq
 
     def add_summary(self, branch: str, npc: str, summary: str, covers: int) -> int:
-        return self._insert(branch, npc, "summary", None, summary, covers, None)
+        """`covers`: the last message folded in, under whichever of the person's names it was written."""
+        role = PERSON if len(self.identities.names(npc)) > 1 else None
+        return self._insert(branch, npc, "summary", role, summary, covers, None)
 
     def set_intent(self, branch: str, npc: str, intent: str, game_time: str | None = None) -> int:
         return self._insert(branch, npc, "intent", None, intent, None, game_time)
 
+    def _person(self, npc: str) -> str:
+        """The cache key of the person behind a script name."""
+        return "|".join(self.identities.names(npc))
+
+    def _last_summary(self, branch: str, npc: str) -> tuple[int, str, int, str | None] | None:
+        """The latest summary written under this very name: seq, text, the last message in it, its role."""
+        for s_branch, lo, hi in reversed(self._lineage_slices(branch)):
+            row = self._db.execute(
+                "SELECT seq, content, covers, role FROM events "
+                "WHERE branch=? AND npc=? AND kind='summary' AND seq>? AND seq<=? "
+                "ORDER BY seq DESC LIMIT 1",
+                (s_branch, npc, lo, hi),
+            ).fetchone()
+            if row:
+                return int(row[0]), row[1], int(row[2] or 0), row[3]
+        return None
+
+    def _summaries(self, branch: str, names: tuple[str, ...]) -> tuple[str, dict[str, int]]:
+        """The person's summary, and for each name the last message folded into it. A summary written before
+        the names were joined covers its own name only: it stands beside the others until the next one."""
+        found = sorted((row[0], name, row) for name in names if (row := self._last_summary(branch, name)))
+        joint = next((row for _, _, row in reversed(found) if row[3] == PERSON), None)
+        covered = dict.fromkeys(names, joint[2] if joint is not None else 0)
+        texts = [joint[1]] if joint is not None else []
+        for seq, name, (_, text, covers, _) in found:
+            if joint is None or seq > joint[0]:
+                texts.append(text)
+                covered[name] = max(covered[name], covers)
+        return "\n\n".join(texts), covered
+
     def load(self, branch: str, npc: str) -> NpcMemory:
         mem = NpcMemory()
+        names = self.identities.names(npc)
         with self._lock:
             slices = self._lineage_slices(branch)
-            for s_branch, lo, hi in reversed(slices):
-                row = self._db.execute(
-                    "SELECT content, covers FROM events "
-                    "WHERE branch=? AND npc=? AND kind='summary' AND seq>? AND seq<=? "
-                    "ORDER BY seq DESC LIMIT 1",
-                    (s_branch, npc, lo, hi),
-                ).fetchone()
-                if row:
-                    mem.summary, mem.summary_seq = row[0], int(row[1] or 0)
-                    break
+            mem.summary, covered = self._summaries(branch, names)
+            mem.summary_seq = max(covered.values())
+            oldest = min(covered.values())
+            wanted = " OR ".join("(npc=? AND seq>?)" for _ in names)
             collected: list[tuple[int, Role, str]] = []
             remaining = LOAD_LIMIT
             for s_branch, lo, hi in reversed(slices):
-                if hi <= mem.summary_seq or remaining <= 0:
+                if hi <= oldest or remaining <= 0:
                     break
-                lower = max(lo, mem.summary_seq)
                 rows = self._db.execute(
                     "SELECT seq, role, content FROM events "
-                    "WHERE branch=? AND npc=? AND kind='message' AND seq>? AND seq<=? "
+                    f"WHERE branch=? AND kind='message' AND seq<=? AND ({wanted}) "
                     "ORDER BY seq DESC LIMIT ?",
-                    (s_branch, npc, lower, hi, remaining),
+                    (s_branch, hi, *(v for n in names for v in (n, max(lo, covered[n]))), remaining),
                 ).fetchall()
                 collected.extend(rows)
                 remaining -= len(rows)
@@ -372,14 +412,16 @@ class MemoryStore:
             self._embedding_task = None
 
     def _missing_backfill_texts(self, branch: str, npc: str, model: str, dim: int) -> list[str]:
+        names = self.identities.names(npc)
         with self._lock:
             rows: list[tuple[str, str]] = []
             for s_branch, lo, hi in self._lineage_slices(branch):
                 rows.extend(
                     self._db.execute(
                         "SELECT role, content FROM events "
-                        "WHERE branch=? AND npc=? AND kind='message' AND seq>? AND seq<=? ORDER BY seq",
-                        (s_branch, npc, lo, hi),
+                        f"WHERE branch=? AND npc IN ({_marks(names)}) AND kind='message' "
+                        "AND seq>? AND seq<=? ORDER BY seq",
+                        (s_branch, *names, lo, hi),
                     ).fetchall()
                 )
             texts = list(dict.fromkeys(content for role, content in rows if not _search_note(role, content)))
@@ -462,7 +504,7 @@ class MemoryStore:
     def _get_matrix(
         self, branch: str, npc: str, model: str, before_seq: int, scan_limit: int, dim: int
     ) -> _SearchMatrix | None:
-        key = (branch, npc, model)
+        key = (branch, self._person(npc), model)
         with self._lock:
             entry = self._matrix_cache.get(key)
             if (
@@ -511,7 +553,7 @@ class MemoryStore:
             seqs=np.asarray(seqs_list, dtype=np.int64),
             recollections=tuple(recollections),
         )
-        cache_key = (branch, npc, model)
+        cache_key = (branch, self._person(npc), model)
         with self._lock:
             self._matrix_cache[cache_key] = entry
             self._matrix_cache.move_to_end(cache_key)
@@ -519,9 +561,9 @@ class MemoryStore:
                 self._matrix_cache.popitem(last=False)
         return entry
 
-    def _invalidate_matrix(self, branch: str, npc: str) -> None:
+    def _invalidate_matrix(self, branch: str, person: str) -> None:
         with self._lock:
-            stale = [key for key in self._matrix_cache if key[0] == branch and key[1] == npc]
+            stale = [key for key in self._matrix_cache if key[0] == branch and key[1] == person]
             for key in stale:
                 del self._matrix_cache[key]
 
@@ -572,6 +614,7 @@ class MemoryStore:
     def _search_rows(self, branch: str, npc: str, before_seq: int) -> list[tuple]:
         if before_seq <= 0:
             return []
+        names = self.identities.names(npc)
         collected: list[tuple] = []
         remaining = SEARCH_SCAN
         with self._lock:
@@ -583,9 +626,9 @@ class MemoryStore:
                 upper = min(hi, before_seq)
                 rows = self._db.execute(
                     "SELECT seq, role, content, game_time FROM events "
-                    "WHERE branch=? AND npc=? AND kind='message' AND seq>? AND seq<=? "
+                    f"WHERE branch=? AND npc IN ({_marks(names)}) AND kind='message' AND seq>? AND seq<=? "
                     "ORDER BY seq DESC LIMIT ?",
-                    (s_branch, npc, lo, upper, remaining),
+                    (s_branch, *names, lo, upper, remaining),
                 ).fetchall()
                 collected.extend(rows)
                 remaining -= len(rows)
@@ -614,11 +657,11 @@ class MemoryStore:
             found.setdefault(int(seq), Recollection(int(seq), role, content, game_time))
         return sorted(found.values(), key=lambda r: r.seq)
 
-    def _slice_contents(self, branch: str, kind: str, npc: str | None = None) -> list[str]:
+    def _slice_contents(self, branch: str, kind: str, names: tuple[str, ...] = ()) -> list[str]:
         out: list[str] = []
         with self._lock:
             for s_branch, lo, hi in self._lineage_slices(branch):
-                if npc is None:
+                if not names:
                     rows = self._db.execute(
                         "SELECT content FROM events "
                         "WHERE branch=? AND kind=? AND seq>? AND seq<=? ORDER BY seq",
@@ -627,8 +670,9 @@ class MemoryStore:
                 else:
                     rows = self._db.execute(
                         "SELECT content FROM events "
-                        "WHERE branch=? AND npc=? AND kind=? AND seq>? AND seq<=? ORDER BY seq",
-                        (s_branch, npc, kind, lo, hi),
+                        f"WHERE branch=? AND npc IN ({_marks(names)}) AND kind=? "
+                        "AND seq>? AND seq<=? ORDER BY seq",
+                        (s_branch, *names, kind, lo, hi),
                     ).fetchall()
                 out.extend(row[0] for row in rows)
         return out
@@ -639,7 +683,7 @@ class MemoryStore:
 
     def seen(self, branch: str, npc: str) -> list[str]:
         """What the npc saw, oldest first (inherited records included)."""
-        return self._slice_contents(branch, "seen", npc)
+        return self._slice_contents(branch, "seen", self.identities.names(npc))
 
     def add_chest(self, branch: str, npc: str, record: str) -> int:
         """What the npc knows lies in its chest (JSON, chests.py): a later record of the same chest wins."""
@@ -647,7 +691,7 @@ class MemoryStore:
 
     def chests(self, branch: str, npc: str) -> list[str]:
         """What the npc knows of its chests, oldest first."""
-        return self._slice_contents(branch, "chest", npc)
+        return self._slice_contents(branch, "chest", (npc,))
 
     def add_fact(self, branch: str, fact: str) -> int:
         """Something that really happened on this branch (JSON, chronicle.py): what code knows as true."""
@@ -837,6 +881,10 @@ def _stems(text: str) -> set[str]:
 
 def _search_note(role: str, content: str) -> bool:
     return role == "developer" and content.startswith(SEARCH_NOTES)
+
+
+def _marks(names: tuple[str, ...]) -> str:
+    return ",".join("?" for _ in names)
 
 
 def _text_hash(text: str) -> str:

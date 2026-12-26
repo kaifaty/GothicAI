@@ -92,7 +92,8 @@
     "prompts.json": "ai/prompts.schema.json",
     "wraths.json": "ai/wraths.schema.json",
     "tools.json": "ai/tools.schema.json",
-    "story_policy.json": "ai/story_policy.schema.json"
+    "story_policy.json": "ai/story_policy.schema.json",
+    "people.json": "ai/people.schema.json"
   },
   "base_cache_ignore_files": [
     "base.json",

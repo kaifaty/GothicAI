@@ -409,7 +409,9 @@ class DialogueManager(
         task.add_done_callback(self._background.discard)
 
     def _maybe_compact(self, conv: Conversation) -> None:
-        if len(conv.memory.entries) <= MAX_HISTORY or (conv.compacting and not conv.compacting.done()):
+        if len(conv.memory.entries) <= MAX_HISTORY or any(
+            c.compacting and not c.compacting.done() for c in (conv, *self._same_person(conv.npc))
+        ):
             return
         if self.budget is not None and not self.budget.allow(conv.npc):
             return  # later: the next message tries again
@@ -559,14 +561,16 @@ class DialogueManager(
         conv = self.conversations.get(npc)
         if conv is None:
             branch = self._current_branch()
+            # met under another of his script names on this branch: the same memory goes on
+            other = next(iter(self._same_person(npc)), None)
             conv = Conversation(
                 npc,
                 self.personas.get(npc, name, guild=self.guild_of(npc)),
                 branch,
-                self.memory.load(branch, npc),
+                other.memory if other is not None else self.memory.load(branch, npc),
             )
-            if conv.memory.intent:
-                conv.intent = Intent.from_json(conv.memory.intent)
+            if intent := self.memory.intent(branch, npc):
+                conv.intent = Intent.from_json(intent)
             self.conversations[npc] = conv
             self.memory.queue_embeddings(branch, npc)
             if conv.memory.entries or conv.memory.summary:
@@ -580,6 +584,13 @@ class DialogueManager(
             conv.talked_at = time.monotonic()
             self.prewarm(npc)
         return conv
+
+    def _same_person(self, npc: str) -> list[Conversation]:
+        """The person's conversations under his other script names (identity.py)."""
+        return [
+            conv for name in self.memory.identities.names(npc)
+            if name != npc and (conv := self.conversations.get(name)) is not None
+        ]
 
     async def situation(self, npc: str, name: str) -> str:
         """Prepare the same situation as a full turn, without asking a model to respond."""

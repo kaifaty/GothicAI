@@ -275,11 +275,12 @@ AI_SAMPLES: list[tuple[str, dict[str, Any], dict[str, Any]]] = [
     ("ai/svm_events.schema.json", {"$AARGH_1": {"tag": "pain"}}, {"$AARGH_1": 123}),
     ("ai/voices.schema.json", {"hero_voice": "15", "female_indexes": [16]}, {"female_indexes": "bad"}),
     ("ai/prompts.schema.json", {"persona_rules": "Stay in character."}, {"persona_rules": 123}),
+    ("ai/people.schema.json", {"people": {"RANGER": ["m:a", "m:b"], "OLD": None}}, {"people": {"RANGER": "m:a"}}),
 ]
 
 
 @pytest.mark.parametrize(("schema_rel", "valid_doc", "invalid_doc"), AI_SAMPLES)
-def test_all_13_ai_schemas(schema_rel: str, valid_doc: dict[str, Any], invalid_doc: dict[str, Any]) -> None:
+def test_ai_schemas(schema_rel: str, valid_doc: dict[str, Any], invalid_doc: dict[str, Any]) -> None:
     assert gothic_mod_schemas.validate_with_schema_file(valid_doc, schema_rel, label=schema_rel) == []
     assert gothic_mod_schemas.validate_with_schema_file(invalid_doc, schema_rel, label=schema_rel)
 
