@@ -1240,9 +1240,7 @@ void MainWindow::startGame(std::string_view slot) {
 
   Gothic::inst().startLoad("LOADING.TGA",[slot=std::string(slot)](std::unique_ptr<GameSession>&& game){
     game = nullptr; // clear world-memory now
-    if(Gothic::inst().isStandaloneGame())
-      return std::make_unique<GameSession>(slot, Gothic::inst().createStandaloneRules());
-    return std::make_unique<GameSession>(slot);
+    return Gothic::inst().createRpgSession(slot);
     });
 
   systemHud.clearBackground();
@@ -1274,9 +1272,7 @@ void MainWindow::loadGame(std::string_view slot) {
     game = nullptr; // clear world-memory now
     Tempest::RFile file(slot);
     Serialize      s(file);
-    if(Gothic::inst().isStandaloneGame())
-      return std::make_unique<GameSession>(s, Gothic::inst().createStandaloneRules());
-    return std::make_unique<GameSession>(s);
+    return Gothic::inst().createRpgSession(s);
     });
 
   systemHud.clearBackground();

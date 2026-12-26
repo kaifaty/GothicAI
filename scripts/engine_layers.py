@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine layers: includes and member definitions across the engine/Gothic boundary.
 
-Every source file of OpenGothic/common, game, ai_bridge and island gets a
+Every source file of OpenGothic/common, game, ai_bridge, application and island gets a
 layer from LAYER_RULES (first matching rule wins). An include edge is a violation when the
 included file's layer is not in ALLOWED[layer of the including file].
 
@@ -28,7 +28,7 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-SCAN_DIRS = ("common", "game", "ai_bridge", "island")
+SCAN_DIRS = ("common", "game", "ai_bridge", "island", "application")
 EXTS = {".h", ".cpp", ".c", ".mm"}
 INCLUDE_ROOTS = ("common", ".", "ai_bridge")
 
@@ -250,6 +250,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("game/*", "tools"),
     # The empty island (reports/engine/2026-11-13-empty-island/README.md): a program of the platform alone.
     ("island/*", "island"),
+    ("application/*", "modkit"),
 ]
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)

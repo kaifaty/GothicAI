@@ -58,8 +58,21 @@ void run(const fs::path& root) {
   }
 }
 
-int main() {
+int main(int argc, const char** argv) {
   try {
+    if(argc==4 && std::string_view(argv[1])=="--prepare") {
+      const fs::path source = fs::canonical(argv[2]);
+      const fs::path dest = fs::weakly_canonical(argv[3]);
+      const auto relative = dest.lexically_relative(source);
+      require(relative.empty() || *relative.begin()=="..", "output must be outside the source package");
+      require(fs::is_regular_file(source/"mod.json"), "expected package with mod.json");
+      require(fs::create_directory(dest), "expected a new output directory");
+      fs::copy(source,dest,fs::copy_options::recursive | fs::copy_options::skip_symlinks);
+      const auto dir = dest/"content"/"worlds"/"meadow";
+      writeWorldChunks(buildMeadowMesh(), WorldChunkSource{"MEADOW.ZEN",0,0},dir,6400);
+      return 0;
+      }
+    require(argc==1, "usage: gothic-scene-contract [--prepare PACKAGE NEW_DIR]");
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto root = fs::temp_directory_path()/("gothic-scene-"+std::to_string(stamp));
     require(fs::create_directory(root), "cannot create scene test directory");

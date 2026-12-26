@@ -216,15 +216,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     LoadProbe::mark("session_begin");
   LoadProbe::Requests::begin();
   auto probeT = LoadProbe::now();
-  if(customRules)
-    activeRules = std::move(customRules);
-  else
-    activeRules = makeGothicModRules();
-  initMods();
-  if(!Gothic::inst().isStandaloneGame()) {
-    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get()))
-      initGothicStoryPrograms(*mr);
-    }
+  initRpg(std::move(customRules), nullptr);
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_vm",LoadProbe::msSince(probeT));
 
@@ -356,26 +348,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   fin.read(ticks,wrldTime,wrldTimePart,wname);
 
   cam.reset(new Camera());
-  const bool useModGothic = !customRules && !Gothic::inst().isStandaloneGame();
-  if(customRules)
-    activeRules = std::move(customRules);
-  else
-    activeRules = makeGothicModRules();
-
-  checkPackages(fin);
-  if(!fin.setEntry("game/modkit-ids") || !modIds.load(fin))
-    throw std::runtime_error("Missing or invalid game/modkit-ids");
-
-  initMods();
-  if(useModGothic) {
-    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
-      initGothicStoryPrograms(*mr);
-      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
-        if(!fin.setEntry(OwnSymbols::SaveEntry) || !sp->loadDirectorSymbols(fin))
-          throw std::runtime_error("Invalid director state in save");
-        }
-      }
-    }
+  initRpg(std::move(customRules), &fin);
   {
     hasSavedManifest = fin.setEntry("mods/manifest.json");
     std::vector<std::string> missingArchetypes;
@@ -522,6 +495,29 @@ void GameSession::setupSettings() {
   const float soundVolume = Settings::soundVolume();
   if(sound)
     sound->setGlobalVolume(soundVolume);
+  }
+
+void GameSession::initRpg(std::unique_ptr<GameRules> customRules, Serialize* archive) {
+  const bool stockStory = (!archive || !customRules) && !Gothic::inst().isStandaloneGame();
+  activeRules = customRules ? std::move(customRules) : makeGothicModRules();
+  if(archive) {
+    checkPackages(*archive);
+    if(!archive->setEntry("game/modkit-ids") || !modIds.load(*archive))
+      throw std::runtime_error("Missing or invalid game/modkit-ids");
+    }
+
+  // Bind NPC and item records, dialogue and combat before constructing World.
+  initMods();
+  auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
+  if(!stockStory || !mr)
+    return;
+  initGothicStoryPrograms(*mr);
+  if(archive) {
+    if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
+      if(!archive->setEntry(OwnSymbols::SaveEntry) || !sp->loadDirectorSymbols(*archive))
+        throw std::runtime_error("Invalid director state in save");
+      }
+    }
   }
 
 void GameSession::initMods() {

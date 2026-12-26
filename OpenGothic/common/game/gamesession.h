@@ -112,6 +112,7 @@ class GameSession final {
       };
 
     bool         isWorldKnown(std::string_view name) const;
+    void         initRpg(std::unique_ptr<GameRules> customRules, Serialize* archive);
     void         initMods();
     void         syncModRuleCallbacks();
     void         initScripts(bool firstTime, std::string_view entryWaypoint = {});

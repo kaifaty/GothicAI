@@ -271,6 +271,10 @@ bool PackageHost::dispatchHotkey(std::string_view key, std::string& error) {
   return true;
   }
 
+const ModManifest& PackageHost::manifest() const {
+  return game->manifest;
+  }
+
 const PackageState& PackageHost::state() const {
   return game->state;
   }

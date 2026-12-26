@@ -22,7 +22,7 @@ Start at the game and move down only as far as necessary.
 
 ## Current implementation and limits
 
-The playerless scene still links the RPG library. The [optional RPG audit](../reports/engine/2026-12-26-optional-rpg/README.md) traces the dependencies and defines how to verify an independent build.
+The application chooses the stack at link time. [engine-game](../OpenGothic/application/main.cpp) uses the platform and Mod Kit runtime. [Gothic2Notr](../OpenGothic/common/gothic.cpp) creates RPG sessions for stock and standalone games, including playerless ones. `@none` removes the player, independently of this build choice. The [optional RPG audit](../reports/engine/2026-12-26-optional-rpg/README.md) traces the dependencies and defines how to verify an independent build.
 
 These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) place [manifest parsing and ordering](../OpenGothic/common/modkit/manifest.h) in `modkit`. [PackageHost](../OpenGothic/common/modkit/packagehost.h) in `engine-modkit-runtime` accepts one script-only game with `@none`, without dependencies or RPG services. It supports hotkey events, scalar state and clock transactions. Both hosts share script discovery, VM budgets, state storage and common commands. Inventory, actors and RPG events remain in `rpg`. The shared reader preserves the raw archetype. The RPG entry point applies its player default and stock package priority. They cannot detect a game-specific rule hidden inside a shared function. Review that boundary in the diff.
 
