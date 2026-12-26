@@ -1,0 +1,10 @@
+seed 73013
+overlay off
+ui off
+view hide animated morph pfx
+set time 22 0
+cam at -95 145 -115 -130 130 245
+wait 10000
+rec lamp
+wait 17000
+stop
