@@ -308,3 +308,7 @@ The death of a hero or companion ends the wave with a save loaded in front of it
 
 - **`gothic-render-rig-test`** ([`render_rig_test.cpp`](../../OpenGothic/tests/render_rig_test.cpp), sections `(h)`–`(i)`): verifies contiguous `bindQuatInv` DQS encoding (unit/uniform/non-uniform/skewed/flat matrices, in-place aliasing, reflected `det < 0` fallback), `syncSourceFromRig` parity across unit/uniform/non-uniform scales and sockets, grouped-driver `applyTwistsOnly` (shared drivers + zero-twist fast path), and cached-hand `applyOpenHandsOnly`.
 - **`gothic-xsoma-pose-perf-contract`** (`testShadowDirtyFlushParity`, [`xsoma_pose_perf_contract.cpp`](../../OpenGothic/tests/xsoma_pose_perf_contract.cpp)): verifies `XsomaPose::shadowDirty` deduplication across repeated `flushSkeleton()` calls, deferred `setObjectMatrix`, copy/move, and `importWorldPalette` against the baseline bit-for-bit.
+
+## MdlVisual::GroomRigState lazy xsomaPose and rigPalette
+
+- **`gothic-xsoma-anim-migration-test`** ([`xsoma_anim_migration_test.cpp`](../../OpenGothic/tests/xsoma_anim_migration_test.cpp), V8): verifies `MdlVisual::xsomaPose()` and `GroomRigState::rigPalette` remain unallocated across deferred `beginBodyPoseBatch()`/`bindBodyRig()`, legacy-only BIP01 ticks, `OPENGOTHIC_XSOMA_SIDECAR=0`, and legacy `updateLean()`, allocate on demand on X-SOMA native or hybrid overlay entry, keep `skinPalette()`/`attachMatrix()` safe before first `pushBodyPose()`, and release capacity cleanly on `clearVisualBody()`.
