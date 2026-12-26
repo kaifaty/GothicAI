@@ -442,15 +442,24 @@ void Npc::beginItemUseEffect(const Item& item) {
     }
   const auto moment = Healing::effectMoment(category,flags.meleeHealInterrupt,flags.foodOverTime,
                                            hasItemUseAnimation());
-  ensureItemUseFood().itemUse = {item.clsId(),owner.tickCount(),category==Healing::Category::Food};
-  if(moment==Healing::EffectMoment::Immediate)
-    finishItemUseEffect("immediate");
+  const ItemUse use{item.clsId(),owner.tickCount(),category==Healing::Category::Food};
+  if(moment==Healing::EffectMoment::Immediate) {
+    if(itemUseFood)
+      itemUseFood->itemUse = {};
+    finishItemUseEffect(use,"immediate");
+    return;
+    }
+  ensureItemUseFood().itemUse = use;
   }
 
 void Npc::finishItemUseEffect(const char* moment) {
   const auto use = itemUseFood ? itemUseFood->itemUse : ItemUse{};
   if(itemUseFood)
     itemUseFood->itemUse = {};
+  finishItemUseEffect(use,moment);
+  }
+
+void Npc::finishItemUseEffect(ItemUse use, const char* moment) {
   invent.setCurrentItem(0);
   invent.clearSlot(*this,"",false);
   auto* item = invent.getItem(use.item);

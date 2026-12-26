@@ -2195,7 +2195,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
   }
 
   // 2. Live World 200-NPC interning, 0-alloc dormant lazy-box invariants, lifecycle, and save/load round-trip.
-  auto session = std::make_unique<GameSession>("MEADOW.ZEN", gothic.createStandaloneRules());
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
   World* world = session->world();
   Npc*   hero  = session->player();
   CHECK(world != nullptr && hero != nullptr);
@@ -2328,7 +2328,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
 
     // Dead NPC #4: body-trace entry is only serialized when isDead() is true.
     Npc& dead = *npcs[4];
-    const ScriptFn fdead = world->rules().findFunction("ZS_Dead");
+    const ScriptFn fdead = world->rules().findFunction("ZS_DEAD");
     CHECK(fdead.isValid());
     if(fdead.isValid()) {
       dead.startState(fdead, "", gtime::endOfTime(), true);

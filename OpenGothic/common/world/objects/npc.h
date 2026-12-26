@@ -1546,6 +1546,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::unique_ptr<ItemUseFoodState> itemUseFood;
     bool                          hasItemUseAnimation() const;
     void                          finishItemUseEffect(const char* moment);
+    void                          finishItemUseEffect(ItemUse use, const char* moment);
     void                          interruptItemUse(std::string_view cause);
     void                          tickFoodPool();
     bool                          knockDownMelee(Npc& attacker, const Tempest::Vec3& impulse, std::string_view reason);

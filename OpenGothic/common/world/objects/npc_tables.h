@@ -3,9 +3,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <deque>
-#include <unordered_map>
+#include <limits>
+#include <map>
+#include <stdexcept>
 
 #include "game/rpgvocabulary.h"
 #include "game/scripttypes.h"
@@ -14,6 +15,8 @@
 // talents (2 x 22 x int32_t = 176 B). Most NPCs share a handful of presets, so
 // storing two uint32_t handles (8 B) on Npc saves 432 B/Npc (~432 MB at 1M NPCs)
 // with zero per-NPC heap allocations and stable const references via std::deque.
+// Interning uses a worst-case O(log K) ordered map keyed by stable pointers into
+// the deque so save-supplied tables cannot trigger quadratic hash collisions.
 
 class NpcPerceptionTables final {
   public:
@@ -21,8 +24,13 @@ class NpcPerceptionTables final {
 
     NpcPerceptionTables() {
       tables.emplace_back(); // ID 0: all perceptions disabled (ScriptFn{})
-      index.emplace(tables.back(), uint32_t(0));
+      index.emplace(&tables.back(), uint32_t(0));
       }
+
+    NpcPerceptionTables(const NpcPerceptionTables&)            = delete;
+    NpcPerceptionTables& operator=(const NpcPerceptionTables&) = delete;
+    NpcPerceptionTables(NpcPerceptionTables&&)                 = delete;
+    NpcPerceptionTables& operator=(NpcPerceptionTables&&)      = delete;
 
     const Table& get(uint32_t id) const noexcept {
       return id < tables.size() ? tables[id] : tables[0];
@@ -46,30 +54,37 @@ class NpcPerceptionTables final {
       }
 
     uint32_t intern(const Table& table) {
-      if(auto it = index.find(table); it != index.end())
+      if(auto it = index.find(&table); it != index.end())
         return it->second;
+      if(tables.size() >= std::numeric_limits<uint32_t>::max())
+        throw std::length_error("NpcPerceptionTables: table limit exceeded");
       const uint32_t newId = uint32_t(tables.size());
       tables.push_back(table);
-      index.emplace(tables.back(), newId);
+      try {
+        index.emplace(&tables.back(), newId);
+        }
+      catch(...) {
+        tables.pop_back();
+        throw;
+        }
       return newId;
       }
 
     size_t tableCount() const noexcept { return tables.size(); }
 
   private:
-    struct TableHash final {
-      size_t operator()(const Table& t) const noexcept {
-        uint64_t h = 0xcbf29ce484222325ull;
-        for(const auto& fn : t) {
-          h ^= uint64_t(fn.ptr);
-          h *= 0x100000001b3ull;
+    struct TablePtrLess final {
+      bool operator()(const Table* a, const Table* b) const noexcept {
+        for(size_t i = 0; i < PERC_Count; ++i) {
+          if((*a)[i].ptr != (*b)[i].ptr)
+            return (*a)[i].ptr < (*b)[i].ptr;
           }
-        return size_t(h ^ (h >> 33));
+        return false;
         }
       };
 
-    std::deque<Table>                          tables;
-    std::unordered_map<Table, uint32_t, TableHash> index;
+    std::deque<Table>                             tables;
+    std::map<const Table*, uint32_t, TablePtrLess> index;
   };
 
 class NpcTalentTables final {
@@ -77,17 +92,17 @@ class NpcTalentTables final {
     struct Table final {
       int32_t sk[TALENT_MAX_G2] = {};
       int32_t vl[TALENT_MAX_G2] = {};
-
-      bool operator==(const Table& other) const noexcept {
-        return std::memcmp(sk, other.sk, sizeof(sk)) == 0 &&
-               std::memcmp(vl, other.vl, sizeof(vl)) == 0;
-        }
       };
 
     NpcTalentTables() {
       tables.emplace_back(); // ID 0: all-zero talents
-      index.emplace(tables.back(), uint32_t(0));
+      index.emplace(&tables.back(), uint32_t(0));
       }
+
+    NpcTalentTables(const NpcTalentTables&)            = delete;
+    NpcTalentTables& operator=(const NpcTalentTables&) = delete;
+    NpcTalentTables(NpcTalentTables&&)                 = delete;
+    NpcTalentTables& operator=(NpcTalentTables&&)      = delete;
 
     const Table& get(uint32_t id) const noexcept {
       return id < tables.size() ? tables[id] : tables[0];
@@ -124,29 +139,39 @@ class NpcTalentTables final {
       }
 
     uint32_t intern(const Table& table) {
-      if(auto it = index.find(table); it != index.end())
+      if(auto it = index.find(&table); it != index.end())
         return it->second;
+      if(tables.size() >= std::numeric_limits<uint32_t>::max())
+        throw std::length_error("NpcTalentTables: table limit exceeded");
       const uint32_t newId = uint32_t(tables.size());
       tables.push_back(table);
-      index.emplace(tables.back(), newId);
+      try {
+        index.emplace(&tables.back(), newId);
+        }
+      catch(...) {
+        tables.pop_back();
+        throw;
+        }
       return newId;
       }
 
     size_t tableCount() const noexcept { return tables.size(); }
 
   private:
-    struct TableHash final {
-      size_t operator()(const Table& t) const noexcept {
-        uint64_t h = 0xcbf29ce484222325ull;
+    struct TablePtrLess final {
+      bool operator()(const Table* a, const Table* b) const noexcept {
         for(size_t i = 0; i < TALENT_MAX_G2; ++i) {
-          const uint64_t pair = (uint64_t(uint32_t(t.sk[i])) << 32) | uint64_t(uint32_t(t.vl[i]));
-          h ^= pair;
-          h *= 0x100000001b3ull;
+          if(a->sk[i] != b->sk[i])
+            return a->sk[i] < b->sk[i];
           }
-        return size_t(h ^ (h >> 33));
+        for(size_t i = 0; i < TALENT_MAX_G2; ++i) {
+          if(a->vl[i] != b->vl[i])
+            return a->vl[i] < b->vl[i];
+          }
+        return false;
         }
       };
 
-    std::deque<Table>                              tables;
-    std::unordered_map<Table, uint32_t, TableHash> index;
+    std::deque<Table>                             tables;
+    std::map<const Table*, uint32_t, TablePtrLess> index;
   };

@@ -251,13 +251,15 @@ void Npc::updateArmor() {
 
 void Npc::updateQuiver() {
   const Item*   bow = invent.currentRangedWeapon();
-  if(bow==nullptr && !visual.quiver().state().on)
+  const bool    qEnabled = Quiver::enabled();
+  const void*   bodyPtr = visual.bodyProto();
+  const void*   skelPtr = visual.visualSkeleton();
+  const bool    wantOn = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
+                         bodyPtr!=nullptr && skelPtr!=nullptr;
+  if(!wantOn && !visual.quiver().state().on)
     return;
-  const bool qEnabled = Quiver::enabled();
   const uint32_t invVer = invent.version();
   const int taken = visual.quiver().taken();
-  const void* bodyPtr = visual.bodyProto();
-  const void* skelPtr = visual.visualSkeleton();
   auto& r = ensureRanged();
   if(r.quiverCacheInvVer==invVer && r.quiverCacheBow==bow && r.quiverCacheTaken==taken &&
      r.quiverCacheOn==qEnabled && r.quiverCacheBody==bodyPtr && r.quiverCacheSkel==skelPtr)
@@ -269,8 +271,7 @@ void Npc::updateQuiver() {
   r.quiverCacheSkel   = skelPtr;
   r.quiverCacheOn     = qEnabled;
   Quiver::State st;
-  st.on = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
-          visual.bodyProto()!=nullptr && visual.visualSkeleton()!=nullptr;
+  st.on = wantOn;
   if(st.on) {
     st.ammo     = size_t(bow->handle().munition);
     const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - taken;
