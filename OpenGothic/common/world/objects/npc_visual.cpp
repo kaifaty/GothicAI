@@ -185,10 +185,12 @@ void Npc::setVisual(const Skeleton* v) {
     clearArrowImpacts();
     releaseRagdoll(false);
     clearRagdollDormant();
-    ragdollRecovering = false;
-    ragdollLegacyDown = false;
-    ragdollHasLastPosition = false;
-    ragdollLastVelocity = {};
+    if(ragdollState) {
+      ragdollState->recovering = false;
+      ragdollState->legacyDown = false;
+      ragdollState->hasLastPosition = false;
+      ragdollState->lastVelocity = {};
+      }
     }
   visual.setVisual(v);
   invalidateTalentOverlays();
@@ -394,9 +396,11 @@ void Npc::setScale(float x, float y, float z) {
     clearArrowImpacts();
     releaseRagdoll(false);
     clearRagdollDormant();
-    ragdollLegacyDown = false;
-    ragdollHasLastPosition = false;
-    ragdollLastVelocity = {};
+    if(ragdollState) {
+      ragdollState->legacyDown = false;
+      ragdollState->hasLastPosition = false;
+      ragdollState->lastVelocity = {};
+      }
     }
   sz[0]=x;
   sz[1]=y;
@@ -511,7 +515,8 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
   if(result!=nullptr && costsStamina && staminaBefore!=meleeStaminaIdentity(visual.pose(),owner.tickCount()))
     spendStamina("jumpback",MeleeStamina::JumpBackCost);
   if(result!=nullptr && a==Anim::AttackBlock) {
-    meleeAiDodgeStreak.reset();
+    if(meleeCombat)
+      meleeCombat->aiDodgeStreak.reset();
     tickMeleeParry();
     }
   if(trace)

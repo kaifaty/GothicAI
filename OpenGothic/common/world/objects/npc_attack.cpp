@@ -44,25 +44,30 @@ bool Npc::isMeleeStrikeClear() const {
   }
 
 void Npc::consumeAttackAction(bool bodyOverride) {
-  meleeParadeTiming.reset();
-  meleeAiDodgeTiming.reset();
+  if(meleeCombat) {
+    meleeCombat->paradeTiming.reset();
+    meleeCombat->aiDodgeTiming.reset();
+    }
   if(bodyOverride) { BodyController::consumed(*this); return; }
-  const auto before = fghAlgo.queuedAction();
+  auto& fa = ensureFightAlgo();
+  const auto before = fa.queuedAction();
   SimHooks::trajectoryNativeConsumed(*this);
-  fghAlgo.consumeAction();
+  fa.consumeAction();
   if(Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"native_consume",owner.tickCount(),
-                        "\"choice_id\":" + std::to_string(fghAlgo.traceChoiceId()) +
+                        "\"choice_id\":" + std::to_string(fa.traceChoiceId()) +
                         ",\"primitive\":" + std::to_string(int(before)) +
-                        ",\"next_primitive\":" + std::to_string(int(fghAlgo.queuedAction())));
+                        ",\"next_primitive\":" + std::to_string(int(fa.queuedAction())));
   }
 
 std::optional<bool> Npc::implAttackPreGates(uint64_t dt, bool bodyOverride, WeaponState& ws, BodyState& bs,
                                               bool& dodgeAi, bool& parryAi, bool& downTactics,
                                               bool& targetKnockdown, bool& targetStunned) {
   if(currentTarget==nullptr || isPlayer() || isTalk()) {
-    meleeParadeTiming.reset();
-    meleeAiDodgeTiming.reset();
+    if(meleeCombat) {
+      meleeCombat->paradeTiming.reset();
+      meleeCombat->aiDodgeTiming.reset();
+      }
     return false;
     }
 
@@ -70,7 +75,7 @@ std::optional<bool> Npc::implAttackPreGates(uint64_t dt, bool bodyOverride, Weap
     traceCombatGate("target_down");
     // NOTE: don't clear internal target, to make scripts happy
     // currentTarget=nullptr;
-    fghAlgo.onClearTarget();
+    clearFightAlgoTarget();
     return false;
     }
 
@@ -85,21 +90,23 @@ std::optional<bool> Npc::implAttackPreGates(uint64_t dt, bool bodyOverride, Weap
   const auto& flags = Settings::physicsFlags();
   const bool reactions = isHuman() && ws==WeaponState::W1H;
   dodgeAi = reactions && flags.meleeAiDodge && flags.meleeDodge;
-  if(bodyOverride || !dodgeAi || (meleeAiDodgeTiming && meleeAiDodgeTiming->target!=currentTarget))
-    meleeAiDodgeTiming.reset();
+  if(meleeCombat && (bodyOverride || !dodgeAi || (meleeCombat->aiDodgeTiming && meleeCombat->aiDodgeTiming->target!=currentTarget)))
+    meleeCombat->aiDodgeTiming.reset();
   parryAi = !bodyOverride && flags.meleeParryAi && flags.meleeParry && isHuman() &&
             (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H);
-  if(!parryAi || (meleeParadeTiming && meleeParadeTiming->target!=currentTarget))
-    meleeParadeTiming.reset();
+  if(meleeCombat && (!parryAi || (meleeCombat->paradeTiming && meleeCombat->paradeTiming->target!=currentTarget)))
+    meleeCombat->paradeTiming.reset();
   downTactics = !bodyOverride && flags.meleeDownTactics && flags.meleePosture && flags.meleePhysicsHits &&
                 (ws==WeaponState::W1H || ws==WeaponState::W2H);
-  targetKnockdown = downTactics && currentTarget->meleeKnockdown;
+  targetKnockdown = downTactics && currentTarget->isMeleeKnockedDown();
   targetStunned = parryAi && currentTarget->isMeleeStunned();
   // Discard the remaining native combo, but let the attack already in flight finish below.
   if(targetKnockdown || targetStunned) {
-    fghAlgo.onTargetKnockdown();
-    meleeParadeTiming.reset();
-    meleeAiDodgeTiming.reset();
+    if(meleeCombat) {
+      meleeCombat->fghAlgo.onTargetKnockdown();
+      meleeCombat->paradeTiming.reset();
+      meleeCombat->aiDodgeTiming.reset();
+      }
     }
   const bool magnetHeading = visual.pose().isAttackAnim() && meleeShadow && meleeShadow->window && meleeShadow->physicsHits &&
                              meleeShadow->magnet.eligible;
@@ -114,9 +121,11 @@ std::optional<bool> Npc::implAttackPreGates(uint64_t dt, bool bodyOverride, Weap
     return true;
     }
 
-  if(!bodyOverride && !targetKnockdown && !targetStunned && !fghAlgo.hasInstructions()) {
-    meleeParadeTiming.reset();
-    meleeAiDodgeTiming.reset();
+  if(!bodyOverride && !targetKnockdown && !targetStunned && !fightAlgo().hasInstructions()) {
+    if(meleeCombat) {
+      meleeCombat->paradeTiming.reset();
+      meleeCombat->aiDodgeTiming.reset();
+      }
     traceCombatGate("no_instructions");
     return false;
     }
@@ -145,13 +154,14 @@ std::optional<bool> Npc::implAttackPreGates(uint64_t dt, bool bodyOverride, Weap
   }
 
 void Npc::implAttackDownOrStunned(uint64_t dt, WeaponState ws, bool downTactics, bool parryAi, bool targetStunned) {
-  const bool rising = currentTarget->meleeRiseTick!=0;
+  const bool rising = currentTarget->meleeCombat && currentTarget->meleeCombat->riseTick!=0;
   // Use the same root-transformed distance as isInFinishRange, bounded by its script limit.
-  const float finishRange = std::min(fghAlgo.attackFinishDistance(owner.rules()),ws==WeaponState::W1H ? 165.f : 170.f);
-  const bool inRange = targetStunned || rising ? fghAlgo.isInWRange(*this,*currentTarget,owner.rules()) :
-                               fghAlgo.qDistTo(*this,*currentTarget)<=finishRange*finishRange;
-  const bool focus = fghAlgo.isInFocusAngle(*this,*currentTarget,5.f);
-  auto action = FightAlgo::resolveDownTactics(downTactics,currentTarget->meleeKnockdown,rising,inRange,focus);
+  const auto& fa = fightAlgo();
+  const float finishRange = std::min(fa.attackFinishDistance(owner.rules()),ws==WeaponState::W1H ? 165.f : 170.f);
+  const bool inRange = targetStunned || rising ? fa.isInWRange(*this,*currentTarget,owner.rules()) :
+                               fa.qDistTo(*this,*currentTarget)<=finishRange*finishRange;
+  const bool focus = fa.isInFocusAngle(*this,*currentTarget,5.f);
+  auto action = FightAlgo::resolveDownTactics(downTactics,currentTarget->isMeleeKnockedDown(),rising,inRange,focus);
   if(targetStunned) {
     switch(MeleeParry::resolveStunnedTactics(parryAi,true,inRange,focus)) {
       case MeleeParry::StunnedAction::Move:   action = FightAlgo::MV_MOVE; break;
@@ -208,15 +218,16 @@ bool Npc::implAttackBlock(uint64_t dt, WeaponState ws, bool parryAi, bool bodyOv
       implTurnToFai(*currentTarget,dt);
       mvAlgo.tick(dt,MoveAlgo::FaiMove);
       };
-    if(!meleeParadeTiming)
-      meleeParadeTiming = std::make_unique<MeleeParadeTiming>(MeleeParadeTiming{currentTarget,nullptr,0,now});
-    const auto held = now-meleeParadeTiming->began;
+    auto& paradeTiming = ensureMeleeCombat().paradeTiming;
+    if(!paradeTiming)
+      paradeTiming = std::make_unique<MeleeParadeTiming>(MeleeParadeTiming{currentTarget,nullptr,0,now});
+    const auto held = now-paradeTiming->began;
     if(held>=1000) {
       skip("timeout");
       return true;
       }
     const auto swing = currentTarget->visual.pose().nextMeleeContact(now);
-    if(meleeParadeTiming->sequence==nullptr) {
+    if(paradeTiming->sequence==nullptr) {
       switch(MeleeParry::awaitSwing(held,bool(swing))) {
         case MeleeParry::SwingAction::Wait:
           hold();
@@ -233,19 +244,19 @@ bool Npc::implAttackBlock(uint64_t dt, WeaponState ws, bool parryAi, bool bodyOv
       // deadline while the same swing still exists; an interrupted swing is gone.
       bool same = false;
       for(const auto& layer:currentTarget->visual.pose().combatLayers(now))
-        same |= layer.sequence==meleeParadeTiming->sequence && layer.origin==meleeParadeTiming->origin;
+        same |= layer.sequence==paradeTiming->sequence && layer.origin==paradeTiming->origin;
       if(!same) {
         skip("swing_gone");
         return true;
         }
       }
     const int talent = std::clamp(hitChance(ws==WeaponState::W2H ? TALENT_2H : TALENT_1H),0,100);
-    if(swing && (meleeParadeTiming->sequence!=swing->sequence || meleeParadeTiming->origin!=swing->origin)) {
-      const auto began = meleeParadeTiming->began;
+    if(swing && (paradeTiming->sequence!=swing->sequence || paradeTiming->origin!=swing->origin)) {
+      const auto began = paradeTiming->began;
       const double u = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
       const double v = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
       const float error = MeleeParry::timingSigmaMs(talent)*float(std::sqrt(-2.*std::log(u))*std::cos(2.*M_PI*v));
-      *meleeParadeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
+      *paradeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
       if(Bench::bodyTracing()) {
         const auto start = MeleeParry::paradeStartMs(now,swing->contact,talent,error,meleeParryLeadMs());
         Bench::bodyEvent(*this,currentTarget,"parade_timed",now,
@@ -257,14 +268,14 @@ bool Npc::implAttackBlock(uint64_t dt, WeaponState ws, bool parryAi, bool bodyOv
         }
       }
     if(swing)
-      meleeParadeTiming->contact = swing->contact;
-    const auto start = MeleeParry::paradeStartMs(now,meleeParadeTiming->contact,talent,meleeParadeTiming->errorMs,meleeParryLeadMs());
+      paradeTiming->contact = swing->contact;
+    const auto start = MeleeParry::paradeStartMs(now,paradeTiming->contact,talent,paradeTiming->errorMs,meleeParryLeadMs());
     if(now<start) {
       hold();
       return true;
       }
     }
-  if(!fghAlgo.isInFocusAngle(*this, *currentTarget)) {
+  if(!fightAlgo().isInFocusAngle(*this, *currentTarget)) {
     consumeAttackAction(bodyOverride);
     return true;
     }
@@ -327,7 +338,7 @@ bool Npc::implAttackStrike(uint64_t dt, FightAlgo::Action act, WeaponState ws, B
     return true;
     }
   //NOTE: FIGHT_DIST_CANCEL in scipts is often longer, than senses_range of npc
-  const auto sense = fghAlgo.isInFocusAngle(*this,*currentTarget,5.f);
+  const auto sense = fightAlgo().isInFocusAngle(*this,*currentTarget,5.f);
   nativeResolution.focus5 = sense;
   if(FightAlgo::resolveNative(act,nativeResolution)==FightAlgo::MV_TURN2HIT) {
     traceCombatGate("attack_turn_to_focus");
@@ -342,7 +353,7 @@ bool Npc::implAttackStrike(uint64_t dt, FightAlgo::Action act, WeaponState ws, B
 
   static const Anim ani[4] = {Anim::Attack, Anim::AttackL, Anim::AttackR};
   if((act!=FightAlgo::MV_ATTACK && bodyState()!=BS_RUN) &&
-     !fghAlgo.isInWRange(*this,*currentTarget,owner.rules())) {
+     !fightAlgo().isInWRange(*this,*currentTarget,owner.rules())) {
     consumeAttackAction(bodyOverride);
     return true;
     }
@@ -467,7 +478,7 @@ std::optional<bool> Npc::implAttackAiDodge(uint64_t dt, FightAlgo::Action act, W
     implTurnToFai(*currentTarget,dt);
     mvAlgo.tick(dt,MoveAlgo::WaitMove);
     };
-  if(!meleeAiDodgeTiming) {
+  if(!meleeCombat || !meleeCombat->aiDodgeTiming) {
     const auto* armor = invent.currentArmor();
     const auto kind = MeleeDodge::kind(armor ? std::optional<MeleeImpact::ArmorClass>(MeleeImpact::armorClass(armor->handle().protection[PROT_EDGE])) :
                                              std::optional<MeleeImpact::ArmorClass>());
@@ -485,17 +496,17 @@ std::optional<bool> Npc::implAttackAiDodge(uint64_t dt, FightAlgo::Action act, W
       if(!move)
         move = back;
       if(move)
-        meleeAiDodgeTiming = std::make_unique<MeleeAiDodgeTiming>(MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move});
+        ensureMeleeCombat().aiDodgeTiming = std::make_unique<MeleeAiDodgeTiming>(MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move});
       }
     }
   // With no usable clip execute the original jump back in caller, including its price.
-  if(!meleeAiDodgeTiming)
+  if(!meleeCombat || !meleeCombat->aiDodgeTiming)
     return std::nullopt;
-  if(!bodyOverride && !meleeAiDodgeStreak.allows(now)) {
+  if(!bodyOverride && !meleeCombat->aiDodgeStreak.allows(now)) {
     skip("streak");
     return true;
     }
-  auto& timing = *meleeAiDodgeTiming;
+  auto& timing = *meleeCombat->aiDodgeTiming;
   if(!allowStaminaAction("dodge",MeleeDodge::cost(timing.move.kind),true)) {
     if(bodyOverride) {
       // P30 falls back immediately; only native AI waits for dodge stamina.
@@ -527,7 +538,7 @@ std::optional<bool> Npc::implAttackAiDodge(uint64_t dt, FightAlgo::Action act, W
         return true;
         }
       }
-    if((swing || timing.sequence!=nullptr) && !fghAlgo.isInWRange(*currentTarget,*this,owner.rules())) {
+    if((swing || timing.sequence!=nullptr) && !fightAlgo().isInWRange(*currentTarget,*this,owner.rules())) {
       skip("out_of_reach");
       return true;
       }
@@ -565,7 +576,7 @@ std::optional<bool> Npc::implAttackAiDodge(uint64_t dt, FightAlgo::Action act, W
                           ",\"swing_ms\":"+std::to_string(timing.sequence ? swingMs : 0)+
                           ",\"contact_ms\":"+std::to_string(timing.sequence ? contactMs : 0));
     if(!bodyOverride)
-      meleeAiDodgeStreak.dodged(now);
+      ensureMeleeCombat().aiDodgeStreak.dodged(now);
     implFaiWait(visual.pose().animationTotalTime());
     consumeAttackAction(bodyOverride);
     }
@@ -582,7 +593,7 @@ bool Npc::implAttackJumpBack(uint64_t dt, FightAlgo::Action act, WeaponState ws,
     consumeAttackAction(bodyOverride);
     return true;
     }
-  if(!fghAlgo.isInFocusAngle(*this, *currentTarget) && !jmp) {
+  if(!fightAlgo().isInFocusAngle(*this, *currentTarget) && !jmp) {
     //NOTE: jump-back is ultimate defence, so better to use it only if npc face player directly
     consumeAttackAction(bodyOverride);
     aiState.loopNextTime = owner.tickCount(); // force ZS_MM_Attack_Loop call
@@ -611,8 +622,9 @@ bool Npc::implAttackMove(uint64_t dt, BodyState bs, bool bodyOverride) {
     return true;
     }
 
-  const bool prGRange = fghAlgo.isInGRange(*this, *currentTarget, owner.rules());
-  const bool prWRange = fghAlgo.isInWRange(*this, *currentTarget, owner.rules());
+  const auto& fa = fightAlgo();
+  const bool prGRange = fa.isInGRange(*this, *currentTarget, owner.rules());
+  const bool prWRange = fa.isInWRange(*this, *currentTarget, owner.rules());
   const auto prBs     = bs;
 
   const float distance = qDistTo(*currentTarget);
@@ -657,9 +669,9 @@ bool Npc::implAttackMove(uint64_t dt, BodyState bs, bool bodyOverride) {
     wayPath.clear();
     }
 
-  const bool isGRange = fghAlgo.isInGRange(*this, *currentTarget, owner.rules());
-  const bool isWRange = fghAlgo.isInWRange(*this, *currentTarget, owner.rules());
-  const bool isFocus  = fghAlgo.isInFocusAngle(*this, *currentTarget, 5.f);
+  const bool isGRange = fa.isInGRange(*this, *currentTarget, owner.rules());
+  const bool isWRange = fa.isInWRange(*this, *currentTarget, owner.rules());
+  const bool isFocus  = fa.isInFocusAngle(*this, *currentTarget, 5.f);
 
   if((isWRange || (isGRange!=prGRange) || prBs!=bodyStateMasked()) && isFocus) {
     visual.setAnimRotate(*this, 0);
@@ -685,20 +697,21 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
     return true;
     }
 
-  const auto act = bodyOverride ? bodyAction : fghAlgo.nextFromQueue(*this,*currentTarget,owner.rules());
-  if(act!=FightAlgo::MV_BLOCK)
-    meleeParadeTiming.reset();
+  const auto act = bodyOverride ? bodyAction : ensureFightAlgo().nextFromQueue(*this,*currentTarget,owner.rules());
+  if(act!=FightAlgo::MV_BLOCK && meleeCombat)
+    meleeCombat->paradeTiming.reset();
 
   // NOTE: in original-game, this behaviour seem to be hardcoded
   // test case: wolf jump-back quite often when close, but programmed to jump only if attacked
   // so far promoting wait to jump seem to work best
+  const auto& fa = fightAlgo();
   FightAlgo::ResolverState nativeResolution;
-  nativeResolution.inCloseup = fghAlgo.isInCloseupRange(*this,*currentTarget,owner.rules());
-  nativeResolution.focus30 = nativeResolution.inCloseup && fghAlgo.isInFocusAngle(*this,*currentTarget);
+  nativeResolution.inCloseup = fa.isInCloseupRange(*this,*currentTarget,owner.rules());
+  nativeResolution.focus30 = nativeResolution.inCloseup && fa.isInFocusAngle(*this,*currentTarget);
   const bool jmp = FightAlgo::resolveNative(FightAlgo::MV_WAIT,nativeResolution)==FightAlgo::MV_JUMPBACK;
   const bool jumpBack = act==FightAlgo::MV_JUMPBACK || ((act==FightAlgo::MV_WAIT || act==FightAlgo::MV_TURN) && jmp);
-  if(!jumpBack)
-    meleeAiDodgeTiming.reset();
+  if(!jumpBack && meleeCombat)
+    meleeCombat->aiDodgeTiming.reset();
 
   // vanilla behavior, required for orcs in G1 orcgraveyard
   if(ws==WeaponState::NoWeapon && isAiQueueEmpty() && canSwitchWeapon()) {
@@ -713,8 +726,8 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
     // Diagnostic effective primitives follow the native executor even when LOS makes the
     // separate shared policy mask invalid. Hidden geometry never enters capture features.
     auto resolver = nativeResolution;
-    resolver.focus5 = fghAlgo.isInFocusAngle(*this,*currentTarget,5.f);
-    resolver.inWRange = fghAlgo.isInWRange(*this,*currentTarget,owner.rules());
+    resolver.focus5 = fa.isInFocusAngle(*this,*currentTarget,5.f);
+    resolver.inWRange = fa.isInWRange(*this,*currentTarget,owner.rules());
     trajectoryEffective = FightAlgo::resolveNative(act,resolver);
     // Native TURN uses the same approach executor as MOVE outside weapon range. Inside
     // range that branch only rotates. Policy TurnToTarget uses TURN2HIT, so labels must
@@ -725,7 +738,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
       }
     }
   SimHooks::TrajectoryAttempt trajectory(*this,!bodyOverride,int(act),int(trajectoryEffective),
-                                         fghAlgo.traceChoiceId(),fghAlgo.traceParentInstruction(),fghAlgo.traceEntrySerial());
+                                         fa.traceChoiceId(),fa.traceParentInstruction(),fa.traceEntrySerial());
 
   if(act==FightAlgo::MV_BLOCK)
     return implAttackBlock(dt,ws,parryAi,bodyOverride);
@@ -768,7 +781,7 @@ bool Npc::canFinish(Npc& oth) {
   if(!oth.isUnconscious())
     return false;
 
-  if(!fghAlgo.isInFinishRange(*this,oth,owner.rules()))
+  if(!fightAlgo().isInFinishRange(*this,oth,owner.rules()))
     return false;
   return true;
   }
@@ -796,8 +809,8 @@ bool Npc::doAttack(Anim anim, BodyState bs) {
   const auto result = [&](bool accepted) {
     if(accepted && isUsingItemInHand())
       interruptItemUse(bs==BS_PARADE ? "parade" : "attack");
-    if(accepted && (bs==BS_HIT || bs==BS_PARADE))
-      meleeAiDodgeStreak.reset();
+    if(accepted && (bs==BS_HIT || bs==BS_PARADE) && meleeCombat)
+      meleeCombat->aiDodgeStreak.reset();
     if(accepted && costsStamina && staminaBefore!=meleeStaminaIdentity(visual.pose(),owner.tickCount()))
       spendStamina("attack",meleeAttackCost());
     if(accepted && bs==BS_PARADE)
@@ -823,7 +836,7 @@ bool Npc::doAttack(Anim anim, BodyState bs) {
   // decides the hit and the damage as for any blow; only the unconscious are finished off.
   if(isMeleeDownStrike(anim,weaponSt))
     if(visual.continueCombo(*this,Anim::AttackFinish,bs,weaponSt,wlk)!=nullptr) {
-      meleeDownStrike = true;
+      ensureMeleeCombat().downStrike = true;
       return result(true);
       }
   if(auto sq = visual.continueCombo(*this,anim,bs,weaponSt,wlk)) {
@@ -854,14 +867,14 @@ bool Npc::isFinishSequence(const Animation::Sequence& seq) {
 
 bool Npc::isMeleeDownStrike(Anim anim, WeaponState ws) const {
   // lying, not yet rising: one who gets up is met by the ordinary blows at his height
-  if(!Settings::physicsFlags().meleePhysicsHits || currentTarget==nullptr || !currentTarget->meleeKnockdown ||
-     currentTarget->meleeRiseTick!=0)
+  if(!Settings::physicsFlags().meleePhysicsHits || currentTarget==nullptr || !currentTarget->isMeleeKnockedDown() ||
+     (currentTarget->meleeCombat && currentTarget->meleeCombat->riseTick!=0))
     return false;
   if(ws!=WeaponState::W1H && ws!=WeaponState::W2H)
     return false;
   if(anim!=Anim::Attack && anim!=Anim::AttackL && anim!=Anim::AttackR)
     return false;
-  return fghAlgo.isInFinishRange(*this,*currentTarget,owner.rules());
+  return fightAlgo().isInFinishRange(*this,*currentTarget,owner.rules());
   }
 
 bool Npc::finishingMove() {

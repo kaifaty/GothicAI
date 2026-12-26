@@ -260,7 +260,7 @@ void MoveAlgo::tick(uint64_t dt, MvFlags moveFlg) {
           to.y=0.f;
           const float distance=to.length();
           if(Tempest::Vec3::dotProduct(delta,to)>0.f) {
-            const float gap=distance-.75f*npc.fghAlgo.baseDistance(npc,*opponent,npc.world().rules());
+            const float gap=distance-.75f*npc.fightAlgo().baseDistance(npc,*opponent,npc.world().rules());
             delta*=std::clamp(gap/delta.length(),0.f,1.f);
             }
           }

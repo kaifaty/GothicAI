@@ -100,7 +100,7 @@ bool Npc::implTurnAway(const Npc &oth, uint64_t dt) {
   }
 
 bool Npc::implTurnToFai(const Npc& oth, uint64_t dt) {
-  if(meleeAiSpecial==MeleeAi::Special::Charge && isMeleeChargeReleasing())
+  if(isMeleeAiCharge() && isMeleeChargeReleasing())
     return false;
   if(&oth==this || oth.isDown())
     return false;

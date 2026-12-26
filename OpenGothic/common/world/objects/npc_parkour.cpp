@@ -183,8 +183,10 @@ void Npc::exitParkourToLocomotion(bool blend) {
     } else {
     stopParkourSkillpacks(blend);
     }
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity    = {};
+  if(ragdollState) {
+    ragdollState->hasLastPosition = false;
+    ragdollState->lastVelocity    = {};
+    }
   mvAlgo.clearSpeed();
   durtyTranform = TR_Pos | TR_Rot | TR_Scale;
   Log::i("[parkour] hybrid exit to locomotion at pos=(",

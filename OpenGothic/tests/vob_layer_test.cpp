@@ -1340,7 +1340,7 @@ struct WorldDataContract {
       loadWorld(data,worldMesh,"TEST.ZEN");
       require(data.scene.size()==5 && data.scene.back()->name=="late-mesh" && VobLayer::isAdded(*data.scene.back()),
               "fresh Resources accepts the mesh entry and applies the layer");
-      resources.baseFingerprint="particle-height-contract";
+      resources.baseFingerprint=std::string(64,'0');
       const auto originalFingerprint=Resources::wayHeightInputs("TEST.ZEN").contentFingerprint;
       require(!originalFingerprint.empty(),"height fingerprint is available for the fixture content");
       const auto particles=fixture.content/"particles.d/height-input.json";
@@ -1456,9 +1456,7 @@ struct WorldDataContract {
         require(foundRemoved && foundMoved,"real base lacks a static model or effect leaf");
         require(foundLamp,"real base must contain a lamp");
         }
-      if(phase==0) setenv("OPENGOTHIC_VOB_STREAMING","components",1);
       gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
-      if(phase==0) unsetenv("OPENGOTHIC_VOB_STREAMING");
       auto& world=*gothic.world();
       if(phase==0) {
         vobTrees(fixture,resources,world);

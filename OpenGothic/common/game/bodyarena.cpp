@@ -224,7 +224,7 @@ void BodyArena::setup(World& world, Npc& player) {
     npc->visual.setToFightMode(twoHanded ? WeaponState::W2H : WeaponState::W1H);
     npc->invent.switchActiveWeapon(*npc,1); npc->hnpc->weapon=twoHanded ? 4 : 3; npc->updateWeaponSkeleton();
     npc->waitTime=npc->aniWaitTime=npc->faiWaitTime=npc->outWaitTime=0;
-    npc->fghAlgo.onClearTarget(); npc->setAnimRotate(0); npc->setAnim(Npc::Anim::Idle);
+    npc->clearFightAlgoTarget(); npc->setAnimRotate(0); npc->setAnim(Npc::Anim::Idle);
     npc->setPosition(positions[role^s.config.side]);
     }
   const auto place=[&](const Vec3& first,const Vec3& second) {
@@ -453,7 +453,7 @@ std::string BodyArena::actorJson(Npc& actor, unsigned i) {
       << ",\"ai_queue_size\":" << actor.aiQueue.size() << ",\"ai_overlay_queue_size\":" << (actor.aiQueueOverlay ? actor.aiQueueOverlay->size() : size_t(0))
       << ",\"fight_queue\":[";
   bool comma=false;
-  for(auto primitive:actor.fghAlgo.queueSnapshot()) { if(comma) out << ','; comma=true; out << unsigned(primitive); }
+  for(auto primitive:actor.fightAlgo().queueSnapshot()) { if(comma) out << ','; comma=true; out << unsigned(primitive); }
   out << "],\"primitive\":" << body.primitive << ",\"waits_ms\":{\"fai\":" << remaining(actor.faiWaitTime,now)
       << ",\"ani\":" << remaining(actor.aniWaitTime,now) << ",\"ai\":" << remaining(actor.waitTime,now)
       << ",\"output\":" << remaining(actor.outWaitTime,now) << '}'

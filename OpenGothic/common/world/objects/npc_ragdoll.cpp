@@ -54,12 +54,12 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     return false;
   if(ragdoll) {
     ragdoll->addImpulse(impulseNs,culprit);
-    bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+    ensureRagdollState().bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
     }
   if(!isDown() && isHuman() && isInParkourTraversal()) {
     if(interruptTraversalToRagdoll(culprit,nullptr,-1,nullptr,&impulseNs)) {
-      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      ensureRagdollState().bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
       return true;
       }
     }
@@ -70,29 +70,31 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
      !isInWater() && !mvAlgo.isSwim() && !mvAlgo.isDive()) {
     const float horizNs = std::hypot(impulseNs.x, impulseNs.z);
     if(horizNs >= 90.f && horizNs <= 450.f && triggerParkourPushRecovery(impulseNs)) {
-      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      ensureRagdollState().bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
       return true;
       }
     }
   if(isDown()) {
-    pendingSpellImpulse += impulseNs;
-    spellImpulseCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+    auto& rs = ensureRagdollState();
+    rs.pendingSpellImpulse += impulseNs;
+    rs.spellImpulseCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
     }
   updateRagdollQuestAnchor();
   if(!mvAlgo.addSpellImpulse(impulseNs,physicsMass(),reaction))
     return false;
-  spellImpulseCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
-  bodyImpactLaunchCulprit=spellImpulseCulprit;
-  bodyImpactSpellFlight=true;
+  auto& rs = ensureRagdollState();
+  rs.spellImpulseCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+  rs.bodyImpactLaunchCulprit = rs.spellImpulseCulprit;
+  rs.bodyImpactSpellFlight = true;
   if(living)
     living->setNoiseCulprit(culprit);
-  if(!isPlayer() && isHuman() && ragdollQuestReturn.hasAnchor &&
+  if(!isPlayer() && isHuman() && rs.questReturn.hasAnchor &&
      Settings::physicsFlags().questGuard) {
-    if(!ragdollQuestReturn.armed)
-      ragdollQuestReturn.hazards = 0;
-    ragdollQuestReturn.armed = true;
-    ragdollQuestSpellThrow = true;
+    if(!rs.questReturn.armed)
+      rs.questReturn.hazards = 0;
+    rs.questReturn.armed = true;
+    rs.questSpellThrow = true;
     }
   owner.noteNpcRagdollPrepare(*this);
   return true;
@@ -161,9 +163,11 @@ void Npc::setLogicalPhysics(bool logical) {
   if(isLiveRagdollFall() && !isDown()) {
     releaseRagdoll(false);
     clearRagdollDormant();
-    meleeKnockdown=false;
+    if(meleeCombat)
+      meleeCombat->knockdown=false;
     highFallRagdoll=false;
-    ragdollRecovering=false;
+    if(ragdollState)
+      ragdollState->recovering=false;
     }
   if(meleeShadow && meleeShadow->window && !isDown()) {
     resolveMeleeContacts();
@@ -187,14 +191,17 @@ void Npc::suspendRagdoll() {
   // Removed/invalid NPCs can survive until world unload and still receive a
   // transform update at deadPoint. Keep that update out of shadow physics.
   meleeShadowSuspended = true;
-  meleeFighter = {};
+  if(meleeCombat)
+    meleeCombat->fighter = {};
   clearMeleeShadow();
-  pendingSpellImpulse = {};
-  spellImpulseCulprit.reset();
+  if(ragdollState) {
+    ragdollState->pendingSpellImpulse = {};
+    ragdollState->spellImpulseCulprit.reset();
+    ragdollState->arrowImpacts.clear();
+    ragdollState->hasLastPosition = false;
+    ragdollState->lastVelocity = {};
+    }
   living.reset();
-  clearArrowImpacts();
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
   const bool hadBody = ragdoll!=nullptr;
   if(hadBody)
     ensureRagdollState().dormant = ragdoll->state();
@@ -220,13 +227,13 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
       velocity *= 5000.f/speed;
     } else {
     const auto now = owner.tickCount();
-    if(ragdollHasLastPosition && now>=ragdollLastTick && now-ragdollLastTick<=250) {
+    if(ragdollState && ragdollState->hasLastPosition && now>=ragdollState->lastTick && now-ragdollState->lastTick<=250) {
       // A hit before this NPC's tick, or immediately after the world tick, leaves its root at
       // the last live sample. Carry that sample's velocity instead of treating it as a stop.
-      velocity = ragdollLastVelocity;
-      const auto delta = position()-ragdollLastPosition;
-      if(now>ragdollLastTick && delta.length()>0.f)
-        velocity = delta*(1000.f/float(now-ragdollLastTick));
+      velocity = ragdollState->lastVelocity;
+      const auto delta = position()-ragdollState->lastPosition;
+      if(now>ragdollState->lastTick && delta.length()>0.f)
+        velocity = delta*(1000.f/float(now-ragdollState->lastTick));
       const float speed = velocity.length();
       if(!std::isfinite(speed))
         velocity = {}; else if(speed>3000.f)
@@ -248,18 +255,19 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
   owner.noteNpcRagdoll(*this,true);
   owner.noteNpcRagdollPrepare(*this);
   ragdoll->setNpc(this);
-  if(const auto culprit = spellImpulseCulprit.lock())
+  auto& rs = ensureRagdollState();
+  if(const auto culprit = rs.spellImpulseCulprit.lock())
     ragdoll->setNoiseCulprit(owner.rules().findNpc(culprit.get()));
   dispatchArrowPhysics(*ragdoll);
-  if(Settings::physicsFlags().spellPhysics && pendingSpellImpulse.quadLength()>0.f) {
-    const auto culprit = spellImpulseCulprit.lock();
-    ragdoll->addImpulse(pendingSpellImpulse,owner.rules().findNpc(culprit.get()));
+  if(Settings::physicsFlags().spellPhysics && rs.pendingSpellImpulse.quadLength()>0.f) {
+    const auto culprit = rs.spellImpulseCulprit.lock();
+    ragdoll->addImpulse(rs.pendingSpellImpulse,owner.rules().findNpc(culprit.get()));
     }
-  pendingSpellImpulse = {};
-  spellImpulseCulprit.reset();
+  rs.pendingSpellImpulse = {};
+  rs.spellImpulseCulprit.reset();
   visual.pose().clearGaze();
-  ragdollStartTick = owner.tickCount();
-  ensureRagdollState().getupBlockedTick = 0;
+  rs.startTick = owner.tickCount();
+  rs.getupBlockedTick = 0;
   physic.setEnable(false);
   mvAlgo.takeRagdollControl();
   syncRagdoll();
@@ -293,15 +301,16 @@ bool Npc::recoverRagdoll(bool force) {
   const bool inPreGetup = ragdoll->preGetupActive();
   if(!force && !returnToAnchor && inPreGetup && !ragdoll->preGetupReady())
     return false;
+  const uint64_t startTick = ragdollState ? ragdollState->startTick : 0;
   if(!force && !returnToAnchor && !inPreGetup &&
-     !ragdoll->isSleeping() && (owner.tickCount()-ragdollStartTick<500 || !ragdoll->settled()))
+     !ragdoll->isSleeping() && (owner.tickCount()-startTick<500 || !ragdoll->settled()))
     return false;
 
   // Under a low roof or in a chink a person lies until there is room to stand near, but not for ever.
   constexpr uint64_t RoomWait = 3000, RoomCheck = 250;
-  auto&      rs  = ensureRagdollState();
+  auto&      roomState  = ensureRagdollState();
   const auto now = owner.tickCount();
-  if(!returnToAnchor && rs.getupBlockedTick!=0 && now<rs.getupCheckTick)
+  if(!returnToAnchor && roomState.getupBlockedTick!=0 && now<roomState.getupCheckTick)
     return false;
   const bool onBack = ragdoll->onBack();
   const auto pelvis = ragdoll->pelvisTransform();
@@ -309,25 +318,26 @@ bool Npc::recoverRagdoll(bool force) {
   Vec3       at     = place.at;
   // A timed live get-up must not release the body into a ravine before the
   // usual ten-metre hazard has had time to arm the quest return.
-  if(isLiveRagdollFall() && !place.floor && ragdollQuestReturn.armed &&
-     ragdollQuestReturn.hasAnchor && Settings::physicsFlags().questGuard && !isPlayer()) {
-    ragdollQuestReturn.hazards |= RagdollSave::QuestReturn::fell;
+  if(isLiveRagdollFall() && !place.floor && roomState.questReturn.armed &&
+     roomState.questReturn.hasAnchor && Settings::physicsFlags().questGuard && !isPlayer()) {
+    roomState.questReturn.hazards |= RagdollSave::QuestReturn::fell;
     returnToAnchor = true;
     }
 
   if(!returnToAnchor && !place.room) {
-    if(rs.getupBlockedTick==0)
-      rs.getupBlockedTick = now;
-    if(now-rs.getupBlockedTick<RoomWait) {
-      rs.getupCheckTick = now+RoomCheck;
+    if(roomState.getupBlockedTick==0)
+      roomState.getupBlockedTick = now;
+    if(now-roomState.getupBlockedTick<RoomWait) {
+      roomState.getupCheckTick = now+RoomCheck;
       return false;
       }
     }
 
   if(returnToAnchor) {
-    ragdollQuestFrom = position();
-    at = ragdollQuestReturn.anchor;
-    ++ragdollQuestReturns;
+    auto& rs = ensureRagdollState();
+    rs.questFrom = position();
+    at = rs.questReturn.anchor;
+    ++rs.questReturns;
     }
 
   // Sample frame 0 of the get-up clip once (used for both Stage 5 Pre-Getup motor tuck and yaw alignment).
@@ -376,7 +386,7 @@ bool Npc::recoverRagdoll(bool force) {
 
   // Rebase the animated frame while the physical overlay still holds the shown pose.
   if(returnToAnchor) {
-    angle = ragdollQuestReturn.angle;
+    angle = ensureRagdollState().questReturn.angle;
     } else {
     Vec3 bodyAxisXZ;
     if(ragdoll->lyingAxisXZ(bodyAxisXZ)) {
@@ -444,11 +454,12 @@ bool Npc::recoverRagdoll(bool force) {
   // Do not interpolate a world-space corpse pose across the whole ravine (or override Layer 2A blend).
   releaseRagdoll(!returnToAnchor && !usedLayer2A);
   clearRagdollDormant();
+  auto& rs = ensureRagdollState();
   if(!returnToAnchor)
-    ragdollQuestReturn.armed = false;
-  ragdollRecovering = !usedLayer2A;
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
+    rs.questReturn.armed = false;
+  rs.recovering = !usedLayer2A;
+  rs.hasLastPosition = false;
+  rs.lastVelocity = {};
   mvAlgo.clearSpeed();
   durtyTranform = TR_Pos|TR_Rot|TR_Scale;
   return true;
@@ -456,7 +467,7 @@ bool Npc::recoverRagdoll(bool force) {
 
 void Npc::updateRagdollQuestAnchor(bool checkedNotSimplified) {
   const auto now = owner.tickCount();
-  if(ragdollQuestSampleTick!=0 && now>=ragdollQuestSampleTick && now-ragdollQuestSampleTick<250)
+  if(ragdollState && ragdollState->questSampleTick!=0 && now>=ragdollState->questSampleTick && now-ragdollState->questSampleTick<250)
     return;
   if(!checkedNotSimplified && usesSimplifiedMovement())
     return;
@@ -466,77 +477,81 @@ void Npc::updateRagdollQuestAnchor(bool checkedNotSimplified) {
     return;
   const auto& physFlags = Settings::physicsFlags();
   if(isPlayer() || !isHuman() || isDown() || ragdoll || interactive()!=nullptr ||
-     ragdollQuestReturn.armed ||
+     isRagdollQuestArmed() ||
      !physFlags.questGuard ||
      (!physFlags.ragdoll && !physFlags.meleePosture) || mvAlgo.state()!=MoveAlgo::Run)
     return;
-  ragdollQuestSampleTick = now;
+  auto& rs = ensureRagdollState();
+  rs.questSampleTick = now;
   const auto at = position();
-  if(ragdollQuestHasSamplePos && (at-ragdollQuestSamplePos).quadLength()<1.f) {
-    if(ragdollQuestReturn.hasAnchor)
-      ragdollQuestReturn.angle = angle;
+  if(rs.questHasSamplePos && (at-rs.questSamplePos).quadLength()<1.f) {
+    if(rs.questReturn.hasAnchor)
+      rs.questReturn.angle = angle;
     return;
     }
-  ragdollQuestSamplePos = at;
-  ragdollQuestHasSamplePos = true;
+  rs.questSamplePos = at;
+  rs.questHasSamplePos = true;
   const auto floor = owner.physic()->landRay(at+Vec3(0,15,0),45.f);
   if(!floor.hasCol || floor.n.y<0.7f || std::abs(floor.v.y-at.y)>30.f)
     return;
   const auto water = owner.physic()->waterRay(at,15.f);
   if(water.hasCol)
     return;
-  ragdollQuestReturn.anchor = {at.x,floor.v.y,at.z};
-  ragdollQuestReturn.angle = angle;
-  ragdollQuestReturn.hasAnchor = true;
+  rs.questReturn.anchor = {at.x,floor.v.y,at.z};
+  rs.questReturn.angle = angle;
+  rs.questReturn.hasAnchor = true;
   }
 
 bool Npc::needsRagdollQuestReturn() const {
-  return ragdollQuestReturn.armed && ragdollQuestReturn.hasAnchor && ragdollQuestReturn.hazards!=0 &&
+  return ragdollState && ragdollState->questReturn.armed && ragdollState->questReturn.hasAnchor &&
+         ragdollState->questReturn.hazards!=0 &&
          !isPlayer() && isHuman() && !isDead() && Settings::physicsFlags().questGuard;
   }
 
 void Npc::checkRagdollQuestHazard() {
-  if(!ragdollQuestReturn.armed || !Settings::physicsFlags().questGuard)
+  if(!ragdollState || !ragdollState->questReturn.armed || !Settings::physicsFlags().questGuard)
     return;
+  auto& qr = ragdollState->questReturn;
   auto at = position();
   if(ragdoll) {
     const auto pelvis = ragdoll->pelvisTransform();
     at = Vec3(pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2));
     }
-  if(at.y<ragdollQuestReturn.anchor.y-RagdollSave::QuestReturn::maxFall)
-    ragdollQuestReturn.hazards |= RagdollSave::QuestReturn::fell;
-  if((ragdollQuestReturn.hazards & RagdollSave::QuestReturn::water)==0) {
+  if(at.y<qr.anchor.y-RagdollSave::QuestReturn::maxFall)
+    qr.hazards |= RagdollSave::QuestReturn::fell;
+  if((qr.hazards & RagdollSave::QuestReturn::water)==0) {
     const auto water = owner.physic()->waterRay(at,60.f);
     if(water.hasCol) {
       // The padded water ray can start below a dry bank or bridge. A solid
       // support between the pelvis and that lower surface keeps the body dry.
       const auto support = water.wdepth<at.y ? owner.physic()->landRay(at,at.y-water.wdepth) : DynamicWorld::RayLandResult();
       if(!support.hasCol || support.v.y<=water.wdepth)
-        ragdollQuestReturn.hazards |= RagdollSave::QuestReturn::water;
+        qr.hazards |= RagdollSave::QuestReturn::water;
       }
     }
   }
 
 bool Npc::recoverSpellThrow() {
-  if(!ragdollQuestSpellThrow || ragdoll || isDown() || !ragdollQuestReturn.armed)
+  if(!ragdollState || !ragdollState->questSpellThrow || ragdoll || isDown() || !ragdollState->questReturn.armed)
     return false;
   checkRagdollQuestHazard();
   const bool returnToAnchor = needsRagdollQuestReturn();
-  ragdollQuestReturn.armed = false;
-  ragdollQuestSpellThrow = false;
+  auto& rs = *ragdollState;
+  rs.questReturn.armed = false;
+  rs.questSpellThrow = false;
   if(!returnToAnchor)
     return false;
-  ragdollQuestFrom = position();
-  ++ragdollQuestReturns;
-  angle = ragdollQuestReturn.angle;
-  const auto at = ragdollQuestReturn.anchor;
+  rs.questFrom = position();
+  ++rs.questReturns;
+  angle = rs.questReturn.angle;
+  const auto at = rs.questReturn.anchor;
   setViewPosition(at);
   physic.setPosition(at);
   living.reset();
   clearArrowImpacts();
   mvAlgo.takeRagdollControl();
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
+  rs.hasLastPosition = false;
+  rs.lastVelocity = {};
   setAnim(Anim::Idle);
   durtyTranform = TR_Pos|TR_Rot|TR_Scale;
   return true;
@@ -570,37 +585,39 @@ bool Npc::canParkRagdollPrepare() const {
   if(benchRig)
     return false;
   return !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
-         !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall() &&
+         !isRagdollQuestArmed() && !isRagdollQuestSpellThrow() && !hasArrowImpacts() && !isLiveRagdollFall() &&
          !living && !spellFrozen() && !livingWasFrozen && !isMeleeFighter() &&
          !SimHooks::navDemosFullSimulation(*this);
   }
 
 void Npc::prepareRagdollImpl() {
   if(simTier()==NpcSimTier::Simplified && !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
-     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall())
+     !isRagdollQuestArmed() && !isRagdollQuestSpellThrow() && !hasArrowImpacts() && !isLiveRagdollFall())
     return;
   const auto& physFlags = Settings::physicsFlags();
-  if(!isDown() || !physFlags.spellPhysics)
-    pendingSpellImpulse = {};
-  if(!physFlags.spellPhysics || (!isDown() && !isInAir()))
-    spellImpulseCulprit.reset();
+  if(ragdollState) {
+    if(!isDown() || !physFlags.spellPhysics)
+      ragdollState->pendingSpellImpulse = {};
+    if(!physFlags.spellPhysics || (!isDown() && !isInAir()))
+      ragdollState->spellImpulseCulprit.reset();
+    }
   if(!physFlags.arrowSticking)
     visual.clearStuckArrows();
   if(!physFlags.arrowPhysics)
     clearArrowImpacts();
-  if(!ragdollQuestSpellThrow && !ragdoll && !isDown() &&
-     ragdollQuestReturn.armed && ragdollQuestReturn.hazards!=0) {
+  if(ragdollState && !ragdollState->questSpellThrow && !ragdoll && !isDown() &&
+     ragdollState->questReturn.armed && ragdollState->questReturn.hazards!=0) {
     if(!needsRagdollQuestReturn()) {
-      ragdollQuestReturn.armed = false;
+      ragdollState->questReturn.armed = false;
       }
     else if(visual.pose().isStanding()) {
       // Finish at the dry point too: get-up root motion must not carry a quest
       // NPC straight over the same edge again. 'armed' also survives a mid-rise save.
-      const auto at = ragdollQuestReturn.anchor;
+      const auto at = ragdollState->questReturn.anchor;
       setViewPosition(at);
       physic.setPosition(at);
       mvAlgo.clearSpeed();
-      ragdollQuestReturn.armed = false;
+      ragdollState->questReturn.armed = false;
       }
     }
   updateRagdollQuestAnchor(true);
@@ -610,9 +627,9 @@ void Npc::prepareRagdollImpl() {
   if(!enabled) {
     if(isDown())
       clearArrowImpacts();
-    if(ragdollHasLastPosition) {
-      ragdollHasLastPosition = false;
-      ragdollLastVelocity = {};
+    if(ragdollState && ragdollState->hasLastPosition) {
+      ragdollState->hasLastPosition = false;
+      ragdollState->lastVelocity = {};
       }
     if(ragdoll) {
       ensureRagdollState().dormant = ragdoll->state();
@@ -635,37 +652,42 @@ void Npc::prepareRagdollImpl() {
       if(hasRagdollDormant())
         physic.setEnable(true);
       clearRagdollDormant();
-      ragdollLegacyDown = false;
-      ragdollRecovering = false;
+      if(ragdollState) {
+        ragdollState->legacyDown = false;
+        ragdollState->recovering = false;
+        }
       }
     return;
     }
   if(!isDown()) {
-    ragdollLegacyDown = false;
+    if(ragdollState)
+      ragdollState->legacyDown = false;
     clearRagdollDormant();
     if(ragdoll)
       recoverRagdoll();
     else {
-      ragdollRecovering = false;
+      if(ragdollState)
+        ragdollState->recovering = false;
       if(!physic.isEnabled())
         physic.setEnable(true);
       }
+    auto& rs = ensureRagdollState();
     const auto now = owner.tickCount();
-    if(ragdollHasLastPosition && now>ragdollLastTick && now-ragdollLastTick<=250) {
-      ragdollLastVelocity = (position()-ragdollLastPosition)*(1000.f/float(now-ragdollLastTick));
-      const float speed = ragdollLastVelocity.length();
+    if(rs.hasLastPosition && now>rs.lastTick && now-rs.lastTick<=250) {
+      rs.lastVelocity = (position()-rs.lastPosition)*(1000.f/float(now-rs.lastTick));
+      const float speed = rs.lastVelocity.length();
       if(!std::isfinite(speed))
-        ragdollLastVelocity = {}; else if(speed>3000.f)
-        ragdollLastVelocity *= 3000.f/speed;
-      } else if(!ragdollHasLastPosition || now!=ragdollLastTick) {
-      ragdollLastVelocity = {};
+        rs.lastVelocity = {}; else if(speed>3000.f)
+        rs.lastVelocity *= 3000.f/speed;
+      } else if(!rs.hasLastPosition || now!=rs.lastTick) {
+      rs.lastVelocity = {};
       }
-    ragdollLastPosition = position();
-    ragdollLastTick = now;
-    ragdollHasLastPosition = true;
+    rs.lastPosition = position();
+    rs.lastTick = now;
+    rs.hasLastPosition = true;
     return;
     }
-  if(ragdoll || ragdollLegacyDown || (ragdollRecovering && !hasRagdollDormant())) {
+  if(ragdoll || isRagdollLegacyDown() || (isRagdollRecovering() && !hasRagdollDormant())) {
     if(ragdoll)
       dispatchArrowPhysics(*ragdoll);
     else
@@ -673,7 +695,7 @@ void Npc::prepareRagdollImpl() {
     return;
     }
   if(!createRagdoll()) {
-    ragdollLegacyDown = true;
+    ensureRagdollState().legacyDown = true;
     clearArrowImpacts();
     Log::e("ragdoll: unsupported skeleton or body state for ",displayName());
     }
@@ -764,8 +786,9 @@ void Npc::prepareLivingBodyImpl() {
       if(!living->configureBench(benchMode==MeleeBenchMode::Full ? Ragdoll::BenchMode::Full : Ragdoll::BenchMode::Chain,
                                 meleeBenchDynamicPelvis ? Ragdoll::BenchPelvis::Dynamic : Ragdoll::BenchPelvis::Kinematic))
         throw std::runtime_error("melee benchmark motor configuration failed");
-    if(const auto culprit = spellImpulseCulprit.lock())
-      living->setNoiseCulprit(owner.rules().findNpc(culprit.get()));
+    if(ragdollState)
+      if(const auto culprit = ragdollState->spellImpulseCulprit.lock())
+        living->setNoiseCulprit(owner.rules().findNpc(culprit.get()));
     }
   else
     livingRetryTick = owner.tickCount()+1000;
@@ -870,7 +893,7 @@ bool Npc::tryStartHighFallRagdoll(const Vec3& fallSpeedCmMs, float heightCm) {
                                       physic.isEnabled(),!usesSimplifiedMovement(),
                                       heightCm,mvAlgo.falldownHeight()))
     return false;
-  if(ragdoll || meleeKnockdown || highFallRagdoll || spellFrozen() || spellWhirling() || interactive()!=nullptr)
+  if(ragdoll || isMeleeKnockedDown() || highFallRagdoll || spellFrozen() || spellWhirling() || interactive()!=nullptr)
     return false;
 
   // Capture entry kinematics by value before any cleanup/createRagdoll zeroes mvAlgo.fallSpeed.
@@ -882,11 +905,14 @@ bool Npc::tryStartHighFallRagdoll(const Vec3& fallSpeedCmMs, float heightCm) {
   setInteraction(nullptr,true);
   attachToPoint(nullptr);
   updateRagdollQuestAnchor();
-  const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
-  ragdollQuestReturn.armed = !isPlayer() && flags.questGuard && ragdollQuestReturn.hasAnchor;
-  ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-  if(ragdollQuestReturn.armed)
-    owner.noteNpcRagdollPrepare(*this);
+  if(ragdollState) {
+    auto& qr = ragdollState->questReturn;
+    const auto hazards = qr.armed ? qr.hazards : uint8_t(0);
+    qr.armed = !isPlayer() && flags.questGuard && qr.hasAnchor;
+    qr.hazards = qr.armed ? hazards : 0;
+    if(qr.armed)
+      owner.noteNpcRagdollPrepare(*this);
+    }
   living.reset();
   finishMeleeShadowSwing(true);
 
@@ -902,7 +928,8 @@ bool Npc::tryStartHighFallRagdoll(const Vec3& fallSpeedCmMs, float heightCm) {
   hf.startTick    = owner.tickCount();
   highFallRagdoll = true;
   endMeleeStun("high_fall");
-  meleeParadeOrigin.reset();
+  if(meleeCombat)
+    meleeCombat->paradeOrigin.reset();
   // Keep an ordinary live animation underneath so a save mid-fall loads cleanly.
   visual.pose().stopAllAnim();
   setAnim(Anim::Idle);
@@ -935,7 +962,8 @@ bool Npc::tickHighFallRagdoll(uint64_t dt) {
   const auto now = owner.tickCount();
   lastEventTime = now;
   visual.processLayers(owner);
-  auto& hf = ensureRagdollState().highFall;
+  auto& rs = ensureRagdollState();
+  auto& hf = rs.highFall;
   const bool enabled = Settings::physicsFlags().highFallRagdoll && Settings::physicsFlags().ragdoll;
 
   if(ragdoll) {
@@ -959,8 +987,8 @@ bool Npc::tickHighFallRagdoll(uint64_t dt) {
         finishRagdollBrace("water");
         releaseRagdoll(false);
         highFallRagdoll   = false;
-        ragdollRecovering = false;
-        bodyImpactSpellFlight = false;
+        rs.recovering = false;
+        rs.bodyImpactSpellFlight = false;
         setViewPosition({pelvisPos.x,swimY,pelvisPos.z});
         physic.setPosition({pelvisPos.x,swimY,pelvisPos.z});
         visual.setObjMatrix(mkPositionMatrix(),false);
@@ -980,7 +1008,7 @@ bool Npc::tickHighFallRagdoll(uint64_t dt) {
     if(!hf.landed && ragdoll) {
       checkRagdollQuestHazard();
       if(needsRagdollQuestReturn()) {
-        bodyImpactSpellFlight = false;
+        rs.bodyImpactSpellFlight = false;
         hf.landed   = true;
         hf.landTick = now;
         recoverRagdoll(true);
@@ -1007,8 +1035,8 @@ bool Npc::tickHighFallRagdoll(uint64_t dt) {
               hf.entryY,landY,DynamicWorld::gravity);
           const auto    dmg      = owner.rules().damageFall(*this,vanillaSpeed);
           const int32_t hpBefore = attribute(ATR_HITPOINTS);
-          if(bodyImpactSpellFlight) {
-            bodyImpactSpellFlight = false;
+          if(rs.bodyImpactSpellFlight) {
+            rs.bodyImpactSpellFlight = false;
             if(auto* culprit = bodyImpactCulprit(); culprit!=nullptr && dmg.hasHit && dmg.value>=hpBefore) {
               lastHit      = culprit;
               currentOther = culprit;
@@ -1070,8 +1098,8 @@ bool Npc::tickHighFallRagdoll(uint64_t dt) {
         visual.pose().stopAllAnim();
         setAnim(Anim::Idle);
         }
-      highFallRagdoll   = false;
-      ragdollRecovering = false;
+      highFallRagdoll = false;
+      rs.recovering   = false;
       return false;
       }
     mvAlgo.tick(dt,MoveAlgo::WaitMove);

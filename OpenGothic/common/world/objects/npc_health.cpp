@@ -54,29 +54,37 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
     }
   endMeleeAiSpecial();
   const bool wasDead = isDead();
-  meleeChargePhase = ChargePhase::None;
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
   endMeleeStun("death");
-  meleeParadeOrigin.reset();
-  meleeKnockdown = false;
+  if(meleeCombat) {
+    meleeCombat->chargePhase = ChargePhase::None;
+    meleeCombat->chargeMult = 1.f;
+    meleeCombat->chargeReleased = false;
+    meleeCombat->paradeOrigin.reset();
+    meleeCombat->knockdown = false;
+    meleeCombat->slowSince = 0;
+    meleeCombat->posture.reset();
+    }
   highFallRagdoll = false;
   mvAlgo.cancelTraversal();
-  meleeSlowSince = 0;
-  meleePosture.reset();
   living.reset();
-  ragdollQuestSpellThrow = false;
+  if(ragdollState)
+    ragdollState->questSpellThrow = false;
   if(!isDown()) {
     updateRagdollQuestAnchor();
-    const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
-    ragdollQuestReturn.armed = !death && !isPlayer() && isHuman() &&
-        Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
-    ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-    clearRagdollDormant();
+    if(ragdollState) {
+      auto& qr = ragdollState->questReturn;
+      const auto hazards = qr.armed ? qr.hazards : uint8_t(0);
+      qr.armed = !death && !isPlayer() && isHuman() &&
+          Settings::physicsFlags().questGuard && qr.hasAnchor;
+      qr.hazards = qr.armed ? hazards : 0;
+      ragdollState->dormant.reset();
+      }
     }
   owner.noteNpcRagdollPrepare(*this);
-  ragdollLegacyDown = false;
-  ragdollRecovering = false;
+  if(ragdollState) {
+    ragdollState->legacyDown = false;
+    ragdollState->recovering = false;
+    }
   invent.switchActiveWeapon(*this,Item::NSLOT);
   visual.dropWeapon(*this);
   visual.dropShield(*this);
