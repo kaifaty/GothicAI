@@ -96,7 +96,33 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
       }
     }
 
-  bool stopBullet = false;
+  // For the rest an npc is its box. The one met before the wall takes the hit, however the flight falls into steps.
+  bool  stopBullet  = false;
+  float npcDistance = 0;
+  if(!precise) {
+    const bool ends  = matId!=asset::MaterialGroup::NONE;
+    const auto clear = [&](const Tempest::Vec3& from, const Tempest::Vec3& body) {
+      return !world->rayCast(from,body,visualMask,false).hasHit;
+      };
+    if(auto ptr = npcList->firstOnFlight(pos,ends ? pos+(to-pos)*hit.fraction : to,b.targetRange(),
+                                         b.cb!=nullptr ? b.cb->origin() : nullptr,ends,clear,npcDistance)) {
+      if(bulletTrace!=nullptr)
+        bulletTrace->write(b,b.cb,"npc_collision",dt,ptr->toNpc());
+      stopBullet = b.cb!=nullptr ? b.cb->onCollide(*ptr->toNpc()) : true;
+      }
+    if(stopBullet && ends) {
+      const auto at = pos+Tempest::Vec3::normalize(to-pos)*npcDistance;
+      notifyCloth(at);
+      b.move(at);
+      b.addPathLen(npcDistance);
+      if(b.cb!=nullptr)
+        b.cb->onStop();
+      if(bulletTrace!=nullptr)
+        bulletTrace->write(b,b.cb,"end",dt);
+      return;
+      }
+    }
+
   if(matId != asset::MaterialGroup::NONE) {
     notifyCloth(pos+(to-pos)*hit.fraction);
     if(!isSpell && world->itemWakeEnabled() && hit.body!=nullptr && hit.body->category()==C_Item) {
@@ -166,20 +192,7 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
         }
       }
     } else {
-    auto clothEnd=to;
-    float npcDistance=0;
-    if(precise)
-      ; // tested above
-    else if(auto ptr = npcList->rayTest(pos,to,b.targetRange(),nullptr,&npcDistance)) {
-      if(bulletTrace!=nullptr)
-        bulletTrace->write(b,b.cb,"npc_collision",dt,ptr->toNpc());
-      if(b.cb!=nullptr)
-        stopBullet |= b.cb->onCollide(*ptr->toNpc()); else
-        stopBullet  = true;
-      if(stopBullet)
-        clothEnd=pos+Tempest::Vec3::normalize(to-pos)*npcDistance;
-      }
-    notifyCloth(clothEnd);
+    notifyCloth(stopBullet ? pos+Tempest::Vec3::normalize(to-pos)*npcDistance : to);
     const float l = b.speed();
     auto        d = b.direction();
     if(!isSpell)

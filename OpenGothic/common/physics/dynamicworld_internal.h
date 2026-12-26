@@ -634,6 +634,50 @@ struct DynamicWorld::NpcBodyList final {
     return hit.length();
     }
 
+  static constexpr float HitBoxScale = 2; // to address overly small bboxes
+
+  // One step of a flight against the same ellipsoid as rayTest. The ellipsoid reaches through a thin wall, so
+  // clear(from,to) has to agree that nothing solid stands between the flight and the body. It is asked where the
+  // flight enters the ellipsoid, where it passes the body and where it leaves: places of the flight, not of the
+  // step, so the steps do not change who is hit. ends: a wall is at the end of the step.
+  template<class F>
+  bool flightTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, bool ends,
+                  F& clear, float& proj) {
+    if(!npc.enable || npc.toNpc()==nullptr)
+      return false;
+
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw))
+      return false;
+    if((at-s-dir*Tempest::Vec3::dotProduct(at-s,dir)).length()>npc.maxR+extR) // the sphere of rayTest
+      return false;
+
+    const auto mid  = at + npc.offsetCenter(std::cos(yaw), std::sin(yaw));
+    const auto size = npc.bboxSize*HitBoxScale+extR;
+    if(size.x<=0.001f || size.y<=0.001f || size.z<=0.001f)
+      return false;
+    const Tempest::Vec3 o((s.x-mid.x)/size.x, (s.y-mid.y)/size.y, (s.z-mid.z)/size.z);
+    const Tempest::Vec3 d(dir.x/size.x, dir.y/size.y, dir.z/size.z);
+    const float a = Tempest::Vec3::dotProduct(d,d), b = Tempest::Vec3::dotProduct(o,d);
+    const float q = b*b - a*(Tempest::Vec3::dotProduct(o,o)-1.f);
+    if(q<0.f)
+      return false;
+    const float in   = (-b-std::sqrt(q))/a, out = (-b+std::sqrt(q))/a;
+    const float pass = std::clamp(Tempest::Vec3::dotProduct(mid-s,dir),in,out);
+    // Not from the wall itself: a ray that starts on its face may miss it.
+    const float last = ends ? std::max(tMax-1.f,0.f) : tMax;
+    for(const float t:{in,pass,out}) {
+      if(t<-0.1f || t>=tMax)  // two steps must not both round a place between them away
+        continue;
+      proj = std::clamp(t,0.f,last);
+      const auto from = s+dir*proj;
+      if(clear(from,Tempest::Vec3(mid.x, std::clamp(from.y,mid.y-npc.bboxSize.y,mid.y+npc.bboxSize.y), mid.z)))
+        return true;
+      }
+    return false;
+    }
+
   bool rayTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, float& proj) {
     if(!npc.enable)
       return false;
@@ -646,8 +690,7 @@ struct DynamicWorld::NpcBodyList final {
     const float acos = std::cos(yaw), asin = std::sin(yaw);
     const auto  pos  = at + npc.offsetCenter(acos, asin);
 
-    static float multiplyer = 2; // to address overly small bboxes
-    const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*multiplyer+extR);
+    const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*HitBoxScale+extR);
     if(t<0.f || t>=tMax)
       return false;
     proj = t;
@@ -713,6 +756,25 @@ struct DynamicWorld::NpcBodyList final {
       });
     if(distance!=nullptr)
       *distance=tHit;
+    return ret;
+    }
+
+  // The first body one step of a flight meets (flightTest). clear may ask the static world, not the list.
+  template<class F>
+  NpcBody* firstOnFlight(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except, bool ends, F clear,
+                         float& distance) {
+    NpcBody*    ret  = nullptr;
+    const float tMax = (e-s).length();
+    if(tMax<=0.f)
+      return nullptr;
+    const auto  dir  = (e-s)/tMax;
+    visitRay(s,e,extR,[&](NpcBody& npc) {
+      float proj = 0;
+      if(npc.toNpc()!=except && flightTest(npc,s,dir,tMax,extR,ends,clear,proj) && (ret==nullptr || proj<distance)) {
+        ret      = &npc;
+        distance = proj;
+        }
+      });
     return ret;
     }
 
