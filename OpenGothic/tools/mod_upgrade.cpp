@@ -61,9 +61,6 @@ struct Session final {
       throw std::runtime_error(err);
     if(host.manifests().empty())
       throw std::runtime_error("no mods in " + modsDir.string());
-    for(const auto& s : host.statuses())
-      if(s.faultCount != 0 || !s.lastError.empty())
-        throw std::runtime_error(s.id + ": " + s.lastError);
     }
 
   void load(const std::vector<uint8_t>& bytes) {

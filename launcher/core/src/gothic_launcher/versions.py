@@ -1,4 +1,7 @@
-"""Version requirements of `dependencies` in mod.json. The same rules as OpenGothic/common/modkit/modversion.cpp."""
+"""Version requirements of `dependencies` in mod.json.
+
+The same rules as OpenGothic/common/modkit/modversion.cpp.
+"""
 
 from __future__ import annotations
 

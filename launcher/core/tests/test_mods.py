@@ -361,9 +361,11 @@ def test_version_ranges_match_the_engine() -> None:
     for version, requirement, ok in (
         ("1.2.3", "*", True), ("nightly", "*", True), ("1.2.3", "1.2.3", True), ("1.2.4", "1.2.3", False),
         ("4.0.0", "4.0", True), ("1.2.0", "^1.2", True), ("1.9.9", "^1.2", True), ("1.1.9", "^1.2", False),
-        ("2.0.0", "^1.2", False), ("0.2.7", "^0.2.3", True), ("0.3.0", "^0.2.3", False), ("0.0.3", "^0.0.3", True),
+        ("2.0.0", "^1.2", False), ("0.2.7", "^0.2.3", True), ("0.3.0", "^0.2.3", False),
+        ("0.0.3", "^0.0.3", True),
         ("0.0.4", "^0.0.3", False), ("0.9.0", "^0", True), ("1.0.0", "^0", False), ("3.0.0", ">=1.2", True),
-        ("1.1.0", ">=1.2", False), ("1.10.0", ">=1.9", True), ("1.2.0-beta", "^1.2", True), ("nightly", "^1.0", False),
+        ("1.1.0", ">=1.2", False), ("1.10.0", ">=1.9", True), ("1.2.0-beta", "^1.2", True),
+        ("nightly", "^1.0", False),
     ):
         assert version_satisfies(version, requirement) is ok, (version, requirement)
     for bad in ("", "^", "1.", "1.2.3.4", "~1.2", "^1.x", "1.2 ", "-1", "99999999999", 1, None):
