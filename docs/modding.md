@@ -80,7 +80,28 @@ run=$(mktemp -d "$root/.bench-out/solar-clock.XXXXXX") || exit 1
 (cd "$run" && "$bin/Gothic2Notr" --game "$run/game" --engine-core "$root/assets/engine-core" -nomenu -nointro)
 ```
 
-Move the camera with the forward/back controls. Alt+7 selects midnight, then noon. After the first press use **Esc → Quick Save**, then **Esc → Load Quick Save** and press Alt+7 again. Keep the separate working directory so the quick slot cannot overwrite another game’s save. Expect noon and the saved viewpoint. The contract also checks full restart, data reload, absence of stock factions, session exit and the existing RPG template. A full reload starts a fresh game. The example still links the RPG library and does not provide a general camera scripting API.
+Move the camera with the forward/back controls. Alt+7 selects midnight, then noon. After the first press use **Esc → Quick Save**, then **Esc → Load Quick Save** and press Alt+7 again. Keep the separate working directory so the quick slot cannot overwrite another game’s save. Expect noon and the saved viewpoint. The contract also checks full restart, data reload, absence of stock factions, session exit and the existing RPG template. A full reload starts a fresh game. This Gothic2Notr launch still links the RPG library and does not provide a general camera scripting API.
+
+#### Running without the RPG library
+
+Build the game first. Preparing the meadow is a separate step. From the repository root with a configured build, run
+
+```sh
+cmake --build OpenGothic/build --target engine-game
+cmake --build OpenGothic/build --target gothic-scene-contract
+root="$PWD"
+bin="$root/OpenGothic/build/opengothic"
+mkdir -p .bench-out
+run=$(mktemp -d "$root/.bench-out/game.XXXXXX") || exit 1
+"$bin/gothic-scene-contract" --prepare mods/fixtures/solar_clock "$run/game" &&
+(cd "$run" && "$bin/engine-game" --game game --engine-core "$root/assets/engine-core")
+```
+
+Move with WASD. Turn with Q/E or drag with the left mouse button. Alt+7 switches the clock. F2 reloads scripts and retains state. F3 starts a new session from the package on disk. F4 saves camera, clock and package state in `game-slots/<id>.sav` under the working directory. F5 loads it. Esc exits. These slots are separate from RPG saves.
+
+Append `--script "$root/OpenGothic/tests/solar_clock.route"` to replay the checks in the window. Add `--headless` to run the same route without a graphics device. Scripted runs use a separate temporary slot.
+
+The application accepts one script-only SDK v4 game with `@none` and a prepared world under `content/worlds/<lowercase world stem>`. It supports no actor, inventory, dependency or quest services. Use the full application for RPG packages. The meadow generator is a test fixture, independent of the runtime.
 
 ## Quick start (5 minutes)
 
@@ -462,3 +483,5 @@ checks resolved spawns against the raw lists.
   - `M8f`: updated `sdkschema.h` + exported `sdk/v4/{gothic_sdk.d.luau,api.md}`, updated `sdk/v4/llms.txt` and `sdk/v4/schemas/` (51 schemas), showcased M8 features in `mods/examples/ashvale_demo/`, and updated docs/registries.
 - **2026-12-15 — Worktree freshness.** Handle divergent branches in both helpers, fail on fetch errors and keep navigation benchmarks pinned to their recorded revision.
 - **2026-12-26 — Updates of dependent mods ([#2291](https://github.com/kaifaty/GothicAI/issues/2291)).** The versions in `dependencies` were read and dropped, now they are checked. Since the component saves any change of a script rejected the slot before `migrations.luau` could run, so no update of a mod could keep a save. A package that raises `state_schema` within its major version and ships a migration is now let through, everything else stays as strict as before. A failed migration stops the load instead of leaving a warning in the log. Added `make-save`, `check-upgrade` and `mods/upgrade_example/`. Not run in the game.
+
+- #2600 added the [standalone application](#running-without-the-rpg-library) and separated its slots from those of the full RPG application.

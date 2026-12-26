@@ -89,6 +89,8 @@ class Gothic final : public GameServices, public GameHost {
     const modkit::ModManifest*   standaloneGameManifest() const noexcept override { return standaloneGame ? &*standaloneGame : nullptr; }
     const std::filesystem::path& standaloneGameDir() const noexcept override { return standaloneDir; }
     std::string_view             standaloneGameTitle() const noexcept override;
+    std::unique_ptr<GameSession> createRpgSession(std::string world) const;
+    std::unique_ptr<GameSession> createRpgSession(Serialize& archive) const;
     std::unique_ptr<GameRules>   createStandaloneRules() const;
 
     void                           initFrontendUi();
