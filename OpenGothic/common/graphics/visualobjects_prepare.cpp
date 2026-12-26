@@ -46,6 +46,23 @@ bool lodCacheVerifyEnabled() {
     }();
   return enabled;
   }
+
+// f(begin,end) over [0,count): on the worker pool when there is enough of it (OPENGOTHIC_PARALLEL_PREP=0: never)
+template<class F>
+void prepTasks(size_t count, bool allowed, const F& f) {
+  static const bool par = []{
+    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
+    return e==nullptr || e[0]!='0';
+    }();
+  constexpr size_t Chunk = 64;
+  if(!par || !allowed || count<4*Chunk || Workers::serialExecution()) {
+    f(size_t(0),count);
+    return;
+    }
+  Workers::parallelTasks((count+Chunk-1)/Chunk, [&](size_t c) {
+    f(c*Chunk, std::min((c+1)*Chunk,count));
+    });
+  }
 }
 
 bool VisualObjects::gpuWindEnabled() {
@@ -114,108 +131,137 @@ void VisualObjects::preFrameUpdate(uint8_t fId) {
 // taken with a margin and in steps (fadeBound), so the sphere is never less than the motion. The box of the
 // bucket is one for all the instances of a mesh and keeps the whole of the travel
 // Each tree holds the distance interval where its quantized fade code stands (foliagefadeinterval.h) and fadeBound is
-// re-evaluated only when the distance leaves the interval or reach/scale/px change. A still camera evaluates nothing.
+// re-evaluated only when the distance leaves the interval, the tree changes its size or px changes. The places and the
+// intervals lie side by side (objectentries.h), so a tree whose fade holds is passed over without reading its object,
+// and a still camera evaluates nothing.
 // OPENGOTHIC_LOD_CACHE_VERIFY=1 re-evaluates the fade on every skip and counts the mismatches (0 is parity).
 void VisualObjects::preFrameUpdateTrees() {
   if(objectsTree.empty())
     return;
   const bool verify = lodCacheVerifyEnabled();
   FrameProfile::add(FrameProfile::Amount::ObjectsTreeN, objectsTree.size());
-  VisualObjectsInternal::refreshIds(objectsTree,treeIds,treeIdsDirty);
 
   const Vec3  camera = scene.camPos();
   const float px     = scene.foliageFade();
   const auto  wind   = FoliageWind::enabled();
   const bool  profiled = FrameProfile::enabled();
 
-  auto processRange = [&](size_t begin, size_t end, uint64_t& outSkipped, uint64_t& outComputed, uint64_t& outMismatch) {
-    uint64_t skipped = 0, computed = 0, mismatch = 0;
-    for(size_t idx = begin; idx < end; ++idx) {
-      const size_t id  = treeIds[idx];
-      auto&       obj  = objects[id];
-      const auto* mesh = obj.bucketId->staticMesh;
-      if(mesh==nullptr || obj.deformCount>0)
-        continue; // a deformed mesh sets its sphere by its points
-      const auto& mat = obj.bucketId->mat;
-      assert(FoliageTree::isFading(mat.foliage));
-      const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
-      const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-      const float    scale      = up.length();
-      const float    distance   = (at-camera).length();
-      const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
-      const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
-      if(obj.fadeReach==reach && obj.fadeScale==scale && obj.fadePx==px &&
-         distance>=obj.fadeLo && distance<obj.fadeHi) {
-        if(verify) {
-          const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
-          if(FoliageTree::fadeCode(fade)!=obj.treeFade)
-            ++mismatch;
-          }
-        ++skipped;
-        continue;
-        }
-      const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
-      const auto code = FoliageTree::fadeCode(fade);
-      const auto iv   = FoliageFadeInterval::of(anchorBits, reach, scale, px, distance);
-      obj.fadeReach = reach;
-      obj.fadeScale = scale;
-      obj.fadePx    = px;
-      obj.fadeLo    = iv.lo;
-      obj.fadeHi    = iv.hi;
-      ++computed;
-      if(code==obj.treeFade)
-        continue;
-      // Keep the material's own bend, flutter and radius growth for its cluster.
-      const auto bits = FoliageWind::pack(mat.foliage, wind);
-      obj.treeFade = code;
-      const float dispGrow = std::max(Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f,
-                                      mat.maxWaterDisplacementCm());
-      clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
-                                     FoliageTree::travel(bits, reach, fade);
-      clustersMem.markClusters(obj.clusterId);
-      }
-    outSkipped  = skipped;
-    outComputed = computed;
-    outMismatch = mismatch;
+  if(treeIdsDirty || treeEntriesPx!=px) {
+    VisualObjectsInternal::refreshIds(objectsTree,treeIds,treeIdsDirty);
+    treeEntries.assign(treeIds.size(), ObjectEntries::Tree()); // the first pass takes back what the objects hold
+    for(size_t i=0; i<treeIds.size(); ++i)
+      objects[treeIds[i]].treeEntry = uint32_t(i);
+    treeEntriesPx = px;
+    }
+
+  const auto fadeOf = [&](const Object& obj, float distance, float& reach, float& scale, uint32_t& bits) {
+    const auto& mesh = *obj.bucketId->staticMesh;
+    const auto& mat  = obj.bucketId->mat;
+    assert(FoliageTree::isFading(mat.foliage));
+    reach = FoliageTree::reach(mat.foliage, mesh.bbox.bbox[0], mesh.bbox.bbox[1]);
+    scale = ObjectEntries::upScale(obj.pos);
+    bits  = uint32_t(mat.foliage.anchor) << 24;
+    return FoliageTree::fadeBound(bits, reach, scale, distance, px);
     };
 
-  static const bool par = []{
-    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
-    return e==nullptr || e[0]!='0';
-    }();
-  uint64_t totalSkipped = 0, totalComputed = 0, totalMismatch = 0;
-  if(par && !verify && treeIds.size()>=256 && !Workers::serialExecution()) {
-    constexpr size_t Chunk = 64;
-    const size_t nChunks = (treeIds.size() + Chunk - 1) / Chunk;
-    std::atomic<uint64_t> skipAcc{0}, compAcc{0};
-    Workers::parallelTasks(nChunks, [&](size_t c) {
-      const size_t b = c * Chunk;
-      const size_t e = std::min(b + Chunk, treeIds.size());
-      uint64_t ls = 0, lc = 0, lm = 0;
-      processRange(b, e, ls, lc, lm);
-      if(profiled) {
-        skipAcc.fetch_add(ls, std::memory_order_relaxed);
-        compAcc.fetch_add(lc, std::memory_order_relaxed);
-        }
-      });
-    totalSkipped  = skipAcc.load(std::memory_order_relaxed);
-    totalComputed = compAcc.load(std::memory_order_relaxed);
-    } else {
-    processRange(0, treeIds.size(), totalSkipped, totalComputed, totalMismatch);
+  uint64_t totalMismatch = 0;
+  treeMisses.clear();
+  for(size_t i=0; i<treeEntries.size(); ++i) {
+    if(!treeEntries[i].holds(camera)) {
+      treeMisses.push_back(uint32_t(i));
+      continue;
+      }
+    if(verify) {
+      const auto& obj = objects[treeIds[i]];
+      float    reach = 0, scale = 0;
+      uint32_t bits  = 0;
+      if(obj.bucketId->staticMesh!=nullptr && obj.deformCount==0 &&
+         FoliageTree::fadeCode(fadeOf(obj, (treeEntries[i].at-camera).length(), reach, scale, bits))!=obj.treeFade)
+        ++totalMismatch;
+      }
     }
+
+  auto processMiss = [&](uint32_t i) -> bool {
+    auto&       obj  = objects[treeIds[i]];
+    const auto* mesh = obj.bucketId->staticMesh;
+    if(mesh==nullptr || obj.deformCount>0)
+      return false; // a deformed mesh sets its sphere by its points
+    const auto& mat = obj.bucketId->mat;
+    const Vec3  at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
+    const float distance = (at-camera).length();
+    if(obj.fadePx==px && distance>=obj.fadeLo && distance<obj.fadeHi) {
+      treeEntries[i].set(at, obj.fadeLo, obj.fadeHi);
+      return false;
+      }
+    float    reach = 0, scale = 0;
+    uint32_t anchorBits = 0;
+    const auto fade = fadeOf(obj, distance, reach, scale, anchorBits);
+    const auto code = FoliageTree::fadeCode(fade);
+    const auto iv   = FoliageFadeInterval::of(anchorBits, reach, scale, px, distance);
+    obj.fadePx = px;
+    obj.fadeLo = iv.lo;
+    obj.fadeHi = iv.hi;
+    treeEntries[i].set(at, iv.lo, iv.hi);
+    if(code==obj.treeFade)
+      return true;
+    // Keep the material's own bend, flutter and radius growth for its cluster.
+    const auto bits = FoliageWind::pack(mat.foliage, wind);
+    obj.treeFade = code;
+    const float dispGrow = std::max(Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f,
+                                    mat.maxWaterDisplacementCm());
+    clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
+                                   FoliageTree::travel(bits, reach, fade);
+    clustersMem.markClusters(obj.clusterId);
+    return true;
+    };
+
+  std::atomic<uint64_t> computed{0};
+  prepTasks(treeMisses.size(), !verify, [&](size_t begin, size_t end) {
+    uint64_t local = 0;
+    for(size_t k=begin; k<end; ++k)
+      local += processMiss(treeMisses[k]);
+    if(profiled)
+      computed.fetch_add(local, std::memory_order_relaxed);
+    });
   if(profiled) {
-    if(totalSkipped!=0)
-      FrameProfile::add(FrameProfile::Amount::TreeFadeSkipped, totalSkipped);
-    if(totalComputed!=0)
-      FrameProfile::add(FrameProfile::Amount::TreeFadeComputed, totalComputed);
+    const uint64_t done = computed.load(std::memory_order_relaxed);
+    if(treeIds.size()!=done)
+      FrameProfile::add(FrameProfile::Amount::TreeFadeSkipped, treeIds.size()-done);
+    if(done!=0)
+      FrameProfile::add(FrameProfile::Amount::TreeFadeComputed, done);
     if(totalMismatch!=0)
       FrameProfile::add(FrameProfile::Amount::LodCacheMismatch, totalMismatch);
     }
   }
 
+// The fade depends on the size of the tree, not on where it stands.
+void VisualObjects::treeMoved(Object& obj, const Matrix4x4& to) {
+  if(ObjectEntries::upScale(to)!=ObjectEntries::upScale(obj.pos))
+    treeFadeLost(obj);
+  if(!treeIdsDirty && obj.fadePx==treeEntriesPx)
+    treeEntries[obj.treeEntry].set(Vec3(to.at(3,0), to.at(3,1), to.at(3,2)), obj.fadeLo, obj.fadeHi);
+  }
+
+void VisualObjects::treeFadeLost(Object& obj) {
+  obj.fadePx = -1;
+  if(!treeIdsDirty)
+    treeEntries[obj.treeEntry] = ObjectEntries::Tree();
+  }
+
 void VisualObjects::writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions) {
   drawCmd.writeTreeOcclusionDecisions(decisions);
+  writeTreeLevels(out);
+  }
+
+void VisualObjects::refreshLevelIds() {
+  if(!levelsIdsDirty)
+    return;
   VisualObjectsInternal::refreshIds(objectsLevels,levelsIds,levelsIdsDirty);
+  levelEntries.assign(levelsIds.size(), ObjectEntries::Level());
+  }
+
+void VisualObjects::writeTreeLevels(std::ostream& out) {
+  refreshLevelIds();
   for(auto id : levelsIds) {
     auto& obj = objects[id];
     const auto& bucket = *obj.bucketId;
@@ -248,6 +294,41 @@ void VisualObjects::writeTreeOcclusionProbe(std::ostream& out, std::ostream& dec
     out << ' ' << grow << ' ' << currentGrow << ' ' << obj.clusterId
         << ' ' << lo.x << ' ' << lo.y << ' ' << lo.z << ' ' << hi.x << ' ' << hi.y << ' ' << hi.z << '\n';
     }
+  }
+
+// Where the camera has moved every object is measured again: the pick by the height reads the object only and is
+// made on the worker pool, then the loop below writes one object after another.
+VisualObjects::LevelPick VisualObjects::pickObjectLevel(const Object& obj, const StaticMesh& mesh,
+                                                        const ObjectEntries::Level& at, bool canImpostor) const {
+  const auto& in           = lodScenePrev;
+  const bool  shadowLevels = (in.flags & LodShadowLevels)!=0;
+  const bool  fullShadows  = (in.flags & LodFullShadows)!=0;
+  LevelPick   ret;
+  const float distance = (at.middle-in.cam).length();
+  ret.height = MeshLevels::screenHeight(at.height, distance, in.py, in.resY);
+  const bool forceImpostor = canImpostor && benchImpostors==BenchImpostors::Force && obj.visible;
+  if(canImpostor && mesh.treeBough && benchImpostors==BenchImpostors::Auto) {
+    const float weight = TreeBough::impostorJointWeight(mesh.impostor.px*in.cardScale,ret.height);
+    ret.joint = TreeBough::impostorJointFade(weight);
+    ret.level = mesh.pickLevel(obj.level.stage, weight==1.f ? 0.f : ret.height, weight==1.f, in.cardScale);
+    } else {
+    // The forced bench view selects below every threshold.
+    ret.level = mesh.pickLevel(obj.level.stage, forceImpostor ? 0.f : ret.height, canImpostor, in.cardScale);
+    }
+  ret.shadowLevel = ret.level.glb;
+  if(!obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage)) {
+    ret.tree         = true;
+    ret.shadowHeight = MeshLevels::screenHeight(at.height, distance, in.py, 1080);
+    const bool boughCrown = obj.type==DrawCommands::Static && mesh.treeBough && obj.levelSub==mesh.treeBough->sourceSub;
+    ret.shadowNear   = boughCrown && shadowLevels ? 0 : ret.level.glb;
+    ret.previousNear = boughCrown && shadowLevels ? 0 : obj.level.glb;
+    const bool wasSeparate = obj.shadowLevel!=ret.previousNear;
+    ret.shadowLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh.levels.size(), obj.shadowLevel, wasSeparate,
+                                                               ret.shadowHeight, ret.shadowNear, shadowLevels, in.nearPx);
+    if((in.flags & LodVsmStats)!=0)
+      ret.shadowCoarse = shadowLevels && !MeshLevels::shadowUsesVisual(ret.shadowHeight, wasSeparate, in.nearPx);
+    }
+  return ret;
   }
 
 // Levels of detail of own meshes (meshlevels.h): once a frame each object of a mesh with levels is measured on the
@@ -285,27 +366,45 @@ void VisualObjects::preFrameUpdateLevels() {
   in.cardScale = cardScale;
   in.nearPx  = nearPx;
   in.probePx = probePx ? *probePx : 0.f;
-  in.flags   = (shadowLevels ? 1u : 0u) | (fullShadows ? 2u : 0u) | (drawStatic ? 4u : 0u) |
-               (materialMaps ? 8u : 0u) | (vsmStats ? 16u : 0u) | (probePx ? 32u : 0u) |
+  in.flags   = (shadowLevels ? LodShadowLevels : 0u) | (fullShadows ? LodFullShadows : 0u) | (drawStatic ? 4u : 0u) |
+               (materialMaps ? 8u : 0u) | (vsmStats ? LodVsmStats : 0u) | (probePx ? 32u : 0u) |
                (uint32_t(benchImpostors) << 6) | (uint32_t(benchShadowLevels) << 8);
-  if(!(in==lodScenePrev)) {
+  const bool sceneMoved = !(in==lodScenePrev);
+  if(sceneMoved) {
     ++lodSceneKey;
     lodScenePrev = in;
     }
   FrameProfile::add(FrameProfile::Amount::ObjectsLevelsN, objectsLevels.size());
-  VisualObjectsInternal::refreshIds(objectsLevels,levelsIds,levelsIdsDirty);
-  for(auto id:levelsIds) {
+  refreshLevelIds();
+  const auto impostorAllowed = [](const Object& obj, const StaticMesh& mesh) {
+    const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
+                               !obj.isGhost && mesh.impostor.px>0.f;
+    return (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) && benchImpostors!=BenchImpostors::Off;
+    };
+  const bool measurable = py!=0.f && resY>0;
+  const bool ahead      = sceneMoved && measurable && !levelsVerify;
+  if(ahead) {
+    levelPicks.resize(levelsIds.size());
+    prepTasks(levelsIds.size(), true, [&](size_t begin, size_t end) {
+      for(size_t i=begin; i<end; ++i) {
+        const auto& obj  = objects[levelsIds[i]];
+        const auto* mesh = obj.bucketId->staticMesh;
+        if(mesh==nullptr || obj.deformCount!=0)
+          continue;
+        levelEntries[i].refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+        levelPicks[i] = pickObjectLevel(obj, *mesh, levelEntries[i], impostorAllowed(obj,*mesh));
+        }
+      });
+    }
+  for(size_t entry=0; entry<levelsIds.size(); ++entry) {
+    const size_t id  = levelsIds[entry];
     auto&       obj  = objects[id];
     const auto* mesh = obj.bucketId->staticMesh;
     if(mesh==nullptr)
       continue;
     const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
-    const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
-                               !obj.isGhost && mesh->impostor.px>0.f;
-    const bool canImpostor = (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) &&
-                             benchImpostors!=BenchImpostors::Off;
     const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
-    const bool cacheable = staticInstance && obj.deformCount==0 && py!=0.f && resY>0 &&
+    const bool cacheable = staticInstance && obj.deformCount==0 && measurable &&
                            benchImpostors!=BenchImpostors::Force && !probePx;
     const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount;
     MeshLevels::Selection level;
@@ -318,15 +417,9 @@ void VisualObjects::preFrameUpdateLevels() {
     auto drawImpostor = [&](MeshLevels::Selection lv, uint32_t j) {
       if((!lv.impostor() && (j & ~MeshLevels::CanopyVertexNormal)==0) || obj.levelSub!=0 || !obj.visible || !drawStatic)
         return false;
-      const auto& box = mesh->bbox.bbox;
-      Vec3 middle = (box[0]+box[1])*0.5f;
-      obj.pos.project(middle);
-      const Vec3 x(obj.pos.at(0,0), obj.pos.at(0,1), obj.pos.at(0,2));
-      const Vec3 y(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-      const Vec3 z(obj.pos.at(2,0), obj.pos.at(2,1), obj.pos.at(2,2));
-      const float scaleBound = std::sqrt(Vec3::dotProduct(x,x) + Vec3::dotProduct(y,y) + Vec3::dotProduct(z,z));
-      const float radius = (box[1]-box[0]).length()*0.5f*scaleBound;
-      return scene.frustrum[SceneGlobals::V_Main].testPoint(middle,radius);
+      auto& at = levelEntries[entry];
+      at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+      return scene.frustrum[SceneGlobals::V_Main].testPoint(at.middle,at.radius);
       };
     // the cached selection: the band replay takes the stored heights and the fresh visibility
     auto cached = [&](MeshLevels::Selection& lv, uint8_t& sh, uint32_t& j, uint32_t& sun, bool& coarse) {
@@ -351,34 +444,18 @@ void VisualObjects::preFrameUpdateLevels() {
       bool pCoarse = false;
       const bool pushCache = hit && cached(pLevel, pShadow, pJoint, pSun, pCoarse);
       float height = 0, bandShadowHeight = 0;
-      if(obj.deformCount==0 && py!=0.f && resY>0) {
-        const auto& box    = mesh->bbox.bbox;
-        Vec3        middle = (box[0]+box[1])*0.5f;
-        obj.pos.project(middle);
-        const float scale  = Vec3(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2)).length();
-        const float distance = (middle-in.cam).length();
-        const float worldHeight = (box[1].y-box[0].y)*scale;
-        height = MeshLevels::screenHeight(worldHeight, distance, py, resY);
-        const bool forceImpostor = canImpostor && benchImpostors==BenchImpostors::Force && obj.visible;
-        if(canImpostor && mesh->treeBough && benchImpostors==BenchImpostors::Auto) {
-          const float weight = TreeBough::impostorJointWeight(mesh->impostor.px*cardScale,height);
-          joint = TreeBough::impostorJointFade(weight);
-          level = mesh->pickLevel(obj.level.stage, weight==1.f ? 0.f : height, weight==1.f, cardScale);
-          } else {
-          // The forced bench view selects below every threshold.
-          level = mesh->pickLevel(obj.level.stage, forceImpostor ? 0.f : height, canImpostor, cardScale);
-          }
-        shadowLevel = level.glb;
-        if(!obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage)) {
-          const float shadowHeight = MeshLevels::screenHeight(worldHeight, distance, py, 1080);
-          const bool boughCrown = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
-          const uint8_t shadowNear = boughCrown && shadowLevels ? 0 : level.glb;
-          const uint8_t previousNear = boughCrown && shadowLevels ? 0 : obj.level.glb;
-          const bool wasSeparate = obj.shadowLevel!=previousNear;
-          shadowLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowLevel, wasSeparate,
-                                                               shadowHeight, shadowNear, shadowLevels, nearPx);
-          if(vsmStats)
-            shadowCoarse = shadowLevels && !MeshLevels::shadowUsesVisual(shadowHeight, wasSeparate, nearPx);
+      if(obj.deformCount==0 && measurable) {
+        auto& at = levelEntries[entry];
+        at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+        const LevelPick pick = ahead ? levelPicks[entry] : pickObjectLevel(obj, *mesh, at, impostorAllowed(obj,*mesh));
+        height       = pick.height;
+        level        = pick.level;
+        joint        = pick.joint;
+        shadowLevel  = pick.shadowLevel;
+        shadowCoarse = pick.shadowCoarse;
+        if(pick.tree) {
+          const float   shadowHeight = pick.shadowHeight;
+          const uint8_t shadowNear   = pick.shadowNear, previousNear = pick.previousNear;
           if(probePx && obj.bandCluster==uint32_t(-1)) {
             const bool probeWasSeparate = obj.shadowProbeLevel!=previousNear;
             const uint8_t probeLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowProbeLevel,
