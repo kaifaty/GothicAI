@@ -268,6 +268,7 @@ struct DynamicWorld::ElementalState {
   struct IceSlab {
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     float waterY = 0.f;
+    void  melt(CollisionWorld& world) const; // what lies on it wakes; the slab itself is still to be removed
     };
   // Frozen cells that get no slab: dry ones and those under something solid.
   // Kept until landscapeStaticEpoch changes, so they cost no rays every frame.

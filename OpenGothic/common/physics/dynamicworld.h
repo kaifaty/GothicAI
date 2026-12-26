@@ -147,6 +147,7 @@ class DynamicWorld final {
       P_Interactive,
       P_Editor,
       P_MovableVob,
+      P_IceSlab,
       P_Fragment // a body of debris; the payload is its prop's BodyData
       };
 
@@ -869,7 +870,8 @@ class DynamicWorld final {
       };
     void           tickElemental(ElementalField& field, float dtSec,
                                  const Tempest::Vec3& observerPos, bool hasObserver = true);
-    void           clearElemental();
+    // melted: the ice is gone with its colliders, and what lay on it falls; otherwise the slabs come back with the next tick.
+    void           clearElemental(bool melted = false);
     ElementalStats elementalStats() const;
     bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
 

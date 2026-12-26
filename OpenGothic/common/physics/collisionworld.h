@@ -295,6 +295,9 @@ class CollisionWorld final {
     void setBodyImpactEnabled(bool enabled);
     bool itemWakeEnabled() const { return itemWake; }
     void setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback);
+    // A support is gone: what slept on it, with a body or without one, wakes from the next tick on. min, max: its bounds
+    // with a little room above. Jolt itself wakes nobody when a body is removed.
+    void releaseLoad(const Tempest::Vec3& min, const Tempest::Vec3& max);
     void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
                            PhysicsDemand::Site site=PhysicsDemand::Site::current());
     struct WaterBodySnapshot {
@@ -494,6 +497,7 @@ class CollisionWorld final {
     void sampleMeleeBench();
     void wakeItems();
     void wakeShadowItems();
+    void wakeReleasedLoads();
     void recoverItems();
     void prepareItemSweeps();
     void recoverTunneledItems();
@@ -547,6 +551,11 @@ class CollisionWorld final {
     bool itemWake = true;
     std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> itemWakeCallback;
     size_t itemWakeCursor = 0;
+    struct ReleasedLoad {
+      Tempest::Vec3 min, max;
+      int           tries = 0;
+      };
+    std::vector<ReleasedLoad> releasedLoads;
     size_t itemSweepCursor = 0;
     std::vector<std::pair<CollisionBody*,Tempest::Vec3>> itemSweeps;
     const Item* itemTraceTarget = nullptr;
