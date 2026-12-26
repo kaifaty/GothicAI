@@ -283,7 +283,7 @@ void SceneComponents::install(std::span<const std::shared_ptr<SceneEntry>> rows,
     link.object->parent=links[link.owner].object;
     // A movable parent publishes its initial pose synchronously in its
     // constructor, before these bindings exist. Catch up in parent-first order.
-    if(link.object->parent->hasPhysicsPos && !link.object->hasDynamicBody()) {
+    if(link.object->parent->hasPhysicsTransform() && !link.object->hasDynamicBody()) {
       auto pose=link.object->parent->transform();
       pose.mul(link.object->local);
       link.object->setPhysicsTransform(pose);
@@ -393,15 +393,15 @@ void SceneComponents::move(const PlacedObject& parent,bool physics) {
   const auto it=followers.find(&parent);
   if(it==followers.end()) return;
   for(auto* obj:it->second) {
-    if(physics && (obj->hasDynamicBody() || !obj->parent->hasPhysicsPos)) continue;
+    if(physics && (obj->hasDynamicBody() || !obj->parent->hasPhysicsTransform())) continue;
     auto pose=obj->parent->transform();
     pose.mul(obj->local);
-    obj->hasPhysicsPos=physics;
     if(physics) {
-      obj->physicsPos=pose;
+      obj->setPhysicsTransformValue(pose);
       obj->physicsMoveEvent();
       }
     else {
+      obj->clearPhysicsTransform();
       obj->pos=pose;
       obj->moveEvent();
       if(obj->role>=Role::Target && obj->role<=Role::Ladder) world.invalidateVobIndex();

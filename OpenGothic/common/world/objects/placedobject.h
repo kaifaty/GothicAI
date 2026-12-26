@@ -2,6 +2,7 @@
 
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,7 +46,8 @@ class PlacedObject {
     virtual void  load(Serialize& fin);
 
     Tempest::Vec3 position() const;
-    auto          transform() const -> const Tempest::Matrix4x4& { return hasPhysicsPos ? physicsPos : pos; }
+    auto          transform() const -> const Tempest::Matrix4x4& { return physicsPos ? *physicsPos : pos; }
+    bool          hasPhysicsTransform() const noexcept { return physicsPos != nullptr; }
     void          setGlobalTransform(const Tempest::Matrix4x4& p);
 
     auto          localTransform() const -> const Tempest::Matrix4x4& { return local; }
@@ -61,7 +63,6 @@ class PlacedObject {
     World&                            world;
     WorldEntities::Role               role=WorldEntities::Role::Anchor;
   private:
-    bool                              hasPhysicsPos = false;
     bool                              layerObject = false;
   protected:
     uint32_t                          runtimeHandle = uint32_t(-1);
@@ -79,9 +80,12 @@ class PlacedObject {
     friend class WorldObjects;
 
     // Physics poses are transient: pos/local retain the authored save identity.
-    Tempest::Matrix4x4                pos, local, physicsPos;
-    PlacedObject*                     parent = nullptr;
+    Tempest::Matrix4x4                  pos, local;
+    std::unique_ptr<Tempest::Matrix4x4> physicsPos;
+    PlacedObject*                       parent = nullptr;
 
+    void          setPhysicsTransformValue(const Tempest::Matrix4x4& p);
+    void          clearPhysicsTransform() noexcept { physicsPos.reset(); }
     void          recalculateTransform();
   };
 
