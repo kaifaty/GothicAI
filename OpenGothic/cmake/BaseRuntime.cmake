@@ -26,8 +26,9 @@ if(NOT MSVC)
   target_compile_options(gothic-offline-bindings PRIVATE -Wall -Wconversion)
 endif()
 target_include_directories(gothic-base-runtime PUBLIC "${RUNTIME_BINDING_GENERATED_DIR}")
-# Keep contraction off in the chunk reader's position and attribute calculations.
-set_property(SOURCE "${BASE_ROOT}/common/worldchunksruntime.cpp"
+# Keep contraction off in the chunk reader's position and attribute calculations, and in cgltf's node transforms
+# (gltfmesh.cpp holds its implementation): with it, ARM and x86 cook different .wcb files from the same GLB.
+set_property(SOURCE "${BASE_ROOT}/common/worldchunksruntime.cpp" "${BASE_ROOT}/common/gltfmesh.cpp"
   APPEND PROPERTY COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunkmanifest.cpp"
   "${BASE_ROOT}/common/worldentitiesauthored.cpp"
