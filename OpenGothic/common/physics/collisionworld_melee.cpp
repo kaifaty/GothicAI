@@ -159,8 +159,10 @@ void CollisionWorld::updateShadowBody(Npc* owner, const MeleeShadowBody& body, s
   size_t at=slotHint!=nullptr ? *slotHint : size_t(-1);
   if(at>=bodies.size() || bodies[at].owner!=owner) {
     const auto [slot,added]=impl->shadowBodySlots.try_emplace(owner,bodies.size());
-    if(added)
-      bodies.push_back({owner,{},{},0});
+    if(added) {
+      bodies.push_back({owner,{},{},0,++impl->nextShadowBodyOrder});
+      impl->shadowBodyGrid.addEmpty();
+      }
     at=slot->second;
     }
   if(slotHint!=nullptr)
@@ -173,6 +175,8 @@ void CollisionWorld::updateShadowBody(Npc* owner, const MeleeShadowBody& body, s
   published.bounds=JPH::AABox(JPH::Vec3(body.boundsMin.x,body.boundsMin.y,body.boundsMin.z),
                               JPH::Vec3(body.boundsMax.x,body.boundsMax.y,body.boundsMax.z));
   published.serial=body.serial;
+  if(impl->shadowBodyGrid.update(at,published.bounds))
+    ++impl->shadowGridUpdates;
   }
 
 static MeleeShadowBody publishedShadowBody(const std::vector<MeleeBodyCapsule>& capsules, const JPH::AABox& bounds) {
@@ -196,22 +200,36 @@ bool CollisionWorld::shadowBody(const Npc* owner, MeleeShadowBody& out) const {
 
 std::vector<std::pair<const Npc*,MeleeShadowBody>> CollisionWorld::shadowBodies() const {
   std::lock_guard<std::mutex> guard(impl->shadowMutex);
+  std::vector<size_t> order(impl->shadowBodies.size());
+  for(size_t i=0;i<order.size();++i)
+    order[i]=i;
+  std::sort(order.begin(),order.end(),[this](size_t a,size_t b) {
+    return impl->shadowBodies[a].publishOrder<impl->shadowBodies[b].publishOrder;
+    });
   std::vector<std::pair<const Npc*,MeleeShadowBody>> bodies;
-  for(const auto& body:impl->shadowBodies)
+  bodies.reserve(order.size());
+  for(const size_t idx:order) {
+    const auto& body=impl->shadowBodies[idx];
     bodies.emplace_back(body.owner,publishedShadowBody(body.capsules,body.bounds));
+    }
   return bodies;
   }
 
 void CollisionWorld::removeShadowBody(const Npc* owner) {
   std::lock_guard<std::mutex> guard(impl->shadowMutex);
   if(const auto slot=impl->shadowBodySlots.find(owner); slot!=impl->shadowBodySlots.end()) {
-    // Keep the publication order: a cast records contacts of equal time and
-    // bone in it. Removal is rare (death, suspension), reindexing the tail is cheap.
+    // Swap-with-last removal in O(1); ShadowBody::publishOrder preserves
+    // deterministic cast tie-breaking order across removals.
     const size_t at=slot->second;
+    const size_t last=impl->shadowBodies.size()-1;
     impl->shadowBodySlots.erase(slot);
-    impl->shadowBodies.erase(impl->shadowBodies.begin()+std::ptrdiff_t(at));
-    for(size_t i=at;i<impl->shadowBodies.size();++i)
-      impl->shadowBodySlots[impl->shadowBodies[i].owner]=i;
+    impl->shadowBodyGrid.eraseSwap(at);
+    if(at!=last) {
+      impl->shadowBodies[at]=std::move(impl->shadowBodies[last]);
+      impl->shadowBodySlots[impl->shadowBodies[at].owner]=at;
+      ++impl->shadowRemoveReindexSteps;
+      }
+    impl->shadowBodies.pop_back();
     }
   // NPC destruction can precede a different attacker's journal flush.
   for(auto& blade:impl->shadowBlades) {
@@ -232,53 +250,62 @@ void CollisionWorld::updateShadowBlade(const Npc* owner, uint64_t swingId,
       throw std::runtime_error("Invalid melee shadow blade capsule");
     }
   std::lock_guard<std::mutex> guard(impl->shadowMutex);
-  auto it=std::find_if(impl->shadowBlades.begin(),impl->shadowBlades.end(),[owner](const auto& blade) { return blade.owner==owner; });
-  if(it==impl->shadowBlades.end()) {
+  auto& blades=impl->shadowBlades;
+  const auto [slot,added]=impl->shadowBladeSlots.try_emplace(owner,blades.size());
+  if(added) {
     Impl::ShadowBlade blade;
     blade.owner=owner;
     blade.swing=swingId;
     blade.pose=segments;
     blade.poseTimeMs=double(timeMs);
-    impl->shadowBlades.push_back(std::move(blade));
-    it=impl->shadowBlades.end()-1;
+    blades.push_back(std::move(blade));
     }
-  if(it->swing!=swingId) {
-    it->swing=swingId;
-    it->blocked=false;
-    it->groundRecorded=false;
-    it->hit.clear();
-    it->hitItems.clear();
-    it->contacts.clear();
+  auto& blade=blades[slot->second];
+  if(blade.swing!=swingId) {
+    blade.swing=swingId;
+    blade.blocked=false;
+    blade.groundRecorded=false;
+    blade.hit.clear();
+    blade.hitItems.clear();
+    blade.contacts.clear();
     }
-  if(it->pose.size()!=segments.size() || double(timeMs)<=it->poseTimeMs) {
+  if(blade.pose.size()!=segments.size() || double(timeMs)<=blade.poseTimeMs) {
     // Same-timestamp transform updates are not motion through elapsed time.
-    it->pose=segments;
-    it->poseTimeMs=double(timeMs);
+    blade.pose=segments;
+    blade.poseTimeMs=double(timeMs);
     }
-  it->target=segments;
-  it->targetTimeMs=double(timeMs);
-  it->activeBeginMs=activeBeginMs;
-  it->activeEndMs=activeEndMs;
-  it->forward=forward;
-  it->weapon=weapon;
-  it->walkableCos=walkableCos;
+  blade.target=segments;
+  blade.targetTimeMs=double(timeMs);
+  blade.activeBeginMs=activeBeginMs;
+  blade.activeEndMs=activeEndMs;
+  blade.forward=forward;
+  blade.weapon=weapon;
+  blade.walkableCos=walkableCos;
   impl->hasShadowBlades.store(true,std::memory_order_release);
   }
 
 std::vector<MeleeBladeContact> CollisionWorld::takeShadowBladeContacts(const Npc* owner) {
   std::lock_guard<std::mutex> guard(impl->shadowMutex);
-  for(auto& blade:impl->shadowBlades)
-    if(blade.owner==owner) {
-      std::vector<MeleeBladeContact> result;
-      result.swap(blade.contacts);
-      return result;
-      }
+  if(const auto slot=impl->shadowBladeSlots.find(owner); slot!=impl->shadowBladeSlots.end()) {
+    std::vector<MeleeBladeContact> result;
+    result.swap(impl->shadowBlades[slot->second].contacts);
+    return result;
+    }
   return {};
   }
 
 void CollisionWorld::removeShadowBlade(const Npc* owner) {
   std::lock_guard<std::mutex> guard(impl->shadowMutex);
-  std::erase_if(impl->shadowBlades,[owner](const auto& blade) { return blade.owner==owner; });
+  if(const auto slot=impl->shadowBladeSlots.find(owner); slot!=impl->shadowBladeSlots.end()) {
+    const size_t at=slot->second;
+    const size_t last=impl->shadowBlades.size()-1;
+    impl->shadowBladeSlots.erase(slot);
+    if(at!=last) {
+      impl->shadowBlades[at]=std::move(impl->shadowBlades[last]);
+      impl->shadowBladeSlots[impl->shadowBlades[at].owner]=at;
+      }
+    impl->shadowBlades.pop_back();
+    }
   impl->hasShadowBlades.store(!impl->shadowBlades.empty(),std::memory_order_release);
   }
 
@@ -349,6 +376,12 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
   auto endpoints=[](const Pose& value,float bladeFraction) {
     return value.center+value.rotation*JPH::Vec3(0,(2.f*bladeFraction-1.f)*value.halfLength,0);
     };
+  struct CapsuleSweep {
+    BladePose previous, target, current, start, end;
+    float angle;
+    int subdivisions;
+    };
+  std::vector<CapsuleSweep> capsuleSweeps;
   for(auto& blade:impl->shadowBlades) {
     struct TimedContact {
       float time;
@@ -360,18 +393,58 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
     std::vector<TimedContact> contacts;
     // Animation publications have their own clock. Native fixed steps divide
     // that interval, but must not supply its duration (including no-step frames).
-    const double endTime=blade.poseTimeMs+(blade.targetTimeMs-blade.poseTimeMs)*fraction;
+    const double endTime=blade.poseTimeMs+(blade.targetTimeMs-blade.poseTimeMs)*double(fraction);
     const double duration=endTime-blade.poseTimeMs;
     const float first=duration>0 ? float(std::clamp((blade.activeBeginMs-blade.poseTimeMs)/duration,0.,1.)) : 0.f;
     const float last=duration>0 ? float(std::clamp((blade.activeEndMs-blade.poseTimeMs)/duration,0.,1.)) : 0.f;
     const float seconds=float(duration*.001)*(last-first);
-    for(size_t capsule=0;capsule<blade.pose.size();++capsule) {
-      const auto previous=bladePose(blade.pose[capsule]),target=bladePose(blade.target[capsule]);
-      const auto current=bladePoseAt(previous,target,fraction);
-      const auto start=bladePoseAt(previous,current,first),end=bladePoseAt(previous,current,last);
-      if(last>first && !blade.blocked) {
+    if(last>first && !blade.blocked) {
+      capsuleSweeps.clear();
+      capsuleSweeps.reserve(blade.pose.size());
+      JPH::AABox bladeSweepBounds;
+      for(size_t capsule=0;capsule<blade.pose.size();++capsule) {
+        const auto previous=bladePose(blade.pose[capsule]),target=bladePose(blade.target[capsule]);
+        const auto current=bladePoseAt(previous,target,fraction);
+        const auto start=bladePoseAt(previous,current,first),end=bladePoseAt(previous,current,last);
         const float angle=2.f*std::acos(std::clamp(std::abs(start.rotation.Dot(end.rotation)),0.f,1.f));
         const int subdivisions=std::max(1,int(std::ceil(angle/(5.f*JPH::JPH_PI/180.f))));
+        capsuleSweeps.push_back({previous,target,current,start,end,angle,subdivisions});
+
+        const float maxHalfLen=std::max(start.halfLength,end.halfLength);
+        const float maxRad=std::max(start.radius,end.radius);
+        const auto g0=start.center-start.rotation*JPH::Vec3(0,start.halfLength,0);
+        const auto g1=end.center-end.rotation*JPH::Vec3(0,end.halfLength,0);
+        const auto margin=JPH::Vec3::sReplicate(2.15f*maxHalfLen+2.5f*maxRad+0.05f);
+        bladeSweepBounds.Encapsulate(JPH::AABox(JPH::Vec3::sMin(g0,g1)-margin,JPH::Vec3::sMax(g0,g1)+margin));
+        }
+
+      const auto acceptCandidate=[&](size_t s) {
+        const auto& body=impl->shadowBodies[s];
+        return body.owner!=blade.owner &&
+               bladeSweepBounds.Overlaps(body.bounds) &&
+               std::find(blade.hit.begin(),blade.hit.end(),body.owner)==blade.hit.end();
+        };
+      if(!impl->shadowBodyGrid.query(bladeSweepBounds,impl->shadowCandidateScratch,acceptCandidate,&impl->shadowGridSlotVisits)) {
+        impl->shadowCandidateScratch.clear();
+        for(size_t s=0;s<impl->shadowBodies.size();++s) {
+          ++impl->shadowGridSlotVisits;
+          if(acceptCandidate(s))
+            impl->shadowCandidateScratch.push_back(s);
+          }
+        }
+      if(impl->shadowCandidateScratch.size()>1) {
+        std::sort(impl->shadowCandidateScratch.begin(),impl->shadowCandidateScratch.end(),
+          [this](size_t a,size_t b) {
+            return impl->shadowBodies[a].publishOrder<impl->shadowBodies[b].publishOrder;
+            });
+        }
+
+      for(size_t capsule=0;capsule<capsuleSweeps.size();++capsule) {
+        const auto& sweepData=capsuleSweeps[capsule];
+        const auto& start=sweepData.start;
+        const auto& end=sweepData.end;
+        const float angle=sweepData.angle;
+        const int subdivisions=sweepData.subdivisions;
         for(int sub=0;sub<subdivisions;++sub) {
           const float t0=float(sub)/float(subdivisions),t1=float(sub+1)/float(subdivisions);
           const auto from=bladePoseAt(start,end,t0),to=bladePoseAt(start,end,t1),middle=bladePoseAt(start,end,(t0+t1)*.5f);
@@ -458,9 +531,10 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
 
           auto bounds=cast.mShapeWorldBounds;
           bounds.Encapsulate(JPH::AABox(bounds.mMin+cast.mDirection,bounds.mMax+cast.mDirection));
-          for(const auto& body:impl->shadowBodies) {
-            if(body.owner==blade.owner || !bounds.Overlaps(body.bounds) ||
-               std::find(blade.hit.begin(),blade.hit.end(),body.owner)!=blade.hit.end()) continue;
+          for(const size_t s:impl->shadowCandidateScratch) {
+            ++impl->shadowSubstepCandidateChecks;
+            const auto& body=impl->shadowBodies[s];
+            if(!bounds.Overlaps(body.bounds)) continue;
             for(const auto& targetCapsule:body.capsules) {
               const auto a=toMeters(targetCapsule.from),b=toMeters(targetCapsule.to),axis=b-a,center=(a+b)*.5f;
               const auto extent=JPH::Vec3::sReplicate(targetCapsule.radiusCm*.01f);
@@ -476,10 +550,19 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
               }
             }
           }
+        const auto& current=sweepData.current;
+        const auto axis=current.rotation*JPH::Vec3(0,current.halfLength,0);
+        blade.pose[capsule]={toCentimeters(current.center-axis),toCentimeters(current.center+axis),
+                            {current.edge.GetX(),current.edge.GetY(),current.edge.GetZ()},current.radius*100.f};
         }
-      const auto axis=current.rotation*JPH::Vec3(0,current.halfLength,0);
-      blade.pose[capsule]={toCentimeters(current.center-axis),toCentimeters(current.center+axis),
-                          {current.edge.GetX(),current.edge.GetY(),current.edge.GetZ()},current.radius*100.f};
+      } else {
+      for(size_t capsule=0;capsule<blade.pose.size();++capsule) {
+        const auto previous=bladePose(blade.pose[capsule]),target=bladePose(blade.target[capsule]);
+        const auto current=bladePoseAt(previous,target,fraction);
+        const auto axis=current.rotation*JPH::Vec3(0,current.halfLength,0);
+        blade.pose[capsule]={toCentimeters(current.center-axis),toCentimeters(current.center+axis),
+                            {current.edge.GetX(),current.edge.GetY(),current.edge.GetZ()},current.radius*100.f};
+        }
       }
     blade.poseTimeMs=endTime;
     std::stable_sort(contacts.begin(),contacts.end(),[](const auto& a,const auto& b) {

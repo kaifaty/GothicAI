@@ -983,6 +983,15 @@ endif()
     COMMAND $<TARGET_FILE:gothic-physics-contract>
     DEPENDS gothic-physics-contract
     USES_TERMINAL)
+  # ShadowBodyGrid 2D XZ spatial hash, O(1) removeShadowBody & bit-identical stepShadowBlades parity contract; platform layer, CPU only.
+  add_executable(gothic-melee-shadow-contract EXCLUDE_FROM_ALL tests/melee_shadow_contract.cpp)
+  target_link_libraries(gothic-melee-shadow-contract PRIVATE engine-platform)
+  if(NOT MSVC)
+    target_compile_options(gothic-melee-shadow-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-melee-shadow
+    COMMAND $<TARGET_FILE:gothic-melee-shadow-contract>
+    DEPENDS gothic-melee-shadow-contract USES_TERMINAL)
   add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
   target_link_libraries(gothic-cloth-contract PRIVATE OpenGothic AiBridge gothic-base-import)
   add_executable(gothic-clothgeometry-contract EXCLUDE_FROM_ALL
