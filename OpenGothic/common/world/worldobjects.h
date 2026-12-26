@@ -1259,6 +1259,9 @@ class WorldObjects final {
     IndexedDeadlineHeap<uint64_t,Npc*,uintptr_t> walkEnds;
     IndexedDeadlineHeap<gtime,Npc*,uintptr_t>    walkWorldEnds;
     std::optional<AnimationLod::View>  societyWalkView;
+    // the walks and far fights one move of the camera ends; kept for their memory
+    struct InterestEnd { uint64_t due, tie; Npc* npc; };
+    std::vector<InterestEnd>          interestEnds;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 
@@ -1266,6 +1269,9 @@ class WorldObjects final {
     std::vector<uint32_t>              triggersTk, triggersDef, moverIds;
     std::vector<uint32_t>              tickingTriggers;
     std::vector<PerceptionMsg>         sndPerc;
+    // the lists a tick works through while new entries gather in the ones above; kept for their memory
+    std::vector<PerceptionMsg>         passivePerc;
+    std::vector<uint32_t>              triggersDefRun;
     CsCamera*                          currentCsCamera = nullptr;
 
     template<class T>

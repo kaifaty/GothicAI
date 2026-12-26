@@ -34,7 +34,7 @@ void Npc::tickTimedEvt(Animation::EvCount& ev) {
         }
       case asset::MdsEventType::ITEM_REMOVE:
       case asset::MdsEventType::ITEM_DESTROY: {
-        if(i.def==asset::MdsEventType::ITEM_DESTROY && itemUse.item!=0) {
+        if(i.def==asset::MdsEventType::ITEM_DESTROY && hasPendingItemUse()) {
           finishItemUseEffect("destroy");
           break;
           }
@@ -118,7 +118,7 @@ void Npc::tickAnimationTags() {
       visual.pose().isAttackAnim() &&
       (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
-  if(itemUse.item!=0 && !hasItemUseAnimation())
+  if(hasPendingItemUse() && !hasItemUseAnimation())
     interruptItemUse("animation interrupted");
   const bool poseHasEvents = (isPlayer() || NpcLogicAudit::enabled())
       ? visual.pose().hasAnimEvents()
@@ -129,7 +129,7 @@ void Npc::tickAnimationTags() {
       visual.processLayers(owner);
     if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
       visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
-    if(itemUse.item!=0 && !hasItemUseAnimation())
+    if(hasPendingItemUse() && !hasItemUseAnimation())
       finishItemUseEffect("animation end");
     return;
     }
@@ -139,10 +139,10 @@ void Npc::tickAnimationTags() {
     visual.processLayers(owner);
   if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
     visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
-  if(itemUse.item!=0 && !hasItemUseAnimation()) {
+  if(hasPendingItemUse() && !hasItemUseAnimation()) {
     tickTimedEvt(ev);
     ev.timed.clear();
-    if(itemUse.item!=0)
+    if(hasPendingItemUse())
       finishItemUseEffect("animation end");
     }
   if(!hasEvents)

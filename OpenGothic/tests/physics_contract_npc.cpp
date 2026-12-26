@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <random>
 #include <vector>
@@ -80,6 +81,135 @@ namespace PhysicsContract {
     // simplex approximation and excluded it; accepting the exact gap blocks early.
     require(!world.hasCollision(&capsule,{0,0,0},normal,vob),
             "NPC contact eligibility must preserve the bounded query's previous simplex");
+    }
+
+  // Two npcs side by side: the arm of the farther one is in the way of the ray before the body of the nearer one
+  // (issue #2399). The aim and an arrow take the zone met first, whatever the order and the lists of the bodies.
+  void testNearestBodyZone() {
+    using Tempest::Vec3;
+    zenkit::ModelHierarchy hierarchy{};
+    hierarchy.collision_bbox={{-25,0,-25},{25,180,25}};
+    Skeleton shape(asset::fromZenKit(hierarchy),nullptr,"NEAREST_BODY_ZONE_CONTRACT");
+
+    // An upright cylinder of the npc's body: where it stands and how thick it is there.
+    struct Zone { float x, z, r; };
+    struct Actor { int identity=0; Vec3 feet; std::vector<Zone> zones; Npc* npc() { return reinterpret_cast<Npc*>(&identity); } };
+    Actor a{0,{100,910,0},{{100,0,10}}};           // its body, 90 cm away
+    Actor b{0,{115,910,45},{{77,0,5},{115,45,15}}}; // its arm, 72 cm away, and its body off the ray
+    const auto meets=[&](const Npc& npc,const Vec3& from,const Vec3& to,float& t) {
+      const auto& actor = &npc==a.npc() ? a : b;
+      const auto  dir   = Vec3::normalize(to-from);
+      const float len   = (to-from).length();
+      float       best  = -1;
+      for(const auto& z:actor.zones) {
+        // level rays only
+        const float along = (z.x-from.x)*dir.x+(z.z-from.z)*dir.z;
+        const float off   = (z.x-from.x)*dir.z-(z.z-from.z)*dir.x;
+        const float h     = z.r*z.r-off*off;
+        const float at    = h<0 ? -1.f : along-std::sqrt(h);
+        if(at>=0 && at<=len && (best<0 || at<best))
+          best = at;
+        }
+      if(best<0)
+        return false;
+      t = best;
+      return true;
+      };
+
+    struct Shot final : DynamicWorld::BulletCallback {
+      std::function<bool(const Npc&,const Vec3&,const Vec3&,float&)> zone;
+      Npc*              shooter = nullptr;
+      Npc*              dodger  = nullptr;
+      std::vector<const Npc*> asked, taken;
+      float             at    = -1;
+      int               stops = 0;
+      bool isPrecise() const override { return true; }
+      Npc* origin() const override { return shooter; }
+      void onStop() override { ++stops; }
+      bool meetsPrecise(Npc& n,const Vec3& from,const Vec3& to,float& t) const override { return &n!=shooter && zone(n,from,to,t); }
+      bool onCollidePrecise(Npc& n,const Vec3& from,const Vec3& to) override {
+        asked.push_back(&n);
+        if(&n==dodger)
+          return false;
+        zone(n,from,to,at);
+        taken.push_back(&n);
+        return true;
+        }
+      };
+
+    const Vec3 from{0,1000,0}, to{150,1000,0}; // well above the floor
+    size_t cases=0;
+    std::unique_ptr<PhysicMeshShape> wall(PhysicMeshShape::load(PackedMesh(movableCollisionBox({2,300,300}),PackedMesh::PK_Visual)));
+    for(const bool aFirst:{true,false})
+      for(int lists=0; lists<4; ++lists) { // which of the two has come to rest
+        DynamicWorld world(nullptr,movableFloor());
+        std::vector<Actor*> order = aFirst ? std::vector<Actor*>{&a,&b} : std::vector<Actor*>{&b,&a};
+        std::vector<DynamicWorld::NpcItem> items;
+        for(auto* actor:order) {
+          items.push_back(world.addGhostObj(&shape));
+          items.back().setPosition(actor->feet);
+          items.back().setUserPointer(actor->npc());
+          }
+        world.tick(0);
+        world.tick(0); // both come to rest
+        const auto wake=[&] { // a body moved since the last tick stays among the moving ones
+          for(size_t i=0; i<items.size(); ++i)
+            if(((lists>>i)&1)==0) {
+              items[i].setPosition(order[i]->feet+Vec3(0,5,0));
+              items[i].setPosition(order[i]->feet);
+              }
+          };
+        wake();
+
+        const auto aim=[&](const Vec3& s,const Vec3& e,const Npc* except) {
+          return world.rayArrow(s,e,[&](Npc& n,const Vec3& p,const Vec3& q,float& t) { return &n!=except && meets(n,p,q,t); });
+          };
+        const auto shoot=[&](Npc* shooter,Npc* dodger) {
+          Shot shot;
+          shot.zone=meets; shot.shooter=shooter; shot.dodger=dodger;
+          wake(); // before the arrow is there: a body that moves looks for arrows around it
+          auto* body=world.bulletObj(&shot);
+          body->setPosition(from);
+          body->setDirection(to-from); // the whole way in a millisecond
+          world.tick(1);
+          world.deleteObj(body);
+          return shot;
+          };
+        const auto check=[&](const Npc* target,float distance,Npc* except,const char* what) {
+          const auto ray=aim(from,to,except);
+          const auto shot=shoot(except,nullptr);
+          require(ray.npcHit==target,what);
+          require(shot.taken==(target!=nullptr ? std::vector<const Npc*>{target} : std::vector<const Npc*>{}),what);
+          require(shot.asked.size()==shot.taken.size() && (target==nullptr || shot.stops==1),"an arrow is given to one npc, once, and stops there");
+          if(target!=nullptr)
+            require(std::abs((ray.v-from).length()-distance)<.1f && std::abs(shot.at-distance)<.1f,"the aim and the arrow meet the zone at its distance");
+          ++cases;
+          };
+        check(b.npc(),72,nullptr,"the arm met first must be taken before the nearer npc behind it");
+        check(a.npc(),90,b.npc(),"the npc who shoots is passed over");
+        check(b.npc(),72,a.npc(),"the npc who shoots is passed over, the other one stays");
+
+        const auto dodged=shoot(nullptr,b.npc());
+        require(dodged.asked==std::vector<const Npc*>{b.npc(),a.npc()} && dodged.taken==std::vector<const Npc*>{a.npc()} && dodged.stops==1,
+                "past the one who dodges to the next one, each asked once");
+
+        // between the arm and the body of B: the ray passes B and meets A
+        const auto arm=b.zones[0];
+        b.zones[0].z=12;
+        check(a.npc(),90,nullptr,"a ray past the arm meets the npc behind it");
+        b.zones[0]=arm;
+
+        {
+        auto shield=world.addStaticObj(wall.get(),at(82,1000,0));
+        check(b.npc(),72,nullptr,"a wall behind the arm leaves it in the way");
+        check(nullptr,0,b.npc(),"a wall before the body shields it");
+        }
+        {
+        auto shield=world.addStaticObj(wall.get(),at(50,1000,0));
+        check(nullptr,0,nullptr,"a wall before both shields both");
+        }
+        }
+    std::printf("Nearest body zone: %zu rays and arrows agree on the target and the distance\n",cases);
     }
 
   void testNpcFrozenBodyReplacement() {

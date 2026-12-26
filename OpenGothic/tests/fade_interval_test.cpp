@@ -1,10 +1,14 @@
 // Contract of the wind fade's distance intervals (graphics/foliagefadeinterval.h, M1 of
 // reports/engine/2026-11-27-instance-management). The interval must hold the quantized fade code everywhere inside
 // it, against the real fadeBound evaluated point by point; and a frame cache built on the intervals must produce
-// the same code sequence as the full evaluation on still, moving and teleporting cameras. No game, base or GPU.
+// the same code sequence as the full evaluation on still, moving and teleporting cameras. The entries that the passes
+// over the trees and the meshes with levels keep of still objects (graphics/objectentries.h) must say what the full
+// computation from the matrix says. No game, base or GPU.
 #include "graphics/foliagefadeinterval.h"
 #include "graphics/foliagetree.h"
+#include "graphics/objectentries.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -144,6 +148,86 @@ void testDegenerate() {
     }
   }
 
+Tempest::Matrix4x4 anyPlace(std::mt19937& rng) {
+  std::uniform_real_distribution<float> posD(-40000.f, 40000.f), angleD(-180.f, 180.f), scaleD(0.4f, 2.5f);
+  Tempest::Matrix4x4 m;
+  m.identity();
+  m.translate(posD(rng), posD(rng)*0.05f, posD(rng));
+  m.rotateOY(angleD(rng));
+  m.rotateOX(angleD(rng)*0.1f);
+  m.scale(scaleD(rng), scaleD(rng), scaleD(rng));
+  return m;
+  }
+
+// the entry of a tree holds only where its code does, and nearly wherever its interval does
+void testTreeEntries(std::mt19937& rng) {
+  std::uniform_real_distribution<float> reachD(100.f, 3000.f), pxD(0.2f, 40.f), stepD(-300.f, 300.f);
+  check(!ObjectEntries::Tree().holds({}), "an unmeasured tree holds nowhere", 0, 0, 0, 0);
+  size_t held = 0, left = 0, wasted = 0;
+  for(int tree=0; tree<400; ++tree) {
+    const auto  place = anyPlace(rng);
+    const float reach = reachD(rng), px = pxD(rng), scale = ObjectEntries::upScale(place);
+    const Tempest::Vec3 at(place.at(3,0), place.at(3,1), place.at(3,2));
+    Tempest::Vec3       camera(at.x+stepD(rng)*20.f, at.y+100.f, at.z+stepD(rng)*20.f);
+    ObjectEntries::Tree entry;
+    uint16_t            code = 0;
+    float               lo = 1, hi = 0;
+    for(int frame=0; frame<200; ++frame) {
+      camera = camera+Tempest::Vec3(stepD(rng), stepD(rng)*0.1f, stepD(rng));
+      const float    d    = (at-camera).length();
+      const uint16_t full = codeAt(reach, scale, px, d);
+      const bool     in   = d>=lo && d<hi;
+      if(entry.holds(camera)) {
+        ++held;
+        check(code==full, "the entry holds a stale code", reach, scale, px, d);
+        continue;
+        }
+      ++left;
+      wasted += in;
+      const auto iv = FoliageFadeInterval::of(treeAnchor, reach, scale, px, d);
+      code = full;
+      lo   = iv.lo;
+      hi   = iv.hi;
+      entry.set(at, lo, hi);
+      }
+    }
+  check(held>20000 && left>1000, "trees both hold and leave", float(held), float(left), 0, 0);
+  check(wasted<20, "the entry gives up inside the interval", float(wasted), 0, 0, 0);
+  // the horizon
+  ObjectEntries::Tree horizon;
+  horizon.set({}, 0.f, FLT_MAX);
+  check(horizon.holds({}) && horizon.holds({1e9f,0,1e9f}), "any distance", 0, 0, 0, 0);
+  }
+
+// the box of a placed mesh: the same numbers as from the matrix, and new ones only for a new transform
+void testLevelEntries(std::mt19937& rng) {
+  std::uniform_real_distribution<float> halfD(10.f, 900.f);
+  for(int i=0; i<2000; ++i) {
+    const Tempest::Vec3 box[2] = {{-halfD(rng),-halfD(rng)*0.1f,-halfD(rng)},{halfD(rng),halfD(rng),halfD(rng)}};
+    const auto place = anyPlace(rng);
+    ObjectEntries::Level at;
+    at.refresh(place, box, 0);
+    Tempest::Vec3 middle = (box[0]+box[1])*0.5f;
+    place.project(middle);
+    check((at.middle-middle).length()==0.f, "middle", 0, 0, 0, 0);
+    const Tempest::Vec3 up(place.at(1,0), place.at(1,1), place.at(1,2));
+    check(at.height==(box[1].y-box[0].y)*up.length(), "height", at.height, 0, 0, 0);
+    for(int c=0; c<8; ++c) {
+      Tempest::Vec3 corner(box[c&1].x, box[(c>>1)&1].y, box[(c>>2)&1].z);
+      place.project(corner);
+      check((corner-at.middle).length()<=at.radius*1.0001f, "a corner outside the sphere", at.radius, 0, 0, 0);
+      }
+    const auto was = at;
+    at.refresh(anyPlace(rng), box, 0);
+    check((at.middle-was.middle).length()==0.f && at.radius==was.radius, "the same transform is kept", 0, 0, 0, 0);
+    at.refresh(anyPlace(rng), box, 1);
+    check((at.middle-was.middle).length()>0.f, "a new transform is taken", 0, 0, 0, 0);
+    const auto now = at;
+    at.refresh(anyPlace(rng), box, 1);
+    check((at.middle-now.middle).length()==0.f, "and kept in its turn", 0, 0, 0, 0);
+    }
+  }
+
 }
 
 int main() {
@@ -152,6 +236,8 @@ int main() {
   testConstancy(rng);
   testCachePaths(rng);
   testDegenerate();
+  testTreeEntries(rng);
+  testLevelEntries(rng);
   if(failures==0)
     std::printf("fade-interval: all checks passed\n");
   else

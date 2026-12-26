@@ -394,11 +394,6 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
     }
   }
 
-static bool isAffineMat(const Matrix4x4& m) {
-  const float* d = m.data();
-  return d[3]==0.f && d[7]==0.f && d[11]==0.f && d[15]==1.f;
-  }
-
 static inline void mulAffineDirect(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
   const float* ap = a.data();
   const float* bp = b.data();
@@ -458,94 +453,12 @@ static inline void mulAffineDirect(Matrix4x4& dst, const Matrix4x4& a, const Mat
 #endif
   }
 
-static inline void mulSampleDirect(Matrix4x4& dst, const Matrix4x4& parent, const asset::AnimationSample& s) {
-  const float x  = s.rotation.x, y = s.rotation.y, z = s.rotation.z, w = s.rotation.w;
-  const float xx = x*x, yy = y*y, zz = z*z, ww = w*w;
-  const float xy = x*y, xz = x*z, yz = y*z;
-  const float wx = w*x, wy = w*y, wz = w*z;
-
-  const float b00 = ww + xx - yy - zz;
-  const float b01 = 2.0f * (xy - wz);
-  const float b02 = 2.0f * (xz + wy);
-  const float b10 = 2.0f * (xy + wz);
-  const float b11 = ww - xx + yy - zz;
-  const float b12 = 2.0f * (yz - wx);
-  const float b20 = 2.0f * (xz - wy);
-  const float b21 = 2.0f * (yz + wx);
-  const float b22 = ww - xx - yy + zz;
-  const float bx  = s.position.x;
-  const float by  = s.position.y;
-  const float bz  = s.position.z;
-
-  const float* ap = parent.data();
-#if defined(__SSE2__)
-  const __m128 a0 = _mm_loadu_ps(ap + 0);
-  const __m128 a1 = _mm_loadu_ps(ap + 4);
-  const __m128 a2 = _mm_loadu_ps(ap + 8);
-  const __m128 a3 = _mm_loadu_ps(ap + 12);
-  const __m128 maskXYZ = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
-  auto mulCol = [&](float b0, float b1, float b2) -> __m128 {
-    __m128 r = _mm_add_ps(_mm_mul_ps(a0, _mm_set1_ps(b0)), _mm_mul_ps(a1, _mm_set1_ps(b1)));
-    r = _mm_add_ps(r, _mm_mul_ps(a2, _mm_set1_ps(b2)));
-    return _mm_and_ps(r, maskXYZ);
-    };
-  _mm_storeu_ps(dst[0], mulCol(b00, b01, b02));
-  _mm_storeu_ps(dst[1], mulCol(b10, b11, b12));
-  _mm_storeu_ps(dst[2], mulCol(b20, b21, b22));
-  _mm_storeu_ps(dst[3], _mm_add_ps(mulCol(bx, by, bz), a3));
-#elif defined(__ARM_NEON)
-  const float32x4_t a0 = vld1q_f32(ap + 0);
-  const float32x4_t a1 = vld1q_f32(ap + 4);
-  const float32x4_t a2 = vld1q_f32(ap + 8);
-  const float32x4_t a3 = vld1q_f32(ap + 12);
-  const uint32x4_t  maskXYZ = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
-  auto mulCol = [&](float b0, float b1, float b2) -> float32x4_t {
-    float32x4_t r = vaddq_f32(vmulq_f32(a0, vdupq_n_f32(b0)), vmulq_f32(a1, vdupq_n_f32(b1)));
-    r = vaddq_f32(r, vmulq_f32(a2, vdupq_n_f32(b2)));
-    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), maskXYZ));
-    };
-  vst1q_f32(dst[0], mulCol(b00, b01, b02));
-  vst1q_f32(dst[1], mulCol(b10, b11, b12));
-  vst1q_f32(dst[2], mulCol(b20, b21, b22));
-  vst1q_f32(dst[3], vaddq_f32(mulCol(bx, by, bz), a3));
-#else
-  float* c0 = dst[0];
-  c0[0] = (ap[0]*b00 + ap[4]*b01) + ap[8]*b02;
-  c0[1] = (ap[1]*b00 + ap[5]*b01) + ap[9]*b02;
-  c0[2] = (ap[2]*b00 + ap[6]*b01) + ap[10]*b02;
-  c0[3] = 0.f;
-  float* c1 = dst[1];
-  c1[0] = (ap[0]*b10 + ap[4]*b11) + ap[8]*b12;
-  c1[1] = (ap[1]*b10 + ap[5]*b11) + ap[9]*b12;
-  c1[2] = (ap[2]*b10 + ap[6]*b11) + ap[10]*b12;
-  c1[3] = 0.f;
-  float* c2 = dst[2];
-  c2[0] = (ap[0]*b20 + ap[4]*b21) + ap[8]*b22;
-  c2[1] = (ap[1]*b20 + ap[5]*b21) + ap[9]*b22;
-  c2[2] = (ap[2]*b20 + ap[6]*b21) + ap[10]*b22;
-  c2[3] = 0.f;
-  float* c3 = dst[3];
-  c3[0] = ((ap[0]*bx + ap[4]*by) + ap[8]*bz)  + ap[12];
-  c3[1] = ((ap[1]*bx + ap[5]*by) + ap[9]*bz)  + ap[13];
-  c3[2] = ((ap[2]*bx + ap[6]*by) + ap[10]*bz) + ap[14];
-  c3[3] = 1.f;
-#endif
-  }
-
 static void mulAffine(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
   if(!isAffineMat(a) || !isAffineMat(b)) {
     dst = a*b;
     return;
     }
   mulAffineDirect(dst,a,b);
-  }
-
-static void mulSample(Matrix4x4& dst, const Matrix4x4& parent, const asset::AnimationSample& s) {
-  if(!isAffineMat(parent)) {
-    dst = parent*mkMatrix(s);
-    return;
-    }
-  mulSampleDirect(dst,parent,s);
   }
 
 void Pose::implMkSkeleton(const Matrix4x4 &mt) {

@@ -615,8 +615,9 @@ HitZones::Zone MdlVisual::rayHitZone(const Vec3& from, const Vec3& to, float& t,
   if(bone!=nullptr)
     *bone=size_t(-1);
   if(!hitZones.isValid()) {
-    // no bones to tell: its box was hit
-    t = 0;
+    // no bones to tell: its box was hit, somewhere at its middle
+    const Vec3 way = to-from;
+    t = std::clamp(Vec3::dotProduct(Vec3(pos.at(3,0),pos.at(3,1),pos.at(3,2))-from,Vec3::normalize(way)),0.f,way.length());
     return HitZones::Body;
     }
   const Vec3 sx    = Vec3(pos.at(0,0),pos.at(0,1),pos.at(0,2));

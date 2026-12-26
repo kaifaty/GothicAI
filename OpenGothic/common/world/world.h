@@ -16,6 +16,7 @@
 #include "blooddecalsource.h"
 #include "physics/physicshost.h"
 
+#include "graphics/foliageactors.h"
 #include "graphics/lightgroup.h"
 #include "graphics/meshobjects.h"
 #include "graphics/itemview.h"
@@ -24,6 +25,7 @@
 #include "modkit/entityid.h"
 #include "world/actorcomponents.h"
 #include "physics/dynamicworld.h"
+#include "world/objects/npc_tables.h"
 #include "worldobjects.h"
 #include "worldsound.h"
 #include "waypoint.h"
@@ -79,8 +81,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool npcUsesSimplifiedMovement(const Npc& npc) const override;
     uint32_t npcCreationSeq(const Npc& npc) const override;
     void finishNpcSupport(Npc& npc, uint64_t dt) override;
-    HitZones::Zone npcRayHitZone(const Npc& npc, const Tempest::Vec3& from,
-                               const Tempest::Vec3& to, float& distance) const override;
     bool npcBodySinks(const Npc& npc) const override;
     ItemMaterial itemMaterial(const Item& item) const override;
     std::string_view itemVisual(const Item& item) const override;
@@ -125,6 +125,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sleepSocietyNpc(Npc& npc);
     void                 wakeSocietyNpc(Npc& npc);
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
+    NpcPerceptionTables&       npcPerceptionTables() noexcept { return npcPerceptionTablesVal; }
+    const NpcPerceptionTables& npcPerceptionTables() const noexcept { return npcPerceptionTablesVal; }
+    NpcTalentTables&           npcTalentTables() noexcept { return npcTalentTablesVal; }
+    const NpcTalentTables&     npcTalentTables() const noexcept { return npcTalentTablesVal; }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
     uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
     void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
@@ -538,6 +542,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // The stream releases resident resources before their owners are destroyed.
     std::unique_ptr<WorldEntities::ComponentStream> componentStream;
     std::vector<AttachmentGroup*>         attachments;
+    NpcPerceptionTables                   npcPerceptionTablesVal;
+    NpcTalentTables                       npcTalentTablesVal;
     WorldObjects                          wobj;
     std::unique_ptr<SocietyProjection>    societyProjection;
     std::unique_ptr<ResidentDistrict>     residents;
@@ -553,6 +559,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       Tempest::Vec3 sightPoint;
       };
     std::vector<StuckArrow>               stuckArrows;
+    std::vector<FoliageActors::Candidate> foliageNear; // the npc's near the bushes, of one updateAnimation
     uint64_t                             nextArrowTraceId = 1;
     uint32_t                             nextBodyTraceId  = 1;
     int64_t                              bodySweepMinute  = -1;

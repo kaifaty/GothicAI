@@ -7,6 +7,7 @@
 #include "drawcommands.h"
 #include "instancestorage.h"
 #include "meshlevels.h"
+#include "objectentries.h"
 #include "texturescreendemand.h"
 
 #include <array>
@@ -175,6 +176,8 @@ class VisualObjects final {
     const DrawCommands& treeHistoryCommands() const { return drawCmd; }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions);
+    // the selected level and the bounds of every tree with levels, a line each; the probe above has them too
+    void writeTreeLevels(std::ostream& out);
     void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
                          const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
                          DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All,
@@ -277,13 +280,12 @@ class VisualObjects final {
       uint8_t             strandLevel    = 0;    // ...the level: 2^(-level/8) of the list
       bool                tree           = false; // a tree in the wind: its sphere follows the wind's fade
       uint16_t            treeFade       = 0;     // ...the fade its sphere is grown by now (preFrameUpdateTrees)
-      // the fade's interval cache (foliagefadeinterval.h): the distance range where treeFade holds and the inputs
-      // it was derived from; fadeBound is re-evaluated only when the distance leaves the range or an input changes
-      float               fadeReach      = -1;
-      float               fadeScale      = -1;
+      // the fade's interval cache (foliagefadeinterval.h): the distance range where treeFade holds and the pixel scale
+      // it was derived with; empty when its size has changed. treeEntry: its place in treeEntries
       float               fadePx         = -1;
       float               fadeLo         = 0;
       float               fadeHi         = 0;
+      uint32_t            treeEntry      = 0;
       uint8_t             levelSub       = NoLevels; // its submesh of a mesh with levels of detail (meshlevels.h)
       MeshLevels::Selection level;                // ...the stage selected for this instance, 0 the mesh itself
       uint8_t             shadowLevel    = 0;
@@ -343,6 +345,9 @@ class VisualObjects final {
     void     preFrameUpdateStrands();
     void     preFrameUpdateTrees();
     void     preFrameUpdateLevels();
+    void     refreshLevelIds();
+    void     treeMoved(Object& obj, const Tempest::Matrix4x4& to); // ahead of the change of obj.pos
+    void     treeFadeLost(Object& obj);
     void     setImpostorShadow(Object& obj, bool enable);
     // The level bands of a tree with a bough hierarchy (visualobjects_levelband.cpp)
     void     allocLevelBand(Object& obj);
@@ -457,9 +462,14 @@ class VisualObjects final {
     std::vector<size_t>      waterIds;
     bool                     treeIdsDirty   = true;
     bool                     levelsIdsDirty = true;
+    std::vector<ObjectEntries::Tree>  treeEntries;  // of treeIds, for treeEntriesPx
+    std::vector<uint32_t>             treeMisses;   // the places in treeIds whose fade is not known to hold
+    std::vector<ObjectEntries::Level> levelEntries; // of levelsIds
+    float                             treeEntriesPx = -1;
     bool                     waterIdsDirty  = true;
     // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
     uint32_t               lodSceneKey = 1;
+    static constexpr uint32_t LodShadowLevels = 1u, LodFullShadows = 2u, LodVsmStats = 16u; // of LodSceneInputs::flags
     struct LodSceneInputs {
       Tempest::Vec3 cam;
       float    py      = 0;
@@ -471,6 +481,21 @@ class VisualObjects final {
       bool operator==(const LodSceneInputs&) const = default;
       };
     LodSceneInputs         lodScenePrev;
+    // The level of an object by its height on the screen, ahead of its band: reads the object, writes nothing.
+    struct LevelPick {
+      MeshLevels::Selection level;
+      uint32_t              joint        = 0;
+      float                 height       = 0;
+      float                 shadowHeight = 0;
+      uint8_t               shadowNear   = 0;
+      uint8_t               previousNear = 0;
+      uint8_t               shadowLevel  = 0;
+      bool                  shadowCoarse = false;
+      bool                  tree         = false;
+      };
+    std::vector<LevelPick>  levelPicks;
+    LevelPick               pickObjectLevel(const Object& obj, const StaticMesh& mesh, const ObjectEntries::Level& at,
+                                            bool canImpostor) const; // for the scene inputs of lodScenePrev
     struct ShadowProbe {
       uint32_t coarseTrees = 0, changedTrees = 0;
       uint64_t coarseMeshlets = 0, coarseTriangles = 0;

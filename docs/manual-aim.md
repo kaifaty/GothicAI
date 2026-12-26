@@ -7,6 +7,7 @@ Status: Handsight - the only mode of bow and crossbow hero;  NPC archers are ena
 - Handsight - the only mode of bow and crossbow hero with 2026-11-08. The hero aims from behind the shoulder: the paint pulls the bow, the release shoots; PKM and jump lower weapons, Shift holds its breath. The crossbow has no tension.
 - Skill reduces swing and spread. The force sets the speed, the tension limit and the retention of the bow, and the crossbow has a platoon. Sleight of bow is responsible for recharging rate, soothing and damage; tension-free.
 - The arrow flies along a line in the hand and falls under the influence of gravity. The speed of the arrow is proportional to the tension `f`. Getting hit solve body zones without rolling a cube; tension changes damage to armor, zone - after it.
+- The sight and an arrow take the body zone they meet first. Every person near the segment up to the wall is asked for the distance to their zones (`NpcBodyList::rayTestAll`, `BulletCallback::meetsPrecise`), then the nearest zone wins: an arm stretched out in front of a neighbour is in the way. The shooter is passed over; an arrow that a dodger evades goes to the next zone. Check: `gothic-physics-contract`.
 - With your weapon up, you can sit down, look sideways and slowly walk forward or backward. Recharging (`T_BOWRELOAD`, `T_CBOWRELOAD`) keeps the pelvic swing locally in the pose and does not shift the physical root of the standing (shooter including on the slope); the (`AimWalk`) step continues to work on top of it. Wheel tips bow for quick, less accurate shot; the hero leans in and comes closer.
 -  NPC archers in Gothic 2 by default use the same mechanics: aim at the chest with correction for falling and moving the target, turn the previous chance of getting into a scatter. Pulled to a flat limit; the snatch is used only when the level tension is not enough for the minimum shot `f = 0,3`, and the jerk is enough.
 
@@ -66,6 +67,10 @@ Limitations: NPC with skeleton without sight support shoots cube; if the NPC bow
 2026-11-08: removed classic auto-guide hero, shot on the key forward and mode switches; hand sight became the only one for the bow and crossbow of the hero. Auto-guide and NPC cube saved.
 
 Status: 1 and 2 steps are made by 2026-10-12 (results - [stage 1](#stage-1-outcome), [stage 2](#stage-2-outcome)),  3 — 2026-10-13 (zones, crossbow, squat and look out, bow inclination, etc. step with stretched)bow, step 4 — 2026-10-13 ([final](#stage-4-outcome): cube as in Gothic2.exe, hero balance on the steps G2, NPC archers aim with their hands, by default turned on; zone multiplier moved after armour). Manual mode of the hero is enabled by default. Auto-targeting – dd25e239…cbb6d884 commits on a branch `claude/gothic-ik-animations-16d438`. And we're leaning on it.
+
+### 2026-12-26 — the zone met first (#2399)
+
+People on the way were asked in the order of the middles of their bodies, and the first with any zone on the ray was taken. With two people side by side the arrow could go through the arm of the farther one into the body of the nearer one. Now the distances to the zones are compared before anything is applied. `gothic-physics-contract` holds the example of the issue (72 cm to the arm, 90 cm to the body) for both orders of the people and for every mix of resting and moving ones, with a wall, a gap between arm and body, the shooter and a dodger. Not checked in the game: the sight and shots of the bow and the crossbow from different places of the camera.
 
 ### 2026-11-30 — removal of demolition when recharging onions and crossbows (#1205)
 

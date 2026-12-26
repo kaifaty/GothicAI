@@ -33,7 +33,7 @@ bool Npc::canSuspendCampfireBody() const {
   if(point==nullptr || point->form!=ActivityDefinitions::PointActivity::Form::Campfire ||
      !aiState.started || aiState.eTime<=owner.time())
     return false;
-  if(state.pending!=0 || state.retry || state.restart || externalCtrl || aiQueueOverlay.size()!=0 || !outputPipe->isFinished())
+  if(state.pending!=0 || state.retry || state.restart || externalCtrl || hasAiQueueOverlay() || !outputPipe->isFinished())
     return false;
   if(!simpleMovement.active || !usesSimplifiedMovement() || animationLodPinned() || isMeleeFighter() || isInAir() ||
      BodyController::owns(*this) || (!physic.isEnabled() && !physic.bodySuspended()))
@@ -74,8 +74,8 @@ bool Npc::canSuspendRestingBody() const {
   if(!sleeping && waitTime<=now && !waitingForPoint)
     return false;
   if(societySleeping || (waitingForPoint && owner.societyHoldsRoutineAfterTick(*this)) ||
-     externalCtrl || currentTarget!=nullptr || !go2.empty() || aiQueueOverlay.size()!=0 ||
-     !outputPipe->isFinished() || isDown() || isMeleeFighter() || physicsNoiseUntil>now ||
+     externalCtrl || currentTarget!=nullptr || !go2.empty() || hasAiQueueOverlay() ||
+     !outputPipe->isFinished() || isDown() || isMeleeFighter() || physicsNoiseUntilTime()>now ||
      isPhysicsInvestigating() || spellWhirling() || BodyController::owns(*this) ||
      (!physic.isEnabled() && !bodySuspended()))
     return false;

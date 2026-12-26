@@ -10,11 +10,12 @@
 void Npc::aiPush(AiQueue::AiAction&& a) {
   // Vanilla quiet-sound scripts aim at OTHER. A physical sound is located at the
   // collision, and OTHER may be null or a distant culprit, so native turning owns it.
-  if(physicsNoiseCallback && (a.act==AI_TurnToNpc || a.act==AI_LookAtNpc))
+  const bool noiseCb = isPhysicsNoiseCallback();
+  if(noiseCb && (a.act==AI_TurnToNpc || a.act==AI_LookAtNpc))
     return;
   wakeSociety();
   resumeBody();
-  a.physicsNoiseState = physicsNoiseCallback && a.act==AI_StartState;
+  a.physicsNoiseState = noiseCb && a.act==AI_StartState;
   a.activity = a.activity || activityCommands;
   if(!a.activity && activityEvents.activity && activityEvents.activity->point) {
     activityEvents.awaitQueue = true; // recheck the place after external commands have finished
@@ -25,7 +26,7 @@ void Npc::aiPush(AiQueue::AiAction&& a) {
   if(BodyController::owns(*this) && a.act!=AI_OutputSvmOverlay)
     BodyController::takeover(*this,"native_script_queue");
   if(a.act==AI_OutputSvmOverlay)
-    aiQueueOverlay.pushBack(std::move(a),this); else
+    ensureAiQueueOverlay().pushBack(std::move(a),this); else
     aiQueue.pushBack(std::move(a),this);
   syncWorldItemRefTracking();
   }

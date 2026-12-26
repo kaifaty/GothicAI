@@ -33,6 +33,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <random>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -47,18 +48,23 @@ static_assert(std::is_copy_constructible_v<XsomaPose> && std::is_copy_assignable
               "XsomaPose must preserve value copy semantics");
 static_assert(std::is_nothrow_move_constructible_v<XsomaPose> && std::is_nothrow_move_assignable_v<XsomaPose>,
               "XsomaPose must preserve nothrow move semantics");
-static_assert(sizeof(XsomaPose) <= 3072,
-              "sizeof(XsomaPose) must stay <= 3072 B");
+static_assert(sizeof(XsomaPose) <= 768,
+              "sizeof(XsomaPose) must stay <= 768 B");
 
 struct XsomaPosePerfContract final {
   static bool preIkBuilt(const XsomaPose& p) noexcept { return p.preIkBuilt; }
+  static const void* bindTable(const XsomaPose& p) noexcept { return p.bindTable.get(); }
+  static void evalFk(const Skeleton& sk, size_t n, const Tempest::Matrix4x4& world,
+                     const asset::AnimationSample* samples, Tempest::Matrix4x4* out) {
+    XsomaPose::evalFk(sk, n, world, samples, out);
+    }
   static bool hasPrevPostIkFrame(const XsomaPose& p) noexcept { return p.hasPrevPostIkFrame; }
   static const Animation::XsomaClipData* cachedRootClip(const XsomaPose& p) noexcept {
     return p.rootCancelCache.clip;
     }
   static bool isSteadySingleLayer(const XsomaPose& p, const Animation::Sequence& seq,
                                   uint64_t origin, uint64_t now) {
-    return p.blend.isSteadySingleLayer(&seq, origin, now);
+    return p.blendState && p.blendState->isSteadySingleLayer(&seq, origin, now);
     }
   };
 
@@ -894,6 +900,8 @@ class BaselinePreHotpathXsomaPose final {
         return false;
       if(skeletonDirty)
         rebuildSkeleton(pos, floorY);
+      if(gaze.isIdle())
+        gaze.syncFromSkeleton(tr.data(), numBones);
       const bool changed = gaze.update(in);
       if(changed)
         skeletonDirty = true;
@@ -982,7 +990,7 @@ class BaselinePreHotpathXsomaPose final {
         for(size_t i = 0; i < n; ++i) {
           const size_t parent = sk.nodes[i].parent;
           const Tempest::Matrix4x4& pMat = (parent < n) ? outTr[parent] : worldPos;
-          outTr[i] = pMat * mkMatrix(samples[i]);
+          mulSample(outTr[i], pMat, samples[i]);
           }
         return;
         }
@@ -994,7 +1002,7 @@ class BaselinePreHotpathXsomaPose final {
         if(parent < n)
           self(self, parent);
         const Tempest::Matrix4x4& pMat = (parent < n) ? outTr[parent] : worldPos;
-        outTr[i] = pMat * mkMatrix(samples[i]);
+        mulSample(outTr[i], pMat, samples[i]);
         done[i]  = true;
         };
       for(size_t i = 0; i < n; ++i)
@@ -1700,7 +1708,7 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
   primeSkeletonCaches(ctx110);
   primeSkeletonCaches(ctxSmall);
 
-  // Cold 110/31 bind trims 3,072 B off BoneSlab (27,616 B -> <= 24,576 B) and leaves prevPostIkTr unallocated
+  // Cold 110/31 bind trims 6,272 B off BoneSlab (27,616 B -> <= 21,504 B) and leaves prevPostIkTr unallocated
   {
     XsomaPose xp;
     uint64_t allocs = 0, bytes = 0;
@@ -1708,8 +1716,8 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
       ScopedAllocCounter c(allocs, bytes);
       xp.bind(ctx110.renderRig.get(), &ctx110.srcSkel);
     }
-    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 24576,
-            "cold 110/31 BoneSlab without prevPostIk must be <= 24576 B (trimmed >= 3072 B)");
+    require(xp.boneSlabBytes() > 0 && xp.boneSlabBytes() <= 21504,
+            "cold 110/31 BoneSlab without prevPostIk and the shared tables must be <= 21504 B");
     require(!xp.hasPrevPostIkBufferAllocated() && xp.prevPostIkBufferBytes() == 0,
             "cold bind must leave prevPostIkTr unallocated");
     require(!xp.hasReturnStateAllocated() && !xp.hasOverlayStateAllocated() && !xp.hasPhysicalDeltaAllocated(),
@@ -1753,6 +1761,249 @@ void testBoneSlabTrimAndLazyPrevPostIk() {
     if(kCanCountAllocs)
       require(allocs == 1 && bytes == xp.boneSlabBytes(), "cold 23/12 bind must do 1 slab alloc");
   }
+  }
+
+// The first turn of the head is aimed from the head, wherever in the world the body stands.
+void testGazeStartsFromTheHead() {
+  const RigContext ctx(false);
+  primeSkeletonCaches(ctx);
+  const ClipBundle clip = makeXsomaClipAllBones(ctx.rigSkel(), "IDLE_GAZE", 8, 25.f, true, 0.12f, false, false);
+
+  const Tempest::Vec3 places[] = {{0.f, 0.f, 0.f}, {0.f, 0.f, -40000.f}, {-25000.f, 800.f, 100.f}, {30000.f, -300.f, 20000.f}};
+  Gaze::Probe first{};
+  for(size_t n = 0; n < std::size(places); ++n) {
+    const auto& at = places[n];
+    XsomaPose   pose;
+    pose.bind(ctx.renderRig.get(), &ctx.srcSkel);
+    Gaze::Probe start{};
+    for(int f = 0; f < 60; ++f) {
+      const uint64_t t = uint64_t(1000 + f * 16);
+      pose.evaluateXsomaClip(clip.seq, *clip.clip, uint64_t(f * 16), f == 0, t, makeOffset(at.x, at.y, at.z), 1);
+      Gaze::Input in{};
+      in.dt      = 16;
+      in.active  = f >= 10;
+      in.source  = in.active ? Gaze::Source::Talk : Gaze::Source::None;
+      in.forward = {0.f, 0.f, 1.f};
+      in.target  = {at.x + 60.f, at.y + 170.f, at.z + 150.f};
+      pose.updateGaze(in);
+      if(f == 10)
+        pose.gazeIk().probe(start);
+      pose.flushSkeleton();
+      }
+    if(n == 0)
+      first = start;
+    const std::string where = " at place " + std::to_string(n);
+    require(pose.gazeIk().isActive(), ("the gaze must start" + where).c_str());
+    require(std::fabs(start.yawGoal - first.yawGoal) < 0.1f && std::fabs(start.pitchGoal - first.pitchGoal) < 0.1f,
+            ("the first goal must not depend on the place" + where + ": " + std::to_string(start.yawGoal) + " " +
+            std::to_string(start.pitchGoal) + " not " + std::to_string(first.yawGoal) + " " + std::to_string(first.pitchGoal)).c_str());
+    Gaze::Probe end{};
+    pose.gazeIk().probe(end);
+    require(std::fabs(start.yawGoal - end.yawGoal) < 5.f && std::fabs(start.pitchGoal - end.pitchGoal) < 5.f,
+            ("the first goal must be the one of the drawn head" + where + ": " + std::to_string(start.yawGoal) + " " +
+            std::to_string(start.pitchGoal) + ", later " + std::to_string(end.yawGoal) + " " + std::to_string(end.pitchGoal)).c_str());
+    }
+  }
+
+// The bones of a pose against the plain product of matrices, bone by bone from the root.
+void testFkMatchesThePlainProduct() {
+  const RigContext ctx(false);
+  Skeleton         reversed = ctx.rigSkel(); // the children before their parents
+  std::reverse(reversed.nodes.begin(), reversed.nodes.end());
+  for(auto& node : reversed.nodes)
+    if(node.parent < reversed.nodes.size())
+      node.parent = reversed.nodes.size() - 1 - node.parent;
+  reversed.ordered = false;
+  std::mt19937                          rng(7);
+  std::uniform_real_distribution<float> uni(-1.f, 1.f);
+
+  Tempest::Matrix4x4 scaled = makeOffset(-31000.f, 420.f, 27000.f, 77.f);
+  scaled.scale(1.2f, 0.8f, 1.1f);
+  Tempest::Matrix4x4 skewed = makeOffset(10.f, 20.f, 30.f, 15.f);
+  skewed.set(1, 3, 0.25f); // not affine: takes the general way, to the bit
+  const Tempest::Matrix4x4 worlds[] = {Tempest::Matrix4x4::mkIdentity(), makeOffset(31000.f, -500.f, -42000.f, 123.f), scaled, skewed};
+
+  for(const Skeleton* sk : {&ctx.rigSkel(), static_cast<const Skeleton*>(&reversed)}) {
+    const size_t n = sk->nodes.size();
+    for(const auto& world : worlds) {
+      const bool affine = &world != &worlds[3];
+      for(int round = 0; round < 20; ++round) {
+        std::vector<asset::AnimationSample> s(n);
+        for(auto& i : s) {
+          asset::Quat q(uni(rng), uni(rng), uni(rng), uni(rng));
+          const float l = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z) + 1e-6f;
+          i.rotation = asset::Quat(q.w / l, q.x / l, q.y / l, q.z / l);
+          i.position = asset::Vec3(uni(rng) * 40.f, uni(rng) * 40.f, uni(rng) * 40.f);
+          }
+        std::vector<Tempest::Matrix4x4> got(n), plain(n);
+        XsomaPosePerfContract::evalFk(*sk, n, world, s.data(), got.data());
+        for(size_t i = 0; i < n; ++i) {
+          const size_t b      = sk->ordered ? i : n - 1 - i;
+          const size_t parent = sk->nodes[b].parent;
+          require(parent >= n || (sk->ordered ? parent < b : parent > b), "the synthetic rig lists parents first");
+          plain[b] = (parent < n ? plain[parent] : world) * mkMatrix(s[b]);
+          for(int c = 0; c < 4; ++c)
+            for(int r = 0; r < 4; ++r) {
+              const float a = got[b].at(c, r), e = plain[b].at(c, r);
+              if(!affine || r == 3)
+                require(a == e, "FK must keep the bottom row and the general way exact");
+              else if(c == 3)
+                require(std::fabs(a - e) <= 1e-6f * (std::fabs(world.at(3, r)) + 4000.f), "FK position");
+              else
+                require(std::fabs(a - e) <= 2e-5f, "FK rotation");
+              }
+          }
+        }
+      }
+    }
+  }
+
+// Nothing but the slab until something needs it, and one table for all the bodies of a skeleton.
+void testStateStartsWhenNeeded() {
+  EnableIkGuard ikGuard;
+  const RigContext ctx(false);
+  const RigContext small(true);
+  primeSkeletonCaches(ctx);
+  primeSkeletonCaches(small);
+  const auto bare = [](const XsomaPose& p) {
+    return !p.hasBlendAllocated() && !p.hasGroundIkAllocated() && !p.hasReactionIkAllocated();
+    };
+  const Tempest::Matrix4x4 world = makeOffset(300.f, 0.f, -200.f, 20.f);
+  std::vector<Tempest::Matrix4x4> pal(ctx.rigSkel().nodes.size());
+  for(size_t i = 0; i < pal.size(); ++i)
+    pal[i] = world * ctx.rigSkel().tr[i];
+
+  for(const RigContext* c : {&ctx, &small}) {
+    XsomaPose a, b;
+    require(!a.isFootIkValid() && !a.isGazeValid(), "an unbound body has no controllers");
+    a.bind(c->renderRig.get(), &c->srcSkel);
+    b.bind(c->renderRig.get(), &c->srcSkel);
+    const Skeleton* sk = &c->rigSkel();
+    require(XsomaPosePerfContract::bindTable(a) != nullptr &&
+            XsomaPosePerfContract::bindTable(a) == XsomaPosePerfContract::bindTable(b), "bodies share the bind table");
+    require(a.isFootIkValid() == FootIk::isValidFor(sk) && a.isFootIkQuadruped() == FootIk::isQuadrupedFor(sk) &&
+            a.isLeanValid() == Lean::isValidFor(sk) && a.isReachValid() == Reach::isValidFor(sk) &&
+            a.isGazeValid() == Gaze::isValidFor(sk) && a.isFlinchValid() == Flinch::isValidFor(sk),
+            "the table must know the controllers of the skeleton");
+    }
+
+  XsomaPose pose;
+  pose.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  require(pose.isFootIkValid() && pose.isLeanValid() && pose.isReachValid() && pose.isGazeValid() && pose.isFlinchValid(),
+          "the synthetic rig must have all the controllers");
+  uint64_t allocs = 0, bytes = 0;
+  {
+    ScopedAllocCounter counter(allocs, bytes);
+    for(int f = 0; f < 16; ++f) {
+      pose.importWorldPalette(world, pal.data(), pal.size(), uint64_t(100 + f * 16));
+      Gaze::Input   gaze{};
+      Lean::Input   lean{};
+      Reach::Input  reach{};
+      FootIk::Input legs{};
+      gaze.dt = lean.dt = reach.dt = legs.dt = 16;
+      legs.enable = true; // but no ground under any foot
+      require(!pose.updateGaze(gaze) && !pose.updateLean(lean) && !pose.updateReach(reach) && !pose.updateFootIk(legs) &&
+              !pose.updateFlinch({{0.f, 0.f, 1.f}, false, 16}), "an idle tick changes nothing");
+      pose.prepareFootIkCapture();
+      pose.clearGaze();
+      pose.flushSkeleton();
+      }
+  }
+  require(bare(pose), "an idle body must not allocate the controllers");
+  if(kCanCountAllocs)
+    require(allocs == 0 && bytes == 0, "an idle tick must do 0 heap allocs");
+  const RenderRig::Hands hands = pose.reachHands(0.f, 0.25f);
+  require(hands.world[0] == 0.25f && hands.openLeft == 0.f, "hands of a body without the state");
+
+  // the legs: the first update knows the animated feet without a capture before it
+  const ClipBundle clip = makeXsomaClipAllBones(ctx.rigSkel(), "IDLE_LEGS", 8, 25.f, true, 0.3f, false, false);
+  XsomaPose with, without;
+  for(auto* p : {&with, &without}) {
+    p->bind(ctx.renderRig.get(), &ctx.srcSkel);
+    p->evaluateXsomaClip(clip.seq, *clip.clip, 40, true, 1000, world, 1);
+    }
+  require(with.hasBlendAllocated() && !with.hasGroundIkAllocated(), "a clip needs the blend, not the controllers");
+  auto legs = makeFootIkInput(0.f);
+  for(size_t i = 0; i < 2; ++i) {
+    legs.ground[i].contactHint = -1.f; // the height of the ankles tells which foot stands
+    legs.ground[i].n           = Tempest::Vec3::normalize({0.3f, 1.f, 0.2f});
+    }
+  with.ensureFootIk();
+  with.prepareFootIkCapture();
+  require(with.updateFootIk(legs) == without.updateFootIk(legs) && without.hasGroundIkAllocated(), "the legs must start");
+  with.flushSkeleton();
+  without.flushSkeleton();
+  for(size_t b = 0; b < with.boneCount(); ++b)
+    require(matricesExact(with.bone(b), without.bone(b)), "the legs must start from the animated feet");
+
+  // the same blow drawn twice within a frame of the animation, with the state of the legs and without
+  XsomaPose legged, legless;
+  for(auto* p : {&legged, &legless}) {
+    p->bind(ctx.renderRig.get(), &ctx.srcSkel);
+    p->evaluateXsomaClip(clip.seq, *clip.clip, 40, true, 1000, world, 1);
+    if(p == &legged)
+      p->ensureFootIk();
+    p->flinchHit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
+    for(int i = 0; i < 3; ++i) {
+      require(p->updateFlinch({{0.f, 0.f, 1.f}, false, 16}), "the blow goes on");
+      p->flushSkeleton();
+      }
+    }
+  require(legged.hasGroundIkAllocated() && !legless.hasGroundIkAllocated(), "only one has the legs");
+  for(size_t b = 0; b < legged.boneCount(); ++b)
+    require(matricesExact(legged.bone(b), legless.bone(b)), "a blow must not add up over the redraws");
+
+  // entered from another palette, a body forgets the clip it was blending
+  const ClipBundle other = makeXsomaClipAllBones(ctx.rigSkel(), "OTHER_LEGS", 8, 25.f, true, 0.7f, false, false, 40);
+  XsomaPose used, fresh;
+  used.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  fresh.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  used.evaluateXsomaClip(clip.seq, *clip.clip, 40, true, 1000, world, 1);
+  used.evaluateXsomaClip(other.seq, *other.clip, 0, true, 1016, world, 2);
+  for(auto* p : {&used, &fresh}) {
+    p->beginFromWorldPalette(world, pal.data(), pal.size(), 1032);
+    p->evaluateXsomaClip(other.seq, *other.clip, 32, false, 1048, world, 2);
+    p->evaluateXsomaClip(other.seq, *other.clip, 48, false, 1064, world, 2);
+    }
+  for(size_t b = 0; b < used.boneCount(); ++b)
+    require(sampleExact(used.baseSamples()[b], fresh.baseSamples()[b]), "a palette must start the blend anew");
+
+  // a blow starts the reactions; a copy has its own
+  with.flinchHit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
+  require(with.hasReactionIkAllocated() && with.flinchIk().isActive(), "a blow must start the flinch");
+  XsomaPose copy = with;
+  require(copy.flinchIk().isActive() && copy.hasGroundIkAllocated() && copy.hasBlendAllocated() &&
+          &copy.flinchIk() != &with.flinchIk() && &copy.footIk() != &with.footIk(), "a copy must be deep");
+  require(copy.updateFlinch({{0.f, 0.f, 1.f}, false, 16}), "the copy flinches");
+  copy.flushSkeleton();
+
+  // the legs captured again between two frames: the bones keep the blow
+  std::vector<Tempest::Matrix4x4> bent(copy.transform(), copy.transform() + copy.boneCount());
+  require(!matricesExact(bent[ctx.rigSkel().findNode("Head")], with.bone(ctx.rigSkel().findNode("Head"))), "the blow must bend the head");
+  copy.prepareFootIkCapture();
+  copy.flushSkeleton();
+  for(size_t b = 0; b < copy.boneCount(); ++b)
+    require(matricesExact(copy.bone(b), bent[b]), "a capture must not lose the reactions");
+
+  XsomaPose moved = std::move(copy);
+  require(moved.flinchIk().isActive() && bare(copy) && !copy.isGazeValid(), "a move must take the state");
+  XsomaPose taken;
+  taken = std::move(moved);
+  require(taken.flinchIk().isActive() && taken.hasGroundIkAllocated() && taken.hasBlendAllocated() && bare(moved),
+          "a move assignment must take the state");
+  moved = taken;
+  allocs = bytes = 0;
+  {
+    ScopedAllocCounter counter(allocs, bytes);
+    moved.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  }
+  if(kCanCountAllocs)
+    require(allocs == 0, "a rebind must keep the storage");
+  require(!moved.flinchIk().isActive() && moved.flinchIk().isValid(), "a rebind must forget the blow");
+  moved = pose;
+  require(bare(moved), "a copy of an idle body is idle");
+  moved.bind(nullptr, nullptr);
+  require(bare(moved) && XsomaPosePerfContract::bindTable(moved) == nullptr, "an unbind must free the state");
   }
 
 // ============================================================================
@@ -1909,7 +2160,7 @@ void testLazyPrevPostIkAndRebuildSkipParity() {
       base.updateGaze(gIn);
 
       if(f == 18) {
-        opt.flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
+        opt.flinchHit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
         base.flinchIk().hit({{0.f, 0.f, -1.f}, 0.7f, 0.35f, 0.8f}, {0.f, 0.f, 1.f});
         }
       const Flinch::Input flIn{{0.f, 0.f, 1.f}, false, 16};
@@ -2452,6 +2703,9 @@ void runBenchmarks() {
 int main() {
   testBoneSlabTrimAndLazyPrevPostIk();
   testDecomposeWorldToLocalParity();
+  testGazeStartsFromTheHead();
+  testFkMatchesThePlainProduct();
+  testStateStartsWhenNeeded();
   testLazyPrevPostIkAndRebuildSkipParity();
   runBenchmarks();
   std::printf("PASS: gothic-xsoma-pose-perf-contract\n");

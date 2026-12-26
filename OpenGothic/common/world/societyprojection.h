@@ -4,10 +4,10 @@
 #include "society/society.h"
 #include "utils/deadlineheap.h"
 #include "world/animationlod.h"
+#include "world/interestcells.h"
 
 #include <chrono>
 #include <fstream>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -79,13 +79,8 @@ class SocietyProjection final {
       int64_t routineAt = 0;
       uint32_t stepHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
       uint32_t routineHandle = IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>::InvalidHandle;
-      std::pair<int32_t,int32_t> cell;
+      InterestCells::Place place;
       bool committed = false;
-      };
-
-    struct Cell {
-      Tempest::Vec3 lo, hi;
-      std::vector<uint32_t> actors;
       };
 
     struct GroupHold {
@@ -104,7 +99,7 @@ class SocietyProjection final {
     std::vector<const WayPoint*> heldPoints, nextPoints;
     std::vector<uint8_t> actorTransitions;
     std::vector<SleepingActor> sleeping;
-    std::map<std::pair<int32_t,int32_t>, Cell> cells;
+    InterestCells cells;
     std::vector<uint32_t> interestWakes;
     IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t> deadlines;
     IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>  routineDeadlines;

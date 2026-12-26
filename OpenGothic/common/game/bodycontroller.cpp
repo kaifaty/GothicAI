@@ -661,7 +661,7 @@ BodyController::AcquireState BodyController::acquireState(const Npc& actor,uint6
   acquire.player=actor.isPlayer(); acquire.talking=actor.isTalk(); acquire.terminal=terminal(actor);
   acquire.safeBoundary=safeBoundary(actor);
   acquire.nativeCombat=actor.aiState.started && actor.aiState.traits.kind==AiStateTraits::Kind::Attack;
-  acquire.queueEmpty=actor.aiQueue.size()==0; acquire.overlayEmpty=actor.aiQueueOverlay.size()==0;
+  acquire.queueEmpty=actor.aiQueue.size()==0; acquire.overlayEmpty=!actor.hasAiQueueOverlay();
   acquire.queueCombatOnly=actor.aiQueue.nativeCombatOnly(actor.target());
   acquire.gotoEmpty=actor.go2.empty();
   acquire.gotoToTarget=nativeCombatGoto(actor.go2.flag,actor.target(),actor.go2.nativeCombatTarget,

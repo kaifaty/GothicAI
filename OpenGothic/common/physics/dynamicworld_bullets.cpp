@@ -81,14 +81,12 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
   if(precise) {
     const float a   = matId!=asset::MaterialGroup::NONE ? hit.fraction : 1.f;
     const auto  end = pos + (to-pos)*a;
-    if(npcList->rayTestAll(pos,end,b.targetRange(),[&](Npc& npc) {
-      // Capture the same bone intersection before damage can alter its pose.
-      float distance=0;
-      const bool boneHit=hasCloth && host->npcRayHitZone(npc,pos,end,distance)!=HitZones::None;
+    if(npcList->rayTestAll(pos,end,b.targetRange(),[&](Npc& npc, float& distance) {
+      return b.cb->meetsPrecise(npc,pos,end,distance);
+      },[&](Npc& npc, float distance) {
       if(!b.cb->onCollidePrecise(npc,pos,end))
         return false;
-      const auto impact=boneHit ? pos+Tempest::Vec3::normalize(end-pos)*distance : end;
-      notifyCloth(impact);
+      notifyCloth(pos+Tempest::Vec3::normalize(end-pos)*distance);
       return true;
       })) {
       b.cb->onStop();

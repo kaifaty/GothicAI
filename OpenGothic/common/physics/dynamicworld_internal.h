@@ -269,6 +269,17 @@ struct DynamicWorld::ElementalState {
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     float waterY = 0.f;
     };
+  // Frozen cells that get no slab: dry ones and those under something solid.
+  // Kept until landscapeStaticEpoch changes, so they cost no rays every frame.
+  struct NoSlab {
+    float groundY = 0.f;
+    float waterY  = 0.f;
+    bool  dry     = false;
+    uint64_t moves = 0; // CollisionWorld::landscapeMoves it already knows
+    };
+  std::unordered_map<uint64_t, NoSlab>    noSlab;
+  uint64_t                                noSlabEpoch = 0;
+  std::vector<uint64_t>                   desired; // sorted keys, kept for its memory
   JPH::ShapeRefC                          slabShape;
   std::unordered_map<uint64_t, IceSlab>   iceSlabs;
   uint32_t                                burningProps = 0u;
@@ -447,6 +458,9 @@ struct DynamicWorld::NpcBodyList final {
     r.x    = b->pos.x;
     body.push_back(r);
     }
+
+  // Place in the active list followed by the frozen one.
+  size_t order(const NpcBody& b) const { return b.frozen==size_t(-1) ? b.activeSlot : body.size()+b.frozen; }
 
   void removeActive(size_t i) {
     if(cells)
@@ -721,23 +735,32 @@ struct DynamicWorld::NpcBodyList final {
     return true;
     }
 
-  // every npc the segment passes near, the nearest first, until f takes one (it looks at the bones)
-  template<class F>
-  bool rayTestAll(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, F f) {
+  // The npcs whose body the segment meets, the one met first ahead, until take(npc,distance) keeps one. meets(npc,
+  // distance) looks at the bones of every npc near the segment: a stretched arm may be in the way before the body of
+  // an npc whose middle is nearer.
+  template<class M, class F>
+  bool rayTestAll(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, M meets, F take) {
     auto  dir  = Tempest::Vec3::normalize(e-s);
     auto  tMax = (e-s).length();
-    // f may ask for another ray: it finds the buffer taken and fills its own.
+    // Both may ask for another ray: it finds the buffer taken and fills its own.
     auto  hits = std::move(rayHits);
     hits.clear();
     visitRay(s,e,extR,[&](NpcBody& npc) {
       float proj = 0;
       if(nearTest(npc, s, dir, tMax, extR, proj))
-        hits.emplace_back(proj,&npc);
+        hits.push_back({tMax,proj,&npc});
       });
-    std::sort(hits.begin(),hits.end(),[](auto& a, auto& b){ return a.first<b.first; });
+    size_t met = 0;
+    for(auto h:hits)
+      if(meets(*h.npc->toNpc(),h.distance))
+        hits[met++] = h;
+    hits.resize(met);
+    std::sort(hits.begin(),hits.end(),[](const RayHit& a, const RayHit& b) {
+      return a.distance!=b.distance ? a.distance<b.distance : a.middle<b.middle;
+      });
     bool taken = false;
     for(size_t i=0;i<hits.size() && !taken;++i)
-      taken = f(*hits[i].second->toNpc());
+      taken = take(*hits[i].npc->toNpc(),hits[i].distance);
     rayHits = std::move(hits);
     return taken;
     }
@@ -848,7 +871,9 @@ struct DynamicWorld::NpcBodyList final {
   std::unique_ptr<NpcContactGrid> cells;
   mutable std::vector<size_t> querySlots;
   std::vector<ClipObstacle>   clipObstacles;
-  std::vector<std::pair<float,NpcBody*>> rayHits;
+  std::vector<std::pair<size_t,Npc*>> riders; // of moving supports, with their order
+  struct RayHit { float distance, middle; NpcBody* npc; }; // along the ray: to its bones, to its middle
+  std::vector<RayHit>          rayHits;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;
