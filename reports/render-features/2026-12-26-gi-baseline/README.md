@@ -37,13 +37,11 @@ Run the generated `empty_game` directories with `Gothic2Notr -window --game <dir
 - For adaptive updates require a reduction beyond baseline run spread in stable-view relighting plus integration. No steady-state flicker increase beyond repeat spread or one percentage point, whichever is larger. Allow at most one extra recorded frame of response delay beyond baseline spread. Track maximum probe age in the scheduler experiment.
 - Cap the incremental screen work at 0.30 ms P50 over the optimized base. Final full-frame GPU P95 must stay within the original repeat spread per view. A frame budget of 8.33 ms applies to the whole renderer. If a target is missing or improvement is indistinguishable from noise, revisit the hypothesis before changing production defaults.
 
-## Plan and log
-
 ### Closed room, RTX 3090
 
 Source `433d1dd43`, Linux, 640×480 offscreen at 5 FPS with a fixed 30 Hz bench clock. Use the same [camera](room.bench) for both builds. Set `OPENGOTHIC_RT=1`, `OPENGOTHIC_EYE=0`, `OPENGOTHIC_RENDER_PIPELINE=0`. Use `OPENGOTHIC_GI=1` for probes. For the reference set GI to 0, insert `toggle pathtrace` before the camera settles and wait 16000 ms instead of 10000. Both reference shots accumulated 481 frames. Each package passed the mod runner. The world manifests differed only in lamp X. Standalone runs reported missing base light presets and no connected AI service.
 
-For quality only, apply [the capture patch](linear.patch) and set `OPENGOTHIC_LINEAR_SHOT=1`. The patch records the ambient pass in a cleared attachment or reads the accumulated PT target after skipping direct light at bounce zero. Files are little-endian RGBA16F in the working directory. Compare diffuse surfaces only. The regular GI screenshot still includes direct lighting, so do not compare PNG brightness. Restore the normal build before timing.
+For quality only, apply [the capture patch](linear.patch) and set `OPENGOTHIC_LINEAR_SHOT=1`. The patch records the ambient pass in a cleared attachment or reads the accumulated PT target after skipping direct light at bounce zero. Files are little-endian RGBA16F in the working directory. Both GPUs logged giContactAo=1 and half-resolution ambient enabled. This measures the applied ambient term including contact AO. It cannot isolate the spherical harmonic approximation alone. Compare diffuse surfaces only. The regular GI screenshot still includes direct lighting, so do not compare PNG brightness. Restore the normal build before timing.
 
 Pixel rectangles use a top-left origin, with width and height in pixels. Short (220,192,160,7) and wide (220,216,160,18) cover the two upper gaps. Back (300,110,100,35) covers the wall above them. Blue (355,84,20,6) and near (388,84,18,6) sample the ceiling seam and a neighbouring area. One shot per condition, without an estimate of repeat spread. These are exploratory controls.
 
@@ -96,7 +94,7 @@ Relative to the last 30 frames' mean rather than frame 29, all cells return with
 
 ### Matched geometry, RTX 3080
 
-Use [quality.bench](quality.bench) twice with the same diagnostic settings as the room, at 1920×1080 with the Windows setup above. For PT insert `toggle pathtrace` just before the first time command. For the second PT run replace each 12000 ms wait with 24000 ms. Frame counts at the three shots were 370/423/709 and 730/827/1100. This checks sensitivity to accumulation length, not independent random seeds. All 12 buffers were 1920×1080. The comparison uses no postprocessed images.
+Use [quality.bench](quality.bench) for two GI runs and two PT runs with the same diagnostic settings as the room, at 1920×1080 with the Windows setup above. For PT insert `toggle pathtrace` just before the first time command. For the second PT run replace each 12000 ms wait with 24000 ms. Frame counts at the three shots were 370/423/709 and 730/827/1100. Both runs use the same seed. The longer wait also advances game time, so the spread can include lighting drift. All 12 buffers were 1920×1080. The comparison uses no postprocessed images.
 
 In the 240×270 shelf cell the red vial and a small object entering from the left were visible only in raster. Exclude (1680,348,70,84) and (1680,480,34,50) in full-frame coordinates for the matched sample of 57,220 pixels. The wheel and plank silhouettes were present in both modes. Keep both board cells intact. Also inspect the 920-pixel patch (1766,380,23,40) on the wall under the spoke. Freeze these rectangles before testing any candidate.
 
