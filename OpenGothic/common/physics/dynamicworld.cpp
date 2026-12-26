@@ -912,16 +912,17 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   // NPC walking runs before native body integration. Finish only the motion
   // of an already accepted moving support against the integrated world.
   // onMove may thaw a frozen entry, so collect pointers before updating them.
-  if(host!=nullptr && world->hasDynamicCharacterSupport()) {
-    std::vector<Npc*> riders;
-    for(const auto* records:{&npcList->body,&npcList->frozen})
-      for(const auto& record:*records)
-        if(record.body!=nullptr && record.body->virtualCharacter!=nullptr &&
-           record.body->virtualCharacter->hasDynamicSupport())
-          if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
-            riders.push_back(npc);
-    for(auto* npc:riders)
-      host->finishNpcSupport(*npc,dt);
+  if(host!=nullptr && !world->dynamicSupportCharacters().empty()) {
+    auto& riders = npcList->riders;
+    riders.clear();
+    for(const auto* character:world->dynamicSupportCharacters())
+      if(auto* body=static_cast<NpcBody*>(character->getUserPointer()); body!=nullptr)
+        if(auto* npc=body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
+          riders.emplace_back(npcList->order(*body),npc);
+    // Riders clip against each other, so they keep the order of the NPC lists.
+    std::sort(riders.begin(),riders.end(),[](const auto& a,const auto& b) { return a.first<b.first; });
+    for(const auto& rider:riders)
+      host->finishNpcSupport(*rider.second,dt);
     }
   if(stream) stream->refresh();
   else if(!movableVobs->platforms.empty()) {

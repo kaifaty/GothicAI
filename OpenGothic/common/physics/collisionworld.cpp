@@ -2516,6 +2516,7 @@ void CollisionWorld::tick(uint64_t dt, bool deferCloth) {
     for(auto* body:rigidItems)
       itemSyncIds.push_back(body->id);
     bool anyNeedFutureSync = false;
+    impl->characterPositions.clear();
     for(auto id:itemSyncIds) {
       Item* item = nullptr;
       Tempest::Matrix4x4 matrix;

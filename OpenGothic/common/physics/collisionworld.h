@@ -230,19 +230,23 @@ class CollisionWorld final {
         void setPosition(const Tempest::Vec3& feet);
         void setDiagnosticsEnabled(bool enabled);
         bool diagnostics(CharacterVirtualDiagnostics& out) const;
-        bool hasDynamicSupport() const;
+        // Whatever the owner of the character wants to find by it.
+        void  setUserPointer(void* p) { userPointer = p; }
+        void* getUserPointer() const { return userPointer; }
 
       private:
         struct Impl;
         VirtualCharacter(CollisionWorld& owner, float radius, float height, const Tempest::Vec3& feet);
         std::unique_ptr<Impl> impl;
+        void* userPointer = nullptr;
         friend class CollisionWorld;
       };
 
     std::unique_ptr<VirtualCharacter> createVirtualCharacter(float radius, float height, const Tempest::Vec3& feet);
     // A character a new body of debris appeared around passes that body until they separate.
     void passCharacterOverlaps(const CollisionBody& body);
-    bool hasDynamicCharacterSupport() const;
+    // Characters that stand on a body able to move, in no particular order.
+    const std::vector<VirtualCharacter*>& dynamicSupportCharacters() const;
 
     void tick(uint64_t dt, bool deferCloth = false);
     void finishCloth();

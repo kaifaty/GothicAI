@@ -152,6 +152,22 @@ namespace CollisionWorldInternal {
 
 using namespace CollisionWorldInternal;
 
+struct CollisionWorld::BuoyancyBody {
+  JPH::BodyID id;
+  const JPH::Shape* shape;
+  float fraction;
+  bool& initialized;
+  bool& inWater;
+  bool& sleepDisabled;
+  bool& preserveSleep;
+  float& restTime;
+  float& waterY;
+  uint64_t& nextSplashStep;
+  CollisionBody* wrapper;
+  Ragdoll* rig;
+  uint32_t bone;
+  };
+
 struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListener {
   std::function<void(float)> waterStep;
   std::function<void(float)> shadowStep;
@@ -582,7 +598,9 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   float stepMilliseconds = 0;
   float characterMilliseconds = 0;
   std::vector<VirtualCharacter*> virtualCharacters;
-  size_t dynamicSupportCount = 0;
+  std::vector<VirtualCharacter*> dynamicSupport;
+  std::vector<JPH::Vec3> characterPositions; // for keepSleepingItem, taken once per item sync
+  std::vector<BuoyancyBody> waterBodies;     // what the substeps after prepareBuoyancy have to visit
   struct MeleeBlade {
     const Npc* owner=nullptr;
     JPH::BodyID body;

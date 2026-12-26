@@ -367,6 +367,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   resumeBody();
   if(obj->virtualCharacter==nullptr) {
     obj->virtualCharacter = owner->world->createVirtualCharacter(obj->radius,obj->h,obj->pos);
+    obj->virtualCharacter->setUserPointer(obj);
     obj->virtualCharacter->setDiagnosticsEnabled(obj->virtualDiagnosticsEnabled);
     }
 
