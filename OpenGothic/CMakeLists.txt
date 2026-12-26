@@ -1232,6 +1232,15 @@ endif()
   add_custom_target(check-hitzones-shared-cache
     COMMAND $<TARGET_FILE:gothic-hitzones-shared-cache-contract>
     DEPENDS gothic-hitzones-shared-cache-contract USES_TERMINAL)
+  # Shared immutable FaceRig PreparedHead/PreparedLids & HeadSkin SharedTable caches + zero-alloc mix/updatePose/setRelativePose: pointer sharing, CSR delta bit-parity, memory accounting, ABA-safety & concurrency; no game data.
+  add_executable(gothic-facerig-shared-cache-contract EXCLUDE_FROM_ALL tests/facerig_shared_cache_contract.cpp)
+  target_link_libraries(gothic-facerig-shared-cache-contract PRIVATE OpenGothic AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-facerig-shared-cache-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-facerig-shared-cache
+    COMMAND $<TARGET_FILE:gothic-facerig-shared-cache-contract>
+    DEPENDS gothic-facerig-shared-cache-contract USES_TERMINAL)
   # ProtoMesh VertIdIndex morph remap, move-based shapeOfAttach, uint8_t occupancy & O(N+A) bindAttachIds contract + paired A/B/B/A microbenchmarks; no game data.
   add_executable(gothic-protomesh-contract EXCLUDE_FROM_ALL tests/protomesh_contract.cpp)
   target_link_libraries(gothic-protomesh-contract PRIVATE OpenGothic AiBridge)

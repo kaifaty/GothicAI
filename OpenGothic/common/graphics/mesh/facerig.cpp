@@ -914,13 +914,164 @@ std::unique_ptr<FaceProfile> FaceProfile::parse(std::string_view json, const Glt
   }
 
 
+struct FaceRig::PreparedHead final {
+  struct Delta final {
+    uint32_t      vertex = 0;
+    Tempest::Vec3 position, normal;
+    };
+
+  std::vector<Tempest::Vec3> basePos, baseNrm;
+  std::vector<uint32_t>      drawnFirst, drawn;      // drawn[drawnFirst[v] .. drawnFirst[v+1]) of logical vertex v
+  std::vector<Delta>         deltas;                 // CSR flat storage of filtered target deltas
+  std::vector<uint32_t>      deltaOffsets;           // deltas[deltaOffsets[t] .. deltaOffsets[t+1]) of target t
+  std::vector<uint8_t>       squint;                 // per head target: eyeSquint*, cheekSquint*
+
+  size_t memoryBytes() const noexcept {
+    return sizeof(*this)
+         + basePos.capacity()      * sizeof(Tempest::Vec3)
+         + baseNrm.capacity()      * sizeof(Tempest::Vec3)
+         + drawnFirst.capacity()   * sizeof(uint32_t)
+         + drawn.capacity()        * sizeof(uint32_t)
+         + deltas.capacity()       * sizeof(Delta)
+         + deltaOffsets.capacity() * sizeof(uint32_t)
+         + squint.capacity()       * sizeof(uint8_t);
+    }
+  };
+
+struct FaceRig::PreparedLids final {
+  std::vector<uint8_t> lidVertex;  // per logical vertex: one of the lids' (their edges move)
+
+  size_t memoryBytes() const noexcept {
+    return sizeof(*this) + lidVertex.capacity() * sizeof(uint8_t);
+    }
+  };
+
+FaceRig::FaceRig() = default;
+FaceRig::~FaceRig() = default;
+FaceRig::FaceRig(const FaceRig&) = default;
+FaceRig& FaceRig::operator=(const FaceRig&) = default;
+FaceRig::FaceRig(FaceRig&&) noexcept = default;
+FaceRig& FaceRig::operator=(FaceRig&&) noexcept = default;
+
+const std::vector<Tempest::Vec3>& FaceRig::restPositions() const {
+  static const std::vector<Tempest::Vec3> empty;
+  return prepared ? prepared->basePos : empty;
+  }
+
+std::shared_ptr<const FaceRig::PreparedHead> FaceRig::buildPreparedHead(const GltfHeadMesh& h, size_t& bytes) {
+  bytes = 0;
+  auto out = std::make_shared<PreparedHead>();
+  const auto&  mesh     = h.mesh;
+  const size_t count    = mesh.positions.size();
+  const size_t nTargets = h.targets.size();
+
+  out->basePos.resize(count);
+  out->baseNrm.resize(count);
+  for(size_t i=0; i<count; ++i) {
+    const auto& p = mesh.positions[i];
+    out->basePos[i] = Vec3(p.x,p.y,p.z);
+    Vec3 n;
+    if(i<mesh.normals.size())
+      n = Vec3(mesh.normals[i].x,mesh.normals[i].y,mesh.normals[i].z);
+    const float l = n.quadLength();
+    out->baseNrm[i] = l>1e-12f ? n/std::sqrt(l) : n;
+    }
+
+  out->squint.assign(nTargets,0);
+  for(size_t t=0; t<nTargets; ++t) {
+    const auto& n = h.targets[t].name;
+    out->squint[t] = (n.compare(0,9,"eyeSquint")==0 || n.compare(0,11,"cheekSquint")==0) ? uint8_t(1) : uint8_t(0);
+    }
+
+  out->deltaOffsets.resize(nTargets + 1);
+  size_t totalDeltas = 0;
+  for(size_t t=0; t<nTargets; ++t) {
+    out->deltaOffsets[t] = uint32_t(totalDeltas);
+    for(const auto& d:h.targets[t].vertices) {
+      if(d.vertex>=count)
+        continue;
+      const auto& p = d.position;
+      const auto& n = d.normal;
+      if(std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})<StillCm &&
+         std::max({std::abs(n.x),std::abs(n.y),std::abs(n.z)})<StillNormal)
+        continue;
+      ++totalDeltas;
+      }
+    }
+  out->deltaOffsets[nTargets] = uint32_t(totalDeltas);
+  out->deltas.reserve(totalDeltas);
+  for(size_t t=0; t<nTargets; ++t) {
+    for(const auto& d:h.targets[t].vertices) {
+      if(d.vertex>=count)
+        continue;
+      const auto& p = d.position;
+      const auto& n = d.normal;
+      if(std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})<StillCm &&
+         std::max({std::abs(n.x),std::abs(n.y),std::abs(n.z)})<StillNormal)
+        continue;
+      out->deltas.push_back({d.vertex,Vec3(p.x,p.y,p.z),Vec3(n.x,n.y,n.z)});
+      }
+    }
+
+  const auto& ids = h.renderVertexIds;
+  out->drawnFirst.assign(count + 1,0);
+  for(auto id:ids)
+    if(id<count)
+      ++out->drawnFirst[id+1];
+  for(size_t i=0; i<count; ++i)
+    out->drawnFirst[i+1] += out->drawnFirst[i];
+  out->drawn.resize(out->drawnFirst[count]);
+  std::vector<uint32_t> at(out->drawnFirst.begin(),out->drawnFirst.end()-1);
+  for(size_t i=0; i<ids.size(); ++i) {
+    const uint32_t id = ids[i];
+    if(id>=count)
+      continue;
+    out->drawn[at[id]++] = uint32_t(i);
+    }
+
+  bytes = out->memoryBytes();
+  return out;
+  }
+
+std::shared_ptr<const FaceRig::PreparedHead> FaceRig::getPreparedHead(const GltfHeadMesh& h) {
+  return h.faceRigCache().getOrBuild<PreparedHead>([&h](size_t& bytes) {
+    return buildPreparedHead(h,bytes);
+    });
+  }
+
+std::shared_ptr<const FaceRig::PreparedLids> FaceRig::buildPreparedLids(const FaceProfile& p, size_t vertCount, size_t& bytes) {
+  bytes = 0;
+  if(!p.eyes.has_value() || !p.eyes->shade.has_value())
+    return nullptr;
+  auto out = std::make_shared<PreparedLids>();
+  out->lidVertex.assign(vertCount,0);
+  for(const auto& l:p.eyes->shade->lids)
+    for(auto v:l.verts)
+      if(v<vertCount)
+        out->lidVertex[v] = 1;
+  bytes = out->memoryBytes();
+  return out;
+  }
+
+std::shared_ptr<const FaceRig::PreparedLids> FaceRig::getPreparedLids(const FaceProfile& p, size_t vertCount) {
+  return p.lidCache().getOrBuild<PreparedLids>([&p,vertCount](size_t& bytes) {
+    return buildPreparedLids(p,vertCount,bytes);
+    });
+  }
+
 void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
-  if(h==head && p==profile) {
+  const uint64_t hid = h!=nullptr ? h->cacheId() : 0;
+  const uint64_t pid = p!=nullptr ? p->cacheId() : 0;
+  if(h==head && p==profile && hid==headCacheId && pid==profileCacheId && (!isActive() || prepared!=nullptr)) {
     dirty = true;
     return;
     }
-  head     = h;
-  profile  = p;
+  head           = h;
+  profile        = p;
+  headCacheId    = hid;
+  profileCacheId = pid;
+  prepared.reset();
+  preparedLids.reset();
   slots.clear();
   runs.clear();
   browRuns.clear();
@@ -931,20 +1082,16 @@ void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
   voiceEmo = false;
   posed    = false;
   posedEnd = 0;
-  squint.clear();
   want.clear();
   applied.clear();
+  correctiveScratch.clear();
   wrinkles = Vec4();
   pos.clear();
   nrm.clear();
-  basePos.clear();
-  baseNrm.clear();
-  drawnFirst.clear();
-  drawn.clear();
   moved.clear();
   mark.clear();
-  deltas.clear();
   deform.clear();
+  buffersReady = false;
   deformed = false;
   dirty    = true;
   speechLayer = -1;
@@ -958,13 +1105,13 @@ void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
     return;
   if(auto v = profile->find("VISEME"))
     speechLayer = v->layer;
+  prepared = getPreparedHead(*head);
+  if(hasLidShade())
+    preparedLids = getPreparedLids(*profile,prepared->basePos.size());
   want   .assign(head->targets.size(),0.f);
   applied.assign(head->targets.size(),0.f);
-  squint .assign(head->targets.size(),0);
-  for(size_t t=0; t<head->targets.size(); ++t) {
-    const auto& n = head->targets[t].name;
-    squint[t] = n.compare(0,9,"eyeSquint")==0 || n.compare(0,11,"cheekSquint")==0;
-    }
+  if(!profile->correctives.empty())
+    correctiveScratch.assign(head->targets.size(),0.f);
   }
 
 float FaceRig::fade(const Slot& s, uint64_t now) const {
@@ -1355,12 +1502,13 @@ std::vector<float> FaceRig::strength(std::string_view name) const {
   return {};
   }
 
-void FaceRig::mix(uint64_t now, std::vector<float>& out) const {
+void FaceRig::mix(uint64_t now, std::vector<float>& out) {
   std::fill(out.begin(),out.end(),0.f);
   // a voice takes the mouth: the mouth shapes of the other layers show only in part
   const float quiet = 1.f - SpeechMouth*speechWeight(now);
   // a posed smile: the squint of the expression cut
   const float keep  = 1.f - posedCut(now);
+  const auto& squint = prepared->squint;
 
   for(auto& s:slots) {
     const float k = slotWeight(s,now);
@@ -1462,11 +1610,12 @@ void FaceRig::mix(uint64_t now, std::vector<float>& out) const {
   for(auto& w:out)
     w = std::clamp(w,0.f,1.f);
   if(!profile->correctives.empty()) {
-    const std::vector<float> baseW = out;
+    correctiveScratch.resize(out.size());
+    std::copy(out.begin(),out.end(),correctiveScratch.begin());
     for(const auto& c:profile->correctives) {
-      float v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? 1.f : baseW[c.drivers[0]];
+      float v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? 1.f : correctiveScratch[c.drivers[0]];
       for(uint32_t d:c.drivers)
-        v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? (v*baseW[d]) : std::min(v,baseW[d]);
+        v = (c.mode==FaceProfile::Corrective::Mode::Mul) ? (v*correctiveScratch[d]) : std::min(v,correctiveScratch[d]);
       if(c.threshold>0.f)
         v = v<=c.threshold ? 0.f : (v-c.threshold)/(1.f-c.threshold);
       if(v>0.f)
@@ -1510,7 +1659,7 @@ FaceRig::Result FaceRig::updateSkinOnly() {
     return Result::Same;
   changedFirst = uint32_t(-1);
   changedEnd   = 0;
-  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+  if(!buffersReady || !prepared || pos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
     prepare();
     lidMargins();
     }
@@ -1603,7 +1752,7 @@ FaceRig::Result FaceRig::update(uint64_t now) {
     } else {
     changedFirst = uint32_t(-1);
     changedEnd   = 0;
-    if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+    if(!buffersReady || !prepared || pos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
       prepare();
       lidMargins();
       }
@@ -1623,63 +1772,30 @@ FaceRig::Result FaceRig::update(uint64_t now) {
   }
 
 void FaceRig::prepare() {
-  // the neutral head once: logical vertices with normalized normals, every drawn vertex laid out
-  const auto&  mesh  = head->mesh;
-  const size_t count = mesh.positions.size();
-  basePos.resize(count);
-  baseNrm.resize(count);
-  for(size_t i=0; i<count; ++i) {
-    const auto& p = mesh.positions[i];
-    basePos[i] = Vec3(p.x,p.y,p.z);
-    Vec3 n;
-    if(i<mesh.normals.size())
-      n = Vec3(mesh.normals[i].x,mesh.normals[i].y,mesh.normals[i].z);
-    const float l = n.quadLength();
-    baseNrm[i] = l>1e-12f ? n/std::sqrt(l) : n;
-    }
+  // shared immutable neutral geometry & CSR deltas once per GltfHeadMesh; per-instance mutable working buffers here
+  if(!prepared)
+    prepared = getPreparedHead(*head);
+  if(hasLidShade() && !preparedLids)
+    preparedLids = getPreparedLids(*profile,prepared->basePos.size());
+  const auto&  basePos = prepared->basePos;
+  const auto&  baseNrm = prepared->baseNrm;
+  const size_t count   = basePos.size();
   pos = basePos;
   nrm = baseNrm;
   mark.assign(count,0);
-  lidVertex.assign(count,0);
-  if(hasLidShade())
-    for(auto& l:profile->eyes->shade->lids)
-      for(auto v:l.verts)
-        if(v<count)
-          lidVertex[v] = 1;
   moved.clear();
 
-  deltas.assign(head->targets.size(),{});
-  for(size_t t=0; t<head->targets.size(); ++t)
-    for(auto& d:head->targets[t].vertices) {
-      const auto& p = d.position;
-      const auto& n = d.normal;
-      if(d.vertex>=count)
-        continue;
-      if(std::max({std::abs(p.x),std::abs(p.y),std::abs(p.z)})<StillCm &&
-         std::max({std::abs(n.x),std::abs(n.y),std::abs(n.z)})<StillNormal)
-        continue;
-      deltas[t].push_back({d.vertex,Vec3(p.x,p.y,p.z),Vec3(n.x,n.y,n.z)});
-      }
-
   const auto& ids = head->renderVertexIds;
-  drawnFirst.assign(count+1,0);
-  for(auto id:ids)
-    if(id<count)
-      ++drawnFirst[id+1];
-  for(size_t i=0; i<count; ++i)
-    drawnFirst[i+1] += drawnFirst[i];
-  drawn.resize(drawnFirst[count]);
-  std::vector<uint32_t> at(drawnFirst.begin(),drawnFirst.end()-1);
   // the drawn vertices: position (w = 1, as cloth) and normal per vertex, zeros for the padding of a meshlet
   deform.assign(ids.size()*2,Vec4());
   for(size_t i=0; i<ids.size(); ++i) {
     const uint32_t id = ids[i];
     if(id>=count)
       continue;
-    drawn[at[id]++] = uint32_t(i);
     deform[i*2+0] = Vec4(basePos[id].x,basePos[id].y,basePos[id].z,1.f);
     deform[i*2+1] = Vec4(baseNrm[id].x,baseNrm[id].y,baseNrm[id].z,0.f);
     }
+  buffersReady = true;
   }
 
 void FaceRig::write(uint32_t v) {
@@ -1706,6 +1822,8 @@ void FaceRig::write(uint32_t v) {
       }
   if(skin.isActive() && skin.isSkinnedVertex(v))
     skin.deformVertex(v,p,n);
+  const auto& drawnFirst = prepared->drawnFirst;
+  const auto& drawn      = prepared->drawn;
   for(uint32_t i=drawnFirst[v]; i<drawnFirst[v+1]; ++i) {
     const uint32_t r = drawn[i];
     changedFirst = std::min(changedFirst,r);
@@ -1719,35 +1837,47 @@ void FaceRig::blend() {
   // only the vertices the shapes move: those moved before go back to neutral, those moved now get the weighted
   // deltas, normals normalized after the sum, both written to their drawn vertices
   const auto start = std::chrono::steady_clock::now();
-  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2)
+  if(!buffersReady || !prepared || pos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2)
     prepare();
   changedFirst = uint32_t(-1);
   changedEnd   = 0;
+  const auto&    basePos      = prepared->basePos;
+  const auto&    baseNrm      = prepared->baseNrm;
+  const auto&    deltas       = prepared->deltas;
+  const auto&    deltaOffsets = prepared->deltaOffsets;
+  const bool     lidShade     = hasLidShade();
+  const uint8_t* lidMask      = (lidShade && preparedLids) ? preparedLids->lidVertex.data() : nullptr;
+  const size_t   lidMaskSize  = (lidShade && preparedLids) ? preparedLids->lidVertex.size() : size_t(0);
   bool lidsMoved = false;  // the lids' edges are found again only when a shape moves a lid now or moved it before
   for(auto v:moved) {
     pos[v]  = basePos[v];
     nrm[v]  = baseNrm[v];
     mark[v] = 1;
-    lidsMoved |= lidVertex[v]!=0;
+    if(v<lidMaskSize)
+      lidsMoved |= lidMask[v]!=0;
     }
   for(size_t t=0; t<applied.size(); ++t) {
     const float w = applied[t];
     if(w<=0)
       continue;
-    for(auto& d:deltas[t]) {
+    const uint32_t beg = deltaOffsets[t];
+    const uint32_t end = deltaOffsets[t+1];
+    for(uint32_t i=beg; i<end; ++i) {
+      const auto&    d = deltas[i];
       const uint32_t v = d.vertex;
       if(mark[v]!=2) {
         if(mark[v]==0)
           moved.push_back(v);
         mark[v] = 2;
-        lidsMoved |= lidVertex[v]!=0;
+        if(v<lidMaskSize)
+          lidsMoved |= lidMask[v]!=0;
         }
       pos[v] += d.position*w;
       nrm[v] += d.normal*w;
       }
     }
   // the lids are where the shapes put them now: their edges over the balls, before any vertex is written
-  if(lidsMoved || !lidEdges[0].hasMargins())
+  if(lidShade && (lidsMoved || !lidEdges[0].hasMargins()))
     lidMargins();
   size_t keep = 0;
   for(size_t i=0; i<moved.size(); ++i) {
