@@ -927,6 +927,7 @@ int main() {
     testNpcContactDistance();
     testNpcFrozenBodyReplacement();
     testNearestBodyZone();
+    testFlightBeforeWall();
     testNpcScalarWitness();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();

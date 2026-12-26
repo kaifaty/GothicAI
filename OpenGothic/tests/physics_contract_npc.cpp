@@ -212,6 +212,138 @@ namespace PhysicsContract {
     std::printf("Nearest body zone: %zu rays and arrows agree on the target and the distance\n",cases);
     }
 
+  // A spell, or an arrow of an npc, that crosses a body and a wall in one step has to end as over several steps of the
+  // same flight (issue #2402): the body before the wall takes it once, the body behind the wall does not.
+  void testFlightBeforeWall() {
+    using Tempest::Vec3;
+    zenkit::ModelHierarchy hierarchy{};
+    hierarchy.collision_bbox={{-25,0,-25},{25,180,25}};
+    Skeleton shape(asset::fromZenKit(hierarchy),nullptr,"FLIGHT_BEFORE_WALL_CONTRACT");
+
+    struct Shot final : DynamicWorld::BulletCallback {
+      Npc*                    shooter = nullptr;
+      const Npc*              friendly = nullptr; // the hit does not stop here
+      std::vector<const Npc*> taken;
+      int                     walls = 0, stops = 0;
+      Npc* origin() const override { return shooter; }
+      void onStop() override { ++stops; }
+      void onCollide(asset::MaterialGroup) override { ++walls; }
+      bool onCollide(Npc& n) override {
+        if(&n==friendly)
+          return false;
+        taken.push_back(&n);
+        return true;
+        }
+      };
+
+    int  id[2] = {};
+    auto a = reinterpret_cast<Npc*>(&id[0]), b = reinterpret_cast<Npc*>(&id[1]);
+    struct Wall { Vec3 at, size; };
+    struct Case {
+      const char*       what;
+      Vec3              from, to;
+      std::vector<Wall> walls;
+      const Npc*        target;
+      Npc*              shooter  = nullptr;
+      const Npc*        friendly = nullptr;
+      bool              second   = false; // B stands 130 cm behind A
+      bool              misses   = false; // the wall as well
+      };
+    // A's middle is at x=100, its box reaches 25 cm around it, and the ellipsoid of the hit 50 cm.
+    const float y = 1000;
+    const Vec3 across{2,300,300}, along{120,300,2};
+    const std::vector<Case> cases = {
+      {"nothing but the target",              {0,y,0},   {200,y,0}, {},                       a},
+      {"a wall right behind the target",      {0,y,0},   {200,y,0}, {{{128,y,0},across}},     a},
+      {"a wall right before the target",      {0,y,0},   {200,y,0}, {{{72,y,0},across}},      nullptr},
+      {"a wall on the edge of the ellipsoid", {0,y,0},   {200,y,0}, {{{50.5f,y,0},across}},   nullptr},
+      {"walls before and behind the target",  {0,y,0},   {200,y,0}, {{{72,y,0},across},{{128,y,0},across}}, nullptr},
+      {"a shot at arm's length to a wall",    {60,y,0},  {200,y,0}, {{{128,y,0},across}},     a},
+      {"the target is behind the shot",       {115,y,0}, {200,y,0}, {{{128,y,0},across}},     nullptr},
+      {"on the way out, before the wall",     {115,y,0}, {200,y,0}, {{{170,y,0},across}},     a},
+      {"past a wall beside the target",       {0,y,40},  {200,y,40},{{{100,y,32},along}},     nullptr, nullptr, nullptr, false, true},
+      {"past a post, then the body is open",  {0,y,40},  {200,y,40},{{{80,y,27},{8,300,8}}},  a},
+      {"over a low wall before the target",   {0,y+40,0},{200,y+40,0},{{{72,y-120,0},across}},a},
+      {"over a low wall beside the target",  {0,y+40,40},{200,y+40,40},{{{100,y-120,32},{200,300,2}}}, a},
+      {"out of the shooter's own box",        {100,y,0}, {300,y,0}, {{{258,y,0},across}},     b, a, nullptr, true},
+      {"two in a row: the first one",         {0,y,0},   {300,y,0}, {{{258,y,0},across}},     a, nullptr, nullptr, true},
+      {"who lets it through, then a wall",    {0,y,0},   {200,y,0}, {{{160,y,0},across}},     nullptr, nullptr, a},
+      };
+
+    size_t flights=0;
+    for(const auto& c:cases)
+      for(const bool spell:{true,false})
+        for(const bool rest:{false,true})
+          for(const int steps:{1,2,3,4,7,20,50}) {
+            DynamicWorld world(nullptr,movableFloor());
+            std::vector<DynamicWorld::NpcItem> items;
+            for(int i=0; i<(c.second ? 2 : 1); ++i) {
+              items.push_back(world.addGhostObj(&shape));
+              items.back().setPosition({100.f+130.f*float(i),910,0});
+              items.back().setUserPointer(i==0 ? a : b);
+              }
+            std::vector<std::unique_ptr<PhysicMeshShape>> shapes;
+            std::vector<DynamicWorld::Item> walls;
+            for(const auto& w:c.walls) {
+              shapes.emplace_back(PhysicMeshShape::load(PackedMesh(movableCollisionBox(w.size),PackedMesh::PK_Visual)));
+              walls.push_back(world.addStaticObj(shapes.back().get(),at(w.at.x,w.at.y,w.at.z)));
+              }
+            if(rest) {
+              world.tick(0);
+              world.tick(0);
+              }
+
+            Shot shot;
+            shot.shooter=c.shooter; shot.friendly=c.friendly;
+            auto* body=world.bulletObj(&shot);
+            if(spell)
+              body->setSpellId(1);
+            body->setPosition(c.from);
+            body->setDirection((c.to-c.from)/float(steps));
+            for(int i=0; i<steps && shot.stops==0 && shot.walls==0; ++i)
+              world.tick(1);
+            const float x=body->position().x;
+            world.deleteObj(body);
+
+            const auto name=std::string(c.what)+(spell ? ", spell, " : ", arrow, ")+std::to_string(steps)+" steps";
+            if(c.target!=nullptr)
+              require(shot.taken==std::vector<const Npc*>{c.target} && shot.walls==0 && shot.stops==1,name.c_str());
+            else
+              require(shot.taken.empty() && shot.walls==(c.misses ? 0 : 1),name.c_str());
+            // it stays before the wall behind the target
+            if(c.target==a && !c.walls.empty() && c.walls[0].at.x>100)
+              require(x<=c.walls[0].at.x,name.c_str());
+            ++flights;
+            }
+    // An Item hangs in front of the person: it takes an arrow, a spell passes it.
+    const Vec3 plank[2]={{-2,-40,-40},{2,40,40}};
+    Bounds bounds;
+    bounds.assign(plank);
+    for(const bool spell:{true,false})
+      for(const bool meets:{true,false})
+        for(const int steps:{1,2,3,4,7,20}) {
+          DynamicWorld world(nullptr,movableFloor());
+          world.setItemWakeEnabled(meets);
+          auto person=world.addGhostObj(&shape);
+          person.setPosition({100,910,0});
+          person.setUserPointer(a);
+          auto item=world.addDynamicObj(at(66,y,0),bounds,asset::MaterialGroup::WOOD);
+          Shot shot;
+          auto* body=world.bulletObj(&shot);
+          if(spell)
+            body->setSpellId(1);
+          body->setPosition({0,y,0});
+          body->setDirection(Vec3(200,0,0)/float(steps));
+          for(int i=0; i<steps && shot.stops==0 && shot.walls==0; ++i)
+            world.tick(1);
+          world.deleteObj(body);
+          const bool shielded = !spell && meets;
+          require(shot.taken.size()==(shielded ? 0u : 1u) && shot.walls==(shielded ? 1 : 0),"an Item in front of a person stops an arrow, not a spell");
+          ++flights;
+          }
+    std::printf("Flight before a wall: %zu flights end alike in one step and in many\n",flights);
+    }
+
   void testNpcFrozenBodyReplacement() {
     zenkit::ModelHierarchy hierarchy{};
     hierarchy.collision_bbox={{-25,0,-25},{25,180,25}};

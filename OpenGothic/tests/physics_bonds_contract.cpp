@@ -2,6 +2,8 @@
 // Format 3 bonds of debris (reports/physics/2026-11-destruction-bonds): a blow breaks only
 // the bonds near it, joined pieces fall as one native body. Part of gothic-physics-contract.
 #include "physics/collisionworld.h"
+#include "asset/fromzenkit.h"
+#include "graphics/mesh/skeleton.h"
 #include "game/physicssave.h"
 #include "physics/dynamicworld.h"
 #include "physics/fracture.h"
@@ -16,6 +18,7 @@
 #include "basemesh.h"
 #include "resources.h"
 
+#include <zenkit/ModelHierarchy.hh>
 #include <Tempest/Log>
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
@@ -246,6 +249,33 @@ void testFractureRemnants(const WriteFixture& write, const MakeFixture& make, ui
   require(arrowContact.hits==1 && groupsOf(archery)==second && bodiesOf(archery,zenId).size()==6,
           "an arrow must stop at the remnant and break the bonds near it");
   require(arrowContact.pinned==0,"an arrow stopped by debris must not be pinned to the static world");
+
+  // The same shot with a person right behind the remnant: the box of the hit reaches out in front of it.
+  {
+    zenkit::ModelHierarchy hierarchy{};
+    hierarchy.collision_bbox={{-25,0,-25},{25,180,25}};
+    Skeleton shape(asset::fromZenKit(hierarchy),nullptr,"BEHIND_REMNANT_CONTRACT");
+    struct Shot final : DynamicWorld::BulletCallback {
+      void onCollide(asset::MaterialGroup) override { ++hits; }
+      bool onCollide(Npc&) override { ++people; return true; }
+      int hits=0,people=0;
+      } shot;
+    int identity=0;
+    DynamicWorld shelter(nullptr,asset::WorldMesh{});
+    auto shelterObject=make(shelter);
+    std::vector<uintptr_t> shelterSwing;
+    firstBreak(shelter,shelterSwing);
+    const auto board=shelter.fragmentSnapshot()[3].transform;
+    auto person=shelter.addGhostObj(&shape);
+    person.setPosition(project(board,{0,0,0})+Tempest::Vec3(30,-90,0));
+    person.setUserPointer(&identity);
+    auto* bolt=shelter.bulletObj(&shot);
+    bolt->setPosition(project(board,{-35,0,0}));
+    bolt->setDirection({4,0,0});
+    shelter.tick(17);
+    shelter.deleteObj(bolt);
+    require(shot.hits==1 && shot.people==0,"a remnant must shield the person behind it from an arrow");
+  }
 
   // Repeat the shot in the first tick of a restored window. The crate uses
   // the same eight nailed boards, but its intact parent can also move.
