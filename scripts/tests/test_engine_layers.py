@@ -42,12 +42,27 @@ def repo(tmp_path):
 
 def test_layers_follow_rules():
     assert layers.layer_of("common/graphics/renderer.cpp") == "platform"
+    assert layers.layer_of("common/modkit/manifest.cpp") == "modkit"
+    assert layers.layer_of("common/modkit/manifest.h") == "modkit"
+    assert layers.layer_of("common/modkit/contentregistry.h") == "rpg"
     assert layers.layer_of("common/world/objects/npc.h") == "rpg"
     assert layers.layer_of("common/game/gamescript.h") == "gothic"
     assert layers.layer_of("common/asset/worldfromzenkit.cpp") == "import"
     assert layers.layer_of("ai_bridge/aibridge.cpp") == "bridge"
     assert layers.layer_of("common/testbench_water.cpp") == "tools"
     assert layers.layer_of("game/newtool.cpp") == "tools"
+
+
+def test_modkit_dependencies(repo):
+    write(repo, "common/modkit/manifest.h", '#include "graphics/mesh.h"\n')
+    write(repo, "common/modkit/manifest.cpp", '#include "manifest.h"\n#include "contentregistry.h"\n')
+    write(repo, "common/modkit/contentregistry.h", '#include <modkit/manifest.h>\n')
+    write(repo, "common/graphics/mesh.cpp", '#include <modkit/manifest.h>\n')
+    write(repo, "common/world/world.h", '#include "modkit/manifest.h"\n')
+    assert layers.census(repo / "OpenGothic")["violation_edges"] == [
+        ["common/graphics/mesh.cpp", "common/modkit/manifest.h"],
+        ["common/modkit/manifest.cpp", "common/modkit/contentregistry.h"],
+    ]
 
 
 def test_census_counts_violations_and_vm_reach(repo):

@@ -33,9 +33,10 @@ EXTS = {".h", ".cpp", ".c", ".mm"}
 INCLUDE_ROOTS = ("common", ".", "ai_bridge")
 
 # Layers, bottom to top.
-LAYERS = ("platform", "rpg", "gothic", "import", "bridge", "island", "tools")
+LAYERS = ("platform", "modkit", "rpg", "gothic", "import", "bridge", "island", "tools")
 TITLES = {
     "platform": "Платформа",
+    "modkit": "Общий Mod Kit",
     "rpg": "Каркас RPG",
     "gothic": "Готика",
     "import": "Импорт Готики",
@@ -45,10 +46,11 @@ TITLES = {
 }
 ALLOWED = {
     "platform": {"platform"},
-    "rpg": {"platform", "rpg"},
-    "gothic": {"platform", "rpg", "gothic"},
-    "import": {"platform", "rpg", "gothic", "import"},
-    "bridge": {"platform", "rpg", "bridge"},
+    "modkit": {"platform", "modkit"},
+    "rpg": {"platform", "modkit", "rpg"},
+    "gothic": {"platform", "modkit", "rpg", "gothic"},
+    "import": {"platform", "modkit", "rpg", "gothic", "import"},
+    "bridge": {"platform", "modkit", "rpg", "bridge"},
     "island": {"platform", "island"},
     "tools": set(LAYERS),
 }
@@ -117,6 +119,8 @@ LAYER_RULES: list[tuple[str, str]] = [
     # The AI bridge and the independent society simulation used by the RPG world.
     ("ai_bridge/*", "bridge"),
     ("common/society/*", "rpg"),
+    # Only the package manifest is independent of the RPG runtime.
+    ("common/modkit/manifest", "modkit"),
     ("common/modkit/*", "rpg"),
     # Offline Daedalus VM and import-only definition codecs (never linked into the game runtime).
     ("common/daedalus/*", "import"),
@@ -240,7 +244,7 @@ LAYER_RULES: list[tuple[str, str]] = [
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 SCRIPT_VM = "common/daedalus/"
-OWN_ANGLE = ("game/", "world/", "graphics/", "daedalus/")
+OWN_ANGLE = ("game/", "world/", "graphics/", "daedalus/", "modkit/")
 
 # Keep line numbers while hiding tokens that cannot introduce C++ scopes.
 HIDDEN_RE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|R"([^ ()\\\t\r\n]{0,16})\([\s\S]*?\)\1"'

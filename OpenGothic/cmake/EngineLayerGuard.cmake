@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 # Engine layer guard (reports/engine/2026-11-10-engine-layers/README.md, steps 5 and 7.4): no
-# platform or RPG file of the game targets may reach the script VM (common/daedalus/) through
+# platform, Mod Kit or RPG file of the game targets may reach the script VM (common/daedalus/) through
 # includes. This is `vm_transitive` of `census` in scripts/engine_layers.py: the layer of a file
 # comes from its LAYER_RULES, read line by line, and includes resolve the same way, so both give
 # one answer.
@@ -91,7 +91,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     return()
   endif()
   set(guard_sources)
-  foreach(target OpenGothic gothic-base-runtime gothic-video-runtime gothic-script-data gothic-script-state gothic-daedalus
+  foreach(target OpenGothic engine-modkit gothic-base-runtime gothic-video-runtime gothic-script-data gothic-script-state gothic-daedalus
                  AiBridge StoryGraphRuntime StoryGraphLift StoryGraph Gothic2Notr gothic-body-runner)
     if(NOT TARGET ${target})
       continue()
@@ -122,7 +122,7 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
     DEPENDS ${guard_sources} "${guard_inputs}" "${guard_rules}" "${CMAKE_CURRENT_LIST_FILE}"
       "${CMAKE_CURRENT_LIST_DIR}/GuardDepfile.cmake"
     DEPFILE "${guard_stamp}.d"
-    COMMENT "Checking engine layers: platform/RPG must not reach VM and bridge must not reach gothic"
+    COMMENT "Checking engine layers: platform and Mod Kit dependencies, script VM and gothic reachability"
     VERBATIM)
   add_custom_target(gothic-layer-guard DEPENDS "${guard_stamp}")
   foreach(target Gothic2Notr gothic-body-runner)
@@ -159,14 +159,15 @@ if(NOT pending)
 endif()
 
 # Walk the includes forward from the sources. The census's INCLUDE_RE: `#include` at the start of
-# a line, also inside block comments; angle includes only for our own game/ world/ graphics/
-# daedalus/ prefixes. Every include tries the file's folder, then common/, OpenGothic/, ai_bridge/.
+# a line, also inside block comments; angle includes only for OWN_ANGLE prefixes.
+# Every include tries the file's folder, then common/, OpenGothic/, ai_bridge/.
 set(checked)
 set(vm_files)
 set(gothic_files)
 set(guarded_files)
 set(bridge_files)
 set(platform_count 0)
+set(modkit_count 0)
 set(rpg_count 0)
 set(bridge_count 0)
 while(pending)
@@ -177,14 +178,13 @@ while(pending)
   set("seen_${file}" 1)
   list(APPEND checked "${file}")
   engine_layer_guard_layer_of("${file}" "${rule_regexes}" "${rule_layers}" layer)
-  if(layer STREQUAL "platform" OR layer STREQUAL "rpg")
+  set("layer_${file}" "${layer}")
+  if(layer STREQUAL "platform" OR layer STREQUAL "modkit" OR layer STREQUAL "rpg")
     list(APPEND guarded_files "${file}")
     math(EXPR ${layer}_count "${${layer}_count} + 1")
-    set("layer_${file}" "${layer}")
   elseif(layer STREQUAL "bridge")
     list(APPEND bridge_files "${file}")
     math(EXPR bridge_count "${bridge_count} + 1")
-    set("layer_${file}" "${layer}")
   elseif(layer STREQUAL "gothic")
     list(APPEND gothic_files "${file}")
   endif()
@@ -197,7 +197,7 @@ while(pending)
   foreach(include IN LISTS includes)
     string(REGEX MATCH "include[ \t]*([<\"])([^>\"\n]+)" match "${include}")
     set(name "${CMAKE_MATCH_2}")
-    if(CMAKE_MATCH_1 STREQUAL "<" AND NOT name MATCHES "^(game|world|graphics|daedalus)/")
+    if(CMAKE_MATCH_1 STREQUAL "<" AND NOT name MATCHES "^(game|world|graphics|daedalus|modkit)/")
       continue()
     endif()
     set(target "")
@@ -270,10 +270,10 @@ endforeach()
 list(LENGTH guarded_files guarded_count)
 list(LENGTH checked file_count)
 if(violations)
-  message(FATAL_ERROR "Engine layer guard: ${violation_count} of ${guarded_count} platform and RPG files "
+  message(FATAL_ERROR "Engine layer guard: ${violation_count} of ${guarded_count} platform, Mod Kit and RPG files "
     "reach the script VM (common/daedalus/) through includes; shortest chains, file:line of each include:"
     "${violations}\n"
-    "Platform and RPG files must not include the VM or game/gamescript.h, even through gothic headers: "
+    "Platform, Mod Kit and RPG files must not include the VM or game/gamescript.h, even through gothic headers: "
     "the RPG layer asks the script through GameRules (game/gamerules.h) and the program through GameHost. "
     "Layer rules: scripts/engine_layers.py (LAYER_RULES); plan: reports/engine/2026-11-10-engine-layers/README.md")
 endif()
@@ -331,8 +331,18 @@ endif()
 
 set(dependencies "${ENGINE_LAYER_GUARD_RULES}")
 foreach(file IN LISTS checked)
+  # Enforce both lower layers on every edge, including headers reached transitively.
+  if(NOT layer_${file} STREQUAL "platform")
+    foreach(includer IN LISTS "included_by_${file}")
+      if((layer_${includer} STREQUAL "platform" AND layer_${file} STREQUAL "modkit") OR
+          (layer_${includer} STREQUAL "modkit" AND NOT layer_${file} STREQUAL "modkit"))
+        message(FATAL_ERROR "Engine layer guard: [${layer_${includer}}] ${includer} must not include "
+          "[${layer_${file}}] ${file}")
+      endif()
+    endforeach()
+  endif()
   list(APPEND dependencies "${root}/${file}")
 endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/GuardDepfile.cmake")
 guard_write_depfile("${GUARD_STAMP}" ${dependencies})
-message(STATUS "Engine layer guard: ${platform_count} platform and ${rpg_count} RPG files of ${file_count} files checked, none reach the script VM; ${bridge_count} bridge files checked, none reach gothic")
+message(STATUS "Engine layer guard: ${platform_count} platform, ${modkit_count} Mod Kit and ${rpg_count} RPG files of ${file_count} files checked, none reach the script VM; ${bridge_count} bridge files checked, none reach gothic")
