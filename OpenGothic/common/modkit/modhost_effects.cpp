@@ -4,7 +4,6 @@
 #include "modcontent.h"
 #include "rpg_effects.h"
 
-#include <Luau/Compiler.h>
 #include <lua.h>
 #include <lualib.h>
 
@@ -339,22 +338,13 @@ bool ModHost::loadModScripts(ModRuntime& mod, const std::filesystem::path& modRo
   if(scripts.empty())
     return true;
 
-  mod.L = lua_newstate(&ModHost::boundedAlloc, &mod.alloc);
+  mod.L = mod.vm.open(config.memoryLimitBytes);
   if(mod.L == nullptr) {
     error = "Failed to allocate lua_State for mod '" + mod.manifest.id + "'";
     return false;
     }
-  luaL_openlibs(mod.L);
-  lua_pushnil(mod.L); lua_setglobal(mod.L, "require");
-  lua_pushnil(mod.L); lua_setglobal(mod.L, "loadstring");
-  luaL_sandbox(mod.L);
-  luaL_sandboxthread(mod.L);
   bindSdkGlobals(mod, mod.L);
   detail::ScopeValue<bool> defining(mod.definingComponents,true);
-
-  Luau::CompileOptions opts;
-  opts.optimizationLevel = 2;
-  opts.debugLevel        = 1;
 
   for(const auto& scriptPath : scripts) {
     std::error_code ec;
@@ -364,19 +354,14 @@ bool ModHost::loadModScripts(ModRuntime& mod, const std::filesystem::path& modRo
     if(!readScriptFile(scriptPath, source, error))
       return false;
     mod.sources.back().hash = detail::sourceHash(source);
-    const std::string bytecode = Luau::compile(source, opts);
     const std::string chunkName = "@" + mod.manifest.id + "/" + (rel.empty() ? scriptPath.filename().generic_string() : rel);
-    if(luau_load(mod.L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
+    if(mod.vm.load(source, chunkName) != 0) {
       error = "Failed to load " + chunkName + ": " + popLuaError(mod.L);
       return false;
       }
 
     ScopeValue<ModRuntime*> modScope(currentMod, &mod);
-    int status = LUA_OK;
-    {
-      WatchdogGuard guard(watchdog, mod.L, config.initBudgetUs);
-      status = lua_pcall(mod.L, 0, 0, 0);
-    }
+    const int status = watchdog.pcall(mod.L, 0, 0, config.initBudgetUs);
     if(status != LUA_OK) {
       error = "Init error in " + chunkName + ": " + popLuaError(mod.L, status);
       return false;
