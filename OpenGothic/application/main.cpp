@@ -63,6 +63,8 @@ int run(const Options& opts, Tempest::Device* device, Tempest::Application* app)
 
   GameScript route(opts.script);
   auto press = [&](std::string_view key) {
+    if(key=="capture")
+      return; // No framebuffer in headless mode.
     if(key.size()==1 && std::string_view("WASDQE").find(key)!=std::string_view::npos)
       game.scene().camera().moveFree(16,key=="A",key=="D",float(key=="E")-float(key=="Q"),
                                     float(key=="W")-float(key=="S"));

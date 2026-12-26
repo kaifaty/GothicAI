@@ -103,6 +103,40 @@ Append `--script "$root/OpenGothic/tests/solar_clock.route"` to replay the check
 
 The application accepts one script-only SDK v4 game with `@none` and a prepared world under `content/worlds/<lowercase world stem>`. It supports no actor, inventory, dependency or quest services. Use the full application for RPG packages. The meadow generator is a test fixture, independent of the runtime.
 
+#### Beacon Relay
+
+[Beacon Relay](../mods/fixtures/beacon_relay/scripts/main.luau) is a three-lamp puzzle. Press **F10** to start. F6 flips lamps 1 and 2, F7 flips 2 and 3, F8 flips 3. Match the target and press **F9** to send. A wrong signal keeps the current lamps. A correct signal brings back daylight and locks the switches. F10 starts the next round after a win or resets an unfinished round. F4 and F5 save and load progress, including the displayed message.
+
+On Linux with the [build prerequisites](../README.md), use a fresh build directory. No Gothic installation, RPG library or game importer is needed to play.
+
+```sh
+root="$PWD"
+mkdir -p .bench-out
+run=$(mktemp -d "$root/.bench-out/relay.XXXXXX") || exit 1
+cmake -S OpenGothic -B "$run/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build "$run/build" --target engine-game
+cmake --build "$run/build" --target gothic-scene-contract
+bin="$run/build/opengothic"
+"$bin/gothic-scene-contract" --prepare mods/fixtures/beacon_relay "$run/game" &&
+(cd "$run" && "$bin/engine-game" --game game --engine-core "$root/assets/engine-core")
+```
+
+Append `--script "$root/OpenGothic/tests/beacon_relay.route"` to replay the first two rounds. The window saves numbered PNGs in the working directory on `capture`. Add `--headless` for state checks only. Edit `wiring` and `targets` in the prepared package's `scripts/main.luau` and press F3 to test new rules.
+
+The package uses `ui.register_hotkey`, `modkit:hotkey`, `state.get` and transactions with `set_state`, `set_time` and `set_hud`. The standalone host shows key labels and supports one HUD ID with an optional title and one to four `{type="text", text=...}` nodes. Text is single-line UTF-8 up to 256 bytes per field. Additional widget types, custom anchors and interactive nodes are unsupported. The HUD commits with the transaction and persists in an optional slot entry. Earlier slots open without a widget.
+
+For package tooling, build `gothic-mod-runner` separately. Set `GOTHIC_MOD_RUNNER` to that executable, then run
+
+```sh
+pkg=mods/fixtures/beacon_relay
+python3 scripts/gothic_mod.py validate "$pkg"
+python3 scripts/gothic_mod.py check "$pkg"
+python3 scripts/gothic_mod.py pack "$pkg" "$run/beacon_relay.gmod"
+python3 scripts/gothic_mod.py verify "$run/beacon_relay.gmod"
+```
+
+The archive contains the source package. Prepare the meadow after unpacking.
+
 ## Quick start (5 minutes)
 
 ### 1. Create a fashion skeleton
@@ -485,3 +519,4 @@ checks resolved spawns against the raw lists.
 - **2026-12-26 — Updates of dependent mods ([#2291](https://github.com/kaifaty/GothicAI/issues/2291)).** The versions in `dependencies` were read and dropped, now they are checked. Since the component saves any change of a script rejected the slot before `migrations.luau` could run, so no update of a mod could keep a save. A package that raises `state_schema` within its major version and ships a migration is now let through, everything else stays as strict as before. A failed migration stops the load instead of leaving a warning in the log. Added `make-save`, `check-upgrade` and `mods/upgrade_example/`. Not run in the game.
 
 - #2600 added the [standalone application](#running-without-the-rpg-library) and separated its slots from those of the full RPG application.
+- #2601 added [Beacon Relay](#beacon-relay) and text HUD support for standalone games.

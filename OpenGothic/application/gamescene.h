@@ -12,6 +12,7 @@ class GameScene final {
   public:
     explicit GameScene(const std::filesystem::path& package);
     FreeScene& scene() { return *world; }
+    const modkit::PackageHost& packageHost() const { return *host; }
     const modkit::PackageState& state() const { return host->state(); }
     const std::string& id() const;
     bool hotkey(std::string_view key, std::string& error);

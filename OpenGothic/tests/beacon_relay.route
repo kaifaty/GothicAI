@@ -1,0 +1,37 @@
+capture
+key F10
+hour 21
+state signal 000
+key F6
+state signal 110
+key F9
+state won false
+capture
+key F4
+key F8
+state signal 111
+key F5
+state signal 110
+state moves 1
+capture
+key F7
+state signal 101
+key F9
+state won true
+hour 12
+capture
+key F6
+state signal 101
+key F10
+hour 21
+state won false
+state round 2
+state signal 000
+state moves 0
+capture
+key F7
+key F8
+state signal 010
+key F9
+state won true
+key Esc

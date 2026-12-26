@@ -8,6 +8,8 @@
 #include <Tempest/Device>
 #include <Tempest/Fence>
 #include <Tempest/Swapchain>
+#include <Tempest/TextureAtlas>
+#include <Tempest/VectorImage>
 #include <Tempest/Window>
 
 #include <array>
@@ -36,6 +38,8 @@ class GameWindow final : public Tempest::Window {
     void closeEvent(Tempest::CloseEvent& event) override;
 
     void setViewport();
+    void updateHud(int width, int height);
+    void captureFrame(Tempest::Attachment& frame);
     void waitIdle();
     void press(const Tempest::KeyEvent& event);
     void sendKey(std::string_view key);
@@ -50,6 +54,11 @@ class GameWindow final : public Tempest::Window {
     Tempest::Fence        fence[Resources::MaxFramesInFlight];
     Tempest::CommandBuffer commands[Resources::MaxFramesInFlight];
     Renderer              renderer;
+    Tempest::TextureAtlas atlas;
+    Tempest::VectorImage::Mesh hud[Resources::MaxFramesInFlight];
+    std::array<bool,Resources::MaxFramesInFlight> hudReady{};
+    bool                  capture = false;
+    unsigned              nextCapture = 1;
     uint8_t               frameId = 0;
     uint64_t              lastFrame = 0;
     uint64_t              lastMinute = 1440;

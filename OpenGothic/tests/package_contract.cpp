@@ -51,11 +51,19 @@ static void run(const fs::path& temp) {
   })";
   std::ofstream(temp/"scripts/main.luau") << R"(
     ui.register_hotkey({id="bad",default_key="F6"})
+    ui.register_hotkey({id="node",default_key="F7"})
     events.on("modkit:hotkey",function(event)
+      if event.key=="F7" then
+        world.transaction(function(tx)
+          tx:set_hud({id="notice",body={{type="button",text="Unavailable"}}})
+        end)
+        return
+      end
       assert(event.mod_id=="solar_clock" and event.hotkey_id=="solar_clock:bad" and event.key=="F6")
       world.transaction(function(tx)
         tx:set_state("partial",true)
         tx:set_time(5,30)
+        tx:set_hud({id="notice",body={{type="text",text="Pending"}}})
         tx:give_item(1,"example:item",1)
       end)
     end)
@@ -65,7 +73,9 @@ static void run(const fs::path& temp) {
   check(other.loadGame(temp,error),error);
   check(!other.dispatchHotkey("F6",error) && error.find("Unsupported transaction operation: tx:give_item")!=std::string::npos,
         "missing RPG diagnostic: "+error);
-  check(!other.state().get("solar_clock","partial") && time==720,"partial transaction");
+  check(!other.state().get("solar_clock","partial") && time==720 && other.hudLines().empty(),"partial transaction");
+  check(!other.dispatchHotkey("F7",error) && error.find("only text nodes")!=std::string::npos,
+        "missing HUD node diagnostic: "+error);
   check(host.dispatchHotkey("Alt+7",error) && time==0,"state leaked across package VMs");
   }
 
