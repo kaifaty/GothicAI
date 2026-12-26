@@ -16,9 +16,14 @@ def run_mock(tmp_path, *args, free=1000, missing_decider=False):
     script = repo / "scripts/content/run-materials.sh"
     script.parent.mkdir(parents=True)
     shutil.copy2(SCRIPT, script)
+    for name in ("gq", "gq.py"):
+        shutil.copy2(SCRIPT.parents[1] / name, repo / "scripts" / name)
     home = tmp_path / "home"
     task = home / "gothic-ai/materials"
     (task / ".venv/bin").mkdir(parents=True)
+    config = home / ".config/gothic-ai/gq.json"
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({"hosts": {"dev-ubuntu": {"machine": "mock", "ssh": ["test-gpu"]}}}))
     state = tmp_path / "state.json"
     state.write_text(json.dumps({"stopped": [], "events": []}))
     fake_bin = tmp_path / "bin"
