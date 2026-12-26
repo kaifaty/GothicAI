@@ -17,6 +17,8 @@ class RecordInstance {
 
     uint32_t symbol_index() const { return _m_symbol_index; }
     const std::type_info* instance_type() const { return _m_type; }
+    bool isImmutableTemplate() const noexcept { return _m_immutable_template; }
+    void setImmutableTemplate(bool v) noexcept { _m_immutable_template = v; }
 
     void setRecordIdentity(uint32_t id) {
       _m_symbol_index = id;
@@ -37,6 +39,7 @@ class RecordInstance {
     friend class daedalus::DaedalusVm;
 
     uint32_t _m_symbol_index = uint32_t(-1);
+    bool     _m_immutable_template = false;
     const std::type_info* _m_type = nullptr;
   };
 
