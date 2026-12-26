@@ -224,7 +224,26 @@ the end of the previous work until the end of the; barrierless work overlaps,
 so the lines are not stacked in `gpu_ns`. `perf_report.py run` drags them down
 marker `gpu_passes` (`frames`, `mean_ms`, `p95_ms`; per frame - sum of lines
  `valid=1` tags) and the passage table in `report.md`. Grass grasses of the meadow go in the aisle
-G-buffer-first marking `Grass`;  `GBuffer` - The rest of the world. The `rt_scene` zone is
+G-buffer-first marking `Grass`;  `GBuffer` - The rest of the world.
+
+**Async compute on Vulkan.** SSAO and GI go to a second queue unless `OPENGOTHIC_ASYNC_COMPUTE=0`. Its buffer has its
+own timestamps and is read after the frame's fence, without a wait or a submit of its own.
+
+- `gpu_ns` stays the span of the frame on the graphics queue. It contains the async work and the wait for it.
+- `async_ns`, `async_done` and `async_buffers` describe the second queue. `async_buffers=0` is a frame without it.
+  `async_done=0` next to buffers is a gap in the data. `gpu_timestamp_bits` and `async_timestamp_bits` are the
+  `timestampValidBits` of the queues, 0 means that a queue has no timestamps. On Metal all five are 0.
+- `.gpu.csv` has the `queue` of a pass (`graphics` or `async`) and `begin_ns`, its start from the start of the frame.
+  `begin_ns` is empty when the place is unknown. That covers queues with different bits and an async span that starts
+  before its frame or ends after the graphics queue has stopped waiting for it.
+- `Async-wait` is the time from the end of the graphics work before the join to the end of the async buffer. The queue
+  has nothing to do in it. `Swapchain-wait` is the same for the image of the window.
+
+`perf_report.py` writes `gpu_queues` and a table for each view: frames with async compute, timestamp bits, the async
+buffer, the time both queues worked and the wait, each with its number of measured frames. Passes of the async queue
+are marked `(async)`. Overlap and wait need `OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
+
+The `rt_scene` zone is
 `WorldView::updateRtScene`: objects changed over the frame, move to their slots
 scenes of rays, and in the frame with changes, a patch of slots and assembly are recorded TLAS
 (passageway `RT-TLAS`). The picture without changes does not write anything. Counters

@@ -15,6 +15,7 @@ import sys
 METADATA_COLUMNS = {
     "attempt", "cmd_id", "dt", "segment", "frame", "begin_ns", "observer_ns",
     "end_ns", "outcome", "flags", "overflow", "gpu_ns", "gpu_done", "gpu_buffers",
+    "async_ns", "async_done", "async_buffers", "gpu_timestamp_bits", "async_timestamp_bits",
     "drawable_width", "drawable_height", "width", "height",
 }
 TEXTURE_ACTIVITIES = ("read", "upload", "complete", "ready", "publish")
@@ -143,15 +144,93 @@ def read_gpu_passes(path):
     return passes or None
 
 
+ASYNC_WAIT = "Async-wait"      # the graphics queue stands until the async compute queue is done
+QUEUE_WAITS = {ASYNC_WAIT, "Swapchain-wait"}
+
+
+def merged(intervals):
+    """Overlapping intervals joined, in order."""
+    result = []
+    for begin, end in sorted(intervals):
+        if result and begin <= result[-1][1]:
+            result[-1][1] = max(result[-1][1], end)
+        else:
+            result.append([begin, end])
+    return result
+
+
+def common_length(left, right):
+    """Length of the time that both sets of intervals cover."""
+    left, right = merged(left), merged(right)
+    return sum(max(0, min(a[1], b[1]) - max(a[0], b[0])) for a in left for b in right)
+
+
+def read_gpu_queues(path):
+    """Work of both Vulkan queues from `.gpu.csv` as {attempt: {labels, wait, overlap}}; None from an older profile.
+    `labels` maps a pass to the queues it ran on. `wait` and `overlap` are ns, None where a row they need has no
+    timestamps or no place in the frame."""
+    path = Path(str(path) + ".gpu.csv")
+    if not path.exists():
+        return None
+    attempts = {}
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        if not (GPU_PASS_COLUMNS | {"queue", "begin_ns"}).issubset(reader.fieldnames or []):
+            return None
+        for line, row in enumerate(reader, 2):
+            if row["queue"] not in ("graphics", "async"):
+                raise ValueError(f"{path}:{line}: unknown GPU queue {row['queue']}")
+            attempts.setdefault(int(row["attempt"]), []).append(row)
+    result = {}
+    for attempt, rows in attempts.items():
+        labels, work, waits = {}, {"graphics": [], "async": []}, []
+        placed = True
+        for row in rows:
+            labels.setdefault(row["labels"], set()).add(row["queue"])
+            if row["labels"] == ASYNC_WAIT:
+                waits.append(int(row["gpu_ns"]) if row["valid"] == "1" else None)
+            if row["valid"] != "1" or not row["begin_ns"]:
+                placed = False
+            elif row["labels"] not in QUEUE_WAITS:
+                begin = int(row["begin_ns"])
+                work[row["queue"]].append((begin, begin + int(row["gpu_ns"])))
+        result[attempt] = {"labels": labels, "wait": sum(waits) if waits and None not in waits else None,
+                           "overlap": common_length(work["graphics"], work["async"]) if placed and work["async"] else None}
+    return result
+
+
+def gpu_queue_summary(samples):
+    """How the frames used the async compute queue; None from a profile without it (older, Metal)."""
+    known = [row["queues"] for row in samples if row["queues"]["graphics_bits"]]
+    if not known:
+        return None
+
+    def measured(rows, name):
+        values = [row[name] for row in rows if row[name] is not None]
+        return {"frames": len(values), "mean_ms": statistics.fmean(values) if values else None,
+                "p95_ms": percentile(values, 0.95)}
+
+    used = [row for row in known if row["async_buffers"]]
+    return {"frames": len(known), "async_frames": len(used),
+            "graphics_timestamp_bits": known[0]["graphics_bits"], "async_timestamp_bits": known[0]["async_bits"],
+            **{name: measured(used, name + "_ms") for name in ("async", "wait", "overlap")}}
+
+
 def gpu_pass_summary(samples):
     measured = [row["gpu_passes"] for row in samples if "gpu_passes" in row]
     if not any(measured):
         return None
+    queues = {}
+    for row in samples:
+        for label, names in row["queues"]["labels"].items():
+            queues.setdefault(label, set()).update(names)
     result = {}
     for label in {label for row in measured for label in row}:
         values = [row[label] for row in measured if label in row]
         result[label] = {"frames": len(values), "mean_ms": statistics.fmean(values),
                          "p95_ms": percentile(values, 0.95)}
+        if "async" in queues.get(label, ()):
+            result[label]["queue"] = "+".join(sorted(queues[label]))
     return dict(sorted(result.items(), key=lambda item: item[1]["mean_ms"], reverse=True))
 
 
@@ -165,10 +244,22 @@ def texture_activity(events, left, right):
     return flags
 
 
+def queue_sample(row, passes):
+    """One submitted frame on both Vulkan queues; `passes` is its entry of read_gpu_queues()."""
+    def ms(value):
+        return None if value is None else value / 1e6
+    return {"graphics_bits": row.get("gpu_timestamp_bits", 0), "async_bits": row.get("async_timestamp_bits", 0),
+            "async_buffers": row.get("async_buffers", 0),
+            "async_ms": ms(row["async_ns"]) if row.get("async_done") else None,
+            "wait_ms": ms(passes.get("wait")), "overlap_ms": ms(passes.get("overlap")),
+            "labels": passes.get("labels", {})}
+
+
 def samples_from_profile(path):
     rows, zones, amounts, has_gpu = read_profile(path)
     activity = read_texture_activity(path)
     passes = read_gpu_passes(path)
+    queues = read_gpu_queues(path) or {}
     samples = {}
     start = 0
     while start < len(rows):
@@ -201,6 +292,7 @@ def samples_from_profile(path):
                     "has_gpu": has_gpu,
                     "gpu_ms": submitted["gpu_ns"] / 1e6 if gpu_valid else None,
                     "gpu_buffers": submitted.get("gpu_buffers") if gpu_valid else None,
+                    "queues": queue_sample(submitted, queues.get(submitted.get("attempt"), {})),
                     "begin_ns": submitted["begin_ns"],
                     "next_ns": rows[right]["begin_ns"],
                 })
@@ -270,6 +362,9 @@ def summarize(samples):
                                          / len(completed)) if completed else None,
             "buffers_per_completed_frame": statistics.fmean(buffers) if buffers else None,
         }
+    gpu_queues = gpu_queue_summary(samples)
+    if gpu_queues is not None:
+        result["gpu_queues"] = gpu_queues
     gpu_passes = gpu_pass_summary(samples)
     if gpu_passes is not None:
         result["gpu_passes"] = gpu_passes
@@ -802,6 +897,24 @@ def clock_table(report):
     return "\n".join(lines)
 
 
+def queue_lines(queues):
+    def bits(count):
+        return f"{count} bits" if count else "no timestamps"
+    lines = [f"Async compute: used in {queues['async_frames']}/{queues['frames']} frames. Graphics queue: "
+             f"{bits(queues['graphics_timestamp_bits'])}; compute queue: {bits(queues['async_timestamp_bits'])}.", ""]
+    if not queues["async_frames"]:
+        return lines
+    lines.extend(["The GPU time of a frame is its span on the graphics queue. It contains the async work and the wait for "
+                  "it, so nothing here is added to it. Frames without reliable data are left out of the row.", "",
+                  "| GPU queues | Measured frames | Mean ms | p95 ms |", "|---|---:|---:|---:|"])
+    for name, title in (("async", "Async compute buffer"), ("overlap", "Both queues at work"),
+                        ("wait", "Graphics waits for async compute")):
+        row = queues[name]
+        lines.append(f"| {title} | {row['frames']}/{queues['async_frames']} | {number(row['mean_ms'])} | "
+                     f"{number(row['p95_ms'])} |")
+    return [*lines, ""]
+
+
 def report_markdown(report):
     lines = ["# World performance", "", f"Run: `{report['directory']}`", "",
              "Metadata: `" + json.dumps(report["metadata"], ensure_ascii=False, sort_keys=True) + "`", "",
@@ -836,11 +949,14 @@ def report_markdown(report):
                               f"({100 * gpu['completion_fraction']:.1f}%); GPU longer than CPU "
                               f"{number(None if gpu['longer_than_cpu_fraction'] is None else 100 * gpu['longer_than_cpu_fraction'], 1)}%; "
                               f"buffers/completed frame {number(gpu['buffers_per_completed_frame'])}.", ""])
+            if "gpu_queues" in stats:
+                lines.extend(queue_lines(stats["gpu_queues"]))
             if "gpu_passes" in stats:
                 lines.extend(["GPU passes: per frame, the sum of a label's valid `.gpu.csv` rows; frames count "
                               "frames with that label. Pass intervals can overlap and must not be added.", "",
                               "| GPU pass | Frames | Mean ms | p95 ms |", "|---|---:|---:|---:|"])
-                lines.extend(f"| {label.replace('|', '\\|')} | {values['frames']} | {values['mean_ms']:.3f} | {number(values['p95_ms'])} |"
+                lines.extend(f"| {label.replace('|', '\\|')}{' (' + values['queue'] + ')' if 'queue' in values else ''} | "
+                             f"{values['frames']} | {values['mean_ms']:.3f} | {number(values['p95_ms'])} |"
                              for label, values in stats["gpu_passes"].items())
                 lines.append("")
             lines.extend(["| Zone | Mean ms/frame | % frame | Calls/frame |",
