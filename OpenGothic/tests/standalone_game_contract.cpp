@@ -318,6 +318,11 @@ void testManifestAndLoadOrder(const fs::path& repoRoot) {
       legacy, err));
   CHECK(legacy.game && legacy.game->playerArchetype == "PC_HERO");
 
+  CHECK(modkit::ContentRegistry::parseManifestJson(
+      R"({"id":"legacy","version":"1","kind":"game","sdk_api":"4.0","game":{"entry_world":"meadow.zen"}})",
+      legacy, err));
+  CHECK(legacy.game && legacy.game->playerArchetype == "PC_HERO");
+
   // Game package always sorts before regular addon mods regardless of alphabetical order.
   modkit::ModManifest addon;
   addon.id = "aaa_addon";

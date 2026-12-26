@@ -89,7 +89,7 @@ inline std::string npcSymbol(World& world, const Npc& npc) {
     }
   if(const auto* reg = contentRegistryOf(world)) {
     if(const auto* def = reg->findNpcByRuntimeId(uint32_t(npc.instanceSymbol())))
-      return def->aiPersona.empty() ? def->id : def->aiPersona;
+      return std::string(reg->npcAiKey(*def));
     }
   if(const auto name = world.rules().symbolName(npc.instanceSymbol()); !name.empty())
     return std::string(name);

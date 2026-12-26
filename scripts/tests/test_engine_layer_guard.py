@@ -48,12 +48,33 @@ def guard(tmp_path: Path, tree: dict[str, str], rules: Path = RULES) -> subproce
 def test_clean_tree_and_gothic_reaching_the_vm_pass(tmp_path):
     result = guard(tmp_path, TREE)
     assert result.returncode == 0, result.stderr
-    assert "2 platform and 3 RPG files of 8 files checked, none reach the script VM" in result.stdout
+    assert "2 platform, 0 Mod Kit and 3 RPG files of 8 files checked, none reach the script VM" in result.stdout
     stamp = tmp_path / "with space/guard.stamp"
     assert stamp.is_file()
     depfile = (tmp_path / "with space/guard.stamp.d").read_text()
     assert depfile.split(": ", 1)[0] == str(stamp).replace(" ", "\\ ")
     assert "with\\ space/OpenGothic/common/world/world.cpp" in depfile
+
+
+@pytest.mark.parametrize("source,include,error", [
+    ("common/world/world.cpp", "<modkit/manifest.h>", ""),
+    ("common/graphics/mesh.cpp", "<modkit/manifest.h>",
+     "[platform] common/graphics/mesh.cpp must not include [modkit] common/modkit/manifest.h"),
+    ("common/modkit/manifest.cpp", '"world/world.h"',
+     "[modkit] common/modkit/manifest.cpp must not include [rpg] common/world/world.h"),
+])
+def test_modkit_dependencies(tmp_path, source, include, error):
+    tree = dict(TREE)
+    tree["common/modkit/manifest.h"] = '#include "graphics/mesh.h"\n'
+    tree["common/modkit/manifest.cpp"] = '#include "manifest.h"\n'
+    tree[source] += f"#include {include}\n"
+    result = guard(tmp_path, tree)
+    if error:
+        assert result.returncode != 0
+        assert error in " ".join(result.stderr.split())
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "2 Mod Kit" in result.stdout
 
 
 def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path):
@@ -63,7 +84,7 @@ def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path):
     result = guard(tmp_path, tree)
     assert result.returncode != 0
     message = " ".join(result.stderr.split())
-    assert "2 of 6 platform and RPG files reach the script VM" in message
+    assert "2 of 6 platform, Mod Kit and RPG files reach the script VM" in message
     assert "[platform] common/graphics/light.cpp:1 -> common/daedalus/vm.h" in message
     assert "[platform] common/graphics/mesh.cpp:3 -> common/game/gamescript.h:2 -> common/daedalus/vm.h" in message
     assert "[rpg]" not in message
@@ -76,7 +97,7 @@ def test_rpg_reaching_the_vm_through_a_gothic_header_fails_with_the_chain(tmp_pa
     result = guard(tmp_path, tree)
     assert result.returncode != 0
     message = " ".join(result.stderr.split())
-    assert "2 of 5 platform and RPG files reach the script VM" in message
+    assert "2 of 5 platform, Mod Kit and RPG files reach the script VM" in message
     assert ("[rpg] common/world/world.cpp:1 -> common/world/world.h:2 -> common/game/gamescript.h:2"
             " -> common/daedalus/vm.h") in message
     assert "[rpg] common/world/world.h:2 -> common/game/gamescript.h:2 -> common/daedalus/vm.h" in message

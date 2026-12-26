@@ -38,6 +38,7 @@
 | [`npc-agent-parley.md`](../npc-agent-parley.md) | talks with bandits, truce and the hunt for the hero | subsystem |
 | [`npc-agent-combat.md`](../npc-agent-combat.md) | battle lines, defeats, mercy and surrendering of the hero | subsystem |
 | [`npc-agent-checks.md`](../npc-agent-checks.md) |  NPC agent scripts, arena preparation and retaliation window | subsystem |
+| [`npc-identity.md`](../npc-identity.md) | one character under several script names: shared memory, residents of one persona | now + log |
 | [`npc-tools.md`](../npc-tools.md) |  NPC tools: transactions, perception, cards, conversation, assignments | now + a plan with a magazine |
 | [`npc-wave3.md`](../npc-wave3.md) | third Wave NPC: Collusion, Deception in Deals, Harming Each Other, Investigation, Fraud and Reasons for the Director | now + magazine; layer 1–6B done, the wave closed; open hero among suspects, caste feud and visibility in the distance |
 | [`contracts.md`](../contracts.md), [`beasts.md`](../beasts.md), [`xardas-wrath.md`](../xardas-wrath.md) | commissions and awards; wolf; qsardas | handbook |

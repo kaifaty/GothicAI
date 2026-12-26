@@ -1,6 +1,7 @@
 #pragma once
 
 #include "itemprops.h"
+#include "manifest.h"
 #include "modnarrative.h"
 #include "modreload.h"
 #include "modui_screens.h"
@@ -18,38 +19,6 @@
 #include <vector>
 
 namespace modkit {
-
-enum class ModKind : uint8_t {
-  Mod  = 0,
-  Game = 1,
-  };
-
-struct GameEntryConfig final {
-  std::string title;
-  std::string entryWorld;
-  std::string startWaypoint;
-  std::string playerArchetype = "PC_HERO";
-  std::string rulesFile;
-  std::string aiPack;
-  };
-
-struct ModManifest final {
-  std::string                    id;
-  std::string                    version;
-  std::string                    title;
-  ModKind                        kind = ModKind::Mod;
-  std::optional<GameEntryConfig> game;
-  std::string                    sdkApi;
-  uint32_t                       stateSchema = 1;
-  std::vector<std::string>       dependencies;
-  std::vector<std::string>       loadAfter;
-  std::vector<std::string>       conflicts;
-  std::vector<std::string>       permissions;
-  std::vector<std::string>       dataFiles;
-  std::vector<std::string>       uiFiles;
-  std::vector<std::string>       patchFiles;
-  std::vector<std::string>       scripts;
-  };
 
 struct ItemArchetype final {
   std::string                      id;        // canonical "namespace:name"
@@ -222,6 +191,9 @@ class ContentRegistry final {
     const NpcArchetypeDef* findNpcByRuntimeId(uint32_t runtimeId) const;
     const NpcArchetypeDef* findNpcBySymbolOrId(std::string_view idOrSymbol) const;
     std::optional<uint32_t> runtimeIdOfNpc(std::string_view canonicalId) const;
+    // The name the AI server knows this resident by (its memory key): `ai_persona` while one archetype has it,
+    // the archetype id once several share the card, so that they never share memories. The view lives in `def`.
+    std::string_view       npcAiKey(const NpcArchetypeDef& def) const;
     const MobDef*          findMob(std::string_view canonicalId) const;
     const SpellDef*        findSpell(std::string_view canonicalId) const;
     const SpellDef*        findSpellByRuntimeId(int32_t runtimeId) const;
@@ -431,6 +403,7 @@ class ContentRegistry final {
     FrozenIndex<TriggerDef>           frozenTriggersByHandler;
     FrozenIndex<TradeDef>             frozenTradesByTrader;
     FrozenIndex<TrophyDef>            frozenTrophiesByTarget;
+    FrozenIndex<NpcArchetypeDef>      frozenNpcsByPersona;
     FrozenIndex<PlacementDef>         frozenPlacementsByWorld;
     FrozenIndex<RoutineDef>           frozenRoutinesByNpc;
   };
