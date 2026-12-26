@@ -20,6 +20,8 @@ Animation step sounds – `common/animationsound.h`: `AnimationGroundSound` adds
 
 Particle Purpose `common/particletarget.h`: `ParticleTarget` gives the current target matrix; implemented `Npc`.
 
+[FreeScene and SceneLandscape](../../OpenGothic/common/freescene.h) load prepared terrain, track camera focus and share landscape streaming with the island. The application supplies platform services, maps input to `Camera::moveFree` and stores scene snapshots. See the [scene contract](../../OpenGothic/tests/scene_contract.cpp).
+
 Platform Camera – `common/camera.*`: `CameraTarget` (`common/cameratarget.h`, implemented by `Npc`) gives pose, states and names of mobsy circuits; `CameraPresets` (`common/camerapresets.h`, implemented `CameraDefinitions`) gives the modes records. `GameServices` it conveys the same hero, the physical world, the projection change and the shaking; the choice of mode stays in the chamber.  `Camera::SaveState` saves reads and writes the RPG framework with free `common/game/gamesession.cpp` functions, field order and 55 version.  `common/game/aimcamera.h` 's Pure Mathematics Refers to a Platform Without File Transfer. [ 4 step in separating layers](../../reports/engine/2026-11-10-engine-layers/README.md#workflow).
 
 World of Tissue – `common/clothworld.h`: `ClothWorld` gives tics, `DynamicWorld` and registration of a static appearance; implemented `World`.

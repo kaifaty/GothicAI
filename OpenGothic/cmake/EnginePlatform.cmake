@@ -141,3 +141,12 @@ foreach(target Gothic2Notr gothic-body-runner)
     add_dependencies(${target} engine-platform-link)
   endif()
 endforeach()
+
+# A prepared meadow, free camera and scene checkpoint with no game or mod host.
+add_executable(gothic-scene-contract EXCLUDE_FROM_ALL tests/scene_contract.cpp)
+target_link_libraries(gothic-scene-contract PRIVATE engine-platform)
+target_include_directories(gothic-scene-contract SYSTEM BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+if(NOT MSVC)
+  target_compile_options(gothic-scene-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+engine_link_map_check(gothic-scene-contract platform)
