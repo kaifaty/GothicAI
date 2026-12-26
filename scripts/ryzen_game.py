@@ -132,6 +132,10 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
     return result
 
 
+def gpu_required_mib(*, starting):
+    return 3300 + (2048 if starting else 0)
+
+
 def gpu_busy_reason(*, starting):
     """Leave 3300 MiB for model bursts, including after a new 2 GiB reservation."""
     def query(*args):
@@ -139,7 +143,7 @@ def gpu_busy_reason(*, starting):
 
     try:
         free = int(query("--query-gpu=memory.free", "--format=csv,noheader,nounits"))
-        if free < 3300 + (2048 if starting else 0):
+        if free < gpu_required_mib(starting=starting):
             return f"only {free} MiB GPU memory free"
         rows = query("pmon", "-s", "u", "-c", "1").splitlines()
         samples = [line.split() for line in rows if line.strip() and not line.startswith("#")]

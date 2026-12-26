@@ -6,18 +6,18 @@
 
 ### Shared client queue
 
-Use `scripts/gq --host auto` from worktrees on the same Mac. The default without `--host auto` remains the named Ryzen runner. Install the current queue on Linux and keep `gq.py` and `winproc.py` together under `~/gothic-ai/bin` on Windows. The client uses the Windows Python 3.12 user installation. The existing `DEV_UBUNTU_HOST` selects an explicit SSH alias. Otherwise the LAN alias takes precedence over its Tailscale fallback.
+On POSIX clients, `scripts/gq status`, `run` and `bench` default to `--host auto` across worktrees of the same account. Use `--host ryzen` for the native Linux queue, including its text status. Other subcommands still default to Ryzen. Install the current queue on Linux and keep `gq.py` and `winproc.py` together under `~/gothic-ai/bin` on Windows. The client uses the Windows Python 3.12 user installation. The existing `DEV_UBUNTU_HOST` selects an explicit SSH alias. Otherwise the LAN alias takes precedence over its Tailscale fallback.
 
 ```bash
-scripts/gq --host auto status
-scripts/gq --host auto run --class batch --threads 1 --mem 256M --max 20s --name smoke -- python3 -c 'import platform; print(platform.system())'
-WORLD=NEWWORLD.ZEN scripts/gq --host auto bench smoke .bench-out/smoke
+scripts/gq status
+scripts/gq run --class batch --threads 1 --mem 256M --max 20s --name smoke -- python3 -c 'import platform; print(platform.system())'
+WORLD=NEWWORLD.ZEN scripts/bench.sh smoke .bench-out/smoke
 ```
 
 Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes the two machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
 
 - Use `run` for commands already installed on eligible hosts. Bare commands must be portable. The client maps `python3` on Windows. POSIX shell commands and absolute POSIX paths require Linux. Windows executables require Windows. Raw GPU and display commands stay on Ryzen.
-- Use `bench` for Linux game scenarios with the existing upload and result collection. Graphics checks use Vulkan offscreen at 640×480 and 5 FPS. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
+- Use `bench` for Linux game scenarios with the existing upload and result collection. On dev-ubuntu graphics checks use Vulkan offscreen at 640×480 and 5 FPS. Ryzen retains its normal graphics settings. Window, archive, custom resolution and timing requests require Ryzen. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
 - For performance, submit one `run --class quiet` command containing the entire measurement series, with both variants prepared beforehand. The native Ryzen queue drains, then reserves quiet and every display slot for the command lifetime. This excludes interactive windows too. Other pooled CPU jobs can use dev-ubuntu. The reservation covers participating queue clients only. Existing Linux `scripts/perf.sh` uses its own native quiet reservation.
 - This is a shared foreground queue for one Mac account. Keep clients open. Detached submission, interactive play, archives and cancellation by ID use named queues. Use Ctrl-C to stop your pooled client. Old Windows clients must be updated before they participate.
 
@@ -35,7 +35,7 @@ On Windows, `py -3 scripts/gq status` uses the local `ryzen-win` queue shared by
 
 The hard Ryzen tests are going through `gq`.  `ryzen` profile gives 28 streams, 20 GB RAM, 10 GB VRAM and three window slots in two screen columns  0 column – 0 and 2 slots, 1 column – slot 1. `--display --display-shared` it takes up one free 0–2 slot, and with `--display-column`, it takes up a whole free column; `GQ_DISPLAY_SLOT` receives a slot or column number, `status` shows occupied slots (`слот=0,2`). `--display-layout TAG` — the customer window layout label: common applications with different labels do not go together, the absence of a label is the former grid of old customers; `--display-column` tagged. Old `--display` without `--display-shared` and explicit `--display-exclusive` occupy all slots (`окно=все`): current and earlier games are ending, new ones are waiting for an exclusive bid. This is compatible with worktree, which does not yet know how to share ports. In other profiles without explicit settings, the window capacity is one slot, there are no columns, and `--display-column` is deflected when served.  `quiet` priority and other class rules remain.
 
-The `dev-ubuntu` profile accepts headless lockstep and [explicit Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares six vCPUs and 12 GiB RAM across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
+The `dev-ubuntu` profile accepts headless lockstep and [Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares six vCPUs and 12 GiB RAM across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
 
 Personal game of the user from `~/gothic-ai/play/` is served with explicit `--interactive`: only `quick --display-exclusive` on Ryzen, maximum 6 hours. It takes precedence over waiting windows, waits only for games already running, and does not wait for background `batch`, training, or `quiet` without a window;  RAM/VRAM aggregate ads and the old lock do not block this mode. Own `MemoryMax` is saved, free space check is also. The game and its `CPUWeight=1000` services, binding remains on the application cores, outside the application `0,1,16,17`. While the interactive application is waiting or working, the next games are waiting for you. Regular applications without a flag use the old rules. [User Launch and Session Resources](launcher.md#ryzen-linux).
 
@@ -75,7 +75,7 @@ Checks: `unittest` for Ryzen, pytest for `test_gq.py` and `test_gq_job.py`;  Ryz
 
 ## Plan and log
 
-2026-12-26 — Added opt-in cross-worktree dispatch for portable commands, Linux functional benches and exclusive Ryzen measurement batches. Queue tests cover handoff, abandoned clients, host choice and no replay after transport failure.
+2026-12-26 — Enabled default cross-worktree dispatch for portable commands, Linux functional benches and exclusive Ryzen measurement batches. Queue tests cover handoff, abandoned clients, host choice and no replay after transport failure.
 
 2026-12-26 — A mixed-version run exposed an older client reserving a new request. Verified deferred handoff with the previous Windows client and checked the flag before admission and before worker resume.
 

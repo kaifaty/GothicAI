@@ -1559,6 +1559,7 @@ bench_window() {
 }
 
 bench_display_exclusive() {
+  [[ "${BENCH_CLASS:-quick}" != quiet ]] || return 0
   # A covered Xwayland window drops to ~1 FPS, so a bench shares the screen
   # only with its default 800x600 window placed in its own column.
   [[ "${RYZEN_DISPLAY_EXCLUSIVE:-}" != 1 ]] || return 0
@@ -1596,6 +1597,10 @@ game_queue_args() {
         GQ_ARGS+=(--display-shared --display-column --display-layout "$DISPLAY_LAYOUT")
         GAME_ENV=(RYZEN_BENCH_COLUMN=1)
       fi
+    fi
+    # Block interactive play even when the measurement does not open a window.
+    if [[ "${BENCH_CLASS:-quick}" == quiet ]] && { [[ "${BENCH_HEADLESS:-0}" == 1 ]] || ! bench_window; }; then
+      GQ_ARGS+=(--display --display-exclusive)
     fi
     GQ_ARGS+=(--name "bench $(basename "$BENCH_SCENARIO" .bench)")
     if [[ -n "${RYZEN_BENCH_ARCHIVE:-}" ]]; then GQ_ARGS+=(--archive "$RYZEN_BENCH_ARCHIVE"); fi

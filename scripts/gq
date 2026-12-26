@@ -14,8 +14,8 @@ USAGE = """Usage: scripts/gq [--host HOST] COMMAND [ARGS...]
        scripts/gq --local COMMAND [ARGS...]
        scripts/gq install [HOST]
 
-Use --host auto for pooled status, run or bench SCENARIO OUT.
-HOST defaults to ryzen. --host is accepted before the command's -- separator.
+POSIX status, run and bench SCENARIO OUT default to --host auto.
+Other commands default to ryzen. --host is accepted before the command's -- separator.
 On Windows, --local runs the local Windows backend and is the default.
 Commands: run, submit, status, wait, logs, cancel.
 Run scripts/gq run --help for job options.
@@ -56,7 +56,11 @@ def parse_host(argv):
     if local and host is not None:
         raise ValueError("--local conflicts with --host")
     if host is None:
-        return (None if local or os.name == "nt" else "ryzen"), forwarded
+        if local or os.name == "nt":
+            return None, forwarded
+        if forwarded and forwarded[0] in ("status", "run", "bench"):
+            return "auto", forwarded
+        return "ryzen", forwarded
     if not host or host.startswith("-") or any(c.isspace() for c in host):
         raise ValueError("invalid SSH host name")
     return host, forwarded

@@ -10,9 +10,9 @@
 # the stall watchdog stops after completion, including with KEEP=1.
 #
 # env: GOTHIC_DIR    game data (default: /Volumes/DevSSD/Dev/games/Gothic II)
-#      BENCH_HOST    auto (default): headless dev-ubuntu, Ryzen, local; windowed Ryzen, local
+#      BENCH_HOST    auto (default): functional jobs share Linux runners, windows and timing use Ryzen
 #      RYZEN_HOST    SSH host for Ryzen (default: ryzen)
-#      DEV_UBUNTU_HOST SSH host for headless and explicit offscreen benches (default: dev-ubuntu)
+#      DEV_UBUNTU_HOST SSH host for headless and offscreen benches (default: dev-ubuntu)
 #      RYZEN_LOCK_WAIT seconds to wait for the worktree lock and gq (default: auto 120, explicit host 900)
 #      RYZEN_MAX     gq job time limit, including the build (default: 30m)
 #      RYZEN_BENCH_CLASS quick (window default), batch (headless default), or quiet for timing
@@ -192,39 +192,23 @@ PY
     echo "bench: falling back to Mac: $LOCAL_REASON" >&2
   else
     if [[ "$BENCH_HOST" == auto ]]; then
-      LOCK_WAIT="${RYZEN_LOCK_WAIT:-120}"
-    else
-      LOCK_WAIT="${RYZEN_LOCK_WAIT:-900}"
+      export RYZEN_LOCK_WAIT="${RYZEN_LOCK_WAIT:-120}"
+      exec "$ROOT/scripts/gq" bench "$SCEN" "$OUT"
     fi
-    REMOTE_HOSTS=("$BENCH_HOST")
-    if [[ "$BENCH_HOST" == auto ]]; then
-      REMOTE_HOSTS=(ryzen)
-      if [[ "$BENCH_HEADLESS" == 1 ]]; then REMOTE_HOSTS=(dev-ubuntu ryzen); fi
+    SSH_HOST="${RYZEN_HOST:-ryzen}"
+    if [[ "$BENCH_HOST" == dev-ubuntu ]]; then SSH_HOST="${DEV_UBUNTU_HOST:-dev-ubuntu}"; fi
+    rm -f -- "$OUT/game.log" "$OUT/host.txt"
+    RYZEN_RC=0
+    RYZEN_HOST="$SSH_HOST" RYZEN_LOCK_WAIT="${RYZEN_LOCK_WAIT:-900}" "$ROOT/scripts/ryzen.sh" bench "$SCEN" "$OUT" 2>&1 | tee "$OUT/$BENCH_HOST.log" \
+      || RYZEN_RC="${PIPESTATUS[0]}"
+    if [[ -f "$OUT/game.log" ]]; then
+      printf '%s\n' "$BENCH_HOST" >"$OUT/host.txt"
+      echo "bench: ran on $BENCH_HOST"
+      echo "$OUT"
+    elif [[ "$RYZEN_RC" == 0 ]]; then
+      RYZEN_RC=1
     fi
-    for ((host_index = 0; host_index < ${#REMOTE_HOSTS[@]}; host_index++)); do
-      HOST="${REMOTE_HOSTS[$host_index]}"
-      SSH_HOST="${RYZEN_HOST:-ryzen}"
-      if [[ "$HOST" == dev-ubuntu ]]; then SSH_HOST="${DEV_UBUNTU_HOST:-dev-ubuntu}"; fi
-      rm -f -- "$OUT/game.log" "$OUT/host.txt"
-      RYZEN_RC=0
-      RYZEN_HOST="$SSH_HOST" RYZEN_LOCK_WAIT="$LOCK_WAIT" "$ROOT/scripts/ryzen.sh" bench "$SCEN" "$OUT" 2>&1 | tee "$OUT/$HOST.log" \
-        || RYZEN_RC="${PIPESTATUS[0]}"
-      if [[ -f "$OUT/game.log" ]]; then
-        printf '%s\n' "$HOST" >"$OUT/host.txt"
-        echo "bench: ran on $HOST"
-        echo "$OUT"
-        exit "$RYZEN_RC"
-      fi
-      if [[ "$BENCH_HOST" != auto ]]; then
-        # A successful transport without a game log is still a failed launch.
-        [[ "$RYZEN_RC" != 0 ]] || RYZEN_RC=1
-        exit "$RYZEN_RC"
-      fi
-      LOCAL_REASON="$(awk 'NF && !/^Ryzen: (removed |queue guard |preparation check |window wait |bench [0-9]+s, exit )/ && !/^bench: output in / { line=$0 } END { print line }' "$OUT/$HOST.log")"
-      NEXT_HOST=Mac
-      if (( host_index + 1 < ${#REMOTE_HOSTS[@]} )); then NEXT_HOST="${REMOTE_HOSTS[$((host_index + 1))]}"; fi
-      echo "bench: falling back to $NEXT_HOST: $HOST: ${LOCAL_REASON:-game did not start (exit $RYZEN_RC)}" >&2
-    done
+    exit "$RYZEN_RC"
   fi
 fi
 

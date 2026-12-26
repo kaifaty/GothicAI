@@ -33,16 +33,16 @@ ssh ryzen "rm -rf '$src' && mkdir -p '$src'"
 export GQ_OWNER=nav-sim-stand
 # The queue wait is bounded: 30 minutes (STAND_WAIT_MAX), or a codex-worker check's deadline
 # through its helper on the Mac, which cancels only this invocation's job.
-queue=("$root/scripts/gq" run --wait-max "${STAND_WAIT_MAX:-1800}")
+queue=("$root/scripts/gq" run --host ryzen --wait-max "${STAND_WAIT_MAX:-1800}")
 if [[ -n "${CODEX_TASK_CHECK_DEADLINE:-}" ]]; then
-  queue=(bash "$HOME/.codex/checks/gothic/gq-deadline.sh" "$root/scripts/gq" run)
+  queue=(bash "$HOME/.codex/checks/gothic/gq-deadline.sh" "$root/scripts/gq" run --host ryzen)
 fi
 threads=4;memory=3G;job_class=quick;max_time=30m
 if [[ "$stage" != selftest ]]; then
   threads=8;memory=6G;max_time=1h
   [[ "$stage" != cost ]] || threads="${2:?cost THREADS}"
   # A quiet machine for the cost when nobody else is queued; otherwise quick, with the snapshot kept.
-  if ! "$root/scripts/gq" status | grep -Eq 'running|queued'; then job_class=quiet; fi
+  if ! "$root/scripts/gq" status --host ryzen | grep -Eq 'running|queued'; then job_class=quiet; fi
 fi
 "${queue[@]}" --class "$job_class" --threads "$threads" \
   --mem "$memory" --max "$max_time" --name "navsim stand $stage" \

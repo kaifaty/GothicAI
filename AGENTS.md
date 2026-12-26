@@ -30,10 +30,13 @@ This repository is public. Keep service addresses, service settings and original
 
 Keep full frames, videos, montages, GLB, DDS, `.blend`, weights, datasets and recordings in `.bench-out/` or `~/.local/share/gothic-ai/<task>/`. Use bulk storage for large data and record paths in your notes.
 
-## Ryzen is shared for heavy workloads
+## Shared test machines
 
 On the shared test setup, before using the GPU or `dev-ubuntu`, read `~/.config/gothic-ai/AGENTS.local.md` if present. Leave other sessions and directories alone. The user manages settings, drivers, sudo, apt and reboots.
 
+- On Mac check `scripts/gq status` for both machines. Use `scripts/bench.sh SCENARIO OUT` without pinning a host for functional game checks. The [shared queue](docs/compute.md#shared-client-queue) routes headless and offscreen jobs to dev-ubuntu or Linux Ryzen. Use separate worktrees and output directories for parallel runs. Check `OUT/host.txt` and the game log.
+- Use `scripts/gq run` for portable foreground commands. Pin host-specific paths, builds and commands with `--host HOST`. On Windows use the local queue. A busy queue returns 75 and an unavailable runner returns 76. Check the original job before retrying a disconnected launch.
+- Reserve Ryzen for the entire performance comparison with one `quiet` job or the existing `BENCH_HOST=ryzen scripts/perf.sh` workflow. Keep builds outside the measurement. Never compare timings from shared functional runs.
 - On Ryzen queue Linux builds, game sessions, game-data tests, simulations and training through [scripts/gq](docs/compute.md#queue-gq) in `~/gothic-ai/<task>/`. Cancel only your jobs with `scripts/gq cancel <id>`.
 - Use [shared build pools](docs/ryzen-storage.md#builds-from-older-worktrees) on both systems. For older worktrees refresh `origin/main` and use its launcher with the selected checkout’s sources. Keep binaries and results per run. Never replace live slots or change another checkout.
 - Linux builds use `ryzen_cmake` from `scripts/ryzen-build.sh` inside the queued job. Never run CMake directly in a task directory.

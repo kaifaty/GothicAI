@@ -28,20 +28,20 @@ export GQ_OWNER="round-$$"
 id=''
 holder=''
 cleanup() {
-  if [[ -n "$id" ]]; then scripts/gq cancel "$id" >/dev/null 2>&1 || true; fi
+  if [[ -n "$id" ]]; then scripts/gq --host ryzen cancel "$id" >/dev/null 2>&1 || true; fi
   if [[ -n "$holder" ]]; then kill "$holder" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-scripts/gq run --class quiet --threads 12 --mem 15G --gpu-mem 6G --display --display-exclusive \
+scripts/gq --host ryzen run --class quiet --threads 12 --mem 15G --gpu-mem 6G --display --display-exclusive \
   --max 30m --wait-max "${RYZEN_LOCK_WAIT:-5400}" --name "e2e round $tag" -- /bin/sleep 1800 \
   >"$out/$tag-reservation.log" 2>&1 &
 holder=$!
 until [[ -n "$id" ]]; do
   sleep 5
   kill -0 "$holder" 2>/dev/null || { echo 'Ryzen: reservation ended before admission' >&2; cat "$out/$tag-reservation.log" >&2; exit 75; }
-  id="$(scripts/gq status 2>/dev/null | awk -v o="$GQ_OWNER" '$2 == o && $3 == "quiet" && $4 == "running" {print $1}' | head -1)"
+  id="$(scripts/gq --host ryzen status 2>/dev/null | awk -v o="$GQ_OWNER" '$2 == o && $3 == "quiet" && $4 == "running" {print $1}' | head -1)"
 done
 echo "Ryzen: reservation $id running at $(date +%T)"
 

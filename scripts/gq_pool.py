@@ -1,4 +1,5 @@
 """Shared POSIX client queue. The selected machine's gq owns final admission."""
+import argparse
 import base64
 import contextlib
 import fcntl
@@ -14,6 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import gq
+from ryzen_game import gpu_required_mib
 
 # Read the installed queue under its own lock. Never transmit commands or environments.
 PROBE = """
@@ -21,7 +23,8 @@ import json, runpy
 from pathlib import Path
 backend = runpy.run_path(str(Path.home() / 'gothic-ai/bin' / FILENAME))
 q = backend['Queue']()
-jobs = [dict((k, j[k]) for k in ('name','class','status','threads','mem','gpu_mem'))
+q.reconcile()
+jobs = [dict((k, j[k]) for k in ('id','owner','name','class','status','threads','mem','gpu_mem'))
         for j in q.jobs() if j['status'] not in backend['TERMINAL']]
 print(json.dumps(dict(profile=q.profile_name, jobs=jobs, disk=q.disk_free(),
                       gpu=backend['gpu_memory_free']() if q.profile_name=='dev-ubuntu' else None)))
@@ -124,7 +127,9 @@ def choose(request, states, others):
             continue
         if request["gpu_mem"]:
             if profile == "dev-ubuntu":
-                if (state["gpu"] or 0) < gq.GIB + used["gpu_mem"] + request["gpu_mem"]:
+                required = max(gpu_required_mib(starting=True) * 1024**2,
+                               gq.GIB + used["gpu_mem"] + request["gpu_mem"])
+                if (state["gpu"] or 0) < required:
                     continue
             elif used["gpu_mem"] + request["gpu_mem"] > limits["gpu_mem"]:
                 continue
@@ -188,7 +193,7 @@ def run(argv, owner, forward):
         return dispatch(None, 0, None)
     if argv[0] == "bench":
         return bench(argv[1:])
-    if argv[0] != "run" or "--" not in argv:
+    if argv[0] != "run":
         raise ValueError("auto supports status, bench SCENARIO OUT, or run OPTIONS -- COMMAND")
     args = gq.parser().parse_args(argv)
     if (args.interactive or args.archive or args.cpu_quota is not None or args.display_shared
@@ -249,28 +254,38 @@ def bench(argv):
     scenario = Path(argv[0])
     if not scenario.is_file():
         scenario = scripts / "bench" / (argv[0] + ".bench")
-    marked = "# @headless" in scenario.read_text().splitlines()
-    headless = os.environ.get("BENCH_HEADLESS", "1" if marked else "0") == "1"
-    if os.environ.get("RYZEN_BENCH_CLASS", "batch") != "batch" or os.environ.get("KEEP") == "1":
-        raise ValueError("Pool benches are functional batches. Use perf.sh for timing.")
-    if not headless and (os.environ.get("TEMPEST_WINDOW_SIZE", "640x480") != "640x480"
-            or os.environ.get("TEMPEST_OFFSCREEN_FPS", "5") != "5"
-            or os.environ.get("TEMPEST_OFFSCREEN", "1") != "1"
-            or any(os.environ.get(k) == "1" for k in (
-            "RYZEN_BENCH_WINDOW", "OPENGOTHIC_BENCH_VISIBLE", "OPENGOTHIC_FPS_LOG"))
-            or scenario.stem in ("streaming-flythrough", "streaming-shots", "furniture-parts")):
-        raise ValueError("Use a named Ryzen runner for window or timing checks")
-    request = {"name": scenario.stem, "profiles": ["ryzen", "dev-ubuntu"], "class": "batch",
-               "threads": 4 if headless else 3, "mem": (6 if headless else 5) * gq.GIB,
-               "gpu_mem": 0 if headless else 2 * gq.GIB}
+    lines = scenario.read_text().splitlines()
+    headless = os.environ.get("BENCH_HEADLESS", "1" if "# @headless" in lines else "0") == "1"
+    if os.environ.get("KEEP") == "1":
+        raise ValueError("Use BENCH_HOST=local for KEEP")
+    timing = (os.environ.get("OPENGOTHIC_FPS_LOG") == "1"
+              or any(line.split()[:1] == ["cadence"] for line in lines)
+              or scenario.stem in ("streaming-flythrough", "streaming-shots", "furniture-parts"))
+    kind = "quiet" if timing else os.environ.get("RYZEN_BENCH_CLASS", "batch")
+    window = any(os.environ.get(k) == "1" for k in ("RYZEN_BENCH_WINDOW", "OPENGOTHIC_BENCH_VISIBLE"))
+    shared = (kind == "batch" and not window and not os.environ.get("RYZEN_BENCH_ARCHIVE")
+              and (headless or (os.environ.get("TEMPEST_WINDOW_SIZE", "640x480") == "640x480"
+                   and os.environ.get("TEMPEST_OFFSCREEN_FPS", "5") == "5"
+                   and os.environ.get("TEMPEST_OFFSCREEN", "1") == "1")))
+    try:
+        mem = gq.memory(os.environ.get("BENCH_MEM", "6G")) if headless else 5 * gq.GIB
+    except argparse.ArgumentTypeError as error:
+        raise ValueError("Invalid BENCH_MEM") from error
+    profiles = [p for p in ("ryzen", "dev-ubuntu") if (shared or p == "ryzen")
+                and 0 < mem <= gq.PROFILES[p]["mem"]]
+    if not profiles:
+        raise ValueError("Bench exceeds pool capacity")
+    request = {"name": scenario.stem, "profiles": profiles, "class": kind,
+               "threads": 3 if shared and not headless else 4, "mem": mem,
+               "gpu_mem": 0 if headless else (2 if shared else 3) * gq.GIB}
 
     def launch(host, remaining):
         env = dict(os.environ, BENCH_HOST="ryzen" if host == "ryzen" else "dev-ubuntu",
-                   RYZEN_HOST=host, RYZEN_LOCK_WAIT=str(int(remaining)), RYZEN_BENCH_CLASS="batch")
+                   RYZEN_HOST=host, RYZEN_LOCK_WAIT=str(math.ceil(remaining)), RYZEN_BENCH_CLASS=kind)
         if host != "ryzen":
             env["DEV_UBUNTU_HOST"] = host
-        if not headless:
-            env.update(TEMPEST_OFFSCREEN="1", TEMPEST_WINDOW_SIZE="640x480", TEMPEST_OFFSCREEN_FPS="5")
+            if not headless:
+                env.update(TEMPEST_OFFSCREEN="1", TEMPEST_WINDOW_SIZE="640x480", TEMPEST_OFFSCREEN_FPS="5")
         child = subprocess.Popen([str(scripts / "bench.sh"), *argv], env=env, start_new_session=True)
 
         def stop(signum, _frame):

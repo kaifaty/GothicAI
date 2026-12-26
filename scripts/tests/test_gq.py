@@ -2780,6 +2780,7 @@ def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, 
 
     def perf(host, argv, encoded):
         assert host == "ryzen-win"
+        assert len(encoded.splitlines()) == 1
         assert "--display-exclusive" in argv and "--display" in argv
         assert run("batch", fail) == 255
         states["dev-ubuntu"]["jobs"] = [{"class": "batch", "threads": 6, "mem": GIB, "gpu_mem": 0}]
@@ -2820,6 +2821,10 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
         return Mock(wait=lambda: 0)
 
     monkeypatch.setattr(pool.subprocess, "Popen", child)
+    states["alias"]["gpu"] = 4 * GIB
+    monkeypatch.setenv("RYZEN_LOCK_WAIT", "0")
+    assert pool.bench(argv) == 75
+    states["alias"]["gpu"] = 6 * GIB
     assert pool.bench(argv) == 0
     assert seen["BENCH_HOST"] == "dev-ubuntu" and seen["DEV_UBUNTU_HOST"] == "alias"
     assert seen["TEMPEST_OFFSCREEN"] == "1" and seen["TEMPEST_OFFSCREEN_FPS"] == "5"
