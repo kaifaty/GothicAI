@@ -6,8 +6,9 @@
 #include <Tempest/AccelerationStructure>
 
 #include <array>
-#include <vector>
 #include <memory>
+#include <span>
+#include <vector>
 
 #include "graphics/material.h"
 #include "graphics/bounds.h"
@@ -140,6 +141,7 @@ class StaticMesh {
     bool                          crownRays() const;
     // A submesh's triangles for a BLAS, from the same buffers
     Tempest::RtGeometry           rtGeometry(size_t iboOffset, size_t iboLength) const;
+    static uint32_t               computeImpostorBushOpt(std::span<const SubMesh> subMeshes);
 
     Tempest::VertexBuffer<Vertex>   vbo;
     Tempest::IndexBuffer<uint32_t>  ibo;
@@ -160,6 +162,7 @@ class StaticMesh {
     std::vector<Tempest::Vec4>      meshletSpheres;
     std::vector<PackedMesh::ClusterLevel> clusterLevels;
     std::shared_ptr<ClusterPageAsset>     pagedAsset;
+    uint32_t                        impostorBushOpt = 0; // precomputed FoliageBush::packOpt for voxel impostors
     bool                            ownMesh = false; // a static replacement from meshes.json
 
   private:

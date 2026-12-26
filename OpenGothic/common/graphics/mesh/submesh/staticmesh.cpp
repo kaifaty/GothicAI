@@ -8,6 +8,7 @@
 #include <limits>
 
 #include "graphics/crownlight.h"
+#include "graphics/foliagebush.h"
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/clusterpagepool.h"
@@ -242,6 +243,7 @@ StaticMesh& StaticMesh::operator=(StaticMesh&& other) {
   meshletSpheres=std::move(other.meshletSpheres);
   clusterLevels=std::move(other.clusterLevels);
   pagedAsset=std::move(other.pagedAsset);
+  impostorBushOpt=other.impostorBushOpt;
   ownMesh=other.ownMesh;
   pageRange=std::move(other.pageRange);
   treeHiZBoxes=std::move(other.treeHiZBoxes);
@@ -337,7 +339,16 @@ void StaticMesh::initSubMeshes(const PackedMesh& mesh) {
       sub[i].rtLength = levels.back().sub[i].second;
       }
   strandWidth = mesh.strandWidth;
+  impostorBushOpt = computeImpostorBushOpt(sub);
   initTreeHiZBoxes(mesh);
+  }
+
+uint32_t StaticMesh::computeImpostorBushOpt(std::span<const SubMesh> subMeshes) {
+  uint32_t opt = 0u;
+  for(const auto& s : subMeshes)
+    if(s.material.foliage.translucency>0.f)
+      opt = FoliageBush::packOpt(s.material.foliage);
+  return opt;
   }
 
 void StaticMesh::initTreeHiZBoxes(const PackedMesh& mesh) {
@@ -486,4 +497,5 @@ StaticMesh::StaticMesh(const Material& mat, std::vector<Resources::Vertex> cvbo,
     }
   bbox.assign(cvbo);
   drawn = bbox;
+  impostorBushOpt = computeImpostorBushOpt(sub);
   }

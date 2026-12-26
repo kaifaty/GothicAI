@@ -1345,6 +1345,15 @@ endif()
   add_custom_target(check-drawclusters
     COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
     DEPENDS gothic-drawclusters-contract USES_TERMINAL)
+  # Contiguous TreeCacheEntry/LevelCacheEntry bounds, squared fade intervals, parallel chunk merge & StaticMesh::impostorBushOpt; CPU only.
+  add_executable(gothic-visualobjects-cache-contract EXCLUDE_FROM_ALL tests/visualobjects_cache_contract.cpp)
+  target_link_libraries(gothic-visualobjects-cache-contract PRIVATE OpenGothic AiBridge)
+  if(NOT MSVC)
+    target_compile_options(gothic-visualobjects-cache-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-visualobjects-cache
+    COMMAND $<TARGET_FILE:gothic-visualobjects-cache-contract>
+    DEPENDS gothic-visualobjects-cache-contract USES_TERMINAL)
 
 # editor
 

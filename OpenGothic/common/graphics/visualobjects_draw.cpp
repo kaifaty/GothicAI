@@ -32,7 +32,6 @@
 #include "graphics/drawclusters.h"
 #include "graphics/drawcommands.h"
 #include "graphics/dynamic/frustrum.h"
-#include "graphics/foliagebush.h"
 #include "graphics/foliagewind.h"
 #include "graphics/globalsopt.h"
 #include "graphics/instancestorage.h"
@@ -193,12 +192,8 @@ void VisualObjects::prepareImpostors(uint8_t fId) {
     const auto* mesh = meshOf(impostorDraws[i]);
     if(mesh->crownRays())
       instance.info[1] |= 4u;
-    if(mesh->pagedAsset && mesh->pagedAsset->hasVoxels) {
-      // The impostor draws the whole tree, even when the submitting submesh is bark.
-      for(const auto& sub : mesh->sub)
-        if(sub.material.foliage.translucency>0.f)
-          instance.info[3] = FoliageBush::packOpt(sub.material.foliage);
-      }
+    if(mesh->pagedAsset && mesh->pagedAsset->hasVoxels)
+      instance.info[3] = mesh->impostorBushOpt;
     }
 
   auto& buffer = impostorBuffer[fId];

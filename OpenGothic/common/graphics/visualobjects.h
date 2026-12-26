@@ -8,6 +8,7 @@
 #include "instancestorage.h"
 #include "meshlevels.h"
 #include "texturescreendemand.h"
+#include "visualobjects_cache.h"
 
 #include <array>
 #include <atomic>
@@ -345,10 +346,41 @@ class VisualObjects final {
     void     preFrameUpdateLevels();
     void     setImpostorShadow(Object& obj, bool enable);
     // The level bands of a tree with a bough hierarchy (visualobjects_levelband.cpp)
-    void     allocLevelBand(Object& obj);
-    void     freeLevelBand(Object& obj);
-    uint32_t updateLevelBand(Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
-                             MeshLevels::Selection& level, uint8_t& shadowLevel, bool& shadowCoarse);
+    struct LevelBandEval final {
+      uint32_t                    word           = 0;
+      uint32_t                    sunFlags       = 0;
+      DrawClusters::Cluster       nextBand       = {};
+      DrawClusters::ShadowCluster nextBandShadow = {};
+      bool                        wordChanged    = false;
+      bool                        clusterChanged = false;
+      bool                        historyChanged = false;
+      bool                        shadowChanged  = false;
+      bool                        mainActive     = false;
+      bool                        shadowActive   = false;
+
+      bool needsApply() const { return wordChanged || clusterChanged || shadowChanged; }
+      };
+    struct LevelMutation final {
+      size_t                id            = 0;
+      MeshLevels::Selection level;
+      uint8_t               shadowLevel   = 0;
+      uint32_t              joint         = 0;
+      uint32_t              sunFlags      = 0;
+      bool                  shadowCoarse  = false;
+      bool                  probeChanged  = false;
+      bool                  updateAnimPtr = false;
+      bool                  updateBand    = false;
+      bool                  updateCluster = false;
+      LevelBandEval         band;
+      };
+    void          refreshTreeEntries();
+    void          refreshLevelEntries();
+    void          allocLevelBand(Object& obj);
+    void          freeLevelBand(Object& obj);
+    LevelBandEval evalLevelBand(const Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
+                                MeshLevels::Selection& level, uint8_t& shadowLevel, bool& shadowCoarse) const;
+    void          applyLevelBand(Object& obj, const LevelBandEval& ev);
+    void          applyLevelMutation(const LevelMutation& m, bool vsmStats);
     // Builds the impostor instances of impostorDraws and uploads impostorBuffer[fId]; drawImpostors reads only
     // the published runs and the buffer
     void     prepareImpostors(uint8_t fId);
@@ -449,15 +481,16 @@ class VisualObjects final {
     std::unordered_set<size_t> objectsTree;
     std::unordered_set<size_t> objectsLevels;
     std::unordered_set<size_t> objectsWater;
-    // Dense iteration caches of the two sets (reports/engine/2026-11-27-instance-management, next cycle): the sets
-    // stay the membership truth; the sorted id vectors give the frame loops sequential access to objects[] instead
-    // of a pointer chase through scattered set nodes and random object slots. Rebuilt only when membership changes.
-    std::vector<size_t>      treeIds;
-    std::vector<size_t>      levelsIds;
+    // Dense contiguous caches of objectsTree and objectsLevels: the sets stay the membership truth; sorted cache
+    // entries hold precomputed world bounds/fade intervals for sequential access with zero pointer chasing on hits.
+    std::vector<VisualObjectsCache::TreeCacheEntry>  treeEntries;
+    std::vector<VisualObjectsCache::LevelCacheEntry> levelEntries;
     std::vector<size_t>      waterIds;
     bool                     treeIdsDirty   = true;
     bool                     levelsIdsDirty = true;
     bool                     waterIdsDirty  = true;
+    std::atomic<bool>        treeEntriesDirty{false};
+    std::atomic<bool>        levelsEntriesDirty{false};
     // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
     uint32_t               lodSceneKey = 1;
     struct LodSceneInputs {
@@ -477,6 +510,19 @@ class VisualObjects final {
       uint64_t oldMeshlets = 0, oldTriangles = 0, newMeshlets = 0, newTriangles = 0;
       };
     ShadowProbe                shadowProbe;
+    struct LevelChunkOut final {
+      std::vector<size_t>        impostorDraws;
+      std::vector<LevelMutation> mutations;
+      uint64_t                   count[1+MeshLevels::MaxLevels] = {};
+      uint64_t                   skipped          = 0;
+      uint64_t                   computed         = 0;
+      uint64_t                   verified         = 0;
+      uint64_t                   mismatch         = 0;
+      uint64_t                   treeLevelBands   = 0;
+      uint64_t                   treeShadowBands  = 0;
+      ShadowProbe                shadowProbe;
+      };
+    std::vector<LevelChunkOut> levelChunks;
     struct ImpostorInstance {
       float    transform[16];
       uint32_t info[4] = {};

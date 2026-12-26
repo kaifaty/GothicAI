@@ -718,6 +718,10 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   obj.shadowLevel = 0;
   obj.lodKey      = 0;
   ++obj.posStamp; // the level cache's shadow path changed
+  if(obj.tree)
+    treeEntriesDirty.store(true, std::memory_order_release);
+  if(obj.levelSub!=NoLevels)
+    levelsEntriesDirty.store(true, std::memory_order_release);
 
   if(bx.staticMesh!=nullptr)
     obj.bucketId = bucketsMem.alloc(mat, *bx.staticMesh); else

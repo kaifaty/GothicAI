@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <limits>
 
 // Distance intervals of the quantized wind fade (reports/engine/2026-11-27-instance-management/README.md, M1).
 // FoliageTree::fadeCode is a step function of the distance: each of the three smoothstep components of the fade is
@@ -93,6 +94,45 @@ inline Interval of(uint32_t bits, float reach, float scale, float px, float d0) 
   if(d0<1.f)
     lo = 0.f;
   return {lo, hi};
+  }
+
+struct SqInterval {
+  float loSq = 0.f;
+  float hiSq = 0.f;
+
+  bool containsSq(float distSq) const {
+    return distSq >= loSq && distSq < hiSq;
+    }
+  };
+
+// Conservative squared distance interval [loSq, hiSq) for distSq = (at - camera).quadLength():
+// every float distSq in [loSq, hiSq) satisfies std::sqrt(distSq) in [iv.lo, iv.hi).
+inline SqInterval toSquared(Interval iv) {
+  if(!(iv.hi > iv.lo) || !(iv.hi > 0.f))
+    return {0.f, 0.f};
+
+  float loSq = 0.f;
+  if(iv.lo > 0.f) {
+    const double lo2 = double(iv.lo) * double(iv.lo);
+    if(lo2 > double(FLT_MAX))
+      return {std::numeric_limits<float>::infinity(), 0.f};
+    loSq = float(lo2);
+    if(double(loSq) < lo2 && std::isfinite(loSq))
+      loSq = std::nextafter(loSq, std::numeric_limits<float>::infinity());
+    if(std::isfinite(loSq) && std::sqrt(loSq) < iv.lo)
+      loSq = std::nextafter(loSq, std::numeric_limits<float>::infinity());
+    }
+
+  float hiSq = std::numeric_limits<float>::infinity();
+  const double hi2 = double(iv.hi) * double(iv.hi);
+  if(hi2 <= double(FLT_MAX)) {
+    hiSq = float(hi2);
+    if(double(hiSq) > hi2)
+      hiSq = std::nextafter(hiSq, 0.f);
+    if(hiSq > 0.f && std::sqrt(std::nextafter(hiSq, 0.f)) >= iv.hi)
+      hiSq = std::nextafter(hiSq, 0.f);
+    }
+  return {loSq, hiSq};
   }
 
 }

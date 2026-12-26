@@ -5,8 +5,10 @@
 #include "graphics/foliagefadeinterval.h"
 #include "graphics/foliagetree.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -144,6 +146,68 @@ void testDegenerate() {
     }
   }
 
+// squared distance intervals [loSq, hiSq): exact containment and edge-case safety
+void testSquaredIntervals(std::mt19937& rng) {
+  const float inf = std::numeric_limits<float>::infinity();
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+
+  // Degenerate and boundary intervals
+  {
+    const auto sZeroInf = FoliageFadeInterval::toSquared({0.f, inf});
+    check(sZeroInf.loSq==0.f && std::isinf(sZeroInf.hiSq) && sZeroInf.hiSq>0.f, "sq [0,inf)", 0, 0, 0, 0);
+    check(sZeroInf.containsSq(0.f) && sZeroInf.containsSq(1e30f), "sq [0,inf) hits finite", 0, 0, 0, 0);
+    check(!sZeroInf.containsSq(inf) && !sZeroInf.containsSq(nan), "sq [0,inf) rejects inf/nan", 0, 0, 0, 0);
+
+    const auto sZeroFltMax = FoliageFadeInterval::toSquared({0.f, FLT_MAX});
+    check(sZeroFltMax.loSq==0.f && std::isinf(sZeroFltMax.hiSq), "sq [0,FLT_MAX)", 0, 0, 0, 0);
+    check(sZeroFltMax.containsSq(0.f) && sZeroFltMax.containsSq(1e20f) && !sZeroFltMax.containsSq(inf),
+          "sq [0,FLT_MAX) behavior", 0, 0, 0, 0);
+
+    const auto sNegLo = FoliageFadeInterval::toSquared({-10.f, 100.f});
+    check(sNegLo.loSq==0.f && sNegLo.containsSq(0.f) && !sNegLo.containsSq(10000.f), "sq negative lo", 0, 0, 0, 0);
+
+    const auto sEmpty = FoliageFadeInterval::toSquared({50.f, 50.f});
+    check(!sEmpty.containsSq(2500.f) && !sEmpty.containsSq(0.f), "sq empty", 0, 0, 0, 0);
+
+    const auto sInv = FoliageFadeInterval::toSquared({100.f, 50.f});
+    check(!sInv.containsSq(5000.f), "sq inverted", 0, 0, 0, 0);
+
+    const auto sNanLo = FoliageFadeInterval::toSquared({nan, 100.f});
+    const auto sNanHi = FoliageFadeInterval::toSquared({0.f, nan});
+    check(!sNanLo.containsSq(10.f) && !sNanHi.containsSq(10.f), "sq nan bounds", 0, 0, 0, 0);
+
+    const auto sHugeLo = FoliageFadeInterval::toSquared({1e20f, FLT_MAX});
+    check(!sHugeLo.containsSq(1e30f) && !sHugeLo.containsSq(inf), "sq overflow lo misses safely", 0, 0, 0, 0);
+  }
+
+  // ULP containment: every distSq inside [loSq, hiSq) must satisfy sqrt(distSq) in [lo, hi) and hold the fade code
+  std::uniform_real_distribution<float> reachD(100.f, 3000.f);
+  std::uniform_real_distribution<float> scaleD(0.3f, 3.f);
+  std::uniform_real_distribution<float> pxD(0.2f, 40.f);
+  std::uniform_real_distribution<float> distD(0.f, 200000.f);
+  for(int i=0; i<2000; ++i) {
+    const uint32_t anchor = (i%4==0) ? bushAnchor : treeAnchor;
+    const float reach = reachD(rng), scale = scaleD(rng), px = pxD(rng), d0 = distD(rng);
+    const auto iv = FoliageFadeInterval::of(anchor, reach, scale, px, d0);
+    const auto sq = FoliageFadeInterval::toSquared(iv);
+    const uint16_t c0 = codeAt(reach, scale, px, d0, anchor);
+    const float d0Sq = d0*d0;
+    check(sq.containsSq(d0Sq), "sq anchor inside", reach, scale, px, d0);
+    if(sq.loSq>0.f && std::isfinite(sq.loSq)) {
+      check(std::sqrt(sq.loSq)>=iv.lo, "sq lo conservative", reach, scale, px, sq.loSq);
+      check(!sq.containsSq(std::nextafter(sq.loSq, 0.f)), "sq below loSq misses", reach, scale, px, sq.loSq);
+      check(codeAt(reach, scale, px, std::sqrt(sq.loSq), anchor)==c0, "sq loSq code", reach, scale, px, sq.loSq);
+      }
+    if(std::isfinite(sq.hiSq) && sq.hiSq>0.f) {
+      const float justBelow = std::nextafter(sq.hiSq, 0.f);
+      check(std::sqrt(justBelow)<iv.hi, "sq hi conservative", reach, scale, px, justBelow);
+      check(!sq.containsSq(sq.hiSq), "sq at hiSq misses", reach, scale, px, sq.hiSq);
+      if(sq.containsSq(justBelow))
+        check(codeAt(reach, scale, px, std::sqrt(justBelow), anchor)==c0, "sq hiSq-1ulp code", reach, scale, px, justBelow);
+      }
+    }
+  }
+
 }
 
 int main() {
@@ -152,6 +216,7 @@ int main() {
   testConstancy(rng);
   testCachePaths(rng);
   testDegenerate();
+  testSquaredIntervals(rng);
   if(failures==0)
     std::printf("fade-interval: all checks passed\n");
   else

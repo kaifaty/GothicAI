@@ -7,7 +7,6 @@
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/treelevelband.h"
-#include "frameprofile.h"
 
 // The level bands of a tree with a bough hierarchy (treelevelband.h). The object's own cluster keeps the finer side of
 // the main view's band and of the shadow's, a second cluster with an instance of its own draws the coarser side through
@@ -93,10 +92,13 @@ void VisualObjects::freeLevelBand(Object& obj) {
   obj.bandWord     = 0;
   }
 
-// Replaces the hard picks of preFrameUpdateLevels: `level` and `shadowLevel` become the finer sides of the bands. The
-// impostor and a ghost keep them; the shadow scale of a crown starts at the full GLB, as for a hierarchy crown there
-uint32_t VisualObjects::updateLevelBand(Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
-                                        MeshLevels::Selection& level, uint8_t& shadowLevel, bool& shadowCoarse) {
+// Evaluates the level bands of a tree with a bough hierarchy without mutating shared scene state, so
+// preFrameUpdateLevels can run across worker threads and apply changes deterministically on the main thread.
+VisualObjects::LevelBandEval VisualObjects::evalLevelBand(const Object& obj, float height, float shadowHeight,
+                                                          bool shadowLevels, bool fullShadows,
+                                                          MeshLevels::Selection& level, uint8_t& shadowLevel,
+                                                          bool& shadowCoarse) const {
+  LevelBandEval out;
   const auto&  mesh  = *obj.bucketId->staticMesh;
   const size_t count = std::min(mesh.levels.size(), MeshLevels::MaxLevels);
   const bool scale = FoliageTree::isTree(obj.bucketId->mat.foliage);
@@ -131,26 +133,24 @@ uint32_t VisualObjects::updateLevelBand(Object& obj, float height, float shadowH
     if(crown)
       main = {main.fine, main.fine, 0.f}; // its main view is the bough cut
     }
-  if(main.active())
-    FrameProfile::add(FrameProfile::Amount::TreeLevelBands, 1);
-  if(shadow.active())
-    FrameProfile::add(FrameProfile::Amount::TreeShadowBands, 1);
+
+  out.mainActive   = main.active();
+  out.shadowActive = shadow.active();
+  out.sunFlags     = sunFlags;
 
   const uint32_t word = TreeLevelBand::word(main, shadow, false);
-  if(word!=obj.bandWord) {
-    obj.bandWord = word;
-    const uint32_t coarse = word==0 ? 0 : word | TreeLevelBand::Coarse;
-    obj.objInstance.set(&word, offsetof(InstanceDesc,deformPtr), sizeof(word));
-    obj.bandInstance.set(&coarse, offsetof(InstanceDesc,deformPtr), sizeof(coarse));
-    }
+  out.word        = word;
+  out.wordChanged = word!=obj.bandWord;
 
   // The coarser side: in the main view the band's GLB, in the shadows the shadow band's. A side whose share is zero
   // is never drawn there: the main view skips the cluster (visibility_pass.comp), the shadows mask the last GLB away
-  auto        next = clustersMem[obj.bandCluster];
+  const auto& band = clustersMem[obj.bandCluster];
+  auto        next = band;
   next.pos = own.pos;
   next.r   = own.r;
   next.meshletCount = 0;
-  auto nextShadow = clustersMem.shadow(obj.bandCluster);
+  const auto curShadow  = clustersMem.shadow(obj.bandCluster);
+  auto       nextShadow = curShadow;
   nextShadow.firstMeshlet = 0;
   nextShadow.meshletCount = 0;
   if(word!=0 && obj.visible) {
@@ -164,13 +164,27 @@ uint32_t VisualObjects::updateLevelBand(Object& obj, float height, float shadowH
                                (scale && shadowLevels ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual);
     nextShadow.commandId    = obj.bandCmd | treeClass | coarseSunFlags;
     }
-  auto& band = clustersMem[obj.bandCluster];
-  if(std::memcmp(&band, &next, sizeof(next))!=0) {
-    if(band.firstMeshlet!=next.firstMeshlet || band.meshletCount!=next.meshletCount)
+  out.nextBand       = next;
+  out.clusterChanged = std::memcmp(&band, &next, sizeof(next))!=0;
+  out.historyChanged = band.firstMeshlet!=next.firstMeshlet || band.meshletCount!=next.meshletCount;
+  out.nextBandShadow = nextShadow;
+  out.shadowChanged  = !(curShadow==nextShadow);
+  return out;
+  }
+
+void VisualObjects::applyLevelBand(Object& obj, const LevelBandEval& ev) {
+  if(ev.wordChanged) {
+    obj.bandWord = ev.word;
+    const uint32_t coarse = ev.word==0 ? 0 : ev.word | TreeLevelBand::Coarse;
+    obj.objInstance.set(&ev.word, offsetof(InstanceDesc,deformPtr), sizeof(ev.word));
+    obj.bandInstance.set(&coarse, offsetof(InstanceDesc,deformPtr), sizeof(coarse));
+    }
+  if(ev.clusterChanged) {
+    if(ev.historyChanged)
       clustersMem.bumpHistory(obj.bandCluster);
-    band = next;
+    clustersMem[obj.bandCluster] = ev.nextBand;
     clustersMem.markClusters(obj.bandCluster);
     }
-  clustersMem.setShadow(obj.bandCluster, nextShadow);
-  return sunFlags;
+  if(ev.shadowChanged)
+    clustersMem.setShadow(obj.bandCluster, ev.nextBandShadow);
   }

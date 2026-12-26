@@ -46,6 +46,14 @@ bool lodCacheVerifyEnabled() {
     }();
   return enabled;
   }
+
+bool parallelPrepEnabled() {
+  static const bool enabled = []{
+    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
+    return e==nullptr || e[0]!='0';
+    }();
+  return enabled;
+  }
 }
 
 bool VisualObjects::gpuWindEnabled() {
@@ -107,21 +115,186 @@ void VisualObjects::preFrameUpdate(uint8_t fId) {
   prepareImpostors(fId);
   }
 
+void VisualObjects::refreshTreeEntries() {
+  auto fillTreeEntry = [](VisualObjectsCache::TreeCacheEntry& e, const Object& obj) {
+    e.posStamp = obj.posStamp;
+    e.treeFade = obj.treeFade;
+    const auto* mesh = obj.bucketId->staticMesh;
+    if(mesh==nullptr || obj.deformCount>0) {
+      e.active   = false;
+      e.fadePx   = -1.f;
+      e.fadeLoSq = 0.f;
+      e.fadeHiSq = 0.f;
+      return;
+      }
+    const auto& mat = obj.bucketId->mat;
+    assert(FoliageTree::isFading(mat.foliage));
+    VisualObjectsCache::computeTreeCacheGeometry(obj.pos, mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1], e);
+    e.active = true;
+    if(obj.fadeReach==e.fadeReach && obj.fadeScale==e.worldScale && obj.fadePx>=0.f) {
+      VisualObjectsCache::updateTreeFadeCache(e, obj.fadePx, {obj.fadeLo, obj.fadeHi});
+      } else {
+      e.fadePx   = -1.f;
+      e.fadeLoSq = 0.f;
+      e.fadeHiSq = 0.f;
+      }
+    };
+
+  if(treeIdsDirty) {
+    treeEntries.clear();
+    treeEntries.resize(objectsTree.size());
+    size_t outIdx = 0;
+    for(size_t id : objectsTree)
+      treeEntries[outIdx++].id = uint32_t(id);
+    std::sort(treeEntries.begin(), treeEntries.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
+    for(auto& e : treeEntries)
+      fillTreeEntry(e, objects[e.id]);
+    treeIdsDirty = false;
+    treeEntriesDirty.store(false, std::memory_order_relaxed);
+    return;
+    }
+
+  if(treeEntriesDirty.exchange(false, std::memory_order_acquire)) {
+    for(auto& e : treeEntries) {
+      const auto& obj = objects[e.id];
+      const bool nowActive = obj.bucketId->staticMesh!=nullptr && obj.deformCount==0;
+      if(e.posStamp!=obj.posStamp || e.active!=nowActive || e.treeFade!=obj.treeFade ||
+         (nowActive && obj.fadePx<0.f && e.fadePx>=0.f))
+        fillTreeEntry(e, obj);
+      }
+    }
+  }
+
+void VisualObjects::refreshLevelEntries() {
+  auto fillLevelEntry = [](VisualObjectsCache::LevelCacheEntry& e, const Object& obj) {
+    e.posStamp = obj.posStamp;
+    const auto* mesh = obj.bucketId->staticMesh;
+    if(mesh==nullptr) {
+      e.hasMesh     = false;
+      e.worldCenter = {};
+      e.worldRadius = 0.f;
+      e.worldScale  = 0.f;
+      e.worldHeight = 0.f;
+      return;
+      }
+    const auto& box = mesh->bbox.bbox;
+    const auto bounds = VisualObjectsCache::computeLevelWorldBounds(obj.pos, box[0], box[1]);
+    e.worldCenter = bounds.center;
+    e.worldRadius = bounds.radius;
+    e.worldScale  = bounds.scale;
+    e.worldHeight = bounds.height;
+    e.hasMesh     = true;
+    };
+
+  if(levelsIdsDirty) {
+    levelEntries.clear();
+    levelEntries.resize(objectsLevels.size());
+    size_t outIdx = 0;
+    for(size_t id : objectsLevels)
+      levelEntries[outIdx++].id = uint32_t(id);
+    std::sort(levelEntries.begin(), levelEntries.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
+    for(auto& e : levelEntries)
+      fillLevelEntry(e, objects[e.id]);
+    levelsIdsDirty = false;
+    levelsEntriesDirty.store(false, std::memory_order_relaxed);
+    return;
+    }
+
+  if(levelsEntriesDirty.exchange(false, std::memory_order_acquire)) {
+    for(auto& e : levelEntries) {
+      const auto& obj = objects[e.id];
+      const bool nowHasMesh = obj.bucketId->staticMesh!=nullptr;
+      if(e.posStamp!=obj.posStamp || e.hasMesh!=nowHasMesh)
+        fillLevelEntry(e, obj);
+      }
+    }
+  }
+
+void VisualObjects::applyLevelMutation(const LevelMutation& m, bool vsmStats) {
+  auto& obj = objects[m.id];
+  if(m.updateBand)
+    applyLevelBand(obj, m.band);
+  if(m.updateAnimPtr) {
+    // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
+    obj.animPtr = m.joint;
+    obj.objInstance.set(&m.joint, offsetof(InstanceDesc,animPtr), sizeof(m.joint));
+    if(!obj.bandInstance.isEmpty())
+      obj.bandInstance.set(&m.joint, offsetof(InstanceDesc,animPtr), sizeof(m.joint));
+    }
+  if(!m.updateCluster)
+    return;
+  if(obj.pagedInstanceId!=uint32_t(-1)) {
+    if(m.level.impostor()!=obj.level.impostor())
+      ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, m.level.impostor());
+    obj.level = m.level;
+    obj.shadowLevel = m.shadowLevel;
+    return;
+    }
+  auto& c = clustersMem[obj.clusterId];
+  const auto command = m.level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
+  if(obj.clusterLod) {
+    obj.level = m.level;
+    obj.shadowLevel = m.shadowLevel;
+    if(c.commandId!=command) {
+      for(uint32_t k=0; k<obj.clusterCount; ++k) {
+        clustersMem.bumpHistory(obj.clusterId+k);
+        clustersMem[obj.clusterId+k].commandId = command;
+        }
+      clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+      }
+    return;
+    }
+  const auto* mesh = obj.bucketId->staticMesh;
+  auto sc = clustersMem.shadow(obj.clusterId);
+  const bool separateShadow = m.shadowLevel!=m.level.glb;
+  uint32_t shadowCommand = separateShadow ? obj.cmdId : (sc.commandId & 0xFFFFu);
+  shadowCommand |= m.sunFlags;
+  if(vsmStats && (sc.commandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0) {
+    shadowCommand |= m.shadowCoarse ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual;
+    if(m.probeChanged)
+      shadowCommand |= DrawClusters::ShadowProbeChanged;
+    }
+  obj.level = m.level;
+  obj.shadowLevel = m.shadowLevel;
+  const auto range = drawnMeshlets(obj);
+  if(c.commandId!=command || c.firstMeshlet!=range.first || c.meshletCount!=(obj.visible ? range.second : 0u)) {
+    clustersMem.bumpHistory(obj.clusterId);
+    c.commandId    = command;
+    c.firstMeshlet = range.first;
+    c.meshletCount = obj.visible ? range.second : 0u;
+    clustersMem.markClusters(obj.clusterId);
+    }
+  sc.commandId = shadowCommand;
+  if(separateShadow) {
+    const auto shadow = mesh->levelMeshlets(obj.iboOff, obj.iboLen, m.shadowLevel);
+    sc.firstMeshlet = shadow.first;
+    sc.meshletCount = shadow.second;
+    // The regular command has room for the full GLB, even when the impostor command only reserves the last one.
+    } else {
+    sc.firstMeshlet = 0;
+    sc.meshletCount = 0;
+    }
+  clustersMem.setShadow(obj.clusterId, sc);
+  }
+
 // The wind of a tree fades with the distance (FoliageTree::fade; tree-wind.md, section 4), and a tree with less
 // wind needs less room for it. The sphere of a cluster is the instance's own, so it is set by the fade the tree
 // has in this frame: the frustum test of every view and the pages of the virtual shadow map go by it. The camera
 // and the scale are those the shaders of this frame get (SceneGlobals::commitUbo is ahead of this), the fade is
 // taken with a margin and in steps (fadeBound), so the sphere is never less than the motion. The box of the
 // bucket is one for all the instances of a mesh and keeps the whole of the travel
-// Each tree holds the distance interval where its quantized fade code stands (foliagefadeinterval.h) and fadeBound is
-// re-evaluated only when the distance leaves the interval or reach/scale/px change. A still camera evaluates nothing.
+// Each tree holds the squared distance interval where its quantized fade code stands (foliagefadeinterval.h) inside
+// the contiguous treeEntries cache and fadeBound is re-evaluated only when distSq leaves [fadeLoSq, fadeHiSq) or
+// reach/scale/px change. A still camera evaluates nothing with zero sqrt() and zero Object/Bucket/StaticMesh chasing.
 // OPENGOTHIC_LOD_CACHE_VERIFY=1 re-evaluates the fade on every skip and counts the mismatches (0 is parity).
 void VisualObjects::preFrameUpdateTrees() {
   if(objectsTree.empty())
     return;
   const bool verify = lodCacheVerifyEnabled();
   FrameProfile::add(FrameProfile::Amount::ObjectsTreeN, objectsTree.size());
-  VisualObjectsInternal::refreshIds(objectsTree,treeIds,treeIdsDirty);
+  refreshTreeEntries();
 
   const Vec3  camera = scene.camPos();
   const float px     = scene.foliageFade();
@@ -131,47 +304,70 @@ void VisualObjects::preFrameUpdateTrees() {
   auto processRange = [&](size_t begin, size_t end, uint64_t& outSkipped, uint64_t& outComputed, uint64_t& outMismatch) {
     uint64_t skipped = 0, computed = 0, mismatch = 0;
     for(size_t idx = begin; idx < end; ++idx) {
-      const size_t id  = treeIds[idx];
-      auto&       obj  = objects[id];
-      const auto* mesh = obj.bucketId->staticMesh;
-      if(mesh==nullptr || obj.deformCount>0)
-        continue; // a deformed mesh sets its sphere by its points
-      const auto& mat = obj.bucketId->mat;
-      assert(FoliageTree::isFading(mat.foliage));
-      const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
-      const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-      const float    scale      = up.length();
-      const float    distance   = (at-camera).length();
-      const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
-      const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
-      if(obj.fadeReach==reach && obj.fadeScale==scale && obj.fadePx==px &&
-         distance>=obj.fadeLo && distance<obj.fadeHi) {
+      auto& e = treeEntries[idx];
+      if(!e.active) {
         if(verify) {
+          const auto& obj = objects[e.id];
+          if(obj.bucketId->staticMesh!=nullptr && obj.deformCount==0)
+            ++mismatch;
+          }
+        continue;
+        }
+      const Vec3  diff   = e.worldCenter - camera;
+      const float distSq = diff.quadLength();
+      if(e.fadePx==px && distSq>=e.fadeLoSq && distSq<e.fadeHiSq) {
+        if(verify) {
+          const auto& obj  = objects[e.id];
+          const auto* mesh = obj.bucketId->staticMesh;
+          const auto& mat  = obj.bucketId->mat;
+          const Vec3  at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
+          const Vec3  up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
+          const float    scale      = up.length();
+          const float    distance   = (at-camera).length();
+          const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+          const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
           const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
-          if(FoliageTree::fadeCode(fade)!=obj.treeFade)
+          if(FoliageTree::fadeCode(fade)!=e.treeFade || e.treeFade!=obj.treeFade)
             ++mismatch;
           }
         ++skipped;
         continue;
         }
-      const auto fade = FoliageTree::fadeBound(anchorBits, reach, scale, distance, px);
-      const auto code = FoliageTree::fadeCode(fade);
-      const auto iv   = FoliageFadeInterval::of(anchorBits, reach, scale, px, distance);
-      obj.fadeReach = reach;
-      obj.fadeScale = scale;
+      auto& obj = objects[e.id];
+      if(verify) {
+        const auto* mesh = obj.bucketId->staticMesh;
+        const auto& mat  = obj.bucketId->mat;
+        const Vec3  at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
+        const Vec3  up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
+        const float    scale      = up.length();
+        const float    reach      = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+        const uint32_t anchorBits = uint32_t(mat.foliage.anchor) << 24;
+        if(at!=e.worldCenter || scale!=e.worldScale || reach!=e.fadeReach || anchorBits!=e.anchorBits)
+          ++mismatch;
+        }
+      const float distance = std::sqrt(distSq);
+      const auto  fade = FoliageTree::fadeBound(e.anchorBits, e.fadeReach, e.worldScale, distance, px);
+      const auto  code = FoliageTree::fadeCode(fade);
+      const auto  iv   = FoliageFadeInterval::of(e.anchorBits, e.fadeReach, e.worldScale, px, distance);
+      VisualObjectsCache::updateTreeFadeCache(e, px, iv);
+      obj.fadeReach = e.fadeReach;
+      obj.fadeScale = e.worldScale;
       obj.fadePx    = px;
       obj.fadeLo    = iv.lo;
       obj.fadeHi    = iv.hi;
       ++computed;
-      if(code==obj.treeFade)
+      if(code==e.treeFade)
         continue;
       // Keep the material's own bend, flutter and radius growth for its cluster.
-      const auto bits = FoliageWind::pack(mat.foliage, wind);
+      const auto* mesh = obj.bucketId->staticMesh;
+      const auto& mat  = obj.bucketId->mat;
+      const auto  bits = FoliageWind::pack(mat.foliage, wind);
+      e.treeFade   = code;
       obj.treeFade = code;
       const float dispGrow = std::max(Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f,
                                       mat.maxWaterDisplacementCm());
       clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
-                                     FoliageTree::travel(bits, reach, fade);
+                                     FoliageTree::travel(bits, e.fadeReach, fade);
       clustersMem.markClusters(obj.clusterId);
       }
     outSkipped  = skipped;
@@ -179,18 +375,14 @@ void VisualObjects::preFrameUpdateTrees() {
     outMismatch = mismatch;
     };
 
-  static const bool par = []{
-    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
-    return e==nullptr || e[0]!='0';
-    }();
   uint64_t totalSkipped = 0, totalComputed = 0, totalMismatch = 0;
-  if(par && !verify && treeIds.size()>=256 && !Workers::serialExecution()) {
+  if(parallelPrepEnabled() && !verify && treeEntries.size()>=256 && !Workers::serialExecution()) {
     constexpr size_t Chunk = 64;
-    const size_t nChunks = (treeIds.size() + Chunk - 1) / Chunk;
+    const size_t nChunks = (treeEntries.size() + Chunk - 1) / Chunk;
     std::atomic<uint64_t> skipAcc{0}, compAcc{0};
     Workers::parallelTasks(nChunks, [&](size_t c) {
       const size_t b = c * Chunk;
-      const size_t e = std::min(b + Chunk, treeIds.size());
+      const size_t e = std::min(b + Chunk, treeEntries.size());
       uint64_t ls = 0, lc = 0, lm = 0;
       processRange(b, e, ls, lc, lm);
       if(profiled) {
@@ -201,7 +393,7 @@ void VisualObjects::preFrameUpdateTrees() {
     totalSkipped  = skipAcc.load(std::memory_order_relaxed);
     totalComputed = compAcc.load(std::memory_order_relaxed);
     } else {
-    processRange(0, treeIds.size(), totalSkipped, totalComputed, totalMismatch);
+    processRange(0, treeEntries.size(), totalSkipped, totalComputed, totalMismatch);
     }
   if(profiled) {
     if(totalSkipped!=0)
@@ -215,9 +407,9 @@ void VisualObjects::preFrameUpdateTrees() {
 
 void VisualObjects::writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions) {
   drawCmd.writeTreeOcclusionDecisions(decisions);
-  VisualObjectsInternal::refreshIds(objectsLevels,levelsIds,levelsIdsDirty);
-  for(auto id : levelsIds) {
-    auto& obj = objects[id];
+  refreshLevelEntries();
+  for(const auto& entry : levelEntries) {
+    auto& obj = objects[entry.id];
     const auto& bucket = *obj.bucketId;
     const auto& mat = bucket.mat;
     if(!FoliageTree::isTree(mat.foliage))
@@ -271,12 +463,12 @@ void VisualObjects::preFrameUpdateLevels() {
   const bool drawStatic = (DrawCommands::hiddenTypes & (1u << DrawCommands::Static))==0;
   const bool materialMaps = Shaders::options().doMaterialMaps;
   // An object whose scene key (camera position, projection scale, resolutions, shadow/impostor/material flags)
-  // and transform stamp are unchanged
-  // keeps its last selection: the pick is a piecewise constant function of the screen height with hysteresis, so
-  // the same inputs give the same result. The band replay and the visibility-driven outputs (impostor list, probe
-  // counters, the cluster record's compare) still run every frame. The forced bench impostor and the shadow probe
-  // select by visibility or keep their own state: they take the full path. OPENGOTHIC_LOD_CACHE_VERIFY=1 predicts
-  // from the cache, selects fully and counts the mismatches (0 is parity).
+  // and transform stamp are unchanged keeps its last selection: the pick is a piecewise constant function of the
+  // screen height with hysteresis, so the same inputs give the same result. World spheres and vertical heights are
+  // cached in levelEntries until membership or posStamp changes. Evaluation runs in parallel across chunks via
+  // Workers::parallelTasks, and impostor lists plus cluster/instance mutations are merged in original order on the
+  // main thread. OPENGOTHIC_LOD_CACHE_VERIFY=1 predicts from the cache, selects fully from uncached geometry and
+  // counts the mismatches (0 is parity).
   const bool levelsVerify = lodCacheVerifyEnabled();
   LodSceneInputs in;
   in.cam     = scene.originLwc; // camera.view() uses this origin; inverting the view adds rotation-dependent roundoff
@@ -293,215 +485,294 @@ void VisualObjects::preFrameUpdateLevels() {
     lodScenePrev = in;
     }
   FrameProfile::add(FrameProfile::Amount::ObjectsLevelsN, objectsLevels.size());
-  VisualObjectsInternal::refreshIds(objectsLevels,levelsIds,levelsIdsDirty);
-  for(auto id:levelsIds) {
-    auto&       obj  = objects[id];
-    const auto* mesh = obj.bucketId->staticMesh;
-    if(mesh==nullptr)
-      continue;
-    const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
-    const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
-                               !obj.isGhost && mesh->impostor.px>0.f;
-    const bool canImpostor = (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) &&
-                             benchImpostors!=BenchImpostors::Off;
-    const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
-    const bool cacheable = staticInstance && obj.deformCount==0 && py!=0.f && resY>0 &&
-                           benchImpostors!=BenchImpostors::Force && !probePx;
-    const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount;
-    MeshLevels::Selection level;
-    uint8_t shadowLevel = 0;
-    bool shadowCoarse = false;
-    uint32_t sunFlags = 0;
-    bool probeChanged = false;
-    uint32_t joint = 0;
-    // Selection depends on distance, but an impostor can enter or leave the view on a turn in place.
-    auto drawImpostor = [&](MeshLevels::Selection lv, uint32_t j) {
-      if((!lv.impostor() && (j & ~MeshLevels::CanopyVertexNormal)==0) || obj.levelSub!=0 || !obj.visible || !drawStatic)
-        return false;
-      const auto& box = mesh->bbox.bbox;
-      Vec3 middle = (box[0]+box[1])*0.5f;
-      obj.pos.project(middle);
-      const Vec3 x(obj.pos.at(0,0), obj.pos.at(0,1), obj.pos.at(0,2));
-      const Vec3 y(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-      const Vec3 z(obj.pos.at(2,0), obj.pos.at(2,1), obj.pos.at(2,2));
-      const float scaleBound = std::sqrt(Vec3::dotProduct(x,x) + Vec3::dotProduct(y,y) + Vec3::dotProduct(z,z));
-      const float radius = (box[1]-box[0]).length()*0.5f*scaleBound;
-      return scene.frustrum[SceneGlobals::V_Main].testPoint(middle,radius);
-      };
-    // the cached selection: the band replay takes the stored heights and the fresh visibility
-    auto cached = [&](MeshLevels::Selection& lv, uint8_t& sh, uint32_t& j, uint32_t& sun, bool& coarse) {
-      lv = obj.level;
-      sh = obj.shadowLevel;
-      j  = obj.animPtr;
-      if(obj.bandCluster!=uint32_t(-1))
-        sun = updateLevelBand(obj, obj.lodHeight, obj.lodShadowHeight, shadowLevels, fullShadows, lv, sh, coarse);
-      return drawImpostor(lv,j);
-      };
-    if(hit && !levelsVerify) {
-      if(cached(level, shadowLevel, joint, sunFlags, shadowCoarse))
-        impostorDraws.push_back(id);
-      if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
-        ++count[level.glb];
-      FrameProfile::add(FrameProfile::Amount::LevelsSkipped,1);
-      }
-    else {
-      MeshLevels::Selection pLevel;
-      uint8_t pShadow = 0;
-      uint32_t pJoint = 0, pSun = 0;
-      bool pCoarse = false;
-      const bool pushCache = hit && cached(pLevel, pShadow, pJoint, pSun, pCoarse);
-      float height = 0, bandShadowHeight = 0;
-      if(obj.deformCount==0 && py!=0.f && resY>0) {
-        const auto& box    = mesh->bbox.bbox;
-        Vec3        middle = (box[0]+box[1])*0.5f;
-        obj.pos.project(middle);
-        const float scale  = Vec3(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2)).length();
-        const float distance = (middle-in.cam).length();
-        const float worldHeight = (box[1].y-box[0].y)*scale;
-        height = MeshLevels::screenHeight(worldHeight, distance, py, resY);
-        const bool forceImpostor = canImpostor && benchImpostors==BenchImpostors::Force && obj.visible;
-        if(canImpostor && mesh->treeBough && benchImpostors==BenchImpostors::Auto) {
-          const float weight = TreeBough::impostorJointWeight(mesh->impostor.px*cardScale,height);
-          joint = TreeBough::impostorJointFade(weight);
-          level = mesh->pickLevel(obj.level.stage, weight==1.f ? 0.f : height, weight==1.f, cardScale);
-          } else {
-          // The forced bench view selects below every threshold.
-          level = mesh->pickLevel(obj.level.stage, forceImpostor ? 0.f : height, canImpostor, cardScale);
+  refreshLevelEntries();
+
+  auto evalRange = [&](size_t begin, size_t end, LevelChunkOut& out) {
+    out.impostorDraws.clear();
+    out.mutations.clear();
+    uint64_t localCount[1+MeshLevels::MaxLevels] = {};
+    uint64_t localSkipped = 0, localComputed = 0, localVerified = 0, localMismatch = 0;
+    uint64_t localLevelBands = 0, localShadowBands = 0;
+    ShadowProbe localProbe = {};
+
+    for(size_t idx = begin; idx < end; ++idx) {
+      const auto& entry = levelEntries[idx];
+      if(!entry.hasMesh)
+        continue;
+      const size_t id  = entry.id;
+      auto&       obj  = objects[id];
+      const auto* mesh = obj.bucketId->staticMesh;
+      if(mesh==nullptr)
+        continue;
+      const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
+      const bool pagedImpostor = obj.pagedInstanceId!=uint32_t(-1) && obj.type==DrawCommands::Static &&
+                                 !obj.isGhost && mesh->impostor.px>0.f;
+      const bool canImpostor = (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) &&
+                               benchImpostors!=BenchImpostors::Off;
+      const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
+      const bool cacheable = staticInstance && obj.deformCount==0 && py!=0.f && resY>0 &&
+                             benchImpostors!=BenchImpostors::Force && !probePx;
+      const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount;
+      MeshLevels::Selection level;
+      uint8_t shadowLevel = 0;
+      bool shadowCoarse = false;
+      uint32_t sunFlags = 0;
+      bool probeChanged = false;
+      uint32_t joint = 0;
+      LevelBandEval bandEval;
+      bool hasBandEval = false;
+      bool updateAnimPtr = false;
+
+      // Selection depends on distance, but an impostor can enter or leave the view on a turn in place.
+      auto drawImpostorSphere = [&](MeshLevels::Selection lv, uint32_t j, const Vec3& center, float radius) {
+        if((!lv.impostor() && (j & ~MeshLevels::CanopyVertexNormal)==0) || obj.levelSub!=0 || !obj.visible || !drawStatic)
+          return false;
+        return scene.frustrum[SceneGlobals::V_Main].testPoint(center, radius);
+        };
+      auto drawImpostorCached = [&](MeshLevels::Selection lv, uint32_t j) {
+        return drawImpostorSphere(lv, j, entry.worldCenter, entry.worldRadius);
+        };
+      // the cached selection: the band replay takes the stored heights and the fresh visibility
+      auto cached = [&](MeshLevels::Selection& lv, uint8_t& sh, uint32_t& j, uint32_t& sun, bool& coarse,
+                        LevelBandEval* outBand) {
+        lv = obj.level;
+        sh = obj.shadowLevel;
+        j  = obj.animPtr;
+        if(obj.bandCluster!=uint32_t(-1)) {
+          const auto ev = evalLevelBand(obj, obj.lodHeight, obj.lodShadowHeight, shadowLevels, fullShadows, lv, sh, coarse);
+          sun = ev.sunFlags;
+          if(outBand!=nullptr)
+            *outBand = ev;
           }
-        shadowLevel = level.glb;
-        if(!obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage)) {
-          const float shadowHeight = MeshLevels::screenHeight(worldHeight, distance, py, 1080);
-          const bool boughCrown = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
-          const uint8_t shadowNear = boughCrown && shadowLevels ? 0 : level.glb;
-          const uint8_t previousNear = boughCrown && shadowLevels ? 0 : obj.level.glb;
-          const bool wasSeparate = obj.shadowLevel!=previousNear;
-          shadowLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowLevel, wasSeparate,
-                                                               shadowHeight, shadowNear, shadowLevels, nearPx);
-          if(vsmStats)
-            shadowCoarse = shadowLevels && !MeshLevels::shadowUsesVisual(shadowHeight, wasSeparate, nearPx);
-          if(probePx && obj.bandCluster==uint32_t(-1)) {
-            const bool probeWasSeparate = obj.shadowProbeLevel!=previousNear;
-            const uint8_t probeLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowProbeLevel,
-                                                                              probeWasSeparate, shadowHeight, shadowNear,
-                                                                              shadowLevels, *probePx);
-            obj.shadowProbeLevel = probeLevel;
-            probeChanged = probeLevel!=shadowLevel;
-            if(obj.visible && drawStatic) {
-              const auto [first, meshlets] = mesh->levelMeshlets(obj.iboOff, obj.iboLen, probeLevel);
-              const auto triangles = mesh->shadowProbeTriangles(first, meshlets);
-              if(shadowLevels && !MeshLevels::shadowUsesVisual(shadowHeight, probeWasSeparate, *probePx)) {
-                shadowProbe.coarseTrees += obj.levelSub==0;
-                shadowProbe.coarseMeshlets += meshlets;
-                shadowProbe.coarseTriangles += triangles;
-                }
-              if(probeChanged) {
-                const auto [oldFirst, oldMeshlets] = mesh->levelMeshlets(obj.iboOff, obj.iboLen, shadowLevel);
-                shadowProbe.changedTrees += obj.levelSub==0;
-                shadowProbe.oldMeshlets += oldMeshlets;
-                shadowProbe.oldTriangles += mesh->shadowProbeTriangles(oldFirst, oldMeshlets);
-                shadowProbe.newMeshlets += meshlets;
-                shadowProbe.newTriangles += triangles;
+        return drawImpostorCached(lv, j);
+        };
+
+      if(hit && !levelsVerify) {
+        if(cached(level, shadowLevel, joint, sunFlags, shadowCoarse,
+                  obj.bandCluster!=uint32_t(-1) ? &bandEval : nullptr))
+          out.impostorDraws.push_back(id);
+        if(obj.bandCluster!=uint32_t(-1)) {
+          hasBandEval = true;
+          if(bandEval.mainActive)
+            ++localLevelBands;
+          if(bandEval.shadowActive)
+            ++localShadowBands;
+          }
+        if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
+          ++localCount[level.glb];
+        ++localSkipped;
+        }
+      else {
+        MeshLevels::Selection pLevel;
+        uint8_t pShadow = 0;
+        uint32_t pJoint = 0, pSun = 0;
+        bool pCoarse = false;
+        const bool pushCache = hit && cached(pLevel, pShadow, pJoint, pSun, pCoarse, nullptr);
+        VisualObjectsCache::LevelWorldBounds evalBounds{
+            entry.worldCenter, entry.worldRadius, entry.worldScale, entry.worldHeight};
+        if(levelsVerify) {
+          const auto& box = mesh->bbox.bbox;
+          evalBounds = VisualObjectsCache::computeLevelWorldBounds(obj.pos, box[0], box[1]);
+          const VisualObjectsCache::LevelWorldBounds cachedBounds{
+              entry.worldCenter, entry.worldRadius, entry.worldScale, entry.worldHeight};
+          const bool finite = std::isfinite(evalBounds.center.x) && std::isfinite(evalBounds.center.y) &&
+                              std::isfinite(evalBounds.center.z) && std::isfinite(evalBounds.radius) &&
+                              std::isfinite(evalBounds.scale);
+          if(finite && !(evalBounds==cachedBounds))
+            ++localMismatch;
+          }
+        float height = 0, bandShadowHeight = 0;
+        if(obj.deformCount==0 && py!=0.f && resY>0) {
+          const float distance = (evalBounds.center - in.cam).length();
+          height = MeshLevels::screenHeight(evalBounds.height, distance, py, resY);
+          const bool forceImpostor = canImpostor && benchImpostors==BenchImpostors::Force && obj.visible;
+          if(canImpostor && mesh->treeBough && benchImpostors==BenchImpostors::Auto) {
+            const float weight = TreeBough::impostorJointWeight(mesh->impostor.px*cardScale, height);
+            joint = TreeBough::impostorJointFade(weight);
+            level = mesh->pickLevel(obj.level.stage, weight==1.f ? 0.f : height, weight==1.f, cardScale);
+            } else {
+            // The forced bench view selects below every threshold.
+            level = mesh->pickLevel(obj.level.stage, forceImpostor ? 0.f : height, canImpostor, cardScale);
+            }
+          shadowLevel = level.glb;
+          if(!obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage)) {
+            const float shadowHeight = MeshLevels::screenHeight(evalBounds.height, distance, py, 1080);
+            const bool boughCrown = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
+            const uint8_t shadowNear = boughCrown && shadowLevels ? 0 : level.glb;
+            const uint8_t previousNear = boughCrown && shadowLevels ? 0 : obj.level.glb;
+            const bool wasSeparate = obj.shadowLevel!=previousNear;
+            shadowLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowLevel, wasSeparate,
+                                                                 shadowHeight, shadowNear, shadowLevels, nearPx);
+            if(vsmStats)
+              shadowCoarse = shadowLevels && !MeshLevels::shadowUsesVisual(shadowHeight, wasSeparate, nearPx);
+            if(probePx && obj.bandCluster==uint32_t(-1)) {
+              const bool probeWasSeparate = obj.shadowProbeLevel!=previousNear;
+              const uint8_t probeLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowProbeLevel,
+                                                                                probeWasSeparate, shadowHeight, shadowNear,
+                                                                                shadowLevels, *probePx);
+              obj.shadowProbeLevel = probeLevel;
+              probeChanged = probeLevel!=shadowLevel;
+              if(obj.visible && drawStatic) {
+                const auto [first, meshlets] = mesh->levelMeshlets(obj.iboOff, obj.iboLen, probeLevel);
+                const auto triangles = mesh->shadowProbeTriangles(first, meshlets);
+                if(shadowLevels && !MeshLevels::shadowUsesVisual(shadowHeight, probeWasSeparate, *probePx)) {
+                  localProbe.coarseTrees += obj.levelSub==0;
+                  localProbe.coarseMeshlets += meshlets;
+                  localProbe.coarseTriangles += triangles;
+                  }
+                if(probeChanged) {
+                  const auto [oldFirst, oldMeshlets] = mesh->levelMeshlets(obj.iboOff, obj.iboLen, shadowLevel);
+                  localProbe.changedTrees += obj.levelSub==0;
+                  localProbe.oldMeshlets += oldMeshlets;
+                  localProbe.oldTriangles += mesh->shadowProbeTriangles(oldFirst, oldMeshlets);
+                  localProbe.newMeshlets += meshlets;
+                  localProbe.newTriangles += triangles;
+                  }
                 }
               }
             }
+          if(obj.bandCluster!=uint32_t(-1)) {
+            bandShadowHeight = height*1080.f/float(resY);
+            bandEval = evalLevelBand(obj, height, bandShadowHeight, shadowLevels, fullShadows, level, shadowLevel, shadowCoarse);
+            sunFlags = bandEval.sunFlags;
+            hasBandEval = true;
+            if(bandEval.mainActive)
+              ++localLevelBands;
+            if(bandEval.shadowActive)
+              ++localShadowBands;
+            }
+          if(staticInstance && materialMaps && !level.impostor() &&
+             HiZOccluders::canopy(obj.bucketId->mat.foliage, obj.alpha==Material::AlphaTest)) {
+            const bool cut = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
+            const float cutL2Px = cut && mesh->levels.size()>1 ? mesh->levels[1].px : 0.f;
+            if((cut || obj.bucketId->mat.normal!=nullptr) && MeshLevels::canopyUsesVertexNormal(level.glb, height, cutL2Px))
+              joint |= MeshLevels::CanopyVertexNormal;
+            }
           }
-        if(obj.bandCluster!=uint32_t(-1)) {
-          bandShadowHeight = height*1080.f/float(resY);
-          sunFlags = updateLevelBand(obj, height, bandShadowHeight, shadowLevels, fullShadows, level, shadowLevel, shadowCoarse);
+        if(staticInstance && obj.animPtr!=joint)
+          updateAnimPtr = true;
+        if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
+          ++localCount[level.glb];
+        const bool pushFull = drawImpostorSphere(level, joint, evalBounds.center, evalBounds.radius);
+        if(pushFull)
+          out.impostorDraws.push_back(id);
+        if(cacheable) {
+          obj.lodKey          = key;
+          obj.lodDeform       = obj.deformCount;
+          obj.lodHeight       = height;
+          obj.lodShadowHeight = bandShadowHeight;
           }
-        if(staticInstance && materialMaps && !level.impostor() &&
-           HiZOccluders::canopy(obj.bucketId->mat.foliage, obj.alpha==Material::AlphaTest)) {
-          const bool cut = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
-          const float cutL2Px = cut && mesh->levels.size()>1 ? mesh->levels[1].px : 0.f;
-          if((cut || obj.bucketId->mat.normal!=nullptr) && MeshLevels::canopyUsesVertexNormal(level.glb, height, cutL2Px))
-            joint |= MeshLevels::CanopyVertexNormal;
+        if(obj.deformCount>0)
+          obj.lodKey = 0; // a deformed object selects nothing; its return must select anew
+        if(hit) {
+          ++localVerified;
+          if(!(level==pLevel && shadowLevel==pShadow && joint==pJoint && sunFlags==pSun && pushFull==pushCache))
+            ++localMismatch;
           }
+        ++localComputed;
         }
-      if(staticInstance && obj.animPtr!=joint) {
-        // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
-        obj.animPtr = joint;
-        obj.objInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
-        if(!obj.bandInstance.isEmpty())
-          obj.bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+
+      const bool needBand = hasBandEval && bandEval.needsApply();
+      bool needCluster = false;
+      if(obj.pagedInstanceId!=uint32_t(-1)) {
+        needCluster = !(level==obj.level && shadowLevel==obj.shadowLevel);
         }
-      if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
-        ++count[level.glb];
-      const bool pushFull = drawImpostor(level,joint);
-      if(pushFull)
-        impostorDraws.push_back(id);
-      if(cacheable) {
-        obj.lodKey          = key;
-        obj.lodDeform       = obj.deformCount;
-        obj.lodHeight       = height;
-        obj.lodShadowHeight = bandShadowHeight;
+      else if(obj.clusterLod) {
+        const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
+        needCluster = !(level==obj.level && clustersMem[obj.clusterId].commandId==command);
         }
-      if(obj.deformCount>0)
-        obj.lodKey = 0; // a deformed object selects nothing; its return must select anew
-      if(hit) {
-        FrameProfile::add(FrameProfile::Amount::LevelsVerified,1);
-        if(!(level==pLevel && shadowLevel==pShadow && joint==pJoint && sunFlags==pSun && pushFull==pushCache))
-          FrameProfile::add(FrameProfile::Amount::LodCacheMismatch,1);
+      else {
+        const auto& c = clustersMem[obj.clusterId];
+        const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
+        const auto sc = clustersMem.shadow(obj.clusterId);
+        const bool separateShadow = shadowLevel!=level.glb;
+        uint32_t shadowCommand = separateShadow ? obj.cmdId : (sc.commandId & 0xFFFFu);
+        shadowCommand |= sunFlags;
+        if(vsmStats && (sc.commandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0) {
+          shadowCommand |= shadowCoarse ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual;
+          if(probeChanged)
+            shadowCommand |= DrawClusters::ShadowProbeChanged;
+          }
+        needCluster = !(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
+                        sc.commandId==shadowCommand);
         }
-      FrameProfile::add(FrameProfile::Amount::LevelsComputed,1);
+
+      if(needBand || updateAnimPtr || needCluster) {
+        LevelMutation mut;
+        mut.id            = id;
+        mut.level         = level;
+        mut.shadowLevel   = shadowLevel;
+        mut.joint         = joint;
+        mut.sunFlags      = sunFlags;
+        mut.shadowCoarse  = shadowCoarse;
+        mut.probeChanged  = probeChanged;
+        mut.updateAnimPtr = updateAnimPtr;
+        mut.updateBand    = needBand;
+        mut.updateCluster = needCluster;
+        if(needBand)
+          mut.band = bandEval;
+        out.mutations.push_back(mut);
+        }
+      }
+
+    for(size_t i=0; i<1+MeshLevels::MaxLevels; ++i)
+      out.count[i] = localCount[i];
+    out.skipped         = localSkipped;
+    out.computed        = localComputed;
+    out.verified        = localVerified;
+    out.mismatch        = localMismatch;
+    out.treeLevelBands  = localLevelBands;
+    out.treeShadowBands = localShadowBands;
+    out.shadowProbe     = localProbe;
+    };
+
+  const size_t nChunks = VisualObjectsCache::dispatchChunks(
+      levelEntries.size(), 128, parallelPrepEnabled() && !levelsVerify, levelChunks, evalRange);
+
+  size_t totalImpostors = 0;
+  for(size_t c=0; c<nChunks; ++c)
+    totalImpostors += levelChunks[c].impostorDraws.size();
+  impostorDraws.reserve(totalImpostors);
+
+  uint64_t totalSkipped = 0, totalComputed = 0, totalVerified = 0, totalMismatch = 0;
+  uint64_t totalLevelBands = 0, totalShadowBands = 0;
+  for(size_t c=0; c<nChunks; ++c) {
+    const auto& ch = levelChunks[c];
+    impostorDraws.insert(impostorDraws.end(), ch.impostorDraws.begin(), ch.impostorDraws.end());
+    for(const auto& mut : ch.mutations)
+      applyLevelMutation(mut, vsmStats);
+    for(size_t i=0; i<1+MeshLevels::MaxLevels; ++i)
+      count[i] += ch.count[i];
+    totalSkipped     += ch.skipped;
+    totalComputed    += ch.computed;
+    totalVerified    += ch.verified;
+    totalMismatch    += ch.mismatch;
+    totalLevelBands  += ch.treeLevelBands;
+    totalShadowBands += ch.treeShadowBands;
+    if(probePx) {
+      shadowProbe.coarseTrees     += ch.shadowProbe.coarseTrees;
+      shadowProbe.changedTrees    += ch.shadowProbe.changedTrees;
+      shadowProbe.coarseMeshlets  += ch.shadowProbe.coarseMeshlets;
+      shadowProbe.coarseTriangles += ch.shadowProbe.coarseTriangles;
+      shadowProbe.oldMeshlets     += ch.shadowProbe.oldMeshlets;
+      shadowProbe.oldTriangles    += ch.shadowProbe.oldTriangles;
+      shadowProbe.newMeshlets     += ch.shadowProbe.newMeshlets;
+      shadowProbe.newTriangles    += ch.shadowProbe.newTriangles;
+      }
     }
-    if(obj.pagedInstanceId!=uint32_t(-1)) {
-      if(level==obj.level && shadowLevel==obj.shadowLevel)
-        continue;
-      if(level.impostor()!=obj.level.impostor())
-        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
-      obj.level = level;
-      obj.shadowLevel = shadowLevel;
-      continue;
-      }
-    auto& c = clustersMem[obj.clusterId];
-    const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
-    if(obj.clusterLod) {
-      if(level==obj.level && c.commandId==command)
-        continue;
-      obj.level = level;
-      obj.shadowLevel = shadowLevel;
-      if(c.commandId!=command) {
-        for(uint32_t k=0; k<obj.clusterCount; ++k) {
-          clustersMem.bumpHistory(obj.clusterId+k);
-          clustersMem[obj.clusterId+k].commandId = command;
-          }
-        clustersMem.markClusters(obj.clusterId, obj.clusterCount);
-        }
-      continue;
-      }
-    auto  sc = clustersMem.shadow(obj.clusterId);
-    const bool separateShadow = shadowLevel!=level.glb;
-    uint32_t shadowCommand = separateShadow ? obj.cmdId : (sc.commandId & 0xFFFFu);
-    shadowCommand |= sunFlags;
-    if(vsmStats && (sc.commandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0) {
-      shadowCommand |= shadowCoarse ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual;
-      if(probeChanged)
-        shadowCommand |= DrawClusters::ShadowProbeChanged;
-      }
-    if(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
-       sc.commandId==shadowCommand)
-      continue;
-    obj.level = level;
-    obj.shadowLevel = shadowLevel;
-    const auto range = drawnMeshlets(obj);
-    if(c.commandId!=command || c.firstMeshlet!=range.first || c.meshletCount!=(obj.visible ? range.second : 0u)) {
-      clustersMem.bumpHistory(obj.clusterId);
-      c.commandId    = command;
-      c.firstMeshlet = range.first;
-      c.meshletCount = obj.visible ? range.second : 0u;
-      clustersMem.markClusters(obj.clusterId);
-      }
-    sc.commandId = shadowCommand;
-    if(separateShadow) {
-      const auto shadow = mesh->levelMeshlets(obj.iboOff, obj.iboLen, shadowLevel);
-      sc.firstMeshlet = shadow.first;
-      sc.meshletCount = shadow.second;
-      // The regular command has room for the full GLB, even when the impostor command only reserves the last one.
-      } else {
-      sc.firstMeshlet = 0;
-      sc.meshletCount = 0;
-      }
-    clustersMem.setShadow(obj.clusterId, sc);
+  if(FrameProfile::enabled()) {
+    if(totalSkipped!=0)
+      FrameProfile::add(FrameProfile::Amount::LevelsSkipped, totalSkipped);
+    if(totalComputed!=0)
+      FrameProfile::add(FrameProfile::Amount::LevelsComputed, totalComputed);
+    if(totalVerified!=0)
+      FrameProfile::add(FrameProfile::Amount::LevelsVerified, totalVerified);
+    if(totalMismatch!=0)
+      FrameProfile::add(FrameProfile::Amount::LodCacheMismatch, totalMismatch);
+    if(totalLevelBands!=0)
+      FrameProfile::add(FrameProfile::Amount::TreeLevelBands, totalLevelBands);
+    if(totalShadowBands!=0)
+      FrameProfile::add(FrameProfile::Amount::TreeShadowBands, totalShadowBands);
     }
   // the objects of the first submesh of their meshes: one an object with levels, a spruce of bark and boughs once
   FrameProfile::add(FrameProfile::Amount::MeshLevel0, count[0]);

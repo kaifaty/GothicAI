@@ -69,6 +69,10 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
     if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
       owner->windEntriesDirty = true;
     obj.pos = pos;
+    if(obj.tree)
+      owner->treeEntriesDirty.store(true, std::memory_order_release);
+    if(obj.levelSub!=NoLevels)
+      owner->levelsEntriesDirty.store(true, std::memory_order_release);
     if(obj.textureCategory==Resources::TextureCategory::Static)
       setTexturePosition(texturePosition);
     else if(obj.textureWorldOwner)
@@ -221,8 +225,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
       owner->clustersMem[obj.clusterId].r = mesh->drawn.rConservative+obj.bucketId->mat.waveMaxAmplitude+dispGrow+
                                             FoliageTree::travel(obj.bucketId->mat.foliage,mesh->bbox.bbox[0],mesh->bbox.bbox[1]);
       obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
+      obj.fadePx   = -1.f;
       owner->clustersMem.markClusters(obj.clusterId);
       }
+    if(obj.tree)
+      owner->treeEntriesDirty.store(true, std::memory_order_release);
     if(obj.wind!=asset::AnimationType::NONE)
       owner->syncWindState(id);
     if(obj.pagedInstanceId!=uint32_t(-1)) {
@@ -271,6 +278,8 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     obj.deformFirst = first;
     if(wasZero && obj.wind!=asset::AnimationType::NONE)
       owner->syncWindState(id);
+    if(wasZero && obj.tree)
+      owner->treeEntriesDirty.store(true, std::memory_order_release);
     owner->updateInstance(id);
     }
   }
