@@ -283,6 +283,80 @@ void benchmarkFarmChairStress() {
               legCopyMs / std::max(0.001, flatCopyMs), legQueryUs / std::max(0.01, flatQueryUs));
   }
 
+void testRouteSampleCacheParity() {
+  Society::World w;
+  w.points.name      = {"W0", "W1", "W2", "W3", "FP4", "ISO5"};
+  w.points.room      = {"", "", "", "", "", ""};
+  w.points.pos       = {{0.f, 0.f, 0.f}, {300.f, 10.f, 0.f}, {300.f, 10.f, 0.f},
+                        {800.f, 20.f, 100.f}, {300.f, 10.f, 150.f}, {5000.f, 0.f, 5000.f}};
+  w.points.free      = {0u, 0u, 0u, 0u, 1u, 0u};
+  w.points.graph     = {0u, 1u, 2u, 3u, 1u, 5u};
+  w.points.graphCm   = {0, 0, 0, 0, 150, 0};
+  w.points.component = {0u, 0u, 0u, 0u, 0u, 1u};
+  w.freepoints       = 1;
+  w.components       = 2;
+  // Undirected CSR: 0-1 (300), 1-2 (0 zero-length edge), 2-3 (500), 0-3 (1200 slower shortcut), 4(FP)->1, 5 isolated.
+  w.edgeBegin = {0u, 2u, 4u, 6u, 8u, 8u, 8u};
+  w.edgeTo    = {1u, 3u, 0u, 2u, 1u, 3u, 2u, 0u};
+  w.edgeCm    = {300, 1200, 300, 0, 0, 500, 500, 1200};
+
+  Society::Paths        localPaths(w);
+  Society::SharedCaches shared(w);
+
+  const auto refSample = [&](uint32_t from, uint32_t to, double fraction) -> Society::Paths::Sample {
+    const auto& r = localPaths.route(from, to);
+    if(r.size() < 2)
+      return {w.points.pos[from], from, from};
+    const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
+      if(w.points.free[u] || w.points.free[v])
+        return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
+      for(uint32_t k = w.edgeBegin[u]; k < w.edgeBegin[u + 1]; ++k)
+        if(w.edgeTo[k] == v)
+          return w.edgeCm[k];
+      return 0;
+      };
+    int64_t total = 0;
+    for(size_t i = 1; i < r.size(); ++i)
+      total += step(r[i - 1], r[i]);
+    double left = std::clamp(fraction, 0.0, 1.0) * double(total);
+    for(size_t i = 1; i < r.size(); ++i) {
+      const double l = double(step(r[i - 1], r[i]));
+      if(left <= l || i + 1 == r.size()) {
+        const double f = l > 0 ? std::clamp(left / l, 0.0, 1.0) : 1.0;
+        const auto& a  = w.points.pos[r[i - 1]];
+        const auto& b  = w.points.pos[r[i]];
+        return {{float(a[0] + (b[0] - a[0]) * f), float(a[1] + (b[1] - a[1]) * f), float(a[2] + (b[2] - a[2]) * f)},
+                r[i - 1], r[i]};
+        }
+      left -= l;
+      }
+    return {w.points.pos[to], to, to};
+    };
+  const auto sameSample = [](const Society::Paths::Sample& a, const Society::Paths::Sample& b) {
+    return a.from == b.from && a.to == b.to && a.at[0] == b.at[0] && a.at[1] == b.at[1] && a.at[2] == b.at[2];
+    };
+
+  constexpr double fractions[] = {-0.5, 0.0, 0.1, 0.25, 0.375, 0.5, 0.75, 0.999999, 1.0, 1.5};
+  for(uint32_t u = 0; u < w.points.size(); ++u) {
+    for(uint32_t v = 0; v < w.points.size(); ++v) {
+      require(localPaths.route(u, v) == shared.route(u, v), "shared route differs from local Paths::route");
+      for(double frac : fractions) {
+        const auto ref = refSample(u, v, frac);
+        const auto loc = localPaths.sample(u, v, frac);
+        const auto sh1 = shared.sample(u, v, frac);
+        const auto sh2 = shared.sample(u, v, frac); // warm thread-local L1 hit
+        require(sameSample(loc, ref), "Paths::sample diverged from reference");
+        require(sameSample(sh1, ref), "SharedCaches::sample diverged from reference");
+        require(sameSample(sh2, ref), "SharedCaches::sample L1 hit diverged from reference");
+        }
+      }
+    }
+  // Confirm disconnected pair returns empty route and origin pose.
+  require(shared.route(0u, 5u).empty(), "disconnected route must be empty");
+  const auto iso = shared.sample(0u, 5u, 0.5);
+  require(iso.from == 0u && iso.to == 0u && iso.at == w.points.pos[0], "disconnected sample must stay at origin");
+  }
+
 } // namespace
 
 int main() {
@@ -291,6 +365,7 @@ int main() {
     testSmallUintVecFuzz();
     testPlaceIndexFuzzVsReference();
     benchmarkFarmChairStress();
+    testRouteSampleCacheParity();
     std::printf("PlaceIndex contracts passed\n");
     return 0;
     }
