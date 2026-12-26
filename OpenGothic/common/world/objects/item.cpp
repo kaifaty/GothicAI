@@ -51,8 +51,9 @@ Item::Item(World &owner, size_t itemInstance, Type type, const Tempest::Matrix4x
     Resources::TextureLoadScope textureLoadScope(residency &&
         residency->textureDistance(ChunkId::fromPosition(pos.x,pos.z))>2);
     if(!FileExt::hasExt(hitem->visual,"ZEN")) {
-      visual.setWorldItem(*hitem,world,transform());
-      proto=visual.protoMesh();
+      auto& vis = ensureVisual();
+      vis.setWorldItem(*hitem,world,transform());
+      proto=vis.protoMesh();
       }
     if(type==T_WorldDyn)
       setPhysicsEnable(proto);
@@ -95,14 +96,16 @@ Item::Item(World &owner, Serialize &fin, Type type)
     Resources::TextureLoadScope textureLoadScope(residency &&
         residency->textureDistance(ChunkId::fromPosition(pos.x,pos.z))>2);
     if(!FileExt::hasExt(hitem->visual,"ZEN")) {
-      visual.setWorldItem(*hitem,world,transform());
-      proto=visual.protoMesh();
+      auto& vis = ensureVisual();
+      vis.setWorldItem(*hitem,world,transform());
+      proto=vis.protoMesh();
       }
     if(type==T_WorldDyn)
       setPhysicsEnable(proto);
     }
 
-  visual.setObjMatrix(mat);
+  if(visual)
+    visual->setObjMatrix(mat);
   physic.setObjMatrix(mat);
   }
 
@@ -210,8 +213,16 @@ void Item::restorePhysics(const Tempest::Matrix4x4& matrix, const Tempest::Vec3&
   physic.restorePhysics(matrix,sleeping,velocity,angular);
   }
 
+ObjVisual& Item::ensureVisual() {
+  if(!visual) {
+    LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Item,sizeof(ObjVisual));
+    visual = std::make_unique<ObjVisual>();
+    }
+  return *visual;
+  }
+
 void Item::clearView() {
-  visual = ObjVisual();
+  visual.reset();
   }
 
 bool Item::isTorchBurn() const {
@@ -233,8 +244,10 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   pos.y = m.at(3,1);
   pos.z = m.at(3,2);
   setLocalTransform(m);
-  visual.setObjMatrix(m);
-  visual.setTextureOwner(pos,true);
+  if(visual) {
+    visual->setObjMatrix(m);
+    visual->setTextureOwner(pos,true);
+    }
   if(isPlacedItem() && !isDynamic())
     world.onPlacedItemMoved(*this);
   }
@@ -247,8 +260,10 @@ void Item::setPhysicsMatrix(const Tempest::Matrix4x4& m) {
   // its rotation/COM back to native coordinates and can reset the sleep timer
   // on rounding differences, keeping the whole floating contact island awake.
   setGlobalTransform(m);
-  visual.setObjMatrix(m);
-  visual.setTextureOwner(pos,true);
+  if(visual) {
+    visual->setObjMatrix(m);
+    visual->setTextureOwner(pos,true);
+    }
   }
 
 bool Item::isMission() const {
@@ -512,8 +527,10 @@ void Item::updateMatrix() {
   }
 
 void Item::moveEvent() {
-  visual.setObjMatrix(transform());
-  visual.setTextureOwner(pos,true);
+  if(visual) {
+    visual->setObjMatrix(transform());
+    visual->setTextureOwner(pos,true);
+    }
   physic.setObjMatrix(transform());
   if(!isDynamic())
     world.invalidateVobIndex();

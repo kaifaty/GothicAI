@@ -947,6 +947,8 @@ struct InventoryLazyContract final {
     static_assert(sizeof(Inventory) <= 40, "Inventory must be compact (<= 40 B)");
     static_assert(sizeof(Inventory::EquipState) <= 96, "Inventory::EquipState must be <= 96 B");
     static_assert(sizeof(Inventory::ExtraSlots) <= 176, "Inventory::ExtraSlots must be <= 176 B");
+    static_assert(sizeof(PlacedObject) <= 216, "PlacedObject must lazy-box physicsPos (<= 216 B)");
+    static_assert(sizeof(Item) <= 344, "Item must lazy-box ObjVisual and PlacedObject::physicsPos (<= 344 B)");
 #if defined(__x86_64__) && defined(__LP64__)
     static_assert(sizeof(Inventory) == 40, "Unexpected Inventory size on LP64 x86_64");
     static_assert(sizeof(Inventory::EquipState) == 88, "Unexpected EquipState size on LP64 x86_64");
@@ -967,9 +969,11 @@ struct InventoryLazyContract final {
                                   : 0u;
     std::printf(
         "Inventory lazy footprint: sizeof(Inventory)=%zu B (baseline=%zu B, saved=%zu B) | "
-        "sizeof(EquipState)=%zu B | sizeof(ExtraSlots)=%zu B | sizeof(Npc)=%zu B | sizeof(Interactive)=%zu B\n",
+        "sizeof(EquipState)=%zu B | sizeof(ExtraSlots)=%zu B | sizeof(Npc)=%zu B | sizeof(Interactive)=%zu B | "
+        "sizeof(PlacedObject)=%zu B | sizeof(Item)=%zu B | sizeof(ObjVisual)=%zu B\n",
         sizeof(Inventory), sizeof(BaselineInlineInventory), savedBytes,
-        equipStateBytes(), extraSlotsBytes(), sizeof(Npc), sizeof(Interactive));
+        equipStateBytes(), extraSlotsBytes(), sizeof(Npc), sizeof(Interactive),
+        sizeof(PlacedObject), sizeof(Item), sizeof(ObjVisual));
 
     CHECK(sizeof(Inventory) <= 40);
     CHECK(equipStateBytes() <= 96);
@@ -3235,6 +3239,149 @@ void runPairedSuiteForN(World& world, const TestSymbols& syms, size_t n) {
   }
   }
 
+void testItemVisualAndPlacedPhysicsPosContract(World& world, const TestSymbols& syms) {
+  auto makeMat = [](float x, float y, float z) {
+    Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+    m.translate(x, y, z);
+    return m;
+    };
+
+  // 1. Lazy Item::visual: T_Inventory stays unallocated across transforms/moves/reload; T_World allocates, moves, clears, and reloads.
+  {
+    const auto m1 = makeMat(11.f, 22.f, 33.f);
+    const auto m2 = makeMat(44.f, 55.f, 66.f);
+    Item invItem(world, syms.swd, Item::T_Inventory, m1);
+    CHECK(!invItem.hasVisualAllocated() && !invItem.hasPhysicsTransform());
+
+    invItem.setPosition(15.f, 25.f, 35.f);
+    invItem.setObjMatrix(m1);
+    invItem.setPhysicsMatrix(m2);
+    invItem.clearView();
+    CHECK(!invItem.hasVisualAllocated() && !invItem.hasPhysicsTransform());
+
+    Item movedInv(std::move(invItem));
+    CHECK(!movedInv.hasVisualAllocated() && !movedInv.hasPhysicsTransform());
+    CHECK(std::abs(movedInv.position().x - 44.f) < 1e-4f);
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("item_inv");
+      movedInv.save(fout);
+    }
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("item_inv"));
+    Item reloadedInv(world, fin, Item::T_Inventory);
+    CHECK(!reloadedInv.hasVisualAllocated() && !reloadedInv.hasPhysicsTransform());
+    CHECK(reloadedInv.clsId() == syms.swd);
+    CHECK(std::abs(reloadedInv.position().x - 44.f) < 1e-4f);
+  }
+  {
+    const auto mWorld = makeMat(100.f, 10.f, 200.f);
+    Item worldItem(world, syms.swd, Item::T_World, mWorld);
+    CHECK(worldItem.hasVisualAllocated() && !worldItem.hasPhysicsTransform());
+
+    Item movedWorld(std::move(worldItem));
+    CHECK(movedWorld.hasVisualAllocated() && !worldItem.hasVisualAllocated());
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("item_world");
+      movedWorld.save(fout);
+    }
+    movedWorld.clearView();
+    CHECK(!movedWorld.hasVisualAllocated());
+    movedWorld.setObjMatrix(makeMat(120.f, 12.f, 220.f));
+    CHECK(!movedWorld.hasVisualAllocated());
+
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("item_world"));
+    Item reloadedWorld(world, fin, Item::T_World);
+    CHECK(reloadedWorld.hasVisualAllocated() && !reloadedWorld.hasPhysicsTransform());
+    CHECK(std::abs(reloadedWorld.position().x - 100.f) < 1e-4f);
+  }
+
+  // 2. Lazy PlacedObject::physicsPos: 0-alloc reuse and strict separation between saved pos/local and live physics override.
+  {
+    struct ProbePlacedObject final : PlacedObject {
+      explicit ProbePlacedObject(World& w) : PlacedObject(w) { placement.path = "probe/physics_pos"; }
+      void applyPhysics(const Tempest::Matrix4x4& m) { setPhysicsTransform(m); }
+      };
+
+    auto obj = std::make_unique<ProbePlacedObject>(world);
+    const auto authored1 = makeMat(1.f, 2.f, 3.f);
+    const auto authored2 = makeMat(4.f, 5.f, 6.f);
+    const auto phys1     = makeMat(70.f, 80.f, 90.f);
+    const auto phys2     = makeMat(71.f, 82.f, 93.f);
+
+    CHECK(!obj->hasPhysicsTransform());
+    obj->setLocalTransform(authored1);
+    CHECK(!obj->hasPhysicsTransform());
+    const size_t bytesWithoutPhys = obj->probeBaseBytes();
+
+    obj->applyPhysics(phys1);
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 70.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() >= bytesWithoutPhys + sizeof(Tempest::Matrix4x4));
+
+    uint64_t reuseAllocs = 0, reuseBytes = 0;
+    {
+      ScopedAllocCounter counter(reuseAllocs, reuseBytes);
+      obj->applyPhysics(phys2);
+    }
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    if constexpr(kCanCountAllocs) {
+      CHECK(reuseAllocs == 0u && reuseBytes == 0u);
+      }
+
+    // Saving while a live physics override is active must persist authored pos/local (not phys2) without disturbing live state.
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setContext(&world);
+      obj->save(fout);
+    }
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+
+    // Loading restores saved authored pos/local and clears any active live physics override.
+    {
+      Tempest::MemReader reader(bytes);
+      Serialize          fin(reader);
+      fin.setContext(&world);
+      obj->load(fin);
+    }
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 1.f) < 1e-4f);
+    CHECK(std::abs(obj->position().y - 2.f) < 1e-4f);
+    CHECK(std::abs(obj->position().z - 3.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() == bytesWithoutPhys);
+
+    // Authored transform updates clear physicsPos and restore authored pose.
+    obj->applyPhysics(phys1);
+    CHECK(obj->hasPhysicsTransform());
+    obj->setGlobalTransform(authored2);
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 4.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() == bytesWithoutPhys);
+
+    obj->applyPhysics(phys1);
+    obj->setLocalTransform(authored1);
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 1.f) < 1e-4f);
+  }
+  }
+
 void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
   runPairedSuiteForN(world, syms, 1000u);
   runPairedSuiteForN(world, syms, 10000u);
@@ -3814,6 +3961,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testSaveFormatAndFunctionalParity(*world, syms);
   std::printf("PASS: section 5a-e (save format & corrupt/current/truncation)\n");
+  std::fflush(stdout);
+  testItemVisualAndPlacedPhysicsPosContract(*world, syms);
+  std::printf("PASS: section 5i (lazy Item::visual & PlacedObject::physicsPos)\n");
   std::fflush(stdout);
   ResidentItemsContract::test(*world, syms);
   std::printf("PASS: section 5g (items of residents with and without a body)\n");
