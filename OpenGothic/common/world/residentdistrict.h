@@ -264,6 +264,7 @@ class ResidentDistrict final {
     void pollBgWave();
     void syncBgWave() const;
     void waitRegionFront(Region& r) const;
+    void catchUp(uint32_t id, Society::Time now);
     void waitAllPrepCopies() const;
     void syncRegionEventHeap(Region& r) const;
     void syncRegionHeaps(Region& r);

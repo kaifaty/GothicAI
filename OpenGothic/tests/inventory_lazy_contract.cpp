@@ -44,6 +44,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <new>
@@ -3627,6 +3628,29 @@ struct ResidentFightContract final {
       d.at(720);
       d.refused(Smith,Walker,Start::Apart);
       CHECK(d.it->startEncounter(world,Far,Walker,true)==Start::Started);
+      }
+    // The same with the workers busy since an earlier tick, so the tick of the fight leaves the region behind.
+    for(const auto& [second,why]:{std::pair{int64_t(650),Start::OnTheWay},std::pair{int64_t(720),Start::Apart}}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      d.it->syncBgWave();
+      d.it->bgWave->jobs.push_back(std::async(std::launch::deferred,[] {})); // never ready by itself
+      d.at(second);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      CHECK(!d.it->regions[0]->isBusy() && d.it->regions[0]->front->nextEventTime()<=d.nowMs()/1000);
+      d.refused(Smith,Walker,why);
+      CHECK(d.it->startEncounter(world,Smith,Guard,true)==Start::Started);
+      }
+    {
+      // at the border, not let through yet
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      const auto now = Society::Time(d.nowMs()/1000);
+      d.it->advance(now);
+      CHECK(d.it->startTravelInternal(Far,1,d.it->regions[1]->tpl->findPointId("FAR"),now,0,Society::NoNpc,false));
+      CHECK((d.it->regions[0]->front->sim.s.flags[Far]&Society::Moving)==0 && d.it->activeJourneys.contains(Far));
+      CHECK(d.it->fightObstacle(world,Far)==Start::OnTheWay);
       }
     {
       // between two regions, and in the next one

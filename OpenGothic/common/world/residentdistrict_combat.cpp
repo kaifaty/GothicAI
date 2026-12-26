@@ -471,8 +471,8 @@ ResidentDistrict::FightStart ResidentDistrict::fightObstacle(const World& owner,
   const auto loc = currentLocate(id);
   waitRegionFront(*loc.region);
   const auto& s = loc.region->front->sim.s;
-  if((s.flags[loc.slot]&Society::Moving)!=0)
-    return FightStart::OnTheWay;
+  if((s.flags[loc.slot]&Society::Moving)!=0 || activeJourneys.contains(id))
+    return FightStart::OnTheWay; // at a border too, waiting to be let through
   if(const auto state = s.state[loc.slot]; state!=Society::NoState) {
     const auto traits = AiStateTraits::named(loc.region->tpl->data.stateNames.at(state));
     if(traits.has(AiStateTraits::Asleep) || traits.has(AiStateTraits::RestingBody))
@@ -487,6 +487,8 @@ ResidentDistrict::FightStart ResidentDistrict::startEncounter(World& owner, uint
   // Where they are now, not where the last tick has left them.
   const int64_t nowMs = int64_t(owner.time().toInt());
   advance(Society::Time(nowMs/1000));
+  catchUp(idA,Society::Time(nowMs/1000));
+  catchUp(idB,Society::Time(nowMs/1000));
   tickCombat(nowMs);
   if(isDeadResident(idA) || isDeadResident(idB))
     return FightStart::Dead;

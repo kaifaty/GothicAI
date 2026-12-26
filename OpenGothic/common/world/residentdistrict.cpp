@@ -459,6 +459,29 @@ void ResidentDistrict::waitRegionFront(Region& r) const {
     }
   }
 
+// A tick may leave a region behind the clock: a worker still has it, or the tick has had its share. Whoever asks about
+// one resident gets the region of that one as it is now.
+void ResidentDistrict::catchUp(uint32_t id, Society::Time now) {
+  const auto loc = currentLocate(id);
+  if(loc.inTransit || !loc.region)
+    return;
+  Region& r = *loc.region;
+  waitRegionFront(r);
+  const bool shift = r.due<=now;
+  if(!shift && r.front->nextEventTime()>now)
+    return;
+  if(shift)
+    discardRegionPrepared(r);
+  r.front->advance(now);
+  if(shift) {
+    r.front->collectMassArrivals();
+    r.due = r.nextMassDeadline(now);
+    }
+  r.refreshCache();
+  syncRegionHeaps(r);
+  recomputeNextWake();
+  }
+
 void ResidentDistrict::waitAllPrepCopies() const {
   if(!bgWave || bgWave->copying.empty())
     return;
