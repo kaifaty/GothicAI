@@ -161,9 +161,12 @@ struct NpcBodyRayContract final {
     return c;
     }
 
+  // Every body near the ray, at one distance: the order is that of their middles.
+  static bool everyBody(Npc&, float&) { return true; }
+
   static void all(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, std::vector<const Npc*>& out) {
     out.clear();
-    w.npcList->rayTestAll(s, e, extR, [&](Npc& npc) { out.push_back(&npc); return false; });
+    w.npcList->rayTestAll(s, e, extR, everyBody, [&](Npc& npc, float) { out.push_back(&npc); return false; });
     }
 
   static void allScan(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, std::vector<const Npc*>& out) {
@@ -1055,7 +1058,6 @@ struct ContactHost final : PhysicsHost {
   bool npcUsesSimplifiedMovement(const Npc& npc) const override { return graph.contains(&npc); }
   uint32_t npcCreationSeq(const Npc&) const override { return 0; }
   void finishNpcSupport(Npc& npc, uint64_t) override { finished.push_back(&npc); }
-  HitZones::Zone npcRayHitZone(const Npc&, const Tempest::Vec3&, const Tempest::Vec3&, float&) const override { return HitZones::None; }
   bool npcBodySinks(const Npc&) const override { return false; }
   ItemMaterial itemMaterial(const Item&) const override { return ItemMaterial(0); }
   std::string_view itemVisual(const Item&) const override { return {}; }
@@ -1490,7 +1492,12 @@ void testNpcRays(bool cellsEnabled, bool people) {
   std::vector<const Npc*> want, wantBack, inner, outer;
   R::allScan(world, a, b, 50.f, want);
   R::allScan(world, b, a, 0.f, wantBack);
-  R::list(world).rayTestAll(a, b, 50.f, [&](Npc& npc) {
+  const auto around = [&](Npc&, float&) { // the bones may ask for a ray as well
+    R::all(world, b, a, 0.f, inner);
+    CHECK(inner == wantBack);
+    return true;
+    };
+  R::list(world).rayTestAll(a, b, 50.f, around, [&](Npc& npc, float) {
     outer.push_back(&npc);
     R::all(world, b, a, 0.f, inner);
     CHECK(inner == wantBack);
@@ -1500,7 +1507,7 @@ void testNpcRays(bool cellsEnabled, bool people) {
   size_t met = 0;
   const auto sweep = [&] {
     for(int i = 0; i < 32; ++i)
-      R::list(world).rayTestAll(a, b, float(i), [&](Npc&) { ++met; return false; });
+      R::list(world).rayTestAll(a, b, float(i), R::everyBody, [&](Npc&, float) { ++met; return false; });
     };
   sweep();
   ScopedAllocCounter ac;

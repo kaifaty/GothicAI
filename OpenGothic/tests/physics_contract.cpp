@@ -926,6 +926,7 @@ int main() {
     testShallowOverlapProjection();
     testNpcContactDistance();
     testNpcFrozenBodyReplacement();
+    testNearestBodyZone();
     testNpcScalarWitness();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();

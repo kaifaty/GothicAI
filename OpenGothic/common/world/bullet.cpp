@@ -501,6 +501,10 @@ void Bullet::onCollide(asset::MaterialGroup matId) {
   wrld->runEffect(std::move(vfx));
   }
 
+bool Bullet::meetsPrecise(Npc& npc, const Vec3& from, const Vec3& to, float& distance) const {
+  return &npc!=origin() && &npc!=passedDodger && npc.rayHitZone(from,to,distance)!=HitZones::None;
+  }
+
 bool Bullet::onCollidePrecise(Npc& npc, const Vec3& from, const Vec3& to) {
   if(&npc==origin() || isFinished() || &npc==passedDodger)
     return false;
