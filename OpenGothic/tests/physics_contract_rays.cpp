@@ -742,7 +742,7 @@ namespace PhysicsContract {
             world.tick(dt);
             whole.tick(dt);
             }
-          const auto boxStart=box->position(),controlStart=control->position();
+          const auto boxStart=box->position();
           float boxBounce=0;
           size_t unsupported=0;
           const auto drive=[&](float sign) {
@@ -752,7 +752,7 @@ namespace PhysicsContract {
           const auto tick=[&]() {
             world.tick(dt);
             whole.tick(dt);
-            require(std::abs(control->position().y-controlStart.y)<=.5f,"whole-body box control must stay level");
+            require(std::abs(control->position().y-10)<=.5f,"whole-body box control must stay at rest height");
             // Preserve the original upward-only baseline. The candidate must
             // also stay within tolerance below its settled height.
             const auto drift=box->position().y-boxStart.y;
