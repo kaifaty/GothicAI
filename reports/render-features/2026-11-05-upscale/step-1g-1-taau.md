@@ -348,6 +348,7 @@ Clips in lockstep at 30 fps on RTX 3080, 2560x1440. Flicker is the mean change b
 | Forest edge | 0.7 % | 1.0 % | 0.4 % | 0.4 % |
 
 - **Lips:** on a talking face (Xardas, 210 frames) 0.001 % of the pixels around the mouth differ from the rule before this change by more than 12 of 255. With the test removed for everything it is 0.53 %.
+- **Meadow:** no trail on the grass behind the running hero. One to four frames after he has passed the grass differs from the empty meadow by 1.7-3.8 of 255, against 1.3-3.4 before and 2.9-6.5 at 100 %. The empty meadow flickers less: 0.79 against 1.28, and 0.72 at 100 %.
 - **Price:** 10.1 ms of GPU inside the forest at 2/3, against 10.2 before.
 - **Left:** in a run the flicker is still above 100 %, and at 50 % a grid of dots stays on the ground and at the water.
 
