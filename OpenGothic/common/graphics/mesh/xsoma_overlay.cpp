@@ -163,22 +163,20 @@ size_t XsomaPose::overlayStateBytes() noexcept {
   return sizeof(OverlayState);
   }
 
-void XsomaPose::initUpperBodyMask() {
-  overlayState.reset();
-  if(skel != nullptr && numBones > 0 && bones.upperBodyMask != nullptr)
-    buildSubtreeMask(*skel, numBones, "Spine1", true, bones.upperBodyMask);
+void XsomaPose::buildUpperBodyMask(const Skeleton& sk, size_t count, uint8_t* out) {
+  buildSubtreeMask(sk, count, "Spine1", true, out);
   }
 
 const uint8_t* XsomaPose::boneMaskFor(std::string_view maskRootBone) {
   if(maskRootBone.empty() || maskRootBone == "Spine1" || !isBound() || !overlayState)
-    return bones.upperBodyMask;
+    return bindTable ? bindTable->upperBodyMask.data() : nullptr;
   auto& customMasks = overlayState->customMasks;
   auto it = customMasks.find(maskRootBone);
   if(it != customMasks.end())
     return it->second.data();
   std::array<uint8_t, MaxBones> mask{};
   if(!buildSubtreeMask(*skel, numBones, maskRootBone, false, mask.data()))
-    return bones.upperBodyMask;
+    return bindTable->upperBodyMask.data();
   auto [ins, ok] = customMasks.emplace(std::string(maskRootBone), mask);
   (void)ok;
   return ins->second.data();
@@ -259,7 +257,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       preIkPos      = pos;
       preIkTick     = lastTick;
       preIkHasClamp = false;
-      preIkBuilt    = !(lean.hasOffset() || pelvisClampActive || clipRootCancelActive);
+      preIkBuilt    = !movesBeforeIk();
       }
     return;
     }
@@ -374,10 +372,10 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       target->outgoingMask.fill(0);
       target->blend.reset(numBones);
       target->blend.setWeaponBody(hasWeaponBody);
-      std::copy_n(bones.bindSamples, numBones, target->raw.data());
-      std::copy_n(bones.bindSamples, numBones, target->shown.data());
+      std::copy_n(bindTable->samples.data(), numBones, target->raw.data());
+      std::copy_n(bindTable->samples.data(), numBones, target->shown.data());
       if(target->blendInMs > 0)
-        target->blend.transitionFrom(bones.bindSamples, numBones, now);
+        target->blend.transitionFrom(bindTable->samples.data(), numBones, now);
       }
     }
 
@@ -392,7 +390,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
     preIkPos      = pos;
     preIkTick     = lastTick;
     preIkHasClamp = false;
-    preIkBuilt    = !(lean.hasOffset() || pelvisClampActive || clipRootCancelActive);
+    preIkBuilt    = !movesBeforeIk();
     }
   }
 
@@ -473,7 +471,7 @@ void XsomaPose::composeOverlays(uint64_t now) {
     const uint8_t* mask = boneMaskFor(s.clip->maskRootBone);
     std::array<uint8_t, MaxBones> maskedKeyed{};
     for(size_t b = 0; b < numBones; ++b)
-      s.raw[b] = bones.bindSamples[b];
+      s.raw[b] = bindTable->samples[b];
 
     for(size_t i = 0; i < idSize; ++i) {
       const size_t idx = s.clip->xsomaNodeIndex[i];
@@ -494,7 +492,7 @@ void XsomaPose::composeOverlays(uint64_t now) {
       }
     for(size_t b = 0; b < numBones; ++b) {
       if(!maskedKeyed[b])
-        s.blend.drive(b, *s.seq, driveOrigin, bones.bindSamples[b], bones.bindSamples[b], fpsRate,
+        s.blend.drive(b, *s.seq, driveOrigin, bindTable->samples[b], bindTable->samples[b], fpsRate,
                       nullptr, nullptr, 0.f, false, s.blendInMs, s.blendOutMs);
       }
     s.blend.apply(s.raw.data(), s.shown.data(), numBones, now);
