@@ -282,6 +282,9 @@ struct DynamicWorld::ElementalState {
   std::vector<uint64_t>                   desired; // sorted keys, kept for its memory
   JPH::ShapeRefC                          slabShape;
   std::unordered_map<uint64_t, IceSlab>   iceSlabs;
+  // Where a slab was: what slept on it wakes once the observer is near and there is still no slab. One is taken away not
+  // only by melting: the observer left, the terrain is not loaded, a game is loaded. Then it may come back.
+  std::unordered_map<uint64_t, Tempest::Vec3> iceLoads;
   uint32_t                                burningProps = 0u;
   uint32_t                                frozenProps  = 0u;
   uint32_t                                burnedBreaks = 0u;

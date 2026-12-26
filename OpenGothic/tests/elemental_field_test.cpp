@@ -10,8 +10,10 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 #include "asset/worldmesh.h"
+#include "graphics/bounds.h"
 #include "graphics/envfield.h"
 #include "physics/collisionworld.h"
+#include "physics/itemwakepath.h"
 #include "physics/dynamicworld.h"
 #include "physics/elementalfield.h"
 #include "physics/fracture.h"
@@ -262,7 +264,8 @@ void testSpellElementClassification() {
   check(World::classifySpellElement("") == World::SpellElement::None, "empty tag -> None");
   }
 
-asset::WorldMesh makeWaterBasinMesh() {
+// fromBelow: the water is found from under it too, as bodies in it ask.
+asset::WorldMesh makeWaterBasinMesh(bool fromBelow = false) {
   asset::WorldMesh mesh;
   mesh.materials.resize(2);
   mesh.materials[0].group = asset::MaterialGroup::STONE; // seabed at y = -400 cm
@@ -281,6 +284,12 @@ asset::WorldMesh makeWaterBasinMesh() {
 
   addQuad(-400.f, 0u, 800.f);
   addQuad(   0.f, 1u, 800.f);
+  if(fromBelow) {
+    auto& ids = mesh.polygons.vertex_indices;
+    for(const uint32_t i : {4u, 5u, 6u, 4u, 6u, 7u})
+      ids.push_back(i);
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), {1u, 1u});
+    }
   return mesh;
   }
 
@@ -314,6 +323,175 @@ void testDynamicWorldIceBridgeOverWater() {
   const auto afterRay = dyn.landRay({50.f, 150.f, 50.f}, 1000.f);
   check(afterRay.hasCol && std::fabs(afterRay.v.y - (-400.f)) < 5.f,
         "melted water restores open seabed raycast");
+  }
+
+// #2405: one slab of a bridge melts under a load, the next ones stay.
+void testIceMeltsUnderLoad() {
+  using Tempest::Vec3;
+  const auto freeze = [](ElementalField& field, std::initializer_list<int> cells) {
+    field.clear();
+    for(const int i : cells)
+      field.addFrost({float(i) * 100.f + 50.f, 0.f, 50.f}, 50.f, 1.f);
+    };
+  const auto place = [](float x, float y) {
+    Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+    m.translate(x, y, 50.f);
+    return m;
+    };
+  Bounds box;
+  const Vec3 size[2] = {{-20.f, -20.f, -20.f}, {20.f, 20.f, 20.f}};
+  box.assign(size);
+
+  struct Case {
+    const char* what;
+    float       x;
+    bool        falls;
+    };
+  // Slab 1 is from 100 to 200, its neighbours reach 5 cm over the joints.
+  for(const auto& c : {Case{"in the middle of the slab", 150.f, true}, Case{"at the edge of the slab", 112.f, true},
+                       Case{"on the joint, more on the melting slab", 192.f, true}, Case{"on the joint, more on the next slab", 90.f, false}}) {
+    DynamicWorld dyn(nullptr, makeWaterBasinMesh(true));
+    auto&        world = dyn.collision();
+    world.setBuoyancyEnabled(true);
+    size_t splashes = 0;
+    dyn.setPhysicsNoiseCallback([&](const PhysicsNoise& noise) { splashes += noise.surface == asset::MaterialGroup::WATER ? 1u : 0u; });
+    ElementalField field;
+    const auto tick = [&](int count) {
+      for(int i = 0; i < count; ++i) {
+        dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
+        dyn.tick(17);
+        }
+      };
+    freeze(field, {0, 1, 2});
+    tick(1);
+    check(dyn.elementalStats().iceSlabs == 3u, "three cells of the bridge are frozen");
+    const size_t frozenBodies = world.bodyCount();
+    auto load  = dyn.addDynamicObj(place(c.x, 23.f), box, asset::MaterialGroup::WOOD);
+    auto still = dyn.addDynamicObj(place(c.x < 170.f ? 270.f : 30.f, 23.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600 && !(load.isSleeping() && still.isSleeping()); ++i)
+      tick(1);
+    check(load.isSleeping() && still.isSleeping() && splashes == 0u, "boxes come to rest on the ice, dry");
+    const auto rest = still.position();
+
+    freeze(field, {0, 2});
+    tick(1);
+    check(dyn.elementalStats().iceSlabs == 2u, "only the melted slab is gone");
+    check(still.isSleeping(), "nobody wakes on the next slab");
+    check(std::fabs(dyn.landRay({150.f, 150.f, 50.f}, 1000.f).v.y + 400.f) < 1.f, "nothing solid is left where the ice melted");
+    check(std::fabs(dyn.landRay({50.f, 150.f, 50.f}, 1000.f).v.y - 2.f) < .1f &&
+          std::fabs(dyn.landRay({250.f, 150.f, 50.f}, 1000.f).v.y - 2.f) < .1f, "the next slabs still hold");
+    float lowest = load.position().y, speed = 0;
+    for(int i = 0; i < 1200; ++i) {
+      tick(1);
+      lowest = std::min(lowest, load.position().y);
+      speed  = std::min(speed, load.velocity().y);
+      }
+    const float end = load.position().y;
+    std::printf("Melted ice, a box %s: lowest %.1f cm, fastest %.1f cm/s, at rest %.1f cm, %zu splashes\n",
+                c.what, double(lowest), double(speed), double(end), splashes);
+    if(c.falls) {
+      check(speed < -20.f, "a box without its support falls");
+      check(lowest > -150.f && end < 15.f && end > -20.f, "it dives and floats");
+      check(splashes <= 1u && (c.x != 150.f || splashes == 1u), "one entry into the water is one splash, none when it slides in slowly");
+      } else {
+      check(end > 21.f && splashes == 0u, "a box the next slab holds stays dry");
+      }
+    check(still.isSleeping() && (still.position() - rest).length() < .01f, "the box on the next slab has not moved");
+
+    // Again and again: no slab twice, no splash without a new fall.
+    const size_t before = splashes;
+    for(int round = 0; round < 5; ++round) {
+      freeze(field, {0, 1, 2});
+      tick(120);
+      check(dyn.elementalStats().iceSlabs == 3u && world.bodyCount() == frozenBodies + 2u, "a slab frozen anew is there once");
+      check(load.position().y > -60.f && load.position().y < 60.f, "the new ice does not throw the box away");
+      freeze(field, {0, 2});
+      tick(120);
+      check(dyn.elementalStats().iceSlabs == 2u && world.bodyCount() == frozenBodies + 1u, "and gone once");
+      }
+    std::printf("  frozen and melted 5 times: at %.1f cm, %zu more splashes\n", double(load.position().y), splashes - before);
+    check(splashes - before <= 5u, "one melting is one splash at most");
+    check(still.isSleeping() && (still.position() - rest).length() < .01f, "the control box has slept through it");
+    }
+
+  // Under the ice there is water: a swimmer and a floating thing are not in a cave.
+  {
+    DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
+    ElementalField field;
+    const Vec3     deep{150.f, -200.f, 50.f};
+    const auto     open = dyn.waterRay(deep, 10.f);
+    freeze(field, {0, 1, 2});
+    dyn.tickElemental(field, 0.016f, deep, true);
+    const auto under = dyn.waterRay(deep, 10.f);
+    check(open.hasCol && under.hasCol && open.wdepth == under.wdepth, "the ice above does not make the water dry");
+    dyn.collision().setBuoyancyEnabled(true);
+    auto sunk = dyn.addDynamicObj(place(150.f, -200.f), box, asset::MaterialGroup::WOOD);
+    for(int i = 0; i < 600; ++i) {
+      dyn.tickElemental(field, 0.016f, deep, true);
+      dyn.tick(17);
+      }
+    check(sunk.position().y > -40.f && sunk.position().y < -30.f, "a wooden box comes up against the ice from below");
+    }
+
+  // A slab is also taken away while its ice is there: the observer has left, or a game is loaded and it is made anew. Then
+  // the load sleeps on. It falls when the ice is gone and the observer near, also if it melted while they were away.
+  for(const bool leaves : {true, false})
+    for(const bool melts : {true, false}) {
+      DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
+      ElementalField field;
+      freeze(field, {1});
+      const Vec3 near{150.f, 0.f, 50.f}, far{9000.f, 0.f, 50.f};
+      dyn.tickElemental(field, 0.016f, near, true);
+      auto load = dyn.addDynamicObj(place(150.f, 22.f), box, asset::MaterialGroup::WOOD);
+      for(int i = 0; i < 600 && !load.isSleeping(); ++i)
+        dyn.tick(17);
+      const auto stays = [&](const Vec3& observer) {
+        bool ret = true;
+        for(int i = 0; i < 60; ++i) {
+          dyn.tickElemental(field, 0.016f, observer, true);
+          dyn.tick(17);
+          ret = ret && load.isSleeping() && load.position().y > 21.f;
+          }
+        return ret;
+        };
+      if(leaves) {
+        check(stays(far) && dyn.elementalStats().iceSlabs == 0u, "a load on far ice does not fall through it");
+        if(melts)
+          field.clear();
+        check(stays(far), "far away nothing moves when the ice melts");
+        } else {
+        dyn.clearElemental();
+        if(melts)
+          field.clear();
+        }
+      check(stays(near) != melts, "only ice that has melted lets its load go");
+      check(dyn.elementalStats().iceSlabs == (melts ? 0u : 1u), "ice that is still there gets its slab back");
+      }
+
+  // Items asleep have no body: they get one, eight a tick.
+  {
+    CollisionWorld world;
+    size_t left = 20, calls = 0;
+    world.setItemWakeCallback([&](const Vec3&, const Vec3&, std::span<const ItemWakeStroke> way, size_t budget) {
+      check(way.empty(), "all that lies on the ice wakes, not only what is on a way");
+      const size_t made = std::min(left, budget);
+      left -= made;
+      ++calls;
+      return made;
+      });
+    world.releaseLoad({0.f, 0.f, 0.f}, {100.f, 20.f, 100.f});
+    for(const size_t expected : {size_t(12), size_t(4), size_t(0), size_t(0)}) {
+      world.tick(17);
+      check(left == expected, "every Item on the melted ice gets a body within the budget of a tick");
+      }
+    check(calls == 3u, "a load already awake is not asked about again");
+    left = 1000000;
+    calls = 0;
+    world.releaseLoad({0.f, 0.f, 0.f}, {100.f, 20.f, 100.f});
+    for(int i = 0; i < 100; ++i)
+      world.tick(17);
+    check(calls == 8u, "a load is not asked about for ever");
+    }
   }
 
 // Rays of one elemental tick of a steady field. The slabs must be the same as without any memory.
@@ -475,6 +653,7 @@ int main() {
   testFractureElementalModifiers();
   testSpellElementClassification();
   testDynamicWorldIceBridgeOverWater();
+  testIceMeltsUnderLoad();
   testDryFrozenCellsCastNoRays();
   testFireLightClustering();
   testElementalStatusDefinitions();
