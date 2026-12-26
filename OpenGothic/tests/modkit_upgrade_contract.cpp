@@ -256,10 +256,14 @@ std::vector<Update> updates() {
   const auto script = [](std::string from, std::string to) {
     return [=](const fs::path& d) { replace(d / "upgrade_core/scripts/main.luau", from, to); };
     };
+  const Edit needsGame = [](const fs::path& d) {
+    replace(d / "upgrade_core/mod.json", R"("state_schema")", R"("dependencies": {"empty_game": "^0.1"}, "state_schema")");
+    };
   const std::string second = "\ncomponents.define(\"upgrade_core:lock2\", {version=1, placements={"
                              "[\"MEADOW.ZEN/upgrade_core/crate\"]={}}, events={trigger=function(ctx) end}})\n";
   return {
     {"same components", {}, {}, "", {"standing: none -> 30"}},
+    {"mod of this very game", needsGame, needsGame, "", {"standing: none -> 30"}},
     {"component version", {}, script("lock\", {version=1", "lock\", {version=2"), "component",
      {"upgrade_core:lock on MEADOW.ZEN/upgrade_core/crate has another version", "no migration"}},
     {"component defaults", {}, script("open=0", "open=1"), "component", {"upgrade_core:lock on ", "has another version"}},
@@ -314,6 +318,14 @@ void sameVerdict(Bench& b, Gothic& gothic, const fs::path& installed, const fs::
     if(std::string(u.name) == "mesh gone") {
       const auto blind = checkModUpgrade(file, dir / "new");
       check(blind.ok && has(blind.text(), "[warn] asset/meshes/crate.glb"), "mesh gone, no game named", blind.text());
+      }
+    if(std::string(u.name) == "mod of this very game") {
+      const auto blind = checkModUpgrade(file, dir / "new");
+      check(!blind.ok && has(blind.text(), "'empty_game'") && has(blind.text(), "--game"), "game needed, not named", blind.text());
+      const auto empty = checkModUpgrade(file, b.mods([](const fs::path& d) {
+        fs::remove_all(d / "upgrade_core");
+        fs::remove_all(d / "upgrade_addon"); }), {}, gameDir);
+      check(!empty.ok && has(empty.text(), "no mods in"), "game without mods", empty.text());
       }
     }
   }
@@ -398,6 +410,11 @@ int main() {
     Gothic      gothic;
     gothic.setupGlobalScripts();
     game(b, gothic, installed);
+    // The game has a component of its own: it is not the mods' to keep.
+    std::ofstream(gameDir / "scripts/main.luau", std::ios::app) << R"(
+components.define("empty_game:bell", {version=1, placements={["MEADOW.ZEN/upgrade_core/crate"]={}},
+  events={trigger=function(ctx) end}})
+)";
     sameVerdict(b, gothic, installed, gameDir);
     original(b);
     rc = failures == 0 ? 0 : 1;

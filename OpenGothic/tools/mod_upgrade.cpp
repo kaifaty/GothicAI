@@ -53,15 +53,19 @@ struct Session final {
   modkit::ModHost          host;
   std::vector<std::string> missing;
 
-  explicit Session(const fs::path& modsDir) {
+  explicit Session(const fs::path& modsDir, const fs::path& game = {}) {
     if(!fs::is_directory(modsDir))
       throw std::runtime_error("no mod directory " + modsDir.string());
-    registerDefaultStockPlaceholders(registry);
     std::vector<std::string> warnings;
     std::string              err;
-    if(!host.loadFromDirectory(modsDir, registry, warnings, err))
+    if(game.empty()) {
+      registerDefaultStockPlaceholders(registry);
+      if(!host.loadFromDirectory(modsDir, registry, warnings, err))
+        throw std::runtime_error(err + "\nIf the mods need the game itself, name it with --game");
+      }
+    else if(!host.loadGamePackage(game, modsDir, registry, false, warnings, err))
       throw std::runtime_error(err);
-    if(host.manifests().empty())
+    if(host.manifests().size() <= (game.empty() ? 0u : 1u))
       throw std::runtime_error("no mods in " + modsDir.string());
     }
 
@@ -147,13 +151,13 @@ Requirements withoutGame(const SavedMods& saved, const Requirements& active, std
   }
 
 // The game binds the components of a world again when it loads it, and they have no migration.
-void checkComponents(const SavedMods& saved, const modkit::ModHost& host, UpgradeReport& report) {
+void checkComponents(const SavedMods& saved, const modkit::ModHost& host, bool withGame, UpgradeReport& report) {
   const auto declared = WorldEntities::declaredComponents(host);
   if(saved.components.empty() && !declared.empty())
     report.lines.push_back("  [warn] the mods define components, and this save has no worlds to compare them with: "
                            "check a save of the game");
   const auto problem = [&](const std::string& key, const char* what) {
-    if(!saved.isGame(std::string(modkit::ContentRegistry::namespaceOf(key))))
+    if(withGame || !saved.isGame(std::string(modkit::ContentRegistry::namespaceOf(key))))
       report.problems.push_back("The game will not load this save: component " + key + what);
     };
   for(const auto& [world, was] : saved.components) {
@@ -212,7 +216,7 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
     if(!saved.isGame(m.id))
       lines.push_back("  " + m.id + " " + m.version + ", state schema " + std::to_string(m.stateSchema));
 
-  Session session(modsDir);
+  Session session(modsDir, game);
   std::set<std::string> migrations;
   const auto active = WorldEntities::packageRequirements(modsDir, game, &migrations);
   std::vector<std::string> unknown;
@@ -229,7 +233,7 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
   for(const auto& key : unknown)
     lines.push_back("  [warn] " + key + " of the save is not in the mods: it belongs to the game, or the update removed "
                     "it and the game will not load the save. Name the game with --game to know");
-  checkComponents(saved, session.host, report);
+  checkComponents(saved, session.host, !game.empty(), report);
   if(!report.problems.empty())
     return;
 
@@ -255,7 +259,7 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
     }
 
   const auto converted = session.save(active);
-  Session again(modsDir);
+  Session again(modsDir, game);
   again.load(converted);
   for(const auto& m : session.host.manifests())
     if(again.host.stateStore().serializeModJson(m.id) != state.serializeModJson(m.id))
