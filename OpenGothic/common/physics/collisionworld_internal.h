@@ -4,6 +4,7 @@
 #include "dynamicworld.h"
 #include "physicvbo.h"
 #include "ragdoll.h"
+#include "shadowbodygrid.h"
 
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -615,6 +616,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     std::vector<MeleeBodyCapsule> capsules;
     JPH::AABox bounds;
     uint64_t serial = 0; // MeleeShadowBody::serial of the capsules held
+    uint64_t publishOrder = 0;
     };
   struct ShadowBlade {
     const Npc* owner = nullptr;
@@ -631,7 +633,15 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     };
   std::vector<ShadowBody> shadowBodies;
   std::unordered_map<const Npc*,size_t> shadowBodySlots; // owner: its index in shadowBodies
+  ShadowBodyGrid shadowBodyGrid;
+  uint64_t nextShadowBodyOrder = 0;
   std::vector<ShadowBlade> shadowBlades;
+  std::unordered_map<const Npc*,size_t> shadowBladeSlots; // owner: its index in shadowBlades
+  std::vector<size_t> shadowCandidateScratch;
+  uint64_t shadowGridUpdates = 0;
+  uint64_t shadowGridSlotVisits = 0;
+  uint64_t shadowSubstepCandidateChecks = 0;
+  uint64_t shadowRemoveReindexSteps = 0;
   std::mutex shadowMutex;
   std::atomic<bool> hasShadowBlades{false};
   int meleeSubsteps=0;
@@ -648,4 +658,49 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<MeleeStep> meleeSteps;
   std::string meleeOutput;
   float meleeDiagnosticMs=0;
+  };
+
+struct MeleeShadowContractAccess final {
+  static const ShadowBodyGrid& shadowBodyGrid(const CollisionWorld& world) {
+    return world.impl->shadowBodyGrid;
+    }
+  static ShadowBodyGrid& shadowBodyGrid(CollisionWorld& world) {
+    return world.impl->shadowBodyGrid;
+    }
+  static const std::vector<CollisionWorld::Impl::ShadowBody>& shadowBodies(const CollisionWorld& world) {
+    return world.impl->shadowBodies;
+    }
+  static const std::unordered_map<const Npc*,size_t>& shadowBodySlots(const CollisionWorld& world) {
+    return world.impl->shadowBodySlots;
+    }
+  static const std::unordered_map<const Npc*,size_t>& shadowBladeSlots(const CollisionWorld& world) {
+    return world.impl->shadowBladeSlots;
+    }
+  static const std::vector<CollisionWorld::Impl::ShadowBlade>& shadowBlades(const CollisionWorld& world) {
+    return world.impl->shadowBlades;
+    }
+  static uint64_t nextShadowBodyOrder(const CollisionWorld& world) {
+    return world.impl->nextShadowBodyOrder;
+    }
+  static uint64_t shadowGridUpdates(const CollisionWorld& world) {
+    return world.impl->shadowGridUpdates;
+    }
+  static uint64_t shadowGridSlotVisits(const CollisionWorld& world) {
+    return world.impl->shadowGridSlotVisits;
+    }
+  static uint64_t shadowSubstepCandidateChecks(const CollisionWorld& world) {
+    return world.impl->shadowSubstepCandidateChecks;
+    }
+  static uint64_t shadowRemoveReindexSteps(const CollisionWorld& world) {
+    return world.impl->shadowRemoveReindexSteps;
+    }
+  static void resetCounters(CollisionWorld& world) {
+    world.impl->shadowGridUpdates = 0;
+    world.impl->shadowGridSlotVisits = 0;
+    world.impl->shadowSubstepCandidateChecks = 0;
+    world.impl->shadowRemoveReindexSteps = 0;
+    }
+  static void stepShadowBlades(CollisionWorld& world, float fraction, bool bodiesLocked = false) {
+    world.stepShadowBlades(fraction, bodiesLocked);
+    }
   };
