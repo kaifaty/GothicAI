@@ -92,5 +92,4 @@
 		int32_t inv_rot_z;
 		int32_t inv_animate;
 
-		bool operator==(const ItemRecord&) const = default;
 	};

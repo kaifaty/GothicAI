@@ -568,6 +568,35 @@ Npc* ModGameRules::findNpc(NpcRecord* npc) {
   return nullptr;
   }
 
+namespace {
+
+bool itemRecordsEqual(const ItemRecord& a, const ItemRecord& b) {
+  return a.id == b.id && a.hp == b.hp && a.hp_max == b.hp_max && a.main_flag == b.main_flag &&
+         a.flags == b.flags && a.weight == b.weight && a.value == b.value &&
+         a.damage_type == b.damage_type && a.damage_total == b.damage_total &&
+         a.wear == b.wear && a.nutrition == b.nutrition &&
+         a.magic == b.magic && a.on_equip == b.on_equip && a.on_unequip == b.on_unequip &&
+         a.owner == b.owner && a.owner_guild == b.owner_guild && a.disguise_guild == b.disguise_guild &&
+         a.visual_skin == b.visual_skin && a.material == b.material &&
+         a.munition == b.munition && a.spell == b.spell && a.range == b.range && a.mag_circle == b.mag_circle &&
+         a.inv_zbias == b.inv_zbias && a.inv_rot_x == b.inv_rot_x && a.inv_rot_y == b.inv_rot_y &&
+         a.inv_rot_z == b.inv_rot_z && a.inv_animate == b.inv_animate &&
+         std::equal(std::begin(a.damage), std::end(a.damage), std::begin(b.damage)) &&
+         std::equal(std::begin(a.protection), std::end(a.protection), std::begin(b.protection)) &&
+         std::equal(std::begin(a.cond_atr), std::end(a.cond_atr), std::begin(b.cond_atr)) &&
+         std::equal(std::begin(a.cond_value), std::end(a.cond_value), std::begin(b.cond_value)) &&
+         std::equal(std::begin(a.change_atr), std::end(a.change_atr), std::begin(b.change_atr)) &&
+         std::equal(std::begin(a.change_value), std::end(a.change_value), std::begin(b.change_value)) &&
+         std::equal(std::begin(a.on_state), std::end(a.on_state), std::begin(b.on_state)) &&
+         std::equal(std::begin(a.count), std::end(a.count), std::begin(b.count)) &&
+         a.name == b.name && a.name_id == b.name_id &&
+         a.visual == b.visual && a.visual_change == b.visual_change &&
+         a.effect == b.effect && a.scheme_name == b.scheme_name && a.description == b.description &&
+         std::equal(std::begin(a.text), std::end(a.text), std::begin(b.text));
+  }
+
+} // namespace
+
 std::shared_ptr<ItemInstance> ModGameRules::getOrCreateItemTemplate(uint32_t key) {
   if(auto it = itemTemplateCache.find(key); it != itemTemplateCache.end())
     return it->second;
@@ -626,7 +655,7 @@ auto ModGameRules::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std:
   kind = symbol;
   fin.readItem(loadItemScratch);
   auto tmpl = getOrCreateItemTemplate(symbol);
-  if(static_cast<const ItemRecord&>(*tmpl) == loadItemScratch)
+  if(itemRecordsEqual(static_cast<const ItemRecord&>(*tmpl), loadItemScratch))
     return tmpl;
   auto rec = std::make_shared<ItemInstance>();
   static_cast<ItemRecord&>(*rec) = loadItemScratch;
