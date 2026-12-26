@@ -2387,7 +2387,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
   std::vector<modkit::EntityId> ids;
   npcs.reserve(kCount);
   ids.reserve(kCount);
-  const Tempest::Vec3 farPos = hero->position() + Tempest::Vec3{9000.f, 0.f, 9000.f};
+  const Tempest::Vec3 farPos = hero->position() + Tempest::Vec3{20000.f, 0.f, 20000.f};
 
   for(size_t i = 0; i < kCount; ++i) {
     const float col = float(i % 20) * 120.f;
@@ -2397,6 +2397,7 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
     if(n == nullptr)
       return;
     n->setProcessPolicy(NpcProcessPolicy::AiFar2);
+    n->setSimTierOverride(NpcSimTier::Simplified);
     n->setPerceptionEnable(PERC_ASSESSPLAYER, 101);
     n->setPerceptionEnable(PERC_ASSESSDAMAGE, 202);
     n->setTalentSkill(TALENT_1H, 1);
