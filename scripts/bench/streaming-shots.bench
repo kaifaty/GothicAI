@@ -1,5 +1,5 @@
 # Fixed performance viewpoints for Claude's comparison on Mac.
-# Run with OPENGOTHIC_VOB_STREAMING=0 and =1; wait for Far and texture publication.
+# Compare default streaming with OPENGOTHIC_STREAMING=0 for the entire world.
 # Deterministic: the world stands still while `streaming wait` waits, then takes 16 fixed steps
 # from fresh TAA, SSAO and active probe GI histories. Compare the four waited shots as RGBA.
 seed 73013

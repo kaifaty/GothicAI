@@ -392,7 +392,7 @@ void staticComponents(const fs::path& root) {
   )");
   writeText(dir/"world.json",json);
   writeStandalone(dir,"harbour",dir/"entities");
-  StaticObjects objects(Catalogue::open(dir/"entities",manifest),true,true,false);
+  StaticObjects objects(Catalogue::open(dir/"entities",manifest),true,false);
   CookedSet set;
   set.source=manifest.source;
   set.index=dir/"chunks.wci";

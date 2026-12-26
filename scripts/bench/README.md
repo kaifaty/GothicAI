@@ -333,6 +333,15 @@ The two passes use 500 cm/s (run) and 2000 cm/s (fly), with ten seconds to settl
 It records no video. Each pass waits for all desired Near/Far chunks before measuring;
 Outside chunks can be released along the route.
 
+When recording a route with `rec`, compare positions in `metrics.csv` from the
+`route_start` frame up to **but excluding** the `route_end` frame in the same segment.
+[The route controller](../../OpenGothic/common/testbench_loop.cpp) holds the final
+waypoint for one update, then restores the previous control mode on `route_end`.
+Compare elapsed simulation time relative to the start as well as frame numbers.
+At 2000 cm/s a 1 ms difference accounts for 2 cm of travel. To check the return
+to gameplay, keep recording for five seconds after the route and report the
+first free position, body state (`bs`) and settled position separately.
+
 `scripts/bench.sh streaming-flythrough` starts a fresh `NEWWORLD`, selects `quiet` on Ryzen,
 and enables frame profiling only for this bench's build. Output `frameprofile.csv` contains
 submitted frame intervals; `streaming.csv` contains residency update/work times, per-chunk
@@ -371,8 +380,8 @@ and all desired Near/Far chunks are published (default timeout 60000 real millis
 The wait also includes static vob views. The disabled-streaming path is already ready.
 `streaming-shots` ends with `perf-market-teleport.png`: after one update beyond the city's Far
 range, it captures the first frame back in the market without waiting for Far publication.
-Use `OPENGOTHIC_VOB_STREAMING=0` and `=1` to compare static vob residency. Claude compares
-the resulting frames on Mac.
+Compare the default run with `OPENGOTHIC_STREAMING=0` for whole-world residency.
+Use the same views and frame timing in both runs.
 
 `streaming-shots-low-sun` takes the four views of `streaming-shots` at 20:30 (the sun 12.6° high in the west) and
 the island view again at 6:00 (15° in the east), as `low-sun-*`, for the ray scene with the landscape by chunks: the
