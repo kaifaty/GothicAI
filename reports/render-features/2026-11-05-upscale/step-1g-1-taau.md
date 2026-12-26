@@ -333,6 +333,24 @@ What I see in the middle of the third and fourth laps; viewpoint:
 - **The fire is sharp,** it's like the second round, the camera is there, and the editing doesn't touch it.
 - **The edges of the hero, the lantern and the signage are clean,** the trail behind the coming hero on a scale of 100 % is not visible. The dotted contour at the legs, which was in the third circle when increased, in the fourth there is no; the edge of the legs with an increase in 2× step.
 
+## Needles and the close uncovering test (2026-12-26)
+
+Near spruce needles in the wind broke into dots at 2/3. The cause is the test of 2026-12-04 that finds teeth uncovered by a parting lip: a point only 0.2-0.8 % of the depth nearer in the previous frame, with a motion 0.06-0.25 px different, counts as an occluder, and so does any motion borrowed from a neighbour. Needles lie millimetres apart and each sways in its own way, so they met it in every frame and lost their history. Without wind and with a still camera the same view was whole.
+
+The test now skips leaves, needles and grass. `taau_foliage.frag` copies their mark out of the G-buffer before the water pass clears it. A surface that is clearly nearer still hides them, as before 2026-12-04.
+
+Clips in lockstep at 30 fps on RTX 3080, 2560x1440. Flicker is the mean change between frames relative to brightness:
+
+| View | 100 % | 2/3 before | 2/3 now | 50 % now |
+|---|---:|---:|---:|---:|
+| Inside the forest, wind | 5.0 % | 6.2 % | 4.7 % | 4.5 % |
+| Run through the forest | 23.9 % | 35.4 % | 29.6 % | 29.9 % |
+| Forest edge | 0.7 % | 1.0 % | 0.4 % | 0.4 % |
+
+- **Lips:** on a talking face (Xardas, 210 frames) 0.001 % of the pixels around the mouth differ from the rule before this change by more than 12 of 255. With the test removed for everything it is 0.53 %.
+- **Price:** 10.1 ms of GPU inside the forest at 2/3, against 10.2 before.
+- **Left:** in a run the flicker is still above 100 %, and at 50 % a grid of dots stays on the ground and at the water.
+
 ## Outstanding work
 
 - **The edge of the moving figure with 50 %** steps with increase (section "Fourth circle"). FSR 2 gathers a new frame on Lanzos from nine samples; it would have made us a smoother edge, not checked.
