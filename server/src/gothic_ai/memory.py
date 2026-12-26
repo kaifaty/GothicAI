@@ -330,13 +330,25 @@ class MemoryStore:
         the names were joined covers its own name only: it stands beside the others until the next one."""
         found = sorted((row[0], name, row) for name in names if (row := self._last_summary(branch, name)))
         joint = next((row for _, _, row in reversed(found) if row[3] == PERSON), None)
-        covered = dict.fromkeys(names, joint[2] if joint is not None else 0)
         texts = [joint[1]] if joint is not None else []
-        for seq, name, (_, text, covers, _) in found:
-            if joint is None or seq > joint[0]:
-                texts.append(text)
-                covered[name] = max(covered[name], covers)
-        return "\n\n".join(texts), covered
+        texts += [row[1] for seq, _, row in found if joint is None or seq > joint[0]]
+        return "\n\n".join(texts), self._covered(branch, names)
+
+    def _covered(self, branch: str, names: tuple[str, ...]) -> dict[str, int]:
+        """For each name the last message folded into any summary so far. A joint summary may cover less than
+        an earlier one did: it folds in the older messages of another name, which were still in mind."""
+        covered = dict.fromkeys(names, 0)
+        for s_branch, lo, hi in self._lineage_slices(branch):
+            rows = self._db.execute(
+                "SELECT npc, role, MAX(covers) FROM events "
+                f"WHERE branch=? AND kind='summary' AND npc IN ({','.join('?' * len(names))}) "
+                "AND seq>? AND seq<=? GROUP BY npc, role",
+                (s_branch, *names, lo, hi),
+            ).fetchall()
+            for name, role, covers in rows:
+                for folded in names if role == PERSON else (name,):
+                    covered[folded] = max(covered[folded], int(covers or 0))
+        return covered
 
     def load(self, branch: str, npc: str) -> NpcMemory:
         mem = NpcMemory()

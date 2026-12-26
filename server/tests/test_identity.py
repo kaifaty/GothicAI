@@ -366,6 +366,15 @@ async def test_recall_reaches_a_summarized_talk_newer_than_one_still_in_mind(sem
         later = await dialogue._recall(conv, "дракон")
     assert "дракон живёт в горах" in found and "привет" not in found
     assert "дракон живёт в горах" in later and "привет, дракон" in later
+    # what the city's own summary holds does not come back as a fresh message, here or after a load
+    old.ensure_branch("B", "A", old.head("A"))
+    for branch in "AB":
+        loaded = old.load(branch, VALLEY)
+        assert (loaded.summary, loaded.summary_seq, _contents(loaded)) == (
+            "Ясно.", conv.memory.summary_seq, _contents(conv.memory))
+    # a load from before the city was summarized knows nothing of that summary
+    old.ensure_branch("C", "A", 2)
+    assert _contents(old.load("C", VALLEY)) == ["привет, дракон", "дракон живёт в горах"]
 
 
 def test_fame_seen_or_heard_elsewhere_is_known():
