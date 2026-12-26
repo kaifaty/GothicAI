@@ -423,6 +423,8 @@ namespace PhysicsContract {
       auto rest=at(0,0,0);
       rest.translate(spot(60));
       rest.rotateOX(real(0,360));rest.rotateOY(real(0,360));rest.rotateOZ(real(0,360));
+      if(round%2!=0)
+        rest.scale(real(.4f,2),real(.4f,2),real(.4f,2));
       // a grip that moves up to a metre while the blade turns, longer or shorter in time
       const auto grip=spot(90);
       const auto turned=[&](const Tempest::Vec3& from) { return MeleeBladeSegment{from,from+Tempest::Vec3::normalize(spot(1)+Tempest::Vec3{0,.01f,0})*90.f,{0,0,1},2.f}; };
@@ -466,6 +468,14 @@ namespace PhysicsContract {
     const auto along=ItemWakeTurn::of(way,at(0,0,0),box),across=ItemWakeTurn::of(way,turned,box);
     require(!along.met && across.met && !across.beside,"the way must be compared with the Item as it lies");
     const auto later=ItemWakeTurn::of({way+1,1},turned,box),near=ItemWakeTurn::of(way,at(0,0,18),box),earlier=ItemWakeTurn::of(way,at(-60,0,30),box);
+    // A small Item: the weapon keeps its thickness. A stick: its hull is 2 cm longer than the mesh.
+    const Tempest::Vec3 cube[]={{-20,-20,-20},{20,20,20}}, stick[]={{-40,-1,-1},{40,1,1}};
+    auto small=at(0,0,0);
+    small.scale(.5f,.5f,.5f);
+    const ItemWakeStroke over{{0,11.9f,-50},{0,11.9f,50},2.5f}, past{{0,14,-50},{0,14,50},2.5f}, end{{41.5f,0,-50},{41.5f,0,50},0};
+    const auto touched=ItemWakeTurn::of({&over,1},small,cube),missed=ItemWakeTurn::of({&past,1},small,cube);
+    require(touched.met && !touched.beside && (!missed.met || missed.beside),"the thickness of a weapon must be taken in the scale of the Item");
+    require(ItemWakeTurn::of({&end,1},at(0,0,0),stick).met,"the larger hull of a thin Item must be on the way too");
     require(later.met && near.met && near.beside && earlier<across && across<near,"who is met earlier comes first, a box body beside the way last");
     }
 

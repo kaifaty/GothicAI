@@ -17,11 +17,15 @@ struct ItemWakeStroke final {
 // The turn of a resting Item for a body when a weapon passes: who is met earlier gets it first, whatever the order the
 // Items lie in the index. Bodies are few in a step, so an Item off the way takes none.
 struct ItemWakeTurn final {
-  static constexpr float Slack     = 1.f;  // cm, a native hull is a little larger than its mesh
-  static constexpr float MinExtent = 15.f; // cm, half the least side of a box body (DynamicWorld::addDynamicObj)
+  // All in centimetres of the Item itself: its body is scaled with the mesh.
+  static constexpr float Slack     = 1.f;  // the native hull of an Item that is not thin is larger than the mesh by this
+  // A thin one is inflated to an inner radius of 3 cm (DynamicWorld::itemHullShape). Padding by p adds at least 1.6p to
+  // the width in any direction, and the centre of mass is at least a quarter of the width inside: 7.5 cm are enough.
+  static constexpr float ThinSlack = 8.f;
+  static constexpr float MinExtent = 15.f; // half the least side of a box body (DynamicWorld::addDynamicObj)
 
   bool          met    = false; // on the way at all
-  bool          beside = false; // only a box body, larger than the mesh, could be on it
+  bool          beside = false; // not the mesh, only a body larger than it could be on the way
   float         when   = 0;     // the number of the stroke and the part of it before the Item
   Tempest::Vec3 at;
 
@@ -34,15 +38,23 @@ struct ItemWakeTurn final {
     ItemWakeTurn ret;
     ret.at = {item.at(3,0),item.at(3,1),item.at(3,2)};
     item.inverse();
+    // How far a world centimetre reaches along each axis of the Item: a small Item meets a weapon that looks thicker.
+    const auto reach = [&](int axis) {
+      return Tempest::Vec3(item.at(0,axis),item.at(1,axis),item.at(2,axis)).length();
+      };
+    const Tempest::Vec3 unit{reach(0),reach(1),reach(2)};
     const auto mid  = (box[0]+box[1])*.5f;
     const auto half = (box[1]-box[0])*.5f;
-    const Tempest::Vec3 body{std::max(half.x,MinExtent),std::max(half.y,MinExtent),std::max(half.z,MinExtent)};
+    const auto grown = [&](float slack, float least) {
+      return Tempest::Vec3{std::max(half.x+slack,least),std::max(half.y+slack,least),std::max(half.z+slack,least)};
+      };
+    const auto mesh = grown(Slack,0), body = grown(ThinSlack,MinExtent+Slack);
     for(const bool beside:{false,true})
       for(size_t i=0; i<way.size(); ++i) {
         auto from = way[i].from, to = way[i].to;
         item.project(from);
         item.project(to);
-        const float entry = enters(from-mid,to-mid,beside ? body : half,way[i].radiusCm+Slack);
+        const float entry = enters(from-mid,to-mid,(beside ? body : mesh)+unit*way[i].radiusCm);
         if(entry<=1.f) {
           ret.met    = true;
           ret.beside = beside;
@@ -55,9 +67,9 @@ struct ItemWakeTurn final {
 
   private:
     // the part of the way before a box around zero, more than one: past it
-    static float enters(const Tempest::Vec3& from, const Tempest::Vec3& to, const Tempest::Vec3& half, float grow) {
+    static float enters(const Tempest::Vec3& from, const Tempest::Vec3& to, const Tempest::Vec3& half) {
       constexpr float Past = std::numeric_limits<float>::infinity();
-      const float a[] = {from.x,from.y,from.z}, b[] = {to.x,to.y,to.z}, h[] = {half.x+grow,half.y+grow,half.z+grow};
+      const float a[] = {from.x,from.y,from.z}, b[] = {to.x,to.y,to.z}, h[] = {half.x,half.y,half.z};
       float first=0, last=1;
       for(int i=0; i<3; ++i) {
         const float d = b[i]-a[i];

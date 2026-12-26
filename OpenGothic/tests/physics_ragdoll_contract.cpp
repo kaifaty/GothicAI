@@ -1,6 +1,7 @@
 #include "asset/fromzenkit.h"
 #include "baseimport.h"
 #include "commandline.h"
+#include "physics/itemwakepath.h"
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
@@ -37,6 +38,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -889,6 +891,23 @@ void testItemMassImpulseAndWake() {
     for(int r=0;r<4;++r)
       exact(small.matrix().at(c,r),settled.at(c,r),"a sleeping item hull must retain its exact transform");
   near(oldSmall.mass(),.02f*.04f*.06f*700.f,.000001f,"item_hulls=0 must retain even a sub-fifty-gram legacy mass");
+  // Who may be on the way of a weapon is told without the hull: no thin Item may be larger than that allows.
+  std::mt19937 thinRng(2403);
+  float widest=0;
+  for(int i=0;i<300;++i) {
+    const auto real=[&](float lo,float hi) { return lo+(hi-lo)*float(uint32_t(thinRng()%10001u))/10000.f; };
+    auto thin=tetrahedron(1);
+    const float thick=real(0,2),wide=real(.2f,8),lengthwise=real(10,120);
+    for(auto& point:thin.positions)
+      point={real(-lengthwise,lengthwise),real(-wide,wide),real(-thick,thick)};
+    const std::string visual="CONTRACT_THIN_"+std::to_string(i)+".MRM";
+    ProtoMesh thinProto(PackedMesh(thin,PackedMesh::PK_Visual),visual);
+    const auto& thinHull=world.itemHullShape(thinProto,visual);
+    if(thinHull.shape!=nullptr)
+      widest=std::max(widest,1.f+thinHull.extraPaddingCm);
+    }
+  std::printf("Thin item hulls: up to %.2f cm larger than the mesh\n",double(widest));
+  require(widest>3.f && widest<=ItemWakeTurn::ThinSlack,"a thin Item must not be larger than the way of a weapon allows for");
   auto triangle=tetrahedron(1);
   triangle.positions.resize(3);
   triangle.sub_meshes[0].wedges.resize(3);
