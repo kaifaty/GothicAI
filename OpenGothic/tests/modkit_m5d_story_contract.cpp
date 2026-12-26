@@ -1453,7 +1453,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     Item* bow = guard->addItem(*bowOpt, 1);
     CHECK(bow != nullptr);
     if(bow != nullptr) {
-      bow->handle().munition = int32_t(*arrowOpt);
+      bow->mutableHandle().munition = int32_t(*arrowOpt);
       guard->useItem(*bowOpt, Item::NSLOT, true);
       CHECK(guard->currentRangedWeapon() != nullptr);
       guard->setTarget(hero);
@@ -1469,17 +1469,17 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
       CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
       CHECK(guard->itemCount(*arrowOpt) == 15);
       // Mission ammo is never replenished
-      bow->handle().munition = int32_t(*qArrowOpt);
+      bow->mutableHandle().munition = int32_t(*qArrowOpt);
       CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
       CHECK(guard->itemCount(*qArrowOpt) == 0);
-      bow->handle().munition = int32_t(*arrowOpt);
+      bow->mutableHandle().munition = int32_t(*arrowOpt);
       guard->unequipItem(*bowOpt);
       }
 
     Item* cbow = guard->addItem(*cbowOpt, 1);
     CHECK(cbow != nullptr);
     if(cbow != nullptr) {
-      cbow->handle().munition = int32_t(*boltOpt);
+      cbow->mutableHandle().munition = int32_t(*boltOpt);
       guard->useItem(*cbowOpt, Item::NSLOT, true);
       CHECK(guard->itemCount(*boltOpt) == 0);
       CHECK(rules->invokeState(guard, hero, nullptr, atkLoop) == 0);
@@ -1491,7 +1491,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     Item* heroBow = hero->addItem(*bowOpt, 1);
     CHECK(heroBow != nullptr);
     if(heroBow != nullptr) {
-      heroBow->handle().munition = int32_t(*arrowOpt);
+      heroBow->mutableHandle().munition = int32_t(*arrowOpt);
       hero->useItem(*bowOpt, Item::NSLOT, true);
       hero->setTarget(guard);
       CHECK(hero->itemCount(*arrowOpt) == 0);

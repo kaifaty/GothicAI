@@ -151,7 +151,7 @@ uint32_t WorldObjects::itmId(const void* ptr) const {
   if(ptr == nullptr)
     return uint32_t(-1);
   for(size_t i = 0; i < itemArr.size(); ++i)
-    if(&itemArr[i]->handle() == ptr)
+    if(itemArr[i].get() == ptr || &itemArr[i]->handle() == ptr)
       return static_cast<uint32_t>(i);
   return uint32_t(-1);
   }

@@ -1948,7 +1948,7 @@ class NpcLogicalStateContract final {
         if(itemGoal) {
           item=gothic.world()->addItem(gothic.world()->rules().findSymbolIndex("ItMi_Gold"),goal->groundPos);
           expect(item!=nullptr,"graph item save/load creates a real world target");
-          itemId=gothic.world()->itmId(&item->handle());
+          itemId=gothic.world()->itmId(item);
           moving->aiPush(AiQueue::aiGotoItem(*item));
           } else {
           moving->aiPush(AiQueue::aiGoToPoint(*goal));
@@ -2409,7 +2409,7 @@ int main(int argc,const char** argv) {
       auto* weapon=source.activeWeapon();
       const auto savedWeaponMask=weapon!=nullptr ? weapon->handle().damage_type : 0;
       source.handle().damage_type=64;
-      if(weapon!=nullptr) weapon->handle().damage_type=64;
+      if(weapon!=nullptr) weapon->mutableHandle().damage_type=64;
       source.handle().attribute[ATR_DEXTERITY]=17;
       std::fill(std::begin(source.handle().damage),std::end(source.handle().damage),0);
       std::fill(std::begin(source.handle().protection),std::end(source.handle().protection),0);
@@ -2458,7 +2458,7 @@ int main(int argc,const char** argv) {
              "fall damage rules retain the selected NPC, guild and speed");
       source.handle()=savedSource;
       target->handle()=savedTarget;
-      if(weapon!=nullptr) weapon->handle().damage_type=savedWeaponMask;
+      if(weapon!=nullptr) weapon->mutableHandle().damage_type=savedWeaponMask;
       expect(std::abs(rules.meleeMultiplier(200.f,100.f,1.f,90.f,1)-.9f)<.00001f,
              "melee multiplier rules preserve speed, blade geometry and target index");
       expect(rules.vanillaChance(60,0.f)==100 && rules.vanillaChance(60,750.f)==80 &&

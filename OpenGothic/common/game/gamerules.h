@@ -70,8 +70,10 @@ class GameRules {
     virtual void     detachNpc(const std::shared_ptr<NpcRecord>& npc, Npc& owner) = 0;
     virtual Npc*     findNpc(NpcRecord* npc) = 0;
     virtual auto     createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> = 0;
+    // Read-only query record: may return a shared immutable template; callers must not mutate it in place.
     virtual auto     createItem(size_t instance) -> std::shared_ptr<ItemRecord> = 0;
     virtual auto     loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> = 0;
+    virtual auto     cloneItem(const ItemRecord& src, Item& owner, uint32_t kind) -> std::shared_ptr<ItemRecord> = 0;
     virtual void     attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) = 0;
     virtual void     setInstanceNPC(std::string_view name, Npc& npc) = 0;
     virtual void     setInstanceItem(Npc& holder, size_t itemId) = 0;
