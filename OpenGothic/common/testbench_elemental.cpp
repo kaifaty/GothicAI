@@ -99,7 +99,7 @@ bool elementalCommand(const std::vector<std::string>& a, World& w) {
       wv->envField().clear();
       }
     if(w.physic() != nullptr)
-      w.physic()->clearElemental(true);
+      w.physic()->clearElemental();
     return true;
     }
   if(a[1] == "stats") {

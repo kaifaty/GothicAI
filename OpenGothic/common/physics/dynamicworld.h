@@ -870,8 +870,8 @@ class DynamicWorld final {
       };
     void           tickElemental(ElementalField& field, float dtSec,
                                  const Tempest::Vec3& observerPos, bool hasObserver = true);
-    // melted: the ice is gone with its colliders, and what lay on it falls; otherwise the slabs come back with the next tick.
-    void           clearElemental(bool melted = false);
+    void           clearElemental();
+    void           releaseIceLoads();
     ElementalStats elementalStats() const;
     bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
 

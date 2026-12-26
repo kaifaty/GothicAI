@@ -42,20 +42,19 @@ bool outsideField(const Tempest::Matrix4x4& m, const Tempest::Vec3 (&bounds)[2],
 
 } // namespace
 
-void DynamicWorld::ElementalState::IceSlab::melt(CollisionWorld& world) const {
-  constexpr float half = kIceHalfExtentM * 100.f, height = kIceHalfHeightM * 100.f;
-  const auto at = body->position();
-  world.releaseLoad(at - Tempest::Vec3(half, 0.f, half), at + Tempest::Vec3(half, height + 5.f, half));
-  }
-
 void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
                                  const Tempest::Vec3& observerPos, bool hasObserver) {
   const bool fieldEmpty = field.empty();
-  if(fieldEmpty && elemental)
-    elemental->frozen.clear();
+  if(elemental != nullptr) {
+    elemental->observer    = observerPos;
+    elemental->hasObserver = hasObserver;
+    if(fieldEmpty)
+      elemental->frozen.clear();
+    }
   if(!ElementalCfg::enabled()) {
     if(elemental != nullptr && (!elemental->iceSlabs.empty() || elemental->burningProps != 0u || elemental->frozenProps != 0u))
-      clearElemental(true);
+      clearElemental();
+    releaseIceLoads();
     return;
     }
   if(fieldEmpty) {
@@ -63,6 +62,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
       return;
     if(elemental->iceSlabs.empty() && elemental->burningProps == 0u && elemental->frozenProps == 0u) {
       elemental->lastTickUs = 0u;
+      releaseIceLoads();
       return;
       }
     }
@@ -200,10 +200,7 @@ void DynamicWorld::updateIceSlabs() {
   bool slabsChanged = false;
   for(auto it = elemental->iceSlabs.begin(); it != elemental->iceSlabs.end();) {
     if(!isDesired(it->first)) {
-      // A slab is also taken away far from the observer: there the ice is still seen, and the load waits for it.
-      const auto same = [&](const ElementalField::FrozenCell& fc) { return ElementalField::packKey(fc.ix, fc.iz) == it->first; };
-      if(std::none_of(frozenCells.begin(), frozenCells.end(), same))
-        it->second.melt(*world);
+      elemental->iceLoads.emplace(it->first, it->second.body->position());
       it = elemental->iceSlabs.erase(it);
       slabsChanged = true;
       } else {
@@ -276,23 +273,42 @@ void DynamicWorld::updateIceSlabs() {
       body->setLabel("elemental_ice_slab");
       body->setPayload(nullptr, P_IceSlab);
       elemental->iceSlabs.emplace(key, ElementalState::IceSlab{std::move(body), waterY});
+      elemental->iceLoads.erase(key);
       slabsChanged = true;
       }
     }
 
   if(slabsChanged)
     world->bumpGeometryEpoch();
+  releaseIceLoads();
   }
 
-void DynamicWorld::clearElemental(bool melted) {
+void DynamicWorld::releaseIceLoads() {
+  if(elemental == nullptr)
+    return;
+  constexpr float half = kIceHalfExtentM * 100.f, height = kIceHalfHeightM * 100.f;
+  // A cell less than the slabs have: one that is to come back is there before its load is asked.
+  constexpr float reach = kObserverRadiusCm - ElementalCfg::CellSizeCm;
+  for(auto it = elemental->iceLoads.begin(); it != elemental->iceLoads.end();) {
+    const auto at   = it->second;
+    const auto away = at - elemental->observer;
+    if((elemental->hasObserver && away.x * away.x + away.z * away.z > reach * reach) || !terrainReady(at, at)) {
+      ++it;
+      continue;
+      }
+    world->releaseLoad(at - Tempest::Vec3(half, 0.f, half), at + Tempest::Vec3(half, height + 5.f, half));
+    it = elemental->iceLoads.erase(it);
+    }
+  }
+
+void DynamicWorld::clearElemental() {
   if(clothWorld != nullptr)
     clothWorld->clearElementalField();
   if(elemental != nullptr) {
     const bool hadSlabs = !elemental->iceSlabs.empty();
     elemental->frozen.clear();
-    if(melted)
-      for(const auto& slab : elemental->iceSlabs)
-        slab.second.melt(*world);
+    for(const auto& slab : elemental->iceSlabs)
+      elemental->iceLoads.emplace(slab.first, slab.second.body->position());
     elemental->iceSlabs.clear();
     elemental->noSlab.clear();
     elemental->burningProps = 0u;

@@ -1919,7 +1919,7 @@ void CollisionWorld::wakeReleasedLoads() {
   for(size_t i=0; i<releasedLoads.size() && i<Loads && created<Bodies; ++i) {
     auto& load = releasedLoads[i];
     if(itemWake && itemWakeCallback)
-      created += itemWakeCallback(load.min-Tempest::Vec3(50),load.max+Tempest::Vec3(50),Bodies-created);
+      created += itemWakeCallback(load.min-Tempest::Vec3(50),load.max+Tempest::Vec3(50),{},Bodies-created);
     interface.ActivateBodiesInAABox(JPH::AABox(toMeters(load.min),toMeters(load.max)),{},{});
     if(created<Bodies || ++load.tries>=Tries)
       ++done; // otherwise more Items may lie there
@@ -2829,7 +2829,7 @@ void CollisionWorld::setRagdollBirthGuardEnabled(bool enabled) {
     }
   }
 
-void CollisionWorld::setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback) {
+void CollisionWorld::setItemWakeCallback(ItemWake callback) {
   itemWakeCallback=std::move(callback);
   }
 

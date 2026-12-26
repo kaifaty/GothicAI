@@ -295,8 +295,8 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
   if(owner!=nullptr) {
     if(Settings::exists())
       Settings::inst().onSettingsChanged.bind(bodies.get(),&WorldBodies::onSettingsChanged);
-    world->setItemWakeCallback([owner](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
-      return owner->wakeItems(min,max,budget);
+    world->setItemWakeCallback([owner](const Tempest::Vec3& min,const Tempest::Vec3& max,std::span<const ItemWakeStroke> way,size_t budget) {
+      return owner->wakeItems(min,max,way,budget);
       });
     world->setItemHitCallback([owner](::Item& itm, asset::MaterialGroup mat, float impulse, float mass) {
       owner->itemHit(itm,mat,impulse,mass);

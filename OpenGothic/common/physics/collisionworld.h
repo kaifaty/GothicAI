@@ -31,6 +31,7 @@ class Skeleton;
 class HitZones;
 class Ragdoll;
 class Cloth;
+struct ItemWakeStroke;
 struct MeleeBladeSegment;
 struct MeleeBodyCapsule;
 struct MeleeShadowBody;
@@ -294,11 +295,12 @@ class CollisionWorld final {
     void setRagdollBirthGuardEnabled(bool enabled);
     void setBodyImpactEnabled(bool enabled);
     bool itemWakeEnabled() const { return itemWake; }
-    void setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback);
+    using ItemWake = std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t)>;
+    void setItemWakeCallback(ItemWake callback);
     // A support is gone: what slept on it, with a body or without one, wakes from the next tick on. min, max: its bounds
     // with a little room above. Jolt itself wakes nobody when a body is removed.
     void releaseLoad(const Tempest::Vec3& min, const Tempest::Vec3& max);
-    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
+    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way = {},
                            PhysicsDemand::Site site=PhysicsDemand::Site::current());
     struct WaterBodySnapshot {
       const CollisionBody* body = nullptr;
@@ -549,7 +551,7 @@ class CollisionWorld final {
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;
-    std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> itemWakeCallback;
+    ItemWake itemWakeCallback;
     size_t itemWakeCursor = 0;
     struct ReleasedLoad {
       Tempest::Vec3 min, max;

@@ -13,6 +13,7 @@
 #include "graphics/bounds.h"
 #include "graphics/envfield.h"
 #include "physics/collisionworld.h"
+#include "physics/itemwakepath.h"
 #include "physics/dynamicworld.h"
 #include "physics/elementalfield.h"
 #include "physics/fracture.h"
@@ -375,6 +376,7 @@ void testIceMeltsUnderLoad() {
     freeze(field, {0, 2});
     tick(1);
     check(dyn.elementalStats().iceSlabs == 2u, "only the melted slab is gone");
+    check(still.isSleeping(), "nobody wakes on the next slab");
     check(std::fabs(dyn.landRay({150.f, 150.f, 50.f}, 1000.f).v.y + 400.f) < 1.f, "nothing solid is left where the ice melted");
     check(std::fabs(dyn.landRay({50.f, 150.f, 50.f}, 1000.f).v.y - 2.f) < .1f &&
           std::fabs(dyn.landRay({250.f, 150.f, 50.f}, 1000.f).v.y - 2.f) < .1f, "the next slabs still hold");
@@ -431,46 +433,47 @@ void testIceMeltsUnderLoad() {
     check(sunk.position().y > -40.f && sunk.position().y < -30.f, "a wooden box comes up against the ice from below");
     }
 
-  // Far from the observer a slab has no body, but the ice is still there: its load waits.
-  {
-    DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
-    ElementalField field;
-    freeze(field, {1});
-    dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
-    auto load = dyn.addDynamicObj(place(150.f, 22.f), box, asset::MaterialGroup::WOOD);
-    for(int i = 0; i < 600 && !load.isSleeping(); ++i)
-      dyn.tick(17);
-    for(int i = 0; i < 60; ++i) {
-      dyn.tickElemental(field, 0.016f, {9000.f, 0.f, 50.f}, true);
-      dyn.tick(17);
+  // A slab is also taken away while its ice is there: the observer has left, or a game is loaded and it is made anew. Then
+  // the load sleeps on. It falls when the ice is gone and the observer near, also if it melted while they were away.
+  for(const bool leaves : {true, false})
+    for(const bool melts : {true, false}) {
+      DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
+      ElementalField field;
+      freeze(field, {1});
+      const Vec3 near{150.f, 0.f, 50.f}, far{9000.f, 0.f, 50.f};
+      dyn.tickElemental(field, 0.016f, near, true);
+      auto load = dyn.addDynamicObj(place(150.f, 22.f), box, asset::MaterialGroup::WOOD);
+      for(int i = 0; i < 600 && !load.isSleeping(); ++i)
+        dyn.tick(17);
+      const auto stays = [&](const Vec3& observer) {
+        bool ret = true;
+        for(int i = 0; i < 60; ++i) {
+          dyn.tickElemental(field, 0.016f, observer, true);
+          dyn.tick(17);
+          ret = ret && load.isSleeping() && load.position().y > 21.f;
+          }
+        return ret;
+        };
+      if(leaves) {
+        check(stays(far) && dyn.elementalStats().iceSlabs == 0u, "a load on far ice does not fall through it");
+        if(melts)
+          field.clear();
+        check(stays(far), "far away nothing moves when the ice melts");
+        } else {
+        dyn.clearElemental();
+        if(melts)
+          field.clear();
+        }
+      check(stays(near) != melts, "only ice that has melted lets its load go");
+      check(dyn.elementalStats().iceSlabs == (melts ? 0u : 1u), "ice that is still there gets its slab back");
       }
-    check(dyn.elementalStats().iceSlabs == 0u && load.isSleeping() && load.position().y > 21.f, "a load on far ice does not fall through it");
-    }
-
-  // The slabs are dropped to be made anew (a loaded game), or the ice is taken away for good.
-  for(const bool melted : {false, true}) {
-    DynamicWorld   dyn(nullptr, makeWaterBasinMesh(true));
-    ElementalField field;
-    freeze(field, {1});
-    dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
-    auto load = dyn.addDynamicObj(place(150.f, 22.f), box, asset::MaterialGroup::WOOD);
-    for(int i = 0; i < 600 && !load.isSleeping(); ++i)
-      dyn.tick(17);
-    dyn.clearElemental(melted);
-    if(melted)
-      field.clear();
-    for(int i = 0; i < 60; ++i) {
-      dyn.tick(17);
-      dyn.tickElemental(field, 0.016f, {150.f, 0.f, 50.f}, true);
-      }
-    check(melted ? load.position().y < 15.f : load.position().y > 21.f, "only ice that has melted lets its load fall");
-    }
 
   // Items asleep have no body: they get one, eight a tick.
   {
     CollisionWorld world;
     size_t left = 20, calls = 0;
-    world.setItemWakeCallback([&](const Vec3&, const Vec3&, size_t budget) {
+    world.setItemWakeCallback([&](const Vec3&, const Vec3&, std::span<const ItemWakeStroke> way, size_t budget) {
+      check(way.empty(), "all that lies on the ice wakes, not only what is on a way");
       const size_t made = std::min(left, budget);
       left -= made;
       ++calls;
