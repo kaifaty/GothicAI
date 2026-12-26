@@ -194,12 +194,12 @@ def test_quick_runs_with_batch_even_when_all_batch_threads_are_claimed(queue, gq
 
 @requires_systemd
 @pytest.mark.parametrize("first_kind,second_kind", [("quick", "batch"), ("batch", "quick")])
-def test_dev_ubuntu_shares_six_threads_between_all_active_jobs(
+def test_dev_ubuntu_shares_eight_threads_between_all_active_jobs(
         gq, host, monkeypatch, first_kind, second_kind):
     monkeypatch.setenv("GQ_PROFILE", "dev-ubuntu")
     q = make_queue(gq, host, monkeypatch)
     first = q.submit(spec(first_kind, threads=4))
-    boundary = q.submit(spec(second_kind, threads=2))
+    boundary = q.submit(spec(second_kind, threads=4))
     waiting = q.submit(spec(second_kind, threads=1))
     q.tick()
     assert q.get(first)["status"] == q.get(boundary)["status"] == "starting"
@@ -211,7 +211,8 @@ def test_dev_ubuntu_shares_six_threads_between_all_active_jobs(
 
 
 @pytest.mark.parametrize("overrides,message", [
-    ({"threads": 7}, "ресурсы заявки превышают ёмкость хоста"),
+    ({"mem": 24 * GIB + 1}, "ресурсы заявки превышают ёмкость хоста"),
+    ({"threads": 9}, "ресурсы заявки превышают ёмкость хоста"),
     ({"display": True}, "окна на dev-ubuntu нет: иди на Ryzen"),
     ({"display_shared": True}, "окна на dev-ubuntu нет: иди на Ryzen"),
     ({"display_exclusive": True}, "окна на dev-ubuntu нет: иди на Ryzen"),
@@ -266,7 +267,7 @@ def test_dev_ubuntu_gpu_probe_failure_is_visible_while_cpu_is_full(gq, host, mon
     monkeypatch.setenv("GQ_PROFILE", "dev-ubuntu")
     monkeypatch.setattr(gq, "gpu_memory_free", lambda: None)
     q = make_queue(gq, host, monkeypatch)
-    active = q.submit(spec(threads=6))
+    active = q.submit(spec(threads=8))
     q.tick()
     q.started(active)
     waiting = q.submit(spec(threads=1, gpu_mem=2 * GIB))
@@ -2286,7 +2287,7 @@ def test_dev_ubuntu_status_shows_profile_and_resource_limits(gq, host, monkeypat
     q = make_queue(gq, host, monkeypatch)
     monkeypatch.setattr(q, "disk_space", lambda: {q.local_root: 100 * GIB, Path("/"): 100 * GIB})
     gq.status(q)
-    assert ("Profile dev-ubuntu: CPUs 0-11; threads 6 total; memory 12G; display 0; "
+    assert ("Profile dev-ubuntu: CPUs 0-11; threads 8 total; memory 24G; display 0; "
             "quiet disabled; GPU memory from nvidia-smi (1G reserve); minimum disk 20G") in capsys.readouterr().out
 
 
@@ -2783,7 +2784,7 @@ def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, 
         assert len(encoded.splitlines()) == 1
         assert "--display-exclusive" in argv and "--display" in argv
         assert run("batch", fail) == 255
-        states["dev-ubuntu"]["jobs"] = [{"class": "batch", "threads": 6, "mem": GIB, "gpu_mem": 0}]
+        states["dev-ubuntu"]["jobs"] = [{"class": "batch", "threads": 8, "mem": GIB, "gpu_mem": 0}]
         assert run("batch", fail) == 75
         return 0
 

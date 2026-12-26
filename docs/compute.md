@@ -37,7 +37,7 @@ On Windows, `py -3 scripts/gq status` uses the local `ryzen-win` queue shared by
 
 The hard Ryzen tests are going through `gq`.  `ryzen` profile gives 28 streams, 20 GB RAM, 10 GB VRAM and three window slots in two screen columns  0 column – 0 and 2 slots, 1 column – slot 1. `--display --display-shared` it takes up one free 0–2 slot, and with `--display-column`, it takes up a whole free column; `GQ_DISPLAY_SLOT` receives a slot or column number, `status` shows occupied slots (`слот=0,2`). `--display-layout TAG` — the customer window layout label: common applications with different labels do not go together, the absence of a label is the former grid of old customers; `--display-column` tagged. Old `--display` without `--display-shared` and explicit `--display-exclusive` occupy all slots (`окно=все`): current and earlier games are ending, new ones are waiting for an exclusive bid. This is compatible with worktree, which does not yet know how to share ports. In other profiles without explicit settings, the window capacity is one slot, there are no columns, and `--display-column` is deflected when served.  `quiet` priority and other class rules remain.
 
-The `dev-ubuntu` profile accepts headless lockstep and [Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares six vCPUs and 12 GiB RAM across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
+The `dev-ubuntu` profile accepts headless lockstep and [Vulkan offscreen checks](ryzen.md#how-it-works-now). It shares eight vCPUs and 24 GiB RAM across `quick` and `batch`, with no display or `quiet`. Each unit receives a CPU quota based on requested threads. Admission checks free VRAM and active reservations. The offscreen monitor yields to model activity after admission. [Admission rules](#dev-ubuntu-and-mac).
 
 Personal game of the user from `~/gothic-ai/play/` is served with explicit `--interactive`: only `quick --display-exclusive` on Ryzen, maximum 6 hours. It takes precedence over waiting windows, waits only for games already running, and does not wait for background `batch`, training, or `quiet` without a window;  RAM/VRAM aggregate ads and the old lock do not block this mode. Own `MemoryMax` is saved, free space check is also. The game and its `CPUWeight=1000` services, binding remains on the application cores, outside the application `0,1,16,17`. While the interactive application is waiting or working, the next games are waiting for you. Regular applications without a flag use the old rules. [User Launch and Session Resources](launcher.md#ryzen-linux).
 
@@ -76,6 +76,8 @@ Installation with Mac — `scripts/ryzen-janitor.sh install`, disabling and dele
 Checks: `unittest` for Ryzen, pytest for `test_gq.py` and `test_gq_job.py`;  Ryzen – Single and Triple e2e `orders`, `fight_reactions_bandits`, `calm`. In three rounds with diluted windows, `orders` passed 1/3, `fight_reactions_bandits` — 2/3, `calm` — 3/3; all three are still running with `--display-exclusive` ([results](../reports/compute/2026-10-19-ryzen-three-windows/README.md)). Details of the admission - in the section ["queue gq"](#queue-gq), launches - in [ryzen.md](ryzen.md).
 
 ## Plan and log
+
+2026-12-26 — Raised the shared dev-ubuntu queue budget to eight threads and 24 GiB. Individual job limits still apply.
 
 2026-12-26 — Enabled default cross-worktree dispatch for portable commands, Linux functional benches and exclusive Ryzen measurement batches. Queue tests cover handoff, abandoned clients, host choice and no replay after transport failure.
 
@@ -254,7 +256,7 @@ Main observation. Lockstep-learning doesn’t need to be isolated, it only needs
 | Profile | CPUAffinity | Application flows | RAM | Video memory | Slots of windows | quiet | Minimum free disk |
 |---|---|---|---|---|---|---|---|
 | `ryzen` | `2-15,18-31` | 28 summarily `batch`; `quick` it's not taking up the budget | 20 GiB | 10 GB on ads | 3 | yes | 20 GiB |
-| `dev-ubuntu` | `0-11` | 6 total of all active `quick` and `batch` | 12 GiB |  `nvidia-smi` free at admission, minus 1 GB and active applications announcements | 0 | no | 20 GiB |
+| `dev-ubuntu` | `0-11` | 8 across active `quick` and `batch` jobs | 24 GiB |  `nvidia-smi` free at admission, minus 1 GB and active applications announcements | 0 | no | 20 GiB |
 
 ### Resources and classes Ryzen
 

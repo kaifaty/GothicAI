@@ -62,8 +62,8 @@ PROFILES = {
     },
     "dev-ubuntu": {
         "cpus": "0-11",
-        "threads": 6,
-        "mem": 12 * GIB,
+        "threads": 8,
+        "mem": 24 * GIB,
         "display": 0,
         "quiet": False,
         "min_disk": 20 * GIB,
