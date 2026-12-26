@@ -35,9 +35,9 @@ bool Npc::societyWalkReady() const {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr || hasPendingItemUse() || hasActiveFoodPool() ||
      castLevel!=CS_NoCast || peeStream || spellFrozen() || spellWhirling() ||
      physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() || nonlethalTarget!=size_t(-1) ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || meleeStunUntil!=0 || meleeParadeOrigin ||
-     meleeChargePhase!=ChargePhase::None || meleeAiSpecial!=MeleeAi::Special::None ||
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || (meleeCombat && (meleeCombat->stunUntil!=0 || meleeCombat->paradeOrigin)) ||
+     hasMeleeChargeActive() || hasMeleeAiSpecial() ||
      BodyController::owns(*this) || NpcKeys::enabled(*this) || bodySuspended())
     return false;
 
@@ -102,12 +102,13 @@ void Npc::stepSocietyWalk(uint64_t dt) {
   updateSimpleMovement();
   NpcLogicalState::Tick logicalTick(*this,dt);
   syncFoodPoolTick(owner.tickCount());
-  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin || weaponState()!=WeaponState::NoWeapon)
+  if(hasMeleeParryState() || weaponState()!=WeaponState::NoWeapon)
     tickMeleeParry();
-  tickMeleeStamina();
+  if(meleeCombat)
+    tickMeleeStamina();
   meleeShadowSuspended = false;
   headInput.reset();
-  if(meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0)
+  if(hasMeleePostureWork())
     tickMeleePosture(dt);
   tickAnimationTags();
   if(peeStream)
@@ -125,6 +126,7 @@ void Npc::stepSocietyWalk(uint64_t dt) {
     logicalBody.waitReleased(owner.tickCount());
   if(visual.hasGaze())
     implHeadBack(dt);
-  meleeAiDodgeTiming.reset();
+  if(meleeCombat)
+    meleeCombat->aiDodgeTiming.reset();
   advanceSimpleEdge(dt,go2.wp->groundPos);
   }

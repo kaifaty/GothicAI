@@ -264,11 +264,11 @@ void Npc::commitDamage() {
     hitTrace("no_target");
     return;
     }
-  if(!fghAlgo.isInAttackRange(*this,*currentTarget,owner.rules())) {
+  if(!fightAlgo().isInAttackRange(*this,*currentTarget,owner.rules())) {
     hitTrace("out_of_range");
     return;
     }
-  if(!fghAlgo.isInFocusAngle(*this,*currentTarget)) {
+  if(!fightAlgo().isInFocusAngle(*this,*currentTarget)) {
     hitTrace("out_of_focus");
     return;
     }
@@ -348,28 +348,32 @@ bool Npc::knockDownMelee(Npc& attacker, const Vec3& impulse, std::string_view re
   setInteraction(nullptr,true);
   attachToPoint(nullptr);
   updateRagdollQuestAnchor();
-  const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
-  ragdollQuestReturn.armed = !isPlayer() && Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
-  ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-  if(ragdollQuestReturn.armed)
-    owner.noteNpcRagdollPrepare(*this);
-  meleeSavePosition = position();
+  if(ragdollState) {
+    auto& qr = ragdollState->questReturn;
+    const auto hazards = qr.armed ? qr.hazards : uint8_t(0);
+    qr.armed = !isPlayer() && Settings::physicsFlags().questGuard && qr.hasAnchor;
+    qr.hazards = qr.armed ? hazards : 0;
+    if(qr.armed)
+      owner.noteNpcRagdollPrepare(*this);
+    }
+  auto& mc = ensureMeleeCombat();
+  mc.savePosition = position();
   living.reset();
   finishMeleeShadowSwing(true);
   const auto hpBeforeFall = attribute(ATR_HITPOINTS);
   if(createRagdoll()) {
     endMeleeStun(reason);
-    meleeParadeOrigin.reset();
-    meleeKnockdown = true;
+    mc.paradeOrigin.reset();
+    mc.knockdown = true;
     // Keep an ordinary live animation underneath the native body, so a save
     // omitting this transient fall loads standing rather than replaying a hit.
     visual.pose().stopAllAnim();
     setAnim(Anim::Idle);
-    meleeFallTick = owner.tickCount();
-    meleeRiseTick = 0;
-    meleeGetupForced = false;
-    meleeSlowSince = 0;
-    meleeReturnCount = ragdollQuestReturns;
+    mc.fallTick = owner.tickCount();
+    mc.riseTick = 0;
+    mc.getupForced = false;
+    mc.slowSince = 0;
+    mc.returnCount = ragdollQuestReturnCount();
     // thrown along the blade's sweep and away from the one who struck: a chop from
     // above has little sweep left over the ground, the step behind it still pushes
     Vec3 away = position()-attacker.position();
@@ -379,9 +383,9 @@ bool Npc::knockDownMelee(Npc& attacker, const Vec3& impulse, std::string_view re
     away += Vec3(impulse.x,0,impulse.z);
     ragdoll->knockOff(away,impulse.length(),&attacker);
     startRagdollBrace(away);
-    fghAlgo.onTakeHit();
+    mc.fghAlgo.onTakeHit();
     clearSpeed();
-    writeMeleePosture("{\"event\":\"knockdown_health\",\"tick_ms\":"+std::to_string(meleeFallTick)+
+    writeMeleePosture("{\"event\":\"knockdown_health\",\"tick_ms\":"+std::to_string(mc.fallTick)+
                      ",\"target\":"+meleeShadowWho(this)+",\"hp_before\":"+std::to_string(hpBeforeFall)+
                      ",\"hp_after\":"+std::to_string(attribute(ATR_HITPOINTS))+
                      ",\"unconscious\":"+(isUnconscious() ? "true" : "false")+"}");
@@ -427,15 +431,15 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
                                          MeleeImpact::postureIncrease(impulse.length(),physicsMass(),thresholdScale,
                                                                      MeleeImpact::postureThresholdScale()));
   const bool heavyOnStaggered = !beast && stunned &&
-      stagger && meleeStunReason=="posture" && heavy!=MeleeImpact::HeavyHit::None;
+      stagger && meleeCombat && meleeCombat->stunReason=="posture" && heavy!=MeleeImpact::HeavyHit::None;
   bool knocked = false, staggered = false;
   const bool eligible = canAccumulateMeleePosture(true,blocked,isLiveRagdollFall(),isDown()) &&
                         (!beast || MeleeImpact::beastCanAccumulatePosture(physicsMass()));
   const bool full = eligible && (!stagger || !stunned) &&
-                    meleePosture.hit(impulse.length(),physicsMass(),owner.tickCount(),thresholdScale);
+                    ensureMeleeCombat().posture.hit(impulse.length(),physicsMass(),owner.tickCount(),thresholdScale);
   if(full && stagger) {
     startMeleeStun(attacker,"posture");
-    meleePosture.value = 0;
+    ensureMeleeCombat().posture.value = 0;
     staggered = isMeleeStunned();
     }
   if(!beast && eligible && ((full && !stagger) || heavyOnStaggered)) {
@@ -445,6 +449,7 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
   const auto beastFields = beast ? meleeBeastFields(physicsMass()) : std::string();
   const auto attackerFields = beastAttacker ? ",\"attacker_kind\":\"beast\",\"beast_mass\":"+std::to_string(beastMass)+
                                              ",\"size_class\":"+Bench::bodyJson(meleeBeastSizeClass(beastMass)) : std::string();
+  const float postureAfter = meleeCombat ? meleeCombat->posture.value : 0.f;
   writeMeleePosture("{\"event\":\"hit\",\"tick_ms\":"+std::to_string(owner.tickCount())+
                    ",\"attacker\":"+meleeShadowWho(&attacker)+",\"target\":"+who+beastFields+attackerFields+
                    ",\"impulse_ns\":"+std::to_string(impulse.length())+
@@ -452,7 +457,7 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
                    ",\"armor_threshold_scale\":"+std::to_string(armorScale)+
                    ",\"charge_mult\":"+std::to_string(chargeMult)+
                    ",\"zone\":"+Bench::bodyJson(contact ? HitZones::name(HitZones::Zone(contact->zone)) : std::string_view("body"))+
-                   ",\"before\":"+std::to_string(before)+",\"after\":"+std::to_string(meleePosture.value)+
+                   ",\"before\":"+std::to_string(before)+",\"after\":"+std::to_string(postureAfter)+
                    ",\"blocked\":"+(blocked ? "true" : "false")+",\"knockdown\":"+(knocked ? "true" : "false")+"}");
   if(staggered)
     writeMeleePosture("{\"event\":\"stagger\",\"tick_ms\":"+std::to_string(owner.tickCount())+
@@ -460,26 +465,31 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
   const char* heavyReason = heavy==MeleeImpact::HeavyHit::TwoHanded ? "two_handed" :
                             heavy==MeleeImpact::HeavyHit::Downward ? "downward" :
                             heavy==MeleeImpact::HeavyHit::Charged ? "charged" : "posture";
-  if(knocked)
-    writeMeleePosture("{\"event\":\"knockdown\",\"tick_ms\":"+std::to_string(meleeFallTick)+
-                     ",\"fall_ms\":"+std::to_string(meleeFallTick)+",\"target\":"+who+attackerFields+ragdollBraceField()+
+  if(knocked) {
+    const uint64_t fallTick = meleeCombat ? meleeCombat->fallTick : 0;
+    writeMeleePosture("{\"event\":\"knockdown\",\"tick_ms\":"+std::to_string(fallTick)+
+                     ",\"fall_ms\":"+std::to_string(fallTick)+",\"target\":"+who+attackerFields+ragdollBraceField()+
                      (heavyOnStaggered ? ",\"cause\":"+Bench::bodyJson("heavy_on_staggered")+
                                           ",\"heavy\":"+Bench::bodyJson(heavyReason) : "")+"}");
+    }
   }
 
 bool Npc::tickMeleePosture(uint64_t dt) {
-  if(!meleeKnockdown) {
+  if(!meleeCombat)
+    return false;
+  auto& mc = *meleeCombat;
+  if(!mc.knockdown) {
     if(Settings::physicsFlags().meleePosture && (isHuman() || hasMeleeBeastPoise()))
-      meleePosture.tick(owner.tickCount(),dt);
+      mc.posture.tick(owner.tickCount(),dt);
     else
-      meleePosture.reset();
+      mc.posture.reset();
     return false;
     }
   const auto now = owner.tickCount();
   lastEventTime = now;
   visual.processLayers(owner);
   const bool enabled = Settings::physicsFlags().meleePosture;
-  if(ragdoll && (now-meleeFallTick>=1200 || !enabled)) {
+  if(ragdoll && (now-mc.fallTick>=1200 || !enabled)) {
     // Use the same settled-body gate as KO, with a deadline for starting
     // the authored get-up rather than a deadline for finishing it.
     if(!recoverRagdoll()) {
@@ -492,48 +502,49 @@ bool Npc::tickMeleePosture(uint64_t dt) {
           return part.linearVelocityMeters.quadLength()<=.04f && part.angularVelocity.quadLength()<=.25f;
           });
         if(!slow)
-          meleeSlowSince = 0;
-        else if(meleeSlowSince==0)
-          meleeSlowSince = now;
-        rested = meleeSlowSince!=0 && now-meleeSlowSince>=300;
+          mc.slowSince = 0;
+        else if(mc.slowSince==0)
+          mc.slowSince = now;
+        rested = mc.slowSince!=0 && now-mc.slowSince>=300;
         }
-      if(rested || now-meleeFallTick>=3000 || !enabled)
-        meleeGetupForced = recoverRagdoll(true) && enabled && !rested;
+      if(rested || now-mc.fallTick>=3000 || !enabled)
+        mc.getupForced = recoverRagdoll(true) && enabled && !rested;
       }
     }
   if(!ragdoll) {
     // The wounded loop may reject Idle on its very first frame. Retry only
     // until the existing get-up transition accepts it, then let it finish.
-    if(meleeRiseTick==0 && setAnim(Anim::Idle)) {
-      meleeRiseTick = now;
+    if(mc.riseTick==0 && setAnim(Anim::Idle)) {
+      mc.riseTick = now;
       writeMeleePosture("{\"event\":\"getup_start\",\"tick_ms\":"+std::to_string(now)+
-                       ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(meleeFallTick)+
-                       ",\"getup_ms\":"+std::to_string(now)+",\"wait_ms\":"+std::to_string(now-meleeFallTick)+
-                       ",\"forced\":"+(meleeGetupForced ? "true" : "false")+"}");
+                       ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(mc.fallTick)+
+                       ",\"getup_ms\":"+std::to_string(now)+",\"wait_ms\":"+std::to_string(now-mc.fallTick)+
+                       ",\"forced\":"+(mc.getupForced ? "true" : "false")+"}");
       }
     // Wounded-to-stand has no successor. Ordinary NPC ticking resumes Idle
     // after that transition ends; this isolated live fall must do the same.
-    if(meleeRiseTick!=0 && !visual.pose().hasAnim())
+    if(mc.riseTick!=0 && !visual.pose().hasAnim())
       setAnim(Anim::Idle);
     // Locomotion can replace the get-up with a non-standing loop (fall/swim).
     // Give the authored transition its full time, but never leave controls locked.
-    const bool getupTimedOut = meleeRiseTick!=0 && now-meleeRiseTick>=6000 && !visual.pose().isStanding();
+    const bool getupTimedOut = mc.riseTick!=0 && now-mc.riseTick>=6000 && !visual.pose().isStanding();
     if(visual.pose().isStanding() || !enabled || getupTimedOut) {
       if(!visual.pose().isStanding()) {
         visual.pose().stopAllAnim();
         setAnim(Anim::Idle);
         }
-      meleeKnockdown = false;
-      ragdollRecovering = false;
-      meleePosture.recover(now);
+      mc.knockdown = false;
+      if(ragdollState)
+        ragdollState->recovering = false;
+      mc.posture.recover(now);
       writeMeleePosture("{\"event\":"+Bench::bodyJson(enabled ? "recover" : "cancel")+",\"tick_ms\":"+std::to_string(now)+
-                       ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(meleeFallTick)+
-                       ",\"getup_ms\":"+std::to_string(meleeRiseTick)+",\"rise_ms\":"+std::to_string(now)+
-                       (enabled && meleeRiseTick!=0 ? ",\"getup_duration_ms\":"+std::to_string(now-meleeRiseTick) : "")+
+                       ",\"target\":"+meleeShadowWho(this)+",\"fall_ms\":"+std::to_string(mc.fallTick)+
+                       ",\"getup_ms\":"+std::to_string(mc.riseTick)+",\"rise_ms\":"+std::to_string(now)+
+                       (enabled && mc.riseTick!=0 ? ",\"getup_duration_ms\":"+std::to_string(now-mc.riseTick) : "")+
                        (!enabled ? ",\"reason\":\"feature_disabled\"" : getupTimedOut ? ",\"reason\":\"getup_timeout\"" : "")+
-                       ",\"returned\":"+(ragdollQuestReturns!=meleeReturnCount ? "true" : "false")+"}");
+                       ",\"returned\":"+(ragdollQuestReturnCount()!=mc.returnCount ? "true" : "false")+"}");
       if(!enabled)
-        meleePosture.reset();
+        mc.posture.reset();
       return false;
       }
     mvAlgo.tick(dt,MoveAlgo::WaitMove);
@@ -586,7 +597,7 @@ void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float mele
       if(Settings::physicsFlags().meleeParry && isHuman() && parade)
         applyMeleeParry(other,contact);
       else
-        applyMeleePosture(other,contact,true,meleePosture.value);
+        applyMeleePosture(other,contact,true,meleeCombat ? meleeCombat->posture.value : 0.f);
       }
     if(invent.activeWeapon()!=nullptr)
       visual.emitBlockEffect(*this,other);
@@ -630,9 +641,9 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   if(actorSimulation.clock.idleParked)
     owner.noteIdleNpcChange(*this);
   const int32_t traceHpBefore = attribute(ATR_HITPOINTS);
-  const bool traceKnockdownBefore = meleeKnockdown;
+  const bool traceKnockdownBefore = isMeleeKnockedDown();
   const auto traceAttackerAnimation = Bench::bodyTracing() ? other.visual.pose().animNames() : std::string();
-  const float postureBefore = meleePosture.value;
+  const float postureBefore = meleeCombat ? meleeCombat->posture.value : 0.f;
   const auto backstab = !isSpell && b==nullptr ? meleeBackstabKind(other) : MeleeImpact::BackstabKind::None;
   const float backstabAngle = MeleeImpact::backstabAngle(angle,angleDir(other.x-x,other.z-z));
   const float backstabMult = meleeBackstabMultiplier(backstab);
@@ -668,8 +679,8 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     perceptionProcess(other,this,0,PERC_ASSESSDAMAGE,other.isPlayer() ? heroAttack : nullptr);
     // Keep a beast's in-flight bite and native wait intact under size super armor.
     if(!(superArmor && hasMeleeBeastPoise())) {
-      const auto tracePrimitiveBefore = fghAlgo.queuedAction();
-      fghAlgo.onTakeHit();
+      const auto tracePrimitiveBefore = fightAlgo().queuedAction();
+      ensureFightAlgo().onTakeHit();
       BodyController::takeHit(*this);
       if(Bench::bodyTracing())
         Bench::bodyEvent(*this,&other,"native_queue_clear",owner.tickCount(),
@@ -685,10 +696,11 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   const int32_t baseDamage = hitEval.baseDamage;
   if(hitResult.hasHit && !hitResult.invincible) {
     const auto now = owner.tickCount();
-    meleeRecentHits.erase(std::remove_if(meleeRecentHits.begin(),meleeRecentHits.end(),[&](const auto& hit) {
+    auto& recentHits = ensureMeleeCombat().recentHits;
+    recentHits.erase(std::remove_if(recentHits.begin(),recentHits.end(),[&](const auto& hit) {
       return hit.first==&other || !MeleeImpact::backstabRecentHit(now,hit.second);
-      }),meleeRecentHits.end());
-    meleeRecentHits.emplace_back(&other,now);
+      }),recentHits.end());
+    recentHits.emplace_back(&other,now);
     if(backstab!=MeleeImpact::BackstabKind::None && Bench::bodyTracing())
       Bench::bodyEvent(*this,&other,"backstab",now,
                           "\"backstab\":{\"kind\":"+Bench::bodyJson(backstab==MeleeImpact::BackstabKind::Stunned ? "stunned" :
@@ -952,7 +964,9 @@ bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeC
   }
 
 Npc* Npc::bodyImpactCulprit() const {
-  const auto culprit=bodyImpactLaunchCulprit.lock();
+  if(!ragdollState)
+    return nullptr;
+  const auto culprit=ragdollState->bodyImpactLaunchCulprit.lock();
   return owner.rules().findNpc(culprit.get());
   }
 
@@ -962,23 +976,28 @@ void Npc::recordBodyImpact(float speedCmMs, Npc* culprit, const char* source) {
     return;
   applyBodyImpact();
   if(isDead()) return;
-  if(bodyImpactWindow.add(owner.tickCount(),speedCmMs)) {
-    bodyImpactPendingCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
-    bodyImpactSource=source;
+  auto& rs = ensureRagdollState();
+  if(rs.bodyImpactWindow.add(owner.tickCount(),speedCmMs)) {
+    rs.bodyImpactPendingCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+    rs.bodyImpactSource=source;
     }
   }
 
 void Npc::applyBodyImpact() {
+  if(!ragdollState)
+    return;
+  auto& rs = *ragdollState;
   if(!canTakeBodyImpact(Settings::physicsFlags().bodyImpactDamage,isUnconscious(),isDead(),isImmortal())) {
-    bodyImpactWindow.clear();
-    bodyImpactPendingCulprit.reset();
+    rs.bodyImpactWindow.clear();
+    rs.bodyImpactPendingCulprit.reset();
     return;
     }
-  const float speed=bodyImpactWindow.take(owner.tickCount());
+  const float speed=rs.bodyImpactWindow.take(owner.tickCount());
   if(speed<=0.f) return;
-  const auto culpritHandle=bodyImpactPendingCulprit.lock();
+  const auto culpritHandle=rs.bodyImpactPendingCulprit.lock();
   auto* culprit=owner.rules().findNpc(culpritHandle.get());
-  bodyImpactPendingCulprit.reset();
+  rs.bodyImpactPendingCulprit.reset();
+  const char* source = rs.bodyImpactSource;
   const auto damage=owner.rules().damageFall(*this,speed);
   const int32_t before=attribute(ATR_HITPOINTS);
   if(damage.hasHit) {
@@ -999,13 +1018,13 @@ void Npc::applyBodyImpact() {
     const auto who=Bench::who(this),by=Bench::who(culprit);
     char buf[384];
     std::snprintf(buf,sizeof(buf),"body_impact %.*s: source %s speed_cm_s %.6f damage %d hp_before %d hp_after %d dead %d by %.*s",
-                  int(who.size()),who.data(),bodyImpactSource,double(speed*1000.f),before-attribute(ATR_HITPOINTS),
+                  int(who.size()),who.data(),source,double(speed*1000.f),before-attribute(ATR_HITPOINTS),
                   before,attribute(ATR_HITPOINTS),int(isDead()),int(by.size()),by.data());
     Bench::note(buf);
     }
   if(Bench::bodyTracing())
     Bench::bodyEvent(*this,culprit,"body_impact",owner.tickCount(),
-                        "\"source\":"+Bench::bodyJson(bodyImpactSource)+
+                        "\"source\":"+Bench::bodyJson(source)+
                         ",\"speed_cm_s\":"+std::to_string(speed*1000.f)+
                         ",\"damage\":"+std::to_string(before-attribute(ATR_HITPOINTS))+
                         ",\"hp_before\":"+std::to_string(before)+
@@ -1018,12 +1037,13 @@ void Npc::tickBodyImpact() {
     const float speed=ragdoll->takeImpactSpeed();
     if(speed>0.f) {
       auto* culprit=ragdoll->impactCulprit();
-      bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      ensureRagdollState().bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
       recordBodyImpact(speed,culprit,"ragdoll");
       }
     }
   applyBodyImpact();
-  if(mvAlgo.state()!=MoveAlgo::InAir && mvAlgo.state()!=MoveAlgo::Falling && !ragdoll) bodyImpactSpellFlight=false;
+  if(ragdollState && mvAlgo.state()!=MoveAlgo::InAir && mvAlgo.state()!=MoveAlgo::Falling && !ragdoll)
+    ragdollState->bodyImpactSpellFlight=false;
   }
 
 void Npc::takeFallDamage(const Vec3& fallSpeed) {
@@ -1049,8 +1069,8 @@ void Npc::takeFallDamage(const Vec3& fallSpeed) {
     emitSoundSVM("SVM_%d_AARGH");
     clearState(true);
     }
-  if(bodyImpactSpellFlight) {
-    bodyImpactSpellFlight=false;
+  if(ragdollState && ragdollState->bodyImpactSpellFlight) {
+    ragdollState->bodyImpactSpellFlight=false;
     if(Settings::physicsFlags().bodyImpactDamage) {
       recordBodyImpact(fallSpeed.length(),bodyImpactCulprit(),"spell_landing");
       return;

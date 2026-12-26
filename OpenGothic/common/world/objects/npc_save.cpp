@@ -30,7 +30,8 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.write(npcInstanceSymbol,*hnpc);
   fout.write(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
   const bool transientFall = isLiveRagdollFall();
-  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition : meleeSavePosition;
+  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition
+                                                             : (meleeCombat ? meleeCombat->savePosition : Vec3{});
   if(transientFall)
     fout.write(transientPos.x,transientPos.y,transientPos.z,angle,sz);
   else
@@ -61,7 +62,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   wayPath.save(fout);
 
   mvAlgo.save(fout);
-  fghAlgo.save(fout);
+  fightAlgo().save(fout);
   fout.write(lastEventTime,angleY,runAng);
   fout.write(invTorch);
   fout.write(isUsingTorch());
@@ -79,7 +80,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   // Optional independent entry: the old NPC/visual byte layouts remain readable.
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll");
   RagdollSave::Snapshot state;
-  state.legacyDown = !transientFall && (ragdollLegacyDown || ragdollRecovering);
+  state.legacyDown = !transientFall && (isRagdollLegacyDown() || isRagdollRecovering());
   if(!transientFall)
     state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state())
                          : (ragdollState ? ragdollState->dormant : std::optional<Ragdoll::State>());
@@ -89,7 +90,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
     visual.pose().saveRagdollRecovery(fout);
     }
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-quest-return");
-  auto savedReturn = ragdollQuestReturn;
+  auto savedReturn = ragdollQuestReturnState();
   if(transientFall) {
     savedReturn.armed = false;
     savedReturn.hazards = 0;
@@ -131,37 +132,12 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   simpleMovement = {};
   syncWorldItemRefTracking();
   endMeleeAiSpecial();
-  meleeAiSpecialSlot = {};
-  meleeAiSpecialEnded.reset();
-  bodyImpactWindow.clear();
-  bodyImpactLaunchCulprit.reset();
-  bodyImpactPendingCulprit.reset();
-  bodyImpactSpellFlight=false;
   endMeleeStun("reset");
-  meleeParadeOrigin.reset();
-  meleeStamina = {};
-  itemUseFood.reset();
-  meleeFighter = {};
-  meleeChargePhase = ChargePhase::None;
-  meleeChargeStart = 0;
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
-  meleePosture.reset();
-  meleeKnockdown = false;
-  highFallRagdoll = false;
-  meleeGetupForced = false;
-  meleeFallTick = meleeRiseTick = 0;
-  meleeSlowSince = 0;
   releaseRagdoll(false);
-  clearRagdollDormant();
-  ragdollRecovering = false;
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
-  ragdollQuestReturn = {};
-  ragdollQuestSpellThrow = false;
-  ragdollQuestSampleTick = 0;
-  ragdollQuestReturns = 0;
-  ragdollQuestFrom = {};
+  meleeCombat.reset();
+  ragdollState.reset();
+  itemUseFood.reset();
+  highFallRagdoll = false;
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/data");
 
   hnpc = owner.rules().loadNpc(fin,this,npcInstanceSymbol);
@@ -226,7 +202,12 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   wayPath.load(fin);
 
   mvAlgo.load(fin);
-  fghAlgo.load(fin);
+  {
+    FightAlgo loadedFight;
+    loadedFight.load(fin);
+    if(!loadedFight.isDefault())
+      ensureFightAlgo() = loadedFight;
+  }
   fin.read(lastEventTime,angleY,runAng);
 
   bool isUsingTorch = false;
@@ -288,22 +269,30 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   if(isDead())
     physic.setEnable(false);
 
-  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-quest-return") &&
-     !RagdollSave::loadQuestReturn(fin,ragdollQuestReturn))
-    Log::e("ragdoll: invalid quest NPC return point");
+  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-quest-return")) {
+    RagdollSave::QuestReturn loadedReturn;
+    if(!RagdollSave::loadQuestReturn(fin,loadedReturn))
+      Log::e("ragdoll: invalid quest NPC return point");
+    else if(loadedReturn.hasAnchor || loadedReturn.armed || loadedReturn.hazards!=0 ||
+            loadedReturn.angle!=0.f || loadedReturn.anchor!=Vec3{})
+      ensureRagdollState().questReturn = loadedReturn;
+    }
 
   // Absence denotes an old save: existing dead/KO poses stay animated until a new down event.
-  ragdollLegacyDown = isDown();
+  bool loadedRagdoll = false;
   if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll")) {
     RagdollSave::Snapshot state;
     if(RagdollSave::load(fin,state)) {
-      ragdollLegacyDown = state.legacyDown;
+      loadedRagdoll = true;
+      if(state.legacyDown)
+        ensureRagdollState().legacyDown = true;
       if(state.body && isDown())
         ensureRagdollState().dormant = std::move(state.body);
       if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-recovery")) {
         try {
           visual.pose().loadRagdollRecovery(fin);
-          ragdollRecovering = !hasRagdollDormant() && visual.pose().isRagdollBlending();
+          if(!hasRagdollDormant() && visual.pose().isRagdollBlending())
+            ensureRagdollState().recovering = true;
           } catch(const std::exception& e) {
           visual.pose().clearRagdollPose();
           Log::e("ragdoll recovery load: ",e.what());
@@ -317,6 +306,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
       Log::e("ragdoll: invalid saved body, keeping the animated pose");
       }
     }
+  if(!loadedRagdoll && isDown())
+    ensureRagdollState().legacyDown = true;
   // A live posture fall has no saved body. Wounded loops resume the ordinary
   // get-up transition without entering the script's unconscious state.
   if(Settings::physicsFlags().meleePosture && !isDown() &&
@@ -325,10 +316,11 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
     }
   // Existing save entries distinguish a live airborne throw from KO recovery.
   const auto movement = mvAlgo.state();
-  ragdollQuestSpellThrow = ragdollQuestReturn.armed && !isDown() &&
-      !ragdollLegacyDown && !ragdollRecovering &&
-      (movement==MoveAlgo::InAir || movement==MoveAlgo::Falling ||
-       movement==MoveAlgo::Swim || movement==MoveAlgo::Dive);
+  if(ragdollState && ragdollState->questReturn.armed && !isDown() &&
+     !ragdollState->legacyDown && !ragdollState->recovering &&
+     (movement==MoveAlgo::InAir || movement==MoveAlgo::Falling ||
+      movement==MoveAlgo::Swim || movement==MoveAlgo::Dive))
+    ragdollState->questSpellThrow = true;
   if(Settings::physicsFlags().arrowSticking &&
      fin.setEntry("worlds/",fin.worldName(),directory,id,"/stuck-arrows") &&
      !visual.loadStuckArrows(fin,owner))

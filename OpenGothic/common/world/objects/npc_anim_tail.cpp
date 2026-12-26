@@ -30,7 +30,7 @@ bool Npc::meleeShadowSettled() const {
   const auto mode = weaponState();
   return !isHuman() || isDown() || isLiveRagdollFall() ||
          (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H) ||
-         (!meleeDownStrike && !visual.pose().isAttackAnim());
+         (!isMeleeDownStrikeActive() && !visual.pose().isAttackAnim());
   }
 
 uint8_t Npc::animationTailPlan(bool shadowSkipped, bool keepShadow) const {
@@ -109,7 +109,7 @@ void Npc::checkSkippedTailStep(uint8_t step) {
       }
     case Shadow: {
       const auto state = [this] {
-        return ShadowState{meleeShadowBody,hasMeleeWindow(),meleeDownStrike,meleeShadow ? meleeShadow->id : 0,
+        return ShadowState{meleeShadowBody,hasMeleeWindow(),isMeleeDownStrikeActive(),meleeShadow ? meleeShadow->id : 0,
                            meleeShadowState ? meleeShadowState->pose.body.serial : 0,
                            meleeShadowState ? meleeShadowState->pose.published : 0};
         };

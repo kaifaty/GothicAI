@@ -269,13 +269,15 @@ bool Npc::interruptTraversalToRagdoll(Npc* attacker, const Bullet* b, int32_t sp
   living.reset();
   finishMeleeShadowSwing(true);
   endMeleeStun("traversal_interrupt");
-  meleeParadeOrigin.reset();
+  if(meleeCombat)
+    meleeCombat->paradeOrigin.reset();
 
   if(!createRagdoll(&throwVelCmS))
     return false;
 
   const uint64_t now = owner.tickCount();
-  auto& hf = ensureRagdollState().highFall;
+  auto& rs = ensureRagdollState();
+  auto& hf = rs.highFall;
   hf              = {};
   hf.entrySpeed   = throwVelCmS * 0.001f; // cm/ms
   hf.entryY       = entryPos.y;
@@ -284,7 +286,7 @@ bool Npc::interruptTraversalToRagdoll(Npc* attacker, const Bullet* b, int32_t sp
   hf.startTick    = now;
   hf.landed       = false;
   highFallRagdoll = true;
-  ragdollRecovering = false;
+  rs.recovering   = false;
 
   // Keep a valid live idle animation underneath so a save mid-fall loads cleanly.
   visual.pose().stopAllAnim();

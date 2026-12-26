@@ -85,12 +85,16 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     clearArrowImpacts();
     // Large scripted relocations start a new history; normal movement samples
     // must retain the last supported position when the NPC steps off an edge.
-    ragdollQuestReturn = {};
-    ragdollQuestSpellThrow = false;
-    ragdollQuestSampleTick = 0;
+    if(ragdollState) {
+      ragdollState->questReturn = {};
+      ragdollState->questSpellThrow = false;
+      ragdollState->questSampleTick = 0;
+      }
     }
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
+  if(ragdollState) {
+    ragdollState->hasLastPosition = false;
+    ragdollState->lastVelocity = {};
+    }
   durtyTranform |= TR_Pos;
   physic.setPosition(Vec3{x,y,z},keepBodySuspended);
   // A direct relocation can leave the waypoint pointer in place (npc_goto).
@@ -255,29 +259,19 @@ void Npc::resetNavigationEpisode() {
   clearState(true);
   hnpc->attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
   releaseRagdoll(false);
-  clearRagdollDormant();
-  ragdollLegacyDown = ragdollRecovering = ragdollHasLastPosition = false;
-  meleePosture.reset();
-  meleeKnockdown = false;
+  ragdollState.reset();
+  if(meleeCombat) {
+    meleeCombat->posture.reset();
+    meleeCombat->knockdown = false;
+    meleeCombat->getupForced = false;
+    meleeCombat->fallTick = meleeCombat->riseTick = 0;
+    meleeCombat->slowSince = 0;
+    }
   highFallRagdoll = false;
   mvAlgo.cancelTraversal();
-  meleeGetupForced = false;
-  meleeFallTick = meleeRiseTick = 0;
-  meleeSlowSince = 0;
-  ragdollLastVelocity = {};
-  ragdollQuestReturn = {};
-  ragdollQuestSpellThrow = false;
-  ragdollQuestSampleTick = 0;
   living.reset();
   livingRetryTick = 0;
   livingNeedsRebuild = livingWasFrozen = livingWasInteracting = false;
-  bodyImpactWindow.clear();
-  bodyImpactLaunchCulprit.reset();
-  bodyImpactPendingCulprit.reset();
-  bodyImpactSpellFlight=false;
-  clearArrowImpacts();
-  pendingSpellImpulse = {};
-  spellImpulseCulprit.reset();
   visual.clearPhysicalPose();
   visual.pose().stopAllAnim();
   // Called between world ticks: reconstruct transient state (including bounce,

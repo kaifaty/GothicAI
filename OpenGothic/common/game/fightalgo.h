@@ -14,7 +14,8 @@ class FightAlgo final {
     FightAlgo();
 
     void load(Serialize& fin);
-    void save(Serialize& fout);
+    void save(Serialize& fout) const;
+    bool isDefault() const noexcept;
 
     enum Action : uint8_t {
       MV_NULL     = 0,

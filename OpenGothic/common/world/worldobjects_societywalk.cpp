@@ -184,8 +184,7 @@ void WorldObjects::finishWalkInterval(Npc& npc) {
     npc.lastEventTime = sample.tick;
     npc.syncFoodPoolTick(sample.tick);
     npc.logicalBody.worldStep = sample.dt;
-    if(npc.meleeStamina.initialized)
-      npc.meleeStamina.lastUpdate = sample.tick;
+    npc.syncMeleeStaminaTick(sample.tick);
     npc.societyWalkApplying = false;
     }
   npc.physic.setWalkCursor(nullptr);

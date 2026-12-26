@@ -294,16 +294,16 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
   const auto& attributes = hnpc->attribute;
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   if(currentInteract!=nullptr && owner.isInSfxRange(position())) {
@@ -415,12 +415,12 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
-  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+  if(meleeCombat && !meleeCombat->recentHits.empty() && now-meleeCombat->recentHits.back().second<=NpcSimTick::MaxPeriodMs)
     return false;
 
   if(animationLodPinned(sleepBed) || (sleepBed && !canPauseDistantPose(0)))
@@ -430,7 +430,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   const auto gameNow = owner.time();
@@ -503,19 +503,19 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
-  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+  if(meleeCombat && !meleeCombat->recentHits.empty() && now-meleeCombat->recentHits.back().second<=NpcSimTick::MaxPeriodMs)
     return false;
 
   const auto& attributes = hnpc->attribute;
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   const auto gameNow = owner.time();
