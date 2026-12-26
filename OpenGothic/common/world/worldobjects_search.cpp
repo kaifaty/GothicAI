@@ -128,16 +128,19 @@ Interactive* WorldObjects::validateInteractive(Interactive *def) {
 Npc *WorldObjects::validateNpc(Npc *def) {
   if(def==nullptr)
     return nullptr;
-  if(npcArr.size()<=PtrValidSet<Npc>::SmallThreshold) {
-    if(npcValidSet.dirty && !npcValidSet.slots.empty())
-      npcValidSet.clear();
+  if(npcArr.size()<=NpcPtrIndex::SmallThreshold) {
+    if(!npcValidSet.slots.empty()) {
+      npcValidSet.slots.clear();
+      npcValidSet.count = 0;
+      }
+    npcValidSet.dirty = false;
     for(auto& i:npcArr)
       if(i.get()==def)
         return def;
     return nullptr;
     }
   if(npcValidSet.dirty)
-    npcValidSet.rebuild(npcArr.size(),[&](size_t i){ return npcArr[i].get(); });
+    rebuildNpcPtrIndex();
   return npcValidSet.contains(def) ? def : nullptr;
   }
 

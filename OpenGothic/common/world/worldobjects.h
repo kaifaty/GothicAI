@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -172,23 +173,6 @@ class WorldObjects final {
     uint32_t       npcId(const Npc *ptr) const;
 
   private:
-    struct SaveNpcIndex final {
-      static constexpr size_t SmallSaveThreshold = 64;
-      struct Entry final {
-        const Npc* ptr  = nullptr;
-        uint32_t   slot = 0;
-        };
-
-      std::vector<Entry> entries;
-      size_t             mask  = 0;
-      bool               built = false;
-
-      void     invalidate() noexcept;
-      void     build(const WorldObjects& wo);
-      uint32_t lookup(const WorldObjects& wo, const Npc* ptr);
-      uint32_t lookupProbed(const WorldObjects& wo, const Npc* ptr, uint64_t& visited);
-      };
-
     struct SaveMobsiIndex final {
       static constexpr size_t SmallSaveThreshold = 64;
       struct Entry final {
@@ -208,25 +192,6 @@ class WorldObjects final {
       };
 
   public:
-    class SaveNpcIndexScope final {
-      public:
-        static constexpr size_t SmallSaveThreshold = SaveNpcIndex::SmallSaveThreshold;
-
-        explicit SaveNpcIndexScope(const WorldObjects& wo) noexcept;
-        ~SaveNpcIndexScope() noexcept;
-
-        SaveNpcIndexScope(const WorldObjects&&) = delete;
-        SaveNpcIndexScope(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope& operator=(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope(SaveNpcIndexScope&&) = delete;
-        SaveNpcIndexScope& operator=(SaveNpcIndexScope&&) = delete;
-
-      private:
-        const WorldObjects& owner;
-        SaveNpcIndex        storage;
-        bool                owns = false;
-      };
-
     class SaveMobsiIndexScope final {
       public:
         static constexpr size_t SmallSaveThreshold = SaveMobsiIndex::SmallSaveThreshold;
@@ -370,6 +335,8 @@ class WorldObjects final {
     void scheduleFarIdle(uint32_t seq, uint64_t now);
     void resumeFarIdlePose(Npc& npc, uint64_t poseClock);
     void invalidateNpcOrder();
+    void appendNpcToArr(std::unique_ptr<Npc>&& owned);
+    void rebuildNpcPtrIndex() const;
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
     void noteNpcDeferredAnimation(Npc& npc);
@@ -985,7 +952,203 @@ class WorldObjects final {
           }
         }
       };
-    PtrValidSet<Npc>                   npcValidSet;
+
+    struct NpcPtrIndex final {
+      static constexpr size_t   SmallThreshold = 64;
+      static constexpr uint32_t EmptySlot      = uint32_t(-1);
+
+      struct Entry final {
+        const Npc* ptr  = nullptr;
+        uint32_t   slot = EmptySlot;
+        };
+
+      std::vector<Entry> slots;
+      size_t             count = 0;
+      bool               dirty = true;
+
+      void invalidate() noexcept { dirty = true; }
+      void clear() noexcept {
+        slots.clear();
+        count = 0;
+        dirty = true;
+        }
+
+      static size_t hashPtr(const Npc* p) noexcept {
+        uint64_t x = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p));
+        x ^= x >> 33;
+        x *= 0xff51afd7ed558ccdULL;
+        x ^= x >> 33;
+        x *= 0xc4ceb9fe1a85ec53ULL;
+        x ^= x >> 33;
+        return static_cast<size_t>(x);
+        }
+
+      static size_t capacityFor(size_t n) noexcept {
+        size_t cap = 128;
+        while(cap * 2u < n * 3u)
+          cap <<= 1;
+        return cap;
+        }
+
+      void rehash(size_t newCap) {
+        std::vector<Entry> next(newCap);
+        const size_t mask = newCap - 1u;
+        for(const auto& e : slots) {
+          if(e.ptr == nullptr)
+            continue;
+          size_t s = hashPtr(e.ptr) & mask;
+          while(next[s].ptr != nullptr)
+            s = (s + 1u) & mask;
+          next[s] = e;
+          }
+        slots.swap(next);
+        }
+
+      template<class Extract>
+      void rebuild(size_t n, Extract&& getPtr) {
+        assert(n < size_t(EmptySlot));
+        if(n <= SmallThreshold) {
+          slots.clear();
+          count = 0;
+          dirty = false;
+          return;
+          }
+        const size_t cap = capacityFor(n);
+        slots.assign(cap, Entry{});
+        const size_t mask = cap - 1u;
+        size_t inserted = 0;
+        for(size_t i = 0; i < n; ++i) {
+          const Npc* p = getPtr(i);
+          if(p == nullptr)
+            continue;
+          size_t s = hashPtr(p) & mask;
+          while(slots[s].ptr != nullptr && slots[s].ptr != p)
+            s = (s + 1u) & mask;
+          if(slots[s].ptr == nullptr) {
+            slots[s] = Entry{p, static_cast<uint32_t>(i)};
+            ++inserted;
+            }
+          }
+        count = inserted;
+        dirty = false;
+        }
+
+      void insert(const Npc* p, uint32_t slot, size_t newSize) {
+        if(dirty || p == nullptr)
+          return;
+        if(newSize <= SmallThreshold) {
+          if(!slots.empty()) {
+            slots.clear();
+            count = 0;
+            }
+          return;
+          }
+        if(slots.empty()) {
+          dirty = true;
+          return;
+          }
+        if((count + 1u) * 3u > slots.size() * 2u)
+          rehash(slots.size() * 2u);
+        const size_t mask = slots.size() - 1u;
+        size_t s = hashPtr(p) & mask;
+        while(slots[s].ptr != nullptr) {
+          if(slots[s].ptr == p) {
+            slots[s].slot = slot;
+            return;
+            }
+          s = (s + 1u) & mask;
+          }
+        slots[s] = Entry{p, slot};
+        ++count;
+        }
+
+      bool erase(const Npc* p, size_t newSize) noexcept {
+        if(dirty || slots.empty() || p == nullptr)
+          return false;
+        const size_t mask = slots.size() - 1u;
+        size_t pos = hashPtr(p) & mask;
+        for(;;) {
+          const Npc* cur = slots[pos].ptr;
+          if(cur == nullptr)
+            return false;
+          if(cur == p)
+            break;
+          pos = (pos + 1u) & mask;
+          }
+        // Backward-shift deletion preserves open-addressing probe chains with zero tombstones.
+        size_t hole = pos;
+        size_t cur  = (hole + 1u) & mask;
+        while(slots[cur].ptr != nullptr) {
+          const size_t home = hashPtr(slots[cur].ptr) & mask;
+          if(((hole - home) & mask) < ((cur - home) & mask)) {
+            slots[hole] = slots[cur];
+            hole = cur;
+            }
+          cur = (cur + 1u) & mask;
+          }
+        slots[hole] = Entry{};
+        --count;
+        if(newSize <= SmallThreshold) {
+          slots.clear();
+          count = 0;
+          }
+        return true;
+        }
+
+      void updateSlot(const Npc* p, uint32_t newSlot) noexcept {
+        if(dirty || slots.empty() || p == nullptr)
+          return;
+        const size_t mask = slots.size() - 1u;
+        size_t s = hashPtr(p) & mask;
+        for(;;) {
+          Entry& cur = slots[s];
+          if(cur.ptr == p) {
+            cur.slot = newSlot;
+            return;
+            }
+          if(cur.ptr == nullptr)
+            return;
+          s = (s + 1u) & mask;
+          }
+        }
+
+      uint32_t find(const Npc* p) const noexcept {
+        if(p == nullptr || slots.empty())
+          return EmptySlot;
+        const size_t mask = slots.size() - 1u;
+        size_t s = hashPtr(p) & mask;
+        for(;;) {
+          const Entry& cur = slots[s];
+          if(cur.ptr == p)
+            return cur.slot;
+          if(cur.ptr == nullptr)
+            return EmptySlot;
+          s = (s + 1u) & mask;
+          }
+        }
+
+      uint32_t findProbed(const Npc* p, uint64_t& visited) const noexcept {
+        if(p == nullptr || slots.empty())
+          return EmptySlot;
+        const size_t mask = slots.size() - 1u;
+        size_t s = hashPtr(p) & mask;
+        for(;;) {
+          ++visited;
+          const Entry& cur = slots[s];
+          if(cur.ptr == p)
+            return cur.slot;
+          if(cur.ptr == nullptr)
+            return EmptySlot;
+          s = (s + 1u) & mask;
+          }
+        }
+
+      bool contains(const Npc* p) const noexcept {
+        return find(p) != EmptySlot;
+        }
+      };
+
+    mutable NpcPtrIndex                npcValidSet;
     PtrValidSet<Interactive>           interactiveValidSet;
     std::vector<Npc*>                  activeRagdolls;
     std::vector<Npc*>                  ragdollSyncScratch;
@@ -1022,8 +1185,7 @@ class WorldObjects final {
       std::vector<uint32_t>* recordedIds   = nullptr;
       };
     mutable NpcIdProbe*                npcIdProbe         = nullptr;
-    mutable SaveNpcIndex*              activeSaveNpcIndex = nullptr;
-    mutable bool                       saveNpcIndexBypass = false;
+    mutable bool                       npcIdIndexBypass   = false;
     struct MobsiIdProbe final {
       uint64_t               calls              = 0;
       uint64_t               visited            = 0;
@@ -1058,6 +1220,25 @@ class WorldObjects final {
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA
     std::vector<std::unique_ptr<Npc>>  npcRemoved; // removed, but may have a dangling references in game
     std::vector<Npc*>                  npcNear;
+    uint32_t                           npcNearIterDepth = 0;
+    std::vector<Npc*>                  npcNearPendingErase;
+    struct NpcNearIterGuard final {
+      WorldObjects& self;
+      explicit NpcNearIterGuard(WorldObjects& self) noexcept : self(self) {
+        ++self.npcNearIterDepth;
+        }
+      ~NpcNearIterGuard() noexcept {
+        if(--self.npcNearIterDepth==0 && !self.npcNearPendingErase.empty())
+          self.flushPendingNpcNearErase();
+        }
+      NpcNearIterGuard(const NpcNearIterGuard&) = delete;
+      NpcNearIterGuard& operator=(const NpcNearIterGuard&) = delete;
+      };
+    bool isPendingNpcNearErase(const Npc* ptr) const noexcept {
+      return !npcNearPendingErase.empty() &&
+             std::find(npcNearPendingErase.begin(),npcNearPendingErase.end(),ptr)!=npcNearPendingErase.end();
+      }
+    void flushPendingNpcNearErase() noexcept;
     std::unordered_map<uint64_t,Npc*>         npcByEntityId;
     std::unordered_map<uint64_t,Interactive*> mobsiByEntityId;
     std::unordered_map<uint64_t,Item*>        itemByEntityId;
