@@ -617,6 +617,8 @@ class Resources final {
     void                 closeTextureJump(bool reached);
     bool                 hasTexture(std::string_view name) const;
     ProtoMesh*            implLoadMesh(std::string_view name);
+    static std::unique_ptr<PackedMesh> tryPrepareStaticMesh(std::string_view name,asset::StaticMeshSource& source,
+                                                            const char* phase,const std::atomic_bool* cancelled);
     std::unique_ptr<ProtoMesh> implLoadMeshMain(std::string name, bool collision=true,
                                                  const asset::StaticMeshSource* prepared=nullptr, PackedMesh* packed=nullptr);
     bool                  replaceModelMesh(asset::ModelMesh& mesh, std::unique_ptr<Skeleton>& skeleton,

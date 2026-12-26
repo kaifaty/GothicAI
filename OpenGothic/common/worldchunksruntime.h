@@ -110,7 +110,7 @@ class ChunkMeshSource {
                                             WorldChunkTrace*);
     friend asset::WorldMesh readWorldChunksGlb(const std::filesystem::path&, const std::filesystem::path&, ChunkTable&);
     friend asset::WorldMesh startWorldChunks(const std::filesystem::path&, const std::filesystem::path&,
-                                             const WorldCellManifest&, ChunkTable&, bool);
+                                             const WorldCellManifest&, ChunkTable&, bool, const std::filesystem::path&);
   };
 
 // Reads the draw level 0 chunk of every cell in dir/world.json; other meshes of

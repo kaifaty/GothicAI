@@ -475,6 +475,14 @@ bool Resources::meshReplacementLoaded(std::string_view name, MeshReplacementSour
 
 std::unique_ptr<PackedMesh> Resources::prepareStaticMesh(std::string_view name,asset::StaticMeshSource& source,
                                                          const char* phase,const std::atomic_bool* cancelled) {
+  auto packed=tryPrepareStaticMesh(name,source,phase,cancelled);
+  if(!packed && !(cancelled && *cancelled))
+    throw std::runtime_error("missing static mesh "+std::string(name));
+  return packed;
+  }
+
+std::unique_ptr<PackedMesh> Resources::tryPrepareStaticMesh(std::string_view name,asset::StaticMeshSource& source,
+                                                            const char* phase,const std::atomic_bool* cancelled) {
   using Clock=std::chrono::steady_clock;
   const bool profile=LoadProbe::enabled();
   const auto start=profile ? Clock::now() : Clock::time_point{};
@@ -515,8 +523,7 @@ std::unique_ptr<PackedMesh> Resources::prepareStaticMesh(std::string_view name,a
   const auto decoded=profile ? Clock::now() : Clock::time_point{};
   const bool hit=bool(packed);
   if(!packed) {
-    if(source.mesh.sub_meshes.empty())
-      throw std::runtime_error("missing static mesh "+std::string(name));
+    if(source.mesh.sub_meshes.empty()) return {};
     packed=std::make_unique<PackedMesh>(source.mesh,PackedMesh::PK_Visual,source.replaced);
     }
   if(profile) {
@@ -844,8 +851,11 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     FileExt::exchangeExt(name,"3DS","MRM");
 
     asset::StaticMeshSource local;
+    std::unique_ptr<PackedMesh> own;
     if(!prepared) {
-      local.mesh=loadVisualMesh(name,&local.replaced);
+      own=tryPrepareStaticMesh(name,local,"resident",nullptr);
+      if(!own) return nullptr;
+      ready=own.get();
       prepared=&local;
       }
     const auto& zmsh=prepared->mesh;
@@ -854,8 +864,10 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name, bool co
     if((!ready || replaced) && zmsh.sub_meshes.empty())
       return nullptr;
 
-    std::optional<PackedMesh> own;
-    if(!ready) ready=&own.emplace(zmsh,PackedMesh::PK_Visual,replaced);
+    if(!ready) {
+      own=std::make_unique<PackedMesh>(zmsh,PackedMesh::PK_Visual,replaced);
+      ready=own.get();
+      }
     auto& packed=*ready;
     std::optional<PackedMesh> visual;
     std::shared_ptr<ClusterPageAsset> pagedAsset;

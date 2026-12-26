@@ -1,4 +1,6 @@
 #include "worldcook.h"
+#include "basestore.h"
+#include "physics/worldcollisionpages.h"
 #include "utils/utf8path.h"
 
 #include "gothicglb.h"
@@ -36,6 +38,41 @@ const char* const usage =
   "       content-convert build-collision <world dir> [--content <override world dir>] [--out <dir>] [--same | --error-cm <cm>]\n"
   "       content-convert build-far-tiles <world dir> [--content <override world dir>] [--out <dir>] [--tile-cells N] [--error-cm <cm>]\n"
   "       content-convert time-world <world dir> [--content <dir>] [--out <dir>]\n";
+
+void prepareWorlds(const fs::path& base, const std::string& fingerprint) {
+  for(const auto& entry:fs::directory_iterator(base/"content"/"worlds")) {
+    const auto& dir=entry.path();
+    if(!entry.is_directory() || !fs::is_regular_file(dir/"world.json") || fs::exists(dir/wci::FileName))
+      continue;
+    const auto manifest=readWorldChunkManifest(dir);
+    if(manifest.cells.empty()) continue;
+    const auto verify=[&](const fs::path& out) {
+      const auto path=out/wci::FileName;
+      const auto bytes=gothicglb::readFile(path);
+      checkCookedIndex(CookedIndex::open(bytes,path.string()),manifest);
+      const CookedSet set{path,sha256Bytes(bytes),manifest.source,manifest.cells.size(),{},dir,{}};
+      checkClothBundle(ClothBundle::read(out/wcl::FileName),set);
+      const auto collision=out/wcol::FileName;
+      const auto mesh=gothicglb::readFile(collision);
+      checkCollisionBundle(CollisionBundle::open(mesh,collision.string()),set);
+      const auto source=sha256Bytes(mesh);
+      if(CollisionPages::open(set,&source).blocks().empty())
+        throw std::runtime_error("empty collision page catalogue");
+      checkFarTileBundle(FarTileBundle::openHeader(out/wft::FileName),set);
+      for(const auto& cell:manifest.cells)
+        if(fs::file_size(cookedChunkPath(dir,{},cell.drawFile(),out))==0)
+          throw std::runtime_error("empty cooked world cell");
+      };
+    BaseStore::prepareWorld(fingerprint,dir.filename(),verify,[&](const fs::path& out) {
+      std::cerr << "Preparing world " << FileUtil::pathToUtf8(dir.filename()) << "\n";
+      const auto stats=cookWorldChunks(dir,{},out);
+      const auto collision=cookCollisionBundle(dir,{},out,{});
+      const auto far=cookFarTileBundle(dir,{},out,{});
+      std::cerr << stats.cells << " cells, " << stats.clothSurfaces << " cloth surfaces, "
+                << collision.outputTriangles << " collision triangles, " << far.tileCount << " far tiles\n";
+      });
+    }
+  }
 
 namespace {
 

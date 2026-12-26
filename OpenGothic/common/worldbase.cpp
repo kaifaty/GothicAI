@@ -104,8 +104,14 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
           }
         }
       }
+    std::filesystem::path cookedDir;
+    if(catalogue && chunkOverrideDir.empty() && !std::filesystem::exists(dir/"chunks.wci")) {
+      const auto fingerprint = Resources::selectedBaseFingerprint();
+      if(!fingerprint.empty() && dir==Resources::worldBaseDir(name))
+        cookedDir = BaseStore::worldCachePath(fingerprint)/dir.filename();
+      }
     auto mesh = chunks==nullptr ? readWorldChunks(dir,chunkOverrideDir) :
-                                  startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue);
+                                  startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue,cookedDir);
     if(chunkTable.source)
       chunkTable.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
                                                       Settings::getI("INTERNAL","clusterLod")!=0);

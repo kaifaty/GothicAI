@@ -19,6 +19,8 @@
 
 namespace WorldCook {
 
+void prepareWorlds(const std::filesystem::path& base, const std::string& fingerprint);
+
 // The exit code, or nothing for other commands.
 std::optional<int> run(const std::vector<std::string>& args);
 
