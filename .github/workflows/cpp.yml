@@ -249,6 +249,7 @@ jobs:
             gothic-elemental-test \
             gothic-elemental-perf-contract \
             gothic-npccontactgrid-contract \
+            gothic-worldcollision-chunks-contract \
             -- -k 0
 
           cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build "${flags[@]}"
@@ -400,6 +401,18 @@ jobs:
               failed=$((failed + 1))
             fi
           done
+          # Without --d4 this contract also needs an installed game.
+          label="gothic-worldcollision-chunks-contract --d4"
+          echo "=== Running $label ==="
+          start=$(date +%s)
+          if "$out/gothic-worldcollision-chunks-contract" --d4; then
+            elapsed=$(( $(date +%s) - start ))
+            echo "PASS $label (${elapsed}s)"
+          else
+            elapsed=$(( $(date +%s) - start ))
+            echo "FAIL $label (${elapsed}s)" >&2
+            failed=$((failed + 1))
+          fi
           for mode in "" "impostors-off" "levels-off"; do
             if [[ -z "$mode" ]]; then
               label="gothic-mesh-impostor-test"
