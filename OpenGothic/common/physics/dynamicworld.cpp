@@ -553,9 +553,9 @@ float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3
   const uint64_t landscape = world->landscapeStaticEpoch(), occluders = world->occluderEpoch();
   if(cache.landscape==landscape && cache.occluders==occluders &&
      (cache.from-from).quadLength()<=move && (cache.to-to).quadLength()<=move &&
-     !world->overlapsMovedLandscape(from,to))
+     !world->overlapsMovedLandscape(from,to,cache.moves))
     return cache.value;
-  cache = {from,to,landscape,occluders,soundOclusion(from,to)};
+  cache = {from,to,landscape,occluders,world->landscapeMoves(),soundOclusion(from,to)};
   return cache.value;
   }
 

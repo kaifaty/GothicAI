@@ -2736,9 +2736,13 @@ bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, flo
       return true;
   return false;
   }
-bool CollisionWorld::overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to) const {
+uint64_t CollisionWorld::landscapeMoves() const { return impl->landscapeMoves; }
+
+bool CollisionWorld::overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to, uint64_t since) const {
   const float origin[3] = {from.x,from.y,from.z}, delta[3] = {to.x-from.x,to.y-from.y,to.z-from.z};
   for(const auto& box : impl->movedLandscapeBoxes) {
+    if(box.move<=since)
+      continue;
     const float lo[3] = {box.minX,box.minY,box.minZ}, hi[3] = {box.maxX,box.maxY,box.maxZ};
     float enter = 0.f, leave = 1.f;
     for(int i=0; i<3 && enter<=leave; ++i) {

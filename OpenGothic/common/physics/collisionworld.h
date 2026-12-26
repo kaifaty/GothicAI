@@ -439,7 +439,10 @@ class CollisionWorld final {
     // Water and small things, which landscapeStaticEpoch leaves out.
     uint64_t occluderEpoch() const;
     bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
-    bool     overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    // Counts the moves behind overlapsMovedLandscape. An answer computed at move
+    // N already knows them: ask only for the boxes that grew since.
+    uint64_t landscapeMoves() const;
+    bool     overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to, uint64_t since) const;
     void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
     struct StaticTriangle {

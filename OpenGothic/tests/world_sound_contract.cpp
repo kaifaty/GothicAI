@@ -2112,6 +2112,13 @@ void testSoundOcclusion() {
     door->setObjMatrix(at({150.f, 10.f + float(i) * 7.f, 420.f}));
     CHECK(ask(ear, source) == 0);
     }
+
+  // 6. A door across the way costs a ray per move, and none once it rests, wherever it stops.
+  for(const Vec3& to : {between, Vec3{150.f, 10.f, 60.f}, aside, Vec3{250.f, 10.f, 20.f}}) {
+    door->setObjMatrix(at(to));
+    CHECK(ask(ear, source) == 1);
+    CHECK(ask(ear, source) == 0);
+    }
   std::puts("CONTRACT sound_occlusion parity=exact allocs=0 rest_rays=0");
   }
 

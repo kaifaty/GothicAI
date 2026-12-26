@@ -510,6 +510,7 @@ class DynamicWorld final {
       Tempest::Vec3 from, to;
       uint64_t      landscape = 0; // 0: empty
       uint64_t      occluders = 0;
+      uint64_t      moves = 0;
       float         value = 0.f;
       };
     static constexpr float OcclusionMoveCm = 1.f;
