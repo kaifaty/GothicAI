@@ -506,6 +506,14 @@ build_engine() {
     mkdir -p "$state/build"
     # Reconfigure on tree changes: OpenGothic's source globs need this for new .cpp files.
     source "$ROOT/scripts/ryzen-build.sh"
+    if [[ "${DEV_UBUNTU:-0}" == 1 ]]; then
+      # Hash the same input as CI. Clear the override on a miss in a reused build.
+      local key ix=""
+      key="$(sha256sum "$ROOT/OpenGothic/ai_bridge/CMakeLists.txt")"
+      local cached_ix="$HOME/.cache/gothic-ai/fetchcontent/ixwebsocket-${key%% *}"
+      if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
+      RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
+    fi
     ryzen_cmake -S "$ROOT/OpenGothic" -B "$state/build" -G Ninja \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
