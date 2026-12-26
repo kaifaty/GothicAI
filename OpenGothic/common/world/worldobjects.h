@@ -59,6 +59,7 @@ struct WorldMobStateContract;
 struct WorldItemRemovedContract;
 struct WorldPlacedItemsLoadContract;
 struct WorldTakeItemContract;
+struct InteractiveLoadContract;
 
 class WorldObjects final {
   public:
@@ -262,6 +263,7 @@ class WorldObjects final {
     bool           hasActiveProjectileFrom(const Npc& npc) const;
 
     void           addInteractive(Interactive*         obj);
+    void           removeInteractive(Interactive*      obj);
     void           addStatic     (StaticObj*           obj);
     void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup);
     void           invalidateVobIndex();
@@ -784,6 +786,7 @@ class WorldObjects final {
     friend struct WorldItemRemovedContract;
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
+    friend struct InteractiveLoadContract;
     void           saveItemPhysics(Serialize& fout) const;
     void           loadItemPhysics(Serialize& fin);
     void           savePlacedItems(Serialize& fout) const;
@@ -846,6 +849,21 @@ class WorldObjects final {
     void                               rebuildMobStateIndex();
 
     std::vector<Interactive*>          interactiveObj;
+    struct ChestPlacementIndex final {
+      struct Bucket final {
+        Interactive* rep   = nullptr;
+        uint32_t     count = 0;
+        };
+
+      std::unordered_map<std::string, Bucket, MobStateIndex::TransparentHash, std::equal_to<>> byPlacement;
+      size_t indexedCount = 0;
+      bool   dirty        = false;
+
+      void clear() noexcept;
+      void onAdd(Interactive* obj);
+      void rebuild(const std::vector<Interactive*>& mobs);
+      };
+    ChestPlacementIndex                chestPlacementIndex;
     InteractionIndex                   interactions;
     void nearbyInteractions(const Tempest::Vec3& p,float radius,const std::function<void(Interactive&)>& visit);
     std::mutex                         interactiveWakeLock;

@@ -211,6 +211,7 @@ jobs:
             gothic-world-dead-npcs-contract \
             gothic-world-mobsiid-contract \
             gothic-world-mobstate-contract \
+            gothic-interactive-load-contract \
             gothic-world-mobreservations-contract \
             gothic-world-item-removed-contract \
             gothic-world-placed-items-load-contract \
@@ -355,6 +356,7 @@ jobs:
             gothic-world-dead-npcs-contract
             gothic-world-mobsiid-contract
             gothic-world-mobstate-contract
+            gothic-interactive-load-contract
             gothic-world-mobreservations-contract
             gothic-world-item-removed-contract
             gothic-world-placed-items-load-contract

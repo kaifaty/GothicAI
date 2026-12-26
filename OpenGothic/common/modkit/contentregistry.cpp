@@ -2,6 +2,7 @@
 #include "contentregistry_internal.h"
 
 #include "game/rpgvocabulary.h"
+#include "utils/ascii.h"
 #include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
@@ -9,6 +10,9 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstring>
 
 namespace modkit {
 
@@ -164,6 +168,64 @@ bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noex
 bool fieldsConflict(std::string_view a, std::string_view b) noexcept {
   return a == b || a == "*" || b == "*" ||
          isFieldPrefixConflict(a, b) || isFieldPrefixConflict(b, a);
+  }
+
+std::string_view stripWorldExt(std::string_view name) noexcept {
+  const size_t slash = name.find_last_of("\\/");
+  if(slash != std::string_view::npos)
+    name = name.substr(slash + 1);
+  const size_t dot = name.rfind('.');
+  return dot == std::string_view::npos ? name : name.substr(0, dot);
+  }
+
+bool placementMatchesWorld(std::string_view defWorldId, std::string_view worldName) noexcept {
+  if(defWorldId.empty())
+    return true;
+  if(detail::eqIgnoreCase(defWorldId, worldName))
+    return true;
+  const std::string_view worldStem = stripWorldExt(worldName);
+  if(detail::eqIgnoreCase(stripWorldExt(defWorldId), worldStem))
+    return true;
+  const size_t colon = defWorldId.find(':');
+  if(colon != std::string_view::npos) {
+    const std::string_view suffix = defWorldId.substr(colon + 1);
+    if(detail::eqIgnoreCase(stripWorldExt(suffix), worldStem))
+      return true;
+    }
+  return false;
+  }
+
+template <size_t N>
+std::string_view asciiLowerView(std::string_view src, char (&stack)[N], std::string& heap) {
+  char* dst = nullptr;
+  if(src.size() <= N) {
+    dst = stack;
+    } else {
+    heap.resize(src.size());
+    dst = heap.data();
+    }
+  for(size_t i = 0; i < src.size(); ++i)
+    dst[i] = GothicText::asciiLower(src[i]);
+  return std::string_view(dst, src.size());
+  }
+
+template <size_t N>
+std::string_view concatWithUnderscore(std::string_view a, std::string_view b,
+                                      char (&stack)[N], std::string& heap) {
+  const size_t needed = a.size() + 1 + b.size();
+  char* dst = nullptr;
+  if(needed <= N) {
+    dst = stack;
+    } else {
+    heap.resize(needed);
+    dst = heap.data();
+    }
+  if(!a.empty())
+    std::memcpy(dst, a.data(), a.size());
+  dst[a.size()] = '_';
+  if(!b.empty())
+    std::memcpy(dst + a.size() + 1, b.data(), b.size());
+  return std::string_view(dst, needed);
   }
 
 } // namespace
@@ -1277,6 +1339,41 @@ void ContentRegistry::buildFrozenIndices() {
     if(!npc.disabled && !npc.aiPersona.empty())
       frozenNpcsByPersona[detail::toUpperAscii(npc.aiPersona)].push_back(&npc);
     }
+
+  for(const auto& [id, def] : placementsById) {
+    if(def.kind != "mob" && !def.kind.empty())
+      continue;
+    if(!def.placementKey.empty()) {
+      frozenMobPlacementsByKey[def.placementKey].push_back(&def);
+      continue;
+      }
+    const size_t colon = id.find(':');
+    const std::string_view localId = (colon != std::string_view::npos)
+      ? std::string_view(id).substr(colon + 1)
+      : std::string_view(id);
+    const std::string lowerLocalId = detail::toLowerAscii(localId);
+    const std::string lowerArch = def.archetypeId.empty() ? std::string{} : detail::toLowerAscii(def.archetypeId);
+
+    auto indexIntoBucket = [&](MobPlacementWorldBucket& bucket) {
+      bucket.byLocalId[lowerLocalId].push_back(&def);
+      if(!lowerArch.empty())
+        bucket.byArchetype[lowerArch].push_back(&def);
+      if(def.pos.has_value())
+        bucket.posFallback.push_back(MobPosFallbackEntry{&def, def.pos->x, def.pos->y, def.pos->z});
+      };
+
+    if(def.worldId.empty()) {
+      indexIntoBucket(frozenMobPlacementsAnyWorld);
+      continue;
+      }
+    const std::string stem1 = detail::toLowerAscii(stripWorldExt(def.worldId));
+    indexIntoBucket(frozenMobPlacementsByWorld[stem1]);
+    if(const size_t wColon = def.worldId.find(':'); wColon != std::string::npos) {
+      const std::string stem2 = detail::toLowerAscii(stripWorldExt(std::string_view(def.worldId).substr(wColon + 1)));
+      if(stem2 != stem1)
+        indexIntoBucket(frozenMobPlacementsByWorld[stem2]);
+      }
+    }
   }
 
 std::string_view ContentRegistry::npcAiKey(const NpcArchetypeDef& def) const {
@@ -1306,6 +1403,193 @@ void ContentRegistry::clearFrozenIndices() {
   frozenPlacementsByWorld.clear();
   frozenRoutinesByNpc.clear();
   frozenNpcsByPersona.clear();
+  frozenMobPlacementsByKey.clear();
+  frozenMobPlacementsByWorld.clear();
+  frozenMobPlacementsAnyWorld.byLocalId.clear();
+  frozenMobPlacementsAnyWorld.byArchetype.clear();
+  frozenMobPlacementsAnyWorld.posFallback.clear();
+  }
+
+const PlacementDef* ContentRegistry::findMobPlacement(std::string_view worldName,
+                                                      std::string_view placementKey,
+                                                      std::string_view vobName,
+                                                      float x, float y, float z) const {
+  if(placementsById.empty())
+    return nullptr;
+
+  const long ix = std::lround(x);
+  const long iy = std::lround(y);
+  const long iz = std::lround(z);
+  char posBuf[96];
+  char* posPtr = posBuf;
+  std::memcpy(posPtr, "pos_", 4);
+  posPtr += 4;
+  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), ix).ptr;
+  *posPtr++ = '_';
+  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), iy).ptr;
+  *posPtr++ = '_';
+  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), iz).ptr;
+  const std::string_view posSuffix(posBuf, static_cast<size_t>(posPtr - posBuf));
+
+  const std::string_view worldStem = stripWorldExt(worldName);
+
+  if(!frozen) {
+    const PlacementDef* fallback = nullptr;
+    for(const auto& [id, def] : placementsById) {
+      if(def.kind != "mob" && !def.kind.empty())
+        continue;
+      if(!placementMatchesWorld(def.worldId, worldName))
+        continue;
+      if(!def.placementKey.empty()) {
+        if(def.placementKey == placementKey)
+          return &def;
+        continue;
+        }
+      const size_t colon = id.find(':');
+      const std::string_view localId = (colon != std::string_view::npos)
+        ? std::string_view(id).substr(colon + 1)
+        : std::string_view(id);
+      auto matchesWorldPrefixed = [&](std::string_view suffix) noexcept {
+        return detail::eqIgnoreCase(localId, suffix) ||
+               (localId.size() == worldStem.size() + 1 + suffix.size() &&
+                detail::eqIgnoreCase(localId.substr(0, worldStem.size()), worldStem) &&
+                localId[worldStem.size()] == '_' &&
+                detail::eqIgnoreCase(localId.substr(worldStem.size() + 1), suffix));
+        };
+      if(matchesWorldPrefixed(posSuffix) ||
+         (!vobName.empty() && matchesWorldPrefixed(vobName))) {
+        return &def;
+        }
+      if(!def.archetypeId.empty() && !vobName.empty() && detail::eqIgnoreCase(def.archetypeId, vobName)) {
+        fallback = &def;
+        continue;
+        }
+      if(fallback == nullptr && vobName.empty() && def.pos.has_value()) {
+        const float dx = def.pos->x - x;
+        const float dy = def.pos->y - y;
+        const float dz = def.pos->z - z;
+        if(dx*dx + dy*dy + dz*dz <= 2500.f)
+          fallback = &def;
+        }
+      }
+    return fallback;
+    }
+
+  constexpr size_t kStackKeyCap = 512;
+  char worldStemStack[kStackKeyCap];
+  std::string worldStemHeap;
+  const std::string_view lowerWorldStem = asciiLowerView(worldStem, worldStemStack, worldStemHeap);
+
+  char worldPosStack[kStackKeyCap];
+  std::string worldPosHeap;
+  const std::string_view worldPosSuffix =
+    concatWithUnderscore(lowerWorldStem, posSuffix, worldPosStack, worldPosHeap);
+
+  char vobStack[kStackKeyCap];
+  std::string vobHeap;
+  std::string_view lowerVobName;
+  char worldVobStack[kStackKeyCap];
+  std::string worldVobHeap;
+  std::string_view worldVobName;
+  if(!vobName.empty()) {
+    lowerVobName = asciiLowerView(vobName, vobStack, vobHeap);
+    worldVobName = concatWithUnderscore(lowerWorldStem, lowerVobName, worldVobStack, worldVobHeap);
+    }
+
+  const PlacementDef* bestImmediate = nullptr;
+  auto considerImmediate = [&](const PlacementDef* cand) noexcept {
+    if(cand != nullptr && (bestImmediate == nullptr || cand->id < bestImmediate->id))
+      bestImmediate = cand;
+    };
+
+  if(!placementKey.empty() && !frozenMobPlacementsByKey.empty()) {
+    if(const auto keyIt = frozenMobPlacementsByKey.find(placementKey);
+       keyIt != frozenMobPlacementsByKey.end()) {
+      for(const PlacementDef* d : keyIt->second) {
+        if(placementMatchesWorld(d->worldId, worldName)) {
+          considerImmediate(d);
+          break;
+          }
+        }
+      }
+    }
+
+  const MobPlacementWorldBucket* worldBucket = nullptr;
+  if(!frozenMobPlacementsByWorld.empty()) {
+    if(const auto wbIt = frozenMobPlacementsByWorld.find(lowerWorldStem);
+       wbIt != frozenMobPlacementsByWorld.end())
+      worldBucket = &wbIt->second;
+    }
+
+  auto checkByLocalId = [&](const MobPlacementWorldBucket& bucket) {
+    if(bucket.byLocalId.empty())
+      return;
+    auto probe = [&](std::string_view key) {
+      if(const auto it = bucket.byLocalId.find(key); it != bucket.byLocalId.end() && !it->second.empty())
+        considerImmediate(it->second.front());
+      };
+    probe(posSuffix);
+    probe(worldPosSuffix);
+    if(!vobName.empty()) {
+      probe(lowerVobName);
+      probe(worldVobName);
+      }
+    };
+
+  if(worldBucket != nullptr)
+    checkByLocalId(*worldBucket);
+  checkByLocalId(frozenMobPlacementsAnyWorld);
+
+  if(bestImmediate != nullptr)
+    return bestImmediate;
+
+  if(!vobName.empty()) {
+    const PlacementDef* bestArch = nullptr;
+    auto checkArch = [&](const MobPlacementWorldBucket& bucket) {
+      if(bucket.byArchetype.empty())
+        return;
+      if(const auto it = bucket.byArchetype.find(lowerVobName);
+         it != bucket.byArchetype.end() && !it->second.empty()) {
+        const PlacementDef* cand = it->second.back();
+        if(bestArch == nullptr || bestArch->id < cand->id)
+          bestArch = cand;
+        }
+      };
+    if(worldBucket != nullptr)
+      checkArch(*worldBucket);
+    checkArch(frozenMobPlacementsAnyWorld);
+    return bestArch;
+    }
+
+  const PlacementDef* candA = nullptr;
+  if(worldBucket != nullptr) {
+    for(const auto& entry : worldBucket->posFallback) {
+      const float dx = entry.x - x;
+      const float dy = entry.y - y;
+      const float dz = entry.z - z;
+      if(dx*dx + dy*dy + dz*dz <= 2500.f) {
+        candA = entry.def;
+        break;
+        }
+      }
+    }
+
+  const PlacementDef* candB = nullptr;
+  for(const auto& entry : frozenMobPlacementsAnyWorld.posFallback) {
+    if(candA != nullptr && entry.def->id >= candA->id)
+      break;
+    const float dx = entry.x - x;
+    const float dy = entry.y - y;
+    const float dz = entry.z - z;
+    if(dx*dx + dy*dy + dz*dz <= 2500.f) {
+      candB = entry.def;
+      break;
+      }
+    }
+
+  if(candB != nullptr && (candA == nullptr || candB->id < candA->id))
+    return candB;
+  return candA;
   }
 
 void ContentRegistry::clear() {
@@ -1549,6 +1833,26 @@ std::vector<PatchProvenanceRecord> ContentRegistry::patchConflicts() const {
       conflicts.push_back(rec);
     }
   return conflicts;
+  }
+
+bool ContentRegistry::isFieldPatched(std::string_view domain,
+                                     std::string_view targetId,
+                                     std::string_view field) const {
+  const auto idxIt = patchHistoryByTarget.find(targetId);
+  if(idxIt == patchHistoryByTarget.end())
+    return false;
+  for(const size_t idx : idxIt->second) {
+    const auto& rec = patchHistoryLog[idx];
+    if(rec.domain != domain || rec.targetId != targetId)
+      continue;
+    if(rec.field == field)
+      return true;
+    if(rec.field.size() > field.size() &&
+       std::string_view(rec.field).starts_with(field) &&
+       (rec.field[field.size()] == '.' || rec.field[field.size()] == '['))
+      return true;
+    }
+  return false;
   }
 
 void ContentRegistry::recordPatchField(const std::string& modId, std::string_view domain,
