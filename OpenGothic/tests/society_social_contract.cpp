@@ -150,6 +150,7 @@ const char* SyntheticConfig = R"JSON({
   },
   "social": {
     "enabled": true,
+    "off_duty_state": "ZS_STAND_WP",
     "talk_state": "ZS_SMALLTALK",
     "meal_state": "ZS_STAND_EATING",
     "merchant_ids": ["ZURIS"],
@@ -213,6 +214,8 @@ int main() {
     check(sim.s.social.dutyGroups.size()==1,"Pablo & Mika must form 1 universal DutyGroup");
     check(sim.s.social.dutyGroupOf[3]==0 && sim.s.social.dutyGroupOf[4]==0,"guards assigned to DutyGroup 0");
     check(sim.s.social.dutyPhase[3]!=sim.s.social.dutyPhase[4],"guards must have staggered shift phases");
+    check(w.offDutyState!=Society::NoState && sim.s.state[4]==w.offDutyState &&
+          w.statePost[sim.s.state[3]],"only the current guard starts on the post");
     check(Society::dutyPartner(sim,3)==4,"Pablo's duty partner must be Mika");
     check(Society::findRelation(sim,3,4)!=nullptr &&
           (Society::findRelation(sim,3,4)->roleBits & Society::RelPinned)!=0,"shift partners must be Pinned");
