@@ -47,6 +47,10 @@ class WayMatrix final {
 
     const WayPoint* findWayPoint(std::string_view name) const;
     const WayPoint* findPoint(std::string_view name, bool inexact) const;
+    // 1-based ordinal of a freepoint among freePoints sharing its name (0 if not found in freePoints)
+    int             freePointOrdinal(const WayPoint& point) const;
+    // Freepoint at 1-based ordinal among freePoints sharing name (nullptr if out of range)
+    const WayPoint* findFreePointByOrdinal(std::string_view name, int ordinal) const;
     void            marchPoints(DbgPainter& p) const;
     // every waypoint and freepoint of the world
     void            forEachPoint(const std::function<void(const WayPoint&)>& f) const;
@@ -92,7 +96,8 @@ class WayMatrix final {
     std::vector<WayPoint>  freePoints, startPoints;
     std::vector<WayPoint*> indexPoints;
 
-    std::vector<WayPoint*> fpInd;
+    std::vector<WayPoint*>       fpInd;
+    std::vector<const WayPoint*> freePointsByName;
 
     std::vector<WpKdNode>       wpKdTree;
     std::vector<NextPointEntry> nextPointByX;
@@ -106,10 +111,17 @@ class WayMatrix final {
     mutable uint16_t                      pathGen=0;
     mutable std::vector<const WayPoint*>  stk[2];
     mutable std::vector<const WayPoint*>  pathScratch;
+    mutable size_t*                       lookupStepsProbe=nullptr;
 
     static void            buildWpKdTree(WpKdNode* nodes, size_t cnt, uint8_t depth);
     void                   adjustWaypoints(std::vector<WayPoint>& wp, WayHeights& heights);
+    void                   rebuildFreePointIndex();
     void                   calculateLadderPoints();
+
+    template<bool CountSteps>
+    int                    freePointOrdinalImpl(const WayPoint& point, size_t* steps) const;
+    template<bool CountSteps>
+    const WayPoint*        findFreePointByOrdinalImpl(std::string_view name, int ordinal, size_t* steps) const;
 
     const FpIndex&         findFpIndex(std::string_view name) const;
     const WayPoint*        findFreePoint(const Tempest::Vec3& at, const FpIndex &ind,

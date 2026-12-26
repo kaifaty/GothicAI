@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <functional>
 #include <limits>
@@ -159,6 +160,8 @@ void WayMatrix::buildIndex() {
   std::sort(fpInd.begin(),fpInd.end(),[](const WayPoint* a,const WayPoint* b){
     return a->pos.x < b->pos.x;
     });
+
+  rebuildFreePointIndex();
 
   for(auto& i:edges) {
     if(i.a<wayPoints.size() && i.b<wayPoints.size()) {
@@ -402,6 +405,105 @@ const WayPoint *WayMatrix::findNextPoint(const Vec3& at) const {
 
 void WayMatrix::addFreePoint(const Vec3& pos, const Vec3& dir, std::string_view name) {
   freePoints.emplace_back(pos,dir,name,true);
+  freePointsByName.clear();
+  }
+
+void WayMatrix::rebuildFreePointIndex() {
+  freePointsByName.clear();
+  freePointsByName.reserve(freePoints.size());
+  for(const auto& i:freePoints)
+    freePointsByName.push_back(&i);
+  std::sort(freePointsByName.begin(),freePointsByName.end(),[](const WayPoint* a,const WayPoint* b){
+    if(a->name!=b->name)
+      return a->name<b->name;
+    return std::less<const WayPoint*>{}(a,b);
+    });
+  }
+
+template<bool CountSteps>
+int WayMatrix::freePointOrdinalImpl(const WayPoint& point, size_t* steps) const {
+  if(!point.isFreePoint() || freePoints.empty())
+    return 0;
+  if(freePointsByName.size()!=freePoints.size()) {
+    int ordinal = 0;
+    for(const auto& p:freePoints) {
+      if constexpr(CountSteps)
+        ++(*steps);
+      if(!p.isFreePoint() || p.name!=point.name)
+        continue;
+      ++ordinal;
+      if(&p==&point)
+        return ordinal;
+      }
+    return 0;
+    }
+  auto first = std::lower_bound(freePointsByName.begin(),freePointsByName.end(),point.name,
+    [&](const WayPoint* a, std::string_view b) {
+      if constexpr(CountSteps)
+        ++(*steps);
+      return a->name<b;
+      });
+  if(first==freePointsByName.end() || (*first)->name!=point.name)
+    return 0;
+  if constexpr(CountSteps)
+    ++(*steps);
+  if(*first==&point)
+    return 1;
+  auto pos = std::lower_bound(first+1,freePointsByName.end(),&point,
+    [&](const WayPoint* a, const WayPoint* b) {
+      if constexpr(CountSteps)
+        ++(*steps);
+      if(a->name!=b->name)
+        return a->name<b->name;
+      return std::less<const WayPoint*>{}(a,b);
+      });
+  if(pos!=freePointsByName.end() && *pos==&point) {
+    const auto diff = pos - first;
+    if(diff<std::numeric_limits<int>::max())
+      return int(diff) + 1;
+    }
+  return 0;
+  }
+
+template<bool CountSteps>
+const WayPoint* WayMatrix::findFreePointByOrdinalImpl(std::string_view name, int ordinal, size_t* steps) const {
+  if(ordinal<=0 || freePoints.empty())
+    return nullptr;
+  if(freePointsByName.size()!=freePoints.size()) {
+    int cur = 0;
+    for(const auto& p:freePoints) {
+      if constexpr(CountSteps)
+        ++(*steps);
+      if(p.isFreePoint() && p.name==name && ++cur==ordinal)
+        return &p;
+      }
+    return nullptr;
+    }
+  auto it = std::lower_bound(freePointsByName.begin(),freePointsByName.end(),name,
+    [&](const WayPoint* a, std::string_view b) {
+      if constexpr(CountSteps)
+        ++(*steps);
+      return a->name<b;
+      });
+  const size_t offset = size_t(ordinal - 1);
+  if(size_t(freePointsByName.end() - it)<=offset)
+    return nullptr;
+  if constexpr(CountSteps)
+    ++(*steps);
+  const WayPoint* cand = *(it + std::ptrdiff_t(offset));
+  return (cand->name==name && cand->isFreePoint()) ? cand : nullptr;
+  }
+
+int WayMatrix::freePointOrdinal(const WayPoint& point) const {
+  if(lookupStepsProbe!=nullptr) [[unlikely]]
+    return freePointOrdinalImpl<true>(point,lookupStepsProbe);
+  return freePointOrdinalImpl<false>(point,nullptr);
+  }
+
+const WayPoint* WayMatrix::findFreePointByOrdinal(std::string_view name, int ordinal) const {
+  if(lookupStepsProbe!=nullptr) [[unlikely]]
+    return findFreePointByOrdinalImpl<true>(name,ordinal,lookupStepsProbe);
+  return findFreePointByOrdinalImpl<false>(name,ordinal,nullptr);
   }
 
 void WayMatrix::addStartPoint(const Vec3& pos, const Vec3& dir, std::string_view name) {
@@ -694,7 +796,8 @@ void WayMatrix::forEachPoint(const std::function<void(const WayPoint&)>& f) cons
 
 size_t WayMatrix::probeCpuBytes() const {
   size_t bytes=sizeof(*this)+edges.capacity()*sizeof(edges[0])+indexPoints.capacity()*sizeof(indexPoints[0])+
-               fpInd.capacity()*sizeof(fpInd[0])+fpIndex.capacity()*sizeof(fpIndex[0])+
+               fpInd.capacity()*sizeof(fpInd[0])+freePointsByName.capacity()*sizeof(freePointsByName[0])+
+               fpIndex.capacity()*sizeof(fpIndex[0])+
                wpKdTree.capacity()*sizeof(wpKdTree[0])+nextPointByX.capacity()*sizeof(nextPointByX[0])+
                pathScratch.capacity()*sizeof(pathScratch[0]);
   for(const auto* list:{&wayPoints,&freePoints,&startPoints}) {
