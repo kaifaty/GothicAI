@@ -259,6 +259,7 @@ bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
   spellImpulseCulprit.reset();
   visual.pose().clearGaze();
   ragdollStartTick = owner.tickCount();
+  ensureRagdollState().getupBlockedTick = 0;
   physic.setEnable(false);
   mvAlgo.takeRagdollControl();
   syncRagdoll();
@@ -296,18 +297,31 @@ bool Npc::recoverRagdoll(bool force) {
      !ragdoll->isSleeping() && (owner.tickCount()-ragdollStartTick<500 || !ragdoll->settled()))
     return false;
 
+  // Under a low roof or in a chink a person lies until there is room to stand near, but not for ever.
+  constexpr uint64_t RoomWait = 3000, RoomCheck = 250;
+  auto&      rs  = ensureRagdollState();
+  const auto now = owner.tickCount();
+  if(!returnToAnchor && rs.getupBlockedTick!=0 && now<rs.getupCheckTick)
+    return false;
   const bool onBack = ragdoll->onBack();
   const auto pelvis = ragdoll->pelvisTransform();
-  Vec3 at(pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2));
-  const auto floor = owner.physic()->landRay(at+Vec3(0,80,0),380.f);
-  if(floor.hasCol && floor.n.y>0.25f)
-    at.y = floor.v.y;
+  const auto place  = physic.getupPlace({pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2)},mvAlgo.stepHeight());
+  Vec3       at     = place.at;
   // A timed live get-up must not release the body into a ravine before the
   // usual ten-metre hazard has had time to arm the quest return.
-  if(isLiveRagdollFall() && !floor.hasCol && ragdollQuestReturn.armed &&
+  if(isLiveRagdollFall() && !place.floor && ragdollQuestReturn.armed &&
      ragdollQuestReturn.hasAnchor && Settings::physicsFlags().questGuard && !isPlayer()) {
     ragdollQuestReturn.hazards |= RagdollSave::QuestReturn::fell;
     returnToAnchor = true;
+    }
+
+  if(!returnToAnchor && !place.room) {
+    if(rs.getupBlockedTick==0)
+      rs.getupBlockedTick = now;
+    if(now-rs.getupBlockedTick<RoomWait) {
+      rs.getupCheckTick = now+RoomCheck;
+      return false;
+      }
     }
 
   if(returnToAnchor) {

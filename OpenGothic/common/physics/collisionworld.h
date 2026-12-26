@@ -349,6 +349,8 @@ class CollisionWorld final {
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,
                       const CapsuleContact& contact = {}) const;
+    // An upright capsule of this height on `feet` touches nothing solid; loose Items, debris and people do not count.
+    bool hasRoom(const Tempest::Vec3& feet, float radius, float height) const;
     bool capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::Vec3& firstCenter, const Tempest::Vec3& lastCenter) const;
 
     // Diagnostic: every contact of the body's own shape at its current pose,

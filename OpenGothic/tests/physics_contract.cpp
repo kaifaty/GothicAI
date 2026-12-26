@@ -929,6 +929,7 @@ int main() {
     testNearestBodyZone();
     testFlightBeforeWall();
     testFlightInLongFrames();
+    testGetupRoom();
     testBladeAndBodyInLongFrames();
     testNpcScalarWitness();
     testNpcSeparatedContactResponse();

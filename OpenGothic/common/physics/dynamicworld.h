@@ -267,6 +267,13 @@ class DynamicWorld final {
 
         bool  hasCollision() const;
 
+        struct GetupPlace {
+          Tempest::Vec3 at;
+          bool          floor = false; // something solid under the body
+          bool          room  = true;  // for a standing one at this place
+          };
+        GetupPlace getupPlace(const Tempest::Vec3& pelvis, float stepHeight) const;
+
       private:
         DynamicWorld*       owner  = nullptr;
         NpcBody*            obj    = nullptr;

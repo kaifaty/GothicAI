@@ -187,6 +187,8 @@ class MoveAlgo final {
     bool    prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const;
     void    setMovePrefetch(const MovePrefetch* p) { movePrefetch = p; }
 
+    float   stepHeight() const; // of the guild, cm
+
   private:
     friend struct MoveAlgoLazyContractAccess;
 
@@ -228,7 +230,6 @@ class MoveAlgo final {
     void    onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::CollisionTest& info, uint64_t dt);
     void    onGravityFailed(const DynamicWorld::CollisionTest& info, uint64_t dt);
 
-    float   stepHeight()  const;
     float   slideAngle()  const;
     float   slideAngle2() const;
     float   edgeMoveFraction(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
