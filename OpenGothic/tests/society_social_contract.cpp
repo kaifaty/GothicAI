@@ -1424,6 +1424,47 @@ int main() {
         check(simMage.s.social.dutyGroupOf[2]==Society::NoDutyGroup && simMage.s.social.gold[2]>mageGold0,
               "salaried non-guard resident performing work-filling routine must earn wages");
 
+        // Exhaust the budget while work and merchant activity continue.
+        wMage.config.social.strictEconomy = true;
+        auto closed = Society::makeSim(wMage,cfg);
+        auto& ledger = closed.s.social;
+        ledger.treasuryGold = 1;
+        ledger.merchantFood[0] = 0;
+        const auto money = [&]() {
+          int64_t total = ledger.treasuryGold;
+          for(auto balance:ledger.gold)
+            total += balance;
+          return total;
+          };
+        Society::Patch gift{};
+        gift.kind = Society::PatchKind::TransferResource;
+        gift.npc = 5;
+        gift.otherNpc = Society::PlayerId;
+        gift.goldDelta = 1;
+        Society::PatchResult rejected{};
+        const auto initial = money();
+        Society::patch(closed,{&gift,1},{&rejected,1});
+        check(rejected.status==Society::PatchRejectReason::InvalidArgs && money()==initial,
+              "strict economy must reject external resource transfers");
+        for(int day=1; day<=7; ++day) {
+          runTo(closed,wMage.startTime()+day*Society::DaySeconds);
+          check(ledger.treasuryGold>=0 && money()==initial,"strict economy must conserve funded money");
+          check(ledger.merchantFood[0]<=int64_t(ledger.stats.tradesGoods)*2,"strict stores cannot restock for free");
+          }
+
+        Society::Task due{};
+        due.executor = 5;
+        due.giver = Society::PlayerId;
+        due.status = uint8_t(Society::TaskStatus::Done);
+        due.reward = 1;
+        due.id = uint32_t(ledger.tasks.size());
+        ledger.tasks.push_back(due);
+        ledger.unpaidTasks.push_back(due.id);
+        ledger.treasuryGold = 10000;
+        const auto funded = money();
+        runTo(closed,wMage.startTime()+8*Society::DaySeconds);
+        check(ledger.unpaidTasks.empty() && money()==funded,"funded rewards must settle without travel");
+
         // 9ar. P2: Delegated NPC-funded Directive completed abroad must conserve gold (debit giver on returnHome).
         auto simConHome = Society::makeSim(w,cfg);
         auto districtCfg = cfg;

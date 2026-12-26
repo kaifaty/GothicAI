@@ -1466,6 +1466,8 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       }
     --stock;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
+    if(sim.world->config.social.strictEconomy)
+      adjustNeedLevel(sim,npc,findNeedIndex(*sim.world,"food"),0.75);
     }
   act->begin = toSimTime(s.now);
   thread_local std::vector<double> levels;

@@ -385,6 +385,10 @@ double needRate(const World& w, size_t k, double decay, uint16_t state, bool mov
   const auto  row = state==NoState ? NoState : w.stateRow[state];
   const bool  doing = !moving && row!=NoState;
   double ret = doing && c.states.asleep[row] && c.needs.awakeOnly[k] ? 0.0 : -decay;
+  // Strict meals settle once on purchase or ration consumption. Only gathering
+  // feeds a resident continuously without drawing from a store.
+  if(doing && c.social.strictEconomy && c.needs.id[k]=="food" && state!=w.forageState)
+    return ret;
   if(doing)
     ret += c.states.fill[size_t(row)*c.needs.size()+k];
   return ret;
