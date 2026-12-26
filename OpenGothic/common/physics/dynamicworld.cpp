@@ -445,7 +445,8 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
     const float waterY = hit.point.y;
     const auto cave=world->rayCast(from,Tempest::Vec3(to.x,std::max(waterY,from.y),to.z),
                                    solidMask!=0 ? solidMask : visualMask,false);
-    if(cave.hasHit && cave.point.y<waterY) {
+    // The ice floats on the water it covers: below it is water, not a cave.
+    if(cave.hasHit && cave.point.y<waterY && (cave.body==nullptr || cave.body->ptrType()!=P_IceSlab)) {
       ret.wdepth = -std::numeric_limits<float>::infinity();
       ret.hasCol = false;
       } else {
