@@ -2661,7 +2661,8 @@ void testNpcColdStateLazyAndInterning(Gothic& gothic) {
     CHECK(r0->ragdollQuestReturnState().hasAnchor);
     CHECK(r0->ragdollQuestReturnState().armed);
     CHECK(r0->ragdollQuestReturnState().hazards == 1);
-    CHECK(r0->ragdollQuestReturnState().anchor == Tempest::Vec3{100.f, 200.f, 300.f});
+    const Tempest::Vec3 expectedAnchor{100.f, 200.f, 300.f};
+    CHECK(r0->ragdollQuestReturnState().anchor == expectedAnchor);
     CHECK(std::abs(r0->ragdollQuestReturnState().angle - 45.f) < 1e-4f);
 
     // Dead NPC #4 preserves serialized bodyTrace across save/load.
