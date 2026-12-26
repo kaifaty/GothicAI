@@ -568,17 +568,12 @@ Npc* ModGameRules::findNpc(NpcRecord* npc) {
   return nullptr;
   }
 
-auto ModGameRules::createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
-  kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
-  auto rec = createItem(instance);
-  static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
-  return rec;
-  }
-
-auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
+std::shared_ptr<ItemInstance> ModGameRules::getOrCreateItemTemplate(uint32_t key) {
+  if(auto it = itemTemplateCache.find(key); it != itemTemplateCache.end())
+    return it->second;
   auto rec = std::make_shared<ItemInstance>();
-  if(registry != nullptr && instance != size_t(-1)) {
-    if(const auto* arch = registry->findItemByRuntimeId(uint32_t(instance))) {
+  if(registry != nullptr) {
+    if(const auto* arch = registry->findItemByRuntimeId(key)) {
       static_cast<ItemRecord&>(*rec) = arch->record;
       auto resolveCallbackSym = [this](std::string_view fnName) -> int32_t {
         if(fnName.empty())
@@ -596,8 +591,20 @@ auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
         rec->on_unequip = resolveCallbackSym(arch->effects.onUnequipScript);
       }
     }
-  rec->setRecordIdentity((instance == size_t(-1)) ? 0u : uint32_t(instance));
+  rec->setRecordIdentity(key);
+  rec->setImmutableTemplate(true);
+  itemTemplateCache.emplace(key, rec);
   return rec;
+  }
+
+auto ModGameRules::createItem(Item& /*owner*/, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
+  kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
+  return getOrCreateItemTemplate(kind);
+  }
+
+auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
+  const uint32_t key = (instance == size_t(-1)) ? 0u : uint32_t(instance);
+  return getOrCreateItemTemplate(key);
   }
 
 auto ModGameRules::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
@@ -607,21 +614,41 @@ auto ModGameRules::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std:
   if(config.remapSavedItemId)
     symbol = config.remapSavedItemId(originalSymbol);
   if(isItemDisabledOrRemoved(symbol)) {
-    ItemRecord scratch{};
-    fin.readItem(scratch);
+    fin.readItem(loadItemScratch);
     kind = uint32_t(-1);
-    return std::make_shared<ItemInstance>();
+    if(!emptyItemTemplate) {
+      emptyItemTemplate = std::make_shared<ItemInstance>();
+      emptyItemTemplate->setRecordIdentity(0u);
+      emptyItemTemplate->setImmutableTemplate(true);
+      }
+    return emptyItemTemplate;
     }
   kind = symbol;
-  auto rec = createItem(symbol);
-  fin.readItem(*rec);
-  static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
+  fin.readItem(loadItemScratch);
+  auto tmpl = getOrCreateItemTemplate(symbol);
+  if(static_cast<const ItemRecord&>(*tmpl) == loadItemScratch)
+    return tmpl;
+  auto rec = std::make_shared<ItemInstance>();
+  static_cast<ItemRecord&>(*rec) = loadItemScratch;
+  rec->setRecordIdentity(symbol);
+  rec->user_ptr = &owner;
+  return rec;
+  }
+
+auto ModGameRules::cloneItem(const ItemRecord& src, Item& owner, uint32_t kind) -> std::shared_ptr<ItemRecord> {
+  auto rec = std::make_shared<ItemInstance>();
+  static_cast<ItemRecord&>(*rec) = src;
+  rec->setRecordIdentity(kind == uint32_t(-1) ? 0u : kind);
+  rec->user_ptr = &owner;
   return rec;
   }
 
 void ModGameRules::attachItem(const std::shared_ptr<ItemRecord>& rec, Item& owner) {
-  if(rec)
-    static_cast<ItemInstance*>(rec.get())->user_ptr = &owner;
+  if(!rec)
+    return;
+  auto* inst = static_cast<ItemInstance*>(rec.get());
+  if(!inst->isImmutableTemplate())
+    inst->user_ptr = &owner;
   }
 
 void ModGameRules::setInstanceNPC(std::string_view name, Npc& npc) {

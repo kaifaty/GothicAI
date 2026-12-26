@@ -12,6 +12,7 @@
 #include "graphics/itemview.h"
 #include "graphics/visualfx.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modgamerules.h"
 #include "records/definitions.h"
 #include "resources.h"
 #include "world/chunkresidency.h"
@@ -320,8 +321,11 @@ class BaselineInlineInventory final {
       for(auto& i : items) {
         if(i->clsId() == cls && modkit::ItemInstanceProps::canStack(i->props(), p->props())) {
           i->setCount(i->count() + p->count());
-          i->handle().owner       = p->handle().owner;
-          i->handle().owner_guild = p->handle().owner_guild;
+          if(i->handle().owner != p->handle().owner || i->handle().owner_guild != p->handle().owner_guild) {
+            auto& dst = i->mutableHandle();
+            dst.owner       = p->handle().owner;
+            dst.owner_guild = p->handle().owner_guild;
+            }
           return i.get();
           }
         }
@@ -3391,6 +3395,254 @@ void testItemVisualAndPlacedPhysicsPosContract(World& world, const TestSymbols& 
   }
   }
 
+void testItemRecordCowContract(World& world, const TestSymbols& syms) {
+  static_assert(sizeof(RecordInstance) <= 32, "RecordInstance must keep immutableTemplate inside existing padding");
+
+  const auto identity = Tempest::Matrix4x4::mkIdentity();
+
+  // 1. Sharing & 0-alloc warm creation on T_Inventory items.
+  {
+    Item warmSwd(world, syms.swd, Item::T_Inventory, identity);
+    Item warmGld(world, syms.gld, Item::T_Inventory, identity);
+    CHECK(warmSwd.isSharedRecord());
+    CHECK(warmGld.isSharedRecord());
+    CHECK(static_cast<const ItemInstance*>(&warmSwd.handle())->user_ptr == nullptr);
+
+    Item sharedSwd(world, syms.swd, Item::T_Inventory, identity);
+    CHECK(sharedSwd.isSharedRecord());
+    CHECK(&sharedSwd.handle() == &warmSwd.handle());
+
+    uint64_t warmAllocs = 0, warmBytes = 0;
+    {
+      ScopedAllocCounter counter(warmAllocs, warmBytes);
+      Item zeroAllocSwd(world, syms.swd, Item::T_Inventory, identity);
+      CHECK(zeroAllocSwd.isSharedRecord());
+      CHECK(&zeroAllocSwd.handle() == &warmSwd.handle());
+    }
+    if constexpr(kCanCountAllocs) {
+      CHECK(warmAllocs == 0u && warmBytes == 0u);
+      }
+
+    // 2. No-detach invariants: setCount, move construction, equal-owner stacking, ownerless addItemDyn.
+    sharedSwd.setCount(42u);
+    CHECK(sharedSwd.isSharedRecord());
+    const ItemRecord* tmplPtr = &sharedSwd.handle();
+
+    Item movedShared(std::move(sharedSwd));
+    CHECK(movedShared.isSharedRecord());
+    CHECK(&movedShared.handle() == tmplPtr);
+    CHECK(static_cast<const ItemInstance*>(&movedShared.handle())->user_ptr == nullptr);
+
+    Inventory inv;
+    Item* g1 = inv.addItem(syms.gld, 10u, world);
+    CHECK(g1 != nullptr && g1->isSharedRecord());
+    auto g2 = std::make_unique<Item>(world, syms.gld, Item::T_Inventory, identity);
+    g2->setCount(5u);
+    Item* stacked = inv.addItem(std::move(g2));
+    CHECK(stacked == g1 && stacked->count() == 15u && stacked->isSharedRecord());
+
+    auto* dynOwnerless = world.addItemDyn(syms.swd, identity, size_t(-1));
+    CHECK(dynOwnerless != nullptr);
+    if(dynOwnerless != nullptr) {
+      CHECK(dynOwnerless->isSharedRecord() && &dynOwnerless->handle() == tmplPtr);
+      world.removeItem(*dynOwnerless);
+      }
+  }
+
+  // 3. COW detach & mutation isolation (addItemDyn with owner, differing-owner stacking, move user_ptr update).
+  {
+    Item sibling(world, syms.swd, Item::T_Inventory, identity);
+    const ItemRecord* tmplPtr = &sibling.handle();
+    CHECK(sibling.isSharedRecord() && sibling.handle().owner == 0);
+
+    auto* dynOwned = world.addItemDyn(syms.swd, identity, 77u);
+    CHECK(dynOwned != nullptr);
+    if(dynOwned != nullptr) {
+      CHECK(!dynOwned->isSharedRecord());
+      CHECK(&dynOwned->handle() != tmplPtr);
+      CHECK(dynOwned->handle().owner == 77);
+      CHECK(static_cast<const ItemInstance*>(&dynOwned->handle())->user_ptr == dynOwned);
+      CHECK(sibling.isSharedRecord() && sibling.handle().owner == 0);
+      world.removeItem(*dynOwned);
+      }
+
+    Inventory inv;
+    Item* baseGold = inv.addItem(syms.gld, 10u, world);
+    CHECK(baseGold != nullptr && baseGold->isSharedRecord());
+    const ItemRecord* gldTmpl = &baseGold->handle();
+    auto ownedGold = std::make_unique<Item>(world, syms.gld, Item::T_Inventory, identity);
+    ownedGold->setCount(3u);
+    ownedGold->mutableHandle().owner       = 42;
+    ownedGold->mutableHandle().owner_guild = 5;
+    Item* merged = inv.addItem(std::move(ownedGold));
+    CHECK(merged == baseGold && !merged->isSharedRecord());
+    CHECK(merged->handle().owner == 42 && merged->handle().owner_guild == 5);
+    CHECK(gldTmpl->owner == 0 && gldTmpl->owner_guild == 0);
+
+    Item detached(world, syms.swd, Item::T_Inventory, identity);
+    detached.mutableHandle().value = 321;
+    CHECK(!detached.isSharedRecord());
+    CHECK(static_cast<const ItemInstance*>(&detached.handle())->user_ptr == &detached);
+    Item movedDetached(std::move(detached));
+    CHECK(!movedDetached.isSharedRecord());
+    CHECK(movedDetached.handle().value == 321);
+    CHECK(static_cast<const ItemInstance*>(&movedDetached.handle())->user_ptr == &movedDetached);
+  }
+
+  // 4. World::itmId() & handlePtr() StoryGraph detach / alias preservation.
+  {
+    auto* w1 = world.addItem(syms.swd, Tempest::Vec3(10.f, 0.f, 10.f));
+    auto* w2 = world.addItem(syms.swd, Tempest::Vec3(20.f, 0.f, 10.f));
+    CHECK(w1 != nullptr && w2 != nullptr);
+    if(w1 != nullptr && w2 != nullptr) {
+      CHECK(w1->isSharedRecord() && w2->isSharedRecord());
+      CHECK(&w1->handle() == &w2->handle());
+      const uint32_t id1 = world.itmId(w1);
+      const uint32_t id2 = world.itmId(w2);
+      CHECK(id1 != uint32_t(-1) && id2 != uint32_t(-1) && id1 != id2);
+
+      const int32_t origVal = w1->handle().value;
+      auto sp = w2->handlePtr();
+      CHECK(sp != nullptr);
+      CHECK(!w2->isSharedRecord() && w1->isSharedRecord());
+      CHECK(static_cast<const ItemInstance*>(sp.get())->user_ptr == w2);
+      CHECK(world.itmId(sp.get()) == id2);
+
+      // Mutating after handlePtr() must preserve the StoryGraph shared_ptr alias without re-cloning.
+      w2->mutableHandle().value = origVal + 777;
+      CHECK(&w2->handle() == sp.get());
+      CHECK(sp->value == origVal + 777);
+      CHECK(w1->handle().value == origVal);
+      }
+    if(w2 != nullptr)
+      world.removeItem(*w2);
+    if(w1 != nullptr)
+      world.removeItem(*w1);
+  }
+
+  // 5. Save/load deduplication (unmodified items re-attach with 0 allocs; mutated items stay detached with exact fidelity).
+  {
+    Item cleanItem(world, syms.swd, Item::T_Inventory, identity);
+    Item dirtyItem(world, syms.swd, Item::T_Inventory, identity);
+    dirtyItem.mutableHandle().value = 7777;
+    dirtyItem.mutableHandle().owner = 123;
+    dirtyItem.mutableHandle().name  = "Custom Forged Blade";
+    const ItemRecord* tmplPtr = &cleanItem.handle();
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("cow_items");
+      cleanItem.save(fout);
+      dirtyItem.save(fout);
+      cleanItem.save(fout);
+    }
+
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("cow_items"));
+
+    // First clean reload warms loadItemScratch string capacities.
+    Item reloadedClean1(world, fin, Item::T_Inventory);
+    CHECK(reloadedClean1.isSharedRecord() && &reloadedClean1.handle() == tmplPtr);
+
+    Item reloadedDirty(world, fin, Item::T_Inventory);
+    CHECK(!reloadedDirty.isSharedRecord() && &reloadedDirty.handle() != tmplPtr);
+    CHECK(reloadedDirty.handle().value == 7777);
+    CHECK(reloadedDirty.handle().owner == 123);
+    CHECK(reloadedDirty.handle().name == "Custom Forged Blade");
+    CHECK(static_cast<const ItemInstance*>(&reloadedDirty.handle())->user_ptr == &reloadedDirty);
+
+    // Second clean reload after scratch warmup must perform 0 heap allocations.
+    uint64_t loadAllocs = 0, loadBytes = 0;
+    {
+      ScopedAllocCounter counter(loadAllocs, loadBytes);
+      Item reloadedClean2(world, fin, Item::T_Inventory);
+      CHECK(reloadedClean2.isSharedRecord() && &reloadedClean2.handle() == tmplPtr);
+    }
+    if constexpr(kCanCountAllocs) {
+      CHECK(loadAllocs == 0u && loadBytes == 0u);
+      }
+  }
+
+  // 6. Hot-reload (setContentRegistry clears template cache): live items keep immutableTemplate=true and still detach cleanly.
+  if(auto* modRules = dynamic_cast<modkit::ModGameRules*>(&world.rules())) {
+    Item liveBeforeReload(world, syms.swd, Item::T_Inventory, identity);
+    CHECK(liveBeforeReload.isSharedRecord());
+    const ItemRecord* oldTmpl = &liveBeforeReload.handle();
+    modRules->setContentRegistry(modRules->contentRegistry());
+    CHECK(liveBeforeReload.isSharedRecord() && &liveBeforeReload.handle() == oldTmpl);
+    liveBeforeReload.mutableHandle().value = 555;
+    CHECK(!liveBeforeReload.isSharedRecord());
+    CHECK(liveBeforeReload.handle().value == 555);
+    CHECK(static_cast<const ItemInstance*>(&liveBeforeReload.handle())->user_ptr == &liveBeforeReload);
+    }
+
+  // 7. Measured actual memory & allocation savings across 1,000 items (baseline eager per-item ItemInstance vs COW).
+  {
+    constexpr size_t kCount = 1000u;
+    const std::array<size_t, 4> classes = {syms.swd, syms.arm, syms.bow, syms.gld};
+    // Warm shared templates once per archetype.
+    for(size_t cls : classes) {
+      Item warm(world, cls, Item::T_Inventory, identity);
+      CHECK(warm.isSharedRecord());
+      }
+
+    // Baseline: eager per-item make_shared<ItemInstance>() deep copy (pre-COW behavior).
+    std::vector<std::shared_ptr<ItemInstance>> baselineRecs;
+    baselineRecs.reserve(kCount);
+    uint64_t baseAllocs = 0, baseBytes = 0;
+    const auto tBase0 = Clock::now();
+    {
+      ScopedAllocCounter counter(baseAllocs, baseBytes);
+      for(size_t i = 0; i < kCount; ++i) {
+        const size_t cls = classes[i % classes.size()];
+        auto tmpl = world.rules().createItem(cls);
+        auto copy = std::make_shared<ItemInstance>();
+        static_cast<ItemRecord&>(*copy) = *tmpl;
+        copy->setRecordIdentity(uint32_t(cls));
+        baselineRecs.push_back(std::move(copy));
+        }
+    }
+    const double baseUs = std::chrono::duration<double, std::micro>(Clock::now() - tBase0).count();
+
+    // COW: production Item creation sharing immutable templates.
+    std::vector<std::shared_ptr<ItemRecord>> cowRecs;
+    cowRecs.reserve(kCount);
+    uint64_t cowAllocs = 0, cowBytes = 0;
+    const auto tCow0 = Clock::now();
+    {
+      ScopedAllocCounter counter(cowAllocs, cowBytes);
+      for(size_t i = 0; i < kCount; ++i) {
+        const size_t cls = classes[i % classes.size()];
+        cowRecs.push_back(world.rules().createItem(cls));
+        }
+    }
+    const double cowUs = std::chrono::duration<double, std::micro>(Clock::now() - tCow0).count();
+
+    CHECK(baselineRecs.size() == kCount && cowRecs.size() == kCount);
+    if constexpr(kCanCountAllocs) {
+      CHECK(baseAllocs >= kCount);
+      CHECK(baseBytes >= kCount * sizeof(ItemInstance));
+      CHECK(cowAllocs == 0u && cowBytes == 0u);
+      }
+    const double savedPerItem = double(baseBytes - std::min(baseBytes, cowBytes)) / double(kCount);
+    std::printf(
+        "ItemRecord COW measured (N=%zu, 4 empty_game archetypes): sizeof(RecordInstance)=%zu B | "
+        "sizeof(ItemRecord)=%zu B | sizeof(ItemInstance)=%zu B | "
+        "baseline=%llu allocs (%llu B, %.1f us) | cow=%llu allocs (%llu B, %.1f us) | "
+        "saved=%.1f B/item\n",
+        kCount, sizeof(RecordInstance), sizeof(ItemRecord), sizeof(ItemInstance),
+        static_cast<unsigned long long>(baseAllocs), static_cast<unsigned long long>(baseBytes), baseUs,
+        static_cast<unsigned long long>(cowAllocs), static_cast<unsigned long long>(cowBytes), cowUs,
+        savedPerItem);
+    std::printf("Scope note: ItemRecord COW numbers are measured on isolated synthetic empty_game items; "
+                "do not extrapolate directly to full-game RSS.\n");
+    std::fflush(stdout);
+  }
+  }
+
 void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
   runPairedSuiteForN(world, syms, 1000u);
   runPairedSuiteForN(world, syms, 10000u);
@@ -4052,6 +4304,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testItemVisualAndPlacedPhysicsPosContract(*world, syms);
   std::printf("PASS: section 5i (lazy Item::visual & PlacedObject::physicsPos)\n");
+  std::fflush(stdout);
+  testItemRecordCowContract(*world, syms);
+  std::printf("PASS: section 5j (ItemRecord COW sharing, mutation, save/load & measured savings)\n");
   std::fflush(stdout);
   ResidentItemsContract::test(*world, syms);
   std::printf("PASS: section 5g (items of residents with and without a body)\n");

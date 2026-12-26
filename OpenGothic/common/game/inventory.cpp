@@ -440,8 +440,11 @@ Item* Inventory::addItem(std::unique_ptr<Item> &&p) {
     return items.back().get();
     } else {
     it->setCount(it->count()+p->count());
-    it->handle().owner       = p->handle().owner;
-    it->handle().owner_guild = p->handle().owner_guild;
+    if(it->handle().owner!=p->handle().owner || it->handle().owner_guild!=p->handle().owner_guild) {
+      auto& dst = it->mutableHandle();
+      dst.owner       = p->handle().owner;
+      dst.owner_guild = p->handle().owner_guild;
+      }
     return it;
     }
   }

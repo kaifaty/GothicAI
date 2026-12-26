@@ -441,6 +441,9 @@ class SpyGameRules final : public GameRules {
     std::shared_ptr<ItemRecord> loadItem(Serialize& fin, Item& owner, uint32_t& kind) override {
       return inner.loadItem(fin, owner, kind);
       }
+    std::shared_ptr<ItemRecord> cloneItem(const ItemRecord& src, Item& owner, uint32_t kind) override {
+      return inner.cloneItem(src, owner, kind);
+      }
     void attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override { inner.attachItem(item, owner); }
     void setInstanceNPC(std::string_view name, Npc& npc) override { inner.setInstanceNPC(name, npc); }
     void setInstanceItem(Npc& holder, size_t itemId) override { inner.setInstanceItem(holder, itemId); }
