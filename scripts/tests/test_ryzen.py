@@ -2538,6 +2538,13 @@ out = Path(sys.argv[3])
         if report:
             shutil.copyfile(SCRIPT.with_name('bench_report.py'), scripts / 'bench_report.py')
         if remote_results is not None:
+            def git(*args):
+                subprocess.run(['git', '-C', str(self.root), *args], check=True, capture_output=True)
+            git('init')
+            git('remote', 'add', 'origin', 'https://github.com/kaifaty/GothicAI.git')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'main')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
             for name in ('gq', 'gq.py', 'gq_pool.py'):
                 shutil.copy(BENCH_SCRIPT.with_name(name), scripts / name)
             (scripts / 'bench.sh').chmod(0o755)

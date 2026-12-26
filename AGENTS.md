@@ -34,6 +34,7 @@ Keep full frames, videos, montages, GLB, DDS, `.blend`, weights, datasets and re
 
 On the shared test setup, before using the GPU or `dev-ubuntu`, read `~/.config/gothic-ai/AGENTS.local.md` if present. Leave other sessions and directories alone. The user manages settings, drivers, sudo, apt and reboots.
 
+- Review external PRs as source before executing anything. Never run untrusted code on shared machines. Use a trusted launcher and verify local changes, scenarios and inputs before dispatch.
 - On Mac check `scripts/gq status` for both machines. Use `scripts/bench.sh SCENARIO OUT` without pinning a host for functional game checks. The [shared queue](docs/compute.md#shared-client-queue) routes headless and offscreen jobs to dev-ubuntu or Linux Ryzen. Use separate worktrees and output directories for parallel runs. Check `OUT/host.txt` and the game log.
 - Use `scripts/gq run` for portable foreground commands. Pin host-specific paths, builds and commands with `--host HOST`. On Windows use the local queue. A busy queue returns 75 and an unavailable runner returns 76. Check the original job before retrying a disconnected launch.
 - Reserve Ryzen for the entire performance comparison with one `quiet` job or the existing `BENCH_HOST=ryzen scripts/perf.sh` workflow. Keep builds outside the measurement. Never compare timings from shared functional runs.

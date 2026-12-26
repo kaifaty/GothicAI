@@ -247,6 +247,36 @@ runpy.run_path(str(Path.home() / 'gothic-ai/bin/gq.py'), run_name='__main__')
     return dispatch(request, args.wait_max if args.wait_max is not None else 900, launch)
 
 
+def trusted_head(root):
+    """Keep automatic uploads of fetched PR heads off the service machine."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args],
+                                       stderr=subprocess.DEVNULL, text=True).strip()
+
+    try:
+        origin = git("remote", "get-url", "origin").removesuffix(".git").lower()
+        if origin not in ("https://github.com/kaifaty/gothicai", "git@github.com:kaifaty/gothicai",
+                          "ssh://git@github.com/kaifaty/gothicai"):
+            return None
+        # A local push to the canonical repository is also a maintainer baseline.
+        bases = ["refs/remotes/origin/main"]
+        branch = git("branch", "--show-current")
+        if branch:
+            remote = "refs/remotes/origin/" + branch
+            with contextlib.suppress(subprocess.CalledProcessError):
+                if git("reflog", "show", "-1", "--format=%gs", remote) == "update by push":
+                    bases.append(remote)
+        head = git("rev-parse", "--verify", "HEAD")
+        extra = git("rev-list", head, "--not", *bases).splitlines()
+        if not extra:
+            return head
+        # Author fields and branch names alone do not prove local development.
+        local = git("reflog", "show", "--format=%H", "--grep-reflog=^commit: ", "HEAD")
+        return head if set(extra).issubset(local.splitlines()) else None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def bench(argv):
     if len(argv) != 2:
         raise ValueError("Expected bench SCENARIO OUT")
@@ -267,6 +297,11 @@ def bench(argv):
               and (headless or (os.environ.get("TEMPEST_WINDOW_SIZE", "640x480") == "640x480"
                    and os.environ.get("TEMPEST_OFFSCREEN_FPS", "5") == "5"
                    and os.environ.get("TEMPEST_OFFSCREEN", "1") == "1")))
+    root = os.environ.get("RYZEN_SOURCE_ROOT") or scripts.parent
+    head = trusted_head(root) if shared else None
+    if shared and not head:
+        print("gq: unverified checkout, skipping automatic dev-ubuntu upload", file=sys.stderr)
+        shared = False
     try:
         mem = gq.memory(os.environ.get("BENCH_MEM", "6G")) if headless else 5 * gq.GIB
     except argparse.ArgumentTypeError as error:
@@ -283,6 +318,9 @@ def bench(argv):
         env = dict(os.environ, BENCH_HOST="ryzen" if host == "ryzen" else "dev-ubuntu",
                    RYZEN_HOST=host, RYZEN_LOCK_WAIT=str(math.ceil(remaining)), RYZEN_BENCH_CLASS=kind)
         if host != "ryzen":
+            if not head or trusted_head(root) != head:
+                raise ValueError("Checkout changed while queued")
+            env["GQ_BENCH_HEAD"] = head
             env["DEV_UBUNTU_HOST"] = host
             if not headless:
                 env.update(TEMPEST_OFFSCREEN="1", TEMPEST_WINDOW_SIZE="640x480", TEMPEST_OFFSCREEN_FPS="5")

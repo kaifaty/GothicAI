@@ -14,6 +14,8 @@ scripts/gq run --class batch --threads 1 --mem 256M --max 20s --name smoke -- py
 WORLD=NEWWORLD.ZEN scripts/bench.sh smoke .bench-out/smoke
 ```
 
+Automatic bench uploads to dev-ubuntu require the canonical GitHub origin and a baseline from origin/main or a branch pushed locally to that origin. Additional commits must appear as local commits in the worktree reflog. Fetched PRs, forks and checkouts without that evidence cannot use dev-ubuntu automatically. This check prevents accidental routing. It cannot authenticate local edits or protect against an untrusted launcher. Review inputs before running any scripts. Only pin a trusted checkout explicitly.
+
 Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes the two machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
 
 - Use `run` for commands already installed on eligible hosts. Bare commands must be portable. The client maps `python3` on Windows. POSIX shell commands and absolute POSIX paths require Linux. Windows executables require Windows. Raw GPU and display commands stay on Ryzen.

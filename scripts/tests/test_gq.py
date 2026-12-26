@@ -2820,6 +2820,28 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
         seen.update(env)
         return Mock(wait=lambda: 0)
 
+    monkeypatch.setenv("RYZEN_SOURCE_ROOT", str(tmp_path))
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), "-c", "user.name=Test",
+                                        "-c", "user.email=test@example.org", *args], text=True).strip()
+
+    git("init", "-q")
+    git("remote", "add", "origin", "https://github.com/kaifaty/GothicAI.git")
+    git("commit", "--allow-empty", "-m", "main")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("commit", "--allow-empty", "-m", "local")
+    assert pool.trusted_head(tmp_path)
+    external = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "external")
+    git("update-ref", "HEAD", external)
+    assert pool.bench(argv) == 76
+    git("update-ref", "refs/remotes/origin/main", external)
+    assert pool.trusted_head(tmp_path)
+    revisions = iter([external, None])
+    monkeypatch.setattr(pool, "trusted_head", lambda root: next(revisions))
+    with pytest.raises(ValueError, match="Checkout changed"):
+        pool.bench(argv)
+    monkeypatch.setattr(pool, "trusted_head", lambda root: external)
     monkeypatch.setattr(pool.subprocess, "Popen", child)
     states["alias"]["gpu"] = 4 * GIB
     monkeypatch.setenv("RYZEN_LOCK_WAIT", "0")

@@ -1659,6 +1659,13 @@ RUN="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_CREATED=1
 remote mkdir -p "$STATE/source" "$STATE/inputs/$RUN"
 started=$SECONDS
+check_bench_head() {
+  [[ -z "${GQ_BENCH_HEAD:-}" || "$(git -C "$ROOT" rev-parse --verify HEAD)" == "$GQ_BENCH_HEAD" ]] || {
+    echo 'bench: checkout changed during preparation' >&2
+    exit 76
+  }
+}
+check_bench_head
 # Copy by content and stamp the copied files now: a file edited before the last build of this folder keeps a time
 # older than its objects, and ninja would skip it (a renderer.cpp edited during a run was not rebuilt, 2026-11-08).
 rsync -a --checksum --no-times --delete \
@@ -1670,6 +1677,7 @@ rsync -a --checksum --no-times --delete \
   --exclude=/.bench/ --exclude=/.bench-out/ --exclude=/.shorts/ --exclude=/.ryzen/ --exclude=/game/ --exclude=/data/ \
   --exclude=/tts-samples/ --exclude=/site/_build/ \
   "$ROOT/" "$RYZEN_HOST:$REMOTE/source/"
+check_bench_head
 if [[ -n "${RYZEN_RUNNER:-}" ]]; then
   runner_files=("$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh")
   # Historical checkouts may lack the GPU guard. Ship both halves together.
