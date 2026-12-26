@@ -88,7 +88,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t placedItemZenId(const Item& item) const override;
     void setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& matrix) override;
     void setPhysicsDisable(Item& item) override;
-    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, size_t budget) override;
+    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way, size_t budget) override;
     void itemHit(Item& item, asset::MaterialGroup material, float impulse, float mass) override;
 
     // inPfxRange: the visual is in the particles' range; out of it only stops and looped effects come

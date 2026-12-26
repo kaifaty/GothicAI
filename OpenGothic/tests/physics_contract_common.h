@@ -54,6 +54,7 @@ namespace PhysicsContract {
   void testWaterDenseVobs();
   void testWaterShallowAndCave();
   void testItemWeaponWake();
+  void testItemWakeOnTheWay();
   void testItemDeepestContact();
   void testItemWake();
 

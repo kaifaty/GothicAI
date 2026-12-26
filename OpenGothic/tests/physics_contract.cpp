@@ -937,6 +937,7 @@ int main() {
     testItemDeepestContact();
     testItemWake();
     testItemWeaponWake();
+    testItemWakeOnTheWay();
     testContracts();
     testCharacterVirtual();
     testVirtualFloorGuard();
