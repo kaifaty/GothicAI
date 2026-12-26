@@ -7,6 +7,8 @@
 #include "../ai_bridge/npcchests.h"
 #include "game/gamesession.h"
 #include "gothic.h"
+#include "physics/dynamicworld.h"
+#include "physics/itemwakepath.h"
 #include "resources.h"
 #include "world/focus.h"
 #include "world/objects/interactive.h"
@@ -551,8 +553,8 @@ using Clock = std::chrono::steady_clock;
 
 #if defined(__x86_64__) && defined(__LP64__)
 static_assert(sizeof(BaseSpaceIndex) == 128, "BaseSpaceIndex size must be 128 bytes on x86_64 LP64");
-static_assert(sizeof(PlacedObject) == 256, "PlacedObject size must remain 256 bytes on x86_64 LP64");
-static_assert(sizeof(Item) == 696, "Item size must remain 696 bytes on x86_64 LP64");
+static_assert(sizeof(PlacedObject) == 200, "PlacedObject size must remain 200 bytes on x86_64 LP64");
+static_assert(sizeof(Item) == 312, "Item size must remain 312 bytes on x86_64 LP64");
 static_assert(sizeof(SpaceIndexContract::BuildEntry) == 24,
               "BaseSpaceIndex::BuildEntry size must be 24 bytes on x86_64 LP64");
 #endif
@@ -2469,7 +2471,7 @@ void testConsumersNonTied(Gothic& gothic) {
       }
     const Tempest::Vec3 wMin = wakeCenter - Tempest::Vec3{250.f, 20.f, 250.f};
     const Tempest::Vec3 wMax = wakeCenter + Tempest::Vec3{250.f, 20.f, 250.f};
-    const size_t        created = world->wakeItems(wMin, wMax, 8);
+    const size_t        created = world->wakeItems(wMin, wMax, {}, 8);
     CHECK(created == 6);
     for(Item* wi : wakePool)
       CHECK(wi->isDynamic());
@@ -2734,7 +2736,7 @@ void testConsumersTiedAudit(Gothic& gothic) {
         break;
       }
 
-    const size_t created = world->wakeItems(wMin, wMax, 8);
+    const size_t created = world->wakeItems(wMin, wMax, {}, 8);
     CHECK(created == 8);
 
     std::vector<Item*> liveWoken;
@@ -2753,6 +2755,183 @@ void testConsumersTiedAudit(Gothic& gothic) {
     std::printf("AUDIT wakeItems_16_budget_8 created=%zu woken=%zu subset_differs=%d\n",
                 created, liveWoken.size(), int(subsetDiffers));
   }
+  }
+
+// A table full of Items without bodies: the one on the way of an arrow or a blade takes the blow, in whatever order they
+// were placed.
+void testWakeOnTheWay(Gothic& gothic) {
+  auto  session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world   = session->world();
+  CHECK(world != nullptr);
+  if(world == nullptr)
+    return;
+  auto&             physic   = *world->physic();
+  const size_t      bladeSym = resolveSymbol(*world, "empty_game:traveler_blade");
+  std::mt19937      rng(2403);
+
+  struct Flight final : DynamicWorld::BulletCallback {
+    bool stopsAtWorldHit() const override { return true; }
+    void onWorldHit(const DynamicWorld::BulletWorldHit&) override { ++attachments; }
+    void onCollide(asset::MaterialGroup) override { ++collisions; }
+    int  attachments = 0, collisions = 0;
+    };
+  // Cubes of 20 cm. The first is on the way along x, the others are around it.
+  const auto spots = [](const Tempest::Vec3& at) {
+    std::vector<Tempest::Vec3> ret;
+    for(float x : {0.f, -60.f, -30.f, 30.f})
+      for(const auto& side : {Tempest::Vec3{0, 0, 0}, Tempest::Vec3{0, 0, 30}, Tempest::Vec3{0, 0, -30}, Tempest::Vec3{0, 40, 0}, Tempest::Vec3{0, -40, 0}})
+        if(x == 0.f || side.z != 0.f || side.y != 0.f)
+          ret.push_back(at + Tempest::Vec3{x, 0, 0} + side);
+    return ret;
+    };
+  const auto place = [&](const std::vector<Tempest::Vec3>& at, size_t count, bool shuffle) {
+    std::vector<size_t> order(count);
+    for(size_t i = 0; i < count; ++i)
+      order[i] = count - 1 - i; // the one on the way is the last
+    if(shuffle)
+      std::shuffle(order.begin(), order.end(), rng);
+    std::vector<Item*> items(count);
+    for(size_t i : order) {
+      items[i] = world->addItem(bladeSym, at[i]);
+      CHECK(items[i] != nullptr && !items[i]->isDynamic());
+      CHECK(items[i]->hasVisualAllocated() && !items[i]->hasPhysicsTransform());
+      }
+    return items;
+    };
+  const auto clear = [&](std::vector<Item*>& items) {
+    for(auto* i : items)
+      world->removeItem(*i);
+    items.clear();
+    };
+  const auto moved = [](const Item& item) { return item.isDynamic() && item.physicsVelocity().x * .01f * item.physicsMass() > 1.f; }; // Ns
+
+  int weaponId = 0;
+  auto* actor  = reinterpret_cast<Npc*>(&weaponId);
+  const auto swing = [&](uint64_t id, const Tempest::Vec3& at, float dir) {
+    const Tempest::Vec3 low{0, -8, 0}, high{0, 8, 0}, way{100 * dir, 0, 0};
+    physic.updateShadowBlade(actor, id, {MeleeBladeSegment{at - way + low, at - way + high, {0, 0, 1}, 2.f}}, 0, 0, 100, .7f, {}, MeleeImpact::Weapon::OneHand);
+    physic.updateShadowBlade(actor, id, {MeleeBladeSegment{at + way + low, at + way + high, {0, 0, 1}, 2.f}}, 100, 0, 100, .7f, {}, MeleeImpact::Weapon::OneHand);
+    };
+
+  uint64_t swingId = 0;
+  for(const bool blade : {false, true})
+    for(const size_t count : {size_t(8), size_t(9), size_t(16)})
+      for(int round = 0; round < 12; ++round) {
+        const Tempest::Vec3 at{float(round) * 400.f - 2200.f, 1500.f, blade ? 900.f : -900.f};
+        auto items = place(spots(at), count, round != 0);
+        Flight flight;
+        DynamicWorld::BulletBody* arrow = nullptr;
+        if(blade) {
+          swing(++swingId, at, 1);
+          physic.flushShadowBlades();
+          } else {
+          arrow = physic.bulletObj(&flight);
+          arrow->setPosition(at - Tempest::Vec3{40, 0, 0});
+          arrow->setDirection({3, 0, 0});
+          physic.tick(17);
+          CHECK(flight.collisions == 1 && flight.attachments == 0);
+          }
+        CHECK(moved(*items[0]));
+        CHECK(items[0]->hasVisualAllocated() && !items[0]->hasPhysicsTransform());
+        CHECK(std::abs(items[0]->physicsVelocity().z) < items[0]->physicsVelocity().x * .05f);
+        size_t bodies = 0;
+        for(size_t i = 1; i < items.size(); ++i) {
+          bodies += items[i]->isDynamic();
+          CHECK(!moved(*items[i]));
+          }
+        CHECK(!blade || bodies == 0); // nobody beside the way takes a body from the others
+        if(arrow != nullptr)
+          physic.deleteObj(arrow);
+        physic.takeShadowBladeContacts(actor);
+        clear(items);
+        for(int i = 0; i < 2; ++i)
+          physic.tick(17);
+        }
+
+  // Two arrows at two tables in one frame share eight bodies.
+  for(int round = 0; round < 6; ++round) {
+    const Tempest::Vec3 at[] = {{0, 1500, 2400}, {0, 1500, -2400}};
+    std::vector<Item*>  tables[2];
+    DynamicWorld::BulletBody* arrows[2];
+    Flight flight;
+    for(int i = 0; i < 2; ++i) {
+      tables[i] = place(spots(at[i]), 16, round != 0);
+      arrows[i] = physic.bulletObj(&flight);
+      arrows[i]->setPosition(at[i] - Tempest::Vec3{40, 0, 0});
+      arrows[i]->setDirection({3, 0, 0});
+      }
+    physic.tick(17);
+    CHECK(moved(*tables[0][0]) && moved(*tables[1][0]) && flight.collisions == 2);
+    for(int i = 0; i < 2; ++i) {
+      physic.deleteObj(arrows[i]);
+      clear(tables[i]);
+      }
+    physic.tick(17);
+    }
+
+  // Twelve in a row on the way: an arrow stops at the first. A blade meets eight and begins with the nearest, a
+  // stroke of its way is up to 10 cm.
+  std::vector<bool> eight[2];
+  for(const bool blade : {false, true})
+    for(int round = 0; round < 6; ++round) {
+      const float         dir = round % 2 == 0 ? 1.f : -1.f;
+      const Tempest::Vec3 at{0, 1500, blade ? 3600.f : -3600.f};
+      std::vector<Tempest::Vec3> row;
+      for(int i = 0; i < 12; ++i)
+        row.push_back(at + Tempest::Vec3{dir * (float(i) * 4.f - (blade ? 0.f : 10.f)), 0, 0});
+      auto items = place(row, row.size(), round != 0);
+      Flight flight;
+      if(blade) {
+        swing(++swingId, at, dir);
+        physic.flushShadowBlades();
+        std::vector<bool> got;
+        for(size_t i = 0; i < items.size(); ++i) {
+          got.push_back(items[i]->isDynamic());
+          CHECK(!got[i] || items[i]->physicsVelocity().x * dir > 1.f);
+          CHECK(got[i] || i >= 5);
+          }
+        CHECK(std::count(got.begin(), got.end(), true) == 8);
+        auto& same = eight[round % 2];
+        if(same.empty())
+          same = got;
+        CHECK(same == got); // whatever the order they were placed in
+        } else {
+        auto* arrow = physic.bulletObj(&flight);
+        arrow->setPosition(at - Tempest::Vec3{40 * dir, 0, 0});
+        arrow->setDirection({3 * dir, 0, 0});
+        physic.tick(17);
+        CHECK(items[0]->isDynamic() && flight.collisions == 1);
+        physic.deleteObj(arrow);
+        }
+      physic.takeShadowBladeContacts(actor);
+      clear(items);
+      physic.tick(17);
+      }
+
+  // The ground is between: who lies under it stays without a body.
+  const auto land = physic.landRay({300, 1000, 300});
+  CHECK(land.hasCol);
+  auto below = place({land.v - Tempest::Vec3{0, 30, 0}}, 1, false);
+  Flight flight;
+  auto* arrow = physic.bulletObj(&flight);
+  arrow->setPosition(land.v + Tempest::Vec3{0, 20, 0});
+  arrow->setDirection({0, -4, 0});
+  physic.tick(17);
+  CHECK(flight.collisions == 1 && flight.attachments == 1);
+  CHECK(!below[0]->isDynamic());
+  physic.deleteObj(arrow);
+  clear(below);
+
+  // What the choice costs with a full table around the way.
+  auto items = place(spots({0, 1500, 0}), 16, true);
+  constexpr int Runs = 2000;
+  const ItemWakeStroke way{{-40, 1600, 0}, {11, 1600, 0}, 0}; // over the table, nobody gets a body
+  const auto start = std::chrono::steady_clock::now();
+  for(int i = 0; i < Runs; ++i)
+    CHECK(world->wakeItems({-90, 1450, -50}, {61, 1650, 50}, {&way, 1}, 8) == 0);
+  const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+  std::printf("wakeItems on the way of an arrow, 16 Items around: %.2f us\n", us / Runs);
+  clear(items);
   }
 
 struct TimingStats final {
@@ -3611,6 +3790,7 @@ int main() {
 
     testConsumersNonTied(gothic);
     testConsumersTiedAudit(gothic);
+    testWakeOnTheWay(gothic);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

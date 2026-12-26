@@ -24,17 +24,159 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
 namespace fs = std::filesystem;
+
+#if defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN 1
+#  else
+#    define GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN 0
+#  endif
+#else
+#  define GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN 0
+#endif
+
+namespace {
+
+constexpr bool kCanCountAllocs = (GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN == 0);
+
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+#if !GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += static_cast<uint64_t>(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  void* p = nullptr;
+#if defined(_WIN32)
+  p = _aligned_malloc(size, align);
+#else
+  const std::size_t rounded = ((size + align - 1u) / align) * align;
+  p = std::aligned_alloc(align, rounded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += static_cast<uint64_t>(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* p) noexcept { std::free(p); }
+
+void trackedAlignedFree(void* p) noexcept {
+#if defined(_WIN32)
+  _aligned_free(p);
+#else
+  std::free(p);
+#endif
+  }
+#endif
+
+struct ScopedAllocCounter final {
+  bool     prevActive = false;
+  uint64_t prevCount  = 0;
+  uint64_t prevBytes  = 0;
+
+  ScopedAllocCounter() noexcept {
+    prevActive = g_allocTracker.active;
+    prevCount  = g_allocTracker.count;
+    prevBytes  = g_allocTracker.bytes;
+    g_allocTracker.active = true;
+    g_allocTracker.count  = 0;
+    g_allocTracker.bytes  = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = prevActive;
+    g_allocTracker.count  = prevCount;
+    g_allocTracker.bytes  = prevBytes;
+    }
+
+  uint64_t count() const noexcept { return g_allocTracker.count; }
+  uint64_t bytes() const noexcept { return g_allocTracker.bytes; }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+
+} // namespace
+
+#if !GOTHIC_WORLD_DEFERRED_ANIM_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return trackedAlignedMallocNoThrow(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept { return trackedAlignedMallocNoThrow(size, al); }
+
+void operator delete(void* p) noexcept { trackedFree(p); }
+void operator delete[](void* p) noexcept { trackedFree(p); }
+void operator delete(void* p, std::size_t) noexcept { trackedFree(p); }
+void operator delete[](void* p, std::size_t) noexcept { trackedFree(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { trackedFree(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { trackedFree(p); }
+void operator delete(void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(p); }
+#endif
 
 struct WorldDeferredAnimContract final {
   static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
@@ -117,6 +259,80 @@ struct WorldDeferredAnimContract final {
     for(const auto& slab : wo.idleDensePool)
       total += slab.capacity() * sizeof(uint64_t);
     return total;
+    }
+
+  static ScriptFn perceptionFn(const Npc& n, PercType t) { return n.perceptionFn(t); }
+  static void     clearPerceptions(Npc& n) noexcept { n.clearPerceptions(); }
+  static bool     hasPendingItemUse(const Npc& n) noexcept { return n.hasPendingItemUse(); }
+  static bool     hasActiveFoodPool(const Npc& n) noexcept { return n.hasActiveFoodPool(); }
+  static bool     hasAiQueueOverlay(const Npc& n) noexcept { return n.hasAiQueueOverlay(); }
+  static void     setItemUseFood(Npc& n, size_t item, uint64_t started, bool food, int hp, int mana) {
+    auto& st = n.ensureItemUseFood();
+    st.itemUse = {item, started, food};
+    if(hp > 0 || mana > 0)
+      Healing::add(st.foodPool, hp, mana);
+    }
+  static void     tickFoodPool(Npc& n) { n.tickFoodPool(); }
+  static void     expireFoodPool(Npc& n) {
+    if(n.itemUseFood) {
+      n.itemUseFood->foodPool.remaining = 1;
+      n.itemUseFood->foodPoolTick = 0;
+      }
+    }
+  static void     setCharacterVisualOffset(Npc& n, float yOffset) {
+    auto& cv = n.ensureCharacterVisual();
+    cv.yOffset = yOffset;
+    cv.hasSample = true;
+    }
+  static void     resetCharacterVisualHeight(Npc& n) { n.resetCharacterVisualHeight(); }
+  static void     pushOverlaySvm(Npc& n, std::string_view text) {
+    AiQueue::AiAction act;
+    act.act = AI_OutputSvmOverlay;
+    act.s0  = std::string(text);
+    n.aiPush(std::move(act));
+    }
+  static void     setPhysicsInvestigation(Npc& n, uint64_t untilTick) {
+    auto& pn = n.ensurePhysicsNoise();
+    pn.investigationUntil = untilTick;
+    pn.investigationPosition = n.position();
+    }
+  static void     tickAttention(Npc& n) { n.tickAttention(); }
+  static void     updateQuiver(Npc& n) { n.updateQuiver(); }
+  static constexpr size_t sizeofRagdollRuntimeState() noexcept { return sizeof(Npc::RagdollRuntimeState); }
+  static constexpr size_t sizeofMeleeCombatState() noexcept { return sizeof(Npc::MeleeCombatState); }
+#if defined(__LP64__) || (defined(_WIN64) && defined(NDEBUG))
+  static_assert(sizeof(Npc) <= 3328,
+                "Npc inline footprint regressed after lazy-boxing melee/ragdoll cold states");
+#endif
+  static void     tickMeleeStamina(Npc& n) { n.tickMeleeStamina(); }
+  static bool     tickMeleePosture(Npc& n, uint64_t dt) { return n.tickMeleePosture(dt); }
+  static void     tickMeleeCharge(Npc& n) { n.tickMeleeCharge(); }
+  static void     tickMeleeParry(Npc& n) { n.tickMeleeParry(); }
+  static void     tickBodyImpact(Npc& n) { n.tickBodyImpact(); }
+  static bool     allowStaminaAction(Npc& n, std::string_view action, float cost, bool fullCost) {
+    return n.allowStaminaAction(action, cost, fullCost);
+    }
+  static void     spendStamina(Npc& n, std::string_view action, float cost) { n.spendStamina(action, cost); }
+  static void     endMeleeStun(Npc& n, std::string_view reason) { n.endMeleeStun(reason); }
+  static void     endMeleeAiSpecial(Npc& n) { n.endMeleeAiSpecial(); }
+  static void     cancelMeleeCharge(Npc& n, std::string_view reason) { n.cancelMeleeCharge(reason); }
+  static void     clearFightAlgoTarget(Npc& n) noexcept { n.clearFightAlgoTarget(); }
+  static auto     fightAlgoQueueSnapshot(const Npc& n) { return n.fightAlgo().queueSnapshot(); }
+  static bool     fightAlgoIsDefault(const Npc& n) noexcept { return n.fightAlgo().isDefault(); }
+  static void     fightAlgoOnTakeHit(Npc& n) { n.ensureFightAlgo().onTakeHit(); }
+  static void     setRagdollQuestReturn(Npc& n, const Tempest::Vec3& anchor, float angle, bool armed, uint8_t hazards) {
+    auto& qr = n.ensureRagdollState().questReturn;
+    qr.anchor    = anchor;
+    qr.angle     = angle;
+    qr.hasAnchor = true;
+    qr.armed     = armed;
+    qr.hazards   = hazards;
+    }
+  static bool     postureHit(Npc& n, float impulseNs, uint64_t nowMs) {
+    return n.ensureMeleeCombat().posture.hit(impulseNs, n.physicsMass(), nowMs, 1.f);
+    }
+  static float    postureValue(const Npc& n) noexcept {
+    return n.meleeCombat ? n.meleeCombat->posture.value : 0.f;
     }
   static size_t idleDensePoolSize(const WorldObjects& wo) noexcept { return wo.idleDensePool.size(); }
   static bool   assertIdlePoolAllZero(const WorldObjects& wo) noexcept {
@@ -2111,6 +2327,398 @@ void testIdleBitBucketUnitAnd1MScale() {
   }
   }
 
+void testNpcColdStateLazyAndInterning(Gothic& gothic) {
+  std::printf("INFO sizeof(Npc)=%zu sizeof(NpcPerceptionTables::Table)=%zu sizeof(NpcTalentTables::Table)=%zu "
+              "sizeof(Attention)=%zu sizeof(AiQueue)=%zu sizeof(RagdollRuntimeState)=%zu sizeof(MeleeCombatState)=%zu\n",
+              sizeof(Npc), sizeof(NpcPerceptionTables::Table), sizeof(NpcTalentTables::Table),
+              sizeof(Attention), sizeof(AiQueue),
+              WorldDeferredAnimContract::sizeofRagdollRuntimeState(),
+              WorldDeferredAnimContract::sizeofMeleeCombatState());
+
+  // 1. Unit-test NpcPerceptionTables & NpcTalentTables deduplication, isolation, and OOB safety.
+  {
+    NpcPerceptionTables pt;
+    CHECK(pt.tableCount() == 1);
+    CHECK(!pt.get(0)[PERC_ASSESSPLAYER].isValid());
+    const uint32_t zeroId = pt.intern(NpcPerceptionTables::Table{});
+    CHECK(zeroId == 0);
+    CHECK(pt.tableCount() == 1);
+
+    const uint32_t idA = pt.set(0, PERC_ASSESSPLAYER, ScriptFn(111));
+    const uint32_t idB = pt.set(idA, PERC_ASSESSDAMAGE, ScriptFn(222));
+    CHECK(idA != 0 && idB != 0 && idB != idA);
+    CHECK(pt.tableCount() == 3);
+    // Re-applying identical slots returns the exact same interned ID without growing the table.
+    CHECK(pt.set(0, PERC_ASSESSPLAYER, ScriptFn(111)) == idA);
+    CHECK(pt.set(idA, PERC_ASSESSDAMAGE, ScriptFn(222)) == idB);
+    CHECK(pt.tableCount() == 3);
+    // Out-of-bounds PercType is a safe no-op.
+    CHECK(pt.set(idB, PERC_Count, ScriptFn(999)) == idB);
+    CHECK(pt.tableCount() == 3);
+    // Disabling all slots returns to canonical ID 0.
+    const uint32_t idBack = pt.set(pt.set(idB, PERC_ASSESSDAMAGE, ScriptFn()), PERC_ASSESSPLAYER, ScriptFn());
+    CHECK(idBack == 0);
+
+    NpcTalentTables tt;
+    CHECK(tt.tableCount() == 1);
+    CHECK(tt.intern(NpcTalentTables::Table{}) == 0);
+    const uint32_t t1 = tt.setSkill(0, TALENT_1H, 1);
+    const uint32_t t2 = tt.setValue(t1, TALENT_1H, 35);
+    CHECK(t1 != 0 && t2 != 0 && t2 != t1);
+    CHECK(tt.tableCount() == 3);
+    CHECK(tt.setValue(tt.setSkill(0, TALENT_1H, 1), TALENT_1H, 35) == t2);
+    CHECK(tt.setSkill(t2, TALENT_MAX_G2, 5) == t2);
+    CHECK(tt.setValue(t2, TALENT_MAX_G2, 50) == t2);
+    CHECK(tt.tableCount() == 3);
+    const uint32_t tZero = tt.setValue(tt.setSkill(t2, TALENT_1H, 0), TALENT_1H, 0);
+    CHECK(tZero == 0);
+  }
+
+  // 2. Live World 200-NPC interning, 0-alloc dormant lazy-box invariants, lifecycle, and save/load round-trip.
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  World* world = session->world();
+  Npc*   hero  = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  constexpr size_t kCount = 200;
+  std::vector<Npc*>             npcs;
+  std::vector<modkit::EntityId> ids;
+  npcs.reserve(kCount);
+  ids.reserve(kCount);
+  const Tempest::Vec3 farPos = hero->position() + Tempest::Vec3{20000.f, 0.f, 20000.f};
+
+  for(size_t i = 0; i < kCount; ++i) {
+    const float col = float(i % 20) * 120.f;
+    const float row = float(i / 20) * 120.f;
+    Npc* n = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{col, 0.f, row});
+    CHECK(n != nullptr);
+    if(n == nullptr)
+      return;
+    n->setProcessPolicy(NpcProcessPolicy::AiFar2);
+    n->setSimTierOverride(NpcSimTier::Simplified);
+    n->setPerceptionEnable(PERC_ASSESSPLAYER, 101);
+    n->setPerceptionEnable(PERC_ASSESSDAMAGE, 202);
+    n->setTalentSkill(TALENT_1H, 1);
+    n->setTalentValue(TALENT_1H, 35);
+    npcs.push_back(n);
+    ids.push_back(n->entityId());
+    }
+
+  const uint32_t sharedPercId   = npcs[3]->perceptionTableIdForContract();
+  const uint32_t sharedTalentId = npcs[3]->talentTableIdForContract();
+  CHECK(sharedPercId != 0);
+  CHECK(sharedTalentId != 0);
+  for(size_t i = 0; i < kCount; ++i) {
+    CHECK(npcs[i]->perceptionTableIdForContract() == sharedPercId);
+    CHECK(npcs[i]->talentTableIdForContract() == sharedTalentId);
+    }
+  const size_t percTablesAfter200   = world->npcPerceptionTables().tableCount();
+  const size_t talentTablesAfter200 = world->npcTalentTables().tableCount();
+  CHECK(percTablesAfter200 <= 5);
+  CHECK(talentTablesAfter200 <= 5);
+
+  // Isolate mutations on NPC #1 and clear-to-zero on NPC #2.
+  npcs[1]->setPerceptionEnable(PERC_ASSESSTALK, 303);
+  npcs[1]->setTalentSkill(TALENT_2H, 2);
+  CHECK(npcs[1]->perceptionTableIdForContract() != sharedPercId);
+  CHECK(npcs[1]->talentTableIdForContract() != sharedTalentId);
+  CHECK(!npcs[3]->hasPerc(PERC_ASSESSTALK));
+  CHECK(npcs[3]->talentSkill(TALENT_2H) == 0);
+
+  npcs[2]->setPerceptionDisable(PERC_ASSESSPLAYER);
+  npcs[2]->setPerceptionDisable(PERC_ASSESSDAMAGE);
+  npcs[2]->setTalentSkill(TALENT_1H, 0);
+  npcs[2]->setTalentValue(TALENT_1H, 0);
+  CHECK(npcs[2]->perceptionTableIdForContract() == 0);
+  CHECK(npcs[2]->talentTableIdForContract() == 0);
+
+  // Default read-only queries & no-op setters on dormant NPCs #5..#199 must NEVER allocate lazy boxes.
+  world->tick(16);
+  world->tick(16);
+  for(size_t i = 5; i < kCount; ++i) {
+    Npc& n = *npcs[i];
+    CHECK(n.bodyTrace().id == 0);
+    CHECK(n.bloodHitAt() == -1);
+    (void)n.bloodWound();
+    CHECK(!n.isPhysicsInvestigating());
+    CHECK(n.physicsInvestigationResult().empty());
+    n.stopPhysicsInvestigation(false);
+    CHECK(n.attentionTarget() == nullptr);
+    WorldDeferredAnimContract::tickAttention(n);
+    CHECK(n.isParkourSkillEnabled(0));
+    CHECK(!n.isParkourSkillEnabled(1));
+    n.setParkourSkillEnabled(1, false); // matches default -> 0-alloc
+    n.setBodyTrace(Npc::BodyTrace{});   // empty trace -> 0-alloc
+    CHECK(!n.hasCharacterVisualAllocated());
+    WorldDeferredAnimContract::resetCharacterVisualHeight(n);
+    n.clearAiQueue();
+    WorldDeferredAnimContract::updateQuiver(n);
+
+    // Melee & ragdoll cold-state default parity + 0-alloc invariant under ScopedAllocCounter.
+    {
+      ScopedAllocCounter allocs;
+      CHECK(n.stamina() == n.staminaMax());
+      CHECK(std::abs(n.staminaFraction() - 1.f) < 1e-5f);
+      CHECK(!n.isStaminaExhausted());
+      CHECK(!n.isMeleeStunned());
+      CHECK(n.meleeStunSecondBeat());
+      CHECK(!n.isMeleeCharging());
+      CHECK(!n.isMeleeChargeReleasing());
+      CHECK(n.meleeChargeMultiplier() == 1.f);
+      CHECK(!n.isMeleeDodging());
+      CHECK(!n.isMeleeDodgeRoll());
+      CHECK(!n.isMeleeDodgeInvulnerable());
+      CHECK(!n.isMeleeKnockedDown());
+      CHECK(!n.isLiveRagdollFall());
+      CHECK(!n.isMeleeFighter());
+      CHECK(!n.hasBodyImpactSpellFlight());
+      CHECK(n.bodyImpactCulprit() == nullptr);
+      CHECK(!n.ragdollQuestReturnState().hasAnchor);
+      CHECK(!n.ragdollQuestReturnState().armed);
+      CHECK(n.ragdollQuestReturnCount() == 0);
+      CHECK(n.ragdollQuestReturnFrom() == Tempest::Vec3{});
+      CHECK(n.arrowPhysicsProbe().hits == 0);
+      CHECK(n.meleeReactionProbe().hits == 0);
+      CHECK(WorldDeferredAnimContract::fightAlgoIsDefault(n));
+      const auto qSnap = WorldDeferredAnimContract::fightAlgoQueueSnapshot(n);
+      CHECK(qSnap[0] == FightAlgo::MV_NULL);
+      CHECK(WorldDeferredAnimContract::allowStaminaAction(n, "attack", 10.f, true));
+      WorldDeferredAnimContract::tickMeleeStamina(n);
+      CHECK(!WorldDeferredAnimContract::tickMeleePosture(n, 16));
+      WorldDeferredAnimContract::tickMeleeCharge(n);
+      WorldDeferredAnimContract::tickMeleeParry(n);
+      WorldDeferredAnimContract::tickBodyImpact(n);
+      WorldDeferredAnimContract::endMeleeStun(n, "noop");
+      WorldDeferredAnimContract::endMeleeAiSpecial(n);
+      WorldDeferredAnimContract::cancelMeleeCharge(n, "noop");
+      WorldDeferredAnimContract::clearFightAlgoTarget(n);
+      if(kCanCountAllocs)
+        CHECK(allocs.count() == 0 && allocs.bytes() == 0);
+    }
+
+    CHECK(!n.hasPhysicsNoiseAllocated());
+    CHECK(!n.hasBodyBloodAllocated());
+    CHECK(!n.hasItemUseFoodAllocated());
+    CHECK(!n.hasCharacterVisualAllocated());
+    CHECK(!n.hasAttentionAllocated());
+    CHECK(!n.hasAiQueueOverlayAllocated());
+    CHECK(!n.hasParkourInputAllocated());
+    CHECK(!n.hasRangedAllocated());
+    CHECK(!n.hasServerDeedAllocated());
+    CHECK(!n.hasRagdollStateAllocated());
+    CHECK(!n.hasMeleeCombatAllocated());
+    }
+
+  // Steady dormant tick under ScopedAllocCounter must perform 0 heap allocations.
+  {
+    Npc& dormant = *npcs[5];
+    dormant.tick(16); // Warm up any first-tick logical state regardless of NpcSimTick::phase.
+    CHECK(!dormant.hasMeleeCombatAllocated());
+    CHECK(!dormant.hasRagdollStateAllocated());
+    ScopedAllocCounter allocs;
+    dormant.tick(16);
+    if(kCanCountAllocs)
+      CHECK(allocs.count() == 0 && allocs.bytes() == 0);
+    CHECK(!dormant.hasMeleeCombatAllocated());
+    CHECK(!dormant.hasRagdollStateAllocated());
+  }
+
+  // First-use lazy activation and cleanup lifecycle on live NPC #0 and dead NPC #4.
+  {
+    Npc& a = *npcs[0];
+    a.setBloodHit(12345, Tempest::Vec3{1.f, 2.f, 3.f});
+    CHECK(a.hasBodyBloodAllocated());
+    CHECK(a.bloodHitAt() == 12345);
+
+    a.setParkourSkillEnabled(2, true);
+    CHECK(a.hasParkourInputAllocated());
+    CHECK(a.isParkourSkillEnabled(0));
+    CHECK(a.isParkourSkillEnabled(2));
+
+    WorldDeferredAnimContract::pushOverlaySvm(a, "SVM_CONTRACT_TEST");
+    CHECK(a.hasAiQueueOverlayAllocated());
+    CHECK(WorldDeferredAnimContract::hasAiQueueOverlay(a));
+
+    WorldDeferredAnimContract::setPhysicsInvestigation(a, world->tickCount() + 5000);
+    CHECK(a.hasPhysicsNoiseAllocated());
+    CHECK(a.isPhysicsInvestigating());
+    a.stopPhysicsInvestigation(false, "contract_done");
+    CHECK(!a.isPhysicsInvestigating());
+    CHECK(a.physicsInvestigationResult() == "contract_done");
+
+    WorldDeferredAnimContract::setCharacterVisualOffset(a, 7.5f);
+    CHECK(a.hasCharacterVisualAllocated());
+    WorldDeferredAnimContract::resetCharacterVisualHeight(a);
+    CHECK(!a.hasCharacterVisualAllocated());
+
+    // FoodPool allocation & automatic deallocation when drained.
+    WorldDeferredAnimContract::setItemUseFood(a, 0, 0, false, 20, 10);
+    CHECK(a.hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(a));
+    WorldDeferredAnimContract::expireFoodPool(a);
+    WorldDeferredAnimContract::tickFoodPool(a);
+    CHECK(!a.hasItemUseFoodAllocated());
+
+    // Melee combat lazy activation: stamina lazy-init from max before drain, posture, stun, FightAlgo.
+    // Run before setting pending itemUse because startMeleeStun() intentionally interrupts active item use.
+    CHECK(!a.hasMeleeCombatAllocated());
+    if(a.hasStamina()) {
+      const float maxStam = a.staminaMax();
+      CHECK(maxStam > 20.f);
+      WorldDeferredAnimContract::spendStamina(a, "attack", 12.f);
+      CHECK(a.hasMeleeCombatAllocated());
+      CHECK(std::abs(a.stamina() - (maxStam - 12.f)) < 1e-3f);
+      WorldDeferredAnimContract::tickMeleeStamina(a);
+      CHECK(a.stamina() >= maxStam - 12.f - 1e-3f);
+      }
+    WorldDeferredAnimContract::postureHit(a, 5.f, world->tickCount());
+    CHECK(a.hasMeleeCombatAllocated());
+    CHECK(WorldDeferredAnimContract::postureValue(a) > 0.f);
+    if(a.isHuman() && Settings::physicsFlags().meleeStagger) {
+      a.startMeleeStun(*npcs[3], "posture");
+      CHECK(a.isMeleeStunned());
+      CHECK(!a.meleeStunSecondBeat());
+      WorldDeferredAnimContract::endMeleeStun(a, "contract_done");
+      CHECK(!a.isMeleeStunned());
+      }
+    WorldDeferredAnimContract::fightAlgoOnTakeHit(a);
+    CHECK(!WorldDeferredAnimContract::fightAlgoIsDefault(a));
+
+    // Re-populate both itemUse and foodPool for save/load round-trip check.
+    WorldDeferredAnimContract::setItemUseFood(a, 9876, 4321, true, 30, 15);
+    CHECK(a.hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasPendingItemUse(a));
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(a));
+
+    // Ragdoll runtime lazy activation: body impact + quest return for save/load round-trip.
+    CHECK(!a.hasRagdollStateAllocated());
+    a.recordBodyImpact(2.5f, npcs[3], "ragdoll");
+    CHECK(a.hasRagdollStateAllocated());
+    WorldDeferredAnimContract::setRagdollQuestReturn(a, Tempest::Vec3{100.f, 200.f, 300.f}, 45.f, true, 1);
+    CHECK(a.ragdollQuestReturnState().hasAnchor);
+    CHECK(a.ragdollQuestReturnState().armed);
+    CHECK(a.ragdollQuestReturnState().hazards == 1);
+
+    // Dead NPC #4: body-trace entry is only serialized when isDead() is true.
+    Npc& dead = *npcs[4];
+    const ScriptFn fdead = world->rules().findFunction("ZS_DEAD");
+    CHECK(fdead.isValid());
+    if(fdead.isValid()) {
+      dead.startState(fdead, "", gtime::endOfTime(), true);
+      CHECK(dead.isDead());
+      Npc::BodyTrace tr;
+      tr.id        = 77;
+      tr.diedAt    = 500;
+      tr.clockFrom = 500;
+      tr.culprit   = "PLAYER";
+      dead.setBodyTrace(tr);
+      CHECK(dead.hasBodyBloodAllocated());
+      CHECK(dead.bodyTrace().id == 77);
+      CHECK(dead.bodyTrace().culprit == "PLAYER");
+      }
+  }
+
+  // 3. Save/load round-trip: preserve active state AND keep dormant NPCs 0-alloc & interned.
+  std::vector<uint8_t> saveBytes;
+  {
+    Tempest::MemWriter writer(saveBytes);
+    Serialize          fout(writer);
+    Tempest::Pixmap    emptyThumb;
+    session->save(fout, "NpcColdState Contract Save", emptyThumb);
+  }
+  CHECK(!saveBytes.empty());
+  session.reset();
+
+  {
+    Tempest::MemReader reader(saveBytes);
+    Serialize          fin(reader);
+    auto               reloaded = std::make_unique<GameSession>(fin, gothic.createStandaloneRules());
+    World*             rw       = reloaded->world();
+    CHECK(rw != nullptr);
+    if(rw == nullptr)
+      return;
+
+    Npc* r0 = rw->findNpcByEntityId(ids[0]);
+    Npc* r1 = rw->findNpcByEntityId(ids[1]);
+    Npc* r2 = rw->findNpcByEntityId(ids[2]);
+    Npc* r4 = rw->findNpcByEntityId(ids[4]);
+    Npc* r5 = rw->findNpcByEntityId(ids[5]);
+    CHECK(r0 != nullptr && r1 != nullptr && r2 != nullptr && r4 != nullptr && r5 != nullptr);
+    if(r0 == nullptr || r1 == nullptr || r2 == nullptr || r4 == nullptr || r5 == nullptr)
+      return;
+
+    // Live active NPC #0 preserved across save/load (transient bloodHit is not serialized).
+    CHECK(!r0->hasBodyBloodAllocated());
+    CHECK(r0->hasItemUseFoodAllocated());
+    CHECK(WorldDeferredAnimContract::hasPendingItemUse(*r0));
+    CHECK(WorldDeferredAnimContract::hasActiveFoodPool(*r0));
+    CHECK(r0->hasAiQueueOverlayAllocated());
+    CHECK(WorldDeferredAnimContract::hasAiQueueOverlay(*r0));
+    CHECK(r0->hasMeleeCombatAllocated());
+    CHECK(!WorldDeferredAnimContract::fightAlgoIsDefault(*r0));
+    CHECK(r0->hasRagdollStateAllocated());
+    CHECK(r0->ragdollQuestReturnState().hasAnchor);
+    CHECK(r0->ragdollQuestReturnState().armed);
+    CHECK(r0->ragdollQuestReturnState().hazards == 1);
+    const Tempest::Vec3 expectedAnchor{100.f, 200.f, 300.f};
+    CHECK(r0->ragdollQuestReturnState().anchor == expectedAnchor);
+    CHECK(std::abs(r0->ragdollQuestReturnState().angle - 45.f) < 1e-4f);
+
+    // Dead NPC #4 preserves serialized bodyTrace across save/load.
+    CHECK(r4->isDead());
+    CHECK(r4->hasBodyBloodAllocated());
+    CHECK(r4->bodyTrace().id == 77);
+    CHECK(r4->bodyTrace().diedAt == 500);
+    CHECK(r4->bodyTrace().clockFrom == 500);
+    CHECK(r4->bodyTrace().culprit == "PLAYER");
+
+    // Isolated NPC #1 & cleared NPC #2 preserved across save/load.
+    CHECK(r1->hasPerc(PERC_ASSESSTALK));
+    CHECK(WorldDeferredAnimContract::perceptionFn(*r1, PERC_ASSESSTALK).ptr == 303);
+    CHECK(r1->talentSkill(TALENT_2H) == 2);
+    CHECK(r2->perceptionTableIdForContract() == 0);
+    CHECK(r2->talentTableIdForContract() == 0);
+    CHECK(!r2->hasPerc(PERC_ASSESSPLAYER));
+    CHECK(r2->talentSkill(TALENT_1H) == 0);
+
+    // Dormant NPCs #5..#199 remain interned to a single table ID each AND have 0 lazy boxes allocated.
+    const uint32_t reloadedPercId   = r5->perceptionTableIdForContract();
+    const uint32_t reloadedTalentId = r5->talentTableIdForContract();
+    CHECK(reloadedPercId != 0 && reloadedTalentId != 0);
+    CHECK(rw->npcPerceptionTables().tableCount() <= 5);
+    CHECK(rw->npcTalentTables().tableCount() <= 5);
+    for(size_t i = 5; i < kCount; ++i) {
+      Npc* rn = rw->findNpcByEntityId(ids[i]);
+      CHECK(rn != nullptr);
+      if(rn == nullptr)
+        continue;
+      CHECK(rn->perceptionTableIdForContract() == reloadedPercId);
+      CHECK(rn->talentTableIdForContract() == reloadedTalentId);
+      CHECK(WorldDeferredAnimContract::perceptionFn(*rn, PERC_ASSESSPLAYER).ptr == 101);
+      CHECK(WorldDeferredAnimContract::perceptionFn(*rn, PERC_ASSESSDAMAGE).ptr == 202);
+      CHECK(rn->talentSkill(TALENT_1H) == 1);
+      CHECK(rn->talentValue(TALENT_1H) == 35);
+      CHECK(!rn->hasPhysicsNoiseAllocated());
+      CHECK(!rn->hasBodyBloodAllocated());
+      CHECK(!rn->hasItemUseFoodAllocated());
+      CHECK(!rn->hasCharacterVisualAllocated());
+      CHECK(!rn->hasAttentionAllocated());
+      CHECK(!rn->hasAiQueueOverlayAllocated());
+      CHECK(!rn->hasParkourInputAllocated());
+      CHECK(!rn->hasRangedAllocated());
+      CHECK(!rn->hasServerDeedAllocated());
+      CHECK(!rn->hasRagdollStateAllocated());
+      CHECK(!rn->hasMeleeCombatAllocated());
+      CHECK(WorldDeferredAnimContract::fightAlgoIsDefault(*rn));
+      CHECK(rn->meleeStunSecondBeat());
+      CHECK(rn->meleeChargeMultiplier() == 1.f);
+      CHECK(rn->stamina() == rn->staminaMax());
+      }
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -2140,6 +2748,7 @@ int main() {
     CHECK(gothic.isStandaloneGame());
 
     testCorrectnessAndSaveLoad(gothic);
+    testNpcColdStateLazyAndInterning(gothic);
     testIdleBitBucketUnitAnd1MScale();
     test10kScaleAndBenchmark(gothic);
     }

@@ -14,7 +14,8 @@ USAGE = """Usage: scripts/gq [--host HOST] COMMAND [ARGS...]
        scripts/gq --local COMMAND [ARGS...]
        scripts/gq install [HOST]
 
-HOST defaults to ryzen. --host is accepted before the command's -- separator.
+POSIX status, run and bench SCENARIO OUT default to --host auto.
+Other commands default to ryzen. --host is accepted before the command's -- separator.
 On Windows, --local runs the local Windows backend and is the default.
 Commands: run, submit, status, wait, logs, cancel.
 Run scripts/gq run --help for job options.
@@ -55,7 +56,11 @@ def parse_host(argv):
     if local and host is not None:
         raise ValueError("--local conflicts with --host")
     if host is None:
-        return (None if local or os.name == "nt" else "ryzen"), forwarded
+        if local or os.name == "nt":
+            return None, forwarded
+        if forwarded and forwarded[0] in ("status", "run", "bench"):
+            return "auto", forwarded
+        return "ryzen", forwarded
     if not host or host.startswith("-") or any(c.isspace() for c in host):
         raise ValueError("invalid SSH host name")
     return host, forwarded
@@ -152,7 +157,7 @@ def run_local(argv):
             signal.signal(sig, handler)
 
 
-def forward(host, argv):
+def forward(host, argv, remote_command=None):
     assignments = ["GQ_OWNER=" + owner()]
     for name in ("GQ_HOME", "GQ_LEGACY_LOCK", "GQ_PROFILE"):
         if name in os.environ:
@@ -161,7 +166,7 @@ def forward(host, argv):
                + ' "$HOME/gothic-ai/bin/gq" ' + shlex.join(argv))
     # A private pipe stays open even when a caller supplies /dev/null. The
     # remote run watches its EOF, which then means this wrapper/SSH has died.
-    child = subprocess.Popen(ssh_command(host, command),
+    child = subprocess.Popen(ssh_command(host, remote_command or command),
                              stdin=subprocess.PIPE if argv[0] == "run" else subprocess.DEVNULL)
 
     def stop(signum, _frame):
@@ -193,6 +198,9 @@ def main():
             return run_local(argv)
         if os.name == "nt":
             raise ValueError("remote SSH queue forwarding is not supported from Windows; use --local")
+        if host == "auto":
+            import gq_pool
+            return gq_pool.run(argv, owner(), forward)
         return install(host) if argv[0] == "install" else forward(host, argv)
     except (OSError, ValueError) as exc:
         print(f"gq: {exc}", file=sys.stderr)

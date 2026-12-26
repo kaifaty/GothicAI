@@ -76,7 +76,7 @@ void Npc::traceCombatSnapshot() {
                            std::to_string(parWindow) + ":" + std::to_string(isDown()) + ":" +
                            std::to_string(isMeleeStunned()) + ":" +
                            std::to_string(attribute(ATR_HITPOINTS)) + ":" +
-                           std::to_string(int(fghAlgo.queuedAction())) + ":" +
+                           std::to_string(int(fightAlgo().queuedAction())) + ":" +
                            std::to_string(int(processPolicy())) + ":" +
                            std::to_string(faiWaitTime>=now) + ":" + std::to_string(aniWaitTime>=now) + ":" +
                            std::to_string(waitTime>=now) + ":" + std::to_string(outWaitTime>now);
@@ -98,8 +98,8 @@ void Npc::traceCombatSnapshot() {
                 prehit ? "true" : "false",defence ? "true" : "false",jumpback ? "true" : "false",attack ? "true" : "false",
                 defWindow ? "true" : "false",parWindow ? "true" : "false",isDown() ? "true" : "false",isDead() ? "true" : "false",
                 double(x),double(y),double(z),double(angle),(unsigned long long)faiWaitTime,(unsigned long long)aniWaitTime,
-                (unsigned long long)waitTime,(unsigned long long)outWaitTime,size_t(aiQueue.size()),int(fghAlgo.queuedAction()),
-                (unsigned long long)fghAlgo.traceChoiceId());
+                (unsigned long long)waitTime,(unsigned long long)outWaitTime,size_t(aiQueue.size()),int(fightAlgo().queuedAction()),
+                (unsigned long long)fightAlgo().traceChoiceId());
   Bench::bodyEvent(*this,currentTarget,"phase_snapshot",now,std::string(values) +
                        ",\"stunned\":" + (isMeleeStunned() ? "true" : "false") +
                        ",\"stamina\":" + std::to_string(stamina()) +
@@ -247,15 +247,15 @@ void Npc::traceVisibilityDiagnostic(std::string_view sourcePhase, bool force) no
 void Npc::traceCombatGate(std::string_view reason) {
   if(!Bench::bodyTracing() || currentTarget==nullptr)
     return;
-  const auto key = std::string(reason) + ":" + std::to_string(fghAlgo.traceChoiceId()) + ":" +
-                   std::to_string(int(fghAlgo.queuedAction()));
+  const auto key = std::string(reason) + ":" + std::to_string(fightAlgo().traceChoiceId()) + ":" +
+                   std::to_string(int(fightAlgo().queuedAction()));
   auto& diag = ensureBodyTraceDiag();
   if(key==diag.bodyTraceGate)
     return;
   diag.bodyTraceGate = key;
   Bench::bodyEvent(*this,currentTarget,"native_gate",owner.tickCount(),
-                      "\"reason\":" + Bench::bodyJson(reason) + ",\"choice_id\":" + std::to_string(fghAlgo.traceChoiceId()) +
-                      ",\"primitive\":" + std::to_string(int(fghAlgo.queuedAction())));
+                      "\"reason\":" + Bench::bodyJson(reason) + ",\"choice_id\":" + std::to_string(fightAlgo().traceChoiceId()) +
+                      ",\"primitive\":" + std::to_string(int(fightAlgo().queuedAction())));
   }
 
 Npc::BodyObservationState Npc::bodyObservationState() const {
@@ -278,8 +278,8 @@ Npc::BodyObservationState Npc::bodyObservationState() const {
     }
   s.skill = s.skillTalent==TALENT_UNKNOWN ? 0 : hitChance(Talent(s.skillTalent));
   s.fightTactic = hnpc->fight_tactic;
-  s.primitive = int32_t(fghAlgo.queuedAction());
-  s.choiceId = fghAlgo.traceChoiceId();
+  s.primitive = int32_t(fightAlgo().queuedAction());
+  s.choiceId = fightAlgo().traceChoiceId();
   const auto remaining = [now](uint64_t deadline) { return deadline>now ? deadline-now : 0; };
   s.faiWaitMs = remaining(faiWaitTime);
   s.aniWaitMs = remaining(aniWaitTime);
@@ -337,15 +337,16 @@ Npc::BodyObservationState Npc::bodyObservationState() const {
 Npc::BodyObservationTarget Npc::bodyObservationTarget(const Npc& tg) const {
   BodyObservationTarget s;
   auto& script = owner.rules();
+  const auto& fa = fightAlgo();
   s.fightDistanceCm = fightDistanceTo(tg).length();
-  s.attackRangeCm = fghAlgo.prefferedAttackDistance(*this,tg,script);
-  s.gRangeCm = fghAlgo.prefferedGDistance(*this,tg,script);
-  s.closeupRangeCm = 0.75f*fghAlgo.baseDistance(*this,tg,script);
-  s.inWRange = fghAlgo.isInWRange(*this,tg,script);
-  s.inGRange = fghAlgo.isInGRange(*this,tg,script);
-  s.inCloseup = fghAlgo.isInCloseupRange(*this,tg,script);
-  s.focus30 = fghAlgo.isInFocusAngle(*this,tg);
-  s.focus5 = fghAlgo.isInFocusAngle(*this,tg,5.f);
+  s.attackRangeCm = fa.prefferedAttackDistance(*this,tg,script);
+  s.gRangeCm = fa.prefferedGDistance(*this,tg,script);
+  s.closeupRangeCm = 0.75f*fa.baseDistance(*this,tg,script);
+  s.inWRange = fa.isInWRange(*this,tg,script);
+  s.inGRange = fa.isInGRange(*this,tg,script);
+  s.inCloseup = fa.isInCloseupRange(*this,tg,script);
+  s.focus30 = fa.isInFocusAngle(*this,tg);
+  s.focus5 = fa.isInFocusAngle(*this,tg,5.f);
   const auto from=collosionCenter(),to=tg.collosionCenter();
   s.meleeLineClear = owner.physic()->terrainReady(from,to) && !owner.physic()->ray(from,to).hasCol;
   return s;
@@ -357,8 +358,8 @@ void Npc::traceCombatAttempt(Anim requested, bool accepted, const std::string& b
   const auto after = combatPoseIdentity();
   const bool changed = before!=after;
   Bench::bodyEvent(*this,currentTarget,"native_attempt",owner.tickCount(),
-                      "\"hook\":" + Bench::bodyJson(hook) + ",\"choice_id\":" + std::to_string(fghAlgo.traceChoiceId()) + ",\"primitive\":" +
-                      std::to_string(int(fghAlgo.queuedAction())) + ",\"requested_anim\":" + std::to_string(int(requested)) +
+                      "\"hook\":" + Bench::bodyJson(hook) + ",\"choice_id\":" + std::to_string(fightAlgo().traceChoiceId()) + ",\"primitive\":" +
+                      std::to_string(int(fightAlgo().queuedAction())) + ",\"requested_anim\":" + std::to_string(int(requested)) +
                       ",\"accepted\":" + (accepted ? "true" : "false") + ",\"pose_changed\":" + (changed ? "true" : "false") +
                       ",\"pose_before\":" + Bench::bodyJson(before) + ",\"pose_after\":" + Bench::bodyJson(after) +
                       ",\"layers_after\":" + combatPoseLayers(),visual.pose().animNames());

@@ -126,6 +126,7 @@ class Item : public PlacedObject {
     void                                 setProps(std::optional<modkit::ItemInstanceProps> p);
     std::unique_ptr<modkit::ItemInstanceProps> cloneProps() const;
     bool                                 canStackWith(const Item& other) const;
+    bool                                 hasVisualAllocated() const noexcept { return visual != nullptr; }
 
   protected:
     void                moveEvent() override;
@@ -142,6 +143,7 @@ class Item : public PlacedObject {
     void                restorePhysics(const Tempest::Matrix4x4& matrix, const Tempest::Vec3& velocity,
                                        const Tempest::Vec3& angular, bool sleeping);
     void                updateMatrix();
+    ObjVisual&          ensureVisual();
 
     std::shared_ptr<ItemRecord>     hitem={};
     uint32_t                       itemInstanceSymbol=uint32_t(-1);
@@ -152,6 +154,7 @@ class Item : public PlacedObject {
     uint8_t                        itSlot   = NSLOT;
     uint32_t                       placedZenId = uint32_t(-1);
     uint32_t                       itemArrIdx  = uint32_t(-1);
+    uint32_t                       placedItemIdx = uint32_t(-1); // slot in WorldObjects::placedItems
     bool                           placedAllowed = true;
     bool                           inPlacedDynamic = false;
     bool                           inWorldItems = false;
@@ -162,6 +165,6 @@ class Item : public PlacedObject {
     std::unique_ptr<modkit::ItemInstanceProps> instanceProps;
 
     const ProtoMesh*               proto = nullptr;
-    ObjVisual                      visual;
+    std::unique_ptr<ObjVisual>     visual;
     DynamicWorld::Item             physic;
   };

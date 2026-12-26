@@ -88,6 +88,7 @@ list(APPEND BASE_FORMAT_INPUTS ai_bridge/storygraph/graphjson.h ai_bridge/storyg
   ai_bridge/storygraph/lifter.h ai_bridge/storygraph/lifter.cpp
   ai_bridge/storygraph/model.h ai_bridge/storygraph/model.cpp
   ai_bridge/storygraph/predicates.h ai_bridge/storygraph/predicates.cpp)
+list(APPEND BASE_FORMAT_INPUTS common/import/armorprofile.h common/import/landscapematerial.h)
 list(REMOVE_DUPLICATES BASE_FORMAT_INPUTS)
 list(SORT BASE_FORMAT_INPUTS)
 set(BASE_FORMAT_SUMS "")

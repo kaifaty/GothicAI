@@ -74,8 +74,8 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
 
 uint32_t Skeleton::hashBoneName(std::string_view name) noexcept {
   uint32_t h = 2166136261u;
-  for(const unsigned char c : name) {
-    h ^= c;
+  for(const char c : name) {
+    h ^= static_cast<unsigned char>(c);
     h *= 16777619u;
     }
   h ^= h >> 16;
@@ -272,6 +272,6 @@ size_t Skeleton::probeCpuBytes() const {
          aimWalkRigSlot.cachedBytes()+bowDrawRigSlot.cachedBytes()+
          gazeRigSlot.cachedBytes()+flinchRigSlot.cachedBytes()+
          leanRigSlot.cachedBytes()+aimRigSlot.cachedBytes()+
-         quiverHandRigSlot.cachedBytes()+hitZonesSlot.cachedBytes()+
+         quiverHandRigSlot.cachedBytes()+xsomaBindSlot.cachedBytes()+hitZonesSlot.cachedBytes()+
          hitZonesFitSlot.cachedBytes()+motionMatchMapSlot.cachedBytes();
   }

@@ -41,7 +41,7 @@ with the current build to check cancellation, retry and one-time flags.
 - **Switches:**
   - Engine: `--mods <dir>` or `OPENGOTHIC_MODS=<dir>` (inactive without path); `OPENGOTHIC_MODS_DISABLED=id1,id2` disables selected mods; `--game <dir_or_id>` (`OPENGOTHIC_GAME`) + `--engine-core <dir>` runs standalone RPG (`kind: "game"`) without Gothic II / `OPENGOTHIC_BASE`.
   - Launcher: `mods.enabled` (`--no-mods` when disabled), `mods.dir`, `mods.disabled`, `mods.catalog_url` (default `github:kaifaty/GothicAI`); `ModsPanel.svelte` shows pre-launch `patchProvenance` conflicts.
-  - In-game: `F11` / `Alt+M` opens 4-tab Mod Hub (`Panels`, `Settings & Keys`, `Mods`, `Patches & Conflicts` with `"Reload Data & Scripts"`); Marvin console: `mod list`, `mod reload` (alias for `--data`), `mod reload --data`, `mod reload --full`, `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
+  - In-game: `F11` / `Alt+M` opens 4-tab Mod Hub (`Panels`, `Settings & Keys`, `Mods`, `Patches & Conflicts` with `"Reload Data & Scripts"`); Marvin console: `mod list`, `mod reload` (alias for `--data`), `mod reload --data`, `mod reload --full`, `mod reload --check` ([preview](#preview-a-reload)), `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
 - **Protected animals.** In `rules.crime`, set `"protected_animals":{"guilds":[38],"exempt_aivar":54,"crime":1,"attack_reason":25}`. A nonzero value in the optional victim slot exempts an owned animal. Human witnesses use the specified crime code for local memory and the attack reason for combat. Omit the rule or use empty guilds to disable it. Mods can replace the whole object with `op: "set"` on `rules`, field `crime.protected_animals`. The AI bridge uses the existing sheep category for this single group. Prey and flee lists in `guild_ecology` do not imply protection. Reimport older Gothic bases to populate the rule.
 - **NPC spell selection.** The game supplies ordered [`rules.combat_spells`](../sdk/v4/schemas/data/rules.schema.json). The first matching group grants missing items and tries its actions in order. For example, `{"profile":"warden","grants":["my_game:rune"],"actions":[{"spell":"my_game:heal","hp_below":50},{"spell":"my_game:bolt"}]}` matches NPCs with `combat_profile: "warden"`. Patch that NPC field to reuse the group. Omit groups for weapon-only selection. Use `replenish_ammo` to allow ten-round refills and `finishing_weapon` for a fallback weapon. Both default to none. `spell.cast` and `spell.execute` run after selection.
 - **Rotations.** The saved `aivar_slots.select_spell` counter is tested by `at` (exact) and `before` (exclusive). `start_roll` adds a random value below the bound when the counter is nonpositive. `reset_at` with `reset_to` wraps before selection at or above the threshold. Alone it resets to zero on an exact match with no action. `max_roll` compares a shared 0–99 draw inclusively. `next` sets the counter before casting. `hold` suppresses weapon fallback on a miss. `keep_drawn` keeps a drawn scroll (a stackable spell item). Actions without a matching rune or scroll after grants are skipped. `through_chapter` and `min_distance` (cm) are inclusive. `magic` matches the value in the magic-user slot. `player_below_guild` requires a player target below the supplied guild number.
@@ -59,6 +59,27 @@ with the current build to check cancellation, retry and one-time flags.
 - **Development worktrees.** Use `scripts/new-worktree.sh <path> <branch>` or run `scripts/check-worktree-freshness.sh --sync` before editing. Both fetch `origin/main` and fast-forward or rebase clean branches. A conflict aborts the rebase and leaves the worktree for inspection. Check without `--sync` to avoid moving HEAD. Use `--no-fetch` only to check a cached ref. To automate initial checkout, including detached HEAD, copy the executable `scripts/check-worktree-freshness.sh` to `$(git rev-parse --git-path hooks)/post-checkout` in a trusted clone with no existing hook. Refresh the copy after script updates. Git skips this hook with `--no-checkout`. Set `GOTHIC_SKIP_WORKTREE_SYNC=1` for a pinned benchmark checkout.
 
 ---
+
+### A standalone scene without a player
+
+[Solar Clock](../mods/fixtures/solar_clock/) uses the existing SDK v4 manifest. Set `"kind": "game"` and set `game.player_archetype` to the reserved value `"@none"`. An omitted or empty field still selects `PC_HERO`. Supply a player archetype to use the normal RPG path. Keep an existing game's choice consistent across saves.
+
+The first blocked operation was starting a session without creating an actor. A Luau callback runs too late to cancel that step. The manifest reader now recognizes the explicit opt-out, `ModGameRules` skips the hero alias and `GameSession` starts the free camera 200 cm above the world start point. Without a player the free camera drives landscape residency. The package uses `ui.register_hotkey`, `modkit:hotkey`, `tx:set_time` and `tx:set_state` for the clock. It needs no NPCs, inventory, guild data or chapters.
+
+From a configured build, use a fresh output directory. The generator adds the procedural meadow to the fixture. The source fixture alone has no terrain and is excluded from the store.
+
+```sh
+cmake --build OpenGothic/build --target gothic-standalone-game-contract Gothic2Notr
+root="$PWD"
+bin="$root/OpenGothic/build/opengothic"
+mkdir -p .bench-out
+run=$(mktemp -d "$root/.bench-out/solar-clock.XXXXXX") || exit 1
+"$bin/gothic-standalone-game-contract" &&
+"$bin/gothic-standalone-game-contract" --write-solar-clock "$run/game" &&
+(cd "$run" && "$bin/Gothic2Notr" --game "$run/game" --engine-core "$root/assets/engine-core" -nomenu -nointro)
+```
+
+Move the camera with the forward/back controls. Alt+7 selects midnight, then noon. After the first press use **Esc → Quick Save**, then **Esc → Load Quick Save** and press Alt+7 again. Keep the separate working directory so the quick slot cannot overwrite another game’s save. Expect noon and the saved viewpoint. The contract also checks full restart, data reload, absence of stock factions, session exit and the existing RPG template. A full reload starts a fresh game. The example still links the RPG library and does not provide a general camera scripting API.
 
 ## Quick start (5 minutes)
 
@@ -128,7 +149,7 @@ Rules:
 - **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away.
 - **`state_schema`**: whole `>= 1`. If the save version is smaller than the current one, the engine will call `migrate(from_schema, to_schema, state)` from the `scripts/migrations.luau`.
 - **`scripts`** *(optionally)*: an array of Luau scripts relative paths (e.g, `["scripts/items.luau", "scripts/spells.luau"]`;  `..` paths or absolute deviations). If the field is not specified, the engine sequentially connects the found `scripts/items.luau`, `scripts/spells.luau` and `scripts/main.luau` to one isolated `lua_State` mode.
-- **`kind`** *(optionally)*: `"mod"` (default: addon over the game) or `"game"` (self-propelled RPG, run by the `--game <папка_или_id>` flag without files Gothic II).  `kind: "game"` requires `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, and v58+ saves are written `"game_id"`. Examples: [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) and full vertical slice [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
+- **`kind`** *(optionally)*: `"mod"` (default: addon over the game) or `"game"` (standalone game launched with `--game <directory_or_id>` without Gothic II files).  `kind: "game"` requires `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, and v58+ saves are written `"game_id"`. Examples: [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) and full vertical slice [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
 
 ---
 
@@ -252,12 +273,48 @@ Original proprietary formats Gothic (`.vdf`, `.zen`, `.dat`, `.bik`, `.mrm`, `.m
    python3 scripts/gothic_mod.py inspect-save ~/.local/share/OpenGothic/save_slot_1.sav --json
    ```
 3. **Hot reboot in the game:**
-   - Marvin (`B` → `MARVIN` → `B`, `F2`): `mod list`, `mod reload` (defaults to `--data`: state-preserving transactional reload of data, patches, UI, global tables, and Luau scripts), `mod reload --data`, `mod reload --full` (destructive fresh-session restart that reloads `content/` layers and structural changes without preserving unsaved in-memory progress), `mod panel <id>`, `mod craft <recipe_id>`, `mod hub`, `mod disable <id>`, `mod enable <id>`.
+   - Marvin (`B` → `MARVIN` → `B`, `F2`): `mod list`, `mod reload` (defaults to `--data`: state-preserving transactional reload of data, patches, UI, global tables, and Luau scripts), `mod reload --check` (says what `--data` would do with your edits, [changes nothing](#preview-a-reload)), `mod reload --data`, `mod reload --full` (destructive fresh-session restart that reloads `content/` layers and structural changes without preserving unsaved in-memory progress), `mod panel <id>`, `mod craft <recipe_id>`, `mod hub`, `mod disable <id>`, `mod enable <id>`.
 4. **Automatic visual reception with screenshots:**
    ```bash
    python3 scripts/check_modkit_ui.py --host local --no-build
    ```
    The script runs deterministic test benchs (`modkit-crafting-ui`, `modkit-save-mismatch-ui`, `modkit-ui-v11`, `modkit-ui-v12`, `modkit-mod-hub`) and saves PNG screenshots to the screen `.bench-out/modkit-ui/`.
+
+### Preview a reload
+
+Run `mod reload --check` in the console after editing a package. It takes the same steps as `mod reload --data`, stops before applying them and lists every changed file. Data, object IDs, saved mod state, scripts and logs stay as they were.
+
+For example, an author raised the price of an item, added a world and bumped `state_schema` of an addon:
+
+```text
+> mod reload --check
+Preview: 'mod reload --data' would be rejected. Nothing was changed. Use 'mod reload --full' or undo the blocking edits.
+[blocks] migrate: my_addon/mod.json (changed) - state_schema 1 -> 2 needs a migration, a hot reload does not run it. Save, then load that save: scripts/migrations.luau converts the state. 'mod reload --full' starts a new session instead
+[blocks] full: my_game/data/worlds.json (changed) - Structural world change detected (added world 'my_game:cavern'); run 'mod reload --full' to rebuild worlds.
+data: my_game/data/items.json (changed) - records are replaced, object ids stay, once the blocking edits are resolved
+Loader: Reload data rejected: Structural world change detected (added world 'my_game:cavern'); run 'mod reload --full' to rebuild worlds.
+```
+
+With only the price changed, the same command answers:
+
+```text
+> mod reload --check
+Preview: 'mod reload --data' would be accepted. Nothing was changed.
+data: my_game/data/items.json (changed) - records are replaced, object ids stay
+```
+
+| Decision | Meaning |
+|---|---|
+| `data` | `mod reload --data` applies the edit |
+| `full` | The edit needs `mod reload --full`. Without `[blocks]` the hot reload is accepted and leaves this file for later, as with `content/` assets and `ai/*.json` |
+| `migrate` | `state_schema` changed. Load a save so that `scripts/migrations.luau` runs |
+| `fix` | The loader rejects the file. The reason is its error |
+| `unchecked` | The loader stopped at an error before it reached this file |
+| `unused` | The reload does not read this file. It may be missing from `mod.json` |
+
+`[blocks]` marks the edits that make the whole hot reload fail. The last line repeats the message of the real command.
+
+**Limitations.** The preview needs a running game, because it compares the disk with the session. Files the reload does not read, such as assets, count as changed when they were written after the session started. A deleted asset or one copied with an older date is not listed. The trial runs the top level of your scripts and undoes their `state.set` calls. If two edited files changed the equip effects of one item, both are marked.
 
 ---
 
@@ -320,6 +377,10 @@ Any author or community can keep their page in a separate repository: compile a 
 ---
 
 ## Plan and log
+
+2026-12-26 — [#2290](https://github.com/kaifaty/GothicAI/issues/2290). `mod reload --check` [previews a reload](#preview-a-reload). The reload and the preview share one preparation step in `common/modkit/modhost_reload.cpp`. The M6c contract compares each preview with a real reload of a copy.
+
+2026-12-26 — [Solar Clock](#a-standalone-scene-without-a-player) exercises playerless startup, camera input, hot reload and slot persistence (#2494).
 
 2026-12-25 — [#2492](https://github.com/kaifaty/GothicAI/issues/2492). M5d checks
 veto, nested presentation, source dialog patches and chapter persistence. M5b checks

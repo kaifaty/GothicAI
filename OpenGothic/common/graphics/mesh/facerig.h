@@ -2,6 +2,7 @@
 
 #include <Tempest/Vec>
 
+#include "gltfmesh.h"
 #include "headskin.h"
 #include "lidshade.h"
 
@@ -12,8 +13,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-struct GltfHeadMesh;
 
 // The face profile of an own head (characters.json "face"): the old face animation names of Gothic heads
 // (S_ANGRY, R_EYESBLINK, VISEME...) as weights of the head's shapes, with the timing of the original .MMB.
@@ -203,8 +202,16 @@ struct FaceProfile final {
   const Cue*  findCue(std::string_view name) const;
   const Leak* findLeak(std::string_view felt, bool lower) const;
 
+  uint64_t                       cacheId() const noexcept { return cacheUid.value; }
+  const GltfHeadMesh::CacheSlot& lidCache() const noexcept { return lidSlot; }
+  size_t                         cachedBytes() const noexcept { return lidSlot.cachedBytes(); }
+
   // Throws std::runtime_error with the reason: broken JSON, a wrong field, a target the head does not have.
   static std::unique_ptr<FaceProfile> parse(std::string_view json, const GltfHeadMesh& head);
+
+  private:
+    GltfHeadMesh::CacheId   cacheUid;
+    GltfHeadMesh::CacheSlot lidSlot;
   };
 
 // The face of an own head: the old face animations through the profile make one vector of the head's shape
@@ -214,6 +221,13 @@ struct FaceProfile final {
 // turn as Eyes says, inside the same deformation (no bones), and their lids add to the weights.
 class FaceRig final {
   public:
+    FaceRig();
+    ~FaceRig();
+    FaceRig(const FaceRig&);
+    FaceRig& operator=(const FaceRig&);
+    FaceRig(FaceRig&&) noexcept;
+    FaceRig& operator=(FaceRig&&) noexcept;
+
     enum class Result : uint8_t {
       Same,      // nothing to send
       Deformed,  // deformation() holds the new vertices
@@ -342,7 +356,7 @@ class FaceRig final {
     Tempest::Vec4                     wrinkleWeights() const { return wrinkles; }
     const std::vector<Tempest::Vec4>& deformation()      const { return deform; }
     const std::vector<Tempest::Vec3>& logicalPositions() const { return pos; }
-    const std::vector<Tempest::Vec3>& restPositions()    const { return basePos; }
+    const std::vector<Tempest::Vec3>& restPositions()    const;
     // the drawn vertices [first, end) the last Deformed changed; the whole head after a rest or a new view
     std::pair<uint32_t,uint32_t>      changed()     const { return {changedFirst,changedEnd}; }
     void   probe(Probe& p, uint64_t now) const;
@@ -351,6 +365,11 @@ class FaceRig final {
     static const void* probeNpc;
 
   private:
+    friend struct FaceRigSharedCacheContract;
+
+    struct PreparedHead;
+    struct PreparedLids;
+
     struct Slot final {
       size_t   anim      = 0;
       uint64_t timeStart = 0;
@@ -402,7 +421,7 @@ class FaceRig final {
     float  fade(const Slot& s, uint64_t now) const;
     void   fadeOut(Slot& s, uint64_t now);
     Slot&  freeSlot(uint64_t now);
-    void   mix(uint64_t now, std::vector<float>& out) const;
+    void   mix(uint64_t now, std::vector<float>& out);
     Tempest::Vec4 evalWrinkles(const std::vector<float>& w) const;
     void   blend();
     void   writeEyes();
@@ -411,9 +430,18 @@ class FaceRig final {
     void   prepare();
     void   write(uint32_t v);
 
-    const GltfHeadMesh*        head    = nullptr;
-    const FaceProfile*         profile = nullptr;
-    int32_t                    speechLayer = -1;  // the layer of VISEME
+    static std::shared_ptr<const PreparedHead> buildPreparedHead(const GltfHeadMesh& h, size_t& bytes);
+    static std::shared_ptr<const PreparedHead> getPreparedHead(const GltfHeadMesh& h);
+    static std::shared_ptr<const PreparedLids> buildPreparedLids(const FaceProfile& p, size_t vertCount, size_t& bytes);
+    static std::shared_ptr<const PreparedLids> getPreparedLids(const FaceProfile& p, size_t vertCount);
+
+    const GltfHeadMesh*                  head    = nullptr;
+    const FaceProfile*                   profile = nullptr;
+    uint64_t                             headCacheId    = 0;
+    uint64_t                             profileCacheId = 0;
+    std::shared_ptr<const PreparedHead>  prepared;
+    std::shared_ptr<const PreparedLids>  preparedLids;
+    int32_t                              speechLayer = -1;  // the layer of VISEME
 
     std::vector<Slot>          slots;
     std::vector<CueRun>        runs;      // the gestures shown now
@@ -425,28 +453,22 @@ class FaceRig final {
     bool                       voiceEmo = false;
     bool                       posed    = false;
     uint64_t                   posedEnd = 0;      // when the posed smile ended (0: never)
-    std::vector<uint8_t>       squint;            // per head target: eyeSquint*, cheekSquint* (a posed smile cuts them)
-    std::vector<float>         want;      // the weights now
-    std::vector<float>         applied;   // the weights the deformation shows
-    Tempest::Vec4              wrinkles;  // dynamic wrinkle-zone intensities [0..1] for the applied weights
+    std::vector<float>         want;              // the weights now
+    std::vector<float>         applied;           // the weights the deformation shows
+    std::vector<float>         correctiveScratch; // reusable base-weight snapshot for correctives in mix()
+    Tempest::Vec4              wrinkles;          // dynamic wrinkle-zone intensities [0..1] for the applied weights
+    bool                       buffersReady = false;
     bool                       deformed = false;  // the head is not neutral
     bool                       dirty    = true;   // the view does not have the deformation yet
 
-    // the head as the deformation shows it: logical vertices, the neutral ones, the drawn ones by logical vertex
-    std::vector<Tempest::Vec3> pos, nrm, basePos, baseNrm;
-    std::vector<uint32_t>      drawnFirst, drawn;  // drawn[drawnFirst[v] .. drawnFirst[v+1]) of logical vertex v
+    // per-instance mutable working state of the deformation
+    std::vector<Tempest::Vec3> pos, nrm;
     std::vector<uint32_t>      moved;             // logical vertices off the neutral head now
-    struct Delta final {
-      uint32_t      vertex = 0;
-      Tempest::Vec3 position, normal;
-      };
-    std::vector<std::vector<Delta>> deltas;       // per target: the deltas worth blending
     std::vector<uint8_t>       mark;
     std::vector<Tempest::Vec4> deform;
     EyeTurn                    eyeWant[2], eyeShown[2];
     float                      eyeTurn[2][3][3] = {};  // the rotation of each ball as shown, row-major
     LidShade                   lidEdges[2];             // the lids' edges over each ball as the face shows them
-    std::vector<uint8_t>       lidVertex;               // per logical vertex: one of the lids' (their edges move)
     bool                       lidShadeOn = false;
     HeadSkin                   skin;
     uint32_t                   changedFirst = 0, changedEnd = 0;

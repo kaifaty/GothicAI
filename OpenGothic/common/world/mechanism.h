@@ -67,7 +67,7 @@ struct SignalState {
 struct Track : Motion {
   std::vector<uint64_t> durations;
   Tempest::Matrix4x4 origin=Tempest::Matrix4x4::mkIdentity();
-  void prepare(bool harbourBoat);
+  void prepare(float rotationsPerSecond);
   };
 
 struct MotionState {
@@ -97,7 +97,7 @@ struct Mechanism {
   };
 
 using Mechanisms=std::map<Key,Mechanism>;
-Mechanisms readMechanisms(const Catalogue& catalogue);
+Mechanisms readMechanisms(const Catalogue& catalogue, const WorldCellManifest& manifest);
 void saveMechanisms(Serialize& out,const Mechanisms& records);
 void loadMechanisms(Serialize& in,Mechanisms& records);
 

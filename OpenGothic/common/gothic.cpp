@@ -89,7 +89,7 @@ Gothic::Gothic() {
     settings.load(u"", u"");
 
     wrldDef = !CommandLine::inst().wrldDef.empty() ? CommandLine::inst().wrldDef : standaloneGame->game->entryWorld;
-    plDef   = standaloneGame->game->playerArchetype.empty() ? "PC_HERO" : standaloneGame->game->playerArchetype;
+    plDef   = standaloneGame->game->playerArchetype;
     ouDef   = "OU";
 
     Resources::setStandaloneMode(true);
@@ -193,10 +193,12 @@ bool Gothic::isInGame() const {
   }
 
 bool Gothic::isInGameAndAlive() const {
-  auto pl = Gothic::inst().player();
-  if(pl==nullptr || pl->isDead())
+  // Menus and quick saves require a live session. Only actor games can lose their player.
+  if(!isInGame())
     return false;
-  return isInGame();
+  if(auto* pl = game->player())
+    return !pl->isDead();
+  return isStandaloneGame() && defaultPlayer().empty();
   }
 
 const World *Gothic::world() const {
@@ -447,6 +449,17 @@ bool Gothic::reloadModData(std::string& report) {
   return true;
   }
 
+bool Gothic::previewModReload(std::string& report) {
+  if(checkLoading() != LoadState::Idle) {
+    report = "Cannot preview a mod reload while loading or saving";
+    return false;
+    }
+  if(game != nullptr)
+    return game->previewModReload(report);
+  report = "Start a game to preview a mod reload: without a session there is nothing to compare with";
+  return false;
+  }
+
 bool Gothic::reloadModFull(std::string& report) {
   if(checkLoading() != LoadState::Idle) {
     report = "Cannot run full mod reload while loading or saving";
@@ -467,7 +480,7 @@ bool Gothic::reloadModFull(std::string& report) {
     if(standaloneGame->game) {
       if(!standaloneGame->game->entryWorld.empty() && CommandLine::inst().wrldDef.empty())
         wrldDef = standaloneGame->game->entryWorld;
-      plDef = standaloneGame->game->playerArchetype.empty() ? "PC_HERO" : standaloneGame->game->playerArchetype;
+      plDef = standaloneGame->game->playerArchetype;
       }
     }
   if(game == nullptr) {
@@ -688,7 +701,7 @@ std::unique_ptr<GameRules> Gothic::createStandaloneRules() const {
   modkit::ModGameRules::Config cfg;
   if(standaloneGame) {
     cfg.gameId = standaloneGame->id;
-    if(standaloneGame->game && !standaloneGame->game->playerArchetype.empty())
+    if(standaloneGame->game)
       cfg.playerArchetype = standaloneGame->game->playerArchetype;
     }
   return std::make_unique<modkit::ModGameRules>(std::move(cfg));

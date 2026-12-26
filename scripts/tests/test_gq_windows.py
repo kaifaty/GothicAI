@@ -473,7 +473,16 @@ def test_worker_is_recorded_before_worker_started(tmp_path, monkeypatch):
         "name": "record-order", "owner": "test-owner",
         "command": [sys.executable, "-c", "print('record-order-ok')"],
         "cwd": str(tmp_path), "env": dict(os.environ),
-    })
+    }, waiter={"pid": os.getpid(), "start": gq.process_token(os.getpid())})
+    # Older pollers only recognize the deferred flag, not waiter ownership.
+    assert job_by_id(home, job_id)["retry_pending"] is True
+    # A status poll from another SSH session cannot own this run's worker.
+    other = subprocess.run([sys.executable, str(GQ), "status"],
+                           env=dict(os.environ, GQ_HOME=str(home), GQ_PROFILE="ryzen-win",
+                                    GQ_LEGACY_LOCK=str(tmp_path / "legacy.lock")),
+                           capture_output=True, timeout=10)
+    assert other.returncode == 0, other.stderr
+    assert queue.get(job_id)["status"] == "queued"
     seen = {}
     real_launch = queue.launch
     real_resume = winproc.resume_process
@@ -488,6 +497,7 @@ def test_worker_is_recorded_before_worker_started(tmp_path, monkeypatch):
 
     def check_before_resume(handle):
         snapshot = queue.get(job_id)
+        assert "retry_pending" not in snapshot
         seen["status"] = snapshot["status"]
         seen["worker"] = snapshot.get("worker")
         seen["log_exists"] = (home / "logs" / f"{job_id}.log").exists()

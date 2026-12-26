@@ -154,12 +154,10 @@ XsomaPose::BoneSlab::BoneSlab(const BoneSlab& other) {
   shadowCount = other.shadowCount;
   if(boneCount > 0) {
     std::copy_n(other.tr,            boneCount, tr);
-    std::copy_n(other.bindSamples,   boneCount, bindSamples);
     std::copy_n(other.raw,           boneCount, raw);
     std::copy_n(other.base,          boneCount, base);
     std::copy_n(other.composedLocal, boneCount, composedLocal);
     std::copy_n(other.prevShown,     boneCount, prevShown);
-    std::copy_n(other.upperBodyMask, boneCount, upperBodyMask);
     }
   if(shadowCount > 0)
     std::copy_n(other.shadowTr, shadowCount, shadowTr);
@@ -178,12 +176,10 @@ XsomaPose::BoneSlab& XsomaPose::BoneSlab::operator=(const BoneSlab& other) {
   shadowCount = other.shadowCount;
   if(boneCount > 0) {
     std::copy_n(other.tr,            boneCount, tr);
-    std::copy_n(other.bindSamples,   boneCount, bindSamples);
     std::copy_n(other.raw,           boneCount, raw);
     std::copy_n(other.base,          boneCount, base);
     std::copy_n(other.composedLocal, boneCount, composedLocal);
     std::copy_n(other.prevShown,     boneCount, prevShown);
-    std::copy_n(other.upperBodyMask, boneCount, upperBodyMask);
     }
   if(shadowCount > 0)
     std::copy_n(other.shadowTr, shadowCount, shadowTr);
@@ -199,12 +195,10 @@ XsomaPose::BoneSlab::BoneSlab(BoneSlab&& other) noexcept
     storage(other.storage),
     tr(other.tr),
     shadowTr(other.shadowTr),
-    bindSamples(other.bindSamples),
     raw(other.raw),
     base(other.base),
     composedLocal(other.composedLocal),
-    prevShown(other.prevShown),
-    upperBodyMask(other.upperBodyMask) {
+    prevShown(other.prevShown) {
   other.boneCount      = 0;
   other.shadowCount    = 0;
   other.boneCapacity   = 0;
@@ -213,12 +207,10 @@ XsomaPose::BoneSlab::BoneSlab(BoneSlab&& other) noexcept
   other.storage        = nullptr;
   other.tr             = nullptr;
   other.shadowTr       = nullptr;
-  other.bindSamples    = nullptr;
   other.raw            = nullptr;
   other.base           = nullptr;
   other.composedLocal  = nullptr;
   other.prevShown      = nullptr;
-  other.upperBodyMask  = nullptr;
   }
 
 XsomaPose::BoneSlab& XsomaPose::BoneSlab::operator=(BoneSlab&& other) noexcept {
@@ -233,12 +225,10 @@ XsomaPose::BoneSlab& XsomaPose::BoneSlab::operator=(BoneSlab&& other) noexcept {
   storage        = other.storage;
   tr             = other.tr;
   shadowTr       = other.shadowTr;
-  bindSamples    = other.bindSamples;
   raw            = other.raw;
   base           = other.base;
   composedLocal  = other.composedLocal;
   prevShown      = other.prevShown;
-  upperBodyMask  = other.upperBodyMask;
   other.boneCount      = 0;
   other.shadowCount    = 0;
   other.boneCapacity   = 0;
@@ -247,12 +237,10 @@ XsomaPose::BoneSlab& XsomaPose::BoneSlab::operator=(BoneSlab&& other) noexcept {
   other.storage        = nullptr;
   other.tr             = nullptr;
   other.shadowTr       = nullptr;
-  other.bindSamples    = nullptr;
   other.raw            = nullptr;
   other.base           = nullptr;
   other.composedLocal  = nullptr;
   other.prevShown      = nullptr;
-  other.upperBodyMask  = nullptr;
   return *this;
   }
 
@@ -264,8 +252,6 @@ void XsomaPose::BoneSlab::allocate(size_t capBones, size_t capShadow) {
   static_assert(std::is_trivially_destructible_v<Tempest::Matrix4x4>);
   static_assert(std::is_trivially_copyable_v<asset::AnimationSample>);
   static_assert(std::is_trivially_destructible_v<asset::AnimationSample>);
-  static_assert(std::is_trivially_copyable_v<uint8_t>);
-  static_assert(std::is_trivially_destructible_v<uint8_t>);
 
   size_t cursor = 0;
   const size_t offTr = cursor;
@@ -276,17 +262,15 @@ void XsomaPose::BoneSlab::allocate(size_t capBones, size_t capShadow) {
   if(capShadow > 0)
     cursor = alignUp(offShadowTr + capShadow * sizeof(Tempest::Matrix4x4), Align);
 
-  const size_t offBindSamples = alignUp(cursor, alignof(asset::AnimationSample));
-  size_t offRaw = 0, offBase = 0, offComposedLocal = 0, offPrevShown = 0, offUpperBodyMask = 0;
+  const size_t offRaw = alignUp(cursor, alignof(asset::AnimationSample));
+  size_t offBase = 0, offComposedLocal = 0, offPrevShown = 0;
   if(capBones > 0) {
-    offRaw           = alignUp(offBindSamples   + capBones * sizeof(asset::AnimationSample), alignof(asset::AnimationSample));
     offBase          = alignUp(offRaw           + capBones * sizeof(asset::AnimationSample), alignof(asset::AnimationSample));
     offComposedLocal = alignUp(offBase          + capBones * sizeof(asset::AnimationSample), alignof(asset::AnimationSample));
     offPrevShown     = alignUp(offComposedLocal + capBones * sizeof(asset::AnimationSample), alignof(asset::AnimationSample));
-    offUpperBodyMask = offPrevShown + capBones * sizeof(asset::AnimationSample);
-    cursor           = offUpperBodyMask + capBones * sizeof(uint8_t);
+    cursor           = offPrevShown + capBones * sizeof(asset::AnimationSample);
     } else {
-    cursor = offBindSamples;
+    cursor = offRaw;
     }
 
   const size_t total = alignUp(cursor, Align);
@@ -300,20 +284,16 @@ void XsomaPose::BoneSlab::allocate(size_t capBones, size_t capShadow) {
 
   if(capBones > 0) {
     tr            = reinterpret_cast<Tempest::Matrix4x4*>(bytePtr + offTr);
-    bindSamples   = reinterpret_cast<asset::AnimationSample*>(bytePtr + offBindSamples);
     raw           = reinterpret_cast<asset::AnimationSample*>(bytePtr + offRaw);
     base          = reinterpret_cast<asset::AnimationSample*>(bytePtr + offBase);
     composedLocal = reinterpret_cast<asset::AnimationSample*>(bytePtr + offComposedLocal);
     prevShown     = reinterpret_cast<asset::AnimationSample*>(bytePtr + offPrevShown);
-    upperBodyMask = reinterpret_cast<uint8_t*>(bytePtr + offUpperBodyMask);
 
     std::uninitialized_value_construct_n(tr,            capBones);
-    std::uninitialized_value_construct_n(bindSamples,   capBones);
     std::uninitialized_value_construct_n(raw,           capBones);
     std::uninitialized_value_construct_n(base,          capBones);
     std::uninitialized_value_construct_n(composedLocal, capBones);
     std::uninitialized_value_construct_n(prevShown,     capBones);
-    std::uninitialized_value_construct_n(upperBodyMask, capBones);
     }
 
   if(capShadow > 0) {
@@ -328,12 +308,10 @@ void XsomaPose::BoneSlab::clear() noexcept {
     storage        = nullptr;
     tr             = nullptr;
     shadowTr       = nullptr;
-    bindSamples    = nullptr;
     raw            = nullptr;
     base           = nullptr;
     composedLocal  = nullptr;
     prevShown      = nullptr;
-    upperBodyMask  = nullptr;
     boneCount      = 0;
     shadowCount    = 0;
     boneCapacity   = 0;
@@ -356,12 +334,10 @@ void XsomaPose::BoneSlab::reset(size_t newBones, size_t newShadow) {
   shadowCount = newShadow;
   for(size_t i = 0; i < newBones; ++i) {
     tr[i].identity();
-    bindSamples[i]   = {};
     raw[i]           = {};
     base[i]          = {};
     composedLocal[i] = {};
     prevShown[i]     = {};
-    upperBodyMask[i] = 0;
     }
   for(size_t i = 0; i < newShadow; ++i)
     shadowTr[i].identity();
@@ -420,10 +396,10 @@ XsomaPose& XsomaPose::operator=(const XsomaPose& other) {
   activeClipOrigin     = other.activeClipOrigin;
   activeClipSeq        = other.activeClipSeq;
   rootCancelCache      = other.rootCancelCache;
-  if(other.numBones == 0)
-    blend = AnimBlend{};
-  else
-    blend = other.blend;
+  bindTable            = other.bindTable;
+  blendState           = other.blendState;
+  groundIk             = other.groundIk;
+  reactionIk           = other.reactionIk;
   overlayState         = other.overlayState;
   returnState          = other.returnState;
   bones                = other.bones;
@@ -437,11 +413,6 @@ XsomaPose& XsomaPose::operator=(const XsomaPose& other) {
     prevPostIkTr.clear();
   else
     prevPostIkTr = other.prevPostIkTr;
-  ik                   = other.ik;
-  lean                 = other.lean;
-  reach                = other.reach;
-  gaze                 = other.gaze;
-  flinch               = other.flinch;
   footContacts         = other.footContacts;
   return *this;
   }
@@ -493,17 +464,15 @@ XsomaPose::XsomaPose(XsomaPose&& other) noexcept
     activeClipOrigin(other.activeClipOrigin),
     activeClipSeq(other.activeClipSeq),
     rootCancelCache(other.rootCancelCache),
-    blend(std::move(other.blend)),
+    bindTable(std::move(other.bindTable)),
+    blendState(std::move(other.blendState)),
+    groundIk(std::move(other.groundIk)),
+    reactionIk(std::move(other.reactionIk)),
     overlayState(std::move(other.overlayState)),
     returnState(std::move(other.returnState)),
     bones(std::move(other.bones)),
     physicalTr(std::move(other.physicalTr)),
     prevPostIkTr(std::move(other.prevPostIkTr)),
-    ik(std::move(other.ik)),
-    lean(std::move(other.lean)),
-    reach(std::move(other.reach)),
-    gaze(std::move(other.gaze)),
-    flinch(std::move(other.flinch)),
     footContacts(other.footContacts) {
   std::vector<Tempest::Matrix4x4>{}.swap(other.physicalTr);
   std::vector<Tempest::Matrix4x4>{}.swap(other.prevPostIkTr);
@@ -605,17 +574,15 @@ XsomaPose& XsomaPose::operator=(XsomaPose&& other) noexcept {
   activeClipOrigin     = other.activeClipOrigin;
   activeClipSeq        = other.activeClipSeq;
   rootCancelCache      = other.rootCancelCache;
-  blend                = std::move(other.blend);
+  bindTable            = std::move(other.bindTable);
+  blendState           = std::move(other.blendState);
+  groundIk             = std::move(other.groundIk);
+  reactionIk           = std::move(other.reactionIk);
   overlayState         = std::move(other.overlayState);
   returnState          = std::move(other.returnState);
   bones                = std::move(other.bones);
   physicalTr           = std::move(other.physicalTr);
   prevPostIkTr         = std::move(other.prevPostIkTr);
-  ik                   = std::move(other.ik);
-  lean                 = std::move(other.lean);
-  reach                = std::move(other.reach);
-  gaze                 = std::move(other.gaze);
-  flinch               = std::move(other.flinch);
   footContacts         = other.footContacts;
 
   std::vector<Tempest::Matrix4x4>{}.swap(other.physicalTr);
@@ -670,7 +637,27 @@ XsomaPose& XsomaPose::operator=(XsomaPose&& other) noexcept {
   return *this;
   }
 
-void XsomaPose::ensureBlendPrepared() {
+std::shared_ptr<const XsomaPose::BindTable> XsomaPose::bindTableFor(const Skeleton& sk) {
+  return sk.xsomaBindCache().getOrBuild<BindTable>([&sk](size_t& outBytes) {
+    auto         built = std::make_shared<BindTable>();
+    const size_t count = std::min(sk.nodes.size(), MaxBones);
+    for(size_t i = 0; i < count; ++i)
+      built->samples[i] = sampleFromLocalMatrix(sk.nodes[i].tr);
+    if(count > 0)
+      buildUpperBodyMask(sk, count, built->upperBodyMask.data());
+    built->footIk    = FootIk::isValidFor(&sk);
+    built->quadruped = FootIk::isQuadrupedFor(&sk);
+    built->lean      = Lean::isValidFor(&sk);
+    built->reach     = Reach::isValidFor(&sk);
+    built->gaze      = Gaze::isValidFor(&sk);
+    built->flinch    = Flinch::isValidFor(&sk);
+    outBytes = sizeof(BindTable);
+    return built;
+    });
+  }
+
+AnimBlend& XsomaPose::ensureBlendPrepared() {
+  auto& blend = blendState.ensure();
   if(!blendPrepared) {
     blend.reset(numBones);
     blend.setWeaponBody(hasWeaponBody);
@@ -678,12 +665,21 @@ void XsomaPose::ensureBlendPrepared() {
     }
   if(prevPostIkTr.size() != numBones)
     prevPostIkTr.resize(numBones);
+  return blend;
   }
 
 void XsomaPose::evalFk(const Skeleton& sk, size_t numBones,
                        const Tempest::Matrix4x4& worldPos,
                        const asset::AnimationSample* samples,
                        Tempest::Matrix4x4* outTr) {
+  const bool affine = isAffineMat(worldPos); // then every bone is
+  if(sk.ordered && affine) {
+    for(size_t i = 0; i < numBones; ++i) {
+      const size_t parent = sk.nodes[i].parent;
+      mulSampleDirect(outTr[i], (parent < numBones) ? outTr[parent] : worldPos, samples[i]);
+      }
+    return;
+    }
   if(sk.ordered) {
     for(size_t i = 0; i < numBones; ++i) {
       const size_t parent = sk.nodes[i].parent;
@@ -701,7 +697,9 @@ void XsomaPose::evalFk(const Skeleton& sk, size_t numBones,
     if(parent < numBones)
       self(self, parent);
     const Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-    outTr[i] = pMat * mkMatrix(samples[i]);
+    if(affine)
+      mulSampleDirect(outTr[i], pMat, samples[i]); else
+      outTr[i] = pMat * mkMatrix(samples[i]);
     done[i] = true;
     };
   for(size_t i = 0; i < numBones; ++i)
@@ -752,7 +750,8 @@ void XsomaPose::bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton)
                     (skel->findNode("ZS_RIGHTHAND") < skel->nodes.size());
     }
   bones.reset(numBones, shadowCount);
-  initUpperBodyMask();
+  bindTable = numBones > 0 ? bindTableFor(*skel) : nullptr;
+  overlayState.reset();
   lastTick            = 0;
   preIkTick           = 0;
   prevShownTick       = 0;
@@ -769,13 +768,22 @@ void XsomaPose::bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton)
   floorY              = 0.f;
 
   if(numBones == 0) {
-    blend = AnimBlend{};
+    blendState.reset();
+    groundIk.reset();
+    reactionIk.reset();
     returnState.reset();
     std::vector<Matrix4x4>{}.swap(physicalTr);
     std::vector<Matrix4x4>{}.swap(prevPostIkTr);
     } else {
-    blend.reset(0);
-    blend.setWeaponBody(hasWeaponBody);
+    if(groundIk) {
+      groundIk->ik.setSkeleton(skel);
+      groundIk->lean.setSkeleton(skel);
+      }
+    if(reactionIk) {
+      reactionIk->gaze.setSkeleton(skel);
+      reactionIk->flinch.setSkeleton(skel);
+      reactionIk->reach.setSkeleton(skel);
+      }
     if(returnState)
       returnState->blend.reset(0);
     physicalTr.clear();
@@ -783,24 +791,10 @@ void XsomaPose::bind(const RenderRig* renderRig, const Skeleton* sourceSkeleton)
     }
 
   if(skel != nullptr && numBones > 0) {
-    for(size_t i = 0; i < numBones; ++i) {
-      bones.bindSamples[i]   = sampleFromLocalMatrix(skel->nodes[i].tr);
-      bones.raw[i]           = bones.bindSamples[i];
-      bones.base[i]          = bones.bindSamples[i];
-      bones.composedLocal[i] = bones.bindSamples[i];
-      }
+    std::copy_n(bindTable->samples.data(), numBones, bones.raw);
+    std::copy_n(bindTable->samples.data(), numBones, bones.base);
+    std::copy_n(bindTable->samples.data(), numBones, bones.composedLocal);
     evalFk(*skel, numBones, pos, bones.composedLocal, bones.tr);
-    ik.setSkeleton(skel);
-    lean.setSkeleton(skel);
-    reach.setSkeleton(skel);
-    gaze.setSkeleton(skel);
-    flinch.setSkeleton(skel);
-    } else {
-    ik.setSkeleton(nullptr);
-    lean.setSkeleton(nullptr);
-    reach.setSkeleton(nullptr);
-    gaze.setSkeleton(nullptr);
-    flinch.setSkeleton(nullptr);
     }
 
   if(srcSkel != nullptr && shadowCount > 0) {
@@ -883,16 +877,13 @@ void XsomaPose::beginFromWorldPalette(const Matrix4x4& worldPos,
   if(prevPalette != nullptr && count >= numBones) {
     decomposeWorldToLocal(*skel, worldPos, prevPalette, numBones, bones.base);
     } else if(!hasShownFrame) {
-    std::copy_n(bones.bindSamples, numBones, bones.base);
+    std::copy_n(bindTable->samples.data(), numBones, bones.base);
     }
 
   std::copy_n(bones.base, numBones, bones.raw);
   std::copy_n(bones.base, numBones, bones.composedLocal);
-  blend.reset(numBones);
-  blend.setWeaponBody(hasWeaponBody);
-  blendPrepared = true;
-  if(prevPostIkTr.size() != numBones)
-    prevPostIkTr.resize(numBones);
+  blendPrepared = false;
+  auto& blend = ensureBlendPrepared();
   blend.transitionFrom(bones.base, numBones, now);
   if(returning && returnState)
     returnState->blend.reset(0);
@@ -945,7 +936,8 @@ void XsomaPose::beginReturnToLayer2B(uint64_t tickCount, bool immediate, uint64_
   clipRootCancelActive = false;
   physicalDeltaActive  = false;
   physicalTr.clear();
-  blend.clearSteadySingleLayer();
+  if(blendState)
+    blendState->clearSteadySingleLayer();
   if(immediate || !keepOverlays)
     clearOverlays(true, tickCount);
 
@@ -984,7 +976,7 @@ void XsomaPose::evaluateMotionMatch(const MotionMatcher& matcher,
     return;
 
   const uint64_t now = std::max<uint64_t>(tickCount, 1);
-  ensureBlendPrepared();
+  auto& blend = ensureBlendPrepared();
   capturePrevFrame(now);
   const bool modeSwitched = activeClipDriven;
 
@@ -1002,7 +994,7 @@ void XsomaPose::evaluateMotionMatch(const MotionMatcher& matcher,
   physicalTr.clear();
 
   if(!hasShownFrame) {
-    std::copy_n(bones.bindSamples, numBones, bones.base);
+    std::copy_n(bindTable->samples.data(), numBones, bones.base);
     blend.transitionFrom(bones.base, numBones, now);
     } else if(step.switched || modeSwitched) {
     if(modeSwitched) {
@@ -1049,7 +1041,7 @@ void XsomaPose::evaluateClipSamples(const asset::AnimationSample* samples, size_
     return;
 
   const uint64_t now = std::max<uint64_t>(tickCount, 1);
-  ensureBlendPrepared();
+  auto& blend = ensureBlendPrepared();
   capturePrevFrame(now);
   const bool modeSwitched = activeClipDriven;
 
@@ -1067,7 +1059,7 @@ void XsomaPose::evaluateClipSamples(const asset::AnimationSample* samples, size_
   physicalTr.clear();
 
   if(!hasShownFrame) {
-    std::copy_n(bones.bindSamples, numBones, bones.base);
+    std::copy_n(bindTable->samples.data(), numBones, bones.base);
     blend.transitionFrom(bones.base, numBones, now);
     } else if(switched || modeSwitched) {
     if(modeSwitched) {
@@ -1083,7 +1075,7 @@ void XsomaPose::evaluateClipSamples(const asset::AnimationSample* samples, size_
   for(size_t i = 0; i < copyCount; ++i)
     bones.raw[i] = samples[i];
   for(size_t i = copyCount; i < numBones; ++i)
-    bones.raw[i] = bones.bindSamples[i];
+    bones.raw[i] = bindTable->samples[i];
 
   blend.apply(bones.raw, bones.base, numBones, now);
   lastTick      = now;
@@ -1115,7 +1107,7 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
     return;
 
   const uint64_t now = std::max<uint64_t>(tickCount, 1);
-  ensureBlendPrepared();
+  auto& blend = ensureBlendPrepared();
   capturePrevFrame(now);
 
   pos                 = worldPos;
@@ -1128,7 +1120,7 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
   physicalTr.clear();
 
   if(!hasShownFrame) {
-    std::copy_n(bones.bindSamples, numBones, bones.base);
+    std::copy_n(bindTable->samples.data(), numBones, bones.base);
     blend.transitionFrom(bones.base, numBones, now);
     } else if(!activeClipDriven && !blend.hasExternalSeed()) {
     blend.transitionFrom(bones.base, numBones, now,
@@ -1162,7 +1154,7 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
   const auto* after   = (smooth && k.hasAfter)  ? &clip.xsomaSamples[k.after  * idSize] : nullptr;
   const auto  w       = smooth ? AnimSample::Weights::make(k.t) : AnimSample::Weights{};
 
-  std::copy_n(bones.bindSamples, numBones, bones.raw);
+  std::copy_n(bindTable->samples.data(), numBones, bones.raw);
 
   // Determine which bone carries root motion already consumed by worldPos/Pose so we can
   // strip that travel BEFORE driving blend. Otherwise blend retains the accumulated root
@@ -1213,7 +1205,7 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
       }
     if(rootMoves) {
       cancelBoneIdx = rootBoneIdx;
-      cancelOrig    = bones.bindSamples[rootBoneIdx].position;
+      cancelOrig    = bindTable->samples[rootBoneIdx].position;
       } else if(hipsCol != size_t(-1) && hipsBoneIdx < numBones) {
       cancelBoneIdx = hipsBoneIdx;
       cancelOrig    = clip.xsomaSamples[hipsCol].position;
@@ -1359,7 +1351,7 @@ void XsomaPose::evaluateXsomaClip(const Animation::Sequence& seq,
 
     for(size_t b = 0; b < numBones; ++b) {
       if(!keyed[b])
-        blend.drive(b, seq, effectiveOrigin, bones.bindSamples[b], bones.bindSamples[b], fpsRate,
+        blend.drive(b, seq, effectiveOrigin, bindTable->samples[b], bindTable->samples[b], fpsRate,
                     nullptr, nullptr, 0.f, false, clip.blendInMs, clip.blendOutMs);
       }
     }
@@ -1423,7 +1415,8 @@ void XsomaPose::importWorldPalette(const Matrix4x4& worldPos,
   clipRootCancelActive = false;
   physicalDeltaActive  = false;
   physicalTr.clear();
-  blend.clearSteadySingleLayer();
+  if(blendState)
+    blendState->clearSteadySingleLayer();
 
   decomposeWorldToLocal(*skel, worldPos, rigPalette, numBones, bones.base);
   std::copy_n(bones.base, numBones, bones.raw);
@@ -1436,13 +1429,120 @@ void XsomaPose::importWorldPalette(const Matrix4x4& worldPos,
   preIkPos      = pos;
   preIkTick     = lastTick;
   preIkHasClamp = false;
-  preIkBuilt    = !(lean.hasOffset() || pelvisClampActive || clipRootCancelActive);
+  preIkBuilt    = !movesBeforeIk();
+  }
+
+XsomaPose::GroundIkState& XsomaPose::ensureGroundIk() {
+  if(!groundIk) {
+    auto& state = groundIk.ensure();
+    state.ik.setSkeleton(skel);
+    state.lean.setSkeleton(skel);
+    prepareFootIkCapture(); // the feet as animated: until now nobody remembered them
+    }
+  return *groundIk;
+  }
+
+XsomaPose::ReactionIkState& XsomaPose::ensureReactionIk() {
+  if(!reactionIk) {
+    auto& state = reactionIk.ensure();
+    state.gaze.setSkeleton(skel);
+    state.flinch.setSkeleton(skel);
+    state.reach.setSkeleton(skel);
+    }
+  return *reactionIk;
+  }
+
+const FootIk& XsomaPose::footIk() const {
+  static const FootIk empty{};
+  return groundIk ? groundIk->ik : empty;
+  }
+
+const Lean& XsomaPose::leanIk() const {
+  static const Lean empty{};
+  return groundIk ? groundIk->lean : empty;
+  }
+
+const Reach& XsomaPose::reachIk() const {
+  static const Reach empty{};
+  return reactionIk ? reactionIk->reach : empty;
+  }
+
+const Gaze& XsomaPose::gazeIk() const {
+  static const Gaze empty{};
+  return reactionIk ? reactionIk->gaze : empty;
+  }
+
+const Flinch& XsomaPose::flinchIk() const {
+  static const Flinch empty{};
+  return reactionIk ? reactionIk->flinch : empty;
+  }
+
+void XsomaPose::probeFootIk(FootIk::Probe& p, const FootIk::Input& in) const {
+  if(groundIk)
+    groundIk->ik.probe(p, in); else
+    FootIk::probeDefault(skel, p, in);
+  }
+
+void XsomaPose::probeLean(Lean::Probe& p) const {
+  if(groundIk)
+    groundIk->lean.probe(p); else
+    Lean::probeDefault(skel, p);
+  }
+
+void XsomaPose::probeReach(Reach::Probe& p) const {
+  if(reactionIk)
+    reactionIk->reach.probe(p); else
+    Reach::probeDefault(skel, p);
+  }
+
+void XsomaPose::probeGaze(Gaze::Probe& p, const Vec3& forward) const {
+  if(reactionIk)
+    reactionIk->gaze.probe(p); else
+    Gaze::probeDefault(skel, transform(), numBones, forward, p);
+  }
+
+void XsomaPose::probeFlinch(Flinch::Probe& p) const {
+  if(reactionIk)
+    reactionIk->flinch.probe(p); else
+    Flinch::probeDefault(skel, p);
+  }
+
+void XsomaPose::debugLogFootIk(std::string_view name, const FootIk::Input& in, bool verbose) {
+  if(groundIk)
+    groundIk->ik.debugLog(name, in, verbose);
+  }
+
+const FootIk& XsomaPose::ensureFootIk() {
+  return isBound() ? ensureGroundIk().ik : footIk();
+  }
+
+void XsomaPose::clearGaze() {
+  if(reactionIk)
+    reactionIk->gaze.clear();
+  }
+
+void XsomaPose::flinchHit(const Flinch::Hit& hit, const Vec3& forward) {
+  if(!isBound() || !Flinch::isEnabled() || !isFlinchValid())
+    return;
+  ensureReactionIk().flinch.hit(hit, forward);
+  }
+
+void XsomaPose::flinchBump(const Flinch::Bump& hit, const Vec3& forward) {
+  if(!isBound() || !isFlinchValid())
+    return;
+  ensureReactionIk().flinch.bump(hit, forward);
   }
 
 bool XsomaPose::updateLean(const Lean::Input& in) {
-  if(!isBound() || !lean.isValid())
+  if(!isBound() || !isLeanValid())
     return false;
-  const bool changed = lean.update(in);
+  if(!groundIk) {
+    const Vec3 f     = IkMath::normalize(Vec3(in.forward.x, 0, in.forward.z));
+    const bool track = (in.active || in.grounded) && Lean::isEnabled() && in.dt > 0 && IkMath::length(f) > 0.5f;
+    if(!track)
+      return false;
+    }
+  const bool changed = ensureGroundIk().lean.update(in);
   if(changed) {
     skeletonDirty = true;
     preIkBuilt    = false;
@@ -1451,31 +1551,47 @@ bool XsomaPose::updateLean(const Lean::Input& in) {
   }
 
 void XsomaPose::prepareFootIkCapture() {
-  if(!isBound() || !ik.isValid())
+  if(!isBound() || !groundIk || !groundIk->ik.isValid())
     return;
-  if(!preIkBuilt)
+  if(!preIkBuilt) {
     rebuildPreIk(pos);
-  ik.capture(bones.tr, numBones);
+    skeletonDirty = true; // the gaze and the rest are gone from the bones
+    }
+  groundIk->ik.capture(bones.tr, numBones);
   }
 
 bool XsomaPose::updateFootIk(FootIk::Input in, bool useContactHints) {
-  if(!isBound() || !ik.isValid())
+  if(!isBound() || !isFootIkValid())
     return false;
+  if(!groundIk) {
+    const bool anyGround = std::any_of(std::begin(in.ground), std::end(in.ground), [](const auto& g) { return g.hasCol; });
+    if(!in.enable || in.hardOff || in.dt == 0 || !anyGround)
+      return false;
+    }
   if(useContactHints && hasContacts) {
     in.ground[0].contactHint = std::max(footContacts.leftHeel, footContacts.leftToe);
     in.ground[1].contactHint = std::max(footContacts.rightHeel, footContacts.rightToe);
     }
-  const bool changed = ik.update(in);
+  const bool changed = ensureGroundIk().ik.update(in);
   if(changed)
     skeletonDirty = true;
   return changed;
   }
 
 bool XsomaPose::updateGaze(const Gaze::Input& in) {
-  if(!isBound() || !gaze.isValid())
+  if(!isBound() || !isGazeValid())
     return false;
+  if(!reactionIk) {
+    const bool wanted = (Gaze::isEnabled() && (in.active || in.steady)) ||
+                        in.talk.x != 0.f || in.talk.y != 0.f || in.talk.z != 0.f;
+    if(!wanted)
+      return false;
+    }
   if(skeletonDirty)
     rebuildSkeleton(pos, floorY);
+  auto& gaze = ensureReactionIk().gaze;
+  if(gaze.isIdle()) // apply() is skipped then, and it is what remembers where the head is
+    gaze.syncFromSkeleton(bones.tr, numBones);
   const bool changed = gaze.update(in);
   if(changed)
     skeletonDirty = true;
@@ -1483,20 +1599,26 @@ bool XsomaPose::updateGaze(const Gaze::Input& in) {
   }
 
 bool XsomaPose::updateFlinch(const Flinch::Input& in) {
-  if(!isBound() || !flinch.isValid())
+  if(!isBound() || !reactionIk)
     return false;
-  const bool changed = flinch.update(in);
+  const bool changed = reactionIk->flinch.update(in);
   if(changed)
     skeletonDirty = true;
   return changed;
   }
 
 bool XsomaPose::updateReach(const Reach::Input& in) {
-  if(!isBound() || !reach.isValid())
+  if(!isBound() || !isReachValid())
     return false;
+  if(!reactionIk) {
+    const bool wanted = in.active || (in.v2 && !in.external && in.stopping) ||
+                        (in.v2 && in.combatStance != Reach::CombatStance::None && !in.combatBusy && in.combatWall > 0.f);
+    if(!wanted)
+      return false;
+    }
   if(skeletonDirty)
     rebuildSkeleton(pos, floorY);
-  const bool changed = reach.update(in);
+  const bool changed = ensureReactionIk().reach.update(in);
   if(changed)
     skeletonDirty = true;
   return changed;
@@ -1564,8 +1686,8 @@ void XsomaPose::rebuildPreIk(const Matrix4x4& worldPos) {
         }
       }
     }
-  if(lean.hasOffset())
-    lean.apply(bones.tr, numBones, Vec3(worldPos.at(3, 0), worldPos.at(3, 1), worldPos.at(3, 2)));
+  if(groundIk && groundIk->lean.hasOffset())
+    groundIk->lean.apply(bones.tr, numBones, Vec3(worldPos.at(3, 0), worldPos.at(3, 1), worldPos.at(3, 2)));
   preIkBuilt    = true;
   preIkPos      = worldPos;
   preIkTick     = lastTick;
@@ -1577,17 +1699,21 @@ void XsomaPose::rebuildSkeleton(const Matrix4x4& worldPos, float ikFloorY) {
     return;
   if(!preIkBuilt || preIkPos != worldPos || (pelvisClampActive && preIkTick != lastTick))
     rebuildPreIk(worldPos);
-  const bool postIkMutates = ik.isValid() || !gaze.isIdle() || flinch.isActive() || reach.needsApply();
-  if(ik.isValid())
-    ik.apply(bones.tr, numBones, ikFloorY, Vec3{}, nullptr);
-  if(!gaze.isIdle())
-    gaze.apply(bones.tr, numBones);
-  if(flinch.isActive())
-    flinch.apply(bones.tr, numBones);
-  if(reach.needsApply())
-    reach.apply(bones.tr, numBones);
-  if(postIkMutates)
+  if(groundIk && groundIk->ik.isValid()) {
+    groundIk->ik.apply(bones.tr, numBones, ikFloorY, Vec3{}, nullptr);
     preIkBuilt = false;
+    }
+  if(reactionIk) {
+    auto& [gaze, flinch, reach] = *reactionIk;
+    if(!gaze.isIdle() || flinch.isActive() || reach.needsApply())
+      preIkBuilt = false;
+    if(!gaze.isIdle())
+      gaze.apply(bones.tr, numBones);
+    if(flinch.isActive())
+      flinch.apply(bones.tr, numBones);
+    if(reach.needsApply())
+      reach.apply(bones.tr, numBones);
+    }
   skeletonDirty = false;
   }
 
@@ -1692,9 +1818,7 @@ bool XsomaPose::sampleShadowPose(const RenderRig& rig,
   if(d.numFrames == 0 || idSize == 0 || clip.xsomaSamples.size() < size_t(d.numFrames) * idSize)
     return false;
 
-  std::array<asset::AnimationSample, MaxBones> localSamples{};
-  for(size_t b = 0; b < rigCount; ++b)
-    localSamples[b] = sampleFromLocalMatrix(xsomaSkel.nodes[b].tr);
+  std::array<asset::AnimationSample, MaxBones> localSamples = bindTableFor(xsomaSkel)->samples;
 
   const float  f  = std::clamp(at, 0.f, 1.f) * float(d.numFrames - 1);
   const size_t fa = std::min(size_t(f), size_t(d.numFrames - 1));
@@ -1795,6 +1919,7 @@ bool XsomaPose::sampleRelative(const RenderRig& rig,
   }
 
 RenderRig::Hands XsomaPose::reachHands(float rigHold, float rigWorld) const {
+  const Reach& reach = reachIk();
   return RenderRig::Hands{
     rigHold,
     {std::max(rigWorld, reach.weight(0)), std::max(rigWorld, reach.weight(1))},

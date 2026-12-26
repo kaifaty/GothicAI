@@ -1074,7 +1074,7 @@ class BaselineInlineXsomaPose final {
         for(size_t i = 0; i < numBones; ++i) {
           const size_t parent = sk.nodes[i].parent;
           const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-          outTr[i] = pMat * mkMatrix(samples[i]);
+          mulSample(outTr[i], pMat, samples[i]);
           }
         return;
         }
@@ -1087,7 +1087,7 @@ class BaselineInlineXsomaPose final {
         if(parent < numBones)
           self(self, parent);
         const Tempest::Matrix4x4& pMat = (parent < numBones) ? outTr[parent] : worldPos;
-        outTr[i] = pMat * mkMatrix(samples[i]);
+        mulSample(outTr[i], pMat, samples[i]);
         done[i]  = true;
         };
       for(size_t i = 0; i < numBones; ++i)

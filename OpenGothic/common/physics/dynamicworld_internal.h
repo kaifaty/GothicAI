@@ -269,8 +269,22 @@ struct DynamicWorld::ElementalState {
     std::unique_ptr<CollisionWorld::CollisionBody> body;
     float waterY = 0.f;
     };
+  // Frozen cells that get no slab: dry ones and those under something solid.
+  // Kept until landscapeStaticEpoch changes, so they cost no rays every frame.
+  struct NoSlab {
+    float groundY = 0.f;
+    float waterY  = 0.f;
+    bool  dry     = false;
+    uint64_t moves = 0; // CollisionWorld::landscapeMoves it already knows
+    };
+  std::unordered_map<uint64_t, NoSlab>    noSlab;
+  uint64_t                                noSlabEpoch = 0;
+  std::vector<uint64_t>                   desired; // sorted keys, kept for its memory
   JPH::ShapeRefC                          slabShape;
   std::unordered_map<uint64_t, IceSlab>   iceSlabs;
+  // Where a slab was: what slept on it wakes once the observer is near and there is still no slab. One is taken away not
+  // only by melting: the observer left, the terrain is not loaded, a game is loaded. Then it may come back.
+  std::unordered_map<uint64_t, Tempest::Vec3> iceLoads;
   uint32_t                                burningProps = 0u;
   uint32_t                                frozenProps  = 0u;
   uint32_t                                burnedBreaks = 0u;
@@ -383,8 +397,9 @@ struct DynamicWorld::NpcBody {
 
 struct DynamicWorld::NpcBodyList final {
   struct Record final {
-    NpcBody* body = nullptr;
-    float    x    = 0.f;
+    NpcBody* body  = nullptr;
+    float    x     = 0.f;
+    float    sortX = 0.f; // frozen only: x as adjustSort left it, in order between two sorts
     };
 
   NpcBodyList(DynamicWorld& wrld, bool indexActive):wrld(wrld){
@@ -446,6 +461,9 @@ struct DynamicWorld::NpcBodyList final {
     r.x    = b->pos.x;
     body.push_back(r);
     }
+
+  // Place in the active list followed by the frozen one.
+  size_t order(const NpcBody& b) const { return b.frozen==size_t(-1) ? b.activeSlot : body.size()+b.frozen; }
 
   void removeActive(size_t i) {
     if(cells)
@@ -522,13 +540,18 @@ struct DynamicWorld::NpcBodyList final {
       }
     }
 
+  void moveFrozenX(Record& fr, float x) {
+    fr.x = x;
+    frozenShift = std::max(frozenShift,std::abs(x-fr.sortX));
+    }
+
   void syncFrozenX(NpcBody& n) {
     if(n.frozen==size_t(-1))
       return;
     auto& fr = frozen[n.frozen];
     if(fr.x==n.pos.x)
       return;
-    fr.x = n.pos.x;
+    moveFrozenX(fr,n.pos.x);
     if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
        (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
       frozenSorted = false;
@@ -542,12 +565,17 @@ struct DynamicWorld::NpcBodyList final {
       return;
       }
 
+    // A teleported body would widen the search among the frozen ones for everybody. Steps, also the long ones
+    // of walkers (at most 250 cm from their start), must keep their slot.
+    static constexpr float MaxFrozenShift = 512.f;
+
     auto&       fr = frozen[n.frozen];
     const float x  = fr.x;
-    if((n.frozen==0 || frozen[n.frozen-1].x<x) &&
+    if(std::abs(n.pos.x-fr.sortX)<=MaxFrozenShift &&
+       (n.frozen==0 || frozen[n.frozen-1].x<x) &&
        (n.frozen+1==frozen.size() || x<frozen[n.frozen+1].x)) {
       // still ordered (legacy check on previous x)
-      fr.x = fr.body->pos.x;
+      moveFrozenX(fr,fr.body->pos.x);
       if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
          (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
         frozenSorted = false;
@@ -609,6 +637,50 @@ struct DynamicWorld::NpcBodyList final {
     return hit.length();
     }
 
+  static constexpr float HitBoxScale = 2; // to address overly small bboxes
+
+  // One step of a flight against the same ellipsoid as rayTest. The ellipsoid reaches through a thin wall, so
+  // clear(from,to) has to agree that nothing solid stands between the flight and the body. It is asked where the
+  // flight enters the ellipsoid, where it passes the body and where it leaves: places of the flight, not of the
+  // step, so the steps do not change who is hit. ends: a wall is at the end of the step.
+  template<class F>
+  bool flightTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, bool ends,
+                  F& clear, float& proj) {
+    if(!npc.enable || npc.toNpc()==nullptr)
+      return false;
+
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw))
+      return false;
+    if((at-s-dir*Tempest::Vec3::dotProduct(at-s,dir)).length()>npc.maxR+extR) // the sphere of rayTest
+      return false;
+
+    const auto mid  = at + npc.offsetCenter(std::cos(yaw), std::sin(yaw));
+    const auto size = npc.bboxSize*HitBoxScale+extR;
+    if(size.x<=0.001f || size.y<=0.001f || size.z<=0.001f)
+      return false;
+    const Tempest::Vec3 o((s.x-mid.x)/size.x, (s.y-mid.y)/size.y, (s.z-mid.z)/size.z);
+    const Tempest::Vec3 d(dir.x/size.x, dir.y/size.y, dir.z/size.z);
+    const float a = Tempest::Vec3::dotProduct(d,d), b = Tempest::Vec3::dotProduct(o,d);
+    const float q = b*b - a*(Tempest::Vec3::dotProduct(o,o)-1.f);
+    if(q<0.f)
+      return false;
+    const float in   = (-b-std::sqrt(q))/a, out = (-b+std::sqrt(q))/a;
+    const float pass = std::clamp(Tempest::Vec3::dotProduct(mid-s,dir),in,out);
+    // Not from the wall itself: a ray that starts on its face may miss it.
+    const float last = ends ? std::max(tMax-1.f,0.f) : tMax;
+    for(const float t:{in,pass,out}) {
+      if(t<-0.1f || t>=tMax)  // two steps must not both round a place between them away
+        continue;
+      proj = std::clamp(t,0.f,last);
+      const auto from = s+dir*proj;
+      if(clear(from,Tempest::Vec3(mid.x, std::clamp(from.y,mid.y-npc.bboxSize.y,mid.y+npc.bboxSize.y), mid.z)))
+        return true;
+      }
+    return false;
+    }
+
   bool rayTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, float& proj) {
     if(!npc.enable)
       return false;
@@ -621,40 +693,91 @@ struct DynamicWorld::NpcBodyList final {
     const float acos = std::cos(yaw), asin = std::sin(yaw);
     const auto  pos  = at + npc.offsetCenter(acos, asin);
 
-    static float multiplyer = 2; // to address overly small bboxes
-    const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*multiplyer+extR);
+    const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*HitBoxScale+extR);
     if(t<0.f || t>=tMax)
       return false;
     proj = t;
     return true;
     }
 
-  auto rayTest(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except, float* distance = nullptr) {
+  // How far a walker's interval lets its pose go from pos, the point the indexes know.
+  void noteWalk(const NpcBody& n) {
+    if(!n.walk)
+      return;
+    maxWalkXZ = std::max({maxWalkXZ, n.pos.x-n.walk->lo.x, n.walk->hi.x-n.pos.x,
+                                     n.pos.z-n.walk->lo.z, n.walk->hi.z-n.pos.z});
+    }
+
+  // Every body a segment could meet in rayTest or nearTest, and some more: the active ones in the order of
+  // body, then the frozen ones in theirs. visit must not query or change the list.
+  template<class F>
+  void visitRay(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, F visit) {
+    // Off pos in the plane: the box's middle by up to sqrt(2)*maxRXZ, then the doubled ellipsoid of rayTest or
+    // the 2*maxR of nearTest. 8 cm cover the rounding of long rays.
+    const float pad = 1.5f*maxRXZ + 2.f*std::max(maxRXZ,maxRY) + extR + maxWalkXZ + 8.f;
+    const float loX = std::min(s.x,e.x)-pad, hiX = std::max(s.x,e.x)+pad;
+    const float loZ = std::min(s.z,e.z)-pad, hiZ = std::max(s.z,e.z)+pad;
+
+    // A box of more cells than there are bodies costs more than the bodies.
+    const float cellsX = (hiX-loX)/float(NpcContactGrid::CellSize)+2.f;
+    const float cellsZ = (hiZ-loZ)/float(NpcContactGrid::CellSize)+2.f;
+    if(cells && cellsX*cellsZ<float(body.size())) {
+      cells->candidatesBox(loX,hiX,loZ,hiZ,querySlots);
+      for(auto slot:querySlots)
+        visit(*body[slot].body);
+      } else {
+      for(auto& i:body)
+        visit(*i.body);
+      }
+
+    visitFrozen(loX,hiX,visit);
+    }
+
+  // The frozen bodies with x in the range, and some around it, in the order of frozen.
+  template<class F>
+  void visitFrozen(float loX, float hiX, F&& visit) const {
+    // Frozen bodies move in place too, and x falls out of order until the next sort. sortX does not.
+    auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-frozenShift,[](const Record& b,float x){ return b.sortX<x; });
+    auto r = std::upper_bound(l,frozen.end(),hiX+frozenShift,[](float x,const Record& b){ return x<b.sortX; });
+    for(;l!=r;++l)
+      if(l->body!=nullptr)
+        visit(*l->body);
+    }
+
+  NpcBody* rayTest(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except, float* distance = nullptr) {
     NpcBody* ret     = nullptr;
     auto     dir     = Tempest::Vec3::normalize(e-s);
     auto     tMax    = (e-s).length();
     float    tHit    = tMax;
 
-    for(auto i:body) {
+    visitRay(s,e,extR,[&](NpcBody& npc) {
       float proj = 0;
-      if(i.body->toNpc()!=except && rayTest(*i.body, s, dir, tMax, extR, proj)) {
-        if(proj<tHit) {
-          ret  = i.body;
-          tHit = proj;
-          }
+      if(npc.toNpc()!=except && rayTest(npc, s, dir, tMax, extR, proj) && proj<tHit) {
+        ret  = &npc;
+        tHit = proj;
         }
-      }
-    for(auto i:frozen) {
-      float proj = 0;
-      if(i.body!=nullptr && i.body->toNpc()!=except && rayTest(*i.body, s, dir, tMax, extR, proj)) {
-        if(proj<tHit) {
-          ret  = i.body;
-          tHit = proj;
-          }
-        }
-      }
+      });
     if(distance!=nullptr)
       *distance=tHit;
+    return ret;
+    }
+
+  // The first body one step of a flight meets (flightTest). clear may ask the static world, not the list.
+  template<class F>
+  NpcBody* firstOnFlight(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except, bool ends, F clear,
+                         float& distance) {
+    NpcBody*    ret  = nullptr;
+    const float tMax = (e-s).length();
+    if(tMax<=0.f)
+      return nullptr;
+    const auto  dir  = (e-s)/tMax;
+    visitRay(s,e,extR,[&](NpcBody& npc) {
+      float proj = 0;
+      if(npc.toNpc()!=except && flightTest(npc,s,dir,tMax,extR,ends,clear,proj) && (ret==nullptr || proj<distance)) {
+        ret      = &npc;
+        distance = proj;
+        }
+      });
     return ret;
     }
 
@@ -677,27 +800,34 @@ struct DynamicWorld::NpcBodyList final {
     return true;
     }
 
-  // every npc the segment passes near, the nearest first, until f takes one (it looks at the bones)
-  template<class F>
-  bool rayTestAll(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, F f) {
+  // The npcs whose body the segment meets, the one met first ahead, until take(npc,distance) keeps one. meets(npc,
+  // distance) looks at the bones of every npc near the segment: a stretched arm may be in the way before the body of
+  // an npc whose middle is nearer.
+  template<class M, class F>
+  bool rayTestAll(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, M meets, F take) {
     auto  dir  = Tempest::Vec3::normalize(e-s);
     auto  tMax = (e-s).length();
-    std::vector<std::pair<float,NpcBody*>> hits;
-    for(auto i:body) {
+    // Both may ask for another ray: it finds the buffer taken and fills its own.
+    auto  hits = std::move(rayHits);
+    hits.clear();
+    visitRay(s,e,extR,[&](NpcBody& npc) {
       float proj = 0;
-      if(nearTest(*i.body, s, dir, tMax, extR, proj))
-        hits.emplace_back(proj,i.body);
-      }
-    for(auto i:frozen) {
-      float proj = 0;
-      if(i.body!=nullptr && nearTest(*i.body, s, dir, tMax, extR, proj))
-        hits.emplace_back(proj,i.body);
-      }
-    std::sort(hits.begin(),hits.end(),[](auto& a, auto& b){ return a.first<b.first; });
-    for(auto& i:hits)
-      if(f(*i.second->toNpc()))
-        return true;
-    return false;
+      if(nearTest(npc, s, dir, tMax, extR, proj))
+        hits.push_back({tMax,proj,&npc});
+      });
+    size_t met = 0;
+    for(auto h:hits)
+      if(meets(*h.npc->toNpc(),h.distance))
+        hits[met++] = h;
+    hits.resize(met);
+    std::sort(hits.begin(),hits.end(),[](const RayHit& a, const RayHit& b) {
+      return a.distance!=b.distance ? a.distance<b.distance : a.middle<b.middle;
+      });
+    bool taken = false;
+    for(size_t i=0;i<hits.size() && !taken;++i)
+      taken = take(*hits[i].npc->toNpc(),hits[i].distance);
+    rayHits = std::move(hits);
+    return taken;
     }
 
   bool hasCollision(const DynamicWorld::NpcItem& obj, Tempest::Vec3& normal, Npc*& npc, float& colDepth) {
@@ -710,41 +840,27 @@ struct DynamicWorld::NpcBodyList final {
       return false;
 
     const NpcBody& n = *pn;
-    if(hasCollision(n,frozen,normal,npc,colDepth,true))
-      return true;
-    return hasCollision(n,body,normal,npc,colDepth,false);
-    }
-
-  bool hasCollision(const NpcBody& n, const std::vector<Record>& arr, Tempest::Vec3& normal, Npc*& npc, float& colDepth, bool sorted) const {
-    auto l = arr.begin();
-    auto r = arr.end();
-
-    if(sorted) {
-      const float dX = maxRXZ + n.maxRXZ;
-      l = std::lower_bound(arr.begin(),arr.end(),n.pos.x-dX,[](const Record& b,float x){ return b.x<x; });
-      r = std::upper_bound(arr.begin(),arr.end(),n.pos.x+dX,[](float x,const Record& b){ return x<b.x; });
-      }
-
-    const auto dist = std::distance(l,r);
-    if(dist<=1)
-      return false;
-
-    bool ret=false;
-    const auto test = [&](const Record& v) {
-      if(replaySeq!=0 && v.body!=nullptr && hiddenByReplay(*v.body))
+    bool ret = false;
+    // n itself may be in either list, or alone there with a neighbour: the pair test tells them apart.
+    const auto test = [&](const NpcBody& other) {
+      if(replaySeq!=0 && hiddenByReplay(other))
         return;
-      if(v.body!=nullptr && v.body->enable && hasCollision(n,*v.body,normal,colDepth)) {
-        npc = v.body->toNpc();
+      if(other.enable && hasCollision(n,other,normal,colDepth)) {
+        npc = other.toNpc();
         ret = true;
         }
       };
-    if(!sorted && cells) {
-      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,querySlots);
+    const float reach = maxRXZ + n.maxRXZ;
+    visitFrozen(n.pos.x-reach,n.pos.x+reach,test);
+    if(ret)
+      return true;
+    if(cells) {
+      cells->candidates(n.pos.x,n.pos.z,reach,querySlots);
       for(auto i:querySlots)
-        test(arr[i]);
+        test(*body[i].body);
       } else {
-      for(;l!=r;++l)
-        test(*l);
+      for(auto& i:body)
+        test(*i.body);
       }
     return ret;
     }
@@ -756,8 +872,11 @@ struct DynamicWorld::NpcBodyList final {
     std::sort(frozen.begin(),frozen.end(),[](Record& a,Record& b){
       return a.x < b.x;
       });
-    for(size_t i=0; i<frozen.size(); ++i)
+    for(size_t i=0; i<frozen.size(); ++i) {
       frozen[i].body->frozen = i;
+      frozen[i].sortX        = frozen[i].x;
+      }
+    frozenShift  = 0;
     frozenSorted = true;
     frozenDirty  = false;
     }
@@ -817,9 +936,14 @@ struct DynamicWorld::NpcBodyList final {
   std::unique_ptr<NpcContactGrid> cells;
   mutable std::vector<size_t> querySlots;
   std::vector<ClipObstacle>   clipObstacles;
+  std::vector<std::pair<size_t,Npc*>> riders; // of moving supports, with their order
+  struct RayHit { float distance, middle; NpcBody* npc; }; // along the ray: to its bones, to its middle
+  std::vector<RayHit>          rayHits;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;
+  float                 maxWalkXZ = 0;
+  float                 frozenShift = 0; // the farthest a frozen record's x is from its sortX
   uint32_t              replaySeq = 0;
   float                 maxRY  = 0;
   size_t                frozenTombstones = 0;
@@ -857,18 +981,30 @@ struct DynamicWorld::BulletsList final {
       }
     }
 
-  void onMoveNpc(NpcBody& npc, NpcBodyList& list){
+  // An npc has moved from `from` to where it stands, the projectiles hung in the air meanwhile. For the npc each of them
+  // came by the same way backwards: only that way is tested here, the flights are in moveBullet.
+  void onMoveNpc(NpcBody& npc, NpcBodyList& list, const Tempest::Vec3& from) {
+    if(body.empty() || npc.toNpc()==nullptr)
+      return;
+    const auto  way = npc.pos-from;
+    const float len = way.length();
+    if(len<=0.f)
+      return;
     for(auto& i:body) {
-      float proj = 0;
-      auto  dp = i.pos - i.lastPos; // move is symetrical: move of npc and move of projectile is the same
       if(i.cb==nullptr || i.worldStopped)
         continue;
       const bool precise = i.cb->isPrecise();
-      if(precise ? list.nearTest(npc, i.pos, Tempest::Vec3::normalize(dp), dp.length(), i.tgRange, proj)
-                 : list.rayTest (npc, i.pos, Tempest::Vec3::normalize(dp), dp.length(), i.tgRange, proj)) {
+      // The ellipsoid of the npc reaches through a thin wall, the bones do not.
+      const auto clear   = [&](const Tempest::Vec3&, const Tempest::Vec3& mid) {
+        return !wrld.bulletObstacle(i.isSpell(),i.pos,mid).hasHit;
+        };
+      float proj = 0;
+      if(precise ? list.nearTest(npc,i.pos+way,way/-len,len,i.tgRange,proj)
+                 : npc.toNpc()!=i.cb->origin() && list.flightTest(npc,i.pos+way,way/-len,len,i.tgRange,false,clear,proj)) {
         if(wrld.bulletTrace!=nullptr)
           wrld.bulletTrace->write(i,i.cb,"moving_npc",0,npc.toNpc());
-        const bool hit = precise ? i.cb->onCollidePrecise(*npc.toNpc(),i.lastPos,i.pos) : i.cb->onCollide(*npc.toNpc());
+        // The bones follow after the move: they are still where the npc came from.
+        const bool hit = precise ? i.cb->onCollidePrecise(*npc.toNpc(),i.pos,i.pos-way) : i.cb->onCollide(*npc.toNpc());
         if(wrld.bulletTrace!=nullptr)
           wrld.bulletTrace->write(i,i.cb,hit ? "moving_npc_hit" : "moving_npc_pass",0,npc.toNpc());
         if(hit)

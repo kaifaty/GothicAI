@@ -2,13 +2,17 @@
 // ModGameRules, GameSession world load + player movement + v58 save/load with game_id, and
 // StandaloneMenu — with ZERO Gothic II files, ZERO GOTHIC_DIR, ZERO OPENGOTHIC_BASE.
 //
-// Optional helper mode:
+// Optional helper modes:
+//   gothic-standalone-game-contract --write-solar-clock <new_dir> for the playerless scene
 //   gothic-standalone-game-contract --write-world <out_dir>
 //   Copies mods/examples/empty_game into <out_dir> and generates content/worlds/meadow.zen
 //   chunks via writeWorldChunks() so Gothic2Notr --game <out_dir> can be launched interactively.
 
+#include "camera.h"
 #include "commandline.h"
+#include "modkit/worldadapter.h"
 #include "game/gamesession.h"
+#include "game/playercontrol.h"
 #include "game/serialize.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
@@ -127,11 +131,11 @@ asset::WorldMesh buildMeadowMesh() {
   return mesh;
   }
 
-void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) {
+void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir, const char* package) {
   std::error_code ec;
   fs::remove_all(outDir, ec);
   fs::create_directories(outDir);
-  fs::copy(repoRoot / "mods" / "examples" / "empty_game", outDir,
+  fs::copy(repoRoot / "mods" / package, outDir,
            fs::copy_options::recursive | fs::copy_options::overwrite_existing);
 
   const fs::path worldDir = outDir / "content" / "worlds" / "meadow";
@@ -308,6 +312,11 @@ void testManifestAndLoadOrder(const fs::path& repoRoot) {
   CHECK(gm.game.has_value());
   CHECK(gm.game->entryWorld == "meadow.zen");
   CHECK(gm.game->playerArchetype == "PC_HERO");
+  modkit::ModManifest legacy;
+  CHECK(modkit::ContentRegistry::parseManifestJson(
+      R"({"id":"legacy","version":"1.0.0","kind":"game","sdk_api":"^4.0","game":{"entry_world":"meadow.zen","player_archetype":""}})",
+      legacy, err));
+  CHECK(legacy.game && legacy.game->playerArchetype == "PC_HERO");
 
   // Game package always sorts before regular addon mods regardless of alphabetical order.
   modkit::ModManifest addon;
@@ -349,7 +358,70 @@ void testStandaloneMenu() {
   CHECK(newGameCalled && quitCalled);
   }
 
-void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir) {
+void testSolarClock(Gothic& gothic) {
+  CHECK(gothic.defaultPlayer().empty());
+  gothic.setGame(std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules()));
+  const auto checkScene = [&] {
+    auto& session = *gothic.gameSession();
+    const auto& data = session.contentRegistry();
+    CHECK(session.modHost().activeGameId() == "solar_clock");
+    CHECK(gothic.isInGameAndAlive());
+    CHECK(!gothic.player() && !gothic.cameraTarget() && gothic.world()->npcCount() == 0);
+    CHECK(session.rules()->findSymbolIndex("PC_HERO") == size_t(-1));
+    CHECK(!session.rules()->isNpcInstance(1));
+    CHECK(data.npcCount() == 0 && data.itemCount() == 0);
+    CHECK(data.factionCount() == 0 && data.chapterCount() == 0 && !data.hasGuildRules());
+    CHECK(session.camera().isFree());
+    };
+  checkScene();
+  std::string report;
+  CHECK(gothic.reloadModFull(report));
+  checkScene();
+
+  auto& session = *gothic.gameSession();
+  auto& camera = session.camera();
+  const auto start = camera.saveState().origin;
+  PlayerControl input;
+  input.onKeyPressed(KeyCodec::Forward, Tempest::Event::K_W, KeyCodec::Mapping::Primary);
+  CHECK(input.tickMove(50));
+  input.onKeyReleased(KeyCodec::Forward, KeyCodec::Mapping::Primary);
+  CHECK(session.tick(16));
+  camera.tick(16);
+  session.world()->updateLandscape(camera);
+  const auto moved = camera.saveState().origin;
+  CHECK((moved - start).length() > 49.f);
+  const auto toggle = [&] {
+    modkit::RealWorldAdapter adapter(*gothic.world());
+    CHECK(!adapter.heroId().valid());
+    CHECK(gothic.gameSession()->modHost().dispatchHotkey(adapter, "Alt+7", {}));
+    };
+  toggle();
+  CHECK(session.time().hour() == 0);
+  CHECK(gothic.reloadModData(report));
+  checkScene();
+  std::vector<uint8_t> bytes;
+  {
+    Tempest::MemWriter writer(bytes);
+    Serialize out(writer);
+    Tempest::Pixmap thumb;
+    session.save(out, "Midnight", thumb);
+  }
+  gothic.clearGame().reset();
+  {
+    Tempest::MemReader reader(bytes);
+    Serialize in(reader);
+    gothic.setGame(std::make_unique<GameSession>(in, gothic.createStandaloneRules()));
+  }
+  checkScene();
+  CHECK(gothic.camera()->saveState().origin == moved);
+  CHECK(gothic.gameSession()->time().hour() == 0);
+  toggle();
+  CHECK(gothic.gameSession()->time().hour() == 12);
+  gothic.clearGame().reset();
+  CHECK(!gothic.isInGameAndAlive() && !gothic.world() && !gothic.camera());
+  }
+
+void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
   const std::string gameArg = tmpGameDir.string();
   const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
   const char* argv[] = {
@@ -373,6 +445,9 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
   CHECK(Resources::baseDir().empty());
   CHECK(Resources::contentDir().empty()); // no ~/.local/share/gothic-ai/content leak
   CHECK(Resources::hasWorld("meadow.zen"));
+
+  if(solar)
+    return testSolarClock(gothic);
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
@@ -440,9 +515,12 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
 int main(int argc, char** argv) {
   const fs::path repoRoot(MODKIT_REPO_ROOT);
 
-  if(argc == 3 && std::string_view(argv[1]) == "--write-world") {
+  const bool solar = argc == 3 && std::string_view(argv[1]) == "--write-solar-clock";
+  if(solar || (argc == 3 && std::string_view(argv[1]) == "--write-world")) {
     try {
-      prepareStandalonePackage(repoRoot, fs::path(argv[2]));
+      if(solar && fs::exists(argv[2]))
+        throw std::runtime_error("Solar Clock output directory must be new");
+      prepareStandalonePackage(repoRoot, fs::path(argv[2]), solar ? "fixtures/solar_clock" : "examples/empty_game");
       std::printf("Prepared standalone game at %s\n", argv[2]);
       return 0;
       }
@@ -459,8 +537,10 @@ int main(int argc, char** argv) {
     testUtf8Font(repoRoot);
     testManifestAndLoadOrder(repoRoot);
     testStandaloneMenu();
-    prepareStandalonePackage(repoRoot, tmpDir);
-    testStandaloneSessionAndSave(repoRoot, tmpDir);
+    prepareStandalonePackage(repoRoot, tmpDir, "examples/empty_game");
+    testStandaloneSessionAndSave(repoRoot, tmpDir, false);
+    prepareStandalonePackage(repoRoot, tmpDir, "fixtures/solar_clock");
+    testStandaloneSessionAndSave(repoRoot, tmpDir, true);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

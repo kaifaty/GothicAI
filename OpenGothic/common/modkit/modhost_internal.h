@@ -41,8 +41,8 @@ struct ModHost::ModRuntime final {
   uint32_t                                          faultCount       = 0;
   uint32_t                                          consecutiveFault = 0;
   std::string                                       lastError;
-  std::map<std::string, std::vector<int>>           eventRefs;
-  std::map<std::string, std::vector<int>>           hookRefs;
+  std::map<std::string, std::vector<int>, std::less<>> eventRefs;
+  std::map<std::string, std::vector<int>, std::less<>> hookRefs;
   std::vector<RegisteredPanelDef>                   registeredPanels;
   std::vector<RegisteredSettingDef>                 registeredSettings;
   std::vector<RegisteredHotkeyDef>                  registeredHotkeys;
@@ -50,6 +50,7 @@ struct ModHost::ModRuntime final {
   IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t> timerHeap;
   std::unordered_map<uint64_t, TimerRecord>         timerRecords;
   ModHost*                                          host             = nullptr;
+  std::vector<ReloadSource>                         sources;         // scripts in load order; the last one failed, if any
   };
 
 namespace detail {
@@ -106,7 +107,8 @@ inline bool readLuaPropValue(lua_State* L, int idx, ItemPropValue& out) {
   return false;
   }
 
-inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemPropValue>& payload) {
+template <class Comp>
+inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemPropValue, Comp>& payload) {
   lua_newtable(L);
   for(const auto& [k, v] : payload) {
     lua_pushlstring(L, k.data(), k.size());
@@ -115,7 +117,8 @@ inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemProp
     }
   }
 
-inline void readPropertyTable(lua_State* L, int idx, std::map<std::string, ItemPropValue>& out) {
+template <class Comp>
+inline void readPropertyTable(lua_State* L, int idx, std::map<std::string, ItemPropValue, Comp>& out) {
   if(!lua_istable(L, idx))
     return;
   const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
@@ -254,6 +257,11 @@ inline std::string popLuaError(lua_State* L, int status = LUA_ERRRUN) {
   lua_pop(L, 1);
   return out;
   }
+
+inline size_t sourceHash(std::string_view text) noexcept { return std::hash<std::string_view>{}(text); }
+
+// Adds the entities whose reload-compared fields were patched since `from`.
+void notePatches(const std::vector<PatchProvenanceRecord>& history, size_t from, std::vector<ReloadDefinition>& out);
 
 template<class T>
 struct ScopeValue final {

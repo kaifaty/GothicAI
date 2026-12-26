@@ -241,7 +241,7 @@ void BodyTrajectory::beginNativeImpl(Npc& npc,int intent,int effective,uint64_t 
     }
   if(existing!=s.active.end()) {
     existing->second.currentPose=npc.combatPoseIdentity();
-    const auto focus=npc.target()!=nullptr && npc.fghAlgo.isInFocusAngle(npc,*npc.target(),5.f);
+    const auto focus=npc.target()!=nullptr && npc.fightAlgo().isInFocusAngle(npc,*npc.target(),5.f);
     const auto completion=classify(existing->second,npc.visual.pose(),
                                    npc.world().tickCount(),npc.bodyObservationState().faiGate,focus);
     if(completion==Completion::Finished)
@@ -323,7 +323,7 @@ void BodyTrajectory::postStepImpl() {
       ++it; continue;
       }
     const auto completion=classify(active,npc.visual.pose(),now,npc.bodyObservationState().faiGate,
-                                   npc.fghAlgo.isInFocusAngle(npc,*target,5.f));
+                                   npc.fightAlgo().isInFocusAngle(npc,*target,5.f));
     if(completion!=Completion::Pending) {
       const bool replaced=completion==Completion::Replaced;
       execution(active,replaced ? "cancelled" : "completed",replaced ? "segment_replaced" : completedReason(active),false,replaced);

@@ -16,6 +16,7 @@
 #include "blooddecalsource.h"
 #include "physics/physicshost.h"
 
+#include "graphics/foliageactors.h"
 #include "graphics/lightgroup.h"
 #include "graphics/meshobjects.h"
 #include "graphics/itemview.h"
@@ -24,6 +25,7 @@
 #include "modkit/entityid.h"
 #include "world/actorcomponents.h"
 #include "physics/dynamicworld.h"
+#include "world/objects/npc_tables.h"
 #include "worldobjects.h"
 #include "worldsound.h"
 #include "waypoint.h"
@@ -50,6 +52,7 @@ class SocietyProjection;
 class ResidentDistrict;
 struct PhysicsNoise;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldMobsiIdContract;
 struct WorldItemRemovedContract;
 struct WorldTakeItemContract;
@@ -78,8 +81,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool npcUsesSimplifiedMovement(const Npc& npc) const override;
     uint32_t npcCreationSeq(const Npc& npc) const override;
     void finishNpcSupport(Npc& npc, uint64_t dt) override;
-    HitZones::Zone npcRayHitZone(const Npc& npc, const Tempest::Vec3& from,
-                               const Tempest::Vec3& to, float& distance) const override;
     bool npcBodySinks(const Npc& npc) const override;
     ItemMaterial itemMaterial(const Item& item) const override;
     std::string_view itemVisual(const Item& item) const override;
@@ -87,7 +88,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t placedItemZenId(const Item& item) const override;
     void setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& matrix) override;
     void setPhysicsDisable(Item& item) override;
-    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, size_t budget) override;
+    size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way, size_t budget) override;
     void itemHit(Item& item, asset::MaterialGroup material, float impulse, float mass) override;
 
     // inPfxRange: the visual is in the particles' range; out of it only stops and looped effects come
@@ -124,6 +125,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sleepSocietyNpc(Npc& npc);
     void                 wakeSocietyNpc(Npc& npc);
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
+    NpcPerceptionTables&       npcPerceptionTables() noexcept { return npcPerceptionTablesVal; }
+    const NpcPerceptionTables& npcPerceptionTables() const noexcept { return npcPerceptionTablesVal; }
+    NpcTalentTables&           npcTalentTables() noexcept { return npcTalentTablesVal; }
+    const NpcTalentTables&     npcTalentTables() const noexcept { return npcTalentTablesVal; }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
     uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
     void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
@@ -147,6 +152,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 noteNpcDeferredAnimation(Npc& npc) { wobj.noteNpcDeferredAnimation(npc); }
     void                 applyWorldItemRefState(Npc& npc, bool want) { wobj.applyWorldItemRefState(npc,want); }
     void                 noteNpcRagdoll(Npc& npc, bool active) { wobj.noteNpcRagdoll(npc,active); }
+    void                 syncDeadNpc(Npc& npc) { wobj.syncDeadNpc(npc); }
     void                 noteNpcRagdollPrepare(Npc& npc) { wobj.noteNpcRagdollPrepare(npc); }
     void                 removeNpcRagdollPrepare(Npc& npc) { wobj.removeNpcRagdollPrepare(npc); }
     void                 noteNpcMeleeWindow(Npc& npc, bool active) { wobj.noteNpcMeleeWindow(npc,active); }
@@ -187,23 +193,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 load(Serialize& fin );
     void                 save(Serialize& fout);
-
-    class SaveNpcIndexScope final {
-      public:
-        static constexpr size_t SmallSaveThreshold = WorldObjects::SaveNpcIndexScope::SmallSaveThreshold;
-
-        explicit SaveNpcIndexScope(const World& world) noexcept
-          : scope(world.wobj) {}
-
-        SaveNpcIndexScope(const World&&) = delete;
-        SaveNpcIndexScope(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope& operator=(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope(SaveNpcIndexScope&&) = delete;
-        SaveNpcIndexScope& operator=(SaveNpcIndexScope&&) = delete;
-
-      private:
-        WorldObjects::SaveNpcIndexScope scope;
-      };
 
     uint32_t             npcId(const Npc* ptr) const;
     Npc*                 npcById(uint32_t id);
@@ -300,7 +289,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
     void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
     void                 onItemPhysicsDisabled(Item& item) { wobj.onItemPhysicsDisabled(item); }
-    void                 invalidatePlacedItemCells() { wobj.invalidatePlacedItemCells(); }
+    void                 onPlacedItemMoved(Item& item) { wobj.onPlacedItemMoved(item); }
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
     uint64_t             itemsVersion() const { return wobj.itemsVersion(); }
@@ -440,7 +429,12 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 elementalActorStatusCounts(uint32_t& outBurning, uint32_t& outChilled) const;
     void                 tickClothGpu(uint64_t dt);
     void                 clearClothGpu();
-    uint32_t             liveClothGpuCount() const;
+    struct ClothGpuCapes {
+      uint32_t wearers = 0;     // people near the hero, the hero too, in an armor with a cape
+      uint32_t live    = 0;     // of them with a simulated one
+      bool     hero    = false; // the hero has one
+      };
+    ClothGpuCapes        clothGpuCapes() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
@@ -483,7 +477,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend class AttachmentGroup;
     friend struct WorldDataContract;
     friend struct WorldDeferredAnimContract;
+    friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
     friend struct MobReservationsContract;
@@ -551,6 +547,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // The stream releases resident resources before their owners are destroyed.
     std::unique_ptr<WorldEntities::ComponentStream> componentStream;
     std::vector<AttachmentGroup*>         attachments;
+    NpcPerceptionTables                   npcPerceptionTablesVal;
+    NpcTalentTables                       npcTalentTablesVal;
     WorldObjects                          wobj;
     std::unique_ptr<SocietyProjection>    societyProjection;
     std::unique_ptr<ResidentDistrict>     residents;
@@ -566,6 +564,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       Tempest::Vec3 sightPoint;
       };
     std::vector<StuckArrow>               stuckArrows;
+    std::vector<FoliageActors::Candidate> foliageNear; // the npc's near the bushes, of one updateAnimation
     uint64_t                             nextArrowTraceId = 1;
     uint32_t                             nextBodyTraceId  = 1;
     int64_t                              bodySweepMinute  = -1;

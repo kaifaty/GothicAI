@@ -73,7 +73,7 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   z = iz;
   owner.noteNpcCellChange(*this);
   visual.setTextureOwner(Vec3(x,y,z),!isPlayer());
-  if(characterVisualYOffset!=0 || characterVisualHasSample || !characterVisualSteps.empty())
+  if(characterVisual)
     resetCharacterVisualHeight();
   if(!isPlayer() && mvAlgo.characterVirtualActive() &&
      (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
@@ -85,12 +85,16 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     clearArrowImpacts();
     // Large scripted relocations start a new history; normal movement samples
     // must retain the last supported position when the NPC steps off an edge.
-    ragdollQuestReturn = {};
-    ragdollQuestSpellThrow = false;
-    ragdollQuestSampleTick = 0;
+    if(ragdollState) {
+      ragdollState->questReturn = {};
+      ragdollState->questSpellThrow = false;
+      ragdollState->questSampleTick = 0;
+      }
     }
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
+  if(ragdollState) {
+    ragdollState->hasLastPosition = false;
+    ragdollState->lastVelocity = {};
+    }
   durtyTranform |= TR_Pos;
   physic.setPosition(Vec3{x,y,z},keepBodySuspended);
   // A direct relocation can leave the waypoint pointer in place (npc_goto).
@@ -141,8 +145,8 @@ void Npc::syncCharacterVirtualSupport(const Tempest::Vec3& pos) {
   // Animation already sampled these feet before the physics step. Transport
   // that sample with the accepted support motion so a lift does not become a
   // fictitious stair correction at the same timestamp.
-  if(characterVisualHasSample && characterVisualSampleTick==owner.tickCount())
-    characterVisualSamplePosition += pos-position();
+  if(characterVisual && characterVisual->hasSample && characterVisual->sampleTick==owner.tickCount())
+    characterVisual->samplePosition += pos-position();
   setViewPosition(pos);
   updateTransform();
   }
@@ -255,29 +259,19 @@ void Npc::resetNavigationEpisode() {
   clearState(true);
   hnpc->attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
   releaseRagdoll(false);
-  clearRagdollDormant();
-  ragdollLegacyDown = ragdollRecovering = ragdollHasLastPosition = false;
-  meleePosture.reset();
-  meleeKnockdown = false;
+  ragdollState.reset();
+  if(meleeCombat) {
+    meleeCombat->posture.reset();
+    meleeCombat->knockdown = false;
+    meleeCombat->getupForced = false;
+    meleeCombat->fallTick = meleeCombat->riseTick = 0;
+    meleeCombat->slowSince = 0;
+    }
   highFallRagdoll = false;
   mvAlgo.cancelTraversal();
-  meleeGetupForced = false;
-  meleeFallTick = meleeRiseTick = 0;
-  meleeSlowSince = 0;
-  ragdollLastVelocity = {};
-  ragdollQuestReturn = {};
-  ragdollQuestSpellThrow = false;
-  ragdollQuestSampleTick = 0;
   living.reset();
   livingRetryTick = 0;
   livingNeedsRebuild = livingWasFrozen = livingWasInteracting = false;
-  bodyImpactWindow.clear();
-  bodyImpactLaunchCulprit.reset();
-  bodyImpactPendingCulprit.reset();
-  bodyImpactSpellFlight=false;
-  clearArrowImpacts();
-  pendingSpellImpulse = {};
-  spellImpulseCulprit.reset();
   visual.clearPhysicalPose();
   visual.pose().stopAllAnim();
   // Called between world ticks: reconstruct transient state (including bounce,
@@ -288,7 +282,9 @@ void Npc::resetNavigationEpisode() {
   currentTarget = nearestEnemy = currentOther = currentVictim = lastHit = nullptr;
   owner.noteNpcCellChange(*this);
   owner.noteNpcCombat(*this);
-  outWaitTime = aiOutputBarrier = physicsNoiseUntil = 0;
+  outWaitTime = aiOutputBarrier = 0;
+  if(physicsNoise)
+    physicsNoise->noiseUntil = 0;
   castLevel = CS_NoCast;
   currentSpellCast = size_t(-1);
   castNextTime = 0;

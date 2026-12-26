@@ -119,7 +119,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto tier=NpcSimTiers::mode();
       const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
       const bool required=ChunkResidency::enabled() && flag && std::string_view(flag)=="1";
-      const bool automatic=!flag && streamLandscape && compatible && wname=="NEWWORLD.ZEN" &&
+      const bool automatic=!flag && streamLandscape && compatible && world.physicsStreaming &&
                            !Resources::isStandaloneMode() && collisionMeshEnabled();
       if(required && !compatible)
         throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");
@@ -193,8 +193,6 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
                     bb.first.x,bb.first.y,bb.first.z,bb.second.x,bb.second.y,bb.second.z);
       Tempest::Log::i(line);
       wview->setTextureResidency(residency.get());
-      if(residency && !GameHost::inst().isBenchmarkMode())
-        wview->startVobStreaming(*residency);
       }
     if(LoadProbe::enabled() && !streamLandscape)
       LoadProbe::mark("landscape_view",probeViewMs,"wait_ms="+std::to_string(LoadProbe::msSince(probeT)));
@@ -267,22 +265,19 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     LoadProbe::Vobs::Stage probe;
     {
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
-    const auto* profile=std::getenv("OPENGOTHIC_VOB_STREAMING");
-    const bool stream=profile && std::string_view(profile)=="components";
+    const bool stream=streamLandscape || (residency && !wview);
     if(!world.scene.empty()) {
-      if(stream && (!residency || (wview && !streamLandscape)))
-        throw std::runtime_error("static components require chunk streaming");
       const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
       if(stream && wview) wsound.enableComponentStream();
-      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),stream,wsound.streamSources()!=nullptr);
+      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
       }
-    if(stream && residency && (!wview || streamLandscape)) {
+    if(stream) {
       using Stream=WorldEntities::ComponentStream;
       auto* audio=wsound.streamSources();
       constexpr uint64_t block=1024*1024;
       componentStream=std::make_unique<Stream>(components(),Stream::Limits{512,8*block,block},
                                                audio ? audio->owner() : Stream::Owner{});
-      if(wview) wview->setComponentQueue(componentStream.get());
+      if(wview) wview->startVisualStreaming(*residency,*componentStream);
       }
     for(const auto& placement:world.authored)
       scene().add(placement);
@@ -388,15 +383,15 @@ void World::adoptComponentThread() {
   }
 
 World::~World() {
-  if(componentStream) {
-    if(wview) wview->setComponentQueue(nullptr);
-    if(auto* terrain=wdynamic->collision().terrainQueries())
-      if(auto* objects=terrain->objects()) objects->setComponentQueue(nullptr);
-    }
   wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   wobj.wakeAllFarIdle();
+  if(componentStream) {
+    if(wview) wview->detachVisualQueue();
+    if(auto* terrain=wdynamic->collision().terrainQueries())
+      if(auto* objects=terrain->objects()) objects->setComponentQueue(nullptr);
+    }
   }
 
 bool World::landscapeReady() const {
@@ -454,8 +449,9 @@ void World::updateLandscape(const Camera& camera) {
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
     }
-  if(!residency || !npcPlayer) {
-    if(textureLoadingPending && npcPlayer) {
+  const bool hasFocus = npcPlayer || camera.isFree();
+  if(!residency || !hasFocus) {
+    if(textureLoadingPending && hasFocus) {
       Resources::finishTextureLoading();
       textureLoadingPending=false;
       textureStartup.end();
@@ -467,7 +463,8 @@ void World::updateLandscape(const Camera& camera) {
     wview->prepareLandscapeWork(transfer.phase!=Transfer::Idle);
   residency->setLookAhead(Resources::textureLookAhead());
   // While casting, keep the old camera cell and preload the destination as Near.
-  const auto focus=transfer.phase==Transfer::Idle ? npcPlayer->position() : transfer.goal();
+  const auto focus=!npcPlayer ? camera.originLwc() :
+                   transfer.phase==Transfer::Idle ? npcPlayer->position() : transfer.goal();
   residency->update(focus,teleporting() ? focus : camera.originLwc(),camera.zFar());
   if(staticParts && wview) wobj.detectMover([](MoveTrigger& mover){ mover.updateView(); });
   // Rendering has joined. Collect the latest camera, mover and attachment
@@ -528,8 +525,7 @@ void World::setPlayer(Npc* npc) {
   npc->clearState(true);
   npc->clearAiQueue();
 
-  for(size_t i=0;i<PERC_Count;++i)
-    npc->setPerceptionDisable(PercType(i));
+  npc->clearPerceptions();
   
   npcPlayer = npc;
   if(npcPhysicsStreaming())
@@ -568,6 +564,8 @@ void World::load(Serialize &fin) {
     }
 
   loadTeleport(fin);
+  // Loading replaces the NPCs. Pose updates must not sample the previous hero.
+  npcPlayer = nullptr;
   wobj.load(fin);
   bindComponents(&fin);
   npcPlayer = wobj.findHero();
@@ -607,7 +605,6 @@ void World::save(Serialize &fout) {
   wobj.wakeAllFarIdle();
   wobj.syncDeferredAnimation();
   fout.setContext(this);
-  SaveNpcIndexScope saveNpcIndex(*this);
   fout.setEntry("worlds/",wname,"/world");
 
   fout.write(uint32_t(bsp.sectorsData.size()));
@@ -638,16 +635,17 @@ void World::updateAnimation(uint64_t dt) {
       const auto p = npcPlayer->position();
       const auto c = npcPlayer->navigationCapsule();
       const auto hero = FoliageActors::packCapsule(p, c.x, c.y);
-      std::vector<FoliageActors::Candidate> near;
+      auto& close = foliageNear;
+      close.clear();
       wobj.detectNpc(p.x, p.y, p.z, FoliageActors::MaxRangeCm, [&](Npc& n) {
         if(&n==npcPlayer || n.isDead())
           return;
         const auto np = n.position();
         const auto d  = np - p;
         const auto nc = n.navigationCapsule();
-        near.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
+        close.push_back({FoliageActors::packCapsule(np, nc.x, nc.y), d.quadLength()});
         });
-      count = FoliageActors::select(&hero, near.data(), near.size(), packed);
+      count = FoliageActors::select(&hero, close.data(), close.size(), packed);
       }
     wview->setFoliageActors(packed.data(), count);
     }

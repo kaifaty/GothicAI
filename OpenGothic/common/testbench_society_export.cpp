@@ -209,7 +209,8 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"streams\":"+std::to_string(w.residentDistrict()->migrationStreamCount()));
     return true;
     }
-  if((a.size()==4 || a.size()==5) && a[1]=="fight") {
+  // society fight <a> <b> [lethal|0] [training]
+  if(a.size()>=4 && a.size()<=6 && a[1]=="fight") {
     if(!w.residentDistrict())
       throw std::runtime_error("society fight needs an installed district");
     uint32_t idA=0, idB=0;
@@ -217,10 +218,16 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     const auto [lB,eB]=std::from_chars(a[3].data(),a[3].data()+a[3].size(),idB);
     if(eA!=std::errc{} || lA!=a[2].data()+a[2].size() || eB!=std::errc{} || lB!=a[3].data()+a[3].size())
       throw std::runtime_error("society fight needs two numeric resident ids");
-    const bool lethal = a.size()==5 && (a[4]=="lethal" || a[4]=="1" || a[4]=="true");
-    const bool ok = w.residentDistrict()->startEncounter(w,idA,idB,lethal);
+    const bool lethal = a.size()>=5 && (a[4]=="lethal" || a[4]=="1" || a[4]=="true");
+    if(a.size()==6 && a[5]!="training")
+      throw std::runtime_error("the last word of society fight is training");
+    const bool training = a.size()==6;
+    const auto start = training ? w.residentDistrict()->startTrainingEncounter(w,idA,idB,lethal)
+                                : w.residentDistrict()->startEncounter(w,idA,idB,lethal);
     event("resident_fight","\"a\":"+std::to_string(idA)+",\"b\":"+std::to_string(idB)+
-          ",\"lethal\":"+(lethal ? "true" : "false")+",\"ok\":"+(ok ? "true" : "false")+
+          ",\"lethal\":"+(lethal ? "true" : "false")+",\"training\":"+(training ? "true" : "false")+
+          ",\"ok\":"+(start==ResidentDistrict::FightStart::Started ? "true" : "false")+
+          ",\"start\":\""+std::string(ResidentDistrict::name(start))+"\""+
           ",\"active_encounters\":"+std::to_string(w.residentDistrict()->activeEncounterCount()));
     return true;
     }
@@ -240,10 +247,12 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
       if(cls!=size_t(-1))
         liveCount = npc->itemCount(cls);
       }
+    const auto correction = w.residentDistrict()->itemCorrection(id,a[3]);
     event("resident_item","\"id\":"+std::to_string(id)+",\"symbol\":"+jsonStr(a[3])+
           ",\"delta\":"+std::to_string(delta)+",\"ok\":"+(ok ? "true" : "false")+
           ",\"live_count\":"+std::to_string(liveCount)+
-          ",\"override_delta\":"+std::to_string(w.residentDistrict()->itemDelta(id,a[3])));
+          ",\"override_delta\":"+std::to_string(correction.delta)+
+          ",\"override_at_least\":"+std::to_string(correction.atLeast));
     return true;
     }
   if((a.size()==4 || a.size()==5) && a[1]=="travel") {

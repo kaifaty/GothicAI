@@ -139,7 +139,7 @@ bool WorldObjects::canFightFar(Npc& npc, Npc& other) const {
     }
   if(w!=WeaponState::Fist && w!=WeaponState::W1H && w!=WeaponState::W2H)
     return false;
-  const auto reach=npc.fghAlgo.prefferedAttackDistance(npc,other,owner.rules());
+  const auto reach=npc.fightAlgo().prefferedAttackDistance(npc,other,owner.rules());
   return delta.quadLength()<=reach*reach || std::abs(delta.y)<=MaxApproachHeight;
   }
 
@@ -237,15 +237,15 @@ void WorldObjects::updateFarFightInterest() {
     return;
   farFightView=view;
   farFightHero=hero->position();
-  struct Wake { uint64_t due, tie; Npc* npc; };
-  std::vector<Wake> wake;
+  auto& wake = interestEnds;
+  wake.clear();
   for(const auto& e:farStrikes.entries()) {
     Npc* npc = e.payload;
     if(!farFightOutside(*npc) || (npc->farOpponent && !farFightOutside(*npc->farOpponent)))
       wake.push_back({e.due,e.tie,npc});
     }
   if(wake.size()>1) {
-    std::sort(wake.begin(),wake.end(),[](const Wake& a,const Wake& b){
+    std::sort(wake.begin(),wake.end(),[](const InterestEnd& a,const InterestEnd& b){
       return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
       });
     }
@@ -294,7 +294,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
   // Melee fighters out of strike reach perform a floor-checked approach step;
   // obstacles or cliffs hand control back to native pathfinding.
   if(!missile) {
-    const float reach=npc.fghAlgo.prefferedAttackDistance(npc,*target,rules);
+    const float reach=npc.fightAlgo().prefferedAttackDistance(npc,*target,rules);
     if(dist2>reach*reach) {
       const float horiz=std::hypot(delta.x,delta.z);
       if(horiz<1.f || std::abs(delta.y)>MaxApproachHeight) {

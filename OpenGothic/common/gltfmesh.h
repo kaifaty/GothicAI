@@ -1,7 +1,11 @@
 #pragma once
 
-#include <filesystem>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "asset/staticmesh.h"
@@ -59,6 +63,94 @@ struct GltfHeadMesh {
   // Filled when uploaded: render vertex -> logical vertex, UINT32_MAX for padding.
   // Expand blended logical positions/normals through this map for setDeformation.
   std::vector<uint32_t> renderVertexIds;
+
+  struct CacheId final {
+    uint64_t value = next();
+
+    CacheId() = default;
+    CacheId(const CacheId&) : value(next()) {}
+    CacheId& operator=(const CacheId&) { value = next(); return *this; }
+    CacheId(CacheId&& other) noexcept : value(other.value) { other.value = next(); }
+    CacheId& operator=(CacheId&& other) noexcept {
+      if(this != &other) {
+        value = other.value;
+        other.value = next();
+        }
+      return *this;
+      }
+
+    static uint64_t next() noexcept {
+      static std::atomic<uint64_t> seq{1};
+      return seq.fetch_add(1, std::memory_order_relaxed);
+      }
+    };
+
+  struct CacheSlot final {
+    mutable std::atomic<bool>           ready{false};
+    mutable std::mutex                  mutex;
+    mutable std::shared_ptr<const void> data;
+    mutable size_t                      bytes = 0;
+
+    CacheSlot() = default;
+    CacheSlot(const CacheSlot&) {}
+    CacheSlot& operator=(const CacheSlot& other) {
+      if(this != &other) {
+        std::lock_guard<std::mutex> lock(mutex);
+        data.reset();
+        bytes = 0;
+        ready.store(false, std::memory_order_release);
+        }
+      return *this;
+      }
+    CacheSlot(CacheSlot&& other) noexcept {
+      std::lock_guard<std::mutex> lock(other.mutex);
+      data  = std::move(other.data);
+      bytes = other.bytes;
+      ready.store(other.ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
+      other.bytes = 0;
+      other.ready.store(false, std::memory_order_relaxed);
+      }
+    CacheSlot& operator=(CacheSlot&& other) noexcept {
+      if(this != &other) {
+        std::scoped_lock lock(mutex, other.mutex);
+        data  = std::move(other.data);
+        bytes = other.bytes;
+        ready.store(other.ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        other.bytes = 0;
+        other.ready.store(false, std::memory_order_relaxed);
+        }
+      return *this;
+      }
+
+    template<class T, class Fn>
+    std::shared_ptr<const T> getOrBuild(Fn&& build) const {
+      if(ready.load(std::memory_order_acquire))
+        return std::static_pointer_cast<const T>(data);
+      std::lock_guard<std::mutex> lock(mutex);
+      if(!ready.load(std::memory_order_relaxed)) {
+        size_t builtBytes = 0;
+        auto   built      = build(builtBytes);
+        data  = std::move(built);
+        bytes = builtBytes;
+        ready.store(true, std::memory_order_release);
+        }
+      return std::static_pointer_cast<const T>(data);
+      }
+
+    size_t cachedBytes() const noexcept {
+      return ready.load(std::memory_order_acquire) ? bytes : 0;
+      }
+    };
+
+  uint64_t         cacheId() const noexcept { return cacheUid.value; }
+  const CacheSlot& faceRigCache() const noexcept { return faceRigSlot; }
+  const CacheSlot& headSkinCache() const noexcept { return headSkinSlot; }
+  size_t           cachedBytes() const noexcept { return faceRigSlot.cachedBytes() + headSkinSlot.cachedBytes(); }
+
+  private:
+    CacheId   cacheUid;
+    CacheSlot faceRigSlot;
+    CacheSlot headSkinSlot;
   };
 
 GltfHeadMesh loadGltfHeadMesh(const std::filesystem::path& path);

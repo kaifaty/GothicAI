@@ -1,10 +1,10 @@
 #pragma once
 
 #include <Tempest/CommandBuffer>
-#include <unordered_map>
 #include <unordered_set>
 #include "asset/worldtypes.h"
 
+#include "lightgrid.h"
 #include "lightsource.h"
 #include "resources.h"
 
@@ -114,13 +114,6 @@ class LightGroup final {
       uint32_t mask[6];
       };
 
-    struct SpatialEntry {
-      float   x    = 0;
-      float   z    = 0;
-      float   maxR = 0;
-      uint8_t loose = 0;
-      };
-
     size_t                     alloc(bool dynamic);
     void                       free(size_t id);
 
@@ -130,8 +123,6 @@ class LightGroup final {
     void                       noteSpatialChangeLocked(size_t id, bool affectsShadow = true);
     void                       bumpSpatialEpochLocked(size_t id, bool countAsMove);
     void                       rebuildSpatialGridLocked() const;
-    static int32_t             spatialCoord(float cm);
-    static uint64_t            spatialKey(int32_t cx, int32_t cz);
 
     const asset::LightPreset& findPreset(std::string_view preset) const;
 
@@ -146,8 +137,7 @@ class LightGroup final {
     std::vector<LightSsbo>           lightSourceData;
     std::vector<uint32_t>            lightSpatialEpoch;
     std::vector<uint32_t>            pubSpatialEpochs;
-    std::vector<uint8_t>             lightMoveStreak;
-    std::vector<uint8_t>             lightMovedInTick;
+    LightMoves                       lightMoves;
     uint64_t                         lastTickTime       = UINT64_MAX;
     uint64_t                         spatialEpochRev    = 1u;
     uint64_t                         spatialEpochUploaded[Resources::MaxFramesInFlight] = {};
@@ -165,12 +155,7 @@ class LightGroup final {
     std::vector<LightSsbo>           scratchPatchData;
     std::vector<uint8_t>             scratchPatchBytes;
 
-    mutable std::unordered_map<uint64_t, std::vector<uint32_t>> spatialCells;
-    mutable std::vector<SpatialEntry> spatialEntries;
-    mutable std::vector<uint32_t>     looseSpatialIds;
-    mutable std::vector<uint32_t>     spatialStamp;
-    mutable uint32_t                  spatialStampGen = 0;
-    mutable bool                      spatialDirty    = true;
+    mutable LightGrid                spatialGrid;
 
     Tempest::StorageBuffer           lightSourceSsbo;
     Tempest::StorageBuffer           lightSpatialEpochSsbo[Resources::MaxFramesInFlight];

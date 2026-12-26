@@ -978,6 +978,8 @@ void main() {
       emitVsmCutCluster(vsmCutClusters[idx]);
     return;
     }
+  if((push.flags & (VsmBatchedCut | 32u)) == VsmBatchedCut)
+    return; // the batches that follow draw the overflowed cut
 #endif
 
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);

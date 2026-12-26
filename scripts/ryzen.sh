@@ -506,6 +506,14 @@ build_engine() {
     mkdir -p "$state/build"
     # Reconfigure on tree changes: OpenGothic's source globs need this for new .cpp files.
     source "$ROOT/scripts/ryzen-build.sh"
+    if [[ "${DEV_UBUNTU:-0}" == 1 ]]; then
+      # Hash the same input as CI. Clear the override on a miss in a reused build.
+      local key ix=""
+      key="$(sha256sum "$ROOT/OpenGothic/ai_bridge/CMakeLists.txt")"
+      local cached_ix="$HOME/.cache/gothic-ai/fetchcontent/ixwebsocket-${key%% *}"
+      if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
+      RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
+    fi
     ryzen_cmake -S "$ROOT/OpenGothic" -B "$state/build" -G Ninja \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
@@ -557,6 +565,9 @@ PY
   if [[ "${BENCH_HEADLESS:-0}" != 1 ]]; then
     command -v ffmpeg >/dev/null || { echo 'Missing tool: ffmpeg' >&2; return 1; }
     if [[ "${RYZEN_BENCH_OFFSCREEN:-0}" == 1 ]]; then
+      if [[ "$DEV_UBUNTU" == 1 ]]; then
+        export TEMPEST_WINDOW_SIZE=640x480 TEMPEST_OFFSCREEN_FPS=5
+      fi
       offscreen_session
     else
       # The window was asked for: draw into it even with TEMPEST_OFFSCREEN from the Mac.
@@ -702,10 +713,18 @@ if [[ "$ACTION" == bench ]]; then
     *) echo 'BENCH_HEADLESS must be 0 or 1' >&2; exit 2 ;;
   esac
   if [[ "$DEV_UBUNTU" == 1 ]]; then
-    [[ "$BENCH_HEADLESS" == 1 ]] || { echo "Ryzen: окна на $RYZEN_HOST нет" >&2; exit 2; }
+    if [[ "$BENCH_HEADLESS" == 0 ]]; then
+      if [[ "${TEMPEST_OFFSCREEN:-0}" != 1 || "${RYZEN_BENCH_WINDOW:-0}" == 1 ||
+            "${KEEP:-0}" == 1 || "${OPENGOTHIC_BENCH_VISIBLE:-0}" == 1 ||
+            "${OPENGOTHIC_FPS_LOG:-0}" == 1 || "${RYZEN_BENCH_CLASS:-batch}" != batch ||
+            "${TEMPEST_WINDOW_SIZE:-640x480}" != 640x480 || "${TEMPEST_OFFSCREEN_FPS:-5}" != 5 ]]; then
+        echo 'dev-ubuntu requires an offscreen batch at 640x480 and 5 FPS without display or timing flags' >&2
+        exit 2
+      fi
+    fi
     [[ -z "${RYZEN_BENCH_ARCHIVE:-}" ]] || { echo "Ryzen: RYZEN_BENCH_ARCHIVE is not supported on $RYZEN_HOST (no shared store)" >&2; exit 2; }
   fi
-  if [[ "$BENCH_HEADLESS" == 1 ]]; then
+  if [[ "$BENCH_HEADLESS" == 1 || "$DEV_UBUNTU" == 1 ]]; then
     [[ "${KEEP:-0}" != 1 ]] || { echo 'bench: KEEP=1 is incompatible with headless lockstep' >&2; exit 2; }
     BENCH_CLASS="${RYZEN_BENCH_CLASS:-batch}"
   else
@@ -1548,6 +1567,7 @@ bench_window() {
 }
 
 bench_display_exclusive() {
+  [[ "${BENCH_CLASS:-quick}" != quiet ]] || return 0
   # A covered Xwayland window drops to ~1 FPS, so a bench shares the screen
   # only with its default 800x600 window placed in its own column.
   [[ "${RYZEN_DISPLAY_EXCLUSIVE:-}" != 1 ]] || return 0
@@ -1564,6 +1584,9 @@ game_queue_args() {
   if [[ "$ACTION" == bench ]]; then
     if [[ "${BENCH_HEADLESS:-0}" == 1 ]]; then
       GQ_ARGS=(--class "${BENCH_CLASS:-batch}" --threads 4 --mem "${BENCH_MEM:-6G}" --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
+    elif [[ "$DEV_UBUNTU" == 1 ]]; then
+      GQ_ARGS=(--class batch --threads 3 --mem 5G --gpu-mem 2G --max "${RYZEN_MAX:-30m}" --wait-max "$LOCK_WAIT")
+      GAME_ENV=(RYZEN_BENCH_OFFSCREEN=1)
     elif ! bench_window; then
       # Offscreen: the same game without --display, so no window slot to wait for.
       # Peak ~0.7 GB of video memory per offscreen game (2026-11-09), ~1 GB with ray tracing on by the device rule
@@ -1582,6 +1605,10 @@ game_queue_args() {
         GQ_ARGS+=(--display-shared --display-column --display-layout "$DISPLAY_LAYOUT")
         GAME_ENV=(RYZEN_BENCH_COLUMN=1)
       fi
+    fi
+    # Block interactive play even when the measurement does not open a window.
+    if [[ "${BENCH_CLASS:-quick}" == quiet ]] && { [[ "${BENCH_HEADLESS:-0}" == 1 ]] || ! bench_window; }; then
+      GQ_ARGS+=(--display --display-exclusive)
     fi
     GQ_ARGS+=(--name "bench $(basename "$BENCH_SCENARIO" .bench)")
     if [[ -n "${RYZEN_BENCH_ARCHIVE:-}" ]]; then GQ_ARGS+=(--archive "$RYZEN_BENCH_ARCHIVE"); fi
@@ -1632,6 +1659,13 @@ RUN="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_CREATED=1
 remote mkdir -p "$STATE/source" "$STATE/inputs/$RUN"
 started=$SECONDS
+check_bench_head() {
+  [[ -z "${GQ_BENCH_HEAD:-}" || "$(git -C "$ROOT" rev-parse --verify HEAD)" == "$GQ_BENCH_HEAD" ]] || {
+    echo 'bench: checkout changed during preparation' >&2
+    exit 76
+  }
+}
+check_bench_head
 # Copy by content and stamp the copied files now: a file edited before the last build of this folder keeps a time
 # older than its objects, and ninja would skip it (a renderer.cpp edited during a run was not rebuilt, 2026-11-08).
 rsync -a --checksum --no-times --delete \
@@ -1643,8 +1677,14 @@ rsync -a --checksum --no-times --delete \
   --exclude=/.bench/ --exclude=/.bench-out/ --exclude=/.shorts/ --exclude=/.ryzen/ --exclude=/game/ --exclude=/data/ \
   --exclude=/tts-samples/ --exclude=/site/_build/ \
   "$ROOT/" "$RYZEN_HOST:$REMOTE/source/"
+check_bench_head
 if [[ -n "${RYZEN_RUNNER:-}" ]]; then
-  rsync -ac "$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh" "$RYZEN_HOST:$REMOTE/source/scripts/"
+  runner_files=("$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh")
+  # Historical checkouts may lack the GPU guard. Ship both halves together.
+  if [[ "$DEV_UBUNTU" == 1 && "$ACTION" == bench && "${BENCH_HEADLESS:-0}" == 0 ]]; then
+    runner_files+=("$RYZEN_RUNNER/bench.sh" "$RYZEN_RUNNER/ryzen_game.py")
+  fi
+  rsync -ac "${runner_files[@]}" "$RYZEN_HOST:$REMOTE/source/scripts/"
 fi
 
 if [[ "$ACTION" == pytest ]]; then

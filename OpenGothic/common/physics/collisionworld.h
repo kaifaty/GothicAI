@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <span>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@ class Skeleton;
 class HitZones;
 class Ragdoll;
 class Cloth;
+struct ItemWakeStroke;
 struct MeleeBladeSegment;
 struct MeleeBodyCapsule;
 struct MeleeShadowBody;
@@ -229,19 +231,23 @@ class CollisionWorld final {
         void setPosition(const Tempest::Vec3& feet);
         void setDiagnosticsEnabled(bool enabled);
         bool diagnostics(CharacterVirtualDiagnostics& out) const;
-        bool hasDynamicSupport() const;
+        // Whatever the owner of the character wants to find by it.
+        void  setUserPointer(void* p) { userPointer = p; }
+        void* getUserPointer() const { return userPointer; }
 
       private:
         struct Impl;
         VirtualCharacter(CollisionWorld& owner, float radius, float height, const Tempest::Vec3& feet);
         std::unique_ptr<Impl> impl;
+        void* userPointer = nullptr;
         friend class CollisionWorld;
       };
 
     std::unique_ptr<VirtualCharacter> createVirtualCharacter(float radius, float height, const Tempest::Vec3& feet);
     // A character a new body of debris appeared around passes that body until they separate.
     void passCharacterOverlaps(const CollisionBody& body);
-    bool hasDynamicCharacterSupport() const;
+    // Characters that stand on a body able to move, in no particular order.
+    const std::vector<VirtualCharacter*>& dynamicSupportCharacters() const;
 
     void tick(uint64_t dt, bool deferCloth = false);
     void finishCloth();
@@ -289,8 +295,12 @@ class CollisionWorld final {
     void setRagdollBirthGuardEnabled(bool enabled);
     void setBodyImpactEnabled(bool enabled);
     bool itemWakeEnabled() const { return itemWake; }
-    void setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback);
-    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
+    using ItemWake = std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t)>;
+    void setItemWakeCallback(ItemWake callback);
+    // A support is gone: what slept on it, with a body or without one, wakes from the next tick on. min, max: its bounds
+    // with a little room above. Jolt itself wakes nobody when a body is removed.
+    void releaseLoad(const Tempest::Vec3& min, const Tempest::Vec3& max);
+    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way = {},
                            PhysicsDemand::Site site=PhysicsDemand::Site::current());
     struct WaterBodySnapshot {
       const CollisionBody* body = nullptr;
@@ -318,11 +328,17 @@ class CollisionWorld final {
     void updateAabbs() const {}
     void touchAabbs() const {}
 
+    // Sorted fractions of every face the segment crosses, and nothing else about
+    // them. Stops once out is full: a full buffer means "that many or more".
+    size_t rayCastFractions(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask, bool backfaces,
+                            std::span<float> out, PhysicsDemand::Site site=PhysicsDemand::Site::current()) const;
+
     struct FloorHitCache {
       Tempest::Vec3 from = {};
       float         maxDy = 0.f;
       JPH::BodyID   bodyId;
       const void*   shape = nullptr;
+      uint64_t      epoch = 0;
       double        bodyPos[3] = {};
       float         bodyRot[4] = {};
       bool          valid = false;
@@ -333,6 +349,8 @@ class CollisionWorld final {
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,
                       const CapsuleContact& contact = {}) const;
+    // An upright capsule of this height on `feet` touches nothing solid; loose Items, debris and people do not count.
+    bool hasRoom(const Tempest::Vec3& feet, float radius, float height) const;
     bool capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::Vec3& firstCenter, const Tempest::Vec3& lastCenter) const;
 
     // Diagnostic: every contact of the body's own shape at its current pose,
@@ -429,7 +447,13 @@ class CollisionWorld final {
     uint64_t geometryEpoch() const;
     void     bumpGeometryEpoch();
     uint64_t landscapeStaticEpoch() const;
-    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
+    // Water and small things, which landscapeStaticEpoch leaves out.
+    uint64_t occluderEpoch() const;
+    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z, uint64_t since = 0) const;
+    // Counts the moves behind overlapsMovedLandscape. An answer computed at move
+    // N already knows them: ask only for the boxes that grew since.
+    uint64_t landscapeMoves() const;
+    bool     overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to, uint64_t since) const;
     void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
     struct StaticTriangle {
@@ -477,6 +501,7 @@ class CollisionWorld final {
     void sampleMeleeBench();
     void wakeItems();
     void wakeShadowItems();
+    void wakeReleasedLoads();
     void recoverItems();
     void prepareItemSweeps();
     void recoverTunneledItems();
@@ -528,8 +553,13 @@ class CollisionWorld final {
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;
-    std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> itemWakeCallback;
+    ItemWake itemWakeCallback;
     size_t itemWakeCursor = 0;
+    struct ReleasedLoad {
+      Tempest::Vec3 min, max;
+      int           tries = 0;
+      };
+    std::vector<ReleasedLoad> releasedLoads;
     size_t itemSweepCursor = 0;
     std::vector<std::pair<CollisionBody*,Tempest::Vec3>> itemSweeps;
     const Item* itemTraceTarget = nullptr;

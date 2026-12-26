@@ -1,6 +1,7 @@
 #include "npc.h"
 #include "npc_melee.h"
 #include "npc_melee_shadow.h"
+#include "npc_ranged_internal.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/anim_coverage.h"
 #include "graphics/effect.h"
@@ -10,6 +11,7 @@
 #include "game/gamerules.h"
 #include "world/animationlod.h"
 #include "world/animationtail.h"
+#include "world/simhooks.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -183,10 +185,12 @@ void Npc::setVisual(const Skeleton* v) {
     clearArrowImpacts();
     releaseRagdoll(false);
     clearRagdollDormant();
-    ragdollRecovering = false;
-    ragdollLegacyDown = false;
-    ragdollHasLastPosition = false;
-    ragdollLastVelocity = {};
+    if(ragdollState) {
+      ragdollState->recovering = false;
+      ragdollState->legacyDown = false;
+      ragdollState->hasLastPosition = false;
+      ragdollState->lastVelocity = {};
+      }
     }
   visual.setVisual(v);
   invalidateTalentOverlays();
@@ -250,25 +254,27 @@ void Npc::updateArmor() {
 
 void Npc::updateQuiver() {
   const Item*   bow = invent.currentRangedWeapon();
-  if(bow==nullptr && !visual.quiver().state().on)
+  const bool    qEnabled = Quiver::enabled();
+  const void*   bodyPtr = visual.bodyProto();
+  const void*   skelPtr = visual.visualSkeleton();
+  const bool    wantOn = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
+                         bodyPtr!=nullptr && skelPtr!=nullptr;
+  if(!wantOn && !visual.quiver().state().on)
     return;
-  const bool qEnabled = Quiver::enabled();
   const uint32_t invVer = invent.version();
   const int taken = visual.quiver().taken();
-  const void* bodyPtr = visual.bodyProto();
-  const void* skelPtr = visual.visualSkeleton();
-  if(quiverCacheInvVer==invVer && quiverCacheBow==bow && quiverCacheTaken==taken &&
-     quiverCacheOn==qEnabled && quiverCacheBody==bodyPtr && quiverCacheSkel==skelPtr)
+  auto& r = ensureRanged();
+  if(r.quiverCacheInvVer==invVer && r.quiverCacheBow==bow && r.quiverCacheTaken==taken &&
+     r.quiverCacheOn==qEnabled && r.quiverCacheBody==bodyPtr && r.quiverCacheSkel==skelPtr)
     return;
-  quiverCacheInvVer = invVer;
-  quiverCacheBow    = bow;
-  quiverCacheTaken  = taken;
-  quiverCacheBody   = bodyPtr;
-  quiverCacheSkel   = skelPtr;
-  quiverCacheOn     = qEnabled;
+  r.quiverCacheInvVer = invVer;
+  r.quiverCacheBow    = bow;
+  r.quiverCacheTaken  = taken;
+  r.quiverCacheBody   = bodyPtr;
+  r.quiverCacheSkel   = skelPtr;
+  r.quiverCacheOn     = qEnabled;
   Quiver::State st;
-  st.on = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
-          visual.bodyProto()!=nullptr && visual.visualSkeleton()!=nullptr;
+  st.on = wantOn;
   if(st.on) {
     st.ammo     = size_t(bow->handle().munition);
     const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - taken;
@@ -390,9 +396,11 @@ void Npc::setScale(float x, float y, float z) {
     clearArrowImpacts();
     releaseRagdoll(false);
     clearRagdollDormant();
-    ragdollLegacyDown = false;
-    ragdollHasLastPosition = false;
-    ragdollLastVelocity = {};
+    if(ragdollState) {
+      ragdollState->legacyDown = false;
+      ragdollState->hasLastPosition = false;
+      ragdollState->lastVelocity = {};
+      }
     }
   sz[0]=x;
   sz[1]=y;
@@ -507,7 +515,8 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
   if(result!=nullptr && costsStamina && staminaBefore!=meleeStaminaIdentity(visual.pose(),owner.tickCount()))
     spendStamina("jumpback",MeleeStamina::JumpBackCost);
   if(result!=nullptr && a==Anim::AttackBlock) {
-    meleeAiDodgeStreak.reset();
+    if(meleeCombat)
+      meleeCombat->aiDodgeStreak.reset();
     tickMeleeParry();
     }
   if(trace)
@@ -716,7 +725,7 @@ void Npc::invalidateTalentOverlays(Talent t) {
   if(scheme.empty())
     return;
 
-  const auto lvl = talentsSk[t];
+  const auto lvl = talentSkill(t);
   if(t==TALENT_1H){
     if(lvl==0){
       delOverlay(string_frm(scheme,"_1HST1.MDS"));
@@ -895,12 +904,11 @@ bool Npc::animationLodPinned(bool allowSettledFurniture) const {
   }
 
 void Npc::resetCharacterVisualHeight() {
-  if(characterVisualYOffset!=0)
+  if(!characterVisual)
+    return;
+  if(characterVisual->yOffset!=0)
     durtyTranform |= TR_Pos;
-  characterVisualSteps.clear();
-  characterVisualYOffset = 0;
-  characterVisualHasSample = false;
-  characterVisualGroundSample = false;
+  characterVisual.reset();
   }
 
 void Npc::updateCharacterVisualHeight() {
@@ -909,11 +917,25 @@ void Npc::updateCharacterVisualHeight() {
   const bool characterFlag = isPlayer() ? Settings::physicsFlags().characterVirtual :
                              isHuman() ? Settings::physicsFlags().npcCharacterVirtual :
                                          Settings::physicsFlags().monsterCharacterVirtual;
-  if(!isPlayer() && !characterFlag && (!isHuman() || characterVisualSteps.empty())) {
-    if(characterVisualHasSample)
+  const bool hasSteps = characterVisual && !characterVisual->steps.empty();
+  if(!isPlayer() && !characterFlag && (!isHuman() || !hasSteps)) {
+    if(characterVisual && characterVisual->hasSample)
       resetCharacterVisualHeight();
     return;
     }
+  if(!isPlayer() && !hasSteps && !mvAlgo.characterVirtualActive()) {
+    if(aiPolicy==NpcProcessPolicy::AiFar2) {
+      resetCharacterVisualHeight();
+      return;
+      }
+    const auto* hero = owner.player();
+    if(hero!=nullptr && !SimHooks::navDemosForceCharacterVirtual(*this) &&
+       !MeleeFighter::keepPhysics(true,!isDown(),isMeleeFighter(),false,qDistTo(*hero))) {
+      resetCharacterVisualHeight();
+      return;
+      }
+    }
+  auto& cv = ensureCharacterVisual();
   constexpr uint64_t blendMilliseconds = 100;
   constexpr float heightNoise = 0.1f; // cm
   constexpr float maxVisualLag = 10.f; // cm
@@ -929,28 +951,28 @@ void Npc::updateCharacterVisualHeight() {
   // A radius handoff (or a human NPC flag handoff) keeps the remaining stair blend. Removing
   // that visual offset immediately would pop the model even though its feet agree.
   // An attack does not create stair corrections, but must finish a pending one.
-  const bool finishNpcBlend = !isPlayer() && groundedState && !characterVisualSteps.empty();
-  const float previousOffset = characterVisualYOffset;
+  const bool finishNpcBlend = !isPlayer() && groundedState && !cv.steps.empty();
+  const float previousOffset = cv.yOffset;
 
-  if((!enabled && !finishNpcBlend) || (characterVisualHasSample && now<characterVisualSampleTick)) {
-    characterVisualSteps.clear();
-    characterVisualYOffset = 0;
+  if((!enabled && !finishNpcBlend) || (cv.hasSample && now<cv.sampleTick)) {
+    cv.steps.clear();
+    cv.yOffset = 0;
     }
   else {
-    auto alive = std::find_if(characterVisualSteps.begin(),characterVisualSteps.end(),[now](const CharacterVisualStep& step) {
+    auto alive = std::find_if(cv.steps.begin(),cv.steps.end(),[now](const CharacterVisualStep& step) {
       return now-step.tick<blendMilliseconds;
       });
-    characterVisualSteps.erase(characterVisualSteps.begin(),alive);
-    if(enabled && characterVisualHasSample && characterVisualGroundSample) {
-      const auto delta = at-characterVisualSamplePosition;
-      const auto support = mvAlgo.characterVirtualGroundVelocity()*(float(now-characterVisualSampleTick)*0.001f);
+    cv.steps.erase(cv.steps.begin(),alive);
+    if(enabled && cv.hasSample && cv.groundSample) {
+      const auto delta = at-cv.samplePosition;
+      const auto support = mvAlgo.characterVirtualGroundVelocity()*(float(now-cv.sampleTick)*0.001f);
       const auto relative = delta-support;
       float predictedMin = support.y, predictedMax = support.y;
       // Relative travel along the support plane explains an ordinary slope.
       // Either endpoint normal may explain a transition between two surfaces.
       // Include support-only travel: a blended normal must not turn continued
       // ascent relative to that support into a fictitious downward step.
-      for(const auto& n:{characterVisualSampleNormal,normal}) {
+      for(const auto& n:{cv.sampleNormal,normal}) {
         if(n.y<=1.e-3f)
           continue;
         const float predicted = support.y-(n.x*relative.x+n.z*relative.z)/n.y;
@@ -963,48 +985,48 @@ void Npc::updateCharacterVisualHeight() {
       const float residual = delta.y-explained;
       const float correction = std::copysign(std::max(0.f,std::abs(residual)-heightNoise),residual);
       if(correction!=0)
-        characterVisualSteps.push_back({now,-correction});
+        cv.steps.push_back({now,-correction});
       }
-    characterVisualYOffset = 0;
-    for(const auto& step:characterVisualSteps)
-      characterVisualYOffset += step.offset*(1.f-float(now-step.tick)/float(blendMilliseconds));
-    if(std::abs(characterVisualYOffset)>maxVisualLag) {
-      const float limited = std::clamp(characterVisualYOffset,-maxVisualLag,maxVisualLag);
-      const float scale = limited/characterVisualYOffset;
+    cv.yOffset = 0;
+    for(const auto& step:cv.steps)
+      cv.yOffset += step.offset*(1.f-float(now-step.tick)/float(blendMilliseconds));
+    if(std::abs(cv.yOffset)>maxVisualLag) {
+      const float limited = std::clamp(cv.yOffset,-maxVisualLag,maxVisualLag);
+      const float scale = limited/cv.yOffset;
       // Keep each correction's remaining lifetime while discarding excess lag.
       // Clamping only the shown offset would retain a hidden backlog; clearing
       // the history would instead snap the model to its physical feet.
-      for(auto& step:characterVisualSteps)
+      for(auto& step:cv.steps)
         step.offset *= scale;
-      characterVisualYOffset = limited;
+      cv.yOffset = limited;
       }
     }
 
   if(!isPlayer() && !isHuman() && (enabled || finishNpcBlend) &&
-     characterVisualHasSample && characterVisualGroundSample && now>=characterVisualSampleTick) {
+     cv.hasSample && cv.groundSample && now>=cv.sampleTick) {
     // Releasing an earlier stair blend can add to a small physical rise.
     // Keep that presentation remainder in the blend. A high guild-sized
     // ledge may still snap: the human ten-centimetre lag limit takes priority.
     constexpr float maxVisualStep = 12.f; // cm per movement update
-    const float previousY = characterVisualSamplePosition.y+previousOffset;
-    const float desiredY = at.y+characterVisualYOffset;
+    const float previousY = cv.samplePosition.y+previousOffset;
+    const float desiredY = at.y+cv.yOffset;
     const float blendedY = std::clamp(desiredY,previousY-maxVisualStep,previousY+maxVisualStep);
     const float limitedY = std::clamp(blendedY,at.y-maxVisualLag,at.y+maxVisualLag);
     const float correction = limitedY-desiredY;
     if(correction!=0) {
-      characterVisualSteps.push_back({now,correction});
-      characterVisualYOffset += correction;
+      cv.steps.push_back({now,correction});
+      cv.yOffset += correction;
       }
     }
 
   // Keep a baseline even while the freshly loaded controller is inactive. Its first
   // floor correction can then blend from the saved height, while airborne handoffs snap.
-  characterVisualHasSample = true;
-  characterVisualGroundSample = groundedState;
-  characterVisualSamplePosition = at;
-  characterVisualSampleNormal = normal;
-  characterVisualSampleTick = now;
-  if(characterVisualYOffset!=previousOffset)
+  cv.hasSample = true;
+  cv.groundSample = groundedState;
+  cv.samplePosition = at;
+  cv.sampleNormal = normal;
+  cv.sampleTick = now;
+  if(cv.yOffset!=previousOffset)
     durtyTranform |= TR_Pos;
   }
 
@@ -1058,15 +1080,16 @@ void Npc::updateAnimation(uint64_t dt, bool force, const AnimationLod::View* cov
       lastGroundNormal = ground;
       }
 
+    const float visualYOffset = characterVisualOffset();
     Matrix4x4 pos;
     if(durtyTranform==TR_Pos && !walkInterval) {
       pos = visual.transform();
       pos.set(3,0,x);
-      pos.set(3,1,y+characterVisualYOffset);
+      pos.set(3,1,y+visualYOffset);
       pos.set(3,2,z);
       } else {
       pos = mkPositionMatrix();
-      pos.set(3,1,pos.at(3,1)+characterVisualYOffset);
+      pos.set(3,1,pos.at(3,1)+visualYOffset);
       }
     sfxWeapon.setPosition(position());
     visual.setObjMatrix(pos,false);

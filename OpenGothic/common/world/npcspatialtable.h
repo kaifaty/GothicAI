@@ -39,6 +39,16 @@ struct NpcSpatialTable final {
     instanceSymbol[idx] = symbol;
     }
 
+  void push_back(const Tempest::Vec3& p, uint32_t symbol, bool walking) {
+    pos.push_back({p.x, p.y, p.z, uint32_t(walking)});
+    instanceSymbol.push_back(symbol);
+    }
+
+  void pop_back() {
+    pos.pop_back();
+    instanceSymbol.pop_back();
+    }
+
   void updatePosition(size_t idx, const Tempest::Vec3& p, bool walking) {
     pos[idx] = {p.x, p.y, p.z, uint32_t(walking)};
     }

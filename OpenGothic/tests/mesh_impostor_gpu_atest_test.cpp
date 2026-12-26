@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <tuple>
 #include <utility>
 
@@ -264,6 +265,97 @@ void runGpuAtestTests(GpuTestContext& ctx) {
                 << " nearVsBackMae=" << maeNearVsBack << " farGreen=" << farGreen << "\n";
       require(maeNearVsForce > 5.0 && farGreen > 100 && maeNearVsBack <= 1.0,
               ".clod v4 AlphaTest tree must switch to impostor far away and return cleanly to 3D near");
+
+      // The passes over many trees go to the worker pool, over a few they stay on the caller: a grove of 300 trees and
+      // the same trees in three groves of 100 must end with the same level and the same sphere on every frame.
+      {
+        VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+        constexpr size_t Trees = 300, Part = 100;
+        const std::pair<Tempest::Vec3, Tempest::Vec3> box{{-20000, -100, -20000}, {20000, 500, 20000}};
+        const auto plant = [&](WorldView& w, std::vector<MeshObjects::Mesh>& items, size_t from, size_t count) {
+          for(size_t i=from; i<from+count; ++i) {
+            Tempest::Matrix4x4 at = Tempest::Matrix4x4::mkIdentity();
+            at.translate(float(i%20)*100.f-1000.f, float(i%7)*10.f, -float(i/20)*60.f);
+            at.rotateOY(float(i*37%360));
+            const float size = 0.6f+float(i%11)*0.1f;
+            at.scale(size, size, size);
+            items.push_back(w.addStaticView("OWN_TREE_ATEST_IMP.3DS"));
+            items.back().setObjMatrix(at);
+            }
+          };
+        WorldView grove(box, "TREE_GROVE.ZEN");
+        std::vector<MeshObjects::Mesh> all;
+        plant(grove, all, 0, Trees);
+        std::vector<std::unique_ptr<WorldView>> parts;
+        std::vector<std::vector<MeshObjects::Mesh>> partItems(Trees/Part);
+        for(size_t p=0; p<partItems.size(); ++p) {
+          parts.push_back(std::make_unique<WorldView>(box, "TREE_GROVE_PART.ZEN"));
+          plant(*parts.back(), partItems[p], p*Part, Part);
+          }
+
+        // "stage meshlets canopy x y z r" of every tree: the ids of a view are its own
+        const auto states = [](WorldView& w) {
+          std::ostringstream out;
+          w.writeTreeLevels(out);
+          std::vector<std::string> ret;
+          std::istringstream in(out.str());
+          for(std::string line; std::getline(in, line);) {
+            std::istringstream words(line);
+            std::string word, state;
+            words >> word;
+            for(int i=0; i<7 && (words >> word); ++i)
+              state += word+" ";
+            ret.push_back(std::move(state));
+            }
+          return ret;
+          };
+        const auto drawOnce = [&](WorldView& w, uint64_t ticks) {
+          services.game.view = &w;
+          renderer.onWorldChanged();
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticks;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, w, camera);
+          }
+          device.submit(cmd).wait();
+          };
+
+        size_t changes = 0, impostors = 0, solid = 0;
+        std::vector<std::string> last;
+        for(int i=0; i<24; ++i) {
+          // away and back, two frames at each place; one tree grows and one moves on the way
+          const float away = float(i<12 ? i/2 : (23-i)/2)*200.f;
+          camera.setPosition({float(i/2)*40.f, 100.f, 300.f+away});
+          if(i==8 || i==15) {
+            Tempest::Matrix4x4 at = Tempest::Matrix4x4::mkIdentity();
+            at.translate(float(i)*20.f, 0.f, i==8 ? 0.f : -600.f);
+            at.scale(i==8 ? 2.f : 1.f, i==8 ? 2.f : 1.f, i==8 ? 2.f : 1.f);
+            all[142].setObjMatrix(at);
+            partItems[1][42].setObjMatrix(at);
+            }
+          const uint64_t ticks = 12000u+uint64_t(i)*16u;
+          drawOnce(grove, ticks);
+          std::vector<std::string> split;
+          for(auto& w:parts) {
+            drawOnce(*w, ticks);
+            const auto part = states(*w);
+            split.insert(split.end(), part.begin(), part.end());
+            }
+          const auto whole = states(grove);
+          require(whole.size()>=Trees && whole==split, "a large grove must select what its parts do, frame "+std::to_string(i));
+          changes += !last.empty() && whole!=last;
+          for(const auto& t:whole)
+            ++(t.starts_with("0 ") ? solid : impostors);
+          last = whole;
+          }
+        require(changes>=8 && solid>300 && impostors>300, "the camera must change the levels of the grove");
+        std::cout << "GPU grove: frames that changed=" << changes << " near=" << solid << " far=" << impostors << "\n";
+        device.waitIdle();
+        }
 
       VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
       VisBuffer::setAlphaTestVisBufferOverride(std::nullopt);

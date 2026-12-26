@@ -147,6 +147,7 @@ class DynamicWorld final {
       P_Interactive,
       P_Editor,
       P_MovableVob,
+      P_IceSlab,
       P_Fragment // a body of debris; the payload is its prop's BodyData
       };
 
@@ -265,6 +266,13 @@ class DynamicWorld final {
         bool virtualDiagnostics(CharacterVirtualDiagnostics& out) const;
 
         bool  hasCollision() const;
+
+        struct GetupPlace {
+          Tempest::Vec3 at;
+          bool          floor = false; // something solid under the body
+          bool          room  = true;  // for a standing one at this place
+          };
+        GetupPlace getupPlace(const Tempest::Vec3& pelvis, float stepHeight) const;
 
       private:
         DynamicWorld*       owner  = nullptr;
@@ -395,6 +403,9 @@ class DynamicWorld final {
       virtual void onSpellWorldHit(const BulletWorldHit& hit) { onCollide(hit.material); }
       // an arrow aimed by hand: hits an npc where it is (its bones), not its box; from-to: this step
       virtual bool isPrecise() const { return false; }
+      // whether that step meets the npc, and how far along it; changes nothing. distance comes as the whole step
+      virtual bool meetsPrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to, float& distance) const {
+        (void)other; (void)from; (void)to; (void)distance; return true; }
       virtual bool onCollidePrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to){(void)from; (void)to; return onCollide(other); }
       };
 
@@ -406,7 +417,6 @@ class DynamicWorld final {
         void  setSpellId(int spl);
         void  setTargetRange(float tgRange);
 
-        void  move(const Tempest::Vec3& to);
         void  setPosition  (const Tempest::Vec3& pos);
         void  setDirection (const Tempest::Vec3& dir);
         float pathLength() const;
@@ -428,7 +438,6 @@ class DynamicWorld final {
         BulletCallback*     cb    = nullptr;
 
         Tempest::Vec3       pos={};
-        Tempest::Vec3       lastPos={};
 
         Tempest::Vec3       dir={};
         float               dirL=0.f;
@@ -504,6 +513,17 @@ class DynamicWorld final {
     RayQueryResult rayArrow     (const Tempest::Vec3& from, const Tempest::Vec3& to,
                                  const std::function<bool(Npc&,const Tempest::Vec3&,const Tempest::Vec3&,float&)>& hit) const;
     float          soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    // The last answer for one sound. Valid until an end moves by more than
+    // OcclusionMoveCm or something that stops sound changes on the way.
+    struct OcclusionCache {
+      Tempest::Vec3 from, to;
+      uint64_t      landscape = 0; // 0: empty
+      uint64_t      occluders = 0;
+      uint64_t      moves = 0;
+      float         value = 0.f;
+      };
+    static constexpr float OcclusionMoveCm = 1.f;
+    float          soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to, OcclusionCache& cache) const;
 
     NpcItem        addGhostObj  (const Skeleton* src, bool logical=false);
     // Fresh-start floor replay (game/gamescript_startupfloor.h): NPC bodies created after this sequence number do not collide.
@@ -856,6 +876,7 @@ class DynamicWorld final {
     void           tickElemental(ElementalField& field, float dtSec,
                                  const Tempest::Vec3& observerPos, bool hasObserver = true);
     void           clearElemental();
+    void           releaseIceLoads();
     ElementalStats elementalStats() const;
     bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
 
@@ -874,6 +895,7 @@ class DynamicWorld final {
     std::string_view validateSectorName(std::string_view name) const;
 
   private:
+    friend struct NpcBodyRayContract;
     friend struct WayHeightsContract;
     friend struct StaticCollisionProbe;
     friend class TerrainQueries;
@@ -885,8 +907,12 @@ class DynamicWorld final {
     void publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
     void resetDynamics();
     void refreshTerrainObstacles();
+    void updateIceSlabs();
+    // False only where no water can lie above minY.
+    bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
+    CollisionWorld::QueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
                                  uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);

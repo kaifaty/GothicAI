@@ -71,7 +71,10 @@ void SpeechDirector::onStartLoading() {
   originalLines.clear();
   lines.clear();
   listener.clear();
+  listenerId      = {};
+  lastAddresseeId = {};
   thinker.clear();
+  thinkerId       = {};
   addressed.clear();
   pttHeld     = false;
   listenUntil = 0;
@@ -81,6 +84,32 @@ void SpeechDirector::onStartLoading() {
 void SpeechDirector::onSessionUnload() {
   playerVoice.finish();
   voices.clear();
+  listenerId      = {};
+  lastAddresseeId = {};
+  thinkerId       = {};
+  for(auto& [sym,a]:addressed) {
+    a.npcId = {};
+    a.toId  = {};
+    }
+  }
+
+Npc* SpeechDirector::resolveNpc(World& world, std::string_view symbol, modkit::EntityId& cachedId, bool* missing) {
+  if(cachedId.valid()) {
+    if(Npc* npc = world.findNpcByEntityId(cachedId))
+      return npc;
+    cachedId = {};
+    }
+  if(missing!=nullptr && *missing)
+    return nullptr;
+  if(symbol.empty())
+    return nullptr;
+  Npc* npc = AiNpc::npcBySymbol(world,symbol);
+  if(npc!=nullptr) {
+    cachedId = npc->entityId();
+    } else if(missing!=nullptr) {
+    *missing = true;
+    }
+  return npc;
   }
 
 void SpeechDirector::onDisconnect() {
@@ -323,6 +352,7 @@ void SpeechDirector::startVoice(const LineLibrary::Line& line) {
   Voice v;
   v.line      = line.id;
   v.npc       = line.npc;
+  v.npcId     = npc->entityId();
   v.buf       = line.voice;
   v.startedAt = world->tickCount();
   v.sized     = line.voice->isFinished() || line.overlay;  // nothing to correct then
@@ -347,7 +377,7 @@ void SpeechDirector::correctBarrier(World& world, Voice& v) {
   if(v.sized)
     return;
   v.sized = true;
-  Npc* npc = AiNpc::npcBySymbol(world,v.npc);
+  Npc* npc = resolveNpc(world,v.npc,v.npcId,&v.npcMissing);
   const auto lastIt = lastLine.find(v.npc);
   if(npc==nullptr || lastIt==lastLine.end() || lastIt->second!=v.line)
     return;  // the npc has moved on
@@ -361,7 +391,7 @@ void SpeechDirector::tickVoices(World& world, uint64_t now) {
     if(v.buf->isFinished() && !v.sized)
       correctBarrier(world,v);
     if(!v.effect.isEmpty())
-      if(auto* npc = AiNpc::npcBySymbol(world,v.npc))
+      if(auto* npc = resolveNpc(world,v.npc,v.npcId,&v.npcMissing))
         v.effect.setPosition(npc->mapHeadBone());
     if(v.drainedAt==0 && v.buf->isDrained()) {
       v.drainedAt = now;
@@ -378,13 +408,17 @@ void SpeechDirector::tickVoices(World& world, uint64_t now) {
 void SpeechDirector::onChatStatus(World& world, const rapidjson::Value& msg) {
   const auto status = JsonRead::str(msg,"status");
   // the npc thinks of its answer until it starts (the eyes aside, tickListener)
+  Npc* thinkingNpc = nullptr;
   if(status=="thinking") {
     const auto npcSym = JsonRead::str(msg,"npc");
     if(!thinker.empty() && thinker!=npcSym)
-      if(Npc* old = AiNpc::npcBySymbol(world,thinker))
+      if(Npc* old = resolveNpc(world,thinker,thinkerId))
         old->thinkOfAnswer(0);
-    thinker    = std::string(npcSym);
-    thinkUntil = world.tickCount() + ThinkMax;
+    if(thinker!=npcSym)
+      thinkerId = {};
+    thinker     = std::string(npcSym);
+    thinkingNpc = resolveNpc(world,thinker,thinkerId);
+    thinkUntil  = world.tickCount() + ThinkMax;
     Log::i("[ai] ",thinker," thinks of an answer");
     if(listener==thinker)
       listenUntil = 0;  // it heard him out
@@ -397,9 +431,8 @@ void SpeechDirector::onChatStatus(World& world, const rapidjson::Value& msg) {
   if(chat==nullptr)
     return;
   if(status=="thinking") {
-    Npc* npc = AiNpc::npcBySymbol(world,JsonRead::str(msg,"npc"));
-    if(npc!=nullptr)
-      chat->setStatus(std::string(npc->displayName()) + " думает...");
+    if(thinkingNpc!=nullptr)
+      chat->setStatus(std::string(thinkingNpc->displayName()) + " думает...");
     }
   else if(status=="recognizing")
     chat->setStatus("Распознаю речь...");
@@ -420,13 +453,15 @@ void SpeechDirector::onTranscript(const rapidjson::Value& msg) {
     chat->setPartial(text);
     // his words came: the one listening may nod
     if(World* world = GameHost::inst().activeWorld(); world!=nullptr && !listener.empty())
-      if(Npc* npc = AiNpc::npcBySymbol(*world,listener))
+      if(Npc* npc = resolveNpc(*world,listener,listenerId))
         npc->heardWords();
     return;
     }
   const auto toSym = JsonRead::str(msg,"to");
-  if(!toSym.empty())
-    lastAddressee = std::string(toSym);
+  if(!toSym.empty()) {
+    lastAddressee   = std::string(toSym);
+    lastAddresseeId = {};
+    }
   chat->setPartial("");
   chat->setStatus("");
   if(text.empty())
@@ -443,6 +478,8 @@ void SpeechDirector::onTranscript(const rapidjson::Value& msg) {
   World* world = GameHost::inst().activeWorld();
   Npc*   pl    = world!=nullptr ? world->player() : nullptr;
   Npc*   npc   = world!=nullptr ? AiNpc::npcBySymbol(*world,toSym) : nullptr;
+  if(npc!=nullptr && !toSym.empty())
+    lastAddresseeId = npc->entityId();
   if(pl!=nullptr && npc!=nullptr && npc!=pl) {
     pl->setTalkPartner(npc,time+1000);
     npc->setTalkPartner(pl,time+1000);
@@ -606,7 +643,7 @@ void SpeechDirector::submitChat(const std::string& text) {
   send(j.finish());
   }
 
-Npc* SpeechDirector::pickListener(World& world) const {
+Npc* SpeechDirector::pickListener(World& world) {
   Npc* pl = world.player();
   if(pl==nullptr)
     return nullptr;
@@ -616,7 +653,7 @@ Npc* SpeechDirector::pickListener(World& world) const {
   // the one he looks at, the one he spoke to last, else the nearest in front of him
   if(Npc* f = pl->target(); near(f))
     return f;
-  if(Npc* n = lastAddressee.empty() ? nullptr : AiNpc::npcBySymbol(world,lastAddressee); near(n))
+  if(Npc* n = lastAddressee.empty() ? nullptr : resolveNpc(world,lastAddressee,lastAddresseeId); near(n))
     return n;
   const float a    = pl->rotationRad();
   const Vec3  dir  = {std::cos(a), 0, std::sin(a)};
@@ -639,7 +676,7 @@ void SpeechDirector::tickListener(World& world) {
   const uint64_t now = world.tickCount();
   Npc*           pl  = world.player();
   if(!listener.empty()) {
-    Npc* npc = AiNpc::npcBySymbol(world,listener);
+    Npc* npc = resolveNpc(world,listener,listenerId);
     if(npc!=nullptr && pl!=nullptr && (pttHeld || (now<listenUntil && listenUntil<=now+ListenAfter))) {
       npc->listenTo(500,pl);
       // the two look at each other while he speaks
@@ -649,10 +686,11 @@ void SpeechDirector::tickListener(World& world) {
       if(npc!=nullptr)
         npc->stopListening();
       listener.clear();
+      listenerId = {};
       }
     }
   if(!thinker.empty()) {
-    Npc* npc = AiNpc::npcBySymbol(world,thinker);
+    Npc* npc = resolveNpc(world,thinker,thinkerId);
     if(npc!=nullptr && pl!=nullptr && now<thinkUntil && thinkUntil<=now+ThinkMax) {
       npc->thinkOfAnswer(500);
       npc->setTalkPartner(pl,1000);  // the eyes go aside from him, he stays the one it talks to
@@ -660,6 +698,7 @@ void SpeechDirector::tickListener(World& world) {
       if(npc!=nullptr)
         npc->thinkOfAnswer(0);
       thinker.clear();
+      thinkerId = {};
       }
     }
   }
@@ -668,8 +707,8 @@ void SpeechDirector::tickAddressed(World& world) {
   const uint64_t now = world.tickCount();
   for(auto it=addressed.begin(); it!=addressed.end();) {
     auto& a   = it->second;
-    Npc*  npc = AiNpc::npcBySymbol(world,it->first);
-    Npc*  to  = AiNpc::npcBySymbol(world,a.to);
+    Npc*  npc = resolveNpc(world,it->first,a.npcId);
+    Npc*  to  = resolveNpc(world,a.to,a.toId);
     if(npc==nullptr || to==nullptr || to->isDown() || now>=a.until) {
       it = addressed.erase(it);
       continue;
@@ -701,10 +740,11 @@ void SpeechDirector::sendPtt(std::string_view type, std::string_view audio) {
   if(type=="ptt_start") {
     pttHeld = true;
     Npc* npc = pickListener(*world);
-    if(npc!=nullptr && AiNpc::npcSymbol(*world,*npc)!=listener) {
-      if(Npc* old = listener.empty() ? nullptr : AiNpc::npcBySymbol(*world,listener))
+    if(npc!=nullptr && (npc->entityId()!=listenerId || AiNpc::npcSymbol(*world,*npc)!=listener)) {
+      if(Npc* old = listener.empty() ? nullptr : resolveNpc(*world,listener,listenerId))
         old->stopListening();
-      listener = AiNpc::npcSymbol(*world,*npc);
+      listener   = AiNpc::npcSymbol(*world,*npc);
+      listenerId = npc->entityId();
       Log::i("[ai] ",listener," listens to the hero");
       }
     }
@@ -757,7 +797,8 @@ void SpeechDirector::onLineStarted(const LineLibrary::Line& line) {
       to->listenTo(line.time,npc);
       // and nods on the accents of its voice (tickAddressed)
       if(npc!=nullptr && voiced)
-        addressed[line.npc] = Addressed{line.to,line.id,world->tickCount()+line.time+AddressedTail,0};
+        addressed[line.npc] = Addressed{line.to,line.id,npc->entityId(),to->entityId(),
+                                        world->tickCount()+line.time+AddressedTail,0};
       }
     // two free ones standing in ZS_SMALLTALK would chatter into the line: their loop waits anew
     const ScriptFn smalltalk = AiNpc::scriptState(*world,"ZS_SMALLTALK");

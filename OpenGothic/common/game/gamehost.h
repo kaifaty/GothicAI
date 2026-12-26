@@ -153,6 +153,7 @@ class GameHost {
 
     virtual void emitHeroDeed(const HeroDeed&) {}
     virtual void emitCombatHit(Npc&, Npc&, int32_t, std::string_view) {}
+    virtual void emitNpcDied(Npc&, Npc*) {}
     virtual void emitObservedPerception(Npc&, Npc&, Npc*, PercType) {}
     virtual void emitExternalPerception(Npc&, Npc&, Npc*, PercType) {}
     virtual void emitPhysicsNoiseHeard(Npc&, const PhysicsNoise&) {}
@@ -218,6 +219,11 @@ class GameHost {
       report = "Mod data reload unavailable";
       return false;
       }
+    // Reports what reloadModData() would do, without doing it. False only when it cannot be checked.
+    virtual bool previewModReload(std::string& report) {
+      report = "Mod reload preview unavailable";
+      return false;
+      }
     virtual bool reloadModFull(std::string& report) {
       report = "Mod full reload unavailable";
       return false;
@@ -231,6 +237,7 @@ class GameHost {
     Tempest::Signal<void(Npc&,Npc&,Npc*,PercType)>                      onObservedPerception;
     Tempest::Signal<void(Npc&,const PhysicsNoise&)>                     onPhysicsNoiseHeard;
     Tempest::Signal<void(Npc&,Npc&,int32_t,std::string_view)>           onCombatHit;
+    Tempest::Signal<void(Npc&,Npc*)>                                    onNpcDied;
     Tempest::Signal<void(const HeroDeed&)>                              onHeroDeed;
     Tempest::Signal<void(const modkit::ModFact&)>                       onModFact;
     Tempest::Signal<void()>                                             onModCatalogChanged;

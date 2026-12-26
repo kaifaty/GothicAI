@@ -1185,7 +1185,7 @@ class NpcLogicalStateContract final {
       fighter->setToFightMode(world.rules().findSymbolIndex("ItMw_1h_Common_01")); fighter->setTarget(first);
       expect(fighter->startState(world.rules().findFunction("ZS_ATTACK"),""),"order fixture enters the native attack state");
       expect(fighter->playAnimByName("S_1HATTACK",BS_HIT)!=nullptr && fighter->isAttack(),"order fixture has a real attack");
-      first->meleeFighter={}; fighter->meleeFighter={};
+      first->meleeCombat.reset(); fighter->meleeCombat.reset();
       // Graph locomotion keeps the observer out of native gravity before its queued output callback.
       first->setExternalControl(false);
       first->handle().voice=14;
@@ -1445,7 +1445,7 @@ class NpcLogicalStateContract final {
       }
 
     static void restoreStamina(Npc& actor) {
-      MeleeStamina::reset(actor.meleeStamina,actor.staminaMax(),actor.world().tickCount());
+      MeleeStamina::reset(actor.ensureMeleeCombat().stamina,actor.staminaMax(),actor.world().tickCount());
       }
 
     static void meleeAi(Npc& actor,Npc& target) {
@@ -1466,7 +1466,10 @@ class NpcLogicalStateContract final {
       const auto prepare=[&](float distance=150.f,float yaw=0.f) {
         for(auto* npc:{&actor,&target})
           npc->endMeleeStun("fixture");
-        actor.meleeAiDodgeTiming.reset(); actor.meleeAiDodgeStreak.reset();
+        if(actor.meleeCombat) {
+          actor.meleeCombat->aiDodgeTiming.reset();
+          actor.meleeCombat->aiDodgeStreak.reset();
+          }
         BodyController::fixturePrepare(actor,target,distance,yaw);
         actor.setExternalControl(true);
         target.setTarget(&actor);
@@ -1486,8 +1489,8 @@ class NpcLogicalStateContract final {
         Tempest::MemReader reader(bytes);
         Serialize in(reader);
         expect(in.setEntry("fight"),"native primitive fixture archive entry exists");
-        actor.fghAlgo.load(in);
-        expect(actor.fghAlgo.queuedAction()==first,"native primitive fixture loaded the requested action");
+        actor.ensureFightAlgo().load(in);
+        expect(actor.fightAlgo().queuedAction()==first,"native primitive fixture loaded the requested action");
         };
       prepare();
 
@@ -1497,7 +1500,7 @@ class NpcLogicalStateContract final {
       expect(target.isMeleeStunned(),"native combo fixture has a stunned target");
       queue(FightAlgo::MV_ATTACKL,FightAlgo::MV_ATTACKR);
       actor.implAttack(tickMs);
-      expect(actor.fghAlgo.queuedAction()==FightAlgo::MV_ATTACKR,
+      expect(actor.fightAlgo().queuedAction()==FightAlgo::MV_ATTACKR,
              "parry AI off preserves the native combo against a stunned target");
 
       for(const bool parade:{false,true}) {
@@ -1509,7 +1512,7 @@ class NpcLogicalStateContract final {
         queue(FightAlgo::MV_JUMPBACK);
         const auto at=actor.position();
         actor.implAttack(tickMs);
-        expect(actor.fghAlgo.queuedAction()==FightAlgo::MV_NULL && !actor.isMeleeDodging() &&
+        expect(actor.fightAlgo().queuedAction()==FightAlgo::MV_NULL && !actor.isMeleeDodging() &&
                (actor.position()-at).quadLength()<.001f,
                "parade and off-focus jump backs are consumed without a dodge or movement");
         }
@@ -1518,14 +1521,15 @@ class NpcLogicalStateContract final {
       prepare(300);
       Settings::setI("GAME","melee_stamina",1);
       const auto now=actor.world().tickCount();
-      actor.meleeStamina={0,now,now,true,true};
+      actor.ensureMeleeCombat().stamina={0,now,now,true,true};
       queue(FightAlgo::MV_JUMPBACK);
       actor.implAttack(tickMs);
       for(unsigned i=0;i<34;++i) advance();
       actor.visual.pose().stopAllAnim(); actor.setAnim(Npc::Anim::Idle); actor.faiWaitTime=0;
       actor.implAttack(tickMs);
-      expect(actor.fghAlgo.queuedAction()==FightAlgo::MV_JUMPBACK && actor.meleeAiDodgeTiming &&
-             actor.meleeAiDodgeTiming->began==0 && !actor.isMeleeDodging(),
+      expect(actor.fightAlgo().queuedAction()==FightAlgo::MV_JUMPBACK &&
+             actor.meleeCombat && actor.meleeCombat->aiDodgeTiming &&
+             actor.meleeCombat->aiDodgeTiming->began==0 && !actor.isMeleeDodging(),
              "a no-swing dodge keeps waiting for stamina beyond 1000 ms without spending its primitive");
       Settings::setI("GAME","melee_stamina",0);
 
@@ -1539,12 +1543,12 @@ class NpcLogicalStateContract final {
       expect(action(actor,FightAlgo::PolicyAction::JumpBack)["accepted"].GetBool(),"exhausted P30 jump back is accepted");
       Settings::setI("GAME","melee_stamina",1);
       const auto exhaustedAt=actor.world().tickCount();
-      actor.meleeStamina={0,exhaustedAt,exhaustedAt,true,true};
+      actor.ensureMeleeCombat().stamina={0,exhaustedAt,exhaustedAt,true,true};
       BodyController::tick(actor,tickMs);
       bool jumpBack=false;
       for(const auto& layer:actor.visual.pose().combatLayers(actor.world().tickCount()))
         jumpBack |= MeleeDodge::isJumpBackAnimation(layer.sequence->name);
-      expect(jumpBack && !actor.isMeleeDodging() && !actor.meleeAiDodgeTiming,
+      expect(jumpBack && !actor.isMeleeDodging() && (!actor.meleeCombat || !actor.meleeCombat->aiDodgeTiming),
              "P30 at zero stamina starts its original MoveBack immediately");
       bool consumed=false;
       const auto events=parse(BodyController::drainJson());
@@ -1562,11 +1566,12 @@ class NpcLogicalStateContract final {
         target.swingSword();
         const auto swing=target.visual.pose().nextMeleeContact(actor.world().tickCount());
         expect(swing.has_value(),"P30 dodge fixture has a real visible incoming swing");
-        actor.meleeAiDodgeTiming=std::make_unique<Npc::MeleeAiDodgeTiming>(Npc::MeleeAiDodgeTiming{&target,swing->sequence,swing->origin,
+        auto& mc = actor.ensureMeleeCombat();
+        mc.aiDodgeTiming=std::make_unique<Npc::MeleeAiDodgeTiming>(Npc::MeleeAiDodgeTiming{&target,swing->sequence,swing->origin,
             actor.world().tickCount(),swing->contact,0,{MeleeDodge::Kind::Dash,MeleeDodge::Stance::OneHand,MeleeDodge::Direction::Left}});
-        actor.meleeAiDodgeStreak={2,actor.world().tickCount()};
+        mc.aiDodgeStreak={2,actor.world().tickCount()};
         actor.implAttack(tickMs,true,FightAlgo::MV_JUMPBACK);
-        expect(actor.isMeleeDodging() && !actor.meleeAiDodgeTiming && actor.meleeAiDodgeStreak.count==2,
+        expect(actor.isMeleeDodging() && !mc.aiDodgeTiming && mc.aiDodgeStreak.count==2,
                "P30 jump back starts immediately despite a swing and a full native dodge streak");
         bool backward=false;
         for(const auto& layer:actor.visual.pose().combatLayers(actor.world().tickCount()))
@@ -1579,7 +1584,8 @@ class NpcLogicalStateContract final {
 
       prepare(300);
       actor.handle().hitchance[TALENT_1H]=talent;
-      actor.meleeStamina={};
+      if(actor.meleeCombat)
+        actor.meleeCombat->stamina={};
       actor.setExternalControl(false);
       for(size_t i=0;i<settings.size();++i)
         Settings::setI("GAME",settings[i].first,saved[i]);

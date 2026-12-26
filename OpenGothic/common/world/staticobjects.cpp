@@ -11,7 +11,7 @@
 #include <stdexcept>
 
 namespace WorldEntities {
-StaticObjects::StaticObjects(const Catalogue& catalogue,bool graphics,bool stream,bool streamSounds) : stream(stream) {
+StaticObjects::StaticObjects(const Catalogue& catalogue,bool graphics,bool streamSounds) {
   for(const auto& row:catalogue.entities())
     if(row.has(Kind::Model) || row.has(Kind::Collision)) objects.try_emplace(row.key);
   // Only immutable descriptors here. In particular navigation needs to know
@@ -76,7 +76,6 @@ const StaticObjects::Registration& StaticObjects::at(const Key& key) const {
   }
 
 const StaticObjects::Registration* StaticObjects::resolve(const WorldEntities::SceneEntry& source) {
-  if(!stream) return nullptr;
   using Type=asset::VisualType;
   const auto& visual=*source.visual;
   const bool mesh=visual.type==Type::MESH || visual.type==Type::MULTI_RESOLUTION_MESH;

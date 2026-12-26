@@ -21,6 +21,7 @@
 #include "sound/soundfx.h"
 #include "serialize.h"
 #include "camera.h"
+#include "world/waypoint.h"
 #include "commandline.h"
 #include "gothic.h"
 #include "modkit/modcontent.h"
@@ -122,6 +123,18 @@ static void initGothicStoryPrograms(modkit::ModGameRules& mr) {
 // rate 14.5 to 1
 const uint64_t GameSession::multTime=14500;
 const uint64_t GameSession::divTime =1000;
+
+static bool playerlessGame() {
+  return Gothic::inst().isStandaloneGame() && Gothic::inst().defaultPlayer().empty();
+  }
+
+static void resetWorldCamera(Camera& camera, World& world) {
+  camera.reset(world.player());
+  if(playerlessGame()) {
+    camera.setPosition(world.startPoint().position() + Tempest::Vec3(0,200,0));
+    camera.setMarvinMode(Camera::M_Free);
+    }
+  }
 
 static void saveCamera(Serialize& s, const Camera& camera) {
   auto saved = camera.saveState();
@@ -245,7 +258,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   //std::string_view hero = "Gobbo_Skeleton";
   //std::string_view hero = "Swampshark";
   probeT = LoadProbe::now();
-  if(!Gothic::inst().isBenchmarkMode())
+  if(!Gothic::inst().isBenchmarkMode() && !playerlessGame())
     wrld->createPlayer(hero);
   wrld->postInit();
   if(LoadProbe::enabled())
@@ -264,7 +277,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   wrld->startSocietyProjection(clockRate());
   if(LoadProbe::enabled())
     LoadProbe::mark("trigger_start",LoadProbe::msSince(probeT));
-  cam->reset(wrld->player());
+  resetWorldCamera(*cam,*wrld);
   wrld->updateLandscape(*cam);
   wrld->updateNpcSimTiers();
   Gothic::inst().setLoadingProgress(96);
@@ -417,6 +430,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
 
   fin.setEntry("game/camera");
   loadCamera(fin,*cam,wrld->player());
+  if(playerlessGame())
+    cam->setMarvinMode(Camera::M_Free);
   wrld->restoreSocietyProjection(clockRate(),fin);
   wrld->updateLandscape(*cam);
   wrld->updateNpcSimTiers();
@@ -488,7 +503,6 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
     }
   Gothic::inst().setLoadingProgress(25);
 
-  World::SaveNpcIndexScope saveNpcIndex(*wrld);
   wrld->save(fout);
   wrld->saveSocietyProjection(fout);
   Gothic::inst().setLoadingProgress(60);
@@ -764,6 +778,22 @@ bool GameSession::reloadModData(std::string& report) {
   return true;
   }
 
+bool GameSession::previewModReload(std::string& report) {
+  const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
+  const auto root    = modkit::activeModsRoot(cliMods);
+  auto preview = modRuntime.previewReload(modRegistry, root);
+  // reloadModData() checks the component dependencies before it asks the host.
+  try {
+    (void)activeRequirements();
+    }
+  catch(const std::exception& e) {
+    preview.accepted     = false;
+    preview.loaderReport = e.what();
+    }
+  report = preview.text();
+  return true;
+  }
+
 void GameSession::setWorld(std::unique_ptr<World> &&w) {
   BodyController::reset("world_changed");
   if(wrld) {
@@ -1022,7 +1052,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
       break;
       }
 
-  cam->reset(wrld->player());
+  resetWorldCamera(*cam,*wrld);
   wrld->updateLandscape(*cam);
   wrld->updateNpcSimTiers();
   if(LoadProbe::enabled())

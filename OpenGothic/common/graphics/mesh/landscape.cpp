@@ -57,10 +57,10 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
        material.emissive<=0.f && !material.hasProjection() &&
        material.antitile==Material::Antitile::Off && !material.parallax.enabled() && !material.displacement.enabled() &&
        !material.hair && !material.eye && !material.skin && !material.foliage.on && !material.window.on) {
-      lsCls = LandscapeBlend::classify(sub.material.texture, sub.material.group);
+      lsCls = sub.material.landscapeClass;
       if(lsCls!=LandscapeBlend::Class::None) {
         lsMatKey = seams->internMaterial(material.tex);
-        const uint16_t tileCm = LandscapeBlend::tilePeriodCm(lsCls, sub.material.texture);
+        const uint16_t tileCm = sub.material.landscapeTileCm;
         material.landscapeMeta = LandscapeBlend::packMeta(lsCls, lsMatKey, tileCm);
         }
       }

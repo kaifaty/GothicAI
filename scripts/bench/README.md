@@ -166,8 +166,8 @@ scripts/bench.sh smoke                      # a scenario from scripts/bench/<nam
 BENCH_HOST=local NO_BUILD=1 scripts/bench.sh ik-sweep  # local, skip the incremental build
 ```
 
-`BENCH_HOST=auto` (default) tries dev-ubuntu, then Ryzen, then this Mac for headless scenarios;
-windowed scenarios try Ryzen, then Mac. Both remote hosts use `scripts/ryzen.sh` and copy all output back.
+`BENCH_HOST=auto` (default) uses the [shared queue](../../docs/compute.md#shared-client-queue)
+for functional scenarios on Linux Ryzen or dev-ubuntu. Windows and timing require Ryzen. Both remote hosts use `scripts/ryzen.sh` and copy all output back.
 Before remote `bench` and `e2e`, `ryzen.sh` selects Mac base/video parts matching this checkout's
 import formats, copies missing parts to the host's cache, and synchronizes both game INI files.
 Ready parts in the host cache or shared store need no copy; dev-ubuntu only uses its cache.
@@ -183,14 +183,13 @@ If neither Mac nor host has a compatible base, `bench`/`e2e` stop before locks o
 start the game on Mac on this version to import it. Remote `pytest` instead prints one warning
 and continues with the host's `game-base.json`, without forcing a base fingerprint.
 `setup` still requires compatible Mac parts and does not use this host fallback.
-Each fallback prints one line explaining the SSH, base synchronization, lock, queue-wait or game-startup failure.
-Once returned output contains `game.log`, that host's result is final, including a failing exit code;
-the game is not run again elsewhere. The remote lock/queue wait defaults to 120 seconds in `auto`
+Once dispatched, the host's result is final even after an SSH error.
+The remote lock/queue wait defaults to 120 seconds in `auto`
 (`RYZEN_LOCK_WAIT`). `BENCH_HOST=dev-ubuntu` and `BENCH_HOST=ryzen` require that host, default to a
 900-second wait and never fall back; `BENCH_HOST=local` runs on this machine. `DEV_UBUNTU_HOST`
 overrides the dev-ubuntu SSH alias (default `dev-ubuntu`); dispatch uses
-`RYZEN_HOST="$DEV_UBUNTU_HOST" scripts/ryzen.sh bench`. A windowed scenario with
-`BENCH_HOST=dev-ubuntu`, including `BENCH_HEADLESS=0`, exits with code 2: `окна на dev-ubuntu нет`.
+`RYZEN_HOST="$DEV_UBUNTU_HOST" scripts/ryzen.sh bench`. On dev-ubuntu an offscreen game uses 640×480 at 5 FPS. A windowed scenario with
+`BENCH_HOST=dev-ubuntu`, without `TEMPEST_OFFSCREEN=1`, exits with code 2: `окна на dev-ubuntu нет`.
 `KEEP=1`, a VideoToolbox encoder, a custom `GOTHIC_DIR` or other Mac-only game paths require local
 execution (`auto` falls back, an explicit remote host exits with code 2).
 `NO_BUILD=1` only skips a local build; remote hosts always check the engine source hash.
@@ -235,8 +234,7 @@ with windowed benches. `scripts/ryzen.sh` runs benches offscreen by default; `RY
 the other [window conditions](../../docs/ryzen.md#how-it-works-now) bring the window back. Explicit `TEMPEST_OFFSCREEN=1` keeps `quiet` offscreen unless a visible window or presentation timing is requested. `metrics.csv.wall_ms` records elapsed wall time per frame; heartbeat events retain wall time and total steps every 10 s, so offscreen frame throughput can be checked without presentation FPS.
 [Note](../../reports/compute/2026-11-09-offscreen-bench/README.md).
 
-For performance comparisons (before/after or FPS), run both takes on the same machine:
-pin `BENCH_HOST=dev-ubuntu`, `BENCH_HOST=ryzen` or `BENCH_HOST=local`.
+For performance comparisons use one exclusive Ryzen reservation for both takes. Use `BENCH_HOST=ryzen scripts/perf.sh` for FPS.
 `host.txt` and the report header identify the host, including `dev-ubuntu` when its SSH alias is overridden.
 
 `melee-stunned-strike` — short test of logic: entering evasion forward in heavy armor plays `T_1HROLLHEAVYF` (price 30, window 40–390 ms), then one short direct hit of the hero on the stunned bandit goes the usual way.  `bench.log` – rollover name, one hit, animations and distance; in `body_combat` — `stun_bonus=1.5`, `backstab_mult=1`, `charge_mult=1`. `stun-drift` shows the movement of the root of the target. We need `OPENGOTHIC_CONTENT` with `anim-strikes`; launch: `WORLD=NEWWORLD.ZEN OPENGOTHIC_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1 BENCH_HOST=ryzen scripts/bench.sh melee-stunned-strike`.
@@ -278,7 +276,7 @@ independently verified by this bench. Same-step release is inferred from the `br
 immediately after `endBrace()`. Synthetic `sample` rows test only the checker's rejection rule;
 independent verification would require engine instrumentation, outside this bench-only change.
 The checker reports this limit explicitly, and its `PASS` covers termination events.
-Run it first on dev-ubuntu (the `# @headless` default); `BENCH_HOST=ryzen` pins the fallback host.
+Use automatic dispatch for headless runs. Set `BENCH_HOST=ryzen` to pin Ryzen.
 To verify sensitivity, temporarily remove only the `finishRagdollBrace` call in `Npc::onNoHealth`,
 rebuild and rerun in a separate output directory: both early-end cells must fail. Restore the call
 afterwards and verify `git diff origin/main -- OpenGothic/common/world` is empty.
@@ -335,6 +333,15 @@ The two passes use 500 cm/s (run) and 2000 cm/s (fly), with ten seconds to settl
 It records no video. Each pass waits for all desired Near/Far chunks before measuring;
 Outside chunks can be released along the route.
 
+When recording a route with `rec`, compare positions in `metrics.csv` from the
+`route_start` frame up to **but excluding** the `route_end` frame in the same segment.
+[The route controller](../../OpenGothic/common/testbench_loop.cpp) holds the final
+waypoint for one update, then restores the previous control mode on `route_end`.
+Compare elapsed simulation time relative to the start as well as frame numbers.
+At 2000 cm/s a 1 ms difference accounts for 2 cm of travel. To check the return
+to gameplay, keep recording for five seconds after the route and report the
+first free position, body state (`bs`) and settled position separately.
+
 `scripts/bench.sh streaming-flythrough` starts a fresh `NEWWORLD`, selects `quiet` on Ryzen,
 and enables frame profiling only for this bench's build. Output `frameprofile.csv` contains
 submitted frame intervals; `streaming.csv` contains residency update/work times, per-chunk
@@ -373,8 +380,8 @@ and all desired Near/Far chunks are published (default timeout 60000 real millis
 The wait also includes static vob views. The disabled-streaming path is already ready.
 `streaming-shots` ends with `perf-market-teleport.png`: after one update beyond the city's Far
 range, it captures the first frame back in the market without waiting for Far publication.
-Use `OPENGOTHIC_VOB_STREAMING=0` and `=1` to compare static vob residency. Claude compares
-the resulting frames on Mac.
+Compare the default run with `OPENGOTHIC_STREAMING=0` for whole-world residency.
+Use the same views and frame timing in both runs.
 
 `streaming-shots-low-sun` takes the four views of `streaming-shots` at 20:30 (the sun 12.6° high in the west) and
 the island view again at 6:00 (15° in the east), as `low-sun-*`, for the ray scene with the landscape by chunks: the
@@ -452,6 +459,8 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 1 FPS, and its streaming waits then time out.
 
 ## Plan and log
+
+- 2026-12-26: functional checks use shared Linux dispatch and timing requests take an exclusive Ryzen reservation.
 
 - 2026-12-18 — Added `teleport-streaming`, arrival gates and `teleport_check` events for the shared player transfer.
 - 2026-11-30: isolated the remaining Ryzen ±1-level `streaming-shots` shifts (0–68 px, `max Δ = 1`) to
@@ -2185,7 +2194,7 @@ scripts/npc_day_parity.py /absolute/out/full-1 /absolute/out/simplified-1 --labe
 The scenario carries `# @headless`: it defaults to `WORLD=NEWWORLD.ZEN`, `TIMEOUT=3600` and
 `RYZEN_MAX=75m`, with a `batch` request and no window or GPU reservation. `--game-parity` supplies
 the AI bridge and the window's 40 m effect radius around the camera, and disables body traces by
-default. With `BENCH_HOST=auto`, the host order is dev-ubuntu → Ryzen → Mac; pin
+default. With `BENCH_HOST=auto`, the queue selects an available Linux runner; pin
 `BENCH_HOST=dev-ubuntu` to keep a comparison there. `DEV_UBUNTU_HOST` changes its SSH alias.
 `BENCH_HEADLESS=0` restores the window for a same-build comparison on Ryzen or Mac;
 `BENCH_HOST=dev-ubuntu` then exits with code 2 because that host has no window.

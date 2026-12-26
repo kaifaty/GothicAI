@@ -23,6 +23,7 @@
 #include "npcfind.h"
 #include "storycast.h"
 #include "stucklogger.h"
+#include "world/benchhooks.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -38,7 +39,6 @@ constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
 
 constexpr size_t      MaxInboundQueue           = 4096;   // cap WS->main-thread queue against stalled/flooded peers
 constexpr size_t      MaxTelemetryBufferedBytes = 262144; // drop periodic telemetry when TX buffer exceeds 256 KiB
-constexpr uint64_t    DeathScanPeriodMs         = 500;    // shared DeathScan cadence for StoryTriggers + StoryWorld
 
 bool isDroppableTelemetry(std::string_view text) {
   constexpr std::string_view kPrefix = "{\"type\":\"";
@@ -406,12 +406,9 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     processInbound(world,in);
 
   if(world!=nullptr) {
-    const bool     hasScript = world->rules().storyHost()!=nullptr;
-    const uint64_t now       = world->tickCount();
-    if(now>=nextDeathScan || nextDeathScan>now+DeathScanPeriodMs) {
-      const bool first = !deathScan.isPrimed();
-      nextDeathScan = now+DeathScanPeriodMs+(first ? 150u : 0u);
-      const auto newlyDead = deathScan.look(*world);
+    const bool hasScript = world->rules().storyHost()!=nullptr;
+    if(deathScan.hasPending()) {
+      const auto newlyDead = deathScan.drain(*world);
       if(!newlyDead.empty()) {
         if(hasScript)
           triggers.onDeaths(*world,newlyDead);
@@ -420,7 +417,7 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
         }
       }
     ctrl.tick(*world);
-    beasts.tick(*world);  // its reports go nowhere without the server; the console drives it then
+    beasts.tick(*world,connected || Bench::isActive());  // gated when disconnected/not on bench and no wolves are active
     if(hasScript)
       triggers.tick(*world,false);  // the director's story goes on without the server too
     if(connected) {

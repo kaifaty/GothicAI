@@ -914,7 +914,8 @@ When loading a save whose `state_schema` is lower than the active mod's `mod.jso
 ## Console & CLI Commands
 
 - In-game hotkeys: `F11` or `Alt+M` opens the built-in **Mod Hub** (`gothic:mod_hub`) when mods are loaded.
-- In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`, `mod hub`.
+- In-game Marvin console: `mod list`, `mod reload`, `mod reload --check`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`, `mod hub`.
+- `mod reload --check` lists every changed file with the loader's decision and the reason, and marks the edits that block `mod reload --data`. It changes nothing. See [the example](../../docs/modding.md#preview-a-reload).
 - CLI: `python3 scripts/gothic_mod.py new|validate|check|test|build-world|sdk-export|pack|pack-catalog`.
 )";
     return out;

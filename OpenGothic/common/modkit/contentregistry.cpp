@@ -22,6 +22,7 @@ using detail::findWithAlias;
 using detail::parseAttrCode;
 using detail::parseDamageIndex;
 using detail::parseItemFlagMask;
+using detail::worldPlace;
 
 bool isLowerIdentChar(char c) noexcept {
   return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
@@ -361,8 +362,12 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
       cfg.entryWorld.assign(m->value.GetString(), m->value.GetStringLength());
     if(auto m = g.FindMember("start_waypoint"); m != g.MemberEnd() && m->value.IsString())
       cfg.startWaypoint.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0)
+    // SDK v4 treats both an omitted archetype and an empty string as the RPG default.
+    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0) {
       cfg.playerArchetype.assign(m->value.GetString(), m->value.GetStringLength());
+      if(cfg.playerArchetype == "@none")
+        cfg.playerArchetype.clear();
+      }
     if(auto m = g.FindMember("rules"); m != g.MemberEnd() && m->value.IsString())
       cfg.rulesFile.assign(m->value.GetString(), m->value.GetStringLength());
     if(auto m = g.FindMember("ai_pack"); m != g.MemberEnd() && m->value.IsString())
@@ -570,6 +575,7 @@ bool ContentRegistry::registerItem(ItemArchetype def, std::string& error) {
     ++nextModItemId;
   const uint32_t rtId = nextModItemId++;
   def.runtimeId = rtId;
+  noteDefinition(ReloadDomain::Item, def.id, {}, &def.effects);
   auto [insIt, inserted] = itemsById.emplace(def.id, std::move(def));
   if(inserted)
     itemByRuntime.emplace(rtId, &insIt->second);
@@ -986,6 +992,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           insIt->second.effects      = std::move(def.effects);
           insIt->second.onStateNames = std::move(def.onStateNames);
           insIt->second.disabled     = def.disabled;
+          noteDefinition(ReloadDomain::Item, itemKey, {}, &insIt->second.effects);
           }
         } else if(!registerItem(std::move(def), error)) {
         return false;
@@ -1817,74 +1824,67 @@ void ContentRegistry::recordPatchField(const std::string& modId, std::string_vie
   patchHistoryByTarget[targetId].push_back(newIdx);
   }
 
+void ContentRegistry::noteDefinition(ReloadDomain domain, const std::string& id, std::string place,
+                                     const ItemEffectsDef* effects) {
+  if(definitionSink == nullptr)
+    return;
+  ReloadDefinition def{domain, id, std::move(place), nullptr};
+  if(effects != nullptr && !sameEquipEffects(*effects, ItemEffectsDef{}))
+    def.effects = std::make_shared<const ItemEffectsDef>(*effects);
+  definitionSink->push_back(std::move(def));
+  }
+
 bool ContentRegistry::prepareReloadPreservingRuntimeIds(ContentRegistry& staged, DataReloadResult& out) const {
   out = DataReloadResult{};
   if(!staged.frozen && !staged.freeze(out.error))
     return false;
 
+  const auto reject = [&out](ReloadDomain domain, const std::string& id, std::string reason) {
+    out.requiresFullReload = true;
+    if(out.error.empty())
+      out.error = reason;
+    out.issues.push_back(ReloadIssue{domain, id, std::move(reason)});
+    };
+
   // 1. Structural check: adding, removing, or retargeting worlds requires full world rebuild.
   for(const auto& [wid, newW] : staged.worldsById) {
     auto curIt = findWithAlias(worldsById, wid);
-    if(curIt == worldsById.end()) {
-      out.requiresFullReload = true;
-      out.error = "Structural world change detected (added world '" + wid +
-                  "'); run 'mod reload --full' to rebuild worlds.";
-      return false;
-      }
-    if(curIt->second.worldFile != newW.worldFile || curIt->second.contentDir != newW.contentDir) {
-      out.requiresFullReload = true;
-      out.error = "Structural world change detected (world '" + wid +
-                  "' file/content_dir changed); run 'mod reload --full'.";
-      return false;
-      }
+    if(curIt == worldsById.end())
+      reject(ReloadDomain::World, wid, "Structural world change detected (added world '" + wid +
+                                       "'); run 'mod reload --full' to rebuild worlds.");
+    else if(worldPlace(curIt->second) != worldPlace(newW))
+      reject(ReloadDomain::World, wid, "Structural world change detected (world '" + wid +
+                                       "' file/content_dir changed); run 'mod reload --full'.");
     }
   for(const auto& [wid, oldW] : worldsById) {
     (void)oldW;
-    if(findWithAlias(staged.worldsById, wid) == staged.worldsById.end()) {
-      out.requiresFullReload = true;
-      out.error = "Structural world change detected (removed world '" + wid +
-                  "'); run 'mod reload --full'.";
-      return false;
-      }
+    if(findWithAlias(staged.worldsById, wid) == staged.worldsById.end())
+      reject(ReloadDomain::World, wid, "Structural world change detected (removed world '" + wid +
+                                       "'); run 'mod reload --full'.");
     }
 
   // 2. Structural check: removing any existing item, NPC, or spell runtimeId breaks live references.
   for(const auto& [id, arch] : itemsById) {
     const auto stagedIt = findWithAlias(staged.itemsById, id);
-    if(stagedIt == staged.itemsById.end()) {
-      out.requiresFullReload = true;
-      out.error = "Item archetype '" + id + "' (runtimeId=" + std::to_string(arch.runtimeId) +
-                  ") was removed; run 'mod reload --full'.";
-      return false;
-      }
-    const auto& oldFx = arch.effects;
-    const auto& newFx = stagedIt->second.effects;
-    if(oldFx.equipEffects != newFx.equipEffects ||
-       oldFx.unequipEffects != newFx.unequipEffects ||
-       oldFx.armorSet != newFx.armorSet ||
-       oldFx.onEquipScript != newFx.onEquipScript ||
-       oldFx.onUnequipScript != newFx.onUnequipScript) {
-      out.requiresFullReload = true;
-      out.error = "Item archetype '" + id + "' changed equip/unequip effects; run 'mod reload --full'.";
-      return false;
-      }
+    if(stagedIt == staged.itemsById.end())
+      reject(ReloadDomain::Item, id, "Item archetype '" + id + "' (runtimeId=" + std::to_string(arch.runtimeId) +
+                                     ") was removed; run 'mod reload --full'.");
+    else if(!sameEquipEffects(arch.effects, stagedIt->second.effects))
+      reject(ReloadDomain::Item, id, "Item archetype '" + id +
+                                     "' changed equip/unequip effects; run 'mod reload --full'.");
     }
   for(const auto& [id, npc] : npcsById) {
-    if(findWithAlias(staged.npcsById, id) == staged.npcsById.end()) {
-      out.requiresFullReload = true;
-      out.error = "NPC archetype '" + id + "' (runtimeId=" + std::to_string(npc.runtimeId) +
-                  ") was removed; run 'mod reload --full'.";
-      return false;
-      }
+    if(findWithAlias(staged.npcsById, id) == staged.npcsById.end())
+      reject(ReloadDomain::Npc, id, "NPC archetype '" + id + "' (runtimeId=" + std::to_string(npc.runtimeId) +
+                                    ") was removed; run 'mod reload --full'.");
     }
   for(const auto& [id, sp] : spellsById) {
-    if(findWithAlias(staged.spellsById, id) == staged.spellsById.end()) {
-      out.requiresFullReload = true;
-      out.error = "Spell '" + id + "' (runtimeId=" + std::to_string(sp.runtimeId) +
-                  ") was removed; run 'mod reload --full'.";
-      return false;
-      }
+    if(findWithAlias(staged.spellsById, id) == staged.spellsById.end())
+      reject(ReloadDomain::Spell, id, "Spell '" + id + "' (runtimeId=" + std::to_string(sp.runtimeId) +
+                                      ") was removed; run 'mod reload --full'.");
     }
+  if(!out.issues.empty())
+    return false;
 
   // 3. Preserve all existing runtimeId assignments; reallocate only colliding newly-added IDs.
   {

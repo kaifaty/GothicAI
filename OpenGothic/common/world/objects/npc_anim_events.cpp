@@ -34,7 +34,7 @@ void Npc::tickTimedEvt(Animation::EvCount& ev) {
         }
       case asset::MdsEventType::ITEM_REMOVE:
       case asset::MdsEventType::ITEM_DESTROY: {
-        if(i.def==asset::MdsEventType::ITEM_DESTROY && itemUse.item!=0) {
+        if(i.def==asset::MdsEventType::ITEM_DESTROY && hasPendingItemUse()) {
           finishItemUseEffect("destroy");
           break;
           }
@@ -112,13 +112,13 @@ void Npc::tickTimedEvt(Animation::EvCount& ev) {
 
 void Npc::tickAnimationTags() {
   const auto ws = weaponState();
-  if((meleeShadow && (meleeShadow->window || meleeShadow->detached)) || meleeDownStrike ||
+  if((meleeShadow && (meleeShadow->window || meleeShadow->detached)) || isMeleeDownStrikeActive() ||
      (!meleeShadowSuspended && isHuman() && !isDown() && !isLiveRagdollFall() &&
       (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
       visual.pose().isAttackAnim() &&
       (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
-  if(itemUse.item!=0 && !hasItemUseAnimation())
+  if(hasPendingItemUse() && !hasItemUseAnimation())
     interruptItemUse("animation interrupted");
   const bool poseHasEvents = (isPlayer() || NpcLogicAudit::enabled())
       ? visual.pose().hasAnimEvents()
@@ -129,7 +129,7 @@ void Npc::tickAnimationTags() {
       visual.processLayers(owner);
     if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
       visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
-    if(itemUse.item!=0 && !hasItemUseAnimation())
+    if(hasPendingItemUse() && !hasItemUseAnimation())
       finishItemUseEffect("animation end");
     return;
     }
@@ -139,10 +139,10 @@ void Npc::tickAnimationTags() {
     visual.processLayers(owner);
   if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
     visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
-  if(itemUse.item!=0 && !hasItemUseAnimation()) {
+  if(hasPendingItemUse() && !hasItemUseAnimation()) {
     tickTimedEvt(ev);
     ev.timed.clear();
-    if(itemUse.item!=0)
+    if(hasPendingItemUse())
       finishItemUseEffect("animation end");
     }
   if(!hasEvents)

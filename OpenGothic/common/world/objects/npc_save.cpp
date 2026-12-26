@@ -30,16 +30,19 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.write(npcInstanceSymbol,*hnpc);
   fout.write(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
   const bool transientFall = isLiveRagdollFall();
-  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition : meleeSavePosition;
+  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition
+                                                             : (meleeCombat ? meleeCombat->savePosition : Vec3{});
   if(transientFall)
     fout.write(transientPos.x,transientPos.y,transientPos.z,angle,sz);
   else
     fout.write(x,y,z,angle,sz);
-  fout.write(wlkMode,trGuild,talentsSk,talentsVl,refuseTalkMilis);
+  const auto& tal = owner.npcTalentTables().get(talentTableId);
+  fout.write(wlkMode,trGuild,tal.sk,tal.vl,refuseTalkMilis);
   fout.write(permAttitude,tmpAttitude);
   fout.write(perceptionTime,perceptionNextTime);
-  for(auto& i:perception)
-    fout.write(i.func);
+  const auto& perc = owner.npcPerceptionTables().get(perceptionTableId);
+  for(const auto& fn:perc)
+    fout.write(fn);
 
   // extra state
   fout.write(lastHitType,lastHitSpell);
@@ -59,7 +62,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   wayPath.save(fout);
 
   mvAlgo.save(fout);
-  fghAlgo.save(fout);
+  fightAlgo().save(fout);
   fout.write(lastEventTime,angleY,runAng);
   fout.write(invTorch);
   fout.write(isUsingTorch());
@@ -77,7 +80,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   // Optional independent entry: the old NPC/visual byte layouts remain readable.
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll");
   RagdollSave::Snapshot state;
-  state.legacyDown = !transientFall && (ragdollLegacyDown || ragdollRecovering);
+  state.legacyDown = !transientFall && (isRagdollLegacyDown() || isRagdollRecovering());
   if(!transientFall)
     state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state())
                          : (ragdollState ? ragdollState->dormant : std::optional<Ragdoll::State>());
@@ -87,7 +90,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
     visual.pose().saveRagdollRecovery(fout);
     }
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-quest-return");
-  auto savedReturn = ragdollQuestReturn;
+  auto savedReturn = ragdollQuestReturnState();
   if(transientFall) {
     savedReturn.armed = false;
     savedReturn.hazards = 0;
@@ -98,18 +101,20 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
     visual.saveStuckArrows(fout);
     }
   // Optional independent entry: older builds skip it, and a body without it is a legacy one.
-  if(isDead() && bodyTraceRecord.id!=0) {
+  if(isDead() && bodyBlood && bodyBlood->trace.id!=0) {
+    const auto& tr = bodyBlood->trace;
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/body-trace");
-    fout.write(BodyTraceMagic,uint16_t(1),bodyTraceRecord.id,uint64_t(bodyTraceRecord.diedAt+1),
-               uint64_t(bodyTraceRecord.clockFrom+1),bodyTraceRecord.culprit);
+    fout.write(BodyTraceMagic,uint16_t(1),tr.id,uint64_t(tr.diedAt+1),
+               uint64_t(tr.clockFrom+1),tr.culprit);
     }
-  if(foodPool.remaining>0) {
+  if(itemUseFood && itemUseFood->foodPool.remaining>0) {
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/food-pool");
-    Healing::save(fout,foodPool);
+    Healing::save(fout,itemUseFood->foodPool);
     }
-  if(itemUse.item!=0) {
+  if(itemUseFood && itemUseFood->itemUse.item!=0) {
+    const auto& iu = itemUseFood->itemUse;
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/item-use");
-    fout.write(uint32_t(itemUse.item),itemUse.started,itemUse.food);
+    fout.write(uint32_t(iu.item),iu.started,iu.food);
     }
   if(meleeShadow && meleeShadow->detached && isAttackAnim()) {
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/logical-swing");
@@ -127,40 +132,12 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   simpleMovement = {};
   syncWorldItemRefTracking();
   endMeleeAiSpecial();
-  meleeAiSpecialSlot = {};
-  meleeAiSpecialEnded.reset();
-  bodyImpactWindow.clear();
-  bodyImpactLaunchCulprit.reset();
-  bodyImpactPendingCulprit.reset();
-  bodyImpactSpellFlight=false;
   endMeleeStun("reset");
-  meleeParadeOrigin.reset();
-  meleeStamina = {};
-  itemUse = {};
-  Healing::clear(foodPool);
-  foodPoolTick = owner.tickCount();
-  collectingFood = false;
-  meleeFighter = {};
-  meleeChargePhase = ChargePhase::None;
-  meleeChargeStart = 0;
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
-  meleePosture.reset();
-  meleeKnockdown = false;
-  highFallRagdoll = false;
-  meleeGetupForced = false;
-  meleeFallTick = meleeRiseTick = 0;
-  meleeSlowSince = 0;
   releaseRagdoll(false);
-  clearRagdollDormant();
-  ragdollRecovering = false;
-  ragdollHasLastPosition = false;
-  ragdollLastVelocity = {};
-  ragdollQuestReturn = {};
-  ragdollQuestSpellThrow = false;
-  ragdollQuestSampleTick = 0;
-  ragdollQuestReturns = 0;
-  ragdollQuestFrom = {};
+  meleeCombat.reset();
+  ragdollState.reset();
+  itemUseFood.reset();
+  highFallRagdoll = false;
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/data");
 
   hnpc = owner.rules().loadNpc(fin,this,npcInstanceSymbol);
@@ -175,13 +152,17 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   loadedFpReferences = true;
   resetCharacterVisualHeight();
   lieVisualYOffset=0;
-  fin.read(wlkMode,trGuild,talentsSk,talentsVl,refuseTalkMilis);
+  NpcTalentTables::Table loadedTalents;
+  fin.read(wlkMode,trGuild,loadedTalents.sk,loadedTalents.vl,refuseTalkMilis);
+  talentTableId = owner.npcTalentTables().intern(loadedTalents);
   durtyTranform = TR_Pos|TR_Rot|TR_Scale;
 
   fin.read(permAttitude,tmpAttitude);
   fin.read(perceptionTime,perceptionNextTime);
-  for(auto& i:perception)
-    fin.read(i.func);
+  NpcPerceptionTables::Table loadedPerc;
+  for(auto& fn:loadedPerc)
+    fin.read(fn);
+  perceptionTableId = owner.npcPerceptionTables().intern(loadedPerc);
 
   // extra state
   fin.read(lastHitType,lastHitSpell);
@@ -221,7 +202,12 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   wayPath.load(fin);
 
   mvAlgo.load(fin);
-  fghAlgo.load(fin);
+  {
+    FightAlgo loadedFight;
+    loadedFight.load(fin);
+    if(!loadedFight.isDefault())
+      ensureFightAlgo() = loadedFight;
+  }
   fin.read(lastEventTime,angleY,runAng);
 
   bool isUsingTorch = false;
@@ -258,13 +244,23 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
     invent.load(fin,*this);
   if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/item-use")) {
     uint32_t item = 0;
-    fin.read(item,itemUse.started,itemUse.food);
-    itemUse.item = item;
+    uint64_t started = 0;
+    bool food = false;
+    fin.read(item,started,food);
+    if(item!=0) {
+      auto& st = ensureItemUseFood();
+      st.itemUse = {item,started,food};
+      }
     }
-  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/food-pool"))
-    Healing::load(fin,foodPool);
-  if(isDown() || !Settings::physicsFlags().foodOverTime)
-    Healing::clear(foodPool);
+  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/food-pool")) {
+    Healing::Pool loadedPool;
+    Healing::load(fin,loadedPool);
+    if(!isDown() && Settings::physicsFlags().foodOverTime && loadedPool.remaining>0) {
+      auto& st = ensureItemUseFood();
+      st.foodPool = loadedPool;
+      st.foodPoolTick = owner.tickCount();
+      }
+    }
 
   // post-alignment
   updateTransform();
@@ -273,22 +269,30 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   if(isDead())
     physic.setEnable(false);
 
-  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-quest-return") &&
-     !RagdollSave::loadQuestReturn(fin,ragdollQuestReturn))
-    Log::e("ragdoll: invalid quest NPC return point");
+  if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-quest-return")) {
+    RagdollSave::QuestReturn loadedReturn;
+    if(!RagdollSave::loadQuestReturn(fin,loadedReturn))
+      Log::e("ragdoll: invalid quest NPC return point");
+    else if(loadedReturn.hasAnchor || loadedReturn.armed || loadedReturn.hazards!=0 ||
+            loadedReturn.angle!=0.f || loadedReturn.anchor!=Vec3{})
+      ensureRagdollState().questReturn = loadedReturn;
+    }
 
   // Absence denotes an old save: existing dead/KO poses stay animated until a new down event.
-  ragdollLegacyDown = isDown();
+  bool loadedRagdoll = false;
   if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll")) {
     RagdollSave::Snapshot state;
     if(RagdollSave::load(fin,state)) {
-      ragdollLegacyDown = state.legacyDown;
+      loadedRagdoll = true;
+      if(state.legacyDown)
+        ensureRagdollState().legacyDown = true;
       if(state.body && isDown())
         ensureRagdollState().dormant = std::move(state.body);
       if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-recovery")) {
         try {
           visual.pose().loadRagdollRecovery(fin);
-          ragdollRecovering = !hasRagdollDormant() && visual.pose().isRagdollBlending();
+          if(!hasRagdollDormant() && visual.pose().isRagdollBlending())
+            ensureRagdollState().recovering = true;
           } catch(const std::exception& e) {
           visual.pose().clearRagdollPose();
           Log::e("ragdoll recovery load: ",e.what());
@@ -302,6 +306,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
       Log::e("ragdoll: invalid saved body, keeping the animated pose");
       }
     }
+  if(!loadedRagdoll && isDown())
+    ensureRagdollState().legacyDown = true;
   // A live posture fall has no saved body. Wounded loops resume the ordinary
   // get-up transition without entering the script's unconscious state.
   if(Settings::physicsFlags().meleePosture && !isDown() &&
@@ -310,16 +316,16 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
     }
   // Existing save entries distinguish a live airborne throw from KO recovery.
   const auto movement = mvAlgo.state();
-  ragdollQuestSpellThrow = ragdollQuestReturn.armed && !isDown() &&
-      !ragdollLegacyDown && !ragdollRecovering &&
-      (movement==MoveAlgo::InAir || movement==MoveAlgo::Falling ||
-       movement==MoveAlgo::Swim || movement==MoveAlgo::Dive);
+  if(ragdollState && ragdollState->questReturn.armed && !isDown() &&
+     !ragdollState->legacyDown && !ragdollState->recovering &&
+     (movement==MoveAlgo::InAir || movement==MoveAlgo::Falling ||
+      movement==MoveAlgo::Swim || movement==MoveAlgo::Dive))
+    ragdollState->questSpellThrow = true;
   if(Settings::physicsFlags().arrowSticking &&
      fin.setEntry("worlds/",fin.worldName(),directory,id,"/stuck-arrows") &&
      !visual.loadStuckArrows(fin,owner))
     Log::e("arrows: invalid saved NPC attachments, keeping the body without arrows");
-  bodyTraceRecord  = {};
-  bodyTraceEntered = false;
+  bodyBlood.reset();
   if(isDead() && fin.setEntry("worlds/",fin.worldName(),directory,id,"/body-trace")) {
     try {
       uint32_t magic=0, traceId=0;
@@ -336,8 +342,7 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
         Log::e("body trace: invalid saved record, the body counts as one from an older save");
       }
     catch(const std::exception& e) {
-      bodyTraceRecord  = {};
-      bodyTraceEntered = false;
+      bodyBlood.reset();
       Log::e("body trace load: ",e.what());
       }
     }
@@ -383,7 +388,7 @@ void Npc::saveAiState(Serialize& fout) const {
       Log::e("npc_graph: ",displayName()," GotoItem target is no longer in the world; saved without it");
     aiQueue.save(fout,owner);
     }
-  aiQueueOverlay.save(fout,owner);
+  AiQueue::saveLazy(aiQueueOverlay,fout,owner);
 
   fout.write(uint32_t(routines.size()));
   for(auto& i:routines) {
@@ -403,7 +408,7 @@ void Npc::loadAiState(Serialize& fin) {
   refreshAiStateStatus();
 
   aiQueue.load(fin,owner);
-  aiQueueOverlay.load(fin,owner);
+  AiQueue::loadLazy(aiQueueOverlay,fin,owner);
 
   uint32_t size=0;
   fin.read(size);

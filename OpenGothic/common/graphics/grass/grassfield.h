@@ -274,6 +274,20 @@ class GrassField final {
       Tempest::StorageBuffer                     draws, blocks, compact, windows, stats;
       uint32_t                                   candidates = 0; // of the dispatch whose stats this slot holds
       } cullGpu[Resources::MaxFramesInFlight];
+    struct CullDraw final {
+      Tempest::Vec4 origin, shape;
+      uint32_t      cell = 0, kind = 0;
+      uint32_t      pad[2] = {};
+      };
+    struct CullBlock final {
+      uint32_t draw = 0, first = 0, count = 0, pad = 0;
+      };
+    static_assert(sizeof(CullDraw)==48 && sizeof(CullBlock)==16);
+    // the lists of cull(), here only to keep their memory
+    std::vector<const Tempest::StorageBuffer*> cullCells;
+    std::vector<CullDraw>               cullDraws;
+    std::vector<CullBlock>              cullBlocks;
+    std::vector<std::array<uint32_t,2>> cullWindows;
     uint64_t                            cellEpoch  = 1;
     uint32_t                            wasteFrame = 0;
     uint64_t                            prepareNs  = 0;

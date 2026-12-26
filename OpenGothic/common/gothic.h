@@ -96,6 +96,7 @@ class Gothic final : public GameServices, public GameHost {
     void                           refreshModStackDirs(bool includeContentLayers = true);
     void                           reloadGlobalDataDefinitions(bool retainLiveDefs = false);
     bool                           reloadModData(std::string& report) override;
+    bool                           previewModReload(std::string& report) override;
     bool                           reloadModFull(std::string& report) override;
     bool                           consumePendingFullModReload() noexcept;
     const modkit::ContentRegistry& uiRegistry() const noexcept;
@@ -260,6 +261,7 @@ class Gothic final : public GameServices, public GameHost {
   private:
     void emitHeroDeed(const HeroDeed& deed) override;
     void emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view kind) override;
+    void emitNpcDied(Npc& npc, Npc* killer) override;
     void emitObservedPerception(Npc& npc, Npc& player, Npc* victim, PercType type) override;
     void emitExternalPerception(Npc& npc, Npc& player, Npc* victim, PercType type) override;
     void emitPhysicsNoiseHeard(Npc& npc, const PhysicsNoise& noise) override;

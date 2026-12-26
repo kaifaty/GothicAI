@@ -40,6 +40,11 @@ namespace PhysicsContract {
 
   void testNpcContactDistance();
   void testNpcFrozenBodyReplacement();
+  void testNearestBodyZone();
+  void testFlightBeforeWall();
+  void testFlightInLongFrames();
+  void testGetupRoom();
+  void testBladeAndBodyInLongFrames();
   void testNpcScalarWitness();
   void testNpcSeparatedContactResponse();
   void testCharacterVirtual();
@@ -50,6 +55,7 @@ namespace PhysicsContract {
   void testWaterDenseVobs();
   void testWaterShallowAndCave();
   void testItemWeaponWake();
+  void testItemWakeOnTheWay();
   void testItemDeepestContact();
   void testItemWake();
 

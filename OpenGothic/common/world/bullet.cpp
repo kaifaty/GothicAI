@@ -477,6 +477,7 @@ void Bullet::onWorldHit(const DynamicWorld::BulletWorldHit& hit) {
 void Bullet::onCollide(asset::MaterialGroup matId) {
   if(isFinished())
     return;
+  updateMatrix(); // the effects play where it came to, not where the step began
   applySpellPhysics(nullptr);
   if(precise && zone==HitZones::None && !landed) {
     // where it came down first: it may glance off stone and fly on
@@ -499,6 +500,10 @@ void Bullet::onCollide(asset::MaterialGroup matId) {
   vfx.setLooped(false);
   vfx.setPhysicsDisable();
   wrld->runEffect(std::move(vfx));
+  }
+
+bool Bullet::meetsPrecise(Npc& npc, const Vec3& from, const Vec3& to, float& distance) const {
+  return &npc!=origin() && &npc!=passedDodger && npc.rayHitZone(from,to,distance)!=HitZones::None;
   }
 
 bool Bullet::onCollidePrecise(Npc& npc, const Vec3& from, const Vec3& to) {
@@ -544,6 +549,7 @@ bool Bullet::onCollidePrecise(Npc& npc, const Vec3& from, const Vec3& to) {
 bool Bullet::onCollide(Npc& npc) {
   if(&npc==origin() || isFinished() || &npc==passedDodger)
     return false;
+  updateMatrix();
 
   // An arrow or a bolt into a dodger inside the dodge's window: takeDamage refuses it (and logs it); it is not
   // pinned into the body and does not stop, it flies on as a miss. A spell still bursts there, harmless.
@@ -578,14 +584,15 @@ bool Bullet::onCollide(Npc& npc) {
   if(stopsAtWorldHit() && !impactKnown) {
     // Damage and the existing physical reaction consumed the legacy impact
     // metadata above. Resolve this additional frame only for the visual pin.
-    const auto from = position();
-    const auto dir = direction();
+    // The contact with the box may be as far as the middle of the body or behind it: the ray starts before the body.
+    const auto dir  = direction();
+    const auto way  = dir.length()>1.e-3f ? Vec3::normalize(dir) : Vec3();
+    const auto from = position()-way*200.f;
     float distance = 0;
     size_t bone = size_t(-1);
-    if(dir.length()>1.e-3f &&
-       npc.rayHitZone(from,from+Vec3::normalize(dir)*500.f,distance,&bone)!=HitZones::None) {
+    if(way!=Vec3() && npc.rayHitZone(from,from+way*700.f,distance,&bone)!=HitZones::None) {
       impactOwner = bone;
-      impactAt = from+Vec3::normalize(dir)*distance;
+      impactAt = from+way*distance;
       }
     else {
       impactAt = npc.collosionCenter();

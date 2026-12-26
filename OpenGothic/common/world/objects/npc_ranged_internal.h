@@ -20,4 +20,10 @@ struct Npc::RangedState final {
   float         stanceWalk   = 0;
   bool          stanceWalkStopped = false;
   Tempest::Vec3 stanceLook   = {};
+  uint32_t      quiverCacheInvVer = 0;
+  int           quiverCacheTaken  = -1;
+  const Item*   quiverCacheBow    = nullptr;
+  const void*   quiverCacheBody   = nullptr;
+  const void*   quiverCacheSkel   = nullptr;
+  bool          quiverCacheOn     = false;
   };

@@ -20,7 +20,7 @@ class StaticObjects final {
       };
     using Registration=std::pair<const Key,Parts>;
 
-    StaticObjects(const Catalogue& catalogue, bool graphics, bool stream, bool streamSounds);
+    StaticObjects(const Catalogue& catalogue, bool graphics, bool streamSounds);
     ~StaticObjects();
     const Registration* resolve(const WorldEntities::SceneEntry& source);
     std::optional<Component> takeScene(const Key& key);
@@ -32,7 +32,6 @@ class StaticObjects final {
     void report() const;
 
   private:
-    bool stream=true;
     std::map<Key,Parts> objects;
     std::map<Key,Component> scene;
     std::map<Key,Pickup> pickups;

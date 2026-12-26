@@ -480,6 +480,11 @@ void main() {
     }
 #endif
 
+#if defined(VSM)
+  if((push.flags & VsmBatchedCut) != 0u && bvhIndirect[9] == 0u)
+    return; // the cut is complete and already drawn
+#endif
+
   const uint instSlot = gl_WorkGroupID.x;
   if(instSlot >= push.instCount)
     return;

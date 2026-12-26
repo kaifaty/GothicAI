@@ -187,8 +187,11 @@ class MoveAlgo final {
     bool    prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const;
     void    setMovePrefetch(const MovePrefetch* p) { movePrefetch = p; }
 
+    float   stepHeight() const; // of the guild, cm
+
   private:
     friend struct MoveAlgoLazyContractAccess;
+    friend struct TraversalInterruptContractAccess;
 
     // Opt-in native movement observation, scoped to one tick; absent outside a body trace.
     struct MovementTrace;
@@ -212,6 +215,10 @@ class MoveAlgo final {
     void    tickMobsi (uint64_t dt);
     void    tickClimb (uint64_t dt);
     void    tickTraversal(uint64_t dt);
+    void    followTraversal(const Tempest::Vec3& target);
+    bool    holdsLedge(float u) const;
+    void    releaseTraversal(bool ledge);
+    TraversalSignal::Plan planTraversal(bool running, float& speedCmS); // over what is ahead, with room for it now
     void    tickJumpup(uint64_t dt);
     bool    implTick  (uint64_t dt, MvFlags fai);
     bool    tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing = false,
@@ -244,7 +251,6 @@ class MoveAlgo final {
     void    onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::CollisionTest& info, uint64_t dt);
     void    onGravityFailed(const DynamicWorld::CollisionTest& info, uint64_t dt);
 
-    float   stepHeight()  const;
     float   slideAngle()  const;
     float   slideAngle2() const;
     float   edgeMoveFraction(const Tempest::Vec3& from, const Tempest::Vec3& to) const;

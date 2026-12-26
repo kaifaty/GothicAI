@@ -1,0 +1,14 @@
+{
+  "id": "solar_clock",
+  "version": "0.1.0",
+  "kind": "game",
+  "title": "Solar Clock",
+  "description": "Fly over the meadow and switch between noon and midnight with Alt+7.",
+  "sdk_api": "^4.0",
+  "state_schema": 1,
+  "game": {
+    "entry_world": "meadow.zen",
+    "player_archetype": "@none"
+  },
+  "scripts": ["scripts/main.luau"]
+}

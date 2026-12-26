@@ -6,6 +6,7 @@
 
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/drawbuckets.h"
+#include "graphics/rangeallocator.h"
 
 class DrawClusters {
   public:
@@ -103,7 +104,7 @@ class DrawClusters {
     size_t                         implAlloc(size_t count);
 
     std::vector<Cluster>           clusters;
-    std::vector<Range>             freeList;
+    RangeAllocator                 ranges;
     Tempest::StorageBuffer         clustersGpu;
     std::vector<uint32_t>          clustersDurty;
     std::vector<uint64_t>          clustersDurtyL1;

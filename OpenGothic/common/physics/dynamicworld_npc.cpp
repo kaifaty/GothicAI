@@ -89,6 +89,7 @@ void DynamicWorld::NpcItem::implSetPosition(const Tempest::Vec3& pos) {
   if(owner->npcList->cells && obj->activeSlot!=size_t(-1))
     owner->npcList->cells->move(obj->activeSlot,pos.x,pos.z);
   obj->setPosition(pos);
+  owner->npcList->noteWalk(*obj);
   }
 
 void DynamicWorld::NpcItem::setEnable(bool e) {
@@ -159,6 +160,7 @@ bool DynamicWorld::NpcItem::publishWalkIndex() {
   // The sorted X record can move or switch into the active list. Later NPCs
   // must see exactly the change onMove would have made in this actor's slot.
   obj->pos=obj->walk->read().position;
+  owner->npcList->noteWalk(*obj);
   owner->npcList->onMove(*obj);
   obj->walkPhysicsFrame=obj->walk->visibleFrame();
   return true;
@@ -166,8 +168,10 @@ bool DynamicWorld::NpcItem::publishWalkIndex() {
 
 void DynamicWorld::NpcItem::setWalkCursor(const NpcWalkCursor* cursor) {
   obj->walk = cursor;
-  if(cursor)
+  if(cursor) {
     obj->walkPhysicsFrame = cursor->start;
+    owner->npcList->noteWalk(*obj);
+    }
   }
 
 void DynamicWorld::NpcItem::setRotation(float a) {
@@ -291,6 +295,7 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
     return MoveCode::MC_Skip;
     }
 
+  const auto from = obj->pos;
   auto code = implTryMove(to,obj->pos,out,false,nullptr,false,prefetch);
   switch(code) {
     case MoveCode::MC_Fail:
@@ -298,11 +303,12 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
       return code;
     case MoveCode::MC_Partial:
       setPosition(out.partial);
+      owner->bulletList->onMoveNpc(*obj,*owner->npcList,from);
       return MoveCode::MC_Partial;
     case MoveCode::MC_OK:
       implSetPosition(obj->pos);
       owner->npcList->onMove(*obj);
-      owner->bulletList->onMoveNpc(*obj,*owner->npcList);
+      owner->bulletList->onMoveNpc(*obj,*owner->npcList,from);
       return MoveCode::MC_OK;
     }
   return code;
@@ -363,6 +369,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   resumeBody();
   if(obj->virtualCharacter==nullptr) {
     obj->virtualCharacter = owner->world->createVirtualCharacter(obj->radius,obj->h,obj->pos);
+    obj->virtualCharacter->setUserPointer(obj);
     obj->virtualCharacter->setDiagnosticsEnabled(obj->virtualDiagnosticsEnabled);
     }
 
@@ -416,18 +423,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       for(const auto& record:owner->npcList->body)
         consider(record.body);
       }
-    const auto& frozen = owner->npcList->frozen;
-    if(owner->npcList->frozenSorted) {
-      auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-maxReachXZ,
-                                [](const NpcBodyList::Record& b,float x) { return b.x<x; });
-      auto r = std::upper_bound(frozen.begin(),frozen.end(),hiX+maxReachXZ,
-                                [](float x,const NpcBodyList::Record& b) { return x<b.x; });
-      for(;l!=r;++l)
-        consider(l->body);
-      } else {
-      for(const auto& record:frozen)
-        consider(record.body);
-      }
+    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,[&](NpcBody& other) { consider(&other); });
     const auto delta = target-initial;
     if(obstacles.empty())
       return initial+delta;
@@ -526,8 +522,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
     implSetPosition(accepted);
     owner->npcList->onMove(*obj);
     }
-  if(!owner->bulletList->body.empty())
-    owner->bulletList->onMoveNpc(*obj,*owner->npcList);
+  owner->bulletList->onMoveNpc(*obj,*owner->npcList,initial);
   result.position = accepted;
   result.velocity = moved.velocity;
   const auto blocked = moved.position-accepted;

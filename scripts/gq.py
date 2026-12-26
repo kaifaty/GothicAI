@@ -540,6 +540,10 @@ class Queue:
             spec["display_shared"] = False
         job = dict(spec, id=uuid.uuid4().hex[:12], status="queued", submitted=self.now(),
                    start=None, waiter=waiter, cwd=str(Path.cwd()), env=dict(os.environ))
+        if os.name == "nt" and waiter:
+            # Publish as deferred from the first write. Older Windows clients
+            # honor this admission fence but cannot check launcher ownership.
+            job["retry_pending"] = True
         with self.transaction() as state:
             state["jobs"].append(job)
             self.event(job, "submitted")
@@ -680,6 +684,11 @@ class Queue:
                     code = 143
                 if os.name != "nt":
                     job.update(cgroup_memory_stats(job_id, job.get("cgroup")))
+                elif reason == "failed" and job["start"] is None and job.get("worker"):
+                    # Log only after matching the live attempt under queue.lock.
+                    with contextlib.suppress(OSError):
+                        self.append_log(job_id, f"Worker {job['worker']['pid']} exited before start "
+                                        f"(launcher {job.get('launcher', {}).get('pid')})\n")
                 self.terminal(job, reason, code)
 
     def started(self, job_id):
@@ -858,7 +867,7 @@ class Queue:
                 if not interactive and (any(j["class"] == "quiet" for j in active)
                                         or (interactive_waiting and job["display"])):
                     continue
-                if job.get("retry_pending"):
+                if job.get("retry_pending") and not (os.name == "nt" and job.get("waiter")):
                     if job["class"] == "batch":
                         batch_blocked = True
                     continue
@@ -949,6 +958,13 @@ class Queue:
                 with (contextlib.nullcontext(True) if interactive else self.legacy_probe(kind == "quiet")) as available:
                     if not available:
                         break
+                # Windows OpenSSH closes its process tree on disconnect. The
+                # finishing client must not launch another session's run. Stop
+                # at the first eligible foreign request to preserve queue order.
+                if os.name == "nt" and (waiter := job.get("waiter")) and (
+                        waiter["pid"] != os.getpid() or not alive(waiter)):
+                    break
+                job.pop("retry_pending", None)
                 job.update(status="starting", reserved=self.now(), attempt=uuid.uuid4().hex,
                            launcher={"pid": os.getpid(), "start": process_token(os.getpid())})
                 if slot is not None:

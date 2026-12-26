@@ -2754,3 +2754,100 @@ def test_started_records_systemd_invocation_for_gpu_monitor(queue, monkeypatch):
     monkeypatch.setenv("INVOCATION_ID", "a"*32)
     assert q.started(job_id)
     assert q.get(job_id)["invocation_id"] == "a"*32
+
+
+@requires_posix
+def test_pool_routes_around_quiet_and_does_not_retry_after_launch(gq, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import gq_pool as pool
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for key in ("GQ_HOME", "GQ_PROFILE", "GQ_LEGACY_LOCK"):
+        monkeypatch.delenv(key, raising=False)
+    states = {p: dict(profile=p, jobs=[], disk=100 * GIB, gpu=7 * GIB)
+              for p in ("ryzen-win", "dev-ubuntu")}
+    monkeypatch.setattr(pool, "hosts", lambda: states)
+    calls = []
+
+    def run(kind, callback):
+        return pool.run(["run", "--class", kind, "--threads", "1", "--mem", "1G",
+                         "--name", "sample", "--max", "20", "--wait-max", "0",
+                         "--", "python3", "-c", "print(42)"], "fixture", callback)
+
+    def fail(host, argv, *extra):
+        calls.append(host)
+        return 255
+
+    def perf(host, argv, encoded):
+        assert host == "ryzen-win"
+        assert len(encoded.splitlines()) == 1
+        assert "--display-exclusive" in argv and "--display" in argv
+        assert run("batch", fail) == 255
+        states["dev-ubuntu"]["jobs"] = [{"class": "batch", "threads": 6, "mem": GIB, "gpu_mem": 0}]
+        assert run("batch", fail) == 75
+        return 0
+
+    assert run("quiet", perf) == 0
+    assert calls == ["dev-ubuntu"]
+    assert run("batch", fail) == 255
+    assert calls == ["dev-ubuntu", "ryzen-win"]
+    assert not list(tmp_path.rglob("*.job"))
+
+
+@requires_posix
+def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import gq_pool as pool
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "OPENGOTHIC_FPS_LOG",
+                "OPENGOTHIC_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW"):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / ".local/share/gothic-ai/dispatch"
+    root.mkdir(parents=True)
+    (root / "dead.job").write_text("interrupted write")
+    states = {"ryzen-win": {"profile": "ryzen-win"}}
+    monkeypatch.setattr(pool, "hosts", lambda: states)
+    scenario = tmp_path / "short.bench"
+    scenario.write_text("shot first")
+    argv = [str(scenario), str(tmp_path / "out")]
+    assert pool.bench(argv) == 76
+    states["alias"] = dict(profile="dev-ubuntu", jobs=[], disk=100 * GIB, gpu=6 * GIB)
+    seen = {}
+
+    def child(command, *, env, start_new_session):
+        from unittest.mock import Mock
+        seen.update(env)
+        return Mock(wait=lambda: 0)
+
+    monkeypatch.setenv("RYZEN_SOURCE_ROOT", str(tmp_path))
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), "-c", "user.name=Test",
+                                        "-c", "user.email=test@example.org", *args], text=True).strip()
+
+    git("init", "-q")
+    git("remote", "add", "origin", "https://github.com/kaifaty/GothicAI.git")
+    git("commit", "--allow-empty", "-m", "main")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("commit", "--allow-empty", "-m", "local")
+    assert pool.trusted_head(tmp_path)
+    external = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "external")
+    git("update-ref", "HEAD", external)
+    assert pool.bench(argv) == 76
+    git("update-ref", "refs/remotes/origin/main", external)
+    assert pool.trusted_head(tmp_path)
+    revisions = iter([external, None])
+    monkeypatch.setattr(pool, "trusted_head", lambda root: next(revisions))
+    with pytest.raises(ValueError, match="Checkout changed"):
+        pool.bench(argv)
+    monkeypatch.setattr(pool, "trusted_head", lambda root: external)
+    monkeypatch.setattr(pool.subprocess, "Popen", child)
+    states["alias"]["gpu"] = 4 * GIB
+    monkeypatch.setenv("RYZEN_LOCK_WAIT", "0")
+    assert pool.bench(argv) == 75
+    states["alias"]["gpu"] = 6 * GIB
+    assert pool.bench(argv) == 0
+    assert seen["BENCH_HOST"] == "dev-ubuntu" and seen["DEV_UBUNTU_HOST"] == "alias"
+    assert seen["TEMPEST_OFFSCREEN"] == "1" and seen["TEMPEST_OFFSCREEN_FPS"] == "5"
+    assert not list(root.glob("*.job"))

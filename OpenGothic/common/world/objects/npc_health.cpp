@@ -47,32 +47,44 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   HotPath::Event event;
   interruptItemUse(death ? "death" : "unconscious");
   finishRagdollBrace(death ? "death" : "unconscious");
-  Healing::clear(foodPool);
+  if(itemUseFood) {
+    Healing::clear(itemUseFood->foodPool);
+    if(itemUseFood->itemUse.item==0 && !itemUseFood->collectingFood)
+      itemUseFood.reset();
+    }
   endMeleeAiSpecial();
   const bool wasDead = isDead();
-  meleeChargePhase = ChargePhase::None;
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
   endMeleeStun("death");
-  meleeParadeOrigin.reset();
-  meleeKnockdown = false;
+  if(meleeCombat) {
+    meleeCombat->chargePhase = ChargePhase::None;
+    meleeCombat->chargeMult = 1.f;
+    meleeCombat->chargeReleased = false;
+    meleeCombat->paradeOrigin.reset();
+    meleeCombat->knockdown = false;
+    meleeCombat->slowSince = 0;
+    meleeCombat->posture.reset();
+    }
   highFallRagdoll = false;
   mvAlgo.cancelTraversal();
-  meleeSlowSince = 0;
-  meleePosture.reset();
   living.reset();
-  ragdollQuestSpellThrow = false;
+  if(ragdollState)
+    ragdollState->questSpellThrow = false;
   if(!isDown()) {
     updateRagdollQuestAnchor();
-    const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
-    ragdollQuestReturn.armed = !death && !isPlayer() && isHuman() &&
-        Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
-    ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-    clearRagdollDormant();
+    if(ragdollState) {
+      auto& qr = ragdollState->questReturn;
+      const auto hazards = qr.armed ? qr.hazards : uint8_t(0);
+      qr.armed = !death && !isPlayer() && isHuman() &&
+          Settings::physicsFlags().questGuard && qr.hasAnchor;
+      qr.hazards = qr.armed ? hazards : 0;
+      ragdollState->dormant.reset();
+      }
     }
   owner.noteNpcRagdollPrepare(*this);
-  ragdollLegacyDown = false;
-  ragdollRecovering = false;
+  if(ragdollState) {
+    ragdollState->legacyDown = false;
+    ragdollState->recovering = false;
+    }
   invent.switchActiveWeapon(*this,Item::NSLOT);
   visual.dropWeapon(*this);
   visual.dropShield(*this);
@@ -92,7 +104,9 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
 
   ScriptFn fdead=owner.rules().findFunction(state);
   startState(fdead,"",gtime::endOfTime(),true);
-  if(BodyTraces::stampsDeath(death,wasDead,bodyTraceRecord.id,bodyTraceEntered)) {
+  const uint32_t curTraceId = bodyBlood ? bodyBlood->trace.id : 0;
+  const bool curTraceEntered = bodyBlood ? bodyBlood->traceEntered : false;
+  if(BodyTraces::stampsDeath(death,wasDead,curTraceId,curTraceEntered)) {
     // Engine truth of the body trace: kept whatever [GAME] body_traces says, so the
     // age and lifetime are right when the flag is turned on later. A deferred ZS_Dead
     // (BodyController) keeps the first fatal blow's record: see BodyTraces::stampsDeath.
@@ -106,15 +120,15 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
       else if(auto symbol = owner.rules().symbolName(lastHit->instanceSymbol()); !symbol.empty())
         trace.culprit = symbol;
       }
-    bodyTraceRecord  = std::move(trace);
-    bodyTraceEntered = isDead();
+    auto& bb = ensureBodyBlood();
+    bb.trace          = std::move(trace);
+    bb.traceEntered   = isDead();
     // One pool per death: later blows on a body a BodyController still owns don't restart it.
-    bloodDeathTick   = owner.tickCount();
-    bloodPoolDone    = false;
+    bb.bloodDeathTick = owner.tickCount();
+    bb.bloodPoolDone  = false;
     }
   // Note: clear perceptions for William in Jarkentar
-  for(size_t i=0;i<PERC_Count;++i)
-    setPerceptionDisable(PercType(i));
+  clearPerceptions();
   if(hnpc->voice>0 && sndMask!=HS_NoSound && !isDive()) {
     emitSoundSVM(svm);
     }

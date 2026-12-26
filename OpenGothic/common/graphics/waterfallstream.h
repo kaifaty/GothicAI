@@ -132,7 +132,8 @@ class WaterfallStream final {
       void propagate(float seconds);
       float sample(Vec p,const std::array<float,N*N>& data) const;
       };
-    void loadSite(const std::filesystem::path& path);
+    struct Site;
+    void loadSite(const Site& site);
     struct Body { Vec p, size, v; uint64_t id; bool actor; Vec travel = {}; };
     struct Packet {
       size_t lane;

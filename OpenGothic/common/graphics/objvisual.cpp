@@ -208,7 +208,7 @@ ObjVisual::ObjVisual(ObjVisual&& other) {
   if(cloth)
     cloth->setView(mesh.view);
   if(other.streamView)
-    other.streamView->replaceVob(other,*this);
+    other.streamView->replaceStreamedVisual(other,*this);
   }
 
 ObjVisual& ObjVisual::operator =(ObjVisual&& other) {
@@ -254,7 +254,7 @@ ObjVisual& ObjVisual::operator =(ObjVisual&& other) {
   if(cloth)
     cloth->setView(mesh.view);
   if(other.streamView)
-    other.streamView->replaceVob(other,*this);
+    other.streamView->replaceStreamedVisual(other,*this);
   return *this;
   }
 
@@ -274,7 +274,7 @@ void ObjVisual::load(Serialize& fin, Interactive& mob) {
 
 void ObjVisual::cleanup() {
   if(streamView)
-    streamView->removeVob(*this);
+    streamView->removeStreamedVisual(*this);
   entityKey={};
   cloth.reset();
   fracture.reset();
@@ -353,7 +353,7 @@ void ObjVisual::setWorldItem(const ItemRecord& item, World& world, const Tempest
   mesh.item=std::make_unique<ItemView>(world,item,false);
   mesh.item->setObjMatrix(matrix);
   if(world.view()!=nullptr && world.chunkResidency()!=nullptr)
-    world.view()->addVob(*this,ChunkId::fromPosition(position.x,position.z));
+    world.view()->addStreamedVisual(*this,ChunkId::fromPosition(position.x,position.z));
   if(!streamView) {
     mesh.item=std::make_unique<ItemView>(world,item);
     mesh.item->setObjMatrix(matrix);
@@ -391,7 +391,7 @@ void ObjVisual::setVisual(const WorldEntities::SceneEntry& vob, World& world, bo
         windStrength=vob.strength;
         if((streamStatic || streamMobsi) && !ClothVisual::supports(visName) && world.view()!=nullptr && world.chunkResidency()!=nullptr) {
           entityKey=placement;
-          world.view()->addVob(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
+          world.view()->addStreamedVisual(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
           }
         if(!streamView) {
           mesh.view = world.addStaticView(view,staticDraw);
@@ -442,7 +442,7 @@ void ObjVisual::setVisual(const WorldEntities::SceneEntry& vob, World& world, bo
           entityKey=placement;
           mdl.view->setTextureOwner({vob.position.x,vob.position.y,vob.position.z},true);
           mdl.view->clearVisualBody();
-          world.view()->addVob(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
+          world.view()->addStreamedVisual(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
           }
         if(!streamView) {
           MeshObjects::Mesh visual;
@@ -473,7 +473,7 @@ void ObjVisual::setVisual(const WorldEntities::SceneEntry& vob, World& world, bo
         if(streamStatic && world.view()!=nullptr && world.chunkResidency()!=nullptr) {
           mesh.proto=Resources::decalMesh(*decal);
           if(mesh.proto)
-            world.view()->addVob(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
+            world.view()->addStreamedVisual(*this,ChunkId::fromPosition(vob.position.x,vob.position.z));
           }
         if(!streamView)
           mesh.view = world.addDecalView(*decal);
@@ -514,7 +514,7 @@ void ObjVisual::setRenderMatrix(const Tempest::Matrix4x4& obj) {
   if(streamView) {
     const auto cell=ChunkId::fromPosition(obj[3][0],obj[3][2]);
     if(cell!=streamCell)
-      streamView->moveVob(*this,cell);
+      streamView->moveStreamedVisual(*this,cell);
     }
   switch(type) {
     case M_None:
@@ -574,10 +574,11 @@ void ObjVisual::setComponent(WorldView& view, const WorldEntities::Key& key, con
     throw std::runtime_error(std::string(entityKey)+": missing model "+model.asset);
   windMode=asset::AnimationType(model.wind);
   windStrength=model.strength;
-  view.addVob(*this,ChunkId::fromPosition(transform[3][0],transform[3][2]));
+  view.addStreamedVisual(*this,ChunkId::fromPosition(transform[3][0],transform[3][2]));
   if(!streamView) {
     if(mesh.component) throw std::logic_error("static model requires a streaming view");
     mesh.view=view.addStaticView(mesh.proto,true);
+    mesh.view.setWind(windMode,windStrength);
     mesh.view.setObjMatrix(transform);
     }
   }

@@ -545,7 +545,7 @@ void BodyController::pumpWatchdogs() {
         if(!stopOwnedMovement(*l.npc)) { ++it; continue; }
         l.movementStopPending=false;
         }
-      l.npc->fghAlgo.onClearTarget();
+      l.npc->clearFightAlgoTarget();
       auto npc=l.npc;
       // The normal path reaches Idle only after its legal combat boundary.
       if(isTerminal) {
@@ -601,7 +601,7 @@ std::string BodyController::statusJson(const Npc* actor,bool boundaryDiagnostics
     u(pure,"loop_next_time",npc.aiState.loopNextTime);
     u(pure,"fai_wait_until",npc.faiWaitTime); u(pure,"ani_wait_until",npc.aniWaitTime);
     rapidjson::Value queue(rapidjson::kArrayType);
-    for(auto primitive:npc.fghAlgo.queueSnapshot()) queue.PushBack(uint64_t(primitive),pure.GetAllocator());
+    for(auto primitive:npc.fightAlgo().queueSnapshot()) queue.PushBack(uint64_t(primitive),pure.GetAllocator());
     pure.AddMember("queue",queue,pure.GetAllocator());
     str(pure,"rng_state",npc.owner.rules().randomState(&npc));
     row.AddMember("purity_state",rapidjson::Value(pure,row.GetAllocator()),row.GetAllocator());
@@ -661,7 +661,7 @@ BodyController::AcquireState BodyController::acquireState(const Npc& actor,uint6
   acquire.player=actor.isPlayer(); acquire.talking=actor.isTalk(); acquire.terminal=terminal(actor);
   acquire.safeBoundary=safeBoundary(actor);
   acquire.nativeCombat=actor.aiState.started && actor.aiState.traits.kind==AiStateTraits::Kind::Attack;
-  acquire.queueEmpty=actor.aiQueue.size()==0; acquire.overlayEmpty=actor.aiQueueOverlay.size()==0;
+  acquire.queueEmpty=actor.aiQueue.size()==0; acquire.overlayEmpty=!actor.hasAiQueueOverlay();
   acquire.queueCombatOnly=actor.aiQueue.nativeCombatOnly(actor.target());
   acquire.gotoEmpty=actor.go2.empty();
   acquire.gotoToTarget=nativeCombatGoto(actor.go2.flag,actor.target(),actor.go2.nativeCombatTarget,
@@ -683,7 +683,7 @@ void BodyController::grantAcquire(Npc& actor,uint64_t target,uint64_t timeout,co
   // safe boundary. Neither pending requests nor refusal paths mutate native execution.
   if(actor.aiQueue.size()!=0) actor.clearAiQueuesForBodyControl(false);
   if(!actor.go2.empty()) { actor.go2.clear(); actor.wayPath.clear(); newLease.movementStopPending=true; }
-  actor.fghAlgo.onClearTarget();
+  actor.clearFightAlgoTarget();
   auto l=&state().leases.emplace(&actor,std::move(newLease)).first->second;
   if(l->movementStopPending && stopOwnedMovement(actor)) l->movementStopPending=false;
   event(*l,"ownership","acquired");
@@ -987,8 +987,8 @@ void BodyController::postStep() {
       if(!safeBoundary(actor) || !boundTarget(actor,l.target)) continue;
       const auto& target=*actor.target();
       const bool reached=c.action==PolicyAction::Approach ?
-                         actor.fghAlgo.isInWRange(actor,target,actor.world().rules()) :
-                         actor.fghAlgo.isInFocusAngle(actor,target,5.f);
+                         actor.fightAlgo().isInWRange(actor,target,actor.world().rules()) :
+                         actor.fightAlgo().isInFocusAngle(actor,target,5.f);
       if(reached && stopOwnedMovement(actor)) {
         // Stop through normal locomotion APIs at this legal owned boundary. A running
         // pose must not survive into an idle hold or select ATTACKMOVE for the next hit.
@@ -1044,11 +1044,11 @@ void BodyController::postStep() {
 void BodyController::fixturePrepare(Npc& actor,Npc& target,float distanceCm,float yawOffsetDeg) {
   if(owns(actor) || !std::isfinite(distanceCm) || distanceCm<80 || distanceCm>2000 || !std::isfinite(yawOffsetDeg))
     throw std::invalid_argument("invalid or owned body fixture");
-  actor.fghAlgo.onClearTarget(); actor.clearAiQueuesForBodyControl(true);
+  actor.clearFightAlgoTarget(); actor.clearAiQueuesForBodyControl(true);
   actor.waitTime=0; actor.aniWaitTime=0; actor.faiWaitTime=0; actor.outWaitTime=0;
   actor.clearGoTo(); actor.clearSpeed(); actor.setAnimRotate(0);
   target.setExternalControl(true);
-  target.clearAiQueuesForBodyControl(true); target.fghAlgo.onClearTarget();
+  target.clearAiQueuesForBodyControl(true); target.clearFightAlgoTarget();
   target.waitTime=0; target.aniWaitTime=0; target.faiWaitTime=0; target.outWaitTime=0;
   target.clearGoTo(); target.clearSpeed(); target.setAnimRotate(0);
   const_cast<Pose&>(target.visual.pose()).stopAllAnim(); target.setAnim(Npc::Anim::Idle);

@@ -66,8 +66,8 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
     if(changed && !walkEnds.empty()) {
       const auto* hero = owner.player();
       const auto  heroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
-      struct Release { uint64_t due; Npc* npc; };
-      std::vector<Release> toRelease;
+      auto& toRelease = interestEnds;
+      toRelease.clear();
       for(const auto& entry:walkEnds.entries()) {
         auto& npc = *entry.payload;
         Tempest::Vec3 lo,hi;
@@ -82,11 +82,11 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
           }
         if(!outside || owner.isInSfxRange(npc.walkInterval->anchor.position,250.f) ||
            view.couldSee(lo+(npc.walkInterval->lo-pos),hi+(npc.walkInterval->hi-pos)))
-          toRelease.push_back({entry.due,&npc});
+          toRelease.push_back({entry.due,uintptr_t(&npc),&npc});
         }
       if(toRelease.size()>1) {
-        std::sort(toRelease.begin(),toRelease.end(),[](const Release& a,const Release& b){
-          return a.due!=b.due ? a.due<b.due : uintptr_t(a.npc)<uintptr_t(b.npc);
+        std::sort(toRelease.begin(),toRelease.end(),[](const InterestEnd& a,const InterestEnd& b){
+          return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
           });
         }
       for(const auto& item:toRelease)
@@ -181,10 +181,10 @@ void WorldObjects::finishWalkInterval(Npc& npc) {
     npc.societyWalkApplying = true;
     npc.setDirection(sample.degrees);
     npc.implSetPosition(sample.position,true);
-    npc.foodPoolTick = npc.lastEventTime = sample.tick;
+    npc.lastEventTime = sample.tick;
+    npc.syncFoodPoolTick(sample.tick);
     npc.logicalBody.worldStep = sample.dt;
-    if(npc.meleeStamina.initialized)
-      npc.meleeStamina.lastUpdate = sample.tick;
+    npc.syncMeleeStaminaTick(sample.tick);
     npc.societyWalkApplying = false;
     }
   npc.physic.setWalkCursor(nullptr);
@@ -232,10 +232,16 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   const auto rate = speed+round/float(minimum);
   auto duration = uint64_t(std::clamp((radius-round-1.f)/rate,0.f,float(minimum*NpcWalkCursor::Capacity)));
   if(npc.processPolicy()!=NpcProcessPolicy::AiFar2 && npc.visual.hasGaze()) {
-    const auto check = npc.attention.nextCheckTime();
-    if(check<=walkTick)
-      return;
-    duration=std::min(duration,check-walkTick-1);
+    if(npc.attentionState) {
+      const auto check = npc.attentionState->nextCheckTime();
+      if(check<=walkTick)
+        return;
+      duration=std::min(duration,check-walkTick-1);
+      } else if(Attention::canLook(npc)) {
+      const auto* hero = owner.player();
+      if(hero!=nullptr && hero!=&npc && npc.qDistTo(*hero)<=Attention::NearHero*Attention::NearHero)
+        return;
+      }
     }
   if(duration<minimum || npc.societyGestureNeedsPose(duration))
     return;

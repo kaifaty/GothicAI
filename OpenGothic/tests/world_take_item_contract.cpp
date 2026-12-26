@@ -6,6 +6,7 @@
 #include "game/gamesession.h"
 #include "game/savegameheader.h"
 #include "game/serialize.h"
+#include "graphics/bounds.h"
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/skeleton.h"
 #include "gothic.h"
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -101,6 +103,7 @@ struct WorldTakeItemContract final {
     if(placedSlotToRelink != size_t(-1)) {
       ptr->placedZenId        = savedPlacedZenId;
       ptr->placedAllowed      = savedPlacedAllowed;
+      ptr->placedItemIdx      = uint32_t(placedSlotToRelink);
       wo.placedItems[placedSlotToRelink].item = ptr;
       wo.placedItemCellsDirty = false;
       }
@@ -191,6 +194,78 @@ struct WorldTakeItemContract final {
     return nullptr;
     }
 
+  static void allowPlaced(WorldObjects& wo, Item& it, bool allowed) {
+    wo.placedItems[it.placedItemIdx].validation.enabled = allowed;
+    it.placedAllowed = allowed;
+    }
+
+  // Item meshes need a device; a plain box is enough for the bookkeeping of a body.
+  static void giveBody(World& w, Item& it, bool sleeping) {
+    Bounds box;
+    box.assign(std::pair(Tempest::Vec3(-10.f,-10.f,-10.f), Tempest::Vec3(10.f,10.f,10.f)));
+    it.physic = w.physic()->addDynamicObj(it.transform(), box, asset::MaterialGroup::WOOD);
+    it.physic.setItem(&it);
+    it.physic.restorePhysics(it.transform(), sleeping);
+    w.onPlacedItemPhysicsEnabled(it);
+    }
+
+  static void tickPlaced(WorldObjects& wo) { wo.tickPlacedItems(); }
+  static void invalidateCells(WorldObjects& wo) { wo.placedItemCellsDirty = true; }
+  static size_t dynamicCount(const WorldObjects& wo) { return wo.placedDynamicItems.size(); }
+  static bool wakeCandidate(const WorldObjects& wo, const Item& it) {
+    return std::any_of(wo.placedWakeScratch.begin(), wo.placedWakeScratch.end(),
+                       [&](const auto& e) { return e.second == &it; });
+    }
+
+  // A full rebuild drops every cell, this one included.
+  static constexpr int64_t kSentinelCell = std::numeric_limits<int64_t>::min();
+  static void plantSentinel(WorldObjects& wo) { wo.placedItemCells[kSentinelCell]; }
+  static bool rebuilt(const WorldObjects& wo) { return !wo.placedItemCells.contains(kSentinelCell); }
+
+  // The cells and the dynamic list as a scan of placedItems would give them.
+  static bool placedIndexesMatch(const WorldObjects& wo) {
+    size_t inCells = 0, linked = 0, dynamics = 0;
+    for(auto& [key, cell] : wo.placedItemCells)
+      inCells += cell.size();
+    for(size_t i = 0; i < wo.placedItems.size(); ++i) {
+      const auto& src = wo.placedItems[i];
+      if(src.item == nullptr) {
+        if(src.cellSlot != uint32_t(-1) || src.dynamicSlot != uint32_t(-1))
+          return false;
+        continue;
+        }
+      if(src.item->placedItemIdx != i)
+        return false;
+      if(src.item->inPlacedDynamic != (src.dynamicSlot != uint32_t(-1)))
+        return false;
+      if(src.dynamicSlot != uint32_t(-1)) {
+        ++dynamics;
+        if(src.dynamicSlot >= wo.placedDynamicItems.size() || wo.placedDynamicItems[src.dynamicSlot] != src.item)
+          return false;
+        }
+      if(!src.validation.enabled) {
+        if(src.cellSlot != uint32_t(-1))
+          return false;
+        continue;
+        }
+      ++linked;
+      const auto cell = wo.placedItemCells.find(src.cellKey);
+      if(cell == wo.placedItemCells.end() || src.cellSlot >= cell->second.size())
+        return false;
+      const auto& entry = cell->second[src.cellSlot];
+      if(entry.item != src.item || entry.order != i)
+        return false;
+      if(src.item->isDynamic())
+        continue; // its entry is refreshed when the body goes away
+      const auto    pos = src.item->position();
+      const int32_t cx  = int32_t(std::floor(pos.x / 2200.f));
+      const int32_t cz  = int32_t(std::floor(pos.z / 2200.f));
+      if((entry.pos - pos).quadLength() > 0.f || src.cellKey != ((int64_t(cx) << 32) | uint32_t(cz)))
+        return false;
+      }
+    return inCells == linked && dynamics == wo.placedDynamicItems.size();
+    }
+
   static void touchItemArrIdx(WorldObjects& wo) noexcept {
     const size_t n = wo.itemArr.size();
     for(size_t i = 0; i < n; ++i)
@@ -202,17 +277,17 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Pre-itemArrIdx fields and padding outside the platform-specific base and visual.
-constexpr size_t kBaselineItemSize = sizeof(PlacedObject) + sizeof(ObjVisual) + 96;
+// Pre-itemArrIdx fields and padding outside the platform-specific base and lazy visual pointer.
+constexpr size_t kBaselineItemSize = sizeof(PlacedObject) + sizeof(std::unique_ptr<ObjVisual>) + 96;
 
 static_assert(sizeof(Item) > sizeof(PlacedObject), "Item must extend PlacedObject");
 static_assert(sizeof(ItemTorchBurning) == sizeof(Item) + sizeof(ObjVisual),
               "ItemTorchBurning adds exactly one ObjVisual");
 #if defined(__x86_64__) && defined(__LP64__)
-static_assert(sizeof(PlacedObject) == 256, "Unexpected PlacedObject size on x86_64 LP64");
+static_assert(sizeof(PlacedObject) == 200, "Unexpected PlacedObject size on x86_64 LP64");
 static_assert(sizeof(ObjVisual) == 336, "Unexpected ObjVisual size on x86_64 LP64");
 static_assert(sizeof(Item) == kBaselineItemSize + 8, "Item layout grew beyond expected +8 bytes for itemArrIdx");
-static_assert(sizeof(ItemTorchBurning) == 1032, "Unexpected ItemTorchBurning size on x86_64 LP64");
+static_assert(sizeof(ItemTorchBurning) == 648, "Unexpected ItemTorchBurning size on x86_64 LP64");
 #endif
 
 volatile uintptr_t benchPtrSink = 0;
@@ -842,6 +917,86 @@ void testFirstMiddleLastSlotTakeItem(Gothic& gothic) {
       CHECK(&wobj.itm(2) == it5);
     assertItemArrBijection(wobj);
   }
+  }
+
+// 2b. Cells and dynamic list of placed items follow one item at a time, without a full rebuild.
+void testPlacedCellsAndDynamics(Gothic& gothic) {
+  using C = WorldTakeItemContract;
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  auto* hero   = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+  auto&      wobj = C::wobj(*world);
+  const auto at   = hero->position();
+
+  // Every item is out of reach of the hero, four to a cell.
+  constexpr size_t Count = 40;
+  std::vector<Item*> items;
+  for(size_t i = 0; i < Count; ++i) {
+    Item* it = placeItem(*world, uint32_t(100 + i), "empty_game:traveler_blade", at.x + 3000.f + 550.f * float(i), at.y, at.z);
+    CHECK(it != nullptr);
+    if(it == nullptr)
+      return;
+    C::allowPlaced(wobj, *it, i != 7);
+    items.push_back(it);
+    }
+  C::invalidateCells(wobj);
+  C::tickPlaced(wobj);
+  CHECK(C::placedIndexesMatch(wobj));
+  C::plantSentinel(wobj);
+
+  // A move inside the cell, into another one and next to the hero, and back.
+  const auto home = items[0]->position();
+  items[0]->setPosition(home.x + 1.f, home.y, home.z);
+  CHECK(C::placedIndexesMatch(wobj));
+  items[1]->setPosition(home.x, home.y, home.z + 9000.f);
+  CHECK(C::placedIndexesMatch(wobj));
+  items[0]->setPosition(at.x + 300.f, at.y, at.z);
+  C::tickPlaced(wobj);
+  CHECK(C::placedIndexesMatch(wobj));
+  CHECK(C::wakeCandidate(wobj, *items[0]));
+  if(items[0]->isDynamic())
+    items[0]->setPhysicsDisable();
+  items[0]->setPosition(home.x, home.y, home.z);
+  C::tickPlaced(wobj);
+  CHECK(!C::wakeCandidate(wobj, *items[0]));
+  CHECK(C::placedIndexesMatch(wobj));
+
+  // Sleepers that rolled into other cells are retired far from the hero; the awake one keeps its body.
+  for(size_t i = 10; i < 16; ++i) {
+    C::giveBody(*world, *items[i], i != 12);
+    auto m = items[i]->transform();
+    m.set(3, 2, m.at(3, 2) + 2500.f * float(i - 9));
+    items[i]->setPhysicsMatrix(m);
+    }
+  CHECK(C::dynamicCount(wobj) == 6);
+  CHECK(C::placedIndexesMatch(wobj));
+  C::tickPlaced(wobj);
+  CHECK(C::dynamicCount(wobj) == 1);
+  CHECK(items[12]->isDynamic() && !items[10]->isDynamic() && !items[15]->isDynamic());
+  CHECK(C::placedIndexesMatch(wobj));
+
+  // Pickup of a resting, a moving, a refused and the last item.
+  for(size_t i : {size_t(11), size_t(12), size_t(7), Count - 1}) {
+    auto taken = world->takeItem(*items[i]);
+    CHECK(taken.get() == items[i]);
+    CHECK(!taken->isPlacedItem());
+    CHECK(C::placedItems(wobj)[i].item == nullptr);
+    CHECK(C::placedIndexesMatch(wobj));
+    // In a bag the item is no placement any more: its moves leave the cells alone.
+    taken->setPosition(at.x, at.y, at.z);
+    CHECK(C::placedIndexesMatch(wobj));
+    }
+  CHECK(C::dynamicCount(wobj) == 0);
+  C::tickPlaced(wobj);
+  CHECK(!C::rebuilt(wobj));
+
+  C::invalidateCells(wobj);
+  C::tickPlaced(wobj);
+  CHECK(C::rebuilt(wobj));
+  CHECK(C::placedIndexesMatch(wobj));
   }
 
 // 3. Chained removals, draining to 0, and interleaved addItem + takeItem + removeItem.
@@ -1810,6 +1965,7 @@ int main() {
 
     testLayoutAndBijection(gothic);
     testFirstMiddleLastSlotTakeItem(gothic);
+    testPlacedCellsAndDynamics(gothic);
     testChainedRemovalsAndInterleaved(gothic);
     testRepeatedUnregisteredAndForeignItems(gothic);
     testTransferReinsertAndMoveSemantics(gothic);

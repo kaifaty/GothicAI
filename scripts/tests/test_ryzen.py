@@ -339,6 +339,20 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
             '--max', '9m', '--wait-max', '23', '--name', 'bench smoke',
         ])
 
+    def test_dev_ubuntu_offscreen_uses_two_batch_slots(self):
+        opts = {'TEMPEST_OFFSCREEN': '1'}
+        result, requests = self.run_game('bench', host='dev-ubuntu', window=opts, prepare=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.queue_options(requests[0]), [
+            '--host', 'dev-ubuntu', 'run', '--class', 'batch', '--threads', '3', '--mem', '5G',
+            '--gpu-mem', '2G', '--max', '9m', '--wait-max', '23', '--name', 'bench smoke'])
+        self.assertIn('RYZEN_BENCH_OFFSCREEN=1', requests[0])
+        for conflict in ({'RYZEN_BENCH_CLASS': 'quiet'}, {'RYZEN_BENCH_WINDOW': '1'},
+                         {'TEMPEST_OFFSCREEN_FPS': '0'}):
+            result, requests = self.run_game('bench', host='dev-ubuntu', window=opts | conflict)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(requests, [])
+
     def test_build_failure_returns_its_status_without_game_submission(self):
         result, requests = self.run_game(build_exit=42)
         self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
@@ -398,7 +412,7 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
                  (dict(window, TEMPEST_WINDOW_POS='20,40'), 'smoke', True),
                  (dict(window, TEMPEST_WINDOW_POS=''), 'smoke', True),
                  ({'KEEP': '1'}, 'smoke', True), ({'OPENGOTHIC_BENCH_VISIBLE': '1'}, 'smoke', True),
-                 ({'OPENGOTHIC_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', False),
+                 ({'OPENGOTHIC_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', True),
                  ({}, 'streaming-flythrough', True)]
         for window, bench_name, exclusive in cases:
             with self.subTest(window=window, bench=bench_name):
@@ -427,8 +441,12 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         options = self.queue_options(requests[0])
         self.assert_option(options, '--class', 'quiet')
-        self.assertNotIn('--display', options)
+        self.assertIn('--display-exclusive', options)
         self.assertIn('RYZEN_BENCH_OFFSCREEN=1', requests[0])
+        result, requests = self.run_game('bench', headless=True, prepare=False,
+                                         window={'RYZEN_BENCH_CLASS': 'quiet'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--display-exclusive', self.queue_options(requests[0]))
 
     def test_custom_window_does_not_overlap_shared_slot_layout(self):
         for window, shared in (({'TEMPEST_WINDOW_SIZE': '640x360'}, True),
@@ -2512,6 +2530,7 @@ out = Path(sys.argv[3])
         scripts = self.root / 'scripts'
         scripts.mkdir()
         shutil.copyfile(BENCH_SCRIPT, scripts / 'bench.sh')
+        shutil.copyfile(GAME_HELPER, scripts / "ryzen_game.py")
         (scripts / 'base-ensure.sh').write_text('exit 0\n')
         (scripts / 'bench_report.py').write_text(
             'from pathlib import Path\nimport sys\n'
@@ -2519,6 +2538,26 @@ out = Path(sys.argv[3])
         if report:
             shutil.copyfile(SCRIPT.with_name('bench_report.py'), scripts / 'bench_report.py')
         if remote_results is not None:
+            def git(*args):
+                subprocess.run(['git', '-C', str(self.root), *args], check=True, capture_output=True)
+            git('init')
+            git('remote', 'add', 'origin', 'https://github.com/kaifaty/GothicAI.git')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'main')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            for name in ('gq', 'gq.py', 'gq_pool.py'):
+                shutil.copy(BENCH_SCRIPT.with_name(name), scripts / name)
+            (scripts / 'bench.sh').chmod(0o755)
+            ssh = self.binaries / 'ssh'
+            ssh.write_text(f'#!{sys.executable}\n' + r'''
+import json, os, sys
+host = sys.argv[-2]
+if host not in json.loads(os.environ['TEST_REMOTE_RESULTS']):
+    sys.exit(255)
+profile = 'dev-ubuntu' if host == 'bench-dev' else host
+print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30)))
+''')
+            ssh.chmod(0o755)
             launcher = scripts / 'ryzen.sh'
             launcher.write_text(f'#!{sys.executable}\n' + r'''
 import json
@@ -2589,6 +2628,7 @@ if mode not in ('done', 'exit'):
                    GOTHIC_DIR=str(self.root / 'data'), GAME_BIN=str(game), TEST_MODE=mode,
                    TIMEOUT='10', BENCH_PROGRESS='0', BENCH_STALL='0', KEEP='')
         if remote_results is not None:
+            env['HOME'] = str(self.root)
             env['TEST_REMOTE_RESULTS'] = json.dumps(remote_results)
         env.update(settings)
         process = subprocess.Popen(['bash', str(scripts / 'bench.sh'), str(scenario), str(out)],
@@ -2623,39 +2663,26 @@ if mode not in ('done', 'exit'):
         self.assertNotIn('falling back', stderr)
         self.assertFalse((self.root / 'invocation.json').exists())
 
-    def test_headless_auto_falls_back_through_ryzen_to_mac_with_reasons(self):
-        process, out = self.bench_game('done', marked=True, BENCH_HOST='auto',
-                                       GOTHIC_DIR='/Volumes/DevSSD/Dev/games/Gothic II',
-                                       remote_results={
-                                           'dev-ubuntu': {'rc': 255, 'message': 'dev-ubuntu setup unavailable'},
-                                           'ryzen': {'rc': 75, 'message': 'Ryzen queue busy'},
-                                       })
-        stdout, stderr = process.communicate(timeout=5)
-        self.assertEqual(process.returncode, 0, stdout + stderr)
-        self.assertEqual([json.loads(line) for line in (self.root / 'routes.jsonl').read_text().splitlines()],
-                         [{'host': 'dev-ubuntu', 'wait': '120'}, {'host': 'ryzen', 'wait': '120'}])
-        fallbacks = [line for line in stderr.splitlines() if 'falling back' in line]
-        self.assertEqual(len(fallbacks), 2, stderr)
-        self.assertIn('falling back to ryzen', fallbacks[0].lower())
-        self.assertIn('dev-ubuntu setup unavailable', fallbacks[0])
-        self.assertIn('Mac', fallbacks[1])
-        self.assertIn('Ryzen queue busy', fallbacks[1])
-        self.assertEqual(json.loads((self.root / 'invocation.json').read_text())['binary'],
-                         'gothic-body-runner')
-        self.assertEqual((out / 'host.txt').read_text(), 'mac\n')
-
-    def test_window_auto_uses_ryzen_then_mac_without_dev_ubuntu(self):
+    def test_auto_offscreen_does_not_repeat_an_uncertain_launch(self):
         process, out = self.bench_game('done', BENCH_HOST='auto',
                                        GOTHIC_DIR='/Volumes/DevSSD/Dev/games/Gothic II',
-                                       remote_results={'ryzen': {'rc': 255, 'message': 'Ryzen SSH unavailable'}})
-        stdout, stderr = process.communicate(timeout=5)
-        self.assertEqual(process.returncode, 0, stdout + stderr)
-        self.assertEqual([json.loads(line) for line in (self.root / 'routes.jsonl').read_text().splitlines()],
-                         [{'host': 'ryzen', 'wait': '120'}])
-        fallbacks = [line for line in stderr.splitlines() if 'falling back' in line]
-        self.assertEqual(len(fallbacks), 1, stderr)
-        self.assertIn('Ryzen SSH unavailable', fallbacks[0])
-        self.assertEqual((out / 'host.txt').read_text(), 'mac\n')
+                                       remote_results={
+                                           'dev-ubuntu': {'rc': 255, 'message': 'lost connection'},
+                                           'ryzen': {'rc': 0, 'message': 'should not start'},
+                                       })
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 255, stdout + stderr)
+        self.assertEqual(json.loads((self.root / 'routes.jsonl').read_text())['host'], 'dev-ubuntu')
+        self.assertFalse((self.root / 'invocation.json').exists())
+
+    def test_auto_timing_only_uses_ryzen(self):
+        process, out = self.bench_game('done', BENCH_HOST='auto', OPENGOTHIC_FPS_LOG='1',
+                                       GOTHIC_DIR='/Volumes/DevSSD/Dev/games/Gothic II',
+                                       remote_results={'dev-ubuntu': {'rc': 0, 'message': 'should not start'}})
+        stdout, stderr = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 76, stdout + stderr)
+        self.assertFalse((self.root / 'routes.jsonl').exists())
+        self.assertFalse((self.root / 'invocation.json').exists())
 
     def test_explicit_dev_ubuntu_rejects_window_scenarios_before_ssh(self):
         ssh = self.binaries / 'ssh'
@@ -2847,6 +2874,22 @@ os.execvp('bash', ['bash', '-c', sys.argv[-1]])
         (self.root / 'finish').touch()
         stdout, stderr = process.communicate(timeout=5)
         self.assertEqual(process.returncode, 0, stdout + stderr)
+
+    def test_dev_ubuntu_yields_to_model_during_game(self):
+        for name, body in [('uname', 'echo Linux'), ('nvidia-smi', """
+if [ "$1" != pmon ]; then echo 6200; exit; fi
+echo '0 10 C+G 45 12 0 0 0 0 Gothic2Notr'
+if [ -e "$TEST_ROOT/game.pid" ]; then echo '0 20 C 2 0 0 0 0 0 model'
+else echo '0 20 C - - - - - - model'; fi
+""")]:
+            tool = self.binaries / name
+            tool.write_text('#!/bin/sh\n' + body)
+            tool.chmod(0o755)
+        process, out = self.bench_game('stall', RYZEN_HOST='dev-ubuntu', TEMPEST_OFFSCREEN='1')
+        stdout, stderr = process.communicate(timeout=8)
+        self.assertEqual(process.returncode, 75, stdout + stderr)
+        self.assertIn('yielding GPU: GPU busy with model', stderr)
+        self.assertFalse((out / 'report-built').exists())
 
     def test_bench_timeout_without_done_fails(self):
         process, out = self.bench_game('timeout', TIMEOUT='2')

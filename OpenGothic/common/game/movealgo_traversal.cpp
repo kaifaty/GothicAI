@@ -89,26 +89,12 @@ TraversalSignal::HandTargets MoveAlgo::traversalHandTargets() const {
   return traversal->hands;
   }
 
-bool MoveAlgo::tryStartTraversal(bool running) {
-  if(!traversal || !Settings::physicsFlags().traversal || !npc.isPlayer() || !npc.isHuman())
-    return false;
-  auto& tr = *traversal;
-  if(tr.active || npc.isDown() || npc.isLiveRagdollFall() ||
-     npc.interactive() != nullptr || npc.usesSimplifiedMovement() ||
-     !npc.physic.isEnabled())
-    return false;
-  if(flags == ClimbUp || flags == JumpUp || flags == InAir || flags == Falling ||
-     flags == Slide || flags == InWater || flags == Swim || flags == Dive)
-    return false;
-
-  const uint64_t now = npc.world().tickCount();
-  if(!tr.jumpBuffer.active(now))
-    return false;
-
+TraversalSignal::Plan MoveAlgo::planTraversal(bool running, float& speedCmS) {
+  auto& tr = ensureTraversal();
   auto& w = npc.world();
   auto* phys = w.physic();
   if(phys == nullptr)
-    return false;
+    return {};
 
   const auto& g = w.rules().guildVal();
   const auto gl = npc.guild();
@@ -124,13 +110,13 @@ bool MoveAlgo::tryStartTraversal(bool running) {
 
   const float maxH = TraversalSignal::maxReachableHeight(limits);
   if(maxH <= limits.stepHeight)
-    return false;
+    return {};
 
   const Vec3  pos0 = npc.physic.position();
   const float yaw  = npc.rotationRad();
   const Vec3  fwd  = {std::cos(yaw), 0.f, std::sin(yaw)};
 
-  const float speedCmS = std::max({
+  speedCmS = std::max({
       Vec3(virtualGroundVelocity.x, 0.f, virtualGroundVelocity.z).length(),
       bumpReach ? bumpReach->reach.avgSpeed : 0.f,
       running ? TraversalSignal::VaultMinSpeedCmS : 0.f
@@ -156,7 +142,7 @@ bool MoveAlgo::tryStartTraversal(bool running) {
     }
   if(!hit.hasCol || (hit.n.quadLength() >= 1.e-4f && std::abs(hit.n.y) > 0.65f)) {
     tr.lastRays = rays;
-    return false;
+    return {};
     }
 
   // DynamicWorld::toResult leaves hit.n == {0,0,0} for non-landscape vobs (tables, crates, fences).
@@ -182,7 +168,7 @@ bool MoveAlgo::tryStartTraversal(bool running) {
   ++rays;
   if(!ledgeRay.hasCol) {
     tr.lastRays = rays;
-    return false;
+    return {};
     }
 
   pr.hasFrontLedge    = true;
@@ -192,7 +178,7 @@ bool MoveAlgo::tryStartTraversal(bool running) {
   const float dY = ledgeRay.v.y - pos0.y;
   if(dY <= limits.stepHeight || dY > maxH) {
     tr.lastRays = rays;
-    return false;
+    return {};
     }
 
   // Vault depth + BackFloor rays (ONLY when running and height is in Vault range 60..120 cm).
@@ -278,7 +264,28 @@ bool MoveAlgo::tryStartTraversal(bool running) {
   in.guild        = limits;
   in.probe        = pr;
 
-  const auto plan = TraversalSignal::select(in);
+  return TraversalSignal::select(in);
+  }
+
+bool MoveAlgo::tryStartTraversal(bool running) {
+  if(!traversal || !Settings::physicsFlags().traversal || !npc.isPlayer() || !npc.isHuman())
+    return false;
+  auto& tr = *traversal;
+  if(tr.active || npc.isDown() || npc.isLiveRagdollFall() ||
+     npc.interactive() != nullptr || npc.usesSimplifiedMovement() ||
+     !npc.physic.isEnabled())
+    return false;
+  if(flags == ClimbUp || flags == JumpUp || flags == InAir || flags == Falling ||
+     flags == Slide || flags == InWater || flags == Swim || flags == Dive)
+    return false;
+
+  const uint64_t now = npc.world().tickCount();
+  if(!tr.jumpBuffer.active(now))
+    return false;
+
+  const Vec3 pos0 = npc.physic.position();
+  float speedCmS = 0;
+  const auto plan = planTraversal(running,speedCmS);
   if(!plan.active())
     return false;
 
@@ -333,7 +340,7 @@ bool MoveAlgo::tryStartTraversal(bool running) {
                   "traversal_start %.*s: kind %s h_cm %.1f depth_cm %.1f spd %.0f rays %u handMask %u dur %.2f xsoma %d",
                   int(who.size()), who.data(), TraversalSignal::kindName(plan.kind),
                   double(plan.obstacleHeightCm), double(plan.obstacleDepthCm),
-                  double(speedCmS), unsigned(rays), unsigned(plan.handMask),
+                  double(speedCmS), unsigned(tr.lastRays), unsigned(plan.handMask),
                   double(plan.durationSec), int(xsomaClipOk));
     Bench::note(buf);
     }
@@ -410,6 +417,60 @@ bool MoveAlgo::tryStartTraversalRoll(bool running) {
   return true;
   }
 
+// To the point of the trajectory with a sweep. The trajectory rounds the corner of the obstacle; from close to its front
+// that way is not free, and then it goes by the two legs that were tested at the start: up and over, over and down.
+void MoveAlgo::followTraversal(const Vec3& target) {
+  DynamicWorld::CollisionTest hit;
+  const Vec3 from = npc.physic.position();
+  if(npc.physic.testMove(target, from, hit)) {
+    npc.setPosition(target);
+    return;
+    }
+  const Vec3 corner = target.y > from.y ? Vec3(from.x, target.y, from.z) : Vec3(target.x, from.y, target.z);
+  if(!npc.physic.testMove(corner, from, hit))
+    return;
+  npc.setPosition(npc.physic.testMove(target, corner, hit) ? target : corner);
+  }
+
+// The ledge is where the climb found it. Of no matter once the hands have left the fence they vaulted.
+bool MoveAlgo::holdsLedge(float u) const {
+  constexpr float Tolerance = 15.f;
+  const auto& plan = traversal->plan;
+  if(plan.kind == TraversalSignal::Kind::Vault && u > plan.handOut)
+    return true;
+  return npc.world().physic()->landRay(plan.frontLedge + Vec3(0.f, Tolerance, 0.f), 2.f * Tolerance).hasCol;
+  }
+
+// Let go in the middle: stand if the feet are on something, else fall from here. The jump is spent, no other in the air.
+void MoveAlgo::releaseTraversal(bool ledge) {
+  constexpr float Standing = 10.f;
+  constexpr float PushOff  = 0.1f; // cm/ms
+  const auto kind = traversal->plan.kind;
+  const auto back = traversal->plan.approachDir * -PushOff;
+  const auto pos  = npc.physic.position();
+  const bool land = npc.world().physic()->landRay(pos + Vec3(0.f, Standing, 0.f), 2.f * Standing).hasCol;
+  cancelTraversal();
+  clearSpeed();
+  setState(land ? Run : InAir);
+  // Off the edge with the hands: falling straight down the body would catch on it at speed and be thrown metres away.
+  if(!land && ledge)
+    fallSpeed = back;
+  const auto anim = land ? Npc::Anim::Idle : Npc::Anim::Fall;
+  if(!npc.setAnim(anim)) {
+    npc.stopAnim(""); // a clip of the climb that does not let another in
+    npc.setAnim(anim);
+    }
+  npc.setAnimRotate(0);
+  if(Bench::isActive()) {
+    const auto who = Bench::who(&npc);
+    char buf[192];
+    std::snprintf(buf, sizeof(buf), "traversal_release %.*s: kind %s %s at (%.1f, %.1f, %.1f) stands %d",
+                  int(who.size()), who.data(), TraversalSignal::kindName(kind), ledge ? "blocked" : "no_ledge",
+                  double(pos.x), double(pos.y), double(pos.z), int(land));
+    Bench::note(buf);
+    }
+  }
+
 void MoveAlgo::tickTraversal(uint64_t dt) {
   if(!traversal || !traversal->active)
     return;
@@ -473,7 +534,14 @@ void MoveAlgo::tickTraversal(uint64_t dt) {
     } else {
     // Smooth C1 Motion Warping of root position (zero final teleport!).
     const Vec3 warped = TraversalSignal::warpPosition(plan, u);
-    npc.setPosition(warped);
+    followTraversal(warped);
+    // An ordinary climb from close to the front is up to 9 cm behind the trajectory while the body rises.
+    constexpr float MaxLag = 30.f;
+    const bool      ledge  = holdsLedge(u);
+    if(!ledge || (warped - npc.physic.position()).quadLength() > MaxLag * MaxLag) {
+      releaseTraversal(ledge);
+      return;
+      }
 
     // Update external FrontLedge hand support targets for Reach v2.
     const float yaw = npc.rotationRad();
@@ -482,12 +550,9 @@ void MoveAlgo::tickTraversal(uint64_t dt) {
     }
 
   if(u >= 1.f) {
-    const bool isRoll   = (plan.kind == TraversalSignal::Kind::RollForward);
-    const Vec3 finalPos = isRoll ? npc.physic.position() : plan.endPos;
+    const Vec3 finalPos = npc.physic.position();
     const bool exitRun  = plan.exitRunning;
     const auto kind     = plan.kind;
-    if(!isRoll)
-      npc.setPosition(finalPos);
     cancelTraversal();
     setState(Run);
     if(exitRun)

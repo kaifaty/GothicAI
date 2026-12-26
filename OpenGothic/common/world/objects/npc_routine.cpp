@@ -5,6 +5,7 @@
 
 #include "asset/activitydefinitions.h"
 #include "game/bodycontroller.h"
+#include "game/gamehost.h"
 #include "game/npckeys.h"
 #include "world/objects/interactive.h"
 #include "world/waymatrix.h"
@@ -45,6 +46,7 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
     return true;
     }
 
+  const bool wasDead = isDead();
   clearAiQueue();
   // The last point commands have drained. A new row at the same post inherits its lock.
   if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || wp!=hnpc->wp)
@@ -52,11 +54,8 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
   if(!wp.empty())
     hnpc->wp = wp;
 
-  {
-    // ZS_GotoBed -> ZS_Sleep relie on clean state
-    for(size_t i=0; i<PERC_Count; ++i)
-      setPerceptionDisable(PercType(i));
-  }
+  // ZS_GotoBed -> ZS_Sleep relie on clean state
+  clearPerceptions();
 
   if(wp=="TOT" && aiPolicy!=NpcProcessPolicy::Player && aiPolicy!=NpcProcessPolicy::AiNormal) {
     // workaround for Pedro removal script
@@ -85,14 +84,19 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
   refreshAiStateStatus();
   if(hasRestingBodyActivity())
     owner.noteNpcCellChange(*this);
-  if(bodyTraceRecord.id!=0 && !bodyTraceEntered && isDead())
-    bodyTraceEntered = true; // a deferred ZS_Dead has started: a later death is a new one
+  if(bodyBlood && bodyBlood->trace.id!=0 && !bodyBlood->traceEntered && isDead())
+    bodyBlood->traceEntered = true; // a deferred ZS_Dead has started: a later death is a new one
+  if(!wasDead && isDead() && GameHost::inst().loadState()==GameHost::LoadState::Idle)
+    GameHost::inst().emitNpcDied(*this,lastHit);
   return true;
   }
 
 void Npc::setBodyTrace(BodyTrace trace) {
-  bodyTraceRecord  = std::move(trace);
-  bodyTraceEntered = bodyTraceRecord.id!=0 && isDead();
+  if(trace.id==0 && !bodyBlood)
+    return;
+  auto& bb = ensureBodyBlood();
+  bb.trace        = std::move(trace);
+  bb.traceEntered = bb.trace.id!=0 && isDead();
   }
 
 void Npc::clearState(bool noFinalize) {
@@ -218,7 +222,7 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
     return "native_target";
   if(!go2.empty())
     return "native_navigation";
-  if(isAiBusy() || aiQueueOverlay.size()!=0)
+  if(isAiBusy() || hasAiQueueOverlay())
     return "native_ai_busy";
   if(!outputPipe->isFinished())
     return "native_output";
@@ -288,18 +292,18 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
      simpleMovement.active!=usesGraphMovement() || mvAlgo.state()!=MoveAlgo::Run ||
      needsLayerPoseUpdate() || visual.pose().hasLayerTickWork() ||
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
-     itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
-     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
+     physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
   const auto& attributes = hnpc->attribute;
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   if(currentInteract!=nullptr && owner.isInSfxRange(position())) {
@@ -313,7 +317,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
     if(nonlethalTarget!=size_t(-1) || aniWaitTime>=now || outWaitTime>now || !visual.pose().hasAnim() ||
        weaponState()!=WeaponState::NoWeapon || !isHuman() || isDead() ||
        (hnpc->type!=NpcType::AMBIENT && hnpc->type!=NpcType::MAIN) || isExternalControl() ||
-       isAiBusy() || aiQueueOverlay.size()!=0 || !outputPipe->isFinished())
+       isAiBusy() || hasAiQueueOverlay() || !outputPipe->isFinished())
       return false;
     const bool furnHold = currentInteract!=nullptr && societyFurnitureHold();
     if(currentInteract!=nullptr && !furnHold)
@@ -338,7 +342,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
     aiState.loopNextTime = now + perceptionTimeClampt();
   // These cursors normally advance even when there are no events or healing.
   lastEventTime = now;
-  foodPoolTick = now;
+  syncFoodPoolTick(now);
   headInput.reset();
   if(!standalone)
     owner.recordSocietyEarlyTick(*this);
@@ -350,7 +354,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
      activityEvents.activity!=nullptr || !aiState.started ||
      !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
      currentTarget!=nullptr || !go2.empty() ||
-     aiQueue.size()!=0 || aiQueueOverlay.size()!=0 || externalCtrl ||
+     aiQueue.size()!=0 || hasAiQueueOverlay() || externalCtrl ||
      isDead() || isDown() || isInAir() || hasNativeCombatActivity() ||
      weaponState()!=WeaponState::NoWeapon || !outputPipe->isFinished())
     return false;
@@ -409,14 +413,14 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
      simpleMovement.active!=usesGraphMovement() || mvAlgo.state()!=MoveAlgo::Run ||
      !visual.pose().hasAnim() || needsLayerPoseUpdate() || visual.pose().hasLayerTickWork() ||
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
-     itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
-     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
+     physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
-  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+  if(meleeCombat && !meleeCombat->recentHits.empty() && now-meleeCombat->recentHits.back().second<=NpcSimTick::MaxPeriodMs)
     return false;
 
   if(animationLodPinned(sleepBed) || (sleepBed && !canPauseDistantPose(0)))
@@ -426,7 +430,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   const auto gameNow = owner.time();
@@ -443,7 +447,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
   if(loopDue)
     aiState.loopNextTime = now + perceptionTimeClampt();
   lastEventTime = now;
-  foodPoolTick  = now;
+  syncFoodPoolTick(now);
   headInput.reset();
   return true;
   }
@@ -452,7 +456,7 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
   if(!isMonster() || aiPolicy!=NpcProcessPolicy::AiFar2 || !routines.empty() ||
      activityEvents.activity!=nullptr || !aiState.started || !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
      currentTarget!=nullptr || currentInteract!=nullptr || !go2.empty() ||
-     aiQueue.size()!=0 || aiQueueOverlay.size()!=0 || externalCtrl ||
+     aiQueue.size()!=0 || hasAiQueueOverlay() || externalCtrl ||
      isDead() || isDown() || isInAir() || hasNativeCombatActivity() || !outputPipe->isFinished())
     return false;
 
@@ -497,21 +501,21 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
      BodyController::owns(*this) || NpcKeys::enabled(*this) || mvAlgo.state()!=MoveAlgo::Run ||
      !visual.pose().hasAnim() || needsLayerPoseUpdate() || visual.pose().hasLayerTickWork() ||
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
-     itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
-     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
-     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
-     meleeAiSpecial!=MeleeAi::Special::None)
+     hasPendingItemUse() || hasActiveFoodPool() || castLevel!=CS_NoCast || peeStream ||
+     physicsNoiseUntilTime()!=0 || isPhysicsInvestigating() ||
+     hasBodyImpactPending() || isLiveRagdollFall() ||
+     hasMeleePostureValue() || isMeleeStunned() || hasMeleeChargeActive() ||
+     hasMeleeAiSpecial())
     return false;
 
-  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+  if(meleeCombat && !meleeCombat->recentHits.empty() && now-meleeCombat->recentHits.back().second<=NpcSimTick::MaxPeriodMs)
     return false;
 
   const auto& attributes = hnpc->attribute;
   if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
      (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
      (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
-     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+     hasActiveStaminaDrain())
     return false;
 
   const auto gameNow = owner.time();
@@ -528,7 +532,7 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
     }
 
   lastEventTime = now;
-  foodPoolTick  = now;
+  syncFoodPoolTick(now);
   headInput.reset();
   windowEnd = std::min(aiState.eTime,*end);
   return true;

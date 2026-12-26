@@ -85,6 +85,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
     void     onMove() override;
     void     onCollide(asset::MaterialGroup matId) override;
     bool     onCollide(Npc& other) override;
+    bool     meetsPrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to, float& distance) const override;
     bool     onCollidePrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to) override;
 
   private:

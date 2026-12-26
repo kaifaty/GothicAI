@@ -1,8 +1,10 @@
 #include "residentdistrict_internal.h"
 
 #include "frameprofile.h"
+#include "game/serialize.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <queue>
@@ -77,6 +79,8 @@ void ResidentDistrict::updateBorderDue(uint32_t residentId, Society::Time dueAt)
     plan.borderDueHandle = borderDue.push(dueAt,residentId,residentId);
   }
 
+// Takes the journey and the awaited return of a resident out with their events; it no longer counts as away for the
+// migration stream that sent it.
 void ResidentDistrict::cancelJourney(uint32_t residentId) {
   uint32_t streamIdx = Society::NoNpc;
   if(auto it = activeJourneys.find(residentId); it!=activeJourneys.end()) {
@@ -256,47 +260,28 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
   if(id>=totalResidents || targetRegIdx>=regions.size() || isDeadResident(id))
     return false;
 
-  // Clear any pending autonomous return if a new journey is starting.
-  if(auto itRet = pendingReturns.find(id); itRet!=pendingReturns.end()) {
-    if(itRet->second.returnDueHandle!=DueHeap::InvalidHandle)
-      returnDue.erase(itRet->second.returnDueHandle);
-    if(streamIdx==Society::NoNpc && itRet->second.streamIndex<streams.size() &&
-       streams[itRet->second.streamIndex].awayCount>0)
-      --streams[itRet->second.streamIndex].awayCount;
-    pendingReturns.erase(itRet);
-    }
-
-  // Clear any previous borderDue entry before replacing the journey plan.
-  if(auto itOld = activeJourneys.find(id); itOld!=activeJourneys.end()) {
-    if(itOld->second.borderDueHandle!=DueHeap::InvalidHandle) {
-      borderDue.erase(itOld->second.borderDueHandle);
-      itOld->second.borderDueHandle = DueHeap::InvalidHandle;
-      }
-    itOld->second.borderDueAt = std::numeric_limits<Society::Time>::max();
-    }
-
-  auto loc = currentLocate(id);
+  // The route is found before anything of the previous journey is touched: a refused order changes nothing.
+  // A resident between two regions goes on from the one it arrives in.
+  const auto loc = currentLocate(id);
+  uint32_t fromReg = loc.regionIndex;
   if(loc.inTransit) {
-    auto itTr = inTransitById.find(id);
+    const auto itTr = inTransitById.find(id);
     if(itTr==inTransitById.end())
       return false;
-    const uint32_t landingReg = links[itTr->second.linkIndex].toRegion;
-    std::vector<uint32_t> path;
-    if(landingReg!=targetRegIdx) {
-      path = shortestLinkPath(landingReg,targetRegIdx);
-      if(path.empty())
-        return false;
-      }
+    fromReg = links[itTr->second.linkIndex].toRegion;
+    }
+  std::vector<uint32_t> path;
+  if(fromReg!=targetRegIdx) {
+    path = shortestLinkPath(fromReg,targetRegIdx);
+    if(path.empty())
+      return false;
+    }
+  cancelJourney(id);
+
+  if(loc.inTransit) {
     activeJourneys[id] = {targetRegIdx,targetPt,std::move(path),0,dwellSec,streamIdx,
                           std::numeric_limits<Society::Time>::max()};
     return true;
-    }
-
-  std::vector<uint32_t> path;
-  if(loc.regionIndex!=targetRegIdx) {
-    path = shortestLinkPath(loc.regionIndex,targetRegIdx);
-    if(path.empty())
-      return false;
     }
 
   Region& curR = *loc.region;
@@ -335,8 +320,6 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
     activeJourneys[id] = {targetRegIdx,targetPt,std::move(path),0,dwellSec,streamIdx,
                           std::numeric_limits<Society::Time>::max()};
     updateBorderDue(id,due);
-    } else {
-    activeJourneys.erase(id);
     }
 
   curR.due = curR.nextMassDeadline(nowSec);
@@ -458,7 +441,7 @@ void ResidentDistrict::configureMigration(const World& owner, double ratePerHour
   recomputeNextWake();
   }
 
-void ResidentDistrict::tickMigrations(Society::Time now) {
+void ResidentDistrict::tickMigrations(Society::Time now, bool depart) {
   // Phase 1: Automatic returns home for visitors whose dwell time expired.
   std::vector<uint32_t> dueReturns;
   std::vector<std::pair<Society::Time,uint32_t>> deferredReturns;
@@ -526,6 +509,9 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
     else if(entry.streamIndex<streams.size() && streams[entry.streamIndex].awayCount>0)
       --streams[entry.streamIndex].awayCount;
     }
+
+  if(!depart)
+    return;
 
   // Phase 2: Scheduled autonomous departures from migration streams (bounded per tick).
   constexpr size_t MaxStreamFiresPerTick = 4;
@@ -624,12 +610,51 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
     }
   }
 
-void ResidentDistrict::flushBorders(Society::Time now) {
+// The clock went from `from` to `now` at once. Who is on a journey, awaited home or between two regions goes on in the
+// meantime: every border, arrival and return happens at its own time and in order, as with a ticking clock. New
+// departures of the streams are not made up for (resyncMigrationStreams).
+void ResidentDistrict::replayTravel(Society::Time from, Society::Time now) {
+  const auto nextEvent = [&] {
+    Society::Time t = std::numeric_limits<Society::Time>::max();
+    for(const auto* heap:{&borderDue,&transitDue,&returnDue})
+      if(!heap->empty())
+        t = std::min(t,heap->topTime());
+    return t;
+    };
+  if(nextEvent()>=now)
+    return;
+  syncBgWave();
+  waitAllPrepCopies();
+
+  std::vector<uint8_t> involved;
+  for(Society::Time next=nextEvent(); next<now; next=nextEvent()) {
+    const Society::Time t = std::max(next,from);
+    std::fill(involved.begin(),involved.end(),uint8_t(0));
+    collectBorderDueRegions(t,involved);
+    for(uint32_t ri=0; ri<involved.size(); ++ri) {
+      if(involved[ri]==0)
+        continue;
+      Region& r = *regions[ri];
+      discardRegionPrepared(r);
+      while(r.due<=t) { // the mass shifts on the way, as the ticks publish them: a stream's resident waits them out
+        if(r.front->sim.s.now<r.due)
+          r.front->advance(r.due);
+        r.front->collectMassArrivals();
+        r.due = r.nextMassDeadline(r.due);
+        }
+      r.refreshCache();
+      syncRegionHeaps(r);
+      }
+    flushBorders(t,false);
+    }
+  }
+
+void ResidentDistrict::flushBorders(Society::Time now, bool depart) {
   if(!hasDueBorderWork(now))
     return;
 
   const auto start = Clock::now();
-  tickMigrations(now);
+  tickMigrations(now,depart);
 
   struct ReadyDeparture {
     Society::Time tCross;
@@ -910,4 +935,169 @@ void ResidentDistrict::flushBorders(Society::Time now) {
   last.borderNs      = elapsed;
   last.maxBorderNs   = std::max(last.maxBorderNs,elapsed);
   last.totalBorderNs += elapsed;
+  }
+
+void ResidentDistrict::saveTravel(Serialize& out, bool socialTransit) const {
+  out.write(uint32_t(links.size()));
+  for(const auto& lk:links)
+    out.write(lk.fromRegion,lk.fromPoint,lk.toRegion,lk.toPoint,uint64_t(lk.transitSec));
+  out.write(uint64_t(totalMigrations),uint32_t(migrated.size()));
+  std::vector<uint32_t> sortedIds;
+  sortedIds.reserve(migrated.size());
+  for(const auto& [id,_]:migrated)
+    sortedIds.push_back(id);
+  std::sort(sortedIds.begin(),sortedIds.end());
+  for(uint32_t id:sortedIds) {
+    const auto& loc = migrated.at(id);
+    out.write(id,loc.region,loc.slot,loc.inTransit);
+    }
+
+  sortedIds.clear();
+  sortedIds.reserve(activeJourneys.size());
+  for(const auto& [id,_]:activeJourneys)
+    sortedIds.push_back(id);
+  std::sort(sortedIds.begin(),sortedIds.end());
+  out.write(uint32_t(sortedIds.size()));
+  for(uint32_t id:sortedIds) {
+    const auto& plan = activeJourneys.at(id);
+    out.write(id,plan.targetRegion,plan.targetPoint,plan.nextHop,uint32_t(plan.linkPath.size()));
+    for(uint32_t li:plan.linkPath)
+      out.write(li);
+    out.write(uint64_t(plan.returnDwellSec),plan.streamIndex);
+    }
+
+  sortedIds.clear();
+  sortedIds.reserve(inTransitById.size());
+  for(const auto& [id,_]:inTransitById)
+    sortedIds.push_back(id);
+  std::sort(sortedIds.begin(),sortedIds.end());
+  out.write(uint32_t(sortedIds.size()));
+  for(uint32_t id:sortedIds) {
+    const auto& tr = inTransitById.at(id);
+    const auto& tv = tr.traveler;
+    out.write(uint64_t(tr.arriveAt),tr.residentId,tr.linkIndex,
+              tv.residentId,tv.guild,std::bit_cast<uint32_t>(tv.walkCmPerS),
+              tv.goalState,tv.flags,tv.needMask,tv.needCount,tv.noiseSeed);
+    for(size_t k=0; k<tv.baseDecay.size(); ++k)
+      out.write(std::bit_cast<uint32_t>(tv.baseDecay[k]));
+    for(size_t k=0; k<tv.needLevel.size(); ++k)
+      out.write(std::bit_cast<uint64_t>(tv.needLevel[k]));
+    if(socialTransit)
+      out.write(Society::serializeTravelerSocial(tv));
+    }
+
+  out.write(uint64_t(totalAutoDepartures),uint64_t(totalAutoReturns));
+  sortedIds.clear();
+  sortedIds.reserve(pendingReturns.size());
+  for(const auto& [id,_]:pendingReturns)
+    sortedIds.push_back(id);
+  std::sort(sortedIds.begin(),sortedIds.end());
+  out.write(uint32_t(sortedIds.size()));
+  for(uint32_t id:sortedIds) {
+    const auto& ret = pendingReturns.at(id);
+    out.write(id,uint64_t(ret.returnAt),ret.streamIndex);
+    }
+  out.write(uint32_t(streams.size()));
+  for(const auto& st:streams) {
+    out.write(st.fromRegion,st.targetRegion,st.targetPoint,st.prefix,
+              uint64_t(st.intervalSec),uint64_t(st.dwellMinSec),uint64_t(st.dwellMaxSec),
+              st.minHour,st.maxHour,st.maxAway,st.awayCount,uint64_t(st.nextAt),st.rngState);
+    }
+  }
+
+void ResidentDistrict::loadTravel(Serialize& in, bool socialTransit) {
+  uint32_t linkCount = 0;
+  in.read(linkCount);
+  links.resize(linkCount);
+  for(uint32_t k=0; k<linkCount; ++k) {
+    uint64_t transitSec = 0;
+    auto& lk = links[k];
+    in.read(lk.fromRegion,lk.fromPoint,lk.toRegion,lk.toPoint,transitSec);
+    lk.transitSec = Society::Time(transitSec);
+    if(lk.fromRegion>=regions.size() || lk.toRegion>=regions.size())
+      throw std::runtime_error("invalid border link in checkpoint");
+    }
+  uint64_t migTotal = 0;
+  uint32_t migCount = 0;
+  in.read(migTotal,migCount);
+  totalMigrations = size_t(migTotal);
+  for(uint32_t k=0; k<migCount; ++k) {
+    uint32_t id = 0;
+    MigratedLoc loc;
+    in.read(id,loc.region,loc.slot,loc.inTransit);
+    if(id>=totalResidents || loc.region>=regions.size())
+      throw std::runtime_error("invalid migrated resident in checkpoint");
+    migrated[id] = loc;
+    }
+  uint32_t journeyCount = 0;
+  in.read(journeyCount);
+  for(uint32_t k=0; k<journeyCount; ++k) {
+    uint32_t id = 0, hopCount = 0;
+    JourneyPlan plan;
+    in.read(id,plan.targetRegion,plan.targetPoint,plan.nextHop,hopCount);
+    plan.linkPath.resize(hopCount);
+    for(uint32_t h=0; h<hopCount; ++h)
+      in.read(plan.linkPath[h]);
+    uint64_t dwell = 0;
+    in.read(dwell,plan.streamIndex);
+    plan.returnDwellSec = Society::Time(dwell);
+    activeJourneys[id] = std::move(plan);
+    }
+  uint32_t trCount = 0;
+  in.read(trCount);
+  for(uint32_t k=0; k<trCount; ++k) {
+    TransitEntry tr;
+    auto& tv = tr.traveler;
+    uint64_t arriveAt = 0;
+    uint32_t walkBits = 0;
+    in.read(arriveAt,tr.residentId,tr.linkIndex,
+            tv.residentId,tv.guild,walkBits,
+            tv.goalState,tv.flags,tv.needMask,tv.needCount,tv.noiseSeed);
+    tr.arriveAt   = Society::Time(arriveAt);
+    tv.walkCmPerS = std::bit_cast<float>(walkBits);
+    for(size_t j=0; j<tv.baseDecay.size(); ++j) {
+      uint32_t bits = 0;
+      in.read(bits);
+      tv.baseDecay[j] = std::bit_cast<float>(bits);
+      }
+    for(size_t j=0; j<tv.needLevel.size(); ++j) {
+      uint64_t bits = 0;
+      in.read(bits);
+      tv.needLevel[j] = std::bit_cast<double>(bits);
+      }
+    if(socialTransit) {
+      std::string payload;
+      in.read(payload);
+      Society::deserializeTravelerSocial(tv,payload);
+      }
+    if(tr.linkIndex>=links.size())
+      throw std::runtime_error("invalid transit link in checkpoint");
+    inTransitById[tr.residentId] = std::move(tr);
+    }
+  uint64_t autoDep = 0, autoRet = 0;
+  uint32_t retCount = 0;
+  in.read(autoDep,autoRet,retCount);
+  totalAutoDepartures = size_t(autoDep);
+  totalAutoReturns    = size_t(autoRet);
+  for(uint32_t k=0; k<retCount; ++k) {
+    uint32_t id = 0, streamIdx = Society::NoNpc;
+    uint64_t retAt = 0;
+    in.read(id,retAt,streamIdx);
+    pendingReturns[id] = {Society::Time(retAt),streamIdx};
+    }
+  uint32_t streamCount = 0;
+  in.read(streamCount);
+  streams.resize(streamCount);
+  for(uint32_t k=0; k<streamCount; ++k) {
+    auto& st = streams[k];
+    uint64_t intSec = 0, dMin = 0, dMax = 0, nextAt = 0;
+    in.read(st.fromRegion,st.targetRegion,st.targetPoint,st.prefix,
+            intSec,dMin,dMax,st.minHour,st.maxHour,st.maxAway,st.awayCount,nextAt,st.rngState);
+    st.intervalSec = Society::Time(intSec);
+    st.dwellMinSec = Society::Time(dMin);
+    st.dwellMaxSec = Society::Time(dMax);
+    st.nextAt      = Society::Time(nextAt);
+    if(st.fromRegion>=regions.size())
+      throw std::runtime_error("invalid migration stream in checkpoint");
+    }
   }

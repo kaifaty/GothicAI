@@ -330,8 +330,13 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
 
 const NativeBaseCatalog::Constant* NativeBaseCatalog::findConstant(const Selection& selection,std::string_view name) {
   const auto& constants=selection.constants;
+  if(constants.empty())
+    return nullptr;
   if(const auto it=constants.find(name); it!=constants.end())
     return &it->second;
+  const auto hasLower = [](unsigned char c) { return std::islower(c)!=0; };
+  if(std::ranges::none_of(name,hasLower))
+    return nullptr;
   std::string upper(name);
   std::ranges::transform(name,upper.begin(),[](unsigned char c) { return char(std::toupper(c)); });
   const auto it=constants.find(upper);

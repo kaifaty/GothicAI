@@ -1,7 +1,9 @@
 #include "world.h"
+#include "definitionjson.h"
 
 #include "graphics/clothgpu.h"
 #include "graphics/clothgpu_armor.h"
+#include "graphics/clothgpu_capes.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/worldview.h"
 #include "physics/elementalfield.h"
@@ -14,13 +16,9 @@
 #include <unordered_map>
 #include <vector>
 
-// Live world ClothGpu binding (RPG layer): automatically attaches GPU XPBD capes to
-// nearby humans wearing cloaked Gothic armors (Paladins, Fire/Water Mages, Xardas,
-// Seekers, Militia officers, Dragon Hunters, Rangers, Nobles, Heavy Mercenaries).
-// Zero cost when ClothGpuCfg::enabled() == false or no cloaked NPCs are within 75 m.
 namespace {
 
-constexpr uint32_t kMaxLiveCapes = 128u;
+constexpr size_t   kMaxLiveCapes = 128u;
 constexpr float    kMaxRangeCm   = ClothGpuCfg::FadeEndM * 100.f; // 7500 cm
 
 using Tempest::Matrix4x4;
@@ -161,32 +159,60 @@ void updateLiveNpcCape(const Npc& npc, ClothGpu::Item& item, const ElementalFiel
     }
   }
 
-bool resolveNpcCapeDesc(World& world, Npc& npc, size_t& outArmorClsId, ClothGpuCfg::ClothDesc& outDesc) {
-  outArmorClsId = 0u;
+using Capes = std::unordered_map<size_t, ClothGpuCfg::ClothDesc>;
+
+Capes loadCapes() {
+  Capes result;
+  if(Resources::isStandaloneMode() || Resources::baseDir().empty())
+    return result;
+  const auto file = Resources::baseDir() / "definitions" / "armor-capes.json";
+  if(!std::filesystem::exists(file))
+    return result;
+  using namespace DefinitionJson;
+  const auto doc = read(file);
+  require(doc.IsArray(), "expected armor profiles");
+  auto number = [](const Json& value) {
+    require(value.IsNumber() && std::isfinite(value.GetFloat()), "invalid cape parameter");
+    return value.GetFloat();
+    };
+  auto color = [&](const Json& v) {
+    require(v.IsArray() && v.Size()==4, "expected cape color");
+    return Tempest::Vec4(number(v[0]), number(v[1]), number(v[2]), number(v[3]));
+    };
+  for(const auto& row : doc.GetArray()) {
+    const auto preset = integer(at(row,"preset"));
+    require(preset>=0 && preset<=int(ClothGpuCfg::Preset::HeavyCape), "invalid cape preset");
+    auto desc = ClothGpuCfg::presetDesc(ClothGpuCfg::Preset(preset));
+    desc.widthTop  = number(at(row,"top"));
+    desc.widthBot  = number(at(row,"bottom"));
+    desc.height    = number(at(row,"height"));
+    desc.colorMain = color(at(row,"main"));
+    desc.colorTrim = color(at(row,"trim"));
+    const auto& id = at(row,"item");
+    require(id.IsUint() && desc.widthTop>0 && desc.widthBot>0 && desc.height>0 &&
+            result.emplace(id.GetUint(),desc).second, "invalid or duplicate armor cape");
+    }
+  return result;
+  }
+
+// The cape of what the npc wears now, none when it has to go without.
+const ClothGpuCfg::ClothDesc* capeOf(const Capes& capes, Npc& npc, size_t& armorClsId) {
   if(!npc.isHuman() || npc.isDead() || npc.isDown() || npc.isSwim() || npc.isDive())
-    return false;
-  Item* ar = npc.currentArmor();
+    return nullptr;
+  const Item* ar = npc.currentArmor();
   if(ar == nullptr)
-    return false;
-  outArmorClsId = ar->clsId();
-  if(ClothGpuCfg::matchArmorCape(ar->handle().visual_change, outDesc))
-    return true;
-  if(ClothGpuCfg::matchArmorCape(world.rules().symbolName(outArmorClsId), outDesc))
-    return true;
-  return false;
+    return nullptr;
+  armorClsId = ar->clsId();
+  const auto it = capes.find(armorClsId);
+  return it!=capes.end() ? &it->second : nullptr;
   }
 
 } // namespace
 
 struct World::ClothGpuLive final {
-  struct Entry final {
-    size_t         armorClsId = 0u;
-    uint64_t       seenStamp  = 0u;
-    ClothGpu::Item item;
-    };
-  const ClothGpu*                 owner = nullptr;
-  uint64_t                        stamp = 0u;
-  std::unordered_map<Npc*, Entry> entries;
+  const Capes                                   capes = loadCapes();
+  const ClothGpu*                               owner = nullptr;
+  ClothGpuCfg::CapeOwners<Npc,ClothGpu::Item>   live{kMaxLiveCapes};
   };
 
 void World::ClothGpuLiveDeleter::operator()(ClothGpuLive* ptr) const {
@@ -195,86 +221,59 @@ void World::ClothGpuLiveDeleter::operator()(ClothGpuLive* ptr) const {
 
 void World::clearClothGpu() {
   if(clothGpuLive != nullptr)
-    clothGpuLive->entries.clear();
+    clothGpuLive->live.clear();
   }
 
-uint32_t World::liveClothGpuCount() const {
-  return clothGpuLive != nullptr ? uint32_t(clothGpuLive->entries.size()) : 0u;
+World::ClothGpuCapes World::clothGpuCapes() const {
+  if(clothGpuLive == nullptr)
+    return {};
+  const auto& live = clothGpuLive->live;
+  return {uint32_t(live.wearers()), uint32_t(live.size()), live.contains(player())};
   }
 
 void World::tickClothGpu(uint64_t /*dt*/) {
   auto* cg = (wview != nullptr) ? wview->clothGpuRenderer() : nullptr;
   if(cg == nullptr || !ClothGpuCfg::enabled()) {
-    if(clothGpuLive != nullptr && !clothGpuLive->entries.empty())
-      clothGpuLive->entries.clear();
+    clearClothGpu();
     return;
     }
 
   if(clothGpuLive == nullptr)
     clothGpuLive.reset(new ClothGpuLive());
+  auto& live = clothGpuLive->live;
   if(clothGpuLive->owner != cg) {
-    clothGpuLive->entries.clear();
+    live.clear();
     clothGpuLive->owner = cg;
     }
+  if(clothGpuLive->capes.empty())
+    return;
 
-  const uint64_t stamp = ++clothGpuLive->stamp;
-  const Npc*     pl    = player();
-  const Vec3     obs   = pl != nullptr ? pl->position() : Vec3();
-  const float    maxR2 = kMaxRangeCm * kMaxRangeCm;
-  const auto*    elem  = &wview->elementalField();
+  Npc*        pl   = player();
+  const Vec3  obs  = pl != nullptr ? pl->position() : Vec3();
+  const auto* elem = &wview->elementalField();
 
-  auto processNpc = [&](Npc* npc) {
-    if(npc == nullptr)
-      return;
-    if(pl != nullptr && npc != pl) {
-      const Vec3 d = npc->position() - obs;
-      if(d.x * d.x + d.z * d.z > maxR2)
+  live.begin();
+  auto ask = [&](Npc& npc) {
+    float dist2 = 0.f;
+    if(pl != nullptr && &npc != pl) {
+      const Vec3 d = npc.position() - obs;
+      dist2 = d.x * d.x + d.z * d.z;
+      if(dist2 > kMaxRangeCm * kMaxRangeCm)
         return;
       }
-
-    size_t                 armorClsId = 0u;
-    ClothGpuCfg::ClothDesc desc;
-    if(!resolveNpcCapeDesc(*this, *npc, armorClsId, desc))
-      return;
-
-    const float backOff = (desc.preset == ClothGpuCfg::Preset::SilkCape) ? 21.f : 18.f;
-    auto it = clothGpuLive->entries.find(npc);
-    if(it != clothGpuLive->entries.end()) {
-      if(it->second.armorClsId != armorClsId || it->second.item.isEmpty()) {
-        it->second.item       = cg->add(desc, Matrix4x4::mkIdentity());
-        it->second.armorClsId = armorClsId;
-        }
-      it->second.seenStamp = stamp;
-      if(!it->second.item.isEmpty())
-        updateLiveNpcCape(*npc, it->second.item, elem, backOff);
-      return;
-      }
-
-    if(clothGpuLive->entries.size() >= kMaxLiveCapes)
-      return;
-
-    ClothGpuLive::Entry e;
-    e.armorClsId = armorClsId;
-    e.seenStamp  = stamp;
-    e.item       = cg->add(desc, Matrix4x4::mkIdentity());
-    if(!e.item.isEmpty()) {
-      updateLiveNpcCape(*npc, e.item, elem, backOff);
-      clothGpuLive->entries.emplace(npc, std::move(e));
-      }
+    size_t armorClsId = 0u;
+    if(const auto* desc = capeOf(clothGpuLive->capes, npc, armorClsId))
+      live.ask(npc, armorClsId, *desc, dist2, &npc == pl);
     };
+  if(pl != nullptr)
+    ask(*pl);
+  for(Npc* npc : wobj.npcNearList())
+    if(npc != nullptr && npc != pl)
+      ask(*npc);
 
-  if(Npc* hero = player(); hero != nullptr)
-    processNpc(hero);
-  for(Npc* npc : wobj.npcNearList()) {
-    if(npc != pl)
-      processNpc(npc);
-    }
-
-  // Release capes for NPCs that left range, died, swam, unequipped armor, or were destroyed.
-  for(auto it = clothGpuLive->entries.begin(); it != clothGpuLive->entries.end();) {
-    if(it->second.seenStamp != stamp)
-      it = clothGpuLive->entries.erase(it);
-    else
-      ++it;
-    }
+  live.settle(
+    [&](const ClothGpuCfg::ClothDesc& desc) { return cg->add(desc, Matrix4x4::mkIdentity()); },
+    [&](Npc& npc, ClothGpu::Item& item, const ClothGpuCfg::ClothDesc& desc) {
+      updateLiveNpcCape(npc, item, elem, desc.preset == ClothGpuCfg::Preset::SilkCape ? 21.f : 18.f);
+      });
   }

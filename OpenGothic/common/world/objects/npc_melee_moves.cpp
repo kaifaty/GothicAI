@@ -75,7 +75,7 @@ float Npc::staminaMax() const {
   }
 
 float Npc::stamina() const {
-  return meleeStamina.initialized ? std::min(meleeStamina.current,staminaMax()) : staminaMax();
+  return (meleeCombat && meleeCombat->stamina.initialized) ? std::min(meleeCombat->stamina.current,staminaMax()) : staminaMax();
   }
 
 float Npc::staminaFraction() const {
@@ -84,7 +84,7 @@ float Npc::staminaFraction() const {
   }
 
 bool Npc::isStaminaExhausted() const {
-  return hasStamina() && meleeStamina.exhausted;
+  return hasStamina() && meleeCombat && meleeCombat->stamina.exhausted;
   }
 
 float Npc::meleeStunBonus(const Npc& attacker) const {
@@ -102,7 +102,7 @@ MeleeImpact::BackstabKind Npc::meleeBackstabKind(const Npc& attacker) const {
      isDown() || isLiveRagdollFall() || (!isHuman() && !(isMonster() && invent.activeWeapon()==nullptr)))
     return MeleeImpact::BackstabKind::None;
   const bool sleeping = aiState.traits.has(AiStateTraits::Asleep);
-  const bool recentHit = std::any_of(meleeRecentHits.begin(),meleeRecentHits.end(),[&](const auto& hit) {
+  const bool recentHit = meleeCombat && std::any_of(meleeCombat->recentHits.begin(),meleeCombat->recentHits.end(),[&](const auto& hit) {
     return hit.first==&attacker && MeleeImpact::backstabRecentHit(owner.tickCount(),hit.second);
     });
   const bool combat = currentTarget==&attacker && (weaponState()!=WeaponState::NoWeapon || isAttack());
@@ -136,8 +136,9 @@ bool Npc::hasMeleeSuperArmor() const {
   if(hasMeleeBeastPoise())
     return !isDown() && !isLiveRagdollFall() && !isMeleeStunned() &&
            MeleeImpact::beastSize(physicsMass())!=MeleeImpact::BeastSize::Small && visual.pose().isAttackAnim();
+  const bool downStrike = isMeleeDownStrikeActive();
   if(!Settings::physicsFlags().meleeStagger || !isHuman() || isDown() || isLiveRagdollFall() || isMeleeStunned() ||
-     (weaponState()!=WeaponState::W2H && !meleeDownStrike))
+     (weaponState()!=WeaponState::W2H && !downStrike))
     return false;
   const auto* item = invent.activeWeapon();
   if(item==nullptr)
@@ -146,7 +147,7 @@ bool Npc::hasMeleeSuperArmor() const {
   if(mesh==nullptr || mesh->bbox()[0].x>=-4.f)
     throw std::runtime_error("Melee super armor requires a weapon mesh extending along local -X");
   const auto& pose = visual.pose();
-  if(!meleeDownStrike && !pose.isAttackAnim())
+  if(!downStrike && !pose.isAttackAnim())
     return false;
   const float length = -mesh->bbox()[0].x;
   const auto extent = mesh->bbox()[1]-mesh->bbox()[0];
@@ -154,7 +155,7 @@ bool Npc::hasMeleeSuperArmor() const {
   const auto now = owner.tickCount();
   for(size_t i=0, n=pose.combatLayerCount(); i<n; ++i) {
     const auto layer = pose.combatLayer(i,now);
-    if(!layer.sequence->isAttackAnim() && !(meleeDownStrike && isFinishSequence(*layer.sequence)))
+    if(!layer.sequence->isAttackAnim() && !(downStrike && isFinishSequence(*layer.sequence)))
       continue;
     cacheMeleeShadowWindows(layer.sequence,length,normalY);
     const bool effectiveXsoma = pose.usesXsomaSidecars();
@@ -172,9 +173,9 @@ bool Npc::hasMeleeSuperArmor() const {
   }
 
 bool Npc::implIsMeleeStunned() const {
-  if(owner.tickCount()>=meleeStunUntil)
+  if(!meleeCombat || owner.tickCount()>=meleeCombat->stunUntil)
     return false;
-  return meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
+  return meleeCombat->stunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
   }
 
 bool Npc::allowMeleeStunAction(std::string_view action) {
@@ -193,10 +194,11 @@ void Npc::startMeleeStun(Npc& by, std::string_view reason) {
     return;
   interruptItemUse("stagger");
   endMeleeStun("timeout");
-  meleeStunReason = reason;
-  meleeStunUntil = owner.tickCount()+MeleeImpact::stunDuration(reason);
+  auto& mc = ensureMeleeCombat();
+  mc.stunReason = reason;
+  mc.stunUntil = owner.tickCount()+MeleeImpact::stunDuration(reason);
   if(beast)
-    meleePosture.value = 0;
+    mc.posture.value = 0;
   stopMeleeSwing();
   clearGoTo();
   mvAlgo.clearSpeed();
@@ -215,13 +217,14 @@ static float beastStumbleSpeed(const Animation::Sequence& seq, float targetMs) {
 
 void Npc::meleeStunLook(const Npc& by) {
   syncDeferredAnimation();
+  auto& mc = ensureMeleeCombat();
   Vec3 away = position()-by.position();
   away.y = 0;
   away = away.length()>1e-3f ? Vec3::normalize(away) : Vec3(-std::cos(rotationRad()),0,-std::sin(rotationRad()));
   if(!isHuman()) {
     // A beast off balance: its own stagger back, stretched to about 700 ms, trunk and head giving
     // way from the blow; the second beat (tickMeleeStunLook) lurches it forward to the end of the stun.
-    meleeStunBeat = false;
+    mc.stunBeat = false;
     if(auto seq = setAnimAngGet(Anim::StumbleB))
       visual.setLayerSpeed(seq,beastStumbleSpeed(*seq,700.f),owner.tickCount());
     Flinch::Hit hit;
@@ -237,9 +240,9 @@ void Npc::meleeStunLook(const Npc& by) {
   // on the living rig, its motors bringing it into the stagger. T_STUMBLEB lasts 360 ms.
   // Balance lost (posture) is the heavier one over 1.5 s: the trunk gives way lower and the chest
   // is thrown back with the arm, then a second beat (tickMeleeStunLook) catches it forward.
-  const bool  posture      = meleeStunReason=="posture";
+  const bool  posture      = mc.stunReason=="posture";
   constexpr float staggerSpeed = 0.5f;
-  meleeStunBeat = !posture;
+  mc.stunBeat = !posture;
   if(auto seq = setAnimAngGet(Anim::StumbleB))
     visual.setLayerSpeed(seq,staggerSpeed,owner.tickCount());
   const bool physicalStun = Settings::physicsFlags().meleeReactions && living;
@@ -276,27 +279,29 @@ void Npc::tickMeleeStunLook() {
   // Balance lost, second beat: the stagger back runs out (720 ms) and the body lurches forward
   // to catch itself (the original stagger from behind, slowed), instead of standing in the run
   // pose for the rest of the stun. A beast's own stumble fills what is left.
-  if(meleeStunBeat || meleeStunReason!="posture")
+  if(!meleeCombat || meleeCombat->stunBeat || meleeCombat->stunReason!="posture")
     return;
+  auto& mc = *meleeCombat;
   const auto now   = owner.tickCount();
-  const auto start = meleeStunUntil-MeleeImpact::stunDuration("posture");
+  const auto start = mc.stunUntil-MeleeImpact::stunDuration("posture");
   if(now<start+700)
     return;
   constexpr float recoverSpeed = 0.6f;
   auto seq = setAnimAngGet(Anim::StumbleA);
   if(seq==nullptr)
     return; // the stumble back cannot be cut: lurch forward the tick it runs out
-  meleeStunBeat = true;
-  visual.setLayerSpeed(seq,isHuman() ? recoverSpeed : beastStumbleSpeed(*seq,float(meleeStunUntil-now)),now);
+  mc.stunBeat = true;
+  visual.setLayerSpeed(seq,isHuman() ? recoverSpeed : beastStumbleSpeed(*seq,float(mc.stunUntil-now)),now);
   }
 
 void Npc::endMeleeStun(std::string_view reason) {
-  if(meleeStunUntil==0)
+  if(!meleeCombat || meleeCombat->stunUntil==0)
     return;
-  if(meleeStunReason=="posture")
-    meleePosture.recover(owner.tickCount());
-  meleeStunReason.clear();
-  meleeStunUntil = 0;
+  auto& mc = *meleeCombat;
+  if(mc.stunReason=="posture")
+    mc.posture.recover(owner.tickCount());
+  mc.stunReason.clear();
+  mc.stunUntil = 0;
   if(Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"stun_end",owner.tickCount(),
                         "\"reason\":"+Bench::bodyJson(reason));
@@ -305,38 +310,47 @@ void Npc::endMeleeStun(std::string_view reason) {
 void Npc::tickMeleeParry() {
   const auto now = owner.tickCount();
   if(!Settings::physicsFlags().meleeParryAi || !Settings::physicsFlags().meleeParry ||
-     currentTarget==nullptr || isDown() || isLiveRagdollFall() || isMeleeStunned())
-    meleeParadeTiming.reset();
-  const bool stunEnabled = meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
-  if(meleeStunUntil!=0 && (!stunEnabled || now>=meleeStunUntil))
-    endMeleeStun(stunEnabled ? "timeout" : "reset");
+     currentTarget==nullptr || isDown() || isLiveRagdollFall() || isMeleeStunned()) {
+    if(meleeCombat)
+      meleeCombat->paradeTiming.reset();
+    }
+  if(meleeCombat && meleeCombat->stunUntil!=0) {
+    const bool stunEnabled = meleeCombat->stunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
+    if(!stunEnabled || now>=meleeCombat->stunUntil)
+      endMeleeStun(stunEnabled ? "timeout" : "reset");
+    }
   if(!Settings::physicsFlags().meleeParry) {
-    meleeParadeOrigin.reset();
+    if(meleeCombat)
+      meleeCombat->paradeOrigin.reset();
     return;
     }
   if(!isHuman() || isDown() || isLiveRagdollFall())
     return;
   const auto layer = meleeParadeLayer(visual.pose(),now);
-  const bool same = layer && meleeParadeOrigin && layer->origin==*meleeParadeOrigin;
-  if(meleeParadeOrigin && (same ? layer->time-layer->start>=meleeParadeEnd : now>=*meleeParadeOrigin+meleeParadeEnd)) {
-    if(!meleeParadeContact) {
+  if(!layer && (!meleeCombat || !meleeCombat->paradeOrigin))
+    return;
+  const bool same = layer && meleeCombat && meleeCombat->paradeOrigin && layer->origin==*meleeCombat->paradeOrigin;
+  if(meleeCombat && meleeCombat->paradeOrigin &&
+     (same ? layer->time-layer->start>=meleeCombat->paradeEnd : now>=*meleeCombat->paradeOrigin+meleeCombat->paradeEnd)) {
+    if(!meleeCombat->paradeContact) {
       tickMeleeStamina();
       const float cost = hasStamina() ? MeleeParry::WhiffCost : 0.f;
       spendStamina("parade_whiff",cost);
       if(Bench::bodyTracing())
         Bench::bodyEvent(*this,currentTarget,"parade_whiff",now,"\"cost\":"+std::to_string(cost));
       }
-    meleeParadeOrigin.reset();
+    meleeCombat->paradeOrigin.reset();
     }
   // Interrupted parades do not pay a whiff; only a completed defence window does.
-  if(!same)
-    meleeParadeOrigin.reset();
+  if(!same && meleeCombat)
+    meleeCombat->paradeOrigin.reset();
   if(layer) {
     const auto& defWindow = visual.pose().seqData(layer->sequence).defWindow;
-    if(!defWindow.empty() && !meleeParadeOrigin && layer->time-layer->start<defWindow.back()) {
-      meleeParadeOrigin = layer->origin;
-      meleeParadeEnd = defWindow.back();
-      meleeParadeContact = false;
+    if(!defWindow.empty() && !(meleeCombat && meleeCombat->paradeOrigin) && layer->time-layer->start<defWindow.back()) {
+      auto& mc = ensureMeleeCombat();
+      mc.paradeOrigin = layer->origin;
+      mc.paradeEnd = defWindow.back();
+      mc.paradeContact = false;
       }
     }
   }
@@ -347,7 +361,7 @@ void Npc::applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact) {
   const auto layer = meleeParadeLayer(visual.pose(),now);
   if(!layer)
     return;
-  meleeParadeContact = true;
+  ensureMeleeCombat().paradeContact = true;
   const auto elapsed = now-layer->origin;
   const auto talent = hitChance(weaponState()==WeaponState::W2H ? TALENT_2H : TALENT_1H);
   const auto& defWindow = visual.pose().seqData(layer->sequence).defWindow;
@@ -382,25 +396,31 @@ void Npc::applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact) {
 
 void Npc::tickMeleeStamina() {
   if(!hasStamina()) {
-    if(meleeStamina.initialized || meleeStamina.current!=0.f || meleeStamina.exhausted)
-      meleeStamina = {};
+    if(meleeCombat) {
+      auto& st = meleeCombat->stamina;
+      if(st.initialized || st.current!=0.f || st.exhausted)
+        st = {};
+      }
     return;
     }
+  if(!meleeCombat || !meleeCombat->stamina.initialized)
+    return;
+  auto& st = meleeCombat->stamina;
   const int32_t str = hnpc->attribute[ATR_STRENGTH];
-  if(meleeStamina.cachedStrength!=str) {
-    meleeStamina.cachedStrength = str;
-    meleeStamina.cachedMax      = MeleeStamina::maximum(str);
+  if(st.cachedStrength!=str) {
+    st.cachedStrength = str;
+    st.cachedMax      = MeleeStamina::maximum(str);
     }
-  const float    max = meleeStamina.cachedMax;
+  const float    max = st.cachedMax;
   const uint64_t now = owner.tickCount();
-  if(meleeStamina.initialized && !meleeStamina.exhausted && meleeStamina.current==max) {
-    meleeStamina.lastUpdate = now;
+  if(!st.exhausted && st.current==max) {
+    st.lastUpdate = now;
     return;
     }
-  const bool  exhausted  = meleeStamina.exhausted;
+  const bool  exhausted  = st.exhausted;
   const float regenScale = hasStatusEffects() ? owner.statuses().modifiers(this).staminaRegenScale : 1.f;
-  MeleeStamina::recover(meleeStamina,max,now,hasState(BS_PARADE) || isMeleeCharging(),regenScale);
-  if(exhausted && !meleeStamina.exhausted && Bench::bodyTracing())
+  MeleeStamina::recover(st,max,now,hasState(BS_PARADE) || isMeleeCharging(),regenScale);
+  if(exhausted && !st.exhausted && Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"stamina_recovered",now,
                         "\"after\":" + std::to_string(stamina()));
   }
@@ -419,10 +439,20 @@ float Npc::meleeAttackCost() const {
   return MeleeStamina::attackCost(requirement,hitChance(ws==WeaponState::W2H ? TALENT_2H : TALENT_1H));
   }
 
+bool Npc::canActWithStamina(float cost, bool fullCost) const {
+  if(!hasStamina())
+    return true;
+  if(!meleeCombat || !meleeCombat->stamina.initialized) {
+    const float max = staminaMax();
+    return max>0.f && (!fullCost || max>=cost);
+    }
+  return fullCost ? MeleeStamina::canAfford(meleeCombat->stamina,cost,true) :
+                    MeleeStamina::canAct(meleeCombat->stamina,true);
+  }
+
 bool Npc::allowStaminaAction(std::string_view action, float cost, bool fullCost) {
   tickMeleeStamina();
-  const bool allowed = fullCost ? MeleeStamina::canAfford(meleeStamina,cost,hasStamina()) :
-                                  MeleeStamina::canAct(meleeStamina,hasStamina());
+  const bool allowed = canActWithStamina(cost,fullCost);
   if(!allowed && Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"stamina_refused",owner.tickCount(),
                         "\"action\":" + Bench::bodyJson(action) + ",\"after\":" + std::to_string(stamina()));
@@ -432,16 +462,24 @@ bool Npc::allowStaminaAction(std::string_view action, float cost, bool fullCost)
 void Npc::spendStamina(std::string_view action, float cost) {
   if(!hasStamina())
     return;
+  auto& st = ensureMeleeCombat().stamina;
+  const uint64_t now = owner.tickCount();
+  if(!st.initialized) {
+    const int32_t str = hnpc->attribute[ATR_STRENGTH];
+    st.cachedStrength = str;
+    st.cachedMax      = MeleeStamina::maximum(str);
+    MeleeStamina::reset(st,st.cachedMax,now);
+    }
   const float before = stamina();
-  const bool exhausted = meleeStamina.exhausted;
-  MeleeStamina::drain(meleeStamina,cost,owner.tickCount());
+  const bool exhausted = st.exhausted;
+  MeleeStamina::drain(st,cost,now);
   if(!Bench::bodyTracing())
     return;
   const auto fields = "\"action\":" + Bench::bodyJson(action) + ",\"cost\":" + std::to_string(cost) +
                       ",\"before\":" + std::to_string(before) + ",\"after\":" + std::to_string(stamina());
-  Bench::bodyEvent(*this,currentTarget,"stamina_spend",owner.tickCount(),fields);
-  if(!exhausted && meleeStamina.exhausted)
-    Bench::bodyEvent(*this,currentTarget,"stamina_exhausted",owner.tickCount(),fields);
+  Bench::bodyEvent(*this,currentTarget,"stamina_spend",now,fields);
+  if(!exhausted && st.exhausted)
+    Bench::bodyEvent(*this,currentTarget,"stamina_exhausted",now,fields);
   }
 
 void Npc::waitForMeleeStamina(uint64_t dt) {
@@ -452,7 +490,7 @@ void Npc::waitForMeleeStamina(uint64_t dt) {
     }
   stopWalkAnimation();
   implTurnToFai(*currentTarget,dt);
-  if(fghAlgo.isInWRange(*currentTarget,*this,owner.rules())) {
+  if(fightAlgo().isInWRange(*currentTarget,*this,owner.rules())) {
     if(currentTarget->isPrehit()) {
       if(weaponState()==WeaponState::Fist ? blockFist() : blockSword()) {
         implFaiWait(visual.pose().animationTotalTime());
@@ -500,9 +538,9 @@ bool Npc::isMeleeDodgeInvulnerable() const {
   if(!layer || now<layer->origin)
     return false;
   const uint64_t elapsed = now-layer->origin;
-  if(meleeDodgeIFrameEndOverride.has_value() && layer->origin==meleeDodgeOverrideOrigin) {
+  if(meleeCombat && meleeCombat->dodgeIFrameEndOverride.has_value() && layer->origin==meleeCombat->dodgeOverrideOrigin) {
     const auto window = MeleeDodge::invulnerability(layer->move.kind);
-    return elapsed>=window.beginMs && elapsed<=*meleeDodgeIFrameEndOverride;
+    return elapsed>=window.beginMs && elapsed<=*meleeCombat->dodgeIFrameEndOverride;
     }
   return MeleeDodge::invulnerable(layer->move.kind,elapsed);
   }
@@ -515,8 +553,8 @@ MeleeDodge::Guard Npc::meleeGuard(const Npc& attacker) const {
   s.dodgeWindow = isMeleeDodgeInvulnerable();
   s.knockedDown = isLiveRagdollFall();
   s.stunned     = isMeleeStunned();
-  s.jumpBack    = pose.isJumpBack(now) && fghAlgo.isInJumpBackAngle(*this,attacker);
-  s.parade      = pose.isDefence(now) && fghAlgo.isInFocusAngle(*this,attacker);
+  s.jumpBack    = pose.isJumpBack(now) && fightAlgo().isInJumpBackAngle(*this,attacker);
+  s.parade      = pose.isDefence(now) && fightAlgo().isInFocusAngle(*this,attacker);
   s.unblockable = attacker.isMonster() && attacker.inventory().activeWeapon()==nullptr;
   return MeleeDodge::guard(s);
   }
@@ -562,7 +600,7 @@ bool Npc::meleeDodgeEvades(Npc& other, std::string_view kind) {
   }
 
 bool Npc::meleeAiSpecialBusy(std::string_view move) {
-  if(currentTarget==nullptr || !currentTarget->meleeAiSpecialSlot.busy())
+  if(currentTarget==nullptr || !currentTarget->meleeCombat || !currentTarget->meleeCombat->aiSpecialSlot.busy())
     return false;
   if(Bench::isActive())
     Bench::note(("melee ai "+std::string(move)+" "+std::string(Bench::who(this))+": "+
@@ -574,49 +612,54 @@ bool Npc::meleeAiSpecialBusy(std::string_view move) {
   }
 
 void Npc::beginMeleeAiSpecial(MeleeAi::Special move) {
-  if(currentTarget==nullptr || meleeAiSpecial!=MeleeAi::Special::None ||
-     !currentTarget->meleeAiSpecialSlot.acquire(this,move))
+  if(currentTarget==nullptr || hasMeleeAiSpecial() ||
+     !currentTarget->ensureMeleeCombat().aiSpecialSlot.acquire(this,move))
     throw std::runtime_error("Melee AI special target is already occupied");
-  meleeAiSpecialTarget = currentTarget->handlePtr();
-  meleeAiSpecial = move;
+  auto& mc = ensureMeleeCombat();
+  mc.aiSpecialTarget = currentTarget->handlePtr();
+  mc.aiSpecial = move;
   if(Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"ai_special_start",owner.tickCount(),
                         "\"special\":"+Bench::bodyJson("charge"));
   }
 
 void Npc::endMeleeAiSpecial() {
-  if(meleeAiSpecial==MeleeAi::Special::None)
+  if(!meleeCombat || meleeCombat->aiSpecial==MeleeAi::Special::None)
     return;
-  const auto handle = meleeAiSpecialTarget.lock();
+  auto& mc = *meleeCombat;
+  const auto handle = mc.aiSpecialTarget.lock();
   auto* target = owner.rules().findNpc(handle.get());
-  if(target!=nullptr)
-    target->meleeAiSpecialSlot.release(this);
-  const auto move = meleeAiSpecial;
-  meleeAiSpecialEnded = owner.tickCount();
+  if(target!=nullptr && target->meleeCombat)
+    target->meleeCombat->aiSpecialSlot.release(this);
+  const auto move = mc.aiSpecial;
+  mc.aiSpecialEnded = owner.tickCount();
   if(move==MeleeAi::Special::Charge && Bench::isActive())
     Bench::note(("melee ai charge "+std::string(Bench::who(this))+": release turn "+
-                    std::to_string(meleeAiChargeTurn)+" deg").c_str());
+                    std::to_string(mc.aiChargeTurn)+" deg").c_str());
   if(Bench::bodyTracing()) {
     if(move==MeleeAi::Special::Charge)
       Bench::bodyEvent(*this,target,"ai_charge_end",owner.tickCount(),
-                          "\"turn_deg\":"+std::to_string(meleeAiChargeTurn));
+                          "\"turn_deg\":"+std::to_string(mc.aiChargeTurn));
     Bench::bodyEvent(*this,target,"ai_special_end",owner.tickCount(),
                         "\"special\":"+Bench::bodyJson("charge"));
     }
-  meleeAiSpecialTarget.reset();
-  meleeAiSpecial = MeleeAi::Special::None;
+  mc.aiSpecialTarget.reset();
+  mc.aiSpecial = MeleeAi::Special::None;
   }
 
 void Npc::tickMeleeAiSpecial() {
+  if(!meleeCombat)
+    return;
+  auto& mc = *meleeCombat;
   bool active = false;
-  switch(meleeAiSpecial) {
+  switch(mc.aiSpecial) {
     case MeleeAi::Special::None:
       return;
     case MeleeAi::Special::Charge:
       active = isMeleeCharging();
       if(isMeleeChargeReleasing()) {
-        meleeAiChargeTurn += std::abs(std::remainder(angle-meleeAiChargeYaw,360.f));
-        meleeAiChargeYaw = angle;
+        mc.aiChargeTurn += std::abs(std::remainder(angle-mc.aiChargeYaw,360.f));
+        mc.aiChargeYaw = angle;
         const auto& pose = visual.pose();
         const auto now = owner.tickCount();
         for(size_t i=0, n=pose.combatLayerCount(); i<n; ++i) {
@@ -642,7 +685,7 @@ bool Npc::tryMeleeAiCharge() {
       Bench::note(("melee ai charge "+std::string(Bench::who(this))+": "+std::string(Bench::who(currentTarget))+
                       " skipped "+std::string(reason)).c_str());
     };
-  if(!fghAlgo.isInWRange(*this,*currentTarget,owner.rules()) || !fghAlgo.isInFocusAngle(*this,*currentTarget,5.f)) {
+  if(!fightAlgo().isInWRange(*this,*currentTarget,owner.rules()) || !fightAlgo().isInFocusAngle(*this,*currentTarget,5.f)) {
     skip("range");
     return false;
     }
@@ -654,7 +697,7 @@ bool Npc::tryMeleeAiCharge() {
     skip("stance_or_clips");
     return false;
     }
-  if(!MeleeAi::specialCooldownReady(owner.tickCount(),meleeAiSpecialEnded)) {
+  if(!MeleeAi::specialCooldownReady(owner.tickCount(),meleeCombat ? meleeCombat->aiSpecialEnded : std::nullopt)) {
     skip("cooldown");
     return false;
     }
@@ -668,10 +711,13 @@ bool Npc::tryMeleeAiCharge() {
   const float chance = MeleeAi::chargeChance(talent);
   const float uniform = float(owner.rules().rand(1u<<24,this))/float(1u<<24);
   const bool charge = MeleeAi::chargeRoll(talent,uniform) && beginMeleeCharge();
+  uint64_t chargeHold = 0;
   if(charge) {
-    meleeAiChargeHold = MeleeAi::chargeHoldMs(float(owner.rules().rand(1u<<24,this))/float(1u<<24));
-    meleeAiChargeTurn = 0.f;
-    meleeAiDodgeStreak.reset();
+    auto& mc = ensureMeleeCombat();
+    mc.aiChargeHold = MeleeAi::chargeHoldMs(float(owner.rules().rand(1u<<24,this))/float(1u<<24));
+    mc.aiChargeTurn = 0.f;
+    mc.aiDodgeStreak.reset();
+    chargeHold = mc.aiChargeHold;
     }
   if(Bench::isActive())
     Bench::note(("melee ai charge "+std::string(Bench::who(this))+": "+std::string(Bench::who(currentTarget))+
@@ -679,7 +725,7 @@ bool Npc::tryMeleeAiCharge() {
   if(Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"ai_charge_roll",owner.tickCount(),
                         "\"chance\":"+std::to_string(chance)+",\"roll\":"+std::to_string(uniform)+
-                        ",\"hold_ms\":"+std::to_string(charge ? meleeAiChargeHold : 0)+
+                        ",\"hold_ms\":"+std::to_string(chargeHold)+
                         ",\"outcome\":"+Bench::bodyJson(charge ? "charge" : "attack"));
   return charge;
   }
@@ -705,15 +751,15 @@ bool Npc::canMeleeCharge() const {
   }
 
 bool Npc::isMeleeCharging() const {
-  return meleeChargePhase==ChargePhase::Windup || meleeChargePhase==ChargePhase::Hold;
+  return meleeCombat && (meleeCombat->chargePhase==ChargePhase::Windup || meleeCombat->chargePhase==ChargePhase::Hold);
   }
 
 bool Npc::isMeleeChargeReleasing() const {
-  return meleeChargePhase==ChargePhase::Release && visual.pose().isInAnim("T_1HCHARGEHIT");
+  return meleeCombat && meleeCombat->chargePhase==ChargePhase::Release && visual.pose().isInAnim("T_1HCHARGEHIT");
   }
 
 float Npc::meleeChargeMultiplier() const {
-  return isMeleeChargeReleasing() ? meleeChargeMult : 1.f;
+  return isMeleeChargeReleasing() ? meleeCombat->chargeMult : 1.f;
   }
 
 void Npc::meleeChargeNote(const std::string& text, std::string_view phase, const std::string& fields) {
@@ -742,10 +788,11 @@ bool Npc::beginMeleeCharge() {
   if(!isPlayer())
     beginMeleeAiSpecial(MeleeAi::Special::Charge);
   spendStamina("charge",cost);
-  meleeChargePhase = ChargePhase::Windup;
-  meleeChargeStart = owner.tickCount();
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
+  auto& mc = ensureMeleeCombat();
+  mc.chargePhase = ChargePhase::Windup;
+  mc.chargeStart = owner.tickCount();
+  mc.chargeMult = 1.f;
+  mc.chargeReleased = false;
   clearGoTo();
   mvAlgo.clearSpeed();
   meleeChargeNote("windup","charge_windup","\"cost\":"+std::to_string(cost));
@@ -755,16 +802,17 @@ bool Npc::beginMeleeCharge() {
 void Npc::releaseMeleeCharge() {
   if(!isMeleeCharging())
     return;
-  meleeChargeReleased = true;
+  meleeCombat->chargeReleased = true;
   tickMeleeCharge();
   }
 
 void Npc::cancelMeleeCharge(std::string_view reason) {
   if(!isMeleeCharging())
     return;
-  meleeChargePhase = ChargePhase::None;
-  meleeChargeMult = 1.f;
-  meleeChargeReleased = false;
+  auto& mc = *meleeCombat;
+  mc.chargePhase = ChargePhase::None;
+  mc.chargeMult = 1.f;
+  mc.chargeReleased = false;
   // A successful dodge has replaced the charge layer already. Sheathing cuts it before its transition.
   if(reason!="dodge") {
     visual.interrupt();
@@ -774,61 +822,62 @@ void Npc::cancelMeleeCharge(std::string_view reason) {
   }
 
 void Npc::tickMeleeCharge() {
-  if(meleeChargePhase==ChargePhase::None)
+  if(!meleeCombat || meleeCombat->chargePhase==ChargePhase::None)
     return;
+  auto& mc = *meleeCombat;
   if(!isPlayer() && isMeleeCharging()) {
-    const auto handle = meleeAiSpecialTarget.lock();
+    const auto handle = mc.aiSpecialTarget.lock();
     auto* target = owner.rules().findNpc(handle.get());
     if(!Settings::physicsFlags().meleeAiCharge || target==nullptr || target!=currentTarget || target->isDown() ||
        target->isLie() || target->isLiveRagdollFall()) {
       cancelMeleeCharge("AI target unavailable");
       return;
       }
-    if(MeleeAi::chargeRelease(owner.tickCount()-meleeChargeStart,meleeAiChargeHold,
-                             fghAlgo.isInWRange(*this,*target,owner.rules())))
-      meleeChargeReleased = true;
+    if(MeleeAi::chargeRelease(owner.tickCount()-mc.chargeStart,mc.aiChargeHold,
+                             fightAlgo().isInWRange(*this,*target,owner.rules())))
+      mc.chargeReleased = true;
     }
   if(!Settings::physicsFlags().meleeCharge || weaponState()!=WeaponState::W1H || isDown()) {
     cancelMeleeCharge(!Settings::physicsFlags().meleeCharge ? "flag disabled" : isDown() ? "down" : "weapon sheathed");
-    meleeChargePhase = ChargePhase::None;
+    mc.chargePhase = ChargePhase::None;
     return;
     }
-  if(meleeChargePhase==ChargePhase::Release) {
+  if(mc.chargePhase==ChargePhase::Release) {
     if(!isMeleeChargeReleasing()) {
-      meleeChargePhase = ChargePhase::None;
-      meleeChargeMult = 1.f;
+      mc.chargePhase = ChargePhase::None;
+      mc.chargeMult = 1.f;
       }
     return;
     }
-  const auto elapsed = owner.tickCount()-meleeChargeStart;
-  if(MeleeCharge::releaseReady(elapsed,meleeChargeReleased)) {
+  const auto elapsed = owner.tickCount()-mc.chargeStart;
+  if(MeleeCharge::releaseReady(elapsed,mc.chargeReleased)) {
     const auto* sequence = visual.startAnimAndGet(*this,"T_1HCHARGEHIT",0,BS_HIT,true);
     if(sequence==nullptr)
       throw std::runtime_error("Melee charge release animation disappeared");
-    meleeChargePhase = ChargePhase::Release;
-    meleeChargeMult = MeleeCharge::multiplier(elapsed);
-    if(meleeAiSpecial==MeleeAi::Special::Charge) {
-      meleeAiChargeYaw = angle;
-      meleeAiChargeTurn = 0.f;
+    mc.chargePhase = ChargePhase::Release;
+    mc.chargeMult = MeleeCharge::multiplier(elapsed);
+    if(mc.aiSpecial==MeleeAi::Special::Charge) {
+      mc.aiChargeYaw = angle;
+      mc.aiChargeTurn = 0.f;
       if(Bench::isActive())
         Bench::note(("melee ai charge "+std::string(Bench::who(this))+": "+std::string(Bench::who(currentTarget))+
-                        " hold "+std::to_string(meleeAiChargeHold)+" ms, release at "+std::to_string(elapsed)+" ms").c_str());
+                        " hold "+std::to_string(mc.aiChargeHold)+" ms, release at "+std::to_string(elapsed)+" ms").c_str());
       if(Bench::bodyTracing())
         Bench::bodyEvent(*this,currentTarget,"ai_charge_release",owner.tickCount(),
-                            "\"hold_ms\":"+std::to_string(meleeAiChargeHold)+",\"elapsed_ms\":"+std::to_string(elapsed));
+                            "\"hold_ms\":"+std::to_string(mc.aiChargeHold)+",\"elapsed_ms\":"+std::to_string(elapsed));
       }
-    if(MeleeCharge::autoRelease(elapsed) && !meleeChargeReleased)
+    if(MeleeCharge::autoRelease(elapsed) && !mc.chargeReleased)
       meleeChargeNote("auto release","charge_auto_release","\"elapsed_ms\":"+std::to_string(elapsed));
     char text[128];
-    std::snprintf(text,sizeof(text),"release c=%.3f mult=%.3f",double(MeleeCharge::level(elapsed)),double(meleeChargeMult));
+    std::snprintf(text,sizeof(text),"release c=%.3f mult=%.3f",double(MeleeCharge::level(elapsed)),double(mc.chargeMult));
     meleeChargeNote(text,"charge_release","\"elapsed_ms\":"+std::to_string(elapsed)+
-                    ",\"c\":"+std::to_string(MeleeCharge::level(elapsed))+",\"charge_mult\":"+std::to_string(meleeChargeMult));
+                    ",\"c\":"+std::to_string(MeleeCharge::level(elapsed))+",\"charge_mult\":"+std::to_string(mc.chargeMult));
     return;
     }
-  if(elapsed>=MeleeCharge::WindupMs && meleeChargePhase==ChargePhase::Windup) {
+  if(elapsed>=MeleeCharge::WindupMs && mc.chargePhase==ChargePhase::Windup) {
     if(visual.startAnimAndGet(*this,"S_1HCHARGE",0,BS_HIT,true)==nullptr)
       throw std::runtime_error("Melee charge hold animation disappeared");
-    meleeChargePhase = ChargePhase::Hold;
+    mc.chargePhase = ChargePhase::Hold;
     meleeChargeNote("hold","charge_hold","\"elapsed_ms\":"+std::to_string(elapsed));
     }
   }
@@ -894,7 +943,7 @@ bool Npc::meleeDodge(MeleeDodge::Direction direction) {
     tickMeleeStamina();
     const float before = stamina();
     const bool charging = isMeleeCharging();
-    if(charging && !MeleeStamina::canAct(meleeStamina,hasStamina()))
+    if(charging && !canActWithStamina(0.f,false))
       return false;
     if(charging) {
       visual.interrupt();
@@ -957,8 +1006,7 @@ bool Npc::meleeDodge(MeleeDodge::Direction direction) {
   const auto moveText  = std::string(MeleeDodge::name(wanted))+(fallback ? " -> "+std::string(MeleeDodge::name(kind)) : "")+" "+
                          chosen->name+(fallback ? " (no "+missing+")" : "");
   tickMeleeStamina();
-  const bool staminaOk = fullCost ? MeleeStamina::canAfford(meleeStamina,baseCost,hasStamina()) :
-                                    MeleeStamina::canAct(meleeStamina,hasStamina());
+  const bool staminaOk = canActWithStamina(baseCost,fullCost);
   if(!staminaOk) {
     if(Bench::bodyTracing())
       Bench::bodyEvent(*this,currentTarget,"stamina_refused",owner.tickCount(),
@@ -992,12 +1040,13 @@ bool Npc::meleeDodge(MeleeDodge::Direction direction) {
     return false;
     }
   if(iFrameOverride.has_value()) {
-    const auto activeLayer      = meleeDodgeLayer();
-    meleeDodgeOverrideOrigin    = activeLayer ? activeLayer->origin : now;
-    meleeDodgeIFrameEndOverride = iFrameOverride;
-    } else {
-    meleeDodgeOverrideOrigin    = 0;
-    meleeDodgeIFrameEndOverride = std::nullopt;
+    auto& mc = ensureMeleeCombat();
+    const auto activeLayer    = meleeDodgeLayer();
+    mc.dodgeOverrideOrigin    = activeLayer ? activeLayer->origin : now;
+    mc.dodgeIFrameEndOverride = iFrameOverride;
+    } else if(meleeCombat) {
+    meleeCombat->dodgeOverrideOrigin    = 0;
+    meleeCombat->dodgeIFrameEndOverride = std::nullopt;
     }
   if(isUsingItemInHand())
     interruptItemUse("dodge");

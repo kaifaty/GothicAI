@@ -104,7 +104,7 @@ Vec3 Npc::GoTo::target() const {
 
 bool Npc::GoTo::isClose(const Npc& self, float dist) const {
   if(flag==GT_Enemy)
-    return self.fghAlgo.isInWRange(self, *npc, self.owner.rules()); // consistent with implAttack
+    return self.fightAlgo().isInWRange(self, *npc, self.owner.rules()); // consistent with implAttack
   if(npc!=nullptr && pointDistance>0.f && !self.canSeeNpc(*npc,true))
     return false;
   if(npc!=nullptr)
@@ -199,6 +199,10 @@ Npc::~Npc(){
     inNpcArr = false;
     owner.applyWorldItemRefState(*this,false);
     }
+  if(deadNpcIdx!=uint32_t(-1)) {
+    inNpcArr = false;
+    owner.syncDeadNpc(*this);
+    }
   if(hasStatusEffectsFlag)
     owner.statuses().forget(this);
   if(owner.events().hasLifecycleListeners())
@@ -215,7 +219,7 @@ Npc::~Npc(){
     owner.noteNpcRagdoll(*this,false);
   if(ragdollPrepareIdx!=uint32_t(-1))
     owner.removeNpcRagdollPrepare(*this);
-  if(inNpcCombat) {
+  if(inNpcCombat()) {
     currentTarget = nullptr;
     owner.noteNpcCombat(*this);
     }
@@ -236,9 +240,85 @@ void Npc::syncWorldItemRefTrackingImpl(bool want) {
 
 void Npc::clearAiQueuesForBodyControl(bool clearOverlay) {
   aiQueue.clear();
-  if(clearOverlay)
-    aiQueueOverlay.clear();
+  if(clearOverlay && aiQueueOverlay)
+    aiQueueOverlay->clear();
   syncWorldItemRefTracking();
+  }
+
+const Npc::BodyTrace& Npc::bodyTrace() const {
+  if(bodyBlood)
+    return bodyBlood->trace;
+  static const BodyTrace emptyTrace{};
+  return emptyTrace;
+  }
+
+Npc::BodyBloodState& Npc::ensureBodyBlood() {
+  if(!bodyBlood)
+    bodyBlood = std::make_unique<BodyBloodState>();
+  return *bodyBlood;
+  }
+
+Npc::PhysicsNoiseState& Npc::ensurePhysicsNoise() {
+  if(!physicsNoise)
+    physicsNoise = std::make_unique<PhysicsNoiseState>();
+  return *physicsNoise;
+  }
+
+Npc::ItemUseFoodState& Npc::ensureItemUseFood() {
+  if(!itemUseFood) {
+    itemUseFood = std::make_unique<ItemUseFoodState>();
+    itemUseFood->foodPoolTick = owner.tickCount();
+    }
+  return *itemUseFood;
+  }
+
+Npc::CharacterVisualState& Npc::ensureCharacterVisual() {
+  if(!characterVisual)
+    characterVisual = std::make_unique<CharacterVisualState>();
+  return *characterVisual;
+  }
+
+Attention& Npc::ensureAttention() {
+  if(!attentionState)
+    attentionState = std::make_unique<Attention>();
+  return *attentionState;
+  }
+
+void Npc::tickAttention() {
+  if(aiPolicy==NpcProcessPolicy::AiFar2) {
+    if(attentionState && attentionState->target()!=nullptr)
+      attentionState->clear();
+    return;
+    }
+  if(!visual.hasGaze())
+    return;
+  if(attentionState) {
+    if(owner.tickCount()>=attentionState->nextCheckTime())
+      attentionState->tick(*this,owner);
+    return;
+    }
+  Npc* pl = owner.player();
+  if(pl==nullptr || qDistTo(*pl)>Attention::NearHero*Attention::NearHero || !Attention::canLook(*this))
+    return;
+  ensureAttention().tick(*this,owner);
+  }
+
+AiQueue& Npc::ensureAiQueueOverlay() {
+  if(!aiQueueOverlay)
+    aiQueueOverlay = std::make_unique<AiQueue>();
+  return *aiQueueOverlay;
+  }
+
+Npc::ParkourInputState& Npc::ensureParkourInput() {
+  if(!parkourInput)
+    parkourInput = std::make_unique<ParkourInputState>();
+  return *parkourInput;
+  }
+
+Npc::MeleeCombatState& Npc::ensureMeleeCombat() {
+  if(!meleeCombat)
+    meleeCombat = std::make_unique<MeleeCombatState>();
+  return *meleeCombat;
   }
 
 std::string Npc::startupFloorDigest() const {
@@ -331,6 +411,8 @@ void Npc::applySimTier(NpcSimTier t) {
     wakeSociety();
   actorSimulation.tier = t;
   actorSimulation.assigned = true;
+  if(usesSimplifiedMovement() && characterVisual)
+    resetCharacterVisualHeight();
   if(t!=NpcSimTier::Simplified)
     owner.noteNpcRagdollPrepare(*this);
   if(!loadedFpReferences)
@@ -393,7 +475,9 @@ void Npc::applySimTier(NpcSimTier t) {
     path.add(*resolve(point,"path"));
   path.reverse();
   wayPath=std::move(path);
-  for(auto* queue:{&aiQueue,&aiQueueOverlay}) {
+  for(auto* queue:{&aiQueue,aiQueueOverlay.get()}) {
+    if(queue==nullptr)
+      continue;
     bool terminal=queue==&aiQueue && pendingSimpleGoTo()!=nullptr;
     std::vector<AiQueue::AiAction> actions;
     actions.reserve(queue->size());
@@ -451,14 +535,14 @@ void Npc::refreshMeleeFighter() {
                             currentTarget!=nullptr && currentTarget->isDown(),delta.x*delta.x+delta.z*delta.z)) {
     if(currentTarget->actorSimulation.clock.idleParked)
       owner.noteIdleNpcChange(*currentTarget);
-    MeleeFighter::refresh(meleeFighter,currentTarget->meleeFighter,owner.tickCount());
+    MeleeFighter::refresh(ensureMeleeCombat().fighter,currentTarget->ensureMeleeCombat().fighter,owner.tickCount());
     owner.noteNpcRagdollPrepare(*this);
     owner.noteNpcRagdollPrepare(*currentTarget);
     }
   }
 
 bool Npc::isMeleeFighter() const {
-  return MeleeFighter::active(meleeFighter,owner.tickCount(),isPlayer());
+  return meleeCombat && MeleeFighter::active(meleeCombat->fighter,owner.tickCount(),isPlayer());
   }
 
 bool Npc::hasAutoroll() const {
@@ -554,29 +638,33 @@ void Npc::tick(uint64_t dt) {
   updateQuiver();
   updateSimpleMovement();
   NpcLogicalState::Tick logicalTick(*this,dt);
-  if(!bloodPoolDone && isDead() && owner.tickCount()-bloodDeathTick>=BloodSpawn::SettleMs) {
-    bloodPoolDone = true;
+  if(bodyBlood && !bodyBlood->bloodPoolDone && isDead() &&
+     owner.tickCount()-bodyBlood->bloodDeathTick>=BloodSpawn::SettleMs) {
+    bodyBlood->bloodPoolDone = true;
     BloodSpawn::onDead(owner,*this);
     }
-  if(ragdoll || bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight)
+  if(ragdoll || hasBodyImpactPending())
     tickBodyImpact();
-  if(foodPool.remaining!=0)
-    tickFoodPool();
-  else
-    foodPoolTick = owner.tickCount();
-  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
+  if(itemUseFood) {
+    if(itemUseFood->foodPool.remaining!=0)
+      tickFoodPool();
+    else
+      itemUseFood->foodPoolTick = owner.tickCount();
+    }
+  if(hasMeleeParryState() ||
      (isHuman() && !isDown() && !isLiveRagdollFall() && weaponState()!=WeaponState::NoWeapon))
     tickMeleeParry();
-  tickMeleeStamina();
-  if(meleeChargePhase!=ChargePhase::None)
+  if(meleeCombat)
+    tickMeleeStamina();
+  if(hasMeleeChargeActive())
     tickMeleeCharge();
-  if(meleeAiSpecial!=MeleeAi::Special::None)
+  if(hasMeleeAiSpecial())
     tickMeleeAiSpecial();
   // Only NPCs inserted in the live world are ticked. A restored NPC starts
   // with fresh shadow geometry, never a sweep from its former holding point.
   meleeShadowSuspended = physic.isLogical();
   headInput.reset();
-  if((meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0) && tickMeleePosture(dt))
+  if(hasMeleePostureWork() && tickMeleePosture(dt))
     return;
   if(highFallRagdoll && tickHighFallRagdoll(dt))
     return;
@@ -631,7 +719,7 @@ void Npc::tick(uint64_t dt) {
   if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
 
-  if(meleeAiSpecial==MeleeAi::Special::Charge) {
+  if(isMeleeAiCharge()) {
     if(isMeleeCharging() && currentTarget!=nullptr)
       implTurnToFai(*currentTarget,dt);
     mvAlgo.clearSpeed();
@@ -662,8 +750,8 @@ void Npc::tick(uint64_t dt) {
       }
     }
 
-  if(aiQueueOverlay.size()!=0)
-    nextAiAction(aiQueueOverlay,dt);
+  if(hasAiQueueOverlay())
+    nextAiAction(*aiQueueOverlay,dt);
 
   if(tickCast(dt))
     return;
@@ -677,12 +765,7 @@ void Npc::tick(uint64_t dt) {
                 hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
-  if(aiPolicy==NpcProcessPolicy::AiFar2) {
-    if(attention.target()!=nullptr)
-      attention.clear();
-    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
-    attention.tick(*this,owner);
-    }
+  tickAttention();
 
   // an archer aiming by hand draws, holds and reloads through the fight AI's waits (game/archerai)
   if(!isPlayer() && ranged && !ranged->archAi.idle())
@@ -700,23 +783,23 @@ void Npc::tick(uint64_t dt) {
     }
 
   const bool physicalMovement = ragdoll ||
-      (!physic.isLogical() && Settings::physicsFlags().ragdoll && isDown() && !ragdollLegacyDown && !ragdollRecovering);
+      (!physic.isLogical() && Settings::physicsFlags().ragdoll && isDown() && !isRagdollLegacyDown() && !isRagdollRecovering());
 
   // A nearby impact briefly interrupts idle work, including an AI_Wait. Combat,
   // conversation and sleep immediately regain control if they begin meanwhile.
-  if(physicsNoiseUntil>owner.tickCount()) {
+  if(physicsNoise && physicsNoise->noiseUntil>owner.tickCount()) {
     if(Settings::physicsFlags().physicsNoise && canHearPhysicsNoise()) {
       if(prepareTurn()) {
-        const auto direction = physicsNoisePosition-position();
+        const auto direction = physicsNoise->noisePosition-position();
         implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt);
         }
       mvAlgo.tick(dt,MoveAlgo::WaitMove);
       return;
       }
-    physicsNoiseUntil = 0;
+    physicsNoise->noiseUntil = 0;
     }
 
-  if(physicsInvestigationUntil!=0 && tickPhysicsInvestigation(dt))
+  if(physicsNoise && physicsNoise->investigationUntil!=0 && tickPhysicsInvestigation(dt))
     return;
 
   // Ahead of the walk and the queue, which keep the routine tick out (world/activityevents.h).
@@ -789,7 +872,7 @@ void Npc::tick(uint64_t dt) {
         }
       }
 
-    if((currentTarget!=nullptr || meleeParadeTiming || meleeAiDodgeTiming) && implAttack(dt))
+    if((currentTarget!=nullptr || (meleeCombat && (meleeCombat->paradeTiming || meleeCombat->aiDodgeTiming))) && implAttack(dt))
       return;
 
     if((!go2.empty() || aiQueue.size()!=0) && implGoTo(dt)) {
@@ -906,7 +989,7 @@ bool Npc::isTargetableBySpell(TargetType t) const {
   }
 
 bool Npc::checkGoToNpcdistance(const Npc &other) {
-  return fghAlgo.isInAttackRange(*this,other,owner.rules());
+  return fightAlgo().isInAttackRange(*this,other,owner.rules());
   }
 
 bool Npc::isEnemy(const Npc &other) const {
@@ -917,6 +1000,7 @@ bool Npc::isEnemy(const Npc &other) const {
 
 void Npc::refreshAiStateStatus() {
   aiState.traits = owner.rules().aiStateTraits(aiState.funcIni);
+  owner.syncDeadNpc(*this);
   if(isDown() || spellFrozen())
     owner.noteNpcRagdollPrepare(*this);
   }

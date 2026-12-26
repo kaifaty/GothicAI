@@ -55,13 +55,13 @@ class WorldView {
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
     // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
     void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);
-    void startVobStreaming(ChunkResidency& residency);
+    void startVisualStreaming(ChunkResidency& residency, WorldEntities::ComponentQueue& queue);
     void retireStatic(std::shared_ptr<ProtoMesh> model);
-    void setComponentQueue(WorldEntities::ComponentQueue* queue);
-    void addVob(StreamedVisual& visual, ChunkId id);
-    void removeVob(StreamedVisual& visual, bool release = true);
-    void moveVob(StreamedVisual& visual, ChunkId id);
-    void replaceVob(StreamedVisual& previous, StreamedVisual& next);
+    void detachVisualQueue();
+    void addStreamedVisual(StreamedVisual& visual, ChunkId id);
+    void removeStreamedVisual(StreamedVisual& visual, bool release = true);
+    void moveStreamedVisual(StreamedVisual& visual, ChunkId id);
+    void replaceStreamedVisual(StreamedVisual& previous, StreamedVisual& next);
     void setTextureResidency(ChunkResidency* residency) { visuals.setTextureResidency(residency); }
     // every owner's distance demand due now, before the first frame's synchronous texture loading
     void flushTextureDemand() { visuals.updateTextureView(true); }
@@ -199,6 +199,7 @@ class WorldView {
 
     void setTreeOcclusionProbe(bool verify) { sGlobal.setTreeOcclusionProbe(verify); }
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions) { visuals.writeTreeOcclusionProbe(out, decisions); }
+    void writeTreeLevels(std::ostream& out) { visuals.writeTreeLevels(out); }
     void logVsmShadowProbe(uint64_t frameNo) const { visuals.logVsmShadowProbe(frameNo); }
 
     SceneGlobals&       sceneGlobals()       { return sGlobal; }
@@ -262,6 +263,9 @@ class WorldView {
     EnvField           envMap;
     uint64_t           elemLastTick = 0u;
     std::vector<LightGroup::Light> elemLights;
+    // the lists of one tick, here only to keep their memory
+    std::vector<ElementalField::VfxEvent>  elemVfx;
+    std::vector<ElementalField::FireLight> elemFires;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     std::vector<WetZones::Zone> wetZones;
@@ -285,8 +289,8 @@ class WorldView {
     std::unique_ptr<GpuParticles> gpuPfx;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
-    struct VobStreaming;
-    std::shared_ptr<VobStreaming> vobStreaming;
+    struct VisualStreaming;
+    std::shared_ptr<VisualStreaming> visualStreaming;
 
     bool needToUpdateCmd(uint8_t frameId) const;
     void invalidateCmd();

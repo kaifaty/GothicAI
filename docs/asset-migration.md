@@ -8,6 +8,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 ## How it works now
 
+[World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
+
 The publication profile specifies the encoding of the displayed fields when importing. The v10 directory links the profile to the GOTHIC.DAT and MENU.DAT programs and the selected line library OU. Russian profile uses Windows-1251, Polish profile Gothic II: Noc Kruka from Steam — Windows-1250. Menu, NPC names, items, books, magazine and subtitles are recorded in the UTF-8.  WAV and DAT characters retain the original bytes. The game also opens Russian projections of v8 and v9 verified versions of the importer. For v8, the reader restores old lines to the recorded version.
 
 
@@ -16,7 +18,7 @@ The engine reads Gothic resources from the mandatory database in its own formats
 - **Camera presets.** [CameraDefinitions](../OpenGothic/common/game/definitions/cameradefinitions.cpp) loads the 33 stock `CCAMSYS` records from `definitions/<program SHA>/camera.json` and applies content overrides. Dialogues use `CAMMODDIALOG`. [DialogMenu](../OpenGothic/common/ui/dialogmenu.cpp) sets the midpoint, distance and current speaker for [Camera](../OpenGothic/common/camera.cpp). The original `DialogCams.ZEN` tracks remain available for import verification only. Scene cameras in the four worlds still use [CsCamera](../OpenGothic/common/world/triggers/cscamera.cpp). There is no runtime toggle for the auxiliary tracks.
 
 - **Authored objects.** Catalogue version 8 stores an absolute mass with collision geometry. The standalone builders emit the package provider and authored light keys. [Harbour life](../data/content/world/NEWWORLD/vobs.d/harbour-life.json) supplies model and collision separately. Remove the layer from the active overlay to disable its additions. See [SDK 4](modding.md#component-placement-in-sdk-4) and `gothic-vob-layer-test`.
-- **Scene components.** [SceneComponents](../OpenGothic/common/world/scenecomponents.cpp) registers starts and free points with the waypoint system, sources and music zones with [WorldSound](../OpenGothic/common/world/worldsound.cpp), and lights and particles with the renderer. Camera tracks, damage volumes and particle controllers receive signals and save their state by entity key. An attachment follows its nearest live parent. Standalone worlds supply starts and lights directly. The Gothic loader still walks placements for ordering, overrides and remaining models and interactions. `OPENGOTHIC_VOB_STREAMING=components` selects catalogue descriptors for base placements. There is no separate runtime switch. Check with `gothic-worlddata-contract`, `gothic-vob-layer-test` and [the island](e2e.md#standalone-island).
+- **Scene components.** [SceneComponents](../OpenGothic/common/world/scenecomponents.cpp) registers starts and free points with the waypoint system, sources and music zones with [WorldSound](../OpenGothic/common/world/worldsound.cpp), and lights and particles with the renderer. Camera tracks, damage volumes and particle controllers receive signals and save their state by entity key. An attachment follows its nearest live parent. Standalone worlds supply starts and lights directly. The Gothic loader still walks placements for ordering, overrides and remaining models and interactions. The runtime uses catalogue descriptors for base placements. There is no separate runtime switch. Check with `gothic-worlddata-contract`, `gothic-vob-layer-test` and [the island](e2e.md#standalone-island).
 
 - **Torch, lamp and hearth attachments.** [AttachmentGroup](../OpenGothic/common/world/objects/attachmentgroup.cpp) shares immutable definitions and gives each socket its own model, light, collision, looping voice and particle handles as needed. [ObjVisual](../OpenGothic/common/graphics/objvisual.cpp) moves held and dropped torches. [FirePlace](../OpenGothic/common/world/objects/fireplace.cpp) rebuilds a lit socket from the saved interaction state and releases its handles when extinguished. Model and light follow chunk residency, particles follow the viewer and sound follows the listener. Collision stays with the group. Handles can disappear while shared asset caches remain populated. Use `OPENGOTHIC_VOB_LAYERS=0` to ignore replacement groups. Check with `gothic-vob-layer-test` and `gothic-worlddata-contract`.
 
@@ -99,6 +101,18 @@ World in the database - catalog `worlds/<МИР>/`:
 - The flags of the polygon and the lightmap number are also in `extras.gothic` on a triangle: they are carried by the fabric of the world.
 
 Do P6 BSPSectors, portals, subjects and a network of paths are still read from `.ZEN`; their format below.
+
+### World preparation
+
+The base fingerprint covers both import classifiers. These derived files are private to the prepared installation. SDK v4, world component blocks, source materials and save records keep their existing layouts.
+
+- `baseimport.cpp` writes `world-preparation.json` beside each world. The loader checks the source CRC and material count. A placement key supplies the angular rate for each motion. Only the five harbour placements get the sevenfold correction. For displacements up to and including 0.01 cm, the simulation uses that angular rate. Longer segments always use the source linear speed.
+- The importer marks only the previously enabled stock world for automatic collision streaming. The existing residency, landscape, collision mesh and NPC tier checks still apply. Use `OPENGOTHIC_PHYSICS_STREAMING=0` to disable it. Before adding worlds, compare cell boundary contacts, teleportation, memory and p99 frame time.
+- The landscape renderer and seam builder use class and tile size by source material index. Texture overrides keep that classification. Without preparation, automatic physics streaming and landscape blending stay off and movers use their ordinary rates.
+- `definitions/armor-capes.json` binds item IDs to cloth presets, dimensions and colours. Unmapped armour has no cape. Use `OPENGOTHIC_CLOTH_GPU=0` to disable capes. Both cape and quiver attachments use skeleton roles.
+- The waterfall packer writes optional `site_order` and `seed_base` into the existing effect descriptor. Rename the secondary descriptor and its companion files together. Unannotated secondary effects use a hash of the descriptor and may change phase on upgrade. Repack from the original site ID to preserve the historical phase.
+
+Check `gothic-worlddata-contract` against a newly imported installation, `gothic-taa-test`, `gothic-clothgpu-test` and `scripts/content/water/test_stflip_bake.py`. Compare walking frames with the same pose and two bone naming conventions.
 
 ### World data
 
@@ -644,6 +658,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-26 — [Stage 8](../reports/engine/2026-12-24-game-boundaries/README.md#8-мир-физика-и-визуальные-подсистемы) moved stock choices into [world preparation](#world-preparation). Streaming coverage is unchanged.
 
 2026-12-22 — The importer now emits `scene.json` and the game uses placement keys. [World data](#world-data) describes the mandatory rebuild and layer operations.
 

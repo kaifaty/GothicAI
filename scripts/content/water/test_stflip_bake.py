@@ -271,6 +271,7 @@ def test_extract_and_pack_roundtrip(tmp_path: Path, timed: bool) -> None:
     if timed:
         assert all(e["pfx"] != "OWN_WFALL_SPLASH" for e in vobs["add"])
         streams = json.loads(stream_file.read_text())
+        assert (streams["site_order"], streams["seed_base"]) == ("0", 0)
         assert [s["source"] for s in streams["streams"]] == [1, 2]
         assert len(streams["mask"]) == 65*65
         rows = sum(len(lane) for s in streams["streams"] for lane in s["lanes"])
@@ -348,6 +349,7 @@ def test_extract_and_pack_roundtrip(tmp_path: Path, timed: bool) -> None:
         assert all(f.read_bytes() == value for f, value in original.items())
         other = world / "waterfall-streams.d/greg.json"
         info = json.loads(other.read_text())
+        assert (info["site_order"], info["seed_base"]) == ("1", 41)
         assert info["frames"] == 3
         assert info["surface"] == [[4, 2]]*3
         surface = other.with_suffix(".surface").read_bytes()

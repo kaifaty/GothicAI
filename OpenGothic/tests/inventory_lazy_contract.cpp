@@ -19,6 +19,7 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/records/liveinstances.h"
+#include "world/residentdistrict_internal.h"
 #include "world/world.h"
 #include "world_placement_fixture.h"
 #include "worldchunks.h"
@@ -43,6 +44,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <new>
@@ -945,6 +947,8 @@ struct InventoryLazyContract final {
     static_assert(sizeof(Inventory) <= 40, "Inventory must be compact (<= 40 B)");
     static_assert(sizeof(Inventory::EquipState) <= 96, "Inventory::EquipState must be <= 96 B");
     static_assert(sizeof(Inventory::ExtraSlots) <= 176, "Inventory::ExtraSlots must be <= 176 B");
+    static_assert(sizeof(PlacedObject) <= 216, "PlacedObject must lazy-box physicsPos (<= 216 B)");
+    static_assert(sizeof(Item) <= 344, "Item must lazy-box ObjVisual and PlacedObject::physicsPos (<= 344 B)");
 #if defined(__x86_64__) && defined(__LP64__)
     static_assert(sizeof(Inventory) == 40, "Unexpected Inventory size on LP64 x86_64");
     static_assert(sizeof(Inventory::EquipState) == 88, "Unexpected EquipState size on LP64 x86_64");
@@ -965,9 +969,11 @@ struct InventoryLazyContract final {
                                   : 0u;
     std::printf(
         "Inventory lazy footprint: sizeof(Inventory)=%zu B (baseline=%zu B, saved=%zu B) | "
-        "sizeof(EquipState)=%zu B | sizeof(ExtraSlots)=%zu B | sizeof(Npc)=%zu B | sizeof(Interactive)=%zu B\n",
+        "sizeof(EquipState)=%zu B | sizeof(ExtraSlots)=%zu B | sizeof(Npc)=%zu B | sizeof(Interactive)=%zu B | "
+        "sizeof(PlacedObject)=%zu B | sizeof(Item)=%zu B | sizeof(ObjVisual)=%zu B\n",
         sizeof(Inventory), sizeof(BaselineInlineInventory), savedBytes,
-        equipStateBytes(), extraSlotsBytes(), sizeof(Npc), sizeof(Interactive));
+        equipStateBytes(), extraSlotsBytes(), sizeof(Npc), sizeof(Interactive),
+        sizeof(PlacedObject), sizeof(Item), sizeof(ObjVisual));
 
     CHECK(sizeof(Inventory) <= 40);
     CHECK(equipStateBytes() <= 96);
@@ -3233,6 +3239,158 @@ void runPairedSuiteForN(World& world, const TestSymbols& syms, size_t n) {
   }
   }
 
+void testItemVisualAndPlacedPhysicsPosContract(World& world, const TestSymbols& syms) {
+  auto makeMat = [](float x, float y, float z) {
+    Tempest::Matrix4x4 m = Tempest::Matrix4x4::mkIdentity();
+    m.translate(x, y, z);
+    return m;
+    };
+
+  // 1. Lazy Item::visual: T_Inventory stays unallocated across transforms/moves/reload; T_World allocates, moves, clears, and reloads.
+  {
+    const auto m1 = makeMat(11.f, 22.f, 33.f);
+    const auto m2 = makeMat(44.f, 55.f, 66.f);
+    Item invItem(world, syms.swd, Item::T_Inventory, m1);
+    CHECK(!invItem.hasVisualAllocated() && !invItem.hasPhysicsTransform());
+
+    invItem.setPosition(15.f, 25.f, 35.f);
+    invItem.setObjMatrix(m1);
+    invItem.setPhysicsMatrix(m2);
+    invItem.clearView();
+    CHECK(!invItem.hasVisualAllocated() && !invItem.hasPhysicsTransform());
+
+    Item movedInv(std::move(invItem));
+    CHECK(!movedInv.hasVisualAllocated() && !movedInv.hasPhysicsTransform());
+    CHECK(std::abs(movedInv.position().x - 44.f) < 1e-4f);
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("item_inv");
+      movedInv.save(fout);
+    }
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("item_inv"));
+    Item reloadedInv(world, fin, Item::T_Inventory);
+    CHECK(!reloadedInv.hasVisualAllocated() && !reloadedInv.hasPhysicsTransform());
+    CHECK(reloadedInv.clsId() == syms.swd);
+    CHECK(std::abs(reloadedInv.position().x - 44.f) < 1e-4f);
+  }
+  {
+    const auto mWorld = makeMat(100.f, 10.f, 200.f);
+    Item worldItem(world, syms.swd, Item::T_World, mWorld);
+    CHECK(worldItem.hasVisualAllocated() && !worldItem.hasPhysicsTransform());
+
+    Item movedWorld(std::move(worldItem));
+    CHECK(movedWorld.hasVisualAllocated() && !worldItem.hasVisualAllocated());
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("item_world");
+      movedWorld.save(fout);
+    }
+    movedWorld.clearView();
+    CHECK(!movedWorld.hasVisualAllocated());
+    movedWorld.setObjMatrix(makeMat(120.f, 12.f, 220.f));
+    CHECK(!movedWorld.hasVisualAllocated());
+
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("item_world"));
+    Item reloadedWorld(world, fin, Item::T_World);
+    CHECK(reloadedWorld.hasVisualAllocated() && !reloadedWorld.hasPhysicsTransform());
+    CHECK(std::abs(reloadedWorld.position().x - 100.f) < 1e-4f);
+  }
+
+  // 2. Lazy PlacedObject::physicsPos: 0-alloc reuse and strict separation between saved pos/local and live physics override.
+  {
+    struct ProbePlacedObject final : PlacedObject {
+      explicit ProbePlacedObject(World& w) : PlacedObject(w) { placement.path = "probe/physics_pos"; }
+      void applyPhysics(const Tempest::Matrix4x4& m) { setPhysicsTransform(m); }
+      };
+
+    auto obj = std::make_unique<ProbePlacedObject>(world);
+    const auto authored1 = makeMat(1.f, 2.f, 3.f);
+    const auto authored2 = makeMat(4.f, 5.f, 6.f);
+    const auto phys1     = makeMat(70.f, 80.f, 90.f);
+    const auto phys2     = makeMat(71.f, 82.f, 93.f);
+
+    CHECK(!obj->hasPhysicsTransform());
+    obj->setLocalTransform(authored1);
+    CHECK(!obj->hasPhysicsTransform());
+    const size_t bytesWithoutPhys = obj->probeBaseBytes();
+
+    obj->applyPhysics(phys1);
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 70.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() >= bytesWithoutPhys + sizeof(Tempest::Matrix4x4));
+
+    uint64_t reuseAllocs = 0, reuseBytes = 0;
+    {
+      ScopedAllocCounter counter(reuseAllocs, reuseBytes);
+      obj->applyPhysics(phys2);
+    }
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    if constexpr(kCanCountAllocs) {
+      CHECK(reuseAllocs == 0u && reuseBytes == 0u);
+      }
+
+    // Saving while a live physics override is active must persist authored pos/local (not phys2) without disturbing live state.
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setContext(&world);
+      obj->save(fout);
+    }
+    CHECK(obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+
+    // Loading restores saved authored pos/local and clears any active live physics override.
+    {
+      Tempest::MemReader reader(bytes);
+      Serialize          fin(reader);
+      fin.setContext(&world);
+      obj->load(fin);
+    }
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 1.f) < 1e-4f);
+    CHECK(std::abs(obj->position().y - 2.f) < 1e-4f);
+    CHECK(std::abs(obj->position().z - 3.f) < 1e-4f);
+    CHECK(std::abs(obj->localTransform().at(3, 0) - 1.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() == bytesWithoutPhys);
+
+    // Authored transform updates clear physicsPos and restore authored pose.
+    obj->applyPhysics(phys1);
+    CHECK(obj->hasPhysicsTransform());
+    obj->setGlobalTransform(authored2);
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 4.f) < 1e-4f);
+    CHECK(obj->probeBaseBytes() == bytesWithoutPhys);
+
+    // Promoting a live pose to the authored pose preserves its matrix value.
+    obj->applyPhysics(phys2);
+    obj->setGlobalTransform(obj->transform());
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 71.f) < 1e-4f);
+    CHECK(std::abs(obj->position().y - 82.f) < 1e-4f);
+    CHECK(std::abs(obj->position().z - 93.f) < 1e-4f);
+    CHECK(obj->localTransform().at(3, 0) == 71.f);
+
+    obj->applyPhysics(phys1);
+    obj->setLocalTransform(authored1);
+    CHECK(!obj->hasPhysicsTransform());
+    CHECK(std::abs(obj->position().x - 1.f) < 1e-4f);
+  }
+  }
+
 void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
   runPairedSuiteForN(world, syms, 1000u);
   runPairedSuiteForN(world, syms, 10000u);
@@ -3240,6 +3398,529 @@ void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
               "Inventory footprint, and isolated 1k/10k empty/armed/mixed population microbenchmarks; "
               "do not extrapolate to full-game FPS or total engine RSS.\n");
   }
+
+} // namespace
+
+// The stock of a resident is the same whether it has a body or not when it is given and robbed (issue #2415).
+struct ResidentItemsContract final {
+  static constexpr const char* Meadow = R"({"format":"society-world","version":3,"world":"MEADOW","data_fingerprint":"x",
+"engine_commit":"x","start":{"day":0,"minute":480},"clock":{"game_seconds_per_real_second":1.0},
+"movement":{"walk_cm_per_s":100.0,"run_cm_per_s":300.0,"source":"test"},"rooms":[],
+"waypoints":[{"id":0,"name":"HOME","pos":[0,0,0],"freepoint":false,"near_waypoint":null,"room":null}],
+"edges":[],"objects":[],
+"npcs":[{"id":"empty_game:test_human","key":"T1","name":"t","guild":1,"person":true,"start_waypoint":0,"start_aistate":null,
+  "walk_cm_per_s":100.0,"mm_schedule":null,
+  "routine":[{"start":480,"end":1200,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"},
+             {"start":1200,"end":480,"state":"ZS_STAND","waypoint":0,"waypoint_name":"HOME"}]}]})";
+  static constexpr const char* Item = "empty_game:gld";
+
+  World&                            world;
+  size_t                            cls, human;
+  uint32_t                          first; // what the resident is born with
+  std::unique_ptr<ResidentDistrict> it;
+
+  ResidentItemsContract(World& w, const TestSymbols& syms, uint32_t first)
+    : world(w), cls(syms.gld), human(syms.humanNpc), first(first), it(build()) {}
+  ~ResidentItemsContract() { leave(); }
+
+  static std::unique_ptr<ResidentDistrict> build() {
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{ResidentDistrict::WorldTemplate::parse(Meadow,{},{})};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.push_back({0,"A","a:",1,{}});
+    return std::unique_ptr<ResidentDistrict>(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+    }
+
+  // as materializeResident and dematerializeResident do, without the place and the routine
+  void enter() {
+    auto* npc = world.addNpc(human,Tempest::Vec3(500.f,0.f,500.f));
+    if(npc==nullptr)
+      throw std::runtime_error("the resident has no body");
+    if(first>0)
+      npc->addItem(cls,first);
+    std::vector<std::pair<std::string,uint32_t>> base;
+    it->applyMaterializedOverrides(world,0,*npc,base);
+    it->registerBody(0,npc,world.tickCount(),false,std::move(base));
+    }
+  void leave() {
+    const auto at = it->bodies.find(0);
+    if(at==it->bodies.end())
+      return;
+    const auto body = std::move(at->second);
+    it->bodies.erase(at);
+    it->bodyByNpc.erase(body.npc);
+    it->recordDematerializedOverride(world,0,body,*body.npc);
+    world.removeNpc(*body.npc);
+    }
+
+  // plainItems: what a save of version 10 or 11 kept
+  void saveAndLoad(bool plainItems = false) {
+    CHECK(it->bodies.empty());
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          out(writer);
+      out.setEntry("items");
+      if(plainItems) {
+        const auto& ov = it->overrides.at(0);
+        out.write(uint32_t(0),Society::NoNpc,false,uint32_t(0),uint32_t(1),uint32_t(0),ov.hp,ov.dead,uint32_t(ov.inventoryDelta.size()));
+        for(const auto& [sym,c]:ov.inventoryDelta)
+          out.write(sym,c.delta);
+        out.write(ov.statusSavedAtMs,uint32_t(0));
+        } else {
+        it->saveBodiesAndOverrides(out);
+        }
+    }
+    it = build();
+    Tempest::MemReader reader(bytes);
+    Serialize          in(reader);
+    CHECK(in.setEntry("items"));
+    it->loadBodiesAndOverrides(in,world,!plainItems);
+    }
+
+  void     give(int32_t n) { CHECK(it->modifyInventory(world,0,Item,n)); }
+  uint32_t count() const   { return uint32_t(it->body(0)->itemCount(cls)); }
+  uint32_t look()          { enter(); const uint32_t n = count(); leave(); return n; }
+
+  static void test(World& world, const TestSymbols& syms) {
+    // the example of the issue: nothing there, two taken, one given
+    for(uint32_t first:{0u,1u,2u,5u}) {
+      ResidentItemsContract scene(world,syms,first), away(world,syms,first);
+      scene.enter();
+      for(auto* r:{&scene,&away}) {
+        r->give(-2);
+        r->give(1);
+        }
+      const uint32_t want = (first>2u ? first-2u : 0u)+1u;
+      CHECK(scene.count()==want);
+      CHECK(away.look()==want);
+      }
+
+    // the same orders to one that never leaves, one that never comes before the end and one that comes and goes
+    std::mt19937 rng(2415);
+    size_t       shortages = 0;
+    for(uint32_t round=0; round<40; ++round) {
+      const uint32_t first = round%4u;
+      ResidentItemsContract scene(world,syms,first), away(world,syms,first), both(world,syms,first);
+      scene.enter();
+      uint32_t have = first;
+      for(uint32_t step=0; step<24; ++step) {
+        int32_t n = int32_t(rng()%9u)-4;
+        if(n==0)
+          n = -20; // far more than there is
+        shortages += n<0 && uint32_t(-n)>have;
+        have = n>0 ? have+uint32_t(n) : have-std::min(have,uint32_t(-n));
+        for(auto* r:{&scene,&away,&both})
+          r->give(n);
+        CHECK(scene.count()==have);
+        away.saveAndLoad();
+        if(step%5u==1u) { // orders reach it with a body and without one
+          both.enter();
+          CHECK(both.count()==have);
+          }
+        if(step%5u==3u) {
+          both.leave();
+          both.saveAndLoad();
+          }
+        }
+      both.leave();
+      for(int cycle=0; cycle<2; ++cycle) {
+        CHECK(both.look()==have);
+        CHECK(away.look()==have);
+        }
+      }
+    CHECK(shortages>100);
+
+    // an older save knows only the sum; what it knew is read as before
+    ResidentItemsContract old(world,syms,3);
+    old.give(-2);
+    old.saveAndLoad(true);
+    CHECK(old.look()==1u);
+
+    // back at the first number nothing is kept, a shortage is
+    ResidentItemsContract kept(world,syms,0);
+    kept.give(3);
+    kept.give(-3);
+    CHECK(kept.it->overrides.empty());
+    kept.give(-3);
+    kept.give(3);
+    CHECK(!kept.it->overrides.empty() && kept.it->itemCorrection(0,Item)==(ItemCorrection{0,3}) && kept.look()==3u);
+
+    // the numbers against counting, the largest ones too
+    for(int i=0; i<20000; ++i) {
+      ItemCorrection c;
+      const uint32_t start = uint32_t(rng()%8u);
+      uint32_t       n     = start;
+      for(uint32_t k=uint32_t(rng()%12u); k-->0;) {
+        const int32_t d = int32_t(rng()%13u)-6;
+        n = uint32_t(std::max(int32_t(n)+d,0));
+        c.add(d);
+        }
+      CHECK(c.apply(start)==n);
+      }
+    ItemCorrection big;
+    big.add(std::numeric_limits<int32_t>::min());
+    CHECK(big.apply(7)==0u);
+    big.add(std::numeric_limits<int32_t>::max());
+    CHECK(big.apply(0)==uint32_t(std::numeric_limits<int32_t>::max()));
+    }
+  };
+
+// Fights of residents without bodies: who may start one, with what, and what is left of them after it.
+struct ResidentFightContract final {
+  using Start = ResidentDistrict::FightStart;
+  enum Who : uint32_t { Smith, Guard, Near, Far, Sleeper, Walker, Size }; // the same people live in region B at Size+...
+
+  static std::string town() {
+    const auto person = [](const char* key, const char* place, const std::string& routine) {
+      return R"({"id":"empty_game:test_human","key":")"+std::string(key)+R"(","name":"t","guild":1,"person":true,"start_waypoint":)"+place+
+             R"(,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[)"+routine+"]}";
+      };
+    const auto entry = [](int from, int to, const char* state, const char* place, const char* name) {
+      return R"({"start":)"+std::to_string(from)+R"(,"end":)"+std::to_string(to)+R"(,"state":")"+state+R"(","waypoint":)"+place+
+             R"(,"waypoint_name":")"+name+R"("})";
+      };
+    const auto stays = [&](const char* state, const char* place, const char* name) {
+      return entry(480,1200,state,place,name)+","+entry(1200,480,state,place,name);
+      };
+    return R"({"format":"society-world","version":3,"world":"MEADOW","data_fingerprint":"x",
+"engine_commit":"x","start":{"day":0,"minute":480},"clock":{"game_seconds_per_real_second":1.0},
+"movement":{"walk_cm_per_s":100.0,"run_cm_per_s":300.0,"source":"test"},"rooms":[],
+"waypoints":[{"id":0,"name":"HOME","pos":[0,0,0],"freepoint":false,"near_waypoint":null,"room":null},
+             {"id":1,"name":"NEAR","pos":[1400,0,0],"freepoint":false,"near_waypoint":null,"room":null},
+             {"id":2,"name":"FAR","pos":[10000,0,0],"freepoint":false,"near_waypoint":null,"room":null}],
+"edges":[[0,1,1400],[1,0,1400],[1,2,8600],[2,1,8600]],"objects":[],"npcs":[)"+
+      person("SMITH","0",stays("ZS_STAND","0","HOME"))+","+
+      person("GUARD","0",stays("ZS_STAND","0","HOME"))+","+
+      person("NEAR","1",stays("ZS_STAND","1","NEAR"))+","+
+      person("FAR","2",stays("ZS_STAND","2","FAR"))+","+
+      person("SLEEPER","0",stays("ZS_SLEEP","0","HOME"))+","+
+      person("WALKER","0",entry(480,490,"ZS_STAND","0","HOME")+","+entry(490,480,"ZS_STAND","2","FAR"))+"]}";
+    }
+
+  GameSession&                      session;
+  World&                            world;
+  const TestSymbols&                syms;
+  std::unique_ptr<ResidentDistrict> it;
+
+  ResidentFightContract(GameSession& session, World& world, const TestSymbols& syms)
+    : session(session), world(world), syms(syms), it(build()) {}
+  ~ResidentFightContract() { leave(); }
+
+  std::unique_ptr<ResidentDistrict> build() const {
+    auto place = ResidentDistrict::WorldTemplate::parse(town(),{},{});
+    std::ranges::fill(place->clockInstanceSymbols,syms.humanNpc);
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{std::move(place)};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.push_back({0,"A","a:",1,{}});
+    specs.push_back({0,"B","b:",2,{}});
+    auto ret = std::unique_ptr<ResidentDistrict>(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+    const uint32_t gate = ret->regions[0]->tpl->findPointId("FAR");
+    ret->links.push_back({0,gate,1,gate,60});
+    ret->rebuildLinkIndex();
+    return ret;
+    }
+
+  // seconds after eight in the morning
+  void at(int64_t second, int64_t ms = 0) {
+    gtime t(8,0);
+    t.addMilis(uint64_t(second*1000+ms));
+    session.setTime(t);
+    }
+  int64_t nowMs() const { return int64_t(world.time().toInt()); }
+  void    arm(uint32_t id, size_t weapon) { CHECK(it->modifyInventory(world,id,world.rules().symbolName(weapon),1)); }
+  void    arm() { arm(Smith,syms.blade); arm(Guard,syms.swd); }
+
+  Npc& enter(uint32_t id, float x) {
+    auto* npc = world.addNpc(syms.humanNpc,Tempest::Vec3(x,0.f,0.f));
+    CHECK(npc!=nullptr);
+    npc->setPosition(x,0.f,0.f);
+    std::vector<std::pair<std::string,uint32_t>> base;
+    it->applyMaterializedOverrides(world,id,*npc,base);
+    npc->autoEquipWeapons();
+    it->registerBody(id,npc,world.tickCount(),false,std::move(base));
+    return *npc;
+    }
+  void leave() {
+    while(!it->bodies.empty()) {
+      const auto body = std::move(it->bodies.begin()->second);
+      it->bodies.erase(it->bodies.begin());
+      it->bodyByNpc.erase(body.npc);
+      it->recordDematerializedOverride(world,body.residentId,body,*body.npc);
+      world.removeNpc(*body.npc);
+      }
+    }
+
+  void saveAndLoad() {
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          out(writer);
+      out.setEntry("fight");
+      it->saveBodiesAndOverrides(out);
+      it->saveCombatState(out,nowMs());
+    }
+    it = build();
+    Tempest::MemReader reader(bytes);
+    Serialize          in(reader);
+    CHECK(in.setEntry("fight"));
+    it->loadBodiesAndOverrides(in,world,true);
+    it->loadCombatState(in);
+    it->advance(Society::Time(nowMs()/1000));
+    }
+
+  // the fighters, their weapons and the dice of the only fight
+  std::vector<uint8_t> fight() const {
+    CHECK(it->activeEncounterCount()==1);
+    return Society::Combat::save(it->combat->encounters.at(*it->combat->activeIds.begin()));
+    }
+  std::string left() const {
+    std::string ret;
+    for(uint32_t id=0; id<2*Size; ++id) {
+      const auto ov = it->overrides.find(id);
+      ret += std::to_string(id)+":";
+      if(ov!=it->overrides.end()) {
+        ret += std::to_string(ov->second.hp)+(ov->second.dead ? " dead" : "");
+        for(const auto& [sym,c]:ov->second.inventoryDelta)
+          ret += " "+sym+" "+std::to_string(c.delta)+"/"+std::to_string(c.atLeast);
+        }
+      ret += "\n";
+      }
+    return ret;
+    }
+
+  void refused(uint32_t a, uint32_t b, Start why) {
+    const auto before = left();
+    const auto fights = it->activeEncounterCount();
+    for(const auto& [x,y]:{std::pair{a,b},std::pair{b,a}}) {
+      const auto got = it->startEncounter(world,x,y,true);
+      if(got!=why)
+        std::printf("fight of %u and %u: %s, not %s\n",x,y,std::string(ResidentDistrict::name(got)).c_str(),
+                    std::string(ResidentDistrict::name(why)).c_str());
+      CHECK(got==why);
+      }
+    it->tickCombat(nowMs());
+    CHECK(left()==before && it->activeEncounterCount()==fights);
+    }
+
+  static void test(GameSession& session, World& world, const TestSymbols& syms) {
+    const auto was = world.time();
+    // an actor of the same name, hurt, with a coat of mail and no weapon: not one of the residents
+    auto* named = world.addNpc(syms.humanNpc,Tempest::Vec3(500.f,0.f,500.f));
+    CHECK(named!=nullptr);
+    named->addItem(syms.arm,1);
+    named->useItem(syms.arm,Item::NSLOT,true);
+    named->changeAttribute(ATR_HITPOINTS,-70,false);
+    CHECK(named->attribute(ATR_HITPOINTS)==30);
+
+    // one name, two weapons: without bodies they start the very fight they start with them
+    const auto start = [&](size_t smith, size_t guard, bool bodies, int32_t hurt) {
+      ResidentFightContract d(session,world,syms);
+      d.at(60,250);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      if(smith!=size_t(-1))
+        d.arm(Smith,smith);
+      if(guard!=size_t(-1))
+        d.arm(Guard,guard);
+      if(hurt>0)
+        d.it->overrides[Guard].hp = 100-hurt;
+      if(bodies) {
+        d.enter(Smith,0.f);
+        d.enter(Guard,0.f);
+        d.refused(Smith,Guard,Start::HasBody);
+        CHECK(d.it->beginEncounter(world,Smith,Guard,true,false)==Start::Started);
+        } else {
+        CHECK(d.it->startEncounter(world,Smith,Guard,true)==Start::Started);
+        }
+      const auto& enc = d.it->combat->encounters.at(1);
+      CHECK(enc.actors()[0].hp==100 && enc.actors()[1].hp==100-hurt);
+      CHECK(enc.actors()[0].strength==30 && enc.actors()[0].protection==enc.actors()[1].protection);
+      CHECK(d.it->combat->activeIds.size()==1);
+      d.refused(Smith,Guard,Start::InFight);
+      d.refused(Smith,Near,Start::InFight);
+      return d.fight();
+      };
+    std::vector<std::vector<uint8_t>> fights;
+    const size_t None = size_t(-1);
+    for(const auto& [smith,guard]:{std::pair{syms.blade,syms.swd},std::pair{syms.swd,syms.blade},std::pair{syms.blade,syms.blade},
+                                   std::pair{syms.blade,None},std::pair{None,None}})
+      for(const int32_t hurt:{0,40}) {
+        const auto away = start(smith,guard,false,hurt);
+        CHECK(away==start(smith,guard,true,hurt));
+        CHECK(std::ranges::find(fights,away)==fights.end());
+        fights.push_back(away);
+        }
+    CHECK(named->attribute(ATR_HITPOINTS)==30 && named->itemCount(syms.arm)==1);
+
+    // who has not met does not fight
+    {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.refused(Smith,Smith,Start::Unknown);
+      d.refused(Smith,2*Size,Start::Unknown);
+      d.refused(Smith,Far,Start::Apart);
+      d.refused(Smith,Size+Guard,Start::Apart); // the same place of another region
+      d.refused(Smith,Sleeper,Start::Asleep);
+      d.it->overrides[Guard].hp = 1;
+      d.refused(Smith,Guard,Start::Down);
+      d.it->overrides[Guard] = {0,true,{},0,{}};
+      d.refused(Smith,Guard,Start::Dead);
+      d.it->overrides.erase(Guard);
+      CHECK(d.it->startEncounter(world,Near,Walker,true)==Start::Started); // 14 m, still at home
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      CHECK(actors[0].position.x==1400 && actors[1].position.x==0); // they begin where they are
+      }
+    {
+      // The walker leaves 20 s after 8:10 and is there 100 s later. Nothing ticks in between.
+      for(const int64_t second:{620,650,719}) {
+        ResidentFightContract d(session,world,syms);
+        d.at(300);
+        d.it->advance(Society::Time(d.nowMs()/1000));
+        d.at(second);
+        d.refused(Smith,Walker,Start::OnTheWay);
+        }
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      d.at(720);
+      d.refused(Smith,Walker,Start::Apart);
+      CHECK(d.it->startEncounter(world,Far,Walker,true)==Start::Started);
+      }
+    // The same with the workers busy since an earlier tick, so the tick of the fight leaves the region behind.
+    for(const auto& [second,why]:{std::pair{int64_t(650),Start::OnTheWay},std::pair{int64_t(720),Start::Apart}}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      d.it->syncBgWave();
+      d.it->bgWave->jobs.push_back(std::async(std::launch::deferred,[] {})); // never ready by itself
+      d.at(second);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      CHECK(!d.it->regions[0]->isBusy() && d.it->regions[0]->front->nextEventTime()<=d.nowMs()/1000);
+      d.refused(Smith,Walker,why);
+      CHECK(d.it->startEncounter(world,Smith,Guard,true)==Start::Started);
+      }
+    {
+      // at the border, not let through yet
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      const auto now = Society::Time(d.nowMs()/1000);
+      d.it->advance(now);
+      CHECK(d.it->startTravelInternal(Far,1,d.it->regions[1]->tpl->findPointId("FAR"),now,0,Society::NoNpc,false));
+      CHECK((d.it->regions[0]->front->sim.s.flags[Far]&Society::Moving)==0 && d.it->activeJourneys.contains(Far));
+      CHECK(d.it->fightObstacle(world,Far)==Start::OnTheWay);
+      }
+    {
+      // between two regions, and in the next one
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      const auto now = Society::Time(d.nowMs()/1000);
+      d.it->advance(now);
+      CHECK(d.it->startTravelInternal(Far,1,d.it->regions[1]->tpl->findPointId("FAR"),now,0,Society::NoNpc,true));
+      d.at(90);
+      d.refused(Far,Smith,Start::OnTheWay);
+      d.refused(Far,Size+Far,Start::OnTheWay);
+      for(int64_t second=91; second<200; ++second) {
+        d.at(second);
+        d.it->advance(Society::Time(d.nowMs()/1000));
+        }
+      d.refused(Far,Smith,Start::Apart);
+      CHECK(d.it->startEncounter(world,Far,Size+Far,true)==Start::Started);
+      }
+
+    // the bench may still order any two to fight
+    for(const auto& [a,b]:{std::pair<uint32_t,uint32_t>{Smith,Far},{Smith,Size+Guard},{Smith,Sleeper}}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      CHECK(d.it->startTrainingEncounter(world,a,b,false)==Start::Started);
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      CHECK(std::abs(actors[0].position.x-actors[1].position.x)<=200);
+      }
+
+    // a fight already going on between two bodies far from the hero goes on without them
+    for(const bool attack:{true,false}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      d.arm();
+      const float x = world.player()->position().x+3.f*residentdistrict_detail::DematerializeRadius;
+      Npc& smith = d.enter(Smith,x);
+      Npc& guard = d.enter(Guard,x+150.f);
+      smith.changeAttribute(ATR_HITPOINTS,-25,false);
+      for(auto& [id,body]:d.it->bodies)
+        body.spawnedAtTick = world.tickCount()-residentdistrict_detail::MinBodyLifetimeMs;
+      smith.setTarget(&guard);
+      guard.setTarget(&smith);
+      if(attack)
+        smith.startState(world.rules().findFunction("ZS_ATTACK"),"",gtime::endOfTime(),true);
+      CHECK(smith.isAttack()==attack);
+      std::vector<uint32_t> gone;
+      d.it->tryHandoffDistantFights(world,gone);
+      CHECK(gone.size()==(attack ? 2u : 0u) && d.it->activeEncounterCount()==(attack ? 1u : 0u) &&
+            d.it->liveToFarCombatCount()==(attack ? 1u : 0u));
+      if(!attack)
+        continue;
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      for(const auto& a:actors)
+        CHECK(a.hp==(a.id==Smith ? 75 : 100));
+      CHECK(std::abs(actors[0].position.x-actors[1].position.x)==150);
+      }
+
+    // to the end, with a save at every second and without one; then the bodies come with what is left
+    size_t deaths = 0, downs = 0, blows = 0;
+    for(const bool lethal:{true,false})
+      for(int64_t begin=60; begin<72; ++begin) {
+        ResidentFightContract plain(session,world,syms), saved(session,world,syms);
+        for(auto* d:{&plain,&saved}) {
+          d->at(begin);
+          d->arm();
+          CHECK(d->it->startEncounter(world,Smith,Guard,lethal)==Start::Started);
+          }
+        int64_t second = begin;
+        while(plain.it->activeEncounterCount()>0) {
+          CHECK(++second<begin+2000);
+          for(auto* d:{&plain,&saved}) {
+            d->at(second);
+            const auto before = d->left();
+            d->it->tickCombat(d->nowMs());
+            blows += d==&plain && d->left()!=before;
+            }
+          saved.saveAndLoad();
+          CHECK(plain.left()==saved.left() && plain.it->activeEncounterCount()==saved.it->activeEncounterCount());
+          }
+        for(const uint32_t id:{uint32_t(Smith),uint32_t(Guard)}) {
+          CHECK(plain.it->isDeadResident(id)==saved.it->isDeadResident(id));
+          if(plain.it->isDeadResident(id)) {
+            ++deaths;
+            continue;
+            }
+          const int32_t hp = plain.it->residentOverrideHp(id);
+          downs += hp==1;
+          for(auto* d:{&plain,&saved})
+            for(int cycle=0; cycle<2; ++cycle) {
+              auto& npc = d->enter(id,0.f);
+              CHECK(npc.attribute(ATR_HITPOINTS)==(hp<0 ? 100 : hp));
+              CHECK(npc.itemCount(syms.blade)==(id==Smith ? 1u : 0u) && npc.itemCount(syms.swd)==(id==Guard ? 1u : 0u));
+              d->leave();
+              }
+          }
+        }
+    CHECK(deaths==12 && downs>0 && blows>24);
+    std::printf("fights of residents without bodies: %zu deaths, %zu knocked out, %zu blows\n",deaths,downs,blows);
+
+    // the price of two fighters
+    {
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      d.arm();
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int i=0; i<200; ++i)
+        CHECK(d.it->makeFighter(world,Smith,{0.f,0.f,0.f})!=nullptr);
+      std::printf("a fighter without a body: %.1f us\n",std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count()/200.0);
+      }
+    world.removeNpc(*named);
+    session.setTime(was);
+    }
+  };
+
+namespace {
 
 void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   InventoryLazyContract::testLayoutAndTraits();
@@ -3289,6 +3970,15 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testSaveFormatAndFunctionalParity(*world, syms);
   std::printf("PASS: section 5a-e (save format & corrupt/current/truncation)\n");
+  std::fflush(stdout);
+  testItemVisualAndPlacedPhysicsPosContract(*world, syms);
+  std::printf("PASS: section 5i (lazy Item::visual & PlacedObject::physicsPos)\n");
+  std::fflush(stdout);
+  ResidentItemsContract::test(*world, syms);
+  std::printf("PASS: section 5g (items of residents with and without a body)\n");
+  std::fflush(stdout);
+  ResidentFightContract::test(*session, *world, syms);
+  std::printf("PASS: section 5h (fights of residents without a body)\n");
   std::fflush(stdout);
   testPairedBenchmarks1kAnd10k(*world, syms);
   std::printf("PASS: section 6 (paired 1k/10k benchmarks)\n");

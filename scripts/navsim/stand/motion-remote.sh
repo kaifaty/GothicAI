@@ -44,7 +44,7 @@ if [[ "$stage" != selftest ]]; then
   raw="$home/gothic-ai/nav-sim-research/stand/motion/$(date -u +%Y%m%dT%H%M%SZ)-$stage"
   archive=(--archive "$raw")
 fi
-queue=(run --wait-max "${MOTION_WAIT_MAX:-1800}")
+queue=(run --host ryzen --wait-max "${MOTION_WAIT_MAX:-1800}")
 [[ -z "${MOTION_SUBMIT:-}" ]] || queue=(submit)
 "$root/scripts/gq" "${queue[@]}" --class quick --threads "$threads" --mem "$memory" \
   --max "$max_time" --name "navsim motion $stage" ${archive[@]+"${archive[@]}"} \

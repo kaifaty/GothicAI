@@ -188,6 +188,7 @@ void RpgRoutineRuntime::clear() {
   npcToRoutineId.clear();
   schemeBodystates.clear();
   monsterSchedulerInitPtr = 0;
+  monsterRestInitPtr      = 0;
   }
 
 void RpgRoutineRuntime::initDefaultSchemeBodystates() {
@@ -226,6 +227,10 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     if(monsterSchedulerInitPtr == 0 || stored.isStock)
       monsterSchedulerInitPtr = initPtr;
     }
+  if(stored.upperName == "ZS_MM_RTN_REST") {
+    if(monsterRestInitPtr == 0 || stored.isStock)
+      monsterRestInitPtr = initPtr;
+    }
 
   // Wake & monster window indices (both stock overrides and standalone/mod states)
   if(loopPtr != 0)
@@ -259,11 +264,11 @@ void RpgRoutineRuntime::registerCompiledState(StateEntry entry, const ContentReg
     }
 
   if(initPtr != 0)
-    phasesByFn[initPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Init, rec, eventEligible};
+    phasesByFn[initPtr] = PhaseSlot{&stored, stored.upperName, ActivityDefinitions::Phase::Init, rec, eventEligible};
   if(loopPtr != 0)
-    phasesByFn[loopPtr] = PhaseSlot{key, ActivityDefinitions::Phase::Loop, rec, eventEligible};
+    phasesByFn[loopPtr] = PhaseSlot{&stored, stored.upperName + "_LOOP", ActivityDefinitions::Phase::Loop, rec, eventEligible};
   if(endPtr != 0)
-    phasesByFn[endPtr]  = PhaseSlot{key, ActivityDefinitions::Phase::End,  rec, eventEligible};
+    phasesByFn[endPtr]  = PhaseSlot{&stored, stored.upperName + "_END", ActivityDefinitions::Phase::End, rec, eventEligible};
   }
 
 void RpgRoutineRuntime::rebuild(const ContentRegistry* registry,
@@ -552,17 +557,16 @@ const RpgRoutineRuntime::StateEntry* RpgRoutineRuntime::findStateByPhase(ScriptF
   const auto pIt = phasesByFn.find(uint32_t(fn.ptr));
   if(pIt == phasesByFn.end())
     return nullptr;
-  const auto sIt = statesByKey.find(pIt->second.stateKey);
-  return sIt == statesByKey.end() ? nullptr : &sIt->second;
+  return pIt->second.state;
   }
 
 std::string_view RpgRoutineRuntime::canonicalStateIdForInit(ScriptFn init) const noexcept {
   if(!init.isValid())
     return {};
   const auto pIt = phasesByFn.find(uint32_t(init.ptr));
-  if(pIt == phasesByFn.end())
+  if(pIt == phasesByFn.end() || pIt->second.state == nullptr)
     return {};
-  return pIt->second.stateKey;
+  return pIt->second.state->canonicalId;
   }
 
 const ActivityEvents::Record* RpgRoutineRuntime::eventActivity(ScriptFn init) const noexcept {
@@ -584,8 +588,8 @@ std::vector<std::string_view> RpgRoutineRuntime::eventActivityNames() const {
       continue;
     if(!slot.eventEligible || (!slot.record.mob && !slot.record.point))
       continue;
-    if(const auto sIt = statesByKey.find(slot.stateKey); sIt != statesByKey.end())
-      out.push_back(sIt->second.upperName);
+    if(slot.state != nullptr)
+      out.push_back(slot.state->upperName);
     }
   return out;
   }
@@ -677,7 +681,7 @@ BodyState RpgRoutineRuntime::schemeToBodystate(std::string_view scheme) const no
   }
 
 bool RpgRoutineRuntime::applyRoutineToNpc(World& world, Npc& npc, ScriptFn routineId) const {
-  if(!routineId.isValid())
+  if(!routineId.isValid() || routinesById.empty())
     return false;
   const auto it = routinesById.find(uint32_t(routineId.ptr));
   if(it == routinesById.end())
@@ -725,16 +729,30 @@ bool RpgRoutineRuntime::applyNpcInitialRoutine(World& world, Npc& npc, std::stri
   }
 
 int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb) const {
+  const CallContext ctx{cb.otherActor, nullptr, cb.heroActor, nullptr, nullptr};
+  int res = 0;
+  (void)tryRunPhase(world, npc, fn, cb, ctx, res);
+  return res;
+  }
+
+int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb,
+                                const CallContext& ctx) const {
+  int res = 0;
+  (void)tryRunPhase(world, npc, fn, cb, ctx, res);
+  return res;
+  }
+
+bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb,
+                                    const CallContext& ctx, int& result) const {
   if(!fn.isValid())
-    return 0;
+    return false;
   const auto pIt = phasesByFn.find(uint32_t(fn.ptr));
   if(pIt == phasesByFn.end())
-    return 0;
+    return false;
   const PhaseSlot& slot = pIt->second;
-  const auto sIt = statesByKey.find(slot.stateKey);
-  if(sIt == statesByKey.end())
-    return 0;
-  const StateEntry& st = sIt->second;
+  if(slot.state == nullptr)
+    return false;
+  const StateEntry& st = *slot.state;
 
   auto buildHookInput = [&]() {
     RoutineLifecycleHookInput in;
@@ -753,11 +771,14 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
     if(!res.nextState.empty()) {
       if(const auto nextInit = findStateInit(res.nextState); nextInit.isValid() && nextInit != ScriptFn(st.aiState.funcIni)) {
         npc.startState(nextInit, npc.handle().wp, npc.aiState.eTime, false);
-        return 0;
+        result = 0;
+        return true;
         }
       }
-    if(res.cancel)
-      return -1;
+    if(res.cancel) {
+      result = -1;
+      return true;
+      }
     }
 
   struct ExitNextGuard final {
@@ -775,25 +796,58 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
       exitNextGuard.nextFn = findStateInit(res.nextState);
     }
 
-  auto safeHelper = [&](std::string_view name) {
-    if(cb.perceptionHelper)
+  auto invokePerceptionHelper = [&](std::string_view name) {
+    if(cb.perceptionHelperNpc)
+      cb.perceptionHelperNpc(world, npc, name);
+    else if(cb.perceptionHelper)
       cb.perceptionHelper(name);
     };
-  auto safeCreateItem = [&](int32_t itemId) {
-    if(cb.createItem)
+  auto invokeCreateItem = [&](int32_t itemId) {
+    if(cb.createItemNpc)
+      cb.createItemNpc(npc, itemId);
+    else if(cb.createItem)
       cb.createItem(itemId);
+    };
+
+  struct HostCallbackEnv final {
+    World&              world;
+    Npc&                npc;
+    const RunCallbacks& cb;
     };
 
   // 1. MobActivity template (identical semantics to ActivityDefinitionRuntime::run)
   if(const auto* mob = slot.record.mob) {
-    NpcActivityHost host(world, npc, safeHelper, safeCreateItem);
-    return ActivityDefinitions::run(*mob, slot.phase, host);
+    if(slot.phase == ActivityDefinitions::Phase::Loop) {
+      NpcActivityHost host(world, npc, {}, {});
+      result = ActivityDefinitions::run(*mob, slot.phase, host);
+      return true;
+      }
+    HostCallbackEnv env{world, npc, cb};
+    NpcActivityHost host(
+        world, npc,
+        [envPtr = &env](std::string_view name) {
+          if(envPtr->cb.perceptionHelperNpc)
+            envPtr->cb.perceptionHelperNpc(envPtr->world, envPtr->npc, name);
+          else if(envPtr->cb.perceptionHelper)
+            envPtr->cb.perceptionHelper(name);
+          },
+        [envPtr = &env](int32_t itemId) {
+          if(envPtr->cb.createItemNpc)
+            envPtr->cb.createItemNpc(envPtr->npc, itemId);
+          else if(envPtr->cb.createItem)
+            envPtr->cb.createItem(itemId);
+          });
+    result = ActivityDefinitions::run(*mob, slot.phase, host);
+    return true;
     }
 
   // 2. PointActivity template (exact 5 forms from ActivityDefinitions)
   if(const auto* point = slot.record.point) {
+    if(slot.phase == ActivityDefinitions::Phase::Loop) {
+      result = point->loopResult;
+      return true;
+      }
     using Form = ActivityDefinitions::PointActivity::Form;
-    NpcActivityHost host(world, npc, safeHelper, safeCreateItem);
     if(slot.phase == ActivityDefinitions::Phase::End) {
       if(!point->leaveAnimation.empty()) {
         if(point->form == Form::Campfire)
@@ -801,48 +855,74 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         else
           npc.aiPush(AiQueue::aiPlayAnim(point->leaveAnimation));
         }
-      return 0;
+      result = 0;
+      return true;
       }
-    if(slot.phase == ActivityDefinitions::Phase::Init) {
-      ActivityDefinitions::resetForActivity(host, point->perceptions);
-      if(point->form == Form::Campfire && ActivityDefinitions::bodyStateContains(host.bodyState(), point->enterBodyState))
-        return 0;
-      host.setWalkMode(point->walkMode);
-      const auto wp = host.waypoint();
-      if(point->form == Form::Waypoint) {
-        host.gotoWaypoint(wp);
-        npc.aiPush(AiQueue::aiAlignToWp());
-        } else if(host.distanceToWaypoint(wp) > point->approachDistance) {
-        host.gotoWaypoint(wp);
-        }
-      if(point->form != Form::Campfire)
-        npc.handle().aivar[19] = point->initialStage;
-      return 0;
+    HostCallbackEnv env{world, npc, cb};
+    NpcActivityHost host(
+        world, npc,
+        [envPtr = &env](std::string_view name) {
+          if(envPtr->cb.perceptionHelperNpc)
+            envPtr->cb.perceptionHelperNpc(envPtr->world, envPtr->npc, name);
+          else if(envPtr->cb.perceptionHelper)
+            envPtr->cb.perceptionHelper(name);
+          },
+        [envPtr = &env](int32_t itemId) {
+          if(envPtr->cb.createItemNpc)
+            envPtr->cb.createItemNpc(envPtr->npc, itemId);
+          else if(envPtr->cb.createItem)
+            envPtr->cb.createItem(itemId);
+          });
+    ActivityDefinitions::resetForActivity(host, point->perceptions);
+    if(point->form == Form::Campfire && ActivityDefinitions::bodyStateContains(host.bodyState(), point->enterBodyState)) {
+      result = 0;
+      return true;
       }
-    return point->loopResult;
+    host.setWalkMode(point->walkMode);
+    const auto wp = host.waypoint();
+    if(point->form == Form::Waypoint) {
+      host.gotoWaypoint(wp);
+      npc.aiPush(AiQueue::aiAlignToWp());
+      } else if(host.distanceToWaypoint(wp) > point->approachDistance) {
+      host.gotoWaypoint(wp);
+      }
+    if(point->form != Form::Campfire)
+      npc.handle().aivar[19] = point->initialStage;
+    result = 0;
+    return true;
     }
 
+  struct WindowExpiryEnv final {
+    uint32_t                   schedulerInitPtr;
+    const StateEntry*          state;
+    ActivityDefinitions::Phase phase;
+    static bool check(const void* user, World& w, Npc& actor, std::string_view) {
+      const auto& env = *static_cast<const WindowExpiryEnv*>(user);
+      if(env.phase != ActivityDefinitions::Phase::Loop || env.schedulerInitPtr == 0)
+        return false;
+      if(env.state->windowStartAivar < 0 || env.state->windowStartAivar >= 100 ||
+         env.state->windowEndAivar < 0 || env.state->windowEndAivar >= 100)
+        return false;
+      if(!actor.handlePtr())
+        return false;
+      const auto& aivar = actor.handlePtr()->aivar;
+      const int32_t start = aivar[size_t(env.state->windowStartAivar)];
+      const int32_t end   = aivar[size_t(env.state->windowEndAivar)];
+      if(start == -1)
+        return false;
+      if(start < 0 || start > 24 || end < 0 || end > 24)
+        return false;
+      const auto now = w.time();
+      const gtime cur(0, now.hour(), now.minute());
+      if(isTimeInWindow(cur, start, end))
+        return false;
+      actor.aiPush(AiQueue::aiStartState(ScriptFn(env.schedulerInitPtr), 1, nullptr, nullptr, actor.handle().wp));
+      return true;
+      }
+    };
+  const WindowExpiryEnv expiryEnv{monsterSchedulerInitPtr, &st, slot.phase};
   auto checkMonsterWindowExpiry = [&]() -> bool {
-    if(slot.phase != ActivityDefinitions::Phase::Loop || monsterSchedulerInitPtr == 0)
-      return false;
-    if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
-       st.windowEndAivar < 0 || st.windowEndAivar >= 100)
-      return false;
-    if(!npc.handlePtr())
-      return false;
-    const auto& aivar = npc.handlePtr()->aivar;
-    const int32_t start = aivar[size_t(st.windowStartAivar)];
-    const int32_t end   = aivar[size_t(st.windowEndAivar)];
-    if(start == -1)
-      return false;
-    if(start < 0 || start > 24 || end < 0 || end > 24)
-      return false;
-    const auto now = world.time();
-    const gtime cur(0, now.hour(), now.minute());
-    if(isTimeInWindow(cur, start, end))
-      return false;
-    npc.aiPush(AiQueue::aiStartState(ScriptFn(monsterSchedulerInitPtr), 1, nullptr, nullptr, npc.handle().wp));
-    return true;
+    return WindowExpiryEnv::check(&expiryEnv, world, npc, {});
     };
 
   // 3. Built-in table-driven G2/RPG behaviors (zero Luau/tick for 1M NPC; shared with GameScript).
@@ -857,27 +937,40 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
   const bool practice = (item && st.upperName == "ZS_PRACTICE_SWORD") ||
                         (gameActivity && st.upperName == "ZS_PRACTICE_MAGIC" && !behavior.practiceGestures.empty());
   if(isBaseGothic || isEngineDefault || item || practice) {
-    std::string phaseName = st.upperName;
-    if(slot.phase == ActivityDefinitions::Phase::Loop)
-      phaseName += "_LOOP";
-    else if(slot.phase == ActivityDefinitions::Phase::End)
-      phaseName += "_END";
-    RunCallbacks bcb = cb;
-    if(!bcb.endMonsterRoutine) {
-      bcb.endMonsterRoutine = [&](Npc&, std::string_view) { return checkMonsterWindowExpiry(); };
+    const std::string_view phaseName = slot.phaseName;
+    CallContext localCtx = ctx;
+    if(!cb.endMonsterRoutine && localCtx.endMonsterRoutine == nullptr) {
+      localCtx.endMonsterUser    = &expiryEnv;
+      localCtx.endMonsterRoutine = &WindowExpiryEnv::check;
       }
     int behaviorResult = 0;
-    if((isBaseGothic || item) && runItemBehavior(world, npc, phaseName, behaviorResult, bcb))
-      return behaviorResult;
-    if((isBaseGothic || practice) && runPointBehavior(world, npc, phaseName, behaviorResult, bcb, isBaseGothic))
-      return behaviorResult;
+    if((isBaseGothic || item) && runItemBehavior(world, npc, phaseName, behaviorResult, cb, localCtx)) {
+      result = behaviorResult;
+      return true;
+      }
+    if((isBaseGothic || practice) && runPointBehavior(world, npc, phaseName, behaviorResult, cb, localCtx, isBaseGothic)) {
+      result = behaviorResult;
+      return true;
+      }
     if(isBaseGothic &&
-       (runMovementBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-        runRoamBehavior(world, npc, phaseName, behaviorResult, bcb) ||
-        runSocialBehavior(world, npc, phaseName, behaviorResult, bcb)))
-      return behaviorResult;
-    if((isBaseGothic || isEngineDefault) && cb.combatFsmDispatch && cb.combatFsmDispatch(world, npc, phaseName, behaviorResult))
-      return behaviorResult;
+       (runMovementBehavior(world, npc, phaseName, behaviorResult, cb, localCtx) ||
+        runRoamBehavior(world, npc, phaseName, behaviorResult, cb, localCtx) ||
+        runSocialBehavior(world, npc, phaseName, behaviorResult, cb, localCtx))) {
+      result = behaviorResult;
+      return true;
+      }
+    if(isBaseGothic || isEngineDefault) {
+      if(cb.combatFsmDispatchWithCtx &&
+         cb.combatFsmDispatchWithCtx(world, npc, localCtx.otherActor, localCtx.victimActor, phaseName, behaviorResult)) {
+        result = behaviorResult;
+        return true;
+        }
+      if(!cb.combatFsmDispatchWithCtx && cb.combatFsmDispatch &&
+         cb.combatFsmDispatch(world, npc, phaseName, behaviorResult)) {
+        result = behaviorResult;
+        return true;
+        }
+      }
     }
 
   // 4. Generic table-driven state kinds (point, item, sleep, roam, monster_scheduler, movement, social, combat, custom)
@@ -885,8 +978,10 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
   const std::string& kind = def.kind;
 
   if(kind == "monster_scheduler") {
-    if(slot.phase == ActivityDefinitions::Phase::End)
-      return 0;
+    if(slot.phase == ActivityDefinitions::Phase::End) {
+      result = 0;
+      return true;
+      }
     if(cb.getRuleInt) {
       const int32_t sgGuild = cb.getRuleInt("GIL_STONEGUARDIAN") > 0 ? cb.getRuleInt("GIL_STONEGUARDIAN") : 51;
       if(int32_t(npc.guild()) == sgGuild && cb.getRuleInt("RAVENISDEAD") == 1) {
@@ -896,13 +991,16 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         npc.changeAttribute(ATR_HITPOINTS, -npc.attribute(ATR_HITPOINTSMAX), false);
         if(const ScriptFn deadFn = world.rules().findFunction("ZS_DEAD"); deadFn.isValid())
           npc.startState(deadFn, {});
-        return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+        result = slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+        return true;
         }
       }
     const auto now = world.time();
     const gtime cur(0, now.hour(), now.minute());
-    if(!npc.handlePtr())
-      return 0;
+    if(!npc.handlePtr()) {
+      result = 0;
+      return true;
+      }
     auto& aivar = npc.handlePtr()->aivar;
     aivar[29] = 1; // AIV_MM_PRIORITY = PRIO_EAT
     for(const StateEntry* win : monsterWindowStates) {
@@ -916,85 +1014,98 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         continue;
       if(start == -1 || isTimeInWindow(cur, start, end)) {
         npc.aiPush(AiQueue::aiStartState(ScriptFn(win->aiState.funcIni), 1, nullptr, nullptr, ""));
-        return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+        result = slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+        return true;
         }
       }
-    if(const ScriptFn restFn = findStateInit("ZS_MM_RTN_REST"); restFn.isValid()) {
+    const ScriptFn restFn = monsterRestInitPtr != 0 ? ScriptFn(monsterRestInitPtr) : findStateInit("ZS_MM_RTN_REST");
+    if(restFn.isValid()) {
       npc.aiPush(AiQueue::aiStartState(restFn, 1, nullptr, nullptr, ""));
-      return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+      result = slot.phase == ActivityDefinitions::Phase::Loop ? kLoopEnd : 0;
+      return true;
       }
-    return slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
+    result = slot.phase == ActivityDefinitions::Phase::Loop ? kLoopContinue : 0;
+    return true;
     }
 
   if(kind == "sleep") {
     const std::string_view mobScheme = def.scheme.empty() ? std::string_view("BED") : std::string_view(def.scheme);
     if(slot.phase == ActivityDefinitions::Phase::Init) {
-      if(cb.perceptionHelper && !def.perceptionsHook.empty())
-        cb.perceptionHelper(def.perceptionsHook);
+      if(!def.perceptionsHook.empty())
+        invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
       if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
         NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
       npc.aiPush(AiQueue::aiUseMob(mobScheme, 1));
-      return 0;
+      result = 0;
+      return true;
       }
     if(slot.phase == ActivityDefinitions::Phase::End) {
       npc.aiPush(AiQueue::aiUseMob(mobScheme, -1));
-      return 0;
+      result = 0;
+      return true;
       }
-    if(checkMonsterWindowExpiry())
-      return kLoopEnd;
-    return kLoopContinue;
+    result = checkMonsterWindowExpiry() ? kLoopEnd : kLoopContinue;
+    return true;
     }
 
   if(kind == "roam") {
     const std::string_view fp = def.scheme.empty() ? std::string_view("FP_ROAM") : std::string_view(def.scheme);
     if(slot.phase == ActivityDefinitions::Phase::Init) {
-      if(cb.perceptionHelper && !def.perceptionsHook.empty())
-        cb.perceptionHelper(def.perceptionsHook);
+      if(!def.perceptionsHook.empty())
+        invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
       if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
         NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
-      return 0;
+      result = 0;
+      return true;
       }
     if(slot.phase == ActivityDefinitions::Phase::Loop) {
-      if(checkMonsterWindowExpiry())
-        return kLoopEnd;
+      if(checkMonsterWindowExpiry()) {
+        result = kLoopEnd;
+        return true;
+        }
       const uint64_t waitMs = uint64_t(std::max<int32_t>(3, def.timerSeconds > 0 ? def.timerSeconds : 5)) * 1000u;
       if(npc.stateTime() >= waitMs) {
         npc.aiPush(AiQueue::aiGoToNextFp(fp));
         npc.setStateTime(0);
         }
-      return kLoopContinue;
+      result = kLoopContinue;
+      return true;
       }
-    return 0;
+    result = 0;
+    return true;
     }
 
   if(kind == "item") {
     if(slot.phase == ActivityDefinitions::Phase::Init) {
-      if(cb.perceptionHelper && !def.perceptionsHook.empty())
-        cb.perceptionHelper(def.perceptionsHook);
+      if(!def.perceptionsHook.empty())
+        invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
       if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
         NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
       if(st.requiredItemRuntimeId > 0) {
-        if(npc.itemCount(uint32_t(st.requiredItemRuntimeId)) == 0 && cb.createItem)
-          cb.createItem(st.requiredItemRuntimeId);
+        if(npc.itemCount(uint32_t(st.requiredItemRuntimeId)) == 0)
+          invokeCreateItem(st.requiredItemRuntimeId);
         npc.aiPush(AiQueue::aiUseItemToState(st.requiredItemRuntimeId, 1));
         }
-      return 0;
+      result = 0;
+      return true;
       }
     if(slot.phase == ActivityDefinitions::Phase::End) {
       if(st.requiredItemRuntimeId > 0)
         npc.aiPush(AiQueue::aiUseItemToState(st.requiredItemRuntimeId, -1));
-      return 0;
+      result = 0;
+      return true;
       }
-    return kLoopContinue;
+    result = kLoopContinue;
+    return true;
     }
 
   if(kind == "point" || kind == "movement" || kind == "social" || kind == "custom") {
     if(slot.phase == ActivityDefinitions::Phase::Init) {
-      if(cb.perceptionHelper && !def.perceptionsHook.empty())
-        cb.perceptionHelper(def.perceptionsHook);
+      if(!def.perceptionsHook.empty())
+        invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
       const int32_t distLim = def.approachDistance > 0 ? def.approachDistance : 500;
       if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > distLim)
@@ -1003,12 +1114,14 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         npc.aiPush(AiQueue::aiPlayAnim(def.enterAnimation));
       else if(kind == "point" || kind == "social")
         npc.aiPush(AiQueue::aiAlignToWp());
-      return 0;
+      result = 0;
+      return true;
       }
     if(slot.phase == ActivityDefinitions::Phase::End) {
       if(!def.leaveAnimation.empty())
         npc.aiPush(AiQueue::aiPlayAnim(def.leaveAnimation));
-      return 0;
+      result = 0;
+      return true;
       }
     if(slot.phase == ActivityDefinitions::Phase::Loop && !def.gestures.empty() && def.timerSeconds > 0) {
       if(npc.stateTime() >= uint64_t(def.timerSeconds) * 1000u) {
@@ -1016,7 +1129,8 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         npc.setStateTime(0);
         }
       }
-    return def.loopResult;
+    result = def.loopResult;
+    return true;
     }
 
   if(kind == "combat") {
@@ -1025,12 +1139,15 @@ int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCa
         npc.aiPush(AiQueue::aiAttack());
       else if(st.upperName == "ZS_FLEE" || st.upperName == "ZS_MM_FLEE")
         npc.aiPush(AiQueue::aiFlee());
-      return kLoopContinue;
+      result = kLoopContinue;
+      return true;
       }
-    return 0;
+    result = 0;
+    return true;
     }
 
-  return 0;
+  result = 0;
+  return true;
   }
 
 void RpgRoutineRuntime::runActivityGesture(Npc& npc, const ActivityEvents::Record& activity,

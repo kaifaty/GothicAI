@@ -2,6 +2,8 @@
 
 #include "society/society.h"
 #include "utils/deadlineheap.h"
+#include "world/itemcorrection.h"
+#include "world/nearregions.h"
 #include "world/statuseffects.h"
 
 #include <array>
@@ -50,12 +52,19 @@ class ResidentDistrict final {
     void configureMigration(const World& owner, double ratePerHour, uint32_t dwellMin,
                             uint32_t dwellMax = 0, std::string_view prefix = {});
 
-    // Starts an off-screen combat encounter between two residents (zero native bodies required).
-    bool startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal = false);
-    // Applies a signed inventory item delta (works both when materialized and off-screen).
+    // How the start of a fight between two residents without bodies ended.
+    enum class FightStart : uint8_t { Started, Unknown, Dead, Down, InFight, HasBody, OnTheWay, Asleep, Apart, NoProfile, OldTime };
+    static std::string_view name(FightStart start);
+    // Starts a fight of two residents where they are. They must have met: awake, on their feet, standing in one region
+    // within MeetDistance of each other. Each fights with its own health and weapon.
+    FightStart startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal = false);
+    // A fight ordered by hand, for the bench: residents who are apart are put next to each other, one without a
+    // profile gets a typical one.
+    FightStart startTrainingEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal = false);
+    // Gives (delta>0) or takes (delta<0, as many as there are) items: the same with a body and without one.
     bool modifyInventory(World& owner, uint32_t id, std::string_view itemSym, int32_t delta);
-    // Counts an item in a resident's live inventory (if materialized) or effective off-screen override delta.
-    int32_t itemDelta(uint32_t id, std::string_view itemSym) const;
+    // What a resident without a body will find changed in its first items.
+    ItemCorrection itemCorrection(uint32_t id, std::string_view itemSym) const;
     // Checks whether resident `id` is currently engaged in an active off-screen combat encounter.
     bool inCombat(uint32_t id) const;
 
@@ -128,10 +137,15 @@ class ResidentDistrict final {
     MemoryStats memoryStats() const;
 
   private:
+    friend struct DistrictTravelContract;
+    friend struct ResidentItemsContract;
+    friend struct ResidentFightContract;
+
     struct WorldTemplate;
     struct Timeline;
     struct Region;
     struct BgWave;
+    struct TickScratch;
     struct CombatState;
     class  PrepPool;
 
@@ -141,12 +155,13 @@ class ResidentDistrict final {
       uint64_t spawnedAtTick = 0;
       bool     pinned = false;
       std::vector<std::pair<std::string,uint32_t>> baseItems;
+      uint64_t handoffPass = 0; // the last tryHandoffDistantFights that has paired it
       };
 
     struct ResidentOverride {
       int32_t  hp = -1;
       bool     dead = false;
-      std::vector<std::pair<std::string,int32_t>> inventoryDelta;
+      std::vector<std::pair<std::string,ItemCorrection>> inventoryDelta;
       uint64_t statusSavedAtMs = 0;
       std::vector<StatusEffectSystem::SavedInstance> statuses;
       };
@@ -238,8 +253,7 @@ class ResidentDistrict final {
       double      maxAwayPct  = 0.05;
       };
 
-    ResidentDistrict(const World& owner,
-                     std::vector<std::shared_ptr<const WorldTemplate>> templates,
+    ResidentDistrict(std::vector<std::shared_ptr<const WorldTemplate>> templates,
                      std::vector<LoadedRegionSpec> specs,
                      bool decisionsEnabled);
 
@@ -250,6 +264,7 @@ class ResidentDistrict final {
     void pollBgWave();
     void syncBgWave() const;
     void waitRegionFront(Region& r) const;
+    void catchUp(uint32_t id, Society::Time now);
     void waitAllPrepCopies() const;
     void syncRegionEventHeap(Region& r) const;
     void syncRegionHeaps(Region& r);
@@ -261,9 +276,10 @@ class ResidentDistrict final {
     void initMigrationStreams(const std::vector<RawMigrationRule>& rules, Society::Time now);
     bool startTravelInternal(uint32_t id, uint32_t targetRegIdx, uint32_t targetPt, Society::Time nowSec,
                              Society::Time dwellSec, uint32_t streamIdx, bool flushNow);
-    void tickMigrations(Society::Time now);
+    void tickMigrations(Society::Time now, bool depart);
     void resyncMigrationStreams(Society::Time now);
-    void flushBorders(Society::Time now);
+    void flushBorders(Society::Time now, bool depart = true);
+    void replayTravel(Society::Time from, Society::Time now);
     bool hasDueBorderWork(Society::Time now) const;
     void collectBorderDueRegions(Society::Time now, std::vector<uint8_t>& outFlags) const;
     bool regionHasBody(const Region& r) const;
@@ -284,6 +300,12 @@ class ResidentDistrict final {
 
     // Bridge helpers (residentdistrict_combat.cpp): inventory, place reservations, off-screen combat, v8 save/load.
     void initCombat(int64_t nowMs);
+    FightStart fightObstacle(const World& owner, uint32_t id) const;
+    FightStart beginEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal, bool training);
+    std::array<float,3> residentPosition(uint32_t id, int64_t nowMs) const;
+    size_t instanceSymbol(const World& owner, uint32_t id) const;
+    std::unique_ptr<Npc> makeFighter(World& owner, uint32_t id, const std::array<float,3>& pos) const;
+    void applyOverrideBody(World& owner, uint32_t globalId, Npc& npc) const;
     void tickCombat(int64_t nowMs);
     std::optional<Society::Time> nextCombatWakeSec() const;
     void applyMaterializedOverrides(World& owner, uint32_t globalId, Npc& npc,
@@ -295,9 +317,12 @@ class ResidentDistrict final {
     bool handoffEncounterToLive(World& owner, uint32_t encId, uint32_t triggerId, bool pinned);
     void tryHandoffDistantFights(World& owner, std::vector<uint32_t>& outDematerialize);
     void saveBodiesAndOverrides(Serialize& out) const;
-    void loadBodiesAndOverrides(Serialize& in, World& owner);
+    void loadBodiesAndOverrides(Serialize& in, World& owner, bool itemsAtLeast);
     void saveCombatState(Serialize& out, int64_t nowMs) const;
     void loadCombatState(Serialize& in);
+    // Links, journeys, travelers, returns and migration streams of the checkpoint (residentdistrict_travel.cpp).
+    void saveTravel(Serialize& out, bool socialTransit) const;
+    void loadTravel(Serialize& in, bool socialTransit);
 
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
     std::vector<std::unique_ptr<Region>>              regions;
@@ -314,6 +339,7 @@ class ResidentDistrict final {
     bool                                              decisions = false;
     mutable Society::Time                             nextWake = 0;
     Society::Time                                     lastAdvanceNow = 0;
+    Society::Time                                     lastTickNow = 0; // of advance(), with something to do or not
     Publication                                       last;
 
     size_t                                            autoMaxBodies = 0;
@@ -344,6 +370,9 @@ class ResidentDistrict final {
     std::vector<uint8_t>                              dueRegionMarks;
     std::vector<Region*>                              bgBatchScratch;
     std::vector<Region*>                              activeBodyRegionsScratch;
+    NearRegions                                       nearRegions;
+    std::unique_ptr<TickScratch>                      scratch;
+    uint64_t                                          handoffPass = 0;
     size_t                                            materializeScanCursor = 0;
     int32_t                                           lastMatLoX = std::numeric_limits<int32_t>::max();
     int32_t                                           lastMatHiX = std::numeric_limits<int32_t>::min();

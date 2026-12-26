@@ -524,7 +524,8 @@ void Npc::syncMeleeShadowSwing() {
   if(!enabled && !(meleeShadow && meleeShadow->window))
     return;
   const auto& pose = visual.pose();
-  if(!meleeDownStrike && !pose.isAttackAnim()) {
+  const bool downStrike = isMeleeDownStrikeActive();
+  if(!downStrike && !pose.isAttackAnim()) {
     finishMeleeShadowSwing();
     return;
     }
@@ -532,15 +533,16 @@ void Npc::syncMeleeShadowSwing() {
   std::optional<Pose::CombatLayer> attack;
   for(size_t i = 0, n = pose.combatLayerCount(); i < n; ++i) {
     const auto layer = pose.combatLayer(i, now);
-    if(layer.sequence->isAttackAnim() || (meleeDownStrike && isFinishSequence(*layer.sequence)))
+    if(layer.sequence->isAttackAnim() || (downStrike && isFinishSequence(*layer.sequence)))
       attack = layer;
     }
   if(!attack) {
-    meleeDownStrike = false;
+    if(meleeCombat)
+      meleeCombat->downStrike = false;
     finishMeleeShadowSwing();
     return;
     }
-  if(meleeDownStrike && meleeShadow && meleeShadow->window && meleeShadow->window->sequence==attack->sequence &&
+  if(downStrike && meleeShadow && meleeShadow->window && meleeShadow->window->sequence==attack->sequence &&
      meleeShadow->origin==attack->origin) {
     // The finishing move stays over the body for seconds: the pull-out and the step back.
     // A moment after the blow the rest plays faster; cut short, its step forward stayed
@@ -548,7 +550,8 @@ void Npc::syncMeleeShadowSwing() {
     constexpr double holdMs = 250;
     constexpr float  restSpeed = 2.5f;
     if(double(owner.tickCount())>=double(attack->start)+double(meleeShadow->window->endMs)/attack->speed+holdMs) {
-      meleeDownStrike = false;
+      if(meleeCombat)
+        meleeCombat->downStrike = false;
       finishMeleeShadowSwing();
       AnimationTail::touch();
       visual.setLayerSpeed(attack->sequence,restSpeed,owner.tickCount());
@@ -654,7 +657,7 @@ void Npc::syncMeleeShadowSwing() {
     shadow.diagnostic.who = meleeShadowWho(currentTarget);
     shadow.diagnostic.startDistanceCm = fightDistanceTo(*currentTarget).length();
     }
-  if(shadow.physicsHits && currentTarget!=nullptr && fghAlgo.isInFocusAngle(*this,*currentTarget,60.f)) {
+  if(shadow.physicsHits && currentTarget!=nullptr && fightAlgo().isInFocusAngle(*this,*currentTarget,60.f)) {
     auto& magnet = shadow.magnet;
     magnet.eligible = true;
     magnet.target = currentTarget;
@@ -697,7 +700,7 @@ bool Npc::wantsMeleeShadowBody() const {
     return true;
   if(!Settings::physicsFlags().meleeBladeShadow && !Settings::physicsFlags().meleePhysicsHits)
     return false;
-  if(!animLodTargeted && currentTarget==nullptr && !meleeDownStrike && !isAttackAnim() &&
+  if(!animLodTargeted && currentTarget==nullptr && !isMeleeDownStrikeActive() && !isAttackAnim() &&
      !Bench::bodyTracing() && !NpcMeleeShadow::checking())
     return false;
   return true;
@@ -835,7 +838,8 @@ void Npc::updateMeleeShadow() {
     pose.bone(bone).project(point);
     return point;
     };
-  std::vector<MeleeBladeSegment> blade;
+  thread_local std::vector<MeleeBladeSegment> blade; // one or two segments, every tick of a swing
+  blade.clear();
   if(weaponState()==WeaponState::Fist) {
     const auto hand = pose.findNode(window.left ? "BIP01 L HAND" : "BIP01 R HAND");
     const auto forearm = pose.findNode(window.left ? "BIP01 L FOREARM" : "BIP01 R FOREARM");
@@ -966,7 +970,7 @@ auto Npc::meleeStep(uint64_t dt) -> Vec3 {
     const float fraction = std::clamp(float(end-double(swing.tick))/magnet.durationMs,0.f,1.f);
     const float yawLeft = magnet.yawRequested*fraction-magnet.yawApplied;
     yawStep = std::clamp(yawLeft,-.18f*plannedMs,.18f*plannedMs);
-    if(meleeAiSpecial==MeleeAi::Special::Charge && isMeleeChargeReleasing())
+    if(isMeleeAiCharge() && isMeleeChargeReleasing())
       yawStep = 0.f;
     setDirection(angle+yawStep);
     magnet.yawApplied += yawStep;
@@ -975,8 +979,7 @@ auto Npc::meleeStep(uint64_t dt) -> Vec3 {
     distance = std::clamp(left,-.6f*plannedMs,.6f*plannedMs);
     }
   const auto started = std::chrono::steady_clock::now();
-  const auto posedAtRoot = [](const Npc& npc) {
-    std::vector<HitZones::Posed> capsules;
+  const auto posedAtRoot = [](const Npc& npc, std::vector<HitZones::Posed>& capsules) {
     npc.visual.hitZonesPosed(capsules);
     // Bones still contain the previous published transform during movement.
     // Rebase to the live root, including an opponent that moved earlier this tick.
@@ -987,9 +990,10 @@ auto Npc::meleeStep(uint64_t dt) -> Vec3 {
       inverse.project(capsule.a); inverse.project(capsule.b);
       current.project(capsule.a); current.project(capsule.b);
       }
-    return capsules;
     };
-  const auto torso = posedAtRoot(*this), targetTorso = posedAtRoot(*magnet.target);
+  thread_local std::vector<HitZones::Posed> torso, targetTorso; // every tick of a swing
+  posedAtRoot(*this,torso);
+  posedAtRoot(*magnet.target,targetTorso);
   const float gap = HitZones::horizontalBodyGap(torso,targetTorso);
   magnet.minTorsoGapCm = std::min(magnet.minTorsoGapCm,gap);
   ++magnet.safetyFrames;
@@ -1063,9 +1067,9 @@ void Npc::noteMeleeStep(const Vec3& root, const Vec3& offered, const Vec3& moved
   }
 
 void Npc::stopMeleeSwing() {
-  if(meleeChargePhase==ChargePhase::Release) {
-    meleeChargePhase = ChargePhase::None;
-    meleeChargeMult = 1.f;
+  if(meleeCombat && meleeCombat->chargePhase==ChargePhase::Release) {
+    meleeCombat->chargePhase = ChargePhase::None;
+    meleeCombat->chargeMult = 1.f;
     }
   owner.physic()->removeShadowBlade(this);
   // The weapon rebounds, the body stays: the blow is cut off and blends back into the fight

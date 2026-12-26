@@ -44,7 +44,7 @@ class RealWorldAdapter final : public IWorldAdapter {
     std::optional<EntityPose> entityPos(EntityId entity) const override;
     std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
     TimeOfDay                 timeOfDay() const override;
-    std::string               worldId() const override;
+    std::string_view          worldId() const override;
     int32_t                   levelOf(EntityId entity) const override;
     bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 
@@ -237,7 +237,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::optional<EntityPose> entityPos(EntityId entity) const override;
     std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
     TimeOfDay                 timeOfDay() const override { return currentTime; }
-    std::string               worldId() const override { return currentWorldId; }
+    std::string_view          worldId() const override { return currentWorldId; }
     int32_t                   levelOf(EntityId entity) const override;
     bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 

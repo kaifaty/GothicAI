@@ -182,23 +182,27 @@ void VisualObjects::prepareImpostors(uint8_t fId) {
   impostorInstances.resize(impostorDraws.size());
   const uint32_t lightFlags = (CrownLight::enabled() ? 0u : 1u) |
                               ((FoliageWind::enabled() & FoliageWind::Light)!=0 ? 0u : 2u);
+  const StaticMesh* last = nullptr; // the draws lie by mesh: what is the mesh's own is found once
+  uint32_t          meshLight = 0, meshOpt = 0;
   for(size_t i=0; i<impostorDraws.size(); ++i) {
     const auto& obj = objects[impostorDraws[i]];
     auto& instance  = impostorInstances[i];
     std::copy_n(obj.pos.data(), 16, instance.transform);
     instance.info[0] = clustersMem[obj.clusterId].instanceId;
-    instance.info[1] = lightFlags;
     instance.info[2] = obj.animPtr & ~MeshLevels::CanopyVertexNormal;
-    instance.info[3] = 0u;
-    const auto* mesh = meshOf(impostorDraws[i]);
-    if(mesh->crownRays())
-      instance.info[1] |= 4u;
-    if(mesh->pagedAsset && mesh->pagedAsset->hasVoxels) {
-      // The impostor draws the whole tree, even when the submitting submesh is bark.
-      for(const auto& sub : mesh->sub)
-        if(sub.material.foliage.translucency>0.f)
-          instance.info[3] = FoliageBush::packOpt(sub.material.foliage);
+    if(const auto* mesh = meshOf(impostorDraws[i]); mesh!=last) {
+      last      = mesh;
+      meshLight = lightFlags | (mesh->crownRays() ? 4u : 0u);
+      meshOpt   = 0u;
+      if(mesh->pagedAsset && mesh->pagedAsset->hasVoxels) {
+        // The impostor draws the whole tree, even when the submitting submesh is bark.
+        for(const auto& sub : mesh->sub)
+          if(sub.material.foliage.translucency>0.f)
+            meshOpt = FoliageBush::packOpt(sub.material.foliage);
+        }
       }
+    instance.info[1] = meshLight;
+    instance.info[3] = meshOpt;
     }
 
   auto& buffer = impostorBuffer[fId];

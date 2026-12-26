@@ -140,10 +140,10 @@ WorldChunkMesh WorldCatalogue::readGlb(size_t cell, const std::span<const uint32
   }
 
 asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideDir, const WorldCellManifest& manifest,
-                                  ChunkTable& chunks, bool catalogue) {
+                                  ChunkTable& chunks, bool catalogue, const fs::path& outDir) {
   if(!catalogue || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") || switchedOff("OPENGOTHIC_WCB"))
     return readWorldChunks(dir,overrideDir,&chunks);
-  const auto indexPath = cookedIndexPath(dir,overrideDir);
+  const auto indexPath = cookedIndexPath(dir,overrideDir,outDir);
   std::error_code error;
   if(!fs::is_regular_file(indexPath,error))
     return readWorldChunks(dir,overrideDir,&chunks);
@@ -168,7 +168,7 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
       if(files.back().size!=index.cells()[i].glbSize)
         fail(glb.string()+" has "+std::to_string(files.back().size)+" bytes, the index lists the cell with a GLB of "+
              std::to_string(index.cells()[i].glbSize)+" bytes");
-      const auto wcb = cookedChunkPath(dir,overrideDir,name);
+      const auto wcb = cookedChunkPath(dir,overrideDir,name,outDir);
       if(!fs::is_regular_file(wcb,error))
         fail(wcb.string()+" is missing");
       }
@@ -177,7 +177,7 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
     state->dir         = dir;
     state->overrideDir = overrideDir;
     state->cooked      = {indexPath,hash,manifest.source,cells,{},dir,overrideDir};
-    state->clothFile   = cookedClothPath(dir,overrideDir);
+    state->clothFile   = cookedClothPath(dir,overrideDir,outDir);
     file = state->clothFile;
     if(!fs::is_regular_file(state->clothFile,error))
       fail("the world cloth bundle is missing");
@@ -199,7 +199,7 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
     asset::WorldMesh landscape;
     landscape.materials = manifest.materials;
     for(size_t i=0;i<index.appendedMaterials();++i)
-      landscape.materials.push_back(index.appended(i));
+      landscape.materials.push_back(manifest.withLandscapeHints(index.appended(i)));
     ChunkTable table;
     for(size_t c=0;c<cells;++c) {
       const auto left = bundle.cell(c);

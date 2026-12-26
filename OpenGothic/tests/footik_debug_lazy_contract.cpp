@@ -1741,7 +1741,7 @@ void testNormalGameplayZeroAlloc() {
 
     auto xp = std::make_unique<XsomaPose>();
     xp->bind(renderRig.get(), &humBase);
-    require(xp->isBound() && xp->footIk().isValid() && !xp->footIk().hasDebugStateAllocated(),
+    require(xp->isBound() && xp->isFootIkValid() && !xp->footIk().hasDebugStateAllocated(),
             "XsomaPose bind must leave FootIk valid and DebugState unallocated");
 
     const Tempest::Matrix4x4 worldPos = makeOffset(500.f, 0.f, -200.f);
