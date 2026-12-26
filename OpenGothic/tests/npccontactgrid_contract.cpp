@@ -5,15 +5,20 @@
 // A/B/B/A microbenchmarks for:
 //   - NpcContactGrid flat power-of-2 open-addressed CellBucket table + intrusive SlotNode lists
 //   - NpcBodyList::del O(1) activeSlot/frozen tombstone deletion & amortized compaction
-//   - NpcBodyList::rayTest / rayTestAll against a scan of every body
+//   - NpcBodyList::rayTest / rayTestAll and hasCollision against a scan of every body
 // (zero Gothic II assets, zero GPU/window).
 
 #include "physics/npccontactgrid.h"
 #include "physics/dynamicworld_internal.h"
+#include "physics/physicshost.h"
 #include "graphics/mesh/skeleton.h"
 #include "asset/modeltypes.h"
 #include "asset/worldmesh.h"
+#include "settings.h"
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
 
 #include <algorithm>
@@ -60,6 +65,22 @@ struct NpcBodyRayContract final {
   using Hits = std::vector<std::pair<float, const Npc*>>;
 
   static List&  list(DynamicWorld& w)         { return *w.npcList; }
+  // The pair test asks the host. The constructor and tick would want a whole game behind it, so neither sees it.
+  static void setHost(DynamicWorld& w, PhysicsHost& h) { w.host = &h; }
+  static void tick(DynamicWorld& w) {
+    auto* h = std::exchange(w.host, nullptr);
+    w.tick(0);
+    w.host = h;
+    }
+  static void tickWithHost(DynamicWorld& w, uint64_t dt) { w.tick(dt); }
+  static std::vector<const Npc*> order(DynamicWorld& w) {
+    std::vector<const Npc*> ret;
+    for(const auto* records : {&w.npcList->body, &w.npcList->frozen})
+      for(const auto& i : *records)
+        if(i.body != nullptr)
+          ret.push_back(i.body->toNpc());
+    return ret;
+    }
   static size_t active(DynamicWorld& w)       { return w.npcList->body.size(); }
   static size_t frozen(DynamicWorld& w)       { return w.npcList->frozen.size(); }
   static size_t tombstones(DynamicWorld& w)   { return w.npcList->frozenTombstones; }
@@ -93,6 +114,51 @@ struct NpcBodyRayContract final {
           }
         }
     return ret;
+    }
+
+  struct Contact final {
+    bool          hit    = false;
+    const Npc*    npc    = nullptr;
+    float         depth  = 0;
+    Tempest::Vec3 normal = {};
+    bool operator==(const Contact& c) const {
+      return hit == c.hit && npc == c.npc && depth == c.depth && normal == c.normal;
+      }
+    };
+
+  // The body of an NPC by its user pointer.
+  static const Body* find(DynamicWorld& w, const void* npc) {
+    for(const auto* records : {&w.npcList->frozen, &w.npcList->body})
+      for(const auto& i : *records)
+        if(i.body != nullptr && i.body->userPointer == npc)
+          return i.body;
+    return nullptr;
+    }
+
+  static Contact contact(DynamicWorld& w, const DynamicWorld::NpcItem& it) {
+    Contact c;
+    Npc*    npc = nullptr;
+    c.hit = w.npcList->hasCollision(it, c.normal, npc, c.depth);
+    c.npc = npc;
+    return c;
+    }
+
+  // Among the frozen first; the active ones only when none of those touches.
+  static Contact contactScan(DynamicWorld& w, const void* npc) {
+    Contact c;
+    const Body* self = find(w, npc);
+    if(self == nullptr)
+      return c;
+    for(const auto* records : {&w.npcList->frozen, &w.npcList->body}) {
+      for(const auto& i : *records)
+        if(i.body != nullptr && i.body->enable && w.npcList->hasCollision(*self, *i.body, c.normal, c.depth)) {
+          c.hit = true;
+          c.npc = i.body->toNpc();
+          }
+      if(c.hit)
+        break;
+      }
+    return c;
     }
 
   static void all(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, std::vector<const Npc*>& out) {
@@ -970,6 +1036,334 @@ struct RayCrowd final {
   std::vector<DynamicWorld::NpcItem>         items;
   };
 
+// Answers only what a pair of NPCs asks: who of them walks on the graph.
+struct ContactHost final : PhysicsHost {
+  std::unordered_set<const Npc*> graph;
+  std::vector<const Npc*>        finished;
+  std::vector<const Item*>       disabled;
+
+  std::string_view name() const override { return "contacts"; }
+  uint64_t tickCount() const override { return 0; }
+  void setOriginalClothVisible(bool) override {}
+  PhysicalSpell physicalSpell(int32_t) const override { return PhysicalSpell::None; }
+  std::weak_ptr<void> npcHandle(const Npc&) const override { return {}; }
+  Npc* resolveNpc(const std::shared_ptr<void>&) const override { return nullptr; }
+  std::string npcTraceName(const Npc&) const override { return {}; }
+  std::string_view npcSymbolName(const Npc*) const override { return {}; }
+  Tempest::Vec3 npcPosition(const Npc&) const override { return {}; }
+  uint64_t npcTickCount(const Npc&) const override { return 0; }
+  bool npcUsesSimplifiedMovement(const Npc& npc) const override { return graph.contains(&npc); }
+  uint32_t npcCreationSeq(const Npc&) const override { return 0; }
+  void finishNpcSupport(Npc& npc, uint64_t) override { finished.push_back(&npc); }
+  HitZones::Zone npcRayHitZone(const Npc&, const Tempest::Vec3&, const Tempest::Vec3&, float&) const override { return HitZones::None; }
+  bool npcBodySinks(const Npc&) const override { return false; }
+  ItemMaterial itemMaterial(const Item&) const override { return ItemMaterial(0); }
+  std::string_view itemVisual(const Item&) const override { return {}; }
+  bool isPlacedItem(const Item&) const override { return false; }
+  uint32_t placedItemZenId(const Item&) const override { return uint32_t(-1); }
+  void setPhysicsMatrix(Item&, const Tempest::Matrix4x4&) override {}
+  void setPhysicsDisable(Item& item) override { disabled.push_back(&item); }
+  size_t wakeItems(const Tempest::Vec3&, const Tempest::Vec3&, size_t) override { return 0; }
+  void itemHit(Item&, asset::MaterialGroup, float, float) override {}
+  };
+
+// #2543: after the physics step exactly the NPCs on a body able to move finish their step, in the order of the lists.
+void testRidersOfMovingSupports() {
+  using R = NpcBodyRayContract;
+  constexpr float slope = .785398163f;
+  asset::ModelHierarchy h{};
+  h.collision_bbox.min = {-20.f, -90.f, -20.f};
+  h.collision_bbox.max = {20.f, 90.f, 20.f};
+  Skeleton     shape(h, nullptr, "NPC_RIDER_CONTRACT_SHAPE");
+  Settings     settings; // a tick with a host reads them: the defaults, there are no such files
+  settings.load(u"no-such-folder/system.ini", u"no-such-folder/user.ini");
+  settings.refreshPhysicsFlags();
+  ContactHost  host;
+  DynamicWorld world(nullptr, asset::WorldMesh{});
+  R::setHost(world, host);
+
+  const auto at = [](float x, float y, float z) {
+    Tempest::Matrix4x4 m;
+    m.identity();
+    m.translate(x, y, z);
+    return m;
+    };
+  auto floor = world.collision().addCollisionBody(new JPH::BoxShape(JPH::Vec3(100, .5f, 100)), at(0, -50, 0), .7f,
+                                                  DynamicWorld::C_Landscape);
+  auto platform = world.collision().addCollisionBody(new JPH::BoxShape(JPH::Vec3(20, .1f, 2)), at(0, 90, 0), .7f,
+                                                     DynamicWorld::C_Object, true);
+
+  constexpr int Count = 12;
+  int  ids[Count] = {};
+  const auto npc = [&](int i) { return reinterpret_cast<Npc*>(&ids[i]); };
+  std::vector<DynamicWorld::NpcItem> items;
+  for(int i = 0; i < Count; ++i) {
+    items.push_back(world.addGhostObj(&shape));
+    items.back().setUserPointer(npc(i));
+    // The odd ones stand on the ground beside the platform.
+    const bool rides = i % 2 == 0;
+    items.back().setPosition({float(i) * 150.f - 900.f, rides ? 100.f : 0.f, rides ? 0.f : 1000.f});
+    }
+  const auto stand = [&](int i) {
+    return items[size_t(i)].moveVirtual({}, 17, 50.f, slope, 80.f, nullptr).grounded;
+    };
+  // The support list fills in another order than the NPC lists.
+  for(int i = Count - 1; i >= 0; --i)
+    CHECK(stand(i));
+
+  std::unordered_set<const Npc*> riders;
+  for(int i = 0; i < Count; i += 2)
+    riders.insert(npc(i));
+  const auto check = [&]() {
+    host.finished.clear();
+    R::tickWithHost(world, 17);
+    // The tick first freezes those who rest: the order is the one it leaves.
+    std::vector<const Npc*> expected;
+    for(const auto* i : R::order(world))
+      if(riders.contains(i) && !host.graph.contains(i))
+        expected.push_back(i);
+    CHECK(host.finished == expected);
+    return expected.size();
+    };
+  CHECK(check() == 6);
+  // Some keep moving and stay active, the rest freeze.
+  for(int i = 0; i < 3; ++i) {
+    CHECK(stand(4) && stand(10));
+    items[10].setPosition(items[10].position());
+    CHECK(stand(10));
+    CHECK(check() == 6);
+    }
+  CHECK(R::active(world) != 0 && R::frozen(world) != 0);
+
+  host.graph.insert(npc(2)); // walks on the graph
+  CHECK(check() == 5);
+  items[6].suspendBody();
+  riders.erase(npc(6));
+  CHECK(check() == 4);
+  items[8] = DynamicWorld::NpcItem();
+  riders.erase(npc(8));
+  CHECK(check() == 3);
+  items[0].setPosition({0.f, 0.f, -1000.f}); // teleported to the ground
+  riders.erase(npc(0));
+  CHECK(check() == 2 && stand(0) && check() == 2);
+  items[1].setPosition({300.f, 100.f, 0.f}); // and one up from it
+  riders.insert(npc(1));
+  CHECK(stand(1) && check() == 3);
+  }
+
+// #2543: a sleeping item keeps its body while any character is within reach, judged by where they stand now.
+void testSleepingItemsNearCharacters() {
+  constexpr float reach = DynamicWorld::characterItemRange;
+  ContactHost    host;
+  CollisionWorld world(&host);
+  int            ids[3] = {};
+  std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> bodies;
+  const auto item = [&](int i) { return reinterpret_cast<Item*>(&ids[i]); };
+  for(int i = 0; i < 3; ++i) {
+    Tempest::Matrix4x4 m;
+    m.identity();
+    m.translate(float(i) * 1000.f, 0.f, 0.f);
+    bodies.push_back(world.addDynamicBody(new JPH::BoxShape(JPH::Vec3(.1f, .1f, .1f)), m, .7f, 1.f,
+                                          DynamicWorld::C_Item, true));
+    bodies.back()->setPayload(item(i), DynamicWorld::P_Item);
+    }
+  const auto dropped = [&] {
+    host.disabled.clear();
+    world.tick(17);
+    std::sort(host.disabled.begin(), host.disabled.end());
+    return host.disabled;
+    };
+  using Items = std::vector<const Item*>;
+
+  std::vector<std::unique_ptr<CollisionWorld::VirtualCharacter>> walkers;
+  for(int i = 0; i < 3; ++i)
+    walkers.push_back(world.createVirtualCharacter(25, 180, {float(i) * 1000.f, 0.f, reach - 1.f}));
+  CHECK(dropped() == Items());
+  walkers[1]->setPosition({1000.f, 0.f, reach + 1.f});
+  CHECK(dropped() == Items({item(1)}));
+  walkers[1]->setPosition({1000.f, 0.f, 0.f});
+  CHECK(dropped() == Items());
+  walkers[0].reset(); // the last one takes its slot
+  CHECK(dropped() == Items({item(0)}));
+  walkers[2].reset();
+  CHECK(dropped() == Items({item(0), item(2)}));
+  walkers[1].reset();
+  CHECK(dropped() == Items({item(0), item(1), item(2)}));
+  }
+
+// #2398: an active NPC next to the only frozen one.
+void testLoneFrozenNeighbour() {
+  using R = NpcBodyRayContract;
+  asset::ModelHierarchy h{};
+  h.collision_bbox.min = {-20.f, -50.f, -20.f};
+  h.collision_bbox.max = {20.f, 50.f, 20.f};
+  Skeleton     shape(h, nullptr, "NPC_CONTACT_CONTRACT_SHAPE");
+  ContactHost  host;
+  DynamicWorld world(nullptr, asset::WorldMesh{});
+  NpcBodyRayContract::setHost(world, host);
+  int          ids[3] = {};
+  const auto   npc = [&](int i) { return reinterpret_cast<Npc*>(&ids[i]); };
+
+  auto a = world.addGhostObj(&shape);
+  a.setUserPointer(npc(0));
+  a.setPosition({0.f, 0.f, 0.f});
+  CHECK(!R::contact(world, a).hit); // alone, in the active list
+  NpcBodyRayContract::tick(world);
+  NpcBodyRayContract::tick(world);
+  CHECK(a.isWalkFrozen() && !R::contact(world, a).hit); // alone, in the frozen list
+  a.suspendBody();
+
+  auto b = world.addGhostObj(&shape);
+  b.setUserPointer(npc(1));
+  b.setPosition({30.f, 0.f, 0.f});
+  NpcBodyRayContract::tick(world);
+  NpcBodyRayContract::tick(world);
+  a.resumeBody();
+  CHECK(!a.isWalkFrozen() && b.isWalkFrozen());
+  const auto lone = R::contact(world, a);
+  CHECK(lone.hit && lone.npc == npc(1) && std::abs(lone.depth - 5.f) < 0.001f && lone.normal.x < 0.f);
+  CHECK(lone == R::contactScan(world, npc(0)));
+
+  // Another one far away along Z changes nothing.
+  a.suspendBody();
+  auto c = world.addGhostObj(&shape);
+  c.setUserPointer(npc(2));
+  c.setPosition({35.f, 0.f, 1000.f});
+  NpcBodyRayContract::tick(world);
+  NpcBodyRayContract::tick(world);
+  a.resumeBody();
+  CHECK(b.isWalkFrozen() && c.isWalkFrozen());
+  CHECK(R::contact(world, a) == lone);
+  c.suspendBody();
+
+  // Disabled bodies and walkers of the graph stay out of it.
+  b.setEnable(false);
+  CHECK(!R::contact(world, a).hit);
+  b.setEnable(true);
+  host.graph = {npc(1)};
+  CHECK(!R::contact(world, a).hit);
+  host.graph = {npc(0)};
+  CHECK(!R::contact(world, a).hit);
+  host.graph.clear();
+  CHECK(R::contact(world, a) == lone);
+
+  // The neighbour starts moving: a step in place, a long one, a teleport that wakes it.
+  b.setPosition({28.f, 0.f, 0.f});
+  CHECK(R::contact(world, a).hit && R::contact(world, a).npc == npc(1) && R::contact(world, a) == R::contactScan(world, npc(0)));
+  b.setPosition({228.f, 0.f, 0.f});
+  CHECK(b.isWalkFrozen() && !R::contact(world, a).hit);
+  b.setPosition({828.f, 0.f, 0.f});
+  CHECK(!b.isWalkFrozen() && !R::contact(world, a).hit);
+  b.setPosition({30.f, 0.f, 0.f});
+  CHECK(R::contact(world, a) == lone);
+  }
+
+// A passage one NPC wide with somebody standing in it, walked from both ends.
+void testNarrowPassage() {
+  asset::ModelHierarchy h{};
+  h.collision_bbox.min = {-25.f, 0.f, -25.f};
+  h.collision_bbox.max = {25.f, 180.f, 25.f};
+  Skeleton shape(h, nullptr, "NPC_PASSAGE_CONTRACT_SHAPE");
+
+  // Floor and two walls 90 cm apart, both faces of each.
+  asset::WorldMesh mesh;
+  mesh.materials.resize(1);
+  mesh.materials[0].group = asset::MaterialGroup::STONE;
+  const auto quad = [&](Tempest::Vec3 p0, Tempest::Vec3 p1, Tempest::Vec3 p2, Tempest::Vec3 p3) {
+    const uint32_t at = uint32_t(mesh.vertices.size());
+    for(const auto& p : {p0, p1, p2, p3})
+      mesh.vertices.push_back({p.x, p.y, p.z});
+    for(uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u, 0u, 2u, 1u, 0u, 3u, 2u})
+      mesh.polygons.vertex_indices.push_back(at + i);
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), 4, 0);
+    };
+  quad({-1000, 0, -1000}, {-1000, 0, 1000}, {1000, 0, 1000}, {1000, 0, -1000});
+  for(float z : {-45.f, 45.f})
+    quad({-300, 0, z}, {-300, 400, z}, {300, 400, z}, {300, 0, z});
+
+  for(const bool blocked : {false, true})
+    for(const bool native : {false, true})
+      for(const float side : {-1.f, 1.f}) {
+        ContactHost  host;
+        DynamicWorld world(nullptr, mesh);
+        NpcBodyRayContract::setHost(world, host);
+        int          ids[2] = {};
+        auto standing = world.addGhostObj(&shape);
+        standing.setUserPointer(reinterpret_cast<Npc*>(&ids[0]));
+        standing.setPosition({0.f, 0.f, 0.f});
+        if(!blocked)
+          standing.suspendBody();
+        NpcBodyRayContract::tick(world);
+        NpcBodyRayContract::tick(world);
+        auto walker = world.addGhostObj(&shape);
+        walker.setUserPointer(reinterpret_cast<Npc*>(&ids[1]));
+        walker.setPosition({200.f * side, 0.f, 0.f});
+        CHECK(!blocked || standing.isWalkFrozen());
+        const Npc* met = nullptr;
+        for(int i = 0; i < 80; ++i) {
+          const Tempest::Vec3 step{-5.f * side, 0.f, 0.f};
+          if(native) {
+            const auto moved = walker.moveVirtual(step, 17, 50.f, 0.785f, 80.f);
+            if(moved.collision.npc != nullptr)
+              met = moved.collision.npc;
+            } else {
+            DynamicWorld::CollisionTest hit;
+            walker.tryMove(walker.position() + step, hit);
+            if(hit.npc != nullptr)
+              met = hit.npc;
+            }
+          }
+        const float x = walker.position().x * side;
+        std::printf("Passage %s, %s, from %s: stopped at %.1f cm\n", blocked ? "with a standing NPC" : "empty",
+                    native ? "CharacterVirtual" : "tryMove", side < 0 ? "the left" : "the right", double(x));
+        if(blocked)
+          CHECK(x > 35.f && x < 60.f && met == reinterpret_cast<const Npc*>(&ids[0]));
+        else
+          CHECK(x < -150.f && met == nullptr);
+        }
+  }
+
+void checkContactParity(RayCrowd& crowd, size_t& hits, int line) {
+  using R = NpcBodyRayContract;
+  size_t wrong = 0;
+  for(size_t i = 0; i < crowd.items.size(); ++i) {
+    const auto& it   = crowd.items[i];
+    const auto  want = R::contactScan(crowd.world, &crowd.tokens[i]);
+    hits  += want.hit ? 1u : 0u;
+    wrong += (R::contact(crowd.world, it) == want) ? 0u : 1u;
+    }
+  if(wrong != 0)
+    std::fprintf(stderr, "FAIL line %d: contacts of %zu NPCs differ from the scan\n", line, wrong);
+  g_failCount += int(wrong != 0);
+  }
+
+void testNpcContacts() {
+  using R = NpcBodyRayContract;
+  ContactHost  host;
+  DynamicWorld world(nullptr, asset::WorldMesh{});
+  NpcBodyRayContract::setHost(world, host);
+  RayCrowd     crowd(world, 1200, 3000.f, 0x2398u);
+  size_t       hits = 0;
+  checkContactParity(crowd, hits, __LINE__);
+  NpcBodyRayContract::tick(world);
+  NpcBodyRayContract::tick(world);
+  for(size_t i = 0; i < crowd.items.size(); i += 9)
+    host.graph.insert(reinterpret_cast<const Npc*>(&crowd.tokens[i]));
+  checkContactParity(crowd, hits, __LINE__);
+  // Steps in place, so that x is out of order, then teleports.
+  for(int round = 0; round < 3; ++round) {
+    for(size_t i = size_t(round); i < crowd.items.size(); i += 2)
+      crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{crowd.coord(-25.f, 25.f), 0.f, crowd.coord(-25.f, 25.f)});
+    CHECK(!R::frozenSorted(world) && R::frozen(world) > 600);
+    checkContactParity(crowd, hits, __LINE__);
+    }
+  for(size_t i = 0; i < crowd.items.size(); i += 5)
+    crowd.items[i].setPosition(crowd.point());
+  CHECK(R::list(world).frozenShift <= 512.f);
+  checkContactParity(crowd, hits, __LINE__);
+  CHECK(hits > 1000);
+  }
+
 struct RayParity final {
   size_t rays = 0, ones = 0, alls = 0, visited = 0, scanned = 0;
   };
@@ -1330,6 +1724,11 @@ int main(int argc, char** argv) {
     testDynamicWorldNpcBodyList(false);
     testNpcRays(false, false);
     testNpcRays(false, true);
+    testRidersOfMovingSupports();
+    testSleepingItemsNearCharacters();
+    testLoneFrozenNeighbour();
+    testNarrowPassage();
+    testNpcContacts();
     if(g_failCount != 0) {
       std::fprintf(stderr, "gothic-npccontactgrid-contract (--no-cells-smoke): %d failure(s)\n", g_failCount);
       return EXIT_FAILURE;
@@ -1366,6 +1765,11 @@ int main(int argc, char** argv) {
   testDynamicWorldNpcBodyList(true);
   testNpcRays(true, false);
   testNpcRays(true, true);
+  testRidersOfMovingSupports();
+  testSleepingItemsNearCharacters();
+  testLoneFrozenNeighbour();
+  testNarrowPassage();
+  testNpcContacts();
 
   runBenchmarks();
 

@@ -1476,6 +1476,8 @@ bool XsomaPose::updateGaze(const Gaze::Input& in) {
     return false;
   if(skeletonDirty)
     rebuildSkeleton(pos, floorY);
+  if(gaze.isIdle()) // apply() is skipped then, and it is what remembers where the head is
+    gaze.syncFromSkeleton(bones.tr, numBones);
   const bool changed = gaze.update(in);
   if(changed)
     skeletonDirty = true;

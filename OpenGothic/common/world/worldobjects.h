@@ -49,6 +49,7 @@ class CsCamera;
 class CollisionZone;
 struct PhysicsNoise;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldNpcCellsContract;
 struct WorldMobsiIdContract;
 struct WorldMobStateContract;
@@ -377,6 +378,11 @@ class WorldObjects final {
     void drainDeferredAnimations();
     void applyWorldItemRefState(Npc& npc, bool want);
     void noteNpcRagdoll(Npc& npc, bool active);
+    Npc* npcForRagdoll(const Ragdoll& body) const;
+    // Call after the NPC's state or its place in npcArr changes.
+    void syncDeadNpc(Npc& npc);
+    // The dead of npcArr, the hero included, in its order. Valid until an NPC dies, rises, comes or leaves.
+    const std::vector<Npc*>& deadNpcs() const;
     void noteNpcMeleeWindow(Npc& npc, bool active);
     void noteNpcInstanceChange(Npc& npc);
     void noteNpcCombat(Npc& npc);
@@ -799,6 +805,7 @@ class WorldObjects final {
     friend struct WorldDeferredAnimContract;
     friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
     friend struct WorldItemRemovedContract;
@@ -998,6 +1005,8 @@ class WorldObjects final {
     std::vector<Npc*>                  deferredAnimChanges;
     std::vector<Npc*>                  deferredSyncScratch;
     std::vector<Npc*>                  worldItemRefNpcs;
+    mutable std::vector<Npc*>          deadNpcArr;
+    mutable bool                       deadNpcOrderDirty = false;
     uint64_t                           nextNpcOrderSeq = 0;
     size_t                             lastDeferredSyncVisitedCount = 0;
     size_t                             lastItemRemovedVisitedCount = 0;

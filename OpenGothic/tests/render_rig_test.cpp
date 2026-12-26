@@ -614,6 +614,79 @@ int main() {
           }
       }
 
+    // more finger records than one hand has: every phalanx takes the bend of its own record, whole at share 1
+    {
+      const std::vector<std::pair<std::string,std::string>> pairs = {
+        {"BIP01 L HAND","BIP01 L FINGER0"},{"BIP01 L UPPERARM","BIP01 L HAND"},{"BIP01 SPINE","BIP01 L UPPERARM"},
+        {"BIP01 L THIGH","BIP01 L CALF"},{"BIP01 L CALF","BIP01 L FOOT"},{"BIP01 L FOOT","BIP01 L TOE0"}};
+      RenderRigSpec spec;
+      spec.name       = "FINGERS";
+      spec.skeleton   = "HAND.MDH";
+      spec.source     = "SRC.MDH";
+      spec.rootBone   = "hand_l";
+      spec.rootSource = "BIP01 L HAND";
+      spec.bones.push_back({"hand_l","BIP01 L HAND",IkMath::Quat()});
+      for(size_t i=0; i<pairs.size(); ++i)
+        spec.fingers.push_back({pairs[i].first,pairs[i].second,{{hand.joints[i+1].name}},{1.f}});
+      const auto rig = RenderRig::build(spec,hand.hierarchy(),source.hierarchy());
+      auto transposed = [](Matrix4x4 m) {
+        m = linearOnly(m);
+        m.transpose();
+        return m;
+        };
+      for(int n=0; n<50; ++n) {
+        const auto w = source.randomPose(80,randomObject());
+        require(rig->solve(w.data(),w.size(),out.data()),"the finger records are solved");
+        for(size_t i=0; i<pairs.size(); ++i) {
+          const size_t h = source.find(pairs[i].first), f = source.find(pairs[i].second);
+          const Matrix4x4 bend = linearOnly(w[f])*transposed(source.world[f])*linearOnly(source.world[h])*transposed(w[h]);
+          const Matrix4x4 want = bend*linearOnly(out[size_t(hand.joints[i+1].parent)]*hand.local[i+1]);
+          require(maxDiff(linearOnly(out[i+1]),want)<=1e-4,"finger record "+std::to_string(i)+" bends its own bone, off by "+
+                  std::to_string(maxDiff(linearOnly(out[i+1]),want)));
+          }
+        }
+    }
+
+    // the ankle's turn about the ball step by step is the turn by each angle
+    for(int n=0; n<200; ++n) {
+      const Vec3  u = randomAxis(), r(uniform(-20,20),uniform(-20,20),uniform(-20,20));
+      const float a = uniform(-1,1), step = uniform(-0.2f,0.2f);
+      IkMath::Sweep sweep(u,r,a,step);
+      for(int j=0; j<9; ++j, sweep.next())
+        require(distance(sweep.now(),IkMath::mul(IkMath::axisAngle(u,a+step*float(j)),r))<=1e-4,
+                "step "+std::to_string(j)+" of the sweep is the turn by its angle");
+      }
+
+    // sockets by the source node: each on its bone, the first of two on one node, none elsewhere
+    {
+      RenderRigSpec spec;
+      spec.name       = "SOCKETS";
+      spec.skeleton   = "HAND.MDH";
+      spec.source     = "SRC.MDH";
+      spec.rootBone   = "hand_l";
+      spec.rootSource = "BIP01 L HAND";
+      spec.bones.push_back({"hand_l","BIP01 L HAND",IkMath::Quat()});
+      const Matrix4x4 offset2 = placed(Vec3(4,5,-6),turn(Vec3(0,1,0),70));
+      spec.sockets.push_back({"ZS_LEFTHAND","index_02_l",offset});
+      spec.sockets.push_back({"BIP01","middle_03_l",offset2});
+      spec.sockets.push_back({"ZS_LEFTHAND","middle_01_l",offset2});
+      const auto rig = RenderRig::build(spec,hand.hierarchy(),source.hierarchy());
+      const auto w   = source.randomPose(80,randomObject());
+      require(rig->solve(w.data(),w.size(),out.data()),"the socket rig is solved");
+      for(size_t i=0; i<source.joints.size()+2; ++i) {
+        const size_t node = i==source.joints.size()+1 ? size_t(-1) : i;
+        const bool   zs   = node==source.find("ZS_LEFTHAND");
+        const size_t b    = hand.find(zs ? "index_02_l" : "middle_03_l");
+        const Matrix4x4& off = zs ? offset : offset2;
+        Matrix4x4 m, bind;
+        const bool has = rig->socket(node,out.data(),m), hasBind = rig->socketBind(node,bind);
+        require(has==(zs || node==0) && hasBind==has,"a source node has a socket only if the rig gives it one: "+std::to_string(i));
+        if(has)
+          require(maxDiff(m,out[b]*off)<=1e-4 && maxDiff(bind,hand.world[b]*off)<=1e-4,
+                  "the socket sits on its bone, the first one of the node wins: "+std::to_string(i));
+        }
+    }
+
     // (h) twist bones and the shoulder rhythm
     {
       const RenderRig* armRig  = index.rig("ARM");
@@ -1306,6 +1379,61 @@ int main() {
       const double radScaled = std::sqrt(double(pScaled.x)*pScaled.x + double(pScaled.z)*pScaled.z);
       require(usedScaled && std::abs(radScaled - 12.0) < 1e-2 && std::abs(pScaled.y - 18.0) < 1e-2,
               "DQS preserves uniform NPC scale on blended joints");
+
+      // 5) Every matrix against the plain Gram-Schmidt: turned, scaled, skewed a little or a lot, flat
+      for(int n=0; n<3000; ++n) {
+        Matrix4x4 m = turn(randomAxis(),uniform(-180,180));
+        if(n%3!=0) {
+          const float size = n%2 ? 1.2f : 0.3f;
+          m.scale(size,size,size);
+          }
+        if(n%5==1)
+          m.scale(1.f,uniform(0.5f,2.f),1.f);
+        if(n%4==1) {  // the second column leans onto the first
+          const float lean = std::pow(10.f,uniform(-7.f,0.f));
+          for(int r=0; r<3; ++r)
+            m.set(1,r,m.at(1,r)+m.at(0,r)*lean);
+          }
+        const bool flat = n%50==0;  // a column lost, or a bone scaled away: no turn
+        if(flat)
+          for(int r=0; r<3; ++r) {
+            const int lost = (n/50)%4;
+            if(lost==0 || lost==2)
+              m.set(0,r,0);
+            if(lost==1 || lost==2)
+              m.set(1,r,0);
+            if(lost==3)
+              for(int c=0; c<3; ++c)
+                m.set(c,r,m.at(c,r)*1e-5f);
+            }
+        Matrix4x4 in[2] = {m,m}, enc[2];
+        dqsRig->encodeDqsPalette(in,2,enc);
+        for(size_t b=0; b<2; ++b) {
+          IkMath::Quat want;
+          if(!flat) {
+            const Vec3 c0 = IkMath::normalize(Vec3(m.at(0,0),m.at(0,1),m.at(0,2)));
+            const Vec3 r1 = Vec3(m.at(1,0),m.at(1,1),m.at(1,2));
+            const Vec3 c1 = IkMath::normalize(r1-c0*IkMath::dot(c0,r1));
+            want = IkMath::toQuat(IkMath::mul(IkMath::fromColumns(c0,c1,IkMath::cross(c0,c1)),
+                                              IkMath::transpose(IkMath::rotationOf(dqsSkel.world[b]))));
+            }
+          const float sign = want.w<0 ? -2.f : 2.f;
+          const float got[4] = {enc[b].at(0,3),enc[b].at(1,3),enc[b].at(2,3),enc[b].at(3,3)};
+          const float ref[4] = {want.x*sign,want.y*sign,want.z*sign,want.w*sign};
+          double plus = 0, minus = 0;  // near a half turn both signs are the same turn
+          for(int c=0; c<4; ++c) {
+            plus  = std::max(plus, std::abs(double(got[c])-ref[c]));
+            minus = std::max(minus,std::abs(double(got[c])+ref[c]));
+            }
+          require(std::min(plus,minus)<=4e-5 && got[3]>=0,
+                  "the encoded turn is the Gram-Schmidt one, matrix "+std::to_string(n)+": off by "+
+                  std::to_string(std::min(plus,minus)));
+          Matrix4x4 rest = enc[b];
+          for(int c=0; c<4; ++c)
+            rest.set(c,3,m.at(c,3));
+          require(maxDiff(rest,m)==0,"the encoding leaves the matrix itself alone");
+          }
+        }
     }
 
     std::cout << "render rig test: " << assertions << " assertions passed (worst repeat " << worst << ", "
