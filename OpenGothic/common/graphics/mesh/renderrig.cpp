@@ -496,7 +496,18 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
     b.local    = (b.parent!=None ? inverse(rig.tr[b.parent]) : inverse(src.tr[r->sourceRoot]))*rig.tr[i];
     b.localPos = IkMath::position(b.local);
     b.bindRotT = IkMath::transpose(IkMath::rotationOf(rig.tr[i]));
-    if(mat3Det(b.bindRotT)>0.5f) {
+    const Vec3 br0(b.bindRotT.m[0][0], b.bindRotT.m[0][1], b.bindRotT.m[0][2]);
+    const Vec3 br1(b.bindRotT.m[1][0], b.bindRotT.m[1][1], b.bindRotT.m[1][2]);
+    const Vec3 br2(b.bindRotT.m[2][0], b.bindRotT.m[2][1], b.bindRotT.m[2][2]);
+    const bool orthoBind =
+      mat3Det(b.bindRotT) > 0.999f &&
+      std::abs(IkMath::dot(br0,br0) - 1.f) <= 1e-5f &&
+      std::abs(IkMath::dot(br1,br1) - 1.f) <= 1e-5f &&
+      std::abs(IkMath::dot(br2,br2) - 1.f) <= 1e-5f &&
+      std::abs(IkMath::dot(br0,br1)) <= 1e-5f &&
+      std::abs(IkMath::dot(br0,br2)) <= 1e-5f &&
+      std::abs(IkMath::dot(br1,br2)) <= 1e-5f;
+    if(orthoBind) {
       IkMath::Quat q = IkMath::toQuat(b.bindRotT);
       const float len = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
       if(len>IkMath::Eps) {

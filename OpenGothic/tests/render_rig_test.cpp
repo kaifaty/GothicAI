@@ -1480,6 +1480,48 @@ int main() {
                   "reflected bind frame DQS fallback matches Gram-Schmidt Mat3 reference");
           }
       }
+
+      // 8) Sheared bind frame (det > 0.5 but non-orthogonal) must also retain Mat3 fallback cleanly
+      {
+        asset::ModelHierarchy shearH = dqsSkel.hierarchy();
+        Matrix4x4 m0 = Matrix4x4::mkIdentity();
+        Matrix4x4 m1 = Matrix4x4::mkIdentity();
+        m1.set(1, 0, 1.f); // linear [[1,1,0],[0,1,0],[0,0,1]], det(rotationOf) ~ 0.707
+        m1.set(3, 1, 30.f);
+        std::memcpy(static_cast<void*>(&shearH.nodes[0].transform), static_cast<const void*>(&m0), sizeof(m0));
+        std::memcpy(static_cast<void*>(&shearH.nodes[1].transform), static_cast<const void*>(&m1), sizeof(m1));
+        RenderRigSpec shearSpec = dqsSpec;
+        shearSpec.name = "DQS_SHEAR";
+        auto shearRig = RenderRig::build(shearSpec, shearH, source.hierarchy());
+        require(shearRig!=nullptr, "sheared bind frame rig must build");
+        const Matrix4x4 shearPose[2] = {turn({0,0,1}, 90.f), turn({0,0,1}, 90.f)};
+        Matrix4x4 encShear[2];
+        shearRig->encodeDqsPalette(shearPose, 2, encShear);
+        const Matrix4x4 shearWorld[2] = {m0, m0 * m1};
+        for(size_t b=0; b<2; ++b) {
+          const Vec3 c0 = IkMath::normalize(Vec3(shearPose[b].at(0,0), shearPose[b].at(0,1), shearPose[b].at(0,2)));
+          const Vec3 r1(shearPose[b].at(1,0), shearPose[b].at(1,1), shearPose[b].at(1,2));
+          const Vec3 c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+          IkMath::Quat want = IkMath::toQuat(IkMath::mul(IkMath::fromColumns(c0, c1, IkMath::cross(c0, c1)),
+                                                         IkMath::transpose(IkMath::rotationOf(shearWorld[b]))));
+          const float len = std::sqrt(want.w*want.w + want.x*want.x + want.y*want.y + want.z*want.z);
+          if(len > IkMath::Eps) {
+            const float inv = (want.w < 0.f ? -2.f : 2.f) / len;
+            want = {want.w*inv, want.x*inv, want.y*inv, want.z*inv};
+            } else {
+            want = {2.f, 0.f, 0.f, 0.f};
+            }
+          const float got[4] = {encShear[b].at(0,3), encShear[b].at(1,3), encShear[b].at(2,3), encShear[b].at(3,3)};
+          const float ref[4] = {want.x, want.y, want.z, want.w};
+          double plus = 0, minus = 0;
+          for(int c=0; c<4; ++c) {
+            plus  = std::max(plus,  std::abs(double(got[c]) - ref[c]));
+            minus = std::max(minus, std::abs(double(got[c]) + ref[c]));
+            }
+          require(std::min(plus, minus) <= 4e-5 && got[3] >= 0.f,
+                  "sheared bind frame DQS fallback matches Gram-Schmidt Mat3 reference");
+          }
+      }
     }
 
     // (i) RenderRig hot-path parity: syncSourceFromRig (unit/uniform/non-uniform scale + sockets),
