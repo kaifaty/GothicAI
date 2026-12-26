@@ -6,6 +6,10 @@
 const uint VsmOmniLod = 1u << 14u;
 const uint VsmAllLods = (VsmOmniLod << 1u)-1u;
 
+// push.flags of the paged emit pass: the count pass went through the instances in batches and left one cut of them all.
+// Leaves are searched again only if that cut overflowed.
+const uint VsmBatchedCut = 1u << 24u;
+
 uint vsmSunLodBit(int mip) {
   return 1u << uint(clamp(mip, 0, 13));
   }
