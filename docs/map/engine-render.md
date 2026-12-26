@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Near-field GI baseline](../../reports/render-features/2026-12-26-gi-baseline/README.md) · [probe update and integration counters](../../scripts/bench/README.md) · [standalone shelf scene](../../reports/render-features/2026-12-26-gi-baseline/room.py)
+
 [Renderer audit and removal plan](../../reports/render-features/2026-12-24-render-audit/README.md) · [Pre-cleanup control inventory with source locations](../../reports/render-features/2026-12-24-render-audit/inventory.csv) (2026-12-24). Lamp PCSS now uses fixed sampling per pixel. TAA and TAAU use fixed resolve coefficients in `renderer_post.cpp` with adjustable anti-flicker. [Forest GPU measurements and indexed flora](../../reports/render-features/2026-12-24-render-audit/README.md#forest-grass-cost) cover the separate vegetation pass. [Stage 3](../../reports/render-features/2026-12-24-render-audit/README.md#stage-3) removes the phase 7.1 runtime switches and keeps GPU parity checks for sun shadows and motion blur.
 
 Part of the engine map ([overview and layers](engine.md)).  `OPENGOTHIC_*=0` switches and `Gothic.ini` keys are assembled in [feature registry](../features.md).

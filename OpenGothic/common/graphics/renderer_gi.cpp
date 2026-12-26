@@ -690,6 +690,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     cmd.setPipeline(shaders.probeOrderRequests);
     cmd.dispatch(1);
     }
+  cmd.setDebugMarker("GI-Integrate");
   // a workgroup per probe: the samples projected on the harmonics, in place
   cmd.setBinding(1, probesLighting);
   cmd.setPipeline(ordered ? shaders.probeLightingOrdered : shaders.probeLighting);
@@ -711,6 +712,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     cmd.setBinding(5, newList);
     cmd.setBinding(6, voteTiles);
     cmd.setBinding(7, requests);
+    cmd.setBinding(8, activeProbes);
     cmd.setPipeline(shaders.probeStats);
     cmd.dispatch(1);
     gi.statsWritten[fId] = true;
