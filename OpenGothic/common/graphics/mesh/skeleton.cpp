@@ -272,6 +272,6 @@ size_t Skeleton::probeCpuBytes() const {
          aimWalkRigSlot.cachedBytes()+bowDrawRigSlot.cachedBytes()+
          gazeRigSlot.cachedBytes()+flinchRigSlot.cachedBytes()+
          leanRigSlot.cachedBytes()+aimRigSlot.cachedBytes()+
-         quiverHandRigSlot.cachedBytes()+hitZonesSlot.cachedBytes()+
+         quiverHandRigSlot.cachedBytes()+xsomaBindSlot.cachedBytes()+hitZonesSlot.cachedBytes()+
          hitZonesFitSlot.cachedBytes()+motionMatchMapSlot.cachedBytes();
   }
