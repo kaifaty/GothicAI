@@ -1,5 +1,6 @@
 #include "marvin.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <type_traits>
@@ -375,12 +376,21 @@ bool Marvin::exec(std::string_view v) {
     case C_ModReload:
     case C_ModReloadArg: {
       const std::string_view arg = (ret.cmd.type == C_ModReloadArg) ? ret.argv[0] : std::string_view{"--data"};
-      if(arg != "--data" && arg != "--full") {
-        print("Usage: mod reload [--data|--full]");
+      if(arg != "--data" && arg != "--full" && arg != "--check") {
+        print("Usage: mod reload [--data|--full|--check]");
         return false;
         }
       std::string report;
       bool ok = false;
+      if(arg == "--check") {
+        ok = GameHost::inst().previewModReload(report);
+        for(size_t from = 0; from < report.size();) {
+          const size_t to = std::min(report.find('\n', from), report.size());
+          print(std::string_view(report).substr(from, to - from));
+          from = to + 1;
+          }
+        return ok;
+        }
       if(arg == "--full") {
         ok = GameHost::inst().reloadModFull(report);
         } else {

@@ -2,6 +2,7 @@
 
 #include "itemprops.h"
 #include "modnarrative.h"
+#include "modreload.h"
 #include "modui_screens.h"
 #include "modv2_domains.h"
 #include "modv2schemas.h"
@@ -95,6 +96,7 @@ struct DataReloadResult final {
   size_t                   preservedNpcs      = 0;
   size_t                   preservedSpells    = 0;
   std::vector<std::string> warnings;
+  std::vector<ReloadIssue> issues;             // every structural difference; `error` is the first one
   std::string              error;
   };
 
@@ -303,6 +305,9 @@ class ContentRegistry final {
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
 
+    // Until reset, every registered world, item, NPC and spell is also written to `sink`.
+    void setDefinitionSink(std::vector<ReloadDefinition>* sink) noexcept { definitionSink = sink; }
+
     // Validates staged data compatibility with live runtimeIds/worlds and assigns preserved runtimeIds into `staged`
     // without mutating *this.
     bool prepareReloadPreservingRuntimeIds(ContentRegistry& staged, DataReloadResult& out) const;
@@ -366,7 +371,11 @@ class ContentRegistry final {
     void clearUi();
     void normalizeGuildRules();
 
+    void noteDefinition(ReloadDomain domain, const std::string& id, std::string place = {},
+                        const ItemEffectsDef* effects = nullptr);
+
     bool frozen = false;
+    std::vector<ReloadDefinition>* definitionSink = nullptr;
     uint32_t nextModItemId  = ModItemIdBase;
     uint32_t nextModNpcId   = ModNpcIdBase;
     int32_t  nextModSpellId = ModSpellIdBase;

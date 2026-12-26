@@ -508,23 +508,23 @@ void WorldView::prepareLandscapeWork(bool preparingArrival) {
     streaming->preparingArrival=preparingArrival;
     streaming->prepare();
     }
-  if(vobStreaming) {
-    vobStreaming->preparingArrival=preparingArrival;
-    vobStreaming->prepare();
+  if(visualStreaming) {
+    visualStreaming->preparingArrival=preparingArrival;
+    visualStreaming->prepare();
     }
   }
 
 void WorldView::finishLandscapeUpdate() {
   if(streaming)
     streaming->finish();
-  if(vobStreaming)
-    vobStreaming->finish();
+  if(visualStreaming)
+    visualStreaming->finish();
   }
 
 WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
-  if(!streaming && !vobStreaming)
+  if(!streaming && !visualStreaming)
     return Arrival::Ready;
-  auto& cells=streaming ? streaming->residency : vobStreaming->residency;
+  auto& cells=streaming ? streaming->residency : visualStreaming->residency;
   const auto center=ChunkId::fromPosition(at.x,at.z);
   const auto nearby=[&](ChunkId id) {
     return std::abs(int64_t(id.x)-center.x)<=ChunkResidency::NearRadius &&
@@ -545,8 +545,8 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
         return Arrival::Pending;
       }
     }
-  if(vobStreaming && vobStreaming->enabled) {
-    for(auto& [key,chunk]:vobStreaming->chunks) {
+  if(visualStreaming) {
+    for(auto& [key,chunk]:visualStreaming->chunks) {
       if(!nearby({key.first,key.second}))
         continue;
       if(chunk.queued)
@@ -561,12 +561,12 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
   }
 
 bool WorldView::landscapeReady() const {
-  return (!streaming || streaming->ready()) && (!vobStreaming || vobStreaming->ready()) && Resources::texturesReady();
+  return (!streaming || streaming->ready()) && (!visualStreaming || visualStreaming->ready()) && Resources::texturesReady();
   }
 
 std::string WorldView::landscapeWaitState() const {
   std::string ret="landscape: "+(streaming ? streaming->waitState() : std::string("whole"));
-  if(vobStreaming)
-    ret+="; vobs: "+vobStreaming->waitState();
+  if(visualStreaming)
+    ret+="; visuals: "+visualStreaming->waitState();
   return ret+"; textures: "+Resources::texturesWaitState();
   }

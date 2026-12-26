@@ -27,7 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
-struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
+struct WorldView::VisualStreaming : std::enable_shared_from_this<VisualStreaming> {
   using Queue = WorldEntities::ComponentQueue;
   Queue* runtime = nullptr;
   LoadProbe::Publication publication;
@@ -58,15 +58,14 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
   StreamedVisual& resolve(const Chunk& chunk, size_t i) const {
     return chunk.components.empty() ? *chunk.visuals[i] : *entities.at(chunk.components[i]);
     }
-  std::vector<Key> pending;
   std::vector<std::string_view> forecast;
   uint64_t subscription = 0, cameraSubscription = 0;
-  bool enabled = true, workQueued = false, started = false, firstUpdate = true;
+  bool started = false;
   bool preparingArrival = false;
   ChunkResidency::Clock::time_point firstUpdateTime, previousUpdate;
 
-  VobStreaming(ChunkResidency& residency, VisualObjects& visuals);
-  ~VobStreaming();
+  VisualStreaming(ChunkResidency& residency, VisualObjects& visuals, Queue& queue);
+  ~VisualStreaming();
 
   ChunkResidency::State desired(Key id, ChunkResidency::State previous) const;
   void watchCamera();
@@ -78,7 +77,6 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
   void submit(Key id, Chunk& chunk);
   void queue(Key id, Chunk& chunk);
   void transition(Key id, Chunk& chunk, ChunkResidency::State next);
-  size_t pickNextPending() const;
   void prepare();
   void finish();
   size_t waiting() const;

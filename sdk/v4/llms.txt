@@ -406,5 +406,12 @@ python3 scripts/gothic_mod.py inspect-save path/to/save_slot_1.sav --json
 
 ### In-Game Hot Reload (Marvin Console `F2` & Mod Hub)
 - `mod reload` (alias for `mod reload --data`): transactional state-preserving reload of `data/*.json`, `patches/*.json`, `ui/*.json`, `strings.json`, M1 audio/music/VFX/particle/camera/fight_ai tables, and `scripts/*.luau`. Preserves `runtimeId`s, `ModState`, and active session; rolls back on script error; rejects structural world/archetype/`state_schema` and item `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script` changes with a hint to use `--full`.
+- `mod reload --check`: previews `mod reload --data` for the files on disk and changes nothing. One line per changed file: `[blocks] <decision>: <mod_id>/<file> (<change>) - <reason>`, where the decision is `data` (applies live), `full` (needs `--full`), `migrate` (`state_schema` changed, load a save to run `scripts/migrations.luau`), `fix` (loader error), `unchecked` (the loader stopped earlier) or `unused` (not read by a reload). `[blocks]` marks the edits that make the hot reload fail. Example after a price edit and a new world:
+  ```text
+  Preview: 'mod reload --data' would be rejected. Nothing was changed. Use 'mod reload --full' or undo the blocking edits.
+  [blocks] full: my_game/data/worlds.json (changed) - Structural world change detected (added world 'my_game:cavern'); run 'mod reload --full' to rebuild worlds.
+  data: my_game/data/items.json (changed) - records are replaced, object ids stay, once the blocking edits are resolved
+  Loader: Reload data rejected: Structural world change detected (added world 'my_game:cavern'); run 'mod reload --full' to rebuild worlds.
+  ```
 - `mod reload --full`: rebuilds the full mod/content stack and restarts a fresh session (does not preserve unsaved in-memory progress; use after adding worlds, changing `state_schema` or item equip/unequip effects, modifying `content/` assets, or updating `ai/*.json`).
 - Other console commands: `mod list`, `mod hub`, `mod panel <id>`, `mod craft <recipe_id>`, `mod disable <id>`, `mod enable <id>`.

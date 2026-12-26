@@ -1522,6 +1522,9 @@ components.define("ruins:rune_lock", {
       WorldData::Source original;
       Rows expected,expectedCamera;
       for(const bool useBase:{false,true}) {
+        // Compare resident and streamed sessions against the same immutable catalogue.
+        if(useBase) unsetenv("OPENGOTHIC_STREAMING");
+        else setenv("OPENGOTHIC_STREAMING","0",1);
         setenv("OPENGOTHIC_BASE",base.c_str(),1);
         const auto census=root/(name+(useBase ? "-base.json" : "-zen.json"));
         setenv("OPENGOTHIC_CENSUS",census.c_str(),1);
@@ -1563,7 +1566,6 @@ components.define("ruins:rune_lock", {
           const auto meshDiff=compareWorldMeshes(canonicalWorldMesh(asset::fromZenKit(zen.world_mesh)),canonicalWorldMesh(loadedMesh));
           require(meshDiff.empty(),file+": mesh "+meshDiff);
           }
-        setenv("OPENGOTHIC_VOB_STREAMING",useBase ? "components" : "1",1);
         const auto before=zenOpens(census);
         gothic.setGame(std::make_unique<GameSession>(file));
         if(useBase)

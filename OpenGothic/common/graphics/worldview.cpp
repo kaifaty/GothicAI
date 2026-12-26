@@ -136,7 +136,7 @@ WorldView::~WorldView() {
   hair.reset();
   clothGpu.reset();
   grass.reset();
-  vobStreaming.reset();
+  visualStreaming.reset();
   }
 
 const LightSource& WorldView::mainLight() const {
@@ -314,9 +314,9 @@ void WorldView::probeMemory(std::string_view stage) const {
            streaming->triangles.capacity()*sizeof(streaming->triangles[0]);
     for(const auto& list:streaming->triangles) source+=list.capacity()*sizeof(list[0]);
     }
-  if(vobStreaming)
-    for(const auto& [key,chunk]:vobStreaming->chunks)
-      for(size_t i=0;i<chunk.size();++i) physics+=vobStreaming->resolve(chunk,i).probePhysicsBytes();
+  if(visualStreaming)
+    for(const auto& [key,chunk]:visualStreaming->chunks)
+      for(size_t i=0;i<chunk.size();++i) physics+=visualStreaming->resolve(chunk,i).probePhysicsBytes();
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=world_source_cpu bytes=",source);
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=physicmesh_items_cpu bytes=",physics);
   }

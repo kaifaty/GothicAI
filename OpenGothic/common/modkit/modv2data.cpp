@@ -338,6 +338,7 @@ bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
     error = "Duplicate world alias id: '" + def.id + "'";
     return false;
     }
+  noteDefinition(ReloadDomain::World, def.id, detail::worldPlace(def));
   worldsById.emplace(def.id, std::move(def));
   return true;
   }
@@ -406,6 +407,7 @@ bool ContentRegistry::registerNpc(NpcArchetypeDef def, std::string& error) {
   const uint32_t rtId = nextModNpcId++;
   def.runtimeId = rtId;
   const std::string key = def.id;
+  noteDefinition(ReloadDomain::Npc, key);
   auto [insIt, inserted] = npcsById.emplace(key, std::move(def));
   if(inserted)
     npcByRuntime.emplace(rtId, &insIt->second);
@@ -502,6 +504,7 @@ bool ContentRegistry::registerSpell(SpellDef def, std::string& error) {
   const int32_t rtId = nextModSpellId++;
   def.runtimeId = rtId;
   const std::string key = def.id;
+  noteDefinition(ReloadDomain::Spell, key);
   auto [insIt, inserted] = spellsById.emplace(key, std::move(def));
   if(inserted)
     spellByRuntime.emplace(rtId, &insIt->second);

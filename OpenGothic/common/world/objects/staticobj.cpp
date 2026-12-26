@@ -15,8 +15,6 @@ using namespace Tempest;
 StaticObj::StaticObj(const WorldEntities::SceneEntry* parent, World& world, const WorldEntities::SceneEntry& vob, Flags flags)
   : PlacedObject(parent, world, vob, flags) {
   const auto* rule = MovableVobs::classify(vob);
-  // Static draw instances still update transforms and culling through
-  // setObjMatrix; retaining the original draw group preserves the OFF path.
   auto* parts=world.staticObjects();
   const auto* object=parts && rule==nullptr && (flags & Flags::Static) ? parts->resolve(vob) : nullptr;
   if(object) {

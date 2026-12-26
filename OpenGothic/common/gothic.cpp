@@ -449,6 +449,17 @@ bool Gothic::reloadModData(std::string& report) {
   return true;
   }
 
+bool Gothic::previewModReload(std::string& report) {
+  if(checkLoading() != LoadState::Idle) {
+    report = "Cannot preview a mod reload while loading or saving";
+    return false;
+    }
+  if(game != nullptr)
+    return game->previewModReload(report);
+  report = "Start a game to preview a mod reload: without a session there is nothing to compare with";
+  return false;
+  }
+
 bool Gothic::reloadModFull(std::string& report) {
   if(checkLoading() != LoadState::Idle) {
     report = "Cannot run full mod reload while loading or saving";

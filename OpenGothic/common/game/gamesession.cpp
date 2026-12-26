@@ -778,6 +778,22 @@ bool GameSession::reloadModData(std::string& report) {
   return true;
   }
 
+bool GameSession::previewModReload(std::string& report) {
+  const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
+  const auto root    = modkit::activeModsRoot(cliMods);
+  auto preview = modRuntime.previewReload(modRegistry, root);
+  // reloadModData() checks the component dependencies before it asks the host.
+  try {
+    (void)activeRequirements();
+    }
+  catch(const std::exception& e) {
+    preview.accepted     = false;
+    preview.loaderReport = e.what();
+    }
+  report = preview.text();
+  return true;
+  }
+
 void GameSession::setWorld(std::unique_ptr<World> &&w) {
   BodyController::reset("world_changed");
   if(wrld) {
