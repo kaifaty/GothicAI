@@ -58,6 +58,8 @@ def test_clean_tree_and_gothic_reaching_the_vm_pass(tmp_path):
 
 @pytest.mark.parametrize("source,include,error", [
     ("common/world/world.cpp", "<modkit/manifest.h>", ""),
+    ("application/main.cpp", '"world/world.h"',
+     "[modkit] application/main.cpp must not include [rpg] common/world/world.h"),
     ("common/graphics/mesh.cpp", "<modkit/manifest.h>",
      "[platform] common/graphics/mesh.cpp must not include [modkit] common/modkit/manifest.h"),
     ("common/modkit/manifest.cpp", '"world/world.h"',
@@ -67,6 +69,7 @@ def test_modkit_dependencies(tmp_path, source, include, error):
     tree = dict(TREE)
     tree["common/modkit/manifest.h"] = '#include "graphics/mesh.h"\n'
     tree["common/modkit/manifest.cpp"] = '#include "manifest.h"\n'
+    tree.setdefault(source, "")
     tree[source] += f"#include {include}\n"
     result = guard(tmp_path, tree)
     if error:
@@ -194,6 +197,59 @@ def test_unsupported_glob_fails(tmp_path, glob):
     result = guard(tmp_path, TREE, rules)
     assert result.returncode != 0
     assert f'unsupported glob "{glob}"' in " ".join(result.stderr.split())
+
+
+@pytest.mark.skipif(shutil.which("ninja") is None, reason="no ninja")
+@pytest.mark.parametrize("extra,dependency,error", [
+    ("", "", ""),
+    (" unused.o", "", "unused.o compiles [rpg] common/world/world.cpp"),
+    ("", " || libengine-rpg.a", "forbidden build dependency libengine-rpg.a"),
+])
+def test_standalone_graph(tmp_path, extra, dependency, error):
+    # No compiler or symbol references. Only the Ninja graph and compilation database matter.
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path}\n")
+    (build / "build.ninja").write_text(f"""rule make
+  command = echo $in $out
+build main.o: make ../application/main.cpp
+build mesh.o: make ../common/graphics/mesh.cpp
+build unused.o: make ../common/world/world.cpp
+build libengine-rpg.a: make
+build libengine-platform.a: make mesh.o{extra}{dependency}
+build engine-game: make main.o libengine-platform.a
+""")
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/engine_link_census.py"), str(build),
+                             "--check-standalone"], capture_output=True, text=True)
+    if error:
+        assert result.returncode != 0
+        assert error in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("entry,error", [
+    ("LOAD libengine-rpg.a", ""),
+    ("libengine-rpg.a(world.cpp.o)", "engine-rpg.a(world.cpp.o)"),
+    ("libgothic-base-runtime.a(programdata.cpp.o)", "from common/programdata.cpp belongs to import"),
+    (None, "link.map"),
+])
+def test_game_map(tmp_path, entry, error):
+    link_map = tmp_path / "link.map"
+    if entry is not None:
+        link_map.write_text(f"libengine-modkit.a(manifest.cpp.o)\nlibgothic-base-runtime.a(sha256.cpp.o)\n{entry}\n")
+    inputs = tmp_path / "inputs.cmake"
+    inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
+                      "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.o|common/sha256.cpp;"
+                      "gothic-base-runtime|programdata.cpp.o|common/programdata.cpp]==])\n")
+    result = subprocess.run(["cmake", f"-DPLATFORM_MAP={link_map}", f"-DPLATFORM_INPUTS={inputs}",
+                             "-DPLATFORM_TARGET=engine-game", "-DPLATFORM_LAYERS=platform,modkit",
+                             "-P", str(PLATFORM_MAP)], capture_output=True, text=True)
+    if error:
+        assert result.returncode != 0
+        assert error in " ".join(result.stderr.split())
+    else:
+        assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("link_map,error", [

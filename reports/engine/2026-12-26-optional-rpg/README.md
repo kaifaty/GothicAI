@@ -6,6 +6,39 @@
 
 Ограничения. Сцену выбирает приложение. Ей нужны включённый стриминг чанков и подготовленный мир. Снимок `save()` содержит состояние камеры и часы для `restore()` в том же мире. Приложение отвечает за хранение снимка и отвязку сервисов до уничтожения сцены. Подключение пакетов и запись слота общей игры относятся к этапу 5. Формат слотов RPG сохраняется.
 
+### Проверка независимой сборки
+
+[Linux CI](../../../.github/workflows/cpp.yml) начинает с `engine-game` в чистом каталоге. Воспроизведение из корня репозитория на Linux с Ninja и GNU ld без установленной Gothic
+
+```sh
+set -e
+root="$PWD"
+mkdir -p .bench-out
+run=$(mktemp -d "$root/.bench-out/standalone.XXXXXX")
+build="$run/build"
+bin="$build/opengothic"
+cmake -S OpenGothic -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build "$build" --target engine-game
+test -s "$build/engine-game-Release.map"
+python3 scripts/engine_link_census.py "$build" --check-standalone
+cmake --build "$build" --target gothic-scene-contract
+(
+  cd "$run"
+  for id in solar_clock beacon_relay; do
+    "$bin/gothic-scene-contract" --prepare "$root/mods/fixtures/$id" "$id"
+    "$bin/engine-game" --game "$id" --engine-core "$root/assets/engine-core" \
+      --headless --script "$root/OpenGothic/tests/$id.route"
+  done
+)
+cmake --build "$build" --target gothic-layer-guard engine-platform-link engine-island gothic-island-program-test check-standalone-game
+"$bin/gothic-island-program-test"
+```
+
+- `gothic-layer-guard` проверяет зависимости заголовков, включая `application/`. Анализ текстовый, без раскрытия макросов.
+- `--check-standalone` сопоставляет узлы `ninja -t graph engine-game` с `ninja -t compdb`. Проверяются известные запрещённые цели, в том числе зависимости только по порядку сборки, и слой каждого объектного файла из исходников движка. Учитываются даже невостребованные члены архивов. Генерируемый код в каталоге сборки, внешние исходники и `lib/` не классифицируются. Проверен одноконфигурационный Ninja на Linux.
+- [Проверка карты](../../../OpenGothic/cmake/EnginePlatformMap.cmake) после линковки требует объект манифеста и классифицирует извлечённые объекты базовых библиотек по исходникам. Строка `LOAD` сама по себе не доказывает извлечение. При отсутствии карты или ожидаемых записей состав не подтверждён. Для повторной проверки нужен свежий запуск линковщика. Реальная проверка этого этапа выполнена с GNU ld. Есть разбор Apple ld и английских записей MSVC `/VERBOSE` для Ninja и Makefiles. Visual Studio пропускает проверку с предупреждением. Успешная сборка в таком режиме не подтверждает состав.
+- Два сценария проверяют поведение без графического устройства. Подготовка мира, остров и полная RPG-сборка запускаются отдельно. Изменения правил внутри функции по-прежнему требуют ревью.
+
 Исходный аудит. Срез [967a74e24](https://github.com/kaifaty/GothicAI/tree/967a74e24629b76f96cf08308da77802b60cc8e9) после [первой волны](../2026-12-24-game-boundaries/README.md). Цель следующей волны — собрать и запустить игру из пакета SDK v4 без установки Gothic и без сборки RPG. Нужны обе проверки.
 
 - [Island](../../../OpenGothic/cmake/Island.cmake#L56) уже связывает отдельную программу с платформой и собственным кодом. Она не исполняет игру из пакета Mod Kit. [План RPG](../2026-11-14-rpg-records/README.md) проверяет обратную задачу — использование RPG без Gothic.
@@ -121,6 +154,8 @@ int main() { modkit::ModHost h; }
 - Пакет проходит validate, check с исполняющим Luau раннером, pack и verify. Указано, какие возможности SDK использованы и чего по-прежнему нет.
 
 ### 7. Закрепить независимую сборку и поведение в CI
+
+В #2602 [проверка независимой сборки](#проверка-независимой-сборки) вошла в C++ CI.
 
 Включить уже созданные проверки в CI. Расширить `scripts/engine_layers.py`, `scripts/tests/test_engine_layer_guard.py` и существующий `engine_link_map_check` там, где ещё нет покрытия. Различать лишнее ребро сборки и фактически извлечённый объект.
 
