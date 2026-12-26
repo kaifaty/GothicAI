@@ -3593,7 +3593,7 @@ void testItemRecordCowContract(World& world, const TestSymbols& syms) {
     std::vector<std::shared_ptr<ItemInstance>> baselineRecs;
     baselineRecs.reserve(kCount);
     uint64_t baseAllocs = 0, baseBytes = 0;
-    const auto tBase0 = Clock::now();
+    const auto tBase0 = std::chrono::steady_clock::now();
     {
       ScopedAllocCounter counter(baseAllocs, baseBytes);
       for(size_t i = 0; i < kCount; ++i) {
@@ -3605,13 +3605,13 @@ void testItemRecordCowContract(World& world, const TestSymbols& syms) {
         baselineRecs.push_back(std::move(copy));
         }
     }
-    const double baseUs = std::chrono::duration<double, std::micro>(Clock::now() - tBase0).count();
+    const double baseUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tBase0).count();
 
     // COW: production Item creation sharing immutable templates.
     std::vector<std::shared_ptr<ItemRecord>> cowRecs;
     cowRecs.reserve(kCount);
     uint64_t cowAllocs = 0, cowBytes = 0;
-    const auto tCow0 = Clock::now();
+    const auto tCow0 = std::chrono::steady_clock::now();
     {
       ScopedAllocCounter counter(cowAllocs, cowBytes);
       for(size_t i = 0; i < kCount; ++i) {
@@ -3619,7 +3619,7 @@ void testItemRecordCowContract(World& world, const TestSymbols& syms) {
         cowRecs.push_back(world.rules().createItem(cls));
         }
     }
-    const double cowUs = std::chrono::duration<double, std::micro>(Clock::now() - tCow0).count();
+    const double cowUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tCow0).count();
 
     CHECK(baselineRecs.size() == kCount && cowRecs.size() == kCount);
     if constexpr(kCanCountAllocs) {
