@@ -1,0 +1,66 @@
+--- a/OpenGothic/common/graphics/renderer.h
++++ b/OpenGothic/common/graphics/renderer.h
+@@ -441,6 +441,7 @@
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+--- a/OpenGothic/common/graphics/renderer.cpp
++++ b/OpenGothic/common/graphics/renderer.cpp
+@@ -1,4 +1,5 @@
+ #include "renderer.h"
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1034,6 +1035,11 @@
+     drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
++  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+@@ -1546,6 +1552,8 @@
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1554,6 +1562,15 @@
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
++    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
++    const auto file = std::string("linear-")+std::to_string(++id)+".rgba16f";
++    std::ofstream out(file,std::ios::binary);
++    out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++    Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+--- a/OpenGothic/shader/lighting/pt/pathtrace.frag
++++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+@@ -299,7 +299,7 @@
+     direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+ #endif
+
+-    //if(bounce==0)
++    if(bounce>0)
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
