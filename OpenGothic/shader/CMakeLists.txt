@@ -665,6 +665,7 @@ add_shader(tonemapping_bloom.frag    lighting/tonemapping.frag -DBLOOM)
 # it shares between the output pixels of one input texel, the dilated motion vectors and the colour box
 add_shader(taau_resolve.frag         upscale/taau_resolve.frag)
 add_shader(taau_resolve_h.frag       upscale/taau_resolve.frag -DFP16)
+add_shader(taau_foliage.frag         upscale/taau_foliage.frag)
 add_shader(taau_prepare.frag         upscale/taau_prepare.frag)
 # the TAA frame at the internal resolution: the sharpening and the bloom in one pass with the tonemapping
 add_shader(tonemapping_taa.frag      lighting/tonemapping.frag -DBLOOM -DRCAS)

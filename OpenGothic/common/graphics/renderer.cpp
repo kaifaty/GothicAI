@@ -1044,6 +1044,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     drawSkinSss(cmd, wview);
     frameGraph.recordPass("SkinSSS", ResSceneLinear | ResGBuffer | ResDepth, ResSceneLinear);
     }
+  if(temporal.active && temporal.taau)
+    drawTaauFoliage(cmd); // the water pass below clears the hint bits
 
   stashSceneAux(cmd);
   frameGraph.recordPass("StashScene", ResSceneLinear | ResDepth, ResSceneOpaque);

@@ -36,7 +36,8 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
     renew(b, taau, TextureFormat::RGBA16F);
   for(auto& d : temporal.depth)
     renew(d, taau, TextureFormat::RGBA16F);
-  renew(temporal.flags, taau, TextureFormat::RG8);
+  renew(temporal.flags,   taau, TextureFormat::RG8);
+  renew(temporal.foliage, taau, TextureFormat::R8);
   if(temporalOn) {
     const uint32_t bw = uint32_t(temporal.outSize.w), bh = uint32_t(temporal.outSize.h);
     temporal.phases  = Taa::upscalePhases(w, h, bw, bh);

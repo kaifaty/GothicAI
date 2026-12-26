@@ -36,6 +36,7 @@ layout(binding = 2) uniform sampler2D current;    // linear HDR, pre-exposed, sa
 layout(binding = 3) uniform sampler2D depthPrev;  // outAux of the previous frame
 layout(binding = 4) uniform sampler2D boxMidPrev; // outBoxMid of the previous frame
 layout(binding = 5) uniform sampler2D boxExtPrev; // outBoxExt of the previous frame
+layout(binding = 6) uniform sampler2D foliage;    // taau_foliage.frag: 1: leaves, needles or grass
 
 layout(location = 0) out vec4 outBoxMid; // the box's centre, YCoCg; a: motion x
 layout(location = 1) out vec4 outBoxExt; // the box's half extent, YCoCg; a: motion y
@@ -85,6 +86,11 @@ void main() {
   if(prev.w>0.0)
     mv = (prev.xy/prev.w - ndc)*0.5 + texelFetch(motion, at, 0).xy;
 
+  // Swaying needles are thinner than an input texel, lie a few millimetres apart and move each in its own way. The
+  // close test below, made for lips over teeth, would take them for uncovered in every frame, and with no history a
+  // needle falls apart into input texels. Foliage is hidden only by what is clearly nearer than itself.
+  const float shallow = max(texelFetch(foliage, pix, 0).r, texelFetch(foliage, at, 0).r)>0.5 ? 0.0 : 1.0;
+
   // the texel's own motion, where it took a neighbour's
   float borrowed = 0.0;
   if(at!=pix && prev.w>0.0) {
@@ -123,9 +129,9 @@ void main() {
     // drop temporal box memory and static soft-clipping and flush stale occluder history immediately.
     const float dMvW          = length((sW.ba - mv)*vec2(size));
     const float shallowNearW  = (sW.r + push.depthOff)/iwExp - 1.0;
-    const float movingOccW    = smoothstep(0.06, 0.25, dMvW) * smoothstep(0.002, 0.008, shallowNearW);
-    const float smoothUncover = smoothstep(0.006, 0.014, shallowNearW) * (1.0 - smoothstep(0.015, 0.04, slope));
-    prevMoved = max(clamp(dMvW/BorrowPx, 0.0, 1.0), max(smoothstep(0.06, 0.25, dMvW), smoothUncover));
+    const float movingOccW    = shallow * smoothstep(0.06, 0.25, dMvW) * smoothstep(0.002, 0.008, shallowNearW);
+    const float smoothUncover = shallow * smoothstep(0.006, 0.014, shallowNearW) * (1.0 - smoothstep(0.015, 0.04, slope));
+    prevMoved = max(clamp(dMvW/BorrowPx, 0.0, 1.0), max(shallow * smoothstep(0.06, 0.25, dMvW), smoothUncover));
     beside    = max(clamp(dMvW/BorrowPx, 0.0, 1.0) * clamp((shallowNearW - tolW)/max(tolW, 1e-6), 0.0, 1.0),
                     max(movingOccW, smoothUncover));
     if(beside>0.0) {
@@ -140,7 +146,7 @@ void main() {
         const float other  = clamp(dMv/BorrowPx, 0.0, 1.0);
         const float w      = (o.x==0 ? 1.0 - hf.x : hf.x)*(o.y==0 ? 1.0 - hf.y : hf.y);
         const float hDeep  = other*clamp((nearer - tol)/max(tol, 1e-6), 0.0, 1.0);
-        const float hClose = smoothstep(0.06, 0.25, dMv)*smoothstep(0.002, 0.008, nearer);
+        const float hClose = shallow*smoothstep(0.06, 0.25, dMv)*smoothstep(0.002, 0.008, nearer);
         hidden += w*max(max(hDeep, hClose), smoothUncover);
         }
       }
@@ -178,5 +184,5 @@ void main() {
   // A background pixel that borrowed a differently-moving foreground neighbour's motion (e.g. teeth just uncovered
   // at a parting lip seam) would otherwise reproject into the foreground's history and copy the occluder's colour
   // onto the static surface behind it; treat borrowed motion as disocclusion so history flushes immediately.
-  outFlags  = vec2(max(hidden, borrowed), edgeFlag);
+  outFlags  = vec2(max(hidden, shallow*borrowed), edgeFlag);
   }
