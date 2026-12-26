@@ -241,7 +241,8 @@ own timestamps and is read after the frame's fence, without a wait or a submit o
 
 `perf_report.py` writes `gpu_queues` and a table for each view: frames with async compute, timestamp bits, the async
 buffer, the time both queues worked and the wait, each with its number of measured frames. Passes of the async queue
-are marked `(async)`. Frames whose buffers did not reach the profile are not counted. Overlap and wait need `OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
+are marked `(async)`. Frames whose buffers did not reach the profile are not counted. Overlap and wait need
+`OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
 
 The `rt_scene` zone is
 `WorldView::updateRtScene`: objects changed over the frame, move to their slots
@@ -578,8 +579,8 @@ transpose
   With async compute its buffer takes 0.76–0.78 ms, both queues work for 0.65 ms and the graphics queue waits 0.16–0.18 ms.
   The cost of measuring: the mean interval between frames of the whole second round was 2.783 ms with the profile and
   pass timestamps and 2.712 ms without a profile. The first round was too noisy for this: its run without pass
-  timestamps was slower than the one with them. Now and then a frame of the recording thread does not reach the GPU
-  part of the profile (up to 7 of 7487), with async compute off too.
+  timestamps was slower than the one with them. A few submitted frames have no GPU data in the profile (up to 7 of
+  7487), with async compute off too. The cause is not known.
 
 - 2026-12-21. [Whole-water budget](../reports/engine/2026-12-water-architecture/gpu-plan.md) adds per-frame accounting, GPU reconstruction of visual particles and shared reflection mask sampling.
 

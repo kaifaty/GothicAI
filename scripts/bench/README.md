@@ -534,7 +534,7 @@ The complete column set is:
 | `tree_bough_nodes`, `tree_bough_source_cards`, `tree_bough_parent_cards`, `tree_bough_triangles`, `tree_bough_height_mpx` | Main-view foliage from trees with the hierarchy enabled. The first four columns sum submissions and the height is the maximum across visible hierarchy trees in thousandths of a pixel. The readback is delayed by the frame slots, with all five values sampled from the same draw. |
 | `mesh_impostors` | Impostor cards submitted to the main G-buffer after frustum culling. Each card submits two triangles. |
 | `gpu_ns`, `gpu_done`, `gpu_buffers` | Sum of the attempt's command buffer GPU time in nanoseconds (Metal `GPUEndTime-GPUStartTime`, Vulkan a timestamp pair per buffer); 1 only when all submitted buffers have valid timing; submitted buffer count |
-| `async_ns`, `async_done`, `async_buffers`, `gpu_timestamp_bits`, `async_timestamp_bits` | The same for the async compute queue of Vulkan, whose work is not in `gpu_ns`, and the `timestampValidBits` of both queues. See [Async compute on Vulkan](../../docs/performance.md#how-it-works-now) |
+| `async_ns`, `async_done`, `async_buffers`, `gpu_timestamp_bits`, `async_timestamp_bits` | The same for the async compute queue of Vulkan, whose work lies inside the span of `gpu_ns` and must not be added to it, and the `timestampValidBits` of both queues. See [Async compute on Vulkan](../../docs/performance.md#how-it-works-now) |
 
 The complete `<zone>` list (each produces all four columns above):
 `tick`, `finish_step`, `camera`, `observations`, `bench`, `fence_poll`, `recycle`, `ui`,
