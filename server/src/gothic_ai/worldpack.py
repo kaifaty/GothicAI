@@ -14,7 +14,7 @@ import json
 import logging
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -198,6 +198,8 @@ class WorldPack:
     wraths: dict[str, dict[str, Any]] = field(default_factory=dict)
     story_policy: dict[str, Any] = field(default_factory=dict)
     mod_tools: tuple[dict[str, Any], ...] = ()
+    people: dict[str, Any] = field(default_factory=dict)  # one person's script names (identity.py)
+    own: WorldPack | None = field(default=None, repr=False)  # as written, before `_with_shared_personas`
 
     @property
     def is_gothic_default(self) -> bool:
@@ -242,6 +244,7 @@ class WorldPack:
                     "wraths.json",
                     "tools.json",
                     "story_policy.json",
+                    "people.json",
                 )
             ):
                 candidate = candidate / "ai"
@@ -249,6 +252,8 @@ class WorldPack:
         valid = tuple(valid_dirs)
         if not valid:
             return self
+        if self.own is not None:  # an overlay changes the persona, its residents inherit the result
+            return self.own.with_overlays(valid)
         places_data = _clone_places(self.places_data)
         cards = dict(self.cards)
         biographies = dict(self.biographies)
@@ -276,6 +281,7 @@ class WorldPack:
         wraths = copy.deepcopy(self.wraths)
         story_policy = copy.deepcopy(self.story_policy)
         mod_tools = tuple(copy.deepcopy(list(self.mod_tools)))
+        people = copy.deepcopy(self.people)
 
         for overlay in valid:
             world_raw = _read_json(overlay / "world.json")
@@ -302,6 +308,7 @@ class WorldPack:
             wraths = _merge_wraths(wraths, _read_json(overlay / "wraths.json"))
             story_policy = _merge_dict_ops(story_policy, _read_json(overlay / "story_policy.json"))
             mod_tools = _merge_mod_tools(mod_tools, _read_json_any(overlay / "tools.json"))
+            people = _merge_people(people, _read_json(overlay / "people.json"))
             _merge_ou_dir(ou_lines, overlay, removed=ou_removed)
 
             if (candidate := overlay / "story.json").is_file():
@@ -353,6 +360,34 @@ class WorldPack:
             wraths=wraths,
             story_policy=story_policy,
             mod_tools=mod_tools,
+            people=people,
+        )._with_shared_personas()
+
+    def _with_shared_personas(self) -> WorldPack:
+        """The persona's card, voice, habits and community serve every resident who has it."""
+        shared = _residents_by_persona((self.root, *self.overlays))
+        if not shared:
+            return self
+
+        def inherit(own: dict[str, Any]) -> dict[str, Any]:
+            given = {npc: own[persona] for persona, ids in shared.items() if persona in own for npc in ids}
+            return {**given, **own}
+
+        def with_ids(names: tuple[str, ...]) -> tuple[str, ...]:
+            return tuple(dict.fromkeys([*names, *(npc for n in names for npc in shared.get(n, ()))]))
+
+        return replace(
+            self,
+            own=self,
+            cards={npc: replace(card, npc=npc) for npc, card in inherit(self.cards).items()},
+            biographies=inherit(self.biographies),
+            voices=inherit(self.voices),
+            traits=inherit(self.traits),
+            habits=inherit(self.habits),
+            law=replace(self.law, communities={
+                key: replace(spec, members=with_ids(spec.members), lawkeepers=with_ids(spec.lawkeepers))
+                for key, spec in self.law.communities.items()
+            }),
         )
 
     @classmethod
@@ -381,6 +416,7 @@ class WorldPack:
                 "wraths.json",
                 "tools.json",
                 "story_policy.json",
+                "people.json",
             )
         ):
             root = root / "ai"
@@ -454,6 +490,10 @@ class WorldPack:
         wraths = _merge_wraths({}, _read_json(root / "wraths.json"))
         story_policy = _merge_dict_ops({}, _read_json(root / "story_policy.json"))
         mod_tools = _merge_mod_tools((), _read_json_any(root / "tools.json"))
+        people_raw = _read_json(root / "people.json")
+        if people_raw is None and is_gothic:  # a base imported before the file appeared
+            people_raw = _read_json(GAMEDATA_DIR / "people.json")
+        people = _merge_people({}, people_raw)
 
         story_path = root / "story.json"
         story_data = _read_json(story_path) if story_path.is_file() else None
@@ -488,8 +528,9 @@ class WorldPack:
             wraths=wraths,
             story_policy=story_policy,
             mod_tools=mod_tools,
+            people=people,
         )
-        return pack.with_overlays(overlays)
+        return pack._with_shared_personas().with_overlays(overlays)
 
 
 def parse_law_rules(data: Mapping[str, Any]) -> LawRules:
@@ -685,6 +726,7 @@ def _default_world_pack() -> WorldPack:
         wraths=copy.deepcopy(default_wraths()),
         story_policy=copy.deepcopy(default_story_policy()),
         mod_tools=_merge_mod_tools((), _read_json_any(GAMEDATA_DIR / "tools.json")),
+        people=_merge_people({}, _read_json(GAMEDATA_DIR / "people.json")),
     )
 
 
@@ -705,6 +747,7 @@ _PACK_JSON_FILES = (
     "wraths.json",
     "story_policy.json",
     "tools.json",
+    "people.json",
     "ou.json",
     "story.json",
 )
@@ -969,6 +1012,40 @@ def _merge_dict_ops(base: dict[str, Any], overlay: Mapping[str, Any] | None) -> 
             continue
         out[k] = copy.deepcopy(v)
     return out
+
+
+def _residents_by_persona(ai_dirs: Sequence[Path]) -> dict[str, tuple[str, ...]]:
+    """The personas that several residents of the packages have, with their ids: the game sends these ids
+    (ContentRegistry::npcAiKey). Reads the data files that the manifests list, as the engine does."""
+    personas: dict[str, str] = {}
+    for ai_dir in ai_dirs:
+        if ai_dir.name != "ai":
+            continue
+        manifest = _read_json(ai_dir.parent / "mod.json") or {}
+        files = manifest.get("data")
+        for name in files if isinstance(files, list) else ():
+            npcs = (_read_json(ai_dir.parent / str(name)) or {}).get("npcs")
+            for raw in npcs if isinstance(npcs, list) else ():
+                if isinstance(raw, Mapping) and raw.get("id"):  # a later package replaces the resident
+                    persona = "" if raw.get("disabled") else str(raw.get("ai_persona") or "")
+                    personas[str(raw["id"]).upper()] = persona.upper()
+    sharing: dict[str, tuple[str, ...]] = {}
+    for npc, persona in personas.items():
+        if persona:
+            sharing[persona] = (*sharing.get(persona, ()), npc)
+    return {persona: ids for persona, ids in sharing.items() if len(ids) > 1}
+
+
+def _merge_people(base: Mapping[str, Any], overlay: Mapping[str, Any] | None) -> dict[str, Any]:
+    """`people.json`: {"people": {"<person>": ["<script name>", ...]}}; null takes a person away."""
+    raw = (overlay or {}).get("people")
+    if not isinstance(raw, Mapping):
+        return dict(base)
+    merged = _merge_dict_ops(dict(base), raw)
+    for person in [p for p, names in merged.items() if not isinstance(names, list)]:
+        log.warning("people.json: %s must be a list of script names, skipped", person)
+        del merged[person]
+    return merged
 
 
 def _merge_world_meta(base: WorldMeta, path: Path) -> WorldMeta:

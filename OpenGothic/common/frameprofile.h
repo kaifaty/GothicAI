@@ -52,7 +52,7 @@ enum class Zone : size_t {
   FallsSkin, FallsWait, FallsMiss, FallsDiscard, FallsAllocate,
   FallsUpload, FallsWake, ShoreMap, RiverMap, NpcFaces,
   RecordJoin, LandscapeUpdate, PipePrepare, PipeSubmit, PipePresent,
-  WaterSetup, WaterRecord, WaterContacts, WaterPrepare, WaterVisual, WaterFoam,
+  WaterSetup, WaterRecord, WaterContacts, WaterPrepare, WaterVisual, WaterFoam, WaterBasins, WaterImpactJobs,
   Count
   };
 enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, IdenticalBytes,
@@ -105,6 +105,7 @@ enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, Identic
   FallsPhaseExtra, FallsDetailMask, FallsResidentBytes,
   FallsSlot, PipeFrame, NpcFarTiny, NpcFarSmall, NpcFarLarge,
   NpcFarPinned, WaterSteps, WaterHits, WaterFlying, WaterTaskNs,
+  FallsSources, FallsScratchBytes, FallsOutputBytes,
   Count };
 enum class Outcome : uint8_t { Unfinished, Submitted, FenceBusy, Capture, Error, Simulation };
 enum class Flag : uint32_t { SubmitCompleted=1, PresentCompleted=2,

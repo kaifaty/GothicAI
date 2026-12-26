@@ -18,6 +18,7 @@ from gothic_ai.deals import Deals
 from gothic_ai.dialogue import DialogueManager
 from gothic_ai.game import GameError
 from gothic_ai.gamedata.storygraph import StoryGraph, load
+from gothic_ai.identity import Identities
 from gothic_ai.journal import Journal
 from gothic_ai.llm.fake import FakeBackend
 from gothic_ai.memory import MemoryStore
@@ -135,6 +136,7 @@ def _rumors(s: Social) -> tuple[Rumors, Rumor, list[dict]]:
     r.chronicle = SimpleNamespace(
         record=facts.append,
         facts=lambda kind=None: [f for f in facts if kind is None or f.get("fact") == kind],
+        memory=SimpleNamespace(identities=Identities()),
     )
     r.dialogue = type("D", (), {"remember": lambda self, *a: None})()
     rumor = Rumor(QUEST, "caught", LOBART, "Лобарт", "Убрать поле репы")

@@ -7,6 +7,52 @@
 
 namespace Society {
 
+namespace {
+
+// The length of each step as length() sums it: the edge's integer length on the waynet, the straight segment
+// between a freepoint and its near_waypoint.
+void populateRouteLengths(const World& w, Paths::CachedRoute& out) {
+  out.stepCm.clear();
+  out.totalCm = 0;
+  if(out.points.size()<2)
+    return;
+  const auto step = [&](uint32_t u, uint32_t v) -> int32_t {
+    if(w.points.free[u] || w.points.free[v])
+      return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
+    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k)
+      if(w.edgeTo[k]==v)
+        return w.edgeCm[k];
+    return 0;
+    };
+  out.stepCm.reserve(out.points.size()-1);
+  for(size_t i=1; i<out.points.size(); ++i) {
+    const int32_t cm = step(out.points[i-1],out.points[i]);
+    out.stepCm.push_back(cm);
+    out.totalCm += int64_t(cm);
+    }
+  }
+
+Paths::Sample sampleCachedRoute(const World& w, const Paths::CachedRoute& r,
+                                uint32_t from, uint32_t to, double fraction) {
+  if(r.points.size()<2)
+    return {w.points.pos[from],from,from};
+  double left = std::clamp(fraction,0.0,1.0)*double(r.totalCm);
+  for(size_t i=1; i<r.points.size(); ++i) {
+    const double l = double(r.stepCm[i-1]);
+    if(left<=l || i+1==r.points.size()) {
+      const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
+      const auto& a = w.points.pos[r.points[i-1]];
+      const auto& b = w.points.pos[r.points[i]];
+      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},
+              r.points[i-1],r.points[i]};
+      }
+    left -= l;
+    }
+  return {w.points.pos[to],to,to};
+  }
+
+}
+
 // --- Paths -------------------------------------------------------------------------------------------------
 
 Paths::Paths(const World& w)
@@ -31,18 +77,19 @@ int64_t Paths::length(uint32_t from, uint32_t to) {
   return it->second<0 ? -1 : ends+it->second;
   }
 
-const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
+const Paths::CachedRoute& Paths::routeEntry(uint32_t from, uint32_t to) {
   const uint64_t key = (uint64_t(from)<<32) | to;
   if(auto it = routes.find(key); it!=routes.end())
     return it->second;
-  auto& ret = routes[key];
+  auto& entry = routes[key];
+  auto& ret   = entry.points;
   const auto& p = world->points;
   if(from==to) {
     ret.push_back(from);
-    return ret;
+    return entry;
     }
   if(p.component[from]!=p.component[to])
-    return ret;
+    return entry;
   ret.push_back(from);
   const uint32_t a = p.graph[from], b = p.graph[to];
   if(a!=b) {
@@ -56,39 +103,16 @@ const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
     }
   if(ret.back()!=to)
     ret.push_back(to);
-  return ret;
+  populateRouteLengths(*world,entry);
+  return entry;
+  }
+
+const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
+  return routeEntry(from,to).points;
   }
 
 Paths::Sample Paths::sample(uint32_t from, uint32_t to, double fraction) {
-  const auto& w = *world;
-  const auto& r = route(from,to);
-  if(r.size()<2)
-    return {w.points.pos[from],from,from};
-  // The length of each step as length() sums it: the edge's integer length on the waynet, the straight segment
-  // between a freepoint and its near_waypoint.
-  const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
-    if(w.points.free[u] || w.points.free[v])
-      return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
-    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k)
-      if(w.edgeTo[k]==v)
-        return w.edgeCm[k];
-    return 0;
-    };
-  int64_t total = 0;
-  for(size_t i=1; i<r.size(); ++i)
-    total += step(r[i-1],r[i]);
-  double left = std::clamp(fraction,0.0,1.0)*double(total);
-  for(size_t i=1; i<r.size(); ++i) {
-    const double l = double(step(r[i-1],r[i]));
-    if(left<=l || i+1==r.size()) {
-      const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
-      const auto& a = w.points.pos[r[i-1]];
-      const auto& b = w.points.pos[r[i]];
-      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
-      }
-    left -= l;
-    }
-  return {w.points.pos[to],to,to};
+  return sampleCachedRoute(*world,routeEntry(from,to),from,to,fraction);
   }
 
 int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) {
@@ -241,16 +265,16 @@ int64_t SharedCaches::length(uint32_t from, uint32_t to) {
   return d<0 ? -1 : ends+d;
   }
 
-const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
+const Paths::CachedRoute& SharedCaches::routeEntry(uint32_t from, uint32_t to) {
   const uint64_t key = (uint64_t(from)<<32) | to;
-  struct RouteSlot { uint64_t owner = 0, key = 0; const std::vector<uint32_t>* vec = nullptr; };
+  struct RouteSlot { uint64_t owner = 0, key = 0; const Paths::CachedRoute* entry = nullptr; };
   constexpr size_t L1Size = 2048;
   thread_local std::vector<RouteSlot> l1;
   if(l1.empty())
     l1.resize(L1Size);
   const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>53) & (L1Size-1);
   if(l1[slot].owner==cacheId && l1[slot].key==key)
-    return *l1[slot].vec;
+    return *l1[slot].entry;
   {
     std::shared_lock lock(routeMu);
     if(auto it = routeCache.find(key); it!=routeCache.end()) {
@@ -258,60 +282,40 @@ const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
       return *it->second;
       }
   }
-  auto vec = std::make_unique<std::vector<uint32_t>>();
+  auto entry = std::make_unique<Paths::CachedRoute>();
+  auto& vec  = entry->points;
   const auto& p = world->points;
   if(from==to) {
-    vec->push_back(from);
+    vec.push_back(from);
     } else if(p.component[from]==p.component[to]) {
-    vec->push_back(from);
+    vec.push_back(from);
     const uint32_t a = p.graph[from], b = p.graph[to];
     if(a!=b) {
       thread_local std::vector<uint32_t> walk;
       walk.clear();
       search(a,b,&walk);
       for(auto q:walk)
-        if(q!=vec->back())
-          vec->push_back(q);
+        if(q!=vec.back())
+          vec.push_back(q);
       } else if(a!=from) {
-      vec->push_back(a);
+      vec.push_back(a);
       }
-    if(vec->back()!=to)
-      vec->push_back(to);
+    if(vec.back()!=to)
+      vec.push_back(to);
+    populateRouteLengths(*world,*entry);
     }
   std::unique_lock lock(routeMu);
-  auto [it,inserted] = routeCache.emplace(key,std::move(vec));
+  auto [it,inserted] = routeCache.emplace(key,std::move(entry));
   l1[slot] = {cacheId,key,it->second.get()};
   return *it->second;
   }
 
+const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
+  return routeEntry(from,to).points;
+  }
+
 Paths::Sample SharedCaches::sample(uint32_t from, uint32_t to, double fraction) {
-  const auto& w = *world;
-  const auto& r = route(from,to);
-  if(r.size()<2)
-    return {w.points.pos[from],from,from};
-  const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
-    if(w.points.free[u] || w.points.free[v])
-      return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
-    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k)
-      if(w.edgeTo[k]==v)
-        return w.edgeCm[k];
-    return 0;
-    };
-  int64_t total = 0;
-  for(size_t i=1; i<r.size(); ++i)
-    total += step(r[i-1],r[i]);
-  double left = std::clamp(fraction,0.0,1.0)*double(total);
-  for(size_t i=1; i<r.size(); ++i) {
-    const double l = double(step(r[i-1],r[i]));
-    if(left<=l || i+1==r.size()) {
-      const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
-      const auto& a = w.points.pos[r[i-1]];
-      const auto& b = w.points.pos[r[i]];
-      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
-      }
-    left -= l;
-    }
-  return {w.points.pos[to],to,to};
+  return sampleCachedRoute(*world,routeEntry(from,to),from,to,fraction);
   }
 
 // --- Generator ---------------------------------------------------------------------------------------------

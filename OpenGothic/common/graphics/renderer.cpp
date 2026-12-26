@@ -593,7 +593,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
     const bool allowWf = Waterfalls::resolveEnabled(settings.waterfallsEnabled, benchWaterfalls) &&
                          !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
-    wview.waterfalls().update(fId, camera.listenerPosition().pos, allowWf);
+    { FrameProfile::Scope timing(FrameProfile::Zone::WaterBasins); wview.waterfalls().update(fId, camera.listenerPosition().pos, allowWf); }
     wview.sceneGlobals().setWaterfalls(allowWf, wview.waterfalls().plungeZones(), wview.waterfalls().plungeDirs());
     if(wview.waterfalls().hasSpray())
       wet.activeThisFrame = true;

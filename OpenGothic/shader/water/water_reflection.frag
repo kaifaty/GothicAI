@@ -274,8 +274,6 @@ void main() {
   if(refl.y<0.0 && !underWater)
     refl.y = -refl.y;
 
-  const vec3 sky = evalSky(refl, underWater);
-
 #if defined(RAY_QUERY)
   const float camToWater = length(start - scene.camPos);
   const float pixelAngle = 2.0 * scene.screenResInv.y / max(abs(scene.project[1][1]), 0.1);
@@ -287,12 +285,12 @@ void main() {
       outColor = vec4(max(ssr.rgb, vec3(0.0)), clamp(ssrDist, 1.0, SkyRayT));
       return;
       }
-    const vec4 rt = rtTraceReflection(start, smoothNormal, refl, sky, camToWater, pixelAngle, 0.0, 2.0, 1.0,
+    const vec4 rt = rtTraceReflection(start, smoothNormal, refl, evalSky(refl,underWater), camToWater, pixelAngle, 0.0, 2.0, 1.0,
                                       CM_Opaque | CM_Transparent);
     outColor = vec4(max(mix(rt.rgb, ssr.rgb, ssr.a), vec3(0.0)), mix(rt.a, ssrDist, ssr.a));
     return;
     }
-  const vec4 rt = rtTraceReflection(start, smoothNormal, refl, sky, camToWater, pixelAngle, 0.0, 2.0, 1.0,
+  const vec4 rt = rtTraceReflection(start, smoothNormal, refl, evalSky(refl,underWater), camToWater, pixelAngle, 0.0, 2.0, 1.0,
                                     CM_Opaque | CM_Transparent);
   outColor = vec4(max(rt.rgb, vec3(0.0)), clamp(rt.a, 1.0, SkyRayT));
 #elif defined(SSR)
@@ -300,6 +298,12 @@ void main() {
   float ssrDist  = SkyRayT;
   int   occluded = 0;
   const vec4 ssr = ssrTrace(vec3(ndc, depth), start, refl, ssrDist, occluded);
+  // An unfaded screen hit has no sky contribution.
+  if(ssr.a == 1.0) {
+    outColor = vec4(max(ssr.rgb, vec3(0.0)), clamp(ssrDist, 1.0, SkyRayT));
+    return;
+    }
+  const vec3 sky = evalSky(refl,underWater);
   vec3 col = sky;
   float distOut = SkyRayT;
   if(ssr.a > 0.0) {
@@ -316,6 +320,6 @@ void main() {
     }
   outColor = vec4(max(col, vec3(0.0)), clamp(distOut, 1.0, SkyRayT));
 #else
-  outColor = vec4(max(sky, vec3(0.0)), SkyRayT);
+  outColor = vec4(max(evalSky(refl,underWater), vec3(0.0)), SkyRayT);
 #endif
   }

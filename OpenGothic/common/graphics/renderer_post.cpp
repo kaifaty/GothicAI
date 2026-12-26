@@ -529,7 +529,6 @@ void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
   const auto fine = streams.detailCount();
   const auto middle = streams.count()-soft-fine;
   if(indirect || middle>0) {
-    fpush.cols=2*streams.visual().push.count;
     fpush.mvScale=3.f;
     cmd.setPushData(&fpush,sizeof(fpush));
     cmd.setPipeline(shaders.waterfallAccum);
@@ -564,7 +563,6 @@ void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
   // the existing scene without a full-resolution pair of optical targets.
   cmd.setDebugMarker("Waterfall detail");
   if(indirect || fine>0) {
-    fpush.cols=5*streams.visual().push.count;
     cmd.setScissor(left,top,right-left,bottom-top);
     cmd.setBinding(1,streams.buffer());
     fpush.mvScale=1.f;

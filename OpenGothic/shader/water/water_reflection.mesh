@@ -9,7 +9,13 @@
 #include "scalar_ops.glsl"
 #include "common.glsl"
 
+// Each invocation checks a 2x2 block in the full-resolution mask.
+// Both pipelines still emit exactly one 8x8 tile in their target.
+#if defined(HALF_RES)
 layout(local_size_x = 8, local_size_y = 8) in;
+#else
+layout(local_size_x = 4, local_size_y = 4) in;
+#endif
 layout(triangles, max_vertices = 4, max_primitives = 2) out;
 
 out gl_MeshPerVertexEXT {
@@ -18,36 +24,29 @@ out gl_MeshPerVertexEXT {
 
 layout(binding = 2) uniform sampler2D gbufDiffuse;
 
-bool isWaterAt(ivec2 px) {
-  const vec4 diff = texelFetch(gbufDiffuse, px, 0);
-  return isGBufWater(diff.a);
-  }
-
 void main() {
   const ivec2 fullSz = textureSize(gbufDiffuse, 0);
-#if defined(HALF_RES)
   const ivec2 halfSz = (fullSz + ivec2(1)) >> 1;
-  const vec2  size   = vec2(halfSz);
-  const ivec2 hpx    = ivec2(gl_GlobalInvocationID.xy);
+#if defined(HALF_RES)
+  const vec2 size = vec2(halfSz);
+#else
+  const vec2 size = vec2(fullSz);
+#endif
+  const ivec2 hpx = ivec2(gl_GlobalInvocationID.xy);
   bool water = false;
   if(all(lessThan(hpx,halfSz))) {
-    // Edge gathers duplicate the final row/column with ClampToEdge.
+    // All three passes bind the mask with ClampToEdge.
     vec4 a=textureGather(gbufDiffuse,vec2(hpx*2+1)/vec2(fullSz),3);
     water=isGBufWater(a.x) || isGBufWater(a.y) || isGBufWater(a.z) || isGBufWater(a.w);
     }
-#else
-  const vec2  size  = vec2(fullSz);
-  const ivec2 px    = ivec2(gl_GlobalInvocationID.xy);
-  const bool  water = all(lessThan(px, fullSz)) && isWaterAt(px);
-#endif
   const bool any = workgroupAny(water);
 
   SetMeshOutputsEXT(any ? 4 : 0,
                     any ? 2 : 0);
 
   if(any && gl_LocalInvocationID.xy==uvec2(0)) {
-    const vec2 tsize = 2.0*vec2(gl_WorkGroupSize.xy)/size;
-    const vec2 at    = 2.0*(vec2(gl_GlobalInvocationID.xy)/size) - vec2(1);
+    const vec2 tsize = vec2(16.0)/size;
+    const vec2 at    = 2.0*(vec2(gl_WorkGroupID.xy*8u)/size) - vec2(1);
 
     gl_MeshVerticesEXT[0].gl_Position = vec4(vec2(      0,       0) + at, 0, 1);
     gl_MeshVerticesEXT[1].gl_Position = vec4(vec2(tsize.x,       0) + at, 0, 1);

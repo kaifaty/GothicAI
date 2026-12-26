@@ -1558,6 +1558,26 @@ void ContentRegistry::buildFrozenIndices() {
   indexDualKey(frozenTrophiesByTarget,  trophiesById,   [](const TrophyDef& d)    -> std::string_view { return d.target; });
   indexDualKey(frozenPlacementsByWorld, placementsById, [](const PlacementDef& d) -> std::string_view { return d.worldId; });
   indexDualKey(frozenRoutinesByNpc,     routinesById,   [](const RoutineDef& d)   -> std::string_view { return d.npcId; });
+  for(const auto& [id, npc] : npcsById) {
+    if(!npc.disabled && !npc.aiPersona.empty())
+      frozenNpcsByPersona[detail::toUpperAscii(npc.aiPersona)].push_back(&npc);
+    }
+  }
+
+std::string_view ContentRegistry::npcAiKey(const NpcArchetypeDef& def) const {
+  if(def.aiPersona.empty())
+    return def.id;
+  const std::string persona = detail::toUpperAscii(def.aiPersona);
+  bool shared = false;
+  if(frozen) {
+    const auto it = frozenNpcsByPersona.find(persona);
+    shared = it != frozenNpcsByPersona.end() && it->second.size() > 1;
+    } else {
+    shared = std::any_of(npcsById.begin(), npcsById.end(), [&](const auto& kv) {
+      return !kv.second.disabled && kv.second.id != def.id && detail::toUpperAscii(kv.second.aiPersona) == persona;
+      });
+    }
+  return shared ? std::string_view(def.id) : std::string_view(def.aiPersona);
   }
 
 void ContentRegistry::clearFrozenIndices() {
@@ -1570,6 +1590,7 @@ void ContentRegistry::clearFrozenIndices() {
   frozenTrophiesByTarget.clear();
   frozenPlacementsByWorld.clear();
   frozenRoutinesByNpc.clear();
+  frozenNpcsByPersona.clear();
   }
 
 void ContentRegistry::clear() {
