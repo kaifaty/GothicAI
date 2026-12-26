@@ -450,7 +450,7 @@ std::string BodyArena::actorJson(Npc& actor, unsigned i) {
       << ",\"yaw_deg\":" << actor.rotation() << ",\"target_entity_id\":" << (target==nullptr ? 0 : BodyObservations::entityId(*target))
       << ",\"external_control\":" << actor.externalCtrl
       << ",\"current_state\":" << (actor.currentState().isValid() ? actor.currentState().ptr : 0)
-      << ",\"ai_queue_size\":" << actor.aiQueue.size() << ",\"ai_overlay_queue_size\":" << actor.aiQueueOverlay.size()
+      << ",\"ai_queue_size\":" << actor.aiQueue.size() << ",\"ai_overlay_queue_size\":" << (actor.aiQueueOverlay ? actor.aiQueueOverlay->size() : size_t(0))
       << ",\"fight_queue\":[";
   bool comma=false;
   for(auto primitive:actor.fghAlgo.queueSnapshot()) { if(comma) out << ','; comma=true; out << unsigned(primitive); }

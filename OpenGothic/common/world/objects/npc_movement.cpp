@@ -70,12 +70,12 @@ bool Npc::canDeferIdleMonsterBody() const {
   const bool idleStance = weapon==WeaponState::Fist || weapon==WeaponState::W1H || weapon==WeaponState::W2H;
   if(aiPolicy!=NpcProcessPolicy::AiFar2 || !idleStance || !isMonster() ||
      externalCtrl || isDown() || currentInteract!=nullptr || mvAlgo.state()!=MoveAlgo::Run ||
-     !go2.empty() || aiQueue.size()!=0 || aiQueueOverlay.size()!=0 || !isStanding() ||
+     !go2.empty() || aiQueue.size()!=0 || hasAiQueueOverlay() || !isStanding() ||
      hasNativeCombatActivity())
     return false;
   const auto now = owner.tickCount();
   // Damage can arrive before a target or a hit reaction has been queued.
-  return physicsNoiseUntil<=now &&
+  return physicsNoiseUntilTime()<=now &&
          (meleeRecentHits.empty() || now-meleeRecentHits.back().second>NpcSimTick::MaxPeriodMs);
   }
 
@@ -801,7 +801,8 @@ void Npc::clearAiQueue() {
   visual.setHeadRotation(0,0);
 
   aiQueue.clear();
-  aiQueueOverlay.clear();
+  if(aiQueueOverlay)
+    aiQueueOverlay->clear();
   aniWaitTime = 0;
   waitTime    = 0;
   faiWaitTime = 0;

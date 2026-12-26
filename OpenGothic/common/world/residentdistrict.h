@@ -129,6 +129,8 @@ class ResidentDistrict final {
     MemoryStats memoryStats() const;
 
   private:
+    friend struct DistrictTravelContract;
+
     struct WorldTemplate;
     struct Timeline;
     struct Region;
@@ -241,8 +243,7 @@ class ResidentDistrict final {
       double      maxAwayPct  = 0.05;
       };
 
-    ResidentDistrict(const World& owner,
-                     std::vector<std::shared_ptr<const WorldTemplate>> templates,
+    ResidentDistrict(std::vector<std::shared_ptr<const WorldTemplate>> templates,
                      std::vector<LoadedRegionSpec> specs,
                      bool decisionsEnabled);
 
@@ -301,6 +302,9 @@ class ResidentDistrict final {
     void loadBodiesAndOverrides(Serialize& in, World& owner);
     void saveCombatState(Serialize& out, int64_t nowMs) const;
     void loadCombatState(Serialize& in);
+    // Links, journeys, travelers, returns and migration streams of the checkpoint (residentdistrict_travel.cpp).
+    void saveTravel(Serialize& out, bool socialTransit) const;
+    void loadTravel(Serialize& in, bool socialTransit);
 
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
     std::vector<std::unique_ptr<Region>>              regions;

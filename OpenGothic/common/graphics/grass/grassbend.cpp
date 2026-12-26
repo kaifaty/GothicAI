@@ -26,7 +26,7 @@ void GrassBendField::reset() {
   lastTick        = uint64_t(-1);
   curGrid         = {};
   prevGrid        = {};
-  prevPos.clear();
+  track.clear();
   }
 
 void GrassBendField::setActors(const GrassBend::ActorInput* actors, size_t count) {
@@ -74,42 +74,10 @@ void GrassBendField::prepare(SceneGlobals& scene, const Vec3& camPos, uint64_t t
     }
   lastTick = tickCount;
   if(clockReset)
-    prevPos.clear();
+    track.clear();
 
-  // Compute per-actor horizontal velocity from previous tick positions for directional grass parting.
-  std::unordered_map<uint64_t, Vec3> nextPos;
-  nextPos.reserve(actorCount);
-  for(uint32_t i = 0; i < actorCount; ++i) {
-    const auto& src = rawActors[i];
-    auto& dst       = actorsCpu[i];
-    dst.posRad[0]   = src.x;
-    dst.posRad[1]   = src.y;
-    dst.posRad[2]   = src.z;
-    dst.posRad[3]   = std::clamp(src.radiusCm, 35.f, 160.f);
-    float vx = 0.f, vz = 0.f, spd = 0.f;
-    if(src.id != 0u && dtSec > 1e-4f) {
-      if(const auto it = prevPos.find(src.id); it != prevPos.end()) {
-        const float dx = src.x - it->second.x;
-        const float dz = src.z - it->second.z;
-        const float dist = std::hypot(dx, dz);
-        if(dist < 400.f) {
-          vx  = dx / dtSec;
-          vz  = dz / dtSec;
-          spd = dist / dtSec;
-          }
-        }
-      }
-    if(src.id != 0u)
-      nextPos[src.id] = Vec3(src.x, src.y, src.z);
-    dst.velPad[0] = vx;
-    dst.velPad[1] = spd;
-    dst.velPad[2] = vz;
-    dst.velPad[3] = 1.f;
-    }
-  for(uint32_t i = actorCount; i < GrassBend::MaxActors; ++i)
-    actorsCpu[i] = {};
-  if(dtSec > 0.f || prevPos.empty())
-    prevPos = std::move(nextPos);
+  // Per-actor horizontal velocity from the last tick's positions, for directional grass parting.
+  track.update(rawActors.data(), actorCount, dtSec, actorsCpu.data());
   actorSsbo.update(actorsCpu.data(), 0, sizeof(actorsCpu));
 
   int32_t newCellX = 0, newCellZ = 0;

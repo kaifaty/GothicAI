@@ -290,9 +290,11 @@ include(cmake/BaseImport.cmake)
 # Runtime manifest reading, cooked chunks, world cloth and the MSVC flag: one list for every build with the base.
 include(cmake/BaseRuntime.cmake)
 include(cmake/VideoImport.cmake)
-# The wind fade's distance intervals against the full fadeBound, without a game, base or GPU.
+# The wind fade's distance intervals and the entries of still objects against the full computation, without a game,
+# base or GPU.
 add_executable(gothic-fade-interval-test EXCLUDE_FROM_ALL tests/fade_interval_test.cpp)
 target_include_directories(gothic-fade-interval-test PRIVATE common)
+target_link_libraries(gothic-fade-interval-test PRIVATE Tempest)
 if(NOT MSVC)
   target_compile_options(gothic-fade-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
@@ -485,6 +487,10 @@ if(UNIX)
   add_executable(gothic-mechanics-contract EXCLUDE_FROM_ALL tests/mechanics_contract.cpp)
   target_link_libraries(gothic-mechanics-contract PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-mechanics-contract PRIVATE -Wall -Wconversion -Werror)
+  # The journeys of a resident district between its regions: refused and changed orders, over a save too. No game files.
+  add_executable(gothic-district-travel-contract EXCLUDE_FROM_ALL tests/district_travel_contract.cpp)
+  target_link_libraries(gothic-district-travel-contract PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-district-travel-contract PRIVATE -Wall -Wconversion -Werror)
   # Lazy ring-buffer AiQueue contract; no game data.
   add_executable(gothic-aiqueue-contract EXCLUDE_FROM_ALL tests/aiqueue_contract.cpp)
   target_link_libraries(gothic-aiqueue-contract PRIVATE OpenGothic AiBridge)
@@ -533,6 +539,11 @@ if(UNIX)
   add_executable(gothic-vsm-grid-test EXCLUDE_FROM_ALL tests/vsm_grid_test.cpp)
   target_link_libraries(gothic-vsm-grid-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-vsm-grid-test PRIVATE -Wall -Wconversion -Werror)
+  # The renderer's CPU lookups (graphics/lightgrid.h, grass/grassbend.h, pfx/pfxslots.h) against the plain code they
+  # replaced, and no allocations; CPU only.
+  add_executable(gothic-render-lookup-contract EXCLUDE_FROM_ALL tests/render_lookup_contract.cpp)
+  target_link_libraries(gothic-render-lookup-contract PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-render-lookup-contract PRIVATE -Wall -Wconversion -Werror)
   # Who gets ray tracing by default (graphics/raytracingrule): the device table and who decides over it; CPU only.
   add_executable(gothic-raytracing-rule-test EXCLUDE_FROM_ALL tests/raytracing_rule_test.cpp)
   target_link_libraries(gothic-raytracing-rule-test PRIVATE OpenGothic AiBridge)
@@ -993,7 +1004,6 @@ endif()
   if(NOT MSVC)
     target_compile_options(gothic-world-catalogue-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
-  # ChunkResidency flat open-addressed ChunkIndex, 32B ChunkGeom + 1-Lipschitz O(1) fast path, zero-alloc re-entrant ListenerList & RingBuffer contract + paired A/B/B/A microbenchmarks; platform layer, CPU only.
   # The sleepers by chunk (world/interestcells.h) and the regions around the hero (world/nearregions.h) against plain
   # code, and no allocations; CPU only.
   add_executable(gothic-interest-cells-contract EXCLUDE_FROM_ALL tests/interest_cells_contract.cpp)
@@ -1001,6 +1011,7 @@ endif()
   if(NOT MSVC)
     target_compile_options(gothic-interest-cells-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
+  # ChunkResidency flat open-addressed ChunkIndex, 32B ChunkGeom + 1-Lipschitz O(1) fast path, zero-alloc re-entrant ListenerList & RingBuffer contract + paired A/B/B/A microbenchmarks; platform layer, CPU only.
   add_executable(gothic-chunkresidency-contract EXCLUDE_FROM_ALL tests/chunkresidency_contract.cpp)
   target_link_libraries(gothic-chunkresidency-contract PRIVATE engine-platform)
   if(NOT MSVC)

@@ -73,7 +73,7 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   z = iz;
   owner.noteNpcCellChange(*this);
   visual.setTextureOwner(Vec3(x,y,z),!isPlayer());
-  if(characterVisualYOffset!=0 || characterVisualHasSample || !characterVisualSteps.empty())
+  if(characterVisual)
     resetCharacterVisualHeight();
   if(!isPlayer() && mvAlgo.characterVirtualActive() &&
      (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
@@ -141,8 +141,8 @@ void Npc::syncCharacterVirtualSupport(const Tempest::Vec3& pos) {
   // Animation already sampled these feet before the physics step. Transport
   // that sample with the accepted support motion so a lift does not become a
   // fictitious stair correction at the same timestamp.
-  if(characterVisualHasSample && characterVisualSampleTick==owner.tickCount())
-    characterVisualSamplePosition += pos-position();
+  if(characterVisual && characterVisual->hasSample && characterVisual->sampleTick==owner.tickCount())
+    characterVisual->samplePosition += pos-position();
   setViewPosition(pos);
   updateTransform();
   }
@@ -288,7 +288,9 @@ void Npc::resetNavigationEpisode() {
   currentTarget = nearestEnemy = currentOther = currentVictim = lastHit = nullptr;
   owner.noteNpcCellChange(*this);
   owner.noteNpcCombat(*this);
-  outWaitTime = aiOutputBarrier = physicsNoiseUntil = 0;
+  outWaitTime = aiOutputBarrier = 0;
+  if(physicsNoise)
+    physicsNoise->noiseUntil = 0;
   castLevel = CS_NoCast;
   currentSpellCast = size_t(-1);
   castNextTime = 0;

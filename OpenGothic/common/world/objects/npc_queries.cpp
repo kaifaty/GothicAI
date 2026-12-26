@@ -28,7 +28,7 @@ Matrix4x4 Npc::transform() const {
   auto matrix = visual.transform();
   // Gameplay users of this matrix retain the exact origin. The presentation
   // correction belongs to the model, its attachments and the foot IK frame only.
-  const float visualOffset=characterVisualYOffset+lieVisualYOffset;
+  const float visualOffset=characterVisualOffset()+lieVisualYOffset;
   if(visualOffset!=0)
     matrix.set(3,1,matrix.at(3,1)-visualOffset);
   return matrix;
@@ -272,17 +272,18 @@ Vec3 Npc::mapEyes() const {
 
 void Npc::setBloodHit(int64_t gameMs, const Vec3& wound) {
   syncDeferredAnimation();
-  bloodHit  = gameMs;
-  bloodBone = size_t(-1);
+  auto& bb = ensureBodyBlood();
+  bb.bloodHit  = gameMs;
+  bb.bloodBone = size_t(-1);
   auto sk = visual.visualSkeleton();
   if(sk==nullptr)
     return;
   float best = 0;
   for(size_t i=0; i<sk->nodes.size(); ++i) {
     const float d = (visual.mapBone(i)-wound).quadLength();
-    if(bloodBone==size_t(-1) || d<best) {
-      best      = d;
-      bloodBone = i;
+    if(bb.bloodBone==size_t(-1) || d<best) {
+      best         = d;
+      bb.bloodBone = i;
       }
     }
   }
@@ -290,9 +291,9 @@ void Npc::setBloodHit(int64_t gameMs, const Vec3& wound) {
 Vec3 Npc::bloodWound() const {
   syncDeferredAnimation();
   auto sk = visual.visualSkeleton();
-  if(sk==nullptr || bloodBone>=sk->nodes.size())
+  if(!bodyBlood || sk==nullptr || bodyBlood->bloodBone>=sk->nodes.size())
     return centerPosition();
-  return visual.mapBone(bloodBone);
+  return visual.mapBone(bodyBlood->bloodBone);
   }
 
 Vec3 Npc::mapBone(std::string_view bone) const {

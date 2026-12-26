@@ -181,7 +181,8 @@ void WorldObjects::finishWalkInterval(Npc& npc) {
     npc.societyWalkApplying = true;
     npc.setDirection(sample.degrees);
     npc.implSetPosition(sample.position,true);
-    npc.foodPoolTick = npc.lastEventTime = sample.tick;
+    npc.lastEventTime = sample.tick;
+    npc.syncFoodPoolTick(sample.tick);
     npc.logicalBody.worldStep = sample.dt;
     if(npc.meleeStamina.initialized)
       npc.meleeStamina.lastUpdate = sample.tick;
@@ -232,10 +233,16 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   const auto rate = speed+round/float(minimum);
   auto duration = uint64_t(std::clamp((radius-round-1.f)/rate,0.f,float(minimum*NpcWalkCursor::Capacity)));
   if(npc.processPolicy()!=NpcProcessPolicy::AiFar2 && npc.visual.hasGaze()) {
-    const auto check = npc.attention.nextCheckTime();
-    if(check<=walkTick)
-      return;
-    duration=std::min(duration,check-walkTick-1);
+    if(npc.attentionState) {
+      const auto check = npc.attentionState->nextCheckTime();
+      if(check<=walkTick)
+        return;
+      duration=std::min(duration,check-walkTick-1);
+      } else if(Attention::canLook(npc)) {
+      const auto* hero = owner.player();
+      if(hero!=nullptr && hero!=&npc && npc.qDistTo(*hero)<=Attention::NearHero*Attention::NearHero)
+        return;
+      }
     }
   if(duration<minimum || npc.societyGestureNeedsPose(duration))
     return;
