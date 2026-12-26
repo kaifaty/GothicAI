@@ -8,7 +8,7 @@ The game often gives one character a separate script name in every world, and me
 - **What is shared.** Messages, summaries and `recall` in [memory.py](../server/src/gothic_ai/memory.py), sightings in [sightings.py](../server/src/gothic_ai/sightings.py), and knowledge about people and the hero's fame in [people_knowledge.py](../server/src/gothic_ai/people_knowledge.py). An event keeps the name it happened under and is read under all names of the person. Nothing is copied, so a load rolls everything back as before.
 - **What stays with the name.** The current intent and the known chests: they belong to the world the character stands in.
 - **Old saves.** Conversations already stored under the names of one person are read together. Summaries written separately stand side by side until the next summary covers them all.
-- **Residents of one persona.** Archetypes of a mod with the same `ai_persona` used to share one key and therefore one memory. The engine now names each by its archetype id (`ContentRegistry::npcAiKey`), and the server gives them the card, voice, habits and community of the persona. A persona used by one archetype keeps its name. Memory written earlier under a shared persona is not assigned to anyone, because its owner is unknown.
+- **Residents of one persona.** Archetypes of a mod with the same `ai_persona` used to share one key and therefore one memory. The engine now names each by its archetype id (`ContentRegistry::npcAiKey`), and the server gives them the card, voice, habits and community of the persona after all mods are applied. It finds them in the data files that `mod.json` lists. A persona used by one archetype keeps its name. Memory written earlier under a shared persona is not assigned to anyone, because its owner is unknown.
 
 **Switch:** `serve --no-identity` keeps a memory per script name.
 
@@ -19,6 +19,7 @@ The game often gives one character a separate script name in every world, and me
 - Trust, deals, promises and the hero's crimes are still kept per script name.
 - Two placements of the same archetype have one key and one memory. In the original game this concerns four groups of ordinary bandits. Telling them apart needs a placement id in the protocol.
 - In `lore.json`, `story.json` and dialogs, address residents of a shared persona by archetype id. A command addressed to the persona reaches the first of them.
+- A persona set by a patch (`patches/*.json`), or in a mod without an `ai/` folder, is not seen by the server: such residents of a shared persona need cards under their own ids.
 - Characters whose identity the game leaves unclear are not joined.
 
 ## Plan and log

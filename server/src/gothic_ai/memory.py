@@ -26,7 +26,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -568,7 +568,8 @@ class MemoryStore:
                 del self._matrix_cache[key]
 
     async def semantic_search(
-        self, branch: str, npc: str, query: str, before_seq: int, limit: int = 6
+        self, branch: str, npc: str, query: str, before_seq: int, limit: int = 6,
+        *, skip: Set[int] = frozenset(),
     ) -> list[Recollection]:
         """Rank the lexical search's candidate window by normalized embedding dot product."""
         if self.embeddings is None:
@@ -609,7 +610,7 @@ class MemoryStore:
         query_vectors = await self.embeddings.embed([query], "query")
         if query_vectors.shape != (1, dim):
             raise EmbedError("query vector dimension does not match the service")
-        return _rank_recollections(entry, query_vectors[0], limit)
+        return _rank_recollections(entry, query_vectors[0], limit, skip)
 
     def _search_rows(self, branch: str, npc: str, before_seq: int) -> list[tuple]:
         if before_seq <= 0:
@@ -635,13 +636,14 @@ class MemoryStore:
         return [row for row in collected if not _search_note(row[1], row[2])]
 
     def search(
-        self, branch: str, npc: str, query: str, before_seq: int, limit: int = 6
+        self, branch: str, npc: str, query: str, before_seq: int, limit: int = 6,
+        *, skip: Set[int] = frozenset(),
     ) -> list[Recollection]:
-        """Messages up to `before_seq` (older than what the npc has in mind): those sharing the most word
+        """Messages up to `before_seq` without `skip` (what the npc has in mind): those sharing the most word
         stems with `query`, topped up with the latest of them (a word search misses "как меня зовут" vs
         "моё имя"; the model reads what comes back). Matching is done here, not in SQL: SQLite's LIKE
         ignores case for ASCII only."""
-        rows = self._search_rows(branch, npc, before_seq)
+        rows = [row for row in self._search_rows(branch, npc, before_seq) if row[0] not in skip]
         stems = _stems(query)
         scored = []
         for seq, role, content, game_time in rows:
@@ -866,11 +868,13 @@ class _Transaction:
 
 
 def _rank_recollections(
-    entry: _SearchMatrix, query_vec: np.ndarray, limit: int
+    entry: _SearchMatrix, query_vec: np.ndarray, limit: int, skip: Set[int] = frozenset()
 ) -> list[Recollection]:
     q = np.asarray(query_vec, dtype=np.float32)
     scores = (entry.matrix @ q)[entry.row_idx]
     order = np.lexsort((-entry.seqs, -scores))
+    if skip:
+        order = order[~np.isin(entry.seqs[order], list(skip))]
     top = order[:limit]
     return sorted((entry.recollections[int(i)] for i in top), key=lambda row: row.seq)
 

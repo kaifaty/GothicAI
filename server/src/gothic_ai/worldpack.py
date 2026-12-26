@@ -199,6 +199,7 @@ class WorldPack:
     story_policy: dict[str, Any] = field(default_factory=dict)
     mod_tools: tuple[dict[str, Any], ...] = ()
     people: dict[str, Any] = field(default_factory=dict)  # one person's script names (identity.py)
+    own: WorldPack | None = field(default=None, repr=False)  # as written, before `_with_shared_personas`
 
     @property
     def is_gothic_default(self) -> bool:
@@ -251,6 +252,8 @@ class WorldPack:
         valid = tuple(valid_dirs)
         if not valid:
             return self
+        if self.own is not None:  # an overlay changes the persona, its residents inherit the result
+            return self.own.with_overlays(valid)
         places_data = _clone_places(self.places_data)
         cards = dict(self.cards)
         biographies = dict(self.biographies)
@@ -327,9 +330,6 @@ class WorldPack:
                     else:
                         story_patches.append(raw_patch)
 
-        law = _share_personas(
-            (self.root, *self.overlays, *valid), law, cards, biographies, voices, traits, habits
-        )
         return WorldPack(
             meta=meta,
             root=self.root,
@@ -361,6 +361,33 @@ class WorldPack:
             story_policy=story_policy,
             mod_tools=mod_tools,
             people=people,
+        )._with_shared_personas()
+
+    def _with_shared_personas(self) -> WorldPack:
+        """The persona's card, voice, habits and community serve every resident who has it."""
+        shared = _residents_by_persona((self.root, *self.overlays))
+        if not shared:
+            return self
+
+        def inherit(own: dict[str, Any]) -> dict[str, Any]:
+            given = {npc: own[persona] for persona, ids in shared.items() if persona in own for npc in ids}
+            return {**given, **own}
+
+        def with_ids(names: tuple[str, ...]) -> tuple[str, ...]:
+            return tuple(dict.fromkeys([*names, *(npc for n in names for npc in shared.get(n, ()))]))
+
+        return replace(
+            self,
+            own=self,
+            cards={npc: replace(card, npc=npc) for npc, card in inherit(self.cards).items()},
+            biographies=inherit(self.biographies),
+            voices=inherit(self.voices),
+            traits=inherit(self.traits),
+            habits=inherit(self.habits),
+            law=replace(self.law, communities={
+                key: replace(spec, members=with_ids(spec.members), lawkeepers=with_ids(spec.lawkeepers))
+                for key, spec in self.law.communities.items()
+            }),
         )
 
     @classmethod
@@ -473,7 +500,6 @@ class WorldPack:
         if (patch_raw := _read_json(root / "story_patches.json")) is not None:
             story_data = merge_story_data(story_data, patch_raw)
 
-        law = _share_personas((root,), law, cards, biographies, voices, traits, habits)
         pack = cls(
             meta=meta,
             root=root,
@@ -504,7 +530,7 @@ class WorldPack:
             mod_tools=mod_tools,
             people=people,
         )
-        return pack.with_overlays(overlays)
+        return pack._with_shared_personas().with_overlays(overlays)
 
 
 def parse_law_rules(data: Mapping[str, Any]) -> LawRules:
@@ -988,42 +1014,26 @@ def _merge_dict_ops(base: dict[str, Any], overlay: Mapping[str, Any] | None) -> 
     return out
 
 
-def _share_personas(
-    ai_dirs: Sequence[Path],
-    law: LawRules,
-    cards: dict[str, Card],
-    *by_npc: dict[str, Any],
-) -> LawRules:
-    """Residents of a mod with one `ai_persona` come from the game under their own ids, so that each has
-    memories of its own (ContentRegistry::npcAiKey). The persona's card, voice, habits and community serve
-    them all. Returns the law with these ids among the members of the communities."""
-    ids: dict[str, dict[str, None]] = {}
+def _residents_by_persona(ai_dirs: Sequence[Path]) -> dict[str, tuple[str, ...]]:
+    """The personas that several residents of the packages have, with their ids: the game sends these ids
+    (ContentRegistry::npcAiKey). Reads the data files that the manifests list, as the engine does."""
+    personas: dict[str, str] = {}
     for ai_dir in ai_dirs:
         if ai_dir.name != "ai":
             continue
-        npcs = (_read_json(ai_dir.parent / "data" / "npcs.json") or {}).get("npcs")
-        for raw in npcs if isinstance(npcs, list) else ():
-            if isinstance(raw, Mapping) and raw.get("ai_persona") and raw.get("id"):
-                persona = str(raw["ai_persona"]).upper()
-                ids.setdefault(persona, {})[str(raw["id"]).upper()] = None
-    shared = {persona: tuple(sharing) for persona, sharing in ids.items() if len(sharing) > 1}
-    for persona, sharing in shared.items():
-        for npc in sharing:
-            if persona in cards and npc not in cards:
-                cards[npc] = replace(cards[persona], npc=npc)
-            for values in by_npc:
-                if persona in values:
-                    values.setdefault(npc, copy.deepcopy(values[persona]))
-    if not shared:
-        return law
-
-    def with_ids(names: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys([*names, *(npc for n in names for npc in shared.get(n, ()))]))
-
-    return replace(law, communities={
-        key: replace(spec, members=with_ids(spec.members), lawkeepers=with_ids(spec.lawkeepers))
-        for key, spec in law.communities.items()
-    })
+        manifest = _read_json(ai_dir.parent / "mod.json") or {}
+        files = manifest.get("data")
+        for name in files if isinstance(files, list) else ():
+            npcs = (_read_json(ai_dir.parent / str(name)) or {}).get("npcs")
+            for raw in npcs if isinstance(npcs, list) else ():
+                if isinstance(raw, Mapping) and raw.get("id"):  # a later package replaces the resident
+                    persona = "" if raw.get("disabled") else str(raw.get("ai_persona") or "")
+                    personas[str(raw["id"]).upper()] = persona.upper()
+    sharing: dict[str, tuple[str, ...]] = {}
+    for npc, persona in personas.items():
+        if persona:
+            sharing[persona] = (*sharing.get(persona, ()), npc)
+    return {persona: ids for persona, ids in sharing.items() if len(ids) > 1}
 
 
 def _merge_people(base: Mapping[str, Any], overlay: Mapping[str, Any] | None) -> dict[str, Any]:

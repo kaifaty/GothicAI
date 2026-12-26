@@ -443,7 +443,7 @@ class DialogueManager(
             return
         covers = old[-1].seq
         seq = self.memory.add_summary(conv.branch, conv.npc, text, covers)
-        conv.memory.summary, conv.memory.summary_seq = text, covers
+        conv.memory.summary, conv.memory.summary_seq = text, max(covers, conv.memory.summary_seq)
         conv.memory.entries = [e for e in conv.memory.entries if e.seq > covers]
         log.info("%s: %d messages folded into the summary (%d chars)", conv.npc, len(old), len(text))
         self._send_head(conv.branch, seq)

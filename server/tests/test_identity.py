@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from gothic_ai import dialogue as dialogue_mod
 from gothic_ai.dialogue import DialogueManager
@@ -179,17 +180,18 @@ def test_summaries_made_before_the_names_were_joined_stand_side_by_side():
     assert old._db.execute("SELECT role FROM events WHERE content='Всё.'").fetchone() == (PERSON,)
 
 
+class _Embeddings:
+    model, dim = "test", 2
+
+    def check_backoff(self):
+        pass
+
+    async def embed(self, texts, kind):
+        return np.array([[1.0, 0.0] if "дракон" in t else [0.0, 1.0] for t in texts], dtype=np.float32)
+
+
 async def test_recall_finds_what_was_said_elsewhere():
-    class Embeddings:
-        model, dim = "test", 2
-
-        def check_backoff(self):
-            pass
-
-        async def embed(self, texts, kind):
-            return np.array([[1.0, 0.0] if "дракон" in t else [0.0, 1.0] for t in texts], dtype=np.float32)
-
-    store = MemoryStore(":memory:", embeddings=Embeddings(), identities=Identities(PEOPLE))
+    store = MemoryStore(":memory:", embeddings=_Embeddings(), identities=Identities(PEOPLE))
     store.ensure_branch("A")
     store.append("A", VALLEY, "user", "Я видел дракона")
     last = store.append("A", CITY, "user", "Где купить хлеба")
@@ -282,11 +284,15 @@ def test_the_guard_in_focus_is_the_one_spoken_to():
 def _shared_mod(tmp_path):
     (tmp_path / "data").mkdir()
     (tmp_path / "ai").mkdir()
-    (tmp_path / "data" / "npcs.json").write_text(json.dumps({"npcs": [
+    files = ["data/items.json", "data/people/guards.json"]
+    (tmp_path / "mod.json").write_text(json.dumps({"id": "watch", "data": files}))
+    (tmp_path / "data" / "people").mkdir()
+    (tmp_path / "data" / "people" / "guards.json").write_text(json.dumps({"npcs": [
         {"id": "watch:guard_east", "ai_persona": "WATCHMAN"},
         {"id": "watch:guard_west", "ai_persona": "Watchman"},
         {"id": "watch:captain", "ai_persona": "CAPTAIN"},
         {"id": "watch:cook"},
+        {"id": "watch:retired", "ai_persona": "CAPTAIN", "disabled": True},
     ]}))
     card = dict(name="Стражник", ru="Ты — стражник.", en="A guard.", greed=1, honesty=5, courage=4, talk=2,
                 pushy=2, strangers=2)
@@ -315,6 +321,51 @@ def test_residents_of_one_persona_share_the_card_but_not_the_memory(tmp_path):
         store.ensure_branch("A")
         store.append("A", "WATCHMAN", "user", "кому это сказано, уже не узнать")
         assert store.load("A", EAST).entries == store.load("A", WEST).entries == []
+
+
+def test_an_overlay_changes_the_persona_for_all_its_residents(tmp_path):
+    (tmp_path / "game").mkdir()
+    game = _shared_mod(tmp_path / "game")
+    pack = WorldPack.from_dir(game / "ai", game_id="watch")
+    for number, (voice, community) in enumerate((("Bass", "port"), ("Tenor", "camp"))):
+        mod = tmp_path / f"mod{number}" / "ai"
+        mod.mkdir(parents=True)
+        (mod / "voices.json").write_text(json.dumps({"npc_profiles": {"WATCHMAN": voice}}))
+        gone = {"_op": "remove"}
+        (mod / "communities.json").write_text(json.dumps(
+            {"communities": {"town": gone, "port": gone, community: {"lawkeepers": ["WATCHMAN"]}}}
+        ))
+        pack = pack.with_overlays([mod])  # one after another, as a session adds them to a pack of its own
+        assert pack.voices[EAST] == pack.voices[WEST] == voice
+        assert pack.law.match_community(0, npc=EAST) == community
+    assert pack.cards[EAST].en == "A guard." and pack.cards[WEST].en == "His own card."
+    # another mod gives one of the two a persona of his own: the other has his to himself again
+    (tmp_path / "mod0" / "mod.json").write_text(json.dumps({"id": "more", "data": ["npcs.json"]}))
+    spy = {"id": "watch:guard_west", "ai_persona": "SPY"}
+    (tmp_path / "mod0" / "npcs.json").write_text(json.dumps({"npcs": [spy]}))
+    alone = WorldPack.from_dir(game / "ai", game_id="watch", overlays=[tmp_path / "mod0" / "ai"])
+    assert EAST not in alone.cards and "WATCHMAN" in alone.cards
+
+
+@pytest.mark.parametrize("semantic", [False, True])
+async def test_recall_reaches_a_summarized_talk_newer_than_one_still_in_mind(semantic, monkeypatch):
+    monkeypatch.setattr(dialogue_mod, "KEEP_RECENT", 1)
+    old = MemoryStore(":memory:", embeddings=_Embeddings() if semantic else None)
+    old.ensure_branch("A")
+    old.append("A", VALLEY, "user", "привет, дракон")
+    old.add_summary("A", CITY, "Город.", old.append("A", CITY, "user", "дракон живёт в горах"))
+    old.identities = Identities(PEOPLE)
+    async with connected(FakeGame(branch="A")) as link:
+        dialogue = DialogueManager(link, FakeBackend("Ясно.", delay=0), PersonaProvider(None), memory=old)
+        conv = dialogue.open(CITY, "Диего")
+        assert _contents(conv.memory)[0] == "привет, дракон"
+        found = await dialogue._recall(conv, "дракон")
+        dialogue._remember(conv, "user", "ещё вопрос")
+        await dialogue._compact(conv)  # folds the older talk only: the newer one stays within reach
+        assert conv.memory.summary == "Ясно." and "привет, дракон" not in _contents(conv.memory)
+        later = await dialogue._recall(conv, "дракон")
+    assert "дракон живёт в горах" in found and "привет" not in found
+    assert "дракон живёт в горах" in later and "привет, дракон" in later
 
 
 def test_fame_seen_or_heard_elsewhere_is_known():
