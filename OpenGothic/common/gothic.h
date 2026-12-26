@@ -96,6 +96,7 @@ class Gothic final : public GameServices, public GameHost {
     void                           refreshModStackDirs(bool includeContentLayers = true);
     void                           reloadGlobalDataDefinitions(bool retainLiveDefs = false);
     bool                           reloadModData(std::string& report) override;
+    bool                           previewModReload(std::string& report) override;
     bool                           reloadModFull(std::string& report) override;
     bool                           consumePendingFullModReload() noexcept;
     const modkit::ContentRegistry& uiRegistry() const noexcept;

@@ -218,6 +218,11 @@ class GameHost {
       report = "Mod data reload unavailable";
       return false;
       }
+    // Reports what reloadModData() would do, without doing it. False only when it cannot be checked.
+    virtual bool previewModReload(std::string& report) {
+      report = "Mod reload preview unavailable";
+      return false;
+      }
     virtual bool reloadModFull(std::string& report) {
       report = "Mod full reload unavailable";
       return false;

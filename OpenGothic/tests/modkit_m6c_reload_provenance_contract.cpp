@@ -5,7 +5,9 @@
 // 2. ContentRegistry::reloadDataPreservingRuntimeIds + ModHost::reloadData:
 //    live reload of items/patches/rules/strings/ui/scripts preserving runtimeId + ModState + ModHub,
 //    explicit ai/*.json WorldPack note, and atomic structural rejection recommending `mod reload --full`.
-// 3. Marvin command dispatch: `mod reload`, `mod reload --data`, `mod reload --full`,
+// 3. `mod reload --check`: ModHost::previewReload agrees with a real reload of a separate copy,
+//    names the edit to blame and leaves data, ids, scripts and ModState alone.
+// 4. Marvin command dispatch: `mod reload`, `mod reload --data`, `mod reload --full`, `mod reload --check`,
 //    and `mod reload --invalid` returning syntax error without mutating state.
 
 #include "game/gamehost.h"
@@ -15,9 +17,11 @@
 #include "modkit/modui.h"
 #include "modkit/worldadapter.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -627,15 +631,383 @@ void testReloadDataPreservingRuntimeIdsAndStructuralReject(const fs::path& tmpRo
   std::cout << "PASS: ModHost::reloadData preserves runtimeIds/ModState/ModHub, rolls back script errors & rejects schema/structural edits\n";
   }
 
+// `mod reload --check`: the preview is compared with a real reload of a separate copy of the same package.
+struct PreviewSession final {
+  fs::path                 root;
+  modkit::ContentRegistry  reg;
+  modkit::ModHost          host;
+
+  explicit PreviewSession(fs::path dir) : root(std::move(dir)) {
+    std::vector<std::string> warnings;
+    std::string err;
+    CHECK(host.loadStandaloneGame(root / "game", root / "mods", reg, warnings, err));
+    if(!err.empty())
+      std::cerr << "load: " << err << "\n";
+    host.stateStore().set("addon", "progress", int64_t(42));
+    }
+
+  bool reload(std::string& report, bool& full) {
+    std::vector<std::string> warnings;
+    return host.reloadData(reg, root / "mods", warnings, report, &full);
+    }
+
+  modkit::ReloadPreview preview() { return host.previewReload(reg, root / "mods"); }
+
+  // Everything the preview must leave alone: ids, data, scripts, saved state, logs.
+  std::string snapshot() {
+    modkit::HeadlessWorldAdapter world(reg);
+    const auto hero = world.addActor("HERO", true), trader = world.addActor("TRADER", false);
+    std::string out = reg.serializeManifestJson(host.manifests(), host.activeGameId());
+    for(const char* mod : {"pv", "addon", "extra"})
+      out += "\n" + host.stateStore().serializeModJson(mod) + (host.stateStore().bucket(mod) ? "+" : "-");
+    for(const char* id : {"pv:blade", "pv:potion", "pv:ring"})
+      if(const auto* item = reg.findItem(id))
+        out += "\n" + std::string(id) + "=" + std::to_string(item->record.value) + "/" +
+               std::to_string(item->effects.equipEffects.size());
+    out += "\nquote=" + std::to_string(host.evaluateTradeQuote(world, hero, trader, modkit::ItemUid{1}, 100, true));
+    out += "\nrevision=" + std::to_string(host.bindingsRevision()) + " registry=" + (host.registry() == &reg ? "live" : "lost");
+    for(const auto& s : host.statuses())
+      out += "\n" + s.id + (s.enabled ? " on " : " off ") + std::to_string(s.faultCount) + " " + s.lastError;
+    for(const auto& l : host.logs())
+      out += "\n" + l;
+    return out;
+    }
+  };
+
+const modkit::ReloadFile* rowOf(const modkit::ReloadPreview& p, std::string_view mod, std::string_view file) {
+  for(const auto& f : p.files)
+    if(f.modId == mod && f.file == file)
+      return &f;
+  return nullptr;
+  }
+
+size_t blockers(const modkit::ReloadPreview& p) {
+  size_t n = 0;
+  for(const auto& f : p.files)
+    n += f.blocks ? 1u : 0u;
+  return n;
+  }
+
+constexpr const char* PvItems = R"({ "items": [
+  { "id": "pv:blade",  "name": "Blade",  "category": "weapon_1h", "base_value": 100, "damage": { "edge": 30 } },
+  { "id": "pv:potion", "name": "Potion", "category": "potion",    "base_value": 25 },
+  { "id": "pv:ring",   "name": "Ring",   "category": "ring",      "base_value": 500 }
+]})";
+constexpr const char* PvWorlds = R"({ "worlds": [{ "id": "pv:valley", "zen": "valley.zen", "name": "Valley", "start_point": [0,0,0] }]})";
+constexpr const char* PvTwoWorlds = R"({ "worlds": [
+  { "id": "pv:valley", "zen": "valley.zen", "name": "Valley", "start_point": [0,0,0] },
+  { "id": "pv:cavern", "zen": "cavern.zen", "name": "Cavern", "start_point": [0,0,0] }]})";
+constexpr const char* PvScript = "hooks.register(\"trade.quote\", function(ctx) return ctx.base_price * 2 end)\n";
+
+std::string addonManifest(int schema, const char* extra = "") {
+  return R"({ "id": "addon", "version": "1.0.0", "sdk_api": "^4.0", "state_schema": )" + std::to_string(schema) +
+         R"(, "patches": ["patches/balance.json"], "scripts": ["scripts/main.luau"])" + extra + " }";
+  }
+
+void writePreviewBase(const fs::path& root) {
+  writeFile(root / "game/mod.json", R"({ "id": "pv", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game", "title": "Preview",
+    "game": { "entry_world": "valley.zen", "player_archetype": "pv:hero" },
+    "data": ["data/worlds.json", "data/npcs.json", "data/items.json", "data/spells.json", "data/recipes.json"] })");
+  writeFile(root / "game/data/worlds.json", PvWorlds);
+  writeFile(root / "game/data/npcs.json", R"({ "npcs": [{ "id": "pv:hero", "name": "Hero", "level": 1 }] })");
+  writeFile(root / "game/data/items.json", PvItems);
+  writeFile(root / "game/data/spells.json", R"({ "spells": [{ "id": "pv:spark", "name": "Spark", "mana_cost": 5, "base_damage": 20 }] })");
+  writeFile(root / "game/data/recipes.json", R"({ "recipes": [{ "id": "pv:brew", "title": "Brew", "station_scheme": "BSFIRE",
+    "ingredients": [{ "item": "pv:ring", "count": 1 }], "outputs": [{ "item": "pv:potion", "count": 1 }] }] })");
+  writeFile(root / "game/ai/world.json", "{}");
+  writeFile(root / "mods/addon/mod.json", addonManifest(1));
+  // The potion's equip effect comes from this patch alone.
+  writeFile(root / "mods/addon/patches/balance.json", R"({ "patches": [
+    { "domain": "items", "target": "pv:blade", "op": "merge", "set": { "damage": { "edge": 45 } } },
+    { "domain": "items", "target": "pv:potion", "op": "array_add", "field": "equip_effects",
+      "value": { "type": "stat_delta", "stat": "dex", "amount": 1 } }]})");
+  writeFile(root / "mods/addon/scripts/main.luau", PvScript);
+  writeFile(root / "mods/addon/content/textures/a.txt", "a");
+  // Written long before the session started.
+  for(const auto& e : fs::recursive_directory_iterator(root))
+    if(e.is_regular_file())
+      fs::last_write_time(e.path(), fs::file_time_type::clock::now() - std::chrono::hours(1));
+  }
+
+std::string withoutRoot(std::string text, const fs::path& root) {
+  for(const auto& r : {fs::weakly_canonical(root).string(), root.string()})
+    for(size_t at = text.find(r); at != std::string::npos; at = text.find(r, at))
+      text.replace(at, r.size(), "<root>");
+  return text;
+  }
+
+// Applies `edit` to two copies of a running session: one is previewed, the other is really reloaded.
+modkit::ReloadPreview previewCase(const fs::path& tmpRoot, const char* name,
+                                  const std::function<void(const fs::path&)>& edit) {
+  const int  before = gFailures;
+  const auto dir    = tmpRoot / "preview" / name;
+  writePreviewBase(dir / "seen");
+  writePreviewBase(dir / "real");
+  PreviewSession seen(dir / "seen"), real(dir / "real");
+  CHECK(seen.snapshot() == real.snapshot());
+  CHECK(seen.preview().files.empty());
+
+  edit(seen.root);
+  edit(real.root);
+  // Whatever the clock step of the file system, an edit is newer than the session.
+  const auto now = fs::file_time_type::clock::now();
+  for(const auto& e : fs::recursive_directory_iterator(dir))
+    if(e.is_regular_file() && e.last_write_time() > now - std::chrono::minutes(30))
+      fs::last_write_time(e.path(), now);
+  const auto untouched = seen.snapshot();
+  const auto preview   = seen.preview();
+  CHECK(seen.snapshot() == untouched);
+  CHECK(seen.preview().text() == preview.text());
+
+  std::string report, again;
+  bool full = false, fullAgain = false;
+  const bool ok = real.reload(report, full);
+  CHECK(preview.accepted == ok);
+  CHECK(preview.requiresFullReload == full);
+  CHECK(withoutRoot(preview.loaderReport, seen.root) == (ok ? std::string() : withoutRoot(report, real.root)));
+  CHECK((blockers(preview) > 0) == !ok);
+
+  // The previewed session still reloads exactly like the one that was never previewed.
+  CHECK(seen.reload(again, fullAgain) == ok && fullAgain == full);
+  CHECK(withoutRoot(again, seen.root) == withoutRoot(report, real.root));
+  CHECK(seen.snapshot() == real.snapshot());
+  if(gFailures != before)
+    std::cerr << "  in preview case '" << name << "'\n" << preview.text() << "\n  real: " << report << "\n";
+  return preview;
+  }
+
+void testReloadPreview(const fs::path& tmpRoot) {
+  using modkit::ReloadDecision;
+  const auto is = [](const modkit::ReloadPreview& p, std::string_view mod, std::string_view file,
+                     std::string_view change, ReloadDecision decision, bool blocks) {
+    const auto* row = rowOf(p, mod, file);
+    const bool  ok  = row != nullptr && row->change == change && row->decision == decision &&
+                      row->blocks == blocks && !row->reason.empty() && fs::path(row->path).filename() == fs::path(file).filename();
+    if(!ok)
+      std::cerr << "row " << mod << "/" << file << " in:\n" << p.text() << "\n";
+    return ok;
+    };
+  const auto reason = [](const modkit::ReloadPreview& p, std::string_view mod, std::string_view file) {
+    const auto* row = rowOf(p, mod, file);
+    return row ? row->reason : std::string();
+    };
+  const auto has = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
+  const std::string newPrice = std::string(PvItems).replace(std::string(PvItems).find("100"), 3, "150");
+
+  // The three cases of the issue.
+  auto p = previewCase(tmpRoot, "price", [&](const fs::path& r) { writeFile(r / "game/data/items.json", newPrice); });
+  CHECK(p.accepted && p.files.size() == 1 && is(p, "pv", "data/items.json", "changed", ReloadDecision::Data, false));
+
+  p = previewCase(tmpRoot, "world", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", newPrice);
+    writeFile(r / "game/data/worlds.json", PvTwoWorlds);
+    });
+  CHECK(!p.accepted && p.requiresFullReload && p.files.size() == 2 && blockers(p) == 1);
+  CHECK(p.files.front().file == "data/worlds.json");
+  CHECK(is(p, "pv", "data/worlds.json", "changed", ReloadDecision::Full, true));
+  CHECK(has(reason(p, "pv", "data/worlds.json"), "pv:cavern"));
+  CHECK(is(p, "pv", "data/items.json", "changed", ReloadDecision::Data, false));
+  CHECK(has(reason(p, "pv", "data/items.json"), "once the blocking edits are resolved"));
+
+  p = previewCase(tmpRoot, "schema", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/mod.json", addonManifest(2));
+    writeFile(r / "mods/addon/scripts/migrations.luau", "function migrate(from, to, data) return data end\n");
+    });
+  CHECK(!p.accepted && p.requiresFullReload && blockers(p) == 1);
+  CHECK(is(p, "addon", "mod.json", "changed", ReloadDecision::Migrate, true));
+  CHECK(has(reason(p, "addon", "mod.json"), "state_schema 1 -> 2") &&
+        has(reason(p, "addon", "mod.json"), "migrations.luau converts the state"));
+  CHECK(is(p, "addon", "scripts/migrations.luau", "changed", ReloadDecision::Unused, false));
+  p = previewCase(tmpRoot, "schema-bare", [&](const fs::path& r) { writeFile(r / "mods/addon/mod.json", addonManifest(2)); });
+  CHECK(has(reason(p, "addon", "mod.json"), "migrations.luau is missing"));
+
+  // One of several edits is to blame.
+  constexpr const char* ringEffect = R"({ "patches": [
+    { "domain": "items", "target": "pv:potion", "op": "array_add", "field": "equip_effects",
+      "value": { "type": "stat_delta", "stat": "dex", "amount": 1 } },
+    { "domain": "items", "target": "pv:blade", "op": "merge", "set": { "damage": { "edge": 60 } } },
+    { "domain": "items", "target": "pv:ring", "op": "set", "field": "equip_effects",
+      "value": [{ "type": "stat_delta", "stat": "str", "amount": 5 }] }]})";
+  p = previewCase(tmpRoot, "equip-patch", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", newPrice);
+    writeFile(r / "mods/addon/patches/balance.json", ringEffect);
+    });
+  CHECK(!p.accepted && blockers(p) == 1);
+  CHECK(is(p, "addon", "patches/balance.json", "changed", ReloadDecision::Full, true));
+  CHECK(is(p, "pv", "data/items.json", "changed", ReloadDecision::Data, false));
+
+  const std::string ringItem = std::string(PvItems).replace(std::string(PvItems).find("500 }"), 5,
+    R"(500, "effects": { "equip_effects": [{ "type": "stat_delta", "stat": "str", "amount": 5 }] } })");
+  p = previewCase(tmpRoot, "equip-item", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", ringItem);
+    writeFile(r / "mods/addon/patches/balance.json", R"({ "patches": [
+      { "domain": "items", "target": "pv:potion", "op": "array_add", "field": "equip_effects",
+        "value": { "type": "stat_delta", "stat": "dex", "amount": 1 } },
+      { "domain": "items", "target": "pv:blade", "op": "set", "field": "base_value", "value": 600 }]})");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "pv", "data/items.json", "changed", ReloadDecision::Full, true));
+
+  // The patch that gave the effect is gone: the edited price beside it is innocent.
+  p = previewCase(tmpRoot, "equip-dropped", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", newPrice);
+    writeFile(r / "mods/addon/patches/balance.json", R"({ "patches": [] })");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "addon", "patches/balance.json", "changed", ReloadDecision::Full, true));
+
+  // An untouched patch of the same item is not listed next to the edit that broke the reload.
+  const std::string potionItem = std::string(PvItems).replace(std::string(PvItems).find("25 }"), 4,
+    R"(25, "effects": { "equip_effects": [{ "type": "stat_delta", "stat": "str", "amount": 5 }] } })");
+  p = previewCase(tmpRoot, "equip-beside-patch", [&](const fs::path& r) { writeFile(r / "game/data/items.json", potionItem); });
+  CHECK(!p.accepted && p.files.size() == 1 && is(p, "pv", "data/items.json", "changed", ReloadDecision::Full, true));
+
+  p = previewCase(tmpRoot, "remove-spell", [&](const fs::path& r) {
+    writeFile(r / "game/data/spells.json", R"({ "spells": [] })");
+    writeFile(r / "game/data/npcs.json", R"({ "npcs": [{ "id": "pv:hero", "name": "Renamed", "level": 2 }] })");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "pv", "data/spells.json", "changed", ReloadDecision::Full, true));
+
+  // Every kind of blocker at once, each on its own file.
+  p = previewCase(tmpRoot, "all", [&](const fs::path& r) {
+    writeFile(r / "game/data/worlds.json", PvTwoWorlds);
+    writeFile(r / "game/data/spells.json", R"({ "spells": [] })");
+    writeFile(r / "mods/addon/mod.json", addonManifest(3));
+    writeFile(r / "mods/addon/scripts/main.luau", "state.set(\"progress\", 7)\nlog.info(\"hi\")\nerror(\"boom\")\n");
+    });
+  CHECK(blockers(p) == 4 && p.requiresFullReload);
+  CHECK(is(p, "addon", "scripts/main.luau", "changed", ReloadDecision::Fix, true));
+  CHECK(has(reason(p, "addon", "scripts/main.luau"), "boom"));
+  CHECK(has(p.text(), "Fix the errors first"));
+
+  // Scripts that do run leave no trace of the trial either: state, logs, statuses and timers.
+  p = previewCase(tmpRoot, "script", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/scripts/main.luau", R"(state.set("progress", 7)
+      state.set("fresh", true)
+      log.info("trial")
+      status.register({ id = "addon:haste", duration_ms = 1000 })
+      timers.after(10, function() end)
+      hooks.register("trade.quote", function(ctx) return ctx.base_price * 5 end))");
+    });
+  CHECK(p.accepted && p.files.size() == 1 && is(p, "addon", "scripts/main.luau", "changed", ReloadDecision::Data, false));
+
+  // Files the loader cannot read or combine.
+  p = previewCase(tmpRoot, "bad-json", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", "{ \"items\": [ ");
+    writeFile(r / "mods/addon/scripts/main.luau", std::string(PvScript) + "-- edited\n");
+    });
+  CHECK(!p.accepted && !p.requiresFullReload && blockers(p) == 1);
+  CHECK(is(p, "pv", "data/items.json", "changed", ReloadDecision::Fix, true));
+  CHECK(is(p, "addon", "scripts/main.luau", "changed", ReloadDecision::Unchecked, false));
+
+  p = previewCase(tmpRoot, "bad-manifest", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/mod.json", "{ broken");
+    writeFile(r / "game/data/items.json", newPrice);
+    writeFile(r / "mods/other_game/mod.json", R"({ "id": "other_game", "version": "1.0.0", "sdk_api": "^4.0", "kind": "game" })");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && p.files.size() == 2);
+  CHECK(is(p, "addon", "mod.json", "changed", ReloadDecision::Fix, true));
+  CHECK(is(p, "pv", "data/items.json", "changed", ReloadDecision::Unchecked, false));
+
+  p = previewCase(tmpRoot, "missing-dependency", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/mod.json", addonManifest(1, R"(, "dependencies": ["nobody"])"));
+    writeFile(r / "game/data/items.json", newPrice);
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "addon", "mod.json", "changed", ReloadDecision::Fix, true));
+
+  p = previewCase(tmpRoot, "missing-file", [&](const fs::path& r) { fs::remove(r / "mods/addon/patches/balance.json"); });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "addon", "patches/balance.json", "removed", ReloadDecision::Fix, true));
+
+  // The recipe that uses the ring did not change: the file that dropped the ring is named.
+  p = previewCase(tmpRoot, "dangling", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", R"({ "items": [
+      { "id": "pv:blade", "name": "Blade", "category": "weapon_1h", "base_value": 100 },
+      { "id": "pv:potion", "name": "Potion", "category": "potion", "base_value": 25 }]})");
+    writeFile(r / "game/data/npcs.json", R"({ "npcs": [{ "id": "pv:hero", "name": "Renamed", "level": 2 }] })");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "pv", "data/items.json", "changed", ReloadDecision::Fix, true));
+  CHECK(has(reason(p, "pv", "data/items.json"), "pv:ring"));
+  p = previewCase(tmpRoot, "dangling-new", [&](const fs::path& r) {
+    writeFile(r / "game/data/items.json", newPrice);
+    writeFile(r / "game/data/recipes.json", R"({ "recipes": [{ "id": "pv:brew", "title": "Brew", "station_scheme": "BSFIRE",
+      "ingredients": [{ "item": "pv:nothing", "count": 1 }], "outputs": [{ "item": "pv:potion", "count": 1 }] }] })");
+    });
+  CHECK(!p.accepted && blockers(p) == 1 && is(p, "pv", "data/recipes.json", "changed", ReloadDecision::Fix, true));
+
+  // Files outside the data reload, a new mod and a dropped one.
+  p = previewCase(tmpRoot, "assets", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/content/textures/a.txt", "b");
+    writeFile(r / "mods/addon/content/sfx.d/hit.json", "{}");
+    writeFile(r / "mods/addon/README.md", "notes");
+    writeFile(r / "mods/addon/.git/index", "x");
+    writeFile(r / "mods/addon/content/.cache/a.bin", "x");
+    writeFile(r / "game/ai/world.json", "{ }");
+    });
+  CHECK(p.accepted && !p.requiresFullReload && p.files.size() == 4);
+  CHECK(is(p, "addon", "content/textures/a.txt", "changed", ReloadDecision::Full, false));
+  CHECK(is(p, "addon", "content/sfx.d/hit.json", "changed", ReloadDecision::Data, false));
+  CHECK(is(p, "addon", "README.md", "changed", ReloadDecision::Unused, false));
+  CHECK(is(p, "pv", "ai/world.json", "changed", ReloadDecision::Full, false));
+  CHECK(has(p.text(), "2 file(s) also need 'mod reload --full'"));
+
+  p = previewCase(tmpRoot, "new-mod", [&](const fs::path& r) {
+    writeFile(r / "mods/extra/mod.json", R"({ "id": "extra", "version": "1.0.0", "sdk_api": "^4.0", "data": ["data/items.json"] })");
+    writeFile(r / "mods/extra/data/items.json", R"({ "items": [{ "id": "extra:cup", "name": "Cup", "category": "misc", "base_value": 1 }] })");
+    writeFile(r / "mods/extra/scripts/main.luau", "state.set(\"born\", 1)\n");
+    writeFile(r / "mods/extra/content/cup.txt", "cup");
+    });
+  CHECK(p.accepted && p.files.size() == 4);
+  CHECK(is(p, "extra", "data/items.json", "added", ReloadDecision::Data, false));
+  CHECK(is(p, "extra", "scripts/main.luau", "added", ReloadDecision::Data, false));
+  CHECK(is(p, "extra", "content/cup.txt", "added", ReloadDecision::Full, false));
+
+  p = previewCase(tmpRoot, "drop-mod", [&](const fs::path& r) { fs::remove_all(r / "mods/addon"); });
+  CHECK(p.accepted && p.files.size() == 3);
+  CHECK(is(p, "addon", "scripts/main.luau", "removed", ReloadDecision::Data, false));
+
+  p = previewCase(tmpRoot, "unlisted", [&](const fs::path& r) {
+    writeFile(r / "mods/addon/mod.json", R"({ "id": "addon", "version": "1.0.0", "sdk_api": "^4.0" })");
+    });
+  CHECK(p.accepted && is(p, "addon", "patches/balance.json", "unlisted", ReloadDecision::Data, false));
+
+  // An accepted reload becomes the new starting point. Cached assets still wait for the full one.
+  {
+    const auto dir = tmpRoot / "preview/after";
+    writePreviewBase(dir);
+    PreviewSession s(dir);
+    writeFile(dir / "game/data/items.json", newPrice);
+    writeFile(dir / "mods/addon/content/textures/a.txt", "b");
+    writeFile(dir / "mods/addon/content/sfx.d/hit.json", "{}");
+    for(const char* f : {"mods/addon/content/textures/a.txt", "mods/addon/content/sfx.d/hit.json"})
+      fs::last_write_time(dir / f, fs::file_time_type::clock::now());
+    CHECK(s.preview().files.size() == 3);
+    std::string report;
+    bool full = false;
+    CHECK(s.reload(report, full));
+    const auto left = s.preview();
+    CHECK(left.accepted && left.files.size() == 1);
+    CHECK(is(left, "addon", "content/textures/a.txt", "changed", ReloadDecision::Full, false));
+    writeFile(dir / "mods/addon/scripts/main.luau", std::string(PvScript) + "-- edited\n");
+    CHECK(rowOf(s.preview(), "addon", "scripts/main.luau") != nullptr);
+    CHECK(s.host.reloadScripts(report));
+    CHECK(rowOf(s.preview(), "addon", "scripts/main.luau") == nullptr);
+    }
+  std::cout << "PASS: `mod reload --check` agrees with a real reload of a copy, names the file to blame & changes nothing\n";
+  }
+
 struct MockReloadHost final : public GameHost {
   int dataCalls = 0;
   int fullCalls = 0;
   int clearHudCalls = 0;
+  int checkCalls = 0;
 
   void clearModHud(std::string_view) override { ++clearHudCalls; }
   bool reloadModData(std::string& report) override {
     ++dataCalls;
     report = "mock-data-reloaded";
+    return true;
+    }
+  bool previewModReload(std::string& report) override {
+    ++checkCalls;
+    report = "mock-preview\nsecond line";
     return true;
     }
   bool reloadModFull(std::string& report) override {
@@ -670,12 +1042,17 @@ void testMarvinReloadCommands() {
   CHECK(host.dataCalls == 2 && host.fullCalls == 1);
   CHECK(!sink.lines.empty() && sink.lines.back() == "mock-full-reloaded");
 
+  // `mod reload --check` prints line by line, reloads nothing and keeps the HUD.
+  CHECK(marvin.exec("mod reload --check"));
+  CHECK(host.checkCalls == 1 && host.dataCalls == 2 && host.fullCalls == 1 && host.clearHudCalls == 2);
+  CHECK(sink.lines.size() >= 2 && sink.lines.back() == "second line" && sink.lines[sink.lines.size() - 2] == "mock-preview");
+
   // Unknown flag returns syntax error without invoking reload.
   CHECK(!marvin.exec("mod reload --invalid"));
   CHECK(host.dataCalls == 2 && host.fullCalls == 1);
-  CHECK(!sink.lines.empty() && sink.lines.back() == "Usage: mod reload [--data|--full]");
+  CHECK(!sink.lines.empty() && sink.lines.back() == "Usage: mod reload [--data|--full|--check]");
 
-  std::cout << "PASS: Marvin `mod reload [--data|--full]` & syntax rejection verified\n";
+  std::cout << "PASS: Marvin `mod reload [--data|--full|--check]` & syntax rejection verified\n";
   }
 
 } // namespace
@@ -688,6 +1065,7 @@ int main() {
 
   testModHubProvenanceAndNodeBudget(tmpRoot);
   testReloadDataPreservingRuntimeIdsAndStructuralReject(tmpRoot);
+  testReloadPreview(tmpRoot);
   testMarvinReloadCommands();
 
   fs::remove_all(tmpRoot, ec);
