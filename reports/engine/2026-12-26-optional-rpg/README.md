@@ -15,7 +15,11 @@
 
 ## Что компилирует платформа
 
-[EnginePlatform.cmake](../../../OpenGothic/cmake/EnginePlatform.cmake#L39) допускает gothic-base-runtime напрямую и через [видео](../../../OpenGothic/cmake/VideoImport.cmake#L9). [Список исходников](../../../OpenGothic/cmake/BaseImport.cmake#L22) смешивает общие и игровые данные. Архив компилируется целиком, даже если клиент извлечёт только часть объектов.
+После [этапа 4](#4-разделить-общие-и-игровые-исходники-gothic-base-runtime) сборка приложения с правилами слоёв делит исходники базы между тремя архивами. У платформы, видео и острова остаются общие данные. Отдельного переключателя нет. Автономные сборки конвертера и StoryGraph сохраняют прежний список.
+
+### Исходное состояние на 967a74e24
+
+[EnginePlatform.cmake](../../../OpenGothic/cmake/EnginePlatform.cmake) допускает gothic-base-runtime напрямую и через [видео](../../../OpenGothic/cmake/VideoImport.cmake#L9). [Список исходников](../../../OpenGothic/cmake/BaseImport.cmake#L22) смешивает общие и игровые данные. Архив компилируется целиком, даже если клиент извлечёт только часть объектов.
 
 В том же локальном дереве сборки взять из `ninja -t commands engine-island` уникальные аргументы после `-c` для `OpenGothic/common/**/*.cpp` (включая сам common). Передать пути от common включительно в `scripts/engine_layers.py` через `layer_of`. Из 293 файлов 280 относятся к platform, 10 к rpg и 3 к import. Это план компиляции Ninja, без повторного запуска сборки острова.
 
@@ -83,6 +87,12 @@ int main() { modkit::ModHost h; }
 26 декабря, [#2598](https://github.com/kaifaty/GothicAI/issues/2598). Ввод свободной камеры используется также в `PlayerControl`. Цель [gothic-scene-contract](../../../OpenGothic/tests/scene_contract.cpp) линкуется только с `engine-platform`, проверяет карту линковки и запускается без аргументов. В Linux CI она готовит луг из общей фикстуры, пересекает границу чанка, уничтожает сцену и восстанавливает снимок после повторной загрузки. Графический путь проверяет [остров](../../../docs/e2e.md#standalone-island).
 
 ### 4. Разделить общие и игровые исходники gothic-base-runtime
+
+[#2599](https://github.com/kaifaty/GothicAI/issues/2599). В сборке приложения [EnginePlatform.cmake](../../../OpenGothic/cmake/EnginePlatform.cmake) распределяет фактические исходники после проверки включений. Входы отпечатков BaseFormat и VideoFormat и метки слоёв остаются прежними.
+
+- В `gothic-rpg-runtime` уходят десять файлов. Профили камеры, боя, эффектов, музыки и звука читают соответствующие определения RPG. Диалоги и данные NPC нужны сюжетным программам, предметы и расстановка — загрузчикам игровых записей. Таблицы реплик также нужны кодеку программы и StoryGraph, поэтому они получают этот архив напрямую.
+- В `gothic-import-runtime` уходят три файла для завершения квестов, трофеев и торговых запасов. Их использует экспорт пакета в `gothic-base-import`. Видеоплеер продолжает получать `gothic-base-runtime` через `gothic-video-runtime`.
+- Проверять команды компиляции по методике выше для `engine-platform-link` и `engine-island`. [Проверка карт](../../../OpenGothic/cmake/EnginePlatformMap.cmake) учитывает все четыре архива, включая новые. Для обратных зависимостей собрать `engine-rpg-link`, `Gothic2Notr`, `storygraph-ou` и `content-convert`. Проверить [остров](../../../docs/e2e.md#standalone-island) и чтение подготовленного видео через `gothic-video-contract`.
 
 Проверить `cmake/BaseImport.cmake`, `EnginePlatform.cmake` и `VideoImport.cmake` в OpenGothic. Отделить общие операции чтения подготовленных данных от RPG и импорта. Сохранить библиотеку для существующих клиентов при необходимости. Проверить обе цепочки зависимостей платформы, включая видео.
 
