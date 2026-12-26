@@ -17,7 +17,7 @@
 #include "mainwindow.h"
 #include "gothic.h"
 #include "gamemusic.h"
-#include "game/definitions/groundmaterials.h"
+#include "import/groundmaterials.h"
 #include "build.h"
 #include "commandline.h"
 #include "resources.h"

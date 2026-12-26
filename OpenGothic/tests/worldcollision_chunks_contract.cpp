@@ -13,7 +13,7 @@
 // Needs GOTHIC_DIR and a ready base for NEWWORLD. content-convert time-world times the builder and PK_Physic.
 
 #include "commandline.h"
-#include "game/definitions/groundmaterials.h"
+#include "import/groundmaterials.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/watermap.h"
 #include "physics/collisionworld.h"
