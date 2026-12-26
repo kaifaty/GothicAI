@@ -268,19 +268,8 @@ void writeLogic(Writer& out,const Mechanism& m) {
     }
   }
 
-void readLogic(Reader& in,Mechanism& m) {
+void readSignal(Reader& in,SignalState& r) {
   auto u32=[&]{ return uint32_t(in.number(4)); };
-  check(in.number(1)==(m.interaction ? 1u : m.motion ? 2u : 3u),"wrong logic type");
-  if(m.interaction) {
-    auto& u=m.use;
-    u.state=std::bit_cast<int32_t>(u32());
-    u.reverseState=in.boolean(); u.loopState=in.boolean(); u.locked=in.boolean(); u.isLockCracked=in.boolean();
-    u.started=in.number(8); u.waitAnim=in.number(8); u.offset=in.number(8);
-    u.pending=in.boolean(); u.untrigger=in.boolean();
-    check(!u.pending || (u.waitAnim>=u.started && u.offset<=UINT64_MAX-u.waitAnim),"invalid interaction phase");
-    return;
-    }
-  auto& r=m.receiver;
   r.emitCount=u32(); r.next=u32(); r.count=u32();
   const auto count=u32();
   check(count<=in.data.size(),"invalid puzzle size");
@@ -294,6 +283,21 @@ void readLogic(Reader& in,Mechanism& m) {
     e.move.msg=asset::MoverMessageType(in.number(1)); e.move.key=std::bit_cast<int32_t>(u32());
     check(e.type<=TriggerEvent::T_Move && uint32_t(e.move.msg)<=3,"invalid delayed signal");
     }
+  }
+
+void readLogic(Reader& in,Mechanism& m) {
+  auto u32=[&]{ return uint32_t(in.number(4)); };
+  check(in.number(1)==(m.interaction ? 1u : m.motion ? 2u : 3u),"wrong logic type");
+  if(m.interaction) {
+    auto& u=m.use;
+    u.state=std::bit_cast<int32_t>(u32());
+    u.reverseState=in.boolean(); u.loopState=in.boolean(); u.locked=in.boolean(); u.isLockCracked=in.boolean();
+    u.started=in.number(8); u.waitAnim=in.number(8); u.offset=in.number(8);
+    u.pending=in.boolean(); u.untrigger=in.boolean();
+    check(!u.pending || (u.waitAnim>=u.started && u.offset<=UINT64_MAX-u.waitAnim),"invalid interaction phase");
+    return;
+    }
+  readSignal(in,m.receiver);
   if(m.motion) {
     auto& p=m.movement;
     for(int i=0;i<16;++i) {
@@ -534,6 +538,34 @@ void loadMechanisms(Serialize& in,Mechanisms& records) {
     readLogic(data,m);
     }
   check(data.data.empty(),"trailing mechanism data");
+  }
+
+std::vector<Key> savedMechanisms(SaveArchive& archive,const std::string& entry) {
+  check(archive.setEntry(entry),"missing mechanism state");
+  std::vector<uint8_t> bytes;
+  archive.read(bytes);
+  Reader data{bytes};
+  check(data.number(4)==1,"incompatible mechanism set");
+  std::vector<Key> result;
+  for(auto n=data.number(4);n>0;--n) {
+    result.push_back({data.text()});
+    check(!data.data.empty(),"truncated record");
+    Mechanism m;
+    if(data.data.front()==1) m.interaction.emplace();
+    // Whether the saved key of a mover exists is known only with its path, so its track is skipped.
+    const bool mover=data.data.front()==2;
+    if(mover) {
+      data.number(1);
+      readSignal(data,m.receiver);
+      for(size_t skip:{16*4,1+8+4+4}) {
+        check(data.data.size()>=skip,"truncated record");
+        data.data=data.data.subspan(skip);
+        }
+      }
+    else readLogic(data,m);
+    }
+  check(data.data.empty(),"trailing mechanism data");
+  return result;
   }
 
 Requirements savedComponents(SaveArchive& archive,const std::string& entry) {

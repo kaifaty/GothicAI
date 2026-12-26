@@ -89,6 +89,9 @@ struct Delivery {
 Requirements savedComponents(SaveArchive& archive,const std::string& entry);
 Requirements declaredComponents(const modkit::ModHost& scripts);
 
+// Placement keys of a session's `worlds/<world>/mechanisms` entry. A session loads only when the world has the same ones.
+std::vector<Key> savedMechanisms(SaveArchive& archive,const std::string& entry);
+
 // What package data adds to a world by itself, under the keys components are bound to: placements of kind "entity" and
 // the mobs of the world's record. What the world's own files place is not here.
 std::vector<std::pair<Key,const modkit::PlacementDef*>> packagePlacements(const modkit::ContentRegistry& data,const std::string& world);

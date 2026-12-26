@@ -103,6 +103,7 @@ struct SavedMods final {
   std::vector<modkit::SavedModEntry> mods;
   modkit::ModStateStore              state;
   std::map<std::string, Requirements> components; // by world, in upper case
+  std::map<std::string, std::set<std::string>> mobs; // usable objects of world records, by world in upper case
 
   explicit SavedMods(const std::vector<uint8_t>& bytes) {
     Tempest::MemReader in(bytes);
@@ -120,11 +121,20 @@ struct SavedMods final {
       ids.push_back(m.id);
     if(!state.load(archive, ids, err))
       throw std::runtime_error(err);
-    constexpr std::string_view Worlds = "worlds/", Components = "/components";
-    for(const auto& name : archive.entryNames())
+    constexpr std::string_view Worlds = "worlds/", Components = "/components", Mechanisms = "/mechanisms";
+    for(const auto& name : archive.entryNames()) {
+      const auto world = [&](std::string_view entry) {
+        return upper(name.substr(Worlds.size(), name.size() - Worlds.size() - entry.size()));
+        };
       if(name.starts_with(Worlds) && name.ends_with(Components))
-        components[upper(name.substr(Worlds.size(), name.size() - Worlds.size() - Components.size()))] =
-          WorldEntities::savedComponents(archive, name);
+        components[world(Components)] = WorldEntities::savedComponents(archive, name);
+      if(name.starts_with(Worlds) && name.ends_with(Mechanisms)) {
+        auto& keys = mobs[world(Mechanisms)];
+        for(const auto& key : WorldEntities::savedMechanisms(archive, name))
+          if(key.path.find("/authored/") == key.path.find('/'))
+            keys.insert(key.path);
+        }
+      }
     }
 
   bool isGame(const std::string& id) const { return id == gameId || id == "base_gothic" || id == "gothic"; }
@@ -233,6 +243,28 @@ void checkComponents(const SavedMods& saved, const Session& session, const fs::p
     report.problems.push_back("Components have no migration: an update must keep them as they were.");
   }
 
+// The usable objects of a world's record are saved as a set, and the game refuses a save with another set.
+void checkMobs(const SavedMods& saved, const Session& session, bool withGame, UpgradeReport& report) {
+  for(const auto& [world, was] : saved.mobs) {
+    std::set<std::string> now;
+    for(const auto& [key, mob] : WorldEntities::worldMobs(session.registry, world))
+      now.insert(key.path);
+    const bool known = withGame || session.registry.findWorldByFile(world) != nullptr;
+    for(const auto& key : was) {
+      if(now.contains(key))
+        continue;
+      if(known)
+        report.problems.push_back("The game will not load this save: the update no longer places " + key);
+      else
+        report.lines.push_back("  [warn] the mods do not place " + key + ". It belongs to the game, or the game will not "
+                               "load the save. Name the game with --game to know");
+      }
+    for(const auto& key : now)
+      if(!was.contains(key))
+        report.problems.push_back("The game will not load this save: " + key + " is new in a world the player has already visited");
+    }
+  }
+
 std::string text(const modkit::ItemPropValue& value) {
   struct Print final {
     std::string operator()(int64_t v) const            { return std::to_string(v); }
@@ -289,6 +321,7 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
     lines.push_back("  [warn] " + key + " of the save is not in the mods: it belongs to the game, or the update removed "
                     "it and the game will not load the save. Name the game with --game to know");
   checkComponents(saved, session, modsDir, game, report);
+  checkMobs(saved, session, !game.empty(), report);
   if(!report.problems.empty())
     return;
 
