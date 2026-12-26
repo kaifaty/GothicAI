@@ -70,7 +70,6 @@ struct MdlVisual::GroomRigState final {
   Attach<HairRenderer::Item>      hairV2;
   RenderRig::Gait                 rigGait, rigGaitNow;
   std::vector<Tempest::Matrix4x4> rigPalette;
-  std::vector<Tempest::Matrix4x4> gpuPalette;
   std::vector<Tempest::Matrix4x4> hybridLegacyBaseTr;
   Tempest::Matrix4x4              hybridLegacyBasePos = Tempest::Matrix4x4::mkIdentity();
   std::unique_ptr<XsomaPose>      xsomaPose;

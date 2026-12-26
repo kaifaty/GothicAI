@@ -150,6 +150,7 @@ const char* SyntheticConfig = R"JSON({
   },
   "social": {
     "enabled": true,
+    "off_duty_state": "ZS_STAND_WP",
     "talk_state": "ZS_SMALLTALK",
     "meal_state": "ZS_STAND_EATING",
     "merchant_ids": ["ZURIS"],
@@ -213,6 +214,8 @@ int main() {
     check(sim.s.social.dutyGroups.size()==1,"Pablo & Mika must form 1 universal DutyGroup");
     check(sim.s.social.dutyGroupOf[3]==0 && sim.s.social.dutyGroupOf[4]==0,"guards assigned to DutyGroup 0");
     check(sim.s.social.dutyPhase[3]!=sim.s.social.dutyPhase[4],"guards must have staggered shift phases");
+    check(w.offDutyState!=Society::NoState && sim.s.state[4]==w.offDutyState &&
+          w.statePost[sim.s.state[3]],"only the current guard starts on the post");
     check(Society::dutyPartner(sim,3)==4,"Pablo's duty partner must be Mika");
     check(Society::findRelation(sim,3,4)!=nullptr &&
           (Society::findRelation(sim,3,4)->roleBits & Society::RelPinned)!=0,"shift partners must be Pinned");
@@ -1421,6 +1424,47 @@ int main() {
         check(simMage.s.social.dutyGroupOf[2]==Society::NoDutyGroup && simMage.s.social.gold[2]>mageGold0,
               "salaried non-guard resident performing work-filling routine must earn wages");
 
+        // Exhaust the budget while work and merchant activity continue.
+        wMage.config.social.strictEconomy = true;
+        auto closed = Society::makeSim(wMage,cfg);
+        auto& ledger = closed.s.social;
+        ledger.treasuryGold = 1;
+        ledger.merchantFood[0] = 0;
+        const auto money = [&]() {
+          int64_t total = ledger.treasuryGold;
+          for(auto balance:ledger.gold)
+            total += balance;
+          return total;
+          };
+        Society::Patch gift{};
+        gift.kind = Society::PatchKind::TransferResource;
+        gift.npc = 5;
+        gift.otherNpc = Society::PlayerId;
+        gift.goldDelta = 1;
+        Society::PatchResult rejected{};
+        const auto initial = money();
+        Society::patch(closed,{&gift,1},{&rejected,1});
+        check(rejected.status==Society::PatchRejectReason::InvalidArgs && money()==initial,
+              "strict economy must reject external resource transfers");
+        for(int day=1; day<=7; ++day) {
+          runTo(closed,wMage.startTime()+day*Society::DaySeconds);
+          check(ledger.treasuryGold>=0 && money()==initial,"strict economy must conserve funded money");
+          check(ledger.merchantFood[0]<=int64_t(ledger.stats.tradesGoods)*2,"strict stores cannot restock for free");
+          }
+
+        Society::Task due{};
+        due.executor = 5;
+        due.giver = Society::PlayerId;
+        due.status = uint8_t(Society::TaskStatus::Done);
+        due.reward = 1;
+        due.id = uint32_t(ledger.tasks.size());
+        ledger.tasks.push_back(due);
+        ledger.unpaidTasks.push_back(due.id);
+        ledger.treasuryGold = 10000;
+        const auto funded = money();
+        runTo(closed,wMage.startTime()+8*Society::DaySeconds);
+        check(ledger.unpaidTasks.empty() && money()==funded,"funded rewards must settle without travel");
+
         // 9ar. P2: Delegated NPC-funded Directive completed abroad must conserve gold (debit giver on returnHome).
         auto simConHome = Society::makeSim(w,cfg);
         auto districtCfg = cfg;
@@ -1477,12 +1521,21 @@ int main() {
               "crowded-point occupancy order must be preserved bit-for-bit across checkpoint restore");
 
         // 9at. P2: Relation to a guest with residentId >= slot count must resolve to guest slot in candidate search.
-        auto simRelG = Society::makeSim(w,cfg);
+        // The guest is outside the local radius. Sleeping neighbours cannot
+        // supply a conversation and must not suppress the longer visit.
+        auto visitWorld = w;
+        visitWorld.config.decisions.travelLimit = 1;
+        auto simRelG = Society::makeSim(visitWorld,cfg);
+        for(uint16_t st=0; st<w.stateRow.size(); ++st)
+          if(w.stateRow[st]!=Society::NoState && w.config.states.asleep[w.stateRow[st]])
+            for(uint32_t i=0; i<w.npcs.size(); ++i)
+              if(i!=5)
+                simRelG.s.state[i] = st;
         auto simRelSrc = Society::makeSim(w,cfg);
         auto tRelG = Society::exportTraveler(simRelSrc,6,5005);
         const uint32_t gRel = Society::importTraveler(simRelG,tRelG,3,3); // WP_BARRACKS (2 hops from WP_SQUARE)
         Society::upsertRelation(simRelG,5,5005,120,+40,+40,0);
-        simRelG.s.needLevel[5*w.config.needs.id.size()+2] = 0.2; // low social
+        simRelG.s.needLevel[5*visitWorld.config.needs.size()+visitWorld.socialIdx.needSocial] = 0.2; // low social
         Society::DecisionBatch rgb;
         Society::advanceToMenu(simRelG,rgb,w.startTime()+10);
         bool sawGuestChat = false;
@@ -1490,7 +1543,9 @@ int main() {
           if(rgb.npc[r]==5)
             for(size_t j=0; j<rgb.count[r]; ++j)
               if(rgb.mask[r*rgb.stride+j] && rgb.menu[r*rgb.stride+j].type==Society::OptionType::Social &&
-                 rgb.menu[r*rgb.stride+j].targetNpc==gRel)
+                 rgb.menu[r*rgb.stride+j].targetNpc==gRel &&
+                 rgb.menu[r*rgb.stride+j].socialAction==Society::SocialAction::Chat &&
+                 rgb.menu[r*rgb.stride+j].travel>visitWorld.config.decisions.travelLimit)
                 sawGuestChat = true;
         check(sawGuestChat,"known guest acquaintance (residentId 5005) must resolve to local slot in social menu");
 

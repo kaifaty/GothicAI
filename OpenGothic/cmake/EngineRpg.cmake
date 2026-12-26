@@ -56,7 +56,7 @@ foreach(property COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
 endforeach()
 target_include_directories(engine-rpg PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ai_bridge")
 target_include_directories(engine-rpg SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
-target_link_libraries(engine-rpg PUBLIC engine-modkit-runtime society-core StoryGraphRuntime)
+target_link_libraries(engine-rpg PUBLIC engine-modkit-runtime gothic-rpg-runtime society-core StoryGraphRuntime)
 target_link_libraries(OpenGothic engine-rpg)
 
 set(rpg_link_main "${CMAKE_CURRENT_BINARY_DIR}/engine-rpg-link.cpp")

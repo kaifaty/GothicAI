@@ -187,7 +187,6 @@ bool MdlVisual::bindBodyRig() {
       gr.rigPaletteValid = false;
       }
     gr.rigPalette.resize(rig->bones());
-    gr.gpuPalette.resize(rig->bones());
     if(!gr.xsomaPose || bodyRig!=rig || gr.xsomaPose->sourceSkeleton()!=skeleton) {
       if(!gr.xsomaPose)
         gr.xsomaPose = std::make_unique<XsomaPose>();
@@ -198,7 +197,6 @@ bool MdlVisual::bindBodyRig() {
     if(bodyRig!=rig)
       groomRig->rigGait = groomRig->rigGaitNow = RenderRig::Gait();
     groomRig->rigPalette.clear();
-    groomRig->gpuPalette.clear();
     groomRig->xsomaPose.reset();
     }
   bodyRig = rig;

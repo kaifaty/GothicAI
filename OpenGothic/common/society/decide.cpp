@@ -233,7 +233,7 @@ Hold hold(const Sim& sim, uint32_t npc) {
   const auto& w = *sim.world;
   if(socialEnabled(sim)) {
     // DutyGroup members: Anchor while on their staggered shift, Free off shift (living NPCs!).
-    if(npc<sim.s.social.dutyGroupOf.size() && sim.s.social.dutyGroupOf[npc]!=NoDutyGroup)
+    if(w.offDutyState==NoState && npc<sim.s.social.dutyGroupOf.size() && sim.s.social.dutyGroupOf[npc]!=NoDutyGroup)
       return isOnDutyShift(sim,npc,sim.s.now) ? Hold::Anchor : Hold::Free;
     const auto state = entryState(sim,npc,sim.s.entry[npc]);
     if(state==NoState)
@@ -335,6 +335,17 @@ bool nextAnchorRun(const Sim& sim, uint32_t npc, AnchorRun& run) {
   const Time now = sim.s.now;
   Time next = 0;
   auto e = entryAt(w,npc,now,&next);
+  if(w.offDutyState!=NoState && socialEnabled(sim) && npc<sim.s.social.dutyGroupOf.size() &&
+     sim.s.social.dutyGroupOf[npc]!=NoDutyGroup && !isOnDutyShift(sim,npc,now) && e!=NoEntry) {
+    const auto& ss = sim.s.social;
+    const auto& group = ss.dutyGroups[ss.dutyGroupOf[npc]];
+    const Time shift = Time(group.shiftHours)*3600;
+    const Time start = 6*3600+ss.dutyPhase[npc]*shift;
+    run.begin = now+((start-now)%DaySeconds+DaySeconds)%DaySeconds;
+    run.end = run.begin+shift;
+    run.piece[run.pieces++] = {run.begin,w.routines.state[w.entryIndex(npc,entryAt(w,npc,run.begin))]};
+    return true;
+    }
   if(e==NoEntry || anchorEntry(sim,npc,e))
     return false;
   while(next!=Never && (run.pieces>0 || next-now<=DaySeconds)) {
@@ -1455,6 +1466,8 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       }
     --stock;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
+    if(sim.world->config.social.strictEconomy)
+      adjustNeedLevel(sim,npc,findNeedIndex(*sim.world,"food"),0.75);
     }
   act->begin = toSimTime(s.now);
   thread_local std::vector<double> levels;
@@ -1915,6 +1928,30 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
     const Option* menuRow = b.menu.data()+r*K;
     const uint8_t* maskRow = b.mask.data()+r*K;
     float* scoreRow = scores.data()+r*K;
+    // Social incentives and object scores use different scales. Give an
+    // urgent need priority over discretionary trades and repeated proposals.
+    const auto urgency = [&](uint16_t state, Time travel) {
+      if(!socialEnabled(sim) || state==NoState)
+        return 0.0;
+      double priority = 0.0;
+      for(size_t k=0; k<n; ++k) {
+        if(!Society::detail::fills(w,state,k))
+          continue;
+        const double low = w.config.needs.low[k];
+        const double critical = w.config.needs.critical[k];
+        if(!anchored && hasUnder && under[k]<0 && now[k]<0.85)
+          priority = std::max(priority,1.4*(1.0-now[k]));
+        if(now[k]<=critical)
+          priority = std::max(priority,4.0+critical-now[k]);
+        else if(now[k]<(low+critical)*0.5)
+          priority = std::max(priority,(low+critical-2*now[k])/(low-critical));
+        }
+      return priority/(1.0+double(travel)/3600.0);
+      };
+    const size_t socialNeed = socialEnabled(sim) ? detail::cachedNeedIndex(w,w.socialIdx.needSocial,"social") : n;
+    const int talk = socialNeed<n ? detail::cachedTraitScale(w,npc,w.socialIdx.scaleTalk,"talk")-w.config.middle : 0;
+    const double routinePriority = urgency(r0.state==NoState || w.followState[r0.state]==NoState ?
+                                            r0.state : w.followState[r0.state],r0.travel);
     for(size_t j=0; j<K; ++j) {
       auto& out = scoreRow[j];
       out = -std::numeric_limits<float>::infinity();
@@ -1922,11 +1959,13 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         continue;
       const auto& o = menuRow[j];
       if(o.type==OptionType::Routine) {
-        out = float(mode!=Mode::Chosen ? d.inertia : 0.0);
+        out = float(routinePriority+(mode!=Mode::Chosen ? d.inertia : 0.0));
         continue;
         }
       if(o.type==OptionType::Social) {
-        out = float(detail::scoreSocialOption(sim,npc,o,now,n));
+        const bool restores = o.socialAction==SocialAction::TradeBuyMeal ||
+                              o.socialAction==SocialAction::Chat || o.socialAction==SocialAction::JoinChat;
+        out = float(detail::scoreSocialOption(sim,npc,o,now,n)+(restores ? urgency(o.state,o.travel) : 0.0));
         continue;
         }
       const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
@@ -2001,7 +2040,17 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
           optMemo[optMemoCount++] = {o.travel,o.back,baseScore,o.kind,o.state};
           }
         }
-      double score = baseScore;
+      double score = baseScore+urgency(o.state,o.travel);
+      // A talkative resident also seeks company at shared gathering places.
+      if(talk!=0 && detail::fills(w,o.state,socialNeed))
+        score += 0.25*double(talk)*(1.0-now[socialNeed]);
+      if(socialEnabled(sim) && current && w.stateRow[o.state]!=NoState &&
+         w.config.states.asleep[w.stateRow[o.state]] && !anchored)
+        score += 1.0;
+      if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="forage")
+        score -= 0.35;
+      if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="sleep_ground")
+        score -= 0.25; // Prefer a bed within walking distance.
       if(current)
         score += d.inertia;
       out = float(score);
@@ -2068,6 +2117,8 @@ void teacher(Sim& sim, const DecisionBatch& b, std::vector<Choice>& out) {
       top = std::min<size_t>(d.top,order.size());
       topIdx = order.data();
       }
+    if(top==0)
+      throw std::invalid_argument("society core: no legal choice for the teacher");
     uint16_t pick = topIdx[0];
     if(d.temperature>0 && top>1) {
       double weight[MenuSize] = {}, sum = 0;

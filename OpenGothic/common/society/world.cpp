@@ -683,6 +683,9 @@ void appendKindStates(World& w) {
   for(const auto& state:w.config.objectKinds.state)
     if(!std::binary_search(w.stateNames.begin(),w.stateNames.end(),state))
       extra.push_back(state);
+  const auto& rest = w.config.social.offDutyState;
+  if(!rest.empty() && !std::binary_search(w.stateNames.begin(),w.stateNames.end(),rest))
+    extra.push_back(rest);
   std::sort(extra.begin(),extra.end());
   extra.erase(std::unique(extra.begin(),extra.end()),extra.end());
   w.stateNames.insert(w.stateNames.end(),extra.begin(),extra.end());
@@ -724,6 +727,7 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
     if(w.npcDecider[i])
       w.deciderWalk = std::max(w.deciderWalk,w.npcs.walkCmPerS[i]);
     }
+  w.offDutyState = stateIndex(w,c.social.offDutyState);
   w.statePost.assign(w.stateNames.size(),0);
   for(size_t i=0; i<w.stateNames.size(); ++i)
     for(const auto& p:d.postStates) {
@@ -733,8 +737,11 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
         w.statePost[i] = 1;
       }
   w.kindState.resize(c.objectKinds.size());
-  for(size_t k=0; k<c.objectKinds.size(); ++k)
+  for(size_t k=0; k<c.objectKinds.size(); ++k) {
     w.kindState[k] = stateIndex(w,c.objectKinds.state[k]);
+    if(c.objectKinds.id[k]=="forage")
+      w.forageState = w.kindState[k];
+    }
   // A kind advertises what its state does: the core fills the needs by the state, so the two must agree.
   const size_t needs = c.needs.size();
   for(size_t k=0; k<c.objectKinds.size(); ++k) {
@@ -742,6 +749,24 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
     for(size_t j=0; j<needs; ++j)
       need(std::abs(c.objectKinds.fill[k*needs+j]-c.states.fill[row*needs+j])<=1e-12,
            "object_kinds "+c.objectKinds.id[k]+": fill_hours of "+c.needs.id[j]+" differ from its state "+c.objectKinds.state[k]);
+    }
+
+  // The strict teacher must not count cooking or drinking as a free meal.
+  // Keep the advertised benefit for ration choices, settled once on arrival.
+  if(c.social.strictEconomy) {
+    for(size_t j=0; j<needs; ++j) {
+      if(c.needs.id[j]!="food")
+        continue;
+      const auto feeds = [&](const std::string& state) {
+        return state==c.social.mealState || (w.forageState!=NoState && state==w.stateNames[w.forageState]);
+        };
+      for(size_t row=0; row<c.states.name.size(); ++row)
+        if(!feeds(c.states.name[row]))
+          w.config.states.fill[row*needs+j] = 0;
+      for(size_t k=0; k<c.objectKinds.size(); ++k)
+        if(!feeds(c.objectKinds.state[k]))
+          w.config.objectKinds.fill[k*needs+j] = 0;
+      }
     }
 
   // Owners: a room's NPC by its full instance, its guild by number; a mobsi's NPC by instance, its guild by GIL_* name.
@@ -884,12 +909,12 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","equal_simulation","paired_social_only","start_gold","start_food",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
               "steal_cooldown_hours","gossip_ttl_days","major_ttl_days","merchant_refuse_aff",
               "merchant_target_food","merchant_ids","innkeeper_ids","production_states","food_states",
-              "guild_roles","talk_state","meal_state"},"social");
+              "guild_roles","talk_state","meal_state","off_duty_state"},"social");
   auto& s = c.social;
   const auto patterns = [&](const char* key, std::vector<std::string>& out) {
     if(!v.HasMember(key)) return;
@@ -902,6 +927,12 @@ void readSocial(Config& c, const Value& doc) {
   patterns("innkeeper_ids",s.innkeeperIds);
   patterns("production_states",s.productionStates);
   patterns("food_states",s.foodStates);
+  if(v.HasMember("off_duty_state")) {
+    s.offDutyState = str(v,"off_duty_state");
+    const auto it = std::find(c.states.name.begin(),c.states.name.end(),s.offDutyState);
+    need(it!=c.states.name.end() && c.states.kind[size_t(it-c.states.name.begin())]==uint8_t(StateKind::Free),
+         "social.off_duty_state must be a free state");
+    }
   if(v.HasMember("talk_state")) s.talkState = str(v,"talk_state");
   if(v.HasMember("meal_state")) s.mealState = str(v,"meal_state");
   if(v.HasMember("guild_roles")) {
@@ -934,6 +965,8 @@ void readSocial(Config& c, const Value& doc) {
     };
   optBool("enabled",s.enabled);
   need(!s.enabled || (c.decisions.loaded && c.decisions.menu>=2),"social decisions need at least two menu slots");
+  optBool("strict_economy",s.strictEconomy);
+  need(!s.strictEconomy || s.enabled,"strict_economy requires social.enabled");
   optBool("equal_simulation",s.equalSimulation);
   optBool("paired_social_only",s.pairedSocialOnly);
   int64_t tmp = 0;
@@ -997,7 +1030,7 @@ void buildSocialIndices(World& w) {
     uint8_t flags = 0u;
     if(id=="smalltalk")
       flags = uint8_t(flags | World::SocialIndices::ObjSmalltalk);
-    if(id=="eat_home" || id=="eat_campfire")
+    if(detail::consumesMealStock(id))
       flags = uint8_t(flags | World::SocialIndices::ObjConsumesMeal);
     if(id=="eat_tavern")
       flags = uint8_t(flags | World::SocialIndices::ObjEatTavern);
