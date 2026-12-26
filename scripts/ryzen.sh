@@ -506,6 +506,14 @@ build_engine() {
     mkdir -p "$state/build"
     # Reconfigure on tree changes: OpenGothic's source globs need this for new .cpp files.
     source "$ROOT/scripts/ryzen-build.sh"
+    if [[ "${DEV_UBUNTU:-0}" == 1 ]]; then
+      # Hash the same input as CI. Clear the override on a miss in a reused build.
+      local key ix=""
+      key="$(sha256sum "$ROOT/OpenGothic/ai_bridge/CMakeLists.txt")"
+      local cached_ix="$HOME/.cache/gothic-ai/fetchcontent/ixwebsocket-${key%% *}"
+      if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
+      RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
+    fi
     ryzen_cmake -S "$ROOT/OpenGothic" -B "$state/build" -G Ninja \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
@@ -1559,6 +1567,7 @@ bench_window() {
 }
 
 bench_display_exclusive() {
+  [[ "${BENCH_CLASS:-quick}" != quiet ]] || return 0
   # A covered Xwayland window drops to ~1 FPS, so a bench shares the screen
   # only with its default 800x600 window placed in its own column.
   [[ "${RYZEN_DISPLAY_EXCLUSIVE:-}" != 1 ]] || return 0
@@ -1596,6 +1605,10 @@ game_queue_args() {
         GQ_ARGS+=(--display-shared --display-column --display-layout "$DISPLAY_LAYOUT")
         GAME_ENV=(RYZEN_BENCH_COLUMN=1)
       fi
+    fi
+    # Block interactive play even when the measurement does not open a window.
+    if [[ "${BENCH_CLASS:-quick}" == quiet ]] && { [[ "${BENCH_HEADLESS:-0}" == 1 ]] || ! bench_window; }; then
+      GQ_ARGS+=(--display --display-exclusive)
     fi
     GQ_ARGS+=(--name "bench $(basename "$BENCH_SCENARIO" .bench)")
     if [[ -n "${RYZEN_BENCH_ARCHIVE:-}" ]]; then GQ_ARGS+=(--archive "$RYZEN_BENCH_ARCHIVE"); fi
@@ -1646,6 +1659,13 @@ RUN="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_CREATED=1
 remote mkdir -p "$STATE/source" "$STATE/inputs/$RUN"
 started=$SECONDS
+check_bench_head() {
+  [[ -z "${GQ_BENCH_HEAD:-}" || "$(git -C "$ROOT" rev-parse --verify HEAD)" == "$GQ_BENCH_HEAD" ]] || {
+    echo 'bench: checkout changed during preparation' >&2
+    exit 76
+  }
+}
+check_bench_head
 # Copy by content and stamp the copied files now: a file edited before the last build of this folder keeps a time
 # older than its objects, and ninja would skip it (a renderer.cpp edited during a run was not rebuilt, 2026-11-08).
 rsync -a --checksum --no-times --delete \
@@ -1657,6 +1677,7 @@ rsync -a --checksum --no-times --delete \
   --exclude=/.bench/ --exclude=/.bench-out/ --exclude=/.shorts/ --exclude=/.ryzen/ --exclude=/game/ --exclude=/data/ \
   --exclude=/tts-samples/ --exclude=/site/_build/ \
   "$ROOT/" "$RYZEN_HOST:$REMOTE/source/"
+check_bench_head
 if [[ -n "${RYZEN_RUNNER:-}" ]]; then
   runner_files=("$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh")
   # Historical checkouts may lack the GPU guard. Ship both halves together.

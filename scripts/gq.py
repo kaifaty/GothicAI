@@ -540,6 +540,10 @@ class Queue:
             spec["display_shared"] = False
         job = dict(spec, id=uuid.uuid4().hex[:12], status="queued", submitted=self.now(),
                    start=None, waiter=waiter, cwd=str(Path.cwd()), env=dict(os.environ))
+        if os.name == "nt" and waiter:
+            # Publish as deferred from the first write. Older Windows clients
+            # honor this admission fence but cannot check launcher ownership.
+            job["retry_pending"] = True
         with self.transaction() as state:
             state["jobs"].append(job)
             self.event(job, "submitted")
@@ -863,7 +867,7 @@ class Queue:
                 if not interactive and (any(j["class"] == "quiet" for j in active)
                                         or (interactive_waiting and job["display"])):
                     continue
-                if job.get("retry_pending"):
+                if job.get("retry_pending") and not (os.name == "nt" and job.get("waiter")):
                     if job["class"] == "batch":
                         batch_blocked = True
                     continue
@@ -960,6 +964,7 @@ class Queue:
                 if os.name == "nt" and (waiter := job.get("waiter")) and (
                         waiter["pid"] != os.getpid() or not alive(waiter)):
                     break
+                job.pop("retry_pending", None)
                 job.update(status="starting", reserved=self.now(), attempt=uuid.uuid4().hex,
                            launcher={"pid": os.getpid(), "start": process_token(os.getpid())})
                 if slot is not None:
