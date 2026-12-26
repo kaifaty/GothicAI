@@ -851,6 +851,7 @@ endif()
     tests/physics_contract_common.cpp
     tests/physics_contract_rays.cpp
     tests/physics_contract_npc.cpp
+    tests/physics_contract_getup.cpp
     tests/physics_contract_items.cpp
     tests/physics_contract_movables.cpp
     tests/physics_contract_noise.cpp

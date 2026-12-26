@@ -1502,6 +1502,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       std::vector<Tempest::Matrix4x4> ragdollPose;
       Tempest::Matrix4x4              objectMatrix;
       HighFall                        highFall;
+      uint64_t                        getupBlockedTick = 0; // no room to stand up since then
+      uint64_t                        getupCheckTick   = 0;
       };
     RagdollRuntimeState&           ensureRagdollState();
     bool                           hasRagdollDormant() const { return ragdollState && ragdollState->dormant.has_value(); }

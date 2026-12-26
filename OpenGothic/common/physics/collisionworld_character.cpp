@@ -1,6 +1,7 @@
 #include "collisionworld_internal.h"
 #include "physicshost.h"
 #include "characterobstacle.h"
+#include "terrainqueries.h"
 
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -528,6 +529,32 @@ CollisionWorld::VirtualCharacter::~VirtualCharacter() {
   impl->setGroundDynamic(false);
   impl->wakeLeaning();
   impl->remove(impl->world.impl->virtualCharacters,&Impl::slot);
+  }
+
+bool CollisionWorld::hasRoom(const Tempest::Vec3& feet, float radius, float height) const {
+  constexpr float    touch = 0.01f; // metres, as the padding of a character
+  constexpr uint32_t solid = (1u<<DynamicWorld::C_Landscape)|(1u<<DynamicWorld::C_Object)|(1u<<DynamicWorld::C_MovableVob);
+  const float r = std::max(toMeters(radius),0.02f), h = std::max(toMeters(height),2.f*r);
+  JPH::CapsuleShape shape(std::max(h*0.5f-r,0.001f),r-touch);
+  shape.SetEmbedded();
+  const auto center = toMeters(feet)+JPH::Vec3(0,h*0.5f,0);
+  const auto pose   = JPH::RMat44::sTranslation(center);
+  PhysicsDemand::Query query(demand,"room",feet,feet+Tempest::Vec3(0,height,0),radius);
+  JPH::CollideShapeSettings settings;
+  settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+  JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+  JPH::IgnoreMultipleBodiesFilter omit;
+  if(terrain) {
+    const auto box = shape.GetWorldSpaceBounds(pose,JPH::Vec3::sOne());
+    terrain->requireReady(toCentimeters(box.mMin),toCentimeters(box.mMax),0);
+    terrain->exclude(omit);
+    if(terrain->land().body)
+      terrain->land().shape.CollideShape(&shape,JPH::Vec3::sOne(),pose,settings,center,hit);
+    }
+  if(!hit.HadHit())
+    impl->system.GetNarrowPhaseQuery().CollideShape(&shape,JPH::Vec3::sOne(),pose,settings,center,hit,
+                                                    QueryBroadPhaseFilter(solid),QueryLayerFilter(solid),omit);
+  return !hit.HadHit();
   }
 
 void CollisionWorld::passCharacterOverlaps(const CollisionBody& body) {
