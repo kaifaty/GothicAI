@@ -68,6 +68,8 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
       owner->windEntriesDirty = true;
+    if(obj.tree)
+      owner->treeMoved(obj,pos);
     obj.pos = pos;
     if(obj.textureCategory==Resources::TextureCategory::Static)
       setTexturePosition(texturePosition);
@@ -221,6 +223,8 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
       owner->clustersMem[obj.clusterId].r = mesh->drawn.rConservative+obj.bucketId->mat.waveMaxAmplitude+dispGrow+
                                             FoliageTree::travel(obj.bucketId->mat.foliage,mesh->bbox.bbox[0],mesh->bbox.bbox[1]);
       obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
+      if(obj.tree)
+        owner->treeFadeLost(obj);
       owner->clustersMem.markClusters(obj.clusterId);
       }
     if(obj.wind!=asset::AnimationType::NONE)

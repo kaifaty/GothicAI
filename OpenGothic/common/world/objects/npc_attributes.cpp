@@ -8,25 +8,22 @@
 void Npc::setTalentSkill(Talent t, int32_t lvl) {
   if(t>=TALENT_MAX_G2)
     return;
-  talentsSk[t] = lvl;
+  talentTableId = owner.npcTalentTables().setSkill(talentTableId,size_t(t),lvl);
   invalidateTalentOverlays(t);
   }
 
 int32_t Npc::talentSkill(Talent t) const {
-  if(t<TALENT_MAX_G2)
-    return talentsSk[t];
-  return 0;
+  return owner.npcTalentTables().skill(talentTableId,size_t(t));
   }
 
 void Npc::setTalentValue(Talent t, int32_t lvl) {
-  if(t<TALENT_MAX_G2)
-    talentsVl[t] = lvl;
+  if(t>=TALENT_MAX_G2)
+    return;
+  talentTableId = owner.npcTalentTables().setValue(talentTableId,size_t(t),lvl);
   }
 
 int32_t Npc::talentValue(Talent t) const {
-  if(t<TALENT_MAX_G2)
-    return talentsVl[t];
-  return 0;
+  return owner.npcTalentTables().value(talentTableId,size_t(t));
   }
 
 int32_t Npc::hitChance(Talent t) const {
@@ -65,8 +62,8 @@ void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool 
   if(a>=ATR_MAX || val==0)
     return;
 
-  if(collectingFood && val>0 && (a==ATR_HITPOINTS || a==ATR_MANA)) {
-    (a==ATR_HITPOINTS ? foodHp : foodMana) += val;
+  if(itemUseFood && itemUseFood->collectingFood && val>0 && (a==ATR_HITPOINTS || a==ATR_MANA)) {
+    (a==ATR_HITPOINTS ? itemUseFood->foodHp : itemUseFood->foodMana) += val;
     return;
     }
 

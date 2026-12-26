@@ -25,6 +25,7 @@
 #include "modkit/entityid.h"
 #include "world/actorcomponents.h"
 #include "physics/dynamicworld.h"
+#include "world/objects/npc_tables.h"
 #include "worldobjects.h"
 #include "worldsound.h"
 #include "waypoint.h"
@@ -126,6 +127,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sleepSocietyNpc(Npc& npc);
     void                 wakeSocietyNpc(Npc& npc);
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
+    NpcPerceptionTables&       npcPerceptionTables() noexcept { return npcPerceptionTablesVal; }
+    const NpcPerceptionTables& npcPerceptionTables() const noexcept { return npcPerceptionTablesVal; }
+    NpcTalentTables&           npcTalentTables() noexcept { return npcTalentTablesVal; }
+    const NpcTalentTables&     npcTalentTables() const noexcept { return npcTalentTablesVal; }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
     uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
     void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
@@ -556,6 +561,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // The stream releases resident resources before their owners are destroyed.
     std::unique_ptr<WorldEntities::ComponentStream> componentStream;
     std::vector<AttachmentGroup*>         attachments;
+    NpcPerceptionTables                   npcPerceptionTablesVal;
+    NpcTalentTables                       npcTalentTablesVal;
     WorldObjects                          wobj;
     std::unique_ptr<SocietyProjection>    societyProjection;
     std::unique_ptr<ResidentDistrict>     residents;

@@ -62,6 +62,7 @@ class DrawBuckets {
 
         Bucket& operator *  () { return  owner->bucketsCpu[id]; }
         Bucket* operator -> () { return &owner->bucketsCpu[id]; }
+        const Bucket* operator -> () const { return &owner->bucketsCpu[id]; }
 
       private:
         Id(DrawBuckets* owner, size_t id);

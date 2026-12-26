@@ -199,6 +199,7 @@ class WorldView {
 
     void setTreeOcclusionProbe(bool verify) { sGlobal.setTreeOcclusionProbe(verify); }
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions) { visuals.writeTreeOcclusionProbe(out, decisions); }
+    void writeTreeLevels(std::ostream& out) { visuals.writeTreeLevels(out); }
     void logVsmShadowProbe(uint64_t frameNo) const { visuals.logVsmShadowProbe(frameNo); }
 
     SceneGlobals&       sceneGlobals()       { return sGlobal; }

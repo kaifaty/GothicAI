@@ -48,15 +48,10 @@ void AiQueue::save(Serialize& fout, const World& world) const {
     }
   }
 
-void AiQueue::load(Serialize& fin, const World& world) {
-  clear();
-  uint32_t sz = 0;
-  fin.read(sz);
-  if(sz==0)
-    return;
+void AiQueue::loadElements(uint32_t sz, Serialize& fin, const World& world) {
   ensureCapacity(sz);
   count = sz;
-  for(uint32_t idx=0; idx<sz; ++idx){
+  for(uint32_t idx=0; idx<sz; ++idx) {
     auto& i = buf[idx];
     i.nativeCombatTarget = nullptr;
     i.physicsNoiseState = false;
@@ -78,10 +73,37 @@ void AiQueue::load(Serialize& fin, const World& world) {
         });
       i.i1=i.activity ? AiAction::SavedGuardCommand : AiAction::ExternalPointWalk;
       }
-    if(i.act==AI_PrintScreen) {
+    if(i.act==AI_PrintScreen)
       fin.read(i.i2,i.s1);
     }
+  }
+
+void AiQueue::load(Serialize& fin, const World& world) {
+  clear();
+  uint32_t sz = 0;
+  fin.read(sz);
+  if(sz==0)
+    return;
+  loadElements(sz,fin,world);
+  }
+
+void AiQueue::saveLazy(const std::unique_ptr<AiQueue>& src, Serialize& fout, const World& world) {
+  if(src)
+    src->save(fout,world); else
+    fout.write(uint32_t(0));
+  }
+
+void AiQueue::loadLazy(std::unique_ptr<AiQueue>& dst, Serialize& fin, const World& world) {
+  uint32_t sz = 0;
+  fin.read(sz);
+  if(sz==0) {
+    dst.reset();
+    return;
     }
+  if(!dst)
+    dst = std::make_unique<AiQueue>(); else
+    dst->clear();
+  dst->loadElements(sz,fin,world);
   }
 
 void AiQueue::clear() {
