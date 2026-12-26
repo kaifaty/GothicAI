@@ -1422,13 +1422,29 @@ const PlacementDef* ContentRegistry::findMobPlacement(std::string_view worldName
   const long iz = std::lround(z);
   char posBuf[96];
   char* posPtr = posBuf;
+  char* const posEnd = posBuf + sizeof(posBuf);
   std::memcpy(posPtr, "pos_", 4);
   posPtr += 4;
-  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), ix).ptr;
-  *posPtr++ = '_';
-  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), iy).ptr;
-  *posPtr++ = '_';
-  posPtr = std::to_chars(posPtr, posBuf + sizeof(posBuf), iz).ptr;
+  {
+    const auto r = std::to_chars(posPtr, posEnd - 1, ix);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr >= posEnd - 1)
+      return nullptr;
+    posPtr = r.ptr;
+    *posPtr++ = '_';
+  }
+  {
+    const auto r = std::to_chars(posPtr, posEnd - 1, iy);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr >= posEnd - 1)
+      return nullptr;
+    posPtr = r.ptr;
+    *posPtr++ = '_';
+  }
+  {
+    const auto r = std::to_chars(posPtr, posEnd, iz);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr > posEnd)
+      return nullptr;
+    posPtr = r.ptr;
+  }
   const std::string_view posSuffix(posBuf, static_cast<size_t>(posPtr - posBuf));
 
   const std::string_view worldStem = stripWorldExt(worldName);
