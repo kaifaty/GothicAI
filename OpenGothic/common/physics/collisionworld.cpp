@@ -1218,10 +1218,6 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
   PhysicsDemand::Query query(demand,"ray",from,to,0,site);
   const TerrainQueries::Surface* surface=nullptr;
   constexpr uint32_t landMask=1u<<DynamicWorld::C_Landscape,waterMask=1u<<DynamicWorld::C_Water;
-  // The river alternates between paired triangles and single-sided water.
-  // An upward buoyancy ray must also see the latter, even at the fork.
-  if(mask==waterMask && !backfaces && waterField && from.y<to.y && from.x==to.x && from.z==to.z)
-    backfaces=waterField->surfaceCurrent(from).quadLength()>0.f;
   if(terrain && terrain->window()) {
     if(mask&(landMask|waterMask|(1u<<DynamicWorld::C_Object)))
       terrain->requireReady(from,to,0,site);

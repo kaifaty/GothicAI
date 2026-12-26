@@ -30,6 +30,7 @@ class ProtoMesh;
 class PhysicsHost;
 class TerrainQueries;
 class TerrainWindow;
+class WaterMap;
 struct ChunkId;
 struct NpcWalkCursor;
 class Npc;
@@ -593,6 +594,8 @@ class DynamicWorld final {
     void           setBuoyancyEnabled(bool enabled);
     float          waveHeight(Tempest::Vec3 pos) const;
     bool           waveSurface(Tempest::Vec3 pos,float& level) const;
+    // The world's water, for every height query of this scene. Set while the world loads, before the first query.
+    void           setWaterMap(std::shared_ptr<const WaterMap> map);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
     WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm) const;
     void           setItemWakeEnabled(bool enabled);
@@ -913,8 +916,7 @@ class DynamicWorld final {
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
     CollisionWorld::QueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
-    RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
-                                 uint32_t solidMask = 0) const;
+    RayWaterResult implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);
     void           rebuildMovableVob(BodyData& body);
@@ -962,6 +964,7 @@ class DynamicWorld final {
     std::unique_ptr<BBoxList>          bboxList;
     struct ElementalState;
     std::unique_ptr<MovableVobs>       movableVobs;
+    std::shared_ptr<const WaterMap>    waterMap;
     std::unique_ptr<Stream>            stream;
     std::unique_ptr<ElementalState>    elemental;
     std::unique_ptr<ItemHulls>         itemHulls;

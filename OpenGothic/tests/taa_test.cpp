@@ -12,6 +12,8 @@
 #include "graphics/parallax.h"
 #include "graphics/volumetriclights.h"
 #include "graphics/volumetricclouds.h"
+#include "asset/worldmesh.h"
+#include "graphics/watermap.h"
 #include "graphics/watershore.h"
 #include "graphics/landscapeblend.h"
 #include "import/landscapematerial.h"
@@ -2320,15 +2322,20 @@ void aquaticFieldMath() {
   require(AquaticField::FloatingSeatOffsetCm > AquaticField::DuckweedSeatOffsetCm + 1.0f,
           "floating lily pads seat strictly above duckweed across all worlds");
 
-  // 2. WaterShore::sampleFromTris exact waterline & distance query
-  const std::vector<WaterShore::Tri> lakeTris = {
-    WaterShore::makeTri(Vec3(-2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f, 2000.f)),
-    WaterShore::makeTri(Vec3(-2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f,  2000.f), Vec3(-2000.f, 3977.9f, 2000.f)),
-    };
+  // 2. WaterMap::nearest exact waterline & distance query
+  asset::WorldMesh lakeMesh;
+  lakeMesh.materials.resize(1);
+  lakeMesh.materials[0].group = asset::MaterialGroup::WATER;
+  lakeMesh.vertices = {{-2000.f, 3977.9f, -2000.f}, {2000.f, 3977.9f, -2000.f}, {2000.f, 3977.9f, 2000.f}, {-2000.f, 3977.9f, 2000.f}};
+  lakeMesh.polygons.vertex_indices   = {0, 1, 2, 0, 2, 3};
+  lakeMesh.polygons.material_indices = {0, 0};
+  std::array<WaterMap::Cell, 1> lakeCell;
+  lakeCell[0].add(lakeMesh);
+  const auto lake = WaterMap::build(lakeCell, nullptr);
   float wy = 0.f, wd = 999.f;
-  require(WaterShore::sampleFromTris(lakeTris, 100.f, -200.f, 200.f, wy, wd), "interior point hits water");
+  require(lake->nearest(100.f, -200.f, 200.f, wy, wd), "interior point hits water");
   require(std::abs(wy - 3977.9f) < 0.05f && wd < 0.01f, "exact waterY and dist==0 over lake");
-  require(!WaterShore::sampleFromTris(lakeTris, 3000.f, 0.f, 200.f, wy, wd), "far dry land returns false");
+  require(!lake->nearest(3000.f, 0.f, 200.f, wy, wd), "far dry land returns false");
 
   // 3. World-space deconfliction across heavily overlapping multi-vob habitats (reproducing Xardas lake!)
   std::vector<AquaticField::HabitatInput> habs = {
@@ -2344,7 +2351,7 @@ void aquaticFieldMath() {
     };
 
   AquaticField::WaterQueryFn waterQ = [&](float x, float z, float maxD, float& outY, float& outD) {
-    return WaterShore::sampleFromTris(lakeTris, x, z, maxD, outY, outD);
+    return lake->nearest(x, z, maxD, outY, outD);
     };
   AquaticField::BedQueryFn bedQ = [](float x, float z, float /*refY*/, float& outBedY) {
     // Dry boulder sticking out of water around (320, 260)
@@ -2365,7 +2372,7 @@ void aquaticFieldMath() {
       ++emergentN;
       } else {
       ++floatingN;
-      // Every floating pad/lotus seated strictly on exact WaterShore waterY + FloatingSeatOffsetCm
+      // Every floating pad/lotus seated strictly on the exact water height + FloatingSeatOffsetCm
       require(std::abs(p.pos.y - (3977.9f + AquaticField::FloatingSeatOffsetCm)) < 0.05f,
               "floating plant seated on exact local waterY");
       // Never clips into the dry boulder at (320, 260)

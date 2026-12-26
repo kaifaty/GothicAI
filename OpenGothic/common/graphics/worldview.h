@@ -38,6 +38,7 @@ class ParticleFx;
 class PackedMesh;
 class ChunkResidency;
 class LandscapePages;
+class WaterMap;
 class StreamedVisual;
 class GrassField;
 struct ChunkId;
@@ -217,6 +218,12 @@ class WorldView {
     // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
+    // The world's water: set once while the world loads, before the first frame.
+    void setWaterMap(std::shared_ptr<const WaterMap> map) {
+      shore.setMap(map);
+      riverSys.setMap(map);
+      water=std::move(map);
+      }
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
     WaterShore&         waterShore()       { return shore; }
     const WaterShore&   waterShore() const { return shore; }
@@ -258,6 +265,7 @@ class WorldView {
     LightGroup    gLights;
     HouseLamps    houses;
     std::vector<WorldDecalData::Decal> decals;
+    std::shared_ptr<const WaterMap> water;
     WaterShore         shore;
     ElementalField     elemField;
     EnvField           envMap;

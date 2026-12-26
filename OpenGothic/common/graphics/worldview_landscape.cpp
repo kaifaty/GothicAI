@@ -14,7 +14,6 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/riverflow.h"
 #include "graphics/waterfallstream.h"
-#include "graphics/watershore.h"
 #include "loadprobe.h"
 #include "resources.h"
 #include "utils/workers.h"
@@ -161,10 +160,8 @@ void WorldView::LandscapeStreaming::releaseChunk(size_t i, bool immediateSeamCom
   residency.recordRelease();
   if(view.grass)
     view.grass->dropChunk(id);
-  view.shore.dropChunk(id);
   view.landscapeSeams.dropChunk(id, immediateSeamCommit);
   view.waterfallSys.dropChunk(id);
-  view.riverSys.dropChunk(id);
   }
 
 void WorldView::LandscapeStreaming::flushSyncNearBatch() {
@@ -419,9 +416,7 @@ std::unique_ptr<WorldView::LandscapeStreaming::PackedChunk> WorldView::Landscape
     *readMs+=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
   if(view.grass)
     view.grass->addChunk(residency.table().entries[i].id,chunk.mesh);
-  view.shore.addChunk(residency.table().entries[i].id,chunk.mesh);
   view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
-  view.riverSys.addChunk(residency.table().entries[i].id,chunk.mesh);
   auto out = std::make_unique<PackedChunk>();
   out->mesh = packLandscapeChunkMesh(chunk,materials,residency.table().entries[i].file);
   out->seams = LandscapeSeamField::extractRaw(*out->mesh);
@@ -528,9 +523,7 @@ void WorldView::loadCompleteLandscape(const asset::WorldMesh& landscape, const C
         const auto cellId = chunks.entries[idx].id;
         {
         std::lock_guard guard(auxMutex);
-        shore.addChunk(cellId, chunk.mesh);
         waterfallSys.addChunk(cellId, chunk.mesh);
-        riverSys.addChunk(cellId, chunk.mesh);
         }
         it.mesh  = packLandscapeChunkMesh(chunk, materials, chunks.entries[idx].file);
         it.seams = LandscapeSeamField::extractRaw(*it.mesh);

@@ -44,9 +44,7 @@ using namespace Tempest;
 WorldView::WorldView(const PackedMesh& wmesh, std::string_view skyPreset)
     : WorldView(wmesh.bbox(),skyPreset) {
   land=std::make_unique<Landscape>(visuals,wmesh,&landscapeSeams);
-  shore.addPackedMesh(wmesh);
   waterfallSys.addPackedMesh(wmesh);
-  riverSys.addPackedMesh(wmesh);
   }
 
 WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
