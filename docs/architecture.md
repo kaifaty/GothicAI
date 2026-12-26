@@ -24,6 +24,6 @@ Start at the game and move down only as far as necessary.
 
 The playerless scene still links the RPG library. The [optional RPG audit](../reports/engine/2026-12-26-optional-rpg/README.md) traces the dependencies and defines how to verify an independent build.
 
-These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) currently group `common/modkit/` with the RPG framework under `rpg`. They cannot detect a game-specific rule hidden inside a shared function. Review that boundary in the diff.
+These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) place [manifest parsing and ordering](../OpenGothic/common/modkit/manifest.h) in `modkit`. The remaining `common/modkit/` files still belong to `rpg`. The shared reader preserves the raw archetype. The RPG entry point applies its player default and stock package priority. They cannot detect a game-specific rule hidden inside a shared function. Review that boundary in the diff.
 
 SDK v4 supports standalone RPG packages and a [playerless camera and clock scene](modding.md#a-standalone-scene-without-a-player) without Gothic II data. Try [Ashvale](../mods/examples/ashvale_demo/) with `--game` and an engine core. Other genres may require new capabilities. Check [current limits and validation steps](modding.md) when planning a port.

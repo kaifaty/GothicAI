@@ -9,8 +9,6 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
-#include <queue>
-#include <set>
 
 namespace modkit {
 
@@ -164,52 +162,6 @@ void readStringArray(const rapidjson::Value& obj, const char* field, std::vector
     }
   }
 
-bool isSafeRelativeModPath(std::string_view rel) noexcept {
-  if(rel.empty())
-    return false;
-  if(rel.front() == '/' || rel.front() == '\\')
-    return false;
-  if(rel.size() >= 2 && rel[1] == ':')
-    return false;
-  if(rel.find('\\') != std::string_view::npos)
-    return false;
-  size_t pos = 0;
-  while(pos < rel.size()) {
-    size_t slash = rel.find('/', pos);
-    if(slash == std::string_view::npos)
-      slash = rel.size();
-    const std::string_view seg = rel.substr(pos, slash - pos);
-    if(seg == "..")
-      return false;
-    pos = slash + 1;
-    }
-  return true;
-  }
-
-bool readSafePathArray(const rapidjson::Value& obj, const char* field,
-                       std::vector<std::string>& out, std::string& error) {
-  auto it = obj.FindMember(field);
-  if(it == obj.MemberEnd())
-    return true;
-  if(!it->value.IsArray()) {
-    error = std::string("mod.json field '") + field + "' must be an array";
-    return false;
-    }
-  for(const auto& el : it->value.GetArray()) {
-    if(!el.IsString()) {
-      error = std::string("mod.json field '") + field + "' entries must be strings";
-      return false;
-      }
-    const std::string_view rel(el.GetString(), el.GetStringLength());
-    if(!isSafeRelativeModPath(rel)) {
-      error = std::string("mod.json unsafe path in '") + field + "': '" + std::string(rel) + "'";
-      return false;
-      }
-    out.emplace_back(rel);
-    }
-  return true;
-  }
-
 bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noexcept {
   if(child.size() <= parent.size() || child.compare(0, parent.size(), parent) != 0)
     return false;
@@ -266,15 +218,7 @@ std::string ContentRegistry::resolveCanonicalId(std::string_view id) const {
   }
 
 bool ContentRegistry::isValidNamespace(std::string_view ns) noexcept {
-  if(ns.empty() || ns.size() > 64)
-    return false;
-  if(!(ns.front() >= 'a' && ns.front() <= 'z'))
-    return false;
-  for(char c : ns) {
-    if(!isLowerIdentChar(c))
-      return false;
-    }
-  return true;
+  return modkit::isValidNamespace(ns);
   }
 
 bool ContentRegistry::isValidCanonicalId(std::string_view id) noexcept {
@@ -295,8 +239,7 @@ bool ContentRegistry::isValidCanonicalId(std::string_view id) noexcept {
   }
 
 bool ContentRegistry::isCompatibleSdkApi(std::string_view sdkApi) noexcept {
-  if(sdkApi.starts_with('^')) sdkApi.remove_prefix(1);
-  return sdkApi=="4.0" || sdkApi=="4.0.0";
+  return modkit::isCompatibleSdkApi(sdkApi);
   }
 
 std::string_view ContentRegistry::namespaceOf(std::string_view id) noexcept {
@@ -305,209 +248,22 @@ std::string_view ContentRegistry::namespaceOf(std::string_view id) noexcept {
   }
 
 bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& out, std::string& error) {
-  rapidjson::Document doc;
-  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
-  if(doc.HasParseError() || !doc.IsObject()) {
-    error = "Invalid mod.json: expected JSON object";
+  if(!modkit::parseManifestJson(jsonText, out, error))
     return false;
+  if(out.game) {
+    auto& player = out.game->playerArchetype;
+    if(player.empty())
+      player = "PC_HERO";
+    else if(player == "@none")
+      player.clear();
     }
-  auto idIt = doc.FindMember("id");
-  if(idIt == doc.MemberEnd() || !idIt->value.IsString()) {
-    error = "mod.json missing string field 'id'";
-    return false;
-    }
-  out = ModManifest{};
-  out.id.assign(idIt->value.GetString(), idIt->value.GetStringLength());
-  if(!isValidNamespace(out.id)) {
-    error = "Invalid mod id '" + out.id + "': must match [a-z][a-z0-9_]*";
-    return false;
-    }
-  if(auto it = doc.FindMember("version"); it != doc.MemberEnd() && it->value.IsString())
-    out.version.assign(it->value.GetString(), it->value.GetStringLength());
-  else {
-    error = "mod.json missing string field 'version'";
-    return false;
-    }
-  if(auto it = doc.FindMember("title"); it != doc.MemberEnd() && it->value.IsString())
-    out.title.assign(it->value.GetString(), it->value.GetStringLength());
-  else if(auto it2 = doc.FindMember("name"); it2 != doc.MemberEnd() && it2->value.IsString())
-    out.title.assign(it2->value.GetString(), it2->value.GetStringLength());
-
-  if(auto it = doc.FindMember("kind"); it != doc.MemberEnd()) {
-    if(!it->value.IsString()) {
-      error = "mod.json field 'kind' must be a string ('mod' or 'game')";
-      return false;
-      }
-    const std::string_view k(it->value.GetString(), it->value.GetStringLength());
-    if(k == "mod")
-      out.kind = ModKind::Mod;
-    else if(k == "game")
-      out.kind = ModKind::Game;
-    else {
-      error = "mod.json invalid 'kind': expected 'mod' or 'game', got '" + std::string(k) + "'";
-      return false;
-      }
-    }
-
-  if(auto it = doc.FindMember("game"); it != doc.MemberEnd()) {
-    if(!it->value.IsObject()) {
-      error = "mod.json field 'game' must be an object";
-      return false;
-      }
-    GameEntryConfig cfg;
-    const auto& g = it->value;
-    if(auto m = g.FindMember("title"); m != g.MemberEnd() && m->value.IsString())
-      cfg.title.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("entry_world"); m != g.MemberEnd() && m->value.IsString())
-      cfg.entryWorld.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("start_waypoint"); m != g.MemberEnd() && m->value.IsString())
-      cfg.startWaypoint.assign(m->value.GetString(), m->value.GetStringLength());
-    // SDK v4 treats both an omitted archetype and an empty string as the RPG default.
-    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0) {
-      cfg.playerArchetype.assign(m->value.GetString(), m->value.GetStringLength());
-      if(cfg.playerArchetype == "@none")
-        cfg.playerArchetype.clear();
-      }
-    if(auto m = g.FindMember("rules"); m != g.MemberEnd() && m->value.IsString())
-      cfg.rulesFile.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("ai_pack"); m != g.MemberEnd() && m->value.IsString())
-      cfg.aiPack.assign(m->value.GetString(), m->value.GetStringLength());
-    if(cfg.title.empty())
-      cfg.title = !out.title.empty() ? out.title : out.id;
-    out.game = std::move(cfg);
-    }
-
-  if(out.kind == ModKind::Game) {
-    if(!out.game || out.game->entryWorld.empty()) {
-      error = "mod.json with kind='game' requires game.entry_world";
-      return false;
-      }
-    }
-
-  if(auto it=doc.FindMember("sdk_api");it!=doc.MemberEnd() && it->value.IsString())
-    out.sdkApi.assign(it->value.GetString(),it->value.GetStringLength());
-  if(!isCompatibleSdkApi(out.sdkApi)) {
-    error = out.id+": unsupported sdk_api '"+(out.sdkApi.empty() ? "missing" : out.sdkApi)+"' (required 4.0)";
-    return false;
-    }
-  if(auto it = doc.FindMember("state_schema"); it != doc.MemberEnd() && it->value.IsUint())
-    out.stateSchema = it->value.GetUint();
-
-  if(auto it = doc.FindMember("dependencies"); it != doc.MemberEnd()) {
-    if(it->value.IsObject()) {
-      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m)
-        out.dependencies.emplace_back(m->name.GetString(), m->name.GetStringLength());
-      } else if(it->value.IsArray()) {
-      readStringArray(doc, "dependencies", out.dependencies);
-      }
-    }
-  readStringArray(doc, "load_after", out.loadAfter);
-  readStringArray(doc, "conflicts", out.conflicts);
-  readStringArray(doc, "permissions", out.permissions);
-  if(!readSafePathArray(doc, "data", out.dataFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "ui", out.uiFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "patches", out.patchFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "scripts", out.scripts, error))
-    return false;
   return true;
   }
 
 bool ContentRegistry::resolveLoadOrder(const std::vector<ModManifest>& mods,
                                        std::vector<ModManifest>& outOrdered,
                                        std::string& error) {
-  outOrdered.clear();
-  std::map<std::string, size_t> byId;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(!isValidNamespace(mods[i].id)) {
-      error = "Invalid mod id: " + mods[i].id;
-      return false;
-      }
-    if(!byId.emplace(mods[i].id, i).second) {
-      error = "Duplicate mod id: " + mods[i].id;
-      return false;
-      }
-    }
-
-  // Check hard dependencies and conflicts.
-  for(const auto& m : mods) {
-    for(const auto& dep : m.dependencies) {
-      if(byId.find(dep) == byId.end()) {
-        error = "Mod '" + m.id + "' requires missing dependency '" + dep + "'";
-        return false;
-        }
-      }
-    for(const auto& c : m.conflicts) {
-      if(byId.find(c) != byId.end()) {
-        error = "Mod '" + m.id + "' conflicts with active mod '" + c + "'";
-        return false;
-        }
-      }
-    }
-
-  // Build directed graph: edge u -> v means u must load before v.
-  std::vector<std::set<size_t>> adj(mods.size());
-  std::vector<size_t> indeg(mods.size(), 0);
-  auto addEdge = [&](size_t u, size_t v) {
-    if(u != v && adj[u].insert(v).second)
-      indeg[v]++;
-    };
-
-  std::optional<size_t> gameIdx;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(mods[i].kind == ModKind::Game) {
-      if(gameIdx.has_value()) {
-        error = "Multiple game packages active simultaneously: '" + mods[*gameIdx].id + "' and '" + mods[i].id + "'";
-        return false;
-        }
-      gameIdx = i;
-      }
-    }
-
-  auto baseIt = byId.find("base_gothic");
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(baseIt != byId.end() && i != baseIt->second)
-      addEdge(baseIt->second, i);
-    if(gameIdx.has_value() && i != *gameIdx)
-      addEdge(*gameIdx, i);
-    for(const auto& dep : mods[i].dependencies)
-      addEdge(byId.at(dep), i);
-    for(const auto& after : mods[i].loadAfter) {
-      if(auto it = byId.find(after); it != byId.end())
-        addEdge(it->second, i);
-      }
-    }
-
-  // Min-heap keyed by mod id for deterministic lexicographical tie-breaking.
-  struct Ready {
-    std::string id;
-    size_t      idx;
-    bool operator>(const Ready& o) const { return id > o.id; }
-    };
-  std::priority_queue<Ready, std::vector<Ready>, std::greater<Ready>> ready;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(indeg[i] == 0)
-      ready.push({mods[i].id, i});
-    }
-
-  while(!ready.empty()) {
-    const auto cur = ready.top();
-    ready.pop();
-    outOrdered.push_back(mods[cur.idx]);
-    for(size_t next : adj[cur.idx]) {
-      if(--indeg[next] == 0)
-        ready.push({mods[next].id, next});
-      }
-    }
-
-  if(outOrdered.size() != mods.size()) {
-    error = "Cyclic mod dependency or load_after ordering detected";
-    outOrdered.clear();
-    return false;
-    }
-  return true;
+  return modkit::resolveLoadOrder(mods, outOrdered, error, "base_gothic");
   }
 
 bool ContentRegistry::registerStockItem(std::string canonicalId, uint32_t fixedId, ItemRecord record, std::string& error) {
