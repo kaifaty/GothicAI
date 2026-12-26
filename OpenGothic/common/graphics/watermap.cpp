@@ -34,8 +34,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view Magic = "GOTHIC-WATERMAP-1\n";
-constexpr size_t IdentityAt = 24, ChecksumAt = 88, SizesAt = 96, Sizes = 5, HeaderSize = SizesAt + Sizes * 8;
+constexpr std::string_view Magic = "GOTHIC-WATERMAP-2\n";
+constexpr size_t IdentityAt = 24, ChecksumAt = 88, SizesAt = 96, Sizes = 9, HeaderSize = SizesAt + Sizes * 8;
 
 constexpr float FlowTileCm  = float(WaterMap::TileSize) * RiverFlow::FlowCellSizeCm;
 // The flow of a cell depends on its neighbours through three erosion and ten diffusion steps. A tile is the
@@ -166,7 +166,7 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
   enum class Kind : uint8_t { Solid, Water, Waterfall };
   std::vector<Kind> kinds(mesh.materials.size(), Kind::Solid);
   std::vector<bool> ocean(mesh.materials.size(), false);
-  bool              any = false;
+  std::vector<WaterBed::Ground> grounds(mesh.materials.size(), WaterBed::Ground::Ignored);
   for(size_t i = 0; i < mesh.materials.size(); ++i) {
     const auto& mat     = mesh.materials[i];
     const bool  isWater = mat.group == asset::MaterialGroup::WATER;
@@ -176,10 +176,9 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
       kinds[i] = Kind::Water;
       ocean[i] = isOceanWater(mat.name, mat.texture, uint8_t(mat.wave_mode));
       }
-    any |= isWater || kinds[i] != Kind::Solid;
+    if(kinds[i] == Kind::Solid)
+      grounds[i] = WaterBed::classify(mat.group, mat.name);
     }
-  if(!any)
-    return;
 
   const size_t count = triangles != nullptr ? triangles->size() : p.material_indices.size();
   const auto   polygon = [&](size_t i) { return triangles != nullptr ? size_t((*triangles)[i]) : i; };
@@ -199,9 +198,13 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
       continue;
     const auto& mat     = mesh.materials[m];
     const bool  isWater = mat.group == asset::MaterialGroup::WATER;
-    if(!isWater && kinds[m] == Kind::Solid)
-      continue;
     const auto a = corner(i, 0), b = corner(i, 1), c = corner(i, 2);
+    if(!isWater && kinds[m] == Kind::Solid) {
+      // The bed of this cell's water can lie in another cell, so all the ground is kept until the world is known.
+      if(grounds[m] != WaterBed::Ground::Ignored && !isHidden(i))
+        solids.push_back({WaterShore::makeTri(a, b, c), grounds[m] == WaterBed::Ground::Support});
+      continue;
+      }
 
     if(isWater) {
       const auto  normal = Tempest::Vec3::crossProduct(b - a, c - a);
@@ -213,6 +216,8 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
         use |= Shore;
       if(normal.y > 0.f)
         use |= Below;
+      if(ocean[m])
+        use |= Ocean;
       if((use & (Swim | Shore)) != 0u) {
         surface.push_back(WaterShore::makeTri(a, b, c));
         uses.push_back(use);
@@ -297,11 +302,12 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
     }
   const auto& s  = map->stats();
   const auto  ms = std::chrono::duration<double,std::milli>(Clock::now() - started).count();
-  char line[240];
+  char line[320];
   std::snprintf(line, sizeof(line),
                 "[water-map] %.*s %s: %zu triangles, shore %zu tiles in %zu blocks, flow %zu tiles in %zu blocks, "
-                "%.1f MB, %.0f ms", int(world.size()), world.data(), s.cacheHit ? "cache" : "built", s.triangles,
-                s.shoreTiles, s.shoreBlocks, s.flowTiles, s.flowBlocks, double(s.bytes) / 1048576.0, ms);
+                "bed %zu sheets, %zu bodies, %zu tiles in %zu blocks, %.1f MB, %.0f ms", int(world.size()), world.data(), s.cacheHit ? "cache" : "built", s.triangles,
+                s.shoreTiles, s.shoreBlocks, s.flowTiles, s.flowBlocks, s.sheets, s.bodies, s.bedTiles, s.bedBlocks,
+                double(s.bytes) / 1048576.0, ms);
   Tempest::Log::i(line);
   return map;
   }
@@ -314,6 +320,7 @@ std::shared_ptr<const WaterMap> WaterMap::build(std::span<const Cell> cells, con
     }
   map->bakeShore(cells);
   map->bakeFlow(cells, currents);
+  map->bakeBed(cells);
   map->finish();
   return map;
   }
@@ -417,6 +424,41 @@ void WaterMap::bakeFlow(std::span<const Cell> cells, const WaterVelocityField* c
       flowTiles.push_back({jobs[n].first.second, jobs[n].first.first, store.add(*done[n])});
   }
 
+void WaterMap::bakeBed(std::span<const Cell> cells) {
+  std::vector<uint32_t> swim;
+  for(size_t i = 0; i < surface.size(); ++i)
+    if((uses[i] & (Swim | Shore)) == (Swim | Shore))
+      swim.push_back(uint32_t(i));
+  const auto groups = WaterBed::split(surface, swim);
+
+  std::vector<WaterBed::Solid> solids;
+  for(const auto& cell : cells)
+    solids.insert(solids.end(), cell.solids.begin(), cell.solids.end());
+  std::vector<WaterBed::Sheet> done(groups.size());
+  forEach(groups.size(), [&](size_t n) {
+    std::vector<WaterShore::Tri> water;
+    bool ocean = false;
+    for(uint32_t id : groups[n]) {
+      water.push_back(surface[id]);
+      ocean |= (uses[id] & Ocean) != 0u;
+      }
+    done[n] = WaterBed::bake(water, solids, ocean);
+    });
+
+  BlockStore store(bedBlocks);
+  for(const auto& sheet : done) {
+    const auto id = uint32_t(sheets.size());
+    sheets.push_back({sheet.cellCm, sheet.area, uint32_t(bedTiles.size()), uint32_t(sheet.tiles.size()),
+                      uint32_t(bodies.size()), uint32_t(sheet.bodies.size())});
+    for(const auto& tile : sheet.tiles)
+      bedTiles.push_back({tile.x, tile.z, tile.base, store.add(tile.block)});
+    for(auto body : sheet.bodies) {
+      body.sheet = id;
+      bodies.push_back(body);
+      }
+    }
+  }
+
 void WaterMap::finish() {
   const auto order = [](const Tile& a, const Tile& b) { return std::tie(a.z, a.x) < std::tie(b.z, b.x); };
   std::sort(shoreTiles.begin(), shoreTiles.end(), order);
@@ -466,7 +508,13 @@ void WaterMap::finish() {
   info.shoreBlocks = shoreBlocks.size();
   info.flowTiles   = flowTiles.size();
   info.flowBlocks  = flowBlocks.size();
-  info.bytes       = surface.size() * (sizeof(surface[0]) + sizeof(uses[0])) +
+  info.sheets      = sheets.size();
+  info.bodies      = bodies.size();
+  info.bedTiles    = bedTiles.size();
+  info.bedBlocks   = bedBlocks.size();
+  info.bedBytes    = sheets.size() * sizeof(Sheet) + bodies.size() * sizeof(WaterBed::Body) +
+                     bedTiles.size() * sizeof(BedTile) + bedBlocks.size() * sizeof(WaterBed::Block);
+  info.bytes       = info.bedBytes + surface.size() * (sizeof(surface[0]) + sizeof(uses[0])) +
                      (shoreTiles.size() + flowTiles.size()) * sizeof(Tile) +
                      shoreBlocks.size() * sizeof(ShoreBlock) + flowBlocks.size() * sizeof(FlowBlock) +
                      (indexStart.size() + indexIds.size()) * sizeof(uint32_t) + indexTop.size() * sizeof(float);
@@ -567,6 +615,39 @@ WaterMap::Current WaterMap::current(float x, float z) const {
   return {RiverFlow::decodeVel(p[0]), RiverFlow::decodeVel(p[1]), float(p[2]) / 255.f, float(p[3]) / 255.f};
   }
 
+std::optional<WaterMap::Ground> WaterMap::ground(float x, float z, float y) const {
+  std::optional<Ground> best;
+  float                 bestOff = std::numeric_limits<float>::infinity();
+  for(const auto& sheet : sheets) {
+    const int32_t cx = tileOf(x, sheet.cellCm), cz = tileOf(z, sheet.cellCm);
+    const int32_t tx = floorDiv(cx, TileSize), tz = floorDiv(cz, TileSize);
+    const auto first = bedTiles.begin() + sheet.firstTile, last = first + sheet.tiles;
+    const auto t = std::lower_bound(first, last, std::pair(tz, tx), [](const BedTile& a, const auto& key) {
+      return std::pair(a.z, a.x) < key;
+      });
+    if(t == last || t->x != tx || t->z != tz)
+      continue;
+    const auto& v = bedBlocks[t->block].cells[size_t(cz - tz * TileSize) * size_t(TileSize) + size_t(cx - tx * TileSize)];
+    if(v.body == 0)
+      continue;
+    Ground g;
+    g.body = sheet.firstBody + v.body - 1u;
+    if(v.level != WaterBed::None)
+      g.level = t->base + float(v.level) * WaterBed::HeightCm;
+    if(v.bed != WaterBed::None)
+      g.bed = t->base + float(v.bed) * WaterBed::HeightCm;
+    g.shoreCm = float(v.shore);
+    g.dirX    = float(v.dirX) / 127.f;
+    g.dirZ    = float(v.dirZ) / 127.f;
+    const float off = std::abs(g.level.value_or(t->base) - y);
+    if(!best || off < bestOff) {
+      best    = g;
+      bestOff = off;
+      }
+    }
+  return best;
+  }
+
 namespace {
 
 // Calls copy(tile, tile cell, window cell, count) for every row of every tile the window touches.
@@ -648,7 +729,8 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
     uint64_t checksum = 0, size[Sizes] = {};
     std::memcpy(&checksum, bytes.data() + ChecksumAt, 8);
     std::memcpy(size, bytes.data() + SizesAt, sizeof(size));
-    constexpr uint64_t each[Sizes] = {sizeof(StoredTri), sizeof(Tile), sizeof(ShoreBlock), sizeof(Tile), sizeof(FlowBlock)};
+    constexpr uint64_t each[Sizes] = {sizeof(StoredTri), sizeof(Tile), sizeof(ShoreBlock), sizeof(Tile), sizeof(FlowBlock),
+                                        sizeof(Sheet), sizeof(WaterBed::Body), sizeof(BedTile), sizeof(WaterBed::Block)};
     uint64_t expected = HeaderSize;
     for(size_t i = 0; i < Sizes; ++i) {
       if(size[i] > bytes.size() / each[i])
@@ -674,12 +756,22 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
     take(map->shoreBlocks, size[2]);
     take(map->flowTiles,   size[3]);
     take(map->flowBlocks,  size[4]);
+    take(map->sheets,      size[5]);
+    take(map->bodies,      size[6]);
+    take(map->bedTiles,    size[7]);
+    take(map->bedBlocks,   size[8]);
     for(const auto& t : map->shoreTiles)
       if(t.block >= map->shoreBlocks.size())
         fail("a tile names a missing block");
     for(const auto& t : map->flowTiles)
       if(t.block >= map->flowBlocks.size())
         fail("a tile names a missing block");
+    for(const auto& t : map->bedTiles)
+      if(t.block >= map->bedBlocks.size())
+        fail("a tile names a missing block");
+    for(const auto& s : map->sheets)
+      if(uint64_t(s.firstTile) + s.tiles > map->bedTiles.size() || uint64_t(s.firstBody) + s.bodies > map->bodies.size())
+        fail("a sheet names missing tiles");
     map->surface.reserve(stored.size());
     map->uses.reserve(stored.size());
     for(const auto& t : stored) {
@@ -719,9 +811,14 @@ void WaterMap::save(const Cache& cache) const {
     put(shoreBlocks);
     put(flowTiles);
     put(flowBlocks);
+    put(sheets);
+    put(bodies);
+    put(bedTiles);
+    put(bedBlocks);
     const auto     id       = identity(cache);
     const uint64_t checksum = CollisionCache::checksum(bytes.data() + HeaderSize, bytes.size() - HeaderSize);
-    const uint64_t size[Sizes] = {stored.size(), shoreTiles.size(), shoreBlocks.size(), flowTiles.size(), flowBlocks.size()};
+    const uint64_t size[Sizes] = {stored.size(), shoreTiles.size(), shoreBlocks.size(), flowTiles.size(), flowBlocks.size(),
+                                  sheets.size(), bodies.size(), bedTiles.size(), bedBlocks.size()};
     std::memcpy(bytes.data(), Magic.data(), Magic.size());
     std::memcpy(bytes.data() + IdentityAt, id.data(), 64);
     std::memcpy(bytes.data() + ChecksumAt, &checksum, 8);
