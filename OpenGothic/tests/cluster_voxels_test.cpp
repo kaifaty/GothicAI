@@ -331,6 +331,29 @@ void testClosedFoliageCoverage() {
     ClusterPages::InPageCluster cl {};
     std::memcpy(&page,bytes.data(),sizeof(page));
     std::memcpy(&cl,bytes.data()+4*page.clusterTableWordOffset,sizeof(cl));
+    {
+      // The sphere at rest must hold every occupied cell without the wind travel of the stored one.
+      std::vector<uint8_t> upload(bytes.begin(),bytes.end());
+      ClusterVoxels::writeRestBounds(upload);
+      ClusterPages::InPageCluster rest {};
+      std::memcpy(&rest,upload.data()+4*page.clusterTableWordOffset,sizeof(rest));
+      const uint32_t bones = rest.bitCounts & 0xFFFFFFu;
+      require((rest.bitCounts>>24u & 1u)!=0u && rest.level()==cl.level() && (bones==(3u|1u<<12u) || bones==(1u|3u<<12u)),
+              "missing bones of the bounds at rest");
+      const float radius = std::bit_cast<float>(rest.qUvOrigin[1])/rest.uvStep;
+      require(radius>0.f && radius*rest.uvStep<cl.bounds.radius,"the bounds at rest must be tighter");
+      for(const auto& b : vc.bricks)
+        for(uint32_t v=0; v<ClusterVoxels::VoxelsPerBrick; ++v)
+          for(uint32_t corner=0; corner<8u && (b.occMask>>v & 1u)!=0u; ++corner) {
+            const uint32_t at[] = {b.bx+(v&3u), b.by+(v>>2u&3u), b.bz+(v>>4u)};
+            float d2 = 0.f;
+            for(uint32_t a=0; a<3u; ++a) {
+              const float d = float(at[a]+(corner>>a&1u)) - 0.5f*float(uint32_t(rest.qUvOrigin[0])>>(8u*a) & 255u);
+              d2 += d*d;
+              }
+            require(d2<=radius*radius*1.0001f,"a cell sticks out of the bounds at rest");
+            }
+    }
     --cl.qUvOrigin[0];
     std::memcpy(bytes.data()+4*page.clusterTableWordOffset,&cl,sizeof(cl));
     require(!ClusterPages::validate(asset),"truncated crown surface accepted");

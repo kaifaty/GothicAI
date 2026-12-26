@@ -81,11 +81,11 @@ bool vsmEntryOverlap(vec4 aabb, const ivec3 page, const ivec2 sz) {
 
 // In the orthographic sun view the wind-expanded sphere projects to a disk.
 // Reject pages touching only a corner of its box, allowing half a texel for rounding.
-bool vsmClusterPageOverlap(vec4 sunAabb, ivec3 page, ivec2 sz, ivec2 pageOrigin, bool treeTriangles) {
+bool vsmClusterPageOverlap(vec4 sunAabb, ivec3 page, ivec2 sz, ivec2 pageOrigin, bool treeTriangles, bool voxels) {
   const vec4 box = vsmPageTableBox(sunAabb, uint(page.z), pageOrigin);
   if(!vsmEntryOverlap(box, page, sz))
     return false;
-  if(!treeTriangles || page.z > 1)
+  if(!voxels && (!treeTriangles || page.z > 1))
     return true;
   const vec2 center = (box.xy + box.zw) * 0.5 - vec2(page.xy);
   const vec2 delta  = center - clamp(center, vec2(0.0), vec2(sz));

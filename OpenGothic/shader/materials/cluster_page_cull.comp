@@ -644,7 +644,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         const ivec2 sz = unpackVsmPageSize(data);
         if(sz == ivec2(0))
           continue;
-        hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxel && (inst.flags & 128u) != 0u);
+        hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxel && (inst.flags & 128u) != 0u, isVoxel);
         if(hit) {
           bin = vsmSunBin(page, sz);
           sunMip = page.z;
