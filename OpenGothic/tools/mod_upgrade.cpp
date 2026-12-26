@@ -8,6 +8,7 @@
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "world/entitysimulation.h"
+#include "world/worldobjects.h"
 #include "worldentities.h"
 
 #include <Tempest/MemReader>
@@ -103,7 +104,7 @@ struct SavedMods final {
   std::vector<modkit::SavedModEntry> mods;
   modkit::ModStateStore              state;
   std::map<std::string, Requirements> components; // by world, in upper case
-  std::map<std::string, std::set<std::string>> mobs; // usable objects of world records, by world in upper case
+  std::map<std::string, std::vector<std::string>> mobs; // usable objects of world records, by world in upper case
 
   explicit SavedMods(const std::vector<uint8_t>& bytes) {
     Tempest::MemReader in(bytes);
@@ -121,18 +122,18 @@ struct SavedMods final {
       ids.push_back(m.id);
     if(!state.load(archive, ids, err))
       throw std::runtime_error(err);
-    constexpr std::string_view Worlds = "worlds/", Components = "/components", Mechanisms = "/mechanisms";
+    constexpr std::string_view Worlds = "worlds/", Components = "/components", EntityIds = "/entity-ids";
     for(const auto& name : archive.entryNames()) {
       const auto world = [&](std::string_view entry) {
         return upper(name.substr(Worlds.size(), name.size() - Worlds.size() - entry.size()));
         };
       if(name.starts_with(Worlds) && name.ends_with(Components))
         components[world(Components)] = WorldEntities::savedComponents(archive, name);
-      if(name.starts_with(Worlds) && name.ends_with(Mechanisms)) {
-        auto& keys = mobs[world(Mechanisms)];
-        for(const auto& key : WorldEntities::savedMechanisms(archive, name))
-          if(key.path.find("/authored/") == key.path.find('/'))
-            keys.insert(key.path);
+      if(name.starts_with(Worlds) && name.ends_with(EntityIds)) {
+        auto& keys = mobs[world(EntityIds)];
+        for(auto& key : WorldObjects::savedInteractives(archive, name))
+          if(key.find("/authored/") == key.find('/'))
+            keys.push_back(std::move(key));
         }
       }
     }
@@ -243,15 +244,17 @@ void checkComponents(const SavedMods& saved, const Session& session, const fs::p
     report.problems.push_back("Components have no migration: an update must keep them as they were.");
   }
 
-// The usable objects of a world's record are saved as a set, and the game refuses a save with another set.
+// The game refuses a save of a world whose record places other usable objects or lists them in another order.
 void checkMobs(const SavedMods& saved, const Session& session, bool withGame, UpgradeReport& report) {
   for(const auto& [world, was] : saved.mobs) {
-    std::set<std::string> now;
+    std::vector<std::string> now;
     for(const auto& [key, mob] : WorldEntities::worldMobs(session.registry, world))
-      now.insert(key.path);
+      now.push_back(key.path);
+    if(was != now && std::ranges::is_permutation(was, now))
+      report.problems.push_back("The game will not load this save: the update lists the mobs of " + world + " in another order");
     const bool known = withGame || session.registry.findWorldByFile(world) != nullptr;
     for(const auto& key : was) {
-      if(now.contains(key))
+      if(std::ranges::find(now, key) != now.end())
         continue;
       if(known)
         report.problems.push_back("The game will not load this save: the update no longer places " + key);
@@ -260,7 +263,7 @@ void checkMobs(const SavedMods& saved, const Session& session, bool withGame, Up
                                "load the save. Name the game with --game to know");
       }
     for(const auto& key : now)
-      if(!was.contains(key))
+      if(std::ranges::find(was, key) == was.end())
         report.problems.push_back("The game will not load this save: " + key + " is new in a world the player has already visited");
     }
   }

@@ -240,9 +240,10 @@ void addCrate(const fs::path& mods) {
   std::ofstream(core / "data/placements.json") <<
     R"({"placements":[{"id":"upgrade_core:crate","kind":"entity","world_id":"meadow.zen","pos":[0,0,0],"components":{"model":"CRATE"}}]})";
   std::ofstream(core / "data/meadow.json") <<
-    R"({"mobs":[{"id":"upgrade_core:press","name":"Press","scheme":"PRESS","visual":"press.glb"}],
+    R"({"mobs":[{"id":"upgrade_core:press","name":"Press","scheme":"PRESS","visual":"press.glb"},
+                {"id":"upgrade_core:well","name":"Well","scheme":"WELL","visual":"well.glb"}],
         "worlds":[{"id":"upgrade_core:meadow","world_file":"meadow.zen","mobs":[
-          {"mob_id":"upgrade_core:press","pos":[300,0,0]},{"mob_id":"upgrade_core:press","pos":[600,0,0]}]}]})";
+          {"mob_id":"upgrade_core:press","pos":[300,0,0]},{"mob_id":"upgrade_core:press","pos":[600,0,0]},{"mob_id":"upgrade_core:well","pos":[0,0,600]}]}]})";
   replace(core / "mod.json", R"("state_schema")", R"("data": ["data/placements.json", "data/meadow.json"], "state_schema")");
   std::ofstream(core / "scripts/main.luau", std::ios::app) << R"(
 components.define("upgrade_core:lock", {version=1, placements={["MEADOW.ZEN/upgrade_core/crate"]={}}, state={open=0},
@@ -286,14 +287,18 @@ std::vector<Update> updates() {
      "", {"standing: none -> 30"}},
     {"mob gone", {}, [](const fs::path& d) {
       replace(d / "upgrade_core/data/meadow.json", R"(,{"mob_id":"upgrade_core:press","pos":[600,0,0]})", ""); },
-     "mechanism", {"no longer places MEADOW.ZEN/authored/upgrade_core:press"}},
+     "World entity count mismatch", {"no longer places MEADOW.ZEN/authored/upgrade_core:press"}},
     {"mob disabled", {}, [](const fs::path& d) {
       replace(d / "upgrade_core/data/meadow.json", R"("scheme")", R"("disabled":true,"scheme")"); },
-     "mechanism", {"no longer places MEADOW.ZEN/authored/upgrade_core:press"}},
+     "World entity count mismatch", {"no longer places MEADOW.ZEN/authored/upgrade_core:press"}},
     {"mob added", {}, [](const fs::path& d) {
       replace(d / "upgrade_core/data/meadow.json", R"("mobs":[
           )", R"("mobs":[{"mob_id":"upgrade_core:press","pos":[900,0,0]},)"); },
-     "mechanism", {"MEADOW.ZEN/authored/upgrade_core:press", " is new in a world"}},
+     "World entity count mismatch", {"MEADOW.ZEN/authored/upgrade_core:press", " is new in a world"}},
+    {"mobs reordered", {}, [](const fs::path& d) {
+      replace(d / "upgrade_core/data/meadow.json", R"({"mob_id":"upgrade_core:press","pos":[600,0,0]},{"mob_id":"upgrade_core:well","pos":[0,0,600]})",
+              R"({"mob_id":"upgrade_core:well","pos":[0,0,600]},{"mob_id":"upgrade_core:press","pos":[600,0,0]})"); },
+     "Interactive placement mismatch", {"the mobs of MEADOW.ZEN in another order"}},
     {"mesh gone", {}, [](const fs::path& d) { fs::remove(d / "upgrade_core/content/meshes/crate.glb"); },
      "asset/meshes/crate.glb", {"asset/meshes/crate.glb"}},
     {"schema zero", [](const fs::path& d) { replace(d / "upgrade_core/mod.json", R"("state_schema": 1)", R"("state_schema": 0)"); },
