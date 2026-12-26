@@ -111,7 +111,8 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
                            ? std::clamp(float(tickCount - elemLastTick) * 0.001f, 0.f, 0.05f) : 0.f;
     elemLastTick = tickCount;
     if(!elemField.empty()) {
-      std::vector<ElementalField::VfxEvent> vfx;
+      auto& vfx = elemVfx;
+      vfx.clear();
       elemField.tick(elemDt, windMs, gpuPfx ? &vfx : nullptr);
       if(gpuPfx) {
         for(const auto& ev : vfx) {
@@ -144,7 +145,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
       if(!elemLights.empty())
         elemLights.clear();
       } else {
-      std::vector<ElementalField::FireLight> fireLights;
+      auto& fireLights = elemFires;
       elemField.collectFireLights(fireLights, float(tickCount) * 0.001f, 8u);
       if(elemLights.size() > fireLights.size())
         elemLights.resize(fireLights.size());

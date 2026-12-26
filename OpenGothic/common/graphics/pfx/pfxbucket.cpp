@@ -235,13 +235,13 @@ size_t PfxBucket::allocBlock() {
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
 
-  for(size_t i=0;i<block.size();++i) {
-    if(!block[i].allocated) {
-      block[i].allocated = true;
-      block[i].timeTotal = 0;
-      block[i].flicker   = 1.f;
-      return i;
-      }
+  const size_t i = freeBlocks.take(block.size(),[&](size_t i){ return !block[i].allocated; });
+  if(i<block.size()) {
+    block[i].allocated = true;
+    block[i].timeTotal = 0;
+    block[i].births    = {};
+    block[i].flicker   = 1.f;
+    return i;
     }
 
   block.emplace_back();
@@ -268,6 +268,7 @@ void PfxBucket::freeBlock(size_t& i) {
   dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
 
   b.allocated = false;
+  freeBlocks.release(i);
   i = size_t(-1);
   }
 
@@ -288,21 +289,20 @@ PfxBucket::Block& PfxBucket::getBlock(PfxSlot& e) {
   }
 
 size_t PfxBucket::allocEmitter() {
-  for(size_t i=0; i<impl.size(); ++i) {
+  const size_t i = freeEmitters.take(impl.size(),[&](size_t i){ return impl[i].st==S_Free; });
+  if(i<impl.size()) {
     auto& b = impl[i];
-    if(b.st==S_Free) {
-      b.st      = S_Inactive;
-      b.flicker = {};
-      // a new flame in an old slot: it has not moved yet and has no air of the last one
-      b.carried = false;
-      b.air     = {};
-      b.airRate = {};
-      b.grownMs = 0;
-      b.spent   = false;
-      b.born    = parent.now;
-      updateTextureDemand(i);
-      return i;
-      }
+    b.st      = S_Inactive;
+    b.flicker = {};
+    // a new flame in an old slot: it has not moved yet and has no air of the last one
+    b.carried = false;
+    b.air     = {};
+    b.airRate = {};
+    b.grownMs = 0;
+    b.spent   = false;
+    b.born    = parent.now;
+    updateTextureDemand(i);
+    return i;
     }
   impl.emplace_back();
   auto& e = impl.back();
@@ -316,15 +316,22 @@ size_t PfxBucket::allocEmitter() {
   return impl.size()-1;
   }
 
+void PfxBucket::releaseEmitter(ImplEmitter& e) {
+  e.st = S_Free;
+  freeEmitters.release(size_t(&e-impl.data()));
+  }
+
 void PfxBucket::freeEmitter(size_t& id) {
   auto& v = impl[id];
   if(v.block!=size_t(-1)) {
     auto& b = getBlock(v);
-    v.st    = b.count==0 ? S_Free : S_Fade;
-    if(b.count==0)
+    v.st    = S_Fade;
+    if(b.count==0) {
       freeBlock(v.block);
+      releaseEmitter(v);
+      }
     } else {
-    v.st    = S_Free;
+    releaseEmitter(v);
     }
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
@@ -566,8 +573,9 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
     }
   }
 
-void PfxBucket::finalize(size_t particle) {
-  particles[particle] = {};
+void PfxBucket::finalize(Block& block, size_t particle) {
+  particles[particle+block.offset] = {};
+  block.births.died(particle,blockSize);
   dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
@@ -582,7 +590,7 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
   if(ps.life<=dt){
     ps.life = 0;
     sys.count--;
-    finalize(particle+sys.offset);
+    finalize(sys,particle);
     return;
     }
 
@@ -620,7 +628,7 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
       parent.landAsked.emplace_back(decl.land,hit);
       if(ps.life==0) {
         sys.count--;
-        finalize(particle+sys.offset);
+        finalize(sys,particle);
         return;
         }
       }
@@ -724,12 +732,12 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
       auto& p = getBlock(emitter);
       for(size_t i=0;i<blockSize;++i)
         if(particles[p.offset+i].life!=0)
-          finalize(p.offset+i);
+          finalize(p,i);
       p.count = 0;
       if(emitter.st==S_Fade || !nearby) {
         freeBlock(emitter.block);
         if(emitter.st==S_Fade) {
-          emitter.st = S_Free;
+          releaseEmitter(emitter);
           updateTextureDemand(size_t(&emitter-impl.data()));
           }
         doShrink = true;
@@ -826,7 +834,7 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
           // free mem
           freeBlock(emitter.block);
           if(emitter.st==S_Fade) {
-            emitter.st = S_Free;
+            releaseEmitter(emitter);
             updateTextureDemand(size_t(&emitter-impl.data()));
             }
           doShrink = true;
@@ -875,7 +883,7 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
         particles[p.offset+i].life = 0;
       p.count = 0;
       freeBlock(emitter.block);
-      emitter.st = S_Free;
+      releaseEmitter(emitter);
       decalSsboDirty = true;
       updateTextureDemand(size_t(&emitter-impl.data()));
       }
@@ -883,23 +891,13 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
   }
 
 void PfxBucket::tickEmit(Block& p, ImplEmitter& emitter, uint64_t emited) {
-  size_t lastI = 0;
-  for(size_t id=1; emited>0; ++id) {
-    const size_t i  = id%blockSize;
-    ParState&    ps = particles[i+p.offset];
-    if(ps.life==0) { // free slot
-      --emited;
-      lastI = i;
-      init(p,emitter,i+p.offset);
-      if(ps.life==0)
-        continue;
-      p.count++;
-      } else {
-      // out of slots
-      if(lastI==i)
-        return;
-      }
-    }
+  p.births.emit(blockSize,emited,
+    [&](size_t i) { return particles[p.offset+i].life!=0; },
+    [&](size_t i) {
+      init(p,emitter,p.offset+i);
+      if(particles[p.offset+i].life!=0)
+        p.count++;
+      });
   }
 
 // RGB9E5: a non-negative HDR colour in 32 bits (unpackRgb9e5 in pfx.vert)

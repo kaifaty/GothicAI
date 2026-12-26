@@ -262,6 +262,9 @@ class WorldView {
     EnvField           envMap;
     uint64_t           elemLastTick = 0u;
     std::vector<LightGroup::Light> elemLights;
+    // the lists of one tick, here only to keep their memory
+    std::vector<ElementalField::VfxEvent>  elemVfx;
+    std::vector<ElementalField::FireLight> elemFires;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     std::vector<WetZones::Zone> wetZones;
