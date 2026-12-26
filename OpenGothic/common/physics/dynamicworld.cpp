@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cassert>
 #include <cstddef>
+#include <iterator>
 #include <unordered_map>
 #include <chrono>
 #include <stdexcept>
@@ -530,20 +531,32 @@ float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3
   // Do not hear through unloaded buildings. Looping sounds retry next tick.
   if(!terrainReady(from,to))
     return 1.f;
-  std::vector<CollisionWorld::QueryResult> hits;
-  world->rayCast(from,to,visualMask | waterMask,true,&hits);
-  const size_t count = hits.size();
+  float hits[16];
+  const size_t count = world->rayCastFractions(from,to,visualMask | waterMask,true,hits);
   if(count<2)
     return 0;
-  if(count>=16)
+  if(count>=std::size(hits))
     return 1;
 
-  std::sort(hits.begin(),hits.end(),[](const auto& a, const auto& b) { return a.fraction<b.fraction; });
   const float tlen = CollisionWorld::toMeters((from-to).length());
   float tr = 1.f;
   for(size_t i=1; i<count; i+=2)
-    tr *= std::exp(-(hits[i].fraction-hits[i-1].fraction)*tlen/3.5f);
+    tr *= std::exp(-(hits[i]-hits[i-1])*tlen/3.5f);
   return std::clamp(1.f-tr, 0.f, 1.f);
+  }
+
+float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to, OcclusionCache& cache) const {
+  // Not an answer about the world: ask again once the terrain is there.
+  if(!terrainReady(from,to))
+    return 1.f;
+  constexpr float move = OcclusionMoveCm*OcclusionMoveCm;
+  const uint64_t landscape = world->landscapeStaticEpoch(), occluders = world->occluderEpoch();
+  if(cache.landscape==landscape && cache.occluders==occluders &&
+     (cache.from-from).quadLength()<=move && (cache.to-to).quadLength()<=move &&
+     !world->overlapsMovedLandscape(from,to,cache.moves))
+    return cache.value;
+  cache = {from,to,landscape,occluders,world->landscapeMoves(),soundOclusion(from,to)};
+  return cache.value;
   }
 
 DynamicWorld::NpcItem DynamicWorld::addGhostObj(const Skeleton* src,bool logical) {
