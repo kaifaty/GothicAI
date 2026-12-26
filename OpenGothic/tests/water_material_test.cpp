@@ -3,6 +3,7 @@
 // and Material::AlphaFunc::Waterfall pipeline predicates. CPU only: no device, no game data.
 #include "graphics/material.h"
 #include "graphics/riverflow.h"
+#include "graphics/watermap.h"
 #include "graphics/watermaterial.h"
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
@@ -11,8 +12,11 @@
 
 #include <rapidjson/document.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -507,12 +511,129 @@ void testWaterVelocityField() {
   fs::remove_all(tmpRoot, ec);
   }
 
+// A river with a boulder and a waterfall, a separate lake and an open sea, on both sides of the world's origin.
+void testWaterMap() {
+  namespace fs = std::filesystem;
+  using namespace RiverFlow;
+  asset::WorldMesh mesh;
+  mesh.materials.resize(5);
+  mesh.materials[0].group = asset::MaterialGroup::WATER;
+  mesh.materials[0].name  = "NW_MISC_SWAMPWATER_01_SEA_01";
+  mesh.materials[1].group = asset::MaterialGroup::WATER;
+  mesh.materials[1].name  = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+  mesh.materials[2].group = asset::MaterialGroup::STONE;
+  mesh.materials[3].group = asset::MaterialGroup::WATER;
+  mesh.materials[3].name  = "DECOR";
+  mesh.materials[3].disable_collision = true;
+  mesh.materials[4].group   = asset::MaterialGroup::WATER;
+  mesh.materials[4].texture = "OWODWFALL_A0.TGA";
+  const auto quad = [&](std::array<asset::Vec3,4> v, uint32_t material, bool up) {
+    const auto i = uint32_t(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), v.begin(), v.end());
+    const std::array<uint32_t,6> order = up ? std::array<uint32_t,6>{i,i+2,i+1,i,i+3,i+2} : std::array<uint32_t,6>{i,i+1,i+2,i,i+2,i+3};
+    mesh.polygons.vertex_indices.insert(mesh.polygons.vertex_indices.end(), order.begin(), order.end());
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), 2, material);
+    };
+  // The vertices run along +X, then +Z: up gives a normal with +Y.
+  quad({{{-9000,900,-700},{3000,300,-700},{3000,300,900},{-9000,900,900}}}, 0, true);     // river
+  quad({{{3000,300,-700},{3100,-600,-700},{3100,-600,900},{3000,300,900}}}, 4, true);     // falling sheet
+  quad({{{-3300,800,-150},{-2900,800,-150},{-2900,800,250},{-3300,800,250}}}, 2, true);   // boulder
+  quad({{{4000,-600,-20000},{30000,-600,-20000},{30000,-600,20000},{4000,-600,20000}}}, 1, true); // sea
+  quad({{{-9000,2000,5000},{-6000,2000,5000},{-6000,2000,8000},{-9000,2000,8000}}}, 0, false); // a face seen from above only
+  quad({{{-2000,1000,5000},{0,1000,5000},{0,1000,7000},{-2000,1000,7000}}}, 3, true);     // water nobody swims in
+
+  std::array<WaterMap::Cell,1> cell;
+  cell[0].add(mesh);
+  const auto map = WaterMap::build(cell, nullptr);
+
+  // Heights.
+  const auto level = [&](float x, float z, float from, bool backfaces=false) { return map->above(x, z, from, 20000.f, backfaces); };
+  require(level(-3000.f, 100.f, 0.f) && std::abs(*level(-3000.f, 100.f, 0.f) - 600.f) < 0.01f, "sloped river height");
+  require(!level(-3000.f, 100.f, 601.f), "no water above the surface");
+  require(!level(-7000.f, 6000.f, 0.f) && level(-7000.f, 6000.f, 0.f, true), "single-sided water needs backfaces");
+  require(!level(-1000.f, 6000.f, 0.f), "disable_collision water is not swimmable");
+  float y = 0.f, d = 0.f;
+  require(map->nearest(-1000.f, 6000.f, 50.f, y, d) && y == 1000.f && d == 0.f, "plants still see it");
+  require(map->nearest(3950.f, 5000.f, 100.f, y, d) && y == -600.f && std::abs(d - 50.f) < 0.01f, "distance to the sea");
+  require(map->mayMeet(-3000.f, 100.f, 0.f) && !map->mayMeet(-3000.f, 100.f, 1000.f) && !map->mayMeet(-1000.f, 60000.f, 0.f),
+          "coarse water test");
+  require(std::abs(map->height(-6000.f, 0.f) - 750.f) < 3.f && map->height(-6000.f, 3000.f) == EmptyWaterY, "height grid");
+  require(map->current(-6000.f, 0.f).vx > 0.5f && map->current(-6000.f, 0.f).openWater > 0.9f, "river current runs downhill");
+  require(map->current(20000.f, 0.f).vx == 0.f && map->current(-3100.f, 50.f).openWater == 0.f, "calm sea and a boulder");
+  require(map->stats().flowBlocks < map->stats().flowTiles && map->stats().shoreBlocks < map->stats().shoreTiles,
+          "equal sea tiles share a block");
+
+  // The windows are the rasterisers' output, away from the edge where a window used to cut the flow.
+  std::vector<WaterShore::Tri> shore;
+  for(size_t i=0; i<map->triangles().size(); ++i)
+    if(map->triangleUses()[i] & WaterMap::Shore)
+      shore.push_back(map->triangles()[i]);
+  std::vector<Tri> flow;
+  std::vector<ObstacleTri> rocks;
+  for(size_t i=0; i<mesh.polygons.material_indices.size(); ++i) {
+    const auto m = mesh.polygons.material_indices[i];
+    const auto v = [&](size_t k) { const auto& p = mesh.vertices[mesh.polygons.vertex_indices[i*3+k]]; return Tempest::Vec3(p.x,p.y,p.z); };
+    const auto t = makeWaterTri(v(0), v(1), v(2), {}, {}, {}, {}, m==1, m==4);
+    if(m!=2) {
+      flow.push_back(t);
+      continue;
+      }
+    ObstacleTri o;
+    for(size_t k=0; k<3; ++k) { o.x[k]=v(k).x; o.y[k]=v(k).y; o.z[k]=v(k).z; }
+    o.minX=t.minX; o.maxX=t.maxX; o.minY=t.minY; o.maxY=t.maxY; o.minZ=t.minZ; o.maxZ=t.maxZ;
+    rocks.push_back(o);
+    }
+  for(const auto& camera : {Tempest::Vec2(0,0), Tempest::Vec2(-3111,87), Tempest::Vec2(4777,-6123), Tempest::Vec2(-7000,6000)}) {
+    float ox=0, oz=0;
+    std::vector<float> expected, got;
+    WaterShore::snapOrigin(camera.x, camera.y, ox, oz);
+    const bool any = WaterShore::rasterize(shore, ox, oz, expected);
+    require(map->shoreWindow(ox, oz, got) == any && got == expected, "shore window equals the rasteriser");
+    std::vector<uint8_t> pixels, mapPixels;
+    std::vector<float>   heights, mapHeights;
+    snapFlowOrigin(camera.x, camera.y, ox, oz);
+    const bool wet = rasterizeFlowField(flow, rocks, ox, oz, pixels, heights);
+    require(map->flowWindow(ox, oz, mapPixels, mapHeights) == wet && mapHeights == heights, "flow window heights equal the rasteriser");
+    for(int z=14; z<FlowGridSize-14; ++z) {
+      const size_t row = (size_t(z)*size_t(FlowGridSize)+14u)*4u, size = size_t(FlowGridSize-28)*4u;
+      require(std::memcmp(pixels.data()+row, mapPixels.data()+row, size)==0, "flow window equals the rasteriser");
+      }
+    }
+  std::vector<float> none;
+  require(!map->shoreWindow(-60000.f, -60000.f, none), "a dry window is empty");
+
+  // The derived file.
+  const auto root = fs::temp_directory_path()/"gothic_water_map_unit_test";
+  fs::remove_all(root);
+  const WaterMap::Cache cache{root, "0a", "TEST", "content"};
+  require(WaterMap::read(cache) == nullptr, "missing file is a miss");
+  map->save(cache);
+  const auto copy = WaterMap::read(cache);
+  require(copy && copy->stats().cacheHit && copy->triangleUses() == map->triangleUses() && copy->triangles() == map->triangles(),
+          "cached triangles");
+  std::vector<uint8_t> a, b;
+  std::vector<float>   ha, hb;
+  require(copy->flowWindow(-4800.f, -4800.f, a, ha) && map->flowWindow(-4800.f, -4800.f, b, hb) && a == b && ha == hb, "cached flow");
+  require(WaterMap::read({root, "0a", "TEST", "other content"}) == nullptr, "other content is a miss");
+  const auto file = root/"derived"/"0a"/"TEST.water";
+  {
+  std::fstream io(file, std::ios::in | std::ios::out | std::ios::binary);
+  io.seekp(400);
+  io.put(char(0x5a));
+  }
+  require(WaterMap::read(cache) == nullptr, "a damaged file is a miss");
+  fs::resize_file(file, 90);
+  require(WaterMap::read(cache) == nullptr, "a truncated file is a miss");
+  fs::remove_all(root);
+  }
+
 int main() {
   try {
     testParsing();
     testGpuPackAndSwitch();
     testWaterfallMaterialContract();
     testWaterVelocityField();
+    testWaterMap();
     std::cout << "water_material_test: " << assertions << " assertions passed\n";
     return 0;
     }

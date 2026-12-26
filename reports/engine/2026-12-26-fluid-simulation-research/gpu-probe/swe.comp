@@ -1,0 +1,181 @@
+#version 460
+// Trial shallow-water solver, one step = VEL + LIM + DEPTH, then SURF once per frame.
+// Staggered grid: uv.x is the velocity through the left face of a cell, uv.y through its near-Z face.
+// WINDOW adds what a camera-following window needs: toroidal addressing and an edge that
+// relaxes to the baked map. Without it the grid is fixed and matches the NumPy probe.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 origin;   // WINDOW: toroidal offset
+  float dt, dx;
+  float hMax;     // depth used by the flux, limits the wave speed
+  float vMax;
+  float manning2; // Manning n squared
+  float srcRate;  // m/s of water added in source cells
+  float relax;    // WINDOW: share per step at the very edge
+  float pad;
+  } push;
+
+layout(binding = 0) uniform sampler2D texH;
+layout(binding = 1) uniform sampler2D texUV;
+layout(binding = 2) uniform sampler2D texBed;
+layout(binding = 3) uniform sampler2D texRest; // depth, velocity xz, source mask
+layout(binding = 4) uniform sampler2D texK;
+layout(binding = 5) uniform sampler2D texSurf;
+
+#if defined(VEL)
+layout(binding = 6, UV_FORMAT) uniform writeonly image2D outUV;
+#elif defined(LIM)
+layout(binding = 6, r16f)      uniform writeonly image2D outK;
+#elif defined(DEPTH)
+layout(binding = 6, r32f)      uniform writeonly image2D outH;
+#elif defined(SURF)
+layout(binding = 6, rgba16f)   uniform writeonly image2D outSurf;
+#endif
+
+const float G = 9.81, EPS = 1e-3;
+const ivec2 ex = ivec2(1,0), ey = ivec2(0,1);
+
+ivec2 at(ivec2 p) {
+  p = clamp(p, ivec2(0), push.size-1);
+#if defined(WINDOW)
+  p = (p + push.origin) & (push.size-1);
+#endif
+  return p;
+  }
+float H(ivec2 p)   { return texelFetch(texH,   at(p), 0).r; }
+float Bed(ivec2 p) { return texelFetch(texBed, at(p), 0).r; }
+vec2  UV(ivec2 p) {
+  if(any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,push.size)))
+    return vec2(0);
+  return texelFetch(texUV, at(p), 0).rg;
+  }
+float edgeK(ivec2 p) {
+  const ivec2 e = min(p, push.size-1-p);
+  return 1.0 - smoothstep(0.0, 16.0, float(min(e.x,e.y)));
+  }
+
+#if defined(VEL)
+// every face the advection below reads
+const ivec2 ST[17] = ivec2[17](
+  ivec2(0,-2), ivec2(1,-2), ivec2(-1,-1), ivec2(0,-1), ivec2(1,-1), ivec2(2,-1), ivec2(-2,0), ivec2(-1,0), ivec2(0,0), ivec2(1,0), ivec2(2,0), ivec2(-2,1), ivec2(-1,1), ivec2(0,1), ivec2(1,1), ivec2(-1,2), ivec2(0,2));
+vec2 v[25];
+int  id(int x, int y)  { return (y+2)*5 + x+2; }
+vec2 C(int x, int y) {
+  return 0.5*(v[id(x,y)] + vec2(v[id(x+1,y)].x, v[id(x,y+1)].y));
+  }
+vec2 advect(int x, int y) {
+  const vec2 c  = C(x,y);
+  const vec2 dX = c.x>0 ? c - C(x-1,y) : C(x+1,y) - c;
+  const vec2 dZ = c.y>0 ? c - C(x,y-1) : C(x,y+1) - c;
+  return -(c.x*dX + c.y*dZ)*(push.dt/push.dx);
+  }
+float face(float vel, float hA, float hB, float bA, float bB) {
+  // A is behind the face, B is in front of it
+  vel -= G*push.dt/push.dx*((bB+hB)-(bA+hA));
+  const float hu = vel>0 ? hA : hB;
+  if(hu<=EPS || (hA<=EPS && bA>bB+hB) || (hB<=EPS && bB>bA+hA))
+    return 0;
+  vel /= 1.0 + push.dt*G*push.manning2*abs(vel)/pow(max(hu,0.02), 4.0/3.0);
+  return clamp(vel, -push.vMax, push.vMax);
+  }
+void main() {
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(p,push.size)))
+    return;
+  const float h0=H(p), hx=H(p-ex), hy=H(p-ey);
+  vec2 r = vec2(0);
+  // Dry neighbourhoods keep zero velocity and skip the wide stencil
+  if(max(h0,max(hx,hy))>EPS) {
+    for(int i=0;i<17;++i)
+      v[id(ST[i].x,ST[i].y)] = UV(p+ST[i]);
+    const vec2  a0 = advect(0,0);
+    const vec2  a  = vec2(a0.x+advect(-1,0).x, a0.y+advect(0,-1).y)*0.5;
+    const float b0 = Bed(p);
+    r = v[id(0,0)] + a;
+    r.x = face(r.x, hx, h0, Bed(p-ex), b0);
+    r.y = face(r.y, hy, h0, Bed(p-ey), b0);
+    }
+#if defined(WINDOW)
+  const float k = edgeK(p);
+  if(k>0)
+    r = mix(r, texelFetch(texRest, at(p), 0).yz, k*push.relax);
+#endif
+  if(p.x==0) r.x = 0;
+  if(p.y==0) r.y = 0;
+  imageStore(outUV, at(p), vec4(r,0,0));
+  }
+#endif
+
+#if defined(LIM) || defined(DEPTH)
+float donor(float vel, float hA, float hB) { return vel*min(vel>0 ? hA : hB, push.hMax); }
+#endif
+
+#if defined(LIM)
+void main() {
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(p,push.size)))
+    return;
+  const float h = H(p);
+  float k = 1;
+  if(h>0) {
+    const vec2  u0 = UV(p);
+    const float uR = UV(p+ex).x, uF = UV(p+ey).y;
+    // only outflow counts, so the donor is always this cell
+    const float o  = (max(uR,0)+max(uF,0)-min(u0.x,0)-min(u0.y,0))*min(h,push.hMax)*push.dt/push.dx;
+    if(o>h)
+      k = h/o*0.999; // rounding to 16 bits must not let more water out than there is
+    }
+  imageStore(outK, at(p), vec4(k,0,0,0));
+  }
+#endif
+
+#if defined(DEPTH)
+float K(ivec2 p) { return texelFetch(texK, at(p), 0).r; }
+void main() {
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(p,push.size)))
+    return;
+  const float h=H(p), hl=H(p-ex), hr=H(p+ex), hn=H(p-ey), hf=H(p+ey);
+  const vec2  u0 = UV(p);
+  const float uR = UV(p+ex).x, uF = UV(p+ey).y;
+  const float k  = K(p);
+  const float fl = donor(u0.x,hl,h)*(u0.x>0 ? K(p-ex) : k);
+  const float fr = donor(uR,  h,hr)*(uR  >0 ? k : K(p+ex));
+  const float fn = donor(u0.y,hn,h)*(u0.y>0 ? K(p-ey) : k);
+  const float ff = donor(uF,  h,hf)*(uF  >0 ? k : K(p+ey));
+  const vec4  rest = texelFetch(texRest, at(p), 0);
+  float r = max(h - push.dt/push.dx*(fr-fl+ff-fn), 0) + rest.a*push.srcRate*push.dt;
+#if defined(WINDOW)
+  r = mix(r, rest.x, edgeK(p)*push.relax);
+#else
+  if(any(equal(p,ivec2(0))) || any(equal(p,push.size-1)))
+    r = 0; // open edge, same as the NumPy probe
+#endif
+  imageStore(outH, at(p), vec4(r,0,0,0));
+  }
+#endif
+
+#if defined(SURF)
+// What the renderer reads: normal xz, foam, wetness
+void main() {
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(p,push.size)))
+    return;
+  const float h=H(p), b=Bed(p), e=h+b;
+  const float hl=H(p-ex), hr=H(p+ex), hn=H(p-ey), hf=H(p+ey);
+  const float el = hl>EPS ? hl+Bed(p-ex) : e, er = hr>EPS ? hr+Bed(p+ex) : e;
+  const float en = hn>EPS ? hn+Bed(p-ey) : e, ef = hf>EPS ? hf+Bed(p+ey) : e;
+  const vec2  u0 = UV(p), u1 = vec2(UV(p+ex).x, UV(p+ey).y), c = 0.5*(u0+u1);
+  const vec2  grad = vec2(er-el, ef-en)/(2.0*push.dx);
+  const vec2  back = (vec2(at(p))+0.5 - c*push.dt/push.dx)/vec2(push.size);
+  const vec2  old  = textureLod(texSurf, back, 0).ba;
+  const float conv = max(-(u1.x-u0.x+u1.y-u0.y)/push.dx, 0);
+  const float born = h>EPS ? clamp(conv*0.35 + max(length(grad)-0.25,0)*2.0, 0, 1) : 0;
+  const float foam = h>EPS ? max(old.x*exp(-0.5*push.dt), born) : 0;
+  const float wet  = h>EPS ? 1 : max(old.y-push.dt/40.0, 0);
+  const vec3  n    = normalize(vec3(-grad.x, 1, -grad.y));
+  imageStore(outSurf, at(p), vec4(n.xz, foam, wet));
+  }
+#endif

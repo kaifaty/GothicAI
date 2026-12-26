@@ -51,7 +51,6 @@ class TerrainWindow final {
     bool covers(ChunkId lo,ChunkId hi) const;
     bool coversObjects(ChunkId lo,ChunkId hi) const;
     uint32_t sourceTriangle(uint32_t local,bool water) const;
-    bool mayHitWater(float x,float z,float minY) const;
     void reset();
     Stats stats() const;
     std::string error() const;

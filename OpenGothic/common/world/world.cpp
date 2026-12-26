@@ -16,7 +16,7 @@
 #include "graphics/grass/grassfield.h"
 #include "graphics/landscapestart.h"
 #include "graphics/mesh/submesh/packedmesh.h"
-#include "graphics/riverflow.h"
+#include "graphics/watermap.h"
 #include "graphics/waterfallstream.h"
 #include "graphics/worldview.h"
 #include "loadprobe.h"
@@ -170,6 +170,23 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         });
       }
 
+    const auto currents=WaterVelocityField::load(Resources::worldOverrideDir(wname));
+    double probeWaterMs = 0;
+    auto waterFut = std::async(probeLaunch, [&]() -> std::shared_ptr<const WaterMap> {
+      Workers::setThreadName("Loading: water thread");
+      const auto t = LoadProbe::now();
+      try {
+        auto water = WaterMap::load(wname,chunks,worldMesh,currents.get());
+        probeWaterMs = LoadProbe::msSince(t);
+        return water;
+        }
+      catch(const std::exception& e) {
+        // Swimming then asks the collision; the shore band and river flow stay off.
+        Tempest::Log::e("[water-map] ",std::string(wname),": ",e.what());
+        }
+      return nullptr;
+      });
+
     loadProgress(30);
 
     {
@@ -214,13 +231,18 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     wdynamic->setPhysicsNoiseEnabled(Settings::physicsFlags().physicsNoise);
     wdynamic->setDestructionEnabled(Settings::physicsFlags().destruction);
     wdynamic->setBuoyancyEnabled(Settings::physicsFlags().buoyancy);
-    const auto waterDir = Resources::worldOverrideDir(wname);
-    auto currents=WaterVelocityField::load(waterDir);
     wdynamic->setWaterVelocityField(currents);
+    {
+    const auto waited=LoadProbe::now();
+    auto water=waterFut.get();
+    if(LoadProbe::enabled())
+      LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
     if(wview)
-      wview->rivers().setCurrents(std::move(currents));
+      wview->setWaterMap(water);
+    wdynamic->setWaterMap(std::move(water));
+    }
     auto streams = std::make_shared<WaterfallStream>();
-    streams->load(waterDir);
+    streams->load(Resources::worldOverrideDir(wname));
     if(!streams->empty()) {
       wdynamic->collision().setStreams(streams);
       if(wview)

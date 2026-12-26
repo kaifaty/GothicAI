@@ -14,11 +14,13 @@
 
 #include "commandline.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/watermap.h"
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/physicvbo.h"
 #include "physics/staticcollision.h"
 #include "physics/terrainqueries.h"
+#include "physics/watervelocityfield.h"
 #include "world/wayheights.h"
 #include "world/world.h"
 #include "world/waypoint.h"
@@ -1274,6 +1276,123 @@ struct WorldCollisionChunksContract {
                 hits[1],stitched.rays.size()-stitched.grid,sectors);
     }
 
+  // Every swimmable triangle of the map: its centre and points towards its corners, from 30 cm above the surface
+  // down to 20 m below it. collision answers with its own upward ray.
+  static void waterHeight(const char* name, const std::shared_ptr<const WaterMap>& map, const asset::WorldMesh& collision,
+                          float tolerance, const std::shared_ptr<const WaterVelocityField>& currents = nullptr) {
+    DynamicWorld ray(nullptr,collision), mapped(nullptr,collision);
+    ray.setWaterVelocityField(currents);
+    mapped.setWaterVelocityField(currents);
+    mapped.setWaterMap(map);
+    std::vector<Tempest::Vec3> points;
+    for(size_t i=0;i<map->triangles().size();++i) {
+      if((map->triangleUses()[i] & WaterMap::Swim)==0)
+        continue;
+      const auto& t = map->triangles()[i];
+      const Tempest::Vec3 centre((t.x[0]+t.x[1]+t.x[2])/3.f,(t.y[0]+t.y[1]+t.y[2])/3.f,(t.z[0]+t.z[1]+t.z[2])/3.f);
+      for(int k=0;k<4;++k) {
+        const auto p = k==3 ? centre : centre+(Tempest::Vec3(t.x[k],t.y[k],t.z[k])-centre)*0.7f;
+        for(float down:{-30.f,1.f,120.f,2000.f})
+          points.push_back(p-Tempest::Vec3(0,down,0));
+        }
+      }
+    std::vector<DynamicWorld::RayWaterResult> expected, got;
+    auto start = Clock::now();
+    for(const auto& p:points) expected.push_back(ray.waterRay(p,0));
+    const auto rayMs = ms(start,Clock::now());
+    start = Clock::now();
+    for(const auto& p:points) got.push_back(mapped.waterRay(p,0));
+    const auto mapMs = ms(start,Clock::now());
+    size_t wet = 0, missing = 0, extra = 0, shown = 0;
+    float worst = 0;
+    for(size_t i=0;i<points.size();++i) {
+      const auto &a = expected[i], &b = got[i];
+      const float off = a.hasCol && b.hasCol ? std::abs(a.wdepth-b.wdepth) : 0.f;
+      wet     += a.hasCol;
+      missing += a.hasCol && !b.hasCol;
+      extra   += !a.hasCol && b.hasCol;
+      worst    = std::max(worst,off);
+      if((a.hasCol!=b.hasCol || off>tolerance) && shown++<12)
+        std::printf("  differs at %.2f %.2f %.2f: ray %d %.2f, map %d %.2f\n",double(points[i].x),double(points[i].y),
+                    double(points[i].z),int(a.hasCol),double(a.wdepth),int(b.hasCol),double(b.wdepth));
+      }
+    const auto count = double(points.size());
+    std::printf("%s water height: %zu queries, %zu wet, worst %.4f cm, %zu missing, %zu extra; ray %.2f us, map %.2f us each\n",
+                name,points.size(),wet,double(worst),missing,extra,rayMs*1000/count,mapMs*1000/count);
+    std::fflush(stdout);
+    require(wet>1000 && worst<=tolerance,std::string(name)+": the water map's height differs from the collision ray");
+    require((missing+extra)*10000<=points.size(),std::string(name)+": the water map disagrees with the collision about where water is");
+    }
+
+  // The world's water map against the collision's own upward ray and against the rasterisers it replaces.
+  static std::shared_ptr<const WaterMap> waterMap(const char* name, const Loaded& loaded,
+                                                  const std::shared_ptr<const WaterVelocityField>& currents = nullptr) {
+    const auto lists = chunkTriangleLists(loaded.landscape,loaded.table);
+    std::vector<WaterMap::Cell> cells(lists.size());
+    const auto started = Clock::now();
+    for(size_t i=0;i<cells.size();++i) {
+      const std::span<const uint32_t> list(lists[i]);
+      cells[i].add(loaded.landscape,&list);
+      }
+    const auto map = WaterMap::build(cells,currents.get());
+    const auto& s = map->stats();
+    std::printf("%s water map: %.0f ms, %zu triangles, shore %zu tiles in %zu blocks, flow %zu tiles in %zu blocks, %zu bytes\n",
+                name,ms(started,Clock::now()),s.triangles,s.shoreTiles,s.shoreBlocks,s.flowTiles,s.flowBlocks,s.bytes);
+
+    waterHeight(name,map,loaded.landscape,1.f,currents);
+
+    // The windows the game used to rasterise from its loaded chunks.
+    std::vector<WaterShore::Tri> shore;
+    for(size_t i=0;i<map->triangles().size();++i)
+      if(map->triangleUses()[i] & WaterMap::Shore)
+        shore.push_back(map->triangles()[i]);
+    const size_t step = std::max<size_t>(1,shore.size()/150);
+    size_t windows = 0;
+    for(size_t i=0;i<shore.size();i+=step,++windows) {
+      float ox=0, oz=0;
+      std::vector<float> a, b;
+      WaterShore::snapOrigin(shore[i].x[0]+731.f,shore[i].z[0]-419.f,ox,oz);
+      WaterShore::rasterize(shore,ox,oz,a);
+      map->shoreWindow(ox,oz,b);
+      require(a==b,std::string(name)+": a shore window differs from the rasteriser");
+      }
+    std::printf("%s shore: %zu windows identical to the rasteriser\n",name,windows);
+
+    // The river window too, except its outer 14 cells, where the window's edge used to cut erosion and diffusion.
+    std::vector<RiverFlow::Tri>         flow;
+    std::vector<RiverFlow::ObstacleTri> obstacles;
+    for(const auto& cell:cells) {
+      flow.insert(flow.end(),cell.flowTriangles().begin(),cell.flowTriangles().end());
+      obstacles.insert(obstacles.end(),cell.flowObstacles().begin(),cell.flowObstacles().end());
+      }
+    constexpr int size = RiverFlow::FlowGridSize, edge = 14;
+    const size_t flowStep = std::max<size_t>(1,flow.size()/150);
+    size_t edgeCells = 0;
+    windows = 0;
+    for(size_t i=0;i<flow.size();i+=flowStep,++windows) {
+      float ox=0, oz=0;
+      std::vector<uint8_t> a, b;
+      std::vector<float>   ha, hb;
+      RiverFlow::snapFlowOrigin(flow[i].x[0]+731.f,flow[i].z[0]-419.f,ox,oz);
+      const bool wet = RiverFlow::rasterizeFlowField(flow,obstacles,ox,oz,a,ha,currents.get());
+      require(map->flowWindow(ox,oz,b,hb)==wet,std::string(name)+": the map and the rasteriser disagree about a river window");
+      if(!wet)
+        continue;
+      require(ha==hb,std::string(name)+": a river window's height differs from the rasteriser");
+      for(int z=0;z<size;++z)
+        for(int x=0;x<size;++x) {
+          const size_t at = (size_t(z)*size_t(size)+size_t(x))*4u;
+          if(std::equal(a.begin()+std::ptrdiff_t(at),a.begin()+std::ptrdiff_t(at+4),b.begin()+std::ptrdiff_t(at)))
+            continue;
+          require(x<edge || z<edge || x>=size-edge || z>=size-edge,std::string(name)+": the current differs inside a river window");
+          ++edgeCells;
+          }
+      }
+    std::printf("%s current: %zu windows identical to the rasteriser inside the outer %d cells, %zu edge cells differ\n",
+                name,windows,edge,edgeCells);
+    return map;
+    }
+
   static void newWorld(const fs::path& root, const fs::path& world) {
     const auto scratch = root/"NEWWORLD";
     const auto inBase = cookedFiles(world);
@@ -1285,14 +1404,22 @@ struct WorldCollisionChunksContract {
     require(cookedFiles(world)==inBase,"the base must not be written");
     const auto loaded = expectEqual("base NEWWORLD",scratch);
     compare(loaded);
+    const auto water = waterMap("NEWWORLD",loaded);
     for(bool simplify:{false,true}) {
       CollisionBuildOptions options;
       options.simplify=simplify;
       const auto cooked=cookCollisionBundle(scratch,{},{},options);
-      checkPages(loaded,cooked,CollisionBundle::read(scratch/wcol::FileName).toWorldMesh());
+      const auto bundle=CollisionBundle::read(scratch/wcol::FileName).toWorldMesh();
+      waterHeight(simplify ? "NEWWORLD simplified collision" : "NEWWORLD cooked collision",water,bundle,1.f);
+      checkPages(loaded,cooked,bundle);
       if(!simplify)
         movingNewWorld(loaded);
       }
+    }
+
+  // The water the player meets: the content directory's cells and authored currents over the base.
+  static void contentWater(const fs::path& world, const fs::path& content) {
+    waterMap("NEWWORLD with content",load(world,content),WaterVelocityField::load(content));
     }
   };
 
@@ -1320,6 +1447,8 @@ int main(int argc, char** argv) {
     const auto base = Resources::worldBaseDir("NEWWORLD.ZEN");
     require(!base.empty() && fs::exists(base/"world.json"),"the base has no NEWWORLD");
     WorldCollisionChunksContract::newWorld(temporary.path,base);
+    if(const auto content = Resources::worldOverrideDir("NEWWORLD.ZEN"); fs::is_directory(content/"chunks"))
+      WorldCollisionChunksContract::contentWater(base,content);
     std::puts("World collision from chunk records contract passed");
     return EXIT_SUCCESS;
     }

@@ -15,7 +15,8 @@ set(PLACED_CENSUS_BUILDER_INPUTS
   common/physics/terrainwindow.h
   common/physics/terrainobjects.cpp
   common/physics/terrainobjects.h
-  common/physics/watergrid.h
+  common/graphics/watermap.cpp
+  common/graphics/watermap.h
   common/physics/worldcollisionpages.cpp
   common/physics/worldcollisionpages.h
   common/physics/physics.h

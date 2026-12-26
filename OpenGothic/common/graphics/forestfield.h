@@ -11,7 +11,7 @@
 
 #include "graphics/meshobjects.h"
 
-class WaterShore;
+class WaterMap;
 
 // World-space forest undergrowth planner & spatial deconfliction (platform layer).
 //
@@ -24,7 +24,7 @@ class WaterShore;
 // adopts non-colliding (`!cd_static`) legacy undergrowth vobs as oriented-ellipse habitat zones, hides
 // their legacy flat-card meshes, and scatters individual 3D bushes, ferns, and meadow clumps across all
 // neighboring habitats simultaneously using a 3-layer world-space 2D spatial-hash circle packer:
-//   - Layer 1: hard obstacles (tree trunks & stumps, water bodies from WaterShore, steep cliffs)
+//   - Layer 1: hard obstacles (tree trunks & stumps, water bodies from WaterMap, steep cliffs)
 //   - Layer 2: woody shrubs & saplings reserving full branch reach + FoliageAuto wind sway margin
 //   - Layer 3: woodland ferns, bracken & meadow grass/herb tufts grounded to exact terrain slope
 //
@@ -142,7 +142,7 @@ class ForestField final {
     void dropObstacle(const void* owner);
 
     // Main-thread synchronization: reconciles original visibility & spawned instances when dirty.
-    void update(const WaterShore& shore, MeshObjects& objGroup,
+    void update(const WaterMap* water, MeshObjects& objGroup,
                 const GroundQueryFn& groundQuery, bool foliageAutoEnabled);
     void clear();
 
@@ -169,7 +169,6 @@ class ForestField final {
     uint64_t                     dataEpoch = 0u;
 
     uint64_t                     builtEpoch    = 0u;
-    uint64_t                     builtShoreVer = uint64_t(-1);
     uint64_t                     builtGeomSig  = 0u;
     bool                         builtActive   = false;
     bool                         packChecked   = false;

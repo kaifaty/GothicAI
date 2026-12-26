@@ -1,10 +1,10 @@
 #include "dynamicworld_internal.h"
 #include "settings.h"
 #include "terrainqueries.h"
-#include "watergrid.h"
 
 #include "collisionworld.h"
 #include "graphics/waterfallstream.h"
+#include "graphics/watermap.h"
 #include "physicmeshshape.h"
 #include "physicvbo.h"
 #include "ragdoll.h"
@@ -197,7 +197,6 @@ struct DynamicWorld::WorldBodies {
   std::unique_ptr<CollisionWorld::CollisionBody> landscape;
   std::unique_ptr<CollisionWorld::CollisionBody> water;
   std::unique_ptr<CollisionWorld::CollisionBody> originalCloth;
-  WaterGrid                                     waterGrid;
   bool                                          windSettingsDirty = true;
   uint64_t                                      windPeriodMs = 0;
   bool                                          windEnabled = false;
@@ -232,8 +231,7 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
     // usually above water. Only solids can separate an underwater body from
     // the lake above a cave; the body's own movable query mesh cannot.
     constexpr uint32_t solids=(1u<<C_Landscape)|(1u<<C_Object);
-    const auto water=implWaterRay(center,center+Tempest::Vec3(0,worldHeight,0),
-                                 std::max(0.f,center.y-bottom)+.1f,solids);
+    const auto water=implWaterRay(center,std::max(0.f,center.y-bottom)+.1f,solids);
     surface=water.wdepth;
     if(water.hasCol)
       surface+=waveHeight({center.x,surface,center.z});
@@ -279,8 +277,6 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
 
   if(statics->waterShape!=nullptr) {
     bodies->water = world->addCollisionBody(statics->waterShape,mt,0,C_Water,false,true,statics->water.get());
-    if(statics->water!=nullptr)
-      bodies->waterGrid.build(*statics->water);
     JPH::Vec3 min, max;
     bodies->water->getAabb(min,max);
     bbox[0] = JPH::Vec3::sMin(bbox[0],min);
@@ -330,8 +326,7 @@ void TerrainQueries::reportStartup(DynamicWorld& scene) {
       objects+=rayBytes(*body->mesh);
     }
   const auto& data=*scene.statics;
-  size_t bytes=data.vertices.capacity()*sizeof(JPH::Vec3)+rayBytes(*data.land)+rayBytes(*data.water)
-               +scene.bodies->waterGrid.maxY.capacity()*sizeof(float);
+  size_t bytes=data.vertices.capacity()*sizeof(JPH::Vec3)+rayBytes(*data.land)+rayBytes(*data.water);
   if(data.landShape)  bytes+=data.landShape->GetStatsRecursive(visited).mSizeBytes;
   if(data.waterShape) bytes+=data.waterShape->GetStatsRecursive(visited).mSizeBytes;
   Tempest::Log::i("[physics-memory] objects=",objects," resident_surface=",bytes," bodies=",scene.world->bodyCount());
@@ -341,7 +336,6 @@ void TerrainQueries::releaseStartup() {
   auto& bodies=*scene->bodies;
   bodies.landscape.reset();
   bodies.water.reset();
-  bodies.waterGrid={};
   auto& data=*scene->statics;
   data.landShape=nullptr;
   data.waterShape=nullptr;
@@ -413,36 +407,33 @@ DynamicWorld::RayLandResult DynamicWorld::sweep(const Tempest::Vec3& from, const
 DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, float stepHeight, QuerySite site) const {
   PhysicsDemand::Query query(demand(),"water",from,from,0,site);
   world->updateAabbs();
-  return implWaterRay(from, Tempest::Vec3(from.x,from.y+worldHeight,from.z), stepHeight);
+  return implWaterRay(from, stepHeight);
   }
 
 bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
-  if(const auto* terrain=world->terrainQueries()) {
-    if(const auto* window=terrain->window())
-      return terrain->starting() || window->mayHitWater(x,z,minY);
-    return terrain->water().body!=nullptr;
-    }
-  return bodies->water && bodies->waterGrid.mayHit(x,z,minY);
+  return waterMap==nullptr || waterMap->mayMeet(x,z,minY);
   }
 
-DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight, uint32_t solidMask) const {
+DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask) const {
   RayWaterResult ret;
   ret.wdepth = -std::numeric_limits<float>::infinity();
   ret.hasCol = false;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
-  const auto* terrain=world->terrainQueries();
-  if(terrain)
+  const auto to    = Tempest::Vec3(from.x,from.y+worldHeight,from.z);
+  if(const auto* terrain=world->terrainQueries())
     terrain->requireReady(sFrom,to);
-  if(from.x==to.x && from.z==to.z) {
-    if(!mayMeetWater(from.x,from.z,std::min(sFrom.y,to.y)))
-      return ret;
-    }
-  else if(terrain ? !terrain->window() && !terrain->water().body : !bodies->water)
-    return ret;
-  const auto hit = world->rayCast(sFrom,to,waterMask,false);
+  // The river alternates between paired triangles and single-sided water. A query from below must also see
+  // the latter, even at the fork.
+  const bool backfaces = world->hasSurfaceCurrent(sFrom);
+  std::optional<float> level;
+  if(waterMap!=nullptr)
+    level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
+  // A scene built straight from a mesh or from collision pages has no world record: ask its water body.
+  else if(const auto hit = world->rayCast(sFrom,to,waterMask,backfaces); hit.hasHit)
+    level = hit.point.y;
 
-  if(hit.hasHit) {
-    const float waterY = hit.point.y;
+  if(level) {
+    const float waterY = *level;
     const auto cave=world->rayCast(from,Tempest::Vec3(to.x,std::max(waterY,from.y),to.z),
                                    solidMask!=0 ? solidMask : visualMask,false);
     // The ice floats on the water it covers: below it is water, not a cave.
@@ -679,6 +670,10 @@ bool DynamicWorld::waveSurface(Tempest::Vec3 pos,float& level) const {
     return false;
   level=water.wdepth+streams->height({pos.x,water.wdepth,pos.z});
   return true;
+  }
+
+void DynamicWorld::setWaterMap(std::shared_ptr<const WaterMap> map) {
+  waterMap = std::move(map);
   }
 
 void DynamicWorld::setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field) {

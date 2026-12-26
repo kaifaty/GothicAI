@@ -6,11 +6,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <limits>
 
-#include "asset/worldmesh.h"
-#include "graphics/mesh/submesh/packedmesh.h"
 #include "resources.h"
+#include "watermap.h"
 
 namespace {
 
@@ -65,10 +63,6 @@ bool WaterShore::resolveEnabled(bool iniSetting, int benchOverride) {
   if(env>=0)
     return env!=0;
   return iniSetting;
-  }
-
-uint64_t WaterShore::chunkKey(ChunkId id) {
-  return (uint64_t(uint32_t(id.x)) << 32u) | uint64_t(uint32_t(id.z));
   }
 
 WaterShore::Tri WaterShore::makeTri(const Tempest::Vec3& a, const Tempest::Vec3& b, const Tempest::Vec3& c) {
@@ -165,241 +159,33 @@ bool WaterShore::rasterize(const std::vector<Tri>& tris, float originX, float or
   return hasAny;
   }
 
-bool WaterShore::sampleFromTris(const std::vector<Tri>& tris, float x, float z, float maxSearchCm,
-                                float& outWaterY, float& outDistCm) {
-  float bestDist = maxSearchCm + 1.f;
-  float bestY    = EmptyY;
-  bool  found    = false;
-
-  for(const auto& t : tris) {
-    if(x < t.minX - maxSearchCm || x > t.maxX + maxSearchCm ||
-       z < t.minZ - maxSearchCm || z > t.maxZ + maxSearchCm)
-      continue;
-    float wy = 0.f;
-    const float dist = pointToTriDist2D(x, z, t, wy);
-    if(dist > maxSearchCm)
-      continue;
-    if(!found || dist + 0.25f < bestDist || (std::abs(dist - bestDist) <= 0.25f && wy > bestY)) {
-      bestDist = dist;
-      bestY    = wy;
-      found    = true;
-      }
-    }
-
-  if(!found)
-    return false;
-  outWaterY = bestY;
-  outDistCm = bestDist;
-  return true;
-  }
-
-uint64_t WaterShore::dataVersion() const {
-  std::lock_guard<std::mutex> guard(sync);
-  return dataEpoch;
-  }
-
-void WaterShore::collectTris(float minX, float maxX, float minZ, float maxZ, std::vector<Tri>& out) const {
-  out.clear();
-  std::lock_guard<std::mutex> guard(sync);
-  auto append = [&](const std::vector<Tri>& src) {
-    for(const auto& t : src) {
-      if(t.maxX < minX || t.minX > maxX || t.maxZ < minZ || t.minZ > maxZ)
-        continue;
-      out.push_back(t);
-      }
-    };
-  append(staticTris);
-  for(const auto& kv : chunkTris)
-    append(kv.second);
-  }
-
-void WaterShore::addChunk(ChunkId id, const asset::WorldMesh& mesh) {
-  const auto& p = mesh.polygons;
-  std::vector<bool> isWater(mesh.materials.size(), false);
-  bool anyMat = false;
-  for(size_t i = 0; i < mesh.materials.size(); ++i) {
-    if(mesh.materials[i].group == asset::MaterialGroup::WATER) {
-      isWater[i] = true;
-      anyMat = true;
-      }
-    }
-
-  std::vector<Tri> tris;
-  if(anyMat) {
-    for(size_t i = 0; i < p.material_indices.size(); ++i) {
-      const uint32_t m = p.material_indices[i];
-      if(m >= isWater.size() || !isWater[m])
-        continue;
-      if(i < p.flags.size()) {
-        const auto& f = p.flags[i];
-        if(f.is_portal!=0 || f.is_sector!=0 || f.is_lod!=0 || f.is_ghost_occluder!=0)
-          continue;
-        }
-      const auto& v0 = mesh.vertices[p.vertex_indices[i * 3u + 0u]];
-      const auto& v1 = mesh.vertices[p.vertex_indices[i * 3u + 1u]];
-      const auto& v2 = mesh.vertices[p.vertex_indices[i * 3u + 2u]];
-      // Skip near-vertical waterfall curtains; keep horizontal/gently-sloping water surfaces (sea, rivers, lakes, ponds).
-      const Tempest::Vec3 a(v0.x, v0.y, v0.z);
-      const Tempest::Vec3 b(v1.x, v1.y, v1.z);
-      const Tempest::Vec3 c(v2.x, v2.y, v2.z);
-      const Tempest::Vec3 n = Tempest::Vec3::crossProduct(b - a, c - a);
-      const float len = n.length();
-      if(len < 1e-4f || std::abs(n.y) < 0.45f * len)
-        continue;
-      tris.push_back(makeTri(a, b, c));
-      }
-    }
-
-  std::lock_guard<std::mutex> guard(sync);
-  const uint64_t k = chunkKey(id);
-  if(tris.empty()) {
-    if(chunkTris.erase(k) > 0)
-      ++dataEpoch;
-    } else {
-    chunkTris[k] = std::move(tris);
-    ++dataEpoch;
-    }
-  }
-
-void WaterShore::dropChunk(ChunkId id) {
-  std::lock_guard<std::mutex> guard(sync);
-  if(chunkTris.erase(chunkKey(id)) > 0)
-    ++dataEpoch;
-  }
-
-void WaterShore::addPackedMesh(const PackedMesh& mesh) {
-  std::vector<Tri> tris;
-  for(const auto& sm : mesh.subMeshes) {
-    if(sm.material.group != asset::MaterialGroup::WATER)
-      continue;
-    const size_t begin = sm.iboOffset;
-    const size_t end   = std::min(begin + sm.iboLength, mesh.indices.size());
-    for(size_t i = begin; i + 2u < end; i += 3u) {
-      const uint32_t i0 = mesh.indices[i + 0u];
-      const uint32_t i1 = mesh.indices[i + 1u];
-      const uint32_t i2 = mesh.indices[i + 2u];
-      if(i0 >= mesh.vertices.size() || i1 >= mesh.vertices.size() || i2 >= mesh.vertices.size())
-        continue;
-      const auto& v0 = mesh.vertices[i0];
-      const auto& v1 = mesh.vertices[i1];
-      const auto& v2 = mesh.vertices[i2];
-      const Tempest::Vec3 a(v0.pos[0], v0.pos[1], v0.pos[2]);
-      const Tempest::Vec3 b(v1.pos[0], v1.pos[1], v1.pos[2]);
-      const Tempest::Vec3 c(v2.pos[0], v2.pos[1], v2.pos[2]);
-      const Tempest::Vec3 n = Tempest::Vec3::crossProduct(b - a, c - a);
-      const float len = n.length();
-      if(len < 1e-4f || std::abs(n.y) < 0.45f * len)
-        continue;
-      tris.push_back(makeTri(a, b, c));
-      }
-    }
-
-  if(tris.empty())
-    return;
-  std::lock_guard<std::mutex> guard(sync);
-  staticTris.insert(staticTris.end(), tris.begin(), tris.end());
-  ++dataEpoch;
-  }
-
-void WaterShore::clear() {
-  std::lock_guard<std::mutex> guard(sync);
-  chunkTris.clear();
-  staticTris.clear();
-  ++dataEpoch;
-  }
-
 void WaterShore::update(const Tempest::Vec3& camPos, bool enabled) {
-  if(!enabled || Resources::isHeadless()) {
+  if(!enabled || map == nullptr || Resources::isHeadless()) {
     curParams.active = false;
     hasBuilt = false;
     return;
     }
 
-  uint64_t curEpoch = 0;
-  bool     hasAnyRegistered = false;
-  {
-    std::lock_guard<std::mutex> guard(sync);
-    curEpoch = dataEpoch;
-    hasAnyRegistered = !staticTris.empty() || !chunkTris.empty();
-  }
-
-  if(!hasAnyRegistered) {
-    curParams.active = false;
-    builtEpoch = curEpoch;
-    hasBuilt   = false;
-    return;
-    }
-
   const float dx = camPos.x - lastCamX;
   const float dz = camPos.z - lastCamZ;
-  const bool moved = !hasBuilt || (dx * dx + dz * dz >= RecenterCm * RecenterCm);
-  if(!moved && builtEpoch == curEpoch && !pending.valid())
-    return;
-  if(pending.valid() && pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)
+  if(hasBuilt && dx * dx + dz * dz < RecenterCm * RecenterCm)
     return;
 
-  const bool completed=pending.valid();
-  Map ready;
-  if(completed)
-    ready=pending.get();
   float ox = 0.f, oz = 0.f;
   snapOrigin(camPos.x, camPos.z, ox, oz);
-  // Accept a finished tile within its normal recenter radius while moving.
-  if(completed && std::hypot(ox-ready.ox,oz-ready.oz)<RecenterCm) {
-    ox=ready.ox;
-    oz=ready.oz;
-    }
+  lastCamX = ox + ExtentCm * 0.5f;
+  lastCamZ = oz + ExtentCm * 0.5f;
+  hasBuilt = true;
 
-  std::vector<Tri> localTris;
-  {
-    std::lock_guard<std::mutex> guard(sync);
-    const float maxX = ox + ExtentCm;
-    const float maxZ = oz + ExtentCm;
-    auto collect = [&](const std::vector<Tri>& src) {
-      for(const auto& t : src) {
-        if(t.maxX + MaxDistCm < ox || t.minX - MaxDistCm > maxX ||
-           t.maxZ + MaxDistCm < oz || t.minZ - MaxDistCm > maxZ)
-          continue;
-        localTris.push_back(t);
-        }
-      };
-    collect(staticTris);
-    for(const auto& kv : chunkTris)
-      collect(kv.second);
-    curEpoch = dataEpoch;
-  }
-
-  // Recheck the local geometry on completion. Unrelated streamed chunks
-  // can change the global epoch every frame while this map stays valid.
-  auto matches=[&](const Map& map) {
-    return map.ox==ox && map.oz==oz && map.tris==localTris;
-    };
-  const bool reuse=hasBuilt && matches(built);
-  if(!localTris.empty() && !reuse && !matches(ready)) {
-    pending=std::async(std::launch::async,[map=Map{ox,oz,std::move(localTris),{}}]() mutable {
-      map.active=rasterize(map.tris,map.ox,map.oz,map.pixels);
-      return std::move(map);
-      });
+  std::vector<float> pixels;
+  curParams.active = map->shoreWindow(ox, oz, pixels);
+  if(!curParams.active)
     return;
-    }
-
-  lastCamX   = ox + ExtentCm * 0.5f;
-  lastCamZ   = oz + ExtentCm * 0.5f;
-  builtEpoch = curEpoch;
-  hasBuilt   = true;
-  if(reuse)
-    return;
-  built=localTris.empty() ? Map{} : std::move(ready);
-  if(!built.active) {
-    curParams.active = false;
-    return;
-    }
 
   Tempest::Pixmap pm(uint32_t(GridSize), uint32_t(GridSize), Tempest::TextureFormat::RG32F);
-  std::memcpy(pm.data(),built.pixels.data(),built.pixels.size()*sizeof(float));
-  const uint32_t nextSlot = (texSlot + 1u) % 3u;
-  mapTexRing[nextSlot] = Resources::device().texture(pm, false);
-  texSlot = nextSlot;
+  std::memcpy(pm.data(),pixels.data(),pixels.size()*sizeof(float));
+  texSlot = (texSlot + 1u) % 3u;
+  mapTexRing[texSlot] = Resources::device().texture(pm, false);
 
   curParams.active    = !mapTexRing[texSlot].isEmpty();
   curParams.originX   = ox;

@@ -3,7 +3,6 @@
 #include "physicvbo.h"
 #include "loadprobe.h"
 #include "terrainqueries.h"
-#include "watergrid.h"
 
 #include <Jolt/Core/UnorderedSet.h>
 #include <Tempest/Log>
@@ -47,13 +46,11 @@ struct Surface {
   PhysicVbo mesh{&vertices},water{&vertices},cloth{&vertices};
   std::vector<uint32_t> faces,waterFaces;
   JPH::ShapeRefC shape,waterShape;
-  WaterGrid waterGrid;
   uint64_t bytes=0,reused=0;
 
   size_t storageBytes() const {
     return vertices.capacity()*sizeof(JPH::Vec3)
            +(faces.capacity()+waterFaces.capacity())*sizeof(uint32_t)
-           +waterGrid.maxY.capacity()*sizeof(float)
            +TerrainQueries::rayBytes(mesh)+TerrainQueries::rayBytes(water)+TerrainQueries::rayBytes(cloth);
     }
 
@@ -66,7 +63,6 @@ struct Surface {
     vertices.clear();
     faces.clear();
     waterFaces.clear();
-    waterGrid={};
     bytes=0;
     reused=storageBytes();
     }
@@ -207,8 +203,6 @@ std::unique_ptr<Surface> assemble(const CollisionPages& pages,const Batch& batch
     }
   result->shape=result->mesh.shape(buffers.split);
   result->waterShape=result->water.shape();
-  if(result->waterShape)
-    result->waterGrid.build(result->water);
   if((!result->shape && !result->faces.empty()) || (!result->waterShape && !result->waterFaces.empty()))
     throw std::runtime_error("failed to build streamed collision surface");
   if(LoadProbe::enabled()) {
@@ -638,11 +632,6 @@ bool TerrainWindow::covers(ChunkId lo,ChunkId hi) const {
 
 bool TerrainWindow::coversObjects(ChunkId lo,ChunkId hi) const {
   return impl->active && contains(impl->objectsLo,impl->objectsHi,lo,hi);
-  }
-
-bool TerrainWindow::mayHitWater(float x,float z,float minY) const {
-  const auto& active=impl->active;
-  return active && active->surface->waterShape && active->surface->waterGrid.mayHit(x,z,minY);
   }
 
 uint32_t TerrainWindow::sourceTriangle(uint32_t local,bool water) const {

@@ -11,7 +11,7 @@
 
 #include "graphics/meshobjects.h"
 
-class WaterShore;
+class WaterMap;
 class WaterfallSystem;
 
 // World-space aquatic ecosystem planner & spatial deconfliction (platform layer).
@@ -26,7 +26,7 @@ class WaterfallSystem;
 // 2D spatial-hash circle packer:
 //   - Layer 1: hard obstacles (waterfall plunge zones, standalone NW_NATURE_PLANT_02 sword-iris rosettes)
 //   - Layer 2: emergent tall clumps (sedge tussocks, cattail clumps, water bushes) reserving full blade reach + wind sway
-//   - Layer 3: floating lotus blossoms, buds & sculpted lily pads seated directly on exact WaterShore `waterY`
+//   - Layer 3: floating lotus blossoms, buds & sculpted lily pads seated directly on exact WaterMap height
 //
 // Switches:
 //   Follows AquaticFlora::enabled() ([INTERNAL] aquaticFlora, OPENGOTHIC_AQUATIC_FLORA, bench `aquatic on|off|default`)
@@ -133,7 +133,7 @@ class AquaticField final {
     void dropObstacle (const void* owner);
 
     // Main-thread synchronization: reconciles original visibility & spawned instances when dirty/epochs change.
-    void update(const WaterShore& shore, WaterfallSystem& waterfalls, MeshObjects& objGroup,
+    void update(const WaterMap* water, WaterfallSystem& waterfalls, MeshObjects& objGroup,
                 const BedQueryFn& bedQuery, bool aquaticEnabled);
     void clear();
 
@@ -170,7 +170,6 @@ class AquaticField final {
     uint64_t                     dataEpoch = 0u;
 
     uint64_t                     builtEpoch    = 0u;
-    uint64_t                     builtShoreVer = uint64_t(-1);
     uint64_t                     builtWfVer    = uint64_t(-1);
     uint64_t                     builtGeomSig  = 0u;
     bool                         builtActive   = false;

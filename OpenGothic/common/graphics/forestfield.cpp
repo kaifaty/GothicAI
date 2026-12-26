@@ -12,7 +12,7 @@
 
 #include "graphics/aquaticflora.h"
 #include "graphics/grass/grassflora.h"
-#include "graphics/watershore.h"
+#include "graphics/watermap.h"
 #include "resources.h"
 
 namespace {
@@ -118,73 +118,6 @@ class SpatialHash final {
 
     std::vector<Disk>                                 disks;
     std::unordered_map<uint64_t, std::vector<size_t>> cells;
-  };
-
-struct WaterTriGrid final {
-  static constexpr float kCell = 800.f; // 8 m cells
-  const std::vector<WaterShore::Tri>*               tris = nullptr;
-  std::unordered_map<uint64_t, std::vector<size_t>> cells;
-
-  void build(const std::vector<WaterShore::Tri>& src) {
-    tris = &src;
-    cells.clear();
-    for(size_t i = 0; i < src.size(); ++i) {
-      const auto& t = src[i];
-      const int ix0 = cellCoord(t.minX);
-      const int ix1 = cellCoord(t.maxX);
-      const int iz0 = cellCoord(t.minZ);
-      const int iz1 = cellCoord(t.maxZ);
-      for(int iz = iz0; iz <= iz1; ++iz)
-        for(int ix = ix0; ix <= ix1; ++ix)
-          cells[cellKey(ix, iz)].push_back(i);
-      }
-    }
-
-  bool sample(float x, float z, float maxDistCm, float& outWaterY, float& outDistCm) const {
-    if(tris == nullptr || tris->empty())
-      return false;
-    const int ix0 = cellCoord(x - maxDistCm);
-    const int ix1 = cellCoord(x + maxDistCm);
-    const int iz0 = cellCoord(z - maxDistCm);
-    const int iz1 = cellCoord(z + maxDistCm);
-    float bestDist = maxDistCm + 1.f;
-    float bestY    = 0.f;
-    for(int iz = iz0; iz <= iz1; ++iz) {
-      for(int ix = ix0; ix <= ix1; ++ix) {
-        const auto it = cells.find(cellKey(ix, iz));
-        if(it == cells.end())
-          continue;
-        for(size_t idx : it->second) {
-          const auto& t = (*tris)[idx];
-          if(x < t.minX - maxDistCm || x > t.maxX + maxDistCm ||
-             z < t.minZ - maxDistCm || z > t.maxZ + maxDistCm)
-            continue;
-          float ty = 0.f;
-          const float d = WaterShore::pointToTriDist2D(x, z, t, ty);
-          if(d < bestDist) {
-            bestDist = d;
-            bestY    = ty;
-            if(bestDist <= 0.01f) {
-              outWaterY = bestY;
-              outDistCm = 0.f;
-              return true;
-              }
-            }
-          }
-        }
-      }
-    if(bestDist <= maxDistCm) {
-      outWaterY = bestY;
-      outDistCm = bestDist;
-      return true;
-      }
-    return false;
-    }
-
-  static int cellCoord(float v) { return int(std::floor(v / kCell)); }
-  static uint64_t cellKey(int ix, int iz) {
-    return (uint64_t(uint32_t(ix)) << 32u) | uint64_t(uint32_t(iz));
-    }
   };
 
 uint64_t makeHabitatSeed(const Tempest::Vec3& pos, ForestField::HabitatKind kind) {
@@ -759,7 +692,7 @@ void ForestField::setAllOriginalsVisible(bool visible) {
     cb(visible);
   }
 
-void ForestField::update(const WaterShore& shore, MeshObjects& objGroup,
+void ForestField::update(const WaterMap* water, MeshObjects& objGroup,
                          const GroundQueryFn& groundQuery, bool foliageAutoEnabled) {
   if(Resources::isHeadless())
     return;
@@ -797,8 +730,7 @@ void ForestField::update(const WaterShore& shore, MeshObjects& objGroup,
     return;
     }
 
-  const uint64_t shoreVer = shore.dataVersion();
-  if(builtActive && builtEpoch == curEpoch && (builtShoreVer == shoreVer || builtGeomSig != 0u))
+  if(builtActive && builtEpoch == curEpoch)
     return;
 
   std::vector<HabitatInput>  habInputs;
@@ -814,30 +746,10 @@ void ForestField::update(const WaterShore& shore, MeshObjects& objGroup,
     curEpoch = dataEpoch;
   }
 
-  float minX =  std::numeric_limits<float>::infinity();
-  float maxX = -std::numeric_limits<float>::infinity();
-  float minZ =  std::numeric_limits<float>::infinity();
-  float maxZ = -std::numeric_limits<float>::infinity();
-  for(const auto& h : habInputs) {
-    float rx = 0.f, rz = 0.f;
-    habitatExtentsCm(h.kind, rx, rz);
-    const float r = std::max(rx, rz) * std::clamp(h.scale, 0.55f, 1.85f) + 200.f;
-    minX = std::min(minX, h.pos.x - r);
-    maxX = std::max(maxX, h.pos.x + r);
-    minZ = std::min(minZ, h.pos.z - r);
-    maxZ = std::max(maxZ, h.pos.z + r);
-    }
-
-  std::vector<WaterShore::Tri> waterTris;
-  if(std::isfinite(minX))
-    shore.collectTris(minX, maxX, minZ, maxZ, waterTris);
-
-  WaterTriGrid waterGrid;
   WaterQueryFn waterQuery;
-  if(!waterTris.empty()) {
-    waterGrid.build(waterTris);
-    waterQuery = [&waterGrid](float x, float z, float maxDistCm, float& outWaterY, float& outDistCm) {
-      return waterGrid.sample(x, z, maxDistCm, outWaterY, outDistCm);
+  if(water != nullptr) {
+    waterQuery = [water](float x, float z, float maxDistCm, float& outWaterY, float& outDistCm) {
+      return water->nearest(x, z, maxDistCm, outWaterY, outDistCm);
       };
     }
 
@@ -882,7 +794,6 @@ void ForestField::update(const WaterShore& shore, MeshObjects& objGroup,
 
   spawned       = std::move(nextSpawned);
   builtEpoch    = curEpoch;
-  builtShoreVer = shoreVer;
   builtGeomSig  = curEpoch ^ 1ull;
   builtActive   = true;
 
