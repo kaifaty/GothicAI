@@ -78,6 +78,19 @@ const XsomaPose* MdlVisual::xsomaPose() const {
   return (bodyRig!=nullptr && groomRig) ? groomRig->xsomaPose.get() : nullptr;
   }
 
+XsomaPose* MdlVisual::ensureXsomaPose() {
+  if(bodyRig==nullptr || bodyRig->bones()==0)
+    return nullptr;
+  auto& gr = ensureGroomRig();
+  if(!gr.xsomaPose) {
+    gr.xsomaPose = std::make_unique<XsomaPose>();
+    gr.xsomaPose->bind(bodyRig, skeleton);
+    } else if(!gr.xsomaPose->isBound() || gr.xsomaPose->sourceSkeleton()!=skeleton) {
+    gr.xsomaPose->bind(bodyRig, skeleton);
+    }
+  return gr.xsomaPose->isBound() ? gr.xsomaPose.get() : nullptr;
+  }
+
 const Matrix4x4* MdlVisual::livingPose(size_t& count) {
   if(auto* xp = xsomaPose(); xp!=nullptr && xp->isActive()) {
     xp->flushSkeleton();
@@ -179,7 +192,9 @@ void MdlVisual::pushBodyPose() {
     view.setPose(pos,source);
     return;
     }
-  auto& gr = *groomRig;
+  auto& gr = ensureGroomRig();
+  if(gr.rigPalette.size()!=bodyRig->bones())
+    gr.rigPalette.resize(bodyRig->bones());
   auto submitRigPalette = [&] {
     const Matrix4x4* animBones = gr.rigPalette.data();
     if(RenderRig::dqsEnabled()) {
@@ -432,13 +447,18 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
                       npc.interactive()==nullptr && !quad;
   in.active   = (bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX)) && ground;
   in.grounded = in.active || (bs==(BS_STAND & BS_MAX) && ground);
-  if(!xpActive && groomRig && xp!=nullptr && xp->isBound() && xp->isLeanValid() &&
-     (in.active || xp->leanIk().isActive())) {
+  const bool canCacheForXsoma =
+    !xpActive &&
+    (xp!=nullptr
+       ? (xp->isBound() && xp->isLeanValid() && (in.active || xp->leanIk().isActive()))
+       : (in.active && bodyRig!=nullptr && Lean::isValidFor(xsomaSkeleton())));
+  if(canCacheForXsoma) {
+    auto& gr = ensureGroomRig();
     const float a = npc.rotationRad();
     in.position = npc.position();
     in.forward  = {std::cos(a), 0, std::sin(a)};
-    groomRig->cachedLeanInput    = in;
-    groomRig->hasCachedLeanInput = true;
+    gr.cachedLeanInput    = in;
+    gr.hasCachedLeanInput = true;
     }
   const auto& lean = xpActive ? xp->leanIk() : pose.leanIk();
   if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)

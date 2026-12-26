@@ -66,9 +66,7 @@ bool hasUnmigratedHalt(const Pose& pose, const Skeleton* xsomaSkel, bool isDefau
 } // namespace
 
 bool MdlVisual::isXsomaRig() const {
-  if(bodyRig == nullptr || !groomRig || !groomRig->xsomaPose || !groomRig->xsomaPose->isBound())
-    return false;
-  const auto* sk = groomRig->xsomaPose->skeleton();
+  const auto* sk = xsomaSkeleton();
   if(sk == nullptr)
     return false;
   const std::string_view skName = sk->name();
@@ -82,8 +80,8 @@ bool MdlVisual::useXsomaSidecars() const {
   }
 
 const Skeleton* MdlVisual::xsomaSkeleton() const {
-  if(groomRig && groomRig->xsomaPose && groomRig->xsomaPose->isBound())
-    return groomRig->xsomaPose->skeleton();
+  if(bodyRig != nullptr && bodyRig->bones() > 0)
+    return &bodyRig->skeleton();
   return nullptr;
   }
 
@@ -204,8 +202,8 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     groomRig->hybridLegacyBaseTr.clear();
     }
 
-  auto* xp = xsomaPose();
-  if(xp == nullptr || !xp->isBound()) {
+  const Skeleton* xsomaSkel = xsomaSkeleton();
+  if(xsomaSkel == nullptr) {
     if(groomRig) {
       groomRig->hybridOverlayActive = false;
       groomRig->hasCachedLeanInput  = false;
@@ -215,8 +213,8 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     return false;
     }
 
-  auto& gr = *groomRig;
-  const bool wasActive     = xp->isActive();
+  auto* xp = xsomaPose();
+  const bool wasActive     = (xp != nullptr && xp->isActive());
   const bool sidecars      = useXsomaSidecars();
   const bool defaultSoma   = isXsomaRig();
   const size_t activeLayerCount = skInst->combatLayerCount();
@@ -235,7 +233,7 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     const bool isFullBodyOverride =
         sidecars && seq->layer > 1 && seq->xsoma != nullptr &&
         seq->xsoma->layerMask == Animation::XsomaClipData::LayerMask::FullBody &&
-        clipMatchesBoundSkeleton(*seq->xsoma, xp->skeleton(), defaultSoma);
+        clipMatchesBoundSkeleton(*seq->xsoma, xsomaSkel, defaultSoma);
     if(seq->layer <= 1 || isFullBodyOverride) {
       if(baseSeq == nullptr || seq->layer >= baseSeq->layer) {
         baseLayer = l;
@@ -245,7 +243,7 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
       const bool validOv = sidecars &&
                            seq->xsoma != nullptr &&
                            seq->xsoma->layerMask == Animation::XsomaClipData::LayerMask::UpperBody &&
-                           clipMatchesBoundSkeleton(*seq->xsoma, xp->skeleton(), defaultSoma);
+                           clipMatchesBoundSkeleton(*seq->xsoma, xsomaSkel, defaultSoma);
       if(validOv) {
         if(ovCount < XsomaPose::MaxOverlaySlots) {
           const uint64_t localMs = (l.time >= l.start) ? (l.time - l.start) : 0;
@@ -261,27 +259,36 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
 
   // Path A: MotionMatcher (Layer 2A) or Parkour (Layer 2C)
   if(npc != nullptr && !pausePose && !hasFullBodyLayerOverride && npc->updateMotionMatchVisual(dt, force)) {
-    gr.hybridOverlayActive = false;
-    gr.lastXsomaBaseSeq    = nullptr;
-    gr.lastXsomaBaseOrigin = 0;
+    xp = xsomaPose();
+    if(groomRig) {
+      groomRig->xsomaTickCount      = tickCount;
+      groomRig->hybridOverlayActive = false;
+      groomRig->lastXsomaBaseSeq    = nullptr;
+      groomRig->lastXsomaBaseOrigin = 0;
+      }
     lastAnimPath           = AnimBackendPath::MotionMatch;
     lastPathAParkour       = npc->isInParkourTraversal();
 
-    if(!lastPathAParkour) {
-      if(sidecars && (ovCount > 0 || xp->hasActiveOverlays()))
-        xp->evaluateOverlays(ovInputs.data(), ovCount, tickCount);
-      else if(!sidecars && xp->hasActiveOverlays())
-        xp->clearOverlays(false, tickCount);
-      } else if(xp->hasActiveOverlays()) {
-      xp->clearOverlays(true, tickCount);
+    if(xp != nullptr && xp->isBound()) {
+      if(!lastPathAParkour) {
+        if(sidecars && (ovCount > 0 || xp->hasActiveOverlays()))
+          xp->evaluateOverlays(ovInputs.data(), ovCount, tickCount);
+        else if(!sidecars && xp->hasActiveOverlays())
+          xp->clearOverlays(false, tickCount);
+        } else if(xp->hasActiveOverlays()) {
+        xp->clearOverlays(true, tickCount);
+        }
+
+      if(!wasActive && xp->isActive() && groomRig && groomRig->hasCachedLeanInput)
+        xp->updateLean(groomRig->cachedLeanInput);
+      if(groomRig)
+        groomRig->hasCachedLeanInput = false;
+
+      xp->flushSkeleton();
+      skInst->applyShadowTransforms(xp->shadowTransform(), xp->shadowBoneCount());
+      } else if(groomRig) {
+      groomRig->hasCachedLeanInput = false;
       }
-
-    if(!wasActive && xp->isActive() && gr.hasCachedLeanInput)
-      xp->updateLean(gr.cachedLeanInput);
-    gr.hasCachedLeanInput = false;
-
-    xp->flushSkeleton();
-    skInst->applyShadowTransforms(xp->shadowTransform(), xp->shadowBoneCount());
     return true;
     }
 
@@ -294,11 +301,16 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
   const bool canEvaluateXsoma = sidecars && !pausePose && !aimIkActive && !ragdollActive;
 
   const bool baseHasXsoma = baseSeq != nullptr && baseSeq->xsoma != nullptr &&
-                            clipMatchesBoundSkeleton(*baseSeq->xsoma, xp->skeleton(), defaultSoma);
-  const bool unmigratedHalt = hasUnmigratedHalt(*skInst, xp->skeleton(), defaultSoma);
+                            clipMatchesBoundSkeleton(*baseSeq->xsoma, xsomaSkel, defaultSoma);
+  const bool unmigratedHalt = hasUnmigratedHalt(*skInst, xsomaSkel, defaultSoma);
 
   // Path B Native: AnimationSolver base (with X-SOMA sidecar) + zero or more X-SOMA upper_body overlays
   if(canEvaluateXsoma && baseHasXsoma && allOverlaysXsomaUpperBody && !unmigratedHalt) {
+    xp = ensureXsomaPose();
+    if(xp == nullptr)
+      return false;
+    auto& gr = *groomRig;
+    gr.xsomaTickCount      = tickCount;
     gr.hybridOverlayActive = false;
     lastAnimPath           = AnimBackendPath::XsomaNative;
 
@@ -356,13 +368,29 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     }
 
   // Hybrid Mode (Legacy BIP01 base + X-SOMA upper_body overlay) or Legacy BIP01 fallback
+  lastAnimPath = AnimBackendPath::LegacyBip01;
+  const bool enterHybridOverlay = canEvaluateXsoma && !baseHasXsoma && allOverlaysXsomaUpperBody &&
+                                  (ovCount > 0 || (xp != nullptr && xp->hasActiveOverlays()));
+  if(enterHybridOverlay && (xp == nullptr || !xp->isBound()))
+    xp = ensureXsomaPose();
+
+  if(xp == nullptr || !xp->isBound()) {
+    if(groomRig) {
+      groomRig->lastXsomaBaseSeq    = nullptr;
+      groomRig->lastXsomaBaseOrigin = 0;
+      groomRig->hasCachedLeanInput  = false;
+      groomRig->hybridOverlayActive = false;
+      if(groomRig->hybridLegacyBaseTr.capacity() > 0)
+        std::vector<Matrix4x4>{}.swap(groomRig->hybridLegacyBaseTr);
+      }
+    return false;
+    }
+
+  auto& gr = *groomRig;
+  gr.xsomaTickCount      = tickCount;
   gr.lastXsomaBaseSeq    = nullptr;
   gr.lastXsomaBaseOrigin = 0;
   gr.hasCachedLeanInput  = false;
-  lastAnimPath           = AnimBackendPath::LegacyBip01;
-
-  const bool enterHybridOverlay = canEvaluateXsoma && !baseHasXsoma && allOverlaysXsomaUpperBody &&
-                                  (ovCount > 0 || xp->hasActiveOverlays());
 
   bool changed = false;
   if(xp->isActive()) {
@@ -380,6 +408,8 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     changed = true;
     } else {
     gr.hybridOverlayActive = false;
+    if(gr.hybridLegacyBaseTr.capacity() > 0)
+      std::vector<Matrix4x4>{}.swap(gr.hybridLegacyBaseTr);
     if(xp->hasActiveOverlays()) {
       xp->clearOverlays(aimIkActive || ragdollActive, tickCount);
       changed = true;

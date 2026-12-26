@@ -142,6 +142,7 @@ class MdlVisual final {
     const Pose&                    pose() const { return *skInst; }
     XsomaPose*                     xsomaPose();
     const XsomaPose*               xsomaPose() const;
+    XsomaPose*                     ensureXsomaPose();
     bool                           useXsomaSidecars() const;
     bool                           isHybridOverlayActive() const;
     bool                           usesXsomaTimingFor(const Animation::Sequence* sq) const;
@@ -406,6 +407,7 @@ class MdlVisual final {
     TalkState&                 ensureTalk();
     FaceState&                 ensureFace();
     GroomRigState&             ensureGroomRig();
+    void                       pruneGroomRigIfUnused();
     void                       lookForGround(const Npc& npc, const Tempest::Vec3& hip, const Tempest::Vec3& mid,
                                              const Tempest::Vec3& bottom);
     void setupGestures();
