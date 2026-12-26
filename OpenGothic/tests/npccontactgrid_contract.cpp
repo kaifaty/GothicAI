@@ -1065,7 +1065,7 @@ struct ContactHost final : PhysicsHost {
   uint32_t placedItemZenId(const Item&) const override { return uint32_t(-1); }
   void setPhysicsMatrix(Item&, const Tempest::Matrix4x4&) override {}
   void setPhysicsDisable(Item& item) override { disabled.push_back(&item); }
-  size_t wakeItems(const Tempest::Vec3&, const Tempest::Vec3&, size_t) override { return 0; }
+  size_t wakeItems(const Tempest::Vec3&, const Tempest::Vec3&, std::span<const ItemWakeStroke>, size_t) override { return 0; }
   void itemHit(Item&, asset::MaterialGroup, float, float) override {}
   };
 

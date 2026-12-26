@@ -6,11 +6,13 @@
 #include <Tempest/Matrix4x4>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
 class Npc;
 class Item;
+struct ItemWakeStroke;
 
 class PhysicsHost {
   public:
@@ -40,6 +42,7 @@ class PhysicsHost {
     virtual uint32_t placedItemZenId(const Item& item) const = 0;
     virtual void setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& matrix) = 0;
     virtual void setPhysicsDisable(Item& item) = 0;
-    virtual size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, size_t budget) = 0;
+    // way: of the weapon that wakes them, empty for a moving body that wakes everything around it
+    virtual size_t wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way, size_t budget) = 0;
     virtual void itemHit(Item& item, asset::MaterialGroup material, float impulse, float mass) = 0;
   };

@@ -2,6 +2,8 @@
 #include "graphics/worldview.h"
 #include "physics/terrainwindow.h"
 #include "physics/terrainobjects.h"
+#include "physics/itemwakepath.h"
+#include "graphics/mesh/protomesh.h"
 #include "game/rpgvocabulary.h"
 #include "objects/item.h"
 #include "objects/npc.h"
@@ -9,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 TerrainDemand World::terrainDemand(const Tempest::Vec3& position,float reachCm,float speedCmSec,
                                    float leadSeconds,float maxStepCm) {
@@ -78,17 +82,30 @@ uint32_t World::placedItemZenId(const Item& item) const { return item.placedItem
 void World::setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& matrix) { item.setPhysicsMatrix(matrix); }
 void World::setPhysicsDisable(Item& item) { item.setPhysicsDisable(); }
 
-size_t World::wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, size_t budget) {
+size_t World::wakeItems(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way, size_t budget) {
   const auto center=(min+max)*.5f;
   const float radius=(max-min).length()*.5f;
   size_t created=0;
+  std::vector<std::pair<ItemWakeTurn,Item*>> turns;
   detectItem(center,radius,[&](Item& item) {
     const auto p=item.position();
     if(p.x<min.x || p.x>max.x || p.y<min.y || p.y>max.y || p.z<min.z || p.z>max.z)
       return;
-    if(item.isDynamic() || created<budget)
-      created+=item.wakePhysics() ? 1 : 0;
+    if(way.empty() || item.isDynamic()) {
+      if(item.isDynamic() || created<budget)
+        created+=item.wakePhysics() ? 1 : 0;
+      return;
+      }
+    if(const auto* mesh=item.physicsProto())
+      if(const auto turn=ItemWakeTurn::of(way,item.transform(),mesh->bboxMesh); turn.met)
+        turns.emplace_back(turn,&item);
     });
+  std::stable_sort(turns.begin(),turns.end(),[](const auto& a,const auto& b) { return a.first<b.first; });
+  for(auto& [turn,item]:turns) {
+    if(created>=budget)
+      break;
+    created+=item->wakePhysics() ? 1 : 0;
+    }
   return created;
   }
 

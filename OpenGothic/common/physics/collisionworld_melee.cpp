@@ -1,4 +1,5 @@
 #include "collisionworld_internal.h"
+#include "itemwakepath.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -13,6 +14,68 @@
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+
+namespace {
+
+struct BladePose {
+  JPH::Vec3 center,edge;
+  JPH::Quat rotation;
+  float halfLength,radius;
+  };
+
+BladePose bladePose(const MeleeBladeSegment& segment) {
+  const auto from=CollisionWorld::toMeters(segment.from),to=CollisionWorld::toMeters(segment.to),axis=to-from;
+  return BladePose{(from+to)*.5f,JPH::Vec3(segment.edgeNormal.x,segment.edgeNormal.y,segment.edgeNormal.z),
+                   JPH::Quat::sFromTo(JPH::Vec3::sAxisY(),axis.NormalizedOr(JPH::Vec3::sAxisY())),axis.Length()*.5f,segment.radiusCm*.01f};
+  }
+
+BladePose bladePoseAt(const BladePose& from,const BladePose& to,float t) {
+  const auto delta=JPH::Quat::sFromTo(from.rotation*JPH::Vec3::sAxisY(),to.rotation*JPH::Vec3::sAxisY());
+  const auto rotation=JPH::Quat::sIdentity().SLERP(delta,t)*from.rotation;
+  const float length=from.halfLength+(to.halfLength-from.halfLength)*t;
+  const auto a=from.center-from.rotation*JPH::Vec3(0,from.halfLength,0);
+  const auto b=to.center-to.rotation*JPH::Vec3(0,to.halfLength,0);
+  // The first endpoint is the grip. Its translation stays linear while the
+  // blade rotates about it, retaining the tip's curved path through a swing.
+  return BladePose{a+(b-a)*t+rotation*JPH::Vec3(0,length,0),from.edge+(to.edge-from.edge)*t,
+                   rotation,length,from.radius+(to.radius-from.radius)*t};
+  }
+
+// The swing between two parts of the way of a blade, as capsules in the order of time. Each one holds what the blade
+// passes until the next.
+std::vector<ItemWakeStroke> bladeStrokes(const std::vector<MeleeBladeSegment>& pose,const std::vector<MeleeBladeSegment>& target,float first,float last) {
+  constexpr float Spacing=.1f; // metres between two strokes at the faster end
+  constexpr int   Most=64;
+  const auto ends=[](const BladePose& p) {
+    const auto axis=p.rotation*JPH::Vec3(0,p.halfLength,0);
+    return std::pair{p.center-axis,p.center+axis};
+    };
+  const auto apart=[&](const BladePose& a,const BladePose& b) {
+    const auto p=ends(a),q=ends(b);
+    return std::max((p.first-q.first).Length(),(p.second-q.second).Length());
+    };
+  int count=1;
+  std::vector<std::pair<BladePose,BladePose>> capsules;
+  for(size_t i=0;i<pose.size();++i) {
+    const auto& [from,to]=capsules.emplace_back(bladePose(pose[i]),bladePose(target[i]));
+    const float angle=2.f*std::acos(std::clamp(std::abs(from.rotation.Dot(to.rotation)),0.f,1.f));
+    const float way=(ends(to).first-ends(from).first).Length()+angle*2.f*std::max(from.halfLength,to.halfLength);
+    count=std::max(count,std::min(Most,int(std::ceil(way*(last-first)/Spacing))));
+    }
+  std::vector<ItemWakeStroke> strokes;
+  for(int i=0;i<count;++i) {
+    const auto at=[&](float part) { return first+(last-first)*(float(i)+part)/float(count); };
+    for(const auto& [from,to]:capsules) {
+      const auto middle=bladePoseAt(from,to,at(.5f));
+      const float reach=std::max(apart(middle,bladePoseAt(from,to,at(0))),apart(middle,bladePoseAt(from,to,at(1))));
+      const auto [grip,tip]=ends(middle);
+      strokes.push_back({CollisionWorld::toCentimeters(grip),CollisionWorld::toCentimeters(tip),(middle.radius+reach)*100.f});
+      }
+    }
+  return strokes;
+  }
+
+}
 
 void CollisionWorld::configureMeleeBench(int substeps) {
   const auto* flag=std::getenv("OPENGOTHIC_MELEE_BENCH");
@@ -282,27 +345,7 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
   settings.mReturnDeepestPoint=true;
   settings.mActiveEdgeMode=JPH::EActiveEdgeMode::CollideWithAll;
   const auto& query=bodiesLocked ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
-  struct Pose {
-    JPH::Vec3 center,edge;
-    JPH::Quat rotation;
-    float halfLength,radius;
-    };
-  auto pose=[](const MeleeBladeSegment& segment) {
-    const auto from=toMeters(segment.from),to=toMeters(segment.to),axis=to-from;
-    return Pose{(from+to)*.5f,JPH::Vec3(segment.edgeNormal.x,segment.edgeNormal.y,segment.edgeNormal.z),
-                JPH::Quat::sFromTo(JPH::Vec3::sAxisY(),axis.NormalizedOr(JPH::Vec3::sAxisY())),axis.Length()*.5f,segment.radiusCm*.01f};
-    };
-  auto interpolate=[](const Pose& from,const Pose& to,float t) {
-    const auto delta=JPH::Quat::sFromTo(from.rotation*JPH::Vec3::sAxisY(),to.rotation*JPH::Vec3::sAxisY());
-    const auto rotation=JPH::Quat::sIdentity().SLERP(delta,t)*from.rotation;
-    const float length=from.halfLength+(to.halfLength-from.halfLength)*t;
-    const auto a=from.center-from.rotation*JPH::Vec3(0,from.halfLength,0);
-    const auto b=to.center-to.rotation*JPH::Vec3(0,to.halfLength,0);
-    // The first endpoint is the grip. Its translation stays linear while the
-    // blade rotates about it, retaining the tip's curved path through a swing.
-    return Pose{a+(b-a)*t+rotation*JPH::Vec3(0,length,0),from.edge+(to.edge-from.edge)*t,
-                rotation,length,from.radius+(to.radius-from.radius)*t};
-    };
+  using Pose=BladePose;
   auto endpoints=[](const Pose& value,float bladeFraction) {
     return value.center+value.rotation*JPH::Vec3(0,(2.f*bladeFraction-1.f)*value.halfLength,0);
     };
@@ -323,15 +366,15 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
     const float last=duration>0 ? float(std::clamp((blade.activeEndMs-blade.poseTimeMs)/duration,0.,1.)) : 0.f;
     const float seconds=float(duration*.001)*(last-first);
     for(size_t capsule=0;capsule<blade.pose.size();++capsule) {
-      const auto previous=pose(blade.pose[capsule]),target=pose(blade.target[capsule]);
-      const auto current=interpolate(previous,target,fraction);
-      const auto start=interpolate(previous,current,first),end=interpolate(previous,current,last);
+      const auto previous=bladePose(blade.pose[capsule]),target=bladePose(blade.target[capsule]);
+      const auto current=bladePoseAt(previous,target,fraction);
+      const auto start=bladePoseAt(previous,current,first),end=bladePoseAt(previous,current,last);
       if(last>first && !blade.blocked) {
         const float angle=2.f*std::acos(std::clamp(std::abs(start.rotation.Dot(end.rotation)),0.f,1.f));
         const int subdivisions=std::max(1,int(std::ceil(angle/(5.f*JPH::JPH_PI/180.f))));
         for(int sub=0;sub<subdivisions;++sub) {
           const float t0=float(sub)/float(subdivisions),t1=float(sub+1)/float(subdivisions);
-          const auto from=interpolate(start,end,t0),to=interpolate(start,end,t1),middle=interpolate(start,end,(t0+t1)*.5f);
+          const auto from=bladePoseAt(start,end,t0),to=bladePoseAt(start,end,t1),middle=bladePoseAt(start,end,(t0+t1)*.5f);
           const float halfLength=std::max(from.halfLength,to.halfLength);
           // A translated capsule has fixed orientation. Enclose every point of
           // this <=5 degree rotation. The second term covers orientation; the
@@ -344,7 +387,7 @@ void CollisionWorld::stepShadowBlades(float fraction, bool bodiesLocked) {
           auto record=[&](const JPH::ShapeCastResult& hit,JPH::Vec3Arg base,Npc* npc,size_t bone,uint8_t zone) {
             const float local=std::clamp(hit.mFraction,0.f,1.f);
             const float time=t0+(t1-t0)*local;
-            const auto at=interpolate(start,end,time);
+            const auto at=bladePoseAt(start,end,time);
             const auto point=base+hit.mContactPointOn2;
             const auto axis=at.rotation*JPH::Vec3::sAxisY();
             const float location=at.halfLength>0.f ? std::clamp((point-at.center).Dot(axis)/(2.f*at.halfLength)+.5f,0.f,1.f) : .5f;
@@ -574,12 +617,13 @@ void CollisionWorld::sampleMeleeBench() {
   impl->meleeDiagnosticMs+=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-started).count();
   }
 
-void CollisionWorld::wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max, PhysicsDemand::Site site) {
+void CollisionWorld::wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
+                                       std::span<const ItemWakeStroke> way, PhysicsDemand::Site site) {
   if(!itemWake || !itemWakeCallback || itemWakeQueries>=32 || itemWakeCreated>=8)
     return;
   ++itemWakeQueries;
   PhysicsDemand::Query query(demand,"wake-items",min,max,0,site,true);
-  const auto created=itemWakeCallback(min,max,8-itemWakeCreated);
+  const auto created=itemWakeCallback(min,max,way,8-itemWakeCreated);
   query.woke(created);
   itemWakeCreated+=created;
   }
@@ -587,7 +631,11 @@ void CollisionWorld::wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::
 void CollisionWorld::wakeShadowItems() {
   if(!itemWake || !itemWakeCallback || !impl->hasShadowBlades.load(std::memory_order_acquire))
     return;
-  std::vector<std::pair<Tempest::Vec3,Tempest::Vec3>> bounds;
+  struct Swing {
+    Tempest::Vec3 min,max;
+    std::vector<ItemWakeStroke> way;
+    };
+  std::vector<Swing> bounds;
   {
     std::lock_guard<std::mutex> guard(impl->shadowMutex);
     for(const auto& blade:impl->shadowBlades) {
@@ -609,7 +657,8 @@ void CollisionWorld::wakeShadowItems() {
         const auto b=toMeters(from.from+(to.from-from.from)*last);
         box.Encapsulate(JPH::AABox(JPH::Vec3::sMin(a,b)-radius,JPH::Vec3::sMax(a,b)+radius));
         }
-      bounds.emplace_back(toCentimeters(box.mMin)-Tempest::Vec3(50),toCentimeters(box.mMax)+Tempest::Vec3(50));
+      bounds.push_back({toCentimeters(box.mMin)-Tempest::Vec3(50),toCentimeters(box.mMax)+Tempest::Vec3(50),
+                        bladeStrokes(blade.pose,blade.target,first,last)});
       }
     }
   if(bounds.empty())return;
@@ -617,6 +666,6 @@ void CollisionWorld::wakeShadowItems() {
   for(size_t visited=0;visited<bounds.size() && itemWakeQueries<32 && itemWakeCreated<8;++visited) {
     const auto& box=bounds[itemShadowWakeCursor];
     itemShadowWakeCursor=(itemShadowWakeCursor+1)%bounds.size();
-    wakeItemsInBounds(box.first,box.second);
+    wakeItemsInBounds(box.min,box.max,box.way);
     }
   }

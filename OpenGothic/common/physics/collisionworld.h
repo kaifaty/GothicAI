@@ -31,6 +31,7 @@ class Skeleton;
 class HitZones;
 class Ragdoll;
 class Cloth;
+struct ItemWakeStroke;
 struct MeleeBladeSegment;
 struct MeleeBodyCapsule;
 struct MeleeShadowBody;
@@ -294,8 +295,9 @@ class CollisionWorld final {
     void setRagdollBirthGuardEnabled(bool enabled);
     void setBodyImpactEnabled(bool enabled);
     bool itemWakeEnabled() const { return itemWake; }
-    void setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback);
-    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max,
+    using ItemWake = std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,std::span<const ItemWakeStroke>,size_t)>;
+    void setItemWakeCallback(ItemWake callback);
+    void wakeItemsInBounds(const Tempest::Vec3& min, const Tempest::Vec3& max, std::span<const ItemWakeStroke> way = {},
                            PhysicsDemand::Site site=PhysicsDemand::Site::current());
     struct WaterBodySnapshot {
       const CollisionBody* body = nullptr;
@@ -545,7 +547,7 @@ class CollisionWorld final {
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;
-    std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> itemWakeCallback;
+    ItemWake itemWakeCallback;
     size_t itemWakeCursor = 0;
     size_t itemSweepCursor = 0;
     std::vector<std::pair<CollisionBody*,Tempest::Vec3>> itemSweeps;

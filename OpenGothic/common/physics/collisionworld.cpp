@@ -2807,7 +2807,7 @@ void CollisionWorld::setRagdollBirthGuardEnabled(bool enabled) {
     }
   }
 
-void CollisionWorld::setItemWakeCallback(std::function<size_t(const Tempest::Vec3&,const Tempest::Vec3&,size_t)> callback) {
+void CollisionWorld::setItemWakeCallback(ItemWake callback) {
   itemWakeCallback=std::move(callback);
   }
 

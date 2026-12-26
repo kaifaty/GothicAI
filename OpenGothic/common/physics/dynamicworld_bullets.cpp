@@ -1,6 +1,7 @@
 #include "dynamicworld_internal.h"
 
 #include "cloth.h"
+#include "itemwakepath.h"
 #include "physicshost.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -54,7 +55,8 @@ void DynamicWorld::moveBullet(BulletBody &b, const Tempest::Vec3& dir, uint64_t 
     const auto end=solid.hasHit ? solid.point : to;
     const Tempest::Vec3 min(std::min(pos.x,end.x)-50.f,std::min(pos.y,end.y)-50.f,std::min(pos.z,end.z)-50.f);
     const Tempest::Vec3 max(std::max(pos.x,end.x)+50.f,std::max(pos.y,end.y)+50.f,std::max(pos.z,end.z)+50.f);
-    world->wakeItemsInBounds(min,max);
+    const ItemWakeStroke way{pos,end,0};
+    world->wakeItemsInBounds(min,max,{&way,1});
     }
   const auto hit   = obstacle(pos,to);
   const auto matId = hit.hasHit ? hit.material : asset::MaterialGroup::NONE;
