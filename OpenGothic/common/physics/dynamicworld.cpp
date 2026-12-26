@@ -521,10 +521,7 @@ DynamicWorld::RayQueryResult DynamicWorld::rayArrow(const Tempest::Vec3& from, c
   RayQueryResult r;
   static_cast<RayLandResult&>(r) = ray(from,to);
   const Tempest::Vec3 end = r.hasCol ? r.v : to;
-  npcList->rayTestAll(from,end,0,[&](Npc& npc) {
-    float t = 0;
-    if(!hit(npc,from,end,t))
-      return false;
+  npcList->rayTestAll(from,end,0,[&](Npc& npc, float& t) { return hit(npc,from,end,t); },[&](Npc& npc, float t) {
     r.npcHit = &npc;
     r.hasCol = true;
     r.v      = from + Tempest::Vec3::normalize(end-from)*t;

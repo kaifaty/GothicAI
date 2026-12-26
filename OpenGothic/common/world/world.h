@@ -81,8 +81,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool npcUsesSimplifiedMovement(const Npc& npc) const override;
     uint32_t npcCreationSeq(const Npc& npc) const override;
     void finishNpcSupport(Npc& npc, uint64_t dt) override;
-    HitZones::Zone npcRayHitZone(const Npc& npc, const Tempest::Vec3& from,
-                               const Tempest::Vec3& to, float& distance) const override;
     bool npcBodySinks(const Npc& npc) const override;
     ItemMaterial itemMaterial(const Item& item) const override;
     std::string_view itemVisual(const Item& item) const override;
