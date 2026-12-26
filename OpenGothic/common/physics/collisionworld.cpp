@@ -1423,14 +1423,22 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
 bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const {
   PhysicsDemand::Query query(demand,"floor",from,from);
   if(terrain) {
-    cache.valid=false; // detached hits have no persistent BodyID
-    return rayCast(from,from-Tempest::Vec3(0,maxDy,0),mask).hasHit;
+    const auto to = from-Tempest::Vec3(0,maxDy,0);
+    if(!terrain->window()) {
+      cache.valid=false; // detached hits have no persistent BodyID
+      return rayCast(from,to,mask).hasHit;
+      }
+    // A cached answer must not outlive the coverage it was asked under.
+    terrain->requireReady(from,to);
     }
   const bool noLock = impl->readOnlyQueries;
   const JPH::BodyLockInterface& lockIface = noLock
       ? static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterfaceNoLock())
       : static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterface());
-  if(cache.valid && cache.from==from && cache.maxDy==maxDy && !cache.bodyId.IsInvalid()) {
+  // The streamed landscape keeps its body and swaps the shape. A freed shape's
+  // address may be reused, so the pointer alone cannot prove the old hit.
+  if(cache.valid && cache.epoch==impl->landscapeStaticEpoch &&
+     cache.from==from && cache.maxDy==maxDy && !cache.bodyId.IsInvalid()) {
     JPH::BodyLockRead lock(lockIface,cache.bodyId);
     if(lock.SucceededAndIsInBroadPhase()) {
       const auto& body = lock.GetBody();
@@ -1469,6 +1477,7 @@ bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy,
   cache.from = from;
   cache.maxDy = maxDy;
   cache.bodyId = hitId;
+  cache.epoch = impl->landscapeStaticEpoch;
   cache.valid = false;
   JPH::BodyLockRead lock(lockIface,hitId);
   if(lock.SucceededAndIsInBroadPhase()) {
