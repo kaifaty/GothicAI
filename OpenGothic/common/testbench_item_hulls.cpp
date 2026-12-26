@@ -18,7 +18,6 @@
 #include "settings.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
-#include "graphics/worldview.h"
 #include "physics/physicmeshshape.h"
 #include "physics/physicvbo.h"
 #include "resources.h"
@@ -330,9 +329,10 @@ void itemHullSample(ItemHulls& state,World& world) {
   if(!state.itemHullTracing || state.itemHullSample==world.tickCount())return;
   state.itemHullSample=world.tickCount();
   state.itemHullCosts.push_back(world.physic()->physicsStats().stepMilliseconds);
+  const float worldBottom=world.bspBounds().first.y;
   for(auto& drop:state.itemHullDrops) {
     const auto pose=drop.item->transform();
-    drop.belowWorld|=drop.item->position().y<world.view()->bbox().first.y;
+    drop.belowWorld|=drop.item->position().y<worldBottom;
     if(drop.item->physicsSleeping() && drop.sleepAt==uint64_t(-1)) {
       drop.sleepAt=world.tickCount()-state.itemHullStart;drop.sleepTransform=pose;
       drop.sleepPosition=drop.item->position();
