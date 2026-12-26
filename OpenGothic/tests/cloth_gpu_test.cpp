@@ -1,9 +1,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <random>
+#include <set>
+#include <utility>
+#include <vector>
 
 #include "graphics/clothgpu.h"
 #include "graphics/clothgpu_armor.h"
+#include "graphics/clothgpu_capes.h"
 #include "import/armorprofile.h"
 
 namespace {
@@ -209,9 +215,163 @@ void testArmorCapeMatchingAndYawBasis() {
     }
   }
 
+// A crowd around the hero and the places for their capes, without a device.
+struct Crowd {
+  struct Person { float dist = 0; size_t armor = 1; bool wears = true; };
+  struct Slots { int live = 0, most = 0, made = 0, room = 1000; };
+  struct Cape {
+    Slots* slots = nullptr;
+    size_t preset = 0;
+    Cape() = default;
+    Cape(Slots& s, size_t preset) : slots(&s), preset(preset) { s.most = std::max(s.most,++s.live); ++s.made; }
+    Cape(Cape&& o) noexcept : slots(std::exchange(o.slots,nullptr)), preset(o.preset) {}
+    Cape& operator=(Cape&&) = delete;
+    ~Cape() { if(slots!=nullptr) --slots->live; }
+    bool isEmpty() const { return slots==nullptr || gone; }
+    bool gone = false;
+    };
+  using Owners = ClothGpuCfg::CapeOwners<Person,Cape>;
+
+  Slots                            slots; // outlives the capes
+  Owners                           owners{128};
+  std::vector<Person>              people; // the hero is the first
+  std::map<const Person*,Cape*>    worn;
+  ClothGpuCfg::ClothDesc           descs[3];
+
+  explicit Crowd(size_t others) : people(others+1) {
+    for(size_t i=0; i<people.size(); ++i)
+      people[i].dist = float(i)*10.f;
+    for(size_t i=0; i<3; ++i)
+      descs[i].widthTop = float(i);
+    }
+  void tick() {
+    worn.clear();
+    owners.begin();
+    for(auto& p:people)
+      if(p.wears)
+        owners.ask(p,p.armor,descs[p.armor],p.dist*p.dist,&p==&people[0]);
+    owners.settle([&](const ClothGpuCfg::ClothDesc& d) { return slots.live<slots.room ? Cape(slots,size_t(d.widthTop)) : Cape(); },
+                  [&](Person& p, Cape& c, const ClothGpuCfg::ClothDesc& d) {
+                    check(worn.emplace(&p,&c).second && c.preset==p.armor && d.widthTop==float(p.armor),"one cape a wearer, of its own armor");
+                    });
+    size_t wearers = 0;
+    for(auto& p:people)
+      wearers += p.wears;
+    check(owners.wearers()==wearers,"everybody who asks is counted");
+    check(owners.size()==worn.size() && slots.live==int(worn.size()),"no cape without its wearer");
+    for(auto& p:people)
+      check(owners.contains(&p)==(worn.count(&p)!=0),"the owners are those who wear");
+    }
+  bool has(size_t i) const { return worn.count(&people[i])!=0; }
+  };
+
+void testCapeOwners() {
+  for(size_t others:{126u,127u,128u,300u}) {
+    Crowd c(others);
+    c.people[0].wears = false; // no cape yet, or in the water
+    c.tick();
+    check(c.owners.size()==std::min<size_t>(others,128) && !c.has(0),"the crowd has the places the hero does not need");
+    for(int round=0; round<3; ++round) {
+      c.people[0].wears = true;
+      c.people[0].armor = size_t(round);
+      c.tick();
+      check(c.has(0),"the hero has a cape in the very tick it puts one on");
+      check(c.owners.size()==std::min<size_t>(others+1,128),"no place is empty while somebody asks");
+      for(size_t i=1; i<=std::min<size_t>(others,127); ++i)
+        check(c.has(i),"the nearest keep theirs");
+      const int made = c.slots.made;
+      c.people[0].armor = size_t(round+1)%3;
+      c.tick();
+      check(c.has(0) && c.slots.made==made+1,"another armor, another cape, the others stay");
+      c.tick();
+      check(c.slots.made==made+1,"nobody changes the cape while standing");
+      c.people[0].wears = false;
+      c.tick();
+      check(!c.has(0) && c.owners.size()==std::min<size_t>(others,128),"the place of the hero goes to the next one");
+      }
+    check(c.slots.most<=128,"never more than the places there are");
+    }
+
+  // A part of a full crowd leaves and others come in the same tick.
+  Crowd c(200);
+  c.tick();
+  for(size_t i=1; i<=60; ++i)
+    c.people[i].wears = false; // gone, dead, knocked out or without the armor
+  c.tick();
+  for(size_t i=0; i<=187; ++i)
+    check(c.has(i)==(i==0 || i>60),"places are free at once, the nearest get them");
+  check(c.slots.most<=128,"a place is free before it is given");
+
+  // Two at the edge change their distance a little: no change of hands. A clear lead takes the place.
+  Crowd edge(128);
+  edge.tick();
+  check(edge.has(127) && !edge.has(128),"the farthest goes without");
+  const int made = edge.slots.made;
+  for(int i=0; i<20; ++i) {
+    edge.people[127].dist = i%2==0 ? 1300.f : 1250.f;
+    edge.people[128].dist = i%2==0 ? 1250.f : 1300.f;
+    edge.tick();
+    }
+  check(edge.has(127) && edge.slots.made==made,"no flicker at the edge");
+  edge.people[127].dist = 1300.f;
+  edge.people[128].dist = 1100.f;
+  edge.tick();
+  check(!edge.has(127) && edge.has(128) && edge.slots.made==made+1,"the clearly nearer one gets the cape");
+
+  // The whole pool may be shorter than the places, or lose what it had.
+  Crowd tight(50);
+  tight.slots.room = 10;
+  tight.tick();
+  check(tight.owners.size()==10 && tight.has(0),"in a full pool the hero is served first");
+  tight.slots.room = 1000;
+  tight.worn.begin()->second->gone = true;
+  tight.tick();
+  check(tight.owners.size()==51 && tight.slots.made==10+41+1,"a lost cape and the missing ones come back");
+  for(const auto& [p,cape]:tight.worn)
+    check(!cape->isEmpty(),"nobody wears a lost cape");
+  tight.owners.clear();
+  check(tight.slots.live==0 && tight.owners.wearers()==0,"nothing is left after a clear");
+
+  // A walk through a crowd: the hero always has one, places are never idle, near ones do not blink.
+  std::mt19937 rng(2406);
+  Crowd walk(260);
+  size_t blinks = 0;
+  std::set<size_t> before;
+  for(int step=0; step<600; ++step) {
+    for(size_t i=1; i<walk.people.size(); ++i) {
+      auto& p = walk.people[i];
+      p.dist = std::max(0.f,p.dist+float(int(rng()%41u)-20));
+      if(rng()%200u==0u)
+        p.wears = !p.wears;
+      if(rng()%300u==0u)
+        p.armor = size_t(rng()%3u);
+      }
+    walk.tick();
+    std::vector<float> dist;
+    for(size_t i=1; i<walk.people.size(); ++i)
+      if(walk.people[i].wears)
+        dist.push_back(walk.people[i].dist);
+    std::ranges::sort(dist);
+    const float edgeDist = dist.size()>127 ? dist[126] : 1e9f;
+    check(walk.has(0) && walk.owners.size()==std::min<size_t>(dist.size()+1,128),"the hero and all the places");
+    std::set<size_t> now;
+    for(size_t i=1; i<walk.people.size(); ++i) {
+      const auto& p = walk.people[i];
+      if(walk.has(i))
+        now.insert(i);
+      check(!p.wears || p.dist>=edgeDist*Crowd::Owners::Nearer || walk.has(i),"who is clearly among the nearest has a cape");
+      check(!walk.has(i) || p.dist*Crowd::Owners::Nearer<=edgeDist,"who is clearly behind has none");
+      blinks += p.wears && p.dist<edgeDist*Crowd::Owners::Nearer && before.count(i)!=0 && now.count(i)==0;
+      }
+    before = std::move(now);
+    }
+  check(blinks==0 && walk.slots.most<=128,"no cape of the near ones goes out");
+  }
+
 } // namespace
 
 int main() {
+  testCapeOwners();
   testStructLayouts();
   testRestMeshAndPins();
   testFadeCurveAndTeleportGuard();

@@ -33,6 +33,8 @@
 
 ## 4. Measured results (30 November 2026)
 
+Since [#2417](https://github.com/kaifaty/GothicAI/issues/2417) `society fight` checks that the two have met. To repeat the runs below with residents who are apart, add the word `training`: `society fight 493 496 lethal training`.
+
 Implementation: [`residentdistrict_combat.cpp`](../../../OpenGothic/common/world/residentdistrict_combat.cpp) (new module), [`residentdistrict.h`](../../../OpenGothic/common/world/residentdistrict.h), [`residentdistrict_internal.h`](../../../OpenGothic/common/world/residentdistrict_internal.h), [`residentdistrict.cpp`](../../../OpenGothic/common/world/residentdistrict.cpp) (abbreviated from 1757 to 1735 strings) [`world.cpp`](../../../OpenGothic/common/world/world.cpp) ( `view.visible` test procedure before `mustUpdateAnimation` test in `societyVisibilityBlocker`  exact differences between `camera_visible` and `native_pose_needed`) and [`testbench_society_export.cpp`](../../../OpenGothic/common/testbench_society_export.cpp) (`society fight`, `society item`, fields `reservations_bound`, `overrides`, `active_encounters`, `resolved_encounters`, `combat_events`, `live_to_far_combats`, `far_to_live_combats`, `combat_ns`, `max_combat_ns`).
 
 | Verification | Conditions | Result |

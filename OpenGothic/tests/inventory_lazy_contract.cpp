@@ -44,6 +44,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <new>
@@ -3408,6 +3409,361 @@ struct ResidentItemsContract final {
     }
   };
 
+// Fights of residents without bodies: who may start one, with what, and what is left of them after it.
+struct ResidentFightContract final {
+  using Start = ResidentDistrict::FightStart;
+  enum Who : uint32_t { Smith, Guard, Near, Far, Sleeper, Walker, Size }; // the same people live in region B at Size+...
+
+  static std::string town() {
+    const auto person = [](const char* key, const char* place, const std::string& routine) {
+      return R"({"id":"empty_game:test_human","key":")"+std::string(key)+R"(","name":"t","guild":1,"person":true,"start_waypoint":)"+place+
+             R"(,"start_aistate":null,"walk_cm_per_s":100.0,"mm_schedule":null,"routine":[)"+routine+"]}";
+      };
+    const auto entry = [](int from, int to, const char* state, const char* place, const char* name) {
+      return R"({"start":)"+std::to_string(from)+R"(,"end":)"+std::to_string(to)+R"(,"state":")"+state+R"(","waypoint":)"+place+
+             R"(,"waypoint_name":")"+name+R"("})";
+      };
+    const auto stays = [&](const char* state, const char* place, const char* name) {
+      return entry(480,1200,state,place,name)+","+entry(1200,480,state,place,name);
+      };
+    return R"({"format":"society-world","version":3,"world":"MEADOW","data_fingerprint":"x",
+"engine_commit":"x","start":{"day":0,"minute":480},"clock":{"game_seconds_per_real_second":1.0},
+"movement":{"walk_cm_per_s":100.0,"run_cm_per_s":300.0,"source":"test"},"rooms":[],
+"waypoints":[{"id":0,"name":"HOME","pos":[0,0,0],"freepoint":false,"near_waypoint":null,"room":null},
+             {"id":1,"name":"NEAR","pos":[1400,0,0],"freepoint":false,"near_waypoint":null,"room":null},
+             {"id":2,"name":"FAR","pos":[10000,0,0],"freepoint":false,"near_waypoint":null,"room":null}],
+"edges":[[0,1,1400],[1,0,1400],[1,2,8600],[2,1,8600]],"objects":[],"npcs":[)"+
+      person("SMITH","0",stays("ZS_STAND","0","HOME"))+","+
+      person("GUARD","0",stays("ZS_STAND","0","HOME"))+","+
+      person("NEAR","1",stays("ZS_STAND","1","NEAR"))+","+
+      person("FAR","2",stays("ZS_STAND","2","FAR"))+","+
+      person("SLEEPER","0",stays("ZS_SLEEP","0","HOME"))+","+
+      person("WALKER","0",entry(480,490,"ZS_STAND","0","HOME")+","+entry(490,480,"ZS_STAND","2","FAR"))+"]}";
+    }
+
+  GameSession&                      session;
+  World&                            world;
+  const TestSymbols&                syms;
+  std::unique_ptr<ResidentDistrict> it;
+
+  ResidentFightContract(GameSession& session, World& world, const TestSymbols& syms)
+    : session(session), world(world), syms(syms), it(build()) {}
+  ~ResidentFightContract() { leave(); }
+
+  std::unique_ptr<ResidentDistrict> build() const {
+    auto place = ResidentDistrict::WorldTemplate::parse(town(),{},{});
+    std::ranges::fill(place->clockInstanceSymbols,syms.humanNpc);
+    std::vector<std::shared_ptr<const ResidentDistrict::WorldTemplate>> tpl{std::move(place)};
+    std::vector<ResidentDistrict::LoadedRegionSpec> specs;
+    specs.push_back({0,"A","a:",1,{}});
+    specs.push_back({0,"B","b:",2,{}});
+    auto ret = std::unique_ptr<ResidentDistrict>(new ResidentDistrict(std::move(tpl),std::move(specs),false));
+    const uint32_t gate = ret->regions[0]->tpl->findPointId("FAR");
+    ret->links.push_back({0,gate,1,gate,60});
+    ret->rebuildLinkIndex();
+    return ret;
+    }
+
+  // seconds after eight in the morning
+  void at(int64_t second, int64_t ms = 0) {
+    gtime t(8,0);
+    t.addMilis(uint64_t(second*1000+ms));
+    session.setTime(t);
+    }
+  int64_t nowMs() const { return int64_t(world.time().toInt()); }
+  void    arm(uint32_t id, size_t weapon) { CHECK(it->modifyInventory(world,id,world.rules().symbolName(weapon),1)); }
+  void    arm() { arm(Smith,syms.blade); arm(Guard,syms.swd); }
+
+  Npc& enter(uint32_t id, float x) {
+    auto* npc = world.addNpc(syms.humanNpc,Tempest::Vec3(x,0.f,0.f));
+    CHECK(npc!=nullptr);
+    npc->setPosition(x,0.f,0.f);
+    std::vector<std::pair<std::string,uint32_t>> base;
+    it->applyMaterializedOverrides(world,id,*npc,base);
+    npc->autoEquipWeapons();
+    it->registerBody(id,npc,world.tickCount(),false,std::move(base));
+    return *npc;
+    }
+  void leave() {
+    while(!it->bodies.empty()) {
+      const auto body = std::move(it->bodies.begin()->second);
+      it->bodies.erase(it->bodies.begin());
+      it->bodyByNpc.erase(body.npc);
+      it->recordDematerializedOverride(world,body.residentId,body,*body.npc);
+      world.removeNpc(*body.npc);
+      }
+    }
+
+  void saveAndLoad() {
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          out(writer);
+      out.setEntry("fight");
+      it->saveBodiesAndOverrides(out);
+      it->saveCombatState(out,nowMs());
+    }
+    it = build();
+    Tempest::MemReader reader(bytes);
+    Serialize          in(reader);
+    CHECK(in.setEntry("fight"));
+    it->loadBodiesAndOverrides(in,world,true);
+    it->loadCombatState(in);
+    it->advance(Society::Time(nowMs()/1000));
+    }
+
+  // the fighters, their weapons and the dice of the only fight
+  std::vector<uint8_t> fight() const {
+    CHECK(it->activeEncounterCount()==1);
+    return Society::Combat::save(it->combat->encounters.at(*it->combat->activeIds.begin()));
+    }
+  std::string left() const {
+    std::string ret;
+    for(uint32_t id=0; id<2*Size; ++id) {
+      const auto ov = it->overrides.find(id);
+      ret += std::to_string(id)+":";
+      if(ov!=it->overrides.end()) {
+        ret += std::to_string(ov->second.hp)+(ov->second.dead ? " dead" : "");
+        for(const auto& [sym,c]:ov->second.inventoryDelta)
+          ret += " "+sym+" "+std::to_string(c.delta)+"/"+std::to_string(c.atLeast);
+        }
+      ret += "\n";
+      }
+    return ret;
+    }
+
+  void refused(uint32_t a, uint32_t b, Start why) {
+    const auto before = left();
+    const auto fights = it->activeEncounterCount();
+    for(const auto& [x,y]:{std::pair{a,b},std::pair{b,a}}) {
+      const auto got = it->startEncounter(world,x,y,true);
+      if(got!=why)
+        std::printf("fight of %u and %u: %s, not %s\n",x,y,std::string(ResidentDistrict::name(got)).c_str(),
+                    std::string(ResidentDistrict::name(why)).c_str());
+      CHECK(got==why);
+      }
+    it->tickCombat(nowMs());
+    CHECK(left()==before && it->activeEncounterCount()==fights);
+    }
+
+  static void test(GameSession& session, World& world, const TestSymbols& syms) {
+    const auto was = world.time();
+    // an actor of the same name, hurt, with a coat of mail and no weapon: not one of the residents
+    auto* named = world.addNpc(syms.humanNpc,Tempest::Vec3(500.f,0.f,500.f));
+    CHECK(named!=nullptr);
+    named->addItem(syms.arm,1);
+    named->useItem(syms.arm,Item::NSLOT,true);
+    named->changeAttribute(ATR_HITPOINTS,-70,false);
+    CHECK(named->attribute(ATR_HITPOINTS)==30);
+
+    // one name, two weapons: without bodies they start the very fight they start with them
+    const auto start = [&](size_t smith, size_t guard, bool bodies, int32_t hurt) {
+      ResidentFightContract d(session,world,syms);
+      d.at(60,250);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      if(smith!=size_t(-1))
+        d.arm(Smith,smith);
+      if(guard!=size_t(-1))
+        d.arm(Guard,guard);
+      if(hurt>0)
+        d.it->overrides[Guard].hp = 100-hurt;
+      if(bodies) {
+        d.enter(Smith,0.f);
+        d.enter(Guard,0.f);
+        d.refused(Smith,Guard,Start::HasBody);
+        CHECK(d.it->beginEncounter(world,Smith,Guard,true,false)==Start::Started);
+        } else {
+        CHECK(d.it->startEncounter(world,Smith,Guard,true)==Start::Started);
+        }
+      const auto& enc = d.it->combat->encounters.at(1);
+      CHECK(enc.actors()[0].hp==100 && enc.actors()[1].hp==100-hurt);
+      CHECK(enc.actors()[0].strength==30 && enc.actors()[0].protection==enc.actors()[1].protection);
+      CHECK(d.it->combat->activeIds.size()==1);
+      d.refused(Smith,Guard,Start::InFight);
+      d.refused(Smith,Near,Start::InFight);
+      return d.fight();
+      };
+    std::vector<std::vector<uint8_t>> fights;
+    const size_t None = size_t(-1);
+    for(const auto& [smith,guard]:{std::pair{syms.blade,syms.swd},std::pair{syms.swd,syms.blade},std::pair{syms.blade,syms.blade},
+                                   std::pair{syms.blade,None},std::pair{None,None}})
+      for(const int32_t hurt:{0,40}) {
+        const auto away = start(smith,guard,false,hurt);
+        CHECK(away==start(smith,guard,true,hurt));
+        CHECK(std::ranges::find(fights,away)==fights.end());
+        fights.push_back(away);
+        }
+    CHECK(named->attribute(ATR_HITPOINTS)==30 && named->itemCount(syms.arm)==1);
+
+    // who has not met does not fight
+    {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.refused(Smith,Smith,Start::Unknown);
+      d.refused(Smith,2*Size,Start::Unknown);
+      d.refused(Smith,Far,Start::Apart);
+      d.refused(Smith,Size+Guard,Start::Apart); // the same place of another region
+      d.refused(Smith,Sleeper,Start::Asleep);
+      d.it->overrides[Guard].hp = 1;
+      d.refused(Smith,Guard,Start::Down);
+      d.it->overrides[Guard] = {0,true,{},0,{}};
+      d.refused(Smith,Guard,Start::Dead);
+      d.it->overrides.erase(Guard);
+      CHECK(d.it->startEncounter(world,Near,Walker,true)==Start::Started); // 14 m, still at home
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      CHECK(actors[0].position.x==1400 && actors[1].position.x==0); // they begin where they are
+      }
+    {
+      // The walker leaves 20 s after 8:10 and is there 100 s later. Nothing ticks in between.
+      for(const int64_t second:{620,650,719}) {
+        ResidentFightContract d(session,world,syms);
+        d.at(300);
+        d.it->advance(Society::Time(d.nowMs()/1000));
+        d.at(second);
+        d.refused(Smith,Walker,Start::OnTheWay);
+        }
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      d.at(720);
+      d.refused(Smith,Walker,Start::Apart);
+      CHECK(d.it->startEncounter(world,Far,Walker,true)==Start::Started);
+      }
+    // The same with the workers busy since an earlier tick, so the tick of the fight leaves the region behind.
+    for(const auto& [second,why]:{std::pair{int64_t(650),Start::OnTheWay},std::pair{int64_t(720),Start::Apart}}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      d.it->syncBgWave();
+      d.it->bgWave->jobs.push_back(std::async(std::launch::deferred,[] {})); // never ready by itself
+      d.at(second);
+      d.it->advance(Society::Time(d.nowMs()/1000));
+      CHECK(!d.it->regions[0]->isBusy() && d.it->regions[0]->front->nextEventTime()<=d.nowMs()/1000);
+      d.refused(Smith,Walker,why);
+      CHECK(d.it->startEncounter(world,Smith,Guard,true)==Start::Started);
+      }
+    {
+      // at the border, not let through yet
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      const auto now = Society::Time(d.nowMs()/1000);
+      d.it->advance(now);
+      CHECK(d.it->startTravelInternal(Far,1,d.it->regions[1]->tpl->findPointId("FAR"),now,0,Society::NoNpc,false));
+      CHECK((d.it->regions[0]->front->sim.s.flags[Far]&Society::Moving)==0 && d.it->activeJourneys.contains(Far));
+      CHECK(d.it->fightObstacle(world,Far)==Start::OnTheWay);
+      }
+    {
+      // between two regions, and in the next one
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      const auto now = Society::Time(d.nowMs()/1000);
+      d.it->advance(now);
+      CHECK(d.it->startTravelInternal(Far,1,d.it->regions[1]->tpl->findPointId("FAR"),now,0,Society::NoNpc,true));
+      d.at(90);
+      d.refused(Far,Smith,Start::OnTheWay);
+      d.refused(Far,Size+Far,Start::OnTheWay);
+      for(int64_t second=91; second<200; ++second) {
+        d.at(second);
+        d.it->advance(Society::Time(d.nowMs()/1000));
+        }
+      d.refused(Far,Smith,Start::Apart);
+      CHECK(d.it->startEncounter(world,Far,Size+Far,true)==Start::Started);
+      }
+
+    // the bench may still order any two to fight
+    for(const auto& [a,b]:{std::pair<uint32_t,uint32_t>{Smith,Far},{Smith,Size+Guard},{Smith,Sleeper}}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(300);
+      CHECK(d.it->startTrainingEncounter(world,a,b,false)==Start::Started);
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      CHECK(std::abs(actors[0].position.x-actors[1].position.x)<=200);
+      }
+
+    // a fight already going on between two bodies far from the hero goes on without them
+    for(const bool attack:{true,false}) {
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      d.arm();
+      const float x = world.player()->position().x+3.f*residentdistrict_detail::DematerializeRadius;
+      Npc& smith = d.enter(Smith,x);
+      Npc& guard = d.enter(Guard,x+150.f);
+      smith.changeAttribute(ATR_HITPOINTS,-25,false);
+      for(auto& [id,body]:d.it->bodies)
+        body.spawnedAtTick = world.tickCount()-residentdistrict_detail::MinBodyLifetimeMs;
+      smith.setTarget(&guard);
+      guard.setTarget(&smith);
+      if(attack)
+        smith.startState(world.rules().findFunction("ZS_ATTACK"),"",gtime::endOfTime(),true);
+      CHECK(smith.isAttack()==attack);
+      std::vector<uint32_t> gone;
+      d.it->tryHandoffDistantFights(world,gone);
+      CHECK(gone.size()==(attack ? 2u : 0u) && d.it->activeEncounterCount()==(attack ? 1u : 0u) &&
+            d.it->liveToFarCombatCount()==(attack ? 1u : 0u));
+      if(!attack)
+        continue;
+      const auto actors = d.it->combat->encounters.at(1).actors();
+      for(const auto& a:actors)
+        CHECK(a.hp==(a.id==Smith ? 75 : 100));
+      CHECK(std::abs(actors[0].position.x-actors[1].position.x)==150);
+      }
+
+    // to the end, with a save at every second and without one; then the bodies come with what is left
+    size_t deaths = 0, downs = 0, blows = 0;
+    for(const bool lethal:{true,false})
+      for(int64_t begin=60; begin<72; ++begin) {
+        ResidentFightContract plain(session,world,syms), saved(session,world,syms);
+        for(auto* d:{&plain,&saved}) {
+          d->at(begin);
+          d->arm();
+          CHECK(d->it->startEncounter(world,Smith,Guard,lethal)==Start::Started);
+          }
+        int64_t second = begin;
+        while(plain.it->activeEncounterCount()>0) {
+          CHECK(++second<begin+2000);
+          for(auto* d:{&plain,&saved}) {
+            d->at(second);
+            const auto before = d->left();
+            d->it->tickCombat(d->nowMs());
+            blows += d==&plain && d->left()!=before;
+            }
+          saved.saveAndLoad();
+          CHECK(plain.left()==saved.left() && plain.it->activeEncounterCount()==saved.it->activeEncounterCount());
+          }
+        for(const uint32_t id:{uint32_t(Smith),uint32_t(Guard)}) {
+          CHECK(plain.it->isDeadResident(id)==saved.it->isDeadResident(id));
+          if(plain.it->isDeadResident(id)) {
+            ++deaths;
+            continue;
+            }
+          const int32_t hp = plain.it->residentOverrideHp(id);
+          downs += hp==1;
+          for(auto* d:{&plain,&saved})
+            for(int cycle=0; cycle<2; ++cycle) {
+              auto& npc = d->enter(id,0.f);
+              CHECK(npc.attribute(ATR_HITPOINTS)==(hp<0 ? 100 : hp));
+              CHECK(npc.itemCount(syms.blade)==(id==Smith ? 1u : 0u) && npc.itemCount(syms.swd)==(id==Guard ? 1u : 0u));
+              d->leave();
+              }
+          }
+        }
+    CHECK(deaths==12 && downs>0 && blows>24);
+    std::printf("fights of residents without bodies: %zu deaths, %zu knocked out, %zu blows\n",deaths,downs,blows);
+
+    // the price of two fighters
+    {
+      ResidentFightContract d(session,world,syms);
+      d.at(60);
+      d.arm();
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int i=0; i<200; ++i)
+        CHECK(d.it->makeFighter(world,Smith,{0.f,0.f,0.f})!=nullptr);
+      std::printf("a fighter without a body: %.1f us\n",std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count()/200.0);
+      }
+    world.removeNpc(*named);
+    session.setTime(was);
+    }
+  };
+
 namespace {
 
 void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
@@ -3461,6 +3817,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   ResidentItemsContract::test(*world, syms);
   std::printf("PASS: section 5g (items of residents with and without a body)\n");
+  std::fflush(stdout);
+  ResidentFightContract::test(*session, *world, syms);
+  std::printf("PASS: section 5h (fights of residents without a body)\n");
   std::fflush(stdout);
   testPairedBenchmarks1kAnd10k(*world, syms);
   std::printf("PASS: section 6 (paired 1k/10k benchmarks)\n");
