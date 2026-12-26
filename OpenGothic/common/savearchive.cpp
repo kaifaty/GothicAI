@@ -157,10 +157,9 @@ bool SaveArchive::implSetEntry(std::string_view fname) {
   return false;
   }
 
-uint32_t SaveArchive::implDirectorySize(std::string_view e) {
-  uint32_t count = 0;
-  std::vector<char> filename;
-  filename.reserve(256);
+std::vector<std::string> SaveArchive::entryNames() {
+  std::vector<std::string> names;
+  std::vector<char>        filename;
   for(mz_uint i=0; i<mz_zip_reader_get_num_files(&impl); ++i) {
     const auto length = mz_zip_reader_get_filename(&impl, i, nullptr, 0);
     if(length==0)
@@ -168,7 +167,15 @@ uint32_t SaveArchive::implDirectorySize(std::string_view e) {
     filename.resize(length);
     if(mz_zip_reader_get_filename(&impl, i, filename.data(), length)!=length)
       throw std::runtime_error("unable to read entry name in game archive");
-    std::string_view name(filename.data(), length-1);
+    names.emplace_back(filename.data(), length-1);
+    }
+  return names;
+  }
+
+uint32_t SaveArchive::implDirectorySize(std::string_view e) {
+  uint32_t   count = 0;
+  const auto names = entryNames();
+  for(const std::string_view name : names) {
     if(name.size()<=e.size() || !name.starts_with(e))
       continue;
     const auto child = name.substr(e.size());

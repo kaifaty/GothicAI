@@ -10,6 +10,7 @@
 #include "worldchunkbinary.h"
 
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -116,6 +117,30 @@ std::string bindingHash(const modkit::ComponentType& type,const Key& key) {
   out.u8(type.schedule);
   for(const auto& event:type.events) out.text(event);
   return BaseImport::sha256({reinterpret_cast<const char*>(out.out.data()),out.out.size()});
+  }
+
+struct SavedSource {
+  EntityId id;
+  std::optional<bool> sound;
+  uint64_t readyAt=0;
+  };
+
+std::map<Key,SavedSource> readSources(Reader& data,uint64_t& nextEvent) {
+  std::map<Key,SavedSource> sources;
+  check(data.number(4)==1,"unknown component state version");
+  nextEvent=data.number(8);
+  check(nextEvent>0,"invalid event counter");
+  for(auto count=data.number(4);count>0;--count) {
+    auto [it,inserted]=sources.try_emplace(Key{data.text()});
+    auto& record=it->second;
+    record.id=EntityId{data.number(8)};
+    check(inserted && record.id && record.id.raw!=UINT64_MAX,"invalid component identity");
+    if(data.boolean()) {
+      record.sound=data.boolean();
+      record.readyAt=data.number(8);
+      }
+    }
+  return sources;
   }
 
 template<class State>
@@ -323,7 +348,53 @@ void publish(const fs::path& path, const std::vector<uint8_t>& bytes) {
   }
 }
 
-Requirements packageRequirements(const fs::path& packages,const fs::path& root) {
+namespace {
+constexpr std::string_view CollisionEnd=" kg"; // the last word of a collision before " at <x> <y> <z> <yaw>"
+
+// "1.x schema 2" to {"1.x",2}
+std::pair<std::string_view,uint32_t> packageSchema(std::string_view value) {
+  constexpr std::string_view Separator=" schema ";
+  const auto at=value.find(Separator);
+  uint32_t   schema=0;
+  if(at!=std::string_view::npos) {
+    const auto number=value.substr(at+Separator.size());
+    std::from_chars(number.data(),number.data()+number.size(),schema);
+    }
+  return {value.substr(0,at),schema};
+  }
+
+bool migrates(const Requirements& saved,const Requirements& active,const std::string& id) {
+  const auto was=saved.find("package/"+id), now=active.find("package/"+id);
+  if(was==saved.end() || now==active.end()) return false;
+  const auto [oldMajor,oldSchema]=packageSchema(was->second);
+  const auto [newMajor,newSchema]=packageSchema(now->second);
+  // ModHost runs no migration from schema 0.
+  return oldMajor==newMajor && oldSchema>0 && oldSchema<newSchema;
+  }
+}
+
+void saveRequirements(SaveArchive& archive,const Requirements& required) {
+  archive.setEntry("mods/requirements");
+  archive.write(uint32_t(required.size()));
+  for(const auto& [key,value]:required) archive.write(key,value);
+  }
+
+Requirements loadRequirements(SaveArchive& archive) {
+  if(!archive.setEntry("mods/requirements"))
+    throw std::runtime_error("Missing component dependencies");
+  Requirements required;
+  uint32_t count=0;
+  archive.read(count);
+  if(count>1000000) throw std::runtime_error("Invalid component dependency count");
+  for(uint32_t i=0;i<count;++i) {
+    std::string key, value;
+    archive.read(key,value);
+    if(!required.emplace(key,value).second) throw std::runtime_error("Duplicate component dependency: "+key);
+    }
+  return required;
+  }
+
+Requirements packageRequirements(const fs::path& packages,const fs::path& root,std::set<std::string>* migrations) {
   Requirements result;
   std::map<std::string,fs::path> dirs;
   std::vector<modkit::ModManifest> ordered;
@@ -337,7 +408,9 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root) 
       throw std::runtime_error(error);
     for(const auto& [id,p]:registry.placements()) {
       if(p.kind!="entity" || p.disabled || p.collision.empty()) continue;
-      result["collision/"+id]=p.worldId+"/"+p.collision+" mass="+std::to_string(p.massKg)+" kg";
+      auto& value=result["collision/"+id];
+      value=p.worldId+"/"+p.collision+" mass="+std::to_string(p.massKg)+std::string(CollisionEnd)+" at";
+      for(const float v:{p.pos->x,p.pos->y,p.pos->z,p.yaw}) value+=" "+gothicglb::jsonFloat(v);
       }
     }
   std::map<std::string,fs::path> assets;
@@ -354,6 +427,7 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root) 
     std::vector<fs::path> scripts;
     if(!modkit::resolveModScriptPaths(dir,mod,scripts,error)) throw std::runtime_error(mod.id+": "+error);
     for(const auto& script:scripts) append(script);
+    if(migrations!=nullptr && fs::is_regular_file(dir/"scripts"/"migrations.luau")) migrations->insert(mod.id);
     if(!inputs.empty() || mod.kind==modkit::ModKind::Game || dir==root) {
       required.insert(mod.id);
       result["data/"+mod.id]=BaseImport::sha256(inputs);
@@ -386,7 +460,23 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root) 
   return result;
   }
 
-void requireCompatible(const Requirements& saved,const Requirements& active) {
+void requireCompatible(const Requirements& written,const Requirements& active,const std::set<std::string>& migrations) {
+  auto saved=written;
+  bool changed=false;
+  for(const auto& id:migrations) {
+    if(!migrates(written,active,id)) continue;
+    changed=true;
+    for(const auto& key:{"package/"+id,"data/"+id}) {
+      saved.erase(key);
+      if(const auto it=active.find(key);it!=active.end()) saved.insert(*it);
+      }
+    }
+  // Earlier saves name a collision without its place. The place is the same only while the data is.
+  for(auto& [key,value]:saved) {
+    if(changed || !key.starts_with("collision/") || !value.ends_with(CollisionEnd)) continue;
+    const auto it=active.find(key);
+    if(it!=active.end() && it->second.starts_with(value+" at ")) value=it->second;
+    }
   std::string missing;
   for(const auto& [key,version]:saved)
     if(key.starts_with("package/") && !active.contains(key))
@@ -446,6 +536,59 @@ void loadMechanisms(Serialize& in,Mechanisms& records) {
   check(data.data.empty(),"trailing mechanism data");
   }
 
+Requirements savedComponents(SaveArchive& archive,const std::string& entry) {
+  check(archive.setEntry(entry),"missing component state");
+  std::vector<uint8_t> bytes;
+  archive.read(bytes);
+  Reader data{bytes};
+  uint64_t nextEvent=0;
+  readSources(data,nextEvent);
+  Requirements result;
+  for(auto n=data.number(4);n>0;--n) {
+    const auto path=data.text();
+    for(auto types=data.number(4);types>0;--types) {
+      const auto type=data.text();
+      const auto version=data.number(4);
+      result.emplace(type+" on "+path,"version "+std::to_string(version)+" defaults "+data.text());
+      }
+    }
+  return result;
+  }
+
+Requirements declaredComponents(const modkit::ModHost& scripts) {
+  Requirements result;
+  for(const auto& type:scripts.componentTypes())
+    for(const auto& [path,config]:type->placements)
+      result.emplace(type->id+" on "+path,"version "+std::to_string(type->version)+" defaults "+bindingHash(*type,Key{path}));
+  return result;
+  }
+
+std::vector<std::pair<Key,const modkit::PlacementDef*>> packagePlacements(const modkit::ContentRegistry& data,const std::string& world) {
+  std::vector<std::pair<Key,const modkit::PlacementDef*>> result;
+  const auto* def=data.findWorldByFile(world);
+  const auto same=[](char a,char b){ return std::toupper(uint8_t(a))==std::toupper(uint8_t(b)); };
+  for(const auto& [id,row]:data.placements()) {
+    if(row.disabled || row.kind!="entity" || ((!def || row.worldId!=def->id) && !std::ranges::equal(row.worldId,world,same))) continue;
+    result.emplace_back(Key::placed(world,row.ownerMod,id.substr(id.find(':')+1)),&row);
+    }
+  return result;
+  }
+
+std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> worldMobs(const modkit::ContentRegistry& data,const std::string& world) {
+  std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> result;
+  const auto* def=data.findWorldByFile(world);
+  if(!def) return result;
+  std::map<std::string,size_t> occurrences;
+  for(const auto& mob:def->mobs) {
+    const auto* type=data.findMob(mob.mobId);
+    if(!type || type->disabled) continue;
+    auto key=Key::placed(world,"authored",mob.mobId);
+    if(const auto n=occurrences[mob.mobId]++) key=key.child("instance",std::to_string(n));
+    result.emplace_back(std::move(key),&mob);
+    }
+  return result;
+  }
+
 void Simulation::saveSession(Serialize& out) const {
   check(!ticking,"cannot save an unfinished tick");
   const auto& w=worlds.at(active);
@@ -473,11 +616,6 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
                              const std::function<EntityId(const Key&,EntityId)>& resolve,
                              std::function<bool(EntityId)> open) {
   auto& w=current();
-  struct SavedSource {
-    EntityId id;
-    std::optional<bool> sound;
-    uint64_t readyAt=0;
-    };
   std::map<Key,SavedSource> previous;
   std::vector<uint8_t> bytes;
   if(saved) {
@@ -486,21 +624,11 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
     }
   Reader data{bytes};
   if(saved) {
-    check(data.number(4)==1,"unknown component state version");
-    nextEvent=data.number(8);
-    check(nextEvent>0,"invalid event counter");
-    for(auto count=data.number(4);count>0;--count) {
-      Key key{data.text()};
-      auto [it,inserted]=previous.try_emplace(key);
-      auto& record=it->second;
-      record.id=EntityId{data.number(8)};
-      check(inserted && record.id && record.id.raw!=UINT64_MAX,"invalid component identity");
-      if(data.boolean()) {
-        const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
-        check(row && row->has(Kind::Sound),"unknown sound placement");
-        record.sound=data.boolean();
-        record.readyAt=data.number(8);
-        }
+    previous=readSources(data,nextEvent);
+    for(const auto& [key,record]:previous) {
+      if(!record.sound) continue;
+      const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
+      check(row && row->has(Kind::Sound),"unknown sound placement");
       }
     // Discard events posted by scene construction before restoring the queue.
     w.pending.clear();

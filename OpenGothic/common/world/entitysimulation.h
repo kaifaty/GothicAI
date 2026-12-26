@@ -9,7 +9,8 @@
 #include <optional>
 #include <set>
 
-namespace modkit { class ModHost; }
+class SaveArchive;
+namespace modkit { class ContentRegistry; class ModHost; struct PlacementDef; struct WorldMobPlacementDef; }
 
 namespace WorldEntities {
 
@@ -18,8 +19,14 @@ using modkit::EntityId;
 // Build before Luau initialization. Slots record the set used to create the
 // session, including contributions to worlds which are no longer resident.
 using Requirements=std::map<std::string,std::string>;
-Requirements packageRequirements(const std::filesystem::path& packages,const std::filesystem::path& root={});
-void requireCompatible(const Requirements& saved,const Requirements& active);
+// `migrations` receives the packages that ship scripts/migrations.luau.
+Requirements packageRequirements(const std::filesystem::path& packages,const std::filesystem::path& root={},
+                                 std::set<std::string>* migrations=nullptr);
+// Data and scripts must be the ones the slot was written with. A package named in `migrations` may change them
+// within one major version if it raises its state schema: it converts its own state then.
+void requireCompatible(const Requirements& saved,const Requirements& active,const std::set<std::string>& migrations={});
+void saveRequirements(SaveArchive& archive,const Requirements& required);
+Requirements loadRequirements(SaveArchive& archive);
 
 // A name selects an ordered group. The action belongs to a receiver, never to the name.
 enum class Handler : uint8_t { Forward, ToggleLight, ActivateSound, Signal, Interact, Component };
@@ -76,6 +83,16 @@ struct Delivery {
   std::string error{};
   bool operator==(const Delivery&) const = default;
   };
+
+// What a session's `worlds/<world>/components` entry was written with and what the scripts declare now: "<component>
+// on <placement key>" to its version and defaults. A session loads only when they match for that world.
+Requirements savedComponents(SaveArchive& archive,const std::string& entry);
+Requirements declaredComponents(const modkit::ModHost& scripts);
+
+// What package data adds to a world by itself, under the keys components are bound to: placements of kind "entity" and
+// the mobs of the world's record. What the world's own files place is not here.
+std::vector<std::pair<Key,const modkit::PlacementDef*>> packagePlacements(const modkit::ContentRegistry& data,const std::string& world);
+std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> worldMobs(const modkit::ContentRegistry& data,const std::string& world);
 
 // One logical session across worlds. Only the active world ticks. No view,
 // physics body or audio device is needed to edit, dispatch or save state.

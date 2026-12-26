@@ -111,14 +111,10 @@ SceneComponents::~SceneComponents() {
   }
 
 void SceneComponents::addPackagePlacements() {
-  const auto& registry=world.contentRegistry();
-  const auto& name=world.components().activeWorld();
-  const auto* def=registry.findWorldByFile(name);
-  const auto file=Resources::toUpperAscii(name);
-  for(const auto& [id,row]:registry.placements()) {
-    if(row.disabled || row.kind!="entity" || ((!def || row.worldId!=def->id) && Resources::toUpperAscii(row.worldId)!=file)) continue;
+  for(auto& [key,def]:WorldEntities::packagePlacements(world.contentRegistry(),world.components().activeWorld())) {
+    const auto& row=*def;
     WorldEntities::Placement p;
-    p.key=WorldEntities::Key::placed(name,row.ownerMod,id.substr(id.find(':')+1));
+    p.key=std::move(key);
     p.world.position={row.pos->x,row.pos->y,row.pos->z};
     const auto angle=row.yaw*float(3.14159265358979323846/180.);
     auto& r=p.world.rotation;

@@ -183,6 +183,42 @@ def test_inspect_save_reads_mod_sections(tmp_path: Path, capsys) -> None:
     assert "ember_smithing@1.0.0" in text
 
 
+def test_dependency_versions_and_upgrade_example(tmp_path: Path, capsys) -> None:
+    example = REPO_ROOT / "mods" / "upgrade_example"
+    for pair in ("old", "new", "mismatch"):
+        assert gothic_mod.main(["validate", "--python-only", str(example / pair)]) == 0, pair
+    mod_dir = tmp_path / "needy"
+    mod_dir.mkdir()
+    for requirement, ok in (("*", True), ("1.2.3", True), ("^1.2", True), (">=1", True), ("~1.2", False), ("", False)):
+        manifest = {"id": "needy", "version": "1.0.0", "sdk_api": "^4.0", "dependencies": {"core": requirement}}
+        (mod_dir / "mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+        assert (gothic_mod.main(["validate", "--python-only", str(tmp_path)]) == 0) is ok, requirement
+    capsys.readouterr()
+
+
+def test_upgrade_commands_call_the_runner(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(gothic_mod, "find_runner", lambda: Path(sys.executable))
+    calls: list[list[str]] = []
+
+    def run(cmd, check):
+        calls.append(cmd[1:])
+        return gothic_mod.subprocess.CompletedProcess(cmd, 7)
+
+    monkeypatch.setattr(gothic_mod.subprocess, "run", run)
+    save, mods, out = str(tmp_path / "old.sav"), str(tmp_path / "mods"), str(tmp_path / "new.sav")
+    assert gothic_mod.main(["make-save", mods, save]) == 7
+    assert gothic_mod.main(["check-upgrade", save, mods]) == 7
+    assert gothic_mod.main(["check-upgrade", save, mods, "--out", out, "--game", mods]) == 7
+    assert calls == [
+        ["--make-save", mods, save],
+        ["--check-upgrade", save, mods],
+        ["--check-upgrade", save, mods, "--game", mods, "--out", out],
+    ]
+    monkeypatch.setattr(gothic_mod, "find_runner", lambda: None)
+    assert gothic_mod.main(["check-upgrade", save, mods]) == 1
+    assert "gothic-mod-runner" in capsys.readouterr().err
+
+
 def test_verify_and_pack_catalog_examples(tmp_path: Path, capsys) -> None:
     examples_dir = REPO_ROOT / "mods" / "examples"
     dist_dir = tmp_path / "release"

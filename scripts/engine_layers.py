@@ -121,6 +121,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("common/society/*", "rpg"),
     # Shared package metadata and script runtime. RPG bindings stay in the framework.
     ("common/modkit/manifest", "modkit"),
+    ("common/modkit/modversion", "modkit"),
     ("common/modkit/hotkey", "modkit"),
     ("common/modkit/modkit_text", "modkit"),
     ("common/modkit/packagecommand", "modkit"),

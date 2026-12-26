@@ -1,0 +1,11 @@
+{
+  "id": "upgrade_addon",
+  "version": "1.0.0",
+  "sdk_api": "^4.0",
+  "title": "Upgrade example: orders",
+  "description": "Orders of the guild. Needs the guild mod",
+  "state_schema": 1,
+  "dependencies": {
+    "upgrade_core": "^1.0"
+  }
+}

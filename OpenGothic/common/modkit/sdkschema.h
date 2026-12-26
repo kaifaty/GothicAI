@@ -911,12 +911,16 @@ Registers a user-rebindable hotkey (`F6`–`F10`, `Alt+1`–`Alt+9`, or conflict
 ### `scripts/migrations.luau`
 When loading a save whose `state_schema` is lower than the active mod's `mod.json` `state_schema`, `ModHost` invokes `migrate(from_schema, to_schema, state_table)` and persists the returned table.
 
+The migration is also what keeps old saves valid after an update. A save is refused once the data or scripts of a package differ, unless the update keeps the major version, raises `state_schema` and ships this file. World geometry and collisions must stay the same in any case. If `migrate` fails, the save is not loaded and the file stays as it was.
+
+`dependencies` may name the version a mod relies on: `{ "core_lib": "^1.2" }`. Allowed are `"*"`, `"1.2.3"` (exactly this one), `"^1.2"` (up to the next breaking version) and `">=1.2"`.
+
 ## Console & CLI Commands
 
 - In-game hotkeys: `F11` or `Alt+M` opens the built-in **Mod Hub** (`gothic:mod_hub`) when mods are loaded.
 - In-game Marvin console: `mod list`, `mod reload`, `mod reload --check`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`, `mod hub`.
 - `mod reload --check` lists every changed file with the loader's decision and the reason, and marks the edits that block `mod reload --data`. It changes nothing. See [the example](../../docs/modding.md#preview-a-reload).
-- CLI: `python3 scripts/gothic_mod.py new|validate|check|test|build-world|sdk-export|pack|pack-catalog`.
+- CLI: `python3 scripts/gothic_mod.py new|validate|check|test|make-save|check-upgrade|build-world|sdk-export|pack|pack-catalog`.
 )";
     return out;
     }
