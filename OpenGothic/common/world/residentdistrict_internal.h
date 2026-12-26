@@ -31,6 +31,7 @@ namespace residentdistrict_detail {
 constexpr size_t        MassClocks            = 128;
 constexpr Society::Time PrepareLead           = 360; // game seconds (~24.8 real seconds) for multi-region pre-prepare
 constexpr uint32_t      NoGroup               = 0xFFFFFFFFu;
+constexpr Society::Time SkipMin               = 30;  // game seconds between two ticks: more is a jump (a sleep, `set time`)
 constexpr uint32_t      CheckpointVersion     = 12;
 constexpr uint32_t      PlainItemsVersion     = 10; // read only: item corrections without atLeast, no social state
 constexpr uint32_t      SocialTransitVersion  = 11; // read only: the same with the social state of the travellers

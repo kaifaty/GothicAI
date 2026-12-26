@@ -267,9 +267,10 @@ class ResidentDistrict final {
     void initMigrationStreams(const std::vector<RawMigrationRule>& rules, Society::Time now);
     bool startTravelInternal(uint32_t id, uint32_t targetRegIdx, uint32_t targetPt, Society::Time nowSec,
                              Society::Time dwellSec, uint32_t streamIdx, bool flushNow);
-    void tickMigrations(Society::Time now);
+    void tickMigrations(Society::Time now, bool depart);
     void resyncMigrationStreams(Society::Time now);
-    void flushBorders(Society::Time now);
+    void flushBorders(Society::Time now, bool depart = true);
+    void replayTravel(Society::Time from, Society::Time now);
     bool hasDueBorderWork(Society::Time now) const;
     void collectBorderDueRegions(Society::Time now, std::vector<uint8_t>& outFlags) const;
     bool regionHasBody(const Region& r) const;
@@ -323,6 +324,7 @@ class ResidentDistrict final {
     bool                                              decisions = false;
     mutable Society::Time                             nextWake = 0;
     Society::Time                                     lastAdvanceNow = 0;
+    Society::Time                                     lastTickNow = 0; // of advance(), with something to do or not
     Publication                                       last;
 
     size_t                                            autoMaxBodies = 0;
