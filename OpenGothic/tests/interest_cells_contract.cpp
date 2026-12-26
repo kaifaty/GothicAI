@@ -248,20 +248,20 @@ void testCellsMemory() {
 struct District final {
   struct Span { int32_t lo = 0, hi = -1; };
   std::vector<Span> spans;
-  NearRegions       near;
+  NearRegions       ready;
   size_t            asked = 0;
 
-  explicit District(size_t n) : spans(n) { near.reset(n); }
+  explicit District(size_t n) : spans(n) { ready.reset(n); }
   void set(uint32_t i, Span s) {
     spans[i] = s;
-    near.noteMoved(i);
+    ready.noteMoved(i);
     }
   bool in(uint32_t i, const NearRegions::Area& a) const {
     return spans[i].lo<=a.hiX && a.loX<=spans[i].hi;
     }
   const std::vector<uint32_t>& update(const NearRegions::Area& a) {
     asked = 0;
-    return near.update(a,[&](uint32_t i) { ++asked; return in(i,a); });
+    return ready.update(a,[&](uint32_t i) { ++asked; return in(i,a); });
     }
   };
 
@@ -285,7 +285,7 @@ void testRegions() {
       // a jump of the clock: the workers move everybody and tell nothing one by one
       for(auto& s:d.spans)
         s = any();
-      d.near.noteAllMoved();
+      d.ready.noteAllMoved();
       all = true;
       }
     size_t moved = 0;
@@ -362,7 +362,7 @@ void bench() {
     sink = sink+n;
     });
   const double ready = nanos(200000,[&](size_t i) {
-    d.near.noteMoved(uint32_t(i%d.spans.size()));
+    d.ready.noteMoved(uint32_t(i%d.spans.size()));
     sink = sink+d.update(at).size();
     });
   std::printf("4096 regions out in the wild: every one %.0f ns, ready list %.1f ns\n",every,ready);

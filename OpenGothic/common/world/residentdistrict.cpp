@@ -378,7 +378,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     auto r = std::make_unique<Region>();
     r->templateIndex = spec.templateIndex;
     r->regionIndex   = uint32_t(regions.size());
-    r->near          = &nearRegions;
+    r->nearRegions   = &nearRegions;
     r->tpl           = templates.at(spec.templateIndex);
     r->prefix        = std::move(spec.prefix);
     r->name          = std::move(spec.name);

@@ -730,7 +730,7 @@ struct ResidentDistrict::Region {
   int32_t                                cachedMinX = 0, cachedMaxX = -1, cachedMinZ = 0, cachedMaxZ = -1;
   std::array<uint64_t,64>                cachedCellMask{};
   bool                                   cachedCellMaskFull = false;
-  NearRegions*                           near = nullptr;
+  NearRegions*                           nearRegions = nullptr;
 
   bool isBusy() const { return inBgStep || inPrepCopy; }
 
@@ -742,8 +742,8 @@ struct ResidentDistrict::Region {
 
   // Main thread only. A worker calls cacheFront(), then the main thread nearRegions.noteAllMoved().
   void refreshCache() {
-    if(cacheFront() && near!=nullptr)
-      near->noteMoved(regionIndex);
+    if(cacheFront() && nearRegions!=nullptr)
+      nearRegions->noteMoved(regionIndex);
     }
 
   // true: the occupancy is not what it was
