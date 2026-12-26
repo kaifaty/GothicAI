@@ -21,17 +21,18 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
   const auto& w   = *sim.world;
   const auto& ss  = sim.s.social;
   const auto& d   = w.config.decisions;
-  const int greed     = traitScale(w,npc,"greed")     - w.config.middle; // -2..+2
-  const int honesty   = traitScale(w,npc,"honesty")   - w.config.middle;
-  const int courage   = traitScale(w,npc,"courage")   - w.config.middle;
-  const int talk      = traitScale(w,npc,"talk")      - w.config.middle;
-  const int pushy     = traitScale(w,npc,"pushy")     - w.config.middle;
-  const int strangers = traitScale(w,npc,"strangers") - w.config.middle;
+  const auto& idx     = w.socialIdx;
+  const int greed     = cachedTraitScale(w,npc,idx.scaleGreed,"greed")         - w.config.middle; // -2..+2
+  const int honesty   = cachedTraitScale(w,npc,idx.scaleHonesty,"honesty")     - w.config.middle;
+  const int courage   = cachedTraitScale(w,npc,idx.scaleCourage,"courage")     - w.config.middle;
+  const int talk      = cachedTraitScale(w,npc,idx.scaleTalk,"talk")           - w.config.middle;
+  const int pushy     = cachedTraitScale(w,npc,idx.scalePushy,"pushy")         - w.config.middle;
+  const int strangers = cachedTraitScale(w,npc,idx.scaleStrangers,"strangers") - w.config.middle;
 
-  const size_t foodIdx    = findNeedIndex(w,"food");
-  const size_t socialIdx  = findNeedIndex(w,"social");
-  const size_t leisureIdx = findNeedIndex(w,"leisure");
-  const size_t safetyIdx  = findNeedIndex(w,"safety");
+  const size_t foodIdx    = cachedNeedIndex(w,idx.needFood,"food");
+  const size_t socialIdx  = cachedNeedIndex(w,idx.needSocial,"social");
+  const size_t leisureIdx = cachedNeedIndex(w,idx.needLeisure,"leisure");
+  const size_t safetyIdx  = cachedNeedIndex(w,idx.needSafety,"safety");
   const double curFood    = foodIdx<nNeeds ? levels[foodIdx] : 1.0;
   const double curSocial  = socialIdx<nNeeds ? levels[socialIdx] : 1.0;
   const double curLeisure = leisureIdx<nNeeds ? levels[leisureIdx] : 1.0;
@@ -148,7 +149,7 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       }
     case SocialAction::Steal: {
       const uint32_t g = w.points.graph[o.point];
-      const size_t witnesses = g<ss.atPoint.size() ? ss.atPoint[g].size() : 0;
+      const size_t witnesses = ss.pointCount(g);
       const double riskPen = witnesses>1 ? 0.60 : 0.0;
       const double motive  = (curFood<0.2 && ss.gold[npc]==0 ? 0.85 : 0.20) + 0.12*double(greed) - 0.18*double(honesty);
       return motive - riskPen - walkPen;
@@ -310,41 +311,91 @@ void sizeSocialGuest(Sim& sim, uint32_t slot) {
   ss.relCap.resize(newN,uint8_t(OrdinaryRelCap));
   ss.relPool.resize(off+OrdinaryRelCap,RelationSlot{});
   ss.beliefBucket.resize(newN,NoBeliefBucket);
-  ss.atPointPos.resize(newN,NoNpc);
+  ss.atPointPrev.resize(newN,NoNpc);
+  ss.atPointNext.resize(newN,NoNpc);
+  ss.atPointBucket.resize(newN,NoPoint);
   }
 
 static void removeFromPoint(SocialState& ss, uint32_t g, uint32_t npc) {
-  if(g>=ss.atPoint.size() || npc>=ss.atPointPos.size())
+  if(g>=ss.atPointHead.size() || npc>=ss.atPointBucket.size())
     return;
-  const uint32_t pos = ss.atPointPos[npc];
-  auto& v = ss.atPoint[g];
-  if(pos>=v.size() || v[pos]!=npc)
+  if(ss.atPointBucket[npc]!=g)
     return;
-  const uint32_t last = v.back();
-  v[pos] = last;
-  ss.atPointPos[last] = pos;
-  v.pop_back();
-  ss.atPointPos[npc] = NoNpc;
+  const uint32_t tail = ss.atPointTail[g];
+  const uint32_t prev = ss.atPointPrev[npc];
+  if(npc==tail || tail==NoNpc) {
+    // Pop tail (handles sole element and last element).
+    if(prev!=NoNpc)
+      ss.atPointNext[prev] = NoNpc;
+    else
+      ss.atPointHead[g] = NoNpc;
+    ss.atPointTail[g] = prev;
+    } else {
+    // Preserve exact std::vector swap-and-pop order: move tail into npc's slot so
+    // bounded candidate scans (appendSocialOptions cap 48) select identical resident IDs.
+    const uint32_t next = ss.atPointNext[npc];
+    if(next==tail) {
+      // [..., prev, npc, tail] -> [..., prev, tail]
+      ss.atPointPrev[tail] = prev;
+      ss.atPointNext[tail] = NoNpc;
+      if(prev!=NoNpc)
+        ss.atPointNext[prev] = tail;
+      else
+        ss.atPointHead[g] = tail;
+      } else {
+      // [..., prev, npc, next, ..., tailPrev, tail] -> [..., prev, tail, next, ..., tailPrev]
+      const uint32_t tailPrev = ss.atPointPrev[tail];
+      if(tailPrev!=NoNpc)
+        ss.atPointNext[tailPrev] = NoNpc;
+      ss.atPointTail[g]    = tailPrev;
+      ss.atPointPrev[tail] = prev;
+      ss.atPointNext[tail] = next;
+      if(prev!=NoNpc)
+        ss.atPointNext[prev] = tail;
+      else
+        ss.atPointHead[g] = tail;
+      ss.atPointPrev[next] = tail;
+      }
+    }
+  --ss.atPointCount[g];
+  ss.atPointPrev[npc]   = NoNpc;
+  ss.atPointNext[npc]   = NoNpc;
+  ss.atPointBucket[npc] = NoPoint;
   }
 
 static void addToPoint(SocialState& ss, uint32_t g, uint32_t npc) {
-  if(g>=ss.atPoint.size())
+  if(g>=ss.atPointHead.size())
     return;
-  if(npc>=ss.atPointPos.size())
-    ss.atPointPos.resize(npc+1,NoNpc);
-  if(ss.atPointPos[npc]!=NoNpc)
+  if(npc>=ss.atPointBucket.size()) {
+    const size_t newN = size_t(npc)+1;
+    ss.atPointPrev.resize(newN,NoNpc);
+    ss.atPointNext.resize(newN,NoNpc);
+    ss.atPointBucket.resize(newN,NoPoint);
+    }
+  if(ss.atPointBucket[npc]!=NoPoint)
     return;
-  auto& v = ss.atPoint[g];
-  ss.atPointPos[npc] = uint32_t(v.size());
-  v.push_back(npc);
+  const uint32_t tail = ss.atPointTail[g];
+  ss.atPointPrev[npc]   = tail;
+  ss.atPointNext[npc]   = NoNpc;
+  ss.atPointBucket[npc] = g;
+  if(tail!=NoNpc)
+    ss.atPointNext[tail] = npc;
+  else
+    ss.atPointHead[g] = npc;
+  ss.atPointTail[g] = npc;
+  ++ss.atPointCount[g];
   }
 
 void rebuildSocialIndex(Sim& sim) {
   if(!socialEnabled(sim))
     return;
   auto& ss = sim.s.social;
-  ss.atPoint.assign(sim.world->points.size(),{});
-  ss.atPointPos.assign(sim.s.place.size(),NoNpc);
+  ss.atPointHead.assign(sim.world->points.size(),NoNpc);
+  ss.atPointTail.assign(sim.world->points.size(),NoNpc);
+  ss.atPointCount.assign(sim.world->points.size(),0u);
+  ss.atPointPrev.assign(sim.s.place.size(),NoNpc);
+  ss.atPointNext.assign(sim.s.place.size(),NoNpc);
+  ss.atPointBucket.assign(sim.s.place.size(),NoPoint);
   for(uint32_t i=0; i<sim.s.place.size(); ++i) {
     if((sim.s.flags[i] & (Dead | Absent))!=0 || (i>=sim.world->npcs.size() && !isGuestActive(sim,i)))
       continue;
@@ -369,6 +420,8 @@ void socialOnPlaceChange(Sim& sim, uint32_t npc, uint32_t oldPoint, uint32_t new
   }
 
 bool consumesMeal(const World& w, uint16_t kind) {
+  if(w.socialIdx.ready && kind<w.socialIdx.objectKindFlags.size())
+    return (w.socialIdx.objectKindFlags[kind] & World::SocialIndices::ObjConsumesMeal)!=0;
   const auto& id = w.config.objectKinds.id[kind];
   return id=="eat_home" || id=="eat_campfire";
   }
@@ -378,6 +431,21 @@ bool socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o) {
     return true;
   const auto& w = *sim.world;
   const auto& ss = sim.s.social;
+  if(w.socialIdx.ready && o.kind<w.socialIdx.objectKindFlags.size()) {
+    const uint8_t flags = w.socialIdx.objectKindFlags[o.kind];
+    if(flags==0u)
+      return true;
+    // Paired social only: block empty-point standalone smalltalk so NPCs socialize with people!
+    if(w.config.social.pairedSocialOnly && (flags & World::SocialIndices::ObjSmalltalk)!=0)
+      return false;
+    // Eating at home consumes food_stock: mask out if empty so NPCs buy food / work / ask help!
+    if((flags & World::SocialIndices::ObjConsumesMeal)!=0 && npc<ss.foodStock.size() && ss.foodStock[npc]==0)
+      return false;
+    // Eating at tavern via raw object masked if a live Innkeeper/Merchant trade is available (use TradeBuyMeal).
+    if((flags & World::SocialIndices::ObjEatTavern)!=0 && !ss.merchantFood.empty())
+      return false;
+    return true;
+    }
   const auto& kindId = w.config.objectKinds.id[o.kind];
   // Paired social only: block empty-point standalone smalltalk so NPCs socialize with people!
   if(w.config.social.pairedSocialOnly && kindId=="smalltalk")

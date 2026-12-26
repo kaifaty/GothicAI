@@ -95,6 +95,42 @@ void   adjustNeedLevel(Sim& sim, uint32_t npc, size_t need, double delta);
 size_t findNeedIndex(const World& w, std::string_view id);
 int    traitScale(const World& w, uint32_t npc, std::string_view scaleName);
 
+inline size_t cachedNeedIndex(const World& w, uint16_t cached, std::string_view fallback) {
+  if(w.socialIdx.ready)
+    return cached==World::SocialIndices::Missing ? w.config.needs.id.size() : size_t(cached);
+  return findNeedIndex(w,fallback);
+  }
+
+inline int cachedTraitScale(const World& w, uint32_t npc, uint16_t cached, std::string_view fallback) {
+  if(w.socialIdx.ready) {
+    if(cached==World::SocialIndices::Missing || npc>=w.npcs.size() || w.config.scales.empty())
+      return w.config.middle;
+    return int(w.npcScale[size_t(npc)*w.config.scales.size()+cached]);
+    }
+  return traitScale(w,npc,fallback);
+  }
+
+inline uint16_t cachedSocialState(const World& w, uint16_t cached, std::string_view fallbackName, uint16_t fallback) {
+  if(w.socialIdx.ready)
+    return cached!=NoState ? cached : fallback;
+  for(size_t i=0; i<w.stateNames.size(); ++i)
+    if(w.stateNames[i]==fallbackName)
+      return uint16_t(i);
+  return fallback;
+  }
+
+inline void rebuildGuestSlotIndex(State& s, size_t nativeCount) {
+  s.guestSlotByResId.clear();
+  if(s.guests.empty())
+    return;
+  const uint32_t base = uint32_t(nativeCount);
+  for(size_t i=0; i<s.guests.size(); ++i) {
+    const auto& g = s.guests[i];
+    if((g.flags & Guest::Active)!=0 && g.residentId!=NoNpc && g.residentId!=PlayerId)
+      s.guestSlotByResId.emplace(g.residentId,base+uint32_t(i));
+    }
+  }
+
 // social.cpp (S6-a: zero-cost no-op unless world.config.social.enabled == true)
 inline bool matchesAny(std::string_view text, const std::vector<std::string>& patterns) {
   for(const auto& pattern:patterns)
