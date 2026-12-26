@@ -409,7 +409,6 @@ class DynamicWorld final {
         void  setSpellId(int spl);
         void  setTargetRange(float tgRange);
 
-        void  move(const Tempest::Vec3& to);
         void  setPosition  (const Tempest::Vec3& pos);
         void  setDirection (const Tempest::Vec3& dir);
         float pathLength() const;
@@ -431,7 +430,6 @@ class DynamicWorld final {
         BulletCallback*     cb    = nullptr;
 
         Tempest::Vec3       pos={};
-        Tempest::Vec3       lastPos={};
 
         Tempest::Vec3       dir={};
         float               dirL=0.f;
@@ -905,6 +903,7 @@ class DynamicWorld final {
     bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
+    CollisionWorld::QueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
                                  uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);

@@ -295,6 +295,7 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
     return MoveCode::MC_Skip;
     }
 
+  const auto from = obj->pos;
   auto code = implTryMove(to,obj->pos,out,false,nullptr,false,prefetch);
   switch(code) {
     case MoveCode::MC_Fail:
@@ -302,11 +303,12 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
       return code;
     case MoveCode::MC_Partial:
       setPosition(out.partial);
+      owner->bulletList->onMoveNpc(*obj,*owner->npcList,from);
       return MoveCode::MC_Partial;
     case MoveCode::MC_OK:
       implSetPosition(obj->pos);
       owner->npcList->onMove(*obj);
-      owner->bulletList->onMoveNpc(*obj,*owner->npcList);
+      owner->bulletList->onMoveNpc(*obj,*owner->npcList,from);
       return MoveCode::MC_OK;
     }
   return code;
@@ -520,8 +522,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
     implSetPosition(accepted);
     owner->npcList->onMove(*obj);
     }
-  if(!owner->bulletList->body.empty())
-    owner->bulletList->onMoveNpc(*obj,*owner->npcList);
+  owner->bulletList->onMoveNpc(*obj,*owner->npcList,initial);
   result.position = accepted;
   result.velocity = moved.velocity;
   const auto blocked = moved.position-accepted;

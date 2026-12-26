@@ -42,6 +42,8 @@ namespace PhysicsContract {
   void testNpcFrozenBodyReplacement();
   void testNearestBodyZone();
   void testFlightBeforeWall();
+  void testFlightInLongFrames();
+  void testBladeAndBodyInLongFrames();
   void testNpcScalarWitness();
   void testNpcSeparatedContactResponse();
   void testCharacterVirtual();
