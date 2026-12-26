@@ -303,3 +303,8 @@ The death of a hero or companion ends the wave with a save loaded in front of it
 ## Society::SocialState flat atPoint, SocialIndices, and guest index
 
 - **`gothic-society-social-contract`** ([`society_social_contract.cpp`](../../OpenGothic/tests/society_social_contract.cpp), sections `9bj`–`9bk`): verifies bit-for-bit journal/checkpoint parity of precomputed `World::SocialIndices` vs string-scan fallback over 12h runs, flat intrusive doubly-linked `SocialState::atPoint` exact swap-tail order & crowded-bucket (>48) candidate ID parity across removals and v5 serialize/deserialize/save/restore, and O(1) `State::guestSlotByResId` synchronization across import, export, death, slot reuse, reset, and restore.
+
+## RenderRig hot path, DQS quaternion table, and XsomaPose shadow-sync dedup
+
+- **`gothic-render-rig-test`** ([`render_rig_test.cpp`](../../OpenGothic/tests/render_rig_test.cpp), sections `(h)`–`(i)`): verifies contiguous `bindQuatInv` DQS encoding (unit/uniform/non-uniform/skewed/flat matrices, in-place aliasing, reflected `det < 0` fallback), `syncSourceFromRig` parity across unit/uniform/non-uniform scales and sockets, grouped-driver `applyTwistsOnly` (shared drivers + zero-twist fast path), and cached-hand `applyOpenHandsOnly`.
+- **`gothic-xsoma-pose-perf-contract`** (`testShadowDirtyFlushParity`, [`xsoma_pose_perf_contract.cpp`](../../OpenGothic/tests/xsoma_pose_perf_contract.cpp)): verifies `XsomaPose::shadowDirty` deduplication across repeated `flushSkeleton()` calls, deferred `setObjectMatrix`, copy/move, and `importWorldPalette` against the baseline bit-for-bit.
