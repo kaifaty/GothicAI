@@ -305,7 +305,8 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
   char line[320];
   std::snprintf(line, sizeof(line),
                 "[water-map] %.*s %s: %zu triangles, shore %zu tiles in %zu blocks, flow %zu tiles in %zu blocks, "
-                "bed %zu sheets, %zu bodies, %zu tiles in %zu blocks, %.1f MB, %.0f ms", int(world.size()), world.data(), s.cacheHit ? "cache" : "built", s.triangles,
+                "bed %zu sheets, %zu bodies, %zu tiles in %zu blocks, %.1f MB, %.0f ms",
+                int(world.size()), world.data(), s.cacheHit ? "cache" : "built", s.triangles,
                 s.shoreTiles, s.shoreBlocks, s.flowTiles, s.flowBlocks, s.sheets, s.bodies, s.bedTiles, s.bedBlocks,
                 double(s.bytes) / 1048576.0, ms);
   Tempest::Log::i(line);

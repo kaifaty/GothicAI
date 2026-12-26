@@ -26,6 +26,14 @@ constexpr std::string_view UngroupedBed[] = {
   "OW_VOLCANO_GROUND_01",
   };
 
+struct Point {
+  float x = Inf, z = Inf;
+  float far2(int32_t cx, int32_t cz) const {
+    const float dx = x - float(cx), dz = z - float(cz);
+    return dx * dx + dz * dz;
+    }
+  };
+
 struct Grid {
   int32_t x0 = 0, z0 = 0; // world cell of the first grid cell
   int32_t w  = 0, h  = 0;
@@ -33,6 +41,7 @@ struct Grid {
 
   size_t size() const { return size_t(w) * size_t(h); }
   size_t at(int32_t x, int32_t z) const { return size_t(z) * size_t(w) + size_t(x); }
+  size_t at(const Point& p) const { return at(int32_t(p.x), int32_t(p.z)); }
 
   // Calls f(cell, y) for every cell whose centre lies under or over the triangle.
   template<class F>
@@ -60,24 +69,20 @@ struct Grid {
       }
     }
 
-  // Spreads the nearest seed over the grid: seed[c] is a cell index or -1, dist2(c, seed) compares two of them.
-  template<class D>
-  void nearest(std::vector<int32_t>& seed, const D& dist2) const {
-    std::vector<float> best(size(), Inf);
-    for(size_t c = 0; c < size(); ++c)
-      if(seed[c] >= 0)
-        best[c] = dist2(c, size_t(seed[c]));
+  // Spreads the nearest point over the grid. Points are in cells, a cell's centre has whole coordinates.
+  void nearest(std::vector<Point>& points) const {
+    std::vector<float> best(size());
+    for(int32_t z = 0; z < h; ++z)
+      for(int32_t x = 0; x < w; ++x)
+        best[at(x, z)] = points[at(x, z)].far2(x, z);
     const auto take = [&](int32_t x, int32_t z, int32_t dx, int32_t dz) {
       if(x + dx < 0 || x + dx >= w || z + dz < 0 || z + dz >= h)
         return;
-      const size_t  c = at(x, z);
-      const int32_t s = seed[at(x + dx, z + dz)];
-      if(s < 0 || s == seed[c])
-        return;
-      const float d = dist2(c, size_t(s));
-      if(d < best[c]) {
-        best[c] = d;
-        seed[c] = s;
+      const Point p = points[at(x + dx, z + dz)];
+      const float d = p.far2(x, z);
+      if(d < best[at(x, z)]) {
+        best[at(x, z)]   = d;
+        points[at(x, z)] = p;
         }
       };
     const auto rows = [&](int32_t z, int32_t dz) {
@@ -192,37 +197,38 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
   const float  cellM2 = g.cell * g.cell * 1e-4f;
   const auto   column = [&](size_t c) { return int32_t(c % size_t(g.w)); };
   const auto   row    = [&](size_t c) { return int32_t(c / size_t(g.w)); };
-  const auto   apart2 = [&](size_t a, size_t b) {
-    const float x = float(column(a) - column(b)), z = float(row(a) - row(b));
-    return x * x + z * z;
-    };
+  const auto   centre = [&](size_t c) { return Point{float(column(c)), float(row(c))}; };
   const float bankCells2 = (BankCm / g.cell) * (BankCm / g.cell);
 
   // The sheet, then its level carried on over the ground around it.
   std::vector<float> level(count, -Inf);
   for(const auto& t : water)
     g.raster(t, [&](size_t c, float y) { level[c] = std::max(level[c], y); });
-  std::vector<int32_t> sheetCell(count, -1);
+  std::vector<Point> sheetCell(count);
   size_t covered = 0;
   for(size_t c = 0; c < count; ++c)
     if(level[c] > -Inf) {
-      sheetCell[c] = int32_t(c);
+      sheetCell[c] = centre(c);
       ++covered;
       }
   out.area = float(covered) * cellM2;
   if(covered == 0)
     return out;
-  g.nearest(sheetCell, apart2);
+  g.nearest(sheetCell);
   std::vector<float> around(count);
-  for(size_t c = 0; c < count; ++c)
-    around[c] = apart2(c, size_t(sheetCell[c])) <= bankCells2 ? level[size_t(sheetCell[c])] : -Inf;
+  for(int32_t z = 0; z < g.h; ++z)
+    for(int32_t x = 0; x < g.w; ++x) {
+      const Point p = sheetCell[g.at(x, z)];
+      around[g.at(x, z)] = p.far2(x, z) <= bankCells2 ? level[g.at(p)] : -Inf;
+      }
 
   // The first surface over the level says whether the water is open: a face seen from above is ground that buries
   // it, the underside of a bridge or a cave's roof is not. The bed is the highest ground below the level.
   std::vector<float> over(count, Inf), bed(count, -Inf);
   std::vector<bool>  buried(count, false);
   for(const auto& s : solids) {
-    if(s.support || s.tri.maxX < lo[0] - BankCm || s.tri.minX > hi[0] + BankCm || s.tri.maxZ < lo[2] - BankCm || s.tri.minZ > hi[2] + BankCm)
+    if(s.support || s.tri.maxX < lo[0] - BankCm || s.tri.minX > hi[0] + BankCm ||
+       s.tri.maxZ < lo[2] - BankCm || s.tri.minZ > hi[2] + BankCm)
       continue;
     const bool up = facesUp(s.tri);
     g.raster(s.tri, [&](size_t c, float y) {
@@ -338,50 +344,38 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
 
   // The shoreline runs where the sheet meets the ground, between the centre of a wet cell and of a dry one. The rim
   // of a fall is not a shore: the ground beyond it lies below the water. Nor is the edge of the open sea.
-  std::vector<int32_t> shore(count, -1), wet(count, -1);
-  std::vector<std::pair<float,float>> line(count);
+  std::vector<Point> shore(count), wet(count);
   for(size_t c = 0; c < count; ++c) {
     if(body[c] == 0)
       continue;
-    wet[c] = int32_t(c);
+    wet[c] = centre(c);
     neighbours(c, [&](size_t o) {
       if(body[o] != 0 || (bed[o] > -Inf ? bed[o] < around[o] : bed[c] == -Inf))
         return;
       const float down = bed[c] > -Inf ? level[c] - bed[c] : 0.f, up = bed[o] > -Inf ? bed[o] - around[o] : 0.f;
       const float f    = down > 0.f && up > 0.f ? down / (down + up) : 0.5f;
-      const auto  p    = std::pair(float(column(c)) + float(column(o) - column(c)) * f, float(row(c)) + float(row(o) - row(c)) * f);
-      const auto  keep = [&](size_t at) {
-        const auto far2 = [&](std::pair<float,float> v) {
-          return (v.first - float(column(at))) * (v.first - float(column(at))) + (v.second - float(row(at))) * (v.second - float(row(at)));
-          };
-        if(shore[at] < 0 || far2(p) < far2(line[at])) {
-          shore[at] = int32_t(at);
-          line[at]  = p;
-          }
-        };
-      keep(c);
-      keep(o);
+      const Point a = centre(c), b = centre(o), p = {a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f};
+      for(size_t at : {c, o})
+        if(p.far2(column(at), row(at)) < shore[at].far2(column(at), row(at)))
+          shore[at] = p;
       });
     }
   if(out.bodies.empty())
     return out;
-  g.nearest(wet, apart2);
-  g.nearest(shore, [&](size_t c, size_t s) {
-    const float x = line[s].first - float(column(c)), z = line[s].second - float(row(c));
-    return x * x + z * z;
-    });
+  g.nearest(wet);
+  g.nearest(shore);
 
   const auto tileOf = [](int32_t v) { return v >= 0 ? v / TileSize : -((TileSize - 1 - v) / TileSize); };
   for(int32_t tz = tileOf(g.z0); tz <= tileOf(g.z0 + g.h - 1); ++tz)
     for(int32_t tx = tileOf(g.x0); tx <= tileOf(g.x0 + g.w - 1); ++tx) {
       const int32_t x0 = std::max(tx * TileSize - g.x0, 0), x1 = std::min((tx + 1) * TileSize - g.x0, g.w);
       const int32_t z0 = std::max(tz * TileSize - g.z0, 0), z1 = std::min((tz + 1) * TileSize - g.z0, g.h);
-      const auto known = [&](size_t c) { return apart2(c, size_t(wet[c])) <= bankCells2; };
+      const auto known = [&](int32_t x, int32_t z) { return wet[g.at(x, z)].far2(x, z) <= bankCells2; };
       float base = Inf;
       for(int32_t z = z0; z < z1; ++z)
         for(int32_t x = x0; x < x1; ++x)
-          if(const size_t c = g.at(x, z); known(c))
-            base = std::min(base, level[size_t(wet[c])]);
+          if(known(x, z))
+            base = std::min(base, level[g.at(wet[g.at(x, z)])]);
       if(base == Inf)
         continue;
       Tile& tile = out.tiles.emplace_back();
@@ -391,31 +385,26 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
       for(int32_t z = z0; z < z1; ++z)
         for(int32_t x = x0; x < x1; ++x) {
           const size_t c = g.at(x, z);
-          if(!known(c))
+          if(!known(x, z))
             continue;
           Cell& v = tile.block.cells[size_t(z + g.z0 - tz * TileSize) * size_t(TileSize) + size_t(x + g.x0 - tx * TileSize)];
           if(level[c] > -Inf)
             v.level = encode(level[c], base);
           if(bed[c] > -Inf)
             v.bed = encode(bed[c], base);
-          const uint32_t id = body[size_t(wet[c])];
+          const uint32_t id = body[g.at(wet[c])];
           if(id > UINT16_MAX)
             throw std::runtime_error("a water sheet has too many separate bodies");
           v.body = uint16_t(id);
-          float dx = 0.f, dz = 0.f, dist = ReachCm;
-          if(shore[c] >= 0) {
-            const auto p = line[size_t(shore[c])];
-            dx   = p.first - float(x);
-            dz   = p.second - float(z);
-            dist = std::sqrt(dx * dx + dz * dz);
-            const float cm = dist * g.cell;
-            if(cm < ReachCm && dist > 1e-3f) {
-              v.dirX = int8_t(std::lround(dx / dist * 127.f));
-              v.dirZ = int8_t(std::lround(dz / dist * 127.f));
+          float dist = ReachCm;
+          if(const float cells = std::sqrt(shore[c].far2(x, z)); cells * g.cell < ReachCm) {
+            dist = cells * g.cell;
+            if(cells > 1e-3f) {
+              v.dirX = int8_t(std::lround((shore[c].x - float(x)) / cells * 127.f));
+              v.dirZ = int8_t(std::lround((shore[c].z - float(z)) / cells * 127.f));
               }
-            dist = std::min(cm, ReachCm);
             }
-          v.shore = int16_t(std::lround(body[c] != 0 ? dist : -dist));
+          v.shore = int16_t(body[c] != 0 ? std::max(std::lround(dist), 1l) : -std::lround(dist)); // the sign tells wet from dry
           }
       }
   return out;

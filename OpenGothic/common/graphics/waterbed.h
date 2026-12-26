@@ -43,7 +43,7 @@ struct Cell {
   int16_t  level = None;
   int16_t  bed   = None;
   uint16_t body  = 0;  // of the water here, on a bank of the nearest water; 0: nothing is known about the cell
-  int16_t  shore = 0;  // cm to the shoreline, negative on land; +-ReachCm: no shoreline that near
+  int16_t  shore = 0;  // cm to the shoreline, above 0 in water, 0 or less on land; +-ReachCm: no shoreline that near
   int8_t   dirX  = 0, dirZ = 0; // towards the shoreline, 127 is one
   };
 static_assert(sizeof(Cell) == 10);

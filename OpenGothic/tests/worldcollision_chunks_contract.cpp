@@ -1348,7 +1348,7 @@ struct WorldCollisionChunksContract {
                 map.stats().bedTiles,map.stats().bedBlocks,map.stats().bedBytes);
 
     DynamicWorld world(nullptr,collision);
-    size_t open = 0, land = 0, unknown = 0, sea = 0, compared = 0, other = 0, differs = 0, overlaps = 0, deep = 0;
+    size_t open = 0, land = 0, unknown = 0, sea = 0, compared = 0, other = 0, differs = 0, overlaps = 0, deep = 0, buried = 0, unburied = 0;
     for(size_t i=0;i<map.triangles().size();++i) {
       if((map.triangleUses()[i] & (WaterMap::Swim|WaterMap::Shore))!=(WaterMap::Swim|WaterMap::Shore))
         continue;
@@ -1369,6 +1369,13 @@ struct WorldCollisionChunksContract {
           const Tempest::Vec3 c((std::floor(p.x/cell)+0.5f)*cell,p.y,(std::floor(p.z/cell)+0.5f)*cell);
           if(!at->level || at->shoreCm<=0.f) {
             ++land;
+            // Over a buried sheet lies the ground the map names, or the support that stands there.
+            if(at->level && at->bed) {
+              const auto hit = world.landRay({c.x,*at->bed+10.f,c.z},200.f);
+              if(!hit.hasCol || *at->bed<*at->level || std::abs(hit.v.y-*at->bed)>2.f)
+                ++unburied;
+              ++buried;
+              }
             continue;
             }
           ++open;
@@ -1403,12 +1410,14 @@ struct WorldCollisionChunksContract {
           }
       }
     std::printf("%s bed: %zu samples of open water, %zu of the buried sheet near it, %zu deeper in the ground; %zu open sea without ground, "
-                "%zu beds compared with the ray, %zu differ, %zu below the 82 m limit, %zu under other materials, %zu on another level\n",
-                name,open,land,unknown,sea,compared,differs,deep,other,overlaps);
+                "%zu beds compared with the ray, %zu differ, %zu below the 82 m limit, %zu under other materials, %zu on another level; "
+                "%zu of %zu buried samples without that ground above\n",
+                name,open,land,unknown,sea,compared,differs,deep,other,overlaps,unburied,buried);
     std::fflush(stdout);
     for(size_t i=0;i<sheets.size();++i)
       require(sheets[i].bodies>0 && sheets[i].tiles>0,std::string(name)+": water sheet "+std::to_string(i)+" has no body");
     require(compared>1000 && differs*200<=compared,std::string(name)+": the bed differs from the collision");
+    require(buried>1000 && unburied*50<=buried,std::string(name)+": the map buries open water");
     require(overlaps*200<=open,std::string(name)+": the bed grid's level differs from the sheet");
     }
 
