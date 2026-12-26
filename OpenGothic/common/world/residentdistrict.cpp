@@ -416,6 +416,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
   totalResidents = offset;
   if(!regions.empty()) {
     lastAdvanceNow = regions.front()->front->sim.s.now;
+    lastTickNow    = lastAdvanceNow;
     initCombat(int64_t(lastAdvanceNow)*1000);
     }
 
@@ -820,14 +821,18 @@ void ResidentDistrict::registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs
 
 void ResidentDistrict::advance(Society::Time now) {
   lastAdvancePublished = false;
+  const Society::Time tickedAt = std::exchange(lastTickNow,std::max(lastTickNow,now));
   pollBgWave();
   if(now<nextWake)
     return;
   const bool profile = FrameProfile::enabled();
   const auto start   = profile ? Clock::now() : Clock::time_point{};
 
+  if(regions.size()>1 && tickedAt>0 && now>tickedAt+SkipMin)
+    replayTravel(tickedAt,now);
+
   // Parallel fast-forward on large clock jumps (e.g. sleeping in bed or `set time`).
-  if(regions.size()>1 && lastAdvanceNow>0 && now>lastAdvanceNow+600) {
+  if(regions.size()>1 && tickedAt>0 && now>tickedAt+600) {
     syncBgWave();
     waitAllPrepCopies();
     std::vector<std::future<void>> jobs;

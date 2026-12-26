@@ -441,7 +441,7 @@ void ResidentDistrict::configureMigration(const World& owner, double ratePerHour
   recomputeNextWake();
   }
 
-void ResidentDistrict::tickMigrations(Society::Time now) {
+void ResidentDistrict::tickMigrations(Society::Time now, bool depart) {
   // Phase 1: Automatic returns home for visitors whose dwell time expired.
   std::vector<uint32_t> dueReturns;
   std::vector<std::pair<Society::Time,uint32_t>> deferredReturns;
@@ -509,6 +509,9 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
     else if(entry.streamIndex<streams.size() && streams[entry.streamIndex].awayCount>0)
       --streams[entry.streamIndex].awayCount;
     }
+
+  if(!depart)
+    return;
 
   // Phase 2: Scheduled autonomous departures from migration streams (bounded per tick).
   constexpr size_t MaxStreamFiresPerTick = 4;
@@ -607,12 +610,51 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
     }
   }
 
-void ResidentDistrict::flushBorders(Society::Time now) {
+// The clock went from `from` to `now` at once. Who is on a journey, awaited home or between two regions goes on in the
+// meantime: every border, arrival and return happens at its own time and in order, as with a ticking clock. New
+// departures of the streams are not made up for (resyncMigrationStreams).
+void ResidentDistrict::replayTravel(Society::Time from, Society::Time now) {
+  const auto nextEvent = [&] {
+    Society::Time t = std::numeric_limits<Society::Time>::max();
+    for(const auto* heap:{&borderDue,&transitDue,&returnDue})
+      if(!heap->empty())
+        t = std::min(t,heap->topTime());
+    return t;
+    };
+  if(nextEvent()>=now)
+    return;
+  syncBgWave();
+  waitAllPrepCopies();
+
+  std::vector<uint8_t> involved;
+  for(Society::Time next=nextEvent(); next<now; next=nextEvent()) {
+    const Society::Time t = std::max(next,from);
+    std::fill(involved.begin(),involved.end(),uint8_t(0));
+    collectBorderDueRegions(t,involved);
+    for(uint32_t ri=0; ri<involved.size(); ++ri) {
+      if(involved[ri]==0)
+        continue;
+      Region& r = *regions[ri];
+      discardRegionPrepared(r);
+      while(r.due<=t) { // the mass shifts on the way, as the ticks publish them: a stream's resident waits them out
+        if(r.front->sim.s.now<r.due)
+          r.front->advance(r.due);
+        r.front->collectMassArrivals();
+        r.due = r.nextMassDeadline(r.due);
+        }
+      r.refreshCache();
+      syncRegionHeaps(r);
+      }
+    flushBorders(t,false);
+    }
+  }
+
+void ResidentDistrict::flushBorders(Society::Time now, bool depart) {
   if(!hasDueBorderWork(now))
     return;
 
   const auto start = Clock::now();
-  tickMigrations(now);
+  tickMigrations(now,depart);
 
   struct ReadyDeparture {
     Society::Time tCross;
