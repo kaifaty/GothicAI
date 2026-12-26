@@ -61,6 +61,7 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     FrameProfile::gpuCompletedNs(first,123456789,true);
     FrameProfile::geometryCompleted(geometry,42,true);
     FrameProfile::gpuPassesCompleted(passes,{{"render","first chunk",987,0,0,1,0,true}});
+    FrameProfile::gpuPassesCompleted(passes,{{"compute","first chunk",12,3,4,0,2,true}});
     FrameProfile::flush();
     require(!FrameProfile::enabled(),"profiler must be closed after flush");
     // Shutdown callbacks must retain valid records even after output is closed.
@@ -108,6 +109,8 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     require(bool(std::getline(sidecar,line)),"missing GPU sidecar header");
     require(bool(std::getline(sidecar,line)) && line.find("0,0,segment-0,0,0,render,\"first chunk\",987,")==0,
             "GPU passes recorded in wrong attempt");
+    require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,1,compute,\"first chunk\",12,3,4,0,2,1",
+            "reused label changed the pass type, order or counters");
     require(!std::getline(sidecar,line),"unexpected GPU pass row");
     std::cout << "frame profile: " << rows << " rows, overflow=" << overflow << ", callbacks preserved\n";
     }

@@ -263,6 +263,20 @@ void WaterfallStream::loadSite(const Site& site) {
       const float speed2=velocity.quadLength();
       require(speed2>0.f && std::isfinite(speed2));
       pool.spillTime=velocity*(1.f/speed2);
+      } else {
+      // Older bakes clamp all upstream vertices to zero flight time.
+      // Recover a common horizontal travel rate from the recorded paths.
+      Vec displacement = {};
+      float durationSum=0;
+      for(size_t i=firstLane;i<lanes.size();++i) {
+        const auto& path=lanes[i].path;
+        displacement+=path.back().p-path.front().p;
+        durationSum+=path.back().t;
+        }
+      displacement.y=0;
+      const auto velocity=displacement*(1.f/durationSum);
+      if(velocity.quadLength()>1.f)
+        pool.spillTime=velocity*(1.f/velocity.quadLength());
       }
     for(auto& record:frames.GetArray()) {
       require(record.IsArray() && record.Size()==2 && record[0].IsUint() && record[1].IsUint());
@@ -588,8 +602,11 @@ void WaterfallStream::collectVisible(Vec camera,const Tempest::Matrix4x4* view) 
       if(box.x>=box.z || box.y>=box.w)
         continue;
       }
+    size_t cursor=f.first;
     for(size_t n=0;n<f.count;++n) {
-      auto& p=f.ring[(f.first+n)%f.ring.size()];
+      auto& p=f.ring[cursor];
+      if(++cursor==f.ring.size())
+        cursor=0;
       if(p.order==0)
         continue;
       if(!view)
@@ -966,6 +983,7 @@ void WaterfallStream::advanceImpacts(const DynamicWorld* physics,float seconds) 
   std::array<std::exception_ptr,2*limit> errors={};
   std::array<uint64_t,2*limit> work={};
   const bool timed=FrameProfile::enabled();
+  FrameProfile::Scope jobs(FrameProfile::Zone::WaterImpactJobs);
   Workers::parallelTasks(rays+ranges,[&](size_t task) {
     using Clock=std::chrono::steady_clock;
     const auto start=timed ? Clock::now() : Clock::time_point{};
@@ -991,6 +1009,7 @@ void WaterfallStream::advanceImpacts(const DynamicWorld* physics,float seconds) 
     if(timed)
       work[task]=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
     });
+  jobs.finish();
   for(size_t i=0;i<rays+ranges;++i) {
     if(errors[i])
       std::rethrow_exception(errors[i]);
@@ -1475,8 +1494,10 @@ void WaterfallStream::prepareSkin(Vec camera) {
       coverage[i+2]=v.z;
       coverage[i+3]=w;
       };
-    put(0,pool.center,float(seconds-std::floor(seconds)));
-    put(4,pool.spillTime,0);
+    // Independent whole-turn clocks keep the sheet and its texture from
+    // returning to the same phase together on short loops.
+    put(0,pool.center,float(seconds-64.*std::floor(seconds/64.)));
+    put(4,pool.spillTime,float(seconds-67.*std::floor(seconds/67.)));
     for(const auto& p:packets) {
       if(!p.free || &pools[lanes[p.lane].pool]!=&pool)
         continue;
@@ -1758,11 +1779,20 @@ bool WaterfallStream::prepareVisual(Vec camera,const Tempest::Matrix4x4& view) {
     };
   reserve(frame.input,sources.size()*sizeof(sources[0]),true);
   frame.input.update(sources.data(),0,sources.size()*sizeof(sources[0]));
-  reserve(frame.scan,(count+pc.groups)*16);
+  reserve(frame.scan,(count+pc.groups+1)*16);
   reserve(frame.commands,3*16);
-  reserve(frame.scratch,4*count*sizeof(Waterfalls::Particle));
-  // Per source at most two diffuse, three middle and one fine particle.
-  reserve(gpu[slot],6*count*sizeof(Waterfalls::Particle));
+  // Match scratchIndex in waterfall_expand.comp. Patches and baked spray
+  // emit one particle, parcels up to four, impacts a drop and a plume.
+  const size_t lobes=count+3*pc.parcels+pc.impacts;
+  reserve(frame.scratch,lobes*sizeof(Waterfalls::Particle));
+  // Prefix writes the three layer starts in the last scan entry.
+  // Scatter copies each emitted particle exactly once.
+  reserve(gpu[slot],lobes*sizeof(Waterfalls::Particle));
+  if(FrameProfile::enabled()) {
+    FrameProfile::add(FrameProfile::Amount::FallsSources,count);
+    FrameProfile::add(FrameProfile::Amount::FallsScratchBytes,frame.scratch.byteSize());
+    FrameProfile::add(FrameProfile::Amount::FallsOutputBytes,gpu[slot].byteSize());
+    }
   return true;
   }
 

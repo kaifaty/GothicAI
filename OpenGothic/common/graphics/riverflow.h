@@ -234,6 +234,7 @@ class RiverSystem final {
     FlowParams           curFlow;
     struct FlowMap {
       float ox=0,oz=0;
+      uint64_t epoch=0;
       ChunkData geometry;
       std::vector<uint8_t> pixels;
       std::vector<float> heights;

@@ -251,7 +251,9 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
 
   const Size sz      = gbufDiffuse.size();
   const auto hs      = Reflections::halfResolution(uint32_t(sz.w), uint32_t(sz.h));
-  const Size rawSz   = halfRes ? Size(int(hs.w), int(hs.h)) : sz;
+  // The mesh shader tests four full-resolution mask texels per thread.
+  const Size maskBlocks(int(hs.w),int(hs.h));
+  const Size rawSz   = halfRes ? maskBlocks : sz;
   const bool resized = waterRefl.history[0].size()!=rawSz || waterRefl.history[1].size()!=rawSz;
   const bool resetHist = !waterRefl.valid || resized || !camHistory.continuous ||
                          waterRefl.lastMode!=int32_t(mode) || waterRefl.lastHalfRes!=halfRes;
@@ -307,7 +309,7 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
     }
   cmd.setPipeline(*pso);
   if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(rawSz);
+    cmd.dispatchMeshThreads(maskBlocks);
     } else {
     cmd.draw(nullptr, 0, 3);
     }
@@ -342,7 +344,7 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
   cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setPipeline(halfRes ? shaders.waterReflectionTaaHalf : shaders.waterReflectionTaa);
   if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(rawSz);
+    cmd.dispatchMeshThreads(maskBlocks);
     } else {
     cmd.draw(nullptr, 0, 3);
     }
@@ -373,7 +375,7 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
   cmd.setBinding(7, mip2,        Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPipeline(shaders.waterReflectionApply);
   if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(sz);
+    cmd.dispatchMeshThreads(maskBlocks);
     } else {
     cmd.draw(nullptr, 0, 3);
     }

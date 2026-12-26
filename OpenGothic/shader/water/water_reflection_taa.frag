@@ -133,7 +133,7 @@ void main() {
     [[unroll]]
     for(int dx=-1; dx<=1; ++dx) {
       const ivec2 q = clamp(pix + ivec2(dx, dy), ivec2(0), size - ivec2(1));
-      const vec4  s = texelFetch(waterReflRaw, q, 0);
+      const vec4  s = (dx==0 && dy==0) ? raw : texelFetch(waterReflRaw, q, 0);
       if(s.a <= 0.0)
         continue;
       const vec3 yc = toYCoCg(s.rgb);

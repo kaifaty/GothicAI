@@ -13,6 +13,7 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <unordered_set>
 
 namespace {
 constexpr size_t Zones=size_t(FrameProfile::Zone::Count), Amounts=size_t(FrameProfile::Amount::Count), MaxActors=20;
@@ -41,7 +42,7 @@ const char* names[]={"tick","finish_step","camera","observations","bench","fence
   "falls_skin","falls_wait","falls_miss","falls_discard","falls_allocate",
   "falls_upload","falls_wake","shore_map","river_map","npc_faces",
   "record_join","landscape_update","pipe_prepare","pipe_submit","pipe_present",
-  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam"};
+  "water_setup","water_record","water_contacts","water_prepare","water_visual","water_foam","water_basins","water_impact_jobs"};
 static_assert(sizeof(names)/sizeof(names[0])==Zones,"FrameProfile::Zone names mismatch");
 const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_calls","identical_bytes",
   "patch_calls","patch_bytes","patch_blocks","grow_bytes","upload_execution_bytes","draw_calls","dispatch_calls",
@@ -70,7 +71,8 @@ const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_cal
   "falls_read_ns","falls_check_ns","falls_bytes","falls_site_mask","falls_phase",
   "falls_phase_extra","falls_detail_mask","falls_resident_bytes",
   "falls_slot","pipe_frame","npc_far_tiny","npc_far_small","npc_far_large",
-  "npc_far_pinned","water_steps","water_hits","water_flying","water_task_ns"};
+  "npc_far_pinned","water_steps","water_hits","water_flying","water_task_ns",
+  "falls_sources","falls_scratch_bytes","falls_output_bytes"};
 uint64_t ns() {
   return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   }
@@ -91,6 +93,14 @@ struct TextureRecord {
   std::atomic<uint64_t> begin{0}, end{0};
   FrameProfile::TextureActivity activity=FrameProfile::TextureActivity::Read;
   };
+// Keep repeated marker strings in the recorder, including for late callbacks.
+struct RecordedPass {
+  const std::string* type;
+  const std::string* labels;
+  uint64_t gpuNs, vertexNs, fragmentNs, drawCalls, dispatchCalls;
+  bool valid;
+  };
+
 struct Record {
   uint64_t begin=0,end=0,observer=0,dt=0,frame=0;
   uint8_t commandId=0;
@@ -106,7 +116,7 @@ struct Record {
   std::atomic<uint32_t> geometryBuffers{0}, geometryCompleted{0}, geometryValid{0};
   std::mutex detailMutex;
   std::unique_ptr<WideZone[]> wide;
-  std::vector<FrameProfile::GpuPass> gpuPasses;
+  std::vector<RecordedPass> gpuPasses;
 
   void addZone(size_t index,uint64_t start,uint64_t stop) {
     auto& z=zones[index];
@@ -155,6 +165,8 @@ struct Record {
     }
   };
 struct Recorder {
+  std::mutex passMutex;
+  std::unordered_set<std::string> passNames;
   std::string path;
   std::array<std::byte*,MaxChunks> chunks{};
   std::unique_ptr<TextureRecord[]> textures;
@@ -243,8 +255,8 @@ struct Recorder {
         std::lock_guard guard(r.detailMutex);
         for(size_t j=0;j<r.gpuPasses.size();++j) {
           const auto& p=r.gpuPasses[j];
-          std::fprintf(file,"%zu,%u,%s,%llu,%zu,%s,\"",i,unsigned(r.commandId),r.segment,(unsigned long long)r.frame,j,p.type.c_str());
-          for(char ch:p.labels) {
+          std::fprintf(file,"%zu,%u,%s,%llu,%zu,%s,\"",i,unsigned(r.commandId),r.segment,(unsigned long long)r.frame,j,p.type->c_str());
+          for(char ch:*p.labels) {
             if(ch=='\"') std::fputc('\"',file);
             std::fputc(ch,file);
             }
@@ -435,12 +447,15 @@ void* FrameProfile::gpuPassesSubmitted() {
 void FrameProfile::gpuPassesCompleted(void* record, std::vector<GpuPass>&& passes) {
   if(record==nullptr) return;
   auto& r=*static_cast<Record*>(record);
-  std::lock_guard guard(r.detailMutex);
-  if(r.gpuPasses.empty())
-    r.gpuPasses=std::move(passes);
-  else
-    for(auto& pass:passes)
-      r.gpuPasses.emplace_back(std::move(pass));
+  auto& rec=recorder();
+  std::scoped_lock guard(r.detailMutex,rec.passMutex);
+  r.gpuPasses.reserve(r.gpuPasses.size()+passes.size());
+  for(auto& p:passes) {
+    // Rehashing an unordered_set preserves pointers to its elements.
+    const auto* type=&*rec.passNames.insert(std::move(p.type)).first;
+    const auto* labels=&*rec.passNames.insert(std::move(p.labels)).first;
+    r.gpuPasses.push_back({type,labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid});
+    }
   }
 
 #endif

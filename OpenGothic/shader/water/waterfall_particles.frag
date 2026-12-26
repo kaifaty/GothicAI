@@ -186,16 +186,19 @@ void streamVolume(bool surface) {
   if(surface) {
     // The closed ST-FLIP mesh contributes on both sides, including the
     // exit face when the camera is inside. Opaque geometry still occludes it.
-    if(length(eye)>limit || strength<=0.)
+    float distanceToEye = length(eye);
+    if(distanceToEye>limit || strength<=0. || age<=-1.52 || inBasis.w<=-8.)
       discard;
     pos = inWorldPos;
-    vec2 flow = vec2(dot(pos.xz,vec2(.0031,.0019)),inUv.x);
-    vec4 fluid = textureLod(wfFluidTex,flow,0.);
-    vec4 foam = textureLod(wfFoamTex,flow*vec2(2.1,2.)+fluid.ba*.018,0.);
+    vec2 flow = vec2(inMeta.y,inUv.x);
+    // Surface metadata carries transverse position and the 67-second
+    // release phase. Foam travels with the gaps, fluid and film wrap at 64 s.
+    vec4 fluid = textureLod(wfFluidTex,flow*vec2(1.,59./64.),0.);
+    vec4 foam = textureLod(wfFoamTex,vec2(flow.x*2.1,inMeta.w*(129./67.))+fluid.ba*.018,0.);
     // Cycles uses a glass interface and a separate diffuse foam lobe.
     // The local whitewater grid follows the mesh, while fine ripples travel
-    // with the release phase. An integer vertical frequency avoids a seam.
-    vec4 film = textureLod(wfFluidTex,flow*vec2(.56,1.)+fluid.ba*.012,0.);
+    // with the release phase.
+    vec4 film = textureLod(wfFluidTex,flow*vec2(.56,69./64.)+fluid.ba*.012,0.);
     float ridge = smoothstep(.36,.69,film.r+.14*(fluid.g-.4));
     float gain = max(.035,.65+4.*(.55*fluid.r+.45*foam.g-.46));
     float bubbles = min(.86,.54*inUv.y*gain*(.3+.95*ridge));
@@ -203,12 +206,20 @@ void streamVolume(bool surface) {
     // river shading as the two surfaces separate. Carry broken foam over
     // the lip until the resolved bubble field takes over.
     float crest = 1.-smoothstep(-.32,0.,age);
-    float clearance = smoothstep(0.,16.,limit-length(eye));
-    strength *= smoothstep(-.98,-.53,age)*mix(1.,clearance,crest);
     float lace = smoothstep(.32,.77,.58*foam.r+.42*fluid.g);
-    bubbles = max(bubbles,crest*(.19+.57*lace));
+    // The lip is oblique to the flow. Cover the outer lanes before they
+    // leave the bed and break up the contact line with advected foam.
+    float clearance = smoothstep(0.,mix(38.,16.,lace),limit-distanceToEye);
+    strength *= smoothstep(-1.52,-1.02,age)*mix(1.,clearance,crest);
+    float inlet = crest*smoothstep(-1.4,-.78,age);
+    bubbles = mix(bubbles,max(bubbles,.16+.44*lace),inlet);
+    // The closed bottom of the mesh sits below the receiving pool. Fade
+    // into the existing impact foam before its end cap becomes visible.
+    strength *= smoothstep(0.,48.,inBasis.w+16.*(lace-.5));
+    if(strength<=0.)
+      discard;
     // A grazing ray travels through the whole bend above the river bed.
-    strength *= 1.+1.8*crest*smoothstep(-.84,-.48,age);
+    strength *= 1.+inlet*mix(1.8,.48,smoothstep(.15,.65,abs(ray.y)));
     vec3 ripple = vec3(fluid.b-.5,.24*(foam.a-.5),fluid.a-.5);
     n = normalize(inBasis.xyz+.32*ripple-ray*.001);
     if(dot(n,ray)>0.)
@@ -220,10 +231,11 @@ void streamVolume(bool surface) {
     froth = scatter/extinction;
     // The ridges catch broad highlights while clear troughs transmit.
     sheet = (1.-bubbles)*(.15+.85*ridge)*(1.-.86*smoothstep(.32,1.6,age));
-    strength *= smoothstep(0.,60.,length(eye));
+    strength *= smoothstep(0.,60.,distanceToEye);
     tau = strength*chord*extinction;
     detail = .45+1.45*ridge+.24*foam.g;
-    refractWeight = strength*(1.-bubbles);
+    // A ray has already crossed the river interface at the overlap.
+    refractWeight = strength*(1.-bubbles)*mix(1.,.35,crest);
     } else if(inKind>1.5 && inKind<2.5) {
     // The wake lies on the displaced bowl. Sample in world space to avoid
     // a separate opaque white disc at every impact.
@@ -434,8 +446,12 @@ void streamVolume(bool surface) {
     radiance = mix(radiance,environment+direct*glint*3.,reflection/tau);
     } else {
     vec3 incident = diffuse+direct*(Fd_Lambert*wrap+phase*(.42+aerosol));
-    if(impact)
-      incident += .65*texelFetch(wfSurgePos,ivec2(1,1),0).rgb+.26*scene.sunColor*Fd_Lambert;
+    // The sky fill on the top of the spray should not bleach the underside.
+    if(impact) {
+      float underside = smoothstep(.0,.55,ray.y);
+      incident += (1.-underside)*(.65*texelFetch(wfSurgePos,ivec2(1,1),0).rgb+.26*scene.sunColor*Fd_Lambert);
+      incident *= mix(vec3(1.),vec3(.39,.57,.62),underside);
+      }
     vec3 albedo = mix(vec3(.14,.29,.31),vec3(.92,.97,1.),froth);
     radiance = incident*albedo*(selfShade*detail);
     if(inKind<1.5 && (froth<.98 || refractWeight>.01)) {

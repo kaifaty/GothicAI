@@ -21,6 +21,14 @@ layout(std430,binding=4) buffer Offsets { uvec4 offsets[]; };
 layout(std430,binding=5) writeonly buffer Commands { uvec4 draws[]; };
 layout(std430,binding=6) writeonly buffer OutputData { Particle particles[]; };
 
+// One slot per source plus three extra per preceding parcel and one per
+// preceding impact. The source order is patches, parcels, spray, impacts.
+uint scratchIndex(uint i) {
+  uint parcels=min(max(i,pc.patches)-pc.patches,pc.parcels);
+  uint impacts=uint(max(int(i)-int(pc.count-pc.impacts),0));
+  return i+3*parcels+impacts;
+  }
+
 #if defined(SCATTER)
 void main() {
   uint i=gl_GlobalInvocationID.x;
@@ -28,10 +36,10 @@ void main() {
     return;
   uvec4 meta=offsets[i];
   uvec3 dst=meta.xyz+offsets[pc.count+gl_WorkGroupID.x].xyz;
-  dst+=uvec3(0,2*pc.count,5*pc.count);
+  dst+=offsets[pc.count+pc.groups].xyz;
   for(uint j=0;j<4 && meta.w!=0;++j) {
     uint layer=(meta.w&3u)-1u;
-    particles[dst[layer]++]=scratch[4*i+j];
+    particles[dst[layer]++]=scratch[scratchIndex(i)+j];
     meta.w>>=2u;
     }
   }
@@ -64,8 +72,13 @@ void main() {
     base+=sums[63];
     barrier();
     }
+  // Pack layers in draw order. Encode the particle base in firstVertex
+  // so indirect draws do not require nonzero firstInstance support.
+  uvec3 starts=uvec3(0,base.x,base.x+base.y);
+  if(id==0)
+    offsets[pc.count+pc.groups]=uvec4(starts,0);
   if(id<3)
-    draws[id]=uvec4(6,base[id],0,0);
+    draws[id]=uvec4(6,base[id],6u*starts[id],0);
   }
 #else
 layout(binding=7,std140) uniform UboScene { SceneDesc scene; };
@@ -84,7 +97,7 @@ void emit(vec3 p,vec3 v,float r,float seed,float kind,float alpha,float age,floa
              (kind==2. || (kind==1. && r<=3.5)) ? 2u : 1u;
   counts[layer]++;
   layers|=(layer+1u)<<(slot*2u);
-  scratch[4*gl_GlobalInvocationID.x+slot++]=Particle(vec4(p,age),vec4(v,phase),
+  scratch[scratchIndex(gl_GlobalInvocationID.x)+slot++]=Particle(vec4(p,age),vec4(v,phase),
     vec4(r,seed,kind,air),vec4(angle,alpha,extent,minor));
   }
 void drop(vec3 p,vec3 v,float r,float seed,float kind,float alpha,float age,float extent,float air) {
