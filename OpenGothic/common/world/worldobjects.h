@@ -49,6 +49,7 @@ class CsCamera;
 class CollisionZone;
 struct PhysicsNoise;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldNpcCellsContract;
 struct WorldMobsiIdContract;
 struct WorldMobStateContract;
@@ -377,6 +378,11 @@ class WorldObjects final {
     void drainDeferredAnimations();
     void applyWorldItemRefState(Npc& npc, bool want);
     void noteNpcRagdoll(Npc& npc, bool active);
+    Npc* npcForRagdoll(const Ragdoll& body) const;
+    // Call after the NPC's state or its place in npcArr changes.
+    void syncDeadNpc(Npc& npc);
+    // The dead of npcArr, the hero included, in its order. Valid until an NPC dies, rises, comes or leaves.
+    const std::vector<Npc*>& deadNpcs() const;
     void noteNpcMeleeWindow(Npc& npc, bool active);
     void noteNpcInstanceChange(Npc& npc);
     void noteNpcCombat(Npc& npc);
@@ -799,6 +805,7 @@ class WorldObjects final {
     friend struct WorldDeferredAnimContract;
     friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct WorldMobStateContract;
     friend struct WorldItemRemovedContract;
@@ -998,6 +1005,8 @@ class WorldObjects final {
     std::vector<Npc*>                  deferredAnimChanges;
     std::vector<Npc*>                  deferredSyncScratch;
     std::vector<Npc*>                  worldItemRefNpcs;
+    mutable std::vector<Npc*>          deadNpcArr;
+    mutable bool                       deadNpcOrderDirty = false;
     uint64_t                           nextNpcOrderSeq = 0;
     size_t                             lastDeferredSyncVisitedCount = 0;
     size_t                             lastItemRemovedVisitedCount = 0;
@@ -1089,6 +1098,9 @@ class WorldObjects final {
     IndexedDeadlineHeap<uint64_t,Npc*,uintptr_t> walkEnds;
     IndexedDeadlineHeap<gtime,Npc*,uintptr_t>    walkWorldEnds;
     std::optional<AnimationLod::View>  societyWalkView;
+    // the walks and far fights one move of the camera ends; kept for their memory
+    struct InterestEnd { uint64_t due, tie; Npc* npc; };
+    std::vector<InterestEnd>          interestEnds;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 
@@ -1096,6 +1108,9 @@ class WorldObjects final {
     std::vector<uint32_t>              triggersTk, triggersDef, moverIds;
     std::vector<uint32_t>              tickingTriggers;
     std::vector<PerceptionMsg>         sndPerc;
+    // the lists a tick works through while new entries gather in the ones above; kept for their memory
+    std::vector<PerceptionMsg>         passivePerc;
+    std::vector<uint32_t>              triggersDefRun;
     CsCamera*                          currentCsCamera = nullptr;
 
     template<class T>

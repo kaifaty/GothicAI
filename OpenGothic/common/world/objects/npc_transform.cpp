@@ -17,8 +17,9 @@ Npc::TransformBack::TransformBack(Npc& self) {
     invent      = std::move(self.invent);
     self.invent = Inventory(); // cleanup
 
-    std::memcpy(talentsSk,self.talentsSk,sizeof(talentsSk));
-    std::memcpy(talentsVl,self.talentsVl,sizeof(talentsVl));
+    const auto& talents = self.owner.npcTalentTables().get(self.talentTableId);
+    std::memcpy(talentsSk,talents.sk,sizeof(talentsSk));
+    std::memcpy(talentsVl,talents.vl,sizeof(talentsVl));
 
     body     = std::move(self.body);
     head     = std::move(self.head);
@@ -60,8 +61,10 @@ void Npc::TransformBack::undo(Npc& self) {
     std::memcpy(self.hnpc->aivar,aivar,sizeof(aivar));
 
     self.invent = std::move(invent);
-    std::memcpy(self.talentsSk,talentsSk,sizeof(talentsSk));
-    std::memcpy(self.talentsVl,talentsVl,sizeof(talentsVl));
+    NpcTalentTables::Table talents;
+    std::memcpy(talents.sk,talentsSk,sizeof(talents.sk));
+    std::memcpy(talents.vl,talentsVl,sizeof(talents.vl));
+    self.talentTableId = self.owner.npcTalentTables().intern(talents);
 
     self.body    = std::move(body);
     self.head    = std::move(head);
@@ -102,7 +105,7 @@ void Npc::transformBack() {
 
   // invalidate tallent overlays
   for(size_t i=0; i<TALENT_MAX_G2; ++i)
-    setTalentSkill(Talent(i),talentsSk[i]);
+    setTalentSkill(Talent(i),talentSkill(Talent(i)));
 
   invent.updateView(*this);
   transformSpl.reset();

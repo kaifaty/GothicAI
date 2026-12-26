@@ -568,6 +568,22 @@ void ElementalField::collectFrozenCells(std::vector<FrozenCell>& out, float minF
     }
   }
 
+bool ElementalField::boundsXZ(Tempest::Vec2& lo, Tempest::Vec2& hi) const {
+  std::lock_guard<std::mutex> guard(sync);
+  if(entries.empty())
+    return false;
+  int32_t x0 = INT32_MAX, z0 = INT32_MAX, x1 = INT32_MIN, z1 = INT32_MIN;
+  for(const Entry& e : entries) {
+    int32_t ix = 0, iz = 0;
+    unpackKey(e.key, ix, iz);
+    x0 = std::min(x0, ix); x1 = std::max(x1, ix);
+    z0 = std::min(z0, iz); z1 = std::max(z1, iz);
+    }
+  lo = Tempest::Vec2(float(x0), float(z0)) * ElementalCfg::CellSizeCm;
+  hi = Tempest::Vec2(float(x1) + 1.f, float(z1) + 1.f) * ElementalCfg::CellSizeCm;
+  return true;
+  }
+
 void ElementalField::collectFireLights(std::vector<FireLight>& out, float timeSec, uint32_t maxLights) const {
   std::lock_guard<std::mutex> guard(sync);
   out.clear();

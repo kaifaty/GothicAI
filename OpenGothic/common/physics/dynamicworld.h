@@ -504,6 +504,17 @@ class DynamicWorld final {
     RayQueryResult rayArrow     (const Tempest::Vec3& from, const Tempest::Vec3& to,
                                  const std::function<bool(Npc&,const Tempest::Vec3&,const Tempest::Vec3&,float&)>& hit) const;
     float          soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    // The last answer for one sound. Valid until an end moves by more than
+    // OcclusionMoveCm or something that stops sound changes on the way.
+    struct OcclusionCache {
+      Tempest::Vec3 from, to;
+      uint64_t      landscape = 0; // 0: empty
+      uint64_t      occluders = 0;
+      uint64_t      moves = 0;
+      float         value = 0.f;
+      };
+    static constexpr float OcclusionMoveCm = 1.f;
+    float          soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3& to, OcclusionCache& cache) const;
 
     NpcItem        addGhostObj  (const Skeleton* src, bool logical=false);
     // Fresh-start floor replay (game/gamescript_startupfloor.h): NPC bodies created after this sequence number do not collide.
@@ -874,6 +885,7 @@ class DynamicWorld final {
     std::string_view validateSectorName(std::string_view name) const;
 
   private:
+    friend struct NpcBodyRayContract;
     friend struct WayHeightsContract;
     friend struct StaticCollisionProbe;
     friend class TerrainQueries;
@@ -885,6 +897,9 @@ class DynamicWorld final {
     void publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
     void resetDynamics();
     void refreshTerrainObstacles();
+    void updateIceSlabs();
+    // False only where no water can lie above minY.
+    bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,

@@ -99,6 +99,23 @@ inline Mat3 axisAngle(const Vec3& u, float a) {
     }};
   }
 
+// Vector r turned around unit axis u by angle a, a+step, a+2*step, ...: one sine and cosine for all the steps. The
+// error grows with each step, so it is for a short run
+struct Sweep final {
+  Sweep(const Vec3& u, const Vec3& r, float a, float step)
+    :along(u*dot(u,r)), out(r-along), side(cross(u,r)), c(std::cos(a)), s(std::sin(a)), dc(std::cos(step)), ds(std::sin(step)) {}
+
+  Vec3 now() const { return along + out*c + side*s; }
+  void next() {
+    const float t = c*dc - s*ds;
+    s = s*dc + c*ds;
+    c = t;
+    }
+
+  Vec3  along, out, side;
+  float c, s, dc, ds;
+  };
+
 inline Mat3 fromColumns(const Vec3& x, const Vec3& y, const Vec3& z) {
   return Mat3{{
     {x.x, y.x, z.x},

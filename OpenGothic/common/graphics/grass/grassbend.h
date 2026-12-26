@@ -10,7 +10,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <unordered_map>
 
 class SceneGlobals;
 
@@ -77,6 +76,57 @@ inline float decayFactor(float dtSec, float tauSec) {
   return std::exp(-std::clamp(dtSec, 0.f, 0.25f) / std::max(tauSec, 0.05f));
   }
 
+// Where the actors stood at the last tick, for their velocity: the blades part along it.
+class ActorTrack final {
+  public:
+    void clear() { count = 0; }
+
+    // Fills all MaxActors records of `out`, the ones past n empty. An actor without an id, a new one and one that has
+    // gone over 4 m in the tick (a teleport) stand still. A paused game (dtSec 0) keeps the last places.
+    void update(const ActorInput* in, uint32_t n, float dtSec, ActorGpu* out) {
+      std::array<Place, MaxActors> next;
+      uint32_t                     nextCount = 0;
+      for(uint32_t i = 0; i < n; ++i) {
+        const ActorInput& src = in[i];
+        ActorGpu&         dst = out[i];
+        dst = {{src.x, src.y, src.z, std::clamp(src.radiusCm, 35.f, 160.f)}, {0.f, 0.f, 0.f, 1.f}};
+        if(src.id == 0u)
+          continue;
+        if(const Place* was = dtSec > 1e-4f ? find(src.id) : nullptr) {
+          const float dx = src.x - was->x, dz = src.z - was->z, dist = std::hypot(dx, dz);
+          if(dist < 400.f) {
+            dst.velPad[0] = dx / dtSec;
+            dst.velPad[1] = dist / dtSec;
+            dst.velPad[2] = dz / dtSec;
+            }
+          }
+        next[nextCount++] = {src.id, src.x, src.z};
+        }
+      for(uint32_t i = n; i < MaxActors; ++i)
+        out[i] = {};
+      if(dtSec > 0.f || count == 0u) {
+        prev  = next;
+        count = nextCount;
+        }
+      }
+
+  private:
+    struct Place final {
+      uint64_t id = 0;
+      float    x  = 0.f, z = 0.f;
+      };
+    // the last of the places with this id
+    const Place* find(uint64_t id) const {
+      for(uint32_t i = count; i-- > 0;)
+        if(prev[i].id == id)
+          return &prev[i];
+      return nullptr;
+      }
+
+    std::array<Place, MaxActors> prev  = {};
+    uint32_t                     count = 0;
+  };
+
 inline bool isWithinHeightBand(float rootY, float actorFootY) {
   return std::fabs(rootY - actorFootY) <= HeightBandCm;
   }
@@ -103,7 +153,7 @@ class GrassBendField final {
 
     std::array<GrassBend::ActorInput, GrassBend::MaxActors> rawActors = {};
     std::array<GrassBend::ActorGpu,   GrassBend::MaxActors> actorsCpu = {};
-    std::unordered_map<uint64_t, Tempest::Vec3>             prevPos;
+    GrassBend::ActorTrack                                   track;
     uint32_t               actorCount      = 0;
 
     bool                   allocated       = false;

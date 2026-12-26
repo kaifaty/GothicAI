@@ -618,7 +618,7 @@ void ResidentDistrict::tryHandoffDistantFights(World& owner, std::vector<uint32_
     return;
   const auto hero       = owner.player()->position();
   const uint64_t tickNow = owner.tickCount();
-  std::unordered_set<uint32_t> paired;
+  const uint64_t pass    = ++handoffPass;
 
   auto distantReady = [&](uint32_t id, const ActiveBody& b) -> bool {
     if(b.pinned || !b.npc || b.npc->isDead() || b.npc->isTalk() || b.npc->isDown())
@@ -630,11 +630,12 @@ void ResidentDistrict::tryHandoffDistantFights(World& owner, std::vector<uint32_
     const auto blocker = owner.societyVisibilityBlocker(*b.npc);
     if(!blocker.empty() && blocker!="no_camera" && blocker!="native_pose_needed")
       return false;
-    return !paired.contains(id) && !inCombat(id);
+    return b.handoffPass!=pass && !inCombat(id);
     };
 
-  std::vector<std::pair<uint32_t,uint32_t>> pairs;
-  for(const auto& [idA,bA]:bodies) {
+  auto& pairs = scratch->fightPairs;
+  pairs.clear();
+  for(auto& [idA,bA]:bodies) {
     if(!distantReady(idA,bA))
       continue;
     Npc* tgt = bA.npc->target();
@@ -651,8 +652,8 @@ void ResidentDistrict::tryHandoffDistantFights(World& owner, std::vector<uint32_
       continue;
     if(!bA.npc->isAttack() && !itB->second.npc->isAttack())
       continue;
-    paired.insert(idA);
-    paired.insert(idB);
+    bA.handoffPass          = pass;
+    itB->second.handoffPass = pass;
     pairs.emplace_back(idA,idB);
     }
 

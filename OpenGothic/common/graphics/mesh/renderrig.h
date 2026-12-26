@@ -290,14 +290,20 @@ class RenderRig final {
 
     Tempest::Matrix4x4 place(size_t i, const Tempest::Matrix4x4* source, const Tempest::Matrix4x4* out,
                              float lift = 0) const;
+    // the finger's turn against the hand from the bind pose, in world: the same for all phalanges of the hand
+    struct Bend final {
+      Tempest::Vec3 axis;
+      float         angle = 0;
+      };
+    Bend               bendOf(const Fingers& f, const Tempest::Matrix4x4* source) const;
+    // pivot: the foot on the ground as the lift found it; nullptr without knees
     void               solveLeg(const Leg& leg, const Tempest::Matrix4x4* source, Tempest::Matrix4x4* out,
-                                float carry, float lowBall, float scale, float plant) const;
+                                float carry, const Pivot* pivot) const;
     Pivot              pivot(const Leg& leg, const Tempest::Matrix4x4* source, float lowBall, float scale,
                              float plant) const;
     float              footLow(const Leg& leg, const Tempest::Matrix4x4* source, float scale) const;
-    float              kneeLift(const Tempest::Matrix4x4* source, float* carry, float& lowBall, float& scale) const;
-    float              heelLift(const Tempest::Matrix4x4* source, float* carry, float* plant, float& lowFoot,
-                                float& scale, Gait* gait, float dt) const;
+    float              kneeLift(const Tempest::Matrix4x4* source, float* carry, Pivot* pivots) const;
+    float              heelLift(const Tempest::Matrix4x4* source, float* carry, Pivot* pivots, Gait* gait, float dt) const;
     void               solveArm(const Arm& arm, const Tempest::Matrix4x4* source, Tempest::Matrix4x4* out,
                                 const Hands& hands) const;
     IkMath::Mat3       rhythm(const Shoulder& s, const Tempest::Matrix4x4& clavicle, const Tempest::Matrix4x4* source,
@@ -323,6 +329,7 @@ class RenderRig final {
     std::vector<Arm>          arms;        // the held ones after the ones they hold
     std::vector<size_t>       afterArms;   // in order
     std::vector<Socket>       sockets;
+    std::vector<size_t>       socketForSource; // source node -> the first of its sockets
     std::vector<size_t>       rigForSource; // source node -> primary rig bone (earliest in topological order)
   };
 

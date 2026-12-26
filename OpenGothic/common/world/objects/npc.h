@@ -58,6 +58,7 @@ struct PhysicsNoise;
 
 struct HeroDeed;
 struct WorldNpcIdContract;
+struct WorldDeadNpcsContract;
 struct WorldMobsiIdContract;
 struct MobReservationsContract;
 struct WorldItemRemovedContract;
@@ -671,7 +672,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     // where the gaze looks: the partner, where a script says, the hero's focus, what caught the eye; whom: the npc
     // whose head it is, if it is one
     auto      gazeTarget(Tempest::Vec3& at, const Npc** whom = nullptr) const -> Gaze::Source;
-    Npc*      attentionTarget() const { return attention.target(); }
+    Npc*      attentionTarget() const { return attentionState ? attentionState->target() : nullptr; }
 
     bool      isAttackAnim() const;
     auto      animNames() const -> std::string; // the playing animations, for debugging
@@ -726,8 +727,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      hearPhysicsNoise(const PhysicsNoise& noise);
     // A free NPC's brief investigation; normal perceptions and dialogue retain priority.
     bool      startPhysicsInvestigation(const Tempest::Vec3& at, uint64_t scanMs);
-    bool      isPhysicsInvestigating() const { return physicsInvestigationUntil!=0; }
-    std::string_view physicsInvestigationResult() const { return physicsInvestigationReason; }
+    bool      isPhysicsInvestigating() const { return physicsNoise && physicsNoise->investigationUntil!=0; }
+    std::string_view physicsInvestigationResult() const { return physicsNoise ? physicsNoise->investigationReason : std::string_view{}; }
     void      stopPhysicsInvestigation(bool resume, std::string_view reason="interrupted");
     bool      canHearPhysicsNoise() const;
     bool      hasPerc(PercType perc) const;
@@ -742,6 +743,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     const char* serverDeedSimulationError();
     void      consumeServerAttack();
     bool      hasServerDeedAllocated() const noexcept { return bool(serverDeed); }
+    bool      hasPhysicsNoiseAllocated() const noexcept { return bool(physicsNoise); }
+    bool      hasBodyBloodAllocated() const noexcept { return bool(bodyBlood); }
+    bool      hasItemUseFoodAllocated() const noexcept { return bool(itemUseFood); }
+    bool      hasCharacterVisualAllocated() const noexcept { return bool(characterVisual); }
+    bool      hasAttentionAllocated() const noexcept { return bool(attentionState); }
+    bool      hasAiQueueOverlayAllocated() const noexcept { return bool(aiQueueOverlay); }
+    bool      hasParkourInputAllocated() const noexcept { return bool(parkourInput); }
+    bool      hasRangedAllocated() const noexcept { return bool(ranged); }
+    uint32_t  perceptionTableIdForContract() const noexcept { return perceptionTableId; }
+    uint32_t  talentTableIdForContract() const noexcept { return talentTableId; }
     void      setNonlethalFight(Npc& target);
     bool      isNonlethalFight(const Npc& other) const;
     uint64_t  percNextTime() const;
@@ -894,7 +905,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Item*     takeItem   (Item& i);
     void      onWldItemRemoved(const Item& itm);
     bool      hasWorldItemRefs() const noexcept {
-      return simpleMovement.nativeItem!=nullptr || aiQueue.hasItemRefs() || aiQueueOverlay.hasItemRefs();
+      return simpleMovement.nativeItem!=nullptr || aiQueue.hasItemRefs() ||
+             (aiQueueOverlay && aiQueueOverlay->hasItemRefs());
       }
     void      delItem    (size_t id, uint32_t amount);
     void      delItemByUid(modkit::ItemUid uid, uint32_t amount);
@@ -1030,11 +1042,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       int64_t     clockFrom = -1; // game minute its three-day lifetime started
       std::string culprit;        // "PLAYER" or the killer's instance symbol
       };
-    const BodyTrace& bodyTrace() const { return bodyTraceRecord; }
+    const BodyTrace& bodyTrace() const;
     // Blood (physics stage 8, step 4c): game ms of the last bleeding hit, -1: none.
     // The wound's bone: the pool of a body forms under it, not under the trunk's centre.
     void      setBloodHit(int64_t gameMs, const Tempest::Vec3& wound);
-    int64_t   bloodHitAt() const { return bloodHit; }
+    int64_t   bloodHitAt() const { return bodyBlood ? bodyBlood->bloodHit : -1; }
     auto      bloodWound() const -> Tempest::Vec3;
     void      setBodyTrace(BodyTrace trace);
 
@@ -1085,10 +1097,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       uint64_t loopNextTime=0;
       const char*   hint=""; // name for logs and records
       AiStateTraits traits;
-      };
-
-    struct Perc final {
-      ScriptFn func;
       };
 
     struct GoTo final {
@@ -1182,6 +1190,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     friend struct WorldDeferredAnimContract;
     friend struct WorldNpcCellsContract;
     friend struct WorldNpcIdContract;
+    friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
     friend struct MobReservationsContract;
     void      traceCombatGate(std::string_view reason);
@@ -1337,8 +1346,18 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       uint64_t tick = 0;
       float    offset = 0;
       };
-    std::vector<CharacterVisualStep> characterVisualSteps;
-    float                          characterVisualYOffset = 0;
+    struct CharacterVisualState final {
+      std::vector<CharacterVisualStep> steps;
+      float         yOffset = 0;
+      Tempest::Vec3 samplePosition;
+      Tempest::Vec3 sampleNormal;
+      uint64_t      sampleTick = 0;
+      bool          hasSample = false;
+      bool          groundSample = false;
+      };
+    CharacterVisualState&          ensureCharacterVisual();
+    float                          characterVisualOffset() const noexcept { return characterVisual ? characterVisual->yOffset : 0.f; }
+    std::unique_ptr<CharacterVisualState> characterVisual;
     // Transient placement of an animated lying mesh; never changes the walking root.
     float                          lieVisualYOffset = 0;
     WorldEntities::ActorAnimation  actorAnimation;
@@ -1360,6 +1379,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     uint32_t                       worldItemRefIdx = uint32_t(-1);
+    uint32_t                       deadNpcIdx = uint32_t(-1); // slot in WorldObjects::deadNpcArr
     uint64_t                       npcOrderSeq = 0;
     uint32_t                       deferredAnimIdx = uint32_t(-1);
     std::atomic<bool>              deferredAnimPendingChange{false};
@@ -1394,11 +1414,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     WorldEntities::ActorSimulation actorSimulation;
     bool                           monsterRestSleeping = false;
     bool                           restingBody = false;
-    Tempest::Vec3                  characterVisualSamplePosition;
-    Tempest::Vec3                  characterVisualSampleNormal;
-    uint64_t                       characterVisualSampleTick = 0;
-    bool                           characterVisualHasSample = false;
-    bool                           characterVisualGroundSample = false;
 
     DynamicWorld::NpcItem          physic;
     std::unique_ptr<Ragdoll>       living;
@@ -1417,12 +1432,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     mutable std::unique_ptr<MeleeShadow> meleeShadow;
     bool                          meleeShadowBody = false;
     bool                          meleeShadowSuspended = false;
-    uint32_t                      quiverCacheInvVer = 0;
-    int                           quiverCacheTaken  = -1;
-    const Item*                   quiverCacheBow    = nullptr;
-    const void*                   quiverCacheBody   = nullptr;
-    const void*                   quiverCacheSkel   = nullptr;
-    bool                          quiverCacheOn     = false;
     // The shadow body posed last and what it was posed from. Equal inputs pose
     // bit-identical capsules, so a body posed in the parallel pass is published
     // as is unless something moved the bones since (a script, a sync on read).
@@ -1526,13 +1535,21 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       uint64_t started = 0;
       bool food = false;
       };
-    ItemUse                       itemUse;
-    Healing::Pool                 foodPool;
-    uint64_t                      foodPoolTick = 0;
-    bool                          collectingFood = false;
-    int32_t                       foodHp = 0, foodMana = 0;
+    struct ItemUseFoodState final {
+      ItemUse       itemUse;
+      Healing::Pool foodPool;
+      uint64_t      foodPoolTick = 0;
+      bool          collectingFood = false;
+      int32_t       foodHp = 0, foodMana = 0;
+      };
+    ItemUseFoodState&             ensureItemUseFood();
+    bool                          hasPendingItemUse() const noexcept { return itemUseFood && itemUseFood->itemUse.item!=0; }
+    bool                          hasActiveFoodPool() const noexcept { return itemUseFood && itemUseFood->foodPool.remaining!=0; }
+    void                          syncFoodPoolTick(uint64_t tick) noexcept { if(itemUseFood) itemUseFood->foodPoolTick = tick; }
+    std::unique_ptr<ItemUseFoodState> itemUseFood;
     bool                          hasItemUseAnimation() const;
     void                          finishItemUseEffect(const char* moment);
+    void                          finishItemUseEffect(ItemUse use, const char* moment);
     void                          interruptItemUse(std::string_view cause);
     void                          tickFoodPool();
     bool                          knockDownMelee(Npc& attacker, const Tempest::Vec3& impulse, std::string_view reason);
@@ -1611,12 +1628,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                          meleeKnockdown = false;
     bool                          highFallRagdoll = false;
     bool                          parkourActive = false;
-    uint64_t                      parkourEnabledSkills = 0x1ull; // Layer 5 Push-Recovery (Loco)
-    float                         parkourDesiredVelX = 0.f;
-    float                         parkourDesiredVelY = 0.f;
-    float                         parkourDesiredYaw  = 0.f;
-    bool                          parkourHasDesiredYaw = false;
-    uint64_t                      parkourLastInputTick = 0;
+    struct ParkourInputState final {
+      uint64_t enabledSkills = 0x1ull; // Layer 5 Push-Recovery (Loco)
+      float    desiredVelX   = 0.f;
+      float    desiredVelY   = 0.f;
+      float    desiredYaw    = 0.f;
+      bool     hasDesiredYaw = false;
+      uint64_t lastInputTick = 0;
+      };
+    ParkourInputState&            ensureParkourInput();
+    std::unique_ptr<ParkourInputState> parkourInput;
     struct MotionMatchState;
     struct MotionMatchDeleter { void operator()(MotionMatchState* p) const; };
     std::unique_ptr<MotionMatchState, MotionMatchDeleter> motionMatch;
@@ -1639,8 +1660,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     WalkBit                        wlkMode                 =WalkBit::WM_Run;
     int32_t                        trGuild                 =GuildNone;
-    int32_t                        talentsSk[TALENT_MAX_G2]={};
-    int32_t                        talentsVl[TALENT_MAX_G2]={};
+    uint32_t                       perceptionTableId       =0;
+    uint32_t                       talentTableId           =0;
     uint64_t                       refuseTalkMilis         =0;
 
     // attitude
@@ -1650,19 +1671,26 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     // perception
     uint64_t                       perceptionTime    =0;
     uint64_t                       perceptionNextTime=0;
-    Perc                           perception[PERC_Count];
+    void                           clearPerceptions() noexcept { perceptionTableId = 0; }
+    ScriptFn                       perceptionFn(PercType t) const;
     // Transient: hearing neither changes save format nor needs to survive a load.
-    Tempest::Vec3                   physicsNoisePosition;
-    uint64_t                       physicsNoiseUntil = 0;
-    uint64_t                       physicsNoiseNextTime = 0;
-    bool                           physicsNoiseCallback = false;
-    Tempest::Vec3                  physicsInvestigationPosition;
-    uint64_t                       physicsInvestigationUntil = 0;
-    uint64_t                       physicsInvestigationScanUntil = 0;
-    uint64_t                       physicsInvestigationScanMs = 0;
-    float                          physicsInvestigationFacing = 0;
-    bool                           physicsInvestigationWalking = false;
-    std::string_view               physicsInvestigationReason;
+    struct PhysicsNoiseState final {
+      Tempest::Vec3    noisePosition;
+      uint64_t         noiseUntil = 0;
+      uint64_t         noiseNextTime = 0;
+      bool             noiseCallback = false;
+      Tempest::Vec3    investigationPosition;
+      uint64_t         investigationUntil = 0;
+      uint64_t         investigationScanUntil = 0;
+      uint64_t         investigationScanMs = 0;
+      float            investigationFacing = 0;
+      bool             investigationWalking = false;
+      std::string_view investigationReason;
+      };
+    PhysicsNoiseState&             ensurePhysicsNoise();
+    uint64_t                       physicsNoiseUntilTime() const noexcept { return physicsNoise ? physicsNoise->noiseUntil : 0; }
+    bool                           isPhysicsNoiseCallback() const noexcept { return physicsNoise && physicsNoise->noiseCallback; }
+    std::unique_ptr<PhysicsNoiseState> physicsNoise;
 
     // inventory
     Inventory                      invent;
@@ -1670,12 +1698,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     // last hit
     Npc*                           lastHit          = nullptr;
-    BodyTrace                      bodyTraceRecord;
-    bool                           bodyTraceEntered = false; // the record's death reached ZS_Dead
-    int64_t                        bloodHit       = -1;   // game ms of the last bleeding hit
-    size_t                         bloodBone      = size_t(-1); // skeleton node nearest to that wound
-    uint64_t                       bloodDeathTick = 0;    // real ms of death: the pool waits for the body to settle
-    bool                           bloodPoolDone  = true; // false only between a death and its pool
+    struct BodyBloodState final {
+      BodyTrace trace;
+      bool      traceEntered   = false; // the record's death reached ZS_Dead
+      int64_t   bloodHit       = -1;    // game ms of the last bleeding hit
+      size_t    bloodBone      = size_t(-1); // skeleton node nearest to that wound
+      uint64_t  bloodDeathTick = 0;     // real ms of death: the pool waits for the body to settle
+      bool      bloodPoolDone  = true;  // false only between a death and its pool
+      };
+    BodyBloodState&                ensureBodyBlood();
+    std::unique_ptr<BodyBloodState> bodyBlood;
     char                           lastHitType      = 'A';
     int32_t                        lastHitSpell     = 0;
 
@@ -1709,7 +1741,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           activityCommands=false; // transient: the commands queued now are the activity's
     ScriptFn                       aiPrevState;
     AiQueue                        aiQueue;
-    AiQueue                        aiQueueOverlay;
+    AiQueue&                       ensureAiQueueOverlay();
+    bool                           hasAiQueueOverlay() const noexcept { return aiQueueOverlay && aiQueueOverlay->size()!=0; }
+    std::unique_ptr<AiQueue>       aiQueueOverlay;
     Npc*                           nativeCombatQueueTarget=nullptr; // only during this actor's ZS_ATTACK callback
     bool                           playerKneeling=false;
     std::unique_ptr<Effect>        peeStream;
@@ -1726,7 +1760,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Npc*                           currentLookAtNpc=nullptr;
     Npc*                           talkWith        =nullptr;
     uint64_t                       talkUntil       =0;
-    Attention                      attention;
+    Attention&                     ensureAttention();
+    void                           tickAttention();
+    std::unique_ptr<Attention>     attentionState;
     std::optional<Tempest::Vec2>    headInput; // transient yaw/pitch for this tick, no AI ownership
     Tempest::Vec3                  lookPoint;
     uint64_t                       lookPointUntil  =0;

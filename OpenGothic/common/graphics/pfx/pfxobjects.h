@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 #include <list>
+#include <unordered_map>
 #include <vector>
 
 #include "graphics/encodebatch.h"
@@ -15,6 +16,7 @@
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxbucket.h"
+#include "physics/elementalfield.h"
 
 class SceneGlobals;
 class ParticleFx;
@@ -99,6 +101,7 @@ class PfxObjects final {
       };
 
     std::list<PfxBucket>          bucket;
+    std::unordered_map<const ParticleFx*,PfxBucket*> bucketOf; // by PfxBucket::decl
     std::vector<PfxBucket*>       ssboBuckets;
     std::vector<PubBucket>        pubBucket;
     std::array<FrameWorklist, Resources::MaxFramesInFlight> passWorklists = {};
@@ -127,6 +130,7 @@ class PfxObjects final {
     std::unique_ptr<ParticleFx>   autoHazeSmallFx;
     std::unique_ptr<ParticleFx>   autoHazeLargeFx;
     std::vector<AutoHazeSlot>     autoHazeSlots;
+    std::vector<ElementalField::FireLight> elemFires; // syncAutoHaze, here only to keep its memory
     std::vector<FireHaze::Source> autoHazeCandidates;
     std::vector<FireHaze::Source> autoHazeSelected;
     std::vector<Tempest::Vec3>    explicitHazePos;

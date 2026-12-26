@@ -13,13 +13,16 @@ class World;
 // body; this only picks the one to look at.
 class Attention final {
   public:
+    static constexpr float NearHero = 2500.f; // further from the hero nobody sees the npc: no attention
+
+    static bool canLook(const Npc& self);
+
     void tick(Npc& self, World& world);
     void clear();
     Npc* target() const { return current; }
     uint64_t nextCheckTime() const { return nextCheck; }
 
   private:
-    bool     canLook(const Npc& self) const;
     float    interest(const Npc& self, const Npc& other, uint64_t now) const;
     uint64_t random(const Npc& self, uint64_t from, uint64_t to);
 

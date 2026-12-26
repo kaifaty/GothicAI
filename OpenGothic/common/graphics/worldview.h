@@ -199,6 +199,7 @@ class WorldView {
 
     void setTreeOcclusionProbe(bool verify) { sGlobal.setTreeOcclusionProbe(verify); }
     void writeTreeOcclusionProbe(std::ostream& out, std::ostream& decisions) { visuals.writeTreeOcclusionProbe(out, decisions); }
+    void writeTreeLevels(std::ostream& out) { visuals.writeTreeLevels(out); }
     void logVsmShadowProbe(uint64_t frameNo) const { visuals.logVsmShadowProbe(frameNo); }
 
     SceneGlobals&       sceneGlobals()       { return sGlobal; }
@@ -262,6 +263,9 @@ class WorldView {
     EnvField           envMap;
     uint64_t           elemLastTick = 0u;
     std::vector<LightGroup::Light> elemLights;
+    // the lists of one tick, here only to keep their memory
+    std::vector<ElementalField::VfxEvent>  elemVfx;
+    std::vector<ElementalField::FireLight> elemFires;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     std::vector<WetZones::Zone> wetZones;

@@ -237,15 +237,15 @@ void WorldObjects::updateFarFightInterest() {
     return;
   farFightView=view;
   farFightHero=hero->position();
-  struct Wake { uint64_t due, tie; Npc* npc; };
-  std::vector<Wake> wake;
+  auto& wake = interestEnds;
+  wake.clear();
   for(const auto& e:farStrikes.entries()) {
     Npc* npc = e.payload;
     if(!farFightOutside(*npc) || (npc->farOpponent && !farFightOutside(*npc->farOpponent)))
       wake.push_back({e.due,e.tie,npc});
     }
   if(wake.size()>1) {
-    std::sort(wake.begin(),wake.end(),[](const Wake& a,const Wake& b){
+    std::sort(wake.begin(),wake.end(),[](const InterestEnd& a,const InterestEnd& b){
       return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
       });
     }

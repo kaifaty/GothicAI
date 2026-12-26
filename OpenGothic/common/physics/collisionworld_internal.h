@@ -152,6 +152,22 @@ namespace CollisionWorldInternal {
 
 using namespace CollisionWorldInternal;
 
+struct CollisionWorld::BuoyancyBody {
+  JPH::BodyID id;
+  const JPH::Shape* shape;
+  float fraction;
+  bool& initialized;
+  bool& inWater;
+  bool& sleepDisabled;
+  bool& preserveSleep;
+  float& restTime;
+  float& waterY;
+  uint64_t& nextSplashStep;
+  CollisionBody* wrapper;
+  Ragdoll* rig;
+  uint32_t bone;
+  };
+
 struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListener {
   std::function<void(float)> waterStep;
   std::function<void(float)> shadowStep;
@@ -465,7 +481,9 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   struct MovedBoxCm {
     float minX = 0.f, minY = 0.f, minZ = 0.f;
     float maxX = 0.f, maxY = 0.f, maxZ = 0.f;
+    uint64_t move = 0; // landscapeMoves of the last growth
     };
+  uint64_t landscapeMoves = 0;
   static constexpr size_t MaxMovedBoxes = 64;
   static constexpr uint32_t landscapeCategoryMask =
       (1u << DynamicWorld::C_Landscape) | (1u << DynamicWorld::C_Object) | (1u << DynamicWorld::C_MovableQuery);
@@ -480,6 +498,13 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
 
   static bool isLandscapeCategory(int category) {
     return category>=0 && category<32 && ((1u<<category) & landscapeCategoryMask)!=0;
+    }
+  // What stops sound but is not landscape to a walker: water and small things.
+  // landscapeStaticEpoch does not count them. Together the two epochs and the
+  // moved boxes cover every change a sound ray can meet.
+  uint64_t occluderEpoch = 1;
+  static bool isOccluderOnly(int category) {
+    return category==DynamicWorld::C_Water || category==DynamicWorld::C_SmallVobQuery;
     }
   static bool isCharacterCategory(int category) {
     return category>=0 && category<32 && ((1u<<category) & characterCategoryMask)!=0;
@@ -504,11 +529,13 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     const MovedBoxCm box{
       merged.mMin.GetX()*100.f - 2.f, merged.mMin.GetY()*100.f - 2.f, merged.mMin.GetZ()*100.f - 2.f,
       merged.mMax.GetX()*100.f + 2.f, merged.mMax.GetY()*100.f + 2.f, merged.mMax.GetZ()*100.f + 2.f,
+      ++landscapeMoves,
       };
     if(body.movedLandscapeSlot!=size_t(-1)) {
       auto& dst = movedLandscapeBoxes[body.movedLandscapeSlot];
       dst.minX = std::min(dst.minX,box.minX); dst.minY = std::min(dst.minY,box.minY); dst.minZ = std::min(dst.minZ,box.minZ);
       dst.maxX = std::max(dst.maxX,box.maxX); dst.maxY = std::max(dst.maxY,box.maxY); dst.maxZ = std::max(dst.maxZ,box.maxZ);
+      dst.move = box.move;
       return;
       }
     if(movedLandscapeBoxes.size()>=MaxMovedBoxes) {
@@ -571,7 +598,9 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   float stepMilliseconds = 0;
   float characterMilliseconds = 0;
   std::vector<VirtualCharacter*> virtualCharacters;
-  size_t dynamicSupportCount = 0;
+  std::vector<VirtualCharacter*> dynamicSupport;
+  std::vector<JPH::Vec3> characterPositions; // for keepSleepingItem, taken once per item sync
+  std::vector<BuoyancyBody> waterBodies;     // what the substeps after prepareBuoyancy have to visit
   struct MeleeBlade {
     const Npc* owner=nullptr;
     JPH::BodyID body;

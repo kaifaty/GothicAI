@@ -199,6 +199,10 @@ Npc::~Npc(){
     inNpcArr = false;
     owner.applyWorldItemRefState(*this,false);
     }
+  if(deadNpcIdx!=uint32_t(-1)) {
+    inNpcArr = false;
+    owner.syncDeadNpc(*this);
+    }
   if(hasStatusEffectsFlag)
     owner.statuses().forget(this);
   if(owner.events().hasLifecycleListeners())
@@ -236,9 +240,79 @@ void Npc::syncWorldItemRefTrackingImpl(bool want) {
 
 void Npc::clearAiQueuesForBodyControl(bool clearOverlay) {
   aiQueue.clear();
-  if(clearOverlay)
-    aiQueueOverlay.clear();
+  if(clearOverlay && aiQueueOverlay)
+    aiQueueOverlay->clear();
   syncWorldItemRefTracking();
+  }
+
+const Npc::BodyTrace& Npc::bodyTrace() const {
+  if(bodyBlood)
+    return bodyBlood->trace;
+  static const BodyTrace emptyTrace{};
+  return emptyTrace;
+  }
+
+Npc::BodyBloodState& Npc::ensureBodyBlood() {
+  if(!bodyBlood)
+    bodyBlood = std::make_unique<BodyBloodState>();
+  return *bodyBlood;
+  }
+
+Npc::PhysicsNoiseState& Npc::ensurePhysicsNoise() {
+  if(!physicsNoise)
+    physicsNoise = std::make_unique<PhysicsNoiseState>();
+  return *physicsNoise;
+  }
+
+Npc::ItemUseFoodState& Npc::ensureItemUseFood() {
+  if(!itemUseFood) {
+    itemUseFood = std::make_unique<ItemUseFoodState>();
+    itemUseFood->foodPoolTick = owner.tickCount();
+    }
+  return *itemUseFood;
+  }
+
+Npc::CharacterVisualState& Npc::ensureCharacterVisual() {
+  if(!characterVisual)
+    characterVisual = std::make_unique<CharacterVisualState>();
+  return *characterVisual;
+  }
+
+Attention& Npc::ensureAttention() {
+  if(!attentionState)
+    attentionState = std::make_unique<Attention>();
+  return *attentionState;
+  }
+
+void Npc::tickAttention() {
+  if(aiPolicy==NpcProcessPolicy::AiFar2) {
+    if(attentionState && attentionState->target()!=nullptr)
+      attentionState->clear();
+    return;
+    }
+  if(!visual.hasGaze())
+    return;
+  if(attentionState) {
+    if(owner.tickCount()>=attentionState->nextCheckTime())
+      attentionState->tick(*this,owner);
+    return;
+    }
+  Npc* pl = owner.player();
+  if(pl==nullptr || qDistTo(*pl)>Attention::NearHero*Attention::NearHero || !Attention::canLook(*this))
+    return;
+  ensureAttention().tick(*this,owner);
+  }
+
+AiQueue& Npc::ensureAiQueueOverlay() {
+  if(!aiQueueOverlay)
+    aiQueueOverlay = std::make_unique<AiQueue>();
+  return *aiQueueOverlay;
+  }
+
+Npc::ParkourInputState& Npc::ensureParkourInput() {
+  if(!parkourInput)
+    parkourInput = std::make_unique<ParkourInputState>();
+  return *parkourInput;
   }
 
 std::string Npc::startupFloorDigest() const {
@@ -331,6 +405,8 @@ void Npc::applySimTier(NpcSimTier t) {
     wakeSociety();
   actorSimulation.tier = t;
   actorSimulation.assigned = true;
+  if(usesSimplifiedMovement() && characterVisual)
+    resetCharacterVisualHeight();
   if(t!=NpcSimTier::Simplified)
     owner.noteNpcRagdollPrepare(*this);
   if(!loadedFpReferences)
@@ -393,7 +469,9 @@ void Npc::applySimTier(NpcSimTier t) {
     path.add(*resolve(point,"path"));
   path.reverse();
   wayPath=std::move(path);
-  for(auto* queue:{&aiQueue,&aiQueueOverlay}) {
+  for(auto* queue:{&aiQueue,aiQueueOverlay.get()}) {
+    if(queue==nullptr)
+      continue;
     bool terminal=queue==&aiQueue && pendingSimpleGoTo()!=nullptr;
     std::vector<AiQueue::AiAction> actions;
     actions.reserve(queue->size());
@@ -554,16 +632,19 @@ void Npc::tick(uint64_t dt) {
   updateQuiver();
   updateSimpleMovement();
   NpcLogicalState::Tick logicalTick(*this,dt);
-  if(!bloodPoolDone && isDead() && owner.tickCount()-bloodDeathTick>=BloodSpawn::SettleMs) {
-    bloodPoolDone = true;
+  if(bodyBlood && !bodyBlood->bloodPoolDone && isDead() &&
+     owner.tickCount()-bodyBlood->bloodDeathTick>=BloodSpawn::SettleMs) {
+    bodyBlood->bloodPoolDone = true;
     BloodSpawn::onDead(owner,*this);
     }
   if(ragdoll || bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight)
     tickBodyImpact();
-  if(foodPool.remaining!=0)
-    tickFoodPool();
-  else
-    foodPoolTick = owner.tickCount();
+  if(itemUseFood) {
+    if(itemUseFood->foodPool.remaining!=0)
+      tickFoodPool();
+    else
+      itemUseFood->foodPoolTick = owner.tickCount();
+    }
   if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
      (isHuman() && !isDown() && !isLiveRagdollFall() && weaponState()!=WeaponState::NoWeapon))
     tickMeleeParry();
@@ -662,8 +743,8 @@ void Npc::tick(uint64_t dt) {
       }
     }
 
-  if(aiQueueOverlay.size()!=0)
-    nextAiAction(aiQueueOverlay,dt);
+  if(hasAiQueueOverlay())
+    nextAiAction(*aiQueueOverlay,dt);
 
   if(tickCast(dt))
     return;
@@ -677,12 +758,7 @@ void Npc::tick(uint64_t dt) {
                 hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
-  if(aiPolicy==NpcProcessPolicy::AiFar2) {
-    if(attention.target()!=nullptr)
-      attention.clear();
-    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
-    attention.tick(*this,owner);
-    }
+  tickAttention();
 
   // an archer aiming by hand draws, holds and reloads through the fight AI's waits (game/archerai)
   if(!isPlayer() && ranged && !ranged->archAi.idle())
@@ -704,19 +780,19 @@ void Npc::tick(uint64_t dt) {
 
   // A nearby impact briefly interrupts idle work, including an AI_Wait. Combat,
   // conversation and sleep immediately regain control if they begin meanwhile.
-  if(physicsNoiseUntil>owner.tickCount()) {
+  if(physicsNoise && physicsNoise->noiseUntil>owner.tickCount()) {
     if(Settings::physicsFlags().physicsNoise && canHearPhysicsNoise()) {
       if(prepareTurn()) {
-        const auto direction = physicsNoisePosition-position();
+        const auto direction = physicsNoise->noisePosition-position();
         implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt);
         }
       mvAlgo.tick(dt,MoveAlgo::WaitMove);
       return;
       }
-    physicsNoiseUntil = 0;
+    physicsNoise->noiseUntil = 0;
     }
 
-  if(physicsInvestigationUntil!=0 && tickPhysicsInvestigation(dt))
+  if(physicsNoise && physicsNoise->investigationUntil!=0 && tickPhysicsInvestigation(dt))
     return;
 
   // Ahead of the walk and the queue, which keep the routine tick out (world/activityevents.h).
@@ -917,6 +993,7 @@ bool Npc::isEnemy(const Npc &other) const {
 
 void Npc::refreshAiStateStatus() {
   aiState.traits = owner.rules().aiStateTraits(aiState.funcIni);
+  owner.syncDeadNpc(*this);
   if(isDown() || spellFrozen())
     owner.noteNpcRagdollPrepare(*this);
   }
