@@ -24,4 +24,4 @@ Start at the game and move down only as far as necessary.
 
 These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) currently group `common/modkit/` with the RPG framework under `rpg`. They cannot detect a game-specific rule hidden inside a shared function. Review that boundary in the diff.
 
-SDK v4 supports standalone RPG packages without Gothic II data. Try [Ashvale](../mods/examples/ashvale_demo/) with `--game` and an engine core. Other genres may require new capabilities. Check [current limits and validation steps](modding.md) when planning a port.
+SDK v4 supports standalone RPG packages and a [playerless camera and clock scene](modding.md#a-standalone-scene-without-a-player) without Gothic II data. Try [Ashvale](../mods/examples/ashvale_demo/) with `--game` and an engine core. Other genres may require new capabilities. Check [current limits and validation steps](modding.md) when planning a port.

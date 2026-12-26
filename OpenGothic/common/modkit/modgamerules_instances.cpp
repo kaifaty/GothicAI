@@ -17,7 +17,7 @@
 namespace modkit {
 
 bool ModGameRules::isPlayerInstanceId(size_t instance) const noexcept {
-  if(instance == size_t(-1))
+  if(config.playerArchetype.empty() || instance == size_t(-1))
     return false;
   if(cachedPlayerRuntimeId.has_value()) {
     if(instance == size_t(*cachedPlayerRuntimeId))
@@ -310,7 +310,7 @@ std::string_view ModGameRules::stringSymbol(std::string_view name) {
   }
 
 bool ModGameRules::isNpcInstance(size_t id) {
-  if(id == kPlayerSymbolId)
+  if(!config.playerArchetype.empty() && id == kPlayerSymbolId)
     return true;
   return resolveNpcArchetype(id) != nullptr;
   }
