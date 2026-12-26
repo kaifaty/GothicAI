@@ -697,5 +697,9 @@ size_t ProtoMesh::probeCpuBytes() const {
     bytes+=lists->capacity()*sizeof((*lists)[0]);
     for(const auto& list:*lists) bytes+=list.capacity()*sizeof(list[0]);
     }
+  if(head!=nullptr)
+    bytes+=head->cachedBytes();
+  if(face!=nullptr)
+    bytes+=face->cachedBytes();
   return bytes;
   }

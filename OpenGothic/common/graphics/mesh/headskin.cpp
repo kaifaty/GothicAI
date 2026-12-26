@@ -149,10 +149,41 @@ HeadSkin::JointPose HeadSkin::makeJointPose(const Matrix4x4& m) {
   return jp;
   }
 
+std::shared_ptr<const HeadSkin::SharedTable> HeadSkin::buildSharedTable(const GltfHeadMesh& h, size_t& bytes) {
+  bytes = 0;
+  if(h.skin.empty())
+    return nullptr;
+
+  const auto& names   = h.skin.jointNames;
+  const auto& verts   = h.skin.vertices;
+  const size_t nJoints = names.size();
+  const size_t nVerts  = std::min(verts.size(),h.mesh.positions.size());
+
+  std::vector<uint8_t> rigidHead(nJoints,0);
+  for(size_t j=0; j<nJoints; ++j)
+    rigidHead[j] = isRigidHeadName(names[j]) ? 1 : 0;
+
+  auto table = std::make_shared<SharedTable>();
+  table->vertSkinned.assign(h.mesh.positions.size(),0);
+  for(size_t v=0; v<nVerts; ++v) {
+    const auto& inf = verts[v];
+    if(inf.weights[0]<=0.f)
+      continue;
+    if(inf.weights[0]>=0.9999f && inf.joints[0]<nJoints && rigidHead[inf.joints[0]]!=0)
+      continue;
+    table->vertSkinned[v] = 1;
+    table->skinnedVerts.push_back(uint32_t(v));
+    }
+  if(table->skinnedVerts.empty())
+    return nullptr;
+  table->skinnedVerts.shrink_to_fit();
+  bytes = table->memoryBytes();
+  return table;
+  }
+
 void HeadSkin::setup(const GltfHeadMesh* h) {
   head = h;
-  vertSkinned.clear();
-  skinnedVerts.clear();
+  shared.reset();
   boneIdx.clear();
   invBindSockBind.clear();
   pose.clear();
@@ -163,26 +194,13 @@ void HeadSkin::setup(const GltfHeadMesh* h) {
   if(head==nullptr || head->skin.empty())
     return;
 
-  const auto& names = head->skin.jointNames;
-  const auto& verts = head->skin.vertices;
-  const size_t nJoints = names.size();
-  const size_t nVerts  = std::min(verts.size(),head->mesh.positions.size());
+  shared = head->headSkinCache().getOrBuild<SharedTable>([h](size_t& bytes) {
+    return buildSharedTable(*h,bytes);
+    });
+  if(!shared || shared->skinnedVerts.empty())
+    return;
 
-  std::vector<uint8_t> rigidHead(nJoints,0);
-  for(size_t j=0; j<nJoints; ++j)
-    rigidHead[j] = isRigidHeadName(names[j]) ? 1 : 0;
-
-  vertSkinned.assign(head->mesh.positions.size(),0);
-  for(size_t v=0; v<nVerts; ++v) {
-    const auto& inf = verts[v];
-    if(inf.weights[0]<=0.f)
-      continue;
-    if(inf.weights[0]>=0.9999f && inf.joints[0]<nJoints && rigidHead[inf.joints[0]]!=0)
-      continue;
-    vertSkinned[v] = 1;
-    skinnedVerts.push_back(uint32_t(v));
-    }
-
+  const size_t nJoints = head->skin.jointNames.size();
   boneIdx.assign(nJoints,size_t(-1));
   invBindSockBind.assign(nJoints,Matrix4x4::mkIdentity());
   pose.assign(nJoints,JointPose{});
@@ -228,18 +246,23 @@ void HeadSkin::setBodyUsesDqs(bool on) {
   poseDirty   = true;
   }
 
-bool HeadSkin::applyRelative(const std::vector<Matrix4x4>& next) {
-  const size_t n = pose.size();
+void HeadSkin::applyJoint(size_t j, const Matrix4x4& m, const Matrix4x4& id,
+                          bool& anyNonId, bool& anyDiff) {
+  pose[j] = makeJointPose(m);
+  if(matrixDiffers(m,id,PoseEps))
+    anyNonId = true;
+  if(matrixDiffers(m,shownMat[j],PoseEps))
+    anyDiff = true;
+  }
+
+bool HeadSkin::applyRelative(const Matrix4x4* next, size_t nextCount) {
+  const size_t    n  = pose.size();
   const Matrix4x4 id = Matrix4x4::mkIdentity();
   bool anyNonId = false;
   bool anyDiff  = false;
   for(size_t j=0; j<n; ++j) {
-    const Matrix4x4& m = j<next.size() ? next[j] : id;
-    pose[j] = makeJointPose(m);
-    if(matrixDiffers(m,id,PoseEps))
-      anyNonId = true;
-    if(matrixDiffers(m,shownMat[j],PoseEps))
-      anyDiff = true;
+    const Matrix4x4& m = (next!=nullptr && j<nextCount) ? next[j] : id;
+    applyJoint(j,m,id,anyNonId,anyDiff);
     }
   nonIdentity = anyNonId;
   if(anyDiff)
@@ -250,28 +273,30 @@ bool HeadSkin::applyRelative(const std::vector<Matrix4x4>& next) {
 bool HeadSkin::updatePose(const Matrix4x4& headWorldFrame, const Matrix4x4* bodyPalette, size_t bodyCount) {
   if(!hasSkin() || bodyPalette==nullptr || bodyCount==0)
     return false;
-  const size_t n = pose.size();
-  std::vector<Matrix4x4> next(n,Matrix4x4::mkIdentity());
+  const size_t    n  = pose.size();
+  const Matrix4x4 id = Matrix4x4::mkIdentity();
+  bool anyNonId = false;
+  bool anyDiff  = false;
   for(size_t j=0; j<n; ++j) {
+    Matrix4x4 m = id;
     const size_t b = boneIdx[j];
-    if(b>=bodyCount)
-      continue;
-    Matrix4x4 relBone;
-    if(!relativeTransform(headWorldFrame,bodyPalette[b],relBone))
-      continue;
-    next[j] = relBone*invBindSockBind[j];
+    if(b<bodyCount) {
+      Matrix4x4 relBone;
+      if(relativeTransform(headWorldFrame,bodyPalette[b],relBone))
+        m = relBone*invBindSockBind[j];
+      }
+    applyJoint(j,m,id,anyNonId,anyDiff);
     }
-  return applyRelative(next);
+  nonIdentity = anyNonId;
+  if(anyDiff)
+    poseDirty = true;
+  return poseDirty;
   }
 
 bool HeadSkin::setRelativePose(const Matrix4x4* relBones, size_t count) {
   if(!hasSkin())
     return false;
-  const size_t n = pose.size();
-  std::vector<Matrix4x4> next(n,Matrix4x4::mkIdentity());
-  for(size_t j=0; j<n && j<count; ++j)
-    next[j] = relBones[j];
-  return applyRelative(next);
+  return applyRelative(relBones, relBones!=nullptr ? count : 0);
   }
 
 void HeadSkin::markShown() {

@@ -18,6 +18,10 @@ void Gothic::emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view 
   onCombatHit(npc,other,lost,kind);
   }
 
+void Gothic::emitNpcDied(Npc& npc, Npc* killer) {
+  onNpcDied(npc,killer);
+  }
+
 void Gothic::emitObservedPerception(Npc& npc, Npc& player, Npc* victim, PercType type) {
   onObservedPerception(npc,player,victim,type);
   }

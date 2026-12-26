@@ -30,8 +30,6 @@ void WorldObjects::invalidateNpcOrder() {
   deadNpcOrderDirty = true;
   npcValidSet.invalidate();
   latePosesDirty = true;
-  if(activeSaveNpcIndex!=nullptr)
-    activeSaveNpcIndex->invalidate();
   }
 
 void WorldObjects::noteNpcTierChange(Npc& npc) {
@@ -69,6 +67,7 @@ void WorldObjects::clearNpcTrackingSets() {
   npcCombat.clear([](Npc& n) -> uint32_t& { return n.npcCombatSlot; });
   npcBodyCandidates.clear([](Npc& n) -> uint32_t& { return n.npcBodyCandidateSlot; });
   npcNearMembers.clear([](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
+  npcNearPendingErase.clear();
   npcBodyCandidatesOrder.clear();
   npcBodyCandidatesDirty = true;
   bodyCheckDirty = true;
@@ -93,18 +92,48 @@ void WorldObjects::clearNpcTrackingSets() {
   }
 
 void WorldObjects::removeNpcFromTrackingSets(Npc& npc) {
+  if(!npcCellsDirty && npc.inNpcCellMembers) {
+    const uint32_t poolIdx = npc.npcCellPoolIdx;
+    if(poolIdx!=NpcCellMap::Empty) {
+      auto& cell = npcCells.at(poolIdx);
+      const uint32_t actorSlot = npc.npcCellActorSlot;
+      assert(actorSlot<cell.actors.size() && cell.actors[actorSlot]==&npc);
+      const size_t last = cell.actors.size()-1u;
+      if(actorSlot!=last) {
+        Npc* moved = cell.actors[last];
+        cell.actors[actorSlot] = moved;
+        moved->npcCellActorSlot = actorSlot;
+        }
+      cell.actors.pop_back();
+      const bool prevDeferred = npc.cellDeferred;
+      cell.deferred -= size_t(prevDeferred);
+      syncDeferredCell(poolIdx);
+      cell.dirtyBounds = true;
+      if(prevDeferred)
+        latePosesDirty = true;
+      if(cell.actors.empty())
+        npcCells.erase(npc.npcCellKeyX,npc.npcCellKeyZ);
+      }
+    }
   npc.inNpcCellMembers = false;
   npc.cellDeferred = false;
   npc.npcCellPoolIdx = uint32_t(-1);
   npc.npcCellActorSlot = uint32_t(-1);
-  societyPoseDebts.erase(npc,[](Npc& n) -> uint32_t& { return n.societyPoseDebtSlot; });
+  if(societyPoseDebts.erase(npc,[](Npc& n) -> uint32_t& { return n.societyPoseDebtSlot; }))
+    latePosesDirty = true;
   npcCombat.erase(npc,[](Npc& n) -> uint32_t& { return n.npcCombatSlot; });
   if(npcBodyCandidates.erase(npc,[](Npc& n) -> uint32_t& { return n.npcBodyCandidateSlot; })) {
     npcBodyCandidatesDirty = true;
     bodyCheckDirty = true;
     simTierBodyValid = false;
     }
-  npcNearMembers.erase(npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
+  const bool wasNearMember = npcNearMembers.erase(npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
+  if(wasNearMember || npcPoliciesRebuild) {
+    if(npcNearIterDepth>0)
+      npcNearPendingErase.push_back(&npc);
+    else
+      std::erase(npcNear,&npc);
+    }
   if(npc.inNpcTierChanges) {
     std::erase(npcTierChanges,&npc);
     npc.inNpcTierChanges = false;
@@ -118,6 +147,14 @@ void WorldObjects::removeNpcFromTrackingSets(Npc& npc) {
     std::erase(npcCellChanges,&npc);
     }
   npc.npcPassCellChange = false;
+  }
+
+void WorldObjects::flushPendingNpcNearErase() noexcept {
+  if(npcNearPendingErase.empty())
+    return;
+  for(Npc* removed:npcNearPendingErase)
+    std::erase(npcNear,removed);
+  npcNearPendingErase.clear();
   }
 
 void WorldObjects::syncDeferredCell(uint32_t poolIdx) {
@@ -692,6 +729,7 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
   if(nearChanged) {
     orderNpcCandidates(npcNearMembers.vector());
     npcNear.assign(npcSpatialOrder.begin(),npcSpatialOrder.end());
+    npcNearPendingErase.clear();
     }
 #ifndef NDEBUG
   size_t near = 0;

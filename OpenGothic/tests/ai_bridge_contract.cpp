@@ -14,7 +14,9 @@
 //   3. Optional `--g2 <base_path>`: verifies `base_gothic` with `ai/` and/or live G2 `storyHost()`.
 
 #include "aibridge.h"
+#include "beasts.h"
 #include "commandline.h"
+#include "deathscan.h"
 #include "game/bodycontroller.h"
 #include "game/chronicle.h"
 #include "game/gamehost.h"
@@ -37,10 +39,12 @@
 #include "npccontroller.h"
 #include "npcview.h"
 #include "resources.h"
+#include "speechdirector.h"
 #include "storyeffects.h"
 #include "storyworld.h"
 #include "voicebuffer.h"
 #include "tools/mod_worldbuilder.h"
+#include "world/objects/npc.h"
 #include "world/world.h"
 
 #include <rapidjson/document.h>
@@ -57,6 +61,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -743,6 +748,250 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
           }
         }
       CHECK(sawStoryWorld);
+      }
+
+    // 5. Push-based GameHost::onNpcDied + DeathScan (O(1) noteDeath/drain, dedup, reset, removal safety).
+    {
+      struct DeathProbe final {
+        DeathScan*                                scan = nullptr;
+        std::vector<std::pair<Npc*, Npc*>>        events;
+        void onDied(Npc& dead, Npc* killer) {
+          events.emplace_back(&dead, killer);
+          if(scan != nullptr)
+            scan->noteDeath(dead, killer);
+          }
+        };
+
+      DeathScan  pushScan;
+      DeathProbe probe{&pushScan, {}};
+      gothic.onNpcDied.bind(&probe, &DeathProbe::onDied);
+
+      Npc* hero   = world->player();
+      Npc* kale   = AiNpc::findNpc(*world, "ASH_KALE");
+      Npc* raider = AiNpc::findNpc(*world, "ashvale_demo:raider_scout");
+      CHECK(hero != nullptr && kale != nullptr && raider != nullptr);
+      if(hero != nullptr && kale != nullptr && raider != nullptr) {
+        CHECK(!pushScan.hasPending());
+        gothic.tick(16);
+        CHECK(probe.events.empty());
+        CHECK(!pushScan.hasPending());
+
+        // Single death with killer attribution via GameHost::onNpcDied.
+        kale->setLastHitBy(hero);
+        kale->changeAttribute(ATR_HITPOINTS, -kale->attribute(ATR_HITPOINTSMAX), false);
+        CHECK(kale->isDead());
+        CHECK(probe.events.size() == 1u);
+        CHECK(probe.events[0].first == kale && probe.events[0].second == hero);
+        CHECK(pushScan.hasPending());
+
+        const auto drained1 = pushScan.drain(*world);
+        CHECK(drained1.size() == 1u);
+        CHECK(drained1[0].npc == kale && drained1[0].killer == hero);
+        CHECK(!pushScan.hasPending());
+
+        // Duplicate death / re-notification is deduplicated by EntityId; hero death is ignored.
+        kale->changeAttribute(ATR_HITPOINTS, -10, false);
+        CHECK(probe.events.size() == 1u);
+        CHECK(!pushScan.noteDeath(*kale, hero));
+        CHECK(!pushScan.noteDeath(*hero, nullptr));
+        CHECK(!pushScan.hasPending());
+
+        // World reset (`clear`) + death without killer.
+        pushScan.clear();
+        raider->setLastHitBy(nullptr);
+        raider->changeAttribute(ATR_HITPOINTS, -raider->attribute(ATR_HITPOINTSMAX), false);
+        CHECK(raider->isDead());
+        CHECK(probe.events.size() == 2u);
+        CHECK(probe.events[1].first == raider && probe.events[1].second == nullptr);
+        CHECK(pushScan.hasPending());
+
+        // Removing the corpse before drain() must resolve safely via EntityId without UAF.
+        world->removeNpc(*raider);
+        const auto drainedRemoved = pushScan.drain(*world);
+        CHECK(drainedRemoved.empty());
+        CHECK(!pushScan.hasPending());
+
+        // Spawn a temporary NPC, kill it, and confirm drain() returns it before removal.
+        if(const auto raiderInst = AiNpc::npcInstanceId(*world, "ashvale_demo:raider_scout")) {
+          if(Npc* tempNpc = world->addNpc(*raiderInst, hero->position() + Tempest::Vec3(800.f, 0.f, 0.f))) {
+            tempNpc->setLastHitBy(hero);
+            tempNpc->changeAttribute(ATR_HITPOINTS, -tempNpc->attribute(ATR_HITPOINTSMAX), false);
+            CHECK(tempNpc->isDead());
+            const auto drained2 = pushScan.drain(*world);
+            CHECK(drained2.size() == 1u);
+            CHECK(drained2[0].npc == tempNpc && drained2[0].killer == hero);
+            world->removeNpc(*tempNpc);
+            }
+          }
+        }
+      gothic.onNpcDied.ubind(&probe, &DeathProbe::onDied);
+      }
+
+    // 6. BeastWatch EntityId lookup, ABA safety on wolf removal/respawn, and inactive tick gating.
+    {
+      Npc* hero = world->player();
+      Npc* wolf = AiNpc::findNpc(*world, "ashvale_demo:forest_wolf");
+      CHECK(hero != nullptr && wolf != nullptr);
+      if(hero != nullptr && wolf != nullptr) {
+        const auto savedHeroPos = hero->position();
+        const auto wolfPos      = wolf->position();
+        const auto wolfInst     = wolf->instanceSymbol();
+        hero->setPosition(wolfPos + Tempest::Vec3(600.f, 0.f, 0.f));
+
+        std::vector<std::string> beastMsgs;
+        BeastWatch beastProbe([&](std::string&& s) { beastMsgs.push_back(std::move(s)); });
+
+        // Inactive tick with no active wolves must be gated off (no scan, no reports).
+        beastProbe.tick(*world, false);
+        CHECK(!beastProbe.hasTracked());
+        CHECK(!beastProbe.hasActiveWolves(world->tickCount()));
+        CHECK(beastMsgs.empty());
+
+        // Active tick discovers wolf via EntityId and emits initial beasts report.
+        beastProbe.tick(*world, true);
+        CHECK(beastProbe.hasTracked());
+        CHECK(!beastMsgs.empty());
+        std::string wolfWireId;
+        if(!beastMsgs.empty()) {
+          const auto bdoc = parseJson(beastMsgs.back());
+          CHECK(std::string_view(bdoc["type"].GetString()) == "beasts");
+          CHECK(bdoc["wolves"].IsArray() && bdoc["wolves"].Size() == 1u);
+          if(bdoc["wolves"].IsArray() && bdoc["wolves"].Size() == 1u)
+            wolfWireId = bdoc["wolves"][0]["id"].GetString();
+          }
+        CHECK(!wolfWireId.empty());
+
+        // Console calm activates wolf -> inactive tick still runs while active, then gates off after releaseAll.
+        const std::string consoleReply = beastProbe.console(*world, "calm", 5000, false);
+        CHECK(consoleReply.find("calm") != std::string::npos);
+        CHECK(beastProbe.hasActiveWolves(world->tickCount()));
+        CHECK(wolf->isExternalControl());
+        beastProbe.tick(*world, false);
+        CHECK(wolf->isExternalControl());
+
+        beastProbe.releaseAll(*world);
+        CHECK(!wolf->isExternalControl());
+        CHECK(!beastProbe.hasActiveWolves(world->tickCount()));
+
+        // Damage dealt while tick is gated off must not be mistaken for a fresh hit when calm resumes.
+        beastProbe.tick(*world, false);
+        wolf->setLastHitBy(hero);
+        wolf->changeAttribute(ATR_HITPOINTS, -20, false);
+        CHECK(!wolf->isDead());
+        gothic.tick(2000);
+        hero->setPosition(wolf->position() + Tempest::Vec3(600.f, 0.f, 0.f));
+        CHECK(beastProbe.console(*world, "calm", 5000, false).find("calm") != std::string::npos);
+        beastProbe.tick(*world, false);
+        CHECK(wolf->isExternalControl());
+
+        // A genuinely fresh hit after resuming must still break calm.
+        wolf->setLastHitBy(hero);
+        wolf->changeAttribute(ATR_HITPOINTS, -10, false);
+        CHECK(!wolf->isDead());
+        beastProbe.tick(*world, false);
+        CHECK(!wolf->isExternalControl());
+
+        // Re-calm via command, then remove wolf and respawn same archetype: EntityId prevents ABA aliasing.
+        std::string cmdErr;
+        const auto calmCmd = parseJson("{\"type\":\"beast\",\"npc\":\"" + wolfWireId + "\",\"do\":\"calm\",\"ms\":5000}");
+        CHECK(beastProbe.command(*world, calmCmd, cmdErr));
+        CHECK(wolf->isExternalControl());
+
+        world->removeNpc(*wolf);
+        Npc* newWolf = world->addNpc(wolfInst, wolfPos);
+        CHECK(newWolf != nullptr);
+
+        cmdErr.clear();
+        const auto staleCmd = parseJson("{\"type\":\"beast\",\"npc\":\"" + wolfWireId + "\",\"do\":\"listen\",\"ms\":3000}");
+        CHECK(!beastProbe.command(*world, staleCmd, cmdErr));
+        CHECK(cmdErr.find("no such wolf") != std::string::npos);
+
+        // Next active tick releases stale entry cleanly without UAF and discovers the new wolf under a new serial.
+        beastMsgs.clear();
+        gothic.tick(600);
+        beastProbe.tick(*world, true);
+        CHECK(!beastMsgs.empty());
+        if(!beastMsgs.empty()) {
+          const auto bdoc = parseJson(beastMsgs.back());
+          CHECK(bdoc["wolves"].IsArray() && bdoc["wolves"].Size() == 1u);
+          if(bdoc["wolves"].IsArray() && bdoc["wolves"].Size() == 1u)
+            CHECK(std::string_view(bdoc["wolves"][0]["id"].GetString()) != wolfWireId);
+          }
+
+        beastProbe.clear();
+        hero->setPosition(savedHeroPos);
+        }
+      }
+
+    // 7. SpeechDirector cached EntityId resolution, fallback, invalidation, and removal safety.
+    {
+      Npc* hero = world->player();
+      Npc* vard = AiNpc::findNpc(*world, "ASH_VARD");
+      Npc* mira = AiNpc::findNpc(*world, "ASH_MIRA");
+      CHECK(hero != nullptr && vard != nullptr && mira != nullptr);
+      if(hero != nullptr && vard != nullptr && mira != nullptr) {
+        // Direct resolveNpc contract: miss -> cache populate -> O(1) hit -> stale fallback -> sticky missing.
+        modkit::EntityId cached;
+        CHECK(SpeechDirector::resolveNpc(*world, "ASH_VARD", cached) == vard);
+        CHECK(cached == vard->entityId());
+        // With a valid cached EntityId, O(1) lookup succeeds even with a mismatched symbol (proves no scan).
+        CHECK(SpeechDirector::resolveNpc(*world, "NOT_A_REAL_SYMBOL", cached) == vard);
+        // Stale EntityId falls back to symbol lookup and updates cache.
+        cached = modkit::EntityId{999999999ull};
+        CHECK(SpeechDirector::resolveNpc(*world, "ASH_VARD", cached) == vard);
+        CHECK(cached == vard->entityId());
+        // Missing entity sets sticky missing flag so follow-up ticks do not re-scan.
+        bool missing = false;
+        modkit::EntityId badId{999999998ull};
+        CHECK(SpeechDirector::resolveNpc(*world, "NO_SUCH_NPC_2533", badId, &missing) == nullptr);
+        CHECK(!badId.valid() && missing);
+        CHECK(SpeechDirector::resolveNpc(*world, "ASH_VARD", badId, &missing) == nullptr);
+
+        // Live SpeechDirector lifecycle across thinker, listener, Addressed, Voice, unload, and despawn.
+        std::vector<std::string> speechMsgs;
+        SpeechDirector speechProbe(
+          [&](std::string&& s) { speechMsgs.push_back(std::move(s)); },
+          []() { return true; },
+          []() {});
+
+        const auto savedHeroPos = hero->position();
+        hero->setPosition(vard->position() + Tempest::Vec3(200.f, 0.f, 0.f));
+        hero->setTarget(vard);
+
+        // Listener & thinker populate cached EntityIds.
+        speechProbe.sendPtt("ptt_start");
+        speechProbe.onChatStatus(*world, parseJson(R"({"type":"chat_status","status":"thinking","npc":"ASH_MIRA"})"));
+        speechProbe.tick(*world, 100);
+        CHECK(speechProbe.isBusy());
+
+        // onSessionUnload invalidates cached IDs; follow-up tick re-resolves via safe fallback.
+        speechProbe.onSessionUnload();
+        speechProbe.tick(*world, 120);
+        CHECK(speechProbe.isBusy());
+
+        // Addressed + streaming Voice populate cached speaker/addressee EntityIds.
+        speechProbe.onSay(*world, parseJson(
+          R"({"type":"say","npc":"ASH_VARD","to":"ASH_MIRA","line":"AIB_ADDR_2533","text":"Watch the road.","overlay":true,"stream":true})"),
+          nullptr);
+        speechProbe.tick(*world, 140);
+
+        // Removing addressee clears thinker and addressed cleanly without UAF.
+        world->removeNpc(*mira);
+        speechProbe.tick(*world, 160);
+
+        // Removing speaker handles Voice & say_end cleanly without UAF.
+        hero->setTarget(nullptr);
+        world->removeNpc(*vard);
+        speechProbe.tick(*world, 180);
+        speechProbe.onSayAudio(*world, parseJson(R"({"type":"say_end","line":"AIB_ADDR_2533"})"));
+        speechProbe.tick(*world, 200);
+
+        speechProbe.sendPtt("ptt_cancel");
+        speechProbe.onStartLoading();
+        CHECK(!speechProbe.isBusy());
+        speechProbe.shutdown();
+        hero->setPosition(savedHeroPos);
+        }
       }
     }
 

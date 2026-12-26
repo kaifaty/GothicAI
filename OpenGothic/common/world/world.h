@@ -194,23 +194,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 load(Serialize& fin );
     void                 save(Serialize& fout);
 
-    class SaveNpcIndexScope final {
-      public:
-        static constexpr size_t SmallSaveThreshold = WorldObjects::SaveNpcIndexScope::SmallSaveThreshold;
-
-        explicit SaveNpcIndexScope(const World& world) noexcept
-          : scope(world.wobj) {}
-
-        SaveNpcIndexScope(const World&&) = delete;
-        SaveNpcIndexScope(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope& operator=(const SaveNpcIndexScope&) = delete;
-        SaveNpcIndexScope(SaveNpcIndexScope&&) = delete;
-        SaveNpcIndexScope& operator=(SaveNpcIndexScope&&) = delete;
-
-      private:
-        WorldObjects::SaveNpcIndexScope scope;
-      };
-
     uint32_t             npcId(const Npc* ptr) const;
     Npc*                 npcById(uint32_t id);
     uint32_t             npcCount() const;
