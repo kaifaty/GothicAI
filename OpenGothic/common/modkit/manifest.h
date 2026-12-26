@@ -41,6 +41,7 @@ struct ModManifest final {
   };
 
 bool isValidNamespace(std::string_view ns) noexcept;
+bool isValidCanonicalId(std::string_view id) noexcept;
 bool isCompatibleSdkApi(std::string_view sdkApi) noexcept;
 bool parseManifestJson(std::string_view jsonText, ModManifest& out, std::string& error);
 bool resolveLoadOrder(const std::vector<ModManifest>& mods, std::vector<ModManifest>& outOrdered,
