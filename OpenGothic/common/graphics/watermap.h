@@ -75,7 +75,8 @@ class WaterMap final {
     // The bed grid's cell under (x,z).
     struct Ground {
       uint32_t             body = 0;       // index of the water here, on a bank of the nearest water
-      std::optional<float> level, bed;     // cm; no level beside the sheet, no bed in the open sea
+      float                level = 0.f;    // cm, on a bank that of the nearest water
+      std::optional<float> bed;            // cm, none in the open sea
       float                shoreCm = 0.f;  // to the shoreline, negative on land; +-WaterBed::ReachCm: none that near
       float                dirX = 0.f, dirZ = 0.f; // towards the shoreline
       };
@@ -84,7 +85,8 @@ class WaterMap final {
     class Cell final {
       public:
         // triangles selects polygons of mesh; without it all are taken.
-        void add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles = nullptr);
+        void add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles = nullptr,
+                 std::span<const std::string_view> ungroupedGround = {});
         const std::vector<RiverFlow::Tri>&         flowTriangles() const { return flow; }
         const std::vector<RiverFlow::ObstacleTri>& flowObstacles() const { return obstacles; }
 
@@ -100,7 +102,8 @@ class WaterMap final {
     // The world load: the derived cache, else every cell of the loaded table. Call before the table's triangle
     // lists are released. Throws when a cell cannot be read.
     static std::shared_ptr<const WaterMap> load(std::string_view world, const ChunkTable& chunks,
-                                                const asset::WorldMesh& landscape, const WaterVelocityField* currents);
+                                                const asset::WorldMesh& landscape, const WaterVelocityField* currents,
+                                                std::span<const std::string_view> ungroupedGround);
     static std::shared_ptr<const WaterMap> build(std::span<const Cell> cells, const WaterVelocityField* currents);
 
     // null on a miss; a damaged or foreign file is a miss with one log line.

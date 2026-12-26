@@ -137,7 +137,7 @@ fs::path cachePath(const WaterMap::Cache& cache) {
   return cache.root / "derived" / cache.base / (cache.world + ".water");
   }
 
-WaterMap::Cache gameCache(std::string_view world, bool currents) {
+WaterMap::Cache gameCache(std::string_view world, bool currents, std::span<const std::string_view> ungroupedGround) {
   WaterMap::Cache out;
   if(Resources::isStandaloneMode())
     return out;
@@ -152,14 +152,18 @@ WaterMap::Cache gameCache(std::string_view world, bool currents) {
   out.base    = inputs.baseFingerprint;
   out.world   = fs::path(world).stem().string();
   out.content = inputs.contentFingerprint;
-  if(!out.content.empty())
+  if(!out.content.empty()) {
     out.content += "\n" + StaticCollision::clothRules() + (currents ? "\ncurrents" : "\nno currents");
+    for(auto name : ungroupedGround)
+      out.content += "\n" + std::string(name);
+    }
   return out;
   }
 
 } // namespace
 
-void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles) {
+void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles,
+                         std::span<const std::string_view> ungroupedGround) {
   using namespace RiverFlow;
   const auto& p = mesh.polygons;
 
@@ -177,7 +181,7 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
       ocean[i] = isOceanWater(mat.name, mat.texture, uint8_t(mat.wave_mode));
       }
     if(kinds[i] == Kind::Solid)
-      grounds[i] = WaterBed::classify(mat.group, mat.name);
+      grounds[i] = WaterBed::classify(mat, ungroupedGround);
     }
 
   const size_t count = triangles != nullptr ? triangles->size() : p.material_indices.size();
@@ -265,10 +269,11 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
   }
 
 std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const ChunkTable& chunks,
-                                               const asset::WorldMesh& landscape, const WaterVelocityField* currents) {
+                                               const asset::WorldMesh& landscape, const WaterVelocityField* currents,
+                                               std::span<const std::string_view> ungroupedGround) {
   using Clock = std::chrono::steady_clock;
   const auto started = Clock::now();
-  const auto cache   = gameCache(world, currents != nullptr);
+  const auto cache   = gameCache(world, currents != nullptr, ungroupedGround);
   std::shared_ptr<const WaterMap> map = read(cache);
   if(map == nullptr) {
     std::vector<Cell> cells;
@@ -282,7 +287,7 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
         catch(const std::exception&) {
           chunk = chunks.source->readLandscape(i, true);
           }
-        cells[i].add(chunk.mesh);
+        cells[i].add(chunk.mesh, nullptr, ungroupedGround);
         });
       }
     else if(!chunks.entries.empty() && chunks.triangleChunks.size() == landscape.polygons.material_indices.size()) {
@@ -290,12 +295,12 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
       cells.resize(lists.size());
       forEach(cells.size(), [&](size_t i) {
         const std::span<const uint32_t> list(lists[i]);
-        cells[i].add(landscape, &list);
+        cells[i].add(landscape, &list, ungroupedGround);
         });
       }
     else {
       cells.resize(1);
-      cells[0].add(landscape);
+      cells[0].add(landscape, nullptr, ungroupedGround);
       }
     map = build(cells, currents);
     map->save(cache);
@@ -633,14 +638,13 @@ std::optional<WaterMap::Ground> WaterMap::ground(float x, float z, float y) cons
       continue;
     Ground g;
     g.body = sheet.firstBody + v.body - 1u;
-    if(v.level != WaterBed::None)
-      g.level = t->base + float(v.level) * WaterBed::HeightCm;
+    g.level = t->base + float(v.level) * WaterBed::HeightCm;
     if(v.bed != WaterBed::None)
       g.bed = t->base + float(v.bed) * WaterBed::HeightCm;
     g.shoreCm = float(v.shore);
     g.dirX    = float(v.dirX) / 127.f;
     g.dirZ    = float(v.dirZ) / 127.f;
-    const float off = std::abs(g.level.value_or(t->base) - y);
+    const float off = std::abs(g.level - y);
     if(!best || off < bestOff) {
       best    = g;
       bestOff = off;

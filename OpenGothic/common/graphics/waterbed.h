@@ -29,16 +29,17 @@ enum class Ground : uint8_t {
   Bed,     // holds water
   Support, // wood and metal: holds water back only where it stands on the bed
   };
-Ground classify(asset::MaterialGroup group, std::string_view material);
+// Geometry without collision holds no water. ungrouped: full names of the game's ground materials without a group.
+Ground classify(const asset::Material& material, std::span<const std::string_view> ungrouped = {});
 
 struct Solid {
   WaterShore::Tri tri;
   bool            support = false;
   };
 
-// Heights count HeightCm steps from the tile's base. level is None where the sheet does not reach, bed is None
-// where there is no ground (the open sea). A bed more than 81 m below the base reads as 8191.75 cm below it.
-// Water stands where level is above bed.
+// Heights count HeightCm steps from the tile's base. bed is None where there is no ground (the open sea). A bed more
+// than 81 m below the base reads as 8191.75 cm below it. Beside the sheet level is that of the nearest water; the sign
+// of shore tells whether water stands here.
 struct Cell {
   int16_t  level = None;
   int16_t  bed   = None;

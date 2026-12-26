@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,8 @@ class GameHost {
     virtual std::string_view standaloneGameTitle() const noexcept { return {}; }
     virtual const modkit::ContentRegistry* activeUiRegistry() const noexcept { return nullptr; }
     virtual std::string_view menuMainName() const { return {}; }
+    // Full names of the game's ground materials that belong to no material group.
+    virtual std::span<const std::string_view> ungroupedGround() const { return {}; }
     virtual const Tempest::Texture2d* loadingBanner() const { return nullptr; }
     virtual int loadingProgress() const { return 0; }
     virtual std::string_view defaultUiLocale() const noexcept { return "default"; }

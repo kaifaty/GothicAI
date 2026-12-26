@@ -176,7 +176,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       Workers::setThreadName("Loading: water thread");
       const auto t = LoadProbe::now();
       try {
-        auto water = WaterMap::load(wname,chunks,worldMesh,currents.get());
+        auto water = WaterMap::load(wname,chunks,worldMesh,currents.get(),GameHost::inst().ungroupedGround());
         probeWaterMs = LoadProbe::msSince(t);
         return water;
         }

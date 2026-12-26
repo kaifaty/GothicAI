@@ -13,6 +13,7 @@
 // Needs GOTHIC_DIR and a ready base for NEWWORLD. content-convert time-world times the builder and PK_Physic.
 
 #include "commandline.h"
+#include "game/definitions/groundmaterials.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/watermap.h"
 #include "physics/collisionworld.h"
@@ -1367,32 +1368,34 @@ struct WorldCollisionChunksContract {
           // The cell's own centre, where its bed was taken.
           const float cell = sheets[bodies[at->body].sheet].cellCm;
           const Tempest::Vec3 c((std::floor(p.x/cell)+0.5f)*cell,p.y,(std::floor(p.z/cell)+0.5f)*cell);
-          if(!at->level || at->shoreCm<=0.f) {
+          if(at->shoreCm<=0.f) {
             ++land;
             // Over a buried sheet lies the ground the map names, or the support that stands there.
-            if(at->level && at->bed) {
+            if(at->bed) {
               const auto hit = world.landRay({c.x,*at->bed+10.f,c.z},200.f);
-              if(!hit.hasCol || *at->bed<*at->level || std::abs(hit.v.y-*at->bed)>2.f)
+              if(!hit.hasCol || *at->bed<at->level || std::abs(hit.v.y-*at->bed)>2.f)
                 ++unburied;
               ++buried;
               }
             continue;
             }
           ++open;
-          if(std::abs(*at->level-p.y)>100.f)
+          if(std::abs(at->level-p.y)>100.f)
             ++overlaps;
           if(!at->bed) {
             ++sea;
             continue;
             }
-          Tempest::Vec3 from(c.x,*at->level,c.z);
+          Tempest::Vec3 from(c.x,at->level,c.z);
           bool found = false, plain = true;
           DynamicWorld::RayLandResult hit;
           for(int k=0;k<12 && !found;++k) {
             hit = world.landRay(from,40000.f);
             if(!hit.hasCol)
               break;
-            found  = WaterBed::classify(hit.mat,"")==WaterBed::Ground::Bed;
+            asset::Material mat;
+            mat.group = hit.mat;
+            found  = WaterBed::classify(mat)==WaterBed::Ground::Bed;
             plain &= found || hit.mat!=asset::MaterialGroup::UNDEFINED;
             from.y = hit.v.y-1.f;
             }
@@ -1402,10 +1405,10 @@ struct WorldCollisionChunksContract {
             }
           ++compared;
           // Deeper ground is stored as the limit. A cell's centre can lie on an edge of two triangles of a cliff.
-          if(*at->level-*at->bed>=8191.f && hit.v.y<=*at->bed+2.f)
+          if(at->level-*at->bed>=8191.f && hit.v.y<=*at->bed+2.f)
             ++deep;
           else if(std::abs(hit.v.y-*at->bed)>2.f && differs++<12)
-            std::printf("  bed differs at %.1f %.1f: level %.2f, map %.2f, ray %.2f\n",double(c.x),double(c.z),double(*at->level),
+            std::printf("  bed differs at %.1f %.1f: level %.2f, map %.2f, ray %.2f\n",double(c.x),double(c.z),double(at->level),
                         double(*at->bed),double(hit.v.y));
           }
       }
@@ -1429,7 +1432,7 @@ struct WorldCollisionChunksContract {
     const auto started = Clock::now();
     for(size_t i=0;i<cells.size();++i) {
       const std::span<const uint32_t> list(lists[i]);
-      cells[i].add(loaded.landscape,&list);
+      cells[i].add(loaded.landscape,&list,UngroupedGround);
       }
     const auto map = WaterMap::build(cells,currents.get());
     const auto& s = map->stats();

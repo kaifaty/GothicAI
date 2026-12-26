@@ -54,7 +54,7 @@ def window(water, box, level, pixel):
             at = np.ix_(i, j)
             c = blocks[t['block']][np.ix_(cz[i] % TILE, cx[j] % TILE)]
             height = {k: np.where(c[k] == NONE, np.nan, t['base'] + c[k] * STEP) for k in ('level', 'bed')}
-            far = np.abs(np.where(np.isnan(height['level']), t['base'], height['level']) - level * 100)
+            far = np.abs(height['level'] - level * 100)
             take = (c['body'] > 0) & (far < off[at])
             off[at] = np.where(take, far, off[at])
             for k in ('level', 'bed'):

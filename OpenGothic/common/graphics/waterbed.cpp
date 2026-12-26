@@ -16,16 +16,6 @@ constexpr float FlatCm    = 5.f;
 constexpr float FootCm    = 20.f;   // a support may end this high above the bed
 constexpr float SameCm    = 1.f;    // two faces of one surface
 
-// Ground whose material belongs to no group. Every other bed material is in the stone, earth, snow or clay group.
-// Full names only: parts of names once took water lilies for ground and lost real soil.
-constexpr std::string_view UngroupedBed[] = {
-  "NW_NATURE_DARKWOOD_FELS_VAR_01",
-  "OW_FIREDRAGON_VOLCANO_01",
-  "OW_SURFACE_DRYGROUND_01A",
-  "OW_SURFACE_TRANS_DRYGROUND_01_TO_01A",
-  "OW_VOLCANO_GROUND_01",
-  };
-
 struct Point {
   float x = Inf, z = Inf;
   float far2(int32_t cx, int32_t cz) const {
@@ -110,9 +100,11 @@ int16_t encode(float y, float base) {
 
 } // namespace
 
-WaterBed::Ground WaterBed::classify(asset::MaterialGroup group, std::string_view material) {
+WaterBed::Ground WaterBed::classify(const asset::Material& material, std::span<const std::string_view> ungrouped) {
   using asset::MaterialGroup;
-  switch(group) {
+  if(material.disable_collision)
+    return Ground::Ignored;
+  switch(material.group) {
     case MaterialGroup::STONE:
     case MaterialGroup::EARTH:
     case MaterialGroup::SNOW:
@@ -121,14 +113,13 @@ WaterBed::Ground WaterBed::classify(asset::MaterialGroup group, std::string_view
     case MaterialGroup::WOOD:
     case MaterialGroup::METAL:
       return Ground::Support;
-    case MaterialGroup::UNDEFINED:
     case MaterialGroup::WATER:
+      return Ground::Ignored;
+    case MaterialGroup::UNDEFINED:
     case MaterialGroup::NONE:
       break;
     }
-  if(group != MaterialGroup::WATER && std::find(std::begin(UngroupedBed), std::end(UngroupedBed), material) != std::end(UngroupedBed))
-    return Ground::Bed;
-  return Ground::Ignored;
+  return std::find(ungrouped.begin(), ungrouped.end(), std::string_view(material.name)) != ungrouped.end() ? Ground::Bed : Ground::Ignored;
   }
 
 std::vector<std::vector<uint32_t>> WaterBed::split(std::span<const WaterShore::Tri> tris, std::span<const uint32_t> use) {
@@ -296,27 +287,12 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
     if(z > 0)       f(c - size_t(g.w));
     if(z + 1 < g.h) f(c + size_t(g.w));
     };
-  std::vector<uint32_t> body(count, 0);
-  std::vector<uint32_t> cells;
-  for(size_t start = 0; start < count; ++start) {
-    if(body[start] != 0 || !open(start))
-      continue;
-    const auto id = uint32_t(out.bodies.size() + 1u);
+  std::vector<uint32_t> body(count, 0), cells;
+  const auto fill = [&](size_t start, uint32_t id) {
     cells.assign(1, uint32_t(start));
     body[start] = id;
-    Body b;
-    b.lowest  = Inf;
-    b.highest = -Inf;
-    double depth  = 0;
-    size_t bottom = 0;
     for(size_t i = 0; i < cells.size(); ++i) {
       const size_t c = cells[i];
-      b.lowest  = std::min(b.lowest,  level[c]);
-      b.highest = std::max(b.highest, level[c]);
-      if(bed[c] > -Inf) {
-        depth += double(level[c]) - double(bed[c]);
-        ++bottom;
-        }
       neighbours(c, [&](size_t o) {
         if(body[o] == 0 && open(o) && std::abs(level[o] - level[c]) <= g.cell) {
           body[o] = id;
@@ -324,21 +300,44 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
           }
         });
       }
+    };
+
+  // Water without ground is the open sea. Elsewhere it is a gap between the shells of a rock and joins nothing.
+  std::vector<bool> sea(count, false);
+  if(ocean) {
+    for(size_t c = 0; c < count; ++c)
+      if(body[c] == 0 && open(c)) {
+        fill(c, 1);
+        if(float(cells.size()) * cellM2 > CoarseM2)
+          for(uint32_t o : cells)
+            sea[o] = true;
+        }
+    std::fill(body.begin(), body.end(), 0u);
+    }
+  for(size_t c = 0; c < count; ++c)
+    if(bed[c] == -Inf && !sea[c])
+      level[c] = -Inf;
+
+  for(size_t start = 0; start < count; ++start) {
+    if(body[start] != 0 || !open(start))
+      continue;
+    fill(start, uint32_t(out.bodies.size() + 1u));
+    Body b;
+    b.lowest  = Inf;
+    b.highest = -Inf;
+    double depth  = 0;
+    size_t bottom = 0;
+    for(uint32_t c : cells) {
+      b.lowest  = std::min(b.lowest,  level[c]);
+      b.highest = std::max(b.highest, level[c]);
+      if(bed[c] > -Inf) {
+        depth += double(level[c]) - double(bed[c]);
+        ++bottom;
+        }
+      }
     b.area    = float(cells.size()) * cellM2;
     b.openSea = float(cells.size() - bottom) * cellM2;
     b.depth   = bottom != 0 ? float(depth / double(bottom)) : 0.f;
-    // Water without ground is the open sea. Elsewhere it is a gap between the shells of a rock.
-    if(!ocean || b.area <= CoarseM2) {
-      for(uint32_t c : cells)
-        if(bed[c] == -Inf) {
-          body[c]  = 0;
-          level[c] = -Inf;
-          }
-      b.area   -= b.openSea;
-      b.openSea = 0.f;
-      if(bottom == 0)
-        continue;
-      }
     out.bodies.push_back(b);
     }
 
@@ -388,8 +387,7 @@ WaterBed::Sheet WaterBed::bake(std::span<const WaterShore::Tri> water, std::span
           if(!known(x, z))
             continue;
           Cell& v = tile.block.cells[size_t(z + g.z0 - tz * TileSize) * size_t(TileSize) + size_t(x + g.x0 - tx * TileSize)];
-          if(level[c] > -Inf)
-            v.level = encode(level[c], base);
+          v.level = encode(level[c] > -Inf ? level[c] : level[g.at(wet[c])], base);
           if(bed[c] > -Inf)
             v.bed = encode(bed[c], base);
           const uint32_t id = body[g.at(wet[c])];
