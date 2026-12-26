@@ -221,6 +221,7 @@ jobs:
             gothic-worlddata-read-contract \
             gothic-npc-logical-state-contract \
             gothic-hot-path-contract \
+            gothic-package-contract \
             gothic-manifest-contract \
             gothic-modkit-phase1-contract \
             gothic-modkit-phase2-contract \
@@ -359,6 +360,7 @@ jobs:
             gothic-worlddata-read-contract
             gothic-npc-logical-state-contract
             gothic-hot-path-contract
+            gothic-package-contract
             gothic-manifest-contract
             gothic-modkit-phase1-contract
             gothic-modkit-phase2-contract

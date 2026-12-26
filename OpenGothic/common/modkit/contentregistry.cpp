@@ -22,14 +22,6 @@ using detail::parseDamageIndex;
 using detail::parseItemFlagMask;
 using detail::worldPlace;
 
-bool isLowerIdentChar(char c) noexcept {
-  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-  }
-
-bool isLocalNameChar(char c) noexcept {
-  return isLowerIdentChar(c) || c == '-' || c == '.' || c == '/';
-  }
-
 std::string itemKey(std::string_view game, std::string_view idOrSymbol) {
   if(idOrSymbol.find(':') != std::string_view::npos)
     return detail::toLowerAscii(idOrSymbol);
@@ -222,20 +214,7 @@ bool ContentRegistry::isValidNamespace(std::string_view ns) noexcept {
   }
 
 bool ContentRegistry::isValidCanonicalId(std::string_view id) noexcept {
-  const size_t colon = id.find(':');
-  if(colon == std::string_view::npos || colon == 0 || colon + 1 >= id.size())
-    return false;
-  if(id.find(':', colon + 1) != std::string_view::npos)
-    return false;
-  const std::string_view ns   = id.substr(0, colon);
-  const std::string_view name = id.substr(colon + 1);
-  if(!isValidNamespace(ns) || name.size() > 128)
-    return false;
-  for(char c : name) {
-    if(!isLocalNameChar(c))
-      return false;
-    }
-  return true;
+  return modkit::isValidCanonicalId(id);
   }
 
 bool ContentRegistry::isCompatibleSdkApi(std::string_view sdkApi) noexcept {

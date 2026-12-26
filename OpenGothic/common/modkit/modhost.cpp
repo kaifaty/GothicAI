@@ -7,7 +7,6 @@
 
 #include <lua.h>
 #include <lualib.h>
-#include <Luau/Compiler.h>
 
 #include <algorithm>
 #include <cmath>
@@ -16,10 +15,6 @@
 #include <fstream>
 #include <limits>
 #include <sstream>
-
-#if defined(__APPLE__)
-#include <pthread/qos.h>
-#endif
 
 namespace modkit {
 
@@ -46,156 +41,20 @@ bool readTextFile(const std::filesystem::path& path, std::string& out, std::stri
 
 } // namespace
 
-namespace {
-
-inline int64_t steadyNowNs() noexcept {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(
-           std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
-
-} // namespace
-
-void ModHost::Watchdog::start() {
-  if(worker.joinable())
-    return;
-  stop.store(false, std::memory_order_release);
-  sleeping.store(false, std::memory_order_release);
-  firing.store(false, std::memory_order_release);
-  activeEpoch.store(0, std::memory_order_release);
-  targetL.store(nullptr, std::memory_order_release);
-  deadlineNs.store(0, std::memory_order_release);
-  worker = std::thread([this]() {
-#if defined(__APPLE__)
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-    // Stay awake for a short burst window (~20 ms) while hooks are firing so arm()/disarm()
-    // execute completely lock-free without futex wakeups; sleep on wakeCv when truly idle.
-    constexpr uint32_t kIdlePollsBeforeSleep = 200u;
-    uint32_t idlePolls = 0;
-    while(!stop.load(std::memory_order_acquire)) {
-      uint64_t ep = activeEpoch.load(std::memory_order_acquire);
-      if(ep == 0) {
-        if(idlePolls < kIdlePollsBeforeSleep) {
-          ++idlePolls;
-          std::this_thread::sleep_for(std::chrono::microseconds(100));
-          continue;
-          }
-        std::unique_lock<std::mutex> lock(wakeMtx);
-        sleeping.store(true, std::memory_order_seq_cst);
-        if(stop.load(std::memory_order_acquire) || activeEpoch.load(std::memory_order_seq_cst) != 0) {
-          sleeping.store(false, std::memory_order_relaxed);
-          idlePolls = 0;
-          continue;
-          }
-        wakeCv.wait(lock, [this]() {
-          return stop.load(std::memory_order_acquire) || activeEpoch.load(std::memory_order_acquire) != 0;
-          });
-        sleeping.store(false, std::memory_order_relaxed);
-        idlePolls = 0;
-        continue;
-        }
-      idlePolls = 0;
-      const int64_t dl  = deadlineNs.load(std::memory_order_acquire);
-      const int64_t now = steadyNowNs();
-      if(dl > 0 && now >= dl) {
-        firing.store(true, std::memory_order_release);
-        if(activeEpoch.compare_exchange_strong(ep, 0, std::memory_order_acq_rel)) {
-          if(lua_State* L = targetL.load(std::memory_order_acquire))
-            lua_callbacks(L)->interrupt = &ModHost::watchdogInterrupt;
-          }
-        firing.store(false, std::memory_order_release);
-        continue;
-        }
-      const int64_t remUs = (dl > now) ? std::clamp<int64_t>((dl - now) / 1000, 20, 200) : 20;
-      std::this_thread::sleep_for(std::chrono::microseconds(remUs));
-      }
-    });
-  }
-
-void ModHost::Watchdog::shutdown() {
-  stop.store(true, std::memory_order_release);
-  activeEpoch.store(0, std::memory_order_release);
-  deadlineNs.store(0, std::memory_order_release);
-  {
-    std::lock_guard<std::mutex> lock(wakeMtx);
-  }
-  wakeCv.notify_all();
-  if(worker.joinable())
-    worker.join();
-  }
-
-void ModHost::Watchdog::arm(lua_State* L, uint32_t budgetUs) {
-  lua_callbacks(L)->interrupt = nullptr;
-  const int64_t dl = steadyNowNs() + int64_t(budgetUs) * 1000;
-  targetL.store(L, std::memory_order_relaxed);
-  deadlineNs.store(dl, std::memory_order_release);
-  armedEpoch = ++nextEpoch;
-  if(armedEpoch == 0)
-    armedEpoch = ++nextEpoch;
-  activeEpoch.store(armedEpoch, std::memory_order_seq_cst);
-  if(sleeping.load(std::memory_order_seq_cst)) {
-    std::lock_guard<std::mutex> lock(wakeMtx);
-    wakeCv.notify_one();
-    }
-  }
-
-void ModHost::Watchdog::disarm(lua_State* L) {
-  deadlineNs.store(0, std::memory_order_relaxed);
-  uint64_t expected = armedEpoch;
-  if(!activeEpoch.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
-    // The watchdog worker won the CAS for this epoch and is finishing lua_callbacks(L)->interrupt.
-    while(firing.load(std::memory_order_acquire))
-      std::this_thread::yield();
-    }
-  targetL.store(nullptr, std::memory_order_relaxed);
-  lua_callbacks(L)->interrupt = nullptr;
-  }
-
-void* ModHost::boundedAlloc(void* ud, void* ptr, size_t osize, size_t nsize) {
-  auto* tracker = static_cast<AllocTracker*>(ud);
-  if(nsize == 0) {
-    if(ptr != nullptr) {
-      tracker->liveBytes = (tracker->liveBytes >= osize) ? (tracker->liveBytes - osize) : 0;
-      std::free(ptr);
-      }
-    return nullptr;
-    }
-  const size_t prev = (ptr != nullptr) ? osize : 0;
-  const size_t next = (tracker->liveBytes >= prev) ? (tracker->liveBytes - prev + nsize) : nsize;
-  if(tracker->limitBytes > 0 && next > tracker->limitBytes)
-    return nullptr;
-  void* res = std::realloc(ptr, nsize);
-  if(res == nullptr)
-    return nullptr;
-  tracker->liveBytes = next;
-  if(tracker->liveBytes > tracker->peakBytes)
-    tracker->peakBytes = tracker->liveBytes;
-  return res;
-  }
-
-void ModHost::watchdogInterrupt(lua_State* L, int gc) {
-  if(gc >= 0)
-    return;
-  lua_callbacks(L)->interrupt = nullptr;
-  luaL_error(L, "CPU budget exceeded");
-  }
-
 ModHost::ModHost(ModHostConfig cfg) : config(cfg) {
-  watchdog.start();
   }
 
 ModHost::~ModHost() {
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
-  watchdog.shutdown();
   }
 
 void ModHost::closeModLua(ModRuntime& mod) {
   clearModTimers(mod);
   clearModEffectsHooks(mod);
   if(mod.L != nullptr) {
-    lua_close(mod.L);
+    mod.vm.close();
     mod.L = nullptr;
     }
   mod.trampolineRef = LUA_NOREF;
@@ -206,7 +65,6 @@ void ModHost::closeModLua(ModRuntime& mod) {
   mod.registeredSettings.clear();
   mod.registeredHotkeys.clear();
   mod.registeredStatuses.clear();
-  mod.alloc.liveBytes = 0;
   }
 
 void ModHost::recordFault(ModRuntime& mod, std::string_view err) {
@@ -248,11 +106,7 @@ bool ModHost::invokeProtected(ModRuntime& mod, int fnRef, int nresults, uint32_t
   lua_pushlightuserdata(L, &call);
 
   detail::ScopeValue<ModRuntime*> modScope(currentMod, &mod);
-  int status = LUA_OK;
-  {
-    WatchdogGuard guard(watchdog, L, budgetUs);
-    status = lua_pcall(L, 1, 0, 0);
-  }
+  const int status = watchdog.pcall(L, 1, 0, budgetUs);
 
   if(status != LUA_OK) {
     const std::string err = popLuaError(L, status);
@@ -1035,7 +889,6 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
     auto rt = std::make_unique<ModRuntime>();
     rt->manifest         = m;
     rt->rootDir          = dirByMod.at(m.id);
-    rt->alloc.limitBytes = config.memoryLimitBytes;
     rt->host             = this;
     state.setSchema(m.id, m.stateSchema);
 
@@ -1098,8 +951,8 @@ std::vector<ModStatus> ModHost::statuses() const {
     s.stateSchema = m->manifest.stateSchema;
     s.enabled     = m->enabled;
     s.faultCount  = m->faultCount;
-    s.liveBytes   = m->alloc.liveBytes;
-    s.peakBytes   = m->alloc.peakBytes;
+    s.liveBytes   = m->vm.liveBytes();
+    s.peakBytes   = m->vm.peakBytes();
     s.lastError   = m->lastError;
     out.push_back(std::move(s));
     }
@@ -1138,7 +991,6 @@ bool ModHost::reloadScripts(std::string& report) {
     auto fresh = std::make_unique<ModRuntime>();
     fresh->manifest         = slot->manifest;
     fresh->rootDir          = slot->rootDir;
-    fresh->alloc.limitBytes = config.memoryLimitBytes;
     fresh->enabled          = slot->enabled;
     fresh->faultCount       = slot->faultCount;
     fresh->host             = this;
@@ -1519,43 +1371,25 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
   if(!readTextFile(migPath, source, error))
     return false;
 
-  Luau::CompileOptions opts;
-  opts.optimizationLevel = 2;
-  opts.debugLevel        = 1;
-  const std::string bytecode = Luau::compile(source, opts);
-
-  AllocTracker migAlloc;
-  migAlloc.limitBytes = config.memoryLimitBytes;
-  lua_State* L = lua_newstate(&ModHost::boundedAlloc, &migAlloc);
+  ScriptVm migration;
+  lua_State* L = migration.open(config.memoryLimitBytes);
   if(L == nullptr) {
     error = "Failed to allocate migration lua_State for '" + mod.manifest.id + "'";
     return false;
     }
-  luaL_openlibs(L);
-  lua_pushnil(L); lua_setglobal(L, "require");
-  lua_pushnil(L); lua_setglobal(L, "loadstring");
-  luaL_sandbox(L);
-  luaL_sandboxthread(L);
-
   lua_pushcfunction(L, &detail::protectedTrampoline, "modhost.migrate");
   const int trampolineRef = lua_ref(L, -1);
   lua_pop(L, 1);
 
   const std::string chunkName = "@" + mod.manifest.id + "/scripts/migrations.luau";
-  if(luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
+  if(migration.load(source, chunkName) != 0) {
     error = "Migration load error (" + mod.manifest.id + "): " + popLuaError(L);
-    lua_close(L);
     return false;
     }
 
-  int status = LUA_OK;
-  {
-    WatchdogGuard guard(watchdog, L, config.initBudgetUs);
-    status = lua_pcall(L, 0, 0, 0);
-  }
+  int status = watchdog.pcall(L, 0, 0, config.initBudgetUs);
   if(status != LUA_OK) {
     error = "Migration chunk error (" + mod.manifest.id + "): " + popLuaError(L, status);
-    lua_close(L);
     return false;
     }
 
@@ -1596,28 +1430,22 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
 
   if(!lua_checkstack(L, 2)) {
     error = "Migration runtime error (" + mod.manifest.id + "): not enough memory";
-    lua_close(L);
     return false;
     }
   lua_getref(L, trampolineRef);
   lua_pushlightuserdata(L, &call);
-  {
-    WatchdogGuard guard(watchdog, L, config.initBudgetUs);
-    status = lua_pcall(L, 1, 0, 0);
-  }
+  status = watchdog.pcall(L, 1, 0, config.initBudgetUs);
   if(status != LUA_OK) {
     if(ctx.missingMigrate)
       error = "scripts/migrations.luau for '" + mod.manifest.id + "' must define function migrate(from, to, state)";
     else
       error = "Migration runtime error (" + mod.manifest.id + "): " + popLuaError(L, status);
-    lua_close(L);
     return false;
     }
 
   if(ctx.hasMigrated)
     bucket.values = std::move(ctx.migrated);
   bucket.schema = targetSchema;
-  lua_close(L);
   return true;
   }
 
