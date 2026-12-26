@@ -5,6 +5,7 @@
 #include "modcombat.h"
 #include "modnarrative.h"
 #include "modstate.h"
+#include "packagecommand.h"
 #include "modv2schemas.h"
 
 #include <array>
@@ -349,7 +350,7 @@ class TxPlan final {
       ModifyGold,
       AddXp,
       ModifyAttr,
-      SetState,
+      Package,
       MarkOnce,
       EmitEvent,
       Toast,
@@ -367,7 +368,6 @@ class TxPlan final {
       DespawnNpc,
       SpawnItem,
       Teleport,
-      SetTime,
       SetWeather,
       SetCameraMode,
       PlaySound,
@@ -424,7 +424,7 @@ class TxPlan final {
       std::optional<HudWidgetSpec>     hud;
       std::optional<DocumentOpenSpec>  document;
       std::optional<DialogLineDef>     dialogLine;
-      ItemPropValue                    stateVal;
+      PackageCommand                   command;
       std::map<std::string, ItemPropValue> payload;
       std::vector<int32_t>             intArgs;
       };

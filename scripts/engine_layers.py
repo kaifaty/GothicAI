@@ -119,8 +119,17 @@ LAYER_RULES: list[tuple[str, str]] = [
     # The AI bridge and the independent society simulation used by the RPG world.
     ("ai_bridge/*", "bridge"),
     ("common/society/*", "rpg"),
-    # Only the package manifest is independent of the RPG runtime.
+    # Shared package metadata and script runtime. RPG bindings stay in the framework.
     ("common/modkit/manifest", "modkit"),
+    ("common/modkit/hotkey", "modkit"),
+    ("common/modkit/modkit_text", "modkit"),
+    ("common/modkit/packagecommand", "modkit"),
+    ("common/modkit/packagehost", "modkit"),
+    ("common/modkit/packagestate", "modkit"),
+    ("common/modkit/scalarvalue", "modkit"),
+    ("common/modkit/scriptpaths", "modkit"),
+    ("common/modkit/scriptvalue", "modkit"),
+    ("common/modkit/scriptvm", "modkit"),
     ("common/modkit/*", "rpg"),
     # Offline Daedalus VM and import-only definition codecs (never linked into the game runtime).
     ("common/daedalus/*", "import"),
