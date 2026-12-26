@@ -158,7 +158,7 @@ assert args[index + 1:index + 3] == ["-v", "-o"]
 sys.exit(subprocess.run(args[index + 4:], cwd=cwd, env=env).returncode)
 ''')
     env = {**os.environ, "HOME": str(home), "GQ_BIN": str(binary_dir / "gq"),
-           "GQ_OWNER": "snapshot-test", "FAKE_REMOTE": str(tmp_path),
+           "GQ_OWNER": "snapshot-test", "GOTHIC_BODY_SSH": "test-runner", "FAKE_REMOTE": str(tmp_path),
            # Match Linux tar: macOS otherwise inserts AppleDouble metadata
            # pseudo-files that its own extractor restores as extended attrs.
            "COPYFILE_DISABLE": "1",

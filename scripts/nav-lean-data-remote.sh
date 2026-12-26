@@ -8,17 +8,18 @@ stage="${1:-baseline}"
   exit 2
 }
 export GQ_OWNER=nav-lean-data
-task="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-lean-data" "$HOME"')"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+task="$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-lean-data" "$HOME"')"
 if [[ "$stage" == loader-200 ]]; then task="$task/scale200"; fi
-ssh ryzen "mkdir -p '$task/source/scripts' '$task/input' '$task/scratch' '$task/$stage-results'"
-rsync -rt --no-links --exclude=__pycache__ "$ROOT/scripts/" "ryzen:$task/source/scripts/"
+ssh "$queue_host" "mkdir -p '$task/source/scripts' '$task/input' '$task/scratch' '$task/$stage-results'"
+rsync -rt --no-links --exclude=__pycache__ "$ROOT/scripts/" "$queue_host:$task/source/scripts/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" \
-  "ryzen:$task/input/v5-compact.json"
+  "$queue_host:$task/input/v5-compact.json"
 if [[ "$stage" == convert || "$stage" == loader || "$stage" == loader-final || "$stage" == prepare || "$stage" == loader-200 ]]; then
   git -C "$ROOT" show 0dd559f12:scripts/nav_bc_data.py | \
-    ssh ryzen "cat > '$task/input/nav_bc_data_before_lean.py'"
+    ssh "$queue_host" "cat > '$task/input/nav_bc_data_before_lean.py'"
 fi
-ssh ryzen "cat > '$task/measure-body.sh'" <<'BODY'
+ssh "$queue_host" "cat > '$task/measure-body.sh'" <<'BODY'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -194,7 +195,7 @@ if [[ "$stage" == baseline ]]; then
     --output "$results/replay-v4-200-300" --scratch "$task/scratch/replay-v4-200-300"
 fi
 BODY
-ssh ryzen "cat > '$task/measure-job.sh'" <<'JOB'
+ssh "$queue_host" "cat > '$task/measure-job.sh'" <<'JOB'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

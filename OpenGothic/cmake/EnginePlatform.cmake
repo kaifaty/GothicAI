@@ -6,6 +6,37 @@ if(NOT EXISTS "${guard_rules}")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${guard_rules}")
 engine_layer_guard_read_rules("${guard_rules}" platform_patterns platform_layers platform_regexes)
+# Split the application build after the source guards have seen the full list.
+# BaseImport.cmake and VideoImport.cmake are format inputs. Keep the platform
+# readers under their original target so video and island content inherit only those.
+get_target_property(base_sources gothic-base-runtime SOURCES)
+set(base_rpg_sources)
+set(base_import_sources)
+foreach(source IN LISTS base_sources)
+  file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+  engine_layer_guard_layer_of("${relative}" "${platform_regexes}" "${platform_layers}" layer)
+  if(layer STREQUAL "rpg" OR layer STREQUAL "import")
+    list(APPEND base_${layer}_sources "${source}")
+  elseif(NOT layer STREQUAL "platform")
+    message(FATAL_ERROR "Unexpected ${layer} source in gothic-base-runtime: ${relative}")
+  endif()
+endforeach()
+list(REMOVE_ITEM base_sources ${base_rpg_sources} ${base_import_sources})
+set_property(TARGET gothic-base-runtime PROPERTY SOURCES "${base_sources}")
+foreach(layer rpg import)
+  add_library(gothic-${layer}-runtime STATIC ${base_${layer}_sources})
+  target_include_directories(gothic-${layer}-runtime SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+  target_link_libraries(gothic-${layer}-runtime PUBLIC gothic-base-runtime)
+  if(NOT MSVC)
+    target_compile_options(gothic-${layer}-runtime PRIVATE -Wall -Wconversion)
+  endif()
+endforeach()
+# The program codec and graph writer use OutputUnits. The converter also
+# reads quest closures, death trophies and trade inventories.
+target_link_libraries(gothic-program-codec PUBLIC gothic-rpg-runtime)
+target_link_libraries(StoryGraph PRIVATE gothic-rpg-runtime)
+target_link_libraries(gothic-base-import PUBLIC gothic-rpg-runtime gothic-import-runtime)
+
 set(platform_sources)
 foreach(source IN LISTS OPENGOTHIC_SOURCES ObjCSOURCES)
   file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
@@ -34,7 +65,7 @@ endif()
 # CMake exposes no target property for PRIVATE SYSTEM include directories.
 target_include_directories(engine-platform SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
 # Explicit current link inputs: vendored libraries, generated platform shader data, OS
-# libraries and the two mixed runtimes. SOURCE_DIR alone would reject miniz, which is
+# libraries and the base and video readers. SOURCE_DIR alone would reject miniz, which is
 # created in the root directory. New dependencies require an intentional review here.
 set(platform_allowed_dependencies
   GothicShaders edd_dbg Tempest miniz minivorbis zlibstatic Recast Detour Jolt
@@ -56,7 +87,7 @@ target_link_libraries(OpenGothic engine-platform)
 
 # Archive member names come from the actual runtime source lists, never a second layer list.
 set(members)
-foreach(runtime gothic-base-runtime gothic-video-runtime)
+foreach(runtime gothic-base-runtime gothic-video-runtime gothic-rpg-runtime gothic-import-runtime)
   get_target_property(sources ${runtime} SOURCES)
   get_target_property(source_dir ${runtime} SOURCE_DIR)
   foreach(source IN LISTS sources)
@@ -79,7 +110,7 @@ file(GENERATE OUTPUT "${ENGINE_LINK_MAP_INPUTS}" CONTENT
   "set(PLATFORM_RULES [==[${guard_rules}]==])\nset(PLATFORM_MEMBERS [==[${members}]==])\n")
 
 # The link map of a program of the platform: an undefined symbol fails the link, and after it every object of the
-# mixed runtimes (gothic-base-runtime, gothic-video-runtime) the linker took must be of `layers` (a ;-list), else the
+# runtime archives the linker took must be of `layers` (a ;-list), else the
 # build fails. engine-platform-link takes the platform alone, engine-island (Island.cmake) the platform and the island.
 function(engine_link_map_check target layers)
   set(map "${CMAKE_CURRENT_BINARY_DIR}/${target}-$<CONFIG>.map")

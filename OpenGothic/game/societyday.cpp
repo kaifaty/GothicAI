@@ -35,7 +35,7 @@ double since(Clock::time_point from) {
 
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
-                      "[--policy routine|teacher|random] [--trace <npc_key_or_id>]\n");
+                      "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only]\n");
   return 2;
   }
 
@@ -51,6 +51,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
+  bool summaryOnly = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -67,6 +68,8 @@ int main(int argc, char** argv) {
       configPath = argv[++i];
     else if(std::strcmp(argv[i],"--policy")==0 && hasValue)
       policy = argv[++i];
+    else if(std::strcmp(argv[i],"--summary-only")==0)
+      summaryOnly = true;
     else if(std::strcmp(argv[i],"--trace")==0 && hasValue)
       traceNpc = argv[++i];
     else
@@ -107,14 +110,20 @@ int main(int argc, char** argv) {
         std::printf("decisions: K %u, travel limit %lld min, protected %zu of %zu listed (people %zu), deciders %zu; people "
                     "with needs %zu, needs not in use %zu (%s)\n",w.config.decisions.menu,
                     (long long)(w.config.decisions.travelLimit/60),w.protectedFound,w.protectedListed,protectedPeople,
-                    deciders,needers,w.unmet.size(),"society-needs-unmet.csv");
+                    deciders,needers,w.unmet.size(),summaryOnly ? "summary only" : "society-needs-unmet.csv");
         }
       }
     if(decide && !w.config.decisions.loaded)
       throw std::runtime_error("--policy "+policy+" needs a --config with needs and its decisions section");
 
+    if(w.config.social.strictEconomy && !decide)
+      throw std::runtime_error("strict_economy requires teacher or random policy");
+    if(summaryOnly && (!decide || !traceNpc.empty() || !w.config.social.enabled))
+      throw std::runtime_error("--summary-only requires a social config, teacher or random policy and no trace");
+    if(summaryOnly && days>=static_cast<unsigned long>((Society::NeverSimTime-w.startTime())/Society::DaySeconds))
+      throw std::runtime_error("summary horizon exceeds the simulation clock");
     std::filesystem::create_directories(outDir);
-    if(w.config.decisions.loaded) {
+    if(w.config.decisions.loaded && !summaryOnly) {
       // The needs not in use: nothing fills them within the travel limit of the routine (World::unmet).
       std::ofstream unmet(outDir/"society-needs-unmet.csv",std::ios::binary);
       unmet << "key,need,kind,place,travel_min\n";
@@ -133,12 +142,6 @@ int main(int argc, char** argv) {
       if(!unmet)
         throw std::runtime_error("cannot write society-needs-unmet.csv");
       }
-    const auto journalPath = outDir/"society-day.journal";
-    const auto marksPath   = outDir/"society-marks.csv";
-    std::ofstream journal(journalPath,std::ios::binary), marksFile(marksPath,std::ios::binary);
-    if(!journal || !marksFile)
-      throw std::runtime_error("cannot create the output in "+outDir.string());
-
     Society::SimConfig config;
     config.seed      = seed;
     config.decisions = decide;
@@ -146,6 +149,9 @@ int main(int argc, char** argv) {
     Society::DecisionBatch batch;
     std::vector<Society::Choice> choices;
     uint64_t rows = 0;
+    int64_t initialMoney = sim.s.social.treasuryGold;
+    for(auto balance:sim.s.social.gold)
+      initialMoney += balance;
     // Plays to `t`, answering every batch on the way with the policy.
     const auto playTo = [&](Society::Time t) {
       while(Society::advance(sim,batch,t)>0) {
@@ -155,7 +161,76 @@ int main(int argc, char** argv) {
           Society::randomPolicy(sim,batch,choices);
         Society::act(sim,choices);
         }
+      if(w.config.social.strictEconomy && (t-w.startTime())%Society::DaySeconds==0) {
+        const auto day = (t-w.startTime())/Society::DaySeconds;
+        const auto& ss = sim.s.social;
+        int64_t total = ss.treasuryGold;
+        for(auto balance:ss.gold) {
+          if(balance<0)
+            throw std::runtime_error("negative gold at day "+std::to_string(day));
+          total += balance;
+          }
+        if(ss.treasuryGold<0 || total!=initialMoney)
+          throw std::runtime_error("strict economy balance mismatch at day "+std::to_string(day));
+        }
       };
+    if(summaryOnly) {
+      std::ofstream out(outDir/"society-summary.csv",std::ios::binary);
+      out.exceptions(std::ios::failbit | std::ios::badbit);
+      out << "day,people,gold,treasury,food,merchant_food,goods,no_gold,no_food,events,decisions,chats,meals,food_trades,paid_shifts,"
+             "goods_trades,critical_food,empty_shops,forage_starts,first_empty_treasury_day\n";
+      uint64_t forageStarts = 0;
+      Society::Time emptyDay = -1;
+      // Match the journal runner's time boundaries and release events at the same cadence.
+      const auto end = Society::Time(days)*Society::DaySeconds;
+      for(Society::Time elapsed=0; elapsed<=end; elapsed+=Society::Marks::Period) {
+        playTo(w.startTime()+elapsed);
+        for(const auto& event:Society::drainEvents(sim))
+          if(event.kind==Society::EventKind::ActivityStarted && event.a==w.forageState && event.b!=Society::NoPoint)
+            ++forageStarts;
+        const auto day = elapsed/Society::DaySeconds;
+        if(elapsed%Society::DaySeconds!=0)
+          continue;
+        const auto& ss = sim.s.social;
+        if(emptyDay<0 && ss.treasuryGold<=0)
+          emptyDay = day;
+        if(day%30!=0 && day%365!=0 && elapsed!=end)
+          continue;
+        int64_t people=0, gold=0, food=0, goods=0, stock=0, broke=0, emptyPantry=0;
+        size_t criticalFood=0, emptyShops=0;
+        for(size_t i=0; i<w.npcs.size(); ++i) {
+          if(!w.npcs.person[i] || !w.npcNeeds[i])
+            continue;
+          ++people;
+          for(size_t k=0; k<w.config.needs.size(); ++k)
+            if(w.config.needs.id[k]=="food" && Society::needLevel(sim,uint32_t(i),k)<=w.config.needs.critical[k])
+              ++criticalFood;
+          gold  += ss.gold[i];
+          food  += ss.foodStock[i];
+          goods += ss.goodsStock[i];
+          broke += ss.gold[i]<=0;
+          emptyPantry += ss.foodStock[i]==0;
+          }
+        for(const auto& item:ss.merchantFood) {
+          stock += item.second;
+          emptyShops += item.second==0;
+          }
+        out << day << ',' << people << ',' << gold << ',' << ss.treasuryGold << ',' << food << ',' << stock
+            << ',' << goods << ',' << broke << ',' << emptyPantry << ',' << sim.s.emitted << ',' << sim.s.decisions
+            << ',' << ss.stats.pairedChats << ',' << ss.stats.tradesMeal << ',' << ss.stats.tradesFood << ','
+            << ss.stats.shiftsPaid << ',' << ss.stats.tradesGoods << ',' << criticalFood << ',' << emptyShops
+            << ',' << forageStarts << ',' << emptyDay << std::endl;
+        }
+      out.close();
+      return EXIT_SUCCESS;
+      }
+
+    const auto journalPath = outDir/"society-day.journal";
+    const auto marksPath   = outDir/"society-marks.csv";
+    std::ofstream journal(journalPath,std::ios::binary), marksFile(marksPath,std::ios::binary);
+    if(!journal || !marksFile)
+      throw std::runtime_error("cannot create the output in "+outDir.string());
+
     uint32_t traceIdx = Society::NoNpc;
     if(!traceNpc.empty()) {
       for(uint32_t i=0; i<w.npcs.size(); ++i)

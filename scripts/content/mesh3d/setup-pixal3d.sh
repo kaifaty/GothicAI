@@ -11,10 +11,11 @@ set -euo pipefail
 [[ $# -eq 0 ]] || exit 2
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ "$(uname -s)" == Darwin ]]; then
-  ssh dev-ubuntu mkdir -p gothic-ai/mesh3d
+  host="$("$script_dir/../../gq" resolve dev-ubuntu)"
+  ssh "$host" mkdir -p gothic-ai/mesh3d
   scp "$script_dir/adapter.py" "$script_dir/generate_trellis.py" "$script_dir/generate_pixal3d.py" \
-    "$script_dir/download_weights.py" "$script_dir/setup-pixal3d.sh" dev-ubuntu:gothic-ai/mesh3d/
-  exec ssh -T dev-ubuntu bash gothic-ai/mesh3d/setup-pixal3d.sh
+    "$script_dir/download_weights.py" "$script_dir/setup-pixal3d.sh" "$host:gothic-ai/mesh3d/"
+  exec ssh -T "$host" bash gothic-ai/mesh3d/setup-pixal3d.sh
 fi
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || exit 2
 root="$HOME/gothic-ai/mesh3d"

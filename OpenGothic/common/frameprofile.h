@@ -69,7 +69,7 @@ enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, Identic
   RtTlasBuilds, RtDirtySlots,
   // -gi 1 (Renderer::readGiStats): live probes, probes traced in a frame (new), of them allocated at the hits of other
   // probes' rays, and probes freed in the frame; of a frame slot one or two frames back
-  GiProbesLive, GiProbesTraced, GiProbesFromHits, GiProbesFreed,
+  GiProbesLive, GiProbesTraced, GiProbesFromHits, GiProbesFreed, GiProbesRelit, GiProbesIntegrated,
   // DrawCommands::visibilityStats: clusters and meshlets of the main view the visibility pass let through, and of them
   // those of the crowns of trees (BK_CANOPY); of a frame slot one or two frames back
   MainClusters, MainMeshlets, MainCanopyClusters, MainCanopyMeshlets,

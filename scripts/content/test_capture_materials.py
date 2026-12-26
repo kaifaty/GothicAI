@@ -143,7 +143,7 @@ printf 'materials: 1 entries from fixture\n[bench] goto NW_CITY_MERCHANT_SHOP01_
 '''.replace("VARIANT", variant))
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith("OPENGOTHIC_BASE") and key != "OPENGOTHIC_VIDEOS_FINGERPRINT"}
-            env.update(HOME=str(home), PATH=f"{fake_bin}:{os.environ['PATH']}",
+            env.update(HOME=str(home), RYZEN_HOST="test-runner", PATH=f"{fake_bin}:{os.environ['PATH']}",
                        SAVE=str(save), CAPTURE_TEST_STATE=str(tmp_path), GOTHIC_DIR="/Volumes/x")
             if variant == "A":
                 env.update(OPENGOTHIC_BASE_FINGERPRINT="c" * 64, OPENGOTHIC_VIDEOS_FINGERPRINT="d" * 64)

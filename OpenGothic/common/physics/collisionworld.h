@@ -516,6 +516,7 @@ class CollisionWorld final {
     JPH::JobSystem& jobSystem();
     friend class ClothContractDriver;
     friend class RagdollBraceContract;
+    friend struct MeleeShadowContractAccess;
     // A braced rig's touches (collisionworld_brace.cpp); null stops them. Main thread, outside Update.
     void trackBraceContacts(uint32_t group, RagdollBrace::Contacts* contacts);
     uint32_t registerRagdoll(Ragdoll& body);

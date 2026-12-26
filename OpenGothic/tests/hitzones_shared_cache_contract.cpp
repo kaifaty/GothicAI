@@ -77,10 +77,8 @@ struct HitZonesSharedCacheContract final {
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
       gr.rigPaletteValid = false;
       gr.rigPalette.resize(rig->bones());
-      gr.gpuPalette.resize(rig->bones());
       } else if(v.groomRig) {
       v.groomRig->rigPalette.clear();
-      v.groomRig->gpuPalette.clear();
       }
     v.view.setSkeleton(rig != nullptr ? &rig->skeleton() : sk);
     if(sk != nullptr) {

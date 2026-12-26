@@ -12,19 +12,20 @@ for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
-game_settings="$(ssh -o ConnectTimeout=10 ryzen "$game_command")"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-dagger3" "$HOME"')"
-ssh ryzen 'df -h "$HOME"'
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-dagger3" "$HOME"')"
+ssh "$queue_host" 'df -h "$HOME"'
 if [[ "$stage" == measure-hd ]]; then
-  ssh ryzen "mkdir -p '$task/source' '$task/logs'"
+  ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
-  ssh ryzen "cat > '$task/measure-hd.sh'" <<'MEASURE'
+    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  ssh "$queue_host" "cat > '$task/measure-hd.sh'" <<'MEASURE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -176,10 +177,10 @@ MEASURE
 fi
 if [[ "$stage" == train-hd ]]; then
   # Keep the running baseline's source and build untouched.
-  ssh ryzen "mkdir -p '$task/hd-source' '$task/logs'"
+  ssh "$queue_host" "mkdir -p '$task/hd-source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/hd-source/"
-  ssh ryzen "cat > '$task/train-hd.sh'" <<'HD'
+    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/hd-source/"
+  ssh "$queue_host" "cat > '$task/train-hd.sh'" <<'HD'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -264,10 +265,10 @@ HD
     --name "nav dagger3 HD BC training and contract" -- python3 -X faulthandler -I "$task/hd-source/scripts/nav_job.py" --max-seconds 7200 -- env "${game_env[@]}" bash "$task/train-hd.sh"
   exit
 fi
-ssh ryzen "mkdir -p '$task/source' '$task/logs'"
+ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
-ssh ryzen "cat > '$task/prepare-detours.sh'" <<'PHASE'
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+ssh "$queue_host" "cat > '$task/prepare-detours.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
@@ -308,8 +309,8 @@ if [[ "$stage" == prepare-detours ]]; then
 fi
 # Freezing is a small transformation of existing geometry, with no runner,
 # training or policy call. Both cohorts are immutable before queue submission.
-ssh ryzen "'$task/.venv/bin/python' -I '$task/source/scripts/nav_dagger3_detours.py' freeze --task '$task' --corpus '${task%/nav-dagger3}/nav-demos-v4'"
-ssh ryzen "cat > '$task/baseline-detours.sh'" <<'BASELINE'
+ssh "$queue_host" "'$task/.venv/bin/python' -I '$task/source/scripts/nav_dagger3_detours.py' freeze --task '$task' --corpus '${task%/nav-dagger3}/nav-demos-v4'"
+ssh "$queue_host" "cat > '$task/baseline-detours.sh'" <<'BASELINE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

@@ -252,6 +252,8 @@ void Renderer::readGiStats(uint8_t fId) {
   Resources::device().readBytes(gi.stats[fId], v, sizeof(v));
   FrameProfile::add(FrameProfile::Amount::GiProbesLive,     v[0]);
   FrameProfile::add(FrameProfile::Amount::GiProbesTraced,   v[1]);
+  FrameProfile::add(FrameProfile::Amount::GiProbesRelit,    v[2]);
+  FrameProfile::add(FrameProfile::Amount::GiProbesIntegrated, v[3]);
   FrameProfile::add(FrameProfile::Amount::GiProbesFromHits, v[4]);
   FrameProfile::add(FrameProfile::Amount::GiProbesFreed,    v[5]);
   gi.statsWritten[fId] = false;

@@ -1,0 +1,48 @@
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+cam lift off
+view hide animated morph pfx
+set time 22 0
+goto pos 3924 -73 -6663
+clear 3000
+watch player
+cam look 110
+cam world 160 170 270
+wait 10000
+cam hold
+wait 12000
+cam world 160 170 180
+wait 300
+cam hold
+wait 12000
+shot interior-night-2
+wait 2000
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 10000
+cam hold
+wait 12000
+cam world 180 170 180
+wait 300
+cam hold
+wait 12000
+shot hut-day-2
+wait 1000
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_06_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 0
+wait 10000
+cam hold
+wait 12000
+shot leak-sun-day
+wait 1000

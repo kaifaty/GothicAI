@@ -390,6 +390,7 @@ class XsomaPose final {
     bool             active              = false;
     bool             returning           = false;
     bool             skeletonDirty       = false;
+    bool             shadowDirty         = false;
     bool             preIkBuilt          = false;
     bool             hasContacts         = false;
     bool             hasShownFrame       = false;

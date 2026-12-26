@@ -8,6 +8,8 @@
 
 namespace modkit {
 
+struct ModManifest;
+
 // One standalone game per VM. No hero, inventory or other RPG services.
 class PackageHost final {
   public:
@@ -19,6 +21,7 @@ class PackageHost final {
     bool dispatchHotkey(std::string_view key, std::string& error);
     void save(SaveArchive& out) const;
     bool load(SaveArchive& in, std::string& error);
+    const ModManifest& manifest() const;
     const PackageState& state() const;
     std::function<void(int32_t,int32_t)> onSetTime;
 

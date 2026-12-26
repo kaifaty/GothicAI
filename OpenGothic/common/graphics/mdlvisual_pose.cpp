@@ -183,9 +183,12 @@ void MdlVisual::pushBodyPose() {
   auto submitRigPalette = [&] {
     const Matrix4x4* animBones = gr.rigPalette.data();
     if(RenderRig::dqsEnabled()) {
-      gr.gpuPalette.resize(gr.rigPalette.size());
-      bodyRig->encodeDqsPalette(gr.rigPalette.data(),gr.rigPalette.size(),gr.gpuPalette.data());
-      animBones = gr.gpuPalette.data();
+      thread_local std::vector<Matrix4x4> dqsScratch;
+      const size_t n = gr.rigPalette.size();
+      if(dqsScratch.size()<n)
+        dqsScratch.resize(n);
+      bodyRig->encodeDqsPalette(gr.rigPalette.data(),n,dqsScratch.data());
+      animBones = dqsScratch.data();
       }
     view.setPose(pos,gr.rigPalette.data(),animBones);
     };

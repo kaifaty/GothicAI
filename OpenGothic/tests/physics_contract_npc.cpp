@@ -2537,7 +2537,7 @@ namespace PhysicsContract {
         publish(i,1);
       requireReferenceShadowBodies(world,reference,owners,"republishing updates every body in its own slot");
 
-      // removeShadowBody in the middle: the bodies behind it move down a slot.
+      // removeShadowBody in the middle: swap-with-last keeps cast order via publishOrder.
       remove(2);
       for(size_t i=3; i<6; ++i)
         publish(i,2);
@@ -2608,7 +2608,7 @@ namespace PhysicsContract {
       pose(2,1);
       for(size_t i=1; i<4; ++i)
         publish(i);
-      require(hints[1]==0 && hints[2]==1 && hints[3]==2,"hints stale after a removal are corrected");
+      require(hints[1]==1 && hints[2]==2 && hints[3]==0,"hints stale after a removal are corrected");
       requireReferenceShadowBodies(world,reference,owners,"stale hints publish into the owners' slots");
       world.updateShadowBody(npc(3),shadowCapsules(3,9));
       reference.update(owners[3],shadowCapsules(3,9));

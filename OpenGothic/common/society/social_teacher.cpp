@@ -56,12 +56,15 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
     const bool helpsCoin = pAct==SocialAction::HelpGiveCoin || pAct==SocialAction::ConflictAmends;
     const bool isHandoff = pAct==SocialAction::ShiftHandoff;
     if(o.socialAction==SocialAction::RespondAccept) {
-      double s = 0.08 + 0.65*aff + 0.10*fam + 0.08*double(talk) + 0.08*double(strangers)*(1.0-fam);
+      double s = 0.08 + 0.65*aff + 0.10*fam + 0.30*double(talk) + 0.08*double(strangers)*(1.0-fam);
       if(helpsFood)      s += 0.90*(1.0-curFood) + (ss.foodStock[npc]==0 ? 0.35 : 0.0);
       else if(helpsCoin) s += 0.45 + (ss.gold[npc]<15 ? 0.35 : 0.0);
       else if(isHandoff) s += 0.55;
       else {
         s += 0.40*(1.0-curSocial);
+        if(curSocial<0.25 || (socialIdx<nNeeds && target<ss.gold.size() &&
+           needLevel(sim,target,socialIdx)<=w.config.needs.critical[socialIdx]))
+          s += 0.65;
         if(curFood<0.25) s -= 0.45;
         }
       return s;
@@ -83,8 +86,24 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       const bool prevChat = prevAct==uint8_t(SocialAction::Chat) || prevAct==uint8_t(SocialAction::JoinChat);
       const double needGain = std::pow(1.0-curSocial,2.0)*1.05 + (1.0-curLeisure)*0.10 - 0.14;
       const double groupBonus = o.socialAction==SocialAction::JoinChat ? 0.06 : 0.0;
-      const double personBonus = 0.16*aff + 0.06*fam + 0.05*double(talk) + 0.06*double(strangers)*(1.0-fam);
-      return needGain + groupBonus + personBonus - (prevChat ? 0.18 : 0.0) - walkPen;
+      const double personBonus = 0.16*aff + 0.06*fam + 0.40*double(talk)*std::min(1.0,3.0*(1.0-curSocial)) + 0.06*double(strangers)*(1.0-fam);
+      // A remote visit has to start before the walk itself consumes the
+      // remaining social reserve.
+      const double arrival = socialIdx<nNeeds ? curSocial-double(o.travel)*needDecay(sim,npc,socialIdx) : curSocial;
+      double urgency = 0;
+      if(socialIdx<nNeeds && arrival<=w.config.needs.critical[socialIdx])
+        urgency = 1.0;
+      // Defer optional visits before a meal or sleep. A nearby conversation
+      // can still resolve an already critical need without a long walk.
+      if(o.travel>d.travelLimit || (socialIdx<nNeeds && curSocial>w.config.needs.critical[socialIdx])) {
+        const auto sleep = findNeedIndex(w,"sleep");
+        for(size_t k:{foodIdx,sleep})
+          if(k<nNeeds && levels[k]-double(o.travel+w.config.decisions.minDwell)*needDecay(sim,npc,k)<=w.config.needs.critical[k])
+            return -10.0;
+        }
+      if(o.travel>d.travelLimit && socialIdx<nNeeds)
+        urgency = 1.0+walkPen*0.75;
+      return needGain + urgency + groupBonus + personBonus - (prevChat ? 0.35 : 0.0) - walkPen;
       }
     case SocialAction::Gossip: {
       double freshBonus = 0.0;
@@ -98,7 +117,7 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
         else if(ageM<4*60)
           freshBonus = 0.08;
         }
-      const double base = -0.06 + freshBonus + 0.06*double(talk) + 0.04*double(pushy) + 0.08*aff + 0.30*(1.0-curSocial);
+      const double base = -0.06 + freshBonus + 0.07*double(talk) + 0.04*double(pushy) + 0.08*aff + 0.30*(1.0-curSocial);
       return base - repPen - walkPen;
       }
     case SocialAction::TradeBuyMeal: {
@@ -192,31 +211,28 @@ uint8_t relationTrust(const Sim& sim, uint32_t npc, uint32_t otherId) {
   return r ? r->trust : uint8_t(128);
   }
 
-int32_t mealPrice(const Sim& sim, uint32_t merchantNpc) {
+static double priceMultiplier(const Sim& sim, uint32_t merchantNpc, bool goods) {
   const auto& cfg = sim.world->config.social;
   auto it = sim.s.social.merchantFood.find(merchantNpc);
   const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
   const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseMealPrice)*mult)));
+  if(cfg.strictEconomy)
+    return 1.0+0.2*std::clamp(1.0-ratio,-1.0,1.0);
+  if(goods)
+    return ratio<0.5 ? 1.25 : ratio>1.5 ? 0.85 : 1.0;
+  return ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
+  }
+
+int32_t mealPrice(const Sim& sim, uint32_t merchantNpc) {
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseMealPrice*priceMultiplier(sim,merchantNpc,false))));
   }
 
 int32_t foodPrice(const Sim& sim, uint32_t merchantNpc) {
-  const auto& cfg = sim.world->config.social;
-  auto it = sim.s.social.merchantFood.find(merchantNpc);
-  const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
-  const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.5 : ratio>1.5 ? 0.8 : 1.0 + (1.0-ratio)*0.4;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseFoodPrice)*mult)));
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseFoodPrice*priceMultiplier(sim,merchantNpc,false))));
   }
 
 int32_t goodsPrice(const Sim& sim, uint32_t merchantNpc) {
-  const auto& cfg = sim.world->config.social;
-  auto it = sim.s.social.merchantFood.find(merchantNpc);
-  const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
-  const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
-  const double mult = ratio<0.5 ? 1.25 : ratio>1.5 ? 0.85 : 1.0;
-  return std::max<int32_t>(1,int32_t(std::lround(double(cfg.baseGoodsPrice)*mult)));
+  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
   }
 
 bool isOnDutyShift(const Sim& sim, uint32_t npc, Time t) {
@@ -422,8 +438,7 @@ void socialOnPlaceChange(Sim& sim, uint32_t npc, uint32_t oldPoint, uint32_t new
 bool consumesMeal(const World& w, uint16_t kind) {
   if(w.socialIdx.ready && kind<w.socialIdx.objectKindFlags.size())
     return (w.socialIdx.objectKindFlags[kind] & World::SocialIndices::ObjConsumesMeal)!=0;
-  const auto& id = w.config.objectKinds.id[kind];
-  return id=="eat_home" || id=="eat_campfire";
+  return consumesMealStock(w.config.objectKinds.id[kind]);
   }
 
 bool socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o) {

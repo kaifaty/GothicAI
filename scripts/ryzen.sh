@@ -5,10 +5,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="${RYZEN_SOURCE_ROOT:-$ROOT}"
-RYZEN_HOST="${RYZEN_HOST:-ryzen}"
+RYZEN_HOST="${RYZEN_HOST:-}"
 DEV_UBUNTU=0
 # memory.peak of 219 Ryzen builds (with page cache): median 1.72, max 9.52 GiB.
-# 10G leaves room for two 5G games in gq's 20G pool.
 BUILD_MEM=10G
 if [[ "$RYZEN_HOST" == "${DEV_UBUNTU_HOST:-dev-ubuntu}" ]]; then
   DEV_UBUNTU=1
@@ -697,7 +696,18 @@ if [[ "${1:-}" == __remote ]]; then
 fi
 
 ACTION="${1:-}"
+queue="${RYZEN_RUNNER:-$ROOT/scripts}/gq"
 case "$ACTION" in setup|e2e|pytest|bench|clean|clean-cache|du) shift ;; *) echo 'Usage: scripts/ryzen.sh setup|e2e|pytest [args...]|bench <scenario> <out>|clean|clean-cache|du' >&2; exit 2 ;; esac
+if [[ -z "$RYZEN_HOST" ]]; then
+  case "$ACTION" in
+    du|clean) RYZEN_HOST=$("$queue" resolve ryzen 2>/dev/null || "$queue" resolve ryzen-win) ;;
+    *) RYZEN_HOST=$("$queue" resolve ryzen) ;;
+  esac
+fi
+if [[ "$DEV_UBUNTU" == 0 ]] && "$queue" resolve dev-ubuntu "$RYZEN_HOST" 2>/dev/null; then
+  DEV_UBUNTU=1
+  RYZEN_JOBS="${RYZEN_JOBS:-6}"
+fi
 if [[ "$ACTION" == bench ]]; then
   [[ $# == 2 ]] || { echo 'Usage: scripts/ryzen.sh bench <scenario> <out>' >&2; exit 2; }
   BENCH_SCENARIO="$1"
@@ -750,8 +760,15 @@ remote() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$RYZEN_HOST" "$command"
 }
 
+if [[ "$ACTION" == du || "$ACTION" == clean ]]; then
+  if "$queue" resolve ryzen-win "$RYZEN_HOST" 2>/dev/null; then
+    RYZEN_WIN_HOST="$RYZEN_HOST"
+  else
+    RYZEN_WIN_HOST="${RYZEN_WIN_HOST:-$("$queue" resolve ryzen-win 2>/dev/null || true)}"
+  fi
+fi
 if [[ "$ACTION" == du ]]; then
-  if [[ "$RYZEN_HOST" == "${RYZEN_WIN_HOST:-ryzen-win}" ]]; then
+  if [[ "$RYZEN_HOST" == "$RYZEN_WIN_HOST" ]]; then
     exec python3 "$ROOT/scripts/ryzen_win.py" du --host "$RYZEN_HOST"
   fi
   if [[ "$DEV_UBUNTU" == 1 ]]; then
@@ -760,9 +777,9 @@ if [[ "$ACTION" == du ]]; then
     exit
   fi
   if RYZEN_HOST="$RYZEN_HOST" "$ROOT/scripts/ryzen-janitor.sh" du; then exit 0; fi
-  if [[ "$RYZEN_HOST" == ryzen ]] && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "${RYZEN_WIN_HOST:-ryzen-win}" >/dev/null 2>&1; then
-    echo "Ryzen: Linux host ryzen unreachable, falling back to ${RYZEN_WIN_HOST:-ryzen-win}" >&2
-    exec python3 "$ROOT/scripts/ryzen_win.py" du --host "${RYZEN_WIN_HOST:-ryzen-win}"
+  if [[ -n "$RYZEN_WIN_HOST" ]] && "$queue" resolve ryzen "$RYZEN_HOST" 2>/dev/null && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "$RYZEN_WIN_HOST" --win-host "$RYZEN_WIN_HOST" >/dev/null 2>&1; then
+    echo "Ryzen: Linux host ryzen unreachable, falling back to $RYZEN_WIN_HOST" >&2
+    exec python3 "$ROOT/scripts/ryzen_win.py" du --host "$RYZEN_WIN_HOST"
   fi
   exit 1
 fi
@@ -1244,14 +1261,14 @@ WORKTREE="$(basename "$ROOT")"
 if [[ "$ROOT" == */worktrees/*/* ]]; then WORKTREE="$(basename "$(dirname "$ROOT")")"; fi
 WORKTREE="${RYZEN_WORKTREE:-$WORKTREE}"
 [[ "$WORKTREE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo 'Unsafe worktree name' >&2; exit 2; }
-if [[ "$ACTION" == clean && "$RYZEN_HOST" == "${RYZEN_WIN_HOST:-ryzen-win}" ]]; then
+if [[ "$ACTION" == clean && "$RYZEN_HOST" == "$RYZEN_WIN_HOST" ]]; then
   exec python3 "$ROOT/scripts/ryzen_win.py" clean "$ROOT" "$WORKTREE" --host "$RYZEN_HOST"
 fi
 REMOTE="gothic-ai/e2e/$WORKTREE"
 if ! REMOTE_HOME="$(remote printenv HOME)"; then
-  if [[ "$ACTION" == clean && "$RYZEN_HOST" == ryzen ]] && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "${RYZEN_WIN_HOST:-ryzen-win}" >/dev/null 2>&1; then
-    echo "Ryzen: Linux host ryzen unreachable, falling back to ${RYZEN_WIN_HOST:-ryzen-win}" >&2
-    exec python3 "$ROOT/scripts/ryzen_win.py" clean "$ROOT" "$WORKTREE" --host "${RYZEN_WIN_HOST:-ryzen-win}"
+  if [[ "$ACTION" == clean && -n "$RYZEN_WIN_HOST" ]] && "$queue" resolve ryzen "$RYZEN_HOST" 2>/dev/null && python3 "$ROOT/scripts/ryzen_win.py" resolve-host --requested "$RYZEN_WIN_HOST" --win-host "$RYZEN_WIN_HOST" >/dev/null 2>&1; then
+    echo "Ryzen: Linux host ryzen unreachable, falling back to $RYZEN_WIN_HOST" >&2
+    exec python3 "$ROOT/scripts/ryzen_win.py" clean "$ROOT" "$WORKTREE" --host "$RYZEN_WIN_HOST"
   fi
   exit 1
 fi

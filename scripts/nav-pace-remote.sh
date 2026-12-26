@@ -35,20 +35,21 @@ v5_compact=reports/navigation/2026-10-22-demos-v5/manifest.json
 
 if [[ "$stage" != run ]]; then
   [[ $# == 1 && "$stage" =~ ^(smoke|drive|live|teacher|clean|clean-v5|train-(1|5|10|15|20)|parity|compare-(hd|v5)-(run|walk)-(main|detour|follow)|live-v5)$ ]] || { echo "$usage" >&2; exit 2; }
-  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai" "$HOME"')/$task_name"
+  queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+  task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai" "$HOME"')/$task_name"
   if [[ "$stage" == clean || "$stage" == clean-v5 ]]; then
-    ssh ryzen "rm -rf '$task'; df -h ~ | tail -1"
+    ssh "$queue_host" "rm -rf '$task'; df -h ~ | tail -1"
     exit
   fi
   publish() { # DESTINATION ROOT PATH...: copy once; an existing snapshot is never rewritten.
     local destination="$1" root="$2" incoming
     shift 2
-    if ssh ryzen "test -d '$destination'"; then return; fi
+    if ssh "$queue_host" "test -d '$destination'"; then return; fi
     incoming="$destination.incoming-$$"
-    ssh ryzen "mkdir -p '$incoming'"
+    ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "ryzen:$incoming/")
-    ssh ryzen "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "$queue_host:$incoming/")
+    ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(python3 - "$ROOT" OpenGothic scripts AGENTS.md "$v5_compact" <<'HASH'
 import hashlib
@@ -72,14 +73,14 @@ for relative in sorted(files):
 print(digest.hexdigest()[:20])
 HASH
 )"
-  ssh ryzen "mkdir -p '$task/source' '$task/main' '$archive/logs'"
+  ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
   publish "$task/source/$snapshot" "$ROOT" OpenGothic scripts AGENTS.md "$v5_compact"
   main_revision=-
   if [[ "$stage" == drive ]]; then
     # The unchanged main runner is the reference for byte-equal actions of older weights without the flag.
     git -C "$ROOT" fetch -q origin main
     main_revision="$(git -C "$ROOT" rev-parse origin/main)"
-    if ! ssh ryzen "test -d '$task/main/$main_revision'"; then
+    if ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
       main="$(mktemp -d)"
       GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
       trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT

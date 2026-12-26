@@ -101,21 +101,24 @@ def ssh_reachable(host: str, is_windows: bool = False, timeout: int = 5) -> bool
         return False
 
 
-def resolve_host(requested: str | None, win_host: str = WIN_HOST_DEFAULT) -> tuple[str, str]:
+def resolve_host(requested: str | None, win_host: str = WIN_HOST_DEFAULT,
+                 linux_host: str = "ryzen") -> tuple[str, str]:
     """Return (platform, host) where platform is 'linux' or 'windows'."""
-    host = (requested or "ryzen").strip()
+    host = (requested or linux_host).strip()
     if host == win_host:
-        if ssh_reachable(win_host, is_windows=True):
+        if win_host and ssh_reachable(win_host, is_windows=True):
             return ("windows", win_host)
         raise RuntimeError(f"Windows host {win_host} is unreachable")
-    if host != "ryzen":
+    if host != linux_host:
         return ("linux", host)
-    if ssh_reachable("ryzen", is_windows=False):
-        return ("linux", "ryzen")
-    if ssh_reachable(win_host, is_windows=True):
-        print(f"Ryzen: Linux host ryzen unreachable, using {win_host}", file=sys.stderr)
+    if ssh_reachable(linux_host, is_windows=False):
+        return ("linux", linux_host)
+    if win_host and ssh_reachable(win_host, is_windows=True):
+        print(f"Ryzen: Linux host {linux_host} unreachable, using {win_host}", file=sys.stderr)
         return ("windows", win_host)
-    raise RuntimeError(f"Neither ryzen nor {win_host} is reachable over SSH")
+    if not win_host:
+        raise RuntimeError(f"Linux host {linux_host} is unreachable")
+    raise RuntimeError(f"Neither {linux_host} nor {win_host} is reachable over SSH")
 
 
 def perf_checkout_name(root: Path) -> str:
@@ -996,7 +999,7 @@ Write-Output "Ryzen ({host}): disk {drive}: free ${{freeGiB}}GiB; e2e worktrees:
 
 def cmd_resolve(args: argparse.Namespace) -> int:
     try:
-        platform, host = resolve_host(args.requested, args.win_host)
+        platform, host = resolve_host(args.requested, args.win_host, args.linux_host)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 76
@@ -1066,6 +1069,28 @@ def main(argv: list[str] | None = None) -> int:
     p_du.set_defaults(func=cmd_du)
 
     parsed = parser.parse_args(argv)
+    if parsed.cmd != "vanilla-line":
+        try:
+            if parsed.cmd == "resolve-host":
+                parsed.linux_host = "ryzen"
+                if parsed.requested != parsed.win_host or parsed.win_host == WIN_HOST_DEFAULT:
+                    import gq
+                    routes = gq.routes()
+                    if parsed.win_host == WIN_HOST_DEFAULT:
+                        parsed.win_host = routes["ryzen-win"]["ssh"][0] if "ryzen-win" in routes else ""
+                    if not parsed.win_host and (parsed.requested == WIN_HOST_DEFAULT or "ryzen" not in routes):
+                        raise ValueError("No matching desktop route")
+                    if "ryzen" in routes:
+                        parsed.linux_host = routes["ryzen"]["ssh"][0]
+                    if not parsed.requested or parsed.requested == "ryzen":
+                        parsed.requested = parsed.linux_host if "ryzen" in routes else parsed.win_host
+                    elif parsed.requested == WIN_HOST_DEFAULT:
+                        parsed.requested = parsed.win_host
+            elif parsed.host == WIN_HOST_DEFAULT:
+                import gq
+                parsed.host = gq.routes()["ryzen-win"]["ssh"][0]
+        except (ValueError, KeyError, OSError) as exc:
+            parser.error(f"Check queue routes in gq.json ({exc})")
     return parsed.func(parsed)
 
 

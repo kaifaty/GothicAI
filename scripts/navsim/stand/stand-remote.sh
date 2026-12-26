@@ -10,18 +10,19 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 stage="${1:?Usage: stand-remote.sh selftest|run|cost THREADS|clean}"
 case "$stage" in selftest|run|cost|clean) ;; *) echo "Unknown stage: $stage" >&2; exit 2;; esac
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-sim-stand" "$HOME"')"
+queue_host="$("$root/scripts/gq" resolve ryzen)"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-stand" "$HOME"')"
 # One invocation at a time for the whole cycle: source, build, venv and raw on Ryzen and the NAS folder are shared.
 lock="$task/.lock"
-if ! ssh ryzen "mkdir -p '$task' && mkdir '$lock'"; then
-  echo "stand-remote.sh already runs (lock $lock on Ryzen). A stale lock: ssh ryzen rmdir '$lock'" >&2
+if ! ssh "$queue_host" "mkdir -p '$task' && mkdir '$lock'"; then
+  echo "stand-remote.sh already runs (lock $lock on Ryzen). A stale lock: ssh "$queue_host" rmdir '$lock'" >&2
   exit 75
 fi
-release() { ssh ryzen "rmdir '$lock'" >/dev/null 2>&1 || true; }
+release() { ssh "$queue_host" "rmdir '$lock'" >/dev/null 2>&1 || true; }
 trap release EXIT
-if [[ "$stage" == clean ]]; then ssh ryzen "rm -rf '$task'"; exit 0; fi
+if [[ "$stage" == clean ]]; then ssh "$queue_host" "rm -rf '$task'"; exit 0; fi
 src="$task/source"
-ssh ryzen "rm -rf '$src' && mkdir -p '$src'"
+ssh "$queue_host" "rm -rf '$src' && mkdir -p '$src'"
 # Only what the library and its checks read: the eye core, Tempest math, Jolt (the library's motion, S2),
 # the stand, formats, gpumem layout.
 (cd "$root" && rsync -aR --exclude=__pycache__ --exclude=build \
@@ -29,7 +30,7 @@ ssh ryzen "rm -rf '$src' && mkdir -p '$src'"
   OpenGothic/lib/Tempest/Engine/include/Tempest/Vec OpenGothic/lib/Tempest/Engine/utility/utility.h \
   OpenGothic/lib/JoltPhysics \
   scripts/ryzen-build.sh scripts/navsim/formats.py scripts/navsim/stand scripts/navsim/gpumem \
-  scripts/tests/test_navsim_stand_eye.py "ryzen:$src/")
+  scripts/tests/test_navsim_stand_eye.py "$queue_host:$src/")
 export GQ_OWNER=nav-sim-stand
 # The queue wait is bounded: 30 minutes (STAND_WAIT_MAX), or a codex-worker check's deadline
 # through its helper on the Mac, which cancels only this invocation's job.
@@ -50,5 +51,5 @@ fi
 if [[ "$stage" != selftest ]]; then
   out="$root/reports/navigation/2026-11-04-nav-sim-research/data/stand"
   mkdir -p "$out"
-  rsync -a "ryzen:/mnt/shared/gothic-ai/nav-sim-research/stand/eye/eye.json" "$out/eye.json"
+  rsync -a "$queue_host:/mnt/shared/gothic-ai/nav-sim-research/stand/eye/eye.json" "$out/eye.json"
 fi

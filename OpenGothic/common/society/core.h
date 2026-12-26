@@ -152,6 +152,9 @@ bool   applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t cause)
 bool   arrivedSocial(Sim& sim, uint32_t npc);
 void   cancelSocialActivity(Sim& sim, uint32_t npc);
 double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds);
+inline bool consumesMealStock(std::string_view id) {
+  return id=="eat_ration" || id=="eat_home" || id=="eat_campfire";
+  }
 bool   consumesMeal(const World& w, uint16_t kind);
 bool   socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o);
 void   socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec);

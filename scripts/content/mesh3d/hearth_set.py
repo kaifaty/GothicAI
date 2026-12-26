@@ -119,27 +119,28 @@ def cmd_bake(args) -> int:
             rig.run([BLENDER, '-b', '--factory-startup', '-P', BLENDER_DIR / 'bake_atlas.py', '--', path, BUILD / item / 'atlas'],
                     cwd=ROOT, stdout=subprocess.DEVNULL)
         return 0
-    remote = subprocess.run(['ssh', 'ryzen', 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
+    host = subprocess.check_output([ROOT / 'scripts/gq', 'resolve', 'ryzen'], text=True).strip()
+    remote = subprocess.run(['ssh', host, 'printf %s "$HOME"'], check=True, capture_output=True, text=True).stdout
     task = f'{remote}/{RYZEN_TASK}'
     staging = f'{task}/staging'
-    rig.run(['ssh', 'ryzen', f'mkdir -p {task}/repo/scripts/content/mesh3d {staging}/city-hearth/build; df -h ~ | tail -1'])
-    rig.run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'ryzen:{task}/repo/scripts/content/mesh3d/blender/'])
-    rig.run(['rsync', '-a', '--delete', f'{TILES}/', f'ryzen:{staging}/city-hearth/tiles/'])
+    rig.run(['ssh', host, f'mkdir -p {task}/repo/scripts/content/mesh3d {staging}/city-hearth/build; df -h ~ | tail -1'])
+    rig.run(['rsync', '-a', '--delete', '--exclude=__pycache__', f'{BLENDER_DIR}/', f'{host}:{task}/repo/scripts/content/mesh3d/blender/'])
+    rig.run(['rsync', '-a', '--delete', f'{TILES}/', f'{host}:{staging}/city-hearth/tiles/'])
     lines = ['set -e', f'cd {task}/repo']
     for item in items:
-        rig.run(['rsync', '-a', '--delete', f'{BUILD / item}/', f'ryzen:{staging}/city-hearth/build/{item}/'])
+        rig.run(['rsync', '-a', '--delete', f'{BUILD / item}/', f'{host}:{staging}/city-hearth/build/{item}/'])
         cfg_path = f'{staging}/city-hearth/build/{item}/atlas-config.json'
-        rig.run(['ssh', 'ryzen', f'cat > {cfg_path}'], input=json.dumps(atlas_config(item, staging), indent=1).encode())
+        rig.run(['ssh', host, f'cat > {cfg_path}'], input=json.dumps(atlas_config(item, staging), indent=1).encode())
         log = f'{staging}/city-hearth/build/{item}/bake.log'
         lines.append(f'{rig.RYZEN_BLENDER} -b --factory-startup -t {args.threads} -P scripts/content/mesh3d/blender/bake_atlas.py -- '
                      f'{cfg_path} {staging}/city-hearth/build/{item}/atlas > {log} 2>&1 || {{ tail -30 {log}; exit 1; }}')
         lines.append(f'grep ATLAS {log} | cut -c1-300')
-    rig.run(['ssh', 'ryzen', f'cat > {task}/bake.sh'], input=('\n'.join(lines) + '\n').encode())
-    rig.run([ROOT / 'scripts/gq', '--host', 'ryzen', 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
+    rig.run(['ssh', host, f'cat > {task}/bake.sh'], input=('\n'.join(lines) + '\n').encode())
+    rig.run([ROOT / 'scripts/gq', '--host', host, 'run', '--class', 'batch', '--threads', str(args.threads), '--mem', '8G',
              '--max', '60m', '--wait-max', '3600', '--name', 'city-hearth atlas bake', '--', 'bash', f'{task}/bake.sh'],
             env={**os.environ, 'GQ_OWNER': 'city-hearth'})
     for item in items:
-        rig.run(['rsync', '-a', '--delete', f'ryzen:{staging}/city-hearth/build/{item}/atlas/', f'{BUILD / item}/atlas/'])
+        rig.run(['rsync', '-a', '--delete', f'{host}:{staging}/city-hearth/build/{item}/atlas/', f'{BUILD / item}/atlas/'])
     return 0
 
 

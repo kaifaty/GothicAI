@@ -282,8 +282,9 @@ struct SocialConfig {
   std::unordered_map<uint32_t,SocialRole> guildRoles;
   std::unordered_map<uint32_t,DutyRole> dutyRoles;
   std::vector<std::string> merchantIds, innkeeperIds, productionStates, foodStates;
-  std::string talkState, mealState;
+  std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
+  bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
   bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
   bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat
   int32_t startGold        = 30;
@@ -366,7 +367,7 @@ struct SocialState {
   std::vector<uint32_t>               beliefBucket;// index in beliefBuckets or NoBeliefBucket
   std::vector<BeliefBucket>           beliefBuckets;
   std::vector<Task>                   tasks;
-  std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a returning resident
+  std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a resident or funds
   std::vector<PairedSession>          pairs;
   std::vector<uint32_t>               freePairs;
   std::unordered_map<uint32_t,SocialProposal> proposals;     // targetNpc -> incoming proposal

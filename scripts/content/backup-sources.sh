@@ -28,13 +28,14 @@ if [[ ! -d "$source_root" ]]; then
   echo "Source store is not a directory: $source_root" >&2
   exit 1
 fi
-ssh dev-ubuntu 'mkdir -p "$HOME/gothic-ai/content-backup/sources"'
+host="$("$script_dir/../gq" resolve dev-ubuntu)"
+ssh "$host" 'mkdir -p "$HOME/gothic-ai/content-backup/sources"'
 # No deletion: a newer or interrupted batch must not remove an older backup.
-rsync -a --checksum -- "$source_root/" 'dev-ubuntu:gothic-ai/content-backup/sources/'
+rsync -a --checksum -- "$source_root/" "$host:gothic-ai/content-backup/sources/"
 
 # Send the validator and registry over stdin, leaving no registry or helper
 # files on the remote host. The remote side uses the same validation code.
-python3 - "$script_dir/registry.py" "$registry" <<'PY' | ssh dev-ubuntu 'python3 -'
+python3 - "$script_dir/registry.py" "$registry" <<'PY' | ssh "$host" 'python3 -'
 import json
 from pathlib import Path
 import sys

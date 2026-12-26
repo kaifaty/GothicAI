@@ -123,6 +123,8 @@ Irdorat remains a separate world, there they sail on a ship. Degradability in th
 
 2026-12-26 — The ranged handoff checks the departing archer and requires exactly one impact before Society takes control. The scripted exchange reserves both participants against concurrent far strikes.
 
+2026-12-26 — [Seam matrix control](../reports/engine/2026-12-18-physics-streaming/stage-1.md#поправка-контроля-26-декабря-2026). The control box on the uncut mesh sank on internal edges and failed the return matrix on Linux. The control now uses the same edge filter as chunked terrain. Tolerances are unchanged.
+
 2026-12-25 — [Texture demand by cell and material](../reports/engine/2026-12-20-world-components/implementation.md#component-cell-demand) groups additions, removals and mip changes under one resource lock per batch.
 
 2026-12-25 — [Static draws and texture owners](../reports/engine/2026-12-20-world-components/implementation.md#component-texture-owners) reuse material lookups within batches and reduce queue updates when owners move or leave.

@@ -126,6 +126,22 @@ bool isDutyCandidate(const World& w, uint32_t npc, uint32_t& outPostPoint) {
       return true;
       }
     }
+  // Overlong working days need relief too, even without an explicit guard post.
+  if(w.offDutyState!=NoState && w.entryCount(npc)>0) {
+    const auto work = detail::cachedNeedIndex(w,w.socialIdx.needWork,"work");
+    if(work>=needCount(w)) return false;
+    unsigned minutes = 0;
+    for(uint32_t k=w.npcs.routineBegin[npc]; k<w.npcs.routineBegin[npc+1]; ++k) {
+      const auto st = w.routines.state[k];
+      if(!detail::fills(w,st,work) || w.routines.point[k]==NoPoint)
+        continue;
+      if(outPostPoint==NoPoint)
+        outPostPoint = w.routines.point[k];
+      const int span = int(w.routines.end[k])-int(w.routines.start[k]);
+      minutes += unsigned(span>0 ? span : span+1440);
+      }
+    return minutes>12*60;
+    }
   return false;
   }
 
@@ -327,8 +343,15 @@ bool payReward(Sim& sim, const Task& task) {
     const uint32_t from = slotOfResidentId(sim,task.giver);
     if(from>=gold.size())
       return false;
+    if(sim.world->config.social.strictEconomy && gold[from]<amount)
+      return false;
     amount = std::min(amount,gold[from]);
     gold[from] -= amount;
+    }
+  else if(sim.world->config.social.strictEconomy) {
+    if(sim.s.social.treasuryGold<amount)
+      return false;
+    sim.s.social.treasuryGold -= amount;
     }
   gold[to] += amount;
   return true;
@@ -455,6 +478,11 @@ bool passGossipBelief(Sim& sim, uint32_t fromNpc, uint32_t toNpc, uint8_t slotId
   return true;
   }
 
+// Keep a quarter of target stock available for individual meals.
+int32_t bulkThreshold(const SocialConfig& cfg) {
+  return 2+(cfg.strictEconomy ? cfg.merchantTargetFood/4 : 0);
+  }
+
 void payDutyShift(Sim& sim, uint32_t npc) {
   auto& ss = sim.s.social;
   const uint32_t dgIdx = ss.dutyGroupOf[npc];
@@ -467,7 +495,7 @@ void payDutyShift(Sim& sim, uint32_t npc) {
   const double frac = std::clamp(double(ss.dutyWorkSec[npc])/double(shiftSec),0.0,1.0);
   const int32_t wage = int32_t(std::lround(double(dg.payPerShift)*frac));
   ss.dutyWorkSec[npc] = 0;
-  if(wage>0) {
+  if(wage>0 && (!sim.world->config.social.strictEconomy || ss.treasuryGold>=wage)) {
     ss.gold[npc]     += wage;
     ss.treasuryGold  -= wage;
     ++ss.stats.shiftsPaid;
@@ -477,21 +505,30 @@ void payDutyShift(Sim& sim, uint32_t npc) {
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
-  // Soft restock merchants + gentle treasury sink on excess merchant gold.
+  // Tax merchant surpluses in both modes. Strict stores have no external supply.
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
     if(!isHumanActive(sim,i))
       continue;
     const auto role = SocialRole(ss.socialRole[i]);
+    if(cfg.strictEconomy) {
+      // Preserve two personal rations. Excess perishables spoil daily, tools wear weekly.
+      if(ss.foodStock[i]>2)
+        --ss.foodStock[i];
+      if((sim.s.now-sim.world->startTime())/DaySeconds%7==0 && ss.goodsStock[i]>0)
+        --ss.goodsStock[i];
+      }
     if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
       auto& stock = ss.merchantFood[i];
-      if(stock<cfg.merchantTargetFood)
+      if(cfg.strictEconomy && stock>cfg.merchantTargetFood)
+        --stock;
+      if(!cfg.strictEconomy && stock<cfg.merchantTargetFood)
         stock = std::min(cfg.merchantTargetFood,stock+std::max(4,(cfg.merchantTargetFood-stock)/2));
       if(ss.gold[i]>500) {
         const int32_t tax = (ss.gold[i]-500)/5;
         ss.gold[i]      -= tax;
         ss.treasuryGold += tax;
         }
-      } else if(role==SocialRole::Outlaw) {
+      } else if(!cfg.strictEconomy && role==SocialRole::Outlaw) {
       // Off-city outlaw income (hunting/raiding/foraging) so outlaws participate without city treasury.
       ss.gold[i] += cfg.outlawDailyPay;
       if(ss.foodStock[i]<2)
@@ -502,6 +539,9 @@ void runDailyMaintenance(Sim& sim) {
     // Prune expired TTL beliefs.
     purgeExpiredBeliefs(sim,i);
     }
+  // Taxes and trade can fund outstanding rewards even when nobody travels.
+  if(cfg.strictEconomy)
+    std::erase_if(ss.unpaidTasks,[&](uint32_t tid) { return payReward(sim,ss.tasks[tid]); });
   // Prune expired cooldowns.
   for(auto it=ss.pairCooldowns.begin(); it!=ss.pairCooldowns.end(); )
     it = it->second<=sim.s.now ? ss.pairCooldowns.erase(it) : std::next(it);
@@ -559,7 +599,7 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
     if(ss.foodStock[a]>0 && ss.foodStock[b]<16) {
       --ss.foodStock[a];
       ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
-      if(foodNeed<needCount(*sim.world))
+      if(!sim.world->config.social.strictEconomy && foodNeed<needCount(*sim.world))
         detail::adjustNeedLevel(sim,b,foodNeed,+0.45);
       upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,+6);
       upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-6);
@@ -670,7 +710,13 @@ void startActivePaired(Sim& sim, uint32_t pairId) {
   auto& ps = ss.pairs[pairId];
   ps.phase = PairedPhase::Active;
   ps.begin = detail::toSimTime(sim.s.now);
-  const Time dur = (ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) ? 20*60 : 2*60;
+  Time dur = 2*60;
+  if(ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) {
+    const auto& w = *sim.world;
+    const int speaker = detail::cachedTraitScale(w,ps.participants[0],w.socialIdx.scaleTalk,"talk")-w.config.middle;
+    const int listener = detail::cachedTraitScale(w,ps.participants[1],w.socialIdx.scaleTalk,"talk")-w.config.middle;
+    dur = 60*std::clamp(20+5*speaker+3*listener,5,40);
+    }
   ps.deadline = detail::toSimTime(sim.s.now+dur);
   const uint16_t talkState = detail::cachedSocialState(*sim.world,sim.world->socialIdx.talkState,
                                                        sim.world->config.social.talkState,sim.s.state[ps.participants[0]]);
@@ -761,7 +807,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       if(!merchantAvailable(sim,npc,target))
         return false;
       const int32_t price = foodPrice(sim,target);
-      if(ss.gold[npc]<price || ss.merchantFood[target]<2 || ss.foodStock[npc]>=15)
+      if(ss.gold[npc]<price || ss.merchantFood[target]<bulkThreshold(w.config.social) || ss.foodStock[npc]>=15)
         return false;
       recordLastAction(ss,npc,o.socialAction);
       ss.gold[npc]      -= price;
@@ -776,15 +822,17 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     case SocialAction::TradeSellGoods: {
       if(!merchantAvailable(sim,npc,target) || ss.goodsStock[npc]==0)
         return false;
-      recordLastAction(ss,npc,o.socialAction);
       const int32_t price = goodsPrice(sim,target);
+      if(w.config.social.strictEconomy && ss.gold[target]<price)
+        return false;
+      recordLastAction(ss,npc,o.socialAction);
       --ss.goodsStock[npc];
       ss.gold[npc] += price;
       if(ss.gold[target]>=price)
         ss.gold[target] -= price;
       else
         ss.treasuryGold -= price; // district trade clearing
-      ss.merchantFood[target] += 2;
+      ss.merchantFood[target] += 2; // The three-resource recipe converts one delivered good to two portions.
       upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+3,0);
       upsertRelation(sim,target,residentIdOf(sim,npc),4,+3,+3,0);
       ++ss.stats.tradesGoods;
@@ -1130,6 +1178,10 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
           if(g>INT32_MAX || f>16) { reject(PatchRejectReason::InvalidArgs); return false; }
           return true;
           };
+        if(external && sim.world->config.social.strictEconomy) {
+          reject(PatchRejectReason::InvalidArgs);
+          continue;
+          }
         if(!validBalance(p.npc,gold,food) || (!external && !validBalance(p.otherNpc,-gold,-food)))
           continue;
         ss.gold[p.npc] += p.goldDelta;
@@ -1323,10 +1375,11 @@ void resetSocial(Sim& sim, uint64_t /*seed*/) {
     ss.dutyGroupOf[c.npc] = found;
     }
 
-  // Fit shiftHours to a divisor of 24 with (24 / shiftHours) <= memberCount so no shift phase is left unstaffed.
+  // Share continuous coverage when there is relief. A lone worker cannot
+  // cover 24 hours: use the configured shift and leave the vacancy visible.
   for(auto& dg:ss.dutyGroups) {
     uint8_t h = std::max<uint8_t>(1u,dg.shiftHours);
-    while(h<24 && (24u%h!=0 || (24u/h)>dg.memberCount))
+    while(h<24 && !(dg.memberCount==1 && w.offDutyState!=NoState) && (24u%h!=0 || (24u/h)>dg.memberCount))
       ++h;
     dg.shiftHours = h;
     const uint8_t phases = std::max<uint8_t>(1u,uint8_t(24u/h));
@@ -1429,8 +1482,11 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
   const auto& w = *sim.world;
   const size_t workNeed = cachedNeedIndex(w,w.socialIdx.needWork,"work");
   const size_t foodNeed = cachedNeedIndex(w,w.socialIdx.needFood,"food");
-  // Other food-filling segments (e.g. cooking) still consume stock on exit.
-  if(foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
+  // Foraging consumes the gathered food in place and earns no wage.
+  if(state!=NoState && state==w.forageState)
+    return;
+  // Legacy cooking consumes stock on exit. Strict rations are charged on arrival.
+  if(!w.config.social.strictEconomy && foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
      durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0)
     --ss.foodStock[npc];
   if(workNeed<needCount(w) && state!=NoState && fills(w,state,workNeed)) {
@@ -1444,7 +1500,11 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
     // Produce goods/income on meaningful work blocks (>= 30 min).
     if(durationSec>=30*60) {
       const auto role = SocialRole(ss.socialRole[npc]);
-      if(role==SocialRole::Producer) {
+      const auto& cfg = w.config.social;
+      // Poor residents can take production work without changing their permanent role.
+      const bool labor = cfg.strictEconomy && ss.gold[npc]<cfg.baseMealPrice &&
+                         matchesAny(w.stateNames[state],cfg.productionStates);
+      if(role==SocialRole::Producer || labor) {
         if(ss.goodsStock[npc]<16)
           ++ss.goodsStock[npc];
         const bool isFoodProd = (w.socialIdx.ready && state<w.socialIdx.stateIsFoodProd.size())
@@ -1452,9 +1512,13 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
                                 : matchesAny(w.stateNames[state],w.config.social.foodStates);
         if(isFoodProd && ss.foodStock[npc]<16)
           ++ss.foodStock[npc];
-        } else if(role==SocialRole::Citizen || (role==SocialRole::Salaried && ss.dutyGroupOf[npc]==NoDutyGroup)) {
+        } else if((role==SocialRole::Citizen || role==SocialRole::Salaried) && ss.dutyGroupOf[npc]==NoDutyGroup) {
         const int32_t earn = std::max<int32_t>(4,int32_t(durationSec/600));
-        ss.gold[npc] += earn;
+        if(!cfg.strictEconomy || ss.treasuryGold>=earn) {
+          if(cfg.strictEconomy)
+            ss.treasuryGold -= earn;
+          ss.gold[npc] += earn;
+          }
         }
       }
     }
@@ -1513,8 +1577,23 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
     const auto& dg = ss.dutyGroups[ss.dutyGroupOf[npc]];
     const Time span = Time(std::max<uint8_t>(1u,dg.shiftHours))*3600;
     if(isShiftBoundary(sim.s.now,span) && sim.s.now>ss.dutyLastTick[npc]) {
-      const size_t workNeed = cachedNeedIndex(*sim.world,sim.world->socialIdx.needWork,"work");
-      if(workNeed<needCount(*sim.world) && sim.s.state[npc]!=NoState && !moving(sim.s,npc) &&
+      // The authored post lasts all day. Start the effective routine at
+      // relief, even if the underlying entry index has not changed.
+      const auto& w = *sim.world;
+      const auto e = sim.s.entry[npc];
+      const size_t workNeed = cachedNeedIndex(w,w.socialIdx.needWork,"work");
+      if(w.offDutyState!=NoState && e!=NoEntry && workNeed<needCount(w) &&
+         fills(w,w.routines.state[w.entryIndex(npc,e)],workNeed) &&
+         isOnDutyShift(sim,npc,sim.s.now)!=isOnDutyShift(sim,npc,sim.s.now-1)) {
+        const auto st = entryState(sim,npc,e);
+        emit(sim,EventKind::RoutineEntry,npc,0,st,entryPoint(sim,npc,e));
+        if(sim.s.mode[npc]==uint8_t(Mode::Routine) && sim.s.stateEntry[npc]==e) {
+          setState(sim,npc,st,ActivityReason::Entry,moving(sim.s,npc) ? NoPoint : sim.s.place[npc]);
+          if(!moving(sim.s,npc))
+            follow(sim,npc);
+          }
+        }
+      if(workNeed<needCount(w) && sim.s.state[npc]!=NoState && sim.s.state[npc]!=w.forageState && !moving(sim.s,npc) &&
          fills(*sim.world,sim.s.state[npc],workNeed) &&
          isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
         const Time since = std::max<Time>(std::max<Time>(Time(sim.s.stateStart[npc]),Time(ss.dutyLastTick[npc])),
@@ -1534,6 +1613,19 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
       pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
       }
     }
+  }
+
+static bool socialAnchor(const Sim& sim, uint32_t npc) {
+  const auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
+  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
+  if(w.offDutyState!=NoState)
+    return eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor);
+  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
+                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
+                         ss.dutyGroupOf[npc]==NoDutyGroup);
+  return anchored;
   }
 
 bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
@@ -1559,11 +1651,7 @@ bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   b.mask.resize(at+K,0);
 
   const auto& w = *sim.world;
-  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
-  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
-  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
-                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
-                         ss.dutyGroupOf[npc]==NoDutyGroup);
+  const bool anchored = socialAnchor(sim,npc);
   const size_t socIdx = cachedNeedIndex(w,w.socialIdx.needSocial,"social");
   const bool socCrit  = socIdx<needCount(w) && needLevel(sim,npc,socIdx)<=w.config.needs.critical[socIdx];
   const bool mayAccept = !anchored || prop.action==SocialAction::ShiftHandoff ||
@@ -1600,23 +1688,25 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   const auto& w = *sim.world;
   const auto& cfg = w.config.social;
   const size_t K = b.stride;
-  // Respect K=32 guaranteed quotas while preserving any option that fills a critical need!
+  // Reserve one legal option per critical need first, then per low need. A row
+  // crowded with several beds or chairs must still leave room for a meal.
   const size_t maxObjWithRoutine = std::min<size_t>(11,K);
   if(count>maxObjWithRoutine) {
-    uint64_t critMask = 0;
-    for(size_t k=0; k<needCount(w) && k<64; ++k)
-      if(needLevel(sim,npc,k)<=w.config.needs.critical[k])
-        critMask |= uint64_t(1)<<k;
-    if(critMask!=0) {
-      size_t write = 1;
-      for(size_t j=1; j<count; ++j) {
+    size_t write = 1;
+    uint64_t covered = 0;
+    for(int zone=2; zone>=1; --zone) {
+      uint64_t wanted = 0;
+      for(size_t k=0; k<needCount(w) && k<64; ++k)
+        if(getNeedZone(sim.s,needCount(w),npc,k)>=zone)
+          wanted |= uint64_t(1)<<k;
+      for(size_t j=write; j<count && (wanted & ~covered)!=0; ++j) {
         const auto st = b.menu[rowAt+j].state;
-        const bool fillsCrit = b.mask[rowAt+j]!=0 && st<w.stateFillMask.size() && (w.stateFillMask[st] & critMask)!=0;
-        if(fillsCrit) {
-          if(j!=write) { std::swap(b.menu[rowAt+j],b.menu[rowAt+write]); std::swap(b.mask[rowAt+j],b.mask[rowAt+write]); }
-          critMask &= ~w.stateFillMask[st];
-          ++write;
-          }
+        if(!b.mask[rowAt+j] || st>=w.stateFillMask.size() || !(w.stateFillMask[st] & wanted & ~covered))
+          continue;
+        covered |= w.stateFillMask[st];
+        std::swap(b.menu[rowAt+j],b.menu[rowAt+write]);
+        std::swap(b.mask[rowAt+j],b.mask[rowAt+write]);
+        ++write;
         }
       }
     for(size_t j=maxObjWithRoutine; j<count; ++j)
@@ -1673,31 +1763,39 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   scanG(originG);
   for(uint32_t e=w.edgeBegin[originG]; e<w.edgeBegin[originG+1] && candNpcs.size()<48; ++e)
     scanG(w.edgeTo[e]);
-  // 3. O(1) bounded local BFS (<= 24 graph nodes, <= 4 hubs) for nearby merchants/innkeepers — never O(M^2)!
+  // 3. A bounded search for shops and company. Only sparse areas need a
+  // larger radius to reach the next inhabited cluster.
   size_t merchFound = 0;
   for(uint32_t c:candNpcs) {
     const auto role = SocialRole(ss.socialRole[c]);
     if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) ++merchFound;
     }
-  if(merchFound<4 && originG<ss.atPointHead.size()) {
-    uint32_t q[24]; size_t qh = 0, qt = 0, visited = 0;
+  const bool seeksCompany = socialNeed<needCount(w) && (curSocial<w.config.needs.low[socialNeed] ||
+                            (!anchored && candNpcs.size()<4 && curSocial<0.75));
+  if((merchFound<4 || seeksCompany) && originG<ss.atPointHead.size()) {
+    uint32_t q[512]; size_t qh = 0, qt = 0, visited = 0;
     q[qt++] = originG;
-    while(qh<qt && merchFound<4 && visited<64) {
+    // A crowded point can still leave a critical need unmet when everyone
+    // nearby is busy or asleep. Search the wider area in that case too.
+    const size_t budget = seeksCompany ? (socCrit || candNpcs.size()<3 ? 512u : 48u) : 24u;
+    while(qh<qt && (merchFound<4 || seeksCompany) && visited<budget) {
       const uint32_t g = q[qh++];
-      for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1] && qt<24 && merchFound<4 && visited<64; ++e) {
+      for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1] && qt<budget && (merchFound<4 || seeksCompany) && visited<budget; ++e) {
         const uint32_t nb = w.edgeTo[e];
         bool seen = false;
         for(size_t k=0; k<qt; ++k) if(q[k]==nb) { seen = true; break; }
         if(!seen) {
           q[qt++] = nb;
           ss.forEachAtPoint(nb,[&](uint32_t p) {
-            if(++visited>64 || merchFound>=4)
+            if(++visited>budget || (merchFound>=4 && !seeksCompany))
               return false;
             const auto role = SocialRole(ss.socialRole[p]);
             if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
               const size_t before = candNpcs.size();
               addCand(p);
               if(candNpcs.size()>before) ++merchFound;
+              } else if(seeksCompany && candNpcs.size()<48) {
+              addCand(p);
               }
             return true;
             });
@@ -1723,6 +1821,41 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     }
 
+  // A local resident only rules out a longer visit if the same chat would
+  // actually be offered below. A sleeping neighbour or full group cannot help.
+  const auto chatAction = [&](uint32_t other, Time travel) {
+    if((anchored && !socCrit) || isAsleep(sim,other) || onCooldown(sim,npc,other))
+      return SocialAction::None;
+    const auto pair = ss.pairOf[other];
+    if(pair!=NoPair) {
+      if(pair<ss.pairs.size()) {
+        const auto& ps = ss.pairs[pair];
+        if((ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) &&
+           ps.phase==PairedPhase::Active && ps.count<MaxGroupChat && sim.s.now+travel<ps.deadline)
+          return SocialAction::JoinChat;
+        }
+      return SocialAction::None;
+      }
+    if(!canRespondSocial(sim,other) || relationAffinity(sim,npc,residentIdOf(sim,other))<=-40)
+      return SocialAction::None;
+    // Visitors have a goal state, not a local shift schedule. Preserve their
+    // short-range proposals and let the recipient decide on arrival.
+    const bool canChat = (other>=w.npcs.size() && travel<=15*60) || !socialAnchor(sim,other) ||
+                         (ss.dutyGroupOf[other]!=NoDutyGroup && !isOnDutyShift(sim,other,sim.s.now+travel)) ||
+                         (socialNeed<needCount(w) && getNeedZone(sim.s,needCount(w),other,socialNeed)==2);
+    return canChat ? SocialAction::Chat : SocialAction::None;
+    };
+  Time chatRange = std::min<Time>(cfg.chatRangeSec,15*60);
+  if(seeksCompany) {
+    chatRange = cfg.chatRangeSec;
+    for(uint32_t other:candNpcs) {
+      const auto tr = walkTimeBetween(sim,npc,origin,predictedPoint(sim,other));
+      if(tr>=0 && tr+ahead<=w.config.decisions.travelLimit && chatAction(other,tr+ahead)!=SocialAction::None) {
+        chatRange = std::min<Time>(chatRange,w.config.decisions.travelLimit);
+        break;
+        }
+      }
+    }
   for(uint32_t other:candNpcs) {
     if(socialUsed>=8)
       break;
@@ -1737,36 +1870,18 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const auto* rel = findRelation(sim,npc,otherRes);
     const int8_t aff = relationAffinity(sim,npc,otherRes);
     const bool respOk = canRespondSocial(sim,other);
-
-    // JoinChat if other is in an active Chat group with space (< 4).
-    if(ss.pairOf[other]!=NoPair && ss.pairOf[other]<ss.pairs.size()) {
-      const auto& ps = ss.pairs[ss.pairOf[other]];
-      if((ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) &&
-         ps.phase==PairedPhase::Active && ps.count<MaxGroupChat &&
-         totalTr<=cfg.chatRangeSec && !onCooldown(sim,npc,other) && (!anchored || socCrit)) {
-        Option o;
-        o.type         = OptionType::Social;
-        o.socialAction = SocialAction::JoinChat;
-        o.targetNpc    = other;
-        o.point        = ps.point;
-        o.state        = talkState;
-        o.travel       = totalTr;
-        pushOpt(o,true,socialUsed,8);
-        continue;
-        }
-      }
-
-    // Chat (bilateral) if target can respond, is free, and within chatRangeSec.
-    if(respOk && ss.pairOf[other]==NoPair && !onCooldown(sim,npc,other) && totalTr<=cfg.chatRangeSec &&
-       (!anchored || socCrit) && aff>-40) {
+    const auto chat = totalTr<=chatRange ? chatAction(other,totalTr) : SocialAction::None;
+    if(chat!=SocialAction::None) {
       Option o;
       o.type         = OptionType::Social;
-      o.socialAction = SocialAction::Chat;
+      o.socialAction = chat;
       o.targetNpc    = other;
-      o.point        = targetPt;
+      o.point        = chat==SocialAction::JoinChat ? ss.pairs[ss.pairOf[other]].point : targetPt;
       o.state        = talkState;
       o.travel       = totalTr;
       pushOpt(o,true,socialUsed,8);
+      if(chat==SocialAction::JoinChat)
+        continue;
       }
 
     // Gossip if we hold a fresh belief that target does not know yet.
@@ -1883,7 +1998,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     // Buy food stock (free hours).
     const int32_t fp = foodPrice(sim,other);
-    if(!anchored && ss.gold[npc]>=fp && mStock>=2 && ss.foodStock[npc]<4) {
+    if(!anchored && ss.gold[npc]>=fp && mStock>=bulkThreshold(cfg) && ss.foodStock[npc]<4) {
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeBuyFood;
@@ -1898,6 +2013,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     // Sell goods stock (producers converting goods -> gold!).
     if(!anchored && ss.goodsStock[npc]>0) {
       const int32_t gp = goodsPrice(sim,other);
+      if(cfg.strictEconomy && ss.gold[other]<gp)
+        continue;
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeSellGoods;

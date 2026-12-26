@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SSH=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "${RYZEN_HOST:-ryzen}")
+SSH=(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "${RYZEN_HOST:-$("$ROOT/scripts/gq" resolve ryzen)}")
 
 usage() {
   echo 'Usage: scripts/ryzen-janitor.sh install|uninstall|status|run [--dry-run]|du' >&2

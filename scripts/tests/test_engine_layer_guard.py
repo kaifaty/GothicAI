@@ -201,8 +201,10 @@ def test_unsupported_glob_fails(tmp_path, glob):
     ("[ 9] /build/libgothic-base-runtime.a[5](sha256.cpp.o)\n", ""),
     ("libgothic-base-runtime.a(programdata.cpp.o)\n",
      "gothic-base-runtime(programdata.cpp.o) from common/programdata.cpp belongs to import, not platform"),
+    ("libgothic-base-runtime.a(sha256.cpp.o)\nlibgothic-rpg-runtime.a(outputunits.cpp.o)\n",
+     "gothic-rpg-runtime(outputunits.cpp.o) from common/outputunits.cpp belongs to rpg, not platform"),
     ("# Object files:\n[ 1] unrelated.cpp.o\n", "no mixed runtime objects found"),
-], ids=["gnu-platform", "ld64-platform", "gothic-object", "no-runtime-objects"])
+], ids=["gnu-platform", "ld64-platform", "gothic-object", "rpg-reader", "no-runtime-objects"])
 def test_platform_link_map(tmp_path, link_map, error):
     directory = tmp_path / "with space"
     directory.mkdir()
@@ -211,6 +213,7 @@ def test_platform_link_map(tmp_path, link_map, error):
     inputs = directory / "inputs.cmake"
     inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
                       "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.o|common/sha256.cpp;"
+                      "gothic-rpg-runtime|outputunits.cpp.o|common/outputunits.cpp;"
                       "gothic-base-runtime|programdata.cpp.o|common/programdata.cpp]==])\n")
     result = subprocess.run(["cmake", f"-DPLATFORM_MAP={map_file}", f"-DPLATFORM_INPUTS={inputs}",
                              "-P", str(PLATFORM_MAP)], capture_output=True, text=True)
@@ -254,9 +257,11 @@ def test_island_link_map(tmp_path, link_map, error):
     ("Loaded C:\\build with space\\gothic-base-runtime.lib(common\\sha256.cpp.obj)", ""),
     ("Loaded gothic-base-runtime.lib(programdata.cpp.obj)",
      "gothic-base-runtime(programdata.cpp.obj) from common/programdata.cpp belongs to import, not platform"),
+    ("Loaded gothic-import-runtime.lib(questclosuredata.cpp.obj)",
+     "gothic-import-runtime(questclosuredata.cpp.obj) from common/game/definitions/questclosuredata.cpp belongs to import"),
     ("Loaded gothic-video-runtime.lib(unknown.cpp.obj)", "unknown mixed runtime object"),
     ("", "no mixed runtime objects found"),
-], ids=["platform", "gothic-object", "unknown-object", "no-runtime-objects"])
+], ids=["platform", "gothic-object", "import-reader", "unknown-object", "no-runtime-objects"])
 def test_msvc_link_map(tmp_path, target, allowed, record, error):
     # /MAP symbols, references, discarded/folded COMDATs and searched libraries
     # cannot stand in for extraction records, even when they name a known member.
@@ -273,6 +278,7 @@ def test_msvc_link_map(tmp_path, target, allowed, record, error):
     inputs = tmp_path / "inputs.cmake"
     inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
                       "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.obj|common/sha256.cpp;"
+                      "gothic-import-runtime|questclosuredata.cpp.obj|common/game/definitions/questclosuredata.cpp;"
                       "gothic-base-runtime|programdata.cpp.obj|common/programdata.cpp]==])\n")
     result = subprocess.run(["cmake", f"-DPLATFORM_MAP={map_file}", f"-DPLATFORM_INPUTS={inputs}",
                              "-DPLATFORM_MAP_FORMAT=MSVC", f"-DPLATFORM_TARGET={target}",

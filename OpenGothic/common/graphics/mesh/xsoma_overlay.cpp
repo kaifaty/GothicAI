@@ -254,6 +254,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
       } else {
       evalFk(*skel, numBones, pos, bones.composedLocal, bones.tr);
       skeletonDirty = false;
+      shadowDirty   = true;
       preIkPos      = pos;
       preIkTick     = lastTick;
       preIkHasClamp = false;
@@ -387,6 +388,7 @@ void XsomaPose::evaluateOverlays(const OverlayInput* overlays, size_t count, uin
     } else {
     evalFk(*skel, numBones, pos, bones.composedLocal, bones.tr);
     skeletonDirty = false;
+    shadowDirty   = true;
     preIkPos      = pos;
     preIkTick     = lastTick;
     preIkHasClamp = false;

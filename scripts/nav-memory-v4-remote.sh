@@ -5,20 +5,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 stage="${1:?Usage: nav-memory-v4-remote.sh build|bake|measure|evaluate|safety|cleanup}"
 case "$stage" in build|bake|measure|evaluate|safety|cleanup) ;; *) echo "Unknown phase: $stage" >&2; exit 2;; esac
 export GQ_OWNER=nav-memory-v4
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-memory-v4" "$HOME"')"
-ssh ryzen "TASK='$task' bash -s" <<'PREPARE'
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-memory-v4" "$HOME"')"
+ssh "$queue_host" "TASK='$task' bash -s" <<'PREPARE'
 set -euo pipefail
 df -h "$HOME"
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 20*1024**3, "Less than 20 GiB free"'
 mkdir -p "$TASK/source" "$TASK/input"
 PREPARE
-ssh ryzen "mkdir -p '$task/source/scripts'"
-rsync -rt --no-links "$ROOT/scripts/nav_job.py" "ryzen:$task/source/scripts/"
+ssh "$queue_host" "mkdir -p '$task/source/scripts'"
+rsync -rt --no-links "$ROOT/scripts/nav_job.py" "$queue_host:$task/source/scripts/"
 if [[ "$stage" != cleanup ]]; then
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
-  rsync -a --ignore-existing "$ROOT/server/src/gothic_ai/gamedata/places.json" "ryzen:$task/input/"
-  ssh ryzen "TASK='$task' bash -s" <<'INPUT'
+    "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  rsync -a --ignore-existing "$ROOT/server/src/gothic_ai/gamedata/places.json" "$queue_host:$task/input/"
+  ssh "$queue_host" "TASK='$task' bash -s" <<'INPUT'
 set -euo pipefail
 # Foreign experiment directories are sources only. Freeze copies in this task.
 copy_input() {
@@ -34,7 +35,7 @@ copy_input "$HOME/gothic-ai/nav-teacher-v3/input/save.sav" "$TASK/input/save.sav
 copy_input "$HOME/gothic-ai/nav-teacher-v3/input/accepted-links.txt" "$TASK/input/accepted-links.txt"
 INPUT
 fi
-ssh ryzen "cat > '$task/phase.sh'" <<'PHASE'
+ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"
