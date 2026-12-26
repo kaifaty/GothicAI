@@ -295,7 +295,8 @@ class ModHost final {
                                        ContentRegistry& registry,
                                        bool registerGothicStockBase,
                                        std::vector<std::string>& warnings,
-                                       std::string& error);
+                                       std::string& error,
+                                       ReloadRecord* record = nullptr);
 
     // Callers may pre-populate `registry` with stock items (`registerStockItem`) before calling.
     bool loadFromDirectory(const std::filesystem::path& modsRoot,
@@ -401,6 +402,9 @@ class ModHost final {
                     std::vector<std::string>& warnings,
                     std::string& report,
                     bool* requiresFullReload = nullptr);
+    // Runs the same steps as reloadData() up to the point of applying them, then drops the result.
+    // Data, runtime ids, scripts and ModState of the session stay as they were.
+    ReloadPreview previewReload(const ContentRegistry& registry, const std::filesystem::path& modsRoot);
     void setOnScriptsReloaded(std::function<void()> cb) { scriptsReloadedCb = std::move(cb); }
 
     // Runtime entry points.
@@ -567,6 +571,11 @@ class ModHost final {
                           std::vector<std::string>& warnings,
                           std::string& error);
     void closeModLua(ModRuntime& mod);
+    struct ReloadPlan;
+    // `collectAll` goes on after the first rejection, to name every edit that stands in the way.
+    bool prepareReload(const ContentRegistry& registry, const std::filesystem::path& modsRoot,
+                       std::vector<std::string>& warnings, ReloadPlan& plan, bool collectAll);
+    std::vector<ReloadFile> explainReload(const std::filesystem::path& modsRoot, const ReloadPlan& plan) const;
     struct ComponentFrame;
     ComponentFrame* componentFrame = nullptr;
     void bindComponents(ModRuntime& mod, lua_State* L);
@@ -651,6 +660,9 @@ class ModHost final {
     std::string                               activeAiPackRel;
     std::vector<ModManifest>                  orderedManifests;
     std::vector<std::unique_ptr<ModRuntime>>  mods;
+    std::vector<ReloadSource>                 loadedSources;  // manifests, data, ui and patches of the live registry
+    std::filesystem::file_time_type           dataLoadedAt{};
+    std::filesystem::file_time_type           assetsLoadedAt{};
     ModStateStore                             state;
     Watchdog                                  watchdog;
     uint32_t                                  fastFlags       = 0;

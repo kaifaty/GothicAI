@@ -230,6 +230,7 @@ jobs:
             gothic-modkit-status-contract \
             gothic-modkit-assets-contract \
             gothic-modkit-patches-contract \
+            gothic-modkit-m6c-contract \
             gothic-bodyimpact-contract \
             gothic-healing-contract \
             gothic-meleestamina-contract \
@@ -365,6 +366,7 @@ jobs:
             gothic-modkit-status-contract
             gothic-modkit-assets-contract
             gothic-modkit-patches-contract
+            gothic-modkit-m6c-contract
             gothic-bodyimpact-contract
             gothic-healing-contract
             gothic-meleestamina-contract

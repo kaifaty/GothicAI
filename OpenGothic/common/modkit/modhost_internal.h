@@ -50,6 +50,7 @@ struct ModHost::ModRuntime final {
   IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t> timerHeap;
   std::unordered_map<uint64_t, TimerRecord>         timerRecords;
   ModHost*                                          host             = nullptr;
+  std::vector<ReloadSource>                         sources;         // scripts in load order; the last one failed, if any
   };
 
 namespace detail {
@@ -256,6 +257,11 @@ inline std::string popLuaError(lua_State* L, int status = LUA_ERRRUN) {
   lua_pop(L, 1);
   return out;
   }
+
+inline size_t sourceHash(std::string_view text) noexcept { return std::hash<std::string_view>{}(text); }
+
+// Adds the entities whose reload-compared fields were patched since `from`.
+void notePatches(const std::vector<PatchProvenanceRecord>& history, size_t from, std::vector<ReloadDefinition>& out);
 
 template<class T>
 struct ScopeValue final {

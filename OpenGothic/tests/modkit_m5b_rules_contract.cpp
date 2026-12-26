@@ -1552,11 +1552,18 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
 
     const auto path = gameDir / "data" / "rules.json";
     writeTextFile(path, R"({"rules":{"trade":{"currency_item":"missing"}}})");
+    std::string preview;
+    CHECK(session->previewModReload(preview));
+    CHECK(preview.find("[blocks] fix: m5b_game/data/rules.json (changed)") != std::string::npos);
+    CHECK(rules->goldItemId() == currency && rules->lockPickId() == pick);
     CHECK(!session->reloadModData(report));
+    CHECK(preview.find("Loader: " + report) != std::string::npos);
     CHECK(report.find("trade.currency_item") != std::string::npos && report.find("missing") != std::string::npos);
     CHECK(rules->goldItemId() == currency && rules->lockPickId() == pick);
 
     writeTextFile(path, R"({"rules":{"id":"m5b_game:rules"}})");
+    CHECK(session->previewModReload(preview) && preview.find("would be accepted") != std::string::npos);
+    CHECK(rules->goldItemId() == currency && rules->currencyName() == "Crowns");
     CHECK(session->reloadModData(report));
     CHECK(rules->goldItemId() == size_t(-1) && rules->lockPickId() == 0);
     CHECK(rules->currencyName().empty());

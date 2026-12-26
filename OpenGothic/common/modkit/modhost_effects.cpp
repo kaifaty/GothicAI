@@ -357,12 +357,14 @@ bool ModHost::loadModScripts(ModRuntime& mod, const std::filesystem::path& modRo
   opts.debugLevel        = 1;
 
   for(const auto& scriptPath : scripts) {
+    std::error_code ec;
+    const auto rel = std::filesystem::relative(scriptPath, modRoot, ec).generic_string();
+    mod.sources.push_back(ReloadSource{mod.manifest.id, rel, scriptPath, 0, {}, {}});
     std::string source;
     if(!readScriptFile(scriptPath, source, error))
       return false;
+    mod.sources.back().hash = detail::sourceHash(source);
     const std::string bytecode = Luau::compile(source, opts);
-    std::error_code ec;
-    const auto rel = std::filesystem::relative(scriptPath, modRoot, ec).generic_string();
     const std::string chunkName = "@" + mod.manifest.id + "/" + (rel.empty() ? scriptPath.filename().generic_string() : rel);
     if(luau_load(mod.L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
       error = "Failed to load " + chunkName + ": " + popLuaError(mod.L);
