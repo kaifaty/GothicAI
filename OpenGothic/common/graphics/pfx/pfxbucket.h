@@ -10,6 +10,7 @@
 #include "graphics/lightgroup.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
+#include "graphics/pfx/pfxslots.h"
 #include "graphics/pfx/pfxmotion.h"
 #include "resources.h"
 
@@ -174,6 +175,7 @@ class PfxBucket {
 
       size_t        offset    = 0;
       size_t        count     = 0;
+      PfxSlots::Births births; // where the next particle is born
 
       Tempest::Vec3 pos       = {};
       float         flicker   = 1.f;  // the emitter's brightness this frame (ImplEmitter::flicker)
@@ -222,6 +224,7 @@ class PfxBucket {
     void                        setTextureDemand(ImplEmitter& emitter, bool active);
 
     size_t                      allocBlock();
+    void                        releaseEmitter(ImplEmitter& e);
     void                        freeBlock(size_t& s);
 
     static float                randf();
@@ -231,7 +234,7 @@ class PfxBucket {
     Block&                      getBlock(PfxSlot&     emitter);
 
     void                        init     (Block& block, ImplEmitter& emitter, size_t particle);
-    void                        finalize (size_t particle);
+    void                        finalize (Block& block, size_t particle);
     void                        tick     (Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt);
     void                        tickTrail(ParState& ps, ImplEmitter& emitter, uint64_t dt);
 
@@ -261,6 +264,8 @@ class PfxBucket {
     std::vector<ParState>       particles;
     std::vector<ImplEmitter>    impl;
     std::vector<Block>          block;
+    PfxSlots::Lowest            freeEmitters;
+    PfxSlots::Lowest            freeBlocks;
     std::vector<LightGroup::Near> scratchNearLights;
     bool                        forceUpdate[Resources::MaxFramesInFlight] = {};
     uint32_t                    dirtyGpuMask        = (1u << Resources::MaxFramesInFlight) - 1u;

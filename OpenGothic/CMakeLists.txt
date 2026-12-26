@@ -537,6 +537,11 @@ if(UNIX)
   add_executable(gothic-vsm-grid-test EXCLUDE_FROM_ALL tests/vsm_grid_test.cpp)
   target_link_libraries(gothic-vsm-grid-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-vsm-grid-test PRIVATE -Wall -Wconversion -Werror)
+  # The renderer's CPU lookups (graphics/lightgrid.h, grass/grassbend.h, pfx/pfxslots.h) against the plain code they
+  # replaced, and no allocations; CPU only.
+  add_executable(gothic-render-lookup-contract EXCLUDE_FROM_ALL tests/render_lookup_contract.cpp)
+  target_link_libraries(gothic-render-lookup-contract PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-render-lookup-contract PRIVATE -Wall -Wconversion -Werror)
   # Who gets ray tracing by default (graphics/raytracingrule): the device table and who decides over it; CPU only.
   add_executable(gothic-raytracing-rule-test EXCLUDE_FROM_ALL tests/raytracing_rule_test.cpp)
   target_link_libraries(gothic-raytracing-rule-test PRIVATE OpenGothic AiBridge)

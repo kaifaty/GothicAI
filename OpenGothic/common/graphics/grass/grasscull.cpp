@@ -16,18 +16,6 @@ using namespace Tempest;
 
 namespace {
 
-struct CullDraw {
-  Vec4     origin, shape;
-  uint32_t cell, kind;
-  uint32_t pad[2] = {};
-  };
-static_assert(sizeof(CullDraw)==48);
-
-struct CullBlock {
-  uint32_t draw, first, count, pad = 0;
-  };
-static_assert(sizeof(CullBlock)==16);
-
 void reserveBuffer(StorageBuffer& buffer, BufferHeap heap, size_t bytes) {
   if(buffer.byteSize()>=bytes)
     return;
@@ -142,10 +130,14 @@ void GrassField::cull(Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d&
   const uint32_t pack = last.pack;
   const uint32_t spanStride = pack==1 ? 2u : 3u;
   const uint32_t lanes = uint32_t(shaders.grassCull.workGroupSize().x);
-  std::vector<const StorageBuffer*> cellBuffers;
-  std::vector<CullDraw> drawData;
-  std::vector<CullBlock> blocks;
-  std::vector<std::array<uint32_t,2>> windows;
+  auto& cellBuffers = cullCells;
+  auto& drawData    = cullDraws;
+  auto& blocks      = cullBlocks;
+  auto& windows     = cullWindows;
+  cellBuffers.clear();
+  drawData.clear();
+  blocks.clear();
+  windows.clear();
   drawData.reserve(draws.size());
   windows.reserve(draws.size());
   uint32_t windowStart = 0;
@@ -179,7 +171,7 @@ void GrassField::cull(Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d&
     if(!frame.cells.isEmpty())
       Resources::recycle(std::move(frame.cells));
     frame.cells     = device.descriptors(cellBuffers);
-    frame.cellBufs  = std::move(cellBuffers);
+    frame.cellBufs  = cellBuffers;
     frame.cellEpoch = cellEpoch;
     }
   reserveBuffer(frame.draws,   BufferHeap::Upload, drawData.size()*sizeof(CullDraw));

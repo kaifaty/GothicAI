@@ -26,6 +26,7 @@ PfxObjects::~PfxObjects() {
   // the landings' emitters live in the buckets
   landings.clear();
   // Buckets release demand through their ParticleFx declarations.
+  bucketOf.clear();
   bucket.clear();
   }
 
@@ -123,9 +124,8 @@ void PfxObjects::buildAllSsbo(bool parallel) {
 
 void PfxObjects::syncAutoHaze() {
   if(!world.elementalField().empty()) {
-    std::vector<ElementalField::FireLight> fireLights;
-    world.elementalField().collectFireLights(fireLights, float(now) * 0.001f, 8u);
-    for(const auto& fl : fireLights)
+    world.elementalField().collectFireLights(elemFires, float(now) * 0.001f, 8u);
+    for(const auto& fl : elemFires)
       autoHazeCandidates.push_back({fl.pos, FireHaze::Scale::Large});
     }
   autoHazeLastCandCount     = uint32_t(autoHazeCandidates.size());
@@ -215,6 +215,7 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
   bool erased = false;
   for(auto i=bucket.begin(), end = bucket.end(); i!=end; ) {
     if(i->isEmpty()) {
+      bucketOf.erase(&i->decl);
       i = bucket.erase(i);
       erased = true;
       } else {
@@ -519,10 +520,10 @@ FireHaze::Stats PfxObjects::fireHazeStats(uint8_t fId) const {
   }
 
 PfxBucket& PfxObjects::getBucket(const ParticleFx &decl) {
-  for(auto& i:bucket)
-    if(&i.decl==&decl)
-      return i;
+  if(const auto it=bucketOf.find(&decl); it!=bucketOf.end())
+    return *it->second;
   bucket.emplace_back(decl,*this,scene,visual);
+  bucketOf.emplace(&decl,&bucket.back());
   return bucket.back();
   }
 
