@@ -94,7 +94,6 @@ struct AiBridge::Impl final {
     observer.clear();
     view.clear();
     deathScan.clear();
-    nextDeathScan = 0;
     body.resetObservations();
     }
   void onWorldLoaded();
@@ -108,6 +107,7 @@ struct AiBridge::Impl final {
   void onPhysicsNoiseHeard(Npc& self, const PhysicsNoise& noise);
   void onHeroDeed(const HeroDeed& deed);
   void onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_view kind);
+  void onNpcDied(Npc& dead, Npc* killer);
   void onModFact(const modkit::ModFact& fact);
   void onModCatalogChanged();
   void sendModCatalog(World* world);
@@ -143,9 +143,8 @@ struct AiBridge::Impl final {
   bool                 inboundOverflowLogged = false;
   // Main-thread-only queue for non-body messages received while paused (never re-parsed under `sync`).
   std::deque<Inbound>  deferredInbound;
-  // Shared DeathScan pass for both StoryTriggers and StoryWorld (eliminates duplicate O(N) scans).
+  // Push-fed DeathScan shared by StoryTriggers and StoryWorld (populated via GameHost::onNpcDied).
   DeathScan            deathScan;
-  uint64_t             nextDeathScan = 0;
 
   bool                 connected = false;
   uint64_t             chronicleRequests = 0;
