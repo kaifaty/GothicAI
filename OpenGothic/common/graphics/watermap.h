@@ -64,6 +64,8 @@ class WaterMap final {
       public:
         // triangles selects polygons of mesh; without it all are taken.
         void add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles = nullptr);
+        const std::vector<RiverFlow::Tri>&         flowTriangles() const { return flow; }
+        const std::vector<RiverFlow::ObstacleTri>& flowObstacles() const { return obstacles; }
 
       private:
         friend class WaterMap;
