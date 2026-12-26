@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 
+class SaveArchive;
 namespace modkit { class ModHost; }
 
 namespace WorldEntities {
@@ -18,8 +19,14 @@ using modkit::EntityId;
 // Build before Luau initialization. Slots record the set used to create the
 // session, including contributions to worlds which are no longer resident.
 using Requirements=std::map<std::string,std::string>;
-Requirements packageRequirements(const std::filesystem::path& packages,const std::filesystem::path& root={});
-void requireCompatible(const Requirements& saved,const Requirements& active);
+// `migrations` receives the packages that ship scripts/migrations.luau.
+Requirements packageRequirements(const std::filesystem::path& packages,const std::filesystem::path& root={},
+                                 std::set<std::string>* migrations=nullptr);
+// Data and scripts must be the ones the slot was written with. A package named in `migrations` may change them
+// within one major version if it raises its state schema: it converts its own state then.
+void requireCompatible(const Requirements& saved,const Requirements& active,const std::set<std::string>& migrations={});
+void saveRequirements(SaveArchive& archive,const Requirements& required);
+Requirements loadRequirements(SaveArchive& archive);
 
 // A name selects an ordered group. The action belongs to a receiver, never to the name.
 enum class Handler : uint8_t { Forward, ToggleLight, ActivateSound, Signal, Interact, Component };

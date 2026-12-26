@@ -1,5 +1,6 @@
 #include "contentregistry.h"
 #include "contentregistry_internal.h"
+#include "modversion.h"
 
 #include "game/rpgvocabulary.h"
 #include "world/records/guildrecord.h"
@@ -394,8 +395,18 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
 
   if(auto it = doc.FindMember("dependencies"); it != doc.MemberEnd()) {
     if(it->value.IsObject()) {
-      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m)
-        out.dependencies.emplace_back(m->name.GetString(), m->name.GetStringLength());
+      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+        std::string dep(m->name.GetString(), m->name.GetStringLength());
+        const std::string_view range = m->value.IsString() ?
+          std::string_view(m->value.GetString(), m->value.GetStringLength()) : std::string_view{};
+        if(!isVersionRange(range)) {
+          error = out.id + ": invalid version '" + std::string(range) + "' of dependency '" + dep +
+                  "' (expected \"*\", \"1.2.3\", \"^1.2\" or \">=1.2\")";
+          return false;
+          }
+        out.dependencies.push_back(dep);
+        out.dependencyRanges.insert_or_assign(std::move(dep), std::string(range));
+        }
       } else if(it->value.IsArray()) {
       readStringArray(doc, "dependencies", out.dependencies);
       }
@@ -433,8 +444,17 @@ bool ContentRegistry::resolveLoadOrder(const std::vector<ModManifest>& mods,
   // Check hard dependencies and conflicts.
   for(const auto& m : mods) {
     for(const auto& dep : m.dependencies) {
-      if(byId.find(dep) == byId.end()) {
-        error = "Mod '" + m.id + "' requires missing dependency '" + dep + "'";
+      const auto range = m.dependencyRanges.find(dep);
+      const auto needs = range == m.dependencyRanges.end() ? std::string() : " version " + range->second;
+      const auto found = byId.find(dep);
+      if(found == byId.end()) {
+        error = "Mod '" + m.id + "' requires missing dependency '" + dep + "'" + needs;
+        return false;
+        }
+      const auto& installed = mods[found->second].version;
+      if(range != m.dependencyRanges.end() && !versionSatisfies(installed, range->second)) {
+        error = "Mod '" + m.id + "' " + m.version + " requires '" + dep + "'" + needs +
+                ", installed version is " + installed;
         return false;
         }
       }

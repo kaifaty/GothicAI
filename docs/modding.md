@@ -52,9 +52,9 @@ with the current build to check cancellation, retry and one-time flags.
 - **Item references.** Short symbols such as `COIN` resolve to `<active_game>:coin`. Use a qualified ID to reference another package. Both `rules.trade.currency_item` and `rules.transfer.default_lockpick_item` are optional. Without a currency, NPCs cannot buy or sell. Without a default pick, the game supplies no implicit tool. Unknown or disabled references fail validation after patches. A failed data reload keeps the previous rules.
 - **Faction isolation.** A game package supplies its own factions on startup and on `mod reload --data`. Only a mod directory loaded without a root game gets the built-in Gothic factions. A failed reload keeps the previous registry, runtime IDs and mod state.
 - **Component placements.** [SDK 4](../sdk/v4/schemas/data/placements.schema.json) identifies an entity by world, package and a durable local key. [Ashvale](../mods/examples/ashvale_demo/data/placements.json) supplies its forge crate through the package registry. [SceneComponents](../OpenGothic/common/world/scenecomponents.cpp) creates the collision even when graphics are absent.
-- **Save checks.** [GameSession](../OpenGothic/common/game/gamesession.cpp) records requirements in `mods/requirements`. [MainWindow](../OpenGothic/common/mainwindow.cpp) validates them before releasing the live session. The constructor also checks direct loads before initializing scripts. Restore the required versions or start a new game. No override or migration is available. The [slot contract](../OpenGothic/common/world/entityslot.cpp) checks major and state schema versions, effective collisions, gameplay inputs, scripts, patch files and geometry across worlds. A version-only compatible upgrade and texture overlays are safe. Changes to script or data bytes, including whitespace, can reject a slot.
+- **Save checks.** [GameSession](../OpenGothic/common/game/gamesession.cpp) records requirements in `mods/requirements`. [MainWindow](../OpenGothic/common/mainwindow.cpp) validates them before releasing the live session. The constructor also checks direct loads before initializing scripts. A package that raises `state_schema` within its major version and ships `scripts/migrations.luau` may change its data and scripts: the session [converts its state](#update-a-mod-without-losing-saves). Otherwise restore the required versions or start a new game. There is no override. A failed migration stops the load, so a half converted state is never saved over the slot. The [slot contract](../OpenGothic/common/world/entityslot.cpp) checks major and state schema versions, effective collisions, gameplay inputs, scripts, patch files and geometry across worlds. A version-only compatible upgrade and texture overlays are safe. Without a migration, changes to script or data bytes, including whitespace, reject a slot.
 - **Object behavior.** In standalone component scenes, [`components.define`](../sdk/v4/api.md#componentsdefineid-schema) binds event handlers to placement keys. Omit the package and corresponding scene bindings to run the base mechanisms. The [world data contract](../OpenGothic/tests/worlddata_contract.cpp) checks delayed delivery and rollback. RPG story triggers use a canonical `id` to select one target or a bare `handler` to select its group in registration order. A hook can cancel each target separately.
-- **Checks:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ `gothic-modkit-phase1..5-contract`, `gothic-modkit-assets-contract`, `gothic-modkit-patches-contract` (`check-modkit-patches`), `gothic-modkit-ui-contract` (`check-modkit-ui`), `gothic-modkit-m5{a,b,c,d}-contract`, `gothic-modkit-m6{a,c,e}-contract` (`check-modkit-m6{a,c,e}`), `gothic-modkit-v2-contract`, `gothic-gltf-skin-test`, visual acceptance `scripts/check_modkit_ui.py`, Python tests `scripts/tests/{test_gothic_mod,test_mod_schemas}.py`, `launcher/core/tests/{test_mods,test_catalog}.py`, `server/tests/test_worldpack.py`.
+- **Checks:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ `gothic-modkit-phase1..5-contract`, `gothic-modkit-assets-contract`, `gothic-modkit-patches-contract` (`check-modkit-patches`), `gothic-modkit-ui-contract` (`check-modkit-ui`), `gothic-modkit-m5{a,b,c,d}-contract`, `gothic-modkit-m6{a,c,e}-contract` (`check-modkit-m6{a,c,e}`), `gothic-modkit-v2-contract`, `gothic-modkit-upgrade-contract` (`check-modkit-upgrade`), `gothic-gltf-skin-test`, visual acceptance `scripts/check_modkit_ui.py`, Python tests `scripts/tests/{test_gothic_mod,test_mod_schemas}.py`, `launcher/core/tests/{test_mods,test_catalog}.py`, `server/tests/test_worldpack.py`.
 - **Limitations:** no arbitrary shaders or C++ plugins; per-mod limits `8 MiB` RAM and CPU budgets (`2.0 ms` callback, `0.25 ms` sync read-only hooks `trade.quote`/`damage.calculate`/`combat.formula`/`level.up`/`spell.cast`/`spell.mana`/`item.tooltip`/`dialog.can_show`/`dialog.choices`), max trigger/event nesting `8`; `mod reload --data` (default) preserves `runtimeId`s, `ModState`, and active session (rolling back on script error and rejecting structural world/archetype/`state_schema` or item `equip_effects`/`unequip_effects`/`armor_set`/`on_equip_script`/`on_unequip_script` changes with a `--full` hint; `ai/*.json` `WorldPack` changes need AI reconnect or `--full`); `mod reload --full` starts a fresh session without preserving unsaved in-memory state; UI text is UTF-8 covered by main + fallback atlases.
 - **Development worktrees.** Use `scripts/new-worktree.sh <path> <branch>` or run `scripts/check-worktree-freshness.sh --sync` before editing. Both fetch `origin/main` and fast-forward or rebase clean branches. A conflict aborts the rebase and leaves the worktree for inspection. Check without `--sync` to avoid moving HEAD. Use `--no-fetch` only to check a cached ref. To automate initial checkout, including detached HEAD, copy the executable `scripts/check-worktree-freshness.sh` to `$(git rev-parse --git-path hooks)/post-checkout` in a trusted clone with no existing hook. Refresh the copy after script updates. Git skips this hook with `--no-checkout`. Set `GOTHIC_SKIP_WORKTREE_SYNC=1` for a pinned benchmark checkout.
 
@@ -116,6 +116,29 @@ python3 scripts/gothic_mod.py check ./my_mods
 
 If the engine is built locally (`OpenGothic/build`), `check` will additionally run the C++ headless runner `gothic-mod-runner` (download manifests check Pass 1 + Pass 2, compile and run Luau in the sandbox).
 
+### Update a mod without losing saves
+
+A save remembers the data and scripts of every package it was made with. To let players go on after an update of a mod:
+
+1. Keep the major version and raise the minor one or the patch.
+2. Raise `state_schema`, even when the saved keys stay the same.
+3. Ship `scripts/migrations.luau` with `migrate(from_schema, to_schema, state)`. Return `state` unchanged if there is nothing to convert.
+4. Leave world geometry and the collisions of placements as they were. A change there still needs a new game.
+5. If another mod relies on the update, raise the version in its `dependencies`.
+
+Check it before publishing, on a save made with the previous versions. The save may come from the game or from `make-save`, which starts the mods in an empty world:
+
+```bash
+python3 scripts/gothic_mod.py make-save ./old_mods ./old.sav
+python3 scripts/gothic_mod.py check-upgrade ./old.sav ./new_mods
+```
+
+`check-upgrade` needs the built `gothic-mod-runner`. It loads a copy of the save by the same rules as the game, prints what each migration changed, loads the converted copy once more to see that nothing is converted twice, and verifies that the save file is still the same. `--out <new.sav>` keeps the converted `mods/*` sections for `inspect-save`, not for playing. The exit code is 1 if the game would refuse the save.
+
+[`mods/upgrade_example/`](../mods/upgrade_example/README.md) is a pair of dependent mods with a compatible and an incompatible update.
+
+Limitations: only mods are checked, not a standalone game package or the base game. The stock items of Gothic are not known to the check, so a patch of one is not verified. An item that the update removed is only a warning: the player loses it.
+
 ### 3. Launch in the game or through the launcher
 
 - Directly via the engine: Transmit `--mods /абсолютный/путь/к/my_mods` (or `OPENGOTHIC_MODS=...`).
@@ -135,7 +158,7 @@ If the engine is built locally (`OpenGothic/build`), `check` will additionally r
   "description": "Ковка раскалённого клинка на наковальне и разогрев углём",
   "author": "YourName",
   "state_schema": 2,
-  "dependencies": ["core_lib"],
+  "dependencies": { "core_lib": "^1.2" },
   "load_after": ["optional_pack"],
   "conflicts": ["incompatible_mod"],
   "data": ["data/items.json", "data/recipes.json"],
@@ -147,6 +170,7 @@ Rules:
 - **`id`**: `^[a-z][a-z0-9_]{0,63}$`. All entities created by the mode must use the prefix `<mod_id>:` (for example, the prefix, `ember_smithing:ember_blade`).  `gothic:` Prefix Reserved Behind Basic Game.
 - `sdk_api` is mandatory for each game, add-on, core package and catalogue entry. The runtime, packer and launcher accept `4.0`, `^4.0`, `4.0.0` and `^4.0.0`. Resolve the entire enabled dependency set before running scripts. Use `OPENGOTHIC_MODS_DISABLED` to exclude an unused package. An enabled dependent still requires it.
 - **Deterministic loading order:** topological sorting by `dependencies` (hard dependence) and `load_after` (soft if the mod is installed), with equality - lexicographically `id`. Cycles and active `conflicts` veer away.
+- **`dependencies`**: a list of ids, or an object that also names the required version: `"*"` (any), `"1.2.3"` (exactly this one), `"^1.2"` (from 1.2.0 up to the next breaking version; in `0.x` every minor version is a breaking one) or `">=1.2"`. Missing parts are zero and a suffix such as `-beta` is not compared. With a wrong version the engine and the launcher load no mods and name both packages, the required and the installed version.
 - **`state_schema`**: whole `>= 1`. If the save version is smaller than the current one, the engine will call `migrate(from_schema, to_schema, state)` from the `scripts/migrations.luau`.
 - **`scripts`** *(optionally)*: an array of Luau scripts relative paths (e.g, `["scripts/items.luau", "scripts/spells.luau"]`;  `..` paths or absolute deviations). If the field is not specified, the engine sequentially connects the found `scripts/items.luau`, `scripts/spells.luau` and `scripts/main.luau` to one isolated `lua_State` mode.
 - **`kind`** *(optionally)*: `"mod"` (default: addon over the game) or `"game"` (standalone game launched with `--game <directory_or_id>` without Gothic II files).  `kind: "game"` requires `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, and v58+ saves are written `"game_id"`. Examples: [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) and full vertical slice [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
@@ -398,3 +422,4 @@ checks resolved spawns against the raw lists.
   - `M8e`: generalized `wrath.py` (`PatronWrathService`) onto `WorldPack` (`ai/wraths.json`), moved all remaining G2 server domain literals into `gamedata/story_policy.json` (enforced by `server/tests/test_worldpack_hygiene.py`), implemented active **ModDesk v2** (`ai/tools.json` + save-branched declarative effects + C++ `ai.tool_call` hook, verified by `test_m8e_wrath_and_moddesk_v2.py`).
   - `M8f`: updated `sdkschema.h` + exported `sdk/v4/{gothic_sdk.d.luau,api.md}`, updated `sdk/v4/llms.txt` and `sdk/v4/schemas/` (51 schemas), showcased M8 features in `mods/examples/ashvale_demo/`, and updated docs/registries.
 - **2026-12-15 — Worktree freshness.** Handle divergent branches in both helpers, fail on fetch errors and keep navigation benchmarks pinned to their recorded revision.
+- **2026-12-26 — Updates of dependent mods ([#2291](https://github.com/kaifaty/GothicAI/issues/2291)).** The versions in `dependencies` were read and dropped, now they are checked. Since the component saves any change of a script rejected the slot before `migrations.luau` could run, so no update of a mod could keep a save. A package that raises `state_schema` within its major version and ships a migration is now let through, everything else stays as strict as before. A failed migration stops the load instead of leaving a warning in the log. Added `make-save`, `check-upgrade` and `mods/upgrade_example/`. Not run in the game: no test machine has a base in the current format.

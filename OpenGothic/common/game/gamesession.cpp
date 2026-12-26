@@ -314,26 +314,18 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     fn(nullptr);
   }
 
-static WorldEntities::Requirements activeRequirements() {
+static WorldEntities::Requirements activeRequirements(std::set<std::string>* migrations=nullptr) {
   const auto cli=CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
   const auto& gothic=Gothic::inst();
   const auto dir=gothic.isStandaloneGame() ? gothic.standaloneGameDir() : Resources::baseDir();
-  return WorldEntities::packageRequirements(modkit::activeModsRoot(cli),dir);
+  return WorldEntities::packageRequirements(modkit::activeModsRoot(cli),dir,migrations);
   }
 
 void GameSession::checkPackages(Serialize& archive) {
-  if(!archive.setEntry("mods/requirements"))
-    throw std::runtime_error("Missing component dependencies");
-  WorldEntities::Requirements required;
-  uint32_t count=0;
-  archive.read(count);
-  if(count>1000000) throw std::runtime_error("Invalid component dependency count");
-  for(uint32_t i=0;i<count;++i) {
-    std::string key, value;
-    archive.read(key,value);
-    if(!required.emplace(key,value).second) throw std::runtime_error("Duplicate component dependency: "+key);
-    }
-  WorldEntities::requireCompatible(required,activeRequirements());
+  const auto required=WorldEntities::loadRequirements(archive);
+  std::set<std::string> migrations;
+  const auto active=activeRequirements(&migrations);
+  WorldEntities::requireCompatible(required,active,migrations);
   }
 
 GameSession::GameSession(Serialize &fin)
@@ -389,7 +381,7 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     std::vector<std::string> missingArchetypes;
     std::string modLoadErr;
     if(!modRuntime.load(fin, savedItemRemap, savedNpcRemap, missingArchetypes, modLoadErr))
-      Log::e("Modkit save load warning: ", modLoadErr);
+      throw std::runtime_error(modLoadErr); // going on would write a half migrated state over the good one
     hasSavedNpcMap = modRuntime.hasSavedNpcRemap();
     for(const auto& missing : missingArchetypes)
       Log::e("Modkit save references missing archetype: ", missing);
@@ -488,9 +480,7 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   fout.setEntry("game/modkit-ids");
   modIds.save(fout);
 
-  fout.setEntry("mods/requirements");
-  fout.write(uint32_t(requiredPackages.size()));
-  for(const auto& [key,value]:requiredPackages) fout.write(key,value);
+  WorldEntities::saveRequirements(fout,requiredPackages);
   modRuntime.save(fout);
 
   fout.setEntry("game/camera");

@@ -100,6 +100,7 @@ from .mod_patches import (
     scan_patch_provenance as scan_patch_provenance,
 )
 from .settings import Config
+from .versions import is_version_range, version_satisfies
 
 __all__ = [
     "ArchiveMeta",
@@ -225,6 +226,7 @@ class _ParsedManifest:
     path: Path
     has_content: bool
     kind: str = "mod"
+    dependency_ranges: dict[str, str] = field(default_factory=dict)
 
 
 def ensure_mods_dir(mods_dir: Path) -> Path:
@@ -331,15 +333,19 @@ def _str_list(raw: Any, field_name: str, label: str) -> list[str]:
     return list(raw)
 
 
-def _dependencies_list(raw: Any, label: str) -> list[str]:
-    if raw is None:
-        return []
-    if isinstance(raw, dict):
-        keys = list(raw.keys())
-        if not all(isinstance(k, str) and k for k in keys):
+def _dependencies(raw: Any, label: str) -> tuple[list[str], dict[str, str]]:
+    """Ids of the required mods and the versions required of them."""
+    if not isinstance(raw, dict):
+        return _str_list(raw, "dependencies", label), {}
+    for dep, requirement in raw.items():
+        if not isinstance(dep, str) or not dep:
             raise ModError(f"{label}: ключи 'dependencies' должны быть непустыми строками")
-        return keys
-    return _str_list(raw, "dependencies", label)
+        if not is_version_range(requirement):
+            raise ModError(
+                f"{label}: некорректная версия {requirement!r} зависимости '{dep}' "
+                '(ожидается "*", "1.2.3", "^1.2" или ">=1.2")'
+            )
+    return list(raw), dict(raw)
 
 
 def _validate_components(manifest: dict, read_file) -> None:
@@ -410,13 +416,15 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
     title = title_raw if isinstance(title_raw, str) and title_raw.strip() else mod_id
     desc_raw = data.get("description") or ""
     description = desc_raw if isinstance(desc_raw, str) else ""
+    dependencies, dependency_ranges = _dependencies(data.get("dependencies"), label)
     return _ParsedManifest(
         id=mod_id,
         version=version.strip(),
         sdk_api=sdk_api,
         title=title.strip(),
         description=description.strip(),
-        dependencies=_dependencies_list(data.get("dependencies"), label),
+        dependencies=dependencies,
+        dependency_ranges=dependency_ranges,
         load_after=_str_list(data.get("load_after"), "load_after", label),
         conflicts=_str_list(data.get("conflicts"), "conflicts", label),
         path=mod_path,
@@ -489,6 +497,13 @@ def inspect_mods(
                 global_errors.append(f"{mid}: {msg}")
             elif dep in disabled_set:
                 msg = f"Требует отключённый мод '{dep}'"
+                per_mod_errors[mid].append(msg)
+                global_errors.append(f"{mid}: {msg}")
+            elif not version_satisfies(discovered[dep].version, m.dependency_ranges.get(dep, "*")):
+                msg = (
+                    f"Требует мод '{dep}' версии {m.dependency_ranges[dep]}, "
+                    f"установлена {discovered[dep].version}"
+                )
                 per_mod_errors[mid].append(msg)
                 global_errors.append(f"{mid}: {msg}")
         for conflict in m.conflicts:

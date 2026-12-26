@@ -10,6 +10,7 @@
 #include "worldchunkbinary.h"
 
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -323,7 +324,50 @@ void publish(const fs::path& path, const std::vector<uint8_t>& bytes) {
   }
 }
 
-Requirements packageRequirements(const fs::path& packages,const fs::path& root) {
+namespace {
+// "1.x schema 2" to {"1.x",2}
+std::pair<std::string_view,uint32_t> packageSchema(std::string_view value) {
+  constexpr std::string_view Separator=" schema ";
+  const auto at=value.find(Separator);
+  uint32_t   schema=0;
+  if(at!=std::string_view::npos) {
+    const auto number=value.substr(at+Separator.size());
+    std::from_chars(number.data(),number.data()+number.size(),schema);
+    }
+  return {value.substr(0,at),schema};
+  }
+
+bool migrates(const Requirements& saved,const Requirements& active,const std::string& id) {
+  const auto was=saved.find("package/"+id), now=active.find("package/"+id);
+  if(was==saved.end() || now==active.end()) return false;
+  const auto [oldMajor,oldSchema]=packageSchema(was->second);
+  const auto [newMajor,newSchema]=packageSchema(now->second);
+  return oldMajor==newMajor && oldSchema<newSchema;
+  }
+}
+
+void saveRequirements(SaveArchive& archive,const Requirements& required) {
+  archive.setEntry("mods/requirements");
+  archive.write(uint32_t(required.size()));
+  for(const auto& [key,value]:required) archive.write(key,value);
+  }
+
+Requirements loadRequirements(SaveArchive& archive) {
+  if(!archive.setEntry("mods/requirements"))
+    throw std::runtime_error("Missing component dependencies");
+  Requirements required;
+  uint32_t count=0;
+  archive.read(count);
+  if(count>1000000) throw std::runtime_error("Invalid component dependency count");
+  for(uint32_t i=0;i<count;++i) {
+    std::string key, value;
+    archive.read(key,value);
+    if(!required.emplace(key,value).second) throw std::runtime_error("Duplicate component dependency: "+key);
+    }
+  return required;
+  }
+
+Requirements packageRequirements(const fs::path& packages,const fs::path& root,std::set<std::string>* migrations) {
   Requirements result;
   std::map<std::string,fs::path> dirs;
   std::vector<modkit::ModManifest> ordered;
@@ -354,6 +398,7 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root) 
     std::vector<fs::path> scripts;
     if(!modkit::resolveModScriptPaths(dir,mod,scripts,error)) throw std::runtime_error(mod.id+": "+error);
     for(const auto& script:scripts) append(script);
+    if(migrations!=nullptr && fs::is_regular_file(dir/"scripts"/"migrations.luau")) migrations->insert(mod.id);
     if(!inputs.empty() || mod.kind==modkit::ModKind::Game || dir==root) {
       required.insert(mod.id);
       result["data/"+mod.id]=BaseImport::sha256(inputs);
@@ -386,7 +431,15 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root) 
   return result;
   }
 
-void requireCompatible(const Requirements& saved,const Requirements& active) {
+void requireCompatible(const Requirements& written,const Requirements& active,const std::set<std::string>& migrations) {
+  auto saved=written;
+  for(const auto& id:migrations) {
+    if(!migrates(written,active,id)) continue;
+    for(const auto& key:{"package/"+id,"data/"+id}) {
+      saved.erase(key);
+      if(const auto it=active.find(key);it!=active.end()) saved.insert(*it);
+      }
+    }
   std::string missing;
   for(const auto& [key,version]:saved)
     if(key.starts_with("package/") && !active.contains(key))

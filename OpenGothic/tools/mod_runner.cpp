@@ -2,6 +2,7 @@
 #include "modkit/modhost.h"
 #include "modkit/sdkschema.h"
 #include "modkit/worldadapter.h"
+#include "mod_upgrade.h"
 #include "mod_worldbuilder.h"
 #include "savearchive.h"
 #include "game/serialize.h"
@@ -19,22 +20,6 @@
 #include <vector>
 
 namespace {
-
-void registerDefaultStockPlaceholders(modkit::ContentRegistry& reg) {
-  auto addStock = [&](std::string id, uint32_t fixedId, std::string name, int32_t value) {
-    ItemRecord rec{};
-    rec.name        = std::move(name);
-    rec.description = rec.name;
-    rec.value       = value;
-    std::string err;
-    reg.registerStockItem(std::move(id), fixedId, std::move(rec), err);
-    };
-  addStock("gothic:itmi_gold",       100u, "Gold",          1);
-  addStock("gothic:itmiswordraw",    101u, "Raw Steel",     10);
-  addStock("gothic:itmiswordrawhot", 102u, "Hot Raw Steel", 15);
-  addStock("gothic:itmi_hammer",     103u, "Hammer",        20);
-  addStock("gothic:itmi_nugget",     104u, "Magic Ore",     50);
-  }
 
 int exportSdk(const std::filesystem::path& outDir) {
   std::error_code ec;
@@ -314,6 +299,25 @@ int runVerticalSlice(const std::filesystem::path& modsDir) {
   return 0;
   }
 
+int makeStateSave(const std::filesystem::path& modsDir, const std::filesystem::path& save) {
+  try {
+    writeStateSave(modsDir, save);
+    }
+  catch(const std::exception& e) {
+    std::cerr << "Save FAILED: " << e.what() << "\n";
+    return 1;
+    }
+  std::cout << "Saved the state of the mods in " << modsDir.string() << " to " << save.string() << "\n";
+  return 0;
+  }
+
+int checkUpgrade(const std::filesystem::path& save, const std::filesystem::path& modsDir,
+                 const std::filesystem::path& out) {
+  const auto report = checkModUpgrade(save, modsDir, out);
+  (report.ok ? std::cout : std::cerr) << report.text();
+  return report.ok ? 0 : 1;
+  }
+
 int buildWorldCli(int argc, char** argv) {
   modkit::WorldBuildOptions opts;
   opts.glbPath = argv[2];
@@ -375,6 +379,8 @@ void printUsage() {
             << "  gothic-mod-runner --validate <mods_dir>\n"
             << "  gothic-mod-runner --validate-package <pkg_dir>\n"
             << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n"
+            << "  gothic-mod-runner --make-save <mods_dir> <new.sav>\n"
+            << "  gothic-mod-runner --check-upgrade <save.sav> <mods_dir> [--out <new.sav>]\n"
             << "  gothic-mod-runner --build-world <scene.glb> --out <dir> [--world-name <name>] [--worlds-json <path> --mod-id <id>] [--no-navmesh]\n";
   }
 
@@ -395,6 +401,10 @@ int main(int argc, char** argv) {
     return validatePackage(target);
   if(cmd == "--run-vertical-slice")
     return runVerticalSlice(target);
+  if(cmd == "--make-save" && argc == 4)
+    return makeStateSave(target, argv[3]);
+  if(cmd == "--check-upgrade" && (argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--out")))
+    return checkUpgrade(target, argv[3], argc == 6 ? argv[5] : "");
   if(cmd == "--build-world")
     return buildWorldCli(argc, argv);
   printUsage();

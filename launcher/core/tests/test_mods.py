@@ -30,6 +30,7 @@ from gothic_launcher.mods import (
     verify_archive,
 )
 from gothic_launcher.settings import Config
+from gothic_launcher.versions import is_version_range, version_satisfies
 from tests.test_control import Window, call
 
 PORTS = Ports(server=50001, asr=50002, tts=50003)
@@ -353,6 +354,33 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
     inv2 = inspect_mods(custom)
     assert inv2.errors == []
     assert inv2.load_order == ["base_gothic", "alpha_dep", "zeta_mod"]
+
+
+def test_version_ranges_match_the_engine() -> None:
+    # The same table is in OpenGothic/tests/modkit_upgrade_contract.cpp.
+    for version, requirement, ok in (
+        ("1.2.3", "*", True), ("nightly", "*", True), ("1.2.3", "1.2.3", True), ("1.2.4", "1.2.3", False),
+        ("4.0.0", "4.0", True), ("1.2.0", "^1.2", True), ("1.9.9", "^1.2", True), ("1.1.9", "^1.2", False),
+        ("2.0.0", "^1.2", False), ("0.2.7", "^0.2.3", True), ("0.3.0", "^0.2.3", False), ("0.0.3", "^0.0.3", True),
+        ("0.0.4", "^0.0.3", False), ("0.9.0", "^0", True), ("1.0.0", "^0", False), ("3.0.0", ">=1.2", True),
+        ("1.1.0", ">=1.2", False), ("1.10.0", ">=1.9", True), ("1.2.0-beta", "^1.2", True), ("nightly", "^1.0", False),
+    ):
+        assert version_satisfies(version, requirement) is ok, (version, requirement)
+    for bad in ("", "^", "1.", "1.2.3.4", "~1.2", "^1.x", "1.2 ", "-1", "99999999999", 1, None):
+        assert not is_version_range(bad), bad
+
+
+def test_inspect_mods_names_the_dependency_of_a_wrong_version(tmp_path: Path) -> None:
+    example = Path(__file__).resolve().parents[3] / "mods" / "upgrade_example"
+    assert inspect_mods(example / "old").errors == []
+    assert inspect_mods(example / "new").errors == []
+    inv = inspect_mods(example / "mismatch")
+    expected = "Требует мод 'upgrade_core' версии ^1.1, установлена 1.0.0"
+    assert inv.errors == [f"upgrade_addon: {expected}"]
+    assert {m.id: m.errors for m in inv.mods} == {"upgrade_core": [], "upgrade_addon": [expected]}
+
+    _write_mod(tmp_path, "typo_mod", dependencies={"alpha_dep": "~1"})
+    assert any("'~1'" in e and "'alpha_dep'" in e for e in inspect_mods(tmp_path).errors)
 
 
 async def test_mods_dir_pointing_to_file_is_rejected_and_ensure_dir_creates(

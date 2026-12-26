@@ -7,6 +7,8 @@ Commands:
   check <mods_dir>                      Full check: manifests, content/ JSON, C++ runner & optional luau-analyze.
   test <mods_dir>                       Run headless vertical-slice test via gothic-mod-runner.
   inspect-save <save_path> [--json]     Inspect modkit sections inside a .sav archive.
+  make-save <mods_dir> <out_save>       Start the mods in an empty world and save their state.
+  check-upgrade <save> <mods_dir>       Check updated mods against a save of the previous versions.
   sdk-export <out_dir>                  Export SDK v4 Luau types & Markdown reference.
   build-world <scene.glb> --out <dir>   Build a standalone world package from a Blender/glTF .glb scene.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
@@ -424,6 +426,25 @@ def cmd_inspect_save(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_runner(*args: str) -> int:
+    runner = find_runner()
+    if runner is None:
+        print("Error: gothic-mod-runner binary not found; build target gothic-mod-runner first.", file=sys.stderr)
+        return 1
+    return subprocess.run([str(runner), *args], check=False).returncode
+
+
+def cmd_make_save(args: argparse.Namespace) -> int:
+    return _run_runner("--make-save", str(Path(args.mods_dir).resolve()), str(Path(args.out_save).resolve()))
+
+
+def cmd_check_upgrade(args: argparse.Namespace) -> int:
+    out = ["--out", str(Path(args.out).resolve())] if args.out else []
+    return _run_runner(
+        "--check-upgrade", str(Path(args.save_path).resolve()), str(Path(args.mods_dir).resolve()), *out
+    )
+
+
 def _pack_mod_dir(mod_dir: Path, out_zip: Path) -> tuple[dict[str, object], str, int]:
     errors = validate_mod_dir_python(mod_dir)
     for path in sorted(mod_dir.rglob("*")):
@@ -817,6 +838,17 @@ def main(argv: list[str] | None = None) -> int:
     p_save.add_argument("save_path", help="Path to save_slot_N.sav")
     p_save.add_argument("--json", action="store_true", help="Emit full structured JSON")
     p_save.set_defaults(func=cmd_inspect_save)
+
+    p_make = sub.add_parser("make-save", help="Start the mods in an empty world and save their state")
+    p_make.add_argument("mods_dir", help="Directory with the mods of the previous version")
+    p_make.add_argument("out_save", help="New .sav file")
+    p_make.set_defaults(func=cmd_make_save)
+
+    p_upg = sub.add_parser("check-upgrade", help="Check updated mods against a save of the previous versions")
+    p_upg.add_argument("save_path", help="Save written with the previous versions; it is only read")
+    p_upg.add_argument("mods_dir", help="Directory with the updated mods")
+    p_upg.add_argument("--out", help="New file for the converted mods/* sections")
+    p_upg.set_defaults(func=cmd_check_upgrade)
 
     p_sdk = sub.add_parser("sdk-export", help="Export SDK v4 Luau types and docs")
     p_sdk.add_argument("out_dir", help="Destination directory (e.g. sdk/v4)")

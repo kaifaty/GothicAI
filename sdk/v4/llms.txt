@@ -130,6 +130,8 @@ The manifest and catalogue must declare SDK 4.0. In `data/placements.json` use `
   "scripts": ["scripts/main.luau"]
 }
 ```
+- `dependencies` may name versions: `{"core_lib": "^1.2"}`. Allowed: `"*"`, `"1.2.3"` (exact), `"^1.2"` (same major), `">=1.2"`.
+- To keep saves valid after an update that changes data or scripts: keep the major version, raise `state_schema`, ship `scripts/migrations.luau`, keep world geometry and collisions. Check with `python3 scripts/gothic_mod.py check-upgrade <old.sav> <new_mods_dir>`.
 - Load order is deterministic: topological sort by `dependencies` (hard requirement) and `load_after` (soft ordering if installed), tie-broken lexicographically by `id`.
 - For standalone RPG games / total conversions (`Gothic2Notr --game <dir_or_id>` with zero Gothic II files), set `"kind": "game"` and:
   ```json
