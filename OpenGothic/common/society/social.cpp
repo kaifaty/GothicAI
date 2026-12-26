@@ -1737,7 +1737,9 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   if((merchFound<4 || seeksCompany) && originG<ss.atPointHead.size()) {
     uint32_t q[512]; size_t qh = 0, qt = 0, visited = 0;
     q[qt++] = originG;
-    const size_t budget = seeksCompany ? (candNpcs.size()<3 ? 512u : 48u) : 24u;
+    // A crowded point can still leave a critical need unmet when everyone
+    // nearby is busy or asleep. Search the wider area in that case too.
+    const size_t budget = seeksCompany ? (socCrit || candNpcs.size()<3 ? 512u : 48u) : 24u;
     while(qh<qt && (merchFound<4 || seeksCompany) && visited<budget) {
       const uint32_t g = q[qh++];
       for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1] && qt<budget && (merchFound<4 || seeksCompany) && visited<budget; ++e) {
@@ -1781,14 +1783,36 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     }
 
-  // Prefer a local conversation. Long visits are only useful when a
-  // resident has no company within the normal walking budget.
+  // A local resident only rules out a longer visit if the same chat would
+  // actually be offered below. A sleeping neighbour or full group cannot help.
+  const auto chatAction = [&](uint32_t other, Time travel) {
+    if((anchored && !socCrit) || isAsleep(sim,other) || onCooldown(sim,npc,other))
+      return SocialAction::None;
+    const auto pair = ss.pairOf[other];
+    if(pair!=NoPair) {
+      if(pair<ss.pairs.size()) {
+        const auto& ps = ss.pairs[pair];
+        if((ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) &&
+           ps.phase==PairedPhase::Active && ps.count<MaxGroupChat && sim.s.now+travel<ps.deadline)
+          return SocialAction::JoinChat;
+        }
+      return SocialAction::None;
+      }
+    if(!canRespondSocial(sim,other) || relationAffinity(sim,npc,residentIdOf(sim,other))<=-40)
+      return SocialAction::None;
+    // Visitors have a goal state, not a local shift schedule. Preserve their
+    // short-range proposals and let the recipient decide on arrival.
+    const bool canChat = (other>=w.npcs.size() && travel<=15*60) || !socialAnchor(sim,other) ||
+                         (ss.dutyGroupOf[other]!=NoDutyGroup && !isOnDutyShift(sim,other,sim.s.now+travel)) ||
+                         (socialNeed<needCount(w) && getNeedZone(sim.s,needCount(w),other,socialNeed)==2);
+    return canChat ? SocialAction::Chat : SocialAction::None;
+    };
   Time chatRange = std::min<Time>(cfg.chatRangeSec,15*60);
   if(seeksCompany) {
     chatRange = cfg.chatRangeSec;
     for(uint32_t other:candNpcs) {
       const auto tr = walkTimeBetween(sim,npc,origin,predictedPoint(sim,other));
-      if(tr>=0 && tr+ahead<=w.config.decisions.travelLimit) {
+      if(tr>=0 && tr+ahead<=w.config.decisions.travelLimit && chatAction(other,tr+ahead)!=SocialAction::None) {
         chatRange = std::min<Time>(chatRange,w.config.decisions.travelLimit);
         break;
         }
@@ -1808,40 +1832,18 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const auto* rel = findRelation(sim,npc,otherRes);
     const int8_t aff = relationAffinity(sim,npc,otherRes);
     const bool respOk = canRespondSocial(sim,other);
-    // Do not chase someone whose duty would force them to decline.
-    const bool canChat = totalTr<=15*60 || !socialAnchor(sim,other) ||
-                         (ss.dutyGroupOf[other]!=NoDutyGroup && !isOnDutyShift(sim,other,sim.s.now+totalTr)) ||
-                         (socialNeed<needCount(w) && getNeedZone(sim.s,needCount(w),other,socialNeed)==2);
-
-    // JoinChat if other is in an active Chat group with space (< 4).
-    if(ss.pairOf[other]!=NoPair && ss.pairOf[other]<ss.pairs.size()) {
-      const auto& ps = ss.pairs[ss.pairOf[other]];
-      if((ps.action==SocialAction::Chat || ps.action==SocialAction::JoinChat) &&
-         ps.phase==PairedPhase::Active && ps.count<MaxGroupChat &&
-         totalTr<=chatRange && sim.s.now+totalTr<ps.deadline && !onCooldown(sim,npc,other) && (!anchored || socCrit)) {
-        Option o;
-        o.type         = OptionType::Social;
-        o.socialAction = SocialAction::JoinChat;
-        o.targetNpc    = other;
-        o.point        = ps.point;
-        o.state        = talkState;
-        o.travel       = totalTr;
-        pushOpt(o,true,socialUsed,8);
-        continue;
-        }
-      }
-
-    // Chat (bilateral) if target can respond, is free, and within chatRangeSec.
-    if(respOk && canChat && ss.pairOf[other]==NoPair && !onCooldown(sim,npc,other) && totalTr<=chatRange &&
-       (!anchored || socCrit) && aff>-40) {
+    const auto chat = totalTr<=chatRange ? chatAction(other,totalTr) : SocialAction::None;
+    if(chat!=SocialAction::None) {
       Option o;
       o.type         = OptionType::Social;
-      o.socialAction = SocialAction::Chat;
+      o.socialAction = chat;
       o.targetNpc    = other;
-      o.point        = targetPt;
+      o.point        = chat==SocialAction::JoinChat ? ss.pairs[ss.pairOf[other]].point : targetPt;
       o.state        = talkState;
       o.travel       = totalTr;
       pushOpt(o,true,socialUsed,8);
+      if(chat==SocialAction::JoinChat)
+        continue;
       }
 
     // Gossip if we hold a fresh belief that target does not know yet.

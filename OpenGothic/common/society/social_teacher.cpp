@@ -93,14 +93,16 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       double urgency = 0;
       if(socialIdx<nNeeds && arrival<=w.config.needs.critical[socialIdx])
         urgency = 1.0;
-      if(o.travel>d.travelLimit && socialIdx<nNeeds) {
-        // Rest and eat before setting out if the journey would exhaust either reserve.
+      // Defer optional visits before a meal or sleep. A nearby conversation
+      // can still resolve an already critical need without a long walk.
+      if(o.travel>d.travelLimit || (socialIdx<nNeeds && curSocial>w.config.needs.critical[socialIdx])) {
         const auto sleep = findNeedIndex(w,"sleep");
         for(size_t k:{foodIdx,sleep})
-          if(k<nNeeds && levels[k]-double(o.travel)*needDecay(sim,npc,k)<=w.config.needs.critical[k])
+          if(k<nNeeds && levels[k]-double(o.travel+w.config.decisions.minDwell)*needDecay(sim,npc,k)<=w.config.needs.critical[k])
             return -10.0;
-        urgency = 1.0+walkPen*0.75;
         }
+      if(o.travel>d.travelLimit && socialIdx<nNeeds)
+        urgency = 1.0+walkPen*0.75;
       return needGain + urgency + groupBonus + personBonus - (prevChat ? 0.35 : 0.0) - walkPen;
       }
     case SocialAction::Gossip: {

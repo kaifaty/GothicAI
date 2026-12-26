@@ -1480,12 +1480,21 @@ int main() {
               "crowded-point occupancy order must be preserved bit-for-bit across checkpoint restore");
 
         // 9at. P2: Relation to a guest with residentId >= slot count must resolve to guest slot in candidate search.
-        auto simRelG = Society::makeSim(w,cfg);
+        // The guest is outside the local radius. Sleeping neighbours cannot
+        // supply a conversation and must not suppress the longer visit.
+        auto visitWorld = w;
+        visitWorld.config.decisions.travelLimit = 1;
+        auto simRelG = Society::makeSim(visitWorld,cfg);
+        for(uint16_t st=0; st<w.stateRow.size(); ++st)
+          if(w.stateRow[st]!=Society::NoState && w.config.states.asleep[w.stateRow[st]])
+            for(uint32_t i=0; i<w.npcs.size(); ++i)
+              if(i!=5)
+                simRelG.s.state[i] = st;
         auto simRelSrc = Society::makeSim(w,cfg);
         auto tRelG = Society::exportTraveler(simRelSrc,6,5005);
         const uint32_t gRel = Society::importTraveler(simRelG,tRelG,3,3); // WP_BARRACKS (2 hops from WP_SQUARE)
         Society::upsertRelation(simRelG,5,5005,120,+40,+40,0);
-        simRelG.s.needLevel[5*w.config.needs.id.size()+2] = 0.2; // low social
+        simRelG.s.needLevel[5*visitWorld.config.needs.size()+visitWorld.socialIdx.needSocial] = 0.2; // low social
         Society::DecisionBatch rgb;
         Society::advanceToMenu(simRelG,rgb,w.startTime()+10);
         bool sawGuestChat = false;
@@ -1493,7 +1502,9 @@ int main() {
           if(rgb.npc[r]==5)
             for(size_t j=0; j<rgb.count[r]; ++j)
               if(rgb.mask[r*rgb.stride+j] && rgb.menu[r*rgb.stride+j].type==Society::OptionType::Social &&
-                 rgb.menu[r*rgb.stride+j].targetNpc==gRel)
+                 rgb.menu[r*rgb.stride+j].targetNpc==gRel &&
+                 rgb.menu[r*rgb.stride+j].socialAction==Society::SocialAction::Chat &&
+                 rgb.menu[r*rgb.stride+j].travel>visitWorld.config.decisions.travelLimit)
                 sawGuestChat = true;
         check(sawGuestChat,"known guest acquaintance (residentId 5005) must resolve to local slot in social menu");
 
