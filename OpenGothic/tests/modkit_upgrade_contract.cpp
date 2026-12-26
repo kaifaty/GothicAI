@@ -242,6 +242,8 @@ void addCrate(const fs::path& mods) {
   std::ofstream(core / "scripts/main.luau", std::ios::app) << R"(
 components.define("upgrade_core:lock", {version=1, placements={["MEADOW.ZEN/upgrade_core/crate"]={}}, state={open=0},
   events={trigger=function(ctx) end}})
+components.define("upgrade_core:sign", {version=1, placements={["MEADOW.ZEN/empty_game/sign"]={}},
+  events={trigger=function(ctx) end}})
 )";
   }
 
@@ -270,6 +272,11 @@ std::vector<Update> updates() {
     {"component gone", {}, script("components.define(", "local _ = select('#', "), "component", {"upgrade_core:lock on ", " is gone"}},
     {"component added", {}, script("components.define(", second + "components.define("), "component",
      {"upgrade_core:lock2 on ", " is new in a world"}},
+    {"entity gone", {}, [](const fs::path& d) { replace(d / "upgrade_core/data/placements.json", "upgrade_core:crate", "upgrade_core:box"); },
+     "component identity mismatch", {"upgrade_core:lock on MEADOW.ZEN/upgrade_core/crate has lost its entity"}},
+    {"entity disabled", {}, [](const fs::path& d) {
+      replace(d / "upgrade_core/data/placements.json", R"("kind":"entity",)", R"("kind":"entity","disabled":true,)"); },
+     "component identity mismatch", {"has lost its entity"}},
     {"mesh gone", {}, [](const fs::path& d) { fs::remove(d / "upgrade_core/content/meshes/crate.glb"); },
      "asset/meshes/crate.glb", {"asset/meshes/crate.glb"}},
     {"schema zero", [](const fs::path& d) { replace(d / "upgrade_core/mod.json", R"("state_schema": 1)", R"("state_schema": 0)"); },
@@ -317,7 +324,9 @@ void sameVerdict(Bench& b, Gothic& gothic, const fs::path& installed, const fs::
     // Without the game the owner of a missing mesh is unknown.
     if(std::string(u.name) == "mesh gone") {
       const auto blind = checkModUpgrade(file, dir / "new");
-      check(blind.ok && has(blind.text(), "[warn] asset/meshes/crate.glb"), "mesh gone, no game named", blind.text());
+      check(blind.ok && has(blind.text(), "[warn] asset/meshes/crate.glb") &&
+            has(blind.text(), "[warn] component upgrade_core:sign on MEADOW.ZEN/empty_game/sign") &&
+            !has(blind.text(), "[warn] component upgrade_core:lock"), "mesh gone, no game named", blind.text());
       }
     if(std::string(u.name) == "mod of this very game") {
       const auto blind = checkModUpgrade(file, dir / "new");
@@ -402,6 +411,8 @@ int main() {
     fs::create_directories(installed);
     if(writeWorldChunks(floorMesh(), WorldChunkSource{"MEADOW.ZEN",0,0}, gameDir / "content" / "worlds" / "meadow", 6400).chunks.empty())
       throw std::runtime_error("no world chunks");
+    replace(gameDir / "content/worlds/meadow/world.json", "\"format\"", R"("provider": "empty_game", "start_point": [0,0,0],
+  "objects": [{"key": "sign", "pos": [0,0,0], "model": "SIGN"}], "format")");
     const std::string dir = gameDir.string(), core = (repo / "assets" / "engine-core").string(), mods = installed.string();
     const char* argv[] = {"gothic-modkit-upgrade-contract", "--game", dir.c_str(), "--engine-core", core.c_str(),
                           "--mods", mods.c_str(), "-nomenu", "-nointro"};

@@ -10,7 +10,7 @@
 #include <set>
 
 class SaveArchive;
-namespace modkit { class ModHost; }
+namespace modkit { class ContentRegistry; class ModHost; struct PlacementDef; struct WorldMobPlacementDef; }
 
 namespace WorldEntities {
 
@@ -88,6 +88,11 @@ struct Delivery {
 // on <placement key>" to its version and defaults. A session loads only when they match for that world.
 Requirements savedComponents(SaveArchive& archive,const std::string& entry);
 Requirements declaredComponents(const modkit::ModHost& scripts);
+
+// What package data adds to a world by itself, under the keys components are bound to: placements of kind "entity" and
+// the mobs of the world's record. What the world's own files place is not here.
+std::vector<std::pair<Key,const modkit::PlacementDef*>> packagePlacements(const modkit::ContentRegistry& data,const std::string& world);
+std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> worldMobs(const modkit::ContentRegistry& data,const std::string& world);
 
 // One logical session across worlds. Only the active world ticks. No view,
 // physics body or audio device is needed to edit, dispatch or save state.

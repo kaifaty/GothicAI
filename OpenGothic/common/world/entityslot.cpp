@@ -551,6 +551,32 @@ Requirements declaredComponents(const modkit::ModHost& scripts) {
   return result;
   }
 
+std::vector<std::pair<Key,const modkit::PlacementDef*>> packagePlacements(const modkit::ContentRegistry& data,const std::string& world) {
+  std::vector<std::pair<Key,const modkit::PlacementDef*>> result;
+  const auto* def=data.findWorldByFile(world);
+  const auto same=[](char a,char b){ return std::toupper(uint8_t(a))==std::toupper(uint8_t(b)); };
+  for(const auto& [id,row]:data.placements()) {
+    if(row.disabled || row.kind!="entity" || ((!def || row.worldId!=def->id) && !std::ranges::equal(row.worldId,world,same))) continue;
+    result.emplace_back(Key::placed(world,row.ownerMod,id.substr(id.find(':')+1)),&row);
+    }
+  return result;
+  }
+
+std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> worldMobs(const modkit::ContentRegistry& data,const std::string& world) {
+  std::vector<std::pair<Key,const modkit::WorldMobPlacementDef*>> result;
+  const auto* def=data.findWorldByFile(world);
+  if(!def) return result;
+  std::map<std::string,size_t> occurrences;
+  for(const auto& mob:def->mobs) {
+    const auto* type=data.findMob(mob.mobId);
+    if(!type || type->disabled) continue;
+    auto key=Key::placed(world,"authored",mob.mobId);
+    if(const auto n=occurrences[mob.mobId]++) key=key.child("instance",std::to_string(n));
+    result.emplace_back(std::move(key),&mob);
+    }
+  return result;
+  }
+
 void Simulation::saveSession(Serialize& out) const {
   check(!ticking,"cannot save an unfinished tick");
   const auto& w=worlds.at(active);

@@ -1,12 +1,14 @@
 #include "mod_upgrade.h"
 
 #include "baseidentity.h"
+#include "definitionjson.h"
 #include "game/serialize.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "world/entitysimulation.h"
+#include "worldentities.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
@@ -150,9 +152,51 @@ Requirements withoutGame(const SavedMods& saved, const Requirements& active, std
   return out;
   }
 
+enum class Placed : uint8_t { Yes, No, Unknown };
+
+// Whether the entity a component is bound to is still in its world. What a prepared base places cannot change.
+Placed findPlacement(const std::string& path, const Session& session, const fs::path& modsDir, const fs::path& game) {
+  const auto slash = path.find('/');
+  const auto world = path.substr(0, slash);
+  const auto owner = path.substr(slash + 1, path.find('/', slash + 1) - slash - 1);
+  const auto known = [&](const auto& rows) {
+    return std::any_of(rows.begin(), rows.end(), [&](const auto& row) { return row.first.path == path; });
+    };
+  if(known(WorldEntities::packagePlacements(session.registry, world)) || known(WorldEntities::worldMobs(session.registry, world)))
+    return Placed::Yes;
+  if(owner == "base_gothic" || owner == "layer" || owner == "standalone")
+    return Placed::Yes;
+  // The files of a world may place entities under the name of any package.
+  std::vector<fs::path> packages;
+  for(const auto& entry : fs::directory_iterator(modsDir))
+    packages.push_back(entry.path());
+  if(!game.empty())
+    packages.push_back(game);
+  for(const auto& package : packages) {
+    if(!fs::is_directory(package / "content" / "worlds"))
+      continue;
+    for(const auto& entry : fs::directory_iterator(package / "content" / "worlds")) {
+      if(!fs::is_regular_file(entry.path() / "world.json") ||
+         upper(entry.path().filename().string()) != upper(fs::path(world).stem().string()))
+        continue;
+      const auto doc = DefinitionJson::read(entry.path() / "world.json");
+      if(!doc.HasMember("provider") || owner != DefinitionJson::string(doc["provider"]))
+        continue;
+      const auto placed = WorldEntities::readStandalone(entry.path(), owner);
+      if(std::any_of(placed.begin(), placed.end(), [&](const auto& p) { return p.key.path == path; }))
+        return Placed::Yes;
+      }
+    }
+  const auto& mods      = session.host.manifests();
+  const bool  installed = std::any_of(mods.begin(), mods.end(), [&](const auto& m) { return m.id == owner; });
+  return installed || !game.empty() ? Placed::No : Placed::Unknown;
+  }
+
 // The game binds the components of a world again when it loads it, and they have no migration.
-void checkComponents(const SavedMods& saved, const modkit::ModHost& host, bool withGame, UpgradeReport& report) {
-  const auto declared = WorldEntities::declaredComponents(host);
+void checkComponents(const SavedMods& saved, const Session& session, const fs::path& modsDir, const fs::path& game,
+                     UpgradeReport& report) {
+  const bool withGame = !game.empty();
+  const auto declared = WorldEntities::declaredComponents(session.host);
   if(saved.components.empty() && !declared.empty())
     report.lines.push_back("  [warn] the mods define components, and this save has no worlds to compare them with: "
                            "check a save of the game");
@@ -167,6 +211,17 @@ void checkComponents(const SavedMods& saved, const modkit::ModHost& host, bool w
         problem(key, " is gone after the update");
       else if(it->second != value)
         problem(key, " has another version, config, state, events or commands");
+      else switch(findPlacement(key.substr(key.find(" on ") + 4), session, modsDir, game)) {
+        case Placed::Yes:
+          break;
+        case Placed::No:
+          problem(key, " has lost its entity: the update no longer places it in the world");
+          break;
+        case Placed::Unknown:
+          report.lines.push_back("  [warn] component " + key + ": the mods do not place this entity. It belongs to the "
+                                 "game, or the game will not load the save. Name the game with --game to know");
+          break;
+        }
       }
     for(const auto& [key, value] : declared) {
       const auto path = key.substr(key.find(" on ") + 4);
@@ -233,7 +288,7 @@ void check(const std::vector<uint8_t>& original, const fs::path& modsDir, const 
   for(const auto& key : unknown)
     lines.push_back("  [warn] " + key + " of the save is not in the mods: it belongs to the game, or the update removed "
                     "it and the game will not load the save. Name the game with --game to know");
-  checkComponents(saved, session.host, !game.empty(), report);
+  checkComponents(saved, session, modsDir, game, report);
   if(!report.problems.empty())
     return;
 
