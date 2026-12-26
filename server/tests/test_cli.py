@@ -1114,6 +1114,7 @@ async def test_run_session_late_binds_bodypilot_for_game_applier(monkeypatch):
     state.chronicle = object()
 
     args = SimpleNamespace(
+        no_identity=False,
         world_pack=None,
         apply_day=False,
         no_hold_threats=False,
@@ -1187,7 +1188,9 @@ async def test_run_session_late_binds_bodypilot_for_game_applier(monkeypatch):
         link.closed.set()
         return None
 
-    monkeypatch.setattr(session, "build_session_resources", lambda *a, **kw: (object(), None, None, personas))
+    monkeypatch.setattr(session, "build_session_resources", lambda *a, **kw: (
+        SimpleNamespace(people={"RANGER": ["WOODS", "TOWN"]}), None, None, personas,
+    ))
     monkeypatch.setattr(session, "set_active_story_policy", Mock())
     monkeypatch.setattr(session, "_init_conversation_and_perception", lambda *a, **kw: (object(), Mock()))
     monkeypatch.setattr(session, "_init_chronicle_and_feats", lambda *a, **kw: None)
@@ -1203,4 +1206,5 @@ async def test_run_session_late_binds_bodypilot_for_game_applier(monkeypatch):
 
     await session.run_session(env, link)
     assert observations == {"before_pilot": True, "after_pilot": False}
+    assert env.memory.identities.names("TOWN") == ("WOODS", "TOWN")
     pilot.aclose.assert_awaited_once_with()

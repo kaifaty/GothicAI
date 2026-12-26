@@ -473,6 +473,7 @@ def _session_args() -> argparse.Namespace:
         beasts=False,
         no_mods=False,
         no_knowledge=False,
+        no_identity=False,
         no_feats=True,
         no_feat_images=True,
         no_feat_fame=True,

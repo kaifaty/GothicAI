@@ -2,6 +2,7 @@ from collections import defaultdict
 from dataclasses import replace
 from types import SimpleNamespace
 
+from gothic_ai.identity import Identities
 from gothic_ai.people_knowledge import SOURCES, PeopleKnowledge
 from gothic_ai.social import DAY, Rumor, Rumors, Social
 from tests.fake_game import FakeGame, connected
@@ -20,6 +21,7 @@ def _rumors(facts):
     r.social, r.dead, r.rumors, r.tells = social, set(), {}, defaultdict(int)
     r.chronicle = SimpleNamespace(
         record=facts.append, facts=lambda kind=None: [f for f in facts if kind is None or f["fact"] == kind],
+        memory=SimpleNamespace(identities=Identities()),
     )
     r.remembered = []
     r.dialogue = SimpleNamespace(remember=lambda *args: r.remembered.append(args))

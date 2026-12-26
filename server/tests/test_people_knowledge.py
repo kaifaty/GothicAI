@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from gothic_ai.chronicle import Fact
+from gothic_ai.identity import Identities
 from gothic_ai.people_knowledge import SOURCES, PeopleKnowledge, rumor_subject, source_event, source_events
 
 LOBART, HILDA, VINO = "BAU_950_LOBART", "BAU_951_HILDA", "BAU_952_VINO"
@@ -27,8 +28,10 @@ def _rumor(subject=HILDA, name="Хильда", key="T1", **extra) -> Fact:
     }
 
 
-def _desk(facts: list[Fact]) -> PeopleKnowledge:
-    return PeopleKnowledge(SimpleNamespace(facts=lambda: list(facts)))
+def _desk(facts: list[Fact], people: dict[str, list[str]] | None = None) -> PeopleKnowledge:
+    return PeopleKnowledge(SimpleNamespace(
+        facts=lambda: list(facts), memory=SimpleNamespace(identities=Identities(people)),
+    ))
 
 
 @pytest.mark.parametrize(("kind", "text"), [

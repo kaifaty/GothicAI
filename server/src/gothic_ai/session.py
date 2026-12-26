@@ -22,6 +22,7 @@ from .face_track import FaceSource
 from .game import GameLink
 from .gamedata import storygraph
 from .gamedata.item_labels import english_item_labels
+from .identity import Identities
 from .initiative import ImportantApproach, InitiativeDesk
 from .journal import Journal
 from .llm import LLMBackend
@@ -604,6 +605,10 @@ async def _cleanup_session(
         brain.cancel()
 
 
+def known_people(args: argparse.Namespace, pack: WorldPack) -> Identities:
+    return Identities({} if args.no_identity else pack.people)
+
+
 async def run_session(env: SessionEnv, link: GameLink) -> None:
     args = env.args
     state = env.state
@@ -617,6 +622,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     )
     state.world_pack = pack
     set_active_story_policy(pack)
+    env.memory.identities = known_people(args, pack)
     link.listeners.append(print_event)
 
     group, knows_hero = _init_conversation_and_perception(
