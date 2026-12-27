@@ -1122,7 +1122,7 @@ void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
   // Only 64-bit Vulkan runs prevHiZ 2-pass reprojection (single atomicMax resolves HW+SW across Pass 1 & 2);
   // Metal 32-bit runs 1-pass HW -> SW -> enriched Hi-Z (zero HW-vs-SW ordering ambiguity).
   resize(uint32_t(zbuffer.w()), uint32_t(zbuffer.h()));
-  // Its six builds a frame pay off only where voxels are drawn.
+  // Its builds, up to six a frame, pay off only where voxels are drawn.
   fineActive_ = fineHiZEnabled() && pool.hasVoxels();
   if(fineActive_) {
     uint32_t w = 1u, h = 1u;
