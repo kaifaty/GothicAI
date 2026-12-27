@@ -117,7 +117,7 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
     d.deformPtr = obj.wrinkleBits;
   else if(canUseGpuWind(obj))
     d.deformPtr = packGpuWind(obj.wind, obj.windIntensity);
-  const auto* band = tryBandState(obj);
+  auto* band = tryBandState(obj);
   if(band!=nullptr && band->bandCluster!=uint32_t(-1) && defCount==0) {
     // a static tree's level band: the deform slot, then the second instance of the coarser side
     d.deformPtr = band->bandWord;

@@ -561,7 +561,7 @@ void VisualObjects::preFrameUpdateLevels() {
         // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
         obj.animPtr = joint;
         obj.objInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
-        if(const auto* band = tryBandState(obj); band!=nullptr && !band->bandInstance.isEmpty())
+        if(auto* band = tryBandState(obj); band!=nullptr && !band->bandInstance.isEmpty())
           band->bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
         }
       if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
