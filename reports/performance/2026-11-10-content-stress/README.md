@@ -64,7 +64,7 @@ Before the measurement, the first was LOD geometry. For PC, the meter puts the o
 
 - `streaming-flythrough` on the edge of the profiler buffer and on the baseline: one of the two runs gave 20 065 attempts. Task — [#1154](https://github.com/kaifaty/GothicAI/issues/1154).
   Corrected to [PR #1181](https://github.com/kaifaty/GothicAI/pull/1181) (pieces of 4096 records, limit 262 144); flying a copy of `--subdivide 2` recorded 21 213 attempts without overflow.
-- `bench.sh` skip-not Ryzen path `OPENGOTHIC_TEXTURES`which is not Mac;  `OPENGOTHIC_BASE` 's path misses. So textures go with a whole copy of the base (`stress_textures.py --base`).
+- `bench.sh` skip-not Ryzen path `JIVAT_TEXTURES`which is not Mac;  `JIVAT_BASE` 's path misses. So textures go with a whole copy of the base (`stress_textures.py --base`).
 - The fragments of destruction and the convex pieces of furniture are searched only by the name of the (mesh the "section Game caches" below). Measurement is harmless for this; new bag under old name gets old pieces.
 - The format of the base changed in the middle of the work (#1141): copies collected from the previous base, the game rejects the "base importer format differs". Copies must be collected from the same build base as measured.
 
@@ -77,10 +77,10 @@ content-convert verify-stress-base <база> g4-base
 python3 scripts/stress_textures.py --base <база> t2-base --scale 2
 
 # with Mac, for each set
-export OPENGOTHIC_BASE=<папка набора на Ryzen> OPENGOTHIC_BASE_CACHE=<своя папка кэша на Ryzen>
+export JIVAT_BASE=<папка набора на Ryzen> JIVAT_BASE_CACHE=<своя папка кэша на Ryzen>
 OUT=<абсолютный путь>/g4-load-cold scripts/loadprobe.sh ryzen orig:NEWWORLD:par    # повторить для тёплых кэшей
-OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES= BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet scripts/bench.sh streaming-flythrough <абсолютный путь>/g4-fly
-OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES= BENCH_HOST=ryzen scripts/perf.sh market harbour forest interior
+JIVAT_CONTENT= JIVAT_TEXTURES= BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet scripts/bench.sh streaming-flythrough <абсолютный путь>/g4-fly
+JIVAT_CONTENT= JIVAT_TEXTURES= BENCH_HOST=ryzen scripts/perf.sh market harbour forest interior
 python3 reports/performance/2026-11-10-content-stress/summarise.py <папка прогонов> base g4
 ```
 
@@ -101,11 +101,11 @@ Hence the load levels: geometry ×4 and ×16 in triangles textures ×2 and ×4 o
 
 ## Approach
 
-A heavy copy of the base, the appearance of which does not change. The engine is not working: the game takes a copy through `OPENGOTHIC_BASE`.
+A heavy copy of the base, the appearance of which does not change. The engine is not working: the game takes a copy through `JIVAT_BASE`.
 
 - **Geometry.** Each triangle is divided into four ribs in the middle. The points lie in the plane of the original triangle, so the picture is the same. Dividing chunks of the world (`worlds/<мир>/chunks/*.glb`) and static mixes (`meshes/*.glb`). Collisions are built from the same geometry, so they grow with it: so it will be with real content, as long as the collision does not have its own obstacle.
 - **Textures.** ×2 increase in compressed form: each 4×4 DXT1/3/5 block is converted into four blocks with the same reference colors, the indexes are repeated 2×2. This is an accurate magnification by the "nearest neighbor" without transcoding; the previous zero level becomes the first, the chain of mips shifts. Bytes grow by 4 times, the same view.
-- **Tool.** New Converter Team `content-convert stress-base <база> <выход> --subdivide N --texture-scale M`. It reads and writes chunks and mixes with the same features as imports, so the contract formats are respected itself. The rest of the base families (sound, music, models, programs) are copied as is. The manifest and its binding in `base.json` are recalculated, the print remains the same: otherwise the copy will not accept the installation check Mac. To derivative caches (collision, path heights, census of subjects) and the current base index do not mix with the present, each set is run with its own data `OPENGOTHIC_BASE_CACHE`.
+- **Tool.** New Converter Team `content-convert stress-base <база> <выход> --subdivide N --texture-scale M`. It reads and writes chunks and mixes with the same features as imports, so the contract formats are respected itself. The rest of the base families (sound, music, models, programs) are copied as is. The manifest and its binding in `base.json` are recalculated, the print remains the same: otherwise the copy will not accept the installation check Mac. To derivative caches (collision, path heights, census of subjects) and the current base index do not mix with the present, each set is run with its own data `JIVAT_BASE_CACHE`.
 - **Where do we count.** Copies are built on Ryzen in the task folder. Measurements go through `gq`, on a single binary.
 
 ## Matrix
@@ -125,7 +125,7 @@ For each set of Ryzen:
 2. **streaming** — `streaming-flythrough`: p50/p99 frame at two paces, p99 and maximum publication of the piece, the number of textures of the near ring on the tail of the mips, memory GPU.
 3. **Scene shot** — `scripts/perf.sh market harbour forest interior`: p50/p95 frames, Triangles and Drawing Calls.
 
- Mac — `perf.sh` with GPU intervals in passes (`OPENGOTHIC_GPU_PASSES=1`) for `base`, `g4` and `t2` if the machine is quiet. If there is no quiet window, it is written as "not measured".
+ Mac — `perf.sh` with GPU intervals in passes (`JIVAT_GPU_PASSES=1`) for `base`, `g4` and `t2` if the machine is quiet. If there is no quiet window, it is written as "not measured".
 
 ## Acceptance
 
@@ -160,16 +160,16 @@ A copy of the database retains the print of the source, so the caches keyed by t
 
 | Cash | Location | Key key | Copy insulation |
 |---|---|---|---|
-| Remnants of destruction `.fracture` (`common/physics/fracture.cpp`, `FractureMesh::load`) | `OPENGOTHIC_FRACTURE`, default `~/.local/share/gothic-ai/fracture/<МЕШ>.fracture`; the game only reads, writes `scripts/fracture.sh` from the original files | **only the name of the mesh** (version 1); the contents of the base mesh are not checked | **outside `OPENGOTHIC_BASE_CACHE`.** The copy will take real fragments of undivided mesh. Isolated with its `OPENGOTHIC_FRACTURE` or empty `OPENGOTHIC_FRACTURE=` (destruction turned off) |
-| Convex pieces of furniture `.convex-parts` (`common/physics/convexparts.cpp`, `ConvexParts::load`) | `OPENGOTHIC_CONVEX_PARTS`, default `~/.local/share/gothic-ai/convex-parts/<МЕШ>.convex-parts`; writes `scripts/convex-parts.sh` from the base | **only the name of the mesh**;  `source` is only used for replacements `content/` | **outside `OPENGOTHIC_BASE_CACHE`.** Isolated with its `OPENGOTHIC_CONVEX_PARTS` (empty folder – furniture has one shell) |
-| Static collision `<мир>.collision` (`common/physics/collisioncache.cpp`) | `<OPENGOTHIC_BASE_CACHE>/derived/<отпечаток>/`; switch off `OPENGOTHIC_COLLISION_CACHE=0` | print, world, `content/` (`Resources::wayHeightInputs`) print, flags, versions;  `meshes/*.glb` content is not in the key | only in place: his own `OPENGOTHIC_BASE_CACHE`. With a shared cache, the copy would take the collision of the present database, and the real one would take the collision of the copy |
-| Highways `<мир>.wayheights` (`common/world/wayheights.cpp`) | there | same key as the collision | only `OPENGOTHIC_BASE_CACHE` |
-| Census of subjects `<МИР>.placed-census` (`common/physics/placedcensuscache.cpp`) | there |  `placedItemCensusInputs` imprint and inputs – tops of objects and body shapes are included in the key | his `OPENGOTHIC_BASE_CACHE`; the key also sees the stuff |
+| Remnants of destruction `.fracture` (`common/physics/fracture.cpp`, `FractureMesh::load`) | `JIVAT_FRACTURE`, default `~/.local/share/gothic-ai/fracture/<МЕШ>.fracture`; the game only reads, writes `scripts/fracture.sh` from the original files | **only the name of the mesh** (version 1); the contents of the base mesh are not checked | **outside `JIVAT_BASE_CACHE`.** The copy will take real fragments of undivided mesh. Isolated with its `JIVAT_FRACTURE` or empty `JIVAT_FRACTURE=` (destruction turned off) |
+| Convex pieces of furniture `.convex-parts` (`common/physics/convexparts.cpp`, `ConvexParts::load`) | `JIVAT_CONVEX_PARTS`, default `~/.local/share/gothic-ai/convex-parts/<МЕШ>.convex-parts`; writes `scripts/convex-parts.sh` from the base | **only the name of the mesh**;  `source` is only used for replacements `content/` | **outside `JIVAT_BASE_CACHE`.** Isolated with its `JIVAT_CONVEX_PARTS` (empty folder – furniture has one shell) |
+| Static collision `<мир>.collision` (`common/physics/collisioncache.cpp`) | `<JIVAT_BASE_CACHE>/derived/<отпечаток>/`; switch off `JIVAT_COLLISION_CACHE=0` | print, world, `content/` (`Resources::wayHeightInputs`) print, flags, versions;  `meshes/*.glb` content is not in the key | only in place: his own `JIVAT_BASE_CACHE`. With a shared cache, the copy would take the collision of the present database, and the real one would take the collision of the copy |
+| Highways `<мир>.wayheights` (`common/world/wayheights.cpp`) | there | same key as the collision | only `JIVAT_BASE_CACHE` |
+| Census of subjects `<МИР>.placed-census` (`common/physics/placedcensuscache.cpp`) | there |  `placedItemCensusInputs` imprint and inputs – tops of objects and body shapes are included in the key | his `JIVAT_BASE_CACHE`; the key also sees the stuff |
 | Intervening with `<мир>-<хеш>.navmesh` (`common/physics/navmesh.cpp`, only navbench) | banch-folder | hash of vertices and conflict triangles | geometry key, can not be mixed |
 
 Item shells (`itemHullShape`) are built in memory and not written to disk. Pipeline and MSL cache in `derived/` are keyed by the graphics card and driver, they do not depend on intersections.
 
-The result for running the copy (`stress-base` prints these variables itself): in addition to its `OPENGOTHIC_BASE_CACHE`, you need your `OPENGOTHIC_FRACTURE` (or empty) and `OPENGOTHIC_CONVEX_PARTS`: these two caches are keyed only by the name of the mesh and lie in the name of the mesh `~/.local/share/gothic-ai`.  `content/meshes` (`OPENGOTHIC_CONTENT`) should not be used as a substitute for divided interstitials.
+The result for running the copy (`stress-base` prints these variables itself): in addition to its `JIVAT_BASE_CACHE`, you need your `JIVAT_FRACTURE` (or empty) and `JIVAT_CONVEX_PARTS`: these two caches are keyed only by the name of the mesh and lie in the name of the mesh `~/.local/share/gothic-ai`.  `content/meshes` (`JIVAT_CONTENT`) should not be used as a substitute for divided interstitials.
 
 ## Limitations
 

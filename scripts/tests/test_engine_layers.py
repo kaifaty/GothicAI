@@ -15,7 +15,7 @@ SPEC.loader.exec_module(layers)
 
 
 def write(root: Path, path: str, text: str) -> None:
-    target = root / "OpenGothic" / path
+    target = root / "Jivat" / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text)
 
@@ -59,7 +59,7 @@ def test_modkit_dependencies(repo):
     write(repo, "common/modkit/contentregistry.h", '#include <modkit/manifest.h>\n')
     write(repo, "common/graphics/mesh.cpp", '#include <modkit/manifest.h>\n')
     write(repo, "common/world/world.h", '#include "modkit/manifest.h"\n')
-    assert layers.census(repo / "OpenGothic")["violation_edges"] == [
+    assert layers.census(repo / "Jivat")["violation_edges"] == [
         ["common/graphics/mesh.cpp", "common/modkit/manifest.h"],
         ["common/modkit/manifest.cpp", "common/modkit/contentregistry.h"],
     ]
@@ -68,7 +68,7 @@ def test_modkit_dependencies(repo):
 def test_census_counts_violations_and_vm_reach(repo):
     write(repo, "common/world/world.h", '#pragma once\n#include "graphics/mesh.h"\n#include "import/loader.h"\n')
     write(repo, "common/graphics/mesh.cpp", '#include "mesh.h"\n#include "world/world.h"\n')
-    c = layers.census(repo / "OpenGothic")
+    c = layers.census(repo / "Jivat")
     assert c["violation_edges"] == [["common/graphics/mesh.cpp", "common/world/world.h"],
                                     ["common/world/world.h", "common/import/loader.h"]]
     assert c["per_layer"]["platform"]["vm_transitive"] == 1
@@ -138,7 +138,7 @@ struct Local { void m() { X::Foo::m(); } };
 """)
     # The same short name without an include path must not bind to platform Foo.
     write(repo, "common/world/unrelated.cpp", "void Foo::m() {}\nvoid X::Foo::m() {}\n")
-    c = layers.census(repo / "OpenGothic")
+    c = layers.census(repo / "Jivat")
     definitions = c["foreign_definition_list"]
     assert [d["member"] for d in definitions] == [
         "X::Foo::m", "X::Foo::Foo", "X::Foo::~Foo", "X::Foo::operator()", "X::Foo::operator bool",
@@ -170,7 +170,7 @@ def test_check_counts_new_foreign_overloads_without_line_shift_warnings(repo, mo
     assert layers.check(repo, base) == 0
     warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("::warning")]
     assert len(warnings) == 2
-    assert all("file=OpenGothic/common/game/foo.cpp" in warning for warning in warnings)
+    assert all("file=Jivat/common/game/foo.cpp" in warning for warning in warnings)
     assert all("common/graphics/foo.h" in warning for warning in warnings)
     assert sum("Foo::m" in warning for warning in warnings) == 1
     assert sum("Foo::n" in warning for warning in warnings) == 1
@@ -178,7 +178,7 @@ def test_check_counts_new_foreign_overloads_without_line_shift_warnings(repo, mo
 
 def test_bridge_cannot_include_gothic(repo):
     write(repo, "ai_bridge/bridge.cpp", '#include "game/gamescript.h"\n')
-    c = layers.census(repo / "OpenGothic")
+    c = layers.census(repo / "Jivat")
     assert ["ai_bridge/bridge.cpp", "common/game/gamescript.h"] in c["violation_edges"]
 
 
@@ -197,16 +197,16 @@ def test_bridge_storygraph_program_h_vs_program_cpp_and_gothic(repo):
     assert layers.layer_of("common/daedalus/vm.h") == "import"
     assert layers.layer_of("common/game/definitions/stockstoryprograms.h") == "rpg"
     assert layers.layer_of("common/gothic.h") == "rpg"
-    c_ok = layers.census(repo / "OpenGothic")
+    c_ok = layers.census(repo / "Jivat")
     assert all(edge[0] != "ai_bridge/bridge_ok.cpp" for edge in c_ok["violation_edges"])
 
     write(repo, "common/game/gamescript_legacy.h", "#pragma once\n")
     write(repo, "ai_bridge/bridge_bad.cpp", '#include "game/gamescript_legacy.h"\n')
-    c_bad = layers.census(repo / "OpenGothic")
+    c_bad = layers.census(repo / "Jivat")
     assert ["ai_bridge/bridge_bad.cpp", "common/game/gamescript_legacy.h"] in c_bad["violation_edges"]
 
     # M8d invariant: working tree has zero residual files in the retired `gothic` layer.
-    real = layers.census(ROOT / "OpenGothic")
+    real = layers.census(ROOT / "Jivat")
     assert real["per_layer"]["gothic"]["files"] == 0, f"expected 0 files in gothic layer, got {real['per_layer']['gothic']['files']}"
 
 

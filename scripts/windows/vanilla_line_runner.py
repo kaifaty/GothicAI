@@ -77,8 +77,8 @@ def _free_port() -> int:
 
 
 def _base_cache_dir() -> Path:
-    if os.environ.get("OPENGOTHIC_BASE_CACHE"):
-        return Path(os.environ["OPENGOTHIC_BASE_CACHE"])
+    if os.environ.get("JIVAT_BASE_CACHE"):
+        return Path(os.environ["JIVAT_BASE_CACHE"])
     if os.name == "nt":
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         return Path(local) / "gothic-ai" / "base"
@@ -137,7 +137,7 @@ def discover_base(explicit: str | None, formats: dict, game_dir: Path,
     <cache>/current/<sha256(installation)>.json names the base prepared for
     this installation, preferring its native-script base when required.
     """
-    explicit = explicit or os.environ.get("OPENGOTHIC_BASE")
+    explicit = explicit or os.environ.get("JIVAT_BASE")
     if explicit:
         path = Path(explicit).expanduser().resolve()
         problem = base_problem(path, formats)
@@ -219,7 +219,7 @@ def check_resources(args) -> tuple[dict, list[str]]:
     if storygraph_tool is None:
         for candidate in (
             Path(os.environ.get("STORYGRAPH_TOOL", engine.with_name("storygraph.exe"))),
-            source_root / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph.exe",
+            source_root / "Jivat" / "ai_bridge" / "storygraph" / "build" / "storygraph.exe",
             engine.parent / "storygraph.exe",
         ):
             if candidate.is_file():
@@ -357,7 +357,7 @@ def write_gothic_ini(path: Path) -> None:
 
 
 def _child_env(extra: dict) -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GOTHIC_", "OPENGOTHIC_", "TEMPEST_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GOTHIC_", "JIVAT_", "TEMPEST_"))}
     env.update(extra)
     env["PYTHONUTF8"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
@@ -487,9 +487,9 @@ def run_scenario(args, info: dict) -> tuple[dict, int]:
     }
     # BaseStore updates the installation's current pointer even for an explicit base.
     base_env = {
-        "OPENGOTHIC_BASE": info["base"],
-        "OPENGOTHIC_BASE_CACHE": str(run_dir / "base-cache"),
-        "OPENGOTHIC_BASE_STORE": "",
+        "JIVAT_BASE": info["base"],
+        "JIVAT_BASE_CACHE": str(run_dir / "base-cache"),
+        "JIVAT_BASE_STORE": "",
     }
     try:
         server_env = _child_env({
@@ -515,7 +515,7 @@ def run_scenario(args, info: dict) -> tuple[dict, int]:
         game_env = _child_env({
             **base_env,
             "GOTHIC_AI_URL": f"ws://127.0.0.1:{port}",
-            "OPENGOTHIC_FPS_LOG": "1",
+            "JIVAT_FPS_LOG": "1",
             "ALSOFT_DRIVERS": "null",
             "TEMPEST_WINDOW_SIZE": "640x360",
         })

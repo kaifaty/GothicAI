@@ -17,7 +17,7 @@ Code-checked `main` `a75591ef3`.
 
 | What | Current | Wherefore |
 |---|---|---|
-| Scene of Rays (BLAS statics and pieces of landscape, TLAS) |  `-rt 1` or `OPENGOTHIC_RT=1` only if the card is declared ray query | `CommandLine::isRQuery = false`, `Shaders::setupOptions`: `doRtScene = rayQuery && isRayQuery()` |
+| Scene of Rays (BLAS statics and pieces of landscape, TLAS) |  `-rt 1` or `JIVAT_RT=1` only if the card is declared ray query | `CommandLine::isRQuery = false`, `Shaders::setupOptions`: `doRtScene = rayQuery && isRayQuery()` |
 | GI-sample `-gi 1` | enable yourself on a discrete card with ray query if `-gi` is not specified; without a scene of rays render them throws them away | `Settings::setupOptions`, `Renderer` (`giMethod`) |
 | Eye habituation | included, only working under `-gi 1`; `-eye 0` switch off | `CommandLine::isEye = true` |
 | Smoke in the shadows across the sky by camera | only GI | [shadow-scanning](step-2-shade.md) |
@@ -50,7 +50,7 @@ The name "RTX" covers GeForce RTX, Quadro RTX, RTX A-series and TITAN RTX;  AMD 
 
 ### Switches
 
-- `-rt 0|1`  `OPENGOTHIC_RT=0|1` is still being decided explicitly; without them, the rule.
+- `-rt 0|1`  `JIVAT_RT=0|1` is still being decided explicitly; without them, the rule.
 - New key `[INTERNAL] rayTracing=0|1` in `Gothic.ini` for a player without a command line, as `taa` and `motionVectors`. No key - rule.
 - Log string at launch: what decided the rule and why ("Rays: On - NVIDIA GeForce RTX 3080, discrete" or "off - no "RTX"in the name").
 
@@ -80,8 +80,8 @@ Ryzen —  RTX 3080 on Vulkan: under any of the rules it receives rays. Census o
 
 | What | How to launch the game | What's gonna change |
 |---|---|---|
-| Window benches `scripts/bench.sh` (via `ryzen.sh bench`) | without graphical flags, 800×600, by default without a window on the screen; the `OPENGOTHIC_*` variables of the caller are | videos and videos - with GI and habituation;  GPU time and memory increase |
-| `scripts/perf.sh` | `PERF_ARGS` and `PERF_ENV`; naked `OPENGOTHIC_RT` calling to Ryzen does not reach | measurement of "what the player will get" - with rays; A/B comparisons within a series do not suffer |
+| Window benches `scripts/bench.sh` (via `ryzen.sh bench`) | without graphical flags, 800×600, by default without a window on the screen; the `JIVAT_*` variables of the caller are | videos and videos - with GI and habituation;  GPU time and memory increase |
+| `scripts/perf.sh` | `PERF_ARGS` and `PERF_ENV`; naked `JIVAT_RT` calling to Ryzen does not reach | measurement of "what the player will get" - with rays; A/B comparisons within a series do not suffer |
 | e2e (`scripts/e2e.sh`, `ryzen.sh e2e`, `e2e-regression.sh`, `ryzen-round.sh`) | without graphic flags, 640×360, 30 frames / s, up to three games at once | same logic;  GPU memory and time increase |
 | Photography: `scripts/content/capture-{city,intent,materials}.sh`, `capture-quality-pilot.sh`, pairs of "original \| our" remaster | lines without flags – silence of the engine | both halves of the pair are filmed with GI: the comparison is honest, but the new footage is not comparable to the old sheets in the film git |
 | Bridges of tracks and samples: `physics_noise_bridge.py`, `physics_traces_bridge.py`, `destruction_traces_bridge.py`, `body_live_capture.py`, `body_replay_film.py`, `ragdoll_session_probe.py`, live navigation steps `bench.sh` | flagless | price; look is irrelevant |
@@ -91,7 +91,7 @@ Ryzen —  RTX 3080 on Vulkan: under any of the rules it receives rays. Census o
 - `physics-e2e-remote.sh` and `physics-e2e-front-diagnostic.sh`, already with `-gi 0 -rt 0`.
 - `body-baseline-remote.sh`, `body_headless_suite.py` —  Vulkan (lavapipe), ray query are not available.
 - Screenless benches (`# @headless`) and body and navigation runners – no graphics card.
--  `gi-*.bench`, `streaming-shots-low-sun.bench`, `gi-eye-check.sh` scripts – set `OPENGOTHIC_RT` and `OPENGOTHIC_GI` by themselves.
+-  `gi-*.bench`, `streaming-shots-low-sun.bench`, `gi-eye-check.sh` scripts – set `JIVAT_RT` and `JIVAT_GI` by themselves.
 - CI on GitHub - without a graphics card.
 
 **Thresholds and bases:**
@@ -100,7 +100,7 @@ Ryzen —  RTX 3080 on Vulkan: under any of the rules it receives rays. Census o
 - Absolute thresholds that rays can touch: `destruction_compare.py` (fault frame ≤ 50 ms), `neural_soak_metrics.py` (grab proportion ≥ 95 %, time sensitive).
 - Graphics card memory queue applications: bench without 2 GB window (measurement ≈0,7 GB) window 3 GB (≈1,4 GB) e2e 2 GB, `perf.sh` 4 GB; "three games fit in 10 GB" (`ryzen.sh`, [`docs/ryzen-queue.md`](../../../docs/ryzen-queue.md)). With the rays, these numbers need to be measured.
 - The `.bench` script does not have a directive for environmental variables (there are only `# @timeout` and `# @headless`): there is nothing to fix the rays in the script itself, only from the outside.
-- There is no common place where you can specify `OPENGOTHIC_RT=0` and e2e with one line, and there is no training. For e2e on any host, it is `GAME_ENV` in `scripts/e2e.sh`; bridges and body photography gather the environment each.
+- There is no common place where you can specify `JIVAT_RT=0` and e2e with one line, and there is no training. For e2e on any host, it is `GAME_ENV` in `scripts/e2e.sh`; bridges and body photography gather the environment each.
 
 **Documents that will become obsolete when switching:** `docs/graphics-plan.md` (the lines "Raytrapping is off" and "No `-rt` GI are not")included `docs/features/engine-render.md` (ray query and GI tests) `docs/performance.md` (28.10), `docs/landscape-plan.md` (D7 task 9 D3 - about streaming rays; step-by-step 1)c Commentary in `commandline.h`.
 
@@ -118,7 +118,7 @@ Ryzen —  RTX 3080 on Vulkan: under any of the rules it receives rays. Census o
 ## Steps
 
 1. **Engine.** Three-state `-rt` flag (not specified, 0, 1), separate function rule from device properties, `[INTERNAL] rayTracing` key, log line. Rule test on the device table (RTX 3080, GTX 1660, RX 6800, Arc, M1 Pro, DX12). Silence at this step is still off behind the assembly variable or constant - to prepare the test bench before switching.
-2. **Test setup.** e2e, benches and bridges remain under the rule, as a player: the price is low, and the path of the rays so gets daily run-in. If the stability of e2e falls, fix `OPENGOTHIC_RT=0` in `GAME_ENV`  `scripts/e2e.sh`. Remembrance queue requests to measure and correct if the game goes beyond them. New sheets of the species are removed under silence; older git pages are not reshooted.
+2. **Test setup.** e2e, benches and bridges remain under the rule, as a player: the price is low, and the path of the rays so gets daily run-in. If the stability of e2e falls, fix `JIVAT_RT=0` in `GAME_ENV`  `scripts/e2e.sh`. Remembrance queue requests to measure and correct if the game goes beyond them. New sheets of the species are removed under silence; older git pages are not reshooted.
 3. **Acceptance** (below).
 4. **Switching** one PR: silence, feature registry, "How it works now", map, graphics and landscape plan logs.
 
@@ -148,10 +148,10 @@ Branch `codex/rt-default`, PR #1377swell 15.11.2026. **View of the sheets "was |
 ### How the rays are selected
 
 - **Rule** — net function of `RayTracingRule::byDevice` in `common/graphics/raytracingrule.*`. At the entrance backend, device type, name and sign ray query. The rays are turned on only if all is correct immediately: Vulkan, no name "Apple", discrete card, name has "RTX", ray query declared. Reason for refusal – the first unexecuted inspection.
-- **Stronger** (`RayTracingRule::choose`):  `-rt 0|1` flag → `OPENGOTHIC_RT=0|1` variable (empty means "not specified") → `[INTERNAL] rayTracing=0|1` key in `Gothic.ini` → rule. The explicit "1" on a map without ray query does not include rays and writes the cause. `-rt 1` on a map outside the rule (AMD, Intel, GTX with ray query, Mac) includes beams as before.
-- **Where to decide:** `Shaders::setupOptions` → `chooseRayTracing` in `graphics/shaders.cpp`. `CommandLine` stores `-rt` and `OPENGOTHIC_RT` in three states (`rayTracingArg`, `rayTracingEnv`, −1 - not specified). GI  `Settings::setupOptions` does not change in meaning: samples are included on a discrete map, and without a scene of rays render them discarded.
+- **Stronger** (`RayTracingRule::choose`):  `-rt 0|1` flag → `JIVAT_RT=0|1` variable (empty means "not specified") → `[INTERNAL] rayTracing=0|1` key in `Gothic.ini` → rule. The explicit "1" on a map without ray query does not include rays and writes the cause. `-rt 1` on a map outside the rule (AMD, Intel, GTX with ray query, Mac) includes beams as before.
+- **Where to decide:** `Shaders::setupOptions` → `chooseRayTracing` in `graphics/shaders.cpp`. `CommandLine` stores `-rt` and `JIVAT_RT` in three states (`rayTracingArg`, `rayTracingEnv`, −1 - not specified). GI  `Settings::setupOptions` does not change in meaning: samples are included on a discrete map, and without a scene of rays render them discarded.
 - ** ini key manages without order correction.**  `main.cpp` first creates `Gothic`, its designer reads `Gothic.ini` (`settings.load`). `Shaders` —  `MainWindow` is a member that is created later, so `Settings::has("INTERNAL","rayTracing")` in `setupOptions` already sees the key. Checked by code: the order of designers in `main.cpp`, `gothic.cpp`, `mainwindow.h`. Source seniority is checked by test and live launches (below, "Rule"). The key is not silent on purpose: without the key, the rule decides.
-- **Log line at launch:** `render: ray tracing on|off - <что решило> (<имя карты>)`. Examples: `on - rule: a discrete RTX on Vulkan with ray query (NVIDIA GeForce RTX 3080)`, `off - OPENGOTHIC_RT=0 (NVIDIA GeForce RTX 3080)`, `off - rule: Metal, not Vulkan (Apple M1 Pro)`.
+- **Log line at launch:** `render: ray tracing on|off - <что решило> (<имя карты>)`. Examples: `on - rule: a discrete RTX on Vulkan with ray query (NVIDIA GeForce RTX 3080)`, `off - JIVAT_RT=0 (NVIDIA GeForce RTX 3080)`, `off - rule: Metal, not Vulkan (Apple M1 Pro)`.
 - **Test** `gothic-raytracing-rule-test` (31 statement, without graphics card). Yes: RTX 3080, RTX A4000, Quadro RTX 5000, TITAN RTX. No: GTX 1660 Ti with ray query, RX 6800 XT, Arc A770, built-in card, Apple, DX12, RTX without ray query. Plus the seniority of the flag, variable and key. Passes on Ryzen and Mac. `gothic-mesh-gltf-test` the toy world was fixed on `-rt 0`: on RTX, the rule included a ray scene and broke the counting of the landscape pages. The ray scene there is `landscapeRtLifetime` checking with its `-rt 1`.
 
 ### Acceptance
@@ -159,11 +159,11 @@ Branch `codex/rt-default`, PR #1377swell 15.11.2026. **View of the sheets "was |
 Ryzen, RTX 3080, Vulkan, branch-assembly. The data and the original PNG are in `/mnt/shared/gothic-ai/rt-default/2026-11-14/` (`sheet-src/`, `runs/`, `gi-eye-check-cause/`).
 
 **Rule.**
-- Ryzen: `render: ray tracing on - rule: a discrete RTX on Vulkan with ray query (NVIDIA GeForce RTX 3080)`, further `ray query = 1, … gi = 1`.  `-rt 0` or `OPENGOTHIC_RT=0` — `ray query = 0, gi = 0`.
-- Ryzen, key and seniority live (checked the host 15.11.2026): the key `[INTERNAL] rayTracing=0` in `Gothic.ini` - the rays are turned off, the key was decided; `-rt 1`  `OPENGOTHIC_RT=0` included, flag decided;  `rayTracing=0` key with `OPENGOTHIC_RT=1` – included, variable decided.
+- Ryzen: `render: ray tracing on - rule: a discrete RTX on Vulkan with ray query (NVIDIA GeForce RTX 3080)`, further `ray query = 1, … gi = 1`.  `-rt 0` or `JIVAT_RT=0` — `ray query = 0, gi = 0`.
+- Ryzen, key and seniority live (checked the host 15.11.2026): the key `[INTERNAL] rayTracing=0` in `Gothic.ini` - the rays are turned off, the key was decided; `-rt 1`  `JIVAT_RT=0` included, flag decided;  `rayTracing=0` key with `JIVAT_RT=1` – included, variable decided.
 - Mac (checked lead:)Branch assembly and `streaming-shots` in 800×600 window pass. In the magazine `render: ray tracing off - rule: Metal, not Vulkan (Apple M1 Pro)`, `ray query = 0, gi = 0`.
 
-**The sheet "was | became"** — `step-default/`, 2560×1440, left `OPENGOTHIC_RT=0`, right silence by rule. The types are taken from the reports on which they were received:
+**The sheet "was | became"** — `step-default/`, 2560×1440, left `JIVAT_RT=0`, right silence by rule. The types are taken from the reports on which they were received:
 
 | List | Couples |
 |---|---|
@@ -235,15 +235,15 @@ Two more full runs of the same scenario in the window (18 cycles, 1245 and 1241 
 |---|---|---|---|---|---|---|
 | base `main` (to fire) | 80 | 1,84 | 1,75 | 2,36 | 3 / 3 | — |
 | branch | 77 | 2,10 | 1,87 | 2,43 | 3 / 3 | fails |
-| `OPENGOTHIC_LAMP_KNEE=0` | **80** | 2,10 | 1,96 | 2,45 | 3 / 3 | it does not (pass hot cells) |
-| `OPENGOTHIC_BLOOM_GLARE=0` | 77 | **1,84** | **1,65** | **2,35** | 6 / 6 | it does not pass (interiors, cages of the hut) |
+| `JIVAT_LAMP_KNEE=0` | **80** | 2,10 | 1,96 | 2,45 | 3 / 3 | it does not (pass hot cells) |
+| `JIVAT_BLOOM_GLARE=0` | 77 | **1,84** | **1,65** | **2,35** | 6 / 6 | it does not pass (interiors, cages of the hut) |
 | both `=0` | **80** | **1,84** | **1,75** | **2,36** | 3 / 3 | **pass**, base |
 
   - **Limit of light of the lamp near** (3 `0becfa4e5`) has withdrawn its share of interiors from 80 to 77 %. The limit is applied only in `light.frag` (direct light of the lamp), the path tracer (`lighting/pt/`) does not apply it: the lamp frame is darker than the standard.
   - **Bloom glow** (3b, `68ad18730`) raised hot nocturnal-view cells on 0,07–0,26: glow from places brighter than 2–6 whites falls into a frame that the benchmark does not have.
   - Together, they give the whole fall. Change SSAO (#1323) and live foliage (#1343) these numbers are not moved: with switches off, the numbers match the base.
   - The remaining steps of `gi-eye-check` (turn, fade, watchdog, price) in parsing were not pursued: the check stops at the end of the day `gi-clips`.
-  - The solution of the leading 15.11.2026: the `gi-clips` step check goes with `OPENGOTHIC_LAMP_KNEE=0 OPENGOTHIC_BLOOM_GLARE=0` - the check compares GI with a reference that does not have these edits of the frame. Thresholds and code untouched. The entire check after this edit was not raced, only a step `gi-clips`.
+  - The solution of the leading 15.11.2026: the `gi-clips` step check goes with `JIVAT_LAMP_KNEE=0 JIVAT_BLOOM_GLARE=0` - the check compares GI with a reference that does not have these edits of the frame. Thresholds and code untouched. The entire check after this edit was not raced, only a step `gi-clips`.
 
 ### Limitations
 

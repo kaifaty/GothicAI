@@ -1,5 +1,5 @@
 # One window, including 90 s of GPU warm-up on the inside view. Use the step 3 forest at 2560x1440,
-# OPENGOTHIC_VSM_STATS=frames and OPENGOTHIC_SHADOW_LEVEL_PROBE_PX=600, with the normal pair cap and TAA.
+# JIVAT_VSM_STATS=frames and JIVAT_SHADOW_LEVEL_PROBE_PX=600, with the normal pair cap and TAA.
 # @timeout 340
 seed 73013
 cheat god

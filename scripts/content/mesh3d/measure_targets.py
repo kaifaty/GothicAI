@@ -107,7 +107,7 @@ def build_extractor(zenkit_build: Path, output: Path) -> None:
         raise FileNotFoundError("build ZenKit with scripts/content/measure-originals.sh first, or pass --extractor")
     subprocess.run([
         os.environ.get("CXX", "c++"), "-std=c++20", "-O2", "-DZKNO_REM=1", "-D_ZK_WITH_MMAP=1",
-        f"-I{ROOT / 'OpenGothic/lib/ZenKit/include'}", f"-I{zenkit_build / 'include'}",
+        f"-I{ROOT / 'Jivat/lib/ZenKit/include'}", f"-I{zenkit_build / 'include'}",
         str(SOURCE), str(library), str(zenkit_build / "vendor/libsquish/libsquish.a"), "-o", str(output),
     ], check=True)
 

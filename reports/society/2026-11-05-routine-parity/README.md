@@ -79,4 +79,4 @@ gothic-society-day --world world.json --out core
 python3 scripts/society_parity.py --world world.json --core core --engine ref --out parity.md --json parity.json --check
 ```
 
-discharge Mac it is more convenient to shoot as well as `mac-contract.sh`: `OPENGOTHIC_BASE` from `content-convert resolve-base`hollow `OPENGOTHIC_CONTENT` and `OPENGOTHIC_TEXTURES`.
+discharge Mac it is more convenient to shoot as well as `mac-contract.sh`: `JIVAT_BASE` from `content-convert resolve-base`hollow `JIVAT_CONTENT` and `JIVAT_TEXTURES`.

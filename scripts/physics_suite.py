@@ -44,7 +44,7 @@ def main():
         if any(prior[field] != manifest[field] for field in ("backend", "runner_sha256", "save_sha256", "assets", "mode")):
             raise SystemExit("resume provenance differs from original suite")
         manifest = prior
-    env = dict(os.environ, GOTHIC_AI="0", DISPLAY="", WAYLAND_DISPLAY="", OPENGOTHIC_TEXTURES="", OPENGOTHIC_BODY_ANIMATION_RNG="isolated", VK_DRIVER_FILES="/nonexistent/physics-no-vulkan.json", VK_ICD_FILENAMES="/nonexistent/physics-no-vulkan.json", ALSOFT_DRIVERS="null")
+    env = dict(os.environ, GOTHIC_AI="0", DISPLAY="", WAYLAND_DISPLAY="", JIVAT_TEXTURES="", JIVAT_BODY_ANIMATION_RNG="isolated", VK_DRIVER_FILES="/nonexistent/physics-no-vulkan.json", VK_ICD_FILENAMES="/nonexistent/physics-no-vulkan.json", ALSOFT_DRIVERS="null")
     failures = []
     for name in args.only:
         if args.resume and manifest["scenarios"].get(name, {}).get("pass"):
@@ -71,7 +71,7 @@ def main():
             scenario.write_text("seed 73013\n" + "\n".join(lines) + "\n")
         argv = [str(args.runner), "-g", str(args.assets), "--save", str(args.save), "--scenario", str(scenario), "--output", str(out), "--mode", "lockstep"]
         start = time.monotonic()
-        scenario_env = dict(env, OPENGOTHIC_PHYSICS_TRACE=str(out / "physics-time.csv"))
+        scenario_env = dict(env, JIVAT_PHYSICS_TRACE=str(out / "physics-time.csv"))
         with (out / "launcher.log").open("w") as log:
             try:
                 completed = subprocess.run(argv, cwd=run, env=scenario_env, stdout=log, stderr=subprocess.STDOUT, timeout=args.timeout)

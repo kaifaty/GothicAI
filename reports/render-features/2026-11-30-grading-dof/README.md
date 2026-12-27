@@ -25,7 +25,7 @@ In modern games (UE5 `PostProcessVolume` Color Grading, The Witcher 3 Next-Gen, 
 - ** 4 Trap – Double Repainting Underwater:**  `underWater != 0` grade is gently neutralized (`drawUnderwater` already paints the underwater frame).
 
 ### 3. What's in our engine
-- `OpenGothic/shader/lighting/tonemapping.glsl` + CPU- `OpenGothic/common/graphics/tonemapping.h` (`VideoSettings` = 32 byte; stock up to 128 bytes - 84 bytes, taking into account `bloomStrength, bloomLevels, sharpness`).
+- `Jivat/shader/lighting/tonemapping.glsl` + CPU- `Jivat/common/graphics/tonemapping.h` (`VideoSettings` = 32 byte; stock up to 128 bytes - 84 bytes, taking into account `bloomStrength, bloomLevels, sharpness`).
 - `SceneDesc` already contains `sunDir.y`, `dayHour`, `isNight`, `fogSkyVis` (smoothly filtered into the CPU), `underWater`.
 - `Renderer::tonemapSettings()`  `renderer_post.cpp` is the only `VideoSettings` assembly point for all paths (`tonemapping`, `tonemappingUpscale`, `tonemappingBloom`, `tonemappingTaa`, `cmaa2`).
 
@@ -34,7 +34,7 @@ In modern games (UE5 `PostProcessVolume` Color Grading, The Witcher 3 Next-Gen, 
 ## Part part 3b - Depth of field (DoF) in dialogues
 
 ### 1. Standard and numbers (UE5 Diaphragm DoF / Witcher 3 / BG3 / Jimenez SIGGRAPH 2014)
-- **Optics (thin lens in cm - units OpenGothic):**
+- **Optics (thin lens in cm - units Jivat):**
   $$\text{CoC}(z) = \text{cocScale} \cdot \frac{z - z_{\text{focus}}}{z}$$
   - Positive CoC - background (`z > z_focus`); negative-foreground (`z < z_focus`).
   - **Area of assured sharpness (Dead Zone):** `±35 см` around `z_focus` (`CoC = 0`) so that the face, nose, ears and shoulders of the speaker are 100 % sharp at any dialog angle.
@@ -74,13 +74,13 @@ Two independent (steps or two clean user checks):
 
 1. **Step 3a - Color grade:**
    - CPU- `common/graphics/grading.h` + `VideoSettings` (32 → 96 byte) + application in `shader/lighting/tonemapping.glsl` (all 5 variants of tonmapping + CMAA2).
-   -  `[INTERNAL] grading=natural|gothic|vivid|off`, `OPENGOTHIC_GRADING` settings, test bench command `grading <mode>`.
+   -  `[INTERNAL] grading=natural|gothic|vivid|off`, `JIVAT_GRADING` settings, test bench command `grading <mode>`.
    - Comparison of 4 profiles (`off` / `natural` / `gothic` / `vivid`) on 5 scenes (12:00 market, 19:00,  22:00 night at torches, hut interior at night, forest/meadow) on RTX 3080 1920×1080 → user default profile selection.
 
 2. **Step 3b - Depth of field (DoF) in dialogues:**
    - `Camera::isDialog()` + `dialogFocusDist()` from `DialogMenu::dialogCamera` (focus on the face of the active speaker, shutdown for Mobsi and underwater, smooth `dofBlend` 0,25 s).
    - 5 passages (`dof_prefilter`, `dof_dilate`, `dof_bokeh` 37-tap spiral disk, `dof_fill` 3×3 tent, `dof_composite` with RCAS in sharp zone only,)lazy selection, `0,000 мс` out of dialogue.
-   -  `[INTERNAL] dof=dialog|off`, `OPENGOTHIC_DOF=dialog|off|on` settings, test bench command `dof off|dialog|on [focusCm] [aperture]`.
+   -  `[INTERNAL] dof=dialog|off`, `JIVAT_DOF=dialog|off|on` settings, test bench command `dof off|dialog|on [focusCm] [aperture]`.
    - Visual acceptance on RTX 3080 1920×1080: real dialogue during the day on the market (close-up of the face + blurred city and passers-by), dialogue in the evening / night by the torches (HDR bokeh circles on torches and glowing windows!), dialogue in the interior; checking the silhouette of hair / ears at 1:1 and the price of GPU in 1440p (`scripts/perf.sh`).
    - Unit tests in `gothic-taa-test` (`gradingMath`, `dofMath`) + `scripts/island.sh` on Ryzen.
 
@@ -90,7 +90,7 @@ Two independent (steps or two clean user checks):
 
 ### 1. Silences accepted
 By visual comparison 24 aligned 1920×1080 frames (`grading-dof-shots.bench`, RTX 3080 Vulkan, RT + GI + AgX Balanced + TAA) and the user received the full-time review:
-- **Color grade:** `[INTERNAL] grading=natural` default (`gothic`, `vivid`, `off` available in INI, `OPENGOTHIC_GRADING` and test bench command `grading`).
+- **Color grade:** `[INTERNAL] grading=natural` default (`gothic`, `vivid`, `off` available in INI, `JIVAT_GRADING` and test bench command `grading`).
 - **Dialogue DoF:** `[INTERNAL] dof=dialog` forcefully **`1.0`** (`11 px` far-bok on 1080p, `±35 см` is a dead zone of field around the speaker's head 4-ring 61-selective circular disk + 3×3 tent fill + full-res composite with RCAS in sharp zone only).
 
 ### 2. Screenshot Review and Numerical Audit (1920×1080 raw PNG)

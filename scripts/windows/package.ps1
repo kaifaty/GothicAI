@@ -10,8 +10,8 @@ copied by whitelist into the repository's own layout, so the launcher finds ever
   scripts\windows\                       the entry points' PowerShell and Python helpers, Russian messages
   launcher\core, server, asr-service, tts-service, libs\chatgpt-auth, libs\gothic-common
                                          sources, pyproject.toml, uv.lock, .python-version (no tests)
-  OpenGothic\build\opengothic\           Gothic2Notr.exe and its app-local DLLs
-  OpenGothic\ai_bridge\storygraph\build\ storygraph.exe (native OU reader)
+  Jivat\build\jivat\           Gothic2Notr.exe and its app-local DLLs
+  Jivat\ai_bridge\storygraph\build\ storygraph.exe (native OU reader)
   tools\uv\                              the pinned official uv.exe and its licenses
   licenses\                              the licenses of everything compiled in or shipped
 The tools archive keeps the original paths of content-convert.exe and the offline storygraph.exe.
@@ -44,8 +44,8 @@ param(
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 $PythonProjects = @('launcher\core', 'server', 'asr-service', 'tts-service', 'libs\chatgpt-auth', 'libs\gothic-common')
-$Game = 'OpenGothic\build\opengothic'
-$Storygraph = 'OpenGothic\ai_bridge\storygraph\build'
+$Game = 'Jivat\build\jivat'
+$Storygraph = 'Jivat\ai_bridge\storygraph\build'
 $LicenseName = '^(licen[cs]e|copying|notice|unlicense)([.\-_].*)?$|\.license$'
 # build-only files, game data, saves, settings, keys, sign-ins, venvs, tests and the internal port briefs
 $Forbidden = '(?i)(\.(pdb|ilk|obj|lib|exp|pyc|pyo|sav|vdf|zen|log)$)' +
@@ -142,15 +142,15 @@ function Add-License([string]$Source, [string]$Relative) {
     Copy-Into $Source "licenses\$Relative"
     $licenses.Add($Relative)
 }
-Add-License (Join-Path $Root 'OpenGothic\LICENSE') 'OpenGothic\LICENSE'
+Add-License (Join-Path $Root 'Jivat\LICENSE') 'Jivat\LICENSE'
 Add-License (Join-Path $Root 'assets\engine-core\fonts\OFL.txt') 'ptserif\OFL.txt'
-Add-License (Join-Path $Root 'OpenGothic\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
-Add-License (Join-Path $Root 'OpenGothic\lib\VENDORED.md') 'OpenGothic\lib\VENDORED.md'
-$lib = Join-Path $Root 'OpenGothic\lib'
+Add-License (Join-Path $Root 'Jivat\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
+Add-License (Join-Path $Root 'Jivat\lib\VENDORED.md') 'Jivat\lib\VENDORED.md'
+$lib = Join-Path $Root 'Jivat\lib'
 Get-ChildItem -LiteralPath $lib -Recurse -File | Where-Object { $_.Name -match $LicenseName } |
-    ForEach-Object { Add-License $_.FullName "OpenGothic\lib\$(Get-Relative $_.FullName $lib)" }
+    ForEach-Object { Add-License $_.FullName "Jivat\lib\$(Get-Relative $_.FullName $lib)" }
 foreach ($fetched in 'ixwebsocket', 'directxshadercompiler') {  # linked into the game, or shipped beside it
-    $dep = Join-Path $Root "OpenGothic\build\_deps\$fetched-src"
+    $dep = Join-Path $Root "Jivat\build\_deps\$fetched-src"
     $found = @(Get-ChildItem -LiteralPath $dep -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match $LicenseName })
     if ($found.Count -eq 0) { throw "no license file in $dep" }
@@ -170,7 +170,7 @@ $source = Join-Path $OutDir 'SOURCE.txt'
 [System.IO.File]::WriteAllLines($source, @(
     "Built from $Repository at commit $Commit.",
     'The complete corresponding source of every binary here, including Tempest.dll with OpenAL Soft',
-    '(LGPL, OpenGothic\lib\Tempest\Engine\thirdparty\openal-soft\COPYING), is that commit of the repository;',
+    '(LGPL, Jivat\lib\Tempest\Engine\thirdparty\openal-soft\COPYING), is that commit of the repository;',
     'scripts\build-engine.ps1 rebuilds it.'
 ))
 Add-License $source 'SOURCE.txt'
@@ -272,12 +272,12 @@ function Write-Archive([string]$ArchiveName, [string[]]$RequiredBinaries, [strin
     return $zip, $manifestFile
 }
 
-$gameBinaries = @('OpenGothic/build/opengothic/Gothic2Notr.exe', 'OpenGothic/ai_bridge/storygraph/build/storygraph.exe',
+$gameBinaries = @('Jivat/build/jivat/Gothic2Notr.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe',
                   'tools/uv/uv.exe')
 $gameFiles = @('Start-GothicAI.cmd', 'Setup-GothicAI.cmd', 'Prepare-GothicAI-Game.cmd', 'Check-Microphone.cmd',
-               'OpenGothic/build/opengothic/native-catalog-version.txt',
+               'Jivat/build/jivat/native-catalog-version.txt',
                'scripts/windows/game_profile.py', 'scripts/windows/microphone-check.ps1', 'server/uv.lock')
-$toolBinaries = @('OpenGothic/build/opengothic/content-convert.exe', 'OpenGothic/ai_bridge/storygraph/build/storygraph.exe')
+$toolBinaries = @('Jivat/build/jivat/content-convert.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe')
 try {
     $outputs = @(Write-Archive $Name $gameBinaries $gameFiles $UvVersion)
     $outputs += @(Write-Archive $toolName $toolBinaries @() '')

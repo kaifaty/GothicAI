@@ -45,19 +45,19 @@ def test_inventory_rejects_external_symlink(tmp_path):
 def test_source_archive_digest_matches_native_provenance(tmp_path):
     path = tmp_path / "source.tar.gz"
     with tarfile.open(path, "w:gz") as archive:
-        for name, data in [("OpenGothic/z.cpp", b"z"), ("scripts/irrelevant.py", b"script"),
-                           ("OpenGothic/a.cpp", b"a")]:
+        for name, data in [("Jivat/z.cpp", b"z"), ("scripts/irrelevant.py", b"script"),
+                           ("Jivat/a.cpp", b"a")]:
             member = tarfile.TarInfo(name); member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
     h = repair.hashlib.sha256()
-    for name, data in [("OpenGothic/a.cpp", b"a"), ("OpenGothic/z.cpp", b"z")]:
+    for name, data in [("Jivat/a.cpp", b"a"), ("Jivat/z.cpp", b"z")]:
         h.update(name.encode()); h.update(repair.hashlib.sha256(data).digest())
     assert repair.archive_source_identity(path) == {"source_sha256": h.hexdigest(), "source_files_hashed": 2}
 
 
 def test_source_digest_uses_path_components_not_flat_string_order(tmp_path):
     path=tmp_path/"source.tar.gz"
-    files={"OpenGothic/common.cpp":b"file","OpenGothic/common/a.cpp":b"nested"}
+    files={"Jivat/common.cpp":b"file","Jivat/common/a.cpp":b"nested"}
     with tarfile.open(path,"w:gz") as archive:
         for name,data in files.items():
             member=tarfile.TarInfo(name);member.size=len(data);archive.addfile(member,io.BytesIO(data))

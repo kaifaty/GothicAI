@@ -66,17 +66,17 @@ ACTIVE
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-  [[ -z "$(git -C "$ROOT" status --porcelain -- OpenGothic scripts)" ]] || {
-    echo 'Commit OpenGothic/ and scripts/ first: the snapshot is named by HEAD' >&2; exit 2; }
+  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat scripts)" ]] || {
+    echo 'Commit Jivat/ and scripts/ first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"
   ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
-  publish "$task/source/$snapshot" "$ROOT" OpenGothic scripts AGENTS.md
+  publish "$task/source/$snapshot" "$ROOT" Jivat scripts AGENTS.md
   if [[ "$stage" =~ ^(point|teacher|repeat)$ ]] && ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
     main="$(mktemp -d)"
     GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
     trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
-    publish "$task/main/$main_revision" "$main/tree" OpenGothic scripts
+    publish "$task/main/$main_revision" "$main/tree" Jivat scripts
   fi
   case "$stage" in
     # gq peaks of the first round: point 9.66 GiB in 1600 s, live 1.49 GiB in 470 s.
@@ -88,7 +88,7 @@ ACTIVE
   GQ_OWNER="$task_name" "$ROOT/scripts/gq" submit "${resources[@]}" --name "nav roads $stage $snapshot" -- \
     python3 -X faulthandler -I "$task/source/$snapshot/scripts/nav_job.py" --max-seconds "$seconds" -- \
     env NAV_ROADS_TASK="$task_name" NAV_ROADS_CARROT_ARCHIVE="$archive" NAV_ROADS_REPLAY_ARGS="${NAV_ROADS_REPLAY_ARGS:-}" \
-    OPENGOTHIC_NAV_ROADS_CLOSED_TRACE="${NAV_ROADS_CLOSED_TRACE:-}" \
+    JIVAT_NAV_ROADS_CLOSED_TRACE="${NAV_ROADS_CLOSED_TRACE:-}" \
     bash "$task/source/$snapshot/scripts/nav-roads-carrot-remote.sh" run "$stage" "$snapshot" "$main_revision"
   exit
 fi
@@ -113,8 +113,8 @@ export TMPDIR="$task/tmp/$stage" UV_CACHE_DIR="$task/uv-cache"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_FORCE_PACE OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_FORCE_PACE JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP
 cd "$source"
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 26*1024**3, "Less than 26 GiB free"'
@@ -134,23 +134,23 @@ fi
 build() { # SOURCE BUILD TARGET...
   source "$source/scripts/ryzen-build.sh"
   ryzen_cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    "${RYZEN_CMAKE_FLAGS[@]}" -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target "${@:3}" --parallel 12
 }
 game_environment() { # CONVERTER: the base of this engine format from the shared store; caches stay in the task.
   local selected
-  unset OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE OPENGOTHIC_VIDEOS_FINGERPRINT
+  unset JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE JIVAT_VIDEOS_FINGERPRINT
   eval "$("$python" scripts/ryzen_game.py --converter "$1")"
-  selected="$OPENGOTHIC_BASE_FINGERPRINT"
+  selected="$JIVAT_BASE_FINGERPRINT"
   [[ -d "/mnt/shared/gothic-ai/base/$selected" ]] || stop "no shared base $selected for this engine format"
   # The immutable shared base itself: a link in the task would be shared by stages running at once.
-  export OPENGOTHIC_BASE="/mnt/shared/gothic-ai/base/$selected" OPENGOTHIC_BASE_FINGERPRINT="$selected"
-  export OPENGOTHIC_BASE_CACHE="$task/base-cache" OPENGOTHIC_BASE_STORE="$task/base-store"
+  export JIVAT_BASE="/mnt/shared/gothic-ai/base/$selected" JIVAT_BASE_FINGERPRINT="$selected"
+  export JIVAT_BASE_CACHE="$task/base-cache" JIVAT_BASE_STORE="$task/base-store"
 }
 
 if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
-  [[ -d "$task/main/$main_revision/OpenGothic" ]] || stop "missing main snapshot $task/main/$main_revision"
+  [[ -d "$task/main/$main_revision/Jivat" ]] || stop "missing main snapshot $task/main/$main_revision"
   for worker in {0..11}; do
     mkdir -p "$NAV_ROADS_NAVMESH/ordinary/$worker"
     cp -n /mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-measure-cache/ordinary/*.navmesh \
@@ -160,13 +160,13 @@ if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
   revisions=(before after)
   if [[ "$stage" == repeat ]]; then revisions=(before); fi
   for revision in "${revisions[@]}"; do
-    tree="$source/OpenGothic"
-    if [[ "$revision" == before ]]; then tree="$task/main/$main_revision/OpenGothic"; fi
+    tree="$source/Jivat"
+    if [[ "$revision" == before ]]; then tree="$task/main/$main_revision/Jivat"; fi
     build "$tree" "$builds/$revision" gothic-body-runner content-convert
-    game_environment "$builds/$revision/opengothic/content-convert"
-    fingerprints+=("$OPENGOTHIC_BASE_FINGERPRINT")
+    game_environment "$builds/$revision/jivat/content-convert"
+    fingerprints+=("$JIVAT_BASE_FINGERPRINT")
     # nav_rl --resume trusts finished episodes; a folder per runner keeps builds apart.
-    runner_sha256="$(sha256sum "$builds/$revision/opengothic/gothic-body-runner" | cut -d' ' -f1)"
+    runner_sha256="$(sha256sum "$builds/$revision/jivat/gothic-body-runner" | cut -d' ' -f1)"
     output="$archive/$stage-$revision-${runner_sha256:0:12}"
     mkdir -p "$output"
     if [[ -f "$output/runner.sha256" ]]; then
@@ -176,7 +176,7 @@ if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
     fi
     if [[ "$stage" == teacher ]]; then
       "$python" -X faulthandler -B -I - "$task" "$output" "$v5_validation" "$v5_input" \
-        "$builds/$revision/opengothic/gothic-body-runner" <<'TEACHER'
+        "$builds/$revision/jivat/gothic-body-runner" <<'TEACHER'
 # The memory teacher (navdemos start-v3) on the 60 point routes of validation v5: its own pace,
 # the same frozen world seeds, CV physics, 240 s. Nothing is recorded as a demonstration.
 from concurrent.futures import ThreadPoolExecutor
@@ -237,7 +237,7 @@ episodes = {value["id"]: rl.read_json(output / "validation" / "point" / value["i
 arrived = sum(bool(ep["success"]) for ep in episodes.values())
 summary = dict(model="teacher", episodes=len(episodes), arrived=arrived, arrived_fraction=arrived / len(episodes),
                median_elapsed_s=statistics.median(ep["elapsed_ms"] for ep in episodes.values()) / 1000,
-               seconds=time.monotonic() - started, base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"],
+               seconds=time.monotonic() - started, base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"],
                runner_sha256=hashlib.sha256(runner.read_bytes()).hexdigest(),
                episodes_by_id={key: dict(success=ep["success"], elapsed_ms=ep["elapsed_ms"]) for key, ep in episodes.items()})
 rl.write_json(output / "summary.json", summary)
@@ -246,7 +246,7 @@ TEACHER
       continue
     fi
     "$python" -X faulthandler -B -I - "$task" "$output" "$weights" "$v5_validation" \
-      "$v5_input" "$seed" "$builds/$revision/opengothic/gothic-body-runner" <<'POINT'
+      "$v5_input" "$seed" "$builds/$revision/jivat/gothic-body-runner" <<'POINT'
 from collections import Counter
 import hashlib
 import json
@@ -284,13 +284,13 @@ episodes = [rl.read_json(path) for path in sorted(output.glob("validation/point/
 assert Counter(ep["family"] for ep in episodes) == Counter(point=60), Counter(ep["family"] for ep in episodes)
 assert {ep["action_seed"] for ep in episodes} == {int(seed)}
 assert {ep["forced_pace"] for ep in episodes} == {"run"}
-assert {ep["base_fingerprint"] for ep in episodes} == {os.environ["OPENGOTHIC_BASE_FINGERPRINT"]}
+assert {ep["base_fingerprint"] for ep in episodes} == {os.environ["JIVAT_BASE_FINGERPRINT"]}
 rl.write_json(output / "metrics.json", rl.validation_summary(episodes, lean=True))
 arrived = sum(bool(ep["success"]) for ep in episodes)
 summary = dict(episodes=len(episodes), arrived=arrived, arrived_fraction=arrived / len(episodes),
                median_elapsed_s=statistics.median(ep["elapsed_ms"] for ep in episodes) / 1000,
                median_arrived_elapsed_s=statistics.median(ep["elapsed_ms"] for ep in episodes if ep["success"]) / 1000,
-               seconds=time.monotonic() - started, base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"],
+               seconds=time.monotonic() - started, base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"],
                runner_sha256=hashlib.sha256(runner.read_bytes()).hexdigest(),
                weights_sha256=hashlib.sha256(weights.read_bytes()).hexdigest(),
                episodes_by_id={ep["id"]: dict(success=ep["success"], elapsed_ms=ep["elapsed_ms"]) for ep in episodes})
@@ -304,8 +304,8 @@ POINT
 fi
 
 # live and liveset
-build "$source/OpenGothic" "$builds" Gothic2Notr content-convert
-game_environment "$builds/opengothic/content-convert"
+build "$source/Jivat" "$builds" Gothic2Notr content-convert
+game_environment "$builds/jivat/content-convert"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 desktop_found=0
@@ -329,9 +329,9 @@ export TEMPEST_WINDOW_POS="$((100+(10#$slot % 2)*700)),$((100+(10#$slot / 2)*460
 mkdir -p "$NAV_ROADS_NAVMESH"
 cp -n /mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-measure-cache/ordinary/*.navmesh "$NAV_ROADS_NAVMESH/"
 # nav_live refuses a run folder of other inputs; a folder per game binary keeps rounds apart.
-game_sha256="$(sha256sum "$builds/opengothic/Gothic2Notr" | cut -d' ' -f1)"
+game_sha256="$(sha256sum "$builds/jivat/Gothic2Notr" | cut -d' ' -f1)"
 if [[ "$stage" == liveset ]]; then
-  "$python" -X faulthandler -B - "$task" "$archive/liveset-${game_sha256:0:12}" "$builds/opengothic/Gothic2Notr" "$weights" <<'LIVESET'
+  "$python" -X faulthandler -B - "$task" "$archive/liveset-${game_sha256:0:12}" "$builds/jivat/Gothic2Notr" "$weights" <<'LIVESET'
 # The eleven frozen places of the pace-v5 live round: a fresh teacher reference per place, then v5
 # on every seed at the place pace. The same suite, inputs and seeds; HD is not driven again.
 from copy import deepcopy
@@ -380,12 +380,12 @@ for previous in selected:
         print(json.dumps(dict(place=case["id"], seed=seed, success=value.get("success"),
                               elapsed_seconds=value.get("elapsed_seconds"))), flush=True)
 live.write_json(output / "live-summary.json", dict(places=11, binary_sha256=live.sha256(binary),
-    base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"], weights_sha256=model["sha256"], rows=rows))
+    base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"], weights_sha256=model["sha256"], rows=rows))
 LIVESET
   rm -rf "$builds"
   exit
 fi
-"$python" -X faulthandler -B - "$task" "$archive/live-${game_sha256:0:12}" "$builds/opengothic/Gothic2Notr" "$weights" <<'LIVE'
+"$python" -X faulthandler -B - "$task" "$archive/live-${game_sha256:0:12}" "$builds/jivat/Gothic2Notr" "$weights" <<'LIVE'
 # The frozen 05-wall-pocket of the pace-v5 round: same suite, inputs, place pace and seeds.
 from copy import deepcopy
 import json
@@ -429,6 +429,6 @@ for seed in case["seeds"]:
     print(json.dumps(dict(seed=seed, success=value.get("success"), elapsed_seconds=value.get("elapsed_seconds"),
                           path_to_teacher_ratio=value.get("path_to_teacher_ratio"))), flush=True)
 live.write_json(output / "live-summary.json", dict(place=case["id"], pace=case["pace"], binary_sha256=live.sha256(binary),
-    base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"], weights_sha256=model["sha256"], rows=rows))
+    base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"], weights_sha256=model["sha256"], rows=rows))
 LIVE
 rm -rf "$builds"

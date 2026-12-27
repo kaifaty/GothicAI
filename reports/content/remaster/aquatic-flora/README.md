@@ -15,8 +15,8 @@ The system is built in two clean layers:
 1. **Compact library of singles 3D-species in Blender 5.x (`OWN_AQ_*`, ~340 KB total for all 13 GLB):**
    - Each species is modelled separately around the `(0, 0, 0)` with an accurate `Y = 0` waterline and a rigorously verified maximum horizontal departure `R_geom`.
    - All bundles of sedge, horn, coastal bush and `NW_NATURE_PLANT_02` socket are built through **monotonous, non-intersecting concentric tiers (`_add_monotonic_rosette`)** - the leaves do not intersect even inside the same bush.
-2. **World ecosystem planner with 3-level spatial deconfliction (`OpenGothic/common/graphics/aquaticfield.{h,cpp}`, clean layer `platform`):**
-   - When `OWN_AQ_*` packet is present in `OPENGOTHIC_CONTENT`, it intercepts 7 composite water vob's as **biotope** (hiding the old compound mesh according to the `HouseLamps::adoptFlame`, with instant return at `aquatic off`) and synchronizes all the neighboring biotopes of the world in a single 2D `SpatialHash` (`ячейка 200 см`):
+2. **World ecosystem planner with 3-level spatial deconfliction (`Jivat/common/graphics/aquaticfield.{h,cpp}`, clean layer `platform`):**
+   - When `OWN_AQ_*` packet is present in `JIVAT_CONTENT`, it intercepts 7 composite water vob's as **biotope** (hiding the old compound mesh according to the `HouseLamps::adoptFlame`, with instant return at `aquatic off`) and synchronizes all the neighboring biotopes of the world in a single 2D `SpatialHash` (`ячейка 200 см`):
      - ** 1 (layer hard obstacles):** falling bowls (`WaterfallSystem::plungeCircles()`), single outlets `NW_NATURE_PLANT_02` (`R = 122 см`), and cliffs and shores by `physics->rayStatic` (center check and 4 points of the leaf rim).
      - ** 2 (high vertical coastal grass):** `OWN_AQ_SEDGE_TUSSOCK`, `OWN_AQ_CATTAIL_CLUMP`, `OWN_AQ_WATER_BUSH`. Each beam reserves **full horizontal flight of leaves `R_geom` + swing stock from the wind `14 см`** (exceeds the peak shift of `11,5 см` to `aquatic_flora.glsl`) + the gap between the beams (`8 см`) - zero mutual crosses of the grass.
      - ** 3 (layer floating lotuses, buds and leaves of water lilies):** `OWN_AQ_LOTUS_{WHITE,RED}`, `OWN_AQ_LOTUS_BUD_{WHITE,RED}`, `OWN_AQ_LILYPAD_{A,B,C}`. Placed **strictly outside the zones of all layers 1/2/3 everyone vobow** (`зазор 6 см` to grass over wind buffer → `>= 23 см` of pure water from the tip of the blade of grass to the rim of the water lilies; `>= 8 см` between any two leaves) and planted on **precise local `waterY` from `WaterShore::sampleFromTris`** (`waterY + 2,2 см`, `+1,4 см` in = `+3,6 см` shader on the) meniscus - no hardcode `padY` for all three worlds.
@@ -32,7 +32,7 @@ All the sources are in [`scripts/content/aquatic/`](../../../scripts/content/aqu
 - [`aquatic_flora_content.py`](../../../scripts/content/aquatic/aquatic_flora_content.py) — end-to-end packet assembler, GLB (`POSITION`/`NORMAL`/`TEXCOORD_0`,  `<= 65535` limit, check the radius of `max_horiz_extent`,  `alphaMode=MASK` patch for `NW_MISC_DUCKWEED_01`) and secure `meshes/meshes.json` (`{"glb": ...}`) and `materials/materials.json` merging with cleaning of outdated composite keys.
 - [`test_aquatic_flora_gen.py`](../../../scripts/content/aquatic/test_aquatic_flora_gen.py) — unit-test `content` (`scripts/check.py`).
 
-Assembly command to target catalog `OPENGOTHIC_CONTENT`:
+Assembly command to target catalog `JIVAT_CONTENT`:
 ```bash
 uv run --with numpy --with scipy python3 scripts/content/aquatic/aquatic_flora_content.py \
   --out-dir ~/.local/share/gothic-ai/content-staging/aquatic-flora
@@ -54,11 +54,11 @@ uv run --with numpy --with scipy python3 scripts/content/aquatic/aquatic_flora_c
 
 ## 4. Engine communication (`platform` + `StaticObj`)
 
-- [`OpenGothic/common/graphics/aquaticfield.{h,cpp}`](../../../OpenGothic/common/graphics/aquaticfield.h) ( `platform`)layer: deterministic `AquaticField::plan(...)`, 3-level 2D `SpatialHash`, adaptation of 7 composite biotopes bypassing waterfall bowls and `NW_NATURE_PLANT_02`, binding duckweed to `WaterShore::sampleFromTris`, controlling `MeshObjects::Mesh` instances and switching `aquatic on|off` / `OPENGOTHIC_AQUATIC_FIELD=0|1`. In the absence of a `OWN_AQ_*` packet in `OPENGOTHIC_CONTENT`, no interference with the scene (0 overhead, net vanilla rollback).
-- [`OpenGothic/common/graphics/watershore.{h,cpp}`](../../../OpenGothic/common/graphics/watershore.h):  read-only stream-safe `dataVersion()`, `collectTris(...)` and pure CPU function `sampleFromTris(...)` for accurate `waterY` and shore distance determination.
-- [`OpenGothic/common/graphics/waterfalls.{h,cpp}`](../../../OpenGothic/common/graphics/waterfalls.h):  `dataVersion()` and `plungeCircles()` added to eliminate water lilies from falls.
-- [`OpenGothic/common/graphics/worldview.{h,cpp}`](../../../OpenGothic/common/graphics/worldview.h)  [`OpenGothic/common/world/objects/staticobj.{h,cpp}`](../../../OpenGothic/common/world/objects/staticobj.cpp): Connecting `AquaticField` to the `HouseLamps` (0 growth hot file pattern `debt.py`).
-- [`OpenGothic/common/graphics/aquaticflora.h`](../../../OpenGothic/common/graphics/aquaticflora.h), [`OpenGothic/shader/materials/aquatic_flora.glsl`](../../../OpenGothic/shader/materials/aquatic_flora.glsl), [`OpenGothic/shader/materials/main_gbuffer.frag`](../../../OpenGothic/shader/materials/main_gbuffer.frag):  `"LOTUS"`/`"CATTAIL"` tokens, synchronized wave swing (`1,65 см`) with layer-by-layer dilution of duckweed (`0,0 см`) and water lilies (`+1,4 см`), preserving vertex physics for `BK_MATERIAL_MAPS`.
+- [`Jivat/common/graphics/aquaticfield.{h,cpp}`](../../../Jivat/common/graphics/aquaticfield.h) ( `platform`)layer: deterministic `AquaticField::plan(...)`, 3-level 2D `SpatialHash`, adaptation of 7 composite biotopes bypassing waterfall bowls and `NW_NATURE_PLANT_02`, binding duckweed to `WaterShore::sampleFromTris`, controlling `MeshObjects::Mesh` instances and switching `aquatic on|off` / `JIVAT_AQUATIC_FIELD=0|1`. In the absence of a `OWN_AQ_*` packet in `JIVAT_CONTENT`, no interference with the scene (0 overhead, net vanilla rollback).
+- [`Jivat/common/graphics/watershore.{h,cpp}`](../../../Jivat/common/graphics/watershore.h):  read-only stream-safe `dataVersion()`, `collectTris(...)` and pure CPU function `sampleFromTris(...)` for accurate `waterY` and shore distance determination.
+- [`Jivat/common/graphics/waterfalls.{h,cpp}`](../../../Jivat/common/graphics/waterfalls.h):  `dataVersion()` and `plungeCircles()` added to eliminate water lilies from falls.
+- [`Jivat/common/graphics/worldview.{h,cpp}`](../../../Jivat/common/graphics/worldview.h)  [`Jivat/common/world/objects/staticobj.{h,cpp}`](../../../Jivat/common/world/objects/staticobj.cpp): Connecting `AquaticField` to the `HouseLamps` (0 growth hot file pattern `debt.py`).
+- [`Jivat/common/graphics/aquaticflora.h`](../../../Jivat/common/graphics/aquaticflora.h), [`Jivat/shader/materials/aquatic_flora.glsl`](../../../Jivat/shader/materials/aquatic_flora.glsl), [`Jivat/shader/materials/main_gbuffer.frag`](../../../Jivat/shader/materials/main_gbuffer.frag):  `"LOTUS"`/`"CATTAIL"` tokens, synchronized wave swing (`1,65 см`) with layer-by-layer dilution of duckweed (`0,0 см`) and water lilies (`+1,4 см`), preserving vertex physics for `BK_MATERIAL_MAPS`.
 
 ## 5. Visual reception and measurement
 
@@ -67,7 +67,7 @@ uv run --with numpy --with scipy python3 scripts/content/aquatic/aquatic_flora_c
 - ** 3–4 Circle (transition to `AquaticField` after user review):** detected germination of the sedge through red water lilies in the overlap zone `NW_NATURE_WATERGRASS_02_100P` × `NW_NATURE_WATERLILI_RED_32P` and local peeping of the duckweed due to the difference `Y` vob's duckweed (`3989,7` vs `3991,6 см`). Implemented `AquaticField` with 3-level deconfliction, strictly monotonous non-overlapping tiers inside the bundles, binding and water lilies (`+2,2 см`), and duckweed (`+0,6 см`) to precise local `WaterShore::sampleFromTris`, as well as refined stems.
 - **Final lap 5 (1080p + lively MP4 `xardas_3d_live.mp4`):**  **753–775 instances** (249–271 coastal + 504 floating) on 78 biotopes planned in Khorinis. From all angles of Lake Xardasa (`xardas_closeup`, `xardas_macro`, `xardas_overview`, `xardas_red`, `xardas_red_zone`) — **0 intersections of sedge with water lilies, 0 intersections of leaves inside bundles, 0 intersections of water lilies from neighboring vob's and 0 duckweed over water lilies**.
 
-### Productivity on the RTX 3080 (`2560×1440`, `quiet`, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity on the RTX 3080 (`2560×1440`, `quiet`, `JIVAT_GPU_PASSES=1`)
 
 | Scene (`aquatic_3d_perf.bench`, `2560×1440`) | `GBuffer` p50 | `GWater` p50 | `TOTAL_GPU` p50 | GPU-FPS | Staffing |
 |---|---:|---:|---:|---:|---:|

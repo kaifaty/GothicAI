@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine layers: includes and member definitions across the engine/Gothic boundary.
 
-Every source file of OpenGothic/common, game, ai_bridge, application and island gets a
+Every source file of Jivat/common, game, ai_bridge, application and island gets a
 layer from LAYER_RULES (first matching rule wins). An include edge is a violation when the
 included file's layer is not in ALLOWED[layer of the including file].
 
@@ -55,9 +55,9 @@ ALLOWED = {
     "tools": set(LAYERS),
 }
 
-# (glob relative to OpenGothic/, layer); first match wins. Paths without extension
+# (glob relative to Jivat/, layer); first match wins. Paths without extension
 # match every extension of that name.
-# OpenGothic/cmake/EngineLayerGuard.cmake reads this list line by line: keep one
+# Jivat/cmake/EngineLayerGuard.cmake reads this list line by line: keep one
 # ("glob", "layer") tuple per line, globs of letters, digits, `_`, `-`, `.`, `/` and `*`.
 LAYER_RULES: list[tuple[str, str]] = [
     # Import of the original install into our formats (ZenKit, DirectMusic, Bink).
@@ -366,7 +366,7 @@ def layer_of(path: str) -> str:
 def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, build: Path) -> Counter:
     """Check all build inputs, even order-only dependencies and unreferenced archive members."""
     forbidden = {
-        "OpenGothic", "Gothic2Notr", "engine-rpg", "AiBridge", "StoryGraph", "StoryGraphRuntime",
+        "Jivat", "Gothic2Notr", "engine-rpg", "AiBridge", "StoryGraph", "StoryGraphRuntime",
         "StoryGraphLift", "society-core", "gothic-base-import", "gothic-video-import", "gothic-rpg-runtime",
         "gothic-import-runtime", "gothic-daedalus", "gothic-program-codec", "gothic-script-data",
         "gothic-script-state", "gothic-npc-snapshot", "gothic-offline-bindings",
@@ -403,7 +403,7 @@ def sources(engine: Path) -> list[Path]:
 
 
 def census(engine: Path) -> dict:
-    """Layers, include edges and violations of the engine tree at `engine` (an OpenGothic dir)."""
+    """Layers, include edges and violations of the engine tree at `engine` (an Jivat dir)."""
     engine = engine.resolve()
 
     def rel(path: Path) -> str:
@@ -533,8 +533,8 @@ def markdown(c: dict, top: int) -> str:
 
 
 def tree_at(root: Path, revision: str, dest: Path) -> Path:
-    """Extract the scanned engine dirs of `revision` into `dest`; return its OpenGothic dir."""
-    paths = [f"OpenGothic/{d}" for d in SCAN_DIRS]
+    """Extract the scanned engine dirs of `revision` into `dest`; return its Jivat dir."""
+    paths = [f"Jivat/{d}" for d in SCAN_DIRS]
     present = subprocess.run(["git", "-C", str(root), "ls-tree", "--name-only", revision, *paths],
                              capture_output=True, text=True, check=True).stdout.split()
     if present:
@@ -542,8 +542,8 @@ def tree_at(root: Path, revision: str, dest: Path) -> Path:
                               capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
             tar.extractall(dest, filter="data")
-    (dest / "OpenGothic").mkdir(exist_ok=True)
-    return dest / "OpenGothic"
+    (dest / "Jivat").mkdir(exist_ok=True)
+    return dest / "Jivat"
 
 
 def escape(text: str, *, prop: bool = False) -> str:
@@ -575,7 +575,7 @@ def source_object_leaks(engine: Path) -> list[str]:
 
 
 def check(root: Path, base: str, *, strict: bool = False) -> int:
-    leaks = source_object_leaks(root / "OpenGothic")
+    leaks = source_object_leaks(root / "Jivat")
     for leak in leaks:
         print(f"::error::Original world objects are import-only. {escape(leak)}")
     if leaks:
@@ -594,7 +594,7 @@ def check(root: Path, base: str, *, strict: bool = False) -> int:
         message = (f"{TITLES[lay[f]]} (`{lay[f]}`) включает `{t}` из слоя {TITLES[lay[t]]} (`{lay[t]}`). "
                    "Правила слоёв — scripts/engine_layers.py, замысел — reports/engine/2026-11-10-engine-layers. "
                    "Пока это только предупреждение.")
-        print(f"::warning file={escape('OpenGothic/' + f, prop=True)},title={escape(title, prop=True)}::{escape(message)}")
+        print(f"::warning file={escape('Jivat/' + f, prop=True)},title={escape(title, prop=True)}::{escape(message)}")
     # Ignore line shifts, but count overloads of the same member in each file.
     old_members = Counter((d["file"], d["member"]) for d in before["foreign_definition_list"])
     new_members = Counter((d["file"], d["member"]) for d in after["foreign_definition_list"])
@@ -610,7 +610,7 @@ def check(root: Path, base: str, *, strict: bool = False) -> int:
                    f"но определён в слое `{lay[d['file']]}`. "
                    "Правила слоёв — scripts/engine_layers.py, замысел — reports/engine/2026-11-10-engine-layers. "
                    "Пока это только предупреждение.")
-        print(f"::warning file={escape('OpenGothic/' + d['file'], prop=True)},line={d['line']},"
+        print(f"::warning file={escape('Jivat/' + d['file'], prop=True)},line={d['line']},"
               f"title={escape(title, prop=True)}::{escape(message)}")
     totals = f"{before['violations']} → {after['violations']}"
     vm_before = before["per_layer"]["platform"]["vm_transitive"]
@@ -647,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     root = repo_root()
     if args.command == "check":
         return check(root, args.base, strict=args.strict)
-    c = census(root / "OpenGothic")
+    c = census(root / "Jivat")
     if getattr(args, "json", False):
         json.dump({k: v for k, v in c.items() if k not in ("layer_of", "violation_edges")},
                   sys.stdout, ensure_ascii=False, indent=1)

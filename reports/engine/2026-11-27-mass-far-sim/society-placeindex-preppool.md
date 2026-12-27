@@ -19,7 +19,7 @@ Measurements on 1M residents (`million-at-120.md`):
    - Pool of slots `waiterPool` + O(1) `available` (`std::vector<uint32_t>` with swap-remove via `availPos`) + O(1) `waitersByTarget` for `changedPlace`.
    - **Byte parity invariant:** `refill()` searches for `min(waiter >= cursor, waiter != except)` across all available slots (operation commutative and associative), `evict()` takes the minimum ID in `chosen[target]` (`front()` sorted `SmallUintVec`).  `Society::Sim` outputs (magazines, solutions, pictures) remain on **100% byte-identical**.
 2. **2-level affinity-aware `ResidentDistrict::PrepPool`:**
-   - On Linux, the number of available cores is read via `sched_getaffinity` (`CPU_COUNT`) with cgroup/taskset (`gq`) quotas, plus optional cores `OPENGOTHIC_SOCIETY_THREADS`;  `availCpus <= 6` leaves a minimum 2 core for the main stream and render (`availCpus - 2`), while `> 6` retains the previous ceiling `min(availCpus/2, 8)`.
+   - On Linux, the number of available cores is read via `sched_getaffinity` (`CPU_COUNT`) with cgroup/taskset (`gq`) quotas, plus optional cores `JIVAT_SOCIETY_THREADS`;  `availCpus <= 6` leaves a minimum 2 core for the main stream and render (`availCpus - 2`), while `> 6` retains the previous ceiling `min(availCpus/2, 8)`.
    - Two task queues (`highQueue` and `lowQueue`): `bgWave`, clock rewinds and close deadlines (`due - now <= 60 с`) are coming  `submitHigh` and always run before the `PrepareLead` and background deletion `retired` (`submitLow`).
 
 ## 3. Acceptance criteria

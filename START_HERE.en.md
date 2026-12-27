@@ -19,7 +19,7 @@ For Linux, see the [Linux setup guide](START_HERE.linux.en.md).
 3. Open Command Prompt in the extracted `GothicAI-windows-x64-…-tools` folder. Prepare the game data using the path to your clean Gothic II installation or the folder from step 2.
 
    ```cmd
-   OpenGothic\build\opengothic\content-convert.exe resolve "C:\path\to\Gothic II"
+   Jivat\build\jivat\content-convert.exe resolve "C:\path\to\Gothic II"
    ```
 
    This takes a few minutes. The prepared data and videos are stored in `%LOCALAPPDATA%\gothic-ai\base`.

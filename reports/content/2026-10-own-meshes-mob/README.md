@@ -93,15 +93,15 @@ From the root worktree; launcher it copies the input content on Ryzen:
 OUT="$(pwd)/.bench/own-mesh-mob/glb-2"
 env -u GOTHIC_AI_URL BENCH_HOST=ryzen RYZEN_WORKTREE=mob-glb \
   RYZEN_CLEAN_IDLE_HOURS=0 RYZEN_LOCK_WAIT=1800 WORLD=NEWWORLD.ZEN \
-  GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE= MOVABLE_VOBS=0 TIMEOUT=240 \
-  OPENGOTHIC_CONTENT="$HOME/.local/share/gothic-ai/content-staging/mesh3d-bench-atlas" \
-  OPENGOTHIC_CENSUS="$OUT/census.json" scripts/bench.sh own-mesh-mob "$OUT"
+  GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_FRACTURE= MOVABLE_VOBS=0 TIMEOUT=240 \
+  JIVAT_CONTENT="$HOME/.local/share/gothic-ai/content-staging/mesh3d-bench-atlas" \
+  JIVAT_CENSUS="$OUT/census.json" scripts/bench.sh own-mesh-mob "$OUT"
 
 OUT="$(pwd)/.bench/own-mesh-mob/original-1"
 env -u GOTHIC_AI_URL BENCH_HOST=ryzen RYZEN_WORKTREE=mob-glb \
   RYZEN_CLEAN_IDLE_HOURS=0 RYZEN_LOCK_WAIT=1800 WORLD=NEWWORLD.ZEN \
-  GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE= MOVABLE_VOBS=0 TIMEOUT=240 \
-  OPENGOTHIC_CONTENT= OPENGOTHIC_CENSUS="$OUT/census.json" \
+  GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_FRACTURE= MOVABLE_VOBS=0 TIMEOUT=240 \
+  JIVAT_CONTENT= JIVAT_CENSUS="$OUT/census.json" \
   scripts/bench.sh own-mesh-mob "$OUT"
 ```
 

@@ -4,13 +4,13 @@
 
 ## Conditions and definitions
 
-Ryzen 3950X / RTX 3080 10 GB, Vulkan; `BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet`,  `gq` window applications for 4 stream, window 800×600. `RelWithDebInfo`, Khorinis / NEWWORLD, original: `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=`. `working-8` taken from existing staging set: journal confirms 30 materials and 394 HD texture.  Mac — Apple M1 Pro / Metal,  2 compiler tasks. Game logic, download order and caches formats have not changed.
+Ryzen 3950X / RTX 3080 10 GB, Vulkan; `BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet`,  `gq` window applications for 4 stream, window 800×600. `RelWithDebInfo`, Khorinis / NEWWORLD, original: `JIVAT_CONTENT=` and `JIVAT_TEXTURES=`. `working-8` taken from existing staging set: journal confirms 30 materials and 394 HD texture.  Mac — Apple M1 Pro / Metal,  2 compiler tasks. Game logic, download order and caches formats have not changed.
 
 Base at all points of reference: `032e902aee6fef6ccc54fd01fdc4f018e0a2cb80ed470cdae2e79d5ee150b14b`. On Ryzen read local ready base, derivative caches isolated in `/home/kaifaty/gothic-ai/stream-baseline/cache-final-1` … `cache-final-5`. Cold — hollow `derived/`; warm — next run with previous files. After each pair, serial with the same warm cache. OS file cache and driver caches were not cleared: cold here means cold **derivative** caches.
 
 In all tables, the median [ is the minimum-maximum ] between launches. LA1 — 1- load average at the beginning of the session. The Linux values, called the footprint probe, are equal to RSS and are not `phys_footprint` macOS. Time load — `session_begin` → `session_end`; the time of the first frame is considered separately. Parallel stages cannot be summed up.  `total_s` CSV column rounded to 0,01 s, old stage columns to 1 ms.
 
-Initial diagnostic series `rep1-*`, `final-rep*`, `baseline-*`, `serial-*` are not included in the download tables the first database read with NAS, then revealed the cost of malloc images inside STARTUP. Now, these pictures are only in serial; their value is measured separately. The final breakdown also highlights `resetPositionToTA` so as not to be attributed to it VM. `engine_cache_prefix`  CSV maintains the actual assembly; after the first cold, only unused Scope diagnostic method announcements are deleted, without changing its fields or executable logic. The profile is assembled separately with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`.
+Initial diagnostic series `rep1-*`, `final-rep*`, `baseline-*`, `serial-*` are not included in the download tables the first database read with NAS, then revealed the cost of malloc images inside STARTUP. Now, these pictures are only in serial; their value is measured separately. The final breakdown also highlights `resetPositionToTA` so as not to be attributed to it VM. `engine_cache_prefix`  CSV maintains the actual assembly; after the first cold, only unused Scope diagnostic method announcements are deleted, without changing its fields or executable logic. The profile is assembled separately with `JIVAT_ENABLE_FRAME_PROFILE=ON`.
 
 ## Downloading Ryzen
 

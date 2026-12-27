@@ -2,13 +2,13 @@
 # Offline deterministic V-HACD 4 furniture collision. No game or GPU is started.
 # scripts/convex-parts.sh [all|verify]
 # scripts/convex-parts.sh content <content-dir> [--verify]
-# OPENGOTHIC_BASE selects a prepared converted base; otherwise use the engine's
-# fingerprint resolver (OPENGOTHIC_BASE_CACHE/OPENGOTHIC_BASE_STORE also apply).
-# OPENGOTHIC_CONVEX_PARTS overrides the stock cache, which never belongs in git.
+# JIVAT_BASE selects a prepared converted base; otherwise use the engine's
+# fingerprint resolver (JIVAT_BASE_CACHE/JIVAT_BASE_STORE also apply).
+# JIVAT_CONVEX_PARTS overrides the stock cache, which never belongs in git.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CACHE="${OPENGOTHIC_CONVEX_PARTS:-$HOME/.local/share/gothic-ai/convex-parts}"
-BASE="${OPENGOTHIC_BASE:-}"
+CACHE="${JIVAT_CONVEX_PARTS:-$HOME/.local/share/gothic-ai/convex-parts}"
+BASE="${JIVAT_BASE:-}"
 MODE="${1:-all}"
 # A build directory belongs to the worktree that configured it; cmake refuses a
 # build made from another (perhaps removed) worktree, so that one starts afresh.
@@ -26,7 +26,7 @@ if [ "$MODE" != content ] && [ -z "$BASE" ]; then
   cmake --build "$CONVERT_BUILD" --parallel 2 --target content-convert
   BASE="$("$CONVERT_BUILD/content-convert" resolve-base "${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}")"
 fi
-ARGS=(--cache "$CACHE" --base "$BASE" --rules "$ROOT/OpenGothic/data/movable-vobs.csv")
+ARGS=(--cache "$CACHE" --base "$BASE" --rules "$ROOT/Jivat/data/movable-vobs.csv")
 case "$MODE" in
   all) ;;
   verify) ARGS+=(--verify) ;;

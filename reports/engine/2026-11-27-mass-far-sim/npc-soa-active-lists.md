@@ -25,7 +25,7 @@ First prototype Photo (v1) gave 100% parity, but it showed `+5.67 с` on 24h `np
 
 The v2 architecture eliminates all four problems:
 
-- **`NpcSpatialTable` (`OpenGothic/common/world/npcspatialtable.h`):**  2-stream SoA-mirror compact `npcArr`, indexed `societyDispatchIndex` and reassembled directly inside `refreshSocietyDispatch()` (0 languish `updateNpcCell()`):
+- **`NpcSpatialTable` (`Jivat/common/world/npcspatialtable.h`):**  2-stream SoA-mirror compact `npcArr`, indexed `societyDispatchIndex` and reassembled directly inside `refreshSocietyDispatch()` (0 languish `updateNpcCell()`):
   - `pos`: dense array `PosEntry { float x, y, z; uint32_t walkInterval; }` (16 bytes 4 NPC on cache line, 16.8 KiB on 1053 NPC in whole L1); updated by a single 16 byte record in `noteNpcCellChange()` (after `x, y, z` writing in `Npc::setViewPosition` / `implSetPosition`),  `updateSocietyDispatch()` (at start/end `walkInterval`) and `CellChange` drainage after `inAnimPass`.
   - `instanceSymbol`:  `uint32_t[]` (4.2 KiB in L1, read-only in a regular game; updated only in `noteNpcInstanceChange` from `transformInto` / `TransformBack::undo` / `Npc::load`).
 - **`WorldObjects::detectNpc`:** up to `4096` NPC (or at `reach ≥ 256 м` / `inAnimPass`) scans densely 16-byte `npcSpatial.pos` strictly in order `npcArr` (0 `refreshNpcCells`, 0 `std::map::find`, 0 allocations, 0 sorting 0 pointer-chasing in `Npc` for non-matched); above `4096` NPC during `reach < 256 м` switch `npcCells` match-sorting `societyDispatchIndex` (scaled to 100k–1M NPC).
@@ -45,7 +45,7 @@ The v2 architecture eliminates all four problems:
 - `scripts/debt.py check --base origin/main` — hot files and "How it works now" sections have not grown.
 - `scripts/engine_layers.py check --base origin/main` — `2 → 2` (`+0`),  `platform` files with VM `0 → 0`, other people's definitions `3 → 3` (`+0`).
 - `scripts/check.py run` — `51 passed`.
-- `OPENGOTHIC_ANIM_TAIL_CHECK=1` on `day30`: `[anim-tail-check] checked=13087085 mismatched=0`.
+- `JIVAT_ANIM_TAIL_CHECK=1` on `day30`: `[anim-tail-check] checked=13087085 mismatched=0`.
 
 ## 4. Measurement results
 

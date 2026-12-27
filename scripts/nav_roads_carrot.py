@@ -7,7 +7,7 @@ target and decision count) and trajectory.txt (the physical position of every
 decision; its extra final pose from navdemos finish() is not a decision). Follow,
 object and approach goals bypass the roads and are skipped. The road graph is the
 stand's roads-graph.json. scripts/nav_roads_carrot.cpp is compiled with
-OpenGothic/common/game/knownroads.{h,cpp} of each revision (a git revision,
+Jivat/common/game/knownroads.{h,cpp} of each revision (a git revision,
 WORKTREE, or a directory holding knownroads.h and knownroads.cpp); every
 revision replays the same positions.
 
@@ -57,7 +57,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ("OpenGothic/common/game/knownroads.h", "OpenGothic/common/game/knownroads.cpp")
+SOURCES = ("Jivat/common/game/knownroads.h", "Jivat/common/game/knownroads.cpp")
 EPSILON_CM = .01  # a step of exactly the window is not a jump
 
 
@@ -142,11 +142,11 @@ def compile_replay(revision, scratch, navmesh=None):
     binary = include / "replay"
     oracle = []
     if navmesh is not None:
-        detour = ROOT / "OpenGothic/lib/recastnavigation/Detour"
+        detour = ROOT / "Jivat/lib/recastnavigation/Detour"
         oracle = ["-DROADS_ORACLE", "-DDT_POLYREF64", "-Wno-deprecated-declarations", "-I", str(detour / "Include"),
                   *map(str, sorted((detour / "Source").glob("*.cpp")))]
     subprocess.run([*shlex.split(os.environ.get("CXX", "c++")), "-std=c++20", "-O2",
-                    "-I", str(include), "-I", str(ROOT / "OpenGothic/lib/Tempest/Engine/include"),
+                    "-I", str(include), "-I", str(ROOT / "Jivat/lib/Tempest/Engine/include"),
                     str(ROOT / "scripts/nav_roads_carrot.cpp"), str(include / "game/knownroads.cpp"), *oracle,
                     "-o", str(binary)], check=True)
     return binary

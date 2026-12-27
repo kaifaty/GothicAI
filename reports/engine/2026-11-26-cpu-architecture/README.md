@@ -37,7 +37,7 @@ After fixing, the binar is stable. Measurement OFF→ON (Ryzen, offscreen, 2560�
 
 Daily parity ON vs OFF: 304 028 samples, journal is byte identical, all tolerances of pass - behavior does not change (LTO - net optimization). The winnings are concentrated in `world_logic` (NPC tics) and `prepare` – a serial CPU code that LTO is well inline/devitalizes.
 
-File: `OPENGOTHIC_ENABLE_LTO` option (default OFF, so as not to change untested platforms and fast Debug iteration), IPO option for Release/RelWithDebInfo; included in `scripts/ryzen-build.sh` (perf/e2e/benches Ryzen and dev-ubuntu, GCC verified) and `scripts/linux/build.sh` (player release). OpenAL always excluded. Mac/Windows LTO — later, after the inspection Clang/MSVC.  `stringop-overflow` warning in `gameplaydefinitions.cpp` remains (latent UB, not falling) - separate debt.
+File: `JIVAT_ENABLE_LTO` option (default OFF, so as not to change untested platforms and fast Debug iteration), IPO option for Release/RelWithDebInfo; included in `scripts/ryzen-build.sh` (perf/e2e/benches Ryzen and dev-ubuntu, GCC verified) and `scripts/linux/build.sh` (player release). OpenAL always excluded. Mac/Windows LTO — later, after the inspection Clang/MSVC.  `stringop-overflow` warning in `gameplaydefinitions.cpp` remains (latent UB, not falling) - separate debt.
 
 ### B.  NPC parallel tics – checked, blocked by dependencies
 

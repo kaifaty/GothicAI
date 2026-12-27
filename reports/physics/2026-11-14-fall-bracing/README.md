@@ -59,9 +59,9 @@ Pitfalls:
 
 **How the body falls now.**
 
-- `Npc::knockDownMelee` ([npc_damage.cpp:199](../../../OpenGothic/common/world/objects/npc_damage.cpp)) he creates a ragdoll and calls `Ragdoll::knockOff` ([ragdoll.cpp:1703](../../../OpenGothic/common/physics/ragdoll.cpp)).
+- `Npc::knockDownMelee` ([npc_damage.cpp:199](../../../Jivat/common/world/objects/npc_damage.cpp)) he creates a ragdoll and calls `Ragdoll::knockOff` ([ragdoll.cpp:1703](../../../Jivat/common/physics/ragdoll.cpp)).
 - `knockOff` throws the top of the body along the impact at a speed of 1,4–2,6 m / s; the pelvis gets 40 %, the legs - nothing.
-- At birth, `startFade` remembers the rotations of parts, and `stepFade` ([ragdoll.cpp:894](../../../OpenGothic/common/physics/ragdoll.cpp)) keeps them motorized  6 Hz spring, 1 attenuation, limit of moment "part mass × 8 × weight × force".
+- At birth, `startFade` remembers the rotations of parts, and `stepFade` ([ragdoll.cpp:894](../../../Jivat/common/physics/ragdoll.cpp)) keeps them motorized  6 Hz spring, 1 attenuation, limit of moment "part mass × 8 × weight × force".
 
 | Group | Here, with | Gazes out for, with | Force |
 |---|---|---|---|
@@ -70,16 +70,16 @@ Pitfalls:
 | neck and head | 0,15 | 0,7 | 1 |
 | hands and things | 0,05 | 0,45 | 1 |
 
-- The body is not less than 1,2 s. Ascent begins when all parts of 0,3 are slower than 20 cm/s and 0,5 rad/s, or forced through 3 s ([npc_damage.cpp:331](../../../OpenGothic/common/world/objects/npc_damage.cpp)).
+- The body is not less than 1,2 s. Ascent begins when all parts of 0,3 are slower than 20 cm/s and 0,5 rad/s, or forced through 3 s ([npc_damage.cpp:331](../../../Jivat/common/world/objects/npc_damage.cpp)).
 - Ascent: `S_WOUNDED` or `S_WOUNDEDB` in `Ragdoll::onBack`.
-- The impact of the torso, pelvis and head on the ground causes damage: the speed of contact collects `recordImpactSpeed` ([collisionworld.cpp:1593](../../../OpenGothic/common/physics/collisionworld.cpp)).
+- The impact of the torso, pelvis and head on the ground causes damage: the speed of contact collects `recordImpactSpeed` ([collisionworld.cpp:1593](../../../Jivat/common/physics/collisionworld.cpp)).
 
 **What's already for the step.**
 
-- **The purpose of animation motors have** — in live chain reaction: `driveMotors` ([ragdoll.cpp:825](../../../OpenGothic/common/physics/ragdoll.cpp)) puts the motor to rotate the part relative to the parent from the animation pose. Translating the poses into the parts goals makes `posedFrame` in `Ragdoll::moveKinematic`.
-- **You can take the position of the clip without losing it:** separate `Pose` with `startAnim` and `animRelative`, as in the impact sample ([npc_melee_shadow.cpp:177](../../../OpenGothic/common/world/objects/npc_melee_shadow.cpp)).
+- **The purpose of animation motors have** — in live chain reaction: `driveMotors` ([ragdoll.cpp:825](../../../Jivat/common/physics/ragdoll.cpp)) puts the motor to rotate the part relative to the parent from the animation pose. Translating the poses into the parts goals makes `posedFrame` in `Ragdoll::moveKinematic`.
+- **You can take the position of the clip without losing it:** separate `Pose` with `startAnim` and `animRelative`, as in the impact sample ([npc_melee_shadow.cpp:177](../../../Jivat/common/world/objects/npc_melee_shadow.cpp)).
 - **Position tool is here:** [`own_poses.py`](../../../scripts/content/anim/own_poses.py) builds a key pose on `BIP01` from numbers (pelvic angles, chest and head, arms and legs through IK) and writes a single frame entry.
-- **Hands - individual parts of the body:** zones of contact allocate hand and fingers ([hitzones.cpp](../../../OpenGothic/common/graphics/mesh/hitzones.cpp)).
+- **Hands - individual parts of the body:** zones of contact allocate hand and fingers ([hitzones.cpp](../../../Jivat/common/graphics/mesh/hitzones.cpp)).
 - **There's a knockdown test bench:** [`knockdown-launch.bench`](../../../scripts/bench/knockdown-launch.bench) he puts a couple of fighters in, stuns and hits;  `knockdown` and `getup_start` events with waiting time are already written in the journal.
 
 **Gaps.**
@@ -233,7 +233,7 @@ The 3 ([PR #1375](https://github.com/kaifaty/GothicAI/pull/1375)) task engine is
 | expectation of `wait_ms` rise, median | 1850 ms | 2050 ms |
 | forced-lift | 0 from 12 | 1 from 12 |
 
-" `OPENGOTHIC_BRACE_MEASURE=1` gives the line without protection: the measuring tooling writes the same measures, the body does not touch.
+" `JIVAT_BRACE_MEASURE=1` gives the line without protection: the measuring tooling writes the same measures, the body does not touch.
 
 **Against the limiters.**
 
@@ -327,13 +327,13 @@ The third is taken: the hand stretches gently and tenses, taking weight. It's cl
 
 ### Acceptance of the 2 circle and what after it (2026-11-15)
 
-The user received the videos "was | pose | two" Positions of Four Directions on a Level ("I Accept"). Eight postures are put into the game's working content Mac (`content_pack.py`,sets `pack-HUMANS.json` and `pack-HUMANS-r3.json`); records and index coincide byte with the content on which the videos were shot. There is no working content on Ryzen: test benchs take poses from `OPENGOTHIC_CONTENT`.
+The user received the videos "was | pose | two" Positions of Four Directions on a Level ("I Accept"). Eight postures are put into the game's working content Mac (`content_pack.py`,sets `pack-HUMANS.json` and `pack-HUMANS-r3.json`); records and index coincide byte with the content on which the videos were shot. There is no working content on Ryzen: test benchs take poses from `JIVAT_CONTENT`.
 
 **The damage from the impact on the ground has not changed: it is neither before nor after.** Damages counts `DamageCalculator::damageFall` velocity of contact of the pelvis, spine and head: speed is translated into height v²/2g, and the damage starts higher `falldown_height` guild. In a knockdown on an even contact, the fastest is 5,15 m / s without protection (height 1,35 m) and 3,76 m / s with two poses (0,72 m). In all runs (12 drops without protection, 12 with one pose, 12 and 24 with two) `body_impact` lines cause damage 0. Protection will reduce damage only where the downed also falls from a height; no such fall was removed.
 
 ### Lifting from the side: why the body waits longer (2026-11-15)
 
-**Rule of readiness.** Ascent begins when all body parts 300 ms in a row are slower than 20 cm/s and 0,5 rad/s, not earlier than 1,2 from a drop; in 3,0 with Forced Uplift ([npc_damage.cpp](../../../OpenGothic/common/world/objects/npc_damage.cpp), `tickMeleePosture`).
+**Rule of readiness.** Ascent begins when all body parts 300 ms in a row are slower than 20 cm/s and 0,5 rad/s, not earlier than 1,2 from a drop; in 3,0 with Forced Uplift ([npc_damage.cpp](../../../Jivat/common/world/objects/npc_damage.cpp), `tickMeleePosture`).
 
 **Reason.** As long as the motors of protection hold the body, it does not rest, and after their departure it still rolls.
 
@@ -406,7 +406,7 @@ Videos "Was | Became" - `brace-places.mp4` and `brace-places-slow.mp4` on storag
 
 User accepted rollers of the slope and wall ("Accepted"). They are removed on numbers before early release of hands; there is almost no difference with him on the slope, the body rises earlier at the wall.
 
-**Step of Physics with Two Falling Bodies.** Two hit by one hit in one frame, six times in a row; `ph_ms` from `OPENGOTHIC_RAGDOLL_TRACE=1`, 882 frame to run.
+**Step of Physics with Two Falling Bodies.** Two hit by one hit in one frame, six times in a row; `ph_ms` from `JIVAT_RAGDOLL_TRACE=1`, 882 frame to run.
 
 | Mera | No defense | Protected |
 |---|---|---|

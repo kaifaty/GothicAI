@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("name", ["ShadeFloor", "OpenTop", "SkyLobe"])
 def test_shader_matches_crown_light_reference(name):
-    shader = ROOT / "OpenGothic/shader/lighting/crown_light.glsl"
-    reference = ROOT / "OpenGothic/common/graphics/crownlight.h"
+    shader = ROOT / "Jivat/shader/lighting/crown_light.glsl"
+    reference = ROOT / "Jivat/common/graphics/crownlight.h"
 
     def constant(path, symbol):
         source = path.read_text(encoding="utf-8")

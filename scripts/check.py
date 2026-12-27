@@ -114,7 +114,7 @@ EXCLUSIONS: dict[str, str] = {
     "reports/npc-body/2026-10-14-combat/service-separation/validation/code/scripts/tests/test_body_stage8_final_report.py":
         "Archived experiment snapshot: code and configurations as of the report date.",
     "society-sim/tests/test_vector.py":
-        "C++ nanobind/scikit-build-core extension depending on OpenGothic/common/society; built via cmake.",
+        "C++ nanobind/scikit-build-core extension depending on Jivat/common/society; built via cmake.",
 }
 
 

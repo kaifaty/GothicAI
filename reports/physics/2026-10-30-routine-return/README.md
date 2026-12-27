@@ -92,7 +92,7 @@ No advance interval: from the last position, NPC does not shift to 1 m at least 
 
 `NpcBodyList::del(..., preserveOrder=true)` shifted the `frozen` array, leaving the following bodies with the previous indexes `NpcBody::frozen`. The following movement, the record could be duplicated in active and frozen lists; after the removal of NPC, an outdated pointer remained that reached the `MoveAlgo::carryCharacterVirtual`. The fix updates the indexes immediately after removal.
 
-This is a defect in the engine: replacement ghost- Bodies called in `Npc::setVisual`including in the case of `MdlVisual::load`not only fixture. The full loading of the new world was not reproduced separately. In an existing [`gothic-physics-contract`](../../../OpenGothic/tests/physics_contract.cpp), the `testNpcFrozenBodyReplacement` test freezes three bodies, replaces the first, moves the latter, checks one record, deletes the body, and makes the next one tick. The comparison before/after the correction was **2  exit 1 / 1 recording, exit 0**. Current Verification: **`Frozen NPC replacement: moved body records 1 (expected 1)`**, Contract exit 0.
+This is a defect in the engine: replacement ghost- Bodies called in `Npc::setVisual`including in the case of `MdlVisual::load`not only fixture. The full loading of the new world was not reproduced separately. In an existing [`gothic-physics-contract`](../../../Jivat/tests/physics_contract.cpp), the `testNpcFrozenBodyReplacement` test freezes three bodies, replaces the first, moves the latter, checks one record, deletes the body, and makes the next one tick. The comparison before/after the correction was **2  exit 1 / 1 recording, exit 0**. Current Verification: **`Frozen NPC replacement: moved body records 1 (expected 1)`**, Contract exit 0.
 
 ## Entry selection - tried and removed
 
@@ -100,9 +100,9 @@ They tried to choose the capsule entrance in a straight line, then by ground che
 
 ## Code and verification
 
- `origin/main` **`9bebd3d04`** Merger Saved by Separate Committ **`c63bd19f3`**. After the run, **`a42e36086`** (annualist server and documentation) is added: the `OpenGothic` tree and the scripts of the test bench coincide with the measured code. Measured code – **`1560297d4`**, Linux binary **`6d71348e3079`**. The base of the current main — **`ea8c24940fb0ddcaf787e842f96babea96a5d639086fda0b69ceb4f765f77220`**, format v2. Cash/Storage is specified in the task directories; global settings have not changed.
+ `origin/main` **`9bebd3d04`** Merger Saved by Separate Committ **`c63bd19f3`**. After the run, **`a42e36086`** (annualist server and documentation) is added: the `Jivat` tree and the scripts of the test bench coincide with the measured code. Measured code – **`1560297d4`**, Linux binary **`6d71348e3079`**. The base of the current main — **`ea8c24940fb0ddcaf787e842f96babea96a5d639086fda0b69ceb4f765f77220`**, format v2. Cash/Storage is specified in the task directories; global settings have not changed.
 
-From the user-listed engine files from main different [`npc.h`](../../../OpenGothic/common/world/objects/npc.h):  const getter `navigationPath()` and `navigationPhysicsPosition()` for the observer. `world.cpp/.h`, `waymatrix.*`, `npc.cpp`, `movealgo.h`, `collisionworld.*`, `gothic.cpp`, `marvin.*` coincide main. Separately preserved 5 correction `frozen` in [`dynamicworld.cpp`](../../../OpenGothic/common/physics/dynamicworld.cpp) and his contract. There are no new challenges in production routes; `ragdoll_quest_guard`, P30,  navmesh and `docs/physics.md` have not changed in terms of speed main.
+From the user-listed engine files from main different [`npc.h`](../../../Jivat/common/world/objects/npc.h):  const getter `navigationPath()` and `navigationPhysicsPosition()` for the observer. `world.cpp/.h`, `waymatrix.*`, `npc.cpp`, `movealgo.h`, `collisionworld.*`, `gothic.cpp`, `marvin.*` coincide main. Separately preserved 5 correction `frozen` in [`dynamicworld.cpp`](../../../Jivat/common/physics/dynamicworld.cpp) and his contract. There are no new challenges in production routes; `ragdoll_quest_guard`, P30,  navmesh and `docs/physics.md` have not changed in terms of speed main.
 
 ```sh
 RYZEN_CLEAN_IDLE_HOURS=0 \
@@ -132,8 +132,8 @@ Preparatory `20261030T203847Z-92686` (`b71ae5138`) cancelled via `gq`, **exit 14
 | `main` `f23dceb29` | break on `harbour_shore`, 2 result | `dry anchor` |
 | jersey #790 `e4af829b2` | cliff on `harbour_shore`, 2 result, 12 550 events | cliff, t=296033 |
 | parent #790 `1697c2de0` | `complete`, **6/6** + 6 repetition | `harbour_wall` I got 30,27 s, but FAIL: `below_world` |
-| `main` + `OPENGOTHIC_NPC_SIM_TIER=full` | `complete`, **6/6** | all the time `1697c2de0` |
-| `main` + `OPENGOTHIC_STREAMING=0` | `complete`, **7/5** + 5 repetition | composition of FAIL as 10-30 |
+| `main` + `JIVAT_NPC_SIM_TIER=full` | `complete`, **6/6** | all the time `1697c2de0` |
+| `main` + `JIVAT_STREAMING=0` | `complete`, **7/5** + 5 repetition | composition of FAIL as 10-30 |
 | repair `389589e3e` | `complete`, **7/5** + 5 repeats, 79 242 events | it was the same as the last line in a millisecond |
 
 Causes:

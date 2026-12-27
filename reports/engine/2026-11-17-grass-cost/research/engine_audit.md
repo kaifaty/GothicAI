@@ -1,7 +1,7 @@
 # Grass system: where the GPU time goes, from the code
 
 Read-only code audit, 2026-11-17, worktree `gothic-skeletal-animations-mpfb2-f32f5d` (branch `claude/meadow-cost`,
-`main` at `544b98dc9`). Paths are relative to `OpenGothic/` unless they start with `reports/` or `docs/`.
+`main` at `544b98dc9`). Paths are relative to `Jivat/` unless they start with `reports/` or `docs/`.
 "Inferred" marks anything not read directly from code. No build, bench or game was run.
 
 Measurement this note explains (from the brief): RTX 3080, 2560x1440, RT on, meadow costs +1.5..1.8 ms; GBuffer
@@ -270,7 +270,7 @@ the game camera: 13.5-36 % in bands of 3.5-10 m, and 38-54 % in the main grass
 
 - **Switch:** `VF_GRASS_CONTACT` is set when `GrassContact::enabled()` and blades were drawn in the previous frame
   (`sceneglobals.cpp:200`). It is enabled by `[INTERNAL] grassContact` (0 on Metal, 1 elsewhere,
-  `settings.cpp:184-188`) or `OPENGOTHIC_GRASS_CONTACT` (`grasscontact.h:16-25`).
+  `settings.cpp:184-188`) or `JIVAT_GRASS_CONTACT` (`grasscontact.h:16-25`).
 - **Called** in `shader/lighting/direct_light.frag:290-291` for **every** sunlit pixel (`light>0`) of any material,
   the ground, stones, the hero, walls. The receiver is anything; only a blade pixel casts.
 - **Parameters:**
@@ -290,14 +290,14 @@ the game camera: 13.5-36 % in bands of 3.5-10 m, and 38-54 % in the main grass
 ## 6. Diagnostics that exist
 
 - **Switches:**
-  - `OPENGOTHIC_GRASS` (`grassparams.h:99-113`): `0` everything off (the buckets lose `BK_GRASS`/`BK_GROUND`/
+  - `JIVAT_GRASS` (`grassparams.h:99-113`): `0` everything off (the buckets lose `BK_GRASS`/`BK_GROUND`/
     `BK_VERGE`/`BK_TRACK`, `drawbuckets.cpp:321, 332`); `1` Low ring; `ground` the ground's layers, verge and track
     with **no blades and no contact ray** (`grassfield.cpp:98, 444-445`; `grass_ground.glsl:26-27`;
     `grassDrawn=false`). Anything else means Full. `[INTERNAL] grass=0|1|2` is the same switch from the ini
     (`renderer.cpp:333-341`).
-  - `OPENGOTHIC_GRASS_CONTACT=0|1`.
-  - `OPENGOTHIC_GRASS_FINE=0` (no fine blades), `OPENGOTHIC_GRASS_BROAD=<0..100>`,
-    `OPENGOTHIC_GRASS_PATCH=<noise>` (one patch type everywhere) (`grassdiag.h:37-70`).
+  - `JIVAT_GRASS_CONTACT=0|1`.
+  - `JIVAT_GRASS_FINE=0` (no fine blades), `JIVAT_GRASS_BROAD=<0..100>`,
+    `JIVAT_GRASS_PATCH=<noise>` (one patch type everywhere) (`grassdiag.h:37-70`).
 - **`grass parts <mask>`** (`testbench_grass.cpp:30-37`; bits `grassdiag.h:13-29` = `grass_common.glsl:21-32`;
   passed as `grassRing.w = 1 + 2*mask`, `grassfield.cpp:446`):
 
@@ -319,14 +319,14 @@ the game camera: 13.5-36 % in bands of 3.5-10 m, and 38-54 % in the main grass
 - **`grass stats`** / **`grass wait`** write cells, blades stored, blades drawn, fine, triangles (counted from
   instance × (2n-1), including collapsed ones), buffer bytes and waiting cells (`testbench_grass.cpp:14-23`,
   `grassfield.h:63-71`, `grassfield.cpp:619-690`).
-- **Per-pass GPU time:** `OPENGOTHIC_GPU_PASSES=1` gives timestamps per debug marker (`docs/performance.md:149-176`).
+- **Per-pass GPU time:** `JIVAT_GPU_PASSES=1` gives timestamps per debug marker (`docs/performance.md:149-176`).
   Grass has **no marker of its own**: it is inside `"GBuffer"` (`renderer.cpp:1199`, `worldview.cpp:758-763`). The
   frame profile's `triangles` is the pipeline-statistics clipping input (`docs/performance.md:321-323`).
 - **How to split the GBuffer +1.2 ms with what exists** (inferred recipe, no new code):
-  - (full − `OPENGOTHIC_GRASS=ground`) = blades + `grassGround` tint + contact ray;
+  - (full − `JIVAT_GRASS=ground`) = blades + `grassGround` tint + contact ray;
   - (`ground` − `0`) = layers + verge + track;
   - `grass parts 128` against full = blade raster + fragment + ROP; what is left of the blades is the VS front end;
-  - `grass parts 4096` = the layers alone; `16384` = the track alone; `OPENGOTHIC_GRASS_FINE=0` = fine blades.
+  - `grass parts 4096` = the layers alone; `16384` = the track alone; `JIVAT_GRASS_FINE=0` = fine blades.
   - A `setDebugMarker("Grass")` before `grass->draw` (`worldview.cpp:760`) would give the blades their own row: a
     one-line change, not made.
 

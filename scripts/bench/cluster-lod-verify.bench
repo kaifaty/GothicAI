@@ -1,4 +1,4 @@
-# Start with [INTERNAL] clusterLod=0 and no OPENGOTHIC_CLUSTER_LOD override.
+# Start with [INTERNAL] clusterLod=0 and no JIVAT_CLUSTER_LOD override.
 world-check NEWWORLD.ZEN
 seed 73013
 cheat god

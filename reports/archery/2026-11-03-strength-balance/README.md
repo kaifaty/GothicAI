@@ -86,12 +86,12 @@ Two complete runs of `hero-balance` on one `e9e1e94e7a81` binary ( `main` `40c4e
 
 ```bash
 BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_OFFSCREEN=1 \
-OPENGOTHIC_BOWSTRENGTH=0 TIMEOUT=7200 RYZEN_MAX=120m RYZEN_LOCK_WAIT=7200 \
+JIVAT_BOWSTRENGTH=0 TIMEOUT=7200 RYZEN_MAX=120m RYZEN_LOCK_WAIT=7200 \
 RYZEN_BENCH_ARCHIVE=/home/kaifaty/gothic-ai/bow-strength-balance/2026-11-11-onoff/off-pin \
 scripts/bench.sh hero-balance .bench/hero-balance-onoff/off-pin
 
 BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_OFFSCREEN=1 \
-OPENGOTHIC_BOWSTRENGTH=1 TIMEOUT=7200 RYZEN_MAX=120m RYZEN_LOCK_WAIT=7200 \
+JIVAT_BOWSTRENGTH=1 TIMEOUT=7200 RYZEN_MAX=120m RYZEN_LOCK_WAIT=7200 \
 RYZEN_BENCH_ARCHIVE=/home/kaifaty/gothic-ai/bow-strength-balance/2026-11-11-onoff/on-pin \
 scripts/bench.sh hero-balance .bench/hero-balance-onoff/on-pin
 ```

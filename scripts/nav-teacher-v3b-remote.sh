@@ -7,7 +7,7 @@ stage="${1:?Usage: nav-teacher-v3b-remote.sh build|measure|retry}"
 export GQ_OWNER=nav-teacher-v3b
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -15,7 +15,7 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-teacher-v3b" "$HOME"')"
@@ -77,11 +77,11 @@ fi
 INPUT
 fi
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/scripts" "$queue_host:$task/source/"
 # Compile the same offline benchmark against the memory immediately before the
 # cache change. These hot files stay outside the repository and are never edited.
 for name in navigationmemory.h navigationmemory.cpp; do
-  git -C "$ROOT" show "6bd8656c^:OpenGothic/common/game/$name" | \
+  git -C "$ROOT" show "6bd8656c^:Jivat/common/game/$name" | \
     ssh "$queue_host" "cat > '$task/pre-cache/game/$name'"
 done
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
@@ -100,7 +100,7 @@ python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home())
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export UV_CACHE_DIR="$HOME/.cache/uv"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JIVAT_BODY_TRACE=0
 cd "$task/source"
 if [[ "$phase" == mode ]]; then
   test -f "$results/build-passed"
@@ -123,10 +123,10 @@ if [[ "$phase" == cost ]]; then
 fi
 [[ "$phase" == build || "$phase" == retry-build ]] || { echo "Unknown phase: $phase" >&2; exit 2; }
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 if [[ "$phase" == retry-build ]]; then
   # Only the familiar hazard price changed. Journey and memory/cache checks
@@ -140,12 +140,12 @@ uv pip install --python "$task/.venv/bin/python" numpy pytest
 ryzen_cmake --build "$task/build" --target gothic-body-runner \
   check-navigation-memory check-navmemoryteacher --parallel 3
 cxx_args=(-std=c++20 -O3 -DNDEBUG -Wall -Wconversion -Werror
-  -I"$task/source/OpenGothic/common" -I"$task/source/OpenGothic/common/game"
-  -I"$task/source/OpenGothic/lib/Tempest/Engine/include"
-  -I"$task/source/OpenGothic/lib/Tempest/Engine")
-c++ "${cxx_args[@]}" OpenGothic/tests/navmemory_cost.cpp \
-  OpenGothic/common/game/navigationmemory.cpp -o "$task/build/navmemory-cost"
-c++ -I"$task/pre-cache" "${cxx_args[@]}" OpenGothic/tests/navmemory_cost.cpp \
+  -I"$task/source/Jivat/common" -I"$task/source/Jivat/common/game"
+  -I"$task/source/Jivat/lib/Tempest/Engine/include"
+  -I"$task/source/Jivat/lib/Tempest/Engine")
+c++ "${cxx_args[@]}" Jivat/tests/navmemory_cost.cpp \
+  Jivat/common/game/navigationmemory.cpp -o "$task/build/navmemory-cost"
+c++ -I"$task/pre-cache" "${cxx_args[@]}" Jivat/tests/navmemory_cost.cpp \
   "$task/pre-cache/game/navigationmemory.cpp" -o "$task/build/navmemory-cost-before"
 "$task/.venv/bin/python" -m pytest -q -o cache_dir="$results/pytest-cache" \
   --basetemp="$results/pytest-tmp" scripts/tests/test_nav_teacher_v3b.py

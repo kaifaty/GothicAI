@@ -72,7 +72,7 @@ For an illuminated pixel no further than 9 m from the camera, a 30 cm-long beam 
 - **Range.** From 6 to 9 m, the shadow fades: then the blade of grass is thinner than a pixel, and for it the darkening of the ground under the grass works.
 - **Without grass in the frame, the beam does not count.** The `VF_GRASS_CONTACT` flag is placed on the frame after the field of grass has drawn something.
 
-Switch: `[INTERNAL] grassContact=0`, `OPENGOTHIC_GRASS_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.
+Switch: `[INTERNAL] grassContact=0`, `JIVAT_GRASS_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.
 
 ## Acceptance
 
@@ -86,7 +86,7 @@ Switch: `[INTERNAL] grassContact=0`, `OPENGOTHIC_GRASS_CONTACT=0|1` stronger.  M
 
 ## First round: what happened
 
-RTX 3080, 2560×1440, [`tools/grass-contact.bench`](tools/grass-contact.bench) two rounds, without a beam (`OPENGOTHIC_GRASS_CONTACT=0`) and with it. Leafs: left without a beam, in the middle with it, on the right the difference ×4 ([`tools/grass_contact_sheets.py`](tools/grass_contact_sheets.py)).
+RTX 3080, 2560×1440, [`tools/grass-contact.bench`](tools/grass-contact.bench) two rounds, without a beam (`JIVAT_GRASS_CONTACT=0`) and with it. Leafs: left without a beam, in the middle with it, on the right the difference ×4 ([`tools/grass_contact_sheets.py`](tools/grass_contact_sheets.py)).
 
 ### What do you see
 

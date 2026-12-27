@@ -76,7 +76,7 @@ def test_native_chronicle_parser_contract(tmp_path):
     compiler = shutil.which("c++")
     if compiler is None:
         pytest.skip("needs a C++ compiler for the native chronicle parser")
-    engine = Path(__file__).resolve().parents[2] / "OpenGothic"
+    engine = Path(__file__).resolve().parents[2] / "Jivat"
     bridge = engine / "ai_bridge"
     executable = tmp_path / "chronicle-contract"
     subprocess.run(

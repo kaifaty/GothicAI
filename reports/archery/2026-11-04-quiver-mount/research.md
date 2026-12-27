@@ -210,5 +210,5 @@ The tester changes place only by command of the test bench: by default, fastenin
 
 ## Others from past moves
 
-- **`OPENGOTHIC_QUIVER=0`.** The `quiver-mount` test bench on the hard version gave `qv_on = 0` in all 7584 rows (124 segment), there is no quiver fit in the magazine.
+- **`JIVAT_QUIVER=0`.** The `quiver-mount` test bench on the hard version gave `qv_on = 0` in all 7584 rows (124 segment), there is no quiver fit in the magazine.
 - **Verification of the firing line.** `manual-aim` without a quiver, and without it, the quiver was broken before the first shot.

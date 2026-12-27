@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "OpenGothic/**"
+      - "Jivat/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -14,7 +14,7 @@ on:
       - ".github/workflows/cpp.yml"
   pull_request:
     paths:
-      - "OpenGothic/**"
+      - "Jivat/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -124,7 +124,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
-          key: ixwebsocket-src-v1-${{ hashFiles('OpenGothic/ai_bridge/CMakeLists.txt') }}
+          key: ixwebsocket-src-v1-${{ hashFiles('Jivat/ai_bridge/CMakeLists.txt') }}
 
       - name: Restore ccache
         id: compiler-cache
@@ -149,32 +149,32 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
-            -DOPENGOTHIC_ENABLE_LTO=OFF
+            -DJIVAT_ENABLE_LTO=OFF
           )
-          opengothic_flags=("${flags[@]}")
+          jivat_flags=("${flags[@]}")
           if [[ "${{ steps.ixwebsocket-cache.outputs.cache-hit }}" == "true" ]]; then
-            opengothic_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
+            jivat_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
           else
-            opengothic_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
+            jivat_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
           fi
 
-          cmake -S OpenGothic -B OpenGothic/build "${opengothic_flags[@]}"
+          cmake -S Jivat -B Jivat/build "${jivat_flags[@]}"
           # Verify the standalone closure before building fixture tools or RPG targets.
-          cmake --build OpenGothic/build --target engine-game
-          test -s OpenGothic/build/engine-game-Release.map
-          python3 scripts/engine_link_census.py OpenGothic/build --check-standalone
-          cmake --build OpenGothic/build --target gothic-scene-contract
+          cmake --build Jivat/build --target engine-game
+          test -s Jivat/build/engine-game-Release.map
+          python3 scripts/engine_link_census.py Jivat/build --check-standalone
+          cmake --build Jivat/build --target gothic-scene-contract
           (
             root="$PWD"
-            bin="$root/OpenGothic/build/opengothic"
+            bin="$root/Jivat/build/jivat"
             cd "$(mktemp -d)"
             for id in solar_clock beacon_relay; do
               "$bin/gothic-scene-contract" --prepare "$root/mods/fixtures/$id" "$id"
               "$bin/engine-game" --game "$id" --engine-core "$root/assets/engine-core" \
-                --headless --script "$root/OpenGothic/tests/$id.route"
+                --headless --script "$root/Jivat/tests/$id.route"
             done
           )
-          cmake --build OpenGothic/build --target \
+          cmake --build Jivat/build --target \
             engine-platform-link engine-island gothic-island-program-test gothic-standalone-game-contract \
             Gothic2Notr \
             content-convert \
@@ -298,30 +298,30 @@ jobs:
             gothic-worldcollision-chunks-contract \
             -- -k 0
 
-          cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build "${flags[@]}"
-          cmake --build OpenGothic/ai_bridge/storygraph/build \
+          cmake -S Jivat/ai_bridge/storygraph -B Jivat/ai_bridge/storygraph/build "${flags[@]}"
+          cmake --build Jivat/ai_bridge/storygraph/build \
             --target storygraph storygraph-ou -- -k 0
 
       - name: Verify AI bridge, native-v3 link census, and converter self-test
         run: |
-          out="OpenGothic/build/opengothic"
+          out="Jivat/build/jivat"
           for bin in "$out/Gothic2Notr" "$out/content-convert" "$out/gothic-body-runner" \
-                     OpenGothic/ai_bridge/storygraph/build/storygraph \
-                     OpenGothic/ai_bridge/storygraph/build/storygraph-ou; do
+                     Jivat/ai_bridge/storygraph/build/storygraph \
+                     Jivat/ai_bridge/storygraph/build/storygraph-ou; do
             test -x "$bin"
           done
           grep -q GOTHIC_AI_URL "$out/Gothic2Notr"
-          python3 scripts/engine_link_census.py OpenGothic/build --target Gothic2Notr --check-native-v3 --json
-          python3 scripts/engine_link_census.py OpenGothic/build --target gothic-body-runner --check-native-v3 --json
+          python3 scripts/engine_link_census.py Jivat/build --target Gothic2Notr --check-native-v3 --json
+          python3 scripts/engine_link_census.py Jivat/build --target gothic-body-runner --check-native-v3 --json
           "$out/content-convert" --self-test
 
       - name: Run headless C++ unit and contract tests
         run: |
-          out="OpenGothic/build/opengothic"
-          locomatch_fixture="OpenGothic/build/motionmatch-fixture/locomatch.parkourclips"
+          out="Jivat/build/jivat"
+          locomatch_fixture="Jivat/build/motionmatch-fixture/locomatch.parkourclips"
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/locomatch_db.py fixture "$locomatch_fixture"
-          parkour_fixture="OpenGothic/build/parkour-fixture"
+          parkour_fixture="Jivat/build/parkour-fixture"
           OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 \
             uv run --no-project --with numpy python -I scripts/parkour_net.py fixture "$parkour_fixture"
           tests=(
@@ -535,7 +535,7 @@ jobs:
 
       - name: Run Release-ASan 17-body parkour contract regression
         run: |
-          parkour_fixture="OpenGothic/build/parkour-fixture"
+          parkour_fixture="Jivat/build/parkour-fixture"
           asan_flags=(
             -G Ninja
             -DCMAKE_BUILD_TYPE=Release
@@ -545,17 +545,17 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
             -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
-            -DOPENGOTHIC_ENABLE_LTO=OFF
+            -DJIVAT_ENABLE_LTO=OFF
           )
           if [[ -d "$RUNNER_TEMP/fetchcontent/ixwebsocket-src" ]]; then
             asan_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
           else
             asan_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
           fi
-          cmake -S OpenGothic -B OpenGothic/build-asan "${asan_flags[@]}"
-          cmake --build OpenGothic/build-asan --target gothic-parkour-contract
+          cmake -S Jivat -B Jivat/build-asan "${asan_flags[@]}"
+          cmake --build Jivat/build-asan --target gothic-parkour-contract
           echo "=== Running Release-ASan gothic-parkour-contract ==="
-          ASAN_OPTIONS=abort_on_error=1 OpenGothic/build-asan/opengothic/gothic-parkour-contract "$parkour_fixture"
+          ASAN_OPTIONS=abort_on_error=1 Jivat/build-asan/jivat/gothic-parkour-contract "$parkour_fixture"
 
       - name: Show ccache statistics
         id: stats

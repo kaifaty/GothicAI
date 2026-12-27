@@ -4,7 +4,7 @@
 
 ## Reason for jump and correction
 
-`OPENGOTHIC_NPC_CHARACTER_TRACE=1` it includes diagnostics only for the test NPC. Primary |ΔY| >10 the previous five and five scorings are saved; this is a condition of log selection, it does not change the movement. Each record has three phases: before movement, after `ExtendedUpdate` with adherence to the floor, after a separate recording `WalkStairs`. The support and all active contacts contain native body ID, layer, mass, visual/class, normals, body speeds and contact points, gap and signs of support tolerance. In a normal game, diagnostic pictures are not allocated.
+`JIVAT_NPC_CHARACTER_TRACE=1` it includes diagnostics only for the test NPC. Primary |ΔY| >10 the previous five and five scorings are saved; this is a condition of log selection, it does not change the movement. Each record has three phases: before movement, after `ExtendedUpdate` with adherence to the floor, after a separate recording `WalkStairs`. The support and all active contacts contain native body ID, layer, mass, visual/class, normals, body speeds and contact points, gap and signs of support tolerance. In a normal game, diagnostic pictures are not allocated.
 
 [Initial diagnostic JSONL](../../../.bench/npc-character-virtual/continue/diagnostic-tavern/events.jsonl), [horse-race](../../../.bench/npc-character-virtual/continue/diagnostic-tavern/npc_tavern_diagnostic.mp4). With visual lag limited, the physical jump itself is still **40,741 cm**, the **30,741 cm** model - smoothing does not eliminate the cause.
 

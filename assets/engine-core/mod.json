@@ -2,8 +2,8 @@
   "id": "engine",
   "version": "1.0.0",
   "kind": "mod",
-  "title": "OpenGothic Engine Core",
-  "author": "OpenGothic",
+  "title": "Jivat Engine Core",
+  "author": "Jivat Engine",
   "description": "Layer-0 default UI themes and screen layouts for standalone and fallback play.",
   "sdk_api": "^4.0",
   "ui": [

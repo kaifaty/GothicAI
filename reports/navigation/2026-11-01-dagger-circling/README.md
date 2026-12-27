@@ -13,7 +13,7 @@ Only the finished data on Mac via `/Volumes/shared/gothic-ai` (same NASwhat `/mn
 - DAgger: `/mnt/shared/gothic-ai/nav-dagger4/round1/phase-{1…6}/dagger`, **600 / 568845**. Tags - `keys` from NAVDEMO; control and takeover — `samples.jsonl`, connection by exact `time_ms`. The result is checked with `control-metrics.json`; playlist — `round1-train.jsonl`.
 - Live recordings: `/mnt/shared/gothic-ai/nav-live/dagger4-r1/{dagger4-r1,HD}/10-local-stranger/seed-18102029` and `05-wall-pocket/seed-18102027`. Wall seed selected from unsuccessful r1 runs; HD same seed came.
 
- v4/v5 `executePolicy()` returns `sample.keys`: `actions.txt[:decisions]` matches tags; last stop without NAVDEMO is excluded.  DAgger `keys` is always **teacher-mark**, including steps under the control of the learner; `previous_keys` — real-time. Therefore, the tables below are not a distribution of executed DAgger actions. See also. [`navdemos.cpp`](../../../OpenGothic/common/navdemos.cpp), `executePolicy`, `mixTeacher`, `finish`.
+ v4/v5 `executePolicy()` returns `sample.keys`: `actions.txt[:decisions]` matches tags; last stop without NAVDEMO is excluded.  DAgger `keys` is always **teacher-mark**, including steps under the control of the learner; `previous_keys` — real-time. Therefore, the tables below are not a distribution of executed DAgger actions. See also. [`navdemos.cpp`](../../../Jivat/common/navdemos.cpp), `executePolicy`, `mixTeacher`, `finish`.
 
 Shares are considered by decision, without averaging the proportions of episodes. `forward`: forward>0; `turn_only`: forward=strafe=0 and turn≠0; `walk`:  walk flag itself, including stops; `idle`: forward=strafe=turn=jump=climb=0, walk disregarded. These are overlapping signs. `turn_only` exclude jump/climb. Change of sign - strictly turn(t)·turn(t+100 ms)<0; cross-country turn=0 not counted. In a subgroup, both neighboring labels must belong to the subgroup: removing someone else's lines does not create new neighbors. The gaps between episodes are excluded.
 
@@ -67,7 +67,7 @@ Distance measured to **teacher's path two seconds ago**: last plan with time ≤
 
  stall flag is only available in 2–6: **466000/568845** phases; in the 1 phase is not available for **102845**. The last line is a separate geometric feature available after the first line 2 s; it does not require a movement command and is not suppressed in the follow band, so it does not replace the real one stall.
 
-These are opposite marks in **approximately similar current inputs**, not proof of a complete state contradiction. Couples between different episodes were not sought.  far map, height, rays, speed and history were not compared; averaging can hide local map differences. The teacher has internal stuck/recovery counters and target movement state ([`navmemoryteacher.cpp`](../../../OpenGothic/common/navmemoryteacher.cpp)); they're not the criteria. The student also has a recurrent history.
+These are opposite marks in **approximately similar current inputs**, not proof of a complete state contradiction. Couples between different episodes were not sought.  far map, height, rays, speed and history were not compared; averaging can hide local map differences. The teacher has internal stuck/recovery counters and target movement state ([`navmemoryteacher.cpp`](../../../Jivat/common/navmemoryteacher.cpp)); they're not the criteria. The student also has a recurrent history.
 
 ## 3. Goal in Entry and Actions of the Living r1/HD
 

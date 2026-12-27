@@ -75,7 +75,7 @@ With 2026-11-17, the road in play: set `working-29` (`compose working-29 working
   `grass parts 16384` (roadway `verge`). `perf-meadow.bench` and then the fifth line, standing on a track, and
    `view-1-noroad`, `view-3-noroad`, `view-5-noroad` measurements under the same bit. Tables count `road_look.py` near
   note-note: `tone`, `colour`, `bands`, `guards`, `away`, `same`.
-- **How it's off** — like [section 4.5](#45-recording): `OPENGOTHIC_GRASS=0`recording `track`without bindless.
+- **How it's off** — like [section 4.5](#45-recording): `JIVAT_GRASS=0`recording `track`without bindless.
 
 ### Samples and two edits
 
@@ -233,7 +233,7 @@ turf-tongues.
  0,007–0,01 from 255 on four species where the phase coincided; the rest of the noise is the noise of two runs. `night-2` — 2,62
 at noise of two runs `main` 0,45: pairs of all six night runs diverge on 1,6–3,1, except for two pairs
 one side (0,45 and 0,36), the average frame level is 11,85–11,87 from 255 for three runs without a road. Reason
-I didn't understand the night phase. The `OPENGOTHIC_GRASS=0` vs. `main` branch with him on ten types of road — 0,29–0,75.
+I didn't understand the night phase. The `JIVAT_GRASS=0` vs. `main` branch with him on ten types of road — 0,29–0,75.
 
 ### Footage
 
@@ -275,7 +275,7 @@ sharp texture under the camera, not ripples.
 ### Cost
 
 `BENCH_HOST=ryzen PERF_WINDOW=2560x1440 scripts/perf.sh meadow`, time median of the graphics card, MS. The difference is the branch with
-`meadow-road-1` minus `main` with `meadow-ground-1` and `OPENGOTHIC_GRASS=0`, runs interspersed. Types: 1 - the most
+`meadow-road-1` minus `main` with `meadow-ground-1` and `JIVAT_GRASS=0`, runs interspersed. Types: 1 - the most
  2 — `stone`, 3 — `far`, 4 - aisle, 5 - standing on a (track new). Fence - 1,5 ms on average.
 
 **Before the merger** (`main`  `cde546f6a`, the final code of the branch) - the fence is held:
@@ -284,7 +284,7 @@ sharp texture under the camera, not ripples.
 |---|---|---|---|---|---|
 | With trace, the average of two | 1,365 | 1,397 | 1,337 | 1,271 | 1,257 |
 | run-off | 1,345; 1,384 | 1,421; 1,372 | 1,344; 1,330 | 1,247; 1,294 | 1,239; 1,275 |
-| `OPENGOTHIC_RT=0`, midpoint | 1,358 | 1,364 | 1,243 | 1,202 | 1,150 |
+| `JIVAT_RT=0`, midpoint | 1,358 | 1,364 | 1,243 | 1,202 | 1,150 |
 | run-off | 1,327; 1,389 | 1,329; 1,399 | 1,286; 1,200 | 1,299; 1,104 | 1,195; 1,104 |
 
 **After the merger** (`main`  `51fd97f49`: sun beam of grass, short shading of light probes, beam of lamps) - with
@@ -296,9 +296,9 @@ the tracing of the fence is exceeded on the types 4 and 5:
 | run-off | 1,318; 1,344; 1,129; 1,490 | 1,440; 1,519; 1,587; 1,524 | 1,475; 1,257; 1,383; 1,430 | 1,815; 1,637; 1,675; 2,160 | 1,933; 1,766; 1,663; 2,145 |
 | `main` with grass and land, without a (road two runs) | 1,320 | 1,498 | 1,338 | 1,485 | 1,256 |
 | run-off | 1,064; 1,577 | 1,379; 1,617 | 1,292; 1,383 | 1,246; 1,723 | 1,096; 1,416 |
-| branch without sun beam of grass (`OPENGOTHIC_GRASS_CONTACT=0`, two runs) | 1,198 | 1,308 | 1,357 | 1,704 | 1,581 |
-| both sides without shading probes (`OPENGOTHIC_GI_CONTACT_AO=0`, one pair) | 1,349 | 1,597 | 1,453 | 1,488 | 1,440 |
-| `OPENGOTHIC_RT=0`, pair | 1,204 | 1,132 | 1,013 | 1,162 | 1,220 |
+| branch without sun beam of grass (`JIVAT_GRASS_CONTACT=0`, two runs) | 1,198 | 1,308 | 1,357 | 1,704 | 1,581 |
+| both sides without shading probes (`JIVAT_GI_CONTACT_AO=0`, one pair) | 1,349 | 1,597 | 1,453 | 1,488 | 1,440 |
+| `JIVAT_RT=0`, pair | 1,204 | 1,132 | 1,013 | 1,162 | 1,220 |
 
 **Amendment 2026-11-17.** Measurement along the passages ([grass-mark](../2026-11-17-grass-cost/README.md)) the argument about short shading of the probes did not confirm: its switch extinguishes the passages of `SSAO` entirely, and the main price of the meadow is grass in the air `GBuffer`.
 
@@ -321,10 +321,10 @@ What follows and what does not follow:
 | | Type 1 | Type 3, `far` | Type 5 |
 |---|---|---|---|
 | Before the merger, with traces | −0,062; −0,006 | +0,113; +0,093 | +0,223; +0,212 |
-| Before the merger, `OPENGOTHIC_RT=0` | +0,034; +0,002 | +0,049; +0,068 | +0,212; +0,189 |
+| Before the merger, `JIVAT_RT=0` | +0,034; +0,002 | +0,049; +0,068 | +0,212; +0,189 |
 | After the merger, with traces | +0,019; +0,025; +0,018; −0,040 | +0,066; +0,073; +0,068; +0,069 | +0,373; +0,458; +0,220; +0,679 |
 | After the merger, no probe shading | +0,036 | +0,064 | +0,226 |
-| After the merger, `OPENGOTHIC_RT=0` | +0,019 | +0,033 | +0,163 |
+| After the merger, `JIVAT_RT=0` | +0,019 | +0,033 | +0,163 |
 
 The same difference on `main`, where the bit does nothing, after the merger, goes from −0,13 to +0,26 in the form of 5 - it's noise
 measurement.
@@ -392,7 +392,7 @@ Choice **`2048 px` play-confirmed**: `1024 px` spoils the close-up of the track 
 
 ### Limitations
 
-- ** bindless only and grass only:** without bindless and with `OPENGOTHIC_GRASS=0` road drawn. On Metal in
+- ** bindless only and grass only:** without bindless and with `JIVAT_GRASS=0` road drawn. On Metal in
   game untested ([#1479](https://github.com/kaifaty/GothicAI/issues/1479)).
 - **The edge of the ribbon outside the meadow remains painted** — where the neighbor is not named in `verge.of`. Accepted by the presenter
   draft; species — `track-rock`, `track-sweet`. No filter in place: the record is valid wherever the texture is.
@@ -821,7 +821,7 @@ today.
 
 **How it's off:**
 
-- `OPENGOTHIC_GRASS=0` — the land is a land of scent, and the land is a land of scent. The road does not need its switch: its lane
+- `JIVAT_GRASS=0` — the land is a land of scent, and the land is a land of scent. The road does not need its switch: its lane
   he lives on the rule of covering and the buffer of the meadow's boundaries, and without the meadow, the new road would rest on his painted land
   straight-line.
 - Remove `track` from the recording - today's strip.
@@ -832,7 +832,7 @@ today.
 ## 5. Cost
 
 Fencing: grass, meadow land and road together - no more than a 1,5 ms graphics card on each view, 2560×1440, vs
-`main` with `OPENGOTHIC_GRASS=0`. Today (meadow-land branch, [finalization](../2026-11-14-meadow-ground/README.md#the-price-of-the-fourth-round)):
+`main` with `JIVAT_GRASS=0`. Today (meadow-land branch, [finalization](../2026-11-14-meadow-ground/README.md#the-price-of-the-fourth-round)):
 
 | Type | Traceable | No traces | Stock without trace |
 |---|---|---|---|
@@ -864,7 +864,7 @@ roads in frame (share - by eye on the frames of the meadow land, except 5,7 % on
 - **There's no price on the meadow side:** the boundary is a loose layer read instead of the meadow ground.
 - **The road itself is measured** one binary branch with two sets: `meadow-ground-1` vs
   `meadow-road-1`, double-run. Separate from this is a pair of fencing: `main` with the grass off vs
-  with a new set, with a trace and with `OPENGOTHIC_RT=0`.
+  with a new set, with a trace and with `JIVAT_RT=0`.
 - **I'm proposing a fifth stint in `perf-meadow.bench`:** standing on a rut, the game camera is along. It's the worst kind for
   the road is not on the four of them now. The length is added to the end, the first four remain comparable.
 - **What to pay if you don't meet the bill:** further 40 m road pixel does not read the layers at all average color (of the layer according to wear and tear
@@ -878,7 +878,7 @@ no-add.
 
 ## 6. Target acceptance
 
-Footage - Ryzen, 2560×1440, noon threes "off | was | became": left `main` with `OPENGOTHIC_GRASS=0`, in
+Footage - Ryzen, 2560×1440, noon threes "off | was | became": left `main` with `JIVAT_GRASS=0`, in
 middle `main` on `cde546f6a` with `meadow-ground-1` set, right branch with `meadow-road-1`. All three are the same
 same script. New species stand in `landscape-meadow.bench` on the ground I first measure: `track-along` (standing
 on the track, the game camera along,) `track-low` (60–80 cm above the track, track and stones), `track-cross` (fork or
@@ -891,7 +891,7 @@ end, coordinates in section 3), `track-rock` (same texture by the rock, outside 
 | **V.** The same thing | `far`, `meadow-2`, `track-along`; video `meadow-walk` - re-search on the go | the brightness of the illuminated road on one mask 0,90–1,10 from "was" on `far`, `meadow-2` and along; hue ±5°, saturation 0,85–1,15; repeat – the number of collector: autocorrelation of brightness of the collected band 40 m on shifts 3, 4 and 12 m is not higher 0,2 |
 | **G.** Not poorer | same-frame | `grass_look.py variety` the pixel column of the road: not lower "than". It's a fence, not a judge |
 | **D.** Meadow as accepted | `meadow-1..4`, `far`, `bare-low`, `game-turn`, `night-2` | the difference between "was" and "became" on the mask of the meadow further than 2 m from the road – within the noise of two runs (0,64–1,29 from the 255); fences of the meadow land: tone 0,90–1,10 on `meadow-1..3` and `far`, variegation, price 1,5 ms, without jerks on the aisle |
-| Nothing's broken | setup `meadow-ground-1` crochet `main`; `OPENGOTHIC_GRASS=0` crochet `main` | within the same noise |
+| Nothing's broken | setup `meadow-ground-1` crochet `main`; `JIVAT_GRASS=0` crochet `main` | within the same noise |
 
 Clips `meadow-walk`, `meadow-verge`, `meadow-turn` - "was | became" side by side, in the
 `~/.local/share/gothic-ai/remaster/landscape-meadow-road/`, no more than 25 MMB each. Tests: cases of parsing `track`

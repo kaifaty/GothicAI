@@ -2,7 +2,7 @@
 # front, then the side, three quarters from behind and the upper body close; a run that starts from the stance and
 # ends in it; a sword drawn and put away. Run it once per content root with the same build and judge the takes side
 # by side; `anim pop` at the switches tells how the base's clips meet the stance. A new game, noon, no armour.
-#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root> \
+#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root> \
 #     scripts/bench.sh scripts/bench/hero-stance.bench <abs out>
 seed 73013
 cheat god

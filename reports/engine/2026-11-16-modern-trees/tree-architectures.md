@@ -26,8 +26,8 @@ Heated forest from inside, P50 by tags (1 batch and 24 profile November, [tree-8
 Three reasons that the measures do not remove:
 
 - **Alpha-test cards** pay three times: redrawing in GBuffer, re-rasterization in each page of shadows, alpha reading in the rays GI. Thin screening in the depth of the past frame is unsafe (the barrier moves / changes the cut), according to the current one - requires a depth-pass of the crown, which eats the winnings ([tree-cull-granularity.md](tree-cull-granularity.md), [tree-early-crown-depth.md](tree-early-crown-depth.md)).
-- **VSM residentless**: the atlas is cleaned and drawn in its entirety every frame ([renderer_vsm.cpp](../../../OpenGothic/common/graphics/renderer_vsm.cpp)); no cache structures and no disability. Wind and the sun make every page dynamic.
-- **One queue and one-threaded tick**: Tempest only graphics and present queues ([vdevice.cpp](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp), `createLogicalDevice`) are created, all compute is sequentially with the raster; world-tick is not parallel.
+- **VSM residentless**: the atlas is cleaned and drawn in its entirety every frame ([renderer_vsm.cpp](../../../Jivat/common/graphics/renderer_vsm.cpp)); no cache structures and no disability. Wind and the sun make every page dynamic.
+- **One queue and one-threaded tick**: Tempest only graphics and present queues ([vdevice.cpp](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp), `createLogicalDevice`) are created, all compute is sequentially with the raster; world-tick is not parallel.
 
 ## 2. Architecture A: Nanite-like (cluster DAG + visibility buffer + geometric foliage)
 

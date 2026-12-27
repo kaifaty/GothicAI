@@ -35,7 +35,7 @@ A convex-shelled crow, seed **601**, numpy **2.3.5**, scipy **1.16.3**. Tested a
 | The noise of the breakdown | tree, `CS_IHL_WO_WO`, volume 1, radius 1600 cm; hear nearest NPC | PASS |
 | Turning to breakdown | hear-out; error to 1,196° noise, to hero 34,421° | PASS |
 | `destruction=0` | fireball; both things are intact, no debris | PASS |
-| `OPENGOTHIC_FRACTURE=""` | both things are intact, no debris; line-by-line `Destruction cache unavailable` | PASS |
+| `JIVAT_FRACTURE=""` | both things are intact, no debris; line-by-line `Destruction cache unavailable` | PASS |
 | Old save | the original save is loaded in all game runs; the previous movable-save scheme is maintained | PASS |
 
 Full game score higher - `.bench/destruction-functional-final/validation.json`, Ryzen, on the latest spin-correct binary. The fresh contract also tests linear/angular velocity inheritance, whole thing recovery disconnection, old save circuit and wooden barrel sound with mistakenly stone source material. The mass/friction of this material has not changed. At the time of taking the 1 step, fragments were not preserved; after downloading the broken thing could become whole. Save added in step 2 below.
@@ -108,7 +108,7 @@ V `codex/fracture` conflictless `main` **392f85a1** with #135 and #137; combined
 
 The hit is caused by a regular `OPTIMAL_FRAME` animation, including without a NPC target. Original mesh is tested within range of guild and weapons; wall override. One thing gets one damage per phase. Calculation of hits on NPC and its RNG saved.
 
-All coefficients are in `OpenGothic/data/destructible-vobs.csv`: damage = `(0,5 × урон оружия + 0,5 × STR) × множитель`; fist-multipliers / 1H / 2H — **0,35 / 1 / 1,3**. Durability of the box and fence **100**, barrels **120**.
+All coefficients are in `Jivat/data/destructible-vobs.csv`: damage = `(0,5 × урон оружия + 0,5 × STR) × множитель`; fist-multipliers / 1H / 2H — **0,35 / 1 / 1,3**. Durability of the box and fence **100**, barrels **120**.
 
 | What a hero hits, STR 100 | Contact damage | Box: impacts to breakage | Barrel | Fence |
 |---|---:|---:|---:|---:|

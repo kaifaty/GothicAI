@@ -7,7 +7,7 @@ reports/archery/2026-11-04-reload-from-quiver). Each clip is the talent step's a
 the right arm (clavicle to finger, the arrow's slot ZS_RIGHTHAND) and the head of our own: the hand goes from the
 ear after the shot to the quiver behind the right hip, takes an arrow by its fletching, draws it out straight along
 the quiver's axis, lays it on the bow hand, slides back to the nock and takes the string. The engine plays it as
-T_BOWRELOAD (OPENGOTHIC_QUIVERRELOAD) with the length in frames of G2's, so the tempo by dexterity stays; BowDraw
+T_BOWRELOAD (JIVAT_QUIVERRELOAD) with the length in frames of G2's, so the tempo by dexterity stays; BowDraw
 holds the upper body and the bow arm in the aim, leads the hand to the quiver as it hangs and to the string as the
 aim has it.
 

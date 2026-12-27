@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack a baked prop (bake_atlas.py output) into one OPENGOTHIC_CONTENT root.
+"""Pack a baked prop (bake_atlas.py output) into one JIVAT_CONTENT root.
 
     uv run --no-project --with numpy --with pillow python scripts/content/mesh3d/pack_prop.py \
         --bake /abs/bake-out --visual NW_HARBOUR_BARREL_01 --name mesh3d-barrel-atlas \

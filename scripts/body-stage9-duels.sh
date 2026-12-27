@@ -49,7 +49,7 @@ for name in ${DUELS_MODELS:-bc round2}; do
     "CUDA_VISIBLE_DEVICES=" "OMP_NUM_THREADS=2" "MKL_NUM_THREADS=2" "OPENBLAS_NUM_THREADS=2"
     "DISPLAY=" "WAYLAND_DISPLAY=" "GOTHIC_AI=0"
     "VK_DRIVER_FILES=/nonexistent/body-bc-no-vulkan.json" "VK_ICD_FILENAMES=/nonexistent/body-bc-no-vulkan.json"
-    "OPENGOTHIC_TEXTURES=" "OPENGOTHIC_BODY_TRACE=1" "OPENGOTHIC_BODY_ANIMATION_RNG=isolated")
+    "JIVAT_TEXTURES=" "JIVAT_BODY_TRACE=1" "JIVAT_BODY_ANIMATION_RNG=isolated")
   for pair in ${DUELS_SETENV-}; do unit_env+=("$pair"); done
   cmd=(
     /usr/bin/time -v -o "$work/resources-$name$suffix.txt" \
@@ -57,7 +57,7 @@ for name in ${DUELS_MODELS:-bc round2}; do
       --runner "$runner" --assets "$HOME/gothic-ai/body-baseline/assets" \
       --save "$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4/run/save_slot_1.sav" \
       --reference "$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4" \
-      --source "$engine_root/source/OpenGothic" --engine-library "$engine_root/build" \
+      --source "$engine_root/source/Jivat" --engine-library "$engine_root/build" \
       --scenario "$code/scripts/bench/body-arena.bench" --melee-scenario "$code/scripts/bench/body-melee.bench" \
       --native-reference "$HOME/gothic-ai/body-headless/runs/stage3-v1/native-off" \
       --config "$config" --phase "$phase" --policy-code-root "$code" \

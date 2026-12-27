@@ -1,6 +1,6 @@
 # The cart track's GBuffer cost on the original perf-meadow views 5 and 1.
 # Each diagnostic sample removes one part; -noroad keeps the verge and painted road.
-# Run with OPENGOTHIC_GPU_PASSES=1 and read the GBuffer row in report.json.
+# Run with JIVAT_GPU_PASSES=1 and read the GBuffer row in report.json.
 seed 73013
 cheat god
 set time 12 0

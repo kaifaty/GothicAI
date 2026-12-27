@@ -57,14 +57,14 @@ def session(tmp_path):
 
 @pytest.fixture
 def prepared_game(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT", raising=False)
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT", raising=False)
     binary = tmp_path / "bin/Gothic2Notr"
     binary.parent.mkdir()
     binary.write_text(
         f"#!{sys.executable}\nimport os\nfrom pathlib import Path\n"
         f"assert Path({str(tmp_path / 'prepared')!r}).is_file()\n"
-        f"Path({str(tmp_path / 'game.base')!r}).write_text(os.getenv('OPENGOTHIC_BASE', ''))\n"
+        f"Path({str(tmp_path / 'game.base')!r}).write_text(os.getenv('JIVAT_BASE', ''))\n"
         f"Path({str(tmp_path / 'game.started')!r}).touch()\n"
     )
     binary.chmod(0o755)

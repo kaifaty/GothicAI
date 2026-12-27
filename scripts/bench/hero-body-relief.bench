@@ -1,6 +1,6 @@
 # Muscle relief of the hero's body under a low sun (reports/content/2026-11-hero-body/naked-body.md): the hero turns
 # a quarter at a time, the camera stays on his torso, front then back, so the sun rakes across it from four sides.
-#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root or empty> \
+#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root or empty> \
 #     scripts/bench.sh scripts/bench/hero-body-relief.bench <out>
 seed 73013
 cheat god

@@ -3,7 +3,7 @@
 
 Usage: scripts/check-voice-stem.py <control-directory> <stem-directory>
 The directories come from GOTHIC_TTS_RECORD=1 SCENARIO=tts scripts/e2e.sh,
-with OPENGOTHIC_BENCH_VOICE_STEM unset and set to 1, respectively.
+with JIVAT_BENCH_VOICE_STEM unset and set to 1, respectively.
 Detect the fake provider's tone with Goertzel: it must fall by at least 20 dB
 or reach the adjacent-band noise floor (+3 dB). World ambience remains audible.
 """

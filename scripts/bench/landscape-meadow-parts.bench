@@ -11,8 +11,8 @@
 #   road-0, road-cover   the view meadow-3 and the same with the meadow's own ground painted by its cover
 #                 (`grass parts 256`): the road's pixels left unpainted are past the verge's strip and must not
 #                 differ between a set with `verge` records and one without
-#   OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow-parts
-# OPENGOTHIC_GRASS_PATCH=22000 makes the whole meadow short grass, 36000 the main one: the cover of each kind.
+#   JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh landscape-meadow-parts
+# JIVAT_GRASS_PATCH=22000 makes the whole meadow short grass, 36000 the main one: the cover of each kind.
 # @timeout 600
 seed 73013
 cheat god

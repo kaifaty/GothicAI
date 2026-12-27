@@ -72,7 +72,7 @@ For a new contract job, use both calls in the same shell inside `gq` after setti
 
 ```bash
 source "$source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$source/OpenGothic" -B "$task/runtime" -G Ninja \
+ryzen_cmake -S "$source/Jivat" -B "$task/runtime" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo "${RYZEN_CMAKE_FLAGS[@]}"
 ryzen_cmake --build "$task/runtime" --target check-navmesh --parallel 3
 ```

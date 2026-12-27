@@ -12,7 +12,7 @@ if len(sys.argv) != 2:
     sys.exit("Usage: python3 replay_walk.py RUN")
 source = Path(__file__).resolve().parent
 root = source.parents[2]
-world = root / "OpenGothic/common/world"
+world = root / "Jivat/common/world"
 heights = (world / "wayheights.cpp").read_text()
 heights = heights[heights.index("float WayHeights::Profile::terminalHeightAt"):
                   heights.index("const WayHeights::Profile& WayHeights::profile")]
@@ -23,6 +23,6 @@ with TemporaryDirectory() as build:
         "  return WayHeights::advanceEdge(pos,from,profile.to,travel,&profile,false);\n}\n")
     binary = folder / "replay"
     subprocess.run(["c++", "-std=c++20", "-O2", "-ffp-contract=off", f"-I{folder}", f"-I{world.parent}",
-                    f"-I{root}/OpenGothic/lib/Tempest/Engine/include", str(source / "walk-interval-replay.cpp"),
+                    f"-I{root}/Jivat/lib/Tempest/Engine/include", str(source / "walk-interval-replay.cpp"),
                     "-o", str(binary)], check=True)
     sys.exit(subprocess.run([binary, sys.argv[1]]).returncode)

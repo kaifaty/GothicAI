@@ -7,7 +7,7 @@ case "$stage" in build|compare|evaluate|safety|water) ;; *) echo "Unknown phase:
 export GQ_OWNER=nav-perception
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -15,13 +15,13 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-perception" "$HOME"')"
 ssh "$queue_host" "mkdir -p '$task/source' '$task/input'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" \
   "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" "$queue_host:$task/input/"
 ssh "$queue_host" "test -f '$task/input/save.sav' || cp \"\$HOME/gothic-ai/nav-teacher-v3/input/save.sav\" '$task/input/save.sav'"
@@ -34,16 +34,16 @@ eval "$game_settings"
 stage="${1:?phase}"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OPENGOTHIC_BODY_TRACE=0
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JIVAT_BODY_TRACE=0
 df -h "$HOME"
 cd "$task/source"
 if [[ ! -x "$task/.venv/bin/python" ]]; then uv venv "$task/.venv"; fi
 uv pip install --python "$task/.venv/bin/python" numpy pytest
 source "$task/source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
   "${RYZEN_CMAKE_FLAGS[@]}" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  -DJIVAT_JOLT_X86=x86-64-v3 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
 # Three compiler processes keep the complete build below the 8 GiB job ceiling.
 ryzen_cmake --build "$task/build" --target gothic-body-runner \
@@ -69,7 +69,7 @@ water-new-mountainlake 42515 2918 -25361
 SHORES
   safety_status=0
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_perception_safety.py --task "$task" \
-    --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+    --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
     --save "$task/input/save.sav" --cache "$task/safety-cache" --roads "$task/input/places.json" \
     --links "$HOME/gothic-ai/nav-jumps/accepted-links-cv.txt" \
     --routes "$HOME/gothic-ai/nav-jumps/routes/routes.jsonl" \
@@ -91,7 +91,7 @@ elif [[ "$stage" == evaluate || "$stage" == safety ]]; then
   # Both independent measurements run even if one reports a failed criterion.
   safety_status=0
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_perception_safety.py --task "$task" \
-    --runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR" \
+    --runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR" \
     --save "$task/input/save.sav" --cache "$task/safety-cache" --roads "$task/input/places.json" \
     --links "$HOME/gothic-ai/nav-jumps/accepted-links-cv.txt" \
     --routes "$HOME/gothic-ai/nav-jumps/routes/routes.jsonl" \

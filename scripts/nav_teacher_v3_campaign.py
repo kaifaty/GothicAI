@@ -220,11 +220,11 @@ def resume_metadata(directory, value, version, require_samples=True):
 def worker_args(options, version, index):
     task = options.task
     return SimpleNamespace(output=task / "workers" / f"v{version}-{index}",
-                           runner=task / "build/opengothic/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
+                           runner=task / "build/jivat/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
                            save=task / "input/save.sav", cache=task / "cache", links=task / "input/accepted-links.txt",
                            roads=task / "input/places.json", npc="BAU_954_MALETH", ini=None, seed=19102026,
                            physics="cv", watchdog_seconds=900, limit_ms=options.limit_ms,
-                           contract=task / "build/opengothic/gothic-navmemoryteacher-contract")
+                           contract=task / "build/jivat/gothic-navmemoryteacher-contract")
 
 
 class Worker:
@@ -630,9 +630,9 @@ def binary_digest(path):
 
 def retry_settings(options):
     return dict(selection_sha256=binary_digest(options.task / "expanded-scenarios.jsonl"),
-                runner_sha256=binary_digest(options.task / "build/opengothic/gothic-body-runner"),
-                contract_sha256=binary_digest(options.task / "build/opengothic/gothic-navmemoryteacher-contract"),
-                diagnostics_sha256=binary_digest(options.task / "build/opengothic/gothic-navmemoryteacher-diagnostics"),
+                runner_sha256=binary_digest(options.task / "build/jivat/gothic-body-runner"),
+                contract_sha256=binary_digest(options.task / "build/jivat/gothic-navmemoryteacher-contract"),
+                diagnostics_sha256=binary_digest(options.task / "build/jivat/gothic-navmemoryteacher-diagnostics"),
                 limit_ms=options.limit_ms, cohort="v3-retry", mechanics_attempt=2)
 
 
@@ -688,7 +688,7 @@ def retry_diagnostic_file(binary, source, indices, output, counterfactual=False)
 
 
 def retry_diagnostics(options, selected, deadline):
-    binary = options.task / "build/opengothic/gothic-navmemoryteacher-diagnostics"
+    binary = options.task / "build/jivat/gothic-navmemoryteacher-diagnostics"
     jobs = []
     for value in selected:
         if value["goal_kind"] != "point":
@@ -854,8 +854,8 @@ def visible_preflight(task, data):
 
 def visible_settings(options):
     settings = dict(selection_sha256=binary_digest(options.task / "expanded-scenarios.jsonl"),
-                    runner_sha256=binary_digest(options.task / "build/opengothic/gothic-body-runner"),
-                    contract_sha256=binary_digest(options.task / "build/opengothic/gothic-navmemoryteacher-contract"),
+                    runner_sha256=binary_digest(options.task / "build/jivat/gothic-body-runner"),
+                    contract_sha256=binary_digest(options.task / "build/jivat/gothic-navmemoryteacher-contract"),
                     limit_ms=options.limit_ms, cohort="v3-visible")
     previous = v3.read_json(options.task / "retry-metrics.json").get("retry_settings", {})
     if any(settings[key] != previous.get(key) for key in ("selection_sha256", "runner_sha256", "contract_sha256")):
@@ -941,7 +941,7 @@ def visible(options):
         raise ValueError("Visible target recordings belong to another binary or frozen cohort")
     deadline = time.monotonic() + options.budget_seconds
     budget = StorageBudget(options.task, options.data)
-    examples = point_examples(frozen, options.data, options.task / "build/opengothic/gothic-navmemoryteacher-contract")
+    examples = point_examples(frozen, options.data, options.task / "build/jivat/gothic-navmemoryteacher-contract")
     selected = [value for value in frozen if value["goal_kind"] != "point"]
     shared = dict(visible_settings=settings, recording_cohort="v3-visible", point_stop=point_stop_state,
                   independent_visible_target_authorization=True, point_examples=examples)

@@ -49,7 +49,7 @@ The real `CEMENTARY_COFFIN_01` passed **28,406 cm**, the hero - **28,213 cm**, r
 
 ## Checks
 
-- The final assembly of `Gothic2Notr` (`RelWithDebInfo`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`) and `check-physics` after the merger of `origin/main` (`974dcb20`, including #108 and #106) — **PASS**; `check-aim`  `check-aimwalk` also **PASS**, log `.bench-check-character-virtual-main106.log`. Stand field conflict in `testbench.cpp` is resolved by saving both sets. Protection from the edge with onions #106 is applied after the accepted displacement and in legacyand CV; the height filter did not change during mergers. Native contracts: steps up 74 frame / down 67, slide along the wall 750 cm, 1 kg / 122 kg — **300,26 / 0,00 cm**. New cases of utensils and low table above have passed. Two bodies received **36 + 9 = 45 Nh** over 0,1 s, confirming the overall 450 H limit. Primitive kinematic support transferred the hero to 60 cm on X and 18 cm on the Y; NPC flat-out. Log: `.bench-check-character-virtual-main106.log`.
+- The final assembly of `Gothic2Notr` (`RelWithDebInfo`, `JIVAT_ENABLE_APP_CADENCE=ON`) and `check-physics` after the merger of `origin/main` (`974dcb20`, including #108 and #106) — **PASS**; `check-aim`  `check-aimwalk` also **PASS**, log `.bench-check-character-virtual-main106.log`. Stand field conflict in `testbench.cpp` is resolved by saving both sets. Protection from the edge with onions #106 is applied after the accepted displacement and in legacyand CV; the height filter did not change during mergers. Native contracts: steps up 74 frame / down 67, slide along the wall 750 cm, 1 kg / 122 kg — **300,26 / 0,00 cm**. New cases of utensils and low table above have passed. Two bodies received **36 + 9 = 45 Nh** over 0,1 s, confirming the overall 450 H limit. Primitive kinematic support transferred the hero to 60 cm on X and 18 cm on the Y; NPC flat-out. Log: `.bench-check-character-virtual-main106.log`.
 - Performance before the adjustments of the support and presentation – **PASS**, was not re-measured: separate 30-second windows without video and with a fixed camera, forward / back. Completed app frames of **2381 OFF / 2353 ON**, native physics records **3446 / 3432**. p95 **0,3575 / 0,3723 ms**, Δ **+0,0148 ms**; FPS **79,35 / 78,42**, loss **1,17%**. Sources: `.bench/character-virtual/perf-{off,on}/appcadence.csv`, metadata `.json`, `character-frames.csv`.
 - Save and boot with a new process: the root of **[18337,1992; 1097,86035; 1481,9519] cm** is the same in OFF/ON saves and immediately after download; mistake **0 / 0 cm**. First picture taken before the first world tick. **Known difference after download:** for the following 0,533 s ON shifted to **4,215 cm**: ΔXYZ **[+4,014; −0,751; −1,045] cm**, OFF - to 0,00024 cm over Y. So, vertical shrinkage is only **0,751 cm**, the rest is — X/Z. The new filter is designed for the vertical part; horizontal shift is a known difference. Serialization and physical position unchanged, save/load did not re-start after these edits. Sources: `save-{off,on}/events.jsonl`, `reload-{off,on}/events.jsonl` in `.bench/character-virtual/`.
 - `m5b` on the final combined assembly, `LLM=fake`, flag ON: **14/14**, **0 failed**, one launch after merger `main` up to #106 inclusively.  `.bench/character-virtual/m5b-final-main106/{server.log,game.log,runner.log}`, the initial flag of `character_virtual=1` in an isolated `Gothic.ini`. Two earlier control runs on pre-merger assemblies also gave **14/14** (`m5b-step-final/`, `m5b-integrated-final/`); when the assembly is updated, the final control is re-executed.
@@ -61,11 +61,11 @@ Foot IK on the previous assembly, to the height gap filter: `stairs_up`, frame *
 
 ## How to try
 
-Local macOS assembly: `OpenGothic/build/opengothic/Gothic2Notr`.  `.bench/character-virtual/manual/` contains a copy of the original save and `Gothic.ini` with `character_virtual=0`. Wait for free play (`pgrep -fl Gothic2Notr`) and then from the root worktree:
+Local macOS assembly: `Jivat/build/jivat/Gothic2Notr`.  `.bench/character-virtual/manual/` contains a copy of the original save and `Gothic.ini` with `character_virtual=0`. Wait for free play (`pgrep -fl Gothic2Notr`) and then from the root worktree:
 
 ```sh
 cd .bench/character-virtual/manual
-../../../OpenGothic/build/opengothic/Gothic2Notr \
+../../../Jivat/build/jivat/Gothic2Notr \
   -g "/Volumes/DevSSD/Dev/games/Gothic II" -window -devmode -save 1
 ```
 

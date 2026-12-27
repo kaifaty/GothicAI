@@ -131,7 +131,7 @@ That's 3,2 times slower:
    - The same replay explains why `cloth=0` didn't accelerate runner: the tissue turned off too
      counted every tick.
 3. **Frozen World doesn't update NPC return anchor outside arena** (`Npc::updateRagdollQuestAnchor`).
-   - It only works with `OPENGOTHIC_FREEZE_WORLD=1`, i.e. in learning.
+   - It only works with `JIVAT_FREEZE_WORLD=1`, i.e. in learning.
    - NPC they don't move outside the arena, so the anchor remains the same without two rays once in 250 ms on the ground
      every man of Khorinis.
    - It's 0,14 ms on tick.
@@ -162,7 +162,7 @@ they don't compare either.
 - **Lockstep against realtime** ([`body_schedule_equivalence.py`](../../../scripts/body_schedule_equivalence.py)).
   - Run: 16 delayed open P30 (seed 90000–90015) duels by gate driver in realtime
     ([`body-stage9-duels.sh`](../../../scripts/body-stage9-duels.sh) `realtime`,
-    `OPENGOTHIC_BODY_SCRIPT_RNG=isolated`), the same duels by the collector `--temperature 0`.
+    `JIVAT_BODY_SCRIPT_RNG=isolated`), the same duels by the collector `--temperature 0`.
   - Tick to tick didn't match any pair with this PR, nor on `main` without it. That divergence has already happened
     on `main`. Lockstep-logs before and after edits match bits to bits (above), so reconciliation depends on
     only realtime.

@@ -2,7 +2,7 @@
 # reports/content/2026-11-npc-hair/strands.md): what the strands cost when the head is small in the frame, for the
 # levels of detail by distance. The same place and content switches as perf-face.bench; a still after each sample
 # shows what was in the frame.
-#   BENCH_HOST=ryzen PERF_ENV='OPENGOTHIC_CONTENT=<content>' scripts/perf.sh face-far
+#   BENCH_HOST=ryzen PERF_ENV='JIVAT_CONTENT=<content>' scripts/perf.sh face-far
 seed 73013
 cheat god
 set time 12 0

@@ -1,6 +1,6 @@
 # The quiver's lift (reports/archery/2026-11-05-quiver-reload, step 1): while the bow is up (S_BOWAIM, S_BOWSHOOT,
 # T_BOWRELOAD) the quiver turns round its ring so the trunk is out of the fletching; the reload's arrow takes it onto
-# its line; the bow down, it is back at rest. Onar's field, 16:00. Content (OPENGOTHIC_CONTENT): the quiver's meshes
+# its line; the bow down, it is back at rest. Onar's field, 16:00. Content (JIVAT_CONTENT): the quiver's meshes
 # and materials, the reload's clips T_BOWRELOADQ. Segments: up_t* (the bow up, held, down; novideo), still shots
 # (up: the left button, down: the right one, `parade`), still shots t*_off|on_* (`quiver lift off`: as before), the reloads slow_*, fast_* (slowmo 4), the user's clip user_* (slowmo 4).
 # Columns qv_swing, qv_lift, qv_fletch, qv_line, qv_drawout, qv_leg, qv_armor, qv_cpu; rails.py reads them.

@@ -1,8 +1,8 @@
 # The screen ray of the lamps (../README.md, "Шаг 4"; shader/lighting/lamp_contact.glsl): the hero's face and body
 # at a torch and at a lantern at night, things by a candle. Two runs of the same shots, which repeat moment for
-# moment with the seed and the frozen light: without the ray (OPENGOTHIC_VSM_STUDY=32) and the game's.
-#   OPENGOTHIC_RT=1 OPENGOTHIC_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen \
-#     OPENGOTHIC_CONTENT=<the working content> [OPENGOTHIC_VSM_STUDY=32] scripts/bench.sh <this file> <out>
+# moment with the seed and the frozen light: without the ray (JIVAT_VSM_STUDY=32) and the game's.
+#   JIVAT_RT=1 JIVAT_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen \
+#     JIVAT_CONTENT=<the working content> [JIVAT_VSM_STUDY=32] scripts/bench.sh <this file> <out>
 # Sheets: tools/lamp_contact_sheets.py <run without the ray> <run with it> <sheets dir>
 # @timeout 900
 seed 73013

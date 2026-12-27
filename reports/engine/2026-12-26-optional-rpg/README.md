@@ -2,7 +2,7 @@
 
 ## Как устроено сейчас
 
-[FreeScene](../../../OpenGothic/common/freescene.h) загружает подготовленный каталог чанков на платформе. Приложение создаёт `Resources`, настройки и `GameServices`, передаёт позицию камеры и имя мира для неба, связывает часы и камеру с сервисами. После ввода через `Camera::moveFree` оно вызывает `tick` с шагом в миллисекундах и `updateLandscape` перед кадром. `setTime` меняет время мира независимо от счётчика шагов. Общий с островом `SceneLandscape` обновляет `ChunkResidency` и передаёт ландшафт в существующий `WorldView` при наличии графического устройства.
+[FreeScene](../../../Jivat/common/freescene.h) загружает подготовленный каталог чанков на платформе. Приложение создаёт `Resources`, настройки и `GameServices`, передаёт позицию камеры и имя мира для неба, связывает часы и камеру с сервисами. После ввода через `Camera::moveFree` оно вызывает `tick` с шагом в миллисекундах и `updateLandscape` перед кадром. `setTime` меняет время мира независимо от счётчика шагов. Общий с островом `SceneLandscape` обновляет `ChunkResidency` и передаёт ландшафт в существующий `WorldView` при наличии графического устройства.
 
 Ограничения. Сцену выбирает приложение. Ей нужны включённый стриминг чанков и подготовленный мир. Снимок `save()` содержит состояние камеры и часы для `restore()` в том же мире. Приложение отвечает за хранение снимка и отвязку сервисов до уничтожения сцены. Подключение пакетов и запись слота общей игры относятся к этапу 5. Формат слотов RPG сохраняется.
 
@@ -16,8 +16,8 @@ root="$PWD"
 mkdir -p .bench-out
 run=$(mktemp -d "$root/.bench-out/standalone.XXXXXX")
 build="$run/build"
-bin="$build/opengothic"
-cmake -S OpenGothic -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+bin="$build/jivat"
+cmake -S Jivat -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build" --target engine-game
 test -s "$build/engine-game-Release.map"
 python3 scripts/engine_link_census.py "$build" --check-standalone
@@ -27,7 +27,7 @@ cmake --build "$build" --target gothic-scene-contract
   for id in solar_clock beacon_relay; do
     "$bin/gothic-scene-contract" --prepare "$root/mods/fixtures/$id" "$id"
     "$bin/engine-game" --game "$id" --engine-core "$root/assets/engine-core" \
-      --headless --script "$root/OpenGothic/tests/$id.route"
+      --headless --script "$root/Jivat/tests/$id.route"
   done
 )
 cmake --build "$build" --target gothic-layer-guard engine-platform-link engine-island gothic-island-program-test check-standalone-game
@@ -36,15 +36,15 @@ cmake --build "$build" --target gothic-layer-guard engine-platform-link engine-i
 
 - `gothic-layer-guard` проверяет зависимости заголовков, включая `application/`. Анализ текстовый, без раскрытия макросов.
 - `--check-standalone` сопоставляет узлы `ninja -t graph engine-game` с `ninja -t compdb`. Проверяются известные запрещённые цели, в том числе зависимости только по порядку сборки, и слой каждого объектного файла из исходников движка. Учитываются даже невостребованные члены архивов. Генерируемый код в каталоге сборки, внешние исходники и `lib/` не классифицируются. Проверен одноконфигурационный Ninja на Linux.
-- [Проверка карты](../../../OpenGothic/cmake/EnginePlatformMap.cmake) после линковки требует объект манифеста и классифицирует извлечённые объекты базовых библиотек по исходникам. Строка `LOAD` сама по себе не доказывает извлечение. При отсутствии карты или ожидаемых записей состав не подтверждён. Для повторной проверки нужен свежий запуск линковщика. Реальная проверка этого этапа выполнена с GNU ld. Есть разбор Apple ld и английских записей MSVC `/VERBOSE` для Ninja и Makefiles. Visual Studio пропускает проверку с предупреждением. Успешная сборка в таком режиме не подтверждает состав.
+- [Проверка карты](../../../Jivat/cmake/EnginePlatformMap.cmake) после линковки требует объект манифеста и классифицирует извлечённые объекты базовых библиотек по исходникам. Строка `LOAD` сама по себе не доказывает извлечение. При отсутствии карты или ожидаемых записей состав не подтверждён. Для повторной проверки нужен свежий запуск линковщика. Реальная проверка этого этапа выполнена с GNU ld. Есть разбор Apple ld и английских записей MSVC `/VERBOSE` для Ninja и Makefiles. Visual Studio пропускает проверку с предупреждением. Успешная сборка в таком режиме не подтверждает состав.
 - Два сценария проверяют поведение без графического устройства. Подготовка мира, остров и полная RPG-сборка запускаются отдельно. Изменения правил внутри функции по-прежнему требуют ревью.
 
 Исходный аудит. Срез [967a74e24](https://github.com/kaifaty/GothicAI/tree/967a74e24629b76f96cf08308da77802b60cc8e9) после [первой волны](../2026-12-24-game-boundaries/README.md). Цель следующей волны — собрать и запустить игру из пакета SDK v4 без установки Gothic и без сборки RPG. Нужны обе проверки.
 
-- [Island](../../../OpenGothic/cmake/Island.cmake#L56) уже связывает отдельную программу с платформой и собственным кодом. Она не исполняет игру из пакета Mod Kit. [План RPG](../2026-11-14-rpg-records/README.md) проверяет обратную задачу — использование RPG без Gothic.
-- [Solar Clock](../../../mods/fixtures/solar_clock/scripts/main.luau) уже обходится без героя. Скрипту нужны регистрация клавиши, событие, чтение состояния и транзакция с изменением времени и состояния. [Контракт](../../../OpenGothic/CMakeLists.txt#L1485) одновременно проверяет empty_game и Solar Clock через OpenGothic. [EngineRpg.cmake](../../../OpenGothic/cmake/EngineRpg.cmake) подключает engine-rpg к OpenGothic. Проверка engine-rpg-link допускает platform и rpg, поэтому её успех ожидаем.
-- [Правила слоёв](../../../scripts/engine_layers.py#L120) относят весь common/modkit к rpg. В [одном файле](../../../OpenGothic/common/modkit/contentregistry.cpp#L306) находятся разбор манифеста, сортировка пакетов и регистрация предметов. [ModHost](../../../OpenGothic/common/modkit/modhost.cpp) связывает Lua с операциями над предметами. [IWorldAdapter](../../../OpenGothic/common/modkit/modtransaction.h#L60) требует heroId и itemProps даже у поставщика времени. Дополнительный Luau-хук не изменит состав C++-библиотек.
-- [Запуск](../../../OpenGothic/common/gothic.cpp#L689) создаёт ModGameRules. [GameSession](../../../OpenGothic/common/game/gamesession.cpp#L206) может пропустить создание игрока, но при загрузке обрабатывает идентификаторы NPC и предметов. [World](../../../OpenGothic/common/world/world.cpp#L548) восстанавливает объекты и районы жителей. [Свободный ввод](../../../OpenGothic/common/game/playercontrol.cpp#L733) находится в PlayerControl. Саму камеру уже поставляет платформа.
+- [Island](../../../Jivat/cmake/Island.cmake#L56) уже связывает отдельную программу с платформой и собственным кодом. Она не исполняет игру из пакета Mod Kit. [План RPG](../2026-11-14-rpg-records/README.md) проверяет обратную задачу — использование RPG без Gothic.
+- [Solar Clock](../../../mods/fixtures/solar_clock/scripts/main.luau) уже обходится без героя. Скрипту нужны регистрация клавиши, событие, чтение состояния и транзакция с изменением времени и состояния. [Контракт](../../../Jivat/CMakeLists.txt#L1485) одновременно проверяет empty_game и Solar Clock через Jivat. [EngineRpg.cmake](../../../Jivat/cmake/EngineRpg.cmake) подключает engine-rpg к Jivat. Проверка engine-rpg-link допускает platform и rpg, поэтому её успех ожидаем.
+- [Правила слоёв](../../../scripts/engine_layers.py#L120) относят весь common/modkit к rpg. В [одном файле](../../../Jivat/common/modkit/contentregistry.cpp#L306) находятся разбор манифеста, сортировка пакетов и регистрация предметов. [ModHost](../../../Jivat/common/modkit/modhost.cpp) связывает Lua с операциями над предметами. [IWorldAdapter](../../../Jivat/common/modkit/modtransaction.h#L60) требует heroId и itemProps даже у поставщика времени. Дополнительный Luau-хук не изменит состав C++-библиотек.
+- [Запуск](../../../Jivat/common/gothic.cpp#L689) создаёт ModGameRules. [GameSession](../../../Jivat/common/game/gamesession.cpp#L206) может пропустить создание игрока, но при загрузке обрабатывает идентификаторы NPC и предметов. [World](../../../Jivat/common/world/world.cpp#L548) восстанавливает объекты и районы жителей. [Свободный ввод](../../../Jivat/common/game/playercontrol.cpp#L733) находится в PlayerControl. Саму камеру уже поставляет платформа.
 
 ## Что компилирует платформа
 
@@ -52,9 +52,9 @@ cmake --build "$build" --target gothic-layer-guard engine-platform-link engine-i
 
 ### Исходное состояние на 967a74e24
 
-[EnginePlatform.cmake](../../../OpenGothic/cmake/EnginePlatform.cmake) допускает gothic-base-runtime напрямую и через [видео](../../../OpenGothic/cmake/VideoImport.cmake#L9). [Список исходников](../../../OpenGothic/cmake/BaseImport.cmake#L22) смешивает общие и игровые данные. Архив компилируется целиком, даже если клиент извлечёт только часть объектов.
+[EnginePlatform.cmake](../../../Jivat/cmake/EnginePlatform.cmake) допускает gothic-base-runtime напрямую и через [видео](../../../Jivat/cmake/VideoImport.cmake#L9). [Список исходников](../../../Jivat/cmake/BaseImport.cmake#L22) смешивает общие и игровые данные. Архив компилируется целиком, даже если клиент извлечёт только часть объектов.
 
-В том же локальном дереве сборки взять из `ninja -t commands engine-island` уникальные аргументы после `-c` для `OpenGothic/common/**/*.cpp` (включая сам common). Передать пути от common включительно в `scripts/engine_layers.py` через `layer_of`. Из 293 файлов 280 относятся к platform, 10 к rpg и 3 к import. Это план компиляции Ninja, без повторного запуска сборки острова.
+В том же локальном дереве сборки взять из `ninja -t commands engine-island` уникальные аргументы после `-c` для `Jivat/common/**/*.cpp` (включая сам common). Передать пути от common включительно в `scripts/engine_layers.py` через `layer_of`. Из 293 файлов 280 относятся к platform, 10 к rpg и 3 к import. Это план компиляции Ninja, без повторного запуска сборки острова.
 
 - rpg — cameradefinitiondata, dialoginfodata, effectdefinitiondata, fightdefinitiondata, musicdefinitiondata, npcworlddata, sfxdefinitiondata, itemdefinitions, outputunits, placementdefinitions.
 - import — deathtrophydefinitions, questclosuredata, tradeinventorydata.
@@ -81,7 +81,7 @@ int main() {
 int main() { modkit::ModHost h; }
 ```
 
-В команде линковки заменить объект теста объектом клиента, направить выход во временный каталог, убрать libOpenGothic.a. Без libengine-rpg.a у A не разрешается parseManifestJson, у B — конструктор и деструктор ModHost. Вернуть только libengine-rpg.a и добавить `-Wl,-map,client.map` на Apple. В секции Object files обе карты содержат по 213 записей libengine-rpg.a, включая inventory.cpp.o, npc.cpp.o и world.cpp.o. Для B `-Wl,-why_load` показывает в том числе запросы Npc::setTarget и Inventory::findByClass. Это извлечение из архива при линковке. Клиенты не запускались, валидность JSON и исполнение механик так не измеряются. Количество объектов зависит от сборки. Критерий для каждого выделенного клиента — ноль RPG-зависимостей.
+В команде линковки заменить объект теста объектом клиента, направить выход во временный каталог, убрать libJivat.a. Без libengine-rpg.a у A не разрешается parseManifestJson, у B — конструктор и деструктор ModHost. Вернуть только libengine-rpg.a и добавить `-Wl,-map,client.map` на Apple. В секции Object files обе карты содержат по 213 записей libengine-rpg.a, включая inventory.cpp.o, npc.cpp.o и world.cpp.o. Для B `-Wl,-why_load` показывает в том числе запросы Npc::setTarget и Inventory::findByClass. Это извлечение из архива при линковке. Клиенты не запускались, валидность JSON и исполнение механик так не измеряются. Количество объектов зависит от сборки. Критерий для каждого выделенного клиента — ноль RPG-зависимостей.
 
 ## План и журнал
 
@@ -95,7 +95,7 @@ int main() { modkit::ModHost h; }
 
 В `common/modkit/contentregistry.cpp` разбор соседствует с регистрацией предметов. Выделить данные манифеста, совместимость SDK, зависимости и порядок загрузки в общую часть Mod Kit. Сохранить публичный вход для существующих клиентов. Ввести точное правило слоя до общего `common/modkit/*` и разрешить зависимость RPG от общей части, сохранив независимость платформы.
 
-- Отдельный потребитель читает манифесты Solar Clock и empty_game без OpenGothic и engine-rpg. Карта линковки подтверждает состав.
+- Отдельный потребитель читает манифесты Solar Clock и empty_game без Jivat и engine-rpg. Карта линковки подтверждает состав.
 - Проверены порядок зависимостей, цикл, несовместимая версия и сохранение семантики @none, пустого и отсутствующего архетипа в RPG.
 - Проверки слоёв отклоняют обратную зависимость от RPG. Старые контракты загрузки проходят.
 
@@ -117,17 +117,17 @@ int main() { modkit::ModHost h; }
 - Нет обязательного GameRules, героя, NPC, инвентаря или фиктивной реализации этих объектов. Проверена карта линковки.
 - Старый слот RPG читается, смена мира с героем работает. Для изменений platform пройден standalone island.
 
-26 декабря, [#2598](https://github.com/kaifaty/GothicAI/issues/2598). Ввод свободной камеры используется также в `PlayerControl`. Цель [gothic-scene-contract](../../../OpenGothic/tests/scene_contract.cpp) линкуется только с `engine-platform`, проверяет карту линковки и запускается без аргументов. В Linux CI она готовит луг из общей фикстуры, пересекает границу чанка, уничтожает сцену и восстанавливает снимок после повторной загрузки. Графический путь проверяет [остров](../../../docs/e2e.md#standalone-island).
+26 декабря, [#2598](https://github.com/kaifaty/GothicAI/issues/2598). Ввод свободной камеры используется также в `PlayerControl`. Цель [gothic-scene-contract](../../../Jivat/tests/scene_contract.cpp) линкуется только с `engine-platform`, проверяет карту линковки и запускается без аргументов. В Linux CI она готовит луг из общей фикстуры, пересекает границу чанка, уничтожает сцену и восстанавливает снимок после повторной загрузки. Графический путь проверяет [остров](../../../docs/e2e.md#standalone-island).
 
 ### 4. Разделить общие и игровые исходники gothic-base-runtime
 
-[#2599](https://github.com/kaifaty/GothicAI/issues/2599). В сборке приложения [EnginePlatform.cmake](../../../OpenGothic/cmake/EnginePlatform.cmake) распределяет фактические исходники после проверки включений. Входы отпечатков BaseFormat и VideoFormat и метки слоёв остаются прежними.
+[#2599](https://github.com/kaifaty/GothicAI/issues/2599). В сборке приложения [EnginePlatform.cmake](../../../Jivat/cmake/EnginePlatform.cmake) распределяет фактические исходники после проверки включений. Входы отпечатков BaseFormat и VideoFormat и метки слоёв остаются прежними.
 
 - В `gothic-rpg-runtime` уходят десять файлов. Профили камеры, боя, эффектов, музыки и звука читают соответствующие определения RPG. Диалоги и данные NPC нужны сюжетным программам, предметы и расстановка — загрузчикам игровых записей. Таблицы реплик также нужны кодеку программы и StoryGraph, поэтому они получают этот архив напрямую.
 - В `gothic-import-runtime` уходят три файла для завершения квестов, трофеев и торговых запасов. Их использует экспорт пакета в `gothic-base-import`. Видеоплеер продолжает получать `gothic-base-runtime` через `gothic-video-runtime`.
-- Проверять команды компиляции по методике выше для `engine-platform-link` и `engine-island`. [Проверка карт](../../../OpenGothic/cmake/EnginePlatformMap.cmake) учитывает все четыре архива, включая новые. Для обратных зависимостей собрать `engine-rpg-link`, `Gothic2Notr`, `storygraph-ou` и `content-convert`. Проверить [остров](../../../docs/e2e.md#standalone-island) и чтение подготовленного видео через `gothic-video-contract`.
+- Проверять команды компиляции по методике выше для `engine-platform-link` и `engine-island`. [Проверка карт](../../../Jivat/cmake/EnginePlatformMap.cmake) учитывает все четыре архива, включая новые. Для обратных зависимостей собрать `engine-rpg-link`, `Gothic2Notr`, `storygraph-ou` и `content-convert`. Проверить [остров](../../../docs/e2e.md#standalone-island) и чтение подготовленного видео через `gothic-video-contract`.
 
-Проверить `cmake/BaseImport.cmake`, `EnginePlatform.cmake` и `VideoImport.cmake` в OpenGothic. Отделить общие операции чтения подготовленных данных от RPG и импорта. Сохранить библиотеку для существующих клиентов при необходимости. Проверить обе цепочки зависимостей платформы, включая видео.
+Проверить `cmake/BaseImport.cmake`, `EnginePlatform.cmake` и `VideoImport.cmake` в Jivat. Отделить общие операции чтения подготовленных данных от RPG и импорта. Сохранить библиотеку для существующих клиентов при необходимости. Проверить обе цепочки зависимостей платформы, включая видео.
 
 - Для engine-island и общей платформы в чистой сборке нет компиляции RPG, Gothic, bridge и import. Разобраны все 13 найденных файлов, перенос общих частей подтверждён независимым потребителем. Простая смена метки слоя не считается исправлением.
 - Проверены фактические команды компиляции, карта линковки, engine-platform-link и standalone island.
@@ -135,11 +135,11 @@ int main() { modkit::ModHost h; }
 
 ### 5. Подключить RPG по выбору приложения и собрать Solar Clock без неё
 
-В #2600 выбор сделан на стороне приложения. [engine-game](../../../OpenGothic/application/main.cpp) связывает FreeScene с PackageHost. Полная сборка создаёт RPG-сессию и при `@none`. [Команды запуска](../../../docs/modding.md#running-without-the-rpg-library).
+В #2600 выбор сделан на стороне приложения. [engine-game](../../../Jivat/application/main.cpp) связывает FreeScene с PackageHost. Полная сборка создаёт RPG-сессию и при `@none`. [Команды запуска](../../../docs/modding.md#running-without-the-rpg-library).
 
 Собрать общий путь из сцены и Mod Kit. Вынести создание `ModGameRules`, NPC, предметов, диалогов, боевых и сюжетных систем в подключение RPG на стороне приложения. В `CMakeLists.txt` и `cmake/EngineRpg.cmake` развести зависимости целей. `@none` задаёт отсутствие игрока и само по себе не отключает RPG.
 
-- Чистая сборка только общей игровой цели не собирает и не линкует OpenGothic, engine-rpg, Gothic-импортёр или AI bridge. Проверены граф целей, команды и карта. Подготовка контента проверяется отдельно.
+- Чистая сборка только общей игровой цели не собирает и не линкует Jivat, engine-rpg, Gothic-импортёр или AI bridge. Проверены граф целей, команды и карта. Подготовка контента проверяется отдельно.
 - Solar Clock запущен без установки Gothic. В окне работают камера, Alt+7, оба вида reload, сохранение, загрузка и выход. В общей цели неподдерживаемый пакет получает понятную ошибку.
 - Обычная сборка запускает Gothic и empty_game. Сохранены старые слоты и запуск @none в полной сборке.
 

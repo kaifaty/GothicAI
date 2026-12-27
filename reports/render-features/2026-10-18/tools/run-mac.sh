@@ -4,7 +4,7 @@
 set -uo pipefail
 S="$(cd "$(dirname "$0")" && pwd)"
 OUT="$1"; SCEN="$2"; CONFIGS="$3"
-BIN="${BIN:-$S/build-mac/opengothic/Gothic2Notr}"
+BIN="${BIN:-$S/build-mac/jivat/Gothic2Notr}"
 GAME="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
 if [[ -z "${SAVE:-}" ]]; then
   COMMON=$(git -C "$S" rev-parse --path-format=absolute --git-common-dir) || exit 1
@@ -31,8 +31,8 @@ while IFS= read -r line; do
   python3 "$S/gpu-apple.py" "$D/gpu.csv" & SAMPLER=$!
   start=$(date +%s)
   # shellcheck disable=SC2086
-  (cd "$D/run" && exec env GOTHIC_AI=0 TEMPEST_BACKGROUND=1 TEMPEST_WINDOW_SIZE="${WINDOW:-960x540}" OPENGOTHIC_BENCH="$D/scenario.bench" OPENGOTHIC_BENCH_OUT="$D" \
-     OPENGOTHIC_FRAME_PROFILE="$D/frames.csv" OPENGOTHIC_TEXTURES="$TEX" OPENGOTHIC_BENCH_FFMPEG="$S/discard-ffmpeg.sh" \
+  (cd "$D/run" && exec env GOTHIC_AI=0 TEMPEST_BACKGROUND=1 TEMPEST_WINDOW_SIZE="${WINDOW:-960x540}" JIVAT_BENCH="$D/scenario.bench" JIVAT_BENCH_OUT="$D" \
+     JIVAT_FRAME_PROFILE="$D/frames.csv" JIVAT_TEXTURES="$TEX" JIVAT_BENCH_FFMPEG="$S/discard-ffmpeg.sh" \
      "$BIN" -g "$GAME" -window -devmode -save 1 $flags) >"$D/game.log" 2>&1 &
   PID=$!
   for ((i = 0; i < ${GAME_TIMEOUT:-300} * 4; i++)); do kill -0 "$PID" 2>/dev/null || break; sleep 0.25; done

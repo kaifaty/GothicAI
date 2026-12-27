@@ -1,8 +1,8 @@
-# Fresh NEWWORLD.ZEN, noon. OPENGOTHIC_CENSUS=<absolute output>/census.json.
+# Fresh NEWWORLD.ZEN, noon. JIVAT_CENSUS=<absolute output>/census.json.
 # Authored harbour crate NW_HARBOUR_CRATE_01 next to the bench barrel, vob 18714 in
 # prop-survey order: origin (5249, 304, -5985) cm.
 # The camera is held independently of the hero; no fixture prop is inserted.
-# Run the same scene with OPENGOTHIC_CONTENT= for original-mesh screenshots/FPS.
+# Run the same scene with JIVAT_CONTENT= for original-mesh screenshots/FPS.
 seed 73013
 cheat god
 set time 12 0

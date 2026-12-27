@@ -16,22 +16,22 @@ Date: 2 November 2026. Sources `main` `d1973ecb4` + assembly editing #772 + runn
 
 ## 1. What the runner can do and what was missing
 
-`gothic-body-runner` ([`game/bodyrunner.cpp`](../../../OpenGothic/game/bodyrunner.cpp),  [`CMakeLists.txt`](../../../OpenGothic/CMakeLists.txt)) target – common engine without window, video card or sound: `Resources::isHeadless()` is true because `Device` is not created. Without `--stdio`, it loads the world, tweaks `TestBench` to the script, and steps `SimulationStep::worldPlayerStep` + `finishStep` in `TestBench::frameDt(33)` pitch until the bench is over. This is the same fixed 30 frame/s pitch as the window bench (`MainWindow::tick`). Bench teams work without a window `cheat god` in the unseen mode, the flag is placed by itself (`testbench.cpp`), `goto` passing Marvin, `npcday` magazine-writer `--output`.
+`gothic-body-runner` ([`game/bodyrunner.cpp`](../../../Jivat/game/bodyrunner.cpp),  [`CMakeLists.txt`](../../../Jivat/CMakeLists.txt)) target – common engine without window, video card or sound: `Resources::isHeadless()` is true because `Device` is not created. Without `--stdio`, it loads the world, tweaks `TestBench` to the script, and steps `SimulationStep::worldPlayerStep` + `finishStep` in `TestBench::frameDt(33)` pitch until the bench is over. This is the same fixed 30 frame/s pitch as the window bench (`MainWindow::tick`). Bench teams work without a window `cheat god` in the unseen mode, the flag is placed by itself (`testbench.cpp`), `goto` passing Marvin, `npcday` magazine-writer `--output`.
 
 | What do you need to reconcile | Do | Now |
 |---|---|---|
 | Fresh `NEWWORLD.ZEN`, day 0, 08:00 | only `--save` | `--world <ZEN>` — new game like `-w` in the game (`GameSession(std::string)`) |
 | Streaming the world | `ChunkResidency` the window calls `World::updateLandscape(camera)` after each frame, the runner does not | after each step, like a window. There's nothing to post without a look. Logic and physics are loaded in their entirety, so the journal is affected only through the NPC levels in the study `auto` |
-| Journal `OPENGOTHIC_BENCH_OUT` | `npcday` and events are written in `--output` | same; the pulse of `heartbeat.json` is written if given `OPENGOTHIC_BENCH_OUT` |
+| Journal `JIVAT_BENCH_OUT` | `npcday` and events are written in `--output` | same; the pulse of `heartbeat.json` is written if given `JIVAT_BENCH_OUT` |
 | The world load signal | ranner didn't call `Gothic::onWorldLoaded` | calls after downloading, like `Gothic::finishLoading` |
 
 The differences that change the simulation. Found by comparing an hour without a window to a window, in steps below:
 
 1. **The AI Bridge.** The window creates `AiBridge` in `game/main.cpp`; runner didn't create it. Even without a server, the bridge changes the world.  `-nointro` considers important conversations around the hero already said (`AiBridge::Impl::skipIntro`: `[ai] no intro: the important dialogs of 1 npc's around the hero count as told`). He also intercepts the perception of animals and launches dialogues like count programs (`[story] dialogs run as their programs`). Without a bridge, Xardas in the first tick starts with a lying hero `ZS_TALK`, both in the `StandUpQuick` queue, and the hero is not audible when falling after the fall `goto`.
 2. **Radio of effects.** `World::isInPfxRange` without a window always returned `true`, and in the window it is 40 m (`PfxObjects::viewRage`) from the position of the camera, which the render gave after the last frame. This predicate determines the events of animations with effects (`MdlVisual::updateAnimation` → `Pose::processPfx`) and foot IK, including the pressing of four-leggeds to the ground (`footik.cpp`). Without a window, they worked for everyone NPC world. The first animals to disperse in 30–60 m from the hero, to the 5 minute. The price is also noticeable: 11,2 ms per tick against 8,9.
-3. **Tracks of bodies.** Without a window, `TestBench` defaults to `bodyTrace` (`OPENGOTHIC_BODY_TRACE`), and the track clings to combat NPC (`npc.cpp`). The window doesn't write it.
+3. **Tracks of bodies.** Without a window, `TestBench` defaults to `bodyTrace` (`JIVAT_BODY_TRACE`), and the track clings to combat NPC (`npc.cpp`). The window doesn't write it.
 
-`--game-parity` closes all three: creates `AiBridge` (`GOTHIC_AI=0` still turns off), after each step gives the world the position of the camera as a spectator of effects (`World::setHeadlessViewer`), and puts `OPENGOTHIC_BODY_TRACE=0` if the caller did not specify its own. Without a flag, the runner behaves as before, so body data collection and navigation do not change.
+`--game-parity` closes all three: creates `AiBridge` (`GOTHIC_AI=0` still turns off), after each step gives the world the position of the camera as a spectator of effects (`World::setHeadlessViewer`), and puts `JIVAT_BODY_TRACE=0` if the caller did not specify its own. Without a flag, the runner behaves as before, so body data collection and navigation do not change.
 
 Not affected (verified):
 -  Jolt streams: runner puts 0, game - by number of cores minus two;  1 and 30 runs are equal in number;
@@ -70,7 +70,7 @@ Only 259 lines of `npc-day.csv`, and only the `queue`/`head` columns at Leiceste
 
 Days - 178 759 tics of the world. Of 8,9 ms per `Npc::tick` tick, all NPC takes about 2,2 ms (`npc-day-cost.csv`); the rest is animation, physics and perception. Bench is walking on a fixed game time, so only the duration depends on the loading of the machine, not the magazine. Repeats in `batch` at different times gave byte the same journal.
 
-Bench path acceptance: `BENCH_HOST=ryzen OPENGOTHIC_NPC_SIM_TIER=full scripts/bench.sh npc-day-parity <папка>` on `main` from 2 November with this path. Game bid `gq status` — `batch running 4t 6G gpu=0G окно=0`. Code 0, `[bench] done`, `npc-day.json`: `end_reason: done`, 1440 min, 178 759 tics. `report.md`: `Run: headless lockstep`, `Game wall time: 1553 s`. This `main` is a different model of ranged combat, so the events of 12 258, not 12 493: the magazine is comparable only to runs of the same build.
+Bench path acceptance: `BENCH_HOST=ryzen JIVAT_NPC_SIM_TIER=full scripts/bench.sh npc-day-parity <папка>` on `main` from 2 November with this path. Game bid `gq status` — `batch running 4t 6G gpu=0G окно=0`. Code 0, `[bench] done`, `npc-day.json`: `end_reason: done`, 1440 min, 178 759 tics. `report.md`: `Run: headless lockstep`, `Game wall time: 1553 s`. This `main` is a different model of ranged combat, so the events of 12 258, not 12 493: the magazine is comparable only to runs of the same build.
 
 ## 4. dev-ubuntu
 
@@ -89,7 +89,7 @@ Bench path acceptance: `BENCH_HOST=ryzen OPENGOTHIC_NPC_SIM_TIER=full scripts/be
 
 Zen 5  KVM is faster than Zen 2 on this test bench at about the 40%. Video memory bench does not take: 15,5 GB is occupied by services, as before the run.
 
-Acceptance of the path: `OPENGOTHIC_NPC_SIM_TIER=full scripts/bench.sh npc-day-parity <папка>` with `BENCH_HOST=auto` itself chose dev-ubuntu.
+Acceptance of the path: `JIVAT_NPC_SIM_TIER=full scripts/bench.sh npc-day-parity <папка>` with `BENCH_HOST=auto` itself chose dev-ubuntu.
 - Preparation – `quick`, 6 threads application: build engine and runner 217 s, without `ccache`.
 - Game — `gq status`: `batch running 4t 6G gpu=0G окно=0`.
 - Day - 1044 s (17,4 min), code 0. `report.md`: `Host: dev-ubuntu`, `Run: headless lockstep`.

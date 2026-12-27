@@ -1,7 +1,7 @@
 # Animation LOD look check (docs/world-streaming.md, LOD анимации NPC): a fast camera turn towards the
 # market crowd from the smith's yard, ~41 m away, so most of the crowd is beyond the hero's 30 m ring and
 # was deferred while behind the camera. Record it twice and compare frame by frame:
-#   OPENGOTHIC_ANIM_LOD=0 NO_BUILD=1 BENCH_HOST=local TEMPEST_WINDOW_SIZE=1280x720 \
+#   JIVAT_ANIM_LOD=0 NO_BUILD=1 BENCH_HOST=local TEMPEST_WINDOW_SIZE=1280x720 \
 #     scripts/bench.sh anim-lod-look /absolute/out/off
 #   NO_BUILD=1 BENCH_HOST=local TEMPEST_WINDOW_SIZE=1280x720 scripts/bench.sh anim-lod-look /absolute/out/on
 # `turn`: the game camera swings after the hero (the player's fast turn); `cut`: the bench camera rides

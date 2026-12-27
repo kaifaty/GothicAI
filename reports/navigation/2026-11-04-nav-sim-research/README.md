@@ -80,30 +80,30 @@ For our case: 25 000 solutions/s × 238 rays ≈ 6 million rays/s. This is below
 
 ### How is the gathering now
 
-In `population` runner goes like this: step the world and animations, then test bench, then take turns `tickEpisode` of each slot. `observe()`  `decide()` is used every time in 100 ms ([navdemos.cpp:2128](../../../OpenGothic/common/navdemos.cpp#L2128)). Inside the solution: reward for past action → roads and teacher Detour → snapshot and `view()` memory → `encode` → `step` → recording and keys ([navdemos.cpp:1717](../../../OpenGothic/common/navdemos.cpp#L1717)). All of this is consistent in one stream runner; the network is considered to be one NPC, there are no packs and streams ([navdemos.cpp:2131](../../../OpenGothic/common/navdemos.cpp#L2131), [bodyrunner.cpp:1469](../../../OpenGothic/game/bodyrunner.cpp#L1469)). Slots `phaseUs`: eye, memory (update+view), roads_teacher, encode, policy, reward, record; `world_and_other` — the rest of the wall time, it is not measured separately ([navdemos.cpp:1925](../../../OpenGothic/common/navdemos.cpp#L1925)).
+In `population` runner goes like this: step the world and animations, then test bench, then take turns `tickEpisode` of each slot. `observe()`  `decide()` is used every time in 100 ms ([navdemos.cpp:2128](../../../Jivat/common/navdemos.cpp#L2128)). Inside the solution: reward for past action → roads and teacher Detour → snapshot and `view()` memory → `encode` → `step` → recording and keys ([navdemos.cpp:1717](../../../Jivat/common/navdemos.cpp#L1717)). All of this is consistent in one stream runner; the network is considered to be one NPC, there are no packs and streams ([navdemos.cpp:2131](../../../Jivat/common/navdemos.cpp#L2131), [bodyrunner.cpp:1469](../../../Jivat/game/bodyrunner.cpp#L1469)). Slots `phaseUs`: eye, memory (update+view), roads_teacher, encode, policy, reward, record; `world_and_other` — the rest of the wall time, it is not measured separately ([navdemos.cpp:1925](../../../Jivat/common/navdemos.cpp#L1925)).
 
- `population` mode does not accept v5 weight with tempo input ([navdemos.cpp:1943](../../../OpenGothic/common/navdemos.cpp#L1943)). Therefore, the current profile is taken on HD scales: the inputs and network are the same, there is only an input tempo.
+ `population` mode does not accept v5 weight with tempo input ([navdemos.cpp:1943](../../../Jivat/common/navdemos.cpp#L1943)). Therefore, the current profile is taken on HD scales: the inputs and network are the same, there is only an input tempo.
 
 ### Modules and what you need for a shared library
 
 | Module | Depends on the engine | It's already going without an engine | What you need for the library |
 |---|---|---|---|
-| Eyes eye `game/navigationeye.*` | `DynamicWorld::navigationRay` → `CollisionWorld::rayCast`; wrapper over `Npc` takes a head posture | no | The nucleus is already receiving `Pose` ([navigationeye.h:35](../../../OpenGothic/common/game/navigationeye.h#L35)). We need an interface `RayCaster(from,to,except) → hit, point, normal, kind`; implementation of the engine - the current path, test bench - Embree/Jolt on statics. Status of agent ≈89 KB. |
+| Eyes eye `game/navigationeye.*` | `DynamicWorld::navigationRay` → `CollisionWorld::rayCast`; wrapper over `Npc` takes a head posture | no | The nucleus is already receiving `Pose` ([navigationeye.h:35](../../../Jivat/common/game/navigationeye.h#L35)). We need an interface `RayCaster(from,to,except) → hit, point, normal, kind`; implementation of the engine - the current path, test bench - Embree/Jolt on statics. Status of agent ≈89 KB. |
 | Memory `game/navigationmemory.*` | no: only rays and `Pose`, the guild limits transmits the caller | yes (`gothic-navpolicy-contract`, `tests/navmemory_cost.cpp`) | Nothing but file transfer. The state of the agent ≈2,5 MB of nets + 0,5 MB `View`. |
 | Familiar roads `game/knownroads.*` | kernel, no;  `knownroadsbench.cpp` adapter takes waynet, `road/street` locations, routines NPC | yes (contract roads, CMakeLists.txt:651) | Unload the graph, road markings, routine and the resident's house in the file. Don't do this work: it's going `codex/nav-carrot`. |
-| Teachers `navkeyteacher.*`, `navmemoryteacher.*`; Detour `physics/navmesh.*` | glue in `navdemos.cpp` (postures, paths, transitions) | yes, (three contracts) | Teacher without condition, the way holds the defiant. For streams, your `dtNavMeshQuery` per stream ([navmesh.cpp:160](../../../OpenGothic/common/physics/navmesh.cpp#L160)). |
+| Teachers `navkeyteacher.*`, `navmemoryteacher.*`; Detour `physics/navmesh.*` | glue in `navdemos.cpp` (postures, paths, transitions) | yes, (three contracts) | Teacher without condition, the way holds the defiant. For streams, your `dtNavMeshQuery` per stream ([navmesh.cpp:160](../../../Jivat/common/physics/navmesh.cpp#L160)). |
 | Coding and networking `navpolicy.*` | no | yes | Packet input: write planes directly from memory (measurement below), packet step network. |
 | Keyboards `game/npckeys.*` | performer climbs into the inside of `Npc`: animation, jump, climbing, water | no | Motion controller port: root motion tables + rotation + CharacterVirtual. |
 | Clay test bench `navdemos.cpp` | whole | no | I don't go to the library. The general part is observation interfaces, body postures, clocks, roads and paths. |
 
 ### Movement
 
-- **Turn** keys are coded, not animation: 90°/s without weapons, 180°/s with weapons, by input sign, each bar ([npckeys.cpp:62–85](../../../OpenGothic/common/game/npckeys.cpp#L62)). Native AI turns differently, according to `turn_speed` Guild; it is not used for navigation.
-- **Onward movement** — animation. `Animation::speed(t,dt)` returns the displacement of the 0 bone between two moments of the clip ([animation.cpp:621–657](../../../OpenGothic/common/graphics/mesh/animation.cpp#L621)). Walking, running and sneaking - different clips (`S_WALKL`, `S_RUNL`, `S_SNEAKL`), streif — `T_*STRAFE*` ([animationsolver.cpp:204–262](../../../OpenGothic/common/graphics/mesh/animationsolver.cpp#L204)). MoveAlgo it brings the shift into the world and multiplies the `mulSpeed` ([movealgo.cpp:978–1005](../../../OpenGothic/common/game/movealgo.cpp#L978)).
-- **Acceleration, stop, step change** — individual `T_<a>_2_<b>` clips with their curves; regular transition is not interrupted ([pose.cpp:340–380](../../../OpenGothic/common/graphics/mesh/pose.cpp#L340)). So the table should know the history of the keys, not just the current ones.
-- **Order of tact:** solution once in 100 ms, keys hold to 1000 ms, world goes 30 Hz (33/34 ms). At each stroke, the previous movement first goes, then the step, animation and course change ([npckeys.cpp:42–162](../../../OpenGothic/common/game/npckeys.cpp#L42)).
-- **Physics:** displacement goes into Jolt CharacterVirtual as `displacement/dt` with 9,8 m/s gravity²; step of the step from `step_height` (spare 50 cm), slope from `slide_angle`, water on `water_depth_knee/chest` ([movealgo.cpp:327–340](../../../OpenGothic/common/game/movealgo.cpp#L327), [collisionworld.cpp:1214–1261](../../../OpenGothic/common/physics/collisionworld.cpp#L1214)). Walls redirect movement, steep slope gives slip, without support - fall.
-- **Jumping and climbing:**  55 cm forward (capsule, beam, slope, guild height) sample selects a jump or one of three climbs; the ascent goes by the root movement past the collision and then rules the posture ([npc.cpp:11515–11606](../../../OpenGothic/common/world/objects/npc.cpp#L11515)).
+- **Turn** keys are coded, not animation: 90°/s without weapons, 180°/s with weapons, by input sign, each bar ([npckeys.cpp:62–85](../../../Jivat/common/game/npckeys.cpp#L62)). Native AI turns differently, according to `turn_speed` Guild; it is not used for navigation.
+- **Onward movement** — animation. `Animation::speed(t,dt)` returns the displacement of the 0 bone between two moments of the clip ([animation.cpp:621–657](../../../Jivat/common/graphics/mesh/animation.cpp#L621)). Walking, running and sneaking - different clips (`S_WALKL`, `S_RUNL`, `S_SNEAKL`), streif — `T_*STRAFE*` ([animationsolver.cpp:204–262](../../../Jivat/common/graphics/mesh/animationsolver.cpp#L204)). MoveAlgo it brings the shift into the world and multiplies the `mulSpeed` ([movealgo.cpp:978–1005](../../../Jivat/common/game/movealgo.cpp#L978)).
+- **Acceleration, stop, step change** — individual `T_<a>_2_<b>` clips with their curves; regular transition is not interrupted ([pose.cpp:340–380](../../../Jivat/common/graphics/mesh/pose.cpp#L340)). So the table should know the history of the keys, not just the current ones.
+- **Order of tact:** solution once in 100 ms, keys hold to 1000 ms, world goes 30 Hz (33/34 ms). At each stroke, the previous movement first goes, then the step, animation and course change ([npckeys.cpp:42–162](../../../Jivat/common/game/npckeys.cpp#L42)).
+- **Physics:** displacement goes into Jolt CharacterVirtual as `displacement/dt` with 9,8 m/s gravity²; step of the step from `step_height` (spare 50 cm), slope from `slide_angle`, water on `water_depth_knee/chest` ([movealgo.cpp:327–340](../../../Jivat/common/game/movealgo.cpp#L327), [collisionworld.cpp:1214–1261](../../../Jivat/common/physics/collisionworld.cpp#L1214)). Walls redirect movement, steep slope gives slip, without support - fall.
+- **Jumping and climbing:**  55 cm forward (capsule, beam, slope, guild height) sample selects a jump or one of three climbs; the ascent goes by the root movement past the collision and then rules the posture ([npc.cpp:11515–11606](../../../Jivat/common/world/objects/npc.cpp#L11515)).
 
 ### Peace
 
@@ -112,9 +112,9 @@ In `population` runner goes like this: step the world and animations, then test 
 | Landscape NEWWORLD | `C_Landscape`, static MeshShape | 352 641 triangle ZEN; 1 565 364 after division of faces to 4 m | [item-fixes](../../physics/2026-10-31-item-fixes/README.md) |
 | Water | `C_Water`, static sensor, only the surface | 10 530 | there |
 | Static wobble | `C_Object`, static | ≈1,04 (inferior: 1 395 670 − 352 641 by 2026-10-16) | [navmesh](../2026-10-16-navmesh/README.md) |
-| Doors, chests, stairs, mobsi | kinematic `C_Object` in the position of animation | class-dump | [objvisual.cpp:355](../../../OpenGothic/common/graphics/objvisual.cpp#L355) |
-| Moving objects, objects | `C_MovableVob`, `C_Item`: lip-shell | — | [dynamicworld.cpp:1682](../../../OpenGothic/common/physics/dynamicworld.cpp#L1682) |
-| NPC | live `C_LivingBody` rigs, bodies `C_Ragdoll`; eye sees | — | [navigationeye.cpp:44](../../../OpenGothic/common/game/navigationeye.cpp#L44) |
+| Doors, chests, stairs, mobsi | kinematic `C_Object` in the position of animation | class-dump | [objvisual.cpp:355](../../../Jivat/common/graphics/objvisual.cpp#L355) |
+| Moving objects, objects | `C_MovableVob`, `C_Item`: lip-shell | — | [dynamicworld.cpp:1682](../../../Jivat/common/physics/dynamicworld.cpp#L1682) |
+| NPC | live `C_LivingBody` rigs, bodies `C_Ragdoll`; eye sees | — | [navigationeye.cpp:44](../../../Jivat/common/game/navigationeye.cpp#L44) |
 
 ## 3. Measurements
 
@@ -122,7 +122,7 @@ In `population` runner goes like this: step the world and animations, then test 
 
 ### 3.1. Current profile runner
 
-Profile taken by `scripts/nav_rl.py population`: pairs of places from `reports/navigation/2026-10-18-rl-env/train-pairs.jsonl`, CharacterVirtual, action sampling without writing, 1 runner on one fixed stream, 20 s, 3 repeat. Population the network does not take on v5 ([navdemos.cpp:1943](../../../OpenGothic/common/navdemos.cpp#L1943)) weight, so the network is HD (format 3):  10×64×64 and 10×50×100 cards, CNN and GRU cards, no tempo input. Summary — [`data/memory/results.json`](data/memory/results.json).
+Profile taken by `scripts/nav_rl.py population`: pairs of places from `reports/navigation/2026-10-18-rl-env/train-pairs.jsonl`, CharacterVirtual, action sampling without writing, 1 runner on one fixed stream, 20 s, 3 repeat. Population the network does not take on v5 ([navdemos.cpp:1943](../../../Jivat/common/navdemos.cpp#L1943)) weight, so the network is HD (format 3):  10×64×64 and 10×50×100 cards, CNN and GRU cards, no tempo input. Summary — [`data/memory/results.json`](data/memory/results.json).
 
 | Part of the solution | µs decision, N=50, HD | Old profile, round network 2 |
 |---|---|---|
@@ -156,7 +156,7 @@ Poses – 48 successful point teacher episodes from `nav-demos-v5`, by 8 on six 
 
 The price of the eye in this repeat is 9,05 ms for the update (p90 11,3), 37,5 μs per caste. This is 17 times more expensive than an eye in runner (0,54 ms per solution, §3.1).
 
-**Separate bench.** Code - [`scripts/navsim/raybench/`](../../../scripts/navsim/raybench/), results — [`data/rays/standalone.json`](data/rays/standalone.json). Bench takes the same dump and the same near and far segments as the eye, the inverse edges are not visible. Versions: Jolt 5.6.0 from `OpenGothic/lib`, Embree 4.4.0, Warp 1.19.0. Build `-O3 -march=x86-64-v3`, 3 repeat, one thread fixed.
+**Separate bench.** Code - [`scripts/navsim/raybench/`](../../../scripts/navsim/raybench/), results — [`data/rays/standalone.json`](data/rays/standalone.json). Bench takes the same dump and the same near and far segments as the eye, the inverse edges are not visible. Versions: Jolt 5.6.0 from `Jivat/lib`, Embree 4.4.0, Warp 1.19.0. Build `-O3 -march=x86-64-v3`, 3 repeat, one thread fixed.
 
 | Path | Eye, Mx for update (p50 / p90) | caste |
 |---|---|---|
@@ -203,12 +203,12 @@ BVH is built in 17 ms, the process takes 722 Mb of video memory. Distances with 
 | 28 | 277 000–322 000 | 28 400 | 877 000 | 94 700 |
 
 **CharacterVirtual.** Thousand characters run with capsule and NPC settings in 30 Hz:
-- capsule - radius 8,2 cm, height 125 cm, as `DynamicWorld` takes it from the bbox HUMANS ([dynamicworld.cpp:419](../../../OpenGothic/common/physics/dynamicworld.cpp#L419));
+- capsule - radius 8,2 cm, height 125 cm, as `DynamicWorld` takes it from the bbox HUMANS ([dynamicworld.cpp:419](../../../Jivat/common/physics/dynamicworld.cpp#L419));
 - step 60 cm, slope 50°, run 3,45 m / s from the root movement `S_RUNL`.
 
 In one thread, the character's step is 14,9 µs.
 
-On general `PhysicsSystem`, characters don't scale across threads, and there's a lesson here for the test environment. Standing on the ground, CharacterVirtual transfers its weight to the support through the `BodyInterface::AddImpulse` ([CharacterVirtual.cpp:1474](../../../OpenGothic/lib/JoltPhysics/Jolt/Physics/Character/CharacterVirtual.cpp#L1474)). And he takes the lock on the body record before he checks that the body is dynamic ([BodyInterface.cpp:780](../../../OpenGothic/lib/JoltPhysics/Jolt/Physics/Body/BodyInterface.cpp#L780)). All characters in one landscape are waiting for one lock.
+On general `PhysicsSystem`, characters don't scale across threads, and there's a lesson here for the test environment. Standing on the ground, CharacterVirtual transfers its weight to the support through the `BodyInterface::AddImpulse` ([CharacterVirtual.cpp:1474](../../../Jivat/lib/JoltPhysics/Jolt/Physics/Character/CharacterVirtual.cpp#L1474)). And he takes the lock on the body record before he checks that the body is dynamic ([BodyInterface.cpp:780](../../../Jivat/lib/JoltPhysics/Jolt/Physics/Body/BodyInterface.cpp#L780)). All characters in one landscape are waiting for one lock.
 
 There are two ways:
 - his `PhysicsSystem` on the flow with general forms of statics 13× on 28 flow, ≈470 CB copy;
@@ -253,7 +253,7 @@ Current BC gives ≈1 300 solutions/s. The net itself GPU learn 36–52 faster. 
 
 ### 3.4. Memory directly into the network inputs
 
-Code: [`OpenGothic/tests/navsim_memory_bench.cpp`](../../../OpenGothic/tests/navsim_memory_bench.cpp), target `gothic-navsim-memory-bench`. Bench repeats the 24 memory track (`OPENGOTHIC_NAV_MEMORY_TRACE` from `nav_rl.py drive` to v5 s `--force-pace run`, 5 653 per pass readouts,) 6 replays after heating, one fixed stream. The merged path lives only in the bench: the classification of the cell and the rotation into the frame of the body are written immediately in the pre-determined planes of the input `[C][H][W]`, without `Layer`, `Cell` and separate `encode`. The engine didn't change.
+Code: [`Jivat/tests/navsim_memory_bench.cpp`](../../../Jivat/tests/navsim_memory_bench.cpp), target `gothic-navsim-memory-bench`. Bench repeats the 24 memory track (`JIVAT_NAV_MEMORY_TRACE` from `nav_rl.py drive` to v5 s `--force-pace run`, 5 653 per pass readouts,) 6 replays after heating, one fixed stream. The merged path lives only in the bench: the classification of the cell and the rotation into the frame of the body are written immediately in the pre-determined planes of the input `[C][H][W]`, without `Layer`, `Cell` and separate `encode`. The engine didn't change.
 
 | Part, MC on the decision | The current path | Fused float32 |
 |---|---|---|
@@ -308,10 +308,10 @@ Outcome:
 ### 3.6. Memory on GPU (RTX 3090 and 3080)
 
 Code - [`scripts/navsim/gpumem/`](../../../scripts/navsim/gpumem/), results — [`data/gpumem/results.json`](data/gpumem/results.json). Memory transferred to GPU by a pack of N agents as CUDA C++ via extension PyTorch. Warp the broken match requires compiler flags (`--fmad=false`, exact division and root), and the order of the rays is kept by warp synchronization, which is not present in Warp.
-- **Recording of rays:** one warp CUDA per agent and grid. The rays go by the slot number, between them stands `__syncwarp`. 32 the filaments divide the cells of the same beam: inside the beam, the cells are different, so the order between the beams is the same as in the engine ([navigationmemory.cpp:235](../../../OpenGothic/common/game/navigationmemory.cpp#L235)).
+- **Recording of rays:** one warp CUDA per agent and grid. The rays go by the slot number, between them stands `__syncwarp`. 32 the filaments divide the cells of the same beam: inside the beam, the cells are different, so the order between the beams is the same as in the engine ([navigationmemory.cpp:235](../../../Jivat/common/game/navigationmemory.cpp#L235)).
 - **Reading:** gate-cage.  near and far planes are written directly into the HD network input tensor (CHW, float32), without a separate input `View`.
 
-**Engine parity.** Reference: `NavigationMemory` and `NavPolicy::encode` engines, assembled by a separate library from the same branch ([`navsim_memory_ref.cpp`](../../../OpenGothic/tests/navsim_memory_ref.cpp)). Checked all 24 records §3.4: 16 950 updates 5 653 reading, 514 million input values.
+**Engine parity.** Reference: `NavigationMemory` and `NavPolicy::encode` engines, assembled by a separate library from the same branch ([`navsim_memory_ref.cpp`](../../../Jivat/tests/navsim_memory_ref.cpp)). Checked all 24 records §3.4: 16 950 updates 5 653 reading, 514 million input values.
 - Differences in 0: all values are bitwise equal.
 - The HD network’s actions on all four heads coincided with 5 653 from 5 653 reads.
 - Track memory (`journey`) in v5 scales is turned off. It's being checked by a synthetic `journey=1` record, also broken.
@@ -416,7 +416,7 @@ CPU-part: one thread gives 4–6 thousand solutions / s, 28 threads at 12–13×
 
 Learning shares the same map. A learning step on GPU costs ≈15–21 μs per solution (47–68 thousand/s, §3.3). If each solution is trained once, the solution takes ≈36–42 µs GPU on RTX 3080, it is ≈24–28 thousand solutions / s: exactly the goal. More passes per solution - proportionally less collection.
 
-Memory teacher. `NavMemoryTeacher` quantize near 64² and far 100², collected `View` on CPU ([navmemoryteacher.h:21](../../../OpenGothic/common/navmemoryteacher.h#L21)). Copy them with GPU — ≈0,2 MB for the solution  25 000/s is ≈5 GB/s, about 40% tires. Therefore, the cards for it are swinging only in DAgger, and the PPO teacher is not needed.
+Memory teacher. `NavMemoryTeacher` quantize near 64² and far 100², collected `View` on CPU ([navmemoryteacher.h:21](../../../Jivat/common/navmemoryteacher.h#L21)). Copy them with GPU — ≈0,2 MB for the solution  25 000/s is ≈5 GB/s, about 40% tires. Therefore, the cards for it are swinging only in DAgger, and the PPO teacher is not needed.
 
 ### Variant 3. Full GPU test bench
 
@@ -480,8 +480,8 @@ Steps - proposal; each ends with a verified result.
 | Engine rays: collision dump, eye rays, eye price | `navperceptionbench.cpp`, [`scripts/navsim/formats.py`](../../../scripts/navsim/formats.py) | [`data/rays/engine.json`](data/rays/engine.json) | `/mnt/shared/gothic-ai/nav-sim-research/rays/` |
 | Separate bench of rays and CharacterVirtual | [`scripts/navsim/raybench/`](../../../scripts/navsim/raybench/) | [`data/rays/standalone.json`](data/rays/standalone.json) | `/mnt/shared/gothic-ai/nav-sim-research/raybench/` |
 | Output and network training | [`scripts/navsim/infer_bench.py`](../../../scripts/navsim/infer_bench.py) | [`data/inference/results.json`](data/inference/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/inference/` |
-|  runner Profile, Memory and encode | [`OpenGothic/tests/navsim_memory_bench.cpp`](../../../OpenGothic/tests/navsim_memory_bench.cpp) | [`data/memory/results.json`](data/memory/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/memory/` |
+|  runner Profile, Memory and encode | [`Jivat/tests/navsim_memory_bench.cpp`](../../../Jivat/tests/navsim_memory_bench.cpp) | [`data/memory/results.json`](data/memory/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/memory/` |
 | Traffic tables | [`scripts/navsim/motion_table.py`](../../../scripts/navsim/motion_table.py) | [`data/motion/results.json`](data/motion/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/motion/` |
-| Memory on GPU: parity and price | [`scripts/navsim/gpumem/`](../../../scripts/navsim/gpumem/), [`navsim_memory_ref.cpp`](../../../OpenGothic/tests/navsim_memory_ref.cpp) | [`data/gpumem/results.json`](data/gpumem/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/gpumem/` |
+| Memory on GPU: parity and price | [`scripts/navsim/gpumem/`](../../../scripts/navsim/gpumem/), [`navsim_memory_ref.cpp`](../../../Jivat/tests/navsim_memory_ref.cpp) | [`data/gpumem/results.json`](data/gpumem/results.json) | `/mnt/shared/gothic-ai/nav-sim-research/gpumem/` |
 
 Web sources of 1 section - by links in tables; numbers taken from the text of articles and documentation, derived by me marked.

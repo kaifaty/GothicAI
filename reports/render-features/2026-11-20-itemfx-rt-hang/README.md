@@ -13,18 +13,18 @@ morton code: 1024 cells on the axis of all lamps in the world. The lamps of the 
 centimeters or more. Three arrows stuck within 15 cm of each other, and their lamps were the same code.
 
 Equal codes of `delta` function in
-[`lights_topology.comp`](../../../OpenGothic/shader/lighting/lightstree/lights_topology.comp) numbered
+[`lights_topology.comp`](../../../Jivat/shader/lighting/lightstree/lights_topology.comp) numbered
 lamp (`morton[i].id`). But biton sorting in `lights_morton.comp` only organizes codes, and lamps with one code
 leaves numbers in any order. Carras' algorithm requires the key to grow along with the order of sorting. Two
 equal codes order is irrelevant. With three or more, if the numbers are not in order, the node has two parents, a lamp
 falls out of the tree and the tree can be closed in a cycle. Tree bypass in `localLight` from
-[`probe_lighting.comp`](../../../OpenGothic/shader/lighting/rt/probe_lighting.comp) (`while(true)` counterless)
+[`probe_lighting.comp`](../../../Jivat/shader/lighting/rt/probe_lighting.comp) (`while(true)` counterless)
 the test beside the arrows goes through this cycle without end. Video card stops responding, driver takes context
 timeout (Xid 109) and the game gets `DeviceLostException`.
 
 **Why we need angles 1–3.** Whether the tree will deteriorate, decide the numbers of arrow lamps and neighboring lamps in sorting, not the place
 strap.  `LightGroup::alloc` takes the free lamp number from `freeList`: the last number released is issued first
-([`lightgroup.cpp`](../../../OpenGothic/common/graphics/lightgroup.cpp)).  1–3 perspectives effects of objects
+([`lightgroup.cpp`](../../../Jivat/common/graphics/lightgroup.cpp)).  1–3 perspectives effects of objects
 start and give the lamps, so to the angle of 4 arrow lamps receive numbers not in order. A short script from one
  4 stuck arrows at the same points, but with a different history of numbers, and passed through the.
 
@@ -43,14 +43,14 @@ first.
 | Run | Scheider topology | Mode | Outcome |
 |---|---|---|---|
 | 1 | `main` | default: `ray query = 1`, `gi = 1` | `DeviceLostException`  47 second, immediately after `arrow stuck world` third arrow; Xid 109 `CTX SWITCH TIMEOUT` kernel-journal |
-| 2 | `main` | `OPENGOTHIC_GI=0`: `ray query = 1`, `gi = 0` | the script reached `done`, 4 arrows |
+| 2 | `main` | `JIVAT_GI=0`: `ray query = 1`, `gi = 0` | the script reached `done`, 4 arrows |
 | 3–5 | edited | default: `ray query = 1`, `gi = 1` | 3  3 reached `done`, 4 arrow, no new Xid  |
 
 The arrows in all five runs were all in the same spot: x = 43498,93 / 43493,53 / 43486,43 (fourth — 43493,99). Run 2
 turns off the entire GI, not just one tree of lamps. What is the fault of the tree, shows the test below.
 
 **Test on the shaders of the engine.** `lightsBvhRecords` in `gothic-material-texture-test`
-([`tests/lights_bvh_test.h`](../../../OpenGothic/tests/lights_bvh_test.h)) it runs three shaders of the tree in that order and
+([`tests/lights_bvh_test.h`](../../../Jivat/tests/lights_bvh_test.h)) it runs three shaders of the tree in that order and
 with those attachments that `Renderer::prepareLightsBvh`. lamp 12:
 - five lamps;
 - bow-fire;
@@ -91,7 +91,7 @@ So the proof is a run with the part off and a test.
 
 ## Change
 
-[`lights_topology.comp`](../../../OpenGothic/shader/lighting/lightstree/lights_topology.comp):
+[`lights_topology.comp`](../../../Jivat/shader/lighting/lightstree/lights_topology.comp):
 - `delta` distinguishes equal codes by lamp locations in sorting: `32 + 31 − findMSB(i ^ j)`, as in Carras' article. Places
   they are unique and grow with order, so the key "code, place" strictly increases in any order of numbers;
 - flow only works n−1 frame-piece: `if(i + 1 >= numActiveLights) return`.
@@ -104,7 +104,7 @@ topology builds a stochastic track tracer tree (`lights_tree.comp`, `toggle path
 ## How to reproduce
 
 - Test: `MAC_BUILD=0 ~/.codex/checks/gothic/engine-targets.sh . gothic-material-texture-test` (Assembly and Launch on the Ryzen).
-- Scenario: `BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RYZEN_BENCH_WINDOW=1 RYZEN_DISPLAY_EXCLUSIVE=1 TEMPEST_WINDOW_SIZE=1728x1117 TIMEOUT=300 OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content-staging/fb-view-45 scripts/bench.sh <сценарий> <пустая папка>`.
+- Scenario: `BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RYZEN_BENCH_WINDOW=1 RYZEN_DISPLAY_EXCLUSIVE=1 TEMPEST_WINDOW_SIZE=1728x1117 TIMEOUT=300 JIVAT_CONTENT=$HOME/.local/share/gothic-ai/content-staging/fb-view-45 scripts/bench.sh <сценарий> <пустая папка>`.
   Script: A copy of `scripts/bench/perf-itemfx.bench` without measurement; it is outside the repository, the host.
   `RYZEN_DISPLAY_EXCLUSIVE=1` it is necessary that the hanging does not affect other people's games.
 

@@ -2,7 +2,7 @@
 
 2026-10-16, Apple M1 Pro. Build `Gothic2Notr`, `check-physics`, `check-ragdoll` — **PASS**. [Stand at Coragona](../../../scripts/bench/movable-vobs.bench): **18  60 s, maximum drift 0 cm**; jolt-out NPC — **0**. NPC I went **313,09 cm**, pushed the mug to **32,54 cm**; table covers the path equally ON/OFF. A real fireball moved **9 more than a 20 cm**, including the **25,66 cm** table and barrel **60,69 cm**; utensils up to **537,07 cm**, all 18 bodies sleep through **15 with**. First shot intercepted Coragon; after checking the free trajectory, the second run passed. One pair of ordinary 30-second measurements: **ON 80,45 FPS / p95 physics 0,360 ms**, **OFF 77,42 FPS / 0,292 ms**; no deterioration in FPS. World download **ON 2,51 s / OFF 4,58 with** (World Designer, without Deserialization `GameSession`; file cache not reset).  **9 750 883 byte** full save loaded with new process, **1000 ms** sequel error-free; the original old save is also loaded. Ordered targeting outcomes and hours of recordings coincided **47/47**: `aim` **4/4**, `manual-aim` **43/43**. `m5b` and the full regression didn't start.
 
-Mass: volume of the shell × `materialDensity` × multiplier of [visual-sheet](../../../OpenGothic/data/movable-vobs.csv); the scale of the object is taken into account volumetrically.
+Mass: volume of the shell × `materialDensity` × multiplier of [visual-sheet](../../../Jivat/data/movable-vobs.csv); the scale of the object is taken into account volumetrically.
 
 | Class class | Visual example | kg |
 |---|---|---:|

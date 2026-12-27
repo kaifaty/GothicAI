@@ -241,7 +241,7 @@ If the recharging starts before 300 ms (fast hands, ×1,6), the 2 stage is short
 - Pulling brush - `BowDraw` (replacement `Follow`/`FollowT`).
 - Ray arm and bow rotation – `BowDraw::alignBow`: turning `tr[bowHand]` around the grip point.
 -  `straightenString` (`S_OVER`) and `startMMAnim` intensity in `mdlvisual.cpp:1204`.
--  `OPENGOTHIC_BOWRELEASE=0` brings back today's behavior.
+-  `JIVAT_BOWRELEASE=0` brings back today's behavior.
 
 ### What's not changing
 

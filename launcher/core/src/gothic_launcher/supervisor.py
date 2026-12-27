@@ -181,7 +181,7 @@ class Supervisor:
                         return 1
                     try:
                         _, program = prepared_game_base(
-                            Path(self.game.argv[0]), path, {**self.game.env, "OPENGOTHIC_BASE": result}
+                            Path(self.game.argv[0]), path, {**self.game.env, "JIVAT_BASE": result}
                         )
                     except RuntimeError as error:
                         self.on_event(Event("prepare", "failed", str(error)))
@@ -262,7 +262,7 @@ class Supervisor:
         proc.cwd.mkdir(parents=True, exist_ok=True)
         env = child_env(proc.env)
         if self._prepared_base is not None:
-            env["OPENGOTHIC_BASE"] = self._prepared_base
+            env["JIVAT_BASE"] = self._prepared_base
         process, job = await _start(
             proc.argv,
             cwd=proc.cwd,

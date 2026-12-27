@@ -4,7 +4,7 @@
 RYZEN_CMAKE_FLAGS=(
   '-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG'
   '-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG'
-  '-DOPENGOTHIC_ENABLE_LTO=ON'
+  '-DJIVAT_ENABLE_LTO=ON'
 )
 
 ryzen_ccache=
@@ -135,7 +135,7 @@ if 'check-navmemoryteacher' in targets:
     targets.add('gothic-navmemoryteacher-contract')
 if 'check-navmemoryteacher-diagnostics' in targets:
     targets.add('gothic-navmemoryteacher-diagnostics')
-for path in (build / 'opengothic').glob('*'):
+for path in (build / 'jivat').glob('*'):
     if path.is_file() and (path.name in targets or '.so' in path.suffixes
                            or not os.access(path, os.X_OK)):
         publish(path)

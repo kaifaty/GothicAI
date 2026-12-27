@@ -6,7 +6,7 @@
         --content-root ~/.local/share/gothic-ai/content \
         --output /tmp/material-capture-content
 
-Each resource gets a separate OPENGOTHIC_CONTENT root. Its materials.json
+Each resource gets a separate JIVAT_CONTENT root. Its materials.json
 replaces exactly one fixture texture, leaving the other city material original.
 The DDS compressor and mip generation are shared with test-material.py:
 opaque albedo and ORM are DXT1; cutout albedo is DXT5 with hard alpha and
@@ -19,7 +19,7 @@ the generated PNG maps stay unchanged. Each resource logs its projected pixel co
 
 For a full set, use ``--set city-1 --mapping data/content/city-materials.csv``
 and ``--output ~/.local/share/gothic-ai/content-staging/city-1``. The output
-is one OPENGOTHIC_CONTENT root, containing every include texture at its mapped
+is one JIVAT_CONTENT root, containing every include texture at its mapped
 UV scale. This command never writes into the default live content directory.
 """
 

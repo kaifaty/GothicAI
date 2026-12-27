@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-# Match the scoped deed-fight StateMaxMs in OpenGothic/ai_bridge/npcobserver.cpp.
+# Match the scoped deed-fight StateMaxMs in Jivat/ai_bridge/npcobserver.cpp.
 TIME_LIMIT_S = 120
 _TWO_HANDED = (1 << 16) | (1 << 17)  # Item::is2H: ITM_2HD_SWD | ITM_2HD_AXE
 

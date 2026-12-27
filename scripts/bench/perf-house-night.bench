@@ -2,7 +2,7 @@
 # openings glow and the lamps of its shop and inn burn, all before the shop's bedtime (23:00). Four views: the whole
 # front from the square, the plinth's openings close, the shop from its front wall, the inn's floor above it.
 # The price of the glow and of the houses is the difference between a content with the house's records and masks
-# and one without them (PERF_ENV='OPENGOTHIC_CONTENT=<set>').
+# and one without them (PERF_ENV='JIVAT_CONTENT=<set>').
 seed 73013
 cheat god
 set time 22 5

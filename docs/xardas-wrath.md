@@ -16,7 +16,7 @@ The moral is in the table `TEMPERS`. Now only Xardas has it: patience 5, does no
 (the bowl is overflowing)immediately, `SPL_SKULL` hits, picture — [xardas-end.jpg](../server/src/gothic_ai/assets/xardas-end.jpg).
 NPC without the character of the instrument do not get.
 
-**Finals in play** ([necromancy.cpp](../OpenGothic/ai_bridge/necromancy.cpp), protocol v13,
+**Finals in play** ([necromancy.cpp](../Jivat/ai_bridge/necromancy.cpp), protocol v13,
 [protocol.md](protocol.md#necromancers-response-v13)): caste, death, challenge, skeletal rise, blackout, picture,
 on the key - the main menu. As in a spell of transformation, the player becomes a skeleton. Play for him
 next is the next step, if we want: the camera and control already it.

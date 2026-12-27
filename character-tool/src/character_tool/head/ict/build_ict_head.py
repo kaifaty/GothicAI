@@ -1,4 +1,4 @@
-"""End-to-end 100% MIT / Mark-free Tripo 3.5 -> ICT-FaceKit -> OpenGothic character head & hair builder.
+"""End-to-end 100% MIT / Mark-free Tripo 3.5 -> ICT-FaceKit -> Jivat character head & hair builder.
 
 Stages:
   1. ict_fit.py        : Rigidly align Tripo bald -> full (< 0.5 mm), 100-D ICT PCA + 5-stage NRICP
@@ -158,7 +158,7 @@ def main():
         *ict_flags,
     ])
 
-    # 4b. OpenGothic AAA Eye Shader pass (eye_material.py --depth + eye_cornea.py + FaceRig LidShade):
+    # 4b. Jivat AAA Eye Shader pass (eye_material.py --depth + eye_cornea.py + FaceRig LidShade):
     #     - Calibrates sclera luminance & warmth to this head's exact cheek skin (zero glowing eyes!)
     #     - Bakes iris depth under the corneal dome into eye_orm.b (Jimenez 2012 cornea refraction!)
     #     - Writes corneal dome normals (R = 7.75/12 * R_ball) into head.glb for crisp wet GGX catchlights!

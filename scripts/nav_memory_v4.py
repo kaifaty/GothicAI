@@ -57,7 +57,7 @@ def frozen_cases(task):
 
 def args_for(task, output, npc="BAU_954_MALETH"):
     from types import SimpleNamespace
-    return SimpleNamespace(output=output, runner=task / "build/opengothic/gothic-body-runner",
+    return SimpleNamespace(output=output, runner=task / "build/jivat/gothic-body-runner",
         assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=task / "input/save.sav", cache=task / "cache",
         links=task / "input/accepted-links.txt", roads=task / "input/places.json", ini=None,
         npc=npc, seed=22102026, physics="cv", watchdog_seconds=900, limit_ms=LIMIT_MS)
@@ -66,8 +66,8 @@ def args_for(task, output, npc="BAU_954_MALETH"):
 def mode_environment(mode):
     if mode not in MODES:
         raise ValueError(f"Unknown memory comparison mode: {mode}")
-    os.environ["OPENGOTHIC_NAV_JOURNEY_MEMORY"] = "0" if mode.startswith("baseline") else "1"
-    os.environ["OPENGOTHIC_NAV_FAMILIAR_MAP"] = "1" if mode.startswith("familiar-") else "0"
+    os.environ["JIVAT_NAV_JOURNEY_MEMORY"] = "0" if mode.startswith("baseline") else "1"
+    os.environ["JIVAT_NAV_FAMILIAR_MAP"] = "1" if mode.startswith("familiar-") else "0"
 
 
 def initial_commands(task, npc, mode):
@@ -188,7 +188,7 @@ def local_actor(value, actors, nodes, positions):
 def identity(task, mode):
     files = ("expanded-scenarios.jsonl", "detour-val.jsonl", "fixtures.json", "places.json", "accepted-links.txt", "save.sav")
     return dict(mode=mode, teacher_version=3, limit_ms=LIMIT_MS, physics="cv", perception_mode="gaze",
-                runner_sha256=digest(task / "build/opengothic/gothic-body-runner"),
+                runner_sha256=digest(task / "build/jivat/gothic-body-runner"),
                 input_sha256={name: digest(task / "input" / name) for name in files},
                 familiar_sha256=digest(task / "input/familiar.bin") if mode.startswith("familiar-") else None)
 

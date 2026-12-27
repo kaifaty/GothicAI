@@ -17,7 +17,7 @@
 #      RYZEN_MAX     gq job time limit, including the build (default: 30m)
 #      RYZEN_BENCH_CLASS quick (window default), batch (headless default), or quiet for timing
 #      RYZEN_BENCH_ARCHIVE absolute local Ryzen task path to archive a result copy through gq
-#      GAME_BIN      game executable (default: OpenGothic/build/opengothic/Gothic2Notr)
+#      GAME_BIN      game executable (default: Jivat/build/jivat/Gothic2Notr)
 #      BENCH_HEADLESS 1: runner in lockstep, 0: window; default: scenario's # @headless marker
 #      RUNNER_BIN    headless executable (default: gothic-body-runner beside GAME_BIN)
 #      TEMPEST_WINDOW_SIZE client frame size (default: 800x600)
@@ -79,17 +79,17 @@
 #      FOOD_OVER_TIME optional initial GAME food_over_time setting (0 or 1)
 #      MELEE_REACTIONS optional initial GAME melee_reactions setting (0 or 1)
 #      MELEE_BLADE_SHADOW optional initial GAME melee_blade_shadow setting (0 or 1)
-#      OPENGOTHIC_TEXTURES  sharper textures (default: those of scripts/hd-textures.sh, when made; empty: none)
-#      OPENGOTHIC_CENSUS  session resource JSON (use an absolute path inside out dir for Ryzen)
-#      OPENGOTHIC_FRACTURE  pre-cut meshes (default: ~/.local/share/gothic-ai/fracture, when made; empty: none)
-#      OPENGOTHIC_CONVEX_PARTS furniture collision cache (default: ~/.local/share/gothic-ai/convex-parts; empty: none)
-#      OPENGOTHIC_CONTENT  material/mesh overrides (Ryzen: sync this directory; empty: none; unset: engine default)
-#      OPENGOTHIC_BASE_CACHE, OPENGOTHIC_BASE_STORE  base cache/store on the selected host
+#      JIVAT_TEXTURES  sharper textures (default: those of scripts/hd-textures.sh, when made; empty: none)
+#      JIVAT_CENSUS  session resource JSON (use an absolute path inside out dir for Ryzen)
+#      JIVAT_FRACTURE  pre-cut meshes (default: ~/.local/share/gothic-ai/fracture, when made; empty: none)
+#      JIVAT_CONVEX_PARTS furniture collision cache (default: ~/.local/share/gothic-ai/convex-parts; empty: none)
+#      JIVAT_CONTENT  material/mesh overrides (Ryzen: sync this directory; empty: none; unset: engine default)
+#      JIVAT_BASE_CACHE, JIVAT_BASE_STORE  base cache/store on the selected host
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEFAULT_GOTHIC_DIR="/Volumes/DevSSD/Dev/games/Gothic II"
 GOTHIC_DIR="${GOTHIC_DIR:-$DEFAULT_GOTHIC_DIR}"
-BIN="$ROOT/OpenGothic/build/opengothic/Gothic2Notr"
+BIN="$ROOT/Jivat/build/jivat/Gothic2Notr"
 GAME_BIN="${GAME_BIN:-$BIN}"
 HD_TEXTURES="$HOME/.local/share/gothic-ai/hd-textures/textures"
 FRACTURE_CACHE="$HOME/.local/share/gothic-ai/fracture"
@@ -142,7 +142,7 @@ case "$NAME" in
   streaming-flythrough) STREAMING_PROFILE=1 ;;
   streaming-physics-khorinis|streaming-physics-valley)
     STREAMING_PROFILE=1
-    export OPENGOTHIC_PHYSICS_STREAMING="${OPENGOTHIC_PHYSICS_STREAMING:-1}"
+    export JIVAT_PHYSICS_STREAMING="${JIVAT_PHYSICS_STREAMING:-1}"
     ;;
 esac
 if [[ $STREAMING_PROFILE == 1 || "$NAME" == streaming-shots || "$NAME" == furniture-parts ]]; then
@@ -161,7 +161,7 @@ if [[ "$BENCH_HOST" != local ]]; then
   LOCAL_REASON=""
   if [[ "${KEEP:-}" == 1 ]]; then
     LOCAL_REASON="KEEP=1 needs the local game"
-  elif [[ "${OPENGOTHIC_BENCH_ENCODER:-}" == *videotoolbox* ]]; then
+  elif [[ "${JIVAT_BENCH_ENCODER:-}" == *videotoolbox* ]]; then
     LOCAL_REASON="the videotoolbox encoder needs macOS"
   elif [[ "$GOTHIC_DIR" != "$DEFAULT_GOTHIC_DIR" ]]; then
     LOCAL_REASON="GOTHIC_DIR uses local game data"
@@ -175,15 +175,15 @@ def path(value):
 
 out, textures = map(path, sys.argv[1:])
 for name, value in sorted(os.environ.items()):
-    if not name.startswith(("OPENGOTHIC_", "GOTHIC_", "TEMPEST_")):
+    if not name.startswith(("JIVAT_", "GOTHIC_", "TEMPEST_")):
         continue
-    if name in ("GOTHIC_DIR", "GOTHIC_AI_URL", "OPENGOTHIC_FRACTURE", "OPENGOTHIC_CONVEX_PARTS", "OPENGOTHIC_CONTENT", "OPENGOTHIC_BASE",
-                "OPENGOTHIC_BASE_CACHE", "OPENGOTHIC_BASE_STORE"):
+    if name in ("GOTHIC_DIR", "GOTHIC_AI_URL", "JIVAT_FRACTURE", "JIVAT_CONVEX_PARTS", "JIVAT_CONTENT", "JIVAT_BASE",
+                "JIVAT_BASE_CACHE", "JIVAT_BASE_STORE"):
         continue
     if not value.startswith(("/", "~/")):
         continue
     value = path(value)
-    if name == "OPENGOTHIC_TEXTURES" and value == textures:
+    if name == "JIVAT_TEXTURES" and value == textures:
         continue
     if os.path.commonpath((out, value)) == out:
         continue
@@ -252,7 +252,7 @@ fi
 if [[ "${NO_BUILD:-}" != 1 ]]; then
   BUILD_TARGET=Gothic2Notr
   if [[ "$BENCH_HEADLESS" == 1 ]]; then BUILD_TARGET=gothic-body-runner; fi
-  cmake --build "$ROOT/OpenGothic/build" --target "$BUILD_TARGET" >"$OUT/build.log" 2>&1 \
+  cmake --build "$ROOT/Jivat/build" --target "$BUILD_TARGET" >"$OUT/build.log" 2>&1 \
     || { tail -30 "$OUT/build.log"; exit 1; }
 fi
 
@@ -263,7 +263,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && "$NEEDS_CADENCE" == 1 ]]; then
   CADENCE_SUPPORTED=0
   for ((i = 0; i < 4; i++)); do
     if [[ -f "$CADENCE_BUILD/CMakeCache.txt" ]]; then
-      if grep -qx 'OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON' "$CADENCE_BUILD/CMakeCache.txt"; then
+      if grep -qx 'JIVAT_ENABLE_APP_CADENCE:BOOL=ON' "$CADENCE_BUILD/CMakeCache.txt"; then
         CADENCE_SUPPORTED=1
       fi
       break
@@ -271,7 +271,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && "$NEEDS_CADENCE" == 1 ]]; then
     CADENCE_BUILD="$(dirname "$CADENCE_BUILD")"
   done
   if [[ "$CADENCE_SUPPORTED" != 1 ]]; then
-    echo 'bench: cadence requires -DOPENGOTHIC_ENABLE_APP_CADENCE=ON; use BENCH_HOST=ryzen to wait for Ryzen' >&2
+    echo 'bench: cadence requires -DJIVAT_ENABLE_APP_CADENCE=ON; use BENCH_HOST=ryzen to wait for Ryzen' >&2
     exit 2
   fi
 fi
@@ -282,7 +282,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && $STREAMING_PROFILE == 1 ]]; then
   PROFILE_SUPPORTED=0
   for ((i = 0; i < 4; i++)); do
     if [[ -f "$PROFILE_BUILD/CMakeCache.txt" ]]; then
-      if grep -qx 'OPENGOTHIC_ENABLE_FRAME_PROFILE:BOOL=ON' "$PROFILE_BUILD/CMakeCache.txt"; then
+      if grep -qx 'JIVAT_ENABLE_FRAME_PROFILE:BOOL=ON' "$PROFILE_BUILD/CMakeCache.txt"; then
         PROFILE_SUPPORTED=1
       fi
       break
@@ -290,7 +290,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && $STREAMING_PROFILE == 1 ]]; then
     PROFILE_BUILD="$(dirname "$PROFILE_BUILD")"
   done
   if [[ "$PROFILE_SUPPORTED" != 1 ]]; then
-    echo "bench: $NAME requires -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON; use BENCH_HOST=ryzen to wait for Ryzen" >&2
+    echo "bench: $NAME requires -DJIVAT_ENABLE_FRAME_PROFILE=ON; use BENCH_HOST=ryzen to wait for Ryzen" >&2
     exit 2
   fi
 fi
@@ -507,27 +507,27 @@ if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIR
 fi
 
 # the sharper textures the launcher gives the game too (scripts/hd-textures.sh)
-if [[ -z "${OPENGOTHIC_TEXTURES+set}" && -d "$HD_TEXTURES" ]]; then
-  export OPENGOTHIC_TEXTURES="$HD_TEXTURES"
+if [[ -z "${JIVAT_TEXTURES+set}" && -d "$HD_TEXTURES" ]]; then
+  export JIVAT_TEXTURES="$HD_TEXTURES"
 fi
-if [[ -z "${OPENGOTHIC_FRACTURE+set}" && -d "$FRACTURE_CACHE" ]]; then
-  export OPENGOTHIC_FRACTURE="$FRACTURE_CACHE"
+if [[ -z "${JIVAT_FRACTURE+set}" && -d "$FRACTURE_CACHE" ]]; then
+  export JIVAT_FRACTURE="$FRACTURE_CACHE"
 fi
-if [[ -z "${OPENGOTHIC_CONVEX_PARTS+set}" && -d "$CONVEX_PARTS_CACHE" ]]; then
-  export OPENGOTHIC_CONVEX_PARTS="$CONVEX_PARTS_CACHE"
+if [[ -z "${JIVAT_CONVEX_PARTS+set}" && -d "$CONVEX_PARTS_CACHE" ]]; then
+  export JIVAT_CONVEX_PARTS="$CONVEX_PARTS_CACHE"
 fi
 
 GAME_BIN="$GAME_BIN" bash "$ROOT/scripts/base-ensure.sh" "$GOTHIC_DIR"
 
 BACKGROUND=1
 if [[ $STREAMING_PROFILE == 1 ]]; then
-  export OPENGOTHIC_FRAME_PROFILE="$OUT/frameprofile.csv" OPENGOTHIC_BENCH_VISIBLE=1 OPENGOTHIC_LOADPROBE=1
+  export JIVAT_FRAME_PROFILE="$OUT/frameprofile.csv" JIVAT_BENCH_VISIBLE=1 JIVAT_LOADPROBE=1
   BACKGROUND=0
 fi
 # The population scale probes read their frame zones headless; the build already has FRAME_PROFILE=ON
 # by the society-npc-* name in scripts/ryzen.sh.
 if [[ "$NAME" == society-npc-* ]]; then
-  export OPENGOTHIC_FRAME_PROFILE="$OUT/frameprofile.csv"
+  export JIVAT_FRAME_PROFILE="$OUT/frameprofile.csv"
 fi
 GAME_RC=0
 RUN_MODE=window
@@ -543,7 +543,7 @@ else
   if [[ "${TEMPEST_OFFSCREEN:-}" == 1 && "$(uname -s)" == Linux ]]; then RUN_MODE=offscreen; fi
 fi
 env ${WINDOW_ENV[@]+"${WINDOW_ENV[@]}"} BENCH_RUN_MODE="$RUN_MODE" \
-  OPENGOTHIC_BENCH="$SCEN" OPENGOTHIC_BENCH_OUT="$OUT" ${KEEP:+OPENGOTHIC_BENCH_KEEP=1} \
+  JIVAT_BENCH="$SCEN" JIVAT_BENCH_OUT="$OUT" ${KEEP:+JIVAT_BENCH_KEEP=1} \
   python3 - "$OUT" "$RUN" "${TIMEOUT:-300}" "${BENCH_PROGRESS:-300}" "${BENCH_STALL:-600}" \
   "$ROOT/scripts" "${GAME_ARGS[@]}" <<'PY' || GAME_RC=$?
 import json

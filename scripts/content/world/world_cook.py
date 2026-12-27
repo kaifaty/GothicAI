@@ -2,9 +2,9 @@
 
 The game reads a cell of the ring from its .wcb beside the GLB with the set's index chunks.wci, the world cloth
 from cloth.wcl and distant 4x4 landscape tiles from fartiles.wft beside the index
-(OpenGothic/common/worldchunkcookedsource.h, worldfartilebundle.h). A set folder of edits
+(Jivat/common/worldchunkcookedsource.h, worldfartilebundle.h). A set folder of edits
 (<staging>/<set>/worlds/<WORLD>/) has its own index and bundles, and a .wcb beside each of its GLBs. The cooker is the
-converter's (content-convert cook-world, OpenGothic/common/worldchunkcook.*); this module only runs it and moves its
+converter's (content-convert cook-world, Jivat/common/worldchunkcook.*); this module only runs it and moves its
 files, in the order every writer of a cooked set keeps:
 
 1. the set's index goes before the first GLB, .wcb or bundle of the set is written or removed;
@@ -21,7 +21,7 @@ base's cells are cooked with the base (or read from their GLBs), whatever the se
 Without a converter (--converter '' or none found) the GLBs are still published; the .wcb of the GLBs written or
 removed and the bundle are removed with the index, and one line says how to cook the set later
 (world_edit.py cook). The converter: --converter, else CONTENT_CONVERT, else the repository's build
-OpenGothic/build/opengothic/content-convert when it is there.
+Jivat/build/jivat/content-convert when it is there.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import world_manifest
 from edit_error import EditError
 
 REPO = Path(__file__).resolve().parents[3]
-BUILT = REPO / 'OpenGothic/build/opengothic/content-convert'
+BUILT = REPO / 'Jivat/build/jivat/content-convert'
 INDEX = 'chunks.wci'
 CLOTH = 'cloth.wcl'
 FAR_TILES = 'fartiles.wft'

@@ -392,7 +392,7 @@ Deviations in neighboring zones are what shapes of Mark move differently. Each i
 
 ### Clip in play
 
-Test setup [`speech-face-clip.bench`](../../../scripts/bench/README.md#speech-face-clip), Ryzen. Wine with corrected Mark forms and profile, the same four lines and tracks as in `speech-face-1`: run neutral, run `anger:0.8` and run "was" (`OPENGOTHIC_SPEECH_FACE=0`).
+Test setup [`speech-face-clip.bench`](../../../scripts/bench/README.md#speech-face-clip), Ryzen. Wine with corrected Mark forms and profile, the same four lines and tracks as in `speech-face-1`: run neutral, run `anger:0.8` and run "was" (`JIVAT_SPEECH_FACE=0`).
 
 Expressions, gestures, blinking and gaze are filmed on the head of the 3a hero by [`hero-head.bench`](../../../scripts/bench/hero-head.bench) test benchs and [`face-cues.bench`](../../../scripts/bench/face-cues.bench).  MPFB runs - from `mark-shapes-1`. Roller and leaf collects [`shapes/mark_clip.py`](shapes/mark_clip.py).
 

@@ -200,7 +200,7 @@ def test_full_scale_cli_generation_glb_dds_vobs_and_seams(tmp_path):
         lengths = np.linalg.norm(nrm, axis=1)
         np.testing.assert_allclose(lengths, 1.0, atol=1e-5)
 
-        # Verify glTF CCW winding AND OpenGothic gltfmesh.cpp (-100*x, +100*y, +100*z) X-mirror convention
+        # Verify glTF CCW winding AND Jivat gltfmesh.cpp (-100*x, +100*y, +100*z) X-mirror convention
         tris = idx.reshape(-1, 3)
         p0, p1, p2 = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
         face_cross = np.cross(p1 - p0, p2 - p0)
@@ -214,7 +214,7 @@ def test_full_scale_cli_generation_glb_dds_vobs_and_seams(tmp_path):
         m_cross = np.cross(m1 - m0, m2 - m0)
         m_norm = tri_norm * flip_n
         dots_mrm = np.sum(m_cross * m_norm, axis=1)
-        assert np.all(dots_mrm < 0.0), f"{key}: failed OpenGothic X-mirror MRM convention"
+        assert np.all(dots_mrm < 0.0), f"{key}: failed Jivat X-mirror MRM convention"
 
         tile_buffers[key] = (
             pos.reshape(stride, stride, 3),
@@ -377,7 +377,7 @@ from pathlib import Path
 out = Path(sys.argv[2])
 Path({str(marker_file)!r}).write_text(json.dumps({{
     "argv": sys.argv[1:],
-    "OPENGOTHIC_BASE": os.environ.get("OPENGOTHIC_BASE"),
+    "JIVAT_BASE": os.environ.get("JIVAT_BASE"),
 }}))
 for glb in sorted((out / "meshes" / "highpoly").glob("*.glb")):
     glb.with_suffix(".clod").write_bytes(b"CLOD")
@@ -397,7 +397,7 @@ for glb in sorted((out / "meshes" / "highpoly").glob("*.glb")):
     )
     call_info = json.loads(marker_file.read_text(encoding="utf-8"))
     assert call_info["argv"] == ["cook-mesh-lod", str(out_dir.resolve())]
-    assert call_info["OPENGOTHIC_BASE"] == str(base_dir.resolve())
+    assert call_info["JIVAT_BASE"] == str(base_dir.resolve())
     assert manifest["cook_lod"]["enabled"] is True
     assert manifest["cook_lod"]["clod_count"] == 56
     assert manifest["cook_lod"]["clod_bytes"] == 56 * 4

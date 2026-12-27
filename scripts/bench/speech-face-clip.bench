@@ -3,7 +3,7 @@
 # Audio2Face lying next to the head as <sound>.face.json - two with lip sounds м, п, б and у, then the two long lines of
 # face-brows-clip.bench over S_ANGRY (with an emotion in their tracks the expression gives way to it, without one it
 # shows over the track). No AI server. Needs an own head for BAU_952_VINO whose face profile has speech_face;
-# OPENGOTHIC_SPEECH_FACE=0 films the same without the layer (the mouth by loudness, the brows on the accents).
+# JIVAT_SPEECH_FACE=0 films the same without the layer (the mouth by loudness, the brows on the accents).
 # How to run it and make the clip - scripts/bench/README.md, "Speech face clip".
 # @timeout 300
 seed 73013

@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
 index 01cef111..7ca38df7 100644
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -2489,7 +2489,8 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
    cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
    cmd.setPushData(&push, sizeof(push));
@@ -12,10 +12,10 @@ index 01cef111..7ca38df7 100644
  
    cmd.setDebugMarker("SSAO-blur");
    cmd.setBinding(0, ssao.ssaoBlur);
-diff --git a/OpenGothic/shader/ssao/ssao.comp b/OpenGothic/shader/ssao/ssao.comp
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
 index 834b235c..5858aaff 100644
---- a/OpenGothic/shader/ssao/ssao.comp
-+++ b/OpenGothic/shader/ssao/ssao.comp
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
 @@ -111,6 +111,29 @@ float wangHashNoise(uvec2 uv, uint s) {
    return value;
    }

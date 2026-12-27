@@ -18,7 +18,7 @@ Acceptance: the second worktree on the same commit almost does not compile, the 
 
 ## Implementation
 
-[`OpenGothic/cmake/CompilerCache.cmake`](../../../OpenGothic/cmake/CompilerCache.cmake) puts launcher for C, C++, Objective-C and Objective-C++ if found `ccache`. The settings are transmitted in launcher arguments, so a separate config on the machine is not necessary. Cash lies in `~/Library/Caches/ccache`, limit 20 GiB. Disable switch — `-DOPENGOTHIC_CCACHE=OFF`. Installation: `brew install ccache`.
+[`Jivat/cmake/CompilerCache.cmake`](../../../Jivat/cmake/CompilerCache.cmake) puts launcher for C, C++, Objective-C and Objective-C++ if found `ccache`. The settings are transmitted in launcher arguments, so a separate config on the machine is not necessary. Cash lies in `~/Library/Caches/ccache`, limit 20 GiB. Disable switch — `-DJIVAT_CCACHE=OFF`. Installation: `brew install ccache`.
 
  Codex (`~/.codex/checks/gothic/mac-contract.sh` and `engine-targets.sh`, outside git) collected in 6 streams (`CHECK_JOBS`) and with `nice 10`, not to take Mac away from the user.
 

@@ -131,7 +131,7 @@ def runner_args(options, index):
     task = options.task
     attempt = getattr(options, "attempt", 1)
     return SimpleNamespace(output=output_for(task, attempt) / "workers" / str(index), attempt=attempt,
-        runner=task / "build/opengothic/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
+        runner=task / "build/jivat/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
         save=task / "input/save.sav", cache=task / "cache", links=task / "input/accepted-links.txt",
         roads=task / "input/places.json", npc="BAU_954_MALETH", ini=None, seed=20102026,
         physics="cv", watchdog_seconds=900, limit_ms=options.limit_ms)

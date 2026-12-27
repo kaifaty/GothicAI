@@ -53,7 +53,7 @@ for scenario in "$@"; do
   rm -rf "$dir"
   mkdir -p "$dir"
   ( GQ_HOME="~/gothic-ai/gq-$prefix" GQ_LEGACY_LOCK="~/gothic-ai/gq-$prefix/legacy.lock" \
-    RYZEN_DISPLAY_EXCLUSIVE=0 LLM="${LLM:-off}" TIMEOUT="${TIMEOUT:-600}" OPENGOTHIC_FPS_LOG=1 \
+    RYZEN_DISPLAY_EXCLUSIVE=0 LLM="${LLM:-off}" TIMEOUT="${TIMEOUT:-600}" JIVAT_FPS_LOG=1 \
     RYZEN_WORKTREE="$prefix-$i" SCENARIO="$scenario" LOG_DIR="$dir" \
       scripts/ryzen.sh e2e >"$dir/launcher.log" 2>&1
     echo "rc=$?" >>"$dir/launcher.log" ) &

@@ -3,9 +3,9 @@
 # world does not stand still between shots: what differs between the two old ones is not the fix).
 # Views: the hero's nape in Xardas' tower (profile from 120 cm, behind the ear from 60 cm), the candle- and torch-lit
 # harbour house (four views), the night harbour at brazier 1 and at the lamp posts (four views).
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_LIGHT_FREEZE=1 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<content with the head> \
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_LIGHT_FREEZE=1 BENCH_HOST=ryzen JIVAT_CONTENT=<content with the head> \
 #     scripts/bench.sh reports/render-features/2026-11-14-lamp-stipple/tools/lamp-own.bench <out>
-# The reference is the same run with OPENGOTHIC_VSM_LAMP=truth (its three shots of a view are all the reference).
+# The reference is the same run with JIVAT_VSM_LAMP=truth (its three shots of a view are all the reference).
 #   python reports/render-features/2026-11-14-lamp-stipple/tools/own_pairs.py <out> <out of the reference> <sheets dir> [view ...]
 # @timeout 900
 seed 73013

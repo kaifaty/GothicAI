@@ -5,9 +5,9 @@
 # fixed step, so both runs move the same; he and the npcs are hidden, he would slide without steps). A turn before
 # a clip (`cloth camera-turn <deg> 1`) sets the first view; 10 s after it light the probes before `rec`.
 # Run it once per variant, the same window, and put the halves side by side:
-#   OPENGOTHIC_RT=0                  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-accept
-#   OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 OPENGOTHIC_EYE=0  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-accept
-#   OPENGOTHIC_RT=1 OPENGOTHIC_GI=1  (GI + the eye's adaptation, on by default)  ... the same
+#   JIVAT_RT=0                  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-accept
+#   JIVAT_RT=1 JIVAT_GI=1 JIVAT_EYE=0  TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-accept
+#   JIVAT_RT=1 JIVAT_GI=1  (GI + the eye's adaptation, on by default)  ... the same
 # @timeout 2400
 seed 73013
 cheat god
@@ -135,8 +135,8 @@ cloth camera-turn -100 9000
 wait 1000
 stop
 
-# The eye's adaptation under GI (step-2-shade.md, «Привыкание глаза»): run this file three times — OPENGOTHIC_RT=0,
-# OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 OPENGOTHIC_EYE=0, OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 — and put the thirds side by side.
+# The eye's adaptation under GI (step-2-shade.md, «Привыкание глаза»): run this file three times — JIVAT_RT=0,
+# JIVAT_RT=1 JIVAT_GI=1 JIVAT_EYE=0, JIVAT_RT=1 JIVAT_GI=1 — and put the thirds side by side.
 # The clips below show the adaptation over time; the hero walks (`walkto`, real steps), the camera follows him.
 
 # 8. The forest at noon: the hero runs out of the crowns at NW_FOREST_PATH_66 onto the open slope towards PATH_67

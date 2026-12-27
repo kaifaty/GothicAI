@@ -15,7 +15,7 @@ Report the gap even when it exceeds this tolerance. The median alone does not es
 
 Engine `f1a8579a709e6b2b4d8b5f4537fa57f4c8cf5668`, Windows Vulkan, RTX 3080,
 driver 621.47. Use the same game base and content throughout. Build RelWithDebInfo with
-`OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`
+`JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`
 and `TEMPEST_BUILD_DLSS=ON` as in the [DLSS setup](../2026-12-22-dlss/README.md).
 No frame generation or dynamic resolution. Ray queries, RT reflections, GI and
 full motion blur at strength 1 on, VSM and async compute off. Keep the desktop
@@ -212,16 +212,16 @@ fell at both sizes. The experimental changes have been removed.
 ### What changed in the test
 
 At engine `727054fb1e94e6ea6562c4fd2e1cfe598b07dc53`,
-[prepare](../../../OpenGothic/shader/upscale/taau_prepare.frag) chooses motion
+[prepare](../../../Jivat/shader/upscale/taau_prepare.frag) chooses motion
 at the nearest depth in a 3×3 input patch and estimates visibility and a YCoCg
-colour box. [Resolve](../../../OpenGothic/shader/antialiasing/temporal_resolve.glsl)
+colour box. [Resolve](../../../Jivat/shader/antialiasing/temporal_resolve.glsl)
 maps the jittered input position to a texel by flooring each coordinate.
 That groups 1, 2 or 4 output pixels at 1.5× and four at 2× away from the border.
 They share the same clipping bounds, motion and depth rejection even though
 the history coordinates and current sample weights can differ.
 
 For the comparison only, use bilinear clamp-to-edge for bindings 1 and 2
-in [drawTaau](../../../OpenGothic/common/graphics/renderer_post.cpp). Read
+in [drawTaau](../../../Jivat/common/graphics/renderer_post.cpp). Read
 the YCoCg box centre and half extent from the `.rgb` channels at
 `pos/inSize` with `textureLod` at LOD 0
 for clipping, before the existing extent multiplier. Keep point loads for
@@ -235,7 +235,7 @@ Use the same RTX 3080, RT settings and four viewpoints as above. Run TAA,
 TAAU 1440p and TAAU 1080p, alternating stock and experiment within each mode,
 then reverse both orders. Record separately with normal RCAS (0.75) and
 repeat the stock TAAU captures. For the two TAAU sizes also record both builds
-with `OPENGOTHIC_TAA_SHARPNESS=0`. This is a final-output control with sharpening
+with `JIVAT_TAA_SHARPNESS=0`. This is a final-output control with sharpening
 disabled. Blur and tonemapping remain active. Use one common mask across all
 12 captures, including the same shoulder columns. The 1:1 motion grids and
 paired measurements are in `.bench-out/aa2723/2725/compare/` outside Git.
@@ -277,7 +277,7 @@ warm-up. Record 700 ms still, `cloth camera-turn 40 400`, then
 `cloth camera-turn -40 400` without a cut and wait 2200 ms. For the second
 shot cut to [mv-a-walk](../../../scripts/bench/motion-vectors-clips.bench)
 with `walkmode run`, UI on and 3200 ms of recording. Compare against native
-scale with `OPENGOTHIC_TAA=0` and upscale off (CMAA2, no temporal history).
+scale with `JIVAT_TAA=0` and upscale off (CMAA2, no temporal history).
 
 The camera returned at frame 46. No rope losses in the next 67 samples.
 Compare a fixed 31-pixel profile around each row's reference rope centre
@@ -344,7 +344,7 @@ then follow device → context → hardware queue where available. Packet events
 may be emitted by another process. These four traced runs are diagnostic. There is no corrected untraced repeat here.
 
 The measurement build added two graphics markers around `newChunk()` in
-[`upscaleTemporal`](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp).
+[`upscaleTemporal`](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp).
 `Upscale-restore` ends before the switch, `Upscale-chunk` spans the switch
 and `Upscale-next` ends at the next normal marker. To reproduce the alignment,
 enable `VK_EXT_calibrated_timestamps` and sample
@@ -357,11 +357,11 @@ queries. Join on the attempt's CPU `begin_ns`. Add the GPU offset from
 
 ### Resource dependencies
 
-- [Motion preparation](../../../OpenGothic/common/graphics/renderer_post.cpp)
+- [Motion preparation](../../../Jivat/common/graphics/renderer_post.cpp)
   draws a low-resolution motion field from depth and object motion.
   `Upscale-temporal` includes the pending resource-state flush and depth
   transition to shader read. The output stays in general layout.
-- [NGX](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) wraps
+- [NGX](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) wraps
   existing image views and records one evaluation in the current buffer.
   The fallback blit is only on failure. Returning depth to its normal layout
   orders subsequent depth reads. The feature is reused while input stays
@@ -369,7 +369,7 @@ queries. Join on the attempt's CPU `begin_ns`. Add the GPU offset from
   wait in `ensureFeature` is on replacement. History reset alone sets `InReset`.
 - Starting a fresh command buffer invalidates cached bindings after NGX.
   The allocator reuses retired buffers. The switch records no CPU wait or
-  queue submission. With async compute off the [submit path](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp)
+  queue submission. With async compute off the [submit path](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp)
   groups the buffers before the first swapchain use separately from the
   acquire-dependent group in one graphics submit call.
 
@@ -384,7 +384,7 @@ processes, including TAAU. It is outside the sample.
 The first four traces exposed a profiler bug. On TAAU attempt 2232 the
 swapchain marker alone ended 8.071 ms from the start, beyond the reported
 7.866 ms total. Passes used the recording thread's adopted attempt while
-the total used the main thread's current attempt. The [recorder](../../../OpenGothic/common/frameprofile.cpp)
+the total used the main thread's current attempt. The [recorder](../../../Jivat/common/frameprofile.cpp)
 now uses the same context for both. The delayed submission check in
 `gothic-frame-profile-test` failed before the fix and passed afterwards.
 The 4K analysis rejected all four original traces and accepted the four

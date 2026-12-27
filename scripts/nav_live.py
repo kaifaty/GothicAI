@@ -137,7 +137,7 @@ def pace_v5_round(args):
         raise ValueError('Pace V5 requires the v5 policy followed by HD')
     if sha256(paths[1]) != finished['weights'][0]:
         raise ValueError('The HD policy differs from the frozen live baseline')
-    if not os.environ.get('OPENGOTHIC_BASE_FINGERPRINT'):
+    if not os.environ.get('JIVAT_BASE_FINGERPRINT'):
         raise ValueError('Pace V5 requires the current base fingerprint')
     policies = [dict(name=name, weights=str(path), sha256=sha256(path), force_place_pace=True,
                      **pace_input(path)) for name, path in zip(('pace-v5', 'HD'), paths)]
@@ -150,7 +150,7 @@ def pace_v5_round(args):
         case['pace'] = place_paces[case['id']]
         cases.append(case)
     binary_sha256 = sha256(args.binary)
-    base_fingerprint = os.environ['OPENGOTHIC_BASE_FINGERPRINT']
+    base_fingerprint = os.environ['JIVAT_BASE_FINGERPRINT']
     args.inputs = dict(original['inputs'], cache=str(args.runtime / 'navmesh-cache'))
     for name, filename in (('save', 'save.sav'), ('roads', 'places.json'),
                            ('familiar', 'familiar.bin'), ('links', 'accepted-links.txt')):
@@ -376,17 +376,17 @@ def run_episode(args, case, model, seed, directory, teacher=None, recorded=True)
         scenario.write_text('\n'.join(commands(case, model, seed, args.inputs, recorded)) + '\n')
         environment = dict(os.environ, BENCH_HOST='local', NO_BUILD='1', GAME_BIN=str(case_binary(args, case)[0]),
             SAVE=str(args.inputs['save']), GOTHIC_AI='0', TEMPEST_WINDOW_SIZE='640x360',
-            OPENGOTHIC_BODY_TRACE='0', OPENGOTHIC_NAV_LIVE='1', OPENGOTHIC_TEXTURES='', OPENGOTHIC_CONTENT='', MOVABLE_VOBS='0',
-            OPENGOTHIC_BENCH_ENCODER='-c:v libx264 -preset veryfast -crf 30 -maxrate 800k -bufsize 1600k -vf fps=15',
+            JIVAT_BODY_TRACE='0', JIVAT_NAV_LIVE='1', JIVAT_TEXTURES='', JIVAT_CONTENT='', MOVABLE_VOBS='0',
+            JIVAT_BENCH_ENCODER='-c:v libx264 -preset veryfast -crf 30 -maxrate 800k -bufsize 1600k -vf fps=15',
             OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
             TIMEOUT=str(min(600, int(remaining) - 20)))
-        for key in ('OPENGOTHIC_NAV_JOURNEY_MEMORY', 'OPENGOTHIC_NAV_FAMILIAR_MAP', 'OPENGOTHIC_BENCH_REALTIME',
-                    'OPENGOTHIC_NAV_FORCE_PACE'):
+        for key in ('JIVAT_NAV_JOURNEY_MEMORY', 'JIVAT_NAV_FAMILIAR_MAP', 'JIVAT_BENCH_REALTIME',
+                    'JIVAT_NAV_FORCE_PACE'):
             environment.pop(key, None)
         # gq does not forward the submitter's environment: the job sets the place pace itself.
         pace = episode_pace(case, model)
         if pace is not None:
-            environment['OPENGOTHIC_NAV_FORCE_PACE'] = pace
+            environment['JIVAT_NAV_FORCE_PACE'] = pace
         with (directory / 'launcher.log').open('w') as log:
             result = subprocess.run(['bash', str(ROOT / 'scripts/bench.sh'), str(scenario), str(directory)],
                                     env=environment, stdout=log, stderr=subprocess.STDOUT,
@@ -398,7 +398,7 @@ def run_episode(args, case, model, seed, directory, teacher=None, recorded=True)
         if not raw_complete(directory, recorded):
             raise ValueError(f'Incomplete game run: {directory}; see launcher.log and game.log')
         episode = read_json(directory / 'episode.json')
-        episode['base_fingerprint'] = environment.get('OPENGOTHIC_BASE_FINGERPRINT') or None
+        episode['base_fingerprint'] = environment.get('JIVAT_BASE_FINGERPRINT') or None
         if pace is not None:
             episode['forced_pace'] = pace
         write_json(directory / 'episode.json', episode)
@@ -771,7 +771,7 @@ def main(argv=None):
     args.output.mkdir(parents=True, exist_ok=True)
     if args.stage in ('teacher', 'smoke', 'report') and (args.output / 'qualified-suite.json').is_file():
         args.suite = args.output / 'qualified-suite.json'
-    args.binary = args.runtime / 'build/opengothic/Gothic2Notr'
+    args.binary = args.runtime / 'build/jivat/Gothic2Notr'
     args.deadline = phase_deadline()
     if args.stage == 'pace-v5':
         return pace_v5_round(args)

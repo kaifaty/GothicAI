@@ -139,7 +139,7 @@ Average Texel Boards throughout the sweep now 0,0286 / 0,0221 / 0,0095 in the he
 
 ### In game
 
- [`own-mesh-market`](../../../scripts/bench/own-mesh-market.bench) booth on Ryzen, `main` assembly with #361. Four Roots: Originals (`OPENGOTHIC_CONTENT=`), `main` set, control and set with new atlases. Roots differ only in boxes. Census set with `main` and new atlases: all 21 mesh replaced, originals of these visuals not opened.
+ [`own-mesh-market`](../../../scripts/bench/own-mesh-market.bench) booth on Ryzen, `main` assembly with #361. Four Roots: Originals (`JIVAT_CONTENT=`), `main` set, control and set with new atlases. Roots differ only in boxes. Census set with `main` and new atlases: all 21 mesh replaced, originals of these visuals not opened.
 
 **Controlling** — our mix of heaps with an even albedo equal to the average texel of the original (`#443D2B`). The cubes of the original stand in the shadow of the wall, and our boxes are in places in sunspots, so a direct comparison of the faces confuses light with color. The control shows what the color of the original would look like on our faces in the same light.
 
@@ -182,5 +182,5 @@ The `main` set was lighter than the original 1,2–1,4 times, now in 1,0–1,1, 
 ### How to reproduce
 
 Tile - `market_tiles.py --spec blender/crate-tiles.json` (a copy added for the `own_prop_wood_inner`). Build and baking both boxes – `crate.py`, `crate_pile.py` and `bake_atlas.py` with their `*-atlas.json` as above. Here they went to Ryzen with one `gq batch` (6 streams, 4 GiB, about 10 minutes). Then `pack_prop.py`, `market_pack.py` and test bench:
-`BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<корень> scripts/bench.sh own-mesh-market <out>`.
+`BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<корень> scripts/bench.sh own-mesh-market <out>`.
 To control the albedo, the atlas is replaced by a smooth color `#443D2B` before `pack_prop.py`.

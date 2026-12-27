@@ -1,5 +1,5 @@
---- a/OpenGothic/common/graphics/renderer.h
-+++ b/OpenGothic/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
 @@ -441,6 +441,7 @@
      RenderGraph::TransientPool transientPool;
      RenderGraph::FrameGraph    frameGraph;
@@ -8,8 +8,8 @@
      Tempest::Attachment       sceneLinear;
      // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
      // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -1,4 +1,5 @@
  #include "renderer.h"
 +#include <fstream>
@@ -21,7 +21,7 @@
      } else {
      cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
 +    }
-+  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++  if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
 +    drawAmbient(cmd, wview);
 +    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
@@ -32,7 +32,7 @@
    {
    auto enc = cmd.startEncoding(device);
    taa.shot = true;
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
 +    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
    captureLandscapeDepth = landscapeCoverage!=nullptr;
    draw(img,enc,frameId,*wview,*camera);
@@ -41,7 +41,7 @@
 
    auto sync = device.submit(cmd);
    sync.wait();
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +    static unsigned id = 0;
 +    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
 +    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
@@ -53,8 +53,8 @@
    if(landscapeCoverage!=nullptr) {
      const auto depth = device.readPixels(landscapeDepth);
      *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
---- a/OpenGothic/shader/lighting/pt/pathtrace.frag
-+++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
 @@ -299,7 +299,7 @@
      direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
  #endif
