@@ -4,7 +4,7 @@
 #include "common.glsl"
 #include "scene.glsl"
 
-layout(local_size_x=27) in;
+layout(local_size_x=35) in;
 layout(binding=0) uniform texture2D textureOrm[];
 layout(binding=1) uniform sampler samplerDisp;
 layout(binding=2,std430) writeonly buffer Result { vec4 samples[]; };
@@ -19,6 +19,20 @@ void main() {
   const vec3 left = vec3(0,0,1), right = vec3(-0.6,0,0.8);
   const vec3 seam = vec3(-0.3162,0,0.9487);
   uint i = gl_LocalInvocationIndex;
+  if(i>=30u) {
+    // Invert the fourth power to probe raw plane shares on either side of each fade boundary.
+    const float shares[5] = float[](0.00099,0.00101,0.0055,0.00999,0.01001);
+    float t = shares[i-30u];
+    vec3 direction = sqrt(sqrt(vec3(1.0-t,t,0)));
+    samples[i] = vec4(dispWeights(normalize(direction)),t);
+    return;
+    }
+  if(i>=27u) {
+    vec3 diagonal = vec3(1);
+    diagonal[i-27u] = -1.0;
+    samples[i] = vec4(dispWeights(normalize(diagonal)),0);
+    return;
+    }
   if(i>=24u) {
     const vec3 point = vec3(2,3,5);
     int axis = int(i-24u);

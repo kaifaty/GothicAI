@@ -1468,7 +1468,7 @@ void projectedHeight(Tempest::Device& device) {
   const auto maps=device.descriptors(std::vector<const Texture2d*>{&height});
   const auto pipeline=device.pipeline(device.shader(projectedHeightSpv,sizeof(projectedHeightSpv)));
   struct Sample { float x,y,z,control; };
-  std::array<Sample,27> samples{};
+  std::array<Sample,35> samples{};
   auto output=device.ssbo(Uninitialized,sizeof(samples));
   auto command=device.commandBuffer();
   {
@@ -1519,6 +1519,21 @@ void projectedHeight(Tempest::Device& device) {
   checkPlane(24,5,-3);
   checkPlane(25,2,5);
   checkPlane(26,2,-3);
+
+  for(size_t i=27;i<samples.size();++i) {
+    const auto& w=samples[i];
+    require(w.x>=0 && w.y>=0 && w.z>=0 && std::abs(w.x+w.y+w.z-1.f)<1e-6f,
+            "projected plane weights must remain normalized through the fade");
+    if(i<30)
+      require(std::abs(w.x-w.y)<1e-6f && std::abs(w.y-w.z)<1e-6f,
+              "all three planes must contribute equally on every signed diagonal permutation");
+    }
+  require(samples[30].y==0.f && samples[31].y>0.f && samples[31].y<1e-6f &&
+          samples[32].y>samples[31].y && samples[32].y<samples[32].control,
+          "a negligible plane must fade in continuously from zero");
+  require(std::abs(samples[34].y-samples[34].control)<1e-6f &&
+          samples[33].y<samples[34].y && samples[34].y-samples[33].y<3e-5f,
+          "the fade must rejoin the full plane share without a jump");
   }
 
 Tempest::ComputePipeline descriptorColorProbe(Tempest::Device& device) {

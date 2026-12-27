@@ -22,6 +22,9 @@ Render contract, materials registry, city kits and quality pilots. Summary - in 
 
 ### Projected geometric displacement
 
+**Experimental, opt in only.** The close views exceeded the 0.20 ms
+incremental surface budget in the [rock comparison](#rock-projection-cost).
+
 The [SDK panel example](../sdk/v4/llms.txt) under “World-projected relief on a static mesh”
 uses one material across a UV seam and two repeat periods in the same scene.
 For a standalone game, put the table under `content/materials/materials.json`.
@@ -50,7 +53,9 @@ above `fade_start_cm`. These offsets affect rendering only.
 
 The visibility buffer samples the original position in the Z/−Y, X/Z and
 X/−Y planes. Each axis contributes in proportion to the fourth power of the
-smooth displacement normal component. Raster, resolve and virtual shadow
+smooth displacement normal component. Shares below 0.1% are skipped.
+Between 0.1% and 1% each share fades in smoothly before renormalization.
+An equal three-way blend keeps all planes. Raster, resolve and virtual shadow
 passes use the same height mip based on camera distance and repeat period.
 The mesh, meshlet and cluster bounds allow for both signs of the offset.
 
@@ -68,6 +73,39 @@ source without DXT5 disables displacement for that material. Inspect the
 `materials:` log lines if the surface stays flat. Removing `projection`
 restores mesh UV displacement. Removing `displacement` keeps the existing
 projected surface shading.
+
+#### Rock projection cost
+
+One exclusive RTX 3080 run (#2760), Vulkan, TAA, 2560×1440. Three modes
+used the same executable, route and 4K rock maps. Each used a 5.75 m period,
+24 cm displacement range, 0.5 center and subdivision cap 8. The temporary
+benchmark preserved UV scales 2/2/1 for A and B. A used distance-aware
+routing with projected height and UV shading. B forced the projected
+material's heavy tiles but kept UV shading. C used the same routing and
+projected all maps. The benchmark controls are absent from game builds.
+
+Times in ms. Surface is the median of the per-frame sum of all
+`VisBuffer-Disp*` and `VisBuffer-Resolve*` GPU labels. The frame columns
+give full GPU p50/p95. VRAM is peak device use in MiB across the mode.
+
+| Mode | Road surface | Ledge surface | Slide surface | Road frame | Ledge frame | Slide frame | VRAM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A | 0.831 | 1.239 | 1.224 | 6.816 / 7.193 | 7.314 / 7.536 | 7.517 / 7.760 | 3735 |
+| B | 0.889 | 1.235 | 1.263 | 7.328 / 7.564 | 7.375 / 7.778 | 7.798 / 8.013 | 3733 |
+| C | 0.981 | 1.532 | 1.506 | 7.575 / 7.775 | 7.669 / 8.054 | 8.004 / 8.340 | 3735 |
+
+In road, ledge and slide order, routing (B−A) cost +0.058, −0.004 and
++0.039 ms. Shading including sampling and arithmetic (C−B) cost +0.092,
++0.297 and +0.243 ms. Total increments were +0.151, +0.293 and +0.282 ms.
+Only the road met the target. Treat small differences as noise. This
+single ordered run does not isolate a speedup from dropping weak planes.
+
+The oblique view, grass edge, two-centimetre camera shift and end of the
+slide retained fine cracks without an obvious new UV seam. A triangular
+shadow under the grass was visible in all three modes. Still frames cannot
+rule out transient shimmer. The GPU probe checks continuity at both weight
+thresholds and symmetric three-axis blends. Keep the feature opt-in until
+all three views meet the target with stable shading in motion.
 
 ## Register and city sets
 

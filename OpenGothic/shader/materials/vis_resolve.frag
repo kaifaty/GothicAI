@@ -802,6 +802,8 @@ void main() {
     const mat3x2 gy = dispPlanes((basePositions * dy) * (scale * scene.mipGradScale));
     nonuniformEXT uint mapId = bucketId;
     for(int axis = 0; axis < 3; ++axis) {
+      if(w[axis] <= 0.0)
+        continue;
       const vec2 st = planes[axis], sx = gx[axis], sy = gy[axis];
       t += w[axis] * textureGrad(sampler2D(textureMain[diffuseTexId], samplerMain), st, sx, sy);
       if((bFlags & BK_ORM) != 0u)
