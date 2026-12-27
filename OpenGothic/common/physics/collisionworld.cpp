@@ -781,6 +781,12 @@ void CollisionWorld::createBody(CollisionBody& body, const Tempest::Matrix4x4& m
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     settings.mLinearDamping = 0.f;
     settings.mAngularDamping = 0.f;
+    if(body.categoryId==DynamicWorld::C_Item && body.shape()->GetSubType()==JPH::EShapeSubType::ConvexHull) {
+      // Resolve the impact through stacked thin hulls before integrating
+      // their positions. Linear casts alone cannot stop a pile compressing.
+      settings.mNumVelocityStepsOverride=32;
+      settings.mAngularDamping=0.2f;
+      }
     if(body.categoryId==DynamicWorld::C_MovableVob) {
       settings.mLinearDamping = 0.1f;
       settings.mAngularDamping = 0.2f;
