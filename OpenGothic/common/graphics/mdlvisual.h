@@ -25,6 +25,7 @@ class XsomaPose;
 class Npc;
 struct NpcLogicalState;
 class Item;
+class Interactive;
 class WorldView;
 struct GltfHeadMesh;
 struct FaceProfile;
