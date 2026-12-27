@@ -249,6 +249,7 @@ void World::tickTeleport() {
   if(hero.position()!=dest && !hero.setPosition(dest))
     throw std::runtime_error("cannot place teleport traveller");
   hero.setDirection(returning ? transfer.sourceYaw : transfer.yaw);
+  lastCoveredPosition=dest;
   auto finished=std::move(transfer);
   transfer={};
   hero.durtyTranform=Npc::TR_Pos | Npc::TR_Rot | Npc::TR_Scale;

@@ -49,11 +49,16 @@ class TerrainWindow final {
     State update(const TerrainDemand& demand);
     // Initial placement and explicit benchmark jumps, never a walking step.
     void prime(const TerrainDemand& demand);
-    // At a step boundary, keep the previous pose if this returns false.
-    bool canAdvance(const TerrainDemand& demand);
+    // Loading defers the step. On failure the caller may retreat on published terrain.
+    State walk(const TerrainDemand& demand);
+    bool canAdvance(const TerrainDemand& demand) { return walk(demand)==State::Ready; }
     uint64_t installs() const; // Published on the game thread only.
     bool covers(ChunkId lo,ChunkId hi) const;
     bool coversObjects(ChunkId lo,ChunkId hi) const;
+    bool coversStep(const TerrainDemand& target) const {
+      return covers(target.requiredLo,target.requiredHi) &&
+             coversObjects(target.requiredObjectsLo(),target.requiredObjectsHi());
+      }
     uint32_t sourceTriangle(uint32_t local,bool water) const;
     void reset();
     // Terminal barrier on the owner thread. Keep published terrain for teardown.

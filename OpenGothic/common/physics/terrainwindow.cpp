@@ -8,9 +8,11 @@
 #include <Jolt/Core/UnorderedSet.h>
 #include <Tempest/Log>
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <ios>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -235,6 +237,8 @@ struct TerrainWindow::Impl {
   std::unique_ptr<Surface> spare;
   Stats counters;
   std::string failure;
+  std::optional<TerrainDemand> failedWalk;
+  std::chrono::steady_clock::time_point retryAt;
   std::shared_ptr<Batch> active,pending;
   ChunkId objectsLo{},objectsHi{};
   struct Shapes {
@@ -299,7 +303,12 @@ struct TerrainWindow::Impl {
     }
 
   void cancel() {
+    failedWalk.reset();
     failure.clear();
+    discardPending();
+    }
+
+  void discardPending() {
     shapes.reset();
     if(!pending)
       return;
@@ -529,6 +538,11 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   std::lock_guard lock(s.mutex);
   if(s.stopping)
     return State::Failed;
+  if(s.failedWalk) {
+    if(walking && s.failedWalk->samePages(target) && std::chrono::steady_clock::now()<s.retryAt)
+      return State::Failed;
+    s.cancel();
+    }
   if(s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target))
     s.request(target);
   if(!s.failure.empty())
@@ -547,8 +561,7 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   if(!s.shapesReady()) {
     // Keep the entire old batch until the replacement can be published.
     // A missing shape in the prefetch band must not hold a covered step.
-    if(walking && covers(target.requiredLo,target.requiredHi) &&
-       coversObjects(target.requiredObjectsLo(),target.requiredObjectsHi()))
+    if(walking && coversStep(target))
       return State::Ready;
     return State::Loading;
     }
@@ -635,15 +648,22 @@ void TerrainWindow::prime(const TerrainDemand& target) {
     throw std::runtime_error("cannot install initial physics window: "+error());
   }
 
-bool TerrainWindow::canAdvance(const TerrainDemand& target) {
+TerrainWindow::State TerrainWindow::walk(const TerrainDemand& target) {
   const auto state=update(target,true);
-  if(state==State::Failed)
-    throw std::runtime_error(error());
   if(state==State::Ready)
-    return true;
-  std::lock_guard lock(impl->mutex);
-  ++impl->counters.stalls;
-  return false;
+    return state;
+  auto& s=*impl;
+  std::lock_guard lock(s.mutex);
+  if(state==State::Failed && !s.stopping && !s.failedWalk) {
+    // Free incomplete pages immediately. The simulation clock may be paused here.
+    s.discardPending();
+    s.failedWalk=target;
+    s.retryAt=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    Tempest::Log::e("[physics-window] walking request failed: ",s.failure);
+    }
+  if(state==State::Loading)
+    ++s.counters.stalls;
+  return state;
   }
 
 uint64_t TerrainWindow::installs() const {
