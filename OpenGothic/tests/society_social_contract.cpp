@@ -209,6 +209,20 @@ int main() {
     auto sim = Society::makeSim(w,cfg);
     check(Society::socialEnabled(sim),"social must be enabled");
 
+    // Paired worlds must differ in assignments without silently changing starting capital.
+    {
+    std::string source = SyntheticConfig;
+    source.insert(source.find(R"("enabled": true)"),R"("uniform_start": true, "strict_economy": true, )");
+    const auto paired = Society::parseWorld(SyntheticWorld,source);
+    const auto town = Society::makeSim(paired,cfg);
+    const auto& stock = town.s.social;
+    for(uint32_t i=0; i<paired.npcs.size(); ++i)
+      check(stock.gold[i]==paired.config.social.startGold && stock.foodStock[i]==paired.config.social.startFood &&
+            stock.goodsStock[i]==1 && stock.foodCargo[i]==0,"uniform stock must not depend on occupation");
+    check(stock.merchantFood.at(0)==0 && stock.merchantFood.at(1)==0 && sim.s.social.merchantFood.at(0)>0 &&
+          sim.s.social.gold[1]==4*w.config.social.startGold,"only the uniform start removes shop endowments");
+    }
+
     // 2. Tiered relation caps (32 hubs, 16 ordinary) + DutyGroup creation for Pablo(3) & Mika(4).
     check(sim.s.social.relCap[0]==Society::HubRelCap,"Cardif (innkeeper) must have 32 relation cap");
     check(sim.s.social.relCap[1]==Society::HubRelCap,"Zuris (merchant) must have 32 relation cap");

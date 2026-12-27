@@ -286,6 +286,7 @@ struct SocialConfig {
   std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
+  bool    uniformStart     = false;   // identical initial resources regardless of occupation
   bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
   bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat
   int32_t startGold        = 30;
