@@ -11,6 +11,7 @@
 #include "graphics/mesh/skeleton.h"
 #include "gothic.h"
 #include "resources.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/itemtorchburning.h"
 #include "world/objects/npc.h"

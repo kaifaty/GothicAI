@@ -14,6 +14,7 @@
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/visualfx.h"
 #include "graphics/worldview.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "resources.h"
 #include "settings.h"

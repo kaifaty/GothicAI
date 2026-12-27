@@ -24,7 +24,8 @@
 #include "game/meleestamina.h"
 #include "game/healing.h"
 #include "game/meleefighter.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
+#include "physics/fracture.h"
 #include "physics/ragdoll.h"
 struct PhysicsHandoffState;
 #include "world/activityevents.h"
@@ -346,7 +347,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float      quiverRayUs() const { return visual.quiverRayCost(); }
     float      quiverClearance() const { return visual.quiverClearance(); }
     std::vector<Tempest::Vec3> quiverSurface(int rings, int around) const { return visual.quiverSurface(rings,around); }
-    void       setPhysic     (DynamicWorld::NpcItem&& item);
+    void       setPhysic     (DynamicWorldTypes::NpcItem&& item);
     void       setFatness    (float f);
     void       setScale      (float x,float y,float z);
 
@@ -820,12 +821,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      testMove(const Tempest::Vec3& pos);
     bool      tryMove(const Tempest::Vec3& dp);
-    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out,
-                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
+    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorldTypes::CollisionTest& out,
+                           const DynamicWorldTypes::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
     bool      tryTranslate(const Tempest::Vec3& to);
     bool      tryTranslate(const Tempest::Vec3&         to,
-                           DynamicWorld::CollisionTest& out,
-                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
+                           DynamicWorldTypes::CollisionTest& out,
+                           const DynamicWorldTypes::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
 
     JumpStatus tryJump();
     bool      hasCollision() const { return physic.hasCollision(); }
@@ -1423,7 +1424,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           monsterRestSleeping = false;
     bool                           restingBody = false;
 
-    DynamicWorld::NpcItem          physic;
+    DynamicWorldTypes::NpcItem          physic;
     std::unique_ptr<Ragdoll>       living;
     MeleeBenchMode                meleeBench = MeleeBenchMode::Off;
     bool                          meleeBenchDynamicPelvis = false;

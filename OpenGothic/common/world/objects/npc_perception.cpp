@@ -11,6 +11,7 @@
 #include "game/herodeed.h"
 #include "graphics/mesh/skeleton.h"
 #include "game/gamehost.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "world/benchhooks.h"
 #include "world/objects/item.h"

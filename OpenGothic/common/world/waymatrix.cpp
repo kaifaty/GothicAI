@@ -1,6 +1,7 @@
 #include "waymatrix.h"
 #include "loadprobe.h"
 #include "wayheights.h"
+#include "physics/dynamicworld.h"
 #include "physics/worldcollisionmesh.h"
 #include "physics/terrainqueries.h"
 #include "sha256.h"

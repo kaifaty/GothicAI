@@ -11,6 +11,7 @@
 #include "gameservices.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "residentdistrict.h"
 #include "scenecomponents.h"

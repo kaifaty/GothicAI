@@ -26,7 +26,7 @@
 #include "game/rpgvocabulary.h"
 #include "modkit/entityid.h"
 #include "world/actorcomponents.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "world/objects/npc_tables.h"
 #include "animationlod.h"
 #include "mechanism.h"
@@ -213,7 +213,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     Npc*                 npcForRagdoll(const Ragdoll* body);
     bool                 stickArrow(ItemView&& arrow, const Tempest::Matrix4x4& worldMatrix,
                                     std::string_view visual = {},
-                                    std::shared_ptr<const DynamicWorld::MovableVobPose> movable = {},
+                                    std::shared_ptr<const DynamicWorldTypes::MovableVobPose> movable = {},
                                     const Npc* culprit = nullptr, const Tempest::Vec3* sightPoint = nullptr,
                                     std::string_view surface = "unknown");
     size_t               stuckArrowCount() const { return stuckArrows.size(); }
@@ -586,7 +586,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       ItemView mesh; // with the arrow's effect while it fades (graphics/itemview)
       std::string visual;
       Tempest::Matrix4x4 local;
-      std::weak_ptr<const DynamicWorld::MovableVobPose> movable;
+      std::weak_ptr<const DynamicWorldTypes::MovableVobPose> movable;
       bool attached = false;
       uint64_t traceId = 0;
       int64_t appearedAt = -1;

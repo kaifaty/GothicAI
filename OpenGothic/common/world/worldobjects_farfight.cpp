@@ -7,6 +7,7 @@
 #include "game/npckeys.h"
 #include "game/serialize.h"
 #include "graphics/mesh/skeleton.h"
+#include "physics/dynamicworld.h"
 #include "physics/terrainqueries.h"
 #include "world/benchhooks.h"
 #include "world/objects/item.h"

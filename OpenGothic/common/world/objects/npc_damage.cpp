@@ -14,6 +14,7 @@
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"

@@ -21,6 +21,7 @@
 #include "world/triggers/pfxcontroller.h"
 #include "world/triggers/touchdamage.h"
 #include "world/triggers/earthquake.h"
+#include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
 #include "world/waymatrix.h"

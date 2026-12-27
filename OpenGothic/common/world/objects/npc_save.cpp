@@ -9,6 +9,7 @@
 
 #include "game/serialize.h"
 #include "settings.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"

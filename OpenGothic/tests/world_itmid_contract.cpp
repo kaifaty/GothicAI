@@ -18,6 +18,7 @@
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "world/aiqueue.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/itemtorchburning.h"

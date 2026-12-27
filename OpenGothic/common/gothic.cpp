@@ -38,6 +38,7 @@
 #include "modkit/modgamerules.h"
 #include "modkit/rpg_story_programs.h"
 #include "modkit/worldadapter.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 
 #include "utils/fileutil.h"
