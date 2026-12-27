@@ -207,8 +207,8 @@ struct SpaceIndexContract final {
     QueryProbeGuard& operator=(const QueryProbeGuard&) = delete;
     };
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const InteractionIndex& interactions(const WorldObjects& wo) noexcept { return wo.interactions; }
   static InteractionIndex&       interactions(WorldObjects& wo) noexcept { return wo.interactions; }
