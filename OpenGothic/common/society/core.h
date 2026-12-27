@@ -151,7 +151,15 @@ void   appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowA
 bool   applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t cause);
 bool   arrivedSocial(Sim& sim, uint32_t npc);
 void   cancelSocialActivity(Sim& sim, uint32_t npc);
-int32_t bestSupplyBid(const Sim& sim, bool tools);
+struct HouseholdPlan {
+  bool enabled = false;
+  double foodDays = 0, cashDays = 0, expected = 0, work = 0;
+  int32_t due = 0;
+  const BeliefSlot *demand = nullptr, *vacancy = nullptr;
+  double adjust(const Option& o, bool workOption=false) const;
+  };
+HouseholdPlan householdPlan(const Sim& sim, uint32_t npc);
+int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools);
 double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds);
 inline bool consumesMealStock(std::string_view id) {
   return id=="eat_ration" || id=="eat_home" || id=="eat_campfire";

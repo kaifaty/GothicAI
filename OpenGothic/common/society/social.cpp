@@ -189,6 +189,29 @@ bool beliefExpired(const Sim& sim, const BeliefSlot& b) noexcept {
   return nowMin>b.timeMin && (nowMin-b.timeMin)>ttlMin;
   }
 
+bool economicKind(BeliefKind kind) {
+  return kind>=BeliefKind::Price && kind<=BeliefKind::Nonpayment;
+  }
+
+bool canTell(const Sim& sim, const BeliefSlot& b) {
+  if(beliefToldCount(b)>=3 || (b.flags & BeliefSilenced)!=0 || beliefExpired(sim,b))
+    return false;
+  if(!economicKind(BeliefKind(b.kind)))
+    return true;
+  // Give the observation ten minutes to circulate. A retelling keeps its original age.
+  const auto& cfg = sim.world->config.social;
+  const auto now = currentMinute(sim);
+  // A zero amount is a local retraction, not an offer for a new listener.
+  return cfg.strictEconomy && cfg.economicMemory && b.subject && now>=b.timeMin && now-b.timeMin>=10;
+  }
+
+void observe(Sim& sim, uint32_t npc, BeliefKind kind, uint32_t point, int32_t coins) {
+  const auto& cfg = sim.world->config.social;
+  if(!cfg.strictEconomy || !cfg.economicMemory || point>=sim.world->points.size())
+    return;
+  addBelief(sim,npc,{uint32_t(coins),point,currentMinute(sim),uint8_t(kind),uint8_t(BeliefSource::Saw),240,0});
+  }
+
 inline ChosenActivity* pendingBeliefAct(Sim& sim, uint32_t npc) noexcept {
   if(npc>=sim.s.mode.size() || sim.s.mode[npc]!=uint8_t(Mode::Chosen)) return nullptr;
   const auto slot = sim.s.actSlot[npc];
@@ -323,6 +346,8 @@ uint32_t createTaskInternal(Sim& sim, TaskKind kind, uint32_t giver, uint32_t ex
       auto& bk = ss.beliefBuckets[ss.beliefBucket[executor]];
       if(targetObj<bk.count) bk.slots[targetObj].flags = uint8_t(bk.slots[targetObj].flags | BeliefTaskPinned);
       }
+    if(reward)
+      observe(sim,executor,BeliefKind::Vacancy,sim.s.place[executor],reward);
     pushSocial(sim,deadline,executor);
     if(executor<sim.s.mode.size() && sim.s.mode[executor]==uint8_t(Mode::Chosen)) {
       const auto* act = chosenActivity(sim.s,executor);
@@ -415,8 +440,10 @@ void completeTask(Sim& sim, uint32_t taskId, bool success) {
       completeTask(sim,t.parentId,true);
     if(t.reward>0 && !payReward(sim,t)) {
       ss.unpaidTasks.push_back(taskId);
-      if(exec<ss.gold.size())
+      if(exec<ss.gold.size()) {
+        observe(sim,exec,BeliefKind::Nonpayment,sim.s.place[exec],t.reward);
         recordFlow(sim,exec,&SocialFlows::rewardDeferred,t.reward);
+        }
       }
     } else {
     ++ss.stats.tasksFailed;
@@ -458,7 +485,7 @@ bool passGossipBelief(Sim& sim, uint32_t fromNpc, uint32_t toNpc, uint8_t slotId
     return false;
   const BeliefSlot src = ss.beliefBuckets[fromBucket].slots[slotIdx];
   const uint8_t told = beliefToldCount(src);
-  if(told>=3 || (src.flags & BeliefSilenced)!=0 || beliefExpired(sim,src))
+  if(!canTell(sim,src))
     return false;
   const uint8_t trustToSpeaker = relationTrust(sim,toNpc,residentIdOf(sim,fromNpc));
   const int newStrength = std::clamp(int(src.strength)*7/10 + (int(trustToSpeaker)-128)/6, 30, 240);
@@ -514,6 +541,7 @@ void payDutyShift(Sim& sim, uint32_t npc) {
     recordFlow(sim,npc,&SocialFlows::shiftPay,wage);
     recordFlow(sim,npc,&SocialFlows::shiftPaidCount);
     } else if(wage>0) {
+    observe(sim,npc,BeliefKind::Nonpayment,sim.s.place[npc],wage);
     recordFlow(sim,npc,&SocialFlows::shiftMiss,wage);
     recordFlow(sim,npc,&SocialFlows::shiftMissCount);
     }
@@ -921,6 +949,30 @@ bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target) {
   return sim.s.place[target]==sim.s.place[npc] || detail::near(*sim.world,sim.s.place[target],sim.s.place[npc]);
   }
 
+void observeShop(Sim& sim, uint32_t npc, uint32_t shop) {
+  const auto& cfg = sim.world->config.social;
+  const auto& ss = sim.s.social;
+  if(!cfg.strictEconomy || !cfg.economicMemory || !ss.merchantFood.count(shop) ||
+     detail::moving(sim.s,npc) || !merchantAvailable(sim,npc,shop))
+    return;
+  const auto point = sim.s.place[shop];
+  // A report describes the entire waypoint. A full neighboring shop cannot
+  // withdraw another merchant's bid, regardless of observation order.
+  int32_t bid = 0, shortage = 0;
+  ss.forEachAtPoint(sim.world->points.graph[point],[&](uint32_t other) {
+    if(other==npc || sim.s.place[other]!=point || !ss.merchantFood.count(other) || !merchantAvailable(sim,npc,other))
+      return true;
+    const auto price = goodsPrice(sim,other);
+    if(acceptsLot(sim,other,false) && ss.gold[other]>=price)
+      bid = std::max(bid,price);
+    if(ss.merchantFood.at(other)<2)
+      shortage = std::max(shortage,price);
+    return true;
+    });
+  observe(sim,npc,BeliefKind::Price,point,bid);
+  observe(sim,npc,BeliefKind::Shortage,point,shortage);
+  }
+
 bool localPartners(const Sim& sim, uint32_t buyer, uint32_t seller) {
   const auto& ss = sim.s.social;
   const auto ready = [&](uint32_t i) {
@@ -1043,6 +1095,9 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     recordFlow(sim,npc,reason);
     return false;
     };
+  if(o.socialAction==SocialAction::TradeBuyMeal || o.socialAction==SocialAction::TradeBuyFood ||
+     o.socialAction==SocialAction::TradeSellGoods)
+    observeShop(sim,npc,target);
   switch(o.socialAction) {
     case SocialAction::TradeBuyMeal: {
       if(!merchantAvailable(sim,npc,target))
@@ -1419,11 +1474,38 @@ void upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
   ss.relPool[off+idx] = ns;
   }
 
+template<class Accept>
+static const BeliefSlot* selectReport(const Sim& sim, uint32_t npc, BeliefKind kind, Accept accept) {
+  const auto& cfg = sim.world->config.social;
+  if(!cfg.strictEconomy || !cfg.economicMemory || !economicKind(kind))
+    return nullptr;
+  const BeliefSlot* best = nullptr;
+  for(const auto& b:beliefsOf(sim,npc)) {
+    if(b.kind!=uint8_t(kind) || !b.subject || !b.strength || b.object>=sim.world->points.size() ||
+       b.timeMin>currentMinute(sim) || beliefExpired(sim,b) || !accept(b.object))
+      continue;
+    if(!best || b.strength>best->strength || (b.strength==best->strength && b.timeMin>best->timeMin))
+      best = &b;
+    }
+  return best;
+  }
+
+const BeliefSlot* economicBelief(const Sim& sim, uint32_t npc, BeliefKind kind) {
+  return selectReport(sim,npc,kind,[](uint32_t) { return true; });
+  }
+
 bool addBelief(Sim& sim, uint32_t npc, const BeliefSlot& b) {
   auto& ss = sim.s.social;
   if(npc>=ss.beliefBucket.size() || b.kind==uint8_t(BeliefKind::None))
     return false;
+  const bool economic = economicKind(BeliefKind(b.kind));
+  const auto& cfg = sim.world->config.social;
+  if(economic && (!cfg.strictEconomy || !cfg.economicMemory || b.object>=sim.world->points.size() ||
+                  b.subject>65535 || b.timeMin>currentMinute(sim) || beliefExpired(sim,b)))
+    return false;
   if(ss.beliefBucket[npc]==NoBeliefBucket) {
+    if(economic && !b.subject)
+      return false;
     ss.beliefBucket[npc] = uint32_t(ss.beliefBuckets.size());
     ss.beliefBuckets.emplace_back();
     }
@@ -1432,6 +1514,18 @@ bool addBelief(Sim& sim, uint32_t npc, const BeliefSlot& b) {
   // Deduplicate by (kind, subject, object) within a 6-hour bucket.
   for(uint8_t i=0; i<bucket.count; ++i) {
     auto& e = bucket.slots[i];
+    if(economic && e.kind==b.kind && e.object==b.object) {
+      // A newer quote replaces the old amount. Repeated sightings do not reset
+      // the gossip delay or tell count on every decision at the counter.
+      const auto* pending = pendingBeliefAct(sim,npc);
+      if((e.flags & BeliefTaskPinned) || (pending && pending->finish==i) || b.timeMin<e.timeMin ||
+         (b.timeMin==e.timeMin && b.source!=uint8_t(BeliefSource::Saw) &&
+          (e.source==uint8_t(BeliefSource::Saw) || e.strength>=b.strength)) ||
+         (e.subject==b.subject && e.source==b.source && e.strength>=b.strength && b.timeMin-e.timeMin<60))
+        return false;
+      e = b;
+      return true;
+      }
     const uint32_t dt = e.timeMin>b.timeMin ? e.timeMin-b.timeMin : b.timeMin-e.timeMin;
     if(e.kind==b.kind && e.subject==b.subject && e.object==b.object && dt<=360) {
       if(e.strength>=b.strength)
@@ -1442,6 +1536,8 @@ bool addBelief(Sim& sim, uint32_t npc, const BeliefSlot& b) {
       return true;
       }
     }
+  if(economic && !b.subject) // Zero retracts a prior observation without creating another entry.
+    return false;
   if(bucket.count<BeliefCap) {
     bucket.slots[bucket.count++] = b;
     return true;
@@ -1569,7 +1665,10 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
         b.source   = p.source;
         b.strength = p.strength;
         b.flags    = p.flags;
-        addBelief(sim,p.npc,b);
+        if(!addBelief(sim,p.npc,b) && economicKind(BeliefKind(b.kind))) {
+          reject(PatchRejectReason::InvalidArgs);
+          continue;
+          }
         if(BeliefKind(b.kind)==BeliefKind::ThreatAtPlace || BeliefKind(b.kind)==BeliefKind::Murder ||
            BeliefKind(b.kind)==BeliefKind::Assault)
           clampSafety(ss.safety[p.npc],-2500);
@@ -1840,7 +1939,65 @@ void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
     }
   }
 
-int32_t bestSupplyBid(const Sim& sim, bool tools) {
+// One-day horizon, two portions per day. Estimates influence ranking only.
+HouseholdPlan householdPlan(const Sim& sim, uint32_t npc) {
+  HouseholdPlan p;
+  const auto& cfg = sim.world->config.social;
+  const auto& ss = sim.s.social;
+  if(!cfg.strictEconomy || !cfg.economicMemory || npc>=ss.gold.size())
+    return p;
+  p.enabled = true;
+  p.foodDays = ss.foodStock[npc]/2.0;
+  for(uint32_t j=0; j<ss.relCount[npc]; ++j) {
+    const auto& r = ss.relPool[ss.relOffset[npc]+j];
+    if(r.debt<0)
+      p.due -= r.debt;
+    }
+  const auto* missed = economicBelief(sim,npc,BeliefKind::Nonpayment);
+  const double confidence = missed ? 1.0-missed->strength/255.0 : 1.0;
+  if(isOnDutyShift(sim,npc,sim.s.now)) {
+    const auto& group = ss.dutyGroups[ss.dutyGroupOf[npc]];
+    const Time span = Time(group.shiftHours)*3600;
+    if(span>0) {
+      const auto payday = nextShiftBoundary(sim.s.now,span);
+      // Daily settlement runs before payroll when their timestamps coincide.
+      const bool inTime = p.due ? payday<ss.nextDailyAt : payday<=sim.s.now+DaySeconds;
+      if(inTime && double(payday-sim.s.now)<=std::max(0.5,p.foodDays)*DaySeconds)
+        p.expected = confidence*group.payPerShift*std::min(1.0,double(ss.dutyWorkSec[npc])/double(span));
+      }
+    }
+  p.cashDays = (ss.gold[npc]-p.due+p.expected)/std::max(1,cfg.baseFoodPrice);
+  p.work = std::clamp(1.0-p.foodDays-p.cashDays,0.0,1.0)*confidence;
+  p.vacancy = economicBelief(sim,npc,BeliefKind::Vacancy);
+  p.demand = economicBelief(sim,npc,BeliefKind::Shortage);
+  return p;
+  }
+
+double HouseholdPlan::adjust(const Option& o, bool workOption) const {
+  if(!enabled)
+    return 0;
+  if(o.type==OptionType::Routine)
+    return foodDays>=1 && cashDays>=1 && !due ? 0.18 : 0;
+  if(o.type==OptionType::Social && o.socialAction==SocialAction::TradeBuyFood)
+    return foodDays>=1 ? -0.3 : (cashDays>=1 || o.goldDelta==0 ? 0.45 : (foodDays>0 ? -0.45 : 0));
+  if(o.type==OptionType::Social && o.socialAction==SocialAction::TradeSellGoods && o.payloadSlot!=Reclaim) {
+    const double signal = demand && demand->object==o.point && !o.payloadSlot
+                          ? 0.6*demand->strength/255.0 : 0;
+    return signal+(due && o.payloadSlot!=Consign ? 0.65 : 0);
+    }
+  if(workOption || (o.type==OptionType::Social && o.socialAction==SocialAction::TaskWork)) {
+    const double opening = vacancy && vacancy->object==o.point ? vacancy->strength/255.0 : 0;
+    return work*(0.5+0.4*opening);
+    }
+  return 0;
+  }
+
+int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools) {
+  const auto& cfg = sim.world->config.social;
+  if(cfg.strictEconomy && cfg.economicMemory) {
+    const auto* quote = tools ? nullptr : economicBelief(sim,npc,BeliefKind::Price);
+    return quote ? int32_t(std::lround(std::min<double>(quote->subject,cfg.baseFoodPrice)*quote->strength/255.0)) : 0;
+    }
   const auto& ss = sim.s.social;
   int32_t bid = 0;
   for(const auto& entry:ss.merchantFood) {
@@ -1891,7 +2048,7 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
         if(!harvest && !matchesAny(w.stateNames[state],cfg.productionStates))
           return;
         // A producer buffers one speculative lot. Extra output needs a funded bid.
-        const auto bid = bestSupplyBid(sim,!harvest);
+        const auto bid = bestSupplyBid(sim,npc,!harvest);
         const int lots = harvest ? ss.foodCargo[npc] : ss.goodsStock[npc]-ss.foodCargo[npc];
         if(lots>=(bid ? 4 : 1) || ss.goodsStock[npc]>=16) {
           recordFlow(sim,npc,&SocialFlows::supplyFull);
@@ -1931,6 +2088,7 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           recordFlow(sim,npc,&SocialFlows::workPay,earn);
           recordFlow(sim,npc,&SocialFlows::workPaidCount);
           } else {
+          observe(sim,npc,BeliefKind::Nonpayment,sim.s.place[npc],earn);
           recordFlow(sim,npc,&SocialFlows::workMiss,earn);
           recordFlow(sim,npc,&SocialFlows::workMissCount);
           }
@@ -2060,6 +2218,8 @@ bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     return false;
     }
   const auto prop = it->second;
+  if(prop.action==SocialAction::TaskDelegate && prop.taskId<ss.tasks.size() && ss.tasks[prop.taskId].reward>=2)
+    observe(sim,npc,BeliefKind::Vacancy,prop.point,ss.tasks[prop.taskId].reward/2);
   const size_t K  = b.stride;
   const size_t at = b.menu.size();
   b.menu.resize(at+K);
@@ -2219,6 +2379,9 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     }
   std::sort(candNpcs.begin(),candNpcs.end());
+  if(cfg.strictEconomy && cfg.economicMemory && merchFound)
+    for(uint32_t other:candNpcs)
+      observeShop(sim,npc,other);
 
   const uint16_t talkState = cachedSocialState(w,idx.talkState,cfg.talkState,sim.s.state[npc]);
   const uint16_t eatState  = cachedSocialState(w,idx.mealState,cfg.mealState,talkState);
@@ -2229,8 +2392,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   int bestBeliefIdx = -1;
   uint8_t bestBeliefStr = 0;
   for(size_t bi=0; bi<beliefs.size(); ++bi) {
-    if(beliefToldCount(beliefs[bi])<3 && !(beliefs[bi].flags & BeliefSilenced) &&
-       !beliefExpired(sim,beliefs[bi]) && beliefs[bi].strength>bestBeliefStr) {
+    if(canTell(sim,beliefs[bi]) && beliefs[bi].strength>bestBeliefStr) {
       bestBeliefStr = beliefs[bi].strength;
       bestBeliefIdx = int(bi);
       }
@@ -2301,11 +2463,14 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
 
     // Gossip if we hold a fresh belief that target does not know yet.
     if(bestBeliefIdx>=0 && !anchored && totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other) &&
-       beliefs[size_t(bestBeliefIdx)].subject!=residentIdOf(sim,other)) {
+       (economicKind(BeliefKind(beliefs[size_t(bestBeliefIdx)].kind)) ||
+        beliefs[size_t(bestBeliefIdx)].subject!=residentIdOf(sim,other))) {
       const auto& bSrc = beliefs[size_t(bestBeliefIdx)];
       bool alreadyKnows = false;
       for(const auto& ob:beliefsOf(sim,other))
-        if(ob.kind==bSrc.kind && ob.subject==bSrc.subject && ob.object==bSrc.object && ob.strength>=bSrc.strength)
+        if(ob.kind==bSrc.kind && ob.object==bSrc.object &&
+           (economicKind(BeliefKind(bSrc.kind)) ? ob.timeMin>=bSrc.timeMin :
+            (ob.subject==bSrc.subject && ob.strength>=bSrc.strength)))
           alreadyKnows = true;
       if(!alreadyKnows) {
         Option o;
@@ -2407,7 +2572,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     };
   bool offered = false;
   size_t econUsed = 0;
-  const auto offer = [&](uint32_t shop, uint32_t point, Time travel, int lot) {
+  const auto offer = [&](uint32_t shop, uint32_t point, Time travel, int lot, int32_t estimate=0) {
     Option o;
     o.type         = OptionType::Social;
     o.socialAction = SocialAction::TradeSellGoods;
@@ -2416,7 +2581,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     o.state        = talkState;
     o.travel       = travel;
     o.payloadSlot  = uint8_t(lot);
-    o.goldDelta    = lot>=Consign ? 0 : int16_t(lotPrice(sim,shop,lot==ToolLot)+(cfg.strictEconomy && travel>0 ? 1 : 0));
+    o.goldDelta    = lot>=Consign ? 0 : int16_t((estimate ? estimate : lotPrice(sim,shop,lot==ToolLot))+(cfg.strictEconomy && travel>0 ? 1 : 0));
     if(pushOpt(o,true,econUsed,4) && lot!=Reclaim) {
       offered = true;
       recordFlow(sim,npc,&SocialFlows::saleOffers);
@@ -2463,6 +2628,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       break;
     const auto role = SocialRole(ss.socialRole[other]);
     if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
+      continue;
+    if(cfg.strictEconomy && cfg.economicMemory && !merchantAvailable(sim,npc,other))
       continue;
     if(isAsleep(sim,other) || moving(sim.s,other)) {
       recordFlow(sim,npc,&SocialFlows::maskClosed);
@@ -2537,9 +2704,25 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     }
 
-  // Only loaded suppliers without a local offer consult the shop directory.
-  // Stable ties are independent of hash iteration order and checkpoint reload.
-  if(cfg.strictEconomy && selling && !offered && econUsed<4 && count<K) {
+  // Only loaded suppliers without a local offer look beyond the neighborhood.
+  if(cfg.strictEconomy && cfg.economicMemory && selling && ss.foodCargo[npc] && !offered && econUsed<4 && count<K) {
+    // A report identifies a destination, never the current balance or shelf contents.
+    for(const auto kind:{BeliefKind::Shortage,BeliefKind::Price}) {
+      const auto* tip = selectReport(sim,npc,kind,[&](uint32_t point) {
+        const auto tr = walkTimeBetween(sim,npc,origin,point);
+        return tr>0 && ahead+tr<=w.config.decisions.travelLimit;
+        });
+      if(!tip)
+        continue;
+      const auto tr = walkTimeBetween(sim,npc,origin,tip->object);
+      offer(NoNpc,tip->object,ahead+tr,0,int32_t(std::min(tip->subject,30000u)));
+      if(offered)
+        recordFlow(sim,npc,&SocialFlows::widerOffers);
+      break;
+      }
+    }
+  // Keep the public shop directory for the original policy.
+  if(cfg.strictEconomy && !cfg.economicMemory && selling && !offered && econUsed<4 && count<K) {
     uint32_t best = NoNpc;
     int bestLot = -1;
     Time shortest = w.config.decisions.travelLimit;
@@ -2968,6 +3151,23 @@ bool arrivedSocial(Sim& sim, uint32_t npc) {
     return true;
     }
 
+  if(action==SocialAction::TradeSellGoods && expectedRes==NoNpc && sim.world->config.social.economicMemory) {
+    // Check a reported destination only upon arrival, including empty locations.
+    ss.forEachAtPoint(sim.world->points.graph[pt],[&](uint32_t shop) {
+      if(s.place[shop]!=pt || !merchantAvailable(sim,npc,shop) || !acceptsLot(sim,shop,false))
+        return true;
+      const int32_t freight = (slot & Hauled) ? 1 : 0;
+      if(ss.gold[shop]<lotPrice(sim,shop,false)+freight)
+        return true;
+      tgt = shop;
+      return false;
+      });
+    if(tgt==NoNpc) {
+      observe(sim,npc,BeliefKind::Shortage,pt,0);
+      observe(sim,npc,BeliefKind::Price,pt,0);
+      }
+    }
+
   // Class I unilateral / service action: execute effect and hold for realistic duration (never dt == 0 loop).
   Option o;
   o.type         = OptionType::Social;
@@ -3064,6 +3264,8 @@ static void importBeliefs(Sim& sim, uint32_t slot, const Traveler& t) {
   for(uint8_t i=0; i<t.beliefCount && i<TravelerBeliefs; ++i) {
     auto belief = t.beliefs[i];
     if(!local) {
+      if(economicKind(BeliefKind(belief.kind)))
+        continue;
       if(belief.subject!=PlayerId && belief.subject!=NoNpc)
         continue;
       if(belief.object!=PlayerId)
