@@ -121,6 +121,27 @@ The entrance of the core and what the test bench relies on:
 - small networks in the engine via [`SmallNet`](../OpenGothic/common/nets/smallnet.h) and learning on Ryzen via `gq`, like P30 and navigation.
 
 
+### Synthetic worlds
+
+[The generator](../scripts/society_worldgen.py) builds self-contained society-world v3 inputs using the existing loader and [social config](../data/society/social_config.json). No game process or asset installation is needed. On a test machine with `gothic-society-day` on PATH, run from the project root.
+
+```sh
+out=.bench-out/village-41
+python3 scripts/society_worldgen.py --pair --seed 41 --out "$out"
+for variant in free assigned; do
+  dir="$out/$variant"
+  gothic-society-day --world "$dir/world.json" --config "$dir/config.json" \
+    --seed 41 --policy teacher --days 3 --summary-only --flows --out "$dir/run"
+done
+```
+
+Without `--pair`, choose `--preset village|port|fortress|monastery|border|region|scarcity` for 30, 120, 96, 48, 24, 1,024 or 30 residents respectively. The files are then directly under `--out`. Street geometry, housing, field slots and occupations are numerical inputs. The monastery also has public shrines. The scarcity case has one gathering site with one portion per year, no initial food and no fields.
+
+- Vary `--population` (1–10,000, region at least 1,000), `--producers`, `--merchants`, `--guards`, `--fields`, `--beds`, `--spacing-cm`, `--food`, `--gold` and `--traits mixed|uniform`. Population scales preset role and field counts down to whole numbers unless overridden. `--shift-hours` requests a minimum dividing 24. The core lengthens shifts for groups without enough relief. Three guards requesting six hours can work eight hours each. A lone guard leaves vacancies.
+- `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses. The flag is needed because changing only a routine or merchant list normally changes the initial inventory.
+- Keep the generated directory for replay. `scenario.json` records generation arguments including the seed. Repeat the command with the same runner seed, policy and revision. `cards.json` supplies six traits to the teacher. `skills.json` records skills and local knowledge for future experiments. The current policy does not use them. To plan #2649 or #2650, pass `--shocks events.json`, for example `[{"day":7,"kind":"crop_loss","fraction":0.5}]`. Only `shocks.json` changes. The generator records the event parameters separately and does not apply shocks or prescribe a response.
+- [Contract and report tests](map/tests.md) check inventory equality before the first action, graph connectivity, access to targets and byte-identical paired inputs with and without a shock plan. Connected roads do not guarantee that a remote destination fits the teacher's travel budget.
+
 ## What the test bench should be able to do
 
 1. **Speed.** A day of the world on one core is a fraction of a second, that is, thousands of times faster than a screenless engine. Then the role model is assembled in minutes, and 10⁸ decision-making RL they're on the net, not the world.
@@ -847,3 +868,15 @@ Khorinis export `619272e5b09c4afd`, teacher seed 1, 347 participants, 18 shops. 
 **Historical hunger.** The original strict seven-day journal recorded 4.419 h for NPC 485, the only one of 2,429 person-days above four hours. The journal integrates threshold crossings. #2670 changed the trajectory (389 versus 397 paid shifts by day 7). The #2639 five-minute samples instead peak at 16,200 seconds on day 3 in week one. Rechecking its day 365 world row gives 28,200 seconds (94 samples, 7 h 50 min) for the worst individual and 135,000 seconds across residents. The new day 365 maximum is 14,400 seconds.
 
 **Limits.** All daily ledgers balanced at 22,030 coins. All 55,568 shifts cleared, leaving 8,048 in the treasury. Persistent poverty rose from 9 to 39 of 347, above the 5% goal, despite just 17 empty wallets at year end. This single seed shows a distribution problem even with greater total food deliveries. Private income and collective reserves remain open in #2770 and #2772. The default annual summary matched 1.5c byte for byte.
+
+### Society Lab 1.5e · 2026-12-27 · [#2642](https://github.com/kaifaty/GothicAI/issues/2642)
+
+All seven [presets](#synthetic-worlds) completed three strict teacher days with daily flow reconciliation at seed 41. The region loaded 1,024 residents. All 30 residents were critically hungry at the end of day three in the scarcity control. For seeds 1, 41 and 73 we generated each pair twice and compared all inputs, summaries and flow CSVs byte for byte. All repeats matched. Both variants started with 900 coins outside the treasury, 120 rations, 30 nonfood goods and zero shop portions.
+
+| Seed | Assigned deliveries | Assigned shop portions at close | Critically hungry, assigned | Critically hungry, free |
+|---:|---:|---:|---:|---:|
+| 1 | 134 | 40 | 0 | 26 |
+| 41 | 146 | 31 | 0 | 26 |
+| 73 | 145 | 32 | 0 | 26 |
+
+The free group had 30 citizens, no shifts and no deliveries. At seed 41 all 84 harvested lots spoiled. In [strict trade](../OpenGothic/common/society/social.cpp) only delivery to a shop turns cargo into edible portions. A resident cannot yet open a shop or eat that cargo directly. This is a missing action for #2773. The short run cannot establish whether a village with those options can organize itself.

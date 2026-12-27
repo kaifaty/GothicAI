@@ -1520,15 +1520,16 @@ void resetSocial(Sim& sim, uint64_t /*seed*/) {
     if(!w.npcs.person[i] || !w.npcNeeds[i])
       continue;
     const auto role = SocialRole(ss.socialRole[i]);
-    ss.gold[i]       = role==SocialRole::Merchant || role==SocialRole::Innkeeper ? cfg.startGold*4 : cfg.startGold;
+    const bool shop = role==SocialRole::Merchant || role==SocialRole::Innkeeper;
+    ss.gold[i]       = shop && !cfg.uniformStart ? cfg.startGold*4 : cfg.startGold;
     ss.foodStock[i]  = cfg.startFood;
-    ss.goodsStock[i] = role==SocialRole::Producer ? uint8_t(1) : uint8_t(0);
+    ss.goodsStock[i] = uint8_t(cfg.uniformStart || role==SocialRole::Producer);
     ss.mood[i]       = 1000; // calm positive baseline
     ss.safety[i]     = SafetyMax;
     ss.dutyLastTick[i] = toSimTime(sim.s.now);
     ss.workLastTick[i] = toSimTime(sim.s.now);
-    if(role==SocialRole::Merchant || role==SocialRole::Innkeeper)
-      ss.merchantFood[i] = cfg.merchantTargetFood;
+    if(shop)
+      ss.merchantFood[i] = cfg.uniformStart ? 0 : cfg.merchantTargetFood;
     }
 
   // Build universal DutyGroups (auto-slicing 24/7 duty routines by guild + proximity into staggered shifts).
