@@ -204,7 +204,7 @@ class Ragdoll final {
       uint32_t body = 0;
       float fraction = .9f;
       bool initialized = false, inWater = false, sleepDisabled = false, preserveSleep = false;
-      float restTime = 0, waterY = 0;
+      float restTime = 0, waterY = 0, volume = 0;
       uint64_t nextSplashStep = 0;
       };
     struct Impl;

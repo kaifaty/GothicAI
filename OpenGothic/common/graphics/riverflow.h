@@ -14,7 +14,6 @@
 #include <vector>
 
 class WaterMap;
-class WaterVelocityField;
 
 // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver around the player
 // (reports/render-features/2026-12-03-river-flow/README.md).
@@ -128,8 +127,7 @@ namespace RiverFlow {
                            const std::vector<ObstacleTri>& obstacleTris,
                            float originX, float originZ,
                            std::vector<uint8_t>& outRgba8,
-                           std::vector<float>& outWaterY,
-                           const WaterVelocityField* currents=nullptr);
+                           std::vector<float>& outWaterY);
 
   // Filter actor height against water surface elevation (prevents wakes from bridges above rivers).
   bool  isActorInWaterBand(float actorY, float waterY);

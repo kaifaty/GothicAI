@@ -674,6 +674,10 @@ bool Npc::isInWater() const {
   return mvAlgo.isInWater();
   }
 
+float Npc::waterImmersion() const {
+  return mvAlgo.immersion();
+  }
+
 bool Npc::isDive() const {
   return mvAlgo.isDive();
   }

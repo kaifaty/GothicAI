@@ -13,6 +13,7 @@
 #include "graphics/shaders.h"
 #include "graphics/watermap.h"
 #include "graphics/watersolver.h"
+#include "physics/livewater.h"
 #include "resources.h"
 
 #include <Tempest/CommandBuffer>
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -111,7 +113,7 @@ struct Ground {
     std::array<WaterMap::Cell, 2> cells;
     cells[0].add(mesh[0]);
     cells[1].add(mesh[1]);
-    return WaterMap::build(cells, nullptr);
+    return WaterMap::build(cells);
     }
   };
 
@@ -236,6 +238,71 @@ void sound(const WaterSolver::Report& r, const char* name) {
   require(r.lowest >= 0.f, std::string(name) + ": no negative depth");
   }
 
+// Bodies in the lake at (30,30), 10 m high, and what the physics hears of the water.
+void testLive(Bench& bench) {
+  auto&      solver = bench.solver;
+  const auto live   = std::make_shared<LiveWater>();
+  solver.setLive(live);
+  const auto frame = [&](std::vector<LiveWater::Body> bodies, double ms) {
+    for(float x:{30.f, 33.f})
+      live->ask(x*100.f, 3000.f);
+    live->advance({3000.f, 0, 3000.f}, uint64_t(bench.time), std::move(bodies));
+    bench.run(30.f, 30.f, ms);
+    };
+  const auto level = [&](float x) {
+    const auto s = live->at(x*100.f, 3000.f);
+    require(s && s->covers(1000.f), "the physics knows the lake's level");
+    return s->calm+s->wave;
+    };
+  bench.run(30.f, 30.f, 0);
+  for(int i=0; i<30; ++i)
+    frame({}, 1000.0/60);
+  require(std::abs(level(33.f))<0.05f, "still water stands where the map has it");
+  const auto still = solver.report();
+
+  // A barrel of 100 litres falls in 3 m away and floats.
+  const std::vector<LiveWater::Body> barrel{LiveWater::body({3000.f, 990.f, 3000.f}, 35.f, 0.1f, {})};
+  float highest = 0.f, lowest = 0.f;
+  for(int i=0; i<240; ++i) {
+    frame(barrel, 1000.0/60);
+    highest = std::max(highest, level(33.f));
+    lowest  = std::min(lowest,  level(33.f));
+    }
+  auto r = solver.report();
+  std::printf("a body falls in: %+.2f..%+.2f cm 3 m away, volume %+.4f m3\n", double(lowest), double(highest), r.volume-still.volume);
+  sound(r, "a body falls in");
+  require(highest>0.5f && highest<15.f, "its wave reaches the neighbour");
+  require(std::abs(r.volume-still.volume-0.1)<0.02, "the water rises by what it displaces");
+  for(int i=0; i<1800; ++i)
+    frame(barrel, 1000.0/60);
+  require(std::abs(level(33.f))<0.3f, "a floating body leaves the water at rest");
+  for(int i=0; i<240; ++i)
+    frame({}, 1000.0/60);
+  r = solver.report();
+  require(std::abs(r.volume-still.volume)<0.02, "and takes nothing with it");
+
+  // A swimmer drags the water along.
+  float dragged = 0.f;
+  for(int i=0; i<120; ++i) {
+    const float x = 28.f+float(i)*0.025f;
+    frame({LiveWater::body({x*100.f, 900.f, 3000.f}, 38.f, 0.08f, {1.5f, 0, 0})}, 1000.0/60);
+    if(const auto s = live->at(3000.f, 3000.f))
+      dragged = std::max(dragged, s->speed.x);
+    }
+  r = solver.report();
+  std::printf("a swimmer at 1.5 m/s moves the water at %.2f m/s\n", double(dragged));
+  sound(r, "a swimmer");
+  require(dragged>0.05f && dragged<1.5f, "a swimmer drags the water along");
+
+  // Who already stands in the water when the window comes makes no wave.
+  bench.run(430.f, 30.f, 0);
+  for(int i=0; i<30; ++i)
+    frame(barrel, i==0 ? 0 : 1000.0/60);
+  std::printf("after a jump beside a floating body: %+.2f cm\n", double(level(33.f)));
+  require(std::abs(level(33.f))<0.2f, "a new window starts without waves");
+  solver.setLive(nullptr);
+  }
+
 void testSolver(Tempest::Device& device, const Shaders& shaders) {
   Ground ground;
   // Three closed bowls: flat water, water that starts 40 cm out of level over 60 m, and the same 22 m deep.
@@ -344,6 +411,8 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   require(flying < 0.05f, "a flight does not make the level leap");
   require(jump < 0.05f, "nor does a jump");
   require(rim < 0.001f, "no step on the rim of the window");
+
+  testLive(bench);
 
   bench.run(9000.f, 9000.f, 1000.0 / 60);
   require(!solver.active(), "nothing runs away from water");

@@ -18,6 +18,7 @@
 #include "physics/physics.h"
 #include "physics/physicsdemand.h"
 #include "physics/physicsnoise.h"
+#include "physics/livewater.h"
 #include "physics/watervelocityfield.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include <Jolt/Physics/Body/BodyID.h>
@@ -42,6 +43,7 @@ namespace JPH { class PhysicsSystem; class GroupFilter; class JobSystem; }
 namespace RagdollBrace { struct Contacts; }
 
 class WaterfallStream;
+class WaterMap;
 
 struct CollisionBodyHistory;
 struct CollisionStaticTriangle;
@@ -267,16 +269,17 @@ class CollisionWorld final {
     void accountMeleeReachTime(float milliseconds);
     void setWaterSurfaceCallback(std::function<bool(const Tempest::Vec3&,float,float&)> callback);
     void setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
-    // An authored channel current runs through this point.
-    bool hasSurfaceCurrent(const Tempest::Vec3& posCm) const {
-      return waterField && waterField->surfaceCurrent(posCm).quadLength()>0.f;
-      }
+    // Rivers that carry bodies: the map's current and, near the camera, the solver's water. Either may be missing.
+    void setRivers(std::shared_ptr<const WaterMap> map, std::shared_ptr<const LiveWater> live);
+    // What the bodies in the water displace, one entry for a whole ragdoll.
+    void displacedWater(std::vector<LiveWater::Body>& out) const;
     WaterVelocityField::Sample sampleWaterVelocity(const Tempest::Vec3& posCm) const;
     void setBuoyancyEnabled(bool enabled);
     struct FlowBody { uint64_t id; Tempest::Vec3 center, halfSize, velocity; };
     void setStreams(std::shared_ptr<WaterfallStream> value) { streams=std::move(value); }
     WaterfallStream* waterfall() const { return streams.get(); }
     const auto& flowBodies() const { return flowContacts; }
+    std::vector<Tempest::Vec3> takeSplashes() { return std::exchange(liveSplashes,{}); }
     bool buoyancyEnabled() const;
     void setItemWakeEnabled(bool enabled);
     void setItemDeepestContactEnabled(bool enabled);
@@ -547,8 +550,11 @@ class CollisionWorld final {
     std::function<void(CollisionBody&,float,const Tempest::Vec3&,std::string_view)> bodyImpact;
     std::function<bool(const Tempest::Vec3&,float,float&)> waterSurface;
     std::vector<FlowBody> flowContacts;
+    std::vector<Tempest::Vec3> liveSplashes; // since they were last taken
     std::shared_ptr<WaterfallStream> streams;
     std::shared_ptr<const WaterVelocityField> waterField;
+    std::shared_ptr<const WaterMap> rivers;
+    std::shared_ptr<const LiveWater> liveWater;
     Cloth* cloth = nullptr;
     bool buoyancy = true;
     bool itemWake = true;

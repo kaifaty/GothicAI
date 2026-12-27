@@ -43,7 +43,7 @@ struct MoveAlgo::LegacyTickCtx final {
   };
 
 void MoveAlgo::applyWaterFlow(LegacyTickCtx& ctx) {
-  if(ctx.dead || canFlyOverWater() || ctx.dt==0)
+  if(ctx.dead || canFlyOverWater() || ctx.dt==0 || !(ctx.swim || ctx.dive || ctx.state==InWater || ctx.grav))
     return;
 
   const float chest = waterDepthChest();

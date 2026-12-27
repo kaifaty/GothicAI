@@ -1,0 +1,66 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+
+// What bodies and characters do to the solver's water (physics/livewater.h), once a frame before its steps.
+//   - a body stands in for a column of water. Where it comes the water rises by that much and runs off as a wave, where
+//     it leaves the water sinks. A body at rest changes nothing
+//   - it drags the water around it along, the more the more of the depth it takes
+// COPY brings the velocity back to the image it came from.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, std430) uniform Push {
+  uint  bodies;  // of this frame
+  uint  before;  // of the frame before, after them in the list
+  float seconds; // that the solver goes on
+  } push;
+
+const int   GridSize = 512;
+const float Cell     = 0.25;
+const float Dry      = 1e-3;
+const float Drag     = 6.0; // 1/s, of a body that takes the whole depth
+
+layout(binding = 0)         uniform sampler2D velocityMap;
+layout(binding = 1, rg16f)  uniform writeonly image2D outVelocity;
+layout(binding = 2, std430) readonly buffer Blocks { ivec2 blocks[]; };
+#if !defined(COPY)
+struct Body { // LiveWater::Body
+  vec2  at;
+  float radius, height;
+  vec2  speed;
+  vec2  pad;
+  };
+layout(binding = 3, std430) readonly buffer Bodies { Body list[]; };
+layout(binding = 4, r32f)   uniform image2D depth;
+
+float column(Body b, vec2 p) {
+  const vec2  d = (p - b.at)/b.radius;
+  const float t = max(1.0 - dot(d,d), 0.0);
+  return b.height*t*t;
+  }
+#endif
+
+void main() {
+  const ivec2 p = blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy);
+  const ivec2 a = p & (GridSize-1);
+  vec2 v = texelFetch(velocityMap, a, 0).rg;
+#if !defined(COPY)
+  const vec2  centre = (vec2(p)+0.5)*Cell;
+  const float d      = imageLoad(depth, a).r;
+  if(d>Dry) {
+    float change = 0.0;
+    for(uint i=0; i<push.bodies; ++i) {
+      const Body b = list[i];
+      change += column(b, centre);
+      // The faces of the cell lie half a cell behind its middle.
+      const vec2 h = vec2(column(b, centre-vec2(0.5*Cell,0)), column(b, centre-vec2(0,0.5*Cell)));
+      v = mix(v, b.speed, 1.0 - exp(-Drag*push.seconds*min(h/d, vec2(1.0))));
+      }
+    for(uint i=0; i<push.before; ++i)
+      change -= column(list[push.bodies+i], centre);
+    if(change!=0.0)
+      imageStore(depth, a, vec4(max(d+change, 0.0),0,0,0));
+    }
+#endif
+  imageStore(outVelocity, a, vec4(v,0,0));
+  }

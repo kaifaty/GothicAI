@@ -2327,7 +2327,7 @@ void aquaticFieldMath() {
   lakeMesh.polygons.material_indices = {0, 0};
   std::array<WaterMap::Cell, 1> lakeCell;
   lakeCell[0].add(lakeMesh);
-  const auto lake = WaterMap::build(lakeCell, nullptr);
+  const auto lake = WaterMap::build(lakeCell);
   float wy = 0.f, wd = 999.f;
   require(lake->nearest(100.f, -200.f, 200.f, wy, wd), "interior point hits water");
   require(std::abs(wy - 3977.9f) < 0.05f && wd < 0.01f, "exact waterY and dist==0 over lake");

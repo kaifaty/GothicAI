@@ -1,0 +1,117 @@
+#pragma once
+
+#include <Tempest/Point>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+// The solver's water (graphics/watersolver.h) as bodies and characters meet it, and what they do to it.
+//   - the WaterMap stays the base. Here is only how far the visible water stands from it and how fast it runs, for the
+//     blocks of 8x8 solver cells around those who ask. They come from the GPU a few frames late
+//   - the level never leaps: a new block starts from the map, a lost one returns to it, both at MaxRise. Without a
+//     solver (far away, no rendering) nothing arrives and the map is all there is
+//   - bodies and characters in the water go the other way: the water they displace and their velocity
+// Nothing here is saved. Between two calls of advance() everything but ask() is constant, so any thread may read.
+class LiveWater final {
+  public:
+    static constexpr int32_t BlockCells = 8;
+    static constexpr float   CellCm     = 25.f;
+    static constexpr float   BlockCm    = float(BlockCells)*CellCm;
+    static constexpr int32_t Slots      = 64;         // blocks along a side that differ in their address
+    static constexpr size_t  MaxBlocks  = 256;
+    static constexpr size_t  MaxBodies  = 64;
+    static constexpr float   MaxRise    = 100.f;      // cm/s
+    static constexpr float   NoWater    = -1e5f;      // rests below hold no water
+
+    struct Block {
+      int32_t x = 0, z = 0;                           // of the world, in blocks
+      bool operator==(const Block&) const = default;
+      };
+    // What the GPU writes for a cell (water_live.comp).
+    struct Cell {
+      float offset = 0.f;                             // cm, of the visible water over the map's
+      float rest   = 2.f*NoWater;                     // cm, the map's water
+      float speedX = 0.f, speedZ = 0.f;               // m/s
+      };
+    static_assert(sizeof(Cell)==16);
+    static constexpr size_t BlockSize = size_t(BlockCells)*size_t(BlockCells);
+
+    // What the GPU takes of a body (water_bodies.comp): a round column of water it stands in for.
+    struct Body {
+      float x = 0.f, z = 0.f;                         // m
+      float radius = 0.f, height = 0.f;               // m, the height in the middle
+      float speedX = 0.f, speedZ = 0.f;               // m/s
+      float pad[2] = {};
+      };
+    static_assert(sizeof(Body)==32);
+
+    struct Sample {
+      float         rest = 0.f;                       // cm, the map's water this belongs to
+      float         calm = 0.f;                       // cm, of the level over it, without waves
+      float         wave = 0.f;                       // cm, of the water over the calm level
+      Tempest::Vec3 speed;                            // m/s
+      // Whether a level of the map is this water and not another one over or below it.
+      bool covers(float levelCm) const { return levelCm>rest-SheetCm && levelCm<rest+SheetCm; }
+      };
+
+    // Asks for the water around the point from the next frames on. Any thread.
+    void ask(float x, float z) const;
+    std::optional<Sample> at(float x, float z) const;
+    // Changes when at() may.
+    uint32_t revision(float x, float z) const;
+
+    // Displaced water. Volumes in m3; a body as wide as radiusCm across.
+    static Body body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs);
+
+    // A heavy fall into the water: sleeping things nearby feel its waves.
+    void splash(const Tempest::Vec3& posCm);
+    bool stirred(const Tempest::Vec3& posCm) const;
+
+    // Once a frame, while nobody reads: takes what the GPU has answered since, moves the levels on and gathers the blocks
+    // to ask for, the nearest to the camera first.
+    void advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::vector<Body>&& bodies);
+    // The renderer's side, never at the same time as advance().
+    std::span<const Block> wanted()   const { return asked; }
+    std::span<const Body>  displaced() const { return bodies; }
+    void answer(std::vector<Block>&& blocks, std::vector<Cell>&& cells);
+
+    size_t held() const { return blocks.size(); }
+
+  private:
+    static constexpr float    SheetCm     = 100.f;
+    static constexpr float    CalmSec     = 1.f;
+    static constexpr uint32_t ForgetAfter = 60;       // frames without anyone asking
+    static constexpr uint32_t LostAfter   = 8;        // frames without an answer
+
+    struct Held {
+      Block                        at;
+      uint32_t                     askedOn = 0, answeredOn = 0;
+      std::array<Cell, BlockSize>  target;
+      std::array<float, BlockSize> offset = {}, calm = {};
+      };
+    struct Splash {
+      Tempest::Vec3 pos;
+      uint64_t      time = 0;
+      };
+
+    static size_t slotOf(Block b) { return size_t(b.z & (Slots-1))*size_t(Slots) + size_t(b.x & (Slots-1)); }
+    static Block  blockOf(float x, float z);
+    const Held*   find(Block b) const;
+
+    std::vector<std::unique_ptr<Held>>      blocks;
+    std::array<int32_t, size_t(Slots)*size_t(Slots)> slots = [] { std::array<int32_t, size_t(Slots)*size_t(Slots)> s; s.fill(-1); return s; }();
+    // Who asked since the last advance(): the block's coordinates, with a bit set.
+    mutable std::array<std::atomic<uint64_t>, size_t(Slots)*size_t(Slots)> requests = {};
+    std::vector<Block>  asked;
+    std::vector<Body>   bodies;
+    std::vector<Block>  answeredBlocks;
+    std::vector<Cell>   answeredCells;
+    std::vector<Splash> splashes;
+    uint64_t            now   = 0;
+    uint32_t            frame = 0;
+  };

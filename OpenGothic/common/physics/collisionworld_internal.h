@@ -179,6 +179,7 @@ struct CollisionWorld::CollisionBody::DynamicsAux {
   float                    buoyancyFraction = 0.f;
   float                    waterRestTime = 0.f;
   float                    waterY = 0.f;
+  float                    waterVolume = 0.f; // m3 under water
   ItemMaterial             noiseMaterial = MAT_WOOD;
   bool                     waterInitialized = false;
   bool                     inWater = false;
@@ -197,6 +198,7 @@ struct CollisionWorld::BuoyancyBody {
   bool& preserveSleep;
   float& restTime;
   float& waterY;
+  float& volume;
   uint64_t& nextSplashStep;
   CollisionBody* wrapper;
   Ragdoll* rig;

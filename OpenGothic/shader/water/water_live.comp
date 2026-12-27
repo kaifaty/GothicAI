@@ -1,0 +1,28 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// The visible water for the physics (physics/livewater.h): the blocks of 8x8 cells it asked for.
+
+#include "water_surface.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D surfaceMap;
+layout(binding = 1) uniform sampler2D surfaceFlowMap;
+layout(binding = 2) uniform sampler2D bedMap;
+layout(binding = 3, std430) readonly  buffer Blocks { ivec2 blocks[]; };
+layout(binding = 4, std430) writeonly buffer Cells  { vec4  cells[]; }; // LiveWater::Cell
+
+void main() {
+  const ivec2 a = (blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy)) & (SurfaceGrid-1);
+  const vec4  s = texelFetch(surfaceMap, a, 0);
+  vec4 cell = vec4(0.0, NoWater, 0.0, 0.0);
+  if(s.y>SurfaceWaterY) {
+    cell.y = s.y;
+    // Where the solver has run dry the level lies on the ground.
+    cell.x = s.x>SurfaceWaterY ? s.x-s.y : min(texelFetch(bedMap, a, 0).r*100.0 - s.y, 0.0);
+    cell.zw = texelFetch(surfaceFlowMap, a, 0).zw;
+    }
+  cells[gl_WorkGroupID.x*64u + gl_LocalInvocationIndex] = cell;
+  }

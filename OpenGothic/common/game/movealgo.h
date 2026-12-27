@@ -155,6 +155,8 @@ class MoveAlgo final {
 
     float   waterDepthKnee()  const;
     float   waterDepthChest() const;
+    // How much of the body is under water [0..1].
+    float   immersion() const;
     float   falldownHeight()  const;
     bool    canFlyOverWater() const;
     bool    canFallByGravity() const;
@@ -272,6 +274,7 @@ class MoveAlgo final {
     struct CacheWater : DynamicWorldTypes::RayWaterResult {
       float x=0, y=0, z=std::numeric_limits<float>::infinity();
       uint64_t streamedEpoch=0;
+      uint32_t liveRevision=0;
       };
     struct GuildCache {
       uint32_t guild          = uint32_t(-1);
