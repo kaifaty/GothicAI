@@ -1659,6 +1659,16 @@ process. Check an existing single-region save with `world-check <ZEN> local`
 at the same approach. The [stage 9](#regional-stage-9) limitations on
 combat and the forced mine crossing still apply.
 
+The two maps retain separate BSP trees and room guilds. The optional
+`regional-rooms` save entry stores ownership on the neighbouring side.
+Earlier paired slots rebuild that side from the game’s room assignments.
+Map markers use the current story region and convert positions to its local
+frame. Returning from a third world uses the destination's scoped start.
+
+Swim queries in neighbouring cells also cast against translated water
+collision. Flow data still comes from the starting map. Test the same lake
+from each starting side before relying on equivalent current behavior.
+
 ## Measurement method
 
  [`load-probe.patch`](load-probe.patch) is not included in `main`. He writes the `[loadprobe]` line to the game log at each loading stage. In the line - stage time, time from the beginning of the session, process memory (`resident`, and on Mac `phys_footprint`, which includes Metal memory), GPU memory and texture (counters number, bytes in format and mipam, load time).

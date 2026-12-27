@@ -348,6 +348,12 @@ void World::disableCollizionZone(CollisionZone& z) {
   wobj().disableCollizionZone(z);
   }
 
+std::string World::portalTarget(const WorldRegions::Region* destination,std::string_view waypoint) const {
+  const bool scoped=hasJoinedPass() && destination && destination!=WorldRegions::find(wname) &&
+                    (waypoint=="START" || waypoint=="TOT");
+  return regionalTarget(waypoint,scoped);
+  }
+
 void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint) {
   if(teleporting())
     return;
@@ -357,10 +363,8 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
     };
   if((hasJoinedPass() && WorldRegions::find(world)) ||
      (!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower))) {
-    const auto* destination=WorldRegions::find(world);
-    const bool scoped=hasJoinedPass() && destination && destination!=WorldRegions::find(wname) &&
-                      (wayPoint=="START" || wayPoint=="TOT");
-    if(const auto* to=findPoint(regionalTarget(wayPoint,scoped),!scoped))
+    const auto target=portalTarget(WorldRegions::find(world),wayPoint);
+    if(const auto* to=findPoint(target,target==wayPoint))
       teleportPlayer(*to);
     else
       Tempest::Log::e("Unknown portal destination: ",wayPoint);

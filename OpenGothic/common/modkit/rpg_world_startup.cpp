@@ -52,6 +52,27 @@ bool guildConditionPasses(std::string_view cond, int32_t heroGuild) noexcept {
     }
   }
 
+size_t assignRooms(World& world, const WorldDef* wdef, bool neighbour, const RpgWorldStartup::FlagReaderFn& readFlag) {
+  size_t applied = 0;
+  if(wdef != nullptr) {
+    for(const auto& rg : wdef->roomGuilds) {
+      std::string_view label = rg.label;
+      int32_t guild = rg.guild;
+      if(!rg.conditionFlag.empty() && readFlag) {
+        if(readFlag(rg.conditionFlag) != rg.expectedValue) {
+          label = rg.otherwiseLabel;
+          guild = rg.otherwiseGuild;
+          }
+        }
+      if(!label.empty()) {
+        world.assignRoomToGuild(label, guild, neighbour);
+        ++applied;
+        }
+      }
+    }
+  return applied;
+  }
+
 void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& reg,
                  std::string_view worldName, bool firstTime, StartupFloor* floor,
                  const RpgWorldStartup::FlagReaderFn& readFlag, int32_t currentChapter,
@@ -254,21 +275,8 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
     }
 
   // 4. Room guild assignments & mob routines (run on every world enter / INIT_*)
+  res.appliedRooms += assignRooms(world,wdef,neighbour!=nullptr,readFlag);
   if(!neighbour && wdef != nullptr) {
-    for(const auto& rg : wdef->roomGuilds) {
-      std::string_view label = rg.label;
-      int32_t guild = rg.guild;
-      if(!rg.conditionFlag.empty() && readFlag) {
-        if(readFlag(rg.conditionFlag) != rg.expectedValue) {
-          label = rg.otherwiseLabel;
-          guild = rg.otherwiseGuild;
-          }
-        }
-      if(!label.empty()) {
-        world.assignRoomToGuild(label, guild);
-        ++res.appliedRooms;
-        }
-      }
     for(const auto& mr : wdef->mobRoutines) {
       if(mr.name.empty())
         continue;
@@ -325,14 +333,19 @@ WorldStartupResult RpgWorldStartup::run(World& world, const ContentRegistry& reg
   startRegion(res,world,reg,worldName,firstTime,floor,readFlag,currentChapter,heroGuild,nullptr);
   // A save already owns the combined population. Keep one clock, one global
   // startup and one world-enter hook even when both sets of NPCs are present.
-  if(firstTime && world.hasJoinedPass()) {
+  if(world.hasJoinedPass()) {
     const auto* active=WorldRegions::find(world.name());
     if(!active)
       throw std::runtime_error("Regional startup requires a known starting world");
     const auto& other=WorldRegions::neighbour(*active);
-    startRegion(res,world,reg,other.world,true,floor,readFlag,currentChapter,heroGuild,&other);
+    startRegion(res,world,reg,other.world,firstTime,floor,readFlag,currentChapter,heroGuild,&other);
     }
   return res;
+  }
+
+void RpgWorldStartup::restoreNeighbourRooms(World& world, const FlagReaderFn& readFlag) {
+  const auto& other=WorldRegions::neighbour(*WorldRegions::find(world.name()));
+  assignRooms(world,world.contentRegistry().findWorldByFile(other.world),true,readFlag);
   }
 
 void RpgWorldStartup::applyOverrides(World& world, WorldStartupResult& result) {

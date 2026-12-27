@@ -201,6 +201,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
     bool                 inNeighbour() const { return storyInNeighbour; }
     bool                 enterRegion(bool neighbour);
+    std::string          portalTarget(const WorldRegions::Region* destination, std::string_view waypoint) const;
     std::string          regionalTarget(std::string_view target, bool neighbour) const;
     ChunkResidency*      chunkResidency() const { return residency.get(); }
     void                 adoptComponentThread();
@@ -357,7 +358,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     GameSession&         gameSession() const { return game; }
 
     void                 assignRoomToGuild(std::string_view room, int32_t guildId);
+    void                 assignRoomToGuild(std::string_view room, int32_t guildId, bool neighbour);
     int32_t              guildOfRoom(const Tempest::Vec3& pos);
+    int32_t              guildOfRoom(std::string_view portalName,const Tempest::Vec3& pos);
     int32_t              guildOfRoom(std::string_view portalName);
 
     void                 runEffect(Effect&& e);
@@ -574,8 +577,13 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       std::vector<std::uint64_t>          leaf_node_indices;
       std::vector<BspSector>              sectorsData;
       std::vector<uint32_t>               leafNodeToSector;
-      } bsp;
-    PortalRooms::Volumes                  windRooms;
+      PortalRooms::Volumes                windRooms;
+      void init(WorldData::Data& data);
+      void buildBspSectorLookup();
+      std::string_view roomAt(const Tempest::Vec3& p) const;
+      std::string_view roomAt(const asset::BspNode& node) const;
+      BspSector* portalAt(std::string_view tag);
+      } bsp, neighbourBsp;
 
     Npc*                                  npcPlayer=nullptr;
 
@@ -665,9 +673,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     modkit::IdGenerator                   fallbackModIds;
     mutable std::unique_ptr<modkit::ContentRegistry> fallbackRegistry;
 
-    void         buildBspSectorLookup();
-    auto         roomAt(const asset::BspNode &node) -> std::string_view;
-    auto         portalAt(std::string_view tag) -> BspSector*;
+    void         buildBspSectorLookup() { bsp.buildBspSectorLookup(); }
+    auto         roomAt(const asset::BspNode &node) -> std::string_view { return bsp.roomAt(node); }
+    bool         inNeighbour(const Tempest::Vec3& pos) const;
+    int32_t      portalGuild(std::string_view portalName, bool neighbour);
 
     void         initScripts(bool firstTime);
     void         tickSpellFields(uint64_t dt);

@@ -122,7 +122,6 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       LoadProbe::mark("world_read_total",LoadProbe::msSince(loadStarted));
     residency = ChunkResidency::create(chunks);
     loadProgress(20);
-    windRooms.reset(world.bsp.mode,std::move(world.rooms));
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
     // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
@@ -226,14 +225,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
 
     loadProgress(30);
 
-    {
-      bsp.nodes             = std::move(world.bsp.nodes);
-      bsp.sectors           = std::move(world.bsp.sectors);
-      bsp.leaf_node_indices = std::move(world.bsp.leaf_node_indices);
-      bsp.sectorsData.resize(bsp.sectors.size());
-      buildBspSectorLookup();
-      world.bsp  = asset::BspTree();
-    }
+    bsp.init(world);
+    world.bsp=asset::BspTree();
     loadProgress(50);
 
     auto probeT = LoadProbe::now();
@@ -326,7 +319,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(adjacent) {
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
       other=std::make_shared<WorldEntities::Catalogue>(WorldEntities::Catalogue::open(dir/"entities",readWorldChunkManifest(dir)));
-      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms);
+      WorldData::Data rooms;
+      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms);
+      neighbourBsp.init(rooms);
       }
     wmatrix.reset(new WayMatrix(*this, *world.waynet));
     if(LoadProbe::enabled())
@@ -689,17 +684,21 @@ void World::load(Serialize &fin) {
   fin.setContext(this);
   fin.setEntry("worlds/",wname,"/world");
 
-  uint32_t sz=0;
-  fin.read(sz);
-  std::string tag;
-  for(size_t i=0;i<sz;++i) {
-    int32_t guild=GuildNone;
-    fin.read(tag,guild);
-    if(auto p = portalAt(tag))
-      p->guild = guild;
-    }
-
+  const auto loadRooms=[&](BspTreeState& tree) {
+    uint32_t sz=0;
+    fin.read(sz);
+    std::string tag;
+    for(size_t i=0;i<sz;++i) {
+      int32_t guild=GuildNone;
+      fin.read(tag,guild);
+      if(auto p=tree.portalAt(tag))
+        p->guild=guild;
+      }
+    };
+  loadRooms(bsp);
   if(hasJoinedPass()) {
+    if(fin.setEntry("worlds/",wname,"/regional-rooms"))
+      loadRooms(neighbourBsp);
     const auto saved=RegionalSave::read(fin,*WorldRegions::find(wname));
     if(saved.pair!=passages)
       throw std::runtime_error("Regional save does not match the loaded terrain pair");
@@ -750,9 +749,15 @@ void World::save(Serialize &fout) {
   fout.setContext(this);
   fout.setEntry("worlds/",wname,"/world");
 
-  fout.write(uint32_t(bsp.sectorsData.size()));
-  for(size_t i=0;i<bsp.sectorsData.size();++i) {
-    fout.write(bsp.sectors[i].name,bsp.sectorsData[i].guild);
+  const auto saveRooms=[&](const BspTreeState& tree) {
+    fout.write(uint32_t(tree.sectorsData.size()));
+    for(size_t i=0;i<tree.sectorsData.size();++i)
+      fout.write(tree.sectors[i].name,tree.sectorsData[i].guild);
+    };
+  saveRooms(bsp);
+  if(hasJoinedPass()) {
+    fout.setEntry("worlds/",wname,"/regional-rooms");
+    saveRooms(neighbourBsp);
     }
 
   wobj().save(fout);

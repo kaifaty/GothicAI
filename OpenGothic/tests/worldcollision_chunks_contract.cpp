@@ -596,6 +596,7 @@ void pageOwnership(CookedSet set,const asset::WorldMesh& input) {
   auto pair=std::make_shared<CollisionPages>(pages);
   pair->attach(CollisionPages::open(adjacent),{-175,140,-30});
   const auto remote=pair->read(pair->select(std::array{ChunkId{-1,-1}}));
+  require(!pages.neighbourCovers(-275,-30) && pair->neighbourCovers(-275,-30),"translated neighbour coverage missing");
   require(remote.triangles==std::vector<uint32_t>{6,7} && remote.vertices.front()==9 &&
           remote.mesh.vertices.front()==asset::Vec3{-275,150,-30} &&
           remote.mesh.polygons.material_indices.front()==m.materials.size(),"translated page IDs or coordinates lost");

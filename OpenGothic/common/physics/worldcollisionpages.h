@@ -40,6 +40,14 @@ class CollisionPages final {
     bool fromNeighbour(uint32_t face) const {
       return face>=secondary.firstFace && face<triangleCount;
       }
+    bool neighbourCovers(float x,float z) const {
+      if(secondary.firstBlock==UINT32_MAX)
+        return false;
+      const auto cell=ChunkId::fromPosition(x,z);
+      const auto it=coverage.find({cell.x,cell.z});
+      // attach() appends translated blocks after all primary blocks in each cell.
+      return it!=coverage.end() && it->second.back()>=secondary.firstBlock;
+      }
     std::span<const Block> blocks() const { return entries; }
     const asset::Aabb& bounds() const { return worldBounds; }
     uint64_t catalogueBytes() const { return metadataBytes; }

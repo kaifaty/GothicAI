@@ -339,7 +339,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(wrld == nullptr || wrld->player() == nullptr)
       return int(kGilNone);
-    return int(wrld->guildOfRoom(wrld->player()->portalName()));
+    return int(wrld->guildOfRoom(wrld->player()->portalName(),wrld->player()->position()));
     });
   bindExt("wld_getformerplayerportalguild", [this]() {
     auto* wrld = activeWorld();
@@ -862,13 +862,14 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
   bindExt("npc_getportalguild", [this](ActorPtr ref) {
     auto* wrld = activeWorld();
     auto* npc  = resolveNpc(ref);
-    return (wrld != nullptr && npc != nullptr) ? int(wrld->guildOfRoom(npc->portalName())) : int(kGilNone);
+    return (wrld != nullptr && npc != nullptr) ? int(wrld->guildOfRoom(npc->portalName(),npc->position())) : int(kGilNone);
     });
   bindExt("npc_isinplayersroom", [this](ActorPtr ref) {
     auto* wrld = activeWorld();
     auto* npc  = resolveNpc(ref);
     auto* pl   = wrld != nullptr ? wrld->player() : nullptr;
-    return npc != nullptr && pl != nullptr && pl->portalName() == npc->portalName();
+    return npc != nullptr && pl != nullptr && pl->portalName() == npc->portalName() &&
+           wrld->storyWorldAt(pl->position()) == wrld->storyWorldAt(npc->position());
     });
   bindExt("npc_getreadiedweapon", [this](ActorPtr ref) -> ItemPtr {
     auto* npc = resolveNpc(ref);

@@ -66,7 +66,8 @@ class WorldRegions final {
     // Extend the local waynet before WayMatrix takes its snapshot.
     std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
         const Region& active,WorldData::Data& local,Passages passages,
-        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms) const;
+        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+        WorldData::Data* rooms=nullptr) const;
     static Passages passages(const ChunkTable& active,const ChunkTable& neighbour);
     // All source grid tiles overlapping the shared half-open 64 m cell.
     // These are ownership addresses, not bounds on individual triangles.

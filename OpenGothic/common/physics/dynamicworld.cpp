@@ -415,7 +415,8 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
   }
 
 bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
-  return waterMap==nullptr || waterMap->mayMeet(x,z,minY);
+  const auto* terrain=world->terrainQueries();
+  return waterMap==nullptr || waterMap->mayMeet(x,z,minY) || (terrain && terrain->neighbourCovers(x,z));
   }
 
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask) const {
@@ -424,7 +425,8 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
   ret.hasCol = false;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
   const auto to    = Tempest::Vec3(from.x,from.y+worldHeight,from.z);
-  if(const auto* terrain=world->terrainQueries())
+  const auto* terrain=world->terrainQueries();
+  if(terrain)
     terrain->requireReady(sFrom,to);
   // The river alternates between paired triangles and single-sided water. A query from below must also see
   // the latter, even at the fork.
@@ -432,9 +434,13 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
   std::optional<float> level;
   if(waterMap!=nullptr)
     level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
-  // A scene built straight from a mesh or from collision pages has no world record: ask its water body.
-  else if(const auto hit = world->rayCast(sFrom,to,waterMask,backfaces); hit.hasHit)
-    level = hit.point.y;
+  // Only the primary region has a WaterMap. The collision surface includes translated
+  // water too. In overlapping cells keep the first surface reached from below.
+  if(!waterMap || (terrain && terrain->neighbourCovers(from.x,from.z))) {
+    const auto hit=world->rayCast(sFrom,to,waterMask,backfaces);
+    if(hit.hasHit && (!level || hit.point.y<*level))
+      level = hit.point.y;
+    }
 
   if(level) {
     const float waterY = *level;

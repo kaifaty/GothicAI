@@ -21,20 +21,40 @@
 #include <utility>
 #include <vector>
 
+void World::BspTreeState::init(WorldData::Data& data) {
+  windRooms.reset(data.bsp.mode,std::move(data.rooms));
+  nodes=std::move(data.bsp.nodes);
+  sectors=std::move(data.bsp.sectors);
+  leaf_node_indices=std::move(data.bsp.leaf_node_indices);
+  sectorsData.resize(sectors.size());
+  buildBspSectorLookup();
+  }
+
+bool World::inNeighbour(const Tempest::Vec3& pos) const {
+  return hasJoinedPass() && WorldRegions::find(storyWorldAt(pos))!=WorldRegions::find(wname);
+  }
+
 std::string_view World::roomAt(const Tempest::Vec3& p) {
-  if(bsp.nodes.empty())
+  if(!inNeighbour(p))
+    return bsp.roomAt(p);
+  const auto& home=*WorldRegions::find(wname);
+  return neighbourBsp.roomAt(WorldRegions::neighbour(home).toLocal(home.toGlobal(p)));
+  }
+
+std::string_view World::BspTreeState::roomAt(const Tempest::Vec3& p) const {
+  if(nodes.empty())
     return "";
 
-  const auto* node=&bsp.nodes[0];
+  const auto* node=&nodes[0];
 
   while(true) {
     const auto v    = node->plane;
     float        sgn  = v.x*p.x + v.y*p.y + v.z*p.z - v.w;
     uint32_t     next = (sgn>0) ? uint32_t(node->front_index) : uint32_t(node->back_index);
-    if(next>=bsp.nodes.size())
+    if(next>=nodes.size())
       break;
 
-    node = &bsp.nodes[next];
+    node = &nodes[next];
     }
 
   if(node->bbox.min.x <= p.x && p.x <node->bbox.max.x &&
@@ -46,38 +66,41 @@ std::string_view World::roomAt(const Tempest::Vec3& p) {
   return "";
   }
 
-void World::buildBspSectorLookup() {
-  bsp.leafNodeToSector.assign(bsp.nodes.size(), BspTreeState::InvalidSector);
-  if(bsp.sectors.size() >= size_t(BspTreeState::AmbiguousSector))
+void World::BspTreeState::buildBspSectorLookup() {
+  leafNodeToSector.assign(nodes.size(), BspTreeState::InvalidSector);
+  if(sectors.size() >= size_t(BspTreeState::AmbiguousSector))
     throw std::runtime_error("BSP sector count exceeds lookup sentinel capacity");
-  for(size_t s = 0; s < bsp.sectors.size(); ++s) {
-    for(const uint32_t r : bsp.sectors[s].node_indices) {
-      if(r >= bsp.leaf_node_indices.size())
+  for(size_t s = 0; s < sectors.size(); ++s) {
+    for(const uint32_t r : sectors[s].node_indices) {
+      if(r >= leaf_node_indices.size())
         continue;
-      const uint64_t idx = bsp.leaf_node_indices[r];
-      if(idx >= bsp.nodes.size())
+      const uint64_t idx = leaf_node_indices[r];
+      if(idx >= nodes.size())
         continue;
-      uint32_t& slot = bsp.leafNodeToSector[size_t(idx)];
+      uint32_t& slot = leafNodeToSector[size_t(idx)];
       slot = (slot == BspTreeState::InvalidSector) ? uint32_t(s) : BspTreeState::AmbiguousSector;
       }
     }
   }
 
-std::string_view World::roomAt(const asset::BspNode& node) {
-  if(bsp.nodes.empty() || bsp.leafNodeToSector.size() != bsp.nodes.size())
+std::string_view World::BspTreeState::roomAt(const asset::BspNode& node) const {
+  if(nodes.empty() || leafNodeToSector.size() != nodes.size())
     return "";
-  const uintptr_t base = reinterpret_cast<uintptr_t>(bsp.nodes.data());
-  const uintptr_t end  = reinterpret_cast<uintptr_t>(bsp.nodes.data() + bsp.nodes.size());
+  const uintptr_t base = reinterpret_cast<uintptr_t>(nodes.data());
+  const uintptr_t end  = reinterpret_cast<uintptr_t>(nodes.data() + nodes.size());
   const uintptr_t ptr  = reinterpret_cast<uintptr_t>(&node);
   if(ptr < base || ptr >= end || (ptr - base) % sizeof(asset::BspNode) != 0)
     return "";
   const size_t   id        = size_t(ptr - base) / sizeof(asset::BspNode);
-  const uint32_t sectorIdx = bsp.leafNodeToSector[id];
-  return sectorIdx < bsp.sectors.size() ? std::string_view(bsp.sectors[sectorIdx].name) : std::string_view("");
+  const uint32_t sectorIdx = leafNodeToSector[id];
+  return sectorIdx < sectors.size() ? std::string_view(sectors[sectorIdx].name) : std::string_view("");
   }
 
 bool World::isIndoor(const Tempest::Vec3& point) const {
-  return windRooms.isIndoor(point);
+  if(!inNeighbour(point))
+    return bsp.windRooms.isIndoor(point);
+  const auto& home=*WorldRegions::find(wname);
+  return neighbourBsp.windRooms.isIndoor(WorldRegions::neighbour(home).toLocal(home.toGlobal(point)));
   }
 
 auto World::bspBounds() const -> std::pair<Tempest::Vec3,Tempest::Vec3> {
@@ -87,13 +110,13 @@ auto World::bspBounds() const -> std::pair<Tempest::Vec3,Tempest::Vec3> {
   return {Tempest::Vec3(b.min.x,b.min.y,b.min.z),Tempest::Vec3(b.max.x,b.max.y,b.max.z)};
   }
 
-World::BspSector* World::portalAt(std::string_view tag) {
+World::BspSector* World::BspTreeState::portalAt(std::string_view tag) {
   if(tag.empty())
     return nullptr;
 
-  for(size_t i=0;i<bsp.sectors.size();++i)
-    if(bsp.sectors[i].name==tag)
-      return &bsp.sectorsData[i];
+  for(size_t i=0;i<sectors.size();++i)
+    if(sectors[i].name==tag)
+      return &sectorsData[i];
   return nullptr;
   }
 
@@ -295,11 +318,15 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
   }
 
 void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
+  assignRoomToGuild(r,guildId,storyInNeighbour);
+  }
+
+void World::assignRoomToGuild(std::string_view r,int32_t guildId,bool neighbour) {
   auto room = std::string(r);
   for(auto& i:room)
     i = GothicText::asciiUpper(i);
 
-  if(auto rx=portalAt(room)){
+  if(auto rx=(neighbour ? neighbourBsp : bsp).portalAt(room)){
     rx->guild=guildId;
     return;
     }
@@ -309,7 +336,7 @@ void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
 
 int32_t World::guildOfRoom(const Tempest::Vec3& pos) {
   std::string_view tg = roomAt(pos);
-  if(auto room=portalAt(tg)) {
+  if(auto room=(inNeighbour(pos) ? neighbourBsp : bsp).portalAt(tg)) {
     if(room->guild==int32_t(guildTraits().publicGuild)) //FIXME: proper portal implementation
       return room->guild;
     }
@@ -317,9 +344,21 @@ int32_t World::guildOfRoom(const Tempest::Vec3& pos) {
   }
 
 int32_t World::guildOfRoom(std::string_view portalName) {
+  return portalGuild(portalName,storyInNeighbour);
+  }
+
+int32_t World::guildOfRoom(std::string_view portalName,const Tempest::Vec3& pos) {
+  return portalGuild(portalName,inNeighbour(pos));
+  }
+
+int32_t World::portalGuild(std::string_view portalName,bool neighbour) {
   size_t b = portalName.find(':');
-  if(b==std::string::npos)
+  if(b==std::string::npos) {
+    // BSP fallback returns the bare sector instead of a material name.
+    if(auto* sector=(neighbour ? neighbourBsp : bsp).portalAt(portalName))
+      return sector->guild;
     return -1;
+    }
   b++;
 
   size_t e=portalName.find('_');
@@ -328,10 +367,7 @@ int32_t World::guildOfRoom(std::string_view portalName) {
 
   auto name = portalName.substr(b,e-b);
 
-  for(size_t i=0;i<bsp.sectors.size();++i) {
-    auto& s = bsp.sectors[i].name;
-    if(s==name)
-      return bsp.sectorsData[i].guild;
-    }
+  if(auto* sector=(neighbour ? neighbourBsp : bsp).portalAt(name))
+    return sector->guild;
   return int32_t(guildTraits().none);
   }

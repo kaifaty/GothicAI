@@ -351,7 +351,8 @@ void connectPassages(asset::WayNet& net,const WorldRegions::Region& active,bool 
 
 std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourObjects(
     const Region& active,WorldData::Data& local,Passages passages,
-    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms) const {
+    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+    WorldData::Data* rooms) const {
   using namespace WorldEntities;
   const auto& other=neighbour(active);
   const auto shift=other.origin-active.origin;
@@ -361,6 +362,11 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
   const auto meshes=Resources::meshReplacementFiles();
   const auto manifest=readWorldChunkManifest(dir);
   applyWorldLayers(data,manifest.source,dir,edits,&meshes);
+
+  if(rooms) {
+    rooms->bsp=std::move(data.bsp);
+    rooms->rooms=std::move(data.rooms);
+    }
 
   // The scene stores the role. The component blocks distinguish free points
   // from player starts, one-shot effects from ambience and external exits.

@@ -39,6 +39,22 @@
 
 using namespace Tempest;
 
+static modkit::RpgWorldStartup::FlagReaderFn startupFlags(const modkit::ModStateStore& store) {
+  return [&store](std::string_view key) -> int32_t {
+    std::string storyKey(modkit::RpgStoryRuntime::FlagPrefix);
+    storyKey.append(key);
+    if(store.get(modkit::RpgStoryRuntime::StoryNamespace, storyKey).has_value())
+      return modkit::RpgStoryRuntime::flag(store, key);
+    if(auto v = store.get("base_gothic", std::string(key))) {
+      if(const auto* iv = std::get_if<int64_t>(&*v))
+        return int32_t(*iv);
+      if(const auto* bv = std::get_if<bool>(&*v))
+        return *bv ? 1 : 0;
+      }
+    return 0;
+    };
+  }
+
 static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const World* wrld) {
   DocumentMenu::Show doc;
   doc.pages.resize(spec.pages.size());
@@ -63,15 +79,8 @@ static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const W
       }
     }
   if(spec.isMap) {
-    if(!spec.level.empty() && wrld != nullptr) {
-      std::string lvl = spec.level;
-      const size_t bg = lvl.rfind('\\');
-      if(bg != std::string::npos)
-        lvl = lvl.substr(bg + 1);
-      for(char& ch : lvl)
-        ch = GothicText::asciiLower(ch);
-      doc.showPlayer = (wrld->name() == lvl);
-      }
+    if(!spec.level.empty() && wrld != nullptr)
+      doc.showPlayer = DocumentMenu::matchesLevel(*wrld,spec.level);
     doc.wbounds = Tempest::Rect(spec.levelCoords[0], spec.levelCoords[1],
                                 spec.levelCoords[2] - spec.levelCoords[0],
                                 spec.levelCoords[3] - spec.levelCoords[1]);
@@ -379,6 +388,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
       Gothic::inst().setLoadingProgress(int(v*0.55));
       },paired)));
     wrld->load(fin);
+    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
+      modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
     }
 
   Gothic::inst().setLoadingProgress(70);
@@ -1036,10 +1047,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   if(LoadProbe::enabled())
     LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storage.size()));
 
-  if(1) {
-    // put hero to world
-    hdata.putToWorld(*game->wrld,wayPoint);
-    }
+  // Hero placement uses the frame's waypoint namespace. Entry scripts keep the original name.
+  hdata.putToWorld(*wrld,wrld->portalTarget(destination,wayPoint));
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
@@ -1278,21 +1287,8 @@ void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bo
       mr->startupFloor().begin(wrld.get());
     const int32_t chapter   = mr->storyChapterValue();
     const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
-    auto flagReader = [this](std::string_view key) -> int32_t {
-      std::string storyKey(modkit::RpgStoryRuntime::FlagPrefix);
-      storyKey.append(key);
-      if(modRuntime.stateStore().get(modkit::RpgStoryRuntime::StoryNamespace, storyKey).has_value())
-        return modkit::RpgStoryRuntime::flag(modRuntime.stateStore(), key);
-      if(auto v = modRuntime.stateStore().get("base_gothic", std::string(key))) {
-        if(const auto* iv = std::get_if<int64_t>(&*v))
-          return int32_t(*iv);
-        if(const auto* bv = std::get_if<bool>(&*v))
-          return *bv ? 1 : 0;
-        }
-      return 0;
-      };
     auto res = modkit::RpgWorldStartup::run(
-      *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
+      *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), startupFlags(modRuntime.stateStore()), chapter, heroGuild);
     auto* sp = mr->storyPrograms();
     if(sp != nullptr && sp->isLoaded())
       sp->initNpcGlobals();
