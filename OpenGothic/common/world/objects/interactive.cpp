@@ -837,11 +837,12 @@ Inventory& Interactive::inventory() {
 const Inventory& Interactive::inventory() const {
   if(containerLock)
     return containerLock->invent;
-  static const Inventory empty = [] {
-    Inventory inv;
-    (void)inv.iterator(Inventory::T_Inventory);
-    return inv;
+  static const Inventory empty;
+  static const bool sortedInit = [] {
+    (void)empty.iterator(Inventory::T_Inventory);
+    return true;
     }();
+  (void)sortedInit;
   return empty;
   }
 
