@@ -188,7 +188,7 @@ The remote lock/queue wait defaults to 120 seconds in `auto`
 (`RYZEN_LOCK_WAIT`). `BENCH_HOST=dev-ubuntu` and `BENCH_HOST=ryzen` require that host, default to a
 900-second wait and never fall back; `BENCH_HOST=local` runs on this machine. `DEV_UBUNTU_HOST`
 overrides the dev-ubuntu SSH alias (default `dev-ubuntu`); dispatch uses
-`RYZEN_HOST="$DEV_UBUNTU_HOST" scripts/ryzen.sh bench`. On dev-ubuntu an offscreen game uses 640×480 at 5 FPS. A windowed scenario with
+`RYZEN_HOST="$DEV_UBUNTU_HOST" scripts/ryzen.sh bench`. On dev-ubuntu an offscreen game uses 640×480 with the [runner’s configured FPS limit](../../docs/compute.md#shared-client-queue). A windowed scenario with
 `BENCH_HOST=dev-ubuntu`, without `TEMPEST_OFFSCREEN=1`, exits with code 2: `окна на dev-ubuntu нет`.
 `KEEP=1`, a VideoToolbox encoder, a custom `GOTHIC_DIR` or other Mac-only game paths require local
 execution (`auto` falls back, an explicit remote host exits with code 2).

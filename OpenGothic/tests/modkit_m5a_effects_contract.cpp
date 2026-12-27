@@ -41,6 +41,7 @@
 #include "modkit/rpg_effects.h"
 #include "modkit/worldadapter.h"
 #include "physics/dynamicworld.h"
+#include "physics/collisionworld.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"

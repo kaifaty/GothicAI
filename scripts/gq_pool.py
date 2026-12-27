@@ -111,7 +111,10 @@ def priority(job):
     return job["class"] != "quiet", job["order"]
 
 
-def fits(request, limits):
+def fits(request, state):
+    limits = state["limits"]
+    if state["profile"] == "dev-ubuntu" and request["gpu_mem"] and not limits.get("offscreen_fps"):
+        return False
     return (request["threads"] <= limits["threads"] and request["mem"] <= limits["mem"]
             and request["gpu_mem"] <= limits.get("gpu_mem", math.inf)
             and (request["class"] != "quiet" or limits["quiet"]))
@@ -124,12 +127,12 @@ def choose(request, states, others):
         if profile not in request["profiles"]:
             continue
         limits = state["limits"]
-        if state["disk"] < limits["min_disk"] or not fits(request, limits):
+        if state["disk"] < limits["min_disk"] or not fits(request, state):
             continue
         # Both Ryzen aliases refer to one physical machine.
         machine = state["machine"]
         reserved = [j for j in others if j.get("machine") == machine]
-        pending = [j for j in others if "machine" not in j and profile in j["profiles"] and fits(j, limits)]
+        pending = [j for j in others if "machine" not in j and profile in j["profiles"] and fits(j, state)]
         if any(priority(j) < priority(request) for j in pending):
             continue
         jobs = state["jobs"]
@@ -183,7 +186,7 @@ def dispatch(request, wait, launch):
             if not compatible:
                 print("gq: no compatible runner online", file=sys.stderr)
                 return 76
-            if not any(fits(request, s["limits"]) for s in compatible):
+            if not any(fits(request, s) for s in compatible):
                 raise ValueError("Job exceeds available pool capacity")
             with locked(root):
                 host = choose(request, states, tickets(root, Path(stream.name)))
@@ -315,7 +318,7 @@ def bench(argv):
     window = any(os.environ.get(k) == "1" for k in ("RYZEN_BENCH_WINDOW", "OPENGOTHIC_BENCH_VISIBLE"))
     shared = (kind == "batch" and not window and not os.environ.get("RYZEN_BENCH_ARCHIVE")
               and (headless or (os.environ.get("TEMPEST_WINDOW_SIZE", "640x480") == "640x480"
-                   and os.environ.get("TEMPEST_OFFSCREEN_FPS", "5") == "5"
+                   and "TEMPEST_OFFSCREEN_FPS" not in os.environ
                    and os.environ.get("TEMPEST_OFFSCREEN", "1") == "1")))
     root = os.environ.get("RYZEN_SOURCE_ROOT") or scripts.parent
     head = trusted_head(root) if shared else None
@@ -342,7 +345,7 @@ def bench(argv):
             env["GQ_BENCH_HEAD"] = head
             env["DEV_UBUNTU_HOST"] = host
             if not headless:
-                env.update(TEMPEST_OFFSCREEN="1", TEMPEST_WINDOW_SIZE="640x480", TEMPEST_OFFSCREEN_FPS="5")
+                env.update(TEMPEST_OFFSCREEN="1", TEMPEST_WINDOW_SIZE="640x480")
         child = subprocess.Popen([str(scripts / "bench.sh"), *argv], env=env, start_new_session=True)
 
         def stop(signum, _frame):

@@ -4,6 +4,7 @@
 #include "game/physicssave.h"
 #include "game/serialize.h"
 #include "loadprobe.h"
+#include "physics/collisionworld.h"
 #include "physics/placedcensuscache.h"
 #include "resources.h"
 #include "settings.h"

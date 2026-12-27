@@ -346,6 +346,10 @@ void TerrainQueries::releaseStartup() {
   bootstrap=false;
   }
 
+PhysicsDemand& DynamicWorld::demand() const {
+  return world->demand;
+  }
+
 DynamicWorld::~DynamicWorld(){
   // The terrain worker borrows the immutable cloth input owned by this scene.
   if(auto* terrain=world->terrainQueries(); terrain && terrain->window())

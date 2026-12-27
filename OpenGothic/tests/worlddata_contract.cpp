@@ -22,6 +22,7 @@
 #include "world/triggers/touchdamage.h"
 #include "world/triggers/earthquake.h"
 #include "world/world.h"
+#include "world/waymatrix.h"
 #include "world/entitysimulation.h"
 #include "world/triggers/movetrigger.h"
 #include "world/triggers/cscamera.h"
