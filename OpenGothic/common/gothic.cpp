@@ -43,6 +43,7 @@
 
 #include "utils/fileutil.h"
 #include "utils/inifile.h"
+#include "utils/workers.h"
 
 #include "commandline.h"
 #include "mainwindow.h"
