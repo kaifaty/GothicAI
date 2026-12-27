@@ -357,11 +357,19 @@ class Gothic final : public GameServices, public GameHost {
     std::vector<std::unique_ptr<ParticlesDefinitions>> retiredParticleDef;
     std::vector<std::unique_ptr<MusicDefinitions>>     retiredMusic;
 
+    struct TransparentStringHash final {
+      using is_transparent = void;
+      size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+      size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+      size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
+      };
+    using SoundFxMap = std::unordered_map<std::string,SoundFx,TransparentStringHash,std::equal_to<>>;
+
     std::mutex                              syncSnd;
     std::unique_ptr<Tempest::SoundDevice>    sndDev;
     SoundFx::Cache                         soundBuffers;
-    std::unordered_map<std::string,SoundFx> sndFxCache;
-    std::unordered_map<std::string,SoundFx> sndWavCache;
+    SoundFxMap                              sndFxCache;
+    SoundFxMap                              sndWavCache;
     std::vector<Tempest::SoundEffect>       sndStorage;
 
     std::vector<std::unique_ptr<DocumentMenu::Show>> documents;
