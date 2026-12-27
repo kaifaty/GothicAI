@@ -308,6 +308,7 @@ struct SocialConfig {
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
   std::unordered_map<std::string,uint8_t> farmingSkill, tradeSkill;
+  bool    supplyOrders = false, foodReserve = false;
   bool    households       = false;
   bool    privateHiring    = false;   // strict harvest contracts and career changes
   bool    economicMemory   = false;    // strict local observations and planning
@@ -340,6 +341,13 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t orderPosted=0, orderFilled=0, orderExpired=0, orderCancelled=0;
+  int64_t orderLocked=0, orderRefund=0, orderPaid=0, orderUnfunded=0;
+  int64_t orderNoRoute=0, orderIdle=0, orderPartial=0;
+  int64_t reserveIn=0, reserveOut=0, reserveLost=0, reserveStolen=0;
+  int64_t shortageAt=0, detectedAt=0, deliveredAt=0, restoredAt=0;
+  int64_t postedAt=0, departedAt=0; // latest attempt
+  int64_t paidOrderAt=0, paidHireAt=0, paidWalkAt=0, paidRecoveryAt=0; // first payment
   int64_t homeFoodIn=0, homeFoodOut=0, homeGoldIn=0, homeGoldOut=0;
   int64_t homeJoined=0, homeLeft=0, homeWork=0;
   int64_t jobOffers=0, jobStarted=0, jobDone=0, jobLapsed=0, jobRejected=0;
@@ -367,14 +375,14 @@ struct SocialFlows {
   int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
 
   int64_t goldDelta() const {
-    return homeGoldIn-homeGoldOut+jobCoinIn-jobCoinOut+peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
+    return orderRefund-orderLocked+orderPaid+homeGoldIn-homeGoldOut+jobCoinIn-jobCoinOut+peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
            goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
     }
   int64_t foodDelta() const {
     return homeFoodIn-homeFoodOut+jobFoodIn-jobFoodOut+foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
     }
   int64_t goodsDelta() const { return goodsMade+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
-  int64_t shopDelta() const { return 2*(goodsReceived-toolsReceived)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
+  int64_t shopDelta() const { return reserveOut-reserveIn+2*(goodsReceived-toolsReceived)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
   int64_t treasuryDelta(bool strict) const { return tax-shiftPay-clearing-(strict ? workPay+publicReward : 0); }
   };
 
@@ -414,6 +422,12 @@ struct Career {
   uint8_t experience = 0, missed = 0;
   };
 
+struct SupplyOrder {
+  Time deadline = 0;
+  int32_t wage = 0;
+  uint8_t remaining = 0, reserve = 0;
+  };
+
 struct PrivateJob {
   uint32_t employer = 0;
   int32_t wage = 0; // zero denotes one personal ration
@@ -445,6 +459,7 @@ struct SocialState {
     return int64_t(gold[npc])+(home ? home->gold : 0);
     }
   std::vector<Career> careers;
+  std::map<uint32_t,SupplyOrder> supply; // shop -> reserved wages and emergency food
   std::map<uint32_t,PrivateJob> privateJobs; // worker slot -> accepted harvest order
   std::map<uint32_t,uint32_t> hiredWorker; // employer -> worker, rebuilt on load
   // --- Hot SoA arrays (19 bytes/resident -> total hot State ~172 B <= 200 B) ---

@@ -25,6 +25,23 @@ struct HomeTotals {
     }
   };
 
+struct SupplyTotals {
+  int64_t escrow=0, food=0;
+
+  explicit SupplyTotals(const SocialState& s, uint32_t retailer=NoNpc) {
+    const auto add = [&](const SupplyOrder& order) {
+      escrow += int64_t(order.remaining)*order.wage;
+      food += order.reserve;
+      };
+    if(retailer==NoNpc) {
+      for(const auto& entry:s.supply)
+        add(entry.second);
+      } else if(auto it=s.supply.find(retailer); it!=s.supply.end()) {
+      add(it->second);
+      }
+    }
+  };
+
 class FlowReport {
   using F = SocialFlows;
   struct Column { const char* name; int64_t F::* value; };
@@ -143,6 +160,21 @@ class FlowReport {
       {"home_joined",&F::homeJoined},
       {"home_left",&F::homeLeft},
       {"home_work",&F::homeWork},
+      {"order_posted",&F::orderPosted},
+      {"order_filled",&F::orderFilled},
+      {"order_expired",&F::orderExpired},
+      {"order_cancelled",&F::orderCancelled},
+      {"order_locked",&F::orderLocked},
+      {"order_refund",&F::orderRefund},
+      {"order_paid",&F::orderPaid},
+      {"order_unfunded",&F::orderUnfunded},
+      {"order_no_route",&F::orderNoRoute},
+      {"order_idle",&F::orderIdle},
+      {"order_partial",&F::orderPartial},
+      {"reserve_in",&F::reserveIn},
+      {"reserve_out",&F::reserveOut},
+      {"reserve_lost",&F::reserveLost},
+      {"reserve_stolen",&F::reserveStolen},
     };
 
   struct Stocks {
@@ -176,7 +208,7 @@ class FlowReport {
     }
 
   void write(const Sim& sim, Time day, const char* scope, const std::string& name,
-             const std::vector<uint32_t>& ids, bool world=false) {
+             const std::vector<uint32_t>& ids, bool world=false, uint32_t retailer=NoNpc) {
     const auto& s = sim.s.social;
     int64_t gold=0, food=0, goods=0, shop=0, broke=0, persistent=0;
     Time hungry=0, worst=0;
@@ -224,6 +256,19 @@ class FlowReport {
       out << ',' << homes.gold << ',' << homes.food;
     else
       out << ",,";
+    if(world || retailer!=NoNpc) {
+      const SupplyTotals totals(s,retailer);
+      out << ',' << totals.escrow << ',' << totals.food;
+      } else {
+      out << ",,";
+      }
+    // Per-shop timestamps use one-based seconds internally so an event at start is visible.
+    for(auto field:{&F::shortageAt,&F::detectedAt,&F::deliveredAt,&F::restoredAt,
+                    &F::paidOrderAt,&F::paidHireAt,&F::paidWalkAt,&F::paidRecoveryAt}) {
+      out << ',';
+      if(retailer!=NoNpc && sim.flows[retailer].*field)
+        out << (sim.flows[retailer].*field)-1;
+      }
     out << '\n';
     }
 
@@ -236,10 +281,16 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
-      out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food\n";
+      out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
+             "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
+             "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at\n";
       const auto& w = *sim.world;
       const auto& s = sim.s.social;
       sim.flows.resize(w.npcs.size());
+      if(w.config.social.strictEconomy)
+        for(const auto& [shop,stock]:s.merchantFood)
+          if(stock<2)
+            sim.flows[shop].shortageAt = 1;
       constexpr const char* names[] = {"citizen","producer","salaried","merchant","innkeeper","outlaw"};
       for(uint32_t i=0; i<w.npcs.size(); ++i) {
         opening.emplace_back(s,i);
@@ -283,6 +334,12 @@ class FlowReport {
           const auto& f = sim.flows[i];
           const auto& before = opening[i];
           const Stocks now(sim.s.social,i);
+          if(config.supplyOrders) {
+            const SupplyTotals actual(sim.s.social,i);
+            if(f.orderLocked-f.orderRefund-f.orderPaid!=actual.escrow || f.orderPaid>f.jobCoinOut ||
+               f.reserveIn-f.reserveOut-f.reserveLost-f.reserveStolen!=actual.food)
+              throw std::runtime_error("supply order mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
+            }
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
              now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
@@ -301,7 +358,7 @@ class FlowReport {
             write(sim,day,"district",name,ids);
           for(auto i:people)
             if(sim.s.social.merchantFood.count(i))
-              write(sim,day,"shop",std::to_string(i),{i});
+              write(sim,day,"shop",std::to_string(i),{i},false,i);
           }
         durations.reset();
         }

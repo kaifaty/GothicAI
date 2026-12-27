@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV10 = 10; // v8 + household and food reserve flags, optional homes and supply orders
 constexpr uint32_t VersionV9 = 9; // v7 + hiring flag, optional v8 records and shared households
 constexpr uint32_t VersionV8 = 8; // v7 + careers and private jobs
 constexpr uint32_t VersionV7 = 7; // v6 + outstanding consignments
@@ -813,6 +814,25 @@ void validateHiring(const State& s, const World& w) {
     }
   }
 
+void validateSupply(const State& s, const World& w) {
+  const auto& ss = s.social;
+  for(const auto& [shop,order]:ss.supply) {
+    require(shop<w.npcs.size() && w.npcs.person[shop] && w.npcNeeds[shop] &&
+            !(s.flags[shop] & (Dead|Absent)) && ss.merchantFood.contains(shop),"invalid supply shop");
+    require(order.reserve<=4 && (!order.reserve || w.config.social.foodReserve),"invalid food reserve");
+    if(order.remaining)
+      require(order.remaining<=2 && order.wage>=1 && order.wage<=HireMax-HireBase &&
+              order.deadline>0,"invalid supply order terms");
+    else
+      require(!order.wage && !order.deadline,"inactive supply order with terms");
+    }
+  for(const auto& [worker,job]:ss.privateJobs) {
+    const auto it = ss.supply.find(job.employer);
+    require(it!=ss.supply.end() && it->second.remaining && it->second.wage==job.wage &&
+            job.deadline<=it->second.deadline,"unfunded supply job");
+    }
+  }
+
 void validateSocial(const State& s, const World& w) {
   const auto& ss = s.social;
   if(ss.empty())
@@ -974,7 +994,12 @@ std::string serialize(const Sim& sim) {
   const bool hasSocial = !s.social.empty();
   Writer writer{std::string(Magic)};
   validateConsignments(s,w);
-  const auto strictVersion = w.config.social.households ? VersionV9 :
+  require(!w.config.social.supplyOrders || (w.config.social.strictEconomy && w.config.social.privateHiring),
+          "supply orders require strict hiring");
+  require(w.config.social.supplyOrders || (!w.config.social.foodReserve && s.social.supply.empty()),
+          "unexpected supply orders or reserve");
+  const auto strictVersion = w.config.social.supplyOrders ? VersionV10 :
+                             w.config.social.households ? VersionV9 :
                              w.config.social.privateHiring ? VersionV8 : VersionV7;
   writer.scalar(hasSocial ? (w.config.social.strictEconomy ? strictVersion : VersionV5) : Version);
   writer.scalar(w.exportHash);
@@ -1017,7 +1042,10 @@ std::string serialize(const Sim& sim) {
         writer.scalar(lot.price);
         writer.scalar(lot.expires);
         }
-      if(w.config.social.households)
+      if(w.config.social.supplyOrders) {
+        writer.scalar(uint8_t(w.config.social.households));
+        writer.scalar(uint8_t(w.config.social.foodReserve));
+        } else if(w.config.social.households)
         writer.scalar(uint8_t(w.config.social.privateHiring));
       if(w.config.social.privateHiring) {
         validateHiring(s,w);
@@ -1042,6 +1070,17 @@ std::string serialize(const Sim& sim) {
           writer.scalar(home.gold);
           }
         }
+      if(w.config.social.supplyOrders) {
+        validateSupply(s,w);
+        writer.scalar(uint32_t(s.social.supply.size()));
+        for(const auto& [shop,order]:s.social.supply) {
+          writer.scalar(shop);
+          writer.scalar(order.deadline);
+          writer.scalar(order.wage);
+          writer.scalar(order.remaining);
+          writer.scalar(order.reserve);
+          }
+        }
       }
     }
   writer.scalar(detail::fnv1a64(writer.bytes));
@@ -1064,7 +1103,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint8_t decisions = 0;
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
-          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9,"unsupported version");
+          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10,
+          "unsupported version");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -1128,7 +1168,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
-        require((version==VersionV9)==cfg.households,"household checkpoint mismatch");
+        require((version==VersionV10)==cfg.supplyOrders,"supply checkpoint mismatch");
         if(version>=VersionV7) {
           uint32_t count = 0;
           reader.scalar(count);
@@ -1144,9 +1184,16 @@ void deserialize(Sim& sim, std::string_view bytes) {
             }
           validateConsignments(state,w);
           }
-        uint8_t hiring = uint8_t(version==VersionV8);
-        if(version==VersionV9)
+        uint8_t hiring = uint8_t(version==VersionV8 || version==VersionV10);
+        uint8_t households = uint8_t(version==VersionV9);
+        uint8_t reserve = 0;
+        if(version==VersionV10) {
+          reader.scalar(households);
+          reader.scalar(reserve);
+          } else if(version==VersionV9)
           reader.scalar(hiring);
+        require(households==uint8_t(cfg.households),"household checkpoint mismatch");
+        require(reserve==uint8_t(cfg.foodReserve),"food reserve checkpoint mismatch");
         require(hiring==uint8_t(cfg.privateHiring),"private hiring checkpoint mismatch");
         if(cfg.privateHiring) {
           state.social.careers.resize(w.npcs.size());
@@ -1178,6 +1225,22 @@ void deserialize(Sim& sim, std::string_view bytes) {
             reader.scalar(home.gold);
             }
           validateHomes(state,w);
+          }
+        if(cfg.supplyOrders) {
+          uint32_t count = 0;
+          reader.scalar(count);
+          require(count<=state.social.merchantFood.size(),"invalid supply order count");
+          for(uint32_t i=0; i<count; ++i) {
+            uint32_t shop = 0;
+            reader.scalar(shop);
+            auto [it,inserted] = state.social.supply.try_emplace(shop);
+            require(inserted,"duplicate supply shop");
+            reader.scalar(it->second.deadline);
+            reader.scalar(it->second.wage);
+            reader.scalar(it->second.remaining);
+            reader.scalar(it->second.reserve);
+            }
+          validateSupply(state,w);
           }
         } else {
         state.social.foodCargo.assign(state.social.goodsStock.size(),0);
