@@ -736,7 +736,7 @@ const Tempest::Texture2d* Gothic::loadingBanner() const {
 
 bool Gothic::prepareSoundFx(std::string_view name) {
   std::lock_guard<std::mutex> guard(syncSnd);
-  if(sndFxCache.find(std::string(name))!=sndFxCache.end())
+  if(sndFxCache.find(name)!=sndFxCache.end())
     return true;
   return SoundFx::prepare(name);
   }
@@ -746,38 +746,33 @@ SoundFx *Gothic::loadSoundFx(std::string_view name) {
   if(name.empty())
     return nullptr;
 
-  auto cname = std::string(name);
-
   std::lock_guard<std::mutex> guard(syncSnd);
-  auto it=sndFxCache.find(cname);
-  if(it!=sndFxCache.end())
+  if(auto it=sndFxCache.find(name); it!=sndFxCache.end())
     return &it->second;
 
   try {
-    auto ret = sndFxCache.try_emplace(cname,soundBuffers,name);
+    auto ret = sndFxCache.try_emplace(std::string(name),soundBuffers,name);
     return &ret.first->second;
     }
   catch(...) {
-    Tempest::Log::e("unable to load soundfx \"",cname,"\"");
+    Tempest::Log::e("unable to load soundfx \"",name,"\"");
     return nullptr;
     }
   }
 
 SoundFx *Gothic::loadSoundWavFx(std::string_view name) {
   LoadProbe::Vobs::Scope probe("sound_load");
-  auto cname = std::string(name);
 
   std::lock_guard<std::mutex> guard(syncSnd);
-  auto it=sndWavCache.find(cname);
-  if(it!=sndWavCache.end())
+  if(auto it=sndWavCache.find(name); it!=sndWavCache.end())
     return &it->second;
 
   try {
-    auto ret = sndWavCache.try_emplace(cname,soundBuffers,name,SoundFx::Source::File);
+    auto ret = sndWavCache.try_emplace(std::string(name),soundBuffers,name,SoundFx::Source::File);
     return &ret.first->second;
     }
   catch(...) {
-    Tempest::Log::e("unable to load soundfx \"",cname,"\"");
+    Tempest::Log::e("unable to load soundfx \"",name,"\"");
     return nullptr;
     }
   }
@@ -842,7 +837,7 @@ void Gothic::emitGlobalSound(const Tempest::Sound &sfx) {
 
 void Gothic::emitGlobalSoundWav(std::string_view wav) {
   // a raw wav goes around SoundFx::selectSample: the sound log names it here
-  if(std::getenv("OPENGOTHIC_SOUND_LOG")!=nullptr)
+  if(SoundFx::soundLogEnabled())
     Tempest::Log::i("sfx play: ",wav," (global wav)");
   auto raw = Resources::loadSoundBuffer(wav);
   if(!sndDev)

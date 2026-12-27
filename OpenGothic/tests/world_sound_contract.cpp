@@ -1192,6 +1192,44 @@ void testScopedAllocations(Gothic& gothic) {
     CHECK(missAllocs == 0 && missBytes == 0);
     CHECK(WorldSoundContract::lastExecTriggerVisited(*wsound) == 0);
   }
+
+  // 2g. #2715: Gothic::prepareSoundFx / loadSoundFx / loadSoundWavFx, SoundFx::selectSample(),
+  //     and SoundFx::Cache::load() cache hits -> 0 heap allocations with >SSO string_view slices.
+  {
+    constexpr std::string_view kWarmWav = "LONG_WARM_CACHED_WAV_OVER_SSO_1.WAV";
+    constexpr std::string_view kWarmSfx = "LONG_WARM_CACHED_WAV_OVER_SSO_1";
+
+    SoundFx* fx  = gothic.loadSoundFx(kWarmSfx);
+    SoundFx* wav = gothic.loadSoundWavFx(kWarmWav);
+    CHECK(fx != nullptr && wav != nullptr);
+    if(fx != nullptr && wav != nullptr) {
+      CHECK(fx->selectSample().sound != nullptr);
+      CHECK(wav->selectSample().sound != nullptr);
+
+      SoundFx::Cache localCache;
+      const auto     cachedBuf = localCache.load(kWarmWav);
+      CHECK(cachedBuf != nullptr);
+
+      const std::string      paddedWav = std::string("[") + std::string(kWarmWav) + "]";
+      const std::string      paddedSfx = std::string("[") + std::string(kWarmSfx) + "]";
+      const std::string_view wavSlice(paddedWav.data() + 1, kWarmWav.size());
+      const std::string_view sfxSlice(paddedSfx.data() + 1, kWarmSfx.size());
+
+      uint64_t allocCnt = 0, allocBytes = 0;
+      {
+        ScopedAllocCounter ac(allocCnt, allocBytes);
+        for(int i = 0; i < 16; ++i) {
+          CHECK(gothic.prepareSoundFx(sfxSlice));
+          CHECK(gothic.loadSoundFx(sfxSlice) == fx);
+          CHECK(gothic.loadSoundWavFx(wavSlice) == wav);
+          CHECK(fx->selectSample().sound != nullptr);
+          CHECK(wav->selectSample().sound != nullptr);
+          CHECK(localCache.load(wavSlice) == cachedBuf);
+          }
+      }
+      CHECK(allocCnt == 0 && allocBytes == 0);
+      }
+  }
   }
 
 // ============================================================================
