@@ -50,10 +50,7 @@ class TerrainQueries final {
     const CollisionPages::Digest& identity() const { return pages->identity(); }
 
     using Body = CollisionWorld::CollisionBody;
-    struct Surface {
-      std::unique_ptr<Body> body;
-      JPH::TransformedShape shape;
-      };
+    using Surface=TerrainObjects::Surface;
     const Surface& land() const { return ground; }
     const Surface& water() const { return liquid; }
     bool local(const Body* body) const;

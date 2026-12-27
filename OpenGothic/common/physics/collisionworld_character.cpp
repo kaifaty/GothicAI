@@ -548,7 +548,11 @@ bool CollisionWorld::hasRoom(const Tempest::Vec3& feet, float radius, float heig
     const auto box = shape.GetWorldSpaceBounds(pose,JPH::Vec3::sOne());
     terrain->requireReady(toCentimeters(box.mMin),toCentimeters(box.mMax),0);
     terrain->exclude(omit);
-    if(terrain->land().body)
+    if(terrain->starting())
+      terrain->objects()->visitStartup(box,[&](const TerrainQueries::Surface& s) {
+        if(!hit.HadHit()) s.shape.CollideShape(&shape,JPH::Vec3::sOne(),pose,settings,center,hit);
+        });
+    if(!hit.HadHit() && terrain->land().body)
       terrain->land().shape.CollideShape(&shape,JPH::Vec3::sOne(),pose,settings,center,hit);
     }
   if(!hit.HadHit())
