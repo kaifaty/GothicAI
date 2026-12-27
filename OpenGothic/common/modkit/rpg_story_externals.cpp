@@ -282,8 +282,9 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       return;
     if(rules.isNpcDisabledOrRemoved(uint32_t(npcInst)))
       return;
+    auto* existing = wrld->hasJoinedPass() ? wrld->findNpcByInstance(size_t(npcInst)) : nullptr;
     auto* npc = wrld->addNpc(size_t(npcInst), wp);
-    if(npc != nullptr)
+    if(npc != nullptr && npc != existing)
       rules.fixNpcPosition(*npc, 0.f, 150.f);
     });
   bindExt("wld_removenpc", [this](int npcInst) {
@@ -474,13 +475,13 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* wrld = activeWorld();
     if(wrld == nullptr || target.empty())
       return;
-    wrld->triggerEvent(TriggerEvent(std::string(target), "", wrld->tickCount(), TriggerEvent::T_Trigger));
+    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour()), "", wrld->tickCount(), TriggerEvent::T_Trigger));
     });
   bindExt("wld_senduntrigger", [this](std::string_view target) {
     auto* wrld = activeWorld();
     if(wrld == nullptr || target.empty())
       return;
-    wrld->triggerEvent(TriggerEvent(std::string(target), "", wrld->tickCount(), TriggerEvent::T_Untrigger));
+    wrld->triggerEvent(TriggerEvent(wrld->regionalTarget(target,wrld->inNeighbour()), "", wrld->tickCount(), TriggerEvent::T_Untrigger));
     });
   bindExt("wld_israining", [this]() {
     auto* wrld = activeWorld();
@@ -1324,6 +1325,13 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       return;
     const RulesDef& rdef = rules.contentRegistry() != nullptr ? rules.contentRegistry()->rules() : RulesDef{};
     RpgProgression::applyLevelUpG2(rdef, *hero, xp, rules.levelUpCallback());
+    // The native XP handler replaces the stock function, including its journal update.
+    const auto* grant = program("B_GIVEPLAYERXP");
+    const auto* check = program("B_CHECKLOG");
+    if(grant != nullptr && check != nullptr && std::ranges::find(grant->calls, check->id) != grant->calls.end()) {
+      int32_t result = 0;
+      runProgram(check->id, result);
+      }
     });
   bindInt("b_killnpc", [this](int npcInst) {
     if(auto* npc = findNpcById(uint32_t(npcInst))) {

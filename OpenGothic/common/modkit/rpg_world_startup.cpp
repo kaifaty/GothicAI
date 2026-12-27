@@ -7,10 +7,12 @@
 #include "world/objects/npc.h"
 #include "world/startupfloor.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <unordered_set>
@@ -48,20 +50,13 @@ bool guildConditionPasses(std::string_view cond, int32_t heroGuild) noexcept {
     }
   }
 
-} // namespace
-
-WorldStartupResult RpgWorldStartup::run(World& world,
-                                        const ContentRegistry& reg,
-                                        std::string_view worldName,
-                                        bool firstTime,
-                                        StartupFloor* floor,
-                                        const FlagReaderFn& readFlag,
-                                        int32_t currentChapter,
-                                        int32_t heroGuild) {
-  WorldStartupResult res;
+void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& reg,
+                 std::string_view worldName, bool firstTime, StartupFloor* floor,
+                 const RpgWorldStartup::FlagReaderFn& readFlag, int32_t currentChapter,
+                 int32_t heroGuild, const WorldRegions::Region* neighbour) {
   const std::string_view curStem = worldStem(worldName);
   const WorldDef* wdef = reg.findWorldByFile(worldName);
-  const bool isFirstWorld = firstTime;
+  const bool isFirstWorld = firstTime && !neighbour;
   std::vector<Npc*> spawnedNpcs;
 
   std::unordered_set<uint32_t> deadRuntimeIds;
@@ -107,15 +102,23 @@ WorldStartupResult RpgWorldStartup::run(World& world,
       std::optional<float> yawOpt;
       if(std::isfinite(yaw) && yaw != 0.f)
         yawOpt = yaw;
+      Tempest::Vec3 pos{posOpt->x, posOpt->y, posOpt->z};
+      if(neighbour)
+        pos = WorldRegions::neighbour(*neighbour).toLocal(neighbour->toGlobal(pos));
       res.deferredSpawns.push_back(DeferredPositionSpawn{
         sym,
-        Tempest::Vec3{posOpt->x, posOpt->y, posOpt->z},
+        pos,
         yawOpt,
         deadRuntimeIds.contains(uint32_t(sym)),
         });
       return nullptr;
       }
     Npc* spawned = nullptr;
+    std::string scoped;
+    if(neighbour && (eqIgnoreCase(waypoint, "START") || eqIgnoreCase(waypoint, "TOT"))) {
+      scoped = std::string(neighbour->world) + (eqIgnoreCase(waypoint, "START") ? "/START" : "/TOT");
+      waypoint = scoped;
+      }
     if(!waypoint.empty() && world.findPoint(waypoint, false) != nullptr) {
       spawned = world.addNpc(sym, waypoint);
       if(spawned != nullptr) {
@@ -138,7 +141,7 @@ WorldStartupResult RpgWorldStartup::run(World& world,
     };
 
   if(firstTime) {
-    if(wdef != nullptr && wdef->initialTime.has_value())
+    if(isFirstWorld && wdef != nullptr && wdef->initialTime.has_value())
       world.setDayTime(wdef->initialTime->hour, wdef->initialTime->minute);
 
     // 1. WorldDef::spawns
@@ -161,6 +164,10 @@ WorldStartupResult RpgWorldStartup::run(World& world,
     orderedPlacements.reserve(reg.placements().size());
     for(const auto& [id, def] : reg.placements()) {
       (void)id;
+      if(neighbour && (def.kind != "npc" || def.worldId.empty()))
+        continue;
+      if(!matchesWorld(def.worldId, curStem, isFirstWorld))
+        continue;
       orderedPlacements.push_back(&def);
       }
     struct PlacementSortKey {
@@ -205,8 +212,6 @@ WorldStartupResult RpgWorldStartup::run(World& world,
         continue;
       if(def.kind != "npc" && def.kind != "item")
         continue;
-      if(!matchesWorld(def.worldId, curStem, isFirstWorld))
-        continue;
       if(def.chapter > 0 && currentChapter < def.chapter)
         continue;
       if(!guildConditionPasses(def.guildCondition, heroGuild))
@@ -247,7 +252,7 @@ WorldStartupResult RpgWorldStartup::run(World& world,
     }
 
   // 4. Room guild assignments & mob routines (run on every world enter / INIT_*)
-  if(wdef != nullptr) {
+  if(!neighbour && wdef != nullptr) {
     for(const auto& rg : wdef->roomGuilds) {
       std::string_view label = rg.label;
       int32_t guild = rg.guild;
@@ -270,6 +275,72 @@ WorldStartupResult RpgWorldStartup::run(World& world,
       }
     }
 
+  }
+} // namespace
+
+Npc* regionalNpc(World& world, WorldObjects& objects, size_t instance, bool insert) {
+  if(!world.hasJoinedPass() || instance > UINT32_MAX)
+    return nullptr;
+  const auto& reg = world.contentRegistry();
+  const auto* requested = reg.findNpcByRuntimeId(uint32_t(instance));
+  if(!requested || !requested->id.starts_with("base_gothic:"))
+    return nullptr;
+  // Audited Khorinis/Valley pairs only. Localised names, voice IDs and
+  // repeated monster or guard templates are not identities.
+  static constexpr std::string_view people[][4] = {
+    {"pc_thiefow","pc_thief_nw"},
+    {"pc_mage_ow","pc_mage_nw"},
+    {"pc_fighter_ow","pc_fighter_nw_vor_djg","pc_fighter_djg","pc_fighter_nw_nach_djg"},
+    {"djg_705_angar","djg_705_angar_nw"},
+    {"djg_713_biff","djg_713_biff_nw"},
+    {"vlk_4130_talbin","vlk_4132_talbin_nw"},
+    {"sld_806_sylvio","djg_700_sylvio"},
+    {"sld_807_bullco","djg_701_bullco"},
+    {"sld_804_rod","djg_702_rod"},
+    {"sld_803_cipher","djg_703_cipher"}
+    };
+  const auto key = std::string_view(requested->id).substr(sizeof("base_gothic:")-1);
+  for(auto& variants : people) {
+    if(std::find(std::begin(variants),std::end(variants),key)==std::end(variants))
+      continue;
+    for(auto name : variants) {
+      if(name.empty())
+        break;
+      const auto* arch = reg.findNpc("base_gothic:"+std::string(name));
+      if(!arch)
+        continue;
+      auto* npc = objects.findNpcByInstance(arch->runtimeId);
+      if(npc==nullptr)
+        continue;
+      // Reassign work in place. Keep the same inventory, health, entity and
+      // position. The normal AI queue takes the route to the new assignment.
+      if(insert && !npc->isDead()) {
+        if(!world.rules().exchangeNpcRoutine(*npc,requested->dailyRoutine))
+          throw std::runtime_error("Missing regional routine for "+requested->id);
+        npc->clearAiQueue();
+        npc->resumeAiRoutine();
+        }
+      return npc;
+      }
+    break;
+    }
+  return nullptr;
+  }
+
+WorldStartupResult RpgWorldStartup::run(World& world, const ContentRegistry& reg,
+                                        std::string_view worldName, bool firstTime, StartupFloor* floor,
+                                        const FlagReaderFn& readFlag, int32_t currentChapter, int32_t heroGuild) {
+  WorldStartupResult res;
+  startRegion(res,world,reg,worldName,firstTime,floor,readFlag,currentChapter,heroGuild,nullptr);
+  // A save already owns the combined population. Keep one clock, one global
+  // startup and one world-enter hook even when both sets of NPCs are present.
+  if(firstTime && world.hasJoinedPass()) {
+    const auto* active=WorldRegions::find(world.name());
+    if(!active)
+      throw std::runtime_error("Regional startup requires a known starting world");
+    const auto& other=WorldRegions::neighbour(*active);
+    startRegion(res,world,reg,other.world,true,floor,readFlag,currentChapter,heroGuild,&other);
+    }
   return res;
   }
 

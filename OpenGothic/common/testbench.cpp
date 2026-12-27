@@ -1317,16 +1317,15 @@ void TestBench::sampleStreaming(const World& world) {
     bench.streamingWarmupQueueMaxMs=std::max(bench.streamingWarmupQueueMaxMs,stats.workMs);
     return;
     }
-  bench.streamingSamples.push_back({bench.world.perfSegment,bench.world.perfFrame,stats.updateMs,stats.workMs,
+  testbench_detail::Bench::StreamingSample sample{bench.world.perfSegment,bench.world.perfFrame,stats.updateMs,stats.workMs,
     stats.near,stats.far,stats.outside,stats.transitionsNear-bench.world.streamingNearBefore,
     stats.transitionsFar-bench.world.streamingFarBefore,stats.publicationTimesMs,
     stats.published-bench.world.streamingPublishedBefore,stats.released-bench.world.streamingReleasedBefore,
     stats.landscapePageUsedBytes,stats.landscapePageFreeBytes,stats.landscapePageRetiredBytes,stats.landscapePageCount,
     Resources::textureStats(),stats.vobNear,stats.vobFar,stats.vobOutside,stats.vobPending,stats.vobNearMissing,
     stats.vobCreated-bench.world.streamingVobCreatedBefore,stats.vobReleased-bench.world.streamingVobReleasedBefore,
-    stats.vobPublicationMs,stats.vobNearMissingSeconds-bench.world.streamingVobMissingBefore});
+    stats.vobPublicationMs,stats.vobNearMissingSeconds-bench.world.streamingVobMissingBefore};
   const auto& tiers=world.npcSimTierStats();
-  auto& sample=bench.streamingSamples.back();
   sample.npcFull=tiers.full;
   sample.npcSimplified=tiers.simplified;
   // Transitions since the previous sample, like near_transitions and far_transitions.
@@ -1335,6 +1334,7 @@ void TestBench::sampleStreaming(const World& world) {
   sample.npcFullTickMs=tiers.fullTickMs;
   sample.npcSimplifiedTickMs=tiers.simplifiedTickMs;
   sample.pool=ClusterPagePool::inst().stats();
+  writeStreamingSample(sample);
   bench.world.streamingNearBefore=stats.transitionsNear;bench.world.streamingFarBefore=stats.transitionsFar;
   bench.world.streamingPublishedBefore=stats.published;bench.world.streamingReleasedBefore=stats.released;
   bench.world.streamingVobCreatedBefore=stats.vobCreated;bench.world.streamingVobReleasedBefore=stats.vobReleased;

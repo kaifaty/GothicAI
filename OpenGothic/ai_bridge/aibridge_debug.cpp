@@ -13,6 +13,7 @@
 #include "npcchests.h"
 #include "npcfind.h"
 #include "physics/dynamicworld.h"
+#include "physics/terrainwindow.h"
 #include "settings.h"
 #include "utils/ascii.h"
 #include "world/benchhooks.h"
@@ -89,6 +90,13 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     sendResult(req,false,"no world loaded");
     return;
     }
+  // Debug jumps promise a positioned hero before replying. Match bench goto:
+  // prepare the destination before any ground ray and cut the camera there.
+  const auto prepareJump=[&](const Vec3& at) {
+    auto* physics=world->physic();
+    if(physics->movingTerrain())
+      physics->terrainWindow().prime(World::terrainDemand(at,NpcSimTiers::PhysicsRadius,0,0,0));
+    };
   if(cmd=="npc_los") {
     // Read-only scene preparation: the observer's real eye/terrain rays, independent of its ordinary
     // senses range and field of view. No target, pose or AI state is changed.
@@ -324,6 +332,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     auto        pos  = at->position();
     pos.x += dist*std::cos(at->rotationRad());
     pos.z += dist*std::sin(at->rotationRad());
+    prepareJump(pos);
     // Search from the NPC's body height, not above an overhead floor or rock shelf.
     const auto land = world->physic()->landRay({pos.x,at->centerPosition().y,pos.z},1500);
     if(land.hasCol)
@@ -470,11 +479,14 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       // a point of the world (v21), on the ground there
       Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),
                        float(pos->value[2].GetDouble()));
+      prepareJump(at);
       const auto land = world->physic()->landRay(at+Tempest::Vec3(0,100,0),1500);
       if(land.hasCol)
         at.y = land.v.y;
       pl->setPosition(at);
       pl->updateTransform();
+      if(auto* camera=GameServices::inst().camera())
+        camera->reset(pl);
       sendResult(req,true,"");
       return;
       }
@@ -499,8 +511,11 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       sendResult(req,false,"unknown waypoint");
       return;
       }
+    prepareJump(wp->groundPos);
     pl->setPosition(wp->groundPos);
     pl->updateTransform();
+    if(auto* camera=GameServices::inst().camera())
+      camera->reset(pl);
     sendResult(req,true,"");
     return;
     }
@@ -537,9 +552,13 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       const auto eye  = pos+Tempest::Vec3(0,50,0);
       const Tempest::Vec3 dirs[] = {{0,1,0},
                                     {RoofTilt,0.82f,0},{-RoofTilt,0.82f,0},{0,0.82f,RoofTilt},{0,0.82f,-RoofTilt}};
-      for(const auto& d:dirs)
-        if(phys->ray(eye,eye+d*RoofCm).hasCol)
+      // The waynet is global. Count only confirmed hits inside the physics
+      // window and keep the BSP room for points without a resident floor.
+      for(const auto& d:dirs) {
+        const auto end=eye+d*RoofCm;
+        if(phys->terrainReady(eye,end) && phys->ray(eye,end).hasCol)
           ++roof;
+        }
       out.object()
          .str("name",w.name)
          .integer("x",int64_t(std::llround(double(pos.x))))
@@ -547,9 +566,13 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
          .integer("z",int64_t(std::llround(double(pos.z))))
          .boolean("fp",w.isFreePoint())
          .integer("roof",roof);
-      const auto land = phys->landRay(eye,500);
-      if(land.hasCol && land.sector!=nullptr && land.sector[0]!='\0')
-        out.str("room",land.sector);
+      if(phys->terrainReady(eye,eye)) {
+        const auto land = phys->landRay(eye,500);
+        if(land.hasCol && land.sector!=nullptr && land.sector[0]!='\0')
+          out.str("room",land.sector);
+        }
+      else if(const auto room=world->roomAt(pos); !room.empty())
+        out.str("room",room);
       if(!w.connections().empty()) {
         out.array("conn");
         for(const auto& conn : w.connections())

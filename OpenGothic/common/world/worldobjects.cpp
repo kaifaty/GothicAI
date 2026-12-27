@@ -1,3 +1,4 @@
+#include "game/worldstatestorage.h"
 #include "worldobjects.h"
 
 #include "world/bullet.h"
@@ -135,6 +136,16 @@ WorldObjects::~WorldObjects() {
   }
 
 void WorldObjects::load(Serialize &fin) {
+  // The item array and interactive indices describe the complete loaded tree.
+  // Never restore a two-region array into a single region or vice versa.
+  if(fin.setEntry("worlds/",fin.worldName(),"/regional-vobs")!=hasNeighbourObjects)
+    throw std::runtime_error("Saved object layout does not match the loaded regions");
+  if(hasNeighbourObjects) {
+    uint8_t layout=0;
+    fin.read(layout);
+    if(layout!=owner.regionalSave().layout())
+      throw std::runtime_error("Regional save requires the same navigation, NPC and story layout");
+    }
   bullets.clear();
   statusEffects.clear();
   simScheduler.clear();
@@ -287,6 +298,10 @@ void WorldObjects::load(Serialize &fin) {
 void WorldObjects::save(Serialize &fout) {
   SaveMobsiIndexScope saveMobsiIndex(*this);
   SaveItemRecordIndexScope saveItemRecordIndex(*this);
+  if(hasNeighbourObjects) {
+    fout.setEntry("worlds/",fout.worldName(),"/regional-vobs");
+    fout.write(owner.regionalSave().layout());
+    }
   saveFarFights(fout);
   if(owner.npcPhysicsStreaming() && !bullets.empty()) {
     fout.setEntry("worlds/",fout.worldName(),"/projectiles");
@@ -529,7 +544,7 @@ void WorldObjects::registerInteractiveEntity(Interactive& obj) {
     owner.observeEntityId(obj.entityId());
   mobsiByEntityId[obj.entityId().raw] = &obj;
   if(obj.logic && (obj.isDoor() || obj.logic->interaction->type==WorldEntities::Interaction::Switch))
-    owner.components().bindInteraction(obj.vobNameStr(),obj.entityId());
+    owner.components().bindInteraction(owner.regionalTarget(obj.vobNameStr(),obj.fromNeighbour()),obj.entityId());
   }
 
 void WorldObjects::registerItemEntity(Item& item) {
@@ -1153,6 +1168,8 @@ bool WorldObjects::triggerOnStart(bool firstTime) {
   TriggerEvent evt("","",firstTime ? TriggerEvent::T_StartupFirstTime : TriggerEvent::T_Startup);
   for(auto& i:triggers) {
     if(auto ts = dynamic_cast<TriggerWorldStart*>(i)) {
+      if(ts->fromNeighbour()!=owner.inNeighbour())
+        continue;
       ts->processEvent(evt);
       ret = true;
       }
@@ -1365,11 +1382,11 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
-  it->inWorldItems = true;
   invalidateSaveItemRecordIndex();
   it->setPosition(pos.x,pos.y,pos.z);
   it->setDirection(dir.x,dir.y,dir.z);
-  items.add(it);
+  it->inWorldItems = true;
+  items.insert(it);
   trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
 
@@ -1395,10 +1412,10 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
-  it->inWorldItems = true;
   invalidateSaveItemRecordIndex();
   it->setObjMatrix(pos);
-  items.add(it);
+  it->inWorldItems = true;
+  items.insert(it);
   if(!it->isDynamic())
     trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
@@ -1508,6 +1525,11 @@ void WorldObjects::emitPhysicsNoise(const PhysicsNoise& noise) {
     }
   }
 
+void WorldObjects::updateItemIndex(Item& item) {
+  if(item.inWorldItems)
+    items.update(&item);
+  }
+
 void WorldObjects::resetPositionToTA() {
   invalidateNpcOrder();
   for(auto& r:routines)
@@ -1593,7 +1615,8 @@ void WorldObjects::resetPositionToTA() {
     }
   if(routines.empty()) {
     for(auto& i:interactiveObj)
-      i->resetPositionToTA(-1);
+      if(!i->fromNeighbour())
+        i->resetPositionToTA(-1);
     } else if(resetRoutineLookupBypass) {
     for(auto& i:interactiveObj) {
       int32_t state = -1;
@@ -1603,7 +1626,8 @@ void WorldObjects::resetPositionToTA() {
         if(i->schemeName()==r.scheme)
           state = r.curState;
         }
-      i->resetPositionToTA(state);
+      if(!i->fromNeighbour())
+        i->resetPositionToTA(state);
       }
     } else {
     struct RoutineSlot final {
@@ -1653,7 +1677,8 @@ void WorldObjects::resetPositionToTA() {
           }
         idx = (idx + 1) & mask;
         }
-      i->resetPositionToTA(state);
+      if(!i->fromNeighbour())
+        i->resetPositionToTA(state);
       }
     }
   }

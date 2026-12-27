@@ -1999,7 +1999,8 @@ struct Bench : OverlayBench, CameraBench {
     double npcFullTickMs = 0, npcSimplifiedTickMs = 0;
     ClusterPagePool::Stats pool{};
     };
-  std::vector<StreamingSample> streamingSamples;
+  std::FILE* streamingFile = nullptr;
+  bool streamingFailed = false;
   std::vector<double> streamingWarmupFarMs;
   size_t streamingWarmupFarMaxPerFrame = 0;
   double streamingWarmupQueueMaxMs = 0;
@@ -2140,6 +2141,7 @@ void loadScenario();
 void run(World& w,Npc& pl,PlayerControl& ctrl);
 void stopRecording();
 void writeHeartbeat(const World& world);
+void writeStreamingSample(const Bench::StreamingSample& row);
 void finish();
 void writeRow(Npc& pl);
 void spellFields(World& world);

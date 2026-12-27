@@ -126,8 +126,10 @@ void MtCommandBuffer::profileCommand(bool dispatch) {
   }
 
 void MtCommandBuffer::submitGpuProfile() {
+  if(!gpuProfile)
+    return;
   auto* record=FrameProfile::gpuPassesSubmitted();
-  if(record==nullptr || !gpuProfile)
+  if(record==nullptr)
     return;
   auto profile=gpuProfile;
   impl->addCompletedHandler(^(MTL::CommandBuffer* completed) {

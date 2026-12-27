@@ -415,7 +415,8 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
                  (dict(window, TEMPEST_WINDOW_POS=''), 'smoke', True),
                  ({'KEEP': '1'}, 'smoke', True), ({'OPENGOTHIC_BENCH_VISIBLE': '1'}, 'smoke', True),
                  ({'OPENGOTHIC_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', True),
-                 ({}, 'streaming-flythrough', True)]
+                 ({}, 'streaming-flythrough', True), ({}, 'streaming-physics-khorinis', True),
+                 ({}, 'streaming-physics-valley', True)]
         for window, bench_name, exclusive in cases:
             with self.subTest(window=window, bench=bench_name):
                 result, requests = self.run_game('bench', prepare=False, window=window, bench_name=bench_name)

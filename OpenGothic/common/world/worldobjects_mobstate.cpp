@@ -319,8 +319,9 @@ void WorldObjects::rebuildMobStateIndex() {
     ++mobStateProbe->indexBuilds;
   }
 
-void WorldObjects::installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows,bool startup) {
-  scene->install(rows,(startup ? PlacedObject::Startup : PlacedObject::None) | PlacedObject::Static,placedObjects);
+void WorldObjects::installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows,bool startup,PlacedObject::Flags flags) {
+  hasNeighbourObjects |= (flags&PlacedObject::Neighbour)!=PlacedObject::None;
+  scene->install(rows,(startup ? PlacedObject::Startup : PlacedObject::None) | PlacedObject::Static | flags,placedObjects);
   mobStateIndex.invalidate();
   }
 
@@ -328,6 +329,16 @@ std::vector<PlacedObject::AttachmentSnapshot> WorldObjects::vobAttachmentSnapsho
   std::vector<PlacedObject::AttachmentSnapshot> result;
   for(const auto& object:placedObjects)
     if(object->handle()==handle) {
+      scene->snapshot(*object,result);
+      break;
+      }
+  return result;
+  }
+
+std::vector<PlacedObject::AttachmentSnapshot> WorldObjects::vobAttachmentSnapshot(const WorldEntities::Key& key) const {
+  std::vector<PlacedObject::AttachmentSnapshot> result;
+  for(const auto& object:placedObjects)
+    if(object->placementKey()==key) {
       scene->snapshot(*object,result);
       break;
       }
@@ -446,7 +457,8 @@ void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t st
 void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
   if(mobStateIndexBypass) {
     for(auto& i:placedObjects)
-      i->setMobState(scheme,st);
+      if(!i->fromNeighbour())
+        i->setMobState(scheme,st);
     return;
     }
   const uint64_t mobRev = owner.contentRegistry().mobRevision();
@@ -458,7 +470,8 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
     for(auto* inter : it->second) {
       if(mobStateProbe != nullptr)
         ++mobStateProbe->interactiveVisits;
-      inter->applyMobStateSelf(st);
+      if(!inter->fromNeighbour())
+        inter->applyMobStateSelf(st);
       }
     }
 
@@ -472,7 +485,8 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
       break;
     if(mobStateProbe != nullptr)
       ++mobStateProbe->staticVisits;
-    (*staticIt)->applyMobStateSelf(st);
+    if(!(*staticIt)->fromNeighbour())
+      (*staticIt)->applyMobStateSelf(st);
     }
   }
 

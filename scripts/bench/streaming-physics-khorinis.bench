@@ -1,0 +1,69 @@
+# @world NEWWORLD.ZEN
+# Normal running with directional input. Snapshots bound the measured path.
+seed 73030
+cheat god
+world-check NEWWORLD.ZEN
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+watch player
+cam look 120
+cam world 700 280 180
+goto NW_CITY_MERCHANT_TRADE_04
+wait 10000
+streaming wait
+walkmode run
+face pos 7337 -4629
+wait 500
+mark departure
+perf sample streaming-flythrough/foot-khorinis
+character snapshot start
+press forward
+wait 1350
+character snapshot p1
+face pos 6876 -3913
+wait 2300
+character snapshot p2
+face pos 6389 -3058
+wait 2620
+character snapshot p3
+face pos 5365 -3637
+wait 3200
+character snapshot p4
+face pos 5402 -4942
+wait 3410
+character snapshot p5
+face pos 5073 -5099
+wait 900
+character snapshot p6
+face pos 4760 -4816
+wait 1100
+character snapshot p7
+face pos 4154 -4469
+wait 1730
+character snapshot p8
+face pos 3633 -4308
+wait 1400
+character snapshot finish
+release forward
+perf stop
+mark arrival
+wait 1000
+
+# Reset the start and let the scene settle before forced movement at 20 m/s.
+goto NW_CITY_MERCHANT_TRADE_04
+wait 10000
+streaming wait
+mark market
+perf sample streaming-flythrough/fly
+route 2000 NW_CITY_MERCHANT_TRADE_04 NW_CITY_HABOUR_BENCH_01 NW_FOREST_PATH_16
+perf stop
+mark forest
+goto NW_CITY_MERCHANT_TRADE_04
+wait 10000
+streaming wait
+mark return
+wait 2200

@@ -35,6 +35,11 @@ class CollisionPages final {
     // The set carries the index hash already checked at world load. A caller
     // pinned to a particular D4 build can also require the exact WCOL hash.
     static CollisionPages open(const CookedSet& set, const Digest* expectedSource = nullptr);
+    // Both files stay independently seekable. IDs of the active file keep their values.
+    void attach(CollisionPages neighbour, asset::Vec3 translation);
+    bool fromNeighbour(uint32_t face) const {
+      return face>=secondary.firstFace && face<triangleCount;
+      }
     std::span<const Block> blocks() const { return entries; }
     const asset::Aabb& bounds() const { return worldBounds; }
     uint64_t catalogueBytes() const { return metadataBytes; }
@@ -54,6 +59,11 @@ class CollisionPages final {
     Region decode(std::span<const uint32_t> selection) const;
     static CollisionPages openFile(const std::filesystem::path& path, const CookedSet& set, const Digest* expectedSource);
     std::filesystem::path file;
+    struct {
+      std::filesystem::path file;
+      asset::Vec3 shift {};
+      uint32_t firstBlock=UINT32_MAX, firstVertex=UINT32_MAX, firstFace=UINT32_MAX, firstMaterial=UINT32_MAX;
+      } secondary;
     std::vector<Block> entries;
     std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>> coverage;
     std::vector<asset::Material> materials;

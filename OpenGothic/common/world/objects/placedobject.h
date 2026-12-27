@@ -26,9 +26,10 @@ class PlacedObject {
       };
 
     enum Flags:uint8_t {
-      None    = 0,
-      Startup = 0x1 << 0,
-      Static  = 0x1 << 1,
+      None      = 0,
+      Startup   = 0x1 << 0,
+      Static    = 0x1 << 1,
+      Neighbour = 0x1 << 2,
       };
     friend Flags operator | (Flags a, Flags b) { return Flags(uint8_t(a) | uint8_t(b)); }
     friend Flags operator & (Flags a, Flags b) { return Flags(uint8_t(a) & uint8_t(b)); }
@@ -57,6 +58,7 @@ class PlacedObject {
                                            std::vector<StaticObj*>&) {}
 
     virtual bool  isDynamic() const;
+    bool          fromNeighbour() const { return neighbourObject; }
     virtual float extendedSearchRadius() const;
 
   protected:
@@ -64,6 +66,7 @@ class PlacedObject {
     WorldEntities::Role               role=WorldEntities::Role::Anchor;
   private:
     bool                              layerObject = false;
+    bool                              neighbourObject = false;
   protected:
     uint32_t                          runtimeHandle = uint32_t(-1);
     WorldEntities::Key                placement;

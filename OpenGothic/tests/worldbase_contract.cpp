@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -423,6 +424,160 @@ void worldDataContract(const zenkit::World& world, const WorldChunkSource& sourc
     }
   std::printf("World data: %zu vobs, %zu sectors; PortalRooms %zu grid samples (%zu indoor) equal\n",
               restored.scene.size(),restored.bsp.sectors.size(),samples,indoor);
+  }
+
+void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& landscape) {
+  using Tempest::Vec3;
+  const WorldRegions layout;
+  const auto* nw=layout.find(khorinis.source.world);
+  const auto* ow=layout.find("Oldworld\\OldWorld.ZEN");
+  require(nw && nw->origin==Vec3(0,0,0) && ow && ow->world=="OLDWORLD.ZEN" &&
+          !layout.find("ADDONWORLD.ZEN"),"unexpected regional frames");
+  WorldData::Data valley;
+  asset::WorldMesh valleyMesh;
+  loadWorld(valley,valleyMesh,ow->world);
+
+  const auto check=[&](const WorldData::Data& data,const asset::WorldMesh& mesh,std::string_view anchor) {
+    const auto* frame=layout.find(data.source.world);
+    require(frame!=nullptr,"no regional frame for "+data.source.world);
+    const auto& region=*frame;
+    const auto point=[&](const asset::Vec3& p) {
+      const Vec3 local(p.x,p.y,p.z);
+      const Vec3 global=region.toGlobal(local);
+      if(!((region.toLocal(global)-local).length()<0.02f))
+        throw std::runtime_error("regional round trip drift in "+data.source.world);
+      return global;
+      };
+    for(auto& vertex:mesh.vertices)
+      point(vertex);
+    for(auto& wp:data.waynet->points)
+      point(wp->position);
+    Vec3 pass={};
+    size_t matches=0;
+    for(const auto& v:data.scene) {
+      const auto pos=point(v->position);
+      if(v->name==anchor) {
+        pass=pos;
+        ++matches;
+        }
+      }
+    require(matches==1,"missing or duplicate pass anchor "+std::string(anchor));
+
+    const auto manifest=readWorldChunkManifest(Resources::worldBaseDir(region.world));
+    for(size_t i=0;i<manifest.cells.size();++i) {
+      const auto id=manifest.cells[i].id;
+      // Include the lower edge and stop one centimetre short of the upper edge.
+      constexpr float last=float(ChunkId::Size)-1.f;
+      for(float x:{0.f,last}) for(float z:{0.f,last}) {
+        const auto pos=region.toGlobal(Vec3(float(id.x)*ChunkId::Size+x,0,float(id.z)*ChunkId::Size+z));
+        const auto* hit=layout.sourceAt(region,pos);
+        require(hit && hit->index==i && hit->local==id,"wrong tile at a regional boundary");
+        const auto candidates=layout.sources(ChunkId::fromPosition(pos.x,pos.z));
+        require(std::count_if(candidates.begin(),candidates.end(),[&](const auto& source) {
+          return source.region==&region && source.index==i && source.local==id;
+          })==1,"lost or duplicated source tile in "+data.source.world);
+        }
+      }
+    std::printf("Shared frame %s: %zu cells, %zu vertices, %zu waypoints, %zu VOBs, pass %.3f %.3f %.3f cm\n",
+                data.source.world.c_str(),manifest.cells.size(),mesh.vertices.size(),data.waynet->points.size(),
+                data.scene.size(),double(pass.x),double(pass.y),double(pass.z));
+    return pass;
+    };
+  const auto gate=check(khorinis,landscape,"NW_2_OW_ORETRAIL");
+  const auto start=check(valley,valleyMesh,"START_OW_ORETRAIL");
+  require((gate-start).length()<0.02f,"pass anchors disagree in the shared frame");
+  const auto shared=layout.sources(ChunkId::fromPosition(gate.x,gate.z));
+  require(shared.size()==5 && layout.sources({0,0}).size()==1,"incorrect fractional tile coverage");
+  require(layout.sourceAt(*nw,gate) && layout.sourceAt(*ow,gate) && !layout.sourceAt(*ow,Vec3(0,0,0)),
+          "shared point must resolve independently in each region");
+
+  const auto objects=[&](const WorldRegions::Region& active,const WorldData::Data& local,const WorldData::Data& source) {
+    using namespace WorldEntities;
+    const auto& other=layout.neighbour(active);
+    WorldData::Data joined;
+    joined.scene=local.scene;
+    joined.waynet=std::make_shared<asset::WayNet>(*local.waynet);
+    const auto dir=Resources::worldBaseDir(other.world);
+    const auto manifest=readWorldChunkManifest(dir);
+    const auto catalogue=Catalogue::open(dir/"entities",manifest);
+    const auto originalDefinitions=readMechanisms(catalogue,manifest);
+    Mechanisms definitions;
+    const auto tree=layout.neighbourObjects(active,joined,{true,true},catalogue,definitions);
+    std::map<Key,const SceneEntry*> byId;
+    std::set<Key> freePoints;
+    for(const auto& block:catalogue.blocks())
+      if(block.kind==Kind::Start)
+        for(const auto& point:catalogue.read(Kind::Start,block.cell))
+          if(std::get<Start>(point.value).freePoint)
+            freePoints.insert(catalogue.entities()[point.entity].key);
+    for(size_t i=0;i<tree.size();++i) {
+      const auto& node=*tree[i];
+      require(node.parent==NoParent || node.parent<i,"invalid regional parent");
+      require(node.role!=Role::Point || freePoints.contains(node.placement),"imported the neighbouring hero start");
+      if(node.role==Role::Level)
+        require(!WorldRegions::find(definitions.at(node.placement).signal->destination),"imported a stitched level change");
+      require(byId.emplace(node.placement,&node).second,"duplicate regional object ID");
+      }
+    const auto same=[&](const asset::Vec3& a,const asset::Vec3& b) {
+      require((active.toGlobal({a.x,a.y,a.z})-other.toGlobal({b.x,b.y,b.z})).length()<0.02f,
+              "regional object translation differs");
+      };
+    const auto offset=local.waynet->points.size();
+    require(joined.waynet->points.size()==offset+source.waynet->points.size()+27 &&
+            joined.waynet->edges.size()==local.waynet->edges.size()+source.waynet->edges.size()+29,
+            "missing regional waypoints or crossing links");
+    for(size_t i=0;i<source.waynet->points.size();++i) {
+      const auto& original=*source.waynet->points[i];
+      const auto& copy=*joined.waynet->points[offset+i];
+      same(copy.position,original.position);
+      const bool reserved=original.name=="START" || original.name=="TOT";
+      require(copy.name==(reserved ? std::string(other.world)+"/"+original.name : original.name),
+              "ambiguous regional waypoint");
+      }
+    const auto scoped=[&](const std::string& n) { return n.empty() ? n : std::string(other.world)+"/"+n; };
+    for(const auto& node:source.scene) {
+      const auto it=byId.find(node->placement);
+      if(it==byId.end()) {
+        require(node->role!=Role::Pickup && node->role!=Role::Platform && !freePoints.contains(node->placement) &&
+                !(node->role>=Role::Filter && node->role<=Role::Script) && !node->interactive(),
+                "lost a placed item, mover, spot, interactive or event");
+        if(node->role==Role::Level)
+          require(WorldRegions::find(originalDefinitions.at(node->placement).signal->destination)!=nullptr,
+                  "lost an external level change");
+        continue;
+        }
+      const auto& copy=*it->second;
+      require(copy.role==node->role,"regional object type differs");
+      same(copy.position,node->position);
+      same(copy.bounds.min,node->bounds.min);
+      same(copy.bounds.max,node->bounds.max);
+      if(node->action) {
+        require(copy.action && copy.action->function==node->action->function &&
+                copy.action->target==scoped(node->action->target),"regional script name or target changed");
+        const auto& targets=copy.action->targets;
+        require(targets.size()==node->action->targets.size(),"regional event list changed");
+        for(size_t i=0;i<targets.size();++i)
+          require(targets[i].name==scoped(node->action->targets[i].name) &&
+                  targets[i].delay==node->action->targets[i].delay,"regional event target changed");
+        }
+      if(const auto def=originalDefinitions.find(node->placement);def!=originalDefinitions.end()) {
+        const auto& m=definitions.at(node->placement);
+        if(const auto& signal=def->second.signal)
+          require(m.signal && m.signal->name==scoped(signal->name) && m.signal->target==scoped(signal->target),
+                  "regional trigger lost its scope");
+        if(const auto& mover=def->second.motion) {
+          require(m.motion && m.motion->frames.size()==mover->frames.size(),"regional mover track differs");
+          for(size_t i=0;i<mover->frames.size();++i)
+            same(m.motion->frames[i].position,mover->frames[i].position);
+          }
+        }
+      byId.erase(it);
+      }
+    require(byId.empty(),"unmatched regional objects");
+    std::printf("Regional objects %s: %zu records verified\n",source.source.world.c_str(),tree.size());
+    };
+  objects(*nw,khorinis,valley);
+  objects(*ow,valley,khorinis);
   }
 
 void selectionContract(const fs::path& root) {
@@ -872,6 +1027,7 @@ int main() {
     require(base.name==zen.name && base.bbox.min==zen.bbox.min && base.bbox.max==zen.bbox.max,"base load must preserve source name and bounds");
     require(world.world_mesh.geometry.size()==rawPolygons && world.world_mesh.polygon_vertex_indices==rawVertices &&
             world.world_mesh.polygon_feature_indices==rawFeatures,"mesh conversion must preserve raw BSP geometry");
+    regionContract(loaded,base);
     const auto zenCloth=WorldCloth::extract(zen);
     const auto baseCloth=WorldCloth::extract(base);
     clothContract(zenCloth,baseCloth);

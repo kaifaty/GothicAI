@@ -140,13 +140,18 @@ WorldChunkMesh WorldCatalogue::readGlb(size_t cell, const std::span<const uint32
   }
 
 asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideDir, const WorldCellManifest& manifest,
-                                  ChunkTable& chunks, bool catalogue, const fs::path& outDir) {
-  if(!catalogue || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") || switchedOff("OPENGOTHIC_WCB"))
+                                  ChunkTable& chunks, bool catalogue, const fs::path& outDir, bool requireCatalogue) {
+  const auto fallback=[&]() {
+    if(requireCatalogue)
+      fail("Regional streaming requires a cooked landscape catalogue for "+manifest.source.world);
     return readWorldChunks(dir,overrideDir,&chunks);
+    };
+  if(!catalogue || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") || switchedOff("OPENGOTHIC_WCB"))
+    return fallback();
   const auto indexPath = cookedIndexPath(dir,overrideDir,outDir);
   std::error_code error;
   if(!fs::is_regular_file(indexPath,error))
-    return readWorldChunks(dir,overrideDir,&chunks);
+    return fallback();
   auto file = indexPath;
   try {
     if(manifest.chunkSize!=ChunkId::Size)
@@ -216,6 +221,8 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
     return landscape;
     }
   catch(const std::exception& e) {
+    if(requireCatalogue)
+      throw;
     Tempest::Log::e("[world-catalogue] ",file.string()," not used, the world is read and stitched: ",e.what());
     }
   return readWorldChunks(dir,overrideDir,&chunks);

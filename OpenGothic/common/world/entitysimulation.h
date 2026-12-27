@@ -101,7 +101,8 @@ class Simulation final {
     // A live RPG world borrows the session clock and script host. Native
     // adapters advance the same mechanism records as the save codec.
     explicit Simulation(std::string world);
-    const Catalogue* catalogue() const { return worlds.at(active).catalogue.get(); }
+    const Catalogue* catalogueFor(const Key& key) const { return worlds.at(active).catalogueFor(key).get(); }
+    void attachNeighbour(std::string_view world,std::shared_ptr<const Catalogue> catalogue);
     const Catalogue& openCatalogue(const std::filesystem::path& directory);
     Mechanisms& mechanisms() { return current().definitions; }
     void bindReceiver(std::string_view name,uint32_t handle);
@@ -205,7 +206,11 @@ class Simulation final {
       };
     struct State {
       std::string indexHash, onStart;
-      std::shared_ptr<const Catalogue> catalogue;
+      std::shared_ptr<const Catalogue> catalogue, neighbour;
+      std::string neighbourPrefix;
+      const std::shared_ptr<const Catalogue>& catalogueFor(const Key& key) const {
+        return neighbour && key.path.starts_with(neighbourPrefix) ? neighbour : catalogue;
+        }
       std::vector<TriggerBinding> triggers;
       Mechanisms definitions;
       std::map<Key,std::map<std::string,std::shared_ptr<const modkit::ComponentType>,std::less<>>> bindings;

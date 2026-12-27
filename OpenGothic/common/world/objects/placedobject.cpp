@@ -15,8 +15,9 @@ PlacedObject::PlacedObject(World& owner)
   : world(owner) {
   }
 
-PlacedObject::PlacedObject(const WorldEntities::SceneEntry* ownerPose, World& owner, const WorldEntities::SceneEntry& row, Flags)
-  : world(owner), role(row.role), layerObject(VobLayer::isAdded(row)), runtimeHandle(row.handle),
+PlacedObject::PlacedObject(const WorldEntities::SceneEntry* ownerPose, World& owner, const WorldEntities::SceneEntry& row, Flags flags)
+  : world(owner), role(row.role), layerObject(VobLayer::isAdded(row)),
+    neighbourObject((flags & Neighbour)!=None), runtimeHandle(row.handle),
     placement(row.placement) {
   auto matrix=[](const WorldEntities::SceneEntry& i) {
     const auto& r=i.rotation;

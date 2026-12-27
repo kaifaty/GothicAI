@@ -262,7 +262,12 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
   if(begin && begin->isConnected() && MoveAlgo::isClose(npc,*begin)) {
     return wmatrix->wayTo(&begin,1,npcPos,end);
     }
-  auto near = wmatrix->findWayPoint(npcPos, [&npc](const WayPoint &wp) {
+  // The Valley intro has isolated cutscene marks in the middle of the
+  // playable pass. They cannot be approaches to a connected route.
+  const bool connected=hasJoinedPass() && end.isConnected();
+  auto near = wmatrix->findWayPoint(npcPos, [&npc,connected](const WayPoint &wp) {
+    if(connected && !wp.isConnected())
+      return false;
     if(!npc.canRayHitPoint(wp.pos))
       return false;
     return true;
@@ -270,8 +275,10 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
 
   if(near==nullptr) {
     // fallback to any closest point
-    near = wmatrix->findWayPoint(npcPos, [](const WayPoint &wp) { return true; });
+    near = wmatrix->findWayPoint(npcPos, [connected](const WayPoint &wp) { return !connected || wp.isConnected(); });
     }
+  if(near==nullptr)
+    return WayPath();
 
   if(MoveAlgo::isClose(npc,*near) && near==&end)
     return WayPath();

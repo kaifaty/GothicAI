@@ -1,16 +1,68 @@
 #pragma once
 
+#include <Tempest/Vec>
+
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "asset/worldmesh.h"
 #include "worlddata.h"
+#include "world/mechanism.h"
+#include "worldchunkmanifest.h"
 
 struct ChunkTable;
+
+// The shared Gothic II frame is in centimetres. Files, save positions and
+// simulation stay in their regional frames. Directions need no translation.
+class WorldRegions final {
+  public:
+    struct Region {
+      std::string_view world;
+      Tempest::Vec3 origin;
+
+      Tempest::Vec3 toGlobal(const Tempest::Vec3& point) const { return point+origin; }
+      Tempest::Vec3 toLocal(const Tempest::Vec3& point) const { return point-origin; }
+      };
+
+    struct Source {
+      const Region* region;
+      ChunkId       local;
+      size_t        index; // slot in this region's own manifest and ChunkTable
+      };
+
+    WorldRegions();
+    static std::span<const Region> all();
+    static const Region* find(std::string_view world);
+    static const Region& neighbour(const Region& active);
+    static constexpr uint32_t NeighbourId = 0x40000000u;
+    struct Passages {
+      bool oreTrail = false;
+      bool mine = false;
+      // Canonical pair order, regardless of which map owns the session.
+      std::array<std::array<uint8_t,32>,2> indexes = {};
+      bool operator==(const Passages&) const = default;
+      };
+    static Passages installedPassages();
+    // Extend the local waynet before WayMatrix takes its snapshot.
+    static std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
+        const Region& active,WorldData::Data& local,Passages passages,
+        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms);
+    static Passages passages(const ChunkTable& active,const ChunkTable& neighbour);
+    // All source grid tiles overlapping the shared half-open 64 m cell.
+    // These are ownership addresses, not bounds on individual triangles.
+    std::span<const Source> sources(ChunkId global) const;
+    const Source* sourceAt(const Region& region, const Tempest::Vec3& global) const;
+    asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
+
+  private:
+    std::map<std::pair<int32_t,int32_t>,std::vector<Source>> grid;
+  };
 
 struct WorldBaseResult {
   bool        replaced = false;
@@ -21,7 +73,7 @@ struct WorldBaseResult {
   };
 
 void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name,
-               ChunkTable* chunks = nullptr);
+               ChunkTable* chunks = nullptr, bool paired = false);
 std::shared_ptr<const WorldData::AttachmentGroup> loadAttachments(std::string_view name);
 
 // Select a complete world against the selected base identity, without opening its ZEN.
@@ -33,4 +85,4 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
                             const std::filesystem::path& overrideDir,
                             const std::vector<std::pair<std::string,uintmax_t>>& baseArchives,
                             const std::map<std::string,std::filesystem::path>* ownMeshes = nullptr,
-                            ChunkTable* chunks = nullptr, bool catalogue = false);
+                            ChunkTable* chunks = nullptr, bool catalogue = false, bool paired = false);

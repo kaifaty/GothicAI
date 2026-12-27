@@ -11,13 +11,13 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <new>
+#include <optional>
 #include <string>
 #include <unordered_set>
 
 namespace {
 constexpr size_t Zones=size_t(FrameProfile::Zone::Count), Amounts=size_t(FrameProfile::Amount::Count), MaxActors=20;
-constexpr size_t RecordsPerChunk=4096, MaxChunks=64, MaxAttempts=RecordsPerChunk*MaxChunks;
+constexpr size_t LiveSlots=512, MaxAttempts=262144;
 // five events a load; a flythrough on textures four times larger makes about 4000 loads
 constexpr size_t MaxTextureEvents=100000;
 const char* textureNames[]={"read","upload","complete","ready","publish"};
@@ -103,12 +103,14 @@ struct RecordedPass {
   uint64_t beginNs;
   };
 
-struct Record {
+struct Header {
   uint64_t begin=0,end=0,observer=0,dt=0,frame=0;
   uint8_t commandId=0;
   uint32_t flags=0;
   FrameProfile::Outcome outcome=FrameProfile::Outcome::Unfinished;
   char segment[64]={};
+  };
+struct Record : Header {
   ZoneCounter zones[Zones];
   AnimationCounter npcAnimation[16];
   std::atomic<uint64_t> amounts[Amounts]{};
@@ -168,36 +170,202 @@ struct Record {
     return value;
     }
   };
+// Only plain values cross the scratch file. The mutex, atomics and callback
+// addresses belong to live slots and never escape into the saved image.
+struct Snapshot : Header {
+  WideZone zones[Zones];
+  uint64_t amounts[Amounts], animation[16][2];
+  uint64_t gpuNs, triangles, asyncNs;
+  uint32_t gpuBuffers, asyncBuffers;
+  bool gpuDone, geometryDone, asyncDone;
+  size_t passes;
+
+  void read(const Record& r) {
+    static_cast<Header&>(*this)=r;
+    for(size_t i=0;i<Zones;++i)
+      zones[i]=r.zoneAt(i);
+    for(size_t i=0;i<Amounts;++i)
+      amounts[i]=r.amounts[i].load(std::memory_order_relaxed);
+    for(size_t i=0;i<16;++i) {
+      animation[i][0]=r.npcAnimation[i].calls.load(std::memory_order_relaxed);
+      animation[i][1]=r.npcAnimation[i].sum.load(std::memory_order_relaxed);
+      }
+    const auto completed=r.gpuCompleted.load(std::memory_order_acquire);
+    gpuBuffers=r.gpuBuffers.load(std::memory_order_relaxed);
+    gpuDone=gpuBuffers>0 && completed==gpuBuffers && r.gpuValid.load()==gpuBuffers;
+    gpuNs=gpuDone ? r.gpuNs.load() : 0;
+    const auto finished=r.geometryCompleted.load(std::memory_order_acquire);
+    const auto submitted=r.geometryBuffers.load(std::memory_order_relaxed);
+    geometryDone=submitted>0 && finished==submitted && r.geometryValid.load()==submitted;
+    triangles=r.triangles.load();
+    const auto asyncCompleted=r.asyncCompleted.load(std::memory_order_acquire);
+    asyncBuffers=r.asyncBuffers.load(std::memory_order_relaxed);
+    asyncDone=asyncBuffers>0 && asyncCompleted==asyncBuffers && r.asyncValid.load()==asyncBuffers;
+    asyncNs=asyncDone ? r.asyncNs.load() : 0;
+    passes=r.gpuPasses.size();
+    }
+  };
+
+struct Slot {
+  // A published attempt owns one reference until the next attempt. Other
+  // threads must pin it before touching any field that can be recycled.
+  std::atomic<uint32_t> users{0};
+  size_t index=0;
+  std::optional<Record> record;
+
+  void release() { users.fetch_sub(1,std::memory_order_release); }
+  };
+
+Slot* acquire(const std::atomic<Slot*>& source) {
+  while(auto* slot=source.load(std::memory_order_acquire)) {
+    auto n=slot->users.load(std::memory_order_relaxed);
+    while(n!=0) {
+      if(!slot->users.compare_exchange_weak(n,n+1,std::memory_order_acquire))
+        continue;
+      if(source.load(std::memory_order_acquire)==slot)
+        return slot;
+      slot->release();
+      break;
+      }
+    }
+  return nullptr;
+  }
+
+// A delayed submission may keep an early slot live while later rows spill.
+// Keep a small index to replay the CSV in the original order at shutdown.
+struct Location {
+  Slot* live=nullptr;
+  std::fpos_t position{};
+  };
+
+struct PassData {
+  size_t typeSize, labelSize;
+  uint64_t gpuNs, vertexNs, fragmentNs, drawCalls, dispatchCalls;
+  bool valid, async;
+  uint64_t beginNs;
+  };
+
+struct Archive {
+  std::FILE* file=nullptr;
+  std::vector<Location> rows;
+
+  bool store(const Slot& slot, const std::string& path) {
+    if(file==nullptr) {
+#ifdef _WIN32
+      // The Windows CRT tmpfile uses the drive root, often read-only.
+      // Create exclusively beside the requested output and delete on close.
+      file=std::fopen((path+".spool").c_str(),"w+bxD");
+#else
+      (void)path;
+      file=std::tmpfile();
+#endif
+      if(file==nullptr)
+        return false;
+      std::setvbuf(file,nullptr,_IOFBF,256*1024);
+      }
+    auto& row=rows[slot.index];
+    Snapshot s;
+    s.read(*slot.record);
+    if(std::fgetpos(file,&row.position)!=0 || std::fwrite(&s,sizeof(s),1,file)!=1)
+      return false;
+    for(const auto& p:slot.record->gpuPasses) {
+      const PassData pass{p.type->size(),p.labels->size(),p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid,p.async,p.beginNs};
+      if(std::fwrite(&pass,sizeof(pass),1,file)!=1 ||
+         std::fwrite(p.type->data(),1,pass.typeSize,file)!=pass.typeSize ||
+         std::fwrite(p.labels->data(),1,pass.labelSize,file)!=pass.labelSize)
+        return false;
+      }
+    row.live=nullptr;
+    return true;
+    }
+
+  bool load(size_t i, Snapshot& s, std::vector<FrameProfile::GpuPass>& passes) {
+    const auto& row=rows[i];
+    if(row.live!=nullptr) {
+      auto& r=*row.live->record;
+      std::lock_guard guard(r.detailMutex);
+      s.read(r);
+      passes.clear();
+      passes.reserve(s.passes);
+      for(const auto& p:r.gpuPasses)
+        passes.push_back({*p.type,*p.labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid,p.async,p.beginNs});
+      return true;
+      }
+    if(std::fsetpos(file,&row.position)!=0 || std::fread(&s,sizeof(s),1,file)!=1)
+      return false;
+    passes.resize(s.passes);
+    for(auto& p:passes) {
+      PassData pass;
+      if(std::fread(&pass,sizeof(pass),1,file)!=1)
+        return false;
+      p={std::string(pass.typeSize,'\0'),std::string(pass.labelSize,'\0'),
+         pass.gpuNs,pass.vertexNs,pass.fragmentNs,pass.drawCalls,pass.dispatchCalls,pass.valid,pass.async,pass.beginNs};
+      if(std::fread(p.type.data(),1,pass.typeSize,file)!=pass.typeSize ||
+         std::fread(p.labels.data(),1,pass.labelSize,file)!=pass.labelSize)
+        return false;
+      }
+    return true;
+    }
+  };
+
 struct Recorder {
   std::mutex passMutex;
   std::unordered_set<std::string> passNames;
   std::string path;
-  std::array<std::byte*,MaxChunks> chunks{};
+  std::unique_ptr<Slot[]> slots;
+  Archive archive;
+  size_t next=0;
+  bool failed=false;
   std::unique_ptr<TextureRecord[]> textures;
   std::atomic<size_t> textureCount{0}, textureOverflow{0};
   size_t count=0,overflow=0;
   std::atomic<uint32_t> graphicsBits{0}, asyncBits{0};
   std::atomic<bool> closed{false};
-  std::atomic<Record*> current{nullptr};
-  std::atomic<Record*> latest{nullptr};
+  std::atomic<Slot*> current{nullptr};
+  std::atomic<Slot*> latest{nullptr};
   std::array<const Npc*,MaxActors> actors{};
   size_t actorCount=0;
   Recorder() {
     const auto* value=std::getenv("OPENGOTHIC_FRAME_PROFILE");
     if(value!=nullptr && value[0]!=0) {
       path=value;
+      slots=std::make_unique<Slot[]>(LiveSlots);
       textures=std::make_unique<TextureRecord[]>(MaxTextureEvents);
       }
     }
-  Record& recordAt(size_t index) {
-    return *std::launder(reinterpret_cast<Record*>(chunks[index/RecordsPerChunk]+sizeof(Record)*(index%RecordsPerChunk)));
+  Slot* start() {
+    if(count==MaxAttempts || failed)
+      return nullptr;
+    for(size_t n=0;n<LiveSlots;++n) {
+      auto& slot=slots[next];
+      next=(next+1)%LiveSlots;
+      if(slot.users.load(std::memory_order_acquire)!=0)
+        continue;
+      if(slot.record && !archive.store(slot,path)) {
+        std::perror("Cannot spool frame profile");
+        failed=true;
+        return nullptr;
+        }
+      slot.record.emplace();
+      slot.index=count++;
+      archive.rows.emplace_back().live=&slot;
+      slot.users.store(1,std::memory_order_release);
+      return &slot;
+      }
+    // Never block rendering on a stalled worker or GPU completion.
+    return nullptr;
     }
   void flush() {
     if(path.empty() || closed.exchange(true)) return;
     const auto closedAt=ns();
     current.store(nullptr,std::memory_order_relaxed); latest.store(nullptr,std::memory_order_relaxed);
-    // Rendering has stopped; late GPU callbacks may still update their records.
-    // This is the only output operation.
+    if(archive.file!=nullptr && std::fflush(archive.file)!=0) {
+      std::perror("Cannot finish frame profile spool");
+      ++overflow;
+      }
+    auto* gpu=std::fopen((path+".gpu.csv").c_str(),"w");
+    if(gpu!=nullptr)
+      std::fprintf(gpu,"attempt,cmd_id,segment,frame,encoder,type,labels,gpu_ns,vertex_ns,fragment_ns,draw_calls,dispatch_calls,valid,queue,begin_ns\n");
     if(auto* file=std::fopen(path.c_str(),"w")) {
       std::fprintf(file,"attempt,cmd_id,dt,segment,frame,begin_ns,observer_ns,end_ns,outcome,flags,overflow");
       for(const auto* name:names) std::fprintf(file,",%s_ns,%s_calls,%s_first_ns,%s_last_ns",name,name,name,name);
@@ -208,38 +376,45 @@ struct Recorder {
             std::fprintf(file,",npc_anim_%s_%s_%s_n,npc_anim_%s_%s_%s_ns",tier,policy,visible,tier,policy,visible);
       std::fprintf(file,",gpu_ns,gpu_done,gpu_buffers,triangles,geometry_done,"
                         "async_ns,async_done,async_buffers,gpu_timestamp_bits,async_timestamp_bits\n");
+      Snapshot r;
+      std::vector<FrameProfile::GpuPass> passes;
       for(size_t i=0;i<count;++i) {
-        auto& r=recordAt(i);
+        if(!archive.load(i,r,passes)) {
+          std::perror("Cannot read frame profile spool");
+          r=Snapshot{};
+          passes.clear();
+          ++overflow;
+          }
         std::fprintf(file,"%zu,%u,%llu,%s,%llu,%llu,%llu,%llu,%u,%u,%zu",i,unsigned(r.commandId),
           (unsigned long long)r.dt,r.segment,(unsigned long long)r.frame,(unsigned long long)r.begin,
           (unsigned long long)r.observer,(unsigned long long)r.end,unsigned(r.outcome),r.flags,overflow);
-        {
-          std::lock_guard guard(r.detailMutex);
-          for(size_t j=0;j<Zones;++j) {
-            const auto z=r.zoneAt(j);
-            std::fprintf(file,",%llu,%llu,%llu,%llu",(unsigned long long)z.sum,
-              (unsigned long long)z.calls,(unsigned long long)z.first,(unsigned long long)z.last);
+        for(const auto& z:r.zones)
+          std::fprintf(file,",%llu,%llu,%llu,%llu",(unsigned long long)z.sum,
+            (unsigned long long)z.calls,(unsigned long long)z.first,(unsigned long long)z.last);
+        for(const auto amount:r.amounts) std::fprintf(file,",%llu",(unsigned long long)amount);
+        for(const auto& cell:r.animation)
+          std::fprintf(file,",%llu,%llu",(unsigned long long)cell[0],(unsigned long long)cell[1]);
+        std::fprintf(file,",%llu,%u,%u,%llu,%u",(unsigned long long)r.gpuNs,unsigned(r.gpuDone),
+                     unsigned(r.gpuBuffers),(unsigned long long)r.triangles,unsigned(r.geometryDone));
+        std::fprintf(file,",%llu,%u,%u,%u,%u\n",(unsigned long long)r.asyncNs,unsigned(r.asyncDone),
+                     unsigned(r.asyncBuffers),graphicsBits.load(),asyncBits.load());
+        if(gpu==nullptr)
+          continue;
+        for(size_t j=0;j<passes.size();++j) {
+          const auto& p=passes[j];
+          std::fprintf(gpu,"%zu,%u,%s,%llu,%zu,%s,\"",i,unsigned(r.commandId),r.segment,(unsigned long long)r.frame,j,p.type.c_str());
+          for(char ch:p.labels) {
+            if(ch=='\"') std::fputc('\"',gpu);
+            std::fputc(ch,gpu);
             }
-        }
-        for(const auto& amount:r.amounts) std::fprintf(file,",%llu",(unsigned long long)amount.load());
-        for(const auto& cell:r.npcAnimation)
-          std::fprintf(file,",%llu,%llu",(unsigned long long)cell.calls.load(),(unsigned long long)cell.sum.load());
-        const auto completed=r.gpuCompleted.load(std::memory_order_acquire);
-        const auto buffers=r.gpuBuffers.load(std::memory_order_relaxed);
-        const bool done=buffers>0 && completed==buffers && r.gpuValid.load(std::memory_order_relaxed)==buffers;
-        std::fprintf(file,",%llu,%u,%u",(unsigned long long)(done ? r.gpuNs.load(std::memory_order_relaxed) : 0),
-                     unsigned(done),unsigned(buffers));
-        const auto geometryCompleted=r.geometryCompleted.load(std::memory_order_acquire);
-        const auto geometryBuffers=r.geometryBuffers.load(std::memory_order_relaxed);
-        const bool geometryDone=geometryBuffers>0 && geometryCompleted==geometryBuffers &&
-                                r.geometryValid.load(std::memory_order_relaxed)==geometryBuffers;
-        std::fprintf(file,",%llu,%u",(unsigned long long)r.triangles.load(std::memory_order_relaxed),unsigned(geometryDone));
-        const auto asyncCompleted=r.asyncCompleted.load(std::memory_order_acquire);
-        const auto asyncBuffers=r.asyncBuffers.load(std::memory_order_relaxed);
-        const bool asyncDone=asyncBuffers>0 && asyncCompleted==asyncBuffers &&
-                             r.asyncValid.load(std::memory_order_relaxed)==asyncBuffers;
-        std::fprintf(file,",%llu,%u,%u,%u,%u\n",(unsigned long long)(asyncDone ? r.asyncNs.load(std::memory_order_relaxed) : 0),
-                     unsigned(asyncDone),unsigned(asyncBuffers),graphicsBits.load(),asyncBits.load());
+          std::fprintf(gpu,"\",%llu,%llu,%llu,%llu,%llu,%u,%s,",(unsigned long long)p.gpuNs,
+                       (unsigned long long)p.vertexNs,(unsigned long long)p.fragmentNs,
+                       (unsigned long long)p.drawCalls,(unsigned long long)p.dispatchCalls,unsigned(p.valid),
+                       p.async ? "async" : "graphics");
+          if(p.beginNs!=UINT64_MAX)
+            std::fprintf(gpu,"%llu",(unsigned long long)p.beginNs);
+          std::fputc('\n',gpu);
+          }
         }
       std::fclose(file);
       }
@@ -258,43 +433,24 @@ struct Recorder {
         }
       std::fclose(file);
       }
-    // GPU callbacks append only in memory. Write the pass sidecar after rendering
-    // has stopped, just like the main frame profile, without per-frame disk I/O.
-    if(auto* file=std::fopen((path+".gpu.csv").c_str(),"w")) {
-      std::fprintf(file,"attempt,cmd_id,segment,frame,encoder,type,labels,gpu_ns,vertex_ns,fragment_ns,draw_calls,dispatch_calls,valid,queue,begin_ns\n");
-      for(size_t i=0;i<count;++i) {
-        auto& r=recordAt(i);
-        std::lock_guard guard(r.detailMutex);
-        for(size_t j=0;j<r.gpuPasses.size();++j) {
-          const auto& p=r.gpuPasses[j];
-          std::fprintf(file,"%zu,%u,%s,%llu,%zu,%s,\"",i,unsigned(r.commandId),r.segment,(unsigned long long)r.frame,j,p.type->c_str());
-          for(char ch:*p.labels) {
-            if(ch=='\"') std::fputc('\"',file);
-            std::fputc(ch,file);
-            }
-          std::fprintf(file,"\",%llu,%llu,%llu,%llu,%llu,%u,%s,",(unsigned long long)p.gpuNs,
-                       (unsigned long long)p.vertexNs,(unsigned long long)p.fragmentNs,
-                       (unsigned long long)p.drawCalls,(unsigned long long)p.dispatchCalls,unsigned(p.valid),
-                       p.async ? "async" : "graphics");
-          if(p.beginNs!=UINT64_MAX)
-            std::fprintf(file,"%llu",(unsigned long long)p.beginNs);
-          std::fputc('\n',file);
-          }
-        }
-      std::fclose(file);
-      }
+    if(gpu!=nullptr)
+      std::fclose(gpu);
+    if(archive.file!=nullptr)
+      std::fclose(archive.file);
+    std::vector<Location>().swap(archive.rows);
     }
   };
 // Process-lifetime storage protects a late async upload scope during shutdown.
 // The bounded diagnostic buffer is explicitly flushed after rendering stops.
 Recorder& recorder() { static Recorder* value=new Recorder; return *value; }
 
-// A recording thread adopts its frame's record so its scopes and GPU submissions attribute to that
-// frame, not to whichever attempt the main thread currently holds. Records live for the process
-// lifetime, so an adopted record stays valid after the main attempt ends.
-static thread_local Record* t_profileRecord = nullptr;
-static Record* curRecord() {
-  return t_profileRecord!=nullptr ? t_profileRecord : recorder().current.load(std::memory_order_acquire);
+// A captured context owns its slot until the recording thread drops it.
+static thread_local Slot* t_profileRecord = nullptr;
+static Slot* curRecord() {
+  if(t_profileRecord==nullptr)
+    return acquire(recorder().current);
+  t_profileRecord->users.fetch_add(1,std::memory_order_relaxed);
+  return t_profileRecord;
   }
 TextureRecord* textureRecord(FrameProfile::TextureActivity activity) {
   auto& recorder=::recorder();
@@ -327,27 +483,38 @@ void FrameProfile::setActors(const std::vector<Npc*>& actors) {
   for(size_t i=0;i<r.actorCount;++i) r.actors[i]=actors[i];
   }
 void FrameProfile::observer(uint64_t dt, std::chrono::steady_clock::time_point now) {
-  auto* r=recorder().current.load(std::memory_order_acquire); if(r==nullptr) return;
-  r->dt=dt; r->observer=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+  auto* slot=recorder().current.load(std::memory_order_acquire);
+  if(slot==nullptr) return;
+  auto& r=*slot->record;
+  r.dt=dt; r.observer=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
   }
 void FrameProfile::sample(std::string_view segment, uint64_t frame) {
-  auto* r=recorder().current.load(std::memory_order_acquire); if(r==nullptr) return;
-  const auto length=std::min(segment.size(),sizeof(r->segment)-1);
-  std::memcpy(r->segment,segment.data(),length); r->segment[length]=0; r->frame=frame;
+  auto* slot=recorder().current.load(std::memory_order_acquire);
+  if(slot==nullptr) return;
+  auto& r=*slot->record;
+  const auto length=std::min(segment.size(),sizeof(r.segment)-1);
+  std::memcpy(r.segment,segment.data(),length); r.segment[length]=0; r.frame=frame;
   }
 bool FrameProfile::hasSample() {
-  const auto* r=recorder().current.load(std::memory_order_acquire);
-  return r!=nullptr && r->segment[0]!=0;
+  auto* slot=acquire(recorder().current);
+  if(slot==nullptr) return false;
+  const bool result=slot->record->segment[0]!=0;
+  slot->release();
+  return result;
   }
 void* FrameProfile::captureContext() { return curRecord(); }
-void FrameProfile::adoptContext(void* record) { t_profileRecord = static_cast<Record*>(record); }
-void FrameProfile::dropContext() { t_profileRecord = nullptr; }
+void FrameProfile::adoptContext(void* record) { t_profileRecord=static_cast<Slot*>(record); }
+void FrameProfile::dropContext() {
+  if(t_profileRecord!=nullptr)
+    t_profileRecord->release();
+  t_profileRecord=nullptr;
+  }
 
 FrameProfile::Scope::Scope(Zone zone, bool include):zone(zone) {
   if(!include || !enabled()) return;
-  if(include) record=curRecord();
-  if(include && record==nullptr && zone==Zone::StorageUploadWorker)
-    record=recorder().latest.load(std::memory_order_acquire);
+  record=curRecord();
+  if(record==nullptr && zone==Zone::StorageUploadWorker)
+    record=acquire(recorder().latest);
   if(record!=nullptr) begin=ns();
   if(record!=nullptr && zone==Zone::ActorAnimationCpu) { ++actorDepth; inActor=true; }
   }
@@ -356,45 +523,50 @@ FrameProfile::Scope::~Scope() {
   }
 void FrameProfile::Scope::finish() {
   if(record==nullptr) return;
-  static_cast<Record*>(record)->addZone(size_t(zone),begin,ns());
+  auto& slot=*static_cast<Slot*>(record);
+  slot.record->addZone(size_t(zone),begin,ns());
+  slot.release();
   if(inActor) { --actorDepth; inActor=false; }
   record=nullptr;
   }
 void FrameProfile::Scope::add(Amount amount,uint64_t value) {
-  if(record!=nullptr) static_cast<Record*>(record)->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
+  if(record!=nullptr) static_cast<Slot*>(record)->record->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
   }
 FrameProfile::Attempt::Attempt(uint8_t commandId) {
   auto& r=recorder(); if(r.path.empty() || r.closed.load()) return;
-  if(r.count==MaxAttempts) { ++r.overflow; return; }
-  auto*& chunk=r.chunks[r.count/RecordsPerChunk];
-  // Reserve raw, aligned storage only; touch and construct just this attempt.
-  // Chunks live for the process lifetime so late GPU callbacks keep their address.
-  if(r.count%RecordsPerChunk==0)
-    chunk=static_cast<std::byte*>(::operator new(sizeof(Record)*RecordsPerChunk,std::align_val_t{alignof(Record)}));
-  auto* value=new(chunk+sizeof(Record)*(r.count%RecordsPerChunk)) Record;
-  record=value; ++r.count;
-  value->begin=ns(); value->commandId=commandId; r.current.store(value,std::memory_order_release);
-  r.latest.store(value,std::memory_order_release);
+  auto* slot=r.start();
+  if(slot==nullptr) { ++r.overflow; return; }
+  record=slot;
+  slot->record->begin=ns();
+  slot->record->commandId=commandId;
+  r.current.store(slot,std::memory_order_release);
+  if(auto* previous=r.latest.exchange(slot,std::memory_order_acq_rel))
+    previous->release();
   }
 FrameProfile::Attempt::~Attempt() {
   if(record==nullptr) return;
-  recorder().current.store(nullptr,std::memory_order_relaxed); static_cast<Record*>(record)->end=ns();
+  recorder().current.store(nullptr,std::memory_order_release);
+  static_cast<Slot*>(record)->record->end=ns();
   }
-void FrameProfile::Attempt::simulation(uint64_t dt) { if(record!=nullptr) static_cast<Record*>(record)->dt=dt; }
-void FrameProfile::Attempt::outcome(Outcome value) { if(record!=nullptr) static_cast<Record*>(record)->outcome=value; }
-void FrameProfile::Attempt::flag(Flag value) { if(record!=nullptr) static_cast<Record*>(record)->flags|=uint32_t(value); }
+void FrameProfile::Attempt::simulation(uint64_t dt) { if(record!=nullptr) static_cast<Slot*>(record)->record->dt=dt; }
+void FrameProfile::Attempt::outcome(Outcome value) { if(record!=nullptr) static_cast<Slot*>(record)->record->outcome=value; }
+void FrameProfile::Attempt::flag(Flag value) { if(record!=nullptr) static_cast<Slot*>(record)->record->flags|=uint32_t(value); }
 void FrameProfile::add(Amount amount,uint64_t value) {
   if(!enabled()) return;
-  auto* r=curRecord();
-  if(r==nullptr && amount==Amount::UploadBytes) r=recorder().latest.load(std::memory_order_acquire);
-  if(r!=nullptr) r->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
+  auto* slot=curRecord();
+  if(slot==nullptr && amount==Amount::UploadBytes) slot=acquire(recorder().latest);
+  if(slot!=nullptr) {
+    slot->record->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
+    slot->release();
+    }
   }
 void FrameProfile::npcAnimation(size_t tier,size_t policy,bool visible,uint64_t elapsedNs) {
   if(!enabled()) return;
-  if(auto* r=curRecord()) {
-    auto& cell=r->npcAnimation[(tier*4+policy)*2+size_t(visible)];
+  if(auto* slot=curRecord()) {
+    auto& cell=slot->record->npcAnimation[(tier*4+policy)*2+size_t(visible)];
     cell.calls.fetch_add(1,std::memory_order_relaxed);
     cell.sum.fetch_add(elapsedNs,std::memory_order_relaxed);
+    slot->release();
     }
   }
 void FrameProfile::flush() { recorder().flush(); }
@@ -418,58 +590,67 @@ void FrameProfile::textureEvent(TextureActivity activity) {
 void* FrameProfile::gpuSubmitted() {
   auto& r=recorder();
   if(r.closed.load(std::memory_order_relaxed)) return nullptr;
-  auto* record=r.current.load(std::memory_order_acquire);
-  if(record!=nullptr) record->gpuBuffers.fetch_add(1,std::memory_order_relaxed);
-  return record;
+  auto* slot=acquire(r.current);
+  if(slot!=nullptr) slot->record->gpuBuffers.fetch_add(1,std::memory_order_relaxed);
+  return slot;
   }
 void FrameProfile::gpuCompleted(void* record, double startSeconds, double endSeconds) {
   const bool valid=std::isfinite(startSeconds) && std::isfinite(endSeconds) && startSeconds>0 && endSeconds>=startSeconds;
   gpuCompletedNs(record,valid ? uint64_t((endSeconds-startSeconds)*1e9) : 0,valid);
   }
 void FrameProfile::gpuCompletedNs(void* record, uint64_t gpuNs, bool valid) {
-  if(record==nullptr) return;
-  auto& r=*static_cast<Record*>(record);
+  if(record==nullptr || recorder().closed.load()) return;
+  auto& slot=*static_cast<Slot*>(record);
+  auto& r=*slot.record;
   if(valid) {
     r.gpuNs.fetch_add(gpuNs,std::memory_order_relaxed);
     r.gpuValid.fetch_add(1,std::memory_order_relaxed);
     }
-  // Publish the sum only after every captured buffer has completed. The records
-  // live for the process lifetime, including callbacks arriving after flush.
   r.gpuCompleted.fetch_add(1,std::memory_order_release);
+  slot.release();
   }
 
 void FrameProfile::gpuQueues(uint32_t graphicsBits, uint32_t asyncBits) {
   recorder().graphicsBits.store(graphicsBits);
   recorder().asyncBits.store(asyncBits);
   }
-void FrameProfile::asyncSubmitted(void* record) {
-  if(record!=nullptr) static_cast<Record*>(record)->asyncBuffers.fetch_add(1,std::memory_order_relaxed);
+void FrameProfile::asyncSubmitted(void* record, void* passRecord) {
+  if(passRecord!=nullptr)
+    static_cast<Slot*>(passRecord)->users.fetch_add(1,std::memory_order_relaxed);
+  if(record==nullptr || recorder().closed.load()) return;
+  auto& slot=*static_cast<Slot*>(record);
+  slot.users.fetch_add(1,std::memory_order_relaxed);
+  slot.record->asyncBuffers.fetch_add(1,std::memory_order_relaxed);
   }
 void FrameProfile::asyncCompletedNs(void* record, uint64_t gpuNs, bool valid) {
-  if(record==nullptr) return;
-  auto& r=*static_cast<Record*>(record);
+  if(record==nullptr || recorder().closed.load()) return;
+  auto& slot=*static_cast<Slot*>(record);
+  auto& r=*slot.record;
   if(valid) {
     r.asyncNs.fetch_add(gpuNs,std::memory_order_relaxed);
     r.asyncValid.fetch_add(1,std::memory_order_relaxed);
     }
   r.asyncCompleted.fetch_add(1,std::memory_order_release);
+  slot.release();
   }
 
 void* FrameProfile::geometrySubmitted() {
   if(!enabled()) return nullptr;
-  auto* record=curRecord();
-  if(record!=nullptr) record->geometryBuffers.fetch_add(1,std::memory_order_relaxed);
-  return record;
+  auto* slot=curRecord();
+  if(slot!=nullptr) slot->record->geometryBuffers.fetch_add(1,std::memory_order_relaxed);
+  return slot;
   }
 
 void FrameProfile::geometryCompleted(void* record, uint64_t triangles, bool valid) {
-  if(record==nullptr) return;
-  auto& r=*static_cast<Record*>(record);
+  if(record==nullptr || recorder().closed.load()) return;
+  auto& slot=*static_cast<Slot*>(record);
+  auto& r=*slot.record;
   if(valid) {
     r.triangles.fetch_add(triangles,std::memory_order_relaxed);
     r.geometryValid.fetch_add(1,std::memory_order_relaxed);
     }
   r.geometryCompleted.fetch_add(1,std::memory_order_release);
+  slot.release();
   }
 
 void* FrameProfile::gpuPassesSubmitted() {
@@ -478,17 +659,21 @@ void* FrameProfile::gpuPassesSubmitted() {
   }
 
 void FrameProfile::gpuPassesCompleted(void* record, std::vector<GpuPass>&& passes) {
-  if(record==nullptr) return;
-  auto& r=*static_cast<Record*>(record);
-  auto& rec=recorder();
-  std::scoped_lock guard(r.detailMutex,rec.passMutex);
-  r.gpuPasses.reserve(r.gpuPasses.size()+passes.size());
-  for(auto& p:passes) {
-    // Rehashing an unordered_set preserves pointers to its elements.
-    const auto* type=&*rec.passNames.insert(std::move(p.type)).first;
-    const auto* labels=&*rec.passNames.insert(std::move(p.labels)).first;
-    r.gpuPasses.push_back({type,labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid,p.async,p.beginNs});
-    }
+  if(record==nullptr || recorder().closed.load()) return;
+  auto& slot=*static_cast<Slot*>(record);
+  auto& r=*slot.record;
+  {
+    auto& rec=recorder();
+    std::scoped_lock guard(r.detailMutex,rec.passMutex);
+    r.gpuPasses.reserve(r.gpuPasses.size()+passes.size());
+    for(auto& p:passes) {
+      // Rehashing an unordered_set preserves pointers to its elements.
+      const auto* type=&*rec.passNames.insert(std::move(p.type)).first;
+      const auto* labels=&*rec.passNames.insert(std::move(p.labels)).first;
+      r.gpuPasses.push_back({type,labels,p.gpuNs,p.vertexNs,p.fragmentNs,p.drawCalls,p.dispatchCalls,p.valid,p.async,p.beginNs});
+      }
+  }
+  slot.release();
   }
 
 #endif

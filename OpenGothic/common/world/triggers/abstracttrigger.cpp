@@ -26,6 +26,7 @@ SignalReceiver::SignalReceiver(const Placement& p,bool camera)
   }
 
 void SignalReceiver::bind(const Placement& p) {
+  neighbour=p.neighbour;
   const auto& b=p.bounds;
   bboxSize=Vec3(b.max.x-b.min.x,b.max.y-b.min.y,b.max.z-b.min.z)*0.5f;
   bboxOrigin=Vec3(b.max.x+b.min.x,b.max.y+b.min.y,b.max.z+b.min.z)*0.5f-p.position;
@@ -51,7 +52,8 @@ AbstractTrigger::AbstractTrigger(const WorldEntities::SceneEntry* parent, World&
     }
   if(!logic->signal)
     throw std::runtime_error("Missing signal: "+data.placement.path);
-  bind({world,logic,data.bounds,position(),data.name});
+  bind({world,logic,data.bounds,position(),data.name,fromNeighbour()});
+  script=data.role==WorldEntities::Role::Script;
   }
 
 void AbstractTrigger::moveEvent() {
@@ -78,6 +80,7 @@ bool SignalReceiver::isEnabled() const {
 
 void SignalReceiver::processDelayedEvents() {
   auto& receiver=logic->receiver;
+  if(script && neighbour!=owner.inNeighbour()) return;
   if(!receiver.pending || owner.tickCount()<receiver.delayedEvent.timeBarrier) return;
   auto evt=std::move(receiver.delayedEvent);
   receiver.delayedEvent={};
@@ -87,8 +90,12 @@ void SignalReceiver::processDelayedEvents() {
 
 void SignalReceiver::processEvent(const TriggerEvent& evt) {
   auto& receiver=logic->receiver;
-  if(receiver.schedule(*logic->signal,evt,owner.tickCount())) implProcessEvent(evt);
-  else if(receiver.pending) owner.enableDefTrigger(*this);
+  if(receiver.schedule(*logic->signal,evt,owner.tickCount())) {
+    if(!script || neighbour==owner.inNeighbour()) return implProcessEvent(evt);
+    receiver.delayedEvent=evt;
+    receiver.pending=true;
+    }
+  if(receiver.pending) owner.enableDefTrigger(*this);
   }
 
 void SignalReceiver::implProcessEvent(const TriggerEvent& evt) {
@@ -119,7 +126,7 @@ bool SignalReceiver::hasTicksEnabled() const {
   }
 
 void SignalReceiver::onIntersect(Npc& n) {
-  if(n.inTransit())
+  if(n.inTransit() || neighbour!=owner.inNeighbour())
     return;
   if(ignoreActors)
     return;

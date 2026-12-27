@@ -1,5 +1,6 @@
 #include "world.h"
 #include "world/waymatrix.h"
+#include "game/worldstatestorage.h"
 
 #include "camera.h"
 #include "entitysimulation.h"
@@ -52,6 +53,7 @@
 #include "world/societyprojection.h"
 #include "world/worldobjects.h"
 #include "worldbase.h"
+#include "worldchunkcookedsource.h"
 #include "worldsoundcomponents.h"
 
 #include <Tempest/Log>
@@ -81,7 +83,7 @@ World::ObjectStorage::~ObjectStorage() {
   delete ptr;
   }
 
-World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress)
+World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), objectStorage(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
@@ -98,7 +100,16 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
   try {
     WorldData::Data world;
     asset::WorldMesh worldMesh;
-    loadWorld(world,worldMesh,wname,&chunks);
+    const auto* active=WorldRegions::find(wname);
+    const auto* flag=std::getenv("OPENGOTHIC_PHYSICS_STREAMING");
+    const auto* cell=std::getenv("OPENGOTHIC_TERRAIN_QUERY_CELL");
+    const auto tier=NpcSimTiers::mode();
+    const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
+    const bool paired=allowPair && active && !Resources::isStandaloneMode() && !Resources::isHeadless() &&
+                      !GameHost::inst().isBenchmarkMode() && ChunkResidency::enabled() && compatible &&
+                      (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
+                      WorldRegions::installedPassages().oreTrail;
+    loadWorld(world,worldMesh,wname,&chunks,paired);
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
@@ -114,6 +125,22 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
 
+    // Keep the active ZEN's coordinates for scripts, saves and live objects.
+    // Neighbouring terrain and authored objects share the same translation.
+    std::unique_ptr<ChunkTable> adjacent;
+    asset::WorldMesh neighbourMesh;
+    Tempest::Vec3 shift={};
+    if(paired) {
+      if(!streamLandscape ||
+         !chunks.source || !chunks.source->catalogue())
+        throw std::runtime_error("Regional streaming requires streamed graphics and cooked physics");
+      const auto* layout=GameHost::inst().sessionRegions(game);
+      if(!layout)
+        throw std::runtime_error("Cannot open the shared region index");
+      adjacent=std::make_unique<ChunkTable>();
+      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift);
+      passages=WorldRegions::passages(chunks,*adjacent);
+      }
     const bool probeSerial = LoadProbe::serial();
     const auto probeLaunch = probeSerial ? std::launch::deferred : std::launch::async;
     double probePhysicsMs = 0, probeViewMs = 0;
@@ -123,11 +150,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto t = LoadProbe::now();
       WorldCollisionSource collision(chunks,clothBundle,worldMesh); // read and built only if the collision cache misses
       std::unique_ptr<DynamicWorld> ret;
-      const auto* cell=std::getenv("OPENGOTHIC_TERRAIN_QUERY_CELL");
-      const auto* flag=std::getenv("OPENGOTHIC_PHYSICS_STREAMING");
-      const auto tier=NpcSimTiers::mode();
-      const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
-      const bool required=ChunkResidency::enabled() && flag && std::string_view(flag)=="1";
+      const bool required=adjacent || (ChunkResidency::enabled() && flag && std::string_view(flag)=="1");
       const bool automatic=!flag && streamLandscape && compatible && world.physicsStreaming &&
                            !Resources::isStandaloneMode() && collisionMeshEnabled();
       if(required && !compatible)
@@ -140,7 +163,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         ret=std::make_unique<DynamicWorld>(this,std::ref(collision),&worldCloth.original,nullptr);
         probeInput=collision.probe();
         if(required || automatic)
-          TerrainQueries::startGame(*ret,chunks,clothBundle,required,probeInput);
+          TerrainQueries::startGame(*ret,chunks,clothBundle,required,probeInput,adjacent.get(),shift);
         }
       ret->setBulletTrace(ArrowTrace::hook());
       probePhysicsMs = LoadProbe::msSince(t);
@@ -154,7 +177,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
         std::unique_ptr<WorldView> view;
         if(streamLandscape) {
           // Initially used materials are decoded before publishing landscape chunks.
-          view=streamingWorldView(worldMesh,chunks,wname);
+          view=streamingWorldView(worldMesh,chunks,wname,adjacent.get(),shift);
           }
         else if(chunks.source && chunks.source->catalogue()) {
           // Non-streaming complete landscape (-benchmark, OPENGOTHIC_STREAMING=0) from .wcb without a whole WorldMesh (Д3 task 9).
@@ -269,8 +292,11 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(LoadProbe::enabled())
       LoadProbe::mark("cloth_surfaces",LoadProbe::msSince(probeT),"surfaces="+std::to_string(clothSurfaces.size()));
     probeT = LoadProbe::now();
+    const auto neighbourSource=hasJoinedPass() ? adjacent->source : nullptr;
     if(streamLandscape) {
       wview->startLandscapeStreaming(std::move(worldMesh),*residency,probeViewMs);
+      if(adjacent)
+        wview->startNeighbour(std::move(neighbourMesh),std::move(*adjacent),shift);
       if(auto* grass=wview->grassField())
         grass->setItems([this](float x0, float z0, float x1, float z1, std::vector<Grass::Disc>& out) {
           for(size_t i=0; i<wobj().itmCount(); ++i)
@@ -289,6 +315,14 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     loadProgress(70);
 
     globFx.reset(new GlobalEffects(*this));
+    decltype(world.scene) neighbour;
+    WorldEntities::Mechanisms neighbourMechanisms;
+    std::shared_ptr<const WorldEntities::Catalogue> other;
+    if(adjacent) {
+      const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
+      other=std::make_shared<WorldEntities::Catalogue>(WorldEntities::Catalogue::open(dir/"entities",readWorldChunkManifest(dir)));
+      neighbour=WorldRegions::neighbourObjects(*active,world,passages,*other,neighbourMechanisms);
+      }
     wmatrix.reset(new WayMatrix(*this, *world.waynet));
     if(LoadProbe::enabled())
       LoadProbe::mark("waynet",LoadProbe::msSince(probeT));
@@ -298,8 +332,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     {
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
     const bool stream=streamLandscape || (residency && !wview);
-    if(!world.scene.empty()) {
+    if(!world.scene.empty() || other) {
       const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
+      if(stream && other) simulation->attachNeighbour(WorldRegions::neighbour(*active).world,other);
       if(stream && wview) wsound.enableComponentStream();
       staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
       }
@@ -314,6 +349,15 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     for(const auto& placement:world.authored)
       scene().add(placement);
     wobj().installScene(world.scene,startup);
+    if(other) {
+      staticParts->addCatalogue(*other,bool(wview),wsound.streamSources()!=nullptr);
+      components().mechanisms().merge(neighbourMechanisms);
+      if(!neighbourMechanisms.empty())
+        throw std::runtime_error("Conflicting regional placement keys");
+      wobj().installScene(neighbour,startup,PlacedObject::Neighbour);
+      neighbour.clear();
+      other.reset();
+      }
     scene().addPackagePlacements();
     if(staticParts) staticParts->report();
     if(Resources::isStandaloneMode())
@@ -344,7 +388,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       }
 
     probeT = LoadProbe::now();
-    wmatrix->buildIndex();
+    wmatrix->buildIndex(neighbourSource ? neighbourSource->cooked().cookedSet() : nullptr,shift);
     if(auto* terrain=wdynamic->collision().terrainQueries()) {
       if(terrain->starting())
         for(size_t i=0;i<wobj().mobsiCount();++i)
@@ -381,7 +425,7 @@ void World::bindComponents(Serialize* saved) {
   std::unordered_map<std::string_view, const WorldObjects::PlacedItem*> pickupByKey;
   bool                                                                 pickupIndexBuilt = false;
   auto resolve=[this,probe,&retired,&mobsiByKey,&mobsiIndexBuilt,&pickupByKey,&pickupIndexBuilt](const WorldEntities::Key& key,modkit::EntityId previous) -> modkit::EntityId {
-    const auto* catalogue=components().catalogue();
+    const auto* catalogue=components().catalogueFor(key);
     const auto* row=catalogue ? catalogue->find(key) : nullptr;
     if(!row && !scene().contains(key)) return {};
     if(row && row->has(WorldEntities::Kind::Interaction)) {
@@ -650,6 +694,13 @@ void World::load(Serialize &fin) {
       p->guild = guild;
     }
 
+  if(hasJoinedPass()) {
+    const auto saved=RegionalSave::read(fin,*WorldRegions::find(wname));
+    if(saved.pair!=passages)
+      throw std::runtime_error("Regional save does not match the loaded terrain pair");
+    storyInNeighbour=saved.other;
+    visitedNeighbour=saved.visited;
+    }
   loadTeleport(fin);
   // Loading replaces the NPCs. Pose updates must not sample the previous hero.
   npcPlayer = nullptr;
@@ -700,6 +751,7 @@ void World::save(Serialize &fout) {
     }
 
   wobj().save(fout);
+  regionalSave().save(fout);
   saveTeleport(fout);
   wdynamic->saveDynamicGroups(fout);
   saveElementalField(fout);

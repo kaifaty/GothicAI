@@ -14,6 +14,7 @@
 #include <optional>
 
 #include "worlddata.h"
+#include "worldbase.h"
 #include "graphics/mesh/animation.h"
 #include "clothworld.h"
 #include "blooddecalsource.h"
@@ -61,6 +62,7 @@ class WorldObjects;
 struct WorldPlacedItem;
 struct WorldPhysicsDigest;
 namespace WorldEntities { class ComponentStream; class Simulation; class StaticObjects; }
+struct RegionalSave;
 class Focus;
 class WayMatrix;
 class VisualFx;
@@ -124,7 +126,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     World()=delete;
     World(const World&)=delete;
-    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress);
+    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair = true);
     ~World();
 
     void                 createPlayer(std::string_view cls);
@@ -190,6 +192,15 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     double               placedItemValidationMilliseconds() const;
     size_t               placedItemsCreatedThisFrame() const;
     const ChunkTable&    chunkTable() const { return chunks; }
+    bool                 hasJoinedPass() const override { return passages.oreTrail; }
+    bool                 hasJoinedMine() const { return passages.mine; }
+    RegionalSave         regionalSave() const;
+    // The save and coordinate frame keep name() for the entire visit.
+    std::string_view     storyWorld() const;
+    std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
+    bool                 inNeighbour() const { return storyInNeighbour; }
+    bool                 enterRegion(bool neighbour);
+    std::string          regionalTarget(std::string_view target, bool neighbour) const;
     ChunkResidency*      chunkResidency() const { return residency.get(); }
     void                 adoptComponentThread();
     void                 updateLandscape(const Camera& camera);
@@ -314,6 +325,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 onPlacedItemPhysicsEnabled(Item& item);
     void                 onPlacedItemPhysicsDisabled(Item& item);
     void                 onItemPhysicsEnabled(Item& item);
+    void                 updateItemIndex(Item& item);
     void                 onItemPhysicsDisabled(Item& item);
     void                 onPlacedItemMoved(Item& item);
     void                 onItemRecordChanged(const Item&);
@@ -498,6 +510,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 invalidateVobIndex();
     void                 invalidateMobStateIndex();
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
   private:
     friend class SocietyProjection;
@@ -542,6 +555,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
+    WorldRegions::Passages                passages;
+    bool                                  storyInNeighbour = false;
+    bool                                  visitedNeighbour = false;
     std::unique_ptr<ChunkResidency>        residency;
 
     struct BspSector final {

@@ -125,6 +125,7 @@ class PackedMesh {
     void debug(std::ostream &out) const;
 
     std::pair<Tempest::Vec3,Tempest::Vec3> bbox() const;
+    void translateLandscape(const Tempest::Vec3& shift);
 
     // Packs `level` (a mesh with the materials of this one, its submeshes in the order of subMeshes) after the mesh
     // and the levels before it

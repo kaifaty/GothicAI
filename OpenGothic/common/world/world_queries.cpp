@@ -1,3 +1,5 @@
+#include "modkit/rpg_world_startup.h"
+#include "game/worldstatestorage.h"
 #include "world.h"
 #include "worldobjects.h"
 #include "worldsaveitemindex.h"
@@ -188,7 +190,10 @@ Item* World::findItemByInstance(size_t instance, size_t n) {
   }
 
 Npc *World::findNpcByInstance(size_t instance, size_t n) {
-  return wobj().findNpcByInstance(instance,n);
+  auto* npc = wobj().findNpcByInstance(instance,n);
+  if(npc || n!=0 || !hasJoinedPass())
+    return npc;
+  return modkit::regionalNpc(*this,wobj(),instance,false);
   }
 
 Focus World::validateFocus(const Focus &def) {
@@ -350,7 +355,8 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
     s.remove_prefix(s.find_last_of("/\\")+1);
     return s.substr(0,s.find_last_of('.'));
     };
-  if(!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower)) {
+  if((hasJoinedPass() && WorldRegions::find(world)) ||
+     (!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower))) {
     if(const auto* to=findPoint(wayPoint,true))
       teleportPlayer(*to);
     else
@@ -392,14 +398,18 @@ Npc *World::addNpc(std::string_view name, std::string_view at) {
   size_t id = rules().findSymbolIndex(name);
   if(id==size_t(-1))
     return nullptr;
-  return wobj().addNpc(id,at);
+  return addNpc(id,at);
   }
 
 Npc *World::addNpc(size_t npcInstance, std::string_view at) {
+  if(auto* npc=modkit::regionalNpc(*this,wobj(),npcInstance,true))
+    return npc;
   return wobj().addNpc(npcInstance,at);
   }
 
 Npc* World::addNpc(size_t npcInstance, const Tempest::Vec3& at) {
+  if(auto* npc=modkit::regionalNpc(*this,wobj(),npcInstance,true))
+    return npc;
   return wobj().addNpc(npcInstance,at);
   }
 
@@ -457,6 +467,43 @@ void World::invalidateVobIndex() {
 
 void World::invalidateMobStateIndex() {
   wobj().invalidateMobStateIndex();
+  }
+
+RegionalSave World::regionalSave() const {
+  if(!hasJoinedPass())
+    return {};
+  return {WorldRegions::find(wname),passages,storyInNeighbour,visitedNeighbour};
+  }
+
+std::string_view World::storyWorld() const {
+  if(storyInNeighbour)
+    return WorldRegions::neighbour(*WorldRegions::find(wname)).world;
+  return name();
+  }
+
+std::string_view World::storyWorldAt(const Tempest::Vec3& position) const {
+  if(!hasJoinedPass())
+    return name();
+  const auto& home=*WorldRegions::find(wname);
+  // Both passages cross this row. Keep the last visit inside a two-metre
+  // band so a step back or a contact correction cannot replay entry hooks.
+  const float distance=home.toGlobal(position).z+45500.f;
+  if(std::abs(distance)<100.f)
+    return storyWorld();
+  return (distance<0)==(home.world=="OLDWORLD.ZEN") ? name() : WorldRegions::neighbour(home).world;
+  }
+
+bool World::enterRegion(bool neighbour) {
+  const bool first=neighbour && !visitedNeighbour;
+  storyInNeighbour=neighbour;
+  visitedNeighbour|=neighbour;
+  return first;
+  }
+
+std::string World::regionalTarget(std::string_view target, bool neighbour) const {
+  if(neighbour && !target.empty())
+    return std::string(WorldRegions::neighbour(*WorldRegions::find(wname)).world)+"/"+std::string(target);
+  return std::string(target);
   }
 
 void World::triggerOnStart(bool firstTime) {
@@ -613,6 +660,10 @@ void World::onPlacedItemPhysicsDisabled(Item& item) {
   wobj().onPlacedItemPhysicsDisabled(item);
   }
 
+void World::updateItemIndex(Item& item) {
+  wobj().updateItemIndex(item);
+  }
+
 void World::onItemPhysicsEnabled(Item& item) {
   wobj().onItemPhysicsEnabled(item);
   }
@@ -675,6 +726,10 @@ void World::syncModBindingsIfNeeded() {
 
 MobReservations& World::mobReservations() {
   return wobj().mobReservations();
+  }
+
+std::vector<PlacedObject::AttachmentSnapshot> World::vobAttachmentSnapshot(const WorldEntities::Key& key) const {
+  return wobj().vobAttachmentSnapshot(key);
   }
 
 std::vector<PlacedObject::AttachmentSnapshot> World::vobAttachmentSnapshot(uint32_t zenId) const {

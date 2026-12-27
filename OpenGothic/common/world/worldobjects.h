@@ -177,6 +177,7 @@ class WorldObjects final {
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
     void           onItemPhysicsEnabled(Item& item);
+    void           updateItemIndex(Item& item);
     void           onItemPhysicsDisabled(Item& item);
     void           onPlacedItemMoved(Item& item);
     void           invalidateSaveItemRecordIndex() const noexcept;
@@ -318,10 +319,11 @@ class WorldObjects final {
     void           addInteractive(Interactive*         obj);
     void           removeInteractive(Interactive*      obj);
     void           addStatic     (StaticObj*           obj);
-    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup);
+    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup, PlacedObject::Flags flags=PlacedObject::None);
     void           invalidateVobIndex();
     void           invalidateMobStateIndex();
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
     Interactive*   validateInteractive(Interactive *def);
     Npc*           validateNpc        (Npc         *def);
@@ -877,6 +879,7 @@ class WorldObjects final {
     std::vector<CollisionZone*>        collisionZn;
     std::unique_ptr<SceneComponents>   scene;
     std::vector<std::unique_ptr<PlacedObject>>  placedObjects;
+    bool                               hasNeighbourObjects = false;
 
     struct MobStateIndex final {
       struct TransparentHash final {
