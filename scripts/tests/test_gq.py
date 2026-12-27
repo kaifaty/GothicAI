@@ -1269,6 +1269,10 @@ def test_profile_cpu_quota_preserves_ryzen_and_caps_dev_ubuntu(gq, host, monkeyp
     monkeypatch.setenv("GQ_PROFILE", profile)
     q = make_queue(gq, host, monkeypatch)
     monkeypatch.setenv("GQ_OFFSCREEN_FPS", "0")
+    if profile == "dev-ubuntu":
+        config = gq.config()
+        config["profiles"][profile]["offscreen_fps"] = 10
+        monkeypatch.setattr(gq, "config", lambda: config)
     request = spec(kind, threads=2)
     if quota is not None:
         request["cpu_quota"] = quota
@@ -1279,7 +1283,7 @@ def test_profile_cpu_quota_preserves_ryzen_and_caps_dev_ubuntu(gq, host, monkeyp
     expected = quota if profile == "ryzen" else "150%" if quota == "150%" else "200%"
     assert properties.get("CPUQuota") == expected
     if profile == "dev-ubuntu":
-        assert "--setenv=GQ_OFFSCREEN_FPS=15" in calls(host, "systemd-run")[0]
+        assert "--setenv=GQ_OFFSCREEN_FPS=10" in calls(host, "systemd-run")[0]
     assert properties["CPUAffinity"] == ("1-14 17-30" if profile == "ryzen" else "0-7")
     assert properties["CPUWeight"] == ("10" if kind == "batch" else "100")
     assert properties["Nice"] == ("19" if kind == "batch" else "0")

@@ -1063,8 +1063,15 @@ class Queue:
             props["CPUQuota"] = job["cpu_quota"]
         if self.profile_name == "dev-ubuntu":
             env.pop("GQ_OFFSCREEN_FPS", None)
-            if "offscreen_fps" in self.profile:
-                env["GQ_OFFSCREEN_FPS"] = str(self.profile["offscreen_fps"])
+            # A waiter can launch jobs submitted after its profile was loaded.
+            try:
+                fps = runner_profile(self.profile_name).get("offscreen_fps")
+            except (OSError, ValueError) as error:
+                self.append_log(job["id"], str(error) + "\n")
+                self.finish(job["id"], "failed", "exited", "2", expected=job)
+                return
+            if fps is not None:
+                env["GQ_OFFSCREEN_FPS"] = str(fps)
             quota = job["threads"] * 100
             if job.get("cpu_quota") is None or float(job["cpu_quota"].rstrip("%")) > quota:
                 props["CPUQuota"] = f"{quota}%"
