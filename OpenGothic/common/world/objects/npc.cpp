@@ -17,6 +17,7 @@
 #include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "physics/dynamicworld.h"
+#include "physics/ragdoll.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/waypoint.h"

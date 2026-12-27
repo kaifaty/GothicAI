@@ -9,6 +9,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/parkour_skill_router.h"
 #include "physics/physics_handoff.h"
+#include "physics/ragdoll.h"
 #include "world/world.h"
 
 using namespace Tempest;

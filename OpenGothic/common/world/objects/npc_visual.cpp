@@ -13,6 +13,7 @@
 #include "world/animationtail.h"
 #include "world/simhooks.h"
 #include "physics/dynamicworld.h"
+#include "physics/ragdoll.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"

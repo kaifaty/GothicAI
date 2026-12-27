@@ -15,6 +15,7 @@
 
 #include "graphics/mesh/motionmatch.h"
 #include "graphics/mesh/xsoma_pose.h"
+#include "physics/ragdoll.h"
 #include "settings.h"
 #include "world/benchhooks.h"
 #include "world/bullet.h"
