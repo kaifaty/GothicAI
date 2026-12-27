@@ -637,6 +637,11 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   }
 
 void TerrainWindow::prime(const TerrainDemand& target) {
+  if(!tryPrime(target))
+    throw std::runtime_error("cannot install initial physics window: "+error());
+  }
+
+bool TerrainWindow::tryPrime(const TerrainDemand& target) {
   auto& s=*impl;
   prepare(target);
   {
@@ -644,8 +649,7 @@ void TerrainWindow::prime(const TerrainDemand& target) {
     s.changed.wait(lock,[&] { return s.stopping || !s.failure.empty() ||
                                      ((!s.pending || s.pending->surface) && s.shapesReady()); });
   }
-  if(update(target)!=State::Ready)
-    throw std::runtime_error("cannot install initial physics window: "+error());
+  return update(target)==State::Ready;
   }
 
 TerrainWindow::State TerrainWindow::walk(const TerrainDemand& target) {

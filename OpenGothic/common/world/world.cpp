@@ -665,9 +665,14 @@ bool World::assignPlayer(PlayerId id, Npc& npc) {
   if(id==PlayerId::Local && transfer.phase!=Transfer::Idle)
     return false;
   // Never give up the current player for an actor without a safe first step.
-  if(id==PlayerId::Local && old && wdynamic->movingTerrain() &&
-     !wdynamic->terrainWindow().coversStep(terrainDemand(npc.position(),NpcSimTiers::PhysicsRadius,0,0,0)))
-    return false;
+  if(id==PlayerId::Local && old && wdynamic->movingTerrain()) {
+    auto& window=wdynamic->terrainWindow();
+    const auto area=terrainDemand(npc.position(),NpcSimTiers::PhysicsRadius,0,0,0);
+    if(!window.coversStep(area) && !window.tryPrime(area)) {
+      window.cancelPreparation();
+      return false;
+      }
+    }
 
   if(old!=nullptr)
     releasePlayer(id);

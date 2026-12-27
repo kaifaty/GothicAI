@@ -49,6 +49,7 @@ class TerrainWindow final {
     State update(const TerrainDemand& demand);
     // Initial placement and explicit benchmark jumps, never a walking step.
     void prime(const TerrainDemand& demand);
+    bool tryPrime(const TerrainDemand& demand);
     // Loading defers the step. On failure the caller may retreat on published terrain.
     State walk(const TerrainDemand& demand);
     bool canAdvance(const TerrainDemand& demand) { return walk(demand)==State::Ready; }

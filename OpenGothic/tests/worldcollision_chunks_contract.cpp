@@ -1008,6 +1008,8 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   require(w.error().find("checksum mismatch")!=std::string::npos && epoch(*scene)==old && w.covers(start.lo,start.hi),
           "failed read replaced support");
   retreat(*scene,far,start);
+  require(!w.tryPrime(far) && epoch(*scene)==old,"failed handoff lost the current surface");
+  w.cancelPreparation();
   gothicglb::writeFile(path,good.data(),good.size());
   {
   DynamicWorld::ReadOnlyQueryScope readers(scene.get());
@@ -1018,7 +1020,7 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
     }
   require(w.stats().prepared && w.update(back)==State::Loading && epoch(*scene)==old,"reader barrier was bypassed");
   }
-  finishWindow(w,back);
+  require(w.tryPrime(back),"could not publish prepared terrain for handoff");
   require(epoch(*scene)!=old && !w.covers(start.requiredLo,start.requiredHi),"recovery kept stale terrain");
 
   const auto before=w.stats();
