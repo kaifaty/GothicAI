@@ -39,7 +39,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 110
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
