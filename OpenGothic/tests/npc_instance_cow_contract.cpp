@@ -1,6 +1,7 @@
 // Headless asset-free contract test and 1k-NPC ScopedAllocCounter footprint proof for
 // Copy-on-Write NpcInstance templates & shared Npc::routines tables (zero Gothic II data, zero GPU/window).
 
+#include "modkit/modhooks.h"
 #include "commandline.h"
 #include "game/gamerules.h"
 #include "game/gamesession.h"
@@ -8,7 +9,6 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
-#include "modkit/modhost.h"
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "world/objects/npc.h"

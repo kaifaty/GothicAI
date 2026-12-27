@@ -1,4 +1,5 @@
 #include "modhost.h"
+#include "modkit/modhooks.h"
 #include "modhost_internal.h"
 #include "rpg_story.h"
 

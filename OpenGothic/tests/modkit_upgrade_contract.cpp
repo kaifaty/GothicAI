@@ -6,7 +6,6 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
-#include "modkit/modhost.h"
 #include "modkit/modversion.h"
 #include "resources.h"
 #include "tools/mod_upgrade.h"

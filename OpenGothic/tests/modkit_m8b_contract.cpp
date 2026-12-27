@@ -1,4 +1,5 @@
 #include "common/modkit/contentregistry.h"
+#include "modkit/modhooks.h"
 #include "common/modkit/modhost.h"
 #include "common/modkit/rpg_perceptions.h"
 #include "common/modkit/rpg_story.h"

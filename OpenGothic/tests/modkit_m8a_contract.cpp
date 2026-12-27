@@ -1,4 +1,5 @@
 #include "common/import/basegothic_story.h"
+#include "modkit/modhooks.h"
 #include "common/modkit/contentregistry.h"
 #include "common/modkit/modgamerules.h"
 #include "common/modkit/modhost.h"
