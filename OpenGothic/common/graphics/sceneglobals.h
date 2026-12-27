@@ -131,9 +131,9 @@ class SceneGlobals final {
     void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
     // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
     void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
-    // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
     // The solver's surface (WaterSolver), or nothing.
     void setWaterSurface(const Tempest::Vec4& params, const Tempest::StorageImage* surface, const Tempest::StorageImage* flow);
+    // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
     void setRiverFlow(bool enabled,
                       const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
                       const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex);

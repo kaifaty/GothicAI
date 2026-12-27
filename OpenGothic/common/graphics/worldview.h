@@ -243,9 +243,9 @@ class WorldView {
     // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.
     RiverSystem&           rivers()           { return riverSys; }
     const RiverSystem&     rivers() const     { return riverSys; }
-    // Shallow water around the camera on the bed of the water map.
     // Whether the solver's water takes the place of the sheets near the camera in this world.
     bool                   simulatesWater() const { return flowing; }
+    // Shallow water around the camera on the bed of the water map.
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
