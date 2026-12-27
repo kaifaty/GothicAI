@@ -1,5 +1,6 @@
 // OPENGOTHIC_TEXTURE_DUMP (texturedump.h): every texture owner of VisualObjects.
 #include "visualobjects.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 

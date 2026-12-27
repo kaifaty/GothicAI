@@ -7,12 +7,13 @@
 #include <atomic>
 #include <condition_variable>
 #include <map>
+#include <mutex>
 #include <set>
 #include <span>
 #include <vector>
 #include <thread>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class InstanceStorage {
   private:
@@ -124,7 +125,7 @@ class InstanceStorage {
     uint32_t                prevMaxWord  = 0;
     size_t                  blockCnt = 0;
 
-    Tempest::StorageBuffer  patchGpu[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer  patchGpu[ResourceTypes::MaxFramesInFlight];
     std::vector<uint8_t>    patchCpu;
     std::vector<Path>       patchBlock;
     std::vector<CopySpan>   copySpans;

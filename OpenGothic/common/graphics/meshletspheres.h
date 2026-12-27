@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class StaticMesh;
 
@@ -50,6 +50,6 @@ class MeshletSpheres final {
     uint32_t                                    capacity = 0;
 
     Tempest::StorageBuffer                      gpu;
-    Tempest::StorageBuffer                      stage[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer                      stage[ResourceTypes::MaxFramesInFlight];
     std::vector<uint8_t>                        patchCpu;
   };

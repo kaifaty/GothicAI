@@ -4,23 +4,27 @@
 #include "asset/staticmesh.h"
 #include "asset/material.h"
 
+#include <Tempest/Pixmap>
 #include <Tempest/Vec>
 #include <filesystem>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <utility>
 
-#include "resources.h"
+#include "resourcetypes.h"
 #include "graphics/mesh/texeldensity.h"
 
 class Bounds;
+class PackedMeshCache;
 class CookedChunk;
 struct WorldChunkMesh;
 namespace ClusterLod { struct Graph; }
 
 class PackedMesh {
   public:
-    using Vertex        = Resources::Vertex;
-    using VertexA       = Resources::VertexA;
+    using Vertex        = ResourceTypes::Vertex;
+    using VertexA       = ResourceTypes::VertexA;
 
     enum {
       MaxVert     = 64,

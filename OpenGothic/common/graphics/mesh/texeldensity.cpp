@@ -1,4 +1,5 @@
 #include "texeldensity.h"
+#include "resourcetypes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +7,7 @@
 
 using namespace Tempest;
 
-TexelDensity TexelDensity::measure(const Resources::Vertex* vertices, size_t vertexCount, const uint32_t* indices,
+TexelDensity TexelDensity::measure(const ResourceTypes::Vertex* vertices, size_t vertexCount, const uint32_t* indices,
                                    size_t first, size_t count, float metresPerUnit) {
   TexelDensity ret;
   // the threshold of the census (reports/engine/2026-11-10-texture-mips/census.py)
