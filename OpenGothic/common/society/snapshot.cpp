@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV9 = 9; // v7 + hiring flag, optional v8 records and shared households
 constexpr uint32_t VersionV8 = 8; // v7 + careers and private jobs
 constexpr uint32_t VersionV7 = 7; // v6 + outstanding consignments
 constexpr uint32_t VersionV6 = 6; // strict economy: food cargo and gathering point stocks
@@ -755,6 +756,23 @@ void validateConsignments(const State& s, const World& w) {
     }
   }
 
+void validateHomes(const State& s, const World& w) {
+  const auto& homes = s.social.homes;
+  const auto n = w.npcs.size();
+  require(homes.size()==n && s.flags.size()>=n,"invalid household count");
+  for(size_t i=0; i<n; ++i) {
+    const auto& home = homes[i];
+    const auto other = home.partner;
+    if(other!=NoNpc)
+      require(other<n && other!=i && homes[other].partner==i && w.npcs.person[i] && w.npcNeeds[i] &&
+              !(s.flags[i] & (Dead|Absent)),"invalid household pair");
+    if(other==NoNpc || other<i)
+      require(!home.food && !home.gold,"unowned or duplicate household stock");
+    else
+      require(home.food<=4 && home.gold>=0 && home.gold<=2*w.config.social.baseMealPrice,"invalid household stock");
+    }
+  }
+
 void validateHiring(const State& s, const World& w) {
   const auto& ss = s.social;
   const auto n = w.npcs.size();
@@ -956,7 +974,8 @@ std::string serialize(const Sim& sim) {
   const bool hasSocial = !s.social.empty();
   Writer writer{std::string(Magic)};
   validateConsignments(s,w);
-  const auto strictVersion = w.config.social.privateHiring ? VersionV8 : VersionV7;
+  const auto strictVersion = w.config.social.households ? VersionV9 :
+                             w.config.social.privateHiring ? VersionV8 : VersionV7;
   writer.scalar(hasSocial ? (w.config.social.strictEconomy ? strictVersion : VersionV5) : Version);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
@@ -998,6 +1017,8 @@ std::string serialize(const Sim& sim) {
         writer.scalar(lot.price);
         writer.scalar(lot.expires);
         }
+      if(w.config.social.households)
+        writer.scalar(uint8_t(w.config.social.privateHiring));
       if(w.config.social.privateHiring) {
         validateHiring(s,w);
         for(const auto& career:s.social.careers) {
@@ -1011,6 +1032,14 @@ std::string serialize(const Sim& sim) {
           writer.scalar(job.wage);
           writer.scalar(job.deadline);
           writer.scalar(job.harvested);
+          }
+        }
+      if(w.config.social.households) {
+        validateHomes(s,w);
+        for(const auto& home:s.social.homes) {
+          writer.scalar(home.partner);
+          writer.scalar(home.food);
+          writer.scalar(home.gold);
           }
         }
       }
@@ -1035,7 +1064,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint8_t decisions = 0;
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
-          version==VersionV6 || version==VersionV7 || version==VersionV8,"unsupported version");
+          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9,"unsupported version");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -1099,7 +1128,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
-        require((version==VersionV8)==cfg.privateHiring,"private hiring checkpoint mismatch");
+        require((version==VersionV9)==cfg.households,"household checkpoint mismatch");
         if(version>=VersionV7) {
           uint32_t count = 0;
           reader.scalar(count);
@@ -1115,7 +1144,11 @@ void deserialize(Sim& sim, std::string_view bytes) {
             }
           validateConsignments(state,w);
           }
-        if(version==VersionV8) {
+        uint8_t hiring = uint8_t(version==VersionV8);
+        if(version==VersionV9)
+          reader.scalar(hiring);
+        require(hiring==uint8_t(cfg.privateHiring),"private hiring checkpoint mismatch");
+        if(cfg.privateHiring) {
           state.social.careers.resize(w.npcs.size());
           for(auto& career:state.social.careers) {
             reader.scalar(career.experience);
@@ -1136,6 +1169,15 @@ void deserialize(Sim& sim, std::string_view bytes) {
             state.social.hiredWorker.emplace(it->second.employer,worker);
             }
           validateHiring(state,w);
+          }
+        if(cfg.households) {
+          state.social.homes.resize(w.npcs.size());
+          for(auto& home:state.social.homes) {
+            reader.scalar(home.partner);
+            reader.scalar(home.food);
+            reader.scalar(home.gold);
+            }
+          validateHomes(state,w);
           }
         } else {
         state.social.foodCargo.assign(state.social.goodsStock.size(),0);

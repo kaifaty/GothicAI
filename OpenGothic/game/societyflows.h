@@ -10,6 +10,21 @@
 namespace Society {
 
 // Optional single-world accounting. Neither checkpoints nor the policy see these observations.
+struct HomeTotals {
+  int64_t gold=0, food=0, members=0, brokeWithAccess=0;
+
+  void add(const SocialState& s, size_t i) {
+    if(s.homes.empty() || s.homes[i].partner==NoNpc)
+      return;
+    ++members;
+    // Count each balance once, but check access for both members.
+    gold += s.homes[i].gold;
+    food += s.homes[i].food;
+    const auto& pool = s.homes[std::min(i,size_t(s.homes[i].partner))];
+    brokeWithAccess += s.gold[i]==0 && (pool.gold>0 || pool.food>0);
+    }
+  };
+
 class FlowReport {
   using F = SocialFlows;
   struct Column { const char* name; int64_t F::* value; };
@@ -121,6 +136,13 @@ class FlowReport {
       {"fail_cash",&F::failCash},
       {"fail_stock",&F::failStock},
       {"fail_capacity",&F::failCapacity},
+      {"home_food_in",&F::homeFoodIn},
+      {"home_food_out",&F::homeFoodOut},
+      {"home_gold_in",&F::homeGoldIn},
+      {"home_gold_out",&F::homeGoldOut},
+      {"home_joined",&F::homeJoined},
+      {"home_left",&F::homeLeft},
+      {"home_work",&F::homeWork},
     };
 
   struct Stocks {
@@ -160,8 +182,10 @@ class FlowReport {
     Time hungry=0, worst=0;
     std::vector<int32_t> balances;
     F sum;
+    HomeTotals homes;
     for(auto i:ids) {
       const Stocks now(s,i);
+      homes.add(s,i);
       gold += now.gold;
       food += now.food;
       goods += now.goods;
@@ -194,6 +218,12 @@ class FlowReport {
     out << ',';
     if(world)
       out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
+    out << ',' << homes.members << ',' << homes.brokeWithAccess;
+    // Households can span roles and districts. Never attribute the pool to an arbitrary member.
+    if(world)
+      out << ',' << homes.gold << ',' << homes.food;
+    else
+      out << ",,";
     out << '\n';
     }
 
@@ -206,7 +236,7 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
-      out << ",outside_treasury_delta\n";
+      out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food\n";
       const auto& w = *sim.world;
       const auto& s = sim.s.social;
       sim.flows.resize(w.npcs.size());
@@ -226,11 +256,20 @@ class FlowReport {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
         int64_t jobs = 0, wages = 0, rations = 0;
+        int64_t homeGold = 0, homeFood = 0;
         for(const auto& f:sim.flows) {
+          homeGold += f.homeGoldOut-f.homeGoldIn;
+          homeFood += f.homeFoodOut-f.homeFoodIn;
           jobs += f.jobStarted-f.jobDone-f.jobLapsed;
           wages += f.jobCoinIn-f.jobCoinOut;
           rations += f.jobFoodIn-f.jobFoodOut;
           }
+        for(const auto& home:sim.s.social.homes) {
+          homeGold -= home.gold;
+          homeFood -= home.food;
+          }
+        if(homeGold!=0 || homeFood!=0)
+          throw std::runtime_error("household flow mismatch at day "+std::to_string(day));
         if(jobs!=int64_t(sim.s.social.privateJobs.size()) || wages!=0 || rations!=0)
           throw std::runtime_error("private employment mismatch at day "+std::to_string(day));
         int64_t pending = 0;

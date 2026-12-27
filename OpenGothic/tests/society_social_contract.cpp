@@ -1457,6 +1457,100 @@ int main() {
 
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
+        // Both members can see the same last ration. Only the first arrival gets it.
+        for(bool hiring:{false,true}) {
+          auto shared = wMage;
+          shared.config.social.households = true;
+          shared.config.social.privateHiring = hiring;
+          auto family = Society::makeSim(shared,cfg);
+          family.flows.resize(shared.npcs.size());
+          auto& stock = family.s.social;
+          const auto daily = [&] {
+            stock.nextDailyAt = Society::detail::toSimTime(family.s.now);
+            Society::detail::onSocialEvent(family,0);
+            };
+          Society::upsertRelation(family,5,6,100,+60,+30,0);
+          Society::upsertRelation(family,6,5,100,-60,-30,0);
+          daily();
+          check(!stock.pool(5),"one willing member cannot enroll a neighbor");
+          Society::upsertRelation(family,6,5,100,+100,+80,0);
+          stock.foodStock[5] = stock.foodStock[6] = 0;
+          stock.gold[5] = 0;
+          stock.gold[6] = 30;
+          daily();
+          check(stock.homes[5].partner==6 && stock.homes[6].partner==5 && stock.homes[5].gold==6 &&
+                stock.gold[6]==24 && stock.gold[5]==0 && stock.mealFunds(5)==6,
+                "shared purchasing power remains distinct from personal income");
+          auto diner = family;
+          diner.s.place[5] = 1;
+          diner.s.social.merchantFood[0] = 20;
+          diner.s.batch = bmb;
+          Society::act(diner,{&bmc,1});
+          check(diner.s.social.gold[5]==0 && diner.s.social.homes[5].gold==0 &&
+                diner.flows[5].homeGoldIn==6 && diner.flows[5].mealsBought==1,
+                "a member with no income can use the purse for a meal");
+          const auto field = uint16_t(std::find(shared.stateNames.begin(),shared.stateNames.end(),"ZS_PICK_FP")-
+                                      shared.stateNames.begin());
+          check(Society::homeGrower(family,5) && !Society::homeGrower(family,6),"one resident supplies the pantry");
+          Society::detail::socialOnNeedFilled(family,5,field,3600);
+          check(stock.homes[5].food==2 && !stock.foodCargo[5] && family.flows[5].homeWork==1 &&
+                !family.flows[5].workPay && !Society::takeHomeRation(family,2),
+                "unpaid field work produces two shared portions without a saleable lot");
+          check(Society::takeHomeRation(family,6),"partner can use the crop");
+          --stock.foodStock[6];
+          check(stock.hasRation(5) && stock.hasRation(6) && Society::takeHomeRation(family,5) &&
+                !Society::takeHomeRation(family,6) && !stock.homes[5].food,"last ration has one recipient");
+          stock.homes[5].food = 1;
+          Society::upsertRelation(family,6,5,100,-120,0,0);
+          daily();
+          check(!stock.pool(5) && !stock.pool(6) && stock.gold[5]==3 && stock.gold[6]==27 &&
+                stock.foodStock[5]==2 && !stock.foodStock[6] && !Society::takeHomeRation(family,6),
+                "withdrawal splits the purse and leaves the odd ration with the remaining member");
+
+          if(hiring) {
+            auto loss = Society::makeSim(shared,cfg);
+            loss.flows.resize(shared.npcs.size());
+            auto& ledger = loss.s.social;
+            const uint32_t guard = ledger.dutyPhase[3]==0 ? 3 : 4;
+            const auto mate = Society::dutyPartner(loss,guard);
+            ledger.treasuryGold = 0;
+            std::fill(ledger.gold.begin(),ledger.gold.end(),0); // No taxable surplus to restart payroll.
+            ledger.foodStock[guard] = 0;
+            ledger.foodStock[mate] = 2;
+            ledger.careers[guard].missed = 3;
+            ledger.dutyWorkSec[guard] = 3600;
+            ledger.nextDailyAt = 18*3600;
+            loss.s.now = 18*3600;
+            Society::detail::onSocialEvent(loss,0);
+            Society::detail::onSocialEvent(loss,guard);
+            check(loss.flows[guard].leftService==1 && ledger.gold[guard]==0 &&
+                  ledger.homes[guard].partner==mate && Society::takeHomeRation(loss,guard) &&
+                  ledger.foodStock[mate]==1 && ledger.foodStock[guard]==1,
+                  "a guard leaving unpaid service can still eat from a partner's contribution");
+            }
+
+          auto replay = Society::makeSim(shared,cfg);
+          runTo(replay,replay.s.now+1);
+          Society::drainEvents(replay);
+          auto& homes = replay.s.social.homes;
+          homes[5] = {6,1,6};
+          homes[6].partner = 5;
+          const auto saved = Society::serialize(replay);
+          auto copy = Society::makeSim(shared,cfg);
+          Society::deserialize(copy,saved);
+          check(copy.s.social.homes==homes,"shared balances survive reload");
+          runTo(copy,copy.s.now+3600);
+          runTo(replay,replay.s.now+3600);
+          const auto a = Society::drainEvents(copy);
+          const auto b = Society::drainEvents(replay);
+          const auto same = [](const Society::Event& x, const Society::Event& y) {
+            return x.time==y.time && x.npc==y.npc && x.kind==y.kind && x.reason==y.reason &&
+                   x.entry==y.entry && x.a==y.a && x.b==y.b && x.c==y.c;
+            };
+          check(!a.empty() && std::equal(a.begin(),a.end(),b.begin(),b.end(),same) &&
+                copy.s.social.homes==homes && copy.s.social.gold==replay.s.social.gold &&
+                copy.s.social.foodStock==replay.s.social.foodStock,"household replay remains deterministic");
+          }
         wMage.config.social.privateHiring = true;
         {
         const auto crop = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
