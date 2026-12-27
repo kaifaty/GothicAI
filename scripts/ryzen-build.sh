@@ -135,7 +135,11 @@ if 'check-navmemoryteacher' in targets:
     targets.add('gothic-navmemoryteacher-contract')
 if 'check-navmemoryteacher-diagnostics' in targets:
     targets.add('gothic-navmemoryteacher-diagnostics')
-for path in (build / 'jivat').glob('*'):
+# Historical navigation baselines use the same pool but the former output directory.
+runtime = build / 'jivat'
+if not runtime.is_dir():
+    runtime = build / 'opengothic'
+for path in runtime.glob('*'):
     if path.is_file() and (path.name in targets or '.so' in path.suffixes
                            or not os.access(path, os.X_OK)):
         publish(path)

@@ -16,7 +16,7 @@
 # NAV_ROADS_TASK names the task (default nav-roads-carrot): ~/gothic-ai/<task>/ and /mnt/shared/gothic-ai/<task>/.
 # NAV_ROADS_MAIN_REVISION pins the "before" commit (default origin/main), so later stages compare with the same one.
 # NAV_ROADS_CLOSED_TRACE=N writes roads-closed.jsonl (diagnosis: memory cells that closed passages, N lines/episode).
-# Jobs use immutable snapshots in ~/gothic-ai/<task>/{source,main}/<hash>.
+# Jobs use immutable snapshots in ~/gothic-ai/<task>/{source,main}/<hash> (main uses a -fonts suffix to avoid older incomplete snapshots).
 # Results: /mnt/shared/gothic-ai/<task>/{point,teacher}-{before,after}-<runner sha256[:12]>/, repeat-before-<sha>/,
 # live-<game sha256[:12]>/ and liveset-<game sha256[:12]>/: resume continues only episodes of the same
 # binary. Weights are only read.
@@ -32,6 +32,13 @@ weights_sha256=b70d3185c320af0e3c519adc9fd471d5f5df4abf3844bde7cbb39d96ccd351dc
 v5_input=/mnt/shared/gothic-ai/nav-demos-v5/input
 v5_validation=/mnt/shared/gothic-ai/nav-demos-v5/manifest.json
 seed=18102027
+
+engine_dir() {
+  if [[ -f "$1/Jivat/CMakeLists.txt" ]]; then echo Jivat
+  elif [[ -f "$1/OpenGothic/CMakeLists.txt" ]]; then echo OpenGothic
+  else echo "Missing engine sources in $1" >&2; return 2
+  fi
+}
 
 if [[ "$stage" != run ]]; then
   [[ $# == 1 && "$stage" =~ ^(point|teacher|repeat|live|liveset|replay|clean)$ ]] || { echo "$usage" >&2; exit 2; }
@@ -59,6 +66,7 @@ ACTIVE
     local destination="$1" root="$2" incoming
     shift 2
     if ssh "$queue_host" "test -d '$destination'"; then return; fi
+    if [[ -d "$root/assets/engine-core/fonts" ]]; then set -- "$@" assets/engine-core/fonts; fi
     incoming="$destination.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
@@ -66,17 +74,18 @@ ACTIVE
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat scripts)" ]] || {
-    echo 'Commit Jivat/ and scripts/ first: the snapshot is named by HEAD' >&2; exit 2; }
+  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat scripts assets/engine-core/fonts)" ]] || {
+    echo 'Commit engine sources, fonts and scripts first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"
   ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
   publish "$task/source/$snapshot" "$ROOT" Jivat scripts AGENTS.md
-  if [[ "$stage" =~ ^(point|teacher|repeat)$ ]] && ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
+  if [[ "$stage" =~ ^(point|teacher|repeat)$ ]] && ! ssh "$queue_host" "test -d '$task/main/$main_revision-fonts'"; then
     main="$(mktemp -d)"
     GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
     trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
-    publish "$task/main/$main_revision" "$main/tree" Jivat scripts
+    baseline="$(engine_dir "$main/tree")"
+    publish "$task/main/$main_revision-fonts" "$main/tree" "$baseline" scripts
   fi
   case "$stage" in
     # gq peaks of the first round: point 9.66 GiB in 1600 s, live 1.49 GiB in 470 s.
@@ -133,8 +142,10 @@ if [[ "$stage" == replay ]]; then
 fi
 build() { # SOURCE BUILD TARGET...
   source "$source/scripts/ryzen-build.sh"
+  local prefix=JIVAT
+  if [[ "$1" == */OpenGothic ]]; then prefix=OPENGOTHIC; fi
   ryzen_cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
+    "${RYZEN_CMAKE_FLAGS[@]/-DJIVAT_/-D${prefix}_}" "-D${prefix}_JOLT_X86=x86-64-v3" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target "${@:3}" --parallel 12
 }
@@ -150,7 +161,7 @@ game_environment() { # CONVERTER: the base of this engine format from the shared
 }
 
 if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
-  [[ -d "$task/main/$main_revision/Jivat" ]] || stop "missing main snapshot $task/main/$main_revision"
+  baseline="$(engine_dir "$task/main/$main_revision-fonts")"
   for worker in {0..11}; do
     mkdir -p "$NAV_ROADS_NAVMESH/ordinary/$worker"
     cp -n /mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-measure-cache/ordinary/*.navmesh \
@@ -161,12 +172,14 @@ if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
   if [[ "$stage" == repeat ]]; then revisions=(before); fi
   for revision in "${revisions[@]}"; do
     tree="$source/Jivat"
-    if [[ "$revision" == before ]]; then tree="$task/main/$main_revision/Jivat"; fi
+    if [[ "$revision" == before ]]; then tree="$task/main/$main_revision-fonts/$baseline"; fi
+    bin="$builds/$revision/jivat"
+    if [[ "$tree" == */OpenGothic ]]; then bin="$builds/$revision/opengothic"; fi
     build "$tree" "$builds/$revision" gothic-body-runner content-convert
-    game_environment "$builds/$revision/jivat/content-convert"
+    game_environment "$bin/content-convert"
     fingerprints+=("$JIVAT_BASE_FINGERPRINT")
     # nav_rl --resume trusts finished episodes; a folder per runner keeps builds apart.
-    runner_sha256="$(sha256sum "$builds/$revision/jivat/gothic-body-runner" | cut -d' ' -f1)"
+    runner_sha256="$(sha256sum "$bin/gothic-body-runner" | cut -d' ' -f1)"
     output="$archive/$stage-$revision-${runner_sha256:0:12}"
     mkdir -p "$output"
     if [[ -f "$output/runner.sha256" ]]; then
@@ -176,7 +189,7 @@ if [[ "$stage" == point || "$stage" == teacher || "$stage" == repeat ]]; then
     fi
     if [[ "$stage" == teacher ]]; then
       "$python" -X faulthandler -B -I - "$task" "$output" "$v5_validation" "$v5_input" \
-        "$builds/$revision/jivat/gothic-body-runner" <<'TEACHER'
+        "$bin/gothic-body-runner" <<'TEACHER'
 # The memory teacher (navdemos start-v3) on the 60 point routes of validation v5: its own pace,
 # the same frozen world seeds, CV physics, 240 s. Nothing is recorded as a demonstration.
 from concurrent.futures import ThreadPoolExecutor
@@ -246,7 +259,7 @@ TEACHER
       continue
     fi
     "$python" -X faulthandler -B -I - "$task" "$output" "$weights" "$v5_validation" \
-      "$v5_input" "$seed" "$builds/$revision/jivat/gothic-body-runner" <<'POINT'
+      "$v5_input" "$seed" "$bin/gothic-body-runner" <<'POINT'
 from collections import Counter
 import hashlib
 import json

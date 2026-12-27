@@ -73,6 +73,11 @@ class Runner:
                    JIVAT_PHYSICS_THREADS="0",
                    JIVAT_STUCK_LOG=str(args.output / "stuck.jsonl"),
                    VK_DRIVER_FILES="/nonexistent", VK_ICD_FILENAMES="/nonexistent")
+        # A pinned pre-rename runner needs the same settings, including per-worker overrides.
+        if Path(args.runner).parent.name == "opengothic":
+            for key in ("NAV_FORCE_PACE", "NAV_JOURNEY_MEMORY", "NAV_FAMILIAR_MAP"):
+                env.pop("OPENGOTHIC_" + key, None)
+            env.update({"OPENGOTHIC_" + key.removeprefix("JIVAT_"): value for key, value in env.items() if key.startswith("JIVAT_")})
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)
         self.process = subprocess.Popen(
