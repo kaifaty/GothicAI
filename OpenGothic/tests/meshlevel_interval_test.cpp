@@ -14,6 +14,7 @@
 #include "graphics/objectentries.h"
 #include "graphics/treeboughasset.h"
 #include "graphics/treelevelband.h"
+#include "resources.h"
 
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
