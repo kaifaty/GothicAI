@@ -6,9 +6,11 @@
 #include <Tempest/IndexBuffer>
 #include <Tempest/Matrix4x4>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 #include "worlddata.h"
@@ -60,6 +62,7 @@ struct WorldMobsiIdContract;
 struct WorldItmIdContract;
 struct WorldItemRemovedContract;
 struct WorldTakeItemContract;
+struct SpaceIndexContract;
 struct TerrainDemand;
 struct HeroDeed;
 struct ItemRecord;
@@ -517,9 +520,18 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend struct WorldItemRemovedContract;
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
+    friend struct SpaceIndexContract;
     friend struct NpcDefinitionContract;
     friend struct WayHeightsContract;
     friend struct WayMatrixContract;
+    struct BindComponentsProbe final {
+      uint64_t searchSteps   = 0;
+      uint64_t indexBuilds   = 0;
+      uint64_t mobsiEntries  = 0;
+      uint64_t pickupEntries = 0;
+      };
+    mutable BindComponentsProbe* bindComponentsProbe  = nullptr;
+    mutable bool                 bindComponentsBypass = false;
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
     Resources::TextureStartup textureStartup;
@@ -542,11 +554,14 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       int32_t guild=GuildNone;
       };
 
-    struct {
+    struct BspTreeState final {
+      static constexpr uint32_t InvalidSector   = uint32_t(-1);
+      static constexpr uint32_t AmbiguousSector = uint32_t(-2);
       std::vector<asset::BspNode>        nodes;
       std::vector<asset::BspSector>      sectors;
       std::vector<std::uint64_t>          leaf_node_indices;
       std::vector<BspSector>              sectorsData;
+      std::vector<uint32_t>               leafNodeToSector;
       } bsp;
     PortalRooms::Volumes                  windRooms;
 
@@ -629,6 +644,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     modkit::IdGenerator                   fallbackModIds;
     mutable std::unique_ptr<modkit::ContentRegistry> fallbackRegistry;
 
+    void         buildBspSectorLookup();
     auto         roomAt(const asset::BspNode &node) -> std::string_view;
     auto         portalAt(std::string_view tag) -> BspSector*;
 

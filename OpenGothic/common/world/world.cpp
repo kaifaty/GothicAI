@@ -70,6 +70,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -195,6 +196,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       bsp.sectors           = std::move(world.bsp.sectors);
       bsp.leaf_node_indices = std::move(world.bsp.leaf_node_indices);
       bsp.sectorsData.resize(bsp.sectors.size());
+      buildBspSectorLookup();
       world.bsp  = asset::BspTree();
     }
     loadProgress(50);
@@ -366,22 +368,77 @@ WorldEntities::Mechanism* World::mechanism(const WorldEntities::SceneEntry& sour
 void World::bindComponents(Serialize* saved) {
   // Native IDs have been assigned (or restored) by WorldObjects at this point.
   std::vector<modkit::EntityId> retired;
-  auto resolve=[this,&retired](const WorldEntities::Key& key,modkit::EntityId previous) -> modkit::EntityId {
+  auto* const probe = bindComponentsProbe;
+  std::unordered_map<std::string_view, modkit::EntityId>               mobsiByKey;
+  bool                                                                 mobsiIndexBuilt = false;
+  std::unordered_map<std::string_view, const WorldObjects::PlacedItem*> pickupByKey;
+  bool                                                                 pickupIndexBuilt = false;
+  auto resolve=[this,probe,&retired,&mobsiByKey,&mobsiIndexBuilt,&pickupByKey,&pickupIndexBuilt](const WorldEntities::Key& key,modkit::EntityId previous) -> modkit::EntityId {
     const auto* catalogue=components().catalogue();
     const auto* row=catalogue ? catalogue->find(key) : nullptr;
     if(!row && !scene().contains(key)) return {};
     if(row && row->has(WorldEntities::Kind::Interaction)) {
-      for(size_t i=0;i<wobj.mobsiCount();++i)
-        if(wobj.mobsi(i).placementKey()==key) return wobj.mobsi(i).entityId();
-      return {};
+      if(bindComponentsBypass) {
+        for(size_t i=0;i<wobj.mobsiCount();++i) {
+          if(probe) ++probe->searchSteps;
+          if(wobj.mobsi(i).placementKey()==key) return wobj.mobsi(i).entityId();
+          }
+        return {};
+        }
+      if(!mobsiIndexBuilt) {
+        mobsiIndexBuilt=true;
+        const size_t count=wobj.mobsiCount();
+        mobsiByKey.reserve(count);
+        for(size_t i=0;i<count;++i) {
+          const auto& mob=wobj.mobsi(i);
+          mobsiByKey.try_emplace(std::string_view(mob.placementKey().path), mob.entityId());
+          }
+        if(probe) {
+          ++probe->indexBuilds;
+          probe->searchSteps+=uint64_t(count);
+          probe->mobsiEntries=uint64_t(mobsiByKey.size());
+          }
+        }
+      if(probe) ++probe->searchSteps;
+      const auto it=mobsiByKey.find(std::string_view(key.path));
+      return it!=mobsiByKey.end() ? it->second : modkit::EntityId{};
       }
     if(row && row->has(WorldEntities::Kind::Pickup)) {
-      const auto& items=wobj.placedItemCensus();
-      const auto it=std::find_if(items.begin(),items.end(),[&](const auto& entry){ return entry.placement==key.path; });
-      if(it==items.end()) return {};
-      if(it->item) return it->item->entityId();
-      if(!previous) return {};
-      retired.push_back(previous);
+      if(bindComponentsBypass) {
+        const auto& items=wobj.placedItemCensus();
+        const WorldObjects::PlacedItem* found=nullptr;
+        for(const auto& entry:items) {
+          if(probe) ++probe->searchSteps;
+          if(entry.placement==key.path) {
+            found=&entry;
+            break;
+            }
+          }
+        if(!found) return {};
+        if(found->item) return found->item->entityId();
+        if(!previous) return {};
+        retired.push_back(previous);
+        }
+      else {
+        if(!pickupIndexBuilt) {
+          pickupIndexBuilt=true;
+          const auto& items=wobj.placedItemCensus();
+          pickupByKey.reserve(items.size());
+          for(const auto& entry:items)
+            pickupByKey.try_emplace(std::string_view(entry.placement), &entry);
+          if(probe) {
+            ++probe->indexBuilds;
+            probe->searchSteps+=uint64_t(items.size());
+            probe->pickupEntries=uint64_t(pickupByKey.size());
+            }
+          }
+        if(probe) ++probe->searchSteps;
+        const auto it=pickupByKey.find(std::string_view(key.path));
+        if(it==pickupByKey.end()) return {};
+        if(it->second->item) return it->second->item->entityId();
+        if(!previous) return {};
+        retired.push_back(previous);
+        }
       }
     if(!previous) return allocEntityId();
     if(findInteractiveByEntityId(previous) || findNpcByEntityId(previous) || findItemByEntityId(previous))

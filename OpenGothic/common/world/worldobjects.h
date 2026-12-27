@@ -14,6 +14,7 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "asset/worldtypes.h"
 
@@ -62,6 +63,7 @@ struct WorldItemRemovedContract;
 struct WorldPlacedItemsLoadContract;
 struct WorldTakeItemContract;
 struct InteractiveLoadContract;
+struct SpaceIndexContract;
 
 class WorldObjects final {
   public:
@@ -676,6 +678,8 @@ class WorldObjects final {
     std::vector<Npc*> npcCellChanges, latePoses, cachedLatePoses;
     std::vector<Npc*> detectNpcHitsScratch;
     bool detectNpcHitsInUse = false;
+    std::vector<Item*> detectItemHitsScratch;
+    bool detectItemHitsInUse = false;
     bool latePosesDirty = true;
     bool cachedLatePosesPersistent = false;
     bool inAnimPass = false;
@@ -833,6 +837,7 @@ class WorldObjects final {
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
     friend struct InteractiveLoadContract;
+    friend struct SpaceIndexContract;
     void           saveItemPhysics(Serialize& fout) const;
     void           loadItemPhysics(Serialize& fin);
     void           savePlacedItems(Serialize& fout) const;
@@ -936,7 +941,12 @@ class WorldObjects final {
     HasItemsProbe*                     hasItemsProbe       = nullptr;
     bool                               hasItemsIndexBypass = false;
     InteractionIndex                   interactions;
-    void nearbyInteractions(const Tempest::Vec3& p,float radius,const std::function<void(Interactive&)>& visit);
+    void ensureInteractionsIndex();
+    template<class Fn>
+    void nearbyInteractions(const Tempest::Vec3& p,float radius,Fn&& visit) {
+      ensureInteractionsIndex();
+      interactions.findTargets(p,radius,std::forward<Fn>(visit));
+      }
     std::mutex                         interactiveWakeLock;
     std::atomic<bool>                  hasPendingWakeTick{false};
     std::atomic<bool>                  hasPendingWakeAnim{false};
