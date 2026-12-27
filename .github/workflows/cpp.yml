@@ -380,9 +380,7 @@ jobs:
             gothic-world-deferred-anim-contract
             gothic-world-npccells-contract
             gothic-world-sound-contract
-            gothic-world-npcid-contract
             gothic-world-dead-npcs-contract
-            gothic-world-mobsiid-contract
             gothic-world-itmid-contract
             gothic-world-mobstate-contract
             gothic-interactive-load-contract
@@ -439,7 +437,8 @@ jobs:
             gothic-collisionbody-lazy-contract
           )
           failed=0
-          for t in "${tests[@]}"; do
+          run_contract() {
+            local t=$1 start elapsed
             echo "=== Running $t ==="
             start=$(date +%s)
             if "$out/$t"; then
@@ -448,9 +447,24 @@ jobs:
             else
               elapsed=$(( $(date +%s) - start ))
               echo "FAIL $t (${elapsed}s)" >&2
-              failed=$((failed + 1))
+              return 1
             fi
+          }
+          for t in "${tests[@]}"; do
+            run_contract "$t" || failed=$((failed + 1))
           done
+
+          # Keep the full benchmark samples. Only serial runs give comparable timings.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            run_contract gothic-world-npcid-contract > "$RUNNER_TEMP/npcid.log" 2>&1 &
+            npc_pid=$!
+            run_contract gothic-world-mobsiid-contract || failed=$((failed + 1))
+            wait "$npc_pid" || failed=$((failed + 1))
+            cat "$RUNNER_TEMP/npcid.log"
+          else
+            run_contract gothic-world-npcid-contract || failed=$((failed + 1))
+            run_contract gothic-world-mobsiid-contract || failed=$((failed + 1))
+          fi
           for t in gothic-motionmatch-contract gothic-physics-handoff-contract; do
             echo "=== Running $t ==="
             start=$(date +%s)
