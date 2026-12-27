@@ -541,8 +541,7 @@ void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) 
       "name": "Guard Sword",
       "category": "weapon_1h",
       "value": 80,
-      "damage_total": 30,
-      "damage_type": "edge",
+      "damage": { "edge": 30 },
       "range": 95,
       "stackable": false
     }
@@ -1184,35 +1183,34 @@ void testSaveLoadResetTAAndSyncPatchCaches(Gothic& gothic, const fs::path& gameD
 
   // 4a. Bit-exact Npc::save /data ZIP entry parity between compact-overridden shared NPC and detached NPC.
   {
-    Npc* sharedCmp   = world.addNpc(syms.guard, "WP_PATROL_A");
-    Npc* detachedCmp = world.addNpc(syms.guard, "WP_PATROL_A");
-    CHECK(sharedCmp != nullptr && detachedCmp != nullptr);
-    if(sharedCmp != nullptr && detachedCmp != nullptr) {
-      for(Npc* n : {sharedCmp, detachedCmp}) {
-        n->setWaypointName("WP_PATROL_B");
-        n->setAivar(19, 5);
-        n->setSenses(1 | 2);
-        n->setSensesRange(1555);
-        n->changeProtection(PROT_FIRE, 47);
-        n->setWeaponFlags(3);
-        n->setPerceptionTime(5000);
-        }
-      (void)detachedCmp->mutableHandle();
-      CHECK(sharedCmp->isSharedRecord());
-      CHECK(!detachedCmp->isSharedRecord());
+    Npc* cmpNpc = world.addNpc(syms.guard, "WP_PATROL_A");
+    CHECK(cmpNpc != nullptr);
+    if(cmpNpc != nullptr) {
+      cmpNpc->setWaypointName("WP_PATROL_B");
+      cmpNpc->setAivar(19, 5);
+      cmpNpc->setSenses(1 | 2);
+      cmpNpc->setSensesRange(1555);
+      cmpNpc->changeProtection(PROT_FIRE, 47);
+      cmpNpc->setWeaponFlags(3);
+      cmpNpc->setPerceptionTime(5000);
+      CHECK(cmpNpc->isSharedRecord());
 
       std::vector<uint8_t> sharedBuf, detachedBuf;
       {
         Tempest::MemWriter w(sharedBuf);
         Serialize          out(w);
         out.setContext(&world);
-        sharedCmp->save(out, 0, "/cmp/");
+        cmpNpc->save(out, 0, "/cmp/");
       }
+
+      (void)cmpNpc->mutableHandle();
+      CHECK(!cmpNpc->isSharedRecord());
+
       {
         Tempest::MemWriter w(detachedBuf);
         Serialize          out(w);
         out.setContext(&world);
-        detachedCmp->save(out, 0, "/cmp/");
+        cmpNpc->save(out, 0, "/cmp/");
       }
       const auto sharedEntries   = extractZipEntries(sharedBuf, "/data");
       const auto detachedEntries = extractZipEntries(detachedBuf, "/data");

@@ -147,6 +147,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/data");
 
   clearRecordOverrides();
+  if(hnpc != nullptr)
+    owner.rules().detachNpc(hnpc,*this);
   hnpc = owner.rules().loadNpc(fin,this,npcInstanceSymbol);
   if(isSharedRecord()) {
     if(const auto* loaded = owner.rules().lastLoadedNpcScratch())

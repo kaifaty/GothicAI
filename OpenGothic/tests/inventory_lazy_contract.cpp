@@ -1877,6 +1877,7 @@ void testTwoTierAllocationAndReuse(World& world, const TestSymbols& syms) {
   CHECK(armedNpc != nullptr && mageNpc != nullptr);
   if(armedNpc == nullptr || mageNpc == nullptr)
     return;
+  (void)armedNpc->mutableHandle();
 
   uint32_t mobIdx = 0;
   while(world.mobsiById(mobIdx) != nullptr)
