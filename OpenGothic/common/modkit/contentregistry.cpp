@@ -1263,11 +1263,13 @@ bool ContentRegistry::freeze(std::string& error) {
   removedItemIds.clear();
   for(const auto& rec : patchHistoryLog) {
     if(rec.domain == "items" && rec.op == "remove") {
-      removedItemIds.insert(rec.targetId);
-      if(const auto alias = canonicalAliasId(rec.targetId); !alias.empty())
-        removedItemIds.insert(alias);
+      std::string low = detail::toLowerAscii(rec.targetId);
+      if(std::string alias = canonicalAliasId(low); !alias.empty())
+        removedItemIds.insert(std::move(alias));
+      removedItemIds.insert(std::move(low));
       }
     }
+  hasRemovedItemPatch = !removedItemIds.empty();
   buildFrozenIndices();
   frozen = true;
   return true;
@@ -1275,6 +1277,29 @@ bool ContentRegistry::freeze(std::string& error) {
 
 void ContentRegistry::buildFrozenIndices() {
   clearFrozenIndices();
+  frozenItemByLowerKey.reserve(itemsById.size() * size_t(2));
+  for(const auto& [id, arch] : itemsById) {
+    if(arch.disabled)
+      frozenHasDisabledItem = true;
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenItemByLowerKey.emplace(std::move(alias), &arch);
+    frozenItemByLowerKey.emplace(std::move(low), &arch);
+    }
+  frozenNpcByLowerKey.reserve(npcsById.size() * size_t(2));
+  for(const auto& [id, npc] : npcsById) {
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenNpcByLowerKey.emplace(std::move(alias), &npc);
+    frozenNpcByLowerKey.emplace(std::move(low), &npc);
+    }
+  frozenSpellByLowerKey.reserve(spellsById.size() * size_t(2));
+  for(const auto& [id, sp] : spellsById) {
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenSpellByLowerKey.emplace(std::move(alias), &sp);
+    frozenSpellByLowerKey.emplace(std::move(low), &sp);
+    }
   for(const auto& id:triggerOrder) {
     const auto& trigger=triggersById.at(id);
     if(!trigger.disabled)
@@ -1393,6 +1418,10 @@ std::string_view ContentRegistry::npcAiKey(const NpcArchetypeDef& def) const {
   }
 
 void ContentRegistry::clearFrozenIndices() {
+  frozenItemByLowerKey.clear();
+  frozenNpcByLowerKey.clear();
+  frozenSpellByLowerKey.clear();
+  frozenHasDisabledItem = false;
   frozenHotkeyItems.clear();
   frozenMapPresetItems.clear();
   frozenRecipesByStation.clear();
@@ -1620,6 +1649,7 @@ void ContentRegistry::clear() {
   itemsById.clear();
   itemByRuntime.clear();
   removedItemIds.clear();
+  hasRemovedItemPatch = false;
   recipesById.clear();
   questsById.clear();
   dialogsById.clear();
@@ -1718,6 +1748,14 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfItem(std::string_view canoni
 const ItemArchetype* ContentRegistry::findItemBySymbolOrId(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return nullptr;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    const std::string_view key = (idOrSymbol.find(':') != std::string_view::npos)
+      ? scratch.format(idOrSymbol)
+      : scratch.formatPrefixed(activeGameNamespace(), idOrSymbol);
+    const auto it = frozenItemByLowerKey.find(key);
+    return it != frozenItemByLowerKey.end() ? it->second : nullptr;
+    }
   if(const auto* direct = findItem(idOrSymbol))
     return direct;
   return findItem(itemKey(activeGameNamespace(), idOrSymbol));
@@ -1767,6 +1805,17 @@ bool ContentRegistry::isItemDisabled(uint32_t runtimeId) const {
 bool ContentRegistry::isItemDisabled(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return false;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    const std::string_view key = (idOrSymbol.find(':') != std::string_view::npos)
+      ? scratch.format(idOrSymbol)
+      : scratch.formatPrefixed(activeGameNamespace(), idOrSymbol);
+    if(const auto it = frozenItemByLowerKey.find(key); it != frozenItemByLowerKey.end())
+      return it->second->disabled;
+    if(!removedItemIds.empty())
+      return removedItemIds.contains(key);
+    return false;
+    }
   const auto key = itemKey(activeGameNamespace(), idOrSymbol);
   if(const auto* arch = findItem(key))
     return arch->disabled;
@@ -1776,7 +1825,7 @@ bool ContentRegistry::isItemDisabled(std::string_view idOrSymbol) const {
     if(const auto alias = canonicalAliasId(key); !alias.empty() && removedItemIds.contains(alias))
       return true;
     }
-  if(!frozen && !patchHistoryLog.empty()) {
+  if(!patchHistoryLog.empty()) {
     const auto alias = canonicalAliasId(key);
     for(const auto& rec : patchHistoryLog) {
       if(rec.domain == "items" && rec.op == "remove" &&

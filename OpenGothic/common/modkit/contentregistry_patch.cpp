@@ -2193,6 +2193,7 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
       if(resolvedDomain == "items") {
         itemByRuntime.erase(itemIt->second.runtimeId);
         itemsById.erase(itemIt);
+        hasRemovedItemPatch = true;
         }
       else if(resolvedDomain == "recipes")    recipesById.erase(recipeIt);
       else if(resolvedDomain == "quests")     questsById.erase(questIt);
