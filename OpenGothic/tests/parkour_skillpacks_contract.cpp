@@ -331,16 +331,17 @@ struct BaselineParkourNet final {
 
   static float dot4Ref(const float* a, const float* b, size_t n) {
     float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f;
-    size_t i = 0;
-    for(; i + 3 < n; i += 4) {
+    const size_t n4 = n & ~size_t(3);
+    for(size_t i = 0; i < n4; i += 4) {
       s0 += a[i] * b[i];
       s1 += a[i + 1] * b[i + 1];
       s2 += a[i + 2] * b[i + 2];
       s3 += a[i + 3] * b[i + 3];
       }
     float sum = (s0 + s1) + (s2 + s3);
-    for(; i < n; ++i)
-      sum += a[i] * b[i];
+    const size_t nTail = n & size_t(3);
+    for(size_t t = 0; t < nTail; ++t)
+      sum += a[n4 + t] * b[n4 + t];
     return sum;
     }
 

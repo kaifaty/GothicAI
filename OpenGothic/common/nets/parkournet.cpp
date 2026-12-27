@@ -57,16 +57,17 @@ inline float eluScalar(float x) noexcept {
 
 inline float dot4Scalar(const float* a, const float* b, size_t n) noexcept {
   float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f;
-  size_t i = 0;
-  for(; i + 3 < n; i += 4) {
+  const size_t n4 = n & ~size_t(3);
+  for(size_t i = 0; i < n4; i += 4) {
     s0 += a[i] * b[i];
     s1 += a[i + 1] * b[i + 1];
     s2 += a[i + 2] * b[i + 2];
     s3 += a[i + 3] * b[i + 3];
     }
   float sum = (s0 + s1) + (s2 + s3);
-  for(; i < n; ++i)
-    sum += a[i] * b[i];
+  const size_t nTail = n & size_t(3);
+  for(size_t t = 0; t < nTail; ++t)
+    sum += a[n4 + t] * b[n4 + t];
   return sum;
   }
 
@@ -216,13 +217,17 @@ inline float dot28(const SimdQuery28& sq, const float* row) noexcept {
 
 // Multi-output register-blocked (8-row -> 4-row -> 1-row) SIMD Linear (+ optional vectorized ELU).
 void linearInto(const float* input, const Linear& layer, float* output, bool applyElu) noexcept {
-  const size_t inDim  = layer.inputs;
-  const size_t outDim = layer.outputs;
-  const float* w      = layer.weight.data();
-  const float* b      = layer.bias.data();
+  const size_t inDim   = layer.inputs;
+  const size_t outDim  = layer.outputs;
+  const size_t k4      = inDim & ~size_t(3);
+  const size_t kTail   = inDim & size_t(3);
+  const size_t out8    = outDim & ~size_t(7);
+  const size_t out4    = outDim & ~size_t(3);
+  const size_t outTail = outDim & size_t(3);
+  const float* w       = layer.weight.data();
+  const float* b       = layer.bias.data();
 
-  size_t o = 0;
-  for(; o + 7 < outDim; o += 8) {
+  for(size_t o = 0; o < out8; o += 8) {
     const float* w0 = w + (o + 0) * inDim;
     const float* w1 = w + (o + 1) * inDim;
     const float* w2 = w + (o + 2) * inDim;
@@ -234,8 +239,7 @@ void linearInto(const float* input, const Linear& layer, float* output, bool app
 
     Vec4f a0 = Vec4f::zero(), a1 = Vec4f::zero(), a2 = Vec4f::zero(), a3 = Vec4f::zero();
     Vec4f a4 = Vec4f::zero(), a5 = Vec4f::zero(), a6 = Vec4f::zero(), a7 = Vec4f::zero();
-    size_t k = 0;
-    for(; k + 3 < inDim; k += 4) {
+    for(size_t k = 0; k < k4; k += 4) {
       const Vec4f xv = Vec4f::load(input + k);
       a0 = vmadd(a0, xv, Vec4f::load(w0 + k));
       a1 = vmadd(a1, xv, Vec4f::load(w1 + k));
@@ -248,10 +252,11 @@ void linearInto(const float* input, const Linear& layer, float* output, bool app
       }
     Vec4f s0 = vhsum4x4(a0, a1, a2, a3);
     Vec4f s1 = vhsum4x4(a4, a5, a6, a7);
-    if(k < inDim) {
+    if(kTail != 0u) {
       float t0 = 0.f, t1 = 0.f, t2 = 0.f, t3 = 0.f, t4 = 0.f, t5 = 0.f, t6 = 0.f, t7 = 0.f;
-      for(; k < inDim; ++k) {
-        const float x = input[k];
+      for(size_t t = 0; t < kTail; ++t) {
+        const size_t k = k4 + t;
+        const float  x = input[k];
         t0 += x * w0[k]; t1 += x * w1[k]; t2 += x * w2[k]; t3 += x * w3[k];
         t4 += x * w4[k]; t5 += x * w5[k]; t6 += x * w6[k]; t7 += x * w7[k];
         }
@@ -267,14 +272,14 @@ void linearInto(const float* input, const Linear& layer, float* output, bool app
     s0.store(output + o);
     s1.store(output + o + 4);
     }
-  for(; o + 3 < outDim; o += 4) {
+  if(out8 < out4) {
+    const size_t o  = out8;
     const float* w0 = w + (o + 0) * inDim;
     const float* w1 = w + (o + 1) * inDim;
     const float* w2 = w + (o + 2) * inDim;
     const float* w3 = w + (o + 3) * inDim;
     Vec4f a0 = Vec4f::zero(), a1 = Vec4f::zero(), a2 = Vec4f::zero(), a3 = Vec4f::zero();
-    size_t k = 0;
-    for(; k + 3 < inDim; k += 4) {
+    for(size_t k = 0; k < k4; k += 4) {
       const Vec4f xv = Vec4f::load(input + k);
       a0 = vmadd(a0, xv, Vec4f::load(w0 + k));
       a1 = vmadd(a1, xv, Vec4f::load(w1 + k));
@@ -282,10 +287,11 @@ void linearInto(const float* input, const Linear& layer, float* output, bool app
       a3 = vmadd(a3, xv, Vec4f::load(w3 + k));
       }
     Vec4f s0 = vhsum4x4(a0, a1, a2, a3);
-    if(k < inDim) {
+    if(kTail != 0u) {
       float t0 = 0.f, t1 = 0.f, t2 = 0.f, t3 = 0.f;
-      for(; k < inDim; ++k) {
-        const float x = input[k];
+      for(size_t t = 0; t < kTail; ++t) {
+        const size_t k = k4 + t;
+        const float  x = input[k];
         t0 += x * w0[k]; t1 += x * w1[k]; t2 += x * w2[k]; t3 += x * w3[k];
         }
       s0 = vadd(s0, Vec4f::set4(t0, t1, t2, t3));
@@ -295,8 +301,9 @@ void linearInto(const float* input, const Linear& layer, float* output, bool app
       s0 = velu(s0);
     s0.store(output + o);
     }
-  for(; o < outDim; ++o) {
-    const float v = dot4Scalar(input, w + o * inDim, inDim) + b[o];
+  for(size_t t = 0; t < outTail; ++t) {
+    const size_t o = out4 + t;
+    const float  v = dot4Scalar(input, w + o * inDim, inDim) + b[o];
     output[o] = applyElu ? eluScalar(v) : v;
     }
   }
@@ -398,8 +405,13 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
       }
     }
 
-  size_t oc = 0;
-  for(; oc + 3 < outCh; oc += 4) {
+  const size_t oc4     = outCh & ~size_t(3);
+  const size_t ocTail  = outCh & size_t(3);
+  const size_t px2     = outPixels & ~size_t(1);
+  const size_t k4      = kDim & ~size_t(3);
+  const size_t kTail   = kDim & size_t(3);
+
+  for(size_t oc = 0; oc < oc4; oc += 4) {
     const float* w0 = weight + (oc + 0) * kDim;
     const float* w1 = weight + (oc + 1) * kDim;
     const float* w2 = weight + (oc + 2) * kDim;
@@ -410,14 +422,12 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
     float* out2 = output + (oc + 2) * outPixels;
     float* out3 = output + (oc + 3) * outPixels;
 
-    size_t px = 0;
-    for(; px + 1 < outPixels; px += 2) {
+    for(size_t px = 0; px < px2; px += 2) {
       const float* x0 = im2colBuf + (px + 0) * kDim;
       const float* x1 = im2colBuf + (px + 1) * kDim;
       Vec4f a00 = Vec4f::zero(), a10 = Vec4f::zero(), a20 = Vec4f::zero(), a30 = Vec4f::zero();
       Vec4f a01 = Vec4f::zero(), a11 = Vec4f::zero(), a21 = Vec4f::zero(), a31 = Vec4f::zero();
-      size_t k = 0;
-      for(; k + 3 < kDim; k += 4) {
+      for(size_t k = 0; k < k4; k += 4) {
         const Vec4f xv0 = Vec4f::load(x0 + k);
         const Vec4f xv1 = Vec4f::load(x1 + k);
         const Vec4f wv0 = Vec4f::load(w0 + k);
@@ -435,11 +445,12 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
         }
       Vec4f v0 = vadd(vhsum4x4(a00, a10, a20, a30), b4);
       Vec4f v1 = vadd(vhsum4x4(a01, a11, a21, a31), b4);
-      if(k < kDim) {
+      if(kTail != 0u) {
         float t00 = 0.f, t10 = 0.f, t20 = 0.f, t30 = 0.f;
         float t01 = 0.f, t11 = 0.f, t21 = 0.f, t31 = 0.f;
-        for(; k < kDim; ++k) {
-          const float sx0 = x0[k], sx1 = x1[k];
+        for(size_t t = 0; t < kTail; ++t) {
+          const size_t k   = k4 + t;
+          const float  sx0 = x0[k], sx1 = x1[k];
           t00 += w0[k] * sx0; t10 += w1[k] * sx0; t20 += w2[k] * sx0; t30 += w3[k] * sx0;
           t01 += w0[k] * sx1; t11 += w1[k] * sx1; t21 += w2[k] * sx1; t31 += w3[k] * sx1;
           }
@@ -456,11 +467,11 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
       out2[px] = r0[2]; out2[px + 1] = r1[2];
       out3[px] = r0[3]; out3[px + 1] = r1[3];
       }
-    if(px < outPixels) {
+    if(px2 < outPixels) {
+      const size_t px = px2;
       const float* x0 = im2colBuf + px * kDim;
       Vec4f a0 = Vec4f::zero(), a1 = Vec4f::zero(), a2 = Vec4f::zero(), a3 = Vec4f::zero();
-      size_t k = 0;
-      for(; k + 3 < kDim; k += 4) {
+      for(size_t k = 0; k < k4; k += 4) {
         const Vec4f xv = Vec4f::load(x0 + k);
         a0 = vmadd(a0, Vec4f::load(w0 + k), xv);
         a1 = vmadd(a1, Vec4f::load(w1 + k), xv);
@@ -468,10 +479,11 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
         a3 = vmadd(a3, Vec4f::load(w3 + k), xv);
         }
       Vec4f v0 = vadd(vhsum4x4(a0, a1, a2, a3), b4);
-      if(k < kDim) {
+      if(kTail != 0u) {
         float t0 = 0.f, t1 = 0.f, t2 = 0.f, t3 = 0.f;
-        for(; k < kDim; ++k) {
-          const float sx = x0[k];
+        for(size_t t = 0; t < kTail; ++t) {
+          const size_t k  = k4 + t;
+          const float  sx = x0[k];
           t0 += w0[k] * sx; t1 += w1[k] * sx; t2 += w2[k] * sx; t3 += w3[k] * sx;
           }
         v0 = vadd(v0, Vec4f::set4(t0, t1, t2, t3));
@@ -485,7 +497,8 @@ void conv3x3Stride2Pad1EluIm2Col(const float* input, size_t inCh, size_t inH, si
       out3[px] = r0[3];
       }
     }
-  for(; oc < outCh; ++oc) {
+  for(size_t t = 0; t < ocTail; ++t) {
+    const size_t oc   = oc4 + t;
     const float* wOc  = weight + oc * kDim;
     const float  bVal = bias[oc];
     float*       outC = output + oc * outPixels;
