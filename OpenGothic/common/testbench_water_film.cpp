@@ -1,4 +1,5 @@
 #include "testbench_internal.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <array>

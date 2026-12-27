@@ -1,4 +1,6 @@
 #include "testbench_internal.h"
+#include "physics/ragdoll.h"
+#include "resources.h"
 #include "testbench.h"
 #include "appcadence.h"
 

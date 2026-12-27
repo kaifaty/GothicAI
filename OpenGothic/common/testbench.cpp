@@ -96,7 +96,6 @@ extern bool benchTexturesFrozen;
 #include "physics/physicmeshshape.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "world/triggers/movetrigger.h"
-#include "physics/ragdoll.h"
 #include "physics/physicsnoise.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"

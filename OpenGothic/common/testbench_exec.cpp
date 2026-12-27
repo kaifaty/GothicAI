@@ -1,5 +1,6 @@
 #include "savearchive.h"
 #include "testbench_internal.h"
+#include "resources.h"
 #include "testbench.h"
 #include "world/benchhooks.h"
 

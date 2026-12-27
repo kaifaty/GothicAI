@@ -1,4 +1,5 @@
 #include "testbench_internal.h"
+#include "physics/ragdoll.h"
 #include "testbench.h"
 
 #include <Tempest/MemWriter>
@@ -35,14 +36,14 @@ using namespace Tempest;
 
 namespace testbench_detail {
 
-std::string ragdollNativePrecision(const Ragdoll::PartState& part) {
+std::string ragdollNativePrecision(const RagdollState::PartState& part) {
   return ",\"center_of_mass_meters\":"+ragdollVector(part.centerOfMassMeters)+
     ",\"rotationxyzw\":["+ragdollNumber(part.rotation.x)+","+ragdollNumber(part.rotation.y)+","+
       ragdollNumber(part.rotation.z)+","+ragdollNumber(part.rotation.w)+"]"+
     ",\"linear_velocity_meters\":"+ragdollVector(part.linearVelocityMeters);
   }
 
-std::string ragdollAncestorFields(const Ragdoll::State& state) {
+std::string ragdollAncestorFields(const RagdollState& state) {
   std::string result=",\"legacy_ancestors\":"+std::string(state.legacyAncestors ? "true" : "false")+",\"ancestors\":[";
   for(size_t i=0;i<state.ancestors.size();++i) {
     if(i>0) result+=',';
