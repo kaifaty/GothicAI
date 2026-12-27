@@ -163,6 +163,10 @@ def trace_paths_win_etw(text, run_root, device_map):
             root_pid = rec.get('root_pid')
             if isinstance(rec.get('device_map'), dict):
                 dev_map.update(rec['device_map'])
+            # Recordings made before 2026-12-27 have no counters.
+            lost = rec.get('lost', dict(events=0, buffers=0))
+            if lost['events'] != 0 or lost['buffers'] != 0:
+                errors.append(f"etw trace is incomplete: lost {lost['events']} events and {lost['buffers']} buffers")
         elif kind == 'process_exit':
             if root_pid is None or rec.get('pid') == root_pid:
                 exited = True
