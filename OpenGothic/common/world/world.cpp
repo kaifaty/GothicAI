@@ -1,4 +1,5 @@
 #include "world.h"
+#include "world/waymatrix.h"
 
 #include "camera.h"
 #include "entitysimulation.h"

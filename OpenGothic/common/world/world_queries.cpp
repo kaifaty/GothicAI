@@ -1,4 +1,5 @@
 #include "world.h"
+#include "world/waymatrix.h"
 
 #include "entitysimulation.h"
 #include "focus.h"

@@ -1,4 +1,5 @@
 #include "world.h"
+#include "world/waymatrix.h"
 
 #include "game/gamerules.h"
 #include "game/movealgo.h"

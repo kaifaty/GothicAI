@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "world/wayheights.h"
 #include "world/world.h"
+#include "world/waymatrix.h"
 
 #include <Tempest/Log>
 #include <Tempest/MemReader>
