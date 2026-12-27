@@ -2,6 +2,7 @@
 
 #include "societyduration.h"
 
+#include <bit>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -184,11 +185,52 @@ class FlowReport {
         shop(s.merchantFood.count(i) ? s.merchantFood.at(i) : 0) {}
     };
 
+  struct Activity {
+    int64_t production=0, trade=0;
+    unsigned productionDays=0, tradeDays=0;
+
+    void advance(const F& f) {
+      // Only changes matter. Count both sides of a completed exchange, including
+      // barter and consignment. Private jobs also increment goodsSold, so remove them.
+      const auto output = f.harvested+f.homeWork;
+      const auto exchanged = f.mealsBought+f.bulkFilled+f.peerSold+f.shopMeals+f.shopBulk+
+                             f.consignedSales+f.commission+f.goodsSold-f.jobDone+f.goodsCost+f.clearing;
+      productionDays = ((productionDays<<1) | unsigned(output>production)) & 0x3fffu;
+      tradeDays = ((tradeDays<<1) | unsigned(exchanged>trade)) & 0x7fu;
+      production = output;
+      trade = exchanged;
+      }
+    };
+
   std::ofstream out;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
   std::vector<Time> poorDays;
+  std::vector<Activity> activity;
+  uint32_t firstHungry = NoNpc;
+  Time firstSecond = 0;
+  bool firstRation = false;
+  int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
+
+  void sample(const Sim& sim) {
+    const auto i = durations.sample(sim);
+    if(i==NoNpc || firstHungry!=NoNpc)
+      return;
+    const auto& s = sim.s.social;
+    firstHungry = i;
+    firstSecond = sim.s.now-sim.world->startTime();
+    firstRation = s.hasRation(i);
+    firstFunds = s.mealFunds(i);
+    for(const auto& entry:s.merchantFood)
+      firstShelves += entry.second;
+    firstStock = firstShelves+SupplyTotals(s,NoNpc).food;
+    for(auto count:s.foodStock)
+      firstStock += count;
+    for(const auto& home:s.homes)
+      firstStock += home.food;
+    }
+
   std::map<std::string,std::vector<uint32_t>> roles, districts;
   std::vector<uint32_t> people;
 
@@ -205,6 +247,49 @@ class FlowReport {
     if(key.empty() || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
       return "unknown";
     return key;
+    }
+
+  void writeActivity(const Sim& sim, Time day) {
+    const auto& w = *sim.world;
+    const auto food = w.socialIdx.needFood;
+    uint32_t producers=0, traders=0, hungry=0, withoutRation=0;
+    int64_t firstTrade=0, firstHire=0, firstReserve=0;
+    const auto earliest = [](int64_t& first, int64_t value) {
+      if(value && (!first || value<first))
+        first = value;
+      };
+    for(auto i:people) {
+      const auto& f = sim.flows[i];
+      auto& a = activity[i];
+      if(day>0)
+        a.advance(f);
+      if(day>=14 && std::popcount(a.productionDays & 0x7fu)>=5 && std::popcount(a.productionDays>>7)>=5)
+        ++producers;
+      if(std::popcount(a.tradeDays)>=3)
+        ++traders;
+      earliest(firstTrade,f.firstTradeAt);
+      earliest(firstHire,f.firstHireAt);
+      earliest(firstReserve,f.firstReserveAt);
+      if(!(sim.s.flags[i] & (Dead|Absent)) && food<needCount(w) &&
+         needLevel(sim,i,food)<=w.config.needs.critical[food]) {
+        ++hungry;
+        if(!sim.s.social.hasRation(i))
+          ++withoutRation;
+        }
+      }
+    out << ',' << durations.workSec << ',' << durations.forageSec << ',' << durations.workers
+        << ',' << producers << ',' << traders;
+    for(auto value:{firstTrade,firstHire,firstReserve}) {
+      out << ',';
+      if(value)
+        out << value-1;
+      }
+    out << ',' << hungry << ',' << withoutRation;
+    if(firstHungry!=NoNpc)
+      out << ',' << firstSecond << ',' << firstHungry << ',' << firstRation << ',' << firstFunds
+          << ',' << firstStock << ',' << firstShelves;
+    else
+      out << ",,,,,,";
     }
 
   void write(const Sim& sim, Time day, const char* scope, const std::string& name,
@@ -269,13 +354,17 @@ class FlowReport {
       if(retailer!=NoNpc && sim.flows[retailer].*field)
         out << (sim.flows[retailer].*field)-1;
       }
+    if(world)
+      writeActivity(sim,day);
+    else
+      out << ",,,,,,,,,,,,,,,,";
     out << '\n';
     }
 
   public:
     FlowReport(Sim& sim, const std::filesystem::path& dir)
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
-        treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()) {
+        treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
       out << "day,scope,name,people,gold,food,goods,merchant_food,no_gold,poor_7d,p10,p50,p90,gini,"
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
@@ -283,7 +372,10 @@ class FlowReport {
         out << ',' << c.name;
       out << ",outside_treasury_delta,home_members,no_gold_with_home,home_gold,home_food,"
              "order_escrow,reserve_food,shortage_at,detected_at,delivered_at,restored_at,"
-             "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at\n";
+             "paid_order_at,paid_hire_at,paid_walk_at,paid_recovery_at,"
+             "work_sec,forage_sec,workers,stable_producers,repeat_traders,first_trade_sec,first_hire_sec,"
+             "first_reserve_sec,hungry_now,hungry_without_ration,"
+             "first_hunger_sec,hunger_npc,hunger_ration,hunger_funds,hunger_stock,hunger_shelves\n";
       const auto& w = *sim.world;
       const auto& s = sim.s.social;
       sim.flows.resize(w.npcs.size());
@@ -363,7 +455,7 @@ class FlowReport {
         durations.reset();
         }
       if(elapsed<end)
-        durations.sample(sim);
+        sample(sim);
       else
         out.close();
       }

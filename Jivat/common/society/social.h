@@ -307,7 +307,8 @@ struct SocialConfig {
   std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
-  std::unordered_map<std::string,uint8_t> farmingSkill, tradeSkill;
+  std::unordered_map<std::string,uint8_t> farmingSkill, tradeSkill, localKnowledge;
+  bool    marketExchange = true, harvestContracts = true;
   bool    supplyOrders = false, foodReserve = false;
   bool    households       = false;
   bool    privateHiring    = false;   // strict harvest contracts and career changes
@@ -341,6 +342,7 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t firstTradeAt=0, firstHireAt=0, firstReserveAt=0;
   int64_t orderPosted=0, orderFilled=0, orderExpired=0, orderCancelled=0;
   int64_t orderLocked=0, orderRefund=0, orderPaid=0, orderUnfunded=0;
   int64_t orderNoRoute=0, orderIdle=0, orderPartial=0;
