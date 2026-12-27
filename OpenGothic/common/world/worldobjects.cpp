@@ -164,6 +164,7 @@ void WorldObjects::load(Serialize &fin) {
   unenabledNonPlacedItems.clear();
   interactivesByTag.invalidate();
   items.clear();
+  interactions.invalidate();
   npcByEntityId.clear();
   itemByEntityId.clear();
 
@@ -252,6 +253,7 @@ void WorldObjects::load(Serialize &fin) {
   scene->load(fin);
   loadItemPhysics(fin);
   mobStateIndex.invalidate();
+  interactions.invalidate();
 
   fin.setEntry("worlds/",fin.worldName(),"/routines");
   fin.read(sz);

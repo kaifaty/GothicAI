@@ -334,17 +334,14 @@ std::vector<PlacedObject::AttachmentSnapshot> WorldObjects::vobAttachmentSnapsho
   return result;
   }
 
-void WorldObjects::nearbyInteractions(const Tempest::Vec3& p,float radius,const std::function<void(Interactive&)>& visit) {
+void WorldObjects::ensureInteractionsIndex() {
   if(!interactions.valid()) {
     std::vector<InteractionIndex::Bounds> bounds;
     bounds.reserve(interactiveObj.size());
-    for(const auto* mob:interactiveObj)
-      bounds.push_back({mob->entityId(),mob->position(),std::max(675.f,mob->extendedSearchRadius())});
+    for(auto* mob:interactiveObj)
+      bounds.push_back({mob->entityId(),mob->position(),std::max(675.f,mob->extendedSearchRadius()),mob});
     interactions.rebuild(std::move(bounds));
     }
-  interactions.find(p,radius,[&](modkit::EntityId id) {
-    if(auto* mob=findInteractiveByEntityId(id)) visit(*mob);
-    });
   }
 
 void WorldObjects::invalidateVobIndex() {
@@ -376,7 +373,6 @@ Interactive* WorldObjects::availableMob(const Npc &pl, std::string_view dest) {
         curDist = d;
         }
       }
-    return false;
     });
 
   if(ret==nullptr)

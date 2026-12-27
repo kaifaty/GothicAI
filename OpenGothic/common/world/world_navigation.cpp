@@ -46,29 +46,34 @@ std::string_view World::roomAt(const Tempest::Vec3& p) {
   return "";
   }
 
-std::string_view World::roomAt(const asset::BspNode& node) {
-  const std::string* ret=nullptr;
-  size_t       count=0;
-  auto         id = &node-bsp.nodes.data();(void)id;
+void World::buildBspSectorLookup() {
+  bsp.leafNodeToSector.assign(bsp.nodes.size(), BspTreeState::InvalidSector);
+  if(bsp.sectors.size() >= size_t(BspTreeState::AmbiguousSector))
+    throw std::runtime_error("BSP sector count exceeds lookup sentinel capacity");
+  for(size_t s = 0; s < bsp.sectors.size(); ++s) {
+    for(const uint32_t r : bsp.sectors[s].node_indices) {
+      if(r >= bsp.leaf_node_indices.size())
+        continue;
+      const uint64_t idx = bsp.leaf_node_indices[r];
+      if(idx >= bsp.nodes.size())
+        continue;
+      uint32_t& slot = bsp.leafNodeToSector[size_t(idx)];
+      slot = (slot == BspTreeState::InvalidSector) ? uint32_t(s) : BspTreeState::AmbiguousSector;
+      }
+    }
+  }
 
-  for(auto& i:bsp.sectors) {
-    for(auto r:i.node_indices)
-      if(r<bsp.leaf_node_indices.size()){
-        size_t idx = bsp.leaf_node_indices[r];
-        if(idx>=bsp.nodes.size())
-          continue;
-        if(&bsp.nodes[idx]==&node) {
-          ret = &i.name;
-          count++;
-          }
-        }
-    }
-  if(count==1) {
-    // TODO: portals
-    return *ret;
-    }
-  static std::string empty;
-  return empty;
+std::string_view World::roomAt(const asset::BspNode& node) {
+  if(bsp.nodes.empty() || bsp.leafNodeToSector.size() != bsp.nodes.size())
+    return "";
+  const uintptr_t base = reinterpret_cast<uintptr_t>(bsp.nodes.data());
+  const uintptr_t end  = reinterpret_cast<uintptr_t>(bsp.nodes.data() + bsp.nodes.size());
+  const uintptr_t ptr  = reinterpret_cast<uintptr_t>(&node);
+  if(ptr < base || ptr >= end || (ptr - base) % sizeof(asset::BspNode) != 0)
+    return "";
+  const size_t   id        = size_t(ptr - base) / sizeof(asset::BspNode);
+  const uint32_t sectorIdx = bsp.leafNodeToSector[id];
+  return sectorIdx < bsp.sectors.size() ? std::string_view(bsp.sectors[sectorIdx].name) : std::string_view("");
   }
 
 bool World::isIndoor(const Tempest::Vec3& point) const {
