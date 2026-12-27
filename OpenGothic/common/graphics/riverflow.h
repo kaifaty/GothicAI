@@ -109,7 +109,6 @@ namespace RiverFlow {
   bool  resolveEnabled(bool iniSetting, int benchOverride = -1);
 
   bool  isOceanWater(std::string_view matName, std::string_view texName, uint8_t waveMode);
-  bool  isStreamBed(std::string_view matName, std::string_view texName);
 
   uint8_t encodeVel(float vMs);
   float   decodeVel(uint8_t encoded);

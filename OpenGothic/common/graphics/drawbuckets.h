@@ -141,7 +141,6 @@ class DrawBuckets {
       };
 
     enum BucketExtraFlg : uint32_t {
-      BK2_STREAM_BED    = 0x1,  // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
       // bits 1..3 (0xE) belong to AquaticFlora::Class
       BK2_DETAIL_NORMAL = 0x10,  // tiled micro-detail normal map (reuses fringeTex, fringeBottom0=scale, fringeBottom1=strength)
       BK2_SHEEN         = 0x20,  // Charlie fabric sheen (sheen strength in BucketGpu::sheen; encoded in gbufOrm.a + GBufClothBits)

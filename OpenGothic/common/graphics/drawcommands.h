@@ -159,7 +159,7 @@ class DrawCommands {
       L_Orm        = 16,
       L_FogLut     = 17,
       L_FogLutMs   = 18,
-      L_WaterSurface     = L_FogLut,   // the solver's surface (landscape's water and G-buffer)
+      L_WaterSurface     = L_FogLut,   // the solver's surface (landscape's water)
       L_WaterSurfaceFlow = L_FogLutMs, // its slope and velocity (WaterSolver::drawSurface)
       L_VsmPageTbl = 19,
       L_VsmPageAtlas = 20,

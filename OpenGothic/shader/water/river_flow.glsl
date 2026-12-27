@@ -4,7 +4,6 @@
 // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow shading
 // (reports/render-features/2026-12-03-river-flow/README.md).
 //   - WATER pass: ripples and rapids foam carried by the current + LOD 0 2.5D wave normals & wakes.
-//   - GBUFFER pass: wet flowing mountain stream bed (NW_NATURE_SMALL_STREAM_01, BK2_STREAM_BED).
 
 const float RF_MAX_FLOW_MS = 6.0;
 
@@ -237,95 +236,5 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   }
 
 #endif // WATER
-
-#if defined(GBUFFER) && defined(MATERIAL_MAPS)
-
-// Wet flowing mountain creek bed enhancement for solid terrain stream meshes (NW_NATURE_SMALL_STREAM_01).
-// Keeps geometry opaque in GBuffer (zero void holes!) while darkening submerged wet river cobbles,
-// adding animated downhill water-film normals, live RT reflections (roughness 0.09..0.18), and rapids whitewater.
-void applyStreamBedFlow(vec3 worldPos, vec3 geomNormal, inout vec3 diffuseRgb, inout uint encodedNormal, inout vec4 orm) {
-  vec3 gN = normalize(geomNormal);
-  if(gN.y < 0.0) gN = -gN;
-
-  const float horiz   = length(gN.xz);
-  const float slope   = horiz / max(gN.y, 0.25);
-  const vec2  flowDir = (horiz > 0.02) ? (gN.xz / horiz) : vec2(1.0, 0.0);
-  const vec2  side    = vec2(-flowDir.y, flowDir.x);
-
-  const float timeSec = float(scene.tickCount32 % 3600000u) * 0.001;
-  const float speedCm = mix(145.0, 320.0, smoothstep(0.05, 0.55, slope));
-
-  // Detect original 2002 painted white/cyan stream channel vs grassy mossy bank edges so banks blend seamlessly.
-  const float origLum   = dot(diffuseRgb, vec3(0.299, 0.587, 0.114));
-  const float origWhite = smoothstep(0.22, 0.48, origLum) * smoothstep(-0.06, 0.04, diffuseRgb.b - diffuseRgb.r * 0.75);
-  const float greenEdge = smoothstep(0.03, 0.14, diffuseRgb.g - max(diffuseRgb.r, diffuseRgb.b));
-  const float channel   = clamp(max(origWhite, 1.0 - greenEdge * 1.15), 0.18, 1.0);
-
-  // Stream-aligned coordinates: stretched along downhill flow so ripples read as fast mountain water filaments.
-  const float along  = dot(worldPos.xz, flowDir) - worldPos.y * 0.40;
-  const float across = dot(worldPos.xz, side);
-
-  // Dual-phase advected procedural water-film height field (zero extra GBuffer texture bindings).
-  const float cycle  = 1.65;
-  const float jitter = rfNoise2(worldPos.xz * 0.007) * 0.35;
-  const float ph0    = fract(timeSec / cycle + jitter);
-  const float ph1    = fract(ph0 + 0.5);
-  const float blend  = abs(2.0 * ph0 - 1.0);
-  const float shift  = speedCm * cycle;
-
-  const vec2 p0 = vec2(across * 0.034, (along - ph0 * shift) * 0.011);
-  const vec2 p1 = vec2(across * 0.034 + 3.1, (along - ph1 * shift) * 0.011 + 5.7);
-
-  // Finite-difference normal perturbation of the running water sheet.
-  const float eps = 0.075;
-  const float h0C = rfFbm2(p0);
-  const float h0X = rfFbm2(p0 + vec2(eps, 0.0));
-  const float h0Y = rfFbm2(p0 + vec2(0.0, eps));
-
-  const float h1C = rfFbm2(p1);
-  const float h1X = rfFbm2(p1 + vec2(eps, 0.0));
-  const float h1Y = rfFbm2(p1 + vec2(0.0, eps));
-
-  const float hC   = mix(h0C, h1C, blend);
-  const float dhAc = (mix(h0X, h1X, blend) - hC) / eps;
-  const float dhAl = (mix(h0Y, h1Y, blend) - hC) / eps;
-
-  // Fine sparkling surface capillary ripples running fast downhill.
-  const float fine = sin(along * 0.11 - timeSec * 15.0 + across * 0.05) *
-                     cos(across * 0.13 + hC * 5.0);
-
-  const float camDist  = length(worldPos - scene.camPos);
-  const float distFade = 1.0 - smoothstep(4500.0, 11500.0, camDist);
-
-  // Keep authentic wet Gothic river cobbles from NW_NATURE_SMALL_STREAM_01 darkened with wet sheen.
-  const vec3  wetBed    = diffuseRgb * mix(vec3(0.68, 0.72, 0.68), vec3(0.52, 0.60, 0.62), channel);
-
-  // Dynamic lacy aerated whitewater streaks on steep drops & fast crests.
-  const float rapidBase = smoothstep(0.14, 0.52, slope);
-  const float streak0   = rfFbm2(vec2(across * 0.042, (along - timeSec * speedCm * 0.92) * 0.0085));
-  const float streak1   = rfFbm2(vec2(across * 0.085 + 7.1, (along - timeSec * speedCm * 1.18) * 0.019));
-  const float lacyRib   = smoothstep(0.54, 0.82, hC * 0.42 + streak0 * 0.40 + streak1 * 0.24 + rapidBase * 0.22);
-  const float foam      = clamp(lacyRib * mix(0.15, 0.82, rapidBase) * channel * distFade, 0.0, 0.80);
-
-  // Perturb decoded surface normal in stream tangent basis (crisp glossy water film, softened on foam).
-  vec3 surfN = decodeNormal(encodedNormal);
-  const vec3 flowT = normalize(vec3(flowDir.x, -horiz, flowDir.y));
-  const vec3 sideT = normalize(cross(gN, flowT));
-  const float rippleStr = mix(0.28, 0.08, foam) * channel * distFade;
-  surfN = normalize(surfN + sideT * (dhAc * rippleStr) + flowT * ((dhAl + fine * 0.16) * rippleStr * 0.75));
-  encodedNormal = encodeNormal(surfN);
-
-  const vec3 foamRgb = vec3(0.86, 0.92, 0.96);
-  diffuseRgb = mix(wetBed, foamRgb, foam);
-
-  // Glossy wet film (roughness 0.09..0.18 -> RT SurfaceRefl & sun glints); foam is matte (0.62).
-  const float waterRough = mix(0.09, 0.18, clamp(hC * 0.55 + rapidBase * 0.45, 0.0, 1.0));
-  const float edgeRough  = mix(0.45, waterRough, channel);
-  orm.g = mix(edgeRough, 0.62, foam);
-  orm.b = 0.0; // non-metallic dielectric water/stone
-  orm.a = 1.0; // enable PBR GGX + RT SurfaceRefl shading on the stream bed
-  }
-
-#endif // GBUFFER && MATERIAL_MAPS
 
 #endif // RIVER_FLOW_GLSL

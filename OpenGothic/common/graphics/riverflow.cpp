@@ -106,13 +106,6 @@ bool isOceanWater(std::string_view matName, std::string_view texName, uint8_t wa
   return containsIcase(matName, "OCEAN") || containsIcase(texName, "OCEAN");
   }
 
-bool isStreamBed(std::string_view matName, std::string_view texName) {
-  if(containsIcase(matName, "COLLISION"))
-    return false;
-  return containsIcase(matName, "SMALL_STREAM") || containsIcase(texName, "SMALL_STREAM") ||
-         containsIcase(matName, "RIVERBED") || containsIcase(texName, "RIVERBED");
-  }
-
 uint8_t encodeVel(float vMs) {
   const float scaled = 128.f + std::clamp(vMs, -MaxFlowSpeedMs, MaxFlowSpeedMs) * (127.f / MaxFlowSpeedMs);
   return uint8_t(std::clamp(int(std::lround(scaled)), 1, 255));

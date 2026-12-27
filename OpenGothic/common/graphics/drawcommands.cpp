@@ -487,8 +487,7 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
     st.riverBound = true;
     }
 
-  if(v==SceneGlobals::V_Main && cx.type==Landscape && !st.surfaceBound &&
-     (cx.alpha==Material::Water || cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest)) {
+  if(v==SceneGlobals::V_Main && cx.type==Landscape && cx.alpha==Material::Water && !st.surfaceBound) {
     if(scene.waterSurfaceTex!=nullptr)
       cmd.setBinding(L_WaterSurface, *scene.waterSurfaceTex, Sampler::nearest());
     else
@@ -519,7 +518,7 @@ bool isSkinnedVisMaterial(const Material& m) {
          !m.parallax.enabled() && !m.displacement.enabled() &&
          !m.foliage.on && m.twoSided == Material::TwoSided::Off &&
          m.emissive <= 0.f && m.emberAuto == 0u && !m.window.on &&
-         !m.isStreamBed && m.aquaticFlora == 0u &&
+         m.aquaticFlora == 0u &&
          m.waterfallKind == Waterfalls::Kind::None;
   }
 

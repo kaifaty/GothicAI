@@ -15,7 +15,6 @@
 #include "window_glow.glsl"
 #include "hearth_fire.glsl"
 #include "lighting/crown_light.glsl"
-#include "water/river_flow.glsl"
 #endif
 #endif
 
@@ -238,15 +237,6 @@ void mainGBuffer(vec4 t) {
 #if defined(LANDSCAPE_BLEND_PASS)
   applyLandscapeBlend(bucketId, shInp.pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal, outOrm);
 #endif
-  bool streamBed = (scene.viewFlags2 & VF2_RIVER_FLOW)!=0u && (bucket[bucketId].extraFlags & BK2_STREAM_BED)!=0u;
-#if defined(UNDER_WATER_SURFACE)
-  // Real water stands over it: no film of its own.
-  if(streamBed)
-    streamBed = waterSurfaceAt(shInp.pos.xz).x < shInp.pos.y;
-#endif
-  if(streamBed) {
-    applyStreamBedFlow(shInp.pos, normal, outDiffuse.rgb, outNormal, outOrm);
-    }
   if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u && (bucket[bucketId].flags & BK_MATERIAL_MAPS)==0u) {
     const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
     if(aqCls != AquaticNone)

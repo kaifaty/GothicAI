@@ -63,7 +63,7 @@ bool VisualObjectsInternal::isVisBufferEligible(DrawCommands::Type type, const M
   if(!typeOk || !alphaOk || isGhost || deformCount!=0u)
     return false;
   if(mat.hair || mat.strand || mat.eye || mat.skin || mat.hasWrinkle() || mat.hasDetailNormal() ||
-     mat.sheen>0.f || mat.isStreamBed || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
+     mat.sheen>0.f || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
     return false;
   if(mat.foliage.on || mat.twoSided!=Material::TwoSided::Off)
     return VisBuffer::treeVisBufferEnabled();
