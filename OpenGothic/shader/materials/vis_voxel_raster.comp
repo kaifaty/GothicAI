@@ -260,7 +260,7 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
 // Other workgroups can update the same pixel during this dispatch.
 // The depth is only a rejection hint, so no ordering of other memory is needed.
 uint visibilityDepth(uint pixel) {
-  return uint(atomicLoad(visBuf64[pixel],gl_ScopeDevice,gl_StorageSemanticsBuffer,gl_SemanticsRelaxed) >> 32ul);
+  return uint(atomicLoad(visBuf64[pixel],gl_ScopeDevice,gl_StorageSemanticsNone,gl_SemanticsRelaxed) >> 32ul);
   }
 #endif
 
