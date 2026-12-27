@@ -1,0 +1,41 @@
+seed 73013
+overlay off
+ui off
+view hide animated morph pfx
+set time 22 0
+cam at -95 145 -115 -130 130 245
+wait 11000
+shot start
+wait 4000
+shot moved
+wait 100
+shot d01
+wait 400
+shot d05
+wait 500
+shot d1
+wait 1000
+shot d2
+wait 2000
+shot d4
+wait 2000
+shot d6
+wait 2000
+shot d8
+wait 4000
+shot d12
+wait 4000
+shot d16
+wait 8000
+shot d24
+wait 8000
+shot d32
+wait 8000
+shot d40
+wait 16000
+shot d56
+wait 16000
+shot d72
+wait 16000
+shot d88
+wait 300
