@@ -23,12 +23,27 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#if defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_PARKOUR_HAS_ASAN 1
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_PARKOUR_HAS_ASAN 1
+#  else
+#    define GOTHIC_PARKOUR_HAS_ASAN 0
+#  endif
+#else
+#  define GOTHIC_PARKOUR_HAS_ASAN 0
+#endif
 
 namespace {
 
@@ -253,6 +268,814 @@ void testParityAndLatency(const std::filesystem::path& dir, const char* label) {
 
   std::printf("PASS: parity_%s (max_abs_err=%.2e, median_1t=%.3f ms)\n",
               label, double(globalMaxErr), medianMs);
+  }
+
+// Pre-optimization scalar baseline for ParkourNet::evaluate() (for stress parity + paired microbenchmark).
+struct BaselineParkourNet final {
+  static constexpr size_t VecDim   = SmallNet::ParkourNet::VecDim;
+  static constexpr size_t ActDim   = SmallNet::ParkourNet::ActDim;
+  static constexpr size_t HfOutDim = SmallNet::ParkourNet::HfOutDim;
+  static constexpr size_t TrunkIn  = SmallNet::ParkourNet::TrunkIn;
+
+  struct Conv final {
+    size_t             inCh  = 0;
+    size_t             outCh = 0;
+    std::vector<float> weight;
+    std::vector<float> bias;
+    };
+
+  std::array<float, VecDim> vecMean{};
+  std::array<float, VecDim> vecInvStd{};
+  Conv                      conv0, conv1, conv2;
+  SmallNet::Linear          hfFc, trunk0, trunk1, trunk2, mu;
+
+  static SmallNet::Linear loadLin(const SmallNet::TensorFile& file, const std::string& prefix,
+                                  size_t inDim, size_t outDim) {
+    SmallNet::Linear l;
+    l.inputs  = inDim;
+    l.outputs = outDim;
+    l.weight  = file.tensor(prefix + ".weight", {outDim, inDim}).values;
+    l.bias    = file.tensor(prefix + ".bias", {outDim}).values;
+    return l;
+    }
+
+  static Conv loadC(const SmallNet::TensorFile& file, const std::string& prefix,
+                    size_t inCh, size_t outCh) {
+    Conv c;
+    c.inCh   = inCh;
+    c.outCh  = outCh;
+    c.weight = file.tensor(prefix + ".weight", {outCh, inCh, 3, 3}).values;
+    c.bias   = file.tensor(prefix + ".bias", {outCh}).values;
+    return c;
+    }
+
+  explicit BaselineParkourNet(const std::filesystem::path& path) {
+    SmallNet::TensorFile file(path);
+    const auto& meanT = file.tensor("vec_norm.mean", {VecDim});
+    const auto& varT  = file.tensor("vec_norm.var", {VecDim});
+    for(size_t i = 0; i < VecDim; ++i) {
+      vecMean[i]   = meanT.values[i];
+      vecInvStd[i] = 1.0f / std::sqrt(std::max(varT.values[i], 0.01f) + 1.e-5f);
+      }
+    conv0  = loadC(file, "hf_cnn.conv.0", 1, 16);
+    conv1  = loadC(file, "hf_cnn.conv.2", 16, 32);
+    conv2  = loadC(file, "hf_cnn.conv.4", 32, 32);
+    hfFc   = loadLin(file, "hf_cnn.fc", 32 * 3 * 3, HfOutDim);
+    trunk0 = loadLin(file, "trunk.0", TrunkIn, 512);
+    trunk1 = loadLin(file, "trunk.2", 512, 512);
+    trunk2 = loadLin(file, "trunk.4", 512, 256);
+    mu     = loadLin(file, "mu", 256, ActDim);
+    }
+
+  static float eluRef(float x) { return x >= 0.f ? x : std::expm1(x); }
+
+  static float dot4Ref(const float* a, const float* b, size_t n) {
+    float s0 = 0.f, s1 = 0.f, s2 = 0.f, s3 = 0.f;
+    size_t i = 0;
+    for(; i + 3 < n; i += 4) {
+      s0 += a[i] * b[i];
+      s1 += a[i + 1] * b[i + 1];
+      s2 += a[i + 2] * b[i + 2];
+      s3 += a[i + 3] * b[i + 3];
+      }
+    float sum = (s0 + s1) + (s2 + s3);
+    for(; i < n; ++i)
+      sum += a[i] * b[i];
+    return sum;
+    }
+
+  static void linearRef(const float* in, const SmallNet::Linear& l, float* out, bool applyElu) {
+    for(size_t o = 0; o < l.outputs; ++o) {
+      const float v = dot4Ref(in, l.weight.data() + o * l.inputs, l.inputs) + l.bias[o];
+      out[o] = applyElu ? eluRef(v) : v;
+      }
+    }
+
+  static void convRef(const float* in, size_t inCh, size_t inH, size_t inW,
+                      const Conv& c, float* out) {
+    const size_t outH     = (inH + 2 - 3) / 2 + 1;
+    const size_t outW     = (inW + 2 - 3) / 2 + 1;
+    const size_t inPlane  = inH * inW;
+    const size_t outPlane = outH * outW;
+    for(size_t oc = 0; oc < c.outCh; ++oc) {
+      const float  bVal   = c.bias[oc];
+      const float* wOc    = c.weight.data() + oc * inCh * 9;
+      float*       outPln = out + oc * outPlane;
+      for(size_t oy = 0; oy < outH; ++oy) {
+        const int iy0 = int(oy) * 2 - 1;
+        for(size_t ox = 0; ox < outW; ++ox) {
+          const int ix0 = int(ox) * 2 - 1;
+          float acc = bVal;
+          for(size_t ic = 0; ic < inCh; ++ic) {
+            const float* inPtr = in + ic * inPlane;
+            const float* kPtr  = wOc + ic * 9;
+            for(int ky = 0; ky < 3; ++ky) {
+              const int iy = iy0 + ky;
+              if(iy < 0 || iy >= int(inH))
+                continue;
+              const float* row  = inPtr + size_t(iy) * inW;
+              const float* kRow = kPtr + size_t(ky) * 3;
+              for(int kx = 0; kx < 3; ++kx) {
+                const int ix = ix0 + kx;
+                if(ix >= 0 && ix < int(inW))
+                  acc += row[size_t(ix)] * kRow[size_t(kx)];
+                }
+              }
+            }
+          outPln[oy * outW + ox] = eluRef(acc);
+          }
+        }
+      }
+    }
+
+  void evaluate(const float* vecObs, const float* hf, float* outAction,
+                SmallNet::ParkourNet::Workspace& ws) const {
+    for(size_t i = 0; i < VecDim; ++i) {
+      const float raw = std::isfinite(vecObs[i]) ? vecObs[i] : 0.f;
+      ws.trunkIn[i] = std::clamp((raw - vecMean[i]) * vecInvStd[i], -5.0f, 5.0f);
+      }
+    convRef(hf, 1, 21, 21, conv0, ws.conv0.data());
+    convRef(ws.conv0.data(), 16, 11, 11, conv1, ws.conv1.data());
+    convRef(ws.conv1.data(), 32, 6, 6, conv2, ws.conv2.data());
+    linearRef(ws.conv2.data(), hfFc, ws.trunkIn.data() + VecDim, false);
+    linearRef(ws.trunkIn.data(), trunk0, ws.h0.data(), true);
+    linearRef(ws.h0.data(), trunk1, ws.h1.data(), true);
+    linearRef(ws.h1.data(), trunk2, ws.h2.data(), true);
+    linearRef(ws.h2.data(), mu, outAction, false);
+    for(size_t i = 0; i < ActDim; ++i)
+      outAction[i] = std::tanh(outAction[i]);
+    }
+  };
+
+void testParkourNetEvaluateParityAndBench(const std::filesystem::path& dir) {
+  const auto netPath = dir / "loco.parkournet";
+  SmallNet::ParkourNet optNet(netPath);
+  BaselineParkourNet   baseNet(netPath);
+
+  SmallNet::ParkourNet::Workspace wsOpt;
+  SmallNet::ParkourNet::Workspace wsBase;
+  std::array<float, SmallNet::ParkourNet::VecDim>  vec{};
+  std::array<float, SmallNet::ParkourNet::HfElems> hf{};
+  std::array<float, SmallNet::ParkourNet::ActDim>  outOpt{};
+  std::array<float, SmallNet::ParkourNet::ActDim>  outBase{};
+
+  std::mt19937 rng(0x2716A11Eu);
+  std::uniform_real_distribution<float> dist(-3.5f, 3.5f);
+
+  float maxAbsErr = 0.f;
+  for(int tc = 0; tc < 16; ++tc) {
+    if(tc == 0) {
+      vec.fill(0.f);
+      hf.fill(0.f);
+      } else if(tc == 1) {
+      vec.fill(-4.0f);
+      hf.fill(-2.0f);
+      } else if(tc == 2) {
+      vec.fill(4.0f);
+      hf.fill(2.0f);
+      } else if(tc == 3) {
+      for(size_t i = 0; i < vec.size(); ++i)
+        vec[i] = (i % 2 == 0) ? -25.0f : 25.0f;
+      for(size_t i = 0; i < hf.size(); ++i)
+        hf[i] = ((i / 21 + i % 21) % 2 == 0) ? -1.8f : 2.2f;
+      } else if(tc == 4) {
+      for(size_t i = 0; i < vec.size(); ++i)
+        vec[i] = dist(rng);
+      vec[0]   = std::numeric_limits<float>::quiet_NaN();
+      vec[17]  = std::numeric_limits<float>::infinity();
+      vec[435] = -std::numeric_limits<float>::infinity();
+      for(size_t i = 0; i < hf.size(); ++i)
+        hf[i] = dist(rng) * 0.5f;
+      } else {
+      for(size_t i = 0; i < vec.size(); ++i)
+        vec[i] = dist(rng);
+      for(size_t i = 0; i < hf.size(); ++i)
+        hf[i] = dist(rng) * 0.5f;
+      }
+
+    baseNet.evaluate(vec.data(), hf.data(), outBase.data(), wsBase);
+    optNet.evaluate(vec.data(), hf.data(), outOpt.data(), wsOpt);
+    for(size_t i = 0; i < SmallNet::ParkourNet::ActDim; ++i) {
+      require(std::isfinite(outOpt[i]) && std::abs(outOpt[i]) <= 1.0001f, "stress eval action finite in [-1, 1]");
+      maxAbsErr = std::max(maxAbsErr, std::abs(outOpt[i] - outBase[i]));
+      }
+    }
+  require(maxAbsErr < 1.e-5f, "ParkourNet::evaluate stress max_abs_err vs scalar baseline < 1e-5");
+
+  // Paired interleaved microbenchmark (A/B alternating order): baseline scalar vs optimized SIMD evaluate().
+  constexpr size_t kRounds = 5;
+  constexpr int    kIters  = GOTHIC_PARKOUR_HAS_ASAN ? 4 : 30;
+  for(int w = 0; w < 6; ++w) {
+    baseNet.evaluate(vec.data(), hf.data(), outBase.data(), wsBase);
+    optNet.evaluate(vec.data(), hf.data(), outOpt.data(), wsOpt);
+    }
+
+  volatile float sink = 0.f;
+  std::vector<double> baseUs, optUs;
+  baseUs.reserve(kRounds);
+  optUs.reserve(kRounds);
+  for(size_t r = 0; r < kRounds; ++r) {
+    auto runBase = [&]() -> double {
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int it = 0; it < kIters; ++it) {
+        baseNet.evaluate(vec.data(), hf.data(), outBase.data(), wsBase);
+        sink = sink + outBase[size_t(it) % SmallNet::ParkourNet::ActDim];
+        }
+      const auto t1 = std::chrono::steady_clock::now();
+      return std::chrono::duration<double, std::micro>(t1 - t0).count() / double(kIters);
+      };
+    auto runOpt = [&]() -> double {
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int it = 0; it < kIters; ++it) {
+        optNet.evaluate(vec.data(), hf.data(), outOpt.data(), wsOpt);
+        sink = sink + outOpt[size_t(it) % SmallNet::ParkourNet::ActDim];
+        }
+      const auto t1 = std::chrono::steady_clock::now();
+      return std::chrono::duration<double, std::micro>(t1 - t0).count() / double(kIters);
+      };
+    if((r % 2u) == 0u) {
+      baseUs.push_back(runBase());
+      optUs.push_back(runOpt());
+      } else {
+      optUs.push_back(runOpt());
+      baseUs.push_back(runBase());
+      }
+    }
+  std::sort(baseUs.begin(), baseUs.end());
+  std::sort(optUs.begin(), optUs.end());
+  const double medBaseUs = baseUs[kRounds / 2];
+  const double medOptUs  = optUs[kRounds / 2];
+  const double speedup   = medOptUs > 0.0 ? (medBaseUs / medOptUs) : 0.0;
+#if defined(NDEBUG) && !GOTHIC_PARKOUR_HAS_ASAN
+  require(medOptUs < medBaseUs, "optimized ParkourNet::evaluate() must be faster than scalar baseline in Release");
+#endif
+  std::printf("PASS: parkournet_evaluate_parity_and_bench (stress_max_err=%.2e, base_us=%.1f, opt_us=%.1f, speedup=%.2fx)\n",
+              double(maxAbsErr), medBaseUs, medOptUs, speedup);
+  }
+
+struct TempFileGuard final {
+  std::filesystem::path path;
+  ~TempFileGuard() {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    }
+  };
+
+void writeSyntheticLocoBankFile(const std::filesystem::path& path,
+                                size_t numClips, size_t numFrames, size_t numQueries,
+                                const std::vector<float>& cMeta,
+                                const std::vector<float>& fRp,
+                                const std::vector<float>& fRr,
+                                const std::vector<float>& fLv,
+                                const std::vector<float>& fDp,
+                                const std::vector<float>& fKl,
+                                const std::vector<float>& featScale,
+                                const std::vector<float>& qFeatsScaled,
+                                const std::vector<float>& qFeatsSq,
+                                const std::vector<float>& qMeta) {
+  struct TSpec {
+    const char*               name;
+    std::vector<size_t>       shape;
+    const std::vector<float>* data;
+    };
+  const std::vector<TSpec> specs = {
+    {"c_meta",         {numClips, 4},                            &cMeta},
+    {"f_rp",           {numFrames, 3},                           &fRp},
+    {"f_rr",           {numFrames, 4},                           &fRr},
+    {"f_lv",           {numFrames, 3},                           &fLv},
+    {"f_dp",           {numFrames, SmallNet::ParkourClipBank::DofCount}, &fDp},
+    {"f_kl",           {numFrames, SmallNet::ParkourClipBank::KeyDim},   &fKl},
+    {"feat_scale",     {SmallNet::ParkourClipBank::FeatDim},     &featScale},
+    {"q_feats_scaled", {numQueries, SmallNet::ParkourClipBank::FeatDim}, &qFeatsScaled},
+    {"q_feats_sq",     {numQueries},                             &qFeatsSq},
+    {"q_meta",         {numQueries, 10},                         &qMeta},
+    };
+
+  size_t totalBytes = 0;
+  for(const auto& s : specs)
+    totalBytes += s.data->size() * sizeof(float);
+
+  std::ostringstream hdr;
+  hdr << "{\"format\":\"parkourclips.v1\",\"bank_kind\":\"loco\",\"stand_pz\":0.8789"
+      << ",\"num_clips\":" << numClips
+      << ",\"num_frames\":" << numFrames
+      << ",\"num_queries\":" << numQueries
+      << ",\"byte_order\":\"little\""
+      << ",\"offset_origin\":\"first byte after JSON header newline\""
+      << ",\"data_nbytes\":" << totalBytes
+      << ",\"tensors\":[";
+  size_t off = 0;
+  for(size_t i = 0; i < specs.size(); ++i) {
+    const auto& s      = specs[i];
+    const size_t bytes = s.data->size() * sizeof(float);
+    if(i > 0)
+      hdr << ",";
+    hdr << "{\"name\":\"" << s.name << "\",\"shape\":[";
+    for(size_t d = 0; d < s.shape.size(); ++d) {
+      if(d > 0)
+        hdr << ",";
+      hdr << s.shape[d];
+      }
+    hdr << "],\"dtype\":\"float32\",\"offset\":" << off << ",\"nbytes\":" << bytes << "}";
+    off += bytes;
+    }
+  hdr << "]}\n";
+
+  std::ofstream out(path, std::ios::binary);
+  require(bool(out), "unable to create synthetic loco bank file");
+  const std::string headerStr = hdr.str();
+  out.write(headerStr.data(), std::streamsize(headerStr.size()));
+  for(const auto& s : specs) {
+    for(float v : *s.data) {
+      uint32_t bits = 0;
+      std::memcpy(&bits, &v, sizeof(bits));
+      const unsigned char b[4] = {
+        static_cast<unsigned char>(bits & 0xFFu),
+        static_cast<unsigned char>((bits >> 8) & 0xFFu),
+        static_cast<unsigned char>((bits >> 16) & 0xFFu),
+        static_cast<unsigned char>((bits >> 24) & 0xFFu),
+        };
+      out.write(reinterpret_cast<const char*>(b), 4);
+      }
+    }
+  out.flush();
+  require(bool(out), "failed writing synthetic loco bank payload");
+  }
+
+// Pre-optimization 3-pass AoS baseline for ParkourClipBank::queryLoco().
+struct BaselineLocoBank final {
+  static constexpr size_t FeatDim = SmallNet::ParkourClipBank::FeatDim;
+
+  std::array<float, FeatDim>                  featScale{};
+  std::vector<float>                          qFeatsScaled;
+  std::vector<float>                          qFeatsSq;
+  std::vector<SmallNet::ParkourClipBank::QueryEntry> queries;
+
+  SmallNet::ParkourClipBank::LocoMatch queryLoco(const std::array<float, FeatDim>& rawFeat,
+                                                 const SmallNet::ParkourClipBank::LocoQueryFilter& filter,
+                                                 size_t* outBaselineScans = nullptr) const {
+    SmallNet::ParkourClipBank::LocoMatch best;
+    if(queries.empty())
+      return best;
+
+    std::array<float, FeatDim> qs{};
+    float qSq = 0.f;
+    for(size_t i = 0; i < FeatDim; ++i) {
+      qs[i] = rawFeat[i] * featScale[i];
+      qSq += qs[i] * qs[i];
+      }
+
+    size_t scans = 0;
+    const bool wantStraight = ((filter.allowedKindMask & (1u << 7)) == 0u);
+    auto runPass = [&](int straightMode) -> SmallNet::ParkourClipBank::LocoMatch {
+      SmallNet::ParkourClipBank::LocoMatch res;
+      float bestCost = std::numeric_limits<float>::infinity();
+      for(size_t i = 0; i < queries.size(); ++i) {
+        ++scans;
+        const auto& e = queries[i];
+        if(((filter.allowedKindMask >> e.kind) & 1u) == 0u)
+          continue;
+        if(straightMode == 2 && (e.dy24 > 0.28f || e.lat12 > 0.16f))
+          continue;
+        if(straightMode == 1 && e.dy12 > 0.35f)
+          continue;
+        if(e.speed > filter.maxV0 || e.speed < filter.minV0)
+          continue;
+        if(e.vx0 > filter.maxVx0 || e.clipEndSpd > filter.maxEndSpd)
+          continue;
+
+        const float* row = qFeatsScaled.data() + i * FeatDim;
+        float d2 = qSq + qFeatsSq[i] - 2.f * BaselineParkourNet::dot4Ref(qs.data(), row, FeatDim);
+        if(d2 < 0.f)
+          d2 = 0.f;
+        if(filter.curClip >= 0 && int32_t(e.clipId) == filter.curClip &&
+           std::abs(int32_t(e.frame) - filter.curFrame) <= 4) {
+          d2 = std::max(0.f, d2 - filter.hysteresis);
+          }
+        if(d2 < bestCost) {
+          bestCost   = d2;
+          res.clipId = e.clipId;
+          res.frame  = e.frame;
+          res.cost   = d2;
+          res.valid  = true;
+          }
+        }
+      return res;
+      };
+
+    if(wantStraight) {
+      best = runPass(2);
+      if(!best.valid)
+        best = runPass(1);
+      }
+    if(!best.valid)
+      best = runPass(0);
+    if(outBaselineScans != nullptr)
+      *outBaselineScans = scans;
+    return best;
+    }
+  };
+
+void testQueryLocoSinglePassParityAndBench(const std::filesystem::path& dir) {
+  constexpr size_t kNumKinds   = 9;
+  constexpr size_t kNumClips   = kNumKinds * 2;
+  constexpr size_t kClipLen    = 8;
+  constexpr size_t kNumFrames  = kNumClips * kClipLen;
+  constexpr size_t kNumQueries = 4096;
+  constexpr size_t FeatDim     = SmallNet::ParkourClipBank::FeatDim;
+
+  std::vector<float> cMeta(kNumClips * 4, 0.f);
+  for(size_t c = 0; c < kNumClips; ++c) {
+    cMeta[c * 4 + 0] = float(c * kClipLen);
+    cMeta[c * 4 + 1] = float(kClipLen);
+    cMeta[c * 4 + 2] = float(c % kNumKinds);
+    }
+  std::vector<float> fRp(kNumFrames * 3, 0.f);
+  std::vector<float> fRr(kNumFrames * 4, 0.f);
+  for(size_t f = 0; f < kNumFrames; ++f) {
+    fRp[f * 3 + 2] = 0.8789f;
+    fRr[f * 4 + 0] = 1.f;
+    }
+  std::vector<float> fLv(kNumFrames * 3, 0.f);
+  std::vector<float> fDp(kNumFrames * SmallNet::ParkourClipBank::DofCount, 0.f);
+  std::vector<float> fKl(kNumFrames * SmallNet::ParkourClipBank::KeyDim, 0.f);
+
+  std::vector<float> featScale(FeatDim, 1.f);
+  for(size_t d = 0; d < FeatDim; ++d)
+    featScale[d] = 0.75f + 0.05f * float(d % 7);
+
+  std::mt19937 rng(0x2716BEEFu);
+  std::uniform_real_distribution<float> fDist(-1.8f, 1.8f);
+  std::uniform_real_distribution<float> u01(0.f, 1.f);
+
+  std::vector<float> qFeatsScaled(kNumQueries * FeatDim, 0.f);
+  std::vector<float> qFeatsSq(kNumQueries, 0.f);
+  std::vector<float> qMeta(kNumQueries * 10, 0.f);
+
+  BaselineLocoBank base;
+  std::copy_n(featScale.begin(), FeatDim, base.featScale.begin());
+  base.queries.resize(kNumQueries);
+
+  std::array<size_t, kNumKinds> kindCounts{};
+  for(size_t i = 0; i < kNumQueries; ++i) {
+    // Interleaved kinds across the flat array so kind-partitioning permutes entries.
+    const uint8_t  kind   = uint8_t((i * 5 + (i / 17)) % kNumKinds);
+    const uint32_t clipId = uint32_t(kind + (i % 2) * kNumKinds);
+    const uint32_t frame  = uint32_t(i % kClipLen);
+    ++kindCounts[kind];
+
+    float sq = 0.f;
+    for(size_t d = 0; d < FeatDim; ++d) {
+      const float v = fDist(rng) * featScale[d];
+      qFeatsScaled[i * FeatDim + d] = v;
+      sq += v * v;
+      }
+    qFeatsSq[i] = sq;
+
+    const float speed  = 0.1f + 3.2f * u01(rng);
+    const float vx0    = speed * (0.6f + 0.4f * u01(rng));
+    const float endSpd = speed * (0.5f + 0.6f * u01(rng));
+    float dy12 = 0.f, dy24 = 0.f, lat12 = 0.f;
+
+    if(kind == 4) {
+      // No Tier-2 entries -> forces 2 -> 1 fallback!
+      dy24  = 0.35f + 0.3f * u01(rng);
+      lat12 = 0.20f + 0.2f * u01(rng);
+      dy12  = (i % 3 == 0) ? (0.10f + 0.20f * u01(rng)) : (0.45f + 0.3f * u01(rng));
+      } else if(kind == 6) {
+      // No Tier-2 and no Tier-1 entries -> forces 2 -> 1 -> 0 fallback!
+      dy24  = 0.45f + 0.3f * u01(rng);
+      lat12 = 0.25f + 0.2f * u01(rng);
+      dy12  = 0.45f + 0.3f * u01(rng);
+      } else {
+      const unsigned bucket = unsigned(i % 5);
+      if(bucket == 0) {
+        // Tier 2 + Tier 1
+        dy24 = 0.10f; lat12 = 0.05f; dy12 = 0.12f;
+        } else if(bucket == 1) {
+        // Tier 2 ONLY (dy12 > 0.35): verifies Tier 2 does not assume Tier 1
+        dy24 = 0.12f; lat12 = 0.06f; dy12 = 0.50f;
+        } else if(bucket == 2) {
+        // Tier 1 ONLY (dy24 > 0.28)
+        dy24 = 0.40f; lat12 = 0.08f; dy12 = 0.22f;
+        } else if(bucket == 3) {
+        // Tier 1 ONLY (lat12 > 0.16)
+        dy24 = 0.10f; lat12 = 0.25f; dy12 = 0.20f;
+        } else {
+        // Tier 0 ONLY
+        dy24 = 0.50f; lat12 = 0.30f; dy12 = 0.55f;
+        }
+      }
+
+    float* r = qMeta.data() + i * 10;
+    r[0] = float(clipId);
+    r[1] = float(frame);
+    r[2] = float(kind);
+    r[3] = speed;
+    r[4] = 0.f;
+    r[5] = dy12;
+    r[6] = dy24;
+    r[7] = endSpd;
+    r[8] = vx0;
+    r[9] = lat12;
+    }
+
+  // Inject deliberate cross-kind exact tie: origIdx 100 (kind 2) vs origIdx 300 (kind 1).
+  // Kind 1 is scanned BEFORE kind 2 in partitioned storage; lowest origIdx (100, kind 2) MUST win!
+  constexpr size_t kTieA = 100;
+  constexpr size_t kTieB = 300;
+  std::array<float, FeatDim> tieRawFeat{};
+  for(size_t d = 0; d < FeatDim; ++d)
+    tieRawFeat[d] = 0.25f * float(int(d % 5) - 2);
+  float tieSq = 0.f;
+  std::array<float, FeatDim> tieScaled{};
+  for(size_t d = 0; d < FeatDim; ++d) {
+    tieScaled[d] = tieRawFeat[d] * featScale[d];
+    tieSq += tieScaled[d] * tieScaled[d];
+    }
+  auto overwriteQuery = [&](size_t idx, uint8_t newKind, uint32_t clipId, uint32_t frame) {
+    const uint8_t oldKind = uint8_t(qMeta[idx * 10 + 2]);
+    --kindCounts[oldKind];
+    ++kindCounts[newKind];
+    std::memcpy(qFeatsScaled.data() + idx * FeatDim, tieScaled.data(), FeatDim * sizeof(float));
+    qFeatsSq[idx] = tieSq;
+    float* r = qMeta.data() + idx * 10;
+    r[0] = float(clipId);
+    r[1] = float(frame);
+    r[2] = float(newKind);
+    r[3] = 1.25f;
+    r[4] = 0.f;
+    r[5] = 0.05f;
+    r[6] = 0.05f;
+    r[7] = 1.25f;
+    r[8] = 1.20f;
+    r[9] = 0.02f;
+    };
+  overwriteQuery(kTieA, 2, 2, 3);
+  overwriteQuery(kTieB, 1, 1, 5);
+
+  base.qFeatsScaled = qFeatsScaled;
+  base.qFeatsSq     = qFeatsSq;
+  for(size_t i = 0; i < kNumQueries; ++i) {
+    const float* r = qMeta.data() + i * 10;
+    SmallNet::ParkourClipBank::QueryEntry e;
+    e.clipId     = uint32_t(r[0]);
+    e.frame      = uint32_t(r[1]);
+    e.kind       = uint8_t(r[2]);
+    e.speed      = r[3];
+    e.stopDist   = r[4];
+    e.dy12       = r[5];
+    e.dy24       = r[6];
+    e.clipEndSpd = r[7];
+    e.vx0        = r[8];
+    e.lat12      = r[9];
+    base.queries[i] = e;
+    }
+
+  TempFileGuard tmp{dir / "_synthetic_query_bench.parkourclips"};
+  writeSyntheticLocoBankFile(tmp.path, kNumClips, kNumFrames, kNumQueries,
+                             cMeta, fRp, fRr, fLv, fDp, fKl, featScale, qFeatsScaled, qFeatsSq, qMeta);
+  SmallNet::ParkourClipBank bank(tmp.path);
+  require(bank.isLoco() && bank.queryCount() == kNumQueries, "loaded synthetic 4096-query loco bank");
+
+  auto expectedAllowedCount = [&](uint32_t mask) -> size_t {
+    size_t sum = 0;
+    for(size_t k = 0; k < kNumKinds; ++k)
+      if(((mask >> k) & 1u) != 0u)
+        sum += kindCounts[k];
+    return sum;
+    };
+
+  size_t totalChecked = 0;
+  auto verifyQuery = [&](const std::array<float, FeatDim>& feat,
+                         const SmallNet::ParkourClipBank::LocoQueryFilter& flt,
+                         int expectedTier /* -1 = don't enforce specific tier */) -> size_t {
+    size_t baseScans = 0;
+    const auto bRes = base.queryLoco(feat, flt, &baseScans);
+    SmallNet::ParkourClipBank::LocoQueryStats stats;
+    const auto oRes = bank.queryLoco(feat, flt, stats);
+    const auto oResFast = bank.queryLoco(feat, flt);
+
+    require(oRes.valid == oResFast.valid && oRes.clipId == oResFast.clipId &&
+            oRes.frame == oResFast.frame && oRes.cost == oResFast.cost,
+            "queryLoco fast and instrumented overloads must match identically");
+    require(oRes.valid == bRes.valid, "queryLoco valid parity vs baseline");
+    if(bRes.valid) {
+      require(oRes.clipId == bRes.clipId, "queryLoco clipId exact parity vs baseline");
+      require(oRes.frame == bRes.frame, "queryLoco frame exact parity vs baseline");
+      near(oRes.cost, bRes.cost, 1.e-5f, "queryLoco cost parity vs baseline");
+      }
+    const size_t expAllowed = expectedAllowedCount(flt.allowedKindMask);
+    require(stats.candidatesScanned == expAllowed,
+            "queryLoco must scan each allowed-kind candidate strictly once (single pass)");
+    require(stats.dotEvaluated <= stats.candidatesScanned,
+            "queryLoco dot evaluations cannot exceed scanned candidates");
+    if(expectedTier >= 0)
+      require(int(stats.resolvedTier) == expectedTier, "queryLoco resolved expected straightness tier");
+    ++totalChecked;
+    return baseScans;
+    };
+
+  std::array<float, FeatDim> q0{};
+  for(size_t d = 0; d < FeatDim; ++d)
+    q0[d] = fDist(rng);
+
+  // 1) Walk (kind 2): Tier 2 hit, scans strictly kindCounts[2] << 4096.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 2);
+    const size_t bScans = verifyQuery(q0, flt, 2);
+    require(bScans == kNumQueries, "baseline scanned full 4096-entry AoS table on Tier 2 hit");
+  }
+  // 2) Kind 4: Tier 2 -> Tier 1 fallback in single pass (scans kindCounts[4], NOT 2*4096!).
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 4);
+    const size_t bScans = verifyQuery(q0, flt, 1);
+    require(bScans == 2u * kNumQueries, "baseline required 2 full passes on Tier 2 -> Tier 1 fallback");
+  }
+  // 3) Kind 6: Tier 2 -> Tier 1 -> Tier 0 fallback in single pass (scans kindCounts[6], NOT 3*4096!).
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 6);
+    const size_t bScans = verifyQuery(q0, flt, 0);
+    require(bScans == 3u * kNumQueries, "baseline required 3 full passes on Tier 2 -> Tier 1 -> Tier 0 fallback");
+  }
+  // 4) Kind 7 (step_back): wantStraight == false -> direct Tier 0 pass.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 7);
+    verifyQuery(q0, flt, 0);
+  }
+  // 5) Cross-kind exact tie: allowedKindMask = (1<<1)|(1<<2) -> must pick tieA (clipId=2, frame=3).
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 1) | (1u << 2);
+    verifyQuery(tieRawFeat, flt, 2);
+    const auto tieRes = bank.queryLoco(tieRawFeat, flt);
+    require(tieRes.valid && tieRes.clipId == 2 && tieRes.frame == 3,
+            "cross-kind exact tie must pick lowest original index (clip 2, frame 3)");
+  }
+  // 6) Hysteresis around tieB (clip 1, frame 5) flips winner from tieA to tieB cleanly.
+  {
+    auto nearTieFeat = tieRawFeat;
+    nearTieFeat[0] += 1.0f; // tieA and tieB both get d2 = featScale[0]^2 = 0.5625 > 0 before hysteresis
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 1) | (1u << 2);
+    flt.curClip         = 1;
+    flt.curFrame        = 4; // |5 - 4| <= 4
+    flt.hysteresis      = 1.0f; // safely flips tieB (0.5625 -> 0) without saturating distant clip 1 entries
+    verifyQuery(nearTieFeat, flt, 2);
+    const auto hystRes = bank.queryLoco(nearTieFeat, flt);
+    require(hystRes.valid && hystRes.clipId == 1 && hystRes.frame == 5 && hystRes.cost == 0.f,
+            "hysteresis around tieB must flip winner to clip 1, frame 5 with cost 0");
+  }
+  // 7) Impossible speed bracket -> invalid, 0 dot evaluations.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 2) | (1u << 5);
+    flt.minV0           = 10.f;
+    flt.maxV0           = 2.f;
+    verifyQuery(q0, flt, 255);
+    SmallNet::ParkourClipBank::LocoQueryStats stats;
+    const auto res = bank.queryLoco(q0, flt, stats);
+    require(!res.valid && stats.resolvedTier == 255u && stats.dotEvaluated == 0u &&
+            stats.candidatesScanned == kindCounts[2] + kindCounts[5],
+            "impossible filter yields invalid with 0 dot evaluations");
+  }
+  // 8) Empty kind mask -> 0 candidates scanned.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = 0u;
+    verifyQuery(q0, flt, 255);
+  }
+  // 9) All forward kinds (0..6, 8) -> single pass excluding kind 7.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = 0x17Fu;
+    verifyQuery(q0, flt, 2);
+  }
+  // 10) Default full 32-bit mask (0xFFFFFFFFu) and high-only mask (0xFFFFFE00u): ASan/OOB bounds check on bits 9..31.
+  {
+    SmallNet::ParkourClipBank::LocoQueryFilter fltAll; // default allowedKindMask == 0xFFFFFFFFu
+    verifyQuery(q0, fltAll, 0);
+    SmallNet::ParkourClipBank::LocoQueryFilter fltHigh;
+    fltHigh.allowedKindMask = 0xFFFFFE00u;
+    verifyQuery(q0, fltHigh, 255);
+  }
+  // 11) NaN in query feature -> invalid matching baseline.
+  {
+    auto qNan = q0;
+    qNan[3] = std::numeric_limits<float>::quiet_NaN();
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    flt.allowedKindMask = (1u << 2);
+    verifyQuery(qNan, flt, 255);
+  }
+  // 11) 200 randomized queries across single/multi-kind masks, speed brackets, and hysteresis.
+  for(int it = 0; it < 200; ++it) {
+    std::array<float, FeatDim> qf{};
+    for(size_t d = 0; d < FeatDim; ++d)
+      qf[d] = fDist(rng);
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    const unsigned mSel = unsigned(rng() % 6u);
+    if(mSel == 0)      flt.allowedKindMask = (1u << (rng() % kNumKinds));
+    else if(mSel == 1) flt.allowedKindMask = (1u << 1) | (1u << 2);
+    else if(mSel == 2) flt.allowedKindMask = (1u << 4);
+    else if(mSel == 3) flt.allowedKindMask = (1u << 6);
+    else if(mSel == 4) flt.allowedKindMask = (1u << 7);
+    else               flt.allowedKindMask = uint32_t((rng() % 511u) + 1u);
+
+    if((rng() % 3u) == 0u) {
+      flt.minV0 = 0.4f + 1.2f * u01(rng);
+      flt.maxV0 = flt.minV0 + 0.6f + 1.0f * u01(rng);
+      }
+    if((rng() % 4u) == 0u)
+      flt.maxVx0 = 0.8f + 2.0f * u01(rng);
+    if((rng() % 4u) == 0u)
+      flt.maxEndSpd = 0.8f + 2.0f * u01(rng);
+    if((rng() % 2u) == 0u) {
+      flt.curClip    = int32_t(rng() % kNumClips);
+      flt.curFrame   = int32_t(rng() % kClipLen);
+      flt.hysteresis = (rng() % 2u) ? 6.0f : 0.0f;
+      }
+    verifyQuery(qf, flt, -1);
+    }
+
+  // Paired interleaved microbenchmark: 3-pass AoS baseline vs single-pass kind-partitioned SoA queryLoco().
+  struct BenchQuery {
+    std::array<float, FeatDim>                feat;
+    SmallNet::ParkourClipBank::LocoQueryFilter flt;
+    };
+  std::vector<BenchQuery> workload(64);
+  const uint32_t benchMasks[8] = {
+    (1u << 2), (1u << 5), (1u << 1) | (1u << 2), (1u << 4),
+    (1u << 6), (1u << 3), (1u << 0), (1u << 7),
+    };
+  for(size_t i = 0; i < workload.size(); ++i) {
+    for(size_t d = 0; d < FeatDim; ++d)
+      workload[i].feat[d] = fDist(rng);
+    workload[i].flt.allowedKindMask = benchMasks[i % 8];
+    workload[i].flt.minV0           = 0.3f;
+    workload[i].flt.maxV0           = 2.6f;
+    workload[i].flt.curClip         = int32_t(i % kNumClips);
+    workload[i].flt.curFrame        = int32_t(i % kClipLen);
+    workload[i].flt.hysteresis      = 6.0f;
+    }
+
+  constexpr size_t kRounds = 5;
+  constexpr int    kReps   = GOTHIC_PARKOUR_HAS_ASAN ? 1 : 6;
+  volatile uint32_t sink = 0;
+  for(const auto& w : workload) {
+    sink = sink ^ base.queryLoco(w.feat, w.flt).frame;
+    sink = sink ^ bank.queryLoco(w.feat, w.flt).frame;
+    }
+
+  std::vector<double> baseUs, optUs;
+  baseUs.reserve(kRounds);
+  optUs.reserve(kRounds);
+
+  const double nCalls = double(kReps) * double(workload.size());
+  for(size_t r = 0; r < kRounds; ++r) {
+    auto runBase = [&]() -> double {
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int rep = 0; rep < kReps; ++rep) {
+        for(const auto& w : workload) {
+          const auto m = base.queryLoco(w.feat, w.flt);
+          sink = sink ^ (m.clipId + m.frame);
+          }
+        }
+      const auto t1 = std::chrono::steady_clock::now();
+      return std::chrono::duration<double, std::micro>(t1 - t0).count() / nCalls;
+      };
+    auto runOpt = [&]() -> double {
+      const auto t0 = std::chrono::steady_clock::now();
+      for(int rep = 0; rep < kReps; ++rep) {
+        for(const auto& w : workload) {
+          const auto m = bank.queryLoco(w.feat, w.flt);
+          sink = sink ^ (m.clipId + m.frame);
+          }
+        }
+      const auto t1 = std::chrono::steady_clock::now();
+      return std::chrono::duration<double, std::micro>(t1 - t0).count() / nCalls;
+      };
+    if((r % 2u) == 0u) {
+      baseUs.push_back(runBase());
+      optUs.push_back(runOpt());
+      } else {
+      optUs.push_back(runOpt());
+      baseUs.push_back(runBase());
+      }
+    }
+  std::sort(baseUs.begin(), baseUs.end());
+  std::sort(optUs.begin(), optUs.end());
+  const double medBaseUs = baseUs[kRounds / 2];
+  const double medOptUs  = optUs[kRounds / 2];
+  const double speedup   = medOptUs > 0.0 ? (medBaseUs / medOptUs) : 0.0;
+#if defined(NDEBUG) && !GOTHIC_PARKOUR_HAS_ASAN
+  require(medOptUs < medBaseUs, "optimized ParkourClipBank::queryLoco() must be faster than 3-pass AoS baseline in Release");
+#endif
+  std::printf("PASS: query_loco_single_pass_parity_and_bench (queries=%zu, checked=%zu, base_us=%.2f, opt_us=%.2f, speedup=%.2fx)\n",
+              kNumQueries, totalChecked, medBaseUs, medOptUs, speedup);
   }
 
 void testRouterSkillMaskAndOneStageHandoff(const std::filesystem::path& dir) {
@@ -1006,6 +1829,8 @@ int main(int argc, char** argv) {
   testCoordinateTransforms();
   testXSomaSkeletonProfile();
   testParityAndLatency(fixtureDir, "fixture");
+  testParkourNetEvaluateParityAndBench(fixtureDir);
+  testQueryLocoSinglePassParityAndBench(fixtureDir);
   testRouterSkillMaskAndOneStageHandoff(fixtureDir);
   testHeadlessJoltActiveRagdoll(fixtureDir, false);
   testHeadlessJolt17PartHumanoidAndCollisionFilter(fixtureDir);
