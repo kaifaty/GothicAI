@@ -11,6 +11,7 @@
 #include "serialize.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 

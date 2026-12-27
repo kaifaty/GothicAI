@@ -869,6 +869,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     }
 
   auto& npc = *npcArr[idx];
+  if(owner.player()==ptr && owner.transfer.phase!=World::Transfer::Idle)
+    return nullptr;
   if(auto* district=owner.residentDistrict())
     district->forget(npc);
   npc.wakeSociety();
@@ -933,6 +935,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     else if(npc.simTier()==NpcSimTier::Simplified && simTiers.simplified>0)
       --simTiers.simplified;
     }
+  owner.forgetPlayer(npc);
   npc.inNpcArr = false;
   removeNpcRagdollPrepare(npc);
   npc.syncWorldItemRefTracking();
@@ -1594,7 +1597,12 @@ void WorldObjects::resetPositionToTA() {
       const auto symbol=owner.rules().symbolName(n.instanceSymbol());
       return symbol.empty() ? std::to_string(n.instanceSymbol()) : std::string(symbol);
       });
-    if(keepBodies && n.isDead() && !n.isPlayer()) {
+    // A dead player's body still belongs to the controller until release.
+    if(n.isPlayer() && n.isDead()) {
+      ++i;
+      continue;
+      }
+    if(keepBodies && n.isDead()) {
       owner.rules().startupFloorBeforeKeep(n);
       ++i;
       continue;
@@ -1609,6 +1617,7 @@ void WorldObjects::resetPositionToTA() {
         }
       ++i;
       } else {
+      owner.forgetPlayer(n);
       npcArr[i]->inNpcArr = false;
       npcArr[i]->nativePoseSlot = uint32_t(-1);
       removeNpcRagdollPrepare(*npcArr[i]);
