@@ -17,6 +17,7 @@
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
+#include "graphics/mesh/xsoma_sidecar.h"
 #include "graphics/meshobjects.h"
 #include "graphics/objvisual.h"
 #include "graphics/visualobjects.h"
@@ -579,7 +580,7 @@ void testPoseZeroAllocInvariants() {
       require(PoseMeshSboContract::callSpeedOf(p, nullptr) == 1.f, "null seq speedOf must be 1.f");
 
       p.setAnimSpeed("S_RUN", 1.f);
-      p.recordLogicalWeapon(WeaponState::Sword, false);
+      p.recordLogicalWeapon(WeaponState::W1H, false);
       p.clearLogicalInputs();
       p.disableLogicalInputs();
 
@@ -794,7 +795,7 @@ void testPoseZeroAllocInvariants() {
 // ============================================================================
 
 void testPoseMultiLayerAndLazyBoxParity() {
-  const AnimRigFixture fx = makeAnimRigFixture(32, "POSE_SBO_PARITY.MDS");
+  AnimRigFixture fx = makeAnimRigFixture(32, "POSE_SBO_PARITY.MDS");
 
   // 2a) 2..5 layers: startAnim, sorting, processLayers, AnimBlend transitions, hitStop, setLayerSpeed,
   //     continueCombo, stopWalkAnim, interrupt, interruptItemUse, save/load round-trip, move/copy.
@@ -808,7 +809,7 @@ void testPoseMultiLayerAndLazyBoxParity() {
             "2 layers must promote LayerVec to heap");
     require(p.startAnim(fx.solver, fx.seqAttack, 0, BS_HIT, Pose::Force, 1016), "start layer 2");
     require(p.startAnim(fx.solver, fx.seqParade, 0, BS_PARADE, Pose::Force, 1032), "start layer 5");
-    require(p.startAnim(fx.solver, fx.seqTrans, 0, BS_NONE | BS_FLAG_INTERRUPTABLE, Pose::Force, 1048),
+    require(p.startAnim(fx.solver, fx.seqTrans, 0, BodyState(BS_NONE | BS_FLAG_INTERRUPTABLE), Pose::Force, 1048),
             "start layer 18");
     require(p.combatLayerCount() == 5u && p.logicalLayerCount() == 5u, "5 layers active");
 
@@ -1085,7 +1086,7 @@ void testPoseMultiLayerAndLazyBoxParity() {
 
     // logicalInputQueue lifecycle
     p.enableLogicalInputs();
-    p.recordLogicalWeapon(WeaponState::Sword, false);
+    p.recordLogicalWeapon(WeaponState::W1H, false);
     require(p.startAnim(fx.solver, fx.seqRun, 0, BS_RUN, Pose::Force, 1000), "recorded startAnim");
     p.setAnimSpeed("S_ACCENT", 1.2f);
     p.setLayerSpeed(fx.seqRun, 1.3f, 1016);
