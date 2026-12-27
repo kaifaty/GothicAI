@@ -597,7 +597,7 @@ void ObjVisual::setRootSlope(Tempest::Vec2 slope) {
   if(type!=M_Mesh || (slope.x==0 && slope.y==0))
     return;
   const auto pack = [](float f) { return uint32_t(std::lround(f*2047.f)+2048); };
-  rootSlope = pack(slope.x) | (pack(slope.y)<<12);
+  rootSlope = (pack(slope.x) | (pack(slope.y)<<12)) & 0x00ffffffu;
   mesh.view.setRootSlope(rootSlope);
   }
 
