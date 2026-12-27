@@ -11,6 +11,7 @@
 // - Validated Patch API (Hero -> Diego -> Lester task chain, StaleSeq rejection, InsufficientResource rejection);
 // - Snapshot / serialize v5 / deserialize bit-for-bit replay determinism & trace formatting.
 #include "../game/societyduration.h"
+#include "society/core.h"
 #include "society/journal.h"
 #include "society/society.h"
 
@@ -1442,6 +1443,88 @@ int main() {
 
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
+        {
+        auto credit = Society::makeSim(wMage,cfg);
+        runTo(credit,wMage.startTime()+1);
+        auto& bank = credit.s.social;
+        check(bank.pairOf[5]==Society::NoPair && bank.pairOf[6]==Society::NoPair,"loan partners must start free");
+        bank.gold[5] = 40;
+        bank.gold[6] = 0;
+        uint32_t other = 0;
+        while(other<5 && bank.pairOf[other]!=Society::NoPair)
+          ++other;
+        if(other==5)
+          throw std::runtime_error("missing free second lender");
+        bank.gold[other] = 40;
+        Society::upsertRelation(credit,5,6,40,30,20,0);
+        Society::upsertRelation(credit,6,5,40,30,20,0);
+        const auto transfer = [&](Society::SocialAction action, uint32_t lender=5) {
+          Society::PairedSession ps{};
+          ps.action = action;
+          ps.phase = Society::PairedPhase::Active;
+          ps.count = 2;
+          ps.initiator = ps.participants[0] = lender;
+          ps.participants[1] = 6;
+          ps.goldAmount = 10;
+          ps.deadline = Society::SimTime(credit.s.now);
+          ps.id = uint32_t(bank.pairs.size());
+          bank.pairs.push_back(ps);
+          bank.pairOf[lender] = bank.pairOf[6] = ps.id;
+          Society::detail::onSocialEvent(credit,lender);
+          };
+        transfer(Society::SocialAction::HelpGiveCoin);
+        Society::upsertRelation(credit,other,6,40,30,20,0);
+        Society::upsertRelation(credit,6,other,40,30,20,0);
+        bank.gold[6] -= 10;
+        bank.gold[other] += 10;
+        transfer(Society::SocialAction::HelpGiveCoin,other);
+        check(bank.gold[5]==30 && bank.gold[6]==0 && Society::findRelation(credit,6,5)->debt==-10,
+              "an unpaid loan must block a second advance");
+        bank.gold[other] -= 10;
+        bank.gold[6] += 10;
+        Society::Patch edit{};
+        edit.kind = Society::PatchKind::AdjustRelation;
+        edit.npc = 6;
+        edit.otherNpc = 5;
+        edit.dDebt = 1;
+        Society::PatchResult result{};
+        Society::patch(credit,{&edit,1},{&result,1});
+        check(result.status==Society::PatchRejectReason::InvalidArgs,"cannot edit one side of a meal loan");
+        edit.kind = Society::PatchKind::CreateTask;
+        edit.subKind = uint8_t(Society::TaskKind::SettleDebt);
+        Society::patch(credit,{&edit,1},{&result,1});
+        check(result.status==Society::PatchRejectReason::InvalidArgs,"meal loans cannot be settled twice");
+        runTo(credit,credit.s.now+1);
+        Society::drainEvents(credit);
+        const auto due = Society::serialize(credit);
+        auto replay = Society::makeSim(wMage,cfg);
+        Society::deserialize(replay,due);
+        for(auto* test:{&credit,&replay}) {
+          auto& ledger = test->s.social;
+          ledger.nextDailyAt = Society::SimTime(test->s.now);
+          Society::detail::onSocialEvent(*test,0);
+          check(Society::findRelation(*test,6,5)->debt==-10,"one meal must remain protected at settlement");
+          ledger.gold[6] += 10;
+          ledger.gold[5] -= 10;
+          ledger.nextDailyAt = Society::SimTime(test->s.now);
+          Society::detail::onSocialEvent(*test,0);
+          check(Society::findRelation(*test,6,5)->debt==0 && Society::findRelation(*test,5,6)->debt==0 &&
+                ledger.gold[6]==10,"funded debt must settle once after reload");
+          }
+        // V5 writes unordered maps in iteration order. Compare actual balances by resident.
+        check(bank.gold==replay.s.social.gold && bank.treasuryGold==replay.s.social.treasuryGold &&
+              bank.merchantFood==replay.s.social.merchantFood,"loan replay must match");
+        const auto cash = bank.gold;
+        transfer(Society::SocialAction::ConflictAmends);
+        check(bank.gold==cash,"a stale repayment must not create reverse debt or income");
+        bank.merchantFood[0] = wMage.config.social.merchantTargetFood;
+        const auto normalBid = Society::goodsPrice(credit,0);
+        check(normalBid==6 && Society::foodPrice(credit,0)==8 && Society::mealPrice(credit,0)==6,
+              "at target stock a delivery must leave room for sales tax");
+        bank.merchantFood[0] = 0;
+        check(Society::goodsPrice(credit,0)>normalBid,"depletion must raise the funded bid");
+        }
+
         auto closed = Society::makeSim(wMage,cfg);
         closed.flows.resize(wMage.npcs.size());
         auto& ledger = closed.s.social;
@@ -1482,6 +1565,8 @@ int main() {
           check(ledger.merchantFood[0]<=int64_t(ledger.stats.tradesGoods)*2,"strict stores cannot restock for free");
           }
 
+        check(closed.flows[3].shiftMissCount+closed.flows[4].shiftMissCount>0,
+              "a depleted treasury must skip unfunded guard wages");
         Society::Task due{};
         due.executor = 5;
         due.giver = Society::PlayerId;

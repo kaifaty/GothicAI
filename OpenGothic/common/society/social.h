@@ -48,6 +48,7 @@ enum RelationRole : uint8_t {
   RelSubordinate  = 1u << 4,
   RelShiftPartner = 1u << 5,
   RelActiveDebt   = 1u << 6,
+  RelMealLoan     = 1u << 7, // due at the next daily settlement
   };
 
 // Compact 12-byte relation slot (sparse pooled per resident; PlayerId uses the same table).
@@ -311,8 +312,9 @@ struct SocialConfig {
 struct SocialFlows {
   int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;
   int64_t shiftPaidCount=0, shiftMissCount=0, workPaidCount=0, workMissCount=0;
-  int64_t rewardIn=0, rewardOut=0, publicReward=0, rewardDeferred=0, tax=0, subsidy=0;
+  int64_t rewardIn=0, rewardOut=0, publicReward=0, rewardDeferred=0, salesTax=0, tax=0, subsidy=0;
   int64_t shopRevenue=0, foodCost=0, goodsRevenue=0, goodsCost=0, clearing=0;
+  int64_t lateLoans=0;
   int64_t helpGoldIn=0, helpGoldOut=0, theftGoldIn=0, theftGoldOut=0, debtIn=0, debtOut=0;
   int64_t foodMade=0, foodBought=0, foodEaten=0, foodSpoiled=0, foodSubsidy=0;
   int64_t helpFoodIn=0, helpFoodOut=0, theftFoodIn=0, theftFoodOut=0;
@@ -321,7 +323,7 @@ struct SocialFlows {
 
   // Menu candidates and options are distinct from failed settlements on arrival.
   int64_t saleRows=0, noShopRows=0, saleOffers=0;
-  int64_t maskClosed=0, maskHostile=0, maskTravel=0, maskStock=0, maskReserve=0, maskPoor=0, maskBrokeShop=0;
+  int64_t maskClosed=0, maskHostile=0, maskTravel=0, maskStock=0, maskReserve=0, maskPoor=0, maskBrokeShop=0, maskFullShop=0;
   int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
 
   int64_t goldDelta() const {
@@ -407,7 +409,8 @@ struct SocialState {
   std::unordered_map<uint32_t,SimTime>        stealCooldown; // npc -> expiry
   std::unordered_map<uint32_t,int32_t>        merchantFood;  // merchant npc -> stock
   std::vector<DutyGroup>              dutyGroups;
-  int64_t                             treasuryGold = 10000;
+  static constexpr int64_t            OpeningTreasury = 10000;
+  int64_t                             treasuryGold = OpeningTreasury;
   SimTime                             nextDailyAt  = 0;
   SocialStats                         stats;
 
