@@ -1,5 +1,6 @@
 #include "gamesession.h"
 #include "regionalnpcs.h"
+#include "modkit/modhooks.h"
 #include "utils/ascii.h"
 #include "bodycontroller.h"
 #include "savegameheader.h"

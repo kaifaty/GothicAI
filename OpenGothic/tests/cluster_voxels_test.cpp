@@ -442,6 +442,18 @@ void testSpruceVoxelPipeline() {
   require(!vox.voxelClusters.empty(), "expected voxel clusters for spruce foliage");
   require(vox.levelMetrics.size() == 4u, "expected 4 voxel levels V0..V3");
 
+  // Keep the vertex openness unchanged while cutting holes in the atlas.
+  auto cutouts = textures;
+  auto& rgba = cutouts[1].rgba8;
+  for(size_t i=3;i<rgba.size();i+=8)
+    rgba[i] = 0;
+  auto cardOpts = vOpts;
+  cardOpts.materialTextures = cutouts;
+  const auto cards = ClusterVoxels::buildFoliageVoxels(graph, cardOpts);
+  require(!cards.voxelClusters.empty() &&
+          cards.levelMetrics.front().occupiedVoxels < vox.levelMetrics.front().occupiedVoxels,
+          "transparent card texels must not fill the voxel grid");
+
   // 1. Bark isolation & monotonicity across all voxel clusters.
   for(const auto& vc : vox.voxelClusters) {
     require(vc.material == 1u, "bark material 0 must never be voxelized");

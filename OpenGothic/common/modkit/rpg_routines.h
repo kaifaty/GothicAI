@@ -5,6 +5,7 @@
 #include "game/aistate.h"
 #include "game/gametime.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "game/scripttypes.h"
 #include "world/activityevents.h"

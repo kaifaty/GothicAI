@@ -175,6 +175,9 @@ bool projectInstance(const Cluster cluster, inout bool preciseBox, out vec4 aabb
     }
 #endif
 
+  // Include the maximum downward displacement in vertex_process.glsl.
+  if((obj.animPtr & 0xBF000000u)==0x20000000u)
+    b[0].y -= 250.0;
   aabb     = vec4(1, 1, -1, -1);
   depthMin = 1;
   for(uint i=0; i<8; ++i) {

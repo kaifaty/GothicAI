@@ -224,11 +224,14 @@ def in_near_sector(points):
 
 def export(albedo, out, *, dynamic=False):
     cfg = json.loads((fir_boughs.HERE / 'fir.json').read_text())
+    export_tree(fir_tree.build(cfg), cfg, albedo, out, dynamic=dynamic)
+
+
+def export_tree(tree, cfg, albedo, out, *, dynamic):
     atlas = cfg['atlas']
-    tree = fir_tree.build(cfg)
     bones, bark, bindings = fir_nanite.rig(tree)
     wood, cards = tree.parts
-    wood['skin'] = bark
+    wood = dict(wood, skin=bark)
     with Image.open(albedo) as image:
         pixels = np.asarray(image.convert('RGBA'))
         colours = palette(pixels)

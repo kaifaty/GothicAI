@@ -62,7 +62,7 @@ VoxelClusterHeader rasterHeader(uint id) {
   h.brickCount = shootWords[p+5u];
   h.brickWordOff = p+7u;
   h.attrWordOff = h.brickWordOff + 2u*h.brickCount;
-  h.surface = false;
+  h.surfaceWords = 0u;
   return h;
   }
 
@@ -113,8 +113,7 @@ uint rasterBox(uint id, VoxelClusterHeader h, uint index, mat4x3 inst, bool hasI
     size = vec3(4.0);
     m = brickWorld(inst,hasInst,rig,b,false);
     mask = b.occMask;
-    if(h.surface)
-      start = h.attrWordOff+b.attrStart;
+    start = voxelSurfaceAddress(h.attrWordOff+b.attrStart*h.surfaceWords,h.surfaceWords);
     }
   origin = m * vec4(h.originCm + lo*h.voxelSizeCm,1.0);
   basis = mat3(m)*h.voxelSizeCm;

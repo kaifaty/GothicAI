@@ -1482,10 +1482,15 @@ int main(int argc, char** argv) {
         };
       fs::path voxelSource, shootSource;
       std::string_view crownMotion;
+      bool orientedCrown = false;
       std::vector<std::filesystem::path> pos;
       for(size_t i=1; i<args.size(); ++i) {
         if(args[i]=="--voxels") {
           enableVoxels = true;
+          } else if(args[i]=="--oriented-crown") {
+          if(orientedCrown)
+            throw std::runtime_error("Duplicate --oriented-crown");
+          orientedCrown = true;
           } else if(args[i]=="--crown-motion" && i+1<args.size()) {
           if(!crownMotion.empty())
             throw std::runtime_error("Duplicate crown motion mode");
@@ -1516,11 +1521,11 @@ int main(int argc, char** argv) {
           }
         }
       if(pos.size()!=3 && pos.size()!=4) {
-        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json] [--voxels] [--voxel-cm <cm>] [--transition-error-mult <entry>[,<crown-levels>]] [--voxel-source <instances.txt>] [--shoots <instances.txt>] [--crown-motion fixed|adaptive]\n";
+        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json] [--voxels] [--voxel-cm <cm>] [--transition-error-mult <entry>[,<crown-levels>]] [--voxel-source <instances.txt>] [--shoots <instances.txt>] [--crown-motion fixed|adaptive] [--oriented-crown]\n";
         return 2;
         }
       cookTreeClod(pos[0],pos[1],pos[2],pos.size()==4 ? pos[3] : std::filesystem::path{},enableVoxels,baseVoxelCm,
-                   transitionErrorMult,voxelSource,shootSource,crownMotion,crownLevelMult);
+                   transitionErrorMult,voxelSource,shootSource,crownMotion,crownLevelMult,orientedCrown);
       return 0;
       }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {

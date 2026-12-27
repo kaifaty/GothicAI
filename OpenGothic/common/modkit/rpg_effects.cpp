@@ -6,6 +6,7 @@
 #include "game/serialize.h"
 #include "gameservices.h"
 #include "graphics/visualfx.h"
+#include "modkit/modhooks.h"
 #include "modhost.h"
 #include "modkit_text.h"
 #include "world/objects/item.h"
