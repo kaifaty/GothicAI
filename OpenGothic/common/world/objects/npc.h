@@ -25,7 +25,6 @@
 #include "game/healing.h"
 #include "game/meleefighter.h"
 #include "physics/dynamicworld.h"
-#include "physics/collisionworld.h"
 #include "physics/ragdoll.h"
 struct PhysicsHandoffState;
 #include "world/activityevents.h"

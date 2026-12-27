@@ -1,4 +1,5 @@
 #include "dynamicworld.h"
+#include "physics/collisionworld.h"
 
 using Tempest::Vec3;
 
