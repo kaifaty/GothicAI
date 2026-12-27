@@ -39,7 +39,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 45
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -576,47 +576,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Compare header invalidation and interleaved World ticks
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          build=OpenGothic/build
-          bin="$build/opengothic/gothic-world-npcid-contract"
-          src=OpenGothic/tests/world_npcid_contract.cpp
-          mapfile -t objects < <(ninja -C "$build" -t deps | awk '/^CMakeFiles\/.*\.cpp\.o: / {sub(/:$/, "", $1); print $1}' | sort -u)
-          echo "Total objects: ${#objects[@]}"
-          (( ${#objects[@]} > 300 ))
-          cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
-          measure() {
-            local label=$1
-            ninja -C "$build" "${objects[@]}" > "$RUNNER_TEMP/$label-warm.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-warm.log"; exit 1; }
-            touch "OpenGothic/common/modkit/modhost.h"
-            local start=$(date +%s%N)
-            CCACHE_DISABLE=1 ninja -C "$build" "${objects[@]}" | tee "$RUNNER_TEMP/$label.log"
-            local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
-            local count=$(grep -c 'Building CXX object' "$RUNNER_TEMP/$label.log" || true)
-            local rpg=$(grep -c 'Building CXX object CMakeFiles/engine-rpg.dir/' "$RUNNER_TEMP/$label.log" || true)
-            (( count > 0 ))
-            echo "REBUILD $label objects=$count elapsed_ms=$elapsed rpg=$rpg"
-            cp "$src" "$RUNNER_TEMP/source.cpp"
-            sed -i '/^    testBaselineSanity(gothic);/i\    runTickBench(gothic, 10000); return failCount == 0 ? 0 : 1;' "$src"
-            sed -i "s/kBenchTicks  = 60;/kBenchTicks  = 360;/" "$src"
-            grep -q 'runTickBench(gothic, 10000); return' "$src"
-            cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label-test.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-test.log"; exit 1; }
-            cp "$bin" "$bin-$label"
-            cp "$RUNNER_TEMP/source.cpp" "$src"
-          }
-          measure after
-          base=f516b48120954a53cd33e1352ceea365a6a2ccdf
-          git fetch --no-tags --depth=1 origin "$base"
-          git diff --binary --diff-filter=d HEAD "$base" -- OpenGothic | git apply
-          measure before
-          for i in {1..20}; do
-            for label in before after after before; do
-              taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
-              grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
-              test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
-              sed "s/^/SAMPLE $label /" "$RUNNER_TEMP/ticks"
-            done
-          done
