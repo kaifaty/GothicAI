@@ -12,6 +12,7 @@
 #include "game/bodycontroller.h"
 #include "game/inventory.h"
 #include "game/storyscripthost.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "physics/dynamicworld.h"

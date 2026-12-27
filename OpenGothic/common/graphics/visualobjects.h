@@ -524,7 +524,9 @@ class VisualObjects final {
     // Published impostor runs of the frame being recorded (prepareImpostors): one per mesh, its instance range in
     // impostorBuffer[fId], the push and the texture handles by value (ref-counted), as DrawBuckets::BucketPub
     struct ImpostorPub {
-      Tempest::Vec4      push;
+      struct Push {
+        Tempest::Vec4 centerRadius, halfExtent; // Push of impostor_common.glsl
+        }                push;
       Tempest::Texture2d tex[3];
       size_t             first = 0, count = 0;
       bool               joint = false;

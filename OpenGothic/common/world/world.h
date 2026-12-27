@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 #include "worlddata.h"
 #include "worldbase.h"
@@ -49,6 +50,9 @@
 #include "chunkresidency.h"
 #include "bodytraces.h"
 #include "bloodstains.h"
+
+// Session-local controller slots. Zero has no authority.
+enum class PlayerId : uint32_t { Local = 1 };
 
 class GameSession;
 class Bullet;
@@ -134,7 +138,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 createPlayer(std::string_view cls);
     void                 insertPlayer(std::unique_ptr<Npc>&& npc, std::string_view waypoint);
-    void                 setPlayer(Npc* npc);
+    bool                 assignPlayer(PlayerId id, Npc& npc);
+    bool                 releasePlayer(PlayerId id);
+    Npc*                 player(PlayerId id) const;
+    void                 requireSinglePlayer() const;
     void                 postInit();
     void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);
     ResidentDistrict*    residentDistrict() { return residents.get(); }
@@ -527,6 +534,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
   private:
+    friend class WorldObjects;
+    void                 forgetPlayer(Npc& npc);
     friend class SocietyProjection;
     friend class AttachmentGroup;
     friend struct WorldDataContract;
@@ -595,7 +604,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       BspSector* portalAt(std::string_view tag);
       } bsp, neighbourBsp;
 
-    Npc*                                  npcPlayer=nullptr;
+    Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
+    std::unordered_map<PlayerId,Npc*>      otherPlayers;
 
     using Transfer=WorldEntities::ActorTransfer;
     Transfer transfer;
