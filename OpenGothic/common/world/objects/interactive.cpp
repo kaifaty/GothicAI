@@ -8,7 +8,6 @@
 
 #include <cmath>
 #include <cstdlib>
-#include <limits>
 
 #include "asset/worldtypes.h"
 
@@ -932,29 +931,15 @@ float Interactive::qDistTo(const Npc &npc, const Interactive::Pos &to) const {
   }
 
 void Interactive::implAddItem(std::string_view name) {
-  const size_t sep = name.rfind(':');
-  if(sep!=std::string_view::npos && sep+1<name.size()) {
-    const std::string_view tail = name.substr(sep+1);
-    bool   isCount = true;
-    size_t count   = 0;
-    for(char c : tail) {
-      if(c<'0' || c>'9') {
-        isCount = false;
-        break;
-        }
-      const size_t digit = size_t(c - '0');
-      if(count<=(std::numeric_limits<size_t>::max()-digit)/10u)
-        count = count*10u + digit;
-      else
-        count = std::numeric_limits<size_t>::max();
-      }
-    if(isCount) {
-      if(count>0)
-        ensureContainerLock().invent.addItem(name.substr(0,sep),count,world);
-      return;
-      }
+  size_t sep = name.find(':');
+  if(sep!=std::string::npos) {
+    auto itm = name.substr(0,sep);
+    long count = std::strtol(name.data()+sep+1,nullptr,10);
+    if(count>0)
+      ensureContainerLock().invent.addItem(itm,size_t(count),world);
+    } else {
+    ensureContainerLock().invent.addItem(name,1,world);
     }
-  ensureContainerLock().invent.addItem(name,1,world);
   }
 
 void Interactive::autoDetachNpc() {

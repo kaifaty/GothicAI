@@ -1128,12 +1128,12 @@ void testInteractiveLazyContainerLock(Gothic& gothic) {
   Interactive& lockedChest = addConfiguredMob(
     60010u, "CHEST_LOCKED_A", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
     100.f, 100.f, 100.f, true, "empty_game:test_key", "RLR",
-    "empty_game:gold_coin:7,empty_game:traveler_blade");
+    "gold_coin:7,traveler_blade");
   CHECK(WorldMobStateContract::hasContainerLock(lockedChest));
   CHECK(lockedChest.isContainer() && lockedChest.isLocked() && !lockedChest.isCracked());
   CHECK(lockedChest.keyName() == "empty_game:test_key");
   CHECK(lockedChest.pickLockCode() == "RLR");
-  CHECK(lockedChest.startItems() == "empty_game:gold_coin:7,empty_game:traveler_blade");
+  CHECK(lockedChest.startItems() == "gold_coin:7,traveler_blade");
   CHECK(std::as_const(lockedChest).inventory().itemCount(goldSym) == 7u);
   CHECK(std::as_const(lockedChest).inventory().itemCount(bladeSym) == 1u);
   CHECK(wobj.hasItems(lockedChest.tag(), goldSym) == 7u);
@@ -1253,7 +1253,7 @@ void testInteractiveLazyContainerLock(Gothic& gothic) {
   CHECK(WorldMobStateContract::hasContainerLock(lockedChest));
   CHECK(!lockedChest.isLocked() && lockedChest.isCracked() && !lockedChest.needToLockpick(*hero));
   CHECK(lockedChest.keyName() == "empty_game:test_key" && lockedChest.pickLockCode() == "RLR");
-  CHECK(lockedChest.startItems() == "empty_game:gold_coin:7,empty_game:traveler_blade");
+  CHECK(lockedChest.startItems() == "gold_coin:7,traveler_blade");
   CHECK(std::as_const(lockedChest).inventory().itemCount(goldSym) == 7u);
   CHECK(std::as_const(lockedChest).inventory().itemCount(bladeSym) == 1u);
 
