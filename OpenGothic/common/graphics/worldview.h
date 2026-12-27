@@ -32,6 +32,7 @@
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
+namespace Tempest { class Painter; }
 namespace WorldEntities { class ComponentQueue; }
 class World;
 class Camera;

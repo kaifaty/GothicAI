@@ -21,6 +21,7 @@
 #include <optional>
 #include <span>
 
+namespace Tempest { class Painter; }
 class SceneGlobals;
 class Camera;
 class Frustrum;
