@@ -56,12 +56,18 @@ def check_run(path, mode):
 def measure(path, mode):
     required = check_run(path, mode)
     passes = defaultdict(Counter)
+    marker_end = {}
     for row in rows(path / "frameprofile.csv.gpu.csv"):
         label = row["labels"]
         if label == WAIT or label.startswith(("TAA", "Upscale-")):
             if row["valid"] != "1" or row["queue"] != "graphics":
                 raise ValueError(f"{path}: invalid pass {row}")
-            passes[row["segment"], row["attempt"]][label] += int(row["gpu_ns"])
+            key = row["segment"], row["attempt"]
+            if not row["begin_ns"] or label in passes[key]:
+                raise ValueError(f"{path}: missing offset or duplicate {label} on {key}")
+            duration = int(row["gpu_ns"])
+            passes[key][label] = duration
+            marker_end[key] = max(marker_end.get(key, 0), int(row["begin_ns"]) + duration)
 
     samples = {}
     previous = None
@@ -69,6 +75,8 @@ def measure(path, mode):
         segment, attempt = row["segment"], row["attempt"]
         if row["overflow"] != "0" or row["outcome"] not in ("1", "2"):
             raise ValueError(f"{path}: invalid attempt {attempt} in {segment}")
+        if row["gpu_done"] == "1" and row["outcome"] != "1":
+            raise ValueError(f"{path}: ambiguous GPU span on attempt {attempt}")
         if row["outcome"] == "2":  # Fence polls contribute time, never a new frame.
             continue
         scene = segment[3:]
@@ -85,6 +93,9 @@ def measure(path, mode):
         missing = (required | {WAIT}) - markers.keys()
         if missing:
             raise ValueError(f"{path}: missing {missing} on attempt {attempt}")
+        # Vulkan rounds the offset and duration separately.
+        if marker_end[segment, attempt] > int(row["gpu_ns"]) + 1:
+            raise ValueError(f"{path}: marker outside GPU span on attempt {attempt}")
         gpu.append(int(row["gpu_ns"]) - markers.pop(WAIT))
         recon.append(sum(markers.values()))
     if tuple(samples) != SCENES:

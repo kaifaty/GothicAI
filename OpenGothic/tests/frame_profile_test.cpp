@@ -43,6 +43,7 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     void* compute=nullptr;
     void* async=nullptr;
     void* worker=nullptr;
+    void* previous=nullptr;
     for(size_t i=0;i<attempts;++i) {
       FrameProfile::Attempt attempt(uint8_t(i%3));
       FrameProfile::sample("segment-"+std::to_string(i/4096),i);
@@ -51,9 +52,20 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
       FrameProfile::add(FrameProfile::Amount::MeshLevel4,i+1);
       FrameProfile::add(FrameProfile::Amount::PhysicsDemandOutside,i+2);
       attempt.outcome(FrameProfile::Outcome::Submitted);
+      if(i==1) {
+        // Submit the previous frame on its adopted recording context.
+        FrameProfile::adoptContext(previous);
+        auto* delayed=FrameProfile::gpuSubmitted();
+        auto* delayedPasses=FrameProfile::gpuPassesSubmitted();
+        require(delayed==first && delayed==delayedPasses,"GPU span and passes split across attempts");
+        FrameProfile::gpuPassesCompleted(delayedPasses,{});
+        FrameProfile::gpuCompletedNs(delayed,11,true);
+        FrameProfile::dropContext();
+        }
       auto* record=FrameProfile::gpuSubmitted();
       require((record!=nullptr)==(i<expectedRows),"attempt capacity mismatch");
       if(i==0) {
+        previous=FrameProfile::captureContext();
         first=record;
         geometry=FrameProfile::geometrySubmitted();
         passes=FrameProfile::gpuPassesSubmitted();
@@ -126,7 +138,7 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
       require(number(firstUi)==0 && number(lastUi)==0,"unused scope has timestamps");
       require(number(meshLevel4)==rows+1,"mesh level 4 count recorded in wrong attempt or column");
       require(number(outside)==rows+2,"physics demand recorded in wrong attempt or column");
-      require(number(done)==1 && number(gpu)==(rows==0 ? 123456789 : 100+rows),"GPU callback recorded in wrong attempt");
+      require(number(done)==1 && number(gpu)==(rows==0 ? 123456800 : 100+rows),"GPU callback recorded in wrong attempt");
       require(number(triangles)==(rows==0 ? 42u : 0u) && number(geometryDone)==(rows==0 ? 1u : 0u),
               "geometry callback recorded in wrong attempt");
       // One attempt with two finished async buffers, one still running, one without timestamps, the rest without any.

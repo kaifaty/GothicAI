@@ -1,5 +1,11 @@
 # Reconstruction at 3840×2160 with ray tracing
 
+> **Timing correction (#2726).** The original #2724 and #2725 whole-GPU
+> costs, percentiles, overrun rates and cost matches are unreliable. The
+> recording thread could charge the GPU span to a different attempt from
+> its wait marker. This does not invalidate the image comparisons or CPU
+> start intervals. See the [corrected queue trace](#queue-trace-at-fixed-input-2726).
+
 Baseline for #2724, part of #2723. Compare output at equal input size first.
 Then match TAAU to the nearest DLSS mode by the median cost of the entire GPU frame.
 Use 0.40 ms (about 5% of the 120 Hz budget) as the tolerance for a near match.
@@ -126,19 +132,10 @@ The NGX setting is a preset hint. The game log does not measure neural inference
 in isolation. A pause before the first capture in `vperf` increased process
 duration to 377 s. Each mode recorded 165/166/165/166 frames in scene order.
 
-The closest cross-family pair is TAAU 1440p and Performance K 1080p. Across
-the four scenes Performance costs 0.325 ms more by mean GPU P50. The difference
-in the two passes is 0.343 and 0.306 ms. Only the forest (0.074) and market
-(0.141) meet the tolerance per scene. At the ship (0.664) and port (0.420)
-these are the nearest available points. At equal input the GPU P50 differences
-for DLAA, Quality and Performance are +2.758, +2.270 and +2.255 ms respectively.
-
-Frame tails varied. For example, TAAU 1440p ship GPU P95 differed by 2.248 ms
-between passes despite a P50 difference of 0.024 ms. The forest median gap of
-0.074 ms is smaller than the TAAU repeat spread of 0.256 ms. Avoid ranking
-close results on two repeats. Even TAAU 1080p with no observed GPU overruns
-has frame start intervals on both sides of 8.33 ms under the cap. This does
-not demonstrate stable 120 FPS.
+The earlier 0.325 ms match between TAAU 1440p and Performance K 1080p
+is withdrawn. No equal-cost claim survives the timing correction. Even
+TAAU 1080p has CPU start intervals on both sides of 8.33 ms under the cap.
+This does not demonstrate stable 120 FPS.
 
 ### Motion
 
@@ -153,7 +150,7 @@ not demonstrate stable 120 FPS.
 
 Rigging, forest and hair retained 110/110 frames (109 consecutive rope pairs).
 The shoulder retained 36/110 on the common mask. Changing background contrast
-and occlusion limit this result to those visible edges. At similar cost,
+and occlusion limit this result to those visible edges.
 Performance K reduces the step metric but moves the rope more than TAAU 1440p
 at similar contrast. TAAU 1440p has higher fine contrast in foliage and hair.
 Native TAA has a particularly strong hair residual. Do not equate this with
@@ -165,6 +162,8 @@ checks and four motion grids named after the scenes. The Windows run folder
 retains the input files under the tags above.
 
 ### Frame timing
+
+**Historical data only.** Disregard whole-GPU columns and nearest counterparts.
 
 Equal-weight means of per-run, per-scene statistics. Budget = 1000/120 ms. Intervals span consecutive submitted frame starts. GPU excludes Swapchain-wait.
 
@@ -202,3 +201,243 @@ SM clock, range of run medians including warm-up: 1695-1875 MHz.
 |all|dlss|2287/2287, 2173/2173|2.459/2.696|9.533/9.995|9.975/10.972|84.00|92.17|9.305/9.761|0.026/0.456/0.519/0.514|taau (2.270)|
 |all|half|2642/2642, 2643/2643|0.442/0.449|5.333/5.696|8.332/8.862|0.00|49.65|5.310/5.356|0.001/0.047/0.021/0.096|perf (2.255)|
 |all|perf|2561/2561, 2557/2557|2.385/2.441|7.588/7.982|8.619/9.262|32.30|67.52|7.575/7.600|0.003/0.025/0.010/0.013|taau (0.325)|
+
+## TAAU silhouette experiment (#2725)
+
+**Keep the original resolve.** Interpolating the history clipping bounds gave
+a small shoulder improvement at 1080p input. It did not clear the repeat spread
+at 1440p or improve rigging stability at either size. Fine foliage contrast
+fell at both sizes. The experimental changes have been removed.
+
+### What changed in the test
+
+At engine `727054fb1e94e6ea6562c4fd2e1cfe598b07dc53`,
+[prepare](../../../OpenGothic/shader/upscale/taau_prepare.frag) chooses motion
+at the nearest depth in a 3×3 input patch and estimates visibility and a YCoCg
+colour box. [Resolve](../../../OpenGothic/shader/antialiasing/temporal_resolve.glsl)
+maps the jittered input position to a texel by flooring each coordinate.
+That groups 1, 2 or 4 output pixels at 1.5× and four at 2× away from the border.
+They share the same clipping bounds, motion and depth rejection even though
+the history coordinates and current sample weights can differ.
+
+For the comparison only, use bilinear clamp-to-edge for bindings 1 and 2
+in [drawTaau](../../../OpenGothic/common/graphics/renderer_post.cpp). Read
+the YCoCg box centre and half extent from the `.rgb` channels at
+`pos/inSize` with `textureLod` at LOD 0
+for clipping, before the existing extent multiplier. Keep point loads for
+the packed motion, contrast and flags. This isolates the box contribution
+without blending vectors across the silhouette or accepting rejected history.
+Fully rejected history cannot benefit from smoother clipping. The change costs
+two filtered reads per output pixel with valid reprojection, zero additional
+render-target bytes and no new pass.
+
+Use the same RTX 3080, RT settings and four viewpoints as above. Run TAA,
+TAAU 1440p and TAAU 1080p, alternating stock and experiment within each mode,
+then reverse both orders. Record separately with normal RCAS (0.75) and
+repeat the stock TAAU captures. For the two TAAU sizes also record both builds
+with `OPENGOTHIC_TAA_SHARPNESS=0`. This is a final-output control with sharpening
+disabled. Blur and tonemapping remain active. Use one common mask across all
+12 captures, including the same shoulder columns. The 1:1 motion grids and
+paired measurements are in `.bench-out/aa2723/2725/compare/` outside Git.
+
+### Motion results
+
+Arrows run from stock to experiment. The repeat is a second stock capture.
+33/110 market frames and all 110 frames elsewhere matched across the set.
+
+| Input | Shoulder step px | Repeat px | Step without RCAS px | Width px | Width without RCAS px |
+|---|---|---|---|---|---|
+| 1440p | 0.2508 → 0.2333 | 0.2253 | 0.2207 → 0.2210 | 1.176 → 1.180 | 1.230 → 1.251 |
+| 1080p | 0.2979 → 0.2816 | 0.2858 | 0.2717 → 0.2630 | 1.478 → 1.448 | 1.553 → 1.540 |
+
+At 1440p the reduction of 0.0175 px is smaller than the 0.0254 px repeat
+spread. At 1080p the 0.0163 px reduction just clears both 5% and 0.0121 px.
+Without RCAS the 1080p change is only 0.0087 px and steps remain visible.
+The 1:1 views of frames 71 and 118 still show a broken diagonal at the neck.
+Only three frames had at least six common columns with flat flanks on both sides
+(range ≤8 luma, contrast ≥30). Median peak overshoot relative to those flanks
+went from 13.7 to 13.9% and 12.3 to 12.9%. No obvious new halo was visible,
+but that sample is too small to exclude one.
+
+| Input | Rope jitter px (repeat) | Mean absolute offset from TAA px | Contrast | Forest RMS / correlation | Hair RMS / correlation |
+|---|---|---|---|---|---|
+| 1440p | 0.2463 → 0.2464 (0.2432) | 0.424 → 0.418 | 24.50 → 24.50 | 1.579 / 0.436 → 1.540 / 0.452 | 3.319 / 0.332 → 3.306 / 0.325 |
+| 1080p | 0.2943 → 0.2940 (0.2973) | 0.690 → 0.686 | 24.25 → 24.00 | 1.564 / 0.400 → 1.521 / 0.414 | 1.921 / 0.159 → 1.941 / 0.154 |
+
+Offset is the median of frame means over the 201 rope rows. Changes in jitter
+are smaller than the repeat differences. Foliage RMS fell by 2.5–2.7% while
+correlation rose slightly. This is within the 5% limit but consistent with
+some smoothing. There is no comparable loss in the hair sample.
+
+### Stop and reveal controls
+
+For #2390 regression coverage, append two shots to the capture route. Use
+`motionblur off`, noon and the initial ship pose after a cut and the same
+warm-up. Record 700 ms still, `cloth camera-turn 40 400`, then
+`cloth camera-turn -40 400` without a cut and wait 2200 ms. For the second
+shot cut to [mv-a-walk](../../../scripts/bench/motion-vectors-clips.bench)
+with `walkmode run`, UI on and 3200 ms of recording. Compare against native
+scale with `OPENGOTHIC_TAA=0` and upscale off (CMAA2, no temporal history).
+
+The camera returned at frame 46. No rope losses in the next 67 samples.
+Compare a fixed 31-pixel profile around each row's reference rope centre
+with its own last-15-frame median. Count frames to three consecutive RMS
+errors within the last 15 frames' P95 plus one luma level. At 30 Hz, TAAU
+1440p took 16 → 16 frames, 1080p took 24 → 25, native TAA took 4 → 3 and
+CMAA2 took one. There is no faster recovery.
+
+In the pass, sample alternate rows and columns in the 2560×1120 patch at
+(640,560). Select reference pixels changing by >20 luma levels in one frame
+and staying within 12 of their new value for six more. On 50 usable frames
+project the signed output error onto the old-minus-new reference contrast,
+dividing the dot product by the squared contrast norm. Take the median
+percentage per offset. The initial values were 11.2 → 10.3% at 1440p and
+10.2 → 10.7% at 1080p. All were below 10% at offsets 1–6. The boot crops
+(frames 56–63) still show local patterned remnants on revealed ground.
+The aggregate cannot rule out local trails. This comparison does not resolve
+the visibility and motion-vector investigation in #2390.
+
+### Frame cost
+
+**Historical data only.** Disregard whole-GPU columns and deltas. The decision
+to reject the change stands on the motion and contrast results above.
+
+Milliseconds, equal weights and opposite orders as above. Scene rows show
+experiment minus stock. Repeat variation and the unchanged native control
+limit interpretation of whole-frame deltas.
+
+| Input and scene | Reconstruction Δ P50 / P95 | GPU Δ P50 / P95 |
+|---|---|---|
+| 1440p ship | +0.017 / +0.018 | +0.035 / −0.408 |
+| 1440p forest | +0.023 / +0.020 | +0.112 / +0.124 |
+| 1440p market | +0.017 / +0.017 | +0.008 / +0.081 |
+| 1440p night | +0.021 / +0.171 | +0.373 / +0.388 |
+| 1080p ship | +0.012 / +0.013 | +0.026 / +0.038 |
+| 1080p forest | +0.012 / +0.009 | +0.086 / +0.198 |
+| 1080p market | +0.013 / +0.013 | −0.071 / −0.128 |
+| 1080p night | +0.014 / +0.015 | +0.014 / −0.141 |
+
+| Input | Reconstruction P50 / P95 | GPU P50 / P95 | GPU Δ P50 / P95 | Stock repeat spread GPU P50 / P95 |
+|---|---|---|---|---|
+| 1440p | 0.552 / 0.566 → 0.572 / 0.623 | 7.188 / 7.793 → 7.320 / 7.840 | +0.132 / +0.046 | 0.288 / 0.292 |
+| 1080p | 0.444 / 0.490 → 0.457 / 0.502 | 5.439 / 6.179 → 5.453 / 6.170 | +0.014 / −0.008 | 0.250 / 0.569 |
+| Native TAA | 0.389 / 0.392 → 0.386 / 0.389 | 11.423 / 11.922 → 11.143 / 11.659 | −0.280 / −0.263 | 0.033 / 0.041 |
+
+The 1440p night reconstruction P95 moved by 0.171 ms with 0.355 ms
+between the experimental runs. Native TAA also moved by 0.280 ms on the
+whole GPU despite identical FP16 and FP32 native resolve SPIR-V on Linux.
+Both TAAU binaries differed. Both builds passed 244,850 assertions in
+`gothic-taa-test`. The control images are not bit-identical. Native mean
+absolute luma differences across the 110 frames were 0.51, 1.02, 1.26 and
+1.91 for ship, forest, market and night. Do not attribute the full GPU change
+or small image differences to the clipping change alone.
+
+## Queue trace at fixed input (#2726)
+
+Apply the #2726 profiler fix to `f516b48120954a53cd33e1352ceea365a6a2ccdf`.
+Repeat the normal-cadence route above once per tag in order
+`ataau`, `adlss`, `ahalf`, `aperf`. Use the
+same GPU, driver and settings. Capture Windows DxgKrnl events (Base, Resource
+and HardwareSchedulingLog, mask `0x4000041`, level 5, performance counter clock)
+from before each process starts until it exits. Filter devices by process ID,
+then follow device → context → hardware queue where available. Packet events
+may be emitted by another process. These four traced runs are diagnostic. There is no corrected untraced repeat here.
+
+The measurement build added two graphics markers around `newChunk()` in
+[`upscaleTemporal`](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp).
+`Upscale-restore` ends before the switch, `Upscale-chunk` spans the switch
+and `Upscale-next` ends at the next normal marker. To reproduce the alignment,
+enable `VK_EXT_calibrated_timestamps` and sample
+[device and QPC clocks](https://docs.vulkan.org/refpages/latest/refpages/source/VkTimeDomainKHR.html)
+together in `VFrameProfileQueries::completeTimes` after reading the graphics
+queries. Join on the attempt's CPU `begin_ns`. Add the GPU offset from
+`frameprofile.csv.gpu.csv` to
+`100 × QPC + (ticks[0] − calibratedDevice) × timestampPeriod` in ns
+(10 MHz QPC). Check the full tick span against `gpu_ns` before using the pair.
+
+### Resource dependencies
+
+- [Motion preparation](../../../OpenGothic/common/graphics/renderer_post.cpp)
+  draws a low-resolution motion field from depth and object motion.
+  `Upscale-temporal` includes the pending resource-state flush and depth
+  transition to shader read. The output stays in general layout.
+- [NGX](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) wraps
+  existing image views and records one evaluation in the current buffer.
+  The fallback blit is only on failure. Returning depth to its normal layout
+  orders subsequent depth reads. The feature is reused while input stays
+  in range with the same output, mode and depth convention. The device idle
+  wait in `ensureFeature` is on replacement. History reset alone sets `InReset`.
+- Starting a fresh command buffer invalidates cached bindings after NGX.
+  The allocator reuses retired buffers. The switch records no CPU wait or
+  queue submission. With async compute off the [submit path](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp)
+  groups the buffers before the first swapchain use separately from the
+  acquire-dependent group in one graphics submit call.
+
+### What the trace establishes
+
+**Keep the synchronization.** No extra submission, image copy, feature
+recreation or host wait was found at the NGX boundary in steady state.
+Each DLSS process logged a single creation (127 ms Quality, 56 ms Performance).
+SDK initialization itself took 2.00–2.59 seconds at startup across all four
+processes, including TAAU. It is outside the sample.
+
+The first four traces exposed a profiler bug. On TAAU attempt 2232 the
+swapchain marker alone ended 8.071 ms from the start, beyond the reported
+7.866 ms total. Passes used the recording thread's adopted attempt while
+the total used the main thread's current attempt. The [recorder](../../../OpenGothic/common/frameprofile.cpp)
+now uses the same context for both. The delayed submission check in
+`gothic-frame-profile-test` failed before the fix and passed afterwards.
+The 4K analysis rejected all four original traces and accepted the four
+replacements. The numbers below use only the replacements.
+
+GPU P50 / P95 in ms after removing `Swapchain-wait`, including auxiliary
+submissions counted by the profiler. Each cell represents one run.
+Use these to locate costs, not to choose a default or claim a repeatable gain.
+
+| Input | Ship | Forest | Market | Night |
+|---|---|---|---|---|
+| TAAU 1440p | 5.808 / 5.949 | 8.351 / 8.695 | 7.989 / 8.497 | 6.801 / 7.005 |
+| Quality K 1440p | 7.529 / 8.085 | 9.886 / 10.236 | 9.548 / 10.283 | 8.629 / 9.071 |
+| TAAU 1080p | 4.399 / 4.620 | 6.198 / 6.792 | 5.668 / 6.216 | 4.932 / 5.447 |
+| Performance K 1080p | 6.244 / 6.430 | 8.478 / 8.849 | 8.073 / 8.735 | 6.947 / 7.193 |
+
+For queue alignment require a single timed graphics submission. This leaves
+9,792 of 9,959 attempts. No ETW events or buffers were lost. Select the
+node-zero hardware queue with the most type-zero DMA packets from the game.
+Match the two non-present packets (event 178) during each `pipe_submit` to
+events 450 and 451 by hardware queue and progress fence. Check that the first
+packet's time window contains preparation of the final resolve through the
+start of the first HDR consumer even allowing the reported clock deviation
+(P95 at most 5.1 µs per mode). All 9,792 matched. These are scheduling windows.
+They do not measure shader occupancy.
+
+Mean of four scene medians in ms on this subset. Preparation includes the
+earlier foliage pass on TAAU. Resolve is TAAU or the NGX marker. The tail
+runs from the end of reconstruction to GPU end excluding swapchain wait.
+Compute each sum per frame before taking medians.
+
+| Mode | Matched / submitted | Prep | Resolve | Restore | Buffer switch | Next marker span | Reconstruction | Tail |
+|---|---|---|---|---|---|---|---|---|
+| TAAU 1440p | 2569 / 2604 | 0.226 | 0.326 | — | — | — | 0.553 | 0.820 |
+| Quality K | 2186 / 2224 | 0.031 | 2.337 | 0.0027 | 0.0028 | 0.0041 | 2.378 | 0.718 |
+| TAAU 1080p | 2480 / 2543 | 0.129 | 0.307 | — | — | — | 0.436 | 0.774 |
+| Performance K | 2557 / 2588 | 0.020 | 2.320 | 0.0025 | 0.0028 | 0.0031 | 2.349 | 0.707 |
+
+- Motion blur builds velocity and tile maxima before `MotionBlur-gather`
+  reads the reconstructed image. This took 0.057–0.075 ms between reconstruction
+  and gather. The resolve therefore gates gather and the remaining post chain.
+  Async compute was off. The CPU submit interval of the next matched frame
+  in the same scene can overlap this resolve (1.050 ms median for Performance K,
+  zero for Quality K). Count the last sample of each scene as zero overlap.
+  This interval includes possible CPU waiting.
+- The median gap between the first packet's completion and the second
+  packet's start, floored at zero, was 2.107 / 0 / 3.352 / 1.672 ms at the
+  ship in table order. On the market all four medians were zero. The gap
+  follows reconstruction, at the swapchain boundary. A longer resolve can
+  consume time that otherwise falls inside the capped frame's wait window.
+- [End-of-pipe timestamps](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp.html)
+  include dependencies. The pre-NGX transition marker had zero median at both
+  sizes. This cannot exclude a barrier cost inside the next marker. Neither
+  queue packets nor these timestamps separate NGX kernels, intra-packet stalls
+  and GPU pipeline overlap. Determining their shares requires a finer GPU
+  trace. No removal or performance change is justified by this evidence.

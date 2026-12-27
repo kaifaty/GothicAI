@@ -234,6 +234,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
       if(tailPlan[idx]&AnimationTail::CellChange) {
         auto* npc = npcArr[idx].get();
         npc->npcPassCellChange = false;
+        noteNearSpatialMoved(*npc);
         if(!npcDispatchDirty && idx<npcSpatial.size())
           npcSpatial.updatePosition(idx,npc->position(),bool(npc->walkInterval));
         npcCellChanges.push_back(npc);
@@ -383,6 +384,7 @@ void WorldObjects::catchUpAnimation() {
     for(auto* npc:latePoses) {
       if(npc->npcPassCellChange) {
         npc->npcPassCellChange = false;
+        noteNearSpatialMoved(*npc);
         npcCellChanges.push_back(npc);
         }
       }

@@ -27,6 +27,8 @@ class FlowReport {
       {"public_reward",&F::publicReward},
       {"reward_deferred",&F::rewardDeferred},
       {"tax",&F::tax},
+      {"sales_tax",&F::salesTax},
+      {"late_loan_days",&F::lateLoans},
       {"subsidy",&F::subsidy},
       {"shop_revenue",&F::shopRevenue},
       {"food_cost",&F::foodCost},
@@ -68,6 +70,7 @@ class FlowReport {
       {"mask_reserve",&F::maskReserve},
       {"mask_poor",&F::maskPoor},
       {"mask_broke_shop",&F::maskBrokeShop},
+      {"mask_full_shop",&F::maskFullShop},
       {"fail_unavailable",&F::failUnavailable},
       {"fail_cash",&F::failCash},
       {"fail_stock",&F::failStock},
@@ -192,11 +195,14 @@ class FlowReport {
         if(expected!=sim.s.social.treasuryGold)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
         write(sim,day,"world","all",people,true);
-        if(day==0 || day==7 || day==30 || day==365 || elapsed==end) {
+        if(day%30==0 || day==7 || day==365 || elapsed==end) {
           for(const auto& [name,ids]:roles)
             write(sim,day,"role",name,ids);
           for(const auto& [name,ids]:districts)
             write(sim,day,"district",name,ids);
+          for(auto i:people)
+            if(sim.s.social.merchantFood.count(i))
+              write(sim,day,"shop",std::to_string(i),{i});
           }
         durations.reset();
         }

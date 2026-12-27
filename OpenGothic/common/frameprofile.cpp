@@ -588,9 +588,9 @@ void FrameProfile::textureEvent(TextureActivity activity) {
   }
 
 void* FrameProfile::gpuSubmitted() {
-  auto& r=recorder();
-  if(r.closed.load(std::memory_order_relaxed)) return nullptr;
-  auto* slot=acquire(r.current);
+  if(!enabled()) return nullptr;
+  // The recording thread may submit while the main thread is already on the next attempt.
+  auto* slot=curRecord();
   if(slot!=nullptr) slot->record->gpuBuffers.fetch_add(1,std::memory_order_relaxed);
   return slot;
   }

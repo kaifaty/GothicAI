@@ -59,6 +59,8 @@ class SaveArchive;
 class SceneComponents;
 class SignalReceiver;
 class WorldObjects;
+struct NearNpcSpatial;
+struct NearestQueryProbe;
 struct WorldPlacedItem;
 struct WorldPhysicsDigest;
 namespace WorldEntities { class ComponentStream; class Simulation; class StaticObjects; }
@@ -327,6 +329,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 detectNpcNear(std::function<void(Npc&)> f);
     const std::vector<Npc*>& npcNearList() const;
+    const NearNpcSpatial&    nearNpcSpatial() const;
+    bool                     hasDeadNpcs() const noexcept;
+    NearestQueryProbe*       nearestQueryProbe() const noexcept;
     void                 onPlacedItemPhysicsEnabled(Item& item);
     void                 onPlacedItemPhysicsDisabled(Item& item);
     void                 onItemPhysicsEnabled(Item& item);

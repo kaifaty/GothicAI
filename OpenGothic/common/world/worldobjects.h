@@ -33,6 +33,7 @@
 #include "npcsimtick.h"
 #include "animationlod.h"
 #include "mobreservations.h"
+#include "nearnpcspatial.h"
 #include "npcspatialtable.h"
 #include "simeventbus.h"
 #include "simscheduler.h"
@@ -1343,6 +1344,15 @@ class WorldObjects final {
       };
     mutable PlacedItemsLoadProbe*      placedItemsLoadProbe  = nullptr;
     mutable bool                       placedItemsLoadBypass = false;
+
+    using NearestQueryProbe = ::NearestQueryProbe;
+    mutable NearNpcSpatial             nearSpatial;
+    mutable bool                       nearSpatialDirty  = true;
+    mutable NearestQueryProbe*         nearestQueryProbe = nullptr;
+    const NearNpcSpatial&              nearNpcSpatial() const;
+    void                               noteNearSpatialMoved(const Npc& npc) noexcept;
+    bool                               hasDeadNpcs() const noexcept { return !deadNpcArr.empty(); }
+    NearestQueryProbe*                 nearestQueryProbePtr() const noexcept { return nearestQueryProbe; }
 
     std::vector<std::unique_ptr<Npc>>  npcArr;
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA

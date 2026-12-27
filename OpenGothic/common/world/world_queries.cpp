@@ -654,6 +654,18 @@ const std::vector<Npc*>& World::npcNearList() const {
   return wobj().npcNearList();
   }
 
+const NearNpcSpatial& World::nearNpcSpatial() const {
+  return wobj().nearNpcSpatial();
+  }
+
+bool World::hasDeadNpcs() const noexcept {
+  return wobj().hasDeadNpcs();
+  }
+
+NearestQueryProbe* World::nearestQueryProbe() const noexcept {
+  return wobj().nearestQueryProbePtr();
+  }
+
 void World::onPlacedItemPhysicsEnabled(Item& item) {
   wobj().onPlacedItemPhysicsEnabled(item);
   }
