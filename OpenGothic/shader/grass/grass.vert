@@ -179,10 +179,14 @@ vec3 bladeDir(Tilt tilt, float t) {
     return normalize(vec3(v.x, 1.0, v.y));
     }
   const float r   = length(v);
-  const float ang = min(atan(r) + tilt.droop * t * (0.45 + 0.55 * t), 1.66);
+  // Rotate the unit tangent (r,1) by the droop directly. The angle stays in [0,pi],
+  // so its cosine also gives the original 1.66 radian limit. Used for both motion samples.
+  const float a   = tilt.droop * t * (0.45 + 0.55 * t);
+  const float s   = sin(a), c = cos(a);
+  const vec2  dir = vec2(r*c + s, c - r*s) * inversesqrt(1.0 + dot(v,v));
+  const vec2  sc  = dir.y < cos(1.66) ? vec2(sin(1.66),cos(1.66)) : dir;
   const vec2  hd  = r > 1e-4 ? v / r : vec2(1.0, 0.0);
-  const float sA  = sin(ang);
-  return vec3(hd.x * sA, cos(ang), hd.y * sA);
+  return vec3(hd.x * sc.x, sc.y, hd.y * sc.x);
   }
 
 // The point at link k of n: the links keep their length, so does the blade

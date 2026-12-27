@@ -1585,7 +1585,7 @@ void VCommandBuffer::upscaleTemporal(AbstractGraphicsApi::Texture& color, Abstra
   // as dispatch(): it is a compute pass that reads three images and writes one
   resState.onUavUsage(c.nonUniqId|z.nonUniqId|m.nonUniqId, d.nonUniqId, PipelineStage::S_Compute);
   resState.flush(*this);
-  const bool done = device.dlss->evaluate(impl,c,z,m,d,desc);
+  const bool done = device.dlss->evaluate(*this,impl,c,z,m,d,desc);
 
   // NGX has bound a pipeline and descriptors of its own: go on in a command buffer where nothing is bound
   newChunk();

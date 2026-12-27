@@ -152,6 +152,10 @@ Device::MemoryBudget Device::memoryBudget() {
   return impl.dev->memoryBudget();
   }
 
+TemporalRange Device::temporalRange(Size output, TemporalMode mode) {
+  return impl.dev->temporalRange(output, mode);
+  }
+
 Device::GpuTime Device::lastGpuTime() {
   return impl.dev->lastGpuTime();
   }

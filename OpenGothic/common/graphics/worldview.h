@@ -88,8 +88,7 @@ class WorldView {
 
     void prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer> &cmd, uint8_t fId);
 
-    void setGbuffer(const Tempest::Texture2d& diffuse,
-                    const Tempest::Texture2d& norm);
+    void setGbuffer(const Tempest::Texture2d& diffuse, const Tempest::Texture2d& norm, Tempest::Size output);
     void setShadowMaps (const Tempest::Texture2d* shadow[]);
     void setVirtualShadowMap(bool enabled,
                              const Tempest::ZBuffer& pageData,

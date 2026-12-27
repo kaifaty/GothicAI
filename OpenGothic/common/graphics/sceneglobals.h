@@ -146,7 +146,7 @@ class SceneGlobals final {
     void prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer> &cmd, uint8_t frameId);
     Tempest::StorageBuffer treeHistoryReferenceUbo() const;
 
-    void setResolution(uint32_t w, uint32_t h);
+    void setResolution(uint32_t w, uint32_t h, Tempest::Size output = Tempest::Size());
     // The rows of the frame shown, after any upscale of the main view: set before preFrameUpdate
     void setOutputHeight(int h) { outputH = h; }
     int  outputHeight() const { return outputH; }

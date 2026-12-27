@@ -3,6 +3,7 @@
 #include "vdlss.h"
 
 #include "vdevice.h"
+#include "vcommandbuffer.h"
 #include "vtexture.h"
 
 #include <Tempest/Log>
@@ -161,13 +162,15 @@ unsigned renderPreset() {
 struct Mode {
   NVSDK_NGX_PerfQuality_Value value;
   const char*                 name;
+  TemporalMode               key;
   };
 
 constexpr Mode modes[] = {
-  {NVSDK_NGX_PerfQuality_Value_MaxQuality,       "quality"},
-  {NVSDK_NGX_PerfQuality_Value_Balanced,         "balanced"},
-  {NVSDK_NGX_PerfQuality_Value_MaxPerf,          "performance"},
-  {NVSDK_NGX_PerfQuality_Value_UltraPerformance, "ultra performance"},
+  {NVSDK_NGX_PerfQuality_Value_DLAA,             "dlaa", TemporalMode::Native},
+  {NVSDK_NGX_PerfQuality_Value_MaxQuality,       "quality", TemporalMode::Quality},
+  {NVSDK_NGX_PerfQuality_Value_Balanced,         "balanced", TemporalMode::Balanced},
+  {NVSDK_NGX_PerfQuality_Value_MaxPerf,          "performance", TemporalMode::Performance},
+  {NVSDK_NGX_PerfQuality_Value_UltraPerformance, "ultra performance", TemporalMode::UltraPerformance},
   };
 
 struct Extent {
@@ -184,13 +187,14 @@ struct VDlss::Impl {
 
   struct Feature {
     NVSDK_NGX_Handle* handle        = nullptr;
+    TemporalMode      requested = TemporalMode::Auto;
     Extent            out, min, max;            // the inputs it takes without starting over: min..max
     bool              depthReversed = false;
     };
 
   bool init();
   bool range(const Extent& out, NVSDK_NGX_PerfQuality_Value mode, Extent& optimal, Extent& min, Extent& max);
-  bool ensureFeature(VkCommandBuffer cmd, const Extent& in, const Extent& maxIn, const Extent& out, bool depthReversed);
+  bool ensureFeature(TemporalMode requested, VkCommandBuffer cmd, const Extent& in, const Extent& maxIn, const Extent& out, bool depthReversed);
   void releaseFeature();
   bool failed(const char* what, NVSDK_NGX_Result r);
 
@@ -273,6 +277,8 @@ bool VDlss::Impl::range(const Extent& out, NVSDK_NGX_PerfQuality_Value mode, Ext
   NVSDK_NGX_Parameter_GetUI(params,NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Max_Render_Height,&max.h);
   NVSDK_NGX_Parameter_GetUI(params,NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Width, &min.w);
   NVSDK_NGX_Parameter_GetUI(params,NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Height,&min.h);
+  if(min.w==0 || min.h==0 || !min.fits(optimal) || !optimal.fits(max))
+    min = max = optimal;
   return optimal.w>0 && optimal.h>0; // 0: the mode is switched off for this output
   }
 
@@ -282,17 +288,49 @@ void VDlss::Impl::releaseFeature() {
   feature = Feature();
   }
 
-bool VDlss::Impl::ensureFeature(VkCommandBuffer cmd, const Extent& in, const Extent& maxIn, const Extent& out,
+TemporalRange VDevice::temporalRange(Size output, TemporalMode mode) {
+  return dlss ? dlss->range(output,mode) : TemporalRange{};
+  }
+
+TemporalRange VDlss::range(Size output, TemporalMode mode) {
+  std::lock_guard<std::mutex> guard(impl->sync);
+  for(auto& m:modes) {
+    if(m.key!=mode)
+      continue;
+    if(mode==TemporalMode::Native)
+      return {output,output,output};
+    const Extent out = {uint32_t(output.w),uint32_t(output.h)};
+    Extent opt,lo,hi;
+    if(!impl->range(out,m.value,opt,lo,hi) || !opt.fits(out))
+      break;
+    Log::i("dlss: requested ",m.name,", optimal ",opt.w,"x",opt.h,", range ",lo.w,"x",lo.h,"..",hi.w,"x",hi.h);
+    return {{int(opt.w),int(opt.h)}, {int(lo.w),int(lo.h)}, {int(hi.w),int(hi.h)}};
+    }
+  return {};
+  }
+
+bool VDlss::Impl::ensureFeature(TemporalMode requested, VkCommandBuffer cmd, const Extent& in, const Extent& maxIn, const Extent& out,
                                 bool depthReversed) {
-  if(feature.handle!=nullptr && feature.out==out && feature.depthReversed==depthReversed &&
+  if(feature.handle!=nullptr && feature.out==out && feature.requested==requested && feature.depthReversed==depthReversed &&
      feature.min.fits(in) && in.fits(feature.max))
     return true;
 
   // The mode whose own size is the nearest to ours, among those that take all we may give it
+  // DLAA has a fixed 1:1 input. Never let a dynamic resolution range select it.
   const Mode* mode = nullptr;
   Extent      min;
   uint32_t    best = uint32_t(-1);
   for(auto& m:modes) {
+    if(requested!=TemporalMode::Auto && requested!=m.key)
+      continue;
+    if(m.value==NVSDK_NGX_PerfQuality_Value_DLAA) {
+      if(in==out && maxIn==out) {
+        mode = &m;
+        min  = out;
+        break;
+        }
+      continue;
+      }
     Extent optimal, lo, hi;
     if(!range(out,m.value,optimal,lo,hi) || !lo.fits(in) || !maxIn.fits(hi))
       continue;
@@ -318,8 +356,9 @@ bool VDlss::Impl::ensureFeature(VkCommandBuffer cmd, const Extent& in, const Ext
     }
 
   const unsigned preset = renderPreset();
-  for(auto* name:{NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
-                  NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance})
+  for(auto* name:{NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+                  NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+                  NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance})
     NVSDK_NGX_Parameter_SetUI(params,name,preset);
 
   // Made for the largest input: the smaller ones of a dynamic scale then keep its memory and its history
@@ -340,6 +379,7 @@ bool VDlss::Impl::ensureFeature(VkCommandBuffer cmd, const Extent& in, const Ext
   if(NVSDK_NGX_FAILED(r) || handle==nullptr)
     return failed("create",r);
   feature.handle        = handle;
+  feature.requested     = requested;
   feature.out           = out;
   feature.min           = min;
   feature.max           = maxIn;
@@ -408,15 +448,19 @@ std::unique_ptr<VDlss> VDlss::create(VDevice& device) {
   return std::unique_ptr<VDlss>(new VDlss(std::move(impl)));
   }
 
-bool VDlss::evaluate(VkCommandBuffer cmd, VTexture& color, VTexture& depth, VTexture& motion, VTexture& dst,
+bool VDlss::evaluate(VCommandBuffer& encoder, VkCommandBuffer cmd, VTexture& color, VTexture& depth, VTexture& motion, VTexture& dst,
                      const TemporalUpscaleDesc& desc) {
   std::lock_guard<std::mutex> guard(impl->sync);
 
   const Extent in    = {desc.inputW, desc.inputH};
   const Extent maxIn = {std::max(desc.maxInputW,desc.inputW), std::max(desc.maxInputH,desc.inputH)};
   const Extent out   = {desc.outputW, desc.outputH};
-  if(!impl->ensureFeature(cmd,in,maxIn,out,desc.depthReversed))
+  if(!impl->ensureFeature(desc.mode,cmd,in,maxIn,out,desc.depthReversed))
     return false;
+
+  if(desc.reset && envFlag("OPENGOTHIC_DLSS_LOG",false))
+    Log::i("dlss: reset input ",in.w,"x",in.h,", jitter ",desc.jitterX,",",desc.jitterY,
+           ", motion scale ",desc.motionScaleX,",",desc.motionScaleY,", auto exposure, pre-exposure ",desc.preExposure);
 
   // NGX samples its inputs in SHADER_READ_ONLY_OPTIMAL and writes the output in GENERAL (DLSS guide, 3.4). The depth
   // and storage images rest in another layout here: over and back.
@@ -466,7 +510,9 @@ bool VDlss::evaluate(VkCommandBuffer cmd, VTexture& color, VTexture& depth, VTex
   eval.InExposureScale           = 1.f;
   eval.InFrameTimeDeltaInMsec    = desc.deltaTimeSec*1000.f;
   // No reactive mask: NVIDIA says not to give one to the current models (DLSS guide, 3.15)
+  encoder.setDebugMarker("Upscale-NGX");
   const auto r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd,impl->feature.handle,impl->params,&eval);
+  encoder.setDebugMarker("Upscale-restore");
 
   for(uint32_t i=0; i<count; ++i) {
     std::swap(img[i].oldLayout,img[i].newLayout);

@@ -322,7 +322,9 @@ void upscaleSequence() {
   require(Taa::upscalePhases(3456, 1918, 3456, 1918)==Taa::Phases, "no upscale is not TAA's phases");
   require(std::abs(Taa::upscaleMipBias(1728, 3456) + 2.f)<1e-6f, "2x mip bias is not -2");
   require(std::abs(Taa::upscaleMipBias(3456, 3456) + 1.f)<1e-6f, "1x mip bias is not -1");
-  for(uint32_t phases : {18u, 32u}) {
+  require(Taa::upscalePhases(2227, 1253, 3840, 2160)==24, "balanced 4K phase count");
+  require(Taa::upscalePhases(1280, 720, 3840, 2160)==72, "ultra performance 4K phase count");
+  for(uint32_t phases : {18u, 24u, 32u, 72u}) {
     float sx = 0, sy = 0;
     for(uint32_t i=0; i<phases; ++i) {
       const Vec2 j = Taa::jitterPx(i, phases);
