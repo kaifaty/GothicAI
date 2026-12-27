@@ -9,6 +9,7 @@
 #include <array>
 #include <optional>
 
+struct PlayerCommand;
 class DialogMenu;
 class InventoryMenu;
 class DbgPainter;
@@ -215,7 +216,9 @@ class PlayerControl final {
     Focus          findFocus(const Focus* prev) const;
 
     void           clrDraw();
-    void           implMove(uint64_t dt);
+    friend class GameSession;
+    void           applyRemote(Npc& pl, uint64_t dt, const PlayerCommand& command);
+    void           implMove(Npc& pl, uint64_t dt, PlayerCommand command, bool local);
     void           implMoveMobsi(Npc& pl, uint64_t dt);
     void           processPickLock(Npc& pl, Interactive& inter, KeyCodec::Action key);
     void           processLadder(Npc& pl, Interactive& inter, KeyCodec::Action key);

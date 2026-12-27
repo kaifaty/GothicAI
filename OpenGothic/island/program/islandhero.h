@@ -5,6 +5,7 @@
 // falling and jumps; here gravity, the jump, landing and wading are the island's, by the numbers of islandbody.h.
 
 #include "cameratarget.h"
+#include "playercommand.h"
 #include "physics/collisionworld.h"
 
 #include <Tempest/Vec>
@@ -16,15 +17,7 @@ class DynamicWorld;
 
 namespace island {
 
-// What the hero is asked to do for one step: the same from the keys, the built-in demo or a recorded track.
-struct Control {
-  float forward = 0;   // -1..1: back .. ahead
-  float strafe  = 0;   // -1..1: left .. right
-  bool  run     = false;
-  bool  jump    = false; // a press: jumps once, if he stands
-  float turn    = 0;   // degrees of yaw this step, positive to the right
-  float pitch   = 0;   // degrees the camera tilts this step, positive looks down
-  };
+using Control = PlayerCommand;
 
 class Hero final : public CameraTarget {
   public:

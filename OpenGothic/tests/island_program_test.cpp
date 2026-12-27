@@ -14,6 +14,7 @@
 #include "islandservices.h"
 #include "islandworld.h"
 
+#include "playercommand.h"
 #include "resources.h"
 #include "worldchunksruntime.h"
 #include "asset/worldmesh.h"
@@ -81,12 +82,12 @@ struct Sim {
   uint64_t       steps = 0;
 
   // `ms` milliseconds of `control`; a jump only on the first step. `each` sees the hero after every step.
-  void run(uint64_t ms, island::Control control, const std::function<void()>& each = {}) {
+  void run(uint64_t ms, PlayerCommand control, const std::function<void()>& each = {}) {
     const uint64_t end = stepEnd(steps)+ms;
     bool first = true;
     while(stepEnd(steps)<end) {
       const uint64_t dt = stepEnd(steps+1)-stepEnd(steps);
-      island::Control c = control;
+      PlayerCommand c = control;
       c.jump = control.jump && first;
       first  = false;
       hero.tick(c, dt);

@@ -18,6 +18,7 @@
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "playercommand.h"
 #include "resources.h"
 #include "ui/standalonemenu.h"
 #include "utils/gthfont.h"
@@ -454,6 +455,77 @@ void testServerSession(Gothic& gothic) {
     }
   }
 
+void testServerInputs(Gothic& gothic) {
+  GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
+  auto* world = session.world();
+  const auto symbol = session.rules()->findSymbolIndex("PC_HERO");
+  auto* first = world->addNpc(symbol, Tempest::Vec3{-1000.f, 160.f, 0.f});
+  auto* second = world->addNpc(symbol, Tempest::Vec3{1000.f, 160.f, 0.f});
+  CHECK(first && second);
+  if(!first || !second)
+    return;
+  const auto p1 = PlayerId(2), p2 = PlayerId(3);
+  CHECK(world->assignPlayer(p1, *first) && world->assignPlayer(p2, *second));
+  const auto one = session.bindInput(p1), two = session.bindInput(p2);
+  CHECK(one && two && one != two);
+  CHECK(!session.bindInput(p1));
+  first->setDirection(90.f);
+  second->setDirection(90.f);
+  PlayerCommand right, left, move;
+  right.turn = 5.f;
+  left.turn = -3.f;
+  move.forward = 1.f;
+  move.run = true;
+  CHECK(!session.submitInput(0, 1, right));
+  CHECK(!session.submitInput(one, 2, right));
+  CHECK(!session.submitInput(one, 1, PlayerCommand{.forward = 2.f}));
+  CHECK(session.submitInput(two, 1, left));
+  CHECK(session.submitInput(one, 1, right));
+  CHECK(!session.submitInput(one, 1, left));
+  CHECK(first->rotation() == 90.f && second->rotation() == 90.f);
+  CHECK(session.advanceServer(16, {}) == 1);
+  CHECK(first->rotation() == 85.f && second->rotation() == 93.f);
+  CHECK(!session.submitInput(one, 1, right));
+
+  // Only the first source moves. A gap must release movement and never replay a turn.
+  const auto distance = [](const Npc& npc, Tempest::Vec3 from) {
+    const auto delta = npc.position() - from;
+    return std::hypot(delta.x, delta.z);
+    };
+  const auto a = first->position(), b = second->position();
+  for(unsigned step = 2; step <= 91; ++step) {
+    CHECK(session.submitInput(one, step, move));
+    CHECK(session.advanceServer(16, {}) == 1);
+    }
+  CHECK(distance(*first, a) > 100.f && distance(*second, b) < 5.f);
+  CHECK(first->rotation() == 85.f && second->rotation() == 93.f);
+  CHECK(session.submitInput(two, 92, left));
+  CHECK(session.disconnectInput(two));
+  CHECK(!second->isPlayer() && !world->player(p2) && world->player(p1) == first);
+  CHECK(!session.submitInput(two, 92, right));
+  for(int i = 0; i < 30; ++i)
+    session.advanceServer(16, {});
+  const auto stopped = first->position();
+  for(int i = 0; i < 30; ++i)
+    session.advanceServer(16, {});
+  CHECK(distance(*first, stopped) < 5.f);
+
+  for(int i = 0; i < 30; ++i) {
+    CHECK(session.submitInput(one, session.nextInputStep(), move));
+    session.advanceServer(16, {});
+    }
+  CHECK(distance(*first, stopped) > 20.f);
+  const auto released = first->position();
+  CHECK(session.disconnectInput(one));
+  CHECK(world->assignPlayer(p2, *second));
+  const auto replacement = session.bindInput(p2);
+  CHECK(replacement && replacement != one && replacement != two);
+  CHECK(!session.submitInput(one, session.nextInputStep(), right));
+  for(int i = 0; i < 30; ++i)
+    session.advanceServer(16, {});
+  CHECK(distance(*first, released) < 5.f);
+  }
+
 void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
   const std::string gameArg = tmpGameDir.string();
   const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
@@ -483,6 +555,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
     return testSolarClock(gothic);
 
   testServerSession(gothic);
+  testServerInputs(gothic);
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
