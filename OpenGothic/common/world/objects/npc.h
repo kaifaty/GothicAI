@@ -722,7 +722,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setPerceptionEnable (PercType t, size_t fn);
     void      setPerceptionDisable(PercType t);
 
-    bool      perceptionProcess(Npc& pl);
+    bool      perceptionProcess(Npc* pl);
     bool      perceptionProcess(Npc& pl, Npc *victim, float quadDist, PercType perc, const std::shared_ptr<HeroDeed>& deed = {});
     // a perception held back by GameHost::takePerception, given to the scripts after all
     bool      passPerception(Npc& other, Npc* victim, PercType perc);

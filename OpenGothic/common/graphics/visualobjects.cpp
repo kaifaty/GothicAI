@@ -108,18 +108,22 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   d.fatness = obj.strandMeshlets>0 ? obj.strandWider : obj.fatness*0.5f;
   // The shader reads deformPtr + vboOffset*8 for vboOffset < deformCount: an object deformed from a later packed
   // vertex (its own range) starts that much before its storage (uint arithmetic wraps on both sides).
-  d.deformPtr = obj.objDeform.offsetId<uint32_t>() - obj.deformFirst*8u;
-  d.deformCount = obj.deformCount==0 ? 0 : obj.deformFirst+obj.deformCount;
-  if(obj.type==DrawCommands::Animated && obj.deformCount==0)
+  const auto*    ds       = tryDeformState(obj);
+  const uint32_t defCount = ds!=nullptr ? ds->deformCount : 0u;
+  const uint32_t defFirst = ds!=nullptr ? ds->deformFirst : 0u;
+  d.deformPtr   = ds!=nullptr ? ds->objDeform.offsetId<uint32_t>() - defFirst*8u : 0u;
+  d.deformCount = defCount==0 ? 0u : defFirst+defCount;
+  if(obj.type==DrawCommands::Animated && defCount==0)
     d.deformPtr = obj.wrinkleBits;
   else if(canUseGpuWind(obj))
     d.deformPtr = packGpuWind(obj.wind, obj.windIntensity);
-  if(obj.bandCluster!=uint32_t(-1) && obj.deformCount==0) {
+  auto* band = tryBandState(obj);
+  if(band!=nullptr && band->bandCluster!=uint32_t(-1) && defCount==0) {
     // a static tree's level band: the deform slot, then the second instance of the coarser side
-    d.deformPtr = obj.bandWord;
+    d.deformPtr = band->bandWord;
     obj.objInstance.set(&d, 0, sizeof(d));
-    d.deformPtr = obj.bandWord==0 ? 0 : obj.bandWord | TreeLevelBand::Coarse;
-    obj.bandInstance.set(&d, 0, sizeof(d));
+    d.deformPtr = band->bandWord==0 ? 0 : band->bandWord | TreeLevelBand::Coarse;
+    band->bandInstance.set(&d, 0, sizeof(d));
     } else {
     obj.objInstance.set(&d, 0, sizeof(d));
     }
@@ -170,10 +174,26 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
     clustersMem[cId].pos = npos;
     clustersMem.markClusters(cId);
     }
-  if(obj.bandCluster!=uint32_t(-1) && clustersMem[obj.bandCluster].pos!=npos) {
-    clustersMem[obj.bandCluster].pos = npos;
-    clustersMem.markClusters(obj.bandCluster);
+  if(band!=nullptr && band->bandCluster!=uint32_t(-1) && clustersMem[band->bandCluster].pos!=npos) {
+    clustersMem[band->bandCluster].pos = npos;
+    clustersMem.markClusters(band->bandCluster);
     }
+  }
+
+VisualObjects::MorphState& VisualObjects::ensureMorphState(Object& obj) {
+  auto& ms = coldPools.morph.getOrAlloc(obj.morphSlot);
+  if(ms.objMorphAnim.isEmpty()) {
+    ms.objMorphAnim = instanceMem.alloc(sizeof(MorphDesc)*MaxMorphLayers);
+    const uint32_t ptr = ms.objMorphAnim.offsetId<MorphDesc>();
+    if(obj.animPtr!=ptr) {
+      obj.animPtr = ptr;
+      if(!obj.objInstance.isEmpty())
+        obj.objInstance.set(&ptr, offsetof(InstanceDesc,animPtr), sizeof(ptr));
+      }
+    const MorphData d = {};
+    ms.objMorphAnim.set(&d, 0, sizeof(d));
+    }
+  return ms;
   }
 
 VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& mat,
@@ -240,7 +260,6 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   const bool usePaged = pagedSubIndex!=uint32_t(-1) && obj.cmdId!=uint16_t(-1);
   obj.alpha     = mat.alpha;
-  obj.timeShift = -scene.tickCount;
 
   if(obj.isEmpty())
     return Item(); // null command
@@ -287,18 +306,16 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
       }
     }
 
-  obj.textureCategory=staticDraw ? Resources::TextureCategory::Static : Resources::TextureCategory::Dynamic;
+  obj.textureCategory=staticDraw ? ResourceTypes::TextureCategory::Static : ResourceTypes::TextureCategory::Dynamic;
   // The submesh's density, measured when the mesh was loaded; a slice that matches none keeps the whole chain.
   obj.textureMeasured=true;
+  TexelDensity prevLocal;
+  bool         hasPrevLocal=false;
   if(previous) {
-    obj.textureLocal=previous->textureLocal;
-    } else {
-    for(const auto& sub:mesh.sub)
-      if(sub.iboOffset==iboOff && sub.iboLength==iboLen) {
-        obj.textureLocal=sub.texel;
-        obj.textureLocal.uvPerMetre=mat.textureUvPerMetre(obj.textureLocal.uvPerMetre,mesh.morph.anim!=nullptr);
-        break;
-        }
+    if(const auto* prevTex=tryTextureState(*previous); prevTex!=nullptr && prevTex->textureLocalInitialized) {
+      prevLocal=prevTex->textureLocal;
+      hasPrevLocal=true;
+      }
     }
   {
   FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
@@ -308,11 +325,12 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     assert(staticDraw);
     obj.posStamp = obj.pos==*placement ? 0u : 1u;
     obj.pos = *placement;
-    obj.texturePosition = Vec3(obj.pos[3][0],obj.pos[3][1],obj.pos[3][2]);
+    auto& tex=ensureTextureState(obj, hasPrevLocal ? &prevLocal : nullptr);
+    tex.texturePosition = Vec3(obj.pos[3][0],obj.pos[3][1],obj.pos[3][2]);
     ++textureCensus.placements;
     placeTexture(obj);
     }
-  if(!batch) updateTextureDemand(id);
+  if(!batch) updateTextureDemand(id, nullptr, hasPrevLocal ? &prevLocal : nullptr);
   }
   if(mat.strand) {
     obj.strandMeshlets = uint32_t(iboLen/PackedMesh::MaxInd);
@@ -359,10 +377,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
 
   if(type==DrawCommands::Morph) {
-    obj.objMorphAnim = instanceMem.alloc(sizeof(MorphDesc)*Resources::MAX_MORPH_LAYERS);
-    obj.animPtr      = obj.objMorphAnim.offsetId<MorphDesc>();
-    const MorphData d = {};
-    obj.objMorphAnim.set(&d, 0, sizeof(d));
+    ensureMorphState(obj);
     }
 
   if(obj.alpha==Material::Water) {
@@ -423,18 +438,11 @@ VisualObjects::Item VisualObjects::get(const AnimMesh& mesh, const Material& mat
   obj.cmdId     = drawCmd.commandId(mat, obj.type, obj.bucketId.toInt());
   obj.clusterId = clusterId(*obj.bucketId, iboOff/PackedMesh::MaxInd, iboLen/PackedMesh::MaxInd, obj.bucketId.toInt(), obj.cmdId);
   obj.alpha     = mat.alpha;
-  obj.timeShift = -scene.tickCount;
 
   if(obj.isEmpty())
     return Item(); // null command
-  // The submesh's density in the bind pose, measured when the mesh was loaded.
+  // The submesh's density in the bind pose is resolved lazily only if promoted to a spatial/static owner.
   obj.textureMeasured=true;
-  for(const auto& sub:mesh.sub)
-    if(sub.iboOffset==iboOff && sub.iboSize==iboLen) {
-      obj.textureLocal=sub.texel;
-      obj.textureLocal.uvPerMetre*=std::abs(mat.uvScale); // a body is not projected by world position
-      break;
-      }
   { FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand); updateTextureDemand(id); }
   obj.animPtr     = anim.offsetId<Matrix4x4>();
   obj.objInstance = instanceMem.alloc(sizeof(InstanceDesc));
@@ -527,20 +535,22 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
                              obj.bucketId.toInt(), obj.cmdId, levels);
     }
   obj.alpha     = mat.alpha;
-  obj.timeShift = -scene.tickCount;
 
   if(obj.isEmpty())
     return Item(); // null command
-  obj.textureCategory=Resources::TextureCategory::Landscape;
+  obj.textureCategory=ResourceTypes::TextureCategory::Landscape;
   obj.textureChunkedLandscape=texturePosition!=nullptr;
-  if(texturePosition)
-    obj.texturePosition=*texturePosition;
-  if(texturePosition && texel) {
-    obj.textureMeasured=true;
-    obj.texturePlaced=true;
-    obj.textureLocal=*texel;
-    obj.textureLocal.uvPerMetre=mat.textureUvPerMetre(obj.textureLocal.uvPerMetre,mesh.morph.anim!=nullptr);
-    obj.textureTexel=obj.textureLocal;
+  if(texturePosition) {
+    auto& tex=coldPools.texture.getOrAlloc(obj.textureStateSlot);
+    tex.texturePosition=*texturePosition;
+    if(texel) {
+      obj.textureMeasured=true;
+      tex.texturePlaced=true;
+      tex.textureLocal=*texel;
+      tex.textureLocal.uvPerMetre=mat.textureUvPerMetre(tex.textureLocal.uvPerMetre,mesh.morph.anim!=nullptr);
+      tex.textureTexel=tex.textureLocal;
+      tex.textureLocalInitialized=true;
+      }
     }
   if(obj.alpha==Material::Water) {
     objectsWater.insert(id);
@@ -648,12 +658,21 @@ void VisualObjects::free(size_t id) {
     waterIdsDirty = true;
     }
 
+  freeLevelBand(obj);
+  freeMorphState(obj);
+  freeDeformState(obj);
+  freeTextureState(obj);
+
   obj = Object();
   objects.trim();
-  if(objects.size()==0)
+  if(objects.size()==0) {
     objectsFree.clear();
-  else if(id<objects.size())
+    coldPools.clear();
+    assert(coldPools.empty());
+    }
+  else if(id<objects.size()) {
     objectsFree.push_back(id);
+    }
   }
 
 InstanceStorage::Id VisualObjects::alloc(size_t size) {
@@ -736,7 +755,7 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
     if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
       drawCmd.addClusters(obj.pagedMainCmdId, +obj.pagedPayloadReserve);
     ClusterPagePool::inst().updateInstanceBinding(obj.pagedInstanceId, obj.bucketId.toInt(), obj.pagedMainCmdId);
-    const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, mat, g, obj.deformCount);
+    const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, mat, g, coldPools.deformCount(obj));
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
     ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, false);
     }

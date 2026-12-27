@@ -605,6 +605,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       } bsp, neighbourBsp;
 
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
+    std::optional<Tempest::Vec3>          lastCoveredPosition;
     std::unordered_map<PlayerId,Npc*>      otherPlayers;
 
     using Transfer=WorldEntities::ActorTransfer;

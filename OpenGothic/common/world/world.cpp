@@ -84,6 +84,10 @@ World::ObjectStorage::~ObjectStorage() {
   delete ptr;
   }
 
+static bool hasLocalView(GameSession& session) {
+  return !Resources::isHeadless() || GameHost::inst().sessionCamera(session)!=nullptr;
+  }
+
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), objectStorage(*this) {
@@ -120,7 +124,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
     if(LoadProbe::enabled())
       LoadProbe::mark("world_read_total",LoadProbe::msSince(loadStarted));
-    residency = ChunkResidency::create(chunks);
+    // Without a view every chunk would stay Outside, suspending NPC bodies.
+    if(hasLocalView(game))
+      residency = ChunkResidency::create(chunks);
     loadProgress(20);
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
@@ -516,6 +522,9 @@ void World::adoptComponentThread() {
   }
 
 World::~World() {
+  // Join reads and shape jobs before detaching the component queue or its owners.
+  if(wdynamic->movingTerrain())
+    wdynamic->terrainWindow().stop();
   wobj().releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
@@ -650,6 +659,8 @@ bool World::npcPhysicsStreaming() const {
   }
 
 void World::createPlayer(std::string_view cls) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
   size_t id = rules().findSymbolIndex(cls);
   if(id==size_t(-1))
     return;
@@ -660,6 +671,8 @@ void World::createPlayer(std::string_view cls) {
   }
 
 void World::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view waypoint) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
   if(npc==nullptr)
     return;
   npcPlayer = wobj().insertPlayer(std::move(npc),waypoint);
@@ -674,6 +687,8 @@ Npc* World::player(PlayerId id) const {
   }
 
 bool World::assignPlayer(PlayerId id, Npc& npc) {
+  if(id==PlayerId::Local && !hasLocalView(game))
+    return false;
   if(id==PlayerId{} || !wobj().validateNpc(&npc) || findNpcByEntityId(npc.entityId())!=&npc)
     return false;
   auto* old = player(id);
@@ -683,6 +698,15 @@ bool World::assignPlayer(PlayerId id, Npc& npc) {
     return false;
   if(id==PlayerId::Local && transfer.phase!=Transfer::Idle)
     return false;
+  // Never give up the current player for an actor without a safe first step.
+  if(id==PlayerId::Local && old && wdynamic->movingTerrain()) {
+    auto& window=wdynamic->terrainWindow();
+    const auto area=terrainDemand(npc.position(),NpcSimTiers::PhysicsRadius,0,0,0);
+    if(!window.coversStep(area) && !window.tryPrime(area)) {
+      window.cancelPreparation();
+      return false;
+      }
+    }
 
   if(old!=nullptr)
     releasePlayer(id);
@@ -711,8 +735,10 @@ bool World::releasePlayer(PlayerId id) {
   }
 
 void World::forgetPlayer(Npc& npc) {
-  if(npcPlayer==&npc)
+  if(npcPlayer==&npc) {
+    lastCoveredPosition.reset();
     npcPlayer = nullptr;
+    }
   else if(!otherPlayers.empty())
     std::erase_if(otherPlayers,[&](const auto& entry){ return entry.second==&npc; });
   }
@@ -767,6 +793,7 @@ void World::load(Serialize &fin) {
     }
   loadTeleport(fin);
   // Loading replaces the NPCs. Pose updates must not sample the previous hero.
+  lastCoveredPosition.reset();
   npcPlayer = nullptr;
   otherPlayers.clear();
   wobj().load(fin);
@@ -874,6 +901,7 @@ void World::resetPositionToTA() {
   }
 
 std::unique_ptr<Npc> World::takeHero() {
+  lastCoveredPosition.reset();
   return wobj().takeNpc(npcPlayer);
   }
 
@@ -894,8 +922,27 @@ bool World::preparePhysicsStep(uint64_t dt,uint64_t& installed) {
         wmatrix->prepareFreePointVisibility();
       window.prime(area);
       }
-    else if(!window.canAdvance(area))
-      return false;
+    else {
+      const auto step=window.walk(area);
+      if(step==TerrainWindow::State::Loading)
+        return false;
+      if(step==TerrainWindow::State::Failed && !window.coversStep(area)) {
+        // Rewind only the uncovered step. Keep gravity and input running at the edge.
+        if(!lastCoveredPosition ||
+           !window.coversStep(terrainDemand(*lastCoveredPosition,NpcSimTiers::PhysicsRadius,0,0,0)))
+          return false;
+        auto pos=*lastCoveredPosition;
+        const bool airborne=npcPlayer->isInAir() || npcPlayer->isFalling();
+        if(airborne)
+          pos.y=npcPlayer->position().y;
+        if(!npcPlayer->setPosition(pos))
+          return false;
+        if(!airborne)
+          npcPlayer->clearSpeed();
+        npcPlayer->updateTransform();
+        }
+      }
+    lastCoveredPosition=npcPlayer->position();
     if(LoadProbe::enabled() && before!=window.installs())
       installed=window.installs();
     if(LoadProbe::enabled() && tickCount()%500<dt) {

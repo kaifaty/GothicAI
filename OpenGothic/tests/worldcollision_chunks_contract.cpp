@@ -886,12 +886,29 @@ void movingFloor(std::shared_ptr<const CollisionPages> pages) {
   std::puts("Moving floor probe: ray parity, standing hits, replaced surface and coverage passed");
   }
 
-void movingFailures(std::shared_ptr<const CollisionPages> pages) {
+void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& path) {
   using State=TerrainWindow::State;
   const auto request=[](int x) {return World::terrainDemand({float(x*6400+3200),0,3030},500,500,.25f,10);};
   const auto start=request(0),far=request(4),back=request(-3);
   const auto epoch=[](DynamicWorld& world) {return world.collision().landscapeStaticEpoch();};
   const auto deadline=[] {return Clock::now()+std::chrono::seconds(5);};
+  const auto retreat=[&](DynamicWorld& world,const TerrainDemand& failed,const TerrainDemand& safe) {
+    auto& window=world.terrainWindow();
+    const auto surface=epoch(world);
+    const auto before=window.stats();
+    for(int i=0;i<16;++i)
+      require(!window.canAdvance(failed),"walking accepted a failed terrain request");
+    require(window.stats().reads==before.reads && window.stats().cancelled==before.cancelled+1 &&
+            window.covers(safe.requiredLo,safe.requiredHi) && epoch(world)==surface,
+            "walking retried a failed request every frame or lost support");
+    require(window.canAdvance(safe) && window.error().empty() && epoch(world)==surface,
+            "failed terrain demand prevented retreat");
+    const auto until=deadline();
+    while(window.stats().reserved!=before.active) {
+      require(Clock::now()<until,"retreat leaked terrain reservations");
+      std::this_thread::yield();
+      }
+    };
   for(bool reload:{false,true}) {
     std::promise<void> entered,release;
     auto gate=release.get_future().share();
@@ -900,7 +917,7 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
       if(delay.exchange(false)) {
         entered.set_value();
         require(gate.wait_until(deadline())==std::future_status::ready,"blocked reader timed out");
-        throw std::runtime_error("obsolete page failure");
+        throw std::ios_base::failure("obsolete page failure");
         }
       return src.readBlock(id);
       });
@@ -952,7 +969,7 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
   require(limited.update(far)==State::Failed && !limited.error().empty() && epoch(*narrow)==saved &&
           limited.covers(start.lo,start.hi) && limited.stats().reads==limited.stats().active,
           "partial group installed or read over budget");
-  require(limited.update(start)==State::Ready,"failed demand poisoned the active window");
+  retreat(*narrow,far,start);
 
   uint64_t requiredBytes=0;
   for(auto id:pages->select(start.requiredLo,start.requiredHi))
@@ -963,22 +980,37 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
   require(reduced.stats().peakBytes==requiredBytes && reduced.covers(start.requiredLo,start.requiredHi) &&
           !reduced.covers(start.lo,start.hi) && reduced.update(far)==State::Failed,
           "page byte budget removed mandatory blocks or exposed the missing reserve");
+  retreat(*minimal,far,start);
 
-  std::atomic_bool fail=false;
+  std::atomic_bool transient=false,persistent=false;
+  std::atomic_uint attempts=0;
+  const auto blocked=pages->select(start.requiredLo,start.requiredHi).front();
   auto scene=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
-    if(fail.exchange(false))
-      throw std::runtime_error("injected terrain I/O failure");
+    if(id==blocked && persistent) {
+      ++attempts;
+      throw std::ios_base::failure("persistent terrain I/O failure");
+      }
+    if(transient.exchange(false))
+      throw std::ios_base::failure("temporary terrain I/O failure");
     return src.readBlock(id);
     });
   auto& w=scene->terrainWindow();
   finishWindow(w,start);
   const auto old=epoch(*scene);
-  fail=true;
+  const auto good=gothicglb::readFile(path);
+  auto corrupt=good;
+  const auto damaged=pages->select(far.requiredLo,far.requiredHi).front();
+  corrupt.at(size_t(pages->blocks()[damaged].offset))^=1;
+  gothicglb::writeFile(path,corrupt.data(),corrupt.size());
   const auto until=deadline();
   while(w.update(far)==State::Loading && Clock::now()<until)
     std::this_thread::yield();
-  require(w.error()=="injected terrain I/O failure" && epoch(*scene)==old && w.covers(start.lo,start.hi),
+  require(w.error().find("checksum mismatch")!=std::string::npos && epoch(*scene)==old && w.covers(start.lo,start.hi),
           "failed read replaced support");
+  retreat(*scene,far,start);
+  require(!w.tryPrime(far) && epoch(*scene)==old,"failed handoff lost the current surface");
+  w.cancelPreparation();
+  gothicglb::writeFile(path,good.data(),good.size());
   {
   DynamicWorld::ReadOnlyQueryScope readers(scene.get());
   const auto end=deadline();
@@ -988,22 +1020,68 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
     }
   require(w.stats().prepared && w.update(back)==State::Loading && epoch(*scene)==old,"reader barrier was bypassed");
   }
-  finishWindow(w,back);
+  require(w.tryPrime(back),"could not publish prepared terrain for handoff");
   require(epoch(*scene)!=old && !w.covers(start.requiredLo,start.requiredHi),"recovery kept stale terrain");
+
+  const auto before=w.stats();
+  transient=true;
+  const auto retryDeadline=deadline();
+  while(!w.canAdvance(far)) {
+    require(Clock::now()<retryDeadline && w.covers(back.requiredLo,back.requiredHi),
+            "retry timed out or lost support");
+    std::this_thread::yield();
+    }
+  const auto after=w.stats();
+  require(!transient && after.reads==before.reads+after.active+1 && after.installs==before.installs+1 &&
+          after.reserved==after.active && w.covers(far.requiredLo,far.requiredHi),
+          "walking retry duplicated reads, reservations or publication");
+
+  persistent=true;
+  const auto failDeadline=deadline();
+  while(w.update(start)==State::Loading && Clock::now()<failDeadline)
+    std::this_thread::yield();
+  require(attempts==2 && w.error().find("persistent terrain I/O failure")!=std::string::npos &&
+          w.installs()==after.installs && w.covers(far.requiredLo,far.requiredHi),
+          "persistent terrain failure exceeded one retry or lost support");
+  retreat(*scene,start,far);
+  persistent=false;
+  const auto restoredDeadline=deadline();
+  while(!w.canAdvance(start)) {
+    require(Clock::now()<restoredDeadline && w.covers(far.requiredLo,far.requiredHi),
+            "could not walk to the repaired terrain");
+    std::this_thread::yield();
+    }
+  require(w.installs()==after.installs+1 && w.error().empty() && w.covers(start.requiredLo,start.requiredHi),
+          "repaired terrain was not installed exactly once");
 
   std::promise<void> started;
   std::atomic_uint calls=0;
-  auto closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
+  std::unique_ptr<DynamicWorld> closing;
+  closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
     if(++calls==1)
       started.set_value();
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto end=deadline();
+    while(!closing->terrainWindow().stats().cancelled) {
+      require(Clock::now()<end,"shutdown did not cancel the pending read");
+      std::this_thread::yield();
+      }
     return src.readBlock(id);
     });
-  closing->terrainWindow().update(start);
+  auto& retiring=closing->terrainWindow();
+  retiring.update(start);
   require(started.get_future().wait_until(deadline())==std::future_status::ready,"close test did not start");
+  retiring.stop();
+  const auto stopped=retiring.stats();
+  require(stopped.cancelled==1 && stopped.discarded==calls && stopped.reserved==0 && stopped.installs==0,
+          "terrain shutdown did not drain in-flight reads");
+  retiring.prepare(far);
+  require(retiring.update(far)==State::Failed && retiring.stats().reads==stopped.reads,
+          "retired window accepted a new request");
   closing.reset();
   require(calls<=2,"closing the world drained the whole queue");
   std::puts("Moving terrain: delayed read, turn, save reset, stale error, budget, read failure, reader barrier and close passed");
+  std::puts("Walking retry: one transient failure recovered, persistent failure retained support");
+  std::puts("Walking recovery: block and byte budgets, corrupt page, retreat and repair passed");
   }
 
 void movingFixture(CookedSet set) {
@@ -1027,7 +1105,7 @@ void movingFixture(CookedSet set) {
   const auto expected=movingRoute(pages,m,false);
   require(movingRoute(pages,m,true)==expected,"read order changed crossing events or persistent contacts");
   movingFloor(pages);
-  movingFailures(pages);
+  movingFailures(pages,set.index.parent_path()/CollisionPages::FileName);
   }
 
 void movingNewWorld(const Loaded& loaded) {

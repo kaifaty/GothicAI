@@ -1457,6 +1457,501 @@ int main() {
 
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
+        // Both members can see the same last ration. Only the first arrival gets it.
+        for(bool hiring:{false,true}) {
+          auto shared = wMage;
+          shared.config.social.households = true;
+          shared.config.social.privateHiring = hiring;
+          auto family = Society::makeSim(shared,cfg);
+          family.flows.resize(shared.npcs.size());
+          auto& stock = family.s.social;
+          const auto daily = [&] {
+            stock.nextDailyAt = Society::detail::toSimTime(family.s.now);
+            Society::detail::onSocialEvent(family,0);
+            };
+          Society::upsertRelation(family,5,6,100,+60,+30,0);
+          Society::upsertRelation(family,6,5,100,-60,-30,0);
+          daily();
+          check(!stock.pool(5),"one willing member cannot enroll a neighbor");
+          Society::upsertRelation(family,6,5,100,+100,+80,0);
+          stock.foodStock[5] = stock.foodStock[6] = 0;
+          stock.gold[5] = 0;
+          stock.gold[6] = 30;
+          daily();
+          check(stock.homes[5].partner==6 && stock.homes[6].partner==5 && stock.homes[5].gold==6 &&
+                stock.gold[6]==24 && stock.gold[5]==0 && stock.mealFunds(5)==6,
+                "shared purchasing power remains distinct from personal income");
+          auto diner = family;
+          diner.s.place[5] = 1;
+          diner.s.social.merchantFood[0] = 20;
+          diner.s.batch = bmb;
+          Society::act(diner,{&bmc,1});
+          check(diner.s.social.gold[5]==0 && diner.s.social.homes[5].gold==0 &&
+                diner.flows[5].homeGoldIn==6 && diner.flows[5].mealsBought==1,
+                "a member with no income can use the purse for a meal");
+          const auto field = uint16_t(std::find(shared.stateNames.begin(),shared.stateNames.end(),"ZS_PICK_FP")-
+                                      shared.stateNames.begin());
+          check(Society::homeGrower(family,5) && !Society::homeGrower(family,6),"one resident supplies the pantry");
+          Society::detail::socialOnNeedFilled(family,5,field,3600);
+          check(stock.homes[5].food==2 && !stock.foodCargo[5] && family.flows[5].homeWork==1 &&
+                !family.flows[5].workPay && !Society::takeHomeRation(family,2),
+                "unpaid field work produces two shared portions without a saleable lot");
+          check(Society::takeHomeRation(family,6),"partner can use the crop");
+          --stock.foodStock[6];
+          check(stock.hasRation(5) && stock.hasRation(6) && Society::takeHomeRation(family,5) &&
+                !Society::takeHomeRation(family,6) && !stock.homes[5].food,"last ration has one recipient");
+          stock.homes[5].food = 1;
+          Society::upsertRelation(family,6,5,100,-120,0,0);
+          daily();
+          check(!stock.pool(5) && !stock.pool(6) && stock.gold[5]==3 && stock.gold[6]==27 &&
+                stock.foodStock[5]==2 && !stock.foodStock[6] && !Society::takeHomeRation(family,6),
+                "withdrawal splits the purse and leaves the odd ration with the remaining member");
+
+          if(hiring) {
+            auto loss = Society::makeSim(shared,cfg);
+            loss.flows.resize(shared.npcs.size());
+            auto& ledger = loss.s.social;
+            const uint32_t guard = ledger.dutyPhase[3]==0 ? 3 : 4;
+            const auto mate = Society::dutyPartner(loss,guard);
+            ledger.treasuryGold = 0;
+            std::fill(ledger.gold.begin(),ledger.gold.end(),0); // No taxable surplus to restart payroll.
+            ledger.foodStock[guard] = 0;
+            ledger.foodStock[mate] = 2;
+            ledger.careers[guard].missed = 3;
+            ledger.dutyWorkSec[guard] = 3600;
+            ledger.nextDailyAt = 18*3600;
+            loss.s.now = 18*3600;
+            Society::detail::onSocialEvent(loss,0);
+            Society::detail::onSocialEvent(loss,guard);
+            check(loss.flows[guard].leftService==1 && ledger.gold[guard]==0 &&
+                  ledger.homes[guard].partner==mate && Society::takeHomeRation(loss,guard) &&
+                  ledger.foodStock[mate]==1 && ledger.foodStock[guard]==1,
+                  "a guard leaving unpaid service can still eat from a partner's contribution");
+            }
+
+          auto replay = Society::makeSim(shared,cfg);
+          runTo(replay,replay.s.now+1);
+          Society::drainEvents(replay);
+          auto& homes = replay.s.social.homes;
+          homes[5] = {6,1,6};
+          homes[6].partner = 5;
+          const auto saved = Society::serialize(replay);
+          auto copy = Society::makeSim(shared,cfg);
+          Society::deserialize(copy,saved);
+          check(copy.s.social.homes==homes,"shared balances survive reload");
+          runTo(copy,copy.s.now+3600);
+          runTo(replay,replay.s.now+3600);
+          const auto a = Society::drainEvents(copy);
+          const auto b = Society::drainEvents(replay);
+          const auto same = [](const Society::Event& x, const Society::Event& y) {
+            return x.time==y.time && x.npc==y.npc && x.kind==y.kind && x.reason==y.reason &&
+                   x.entry==y.entry && x.a==y.a && x.b==y.b && x.c==y.c;
+            };
+          check(!a.empty() && std::equal(a.begin(),a.end(),b.begin(),b.end(),same) &&
+                copy.s.social.homes==homes && copy.s.social.gold==replay.s.social.gold &&
+                copy.s.social.foodStock==replay.s.social.foodStock,"household replay remains deterministic");
+          }
+        // A shop buys two real harvests. The second payment stays locked after the first delivery.
+        for(bool reserve:{false,true}) {
+          auto market = wMage;
+          auto& policy = market.config.social;
+          policy.privateHiring = policy.supplyOrders = true;
+          policy.foodReserve = policy.households = reserve;
+          auto town = Society::makeSim(market,cfg);
+          town.flows.resize(market.npcs.size());
+          auto& store = town.s.social;
+          store.merchantFood[0] = store.merchantFood[1] = 0;
+          store.gold[0] = 50;
+          store.gold[1] = 0;
+          town.s.now += 3600;
+          policy.harvestContracts = false;
+          Society::detail::onSocialEvent(town,0);
+          check(store.gold[0]==50 && !town.flows[0].postedAt, "disabled hiring locks no funds");
+          policy.harvestContracts = true;
+          Society::detail::onSocialEvent(town,0);
+          auto& order = store.supply.at(0);
+          const auto bid = order.wage;
+          check(bid>0 && order.remaining==2 && store.gold[0]==50-2*bid &&
+                town.flows[1].orderUnfunded==1 && !store.supply.at(1).remaining,
+                "only a solvent shop can lock both payments");
+          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms) {
+            Society::detail::socialOnPlaceChange(test,5,test.s.place[5],1);
+            test.s.place[5] = 1;
+            test.s.batch = bmb;
+            test.s.batch.menu[0].socialAction = action;
+            test.s.batch.menu[0].payloadSlot = terms;
+            Society::act(test,{&bmc,1});
+            };
+          const auto sell = Society::SocialAction::TradeSellGoods;
+          const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
+                                      market.stateNames.begin());
+          for(int lot=0; lot<2; ++lot) {
+            actAtShop(town,sell,uint8_t(Society::HireBase+bid));
+            check(store.privateJobs.count(5)==1,"sign a funded order");
+            actAtShop(town,sell,Society::DeliverJob);
+            check(town.flows[0].orderPaid==lot*bid,"no advance or duplicate pay");
+            town.s.now += 3600;
+            Society::detail::socialOnNeedFilled(town,5,field,3600);
+            if(lot==0) {
+              auto road = town;
+              Society::detail::socialOnPlaceChange(road,5,1,4);
+              road.s.place[5] = 4;
+              auto options = bmb;
+              size_t count = 1;
+              Society::detail::appendSocialOptions(road,5,options,0,count,4,market.config.decisions.travelLimit,false);
+              check(road.flows[0].orderNoRoute==1,"a delivery beyond the travel budget is unavailable");
+              count = 1;
+              Society::detail::appendSocialOptions(road,5,options,0,count,4,0,false);
+              road.s.batch = bmb;
+              for(size_t j=1; j<count; ++j)
+                if(options.menu[j].socialAction==sell && options.menu[j].payloadSlot==Society::DeliverJob)
+                  road.s.batch.menu[0] = options.menu[j];
+              check(road.s.batch.menu[0].payloadSlot==Society::DeliverJob && road.s.batch.menu[0].travel>0,
+                    "reachable return journey offers the actual delivery");
+              Society::act(road,{&bmc,1});
+              check((road.s.flags[5] & Society::Moving) && road.s.arrive[5]>road.s.now &&
+                    !road.flows[0].orderPaid,"selecting a delivery from the field starts a real unpaid walk");
+              }
+            actAtShop(town,sell,Society::DeliverJob);
+            check(order.remaining==1-lot && town.flows[0].orderPaid==(lot+1)*bid &&
+                  store.gold[0]==50-2*bid,"debit escrow exactly once per real delivery");
+            if(lot==0) {
+              auto late = town;
+              late.s.now = order.deadline;
+              Society::detail::onSocialEvent(late,0);
+              check(late.flows[0].orderExpired==1 && late.flows[0].orderPartial==1 &&
+                    late.flows[0].orderRefund==bid && late.s.social.gold[0]+late.flows[0].homeGoldOut==50-bid,
+                    "timeout refunds only the unfilled part");
+              auto stopped = town;
+              Society::syncActor(stopped,0,{1,true});
+              check(stopped.flows[0].orderCancelled==1 && stopped.flows[0].orderRefund==bid &&
+                    !stopped.s.social.supply.count(0),"shop closure cancels the balance");
+              }
+            }
+          actAtShop(town,sell,Society::DeliverJob);
+          check(town.flows[0].orderFilled==1 && town.flows[0].orderPaid==2*bid &&
+                order.reserve==int(reserve) && store.merchantFood[0]+order.reserve==4,
+                "the reserve is carved from delivered food");
+          if(reserve) {
+            auto stale = town;
+            stale.s.now = market.startTime()+7*Society::DaySeconds;
+            Society::detail::onSocialEvent(stale,0);
+            check(!stale.s.social.supply.at(0).reserve && stale.flows[0].reserveLost==1,
+                  "weekly spoilage removes a real reserve portion");
+            auto raid = town;
+            raid.s.social.foodStock[5] = 0;
+            for(uint32_t i=0; i<market.npcs.size(); ++i)
+              if(i!=5)
+                raid.s.state[i] = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_SLEEP")-
+                                           market.stateNames.begin());
+            actAtShop(raid,Society::SocialAction::Steal,0);
+            check(raid.flows[0].reserveStolen==1 && !raid.s.social.supply.at(0).reserve &&
+                  raid.s.social.foodStock[5]==1,"unwitnessed theft transfers a single portion");
+            actAtShop(town,Society::SocialAction::TradeBuyMeal,0);
+            check(order.reserve==1 && store.merchantFood[0]==2,"buyers cannot draw the reserve directly");
+            actAtShop(town,Society::SocialAction::TradeBuyMeal,0);
+            check(!order.reserve && store.merchantFood[0]==2 && town.flows[0].reserveOut==1,
+                  "the shop releases only enough to restore two portions");
+            }
+
+          auto reload = Society::makeSim(market,cfg);
+          runTo(reload,reload.s.now+1);
+          Society::drainEvents(reload);
+          reload.s.social.supply[0] = {reload.s.now+3600,bid,1,uint8_t(reserve)};
+          auto copy = Society::makeSim(market,cfg);
+          Society::deserialize(copy,Society::serialize(reload));
+          const auto& restored = copy.s.social.supply.at(0);
+          check(restored.remaining==1 && restored.wage==bid && restored.reserve==int(reserve) &&
+                restored.deadline==reload.s.now+3600,"checkpoint preserves partial order and reserve");
+          }
+        wMage.config.social.privateHiring = true;
+        {
+        const auto crop = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
+                                   wMage.stateNames.begin());
+        for(int scenario=0; scenario<5; ++scenario) {
+          auto jobs = Society::makeSim(wMage,cfg);
+          jobs.flows.resize(wMage.npcs.size());
+          auto& ledger = jobs.s.social;
+          ledger.gold[0] = scenario==1 ? 0 : 50;
+          ledger.foodStock[0] = 4;
+          ledger.foodStock[5] = 0;
+          ledger.merchantFood[0] = 0;
+          ledger.merchantFood[1] = 20;
+          ledger.careers[5].experience = 1;
+          Society::detail::socialOnPlaceChange(jobs,5,jobs.s.place[5],1);
+          jobs.s.place[5] = 1;
+          auto options = bmb;
+          size_t count = 1;
+          Society::detail::appendSocialOptions(jobs,5,options,0,count,1,0,false);
+          uint8_t offer = 0;
+          for(size_t j=1; j<count; ++j)
+            if(options.menu[j].socialAction==Society::SocialAction::TradeSellGoods && options.menu[j].targetNpc==0)
+              offer = options.menu[j].payloadSlot;
+          check(offer>=Society::HireBase && (offer==Society::HireBase)==(scenario==1),"funded harvest quote");
+          const auto order = [&](uint8_t terms) {
+            jobs.s.batch = bmb;
+            jobs.s.batch.menu[0].socialAction = Society::SocialAction::TradeSellGoods;
+            jobs.s.batch.menu[0].payloadSlot = terms;
+            Society::act(jobs,{&bmc,1});
+            };
+          if(scenario==2)
+            ledger.gold[0] = 0;
+          order(offer);
+          if(scenario==2) {
+            check(ledger.privateJobs.empty() && jobs.flows[5].jobRejected==1,"cannot substitute food for quoted cash");
+            continue;
+            }
+          check(ledger.privateJobs.count(5) && !jobs.flows[5].goldDelta(),"agree without advance payment");
+          if(!ledger.privateJobs.count(5))
+            continue;
+          if(scenario==0) {
+            auto checkpoint = jobs;
+            runTo(checkpoint,checkpoint.s.now+1);
+            Society::drainEvents(checkpoint);
+            auto copy = Society::makeSim(wMage,cfg);
+            Society::deserialize(copy,Society::serialize(checkpoint));
+            check(copy.s.social.privateJobs.at(5).wage==offer-Society::HireBase &&
+                  copy.s.social.hiredWorker.at(0)==5 && copy.s.social.careers[5].experience==1,
+                  "private order and experience survive checkpoint reload");
+            }
+          if(scenario==3) {
+            jobs.s.now = ledger.privateJobs.at(5).deadline;
+            Society::detail::onSocialEvent(jobs,5);
+            check(ledger.privateJobs.empty() && jobs.flows[5].jobLapsed==1,"unfinished order expires once");
+            continue;
+            }
+          jobs.s.now += 1800;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,1800);
+          check(!ledger.foodCargo[5],"an apprentice cannot finish a half-hour harvest");
+          jobs.s.now += 1800;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
+          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
+          check(ledger.foodCargo[5]==1 && !jobs.flows[5].workPay,"one order produces once without public pay");
+          if(scenario==4)
+            ledger.gold[0] = 0;
+          order(Society::DeliverJob);
+          const auto& f = jobs.flows[5];
+          if(scenario==4) {
+            check(f.jobLapsed==1 && !f.jobDone && ledger.foodCargo[5]==1,"failed payment leaves the crop with worker");
+            continue;
+            }
+          check(f.jobDone==1 && ledger.merchantFood[0]==2 && !ledger.foodCargo[5] &&
+                f.jobCoinIn==offer-Society::HireBase && f.jobCoinIn==jobs.flows[0].jobCoinOut &&
+                f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
+                f.learned==1 && ledger.careers[5].experience==2,"settle agreed terms once and gain experience");
+          }
+        auto replacement = Society::makeSim(wMage,cfg);
+        replacement.flows.resize(wMage.npcs.size());
+        for(auto shop:{0u,1u})
+          Society::syncActor(replacement,shop,{0,true});
+        auto& ledger = replacement.s.social;
+        ledger.gold[5] = ledger.gold[6] = 100;
+        ledger.foodStock[6] = 0;
+        ledger.nextDailyAt = Society::detail::toSimTime(replacement.s.now);
+        Society::detail::onSocialEvent(replacement,0);
+        check(ledger.merchantFood.size()==3,"a resident can replace lost retailers");
+        auto unpaid = Society::makeSim(wMage,cfg);
+        unpaid.flows.resize(wMage.npcs.size());
+        auto& payroll = unpaid.s.social;
+        const uint32_t guard = payroll.dutyPhase[3]==0 ? 3 : 4;
+        auto overlap = Society::makeSim(wMage,cfg);
+        overlap.s.now = 18*3600;
+        overlap.s.mode[guard] = uint8_t(Society::Mode::Chosen);
+        Society::allocChosenActivity(overlap.s,guard).begin = 17*3600;
+        overlap.s.state[guard] = crop;
+        overlap.s.stateStart[guard] = 17*3600;
+        Society::detail::onSocialEvent(overlap,guard);
+        check(overlap.s.social.workLastTick[guard]==overlap.s.now && overlap.s.social.stats.shiftsPaid==1,
+              "paid work spanning relief must not count again as harvest");
+        payroll.treasuryGold = 0;
+        payroll.dutyWorkSec[guard] = 3600;
+        payroll.careers[guard].missed = 1;
+        unpaid.s.now = 18*3600;
+        auto loyal = unpaid;
+        Society::upsertRelation(unpaid,guard,Society::dutyPartner(unpaid,guard),100,-60,0,0);
+        auto daring = loyal;
+        auto boldWorld = wMage;
+        boldWorld.npcScale[guard*boldWorld.config.scales.size()+2] = 5; // courage in SyntheticConfig
+        daring.world = &boldWorld;
+        Society::detail::onSocialEvent(daring,guard);
+        check(daring.s.social.dutyGroupOf[guard]==Society::NoDutyGroup,"high courage reduces tolerance for missed shifts");
+        auto experienced = loyal;
+        experienced.s.social.careers[guard].experience = 2;
+        Society::detail::onSocialEvent(unpaid,guard);
+        Society::detail::onSocialEvent(loyal,guard);
+        Society::detail::onSocialEvent(experienced,guard);
+        check(payroll.dutyGroupOf[guard]==Society::NoDutyGroup && unpaid.flows[guard].leftService==1 &&
+              loyal.s.social.dutyGroupOf[guard]!=Society::NoDutyGroup &&
+              experienced.s.social.dutyGroupOf[guard]==Society::NoDutyGroup,
+              "loyalty delays exit after two missed wages unless the worker knows another trade");
+        }
+        wMage.config.social.privateHiring = false;
+        wMage.config.social.economicMemory = true;
+        // A retracted quote cannot monopolize gossip ahead of a live report.
+        {
+        auto news = Society::makeSim(wMage,cfg);
+        const auto now = uint32_t(news.s.now/60);
+        using Kind = Society::BeliefKind;
+        Society::addBelief(news,5,{7,3,now,uint8_t(Kind::Price),0,240,0});
+        Society::addBelief(news,5,{0,3,now,uint8_t(Kind::Price),0,240,0});
+        Society::addBelief(news,5,{5,2,now,uint8_t(Kind::Shortage),0,200,0});
+        news.s.now += 600;
+        auto options = bmb;
+        size_t count = 1;
+        Society::detail::appendSocialOptions(news,5,options,0,count,0,0,false);
+        bool useful = false;
+        for(size_t j=1; j<count; ++j)
+          if(options.menu[j].socialAction==Society::SocialAction::Gossip)
+            useful |= Society::beliefsOf(news,5)[options.menu[j].payloadSlot].subject==5;
+        check(useful,"offer the live shortage instead of the withdrawn price");
+        }
+
+        // A distant shortage must not hide a reachable harvest bid.
+        {
+        auto routes = Society::makeSim(wMage,cfg);
+        routes.s.social.foodCargo[2] = routes.s.social.goodsStock[2] = 1;
+        const auto now = uint32_t(routes.s.now/60);
+        Society::addBelief(routes,2,{7,3,now,uint8_t(Society::BeliefKind::Shortage),0,240,0});
+        Society::addBelief(routes,2,{5,0,now,uint8_t(Society::BeliefKind::Price),0,160,0});
+        auto options = bmb;
+        size_t count = 1;
+        // From the field, 150 seconds covers 800 cm to the square, but not 1700 cm to the barracks.
+        Society::detail::appendSocialOptions(routes,2,options,0,count,4,wMage.config.decisions.travelLimit-150,false);
+        bool reachable = false;
+        for(size_t j=1; j<count; ++j) {
+          const auto& o = options.menu[j];
+          if(o.socialAction==Society::SocialAction::TradeSellGoods && o.targetNpc==Society::NoNpc && o.point==0)
+            reachable = true;
+          }
+        check(reachable,"a reachable price report must survive an out-of-range shortage");
+
+        // Both stores are at the same stop. Only the second can buy the shipment.
+        auto& stock = routes.s.social;
+        Society::detail::socialOnPlaceChange(routes,1,routes.s.place[1],1);
+        routes.s.place[1] = 1;
+        Society::detail::socialOnPlaceChange(routes,2,routes.s.place[2],1);
+        routes.s.place[2] = 1;
+        stock.merchantFood[0] = 0;
+        stock.gold[0] = 50;
+        routes.s.now += 60;
+        stock.merchantFood[1] = wMage.config.social.merchantTargetFood;
+        count = 1;
+        Society::detail::appendSocialOptions(routes,2,options,0,count,1,0,false);
+        const auto* bid = Society::economicBelief(routes,2,Society::BeliefKind::Price);
+        const auto* shortage = Society::economicBelief(routes,2,Society::BeliefKind::Shortage);
+        check(bid && bid->object==1 && shortage && shortage->object==1,
+              "a full shop must not erase the other shop's bid and shortage at the same stop");
+        stock.merchantFood[0] = wMage.config.social.merchantTargetFood;
+        stock.merchantFood[1] = 0;
+        stock.gold[1] = 50;
+        routes.s.batch = bmb;
+        routes.s.batch.npc[0] = 2;
+        auto& delivery = routes.s.batch.menu[0];
+        delivery.socialAction = Society::SocialAction::TradeSellGoods;
+        delivery.targetNpc = Society::NoNpc;
+        delivery.payloadSlot = Society::Hauled;
+        const Society::Choice deliver{2,0,Society::Chooser::Teacher};
+        Society::act(routes,{&deliver,1});
+        check(stock.foodCargo[2]==0 && stock.merchantFood[1]==2,"skip the full shop at a reported stop");
+        }
+
+        // Compare the same alternatives with different information and obligations.
+        {
+        auto village = Society::makeSim(wMage,cfg);
+        auto& ledger = village.s.social;
+        using Kind = Society::BeliefKind;
+        using Action = Society::SocialAction;
+        const auto plan = [&]() { return Society::detail::householdPlan(village,5); };
+        const auto tip = [&](Kind kind) { return Society::economicBelief(village,5,kind); };
+        Society::Option buy{},sell{},job{},wait{};
+        buy.type = sell.type = job.type = Society::OptionType::Social;
+        buy.socialAction = Action::TradeBuyFood;
+        buy.goldDelta = -8;
+        sell.socialAction = Action::TradeSellGoods;
+        sell.point = 1;
+        job.point = 0;
+        job.socialAction = Action::TaskWork;
+        wait.type = Society::OptionType::Routine;
+        const auto prefers = [&](const Society::Option& a, const Society::Option& b) {
+          auto menu = bmb;
+          menu.menu[0] = wait;
+          menu.menu[1] = a;
+          menu.menu[2] = b;
+          menu.count[0] = 3;
+          menu.mask[1] = menu.mask[2] = 1;
+          std::vector<float> scores(menu.stride);
+          Society::teacherScores(village,menu,scores);
+          return scores[1]>scores[2];
+          };
+        ledger.gold[5] = 8;
+        ledger.foodStock[5] = 2;
+        check(prefers(wait,buy),"one day of reserves allows waiting");
+        ledger.gold[5] = 0;
+        ledger.foodStock[5] = 0;
+        check(prefers(job,buy),"seek work with no reserves");
+        auto reply = bmb;
+        reply.menu[0].point = 1;
+        reply.menu[0].socialAction = Action::RespondAccept;
+        auto& proposal = ledger.proposals[5];
+        proposal.action = Action::TaskDelegate;
+        const auto score = [&]() {
+          std::vector<float> scores(reply.stride);
+          Society::teacherScores(village,reply,scores);
+          return scores[0];
+          };
+        const auto unadvertised = score();
+        Society::addBelief(village,5,{8,1,uint32_t(village.s.now/60),uint8_t(Kind::Vacancy),0,240,0});
+        check(score()>unadvertised,"a known vacancy must raise the actual work acceptance score");
+        ledger.proposals.erase(5);
+        check(!Society::detail::bestSupplyBid(village,5,false),"no unseen global harvest bid");
+        ledger.dutyGroupOf[5] = uint32_t(ledger.dutyGroups.size());
+        ledger.dutyGroups.emplace_back();
+        ledger.dutyPhase[5] = 0;
+        village.s.now = 12*3600;
+        ledger.dutyWorkSec[5] = 4*3600;
+        ledger.gold[5] = 8;
+        Society::upsertRelation(village,5,6,0,0,0,-10,Society::RelMealLoan);
+        ledger.nextDailyAt = 15*3600;
+        check(plan().expected==12.5 && plan().cashDays>1 && prefers(buy,job),
+              "a payment before settlement covers the loan and a food pack");
+        ledger.nextDailyAt = 12*3600;
+        Society::detail::onSocialEvent(village,0); // Insufficient cash, the repayment rolls over.
+        ledger.nextDailyAt = 14*3600;
+        check(plan().cashDays<0 && prefers(sell,job),
+              "settlement at the same time as payroll still favors a sale");
+        ledger.nextDailyAt = 15*3600;
+        const auto now = uint32_t(village.s.now/60);
+        Society::addBelief(village,5,{25,1,now,uint8_t(Kind::Nonpayment),0,240,0});
+        check(plan().expected<1 && plan().cashDays<0,"missed pay must discount expected wages");
+        Society::addBelief(village,6,{7,1,now,uint8_t(Kind::Shortage),0,200,Society::BeliefIsLie});
+        auto pass = [&]() {
+          auto& batch = village.s.batch;
+          batch = bmb;
+          batch.npc[0] = 6;
+          batch.menu[0].targetNpc = 5;
+          batch.menu[0].point = village.s.place[5];
+          batch.menu[0].socialAction = Action::Gossip;
+          const Society::Choice choice{6,0,Society::Chooser::Teacher};
+          Society::act(village,{&choice,1});
+          };
+        pass();
+        check(!tip(Kind::Shortage),"economic gossip must not spread immediately");
+        village.s.now += 600;
+        pass();
+        const auto* rumor = tip(Kind::Shortage);
+        check(rumor && rumor->timeMin==now && rumor->source==uint8_t(Society::BeliefSource::Heard) &&
+              rumor->strength<200 && plan().adjust(sell)>0.65,"heard demand influences the reported destination");
+        // The shop has no shortage. A visit must supersede the rumor without a forced correction.
+        ledger.merchantFood[0] = 8;
+        village.s.place[5] = village.s.place[0] = 1;
+        village.s.batch = bmb;
+        const Society::Choice visit{5,0,Society::Chooser::Teacher};
+        Society::act(village,{&visit,1});
+        check(!tip(Kind::Shortage) && plan().adjust(sell)==0.65,"a local correction removes the false premium");
+        village.s.now += (wMage.config.social.gossipTtlDays+1)*Society::DaySeconds;
+        check(!tip(Kind::Nonpayment),"old pay history must expire");
+        }
+
         {
         auto credit = Society::makeSim(wMage,cfg);
         runTo(credit,wMage.startTime()+1);
@@ -1539,6 +2034,7 @@ int main() {
         check(Society::goodsPrice(credit,0)>normalBid,"depletion must raise the funded bid");
         }
 
+        wMage.config.social.economicMemory = false;
         // Follow a field lot from labor through a funded delivery to one meal.
         {
         auto supply = Society::makeSim(wMage,cfg);
@@ -1585,6 +2081,7 @@ int main() {
               "a purchased meal must leave exactly one portion from this delivery");
         }
 
+        wMage.config.social.economicMemory = true;
         // One standing ask. A stale surplus bid must not silently pay the counter.
         {
         auto market = Society::makeSim(wMage,cfg);
@@ -1609,6 +2106,11 @@ int main() {
         stock.gold[2] = 0;
         stock.foodStock[5] = 0;
         stock.goodsStock[2] = stock.foodCargo[2] = 2;
+        wMage.config.social.marketExchange = false;
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
+        check(stock.gold[5]==13 && stock.foodCargo[2]==2 && !market.flows[5].firstTradeAt,
+              "disabled exchange rejects a stale bid");
+        wMage.config.social.marketExchange = true;
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         check(stock.gold[5]==7 && stock.gold[2]==6 && stock.foodCargo[2]==1 && stock.foodStock[5]==2,
@@ -1640,9 +2142,13 @@ int main() {
               "cancellation must restore exactly one lot");
         deposit();
         runTo(market,market.s.now+1);
+        Society::addBelief(market,5,{12,1,uint32_t(market.s.now/60),uint8_t(Society::BeliefKind::Vacancy),0,210,0});
         Society::drainEvents(market);
         auto replay = Society::makeSim(wMage,cfg);
         Society::deserialize(replay,Society::serialize(market));
+        const auto* opening = Society::economicBelief(replay,5,Society::BeliefKind::Vacancy);
+        check(opening && opening->subject==12 && opening->object==1 && opening->strength==210,
+              "economic reports must survive checkpoint reload");
         for(auto* test:{&market,&replay}) {
           auto& ledger = test->s.social;
           const auto treasury = ledger.treasuryGold;

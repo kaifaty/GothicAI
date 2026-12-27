@@ -578,6 +578,10 @@ if(UNIX)
   add_executable(gothic-render-lookup-contract EXCLUDE_FROM_ALL tests/render_lookup_contract.cpp)
   target_link_libraries(gothic-render-lookup-contract PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-render-lookup-contract PRIVATE -Wall -Wconversion -Werror)
+  # PfxBucket::ParState (<= 32 B) and on-demand PfxTrailPool ring/active-slot parity & zero steady-state allocs; CPU only.
+  add_executable(gothic-pfx-perf-contract EXCLUDE_FROM_ALL tests/pfx_perf_contract.cpp)
+  target_link_libraries(gothic-pfx-perf-contract PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-pfx-perf-contract PRIVATE -Wall -Wconversion -Werror)
   # Who gets ray tracing by default (graphics/raytracingrule): the device table and who decides over it; CPU only.
   add_executable(gothic-raytracing-rule-test EXCLUDE_FROM_ALL tests/raytracing_rule_test.cpp)
   target_link_libraries(gothic-raytracing-rule-test PRIVATE OpenGothic AiBridge)
@@ -1438,6 +1442,16 @@ endif()
   add_custom_target(check-drawclusters
     COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
     DEPENDS gothic-drawclusters-contract USES_TERMINAL)
+  # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
+  add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
+  target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)
+  target_include_directories(gothic-visualobject-layout-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-visualobject-layout-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-visualobject-layout
+    COMMAND $<TARGET_FILE:gothic-visualobject-layout-contract>
+    DEPENDS gothic-visualobject-layout-contract USES_TERMINAL)
 
 # editor
 

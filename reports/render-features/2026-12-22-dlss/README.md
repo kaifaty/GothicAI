@@ -116,3 +116,60 @@ For Quality K, motion cost 0.032 ms, NGX 2.423 ms and restore 0.009 ms. The time
 Nine fixed-step recordings, plus Quality K with blur off and the same control with reversed jitter. The rope measurement uses 201 rows and a 13-pixel centroid at 4K on frames 26–135. Disabling blur gave 0.281 px. Reversing jitter worsened it to 0.324 px and reduced contrast. M and L held this one diagonal well. Both 720p inputs lost detail around the moving character's shoulders and hair. Ultra Performance K reached 120 FPS on average in each view but market p95 GPU was 8.37 ms. Keep defaults unchanged.
 
 All 30 route processes exited normally. The 900-frame standalone island passed separately with NGX loading disabled as above. Local evidence in `.bench-out/pipe4k/` includes the route files, scripts and `analysis/{measurements.json,stages.csv,details.txt,rope.txt,nine-4k.mp4,before-after.mp4}`.
+
+### Windows island shutdown (#2728)
+
+Reproduced at `7563386e5` on Windows Vulkan, RTX 3080, driver 621.47,
+DLSS SDK 310.9.16. One RelWithDebInfo executable with frame profiling
+and NGX for the paired tests. No DLAA or DLSS requested in the island.
+Run the [standalone route](../../../docs/e2e.md#standalone-island) at
+1280×720 with capture every two ticks and the original 600 s timeout.
+For the off control set `OPENGOTHIC_DLSS=0` in the child's clean environment
+after clearing inherited variables. For the on control leave it unset.
+Use a fresh run directory each time.
+
+All runs reached the end event at frame 900. Measure from the final
+PNG write to process exit using UTC file and process times. The event
+log finished within 10 ms of that write. Trace time below runs from
+process exit to the end of parsing, including collection overhead.
+The default build without the SDK is a separate control.
+
+| Session | NGX | Last frame to exit | Exit to parsed ETW | Isolation |
+|---|---|---:|---:|---|
+| Service | On | Still waiting at +130 s, timeout 124 | 1.45 s from timeout | Failed |
+| Service | Off | 174 ms | 3.52 s | Passed, 1079 paths |
+| Service | No SDK | 144 ms | 1.12 s | Passed, 1101 paths |
+| Desktop | On | 275 ms | 4.21 s | Failed |
+| Desktop | Off | 179 ms | 3.84 s | Passed, 1084 paths |
+
+At +7, +52 and +97 s the main thread was waiting in
+`NvTelemetryAPI64!UninitializeTelemetry` inside the NGX Vulkan shutdown
+called by `VDlss` during device destruction. At +52 s a telemetry thread
+was in `WaitNamedPipeW` under `NvTelemetryBridge64!NvTelemetrySendEvent`.
+The GPU idle wait had returned. No feature had to be released. The
+runner was still waiting for the process and had yet to stop ETW.
+No evidence justifies changing the order of device teardown, skipping
+shutdown or extending the timeout.
+
+For the desktop comparison, keep ETW in the original runner and start
+only the measured process via a helper in the signed-in user's session
+with ordinary user permissions. Trace the actual island PID and retain
+the clean environment. This changes both the Windows session and the
+launch token. The result does not identify which driver service or
+permission determines availability of the pipe.
+
+Even with zero lost ETW events, the desktop NGX run failed isolation.
+The root process alone probed the system NGX model store, Windows
+certificate cache and a user documents directory. The trace also
+included unrelated build activity after child PID reuse. This inflates
+the path count but does not explain the root process accesses.
+
+**Acceptance uses two checks.** Run the isolated Windows island with
+the default SDK-free build. An SDK build fails preflight with code 76
+before launching the island. No file exceptions or timeout changes.
+For DLSS, run the game on the Windows desktop. A 40 s market sample
+with Quality K, RT reflections and GI logged NGX initialization, a
+2560×1440 input for 3840×2160, feature creation and GPU work under
+`Upscale-NGX`. The process exited with code 0 without a post-bench
+exception. This verifies the supported launch contexts. It does not fix
+the driver wait for a direct, unmanaged SDK run in Session 0.

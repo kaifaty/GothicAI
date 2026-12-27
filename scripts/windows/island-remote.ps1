@@ -560,6 +560,21 @@ if ($Action -eq 'build') {
 }
 
 # Action == run
+# NGX probes files outside the isolated roots and can block in telemetry shutdown in Session 0.
+# Prefer the configured build over a possibly stale DLL. Staged binaries may lack a CMake cache.
+$cache = Join-Path $StateDir 'build\CMakeCache.txt'
+$dlss = Test-Path -LiteralPath (Join-Path $StateDir 'build\opengothic\nvngx_dlss.dll') -PathType Leaf
+if (Test-Path -LiteralPath $cache -PathType Leaf) {
+    $option = Select-String -LiteralPath $cache -Pattern '^TEMPEST_BUILD_DLSS:[^=]+=' | Select-Object -First 1
+    if ($option) {
+        $dlss = $option.Line -notmatch '=(OFF|NO|FALSE|N|0|IGNORE|NOTFOUND|.*-NOTFOUND|)$'
+    }
+}
+if ($dlss) {
+    [Console]::Error.WriteLine('island: isolation requires -DTEMPEST_BUILD_DLSS=OFF. Check DLSS in the game on the Windows desktop.')
+    exit 76
+}
+
 $ffmpeg = Find-Ffmpeg
 if (-not $ffmpeg) { Write-Error 'island: ffmpeg.exe missing'; exit 76 }
 if (-not (Get-Command logman.exe -ErrorAction SilentlyContinue)) { Write-Error 'island: logman.exe missing'; exit 76 }

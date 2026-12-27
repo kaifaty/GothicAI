@@ -127,6 +127,7 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
 
   if(decl.hasTrails()) {
     maxTrlTime = uint64_t(decl.trlFadeSpeed*1000.f);
+    trails     = std::make_unique<PfxTrailPool>();
 
     Material mat = decl.visMaterial;
     mat.tex = decl.trlTexture;
@@ -253,6 +254,8 @@ size_t PfxBucket::allocBlock() {
   b.timeTotal = 0;
 
   particles.resize(particles.size()+blockSize);
+  if(trails)
+    trails->resize(particles.size());
 
   for(size_t i=0; i<blockSize; ++i)
     particles[b.offset+i].life = 0;
@@ -358,6 +361,8 @@ bool PfxBucket::shrink() {
     }
   if(particles.size()!=block.size()*blockSize) {
     particles.resize(block.size()*blockSize);
+    if(trails)
+      trails->resize(particles.size());
     return true;
     }
   return false;
@@ -374,6 +379,8 @@ float PfxBucket::randf(float base, float var) {
 void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t particle) {
   auto& p   = particles[particle];
   p.landed  = false;
+  if(trails)
+    trails->clear(particle);
 
   if(decl.ppsValue<0) {
     // decal
@@ -575,13 +582,17 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
   }
 
 void PfxBucket::finalize(Block& block, size_t particle) {
-  particles[particle+block.offset] = {};
+  const size_t idx = particle+block.offset;
+  particles[idx] = {};
+  if(trails)
+    trails->clear(idx);
   block.births.died(particle,blockSize);
   dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
 void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt) {
-  ParState& ps = particles[particle+sys.offset];
+  const size_t idx = particle+sys.offset;
+  ParState& ps = particles[idx];
   if(ps.life==0)
     return;
 
@@ -602,7 +613,7 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
   if(ps.landed) {
     // it lies where it landed while its trail draws in (tickTrail: the head stays, the rest ages out)
     if(maxTrlTime!=0)
-      tickTrail(ps,emitter,dt);
+      tickTrail(idx,ps,emitter,dt);
     return;
     }
   const Vec3 was = ps.pos;
@@ -636,43 +647,14 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
     }
 
   if(maxTrlTime!=0)
-    tickTrail(ps,emitter,dt);
+    tickTrail(idx,ps,emitter,dt);
   }
 
-void PfxBucket::tickTrail(ParState& ps, ImplEmitter& emitter, uint64_t dt) {
-  for(auto& i:ps.trail)
-    i.time+=dt;
-
-  Trail tx;
-  if(decl.useEmittersFOR)
-    tx.pos = ps.pos + emitter.pos; else
-    tx.pos = ps.pos;
-
-  if(ps.trail.size()==0) {
-    ps.trail.push_back(tx);
-    }
-  else if(ps.trail.back().pos!=tx.pos) {
-    bool extrude = false;
-    if(false && ps.trail.size()>1) {
-      auto u = tx.pos              - ps.trail[ps.trail.size()-2].pos;
-      auto v = ps.trail.back().pos - ps.trail[ps.trail.size()-2].pos;
-      if(std::abs(Vec3::dotProduct(u,v)-u.length()*v.length()) < 0.001f)
-        extrude = true;
-      }
-    if(extrude)
-      ps.trail.back() = tx; else
-      ps.trail.push_back(tx);
-    }
-  else {
-    ps.trail.back().time = 0;
-    }
-
-  for(size_t rm=0; rm<=ps.trail.size(); ++rm) {
-    if(rm==ps.trail.size() || ps.trail[rm].time<maxTrlTime) {
-      ps.trail.erase(ps.trail.begin(),ps.trail.begin()+int(rm));
-      break;
-      }
-    }
+void PfxBucket::tickTrail(size_t particleIdx, const ParState& ps, ImplEmitter& emitter, uint64_t dt) {
+  if(!trails)
+    return;
+  const Vec3 pos = decl.useEmittersFOR ? (ps.pos + emitter.pos) : ps.pos;
+  trails->tick(particleIdx, pos, dt, maxTrlTime);
   }
 
 void PfxBucket::tick(uint64_t dt, const Vec3& viewPos) {
@@ -880,8 +862,11 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
         }
       } else
     if(emitter.st==S_Fade) {
-      for(size_t i=0; i<blockSize; ++i)
+      for(size_t i=0; i<blockSize; ++i) {
         particles[p.offset+i].life = 0;
+        if(trails)
+          trails->clear(p.offset+i);
+        }
       p.count = 0;
       freeBlock(emitter.block);
       releaseEmitter(emitter);
@@ -1065,25 +1050,21 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
   }
 
 void PfxBucket::buildSsboTrails() {
-  if(!decl.hasTrails())
+  if(!decl.hasTrails() || !trails)
     return;
 
-  trlCpu.reserve(trlCpu.size());
   trlCpu.clear();
+  trails->forEachActive([&](size_t particleIdx, const PfxTrailPool::RingView& ring) {
+    if(particleIdx>=particles.size() || particles[particleIdx].life==0)
+      return;
 
-  for(auto& p:particles) {
-    if(p.life==0)
-      continue;
-    if(p.trail.size()<2)
-      continue;
-
-    float maxT = float(std::min(maxTrlTime,p.trail[0].time));
-    for(size_t r=1; r<p.trail.size(); ++r) {
+    const float maxT = float(std::min(maxTrlTime, ring[0].time));
+    for(size_t r=1; r<ring.size(); ++r) {
       PfxState st;
-      buildTrailSegment(st,p.trail[r-1],p.trail[r],maxT);
+      buildTrailSegment(st, ring[r-1], ring[r], maxT);
       trlCpu.push_back(st);
       }
-    }
+    });
   }
 
 void PfxBucket::buildBilboard(PfxState& v, const Block& p, const ParState& ps, const uint32_t color,

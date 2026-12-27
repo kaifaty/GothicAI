@@ -1066,8 +1066,8 @@ void Npc::updateAnimation(uint64_t dt, bool force, const AnimationLod::View* cov
   const bool frozen = spellFrozen();
   const bool clearedPhysicalPose = visual.clearPhysicalPose();
   uint64_t effectiveFrameDt = rawFrameDt;
-  if(isPlayer()) {
-    const auto camera = GameServices::inst().camera();
+  if(owner.player()==this) {
+    const auto camera = GameHost::inst().sessionCamera(owner.gameSession());
     if(camera!=nullptr && camera->isFree()) {
       dt = 0;
       effectiveFrameDt = 0;

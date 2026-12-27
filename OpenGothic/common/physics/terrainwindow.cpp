@@ -8,8 +8,11 @@
 #include <Jolt/Core/UnorderedSet.h>
 #include <Tempest/Log>
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
+#include <ios>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -234,6 +237,8 @@ struct TerrainWindow::Impl {
   std::unique_ptr<Surface> spare;
   Stats counters;
   std::string failure;
+  std::optional<TerrainDemand> failedWalk;
+  std::chrono::steady_clock::time_point retryAt;
   std::shared_ptr<Batch> active,pending;
   ChunkId objectsLo{},objectsHi{};
   struct Shapes {
@@ -283,8 +288,12 @@ struct TerrainWindow::Impl {
   void stop() {
     {
     std::lock_guard lock(mutex);
+    if(stopping)
+      return;
     stopping=true;
     shapes.reset();
+    if(pending)
+      ++counters.cancelled;
     pending.reset();
     }
     changed.notify_all();
@@ -294,7 +303,12 @@ struct TerrainWindow::Impl {
     }
 
   void cancel() {
+    failedWalk.reset();
     failure.clear();
+    discardPending();
+    }
+
+  void discardPending() {
     shapes.reset();
     if(!pending)
       return;
@@ -418,14 +432,22 @@ struct TerrainWindow::Impl {
           break;
           }
         if(job) {
-          lock.unlock();
           std::unique_ptr<CollisionPages::Region> data;
           std::string error;
-          try {
-            data=std::make_unique<CollisionPages::Region>(read ? read(*pages,job->id) : pages->readBlock(job->id));
+          // Keep the reservation across one retry, but never retry stale or invalid data.
+          for(unsigned attempt=0;attempt<2;++attempt) {
+            bool ioFailure=false;
+            lock.unlock();
+            try {
+              data=std::make_unique<CollisionPages::Region>(read ? read(*pages,job->id) : pages->readBlock(job->id));
+              }
+            catch(const std::ios_base::failure& e) { ioFailure=true; error=e.what(); }
+            catch(const std::exception& e) { error=e.what(); }
+            lock.lock();
+            if(!ioFailure || attempt!=0 || !failure.empty() || !pending || pending->find(job->id)!=job)
+              break;
+            ++counters.reads;
             }
-          catch(const std::exception& e) { error=e.what(); }
-          lock.lock();
           if(!pending || pending->find(job->id)!=job)
             ++counters.discarded;
           else if(!data)
@@ -490,6 +512,8 @@ void TerrainWindow::prepare(const TerrainDemand& target) {
   validate(target);
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
+  if(s.stopping)
+    return;
   if(!s.failure.empty() || (s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target)))
     s.request(target);
   if(s.failure.empty()) {
@@ -514,6 +538,11 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   std::lock_guard lock(s.mutex);
   if(s.stopping)
     return State::Failed;
+  if(s.failedWalk) {
+    if(walking && s.failedWalk->samePages(target) && std::chrono::steady_clock::now()<s.retryAt)
+      return State::Failed;
+    s.cancel();
+    }
   if(s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target))
     s.request(target);
   if(!s.failure.empty())
@@ -532,8 +561,7 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   if(!s.shapesReady()) {
     // Keep the entire old batch until the replacement can be published.
     // A missing shape in the prefetch band must not hold a covered step.
-    if(walking && covers(target.requiredLo,target.requiredHi) &&
-       coversObjects(target.requiredObjectsLo(),target.requiredObjectsHi()))
+    if(walking && coversStep(target))
       return State::Ready;
     return State::Loading;
     }
@@ -609,6 +637,11 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   }
 
 void TerrainWindow::prime(const TerrainDemand& target) {
+  if(!tryPrime(target))
+    throw std::runtime_error("cannot install initial physics window: "+error());
+  }
+
+bool TerrainWindow::tryPrime(const TerrainDemand& target) {
   auto& s=*impl;
   prepare(target);
   {
@@ -616,19 +649,25 @@ void TerrainWindow::prime(const TerrainDemand& target) {
     s.changed.wait(lock,[&] { return s.stopping || !s.failure.empty() ||
                                      ((!s.pending || s.pending->surface) && s.shapesReady()); });
   }
-  if(update(target)!=State::Ready)
-    throw std::runtime_error("cannot install initial physics window: "+error());
+  return update(target)==State::Ready;
   }
 
-bool TerrainWindow::canAdvance(const TerrainDemand& target) {
+TerrainWindow::State TerrainWindow::walk(const TerrainDemand& target) {
   const auto state=update(target,true);
-  if(state==State::Failed)
-    throw std::runtime_error(error());
   if(state==State::Ready)
-    return true;
-  std::lock_guard lock(impl->mutex);
-  ++impl->counters.stalls;
-  return false;
+    return state;
+  auto& s=*impl;
+  std::lock_guard lock(s.mutex);
+  if(state==State::Failed && !s.stopping && !s.failedWalk) {
+    // Free incomplete pages immediately. The simulation clock may be paused here.
+    s.discardPending();
+    s.failedWalk=target;
+    s.retryAt=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    Tempest::Log::e("[physics-window] walking request failed: ",s.failure);
+    }
+  if(state==State::Loading)
+    ++s.counters.stalls;
+  return state;
   }
 
 uint64_t TerrainWindow::installs() const {

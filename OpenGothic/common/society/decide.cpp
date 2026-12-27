@@ -1515,7 +1515,7 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       ++sim.flows[npc].forageTaken;
     } else if(socialEnabled(sim) && consumesMeal(w,act->kind)) {
     auto& stock = s.social.foodStock[npc];
-    if(stock==0)
+    if(stock==0 && !takeHomeRation(sim,npc))
       return unavailable();
     --stock;
     if(!sim.flows.empty())
@@ -2004,6 +2004,7 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
       };
     const size_t socialNeed = socialEnabled(sim) ? detail::cachedNeedIndex(w,w.socialIdx.needSocial,"social") : n;
     const int talk = socialNeed<n ? detail::cachedTraitScale(w,npc,w.socialIdx.scaleTalk,"talk")-w.config.middle : 0;
+    const auto plan = detail::householdPlan(sim,npc);
     const double routinePriority = urgency(r0.state==NoState || w.followState[r0.state]==NoState ?
                                             r0.state : w.followState[r0.state],r0.travel);
     for(size_t j=0; j<K; ++j) {
@@ -2013,13 +2014,17 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         continue;
       const auto& o = menuRow[j];
       if(o.type==OptionType::Routine) {
-        out = float(routinePriority+(mode!=Mode::Chosen ? d.inertia : 0.0));
+        out = float(plan.adjust(o)+routinePriority+(mode!=Mode::Chosen ? d.inertia : 0.0));
         continue;
         }
       if(o.type==OptionType::Social) {
         const bool restores = o.socialAction==SocialAction::TradeBuyMeal ||
                               o.socialAction==SocialAction::Chat || o.socialAction==SocialAction::JoinChat;
-        out = float(detail::scoreSocialOption(sim,npc,o,now,n)+(restores ? urgency(o.state,o.travel) : 0.0));
+        const auto proposal = o.socialAction==SocialAction::RespondAccept ? sim.s.social.proposals.find(npc) :
+                              sim.s.social.proposals.end();
+        const bool offeredWork = proposal!=sim.s.social.proposals.end() &&
+                                 proposal->second.action==SocialAction::TaskDelegate;
+        out = float(plan.adjust(o,offeredWork)+detail::scoreSocialOption(sim,npc,o,now,n)+(restores ? urgency(o.state,o.travel) : 0.0));
         continue;
         }
       const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
@@ -2112,7 +2117,11 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         const auto& ss = sim.s.social;
         const auto role = SocialRole(ss.socialRole[npc]);
         if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
-          score += 0.08*detail::bestSupplyBid(sim,false);
+          score += ss.privateJobs.count(npc) ? 2.5 : homeGrower(sim,npc) ? 1.0 : 0.08*detail::bestSupplyBid(sim,npc,false);
+        }
+      if(plan.enabled && plan.work>0) {
+        const auto work = detail::cachedNeedIndex(w,w.socialIdx.needWork,"work");
+        score += plan.adjust(o,work<n && detail::fills(w,o.state,work));
         }
       if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="forage")
         score -= 0.35;

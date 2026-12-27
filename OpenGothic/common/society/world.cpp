@@ -909,7 +909,7 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","strict_economy","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","supply_orders","food_reserve","households","private_hiring","farming_skill","trade_skill","local_knowledge","market_exchange","harvest_contracts","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
               "forage_capacity","forage_regen_hours",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
@@ -970,6 +970,33 @@ void readSocial(Config& c, const Value& doc) {
   need(!s.enabled || (c.decisions.loaded && c.decisions.menu>=2),"social decisions need at least two menu slots");
   optBool("strict_economy",s.strictEconomy);
   optBool("uniform_start",s.uniformStart);
+  optBool("economic_memory",s.economicMemory);
+  optBool("households",s.households);
+  need(!s.households || s.strictEconomy,"households requires strict_economy");
+  optBool("private_hiring",s.privateHiring);
+  need(!s.privateHiring || s.strictEconomy,"private_hiring requires strict_economy");
+  const auto skills = [&](const char* name, auto& values) {
+    if(!v.HasMember(name))
+      return;
+    const auto& entries = member(v,name);
+    need(entries.IsObject(),"expected skills by NPC id");
+    for(auto it=entries.MemberBegin(); it!=entries.MemberEnd(); ++it) {
+      need(it->name.GetStringLength()>0 && it->value.IsUint() && it->value.GetUint()>=1 &&
+           it->value.GetUint()<=5,"expected skill in 1..5");
+      need(values.emplace(std::string(it->name.GetString(),it->name.GetStringLength()),
+                          uint8_t(it->value.GetUint())).second,"duplicate skill key");
+      }
+    };
+  skills("farming_skill",s.farmingSkill);
+  skills("trade_skill",s.tradeSkill);
+  skills("local_knowledge",s.localKnowledge);
+  optBool("market_exchange",s.marketExchange);
+  optBool("harvest_contracts",s.harvestContracts);
+  need(s.strictEconomy || (s.marketExchange && s.harvestContracts),"market experiments require strict_economy");
+  optBool("supply_orders",s.supplyOrders);
+  optBool("food_reserve",s.foodReserve);
+  need(!s.supplyOrders || s.privateHiring,"supply_orders requires private_hiring");
+  need(!s.foodReserve || s.supplyOrders,"food_reserve requires supply_orders");
   optBool("direct_trade",s.directTrade);
   optBool("consignment",s.consignment);
   if(s.strictEconomy && v.HasMember("harvest_states"))
@@ -997,6 +1024,9 @@ void readSocial(Config& c, const Value& doc) {
   if(v.HasMember("major_ttl_days"))    { optInt("major_ttl_days",tmp,1,365); s.majorTtlDays = int32_t(tmp); }
   if(v.HasMember("merchant_refuse_aff")) { optInt("merchant_refuse_aff",tmp,-127,127); s.merchantRefuseAff = int8_t(tmp); }
   if(v.HasMember("merchant_target_food")) { optInt("merchant_target_food",tmp,s.strictEconomy ? 2 : 1,1000); s.merchantTargetFood = int32_t(tmp); }
+  // One remaining meal, two new lots and room for one outstanding consignment.
+  need(!s.supplyOrders || s.merchantTargetFood>=(s.consignment ? 7 : 5),
+       "supply_orders requires shelf space for two lots and any consignment");
   }
 
 void buildSocialIndices(World& w) {
