@@ -34,6 +34,8 @@ The [Windows runner](ryzen-storage.md#windows-runner) shares two locked slots ac
 
 2026-12-26 — Routed functional benches through the shared queue by default. Explicit hosts still use their native queues. Enabled the CI-style IXWebSocket cache on dev-ubuntu after a DNS failure.
 
+2026-12-27 — Fixed Windows launchers that could wait forever on a script sent through stdin. PowerShell stalled when it started reading before the next bytes arrived, not because the end of stdin was lost. With the input delayed on purpose the old reader hung in 24 of 24 calls and the new one in 0 of 24. Without a delay, three parallel series of 80 consecutive calls all returned.
+
 2026-12-25 — Added opt-in offscreen Vulkan on dev-ubuntu. Two concurrent queued bench processes on the cached December 18 engine captured the starting room and completed. Inference preemption was tested with simulated telemetry.
 
 2026-12-22 — Windows jobs use temporary storage on the work drive and collect completed scratch directories at admission. Both systems prefer compatible build slots and verify the configuration after locking.
