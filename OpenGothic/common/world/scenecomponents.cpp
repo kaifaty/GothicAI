@@ -112,19 +112,28 @@ SceneComponents::~SceneComponents() {
   }
 
 void SceneComponents::addPackagePlacements() {
-  for(auto& [key,def]:WorldEntities::packagePlacements(world.contentRegistry(),world.components().activeWorld())) {
-    const auto& row=*def;
-    WorldEntities::Placement p;
-    p.key=std::move(key);
-    p.world.position={row.pos->x,row.pos->y,row.pos->z};
-    const auto angle=row.yaw*float(3.14159265358979323846/180.);
-    auto& r=p.world.rotation;
-    r[0][0]=r[2][2]=std::cos(angle);
-    r[2][0]=std::sin(angle);
-    r[0][2]=-r[2][0];
-    if(!row.model.empty()) p.components.emplace_back(WorldEntities::Model{row.model});
-    if(!row.collision.empty()) p.components.emplace_back(WorldEntities::Collision{row.collision,row.massKg});
-    add(p);
+  const auto installRegion=[this](const std::string& name,const Vec3& shift) {
+    for(auto& [key,def]:WorldEntities::packagePlacements(world.contentRegistry(),name)) {
+      const auto& row=*def;
+      WorldEntities::Placement p;
+      p.key=std::move(key);
+      p.world.position={row.pos->x+shift.x,row.pos->y+shift.y,row.pos->z+shift.z};
+      const auto angle=row.yaw*float(3.14159265358979323846/180.);
+      auto& r=p.world.rotation;
+      r[0][0]=r[2][2]=std::cos(angle);
+      r[2][0]=std::sin(angle);
+      r[0][2]=-r[2][0];
+      if(!row.model.empty()) p.components.emplace_back(WorldEntities::Model{row.model});
+      if(!row.collision.empty()) p.components.emplace_back(WorldEntities::Collision{row.collision,row.massKg});
+      add(p);
+      }
+    };
+  installRegion(world.components().activeWorld(),{});
+  if(world.hasJoinedPass()) {
+    // The placement key stays in its source world. Only the pose changes frame.
+    const auto& home=*WorldRegions::find(world.name());
+    const auto& other=WorldRegions::neighbour(home);
+    installRegion(std::string(other.world),other.origin-home.origin);
     }
   }
 

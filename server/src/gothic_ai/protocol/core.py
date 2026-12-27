@@ -1,6 +1,7 @@
 """Core game <-> AI server protocol versions, base models, world state, and NPC actions.
 
 Mirrors OpenGothic/ai_bridge. Positions are in Gothic units (centimetres).
+Paired sessions use the shared Khorinis origin for AI snapshots and place commands.
 """
 
 from __future__ import annotations
@@ -8,7 +9,6 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
 
 # v10: deals, v11: what npc's perceive, v12: when and where (memory of the seen), v13: the necromancer's
 # answer (raise_dead), v14: sounds at once (say.filler), v15: npc to npc (say.to, give, arrival),
