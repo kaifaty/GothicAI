@@ -82,8 +82,9 @@ void WaterSolver::allocate() {
   lookImg    = image(TextureFormat::R8);
   surfaceImg = image(TextureFormat::RGBA32F);
   flowImg    = image(TextureFormat::RGBA16F);
-  tiles      = device.ssbo(Uninitialized, 2u * size_t(TileCount) * size_t(TileCount) * sizeof(uint32_t));
-  draws      = device.ssbo(Uninitialized, 2u * 4u * sizeof(uint32_t));
+  tiles      = device.ssbo(Uninitialized, size_t(Densities) * size_t(TileCount) * size_t(TileCount) * sizeof(uint32_t));
+  draws      = device.ssbo(Uninitialized, size_t(Densities) * 4u * sizeof(uint32_t));
+  bounds     = device.ssbo(std::vector<int32_t>(size_t(GridSize / 8) * size_t(GridSize / 8) * 4u, 2)); // HasLevel: every group is cleared once
   running    = true;
   }
 
@@ -100,7 +101,7 @@ void WaterSolver::release() {
                  &surfaceImg, &flowImg})
     if(!i->isEmpty())
       Resources::recycle(std::move(*i));
-  for(auto* b : {&tiles, &draws})
+  for(auto* b : {&tiles, &draws, &bounds})
     if(!b->isEmpty())
       Resources::recycle(std::move(*b));
   for(size_t i = 0; i < Resources::MaxFramesInFlight; ++i) {
@@ -297,13 +298,14 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setBinding(6, surfaceImg);
   cmd.setBinding(7, flowImg);
   cmd.setBinding(8, draws);
+  cmd.setBinding(9, bounds);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterSurfacePrepare);
   cmd.dispatchThreads(GridSize, GridSize);
 
   cmd.setDebugMarker("WaterSurface-tiles");
   cmd.setBinding(0, scene);
-  cmd.setBinding(1, surfaceImg, nearest);
+  cmd.setBinding(1, bounds);
   cmd.setBinding(2, tiles);
   cmd.setBinding(3, draws);
   cmd.setPushData(push);
@@ -317,12 +319,12 @@ void WaterSolver::drawSurface(Encoder<CommandBuffer>& cmd, const Shaders& shader
   struct {
     int32_t  originX, originZ;
     float    focusX, focusZ;
-    uint32_t coarse;
+    uint32_t density;
     } push = {x0, z0, focus.x * 0.01f, focus.z * 0.01f, 0};
   cmd.setBinding(1, tiles);
   cmd.setPipeline(shaders.waterSurface);
-  for(uint32_t i = 0; i < 2; ++i) {
-    push.coarse = i;
+  for(uint32_t i = 0; i < Densities; ++i) {
+    push.density = i;
     cmd.setPushData(push);
     cmd.drawIndirect(draws, i * 4u * sizeof(uint32_t));
     }

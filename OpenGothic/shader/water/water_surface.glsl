@@ -13,10 +13,14 @@ const int   TileCells = 16;
 const int   TileCount = 31;
 const int   EdgeCells = 8;
 
-// The fine grid turns into the coarse one over these distances from the camera along x or z, m. A tile that starts
-// beyond the second is coarse, so both sides of a border between the densities have the same edge.
-const float FineM   = 7.0;
-const float CoarseM = 10.0;
+// A tile has a vertex per cell, per two or per four. Between these distances from the camera along x or z (m) a grid
+// turns into the next one, and a tile that starts beyond the second has it. So both sides of a border between two
+// densities have the same edge. A tile with a fall keeps every cell and bends its edges to the neighbours.
+const int   Densities = 3;
+const vec2  TwoM      = vec2(3.0, 5.0);
+const vec2  FourM     = vec2(9.5, 12.0);
+const uint  TileFall  = 1u<<16; // after the tile's x and z in 8 bits each
+const int   TileEdge  = 17;     // bits of the edges at -x, +x, -z, +z that have to meet a coarser neighbour
 
 ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
 

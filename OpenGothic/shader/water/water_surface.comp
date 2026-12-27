@@ -3,7 +3,7 @@
 #extension GL_GOOGLE_include_directive    : enable
 
 // The solver's water made visible, each frame (graphics/watersolver.h):
-//   - without TILES: height, slope and velocity by cell
+//   - without TILES: height, slope and velocity by cell, and the bounds of every 8x8 of them
 //   - TILES: the visible tiles of the grid, by density
 
 #include "water_surface.glsl"
@@ -18,46 +18,70 @@ struct Draw {
   uint vertexCount, instanceCount, firstVertex, firstInstance;
   };
 
+// Lowest and highest water (cm; the lowest is above the highest without water), wave (cm), HasFall and HasLevel. By address,
+// so that a group without water does not have to be cleared again.
+const int HasFall  = 1;
+const int HasLevel = 2; // some height is stored, of the surface or of the map
+int boundsAt(ivec2 cell) {
+  const ivec2 g = (cell & (SurfaceGrid-1))/8;
+  return g.y*(SurfaceGrid/8) + g.x;
+  }
+
 #if defined(TILES)
 #include "scene.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
-layout(binding = 1) uniform sampler2D surfaceMap;
-layout(binding = 2, std430) writeonly buffer Tiles { uint tiles[]; };
-layout(binding = 3, std430) buffer Draws { Draw draws[2]; };
+layout(binding = 1, std430) readonly  buffer Bounds { ivec4 bounds[]; };
+layout(binding = 2, std430) writeonly buffer Tiles  { uint tiles[]; };
+layout(binding = 3, std430) buffer Draws { Draw draws[Densities]; };
+
+const ivec4 Empty = ivec4(0x7fffffff, -0x7fffffff, 0, 0);
+
+// The bounds of a tile. Its last row is the first one of the groups after its own.
+ivec4 boundsOf(ivec2 t) {
+  ivec4 r = Empty;
+  if(any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(TileCount))))
+    return r;
+  for(int z=0; z<3; ++z)
+    for(int x=0; x<3; ++x) {
+      const ivec4 b = bounds[boundsAt(push.origin + EdgeCells + t*TileCells + ivec2(x,z)*8)];
+      r = ivec4(min(r.x, b.x), ivec3(max(r.yz, b.yz), r.w | (b.w & HasFall)));
+      }
+  return r;
+  }
 
 void main() {
   const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
   if(any(greaterThanEqual(t, ivec2(TileCount))))
     return;
-  const ivec2 first = push.origin + EdgeCells + t*TileCells;
-  float low = 1e9, high = -1e9, wave = 0.0;
-  for(int z=0; z<=TileCells; ++z)
-    for(int x=0; x<=TileCells; ++x) {
-      const vec4 s = texelFetch(surfaceMap, (first+ivec2(x,z)) & (SurfaceGrid-1), 0);
-      if(s.x<SurfaceWaterY)
-        continue;
-      low  = min(low,  s.x);
-      high = max(high, s.x);
-      wave = max(wave, s.z);
-      }
-  if(low>high)
+  const ivec4 b = boundsOf(t);
+  if(b.x>b.y)
     return;
 
-  const vec2 corner = (vec2(first)+0.5)*SurfaceCellCm;
+  const vec2 corner = (vec2(push.origin + EdgeCells + t*TileCells)+0.5)*SurfaceCellCm;
   const vec2 side   = vec2(float(TileCells)*SurfaceCellCm);
-  const vec3 half3  = vec3(side.x, high-low, side.y)*0.5 + max(wave, 0.0)*2.0;
-  const vec3 centre = vec3(corner.x+side.x*0.5, (low+high)*0.5, corner.y+side.y*0.5);
+  const vec3 half3  = vec3(side.x, float(b.y-b.x), side.y)*0.5 + float(b.z)*2.0;
+  const vec3 centre = vec3(corner.x+side.x*0.5, float(b.x+b.y)*0.5, corner.y+side.y*0.5);
   for(int i=0; i<6; ++i)
     if(dot(scene.frustrum[i], vec4(centre,1.0)) < -dot(abs(scene.frustrum[i].xyz), half3))
       return;
 
-  const vec2 away   = max(max(corner - push.focus*100.0, push.focus*100.0 - corner - side), vec2(0.0));
-  const uint coarse = max(away.x,away.y) >= CoarseM*100.0 ? 1u : 0u;
-  const uint at     = atomicAdd(draws[coarse].instanceCount, 1u);
-  tiles[coarse*uint(TileCount*TileCount) + at] = uint(t.x) | (uint(t.y)<<8);
+  const vec2  away2 = max(max(corner - push.focus*100.0, push.focus*100.0 - corner - side), vec2(0.0));
+  const float away  = max(away2.x, away2.y)*0.01;
+  uint density = away>=FourM.y ? 2u : away>=TwoM.y ? 1u : 0u;
+  uint tile    = uint(t.x) | (uint(t.y)<<8);
+  if(b.w!=0) {
+    density = 0u;
+    tile   |= TileFall;
+    const ivec2 to[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+    for(int i=0; i<4; ++i)
+      if(boundsOf(t+to[i]).w==0)
+        tile |= 1u<<(TileEdge+i);
+    }
+  const uint at = atomicAdd(draws[density].instanceCount, 1u);
+  tiles[density*uint(TileCount*TileCount) + at] = tile;
   }
 
 #else
@@ -72,17 +96,20 @@ layout(binding = 4) uniform sampler2D restMap;
 layout(binding = 5) uniform sampler2D lookMap;
 layout(binding = 6, rgba32f) uniform writeonly image2D outSurface;
 layout(binding = 7, rgba16f) uniform writeonly image2D outFlow;
-layout(binding = 8, std430) writeonly buffer Draws { Draw draws[2]; };
+layout(binding = 8, std430) writeonly buffer Draws  { Draw draws[Densities]; };
+layout(binding = 9, std430) buffer Bounds { ivec4 bounds[]; };
 
 const float Dry      = 1e-3;
 const float FilmM    = 0.03; // thinner water sinks into the ground instead of showing an edge
 const float FallM    = 0.5;  // between two cells: water that falls has no slope there
+const float DropM    = 0.4;  // between two cells: the surface may end there (water_surface.vert)
 const int   Reach    = 3;    // cells under the bank
 const int   Side     = 8+2*Reach;
 const float Kept     = 255.0;
 
 shared vec3 cells[Side*Side]; // height, the map's height (m; NoWater), look
 shared bool anyWater;
+shared int  low, high, wave, has;
 
 ivec2 at(ivec2 p) { return (push.origin + p) & (SurfaceGrid-1); }
 
@@ -120,33 +147,7 @@ float slope(float behind, float here, float ahead) {
   return (a && b ? 0.5*(ahead-behind) : a ? ahead-here : b ? here-behind : 0.0)/(SurfaceCellCm*0.01);
   }
 
-void main() {
-  const int  quad  = int(gl_LocalInvocationIndex);
-  const int  quads = Side/2;
-  if(quad==0)
-    anyWater = false;
-  memoryBarrierShared();
-  barrier();
-  if(quad<quads*quads) {
-    const ivec2 c = ivec2(quad%quads, quad/quads)*2;
-    load(ivec2(gl_WorkGroupID.xy)*8 - Reach + c, uint(c.y*Side + c.x));
-    }
-  memoryBarrierShared();
-  barrier();
-
-  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-  if(p==ivec2(0)) {
-    draws[0] = Draw(uint(TileCells*TileCells*6),   0u, 0u, 0u);
-    draws[1] = Draw(uint(TileCells*TileCells*6/4), 0u, 0u, 0u);
-    }
-  if(any(greaterThanEqual(p, ivec2(SurfaceGrid))))
-    return;
-  if(!anyWater) {
-    imageStore(outSurface, at(p), vec4(NoWater, NoWater, 0.0, 0.0));
-    imageStore(outFlow,    at(p), vec4(0.0));
-    return;
-    }
-
+void surfaceOf(ivec2 p) {
   const int  c    = (int(gl_LocalInvocationID.y)+Reach)*Side + int(gl_LocalInvocationID.x)+Reach;
   const vec3 here = cells[c];
   vec3  mean = vec3(0.0), weight = vec3(0.0); // height, the map's height, wave
@@ -193,9 +194,55 @@ void main() {
     else if(weight.y>0.0)
       surface.y = mean.y;
     }
-  if(surface.x!=NoWater) surface.x *= 100.0;
+  if(surface.x!=NoWater) {
+    const vec2 next = vec2(cells[c+1].x, cells[c+Side].x);
+    if(here.x!=NoWater ? any(greaterThan(abs(next-here.x)*vec2(notEqual(next, vec2(NoWater))), vec2(DropM))) : mean.x-surface.x>DropM)
+      atomicOr(has, HasFall);
+    surface.x *= 100.0;
+    atomicMin(low,  int(floor(surface.x)));
+    atomicMax(high, int(ceil(surface.x)));
+    atomicMax(wave, int(ceil(surface.z)));
+    }
   if(surface.y!=NoWater) surface.y *= 100.0;
+  if(surface.x!=NoWater || surface.y!=NoWater)
+    atomicOr(has, HasLevel);
   imageStore(outSurface, a, surface);
   imageStore(outFlow,    a, flow);
+  }
+
+void main() {
+  const int  quad  = int(gl_LocalInvocationIndex);
+  const int  quads = Side/2;
+  if(quad==0) {
+    anyWater = false;
+    low      = 0x7fffffff;
+    high     = -0x7fffffff;
+    wave     = 0;
+    has      = 0;
+    }
+  memoryBarrierShared();
+  barrier();
+  if(quad<quads*quads) {
+    const ivec2 c = ivec2(quad%quads, quad/quads)*2;
+    load(ivec2(gl_WorkGroupID.xy)*8 - Reach + c, uint(c.y*Side + c.x));
+    }
+  memoryBarrierShared();
+  barrier();
+
+  const ivec2 p     = ivec2(gl_GlobalInvocationID.xy);
+  const int   group = boundsAt(push.origin + p);
+  if(p==ivec2(0))
+    for(int i=0; i<Densities; ++i)
+      draws[i] = Draw(uint((TileCells>>i)*(TileCells>>i)*6), 0u, 0u, 0u);
+  if(anyWater)
+    surfaceOf(p);
+  else if(bounds[group].w!=0) {
+    imageStore(outSurface, at(p), vec4(NoWater, NoWater, 0.0, 0.0));
+    imageStore(outFlow,    at(p), vec4(0.0));
+    }
+  memoryBarrierShared();
+  barrier();
+  if(quad==0)
+    bounds[group] = ivec4(low, high, wave, has);
   }
 #endif

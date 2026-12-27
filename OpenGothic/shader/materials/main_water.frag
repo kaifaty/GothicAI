@@ -130,9 +130,13 @@ vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow,
   return vec4(color,1);
   }
 
+#if defined(WATER_SURFACE)
+float surfaceWave; // cm
+#endif
+
 void mainWater(vec4 t) {
 #if defined(WATER_SURFACE)
-  const float waveMaxAmplitude = max(texelFetch(surfaceMap, surfaceCell(shInp.pos.xz), 0).z, 0.0);
+  const float waveMaxAmplitude = surfaceWave;
   const float turbidity        = 0.0;
   const float turbidityDepth   = 0.0;
   const uint  waterId          = 0u;
@@ -397,8 +401,11 @@ void mainWater(vec4 t) {
 #if defined(WATER_SURFACE)
 void main() {
   // The water bends over the lip of a fall and ends there: no curtain hangs between two waters.
-  if(min(surfaceFall.x, surfaceFall.y) > 40.0)
+  // Nor does a wide quad reach further over the land than the cells do.
+  const vec4 here = texelFetch(surfaceMap, surfaceCell(surfacePos.xz), 0);
+  if(min(surfaceFall.x, surfaceFall.y) > 40.0 || here.x < SurfaceWaterY)
     discard;
+  surfaceWave = max(here.z, 0.0);
   const vec4 flow = texture(surfaceFlowMap, surfacePos.xz/(SurfaceCellCm*float(SurfaceGrid)));
   shInp.uv     = vec2(0.0);
   shInp.pos    = surfacePos;

@@ -23,7 +23,7 @@ class WaterMap;
 //     the edge the water returns to the map
 //   - standing water holds the map's level: it feeds the rivers that leave it and swallows those that enter
 //   - another thread reads the WaterMap. A whole window goes to the GPU over several frames and shows once it is there
-//   - the surface is a grid of 4 m tiles in two densities. It takes the place of the world's own water sheets inside
+//   - the surface is a grid of 4 m tiles in three densities. It takes the place of the world's own water sheets inside
 //     (shownX(),shownZ(),ShownCm), except for those with a water material of their own
 // It holds no memory and records no pass until something needs it and the map has water in the window.
 class WaterSolver final {
@@ -36,6 +36,7 @@ class WaterSolver final {
     static constexpr int32_t TileCells = 16;
     static constexpr int32_t EdgeCells = SnapCells;                              // of the window without a surface
     static constexpr int32_t TileCount = (GridSize - 2*EdgeCells)/TileCells;     // a side
+    static constexpr uint32_t Densities = 3;                                     // of a tile's grid
     static constexpr float   ShownCm   = float(TileCount*TileCells)*CellCm;
 
     struct Tuning {
@@ -153,6 +154,7 @@ class WaterSolver final {
     Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg, lookImg;
     Tempest::StorageImage           surfaceImg, flowImg;
     Tempest::StorageBuffer          tiles, draws; // visible tiles by density, and an indirect draw for each
+    Tempest::StorageBuffer          bounds;       // of the surface in every 8x8 cells
     uint32_t                        depthCur = 0, velocityCur = 0;
     Tempest::StorageBuffer          uploads[Resources::MaxFramesInFlight];
     size_t                          uploadSize[Resources::MaxFramesInFlight] = {};
