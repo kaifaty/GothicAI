@@ -142,6 +142,9 @@ class FlowReport {
       out << ",,,,";
     for(auto c:columns)
       out << ',' << sum.*c.value;
+    out << ',';
+    if(world)
+      out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
     out << '\n';
     }
 
@@ -154,7 +157,7 @@ class FlowReport {
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
         out << ',' << c.name;
-      out << '\n';
+      out << ",outside_treasury_delta\n";
       const auto& w = *sim.world;
       const auto& s = sim.s.social;
       sim.flows.resize(w.npcs.size());
@@ -174,7 +177,8 @@ class FlowReport {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
         const auto& config = sim.world->config.social;
-        for(auto i:people) {
+        // Residents without needs can still draw ordinary wages from the shared treasury.
+        for(uint32_t i=0; i<sim.flows.size(); ++i) {
           const auto& f = sim.flows[i];
           const auto& before = opening[i];
           const Stocks now(sim.s.social,i);
