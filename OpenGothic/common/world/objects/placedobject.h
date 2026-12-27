@@ -79,6 +79,7 @@ class PlacedObject {
 
   private:
     friend struct WorldDataContract;
+    friend struct WorldMobStateContract;
     friend class SceneComponents;
     friend class WorldObjects;
 

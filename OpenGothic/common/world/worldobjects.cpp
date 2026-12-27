@@ -269,11 +269,19 @@ void WorldObjects::load(Serialize &fin) {
   mobStateIndex.invalidate();
   interactions.invalidate();
 
+  routines.clear();
+  const auto loadRoutines=[&](bool neighbour) {
+    fin.read(sz);
+    for(uint32_t j=0;j<sz;++j) {
+      auto& routine=routines.emplace_back();
+      routine.neighbour=neighbour;
+      routine.load(fin);
+      }
+    };
   fin.setEntry("worlds/",fin.worldName(),"/routines");
-  fin.read(sz);
-  routines.resize(sz);
-  for(auto& i:routines)
-    i.load(fin);
+  loadRoutines(false);
+  if(hasNeighbourObjects && fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+    loadRoutines(true);
   mobRoutinesDirty = true;
 
   for(auto& i:interactiveObj)
@@ -336,10 +344,19 @@ void WorldObjects::save(Serialize &fout) {
   scene->save(fout);
   owner.components().saveSession(fout);
 
+  // Keep the original routine format and give each region its own entry.
+  const auto saveRoutines=[&](bool neighbour) {
+    const auto belongs=[&](const MobStates& r) { return r.neighbour==neighbour; };
+    fout.write(uint32_t(std::count_if(routines.begin(),routines.end(),belongs)));
+    for(auto& i:routines)
+      if(belongs(i)) i.save(fout);
+    };
   fout.setEntry("worlds/",fout.worldName(),"/routines");
-  fout.write(uint32_t(routines.size()));
-  for(auto& i:routines)
-    i.save(fout);
+  saveRoutines(false);
+  if(hasNeighbourObjects) {
+    fout.setEntry("worlds/",fout.worldName(),"/regional-routines");
+    saveRoutines(true);
+    }
 
   saveEntityIds(fout);
   saveActorComponents(fout);
@@ -1620,25 +1637,22 @@ void WorldObjects::resetPositionToTA() {
     }
   if(routines.empty()) {
     for(auto& i:interactiveObj)
-      if(!i->fromNeighbour())
-        i->resetPositionToTA(-1);
+      i->resetPositionToTA(-1);
     } else if(resetRoutineLookupBypass) {
     for(auto& i:interactiveObj) {
       int32_t state = -1;
       for(auto& r:routines) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(i->schemeName()==r.scheme)
+        if(i->fromNeighbour()==r.neighbour && i->schemeName()==r.scheme)
           state = r.curState;
         }
-      if(!i->fromNeighbour())
-        i->resetPositionToTA(state);
+      i->resetPositionToTA(state);
       }
     } else {
     struct RoutineSlot final {
-      const std::string* key   = nullptr;
-      size_t             hash  = 0;
-      int32_t            state = -1;
+      const MobStates* routine = nullptr;
+      size_t           hash    = 0;
       };
     const size_t rCount = routines.size();
     size_t cap = 16;
@@ -1655,35 +1669,28 @@ void WorldObjects::resetPositionToTA() {
     for(const auto& r : routines) {
       const size_t h = std::hash<std::string_view>{}(r.scheme);
       size_t idx = h & mask;
-      while(slots[idx].key != nullptr) {
-        if(slots[idx].hash == h && *slots[idx].key == r.scheme) {
-          slots[idx].state = r.curState;
+      while(slots[idx].routine != nullptr) {
+        if(slots[idx].hash == h && slots[idx].routine->neighbour == r.neighbour && slots[idx].routine->scheme == r.scheme)
           break;
-          }
         idx = (idx + 1) & mask;
         }
-      if(slots[idx].key == nullptr) {
-        slots[idx].key   = &r.scheme;
-        slots[idx].hash  = h;
-        slots[idx].state = r.curState;
-        }
+      slots[idx] = {&r,h};
       }
     for(auto& i:interactiveObj) {
       const std::string_view sc = i->schemeName();
       const size_t h = std::hash<std::string_view>{}(sc);
       size_t idx = h & mask;
       int32_t state = -1;
-      while(slots[idx].key != nullptr) {
+      while(slots[idx].routine != nullptr) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(slots[idx].hash == h && *slots[idx].key == sc) {
-          state = slots[idx].state;
+        if(slots[idx].hash == h && slots[idx].routine->neighbour == i->fromNeighbour() && slots[idx].routine->scheme == sc) {
+          state = slots[idx].routine->curState;
           break;
           }
         idx = (idx + 1) & mask;
         }
-      if(!i->fromNeighbour())
-        i->resetPositionToTA(state);
+      i->resetPositionToTA(state);
       }
     }
   }

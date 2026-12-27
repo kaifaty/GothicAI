@@ -407,7 +407,7 @@ void WorldObjects::tickMobRoutines() {
   for(auto& i:routines) {
     const auto s = i.stateByTime(now);
     if(s!=i.curState) {
-      setMobState(i.scheme,s);
+      setMobState(i.scheme,s,i.neighbour);
       i.curState = s;
       }
     if(i.routines.empty())
@@ -433,14 +433,14 @@ void WorldObjects::tickMobRoutines() {
   nextMobRoutineAt = nextChange;
   }
 
-void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
+void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour) {
   MobRoutine r;
   r.time  = time;
   r.state = state;
   mobRoutinesDirty = true;
 
   for(auto& i:routines) {
-    if(i.scheme==scheme) {
+    if(i.neighbour==neighbour && i.scheme==scheme) {
       i.routines.push_back(r);
       std::sort(i.routines.begin(),i.routines.end(),[](const MobRoutine& l, const MobRoutine& r){
         return l.time<r.time;
@@ -450,14 +450,17 @@ void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t st
     }
   MobStates st;
   st.scheme = scheme;
+  st.neighbour = neighbour;
+  // Old paired saves have no recorded state for the neighbouring schedule.
+  if(neighbour) st.curState = -1;
   st.routines.push_back(r);
   routines.emplace_back(std::move(st));
   }
 
-void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
+void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbour) {
   if(mobStateIndexBypass) {
     for(auto& i:placedObjects)
-      if(!i->fromNeighbour())
+      if(i->fromNeighbour()==neighbour)
         i->setMobState(scheme,st);
     return;
     }
@@ -470,7 +473,7 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
     for(auto* inter : it->second) {
       if(mobStateProbe != nullptr)
         ++mobStateProbe->interactiveVisits;
-      if(!inter->fromNeighbour())
+      if(inter->fromNeighbour()==neighbour)
         inter->applyMobStateSelf(st);
       }
     }
@@ -485,7 +488,7 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
       break;
     if(mobStateProbe != nullptr)
       ++mobStateProbe->staticVisits;
-    if(!(*staticIt)->fromNeighbour())
+    if((*staticIt)->fromNeighbour()==neighbour)
       (*staticIt)->applyMobStateSelf(st);
     }
   }

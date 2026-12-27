@@ -50,7 +50,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Story in both regions.** [GameSession](../OpenGothic/common/game/gamesession.cpp) dispatches leave and entry hooks as the hero crosses. Both regions share a journal and chapter. Stock replies report the speaker and the chosen script to the quest tracker on all maps. [World](../OpenGothic/common/world/world.cpp) saves the current visit in the starting coordinate frame. See [checks and limits](../reports/engine/2026-10-seamless-world/README.md#regional-stage-7).
 
-- **People in both regions.** With the [paired pass](../reports/engine/2026-10-seamless-world/README.md#regional-stage-6), [startup](../OpenGothic/common/modkit/rpg_world_startup.cpp) runs both populations on one clock. [WayMatrix](../OpenGothic/common/world/waymatrix.cpp) links the road and, when open, the mine. In both modes [NPCs cache four AI state checks](../reports/engine/2026-10-seamless-world/README.md#regional-npc-cost) until a state change, load or rules refresh.
+- **People in both regions.** With the [paired pass](../reports/engine/2026-10-seamless-world/README.md#regional-stage-6), [startup](../OpenGothic/common/modkit/rpg_world_startup.cpp) runs both populations on one clock. It places items from both maps on the first visit and keeps scheduled object states separate by region, even for matching scheme names. [WayMatrix](../OpenGothic/common/world/waymatrix.cpp) links the road and, when open, the mine. In both modes [NPCs cache four AI state checks](../reports/engine/2026-10-seamless-world/README.md#regional-npc-cost) until a state change, load or rules refresh.
 
 - **Objects in both regions.** [WorldRegions](../OpenGothic/common/worldbase.cpp) adds the neighbouring buildings, trees, furniture, doors, movers and placed items to the same view and collision window. Object state survives eviction. See [object lifetime and checks](world-streaming-vobs.md#objects-in-two-regions) and [regional stage 5](../reports/engine/2026-10-seamless-world/README.md#regional-stage-5).
 
@@ -135,6 +135,8 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
 ## Plan and log
+
+2026-12-27 — [PR #2766](https://github.com/kaifaty/GothicAI/pull/2766) enables automatic pairing for compatible content. [Protocol v69](protocol.md#game--server) reports crossings without restarting the server session. The neighbouring region uses collision data for water detection. Current vectors still come from the starting map.
 
 2026-12-26 — The ranged handoff checks the departing archer and requires exactly one impact before Society takes control. The scripted exchange reserves both participants against concurrent far strikes.
 

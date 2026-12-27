@@ -343,7 +343,7 @@ class WorldObjects final {
 
     Interactive*   availableMob(const Npc& pl, std::string_view name);
     MobReservations& mobReservations() { return reservations; }
-    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state);
+    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
 
     void           sendPassivePerc  (Npc& self, Npc& other, Npc* victim, Item* itm, int32_t perc, std::shared_ptr<HeroDeed> deed = {});
     void           sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc);
@@ -863,6 +863,7 @@ class WorldObjects final {
       std::string             scheme;
       std::vector<MobRoutine> routines;
       int32_t                 curState = 0;
+      bool                    neighbour = false;
       int32_t                 stateByTime(gtime t) const;
       void                    save(Serialize& fout);
       void                    load(Serialize& fin);
@@ -1440,7 +1441,7 @@ class WorldObjects final {
     template<class T>
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
-    void             setMobState(std::string_view scheme, int32_t st);
+    void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& pl);
 
     void             tickNear(uint64_t dt);

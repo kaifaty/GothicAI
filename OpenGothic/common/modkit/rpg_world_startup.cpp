@@ -73,6 +73,19 @@ size_t assignRooms(World& world, const WorldDef* wdef, bool neighbour, const Rpg
   return applied;
   }
 
+size_t assignMobRoutines(World& world, const WorldDef* wdef, bool neighbour) {
+  size_t applied = 0;
+  if(wdef != nullptr) {
+    for(const auto& mr : wdef->mobRoutines) {
+      if(mr.name.empty())
+        continue;
+      world.setMobRoutine(gtime(mr.hour, mr.minute), mr.name, mr.state, neighbour);
+      ++applied;
+      }
+    }
+  return applied;
+  }
+
 void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& reg,
                  std::string_view worldName, bool firstTime, StartupFloor* floor,
                  const RpgWorldStartup::FlagReaderFn& readFlag, int32_t currentChapter,
@@ -113,6 +126,20 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
     ++res.killedNpcs;
     };
 
+  auto placementPosition = [&](const std::optional<Vec3f>& p) -> std::optional<Tempest::Vec3> {
+    if(!p || !std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z))
+      return std::nullopt;
+    const Tempest::Vec3 pos{p->x, p->y, p->z};
+    return neighbour ? WorldRegions::neighbour(*neighbour).toLocal(neighbour->toGlobal(pos)) : pos;
+    };
+  auto placementWaypoint = [&](std::string_view waypoint, std::string& scoped) -> std::string_view {
+    if(neighbour && (eqIgnoreCase(waypoint, "START") || eqIgnoreCase(waypoint, "TOT"))) {
+      scoped = std::string(neighbour->world) + (eqIgnoreCase(waypoint, "START") ? "/START" : "/TOT");
+      return scoped;
+      }
+    return waypoint;
+    };
+
   auto spawnNpcInstance = [&](size_t sym,
                               const std::optional<Vec3f>& posOpt,
                               std::string_view waypoint,
@@ -121,16 +148,13 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
       return nullptr;
     // Defer explicit-position spawns until after World::resetPositionToTA(), so position-only
     // spawns in worlds without waypoints/routines are never retired into npcInvalid.
-    if(posOpt.has_value() && std::isfinite(posOpt->x) && std::isfinite(posOpt->y) && std::isfinite(posOpt->z)) {
+    if(const auto pos = placementPosition(posOpt)) {
       std::optional<float> yawOpt;
       if(std::isfinite(yaw) && yaw != 0.f)
         yawOpt = yaw;
-      Tempest::Vec3 pos{posOpt->x, posOpt->y, posOpt->z};
-      if(neighbour)
-        pos = WorldRegions::neighbour(*neighbour).toLocal(neighbour->toGlobal(pos));
       res.deferredSpawns.push_back(DeferredPositionSpawn{
         sym,
-        pos,
+        *pos,
         yawOpt,
         deadRuntimeIds.contains(uint32_t(sym)),
         });
@@ -138,10 +162,7 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
       }
     Npc* spawned = nullptr;
     std::string scoped;
-    if(neighbour && (eqIgnoreCase(waypoint, "START") || eqIgnoreCase(waypoint, "TOT"))) {
-      scoped = std::string(neighbour->world) + (eqIgnoreCase(waypoint, "START") ? "/START" : "/TOT");
-      waypoint = scoped;
-      }
+    waypoint = placementWaypoint(waypoint, scoped);
     if(!waypoint.empty() && world.findPoint(waypoint, false) != nullptr) {
       spawned = world.addNpc(sym, waypoint);
       if(spawned != nullptr) {
@@ -187,7 +208,9 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
     orderedPlacements.reserve(reg.placements().size());
     for(const auto& [id, def] : reg.placements()) {
       (void)id;
-      if(neighbour && (def.kind != "npc" || def.worldId.empty()))
+      if(def.kind != "npc" && def.kind != "item")
+        continue;
+      if(neighbour && def.worldId.empty())
         continue;
       if(!matchesWorld(def.worldId, curStem, isFirstWorld))
         continue;
@@ -233,8 +256,6 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
       const auto& def = *defPtr;
       if(def.disabled)
         continue;
-      if(def.kind != "npc" && def.kind != "item")
-        continue;
       if(def.chapter > 0 && currentChapter < def.chapter)
         continue;
       if(!guildConditionPasses(def.guildCondition, heroGuild))
@@ -253,11 +274,13 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
         const size_t sym = itemArch ? size_t(itemArch->runtimeId) : world.rules().findSymbolIndex(def.archetypeId);
         if(sym == size_t(-1))
           continue;
-        if(def.pos.has_value() && std::isfinite(def.pos->x) && std::isfinite(def.pos->y) && std::isfinite(def.pos->z)) {
-          if(world.addItem(sym, Tempest::Vec3{def.pos->x, def.pos->y, def.pos->z}) != nullptr)
+        if(const auto pos = placementPosition(def.pos)) {
+          if(world.addItem(sym, *pos) != nullptr)
             ++res.spawnedItems;
-          } else if(!def.waypoint.empty() && world.findPoint(def.waypoint, false) != nullptr) {
-          if(world.addItem(sym, def.waypoint) != nullptr)
+          } else {
+          std::string scoped;
+          const auto waypoint = placementWaypoint(def.waypoint, scoped);
+          if(!waypoint.empty() && world.findPoint(waypoint, false) != nullptr && world.addItem(sym, waypoint) != nullptr)
             ++res.spawnedItems;
           }
         }
@@ -276,14 +299,7 @@ void startRegion(WorldStartupResult& res, World& world, const ContentRegistry& r
 
   // 4. Room guild assignments & mob routines (run on every world enter / INIT_*)
   res.appliedRooms += assignRooms(world,wdef,neighbour!=nullptr,readFlag);
-  if(!neighbour && wdef != nullptr) {
-    for(const auto& mr : wdef->mobRoutines) {
-      if(mr.name.empty())
-        continue;
-      world.setMobRoutine(gtime(mr.hour, mr.minute), mr.name, mr.state);
-      ++res.appliedMobs;
-      }
-    }
+  res.appliedMobs += assignMobRoutines(world,wdef,neighbour!=nullptr);
 
   }
 } // namespace
@@ -346,6 +362,11 @@ WorldStartupResult RpgWorldStartup::run(World& world, const ContentRegistry& reg
 void RpgWorldStartup::restoreNeighbourRooms(World& world, const FlagReaderFn& readFlag) {
   const auto& other=WorldRegions::neighbour(*WorldRegions::find(world.name()));
   assignRooms(world,world.contentRegistry().findWorldByFile(other.world),true,readFlag);
+  }
+
+void RpgWorldStartup::restoreNeighbourRoutines(World& world) {
+  const auto& other=WorldRegions::neighbour(*WorldRegions::find(world.name()));
+  assignMobRoutines(world,world.contentRegistry().findWorldByFile(other.world),true);
   }
 
 void RpgWorldStartup::applyOverrides(World& world, WorldStartupResult& result) {

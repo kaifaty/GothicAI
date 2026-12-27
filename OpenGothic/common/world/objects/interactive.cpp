@@ -230,8 +230,6 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
                                          std::to_string(std::lround(at.z));
     }
   world.addInteractive(this);
-  if(fromNeighbour() && (flags & Startup)!=None)
-    resetPositionToTA(-1);
   }
 
 Interactive::~Interactive() = default;

@@ -438,6 +438,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     MobReservations&     mobReservations();
     Interactive*         findInteractive(const Npc& pl);
     void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state);
+    void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
 
     void                 marchInteractives(DbgPainter& p) const;
     void                 marchPoints      (DbgPainter& p) const;

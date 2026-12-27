@@ -390,6 +390,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     wrld->load(fin);
     if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
       modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
+    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-routines").c_str()))
+      modkit::RpgWorldStartup::restoreNeighbourRoutines(*wrld);
     }
 
   Gothic::inst().setLoadingProgress(70);

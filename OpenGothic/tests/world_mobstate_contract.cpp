@@ -204,7 +204,7 @@ struct WorldMobStateContract final {
   static void setResetRoutineBypass(WorldObjects& wo, bool b) noexcept { wo.resetRoutineLookupBypass = b; }
 
   static void callSetMobState(WorldObjects& wo, std::string_view scheme, int32_t st) {
-    wo.setMobState(scheme, st);
+    wo.setMobState(scheme, st, false);
     }
 
   static bool isMobStateIndexDirty(const WorldObjects& wo) noexcept {
@@ -240,6 +240,9 @@ struct WorldMobStateContract final {
   static void poisonScheme(Interactive& mob) {
     mob.cachedScheme = "BENCH";
     }
+
+  static void markNeighbour(Interactive& mob) { mob.neighbourObject = true; }
+  static void tickRoutines(WorldObjects& wo) { wo.tickMobRoutines(); }
 
   static void setStateRaw(Interactive& mob, int32_t st) noexcept {
     mob.use.state = st;
@@ -906,6 +909,20 @@ void testSetMobStateParityAndIndexing(Gothic& gothic) {
   CHECK(iBench->stateId() == 0);
   CHECK(iLamp->setMobState("LAMP", 0) == true); // already at state 0
   CHECK(iLamp->stateId() == 0);
+
+  // The same scheme on opposite sides of a pass has independent schedules.
+  WorldMobStateContract::markNeighbour(iLamp2);
+  world->setMobRoutine(gtime(0, 0), "LAMP", 1, false);
+  world->setMobRoutine(gtime(0, 0), "LAMP", 2, true);
+  WorldMobStateContract::tickRoutines(wobj);
+  CHECK(iLamp->stateId() == 1 && iLamp2.stateId() == 2);
+  for(bool bypass : {false,true}) {
+    BypassGuard bg(wobj, bypass, bypass);
+    WorldMobStateContract::setStateRaw(*iLamp, 0);
+    WorldMobStateContract::setStateRaw(iLamp2, 0);
+    world->resetPositionToTA();
+    CHECK(iLamp->stateId() == 1 && iLamp2.stateId() == 2);
+    }
   }
 
 // 4. WorldObjects::resetPositionToTA() O(R + I) routine lookup parity (empty, small, large, duplicate, empty-key) + save/load.

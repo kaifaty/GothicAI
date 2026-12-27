@@ -374,7 +374,11 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
   }
 
 void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
-  wobj().setMobRoutine(time,scheme,state);
+  setMobRoutine(time,scheme,state,storyInNeighbour);
+  }
+
+void World::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour) {
+  wobj().setMobRoutine(time,scheme,state,neighbour);
   }
 
 void World::marchInteractives(DbgPainter &p) const {

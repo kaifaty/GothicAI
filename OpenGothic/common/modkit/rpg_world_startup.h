@@ -60,6 +60,7 @@ class RpgWorldStartup final {
                                   int32_t heroGuild = 0);
 
     static void restoreNeighbourRooms(World& world, const FlagReaderFn& readFlag);
+    static void restoreNeighbourRoutines(World& world);
     static void applyOverrides(World& world, WorldStartupResult& result);
   };
 
