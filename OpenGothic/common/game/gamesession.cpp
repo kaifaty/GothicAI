@@ -438,6 +438,7 @@ GameSession::~GameSession() {
   }
 
 void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& screen) {
+  wrld->requireSinglePlayer();
   SaveGameHeader hdr;
   hdr.version   = Serialize::Current;
   hdr.name      = name;
@@ -907,6 +908,11 @@ Npc* GameSession::player() {
   return nullptr;
   }
 
+Npc* GameSession::controlledNpc(PlayerId id) const {
+  auto* npc = wrld ? wrld->player(id) : nullptr;
+  return npc && !npc->isDown() && !npc->inTransit() ? npc : nullptr;
+  }
+
 void GameSession::updateListenerPos(const Camera::ListenerPos& lpos) {
   if(sound) {
     sound->setListenerPosition (lpos.pos);
@@ -960,6 +966,14 @@ bool GameSession::tick(uint64_t dt) {
     }
 
   if(!chWorld.zen.empty()) {
+    try {
+      wrld->requireSinglePlayer();
+      }
+    catch(const std::runtime_error& e) {
+      Log::e(e.what());
+      chWorld.zen.clear();
+      return true;
+      }
     for(auto& c:chWorld.zen)
       c = GothicText::asciiLower(c);
     size_t beg = chWorld.zen.rfind('\\');

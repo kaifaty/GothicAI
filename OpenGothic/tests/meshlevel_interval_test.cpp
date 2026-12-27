@@ -91,7 +91,7 @@ StaticMesh makeTestMesh(const std::vector<float>& levelPx, float impostorPx, boo
     mat.foliage.anchor = FoliageWind::AnchorTree;
     }
 
-  std::vector<Resources::Vertex> verts = {
+  std::vector<ResourceTypes::Vertex> verts = {
     {{0.f,   0.f,   0.f}, {0.f, 0.f, 1.f}, {0.f, 0.f}, 0xffffffffu},
     {{100.f, 0.f,   0.f}, {0.f, 0.f, 1.f}, {1.f, 0.f}, 0xffffffffu},
     {{0.f,   100.f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 1.f}, 0xffffffffu},
