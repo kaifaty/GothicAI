@@ -22,8 +22,8 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/UnorderedSet.h>
-#include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Core/StreamOut.h>
+#include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -39,7 +39,6 @@
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
@@ -80,76 +79,6 @@ namespace {
     JPH::BodyLockRead lock;
     const TerrainQueries::Surface* surface;
     };
-
-  bool npcContactCandidate(const JPH::Shape& shape, JPH::Vec3Arg center, const QueryTarget& body,
-                           JPH::Vec3Arg scale, const JPH::Vec3 (&vertices)[3], float contactDistance, JPH::Vec3* outNormal=nullptr) {
-    if(shape.GetSubType()!=JPH::EShapeSubType::Capsule && shape.GetSubType()!=JPH::EShapeSubType::Sphere)
-      return true;
-    struct CapsuleCore {
-      JPH::Vec3 center;
-      float halfHeight;
-      JPH::Vec3 GetSupport(JPH::Vec3Arg direction) const {
-        // Keep the first endpoint on ties, including the zero direction.
-        const bool upper = direction.GetY()>=0.f || direction.LengthSq()<std::numeric_limits<float>::epsilon()*std::numeric_limits<float>::epsilon();
-        return center+JPH::Vec3(0,upper ? halfHeight : -halfHeight,0);
-        }
-      };
-    struct TriangleCore {
-      JPH::Vec3 vertices[3];
-      JPH::Vec3 GetSupport(JPH::Vec3Arg direction) const {
-        // The original mesh's support function kept its first vertex on ties.
-        size_t index = 0;
-        float best = vertices[0].Dot(direction);
-        for(size_t i=1;i<3;++i) {
-          const float projection = vertices[i].Dot(direction);
-          if(projection>best) {
-            index = i;
-            best = projection;
-            }
-          }
-        return vertices[index];
-        }
-      };
-    const auto bodyPosition = JPH::Vec3(body.transform().GetTranslation());
-    const auto offset = (center+bodyPosition)*0.5f;
-    const float halfHeight = shape.GetSubType()==JPH::EShapeSubType::Capsule ?
-                              static_cast<const JPH::CapsuleShape&>(shape).GetHalfHeightOfCylinder() : 0.f;
-    const CapsuleCore capsule{center-offset,halfHeight};
-    TriangleCore triangle;
-    const auto transform = body.transform();
-    const auto translation = bodyPosition-offset;
-    for(size_t i=0;i<3;++i)
-      triangle.vertices[i] = transform.Multiply3x3(scale*vertices[i])+translation;
-    JPH::GJKClosestPoint gjk;
-    auto direction = -JPH::Vec3::sAxisY();
-    JPH::Vec3 pointA,pointB;
-    // Scalar witness interpolation retains small components used by the old
-    // movement query to choose a capsule support endpoint and its distance bound.
-    const float distanceSq = gjk.GetClosestPoints<CapsuleCore,TriangleCore,true>(capsule,triangle,0.001f,contactDistance*contactDistance,direction,pointA,pointB);
-    // The old query forwarded the previous simplex even when its conservative
-    // core-distance bound stopped GJK early. An exact closest-distance query
-    // would accept additional contacts and stop NPCs a frame before that query.
-    if(distanceSq==std::numeric_limits<float>::max()) {
-      JPH::Vec3 simplex[4],pointsA[4],pointsB[4];
-      JPH::uint count = 0;
-      gjk.GetClosestPointsSimplex(simplex,pointsA,pointsB,count);
-      if(count==0)
-        return false;
-      }
-    const float distance = (distanceSq==std::numeric_limits<float>::max() ? direction.Length() : std::sqrt(distanceSq))-shape.GetInnerRadius();
-    const bool accepted = distance<0.f || distance*distance<contactDistance*contactDistance;
-    // The controller also consumed the previous conservative witness direction
-    // for separated contacts. It need not be the exact closest-surface normal.
-    if(accepted && distance>=0.f && outNormal!=nullptr) {
-      const auto axis = -direction;
-      const float lengthSq = (axis.GetX()*axis.GetX()+axis.GetY()*axis.GetY())+axis.GetZ()*axis.GetZ();
-      if(lengthSq>0.f && std::isfinite(lengthSq)) {
-        const float inverseLength = 1.f/std::sqrt(lengthSq);
-        *outNormal = JPH::Vec3(axis.GetX()*inverseLength,axis.GetY()*inverseLength,axis.GetZ()*inverseLength);
-        }
-      }
-    return accepted;
-    }
 
   struct SweepCollector final : JPH::CastShapeCollector {
     explicit SweepCollector(JPH::Vec3Arg direction):direction(direction) {}
@@ -1393,7 +1322,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     return result;
   JPH::RRayCast ray(origin,direction);
   JPH::RayCastSettings settings;
-  settings.mTriangleEdgeTolerance = 1.0e-4f;
+  settings.mTriangleEdgeTolerance = PhysicVbo::rayEdgeTolerance;
   settings.SetBackFaceMode(backfaces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces);
   QueryLayerFilter filter(mask);
   QueryBroadPhaseFilter broadFilter(mask);
@@ -1444,9 +1373,8 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     value.normal = Tempest::Vec3(normal.GetX(),normal.GetY(),normal.GetZ());
     if(value.body!=nullptr && value.body->mesh!=nullptr) {
       const auto* mesh = value.body->mesh;
-      auto triangle = Physics::triangleData(*body.shape(),hit.mSubShapeID2);
-      const bool duplicates = mesh->hasRayDuplicates(triangle);
-      if(inspectEdge || duplicates || all==nullptr) {
+      const auto triangle = mesh->resolveRayTriangle(Physics::triangleData(*body.shape(),hit.mSubShapeID2));
+      if(inspectEdge || all==nullptr) {
         const auto inverse = body.transform().InversedRotationTranslation();
         const auto localFrom = JPH::Vec3(inverse*origin)/value.body->scale;
         const auto localTo = JPH::Vec3(inverse*end)/value.body->scale;
@@ -1460,15 +1388,10 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
           edge.triangle = triangle;
           edge.chunked = !body.surface && body.lock.GetBody().GetEnhancedInternalEdgeRemoval();
           }
-        if(duplicates) {
-          // Coincident faces can carry different Gothic materials. Quantization
-          // can reverse their fraction order; resolve their source metadata.
-          triangle = mesh->resolveRayTriangle(triangle,localFrom,localTo,backfaces);
-          }
         if(all==nullptr) {
           // Quantized floor heights change the game's slope and movement inputs.
           // Refine the selected native face from its original source plane.
-          // Identity terrain also exports that plane's original scalar normal;
+          // Identity terrain also exports that plane's source normal;
           // all-hit queries retain their native normals and fraction ordering.
           const float fraction = mesh->rayTriangleFraction(triangle,localFrom,localTo,backfaces);
           if(fraction<1.f) {
@@ -1530,7 +1453,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
         for(const auto& hit:candidates.mHits) {
           if(hit.mBodyID!=closest.mBodyID)
             continue;
-          const auto candidate = Physics::triangleData(*edge.shape.mShape,hit.mSubShapeID2);
+          const auto candidate = edge.mesh->resolveRayTriangle(Physics::triangleData(*edge.shape.mShape,hit.mSubShapeID2));
           JPH::Vec3 vertices[3];
           if(!edge.mesh->triangleVertices(candidate,vertices))
             continue;
@@ -1595,7 +1518,7 @@ size_t CollisionWorld::rayCastFractions(const Tempest::Vec3& from, const Tempest
       }
     } collector(out);
   JPH::RayCastSettings settings;
-  settings.mTriangleEdgeTolerance = 1.0e-4f;
+  settings.mTriangleEdgeTolerance = PhysicVbo::rayEdgeTolerance;
   settings.SetBackFaceMode(backfaces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces);
   const auto& narrow = impl->readOnlyQueries ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
   narrow.CastRay(JPH::RRayCast(origin,direction),settings,collector,QueryBroadPhaseFilter(mask),QueryLayerFilter(mask));
@@ -1645,7 +1568,7 @@ bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy,
     }
   JPH::RRayCast ray(origin,direction);
   JPH::RayCastSettings settings;
-  settings.mTriangleEdgeTolerance = 1.0e-4f;
+  settings.mTriangleEdgeTolerance = PhysicVbo::rayEdgeTolerance;
   settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
   QueryLayerFilter filter(mask);
   QueryBroadPhaseFilter broadFilter(mask);
@@ -1912,14 +1835,7 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   JPH::CollideShapeSettings settings;
   settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
   settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
-  const auto bounds = shape->GetLocalBounds();
-  const float disc = angularMotionDisc(*shape);
-  const float radius = shape->GetInnerRadius();
-  // The old contact callback also received separated contacts: its final GJK
-  // distance bound included the capsule radius and relative breaking threshold.
-  // Keep that query tolerance without changing the physical capsule.
-  settings.mMaxSeparationDistance = npcContactDistance(radius,disc);
-  PhysicsDemand::Query query(demand,"capsule",center,center,(radius+settings.mMaxSeparationDistance)*100.f);
+  PhysicsDemand::Query query(demand,"capsule",center,center,shape->GetInnerRadius()*100.f);
   JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
   QueryLayerFilter filter(npcContactLayers);
   QueryBroadPhaseFilter broadFilter(npcContactLayers);
@@ -1932,7 +1848,7 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   const auto pose=JPH::RMat44::sTranslation(position);
   if(terrain) {
     const auto box=shape->GetWorldSpaceBounds(pose,JPH::Vec3::sOne());
-    terrain->requireReady(toCentimeters(box.mMin),toCentimeters(box.mMax),settings.mMaxSeparationDistance*100.f);
+    terrain->requireReady(toCentimeters(box.mMin),toCentimeters(box.mMax));
     JPH::IgnoreMultipleBodiesFilter omit;
     terrain->exclude(omit);
     if(terrain->land().body)
@@ -1942,49 +1858,16 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
     narrow.CollideShape(shape,JPH::Vec3::sOne(),pose,settings,position,collector,broadFilter,filter);
     }
   auto sum = JPH::Vec3::sZero();
-  bool hasSourceWitnessNormal = false;
   size_t count = 0;
   Interactive* hitVob = nullptr;
   for(const auto& hit:collector.mHits) {
+    if(hit.mPenetrationDepth<=0.f)
+      continue;
     QueryTarget native(lockIface,hit.mBodyID2,terrain ? &terrain->land() : nullptr);
     if(!native.valid())
       continue;
-    // The animation controller collides with the actual corpse surface. The
-    // legacy positive-gap compatibility rule applies only to the old world.
-    if(native.category()==DynamicWorld::C_Ragdoll && hit.mPenetrationDepth<=0.f)
-      continue;
     auto* body = native.object();
-    const auto* baseShape = body==nullptr ? native.shape() : body->baseShape.GetPtr();
-    const float contactDistance = npcContactDistance(radius,std::min(disc,angularMotionDisc(*baseShape)));
-    if(-hit.mPenetrationDepth>=contactDistance)
-      continue;
-    auto contactNormal = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
-    if(body!=nullptr && body->mesh!=nullptr) {
-      JPH::Vec3 vertices[3];
-      const auto triangle = Physics::triangleData(*native.shape(),hit.mSubShapeID2);
-      if(!body->mesh->triangleVertices(triangle,vertices))
-        continue;
-      JPH::AABox triangleBounds;
-      for(const auto& vertex:vertices)
-        triangleBounds.Encapsulate(vertex);
-      // HumShape ignored the transform basis when building its mesh-local AABB.
-      // Bullet's inverse transposed the supplied basis, including its scale.
-      // Preserve this original candidate box before accepting proximity hits;
-      // Jolt's separation tolerance expands both broad and triangle queries.
-      const auto inverse = native.transform().InversedRotationTranslation();
-      const auto localCenter = body->scale*JPH::Vec3(inverse*position);
-      if(!triangleBounds.Overlaps(JPH::AABox(localCenter+bounds.mMin,localCenter+bounds.mMax)))
-        continue;
-      if(hit.mPenetrationDepth<0.f) {
-        auto sourceNormal = JPH::Vec3::sZero();
-        if(!npcContactCandidate(*shape,position,native,body->scale,vertices,contactDistance,&sourceNormal))
-          continue;
-        if(!sourceNormal.IsNearZero()) {
-          contactNormal = sourceNormal;
-          hasSourceWitnessNormal = true;
-          }
-        }
-      }
+    const auto contactNormal = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
     if(contact && native.category()!=DynamicWorld::C_Ragdoll) {
       const auto point=position+hit.mContactPointOn2;
       contact(body,{contactNormal.GetX(),contactNormal.GetY(),contactNormal.GetZ()},toCentimeters(point),
@@ -1997,13 +1880,8 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
     }
   if(count==0)
     return false;
-  if(hasSourceWitnessNormal) {
-    normal = Tempest::Vec3::normalize(Tempest::Vec3(sum.GetX(),sum.GetY(),sum.GetZ()));
-    }
-  else {
-    sum = sum.NormalizedOr(JPH::Vec3::sZero());
-    normal = Tempest::Vec3(sum.GetX(),sum.GetY(),sum.GetZ());
-    }
+  sum = sum.NormalizedOr(JPH::Vec3::sZero());
+  normal = Tempest::Vec3(sum.GetX(),sum.GetY(),sum.GetZ());
   vob = hitVob;
   return true;
   }
@@ -2100,7 +1978,7 @@ void CollisionWorld::recoverTunneledItems() {
     bool ShouldCollideLocked(const JPH::Body& body) const override { return body.IsStatic(); }
     } staticBodies;
   JPH::RayCastSettings settings;
-  settings.mTriangleEdgeTolerance=1.0e-4f;
+  settings.mTriangleEdgeTolerance = PhysicVbo::rayEdgeTolerance;
   settings.SetBackFaceMode(JPH::EBackFaceMode::CollideWithBackFaces);
   size_t rays=0;
   itemSweepCursor%=itemSweeps.size();

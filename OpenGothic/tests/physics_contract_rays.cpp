@@ -146,73 +146,58 @@ namespace PhysicsContract {
     requireNear(mirrored.hit.mContactPointOn2.GetZ(),-29.f,.00001f,"converted contact must preserve rotated world Z");
     }
 
-  // These 12 original terrain faces reproduce all 107 logged Bullet normals.
-  // Source log values used %.9g, which round-trip to the exact binary32 bits.
   void testSourceTerrainNormals() {
-    struct Fixture {
-      JPH::Vec3 vertices[3];
-      uint32_t expected[3];
-      };
-    const Fixture fixtures[] = {
-      { { {88.6986008f,5.17765617f,121.866676f},
-          {91.4136581f,2.34256101f,112.210762f},
-          {86.9217529f,5.54688644f,119.338539f} },
-        { 0x3ece733du,0x3f67077eu,0xbe1b3b85u } }, // original source triangle 243603
-      { { {86.9217529f,5.54688644f,119.338539f},
-          {83.5601044f,7.12607956f,127.19075f},
-          {88.6986008f,5.17765617f,121.866676f} },
-        { 0x3e95ea55u,0x3f743014u,0xbd882751u } }, // original source triangle 243690
-      { { {83.5601044f,7.12607956f,127.19075f},
-          {86.9217529f,5.54688644f,119.338539f},
-          {81.0413666f,7.49531031f,124.353905f} },
-        { 0x3e78f42au,0x3f773e8au,0xbdb8a232u } }, // original source triangle 243717
-      { { {86.9217529f,5.54688644f,119.338539f},
-          {91.4136581f,2.34256101f,112.210762f},
-          {86.245079f,5.06495762f,118.298805f} },
-        { 0xbc2262c0u,0x3f68e0a7u,0xbed49493u } }, // original source triangle 243511
-      { { {80.3646851f,7.01338053f,123.314186f},
-          {86.9217529f,5.54688644f,119.338539f},
-          {86.245079f,5.06495762f,118.298805f} },
-        { 0xbd1a570cu,0x3f6a6f8cu,0xbeccc585u } }, // original source triangle 243513
-      { { {86.245079f,3.88401794f,118.298828f},
-          {79.8359985f,4.35840225f,123.528473f},
-          {80.3646851f,5.83244085f,123.314186f} },
-        { 0xbf1f942bu,0x3de37085u,0xbf4625b5u } }, // original source triangle 50088
-      { { {79.8359985f,4.35840225f,123.528473f},
-          {86.245079f,3.88401794f,118.298828f},
-          {83.1608734f,3.53122926f,116.41391f} },
-        { 0xbd08c995u,0x3f7da809u,0xbe05f250u } }, // original source triangle 243510
-      { { {86.9217529f,5.54688644f,119.338539f},
-          {80.3646851f,7.01338053f,123.314186f},
-          {81.0413666f,7.49531031f,124.353905f} },
-        { 0xbd1a59e8u,0x3f6a6f6du,0xbeccc606u } }, // original source triangle 243512
-      { { {79.8359985f,4.35840225f,123.528473f},
-          {83.1608734f,3.53122926f,116.41391f},
-          {78.0155869f,3.55711174f,116.974243f} },
-        { 0xbc02ca6au,0x3f7e2aefu,0xbdf40bdeu } }, // original source triangle 243504
-      { { {83.1608734f,3.53122926f,116.41391f},
-          {83.4825745f,3.9189806f,108.036804f},
-          {78.0155869f,3.55711174f,116.974243f} },
-        { 0x3c258252u,0x3f7fb563u,0x3d3ef6feu } }, // original source triangle 243502
-      { { {78.0155869f,3.55711174f,116.974243f},
-          {72.7686081f,1.26712513f,120.608086f},
-          {72.7628021f,4.55114794f,122.417816f} },
-        { 0xbf21fc20u,0x3ebee96du,0xbf2dbd0eu } }, // original source triangle 50059
-      { { {72.7628021f,4.55114794f,122.417816f},
-          {79.8359985f,4.35840225f,123.528473f},
-          {78.0155869f,3.55711174f,116.974243f} },
-        { 0x3d44e327u,0x3f7d615au,0xbe099467u } }, // original source triangle 243531
+    // Original terrain faces from the slope traversal.
+    const JPH::Vec3 fixtures[][3] = {
+      { {88.6986008f,5.17765617f,121.866676f},
+        {91.4136581f,2.34256101f,112.210762f},
+        {86.9217529f,5.54688644f,119.338539f} }, // original source triangle 243603
+      { {86.9217529f,5.54688644f,119.338539f},
+        {83.5601044f,7.12607956f,127.19075f},
+        {88.6986008f,5.17765617f,121.866676f} }, // original source triangle 243690
+      { {83.5601044f,7.12607956f,127.19075f},
+        {86.9217529f,5.54688644f,119.338539f},
+        {81.0413666f,7.49531031f,124.353905f} }, // original source triangle 243717
+      { {86.9217529f,5.54688644f,119.338539f},
+        {91.4136581f,2.34256101f,112.210762f},
+        {86.245079f,5.06495762f,118.298805f} }, // original source triangle 243511
+      { {80.3646851f,7.01338053f,123.314186f},
+        {86.9217529f,5.54688644f,119.338539f},
+        {86.245079f,5.06495762f,118.298805f} }, // original source triangle 243513
+      { {86.245079f,3.88401794f,118.298828f},
+        {79.8359985f,4.35840225f,123.528473f},
+        {80.3646851f,5.83244085f,123.314186f} }, // original source triangle 50088
+      { {79.8359985f,4.35840225f,123.528473f},
+        {86.245079f,3.88401794f,118.298828f},
+        {83.1608734f,3.53122926f,116.41391f} }, // original source triangle 243510
+      { {86.9217529f,5.54688644f,119.338539f},
+        {80.3646851f,7.01338053f,123.314186f},
+        {81.0413666f,7.49531031f,124.353905f} }, // original source triangle 243512
+      { {79.8359985f,4.35840225f,123.528473f},
+        {83.1608734f,3.53122926f,116.41391f},
+        {78.0155869f,3.55711174f,116.974243f} }, // original source triangle 243504
+      { {83.1608734f,3.53122926f,116.41391f},
+        {83.4825745f,3.9189806f,108.036804f},
+        {78.0155869f,3.55711174f,116.974243f} }, // original source triangle 243502
+      { {78.0155869f,3.55711174f,116.974243f},
+        {72.7686081f,1.26712513f,120.608086f},
+        {72.7628021f,4.55114794f,122.417816f} }, // original source triangle 50059
+      { {72.7628021f,4.55114794f,122.417816f},
+        {79.8359985f,4.35840225f,123.528473f},
+        {78.0155869f,3.55711174f,116.974243f} }, // original source triangle 243531
       };
     const std::vector<uint32_t> indices = {0,2,1}; // addIndex preserves Gothic winding by swapping 1/2.
     for(const auto& fixture:fixtures) {
-      const std::vector<JPH::Vec3> vertices(fixture.vertices,fixture.vertices+3);
+      const std::vector<JPH::Vec3> vertices(fixture,fixture+3);
       PhysicVbo mesh(&vertices);
       mesh.addIndex(indices,0,3,asset::MaterialGroup::STONE);
       JPH::Vec3 normal;
       require(mesh.rayTriangleNormal(0,normal),"source terrain normal must be finite and nonzero");
+      const JPH::DVec3 v0(fixture[0]);
+      const auto expected = (JPH::DVec3(fixture[1])-v0).Cross(JPH::DVec3(fixture[2])-v0).Normalized();
       for(JPH::uint axis=0;axis<3;++axis)
-        require(std::bit_cast<uint32_t>(normal[axis])==fixture.expected[axis],
-                "source terrain normal must retain original Bullet float bits");
+        requireNear(normal[axis],float(expected[axis]),1.e-6f,
+                    "terrain slope and winding must match the uncompressed source plane");
       require(!mesh.rayTriangleNormal(1,normal),"invalid source triangle must retain the native normal");
       }
 
@@ -302,18 +287,18 @@ namespace PhysicsContract {
     mesh.Get()->CastRay(ray,exactSettings,JPH::SubShapeIDCreator(),exact);
     require(!exact.HadHit(),"native default mesh rays must retain the exact triangle edge test");
 
-    JPH::RayCastSettings compatibleSettings;
-    compatibleSettings.mTriangleEdgeTolerance = 1.0e-4f;
-    JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> compatible;
-    mesh.Get()->CastRay(ray,compatibleSettings,JPH::SubShapeIDCreator(),compatible);
-    require(compatible.HadHit(),"mesh edge tolerance must reach triangles beyond their BVH leaf bounds");
-    requireNear(compatible.mHit.mFraction,.5f,.000001f,"tolerant native mesh ray must hit the triangle plane");
+    JPH::RayCastSettings tolerantSettings;
+    tolerantSettings.mTriangleEdgeTolerance = 1.0e-4f;
+    JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> tolerant;
+    mesh.Get()->CastRay(ray,tolerantSettings,JPH::SubShapeIDCreator(),tolerant);
+    require(tolerant.HadHit(),"mesh edge tolerance must reach triangles beyond their BVH leaf bounds");
+    requireNear(tolerant.mHit.mFraction,.5f,.000001f,"tolerant native mesh ray must hit the triangle plane");
 
     const auto gameHit = world.rayCast(CollisionWorld::toCentimeters(ray.mOrigin),
                                      CollisionWorld::toCentimeters(ray.GetPointOnRay(1)),landscapeMask);
     require(gameHit.hasHit && gameHit.body==body.get(),
-            "game mesh rays must opt into the previous backend's edge tolerance");
-    requireNear(gameHit.point.y,0,.001f,"compatible game mesh ray must report the triangle plane");
+            "game mesh rays must cover small gaps at triangle seams");
+    requireNear(gameHit.point.y,0,.001f,"tolerant game mesh ray must report the triangle plane");
     require(!world.rayCast({-.02f,100,50},{-.02f,-100,50},landscapeMask).hasHit,
             "game mesh edge tolerance must reject points beyond its barycentric allowance");
     {
@@ -358,9 +343,8 @@ namespace PhysicsContract {
 
   void testCoincidentMaterials() {
     CollisionWorld world;
-    // Two pairs of cyclic copies from the original city mesh. Their float plane
-    // fractions prefer wood for the first ray and stone for the second; a fixed
-    // material or source-order preference therefore cannot preserve both cases.
+    // Two pairs of cyclic copies from the original city mesh. Materials and
+    // sectors must agree for either native hit, independent of ray direction.
     const std::vector<JPH::Vec3> vertices = {
       CollisionWorld::toMeters({6181.77686f,1425.00293f,8387.23633f}),
       CollisionWorld::toMeters({6415.78125f,1242.17615f,8519.63574f}),
@@ -380,28 +364,35 @@ namespace PhysicsContract {
                                  {3314.40405f,1255.13806f,5864.34229f}};
     const Tempest::Vec3 to[] = {{5786.84668f,1274.92175f,11801.4824f},
                                {65382.3594f,2494.34717f,376.108551f}};
-    const uint32_t expected[] = {0,3};
     for(size_t i=0;i<2;++i) {
       require(mesh.hasRayDuplicates(uint32_t(i)) && mesh.hasRayDuplicates(uint32_t(i+2)),
               "cyclic faces must retain their original triangle IDs and duplicate groups");
       for(const auto triangle:{uint32_t(i),uint32_t(i+2)})
-        require(mesh.resolveRayTriangle(triangle,CollisionWorld::toMeters(from[i]),
-                                        CollisionWorld::toMeters(to[i]))==expected[i],
-                "coincident ray metadata must use original float plane fractions");
+        require(mesh.resolveRayTriangle(triangle)==i,
+                "coincident metadata must follow source segment order");
       const auto hit = world.rayCast(from[i],to[i],landscapeMask);
       require(hit.hasHit && hit.body==body.get(),"coincident material ray must hit its native mesh");
-      require(hit.material==mesh.materialId(expected[i]),"game rays must resolve coincident face materials");
-      require(hit.sector!=nullptr && std::string(hit.sector)==mesh.sectorName(expected[i]),
+      require(hit.material==mesh.materialId(i),"game rays must resolve coincident face materials");
+      require(hit.sector!=nullptr && std::string(hit.sector)==mesh.sectorName(i),
               "game rays must resolve coincident face sectors with their materials");
       }
     require(mesh.materialId(0)==asset::MaterialGroup::WOOD && mesh.materialId(2)==asset::MaterialGroup::STONE,
             "non-ray callers must retain each original triangle's material");
+
+    PhysicVbo reversed(&vertices);
+    reversed.addIndex(stone,0,stone.size(),asset::MaterialGroup::STONE,"stone-face");
+    reversed.addIndex(wood,0,wood.size(),asset::MaterialGroup::WOOD,"wood-face");
+    reversed.addIndex({0,1,2},0,3,asset::MaterialGroup::METAL,"back-face");
+    require(reversed.materialId(reversed.resolveRayTriangle(2))==asset::MaterialGroup::STONE,
+            "source order must take precedence over material type");
+    require(!reversed.hasRayDuplicates(4) && reversed.resolveRayTriangle(4)==4,
+            "opposite winding must keep its own ray metadata");
     }
 
   void testSharedRayEdge() {
     CollisionWorld world;
-    // Original city faces from ray 97350 share an edge. Compressed vertices put
-    // the wood face first, while the original planes put the stone face first.
+    // City ray 97350 hits wood just inside the shared edge. Both faces
+    // are within the edge tolerance, so compare uncompressed plane depths.
     const std::vector<JPH::Vec3> vertices = {
       {652.533203f,44.7002907f,149.346542f},
       {653.475281f,44.2155151f,154.1633f},
@@ -410,7 +401,7 @@ namespace PhysicsContract {
       };
     PhysicVbo mesh(&vertices);
     mesh.addIndex({0,2,1},0,3,asset::MaterialGroup::WOOD,"first-native-face");
-    mesh.addIndex({2,0,3},0,3,asset::MaterialGroup::STONE,"first-original-face");
+    mesh.addIndex({2,0,3},0,3,asset::MaterialGroup::STONE,"stone-face");
     auto body = world.addCollisionBody(mesh.shape(),at(0,0,0),.75f,
                                        DynamicWorld::C_Landscape,false,false,&mesh);
     const Tempest::Vec3 from(64818.9414f,4486.26904f,15276.9766f);
@@ -421,19 +412,28 @@ namespace PhysicsContract {
     require(all[0].material==asset::MaterialGroup::WOOD && all[1].material==asset::MaterialGroup::STONE &&
             all[0].fraction<all[1].fraction && first.fraction==all[0].fraction,
             "all-hit queries must preserve native fraction ordering at shared edges");
+    const JPH::DVec3 origin(CollisionWorld::toMeters(from));
+    const auto direction = JPH::DVec3(CollisionWorld::toMeters(to))-origin;
+    const JPH::DVec3 v0(vertices[0]), v2(vertices[2]);
+    const auto wood = (JPH::DVec3(vertices[1])-v0).Cross(v2-v0);
+    const auto stone = (JPH::DVec3(vertices[3])-v2).Cross(v0-v2);
+    const auto fraction = wood.Dot(v0-origin)/wood.Dot(direction);
+    require(fraction<stone.Dot(v2-origin)/stone.Dot(direction),"wood must be the nearer source plane");
     const auto closest = world.rayCast(from,to,landscapeMask);
-    require(closest.hasHit && closest.body==body.get() && closest.material==asset::MaterialGroup::STONE,
+    require(closest.hasHit && closest.body==body.get() && closest.material==asset::MaterialGroup::WOOD,
             "closest shared-edge ray must choose the valid nearest original plane");
-    require(std::string(closest.sector)=="first-original-face",
+    require(closest.sector!=nullptr && std::string(closest.sector)=="first-native-face",
             "shared-edge correction must keep the chosen native face's metadata");
-    requireNear(closest.fraction,.108205222f,.00000001f,
+    requireNear(closest.fraction,float(fraction),1.e-7f,
                 "closest mesh rays must export the chosen original plane fraction");
-    requireNear(closest.normal.x,all[1].normal.x,.000001f,"shared-edge correction must retain the chosen native normal x");
-    requireNear(closest.normal.y,all[1].normal.y,.000001f,"shared-edge correction must retain the chosen native normal y");
-    requireNear(closest.normal.z,all[1].normal.z,.000001f,"shared-edge correction must retain the chosen native normal z");
-    requireNear(closest.point.x,65236.3203f,.005f,"closest mesh rays must export the source-plane point x");
-    requireNear(closest.point.y,4544.90479f,.001f,"closest mesh rays must export the source-plane point y");
-    requireNear(closest.point.z,14969.8701f,.005f,"closest mesh rays must export the source-plane point z");
+    const auto unit = wood.Normalized();
+    requireNear(closest.normal.x,float(unit.GetX()),.000001f,"shared-edge normal x");
+    requireNear(closest.normal.y,float(unit.GetY()),.000001f,"shared-edge normal y");
+    requireNear(closest.normal.z,float(unit.GetZ()),.000001f,"shared-edge normal z");
+    const auto point = (origin+direction*fraction)*100.;
+    requireNear(closest.point.x,float(point.GetX()),.005f,"closest mesh rays must export the source-plane point x");
+    requireNear(closest.point.y,float(point.GetY()),.001f,"closest mesh rays must export the source-plane point y");
+    requireNear(closest.point.z,float(point.GetZ()),.005f,"closest mesh rays must export the source-plane point z");
 
     // A ray through the first face's interior must keep its ordinary closest hit.
     const auto center = (vertices[0]+vertices[1]+vertices[2])/3.f;
@@ -442,6 +442,26 @@ namespace PhysicsContract {
                                        CollisionWorld::toCentimeters(center-normal),landscapeMask);
     require(interior.hasHit && interior.material==asset::MaterialGroup::WOOD,
             "interior mesh rays must retain their closest native face");
+
+    // Spanning 250 m moves the shared edge from x=0 to x=47 micrometres
+    // in the 21-bit mesh. The ray is on opposite sides before and after packing.
+    const std::vector<JPH::Vec3> ridge = {
+      {0,0,-1},{0,0,1},{1,1,0},{-1,1,0},{248,0,0},{249,0,0},{248,0,1},
+      };
+    PhysicVbo packed(&ridge);
+    packed.addIndex({0,2,1},0,3,asset::MaterialGroup::WOOD,"right");
+    packed.addIndex({1,3,0,4,5,6},0,6,asset::MaterialGroup::STONE,"left");
+    auto seam = world.addCollisionBody(packed.shape(),at(0,0,0),.75f,
+                                       DynamicWorld::C_Object,false,false,&packed);
+    const Tempest::Vec3 above(.002f,100,0), below(.002f,-100,0);
+    all.clear();
+    const auto compressed = world.rayCast(above,below,objectMask,false,&all);
+    require(all.size()==2 && compressed.material==asset::MaterialGroup::STONE,
+            "compressed edge must expose the reversed hit order");
+    const auto corrected = world.rayCast(above,below,objectMask);
+    require(corrected.body==seam.get() && corrected.material==asset::MaterialGroup::WOOD &&
+            corrected.sector!=nullptr && std::string(corrected.sector)=="right",
+            "source-plane refinement must recover the right face and its sector");
     }
 
   void testOriginalFloorProjection() {

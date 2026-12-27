@@ -5,8 +5,6 @@
 #pragma once
 
 #include <Jolt/Core/NonCopyable.h>
-#include <cmath>
-#include <type_traits>
 #include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Geometry/ConvexSupport.h>
 
@@ -93,87 +91,6 @@ private:
 #endif
 		return false;
 	}
-
-	// Reconstruct the selected feature's axis from scalar witness interpolation.
-	// This preserves tiny components that a precise Minkowski projection can round
-	// to zero, changing the next equally valid capsule support endpoint.
-	bool CalculateScalarWitnessAxis(bool inReverseFace, bool inTriangleEdge, float inPreviousDistanceSq,
-		Vec3 &outAxis, float &outDistanceSq, Vec3 &outPointA, Vec3 &outPointB) const
-	{
-		if (mNumPoints < 1 || mNumPoints > 3)
-			return false;
-		auto scalarDot = [](Vec3Arg a,Vec3Arg b) {
-		  return (a.GetX()*b.GetX()+a.GetY()*b.GetY())+a.GetZ()*b.GetZ();
-		  };
-		Vec3 witnessA = mP[0],witnessB = mQ[0];
-		bool validWitness = true;
-		if(mNumPoints==1) {
-		  witnessA = mP[0];
-		  witnessB = mQ[0];
-		  }
-		else if(mNumPoints==2) {
-		  const auto edge = mY[1]-mY[0];
-		  const float denominator = scalarDot(edge,edge);
-		  validWitness = denominator>0.f && std::isfinite(denominator);
-		  if(validWitness) {
-		    const float t = Clamp(scalarDot(-mY[0],edge)/denominator,0.f,1.f);
-		    validWitness = std::isfinite(t);
-		    if(inTriangleEdge) {
-		      // Preserve triangle witness interpolation when reducing to an edge;
-		      // the omitted third weight is zero, with finite support coordinates.
-		      witnessA = mP[0]*(1.f-t)+mP[1]*t;
-		      witnessB = mQ[0]*(1.f-t)+mQ[1]*t;
-		      }
-		    else {
-		      witnessA = mP[0]+t*(mP[1]-mP[0]);
-		      witnessB = mQ[0]+t*(mQ[1]-mQ[0]);
-		      }
-		    }
-		  }
-		else {
-		  const int ib = inReverseFace ? 2 : 1,ic = inReverseFace ? 1 : 2;
-		  const auto ab = mY[ib]-mY[0];
-		  const auto ac = mY[ic]-mY[0];
-		  const float d1 = scalarDot(ab,-mY[0]);
-		  const float d2 = scalarDot(ac,-mY[0]);
-		  const float d3 = scalarDot(ab,-mY[ib]);
-		  const float d4 = scalarDot(ac,-mY[ib]);
-		  const float d5 = scalarDot(ab,-mY[ic]);
-		  const float d6 = scalarDot(ac,-mY[ic]);
-		  const float va = d3*d6-d5*d4;
-		  const float vb = d5*d2-d1*d6;
-		  const float vc = d1*d4-d3*d2;
-		  const float area = va+vb+vc;
-		  validWitness = area>0.f && std::isfinite(area);
-		  if(validWitness) {
-		    const float denominator = 1.f/area;
-		    const float v = vb*denominator;
-		    const float w = vc*denominator;
-		    const float u = 1.f-v-w;
-		    validWitness = std::isfinite(u) && std::isfinite(v) && std::isfinite(w) && u>=0.f && v>=0.f && w>=0.f;
-		    witnessA = inReverseFace ? (mP[0]*u+mP[1]*w)+mP[2]*v : (mP[0]*u+mP[1]*v)+mP[2]*w;
-		    witnessB = inReverseFace ? (mQ[0]*u+mQ[1]*w)+mQ[2]*v : (mQ[0]*u+mQ[1]*v)+mQ[2]*w;
-		    }
-		  }
-		const auto witnessAxis = witnessA-witnessB;
-		const float witnessLengthSq = witnessAxis.LengthSq();
-		if(validWitness && std::isfinite(witnessLengthSq) && witnessLengthSq<=inPreviousDistanceSq) {
-		  outAxis = witnessAxis;
-		  outDistanceSq = witnessLengthSq;
-		  outPointA = witnessA;
-		  outPointB = witnessB;
-		  return true;
-		  }
-		return false;
-	}
-
-	struct ScalarWitnessState
-	{
-		Vec3 mPointA = Vec3::sZero();
-		Vec3 mPointB = Vec3::sZero();
-		bool mValid = false;
-	};
-	struct NoScalarWitnessState {};
 
 	// Get max(|Y_0|^2 .. |Y_n|^2)
 	float		GetMaxYLengthSq() const
@@ -395,8 +312,6 @@ public:
 	/// @param inA The convex object A, must support the GetSupport(Vec3) function.
 	/// @param inB The convex object B, must support the GetSupport(Vec3) function.
 	///	@param inTolerance The minimal distance between A and B before the objects are considered colliding and processing is terminated.
-	/// @tparam UseScalarWitness Reconstruct the separation axis and finite result points using scalar witness arithmetic.
-	///	The default retains the native closest-feature projection.
 	///	@param inMaxDistSq The maximum squared distance between A and B before the objects are considered infinitely far away and processing is terminated.
 	///	@param ioV Initial guess for the separating axis. Start with any non-zero vector if you don't know.
 	///		If return value is 0, ioV = (0, 0, 0).
@@ -408,7 +323,7 @@ public:
 	///		If the return value is FLT_MAX the points are invalid.
 	///
 	///	@return The squared distance between A and B or FLT_MAX when they are further away than inMaxDistSq.
-	template <typename A, typename B, bool UseScalarWitness = false>
+	template <typename A, typename B>
 	float		GetClosestPoints(const A &inA, const B &inB, float inTolerance, float inMaxDistSq, Vec3 &ioV, Vec3 &outPointA, Vec3 &outPointB)
 	{
 		float tolerance_sq = Square(inTolerance);
@@ -434,7 +349,6 @@ public:
 
 		// Previous length^2 of v
 		float prev_v_len_sq = FLT_MAX;
-		[[maybe_unused]] std::conditional_t<UseScalarWitness, ScalarWitnessState, NoScalarWitnessState> scalarWitness;
 
 		for (;;)
 		{
@@ -502,21 +416,13 @@ public:
 #ifdef JPH_GJK_DEBUG
 				Trace("Full simplex");
 #endif
-				if constexpr (UseScalarWitness)
-					scalarWitness.mValid = false;
 				ioV = Vec3::sZero();
 				v_len_sq = 0.0f;
 				break;
 			}
 
 			// Update the points of the simplex
-			[[maybe_unused]] const bool reverseWitnessFace = UseScalarWitness && mNumPoints == 4 && (set == 0b1110 || set == 0b1011);
-			[[maybe_unused]] const bool triangleEdgeWitness = UseScalarWitness && mNumPoints == 3 && (set == 0b0011 || set == 0b0101 || set == 0b0110);
 			UpdatePointSetYPQ(set);
-			if constexpr (UseScalarWitness)
-				scalarWitness.mValid = CalculateScalarWitnessAxis(reverseWitnessFace, triangleEdgeWitness, prev_v_len_sq,
-					ioV, v_len_sq, scalarWitness.mPointA, scalarWitness.mPointB);
-
 
 			// If v is very close to zero, we consider this a collision
 			if (v_len_sq <= tolerance_sq)
@@ -564,18 +470,7 @@ public:
 		}
 
 		// Get the closest points
-		if constexpr (UseScalarWitness)
-		{
-			if (scalarWitness.mValid)
-			{
-				outPointA = scalarWitness.mPointA;
-				outPointB = scalarWitness.mPointB;
-			}
-			else
-				CalculatePointAAndB(outPointA, outPointB);
-		}
-		else
-			CalculatePointAAndB(outPointA, outPointB);
+		CalculatePointAAndB(outPointA, outPointB);
 
 #ifdef JPH_GJK_DEBUG
 		Trace("Return: v = [%s], |v| = %g", ConvertToString(ioV).c_str(), (double)ioV.Length());

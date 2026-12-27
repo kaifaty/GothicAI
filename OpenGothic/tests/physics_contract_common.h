@@ -45,7 +45,7 @@ namespace PhysicsContract {
   void testFlightInLongFrames();
   void testGetupRoom();
   void testBladeAndBodyInLongFrames();
-  void testNpcScalarWitness();
+  void testNpcWallApproach();
   void testNpcSeparatedContactResponse();
   void testCharacterVirtual();
   void testVirtualFloorGuard();

@@ -42,7 +42,7 @@ uint64_t micros(Clock::time_point start) {
   }
 
 // Only fixed, source-owned field names and enum strings are emitted. All numeric fields are
-// checked here, so neither Bullet's no-hit -inf sentinel nor corrupted native data becomes NaN JSON.
+// checked here, so non-finite values cannot reach the JSON stream.
 struct Json final {
   std::string s;
   Json() { s.reserve(5500); }

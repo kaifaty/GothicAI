@@ -934,7 +934,7 @@ int main() {
     testFlightInLongFrames();
     testGetupRoom();
     testBladeAndBodyInLongFrames();
-    testNpcScalarWitness();
+    testNpcWallApproach();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();
     testFixedStepCadence();
