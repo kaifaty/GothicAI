@@ -234,7 +234,8 @@ def windows_evidence(folder):
         elif e['event'] == 'texture':
             e['source'] = r'D:\gothic-ai\e2e\wt\island\run-1\data\sand.dds'
     trace_lines = [
-        dict(kind='meta', format='win-etw-v1', root_pid=4242, pids=[4242], device_map=device_map),
+        dict(kind='meta', format='win-etw-v1', root_pid=4242, pids=[4242], device_map=device_map,
+             lost=dict(events=0, buffers=0)),
         dict(kind='process_start', pid=4242, ppid=100, image=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\build\opengothic\engine-island.exe'),
         dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume3\Windows\System32\vulkan-1.dll'),
         dict(kind='file', id=12, pid=4242, path=r'\Device\HarddiskVolume4\gothic-ai\e2e\wt\island\run-1\data\sand.dds'),
@@ -279,6 +280,14 @@ def test_windows_etw_rejects_missing_exit_and_malformed_lines():
         r'D:\run', device_map,
     )
     assert any('no process exit' in err for err in errors_no_exit)
+    lost = dict(events=0, buffers=2)
+    _, errors_lost = check.trace_paths_win_etw(
+        json.dumps(dict(kind='meta', format='win-etw-v1', root_pid=10, lost=lost)) + '\n'
+        + json.dumps(dict(kind='file', id=12, pid=10, path=r'C:\Windows\System32\ntdll.dll')) + '\n'
+        + json.dumps(dict(kind='process_exit', pid=10, exit_code=0)) + '\n',
+        r'D:\run', device_map,
+    )
+    assert errors_lost == ['etw trace is incomplete: lost 0 events and 2 buffers']
     _, errors_bad = check.trace_paths_win_etw('not-json\n', r'D:\run', device_map)
     assert errors_bad
 

@@ -97,6 +97,79 @@ public static class GothicDosDevices {
     return $out
 }
 
+# logman can leave the session running, and its log then lacks the buffers still in memory.
+# ControlTrace returns after the final flush, with a status and the loss counters.
+function Stop-EtwSession([string]$Name) {
+    $controlCode = @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class GothicEtwControl {
+    private const uint EVENT_TRACE_CONTROL_STOP = 1;
+    private const int NameBytes = 2048;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EVENT_TRACE_PROPERTIES {
+        public uint WnodeBufferSize;
+        public uint ProviderId;
+        public ulong HistoricalContext;
+        public long TimeStamp;
+        public Guid Guid;
+        public uint ClientContext;
+        public uint Flags;
+        public uint BufferSize;
+        public uint MinimumBuffers;
+        public uint MaximumBuffers;
+        public uint MaximumFileSize;
+        public uint LogFileMode;
+        public uint FlushTimer;
+        public uint EnableFlags;
+        public int AgeLimit;
+        public uint NumberOfBuffers;
+        public uint FreeBuffers;
+        public uint EventsLost;
+        public uint BuffersWritten;
+        public uint LogBuffersLost;
+        public uint RealTimeBuffersLost;
+        public IntPtr LoggerThreadId;
+        public uint LogFileNameOffset;
+        public uint LoggerNameOffset;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ControlTraceW(ulong traceHandle, string instanceName, IntPtr properties, uint controlCode);
+
+    // Returns the lost events and the lost buffers of the whole session.
+    public static uint[] Stop(string name) {
+        int header = Marshal.SizeOf(typeof(EVENT_TRACE_PROPERTIES));
+        int size = header + 2 * NameBytes;
+        IntPtr buffer = Marshal.AllocHGlobal(size);
+        try {
+            Marshal.Copy(new byte[size], 0, buffer, size);
+            var properties = new EVENT_TRACE_PROPERTIES {
+                WnodeBufferSize = (uint)size,
+                LogFileNameOffset = (uint)header,
+                LoggerNameOffset = (uint)(header + NameBytes)
+            };
+            Marshal.StructureToPtr(properties, buffer, false);
+            uint status = ControlTraceW(0, name, buffer, EVENT_TRACE_CONTROL_STOP);
+            if (status != 0) throw new Win32Exception((int)status);
+            properties = (EVENT_TRACE_PROPERTIES)Marshal.PtrToStructure(buffer, typeof(EVENT_TRACE_PROPERTIES));
+            return new uint[] { properties.EventsLost, properties.LogBuffersLost };
+        } finally {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+}
+'@
+    if (-not ('GothicEtwControl' -as [type])) {
+        Add-Type -TypeDefinition $controlCode -Language CSharp
+    }
+    $lost = [GothicEtwControl]::Stop($Name)
+    return [ordered]@{ events = $lost[0]; buffers = $lost[1] }
+}
+
 function Parse-EtwTrace([string]$EtlPath, [uint32]$RootPid) {
     $etwCode = @'
 using System;
@@ -606,7 +679,10 @@ try {
 
     # Flush kernel ETW buffers before stopping the trace session.
     Start-Sleep -Milliseconds 300
-    & logman.exe stop $sessName -ets 2>&1 | Out-Null
+    try { $etwLost = Stop-EtwSession $sessName } catch {
+        [Console]::Error.WriteLine("island: cannot stop the ETW session: $_")
+        exit 76
+    }
     $etwStarted = $false
 
     # Parse binary ETL natively via OpenTraceW/ProcessTrace/TDH (takes <1 s instead of XML Get-WinEvent).
@@ -625,6 +701,7 @@ try {
             device_map = $deviceMap
             proc_events = $etwParsed.ProcEvents
             file_events = $etwParsed.FileEvents
+            lost = $etwLost
         }
         $sw.WriteLine(($header | ConvertTo-Json -Compress -Depth 4))
         foreach ($line in $etwParsed.Lines) {
