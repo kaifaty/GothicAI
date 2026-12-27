@@ -15,7 +15,7 @@ Concurrent sessions have picked the same number while another PR was pending. Re
 
 Reservations
 
-None.
+v69 — reserved: codex/khorinis-valley-coordinates
 
 ### Changes by version
 
