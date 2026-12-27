@@ -1457,6 +1457,104 @@ int main() {
 
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
+        wMage.config.social.economicMemory = true;
+        // Compare the same alternatives with different information and obligations.
+        {
+        auto village = Society::makeSim(wMage,cfg);
+        auto& ledger = village.s.social;
+        using Kind = Society::BeliefKind;
+        using Action = Society::SocialAction;
+        const auto plan = [&]() { return Society::detail::householdPlan(village,5); };
+        const auto tip = [&](Kind kind) { return Society::economicBelief(village,5,kind); };
+        Society::Option buy{},sell{},job{},wait{};
+        buy.type = sell.type = job.type = Society::OptionType::Social;
+        buy.socialAction = Action::TradeBuyFood;
+        buy.goldDelta = -8;
+        sell.socialAction = Action::TradeSellGoods;
+        sell.point = 1;
+        job.point = 0;
+        job.socialAction = Action::TaskWork;
+        wait.type = Society::OptionType::Routine;
+        const auto prefers = [&](const Society::Option& a, const Society::Option& b) {
+          auto menu = bmb;
+          menu.menu[0] = wait;
+          menu.menu[1] = a;
+          menu.menu[2] = b;
+          menu.count[0] = 3;
+          menu.mask[1] = menu.mask[2] = 1;
+          std::vector<float> scores(menu.stride);
+          Society::teacherScores(village,menu,scores);
+          return scores[1]>scores[2];
+          };
+        ledger.gold[5] = 8;
+        ledger.foodStock[5] = 2;
+        check(prefers(wait,buy),"one day of reserves allows waiting");
+        ledger.gold[5] = 0;
+        ledger.foodStock[5] = 0;
+        check(prefers(job,buy),"seek work with no reserves");
+        auto reply = bmb;
+        reply.menu[0].point = 1;
+        reply.menu[0].socialAction = Action::RespondAccept;
+        auto& proposal = ledger.proposals[5];
+        proposal.action = Action::TaskDelegate;
+        const auto score = [&]() {
+          std::vector<float> scores(reply.stride);
+          Society::teacherScores(village,reply,scores);
+          return scores[0];
+          };
+        const auto unadvertised = score();
+        Society::addBelief(village,5,{8,1,uint32_t(village.s.now/60),uint8_t(Kind::Vacancy),0,240,0});
+        check(score()>unadvertised,"a known vacancy must raise the actual work acceptance score");
+        ledger.proposals.erase(5);
+        check(!Society::detail::bestSupplyBid(village,5,false),"no unseen global harvest bid");
+        ledger.dutyGroupOf[5] = uint32_t(ledger.dutyGroups.size());
+        ledger.dutyGroups.emplace_back();
+        ledger.dutyPhase[5] = 0;
+        village.s.now = 12*3600;
+        ledger.dutyWorkSec[5] = 4*3600;
+        ledger.gold[5] = 8;
+        Society::upsertRelation(village,5,6,0,0,0,-10,Society::RelMealLoan);
+        ledger.nextDailyAt = 15*3600;
+        check(plan().expected==12.5 && plan().cashDays>1 && prefers(buy,job),
+              "a payment before settlement covers the loan and a food pack");
+        ledger.nextDailyAt = 12*3600;
+        Society::detail::onSocialEvent(village,0); // Insufficient cash, the repayment rolls over.
+        ledger.nextDailyAt = 14*3600;
+        check(plan().cashDays<0 && prefers(sell,job),
+              "settlement at the same time as payroll still favors a sale");
+        ledger.nextDailyAt = 15*3600;
+        const auto now = uint32_t(village.s.now/60);
+        Society::addBelief(village,5,{25,1,now,uint8_t(Kind::Nonpayment),0,240,0});
+        check(plan().expected<1 && plan().cashDays<0,"missed pay must discount expected wages");
+        Society::addBelief(village,6,{7,1,now,uint8_t(Kind::Shortage),0,200,Society::BeliefIsLie});
+        auto pass = [&]() {
+          auto& batch = village.s.batch;
+          batch = bmb;
+          batch.npc[0] = 6;
+          batch.menu[0].targetNpc = 5;
+          batch.menu[0].point = village.s.place[5];
+          batch.menu[0].socialAction = Action::Gossip;
+          const Society::Choice choice{6,0,Society::Chooser::Teacher};
+          Society::act(village,{&choice,1});
+          };
+        pass();
+        check(!tip(Kind::Shortage),"economic gossip must not spread immediately");
+        village.s.now += 600;
+        pass();
+        const auto* rumor = tip(Kind::Shortage);
+        check(rumor && rumor->timeMin==now && rumor->source==uint8_t(Society::BeliefSource::Heard) &&
+              rumor->strength<200 && plan().adjust(sell)>0.65,"heard demand influences the reported destination");
+        // The shop has no shortage. A visit must supersede the rumor without a forced correction.
+        ledger.merchantFood[0] = 8;
+        village.s.place[5] = village.s.place[0] = 1;
+        village.s.batch = bmb;
+        const Society::Choice visit{5,0,Society::Chooser::Teacher};
+        Society::act(village,{&visit,1});
+        check(!tip(Kind::Shortage) && plan().adjust(sell)==0.65,"a local correction removes the false premium");
+        village.s.now += (wMage.config.social.gossipTtlDays+1)*Society::DaySeconds;
+        check(!tip(Kind::Nonpayment),"old pay history must expire");
+        }
+
         {
         auto credit = Society::makeSim(wMage,cfg);
         runTo(credit,wMage.startTime()+1);
@@ -1539,6 +1637,7 @@ int main() {
         check(Society::goodsPrice(credit,0)>normalBid,"depletion must raise the funded bid");
         }
 
+        wMage.config.social.economicMemory = false;
         // Follow a field lot from labor through a funded delivery to one meal.
         {
         auto supply = Society::makeSim(wMage,cfg);
@@ -1585,6 +1684,7 @@ int main() {
               "a purchased meal must leave exactly one portion from this delivery");
         }
 
+        wMage.config.social.economicMemory = true;
         // One standing ask. A stale surplus bid must not silently pay the counter.
         {
         auto market = Society::makeSim(wMage,cfg);
@@ -1640,9 +1740,13 @@ int main() {
               "cancellation must restore exactly one lot");
         deposit();
         runTo(market,market.s.now+1);
+        Society::addBelief(market,5,{12,1,uint32_t(market.s.now/60),uint8_t(Society::BeliefKind::Vacancy),0,210,0});
         Society::drainEvents(market);
         auto replay = Society::makeSim(wMage,cfg);
         Society::deserialize(replay,Society::serialize(market));
+        const auto* opening = Society::economicBelief(replay,5,Society::BeliefKind::Vacancy);
+        check(opening && opening->subject==12 && opening->object==1 && opening->strength==210,
+              "economic reports must survive checkpoint reload");
         for(auto* test:{&market,&replay}) {
           auto& ledger = test->s.social;
           const auto treasury = ledger.treasuryGold;

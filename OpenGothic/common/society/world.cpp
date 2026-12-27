@@ -909,7 +909,7 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","strict_economy","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
               "forage_capacity","forage_regen_hours",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
@@ -970,6 +970,7 @@ void readSocial(Config& c, const Value& doc) {
   need(!s.enabled || (c.decisions.loaded && c.decisions.menu>=2),"social decisions need at least two menu slots");
   optBool("strict_economy",s.strictEconomy);
   optBool("uniform_start",s.uniformStart);
+  optBool("economic_memory",s.economicMemory);
   optBool("direct_trade",s.directTrade);
   optBool("consignment",s.consignment);
   if(s.strictEconomy && v.HasMember("harvest_states"))

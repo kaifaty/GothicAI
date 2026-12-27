@@ -75,6 +75,11 @@ enum class BeliefKind : uint8_t {
   ThreatAtPlace = 7, // 3-day TTL
   Fame          = 8, // 3-day TTL
   Patch         = 9, // 3-day TTL
+  // Economic reports use subject for coins and object for a world-local point.
+  Price         = 10, // funded harvest bid
+  Vacancy       = 11, // offered reward
+  Shortage      = 12, // bid at a shop short of food
+  Nonpayment    = 13, // missing wages or task reward
   };
 
 enum class BeliefSource : uint8_t {
@@ -299,6 +304,7 @@ struct SocialConfig {
   std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
+  bool    economicMemory   = false;    // strict local observations and planning
   bool    directTrade      = true;    // local cash and barter, strict economy only
   bool    consignment      = true;    // one unpaid harvest lot per shop in strict mode
   bool    uniformStart     = false;   // identical initial resources regardless of occupation
@@ -489,6 +495,7 @@ int8_t                        relationAffinity(const Sim& sim, uint32_t npc, uin
 uint8_t                       relationTrust(const Sim& sim, uint32_t npc, uint32_t otherId);
 void                          upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
                                              int dFam, int dAff, int dTrust, int dDebt, uint8_t addRoleBits = 0);
+const BeliefSlot*             economicBelief(const Sim& sim, uint32_t npc, BeliefKind kind);
 bool                          addBelief(Sim& sim, uint32_t npc, const BeliefSlot& belief);
 std::span<const BeliefSlot>   beliefsOf(const Sim& sim, uint32_t npc);
 int32_t                       mealPrice(const Sim& sim, uint32_t merchantNpc);
