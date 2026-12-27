@@ -63,6 +63,9 @@ class Gothic final : public GameServices, public GameHost {
     std::span<const std::string_view> ungroupedGround() const override;
     // Those of the base game; the program sets them before the first world. names must outlive this object.
     void                           setUngroupedGround(std::span<const std::string_view> names) { baseGround = names; }
+    bool                           simulatesWater(std::string_view world) const override;
+    // The worlds of the base game whose water does; the program sets them as those above.
+    void                           setSimulatedWater(std::span<const std::string_view> worlds) { flowingWorlds = worlds; }
     std::string_view               defaultUiLocale() const noexcept override;
     const NativeBaseCatalog::Profile* saveGameProfile() const noexcept override;
     const std::vector<std::string>* stockStringTable(std::string_view name) const noexcept override;
@@ -267,6 +270,7 @@ class Gothic final : public GameServices, public GameHost {
 
   private:
     std::span<const std::string_view>       baseGround;
+    std::span<const std::string_view>       flowingWorlds;
     void emitHeroDeed(const HeroDeed& deed) override;
     void emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view kind) override;
     void emitNpcDied(Npc& npc, Npc* killer) override;

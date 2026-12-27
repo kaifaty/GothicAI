@@ -462,8 +462,8 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     event("world_check","\"world\":"+jsonStr(w.name())+",\"pass\":true");
     }
   else if(c=="solver" && a.size()>1) {
-    // solver off|on|view level|view speed: the shallow water solver, its surface drawn over the frame by the height
-    // over the map's level or by the speed
+    // solver off|on|view level|view speed: the world's own water sheets, or the shallow water solver in any world. The
+    // views show its surface alone by the height over the map's level or by the speed
     // solver report <label>: its state against the water map, as a line of events.jsonl
     if(a[1]=="report") {
       const auto r = w.view()->waterSolver().report();

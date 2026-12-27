@@ -55,6 +55,11 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
   cmd.setDebugMarker("GWater");
   if(benchWaterSolver<2) // the solver's own surface stands in for it
     view.drawWater(cmd);
+  const auto& solver = view.waterSolver();
+  if(benchWaterSolver<2 && solver.active()) {
+    DrawCommands::bindWaterSurface(cmd, view.sceneGlobals());
+    solver.drawSurface(cmd, shaders);
+    }
   }
 
 void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {

@@ -26,7 +26,9 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outDiffuse;
 layout(location = 2) out uint outNormal;
 
+#if !defined(WATER_SURFACE)
 #include "main_frag_sampling.glsl"
+#endif
 
 struct WaterDepthSample {
   vec3  back;      // refracted opaque background radiance
@@ -129,10 +131,22 @@ vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow,
   }
 
 void mainWater(vec4 t) {
+#if defined(WATER_SURFACE)
+  const float waveMaxAmplitude = max(texelFetch(surfaceMap, surfaceCell(shInp.pos.xz), 0).z, 0.0);
+  const float turbidity        = 0.0;
+  const float turbidityDepth   = 0.0;
+  const uint  waterId          = 0u;
+#else
   const float waveMaxAmplitude = bucket[bucketId].waveMaxAmplitude;
   const float turbidity        = bucket[bucketId].turbidity;
   const float turbidityDepth   = bucket[bucketId].turbidityDepth;
   const uint  waterId          = bucket[bucketId].emberAuto;
+#endif
+#if defined(UNDER_WATER_SURFACE) && !defined(WATER_SURFACE)
+  // The solver's surface is drawn in place of this sheet.
+  if(waterId==0u && turbidity<=0.0 && abs(waterSurfaceAt(shInp.pos.xz).y - shInp.pos.y) < 50.0 + waveMaxAmplitude)
+    discard;
+#endif
   // Water in a pot (it has a turbidity) ripples at the pot's scale: the sea's waves, 25 times smaller and slower.
   const float rippleScale      = turbidity>0.0 ? 25.0 : 1.0;
   float       waveAmp          = waveAmplitude(waveMaxAmplitude);
@@ -150,6 +164,10 @@ void mainWater(vec4 t) {
   float bowlEdge          = 0.0;
   float scatterK          = 0.0;
 
+  const bool  riverOn   = ((scene.viewFlags2 & VF2_RIVER_FLOW)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0) && (waterId == 0u);
+  RiverSample riverInfo = sampleRiverData(shInp.pos, macroN, riverOn);
+
+#if !defined(WATER_SURFACE)
   if(waterId!=0u) {
     const WaterParams wp = waterParams[waterId];
     absorption        = vec3(wp.absorptionR, wp.absorptionG, wp.absorptionB);
@@ -269,19 +287,22 @@ void mainWater(vec4 t) {
         }
       }
 #endif
-    } else {
+    } else
+#endif
+  if(riverStill(riverInfo)>0.0) {
     Wave wx = wave(shInp.pos*rippleScale, minLength*rippleScale, waveIterationsMid, waveAmp);
     surfNormal = wx.normal;
     }
 
+#if !defined(WATER_SURFACE)
   if(gl_FrontFacing) {
     // BROKEN: water mesh is two sided
     surfNormal = -surfNormal;
     }
+#endif
 
   const bool  shoreOn = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
   const bool  wfOn    = ((scene.viewFlags2 & VF2_WATERFALLS)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0) && (waterId == 0u);
-  const bool  riverOn = ((scene.viewFlags2 & VF2_RIVER_FLOW)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0) && (waterId == 0u);
   const float shadow  = scene.underWater==0 ? sunShadow(shInp.pos, normalize(shInp.normal)) : 0.0;
   const float camDist = length(shInp.pos - scene.camPos);
 
@@ -301,10 +322,9 @@ void mainWater(vec4 t) {
     // Radiating turbulent plunge waves shatter mirror-still reflections near waterfall impact pools.
     evalWaterfallPlungeWaves(shInp.pos, camDist, minLength, surfNormal);
     }
-  RiverSample riverInfo;
   if(riverOn) {
     // LOD 1 directional river current ripples + LOD 0 2.5D wave/wake normals.
-    evalRiverSurfaceWaves(shInp.pos, shInp.normal, camDist, minLength, surfNormal, riverInfo);
+    evalRiverSurfaceWaves(shInp.pos, macroN, camDist, minLength, riverInfo, surfNormal);
     }
 
   float reflMask = 1.0;
@@ -379,6 +399,18 @@ void mainWater(vec4 t) {
   outNormal      = encodeNormal(surfNormal);
   }
 
+#if defined(WATER_SURFACE)
+void main() {
+  // The water bends over the lip of a fall and ends there: no curtain hangs between two waters.
+  if(min(surfaceFall.x, surfaceFall.y) > 40.0)
+    discard;
+  const vec4 flow = texture(surfaceFlowMap, surfacePos.xz/(SurfaceCellCm*float(SurfaceGrid)));
+  shInp.uv     = vec2(0.0);
+  shInp.pos    = surfacePos;
+  shInp.normal = normalize(vec3(-flow.x, 1.0, -flow.y));
+  mainWater(vec4(1.0));
+  }
+#else
 void main() {
 #if defined(MAT_CLUSTER_LEVEL)
   bucketId = DRAW_MATERIAL_REF & 0x00FFFFFFu;
@@ -406,3 +438,4 @@ void main() {
   outColor = vec4(debugColors[debugId%debugColors.length()],1.0);
 #endif
   }
+#endif

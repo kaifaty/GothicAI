@@ -30,17 +30,20 @@ const float EdgeCells = 16.0; // over these cells the water returns to the map, 
 
 #if defined(FILL)
 
-struct Column { // WaterMap::Column
+struct Column { // WaterSolver::Cell
   float bed;
   float depth;
   float currentX, currentZ;
   float hold;
+  float look;
   };
 layout(binding = 0, std430) readonly buffer Columns { Column columns[]; };
 layout(binding = 1, r32f)    uniform writeonly image2D outDepth;
 layout(binding = 2, rg16f)   uniform writeonly image2D outVelocity;
 layout(binding = 3, r32f)    uniform writeonly image2D outBed;
 layout(binding = 4, rgba32f) uniform writeonly image2D outRest;
+layout(binding = 5, r32f)    uniform writeonly image2D outDepthPrev;
+layout(binding = 6, r8)      uniform writeonly image2D outLook;
 
 void main() {
   const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -48,7 +51,9 @@ void main() {
     return;
   const Column c = columns[push.offset + uint(p.y*push.size.x + p.x)];
   const ivec2  a = (push.origin + p) & (GridSize-1);
-  imageStore(outDepth,    a, vec4(c.depth,0,0,0));
+  imageStore(outDepth,     a, vec4(c.depth,0,0,0));
+  imageStore(outDepthPrev, a, vec4(c.depth,0,0,0));
+  imageStore(outLook,      a, vec4(c.look/255.0,0,0,0));
   imageStore(outVelocity, a, vec4(c.currentX,c.currentZ,0,0));
   imageStore(outBed,      a, vec4(c.bed,0,0,0));
   imageStore(outRest,     a, vec4(c.depth,c.currentX,c.currentZ,c.hold));

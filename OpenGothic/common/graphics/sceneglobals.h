@@ -132,6 +132,8 @@ class SceneGlobals final {
     // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
     void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
     // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
+    // The solver's surface (WaterSolver), or nothing.
+    void setWaterSurface(const Tempest::Vec4& params, const Tempest::StorageImage* surface, const Tempest::StorageImage* flow);
     void setRiverFlow(bool enabled,
                       const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
                       const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex);
@@ -232,6 +234,8 @@ class SceneGlobals final {
     // Stage 2 RiverFlow LOD 1 (128x128 RGBA8) & LOD 0 (256x256 RGBA16F) maps (graphics/riverflow.h)
     const Tempest::Texture2d*         riverFlowTex   = nullptr;
     const Tempest::StorageImage*      riverSimTex    = nullptr;
+    const Tempest::StorageImage*      waterSurfaceTex = nullptr; // setWaterSurface
+    const Tempest::StorageImage*      waterFlowTex    = nullptr;
     // GrassAuto v2 multi-actor elastic bend ping-pong images (256x256 RGBA16F, graphics/grass/grassbend.h)
     const Tempest::StorageImage*      grassBendTex     = nullptr;
     const Tempest::StorageImage*      grassBendPrevTex = nullptr;
@@ -348,6 +352,7 @@ class SceneGlobals final {
       alignas(16) uint32_t            wetZoneCount          = 0;
       uint32_t                        wetZonePad[3]         = {};
       Tempest::Vec4                   wetZone[2*WetZones::MaxZones];
+      Tempest::Vec4                   waterSurface          = {}; // the solver's: xy: corner XZ, z: side (cm), w: active 0|1
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

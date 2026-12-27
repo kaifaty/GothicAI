@@ -97,6 +97,8 @@ class GameHost {
     virtual std::string_view menuMainName() const { return {}; }
     // Full names of the game's ground materials that belong to no material group.
     virtual std::span<const std::string_view> ungroupedGround() const { return {}; }
+    // Whether rivers and lakes of this world flow by the solver near the camera. Its water map must hold water that way.
+    virtual bool simulatesWater(std::string_view /*world*/) const { return true; }
     virtual const Tempest::Texture2d* loadingBanner() const { return nullptr; }
     virtual int loadingProgress() const { return 0; }
     virtual std::string_view defaultUiLocale() const noexcept { return "default"; }

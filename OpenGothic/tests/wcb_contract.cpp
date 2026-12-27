@@ -985,6 +985,8 @@ void checkGpuHistoryDepth(Tempest::Device& device) {
         encoder.setBinding(7,sampler);
         encoder.setBinding(15,texture);
         encoder.setBinding(16,texture);
+        if(f.landscape)
+          encoder.setBinding(17,texture);
         encoder.setBinding(21,instances);
         encoder.setBinding(23,texture);
         encoder.setBinding(24,texture);

@@ -36,7 +36,7 @@ class  WaterVelocityField;
 class WaterMap final {
   public:
     // Bump when the classification, the rasterisers or the file layout change.
-    static constexpr uint32_t Version  = 2;
+    static constexpr uint32_t Version  = 3;
     static constexpr int      TileSize = 64; // cells per side, for both grids
 
     // What a triangle takes part in. One classification for every consumer.
@@ -70,6 +70,9 @@ class WaterMap final {
       float    area      = 0.f; // m2, buried parts included
       uint32_t firstTile = 0, tiles = 0;
       uint32_t firstBody = 0, bodies = 0;
+      // Of the material that covers most of the sheet.
+      float                waveCm = 0.f;  // amplitude, 0 without waves
+      std::array<char,64>  texture = {};  // the name, cut to fit
       };
 
     // The bed grid's cell under (x,z).
@@ -88,6 +91,7 @@ class WaterMap final {
       float depth    = 0.f;                // at rest
       float currentX = 0.f, currentZ = 0.f; // m/s
       float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level
+      int32_t sheet  = -1;                 // of the water at rest here
       };
 
     // Gathers one landscape cell. Obstacles are the solid triangles near this cell's own water.
@@ -101,8 +105,14 @@ class WaterMap final {
 
       private:
         friend class WaterMap;
+        struct Look {
+          float       waveCm = 0.f;
+          std::string texture;
+          };
         std::vector<WaterShore::Tri>        surface;
         std::vector<uint32_t>               uses;
+        std::vector<Look>                   looks;
+        std::vector<uint32_t>               lookOf; // by surface triangle
         std::vector<RiverFlow::Tri>         flow;
         std::vector<RiverFlow::ObstacleTri> obstacles;
         std::vector<WaterBed::Solid>        solids;

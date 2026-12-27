@@ -9,18 +9,22 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <vector>
 
 class Shaders;
 class WaterMap;
 
-// Shallow water around the camera on the GPU
-// (reports/engine/2026-12-26-fluid-simulation-research/README.md, stage 2).
+// Shallow water around the camera on the GPU and the surface drawn from it
+// (reports/engine/2026-12-26-fluid-simulation-research/README.md, stages 2 and 3).
 //   - 512x512 cells of 25 cm: depth R32F, velocity RG16F on the cell faces, one step per 1/60 s of game time
 //   - the window follows the camera by whole cells. New strips and a jump are filled from the WaterMap, and towards
 //     the edge the water returns to the map
 //   - standing water holds the map's level: it feeds the rivers that leave it and swallows those that enter
+//   - another thread reads the WaterMap. A whole window goes to the GPU over several frames and shows once it is there
+//   - the surface is a grid of 4 m tiles in two densities. It takes the place of the world's own water sheets inside
+//     (shownX(),shownZ(),ShownCm), except for those with a water material of their own
 // It holds no memory and records no pass until something needs it and the map has water in the window.
 class WaterSolver final {
   public:
@@ -29,6 +33,10 @@ class WaterSolver final {
     static constexpr float   StepSec   = 1.f/60.f;
     static constexpr int32_t SnapCells = 8;
     static constexpr int     MaxSteps  = 4; // per frame; a longer frame slows the water down
+    static constexpr int32_t TileCells = 16;
+    static constexpr int32_t EdgeCells = SnapCells;                              // of the window without a surface
+    static constexpr int32_t TileCount = (GridSize - 2*EdgeCells)/TileCells;     // a side
+    static constexpr float   ShownCm   = float(TileCount*TileCells)*CellCm;
 
     struct Tuning {
       float manning = 0.045f; // bed roughness
@@ -60,9 +68,17 @@ class WaterSolver final {
     // Follows the camera, gathers the cells to fill and the steps of game time to take. Without a need or water in the
     // window it lets its memory go.
     void update(const Tempest::Vec3& camera, uint64_t tickCount, bool needed);
-    void record(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
+    void record(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId,
+                const Tempest::StorageBuffer& scene);
+    void drawSurface(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders) const;
 
-    bool active() const { return running; }
+    // Whether this frame has the solver's water. Changes in update() alone.
+    bool active() const { return shown; }
+    // Nothing is on its way from the map to the GPU.
+    bool settled() const { return !job.valid() && fills.empty() && (shown || !running); }
+    // World position of the corner of the drawn surface, cm.
+    float shownX() const { return (float(x0 + EdgeCells) + 0.5f)*CellCm; }
+    float shownZ() const { return (float(z0 + EdgeCells) + 0.5f)*CellCm; }
     // World cell of the window's corner.
     int32_t originX() const { return x0; }
     int32_t originZ() const { return z0; }
@@ -71,6 +87,10 @@ class WaterSolver final {
     const Tempest::StorageImage& velocity() const { return velocityImg[velocityCur]; } // m/s
     const Tempest::StorageImage& bed()      const { return bedImg; }                   // m
     const Tempest::StorageImage& rest()     const { return restImg; }
+    // The surface: its height and that of the map's water (cm, below -1e4 where there is none), carried a little way
+    // under the banks; the waves' amplitude (cm); the depth (m).
+    const Tempest::StorageImage& surface()  const { return surfaceImg; }
+    const Tempest::StorageImage& flow()     const { return flowImg; }                  // slope and velocity along x, z
 
     // Share of the solver in the visible level this far from the camera along x or z, whichever is more. The rest is
     // the map, so that neither the rim nor a strip that has just come in shows (water_solver_view.glsl has the same).
@@ -94,12 +114,33 @@ class WaterSolver final {
       int32_t  x = 0, z = 0, w = 0, h = 0;
       uint32_t offset = 0;
       };
+    // What the GPU takes from a WaterMap::Column.
+    struct Cell {
+      float bed = 0.f, depth = 0.f, currentX = 0.f, currentZ = 0.f, hold = 0.f;
+      float look = 0.f; // 0 without water, KeepsSheet, else the waves' amplitude + 1 cm; of 255
+      };
+    static_assert(sizeof(Cell) == 24);
+    struct Job {
+      int32_t           fromX = 0, fromZ = 0, x = 0, z = 0; // the window before and after
+      bool              whole = false, dry = false;
+      std::vector<Fill> fills;
+      std::vector<Cell> cells;
+      };
 
-    void fill(int32_t x, int32_t z, int32_t w, int32_t h);
+    static Job read(const WaterMap& map, const std::vector<float>& looks, Job job);
+    void take(Job&& done, uint64_t tickCount);
+    void upload(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
+    void step(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders);
+    void allocate();
     void release();
 
     std::shared_ptr<const WaterMap> map;
-    bool                            running = false;
+    std::shared_ptr<const std::vector<float>> looks; // Cell::look by sheet
+    std::future<Job>                job;
+    bool                            running = false; // has its memory
+    bool                            whole   = false; // the window is complete
+    bool                            shown   = false; // since this frame's update
+    Tempest::Vec3                   focus;
     int32_t                         x0 = 0, z0 = 0;
     bool                            dry = false; // no water in the window at (dryX,dryZ)
     int32_t                         dryX = 0, dryZ = 0;
@@ -107,10 +148,12 @@ class WaterSolver final {
     double                          pending = 0; // s
     int                             steps = 0;
     std::vector<Fill>               fills;
-    std::vector<float>              columns; // WaterMap::Column of every fill
+    std::vector<Cell>               cells;
 
-    Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg;
+    Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg, lookImg;
+    Tempest::StorageImage           surfaceImg, flowImg;
+    Tempest::StorageBuffer          tiles, draws; // visible tiles by density, and an indirect draw for each
     uint32_t                        depthCur = 0, velocityCur = 0;
-    Tempest::StorageBuffer          upload[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer          uploads[Resources::MaxFramesInFlight];
     size_t                          uploadSize[Resources::MaxFramesInFlight] = {};
   };

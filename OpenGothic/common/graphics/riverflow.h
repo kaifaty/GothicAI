@@ -100,8 +100,9 @@ namespace RiverFlow {
     uint32_t actorCount    = 0u;
     uint32_t reset         = 0u;
     uint32_t hasFlow       = 0u;
+    float    surface[4]    = {}; // the solver's: SceneGlobals::UboGlobal::waterSurface
     };
-  static_assert(sizeof(SimPush) == 48, "RiverFlow::SimPush must stay compact and 16-byte aligned");
+  static_assert(sizeof(SimPush) == 64, "RiverFlow::SimPush must stay compact and 16-byte aligned");
 
   bool  parseSwitch(std::string_view s, bool& out);
   int   envOverride(); // -1 unset, 0 off, 1 on

@@ -7,6 +7,7 @@
 #include <Tempest/Pixmap>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -15,7 +16,8 @@ using namespace Tempest;
 
 namespace {
 
-static_assert(sizeof(WaterMap::Column) == 5u * sizeof(float));
+constexpr int32_t UploadRows = 64;   // of a whole window in one frame
+constexpr float   KeepsSheet = 255.f;
 
 int32_t snapped(float cameraCm) {
   const float block = WaterSolver::CellCm * float(WaterSolver::SnapCells);
@@ -53,93 +55,185 @@ WaterSolver::~WaterSolver() {
   }
 
 void WaterSolver::setMap(std::shared_ptr<const WaterMap> water) {
+  if(job.valid())
+    job.get(); // reads the old map
   release();
   dry = false;
   map = std::move(water);
+  looks.reset();
+  if(map == nullptr)
+    return;
+  auto list = std::make_shared<std::vector<float>>();
+  for(const auto& sheet : map->waterSheets())
+    list->push_back(Resources::hasWaterMaterial(sheet.texture.data()) ? KeepsSheet : std::clamp(sheet.waveCm + 1.f, 1.f, KeepsSheet - 1.f));
+  looks = std::move(list);
+  }
+
+void WaterSolver::allocate() {
+  auto& device = Resources::device();
+  const auto image = [&](TextureFormat format) { return device.image2d(format, uint32_t(GridSize), uint32_t(GridSize)); };
+  for(auto& i : depthImg)
+    i = image(TextureFormat::R32F);
+  for(auto& i : velocityImg)
+    i = image(TextureFormat::RG16F);
+  bedImg     = image(TextureFormat::R32F);
+  restImg    = image(TextureFormat::RGBA32F);
+  limitImg   = image(TextureFormat::R16);
+  lookImg    = image(TextureFormat::R8);
+  surfaceImg = image(TextureFormat::RGBA32F);
+  flowImg    = image(TextureFormat::RGBA16F);
+  tiles      = device.ssbo(Uninitialized, 2u * size_t(TileCount) * size_t(TileCount) * sizeof(uint32_t));
+  draws      = device.ssbo(Uninitialized, 2u * 4u * sizeof(uint32_t));
+  running    = true;
   }
 
 void WaterSolver::release() {
   running  = false;
+  whole    = false;
+  shown    = false;
   lastTick = 0;
   pending  = 0;
   steps    = 0;
   fills.clear();
-  columns.clear();
-  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &limitImg})
+  cells.clear();
+  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &limitImg, &lookImg,
+                 &surfaceImg, &flowImg})
     if(!i->isEmpty())
       Resources::recycle(std::move(*i));
+  for(auto* b : {&tiles, &draws})
+    if(!b->isEmpty())
+      Resources::recycle(std::move(*b));
   for(size_t i = 0; i < Resources::MaxFramesInFlight; ++i) {
-    if(!upload[i].isEmpty())
-      Resources::recycle(std::move(upload[i]));
+    if(!uploads[i].isEmpty())
+      Resources::recycle(std::move(uploads[i]));
     uploadSize[i] = 0;
     }
   }
 
-void WaterSolver::fill(int32_t x, int32_t z, int32_t w, int32_t h) {
-  const size_t at = columns.size();
-  columns.resize(at + size_t(w) * size_t(h) * 5u);
-  map->columns(x, z, w, h, CellCm, reinterpret_cast<WaterMap::Column*>(columns.data() + at));
-  fills.push_back({x, z, w, h, uint32_t(at / 5u)});
+// On another thread.
+WaterSolver::Job WaterSolver::read(const WaterMap& map, const std::vector<float>& looks, Job job) {
+  job.dry = !map.hasWater(float(job.x) * CellCm, float(job.z) * CellCm, float(GridSize) * CellCm);
+  if(job.dry)
+    return job;
+  std::vector<WaterMap::Column> columns;
+  const auto fill = [&](int32_t x, int32_t z, int32_t w, int32_t h) {
+    columns.resize(size_t(w) * size_t(h));
+    map.columns(x, z, w, h, CellCm, columns.data());
+    job.fills.push_back({x, z, w, h, uint32_t(job.cells.size())});
+    for(const auto& c : columns)
+      job.cells.push_back({c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.sheet < 0 ? 0.f : looks[size_t(c.sheet)]});
+    };
+  const int32_t dx = job.x - job.fromX, dz = job.z - job.fromZ;
+  if(job.whole) {
+    job.cells.reserve(size_t(GridSize) * size_t(GridSize));
+    for(int32_t z = 0; z < GridSize; z += UploadRows)
+      fill(job.x, job.z + z, GridSize, UploadRows);
+    return job;
+    }
+  if(dx != 0)
+    fill(dx > 0 ? job.fromX + GridSize : job.x, job.z, std::abs(dx), GridSize);
+  if(dz != 0)
+    fill(job.x, dz > 0 ? job.fromZ + GridSize : job.z, GridSize, std::abs(dz));
+  return job;
+  }
+
+void WaterSolver::take(Job&& done, uint64_t tickCount) {
+  if(!done.whole && (!whole || done.fromX != x0 || done.fromZ != z0))
+    return; // the window it continues is gone
+  dry = done.dry;
+  if(dry) {
+    dryX = done.x;
+    dryZ = done.z;
+    release();
+    return;
+    }
+  x0    = done.x;
+  z0    = done.z;
+  fills = std::move(done.fills);
+  cells = std::move(done.cells);
+  if(!done.whole)
+    return;
+  if(!running)
+    allocate();
+  whole    = false;
+  pending  = 0;
+  lastTick = tickCount;
   }
 
 void WaterSolver::update(const Vec3& camera, uint64_t tickCount, bool needed) {
-  const int32_t nx = snapped(camera.x), nz = snapped(camera.z);
+  shown = false;
+  steps = 0;
   if(!needed || map == nullptr) {
     if(running)
       release();
     return;
     }
-  if(dry && nx == dryX && nz == dryZ)
-    return;
-  if(!running || nx != x0 || nz != z0) {
-    dry = !map->hasWater(float(nx) * CellCm, float(nz) * CellCm, float(GridSize) * CellCm);
-    if(dry) {
-      dryX = nx;
-      dryZ = nz;
-      if(running)
-        release();
-      return;
-      }
-    const int32_t dx = nx - x0, dz = nz - z0;
-    if(!running || std::abs(dx) >= GridSize || std::abs(dz) >= GridSize) {
-      fills.clear();
-      columns.clear();
-      fill(nx, nz, GridSize, GridSize);
-      pending = 0;
-      }
-    else {
-      if(dx != 0)
-        fill(dx > 0 ? x0 + GridSize : nx, nz, std::abs(dx), GridSize);
-      if(dz != 0)
-        fill(nx, dz > 0 ? z0 + GridSize : nz, GridSize, std::abs(dz));
-      }
-    x0 = nx;
-    z0 = nz;
-    if(!running) {
-      auto& device = Resources::device();
-      for(auto& i : depthImg)
-        i = device.image2d(TextureFormat::R32F, uint32_t(GridSize), uint32_t(GridSize));
-      for(auto& i : velocityImg)
-        i = device.image2d(TextureFormat::RG16F, uint32_t(GridSize), uint32_t(GridSize));
-      bedImg   = device.image2d(TextureFormat::R32F,    uint32_t(GridSize), uint32_t(GridSize));
-      restImg  = device.image2d(TextureFormat::RGBA32F, uint32_t(GridSize), uint32_t(GridSize));
-      limitImg = device.image2d(TextureFormat::R16,     uint32_t(GridSize), uint32_t(GridSize));
-      running  = true;
-      lastTick = tickCount;
-      }
-    }
+  focus = camera;
+  // What came before has to be on the GPU first: a strip continues it.
+  if(fills.empty() && job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    take(job.get(), tickCount);
 
+  const int32_t nx = snapped(camera.x), nz = snapped(camera.z);
+  const bool    known = whole ? nx == x0 && nz == z0 : !fills.empty() || (dry && nx == dryX && nz == dryZ);
+  if(!job.valid() && !known) {
+    Job next;
+    next.fromX = x0;
+    next.fromZ = z0;
+    next.x     = nx;
+    next.z     = nz;
+    next.whole = !whole || std::abs(nx - x0) >= GridSize || std::abs(nz - z0) >= GridSize;
+    job = std::async(std::launch::async, [map = map, looks = looks, next] { return read(*map, *looks, next); });
+    }
+  if(!whole)
+    return;
+
+  shown    = true;
   pending += double(tickCount > lastTick ? tickCount - lastTick : 0u) * 0.001;
   lastTick = tickCount;
   steps    = std::min(int(pending / double(StepSec)), MaxSteps);
   pending  = std::min(pending - double(steps) * double(StepSec), double(StepSec));
   }
 
-void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId) {
-  if(!running || (fills.empty() && steps == 0))
-    return;
-  cmd.setFramebuffer({});
-  cmd.setDebugMarker("WaterSolver");
+void WaterSolver::upload(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId) {
+  // A strip has to be there before the next step, a whole window can wait.
+  const size_t   count = whole ? fills.size() : 1u;
+  const uint32_t first = fills.front().offset;
+  const auto&    last  = fills[count - 1u];
+  const size_t   bytes = (size_t(last.offset - first) + size_t(last.w) * size_t(last.h)) * sizeof(Cell);
+  if(uploadSize[fId] < bytes) {
+    if(!uploads[fId].isEmpty())
+      Resources::recycle(std::move(uploads[fId]));
+    uploads[fId]    = Resources::device().ssbo(BufferHeap::Upload, Uninitialized, bytes);
+    uploadSize[fId] = bytes;
+    }
+  uploads[fId].update(cells.data() + first, 0, bytes);
+  cmd.setBinding(0, uploads[fId]);
+  cmd.setBinding(1, depthImg[depthCur]);
+  cmd.setBinding(2, velocityImg[velocityCur]);
+  cmd.setBinding(3, bedImg);
+  cmd.setBinding(4, restImg);
+  cmd.setBinding(5, depthImg[depthCur ^ 1u]);
+  cmd.setBinding(6, lookImg);
+  cmd.setPipeline(shaders.waterSolverFill);
+  for(size_t i = 0; i < count; ++i) {
+    const auto& f = fills[i];
+    Push push;
+    push.originX = f.x;
+    push.originZ = f.z;
+    push.sizeX   = f.w;
+    push.sizeZ   = f.h;
+    push.offset  = f.offset - first;
+    cmd.setPushData(push);
+    cmd.dispatchThreads(size_t(f.w), size_t(f.h));
+    }
+  fills.erase(fills.begin(), fills.begin() + std::ptrdiff_t(count));
+  if(fills.empty()) {
+    cells = {};
+    whole = true;
+    }
+  }
+
+void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   Push push;
   push.originX = x0;
   push.originZ = z0;
@@ -147,36 +241,6 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   push.guide   = 1.f - std::exp(-tuning.guide * StepSec);
   push.hold    = 1.f - std::exp(-tuning.hold * StepSec);
   push.level   = 1.f - std::exp(-tuning.level * StepSec);
-
-  if(!fills.empty()) {
-    const size_t bytes = columns.size() * sizeof(float);
-    if(uploadSize[fId] < bytes) {
-      if(!upload[fId].isEmpty())
-        Resources::recycle(std::move(upload[fId]));
-      upload[fId]     = Resources::device().ssbo(BufferHeap::Upload, Uninitialized, bytes);
-      uploadSize[fId] = bytes;
-      }
-    upload[fId].update(columns.data(), 0, bytes);
-    cmd.setBinding(0, upload[fId]);
-    cmd.setBinding(1, depthImg[depthCur]);
-    cmd.setBinding(2, velocityImg[velocityCur]);
-    cmd.setBinding(3, bedImg);
-    cmd.setBinding(4, restImg);
-    cmd.setPipeline(shaders.waterSolverFill);
-    for(const auto& f : fills) {
-      push.originX = f.x;
-      push.originZ = f.z;
-      push.sizeX   = f.w;
-      push.sizeZ   = f.h;
-      push.offset  = f.offset;
-      cmd.setPushData(push);
-      cmd.dispatchThreads(size_t(f.w), size_t(f.h));
-      }
-    push.originX = x0;
-    push.originZ = z0;
-    fills.clear();
-    columns.clear();
-    }
 
   const auto nearest = Sampler::nearest();
   const auto bind = [&] {
@@ -186,26 +250,81 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     cmd.setBinding(3, restImg,                  nearest);
     cmd.setPushData(push);
     };
-  for(int i = 0; i < steps; ++i) {
-    bind();
-    cmd.setBinding(4, velocityImg[velocityCur ^ 1u]);
-    cmd.setPipeline(shaders.waterSolverVelocity);
-    cmd.dispatchThreads(GridSize, GridSize);
-    velocityCur ^= 1u;
+  bind();
+  cmd.setBinding(4, velocityImg[velocityCur ^ 1u]);
+  cmd.setPipeline(shaders.waterSolverVelocity);
+  cmd.dispatchThreads(GridSize, GridSize);
+  velocityCur ^= 1u;
 
-    bind();
-    cmd.setBinding(4, limitImg);
-    cmd.setPipeline(shaders.waterSolverLimit);
-    cmd.dispatchThreads(GridSize, GridSize);
+  bind();
+  cmd.setBinding(4, limitImg);
+  cmd.setPipeline(shaders.waterSolverLimit);
+  cmd.dispatchThreads(GridSize, GridSize);
 
-    bind();
-    cmd.setBinding(4, limitImg, nearest);
-    cmd.setBinding(5, depthImg[depthCur ^ 1u]);
-    cmd.setPipeline(shaders.waterSolverDepth);
-    cmd.dispatchThreads(GridSize, GridSize);
-    depthCur ^= 1u;
+  bind();
+  cmd.setBinding(4, limitImg, nearest);
+  cmd.setBinding(5, depthImg[depthCur ^ 1u]);
+  cmd.setPipeline(shaders.waterSolverDepth);
+  cmd.dispatchThreads(GridSize, GridSize);
+  depthCur ^= 1u;
+  }
+
+void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId, const StorageBuffer& scene) {
+  if(!running)
+    return;
+  cmd.setFramebuffer({});
+  cmd.setDebugMarker("WaterSolver");
+  if(!fills.empty())
+    upload(cmd, shaders, fId);
+  if(!shown)
+    return;
+  for(; steps > 0; --steps)
+    step(cmd, shaders);
+
+  cmd.setDebugMarker("WaterSurface-prepare");
+  struct {
+    int32_t originX, originZ;
+    float   focusX, focusZ; // m
+    float   time;           // from the step before the last one to the last one
+    } push = {x0, z0, focus.x * 0.01f, focus.z * 0.01f, float(std::min(pending / double(StepSec), 1.0))};
+  const auto nearest = Sampler::nearest();
+  cmd.setBinding(0, depthImg[depthCur],       nearest);
+  cmd.setBinding(1, depthImg[depthCur ^ 1u],  nearest);
+  cmd.setBinding(2, velocityImg[velocityCur], nearest);
+  cmd.setBinding(3, bedImg,                   nearest);
+  cmd.setBinding(4, restImg,                  nearest);
+  cmd.setBinding(5, lookImg,                  nearest);
+  cmd.setBinding(6, surfaceImg);
+  cmd.setBinding(7, flowImg);
+  cmd.setBinding(8, draws);
+  cmd.setPushData(push);
+  cmd.setPipeline(shaders.waterSurfacePrepare);
+  cmd.dispatchThreads(GridSize, GridSize);
+
+  cmd.setBinding(0, scene);
+  cmd.setBinding(1, surfaceImg, nearest);
+  cmd.setBinding(2, tiles);
+  cmd.setBinding(3, draws);
+  cmd.setPushData(push);
+  cmd.setPipeline(shaders.waterSurfaceTiles);
+  cmd.dispatchThreads(TileCount, TileCount);
+  }
+
+void WaterSolver::drawSurface(Encoder<CommandBuffer>& cmd, const Shaders& shaders) const {
+  if(!shown)
+    return;
+  struct {
+    int32_t  originX, originZ;
+    float    focusX, focusZ;
+    uint32_t coarse;
+    } push = {x0, z0, focus.x * 0.01f, focus.z * 0.01f, 0};
+  cmd.setBinding(1, tiles);
+  cmd.setPipeline(shaders.waterSurface);
+  for(uint32_t i = 0; i < 2; ++i) {
+    push.coarse = i;
+    cmd.setPushData(push);
+    cmd.drawIndirect(draws, i * 4u * sizeof(uint32_t));
     }
-  steps = 0;
   }
 
 float WaterSolver::share(float distanceCm) {
@@ -215,7 +334,7 @@ float WaterSolver::share(float distanceCm) {
 
 WaterSolver::Report WaterSolver::report() const {
   Report out;
-  if(!running || !fills.empty())
+  if(!whole || !fills.empty())
     return out;
   constexpr size_t N = size_t(GridSize) * size_t(GridSize);
   auto& device = Resources::device();

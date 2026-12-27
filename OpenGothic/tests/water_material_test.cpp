@@ -650,6 +650,9 @@ void testWaterBed() {
     m.materials[Water].name  = "NW_MISC_SWAMPWATER_SEA_01";
     m.materials[Sea].group   = MaterialGroup::WATER;
     m.materials[Sea].name    = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+    m.materials[Sea].texture = "SEA.TGA";
+    m.materials[Sea].wave_mode = asset::WaveMode::WIND;
+    m.materials[Sea].wave_max_amplitude = 30.f;
     m.materials[Rock].group  = MaterialGroup::STONE;
     m.materials[Wood].group  = MaterialGroup::WOOD;
     m.materials[Weed].name   = "NW_MISC_DUCKWEED_01";
@@ -742,6 +745,8 @@ void testWaterBed() {
   require(pond && pond->shoreCm > 0.f && near(pond->level, 0.f, 0.f) && pond->body != slope->body, "the pond below the river's bank");
 
   const auto surf = map->ground(22050.f, 5050.f, 0.f), deep = map->ground(45050.f, 5050.f, 0.f);
+  const auto& seaSheet = sheets[bodies[surf->body].sheet];
+  require(std::string_view(seaSheet.texture.data()) == "SEA.TGA" && seaSheet.waveCm == 30.f && sheets[bodies[lake->body].sheet].waveCm == 0.f, "the look of a sheet");
   require(surf && near(surf->shoreCm, 1050.f, 2.f) && surf->dirX < -0.99f && near(surf->bed, -105.f, 0.5f), "depth and way to the beach");
   require(deep && near(deep->level, 0.f, 0.f) && !deep->bed && near(deep->shoreCm, WaterBed::ReachCm, 0.f), "open sea without ground");
   const auto& sea = bodies[surf->body];

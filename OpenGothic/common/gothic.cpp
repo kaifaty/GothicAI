@@ -1165,6 +1165,15 @@ std::span<const std::string_view> Gothic::ungroupedGround() const {
   return Resources::isStandaloneMode() ? std::span<const std::string_view>{} : baseGround;
   }
 
+bool Gothic::simulatesWater(std::string_view world) const {
+  if(Resources::isStandaloneMode())
+    return true;
+  world = world.substr(0, world.find('.'));
+  return std::ranges::any_of(flowingWorlds, [&](std::string_view name) {
+    return std::ranges::equal(name, world, [](char a, char b) { return std::toupper(uint8_t(a))==std::toupper(uint8_t(b)); });
+    });
+  }
+
 std::string_view Gothic::menuMain() const {
   if(game && game->rules())
     return game->rules()->menuMain();

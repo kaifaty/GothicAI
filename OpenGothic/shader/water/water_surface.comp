@@ -1,0 +1,177 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// The solver's water made visible, each frame (graphics/watersolver.h):
+//   - without TILES: height, slope and velocity by cell
+//   - TILES: the visible tiles of the grid, by density
+
+#include "water_surface.glsl"
+
+layout(push_constant, std430) uniform Push {
+  ivec2 origin; // world cell of the window's corner
+  vec2  focus;  // camera, m
+  float time;   // from the step before the last one to the last one
+  } push;
+
+struct Draw {
+  uint vertexCount, instanceCount, firstVertex, firstInstance;
+  };
+
+#if defined(TILES)
+#include "scene.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
+layout(binding = 1) uniform sampler2D surfaceMap;
+layout(binding = 2, std430) writeonly buffer Tiles { uint tiles[]; };
+layout(binding = 3, std430) buffer Draws { Draw draws[2]; };
+
+void main() {
+  const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(t, ivec2(TileCount))))
+    return;
+  const ivec2 first = push.origin + EdgeCells + t*TileCells;
+  float low = 1e9, high = -1e9, wave = 0.0;
+  for(int z=0; z<=TileCells; ++z)
+    for(int x=0; x<=TileCells; ++x) {
+      const vec4 s = texelFetch(surfaceMap, (first+ivec2(x,z)) & (SurfaceGrid-1), 0);
+      if(s.x<SurfaceWaterY)
+        continue;
+      low  = min(low,  s.x);
+      high = max(high, s.x);
+      wave = max(wave, s.z);
+      }
+  if(low>high)
+    return;
+
+  const vec2 corner = (vec2(first)+0.5)*SurfaceCellCm;
+  const vec2 side   = vec2(float(TileCells)*SurfaceCellCm);
+  const vec3 half3  = vec3(side.x, high-low, side.y)*0.5 + max(wave, 0.0)*2.0;
+  const vec3 centre = vec3(corner.x+side.x*0.5, (low+high)*0.5, corner.y+side.y*0.5);
+  for(int i=0; i<6; ++i)
+    if(dot(scene.frustrum[i], vec4(centre,1.0)) < -dot(abs(scene.frustrum[i].xyz), half3))
+      return;
+
+  const vec2 away   = max(max(corner - push.focus*100.0, push.focus*100.0 - corner - side), vec2(0.0));
+  const uint coarse = max(away.x,away.y) >= CoarseM*100.0 ? 1u : 0u;
+  const uint at     = atomicAdd(draws[coarse].instanceCount, 1u);
+  tiles[coarse*uint(TileCount*TileCount) + at] = uint(t.x) | (uint(t.y)<<8);
+  }
+
+#else
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D depthMap;
+layout(binding = 1) uniform sampler2D depthPrevMap;
+layout(binding = 2) uniform sampler2D velocityMap;
+layout(binding = 3) uniform sampler2D bedMap;
+layout(binding = 4) uniform sampler2D restMap;
+layout(binding = 5) uniform sampler2D lookMap;
+layout(binding = 6, rgba32f) uniform writeonly image2D outSurface;
+layout(binding = 7, rgba16f) uniform writeonly image2D outFlow;
+layout(binding = 8, std430) writeonly buffer Draws { Draw draws[2]; };
+
+const float Dry      = 1e-3;
+const float FilmM    = 0.03; // thinner water sinks into the ground instead of showing an edge
+const float FallM    = 0.5;  // between two cells: water that falls has no slope there
+const int   Reach    = 3;    // cells under the bank
+const int   Side     = 8+2*Reach;
+const float Kept     = 255.0;
+
+shared vec3 cells[Side*Side]; // height, the map's height (m; NoWater), look
+
+ivec2 at(ivec2 p) { return (push.origin + p) & (SurfaceGrid-1); }
+
+// WaterSolver::share
+float share(ivec2 p) {
+  const vec2 d = abs((vec2(push.origin+p)+0.5)*(SurfaceCellCm*0.01) - push.focus);
+  return 1.0 - smoothstep(42.0, 58.0, max(d.x,d.y));
+  }
+
+vec3 load(ivec2 p) {
+  if(any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, ivec2(SurfaceGrid))))
+    return vec3(NoWater, NoWater, 0.0);
+  const ivec2 a     = at(p);
+  const float bed   = texelFetch(bedMap,  a, 0).r;
+  const float rest  = texelFetch(restMap, a, 0).r;
+  const float look  = round(texelFetch(lookMap, a, 0).r*255.0);
+  const float deep  = mix(texelFetch(depthPrevMap, a, 0).r, texelFetch(depthMap, a, 0).r, push.time);
+  const float depth = mix(rest, deep, share(p));
+  return vec3(depth>Dry ? bed + depth - 2.0*max(FilmM-depth, 0.0) : NoWater, rest>Dry ? bed + rest : NoWater, look);
+  }
+
+// The slope along one axis from the wet neighbours that the water does not fall to.
+float slope(float behind, float here, float ahead) {
+  const bool b = abs(here-behind)<FallM, a = abs(ahead-here)<FallM;
+  return (a && b ? 0.5*(ahead-behind) : a ? ahead-here : b ? here-behind : 0.0)/(SurfaceCellCm*0.01);
+  }
+
+void main() {
+  const uint count = uint(Side*Side);
+  for(uint i=gl_LocalInvocationIndex; i<count; i+=64u)
+    cells[i] = load(ivec2(gl_WorkGroupID.xy)*8 - Reach + ivec2(i%uint(Side), i/uint(Side)));
+  barrier();
+
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(p==ivec2(0)) {
+    draws[0] = Draw(uint(TileCells*TileCells*6),   0u, 0u, 0u);
+    draws[1] = Draw(uint(TileCells*TileCells*6/4), 0u, 0u, 0u);
+    }
+  if(any(greaterThanEqual(p, ivec2(SurfaceGrid))))
+    return;
+
+  const int  c    = (int(gl_LocalInvocationID.y)+Reach)*Side + int(gl_LocalInvocationID.x)+Reach;
+  const vec3 here = cells[c];
+  vec3  mean = vec3(0.0), weight = vec3(0.0); // height, the map's height, wave
+  bool  kept = here.z==Kept;
+  for(int ring=1; ring<=Reach && !kept; ++ring) {
+    const bool levels = here.x==NoWater && weight.x==0.0, map = here.y==NoWater && weight.y==0.0;
+    if(!levels && !map && here.z!=0.0)
+      break;
+    for(int z=-ring; z<=ring; ++z)
+      for(int x=-ring; x<=ring; x += abs(z)==ring ? 1 : 2*ring) {
+        const vec3 n = cells[c + z*Side + x];
+        if(n.z==Kept) {
+          kept = kept || here.x==NoWater || here.z==0.0;
+          continue;
+          }
+        if(levels && n.x!=NoWater) { mean.x += n.x;     weight.x += 1.0; }
+        if(map    && n.y!=NoWater) { mean.y += n.y;     weight.y += 1.0; }
+        if(n.z>0.0)                { mean.z += n.z-1.0; weight.z += 1.0; }
+        }
+    }
+  mean /= max(weight, vec3(1.0));
+
+  const ivec2 a   = at(p);
+  const float bed = texelFetch(bedMap, a, 0).r;
+  vec4 surface = vec4(NoWater, NoWater, here.z>0.0 ? here.z-1.0 : mean.z, 0.0);
+  vec4 flow    = vec4(0.0);
+  if(!kept) {
+    if(here.x!=NoWater) {
+      surface.x = here.x;
+      surface.w = max(here.x-bed, 0.0);
+      flow.x = slope(cells[c-1].x,    here.x, cells[c+1].x);
+      flow.y = slope(cells[c-Side].x, here.x, cells[c+Side].x);
+      const float s    = share(p);
+      const vec4  rest = texelFetch(restMap, a, 0);
+      const vec2  v0   = texelFetch(velocityMap, a, 0).rg;
+      const vec2  v    = 0.5*(v0 + vec2(texelFetch(velocityMap, at(p+ivec2(1,0)), 0).x,
+                                        texelFetch(velocityMap, at(p+ivec2(0,1)), 0).y));
+      flow.zw = mix(rest.yz, v, s);
+      }
+    else if(weight.x>0.0)
+      surface.x = mean.x>bed ? bed-0.05 : mean.x;
+    if(here.y!=NoWater)
+      surface.y = here.y;
+    else if(weight.y>0.0)
+      surface.y = mean.y;
+    }
+  if(surface.x!=NoWater) surface.x *= 100.0;
+  if(surface.y!=NoWater) surface.y *= 100.0;
+  imageStore(outSurface, a, surface);
+  imageStore(outFlow,    a, flow);
+  }
+#endif

@@ -66,7 +66,7 @@ def measure(path, bench=None, *, compute=False, dry=False):
     with (path / "frameprofile.csv.gpu.csv").open(newline="") as stream:
         for row in csv.DictReader(stream):
             label = row["labels"]
-            if not row["segment"] or not label.startswith(("GWater", "Reflections-", "Waterfall", "RiverSim", "Underwater")):
+            if not row["segment"] or not label.startswith(("GWater", "Reflections-", "Waterfall", "RiverSim", "WaterS", "Underwater")):
                 continue
             frame = frames[row["attempt"]]
             if (frame["identity"] != (row["cmd_id"], row["frame"], row["segment"])

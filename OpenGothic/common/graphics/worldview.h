@@ -219,7 +219,8 @@ class WorldView {
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
     // The world's water: set once while the world loads, before the first frame.
-    void setWaterMap(std::shared_ptr<const WaterMap> map) {
+    void setWaterMap(std::shared_ptr<const WaterMap> map, bool simulated) {
+      flowing=simulated;
       shore.setMap(map);
       riverSys.setMap(map);
       solver.setMap(map);
@@ -243,6 +244,8 @@ class WorldView {
     RiverSystem&           rivers()           { return riverSys; }
     const RiverSystem&     rivers() const     { return riverSys; }
     // Shallow water around the camera on the bed of the water map.
+    // Whether the solver's water takes the place of the sheets near the camera in this world.
+    bool                   simulatesWater() const { return flowing; }
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
@@ -283,6 +286,7 @@ class WorldView {
     std::vector<WetZones::Zone> wetZones;
     std::shared_ptr<WaterfallStream> streamSys = std::make_shared<WaterfallStream>();
     RiverSystem        riverSys;
+    bool                                flowing = false;
     WaterSolver        solver;
     GrassBendField     grassBend;
     VisualObjects      visuals;

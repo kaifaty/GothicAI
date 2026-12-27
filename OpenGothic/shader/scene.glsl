@@ -109,6 +109,7 @@ struct SceneDesc {
   uint  wetZonePad1;
   uint  wetZonePad2;
   vec4  wetZone[2*WET_ZONE_MAX];
+  vec4  waterSurface;     // the solver's surface: xy its corner XZ, z its side (cm), w: active (0 or 1)
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)

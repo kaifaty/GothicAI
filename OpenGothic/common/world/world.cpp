@@ -239,7 +239,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(LoadProbe::enabled())
       LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
     if(wview)
-      wview->setWaterMap(water);
+      wview->setWaterMap(water,GameHost::inst().simulatesWater(wname));
     wdynamic->setWaterMap(std::move(water));
     }
     auto streams = std::make_shared<WaterfallStream>();

@@ -302,6 +302,20 @@ void Shaders::compileWaterAndReflectionShaders() {
   waterSolverVelocity  = computeShader("water_solver_velocity.comp.sprv");
   waterSolverLimit     = computeShader("water_solver_limit.comp.sprv");
   waterSolverDepth     = computeShader("water_solver_depth.comp.sprv");
+  waterSurfacePrepare  = computeShader("water_surface_prepare.comp.sprv");
+  waterSurfaceTiles    = computeShader("water_surface_tiles.comp.sprv");
+  {
+    // As the landscape's water (materialPipeline), but seen from both sides.
+    RenderState state;
+    state.setCullFaceMode(RenderState::CullMode::NoCull);
+    state.setZTestMode   (RenderState::ZTestMode::LEqual);
+    state.setShadingRate (RenderState::ShadingRate::Block2x2);
+    auto sh = GothicShader::get("water_surface.vert.sprv");
+    auto vs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("water_surface.frag.sprv");
+    auto fs = device.shader(sh.data, sh.len);
+    waterSurface = device.pipeline(Triangles, state, vs, fs);
+    }
   {
     RenderState state;
     state.setCullFaceMode(RenderState::CullMode::NoCull);
