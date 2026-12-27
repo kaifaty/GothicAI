@@ -345,6 +345,20 @@ struct WorldItmIdContract final {
     item.unenabledSlot = uint32_t(-1);
     std::erase(wo.unenabledNonPlacedItems, &item);
     }
+
+  static uint32_t baselineItmId(const WorldObjects& wo, const void* ptr) noexcept {
+    const size_t n = wo.itemArr.size();
+    for(size_t i = 0; i < n; ++i)
+      if(wo.itemArr[i].get() == ptr || &wo.itemArr[i]->handle() == ptr)
+        return static_cast<uint32_t>(i);
+    return uint32_t(-1);
+    }
+
+  static void syncUnenabledSlots(WorldObjects& wo) noexcept {
+    for(size_t i = 0; i < wo.unenabledNonPlacedItems.size(); ++i)
+      if(wo.unenabledNonPlacedItems[i] != nullptr)
+        wo.unenabledNonPlacedItems[i]->unenabledSlot = static_cast<uint32_t>(i);
+    }
   };
 
 // Static & layout contract checks.
@@ -912,6 +926,9 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
   {
     auto verifySmallBoundary = [&](size_t count, bool expectBuild) {
       populateItems(*world, count, bladeSym, herbSym, true);
+      const uint32_t expectedLastHandleId = (count > 0)
+          ? WorldItmIdContract::baselineItmId(wobj, static_cast<const void*>(&wobj.itm(count - 1).handle()))
+          : uint32_t(-1);
       uint64_t allocCnt = 0;
       uint64_t allocByt = 0;
       ItmIdProbeGuard probeGuard(wobj);
@@ -928,7 +945,7 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
           const Item* lastItem = &wobj.itm(count - 1);
           CHECK(world->itmId(lastItem) == static_cast<uint32_t>(count - 1));
           CHECK(world->itmId(static_cast<const void*>(lastItem)) == static_cast<uint32_t>(count - 1));
-          CHECK(world->itmId(static_cast<const void*>(&lastItem->handle())) == static_cast<uint32_t>(count - 1));
+          CHECK(world->itmId(static_cast<const void*>(&lastItem->handle())) == expectedLastHandleId);
           }
       }
       if(expectBuild) {
@@ -957,7 +974,13 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
   // Verify O(1) itmId(const Item*) on all 5,000 items, nullptr, T_Inventory, takeItem'd, and foreign collision.
   {
     Item invItem(*world, bladeSym, Item::T_Inventory);
+    Item invUniqueItem(*world, bladeSym, Item::T_Inventory);
+    (void)invUniqueItem.mutableHandle();
     CHECK(world->itmId(&invItem) == uint32_t(-1));
+    CHECK(world->itmId(&invUniqueItem) == uint32_t(-1));
+    const uint32_t expectedSharedInvHandleId =
+        WorldItmIdContract::baselineItmId(wobj, static_cast<const void*>(&invItem.handle()));
+    CHECK(expectedSharedInvHandleId != uint32_t(-1));
 
     auto foreignSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
     auto* foreignWorld  = foreignSession->world();
@@ -985,6 +1008,7 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
           CHECK(world->itmId(it) == static_cast<uint32_t>(i));
           }
         CHECK(world->itmId(&invItem) == uint32_t(-1));
+        CHECK(world->itmId(&invUniqueItem) == uint32_t(-1));
         if(foreignColliding != nullptr)
           CHECK(world->itmId(foreignColliding) == uint32_t(-1));
       }
@@ -993,8 +1017,8 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
         CHECK(allocByt == 0);
         }
       CHECK(probeGuard.probe.indexBuilds == 0);
-      // 3 nullptr calls (0 visits) + 5000 valid + 1 inv + 1 foreign = 5002 visits.
-      CHECK(probeGuard.probe.visited == kItems + (foreignColliding != nullptr ? 2u : 1u));
+      // 3 nullptr calls (0 visits) + 5000 valid + 2 inv + 1 foreign = 5003 visits.
+      CHECK(probeGuard.probe.visited == kItems + (foreignColliding != nullptr ? 3u : 2u));
     }
 
     // 1c. SaveItemRecordIndex at 5,000 items: nullptr 0-alloc/0-visit, single build, 0-alloc warm queries,
@@ -1064,7 +1088,9 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
           CHECK(world->itmId(foreignRec) == uint32_t(-1));
         CHECK(world->itmId(arbitraryPtr) == uint32_t(-1));
         CHECK(world->itmId(static_cast<const void*>(&invItem)) == uint32_t(-1));
-        CHECK(world->itmId(static_cast<const void*>(&invItem.handle())) == uint32_t(-1));
+        CHECK(world->itmId(static_cast<const void*>(&invItem.handle())) == expectedSharedInvHandleId);
+        CHECK(world->itmId(static_cast<const void*>(&invUniqueItem)) == uint32_t(-1));
+        CHECK(world->itmId(static_cast<const void*>(&invUniqueItem.handle())) == uint32_t(-1));
       }
       if(kCanCountAllocs) {
         CHECK(warmAllocCnt == 0);
@@ -1104,6 +1130,8 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
       (void)world->itmId(arbitraryPtr);
       (void)world->itmId(static_cast<const void*>(&invItem));
       (void)world->itmId(static_cast<const void*>(&invItem.handle()));
+      (void)world->itmId(static_cast<const void*>(&invUniqueItem));
+      (void)world->itmId(static_cast<const void*>(&invUniqueItem.handle()));
       CHECK(probeGuard.probe.indexBuilds == 0);
     }
     CHECK(indexedIds == linearIds);
@@ -1247,29 +1275,15 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
   }
   CHECK(WorldItmIdContract::activeSaveItemRecordIndex(wobj) == nullptr);
 
-  // Exception unwind during GameSession::save with RpgStoryProgramRunner item slots active.
+  // Exception unwind during GameSession::save + standalone RpgStoryProgramRunner::saveRuntimeState parity.
   auto* modRules = dynamic_cast<modkit::ModGameRules*>(session->rules());
   CHECK(modRules != nullptr);
   if(modRules != nullptr) {
-    auto& runner = modRules->ensureStoryPrograms();
-    NativeBaseCatalog::Selection sel;
-    sel.identities.items = {
-      {9001u, "STORY_ITEM_SHARED"},
-      {9002u, "STORY_ITEM_UNIQUE"},
-      {9003u, "STORY_ITEM_NULL"},
-      };
-    runner.initFromCatalog({}, sel);
-    runner.setWorld(world);
-
     Item& sharedIt = wobj.itm(10);
     Item& uniqueIt = wobj.itm(kItems - 10);
     (void)uniqueIt.mutableHandle();
-    if(auto* s0 = runner.storyOwnedInstance("STORY_ITEM_SHARED"))
-      *s0 = std::static_pointer_cast<ItemInstance>(WorldItmIdContract::hitemShared(sharedIt));
-    if(auto* s1 = runner.storyOwnedInstance("STORY_ITEM_UNIQUE"))
-      *s1 = std::static_pointer_cast<ItemInstance>(WorldItmIdContract::hitemShared(uniqueIt));
 
-    // Attach Npc pending AI_GotoItem pointing to items at slots 0 and last.
+    // Attach Npc pending AI_GotoItem pointing to items at slots 0 and uniqueIt.
     const WayPoint* startWp = world->findPoint("START");
     CHECK(startWp != nullptr);
     Npc* npcA = world->addNpc(hero->instanceSymbol(), hero->position() + Tempest::Vec3{150.f, 0.f, 0.f});
@@ -1284,7 +1298,7 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
       npcB->aiPush(std::move(actB));
       }
 
-    // ThrowingODevice mid-save must cleanly pop SaveItemRecordIndexScope.
+    // ThrowingODevice mid-save must cleanly pop WorldObjects::save's SaveItemRecordIndexScope.
     {
       ItmIdProbeGuard probeGuard(wobj);
       ThrowingODevice dev(wobj, probeGuard.probe, 4096);
@@ -1324,32 +1338,28 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
     // 1f. End-to-end GameSession::save / load round-trip parity (indexed vs saveItemRecordIndexBypass).
     std::vector<uint8_t> indexedSessionBytes;
     std::vector<uint8_t> linearSessionBytes;
-    std::vector<uint32_t> indexedStoryIds;
-    std::vector<uint32_t> linearStoryIds;
 
     {
       ItmIdProbeGuard probeGuard(wobj);
-      probeGuard.probe.recordedIds = &indexedStoryIds;
       Tempest::MemWriter writer(indexedSessionBytes);
       Serialize          fout(writer);
       Tempest::Pixmap    emptyThumb;
       session->save(fout, "ItmId Parity", emptyThumb);
       CHECK(WorldItmIdContract::activeSaveItemRecordIndex(wobj) == nullptr);
-      CHECK(probeGuard.probe.indexBuilds == 1);
+      CHECK(probeGuard.probe.indexBuilds == 0);
+      CHECK(probeGuard.probe.calls >= 2);
     }
     {
       SaveItemRecordIndexBypassGuard bypassGuard(wobj, true);
       ItmIdProbeGuard                probeGuard(wobj);
-      probeGuard.probe.bypassNullFastPath = true;
-      probeGuard.probe.recordedIds        = &linearStoryIds;
       Tempest::MemWriter writer(linearSessionBytes);
       Serialize          fout(writer);
       Tempest::Pixmap    emptyThumb;
       session->save(fout, "ItmId Parity", emptyThumb);
       CHECK(WorldItmIdContract::activeSaveItemRecordIndex(wobj) == nullptr);
       CHECK(probeGuard.probe.indexBuilds == 0);
+      CHECK(probeGuard.probe.calls >= 2);
     }
-    CHECK(indexedStoryIds == linearStoryIds);
 
     // Deterministic World::save byte-for-byte parity (excluding wall-clock header/thumbnail).
     std::vector<uint8_t> indexedWorldBytes;
@@ -1367,34 +1377,56 @@ void testItmIdAndSaveIndex(Gothic& gothic) {
     }
     verifyZipArchivesByteEqual(indexedWorldBytes, linearWorldBytes);
 
-    // Verify game/runtime entry payload is also byte-for-byte identical between indexed and bypassed saveRuntimeState.
-    std::vector<uint8_t> indexedRuntimeBytes;
-    std::vector<uint8_t> linearRuntimeBytes;
+    // Standalone RpgStoryProgramRunner::saveRuntimeState parity (exercises World::SaveItemRecordIndexScope
+    // without calling ModGameRules::ensureStoryPrograms() on the standalone GameSession).
+    modkit::RpgStoryProgramRunner storyRunner(*modRules);
+    NativeBaseCatalog::Selection  sel;
+    sel.identities.items = {
+      {9001u, "STORY_ITEM_SHARED"},
+      {9002u, "STORY_ITEM_UNIQUE"},
+      {9003u, "STORY_ITEM_NULL"},
+      };
+    storyRunner.initFromCatalog({}, sel);
+    storyRunner.setWorld(world);
+    if(auto* s0 = storyRunner.storyOwnedInstance("STORY_ITEM_SHARED"))
+      *s0 = std::static_pointer_cast<ItemInstance>(WorldItmIdContract::hitemShared(sharedIt));
+    if(auto* s1 = storyRunner.storyOwnedInstance("STORY_ITEM_UNIQUE"))
+      *s1 = std::static_pointer_cast<ItemInstance>(WorldItmIdContract::hitemShared(uniqueIt));
+
+    std::vector<uint8_t>  indexedRuntimeBytes;
+    std::vector<uint8_t>  linearRuntimeBytes;
+    std::vector<uint32_t> indexedStoryIds;
+    std::vector<uint32_t> linearStoryIds;
     {
       ItmIdProbeGuard probeGuard(wobj);
+      probeGuard.probe.recordedIds = &indexedStoryIds;
       Tempest::MemWriter writer(indexedRuntimeBytes);
       Serialize          fout(writer);
       fout.setEntry(ScriptVars::StateEntry);
-      runner.saveRuntimeState(fout);
+      storyRunner.saveRuntimeState(fout);
       CHECK(probeGuard.probe.indexBuilds == 1);
       CHECK(WorldItmIdContract::activeSaveItemRecordIndex(wobj) == nullptr);
     }
     {
       SaveItemRecordIndexBypassGuard bypassGuard(wobj, true);
       ItmIdProbeGuard                probeGuard(wobj);
+      probeGuard.probe.bypassNullFastPath = true;
+      probeGuard.probe.recordedIds        = &linearStoryIds;
       Tempest::MemWriter writer(linearRuntimeBytes);
       Serialize          fout(writer);
       fout.setEntry(ScriptVars::StateEntry);
-      runner.saveRuntimeState(fout);
+      storyRunner.saveRuntimeState(fout);
       CHECK(probeGuard.probe.indexBuilds == 0);
       CHECK(WorldItmIdContract::activeSaveItemRecordIndex(wobj) == nullptr);
     }
+    CHECK(!indexedStoryIds.empty());
+    CHECK(indexedStoryIds == linearStoryIds);
     verifyZipArchivesByteEqual(indexedRuntimeBytes, linearRuntimeBytes);
 
     const uint32_t expectedItemCount = static_cast<uint32_t>(wobj.itmCount());
     const uint32_t expectedSlotA = world->itmId(&wobj.itm(0));
     const uint32_t expectedSlotB = world->itmId(&uniqueIt);
-    runner.setWorld(nullptr);
+    storyRunner.setWorld(nullptr);
     session.reset();
 
     // Reload GameSession and verify AI_GotoItem targets are restored identically.
@@ -2030,6 +2062,7 @@ void runPairedBenchmarks(Gothic& gothic) {
       CHECK(vec.empty());
       for(Item* it : snapshot)
         WorldItmIdContract::trackUnenabledNonPlacedItem(wobj, *it);
+      assertUnenabledBijection(wobj);
       };
 
     for(size_t r = 0; r < kWarmup + kRounds; ++r) {
@@ -2038,6 +2071,7 @@ void runPairedBenchmarks(Gothic& gothic) {
         for(Item* v : victims)
           WorldItmIdContract::baselineUntrackErase(wobj, *v);
         const auto t1 = Clock::now();
+        WorldItmIdContract::syncUnenabledSlots(wobj);
         for(Item* v : victims)
           WorldItmIdContract::trackUnenabledNonPlacedItem(wobj, *v);
         return std::chrono::duration<double, std::micro>(t1 - t0).count();
@@ -2055,6 +2089,8 @@ void runPairedBenchmarks(Gothic& gothic) {
       double b = 0.0, a = 0.0;
       if((r & 1u) == 0u) {
         b = runBefore();
+        if(r == 0)
+          assertUnenabledBijection(wobj);
         a = runAfter();
         } else {
         a = runAfter();
