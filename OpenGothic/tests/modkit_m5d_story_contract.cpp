@@ -36,6 +36,7 @@
 #include "modkit/rpg_herocontrols.h"
 #include "modkit/rpg_perceptions.h"
 #include "modkit/rpg_rules.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_story.h"
 #include "modkit/worldadapter.h"

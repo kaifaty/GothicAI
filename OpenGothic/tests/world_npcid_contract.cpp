@@ -512,11 +512,48 @@ void testBaselineSanity(Gothic& gothic) {
   CHECK(added.size() == kSpawned);
   assertNpcArrParity(*world);
 
+  constexpr auto guest = PlayerId(2);
+  if(added.size()>=2) {
+    auto& first = *added[0];
+    auto& second = *added[1];
+    CHECK(world->assignPlayer(guest,first));
+    CHECK(!world->assignPlayer(guest,*hero));
+    CHECK(!world->assignPlayer(PlayerId::Local,first));
+    CHECK(session->controlledNpc(guest)==&first);
+    CHECK(session->controlledNpc(PlayerId::Local)==hero);
+    CHECK(session->player()==hero);
+    if(auto* local = session->controlledNpc(PlayerId::Local))
+      local->setDirection(30.f);
+    if(auto* remote = session->controlledNpc(guest))
+      remote->setDirection(90.f);
+    CHECK(hero->rotation()==30.f && first.rotation()==90.f);
+    bool refused = false;
+    try {
+      world->requireSinglePlayer();
+      }
+    catch(const std::runtime_error&) {
+      refused = true;
+      }
+    CHECK(refused);
+    WorldNpcIdContract::updateNpcPolicies(wobj,hero,hero->position());
+    CHECK(first.isPlayer());
+    CHECK(world->assignPlayer(guest,second));
+    CHECK(!first.isPlayer() && second.isPlayer());
+    second.changeAttribute(ATR_HITPOINTS,-second.attribute(ATR_HITPOINTS),false);
+    CHECK(second.isDead() && world->player(guest)==&second);
+    CHECK(session->controlledNpc(guest)==nullptr);
+    CHECK(world->releasePlayer(guest));
+    CHECK(!second.isPlayer() && second.isDead() && world->player(guest)==nullptr);
+    world->requireSinglePlayer();
+    CHECK(hero->isPlayer() && session->player()==hero);
+    }
+
   // Invalid spawnpoint goes to npcInvalid, not npcArr.
   Npc* invNpc = world->addNpc(hero->instanceSymbol(), "NONEXISTENT_WP_NPCID_TEST");
   CHECK(invNpc != nullptr);
   if(invNpc != nullptr) {
     CHECK(!WorldNpcIdContract::inNpcArr(*invNpc));
+    CHECK(!world->assignPlayer(guest,*invNpc));
     CHECK(world->npcId(invNpc) == uint32_t(-1));
     CHECK(WorldNpcIdContract::takeNpc(wobj, invNpc) == nullptr);
     const auto& invArr = WorldNpcIdContract::npcInvalid(wobj);
@@ -530,6 +567,7 @@ void testBaselineSanity(Gothic& gothic) {
     auto otherSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
     if(otherSession->player() != nullptr) {
       CHECK(world->npcId(otherSession->player()) == uint32_t(-1));
+      CHECK(!world->assignPlayer(guest,*otherSession->player()));
       CHECK(WorldNpcIdContract::takeNpc(wobj, otherSession->player()) == nullptr);
       }
   }
@@ -564,7 +602,9 @@ void testBaselineSanity(Gothic& gothic) {
     Npc*         midPtr     = arr[midIdx].get();
     const Npc*   nextPtr    = (midIdx + 1 < beforeSize) ? arr[midIdx + 1].get() : nullptr;
 
+    CHECK(world->assignPlayer(guest,*midPtr));
     world->removeNpc(*midPtr);
+    CHECK(world->player(guest)==nullptr);
     CHECK(!WorldNpcIdContract::inNpcArr(*midPtr));
     CHECK(world->npcId(midPtr) == uint32_t(-1));
     CHECK(WorldNpcIdContract::takeNpc(wobj, midPtr) == nullptr);
@@ -577,6 +617,10 @@ void testBaselineSanity(Gothic& gothic) {
       CHECK(world->npcId(nextPtr) == uint32_t(midIdx));
     assertNpcArrParity(*world);
   }
+
+  auto* replacement = world->addNpc(hero->instanceSymbol(), hero->position());
+  CHECK(replacement!=nullptr && !replacement->isPlayer());
+  CHECK(world->player(guest)==nullptr);
 
   // updateSimTiers(true) sort preserves exact npcId parity.
   {
@@ -2277,6 +2321,7 @@ void testIncrementalTakeNpcAndChurnContract(Gothic& gothic) {
   // Case F: takeNpc(hero) forces npcTiersRebuild & npcPoliciesRebuild so pl==nullptr transitions cleanly.
   {
     auto takenHero = WorldNpcIdContract::takeNpc(wobj, hero);
+    CHECK(world->player()==nullptr);
     CHECK(takenHero != nullptr);
     CHECK(WorldNpcIdContract::npcTiersRebuild(wobj));
     CHECK(WorldNpcIdContract::npcPoliciesRebuild(wobj));

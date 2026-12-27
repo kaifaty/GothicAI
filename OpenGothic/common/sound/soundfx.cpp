@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdlib>
 #include "soundfx.h"
 #include "gameservices.h"
@@ -10,20 +11,87 @@
 #include "resources.h"
 #include "utils/string_frm.h"
 
+bool SoundFx::soundLogEnabled() {
+  static const bool enabled = std::getenv("OPENGOTHIC_SOUND_LOG")!=nullptr;
+  return enabled;
+  }
+
+SoundFx::Cache::Cache(size_t budget) : budget(budget) {
+  (void)SoundFx::soundLogEnabled();
+  }
+
 SoundFx::Cache::~Cache() {
   if(LoadProbe::enabled())
     Tempest::Log::i("[sound-cache] bytes=",bytes," peak=",peak," entries=",files.size(),
                     " hits=",hits," evictions=",evictions," bypasses=",bypasses);
   }
 
-SoundFx::Buffer SoundFx::Cache::load(const std::string& file) {
+uint32_t SoundFx::Cache::allocateSlot() {
+  if(freeHead!=kInvalidSlot) {
+    const uint32_t idx = freeHead;
+    freeHead = slots[idx].next;
+    slots[idx].prev = kInvalidSlot;
+    slots[idx].next = kInvalidSlot;
+    return idx;
+    }
+  const uint32_t idx = uint32_t(slots.size());
+  slots.emplace_back();
+  return idx;
+  }
+
+void SoundFx::Cache::pushFront(uint32_t idx) noexcept {
+  auto& s = slots[idx];
+  s.prev = kInvalidSlot;
+  s.next = head;
+  if(head!=kInvalidSlot)
+    slots[head].prev = idx;
+  else
+    tail = idx;
+  head = idx;
+  }
+
+void SoundFx::Cache::moveToFront(uint32_t idx) noexcept {
+  if(head==idx)
+    return;
+  auto& s = slots[idx];
+  if(s.prev!=kInvalidSlot)
+    slots[s.prev].next = s.next;
+  if(s.next!=kInvalidSlot)
+    slots[s.next].prev = s.prev;
+  else
+    tail = s.prev;
+  s.prev = kInvalidSlot;
+  s.next = head;
+  if(head!=kInvalidSlot)
+    slots[head].prev = idx;
+  else
+    tail = idx;
+  head = idx;
+  }
+
+uint32_t SoundFx::Cache::popBack() noexcept {
+  if(tail==kInvalidSlot)
+    return kInvalidSlot;
+  const uint32_t idx = tail;
+  auto& s = slots[idx];
+  tail = s.prev;
+  if(tail!=kInvalidSlot)
+    slots[tail].next = kInvalidSlot;
+  else
+    head = kInvalidSlot;
+  s.prev = kInvalidSlot;
+  s.next = kInvalidSlot;
+  return idx;
+  }
+
+SoundFx::Buffer SoundFx::Cache::load(std::string_view file) {
   if(file.empty())
     return {};
   std::unique_lock lock(sync);
   if(auto it=files.find(file); it!=files.end()) {
     ++hits;
-    recent.splice(recent.begin(),recent,it->second);
-    return it->second->sound;
+    moveToFront(it->second);
+    return slots[it->second].sound;
     }
 
   // Resource loading can call an external content provider.
@@ -38,24 +106,46 @@ SoundFx::Buffer SoundFx::Cache::load(const std::string& file) {
     ++bypasses;
     return sound;
     }
-  auto [it,inserted]=files.try_emplace(file);
-  if(!inserted) {
-    recent.splice(recent.begin(),recent,it->second);
-    return it->second->sound;
+  if(auto it=files.find(file); it!=files.end()) {
+    moveToFront(it->second);
+    return slots[it->second].sound;
     }
+  auto [it,inserted]=files.try_emplace(std::string(file),kInvalidSlot);
+  if(!inserted) {
+    moveToFront(it->second);
+    return slots[it->second].sound;
+    }
+  uint32_t idx=kInvalidSlot;
   try {
-    recent.push_front({file,sound});
+    idx=allocateSlot();
     }
   catch(...) {
     files.erase(it);
     throw;
     }
-  it->second=recent.begin();
+  it->second=idx;
+  auto& slot=slots[idx];
+  slot.key=&it->first;
+  slot.sound=sound;
+  slot.size=size;
+  pushFront(idx);
   bytes+=size;
-  while(bytes>budget || files.size()>256) {
-    bytes-=Tempest::SoundDevice::bufferSize(*recent.back().sound);
-    files.erase(recent.back().file);
-    recent.pop_back();
+  while(bytes>budget || files.size()>kMaxEntries) {
+    const uint32_t victim=popBack();
+    if(victim==kInvalidSlot)
+      break;
+    auto& s=slots[victim];
+    bytes-=s.size;
+    const std::string* victimKey=s.key;
+    s.key=nullptr;
+    s.sound.reset();
+    s.size=0;
+    s.next=freeHead;
+    freeHead=victim;
+    if(victimKey!=nullptr) {
+      if(auto vit=files.find(*victimKey); vit!=files.end())
+        files.erase(vit);
+      }
     ++evictions;
     }
   peak=std::max(peak,bytes);
@@ -64,9 +154,8 @@ SoundFx::Buffer SoundFx::Cache::load(const std::string& file) {
 
 SoundFx::SoundFx(Cache& cache, std::string_view s, Source source) : cache(&cache) {
   if(source==Source::File) {
-    std::string file(s);
-    if(cache.load(file))
-      inst.push_back({std::move(file)});
+    if(cache.load(s))
+      inst.push_back({std::string(s)});
     return;
     }
   debugName = std::string(s);
@@ -107,8 +196,8 @@ SoundFx::Sample SoundFx::selectSample() const {
   if(inst.size()==0)
     return {};
   const auto& var = inst[size_t(std::rand())%inst.size()];
-  if(std::getenv("OPENGOTHIC_SOUND_LOG")!=nullptr)
-    Tempest::Log::i("sfx play: ",debugName.empty() ? std::string("<raw>") : debugName," vol ",var.vol,var.loop ? " loop" : "");
+  if(soundLogEnabled())
+    Tempest::Log::i("sfx play: ",debugName.empty() ? std::string_view("<raw>") : std::string_view(debugName)," vol ",var.vol,var.loop ? " loop" : "");
   return {cache->load(var.file),var.vol,var.loop};
   }
 
