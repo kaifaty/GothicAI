@@ -4,6 +4,7 @@
 #include "game/reachsignal.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
+#include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "settings.h"
 #include "world/objects/npc.h"

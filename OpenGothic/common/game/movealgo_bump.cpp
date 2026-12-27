@@ -1,6 +1,7 @@
 #include "movealgo.h"
 
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "settings.h"
 #include "utils/hotpath.h"

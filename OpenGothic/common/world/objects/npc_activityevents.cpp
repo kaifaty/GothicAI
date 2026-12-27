@@ -5,6 +5,7 @@
 #include "game/npcactivityhost.h"
 #include "world/mobreservations.h"
 #include "world/npcactivityprobe.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/waymatrix.h"
 #include "world/world.h"

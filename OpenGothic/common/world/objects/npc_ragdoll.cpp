@@ -14,6 +14,7 @@
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
+#include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/physics_handoff.h"
 #include "world/bullet.h"

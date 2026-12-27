@@ -8,7 +8,7 @@
 
 #include <Tempest/Point>
 
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "graphics/mesh/animationsolver.h"
 #include "bumpsignal.h"
 #include "reachsignal.h"
@@ -109,8 +109,8 @@ class MoveAlgo final {
     bool    addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction);
     Tempest::Vec3 spellVelocity() const { return fallSpeed*1000.f; } // cm/s
 
-    bool    testSlide(const Tempest::Vec3& p, DynamicWorld::CollisionTest& out) const;
-    bool    testSlide(const Tempest::Vec3& pos, const Tempest::Vec3& norm, DynamicWorld::CollisionTest& out) const;
+    bool    testSlide(const Tempest::Vec3& p, DynamicWorldTypes::CollisionTest& out) const;
+    bool    testSlide(const Tempest::Vec3& pos, const Tempest::Vec3& norm, DynamicWorldTypes::CollisionTest& out) const;
 
     bool    startClimb(JumpStatus ani);
     void    startDive();
@@ -173,14 +173,14 @@ class MoveAlgo final {
 
     struct MovePrefetch {
       uint64_t                                 epoch = 0;
-      DynamicWorld::NpcItem::MoveWorldPrefetch world;
+      DynamicWorldTypes::NpcItem::MoveWorldPrefetch world;
       Tempest::Vec3                            landPos{};
       float                                    landDy = 0.f;
-      DynamicWorld::RayLandResult              land;
+      DynamicWorldTypes::RayLandResult              land;
       bool                                     hasLand = false;
       Tempest::Vec3                            waterPos{};
       float                                    waterStepHeight = 0.f;
-      DynamicWorld::RayWaterResult             water;
+      DynamicWorldTypes::RayWaterResult             water;
       bool                                     hasWater = false;
       };
     // Thread-safe read-only pre-query of static Jolt collision, landRay and waterRay.
@@ -224,15 +224,15 @@ class MoveAlgo final {
     bool    tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing = false,
                                  bool meleeStep = false);
     void    tickBumpSignal(uint64_t dt, const Tempest::Vec3& origin, const Tempest::Vec3& displacement,
-                           const DynamicWorld::NpcItem::VirtualMoveResult& moved, bool meleeStep);
+                           const DynamicWorldTypes::NpcItem::VirtualMoveResult& moved, bool meleeStep);
     void    tickReachSignal(uint64_t dt, const Tempest::Vec3& origin, const Tempest::Vec3& displacement,
-                            const DynamicWorld::NpcItem::VirtualMoveResult& moved, const BumpSignal::Result& bump);
+                            const DynamicWorldTypes::NpcItem::VirtualMoveResult& moved, const BumpSignal::Result& bump);
     bool    useCharacterVirtual();
     bool    preserveMovementImpulse(uint64_t generation, State previousState, std::string_view backend);
 
     bool    tryMove   (float x, float y, float z);
-    bool    tryMove   (float x, float y, float z, DynamicWorld::CollisionTest& out);
-    bool    tryMove   (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out);
+    bool    tryMove   (float x, float y, float z, DynamicWorldTypes::CollisionTest& out);
+    bool    tryMove   (const Tempest::Vec3& dp, DynamicWorldTypes::CollisionTest& out);
 
     void    setState(State f);
     void    assertStateChange(State f);
@@ -248,8 +248,8 @@ class MoveAlgo final {
     auto    go2NpcMoveSpeed (const Tempest::Vec3& dp, const Npc &tg) -> Tempest::Vec3;
     auto    go2WpMoveSpeed  (Tempest::Vec3 dp, const Tempest::Vec3& to) -> Tempest::Vec3;
 
-    void    onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::CollisionTest& info, uint64_t dt);
-    void    onGravityFailed(const DynamicWorld::CollisionTest& info, uint64_t dt);
+    void    onMoveFailed(const Tempest::Vec3& dp, const DynamicWorldTypes::CollisionTest& info, uint64_t dt);
+    void    onGravityFailed(const DynamicWorldTypes::CollisionTest& info, uint64_t dt);
 
     float   slideAngle()  const;
     float   slideAngle2() const;
@@ -262,14 +262,14 @@ class MoveAlgo final {
     float   waterRay (const Tempest::Vec3& pos) const;
     auto    normalRay(const Tempest::Vec3& pos) const -> Tempest::Vec3;
 
-    struct CacheLand : DynamicWorld::RayLandResult {
+    struct CacheLand : DynamicWorldTypes::RayLandResult {
       float         x=0, y=0, z=std::numeric_limits<float>::infinity();
       float         dy=-1.f;
       Tempest::Vec3 rayN={};
       uint64_t      epoch=0;
       uint64_t      geomEpoch=0;
       };
-    struct CacheWater : DynamicWorld::RayWaterResult {
+    struct CacheWater : DynamicWorldTypes::RayWaterResult {
       float x=0, y=0, z=std::numeric_limits<float>::infinity();
       uint64_t streamedEpoch=0;
       };

@@ -2,7 +2,7 @@
 
 #include "sceneinstance.h"
 
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "physics/physicmeshshape.h"
 
 #include <map>
@@ -26,7 +26,7 @@ class StaticObjects final {
     std::optional<Component> takeScene(const Key& key);
     const Pickup* pickup(const Key& key) const;
     const Registration& at(const Key& key) const;
-    DynamicWorld::Item place(const Registration& entry, DynamicWorld& physics, const Tempest::Matrix4x4& transform,
+    DynamicWorldTypes::Item place(const Registration& entry, DynamicWorld& physics, const Tempest::Matrix4x4& transform,
                              ComponentStream* runtime);
     size_t releaseIdleShapes();
     void report() const;

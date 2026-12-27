@@ -1,5 +1,6 @@
 #include "movealgo_internal.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "settings.h"
 #include "serialize.h"

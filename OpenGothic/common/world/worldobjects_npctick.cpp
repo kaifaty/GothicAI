@@ -1,4 +1,5 @@
 #include "worldobjects.h"
+#include "physics/dynamicworld.h"
 #include "world.h"
 
 #include "game/bodycontroller.h"

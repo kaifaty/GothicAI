@@ -9,6 +9,7 @@
 #include "graphics/visualfx.h"
 #include "game/serialize.h"
 #include "world/arrowdepth.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/objects/interactive.h"

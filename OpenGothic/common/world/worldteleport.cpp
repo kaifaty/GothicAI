@@ -10,6 +10,7 @@
 #include "loadprobe.h"
 #include "graphics/worldview.h"
 #include "objects/npc.h"
+#include "physics/dynamicworld.h"
 #include "physics/terrainwindow.h"
 #include "resources.h"
 

@@ -21,7 +21,7 @@
 #include "graphics/effect.h"
 #include "mechanism.h"
 #include "spaceindex.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "physics/npcwalkcursor.h"
 #include "game/gametime.h"
 #include "game/perceptionmsg.h"
@@ -72,7 +72,7 @@ struct WorldPlacedItem {
   std::string visual;
   Tempest::Matrix4x4 origin;
   Item* item = nullptr;
-  DynamicWorld::PlacedItemCensusEntry validation;
+  DynamicWorldTypes::PlacedItemCensusEntry validation;
   // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
   int64_t  cellKey     = 0;
   uint32_t cellSlot    = uint32_t(-1);
@@ -80,7 +80,7 @@ struct WorldPlacedItem {
   };
 
 struct WorldPhysicsDigest {
-  DynamicWorld::BodyDigest native;
+  DynamicWorldTypes::BodyDigest native;
   size_t itemBodies = 0;
   std::string items;
   };
@@ -133,8 +133,8 @@ class WorldObjects final {
     void           finalizePlacedItems();
     // Creates the temporary census bodies only when the live census runs
     // (cache miss, disabled cache or check mode); reports that in `bodies`.
-    std::vector<DynamicWorld::PlacedItemCensusEntry> placedCensusVerdicts(
-        const std::vector<DynamicWorld::PlacedItemCandidate>& candidates, bool& bodies);
+    std::vector<DynamicWorldTypes::PlacedItemCensusEntry> placedCensusVerdicts(
+        const std::vector<DynamicWorldTypes::PlacedItemCandidate>& candidates, bool& bodies);
     const std::vector<PlacedItem>& placedItemCensus() const { return placedItems; }
     double         placedItemValidationMilliseconds() const { return placedValidationMs; }
     struct PlacedCensusLoad {
