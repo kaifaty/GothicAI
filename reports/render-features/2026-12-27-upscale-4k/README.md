@@ -202,3 +202,130 @@ SM clock, range of run medians including warm-up: 1695-1875 MHz.
 |all|dlss|2287/2287, 2173/2173|2.459/2.696|9.533/9.995|9.975/10.972|84.00|92.17|9.305/9.761|0.026/0.456/0.519/0.514|taau (2.270)|
 |all|half|2642/2642, 2643/2643|0.442/0.449|5.333/5.696|8.332/8.862|0.00|49.65|5.310/5.356|0.001/0.047/0.021/0.096|perf (2.255)|
 |all|perf|2561/2561, 2557/2557|2.385/2.441|7.588/7.982|8.619/9.262|32.30|67.52|7.575/7.600|0.003/0.025/0.010/0.013|taau (0.325)|
+
+## TAAU silhouette experiment (#2725)
+
+**Keep the original resolve.** Interpolating the history clipping bounds gave
+a small shoulder improvement at 1080p input. It did not clear the repeat spread
+at 1440p or improve rigging stability at either size. Fine foliage contrast
+fell at both sizes. The experimental changes have been removed.
+
+### What changed in the test
+
+At engine `727054fb1e94e6ea6562c4fd2e1cfe598b07dc53`,
+[prepare](../../../OpenGothic/shader/upscale/taau_prepare.frag) chooses motion
+at the nearest depth in a 3×3 input patch and estimates visibility and a YCoCg
+colour box. [Resolve](../../../OpenGothic/shader/antialiasing/temporal_resolve.glsl)
+maps the jittered input position to a texel by flooring each coordinate.
+That groups 1, 2 or 4 output pixels at 1.5× and four at 2× away from the border.
+They share the same clipping bounds, motion and depth rejection even though
+the history coordinates and current sample weights can differ.
+
+For the comparison only, use bilinear clamp-to-edge for bindings 1 and 2
+in [drawTaau](../../../OpenGothic/common/graphics/renderer_post.cpp). Read
+the YCoCg box centre and half extent from the `.rgb` channels at
+`pos/inSize` with `textureLod` at LOD 0
+for clipping, before the existing extent multiplier. Keep point loads for
+the packed motion, contrast and flags. This isolates the box contribution
+without blending vectors across the silhouette or accepting rejected history.
+Fully rejected history cannot benefit from smoother clipping. The change costs
+two filtered reads per output pixel with valid reprojection, zero additional
+render-target bytes and no new pass.
+
+Use the same RTX 3080, RT settings and four viewpoints as above. Run TAA,
+TAAU 1440p and TAAU 1080p, alternating stock and experiment within each mode,
+then reverse both orders. Record separately with normal RCAS (0.75) and
+repeat the stock TAAU captures. For the two TAAU sizes also record both builds
+with `OPENGOTHIC_TAA_SHARPNESS=0`. This is a final-output control with sharpening
+disabled. Blur and tonemapping remain active. Use one common mask across all
+12 captures, including the same shoulder columns. The 1:1 motion grids and
+paired measurements are in `.bench-out/aa2723/2725/compare/` outside Git.
+
+### Motion results
+
+Arrows run from stock to experiment. The repeat is a second stock capture.
+33/110 market frames and all 110 frames elsewhere matched across the set.
+
+| Input | Shoulder step px | Repeat px | Step without RCAS px | Width px | Width without RCAS px |
+|---|---|---|---|---|---|
+| 1440p | 0.2508 → 0.2333 | 0.2253 | 0.2207 → 0.2210 | 1.176 → 1.180 | 1.230 → 1.251 |
+| 1080p | 0.2979 → 0.2816 | 0.2858 | 0.2717 → 0.2630 | 1.478 → 1.448 | 1.553 → 1.540 |
+
+At 1440p the reduction of 0.0175 px is smaller than the 0.0254 px repeat
+spread. At 1080p the 0.0163 px reduction just clears both 5% and 0.0121 px.
+Without RCAS the 1080p change is only 0.0087 px and steps remain visible.
+The 1:1 views of frames 71 and 118 still show a broken diagonal at the neck.
+Only three frames had at least six common columns with flat flanks on both sides
+(range ≤8 luma, contrast ≥30). Median peak overshoot relative to those flanks
+went from 13.7 to 13.9% and 12.3 to 12.9%. No obvious new halo was visible,
+but that sample is too small to exclude one.
+
+| Input | Rope jitter px (repeat) | Mean absolute offset from TAA px | Contrast | Forest RMS / correlation | Hair RMS / correlation |
+|---|---|---|---|---|---|
+| 1440p | 0.2463 → 0.2464 (0.2432) | 0.424 → 0.418 | 24.50 → 24.50 | 1.579 / 0.436 → 1.540 / 0.452 | 3.319 / 0.332 → 3.306 / 0.325 |
+| 1080p | 0.2943 → 0.2940 (0.2973) | 0.690 → 0.686 | 24.25 → 24.00 | 1.564 / 0.400 → 1.521 / 0.414 | 1.921 / 0.159 → 1.941 / 0.154 |
+
+Offset is the median of frame means over the 201 rope rows. Changes in jitter
+are smaller than the repeat differences. Foliage RMS fell by 2.5–2.7% while
+correlation rose slightly. This is within the 5% limit but consistent with
+some smoothing. There is no comparable loss in the hair sample.
+
+### Stop and reveal controls
+
+For #2390 regression coverage, append two shots to the capture route. Use
+`motionblur off`, noon and the initial ship pose after a cut and the same
+warm-up. Record 700 ms still, `cloth camera-turn 40 400`, then
+`cloth camera-turn -40 400` without a cut and wait 2200 ms. For the second
+shot cut to [mv-a-walk](../../../scripts/bench/motion-vectors-clips.bench)
+with `walkmode run`, UI on and 3200 ms of recording. Compare against native
+scale with `OPENGOTHIC_TAA=0` and upscale off (CMAA2, no temporal history).
+
+The camera returned at frame 46. No rope losses in the next 67 samples.
+Compare a fixed 31-pixel profile around each row's reference rope centre
+with its own last-15-frame median. Count frames to three consecutive RMS
+errors within the last 15 frames' P95 plus one luma level. At 30 Hz, TAAU
+1440p took 16 → 16 frames, 1080p took 24 → 25, native TAA took 4 → 3 and
+CMAA2 took one. There is no faster recovery.
+
+In the pass, sample alternate rows and columns in the 2560×1120 patch at
+(640,560). Select reference pixels changing by >20 luma levels in one frame
+and staying within 12 of their new value for six more. On 50 usable frames
+project the signed output error onto the old-minus-new reference contrast,
+dividing the dot product by the squared contrast norm. Take the median
+percentage per offset. The initial values were 11.2 → 10.3% at 1440p and
+10.2 → 10.7% at 1080p. All were below 10% at offsets 1–6. The boot crops
+(frames 56–63) still show local patterned remnants on revealed ground.
+The aggregate cannot rule out local trails. This comparison does not resolve
+the visibility and motion-vector investigation in #2390.
+
+### Frame cost
+
+Milliseconds, equal weights and opposite orders as above. Scene rows show
+experiment minus stock. Repeat variation and the unchanged native control
+limit interpretation of whole-frame deltas.
+
+| Input and scene | Reconstruction Δ P50 / P95 | GPU Δ P50 / P95 |
+|---|---|---|
+| 1440p ship | +0.017 / +0.018 | +0.035 / −0.408 |
+| 1440p forest | +0.023 / +0.020 | +0.112 / +0.124 |
+| 1440p market | +0.017 / +0.017 | +0.008 / +0.081 |
+| 1440p night | +0.021 / +0.171 | +0.373 / +0.388 |
+| 1080p ship | +0.012 / +0.013 | +0.026 / +0.038 |
+| 1080p forest | +0.012 / +0.009 | +0.086 / +0.198 |
+| 1080p market | +0.013 / +0.013 | −0.071 / −0.128 |
+| 1080p night | +0.014 / +0.015 | +0.014 / −0.141 |
+
+| Input | Reconstruction P50 / P95 | GPU P50 / P95 | GPU Δ P50 / P95 | Stock repeat spread GPU P50 / P95 |
+|---|---|---|---|---|
+| 1440p | 0.552 / 0.566 → 0.572 / 0.623 | 7.188 / 7.793 → 7.320 / 7.840 | +0.132 / +0.046 | 0.288 / 0.292 |
+| 1080p | 0.444 / 0.490 → 0.457 / 0.502 | 5.439 / 6.179 → 5.453 / 6.170 | +0.014 / −0.008 | 0.250 / 0.569 |
+| Native TAA | 0.389 / 0.392 → 0.386 / 0.389 | 11.423 / 11.922 → 11.143 / 11.659 | −0.280 / −0.263 | 0.033 / 0.041 |
+
+The 1440p night reconstruction P95 moved by 0.171 ms with 0.355 ms
+between the experimental runs. Native TAA also moved by 0.280 ms on the
+whole GPU despite identical FP16 and FP32 native resolve SPIR-V on Linux.
+Both TAAU binaries differed. Both builds passed 244,850 assertions in
+`gothic-taa-test`. The control images are not bit-identical. Native mean
+absolute luma differences across the 110 frames were 0.51, 1.02, 1.26 and
+1.91 for ship, forest, market and night. Do not attribute the full GPU change
+or small image differences to the clipping change alone.
