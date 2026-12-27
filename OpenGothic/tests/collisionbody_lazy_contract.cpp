@@ -23,6 +23,9 @@
 #include "physics/physicvbo.h"
 #include "physics/watervelocityfield.h"
 #include "graphics/watermaterial.h"
+#include "settings.h"
+
+#include <functional>
 
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
@@ -313,15 +316,26 @@ class MockPhysicsHost final : public PhysicsHost {
 
     ItemMaterial itemMaterial(const Item&) const override { return MAT_WOOD; }
     std::string_view itemVisual(const Item&) const override { return "MOCK_ITEM.3DS"; }
-    bool isPlacedItem(const Item&) const override { return false; }
+    bool isPlacedItem(const Item& item) const override {
+      return isPlacedItemFn ? isPlacedItemFn(item) : false;
+      }
     uint32_t placedItemZenId(const Item&) const override { return uint32_t(-1); }
-    void setPhysicsMatrix(Item&, const Tempest::Matrix4x4&) override {}
-    void setPhysicsDisable(Item&) override {}
+    void setPhysicsMatrix(Item& item, const Tempest::Matrix4x4& m) override {
+      if(setPhysicsMatrixFn)
+        setPhysicsMatrixFn(item, m);
+      }
+    void setPhysicsDisable(Item& item) override {
+      if(setPhysicsDisableFn)
+        setPhysicsDisableFn(item);
+      }
     size_t wakeItems(const Tempest::Vec3&, const Tempest::Vec3&, std::span<const ItemWakeStroke>, size_t) override { return 0; }
     void itemHit(Item&, asset::MaterialGroup, float, float) override {}
 
     uint64_t ticks = 0;
     std::vector<NpcRecord> records;
+    std::function<bool(const Item&)> isPlacedItemFn;
+    std::function<void(Item&, const Tempest::Matrix4x4&)> setPhysicsMatrixFn;
+    std::function<void(Item&)> setPhysicsDisableFn;
   };
 
 JPH::ShapeRefC makeNonZeroComRotatedShape() {
@@ -1162,6 +1176,398 @@ void testConcurrentReadOnlyQueries() {
     CHECK(!Access::hasDynamicsAux(*sb));
   }
 
+// ============================================================================
+// 8. #2711: Sleeping Items Zero-DynamicsAux & Active-Driven Sync / Buoyancy
+// ============================================================================
+void testSleepingItemsActiveDrivenSyncAndBuoyancy() {
+  using Access = CollisionBodyLazyContractAccess;
+  Settings settings;
+  CHECK(Settings::exists());
+  CHECK(Settings::physicsFlags().placedItems);
+
+  struct DummyItem {
+    bool placed = true;
+    uint32_t matrixSyncs = 0;
+    uint32_t disableCalls = 0;
+    Tempest::Matrix4x4 lastMatrix = Tempest::Matrix4x4::mkIdentity();
+    std::unique_ptr<CollisionWorld::DynamicBody>* ownerBody = nullptr;
+    };
+
+  MockPhysicsHost host;
+  host.isPlacedItemFn = [](const Item& item) {
+    return reinterpret_cast<const DummyItem&>(item).placed;
+    };
+  host.setPhysicsMatrixFn = [](Item& item, const Tempest::Matrix4x4& m) {
+    auto& d = reinterpret_cast<DummyItem&>(item);
+    ++d.matrixSyncs;
+    d.lastMatrix = m;
+    };
+  host.setPhysicsDisableFn = [](Item& item) {
+    auto& d = reinterpret_cast<DummyItem&>(item);
+    ++d.disableCalls;
+    if(d.ownerBody != nullptr)
+      d.ownerBody->reset();
+    };
+
+  CollisionWorld world(&host);
+  world.setBBox(JPH::Vec3(-500.f, -10.f, -500.f), JPH::Vec3(500.f, 500.f, 500.f));
+
+  // Dry plateau floor covering z in [-3000, +6000] at top y = 0 cm; deep seabed at y = -600 cm;
+  // water surface at y = -200 cm so dry sleepers stay dry while z < -3500 is an open basin.
+  auto dryFloor = world.addCollisionBody(new JPH::BoxShape(JPH::Vec3(100.f, 0.5f, 45.f)),
+                                         at(0.f, -50.f, 1500.f), 0.7f, DynamicWorld::C_Landscape);
+  auto seabed = world.addCollisionBody(new JPH::BoxShape(JPH::Vec3(100.f, 0.5f, 100.f)),
+                                       at(0.f, -650.f, 0.f), 0.7f, DynamicWorld::C_Landscape);
+  CHECK(!Access::hasDynamicsAux(*dryFloor));
+  CHECK(!Access::hasDynamicsAux(*seabed));
+
+  world.setWaterSurfaceCallback([](const Tempest::Vec3&, float, float& surface) {
+    surface = -200.f;
+    return true;
+    });
+
+  constexpr size_t kSleepingItems = 256;
+  constexpr size_t kSleepingVobs = 128;
+  const JPH::ShapeRefC itemShape = new JPH::BoxShape(JPH::Vec3(0.1f, 0.1f, 0.1f));
+  const JPH::ShapeRefC vobShape  = new JPH::BoxShape(JPH::Vec3(0.3f, 0.3f, 0.3f));
+
+  std::vector<DummyItem> itemPayloads(kSleepingItems);
+  std::vector<Tempest::Matrix4x4> itemInitialPoses;
+  std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> items;
+  std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> vobs;
+  itemInitialPoses.reserve(kSleepingItems);
+  items.reserve(kSleepingItems);
+  vobs.reserve(kSleepingVobs);
+
+  const uint64_t auxBeforeSleepers = Access::dynamicsAuxAllocations();
+  for(size_t i = 0; i < kSleepingItems; ++i) {
+    const float x = static_cast<float>(i % 16u) * 200.f - 1500.f;
+    const float z = static_cast<float>(i / 16u) * 200.f - 1500.f;
+    const auto pose = at(x, 10.f, z);
+    itemInitialPoses.push_back(pose);
+    auto body = world.addDynamicBody(itemShape, pose, 0.7f, 0.5f, DynamicWorld::C_Item, true);
+    itemPayloads[i].placed = true;
+    body->setPayload(&itemPayloads[i], DynamicWorld::P_Item);
+    items.push_back(std::move(body));
+    }
+  for(size_t i = 0; i < kSleepingVobs; ++i) {
+    const float x = static_cast<float>(i % 16u) * 200.f + 3000.f;
+    const float z = static_cast<float>(i / 16u) * 200.f - 1500.f;
+    auto body = world.addDynamicBody(vobShape, at(x, 30.f, z), 0.7f, 10.f, DynamicWorld::C_MovableVob, true);
+    vobs.push_back(std::move(body));
+    }
+
+  // Zero DynamicsAux allocations on creation of 384 sleeping dynamic bodies.
+  CHECK(Access::dynamicsAuxAllocations() == auxBeforeSleepers);
+  for(const auto& b : items)
+    CHECK(!Access::hasDynamicsAux(*b));
+  for(const auto& b : vobs)
+    CHECK(!Access::hasDynamicsAux(*b));
+
+  // Warm-up ticks drain initial buoyancyPending + initial placed-item sync with 0 DynamicsAux allocs.
+  world.tick(17);
+  world.tick(17);
+  CHECK(Access::dynamicsAuxAllocations() == auxBeforeSleepers);
+  for(size_t i = 0; i < kSleepingItems; ++i) {
+    CHECK(!Access::hasDynamicsAux(*items[i]));
+    CHECK(itemPayloads[i].matrixSyncs == 1u);
+    CHECK(itemPayloads[i].disableCalls == 0u);
+    }
+  for(const auto& b : vobs)
+    CHECK(!Access::hasDynamicsAux(*b));
+
+  // Spawn 1 unrelated active C_MovableVob crate far from all 384 sleepers and tick 20 steps:
+  // item recovery, item sweeps, and item sync must visit 0 sleepers, and buoyancy must be O(active).
+  auto activeCrate = world.addDynamicBody(vobShape, at(0.f, 1500.f, 4500.f), 0.7f, 10.f,
+                                          DynamicWorld::C_MovableVob, false);
+  CHECK(Access::hasDynamicsAux(*activeCrate));
+  const uint64_t auxBeforeSteady = Access::dynamicsAuxAllocations();
+  Access::resetSyncCounters(world);
+  for(int s = 0; s < 20; ++s)
+    world.tick(17);
+  CHECK(!activeCrate->isSleeping());
+  CHECK(Access::dynamicsAuxAllocations() == auxBeforeSteady);
+  CHECK(Access::recoverItemVisits(world) == 0u);
+  CHECK(Access::itemSweepVisits(world) == 0u);
+  CHECK(Access::itemSyncVisits(world) == 0u);
+  CHECK(Access::buoyancyBodyVisits(world) <= 20u);
+  activeCrate.reset();
+
+  // A. Mid-step contact wake on items[0] via falling active striker:
+  //    OnBodyActivated allocates DynamicsAux ONLY on items[0], post-step sync updates its matrix,
+  //    and after settling back to sleep steady-state visit counters return to 0.
+  const auto p0 = items[0]->position();
+  auto striker = world.addDynamicBody(new JPH::BoxShape(JPH::Vec3(0.15f, 0.15f, 0.15f)),
+                                      at(p0.x, p0.y + 40.f, p0.z), 0.7f, 2.f,
+                                      DynamicWorld::C_MovableVob, false);
+  striker->setVelocity({-120.f, -300.f, -120.f}, {});
+  for(int s = 0; s < 15 && !Access::hasDynamicsAux(*items[0]); ++s)
+    world.tick(17);
+  CHECK(Access::hasDynamicsAux(*items[0]));
+  CHECK(itemPayloads[0].matrixSyncs > 1u);
+  for(size_t i = 1; i < kSleepingItems; ++i)
+    CHECK(!Access::hasDynamicsAux(*items[i]));
+
+  striker.reset();
+  for(int s = 0; s < 600 && !items[0]->isSleeping(); ++s)
+    world.tick(17);
+  CHECK(items[0]->isSleeping());
+  world.tick(17);
+  world.tick(17);
+  Access::resetSyncCounters(world);
+  for(int s = 0; s < 10; ++s)
+    world.tick(17);
+  CHECK(Access::recoverItemVisits(world) == 0u);
+  CHECK(Access::itemSweepVisits(world) == 0u);
+  CHECK(Access::itemSyncVisits(world) == 0u);
+  CHECK(Access::buoyancyBodyVisits(world) == 0u);
+
+  // B. Mid-step woken sleeper tunneling across a thin static sensor mesh is caught via
+  //    OnBodyActivated sweep handoff and recovered to its pre-wake rest pose.
+  {
+    JPH::VertexList verts = {{-2.f, 0.f, -2.f}, {-2.f, 0.f, 2.f}, {2.f, 0.f, 2.f}, {2.f, 0.f, -2.f}};
+    JPH::IndexedTriangleList tris = {{0u, 1u, 2u}, {0u, 2u, 3u}};
+    const auto mesh = JPH::MeshShapeSettings(verts, tris).Create();
+    CHECK(!mesh.HasError());
+    auto thinFace = world.addCollisionBody(mesh.Get(), at(5000.f, 200.f, 5000.f), 0.7f,
+                                           DynamicWorld::C_Landscape, false, true);
+    DummyItem tunnelPayload;
+    tunnelPayload.placed = true;
+    auto tunnelItem = world.addDynamicBody(new JPH::BoxShape(JPH::Vec3(0.02f, 0.02f, 0.02f), 0.005f),
+                                           at(5000.f, 210.f, 5000.f), 0.7f, 0.2f,
+                                           DynamicWorld::C_Item, true);
+    tunnelItem->setPayload(&tunnelPayload, DynamicWorld::P_Item);
+    CHECK(!Access::hasDynamicsAux(*tunnelItem));
+    world.tick(17); // complete initial buoyancy dry probe + initial sync while still sleeping
+    CHECK(!Access::hasDynamicsAux(*tunnelItem));
+    const uint32_t tunnelSyncsBefore = tunnelPayload.matrixSyncs;
+
+    auto ram = world.addDynamicBody(new JPH::BoxShape(JPH::Vec3(0.05f, 0.05f, 0.05f)),
+                                    at(5000.f, 218.f, 5000.f), 0.7f, 50.f,
+                                    DynamicWorld::C_MovableVob, false);
+    ram->setVelocity({0.f, -3000.f, 0.f}, {});
+    world.tick(17);
+    CHECK(Access::hasDynamicsAux(*tunnelItem));
+    CHECK(tunnelItem->isSleeping());
+    CHECK_NEAR(tunnelItem->position().y, 210.f, 0.05f);
+    CHECK(tunnelPayload.matrixSyncs > tunnelSyncsBefore);
+    CHECK_NEAR(tunnelPayload.lastMatrix.at(3, 1), 210.f, 0.05f);
+    (void)thinFace;
+    }
+
+  // C. Underworld recovery on untouched sleeping C_Item (!hasDynamicsAux),
+  //    chained setObjMatrix, and suspended (stored) sleeping C_Item mutation.
+  CHECK(!Access::hasDynamicsAux(*items[1]));
+  const uint32_t syncsBeforeRecover = itemPayloads[1].matrixSyncs;
+  items[1]->setObjMatrix(at(itemInitialPoses[1].at(3, 0), -12000.f, itemInitialPoses[1].at(3, 2)));
+  world.tick(17);
+  CHECK_MATRIX(items[1]->matrix(), itemInitialPoses[1]);
+  CHECK(items[1]->isSleeping());
+  CHECK(itemPayloads[1].matrixSyncs > syncsBeforeRecover);
+
+  CHECK(!Access::hasDynamicsAux(*items[2]));
+  items[2]->setObjMatrix(at(itemInitialPoses[2].at(3, 0), 250.f, itemInitialPoses[2].at(3, 2)));
+  items[2]->setObjMatrix(at(itemInitialPoses[2].at(3, 0), -12000.f, itemInitialPoses[2].at(3, 2)));
+  world.tick(17);
+  CHECK_MATRIX(items[2]->matrix(), itemInitialPoses[2]);
+  CHECK(items[2]->isSleeping());
+
+  CHECK(!Access::hasDynamicsAux(*items[3]));
+  items[3]->suspend();
+  CHECK(!items[3]->resident());
+  CHECK(!Access::hasDynamicsAux(*items[3]));
+  items[3]->setObjMatrix(at(itemInitialPoses[3].at(3, 0), -12000.f, itemInitialPoses[3].at(3, 2)));
+  items[3]->resume();
+  CHECK(items[3]->resident());
+  world.tick(17);
+  CHECK_MATRIX(items[3]->matrix(), itemInitialPoses[3]);
+  CHECK(items[3]->isSleeping());
+
+  // D. Legacy (isPlacedItem == false) sleeping C_Item: retained during 8-step wake window
+  //    and while a VirtualCharacter is nearby, then disabled via setPhysicsDisable.
+  {
+    DummyItem legacyWakePayload;
+    legacyWakePayload.placed = false;
+    auto legacyWake = world.addDynamicBody(itemShape, at(2000.f, 10.f, 2000.f), 0.7f, 0.5f,
+                                           DynamicWorld::C_Item, true);
+    legacyWakePayload.ownerBody = &legacyWake;
+    legacyWake->setPayload(&legacyWakePayload, DynamicWorld::P_Item);
+    legacyWake->retainForItemWake();
+    const uint64_t retainedStep = world.simulationStep();
+    while(world.simulationStep() < retainedStep + 8) {
+      world.tick(16);
+      CHECK(legacyWakePayload.disableCalls == 0u);
+      CHECK(legacyWake != nullptr);
+      }
+    while(world.simulationStep() < retainedStep + 9)
+      world.tick(16);
+    CHECK(legacyWakePayload.disableCalls == 1u);
+    CHECK(legacyWake == nullptr);
+
+    DummyItem legacyNearPayload;
+    legacyNearPayload.placed = false;
+    auto legacyNear = world.addDynamicBody(itemShape, at(2400.f, 10.f, 2000.f), 0.7f, 0.5f,
+                                           DynamicWorld::C_Item, true);
+    legacyNearPayload.ownerBody = &legacyNear;
+    legacyNear->setPayload(&legacyNearPayload, DynamicWorld::P_Item);
+    {
+      auto walker = world.createVirtualCharacter(30.f, 180.f, {2500.f, 10.f, 2000.f});
+      for(int s = 0; s < 3; ++s) {
+        world.tick(17);
+        CHECK(legacyNearPayload.disableCalls == 0u);
+        CHECK(legacyNear != nullptr);
+        }
+      }
+    world.tick(17);
+    CHECK(legacyNearPayload.disableCalls == 1u);
+    CHECK(legacyNear == nullptr);
+    }
+
+  // E. Buoyancy init & runtime toggle on sleeping bodies:
+  //    underwater sleeper allocates DynamicsAux on first buoyancy init and floats;
+  //    setBuoyancyEnabled(false)/(true) sinks/refloats it without allocating DynamicsAux on dry sleepers.
+  {
+    auto wetSleeper = world.addDynamicBody(vobShape, at(0.f, -350.f, -5000.f), 0.7f, 20.f,
+                                           DynamicWorld::C_MovableVob, true);
+    CHECK(!Access::hasDynamicsAux(*wetSleeper));
+    for(int s = 0; s < 1800 && (s == 0 || !wetSleeper->isSleeping()); ++s)
+      world.tick(s % 3 == 2 ? 16 : 17);
+    CHECK(Access::hasDynamicsAux(*wetSleeper));
+    CHECK(wetSleeper->isSleeping());
+    CHECK(wetSleeper->position().y > -240.f);
+
+    const uint64_t auxBeforeToggle = Access::dynamicsAuxAllocations();
+    world.setBuoyancyEnabled(false);
+    for(int s = 0; s < 1800 && (s == 0 || !wetSleeper->isSleeping()); ++s)
+      world.tick(s % 3 == 2 ? 16 : 17);
+    CHECK(wetSleeper->position().y < -450.f);
+
+    world.setBuoyancyEnabled(true);
+    for(int s = 0; s < 1800 && (s == 0 || !wetSleeper->isSleeping()); ++s)
+      world.tick(s % 3 == 2 ? 16 : 17);
+    CHECK(wetSleeper->position().y > -240.f);
+    CHECK(Access::dynamicsAuxAllocations() == auxBeforeToggle);
+    }
+
+  // G. Same-tick wake + sleep preserves final sleeping matrix sync & returns to 0 visits.
+  {
+    CHECK(!Access::hasDynamicsAux(*items[4]));
+    CHECK(itemPayloads[4].matrixSyncs == 1u);
+    const auto movedPose = at(itemInitialPoses[4].at(3, 0) + 15.f, 10.f, itemInitialPoses[4].at(3, 2) - 10.f);
+    Access::simulateSameTickWakeAndSleep(world, *items[4], movedPose);
+    world.tick(17);
+    CHECK(items[4]->isSleeping());
+    CHECK(itemPayloads[4].matrixSyncs == 2u);
+    CHECK_MATRIX(itemPayloads[4].lastMatrix, movedPose);
+
+    Access::resetSyncCounters(world);
+    for(int s = 0; s < 5; ++s)
+      world.tick(17);
+    CHECK(Access::recoverItemVisits(world) == 0u);
+    CHECK(Access::itemSyncVisits(world) == 0u);
+    }
+
+  // Untouched dry sleepers (items[5..255] and all 128 vobs) still have zero DynamicsAux.
+  for(size_t i = 5; i < kSleepingItems; ++i)
+    CHECK(!Access::hasDynamicsAux(*items[i]));
+  for(const auto& b : vobs)
+    CHECK(!Access::hasDynamicsAux(*b));
+
+  // H. Sweep budget (32 rays/step) exhaustion: deterministic slot order and watermark
+  //    continuation when earlier active items sleep before the next step.
+  {
+    CollisionWorld budgetWorld(&host);
+    JPH::VertexList verts = {{-50.f, 0.f, -50.f}, {-50.f, 0.f, 50.f}, {50.f, 0.f, 50.f}, {50.f, 0.f, -50.f}};
+    JPH::IndexedTriangleList tris = {{0u, 1u, 2u}, {0u, 2u, 3u}};
+    const auto mesh = JPH::MeshShapeSettings(verts, tris).Create();
+    CHECK(!mesh.HasError());
+    auto plane1 = budgetWorld.addCollisionBody(mesh.Get(), at(0.f, 0.f, 0.f), 0.7f,
+                                               DynamicWorld::C_Landscape, false, true);
+    auto plane2 = budgetWorld.addCollisionBody(mesh.Get(), at(0.f, -40.f, 0.f), 0.7f,
+                                               DynamicWorld::C_Landscape, false, true);
+    const JPH::ShapeRefC smallBox = new JPH::BoxShape(JPH::Vec3(0.02f, 0.02f, 0.02f), 0.005f);
+    constexpr size_t kBudgetItems = 48;
+    std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> flyers;
+    flyers.reserve(kBudgetItems);
+    for(size_t i = 0; i < kBudgetItems; ++i) {
+      const float x = static_cast<float>(i % 8u) * 50.f - 200.f;
+      const float z = static_cast<float>(i / 8u) * 50.f - 200.f;
+      auto b = budgetWorld.addDynamicBody(smallBox, at(x, 10.f, z), 0.7f, 0.5f, DynamicWorld::C_Item, false);
+      b->setVelocity({0.f, -2000.f, 0.f}, {});
+      flyers.push_back(std::move(b));
+      }
+    // Step 1: all 48 cross plane1 (y=0); deterministic slot order recovers exact first 32 [0..31].
+    budgetWorld.tick(17);
+    for(size_t i = 0; i < 32; ++i) {
+      CHECK(flyers[i]->isSleeping());
+      CHECK_NEAR(flyers[i]->position().y, 10.f, 0.05f);
+      }
+    for(size_t i = 32; i < kBudgetItems; ++i)
+      CHECK(!flyers[i]->isSleeping());
+    // Step 2: remaining [32..47] cross plane2 (y=-40) and all 16 are recovered.
+    budgetWorld.tick(17);
+    for(size_t i = 32; i < kBudgetItems; ++i) {
+      CHECK(flyers[i]->isSleeping());
+      CHECK_NEAR(flyers[i]->position().y, 10.f, 0.05f);
+      }
+
+    // Second pass: 48 flyers fall in open air on step 1 (32 rays spent on [0..31], watermark = 32),
+    // then [0..9] sleep before step 2 so active list shrinks to 38 ([10..47]); watermark must still
+    // start at slot 32 and recover all [32..47] on step 2 without skipping slots [32..41].
+    CollisionWorld watermarkWorld(&host);
+    auto lowerPlane = watermarkWorld.addCollisionBody(mesh.Get(), at(0.f, -40.f, 0.f), 0.7f,
+                                                      DynamicWorld::C_Landscape, false, true);
+    std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> wFlyers;
+    wFlyers.reserve(kBudgetItems);
+    for(size_t i = 0; i < kBudgetItems; ++i) {
+      const float x = static_cast<float>(i % 8u) * 50.f - 200.f;
+      const float z = static_cast<float>(i / 8u) * 50.f - 200.f;
+      auto b = watermarkWorld.addDynamicBody(smallBox, at(x, 10.f, z), 0.7f, 0.5f, DynamicWorld::C_Item, false);
+      b->setVelocity({0.f, -2000.f, 0.f}, {});
+      wFlyers.push_back(std::move(b));
+      }
+    watermarkWorld.tick(17); // all 48 fall from +10 to ~-23.5 (above lowerPlane y=-40); budget spent on [0..31]
+    for(size_t i = 0; i < kBudgetItems; ++i)
+      CHECK(!wFlyers[i]->isSleeping());
+    for(size_t i = 0; i < 10; ++i)
+      wFlyers[i]->restoreTransform(at(wFlyers[i]->position().x, 10.f, wFlyers[i]->position().z), true);
+    watermarkWorld.tick(17); // [10..47] cross y=-40; watermark=32 recovers all [32..47] + 16 of [10..31]
+    for(size_t i = 32; i < kBudgetItems; ++i) {
+      CHECK(wFlyers[i]->isSleeping());
+      CHECK_NEAR(wFlyers[i]->position().y, 10.f, 0.05f);
+      }
+    (void)plane1;
+    (void)plane2;
+    (void)lowerPlane;
+    }
+
+  // F. WaterVelocityField air-drag path without waterSurface stays active-driven with 0 aux on sleepers.
+  const auto tmpFieldDir = std::filesystem::temp_directory_path() / "gothic_cblazy_2711_field";
+  auto waterField = makeTestWaterVelocityField(tmpFieldDir);
+  CHECK(waterField != nullptr);
+  {
+    CollisionWorld fieldWorld(&host);
+    auto fieldFloor = fieldWorld.addCollisionBody(new JPH::BoxShape(JPH::Vec3(40.f, 0.5f, 40.f)),
+                                                  at(0.f, -50.f, 0.f), 0.7f, DynamicWorld::C_Landscape);
+    fieldWorld.setWaterVelocityField(waterField);
+    const uint64_t auxBeforeFieldSleeper = Access::dynamicsAuxAllocations();
+    auto drySleeper = fieldWorld.addDynamicBody(vobShape, at(0.f, 30.f, 0.f), 0.7f, 10.f,
+                                                DynamicWorld::C_MovableVob, true);
+    CHECK(Access::dynamicsAuxAllocations() == auxBeforeFieldSleeper);
+    auto falling = fieldWorld.addDynamicBody(vobShape, at(0.f, 400.f, 0.f), 0.7f, 10.f,
+                                             DynamicWorld::C_MovableVob, false);
+    Access::resetSyncCounters(fieldWorld);
+    for(int s = 0; s < 10; ++s)
+      fieldWorld.tick(17);
+    CHECK(!Access::hasDynamicsAux(*drySleeper));
+    CHECK(Access::buoyancyBodyVisits(fieldWorld) <= 10u);
+    CHECK(falling->position().x > 0.f);
+    (void)fieldFloor;
+    }
+  std::error_code ec;
+  std::filesystem::remove_all(tmpFieldDir, ec);
+  }
+
 } // namespace
 
 int main() {
@@ -1172,6 +1578,7 @@ int main() {
   testItemWakeAndRestTransform();
   testCulpritSupportAndHistory();
   testConcurrentReadOnlyQueries();
+  testSleepingItemsActiveDrivenSyncAndBuoyancy();
 
   if(g_failCount != 0) {
     std::fprintf(stderr, "FAIL: %d collisionbody-lazy contract check(s) failed\n", g_failCount);
