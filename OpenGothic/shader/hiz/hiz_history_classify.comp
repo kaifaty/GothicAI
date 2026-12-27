@@ -82,6 +82,9 @@ bool projectBox(Cluster cluster, Bucket bucket,
 #endif
   if(!treeHiZBox(cluster, bucket, object, scene.camPos, scene.foliageFade.x, low, high))
     return false;
+  // Match the root displacement bound in projectInstance.
+  if((instanceMem[base + 13u] & 0xBF000000u)==0x20000000u)
+    low.y -= 250.0;
   if(!finiteValues(vec4(low, 0.0)) || !finiteValues(vec4(high, 0.0)) || any(greaterThan(low, high)))
     return false;
 

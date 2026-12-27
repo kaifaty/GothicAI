@@ -316,6 +316,8 @@ void VisBuffer::resize(uint32_t w, uint32_t h) {
                           : (!visIdTex_.isEmpty() && (!needSw32 || (!visDepth32_.isEmpty() && !visSwId32_.isEmpty()))))
       return;
     }
+  Resources::recycle(std::move(tileCounts_));
+  Resources::recycle(std::move(tileRefs_));
   width_        = w;
   height_       = h;
   prevHiZValid_ = false;
@@ -535,12 +537,14 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     // One scratch queue shared by successive slices. Overflow stays in the normal rasterizer.
     if(splitLarge && largeBrickJobs_.isEmpty()) {
       largeBrickJobs_ = device.ssbo(BufferHeap::Device, Uninitialized, 1024u*64u);
+      tileJobs_ = device.ssbo(BufferHeap::Device, Uninitialized, 65536u*64u);
+      }
+    if(splitLarge && tileCounts_.isEmpty()) {
       // One active list and up to 32 references per 8x8 tile. Larger views
       // keep the same storage ceiling and rasterize excess references directly.
       const size_t tiles = size_t((width_+7)/8)*((height_+7)/8);
       tileCounts_ = device.ssbo(BufferHeap::Device, Uninitialized, ((tiles+2*VoxelSlices+3)/4)*16);
       tileRefs_   = device.ssbo(BufferHeap::Device, Uninitialized, (tiles+std::min<size_t>(tiles,262144)*32)*4);
-      tileJobs_   = device.ssbo(BufferHeap::Device, Uninitialized, 65536u*64u);
       }
     struct Push { uint32_t slices, maxGroupsX; } push = {
       slices, std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x))

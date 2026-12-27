@@ -6,6 +6,7 @@
 #if defined(VISBUF_64)
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_atomic_int64 : require
+#extension GL_KHR_memory_scope_semantics : require
 #endif
 
 #include "common.glsl"
@@ -255,6 +256,14 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
 #endif
   }
 
+#if defined(VISBUF_64)
+// Other workgroups can update the same pixel during this dispatch.
+// The depth is only a rejection hint, so no ordering of other memory is needed.
+uint visibilityDepth(uint pixel) {
+  return uint(atomicLoad(visBuf64[pixel],gl_ScopeDevice,gl_StorageSemanticsBuffer,gl_SemanticsRelaxed) >> 32ul);
+  }
+#endif
+
 bool earlyRejectPixel(const int px, const int py, const uint rowBase, const float brickMinZ, out float limit) {
   const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
   const float zLimit    = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
@@ -263,7 +272,7 @@ bool earlyRejectPixel(const int px, const int py, const uint rowBase, const floa
   const uint pixIdx      = rowBase + uint(px);
   // Keep equal depths for the payload tie-break and the 32-bit ID pass.
 #if defined(VISBUF_64)
-  const uint key = uint(visBuf64[pixIdx] >> 32ul);
+  const uint key = visibilityDepth(pixIdx);
 #else
   const uint key = visDepth32[pixIdx];
 #endif
@@ -282,7 +291,7 @@ bool earlyRejectPixel(const int px, const int py, const uint rowBase, const floa
 #if defined(FINE_HIZ)
 // earlyRejectPixel for the list of pixels. Most of them lie behind a voxel, so the z-buffer is read last.
 bool hiddenPixel(const ivec2 px, const float minZ) {
-  const uint key = uint(visBuf64[uint(px.y)*push.screenW+uint(px.x)] >> 32ul);
+  const uint key = visibilityDepth(uint(px.y)*push.screenW+uint(px.x));
   if(key!=0u && minZ > uintBitsToFloat(0xffffffffu-key+8u))
     return true;
   const float z = texelFetch(zbufferTex, px, 0).r;
@@ -879,7 +888,7 @@ void main() {
         // Ask for the depths of all pixels before looking at any: one wait instead of one for each.
         uint key[RayBatch];
         [[unroll]] for(uint k = 0u; k < RayBatch; ++k)
-          key[k] = uint(visBuf64[uint(at2[k].y)*push.screenW+uint(at2[k].x)] >> 32ul);
+          key[k] = visibilityDepth(uint(at2[k].y)*push.screenW+uint(at2[k].x));
         float z[RayBatch];
         [[unroll]] for(uint k = 0u; k < RayBatch; ++k)
           z[k] = texelFetch(zbufferTex, at2[k], 0).r;
