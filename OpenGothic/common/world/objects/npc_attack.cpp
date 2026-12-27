@@ -8,6 +8,7 @@
 #include "world/simhooks.h"
 #include "game/meleeparry.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"

@@ -23,6 +23,7 @@
 #include "testbench.h"
 #include "stucklogger.h"
 #include "world/animationtail.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/waypoint.h"

@@ -25,6 +25,7 @@
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 
 using namespace Tempest;
 

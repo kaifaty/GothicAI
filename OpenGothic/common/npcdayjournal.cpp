@@ -15,6 +15,7 @@
 #include "game/gamerules.h"
 #include "game/inventory.h"
 #include "game/npcactivityhost.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"

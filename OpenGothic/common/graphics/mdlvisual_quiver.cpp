@@ -8,6 +8,7 @@
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/renderrig.h"
 #include "game/serialize.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "worldchunksruntime.h"

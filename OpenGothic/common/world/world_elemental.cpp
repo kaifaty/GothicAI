@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 
 #include "graphics/worldview.h"
 #include "physics/dynamicworld.h"
@@ -129,7 +130,7 @@ void World::applySpellElementalTag(std::string_view spellTag, const Tempest::Vec
     }
 
   // Forward elemental outburst directly to AI NPC perception (existing v36 npc_event noise).
-  wobj.emitPhysicsNoise(noise);
+  wobj().emitPhysicsNoise(noise);
   }
 
 void World::registerElementalStatusDefs(StatusEffectSystem& sys) {
@@ -173,7 +174,7 @@ void World::registerElementalStatusDefs(StatusEffectSystem& sys) {
 void World::elementalActorStatusCounts(uint32_t& outBurning, uint32_t& outChilled) const {
   outBurning = 0u;
   outChilled = 0u;
-  const auto& st = wobj.statuses();
+  const auto& st = wobj().statuses();
   if(st.activeActorCount() == 0u)
     return;
   auto countOne = [&](const Npc* npc) {
@@ -186,7 +187,7 @@ void World::elementalActorStatusCounts(uint32_t& outBurning, uint32_t& outChille
     };
   const Npc* pl = player();
   countOne(pl);
-  for(const Npc* npc : wobj.npcNearList()) {
+  for(const Npc* npc : wobj().npcNearList()) {
     if(npc != pl)
       countOne(npc);
     }
@@ -204,7 +205,7 @@ void World::tickElemental(uint64_t dt) {
   if(!ElementalCfg::enabled() || field.empty())
     return;
 
-  auto& st = wobj.statuses();
+  auto& st = wobj().statuses();
   registerElementalStatusDefs(st);
   const uint64_t nowMs   = tickCount();
   constexpr float maxR2  = 4800.f * 4800.f;
@@ -229,7 +230,7 @@ void World::tickElemental(uint64_t dt) {
     };
 
   sampleNpc(pl);
-  for(Npc* npc : wobj.npcNearList()) {
+  for(Npc* npc : wobj().npcNearList()) {
     if(npc != pl)
       sampleNpc(npc);
     }
@@ -242,7 +243,7 @@ void World::saveElementalField(SaveArchive& fout) const {
   }
 
 void World::loadElementalField(SaveArchive& fin) {
-  registerElementalStatusDefs(wobj.statuses());
+  registerElementalStatusDefs(wobj().statuses());
   if(wdynamic != nullptr)
     wdynamic->clearElemental();
   if(wview == nullptr)

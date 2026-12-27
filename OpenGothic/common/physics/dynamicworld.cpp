@@ -1299,7 +1299,7 @@ void DynamicWorld::Item::setAttachmentMatrix(const Tempest::Matrix4x4& m) {
 
 void DynamicWorld::Item::setItem(::Item* it) {
   assert(obj->body->category()==DynamicWorld::C_Item);
-  obj->body->setPayload(it,P_Item);
+  obj->body->setPayload(it,DynamicWorld::P_Item);
   if(it!=nullptr) {
     const auto material=owner->host->itemMaterial(*it);
     const auto surface=material==MAT_WOOD ? asset::MaterialGroup::WOOD :
@@ -1313,19 +1313,19 @@ void DynamicWorld::Item::setInteractive(Interactive* it) {
   if(!obj)
     return;
   if(obj->placement)
-    return obj->placement->setPayload(it,P_Interactive);
+    return obj->placement->setPayload(it,DynamicWorld::P_Interactive);
   assert(obj->body->category()==DynamicWorld::C_Object);
-  obj->body->setPayload(it,P_Interactive);
+  obj->body->setPayload(it,DynamicWorld::P_Interactive);
   }
 
 void DynamicWorld::Item::setPayloadPtr(void* ptr) {
   if(obj && obj->placement)
-    return obj->placement->setPayload(ptr,P_Editor);
+    return obj->placement->setPayload(ptr,DynamicWorld::P_Editor);
   if(obj!=nullptr && obj->body!=nullptr)
-    obj->body->setPayload(ptr,P_Editor);
+    obj->body->setPayload(ptr,DynamicWorld::P_Editor);
   if(obj!=nullptr)
     for(auto& query:obj->query)
-      query->setPayload(ptr,P_Editor);
+      query->setPayload(ptr,DynamicWorld::P_Editor);
   }
 
 Tempest::Matrix4x4 DynamicWorld::Item::matrix() const {

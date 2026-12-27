@@ -48,7 +48,7 @@ struct MoveAlgo::MovementTrace final {
     Bench::bodyEvent(owner.npc,owner.npc.target(),"physics_step",owner.npc.world().tickCount(),fields);
     }
 
-  void collision(const Tempest::Vec3& displacement, bool accepted, const DynamicWorld::CollisionTest& info) {
+  void collision(const Tempest::Vec3& displacement, bool accepted, const DynamicWorldTypes::CollisionTest& info) {
     if(attempts==0)
       requested = displacement;
     ++attempts;

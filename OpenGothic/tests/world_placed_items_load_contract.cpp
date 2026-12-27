@@ -48,8 +48,8 @@ struct WorldPlacedItemsLoadContract final {
   using BindComponentsProbe  = World::BindComponentsProbe;
   using BspTreeState         = World::BspTreeState;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static BindComponentsProbe* bindComponentsProbe(const World& w) noexcept {
     return w.bindComponentsProbe;

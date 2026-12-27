@@ -10,6 +10,7 @@
 
 #include "asset/activitydefinitions.h"
 #include "game/bodycontroller.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "game/gamehost.h"

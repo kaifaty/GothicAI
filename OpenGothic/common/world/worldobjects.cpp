@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include "world/bullet.h"
 #include "camera.h"
 #include "entitysimulation.h"
 #include "frameprofile.h"
@@ -10,6 +11,7 @@
 #include "gameservices.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "residentdistrict.h"
 #include "scenecomponents.h"

@@ -24,6 +24,7 @@
 #include "world/chunkresidency.h"
 #include "graphics/landscapestart.h"
 #include "physics/worldcloth.h"
+#include "physics/dynamicworld.h"
 #include "physics/terrainqueries.h"
 #include "worldchunkcatalogue.h"
 #include "worldchunkcook.h"

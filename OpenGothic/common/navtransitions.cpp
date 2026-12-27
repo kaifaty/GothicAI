@@ -2,6 +2,7 @@
 #include "game/navigationeyeworld.h"
 #include "navdemos.h"
 
+#include "physics/dynamicworld.h"
 #include "physics/navmesh.h"
 #include "world/world.h"
 #include "world/objects/npc.h"

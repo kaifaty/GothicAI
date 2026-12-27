@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dynamicworld.h"
+#include "dynamicworldtypes.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +20,7 @@ class PlacedCensusCache final {
     // list in cmake/PlacedCensusBuilder.cmake when adding code outside that list.
     static constexpr uint32_t RulesVersion = 3;
     static std::string_view builderFingerprint();
-    using Entry = DynamicWorld::PlacedItemCensusEntry;
+    using Entry = DynamicWorldTypes::PlacedItemCensusEntry;
 
     // OPENGOTHIC_PLACED_CENSUS_CACHE=0 disables the cache entirely.
     static bool enabled();
