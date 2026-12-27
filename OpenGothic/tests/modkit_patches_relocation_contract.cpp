@@ -596,7 +596,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
         RCHECK(sp->callStoryFunction("B_GIVETRADEINV_MATTEO", matteoNpc, player, {matteoNpc}).ok);
         RCHECK(matteoNpc->itemCount(*swordOpt) == matteoBefore);
 
-        bartokNpc->handle().aivar[49] = 0;
+        bartokNpc->mutableHandle().aivar[49] = 0;
         const size_t bartokBefore = bartokNpc->itemCount(*swordOpt);
         const size_t uncSym       = vm->findSymbolIndex("ZS_UNCONSCIOUS");
         RCHECK(uncSym != size_t(-1));

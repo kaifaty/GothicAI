@@ -215,7 +215,7 @@ static float beastStumbleSpeed(const Animation::Sequence& seq, float targetMs) {
   return std::clamp(seq.totalTime()/targetMs,0.5f,1.f);
   }
 
-void Npc::meleeStunLook(const Npc& by) {
+void Npc::meleeStunLook(Npc& by) {
   syncDeferredAnimation();
   auto& mc = ensureMeleeCombat();
   Vec3 away = position()-by.position();

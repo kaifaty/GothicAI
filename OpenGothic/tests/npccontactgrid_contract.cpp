@@ -1049,7 +1049,7 @@ struct ContactHost final : PhysicsHost {
   uint64_t tickCount() const override { return 0; }
   void setOriginalClothVisible(bool) override {}
   PhysicalSpell physicalSpell(int32_t) const override { return PhysicalSpell::None; }
-  std::weak_ptr<void> npcHandle(const Npc&) const override { return {}; }
+  std::weak_ptr<void> npcHandle(Npc&) const override { return {}; }
   Npc* resolveNpc(const std::shared_ptr<void>&) const override { return nullptr; }
   std::string npcTraceName(const Npc&) const override { return {}; }
   std::string_view npcSymbolName(const Npc*) const override { return {}; }

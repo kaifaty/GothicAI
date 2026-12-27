@@ -397,7 +397,7 @@ void itemWakeSetup(World& world,Npc& player,std::string_view name) {
     if(!npc) {arenaAbort("item wake preparation: sword actor insertion failed");return;}
     state.itemWakeActors.push_back(npc);
     npc->clearAiQueue();npc->clearState(true);npc->clearGoTo();npc->stopWalking();npc->setExternalControl(true);
-    npc->handle().attribute[ATR_STRENGTH]=100;npc->setTalentSkill(TALENT_1H,2);
+    npc->mutableHandle().attribute[ATR_STRENGTH]=100;npc->setTalentSkill(TALENT_1H,2);
     npc->setToFightMode(sword);npc->setTarget(nullptr);npc->setDirection({0,0,1});npc->updateTransform();
     const auto* weapon=npc->currentMeleeWeapon();
     const auto* mesh=weapon?Resources::loadMesh(weapon->handle().visual):nullptr;
@@ -597,7 +597,7 @@ void itemWakeBegin(World& world,Npc& player) {
       auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),at);
       if(!npc) {arenaAbort("item wake preparation: falling NPC insertion failed");return;}
       npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-      npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
+      npc->mutableHandle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
       npc->setLastHitBy(&player);
       if(!npc->setRagdollDown(true)) {arenaAbort("item wake preparation: native NPC death refused");return;}
       npc->prepareRagdoll();

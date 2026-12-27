@@ -229,7 +229,7 @@ bool boundTarget(const Npc& actor,uint64_t target) {
   }
 bool targetValid(const Npc& actor,uint64_t target) {
   return boundTarget(actor,target) &&
-         (actor.handlePtr()->senses & int32_t(SensesBit::SENSE_SEE))!=0 && actor.canSeeNpc(*actor.target(),false);
+         (actor.senses() & int32_t(SensesBit::SENSE_SEE))!=0 && actor.canSeeNpc(*actor.target(),false);
   }
 bool safeBoundary(const Npc& npc) {
   const auto p=npc.bodyObservationState();
@@ -328,7 +328,7 @@ FightAlgo::ResolverState BodyController::resolverState(const Npc& npc) {
   FightAlgo::ResolverState s;
   const auto target=npc.target();
   s.targetValid=target!=nullptr && !terminal(*target) &&
-                (npc.handlePtr()->senses & int32_t(SensesBit::SENSE_SEE))!=0 && npc.canSeeNpc(*target,false);
+                (npc.senses() & int32_t(SensesBit::SENSE_SEE))!=0 && npc.canSeeNpc(*target,false);
   s.eligible=own.nativeEligible && !terminal(npc);
   s.sword=npc.weaponState()==WeaponState::W1H || npc.weaponState()==WeaponState::W2H;
   s.parade=npc.hasState(BS_PARADE); s.running=npc.bodyStateMasked()==BS_RUN;
@@ -1057,7 +1057,7 @@ void BodyController::fixturePrepare(Npc& actor,Npc& target,float distanceCm,floa
     const auto ws=weapon->is2H() ? WeaponState::W2H : WeaponState::W1H;
     actor.visual.setToFightMode(ws);
     actor.invent.switchActiveWeapon(actor,1);
-    actor.hnpc->weapon=ws==WeaponState::W1H ? 3 : 4;
+    actor.setWeaponFlags(ws==WeaponState::W1H ? 3 : 4);
     actor.updateWeaponSkeleton();
     } else throw std::invalid_argument("body fixture requires equipped melee weapon");
   actor.setAnim(Npc::Anim::Idle);

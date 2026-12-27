@@ -213,7 +213,8 @@ bool RealWorldAdapter::addXp(EntityId entity, int32_t amount) {
   auto* npc = wrld.findNpcByEntityId(entity);
   if(npc == nullptr || amount < 0)
     return false;
-  npc->handle().exp += amount;
+  if(amount > 0)
+    npc->mutableHandle().exp += amount;
   return true;
   }
 
@@ -222,7 +223,9 @@ bool RealWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName, in
   if(npc == nullptr)
     return false;
   if(attrName == "lp") {
-    npc->handle().lp = std::max<int32_t>(0, npc->handle().lp + delta);
+    const int32_t nextLp = std::max<int32_t>(0, npc->handle().lp + delta);
+    if(nextLp != npc->handle().lp)
+      npc->mutableHandle().lp = nextLp;
     return true;
     }
   const auto attr = parseAttribute(attrName);
@@ -398,9 +401,14 @@ bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDel
   const int32_t minLevel = rules.progression.allowLevelZero ? 0 : 1;
   if(npc == nullptr || newLevel < minLevel)
     return false;
-  npc->handle().level    = newLevel;
-  npc->handle().exp_next = std::max<int32_t>(1, rules.xpRequiredForLevel(newLevel + 1));
-  npc->handle().lp      += lpDelta;
+  const int32_t nextExpNext = std::max<int32_t>(1, rules.xpRequiredForLevel(newLevel + 1));
+  const auto& cur = npc->handle();
+  if(cur.level != newLevel || cur.exp_next != nextExpNext || lpDelta != 0) {
+    auto& h = npc->mutableHandle();
+    h.level    = newLevel;
+    h.exp_next = nextExpNext;
+    h.lp      += lpDelta;
+    }
   if(hpDelta != 0) {
     npc->changeAttribute(ATR_HITPOINTSMAX, hpDelta, false);
     npc->changeAttribute(ATR_HITPOINTS, hpDelta, false);
@@ -523,7 +531,8 @@ bool RealWorldAdapter::killNpc(EntityId entity) {
   auto* npc = wrld.findNpcByEntityId(entity);
   if(npc == nullptr || npc->isDead())
     return false;
-  npc->handle().flags = NpcFlag(0);
+  if(npc->handle().flags != NpcFlag(0))
+    npc->mutableHandle().flags = NpcFlag(0);
   const int32_t hp = npc->attribute(ATR_HITPOINTS);
   if(hp > 0)
     npc->changeAttribute(ATR_HITPOINTS, -hp, false);
@@ -667,7 +676,7 @@ int32_t RealWorldAdapter::talent(EntityId entity, int32_t talentId) const {
 
 int32_t RealWorldAdapter::npcFlag(EntityId entity) const {
   const auto* npc = wrld.findNpcByEntityId(entity);
-  return (npc != nullptr && npc->handlePtr() != nullptr) ? int32_t(npc->handlePtr()->flags) : 0;
+  return npc != nullptr ? int32_t(npc->handle().flags) : 0;
   }
 
 bool RealWorldAdapter::hasTransform(EntityId entity) const {
@@ -684,9 +693,11 @@ bool RealWorldAdapter::modifyTalent(EntityId entity, int32_t talentId, int32_t d
     return false;
   const auto t = static_cast<Talent>(talentId);
   if((t == TALENT_1H || t == TALENT_2H || t == TALENT_BOW || t == TALENT_CROSSBOW) &&
-     npc->handlePtr() != nullptr && size_t(t) < NpcRecord::hitchance_count) {
-    auto& hc = npc->handle().hitchance[t];
-    hc = std::max<int32_t>(0, hc + delta);
+     size_t(t) < NpcRecord::hitchance_count) {
+    const int32_t cur = npc->handle().hitchance[t];
+    const int32_t hc  = std::max<int32_t>(0, cur + delta);
+    if(hc != cur)
+      npc->mutableHandle().hitchance[t] = hc;
     const int32_t skill = (hc >= 60) ? 2 : (hc >= 30 ? 1 : 0);
     npc->setTalentSkill(t, skill);
     return true;

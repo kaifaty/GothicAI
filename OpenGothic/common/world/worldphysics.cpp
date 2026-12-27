@@ -51,7 +51,7 @@ PhysicsHost::PhysicalSpell World::physicalSpell(int32_t spellId) const {
     }
   }
 
-std::weak_ptr<void> World::npcHandle(const Npc& npc) const { return npc.handlePtr(); }
+std::weak_ptr<void> World::npcHandle(Npc& npc) const { return npc.handlePtr(); }
 
 Npc* World::resolveNpc(const std::shared_ptr<void>& handle) const {
   return rules().findNpc(static_cast<NpcRecord*>(handle.get()));

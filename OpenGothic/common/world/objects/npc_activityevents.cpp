@@ -147,7 +147,7 @@ void Npc::stopActivityEvents(uint16_t why) {
     stopWaitingForPoints();
     if(why==ActivityEvents::RowEnd) {
       const auto& next=currentRoutine();
-      if(!keepPoint && isActivityPoint(currentFp) && (next.callback!=aiState.funcIni || next.wayPointName()!=hnpc->wp))
+      if(!keepPoint && isActivityPoint(currentFp) && (next.callback!=aiState.funcIni || next.wayPointName()!=waypointName()))
         attachToPoint(nullptr);
       // The last walk/align/gesture precedes End in the queue. Keep ownership
       // until the next state is known, including a dialogue queued during the handover.
@@ -397,7 +397,7 @@ void Npc::seekActivityPoint(uint16_t wakes) {
   using Form = ActivityDefinitions::PointActivity::Form;
   auto& s = activityEvents;
   const auto& a = *s.activity->point;
-  auto& stage = hnpc->aivar[19];
+  int32_t stage = aivar(19);
   countWakes(aiState.hint,0,true);
   stopWaitingForPoints();
 
@@ -406,6 +406,7 @@ void Npc::seekActivityPoint(uint16_t wakes) {
     if(stage==a.initialStage) {
       pushActivityCommand(AiQueue::aiPlayAnim(a.enterAnimation));
       stage=a.poseStage;
+      setAivar(19,stage);
       }
     s.stage=Stage::Hold;
     s.deadline=gtime::endOfTime();
@@ -415,7 +416,7 @@ void Npc::seekActivityPoint(uint16_t wakes) {
   const bool seated = campfire && ActivityDefinitions::bodyStateContains(int32_t(bodyState()),a.enterBodyState);
   // The guard returns to its authored row after a lost walk. The other FP Loops
   // choose from the NPC's actual position, including after a relocation or a load.
-  const auto* wp = a.form==Form::Guard ? NpcEngineCalls::resolveWaypoint(owner,*this,hnpc->wp) : nullptr;
+  const auto* wp = a.form==Form::Guard ? NpcEngineCalls::resolveWaypoint(owner,*this,waypointName()) : nullptr;
   // An old save has no pending failure. A post beyond both the approach and the FP search
   // could only have come from a different destination, even if its name matches.
   const float reach = float(a.approachDistance) + WayMatrix::distanceThreshold;
@@ -443,8 +444,10 @@ void Npc::seekActivityPoint(uint16_t wakes) {
       pushActivityCommand(AiQueue::aiGoToPoint(*post));
       pushActivityCommand(AiQueue::aiStandup());
       pushActivityCommand(AiQueue::aiAlignToFp());
-      if(!campfire)
+      if(!campfire) {
         stage = a.walkingStage;
+        setAivar(19,stage);
+        }
       s.stage      = Stage::WalkToPoint;
       s.awaitQueue = true;
       s.deadline   = after(owner.time(),WatchdogMs);
@@ -478,8 +481,10 @@ void Npc::seekActivityPoint(uint16_t wakes) {
     }
   if(!(wakes & Loaded) || stage!=a.poseStage)
     pushActivityCommand(on ? AiQueue::aiAlignToFp() : AiQueue::aiAlignToWp());
-  if(stage==a.walkingStage)
+  if(stage==a.walkingStage) {
     stage = a.arrivedStage;
+    setAivar(19,stage);
+    }
   if(stage==a.arrivedStage && (a.form!=Form::Pee || on)) {
     if(a.form==Form::Pee)
       pushActivityCommand(AiQueue::aiAlignToFp());
@@ -487,6 +492,7 @@ void Npc::seekActivityPoint(uint16_t wakes) {
       pushActivityCommand(AiQueue::aiStandup());
     pushActivityCommand(AiQueue::aiPlayAnim(a.enterAnimation));
     stage = a.poseStage;
+    setAivar(19,stage);
     }
   }
 
@@ -496,7 +502,7 @@ bool Npc::pointGestureDue(uint64_t leadMs) const {
   if(s.stage!=Stage::Hold && s.stage!=Stage::Wait)
     return false;
   const auto& a = *s.activity->point;
-  return int32_t((stateTime()+leadMs)/1000)>a.timerSeconds && hnpc->aivar[19]==a.poseStage;
+  return int32_t((stateTime()+leadMs)/1000)>a.timerSeconds && aivar(19)==a.poseStage;
   }
 
 bool Npc::societyGestureNeedsPose(uint64_t leadMs) const {

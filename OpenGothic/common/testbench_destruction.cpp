@@ -532,7 +532,7 @@ void destructionSupportSample(Destruction& state,const DestructionContext& conte
 bool destructionMeleeEquip(World& world,Npc& actor,std::string_view weapon) {
   actor.clearAiQueue();actor.clearState(false);actor.clearGoTo();actor.stopWalking();actor.closeWeapon(true);
   actor.setTarget(nullptr);actor.setExternalControl(true);
-  actor.handle().attribute[ATR_STRENGTH]=100;
+  actor.mutableHandle().attribute[ATR_STRENGTH]=100;
   actor.setTalentSkill(TALENT_1H,2);actor.setTalentSkill(TALENT_2H,2);
   if(weapon=="fist")actor.setToFistMode();
   else {
@@ -967,7 +967,8 @@ bool destructionTracesDebug(Destruction& state,const DestructionContext& context
         return fail("destruction trace native sword stance preparation failed");
       }
     world.rules().skipImportantInfos(*state.destructionTraceHost,player);
-    player.handle().attribute[ATR_HITPOINTS]=100000;player.handle().attribute[ATR_HITPOINTSMAX]=100000;
+    auto& ph=player.mutableHandle();
+    ph.attribute[ATR_HITPOINTS]=100000;ph.attribute[ATR_HITPOINTSMAX]=100000;
     bool supported=false;
     for(unsigned i=0;i<96;++i) {
       const float angle=float(i)*float(M_PI)/48.f;

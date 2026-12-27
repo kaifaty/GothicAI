@@ -112,10 +112,11 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
     const auto item=world.rules().findSymbolIndex(a[3]);
     if(item==size_t(-1))throw std::runtime_error("healing fixture item is absent");
     // Start every case with ample room for healing and a real strike safely above one-third HP.
-    player.handle().attribute[ATR_HITPOINTSMAX]=1000;
+    auto& h = player.mutableHandle();
+    h.attribute[ATR_HITPOINTSMAX]=1000;
     const int hp=a.size()==5 ? std::stoi(a[4]) : 700;
-    player.handle().attribute[ATR_HITPOINTS]=hp;
-    player.handle().flags=NpcFlag(uint32_t(player.handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
+    h.attribute[ATR_HITPOINTS]=hp;
+    h.flags=NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
     const auto count=player.inventory().itemCount(item);
     if(count)player.delItem(item,uint32_t(count));
     test={};test.label=a[2];test.item=item;test.hp=hp;test.start=world.tickCount();
@@ -174,7 +175,8 @@ void healingCommand(Healing& state,const std::vector<std::string>& a,World& worl
     const auto sword=world.rules().findSymbolIndex("ITMW_1H_COMMON_01");
     if(sword==size_t(-1))throw std::runtime_error("healing NPC sword is absent");
     npc.setToFightMode(sword);npc.setWalkMode(WalkBit::WM_Walk);npc.setAnim(Npc::Anim::Idle);
-    npc.handle().attribute[ATR_HITPOINTSMAX]=1000;npc.handle().attribute[ATR_HITPOINTS]=700;
+    auto& nh = npc.mutableHandle();
+    nh.attribute[ATR_HITPOINTSMAX]=1000;nh.attribute[ATR_HITPOINTS]=700;
     const auto count=npc.itemCount(test.item);if(count)npc.delItem(test.item,uint32_t(count));
     npc.addItem(test.item,1);
     test.npc=&npc;test.armed=true;test.weapon=npc.weaponState();test.clip="T_1HDRINK";

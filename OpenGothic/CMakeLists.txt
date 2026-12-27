@@ -1742,6 +1742,18 @@ add_custom_target(check-npc-logical-state
   COMMAND $<TARGET_FILE:gothic-npc-logical-state-contract>
   DEPENDS gothic-npc-logical-state-contract USES_TERMINAL)
 
+# Copy-on-Write NpcInstance templates & shared Npc::routines tables: pointer reuse, non-detaching hot paths, isolation, save/load parity, resetPositionToTA & 1k footprint proof (zero Gothic II files).
+add_executable(gothic-npc-instance-cow-contract EXCLUDE_FROM_ALL tests/npc_instance_cow_contract.cpp)
+target_link_libraries(gothic-npc-instance-cow-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-npc-instance-cow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-npc-instance-cow-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-npc-instance-cow-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-npc-instance-cow
+  COMMAND $<TARGET_FILE:gothic-npc-instance-cow-contract>
+  DEPENDS gothic-npc-instance-cow-contract USES_TERMINAL)
+
 # The meaning of NPC states by id, and no search by name or getenv in the NPC tick and pose update (zero Gothic II files).
 add_executable(gothic-hot-path-contract EXCLUDE_FROM_ALL tests/hot_path_contract.cpp)
 target_link_libraries(gothic-hot-path-contract PRIVATE OpenGothic AiBridge)

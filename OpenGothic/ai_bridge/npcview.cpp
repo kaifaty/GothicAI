@@ -113,7 +113,7 @@ bool distantMonster(World& world, const Npc& self, const Npc& other) {
   }
 
 bool monsterInSight(const Npc& self, const Npc& other) {
-  const float extra = std::max(0.f,MonsterSight-float(self.handlePtr()->senses_range));
+  const float extra = std::max(0.f,MonsterSight-float(self.sensesRange()));
   return self.canRayHitPoint(other.centerPosition(),false,extra) ||
          self.canRayHitPoint(other.mapHeadBone(),false,extra);
   }
@@ -296,7 +296,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
            !GameHost::inst().isNpcInDialog(npc);
     };
   w.Key("theft_ready"); w.Bool(perceptionReady(PERC_ASSESSTHEFT));
-  w.Key("senses_range"); w.Int(npc.handle().senses_range);
+  w.Key("senses_range"); w.Int(npc.sensesRange());
   w.Key("theft_range"); w.Double(npc.perceptionRange(PERC_ASSESSTHEFT));
   w.Key("others_damage_ready"); w.Bool(perceptionReady(PERC_ASSESSOTHERSDAMAGE));
   w.Key("others_damage_range"); w.Double(npc.perceptionRange(PERC_ASSESSOTHERSDAMAGE));
@@ -326,7 +326,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
   // and close by, out of its field of view: it notices them all the same, if nothing is in between (v18)
   struct Seen { Npc* npc; float dist; bool noticed; };
   std::vector<Seen> seen;
-  const float range = std::min(float(npc.handle().senses_range),SightMax);
+  const float range = std::min(float(npc.sensesRange()),SightMax);
   auto*      sh        = world.rules().storyHost();
   const bool companion = sh!=nullptr && sh->isPartyMember(npc);
   world.detectNpc(npc.position(),companion ? std::max(range,MonsterSight) : range,[&](Npc& other) {

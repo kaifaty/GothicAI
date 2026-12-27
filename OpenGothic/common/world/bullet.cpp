@@ -338,7 +338,7 @@ void Bullet::forgetTarget(const Npc& npc) {
     }
   }
 
-void Bullet::setTarget(const Npc* n) {
+void Bullet::setTarget(Npc* n) {
   if(wrld->npcPhysicsStreaming() && n) {
     intended=n->handlePtr();
     clearSpellPath=0;

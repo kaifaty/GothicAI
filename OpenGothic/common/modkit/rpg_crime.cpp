@@ -41,10 +41,8 @@ constexpr std::array<RpgCrimeRuntime::JurisdictionSpec, RpgCrimeRuntime::kJurisd
 }};
 
 int32_t jurisdictionOf(const Npc& npc, const RulesDef& rules) {
-  const auto& hp = npc.handlePtr();
-  if(!hp)
-    return -1;
-  return RpgCrimeRules::jurisdictionIndex(rules, int32_t(hp->guild), int32_t(hp->type));
+  const auto& hp = npc.handle();
+  return RpgCrimeRules::jurisdictionIndex(rules, int32_t(hp.guild), int32_t(hp.type));
   }
 
 } // namespace
@@ -77,10 +75,7 @@ int32_t RpgCrimeRuntime::playerCrime(const Npc& witness, const RulesDef& rules, 
                                      IScriptSymbolBridge* bridge) {
   const int32_t none   = crimeConstant(bridge, "CRIME_NONE", kDefaultCrimeNone);
   const int32_t attack = crimeConstant(bridge, "CRIME_ATTACK", kDefaultCrimeAttack);
-  const auto&   hp     = witness.handlePtr();
-  if(!hp)
-    return none;
-  const auto&   aivar  = hp->aivar;
+  const auto&   aivar  = witness.handle().aivar;
   const size_t  sCrime = AivarSlotsDef::clampSlot(rules.aivarSlots.crimeType, kCrimeTypeAivar);
   const size_t  sDay   = AivarSlotsDef::clampSlot(rules.aivarSlots.crimeDay, kCrimeDayAivar);
   const size_t  sAbs   = AivarSlotsDef::clampSlot(rules.aivarSlots.absolutionLevel, kAbsolutionLevelAivar);
@@ -166,7 +161,7 @@ void RpgCrimeRuntime::memorizePlayerCrime(Npc& witness, const Npc& offender, int
     adjustPetzCrime(witness, crime, rules, currentDay, bridge);
     }
   if(crime >= existing) {
-    auto& aivar = witness.handle().aivar;
+    auto& aivar = witness.mutableHandle().aivar;
     const size_t sCrime = AivarSlotsDef::clampSlot(rules.aivarSlots.crimeType, kCrimeTypeAivar);
     const size_t sDay   = AivarSlotsDef::clampSlot(rules.aivarSlots.crimeDay, kCrimeDayAivar);
     const size_t sAbs   = AivarSlotsDef::clampSlot(rules.aivarSlots.absolutionLevel, kAbsolutionLevelAivar);
@@ -182,27 +177,25 @@ bool RpgCrimeRuntime::belongsToCity(const Npc& npc, const RulesDef& rules) {
   }
 
 bool RpgCrimeRuntime::isToughGuy(const Npc& npc, const RpgGuildTable& guilds) {
-  const auto& hp = npc.handlePtr();
-  if(!hp)
-    return false;
-  const uint32_t guild     = uint32_t(hp->guild);
+  const auto& hp = npc.handle();
+  const uint32_t guild     = uint32_t(hp.guild);
   const auto& slots        = npc.world().contentRegistry().rules().aivarSlots;
   const size_t sTough      = AivarSlotsDef::clampSlot(slots.toughGuy, kToughGuyAivar);
-  const int32_t aivarTough = hp->aivar[sTough];
+  const int32_t aivarTough = hp.aivar[sTough];
   if(!guilds.isStandaloneDefaults())
     return RpgCrimeRules::isToughGuy(guilds, guild, aivarTough);
   return aivarTough == 1 || guild == kGilPir || guild == kGilBdt || guild == kGilDjg || guild == kGilSld;
   }
 
 bool RpgCrimeRuntime::wantsToCallGuards(const Npc& self, const Npc& npc, const RpgGuildTable& guilds) {
-  const auto& selfHp = self.handlePtr();
-  const auto& npcHp  = npc.handlePtr();
+  const auto& selfHp = self.handle();
+  const auto& npcHp  = npc.handle();
   const auto& slots  = self.world().contentRegistry().rules().aivarSlots;
   const size_t sParty = AivarSlotsDef::clampSlot(slots.partyMember, kPartyMemberAivar);
-  if(!selfHp || !npcHp || selfHp->aivar[sParty] != 0)
+  if(selfHp.aivar[sParty] != 0)
     return false;
   if(!guilds.isStandaloneDefaults())
-    return RpgCrimeRules::wantsToCallGuards(guilds, uint32_t(npcHp->guild), selfHp->aivar[sParty]);
+    return RpgCrimeRules::wantsToCallGuards(guilds, uint32_t(npcHp.guild), selfHp.aivar[sParty]);
   const uint32_t guild = uint32_t(npcHp->guild);
   return guild == kGilBau || guild == kGilSld || guild == kGilVlk || guild == kGilMil || guild == kGilPal;
   }
@@ -256,17 +249,15 @@ void RpgCrimeRuntime::callGuards(Npc& self, Npc* other, const RpgGuildTable& gui
 
 bool RpgCrimeRuntime::canPickpocket(const Npc& victim, const Npc& thief, int32_t reqDex, int32_t gold,
                                     IScriptSymbolBridge* bridge, bool inTalk) {
-  const auto& vHp = victim.handlePtr();
-  const auto& tHp = thief.handlePtr();
-  if(!vHp || !tHp)
-    return false;
+  const auto& vHp = victim.handle();
+  const auto& tHp = thief.handle();
   const bool    possessed  = crimeConstant(bridge, "NPCOBSESSEDBYDMT", 0) != 0;
   const int32_t diff       = crimeConstant(bridge, "THEFTDIFF", 10);
   const int32_t minimum    = std::bit_cast<int32_t>(uint32_t(reqDex) - uint32_t(diff));
-  const int32_t thiefDex   = tHp->attribute[ATR_DEXTERITY];
+  const int32_t thiefDex   = tHp.attribute[ATR_DEXTERITY];
   const auto& slots  = victim.world().contentRegistry().rules().aivarSlots;
   const size_t sPick = AivarSlotsDef::clampSlot(slots.pickedPocket, 6);
-  const bool   robbed = vHp->aivar[sPick] != 0;
+  const bool   robbed = vHp.aivar[sPick] != 0;
   const bool    trained    = thief.talentSkill(TALENT_PICKPOCKET) == 1;
   if(possessed || thiefDex < minimum || robbed || !trained)
     return false;

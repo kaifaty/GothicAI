@@ -176,6 +176,7 @@ class RpgRoutineRuntime final {
                  const StockStateResolverFn& stockResolver = {},
                  bool standaloneMode = true,
                  const StockRoutineResolverFn& stockRoutineResolver = {});
+    uint32_t revision() const noexcept { return rebuildRevision; }
 
     static WakeKind parseWakeKind(std::string_view s) noexcept;
     static std::optional<ActivityDefinitions::PointActivity::Form> parsePointForm(std::string_view s) noexcept;
@@ -282,6 +283,7 @@ class RpgRoutineRuntime final {
 
     uint32_t monsterSchedulerInitPtr  = 0;
     uint32_t monsterRestInitPtr       = 0;
+    uint32_t rebuildRevision          = 0;
 
     // Retains previous rebuild storage so live Npc::activityEvents.activity and Npc::aiState.hint
     // references remain valid across hot `mod reload --data` until session teardown.

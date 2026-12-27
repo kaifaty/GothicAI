@@ -175,3 +175,56 @@ class NpcTalentTables final {
     std::deque<Table>                             tables;
     std::map<const Table*, uint32_t, TablePtrLess> index;
   };
+
+class NpcProtectionTables final {
+  public:
+    static constexpr uint32_t InvalidId = uint32_t(-1);
+    using Table = std::array<int32_t, PROT_MAX>;
+
+    NpcProtectionTables() {
+      tables.emplace_back(); // ID 0: all-zero protections
+      index.emplace(&tables.back(), uint32_t(0));
+      }
+
+    NpcProtectionTables(const NpcProtectionTables&)            = delete;
+    NpcProtectionTables& operator=(const NpcProtectionTables&) = delete;
+    NpcProtectionTables(NpcProtectionTables&&)                 = delete;
+    NpcProtectionTables& operator=(NpcProtectionTables&&)      = delete;
+
+    const Table& table(uint32_t id) const noexcept {
+      return id < tables.size() ? tables[id] : tables[0];
+      }
+
+    uint32_t intern(const Table& tbl) {
+      if(auto it = index.find(&tbl); it != index.end())
+        return it->second;
+      if(tables.size() >= std::numeric_limits<uint32_t>::max() - 1u)
+        throw std::length_error("NpcProtectionTables: table limit exceeded");
+      const uint32_t newId = uint32_t(tables.size());
+      tables.push_back(tbl);
+      try {
+        index.emplace(&tables.back(), newId);
+        }
+      catch(...) {
+        tables.pop_back();
+        throw;
+        }
+      return newId;
+      }
+
+    size_t tableCount() const noexcept { return tables.size(); }
+
+  private:
+    struct TablePtrLess final {
+      bool operator()(const Table* a, const Table* b) const noexcept {
+        for(size_t i = 0; i < PROT_MAX; ++i) {
+          if((*a)[i] != (*b)[i])
+            return (*a)[i] < (*b)[i];
+          }
+        return false;
+        }
+      };
+
+    std::deque<Table>                             tables;
+    std::map<const Table*, uint32_t, TablePtrLess> index;
+  };

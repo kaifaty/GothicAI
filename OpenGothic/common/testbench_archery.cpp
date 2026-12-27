@@ -373,8 +373,9 @@ bool archeryCommand(const ArcheryContext& context,const std::string& line,const 
     if(npc==nullptr) {arenaAbort("arrow fixture NPC insertion failed");return true;}
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
     npc->setDirection(pl.position()-at);npc->updateTransform();
-    npc->handle().attribute[ATR_HITPOINTS]=10000;
-    npc->handle().attribute[ATR_HITPOINTSMAX]=10000;
+    auto& h=npc->mutableHandle();
+    h.attribute[ATR_HITPOINTS]=10000;
+    h.attribute[ATR_HITPOINTSMAX]=10000;
     state.arrowNpc=npc;context.subject=npc;context.crew.push_back(npc);
     state.arrowSeenHits=0;state.arrowSampleTick=0;
     exec("watch watched",w,pl,ctrl);

@@ -1798,7 +1798,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     CHECK(!bosper->displayName().empty() && bosper->guild() == GIL_VLK && bosper->attribute(ATR_HITPOINTSMAX) > 0);
     bosper->setSimTier(NpcSimTier::Full);
     bosper->setProcessPolicy(NpcProcessPolicy::AiNormal);
-    bosper->handle().aivar[49] = 0;
+    bosper->mutableHandle().aivar[49] = 0;
     const size_t beforeSwords = bosper->itemCount(*swordIdOpt);
     const auto resBos = sp->callStoryFunction("B_GIVETRADEINV", bosper, bosper, {bosper});
     CHECK(resBos.ok);

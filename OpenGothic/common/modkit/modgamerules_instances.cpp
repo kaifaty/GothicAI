@@ -123,29 +123,37 @@ void ModGameRules::applyArchetypeRecordFields(NpcRecord& rec, size_t instance, c
     }
   }
 
-std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) const {
-  auto rec = std::make_shared<NpcInstance>();
+void ModGameRules::populateDefaultNpcRecord(NpcRecord& rec, size_t instance) const {
   const bool isPlayer = isPlayerInstanceId(instance);
-  rec->setRecordIdentity((instance == size_t(-1)) ? 0u : uint32_t(instance));
-  rec->id                           = int32_t(instance);
-  rec->name[0]                      = isPlayer ? "Hero" : "Adventurer";
-  rec->guild                        = 1;
-  rec->level                        = (isPlayer && registry != nullptr && registry->rules().progression.allowLevelZero) ? 0 : 1;
-  rec->attribute[ATR_HITPOINTS]     = 100;
-  rec->attribute[ATR_HITPOINTSMAX]  = 100;
-  rec->attribute[ATR_MANA]          = 50;
-  rec->attribute[ATR_MANAMAX]       = 50;
-  rec->attribute[ATR_STRENGTH]      = 15;
-  rec->attribute[ATR_DEXTERITY]     = 15;
-  rec->attribute[ATR_REGENERATEHP]  = 0;
-  rec->attribute[ATR_REGENERATEMANA]= 0;
-  rec->damage_type                  = 2;
-  rec->senses                       = 1 | 2 | 4; // SEE | HEAR | SMELL
-  rec->senses_range                 = 2000;
+  rec.id                           = int32_t(instance);
+  rec.name[0]                      = isPlayer ? "Hero" : "Adventurer";
+  rec.guild                        = 1;
+  rec.level                        = (isPlayer && registry != nullptr && registry->rules().progression.allowLevelZero) ? 0 : 1;
+  rec.attribute[ATR_HITPOINTS]     = 100;
+  rec.attribute[ATR_HITPOINTSMAX]  = 100;
+  rec.attribute[ATR_MANA]          = 50;
+  rec.attribute[ATR_MANAMAX]       = 50;
+  rec.attribute[ATR_STRENGTH]      = 15;
+  rec.attribute[ATR_DEXTERITY]     = 15;
+  rec.attribute[ATR_REGENERATEHP]  = 0;
+  rec.attribute[ATR_REGENERATEMANA]= 0;
+  rec.damage_type                  = 2;
+  rec.senses                       = 1 | 2 | 4; // SEE | HEAR | SMELL
+  rec.senses_range                 = 2000;
 
   if(registry != nullptr)
-    applyArchetypeRecordFields(*rec, instance, resolveNpcArchetype(instance), false);
+    applyArchetypeRecordFields(rec, instance, resolveNpcArchetype(instance), false);
+  }
+
+std::shared_ptr<NpcInstance> ModGameRules::makeDefaultNpcInstance(size_t instance) const {
+  auto rec = std::make_shared<NpcInstance>();
+  rec->setRecordIdentity((instance == size_t(-1)) ? 0u : uint32_t(instance));
+  populateDefaultNpcRecord(*rec, instance);
   return rec;
+  }
+
+std::shared_ptr<NpcRecord> ModGameRules::makeDefaultNpcRecord(size_t instance) const {
+  return makeDefaultNpcInstance(instance);
   }
 
 size_t ModGameRules::findSymbolIndex(std::string_view name) {
@@ -315,6 +323,64 @@ bool ModGameRules::isNpcInstance(size_t id) {
   return resolveNpcArchetype(id) != nullptr;
   }
 
+namespace {
+
+bool recordsEqualIgnoringOverrides(const NpcRecord& a, const NpcRecord& b) {
+  return a.id == b.id &&
+         a.slot == b.slot &&
+         a.effect == b.effect &&
+         a.type == b.type &&
+         a.flags == b.flags &&
+         a.damage_type == b.damage_type &&
+         a.guild == b.guild &&
+         a.level == b.level &&
+         a.fight_tactic == b.fight_tactic &&
+         a.voice == b.voice &&
+         a.voice_pitch == b.voice_pitch &&
+         a.body_mass == b.body_mass &&
+         a.daily_routine == b.daily_routine &&
+         a.start_aistate == b.start_aistate &&
+         a.spawnpoint == b.spawnpoint &&
+         a.spawn_delay == b.spawn_delay &&
+         a.exp == b.exp &&
+         a.exp_next == b.exp_next &&
+         a.lp == b.lp &&
+         a.bodystate_interruptable_override == b.bodystate_interruptable_override &&
+         a.no_focus == b.no_focus &&
+         std::equal(std::begin(a.name), std::end(a.name), std::begin(b.name)) &&
+         std::equal(std::begin(a.attribute), std::end(a.attribute), std::begin(b.attribute)) &&
+         std::equal(std::begin(a.hitchance), std::end(a.hitchance), std::begin(b.hitchance)) &&
+         std::equal(std::begin(a.damage), std::end(a.damage), std::begin(b.damage)) &&
+         std::equal(std::begin(a.mission), std::end(a.mission), std::begin(b.mission)) &&
+         std::equal(std::begin(a.aivar), std::begin(a.aivar) + 19, std::begin(b.aivar)) &&
+         std::equal(std::begin(a.aivar) + 20, std::end(a.aivar), std::begin(b.aivar) + 20);
+  }
+
+} // namespace
+
+std::shared_ptr<NpcInstance> ModGameRules::getOrCreateNpcTemplate(uint32_t key) {
+  if(auto it = npcTemplateCache.find(key); it != npcTemplateCache.end())
+    return it->second;
+  auto rec = makeDefaultNpcInstance(size_t(key));
+  if(rec->damage_type == 0)
+    rec->damage_type = 2;
+  if(const NpcArchetypeDef* arch = resolveNpcArchetype(size_t(key));
+     arch != nullptr && !isPlayerInstanceId(size_t(key))) {
+    if(!arch->dailyRoutine.empty()) {
+      if(const ScriptFn rtnId = routineTable.findRoutineId(arch->dailyRoutine); rtnId.isValid())
+        rec->daily_routine = int32_t(rtnId.ptr);
+      }
+    if(!arch->startAiState.empty()) {
+      if(const ScriptFn stInit = routineTable.findStateInit(arch->startAiState); stInit.isValid())
+        rec->start_aistate = int32_t(stInit.ptr);
+      }
+    }
+  rec->setRecordIdentity(key);
+  rec->setImmutableTemplate(true);
+  npcTemplateCache.emplace(key, rec);
+  return rec;
+  }
+
 auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
   if(id == size_t(-1))
     return nullptr;
@@ -322,6 +388,8 @@ auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
     if(ownerPtr != nullptr && ownerPtr->instanceSymbol() == id)
       return ownerPtr->handlePtr();
     }
+  if(!isPlayerInstanceId(id) && resolveNpcArchetype(id) != nullptr)
+    return getOrCreateNpcTemplate(uint32_t(id));
   return makeDefaultNpcRecord(id);
   }
 
@@ -351,35 +419,49 @@ uint32_t ModGameRules::lockPickId() const {
 
 auto ModGameRules::createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind)
     -> std::shared_ptr<NpcRecord> {
-  auto rec = makeDefaultNpcRecord(instance);
+  if(instance == size_t(-1)) {
+    kind = 0u;
+    if(!emptyNpcTemplate) {
+      emptyNpcTemplate = makeDefaultNpcInstance(size_t(-1));
+      emptyNpcTemplate->setRecordIdentity(0u);
+      emptyNpcTemplate->setImmutableTemplate(true);
+      }
+    return emptyNpcTemplate;
+    }
+
+  kind = uint32_t(instance);
+  const bool mustDetach = isPlayerInstanceId(instance) ||
+                          (storyProgramRunner && storyProgramRunner->isLoaded() &&
+                           storyProgramRunner->ownedInstance(kind) != nullptr);
+  if(!mustDetach && resolveNpcArchetype(instance) != nullptr)
+    return getOrCreateNpcTemplate(kind);
+
+  auto rec = makeDefaultNpcInstance(instance);
   if(!waypoint.empty())
     rec->wp = std::string(waypoint);
-  kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
-  auto* inst = static_cast<NpcInstance*>(rec.get());
-  inst->setRecordIdentity(kind);
-  inst->user_ptr = &owner;
+  rec->setRecordIdentity(kind);
+  rec->setImmutableTemplate(false);
+  rec->user_ptr = &owner;
   npcOwners[rec.get()] = &owner;
   bindNpc(rec);
   return rec;
   }
 
-uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& rec, size_t instance) {
+uint32_t ModGameRules::initializeInstanceNpc(Npc& npc, size_t instance) {
   const uint32_t kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
-  if(registry == nullptr || !rec)
-    return kind;
-  Npc* npc = findNpc(rec.get());
-  if(npc == nullptr)
+  if(registry == nullptr)
     return kind;
 
-  const bool isPlayer = isPlayerInstanceId(instance) || npc->isPlayer();
+  const bool isPlayer = isPlayerInstanceId(instance) || npc.isPlayer();
   const NpcArchetypeDef* arch = resolveNpcArchetype(instance);
   if(arch == nullptr)
     return kind;
 
-  auto* inst = static_cast<NpcInstance*>(rec.get());
-  if(inst->symbol_index() != kind) {
-    inst->setRecordIdentity(kind);
-    applyArchetypeRecordFields(*rec, instance, arch, true);
+  const NpcRecord& cur = npc.handle();
+  if(npc.instanceSymbol() != kind || static_cast<const NpcInstance&>(cur).symbol_index() != kind) {
+    NpcRecord& mut = npc.mutableHandle();
+    static_cast<NpcInstance&>(mut).setRecordIdentity(kind);
+    applyArchetypeRecordFields(mut, instance, arch, true);
     }
 
   const std::string& visSource = !arch->model.empty() ? arch->model : arch->skeleton;
@@ -393,45 +475,45 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
     if(ext == ".glb") {
       for(auto& c : vis) c = char(std::toupper(uint8_t(c)));
       if(Resources::isSkinnedGltfVisual(vis)) {
-        npc->setVisual(vis);
-        npc->setVisualBody(0, 0, 0, 0, vis, "");
-        npc->setAnim(Npc::Anim::Idle);
+        npc.setVisual(vis);
+        npc.setVisualBody(0, 0, 0, 0, vis, "");
+        npc.setAnim(Npc::Anim::Idle);
         } else {
         vis = vis.substr(0, vis.size() - 4) + ".3DS";
-        npc->setVisualBody(0, 0, 0, 0, vis, "");
+        npc.setVisualBody(0, 0, 0, 0, vis, "");
         }
       }
     else if(ext == ".3ds" || ext == ".mrm") {
-      npc->setVisualBody(0, 0, 0, 0, vis, "");
+      npc.setVisualBody(0, 0, 0, 0, vis, "");
       } else {
-      npc->setVisual(vis);
+      npc.setVisual(vis);
       }
     }
   if(arch->visual.hasVisual) {
     if(!arch->visual.bodyMesh.empty() || !arch->visual.headMesh.empty()) {
-      npc->setVisualBody(arch->visual.headTex, arch->visual.teethTex,
+      npc.setVisualBody(arch->visual.headTex, arch->visual.teethTex,
                          arch->visual.bodyTex, arch->visual.bodyTexColor,
                          arch->visual.bodyMesh, arch->visual.headMesh);
       }
     if(arch->visual.hasScale)
-      npc->setScale(arch->visual.scale.x, arch->visual.scale.y, arch->visual.scale.z);
+      npc.setScale(arch->visual.scale.x, arch->visual.scale.y, arch->visual.scale.z);
     if(arch->visual.fatness != 0.f)
-      npc->setFatness(arch->visual.fatness);
+      npc.setFatness(arch->visual.fatness);
     for(const auto& ov : arch->visual.overlays)
-      npc->addOverlay(ov, 0);
+      npc.addOverlay(ov, 0);
     }
 
   for(const auto& [talentIdx, skillLvl] : arch->talents) {
     if(talentIdx >= 0 && talentIdx < TALENT_MAX_G2)
-      npc->setTalentSkill(Talent(talentIdx), skillLvl);
+      npc.setTalentSkill(Talent(talentIdx), skillLvl);
     }
 
   if(arch->hasHitChance && isHumanGuild(arch->guild)) {
     auto applyWeaponOverlay = [&](Talent t, int32_t pct, const char* t1, const char* t2) {
       if(arch->talents.contains(int32_t(t)))
         return;
-      if(pct >= 60)      npc->addOverlay(t2, 0);
-      else if(pct >= 30) npc->addOverlay(t1, 0);
+      if(pct >= 60)      npc.addOverlay(t2, 0);
+      else if(pct >= 30) npc.addOverlay(t1, 0);
       };
     applyWeaponOverlay(TALENT_1H,       arch->hitChance[0], "HUMANS_1HST1.MDS", "HUMANS_1HST2.MDS");
     applyWeaponOverlay(TALENT_2H,       arch->hitChance[1], "HUMANS_2HST1.MDS", "HUMANS_2HST2.MDS");
@@ -441,71 +523,95 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
 
   for(const auto& itemId : arch->equipment) {
     if(auto rtId = registry->runtimeIdOfItem(itemId)) {
-      if(npc->itemCount(*rtId) == 0)
-        npc->addItem(*rtId, 1);
-      npc->useItem(*rtId, Item::NSLOT, true);
+      if(npc.itemCount(*rtId) == 0)
+        npc.addItem(*rtId, 1);
+      npc.useItem(*rtId, Item::NSLOT, true);
       }
     }
   for(const auto& entry : arch->inventory) {
     if(entry.count == 0)
       continue;
     if(auto rtId = registry->runtimeIdOfItem(entry.itemId))
-      npc->addItem(*rtId, entry.count);
+      npc.addItem(*rtId, entry.count);
     }
   if(arch->ambientInv && !npcInventoryReplacedIds.contains(arch->id) &&
      registry->rules().ambientInv.randomBound > 0) {
     const auto& amb = registry->rules().ambientInv;
-    const uint32_t roll = rand(uint32_t(amb.randomBound), npc);
-    const auto gIt = amb.guilds.find(rec->guild);
+    const uint32_t roll = rand(uint32_t(amb.randomBound), &npc);
+    const auto gIt = amb.guilds.find(npc.handle().guild);
     const auto& rolls = (gIt != amb.guilds.end()) ? gIt->second : amb.fallback;
     if(roll < rolls.size()) {
       for(const auto& entry : rolls[roll]) {
         if(entry.count == 0)
           continue;
         if(auto rtId = registry->runtimeIdOfItem(entry.itemId))
-          npc->addItem(*rtId, entry.count);
+          npc.addItem(*rtId, entry.count);
         }
       }
     }
   if(arch->fistMode)
-    npc->setToFistMode();
+    npc.setToFistMode();
   if(!arch->fightModeWeapon.empty()) {
     if(auto rtId = registry->runtimeIdOfItem(arch->fightModeWeapon))
-      npc->setToFightMode(*rtId);
+      npc.setToFightMode(*rtId);
     }
   if(arch->attitude.has_value())
-    npc->setAttitude(Attitude(*arch->attitude));
+    npc.setAttitude(Attitude(*arch->attitude));
   if(arch->tempAttitude.has_value())
-    npc->setTempAttitude(Attitude(*arch->tempAttitude));
+    npc.setTempAttitude(Attitude(*arch->tempAttitude));
   if(!isPlayer) {
     if(!arch->dailyRoutine.empty()) {
       if(const ScriptFn rtnId = routineTable.findRoutineId(arch->dailyRoutine); rtnId.isValid()) {
-        rec->daily_routine = int32_t(rtnId.ptr);
-        routineTable.applyRoutineToNpc(npc->world(), *npc, rtnId);
+        if(npc.handle().daily_routine != int32_t(rtnId.ptr))
+          npc.mutableHandle().daily_routine = int32_t(rtnId.ptr);
+        routineTable.applyRoutineToNpc(npc.world(), npc, rtnId);
         } else {
-        routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
+        routineTable.applyNpcInitialRoutine(npc.world(), npc, arch->id, arch->routine);
         }
       } else {
-      routineTable.applyNpcInitialRoutine(npc->world(), *npc, arch->id, arch->routine);
+      routineTable.applyNpcInitialRoutine(npc.world(), npc, arch->id, arch->routine);
       }
     if(!arch->startAiState.empty()) {
-      if(const ScriptFn stInit = routineTable.findStateInit(arch->startAiState); stInit.isValid())
-        rec->start_aistate = int32_t(stInit.ptr);
+      if(const ScriptFn stInit = routineTable.findStateInit(arch->startAiState); stInit.isValid()) {
+        if(npc.handle().start_aistate != int32_t(stInit.ptr))
+          npc.mutableHandle().start_aistate = int32_t(stInit.ptr);
+        }
       }
     }
   return kind;
   }
 
 auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
-  auto rec = std::make_shared<NpcInstance>();
   uint32_t symbol = 0;
   fin.read(symbol);
   const uint32_t originalSymbol = symbol;
   if(config.remapSavedNpcId)
     symbol = config.remapSavedNpcId(originalSymbol);
   kind = symbol;
+
+  if(!loadNpcScratch)
+    loadNpcScratch = std::make_shared<NpcInstance>();
+  else
+    *loadNpcScratch = NpcInstance{};
+  loadNpcScratch->setRecordIdentity(kind);
+  fin.readNpc(*loadNpcScratch);
+
+  const bool mustDetach = (owner == nullptr) ||
+                          isPlayerInstanceId(kind) ||
+                          (storyProgramRunner && storyProgramRunner->isLoaded() &&
+                           storyProgramRunner->ownedInstance(kind) != nullptr);
+  if(!mustDetach && resolveNpcArchetype(kind) != nullptr) {
+    auto tmpl = getOrCreateNpcTemplate(kind);
+    if(recordsEqualIgnoringOverrides(static_cast<const NpcRecord&>(*loadNpcScratch),
+                                     static_cast<const NpcRecord&>(*tmpl))) {
+      return tmpl;
+      }
+    }
+
+  auto rec = std::make_shared<NpcInstance>();
+  static_cast<NpcRecord&>(*rec) = static_cast<const NpcRecord&>(*loadNpcScratch);
   rec->setRecordIdentity(kind);
-  fin.readNpc(*rec);
+  rec->setImmutableTemplate(false);
   if(owner != nullptr) {
     rec->user_ptr = owner;
     npcOwners[rec.get()] = owner;
@@ -514,10 +620,26 @@ auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::s
   return rec;
   }
 
+auto ModGameRules::cloneNpc(const NpcRecord& src, Npc& owner, uint32_t kind) -> std::shared_ptr<NpcRecord> {
+  auto rec = std::make_shared<NpcInstance>();
+  static_cast<NpcRecord&>(*rec) = src;
+  rec->setRecordIdentity(kind == uint32_t(-1) ? 0u : kind);
+  rec->setImmutableTemplate(false);
+  rec->user_ptr = &owner;
+  npcOwners[rec.get()] = &owner;
+  return rec;
+  }
+
+const NpcRecord* ModGameRules::lastLoadedNpcScratch() const {
+  return loadNpcScratch.get();
+  }
+
 void ModGameRules::bindNpc(const std::shared_ptr<NpcRecord>& rec) {
   if(!storyProgramRunner || !storyProgramRunner->isLoaded() || !rec)
     return;
   auto inst = std::static_pointer_cast<NpcInstance>(rec);
+  if(inst->isImmutableTemplate())
+    return;
   if(auto* alias = storyProgramRunner->ownedInstance(inst->symbol_index()))
     *alias = std::move(inst);
   }
@@ -528,13 +650,18 @@ auto ModGameRules::copyNpc(const std::shared_ptr<NpcRecord>& npc) -> std::shared
   auto copy = std::make_shared<NpcInstance>();
   static_cast<NpcRecord&>(*copy) = *npc;
   copy->setRecordIdentity(static_cast<const NpcInstance*>(npc.get())->symbol_index());
+  copy->setImmutableTemplate(false);
   return copy;
   }
 
 void ModGameRules::restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::shared_ptr<NpcRecord>& src, Npc& owner) {
   if(dst && src) {
     *dst = *src;
-    static_cast<NpcInstance*>(dst.get())->user_ptr = &owner;
+    auto* dstInst = static_cast<NpcInstance*>(dst.get());
+    const auto* srcInst = static_cast<const NpcInstance*>(src.get());
+    dstInst->setRecordIdentity(srcInst->symbol_index());
+    dstInst->setImmutableTemplate(false);
+    dstInst->user_ptr = &owner;
     npcOwners[dst.get()] = &owner;
     }
   }
@@ -542,11 +669,13 @@ void ModGameRules::restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::
 void ModGameRules::detachNpc(const std::shared_ptr<NpcRecord>& npc, Npc& owner) {
   if(npc) {
     auto* inst = static_cast<NpcInstance*>(npc.get());
-    if(inst->user_ptr == &owner)
-      inst->user_ptr = nullptr;
-    auto it = npcOwners.find(npc.get());
-    if(it != npcOwners.end() && it->second == &owner)
-      npcOwners.erase(it);
+    if(!inst->isImmutableTemplate()) {
+      if(inst->user_ptr == &owner)
+        inst->user_ptr = nullptr;
+      auto it = npcOwners.find(npc.get());
+      if(it != npcOwners.end() && it->second == &owner)
+        npcOwners.erase(it);
+      }
     }
   for(auto it = namedNpcs.begin(); it != namedNpcs.end(); ) {
     if(it->second == &owner)

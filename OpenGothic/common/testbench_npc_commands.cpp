@@ -177,7 +177,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       i0 = 3;
       }
     Npc&   n    = *np;
-    auto&  h    = n.handle();
+    const auto& h = n.handle();
     bool   more = &n!=&pl;
     bool oneHand = false, twoHand = false;
     for(size_t i=i0; i+1<a.size(); i+=2) {
@@ -361,7 +361,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
         const auto valid = [](int32_t i) { return i>=0 && uint32_t(i)<NpcRecord::aivar_count; };
         if(!none || !valid(attack) || !valid(fight) || !valid(comment))
           throw std::runtime_error("fight deed needs native attack variables and AR_NONE");
-        auto& aiv = n->handle().aivar;
+        auto& aiv = n->mutableHandle().aivar;
         aiv[size_t(attack)] = *none;
         aiv[size_t(fight)] = HeroDeed::constant(*n,"FIGHT_CANCEL",0);
         aiv[size_t(comment)] = 0;
@@ -381,7 +381,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
         }
       else {
         if(reason && kill && size_t(*reason)<std::size(n->handle().aivar))
-          n->handle().aivar[size_t(*reason)] = *kill;
+          n->mutableHandle().aivar[size_t(*reason)] = *kill;
         n->setExternalControl(false);
         n->setTarget(tg);
         const auto attack=n->isMonster() ? w.rules().findFunction("ZS_MM_ATTACK") : state;
@@ -502,7 +502,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       say("immortal: no npc " + line);
       return true;
       }
-    auto& h = n->handle();
+    auto& h = n->mutableHandle();
     if(a.size()>2 && a[2]=="off")
       h.flags = NpcFlag(uint32_t(h.flags) & ~uint32_t(NpcFlag::IMMORTAL)); else
       h.flags = NpcFlag(uint32_t(h.flags) |  uint32_t(NpcFlag::IMMORTAL));

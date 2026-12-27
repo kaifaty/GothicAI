@@ -42,17 +42,17 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
       aiState.started = false;
       }
     if(!wp.empty())
-      hnpc->wp = wp;
+      setWaypointName(wp);
     return true;
     }
 
   const bool wasDead = isDead();
   clearAiQueue();
   // The last point commands have drained. A new row at the same post inherits its lock.
-  if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || wp!=hnpc->wp)
+  if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || wp!=waypointName())
     clearState(noFinalize);
   if(!wp.empty())
-    hnpc->wp = wp;
+    setWaypointName(wp);
 
   // ZS_GotoBed -> ZS_Sleep relie on clean state
   clearPerceptions();
@@ -272,11 +272,12 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
   const auto* activity = activityEvents.activity;
   if(activity==nullptr)
     return false;
+  const auto& rows = routineRows();
   if(standalone &&
      ((activityEvents.stage!=ActivityEvents::Stage::Hold && activityEvents.stage!=ActivityEvents::Stage::Wait) ||
       currentTarget!=nullptr || !go2.empty() || !aiState.started ||
       activityEvents.pending!=0 || activityEvents.awaitQueue || activityEvents.retry || activityEvents.restart ||
-      routines.empty() || !aiState.funcLoop.isValid()))
+      rows.empty() || !aiState.funcLoop.isValid()))
     return false;
   const auto now = owner.tickCount();
   const bool loopDue = aiState.loopNextTime<=now;
@@ -324,7 +325,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
       return false;
     const auto& r = currentRoutine();
     if(!r.callback.isValid() || r.callback.ptr!=aiState.funcIni.ptr || r.point==nullptr ||
-       r.wayPointName()!=std::string_view(hnpc->wp))
+       r.wayPointName()!=waypointName())
       return false;
     const bool wideFurniture = furnHold && owner.persistentIdleEnabled();
     if(!societyRoutineBlocker(aiState.hint,true,true,r.point,wideFurniture).empty())
@@ -374,7 +375,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
       settled  = sleepBed;
       break;
     case Kind::Bandit:
-      if(currentInteract==nullptr && hnpc->aivar[19]==0) {
+      if(currentInteract==nullptr && aivar(19)==0) {
         if(body==BS_SIT) {
           settled = true;
           }
@@ -453,7 +454,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
   }
 
 bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
-  if(!isMonster() || aiPolicy!=NpcProcessPolicy::AiFar2 || !routines.empty() ||
+  if(!isMonster() || aiPolicy!=NpcProcessPolicy::AiFar2 || !routineRows().empty() ||
      activityEvents.activity!=nullptr || !aiState.started || !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
      currentTarget!=nullptr || currentInteract!=nullptr || !go2.empty() ||
      aiQueue.size()!=0 || hasAiQueueOverlay() || externalCtrl ||
@@ -476,7 +477,7 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
       settled = isStanding();
       break;
     case Kind::MmRest:
-      settled = hnpc->aivar[19]==0 && isStanding();
+      settled = aivar(19)==0 && isStanding();
       break;
     case Kind::MmEatGround:
       settled = isStanding() || visual.pose().isInAnim("S_EAT");
@@ -485,10 +486,10 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
       settled = body==BS_LIE && visual.pose().isInAnim("S_SLEEP");
       break;
     case Kind::MmOrcSit:
-      settled = hnpc->aivar[19]==0 && body==BS_SIT;
+      settled = aivar(19)==0 && body==BS_SIT;
       break;
     case Kind::GolemDown:
-      settled = hnpc->aivar[19]==0;
+      settled = aivar(19)==0;
       break;
     default:
       break;
@@ -553,7 +554,7 @@ bool Npc::routineEndDue(bool loopDue) const {
   // Walking to a post can shift Loop's phase. End a scheduled row on the
   // first free tick without polling early or interrupting combat or dialogue.
   // Unscheduled states (including roaming monsters) keep their native cadence.
-  return (loopDue || !routines.empty()) && aiState.eTime<=owner.time() &&
+  return (loopDue || !routineRows().empty()) && aiState.eTime<=owner.time() &&
          currentTarget==nullptr && outputPipe->isFinished();
   }
 
@@ -610,7 +611,7 @@ void Npc::tickRoutine() {
     aiState.loopNextTime = owner.tickCount() + perceptionTimeClampt();
     if(aiState.funcLoop.isValid()) {
       static const float MAX_DIST = 300;
-      const bool fastPath = aiPolicy==NpcProcessPolicy::AiFar2 && routines.empty();
+      const bool fastPath = aiPolicy==NpcProcessPolicy::AiFar2 && routineRows().empty();
       runLoop = !(fastPath && currentFp!=nullptr && qDistTo(currentFp)<MAX_DIST*MAX_DIST);
       if(runLoop) {
         if(!events && owner.rules().routineTimerDue(*this,aiState.funcLoop))
@@ -641,16 +642,17 @@ void Npc::tickRoutine() {
   }
 
 void Npc::forEachRoutine(const std::function<void(const RoutineInfo&)>& f) const {
-  for(auto& r:routines)
+  for(const auto& r : routineRows())
     f(RoutineInfo{r.start,r.end,r.callback,r.wayPointName(),r.point});
   }
 
 int Npc::currentRoutineIndex() const {
-  if(routines.empty())
+  const auto& rows = routineRows();
+  if(rows.empty())
     return -1;
   const auto& r = currentRoutine();
-  for(size_t i=0; i<routines.size(); ++i)
-    if(&routines[i]==&r)
+  for(size_t i=0; i<rows.size(); ++i)
+    if(&rows[i]==&r)
       return int(i);
   return -1;
   }
@@ -658,8 +660,9 @@ int Npc::currentRoutineIndex() const {
 const Npc::Routine& Npc::currentRoutine(bool assertWp) const {
   // find routine for current time
   // if there is no such routine search counter clock-wise until one is found
+  const auto& rows = routineRows();
   auto time = owner.time().timeInDay();
-  for(auto& i:routines) {
+  for(const auto& i : rows) {
     if(assertWp && i.point==nullptr)
       continue;
     if(i.end<i.start && (time<i.end || i.start<=time))
@@ -671,7 +674,7 @@ const Npc::Routine& Npc::currentRoutine(bool assertWp) const {
   const auto     day   = gtime(24,0).toInt();
   const Routine* rtn   = nullptr;
   int64_t        delta = std::numeric_limits<int64_t>::max();
-  for(auto& i:routines) {
+  for(const auto& i : rows) {
     if(assertWp && i.point==nullptr)
       continue;
     int64_t d = time.toInt() - i.end.toInt();
@@ -691,8 +694,8 @@ const Npc::Routine& Npc::currentRoutine(bool assertWp) const {
   }
 
 const WayPoint* Npc::currentTaPoint() const {
-  if(routines.empty())
-    return owner.findPoint(hnpc->wp,false);
+  if(routineRows().empty())
+    return owner.findPoint(waypointName(),false);
   return currentRoutine(true).point;
   }
 
@@ -750,13 +753,43 @@ void Npc::setStateTime(int64_t time) {
   aiState.sTime = owner.tickCount()-uint64_t(time);
   }
 
+const std::vector<NpcRoutineTable::Row>& Npc::routineRows() const noexcept {
+  static const std::vector<NpcRoutineTable::Row> empty;
+  return routines ? routines->rows : empty;
+  }
+
+void Npc::setRoutines(std::shared_ptr<NpcRoutineTable::SharedTable> shared) {
+  wakeSociety();
+  routines = std::move(shared);
+  }
+
+void Npc::ensureUniqueRoutines() {
+  if(!routines) {
+    routines = std::make_shared<NpcRoutineTable::SharedTable>();
+    routines->immutable = false;
+    return;
+    }
+  if(routines->immutable || routines.use_count() > 1) {
+    auto copy = std::make_shared<NpcRoutineTable::SharedTable>();
+    copy->immutable = false;
+    copy->rows = routines->rows;
+    routines = std::move(copy);
+    }
+  }
+
 void Npc::addRoutine(gtime s, gtime e, uint32_t callback, std::string_view point) {
   wakeSociety();
+  ensureUniqueRoutines();
   auto wp = world().findPoint(point,false);
-  NpcRoutineTable::add(routines,s,e,callback,wp,point);
+  NpcRoutineTable::add(routines->rows,s,e,callback,wp,point);
   }
 
 void Npc::clearRoutine() {
   wakeSociety();
-  routines.clear();
+  if(!routines)
+    return;
+  if(isSharedRoutines() || routines.use_count() > 1)
+    routines.reset();
+  else
+    routines->rows.clear();
   }

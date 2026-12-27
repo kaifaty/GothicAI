@@ -24,7 +24,7 @@
 using namespace Tempest;
 
 bool Npc::setRagdollDown(bool death) {
-  hnpc->attribute[ATR_HITPOINTS] = death ? 0 : 1;
+  mutableHandle().attribute[ATR_HITPOINTS] = death ? 0 : 1;
   onNoHealth(death,HS_NoSound);
   return isDown();
   }

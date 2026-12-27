@@ -206,6 +206,7 @@ jobs:
             gothic-pose-archery-lazy-contract \
             gothic-pose-animblend-lazy-contract \
             gothic-inventory-lazy-contract \
+            gothic-npc-instance-cow-contract \
             gothic-movealgo-lazy-contract \
             gothic-traversal-interrupt-contract \
             gothic-pose-combat-layers-contract \
@@ -362,6 +363,7 @@ jobs:
             gothic-pose-archery-lazy-contract
             gothic-pose-animblend-lazy-contract
             gothic-inventory-lazy-contract
+            gothic-npc-instance-cow-contract
             gothic-movealgo-lazy-contract
             gothic-traversal-interrupt-contract
             gothic-pose-combat-layers-contract
