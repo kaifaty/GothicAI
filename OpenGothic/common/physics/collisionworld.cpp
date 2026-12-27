@@ -72,7 +72,7 @@ namespace {
     int category() const { return surface ? object()->category() : logicalCategory(lock.GetBody().GetObjectLayer()); }
     const JPH::Shape* shape() const { return surface ? surface->shape.mShape.GetPtr() : lock.GetBody().GetShape(); }
     JPH::TransformedShape transformed() const { return surface ? surface->shape : lock.GetBody().GetTransformedShape(); }
-    JPH::RMat44 transform() const { return surface ? JPH::RMat44::sIdentity() : lock.GetBody().GetWorldTransform(); }
+    JPH::RMat44 transform() const { return surface ? surface->shape.GetWorldTransform() : lock.GetBody().GetWorldTransform(); }
     JPH::Vec3 normal(JPH::SubShapeID face,JPH::RVec3Arg point) const {
       return surface ? surface->shape.GetWorldSpaceSurfaceNormal(face,point) :
                        lock.GetBody().GetWorldSpaceSurfaceNormal(face,point);
@@ -151,6 +151,38 @@ namespace {
     return accepted;
     }
 
+  using Surface=TerrainQueries::Surface;
+
+  JPH::AABox segmentBounds(JPH::Vec3Arg from,JPH::Vec3Arg to,float radius=0.f) {
+    JPH::AABox box(from,from);
+    box.Encapsulate(to);
+    box.ExpandBy(JPH::Vec3::sReplicate(radius));
+    return box;
+    }
+
+  // Hits on detached placements have no BodyID. Keep their source in the
+  // same order as the appended contacts, including multi-triangle contacts.
+  struct StartupContacts {
+    void collect(TerrainQueries& terrain,const JPH::Shape* shape,JPH::RMat44Arg pose,
+                 const JPH::CollideShapeSettings& settings,JPH::RVec3Arg base,
+                 JPH::AllHitCollisionCollector<JPH::CollideShapeCollector>& hits) {
+      auto bounds=shape->GetWorldSpaceBounds(pose,JPH::Vec3::sOne());
+      bounds.ExpandBy(JPH::Vec3::sReplicate(settings.mMaxSeparationDistance));
+      first=hits.mHits.size();
+      terrain.objects()->visitStartup(bounds,[&](const Surface& surface) {
+        surface.shape.CollideShape(shape,JPH::Vec3::sOne(),pose,settings,base,hits);
+        sources.resize(hits.mHits.size()-first,&surface);
+        });
+      }
+    const Surface* at(size_t index,const TerrainQueries* terrain) const {
+      if(index>=first && index-first<sources.size())
+        return sources[index-first];
+      return terrain ? &terrain->land() : nullptr;
+      }
+    size_t first=size_t(-1);
+    std::vector<const Surface*> sources;
+    };
+
   struct SweepCollector final : JPH::CastShapeCollector {
     explicit SweepCollector(JPH::Vec3Arg direction):direction(direction) {}
     void AddHit(const JPH::ShapeCastResult& result) override {
@@ -161,6 +193,7 @@ namespace {
         return;
       if(!hadHit || result.mFraction<=hit.mFraction) {
         hit = result;
+        selected=current;
         hadHit = true;
         UpdateEarlyOutFraction(result.mFraction);
         }
@@ -168,6 +201,8 @@ namespace {
     bool HadHit() const { return hadHit; }
     const JPH::Vec3 direction;
     JPH::ShapeCastResult hit;
+    const Surface* current=nullptr;
+    const Surface* selected=nullptr;
     bool hadHit = false;
     };
 
@@ -235,6 +270,24 @@ JPH::TransformedShape TerrainObjects::Entry::transformed(const Tempest::Matrix4x
   if(!result.mShape) throw std::runtime_error("missing collision shape "+label);
   result.SetWorldTransform(transform.position,transform.rotation,transform.scale);
   return result;
+  }
+
+TerrainObjects::Surface TerrainObjects::makeSurface(const Entry& entry) const {
+  const auto transform=toTransform(entry.pose);
+  const auto* mesh=entry.source ? &entry.source->get(entry.label).mesh : entry.mesh;
+  const auto shape=entry.source ? mesh->shape(entry.source->split) : entry.shape;
+  if(!shape) throw std::runtime_error("missing collision shape "+entry.label);
+  Surface surface;
+  surface.body.reset(new Body(world,shape,DynamicWorld::C_Object));
+  auto& body=*surface.body;
+  body.mesh=mesh;
+  if(entry.source) body.meshOwner=entry.source->resident;
+  world.createBody(body,entry.pose,entry.friction,entry.kinematic,false,0.f,false,false,true);
+  body.setLabel(entry.label);
+  body.setPayload(entry.payload,entry.payloadType);
+  surface.shape.mShape=body.scaledShape;
+  surface.shape.SetWorldTransform(transform.position,transform.rotation,JPH::Vec3::sOne());
+  return surface;
   }
 
 void Physics::initialize() {
@@ -1606,7 +1659,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     terrain->exclude(bodyFilter);
   if(excluded!=nullptr)
     for(auto* body:*excluded)
-      if(body!=nullptr)
+      if(body!=nullptr && !body->id.IsInvalid())
         bodyFilter.IgnoreBody(body->id);
   struct RayEdge {
     const PhysicVbo* mesh = nullptr;
@@ -1681,6 +1734,13 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
       fillRagdoll(value,hit.mBodyID);
     return value;
     };
+  const bool startup=terrain && terrain->starting() && (mask&(1u<<DynamicWorld::C_Object));
+  auto visitObjects=[&](auto cast) {
+    terrain->objects()->visitStartup(segmentBounds(origin,end),[&](const Surface& object) {
+      if(!excluded || std::find(excluded->begin(),excluded->end(),object.body.get())==excluded->end())
+        cast(object);
+      });
+    };
   if(all!=nullptr) {
     JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
     if(surface)
@@ -1692,6 +1752,16 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
       if(value.hasHit)
         all->push_back(value);
       }
+    if(startup) {
+      visitObjects([&](const Surface& object) {
+        surface=&object;
+        JPH::AllHitCollisionCollector<JPH::CastRayCollector> hits;
+        object.shape.CastRay(ray,settings,hits);
+        for(const auto& hit:hits.mHits)
+          all->push_back(convert(hit));
+        });
+      std::stable_sort(all->begin(),all->end(),[](const auto& a,const auto& b){return a.fraction<b.fraction;});
+      }
     if(!all->empty())
       result = all->front();
     }
@@ -1700,6 +1770,13 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     if(surface)
       surface->shape.CastRay(ray,settings,collector);
     narrow.CastRay(ray,settings,collector,broadFilter,filter,bodyFilter);
+    if(startup)
+      visitObjects([&](const Surface& object) {
+        const auto before=collector.GetEarlyOutFraction();
+        object.shape.CastRay(ray,settings,collector);
+        if(collector.GetEarlyOutFraction()<before)
+          surface=&object;
+        });
     if(collector.HadHit()) {
       result = convert(collector.mHit,true);
       if(edge.mesh!=nullptr) {
@@ -1751,7 +1828,7 @@ size_t CollisionWorld::rayCastFractions(const Tempest::Vec3& from, const Tempest
                                         std::span<float> out, PhysicsDemand::Site site) const {
   if(out.empty())
     return 0;
-  if(terrain && !terrain->window()) {
+  if(terrain && (!terrain->window() || terrain->starting())) {
     // Detached land and water are separate queries.
     std::vector<QueryResult> hits;
     rayCast(from,to,mask,backfaces,&hits,nullptr,nullptr,site);
@@ -1793,7 +1870,7 @@ bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy,
   PhysicsDemand::Query query(demand,"floor",from,from);
   if(terrain) {
     const auto to = from-Tempest::Vec3(0,maxDy,0);
-    if(!terrain->window()) {
+    if(!terrain->window() || terrain->starting()) {
       cache.valid=false; // detached hits have no persistent BodyID
       return rayCast(from,to,mask).hasHit;
       }
@@ -1907,6 +1984,11 @@ CollisionWorld::QueryResult CollisionWorld::raySweep(const Tempest::Vec3& from, 
         terrain->land().shape.CastShape(cast,settings,JPH::RVec3::sZero(),collector);
       }
     narrow.CastShape(cast,settings,JPH::RVec3::sZero(),collector,broadFilter,filter,omit);
+    if(terrain->starting() && (mask&(1u<<DynamicWorld::C_Object)))
+      terrain->objects()->visitStartup(segmentBounds(origin,end,r),[&](const Surface& object) {
+        collector.current=&object;
+        object.shape.CastShape(cast,settings,JPH::RVec3::sZero(),collector);
+        });
     } else {
     narrow.CastShape(cast,settings,JPH::RVec3::sZero(),collector,broadFilter,filter);
     }
@@ -1916,7 +1998,7 @@ CollisionWorld::QueryResult CollisionWorld::raySweep(const Tempest::Vec3& from, 
   auto delta = end-hit.mContactPointOn2;
   delta.SetY(0.f);
   const bool fallback = delta.LengthSq()>=0.00001f;
-  QueryTarget body(lockIface,hit.mBodyID2,terrain ? &terrain->land() : nullptr);
+  QueryTarget body(lockIface,hit.mBodyID2,collector.selected ? collector.selected : terrain ? &terrain->land() : nullptr);
   if(!body.valid())
     return result;
   result.hasHit = true;
@@ -1970,6 +2052,11 @@ std::vector<CollisionWorld::Overlap> CollisionWorld::overlaps(const CollisionBod
   QueryBroadPhaseFilter broadFilter(mask);
   JPH::IgnoreSingleBodyFilter self(body.id);
   const auto base = com.GetTranslation();
+  // The item census keeps the first support at equal gap. Check placed
+  // structures before the underlying terrain and loose items.
+  StartupContacts startup;
+  if(terrain && terrain->starting() && (mask&(1u<<DynamicWorld::C_Object)))
+    startup.collect(*terrain,shape,com,settings,base,collector);
   const auto& narrow=impl->system.GetNarrowPhaseQuery();
   if(terrain) {
     if(!terrain->window() && (mask&(1u<<DynamicWorld::C_Water)))
@@ -1988,8 +2075,9 @@ std::vector<CollisionWorld::Overlap> CollisionWorld::overlaps(const CollisionBod
     } else {
     narrow.CollideShape(shape,JPH::Vec3::sOne(),com,settings,base,collector,broadFilter,filter,self);
     }
+  size_t index=0;
   for(const auto& hit:collector.mHits) {
-    QueryTarget native(impl->system.GetBodyLockInterface(),hit.mBodyID2,terrain ? &terrain->land() : nullptr);
+    QueryTarget native(impl->system.GetBodyLockInterface(),hit.mBodyID2,startup.at(index++,terrain.get()));
     if(!native.valid())
       continue;
     Overlap o;
@@ -2131,8 +2219,12 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   bool hasSourceWitnessNormal = false;
   size_t count = 0;
   Interactive* hitVob = nullptr;
+  StartupContacts startup;
+  if(terrain && terrain->starting())
+    startup.collect(*terrain,shape,pose,settings,position,collector);
+  size_t index=0;
   for(const auto& hit:collector.mHits) {
-    QueryTarget native(lockIface,hit.mBodyID2,terrain ? &terrain->land() : nullptr);
+    QueryTarget native(lockIface,hit.mBodyID2,startup.at(index++,terrain.get()));
     if(!native.valid())
       continue;
     // The animation controller collides with the actual corpse surface. The

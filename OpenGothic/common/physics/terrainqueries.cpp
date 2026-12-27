@@ -115,7 +115,8 @@ void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool
   scene.enableStreaming();
   configureWindowJobs(world.impl->jobs);
   q->placements=std::make_unique<TerrainObjects>(world);
-  q->publishObjects({INT32_MIN,INT32_MIN},{INT32_MAX,INT32_MAX},[] {});
+  // Index placements for support queries. Only the first terrain commit
+  // establishes their residency.
   if(scene.originalClothMesh)
     scene.originalClothMesh->prepareTriangleData();
   const TerrainWindow::Limits budget{count,16ull*1024*1024};
