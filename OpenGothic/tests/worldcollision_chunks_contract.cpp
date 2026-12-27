@@ -18,6 +18,7 @@
 #include "graphics/watermap.h"
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
+#include "physics/physicmeshshape.h"
 #include "physics/physicvbo.h"
 #include "physics/staticcollision.h"
 #include "physics/terrainqueries.h"
@@ -1160,6 +1161,33 @@ void d4CollisionContract(const fs::path& root) {
     require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionBundle,
             "D4 Half B: worldCollisionInput must select coarse CollisionBundle");
     d4Pages(loaded,stats,false);
+
+    {
+      DynamicWorld scene(nullptr,*loaded.input.mesh,&loaded.cloth.original);
+      std::string probe;
+      TerrainQueries::startGame(scene,loaded.table,true,true,probe);
+      auto& world=scene.collision();
+      const auto count=world.bodyCount();
+      std::unique_ptr<PhysicMeshShape> shape(PhysicMeshShape::load(PackedMesh(*loaded.input.mesh,PackedMesh::PK_Physic)));
+      auto pose=Tempest::Matrix4x4::mkIdentity();
+      pose.translate(0,5000,0);
+      auto platform=scene.addStaticObj(shape.get(),pose,"platform");
+      pose.translate(50000,0,0);
+      auto remote=scene.addStaticObj(shape.get(),pose,"remote");
+      constexpr auto objects=1u<<DynamicWorld::C_Object;
+      const Tempest::Vec3 top(210,7000,310),bottom(210,4500,310);
+      const auto hit=world.rayCast(top,bottom,objects);
+      require(hit.hasHit && hit.body && world.raySweep(top,bottom,5,objects).hasHit,
+              "placement probes missed a detached platform");
+      const std::vector<const CollisionWorld::CollisionBody*> ignore{hit.body};
+      require(!world.rayCast(top,bottom,objects,false,nullptr,&ignore).hasHit &&
+              world.bodyCount()==count && platform.nativeId()==UINT32_MAX && remote.nativeId()==UINT32_MAX,
+              "startup registered native placements or ignored a ray exclusion");
+      finishWindow(scene.terrainWindow(),{{0,0},{0,0},{0,0},{0,0}});
+      const auto active=world.rayCast(top,bottom,objects);
+      require(active.hasHit && active.point.y==hit.point.y && platform.nativeId()!=UINT32_MAX && remote.nativeId()==UINT32_MAX,
+              "first window changed support or published a remote placement");
+    }
 
     DynamicWorld dwDraw(nullptr,loaded.landscape,&loaded.cloth.original);
     DynamicWorld dwCoarse(nullptr,*loaded.input.mesh,&loaded.cloth.original);

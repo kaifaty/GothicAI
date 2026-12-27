@@ -107,7 +107,7 @@ and verify that a reload restores all regions to the same point in time. Gothic 
 
 ### From a working region to a continuous campaign
 
-- **[Modkit](../docs/modding.md)** — `#modkit` maps SDK v3 authoring tools, data and patches,
+- **[Modkit](../docs/modding.md)** — `#modkit` maps SDK v4 authoring tools, data and patches,
   Luau scripts, game packages, UI, distribution and cross-game mods. Game imports depend on
   the [shared package loader](../OpenGothic/common/game/gamesession.cpp). Rules, story and
   asset overrides use their respective SDK features. The reload preview (`mod-preflight`)

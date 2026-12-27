@@ -30,6 +30,8 @@ Limitations: Flying Beasts and Faraways NPC walk the same way; mobility limited 
 
 ## Plan and log
 
+- **2026-12-27 — Initial placement.** [Stage 19.5](../reports/engine/2026-12-20-world-components/implementation.md#195-startup) defers static and kinematic Jolt bodies until the first local window. The [startup contract](../OpenGothic/tests/worldcollision_chunks_contract.cpp) checks the support height before and after publication.
+
 - **2026-12-27 — Dropped item contacts.** With [convex item hulls](physics-world.md), both terrain modes passed 140 drops each in NEWWORLD. The stacked sword stayed on the large slab without recovery and the apple settled within the original slope tolerance. See [measurements](../reports/engine/2026-12-20-world-components/implementation.md#item-hull-contacts).
 
 - **2026-12-27 — Sliding items on resident terrain.** The whole mesh control sank 5.816 mm during the return crossing. Filtering internal edges for item contacts brought both [seam matrices](../OpenGothic/tests/physics_contract_rays.cpp) within the unchanged 5 mm limit. The full physics contract also checks spinning fragments on uneven ground.

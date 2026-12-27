@@ -1511,7 +1511,7 @@ int main() {
           check(Society::findRelation(*test,6,5)->debt==0 && Society::findRelation(*test,5,6)->debt==0 &&
                 ledger.gold[6]==10,"funded debt must settle once after reload");
           }
-        // V5 writes unordered maps in iteration order. Compare actual balances by resident.
+        // The checkpoint writes unordered maps in iteration order. Compare actual balances by resident.
         check(bank.gold==replay.s.social.gold && bank.treasuryGold==replay.s.social.treasuryGold &&
               bank.merchantFood==replay.s.social.merchantFood,"loan replay must match");
         const auto cash = bank.gold;
@@ -1523,6 +1523,52 @@ int main() {
               "at target stock a delivery must leave room for sales tax");
         bank.merchantFood[0] = 0;
         check(Society::goodsPrice(credit,0)>normalBid,"depletion must raise the funded bid");
+        }
+
+        // Follow a field lot from labor through a funded delivery to one meal.
+        {
+        auto supply = Society::makeSim(wMage,cfg);
+        supply.flows.resize(wMage.npcs.size());
+        auto& store = supply.s.social;
+        store.socialRole[2] = uint8_t(Society::SocialRole::Producer);
+        store.goodsStock[2] = 0;
+        const auto field = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
+                                    wMage.stateNames.begin());
+        const auto work = [&](int minutes) {
+          Society::detail::socialOnNeedFilled(supply,2,field,minutes*60);
+          };
+        work(30);
+        work(60);
+        work(60);
+        check(store.foodCargo[2]==1 && supply.flows[2].supplySlow==1 && supply.flows[2].supplyFull==1,
+              "full stores permit one buffered lot only after an hour of work");
+        store.merchantFood[0] = 0;
+        work(29);
+        check(store.foodCargo[2]==1,"high prices must not skip the labor floor");
+        work(30);
+        check(store.foodCargo[2]==2,"scarcity should make the next half-hour productive");
+        const auto trade = [&](uint32_t who, Society::SocialAction action, uint8_t payload=0) {
+          supply.s.place[who] = 1;
+          auto& batch = supply.s.batch;
+          batch = bmb;
+          batch.npc[0] = who;
+          batch.menu[0].socialAction = action;
+          batch.menu[0].payloadSlot = payload;
+          const Society::Choice choice{who,0,Society::Chooser::Teacher};
+          Society::act(supply,{&choice,1});
+          };
+        store.gold[0] = 40;
+        trade(2,Society::SocialAction::TradeSellGoods);
+        check(store.foodCargo[2]==1 && store.merchantFood[0]==2 && supply.flows[2].cargoSold==1 &&
+              supply.flows[2].goodsRevenue==supply.flows[0].goodsCost && supply.flows[0].goodsCost>0,
+              "one crop delivery must fund the supplier and create exactly two portions");
+        store.goodsStock[6] = 1;
+        trade(6,Society::SocialAction::TradeSellGoods,1);
+        check(store.goodsStock[6]==1 && supply.flows[6].deliveryRejected==1 && store.merchantFood[0]==2,
+              "the inn must refuse tools without consuming or converting them");
+        trade(5,Society::SocialAction::TradeBuyMeal);
+        check(supply.flows[5].mealsBought==1 && store.merchantFood[0]==1,
+              "a purchased meal must leave exactly one portion from this delivery");
         }
 
         auto closed = Society::makeSim(wMage,cfg);
@@ -2164,6 +2210,74 @@ int main() {
                 "sole-elem removal must leave empty bucket");
         }
       }
+    }
+
+    // Two residents race for the same portion. A later arrival can take the alternative route.
+    {
+      std::string source = SyntheticConfig;
+      source.insert(source.find(R"("enabled": true)"),R"("strict_economy": true, "forage_capacity": 1, "forage_regen_hours": 1, )");
+      source.insert(source.find(R"({"state": "ZS_STAND_EATING")"),
+                    R"({"state":"ZS_FORAGE","kind":"free","asleep":false,"fill_hours":{"food":2}},)");
+      source.insert(source.find(R"({"kind": "bed")"),
+                    R"({"kind":"forage","schemes":[],"freepoints":[],"at":"outdoors","state":"ZS_FORAGE",)"
+                    R"("fill_hours":{"food":2},"capacity":2,"minutes":10},)");
+      auto wild = Society::parseWorld(SyntheticWorld,source);
+      wild.exportHash = w.exportHash;
+      auto gather = Society::makeSim(wild,cfg);
+      gather.flows.resize(wild.npcs.size());
+      const auto start = wild.startTime();
+      bool fallback = false;
+      const auto visit = [&](Society::Sim& town, Society::Time until) {
+        Society::DecisionBatch menu;
+        while(Society::advanceToMenu(town,menu,until)>0) {
+          std::vector<Society::Choice> pick;
+          for(size_t row=0; row<menu.size(); ++row) {
+            const auto npc = menu.npc[row];
+            pick.push_back({npc,0,Society::Chooser::External});
+            if(npc!=5 && npc!=6)
+              continue;
+            for(uint16_t j=1; j<menu.count[row]; ++j) {
+              const auto at = row*menu.stride+j;
+              const auto& opt = menu.menu[at];
+              if(!menu.mask[at] || opt.type!=Society::OptionType::Point || opt.state!=wild.forageState)
+                continue;
+              if(opt.point==0 && (town.s.now==start || town.s.now==start+3600))
+                pick.back().option = j;
+              if(npc==6 && opt.point!=0 && town.s.now==start && town.flows[6].forageEmpty && !fallback) {
+                pick.back().option = j;
+                fallback = true;
+                }
+              }
+            }
+          Society::act(town,pick);
+          }
+        };
+      visit(gather,start+1);
+      check(gather.flows[5].forageTaken==1 && gather.flows[6].forageEmpty==1 &&
+            gather.flows[6].forageSkipped>0 && fallback,"depletion must redirect the second gatherer");
+      Society::drainEvents(gather);
+      auto saved = Society::serialize(gather);
+      visit(gather,start+300);
+      const auto food = wild.socialIdx.needFood;
+      Society::detail::adjustNeedLevel(gather,5,food,-0.75);
+      const auto before = Society::needLevel(gather,5,food);
+      gather.s.social.foodCargo[5] = gather.s.social.goodsStock[5] = 1;
+      const auto packet = Society::exportTraveler(gather,5,5);
+      Society::Traveler arrived;
+      Society::deserializeTravelerSocial(arrived,Society::serializeTravelerSocial(packet));
+      check(packet.needLevel[food]==before+0.375 && arrived.foodCargo==1,"travel must preserve partial meals and cargo");
+      check(gather.flows[5].foragePartialSec==300 && gather.flows[5].forageEaten==0 &&
+            gather.s.social.forageReady[0]==start+3600,"interruption credits only work done without refunding the source");
+      auto resumed = Society::makeSim(wild,cfg);
+      resumed.flows.resize(wild.npcs.size());
+      Society::deserialize(resumed,saved);
+      check(resumed.s.social.forageReady[0]==start+3600,"checkpoint must preserve depleted gathering points");
+      visit(resumed,start+3600);
+      check(resumed.flows[5].forageEaten==1 && resumed.flows[6].forageEaten==1,
+            "the second resident must finish at an alternative source");
+      Society::detail::askSocial(resumed,6,Society::CauseFreeEntry);
+      visit(resumed,start+3600);
+      check(resumed.s.social.forageReady[0]==start+7200,"one portion must regenerate after an hour");
     }
 
     const auto& st = sim.s.social.stats;
