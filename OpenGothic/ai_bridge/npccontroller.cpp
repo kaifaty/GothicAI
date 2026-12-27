@@ -1125,11 +1125,13 @@ void NpcController::emitSnapshot(World& world, Controlled& c, Npc& npc) {
   }
 
 std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action,
-                                         bool following) {
+                                         bool following, bool regionChanged) {
   const auto pos  = npc.position();
   const auto time = world.time();
 
   JsonWriter j("snapshot");
+  if(regionChanged)
+    j.boolean("region_changed",true);
   j.integer("t",int64_t(world.tickCount()));
 
   j.object("world")

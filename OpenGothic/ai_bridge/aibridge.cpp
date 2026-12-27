@@ -33,7 +33,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int         ProtocolVersion = 68;
+constexpr int         ProtocolVersion = 69;
 AiBridge*             activeBridge    = nullptr;
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
 
@@ -410,7 +410,7 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     // would invalidate them on the server. Retry this snapshot if the send fails.
     if(connected && world->hasJoinedPass() && reportedWorld!=world->storyWorld()) {
       if(auto* hero=world->player())
-        if(ws.sendText(ctrl.buildSnapshot(*world,*hero,"PC_HERO","",false)).success)
+        if(ws.sendText(ctrl.buildSnapshot(*world,*hero,"PC_HERO","",false,true)).success)
           reportedWorld=world->storyWorld();
       }
     const bool hasScript = world->rules().storyHost()!=nullptr;

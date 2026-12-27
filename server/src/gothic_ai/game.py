@@ -293,7 +293,7 @@ class GameLink:
                 _resolve(self._pongs.pop(msg.req, None), msg)
             case RoutineInfo():
                 _resolve(self._routines.pop(msg.req, None), msg)
-            case Snapshot() if msg.npc.id == "PC_HERO":
+            case Snapshot(region_changed=True):
                 # A seamless region crossing leaves the session and the NPC roster intact.
                 # The hero is never attached or queried as an NPC.
                 if self.world is not None and not self._world_reset_pending:
