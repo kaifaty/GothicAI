@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "asset/material.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 class SceneGlobals;
 
@@ -433,7 +433,7 @@ class GpuParticles final {
     Tempest::StorageBuffer drawAdd;
     Tempest::StorageBuffer drawAlpha;
     Tempest::StorageBuffer counters;
-    Tempest::StorageBuffer spawnUpload[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer spawnUpload[ResourceTypes::MaxFramesInFlight];
 
     Stats                  lastStats;
   };

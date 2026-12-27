@@ -1,12 +1,16 @@
 #pragma once
 
 #include <Tempest/CommandBuffer>
+#include <Tempest/Encoder>
+#include <Tempest/StorageBuffer>
+#include <Tempest/Texture2d>
+#include <mutex>
 #include <unordered_set>
 #include "asset/worldtypes.h"
 
 #include "lightgrid.h"
 #include "lightsource.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 class DbgPainter;
 class SceneGlobals;
@@ -87,7 +91,7 @@ class LightGroup final {
     void   nearLightsReadOnly(const Tempest::Vec3& at, float reach, std::vector<Near>& out) const;
 
   private:
-    using Vertex = Resources::VertexL;
+    using Vertex = ResourceTypes::VertexL;
 
     struct Path {
       uint32_t dst;
@@ -140,7 +144,7 @@ class LightGroup final {
     LightMoves                       lightMoves;
     uint64_t                         lastTickTime       = UINT64_MAX;
     uint64_t                         spatialEpochRev    = 1u;
-    uint64_t                         spatialEpochUploaded[Resources::MaxFramesInFlight] = {};
+    uint64_t                         spatialEpochUploaded[ResourceTypes::MaxFramesInFlight] = {};
     uint8_t                          pubSpatialSlot     = 0u;
     size_t                           pubCount = 0;
     Tempest::Texture2d               pubCookie[MaxCookies];
@@ -158,7 +162,7 @@ class LightGroup final {
     mutable LightGrid                spatialGrid;
 
     Tempest::StorageBuffer           lightSourceSsbo;
-    Tempest::StorageBuffer           lightSpatialEpochSsbo[Resources::MaxFramesInFlight];
-    Tempest::StorageBuffer           patchSsbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer           lightSpatialEpochSsbo[ResourceTypes::MaxFramesInFlight];
+    Tempest::StorageBuffer           patchSsbo[ResourceTypes::MaxFramesInFlight];
   };
 

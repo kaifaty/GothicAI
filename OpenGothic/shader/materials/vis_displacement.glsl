@@ -198,6 +198,17 @@ vec3 dispWeights(const vec3 n) {
   return w / max(w.x + w.y + w.z, 1e-8);
   }
 
+// DXT5nm axes grow in the same fixed world directions as dispPlanes, even
+// on a negative face. Project the slope onto the surface before blending.
+vec3 dispPlaneNormal(const int axis, const vec3 n, const vec4 tex) {
+  const vec2 xy = tex.ag * 2.0 - 1.0;
+  const vec3 slope = axis == 0 ? vec3(0, -xy.y, xy.x) :
+                     axis == 1 ? vec3(xy.x, 0, xy.y) : vec3(xy.x, -xy.y, 0);
+  const float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
+  const vec3 mapped = slope + n * (z - dot(n, slope));
+  return dot(mapped, mapped) > 1e-12 ? normalize(mapped) : n;
+  }
+
 // Evaluates signed displacement offset in cm at a world vertex using a vertex-only distance LOD
 // so every shared corner/edge across adjacent triangles, clusters, and chunks samples identical height.
 float dispSampleOffsetCm(const vec3 worldPos, const vec3 smoothN, const vec2 rawUv, const vec2 texAnim,

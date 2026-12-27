@@ -1,4 +1,5 @@
 #include "meshobjects.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 

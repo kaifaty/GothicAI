@@ -1,6 +1,6 @@
 #pragma once
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 #include <filesystem>
 #include <string>
@@ -10,7 +10,7 @@ namespace TreeBough {
 
 struct GlbPage {
   std::string                    texture;
-  std::vector<Resources::Vertex> vertices;
+  std::vector<ResourceTypes::Vertex> vertices;
   std::vector<uint32_t>          indices;
   std::vector<uint32_t>          cardIds;
   };

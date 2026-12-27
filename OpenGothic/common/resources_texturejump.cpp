@@ -15,23 +15,23 @@
 
 using namespace Tempest;
 
-void Resources::TextureStartup::begin() {
-  if(active || inst==nullptr)
+void ResourceTypes::TextureStartup::begin() {
+  if(active || Resources::inst==nullptr)
     return;
   active=true;
-  ++inst->textureStartup;
+  ++Resources::inst->textureStartup;
   // A world loads: the budget line is written again, and the stage is chosen afresh before its first frame.
-  std::lock_guard<std::recursive_mutex> guard(inst->sync);
-  inst->textureBudgetLogDue=true;
-  inst->textureBudgetAt={};
+  std::lock_guard<std::recursive_mutex> guard(Resources::inst->sync);
+  Resources::inst->textureBudgetLogDue=true;
+  Resources::inst->textureBudgetAt={};
   }
 
-void Resources::TextureStartup::end() {
+void ResourceTypes::TextureStartup::end() {
   if(!active)
     return;
   active=false;
-  if(inst!=nullptr)
-    --inst->textureStartup;
+  if(Resources::inst!=nullptr)
+    --Resources::inst->textureStartup;
   }
 
 size_t Resources::loadTexturesNow(const std::vector<TextureRecord*>& records, std::chrono::steady_clock::time_point deadline,

@@ -1,4 +1,5 @@
 #include "asset/fromzenkit.h"
+#include "resources.h"
 #include "baseimport.h"
 #include "commandline.h"
 #include "physics/itemwakepath.h"

@@ -7,6 +7,7 @@
 #include <map>
 #include <unordered_map>
 
+#include "resourcetypes.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/drawcommands.h"
 
@@ -92,18 +93,18 @@ class TreeBoughRender {
     bool dirty = true;
 
     Tempest::StorageBuffer data, state, referenceData, indirect, payload;
-    std::array<Tempest::StorageBuffer,Resources::MaxFramesInFlight> stats;
-    std::array<bool,Resources::MaxFramesInFlight> readPending = {};
+    std::array<Tempest::StorageBuffer,ResourceTypes::MaxFramesInFlight> stats;
+    std::array<bool,ResourceTypes::MaxFramesInFlight> readPending = {};
     Tempest::ComputePipeline cullPipelines[4][2];
     Tempest::ComputePipeline expandPipeline, copyPipeline, historyPipeline;
     Tempest::ComputePipeline coverageExpand, coverageCount;
     bool coverageRecorded = false;
     Tempest::StorageBuffer coverageHistory, coverageDispatch;
     Tempest::ComputePipeline coverageProof;
-    std::array<Tempest::StorageBuffer,Resources::MaxFramesInFlight> coverageProofRead;
+    std::array<Tempest::StorageBuffer,ResourceTypes::MaxFramesInFlight> coverageProofRead;
     Tempest::ComputePipeline diagnosticPipeline;
     Tempest::StorageBuffer diagnosticCounts;
-    std::array<DiagnosticRead,Resources::MaxFramesInFlight> diagnosticRead;
+    std::array<DiagnosticRead,ResourceTypes::MaxFramesInFlight> diagnosticRead;
     uint32_t expandedToken = 0, expandedFlags = 0;
     const bool cpu;
   };

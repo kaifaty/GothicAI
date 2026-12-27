@@ -1,4 +1,5 @@
 #include "islandwindow.h"
+#include "resources.h"
 
 #include "islandhero.h"
 #include "islandservices.h"

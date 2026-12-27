@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 // The eye's adaptation under GI (-gi 1): a multiplier of the frame in the tone mapping pass, after all the light,
 // bloom and TAA, so lamps, particles, probes and walls brighten together, as with a camera; scene.exposure stays.
@@ -66,7 +66,7 @@ class EyeAdaptation final {
     float mul() const { return mulV; }
 
   private:
-    static constexpr uint8_t SnapFrames = Resources::MaxFramesInFlight + 1;
+    static constexpr uint8_t SnapFrames = ResourceTypes::MaxFramesInFlight + 1;
 
     struct Measure {
       bool  valid     = false;
@@ -84,8 +84,8 @@ class EyeAdaptation final {
     void    log(uint64_t tick, int64_t dayTime, const Tempest::Vec3& cam, const Measure& m, float dayW, float key,
                 float target);
 
-    Tempest::StorageBuffer buf[Resources::MaxFramesInFlight];
-    bool                   written[Resources::MaxFramesInFlight] = {};
+    Tempest::StorageBuffer buf[ResourceTypes::MaxFramesInFlight];
+    bool                   written[ResourceTypes::MaxFramesInFlight] = {};
 
     float         ev       = 0;
     float         target   = 0;

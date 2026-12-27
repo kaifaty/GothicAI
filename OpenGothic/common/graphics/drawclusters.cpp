@@ -1,4 +1,5 @@
 #include "drawclusters.h"
+#include "resources.h"
 #include "frameprofile.h"
 #include "shaders.h"
 
