@@ -66,32 +66,37 @@ void CollisionWorld::setRivers(std::shared_ptr<const WaterMap> map, std::shared_
   liveWater=std::move(live);
   }
 
-void CollisionWorld::displacedWater(std::vector<LiveWater::Body>& out) const {
-  constexpr float Least=.002f; // m3, less makes no wave worth a solver cell
-  const auto& bodies=impl->system.GetBodyInterface();
+void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<LiveWater::Body>& out) const {
+  if(!liveWater)
+    return;
+  constexpr float Least=.005f; // m3, less makes no wave worth a solver cell
+  const auto& bodies=impl->system.GetBodyInterfaceNoLock(); // between the steps
   for(const auto* body : buoyancyWet) {
     if(!body->aux || !body->aux->inWater)
       continue;
     const auto center=toCentimeters(bodies.GetCenterOfMassPosition(body->id));
-    if(liveWater)
-      liveWater->ask(center.x,center.z); // a sleeper too: it wakes in the water that is there
-    if(body->aux->waterVolume<Least)
+    if(std::max(std::abs(center.x-camera.x),std::abs(center.z-camera.z))>LiveWater::ReachCm)
+      continue;
+    liveWater->ask(center.x,center.z); // a sleeper too: it wakes in the water that is there
+    body->aux->waterHeld=LiveWater::held(body->aux->waterHeld,body->aux->waterVolume);
+    if(body->aux->waterHeld<Least)
       continue;
     const auto extent=toCentimeters(bodies.GetTransformedShape(body->id).GetWorldSpaceBounds().GetExtent());
     const auto speed=bodies.GetLinearVelocity(body->id);
-    out.push_back(LiveWater::body(center,std::sqrt(extent.x*extent.z),body->aux->waterVolume,{speed.GetX(),0.f,speed.GetZ()}));
+    out.push_back(LiveWater::body(center,std::sqrt(extent.x*extent.z),body->aux->waterHeld,{speed.GetX(),0.f,speed.GetZ()}));
     }
   for(auto* rig : ragdolls) {
     float volume=0;
     Tempest::Vec3 center,velocity;
-    for(const auto& p : rig->buoyancyParts()) {
+    for(auto& p : rig->buoyancyParts()) {
       if(!p.inWater || p.volume<=0.f)
         continue;
+      const float share=p.waterHeld=LiveWater::held(p.waterHeld,p.volume);
       const JPH::BodyID id(p.body);
       const auto speed=bodies.GetLinearVelocity(id);
-      volume+=p.volume;
-      center+=toCentimeters(bodies.GetCenterOfMassPosition(id))*p.volume;
-      velocity+=Tempest::Vec3(speed.GetX(),0.f,speed.GetZ())*p.volume;
+      volume+=share;
+      center+=toCentimeters(bodies.GetCenterOfMassPosition(id))*share;
+      velocity+=Tempest::Vec3(speed.GetX(),0.f,speed.GetZ())*share;
       }
     if(volume>=Least)
       out.push_back(LiveWater::body(center/volume,45.f,volume,velocity/volume));

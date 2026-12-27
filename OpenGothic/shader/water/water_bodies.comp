@@ -3,8 +3,9 @@
 
 // What bodies and characters do to the solver's water (physics/livewater.h), once a frame before its steps.
 //   - a body stands in for a column of water. Where it comes the water rises by that much and runs off as a wave, where
-//     it leaves the water sinks. A body at rest changes nothing
-//   - it drags the water around it along, the more the more of the depth it takes
+//     it leaves the water sinks. A body at rest changes nothing, nor does one the current carries: its column goes with
+//     the water. Else it would dam its own current, the more the shorter the frames
+//   - a swimmer drags the water around along, the more the more of the depth he takes
 // COPY brings the velocity back to the image it came from.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -18,7 +19,6 @@ layout(push_constant, std430) uniform Push {
 const int   GridSize = 512;
 const float Cell     = 0.25;
 const float Dry      = 1e-3;
-const float Drag     = 6.0; // 1/s, of a body that takes the whole depth
 
 layout(binding = 0)         uniform sampler2D velocityMap;
 layout(binding = 1, rg16f)  uniform writeonly image2D outVelocity;
@@ -28,7 +28,7 @@ struct Body { // LiveWater::Body
   vec2  at;
   float radius, height;
   vec2  speed;
-  vec2  pad;
+  float drag, pad; // 1/s, of a body that takes the whole depth
   };
 layout(binding = 3, std430) readonly buffer Bodies { Body list[]; };
 layout(binding = 4, r32f)   uniform image2D depth;
@@ -54,10 +54,14 @@ void main() {
       change += column(b, centre);
       // The faces of the cell lie half a cell behind its middle.
       const vec2 h = vec2(column(b, centre-vec2(0.5*Cell,0)), column(b, centre-vec2(0,0.5*Cell)));
-      v = mix(v, b.speed, 1.0 - exp(-Drag*push.seconds*min(h/d, vec2(1.0))));
+      v = mix(v, b.speed, 1.0 - exp(-b.drag*push.seconds*min(h/d, vec2(1.0))));
       }
-    for(uint i=0; i<push.before; ++i)
-      change -= column(list[push.bodies+i], centre);
+    for(uint i=0; i<push.before; ++i) {
+      Body b = list[push.bodies+i];
+      const vec2 current = texelFetch(velocityMap, ivec2(floor(b.at/Cell)) & (GridSize-1), 0).rg;
+      b.at   += b.speed*clamp(dot(b.speed, current)/max(dot(b.speed, b.speed), 1e-6), 0.0, 1.0)*push.seconds;
+      change -= column(b, centre);
+      }
     if(change!=0.0)
       imageStore(depth, a, vec4(max(d+change, 0.0),0,0,0));
     }

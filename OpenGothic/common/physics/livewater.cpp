@@ -7,7 +7,7 @@
 namespace {
 
 constexpr float SplashReachCm = 800.f;
-constexpr float SplashSpeedCm = 200.f; // a second
+constexpr float SplashSpeedCm = 550.f; // a second, as fast as the solver carries waves over deep water
 constexpr uint64_t SplashMs   = 5000;
 
 // Coordinates of a block with a bit that tells it from an empty slot.
@@ -72,11 +72,13 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
     return std::nullopt;
   out.calm /= sum;
   out.wave /= sum;
+  out.wave = std::copysign(std::max(std::abs(out.wave) - Ripple, 0.f), out.wave);
   out.speed *= 1.f / sum;
+  out.speed *= std::clamp(out.speed.length() / Creep - 1.f, 0.f, 1.f);
   return out;
   }
 
-LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs) {
+LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag) {
   // (1-(d/R)^2)^2 over a circle holds a third of its column.
   constexpr float Pi = 3.14159265f, Widest = 2.f, Tallest = 1.f;
   Body b;
@@ -88,7 +90,12 @@ LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float radiusCm, f
   b.height = std::min(3.f * volume / (Pi * b.radius * b.radius), Tallest);
   b.speedX = speedMs.x;
   b.speedZ = speedMs.z;
+  b.drag   = drag;
   return b;
+  }
+
+float LiveWater::held(float before, float volume) {
+  return before <= 0.f ? volume : std::clamp(before, volume * 0.5f, volume * 1.5f);
   }
 
 void LiveWater::splash(const Tempest::Vec3& posCm) {
@@ -114,7 +121,7 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
   const auto away = [&](const Body& b) {
     return std::max(std::abs(b.x * 100.f - cameraCm.x), std::abs(b.z * 100.f - cameraCm.z));
     };
-  std::erase_if(bodies, [&](const Body& b) { return away(b) > float(Slots) * 0.5f * BlockCm; });
+  std::erase_if(bodies, [&](const Body& b) { return away(b) > ReachCm; });
   std::stable_sort(bodies.begin(), bodies.end(), [&](const Body& a, const Body& b) { return away(a) < away(b); });
   if(bodies.size() > MaxBodies)
     bodies.resize(MaxBodies);
@@ -125,76 +132,84 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
     frame = 1u;
   std::erase_if(splashes, [&](const Splash& s) { return s.time > now || now - s.time > SplashMs; });
 
+  const float step = MaxRise * seconds, calm = 1.f - std::exp(-seconds / CalmSec);
   for(size_t i = 0; i < answeredBlocks.size() && (i + 1u) * BlockSize <= answeredCells.size(); ++i) {
-    const Block b = answeredBlocks[i];
-    if(find(b) == nullptr)
+    const int32_t slot = slots[slotOf(answeredBlocks[i])];
+    if(slot < 0 || !(blocks[size_t(slot)]->at == answeredBlocks[i]))
       continue; // forgotten since
-    auto& h = *blocks[size_t(slots[slotOf(b)])];
-    h.answeredOn = frame;
+    auto& h = *blocks[size_t(slot)];
+    h.answeredAt = now;
+    uint32_t    moving = h.settled ? 0u : 1u;
+    const Cell* cells = answeredCells.data() + i * BlockSize;
     for(size_t c = 0; c < BlockSize; ++c) {
-      auto cell = answeredCells[i * BlockSize + c];
-      if(!std::isfinite(cell.offset) || !std::isfinite(cell.rest) || !std::isfinite(cell.speedX) || !std::isfinite(cell.speedZ))
-        cell = {};
-      if(cell.rest < NoWater) { // no water of the solver: a level on its way back keeps the rest it belongs to
-        cell      = h.target[c];
-        cell.offset = cell.speedX = cell.speedZ = 0.f;
-        }
-      h.target[c] = cell;
+      const Cell& cell = cells[c];
+      // No water of the solver, or not a number: a level on its way back keeps the rest it belongs to.
+      const bool wet = cell.rest >= NoWater && std::isfinite(cell.offset + cell.speedX + cell.speedZ) && std::isfinite(cell.rest);
+      h.target[c].offset = wet ? cell.offset : 0.f;
+      h.target[c].speedX = wet ? cell.speedX : 0.f;
+      h.target[c].speedZ = wet ? cell.speedZ : 0.f;
+      h.target[c].rest   = wet ? cell.rest   : h.target[c].rest;
+      moving |= std::abs(h.target[c].offset - h.offset[c]) >= Settled ? 1u : 0u;
       }
+    h.settled = moving == 0u;
     }
   answeredBlocks.clear();
   answeredCells.clear();
 
-  // Everyone's block and those around it, so that the water ahead is there in time.
-  std::vector<Block> wantedNow;
+  // Everyone's block and those around it, so that the water ahead is there in time. What is held already is only marked.
+  const auto far = [&](const Block& b) {
+    return std::max(std::abs((float(b.x) + 0.5f) * BlockCm - cameraCm.x), std::abs((float(b.z) + 0.5f) * BlockCm - cameraCm.z));
+    };
+  missing.clear();
   for(auto& r : requests) {
     const uint64_t v = r.load(std::memory_order_relaxed);
     if(v == 0u)
       continue;
     r.store(0u, std::memory_order_relaxed);
-    const Block b = unpacked(v);
+    const Block at = unpacked(v);
     for(int32_t z = -1; z <= 1; ++z)
-      for(int32_t x = -1; x <= 1; ++x)
-        wantedNow.push_back({b.x + x, b.z + z});
+      for(int32_t x = -1; x <= 1; ++x) {
+        const Block   b = {at.x + x, at.z + z};
+        const int32_t i = slots[slotOf(b)];
+        if(i >= 0 && blocks[size_t(i)]->at == b)
+          blocks[size_t(i)]->askedOn = frame;
+        else if(far(b) <= ReachCm - BlockCm) // addresses repeat beyond the solver's window, where there is nothing to ask for
+          missing.push_back(b);
+        }
     }
-  const auto order = [](const Block& a, const Block& b) { return std::pair(a.z, a.x) < std::pair(b.z, b.x); };
-  std::sort(wantedNow.begin(), wantedNow.end(), order);
-  wantedNow.erase(std::unique(wantedNow.begin(), wantedNow.end()), wantedNow.end());
-  for(const auto& b : wantedNow)
-    if(find(b) != nullptr)
-      blocks[size_t(slots[slotOf(b)])]->askedOn = frame;
-  const auto far = [&](const Block& b) {
-    return std::max(std::abs((float(b.x) + 0.5f) * BlockCm - cameraCm.x), std::abs((float(b.z) + 0.5f) * BlockCm - cameraCm.z));
-    };
-  // Addresses repeat beyond the solver's window, where there is nothing to ask for.
-  std::erase_if(wantedNow, [&](const Block& b) { return far(b) > float(Slots) * 0.5f * BlockCm - BlockCm; });
-  if(wantedNow.size() > MaxBlocks) {
-    std::nth_element(wantedNow.begin(), wantedNow.begin() + std::ptrdiff_t(MaxBlocks), wantedNow.end(),
-                     [&](const Block& a, const Block& b) { return far(a) < far(b); });
-    wantedNow.resize(MaxBlocks);
-    }
+  std::sort(missing.begin(), missing.end(), [&](const Block& a, const Block& b) { return far(a) < far(b); });
 
   for(auto& h : blocks) {
-    if(frame - h->answeredOn > LostAfter)
+    if(now - h->answeredAt > LostAfterMs && !h->lost) {
       for(auto& c : h->target)
         c.offset = c.speedX = c.speedZ = 0.f;
-    const float step = MaxRise * seconds, calm = 1.f - std::exp(-seconds / CalmSec);
-    for(size_t c = 0; c < BlockSize; ++c) {
-      h->offset[c] += std::clamp(h->target[c].offset - h->offset[c], -step, step);
-      h->calm[c]   += (h->offset[c] - h->calm[c]) * calm;
+      h->lost    = true;
+      h->settled = false;
       }
+    else if(now - h->answeredAt <= LostAfterMs)
+      h->lost = false;
+    if(h->settled)
+      continue;
+    uint32_t moving = 0u;
+    for(size_t c = 0; c < BlockSize; ++c) {
+      const float move = std::min(std::max(h->target[c].offset - h->offset[c], -step), step);
+      h->offset[c] += move;
+      h->calm[c]   += (h->offset[c] - h->calm[c]) * calm;
+      moving |= std::abs(h->target[c].offset - h->offset[c]) + std::abs(h->offset[c] - h->calm[c]) >= Settled ? 1u : 0u;
+      }
+    h->settled = moving == 0u;
     }
 
-  for(const auto& b : wantedNow) {
+  for(const auto& b : missing) {
     if(find(b) != nullptr)
-      continue;
+      continue; // asked for twice
     const int32_t i = slots[slotOf(b)];
     if(i < 0 && blocks.size() >= MaxBlocks)
       continue; // until an old one is forgotten
     auto h = std::make_unique<Held>();
     h->at         = b;
     h->askedOn    = frame;
-    h->answeredOn = frame;
+    h->answeredAt = now;
     if(i >= 0) {
       blocks[size_t(i)] = std::move(h); // the camera is far from the old one
       continue;

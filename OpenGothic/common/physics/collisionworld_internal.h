@@ -174,6 +174,7 @@ struct CollisionWorld::CollisionBody::DynamicsAux {
   float                    waterRestTime = 0.f;
   float                    waterY = 0.f;
   float                    waterVolume = 0.f; // m3 under water
+  float                    waterHeld = 0.f; // LiveWater::held
   ItemMaterial             noiseMaterial = MAT_WOOD;
   bool                     waterInitialized = false;
   bool                     inWater = false;

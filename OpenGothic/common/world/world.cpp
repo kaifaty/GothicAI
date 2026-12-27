@@ -585,7 +585,7 @@ void World::updateLandscape(const Camera& camera) {
           speed = (p-was.pos)*(.01f/sinceLast);
       if(speed.length()>8.f)
         speed = {}; // a teleport
-      wetActors.push_back(LiveWater::body(p,dst.radiusCm,ActorVolume*share,speed));
+      wetActors.push_back(LiveWater::body(p,dst.radiusCm,ActorVolume*share,speed,LiveWater::SwimDrag));
       nowInWater.push_back({dst.id,p});
       };
     if(npcPlayer!=nullptr)
@@ -600,7 +600,7 @@ void World::updateLandscape(const Camera& camera) {
       waterActors     = std::move(nowInWater);
       waterActorsTime = tickCount();
       }
-    wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors));
+    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors)); }
     }
   const bool hasFocus = npcPlayer || camera.isFree();
   if(!residency || !hasFocus) {

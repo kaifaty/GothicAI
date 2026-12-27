@@ -491,7 +491,9 @@ void waterTorch(Water& state,World& world,Npc& player) {
 // A crate falls three metres into the water beside the settled barrel.
 void waterDrop(Water& state,World& world) {
   const auto bodies=world.physic()->waterBodySnapshot();
-  const auto barrel=std::ranges::find_if(bodies,[&](const auto& body){return state.labels[body.id]=="barrel";});
+  const auto barrel=std::ranges::find_if(bodies,[&](const auto& body) {
+    return state.labels[body.id]=="barrel" || state.labels[body.parentId]=="barrel";
+    });
   if(state.caseName!="deep" || barrel==bodies.end()) {arenaAbort("water drop requires the deep-water fixture");return;}
   const auto at=movablePosition(barrel->transform);
   Vec3 surface;

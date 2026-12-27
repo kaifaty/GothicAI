@@ -23,6 +23,7 @@ class LiveWater final {
     static constexpr float   CellCm     = 25.f;
     static constexpr float   BlockCm    = float(BlockCells)*CellCm;
     static constexpr int32_t Slots      = 64;         // blocks along a side that differ in their address
+    static constexpr float   ReachCm    = float(Slots)*0.5f*BlockCm; // of the solver's window from the camera
     static constexpr size_t  MaxBlocks  = 256;
     static constexpr size_t  MaxBodies  = 64;
     static constexpr float   MaxRise    = 100.f;      // cm/s
@@ -46,7 +47,8 @@ class LiveWater final {
       float x = 0.f, z = 0.f;                         // m
       float radius = 0.f, height = 0.f;               // m, the height in the middle
       float speedX = 0.f, speedZ = 0.f;               // m/s
-      float pad[2] = {};
+      float drag = 0.f, pad = 0.f;                    // 1/s
+      bool operator==(const Body&) const = default;
       };
     static_assert(sizeof(Body)==32);
 
@@ -65,8 +67,13 @@ class LiveWater final {
     // Changes when at() may.
     uint32_t revision(float x, float z) const;
 
+    // How hard a swimmer holds on to the water around, 1/s. What floats goes with the water and leaves its current alone.
+    static constexpr float SwimDrag = 6.f;
     // Displaced water. Volumes in m3; a body as wide as radiusCm across.
-    static Body body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs);
+    static Body body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag = 0.f);
+    // The volume the water holds for a body, 0 at first. A body hears of its own wave some frames late, so its bobbing
+    // would feed itself for ever: the water follows only a fall or a surfacing.
+    static float held(float before, float volume);
 
     // A heavy fall into the water: sleeping things nearby feel its waves.
     void splash(const Tempest::Vec3& posCm);
@@ -80,17 +87,23 @@ class LiveWater final {
     std::span<const Body>  displaced() const { return bodies; }
     void answer(std::vector<Block>&& blocks, std::vector<Cell>&& cells);
 
-    size_t held() const { return blocks.size(); }
+    size_t blocksHeld() const { return blocks.size(); }
 
   private:
     static constexpr float    SheetCm     = 100.f;
     static constexpr float    CalmSec     = 1.f;
+    static constexpr float    Ripple      = 0.5f;     // cm, of a wave that moves nobody, so that things fall asleep
+    static constexpr float    Creep       = 0.05f;    // m/s, of a current that carries nobody, twice as much carries fully
+    static constexpr float    Settled     = 0.002f;   // cm left to go
     static constexpr uint32_t ForgetAfter = 60;       // frames without anyone asking
-    static constexpr uint32_t LostAfter   = 8;        // frames without an answer
+    static constexpr uint64_t LostAfterMs = 150;      // of game time without an answer
 
     struct Held {
       Block                        at;
-      uint32_t                     askedOn = 0, answeredOn = 0;
+      uint32_t                     askedOn = 0;
+      uint64_t                     answeredAt = 0;
+      bool                         lost = false;    // the target is the map
+      bool                         settled = false; // the levels are where they go
       std::array<Cell, BlockSize>  target;
       std::array<float, BlockSize> offset = {}, calm = {};
       };
@@ -107,7 +120,7 @@ class LiveWater final {
     std::array<int32_t, size_t(Slots)*size_t(Slots)> slots = [] { std::array<int32_t, size_t(Slots)*size_t(Slots)> s; s.fill(-1); return s; }();
     // Who asked since the last advance(): the block's coordinates, with a bit set.
     mutable std::array<std::atomic<uint64_t>, size_t(Slots)*size_t(Slots)> requests = {};
-    std::vector<Block>  asked;
+    std::vector<Block>  asked, missing;
     std::vector<Body>   bodies;
     std::vector<Block>  answeredBlocks;
     std::vector<Cell>   answeredCells;

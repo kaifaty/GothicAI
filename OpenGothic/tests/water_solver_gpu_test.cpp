@@ -281,11 +281,34 @@ void testLive(Bench& bench) {
   r = solver.report();
   require(std::abs(r.volume-still.volume)<0.02, "and takes nothing with it");
 
+  // A crate of 0.84 m2 let go 30 cm too high at 30 FPS. It hears of its own waves late and must not feed them: in the
+  // end it only rides what is left of them in the closed bowl.
+  float held = 0.f, y = 30.f, speed = 0.f, low = 100.f, high = -100.f;
+  for(int i=0; i<1200; ++i) {
+    const float at = level(30.f);
+    float share = 0.f;
+    for(int k=0; k<2; ++k) {
+      share = std::clamp(0.46f+(at-y)/142.f, 0.f, 1.f);
+      speed = speed*std::exp(-2.f*std::min(share/0.46f, 1.f)/60.f)+981.f*(share/0.46f-1.f)/60.f;
+      y    += speed/60.f;
+      }
+    if(i>=1050) {
+      low  = std::min(low,  y);
+      high = std::max(high, y);
+      }
+    held = LiveWater::held(held, 1.19f*share);
+    frame({LiveWater::body({3000.f, y, 3000.f}, 46.f, held, {})}, 1000.0/30);
+    }
+  std::printf("a crate bobs by %.2f cm after 35 seconds\n", double(high-low));
+  require(high-low<0.7f, "a bobbing body comes to rest");
+  for(int i=0; i<240; ++i)
+    frame({}, 1000.0/60);
+
   // A swimmer drags the water along.
   float dragged = 0.f;
   for(int i=0; i<120; ++i) {
     const float x = 28.f+float(i)*0.025f;
-    frame({LiveWater::body({x*100.f, 900.f, 3000.f}, 38.f, 0.08f, {1.5f, 0, 0})}, 1000.0/60);
+    frame({LiveWater::body({x*100.f, 900.f, 3000.f}, 38.f, 0.08f, {1.5f, 0, 0}, LiveWater::SwimDrag)}, 1000.0/60);
     if(const auto s = live->at(3000.f, 3000.f))
       dragged = std::max(dragged, s->speed.x);
     }
@@ -301,6 +324,37 @@ void testLive(Bench& bench) {
   std::printf("after a jump beside a floating body: %+.2f cm\n", double(level(33.f)));
   require(std::abs(level(33.f))<0.2f, "a new window starts without waves");
   solver.setLive(nullptr);
+  }
+
+// What the river carries must not dam it: a barrel goes as far as a mote without volume, however many frames there are.
+void testDrift(Bench& bench) {
+  const auto live = std::make_shared<LiveWater>();
+  bench.solver.setLive(live);
+  const auto drift = [&](float volume, int fps) {
+    bench.run(30.f, 30.f, 0);
+    bench.run(2200.f, 0.f, 0);
+    bench.stay(2200.f, 0.f, 120);
+    Tempest::Vec3 at = {218000.f, 0, 0}, speed;
+    for(int i=0; i<20*fps; ++i) {
+      live->ask(at.x, at.z);
+      std::vector<LiveWater::Body> bodies;
+      if(volume>0.f)
+        bodies.push_back(LiveWater::body({at.x, 3600.f, at.z}, 35.f, volume, speed));
+      live->advance({220000.f, 0, 0}, uint64_t(bench.time), std::move(bodies));
+      bench.run(2200.f, 0.f, 1000.0/fps);
+      if(const auto s = live->at(at.x, at.z))
+        speed += (s->speed-speed)*(1.f-std::exp(-2.f/float(fps)));
+      at += speed*(100.f/float(fps));
+      }
+    return (at.x-218000.f)*0.01f;
+    };
+  for(int fps:{30, 60, 120}) {
+    const float mote = drift(0.f, fps), barrel = drift(0.1f, fps);
+    std::printf("in 20 s at %d FPS the river carries a mote %.2f m, a barrel %.2f m\n", fps, double(mote), double(barrel));
+    require(mote>10.f, "the river carries");
+    require(std::abs(barrel/mote-1.f)<0.05f, "a floating body does not dam the river");
+    }
+  bench.solver.setLive(nullptr);
   }
 
 void testSolver(Tempest::Device& device, const Shaders& shaders) {
@@ -413,6 +467,7 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   require(rim < 0.001f, "no step on the rim of the window");
 
   testLive(bench);
+  testDrift(bench);
 
   bench.run(9000.f, 9000.f, 1000.0 / 60);
   require(!solver.active(), "nothing runs away from water");

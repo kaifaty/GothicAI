@@ -152,6 +152,7 @@ class WaterSolver final {
     std::shared_ptr<LiveWater>      live;
     std::vector<LiveWater::Body>    pushed;              // the bodies the water has felt last
     bool                            pushedKnown = false; // since the window was filled
+    bool                            liveDue     = false; // the water has changed since it was read last
     std::shared_ptr<const std::vector<float>> looks; // Cell::look by the map's material
     std::future<Job>                job;
     bool                            running = false; // has its memory

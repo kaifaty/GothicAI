@@ -303,6 +303,9 @@ void WaterSolver::pushWater(Encoder<CommandBuffer>& cmd, const Shaders& shaders,
     pushed      = bodies;
     pushedKnown = true;
     }
+  const bool drags = std::any_of(bodies.begin(), bodies.end(), [](const LiveWater::Body& b) { return b.drag > 0.f; });
+  if(!drags && bodies == pushed)
+    return; // at rest
   std::vector<LiveWater::Block> reach;
   constexpr float block = LiveWater::BlockCm * 0.01f;
   for(const auto* list : {&bodies, &pushed})
@@ -329,12 +332,14 @@ void WaterSolver::pushWater(Encoder<CommandBuffer>& cmd, const Shaders& shaders,
     cmd.setPushData(push);
     cmd.setPipeline(shaders.waterBodies);
     cmd.dispatch(reach.size());
-    cmd.setBinding(0, velocityImg[velocityCur ^ 1u], Sampler::nearest());
-    cmd.setBinding(1, velocityImg[velocityCur]);
-    cmd.setBinding(2, f.reach);
-    cmd.setPushData(push);
-    cmd.setPipeline(shaders.waterBodiesCopy);
-    cmd.dispatch(reach.size());
+    if(drags) { // else the velocity is what it was
+      cmd.setBinding(0, velocityImg[velocityCur ^ 1u], Sampler::nearest());
+      cmd.setBinding(1, velocityImg[velocityCur]);
+      cmd.setBinding(2, f.reach);
+      cmd.setPushData(push);
+      cmd.setPipeline(shaders.waterBodiesCopy);
+      cmd.dispatch(reach.size());
+      }
     }
   pushed = std::move(bodies);
   }
@@ -395,7 +400,8 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     listed   = true;
     listStep = stepId;
     }
-  if(steps > 0 && live != nullptr)
+  const bool stepped = steps > 0;
+  if(stepped && live != nullptr)
     pushWater(cmd, shaders, fId);
   for(; steps > 0; --steps)
     step(cmd, shaders);
@@ -424,8 +430,10 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setPipeline(shaders.waterSurfacePrepare);
   cmd.dispatchIndirect(groups, 0);
 
-  if(live != nullptr)
+  // Once for a step, in a frame without one where there is such.
+  if(live != nullptr && liveDue)
     askLive(cmd, shaders, fId);
+  liveDue = stepped;
 
   cmd.setDebugMarker("WaterSurface-tiles");
   cmd.setBinding(0, scene);

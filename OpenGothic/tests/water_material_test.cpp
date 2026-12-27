@@ -232,7 +232,7 @@ void testLiveWater() {
   frame({});
   require(live.wanted().size()==9 && !live.at(x, z), "one asks for his block and those around it, and has the map until the answer");
   float last = 0.f, most = 0.f;
-  for(int i=0; i<100; ++i) {
+  for(int i=0; i<600; ++i) {
     live.ask(x, z);
     frame(40.f, 1.5f);
     const auto s = live.at(x, z);
@@ -246,7 +246,7 @@ void testLiveWater() {
   require(std::abs(s->speed.x-1.5f)<1e-4f && live.revision(x, z)!=0, "and so does the current");
   // The camera jumps away while someone swims there.
   most = 0.f;
-  for(int i=0; i<400; ++i) {
+  for(int i=0; i<600; ++i) {
     live.ask(x, z);
     frame({}, 0.f, 90000.f);
     s = live.at(x, z);
@@ -257,7 +257,7 @@ void testLiveWater() {
   require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last)<0.01f && s->speed.length()==0.f, "a lost window returns to the map without a leap");
   for(int i=0; i<70; ++i)
     frame({});
-  require(live.held()==0 && !live.at(x, z), "what nobody asks for is forgotten");
+  require(live.blocksHeld()==0 && !live.at(x, z), "what nobody asks for is forgotten");
   // The nearest are asked for first.
   for(int i=0; i<60; ++i)
     for(int k=0; k<60; ++k)

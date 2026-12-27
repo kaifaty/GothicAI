@@ -723,7 +723,7 @@ void DynamicWorld::advanceWater(const Tempest::Vec3& camera, uint64_t tickCount,
     return;
   for(const auto& at : world->takeSplashes())
     liveWater->splash(at);
-  world->displacedWater(characters);
+  world->displacedWater(camera,characters);
   liveWater->advance(camera,tickCount,std::move(characters));
   }
 
