@@ -1495,6 +1495,14 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
       CHECK(pg.probe.pickupEntries == 0);
     }
 
+    const auto& placedIdle = WorldPlacedItemsLoadContract::placedItems(WorldPlacedItemsLoadContract::wobj(*wIdle));
+    if(placedIdle.size() > 3u) {
+      if(placedIdle[1].item != nullptr)
+        wIdle->removeItem(*placedIdle[1].item);
+      if(placedIdle[3].item != nullptr)
+        wIdle->removeItem(*placedIdle[3].item);
+      }
+
     std::vector<uint8_t> idleSaveBytes;
     {
       Tempest::MemWriter writer(idleSaveBytes);
