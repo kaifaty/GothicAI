@@ -16,7 +16,8 @@ layout(push_constant, std430) uniform Push {
   float drag;   // Manning n squared
   float guide;  // share of the way to the map's current per step
   float hold;   // share of the way to the level at rest per step, in standing water
-  float level;  // the same in a river
+  float level;  // the same in a river above that level
+  float feed;   // and far below it
   uint  stepId; // of this step; FILL: of the last one
   } push;
 
@@ -202,7 +203,13 @@ void main() {
   const float f = flux(speeds[face(q+ez)].y, q,    q+ez);
   const vec4  rest = texelFetch(restMap, at(p), 0);
   const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
-  const float pull = rest.w>0.0 ? rest.w*push.hold : dot(rest.yz,rest.yz)>0.0025 ? push.level : 0.0; // still ponds keep their water
+  float pull = 0.0; // still ponds keep their water
+  if(rest.w>0.0)
+    pull = rest.w*push.hold;
+  else if(dot(rest.yz,rest.yz)>0.0025)
+    // A river gives its excess away. Water that a steep reach lacks must not be added, it floods the banks below.
+    // Only a river without a source in the window gets some, or it would run dry.
+    pull = next>rest.x ? push.level : push.feed*clamp((rest.x-next-0.4)/0.4, 0.0, 1.0);
   const float depth = mix(next, rest.x, max(edge(p), pull));
   imageStore(outDepth, at(p), vec4(depth,0,0,0));
   const int group = groupAt(push.origin+p);

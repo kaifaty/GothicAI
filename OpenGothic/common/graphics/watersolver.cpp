@@ -248,6 +248,7 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   push.guide   = 1.f - std::exp(-tuning.guide * StepSec);
   push.hold    = 1.f - std::exp(-tuning.hold * StepSec);
   push.level   = 1.f - std::exp(-tuning.level * StepSec);
+  push.feed    = 1.f - std::exp(-tuning.feed * StepSec);
   push.stepId  = ++stepId;
 
   const auto nearest = Sampler::nearest();

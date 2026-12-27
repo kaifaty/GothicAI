@@ -44,7 +44,8 @@ class WaterSolver final {
       float manning = 0.045f; // bed roughness
       float guide   = 0.3f;   // 1/s, pull of a river's velocity to the map's current
       float hold    = 1.f;    // 1/s, pull of standing water to the map's level
-      float level   = 0.1f;   // 1/s, the same for a river
+      float level   = 0.3f;   // 1/s, the same for a river that stands above it
+      float feed    = 0.02f;  // 1/s, for one far below it (water_solver.comp)
       };
 
     // The solver's state against the map, read back from the GPU for the bench and the tests.
@@ -108,10 +109,10 @@ class WaterSolver final {
       int32_t  originX = 0, originZ = 0;
       int32_t  sizeX = 0, sizeZ = 0;
       uint32_t offset = 0;
-      float    drag = 0.f, guide = 0.f, hold = 0.f, level = 0.f;
+      float    drag = 0.f, guide = 0.f, hold = 0.f, level = 0.f, feed = 0.f;
       uint32_t stepId = 0;
       };
-    static_assert(sizeof(Push) == 40);
+    static_assert(sizeof(Push) == 44);
 
     struct Fill {
       int32_t  x = 0, z = 0, w = 0, h = 0;
