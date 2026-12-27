@@ -967,16 +967,16 @@ bool npcSimCommand(NpcDuel& duelState,NpcTierTest& tierState,NpcSpeedTest& speed
         }
       duel.before[i]=npcDuelSnapshot(w,*npc);
       if(auto* weapon=npc->currentMeleeWeapon())duel.weapons[i]=weapon->clsId();
-      auto& flags=npc->handle().flags;
+      auto& flags=npc->mutableHandle().flags;
       flags=NpcFlag(uint32_t(flags)&~uint32_t(NpcFlag::IMMORTAL));
       npc->setDirection(pos[1-i]-pos[i]);npc->updateTransform();
       npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
       }
-    pl.handle().flags=NpcFlag(uint32_t(pl.handle().flags)|uint32_t(NpcFlag::IMMORTAL));
+    pl.mutableHandle().flags=NpcFlag(uint32_t(pl.handle().flags)|uint32_t(NpcFlag::IMMORTAL));
     pl.clearAiQueue();pl.clearGoTo();pl.clearSpeed();
     Npc& npc=*duel.actors[0];Npc& target=*duel.actors[1];
     // Same nonlethal start as npc_act fight{deed:true}; the defender retains its constructor state.
-    auto& aiv=npc.handle().aivar;
+    auto& aiv=npc.mutableHandle().aivar;
     aiv[size_t(HeroDeed::constant(npc,"AIV_ATTACKREASON"))]=HeroDeed::constant(npc,"AR_NONE");
     aiv[size_t(HeroDeed::constant(npc,"AIV_LASTFIGHTAGAINSTPLAYER"))]=HeroDeed::constant(npc,"FIGHT_CANCEL",0);
     aiv[size_t(HeroDeed::constant(npc,"AIV_LASTFIGHTCOMMENT"))]=0;

@@ -130,7 +130,7 @@ void guildTraitsConsumers(World& world,const Npc& hero) {
     auto* actor=world.addNpc(instance,hero.position()+Tempest::Vec3(150,0,0));
     expect(actor!=nullptr,"guild fixture spawned an NPC");
     auto& npc=*actor;
-    npc.handle().guild=row.guild;
+    npc.mutableHandle().guild=row.guild;
     npc.setTrueGuild(row.guild);
     const auto check=[&](bool ok,std::string_view consumer) {
       expect(ok,std::string(consumer)+" for guild "+std::to_string(row.guild));
@@ -933,7 +933,7 @@ void meleeRemoval(Npc& victim) {
     ++cases;
     victim.clearAiQueue(); victim.clearState(true); victim.clearGoTo(); victim.stopWalking();
     victim.closeWeapon(true); victim.setExternalControl(false);
-    victim.handle().attribute[ATR_HITPOINTS]=victim.handle().attribute[ATR_HITPOINTSMAX]=5000;
+    victim.mutableHandle().attribute[ATR_HITPOINTS]=victim.mutableHandle().attribute[ATR_HITPOINTSMAX]=5000;
     victim.setPerceptionEnable(PERC_ASSESSDAMAGE,perception);
     auto* attacker=world.addNpc(attackerSymbol,victim.position()+Tempest::Vec3(150,0,0));
     expect(attacker!=nullptr,"melee removal creates a real attacker");
@@ -1032,7 +1032,7 @@ void meleeShadowLoopChanges(Npc& victim) {
   expect(bandit!=size_t(-1) && sword!=size_t(-1) && perception!=size_t(-1),"melee loop stock symbols exist");
   victim.clearAiQueue(); victim.clearState(true); victim.clearGoTo(); victim.stopWalking();
   victim.closeWeapon(true); victim.setExternalControl(false);
-  victim.handle().attribute[ATR_HITPOINTS]=victim.handle().attribute[ATR_HITPOINTSMAX]=5000;
+  victim.mutableHandle().attribute[ATR_HITPOINTS]=victim.mutableHandle().attribute[ATR_HITPOINTSMAX]=5000;
   victim.setPerceptionEnable(PERC_ASSESSDAMAGE,perception);
   // Fighters with a target are animated every frame, outside the animation LOD.
   auto fighter=[&](const Tempest::Vec3& offset) {
@@ -1179,8 +1179,8 @@ class NpcLogicalStateContract final {
         };
       auto* first=make(NpcSimTier::Simplified,{100,0,0});
       auto* fighter=make(NpcSimTier::Full,{200,0,0});
-      first->handle().id=std::numeric_limits<int32_t>::min()+1;
-      fighter->handle().id=std::numeric_limits<int32_t>::min()+2;
+      first->mutableHandle().id=std::numeric_limits<int32_t>::min()+1;
+      fighter->mutableHandle().id=std::numeric_limits<int32_t>::min()+2;
       expect(world.npcById(0)!=first,"order fixture starts with an unsorted NPC array");
       fighter->setToFightMode(world.rules().findSymbolIndex("ItMw_1h_Common_01")); fighter->setTarget(first);
       expect(fighter->startState(world.rules().findFunction("ZS_ATTACK"),""),"order fixture enters the native attack state");
@@ -1188,7 +1188,7 @@ class NpcLogicalStateContract final {
       first->meleeCombat.reset(); fighter->meleeCombat.reset();
       // Graph locomotion keeps the observer out of native gravity before its queued output callback.
       first->setExternalControl(false);
-      first->handle().voice=14;
+      first->mutableHandle().voice=14;
       first->aiPush(AiQueue::aiOutputSvm(*hero,"$NOTNOW",0));
       unsigned outputs=0; bool marked=false, tiers=false, sorted=false;
       gothic.interceptSvm=[&](Npc& self,std::string_view,std::string_view,Npc*,bool) {
@@ -1274,9 +1274,9 @@ class NpcLogicalStateContract final {
         npc->closeWeapon(true); npc->setTarget(nullptr); npc->setExternalControl(true);
         npc->visual.pose().stopAllAnim(); npc->setAnim(Npc::Anim::Idle);
         npc->setSimTierOverride(NpcSimTier::Simplified);
-        npc->handle().attribute[ATR_HITPOINTSMAX]=1000000;
-        npc->handle().attribute[ATR_HITPOINTS]=1;
-        npc->handle().attribute[ATR_REGENERATEHP]=1000;
+        npc->mutableHandle().attribute[ATR_HITPOINTSMAX]=1000000;
+        npc->mutableHandle().attribute[ATR_HITPOINTS]=1;
+        npc->mutableHandle().attribute[ATR_REGENERATEHP]=1000;
         npcs.push_back(npc);
         }
       struct Track { std::vector<uint64_t> frame, dt; };
@@ -1407,7 +1407,7 @@ class NpcLogicalStateContract final {
       const auto before=window();
       const auto place=world.npcId(npcs[0]);
       // Reversed and lowest: the pre-tick pass re-sorts npcArr before the next ticks.
-      for(size_t i=0;i<Count;++i) npcs[i]->handle().id=std::numeric_limits<int32_t>::min()+int32_t(Count-i);
+      for(size_t i=0;i<Count;++i) npcs[i]->mutableHandle().id=std::numeric_limits<int32_t>::min()+int32_t(Count-i);
       if(auto* poke=world.addNpc(kind,world.player()->position()+Tempest::Vec3(0,0,6000)))
         world.removeNpc(*poke);
       const auto after=window();
@@ -1495,7 +1495,7 @@ class NpcLogicalStateContract final {
       prepare();
 
       ++cases;
-      actor.handle().hitchance[TALENT_1H]=0;
+      actor.mutableHandle().hitchance[TALENT_1H]=0;
       target.startMeleeStun(actor,"posture");
       expect(target.isMeleeStunned(),"native combo fixture has a stunned target");
       queue(FightAlgo::MV_ATTACKL,FightAlgo::MV_ATTACKR);
@@ -1583,7 +1583,7 @@ class NpcLogicalStateContract final {
         }
 
       prepare(300);
-      actor.handle().hitchance[TALENT_1H]=talent;
+      actor.mutableHandle().hitchance[TALENT_1H]=talent;
       if(actor.meleeCombat)
         actor.meleeCombat->stamina={};
       actor.setExternalControl(false);
@@ -1615,7 +1615,7 @@ class NpcLogicalStateContract final {
         npc->clearGoTo();
         npc->setTarget(nullptr);
         npc->clearSpeed();
-        npc->handle().attribute[ATR_HITPOINTS]=npc->attribute(ATR_HITPOINTSMAX);
+        npc->mutableHandle().attribute[ATR_HITPOINTS]=npc->attribute(ATR_HITPOINTSMAX);
         npc->setInteraction(nullptr,true);
         npc->closeWeapon(true);
         npc->visual.pose().stopAllAnim();
@@ -2208,14 +2208,14 @@ class NpcLogicalStateContract final {
       expect(waypoint!=nullptr,"inactive logical-state fixture has a valid return point");
       const auto returnPoint=waypoint->name;
       npc->clearRoutine();
-      npc->handle().wp="__BODY_WATCH_INVALID_POINT";
+      npc->setWaypointName("__BODY_WATCH_INVALID_POINT");
       npc->world().resetPositionToTA();
       expect(npc->world().npcId(npc)==uint32_t(-1) && !npc->logicalBody.initialized && npc->visual.pose().logicalInputs().empty(),
              "retiring an invalid routine discards queued inputs and invalidates its logical shadow");
       npc->visual.pose().stopAllAnim();
       expect(npc->playAnimByName("S_FISTWALKL",BS_WALK)!=nullptr && npc->visual.pose().logicalInputs().empty(),
              "inactive NPC animation mutations do not accumulate logical inputs");
-      npc->handle().wp=returnPoint;
+      npc->setWaypointName(returnPoint);
       npc->world().resetPositionToTA();
       expect(npc->world().npcId(npc)!=uint32_t(-1) && npc->logicalBody.initialized && npc->visual.pose().logicalInputs().empty(),
              "routine revival rebuilds the current body without replaying inactive inputs");
@@ -2406,31 +2406,36 @@ int main(int argc,const char** argv) {
       expect(target!=nullptr,"damage rules fixture has a distinct victim");
       const auto savedSource=source.handle();
       const auto savedTarget=target->handle();
+      std::array<int32_t,PROT_MAX> savedSourceProt{}, savedTargetProt{};
+      for(size_t i=0;i<PROT_MAX;++i) {
+        savedSourceProt[i]=source.protection(Protection(i));
+        savedTargetProt[i]=target->protection(Protection(i));
+        }
       auto* weapon=source.activeWeapon();
       const auto savedWeaponMask=weapon!=nullptr ? weapon->handle().damage_type : 0;
-      source.handle().damage_type=64;
+      source.mutableHandle().damage_type=64;
       if(weapon!=nullptr) weapon->mutableHandle().damage_type=64;
-      source.handle().attribute[ATR_DEXTERITY]=17;
-      std::fill(std::begin(source.handle().damage),std::end(source.handle().damage),0);
-      std::fill(std::begin(source.handle().protection),std::end(source.handle().protection),0);
-      source.handle().damage[DamageType::POINT]=33;
-      source.handle().damage[DamageType::EDGE]=9;
-      target->handle().attribute[ATR_DEXTERITY]=91;
-      target->handle().damage_type=4;
+      source.mutableHandle().attribute[ATR_DEXTERITY]=17;
+      std::fill(std::begin(source.mutableHandle().damage),std::end(source.mutableHandle().damage),0);
+      for(size_t i=0;i<PROT_MAX;++i) source.changeProtection(Protection(i),0);
+      source.mutableHandle().damage[DamageType::POINT]=33;
+      source.mutableHandle().damage[DamageType::EDGE]=9;
+      target->mutableHandle().attribute[ATR_DEXTERITY]=91;
+      target->mutableHandle().damage_type=4;
       expect(rules.damageTypeMask(source)==64,"damage rules read the attacker's damage mask");
       const auto ranged=rules.rangeDamageValue(source);
       expect(ranged.val[DamageType::POINT]==50 && ranged.val[DamageType::EDGE]==0,
              "ranged damage uses the attacker's dexterity and damage mask");
-      target->handle().protection[DamageType::POINT]=17;
-      target->handle().protection[DamageType::EDGE]=23;
+      target->changeProtection(PROT_POINT,17);
+      target->changeProtection(PROT_EDGE,23);
       Damage spellDamage;
       spellDamage[DamageType::POINT]=59;
       spellDamage[DamageType::EDGE]=83;
       const auto spellHit=rules.damageValue(source,*target,nullptr,true,spellDamage,COLL_APPLYDOUBLEDAMAGE);
       expect(spellHit.value==244 && spellHit.hasHit && !spellHit.invincible && !spellHit.critical,
              "damage rules retain the victim, spell damage and collision multiplier");
-      source.handle().attribute[ATR_STRENGTH]=31;
-      std::fill(std::begin(source.handle().hitchance),std::end(source.handle().hitchance),100);
+      source.mutableHandle().attribute[ATR_STRENGTH]=31;
+      std::fill(std::begin(source.mutableHandle().hitchance),std::end(source.mutableHandle().hitchance),100);
       Item ammunition(source.world(),rules.findSymbolIndex("ITRW_ARROW"),Item::T_Inventory);
       Bullet arrow(source.world(),ammunition,source.position());
       Damage arrowDamage;
@@ -2449,15 +2454,19 @@ int main(int argc,const char** argv) {
       const auto savedFallDamage=guild.falldown_damage[sourceGuild];
       guild.falldown_height[sourceGuild]=-300;
       guild.falldown_damage[sourceGuild]=7;
-      source.handle().protection[DamageType::FALL]=4;
+      source.changeProtection(PROT_FALL,4);
       const auto standingFall=rules.damageFall(source,0.f);
       const auto movingFall=rules.damageFall(source,1.f);
       guild.falldown_height[sourceGuild]=savedFallHeight;
       guild.falldown_damage[sourceGuild]=savedFallDamage;
       expect(standingFall.value==17 && standingFall.hasHit && movingFall.value==52 && movingFall.hasHit,
              "fall damage rules retain the selected NPC, guild and speed");
-      source.handle()=savedSource;
-      target->handle()=savedTarget;
+      source.mutableHandle()=savedSource;
+      target->mutableHandle()=savedTarget;
+      for(size_t i=0;i<PROT_MAX;++i) {
+        source.changeProtection(Protection(i),savedSourceProt[i]);
+        target->changeProtection(Protection(i),savedTargetProt[i]);
+        }
       if(weapon!=nullptr) weapon->mutableHandle().damage_type=savedWeaponMask;
       expect(std::abs(rules.meleeMultiplier(200.f,100.f,1.f,90.f,1)-.9f)<.00001f,
              "melee multiplier rules preserve speed, blade geometry and target index");

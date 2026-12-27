@@ -242,7 +242,8 @@ std::string spawnBehind(World& world,const std::string& selector,float distance,
   if(!hidden) throw std::runtime_error("memory hidden NPC creation failed");
   hidden->setInteraction(nullptr,true);hidden->clearAiQueue();hidden->clearState(false);hidden->clearGoTo();
   hidden->setExternalControl(true);hidden->setPosition(floor.v);hidden->setDirection(body.forward);hidden->updateTransform();
-  hidden->handle().attribute[ATR_HITPOINTS]=hidden->handle().attribute[ATR_HITPOINTSMAX]=50000;
+  auto& hiddenHandle=hidden->mutableHandle();
+  hiddenHandle.attribute[ATR_HITPOINTS]=hiddenHandle.attribute[ATR_HITPOINTSMAX]=50000;
   return "{\"kind\":\"memory_hidden_npc\",\"actor\":"+quote(selector)+",\"npc_id\":"+std::to_string(world.npcId(hidden))+
       ",\"root_cm\":"+vector(hidden->position())+",\"observer_root_cm\":"+vector(body.position)+
       ",\"observer_forward\":"+vector(body.forward)+",\"game_ms\":"+std::to_string(world.tickCount())+"}";

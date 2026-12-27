@@ -204,7 +204,8 @@ Npc::BeginCastResult Npc::beginCastSpell() {
   // castLevel        = CS_Invest_0;
   currentSpellCast = active->clsId();
   castNextTime     = owner.tickCount();
-  hnpc->aivar[88]  = 0; // HACK: clear AIV_SpellLevel
+  if(aivar(88) != 0)
+    setAivar(88, 0); // HACK: clear AIV_SpellLevel
   manaInvested     = 0;
 
   const SpellCode code = SpellCode(owner.rules().invokeMana(*this,currentTarget,manaInvested));

@@ -9,13 +9,16 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "resources.h"
+#include "sceneinstance.h"
 #include "world/aiqueue.h"
 #include "world/fplock.h"
+#include "world/objects/interactive.h"
 #include "world/waymatrix.h"
 #include "world/waypath.h"
 #include "world/waypoint.h"
 #include "world/world.h"
 #include "worldchunks.h"
+#include "world_placement_fixture.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
@@ -167,12 +170,17 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 
 struct WayMatrixContract final {
   using WpKdNode       = WayMatrix::WpKdNode;
+  using FpKdNode       = WayMatrix::FpKdNode;
   using NextPointEntry = WayMatrix::NextPointEntry;
   using WayEdge        = WayMatrix::WayEdge;
   using FpIndex        = WayMatrix::FpIndex;
+  using PathHeapNode   = WayMatrix::PathHeapNode;
+  using WayBeginEntry  = WayMatrix::WayBeginEntry;
+  using QueryProbes    = WayMatrix::QueryProbes;
 
   static constexpr uint32_t InvalidIdx = WayMatrix::InvalidIdx;
 
+  static World& world(WayMatrix& m) noexcept { return m.world; }
   static const std::vector<WayEdge>& edges(const WayMatrix& m) noexcept { return m.edges; }
   static const std::vector<WayPoint>& wayPoints(const WayMatrix& m) noexcept { return m.wayPoints; }
   static std::vector<WayPoint>& wayPoints(WayMatrix& m) noexcept { return m.wayPoints; }
@@ -184,8 +192,16 @@ struct WayMatrixContract final {
   static const std::vector<FpIndex>& fpIndex(const WayMatrix& m) noexcept { return m.fpIndex; }
   static const std::vector<WpKdNode>& wpKdTree(const WayMatrix& m) noexcept { return m.wpKdTree; }
   static const std::vector<NextPointEntry>& nextPointByX(const WayMatrix& m) noexcept { return m.nextPointByX; }
+  static const std::vector<uint32_t>& wpComponent(const WayMatrix& m) noexcept { return m.wpComponent; }
+  static double wayHeuristicScale(const WayMatrix& m) noexcept { return m.wayHeuristicScale; }
+  static const std::vector<int64_t>& pathDist(const WayMatrix& m) noexcept { return m.pathDist; }
+  static const std::vector<uint32_t>& pathNodeGen(const WayMatrix& m) noexcept { return m.pathNodeGen; }
+  static const std::vector<uint32_t>& pathParent(const WayMatrix& m) noexcept { return m.pathParent; }
+  static const std::vector<PathHeapNode>& pathHeap(const WayMatrix& m) noexcept { return m.pathHeap; }
+  static const std::vector<WayBeginEntry>& beginScratch(const WayMatrix& m) noexcept { return m.beginScratch; }
   static const std::vector<const WayPoint*>& pathScratch(const WayMatrix& m) noexcept { return m.pathScratch; }
-  static const std::vector<const WayPoint*>& stk(const WayMatrix& m, size_t idx) noexcept { return m.stk[idx]; }
+
+  static void calculateLadderPoints(WayMatrix& m) { m.calculateLadderPoints(); }
 
   struct ScopedLookupStepsProbe final {
     const WayMatrix& wm;
@@ -199,6 +215,21 @@ struct WayMatrixContract final {
       }
     ScopedLookupStepsProbe(const ScopedLookupStepsProbe&)            = delete;
     ScopedLookupStepsProbe& operator=(const ScopedLookupStepsProbe&) = delete;
+    };
+
+  struct ScopedQueryProbes final {
+    const WayMatrix& wm;
+    QueryProbes*     prev = nullptr;
+    ScopedQueryProbes(const WayMatrix& m, QueryProbes& probes) noexcept
+      : wm(m), prev(m.queryProbes) {
+      probes         = QueryProbes{};
+      wm.queryProbes = &probes;
+      }
+    ~ScopedQueryProbes() noexcept {
+      wm.queryProbes = prev;
+      }
+    ScopedQueryProbes(const ScopedQueryProbes&)            = delete;
+    ScopedQueryProbes& operator=(const ScopedQueryProbes&) = delete;
     };
 
   struct ScopedWorldWayMatrixSwap final {
@@ -228,16 +259,24 @@ struct WayMatrixContract final {
       + m.fpIndex.capacity() * sizeof(m.fpIndex[0])
       + m.wpKdTree.capacity() * sizeof(m.wpKdTree[0])
       + m.nextPointByX.capacity() * sizeof(m.nextPointByX[0])
+      + m.wpComponent.capacity() * sizeof(m.wpComponent[0])
+      + m.pathDist.capacity() * sizeof(m.pathDist[0])
+      + m.pathNodeGen.capacity() * sizeof(m.pathNodeGen[0])
+      + m.pathParent.capacity() * sizeof(m.pathParent[0])
+      + m.pathHeap.capacity() * sizeof(m.pathHeap[0])
+      + m.beginScratch.capacity() * sizeof(m.beginScratch[0])
       + m.pathScratch.capacity() * sizeof(m.pathScratch[0]);
     for(const auto* list : {&m.wayPoints, &m.freePoints, &m.startPoints}) {
       bytes += list->capacity() * sizeof((*list)[0]);
-      for(const auto& point : *list)
-        bytes += point.connections().capacity() * sizeof(point.connections()[0]);
+      for(const auto& point : *list) {
+        bytes += point.connections().capacity() * sizeof(point.connections()[0])
+              +  point.visibleFrom.capacity() * sizeof(point.visibleFrom[0]);
+        }
       }
-    for(const auto& index : m.fpIndex)
-      bytes += index.index.capacity() * sizeof(index.index[0]);
-    for(const auto& list : m.stk)
-      bytes += list.capacity() * sizeof(list[0]);
+    for(const auto& index : m.fpIndex) {
+      bytes += index.kdTree.capacity() * sizeof(index.kdTree[0])
+            +  index.index.capacity() * sizeof(index.index[0]);
+      }
     if(m.heightCache)
       bytes += m.heightCache->probeCpuBytes();
     return bytes;
@@ -355,25 +394,32 @@ struct WayMatrixContract final {
       return WayPath();
       }
 
-    m.pathGen++;
-    if(m.pathGen == 1) {
+    static uint16_t basePathGen = 0;
+    if(++basePathGen == 0)
+      basePathGen = 1;
+    if(basePathGen == 1) {
       for(const auto& i : m.wayPoints)
         i.pathGen = 0;
       }
 
-    std::vector<const WayPoint*>* front = &m.stk[0];
-    std::vector<const WayPoint*>* back  = &m.stk[1];
-    m.stk[0].clear();
-    m.stk[1].clear();
+    static std::vector<const WayPoint*> stk[2];
+    if(stk[0].capacity() < 256)
+      stk[0].reserve(256);
+    if(stk[1].capacity() < 256)
+      stk[1].reserve(256);
+    std::vector<const WayPoint*>* front = &stk[0];
+    std::vector<const WayPoint*>* back  = &stk[1];
+    stk[0].clear();
+    stk[1].clear();
 
     end.pathLen = 0;
-    end.pathGen = m.pathGen;
+    end.pathGen = basePathGen;
     front->push_back(&end);
 
     while(!front->empty()) {
       bool done = true;
       for(size_t i = 0; i < beginSz; ++i) {
-        if(begin[i]->pathGen != m.pathGen) {
+        if(begin[i]->pathGen != basePathGen) {
           done = false;
           break;
           }
@@ -386,9 +432,9 @@ struct WayMatrixContract final {
         for(auto i : wp->connections()) {
           auto&         w  = *i.point;
           const int32_t l1 = l0 + i.len;
-          if(w.pathGen != m.pathGen || w.pathLen > l1) {
+          if(w.pathGen != basePathGen || w.pathLen > l1) {
             w.pathLen = l1;
-            w.pathGen = m.pathGen;
+            w.pathGen = basePathGen;
             back->push_back(&w);
             }
           }
@@ -413,7 +459,7 @@ struct WayMatrixContract final {
       int32_t         l1   = l0;
       const WayPoint* next = nullptr;
       for(auto i : current->connections()) {
-        if(i.point->pathGen == m.pathGen && i.point->pathLen + i.len <= l0 && i.point->pathLen < l1) {
+        if(i.point->pathGen == basePathGen && i.point->pathLen + i.len <= l0 && i.point->pathLen < l1) {
           next = i.point;
           l1   = i.point->pathLen;
           }
@@ -427,6 +473,105 @@ struct WayMatrixContract final {
     ret.reverse();
     return ret;
     }
+
+  // Exact pre-optimization brute-force WayMatrix::findFreePoint.
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static const WayPoint* baselineFindFreePoint(const WayMatrix& m,
+                                               const Tempest::Vec3& at,
+                                               std::string_view name,
+                                               const std::function<bool(const WayPoint&)>& filter) {
+    if(!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z))
+      return nullptr;
+    const WayPoint* ret  = nullptr;
+    float           dist = WayMatrix::distanceThreshold * WayMatrix::distanceThreshold;
+    for(const auto& w : m.freePoints) {
+      if(!w.checkName(name))
+        continue;
+      if(!w.isFreePoint())
+        continue;
+      if(!std::isfinite(w.pos.x) || !std::isfinite(w.pos.y) || !std::isfinite(w.pos.z))
+        continue;
+      const float l = (w.pos - at).quadLength();
+      if(!(l < dist))
+        continue;
+      if(!filter(w))
+        continue;
+      ret  = &w;
+      dist = l;
+      }
+    return ret;
+    }
+
+  // Exact pre-optimization 1D X-slab scan for findFreePoint benchmarks.
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static const WayPoint* baselineFindFreePointXSlab(const std::vector<const WayPoint*>& sortedByX,
+                                                    const Tempest::Vec3& at,
+                                                    const std::function<bool(const WayPoint&)>& filter) {
+    const WayPoint* ret  = nullptr;
+    float           dist = WayMatrix::distanceThreshold * WayMatrix::distanceThreshold;
+    auto it = std::lower_bound(sortedByX.begin(), sortedByX.end(), at.x - WayMatrix::distanceThreshold,
+                               [](const WayPoint* p, float x) { return p->pos.x < x; });
+    for(; it != sortedByX.end() && (*it)->pos.x <= at.x + WayMatrix::distanceThreshold; ++it) {
+      const auto& w = **it;
+      if(!w.isFreePoint())
+        continue;
+      const float l = (w.pos - at).quadLength();
+      if(!(l < dist))
+        continue;
+      if(!filter(w))
+        continue;
+      ret  = &w;
+      dist = l;
+      }
+    return ret;
+    }
+
+  // Exact pre-optimization O(L * E) WayMatrix::calculateLadderPoints.
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static void baselineCalculateLadderPoints(WayMatrix& m) {
+    static constexpr float dist = 100.f;
+    for(uint32_t i = 0;; ++i) {
+      auto inter = m.world.mobsiById(i);
+      if(inter == nullptr)
+        break;
+      if(!inter->isLadder())
+        continue;
+      const auto box = inter->bBox();
+      for(const auto& e : m.edges) {
+        if(e.a >= m.wayPoints.size() || e.b >= m.wayPoints.size() || e.a == e.b)
+          continue;
+        const auto&         a     = m.wayPoints[e.a];
+        const auto&         b     = m.wayPoints[e.b];
+        const Tempest::Vec3 posA  = a.position();
+        const Tempest::Vec3 posB  = b.position();
+        Tempest::Vec3       dTopA = box[1] - posA;
+        Tempest::Vec3       dBotA = box[0] - posA;
+        const Tempest::Vec3 dBA   = posB - posA;
+        if(dBA.x < 0)
+          std::swap(dTopA.x, dBotA.x);
+        if(dBA.y < 0)
+          std::swap(dTopA.y, dBotA.y);
+        if(dBA.z < 0)
+          std::swap(dTopA.z, dBotA.z);
+        const float maxT = std::min({dTopA.x / dBA.x, dTopA.y / dBA.y, dTopA.z / dBA.z});
+        const float minT = std::max({dBotA.x / dBA.x, dBotA.y / dBA.y, dBotA.z / dBA.z});
+        if(maxT < minT || maxT < 0.f || minT > 1.f)
+          continue;
+        const float dy = 0.5f * std::abs(box[0].y + box[1].y - posA.y - posB.y);
+        if(dy < dist) {
+          m.wayPoints[e.a].ladder = inter;
+          m.wayPoints[e.b].ladder = inter;
+          break;
+          }
+        }
+      }
+    }
   };
 
 namespace {
@@ -437,6 +582,10 @@ static_assert(sizeof(WayMatrixContract::WpKdNode) == 16,
               "WayMatrix::WpKdNode must remain 16 bytes");
 static_assert(std::is_trivially_copyable_v<WayMatrixContract::WpKdNode>,
               "WayMatrix::WpKdNode must be trivially copyable");
+static_assert(sizeof(WayMatrixContract::FpKdNode) == 16,
+              "WayMatrix::FpKdNode must remain 16 bytes");
+static_assert(std::is_trivially_copyable_v<WayMatrixContract::FpKdNode>,
+              "WayMatrix::FpKdNode must be trivially copyable");
 static_assert(sizeof(WayMatrixContract::NextPointEntry) == 16,
               "WayMatrix::NextPointEntry must remain 16 bytes");
 static_assert(std::is_trivially_copyable_v<WayMatrixContract::NextPointEntry>,
@@ -675,6 +824,284 @@ std::vector<uint8_t> serializeWayPath(World& world, WayPath path) {
   return bytes;
   }
 
+int64_t safeExactBeginOffset(float rawLen) noexcept {
+  static constexpr float kTwoPow31 = 2147483648.0f;
+  static constexpr float kTwoPow63 = 9223372036854775808.0f;
+  if(!std::isfinite(rawLen))
+    return 0;
+  if(rawLen >= -kTwoPow31 && rawLen < kTwoPow31)
+    return int64_t(int(rawLen));
+  if(rawLen >= kTwoPow63)
+    return std::numeric_limits<int64_t>::max();
+  if(rawLen < -kTwoPow63)
+    return std::numeric_limits<int64_t>::min();
+  return int64_t(rawLen);
+  }
+
+struct RefWayToResult final {
+  bool                         found              = false;
+  const WayPoint*              firstWp            = nullptr;
+  int64_t                      pathEdgeCost       = 0;
+  int64_t                      totalCost          = 0;
+  size_t                       unguidedExpansions = 0;
+  std::vector<const WayPoint*> path;
+  };
+
+RefWayToResult referenceWayToOracle(const WayMatrix& m,
+                                    const WayPoint** begin,
+                                    size_t beginSz,
+                                    const Tempest::Vec3& exactBegin,
+                                    const WayPoint& end) {
+  RefWayToResult res;
+  if(beginSz == 0)
+    return res;
+
+  const auto&          wps     = WayMatrixContract::wayPoints(m);
+  const size_t         wpCount = wps.size();
+  const std::ptrdiff_t endId   = (wpCount == 0)
+                                   ? std::ptrdiff_t(-1)
+                                   : std::distance<const WayPoint*>(wps.data(), &end);
+  if(endId < 0 || size_t(endId) >= wpCount) {
+    if(!end.isConnected()) {
+      res.found   = true;
+      res.firstWp = &end;
+      res.path    = {&end};
+      }
+    return res;
+    }
+
+  if(begin == nullptr || wpCount >= size_t(WayMatrixContract::InvalidIdx))
+    return res;
+
+  struct Cand final {
+    uint32_t wpIdx    = 0;
+    int64_t  offset   = 0;
+    size_t   orderIdx = 0;
+    };
+  std::vector<Cand> cands;
+  if(beginSz == 1) {
+    if(begin[0] == nullptr)
+      return res;
+    const std::ptrdiff_t bId = std::distance<const WayPoint*>(wps.data(), begin[0]);
+    if(bId < 0 || size_t(bId) >= wpCount)
+      return res;
+    const uint32_t bIdx = uint32_t(bId);
+    if(bIdx == uint32_t(endId)) {
+      res.found   = true;
+      res.firstWp = &end;
+      res.path    = {&end};
+      return res;
+      }
+    cands.push_back(Cand{bIdx, 0, 0});
+    } else {
+    for(size_t i = 0; i < beginSz; ++i) {
+      if(begin[i] == nullptr)
+        continue;
+      const std::ptrdiff_t bId = std::distance<const WayPoint*>(wps.data(), begin[i]);
+      if(bId < 0 || size_t(bId) >= wpCount)
+        continue;
+      const uint32_t wpIdx = uint32_t(bId);
+      bool           dup   = false;
+      for(const auto& c : cands) {
+        if(c.wpIdx == wpIdx) {
+          dup = true;
+          break;
+          }
+        }
+      if(dup)
+        continue;
+      const float   rawLen = (exactBegin - wps[wpIdx].position()).length();
+      const int64_t offset = safeExactBeginOffset(rawLen);
+      cands.push_back(Cand{wpIdx, offset, i});
+      }
+    if(cands.empty())
+      return res;
+    }
+
+  constexpr int64_t kInf = std::numeric_limits<int64_t>::max();
+  std::vector<int64_t>  dist(wpCount, kInf);
+  std::vector<uint32_t> parent(wpCount, WayMatrixContract::InvalidIdx);
+
+  struct RefHeapNode final {
+    int64_t  g   = 0;
+    uint32_t idx = 0;
+    };
+  const auto heapGreater = [](const RefHeapNode& a, const RefHeapNode& b) noexcept {
+    if(a.g != b.g)
+      return a.g > b.g;
+    return a.idx > b.idx;
+    };
+
+  const uint32_t endIdx = uint32_t(endId);
+  std::vector<RefHeapNode> heap;
+  dist[endIdx] = 0;
+  heap.push_back(RefHeapNode{0, endIdx});
+
+  while(!heap.empty()) {
+    std::pop_heap(heap.begin(), heap.end(), heapGreater);
+    const RefHeapNode cur = heap.back();
+    heap.pop_back();
+
+    if(cur.g > dist[cur.idx])
+      continue;
+    ++res.unguidedExpansions;
+
+    if(beginSz == 1 && cur.idx == cands[0].wpIdx)
+      break;
+
+    for(const auto& edge : wps[cur.idx].connections()) {
+      if(edge.point == nullptr || edge.len < 0)
+        continue;
+      const std::ptrdiff_t nId = std::distance<const WayPoint*>(wps.data(), edge.point);
+      if(nId < 0 || size_t(nId) >= wpCount)
+        continue;
+      const uint32_t nextIdx = uint32_t(nId);
+      const int64_t  edgeLen = int64_t(edge.len);
+      if(cur.g > kInf - edgeLen)
+        continue;
+      const int64_t newG = cur.g + edgeLen;
+      if(newG < dist[nextIdx]) {
+        dist[nextIdx]   = newG;
+        parent[nextIdx] = cur.idx;
+        heap.push_back(RefHeapNode{newG, nextIdx});
+        std::push_heap(heap.begin(), heap.end(), heapGreater);
+        }
+      }
+    }
+
+  int64_t bestTotal    = kInf;
+  size_t  bestOrderIdx = std::numeric_limits<size_t>::max();
+  size_t  bestCandIdx  = std::numeric_limits<size_t>::max();
+  for(size_t i = 0; i < cands.size(); ++i) {
+    const auto& c = cands[i];
+    if(dist[c.wpIdx] == kInf)
+      continue;
+    if(dist[c.wpIdx] > kInf - std::max<int64_t>(0, c.offset))
+      continue;
+    const int64_t candTotal = dist[c.wpIdx] + c.offset;
+    if(candTotal < bestTotal || (candTotal == bestTotal && c.orderIdx < bestOrderIdx)) {
+      bestTotal    = candTotal;
+      bestOrderIdx = c.orderIdx;
+      bestCandIdx  = i;
+      }
+    }
+
+  if(bestCandIdx == std::numeric_limits<size_t>::max())
+    return res;
+
+  const uint32_t firstIdx = cands[bestCandIdx].wpIdx;
+  uint32_t       curIdx   = firstIdx;
+  while(curIdx != endIdx) {
+    if(res.path.size() >= wpCount) {
+      res.path.clear();
+      return res;
+      }
+    res.path.push_back(&wps[curIdx]);
+    curIdx = parent[curIdx];
+    if(curIdx == WayMatrixContract::InvalidIdx || curIdx >= wpCount) {
+      res.path.clear();
+      return res;
+      }
+    }
+  res.path.push_back(&end);
+
+  res.found        = true;
+  res.firstWp      = &wps[firstIdx];
+  res.pathEdgeCost = dist[firstIdx];
+  res.totalCost    = bestTotal;
+  return res;
+  }
+
+void verifyWayPathOptimal(World& world,
+                          const WayMatrix& m,
+                          const WayPoint** begin,
+                          size_t beginSz,
+                          const Tempest::Vec3& exactBegin,
+                          const WayPoint& end,
+                          const RefWayToResult& ref,
+                          const WayPath& optPath,
+                          const char* label,
+                          bool checkRoundTrip = false) {
+  const auto& dat = WayMatrixContract::pathDat(optPath);
+  if(!ref.found) {
+    if(!dat.empty() || optPath.first() != nullptr || optPath.last() != nullptr) {
+      std::fprintf(stderr, "Expected empty WayPath in %s, got size=%zu\n", label, dat.size());
+      CHECK(false);
+      }
+    return;
+    }
+
+  if(dat.empty() || optPath.first() == nullptr || optPath.last() != &end) {
+    std::fprintf(stderr, "Invalid non-empty WayPath endpoints in %s (size=%zu)\n", label, dat.size());
+    CHECK(false);
+    return;
+    }
+
+  std::vector<const WayPoint*> seq;
+  seq.reserve(dat.size());
+  for(size_t i = dat.size(); i > 0; --i)
+    seq.push_back(dat[i - 1]);
+
+  if(seq.front() != ref.firstWp || seq.back() != &end) {
+    std::fprintf(stderr, "WayPath endpoint mismatch in %s: actual_first=%p ref_first=%p\n",
+                 label, static_cast<const void*>(seq.front()), static_cast<const void*>(ref.firstWp));
+    CHECK(false);
+    }
+
+  int64_t actualEdgeCost = 0;
+  for(size_t i = 0; i + 1 < seq.size(); ++i) {
+    const WayPoint* u = seq[i];
+    const WayPoint* v = seq[i + 1];
+    CHECK(u != nullptr && v != nullptr);
+    if(u == nullptr || v == nullptr)
+      return;
+    int64_t minEdge = std::numeric_limits<int64_t>::max();
+    for(const auto& c : u->connections()) {
+      if(c.point == v && c.len >= 0)
+        minEdge = std::min(minEdge, int64_t(c.len));
+      }
+    if(minEdge == std::numeric_limits<int64_t>::max()) {
+      std::fprintf(stderr, "Missing edge at step %zu in %s\n", i, label);
+      CHECK(false);
+      return;
+      }
+    actualEdgeCost += minEdge;
+    }
+
+  if(actualEdgeCost != ref.pathEdgeCost) {
+    std::fprintf(stderr, "Suboptimal path cost in %s: actual=%lld ref=%lld\n",
+                 label, static_cast<long long>(actualEdgeCost), static_cast<long long>(ref.pathEdgeCost));
+    CHECK(false);
+    }
+
+  if(beginSz > 1) {
+    bool foundInBegin = false;
+    for(size_t i = 0; i < beginSz; ++i) {
+      if(begin[i] == seq.front()) {
+        foundInBegin = true;
+        break;
+        }
+      }
+    CHECK(foundInBegin);
+    const float   rawLen = (exactBegin - seq.front()->position()).length();
+    const int64_t offset = safeExactBeginOffset(rawLen);
+    CHECK(actualEdgeCost + offset == ref.totalCost);
+    }
+
+  if(checkRoundTrip) {
+    const auto& wps = WayMatrixContract::wayPoints(m);
+    CHECK(world.findPoint(seq.front()->name, false) == &wps[size_t(seq.front() - wps.data())]);
+    const std::vector<uint8_t> bytes = serializeWayPath(world, optPath);
+    Tempest::MemReader         reader(bytes);
+    Serialize                  fin(reader);
+    fin.setContext(&world);
+    CHECK(fin.setEntry("waypath"));
+    WayPath loaded;
+    loaded.load(fin);
+    CHECK(WayMatrixContract::pathDat(loaded) == dat);
+    }
+  }
+
 void checkWayPathEqual(World& world,
                        const WayMatrix& m,
                        const WayPoint** begin,
@@ -732,8 +1159,12 @@ void testLayoutAndProbeCpuBytes(World& world) {
   const WayPoint* fp = m.findFreePoint({100.f, 0.f, 100.f}, "FP_BENCH", acceptAll);
   CHECK(fp != nullptr);
   CHECK(!WayMatrixContract::fpIndex(m).empty());
+  CHECK(!WayMatrixContract::fpIndex(m).back().kdTree.empty());
+  CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
 
   const auto&     wps    = WayMatrixContract::wayPoints(m);
+  CHECK(WayMatrixContract::wpComponent(m).size() == wps.size());
+  CHECK(WayMatrixContract::wayHeuristicScale(m) > 0.0);
   const WayPoint* begPtr = &wps[0];
   WayPath         path   = m.wayTo(&begPtr, 1, wps[0].position(), wps[wps.size() - 1]);
   CHECK(path.first() == &wps[0]);
@@ -756,9 +1187,10 @@ void testLayoutAndProbeCpuBytes(World& world) {
   CHECK(WayMatrixContract::nextPointByX(m).size() == expectedIndexCount);
   CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
 
-  // Adding a freepoint after buildIndex() clears freePointsByName so pointers can never dangle.
+  // Adding a freepoint after buildIndex() clears freePointsByName and fpIndex so pointers can never dangle.
   m.addFreePoint({500.f, 0.f, 500.f}, {0.f, 0.f, 1.f}, "FP_BENCH_C");
   CHECK(WayMatrixContract::freePointsByName(m).empty());
+  CHECK(WayMatrixContract::fpIndex(m).empty());
   CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
   m.buildIndex();
   CHECK(WayMatrixContract::freePointsByName(m).size() == expectedFpCount + 1);
@@ -1760,15 +2192,705 @@ void testWayToAndWayPathParity(World& world) {
   }
 
   // Cycle & tie grid graph (10x10 = 100 nodes, many equal-length shortest paths).
+  // A* + pathParent may pick a different equal-length shortest path than baselineWayTo's
+  // connections()-order BFS, so verify endpoints, consecutive edges, exact shortest-path
+  // distance vs baselineWayTo & reference Dijkstra, and WayPath save/load round-trip.
   {
     asset::WayNet net = makeGridWayNet(10, 10, 200.f);
-    WayMatrix     m(world, net);
+    auto          mPtr = std::make_unique<WayMatrix>(world, net);
+    WayMatrixContract::ScopedWorldWayMatrixSwap swapGuard(world, std::move(mPtr));
+    WayMatrix&                                  m = swapGuard.active();
     m.buildIndex();
     const auto& wps = WayMatrixContract::wayPoints(m);
     for(size_t s : {size_t(0), size_t(13), size_t(45), size_t(82)}) {
       for(size_t e : {size_t(99), size_t(55), size_t(7), size_t(70)}) {
-        const WayPoint* begPtr = &wps[s];
-        checkWayPathEqual(world, m, &begPtr, 1, wps[s].position(), wps[e], "wayto_grid_ties");
+        const WayPoint*      begPtr   = &wps[s];
+        const WayPath        basePath = WayMatrixContract::baselineWayTo(m, &begPtr, 1, wps[s].position(), wps[e]);
+        const WayPath        optPath  = m.wayTo(&begPtr, 1, wps[s].position(), wps[e]);
+        const RefWayToResult ref      = referenceWayToOracle(m, &begPtr, 1, wps[s].position(), wps[e]);
+        CHECK(optPath.first() == basePath.first());
+        CHECK(optPath.last() == basePath.last());
+        verifyWayPathOptimal(world, m, &begPtr, 1, wps[s].position(), wps[e], ref, optPath, "wayto_grid_ties", true);
+        }
+      }
+  }
+  }
+
+// 8. #2704 Weighted / Non-Uniform wayTo Optimality, A* Admissibility & Scaling Suite.
+void testWayToWeightedAndAStar(World& world) {
+  // 8a. Graph where unweighted hop-count BFS (baselineWayTo) returns a suboptimal path (2 hops, len 2004),
+  //     while Dijkstra/A* (wayTo) finds the true shortest weighted path (4 hops, len 100).
+  {
+    asset::WayNet net;
+    auto a = makeAssetWp("A",   0.f, 0.f,    0.f);
+    auto x = makeAssetWp("X",   0.f, 0.f, 1000.f);
+    auto b = makeAssetWp("B",  25.f, 0.f,    0.f);
+    auto c = makeAssetWp("C",  50.f, 0.f,    0.f);
+    auto d = makeAssetWp("D",  75.f, 0.f,    0.f);
+    auto e = makeAssetWp("E", 100.f, 0.f,    0.f);
+    net.points = {a, x, b, c, d, e};
+    net.edges.emplace_back(a, x); // 1000
+    net.edges.emplace_back(x, e); // 1004 -> 2 hops, total 2004
+    net.edges.emplace_back(e, d); // 25
+    net.edges.emplace_back(d, c); // 25
+    net.edges.emplace_back(c, b); // 25
+    net.edges.emplace_back(b, a); // 25   -> 4 hops, total 100
+
+    WayMatrix m(world, net);
+    m.buildIndex();
+    const auto&     wps    = WayMatrixContract::wayPoints(m);
+    const WayPoint* begPtr = &wps[0];
+
+    const WayPath basePath = WayMatrixContract::baselineWayTo(m, &begPtr, 1, wps[0].position(), wps[5]);
+    const auto    baseSeq  = extractWayPathSeq(basePath);
+    CHECK(baseSeq.size() == 3); // [A, X, E] (BFS early-stopped on hop 2 before reaching B!)
+
+    const WayPath        optPath = m.wayTo(&begPtr, 1, wps[0].position(), wps[5]);
+    const RefWayToResult ref     = referenceWayToOracle(m, &begPtr, 1, wps[0].position(), wps[5]);
+    CHECK(ref.found && ref.pathEdgeCost == 100);
+    verifyWayPathOptimal(world, m, &begPtr, 1, wps[0].position(), wps[5], ref, optPath, "wayto_weighted_beats_bfs");
+    const auto optSeq = extractWayPathSeq(optPath);
+    CHECK(optSeq.size() == 5);
+    if(optSeq.size() == 5) {
+      CHECK(optSeq[0] == &wps[0] && optSeq[1] == &wps[2] && optSeq[2] == &wps[3] &&
+            optSeq[3] == &wps[4] && optSeq[4] == &wps[5]);
+      }
+  }
+
+  // 8b. Fractional-length collinear edges proving wayHeuristicScale preserves A* admissibility.
+  //     Naive Euclidean A* (scale=1.0) would pop Shortcut (g=533) before P49 (f=10+533.29=543.29),
+  //     missing the true shortest path of length 504 (10 + 48*10 + 14) caused by int32 floor truncation.
+  {
+    asset::WayNet net;
+    constexpr size_t kChainN = 50;
+    auto start = makeAssetWp("START", 0.f, 0.f, 0.f);
+    net.points.push_back(start);
+    for(size_t i = 1; i < kChainN; ++i)
+      net.points.push_back(makeAssetWp(shortWpName(i, "FR_"), 10.f + float(i - 1) * 10.9f, 0.f, 10.f));
+    auto end      = makeAssetWp("END",      10.f + float(kChainN - 2) * 10.9f, 0.f, 0.f);
+    auto shortcut = makeAssetWp("SHORTCUT", 20.f, 0.f, 0.f);
+    net.points.push_back(end);
+    net.points.push_back(shortcut);
+
+    for(size_t i = 0; i + 1 < kChainN; ++i)
+      net.edges.emplace_back(net.points[i], net.points[i + 1]);
+    net.edges.emplace_back(net.points[kChainN - 1], end);
+    net.edges.emplace_back(end, shortcut);
+    net.edges.emplace_back(shortcut, start);
+
+    WayMatrix m(world, net);
+    m.buildIndex();
+    CHECK(WayMatrixContract::wayHeuristicScale(m) > 0.0);
+    CHECK(WayMatrixContract::wayHeuristicScale(m) < 0.92);
+
+    const auto&     wps    = WayMatrixContract::wayPoints(m);
+    const WayPoint* begPtr = &wps[0];
+    const WayPoint& endWp  = wps[kChainN];
+
+    const WayPath        optPath = m.wayTo(&begPtr, 1, wps[0].position(), endWp);
+    const RefWayToResult ref     = referenceWayToOracle(m, &begPtr, 1, wps[0].position(), endWp);
+    CHECK(ref.found && ref.pathEdgeCost == 504);
+    verifyWayPathOptimal(world, m, &begPtr, 1, wps[0].position(), endWp, ref, optPath, "wayto_fractional_admissible");
+  }
+
+  // 8c. Validation, component fast-reject, multi-begin edge cases, ties & 0-alloc invariants.
+  {
+    asset::WayNet net;
+    auto a0 = makeAssetWp("A0",   0.f, 0.f,   0.f);
+    auto a1 = makeAssetWp("A1", 200.f, 0.f,   0.f);
+    auto a2 = makeAssetWp("A2", 400.f, 0.f,   0.f);
+    auto b0 = makeAssetWp("B0", 800.f, 0.f,   0.f);
+    auto b1 = makeAssetWp("B1", 800.f, 0.f, 200.f);
+    net.points = {a0, a1, a2, b0, b1};
+    net.edges.emplace_back(a0, a1);
+    net.edges.emplace_back(a1, a2);
+    net.edges.emplace_back(b0, b1);
+
+    WayMatrix m(world, net);
+    m.buildIndex();
+    const auto& wps = WayMatrixContract::wayPoints(m);
+    WayPoint    foreignWp({10.f, 0.f, 10.f}, "FOREIGN_WP");
+    WayPoint    foreignConnA({0.f, 0.f, 0.f}, "FC_A");
+    WayPoint    foreignConnB({100.f, 0.f, 0.f}, "FC_B");
+    foreignConnA.connect(foreignConnB);
+
+    // begin == nullptr with valid end & beginSz > 0 -> empty, 0 allocs.
+    {
+      uint64_t allocCnt = 0, allocByt = 0;
+      WayPath  p;
+      {
+        ScopedAllocCounter ac(allocCnt, allocByt);
+        p = m.wayTo(nullptr, 2, {0.f, 0.f, 0.f}, wps[0]);
+      }
+      CHECK(p.first() == nullptr && allocCnt == 0 && allocByt == 0);
+    }
+
+    // begin[0] == nullptr / foreign / disconnected component -> 0 allocs, 0 expansions.
+    for(const WayPoint* badBeg : std::array<const WayPoint*, 3>{nullptr, &foreignWp, &wps[3]}) {
+      WayMatrixContract::QueryProbes probes{};
+      uint64_t                       allocCnt = 0, allocByt = 0;
+      WayPath                        p;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        ScopedAllocCounter                   ac(allocCnt, allocByt);
+        p = m.wayTo(&badBeg, 1, {0.f, 0.f, 0.f}, wps[0]);
+      }
+      CHECK(p.first() == nullptr);
+      CHECK(allocCnt == 0 && allocByt == 0);
+      CHECK(probes.wayToExpanded == 0);
+      }
+
+    // begin[0] == &end -> 1-element WayPath, 0 expansions.
+    {
+      WayMatrixContract::QueryProbes probes{};
+      const WayPoint*                selfPtr = &wps[2];
+      WayPath                        p;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        p = m.wayTo(&selfPtr, 1, wps[2].position(), wps[2]);
+      }
+      CHECK(p.first() == &wps[2] && p.last() == &wps[2]);
+      CHECK(probes.wayToExpanded == 0);
+    }
+
+    // beginSz > 1: mixed nullptr, foreign, unreachable component, duplicate, and reachable.
+    {
+      const WayPoint* mixed[] = {nullptr, &foreignWp, &wps[3], &wps[0], &wps[2], &wps[0]};
+      const Tempest::Vec3 exactBeg(190.f, 0.f, 0.f);
+      // Warm once so beginScratch / pathHeap capacity is established.
+      (void)m.wayTo(mixed, 6, exactBeg, wps[2]);
+
+      uint64_t allocCnt = 0, allocByt = 0;
+      WayPath  p;
+      {
+        ScopedAllocCounter ac(allocCnt, allocByt);
+        p = m.wayTo(mixed, 6, exactBeg, wps[2]);
+      }
+      const RefWayToResult ref = referenceWayToOracle(m, mixed, 6, exactBeg, wps[2]);
+      verifyWayPathOptimal(world, m, mixed, 6, exactBeg, wps[2], ref, p, "wayto_multi_mixed");
+      CHECK(allocCnt <= 1 && allocByt == WayMatrixContract::pathDat(p).size() * sizeof(const WayPoint*));
+    }
+
+    // beginSz > 1: exact iLen tie preserves smallest orderIdx.
+    {
+      // exactBeg = (200, 0, 0) is distance 200 from a0 and 200 from a2; end = a1 (200 from both).
+      // Both have iLen = 200 + 200 = 400. Order {a2, a0} must pick a2; order {a0, a2} must pick a0.
+      const WayPoint* ordA[] = {&wps[2], &wps[0]};
+      const WayPoint* ordB[] = {&wps[0], &wps[2]};
+      const Tempest::Vec3 midPos(200.f, 0.f, 0.f);
+      const WayPath       pA = m.wayTo(ordA, 2, midPos, wps[1]);
+      const WayPath       pB = m.wayTo(ordB, 2, midPos, wps[1]);
+      CHECK(pA.first() == &wps[2]);
+      CHECK(pB.first() == &wps[0]);
+      verifyWayPathOptimal(world, m, ordA, 2, midPos, wps[1],
+                           referenceWayToOracle(m, ordA, 2, midPos, wps[1]), pA, "wayto_multi_tie_a");
+      verifyWayPathOptimal(world, m, ordB, 2, midPos, wps[1],
+                           referenceWayToOracle(m, ordB, 2, midPos, wps[1]), pB, "wayto_multi_tie_b");
+    }
+
+    // beginSz > 1: all unreachable / foreign / nullptr -> empty, 0 allocs, 0 expansions.
+    {
+      const WayPoint* allBad[] = {nullptr, &foreignWp, &wps[3], &wps[4]};
+      WayMatrixContract::QueryProbes probes{};
+      uint64_t                       allocCnt = 0, allocByt = 0;
+      WayPath                        p;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        ScopedAllocCounter                   ac(allocCnt, allocByt);
+        p = m.wayTo(allBad, 4, {0.f, 0.f, 0.f}, wps[0]);
+      }
+      CHECK(p.first() == nullptr && allocCnt == 0 && allocByt == 0 && probes.wayToExpanded == 0);
+    }
+
+    // connected non-wayPoint end -> empty, 0 allocs.
+    {
+      const WayPoint* b        = &wps[0];
+      uint64_t        allocCnt = 0, allocByt = 0;
+      WayPath         p;
+      {
+        ScopedAllocCounter ac(allocCnt, allocByt);
+        p = m.wayTo(&b, 1, {0.f, 0.f, 0.f}, foreignConnA);
+      }
+      CHECK(p.first() == nullptr && allocCnt == 0 && allocByt == 0);
+    }
+  }
+
+  // 8d. Synthetic 1k / 5k / 10k grids & clustered weighted graphs:
+  //     shortest-path optimality vs reference Dijkstra, <= 1 alloc (0 scratch allocs),
+  //     and strict A* expansion reduction vs unguided Dijkstra.
+  for(const size_t n : {size_t(1000), size_t(5000), size_t(10000)}) {
+    const size_t  side = (n == 1000) ? 25u : ((n == 5000) ? 50u : 100u);
+    const size_t  cols = n / side;
+    asset::WayNet net  = makeGridWayNet(side, cols, 200.f);
+    // Add an isolated disconnected 2-node component at the end.
+    auto isoA = makeAssetWp("ISO_A", -9000.f, 0.f, -9000.f);
+    auto isoB = makeAssetWp("ISO_B", -8800.f, 0.f, -9000.f);
+    net.points.push_back(isoA);
+    net.points.push_back(isoB);
+    net.edges.emplace_back(isoA, isoB);
+
+    // Add local cluster shortcuts inside quadrants (preserving strong spatial geometry).
+    std::mt19937 rng(uint32_t(0x27040000u + n));
+    for(size_t k = 0; k < n / 20u; ++k) {
+      const size_t r  = size_t(rng()) % (side > 2 ? side - 2 : 1);
+      const size_t c  = size_t(rng()) % (cols > 2 ? cols - 2 : 1);
+      const size_t u  = r * cols + c;
+      const size_t v  = (r + 1) * cols + (c + 1);
+      net.edges.emplace_back(net.points[u], net.points[v]);
+      }
+
+    WayMatrix m(world, net);
+    m.buildIndex();
+    const auto& wps = WayMatrixContract::wayPoints(m);
+
+    const WayPoint* begSingle = &wps[0];
+    const WayPoint& endCorner = wps[side * cols - 1];
+    // Warm scratch once.
+    (void)m.wayTo(&begSingle, 1, wps[0].position(), endCorner);
+
+    // Single-begin A* check.
+    {
+      WayMatrixContract::QueryProbes probes{};
+      uint64_t                       allocCnt = 0, allocByt = 0;
+      WayPath                        optPath;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        ScopedAllocCounter                   ac(allocCnt, allocByt);
+        optPath = m.wayTo(&begSingle, 1, wps[0].position(), endCorner);
+      }
+      const RefWayToResult ref = referenceWayToOracle(m, &begSingle, 1, wps[0].position(), endCorner);
+      verifyWayPathOptimal(world, m, &begSingle, 1, wps[0].position(), endCorner, ref, optPath, "wayto_scale_single");
+      CHECK(allocCnt <= 1);
+      CHECK(allocByt == WayMatrixContract::pathDat(optPath).size() * sizeof(const WayPoint*));
+      CHECK(probes.wayToExpanded > 0 && probes.wayToExpanded < ref.unguidedExpansions);
+    }
+
+    // Multi-begin Dijkstra check (mixed reachable + unreachable isoA).
+    {
+      const WayPoint* multiBeg[] = {&wps[n], &wps[1], &wps[cols], &wps[(side / 2) * cols + (cols / 2)]};
+      const Tempest::Vec3 exactBeg(200.f, 0.f, 200.f);
+      // Warm beginScratch.
+      (void)m.wayTo(multiBeg, 4, exactBeg, endCorner);
+
+      uint64_t allocCnt = 0, allocByt = 0;
+      WayPath  optPath;
+      {
+        ScopedAllocCounter ac(allocCnt, allocByt);
+        optPath = m.wayTo(multiBeg, 4, exactBeg, endCorner);
+      }
+      const RefWayToResult ref = referenceWayToOracle(m, multiBeg, 4, exactBeg, endCorner);
+      verifyWayPathOptimal(world, m, multiBeg, 4, exactBeg, endCorner, ref, optPath, "wayto_scale_multi");
+      CHECK(allocCnt <= 1);
+      CHECK(allocByt == WayMatrixContract::pathDat(optPath).size() * sizeof(const WayPoint*));
+    }
+
+    // Disconnected component fast-reject check (0 allocs, 0 expansions).
+    {
+      const WayPoint*                isoBeg = &wps[n];
+      WayMatrixContract::QueryProbes probes{};
+      uint64_t                       allocCnt = 0, allocByt = 0;
+      WayPath                        unreach;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        ScopedAllocCounter                   ac(allocCnt, allocByt);
+        unreach = m.wayTo(&isoBeg, 1, isoBeg->position(), endCorner);
+      }
+      CHECK(unreach.first() == nullptr && allocCnt == 0 && allocByt == 0 && probes.wayToExpanded == 0);
+    }
+    }
+  }
+
+// 9. #2704 findFreePoint 3D Index Parity, Boundary & Z-Stacked Scaling Suite.
+void testFindFreePointParity(World& world) {
+  const std::function<bool(const WayPoint&)> acceptAll = [](const WayPoint&) { return true; };
+  const std::function<bool(const WayPoint&)> unlocked  = [](const WayPoint& w) { return !w.isLocked(); };
+
+  auto checkFpParity = [&](const WayMatrix& m,
+                           const Tempest::Vec3& at,
+                           std::string_view name,
+                           const std::function<bool(const WayPoint&)>& filter,
+                           const char* label,
+                           bool expectZeroAlloc) {
+    const WayPoint* expected = WayMatrixContract::baselineFindFreePoint(m, at, name, filter);
+    uint64_t        allocCnt = 0, allocByt = 0;
+    const WayPoint* actual   = nullptr;
+    if(expectZeroAlloc) {
+      ScopedAllocCounter ac(allocCnt, allocByt);
+      actual = m.findFreePoint(at, name, filter);
+      } else {
+      actual = m.findFreePoint(at, name, filter);
+      }
+    if(actual != expected) {
+      std::fprintf(stderr, "findFreePoint mismatch in %s at (%.2f, %.2f, %.2f) name=%.*s: actual=%p expected=%p\n",
+                   label, double(at.x), double(at.y), double(at.z),
+                   int(name.size()), name.data(),
+                   static_cast<const void*>(actual), static_cast<const void*>(expected));
+      CHECK(false);
+      }
+    if(expectZeroAlloc)
+      CHECK(allocCnt == 0 && allocByt == 0);
+    };
+
+  // 9a. Empty, "" name, substring, 800.f strict < boundary, FpLock, ties/coincident, non-finite queries,
+  //     and post-buildIndex() addFreePoint() invalidation.
+  {
+    asset::WayNet emptyNet;
+    WayMatrix     emptyM(world, emptyNet);
+    emptyM.buildIndex();
+    checkFpParity(emptyM, {0.f, 0.f, 0.f}, "FP_ANY", acceptAll, "fp_empty_cold", false);
+    checkFpParity(emptyM, {0.f, 0.f, 0.f}, "FP_ANY", acceptAll, "fp_empty_warm", true);
+
+    WayMatrix m(world, emptyNet);
+    m.addFreePoint({800.f, 0.f, 0.f},  {0.f, 0.f, 1.f}, "FP_GUARD");     // idx 0: dist == 800.f (excluded!)
+    m.addFreePoint({799.9f, 0.f, 0.f}, {0.f, 0.f, 1.f}, "FP_GUARD");     // idx 1: dist < 800.f (included)
+    m.addFreePoint({600.f, 529.f, 0.f},{0.f, 0.f, 1.f}, "FP_GUARD");     // idx 2: 639841 < 640000
+    m.addFreePoint({600.f, 530.f, 0.f},{0.f, 0.f, 1.f}, "FP_GUARD");     // idx 3: 640900 > 640000 (excluded)
+    m.addFreePoint({0.f, 400.f, 0.f},  {0.f, 0.f, 1.f}, "FP_GUARD_TIE0");// idx 4: dist == 400 (lowest idx tie winner)
+    m.addFreePoint({0.f, -400.f, 0.f}, {0.f, 0.f, 1.f}, "FP_GUARD_TIE1");// idx 5: dist == 400
+    m.addFreePoint({100.f, 0.f, 0.f},  {0.f, 0.f, 1.f}, "NORTH_FP_GUARD_SUB"); // idx 6: substring match
+    m.addFreePoint({100.f, 0.f, 0.f},  {0.f, 0.f, 1.f}, "FP_COINCIDENT_A");    // idx 7: coincident lowest idx
+    m.addFreePoint({100.f, 0.f, 0.f},  {0.f, 0.f, 1.f}, "FP_COINCIDENT_B");    // idx 8: coincident second
+    m.buildIndex();
+
+    const auto& fps = WayMatrixContract::freePoints(m);
+
+    // "" name returns nullptr; warm call is 0 allocs.
+    checkFpParity(m, {100.f, 0.f, 0.f}, "", acceptAll, "fp_empty_name_cold", false);
+    checkFpParity(m, {100.f, 0.f, 0.f}, "", acceptAll, "fp_empty_name_warm", true);
+
+    // Warm up "FP_GUARD" index, then verify 0-alloc warm queries.
+    checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", acceptAll, "fp_guard_cold", false);
+    checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", acceptAll, "fp_guard_warm_hit", true);
+    CHECK(m.findFreePoint({0.f, 0.f, 0.f}, "FP_GUARD", acceptAll) == &fps[6]); // substring NORTH_FP_GUARD_SUB at dist 100
+
+    // Lock idx 6, idx 4 -> idx 5 (dist 400) wins.
+    {
+      FpLock l6(&fps[6]), l4(&fps[4]);
+      checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", unlocked, "fp_lock_tie_skip", true);
+      CHECK(m.findFreePoint({0.f, 0.f, 0.f}, "FP_GUARD", unlocked) == &fps[5]);
+    }
+    // Lock idx 6, 4, 5 -> idx 1 (799.9f) wins over idx 0 (800.f) and idx 2 (diag ~799.9).
+    {
+      FpLock l6(&fps[6]), l4(&fps[4]), l5(&fps[5]), l2(&fps[2]);
+      checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", unlocked, "fp_799_9_accepted", true);
+      CHECK(m.findFreePoint({0.f, 0.f, 0.f}, "FP_GUARD", unlocked) == &fps[1]);
+    }
+    // Lock idx 6, 4, 5, 1 -> idx 2 (diag 600, 529 -> 639841 < 640000) wins.
+    {
+      FpLock l6(&fps[6]), l4(&fps[4]), l5(&fps[5]), l1(&fps[1]);
+      checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", unlocked, "fp_diag_in_accepted", true);
+      CHECK(m.findFreePoint({0.f, 0.f, 0.f}, "FP_GUARD", unlocked) == &fps[2]);
+    }
+    // Lock idx 6, 4, 5, 1, 2 -> idx 0 (800.0f) and idx 3 (diag out) are excluded -> nullptr!
+    {
+      FpLock l6(&fps[6]), l4(&fps[4]), l5(&fps[5]), l1(&fps[1]), l2(&fps[2]);
+      checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", unlocked, "fp_800_excluded", true);
+      CHECK(m.findFreePoint({0.f, 0.f, 0.f}, "FP_GUARD", unlocked) == nullptr);
+    }
+
+    // Coincident points: lowest fpIdx wins.
+    checkFpParity(m, {100.f, 0.f, 0.f}, "FP_COINCIDENT", acceptAll, "fp_coincident_cold", false);
+    checkFpParity(m, {100.f, 0.f, 0.f}, "FP_COINCIDENT", acceptAll, "fp_coincident_warm", true);
+    CHECK(m.findFreePoint({100.f, 0.f, 0.f}, "FP_COINCIDENT", acceptAll) == &fps[7]);
+
+    // Non-finite query coordinates (0 allocs, 0 filter invocations).
+    const float qNaN = std::numeric_limits<float>::quiet_NaN();
+    const float pInf = std::numeric_limits<float>::infinity();
+    const float nInf = -std::numeric_limits<float>::infinity();
+    for(const Tempest::Vec3 nfq : {Tempest::Vec3{qNaN, 0.f, 0.f},
+                                  Tempest::Vec3{0.f, qNaN, 0.f},
+                                  Tempest::Vec3{0.f, 0.f, qNaN},
+                                  Tempest::Vec3{pInf, 0.f, 0.f},
+                                  Tempest::Vec3{0.f, nInf, 0.f}}) {
+      size_t filterCalls = 0;
+      const std::function<bool(const WayPoint&)> countFilter = [&](const WayPoint&) {
+        ++filterCalls;
+        return true;
+        };
+      uint64_t        allocCnt = 0, allocByt = 0;
+      const WayPoint* res      = nullptr;
+      {
+        ScopedAllocCounter ac(allocCnt, allocByt);
+        res = m.findFreePoint(nfq, "FP_GUARD", countFilter);
+      }
+      CHECK(res == nullptr && allocCnt == 0 && allocByt == 0 && filterCalls == 0);
+      }
+
+    // Post-buildIndex() addFreePoint() invalidates fpIndex safely (no dangling pointers).
+    CHECK(!WayMatrixContract::fpIndex(m).empty());
+    m.addFreePoint({0.f, 0.f, 50.f}, {0.f, 0.f, 1.f}, "FP_GUARD_NEW");
+    CHECK(WayMatrixContract::fpIndex(m).empty());
+    CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
+    checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", acceptAll, "fp_after_add_cold", false);
+    checkFpParity(m, {0.f, 0.f, 0.f}, "FP_GUARD", acceptAll, "fp_after_add_warm", true);
+    CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
+
+    // Non-finite freepoint in freePoints triggers linear fallback without NaN sort UB.
+    m.addFreePoint({qNaN, 0.f, 0.f}, {0.f, 0.f, 1.f}, "FP_NONFINITE");
+    m.addFreePoint({10.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, "FP_NONFINITE");
+    checkFpParity(m, {10.f, 0.f, 0.f}, "FP_NONFINITE", acceptAll, "fp_nonfinite_entry_cold", false);
+    checkFpParity(m, {10.f, 0.f, 0.f}, "FP_NONFINITE", acceptAll, "fp_nonfinite_entry_warm", true);
+  }
+
+  // 9b. Dense Z-stacked freepoints (1,200 freepoints sharing X in [-100, 100], stacked in Y & Z):
+  //     exact pointer parity, 0 warm allocations (hit & miss), and dramatic fpCandidates reduction vs 1D X-slab.
+  {
+    asset::WayNet emptyNet;
+    WayMatrix     m(world, emptyNet);
+    for(size_t i = 0; i < 1200; ++i) {
+      const float x = float(int(i % 21u) - 10) * 10.f; // all in [-100, 100]
+      const float y = float(int(i / 40u) - 15) * 1000.f;
+      const float z = float(int(i) - 600) * 900.f;
+      m.addFreePoint({x, y, z}, {0.f, 0.f, 1.f}, "FP_STACK");
+      }
+    // Add 3 local targets near (0, 0, 0) and (50, 10000, 50000).
+    m.addFreePoint({40.f, 20.f, -30.f}, {0.f, 0.f, 1.f}, "FP_STACK");
+    m.addFreePoint({50.f, 10050.f, 50020.f}, {0.f, 0.f, 1.f}, "FP_STACK");
+    m.buildIndex();
+
+    // Cold build.
+    checkFpParity(m, {0.f, 0.f, 0.f}, "FP_STACK", acceptAll, "fp_zstack_cold", false);
+
+    // Warm hit & miss with ScopedQueryProbes and ScopedAllocCounter.
+    const Tempest::Vec3 queries[] = {
+      {0.f, 0.f, 0.f},               // hit
+      {50.f, 10000.f, 50000.f},      // hit
+      {0.f, 250000.f, 250000.f},     // miss (still inside X-slab [-800, 800]!)
+      };
+    for(const auto& q : queries) {
+      // Count 1D X-slab candidates for comparison.
+      size_t xSlabCount = 0;
+      for(const auto& fp : WayMatrixContract::freePoints(m)) {
+        if(fp.pos.x >= q.x - WayMatrix::distanceThreshold && fp.pos.x <= q.x + WayMatrix::distanceThreshold)
+          ++xSlabCount;
+        }
+      CHECK(xSlabCount >= 1200u);
+
+      WayMatrixContract::QueryProbes probes{};
+      const WayPoint*                actual   = nullptr;
+      uint64_t                       allocCnt = 0, allocByt = 0;
+      {
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        ScopedAllocCounter                   ac(allocCnt, allocByt);
+        actual = m.findFreePoint(q, "FP_STACK", acceptAll);
+      }
+      const WayPoint* expected = WayMatrixContract::baselineFindFreePoint(m, q, "FP_STACK", acceptAll);
+      CHECK(actual == expected);
+      CHECK(allocCnt == 0 && allocByt == 0);
+      CHECK(probes.fpCandidates <= 64u);
+      CHECK(probes.fpCandidates * 15u < xSlabCount);
+      }
+  }
+
+  // 9c. 1k / 5k / 10k clustered freepoints: exact pointer parity & 0 warm allocations.
+  for(const size_t n : {size_t(1000), size_t(5000), size_t(10000)}) {
+    asset::WayNet emptyNet;
+    WayMatrix     m(world, emptyNet);
+    std::mt19937  rng(uint32_t(0xF93D0000u + n));
+    std::uniform_real_distribution<float> jitter(-600.f, 600.f);
+    const float centers[4][3] = {
+      {-2000.f,    0.f, -2000.f},
+      { 2000.f,  500.f, -2000.f},
+      {-2000.f, -500.f,  2000.f},
+      { 2000.f, 1500.f,  2000.f},
+      };
+    for(size_t i = 0; i < n; ++i) {
+      const size_t c = i % 4u;
+      m.addFreePoint({centers[c][0] + jitter(rng), centers[c][1] + jitter(rng), centers[c][2] + jitter(rng)},
+                     {0.f, 0.f, 1.f}, (i % 2u == 0u) ? "FP_CLUST_A" : "FP_CLUST_B");
+      }
+    m.buildIndex();
+
+    const std::function<bool(const WayPoint&)> selective = [](const WayPoint& w) {
+      return w.pos.y >= 0.f;
+      };
+    // Warm "FP_CLUST_A".
+    checkFpParity(m, {centers[1][0], centers[1][1], centers[1][2]}, "FP_CLUST_A", acceptAll, "fp_cluster_cold", false);
+    for(size_t c = 0; c < 4u; ++c) {
+      const Tempest::Vec3 q{centers[c][0] + 120.f, centers[c][1] - 80.f, centers[c][2] + 50.f};
+      checkFpParity(m, q, "FP_CLUST_A", acceptAll, "fp_cluster_warm_all", true);
+      checkFpParity(m, q, "FP_CLUST_A", selective, "fp_cluster_warm_sel", true);
+      }
+    // Miss query far away.
+    checkFpParity(m, {9500.f, 9500.f, 9500.f}, "FP_CLUST_A", acceptAll, "fp_cluster_miss", true);
+    }
+  }
+
+// 10. #2704 calculateLadderPoints Parity & O(log E) Spatial BVH Checks.
+void testCalculateLadderPointsParity(Gothic& gothic) {
+  const auto addLadderMob = [](World& w, uint32_t handle, const asset::Aabb& box) {
+    const float cx  = 0.5f * (box.min.x + box.max.x);
+    const float cy  = box.min.y;
+    const float cz  = 0.5f * (box.min.z + box.max.z);
+    auto        row = WorldFixture::makeMob(w, handle, "", cx, cy, cz, false, 10.f);
+    row->role       = WorldEntities::Role::Ladder;
+    w.mechanism(*row)->interaction->type = WorldEntities::Interaction::Ladder;
+    row->bounds                          = box;
+    w.addPlacement(row, true);
+    };
+
+  const auto verifyLadderParity = [&](WayMatrix& m, size_t ladderCount, bool checkComplexity, const char* label) {
+    auto& wps = WayMatrixContract::wayPoints(m);
+    for(auto& wp : wps)
+      wp.ladder = nullptr;
+
+    WayMatrixContract::QueryProbes probes{};
+    {
+      WayMatrixContract::ScopedQueryProbes qp(m, probes);
+      WayMatrixContract::calculateLadderPoints(m);
+    }
+
+    std::vector<Interactive*> optLadders(wps.size(), nullptr);
+    for(size_t i = 0; i < wps.size(); ++i)
+      optLadders[i] = wps[i].ladder;
+
+    for(auto& wp : wps)
+      wp.ladder = nullptr;
+    WayMatrixContract::baselineCalculateLadderPoints(m);
+
+    for(size_t i = 0; i < wps.size(); ++i) {
+      if(wps[i].ladder != optLadders[i]) {
+        std::fprintf(stderr, "calculateLadderPoints mismatch in %s at wp[%zu]: opt=%p base=%p\n",
+                     label, i, static_cast<const void*>(optLadders[i]), static_cast<const void*>(wps[i].ladder));
+        CHECK(false);
+        break;
+        }
+      }
+
+    if(checkComplexity && ladderCount > 0) {
+      const size_t bruteForceChecks = ladderCount * WayMatrixContract::edges(m).size();
+      CHECK(probes.ladderEdgeChecks > 0);
+      CHECK(probes.ladderEdgeChecks * 20u < bruteForceChecks);
+      CHECK(probes.ladderEdgeChecks <= ladderCount * 64u);
+      }
+    };
+
+  // 10a. Unit edge cases on an isolated GameSession (never leaks into shared world):
+  //      0 ladders, non-ladder mobs ignored, axis-aligned (dBA == 0), boundary 0/0,
+  //      dy < 100.f boundary, multi-edge single-ladder lowest edgeIdx wins,
+  //      multi-ladder overlapping waypoint (later mobsiById wins).
+  {
+    auto  session  = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* isoWorld = session->world();
+    CHECK(isoWorld != nullptr);
+    if(isoWorld != nullptr) {
+      asset::WayNet net;
+      // Edge 0: vertical axis-aligned inside ladder A box [90..110, 0..200, 90..110], dy = 0 < 100.
+      net.points.push_back(makeAssetWp("L_A0", 100.f,   0.f, 100.f));
+      net.points.push_back(makeAssetWp("L_A1", 100.f, 200.f, 100.f));
+      // Edge 1: vertical axis-aligned on exact box[1].x boundary (110.f -> 0/0 NaN), dy = 0 < 100.
+      net.points.push_back(makeAssetWp("L_B0", 110.f,   0.f, 100.f));
+      net.points.push_back(makeAssetWp("L_B1", 110.f, 200.f, 100.f));
+      // Edge 2: vertical axis-aligned outside box (125.f).
+      net.points.push_back(makeAssetWp("L_OUT0", 125.f,   0.f, 100.f));
+      net.points.push_back(makeAssetWp("L_OUT1", 125.f, 200.f, 100.f));
+      // Edge 3 & 4: dy < 100.f boundary on box [490..510, 0..200, 490..510] (box midY = 100):
+      //   Edge 3: posA.y = 199.9, posB.y = 199.9 -> 0.5*|200 - 399.8| = 99.9 < 100 -> MATCH!
+      //   Edge 4: posA.y = 200.0, posB.y = 200.0 -> 0.5*|200 - 400.0| = 100.0 (not < 100) -> NO MATCH!
+      net.points.push_back(makeAssetWp("DY_OUT0", 495.f, 200.0f, 500.f));
+      net.points.push_back(makeAssetWp("DY_OUT1", 505.f, 200.0f, 500.f));
+      net.points.push_back(makeAssetWp("DY_IN0",  495.f, 199.9f, 500.f));
+      net.points.push_back(makeAssetWp("DY_IN1",  505.f, 199.9f, 500.f));
+      // Edge 5 & 6: overlapping waypoint at idx 10 (shared by edge 5 (10,11) and edge 6 (10,12)).
+      net.points.push_back(makeAssetWp("OV_SHARED", 900.f,  50.f, 900.f)); // idx 10
+      net.points.push_back(makeAssetWp("OV_L1",     900.f, 150.f, 900.f)); // idx 11
+      net.points.push_back(makeAssetWp("OV_L2",     920.f, 150.f, 900.f)); // idx 12
+
+      // Pad with 200 filler edges (> 64 threshold so BVH path is exercised!).
+      for(size_t i = 0; i < 190; ++i) {
+        auto u = makeAssetWp(shortWpName(i * 2u, "PAD_"),     2000.f + float(i) * 50.f, 0.f, 2000.f);
+        auto v = makeAssetWp(shortWpName(i * 2u + 1u, "PAD_"), 2000.f + float(i) * 50.f, 100.f, 2000.f);
+        net.points.push_back(u);
+        net.points.push_back(v);
+        }
+
+      net.edges.emplace_back(net.points[0], net.points[1]);   // 0
+      net.edges.emplace_back(net.points[2], net.points[3]);   // 1
+      net.edges.emplace_back(net.points[4], net.points[5]);   // 2
+      net.edges.emplace_back(net.points[6], net.points[7]);   // 3 (dy = 100.0)
+      net.edges.emplace_back(net.points[8], net.points[9]);   // 4 (dy = 99.9)
+      net.edges.emplace_back(net.points[10], net.points[11]); // 5
+      net.edges.emplace_back(net.points[10], net.points[12]); // 6
+      for(size_t i = 0; i < 190; ++i)
+        net.edges.emplace_back(net.points[13 + i * 2u], net.points[13 + i * 2u + 1u]);
+      // Duplicate match for ladder A at high edge index 197 (lowest edgeIdx 0 must win!).
+      net.edges.emplace_back(net.points[0], net.points[2]);   // 197 (between (100,0,100) and (110,0,100))
+
+      // 0 ladders -> 0 BVH work, 0 edge checks.
+      WayMatrix m( *isoWorld, net);
+      m.buildIndex();
+      {
+        WayMatrixContract::QueryProbes probes{};
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        WayMatrixContract::calculateLadderPoints(m);
+        CHECK(probes.ladderTreeVisits == 0 && probes.ladderEdgeChecks == 0);
+        for(const auto& wp : WayMatrixContract::wayPoints(m))
+          CHECK(wp.ladder == nullptr);
+      }
+
+      // Add a non-ladder mob overlapping edge 0 -> still 0 ladder edge checks.
+      isoWorld->addPlacement(WorldFixture::makeMob(*isoWorld, 70001u, "", 100.f, 0.f, 100.f, true, 50.f), true);
+      {
+        WayMatrixContract::QueryProbes probes{};
+        WayMatrixContract::ScopedQueryProbes qp(m, probes);
+        WayMatrixContract::calculateLadderPoints(m);
+        CHECK(probes.ladderTreeVisits == 0 && probes.ladderEdgeChecks == 0);
+      }
+
+      // Add ladders exercising all unit edge cases.
+      addLadderMob(*isoWorld, 70010u, asset::Aabb{{ 90.f, 0.f,  90.f}, {110.f, 200.f, 110.f}}); // matches edge 0 (not 1 or 197!)
+      addLadderMob(*isoWorld, 70011u, asset::Aabb{{109.f, 0.f,  90.f}, {110.f, 200.f, 110.f}}); // matches edge 1 (0/0 boundary!)
+      addLadderMob(*isoWorld, 70012u, asset::Aabb{{490.f, 0.f, 490.f}, {510.f, 200.f, 510.f}}); // excludes edge 3 (dy=100), matches edge 4 (dy=99.9)
+      addLadderMob(*isoWorld, 70013u, asset::Aabb{{895.f, 0.f, 895.f}, {905.f, 200.f, 905.f}}); // matches edge 5 (10,11)
+      addLadderMob(*isoWorld, 70014u, asset::Aabb{{915.f, 0.f, 895.f}, {925.f, 200.f, 905.f}}); // matches edge 6 (10,12) -> overwrites wp[10]!
+
+      verifyLadderParity(m, 5u, false, "ladder_unit_edges");
+      const auto& wps = WayMatrixContract::wayPoints(m);
+      CHECK(wps[0].ladder != nullptr && wps[1].ladder == wps[0].ladder);
+      CHECK(wps[2].ladder != nullptr && wps[3].ladder == wps[2].ladder && wps[2].ladder != wps[0].ladder);
+      CHECK(wps[4].ladder == nullptr && wps[5].ladder == nullptr);
+      CHECK(wps[6].ladder == nullptr && wps[7].ladder == nullptr);
+      CHECK(wps[8].ladder != nullptr && wps[9].ladder == wps[8].ladder);
+      CHECK(wps[11].ladder != nullptr && wps[12].ladder != nullptr && wps[11].ladder != wps[12].ladder);
+      CHECK(wps[10].ladder == wps[12].ladder); // later mobsiById overwrites shared waypoint
+      }
+  }
+
+  // 10b. Scale tests: 5k edges x 50 ladders and 10k edges x 100 ladders on an isolated GameSession.
+  {
+    auto  session  = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* isoWorld = session->world();
+    CHECK(isoWorld != nullptr);
+    if(isoWorld != nullptr) {
+      uint32_t nextHandle = 80000u;
+      for(const auto& cfg : {std::pair<size_t, size_t>{5000u, 50u},
+                             std::pair<size_t, size_t>{10000u, 100u}}) {
+        const size_t numEdges   = cfg.first;
+        const size_t numLadders = cfg.second;
+        while(nextHandle < 80000u + uint32_t(numLadders)) {
+          const size_t idx = size_t(nextHandle - 80000u);
+          const float  gx  = float(idx % 10u) * 1000.f;
+          const float  gz  = float(idx / 10u) * 1000.f;
+          addLadderMob(*isoWorld, nextHandle, asset::Aabb{{gx - 20.f, 0.f, gz - 20.f}, {gx + 20.f, 200.f, gz + 20.f}});
+          ++nextHandle;
+          }
+
+        asset::WayNet net;
+        net.points.reserve(numEdges * 2u);
+        net.edges.reserve(numEdges);
+        for(size_t e = 0; e < numEdges; ++e) {
+          const float bx = float(e % 100u) * 100.f;
+          const float bz = float(e / 100u) * 100.f;
+          auto        u  = makeAssetWp(shortWpName(e * 2u, "LE_"), bx, 0.f, bz);
+          auto        v  = makeAssetWp(shortWpName(e * 2u + 1u, "LE_"), bx, 200.f, bz);
+          net.points.push_back(u);
+          net.points.push_back(v);
+          net.edges.emplace_back(u, v);
+          }
+
+        WayMatrix m(*isoWorld, net);
+        m.buildIndex();
+        verifyLadderParity(m, numLadders, true, numEdges == 5000u ? "ladder_5k_50" : "ladder_10k_100");
         }
       }
   }
@@ -1922,7 +3044,11 @@ void runPairedBench(const char* opName,
   }
 
 // 8. Paired Before/After CI Microbenchmarks on 1k, 5k, and 10k synthetic graphs.
-void runPairedBenchmarks(World& world) {
+void runPairedBenchmarks(World& world, Gothic& gothic) {
+  auto  ladderSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* ladderWorld   = ladderSession->world();
+  uint32_t nextLadderHandle = 90000u;
+
   for(const size_t n : {size_t(1000), size_t(5000), size_t(10000)}) {
     const size_t warmup = (n <= 1000) ? 3u : 2u;
     const size_t rounds = (n <= 1000) ? 15u : ((n <= 5000) ? 9u : 7u);
@@ -1930,7 +3056,8 @@ void runPairedBenchmarks(World& world) {
     // Build grid-like connected graph + extra random edges so ctor, queries, and wayTo all run on realistic N.
     const size_t  side   = (n == 1000) ? 25u : ((n == 5000) ? 50u : 100u);
     const size_t  cols   = n / side;
-    asset::WayNet net    = makeGridWayNet(side, cols, 220.f);
+    asset::WayNet gridNet = makeGridWayNet(side, cols, 220.f);
+    asset::WayNet net     = gridNet;
     std::mt19937  rng(uint32_t(0xBEEF0000u + n));
     if(net.points.size() > 1) {
       std::uniform_int_distribution<size_t> pick(0, net.points.size() - 1);
@@ -2228,6 +3355,183 @@ void runPairedBenchmarks(World& world) {
           },
         bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
     }
+
+    // 7) #2704 wayTo_grid (corner-to-corner A* vs BFS on 1k/5k/10k 2D grids).
+    {
+      WayMatrix gridM(world, gridNet);
+      gridM.buildIndex();
+      const auto&     gWps = WayMatrixContract::wayPoints(gridM);
+      const WayPoint* beg  = &gWps[0];
+      const WayPoint& end  = gWps[gWps.size() - 1];
+      const size_t    gWarmup = 1u;
+      const size_t    gRounds = (n <= 1000) ? 11u : ((n <= 5000) ? 7u : 5u);
+
+      // Warm scratch once.
+      (void)gridM.wayTo(&beg, 1, gWps[0].position(), end);
+
+      uint64_t bAllocCnt = 0, bAllocByt = 0, aAllocCnt = 0, aAllocByt = 0;
+      {
+        ScopedAllocCounter ac(bAllocCnt, bAllocByt);
+        WayPath            bp = WayMatrixContract::baselineWayTo(gridM, &beg, 1, gWps[0].position(), end);
+        benchSink             = reinterpret_cast<uintptr_t>(bp.first());
+      }
+      {
+        ScopedAllocCounter ac(aAllocCnt, aAllocByt);
+        WayPath            ap = gridM.wayTo(&beg, 1, gWps[0].position(), end);
+        benchSink             = reinterpret_cast<uintptr_t>(ap.first());
+      }
+      CHECK(aAllocCnt <= 1);
+
+      runPairedBench(
+        "wayTo_grid", n, gWarmup, gRounds,
+        [&]() -> double {
+          const auto t0 = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          WayPath bp = WayMatrixContract::baselineWayTo(gridM, &beg, 1, gWps[0].position(), end);
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = reinterpret_cast<uintptr_t>(bp.first());
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        [&]() -> double {
+          const auto t0 = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          WayPath ap = gridM.wayTo(&beg, 1, gWps[0].position(), end);
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = reinterpret_cast<uintptr_t>(ap.first());
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
+    }
+
+    // 8) #2704 findFreePoint_zstack (64 queries across Z-stacked freepoints sharing X in [-400, 400]).
+    {
+      asset::WayNet emptyNet;
+      WayMatrix     fpM(world, emptyNet);
+      for(size_t i = 0; i < n; ++i) {
+        const float x = float(int(i % 41u) - 20) * 20.f;
+        const float y = float(int((i / 41u) % 25u) - 12) * 2000.f;
+        const float z = float(int(i) - int(n / 2u)) * 100.f;
+        fpM.addFreePoint({x, y, z}, {0.f, 0.f, 1.f}, "FP_BENCH_Z");
+        }
+      fpM.buildIndex();
+
+      const auto& fps = WayMatrixContract::freePoints(fpM);
+      std::vector<const WayPoint*> sortedByX;
+      sortedByX.reserve(fps.size());
+      for(const auto& fp : fps)
+        sortedByX.push_back(&fp);
+      std::sort(sortedByX.begin(), sortedByX.end(), [](const WayPoint* a, const WayPoint* b) {
+        return a->pos.x < b->pos.x;
+        });
+
+      std::vector<Tempest::Vec3> fpQueries;
+      fpQueries.reserve(64);
+      for(size_t i = 0; i < 64; ++i) {
+        const auto& sample = fps[(i * 97u) % fps.size()];
+        fpQueries.push_back({sample.pos.x + 25.f, sample.pos.y - 10.f, sample.pos.z + 15.f});
+        }
+
+      // Warm fpIndex once.
+      (void)fpM.findFreePoint(fpQueries[0], "FP_BENCH_Z", acceptAll);
+
+      uint64_t bAllocCnt = 0, bAllocByt = 0, aAllocCnt = 0, aAllocByt = 0;
+      {
+        uint64_t           acc = 0;
+        ScopedAllocCounter ac(bAllocCnt, bAllocByt);
+        for(const auto& q : fpQueries)
+          acc += reinterpret_cast<uintptr_t>(WayMatrixContract::baselineFindFreePointXSlab(sortedByX, q, acceptAll));
+        benchSink = acc;
+      }
+      {
+        uint64_t           acc = 0;
+        ScopedAllocCounter ac(aAllocCnt, aAllocByt);
+        for(const auto& q : fpQueries)
+          acc += reinterpret_cast<uintptr_t>(fpM.findFreePoint(q, "FP_BENCH_Z", acceptAll));
+        benchSink = acc;
+      }
+      CHECK(aAllocCnt == 0 && aAllocByt == 0);
+
+      runPairedBench(
+        "findFreePoint_zstack_64", n, warmup, rounds,
+        [&]() -> double {
+          uintptr_t  acc = 0;
+          const auto t0  = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          for(const auto& q : fpQueries)
+            acc += reinterpret_cast<uintptr_t>(WayMatrixContract::baselineFindFreePointXSlab(sortedByX, q, acceptAll));
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = acc;
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        [&]() -> double {
+          uintptr_t  acc = 0;
+          const auto t0  = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          for(const auto& q : fpQueries)
+            acc += reinterpret_cast<uintptr_t>(fpM.findFreePoint(q, "FP_BENCH_Z", acceptAll));
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = acc;
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
+    }
+
+    // 9) #2704 calculateLadderPoints (O(L * E) baseline vs lazy edge BVH O(E log E + L log E)).
+    if(ladderWorld != nullptr) {
+      const size_t numLadders = (n <= 1000) ? 20u : ((n <= 5000) ? 50u : 100u);
+      while(nextLadderHandle < 90000u + uint32_t(numLadders)) {
+        const size_t idx = size_t(nextLadderHandle - 90000u);
+        const float  gx  = float((idx * 7u) % cols) * 220.f;
+        const float  gz  = float((idx * 3u) % side) * 220.f;
+        auto         row = WorldFixture::makeMob(*ladderWorld, nextLadderHandle, "", gx, 0.f, gz, false, 15.f);
+        row->role        = WorldEntities::Role::Ladder;
+        ladderWorld->mechanism(*row)->interaction->type = WorldEntities::Interaction::Ladder;
+        row->bounds = asset::Aabb{{gx - 15.f, -20.f, gz - 15.f}, {gx + 15.f, 20.f, gz + 15.f}};
+        ladderWorld->addPlacement(row, true);
+        ++nextLadderHandle;
+        }
+
+      WayMatrix ladderM(*ladderWorld, gridNet);
+      ladderM.buildIndex();
+      const size_t lWarmup = 1u;
+      const size_t lRounds = (n <= 1000) ? 9u : ((n <= 5000) ? 5u : 3u);
+
+      uint64_t bAllocCnt = 0, bAllocByt = 0, aAllocCnt = 0, aAllocByt = 0;
+      {
+        ScopedAllocCounter ac(bAllocCnt, bAllocByt);
+        WayMatrixContract::baselineCalculateLadderPoints(ladderM);
+      }
+      {
+        ScopedAllocCounter ac(aAllocCnt, aAllocByt);
+        WayMatrixContract::calculateLadderPoints(ladderM);
+      }
+
+      runPairedBench(
+        "calculateLadderPoints", n, lWarmup, lRounds,
+        [&]() -> double {
+          const auto t0 = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          WayMatrixContract::baselineCalculateLadderPoints(ladderM);
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = reinterpret_cast<uintptr_t>(WayMatrixContract::wayPoints(ladderM)[0].ladder);
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        [&]() -> double {
+          const auto t0 = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          WayMatrixContract::calculateLadderPoints(ladderM);
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = reinterpret_cast<uintptr_t>(WayMatrixContract::wayPoints(ladderM)[0].ladder);
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
+      }
     }
   }
 
@@ -2273,7 +3577,10 @@ int main() {
         testDeadPointParity(*world);
         testWayToAndWayPathParity(*world);
         testFreePointOrdinalAndAiQueueSaveLoad(*world);
-        runPairedBenchmarks(*world);
+        testWayToWeightedAndAStar(*world);
+        testFindFreePointParity(*world);
+        testCalculateLadderPointsParity(gothic);
+        runPairedBenchmarks(*world, gothic);
         }
     }
 

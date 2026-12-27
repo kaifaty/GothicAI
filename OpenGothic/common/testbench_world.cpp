@@ -15,6 +15,8 @@
 #include "settings.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/skeleton.h"
+#include "graphics/renderer.h"
+#include "graphics/worldview.h"
 #include "loadprobe.h"
 #include "physics/dynamicworld.h"
 #include "world/npcsimtier.h"
@@ -458,6 +460,32 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
       }
     say("world check passed: "+a[1]);
     event("world_check","\"world\":"+jsonStr(w.name())+",\"pass\":true");
+    }
+  else if(c=="solver" && a.size()>1) {
+    // solver off|on|view level|view speed: the shallow water solver, its surface drawn over the frame by the height
+    // over the map's level or by the speed
+    // solver report <label>: its state against the water map, as a line of events.jsonl
+    if(a[1]=="report") {
+      const auto r = w.view()->waterSolver().report();
+      const auto number = [](double v) { char s[48]; std::snprintf(s,sizeof(s),"%.6g",v); return std::string(s); };
+      event("water_solver","\"label\":"+jsonStr(a.size()>2 ? a[2] : "")+
+        ",\"active\":"+(w.view()->waterSolver().active() ? "true" : "false")+
+        ",\"wet\":"+std::to_string(r.wet)+",\"not_finite\":"+std::to_string(r.notFinite)+
+        ",\"volume_m3\":"+number(r.volume)+",\"lowest_m\":"+number(r.lowest)+",\"fastest_ms\":"+number(r.fastest)+
+        ",\"edge_step_m\":"+number(r.edgeStep)+
+        ",\"spilled\":"+std::to_string(r.spilled)+",\"dried\":"+std::to_string(r.dried)+
+        ",\"lake_cells\":"+std::to_string(r.lakeCells)+
+        ",\"lake_over_m\":["+number(r.lake[0])+","+number(r.lake[1])+","+number(r.lake[2])+"]"+
+        ",\"lake_speed_p95\":"+number(r.lakeSpeed)+
+        ",\"river_cells\":"+std::to_string(r.riverCells)+
+        ",\"river_over_m\":["+number(r.river[0])+","+number(r.river[1])+","+number(r.river[2])+"]"+
+        ",\"river_speed\":["+number(r.riverSpeed[0])+","+number(r.riverSpeed[1])+"]"+
+        ",\"map_speed\":["+number(r.mapSpeed[0])+","+number(r.mapSpeed[1])+"]");
+      }
+    else if(a[1]=="view" && a.size()>2)
+      Renderer::benchWaterSolver = a[2]=="speed" ? 3 : 2;
+    else
+      Renderer::benchWaterSolver = a[1]=="on" ? 1 : 0;
     }
   else if(c=="perf") {
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE && defined(OPENGOTHIC_ENABLE_APP_CADENCE)

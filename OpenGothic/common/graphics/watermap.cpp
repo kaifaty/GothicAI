@@ -715,6 +715,126 @@ bool WaterMap::flowWindow(float originX, float originZ, std::vector<uint8_t>& rg
       });
   }
 
+void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellCm, Column* out) const {
+  constexpr float StillM2 = 400.f;                // smaller waters are no reservoirs
+  constexpr float StillCm = 2.f, AroundCm = 400.f; // standing water: so flat this far around, and without a current.
+  constexpr float StillSpeed = 0.3f;              // A lake and the river that leaves it are one body
+  constexpr float OpenCm  = 300.f;                // from the shoreline
+  constexpr float SeaBed  = 2000.f;               // below the level of a sea without ground
+  const size_t count = size_t(w) * size_t(h);
+  std::fill_n(out, count, Column());
+  std::vector<uint8_t> state(count, 0u); // 1: a bank, 2: water
+  std::vector<float>   top(count, 0.f);
+
+  for(const auto& sheet : sheets) {
+    const auto first = bedTiles.begin() + sheet.firstTile, last = first + sheet.tiles;
+    const BedTile* tile = nullptr;
+    int32_t        tileX = 0, tileZ = 0;
+    bool           looked = false;
+    const auto cellAt = [&](int32_t cx, int32_t cz) -> const WaterBed::Cell* {
+      const int32_t tx = floorDiv(cx, TileSize), tz = floorDiv(cz, TileSize);
+      if(!looked || tx != tileX || tz != tileZ) {
+        const auto t = std::lower_bound(first, last, std::pair(tz, tx), [](const BedTile& a, const auto& key) {
+          return std::pair(a.z, a.x) < key;
+          });
+        tile   = t != last && t->x == tx && t->z == tz ? &*t : nullptr;
+        tileX  = tx;
+        tileZ  = tz;
+        looked = true;
+        }
+      if(tile == nullptr)
+        return nullptr;
+      const auto& c = bedBlocks[tile->block].cells[size_t(cz - tz * TileSize) * size_t(TileSize) + size_t(cx - tx * TileSize)];
+      return c.body != 0 ? &c : nullptr;
+      };
+
+    for(int32_t z = 0; z < h; ++z)
+      for(int32_t x = 0; x < w; ++x) {
+        const float   gx = (float(x0 + x) + 0.5f) * cellCm / sheet.cellCm - 0.5f;
+        const float   gz = (float(z0 + z) + 0.5f) * cellCm / sheet.cellCm - 0.5f;
+        const int32_t ix = int32_t(std::floor(gx)), iz = int32_t(std::floor(gz));
+        const float   fx = gx - float(ix), fz = gz - float(iz);
+        const int     own = (fx >= 0.5f ? 1 : 0) + (fz >= 0.5f ? 2 : 0); // the cell that holds this point
+        if(cellAt(ix + (own & 1), iz + (own >> 1)) == nullptr)
+          continue;
+        float bed = 0.f, beds = 0.f, level = 0.f, wets = 0.f, ownLevel = 0.f, lowBank = std::numeric_limits<float>::infinity();
+        const WaterBed::Cell* here = nullptr;
+        for(int i = 0; i < 4; ++i) {
+          const auto* c = cellAt(ix + (i & 1), iz + (i >> 1));
+          if(c == nullptr)
+            continue;
+          const float k = ((i & 1) != 0 ? fx : 1.f - fx) * ((i >> 1) != 0 ? fz : 1.f - fz);
+          const float l = tile->base + float(c->level) * WaterBed::HeightCm;
+          const float g = c->bed != WaterBed::None ? tile->base + float(c->bed) * WaterBed::HeightCm : l - SeaBed;
+          bed  += g * k;
+          beds += k;
+          if(c->shore > 0) {
+            level += l * k;
+            wets  += k;
+            }
+          else
+            lowBank = std::min(lowBank, g);
+          if(i == own) {
+            here     = c;
+            ownLevel = l;
+            }
+          }
+        bed  /= beds;
+        level = wets > 0.f ? level / wets : ownLevel;
+        // Ground above the level cuts the water off between two cells. A rim does not, so there the cell decides.
+        const bool wet = wets > 0.f && bed < level && (lowBank >= level || here->shore > 0);
+        const auto at  = size_t(z) * size_t(w) + size_t(x);
+        const float height = wet ? level : bed;
+        const auto  kind   = uint8_t(wet ? 2 : 1);
+        if(kind < state[at] || (kind == state[at] && height <= top[at]))
+          continue;
+        state[at] = kind;
+        top[at]   = height;
+        Column& o = out[at];
+        o = Column();
+        o.bed = bed * 0.01f;
+        if(!wet)
+          continue;
+        o.depth = (level - bed) * 0.01f;
+        const auto v = current((float(x0 + x) + 0.5f) * cellCm, (float(z0 + z) + 0.5f) * cellCm);
+        o.currentX = v.vx;
+        o.currentZ = v.vz;
+        if(bodies[sheet.firstBody + here->body - 1u].area < StillM2 || float(here->shore) < OpenCm ||
+           std::hypot(v.vx, v.vz) >= StillSpeed)
+          continue;
+        const auto around = int32_t(AroundCm / sheet.cellCm);
+        bool still = true;
+        for(const auto& [sx, sz] : {std::pair(-around, 0), std::pair(around, 0), std::pair(0, -around), std::pair(0, around)}) {
+          const auto* c = cellAt(ix + (own & 1) + sx, iz + (own >> 1) + sz);
+          still = still && (c == nullptr || std::abs(tile->base + float(c->level) * WaterBed::HeightCm - ownLevel) <= StillCm);
+          }
+        o.hold = still ? 1.f : 0.f;
+        }
+    }
+  }
+
+bool WaterMap::hasWater(float originX, float originZ, float extentCm) const {
+  for(const auto& sheet : sheets) {
+    const int32_t tx0 = floorDiv(tileOf(originX, sheet.cellCm), TileSize), tx1 = floorDiv(tileOf(originX + extentCm, sheet.cellCm), TileSize);
+    const int32_t tz0 = floorDiv(tileOf(originZ, sheet.cellCm), TileSize), tz1 = floorDiv(tileOf(originZ + extentCm, sheet.cellCm), TileSize);
+    for(uint32_t i = sheet.firstTile; i < sheet.firstTile + sheet.tiles; ++i) {
+      const auto& t = bedTiles[i];
+      if(t.x < tx0 || t.x > tx1 || t.z < tz0 || t.z > tz1)
+        continue;
+      const auto& cells = bedBlocks[t.block].cells;
+      for(size_t c = 0; c < cells.size(); ++c) {
+        if(cells[c].shore <= 0 || cells[c].body == 0)
+          continue;
+        const float x = float(t.x * TileSize + int32_t(c % size_t(TileSize))) * sheet.cellCm;
+        const float z = float(t.z * TileSize + int32_t(c / size_t(TileSize))) * sheet.cellCm;
+        if(x >= originX && x < originX + extentCm && z >= originZ && z < originZ + extentCm)
+          return true;
+        }
+      }
+    }
+  return false;
+  }
+
 std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
   const auto file = cachePath(cache);
   std::error_code error;

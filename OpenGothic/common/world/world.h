@@ -28,6 +28,7 @@
 #include "world/actorcomponents.h"
 #include "physics/dynamicworldtypes.h"
 #include "world/objects/npc_tables.h"
+#include "world/objects/npcroutinetable.h"
 #include "animationlod.h"
 #include "mechanism.h"
 #include "mobreservations.h"
@@ -94,7 +95,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
                                        float leadSeconds,float maxStepCm);
     void setOriginalClothVisible(bool visible) override;
     PhysicsHost::PhysicalSpell physicalSpell(int32_t spellId) const override;
-    std::weak_ptr<void> npcHandle(const Npc& npc) const override;
+    std::weak_ptr<void> npcHandle(Npc& npc) const override;
     Npc* resolveNpc(const std::shared_ptr<void>& handle) const override;
     std::string npcTraceName(const Npc& npc) const override;
     std::string_view npcSymbolName(const Npc* npc) const override;
@@ -151,6 +152,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const NpcPerceptionTables& npcPerceptionTables() const noexcept { return npcPerceptionTablesVal; }
     NpcTalentTables&           npcTalentTables() noexcept { return npcTalentTablesVal; }
     const NpcTalentTables&     npcTalentTables() const noexcept { return npcTalentTablesVal; }
+    NpcProtectionTables&       npcProtectionTables() noexcept { return npcProtectionTablesVal; }
+    const NpcProtectionTables& npcProtectionTables() const noexcept { return npcProtectionTablesVal; }
+    NpcRoutineTables&          npcRoutineTables() noexcept { return npcRoutineTablesVal; }
+    const NpcRoutineTables&    npcRoutineTables() const noexcept { return npcRoutineTablesVal; }
     uint64_t             npcCadenceClock() const;
     uint64_t             npcAnimationClock() const;
     void                 finishWalkInterval(Npc& npc);
@@ -431,12 +436,12 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 removeItem (Item& it);
     size_t               hasItems(std::string_view tag, size_t itemCls);
 
-    Bullet&              shootBullet(const Item &itmId, const Npc& npc, const Npc* target, const Interactive* inter);
+    Bullet&              shootBullet(const Item &itmId, const Npc& npc, Npc* target, const Interactive* inter);
     // an arrow aimed by hand: from there, that way (a unit vector), that fast (cm/ms)
     Bullet&              shootArrow(const Item& itm, const Tempest::Vec3& pos, const Tempest::Vec3& dir, float speed);
     // the velocity an arrow, a bolt leaves with to fall onto the target
     static Tempest::Vec3 bulletVelocity(const Tempest::Vec3& from, const Tempest::Vec3& to);
-    Bullet&              shootSpell(const Item &itm, const Npc &npc, const Npc *target);
+    Bullet&              shootSpell(const Item &itm, const Npc &npc, Npc *target);
     bool                 hasActiveProjectileFrom(const Npc& npc) const;
     void                 applySpellImpact(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     enum class SpellElement : uint8_t { None, Fire, Ice, Water };
@@ -570,6 +575,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<AttachmentGroup*>         attachments;
     NpcPerceptionTables                   npcPerceptionTablesVal;
     NpcTalentTables                       npcTalentTablesVal;
+    NpcProtectionTables                   npcProtectionTablesVal;
+    NpcRoutineTables                      npcRoutineTablesVal;
     // NPC destructors can call back into World during WorldObjects teardown.
     // Keep the pointer valid until delete returns, even on constructor unwind.
     struct ObjectStorage final {

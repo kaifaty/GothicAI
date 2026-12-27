@@ -22,7 +22,7 @@ HeroDeed::Person person(Npc& npc) {
     p.npc = "PLAYER"; else
     p.npc = npc.world().rules().symbolName(npc.instanceSymbol());
   p.guild = int32_t(npc.guild());
-  p.npctype = int32_t(npc.handlePtr()->type);
+  p.npctype = int32_t(npc.handle().type);
   return p;
   }
 
@@ -67,7 +67,7 @@ HeroDeed::AnimalVictim HeroDeed::classifyAnimal(const Npc& victim) {
   const auto& rule = victim.world().contentRegistry().rules().crime.protectedAnimals;
   if(std::find(rule.guilds.begin(), rule.guilds.end(), int32_t(victim.guild())) == rule.guilds.end())
     return AnimalVictim::Other;
-  if(rule.exemptAivar >= 0 && victim.handlePtr()->aivar[size_t(rule.exemptAivar)] != 0)
+  if(rule.exemptAivar >= 0 && victim.aivar(size_t(rule.exemptAivar)) != 0)
     return AnimalVictim::Exempt;
   return AnimalVictim::Protected;
   }
@@ -80,7 +80,7 @@ int32_t HeroDeed::aivar(Npc& npc, std::string_view name) {
   const auto index = constant(npc,name);
   if(index<0 || uint32_t(index)>=NpcRecord::aivar_count)
     return 0;
-  return npc.handlePtr()->aivar[size_t(index)];
+  return npc.aivar(size_t(index));
   }
 
 std::shared_ptr<HeroDeed> HeroDeed::capture(Npc& hero, std::string_view kind, Npc* victim,

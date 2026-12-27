@@ -35,6 +35,7 @@ struct PhysicsHandoffState;
 #include "physics/npcwalkcursor.h"
 #include "world/objects/attention.h"
 #include "world/objects/archer.h"
+#include "world/objects/npc_tables.h"
 #include "world/objects/npcroutinetable.h"
 #include "world/fplock.h"
 #include "world/waypath.h"
@@ -46,6 +47,7 @@ struct PhysicsHandoffState;
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "world/records/npcrecord.h"
@@ -755,6 +757,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      hasMeleeCombatAllocated() const noexcept { return bool(meleeCombat); }
     uint32_t  perceptionTableIdForContract() const noexcept { return perceptionTableId; }
     uint32_t  talentTableIdForContract() const noexcept { return talentTableId; }
+    uint32_t  protectionTableIdForContract() const noexcept { return protectionTableId; }
     void      setNonlethalFight(Npc& target);
     bool      isNonlethalFight(const Npc& other) const;
     uint64_t  percNextTime() const;
@@ -776,6 +779,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      addRoutine(gtime s, gtime e, uint32_t callback, std::string_view point);
     // a day the scripts did not give (ai_bridge, the director's npc's): entries added after this replace it
     void      clearRoutine();
+    const std::vector<NpcRoutineTable::Row>& routineRows() const noexcept;
+    bool      isSharedRoutines() const noexcept { return routines && routines->immutable; }
+    void      setRoutines(std::shared_ptr<NpcRoutineTable::SharedTable> shared);
+    void      ensureUniqueRoutines();
 
     // the daily routine, read-only: for tools outside the scripts (the AI bridge)
     struct RoutineInfo final {
@@ -899,8 +906,22 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     auto      dialogChoices(Npc &player, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<::DlgChoice>;
 
-    NpcRecord&                        handle() { return *hnpc; }
-    const std::shared_ptr<NpcRecord>& handlePtr() const { return hnpc; }
+    const NpcRecord&                  handle() const { return *hnpc; }
+    NpcRecord&                        mutableHandle();
+    const std::shared_ptr<NpcRecord>& handlePtr();
+    bool                              isSharedRecord() const noexcept;
+    bool                              hasExternalRecordRefs() const noexcept;
+
+    std::string_view                  waypointName() const noexcept;
+    void                              setWaypointName(std::string_view wpName);
+    int32_t                           aivar(size_t idx) const noexcept;
+    void                              setAivar(size_t idx, int32_t v);
+    int32_t                           senses() const noexcept;
+    void                              setSenses(int32_t v);
+    int32_t                           sensesRange() const noexcept;
+    void                              setSensesRange(int32_t v);
+    int32_t                           weaponFlags() const noexcept;
+    void                              setWeaponFlags(int32_t v);
 
     auto      inventory() const -> const Inventory& { return invent; }
     size_t    itemCount  (size_t id) const;
@@ -1133,7 +1154,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     void      updateWeaponSkeleton();
     void      tickTimedEvt(Animation::EvCount &ev);
-    void      tickRegen(int32_t& v,const int32_t max,const int32_t chg, const uint64_t dt);
+    void      tickRegen(Attribute attr, Attribute maxAttr, const int32_t chg, const uint64_t dt);
     bool      implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended);
     void      setViewPosition(const Tempest::Vec3& pos);
     void      syncCharacterVirtualSupport(const Tempest::Vec3& pos);
@@ -1269,7 +1290,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      prepareTurn();
     void      stopWalkAnimation();
     void      takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale = 1.f, const MeleeBladeContact* contact = nullptr);
-    void      hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact = nullptr);
+    void      hitReaction(Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact = nullptr);
     void      takeFallDamage(const Tempest::Vec3& fallSpeed);
     bool      tryStartHighFallRagdoll(const Tempest::Vec3& fallSpeed, float heightCm);
     bool      tickHighFallRagdoll(uint64_t dt);
@@ -1307,7 +1328,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool               recoverSpellThrow();
     void               queueArrowPhysics(const Bullet& bullet);
     void               dispatchArrowPhysics(Ragdoll& body);
-    bool               queueMeleeReaction(const Npc& other, const Tempest::Vec3& at, const MeleeBladeContact* contact);
+    bool               queueMeleeReaction(Npc& other, const Tempest::Vec3& at, const MeleeBladeContact* contact);
     Tempest::Vec3      meleeImpulse(const Npc& attacker, const MeleeBladeContact* contact) const;
     bool               hasQueuedPhysicalSpellState(const AiQueue& queue) const;
     void               syncWorldItemRefTracking() {
@@ -1331,9 +1352,29 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     BodyTraceDiagState&            ensureBodyTraceDiag();
     std::unique_ptr<BodyTraceDiagState> bodyTraceDiag;
     bool                           bodyTraceMovementActive = false;
+    void               ensureUniqueRecord();
+    void               clearRecordOverrides() noexcept;
+    bool               hasAnyRecordOverride() const noexcept;
+    void               materializeRecordOverrides(NpcRecord& dst) const;
+    void               applyLoadedRecordOverrides(const NpcRecord& loaded);
+
     // main props
     std::shared_ptr<NpcRecord>      hnpc={};
     uint32_t                       npcInstanceSymbol=uint32_t(-1);
+    enum RecordOverrideBit : uint8_t {
+      OVR_WP           = 1 << 0,
+      OVR_AIVAR19      = 1 << 1,
+      OVR_SENSES       = 1 << 2,
+      OVR_SENSES_RANGE = 1 << 3,
+      OVR_WEAPON       = 1 << 4,
+      };
+    uint8_t                        recordOverrideFlags = 0;
+    std::string                    wpOverride;
+    int32_t                        aivar19Override     = 0;
+    int32_t                        sensesOverride      = 0;
+    int32_t                        sensesRangeOverride = 0;
+    int32_t                        weaponOverride      = 0;
+    uint32_t                       protectionTableId   = NpcProtectionTables::InvalidId;
     float                          x=0.f;
     float                          y=0.f;
     float                          z=0.f;
@@ -1589,7 +1630,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void                          waitForMeleeStamina(uint64_t dt);
     bool                          allowMeleeStunAction(std::string_view action);
     void                          endMeleeStun(std::string_view reason);
-    void                          meleeStunLook(const Npc& by);
+    void                          meleeStunLook(Npc& by);
     void                          tickMeleeStunLook();
     void                          tickMeleeParry();
     void                          applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact);
@@ -1806,7 +1847,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           playerPoseExiting=false;
     bool                           externalCtrl=false; // transient, not serialized
     bool                           percPassThrough=false; // passPerception: no interception
-    std::vector<Routine>           routines;
+    std::shared_ptr<NpcRoutineTable::SharedTable> routines;
 
     Interactive*                   currentInteract=nullptr;
     Npc*                           currentOther   =nullptr;

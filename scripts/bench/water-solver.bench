@@ -1,0 +1,49 @@
+# @world NEWWORLD.ZEN
+# The shallow water solver from Bengar's lake to the ford above Greg: ten minutes, a jump, a flight along the river, and
+# a place without water. Read the water_solver lines of events.jsonl.
+seed 73015
+cheat god
+release all
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+goto pos 41200 2870 -25900
+cam at 39500 3230 -23300 39700 2810 -21000
+wait 1000
+solver on
+wait 200
+solver report start
+wait 60000
+solver report minute-1
+wait 540000
+solver report minute-10
+solver view speed
+cam at 41300 3810 -27000 39700 2810 -24800
+wait 400
+shot outlet-speed
+cam at 38500 3320 -21800 40300 2720 -19000
+wait 400
+shot bend-speed
+solver view level
+wait 400
+shot bend-level
+cam at 47800 2760 -14500 47700 2290 -13100
+wait 100
+solver report jump
+shot fork-jump
+wait 20000
+solver report fork
+shot fork-level
+cam fly 41300 3810 -27000 39700 2810 -24800 2500
+wait 1200
+solver report flying
+shot flying
+wait 1500
+solver report flown
+shot flown
+cam at 30000 6000 2000 31000 5000 3000
+wait 1000
+solver report away
+stop

@@ -480,11 +480,17 @@ class SpyGameRules final : public GameRules {
     std::shared_ptr<NpcRecord> createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) override {
       return inner.createNpc(owner, instance, waypoint, kind);
       }
-    uint32_t initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) override {
+    uint32_t initializeInstanceNpc(Npc& npc, size_t instance) override {
       return inner.initializeInstanceNpc(npc, instance);
       }
     std::shared_ptr<NpcRecord> loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) override {
       return inner.loadNpc(fin, owner, kind);
+      }
+    std::shared_ptr<NpcRecord> cloneNpc(const NpcRecord& src, Npc& owner, uint32_t kind) override {
+      return inner.cloneNpc(src, owner, kind);
+      }
+    const NpcRecord* lastLoadedNpcScratch() const override {
+      return inner.lastLoadedNpcScratch();
       }
     void bindNpc(const std::shared_ptr<NpcRecord>& npc) override { inner.bindNpc(npc); }
     std::shared_ptr<NpcRecord> copyNpc(const std::shared_ptr<NpcRecord>& npc) override { return inner.copyNpc(npc); }

@@ -329,7 +329,7 @@ BodyTraces::Body World::bodyRule(const Npc& body, const Npc* hero) const {
   rule.missionItems = body.inventory().hasMissionItems();
   rule.dragon       = guildTraits().has(body.guild(),GuildTraits::Dragon);
   rule.immortal     = body.isImmortal();
-  rule.storyType    = isStoryNpcType(int32_t(body.handlePtr()->type));
+  rule.storyType    = isStoryNpcType(int32_t(body.handle().type));
   return rule;
   }
 

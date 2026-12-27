@@ -324,7 +324,7 @@ void World::tickSpellFields(uint64_t dt) {
     }
   }
 
-Bullet& World::shootSpell(const Item &itm, const Npc &npc, const Npc *target) {
+Bullet& World::shootSpell(const Item &itm, const Npc &npc, Npc *target) {
   Tempest::Vec3   dir     = {1.f,0.f,0.f};
   auto            pos     = npc.collosionCenter();
   const VisualFx* vfx     = rules().spellVfx(itm.spellId());
@@ -363,7 +363,7 @@ Tempest::Vec3 World::bulletVelocity(const Tempest::Vec3& from, const Tempest::Ve
   return dir;
   }
 
-Bullet& World::shootBullet(const Item &itm, const Npc &npc, const Npc *target, const Interactive* inter) {
+Bullet& World::shootBullet(const Item &itm, const Npc &npc, Npc *target, const Interactive* inter) {
   Tempest::Vec3 dir = {1.f,0.f,0.f};
   auto          pos = npc.mapWeaponBone();
 

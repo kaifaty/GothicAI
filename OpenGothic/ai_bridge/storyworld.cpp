@@ -316,8 +316,8 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
     auto& outcome = outcomes[i].knockout;
     if(e.kind=="wound") {
       const auto& wounded = outcomes[i].wound;
-      npc->handlePtr()->attribute[ATR_HITPOINTS] = wounded.selfHp;
-      winner->handlePtr()->attribute[ATR_HITPOINTS] = wounded.byHp;
+      npc->mutableHandle().attribute[ATR_HITPOINTS] = wounded.selfHp;
+      winner->mutableHandle().attribute[ATR_HITPOINTS] = wounded.byHp;
       rapidjson::StringBuffer buf;
       rapidjson::Writer<rapidjson::StringBuffer> result(buf);
       result.StartObject();
@@ -328,7 +328,7 @@ bool StoryWorld::effects(World& world, const rapidjson::Value& msg, std::string&
       continue;
       }
     if(e.kind=="knockout") {
-      winner->handlePtr()->attribute[ATR_HITPOINTS] = outcome.winnerHp;
+      winner->mutableHandle().attribute[ATR_HITPOINTS] = outcome.winnerHp;
       outcome.dropped.clear();
       if(auto* weapon = npc->currentMeleeWeapon()) {
         const auto id = weapon->clsId();

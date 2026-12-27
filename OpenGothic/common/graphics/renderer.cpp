@@ -615,6 +615,9 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
         wview.rivers().simActive()  ? Vec4(rsp.originX, rsp.originZ, rsp.invExtent, 1.f) : Vec4(),
         wview.rivers().simActive()  ? &wview.rivers().simReadImage() : nullptr);
 
+    wview.waterSolver().update(camera.listenerPosition().pos, tickCount,
+                               benchWaterSolver!=0 && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr);
+
     waterSetup.finish();
     wview.elementalField().setGlobalRain(wet.state.wetness);
     if(wview.envField().active())
@@ -852,6 +855,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     FrameProfile::Scope waterRecord(FrameProfile::Zone::WaterRecord);
     prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
     prepareRivers(cmd, wview, wview.sceneGlobals().tickCount);
+    wview.waterSolver().record(cmd, shaders, fId);
     frameGraph.recordPass("SkyPrepare", ResNone, ResSky);
     }
 
@@ -1143,6 +1147,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   cmd.setDebugMarker("Translucent");
   wview.drawTranslucent(cmd, fId);
   { FrameProfile::Scope waterRecord(FrameProfile::Zone::WaterRecord); drawWaterfallMist(cmd, wview); }
+  if(benchWaterSolver>1)
+    drawWaterSolver(cmd, wview);
   drawHaze(cmd, fId, wview);
   frameGraph.recordPass("Translucent", ResSceneLinear | ResSceneOpaque | ResDepth, ResTranslucent | ResSceneLinear);
   translucentTiming.finish();

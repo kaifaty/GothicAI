@@ -730,7 +730,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     // WakeKind::Sleep uses body-state predicate (!BS_LIE), not aivar[19]
     const ScriptFn sleepLoop = rules->findFunction("ZS_SLEEP_TEST_LOOP");
     CHECK(sleepLoop.isValid());
-    watchman->handle().aivar[19] = 0;
+    watchman->setAivar(19, 0);
     CHECK(rules->routineTimerDue(*watchman, sleepLoop));
 
     // Terminating mob activity (loop_result=1) is excluded from eventActivity but still executes Loop->1
@@ -744,8 +744,8 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     const ScriptFn schedInit = rules->findFunction("m5c_game:zs_mm_sched");
     const ScriptFn restInit  = rules->findFunction("m5c_game:zs_mm_rest");
     CHECK(schedInit.isValid() && restInit.isValid());
-    watchman->handle().aivar[20] = 0;
-    watchman->handle().aivar[21] = 24;
+    watchman->mutableHandle().aivar[20] = 0;
+    watchman->mutableHandle().aivar[21] = 24;
     CHECK(watchman->startState(schedInit, "WP_POST"));
     for(int i = 0; i < 20 && watchman->currentState() != restInit; ++i)
       session->tick(50);
@@ -757,8 +757,8 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
     const int32_t curHour = int32_t(world->time().hour());
     const int32_t closedStart = (curHour + 4) % 24;
     const int32_t closedEnd   = (curHour + 5) % 24;
-    watchman->handle().aivar[20] = closedStart;
-    watchman->handle().aivar[21] = closedEnd;
+    watchman->mutableHandle().aivar[20] = closedStart;
+    watchman->mutableHandle().aivar[21] = closedEnd;
     CHECK(rules->invokeState(watchman, nullptr, nullptr, restLoop) == 1);
     for(int i = 0; i < 20 && watchman->currentState() != schedInit; ++i)
       session->tick(50);
@@ -823,7 +823,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       int res = -1;
       auto* hero = world->player();
       const auto oldGuild = hero->handle().guild;
-      hero->handle().guild = 7;
+      hero->mutableHandle().guild = 7;
       const auto pear = reg.runtimeIdOfItem("m5c_game:pear").value();
       DlgChoice shop;
       shop.external = "modkit:m5c_game:shop";
@@ -835,16 +835,16 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(session->dialogExec(shop, *hero, *watchman).openTrade);
       CHECK(session->dialogExec(shop, *hero, *watchman).openTrade);
       CHECK(watchman->itemCount(pear) == 3);
-      hero->handle().guild = oldGuild;
+      hero->mutableHandle().guild = oldGuild;
 
       // 1. Item behavior: ZS_STAND_EATING logs ZS_STAND_EATING.RANDOM and stores foodChoice in aivar[18]
-      watchman->handle().wp = "WP_POST";
-      watchman->handle().aivar[18] = -1;
-      watchman->handle().aivar[19] = 0;
+      watchman->setWaypointName("WP_POST");
+      watchman->mutableHandle().aivar[18] = -1;
+      watchman->setAivar(19, 0);
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_STAND_EATING", res, cb));
       CHECK(res == 0);
       CHECK(watchman->handle().aivar[18] == 1);
-      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(watchman->aivar(19) == 1);
       CHECK(ruleInts["ZS_STAND_EATING.RANDOM"] == 1);
       CHECK(watchman->itemCount(reg.runtimeIdOfItem("m5c_game:plum").value()) == 1);
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_STAND_EATING_END", res, cb));
@@ -852,14 +852,14 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
       CHECK(modkit::RpgRoutineRuntime::runItemBehavior(*world, *watchman, "ZS_GUARD_HAMMER_END", res, cb));
 
       // 2. Point & bandit behaviors: ZS_BANDIT, ZS_PRACTICE_MAGIC, ZS_PICK_FP, ZS_PRACTICE_SWORD
-      watchman->handle().aivar[19] = 0;
+      watchman->setAivar(19, 0);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT", res, cb));
-      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(watchman->aivar(19) == 1);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT_LOOP", res, cb));
       CHECK(res == 0);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_BANDIT_END", res, cb));
 
-      watchman->handle().aivar[19] = 0;
+      watchman->setAivar(19, 0);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC", res, cb));
       watchman->setStateTime(9000);
       CHECK(modkit::RpgRoutineRuntime::runPointBehavior(*world, *watchman, "ZS_PRACTICE_MAGIC_LOOP", res, cb));
@@ -888,11 +888,11 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
 
       // 4. Roam behaviors: ZS_MM_RTN_ROAM & ZS_MM_RTN_WUSEL
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM", res, cb));
-      CHECK(watchman->handle().aivar[19] == 1);
+      CHECK(watchman->aivar(19) == 1);
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM_LOOP", res, cb));
       CHECK(res == 0);
       CHECK(ruleInts["ZS_MM_RTN_ROAM_LOOP.WANDERTIME"] == 1);
-      CHECK(watchman->handle().aivar[19] == 0);
+      CHECK(watchman->aivar(19) == 0);
       monsterExpired = true;
       CHECK(modkit::RpgRoutineRuntime::runRoamBehavior(*world, *watchman, "ZS_MM_RTN_ROAM_LOOP", res, cb));
       CHECK(res == 1);
@@ -903,7 +903,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
 
       const auto meal = rules->findFunction("m5c_game:zs_stand_eating");
       CHECK(meal.isValid());
-      watchman->handle().aivar[18] = -1;
+      watchman->mutableHandle().aivar[18] = -1;
       CHECK(rules->invokeState(watchman, nullptr, nullptr, meal) == 0);
       CHECK(watchman->handle().aivar[18] == 0 || watchman->handle().aivar[18] == 1);
 
@@ -924,14 +924,14 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         const ScriptFn eatFn    = standaloneRules.findFunction("ZS_STAND_EATING");
         const ScriptFn banditFn = standaloneRules.findFunction("ZS_BANDIT");
         CHECK(eatFn.isValid() && banditFn.isValid());
-        watchman->handle().aivar[18] = -1;
-        watchman->handle().aivar[19] = 0;
+        watchman->mutableHandle().aivar[18] = -1;
+        watchman->setAivar(19, 0);
         CHECK(standaloneRules.invokeState(watchman, nullptr, nullptr, eatFn) == 0);
         CHECK(watchman->handle().aivar[18] >= 0 && watchman->handle().aivar[18] < 4);
-        CHECK(watchman->handle().aivar[19] == 1);
-        watchman->handle().aivar[19] = 0;
+        CHECK(watchman->aivar(19) == 1);
+        watchman->setAivar(19, 0);
         CHECK(standaloneRules.invokeState(watchman, nullptr, nullptr, banditFn) == 0);
-        CHECK(watchman->handle().aivar[19] == 1);
+        CHECK(watchman->aivar(19) == 1);
       }
     }
 
@@ -1038,8 +1038,8 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         const auto* shrinkDef = fxReg.findSpell("m7d_mod:custom_shrink_spl");
         CHECK(shrinkDef != nullptr);
         if(shrinkDef != nullptr) {
-          target->handle().guild = int32_t(GIL_WOLF);
-          target->handle().aivar[42] = 0;
+          target->mutableHandle().guild = int32_t(GIL_WOLF);
+          target->mutableHandle().aivar[42] = 0;
           Item scroll = makeScrollItem(shrinkDef->runtimeId);
           spellRt.executeCast(*watchman, target, scroll, env);
           CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_shrink"));
@@ -1049,7 +1049,7 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
         const auto* sleepDef = fxReg.findSpell("m7d_mod:custom_sleep_spl");
         CHECK(sleepDef != nullptr);
         if(sleepDef != nullptr) {
-          target->handle().guild = 7;
+          target->mutableHandle().guild = 7;
           Item scroll = makeScrollItem(sleepDef->runtimeId);
           spellRt.executeCast(*watchman, target, scroll, env);
           CHECK(world->statuses().hasStatus(target, "m7d_mod:custom_sleep"));
@@ -1312,7 +1312,7 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
 
       auto* diner = visitTrader(*session, true);
       diner->setPosition(bosper->position() + Tempest::Vec3(150.f, 0.f, 0.f));
-      diner->handle().aivar[18] = -1;
+      diner->mutableHandle().aivar[18] = -1;
       CHECK(diner->startState(rules->findFunction("ZS_STAND_EATING"), "NW_CITY_MERCHANT_PATH_33"));
       // Allow the scheduler to wake the relocated trader and finish his previous action.
       for(int tick = 0; tick < 100 && !diner->isStateStarted(); ++tick)
@@ -1386,10 +1386,11 @@ void testPartBLiveGothic2(const fs::path& repoRoot, const fs::path& tmpRoot, con
       Npc* wolf = wolfOpt ? world->addNpc(*wolfOpt, "NW_CITY_MERCHANT_PATH_33") : nullptr;
       CHECK(wolf != nullptr);
       if(wolf != nullptr) {
-        for(auto& v : wolf->handle().aivar)
+        for(auto& v : wolf->mutableHandle().aivar)
           v = 0;
-        wolf->handle().aivar[40] = -1; // ONLYROUTINE via patched aivar[40]/aivar[41]
-        wolf->handle().aivar[41] = 0;
+        wolf->setAivar(19, 0);
+        wolf->mutableHandle().aivar[40] = -1; // ONLYROUTINE via patched aivar[40]/aivar[41]
+        wolf->mutableHandle().aivar[41] = 0;
         CHECK(rules->monsterRoutineWindowEnd(*wolf, mmSleepLoop, world->time()).has_value());
         rules->invokeState(wolf, nullptr, nullptr, mmSchedInit);
         for(int i = 0; i < 20 && wolf->currentState() != mmSleepInit; ++i)

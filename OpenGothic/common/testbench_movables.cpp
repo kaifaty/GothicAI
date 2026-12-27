@@ -66,7 +66,8 @@ void prepareSpellFixture(World& world,Npc& player,std::string_view fixture) {
     auto* npc=world.addNpc(world.rules().findSymbolIndex(symbol),point);
     if(!npc) {arenaAbort("spell actor insertion failed");return;}
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->setDirection(hero-point);npc->updateTransform();
-    npc->handle().attribute[ATR_HITPOINTS]=50000;npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+    auto& nh=npc->mutableHandle();
+    nh.attribute[ATR_HITPOINTS]=50000;nh.attribute[ATR_HITPOINTSMAX]=50000;
     if(dead) {npc->setRagdollDown(true);npc->prepareRagdoll();}
     state.spellActors.push_back({npc,std::move(role)});context.crew.push_back(npc);
     };
@@ -107,7 +108,8 @@ void prepareSpellFixture(World& world,Npc& player,std::string_view fixture) {
         ",\"class_id\":"+std::to_string(itemId)+",\"projectile\":"+(candidate->isSpellShoot()?"true":"false"));
       }
     }
-  player.handle().attribute[ATR_MANA]=50000;player.handle().attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
+  auto& ph=player.mutableHandle();
+  ph.attribute[ATR_MANA]=50000;ph.attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
   const auto target=center+Vec3(0,90,0);
   context.cam=C_Hold;lookFrom(target+Vec3(600,280,-300),target);
   event("spell_physics_setup","\"fixture\":"+jsonStr(fixture)+",\"default_enabled\":"+
@@ -838,7 +840,8 @@ void prepareMovableCast(World& world,Npc& player) {
   auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),target);
   if(!npc) {arenaAbort("movable real fireball target insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-  npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+  auto& nh=npc->mutableHandle();
+  nh.attribute[ATR_HITPOINTS]=nh.attribute[ATR_HITPOINTSMAX]=50000;
   npc->setDirection(player.position()-target);npc->updateTransform();state.spellActors.push_back({npc,"movable_target"});
   if(!state.spellRunes.contains(23)) {
     const auto* catalog=baseNativeCatalog();
@@ -851,7 +854,8 @@ void prepareMovableCast(World& world,Npc& player) {
       break;
       }
     }
-  player.handle().attribute[ATR_MANA]=player.handle().attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
+  auto& ph=player.mutableHandle();
+  ph.attribute[ATR_MANA]=ph.attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
   Settings::setI("GAME","spell_physics",1);
   event("movable_cast_setup","\"spell_id\":23,\"npc_free_lane_radius_cm\":100,\"target_cm\":"+
     ragdollVector(target)+",\"caster_cm\":"+ragdollVector(player.position()));
@@ -1299,8 +1303,9 @@ bool spellCommand(const MovablesContext& context,const std::vector<std::string>&
          ((other->position()-hero).length()<clearRadius || (other->position()-site.dry).length()<clearRadius))
         monsters.push_back(other);
     for(auto* monster:monsters) w.removeNpc(*monster);
-    npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
-    npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+    auto& nh=npc->mutableHandle();
+    nh.flags=NpcFlag(uint32_t(nh.flags)&~uint32_t(NpcFlag::IMMORTAL));
+    nh.attribute[ATR_HITPOINTS]=nh.attribute[ATR_HITPOINTSMAX]=50000;
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
     npc->setPosition(site.dry);npc->setDirection(site.direction);npc->updateTransform();
     pl.setPosition(hero);pl.setDirection(site.direction);pl.updateTransform();
@@ -1394,8 +1399,9 @@ bool physicsNoiseDebug(const MovablesContext& context,World& world,Npc& player,s
     prepareNoiseFixture(world,player);
     if(!state.movableReady || !state.noiseHost)return fail("Coragon tavern fixture unavailable in this save");
     world.rules().skipImportantInfos(*state.noiseHost,player);
-    player.handle().attribute[ATR_HITPOINTS]=100000;
-    player.handle().attribute[ATR_HITPOINTSMAX]=100000;
+    auto& ph=player.mutableHandle();
+    ph.attribute[ATR_HITPOINTS]=100000;
+    ph.attribute[ATR_HITPOINTSMAX]=100000;
     state.noiseBridgeDebug=true;
     }
   if(!state.noiseBridgeDebug || !state.noiseHost)return fail("physics_noise setup required");

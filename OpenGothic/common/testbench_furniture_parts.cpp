@@ -331,7 +331,7 @@ void furnitureRagdoll(FurnitureParts& state,World& world,Npc& player) {
   if(!npc) {arenaAbort("furniture preparation: falling NPC insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->stopWalking();npc->clearSpeed();npc->setExternalControl(true);
   npc->setDirection(direction);npc->updateTransform();
-  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
+  npc->mutableHandle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
   npc->setLastHitBy(&player);
   if(!npc->setRagdollDown(true)) {arenaAbort("furniture preparation: NPC death refused");return;}
   npc->prepareRagdoll();

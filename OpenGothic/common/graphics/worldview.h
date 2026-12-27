@@ -23,6 +23,7 @@
 #include "forestfield.h"
 #include "worlddecaldata.h"
 #include "watershore.h"
+#include "watersolver.h"
 #include "landscapeseamfield.h"
 #include "waterfallstream.h"
 #include "riverflow.h"
@@ -221,6 +222,7 @@ class WorldView {
     void setWaterMap(std::shared_ptr<const WaterMap> map) {
       shore.setMap(map);
       riverSys.setMap(map);
+      solver.setMap(map);
       water=std::move(map);
       }
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
@@ -240,6 +242,9 @@ class WorldView {
     // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.
     RiverSystem&           rivers()           { return riverSys; }
     const RiverSystem&     rivers() const     { return riverSys; }
+    // Shallow water around the camera on the bed of the water map.
+    WaterSolver&           waterSolver()       { return solver; }
+    const WaterSolver&     waterSolver() const { return solver; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
       riverSys.setActors(actors, count);
       std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
@@ -278,6 +283,7 @@ class WorldView {
     std::vector<WetZones::Zone> wetZones;
     std::shared_ptr<WaterfallStream> streamSys = std::make_shared<WaterfallStream>();
     RiverSystem        riverSys;
+    WaterSolver        solver;
     GrassBendField     grassBend;
     VisualObjects      visuals;
 

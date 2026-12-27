@@ -743,9 +743,9 @@ void testCorrectnessAndSaveLoad(Gothic& gothic) {
 
   // 1b. Order preservation across addNpc, takeNpc, and updateSimTiers(true) sorting npcArr.
   {
-    hero->handle().id = -1000000;
+    hero->mutableHandle().id = -1000000;
     for(size_t i = 0; i < npcs.size(); ++i)
-      npcs[i]->handle().id = int32_t(10000 - i);
+      npcs[i]->mutableHandle().id = int32_t(10000 - i);
 
     auto takenMid = wobj.takeNpc(npcs[30]);
     CHECK(takenMid != nullptr);
@@ -758,8 +758,8 @@ void testCorrectnessAndSaveLoad(Gothic& gothic) {
     if(addedHi != nullptr && addedLo != nullptr) {
       addedHi->setProcessPolicy(NpcProcessPolicy::AiFar2);
       addedLo->setProcessPolicy(NpcProcessPolicy::AiFar2);
-      addedHi->handle().id = 15000;
-      addedLo->handle().id = 50;
+      addedHi->mutableHandle().id = 15000;
+      addedLo->mutableHandle().id = 50;
       }
 
     WorldDeferredAnimContract::updateSimTiersBeforeTick(wobj);

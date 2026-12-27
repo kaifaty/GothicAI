@@ -607,7 +607,8 @@ std::string setup(World& world,Npc& player,const std::string& scene,size_t count
       npc->delOverlay("Humans_Relaxed.mds");state.removedRelaxedOverlay=true;
     }
     npc->setPosition(places[i]);npc->setDirection(state.direction);npc->updateTransform();
-    npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+    auto& npcHandle=npc->mutableHandle();
+    npcHandle.attribute[ATR_HITPOINTS]=npcHandle.attribute[ATR_HITPOINTSMAX]=50000;
     NpcKeys::enable(*npc,true);
   }
   if(scene=="flat" || scene=="jump" || scene=="climb" || voidScene)

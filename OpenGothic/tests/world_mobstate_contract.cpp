@@ -1236,6 +1236,10 @@ void testInteractiveLazyContainerLock(Gothic& gothic) {
     CHECK(hdr.isCompatible());
     world->load(fin);
   }
+  hero = session->player();
+  CHECK(hero != nullptr);
+  if(hero == nullptr)
+    return;
 
   // Non-containers and unlocked plain door that were untouched remain 0-alloc after save/load.
   CHECK(!WorldMobStateContract::hasContainerLock(chair));

@@ -316,7 +316,7 @@ void testSweeps(Gothic& gothic) {
 
   // Three days later the bodies the hero cannot see go, unless the rule keeps them. distant[4] stays a story person.
   for(size_t i : {size_t(0), size_t(2)})
-    distant[i]->handlePtr()->type = NpcType(100); // none of GameRules::storyNpcTypes()
+    distant[i]->mutableHandle().type = NpcType(100); // none of GameRules::storyNpcTypes()
   distant[2]->setPosition(distant[2]->position() - Tempest::Vec3{0.f, 1500.f, 0.f}); // under the ground, out of sight
   distant[2]->updateTransform();
   session->setTime(gtime(int32_t(session->time().day()) + 4, 12, 0));

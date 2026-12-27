@@ -12,6 +12,7 @@
 #include <utility>
 
 Npc::TransformBack::TransformBack(Npc& self) {
+    self.ensureUniqueRecord();
     hnpc        = self.owner.rules().copyNpc(self.hnpc);
     npcInstanceSymbol = self.npcInstanceSymbol;
     invent      = std::move(self.invent);
@@ -43,6 +44,7 @@ Npc::TransformBack::TransformBack(Npc& owner, Serialize& fin) {
     }
 
 void Npc::TransformBack::undo(Npc& self) {
+    self.ensureUniqueRecord();
     int32_t aivar[NpcRecord::aivar_count]={};
 
     auto exp      = self.hnpc->exp;
@@ -52,6 +54,7 @@ void Npc::TransformBack::undo(Npc& self) {
     std::memcpy(aivar,self.hnpc->aivar,sizeof(aivar));
 
     self.owner.rules().restoreNpc(self.hnpc,hnpc,self);
+    self.clearRecordOverrides();
     self.npcInstanceSymbol = npcInstanceSymbol;
     self.owner.noteNpcInstanceChange(self);
     self.hnpc->exp      = exp;
@@ -85,13 +88,14 @@ void Npc::TransformBack::save(Serialize& fout) {
 bool Npc::transformInto(size_t instance) {
   if(transformSpl!=nullptr)
     return false;
+  ensureUniqueRecord();
   transformSpl.reset(new TransformBack(*this));
   invent.updateView(*this);
   visual.clearOverlays();
 
-  npcInstanceSymbol = owner.rules().initializeInstanceNpc(hnpc, instance);
+  npcInstanceSymbol = owner.rules().initializeInstanceNpc(*this, instance);
   owner.noteNpcInstanceChange(*this);
-  hnpc->level = transformSpl->hnpc->level;
+  mutableHandle().level = transformSpl->hnpc->level;
   return true;
   }
 

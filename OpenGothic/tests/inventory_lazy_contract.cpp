@@ -817,7 +817,7 @@ class BaselineInlineInventory final {
       }
 
     static void applyWeaponStats(Npc& owner, const Item& weapon, int sgn) {
-      auto& hnpc = owner.handle();
+      auto& hnpc = owner.mutableHandle();
       for(size_t i = 0; i < DamageType::NUM; ++i) {
         hnpc.damage[i] += sgn * weapon.handle().damage[i];
         if(uint32_t(weapon.handle().damage_type) & (1u << i))
@@ -1877,6 +1877,7 @@ void testTwoTierAllocationAndReuse(World& world, const TestSymbols& syms) {
   CHECK(armedNpc != nullptr && mageNpc != nullptr);
   if(armedNpc == nullptr || mageNpc == nullptr)
     return;
+  (void)armedNpc->mutableHandle();
 
   uint32_t mobIdx = 0;
   while(world.mobsiById(mobIdx) != nullptr)
@@ -2920,14 +2921,14 @@ void testEndToEndGameSessionParity(Gothic& gothic, const TestSymbols& syms) {
       CHECK(rh->isPlayer());
       CHECK(rh->attribute(ATR_STRENGTH) < 250);
       rh->addItem(syms.hvy, 1);
-      rh->handle().attribute[ATR_STRENGTH] = 260;
+      rh->mutableHandle().attribute[ATR_STRENGTH] = 260;
       rh->useItem(syms.hvy, Item::NSLOT, false);
       const_cast<Inventory&>(rh->inventory()).switchActiveWeapon(*rh, 1);
       CHECK(rh->currentMeleeWeapon() != nullptr);
       CHECK(rh->currentMeleeWeapon()->clsId() == syms.hvy);
       CHECK(rh->activeWeapon() == rh->currentMeleeWeapon());
       CHECK(rh->handle().damage[DamageType::EDGE] > 0);
-      rh->handle().attribute[ATR_STRENGTH] = 10;
+      rh->mutableHandle().attribute[ATR_STRENGTH] = 10;
       CHECK(rh->attribute(ATR_STRENGTH) < 250);
       const_cast<Inventory&>(rh->inventory()).invalidateCond(*rh);
       CHECK(rh->currentMeleeWeapon() == nullptr);

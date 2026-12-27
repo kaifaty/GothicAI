@@ -212,7 +212,7 @@ void SocietyProjection::selectPilot(World& world) {
   for(uint32_t i=0; i<world.npcCount(); ++i) {
     const auto* npc = world.npcById(i);
     const auto found = actorByCreation.find(npc->creationSeq());
-    const auto type = npc->handlePtr()->type;
+    const auto type = npc->handle().type;
     if(found==actorByCreation.end() || !data.npcs.person[found->second] || !npc->isHuman() || npc->isDead() ||
        (type!=NpcType::AMBIENT && !(multiple && type==NpcType::MAIN)))
       continue;
@@ -518,7 +518,7 @@ void SocietyProjection::schedule(uint32_t actor, uint64_t now) {
   const auto& activity = *npc.activityEvents.activity;
   const auto* point = activity.point;
   auto next = npc.aiState.loopNextTime;
-  if(point!=nullptr && point->timed() && npc.handlePtr()->aivar[19]==point->poseStage) {
+  if(point!=nullptr && point->timed() && npc.aivar(19)==point->poseStage) {
     auto gesture = npc.aiState.sTime + uint64_t(point->timerSeconds+1)*1000;
     if(point->form!=ActivityDefinitions::PointActivity::Form::Guard)
       gesture = std::max(gesture,npc.aiState.loopNextTime);

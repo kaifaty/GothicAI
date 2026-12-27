@@ -141,7 +141,7 @@ void Npc::traceVisibilityDiagnostic(std::string_view sourcePhase, bool force) no
     const auto eye=visual.mapHeadBone();
     const auto& other=*currentTarget;
     const auto view=visual.viewDirection();
-    const auto range=float(hnpc->senses_range);
+    const auto range=float(sensesRange());
     const auto threshold=std::cos(100*M_PI/180.0);
     struct Ray final {
       Vec3 point={}, hitPoint={}, hitNormal={};
@@ -172,7 +172,7 @@ void Npc::traceVisibilityDiagnostic(std::string_view sourcePhase, bool force) no
     const bool hasHead=skeleton!=nullptr && skeleton->BIP01_HEAD!=size_t(-1);
     const auto head=hasHead ? inspect(other.visual.mapHeadBone()) : Ray{};
     const bool actual=canSeeNpc(other,false);
-    const bool sense=(hnpc->senses & int32_t(SensesBit::SENSE_SEE))!=0;
+    const bool sense=(senses() & int32_t(SensesBit::SENSE_SEE))!=0;
     const bool targetTerminal=other.isDown() || other.attribute(ATR_HITPOINTS)<=0;
     const auto control=BodyController::snapshot(*this);
     const auto animation=animNames();

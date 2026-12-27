@@ -1478,7 +1478,7 @@ void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& p
 
   //NOTE: in vanilla "passive perceptions" are ignoring INpc::senses
   if((msg.what==PERC_ASSESSENTERROOM || msg.what==PERC_ASSESSQUIETSOUND) &&
-     ((SensesBit(npc.handle().senses) & SensesBit::SENSE_HEAR)==SensesBit::SENSE_NONE)) {
+     ((SensesBit(npc.senses()) & SensesBit::SENSE_HEAR)==SensesBit::SENSE_NONE)) {
     //return;
     }
 
@@ -1517,7 +1517,7 @@ void WorldObjects::resetPositionToTA() {
   const bool keepBodies = Settings::physicsFlags().bodyTraces;
   std::vector<std::unique_ptr<Npc>> retired;
   for(auto& i:npcInvalid) {
-    if(i->handlePtr().use_count()<=1) {
+    if(!i->hasExternalRecordRefs()) {
       unregisterNpcEntity(*i);
       npcRemoved.push_back(std::move(i));
       }

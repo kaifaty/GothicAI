@@ -1132,7 +1132,7 @@ void Npc::consumeMeleeContacts() {
       }
     const int partyMember = 15;
     const bool sameParty = owner.rules().isFriendlyFire(*this,*target) ||
-                           (handle().aivar[partyMember]!=0 && target->handle().aivar[partyMember]!=0);
+                           (aivar(partyMember)!=0 && target->aivar(partyMember)!=0);
     if(skipMeleeAlly(isPlayer(),target==currentTarget,guild()==target->guild(),sameParty,isEnemy(*target))) {
       entry.result = "ally_skipped";
       if(swing.outcome=="miss")

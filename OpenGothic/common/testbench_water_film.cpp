@@ -278,7 +278,8 @@ void waterFilmSetup(WaterFilmContext ctx,World& world,Npc& player,std::string_vi
     arenaAbort("water film caster needs a clear supported dry lane");return;
     }
   player.setPosition(caster);player.setDirection(direction);player.updateTransform();
-  player.handle().attribute[ATR_MANA]=player.handle().attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
+  auto& ph=player.mutableHandle();
+  ph.attribute[ATR_MANA]=ph.attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
   for(uint32_t id=0;id<world.npcCount();++id)
     if(auto* npc=world.npcById(id);npc && npc!=&player && (npc->position()-lip).length()<2500.f) {
       npc->clearAiQueue();npc->clearState(false);npc->stopWalking();npc->setExternalControl(true);
@@ -287,7 +288,8 @@ void waterFilmSetup(WaterFilmContext ctx,World& world,Npc& player,std::string_vi
     if(!waterBodiesAdd(ctx.water,ctx.waterContext,world,player,scene=="skeleton"?"SKELETON":"BAU_904_BAUER",std::string(scene),lip,false))return;
     auto* target=ctx.water.actors.back().npc;
     if(scene=="fireball") {target->setPosition(spellTarget);target->updateTransform();}
-    target->handle().attribute[ATR_HITPOINTS]=target->handle().attribute[ATR_HITPOINTSMAX]=50000;
+    auto& th=target->mutableHandle();
+    th.attribute[ATR_HITPOINTS]=th.attribute[ATR_HITPOINTSMAX]=50000;
     ctx.movables.spellActors.push_back({target,"water_target"});
     }
   if(scene=="fireball") {

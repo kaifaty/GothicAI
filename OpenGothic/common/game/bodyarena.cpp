@@ -205,7 +205,7 @@ void BodyArena::setup(World& world, Npc& player) {
     npc->clearInventory();
     npc->addItem(*weapon,1); npc->useItem(*weapon,Item::NSLOT,true);
     npc->addItem(*armor,1); npc->useItem(*armor,Item::NSLOT,true);
-    auto& handle=npc->handle();
+    auto& handle=npc->mutableHandle();
     handle.flags=NpcFlag(uint32_t(handle.flags)&~uint32_t(NpcFlag::IMMORTAL));
     handle.attribute[ATR_HITPOINTS]=handle.attribute[ATR_HITPOINTSMAX]=s.config.loadFixture ? 3000 : 300;
     handle.attribute[ATR_STRENGTH]=handle.attribute[ATR_DEXTERITY]=60;
@@ -222,7 +222,7 @@ void BodyArena::setup(World& world, Npc& player) {
     // runtime command counterpart: subsequent motion, defence and damage use the normal executor.
     const_cast<Pose&>(npc->visual.pose()).stopAllAnim();
     npc->visual.setToFightMode(twoHanded ? WeaponState::W2H : WeaponState::W1H);
-    npc->invent.switchActiveWeapon(*npc,1); npc->hnpc->weapon=twoHanded ? 4 : 3; npc->updateWeaponSkeleton();
+    npc->invent.switchActiveWeapon(*npc,1); npc->setWeaponFlags(twoHanded ? 4 : 3); npc->updateWeaponSkeleton();
     npc->waitTime=npc->aniWaitTime=npc->faiWaitTime=npc->outWaitTime=0;
     npc->clearFightAlgoTarget(); npc->setAnimRotate(0); npc->setAnim(Npc::Anim::Idle);
     npc->setPosition(positions[role^s.config.side]);

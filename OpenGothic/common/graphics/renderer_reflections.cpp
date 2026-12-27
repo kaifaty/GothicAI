@@ -53,7 +53,8 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
                       {gbufNormal,  Vec4(0,0,0,0),     Tempest::Preserve}},
                      {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("GWater");
-  view.drawWater(cmd);
+  if(benchWaterSolver<2) // the solver's own surface stands in for it
+    view.drawWater(cmd);
   }
 
 void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {

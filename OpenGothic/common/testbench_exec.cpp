@@ -324,7 +324,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   else dispatched=false;
   if(dispatched) return;
   dispatched=true;
-  if((c=="teleport" || c=="world" || c=="world-check" || c=="perf" || c=="streaming" || c=="deterministic") && worldCommand(worldContext(),line,a,w,pl,ctrl)) return;
+  if((c=="teleport" || c=="world" || c=="world-check" || c=="perf" || c=="solver" || c=="streaming" || c=="deterministic") && worldCommand(worldContext(),line,a,w,pl,ctrl)) return;
   else if((c=="wait" || c=="waitarrive" || c=="say" || c=="log" || c=="label" || c=="goto" || c=="route" || c=="walkto" || c=="near" || c=="approach" || c=="walkmode" || c=="face" || c=="turn" || c=="wheel" || c=="press" || c=="release" || c=="tap" || c=="hold") && controlCommand(controlContext(),line,a,w,pl,ctrl)) return;
   else if(cameraCommand(cameraContext(),line,a,w,pl,ctrl)) return;
   else if(overlayCommand(overlayContext(),a)) return;
