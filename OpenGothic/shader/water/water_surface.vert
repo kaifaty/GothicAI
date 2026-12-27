@@ -97,7 +97,7 @@ void main() {
     float high = here.x, low = here.x;
     for(int z=-1; z<=1; ++z)
       for(int x=-1; x<=1; ++x) {
-        const float n = heightWave(p+ivec2(x,z)).x;
+        const float n = heightWave(p+ivec2(x,z)*stride).x;
         if(n>SurfaceWaterY) {
           high = max(high, n);
           low  = min(low,  n);

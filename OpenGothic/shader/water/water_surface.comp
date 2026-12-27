@@ -52,6 +52,14 @@ ivec4 boundsOf(ivec2 t) {
   return r;
   }
 
+// Water that falls keeps its edge sharp, so its triangles stay at most two cells wide.
+uint densityOf(ivec2 t, bool falls) {
+  const vec2  corner = (vec2(push.origin + EdgeCells + t*TileCells)+0.5)*(SurfaceCellCm*0.01);
+  const vec2  d      = max(max(corner-push.focus, push.focus-corner-float(TileCells)*SurfaceCellCm*0.01), vec2(0.0));
+  const float away   = max(d.x, d.y);
+  return away>=FourM.y && !falls ? 2u : away>=TwoM.y ? 1u : 0u;
+  }
+
 void main() {
   const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
   if(any(greaterThanEqual(t, ivec2(TileCount))))
@@ -68,17 +76,17 @@ void main() {
     if(dot(scene.frustrum[i], vec4(centre,1.0)) < -dot(abs(scene.frustrum[i].xyz), half3))
       return;
 
-  const vec2  away2 = max(max(corner - push.focus*100.0, push.focus*100.0 - corner - side), vec2(0.0));
-  const float away  = max(away2.x, away2.y)*0.01;
-  uint density = away>=FourM.y ? 2u : away>=TwoM.y ? 1u : 0u;
-  uint tile    = uint(t.x) | (uint(t.y)<<8);
-  if(b.w!=0) {
-    density = 0u;
-    tile   |= TileFall;
+  const bool falls   = b.w!=0;
+  const uint density = densityOf(t, falls);
+  uint tile = uint(t.x) | (uint(t.y)<<8);
+  if(falls) {
+    tile |= TileFall;
     const ivec2 to[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
-    for(int i=0; i<4; ++i)
-      if(boundsOf(t+to[i]).w==0)
+    for(int i=0; i<4; ++i) {
+      const bool next = boundsOf(t+to[i]).w!=0;
+      if(!next || densityOf(t+to[i], next)!=density)
         tile |= 1u<<(TileEdge+i);
+      }
     }
   const uint at = atomicAdd(draws[density].instanceCount, 1u);
   tiles[density*uint(TileCount*TileCount) + at] = tile;
