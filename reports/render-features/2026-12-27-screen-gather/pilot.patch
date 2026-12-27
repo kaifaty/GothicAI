@@ -1,0 +1,214 @@
+diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+index 9eaafd1b8..99fba9c09 100644
+--- a/OpenGothic/common/graphics/renderer.cpp
++++ b/OpenGothic/common/graphics/renderer.cpp
+@@ -1035,8 +1035,29 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
+-  drawAmbient(cmd, wview);
+-  drawLights(cmd, wview);
++  if(gi.halfPreparedThisFrame && canUseHalfResGiAmbient()) {
++    // All direct contributions are available now. Sample them before adding any ambient.
++    drawLights(cmd, wview);
++    cmd.setFramebuffer({});
++    cmd.setDebugMarker("GI-ScreenGather");
++    const Size grid((zbuffer.w()+3)/4, (zbuffer.h()+3)/4);
++    auto& gather = usesImage2d(gi.screenGather, TextureFormat::RGBA16F, grid);
++    cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
++    cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
++    cmd.setBinding(2, activeGbufNormal(), Sampler::nearest());
++    cmd.setBinding(3, zbuffer, Sampler::nearest());
++    cmd.setBinding(4, gi.halfDiffSky, Sampler::nearest());
++    cmd.setBinding(5, sceneLinear, Sampler::nearest());
++    cmd.setBinding(6, gather);
++    cmd.setBinding(7, gi.halfDepth, Sampler::nearest());
++    cmd.setPipeline(shaders.probeScreen);
++    cmd.dispatchThreads(grid);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    } else {
++    drawAmbient(cmd, wview);
++    drawLights(cmd, wview);
++    }
+   drawSky(cmd, wview);
+   drawLightTreeDbg(sceneLinear, cmd, wview);
+   frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear);
+diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+index 6067fdcd6..78850deea 100644
+--- a/OpenGothic/common/graphics/renderer.h
++++ b/OpenGothic/common/graphics/renderer.h
+@@ -629,6 +629,7 @@ class Renderer final {
+       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
+       Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
+       bool                      statsWritten[Resources::MaxFramesInFlight] = {};
++      Tempest::StorageImage     screenGather;
+       Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+       Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+       Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+diff --git a/OpenGothic/common/graphics/renderer_gi.cpp b/OpenGothic/common/graphics/renderer_gi.cpp
+index 08d274307..9f69c819f 100644
+--- a/OpenGothic/common/graphics/renderer_gi.cpp
++++ b/OpenGothic/common/graphics/renderer_gi.cpp
+@@ -984,6 +984,7 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+     const bool useHalf = gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
++      cmd.setBinding(10, gi.screenGather, Sampler::nearest());
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+diff --git a/OpenGothic/common/graphics/renderer_scale.cpp b/OpenGothic/common/graphics/renderer_scale.cpp
+index d49b2a58c..f2ba331bf 100644
+--- a/OpenGothic/common/graphics/renderer_scale.cpp
++++ b/OpenGothic/common/graphics/renderer_scale.cpp
+@@ -89,6 +89,7 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
+   boughHiZDiag.valid = false;
+   sky.cloudValid     = false;
+   gi.halfPreparedThisFrame = false;
++  Resources::recycle(std::move(gi.screenGather));
+   Resources::recycle(std::move(gi.halfDiffSky));
+   Resources::recycle(std::move(gi.halfFolCrown));
+   Resources::recycle(std::move(gi.halfDepth));
+diff --git a/OpenGothic/common/graphics/shaders.h b/OpenGothic/common/graphics/shaders.h
+index 53f68bc23..7b5a0264a 100644
+--- a/OpenGothic/common/graphics/shaders.h
++++ b/OpenGothic/common/graphics/shaders.h
+@@ -58,7 +58,7 @@ class Shaders {
+     Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
+     Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet, lightsVsmStochasticWet;
+     Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
+-    Tempest::ComputePipeline probeAmbientHalf, probeAmbientHalfWet;
++    Tempest::ComputePipeline probeScreen, probeAmbientHalf, probeAmbientHalfWet;
+     Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
+     // Deferred rain wetness & puddle G-buffer pass (Stage 3)
+     Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
+diff --git a/OpenGothic/common/graphics/shaders_vsm_gi.cpp b/OpenGothic/common/graphics/shaders_vsm_gi.cpp
+index eafa52817..07ba12d69 100644
+--- a/OpenGothic/common/graphics/shaders_vsm_gi.cpp
++++ b/OpenGothic/common/graphics/shaders_vsm_gi.cpp
+@@ -62,6 +62,7 @@ void Shaders::compileGiAndLightsTreeShaders() {
+       fs = device.shader(sh.data,sh.len);
+       probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
+       }
++    probeScreen       = computeShader("probe_screen.comp.sprv");
+     probeAmbientHalf  = computeShader(string_frm("probe_ambient_half",  materialMaps, ".comp.sprv"));
+     probeAmbientApply = ambientLightShader(string_frm("probe_ambient_apply", materialMaps));
+     if(!opts.doMaterialMaps) {
+diff --git a/OpenGothic/shader/CMakeLists.txt b/OpenGothic/shader/CMakeLists.txt
+index 785e44bbe..fc7e5c41f 100644
+--- a/OpenGothic/shader/CMakeLists.txt
++++ b/OpenGothic/shader/CMakeLists.txt
+@@ -819,6 +819,7 @@ add_shader(probe_lighting_ordered_orm.comp lighting/rt/probe_lighting.comp -DMAT
+ add_shader(probe_ambient.vert        triangle.vert)
+ add_shader(probe_ambient.frag        lighting/rt/probe_ambient.frag --target-env vulkan1.1)
+ add_shader(probe_ambient_orm.frag     lighting/rt/probe_ambient.frag -DMATERIAL_MAPS --target-env vulkan1.1)
++add_shader(probe_screen.comp           lighting/rt/probe_screen.comp --target-env vulkan1.1)
+ add_shader(probe_ambient_half.comp     lighting/rt/probe_ambient_half.comp --target-env vulkan1.1)
+ add_shader(probe_ambient_half_orm.comp lighting/rt/probe_ambient_half.comp -DMATERIAL_MAPS --target-env vulkan1.1)
+ add_shader(probe_ambient_apply.frag     lighting/rt/probe_ambient_apply.frag --target-env vulkan1.1)
+diff --git a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..0f70c6049 100644
+--- a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
++++ b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+@@ -26,6 +26,7 @@ layout(binding  = 4) uniform sampler2D  depth;
+ layout(binding  = 5) uniform sampler2D  halfDiffSky;
+ layout(binding  = 6) uniform sampler2D  halfDepth;
+ layout(binding  = 7) uniform usampler2D halfNormal;
++layout(binding = 10) uniform sampler2D screenGather;
+ #if defined(MATERIAL_MAPS)
+ layout(binding  = 8) uniform sampler2D  halfFolCrown;
+ layout(binding  = 9) uniform sampler2D  probesLighting;
+@@ -159,6 +160,15 @@ void main() {
+
+   vec3 color = linear;
+   color *= ambient * ao;
++  vec4 local = texelFetch(screenGather,fragCoord/4,0);
++  if(local.a>0.0) {
++    ivec2 p = min((fragCoord/4)*4+2,fullSize-1);
++    float z0 = linearDepth(texelFetch(depth,p,0).r,scene.clipInfo);
++    if(abs(z0-linZ)<min(3.0,0.01*linZ) && dot(normalFetch(gbufNormal,p),norm)>0.92) {
++      vec3 incoming = min(local.rgb/probeStoreScale,4.0*ambient*local.a);
++      color = linear * (ambient*ao*(1.0-local.a) + incoming);
++      }
++    }
+ #if defined(MATERIAL_MAPS)
+   if(orm.a > 0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
+diff --git a/OpenGothic/shader/lighting/rt/probe_screen.comp b/OpenGothic/shader/lighting/rt/probe_screen.comp
+new file mode 100644
+index 000000000..f1e65440b
+--- /dev/null
++++ b/OpenGothic/shader/lighting/rt/probe_screen.comp
+@@ -0,0 +1,71 @@
++#version 460
++
++#extension GL_ARB_separate_shader_objects : enable
++#extension GL_GOOGLE_include_directive    : enable
++#extension GL_EXT_control_flow_attributes : enable
++
++#include "lighting/rt/probe_common.glsl"
++#include "lighting/tonemapping.glsl"
++#include "lighting/purkinje_shift.glsl"
++#include "scene.glsl"
++#include "common.glsl"
++#include "lighting/material_brdf.glsl"
++
++layout(local_size_x=8, local_size_y=8) in;
++layout(binding=0, std140) uniform UboScene { SceneDesc scene; };
++layout(binding=1) uniform sampler2D diffuse;
++layout(binding=2) uniform usampler2D normals;
++layout(binding=3) uniform sampler2D depth;
++layout(binding=4) uniform sampler2D halfDiffSky;
++layout(binding=5) uniform sampler2D directLight;
++layout(binding=6, rgba16f) writeonly uniform image2D result;
++layout(binding=7) uniform sampler2D halfDepth;
++
++vec4 traceLocal(vec3 origin, vec3 dir, ivec2 size) {
++  const float steps[8] = float[](2,4,7,11,16,23,32,45);
++  for(int j=0; j<8; ++j) {
++    vec4 clip = scene.viewProject * vec4(origin + dir * steps[j], 1);
++    if(clip.w<=0 || clip.z<0 || clip.z>=clip.w)
++      break;
++    vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
++    if(any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))
++      break;
++    ivec2 p = ivec2(uv * vec2(size));
++    float z = linearDepth(texelFetch(depth,p,0).r,scene.clipInfo);
++    float gap = linearDepth(clip.z/clip.w,scene.clipInfo) - z;
++    if(gap<0)
++      continue;
++    if(gap>min(5.0,1.0+steps[j]*0.22) || dot(normalFetch(normals,p),-dir)<0.15)
++      break;
++    float halfZ = linearDepth(texelFetch(halfDepth,p/2,0).r,scene.clipInfo);
++    if(abs(halfZ-z)>2.0)
++      break;
++    vec3 albedo = textureAlbedo(texelFetch(diffuse,p,0).rgb);
++    vec3 direct = texelFetch(directLight,p,0).rgb * (probeStoreScale / max(scene.exposure,1e-6));
++    return vec4(direct + albedo * texelFetch(halfDiffSky,p/2,0).rgb,1);
++    }
++  return vec4(0);
++  }
++
++void main() {
++  ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
++  if(any(greaterThanEqual(cell,imageSize(result))))
++    return;
++  ivec2 size = textureSize(depth,0);
++  ivec2 p = min(cell*4+2,size-1);
++  float z = texelFetch(depth,p,0).r;
++  vec4 sum = vec4(0);
++  if(z<1.0 && linearDepth(z,scene.clipInfo)<1200.0) {
++    vec4 w = scene.viewProjectInv * vec4((vec2(p)+0.5)*2.0/vec2(size)-1.0,z,1);
++    vec3 n = normalFetch(normals,p);
++    vec3 t = normalize(cross(abs(n.y)<0.95 ? vec3(0,1,0) : vec3(1,0,0),n));
++    vec3 b = cross(n,t);
++    for(int i=0; i<8; ++i) {
++      float r2 = (float(i)+0.5)/8.0;
++      float angle = float(i)*2.39996323;
++      vec3 dir = n*sqrt(1.0-r2) + sqrt(r2)*(cos(angle)*t + sin(angle)*b);
++      sum += traceLocal(w.xyz/w.w + n*0.5,dir,size);
++      }
++    }
++  imageStore(result,cell,sum/8.0);
++  }

@@ -1,0 +1,11 @@
+--- a/OpenGothic/shader/lighting/rt/probe_screen.comp
++++ b/OpenGothic/shader/lighting/rt/probe_screen.comp
+@@ -42,7 +42,7 @@
+       break;
+     vec3 albedo = textureAlbedo(texelFetch(diffuse,p,0).rgb);
+     vec3 direct = texelFetch(directLight,p,0).rgb * (probeStoreScale / max(scene.exposure,1e-6));
+-    return vec4(direct + albedo * texelFetch(halfDiffSky,p/2,0).rgb,1);
++    return vec4(direct,1);
+     }
+   return vec4(0);
+   }
