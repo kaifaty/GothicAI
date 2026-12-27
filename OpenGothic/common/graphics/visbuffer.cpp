@@ -316,6 +316,8 @@ void VisBuffer::resize(uint32_t w, uint32_t h) {
                           : (!visIdTex_.isEmpty() && (!needSw32 || (!visDepth32_.isEmpty() && !visSwId32_.isEmpty()))))
       return;
     }
+  Resources::recycle(std::move(tileCounts_));
+  Resources::recycle(std::move(tileRefs_));
   width_        = w;
   height_       = h;
   prevHiZValid_ = false;
@@ -372,6 +374,11 @@ void VisBuffer::reset() {
   for(auto& i:fineHiZ_)
     Resources::recycle(std::move(i));
   Resources::recycle(std::move(voxelSlices_));
+  Resources::recycle(std::move(largeBrickArgs_));
+  Resources::recycle(std::move(largeBrickJobs_));
+  Resources::recycle(std::move(tileCounts_));
+  Resources::recycle(std::move(tileRefs_));
+  Resources::recycle(std::move(tileJobs_));
   finePrevValid_ = false;
   }
 
@@ -524,9 +531,25 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     return;
   static const uint32_t wanted = uint32_t(std::clamp(envOrIniFloat("OPENGOTHIC_VIS_SLICES","visSlices",4.f),1.f,float(VoxelSlices)));
   const uint32_t slices = !fineActive_ || isPass2 ? 1u : wanted;
-  if(slices>1u) {
-    if(voxelSlices_.isEmpty())
-      voxelSlices_ = Resources::device().ssbo(BufferHeap::Device, Uninitialized, size_t(VoxelSlices)*3u*16u);
+  const bool splitLarge = fineActive_ && !pool.hasShootFields();
+  if(slices>1u || splitLarge) {
+    auto& device = Resources::device();
+    if(voxelSlices_.isEmpty()) {
+      voxelSlices_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(VoxelSlices)*3u*16u);
+      largeBrickArgs_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(VoxelSlices)*32u);
+      }
+    // One scratch queue shared by successive slices. Overflow stays in the normal rasterizer.
+    if(splitLarge && largeBrickJobs_.isEmpty()) {
+      largeBrickJobs_ = device.ssbo(BufferHeap::Device, Uninitialized, 1024u*64u);
+      tileJobs_ = device.ssbo(BufferHeap::Device, Uninitialized, 65536u*64u);
+      }
+    if(splitLarge && tileCounts_.isEmpty()) {
+      // One active list and up to 32 references per 8x8 tile. Larger views
+      // keep the same storage ceiling and rasterize excess references directly.
+      const size_t tiles = size_t((width_+7)/8)*((height_+7)/8);
+      tileCounts_ = device.ssbo(BufferHeap::Device, Uninitialized, ((tiles+2*VoxelSlices+3)/4)*16);
+      tileRefs_   = device.ssbo(BufferHeap::Device, Uninitialized, (tiles+std::min<size_t>(tiles,262144)*32)*4);
+      }
     struct Push { uint32_t slices, maxGroupsX, pyramidX, pyramidY; } push = {
       slices, std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x)),
       (width_+31u)/32u, (height_+31u)/32u
@@ -535,6 +558,7 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     cmd.setFramebuffer({});
     cmd.setBinding(0, indBuf);
     cmd.setBinding(1, voxelSlices_);
+    cmd.setBinding(2, largeBrickArgs_);
     cmd.setPushData(push);
     cmd.setPipeline(shaders.visVoxelSlices);
     cmd.dispatch(1u);
@@ -545,6 +569,8 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     if(fineActive_ && !isPass2)
       buildFineHiZ(cmd, zbuffer, slices>1u ? slice : VoxelSlices);
     cmd.setDebugMarker(isPass2 ? "VisBuffer-Voxel-P2" : "VisBuffer-Voxel");
+    if(splitLarge && slice==0u)
+      clearBuffer(cmd, tileCounts_);
     cmd.setFramebuffer({});
     cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
     cmd.setBinding(1,  *pb.visPayload);
@@ -562,6 +588,13 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
       cmd.setBinding(13, pool.voxelStatsSsbo());
     if(fineActive_)
       cmd.setBinding(14, fineHiZ_[fineCur_], Sampler::nearest(ClampMode::ClampToEdge));
+    if(splitLarge) {
+      cmd.setBinding(15, largeBrickArgs_);
+      cmd.setBinding(16, largeBrickJobs_);
+      cmd.setBinding(17, tileCounts_);
+      cmd.setBinding(18, tileRefs_);
+      cmd.setBinding(19, tileJobs_);
+      }
     struct Push { uint32_t screenW, screenH, visCap, flags; } push = {
       width_, height_, pb.visPayloadCapacity, slice | (slices<<8u)
       };
@@ -570,6 +603,14 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     if(slices>1u)
       cmd.dispatchIndirect(voxelSlices_, size_t(slice)*16u); else
       cmd.dispatchIndirect(indBuf, 208u);
+    if(splitLarge) {
+      cmd.setDebugMarker("VisBuffer-Voxel-Large");
+      cmd.setPipeline(shaders.visVoxelLarge);
+      cmd.dispatchIndirect(largeBrickArgs_, size_t(slice)*16u);
+      cmd.setDebugMarker("VisBuffer-Voxel-Tiles");
+      cmd.setPipeline(shaders.visVoxelTiles);
+      cmd.dispatchIndirect(largeBrickArgs_, size_t(slices+slice)*16u);
+      }
     }
   }
 

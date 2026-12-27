@@ -240,7 +240,9 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visSwRasterAt  = computeShader("vis_sw_raster_at64.comp.sprv");
     visVoxelRaster = computeShader(opts.voxelStats ? "vis_voxel_stats.comp.sprv" : "vis_voxel_raster64.comp.sprv");
     visVoxelFine   = computeShader(opts.voxelStats ? "vis_voxel_fine_stats.comp.sprv" : "vis_voxel_fine64.comp.sprv");
-    visVoxelFineBricks = computeShader(opts.voxelStats ? "vis_voxel_fine_stats.comp.sprv" : "vis_voxel_fine_bricks.comp.sprv");
+    visVoxelFineBricks = computeShader(opts.voxelStats ? "vis_voxel_fine_bricks_stats.comp.sprv" : "vis_voxel_fine_bricks.comp.sprv");
+    visVoxelLarge   = computeShader(opts.voxelStats ? "vis_voxel_large_stats.comp.sprv" : "vis_voxel_large.comp.sprv");
+    visVoxelTiles   = computeShader(opts.voxelStats ? "vis_voxel_tiles_stats.comp.sprv" : "vis_voxel_tiles.comp.sprv");
     visVoxelSlices  = computeShader("vis_voxel_slices.comp.sprv");
     visPyramid      = computeShader("vis_pyramid.comp.sprv");
     visPyramidUpper = computeShader("vis_pyramid_upper.comp.sprv");
