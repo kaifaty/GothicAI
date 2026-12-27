@@ -14,6 +14,7 @@
 #include "game/gamehost.h"
 #include "game/definitions/musicdefinitions.h"
 #include "world/triggers/abstracttrigger.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/objects/sound.h"
 #include "sound/soundfx.h"

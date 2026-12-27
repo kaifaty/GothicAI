@@ -7,6 +7,7 @@
 #include "graphics/effect.h"
 #include "game/gamerules.h"
 #include "utils/hotpath.h"
+#include "world/bullet.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"

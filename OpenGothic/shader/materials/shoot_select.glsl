@@ -193,7 +193,6 @@ vec4 posedContourBounds(PagedInstance inst, uint meshlet, vec4 bounds, mat4x3 ma
   }
 #endif
 
-#ifdef VSM
 mat4x3 bonePose(PagedInstance inst, uint bone) {
   if(inst.rigPoseRef!=0u) {
     const uvec4 meta = shootPoseMeta[inst.rigPoseRef-1u];
@@ -205,9 +204,9 @@ mat4x3 bonePose(PagedInstance inst, uint bone) {
   return mat4x3(1.0);
   }
 
-// The stored sphere of a voxel cluster holds the strongest wind and spans pages the cluster never reaches. Pose the
-// sphere of its cells instead (ClusterVoxels::writeRestBounds). Bricks mix the two bones with their own weights, so
-// every cell stays in the hull of the two posed spheres.
+// The stored sphere of a voxel cluster holds the strongest wind and reaches pages and pixels the cluster never does.
+// Pose the sphere of its cells instead (ClusterVoxels::writeRestBounds). Bricks mix the two bones with their own
+// weights, so every cell stays in the hull of the two posed spheres.
 vec4 posedVoxelBounds(PagedInstance inst, uint meshlet, vec4 bounds, mat4x3 mat, float pad) {
   const uint page  = ((meshlet>>10u)&0x1FFFFFu)*CLUSTER_PAGE_WORDS;
   const uint at    = page + pageWords[page+3u] + (meshlet&1023u)*16u;
@@ -224,7 +223,6 @@ vec4 posedVoxelBounds(PagedInstance inst, uint meshlet, vec4 bounds, mat4x3 mat,
   const float radius = uintBitsToFloat(pageWords[at+13u])*scale + 0.5*distance(a,b) + pad + 0.25;
   return radius<bounds.w ? vec4(0.5*(a+b),radius) : bounds;
   }
-#endif
 
 // The old cut still owns streaming and LOD. For a field there is one
 // ray-traced placement per leader, irrespective of its old triangle count.

@@ -176,7 +176,9 @@ struct DynamicWorld::Stream {
   bool installed=false,dirty=false;
   };
 
-struct DynamicWorld::BodyData {
+struct DynamicWorldTypes::BodyData {
+  using MovableVobs = DynamicWorld::MovableVobs;
+  using Stream = DynamicWorld::Stream;
   std::string key;
   MovableVobs* registry=nullptr;
   bool platform=false;
@@ -257,7 +259,7 @@ inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) {
   tracked.erase(std::remove(tracked.begin(),tracked.end(),&obj),tracked.end());
   }
 
-struct DynamicWorld::BBoxShape {
+struct DynamicWorldTypes::BBoxShape {
   std::unique_ptr<CollisionWorld::CollisionBody> body;
   };
 
@@ -292,7 +294,7 @@ struct DynamicWorld::ElementalState {
   uint64_t                                lastTickUs   = 0u;
   };
 
-struct DynamicWorld::NpcBody {
+struct DynamicWorldTypes::NpcBody {
   NpcBody(float radius, float height, bool logical):radius(radius),cylinderHeight(height),suspended(logical),logical(logical) {
     if(!logical)
       createShape();

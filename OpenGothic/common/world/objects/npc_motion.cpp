@@ -2,6 +2,7 @@
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/skeleton.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"

@@ -20,6 +20,7 @@
 #include "voblayer.h"
 #include "game/serialize.h"
 #include "graphics/objvisual.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicmesh.h"
 #include "resources.h"
 #include "graphics/voblight.h"

@@ -63,34 +63,48 @@ void MdlVisual::setShield(ItemView&& s) {
   }
 
 void MdlVisual::setAmmoItem(ItemView&& a, std::string_view bone) {
-  bind(ammunition,std::move(a),bone);
+  if(!aux && a.isEmpty() && bone.empty())
+    return;
+  bind(ensureAux().ammunition,std::move(a),bone);
+  if(aux->ammunition.isEmpty() && aux->ammunition.bone.empty() && aux->ammunition.boneId==size_t(-1))
+    pruneAuxIfUnused();
   }
 
 void MdlVisual::dropAmmo() {
-  ammunition.view.reset();
+  if(!aux)
+    return;
+  aux->ammunition.view.reset();
+  pruneAuxIfUnused();
+  }
+
+bool MdlVisual::hasAmmoShown() const {
+  return aux && !aux->ammunition.isEmpty();
   }
 
 void MdlVisual::setMagicWeapon(Effect&& spell, World& owner) {
-  if(pfx) {
-    auto n = std::move(*pfx);
-    pfx.reset();
+  if(aux && aux->pfx) {
+    auto n = std::move(*aux->pfx);
+    aux->pfx.reset();
     n.setLooped(false);
     n.setActive(false);
     startEffect(owner,std::move(n),0,true);
     }
 
   if(!spell.isEmpty()) {
-    pfx = std::make_unique<Effect>(std::move(spell));
-    pfx->setLooped(true);
-    pfx->setPhysicsDisable();
+    auto& a = ensureAux();
+    a.pfx = std::make_unique<Effect>(std::move(spell));
+    a.pfx->setLooped(true);
+    a.pfx->setPhysicsDisable();
     if(skeleton!=nullptr)
-      pfx->bindAttaches(*skInst,*skeleton);
+      a.pfx->bindAttaches(*skInst,*skeleton);
+    } else {
+    pruneAuxIfUnused();
     }
   }
 
 void MdlVisual::setMagicWeaponKey(World& owner, SpellFxKey key, int32_t keyLvl) {
-  if(pfx)
-    pfx->setKey(owner,key,keyLvl);
+  if(aux && aux->pfx)
+    aux->pfx->setKey(owner,key,keyLvl);
   }
 
 void MdlVisual::setSlotItem(ItemView&& itm, std::string_view bone) {
@@ -106,7 +120,8 @@ void MdlVisual::setSlotItem(ItemView&& itm, std::string_view bone) {
   if(id==head.boneId && !head.view.isEmpty())
     return;
 
-  for(auto& i:item) {
+  auto& items = ensureAux().item;
+  for(auto& i:items) {
     if(i.boneId==id) {
       if(bodyDetached)
         itm.release();
@@ -121,22 +136,33 @@ void MdlVisual::setSlotItem(ItemView&& itm, std::string_view bone) {
   if(bodyDetached)
     itm.release();
   bind(slt,std::move(itm),slt.bone);
-  item.push_back(std::move(slt));
+  items.push_back(std::move(slt));
   syncAttaches();
   }
 
 void MdlVisual::setStateItem(ItemView&& a, std::string_view bone) {
-  bind(stateItm,std::move(a),bone);
+  if(!aux && a.isEmpty() && bone.empty()) {
+    syncAttaches();
+    return;
+    }
+  bind(ensureAux().stateItm,std::move(a),bone);
+  if(aux->stateItm.isEmpty() && aux->stateItm.bone.empty() && aux->stateItm.boneId==size_t(-1))
+    pruneAuxIfUnused();
   syncAttaches();
   }
 
 void MdlVisual::clearSlotItem(std::string_view bone) {
+  if(!aux || aux->item.empty())
+    return;
   size_t id = skeleton==nullptr ? size_t(-1) : skeleton->findNode(bone);
 
-  for(size_t i=0;i<item.size();++i) {
-    if(id==size_t(-1) || item[i].boneId==id) {
-      item[i] = std::move(item.back());
-      item.pop_back();
+  auto& items = aux->item;
+  for(size_t i=0;i<items.size();++i) {
+    if(id==size_t(-1) || items[i].boneId==id) {
+      items[i] = std::move(items.back());
+      items.pop_back();
+      if(items.empty())
+        pruneAuxIfUnused();
       syncAttaches();
       return;
       }
@@ -233,6 +259,7 @@ void MdlVisual::startEffect(World& owner, Effect&& vfx, int32_t slot, bool noSlo
   vfx.setMesh(&view,bodySkin());
   vfx.setBullet(nullptr,owner);
 
+  auto& effects = ensureAux().effects;
   for(auto& i:effects) {
     if(i.id==slot && !i.noSlot) {
       i.timeUntil = timeUntil;
@@ -244,7 +271,7 @@ void MdlVisual::startEffect(World& owner, Effect&& vfx, int32_t slot, bool noSlo
       }
     }
 
-  PfxSlot slt;
+  AuxVisualState::PfxSlot slt;
   slt.id        = slot;
   slt.timeUntil = timeUntil;
   slt.noSlot    = noSlot;
@@ -256,10 +283,15 @@ void MdlVisual::startEffect(World& owner, Effect&& vfx, int32_t slot, bool noSlo
   }
 
 void MdlVisual::stopEffect(const VisualFx& vfx) {
+  if(!aux || aux->effects.empty())
+    return;
+  auto& effects = aux->effects;
   for(size_t i=0;i<effects.size();++i) {
     if(effects[i].view.is(vfx)) {
       effects[i] = std::move(effects.back());
       effects.pop_back();
+      if(effects.empty())
+        pruneAuxIfUnused();
       syncAttaches();
       return;
       }
@@ -267,10 +299,15 @@ void MdlVisual::stopEffect(const VisualFx& vfx) {
   }
 
 void MdlVisual::stopEffect(int32_t slot) {
+  if(!aux || aux->effects.empty())
+    return;
+  auto& effects = aux->effects;
   for(size_t i=0;i<effects.size();++i) {
     if(effects[i].id==slot) {
       effects[i] = std::move(effects.back());
       effects.pop_back();
+      if(effects.empty())
+        pruneAuxIfUnused();
       syncAttaches();
       return;
       }
@@ -278,27 +315,62 @@ void MdlVisual::stopEffect(int32_t slot) {
   }
 
 void MdlVisual::stopLoopedEffects() {
-  const auto end = std::remove_if(effects.begin(),effects.end(),[](const PfxSlot& i) { return i.untilStop; });
+  if(!aux || aux->effects.empty())
+    return;
+  auto& effects = aux->effects;
+  const auto end = std::remove_if(effects.begin(),effects.end(),[](const AuxVisualState::PfxSlot& i) { return i.untilStop; });
   if(end==effects.end())
     return;
   effects.erase(end,effects.end());
+  if(effects.empty())
+    pruneAuxIfUnused();
   syncAttaches();
   }
 
+void MdlVisual::setMutedPfx(std::string_view name) {
+  if(name.empty()) {
+    if(aux) {
+      aux->muted = {};
+      pruneAuxIfUnused();
+      }
+    return;
+    }
+  ensureAux().muted = name;
+  }
+
+std::string_view MdlVisual::mutedPfx() const {
+  return aux ? aux->muted : std::string_view{};
+  }
+
+bool MdlVisual::npcEffectUnchanged(std::string_view s, bool ghost) const {
+  const std::string_view cur = aux ? std::string_view(aux->hnpcVisualName) : std::string_view{};
+  return cur==s && hnpcFlagGhost==ghost;
+  }
+
 void MdlVisual::setNpcEffect(World& owner, Npc& npc, std::string_view s, NpcFlag flags) {
-  if(hnpcVisualName!=s) {
-    hnpcVisualName = s;
-    auto vfx = GameServices::inst().loadVisualFx(s);
-    if(vfx==nullptr) {
-      hnpcVisual.reset();
+  const std::string_view curName = aux ? std::string_view(aux->hnpcVisualName) : std::string_view{};
+  if(curName!=s) {
+    if(s.empty()) {
+      if(aux) {
+        aux->hnpcVisualName.clear();
+        aux->hnpcVisual.reset();
+        pruneAuxIfUnused();
+        }
       return;
       }
-    hnpcVisual = std::make_unique<Effect>(*vfx,owner,npc,SpellFxKey::Count);
+    auto& a = ensureAux();
+    a.hnpcVisualName = s;
+    auto vfx = GameServices::inst().loadVisualFx(s);
+    if(vfx==nullptr) {
+      a.hnpcVisual.reset();
+      return;
+      }
+    a.hnpcVisual = std::make_unique<Effect>(*vfx,owner,npc,SpellFxKey::Count);
     if(skeleton!=nullptr)
-      hnpcVisual->bindAttaches(*skInst,*skeleton);
-    hnpcVisual->setActive(true);
-    hnpcVisual->setLooped(true);
-    hnpcVisual->setMesh(&view,bodySkin());
+      a.hnpcVisual->bindAttaches(*skInst,*skeleton);
+    a.hnpcVisual->setActive(true);
+    a.hnpcVisual->setLooped(true);
+    a.hnpcVisual->setMesh(&view,bodySkin());
     }
 
   const bool nextGhost = (flags & NpcFlag::GHOST);
@@ -361,14 +433,18 @@ void MdlVisual::updateWeaponSkeleton(const Item* weapon, const Item* range) {
 
   bind(shield, st==WeaponState::W1H ? "ZS_LEFTARM" : "ZS_SHIELD");
 
-  if(pfx)
-    pfx->setActive(st==WeaponState::Mage);
+  if(aux && aux->pfx)
+    aux->pfx->setActive(st==WeaponState::Mage);
   syncAttaches();
   }
 
 void MdlVisual::setTorch(bool t, World& owner) {
   if(!t) {
-    torch.view.reset();
+    if(aux) {
+      aux->torch.view.reset();
+      aux->torch.boneId = size_t(-1);
+      pruneAuxIfUnused();
+      }
     return;
     }
   size_t torchId = owner.rules().findSymbolIndex("ItLsTorchburning");
@@ -379,6 +455,7 @@ void MdlVisual::setTorch(bool t, World& owner) {
   const auto* residency=owner.chunkResidency();
   Resources::TextureLoadScope textureLoadScope(textureOwnerKnown && textureOwnerSpatial && residency &&
       residency->textureDistance(ChunkId::fromPosition(textureOwnerPosition.x,textureOwnerPosition.z))>2);
+  auto& torch = ensureAux().torch;
   torch.view.reset(new ObjVisual());
   torch.view->setVisual(*hitem,owner,false);
   addTextureOwner(*torch.view);
@@ -392,7 +469,7 @@ void MdlVisual::setTorch(bool t, World& owner) {
   }
 
 bool MdlVisual::isUsingTorch() const {
-  return torch.view!=nullptr;
+  return aux && aux->torch.view!=nullptr;
   }
 
 
@@ -446,18 +523,23 @@ void MdlVisual::rebindAttaches(const Skeleton& to) {
     rebindAttaches(groomRig->groom,to);
     rebindAttaches(groomRig->hairV2,to);
     }
-  for(auto i:{&sword,&bow,&ammunition,&stateItm})
+  for(auto i:{&sword,&bow})
     rebindAttaches(*i,to);
-  for(auto& i:item)
-    rebindAttaches(i,to);
   for(auto& i:attach)
     rebindAttaches(i,to);
-  for(auto& i:effects)
-    i.view.bindAttaches(*skInst,to);
-  if(pfx)
-    pfx->bindAttaches(*skInst,to);
-  if(hnpcVisual)
-    hnpcVisual->bindAttaches(*skInst,to);
+  if(aux) {
+    auto& a = *aux;
+    for(auto i:{&a.ammunition,&a.stateItm})
+      rebindAttaches(*i,to);
+    for(auto& i:a.item)
+      rebindAttaches(i,to);
+    for(auto& i:a.effects)
+      i.view.bindAttaches(*skInst,to);
+    if(a.pfx)
+      a.pfx->bindAttaches(*skInst,to);
+    if(a.hnpcVisual)
+      a.hnpcVisual->bindAttaches(*skInst,to);
+    }
   if(quiverState)
     quiverState->quiv.rebind(to);
   }
@@ -493,33 +575,38 @@ void MdlVisual::syncAttaches() {
       }
     }
   // an item's effect goes with its mesh (graphics/itemview)
-  for(auto i:{&sword,&shield,&bow,&ammunition,&stateItm})
+  for(auto i:{&sword,&shield,&bow})
     syncAttaches(*i);
-  for(auto& i:item)
-    syncAttaches(i);
   for(auto& i:attach)
     syncAttaches(i);
-  for(auto& pin:stuckArrows)
-    pin.view.setObjMatrix(renderedBone(pin.bone)*pin.local);
   if(quiverState && quiverState->quiv.isShown() && quiverState->quiv.bone()<skInst->boneCount()) {
     auto& q = quiverState->quiv;
     q.sync(renderedBone(q.bone()),
            renderedBone(q.spineBone()<skInst->boneCount() ? q.spineBone() : q.bone()));
     }
-  for(auto& i:effects) {
-    i.view.setObjMatrix(pos);
-    // i.view.setTarget(targetPos);
-    }
-  if(pfx && !pfx->isEmpty())
-    pfx->setObjMatrix(pos);
-  if(hnpcVisual && !hnpcVisual->isEmpty())
-    hnpcVisual->setObjMatrix(pos);
-  if(torch.view!=nullptr) {
-    auto& pose = *skInst;
-    auto  p    = pos;
-    if(torch.boneId<pose.boneCount())
-      p = attachMatrix(torch.boneId);
-    torch.view->setObjMatrix(p);
+  if(aux) {
+    auto& a = *aux;
+    for(auto i:{&a.ammunition,&a.stateItm})
+      syncAttaches(*i);
+    for(auto& i:a.item)
+      syncAttaches(i);
+    for(auto& pin:a.stuckArrows)
+      pin.view.setObjMatrix(renderedBone(pin.bone)*pin.local);
+    for(auto& i:a.effects) {
+      i.view.setObjMatrix(pos);
+      // i.view.setTarget(targetPos);
+      }
+    if(a.pfx && !a.pfx->isEmpty())
+      a.pfx->setObjMatrix(pos);
+    if(a.hnpcVisual && !a.hnpcVisual->isEmpty())
+      a.hnpcVisual->setObjMatrix(pos);
+    if(a.torch.view!=nullptr) {
+      auto& pose = *skInst;
+      auto  p    = pos;
+      if(a.torch.boneId<pose.boneCount())
+        p = attachMatrix(a.torch.boneId);
+      a.torch.view->setObjMatrix(p);
+      }
     }
   }
 

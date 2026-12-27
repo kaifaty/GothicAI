@@ -526,20 +526,20 @@
       ],
       "status": "done",
       "source": "docs/modding.md",
-      "start": "sdk/v3/llms.txt",
+      "start": "sdk/v4/llms.txt",
       "ru": {
         "label": "Модкит",
-        "now": "SDK v3 позволяет собрать мод или самостоятельную игру. Gothic II уже использует общий загрузчик пакетов. Следующие задачи для авторов — проверка изменений до перезагрузки и совместимость обновлений с сохранениями.",
+        "now": "SDK v4 позволяет собрать мод или самостоятельную игру. Gothic II уже использует общий загрузчик пакетов. Следующие задачи для авторов — проверка изменений до перезагрузки и совместимость обновлений с сохранениями.",
         "task": "Проверить путь от пустого мода до установки",
         "check": "Создать мод по шаблону, добавить предмет и проверить его в игре. Собрать .gmod, установить в чистый профиль и сверить предмет после загрузки сохранения.",
-        "title": "Модкит и SDK v3"
+        "title": "Модкит и SDK v4"
       },
       "en": {
         "label": "Modkit",
-        "now": "SDK v3 supports mods and standalone games. Gothic II already uses the shared package loader. Proposed authoring work includes previewing changes before reload and checking updates against saves.",
+        "now": "SDK v4 supports mods and standalone games. Gothic II already uses the shared package loader. Proposed authoring work includes previewing changes before reload and checking updates against saves.",
         "task": "Verify the path from an empty mod to installation",
         "check": "Create a mod from a template, add an item and check it in the game. Build a .gmod, install it in a clean profile and check the item after loading a save.",
-        "title": "Modkit and SDK v3"
+        "title": "Modkit and SDK v4"
       }
     },
     {
@@ -550,7 +550,7 @@
       ],
       "status": "done",
       "source": "scripts/gothic_mod.py",
-      "start": "sdk/v3/schemas/index.json",
+      "start": "sdk/v4/schemas/index.json",
       "ru": {
         "label": "Инструменты",
         "now": "gothic-mod создаёт проект и проверяет JSON по схемам SDK. Для проверки исполнения нужен gothic-mod-runner.",
@@ -620,7 +620,7 @@
       ],
       "status": "done",
       "source": "OpenGothic/common/modkit/contentregistry.h",
-      "start": "sdk/v3/schemas/index.json",
+      "start": "sdk/v4/schemas/index.json",
       "ru": {
         "label": "Данные и патчи",
         "now": "Реестр собирает записи из data, затем применяет правки из patches с учётом зависимостей между модами.",
@@ -732,7 +732,7 @@
       ],
       "status": "done",
       "source": "OpenGothic/common/modkit/modhost.cpp",
-      "start": "sdk/v3/api.md",
+      "start": "sdk/v4/api.md",
       "ru": {
         "label": "Скрипты Luau",
         "now": "ModHost запускает изолированные скрипты. Обработчики реагируют на события, изменения мира проходят через транзакции.",
@@ -799,7 +799,7 @@
         "mod-luau"
       ],
       "status": "done",
-      "source": "sdk/v3/api.md",
+      "source": "sdk/v4/api.md",
       "start": "mods/examples/ashvale_demo/scripts/main.luau",
       "ru": {
         "label": "События миров",
@@ -1013,7 +1013,7 @@
         "quest-transfer"
       ],
       "status": "planned",
-      "source": "sdk/v3/api.md",
+      "source": "sdk/v4/api.md",
       "start": "OpenGothic/common/game/gamesession.cpp",
       "ru": {
         "label": "События в пути",

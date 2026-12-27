@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dynamicworld.h"
+#include "dynamicworldtypes.h"
 
 class Pose;
 class ProtoMesh;
@@ -26,7 +26,7 @@ class PhysicMesh final {
   private:
     void   implSetObjMatrix(const Tempest::Matrix4x4& mt, const Tempest::Matrix4x4* tr);
 
-    std::vector<DynamicWorld::Item> sub;
+    std::vector<DynamicWorldTypes::Item> sub;
     const ProtoMesh*                ani=nullptr;
     const Skeleton*                 skeleton=nullptr;
     const AttachBinder*             binder=nullptr;

@@ -8,11 +8,17 @@
 #include "game/serialize.h"
 #include "game/physicssave.h"
 #include "gothic.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
 #include "resources.h"
+#include "world/entitysimulation.h"
+#include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
 #include "worldchunks.h"
+#include "worlddata.h"
+#include "worldentities.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
@@ -25,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,9 +45,36 @@ namespace fs = std::filesystem;
 struct WorldPlacedItemsLoadContract final {
   using PlacedItemsLoadProbe = WorldObjects::PlacedItemsLoadProbe;
   using PlacedItem           = WorldObjects::PlacedItem;
+  using BindComponentsProbe  = World::BindComponentsProbe;
+  using BspTreeState         = World::BspTreeState;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
+
+  static BindComponentsProbe* bindComponentsProbe(const World& w) noexcept {
+    return w.bindComponentsProbe;
+    }
+  static void setBindComponentsProbe(const World& w, BindComponentsProbe* probe) noexcept {
+    w.bindComponentsProbe = probe;
+    }
+
+  static bool bindComponentsBypass(const World& w) noexcept {
+    return w.bindComponentsBypass;
+    }
+  static void setBindComponentsBypass(const World& w, bool bypass) noexcept {
+    w.bindComponentsBypass = bypass;
+    }
+
+  static void bindComponents(World& w, Serialize* saved) {
+    w.bindComponents(saved);
+    }
+
+  static BspTreeState& bsp(World& w) noexcept { return w.bsp; }
+  static const BspTreeState& bsp(const World& w) noexcept { return w.bsp; }
+  static void buildBspSectorLookup(World& w) { w.buildBspSectorLookup(); }
+  static std::string_view roomAt(World& w, const asset::BspNode& node) {
+    return w.roomAt(node);
+    }
 
   static std::vector<PlacedItem>& placedItems(WorldObjects& wo) noexcept {
     return wo.placedItems;
@@ -153,6 +187,60 @@ struct PlacedItemsLoadBypassGuard final {
   PlacedItemsLoadBypassGuard(const PlacedItemsLoadBypassGuard&)            = delete;
   PlacedItemsLoadBypassGuard& operator=(const PlacedItemsLoadBypassGuard&) = delete;
   };
+
+struct BindComponentsProbeGuard final {
+  const World&                                       world;
+  WorldPlacedItemsLoadContract::BindComponentsProbe  probe;
+
+  explicit BindComponentsProbeGuard(const World& w) noexcept : world(w) {
+    WorldPlacedItemsLoadContract::setBindComponentsProbe(world, &probe);
+    }
+  ~BindComponentsProbeGuard() noexcept {
+    WorldPlacedItemsLoadContract::setBindComponentsProbe(world, nullptr);
+    }
+  BindComponentsProbeGuard(const BindComponentsProbeGuard&)            = delete;
+  BindComponentsProbeGuard& operator=(const BindComponentsProbeGuard&) = delete;
+  };
+
+struct BindComponentsBypassGuard final {
+  const World& world;
+  bool         prev = false;
+
+  BindComponentsBypassGuard(const World& w, bool bypass) noexcept
+    : world(w), prev(WorldPlacedItemsLoadContract::bindComponentsBypass(w)) {
+    WorldPlacedItemsLoadContract::setBindComponentsBypass(world, bypass);
+    }
+  ~BindComponentsBypassGuard() noexcept {
+    WorldPlacedItemsLoadContract::setBindComponentsBypass(world, prev);
+    }
+  BindComponentsBypassGuard(const BindComponentsBypassGuard&)            = delete;
+  BindComponentsBypassGuard& operator=(const BindComponentsBypassGuard&) = delete;
+  };
+
+struct BspTreeStateGuard final {
+  World&                                     world;
+  WorldPlacedItemsLoadContract::BspTreeState saved;
+
+  explicit BspTreeStateGuard(World& w)
+    : world(w), saved(std::move(WorldPlacedItemsLoadContract::bsp(w))) {
+    }
+  ~BspTreeStateGuard() {
+    WorldPlacedItemsLoadContract::bsp(world) = std::move(saved);
+    }
+  BspTreeStateGuard(const BspTreeStateGuard&)            = delete;
+  BspTreeStateGuard& operator=(const BspTreeStateGuard&) = delete;
+  };
+
+void writeTextFile(const fs::path& path, std::string_view content) {
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if(!out)
+    throw std::runtime_error("cannot open file for write: " + path.string());
+  out.write(content.data(), static_cast<std::streamsize>(content.size()));
+  if(!out)
+    throw std::runtime_error("failed writing file: " + path.string());
+  }
 
 asset::WorldMesh buildMeadowMesh() {
   asset::WorldMesh mesh;
@@ -1092,6 +1180,945 @@ void testZeroLingeringState(Gothic& gothic) {
   const auto& wo = WorldPlacedItemsLoadContract::wobj(*world);
   CHECK(!WorldPlacedItemsLoadContract::placedItemsLoadBypass(wo));
   CHECK(WorldPlacedItemsLoadContract::placedItemsLoadProbe(wo) == nullptr);
+  CHECK(!WorldPlacedItemsLoadContract::bindComponentsBypass(*world));
+  CHECK(WorldPlacedItemsLoadContract::bindComponentsProbe(*world) == nullptr);
+  }
+
+// ---------------------------------------------------------------------------
+// 9. World::bindComponents O(K + M + P) contract, parity, edge cases & bench
+// ---------------------------------------------------------------------------
+
+constexpr size_t kBindBenchMobCount          = 2000u;
+constexpr size_t kBindBenchUniqueMobCount    = 1998u;
+constexpr size_t kBindBenchPickupCount       = 2000u;
+constexpr size_t kBindBenchUniquePickupCount = 1998u;
+constexpr size_t kBindBenchOtherCount        = 200u;
+constexpr size_t kBindBenchMobBindings       = 400u;
+constexpr size_t kBindBenchPickupBindings    = 400u;
+constexpr size_t kBindBenchOtherBindings     = 200u;
+constexpr size_t kBindBenchTotalBindings     = kBindBenchMobBindings + kBindBenchPickupBindings + kBindBenchOtherBindings;
+constexpr uint32_t kBindBenchPickupBaseId    = 10000u;
+constexpr uint32_t kBindBenchDupNullPickupId = 19998u;
+constexpr uint32_t kBindBenchNullPickupId    = 19999u;
+
+std::string bindBenchMobKey(size_t idx) {
+  return WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", "mob_" + std::to_string(idx)).path;
+  }
+
+std::string bindBenchPickupKey(uint32_t handle) {
+  return WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", std::to_string(handle)).path;
+  }
+
+std::string bindBenchOtherKey(size_t idx) {
+  return WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", "other_" + std::to_string(idx)).path;
+  }
+
+Item* placeBindBenchItem(World& world, uint32_t handle, std::string_view instance, float x, float y, float z) {
+  WorldEntities::SceneEntry row;
+  row.role      = WorldEntities::Role::Pickup;
+  row.handle    = handle;
+  row.placement = WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", std::to_string(handle));
+  row.position  = asset::Vec3{x, y, z};
+  return world.addItem(row, WorldEntities::Pickup{std::string(instance)});
+  }
+
+std::shared_ptr<WorldEntities::SceneEntry> makeBindBenchMobEntry(uint32_t handle,
+                                                                 std::string_view keyPath,
+                                                                 float x, float y, float z) {
+  auto row            = std::make_shared<WorldEntities::SceneEntry>();
+  row->handle         = handle;
+  row->placement.path = std::string(keyPath);
+  row->role           = WorldEntities::Role::Use;
+  row->use            = std::make_shared<WorldEntities::UseDetails>();
+  row->name           = "BENCH_MOB";
+  row->position       = asset::Vec3{x, y, z};
+  row->bounds         = asset::Aabb{asset::Vec3{x - 10.f, y, z - 10.f}, asset::Vec3{x + 10.f, y + 20.f, z + 10.f}};
+  row->visible        = true;
+  row->visual         = std::make_shared<asset::Visual>();
+  row->visual->type   = asset::VisualType::UNKNOWN;
+  return row;
+  }
+
+void prepareBindBenchWorld(const fs::path& gameDir) {
+  const fs::path bindbenchDir = gameDir / "content" / "worlds" / "bindbench";
+  std::error_code ec;
+  fs::remove_all(bindbenchDir, ec);
+  fs::create_directories(bindbenchDir);
+
+  auto mesh     = buildMeadowMesh();
+  mesh.name     = "BINDBENCH.ZEN";
+  const auto manifest = writeWorldChunks(mesh, WorldChunkSource{"BINDBENCH.ZEN", 0, 0}, bindbenchDir, 6400);
+  if(manifest.chunks.empty())
+    throw std::runtime_error("writeWorldChunks(BINDBENCH.ZEN) produced zero chunks");
+
+  WorldData::Data data;
+  data.source = manifest.source;
+  data.name   = "BINDBENCH.ZEN";
+  data.bbox   = mesh.bbox;
+  data.waynet = std::make_shared<asset::WayNet>();
+  {
+    auto wp        = std::make_shared<asset::WayPoint>();
+    wp->name       = "START";
+    wp->position   = asset::Vec3{0.f, 50.f, 0.f};
+    wp->direction  = asset::Vec3{0.f, 0.f, 1.f};
+    wp->free_point = true;
+    data.waynet->points.push_back(std::move(wp));
+  }
+  WorldData::write(data, bindbenchDir);
+
+  std::vector<WorldEntities::Placement> placements;
+  placements.reserve(kBindBenchUniqueMobCount + kBindBenchUniquePickupCount + kBindBenchOtherCount + 4u);
+
+  auto addInteraction = [&](std::string keyPath, float x, float z) {
+    WorldEntities::Placement pl;
+    pl.key.path      = std::move(keyPath);
+    pl.world.position = asset::Vec3{x, 50.f, z};
+    pl.bounds        = asset::Aabb{asset::Vec3{x - 10.f, 50.f, z - 10.f}, asset::Vec3{x + 10.f, 70.f, z + 10.f}};
+    WorldEntities::Interaction inter;
+    inter.name   = "BENCH_MOB";
+    inter.states = 1;
+    inter.type   = WorldEntities::Interaction::Generic;
+    pl.components.emplace_back(std::move(inter));
+    placements.push_back(std::move(pl));
+    };
+
+  for(size_t i = 0; i < kBindBenchUniqueMobCount; ++i) {
+    const float x = 100.f + float(i % 64u) * 20.f;
+    const float z = 100.f + float(i / 64u) * 20.f;
+    addInteraction(bindBenchMobKey(i), x, z);
+    }
+  addInteraction(WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", "missing_mob").path, -100.f, -100.f);
+
+  auto addPickup = [&](uint32_t handle, std::string_view inst, float x, float z) {
+    WorldEntities::Placement pl;
+    pl.key.path       = bindBenchPickupKey(handle);
+    pl.world.position = asset::Vec3{x, 50.f, z};
+    pl.bounds         = asset::Aabb{asset::Vec3{x - 5.f, 50.f, z - 5.f}, asset::Vec3{x + 5.f, 60.f, z + 5.f}};
+    WorldEntities::Pickup p;
+    p.instance = std::string(inst);
+    pl.components.emplace_back(std::move(p));
+    placements.push_back(std::move(pl));
+    };
+
+  for(size_t i = 0; i < kBindBenchUniquePickupCount; ++i) {
+    const uint32_t handle = kBindBenchPickupBaseId + static_cast<uint32_t>(i);
+    const std::string_view inst = (i % 2u == 0u) ? "empty_game:traveler_blade" : "empty_game:meadow_herb";
+    const float x = -100.f - float(i % 64u) * 20.f;
+    const float z =  100.f + float(i / 64u) * 20.f;
+    addPickup(handle, inst, x, z);
+    }
+  addPickup(kBindBenchDupNullPickupId, "empty_game:traveler_blade", -200.f, -200.f);
+  addPickup(kBindBenchNullPickupId, "empty_game:traveler_blade", -220.f, -200.f);
+  {
+    WorldEntities::Placement pl;
+    pl.key.path       = WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", "missing_pickup").path;
+    pl.world.position = asset::Vec3{-240.f, 50.f, -200.f};
+    pl.bounds         = asset::Aabb{asset::Vec3{-245.f, 50.f, -205.f}, asset::Vec3{-235.f, 60.f, -195.f}};
+    pl.components.emplace_back(WorldEntities::Pickup{"empty_game:traveler_blade"});
+    placements.push_back(std::move(pl));
+  }
+
+  for(size_t i = 0; i < kBindBenchOtherCount; ++i) {
+    WorldEntities::Placement pl;
+    pl.key.path       = bindBenchOtherKey(i);
+    pl.world.position = asset::Vec3{float(i) * 10.f, 50.f, -300.f};
+    pl.bounds         = asset::Aabb{pl.world.position, pl.world.position};
+    WorldEntities::Start st;
+    st.name      = "BINDBENCH_START_" + std::to_string(i);
+    st.freePoint = true;
+    pl.components.emplace_back(std::move(st));
+    placements.push_back(std::move(pl));
+    }
+
+  WorldEntities::Catalogue::write(bindbenchDir / "entities", manifest, std::move(placements));
+  }
+
+void populateBindBenchWorld(World& world) {
+  auto& wo = WorldPlacedItemsLoadContract::wobj(world);
+
+  // M = 2,000 Interactives (mob_0 and mob_1 each duplicated once to verify first-match precedence).
+  uint32_t nextHandle = 1u;
+  auto pushMob = [&](size_t mobIdx, float x, float z) {
+    world.addPlacement(makeBindBenchMobEntry(nextHandle++, bindBenchMobKey(mobIdx), x, 50.f, z), true);
+    };
+  pushMob(0u, 100.f, 100.f);
+  pushMob(0u, 110.f, 100.f);
+  pushMob(1u, 120.f, 100.f);
+  pushMob(1u, 130.f, 100.f);
+  for(size_t i = 2u; i < kBindBenchUniqueMobCount; ++i) {
+    const float x = 100.f + float(i % 64u) * 20.f;
+    const float z = 100.f + float(i / 64u) * 20.f;
+    pushMob(i, x, z);
+    }
+  CHECK(wo.mobsiCount() == kBindBenchMobCount);
+
+  // P = 2,000 placedItems (10000 and 10001 each duplicated once to verify first-match precedence).
+  auto pushItem = [&](size_t pickupIdx, float x, float z) {
+    const uint32_t handle = kBindBenchPickupBaseId + static_cast<uint32_t>(pickupIdx);
+    const std::string_view inst = (pickupIdx % 2u == 0u) ? "empty_game:traveler_blade" : "empty_game:meadow_herb";
+    Item* it = placeBindBenchItem(world, handle, inst, x, 50.f, z);
+    CHECK(it != nullptr);
+    };
+  pushItem(0u, -100.f, 100.f);
+  pushItem(0u, -110.f, 100.f);
+  pushItem(1u, -120.f, 100.f);
+  pushItem(1u, -130.f, 100.f);
+  for(size_t i = 2u; i < kBindBenchUniquePickupCount; ++i) {
+    const float x = -100.f - float(i % 64u) * 20.f;
+    const float z =  100.f + float(i / 64u) * 20.f;
+    pushItem(i, x, z);
+    }
+  CHECK(wo.placedItemCensus().size() == kBindBenchPickupCount);
+  }
+
+void writeStandaloneModPackage(const fs::path& modsRoot, std::string_view modId, std::string_view mainLuau) {
+  std::error_code ec;
+  fs::remove_all(modsRoot, ec);
+  const fs::path modDir = modsRoot / modId;
+  fs::create_directories(modDir / "scripts");
+  writeTextFile(modDir / "mod.json",
+                std::string(R"({"id":")") + std::string(modId) +
+                R"(","version":"1.0.0","sdk_api":"^4.0","scripts":["scripts/main.luau"]})");
+  writeTextFile(modDir / "scripts" / "main.luau", mainLuau);
+  }
+
+std::string buildBindBenchModScript() {
+  std::string script;
+  script += "local mob_placements = {}\n";
+  script += "for i = 0, " + std::to_string(kBindBenchMobBindings - 1u) + " do\n";
+  script += "  mob_placements[\"BINDBENCH.ZEN/fixture/mob_\" .. tostring(i)] = {}\n";
+  script += "end\n";
+  script += "components.define(\"bindbench_mod:mobs\", { version = 1, placements = mob_placements, events = { trigger = function(ctx) end } })\n\n";
+
+  script += "local pickup_placements = {}\n";
+  script += "for i = 0, " + std::to_string(kBindBenchPickupBindings - 1u) + " do\n";
+  script += "  pickup_placements[\"BINDBENCH.ZEN/fixture/\" .. tostring(" + std::to_string(kBindBenchPickupBaseId) + " + i)] = {}\n";
+  script += "end\n";
+  script += "components.define(\"bindbench_mod:pickups\", { version = 1, placements = pickup_placements, events = { trigger = function(ctx) end } })\n\n";
+
+  script += "local other_placements = {}\n";
+  script += "for i = 0, " + std::to_string(kBindBenchOtherBindings - 1u) + " do\n";
+  script += "  other_placements[\"BINDBENCH.ZEN/fixture/other_\" .. tostring(i)] = {}\n";
+  script += "end\n";
+  script += "components.define(\"bindbench_mod:others\", { version = 1, placements = other_placements, events = { trigger = function(ctx) end } })\n";
+  return script;
+  }
+
+std::vector<std::string> allBindBenchKeys() {
+  std::vector<std::string> keys;
+  keys.reserve(kBindBenchTotalBindings);
+  for(size_t i = 0; i < kBindBenchMobBindings; ++i)
+    keys.push_back(bindBenchMobKey(i));
+  for(size_t i = 0; i < kBindBenchPickupBindings; ++i)
+    keys.push_back(bindBenchPickupKey(kBindBenchPickupBaseId + static_cast<uint32_t>(i)));
+  for(size_t i = 0; i < kBindBenchOtherBindings; ++i)
+    keys.push_back(bindBenchOtherKey(i));
+  return keys;
+  }
+
+void loadGameAndModIntoSession(GameSession& session, const fs::path& gameDir, const fs::path& modsRoot) {
+  session.contentRegistry() = modkit::ContentRegistry{};
+  std::vector<std::string> warnings;
+  std::string              err;
+  const bool ok = session.modHost().loadGamePackage(gameDir, modsRoot, session.contentRegistry(), false, warnings, err);
+  if(!ok)
+    throw std::runtime_error("loadGamePackage failed: " + err);
+  }
+
+template<class SetupFn>
+void checkBindRejectionParity(GameSession& session,
+                              const fs::path& gameDir,
+                              const fs::path& modsRoot,
+                              const fs::path& bindbenchDir,
+                              std::string_view script,
+                              SetupFn&& setupWorld,
+                              std::string_view expectedSubstr,
+                              bool expectZeroIndexBuilds = false) {
+  writeStandaloneModPackage(modsRoot, "bindbench_mod", script);
+  loadGameAndModIntoSession(session, gameDir, modsRoot);
+
+  struct Outcome final {
+    bool                                               threw = false;
+    std::string                                        what;
+    WorldPlacedItemsLoadContract::BindComponentsProbe  probe{};
+    };
+
+  auto runOne = [&](bool bypass) -> Outcome {
+    auto w = std::make_unique<World>(session, *session.rules(), "bindbench.zen", false, [](int){});
+    w->components().openCatalogue(bindbenchDir);
+    setupWorld(*w);
+
+    Outcome out;
+    {
+      BindComponentsBypassGuard bypassGuard(*w, bypass);
+      BindComponentsProbeGuard  probeGuard(*w);
+      try {
+        WorldPlacedItemsLoadContract::bindComponents(*w, nullptr);
+        }
+      catch(const std::invalid_argument& e) {
+        out.threw = true;
+        out.what  = e.what();
+        }
+      catch(const std::exception& e) {
+        out.threw = true;
+        out.what  = std::string("<other-exception>: ") + e.what();
+        }
+      out.probe = probeGuard.probe;
+    }
+    return out;
+    };
+
+  const Outcome indexed = runOne(false);
+  const Outcome linear  = runOne(true);
+  CHECK(indexed.threw);
+  CHECK(linear.threw);
+  CHECK(indexed.what == linear.what);
+  CHECK(indexed.what.find(expectedSubstr) != std::string_view::npos);
+  if(expectZeroIndexBuilds) {
+    CHECK(indexed.probe.indexBuilds == 0);
+    CHECK(indexed.probe.searchSteps == 0);
+    }
+  }
+
+void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir, const fs::path& workRoot) {
+  prepareBindBenchWorld(gameDir);
+  const fs::path bindbenchDir = gameDir / "content" / "worlds" / "bindbench";
+  const fs::path modsRoot     = workRoot / "bindbench_mods";
+
+  // 1. K == 0 idle fast path (zero index builds on both startup and save/load).
+  {
+    auto sessionIdle = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    auto* wIdle      = sessionIdle->world();
+    CHECK(wIdle != nullptr);
+    if(wIdle == nullptr)
+      return;
+
+    wIdle->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*wIdle);
+    {
+      BindComponentsProbeGuard pg(*wIdle);
+      WorldPlacedItemsLoadContract::bindComponents(*wIdle, nullptr);
+      CHECK(pg.probe.indexBuilds == 0);
+      CHECK(pg.probe.searchSteps == 0);
+      CHECK(pg.probe.mobsiEntries == 0);
+      CHECK(pg.probe.pickupEntries == 0);
+    }
+
+    const auto& placedIdle = WorldPlacedItemsLoadContract::placedItems(WorldPlacedItemsLoadContract::wobj(*wIdle));
+    if(placedIdle.size() > 3u) {
+      if(placedIdle[1].item != nullptr)
+        wIdle->removeItem(*placedIdle[1].item);
+      if(placedIdle[3].item != nullptr)
+        wIdle->removeItem(*placedIdle[3].item);
+      }
+
+    std::vector<uint8_t> idleSaveBytes;
+    {
+      Tempest::MemWriter writer(idleSaveBytes);
+      Serialize          fout(writer);
+      Tempest::Pixmap    emptyThumb;
+      sessionIdle->save(fout, "BindBench Idle", emptyThumb);
+    }
+
+    auto wReload = std::make_unique<World>(*sessionIdle, *sessionIdle->rules(), "bindbench.zen", false, [](int){});
+    wReload->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*wReload);
+    {
+      BindComponentsProbeGuard pg(*wReload);
+      reloadWorldFromSave(*wReload, idleSaveBytes);
+      CHECK(pg.probe.indexBuilds == 0);
+      CHECK(pg.probe.searchSteps == 0);
+      CHECK(pg.probe.mobsiEntries == 0);
+      CHECK(pg.probe.pickupEntries == 0);
+    }
+  }
+
+  // 2. Negative / {}-return edge cases (std::invalid_argument parity vs bindComponentsBypass = true).
+  {
+    auto sessionNeg = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+
+    // 2a. Kind::Pickup with it->item == nullptr && !previous (must NOT push to retired; returns {} -> invalid_argument).
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_null_pickup\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/fixture/19999\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World& w) {
+        Item* it = placeBindBenchItem(w, kBindBenchNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        CHECK(it != nullptr);
+        if(it != nullptr)
+          w.removeItem(*it);
+        const auto& placed = WorldPlacedItemsLoadContract::placedItems(WorldPlacedItemsLoadContract::wobj(w));
+        CHECK(placed.size() == 1u && placed[0].item == nullptr);
+        },
+      "BINDBENCH.ZEN/fixture/19999");
+
+    // 2b. Duplicate placedItems where slot 0 has item == nullptr and slot 1 has item != nullptr (!previous).
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_dup_null_pickup\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/fixture/19998\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World& w) {
+        Item* it0 = placeBindBenchItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        Item* it1 = placeBindBenchItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 20.f, 50.f, 10.f);
+        CHECK(it0 != nullptr && it1 != nullptr);
+        if(it0 != nullptr)
+          w.removeItem(*it0);
+        const auto& placed = WorldPlacedItemsLoadContract::placedItems(WorldPlacedItemsLoadContract::wobj(w));
+        CHECK(placed.size() == 2u && placed[0].item == nullptr && placed[1].item == it1);
+        },
+      "BINDBENCH.ZEN/fixture/19998");
+
+    // 2c. Missing Kind::Interaction key (present in Catalogue, absent in wobj).
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_missing_mob\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/fixture/missing_mob\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World& w) {
+        w.addPlacement(makeBindBenchMobEntry(1u, bindBenchMobKey(0u), 100.f, 50.f, 100.f), true);
+        },
+      "BINDBENCH.ZEN/fixture/missing_mob");
+
+    // 2d. Missing Kind::Pickup key (present in Catalogue, absent in placedItems).
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_missing_pickup\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/fixture/missing_pickup\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World& w) {
+        placeBindBenchItem(w, kBindBenchPickupBaseId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        },
+      "BINDBENCH.ZEN/fixture/missing_pickup");
+
+    // 2e. Unknown key (neither in Catalogue nor in scene()).
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_unknown\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/fixture/unknown_key\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World&) {},
+      "BINDBENCH.ZEN/fixture/unknown_key",
+      true);
+
+    // 2f. Prefix-only empty-suffix key ("BINDBENCH.ZEN/").
+    checkBindRejectionParity(
+      *sessionNeg, gameDir, modsRoot, bindbenchDir,
+      "components.define(\"bindbench_mod:neg_empty_suffix\", { version = 1, "
+      "placements = { [\"BINDBENCH.ZEN/\"] = {} }, events = { trigger = function(ctx) end } })\n",
+      [](World&) {},
+      "BINDBENCH.ZEN/",
+      true);
+
+    // 2g. Empty placement key "" is rejected at mod load time by ModHost::bindComponents.
+    {
+      writeStandaloneModPackage(
+        modsRoot, "bindbench_mod",
+        "components.define(\"bindbench_mod:neg_empty\", { version = 1, "
+        "placements = { [\"\"] = {} }, events = { trigger = function(ctx) end } })\n");
+      sessionNeg->contentRegistry() = modkit::ContentRegistry{};
+      std::vector<std::string> warnings;
+      std::string              err;
+      const bool ok = sessionNeg->modHost().loadGamePackage(gameDir, modsRoot, sessionNeg->contentRegistry(),
+                                                            false, warnings, err);
+      CHECK(!ok);
+      CHECK(err.find("invalid placement key") != std::string::npos);
+    }
+  }
+
+  // 3. Positive M = 2,000, P = 2,000, K = 1,000 startup + save/load parity, retired path & scaling bench.
+  writeStandaloneModPackage(modsRoot, "bindbench_mod", buildBindBenchModScript());
+  const std::vector<std::string> keys = allBindBenchKeys();
+  CHECK(keys.size() == kBindBenchTotalBindings);
+
+  std::vector<uint8_t>                  saveBytes;
+  std::vector<modkit::EntityId>         startupIds(keys.size());
+  std::vector<modkit::EntityId>         retiredPickupIds;
+  constexpr size_t                      kRemovedCount = 20u;
+  constexpr size_t                      kRemoveStart  = 10u; // pickup handles 10010..10029 (all unique)
+
+  {
+    auto sessionSrc = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    loadGameAndModIntoSession(*sessionSrc, gameDir, modsRoot);
+    auto* wSrc = sessionSrc->world();
+    CHECK(wSrc != nullptr);
+    if(wSrc == nullptr)
+      return;
+
+    wSrc->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*wSrc);
+    WorldPlacedItemsLoadContract::bindComponents(*wSrc, nullptr);
+
+    for(size_t i = 0; i < keys.size(); ++i) {
+      startupIds[i] = wSrc->components().placed(WorldEntities::Key{keys[i]});
+      CHECK(startupIds[i].valid());
+      }
+
+    // Verify first-match precedence on duplicate mob_0 and duplicate 10000.
+    auto& woSrc = WorldPlacedItemsLoadContract::wobj(*wSrc);
+    CHECK(woSrc.mobsi(0).placementKey().path == bindBenchMobKey(0u));
+    CHECK(woSrc.mobsi(1).placementKey().path == bindBenchMobKey(0u));
+    CHECK(woSrc.mobsi(0).entityId() != woSrc.mobsi(1).entityId());
+    CHECK(startupIds[0] == woSrc.mobsi(0).entityId());
+
+    const auto& placedSrc = WorldPlacedItemsLoadContract::placedItems(woSrc);
+    CHECK(placedSrc[0].placement == bindBenchPickupKey(kBindBenchPickupBaseId));
+    CHECK(placedSrc[1].placement == bindBenchPickupKey(kBindBenchPickupBaseId));
+    CHECK(placedSrc[0].item != nullptr && placedSrc[1].item != nullptr);
+    if(placedSrc[0].item != nullptr && placedSrc[1].item != nullptr) {
+      CHECK(placedSrc[0].item->entityId() != placedSrc[1].item->entityId());
+      CHECK(startupIds[kBindBenchMobBindings] == placedSrc[0].item->entityId());
+      }
+    CHECK(placedSrc[2].placement == bindBenchPickupKey(kBindBenchPickupBaseId + 1u));
+    CHECK(placedSrc[3].placement == bindBenchPickupKey(kBindBenchPickupBaseId + 1u));
+    CHECK(placedSrc[2].item != nullptr && placedSrc[3].item != nullptr);
+    if(placedSrc[2].item != nullptr && placedSrc[3].item != nullptr) {
+      CHECK(placedSrc[2].item->entityId() != placedSrc[3].item->entityId());
+      CHECK(startupIds[kBindBenchMobBindings + 1u] == placedSrc[2].item->entityId());
+      }
+
+    // Remove the duplicate second items so savePlacedItems writes each placement key once
+    // (WorldObjects::loadPlacedItems rejects duplicate live placement keys in the save stream),
+    // while keeping duplicate entries in wReload's placedItemCensus().
+    if(placedSrc[1].item != nullptr)
+      wSrc->removeItem(*placedSrc[1].item);
+    if(placedSrc[3].item != nullptr)
+      wSrc->removeItem(*placedSrc[3].item);
+
+    // Remove 20 unique bound pickups before saving so World::load exercises it->item == nullptr && previous -> retired.
+    retiredPickupIds.reserve(kRemovedCount);
+    for(size_t idx = kRemoveStart; idx < kRemoveStart + kRemovedCount; ++idx) {
+      const size_t keyIdx = kBindBenchMobBindings + idx;
+      retiredPickupIds.push_back(startupIds[keyIdx]);
+      const std::string targetPlacement = bindBenchPickupKey(kBindBenchPickupBaseId + static_cast<uint32_t>(idx));
+      Item* targetItem = nullptr;
+      for(const auto& entry : placedSrc) {
+        if(entry.placement == targetPlacement) {
+          targetItem = entry.item;
+          break;
+          }
+        }
+      CHECK(targetItem != nullptr);
+      if(targetItem != nullptr)
+        wSrc->removeItem(*targetItem);
+      }
+
+    Tempest::MemWriter writer(saveBytes);
+    Serialize          fout(writer);
+    Tempest::Pixmap    emptyThumb;
+    sessionSrc->save(fout, "BindBench Save", emptyThumb);
+  }
+  CHECK(!saveBytes.empty());
+
+  // 3a. Startup bindComponents(nullptr) exact EntityId parity & probe scaling.
+  WorldPlacedItemsLoadContract::BindComponentsProbe startupIndexedProbe{};
+  WorldPlacedItemsLoadContract::BindComponentsProbe startupBypassProbe{};
+  {
+    auto sessionIndexed  = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    auto sessionBypassed = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    loadGameAndModIntoSession(*sessionIndexed, gameDir, modsRoot);
+    loadGameAndModIntoSession(*sessionBypassed, gameDir, modsRoot);
+    auto* wIndexed  = sessionIndexed->world();
+    auto* wBypassed = sessionBypassed->world();
+    CHECK(wIndexed != nullptr && wBypassed != nullptr);
+    if(wIndexed == nullptr || wBypassed == nullptr)
+      return;
+
+    wIndexed->components().openCatalogue(bindbenchDir);
+    wBypassed->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*wIndexed);
+    populateBindBenchWorld(*wBypassed);
+
+    {
+      BindComponentsProbeGuard pg(*wIndexed);
+      WorldPlacedItemsLoadContract::bindComponents(*wIndexed, nullptr);
+      startupIndexedProbe = pg.probe;
+    }
+    {
+      BindComponentsBypassGuard bg(*wBypassed, true);
+      BindComponentsProbeGuard  pg(*wBypassed);
+      WorldPlacedItemsLoadContract::bindComponents(*wBypassed, nullptr);
+      startupBypassProbe = pg.probe;
+    }
+
+    for(size_t i = 0; i < keys.size(); ++i) {
+      const auto idIdx = wIndexed->components().placed(WorldEntities::Key{keys[i]});
+      const auto idByp = wBypassed->components().placed(WorldEntities::Key{keys[i]});
+      CHECK(idIdx.valid());
+      CHECK(idIdx == idByp);
+      CHECK(idIdx == startupIds[i]);
+      }
+
+    auto& woIdx = WorldPlacedItemsLoadContract::wobj(*wIndexed);
+    CHECK(wIndexed->components().placed(WorldEntities::Key{keys[0]}) == woIdx.mobsi(0).entityId());
+    CHECK(wIndexed->components().placed(WorldEntities::Key{keys[0]}) != woIdx.mobsi(1).entityId());
+    const auto& placedIdx = WorldPlacedItemsLoadContract::placedItems(woIdx);
+    CHECK(placedIdx[0].item != nullptr && placedIdx[1].item != nullptr);
+    if(placedIdx[0].item != nullptr && placedIdx[1].item != nullptr) {
+      CHECK(wIndexed->components().placed(WorldEntities::Key{keys[kBindBenchMobBindings]}) == placedIdx[0].item->entityId());
+      CHECK(wIndexed->components().placed(WorldEntities::Key{keys[kBindBenchMobBindings]}) != placedIdx[1].item->entityId());
+      }
+
+    CHECK(startupIndexedProbe.indexBuilds == 2u);
+    CHECK(startupIndexedProbe.mobsiEntries == kBindBenchUniqueMobCount);
+    CHECK(startupIndexedProbe.pickupEntries == kBindBenchUniquePickupCount);
+    CHECK(startupIndexedProbe.searchSteps < startupBypassProbe.searchSteps);
+    CHECK(startupBypassProbe.indexBuilds == 0u);
+  }
+
+  auto sessionBench = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+  loadGameAndModIntoSession(*sessionBench, gameDir, modsRoot);
+
+  // 3b. Save/load World::load(fin) -> bindComponents(&fin) exact EntityId parity & retired removal.
+  WorldPlacedItemsLoadContract::BindComponentsProbe loadIndexedProbe{};
+  WorldPlacedItemsLoadContract::BindComponentsProbe loadBypassProbe{};
+  {
+    auto wIndexed  = std::make_unique<World>(*sessionBench, *sessionBench->rules(), "bindbench.zen", false, [](int){});
+    auto wBypassed = std::make_unique<World>(*sessionBench, *sessionBench->rules(), "bindbench.zen", false, [](int){});
+    wIndexed->components().openCatalogue(bindbenchDir);
+    wBypassed->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*wIndexed);
+    populateBindBenchWorld(*wBypassed);
+
+    {
+      BindComponentsProbeGuard pg(*wIndexed);
+      reloadWorldFromSave(*wIndexed, saveBytes);
+      loadIndexedProbe = pg.probe;
+    }
+    {
+      BindComponentsBypassGuard bg(*wBypassed, true);
+      BindComponentsProbeGuard  pg(*wBypassed);
+      reloadWorldFromSave(*wBypassed, saveBytes);
+      loadBypassProbe = pg.probe;
+    }
+
+    for(size_t i = 0; i < keys.size(); ++i) {
+      const auto idIdx = wIndexed->components().placed(WorldEntities::Key{keys[i]});
+      const auto idByp = wBypassed->components().placed(WorldEntities::Key{keys[i]});
+      CHECK(idIdx == idByp);
+      const bool isRemovedPickup = (i >= kBindBenchMobBindings + kRemoveStart &&
+                                    i < kBindBenchMobBindings + kRemoveStart + kRemovedCount);
+      if(isRemovedPickup) {
+        CHECK(!idIdx.valid());
+        const size_t remIdx = i - (kBindBenchMobBindings + kRemoveStart);
+        CHECK(wIndexed->components().find(retiredPickupIds[remIdx]) == nullptr);
+        CHECK(wBypassed->components().find(retiredPickupIds[remIdx]) == nullptr);
+        } else {
+        CHECK(idIdx.valid());
+        CHECK(idIdx == startupIds[i]);
+        }
+      }
+
+    CHECK(loadIndexedProbe.indexBuilds == 2u);
+    CHECK(loadIndexedProbe.mobsiEntries == kBindBenchUniqueMobCount);
+    CHECK(loadIndexedProbe.pickupEntries == kBindBenchUniquePickupCount);
+    CHECK(loadIndexedProbe.searchSteps < loadBypassProbe.searchSteps);
+    CHECK(loadBypassProbe.indexBuilds == 0u);
+  }
+
+  // 3c. Clean paired A/B/B/A timing benchmark on bindComponents(&fin) (M = 2000, P = 2000, K = 1000).
+  constexpr size_t kWarmupRounds = 2u;
+  constexpr size_t kBenchRounds  = 8u;
+
+  auto runBindSubstepOnce = [&](bool bypass) -> double {
+    auto w = std::make_unique<World>(*sessionBench, *sessionBench->rules(), "bindbench.zen", false, [](int){});
+    w->components().openCatalogue(bindbenchDir);
+    populateBindBenchWorld(*w);
+
+    Tempest::MemReader reader(saveBytes);
+    Serialize          fin(reader);
+    const auto         hdr = SaveGameHeader::load(fin, nullptr);
+    CHECK(hdr.isCompatible());
+    fin.setContext(w.get());
+    WorldPlacedItemsLoadContract::wobj(*w).load(fin);
+
+    BindComponentsBypassGuard bypassGuard(*w, bypass);
+    CHECK(WorldPlacedItemsLoadContract::bindComponentsProbe(*w) == nullptr);
+    const auto t0 = Clock::now();
+    WorldPlacedItemsLoadContract::bindComponents(*w, &fin);
+    const auto t1 = Clock::now();
+    return std::chrono::duration<double, std::micro>(t1 - t0).count();
+    };
+
+  for(size_t w = 0; w < kWarmupRounds; ++w) {
+    (void)runBindSubstepOnce(true);
+    (void)runBindSubstepOnce(false);
+    }
+
+  std::vector<double> beforeUs;
+  std::vector<double> afterUs;
+  beforeUs.reserve(kBenchRounds);
+  afterUs.reserve(kBenchRounds);
+
+  for(size_t r = 0; r < kBenchRounds; ++r) {
+    if((r & 1u) == 0u) {
+      beforeUs.push_back(runBindSubstepOnce(true));
+      afterUs.push_back(runBindSubstepOnce(false));
+      } else {
+      afterUs.push_back(runBindSubstepOnce(false));
+      beforeUs.push_back(runBindSubstepOnce(true));
+      }
+    }
+
+  const TimingStats beforeStats = summarizeTimingsUs(beforeUs);
+  const TimingStats afterStats  = summarizeTimingsUs(afterUs);
+  std::printf("BENCH bind_components M=%zu P=%zu K=%zu rounds=%zu "
+              "startup_before_steps=%llu startup_after_steps=%llu "
+              "load_before_steps=%llu load_after_steps=%llu index_builds=%llu "
+              "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+              kBindBenchMobCount, kBindBenchPickupCount, kBindBenchTotalBindings, kBenchRounds,
+              static_cast<unsigned long long>(startupBypassProbe.searchSteps),
+              static_cast<unsigned long long>(startupIndexedProbe.searchSteps),
+              static_cast<unsigned long long>(loadBypassProbe.searchSteps),
+              static_cast<unsigned long long>(loadIndexedProbe.searchSteps),
+              static_cast<unsigned long long>(loadIndexedProbe.indexBuilds),
+              beforeStats.medianUs, beforeStats.p95Us,
+              afterStats.medianUs, afterStats.p95Us);
+  std::fflush(stdout);
+  }
+
+// ---------------------------------------------------------------------------
+// 10. Synthetic BspTree sectors/leaves O(1) World::roomAt parity & benchmark
+// ---------------------------------------------------------------------------
+
+std::string_view baselineRoomAt(const WorldPlacedItemsLoadContract::BspTreeState& bsp,
+                                const asset::BspNode& node) {
+  const std::string* ret   = nullptr;
+  size_t             count = 0;
+
+  for(const auto& i : bsp.sectors) {
+    for(const auto r : i.node_indices) {
+      if(r < bsp.leaf_node_indices.size()) {
+        const size_t idx = static_cast<size_t>(bsp.leaf_node_indices[r]);
+        if(idx >= bsp.nodes.size())
+          continue;
+        if(&bsp.nodes[idx] == &node) {
+          ret = &i.name;
+          ++count;
+          }
+        }
+      }
+    }
+  if(count == 1u)
+    return *ret;
+  return "";
+  }
+
+asset::BspNode makeBspLeafNode(float minX, float minZ, float maxX, float maxZ) {
+  asset::BspNode n{};
+  n.bbox.min     = asset::Vec3{minX, -100.f, minZ};
+  n.bbox.max     = asset::Vec3{maxX,  100.f, maxZ};
+  n.front_index  = -1;
+  n.back_index   = -1;
+  n.parent_index = 0;
+  return n;
+  }
+
+void testBspRoomAtContractAndBench(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  CHECK(world != nullptr);
+  if(world == nullptr)
+    return;
+
+  BspTreeStateGuard bspGuard(*world);
+  auto&             bsp = WorldPlacedItemsLoadContract::bsp(*world);
+  const asset::BspNode foreignStackNode = makeBspLeafNode(0.f, 0.f, 10.f, 10.f);
+  const std::vector<asset::BspNode> foreignVec(4u, makeBspLeafNode(0.f, 0.f, 10.f, 10.f));
+
+  // 1. Empty nodes.
+  {
+    bsp.nodes.clear();
+    bsp.sectors.clear();
+    bsp.leaf_node_indices.clear();
+    bsp.sectorsData.clear();
+    WorldPlacedItemsLoadContract::buildBspSectorLookup(*world);
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, foreignStackNode) == "");
+    CHECK(baselineRoomAt(bsp, foreignStackNode) == "");
+    CHECK(world->roomAt(Tempest::Vec3{0.f, 0.f, 0.f}) == "");
+  }
+
+  // 2. Structured edge cases:
+  //    node 0: internal root splitting X=0
+  //    node 1: single-sector leaf -> "S_SINGLE"
+  //    node 2: unreferenced leaf (count == 0) -> ""
+  //    node 3: multi-sector shared leaf (S_SINGLE + S_SECOND, count == 2) -> ""
+  //    node 4: same-sector duplicate node_indices referencing same leaf_node_indices entry -> ""
+  //    node 5: same-sector two distinct leaf_node_indices entries pointing to node 5 -> ""
+  //    node 6: single-sector leaf belonging to sector with empty name "" -> ""
+  //    node 7: triple-referenced leaf (count == 3) -> ""
+  //    plus out-of-range sector.node_indices and out-of-range leaf_node_indices.
+  {
+    bsp.nodes.clear();
+    bsp.sectors.clear();
+    bsp.leaf_node_indices.clear();
+    bsp.sectorsData.clear();
+
+    asset::BspNode root{};
+    root.plane       = asset::Vec4{1.f, 0.f, 0.f, 0.f}; // x > 0 -> front(1), else back(2)
+    root.bbox.min    = asset::Vec3{-500.f, -100.f, -500.f};
+    root.bbox.max    = asset::Vec3{ 500.f,  100.f,  500.f};
+    root.front_index = 2;
+    root.back_index  = 1;
+    bsp.nodes.push_back(root);
+    bsp.nodes.push_back(makeBspLeafNode(-500.f, -500.f,   0.f, 500.f)); // node 1: x <= 0
+    bsp.nodes.push_back(makeBspLeafNode(   0.f, -500.f, 500.f, 500.f)); // node 2: x > 0
+    for(size_t i = 3u; i < 10u; ++i)
+      bsp.nodes.push_back(makeBspLeafNode(0.f, 0.f, 10.f, 10.f));
+
+    // leaf_node_indices:
+    //  [0] -> 1 (single)
+    //  [1] -> 3 (multi-sector)
+    //  [2] -> 4 (same-sector duplicate node_indices)
+    //  [3] -> 5 (same-sector distinct leaf entries)
+    //  [4] -> 5 (same-sector distinct leaf entries)
+    //  [5] -> 6 (empty sector name)
+    //  [6] -> 7 (triple-referenced)
+    //  [7] -> 99999 (out-of-range into bsp.nodes)
+    bsp.leaf_node_indices = {1u, 3u, 4u, 5u, 5u, 6u, 7u, 99999u};
+
+    asset::BspSector s0;
+    s0.name         = "S_SINGLE";
+    s0.node_indices = {0u, 1u, 6u, 7u, 88888u}; // includes valid, multi, oob leaf_node_indices, oob node_indices
+
+    asset::BspSector s1;
+    s1.name         = "S_SECOND";
+    s1.node_indices = {1u, 2u, 2u, 3u, 4u, 6u};
+
+    asset::BspSector s2;
+    s2.name         = ""; // empty name single-sector leaf + triple reference
+    s2.node_indices = {5u, 6u};
+
+    bsp.sectors = {s0, s1, s2};
+    bsp.sectorsData.resize(bsp.sectors.size());
+    WorldPlacedItemsLoadContract::buildBspSectorLookup(*world);
+
+    for(size_t i = 0; i < bsp.nodes.size(); ++i) {
+      const std::string_view expected = baselineRoomAt(bsp, bsp.nodes[i]);
+      const std::string_view actual   = WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[i]);
+      CHECK(actual == expected);
+      if(!expected.empty())
+        CHECK(actual.data() == expected.data());
+      }
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[1]) == "S_SINGLE");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[2]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[3]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[4]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[5]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[6]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[7]) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, foreignStackNode) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, foreignVec[1]) == "");
+    CHECK(world->roomAt(Tempest::Vec3{-50.f, 0.f, 0.f}) == "S_SINGLE");
+    CHECK(world->roomAt(Tempest::Vec3{ 50.f, 0.f, 0.f}) == "");
+  }
+
+  // 3. Large synthetic BspTree (4,096 nodes, 256 sectors) parity + paired A/B/B/A query benchmark.
+  {
+    constexpr size_t kNodeCount   = 4096u;
+    constexpr size_t kSectorCount = 256u;
+
+    bsp.nodes.assign(kNodeCount, makeBspLeafNode(-10.f, -10.f, 10.f, 10.f));
+    bsp.sectors.clear();
+    bsp.sectors.resize(kSectorCount);
+    bsp.leaf_node_indices.clear();
+    bsp.sectorsData.resize(kSectorCount);
+
+    for(size_t s = 0; s < kSectorCount; ++s)
+      bsp.sectors[s].name = "SECTOR_" + std::to_string(s);
+
+    for(size_t n = 0; n < kNodeCount; ++n) {
+      if(n % 17u == 0u)
+        continue; // unreferenced leaf (count == 0)
+
+      const uint32_t leafPos = static_cast<uint32_t>(bsp.leaf_node_indices.size());
+      bsp.leaf_node_indices.push_back(static_cast<uint64_t>(n));
+      const size_t s = n % kSectorCount;
+      bsp.sectors[s].node_indices.push_back(leafPos);
+
+      if(n % 23u == 0u) {
+        // Multi-sector shared leaf (count >= 2).
+        bsp.sectors[(s + 1u) % kSectorCount].node_indices.push_back(leafPos);
+        }
+      if(n % 31u == 0u) {
+        // Same-sector duplicate node_indices referencing the same leaf (count >= 2).
+        bsp.sectors[s].node_indices.push_back(leafPos);
+        }
+      }
+
+    // Inject out-of-range leaf_node_indices and sector.node_indices entries.
+    const uint32_t oobLeafPos = static_cast<uint32_t>(bsp.leaf_node_indices.size());
+    bsp.leaf_node_indices.push_back(static_cast<uint64_t>(kNodeCount + 123u));
+    bsp.sectors[0].node_indices.push_back(oobLeafPos);
+    bsp.sectors[1].node_indices.push_back(oobLeafPos + 77u);
+
+    WorldPlacedItemsLoadContract::buildBspSectorLookup(*world);
+
+    for(size_t n = 0; n < kNodeCount; ++n) {
+      const std::string_view expected = baselineRoomAt(bsp, bsp.nodes[n]);
+      const std::string_view actual   = WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[n]);
+      CHECK(actual == expected);
+      if(!expected.empty())
+        CHECK(actual.data() == expected.data());
+      }
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, foreignStackNode) == "");
+    CHECK(WorldPlacedItemsLoadContract::roomAt(*world, foreignVec[2]) == "");
+
+    constexpr size_t kQueriesPerRound = 256u;
+    constexpr size_t kWarmupRounds    = 4u;
+    constexpr size_t kBenchRounds     = 24u;
+    std::vector<size_t> queryIndices(kQueriesPerRound);
+    for(size_t q = 0; q < kQueriesPerRound; ++q)
+      queryIndices[q] = (q * 61u) % kNodeCount;
+
+    size_t expectedAcc = 0;
+    for(const size_t idx : queryIndices)
+      expectedAcc += baselineRoomAt(bsp, bsp.nodes[idx]).size();
+
+    auto runBaselineBatch = [&]() -> double {
+      size_t acc = 0;
+      const auto t0 = Clock::now();
+      for(const size_t idx : queryIndices)
+        acc += baselineRoomAt(bsp, bsp.nodes[idx]).size();
+      const auto t1 = Clock::now();
+      CHECK(acc == expectedAcc);
+      return std::chrono::duration<double, std::micro>(t1 - t0).count();
+      };
+    auto runIndexedBatch = [&]() -> double {
+      size_t acc = 0;
+      const auto t0 = Clock::now();
+      for(const size_t idx : queryIndices)
+        acc += WorldPlacedItemsLoadContract::roomAt(*world, bsp.nodes[idx]).size();
+      const auto t1 = Clock::now();
+      CHECK(acc == expectedAcc);
+      return std::chrono::duration<double, std::micro>(t1 - t0).count();
+      };
+
+    for(size_t w = 0; w < kWarmupRounds; ++w) {
+      (void)runBaselineBatch();
+      (void)runIndexedBatch();
+      }
+
+    std::vector<double> beforeUs;
+    std::vector<double> afterUs;
+    beforeUs.reserve(kBenchRounds);
+    afterUs.reserve(kBenchRounds);
+
+    for(size_t r = 0; r < kBenchRounds; ++r) {
+      if((r & 1u) == 0u) {
+        beforeUs.push_back(runBaselineBatch());
+        afterUs.push_back(runIndexedBatch());
+        } else {
+        afterUs.push_back(runIndexedBatch());
+        beforeUs.push_back(runBaselineBatch());
+        }
+      }
+
+    const TimingStats beforeStats = summarizeTimingsUs(beforeUs);
+    const TimingStats afterStats  = summarizeTimingsUs(afterUs);
+    std::printf("BENCH bsp_room_at nodes=%zu sectors=%zu queries_per_round=%zu rounds=%zu "
+                "before_median_us=%.3f before_p95_us=%.3f after_median_us=%.3f after_p95_us=%.3f\n",
+                kNodeCount, kSectorCount, kQueriesPerRound, kBenchRounds,
+                beforeStats.medianUs, beforeStats.p95Us,
+                afterStats.medianUs, afterStats.p95Us);
+    std::fflush(stdout);
+  }
   }
 
 // Paired synthetic benchmarks on identical serialized data.
@@ -1348,17 +2375,23 @@ void runPairedBench(Gothic& gothic, const char* label, size_t authoredM, size_t 
 } // namespace
 
 int main() {
-  const fs::path     repoRoot(MODKIT_REPO_ROOT);
-  const TempDirGuard tmpGuard{fs::temp_directory_path() / "gothic_world_placed_items_load_contract"};
+  const fs::path repoRoot(MODKIT_REPO_ROOT);
+  const auto     stamp = std::to_string(Clock::now().time_since_epoch().count());
+  const TempDirGuard tmpGuard{fs::temp_directory_path() / ("gothic_world_placed_items_load_contract_" + stamp)};
+  const fs::path gameDir  = tmpGuard.path / "game";
+  const fs::path modsDir  = tmpGuard.path / "mods";
 
   try {
-    prepareStandalonePackage(repoRoot, tmpGuard.path);
+    prepareStandalonePackage(repoRoot, gameDir);
+    fs::create_directories(modsDir);
 
-    const std::string gameArg = tmpGuard.path.string();
+    const std::string gameArg = gameDir.string();
+    const std::string modsArg = modsDir.string();
     const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
     const char*       argv[]  = {
       "gothic-world-placed-items-load-contract",
       "--game", gameArg.c_str(),
+      "--mods", modsArg.c_str(),
       "--engine-core", coreArg.c_str(),
       "-nomenu",
       "-nointro",
@@ -1381,6 +2414,9 @@ int main() {
     testBoundaryZenIds(gothic);
     testMissingPlacements(gothic);
     testZeroLingeringState(gothic);
+
+    testBindComponentsContractAndBench(gothic, gameDir, tmpGuard.path);
+    testBspRoomAtContractAndBench(gothic);
 
     runPairedBench(gothic, "count_zero", 1000u, 0u, 50u, 15u);
     runPairedBench(gothic, "small_sparse", 256u, 16u, 50u, 15u);

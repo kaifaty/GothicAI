@@ -379,10 +379,7 @@ void Resources::indexMaterialMaps() {
           maps.scale = float(value);
         }
       }
-    // Rock and other steep surfaces (reports/content/2026-11-landscape-pilot/b3-rock-material.md): the maps are taken by
-    // world position in the two planes the normal faces most (material_projection.glsl), `tile_m` metres of the world
-    // per repeat; the mesh UV and `scale` are not used. Not with an antitile; an alpha-tested texture rejects the
-    // record when its material is built (Material)
+    // World projection uses tile_m metres per repeat. Plain projection uses two planes.
     if(const auto projection = entry.value.FindMember("projection"); projection!=entry.value.MemberEnd()) {
       double tile = 0;
       if(projection->value.IsObject())
@@ -635,7 +632,8 @@ void Resources::indexMaterialMaps() {
         ok = pathIn(disp->value, "height", heightPath) && !heightPath.empty();
       if(ok && dp.enabled()) {
         const bool baseConflict = maps.hair || maps.strand || maps.eye || maps.skin ||
-                                  maps.antitile!=Material::Antitile::Off || maps.projectionTile>0.f ||
+                                  maps.antitile!=Material::Antitile::Off ||
+                                  (maps.projectionTile>0.f && (maps.fringe.tile>0.f || maps.emissive>0.f)) ||
                                   maps.foliage.on || maps.grass.on || maps.verge.on || maps.track.on;
         if(baseConflict)
           ok = false;
@@ -659,7 +657,11 @@ void Resources::indexMaterialMaps() {
                        rapidjson::SizeType(entry.value.HasMember("ground")) + rapidjson::SizeType(entry.value.HasMember("verge")) +
                        rapidjson::SizeType(entry.value.HasMember("track"));
     if(!valid) {
-      Log::e("materials: invalid entry \"",entry.name.GetString(),"\"");
+      if(entry.value.HasMember("projection") && entry.value.HasMember("displacement"))
+        Log::e("materials: invalid projected displacement for ",entry.name.GetString(),
+               ". Check height source and tile_m. Omit emissive, fringe, wrinkle, detail_normal and antitile.");
+      else
+        Log::e("materials: invalid entry \"",entry.name.GetString(),"\"");
       continue;
       }
     std::string key(entry.name.GetString(), entry.name.GetStringLength());
@@ -1251,11 +1253,11 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
   // the fringe's maps are asked at the density of its material: finer than the layer's own tile needs, never coarser.
   // The maps of the ground's two layers (Material::layers) as well: of the meadow and of the road with its verge
   const auto& ground=material.layers;
-  std::array<const Texture2d*,29+2*Grass::MaxCarpetSlices> maps={
+  std::array<const Texture2d*,30+2*Grass::MaxCarpetSlices> maps={
                                         material.tex,material.normal,material.orm,material.waterVat,
                                         material.fringe.albedo,material.fringe.normal,material.fringe.orm,
                                         material.wrinkle.mask,material.wrinkle.normal,material.wrinkle.orm,
-                                        material.detailNormal.normal,
+                                        material.detailNormal.normal,material.displacement.height,
                                         ground.sward[0],ground.sward[1],ground.sward[2],
                                         ground.earth[0],ground.earth[1],ground.earth[2],
                                         ground.border[0],ground.border[1],ground.border[2],
@@ -1263,8 +1265,8 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
                                         ground.loose[0],ground.loose[1],ground.loose[2],
                                         ground.ribbon[0],ground.ribbon[1],ground.ribbon[2]};
   for(size_t i=0; i<Grass::MaxCarpetSlices; ++i) {
-    maps[29+2*i]   = ground.carpetAlbedo[i];
-    maps[29+2*i+1] = ground.carpetNormal[i];
+    maps[30+2*i]   = ground.carpetAlbedo[i];
+    maps[30+2*i+1] = ground.carpetNormal[i];
     }
   const auto unique=[&](const Texture2d* texture, size_t index) {
     for(size_t i=0;i<index && i<maps.size();++i)
@@ -1775,6 +1777,11 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.parallax = files.parallax;
   if(files.displacement.enabled()) {
     ret.displacement.params = files.displacement;
+    if(files.projectionTile>0.f && files.displacement.source==Displacement::Source::OrmAlpha &&
+       textureFormat(ret.orm)!=TextureFormat::DXT5) {
+      Log::e("materials: \"",name,"\": projected displacement requires DXT5 for ORM alpha, drawn without displacement");
+      ret.displacement = {};
+      }
     if(files.displacement.source==Displacement::Source::HeightMap) {
       ret.displacement.height = inst->implLoadMaterialTexture(files.displacementHeight, TextureKind::Orm);
       if(ret.displacement.height==nullptr) {

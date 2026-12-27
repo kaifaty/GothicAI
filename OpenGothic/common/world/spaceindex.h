@@ -13,6 +13,7 @@
 #include <functional>
 
 class PlacedObject;
+class Interactive;
 
 class BaseSpaceIndex {
   public:
@@ -145,17 +146,101 @@ class InteractionIndex final {
       modkit::EntityId id;
       Tempest::Vec3 center;
       float radius;
+      Interactive* target = nullptr;
       };
+    struct QueryProbe {
+      uint64_t nodesVisited = 0;
+      uint64_t candidatesMatched = 0;
+      };
+    static inline thread_local QueryProbe* queryProbe = nullptr;
+
     void rebuild(std::vector<Bounds> entries);
     void invalidate() { ready=false; }
     bool valid() const { return ready; }
-    void find(const Tempest::Vec3& p,float radius,const std::function<void(modkit::EntityId)>& visit) const;
+
+    template<class Fn>
+    void find(const Tempest::Vec3& p,float radius,Fn&& visit) const {
+      queryImpl(p,radius,[&visit](const Node& node) {
+        visit(node.id);
+        });
+      }
+
+    template<class Fn>
+    void findTargets(const Tempest::Vec3& p,float radius,Fn&& visit) const {
+      queryImpl(p,radius,[&visit](const Node& node) {
+        if(node.target!=nullptr)
+          visit(*node.target);
+        });
+      }
 
   private:
-    std::vector<Bounds> tree;
+    friend struct SpaceIndexContract;
+    struct Node {
+      modkit::EntityId id;
+      Interactive* target = nullptr;
+      Tempest::Vec3 center;
+      float radius = 0.f;
+      double subMin[3]{};
+      double subMax[3]{};
+      };
+    std::vector<Node> tree;
     bool ready=false;
-    float extent=0;
-    static void split(std::span<Bounds> entries,unsigned axis);
-    void query(std::span<const Bounds> entries,unsigned axis,const Tempest::Vec3& p,float radius,
-               const std::function<void(modkit::EntityId)>& visit) const;
+    static void build(std::span<Node> entries,unsigned axis);
+
+    template<class Fn>
+    void queryImpl(const Tempest::Vec3& p,float radius,Fn&& onMatch) const {
+      if(!ready || tree.empty() || !(radius == radius) || !(p.x == p.x) || !(p.y == p.y) || !(p.z == p.z))
+        return;
+
+      const double qMin[3] = {
+        double(p.x) - double(radius),
+        double(p.y) - double(radius),
+        double(p.z) - double(radius)
+        };
+      const double qMax[3] = {
+        double(p.x) + double(radius),
+        double(p.y) + double(radius),
+        double(p.z) + double(radius)
+        };
+
+      struct StackFrame {
+        size_t offset = 0;
+        size_t len    = 0;
+        };
+      std::array<StackFrame,64> stack;
+      size_t sp = 0;
+      stack[sp++] = StackFrame{0,tree.size()};
+
+      while(sp>0) {
+        const StackFrame frame = stack[--sp];
+        const size_t mid = frame.len/2;
+        const Node& node = tree[frame.offset+mid];
+
+        if(queryProbe!=nullptr)
+          ++queryProbe->nodesVisited;
+
+        if(qMax[0]<node.subMin[0] || qMin[0]>node.subMax[0] ||
+           qMax[1]<node.subMin[1] || qMin[1]>node.subMax[1] ||
+           qMax[2]<node.subMin[2] || qMin[2]>node.subMax[2])
+          continue;
+
+        const double reach = double(radius)+double(node.radius);
+        if(reach>=0.0) {
+          const double dx = double(p.x)-double(node.center.x);
+          const double dy = double(p.y)-double(node.center.y);
+          const double dz = double(p.z)-double(node.center.z);
+          const double dist2 = dx*dx+dy*dy+dz*dz;
+          if(dist2<=reach*reach) {
+            if(queryProbe!=nullptr)
+              ++queryProbe->candidatesMatched;
+            onMatch(node);
+            }
+          }
+
+        if(mid+1<frame.len)
+          stack[sp++] = StackFrame{frame.offset+mid+1,frame.len-mid-1};
+        if(mid>0)
+          stack[sp++] = StackFrame{frame.offset,mid};
+        }
+      }
   };

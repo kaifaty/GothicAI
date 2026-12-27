@@ -6,7 +6,6 @@
 #include <Tempest/Vec>
 
 #include "world/collisionzone.h"
-#include "physics/dynamicworld.h"
 #include "graphics/meshobjects.h"
 #include "graphics/pfx/pfxslot.h"
 

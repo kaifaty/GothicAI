@@ -522,6 +522,11 @@ void emptyTable(Tempest::Device& device, const Fixture& fixture) {
 void projectionRecords(Tempest::Device& device, const Fixture& fixture) {
   ddsFile(fixture.root/"_work/ROCK_ALPHA.dds",false,true);
   textFile(fixture.root/"materials/materials.json",R"({
+    "FINE.TGA":{"albedo":"solid.dds","orm":"alpha.dds","projection":{"tile_m":1},"displacement":{"scale_cm":8,"center":0.25}},
+    "COARSE.TGA":{"albedo":"solid.dds","orm":"solid.dds","projection":{"tile_m":2},"displacement":{"scale_cm":8,"source":"ao"}},
+    "SEPARATE.TGA":{"albedo":"solid.dds","projection":{"tile_m":2},"displacement":{"scale_cm":8,"height":"solid.dds"}},
+    "LIT.TGA":{"albedo":"solid.dds","orm":"alpha.dds","emissive":1,"projection":{"tile_m":2},"displacement":{"scale_cm":8,"source":"ao"}},
+    "NO_ALPHA.TGA":{"albedo":"solid.dds","orm":"solid.dds","projection":{"tile_m":2},"displacement":{"scale_cm":8}},
     "ROCK_PROJECTED.TGA":{"albedo":"solid.dds","scale":3,"projection":{"tile_m":5.75}},
     "ROCK_ANTITILE_OFF.TGA":{"albedo":"solid.dds","antitile":"off","projection":{"tile_m":2}},
     "ROCK_PLAIN.TGA":{"albedo":"solid.dds","scale":3},
@@ -539,6 +544,19 @@ void projectionRecords(Tempest::Device& device, const Fixture& fixture) {
   require(maps.present && maps.projectionTile==5.75f,"a projection record must carry its tile in metres");
   require(Resources::loadMaterialMaps("ROCK_ANTITILE_OFF.TGA").projectionTile==2.f,
           "projection must be accepted with the antitile off");
+  require(!Resources::loadMaterialMaps("LIT.TGA").present,
+          "projected displacement must reject emissive even with height in ORM red");
+  const Material fine(source("FINE.TGA"),true), coarse(source("COARSE.TGA"),true);
+  require(fine.projectionUvScale()==0.01f && coarse.projectionUvScale()==0.005f &&
+          fine.displacement.enabled() && fine.displacement.params.source==Displacement::Source::OrmAlpha &&
+          fine.displacement.params.center==0.25f && fine.displacement.params.scaleCm==8.f &&
+          coarse.displacement.enabled() && coarse.displacement.params.source==Displacement::Source::OrmAo,
+          "projected relief must retain both material periods and height channels");
+  const Material separate(source("SEPARATE.TGA"),true), missing(source("NO_ALPHA.TGA"),true);
+  require(separate.displacement.enabled() && separate.displacement.height!=nullptr &&
+          separate.displacement.params.source==Displacement::Source::HeightMap &&
+          missing.hasProjection() && !missing.displacement.enabled(),
+          "a separate height needs no ORM, while ORM alpha needs DXT5");
   const Material rock(source("ROCK_PROJECTED.TGA"),true);
   require(rock.hasProjection() && rock.projectionTile==5.75f && rock.alpha==Material::Solid,
           "an opaque material must keep its record's projection");

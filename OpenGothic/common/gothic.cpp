@@ -38,10 +38,12 @@
 #include "modkit/modgamerules.h"
 #include "modkit/rpg_story_programs.h"
 #include "modkit/worldadapter.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 
 #include "utils/fileutil.h"
 #include "utils/inifile.h"
+#include "utils/workers.h"
 
 #include "commandline.h"
 #include "mainwindow.h"

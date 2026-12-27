@@ -14,6 +14,7 @@
 #endif
 
 #include "utils/crashlog.h"
+#include "utils/workers.h"
 #include "mainwindow.h"
 #include "gothic.h"
 #include "gamemusic.h"

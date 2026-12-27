@@ -1,0 +1,234 @@
+#pragma once
+
+#include "societyduration.h"
+
+#include <fstream>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+namespace Society {
+
+// Optional single-world accounting. Neither checkpoints nor the policy see these observations.
+class FlowReport {
+  using F = SocialFlows;
+  struct Column { const char* name; int64_t F::* value; };
+  static constexpr Column columns[] = {
+      {"shift_pay",&F::shiftPay},
+      {"shift_miss",&F::shiftMiss},
+      {"work_pay",&F::workPay},
+      {"work_miss",&F::workMiss},
+      {"shift_paid_count",&F::shiftPaidCount},
+      {"shift_miss_count",&F::shiftMissCount},
+      {"work_paid_count",&F::workPaidCount},
+      {"work_miss_count",&F::workMissCount},
+      {"reward_in",&F::rewardIn},
+      {"reward_out",&F::rewardOut},
+      {"public_reward",&F::publicReward},
+      {"reward_deferred",&F::rewardDeferred},
+      {"tax",&F::tax},
+      {"sales_tax",&F::salesTax},
+      {"late_loan_days",&F::lateLoans},
+      {"subsidy",&F::subsidy},
+      {"shop_revenue",&F::shopRevenue},
+      {"food_cost",&F::foodCost},
+      {"goods_revenue",&F::goodsRevenue},
+      {"goods_cost",&F::goodsCost},
+      {"clearing",&F::clearing},
+      {"help_gold_in",&F::helpGoldIn},
+      {"help_gold_out",&F::helpGoldOut},
+      {"theft_gold_in",&F::theftGoldIn},
+      {"theft_gold_out",&F::theftGoldOut},
+      {"debt_in",&F::debtIn},
+      {"debt_out",&F::debtOut},
+      {"food_made",&F::foodMade},
+      {"food_bought",&F::foodBought},
+      {"food_eaten",&F::foodEaten},
+      {"food_spoiled",&F::foodSpoiled},
+      {"food_subsidy",&F::foodSubsidy},
+      {"help_food_in",&F::helpFoodIn},
+      {"help_food_out",&F::helpFoodOut},
+      {"theft_food_in",&F::theftFoodIn},
+      {"theft_food_out",&F::theftFoodOut},
+      {"harvested",&F::harvested},
+      {"cargo_spoiled",&F::cargoSpoiled},
+      {"cargo_sold",&F::cargoSold},
+      {"tools_received",&F::toolsReceived},
+      {"freight",&F::freight},
+      {"planned_delivery_sec",&F::deliverySec},
+      {"supply_full",&F::supplyFull},
+      {"supply_slow",&F::supplySlow},
+      {"route_missing",&F::routeMissing},
+      {"route_far",&F::routeFar},
+      {"wider_offers",&F::widerOffers},
+      {"delivery_rejected",&F::deliveryRejected},
+      {"forage_taken",&F::forageTaken},
+      {"forage_eaten",&F::forageEaten},
+      {"forage_partial_sec",&F::foragePartialSec},
+      {"forage_empty",&F::forageEmpty},
+      {"forage_skipped",&F::forageSkipped},
+      {"goods_made",&F::goodsMade},
+      {"goods_sold",&F::goodsSold},
+      {"goods_worn",&F::goodsWorn},
+      {"goods_received",&F::goodsReceived},
+      {"shop_restock",&F::shopRestock},
+      {"shop_spoiled",&F::shopSpoiled},
+      {"shop_meals",&F::shopMeals},
+      {"shop_bulk",&F::shopBulk},
+      {"meals_bought",&F::mealsBought},
+      {"forage_starts",&F::forageStarts},
+      {"sale_rows",&F::saleRows},
+      {"no_shop_rows",&F::noShopRows},
+      {"sale_offers",&F::saleOffers},
+      {"mask_closed",&F::maskClosed},
+      {"mask_hostile",&F::maskHostile},
+      {"mask_travel",&F::maskTravel},
+      {"mask_stock",&F::maskStock},
+      {"mask_reserve",&F::maskReserve},
+      {"mask_poor",&F::maskPoor},
+      {"mask_broke_shop",&F::maskBrokeShop},
+      {"mask_full_shop",&F::maskFullShop},
+      {"fail_unavailable",&F::failUnavailable},
+      {"fail_cash",&F::failCash},
+      {"fail_stock",&F::failStock},
+      {"fail_capacity",&F::failCapacity},
+    };
+
+  struct Stocks {
+    int64_t gold, food, goods, cargo, shop;
+    Stocks(const SocialState& s, uint32_t i)
+      : gold(s.gold[i]), food(s.foodStock[i]), goods(s.goodsStock[i]), cargo(s.foodCargo[i]),
+        shop(s.merchantFood.count(i) ? s.merchantFood.at(i) : 0) {}
+    };
+
+  std::ofstream out;
+  DayDurations durations;
+  std::vector<Stocks> opening;
+  int64_t treasury;
+  std::vector<Time> poorDays;
+  std::map<std::string,std::vector<uint32_t>> roles, districts;
+  std::vector<uint32_t> people;
+
+  static std::string district(const World& w, uint32_t i) {
+    auto point = w.npcs.startPoint[i];
+    if(point>=w.points.size())
+      return "unknown";
+    point = w.points.graph[point];
+    if(point>=w.points.size())
+      return "unknown";
+    const auto& name = w.points.name[point];
+    // Khorinis exports waypoint families, not district boundaries.
+    const auto key = name.substr(0,name.find('_',name.starts_with("NW_") ? 3 : 0));
+    if(key.empty() || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=std::string::npos)
+      return "unknown";
+    return key;
+    }
+
+  void write(const Sim& sim, Time day, const char* scope, const std::string& name,
+             const std::vector<uint32_t>& ids, bool world=false) {
+    const auto& s = sim.s.social;
+    int64_t gold=0, food=0, goods=0, shop=0, broke=0, persistent=0;
+    Time hungry=0, worst=0;
+    std::vector<int32_t> balances;
+    F sum;
+    for(auto i:ids) {
+      const Stocks now(s,i);
+      gold += now.gold;
+      food += now.food;
+      goods += now.goods;
+      shop += now.shop;
+      broke += now.gold==0;
+      persistent += poorDays[i]>=7;
+      hungry += durations.hungry[i];
+      worst = std::max(worst,durations.hungry[i]);
+      balances.push_back(s.gold[i]);
+      for(auto c:columns)
+        sum.*c.value += sim.flows[i].*c.value;
+      }
+    std::sort(balances.begin(),balances.end());
+    const auto n = int64_t(balances.size());
+    double weighted = 0;
+    for(int64_t i=0; i<n; ++i)
+      weighted += double(2*i+1-n)*balances[size_t(i)];
+    const auto percentile = [&](size_t p) {
+      return balances.empty() ? 0 : balances[(balances.size()-1)*p/100];
+      };
+    out << day << ',' << scope << ',' << name << ',' << n << ',' << gold << ',' << food << ',' << goods << ',' << shop
+        << ',' << broke << ',' << persistent << ',' << percentile(10) << ',' << percentile(50) << ',' << percentile(90)
+        << ',' << (gold ? weighted/(double(n)*double(gold)) : 0.0) << ',' << hungry << ',' << worst;
+    if(world)
+      out << ',' << s.treasuryGold << ',' << durations.required << ',' << durations.covered << ',' << durations.vacant;
+    else
+      out << ",,,,";
+    for(auto c:columns)
+      out << ',' << sum.*c.value;
+    out << ',';
+    if(world)
+      out << s.treasuryGold-treasury-sum.treasuryDelta(sim.world->config.social.strictEconomy);
+    out << '\n';
+    }
+
+  public:
+    FlowReport(Sim& sim, const std::filesystem::path& dir)
+      : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
+        treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()) {
+      out.exceptions(std::ios::failbit | std::ios::badbit);
+      out << "day,scope,name,people,gold,food,goods,merchant_food,no_gold,poor_7d,p10,p50,p90,gini,"
+             "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
+      for(auto c:columns)
+        out << ',' << c.name;
+      out << ",outside_treasury_delta\n";
+      const auto& w = *sim.world;
+      const auto& s = sim.s.social;
+      sim.flows.resize(w.npcs.size());
+      constexpr const char* names[] = {"citizen","producer","salaried","merchant","innkeeper","outlaw"};
+      for(uint32_t i=0; i<w.npcs.size(); ++i) {
+        opening.emplace_back(s,i);
+        if(!w.npcs.person[i] || !w.npcNeeds[i])
+          continue;
+        people.push_back(i);
+        roles[names[s.socialRole[i]]].push_back(i);
+        districts[district(w,i)].push_back(i);
+        }
+      }
+
+    void mark(const Sim& sim, Time elapsed, Time end) {
+      if(elapsed%DaySeconds==0) {
+        const auto day = elapsed/DaySeconds;
+        auto expected = treasury;
+        const auto& config = sim.world->config.social;
+        // Residents without needs can still draw ordinary wages from the shared treasury.
+        for(uint32_t i=0; i<sim.flows.size(); ++i) {
+          const auto& f = sim.flows[i];
+          const auto& before = opening[i];
+          const Stocks now(sim.s.social,i);
+          if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
+             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled || now.cargo>now.goods ||
+             now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
+            throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
+          expected += f.treasuryDelta(config.strictEconomy);
+          if(day>0)
+            poorDays[i] = now.gold<config.baseMealPrice ? poorDays[i]+1 : 0;
+          }
+        if(expected!=sim.s.social.treasuryGold)
+          throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
+        write(sim,day,"world","all",people,true);
+        if(day%30==0 || day==7 || day==365 || elapsed==end) {
+          for(const auto& [name,ids]:roles)
+            write(sim,day,"role",name,ids);
+          for(const auto& [name,ids]:districts)
+            write(sim,day,"district",name,ids);
+          for(auto i:people)
+            if(sim.s.social.merchantFood.count(i))
+              write(sim,day,"shop",std::to_string(i),{i});
+          }
+        durations.reset();
+        }
+      if(elapsed<end)
+        durations.sample(sim);
+      else
+        out.close();
+      }
+  };
+
+}

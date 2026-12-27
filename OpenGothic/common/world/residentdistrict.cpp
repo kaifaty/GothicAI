@@ -1,4 +1,5 @@
 #include "residentdistrict_internal.h"
+#include "physics/dynamicworld.h"
 
 #include "game/serialize.h"
 #include "game/gamerules.h"

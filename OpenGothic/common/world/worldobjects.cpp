@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include "world/bullet.h"
 #include "camera.h"
 #include "entitysimulation.h"
 #include "frameprofile.h"
@@ -10,6 +11,7 @@
 #include "gameservices.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "residentdistrict.h"
 #include "scenecomponents.h"
@@ -118,6 +120,9 @@ WorldObjects::~WorldObjects() {
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
   deferredSyncOrderProbe = nullptr;
+  nearSpatial.clear();
+  nearSpatialDirty = true;
+  nearestQueryProbe = nullptr;
   clearNpcTrackingSets();
   statusEffects.clear();
   simScheduler.clear();
@@ -162,6 +167,7 @@ void WorldObjects::load(Serialize &fin) {
   unenabledNonPlacedItems.clear();
   interactivesByTag.invalidate();
   items.clear();
+  interactions.invalidate();
   npcByEntityId.clear();
   itemByEntityId.clear();
 
@@ -250,6 +256,7 @@ void WorldObjects::load(Serialize &fin) {
   scene->load(fin);
   loadItemPhysics(fin);
   mobStateIndex.invalidate();
+  interactions.invalidate();
 
   fin.setEntry("worlds/",fin.worldName(),"/routines");
   fin.read(sz);
@@ -1101,6 +1108,8 @@ void WorldObjects::syncDeadNpc(Npc& npc) {
   const bool want = npc.inNpcArr && npc.isDead();
   if(want==(npc.deadNpcIdx!=uint32_t(-1)))
     return;
+  if(npc.inNpcNearMembers())
+    nearSpatialDirty = true;
   deadNpcOrderDirty = true;
   if(want) {
     npc.deadNpcIdx = uint32_t(deadNpcArr.size());

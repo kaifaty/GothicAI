@@ -1,5 +1,6 @@
 #include "movealgo.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "settings.h"

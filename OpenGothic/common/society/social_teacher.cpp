@@ -132,7 +132,8 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       }
     case SocialAction::TradeSellGoods: {
       const double needGold = ss.gold[npc]<20 ? 0.45 : ss.goodsStock[npc]>=2 ? 0.24 : 0.02;
-      return needGold + 0.05*double(greed) + 0.04*double(ss.goodsStock[npc]) - repPen - walkPen;
+      const double perishable = sim.world->config.social.strictEconomy && o.payloadSlot==0 ? 0.35 : 0.0;
+      return needGold + perishable + 0.05*double(greed) + 0.04*double(ss.goodsStock[npc]) - repPen - walkPen;
       }
     case SocialAction::HelpShareFood:
     case SocialAction::HelpGiveCoin: {
@@ -232,7 +233,13 @@ int32_t foodPrice(const Sim& sim, uint32_t merchantNpc) {
   }
 
 int32_t goodsPrice(const Sim& sim, uint32_t merchantNpc) {
-  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
+  const auto& cfg = sim.world->config.social;
+  const auto bid = std::max<int32_t>(1,int32_t(std::lround(cfg.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
+  if(!cfg.strictEconomy)
+    return bid;
+  // One delivery yields two portions. Leave room for the sales levy and inventory risk.
+  const auto proceeds = std::min(foodPrice(sim,merchantNpc),2*mealPrice(sim,merchantNpc));
+  return std::min(bid,std::max(1,3*proceeds/4));
   }
 
 bool isOnDutyShift(const Sim& sim, uint32_t npc, Time t) {
@@ -308,6 +315,7 @@ void sizeSocialGuest(Sim& sim, uint32_t slot) {
   ss.gold.resize(newN,sim.world->config.social.startGold);
   ss.foodStock.resize(newN,sim.world->config.social.startFood);
   ss.goodsStock.resize(newN,0);
+  ss.foodCargo.resize(newN,0);
   ss.mood.resize(newN,0);
   ss.safety.resize(newN,SafetyMax);
   ss.lastActions.resize(newN,{0,0,0});
