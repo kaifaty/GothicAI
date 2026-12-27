@@ -33,5 +33,6 @@ class SaveGameHeader final {
   private:
     static const char tag[];
     bool stockProgramMatches = true;
+    std::string regionError;
   };
 

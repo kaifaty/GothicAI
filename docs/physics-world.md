@@ -2,6 +2,8 @@
 
  Jolt contacts, moving and spaced objects, furniture, destruction, fabric, static collision and water. System summary - in [physics.md](physics.md#how-it-works-now).
 
+With [physics streaming](world-streaming.md), initial placement uses the same collision meshes as the first window. [TerrainObjects](../OpenGothic/common/physics/terrainobjects.cpp) filters candidates by cell and height. Rays, sweeps and overlap queries use transformed shapes and retain a stable identity for support exclusions until a placement moves or the first window commits. Furniture and item candidates still need native hulls for pair contacts and lowest points. The startup `[physics-memory]` record counts registered bodies. Its object bytes exclude detached shapes. Run `gothic-worldcollision-chunks-contract` to check support, exclusions and first publication. Set `OPENGOTHIC_PHYSICS_STREAMING=0` for resident physics.
+
 [CollisionWorld](../OpenGothic/common/physics/collisionworld.cpp) filters internal triangle edges when an item slides on a static landscape mesh. Jolt already filters the compound terrain used by streaming. On a single mesh the rule applies only to item contacts, since applying it to spinning fragments can increase penetration on uneven ground. This is automatic and independent of the deepest contact setting. Run `gothic-physics-contract` for both seam matrices and the rotating fragment check.
 
 For `C_Item` manifold Jolt retains the deepest point of EPA, if the depth of EPA exceeds the maximum depth of the pruning by more than 1 mm; `[GAME] item_deepest_contact=1` (by default,) Marvin `toggle item_deepest_contact` and `ITEM_DEEPEST_CONTACT=0|1` in the test benchs switch this from the next native step, OFF leaves upstream behavior.

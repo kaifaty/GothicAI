@@ -1,4 +1,5 @@
 #include "landscape.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 #include <cstddef>

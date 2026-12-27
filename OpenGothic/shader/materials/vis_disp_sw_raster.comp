@@ -461,7 +461,7 @@ void main() {
           wSmooth = normalize(sMat * vec4(sn, 0.0));
           }
         const Bucket b = bucket[sBucketId];
-        const float dispCm = dispSampleOffsetCm(wPos, v.uv, sTexAnim, sBucketId, b, viewport.y);
+        const float dispCm = dispSampleOffsetCm(wPos, wSmooth, v.uv, sTexAnim, sBucketId, b, viewport.y);
         sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
         } else {
         const uvec2 ij = dispVertToGrid(lane, N);
@@ -472,7 +472,7 @@ void main() {
                          sSN[0], sSN[1], sSN[2], sUv[0], sUv[1], sUv[2],
                          wPos, wNorm, wSmooth, wUv);
         const Bucket b = bucket[sBucketId];
-        const float dispCm = dispSampleOffsetCm(wPos, wUv, sTexAnim, sBucketId, b, viewport.y);
+        const float dispCm = dispSampleOffsetCm(wPos, wSmooth, wUv, sTexAnim, sBucketId, b, viewport.y);
         sClip[lane] = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
         }
       }

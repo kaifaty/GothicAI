@@ -83,7 +83,7 @@ def read_profile(path):
 
 def segment_parts(segment):
     parts = segment.split("/")
-    if len(parts) == 2 and parts[0] == "streaming-flythrough" and parts[1] in {"run", "fly"}:
+    if len(parts) == 2 and parts[0] == "streaming-flythrough" and parts[1] in {"run", "fly", "foot-khorinis", "foot-valley"}:
         return tuple(parts)
     # Labels include both switches (-noroad) and camera names (-dense-city).
     if len(parts) == 2 and parts[0].startswith("perf-") and re.fullmatch(r"view-[1-9][0-9]*(-[a-z0-9]+)*", parts[1]):
@@ -340,6 +340,8 @@ def summarize(samples):
         "gpu": None,
     }
     result["zones"].sort(key=lambda item: item["mean_ms"], reverse=True)
+    if "physics" in zones:
+        result["physics_ms"] = describe([row["zones"].get("physics", 0) for row in samples])
     measured_activity = [row for row in samples if "texture_activity" in row]
     if measured_activity:
         result["texture_activity"] = {}
@@ -376,10 +378,40 @@ def read_metadata(directory):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def read_streaming(directory):
+def check_running_pass(events, name):
+    segment = f"streaming-flythrough/{name}"
+    starts = [i for i, e in enumerate(events) if e.get("segment") == segment and e["kind"] == "perf_segment"]
+    ends = [i for i, e in enumerate(events) if e.get("segment") == segment and e["kind"] == "streaming_end"]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise ValueError(f"{name}: missing or repeated running pass")
+    start, end = starts[0], ends[0]
+    samples = events[start+1:end]
+    if any(e["kind"] in {"route_start", "route_end"} or
+           e.get("text", "").startswith("high_fall_start PC_HERO:") or
+           (e["kind"] == "ragdoll_birth_peak" and e.get("actor") == "PC_HERO") for e in samples):
+        raise ValueError(f"{name}: forced movement or hero fall during running pass")
+    points = [e for e in samples if e["kind"] == "character_snapshot"]
+    world = "NEWWORLD.ZEN" if name == "foot-khorinis" else "OLDWORLD.ZEN"
+    if (len(points) < 3 or points[0]["operation"] != "start" or points[-1]["operation"] != "finish"
+            or points[0]["t"] != events[start]["t"] or points[-1]["t"] != events[end]["t"]
+            or any(p["world"] != world or not p["cv_active"] for p in points)):
+        raise ValueError(f"{name}: incomplete running checkpoints or inactive character controller")
+    for a, b in zip(points, points[1:]):
+        dt = (b["t"] - a["t"]) / 1000
+        distance = math.dist(a["root_cm"][::2], b["root_cm"][::2])
+        if dt <= 0 or not 200 <= distance / dt <= 500:
+            raise ValueError(f"{name}: unexpected running speed at {b['operation']}")
+
+
+def read_streaming(directory, passes):
     events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
     completed = [event for event in events if event.get("kind") == "route_end" and event.get("pass")]
-    if sorted(event.get("speed_cm_s") for event in completed) != [500, 2000]:
+    if "fly" not in passes or len(passes) != 2:
+        raise ValueError(f"{directory}: both run and fly frame segments are required")
+    first = next(name for name in passes if name != "fly")
+    if first != "run":
+        check_running_pass(events, first)
+    if sorted(event.get("speed_cm_s") for event in completed) != ([500, 2000] if first == "run" else [2000]):
         raise ValueError(f"{directory}: both route passes must reach their endpoints")
     path = directory / "streaming.csv"
     if not path.exists():
@@ -398,7 +430,7 @@ def read_streaming(directory):
                 raise ValueError(f"{path}: invalid residency metric")
             sample["publication_ms"] = publications
             grouped.setdefault(parts[1], []).append(sample)
-    if set(grouped) != {"run", "fly"} or any(len(rows) < 2 for rows in grouped.values()):
+    if set(grouped) != passes or any(len(rows) < 2 for rows in grouped.values()):
         raise ValueError(f"{path}: both run and fly require complete residency samples")
     for samples in grouped.values():
         if "vob_near_missing_seconds" in samples[-1]:
@@ -655,8 +687,9 @@ def build_report(directory):
         warnings.extend(issues)
         relative = str(path.parent.relative_to(directory))
         metadata = read_metadata(path.parent)
-        if any(place == "streaming-flythrough" for place, _ in segments):
-            streaming[relative] = read_streaming(path.parent)
+        passes = {view for place, view in segments if place == "streaming-flythrough"}
+        if passes:
+            streaming[relative] = read_streaming(path.parent, passes)
         sources.append({"directory": relative, "metadata": metadata})
         for (place, view), samples in segments.items():
             if not samples:
@@ -687,8 +720,8 @@ def build_report(directory):
                                    "summary": summarize([sample for rows in views.values() for sample in rows]),
                                    "views": {view: summarize(rows) for view, rows in sorted(views.items())}})
             if place == "streaming-flythrough":
-                if set(views) != {"run", "fly"}:
-                    raise ValueError(f"{directory}/{repeat}: both run and fly frame segments are required")
+                if view_samples and views.keys() != view_samples.keys():
+                    raise ValueError(f"{directory}/{repeat}: mixed streaming routes")
                 if streaming[repeat] is not None:
                     for view, stats in repeat_reports[-1]["views"].items():
                         stats["streaming"] = streaming_stats(streaming[repeat][view])
@@ -734,16 +767,39 @@ def number(value, digits=3):
     return f"{value:.{digits}f}" if value is not None else "n/a"
 
 
+def measurement_places(report):
+    """Keep the raw JSON schema, but never pool input and forced motion in tables or comparisons."""
+    places = {}
+    for place, data in report["places"].items():
+        if place != "streaming-flythrough" or "run" in data["views"]:
+            places[place] = data
+            continue
+        foot = next(name for name in data["views"] if name.startswith("foot-"))
+        for view in (foot, "fly"):
+            label = foot if view == foot else foot.replace("foot-", "fly-")
+            places[f"{place}/{label}"] = {
+                "summary": data["views"][view], "views": {},
+                "repeats": [{"directory": r["directory"], "summary": r["views"][view]} for r in data["repeats"]],
+            }
+    return places
+
+
 def summary_table(report):
     lines = ["| Place / view | Frames | FPS | Mean ms | p50 ms | p95 ms | p99 ms | Max ms |",
              "|---|---:|---:|---:|---:|---:|---:|---:|"]
-    for place, data in report["places"].items():
+    for place, data in measurement_places(report).items():
         for name, stats in [(place, data["summary"])] + [
                 (place + "/" + view, stats) for view, stats in data["views"].items()]:
             frame = stats["frame_ms"]
             lines.append(f"| {name} | {stats['frames']} | {stats['fps']:.2f} | "
                          + " | ".join(number(frame[key]) for key in ("mean", "p50", "p95", "p99", "max")) + " |")
     streaming = report["places"].get("streaming-flythrough")
+    if streaming and all("physics_ms" in view for view in streaming["views"].values()):
+        lines.extend(["", "| Pass | Physics p50 ms | Physics p99 ms | Physics max ms |",
+                      "|---|---:|---:|---:|"])
+        for view, stats in streaming["views"].items():
+            timing = stats["physics_ms"]
+            lines.append(f"| {view} | {timing['p50']:.3f} | {timing['p99']:.3f} | {timing['max']:.3f} |")
     if streaming and "streaming" in streaming["summary"]:
         lines.extend(["", "| Pass | Near transitions | Far transitions | Peak Near | Update p99 ms | Work p99 / max ms | Publish p99 / max ms | Published / released | GPU end MiB | Pages end | Page used / free / retired end MiB | Page capacity peak MiB |",
                       "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
@@ -885,7 +941,7 @@ def warmup_line(warmup):
 def clock_table(report):
     """Mean GPU clocks over each view's frames, from the run's gpu.csv; empty without a journal."""
     lines = []
-    for place, data in report["places"].items():
+    for place, data in measurement_places(report).items():
         if "gpu_clock" not in data["summary"]:
             continue
         lines.extend(["| Вид | SM, МГц | Память, МГц | °C | Вт |", "|---|---:|---:|---:|---:|"] if not lines else [])
@@ -936,7 +992,7 @@ def report_markdown(report):
     for source in report["sources"]:
         lines.extend([f"Source `{source['directory']}`: `"
                       + json.dumps(source["metadata"], ensure_ascii=False, sort_keys=True) + "`", ""])
-    for place, data in report["places"].items():
+    for place, data in measurement_places(report).items():
         for name, stats in [(place, data["summary"])] + [
                 (place + "/" + view, stats) for view, stats in data["views"].items()]:
             lines.extend([f"## {name}", "",
@@ -1017,8 +1073,9 @@ def compare_reports(a, b):
         warnings.append("A and B have different binary_sha256 with the same source_fingerprint; "
                         "check which engine binaries were measured")
     places = {}
-    for place in sorted(set(a["places"]) & set(b["places"])):
-        left, right = a["places"][place], b["places"][place]
+    places_a, places_b = measurement_places(a), measurement_places(b)
+    for place in sorted(places_a.keys() & places_b.keys()):
+        left, right = places_a[place], places_b[place]
         def compare(getter):
             return delta(getter(left["summary"]), getter(right["summary"]),
                          left["repeats"], right["repeats"], getter)
@@ -1048,8 +1105,8 @@ def compare_reports(a, b):
     return {"schema_version": 1, "a": a["directory"], "b": b["directory"],
             "warnings": warnings,
             "metadata_a": a["metadata"], "metadata_b": b["metadata"],
-            "only_a": sorted(set(a["places"]) - set(b["places"])),
-            "only_b": sorted(set(b["places"]) - set(a["places"])),
+            "only_a": sorted(places_a.keys() - places_b.keys()),
+            "only_b": sorted(places_b.keys() - places_a.keys()),
             "noise_method": "Within noise when absolute delta <= the larger max-min repeat spread "
                             "of A or B for that metric; unavailable without at least two repeats.",
             "places": places}
@@ -1110,7 +1167,10 @@ def build_series(off, on, tolerance_ms):
                 raise ValueError(f"{directory}: no streaming-flythrough measurement segments")
             runs[side].append((report["directory"], streaming["views"]))
     passes = {}
-    for name in ("run", "fly"):
+    names = runs["off"][0][1].keys()
+    if any(views.keys() != names for reports in runs.values() for _, views in reports):
+        raise ValueError("cannot compare different streaming routes")
+    for name in names:
         data = {side: [{"directory": directory, "p99_ms": views[name]["frame_ms"]["p99"]}
                        for directory, views in reports] for side, reports in runs.items()}
         off_p99 = [run["p99_ms"] for run in data["off"]]

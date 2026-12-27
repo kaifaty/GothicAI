@@ -9,6 +9,7 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/PhysicsStepListener.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
@@ -175,8 +176,6 @@ struct CollisionWorld::CollisionBody::DynamicsAux {
   uint64_t                 nextNoiseStep = 0;
   uint64_t                 nextSplashStep = 0;
   uint64_t                 itemWakeUntilStep = 0;
-  size_t                   rigidSlot = size_t(-1);
-  size_t                   subRigidSlot = size_t(-1);
   float                    buoyancyFraction = 0.f;
   float                    waterRestTime = 0.f;
   float                    waterY = 0.f;
@@ -186,8 +185,6 @@ struct CollisionWorld::CollisionBody::DynamicsAux {
   bool                     waterSleepDisabled = false;
   bool                     waterPreserveSleep = false;
   bool                     itemRecovered = false;
-  bool                     itemRestValid = false;
-  bool                     itemSyncedSleeping = false;
   };
 
 struct CollisionWorld::BuoyancyBody {
@@ -206,13 +203,32 @@ struct CollisionWorld::BuoyancyBody {
   uint32_t bone;
   };
 
-struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListener {
+struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListener, JPH::BodyActivationListener {
   std::function<void(float)> waterStep;
   std::function<void(float)> shadowStep;
   bool waterSteps = false;
   void OnStep(const JPH::PhysicsStepListenerContext& context) override {
     if(waterSteps && waterStep) waterStep(context.mDeltaTime);
     if(shadowStep) shadowStep(context.mDeltaTime);
+    }
+  struct ItemActivation {
+    JPH::BodyID id;
+    JPH::RMat44 worldTransform;
+    JPH::RVec3  comPosition;
+    };
+  void OnBodyActivated(const JPH::BodyID& inBodyID, JPH::uint64) override {
+    const auto* native = system.GetBodyLockInterfaceNoLock().TryGetBody(inBodyID);
+    if(native==nullptr || !native->IsDynamic() || native->GetObjectLayer()!=DynamicWorld::C_Item)
+      return;
+    std::lock_guard<std::mutex> guard(activationMutex);
+    activatedItems.push_back({inBodyID, native->GetWorldTransform(), native->GetCenterOfMassPosition()});
+    }
+  void OnBodyDeactivated(const JPH::BodyID& inBodyID, JPH::uint64) override {
+    const auto* native = system.GetBodyLockInterfaceNoLock().TryGetBody(inBodyID);
+    if(native==nullptr || !native->IsDynamic() || native->GetObjectLayer()!=DynamicWorld::C_Item)
+      return;
+    std::lock_guard<std::mutex> guard(activationMutex);
+    deactivatedItems.push_back(inBodyID);
     }
   struct NoiseImpact {
     JPH::BodyID body,other;
@@ -247,6 +263,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     settings.mDeepestContactLayers = 1u<<DynamicWorld::C_Item;
     system.SetPhysicsSettings(settings);
     system.SetContactListener(this);
+    system.SetBodyActivationListener(this);
     }
 
   bool guardRagdollContact(const JPH::Body& a, const JPH::Body& b) {
@@ -639,6 +656,16 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<VirtualCharacter*> dynamicSupport;
   std::vector<JPH::Vec3> characterPositions; // for keepSleepingItem, taken once per item sync
   std::vector<BuoyancyBody> waterBodies;     // what the substeps after prepareBuoyancy have to visit
+  std::vector<JPH::BodyID> airDragBodies;    // active dry bodies subject to waterField air drag
+  std::vector<DynamicBody*> activeItemScratch;
+  std::vector<DynamicBody*> activeBuoyancyScratch;
+  std::mutex activationMutex;
+  std::vector<ItemActivation> activatedItems;
+  std::vector<JPH::BodyID> deactivatedItems;
+  uint64_t recoverItemVisits = 0;
+  uint64_t itemSweepVisits = 0;
+  uint64_t itemSyncVisits = 0;
+  uint64_t buoyancyBodyVisits = 0;
   struct MeleeBlade {
     const Npc* owner=nullptr;
     JPH::BodyID body;
@@ -757,5 +784,23 @@ struct CollisionBodyLazyContractAccess final {
     }
   static size_t dynamicsAuxSize() {
     return sizeof(CollisionWorld::CollisionBody::DynamicsAux);
+    }
+  static uint64_t recoverItemVisits(const CollisionWorld& w) { return w.impl->recoverItemVisits; }
+  static uint64_t itemSweepVisits(const CollisionWorld& w) { return w.impl->itemSweepVisits; }
+  static uint64_t itemSyncVisits(const CollisionWorld& w) { return w.impl->itemSyncVisits; }
+  static uint64_t buoyancyBodyVisits(const CollisionWorld& w) { return w.impl->buoyancyBodyVisits; }
+  static void resetSyncCounters(CollisionWorld& w) {
+    w.impl->recoverItemVisits = 0;
+    w.impl->itemSweepVisits = 0;
+    w.impl->itemSyncVisits = 0;
+    w.impl->buoyancyBodyVisits = 0;
+    }
+  static void simulateSameTickWakeAndSleep(CollisionWorld& w, CollisionWorld::CollisionBody& b,
+                                           const Tempest::Matrix4x4& pose) {
+    auto& bi = w.impl->system.GetBodyInterface();
+    bi.ActivateBody(b.id);
+    bi.SetPosition(b.id, CollisionWorld::toMeters({pose.at(3,0), pose.at(3,1), pose.at(3,2)}),
+                   JPH::EActivation::DontActivate);
+    bi.DeactivateBody(b.id);
     }
   };

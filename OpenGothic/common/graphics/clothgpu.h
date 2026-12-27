@@ -16,7 +16,7 @@
 #include <string_view>
 #include <vector>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class SceneGlobals;
 
@@ -433,8 +433,8 @@ class ClothGpu final {
 
     bool                     buffersReady = false;
     Tempest::StorageBuffer   stateSsbo;
-    Tempest::StorageBuffer   instUpload[Resources::MaxFramesInFlight];
-    Tempest::StorageBuffer   activeUpload[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer   instUpload[ResourceTypes::MaxFramesInFlight];
+    Tempest::StorageBuffer   activeUpload[ResourceTypes::MaxFramesInFlight];
 
     std::vector<ClothGpuCfg::InstanceGpu> cpuInstances;
     std::vector<uint32_t>                 cpuActiveIds;

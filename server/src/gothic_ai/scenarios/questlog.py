@@ -80,14 +80,8 @@ async def questlog(
     if not window:
         check("dialog", False, "Lobart's work offer did not appear in the dialog window")
         return _logged(results)
-    await link.choose_dialog(LOBART, TAKE)
-
-    # The dev helper executes the C_INFO, while older bridges leave the window's selected entry
-    # unchanged. In that case select the still displayed parent once, so its native choices belong to
-    # the real window. Its offer does not write the quest variable; only the answer below does.
-    visible = await _until_async(link.dialog_menu, lambda m: accept_text in m or parent_text in m, 60)
-    if visible and parent_text in await link.dialog_menu():
-        await link.pick_in_menu(parent_text)
+    # The offer itself writes a journal entry. Run it once through the open window.
+    await link.pick_in_menu(parent_text)
     choices = await _until_async(link.dialog_menu, lambda m: accept_text in m, 60)
     if not choices:
         check("dialog", False, "Lobart's native acceptance answer did not appear")

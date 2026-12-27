@@ -400,7 +400,7 @@ remote_probe() {
   toolchain
   local frame_profile=OFF require_runner=0
   if [[ "$action" == bench ]]; then
-    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
+    case "$(basename "$scenario")" in streaming-flythrough.bench|streaming-physics-*.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
   fi
   if [[ "$action" == bench && "${BENCH_HEADLESS:-0}" == 1 ]]; then require_runner=1; fi
   digest="$(source_digest "$frame_profile")"
@@ -431,7 +431,7 @@ remote_prepare() {
   if [[ "$action" == e2e ]]; then check_protocol; fi
   local frame_profile=OFF require_runner=0
   if [[ "$action" == bench ]]; then
-    case "$(basename "$scenario")" in streaming-flythrough.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
+    case "$(basename "$scenario")" in streaming-flythrough.bench|streaming-physics-*.bench|cluster-lod-meshes.bench|fir-bough-*.bench|society-npc-*.bench) frame_profile=ON ;; esac
   fi
   if [[ "$action" == bench && "${BENCH_HEADLESS:-0}" == 1 ]]; then require_runner=1; fi
   build_engine "$state" "$digest" "$frame_profile" "$require_runner"
@@ -1586,7 +1586,7 @@ bench_window() {
   [[ "${OPENGOTHIC_BENCH_VISIBLE:-0}" != 1 && "${OPENGOTHIC_FPS_LOG:-0}" != 1 ]] || return 0
   [[ "${TEMPEST_OFFSCREEN:-0}" != 1 ]] || return 1
   [[ "${BENCH_CLASS:-quick}" != quiet ]] || return 0
-  [[ "$(basename "$BENCH_SCENARIO" .bench)" != streaming-flythrough ]] || return 0
+  case "$(basename "$BENCH_SCENARIO" .bench)" in streaming-flythrough|streaming-physics-*) return 0 ;; esac
   return 1
 }
 
@@ -1598,7 +1598,7 @@ bench_display_exclusive() {
   [[ "${TEMPEST_WINDOW_SIZE:-800x600}" == 800x600 && -z "${TEMPEST_WINDOW_POS+x}" ]] || return 0
   # KEEP leaves the window to a person; the visible flythrough measures frames.
   [[ "${KEEP:-0}" != 1 && "${OPENGOTHIC_BENCH_VISIBLE:-0}" != 1 ]] || return 0
-  [[ "$(basename "$BENCH_SCENARIO" .bench)" != streaming-flythrough ]] || return 0
+  case "$(basename "$BENCH_SCENARIO" .bench)" in streaming-flythrough|streaming-physics-*) return 0 ;; esac
   return 1
 }
 

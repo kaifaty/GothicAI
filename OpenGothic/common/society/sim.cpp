@@ -385,9 +385,8 @@ double needRate(const World& w, size_t k, double decay, uint16_t state, bool mov
   const auto  row = state==NoState ? NoState : w.stateRow[state];
   const bool  doing = !moving && row!=NoState;
   double ret = doing && c.states.asleep[row] && c.needs.awakeOnly[k] ? 0.0 : -decay;
-  // Strict meals settle once on purchase or ration consumption. Only gathering
-  // feeds a resident continuously without drawing from a store.
-  if(doing && c.social.strictEconomy && c.needs.id[k]=="food" && state!=w.forageState)
+  // Strict meals settle once on purchase, ration consumption or completed gathering.
+  if(doing && c.social.strictEconomy && c.needs.id[k]=="food")
     return ret;
   if(doing)
     ret += c.states.fill[size_t(row)*c.needs.size()+k];
@@ -1434,7 +1433,6 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
       if(active)
         t.needMask = uint8_t(t.needMask | (1u<<k));
       t.baseDecay[k] = float(w.npcDecay[idx]);
-      t.needLevel[k] = !s.needSince.empty() ? needLevel(sim,npc,k) : 1.0;
       }
     } else {
     const auto& g = s.guests[npc-w.npcs.size()];
@@ -1444,8 +1442,6 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
     t.baseDecay = g.baseDecay;
     if(t.goalState==NoState)
       t.goalState = g.goalState;
-    for(size_t k=0; k<t.needCount; ++k)
-      t.needLevel[k] = !s.needSince.empty() ? needLevel(sim,npc,k) : 1.0;
     }
 
   s.travelGoals.erase(npc);
@@ -1453,6 +1449,10 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   socialClearForSync(sim,npc,false);
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
+  // Releasing a harvest can credit the fraction already gathered.
+  if(!s.needSince.empty())
+    for(size_t k=0; k<t.needCount; ++k)
+      t.needLevel[k] = needLevel(sim,npc,k);
   const uint32_t prevPlace = s.place[npc];
   s.dest[npc]       = NoPoint;
   s.depart[npc]     = 0;

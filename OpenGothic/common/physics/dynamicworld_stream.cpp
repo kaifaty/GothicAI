@@ -1,5 +1,6 @@
 #include "dynamicworld_internal.h"
 #include "physicshost.h"
+#include "terrainqueries.h"
 #include "game/physicssave.h"
 
 #include <algorithm>
@@ -239,7 +240,10 @@ void DynamicWorld::Stream::changed(BodyData& obj) {
     if(obj.movableOwner) obj.movableOwner->untrack(obj);
     return;
     }
-  if(installed && intersects(entry.lo,entry.hi,lo,hi)) {
+  // The initial furniture and item census needs native hulls for pair
+  // contacts and lowestPoint(). The first publish retires distant groups.
+  const bool census=!installed && scene.collision().terrainQueries()->starting();
+  if(census || (installed && intersects(entry.lo,entry.hi,lo,hi))) {
     if(obj.pose->broken)
       scene.cleanupFragments(obj);
     try {

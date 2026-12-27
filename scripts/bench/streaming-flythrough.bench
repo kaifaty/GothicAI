@@ -1,5 +1,6 @@
 # GPU chunk streaming along the baseline route.
-# The same WayMatrix path at 5 m/s and 20 m/s, without video capture.
+# Both passes force the WayMatrix pose. The legacy run label means 5 m/s.
+# For player input use streaming-physics-khorinis or streaming-physics-valley.
 seed 73030
 cheat god
 world-check NEWWORLD.ZEN

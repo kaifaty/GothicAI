@@ -20,7 +20,10 @@ struct ChunkTable;
 class TerrainQueries final {
   public:
     // Keep the canonical surface through placement, way heights and save restore.
-    static void startGame(DynamicWorld& world,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput);
+    static void startGame(DynamicWorld& world,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
+                          const ChunkTable* neighbour=nullptr,Tempest::Vec3 shift={});
+    bool fromNeighbour(uint32_t face) const { return pages->fromNeighbour(face); }
+    bool neighbourCovers(float x,float z) const { return pages->neighbourCovers(x,z); }
     bool starting() const { return bootstrap; }
     static size_t rayBytes(const PhysicVbo& mesh);
     static void reportStartup(DynamicWorld& scene);
@@ -50,10 +53,7 @@ class TerrainQueries final {
     const CollisionPages::Digest& identity() const { return pages->identity(); }
 
     using Body = CollisionWorld::CollisionBody;
-    struct Surface {
-      std::unique_ptr<Body> body;
-      JPH::TransformedShape shape;
-      };
+    using Surface=TerrainObjects::Surface;
     const Surface& land() const { return ground; }
     const Surface& water() const { return liquid; }
     bool local(const Body* body) const;

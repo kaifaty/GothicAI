@@ -1,4 +1,5 @@
 #include "itemtorchburning.h"
+#include "resources.h"
 
 #include "world/world.h"
 
@@ -35,7 +36,6 @@ void ItemTorchBurning::setPhysicsEnable(World& owner) {
     auto m = Resources::loadMesh(hitem->visual);
     Item::setPhysicsEnable(m);
     }
-  owner.invalidateVobIndex();
   }
 
 void ItemTorchBurning::clearView() {

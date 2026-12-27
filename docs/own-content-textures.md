@@ -20,6 +20,49 @@ Render contract, materials registry, city kits and quality pilots. Summary - in 
 - Evening windows ([came out](../reports/render-features/2026-11-15-night-interiors/README.md#step-1-windows-pilot-on-the-house-near-the-market)): `"window": {"lit": 0.6, "until": 23.5}` recording field with glow (`"emissive"` greater than zero, mask alpha ORM); `{}` — quiescence. `lit` — the number of windows that are lit at night; `until` — the hour by which half goes out (24 - midnight, from 28,75 - burn until dawn). One repeat of texture – one window: the first candles light up in 21:15, the last – an hour later, extinguished within an hour around `until`. Light is the warm light of a candle, albedo does not darken. With `foliage` or `grass`, the entry is rejected. Masks of two textures at home by the market and a pilot copy of the content makes `scripts/content/window_glow.py pilot`; the field is not included in the work set.
 - Home with Windows Extinguishing ([came out](../reports/render-features/2026-11-15-night-interiors/README.md#step-2-one-state-of-the-house)): `worlds/<МИР>/houses.d/*.json` files, one per piece of content, are read in order of names — `{"format": 1, "houses": [{"key": "market-inn", "center": [x, y, z], "size": [x, y, z], "yaw_deg": 24.5, "until": 24.5}]}`, centimeters of the world. The box is turned around vertically on `yaw_deg`; `until` — (18–36, 24 – midnight, from 28,75 – no break,)without it the house lies between 23:00 and 00:30 on its key. The lamps of the world deeper than 20 cm inside the box go out one after another nine game minutes before the end and return between 05:30 and the rest of the game 06:30; windows with `window` field on the walls of the house (up to 50 cm outside the box) go out with them. The dot takes the first house in order of files and records, so the smaller box is worth more than the larger one. Home keys don’t repeat between files, houses are nothing more 32; the file that violates this is rejected entirely. The set transfers the home files along with a part (`building_set.py compose`). What lamps of the base fall into the pilot's home, prints `scripts/content/window_glow.py lamps --base <база>`.
 
+### Projected geometric displacement
+
+The [SDK panel example](../sdk/v4/llms.txt) under “World-projected relief on a static mesh”
+uses one material across a UV seam and two repeat periods in the same scene.
+For a standalone game, put the table under `content/materials/materials.json`.
+Keys match mesh texture names case-insensitively. All map paths are relative
+to the table directory and must point to DDS files inside it.
+
+Combine `projection` and `displacement` on opaque static surfaces with
+material maps and the visibility buffer active. Enable geometric displacement
+with `OPENGOTHIC_DISPLACEMENT=1` for the preview. World position sets the
+pattern for height and shading. Each material's `projection.tile_m` sets
+its repeat distance in metres (positive, at most 10,000). Mesh UV `scale`
+does not set that distance. Keep shared edge positions and smooth normals
+consistent across UV islands. Different materials or hard normals can
+produce different offsets on opposite sides of an edge.
+
+| Height input | Authoring contract |
+|---|---|
+| `alpha` or `orm_a` (default) | Pack linear height into the alpha of a DXT5/BC3 `orm` map. |
+| `ao` or `orm_r` | Use the red channel of `orm`. This also drives ambient occlusion. |
+| `height` or `map` | Set `displacement.height` to a linear DDS. Height comes from red. Omit this path for either ORM source. |
+
+The full offset is `(height - center) * scale_cm` centimetres. Use
+`center` in [0, 1], `scale_cm` in [0, 50] and integer `max_subdiv` in
+[1, 8]. The default fade runs from 800 to 1600 cm. Set `fade_end_cm`
+above `fade_start_cm`. These offsets affect rendering only.
+
+The visibility buffer samples the original position in the Z/−Y, X/Z and
+X/−Y planes. Each axis contributes in proportion to the fourth power of the
+smooth displacement normal component. Raster, resolve and virtual shadow
+passes use the same height mip based on camera distance and repeat period.
+The mesh, meshlet and cluster bounds allow for both signs of the offset.
+
+**Limitations.** The existing biplanar shading may mirror the pattern or
+mix the planes differently from height until #2759. Leave `antitile` off and omit `fringe`, `wrinkle`,
+`detail_normal` and emissive lighting. Incompatible records are logged
+and skipped. A missing separate height texture or a projected ORM alpha
+source without DXT5 disables displacement for that material. Inspect the
+`materials:` log lines if the surface stays flat. Removing `projection`
+restores mesh UV displacement. Removing `displacement` keeps the existing
+projected surface shading.
+
 ## Register and city sets
 
 - Register of its materials - `data/content/registry.jsonl`: rough comparison recipes (10 surfaces × 5 pipelines) and sets on a table, fixed HF revisions, licenses, English prompts, sids, parameters and map paths. `scripts/content/registry.py check [--content-root <каталог контента>] [--source-root <исходники>]` checks the schema, uniqueness, SHA-256 of each registered source and, when requested, external maps; `scripts/content/test_registry.py` — register-contract. The constants are in `~/.local/share/gothic-ai/content-sources/`, the `source_png` paths in the registry are relative to this directory and are accompanied by `source_sha256`. Staging retains relative references. `scripts/content/backup-sources.sh` checks local bytes, copies only this folder through rsync to `dev-ubuntu:~/gothic-ai/content-backup/sources/` and repeats the registry reconciliation there; for any exit error, the error is non-zero. CLI `import_imagegen.py import` causes copying after batch recording, library imports do not access the network. `scripts/content/bakeoff.py` generates only from text; Marigold  CPU filters are only available for the created tiles. Binary comparisons - outside git, in `~/gothic-ai/materials/out/` on dev-ubuntu and `~/.local/share/gothic-ai/content/bakeoff/` on Mac; `material_preview.py` makes reduced JPG with 2×2 repeat and CPU previews Lambert + GGX. `pack_materials.py` and `capture-materials.sh` pack DDS and film the city during the day via the original `rf.bench` runner on Ryzen with the `gq`. Before the queue, each run saves its copy of the binary, save and scripts in the `inputs/$RUN/runtime`; waiting applications do not overwrite each other's inputs. This test is `scripts/content/test_capture_materials.py` without SSH and games; nothing is switched on by default.

@@ -1,0 +1,57 @@
+# @world OLDWORLD.ZEN
+# Normal running with directional input. Snapshots bound the measured path.
+seed 73030
+cheat god
+world-check OLDWORLD.ZEN
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+watch player
+cam look 120
+cam world 700 280 180
+goto pos -3928 -1262 13713
+wait 10000
+streaming wait
+walkmode run
+face pos -2565 13508
+wait 500
+mark departure
+perf sample streaming-flythrough/foot-valley
+character snapshot start
+press forward
+wait 3800
+character snapshot p1
+face pos -1262 13936
+wait 3730
+character snapshot p2
+face pos -770 14343
+wait 2920
+character snapshot p3
+face pos -210 14916
+wait 2600
+character snapshot p4
+face pos 409 16002
+wait 3900
+character snapshot finish
+release forward
+perf stop
+mark arrival
+wait 1000
+
+# Reset the start and let the scene settle before forced movement at 20 m/s.
+goto OC_GATE_GUARD_01
+wait 10000
+streaming wait
+mark castle
+perf sample streaming-flythrough/fly
+route 2000 OC_GATE_GUARD_01 OW_VM_ENTRANCE
+perf stop
+mark entrance
+goto OC_GATE_GUARD_01
+wait 10000
+streaming wait
+mark return
+wait 2200

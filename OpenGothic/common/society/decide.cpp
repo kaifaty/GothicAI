@@ -463,6 +463,20 @@ void release(Sim& sim, uint32_t npc) {
     freeChosenActivity(s,npc);
     return;
     }
+  const auto& w = *sim.world;
+  if(w.config.social.strictEconomy && w.forageState!=NoState && w.kindState[act->kind]==w.forageState &&
+     act->begin>=0 && s.now>act->begin && act->end>act->begin) {
+    // One reserved portion. An interruption loses the uncollected fraction.
+    const auto span = act->end-act->begin;
+    const auto worked = std::min<Time>(span,s.now-act->begin);
+    adjustNeedLevel(sim,npc,findNeedIndex(w,"food"),0.75*double(worked)/span);
+    if(!sim.flows.empty()) {
+      if(worked==span)
+        ++sim.flows[npc].forageEaten;
+      else
+        sim.flows[npc].foragePartialSec += worked;
+      }
+    }
   auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
@@ -598,6 +612,10 @@ inline Time durationWith(const Sim& sim, uint16_t kind, uint16_t state, const do
                          const double* decay, size_t n, bool anchored, bool& full) {
   const auto& w = *sim.world;
   const Time longest = Time(w.config.objectKinds.minutes[kind])*60;
+  if(w.config.social.strictEconomy && state!=NoState && state==w.forageState) {
+    full = false;
+    return std::min<Time>(longest,30*60); // one portion per work block
+    }
   const Time least   = std::min(dec(sim).minDwell,longest);
   const auto row = w.stateRow[state];
   if(row==NoState) {
@@ -649,6 +667,10 @@ Time duration(const Sim& sim, uint32_t npc, uint16_t kind, uint16_t state, std::
   const auto& w = *sim.world;
   const size_t n = needCount(w);
   const Time longest = Time(w.config.objectKinds.minutes[kind])*60;
+  if(w.config.social.strictEconomy && state!=NoState && state==w.forageState) {
+    full = false;
+    return std::min<Time>(longest,30*60); // one portion per work block
+    }
   const Time least   = std::min(dec(sim).minDwell,longest);
   const auto row = w.stateRow[state];
   Time t = -1;
@@ -708,6 +730,12 @@ struct RowNeedMemo {
   double under[8]{};
   };
 
+// Each harvest queues one regeneration interval. A full point accumulates no extra stock.
+bool forageAvailable(const Sim& sim, uint32_t point) {
+  const auto& cfg = sim.world->config.social;
+  return sim.s.social.forageReady[point]<=sim.s.now+(cfg.forageCapacity-1)*cfg.forageRegenSec;
+  }
+
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
 // Populates `memo` (when needCount <= 8) so buildBatchInPlace can hand precomputed (now, decay, under) to teacherScores.
 void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
@@ -747,6 +775,18 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
   const int64_t offset = w.points.graphCm[origin];
   const double  speed  = npcWalkSpeed(sim,npc);
   const auto*   act    = mode==Mode::Chosen ? chosenActivity(s,npc) : nullptr;
+  const auto depleted = [&](uint16_t kind, uint32_t point) {
+    if(!w.config.social.strictEconomy || w.forageState==NoState || w.kindState[kind]!=w.forageState)
+      return false;
+    // Continuing a harvest already in progress needs no second portion.
+    if(act && OptionType(act->type)!=OptionType::Social && act->kind==kind && act->point==point && act->begin>=0)
+      return false;
+    if(forageAvailable(sim,point))
+      return false;
+    if(!sim.flows.empty())
+      ++sim.flows[npc].forageSkipped;
+    return true;
+    };
   const uint32_t npcG  = npcGuild(sim,npc);
   const size_t n = needCount(w);
   const bool useMask = n<=64 && !w.stateFillMask.empty();
@@ -803,7 +843,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
           if(use>=cap && closed>=ClosedPerKind)
             continue;
           const Access acc = targetAccessFast(w,npc,npcG,ki.target,kAt);
-          const bool prelimOk = canAllow && acc!=Access::Other && use<cap;
+          const bool prelimOk = canAllow && acc!=Access::Other && use<cap && !depleted(kind,point);
           if(!prelimOk && closed>=ClosedPerKind)
             continue;
           const int64_t cm = point==origin ? 0 : offset+ki.cm;
@@ -858,7 +898,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
         const bool mine = (act!=nullptr && OptionType(act->type)==type && act->kind==kind &&
                            act->point==point && act->object==object) || s.routineTarget[npc]==ki.target;
         const uint32_t use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
-        if(use>=cap)
+        if(use>=cap || depleted(kind,point))
           continue;
         const int64_t cm = point==origin ? 0 : offset+ki.cm;
         const Time travel = cm<=NearPointCm && near(w,point,origin) ? Time(0) : travelSeconds(cm,speed,w.clockRate);
@@ -910,7 +950,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
                          act->object==object) || s.routineTarget[npc]==targetOf(type,object,point);
       o.use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
       const bool ok = acc!=Access::Other && guildMay(sim,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
-                      o.travel<=d.travelLimit && (h==Hold::Free || fillsCritFast(o.state));
+                      o.travel<=d.travelLimit && (h==Hold::Free || fillsCritFast(o.state)) && !depleted(kind,point);
       cands.push_back({o,0u,ok});
       return ok;
       };
@@ -1454,16 +1494,29 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   s.bodySeq[npc] = 0;
   auto* act = chosenActivity(s,npc);
-  if(socialEnabled(sim) && consumesMeal(*sim.world,act->kind)) {
-    auto& stock = s.social.foodStock[npc];
-    if(stock==0) {
-      const auto target = targetOf(OptionType(act->type),act->object,act->point);
-      stopChosen(sim,npc,FinishReason::Switched);
-      refill(sim,target,npc);
-      toRoutine(sim,npc,ActivityReason::Return);
-      ask(sim,npc,CauseFinished);
-      return;
+  const auto& w = *sim.world;
+  const auto unavailable = [&]() {
+    const auto target = targetOf(OptionType(act->type),act->object,act->point);
+    stopChosen(sim,npc,FinishReason::Switched);
+    refill(sim,target,npc);
+    toRoutine(sim,npc,ActivityReason::Return);
+    ask(sim,npc,CauseFinished);
+    };
+  if(w.config.social.strictEconomy && w.forageState!=NoState && w.kindState[act->kind]==w.forageState) {
+    // Another resident can take the last portion while this one is walking.
+    if(!forageAvailable(sim,act->point)) {
+      if(!sim.flows.empty())
+        ++sim.flows[npc].forageEmpty;
+      return unavailable();
       }
+    auto& ready = s.social.forageReady[act->point];
+    ready = std::max(ready,s.now)+w.config.social.forageRegenSec;
+    if(!sim.flows.empty())
+      ++sim.flows[npc].forageTaken;
+    } else if(socialEnabled(sim) && consumesMeal(w,act->kind)) {
+    auto& stock = s.social.foodStock[npc];
+    if(stock==0)
+      return unavailable();
     --stock;
     if(!sim.flows.empty())
       ++sim.flows[npc].foodEaten;
@@ -1478,10 +1531,9 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
   // In an anchor entry the goal is out of danger, not the setpoint: its end says so (FinishReason::AboveLow).
   const bool anchored = hold(sim,npc)==Hold::Anchor;
   const Time dur = duration(sim,npc,act->kind,s.state[npc],levels,anchored,full);
-  const Time longest = Time(sim.world->config.objectKinds.minutes[act->kind])*60;
   act->end    = toSimTime(s.now+dur);
   act->finish = uint8_t(!full ? FinishReason::MaxTime : anchored ? FinishReason::AboveLow : FinishReason::Setpoint);
-  act->minEnd = toSimTime(s.now+std::min(dec(sim).minDwell,longest));
+  act->minEnd = toSimTime(s.now+std::min(dec(sim).minDwell,dur));
   scheduleActivity(sim,npc);
   }
 
@@ -2009,9 +2061,15 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         runWalkN<StaticN>(decay,o.travel,h,n);
         bool full = false;
         const Time dur  = Society::detail::durationWith(sim,o.kind,o.state,h,decay,n,anchored,full);
-        const Time span = std::max(d.horizon,o.travel+std::min(dur,d.horizon));
+        const bool gather = w.config.social.strictEconomy && o.state!=NoState && o.state==w.forageState;
+        const Time span = std::max(d.horizon,o.travel+(gather ? dur : std::min(dur,d.horizon)));
         const Time actT = std::min(dur,span-o.travel);
         runStandingN<StaticN>(w,decay,o.state,actT,h,n);
+        if(gather) {
+          const auto food = w.socialIdx.needFood;
+          if(food<n)
+            h[food] = std::min(1.0,std::max(0.0,now[food]-decay[food]*double(o.travel+actT))+0.75);
+          }
         const Time rest = span-o.travel-actT;
         const Time back = std::min(o.back,rest);
         runWalkN<StaticN>(decay,back,h,n);
@@ -2049,6 +2107,13 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
       if(socialEnabled(sim) && current && w.stateRow[o.state]!=NoState &&
          w.config.states.asleep[w.stateRow[o.state]] && !anchored)
         score += 1.0;
+      if(w.config.social.strictEconomy && o.state<w.socialIdx.stateIsFoodProd.size() &&
+         w.socialIdx.stateIsFoodProd[o.state] && sim.s.social.foodCargo[npc]==0) {
+        const auto& ss = sim.s.social;
+        const auto role = SocialRole(ss.socialRole[npc]);
+        if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
+          score += 0.08*detail::bestSupplyBid(sim,false);
+        }
       if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="forage")
         score -= 0.35;
       if(socialEnabled(sim) && w.config.objectKinds.id[o.kind]=="sleep_ground")

@@ -1,4 +1,5 @@
 #include "protomesh.h"
+#include "resources.h"
 #include "loadprobe.h"
 #include "gltfmesh.h"
 #include "facerig.h"

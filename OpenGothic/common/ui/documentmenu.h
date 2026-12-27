@@ -3,8 +3,10 @@
 #include <Tempest/Widget>
 #include <Tempest/Texture2d>
 #include <Tempest/Timer>
+#include <string_view>
 
 class KeyCodec;
+class World;
 
 class DocumentMenu : public Tempest::Widget {
   public:
@@ -36,6 +38,7 @@ class DocumentMenu : public Tempest::Widget {
       Tempest::Rect     wbounds;
       };
 
+    static bool matchesLevel(const World& world, std::string_view level);
     void show(const Show& doc);
     bool isActive() const { return active; }
     void close();

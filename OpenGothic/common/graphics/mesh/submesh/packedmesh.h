@@ -4,23 +4,27 @@
 #include "asset/staticmesh.h"
 #include "asset/material.h"
 
+#include <Tempest/Pixmap>
 #include <Tempest/Vec>
 #include <filesystem>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <utility>
 
-#include "resources.h"
+#include "resourcetypes.h"
 #include "graphics/mesh/texeldensity.h"
 
 class Bounds;
+class PackedMeshCache;
 class CookedChunk;
 struct WorldChunkMesh;
 namespace ClusterLod { struct Graph; }
 
 class PackedMesh {
   public:
-    using Vertex        = Resources::Vertex;
-    using VertexA       = Resources::VertexA;
+    using Vertex        = ResourceTypes::Vertex;
+    using VertexA       = ResourceTypes::VertexA;
 
     enum {
       MaxVert     = 64,
@@ -125,6 +129,7 @@ class PackedMesh {
     void debug(std::ostream &out) const;
 
     std::pair<Tempest::Vec3,Tempest::Vec3> bbox() const;
+    void translateLandscape(const Tempest::Vec3& shift);
 
     // Packs `level` (a mesh with the materials of this one, its submeshes in the order of subMeshes) after the mesh
     // and the levels before it

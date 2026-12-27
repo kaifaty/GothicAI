@@ -5,12 +5,12 @@
 #include <Tempest/Device>
 #include <Tempest/Matrix4x4>
 
-#include "resources.h"
+#include "resourcetypes.h"
 #include "staticmesh.h"
 
 class AnimMesh {
   public:
-    using VertexA=Resources::VertexA;
+    using VertexA=ResourceTypes::VertexA;
 
     AnimMesh(const PackedMesh& data);
 

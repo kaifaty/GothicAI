@@ -1,4 +1,5 @@
 #include "graphics/instancestorage.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <atomic>

@@ -43,6 +43,7 @@ TerrainObjects::Entry::Entry(TerrainObjects& index,std::unique_ptr<Body>& body,J
 TerrainObjects::Entry::~Entry() {
   if(index) {
     index->unlink(*this);
+    index->startup.erase(this);
     index->entries.erase(this);
     }
   }
@@ -70,6 +71,9 @@ void TerrainObjects::unlink(Entry& entry) {
 void TerrainObjects::Entry::setPayload(void* value,int type) {
   payload=value;
   payloadType=type;
+  if(index)
+    if(auto it=index->startup.find(this);it!=index->startup.end())
+      it->second.body->setPayload(value,type);
   if(body)
     body->setPayload(value,type);
   }
@@ -104,6 +108,9 @@ void TerrainObjects::Entry::move(const Tempest::Matrix4x4& transform) {
     indexed=true;
     visitCells(lo,hi,[&](auto key) { index->cells[key].push_back(this); });
     }
+  if(!index->installed) index->startup.erase(this);
+  minY=bounds.mMin.GetY();
+  maxY=bounds.mMax.GetY();
   pose=transform;
   // Never drop a platform merely because its origin or one corner left a cell.
   const bool wanted=index->installed && lo.x<=index->hi.x && lo.z<=index->hi.z &&
@@ -134,6 +141,26 @@ std::vector<TerrainObjects::Preparation> TerrainObjects::prepare(ChunkId first,C
   return result;
   }
 
+void TerrainObjects::visitStartup(const JPH::AABox& bounds,const std::function<void(const Surface&)>& visit) {
+  const ChunkId first{cell(bounds.mMin.GetX()*100.),cell(bounds.mMin.GetZ()*100.)};
+  const ChunkId last{cell(bounds.mMax.GetX()*100.),cell(bounds.mMax.GetZ()*100.)};
+  // Readers can run in parallel. Placement moves and publication are exclusive.
+  std::lock_guard lock(startupMutex);
+  visitChanges(cells,first,last,false,{},{},[&](int32_t x,int32_t z,const auto& row) {
+    for(auto* entry:row) {
+      if(x!=std::max(first.x,entry->lo.x) || z!=std::max(first.z,entry->lo.z))
+        continue;
+      if(bounds.mMax.GetY()<entry->minY || bounds.mMin.GetY()>entry->maxY)
+        continue;
+      auto it=startup.find(entry);
+      if(it==startup.end())
+        it=startup.emplace(entry,makeSurface(*entry)).first;
+      if(bounds.Overlaps(it->second.shape.GetWorldSpaceBounds()))
+        visit(it->second);
+      }
+    });
+  }
+
 void TerrainObjects::Preparation::build() {
   // Private triangles, ray metadata and native tree until the owner commits.
   StaticShape local;
@@ -155,8 +182,7 @@ void TerrainObjects::publish(ChunkId first,ChunkId last,const std::function<void
 
 void TerrainObjects::publishBatch(ChunkId first,ChunkId last,const std::function<void()>& commit) {
   const auto started=LoadProbe::now();
-  // Visit only populated cells on either side of the change, including the
-  // unbounded bootstrap window. Keep stable creation and removal order.
+  // Keep stable creation and removal order across the changed cells.
   std::vector<Entry*> entering,leaving;
   auto collect=[&](ChunkId a,ChunkId b,ChunkId skipLo,ChunkId skipHi,bool enteringWindow) {
     auto& out=enteringWindow ? entering : leaving;
@@ -211,6 +237,8 @@ void TerrainObjects::publishBatch(ChunkId first,ChunkId last,const std::function
     entry->body.reset();
   lo=first;
   hi=last;
+  if(!installed)
+    decltype(startup){}.swap(startup);
   installed=true;
   stats.removeMs=LoadProbe::msSince(committed);
   publishStats=stats;

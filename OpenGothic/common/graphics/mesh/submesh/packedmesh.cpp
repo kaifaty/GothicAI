@@ -1,4 +1,5 @@
 #include "packedmesh.h"
+#include "resources.h"
 #include "loadprobe.h"
 
 #include <Tempest/Application>
@@ -1383,6 +1384,30 @@ void PackedMesh::debug(std::ostream &out) const {
 
 std::pair<Vec3, Vec3> PackedMesh::bbox() const {
   return std::make_pair(mBbox[0],mBbox[1]);
+  }
+
+void PackedMesh::translateLandscape(const Vec3& shift) {
+  // File-backed cluster pages still contain positions in the source frame.
+  // Keep the hierarchy packed with this tile, including its ray proxy.
+  cookedChunk.reset();
+  for(auto& sub:subMeshes) {
+    sub.pagedMaterial=UINT32_MAX;
+    sub.texel.min+=shift;
+    sub.texel.max+=shift;
+    }
+  for(auto& v:vertices) {
+    v.pos[0]+=shift.x;
+    v.pos[1]+=shift.y;
+    v.pos[2]+=shift.z;
+    }
+  for(auto& sphere:meshletBounds)
+    sphere.pos+=shift;
+  for(auto& level:clusterLevels) {
+    level.bounds+=Vec4(shift.x,shift.y,shift.z,0.f);
+    level.parentBounds+=Vec4(shift.x,shift.y,shift.z,0.f);
+    }
+  for(auto& corner:mBbox)
+    corner+=shift;
   }
 
 void PackedMesh::measureTexels() {
