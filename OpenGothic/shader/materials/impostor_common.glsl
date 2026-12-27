@@ -13,6 +13,7 @@ layout(binding = 1, std430) readonly buffer Instances { ImpostorInstance instanc
 
 layout(push_constant, std430) uniform Push {
   vec4 centerRadius; // the object-space center and radius of the capture sphere
+  vec4 halfExtent;   // half the box of the mesh, in the radii of that sphere
   } push;
 
 // These axes are also used by the orthographic baker, with image rows running down.

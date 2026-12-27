@@ -489,7 +489,7 @@ void VisBuffer::clearBuffer(Encoder<CommandBuffer>& cmd, const StorageBuffer& bu
   cmd.dispatch(groups);
   }
 
-void VisBuffer::buildFineHiZ(Encoder<CommandBuffer>& cmd, ZBuffer& zbuffer) {
+void VisBuffer::buildFineHiZ(Encoder<CommandBuffer>& cmd, ZBuffer& zbuffer, uint32_t slice) {
   auto& shaders = Shaders::inst();
   auto& image   = fineHiZ_[fineCur_];
   // A group covers 32x32 pixels and writes one texel of mip 3.
@@ -503,13 +503,17 @@ void VisBuffer::buildFineHiZ(Encoder<CommandBuffer>& cmd, ZBuffer& zbuffer) {
     cmd.setBinding(2u+i, image, Sampler::nearest(), i);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.visPyramid);
-  cmd.dispatch(groupsX, groupsY);
+  if(slice<VoxelSlices)
+    cmd.dispatchIndirect(voxelSlices_, size_t(VoxelSlices+slice)*16u); else
+    cmd.dispatch(groupsX, groupsY);
   cmd.setBinding(0, image, Sampler::nearest(), 3u);
   for(uint32_t i=0; i<3u; ++i)
     cmd.setBinding(1u+i, image, Sampler::nearest(), 4u+i);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.visPyramidUpper);
-  cmd.dispatch((groupsX+15u)/16u, (groupsY+15u)/16u);
+  if(slice<VoxelSlices)
+    cmd.dispatchIndirect(voxelSlices_, size_t(2u*VoxelSlices+slice)*16u); else
+    cmd.dispatch((groupsX+15u)/16u, (groupsY+15u)/16u);
   }
 
 void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals& scene, ZBuffer& zbuffer,
@@ -522,9 +526,10 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
   const uint32_t slices = !fineActive_ || isPass2 ? 1u : wanted;
   if(slices>1u) {
     if(voxelSlices_.isEmpty())
-      voxelSlices_ = Resources::device().ssbo(BufferHeap::Device, Uninitialized, size_t(VoxelSlices)*16u);
-    struct Push { uint32_t slices, maxGroupsX; } push = {
-      slices, std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x))
+      voxelSlices_ = Resources::device().ssbo(BufferHeap::Device, Uninitialized, size_t(VoxelSlices)*3u*16u);
+    struct Push { uint32_t slices, maxGroupsX, pyramidX, pyramidY; } push = {
+      slices, std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x)),
+      (width_+31u)/32u, (height_+31u)/32u
       };
     cmd.setDebugMarker("VisBuffer-Voxel");
     cmd.setFramebuffer({});
@@ -536,8 +541,9 @@ void VisBuffer::rasterizeVoxels(Encoder<CommandBuffer>& cmd, const SceneGlobals&
     }
   for(uint32_t slice=0; slice<slices; ++slice) {
     // The second pass finds the pyramid that culled its queue still in place.
+    // A slice without voxels builds none: nothing reads it before the next build.
     if(fineActive_ && !isPass2)
-      buildFineHiZ(cmd, zbuffer);
+      buildFineHiZ(cmd, zbuffer, slices>1u ? slice : VoxelSlices);
     cmd.setDebugMarker(isPass2 ? "VisBuffer-Voxel-P2" : "VisBuffer-Voxel");
     cmd.setFramebuffer({});
     cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);

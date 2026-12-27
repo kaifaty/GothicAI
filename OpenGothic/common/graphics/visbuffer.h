@@ -179,7 +179,7 @@ class VisBuffer final {
       };
 
     PoolBindings resolvePoolBindings(const ClusterPagePool& pool) const;
-    void buildFineHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::ZBuffer& zbuffer);
+    void buildFineHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::ZBuffer& zbuffer, uint32_t slice = VoxelSlices);
     void rasterizeVoxels(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, Tempest::ZBuffer& zbuffer,
                          const Tempest::StorageBuffer& instanceSsbo, const DrawBuckets& buckets, const ClusterPagePool& pool,
                          const PoolBindings& pb, const Tempest::StorageBuffer& indBuf, bool isPass2);
