@@ -47,6 +47,7 @@ int32_t  Renderer::benchWaterShore        = -1;
 int32_t  Renderer::benchWaterfalls        = -1;
 int32_t  Renderer::benchWaterfallFlipbook = -1;
 int32_t  Renderer::benchRiverFlow         = -1;
+int32_t  Renderer::benchWaterSolver       = 0;
 
 void Renderer::setupCoreAndWindSettings() {
   settings.zEnvMappingEnabled = ::Settings::getI("ENGINE","zEnvMappingEnabled")!=0;

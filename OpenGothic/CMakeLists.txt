@@ -453,6 +453,17 @@ add_custom_target(check-vis-voxel-gpu
   COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch sw-off
   DEPENDS gothic-vis-voxel-gpu-test USES_TERMINAL)
 
+# The shallow water solver over synthetic basins (Metal / Vulkan, no Gothic base).
+if(UNIX)
+  add_executable(gothic-water-solver-gpu-test EXCLUDE_FROM_ALL tests/water_solver_gpu_test.cpp)
+  target_link_libraries(gothic-water-solver-gpu-test PRIVATE OpenGothic)
+  target_include_directories(gothic-water-solver-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-water-solver-gpu-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-water-solver-gpu
+    COMMAND $<TARGET_FILE:gothic-water-solver-gpu-test>
+    DEPENDS gothic-water-solver-gpu-test USES_TERMINAL)
+endif()
+
 # Uses the shared engine/CPU simulation without constructing a window or graphics/audio device.
 if(UNIX)
   add_executable(gothic-body-runner game/bodyrunner.cpp)

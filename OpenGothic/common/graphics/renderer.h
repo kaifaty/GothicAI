@@ -86,6 +86,9 @@ class Renderer final {
     static int32_t  benchWaterfallFlipbook;
     // bench `river off|on|default`: live river flow, mountain stream & 2.5D wave solver override (-1: setting)
     static int32_t  benchRiverFlow;
+    // bench `solver off|on|view level|view speed`: the shallow water solver (graphics/watersolver.h). Nothing in the
+    // frame reads it yet, so it runs for the bench only (0: off, 1: on, 2: its level drawn over the frame, 3: its speed)
+    static int32_t  benchWaterSolver;
     // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
     static int32_t  benchMotionBlur;
     static float    benchMotionBlurStrength;
@@ -252,6 +255,7 @@ class Renderer final {
     void drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void setupRiverFlowSettings();
     void prepareRivers    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
+    void drawWaterSolver  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     const Tempest::Attachment& activeGbufDiffuse() const {
       return (wet.activeThisFrame && wet.diffuse.valid())
                  ? wet.diffuse.attachment()

@@ -298,6 +298,10 @@ void Shaders::compileWaterAndReflectionShaders() {
   if(opts.doRayQuery)
     waterfallSimRt     = computeShader("waterfall_sim_rt.comp.sprv");
   riverSim             = computeShader("river_sim.comp.sprv");
+  waterSolverFill      = computeShader("water_solver_fill.comp.sprv");
+  waterSolverVelocity  = computeShader("water_solver_velocity.comp.sprv");
+  waterSolverLimit     = computeShader("water_solver_limit.comp.sprv");
+  waterSolverDepth     = computeShader("water_solver_depth.comp.sprv");
   {
     RenderState state;
     state.setCullFaceMode(RenderState::CullMode::NoCull);
@@ -310,6 +314,12 @@ void Shaders::compileWaterAndReflectionShaders() {
     sh = GothicShader::get("waterfall_mist.frag.sprv");
     auto fs = device.shader(sh.data, sh.len);
     waterfallMist = device.pipeline(Triangles, state, vs, fs);
+
+    sh = GothicShader::get("water_solver_view.vert.sprv");
+    auto wvs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("water_solver_view.frag.sprv");
+    auto wfs = device.shader(sh.data, sh.len);
+    waterSolverView = device.pipeline(Triangles, state, wvs, wfs);
 
     sh = GothicShader::get("waterfall_particles.vert.sprv");
     auto pvs = device.shader(sh.data, sh.len);
