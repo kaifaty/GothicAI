@@ -211,7 +211,7 @@ void VisualObjects::preFrameUpdateTrees() {
     const float dispGrow = std::max(Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f,
                                     mat.maxWaterDisplacementCm());
     clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
-                                   FoliageTree::travel(bits, reach, fade);
+                                   FoliageTree::travel(bits, reach, fade) + (obj.rootSlope ? 250.f : 0.f);
     clustersMem.markClusters(obj.clusterId);
     return true;
     };
@@ -560,9 +560,10 @@ void VisualObjects::preFrameUpdateLevels() {
       if(staticInstance && obj.animPtr!=joint) {
         // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
         obj.animPtr = joint;
-        obj.objInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+        const uint32_t packed = joint | obj.rootSlope;
+        obj.objInstance.set(&packed, offsetof(InstanceDesc,animPtr), sizeof(packed));
         if(auto* band = tryBandState(obj); band!=nullptr && !band->bandInstance.isEmpty())
-          band->bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+          band->bandInstance.set(&packed, offsetof(InstanceDesc,animPtr), sizeof(packed));
         }
       if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
         ++count[level.glb];

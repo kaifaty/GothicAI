@@ -71,6 +71,7 @@ class VisualObjects final {
       void     setAsGhost  (bool g);
       void     setFatness  (float f);
       void     setWind     (asset::AnimationType m, float intensity);
+      void     setRootSlope(uint32_t packedSlope);
       void     setVisible  (bool visible);
       // Two vec4 entries (local position, local normal) per packed vertex.
       void     setDeformation(const std::vector<Tempest::Vec4>& vertices);

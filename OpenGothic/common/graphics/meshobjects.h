@@ -81,6 +81,7 @@ class MeshObjects final {
         void   setAsGhost  (bool g);
         void   setFatness  (float f);
         void   setWind     (asset::AnimationType m, float intensity);
+        void   setRootSlope(uint32_t packedSlope);
         void   setVisible  (bool visible);
         bool   setStaticActive(bool active) {
           return VisualObjects::setStaticActive({sub.get(),subCount},active);

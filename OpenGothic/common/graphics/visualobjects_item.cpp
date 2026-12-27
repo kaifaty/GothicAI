@@ -12,6 +12,7 @@
 #include <iterator>
 #include <mutex>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -99,6 +100,22 @@ void VisualObjects::Item::setFatness(float f) {
     owner->objects[id].fatness = f;
     owner->updateInstance(id);
     }
+  }
+
+void VisualObjects::Item::setRootSlope(uint32_t packedSlope) {
+  if(owner==nullptr)
+    return;
+  auto& obj = owner->objects[id];
+  const auto* mesh = obj.bucketId->staticMesh;
+  if(obj.type!=DrawCommands::Static || !mesh || mesh->pagedAsset || mesh->impostor.px>0.f ||
+     mesh->treeBough || !FoliageTree::isTree(obj.bucketId->mat.foliage))
+    throw std::invalid_argument("root_slope requires a static tree without paged geometry, boughs or impostors");
+  // Static trees without impostor blending have the low 30 animation bits free.
+  // Reserve bit 29 and two biased 12-bit gradients. Keep the canopy normal bit.
+  obj.rootSlope = 0x20000000u | packedSlope;
+  owner->clustersMem[obj.clusterId].r += 250.f;
+  owner->clustersMem.markClusters(obj.clusterId);
+  owner->updateInstance(id);
   }
 
 void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {

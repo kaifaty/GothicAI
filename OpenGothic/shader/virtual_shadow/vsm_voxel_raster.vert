@@ -400,7 +400,7 @@ void main() {
     sBrickCount   = min(hdr.brickCount, 64u);
     sBrickWordOff = hdr.brickWordOff;
     sAttrWordOff  = hdr.attrWordOff;
-    sSurface      = uint(hdr.surface);
+    sSurface      = hdr.surfaceWords;
     sEmitCount    = 0u;
     }
   barrier();
@@ -417,7 +417,7 @@ void main() {
   hdr.brickCount   = sBrickCount;
   hdr.brickWordOff = sBrickWordOff;
   hdr.attrWordOff  = sAttrWordOff;
-  hdr.surface      = sSurface!=0u;
+  hdr.surfaceWords = sSurface;
 
   const uint brickIdx = brickBase + lane;
   const BrickQuad q = projectVoxelBrickVsm(sCl, hdr, sInstMat, sHasInst != 0u, sCl.w >> 16u, brickIdx);

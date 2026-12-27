@@ -94,6 +94,7 @@ struct Object {
   uint32_t               iboOff              = 0;
   uint32_t               iboLen              = 0;
   uint32_t               animPtr             = 0;
+  uint32_t               rootSlope           = 0;
   uint32_t               pagedInstanceId     = uint32_t(-1);
   uint32_t               pagedPayloadReserve = 0;
   uint32_t               clusterId           = 0;

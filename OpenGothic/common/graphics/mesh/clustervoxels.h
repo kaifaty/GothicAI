@@ -21,6 +21,7 @@ constexpr uint32_t VoxelFormatCompact  = 0u;      // 4x4x4 uint64 mask + 16-bit 
 
 constexpr uint32_t VoxelFormatSkinned  = 1u;      // additional binding table between bricks and attributes
 constexpr uint32_t VoxelFormatSurface  = 2u;      // skinned, 16-bit material + 16-bit local surface per cell
+constexpr uint32_t VoxelFormatOriented = 3u;      // surface word followed by an octahedral axis, attrStart in cells
 constexpr uint16_t KeepBothBones       = 4095u;
 constexpr uint32_t CrownLevels         = 5u;
 
@@ -42,6 +43,7 @@ struct Brick {
   uint8_t               meanCoverage     = 255u;        // UNORM8 optical coverage
   std::vector<uint16_t> voxelAttrs;                     // size == popcount(occMask)
   std::vector<uint16_t> surfaces;                       // empty for compact and unprofiled bricks
+  std::vector<uint32_t> surfaceAxes;                    // octahedral SNORM16x2, zero keeps a spherical sample
   };
 
 struct VoxelCluster {
@@ -96,6 +98,7 @@ struct BuildOptions {
   bool                                    adaptiveMotion      = false;
   // Between voxel levels only. Zero inherits the triangle-to-voxel multiplier.
   float                                   crownLevelMult      = 0.f;
+  bool                                    orientedSurfaces    = false; // fit a dominant axis in skinned crown cells
   };
 
 struct LevelMetrics {

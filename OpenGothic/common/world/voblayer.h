@@ -15,6 +15,7 @@ struct Result {
   };
 
 // Runtime-only own records identify additions without changing the base schema.
+Tempest::Vec2 rootSlope(const WorldEntities::SceneEntry& vob);
 bool isAdded(const WorldEntities::SceneEntry& vob);
 const std::string& key(const WorldEntities::SceneEntry& vob);
 // Sorted *.json files commit individually; a rejected file leaves the world untouched.
