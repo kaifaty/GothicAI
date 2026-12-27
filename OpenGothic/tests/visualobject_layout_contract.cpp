@@ -808,7 +808,7 @@ void testSidePoolsParityIsolationAndReuse() {
 
     auto idM = storage.alloc(64);
     auto idD = storage.alloc(64);
-    auto idB = storage.alloc(64);
+    auto idB = storage.alloc(128);
     const uint32_t firstOffset = idM.offsetId<Tempest::Matrix4x4>();
     CHECK(firstOffset == 1u); // initial 64 B identity matrix occupies matrix offset 0 (bytes 0..63)
     CHECK(idD.offsetId<Tempest::Matrix4x4>() == 2u);
@@ -821,8 +821,9 @@ void testSidePoolsParityIsolationAndReuse() {
     ownedPools.detachAll(obj);
     CHECK(ownedPools.empty());
 
-    // All 3x64 = 192 bytes must have coalesced back to InstanceStorage at the exact initial offset.
-    auto coalesced = storage.alloc(192);
+    // All 64+64+128 = 256 bytes (power-of-two aligned in InstanceStorage::alloc) must have coalesced back
+    // to InstanceStorage at the exact initial offset.
+    auto coalesced = storage.alloc(256);
     CHECK(coalesced.offsetId<Tempest::Matrix4x4>() == firstOffset);
 
     // Leaving active InstanceStorage::Id inside ownedPools through scope exit must release safely
