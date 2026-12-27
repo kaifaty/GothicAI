@@ -519,15 +519,88 @@ void payDutyShift(Sim& sim, uint32_t npc) {
     }
   }
 
+void collectTax(Sim& sim, uint32_t npc, int32_t tax) {
+  auto& ss = sim.s.social;
+  ss.gold[npc] -= tax;
+  ss.treasuryGold += tax;
+  recordFlow(sim,npc,&SocialFlows::tax,tax);
+  }
+
+void recordShopSale(Sim& sim, uint32_t merchant, int32_t price) {
+  recordFlow(sim,merchant,&SocialFlows::shopRevenue,price);
+  if(sim.world->config.social.strictEconomy) {
+    const int32_t levy = (price+4)/8;
+    collectTax(sim,merchant,levy);
+    recordFlow(sim,merchant,&SocialFlows::salesTax,levy);
+    }
+  }
+
+// A single interest-free advance between known residents. Both debt entries must
+// already fit, and neither party may leave with a guest slot's temporary ledger.
+bool canLend(const Sim& sim, uint32_t lender, uint32_t borrower) {
+  if(lender==borrower)
+    return false;
+  const auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  if(lender>=w.npcs.size() || borrower>=w.npcs.size() || !isHumanActive(sim,lender) || !isHumanActive(sim,borrower) ||
+     ss.gold[lender]<25 || ss.gold[borrower]>=w.config.social.baseMealPrice)
+    return false;
+  const auto* a = findRelation(sim,lender,residentIdOf(sim,borrower));
+  const auto* b = findRelation(sim,borrower,residentIdOf(sim,lender));
+  if(!a || !b || a->debt!=0 || b->debt!=0)
+    return false;
+  for(uint32_t npc:{lender,borrower})
+    for(uint8_t j=0; j<ss.relCount[npc]; ++j)
+      if(ss.relPool[ss.relOffset[npc]+j].debt<0)
+        return false;
+  return true;
+  }
+
+void settleLoans(Sim& sim) {
+  auto& ss = sim.s.social;
+  for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
+    if(!isHumanActive(sim,i))
+      continue;
+    for(uint8_t j=0; j<ss.relCount[i]; ++j) {
+      auto& loan = ss.relPool[ss.relOffset[i]+j];
+      if(!(loan.roleBits & RelMealLoan) || loan.debt>=0)
+        continue;
+      const auto lender = slotOfResidentId(sim,loan.otherId);
+      const auto id = residentIdOf(sim,i);
+      const auto* claim = findRelation(sim,lender,id);
+      const auto due = -int32_t(loan.debt);
+      if(!claim || !(claim->roleBits & RelMealLoan) || claim->debt!=due || !isHumanActive(sim,lender) ||
+         ss.gold[i]<due+sim.world->config.social.baseMealPrice) {
+        recordFlow(sim,i,&SocialFlows::lateLoans);
+        continue;
+        }
+      ss.gold[i] -= due;
+      ss.gold[lender] += due;
+      recordFlow(sim,i,&SocialFlows::debtOut,due);
+      recordFlow(sim,lender,&SocialFlows::debtIn,due);
+      upsertRelation(sim,i,loan.otherId,0,0,0,due);
+      upsertRelation(sim,lender,id,0,0,0,-due);
+      }
+    }
+  }
+
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
-  // Tax merchant surpluses in both modes. Strict stores have no external supply.
+  if(cfg.strictEconomy)
+    settleLoans(sim);
+  // Decide once for the district so collection never depends on resident order.
+  const bool replenish = ss.treasuryGold<SocialState::OpeningTreasury;
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
     if(!isHumanActive(sim,i))
       continue;
     const auto role = SocialRole(ss.socialRole[i]);
     if(cfg.strictEconomy) {
+      // Keep two meals liquid and four delivery bids at a shop.
+      const bool shop = role==SocialRole::Merchant || role==SocialRole::Innkeeper;
+      const int32_t reserve = 2*cfg.baseMealPrice+(shop ? 4*goodsPrice(sim,i) : 0);
+      if(replenish && ss.gold[i]>reserve)
+        collectTax(sim,i,(ss.gold[i]-reserve)/4);
       // Preserve two personal rations. Excess perishables spoil daily, tools wear weekly.
       if(ss.foodStock[i]>2) {
         --ss.foodStock[i];
@@ -549,12 +622,8 @@ void runDailyMaintenance(Sim& sim) {
         stock = std::min(cfg.merchantTargetFood,stock+std::max(4,(cfg.merchantTargetFood-stock)/2));
         recordFlow(sim,i,&SocialFlows::shopRestock,stock-before);
         }
-      if(ss.gold[i]>500) {
-        const int32_t tax = (ss.gold[i]-500)/5;
-        ss.gold[i]      -= tax;
-        ss.treasuryGold += tax;
-        recordFlow(sim,i,&SocialFlows::tax,tax);
-        }
+      if(!cfg.strictEconomy && ss.gold[i]>500)
+        collectTax(sim,i,(ss.gold[i]-500)/5);
       } else if(!cfg.strictEconomy && role==SocialRole::Outlaw) {
       // Off-city outlaw income (hunting/raiding/foraging) so outlaws participate without city treasury.
       ss.gold[i] += cfg.outlawDailyPay;
@@ -633,8 +702,9 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
       ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
       if(!sim.world->config.social.strictEconomy && foodNeed<needCount(*sim.world))
         detail::adjustNeedLevel(sim,b,foodNeed,+0.45);
-      upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,+6);
-      upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-6);
+      const int debt = sim.world->config.social.strictEconomy ? 0 : 6;
+      upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,debt);
+      upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-debt);
       clampMood(ss.mood[a],+400);
       clampMood(ss.mood[b],+700);
       ++ss.stats.helpsGiven;
@@ -651,20 +721,30 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
     setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
     } else if(ps.action==SocialAction::HelpGiveCoin && b!=NoNpc) {
     const int32_t amt = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
-    if(amt>0) {
+    const bool strict = sim.world->config.social.strictEconomy;
+    if(amt>0 && (!strict || (amt<=10 && canLend(sim,a,b)))) {
       ss.gold[a] -= amt;
       recordFlow(sim,a,&SocialFlows::helpGoldOut,amt);
       recordFlow(sim,b,&SocialFlows::helpGoldIn,amt);
       ss.gold[b] += amt;
-      upsertRelation(sim,a,residentIdOf(sim,b),8,+10,+8,int(amt),RelActiveDebt);
-      upsertRelation(sim,b,residentIdOf(sim,a),8,+15,+12,-int(amt),RelActiveDebt);
-      clampMood(ss.mood[b],+600);
+      if(strict) {
+        upsertRelation(sim,a,residentIdOf(sim,b),0,0,0,amt,RelMealLoan);
+        upsertRelation(sim,b,residentIdOf(sim,a),0,0,0,-amt,RelMealLoan);
+        } else {
+        upsertRelation(sim,a,residentIdOf(sim,b),8,+10,+8,int(amt),RelActiveDebt);
+        upsertRelation(sim,b,residentIdOf(sim,a),8,+15,+12,-int(amt),RelActiveDebt);
+        clampMood(ss.mood[b],+600);
+        }
       ++ss.stats.helpsGiven;
       detail::emit(sim,EventKind::HelpGiven,a,uint8_t(SocialAction::HelpGiveCoin),b,uint32_t(amt),0);
       }
     setCooldown(sim,a,b,sim.world->config.social.pairCooldownSec);
     } else if(ps.action==SocialAction::ConflictAmends && b!=NoNpc) {
-    const int32_t pay = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
+    int32_t pay = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
+    if(sim.world->config.social.strictEconomy) {
+      const auto* debt = findRelation(sim,a,residentIdOf(sim,b));
+      pay = debt && !(debt->roleBits & RelMealLoan) ? std::min(pay,-int32_t(debt->debt)) : 0;
+      }
     if(pay>0) {
       ss.gold[a] -= pay;
       recordFlow(sim,a,&SocialFlows::debtOut,pay);
@@ -832,7 +912,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       ss.gold[target] += price;
       --ss.merchantFood[target];
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
-      recordFlow(sim,target,&SocialFlows::shopRevenue,price);
+      recordShopSale(sim,target,price);
       recordFlow(sim,npc,&SocialFlows::mealsBought);
       recordFlow(sim,target,&SocialFlows::shopMeals);
       ss.dutyFlags[npc] |= DutyPaidMeal;
@@ -864,7 +944,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       ss.gold[target]   += price;
       ss.merchantFood[target] -= 2;
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
-      recordFlow(sim,target,&SocialFlows::shopRevenue,price);
+      recordShopSale(sim,target,price);
       recordFlow(sim,npc,&SocialFlows::foodBought,2);
       recordFlow(sim,target,&SocialFlows::shopBulk,2);
       ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
@@ -878,6 +958,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         return rejectTrade(&SocialFlows::failUnavailable);
       if(ss.goodsStock[npc]==0)
         return rejectTrade(&SocialFlows::failStock);
+      if(w.config.social.strictEconomy && ss.merchantFood[target]>=w.config.social.merchantTargetFood)
+        return rejectTrade(&SocialFlows::failCapacity);
       const int32_t price = goodsPrice(sim,target);
       if(w.config.social.strictEconomy && ss.gold[target]<price)
         return rejectTrade(&SocialFlows::failCash);
@@ -989,7 +1071,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
           return false;
         const uint32_t otherRes = t.targetNpc;
         const auto* r = findRelation(sim,npc,otherRes);
-        const int32_t owed = (r && r->debt<0) ? -int32_t(r->debt) : 0;
+        const int32_t owed = (r && !(r->roleBits & RelMealLoan) && r->debt<0) ? -int32_t(r->debt) : 0;
         if(owed<=0 || ss.gold[npc]<owed)
           return false;
         ss.gold[npc]   -= owed;
@@ -1101,7 +1183,7 @@ void upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
     existing->debt     = int16_t(std::clamp(int(existing->debt)+dDebt,-32000,32000));
     existing->roleBits = uint8_t(existing->roleBits | addRoleBits);
     if(existing->debt!=0) existing->roleBits = uint8_t(existing->roleBits | RelActiveDebt);
-    else                  existing->roleBits = uint8_t(existing->roleBits & ~RelActiveDebt);
+    else                  existing->roleBits = uint8_t(existing->roleBits & ~(RelActiveDebt | RelMealLoan));
     existing->lastDay  = today;
     return;
     }
@@ -1232,6 +1314,13 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
         const uint32_t giver = p.otherNpc==NoNpc ? PlayerId :
                                (p.otherNpc<sim.s.place.size() ? residentIdOf(sim,p.otherNpc) : p.otherNpc);
         const uint32_t targetRes = (p.otherNpc==NoNpc || p.otherNpc==PlayerId) ? NoNpc : giver;
+        if(tk==TaskKind::SettleDebt) {
+          const auto* r = findRelation(sim,p.npc,targetRes);
+          if(r && (r->roleBits & RelMealLoan)) {
+            reject(PatchRejectReason::InvalidArgs);
+            continue;
+            }
+          }
         const uint16_t rew = uint16_t(std::clamp(p.goldDelta,0,65000));
         res.createdId = createTaskInternal(sim,TaskKind(p.subKind),giver,p.npc,
                                            targetRes,p.point,dl,rew,p.parentTask);
@@ -1266,6 +1355,12 @@ void patch(Sim& sim, std::span<const Patch> patches, std::span<PatchResult> resu
         }
       case PatchKind::AdjustRelation: {
         if(p.otherNpc==NoNpc) { reject(PatchRejectReason::InvalidArgs); continue; }
+        // An automatic loan can only change through the two-sided settlement.
+        const auto* r = findRelation(sim,p.npc,p.otherNpc);
+        if(p.dDebt!=0 && r && (r->roleBits & RelMealLoan)) {
+          reject(PatchRejectReason::InvalidArgs);
+          continue;
+          }
         upsertRelation(sim,p.npc,p.otherNpc,8,p.dAff,p.dTrust,p.dDebt);
         ++ss.stats.patchesApplied;
         detail::emit(sim,EventKind::PatchApplied,p.npc,uint8_t(p.kind),p.otherNpc,0,0);
@@ -2003,7 +2098,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
 
     // HelpGiveCoin if friend is broke and we have spare gold.
     if(respOk && !anchored && ss.pairOf[other]==NoPair && ss.gold[npc]>=25 && ss.gold[other]<cfg.baseMealPrice &&
-       aff>=15 && totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
+       aff>=15 && totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other) &&
+       (!cfg.strictEconomy || canLend(sim,npc,other))) {
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::HelpGiveCoin;
@@ -2016,7 +2112,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
 
     // ConflictAmends if we owe other money (debt < 0) and have gold.
-    if(respOk && !anchored && ss.pairOf[other]==NoPair && rel && rel->debt<0 && ss.gold[npc]>0 &&
+    if(respOk && !anchored && ss.pairOf[other]==NoPair && rel && rel->debt<0 && !(rel->roleBits & RelMealLoan) && ss.gold[npc]>0 &&
        totalTr<=cfg.gossipRangeSec && !onCooldown(sim,npc,other)) {
       const int16_t pay = int16_t(std::min<int32_t>(ss.gold[npc],-int32_t(rel->debt)));
       Option o;
@@ -2113,6 +2209,10 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     // Sell goods stock (producers converting goods -> gold!).
     if(!anchored && ss.goodsStock[npc]>0) {
+      if(cfg.strictEconomy && mStock>=cfg.merchantTargetFood) {
+        recordFlow(sim,npc,&SocialFlows::maskFullShop);
+        continue;
+        }
       const int32_t gp = goodsPrice(sim,other);
       if(cfg.strictEconomy && ss.gold[other]<gp) {
         recordFlow(sim,npc,&SocialFlows::maskBrokeShop);
@@ -2149,7 +2249,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       bool debtReady = true;
       if(t.kind==uint8_t(TaskKind::SettleDebt)) {
         const auto* r = tSlot<ss.gold.size() ? findRelation(sim,npc,t.targetNpc) : nullptr;
-        const int32_t owed = (r && r->debt<0) ? -int32_t(r->debt) : 0;
+        const int32_t owed = (r && !(r->roleBits & RelMealLoan) && r->debt<0) ? -int32_t(r->debt) : 0;
         debtReady = tSlot<ss.gold.size() && isHumanActive(sim,tSlot) && owed>0 && ss.gold[npc]>=owed;
         }
       const bool targetAlive = !hasNpcTgt || (tSlot<ss.gold.size() && isHumanActive(sim,tSlot) && !onCooldown(sim,npc,tSlot));

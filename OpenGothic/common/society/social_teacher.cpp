@@ -232,7 +232,13 @@ int32_t foodPrice(const Sim& sim, uint32_t merchantNpc) {
   }
 
 int32_t goodsPrice(const Sim& sim, uint32_t merchantNpc) {
-  return std::max<int32_t>(1,int32_t(std::lround(sim.world->config.social.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
+  const auto& cfg = sim.world->config.social;
+  const auto bid = std::max<int32_t>(1,int32_t(std::lround(cfg.baseGoodsPrice*priceMultiplier(sim,merchantNpc,true))));
+  if(!cfg.strictEconomy)
+    return bid;
+  // One delivery yields two portions. Leave room for the sales levy and inventory risk.
+  const auto proceeds = std::min(foodPrice(sim,merchantNpc),2*mealPrice(sim,merchantNpc));
+  return std::min(bid,std::max(1,3*proceeds/4));
   }
 
 bool isOnDutyShift(const Sim& sim, uint32_t npc, Time t) {
