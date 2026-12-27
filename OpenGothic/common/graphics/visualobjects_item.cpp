@@ -44,9 +44,12 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
   if(owner!=nullptr) {
     auto& obj = owner->objects[id];
     if(obj.pos==pos) {
-      if(obj.textureCategory==Resources::TextureCategory::Static &&
-         (!obj.texturePlaced || obj.texturePosition!=texturePosition))
-        setTexturePosition(texturePosition);
+      if(obj.textureCategory==Resources::TextureCategory::Static) {
+        std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
+        const auto* tex = owner->tryTextureState(obj);
+        if(tex==nullptr || !tex->texturePlaced || tex->texturePosition!=texturePosition)
+          setTexturePosition(texturePosition);
+        }
       return;
       }
     owner->updateRtAs(id);
@@ -162,7 +165,8 @@ bool VisualObjects::setStaticActive(std::span<Item> parts,bool active) {
       scene.setTextureDemand(obj,false);
       scene.unscheduleTexture(obj);
       scene.detachTextureChunk(obj);
-      obj.textureNeed={};
+      if(auto* tex = scene.tryTextureState(obj))
+        tex->textureNeed={};
       }
     }
   scene.peakRetained=std::max(scene.peakRetained,scene.retainedDraws);
@@ -216,11 +220,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
   auto& obj = owner->objects[id];
   const auto count = uint32_t(pairs);
   if(count==0) {
-    if(obj.deformCount==0)
+    if(owner->coldPools.deformCount(obj)==0) {
+      owner->freeDeformState(obj);
       return;
-    obj.objDeform = InstanceStorage::Id();
-    obj.deformCount = 0;
-    obj.deformFirst = 0;
+      }
+    owner->freeDeformState(obj);
     obj.lodKey  = 0;
     obj.lodLoSq = 1.f;
     obj.lodHiSq = 0.f;
@@ -252,8 +256,9 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     owner->levelEntries[obj.levelEntry].invalidateInterval();
   if(obj.pagedInstanceId!=uint32_t(-1))
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, false);
+  auto& ds = owner->coldPools.deform.getOrAlloc(obj.deformSlot);
   const auto size = size_t(count)*2*sizeof(Tempest::Vec4);
-  const bool same = obj.deformCount==count && obj.deformFirst==first;
+  const bool same = ds.deformCount==count && ds.deformFirst==first;
   // the same range as before: only the vertices that changed are written
   size_t from = 0, to = count;
   if(same) {
@@ -264,11 +269,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     // from a 64-byte block of InstanceStorage (two vertices): an unaligned write goes byte by byte
     from -= from % 2;
     }
-  const bool changed = owner->instanceMem.realloc(obj.objDeform,size);
+  const bool changed = owner->instanceMem.realloc(ds.objDeform,size);
   if(changed)
     from = 0, to = count;
   const size_t pairSize = 2*sizeof(Tempest::Vec4);
-  obj.objDeform.set(vertices+from*2,from*pairSize,(to-from)*pairSize);
+  ds.objDeform.set(vertices+from*2,from*pairSize,(to-from)*pairSize);
   // The authored bounds are shared by every instance. Grow this instance's
   // sphere to retain cloth that folds beyond the original flat mesh bounds.
   float radius = 0;
@@ -283,10 +288,10 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     owner->clustersMem[obj.clusterId].r = radius;
     owner->clustersMem.markClusters(obj.clusterId);
     }
-  if(changed || obj.deformCount!=count || obj.deformFirst!=first) {
-    const bool wasZero = obj.deformCount==0;
-    obj.deformCount = count;
-    obj.deformFirst = first;
+  if(changed || ds.deformCount!=count || ds.deformFirst!=first) {
+    const bool wasZero = ds.deformCount==0;
+    ds.deformCount = count;
+    ds.deformFirst = first;
     if(wasZero && obj.wind!=asset::AnimationType::NONE)
       owner->syncWindState(id);
     owner->updateInstance(id);
@@ -325,11 +330,14 @@ float VisualObjects::Item::morphWeight(std::string_view anim) {
 VisualObjects::MorphSample VisualObjects::Item::morphSample(std::string_view name, uint64_t tick) const {
   if(owner==nullptr)
     return {};
-  auto& obj = owner->objects[id];
+  const auto& obj = owner->objects[id];
+  const auto* ms  = owner->tryMorphState(obj);
+  if(ms==nullptr)
+    return {};
   const auto* mesh = obj.bucketId->staticMesh;
   if(mesh==nullptr || mesh->morph.anim==nullptr)
     return {};
-  for(const auto& ani:obj.morphAnim) {
+  for(const auto& ani:ms->morphAnim) {
     if(ani.id>=mesh->morph.anim->size() || ani.timeUntil<tick)
       continue;
     const auto& anim = (*mesh->morph.anim)[ani.id];
@@ -413,20 +421,24 @@ void VisualObjects::startMMAnim(size_t i, std::string_view animName, float inten
 
   auto&  anim = *staticMesh->morph.anim;
   size_t id   = size_t(-1);
-  for(size_t i=0; i<anim.size(); ++i)
-    if(anim[i].name==animName) {
-      id = i;
+  for(size_t r=0; r<anim.size(); ++r)
+    if(anim[r].name==animName) {
+      id = r;
       break;
       }
 
   if(id==size_t(-1))
     return;
 
-  objectsMorph.insert(i);
-
   const uint64_t now  = scene.tickCount;
   auto&          m    = anim[id];
   const bool     stop = timeUntil<now;  // the anim is stopped (a time of 0)
+  if(obj.morphSlot==InvalidSideSlot && stop)
+    return;
+
+  auto& ms = ensureMorphState(obj);
+  objectsMorph.insert(i);
+
   if(timeUntil==uint64_t(-1) && m.duration>0)
     timeUntil = now + m.duration;
   // held for its time, then fades out
@@ -445,7 +457,7 @@ void VisualObjects::startMMAnim(size_t i, std::string_view animName, float inten
 
   // another anim of the layer gives way: S_ANGRY replaces S_FRIENDLY
   if(!stop) {
-    for(auto& a:obj.morphAnim) {
+    for(auto& a:ms.morphAnim) {
       if(a.id==id || a.timeUntil<now || a.manual || anim[a.id].layer!=m.layer)
         continue;
       fadeOut(a);
@@ -453,7 +465,7 @@ void VisualObjects::startMMAnim(size_t i, std::string_view animName, float inten
     }
 
   // the anim is on already (or still fading out): it goes on from its weight
-  for(auto& a:obj.morphAnim) {
+  for(auto& a:ms.morphAnim) {
     if(a.id!=id || a.timeUntil<now)
       continue;
     if(stop) {
@@ -471,10 +483,10 @@ void VisualObjects::startMMAnim(size_t i, std::string_view animName, float inten
     }
   if(stop)
     return;
-  if(freeOnly && std::none_of(std::begin(obj.morphAnim),std::end(obj.morphAnim),[&](const MorphAnim& a){ return a.timeUntil<now; }))
+  if(freeOnly && std::none_of(std::begin(ms.morphAnim),std::end(ms.morphAnim),[&](const MorphAnim& a){ return a.timeUntil<now; }))
     return;
 
-  auto& ani = morphSlot(obj);
+  auto& ani = morphSlot(obj, ms);
   ani.id        = id;
   ani.timeStart = now;
   ani.timeUntil = timeUntil;
@@ -501,19 +513,22 @@ float VisualObjects::morphWeight(size_t i, std::string_view animName) {
   auto& obj = objects[i];
   if(obj.isEmpty() || obj.bucketId->staticMesh==nullptr || obj.bucketId->staticMesh->morph.anim==nullptr)
     return 0;
+  auto* ms = tryMorphState(obj);
+  if(ms==nullptr)
+    return 0;
   auto& anim = *obj.bucketId->staticMesh->morph.anim;
   float w    = 0;
-  for(auto& a:obj.morphAnim)
+  for(auto& a:ms->morphAnim)
     if(a.id<anim.size() && anim[a.id].name==animName)
       w = std::max(w, a.intensity*morphWeight(obj,a));
   return w;
   }
 
-auto VisualObjects::morphSlot(Object& obj) -> MorphAnim& {
+auto VisualObjects::morphSlot(Object& obj, MorphState& ms) -> MorphAnim& {
   // a free slot, else the faintest anim that is not set by its owner
   MorphAnim* slot = nullptr;
   float      best = 2;
-  for(auto& a:obj.morphAnim) {
+  for(auto& a:ms.morphAnim) {
     if(a.timeUntil<scene.tickCount)
       return a;
     if(a.manual)
@@ -524,7 +539,7 @@ auto VisualObjects::morphSlot(Object& obj) -> MorphAnim& {
       slot = &a;
       }
     }
-  return slot!=nullptr ? *slot : obj.morphAnim[0];
+  return slot!=nullptr ? *slot : ms.morphAnim[0];
   }
 
 void VisualObjects::setMMShape(size_t i, std::string_view animName, uint32_t frame0, uint32_t frame1, float alpha, float intensity) {
@@ -543,16 +558,18 @@ void VisualObjects::setMMShape(size_t i, std::string_view animName, uint32_t fra
   if(id==size_t(-1) || anim[id].numFrames==0)
     return;
 
+  auto& ms = ensureMorphState(obj);
+
   // the layer of the anim, or a free slot, or the faintest one
   auto&      m    = anim[id];
   MorphAnim* slot = nullptr;
-  for(auto& a:obj.morphAnim)
+  for(auto& a:ms.morphAnim)
     if(a.timeUntil>=scene.tickCount && anim[a.id].layer==m.layer) {
       slot = &a;
       break;
       }
   if(slot==nullptr)
-    slot = &morphSlot(obj);
+    slot = &morphSlot(obj, ms);
 
   const uint32_t last = uint32_t(m.numFrames-1);
   if(slot->id!=id || slot->timeUntil<scene.tickCount)

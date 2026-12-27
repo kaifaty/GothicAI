@@ -10,6 +10,8 @@
 #include <limits>
 
 #include "frameprofile.h"
+#include "graphics/mesh/submesh/animmesh.h"
+#include "graphics/mesh/submesh/staticmesh.h"
 #include "loadprobe.h"
 #include "world/chunkresidency.h"
 
@@ -27,6 +29,54 @@ float chunkEdge(const Vec3& position) {
   }
 }
 
+void VisualObjects::initTextureLocal(const Object& obj, TextureOwnerState& tex) {
+  if(!obj.textureMeasured || tex.textureLocalInitialized)
+    return;
+  tex.textureLocalInitialized=true;
+  if(obj.bucketId->staticMesh!=nullptr) {
+    const auto& mesh=*obj.bucketId->staticMesh;
+    const auto& mat=obj.bucketId->mat;
+    for(const auto& sub:mesh.sub) {
+      if(sub.iboOffset==obj.iboOff && sub.iboLength==obj.iboLen) {
+        tex.textureLocal=sub.texel;
+        const bool isMorph=mesh.morph.anim!=nullptr;
+        if(obj.isGhost && mat.hasProjection() && obj.alpha!=mat.alpha) {
+          Material matCopy=mat;
+          matCopy.alpha=obj.alpha;
+          tex.textureLocal.uvPerMetre=matCopy.textureUvPerMetre(tex.textureLocal.uvPerMetre,isMorph);
+          } else {
+          tex.textureLocal.uvPerMetre=mat.textureUvPerMetre(tex.textureLocal.uvPerMetre,isMorph);
+          }
+        break;
+        }
+      }
+    } else if(obj.bucketId->animMesh!=nullptr) {
+    const auto& mesh=*obj.bucketId->animMesh;
+    const auto& mat=obj.bucketId->mat;
+    for(const auto& sub:mesh.sub) {
+      if(sub.iboOffset==obj.iboOff && sub.iboSize==obj.iboLen) {
+        tex.textureLocal=sub.texel;
+        tex.textureLocal.uvPerMetre*=std::abs(mat.uvScale); // a body is not projected by world position
+        break;
+        }
+      }
+    }
+  }
+
+VisualObjects::TextureOwnerState& VisualObjects::ensureTextureState(Object& obj, const TexelDensity* prevLocal) {
+  const bool fresh=obj.textureStateSlot==InvalidSideSlot;
+  auto& tex=coldPools.texture.getOrAlloc(obj.textureStateSlot);
+  if(fresh || !tex.textureLocalInitialized) {
+    if(prevLocal!=nullptr) {
+      tex.textureLocal=*prevLocal;
+      tex.textureLocalInitialized=true;
+      } else {
+      initTextureLocal(obj,tex);
+      }
+    }
+  return tex;
+  }
+
 void VisualObjects::Item::setTexturePosition(const Vec3& position) {
   if(owner==nullptr)
     return;
@@ -34,27 +84,30 @@ void VisualObjects::Item::setTexturePosition(const Vec3& position) {
   if(obj.textureCategory!=Resources::TextureCategory::Static)
     return;
   const auto chunk=ChunkId::fromPosition(position.x,position.z);
-  // With levels by screen size a measured owner is placed again when it moves half a metre or turns or scales by about
-  // three degrees or five per cent: its bounds decide.
-  const auto dx=position.x-obj.textureAnchor.x, dy=position.y-obj.textureAnchor.y, dz=position.z-obj.textureAnchor.z;
-  const auto turned=[&obj] {
-    float diff=0, norm=0;
-    for(int i=0;i<3;++i)
-      for(int k=0;k<3;++k) {
-        const float d=obj.pos.at(i,k)-obj.textureAxes[i][k];
-        diff+=d*d;
-        norm+=obj.textureAxes[i][k]*obj.textureAxes[i][k];
-        }
-    return diff>0.0025f*norm/3.f;
-    };
-  if(obj.textureChunkRegistered && obj.textureChunk==std::pair{chunk.x,chunk.z} &&
-     (!obj.textureMeasured || !owner->textureScreenMode ||
-      (obj.texturePlaced && dx*dx+dy*dy+dz*dz<50.f*50.f && !turned())))
-    return;
-  FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
   std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
+  if(const auto* tex=owner->tryTextureState(obj)) {
+    // With levels by screen size a measured owner is placed again when it moves half a metre or turns or scales by about
+    // three degrees or five per cent: its bounds decide.
+    const auto dx=position.x-tex->textureAnchor.x, dy=position.y-tex->textureAnchor.y, dz=position.z-tex->textureAnchor.z;
+    const auto turned=[&obj,tex] {
+      float diff=0, norm=0;
+      for(int i=0;i<3;++i)
+        for(int k=0;k<3;++k) {
+          const float d=obj.pos.at(i,k)-tex->textureAxes[i][k];
+          diff+=d*d;
+          norm+=tex->textureAxes[i][k]*tex->textureAxes[i][k];
+          }
+      return diff>0.0025f*norm/3.f;
+      };
+    if(tex->textureChunkRegistered && tex->textureChunk==std::pair{chunk.x,chunk.z} &&
+       (!obj.textureMeasured || !owner->textureScreenMode ||
+        (tex->texturePlaced && dx*dx+dy*dy+dz*dz<50.f*50.f && !turned())))
+      return;
+    }
+  FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
   ++owner->textureCensus.placements;
-  obj.texturePosition=position;
+  auto& tex=owner->ensureTextureState(obj);
+  tex.texturePosition=position;
   owner->placeTexture(obj);
   owner->updateTextureDemand(id);
   }
@@ -66,16 +119,18 @@ float VisualObjects::Item::setTextureOwner(const Vec3& position, bool spatial) {
   const bool same=obj.textureCategory==Resources::TextureCategory::Dynamic && obj.textureWorldOwner==spatial;
   if(same && !spatial)
     return Unbounded;
-  // A spatial owner still within its reach of where it was last evaluated: one comparison, no lock. Only this
-  // owner's own calls write the anchor and the reach (below), so the pair read here is one it set itself.
-  if(same && obj.textureChunkRegistered) {
-    const float dx=position.x-obj.texturePosition.x, dy=position.y-obj.texturePosition.y, dz=position.z-obj.texturePosition.z;
-    const float moved=dx*dx+dy*dy+dz*dz;
-    if(moved<=obj.textureReach*obj.textureReach)
-      return obj.textureReach-std::sqrt(moved);
+  std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
+  // A spatial owner still within its reach of where it was last evaluated: only this owner's own calls write
+  // the anchor and the reach (below), so the pair read here is one it set itself.
+  if(same) {
+    if(const auto* tex=owner->tryTextureState(obj); tex!=nullptr && tex->textureChunkRegistered) {
+      const float dx=position.x-tex->texturePosition.x, dy=position.y-tex->texturePosition.y, dz=position.z-tex->texturePosition.z;
+      const float moved=dx*dx+dy*dy+dz*dz;
+      if(moved<=tex->textureReach*tex->textureReach)
+        return tex->textureReach-std::sqrt(moved);
+      }
     }
   FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
-  std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
   if(same) {
     ++owner->textureCensus.moves;
     } else {
@@ -85,12 +140,18 @@ float VisualObjects::Item::setTextureOwner(const Vec3& position, bool spatial) {
     obj.textureChunkedLandscape=false;
     obj.textureWorldOwner=spatial;
     }
-  obj.texturePosition=position;
+  if(!spatial) {
+    owner->updateTextureDemand(id);
+    return Unbounded;
+    }
+  auto& tex=owner->ensureTextureState(obj);
+  tex.texturePosition=position;
   owner->placeTexture(obj);
   // The allowance is fixed here, at the owner's own evaluation, and holds until the next one; every evaluation until
   // then, the view queue's too, measures to its sphere grown by it (evaluateTexture).
   const float reach=owner->textureAllowance(obj,same);
-  obj.textureReach=reach;
+  if(auto* cur=owner->tryTextureState(obj))
+    cur->textureReach=reach;
   owner->updateTextureDemand(id);
   return reach;
   }
@@ -107,8 +168,10 @@ void VisualObjects::Item::setTextureCategory(Resources::TextureCategory category
   owner->detachTextureChunk(obj);
   if(obj.textureWorldOwner) {
     // Its sphere was placed by a position: a static owner is placed again by setTexturePosition.
-    obj.texturePlaced=false;
-    obj.textureRadius=-1;
+    if(auto* tex=owner->tryTextureState(obj)) {
+      tex->texturePlaced=false;
+      tex->textureRadius=-1;
+      }
     }
   obj.textureCategory=category;
   obj.textureWorldOwner=false;
@@ -120,34 +183,43 @@ void VisualObjects::Item::setTextureCategory(Resources::TextureCategory category
 void VisualObjects::placeTexture(Object& object) {
   if(!object.textureMeasured || object.textureChunkedLandscape)
     return;
+  if(object.textureCategory!=Resources::TextureCategory::Static && !object.textureWorldOwner)
+    return;
+  if(object.retained && tryTextureState(object)==nullptr)
+    return;
+  auto& tex=ensureTextureState(object);
   if(object.textureWorldOwner) {
     // A sphere around the registered position with the mesh's radius from its origin, the density at the object's
     // scale: neither depends on its rotation or pose.
     const float scale=TexelDensity::scaleOf(object.pos);
     const float s=scale>0 ? scale : 1.f;
-    object.textureTexel=TexelDensity();
-    object.textureTexel.flat=object.textureLocal.flat;
-    if(object.textureLocal.valid()) {
-      object.textureTexel.uvPerMetre=object.textureLocal.uvPerMetre/s;
-      object.textureTexel.min=object.texturePosition;
-      object.textureTexel.max=object.texturePosition;
+    tex.textureTexel=TexelDensity();
+    tex.textureTexel.flat=tex.textureLocal.flat;
+    if(tex.textureLocal.valid()) {
+      tex.textureTexel.uvPerMetre=tex.textureLocal.uvPerMetre/s;
+      tex.textureTexel.min=tex.texturePosition;
+      tex.textureTexel.max=tex.texturePosition;
       }
-    object.textureRadius=object.textureLocal.radius()*s;
-    object.textureScale=s;
+    tex.textureRadius=tex.textureLocal.radius()*s;
+    tex.textureScale=s;
     } else {
-    object.textureTexel=object.textureLocal.placed(object.pos);
-    object.textureRadius=-1;
+    tex.textureTexel=tex.textureLocal.placed(object.pos);
+    tex.textureRadius=-1;
     for(int i=0;i<3;++i)
       for(int k=0;k<3;++k)
-        object.textureAxes[i][k]=object.pos.at(i,k);
+        tex.textureAxes[i][k]=object.pos.at(i,k);
     }
-  object.textureAnchor=object.texturePosition;
-  object.texturePlaced=true;
+  tex.textureAnchor=tex.texturePosition;
+  tex.texturePlaced=true;
   }
 
 void VisualObjects::updateTextureScale(size_t id) {
   auto& object=objects[id];
-  if(!object.textureWorldOwner || !object.texturePlaced || !object.textureMeasured || !textureScreenMode)
+  if(!object.textureWorldOwner || !object.textureMeasured || !textureScreenMode)
+    return;
+  std::lock_guard<std::recursive_mutex> guard(textureSync);
+  const auto* tex=tryTextureState(object);
+  if(tex==nullptr || !tex->texturePlaced)
     return;
   float axis=0;
   for(int i=0;i<3;++i) {
@@ -156,46 +228,52 @@ void VisualObjects::updateTextureScale(size_t id) {
     }
   // as placeTexture: no scale counts as 1
   const float now=axis>0 && std::isfinite(axis) ? axis : 1.f;
-  const float was=object.textureScale*object.textureScale;
+  const float was=tex->textureScale*tex->textureScale;
   if(now>0.9025f*was && now<1.1025f*was)
     return;
   FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand);
-  std::lock_guard<std::recursive_mutex> guard(textureSync);
   ++textureCensus.placements;
   placeTexture(object);
   updateTextureDemand(id);
   }
 
 TextureScreenDemand::Result VisualObjects::evaluateTexture(const Object& object) const {
-  if(object.textureRadius>=0) {
+  const auto* tex=tryTextureState(object);
+  if(tex==nullptr)
+    return {};
+  if(tex->textureRadius>=0) {
     // The owner may be anywhere within its reach of the anchor: the sphere grows by it, the view gets the whole margin.
-    const float grown=object.textureRadius+(std::isfinite(object.textureReach) ? object.textureReach : 0.f);
-    return TextureScreenDemand::evaluate(textureView,object.textureTexel,{object.texturePosition,grown},
-                                         object.textureNeed.resolution,textureClass(object),object.textureNeed.present);
+    const float grown=tex->textureRadius+(std::isfinite(tex->textureReach) ? tex->textureReach : 0.f);
+    return TextureScreenDemand::evaluate(textureView,tex->textureTexel,{tex->texturePosition,grown},
+                                         tex->textureNeed.resolution,textureClass(object),tex->textureNeed.present);
     }
-  return TextureScreenDemand::evaluate(textureView,object.textureTexel,object.textureNeed.resolution,textureClass(object),
-                                       object.textureNeed.present);
+  return TextureScreenDemand::evaluate(textureView,tex->textureTexel,tex->textureNeed.resolution,textureClass(object),
+                                       tex->textureNeed.present);
   }
 
-uint32_t VisualObjects::textureClass(const Object& object) {
+uint32_t VisualObjects::textureClass(const Object& object) const {
   // An owner registered with an exponent holds its distance class in the ring; before that, the ring is its chunk's.
-  return object.textureNeed.resolution!=TextureLevels::NoExponent ? object.textureNeed.ring : TextureScreenDemand::NoClass;
+  const auto need=coldPools.textureNeed(object);
+  return need.resolution!=TextureLevels::NoExponent ? need.ring : TextureScreenDemand::NoClass;
   }
 
 float VisualObjects::textureAllowance(const Object& object, bool moved) const {
   if(!object.textureWorldOwner)
     return Unbounded;
+  const auto* tex=tryTextureState(object);
+  if(tex==nullptr)
+    return Unbounded;
   // Within the edge of its chunk in both rules: its ring stays that of its chunk, also when the rule is switched.
-  const float edge=chunkEdge(object.texturePosition);
-  if(!textureScreenOwner(object) || !object.texturePlaced)
+  const float edge=chunkEdge(tex->texturePosition);
+  if(!textureScreenOwner(object) || !tex->texturePlaced)
     return edge;
   // A newly placed owner gets none: one that never moves (an item lying, a mobsi) is evaluated exactly. One that
   // moved gets half the room its exact distance has to the nearer edge of its exponent's band, so the view keeps at
   // least the other half, and no more than MaxReach: the sphere errs sharper by at most that.
   if(!moved)
     return 0;
-  const auto exact=TextureScreenDemand::evaluate(textureView,object.textureTexel,{object.texturePosition,object.textureRadius},
-                                                 object.textureNeed.resolution,textureClass(object));
+  const auto exact=TextureScreenDemand::evaluate(textureView,tex->textureTexel,{tex->texturePosition,tex->textureRadius},
+                                                 tex->textureNeed.resolution,textureClass(object));
   if(!exact.scheduled)
     return edge;  // the whole chain or nothing to draw: no distance
   if(!(exact.margin>0))
@@ -204,11 +282,14 @@ float VisualObjects::textureAllowance(const Object& object, bool moved) const {
   }
 
 double VisualObjects::textureDistance(const Object& object) const {
-  const auto& t=object.textureTexel;
+  const auto* tex=tryTextureState(object);
+  if(tex==nullptr)
+    return -1;
+  const auto& t=tex->textureTexel;
   if(!t.valid() || !textureView.known)
     return -1;
-  if(object.textureRadius>=0) {
-    const TextureScreenDemand::Sphere sphere{object.texturePosition,object.textureRadius};
+  if(tex->textureRadius>=0) {
+    const TextureScreenDemand::Sphere sphere{tex->texturePosition,tex->textureRadius};
     return std::min(TextureScreenDemand::distance(textureView.hero,sphere),TextureScreenDemand::distance(textureView.camera,sphere));
     }
   return std::min(TextureScreenDemand::distance(textureView.hero,t),TextureScreenDemand::distance(textureView.camera,t));
@@ -228,11 +309,12 @@ struct VisualObjects::TextureBatch {
 
   void add(Object& object, bool active, const Resources::TextureNeed& need) {
     const auto& mat=object.bucketId->mat;
+    const auto curNeed=scene.coldPools.textureNeed(object);
     auto& next=changes[size];
     next={&mat,object.textureCategory,
-          object.textureDemand ? std::optional(object.textureNeed) : std::nullopt,
+          object.textureDemand ? std::optional(curNeed) : std::nullopt,
           active ? std::optional(need) : std::nullopt,1};
-    const auto& key=active ? need : object.textureNeed;
+    const auto& key=active ? need : curNeed;
     size_t slot=((reinterpret_cast<uintptr_t>(mat.tex)>>4)+key.ring*7u+uint32_t(key.resolution))%last.size();
     while(last[slot]) {
       auto& prev=changes[last[slot]-1];
@@ -297,7 +379,8 @@ void VisualObjects::setTextureResidency(ChunkResidency* residency) {
       if(found==textureChunks.end())
         return;
       TextureBatch batch(*this);
-      batch.cellActive=textureChunkActive(objects[found->second.ids.front()].texturePosition);
+      const auto* frontTex=tryTextureState(objects[found->second.ids.front()]);
+      batch.cellActive=textureChunkActive(frontTex!=nullptr ? frontTex->texturePosition : Vec3());
       for(auto id:found->second.ids)
         updateTextureDemand(id,&batch);
       batch.flush();
@@ -328,41 +411,46 @@ ChunkResidency* VisualObjects::textureResidencyManager() const {
   }
 
 void VisualObjects::detachTextureChunk(Object& object) {
-  if(!object.textureChunkRegistered)
+  auto* tex=tryTextureState(object);
+  if(tex==nullptr || !tex->textureChunkRegistered)
     return;
-  auto it=textureChunks.find(object.textureChunk);
+  auto it=textureChunks.find(tex->textureChunk);
   auto& ids=it->second.ids;
-  assert(&objects[ids[object.textureSlot]]==&object);
-  if(object.textureSlot+1!=ids.size()) {
-    ids[object.textureSlot]=ids.back();
-    objects[ids.back()].textureSlot=object.textureSlot;
+  assert(&objects[ids[tex->textureSlot]]==&object);
+  if(tex->textureSlot+1!=ids.size()) {
+    ids[tex->textureSlot]=ids.back();
+    if(auto* backTex=tryTextureState(objects[ids.back()]))
+      backTex->textureSlot=tex->textureSlot;
     }
   ids.pop_back();
   if(ids.empty())
     textureChunks.erase(it);
-  object.textureChunkRegistered=false;
+  tex->textureChunkRegistered=false;
   }
 
 void VisualObjects::setTextureDemand(Object& object, bool active) {
   if(object.textureDemand==active)
     return;
-  Resources::textureDemand(object.bucketId->mat,object.textureCategory,active,object.textureNeed);
+  Resources::textureDemand(object.bucketId->mat,object.textureCategory,active,coldPools.textureNeed(object));
   object.textureDemand=active;
   }
 
 void VisualObjects::scheduleTexture(Object& object, size_t id, double expiry) {
   unscheduleTexture(object);
-  object.textureScheduled=true;
-  object.textureStamp=++textureStampNext;
+  auto& tex=ensureTextureState(object);
+  tex.textureScheduled=true;
+  tex.textureStamp=++textureStampNext;
   ++textureScheduledCount;
-  textureScreen.push(id,expiry,object.textureStamp);
+  textureScreen.push(id,expiry,tex.textureStamp);
   }
 
 void VisualObjects::unscheduleTexture(Object& object) {
   // its entry stays in the heap and is dropped when it comes up
-  if(object.textureScheduled)
+  auto* tex=tryTextureState(object);
+  if(tex!=nullptr && tex->textureScheduled) {
     --textureScheduledCount;
-  object.textureScheduled=false;
+    tex->textureScheduled=false;
+    }
   }
 
 bool VisualObjects::textureScreenOwner(const Object& object) const {
@@ -408,7 +496,7 @@ void VisualObjects::landscapeDemand(std::span<const Item> blocks, bool add) {
     if(add) {
       updateTextureDemand(block.id,&batch);
       } else if(object.textureDemand) {
-      batch.add(object,false,object.textureNeed);
+      batch.add(object,false,coldPools.textureNeed(object));
       object.textureDemand=false;
       }
     }
@@ -458,45 +546,50 @@ void VisualObjects::StaticBatch::activate() {
       scene.updateTextureDemand(ids[i],&batch);
       continue;
       }
-    if(obj.textureDemand) batch.add(obj,false,obj.textureNeed);
+    auto* tex=scene.tryTextureState(obj);
+    if(obj.textureDemand)
+      batch.add(obj,false,tex!=nullptr ? tex->textureNeed : Resources::TextureNeed{});
     obj.textureDemand=false;
     scene.unscheduleTexture(obj);
     scene.detachTextureChunk(obj);
-    obj.textureNeed={};
+    if(tex!=nullptr)
+      tex->textureNeed={};
     }
   batch.flush();
   }
 
-void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch) {
+void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch, const TexelDensity* prevLocal) {
   ++textureCensus.demandCalls;
   auto& object=objects[id];
   if(object.isEmpty() || object.retained)
     return;
   unscheduleTexture(object);
   if(object.textureCategory!=Resources::TextureCategory::Static && !object.textureChunkedLandscape && !object.textureWorldOwner) {
-    if(object.textureNeed!=Resources::TextureNeed()) {
+    detachTextureChunk(object);
+    if(const auto* tex=tryTextureState(object); tex!=nullptr && tex->textureNeed!=Resources::TextureNeed())
       setTextureDemand(object,false);
-      object.textureNeed=Resources::TextureNeed();
-      }
+    freeTextureState(object);
     setTextureDemand(object,true);
     return;
     }
-  const auto chunk=ChunkId::fromPosition(object.texturePosition.x,object.texturePosition.z);
+  const Vec3 pos=ensureTextureState(object,prevLocal).texturePosition;
+  const auto chunk=ChunkId::fromPosition(pos.x,pos.z);
   const std::pair key{chunk.x,chunk.z};
-  if(!object.textureChunkRegistered || key!=object.textureChunk) {
+  if(const auto* curTex=tryTextureState(object); !curTex->textureChunkRegistered || key!=curTex->textureChunk) {
     detachTextureChunk(object);
     auto& ids=textureChunks[key].ids;
-    object.textureChunk=key;
-    object.textureSlot=uint32_t(ids.size());
+    auto* tex=tryTextureState(object);
+    tex->textureChunk=key;
+    tex->textureSlot=uint32_t(ids.size());
     ids.push_back(id);
-    object.textureChunkRegistered=true;
+    tex->textureChunkRegistered=true;
     }
   Resources::TextureNeed need;
   need.ring=textureResidency ? std::min(4u,textureResidency->textureDistance(chunk)) : 0;
   need.resolution=TextureLevels::NoExponent;
   // Measured on screen once placed; an unplaced static one keeps the ring rule until it is. An owner placed by a
   // position is measured with its reach (textureAllowance), which only its own setTextureOwner changes.
-  if(textureScreenOwner(object) && object.texturePlaced) {
+  if(textureScreenOwner(object) && coldPools.texturePlaced(object)) {
     const auto demand=evaluateTexture(object);
     need.resolution=demand.exponent;
     need.present=demand.present;
@@ -508,17 +601,18 @@ void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch) {
     }
   // A landscape owner exists only while its package is published.
   const bool active=object.textureWorldOwner || object.textureChunkedLandscape ||
-                    (batch && batch->cellActive ? *batch->cellActive : textureChunkActive(object.texturePosition));
-  if(object.textureDemand!=active || (active && object.textureNeed!=need)) {
+                    (batch && batch->cellActive ? *batch->cellActive : textureChunkActive(pos));
+  const auto prevNeed=coldPools.textureNeed(object);
+  if(object.textureDemand!=active || (active && prevNeed!=need)) {
     if(batch)
       batch->add(object,active,need);
     else if(object.textureDemand && active)
-      Resources::textureDemand(object.bucketId->mat,object.textureCategory,object.textureNeed,need);
+      Resources::textureDemand(object.bucketId->mat,object.textureCategory,prevNeed,need);
     else
-      Resources::textureDemand(object.bucketId->mat,object.textureCategory,active,active ? need : object.textureNeed);
+      Resources::textureDemand(object.bucketId->mat,object.textureCategory,active,active ? need : prevNeed);
     object.textureDemand=active;
     }
-  object.textureNeed=need;
+  tryTextureState(object)->textureNeed=need;
   }
 
 void VisualObjects::updateTextureFocus() {
@@ -542,12 +636,14 @@ void VisualObjects::updateTextureFocus() {
     TextureBatch batch(*this);
     for(auto id:entry.second.ids) {
       const auto& object=objects[id];
+      const auto* tex=tryTextureState(object);
       // A measured owner follows its distance (updateTextureView), not the ring: a focus change costs it nothing.
-      if(object.textureNeed.ring==distance || (textureScreenOwner(object) && object.texturePlaced))
+      if((tex!=nullptr && tex->textureNeed.ring==distance) ||
+         (textureScreenOwner(object) && tex!=nullptr && tex->texturePlaced))
         continue;
       ++textureCensus.focusOwners;
       if(!batch.cellActive)
-        batch.cellActive=textureChunkActive(object.texturePosition);
+        batch.cellActive=textureChunkActive(tex!=nullptr ? tex->texturePosition : Vec3());
       updateTextureDemand(id,&batch);
       }
     batch.flush();
@@ -608,18 +704,21 @@ void VisualObjects::updateTextureView(bool flush) {
       updateTextureDemand(id);
       return;
       }
+    auto* tex=tryTextureState(object);
+    if(tex==nullptr)
+      return;
     // Only the exponents and the distance class can have changed here; a measured owner's ring is its class.
-    if(demand.exponent!=object.textureNeed.resolution || demand.distanceClass!=object.textureNeed.ring ||
-       demand.present!=object.textureNeed.present) {
-      if(demand.exponent==object.textureNeed.resolution && demand.present==object.textureNeed.present)
+    if(demand.exponent!=tex->textureNeed.resolution || demand.distanceClass!=tex->textureNeed.ring ||
+       demand.present!=tex->textureNeed.present) {
+      if(demand.exponent==tex->textureNeed.resolution && demand.present==tex->textureNeed.present)
         ++textureCensus.classes;
-      auto need=object.textureNeed;
+      auto need=tex->textureNeed;
       need.resolution=demand.exponent;
       need.present=demand.present;
       need.ring=demand.distanceClass;
       if(object.textureDemand)
-        Resources::textureDemand(object.bucketId->mat,object.textureCategory,object.textureNeed,need);
-      object.textureNeed=need;
+        Resources::textureDemand(object.bucketId->mat,object.textureCategory,tex->textureNeed,need);
+      tex->textureNeed=need;
       }
     scheduleTexture(object,id,demand.expiry);
     };
@@ -632,7 +731,8 @@ void VisualObjects::updateTextureView(bool flush) {
       continue;
       }
     auto& object=objects[entry.owner];
-    if(object.isEmpty() || !object.textureScheduled || object.textureStamp!=entry.stamp) {
+    const auto* tex=tryTextureState(object);
+    if(object.isEmpty() || tex==nullptr || !tex->textureScheduled || tex->textureStamp!=entry.stamp) {
       ++textureCensus.stale;
       continue;
       }
@@ -649,7 +749,8 @@ void VisualObjects::updateTextureView(bool flush) {
   for(size_t count=1;!late && textureClassSweep<objects.size();++count) {
     const size_t id=textureClassSweep++;
     auto& object=objects[id];
-    if(!object.isEmpty() && object.textureScheduled) {
+    const auto* tex=tryTextureState(object);
+    if(!object.isEmpty() && tex!=nullptr && tex->textureScheduled) {
       ++textureCensus.sweep;
       evaluate(id,object);
       }
@@ -669,7 +770,8 @@ void VisualObjects::updateTextureView(bool flush) {
         return false;
         }
       const auto& object=objects[e.owner];
-      return !object.isEmpty() && object.textureScheduled && object.textureStamp==e.stamp;
+      const auto* tex=tryTextureState(object);
+      return !object.isEmpty() && tex!=nullptr && tex->textureScheduled && tex->textureStamp==e.stamp;
       });
     }
   }

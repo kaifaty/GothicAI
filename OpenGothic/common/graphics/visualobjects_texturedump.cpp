@@ -24,27 +24,34 @@ void VisualObjects::dumpTextureOwners(const std::filesystem::path& file) const {
     const auto& o=objects[id];
     if(o.isEmpty())
       continue;
-    const auto& t=o.textureTexel;
+    const auto* tex=tryTextureState(o);
+    const auto  t=tex!=nullptr ? tex->textureTexel : TexelDensity{};
+    const auto  need=tex!=nullptr ? tex->textureNeed : Resources::TextureNeed{};
+    const bool  placed=tex!=nullptr && tex->texturePlaced;
+    const bool  scheduled=tex!=nullptr && tex->textureScheduled;
+    const float localUv=tex!=nullptr ? tex->textureLocal.uvPerMetre : 0.f;
+    const auto  pos=tex!=nullptr ? tex->texturePosition : Tempest::Vec3{};
+    const float radius=tex!=nullptr ? tex->textureRadius : -1.f;
+    const float reach=tex!=nullptr ? tex->textureReach : 0.f;
     const auto& mat=const_cast<Object&>(o).bucketId->mat;
     const double distance=textureDistance(o);
     std::fprintf(out,"%zu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,",id,int(o.type),int(o.textureCategory),int(o.textureWorldOwner),
-                 int(o.textureChunkedLandscape),int(o.textureMeasured),int(o.texturePlaced),int(textureScreenOwner(o)),
-                 int(o.textureDemand),int(o.textureScheduled),o.textureNeed.ring);
-    if(o.textureNeed.resolution==TextureLevels::NoExponent)
+                 int(o.textureChunkedLandscape),int(o.textureMeasured),int(placed),int(textureScreenOwner(o)),
+                 int(o.textureDemand),int(scheduled),need.ring);
+    if(need.resolution==TextureLevels::NoExponent)
       std::fprintf(out,",");
     else
-      std::fprintf(out,"%d,",o.textureNeed.resolution);
+      std::fprintf(out,"%d,",need.resolution);
     std::fprintf(out,"%.6g,%.6g,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,",
-                 double(o.textureLocal.uvPerMetre),double(t.uvPerMetre),double(t.min.x),double(t.min.y),double(t.min.z),
-                 double(t.max.x),double(t.max.y),double(t.max.z),double(o.texturePosition.x),double(o.texturePosition.y),
-                 double(o.texturePosition.z));
+                 double(localUv),double(t.uvPerMetre),double(t.min.x),double(t.min.y),double(t.min.z),
+                 double(t.max.x),double(t.max.y),double(t.max.z),double(pos.x),double(pos.y),double(pos.z));
     // radius: the sphere of an owner placed by a position, cm; reach: how far it may move before it is evaluated again
-    if(o.textureRadius>=0)
-      std::fprintf(out,"%.1f,",double(o.textureRadius));
+    if(radius>=0)
+      std::fprintf(out,"%.1f,",double(radius));
     else
       std::fprintf(out,",");
-    if(o.textureWorldOwner && std::isfinite(o.textureReach))
-      std::fprintf(out,"%.1f,",double(o.textureReach));
+    if(o.textureWorldOwner && std::isfinite(reach))
+      std::fprintf(out,"%.1f,",double(reach));
     else
       std::fprintf(out,",");
     std::fprintf(out,"%.2f,%llx,%llx,%llx,%zu,%u\n",distance,

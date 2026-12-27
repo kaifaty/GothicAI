@@ -1422,6 +1422,15 @@ endif()
   add_custom_target(check-drawclusters
     COMMAND $<TARGET_FILE:gothic-drawclusters-contract>
     DEPENDS gothic-drawclusters-contract USES_TERMINAL)
+  # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
+  add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
+  target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)
+  if(NOT MSVC)
+    target_compile_options(gothic-visualobject-layout-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-visualobject-layout
+    COMMAND $<TARGET_FILE:gothic-visualobject-layout-contract>
+    DEPENDS gothic-visualobject-layout-contract USES_TERMINAL)
 
 # editor
 

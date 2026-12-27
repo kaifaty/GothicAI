@@ -95,7 +95,7 @@ bool VisualObjects::canUseGpuWind(Object& obj) const {
     return false;
   if(obj.type!=DrawCommands::Static && obj.type!=DrawCommands::Movable)
     return false;
-  if(obj.deformCount!=0 || obj.bandCluster!=uint32_t(-1) || obj.clusterLod)
+  if(coldPools.deformCount(obj)!=0 || coldPools.bandCluster(obj)!=uint32_t(-1) || obj.clusterLod)
     return false;
   if(obj.type==DrawCommands::Static && obj.bucketId->staticMesh!=nullptr &&
      obj.bucketId->staticMesh->treeBough && TreeBough::cpuEnabled())
@@ -176,7 +176,7 @@ void VisualObjects::preFrameUpdateTrees() {
       const auto& obj = objects[treeIds[i]];
       float    reach = 0, scale = 0;
       uint32_t bits  = 0;
-      if(obj.bucketId->staticMesh!=nullptr && obj.deformCount==0 &&
+      if(obj.bucketId->staticMesh!=nullptr && coldPools.deformCount(obj)==0 &&
          FoliageTree::fadeCode(fadeOf(obj, (treeEntries[i].at-camera).length(), reach, scale, bits))!=obj.treeFade)
         ++totalMismatch;
       }
@@ -185,7 +185,7 @@ void VisualObjects::preFrameUpdateTrees() {
   auto processMiss = [&](uint32_t i) -> bool {
     auto&       obj  = objects[treeIds[i]];
     const auto* mesh = obj.bucketId->staticMesh;
-    if(mesh==nullptr || obj.deformCount>0)
+    if(mesh==nullptr || coldPools.deformCount(obj)>0)
       return false; // a deformed mesh sets its sphere by its points
     const auto& mat = obj.bucketId->mat;
     const Vec3  at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
@@ -403,13 +403,14 @@ void VisualObjects::preFrameUpdateLevels() {
           const uint32_t i = levelMisses[k];
           const auto& obj  = objects[levelsIds[i]];
           const auto* mesh = obj.bucketId->staticMesh;
-          if(mesh==nullptr || obj.deformCount!=0)
+          const uint32_t deformCount = coldPools.deformCount(obj);
+          if(mesh==nullptr || deformCount!=0)
             continue;
           auto& at = levelEntries[i];
           at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
           const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
           const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
-          if(staticInstance && obj.lodKey==key && obj.lodDeform==obj.deformCount) {
+          if(staticInstance && obj.lodKey==key && obj.lodDeform==deformCount) {
             const float sq = (at.middle-cam).quadLength();
             if(sq>=obj.lodLoSq && sq<obj.lodHiSq) {
               at.setInterval(obj.lodLoSq, obj.lodHiSq);
@@ -433,7 +434,7 @@ void VisualObjects::preFrameUpdateLevels() {
         for(size_t i=begin; i<end; ++i) {
           const auto& obj  = objects[levelsIds[i]];
           const auto* mesh = obj.bucketId->staticMesh;
-          if(mesh==nullptr || obj.deformCount!=0)
+          if(mesh==nullptr || coldPools.deformCount(obj)!=0)
             continue;
           levelEntries[i].refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
           levelPicks[i] = pickObjectLevel(obj, *mesh, levelEntries[i], cam, impostorAllowed(obj,*mesh));
@@ -445,12 +446,14 @@ void VisualObjects::preFrameUpdateLevels() {
     const size_t id  = levelsIds[entry];
     auto&       obj  = objects[id];
     auto&       at   = levelEntries[entry];
+    const uint32_t deformCount = coldPools.deformCount(obj);
+    const uint32_t bandCluster = coldPools.bandCluster(obj);
     const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
     const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
-    const bool cacheable = staticInstance && obj.deformCount==0 && measurable &&
+    const bool cacheable = staticInstance && deformCount==0 && measurable &&
                            benchImpostors!=BenchImpostors::Force && !probePx;
-    const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount && at.holds(cam);
-    if(hit && !levelsVerify && obj.bandCluster==uint32_t(-1)) {
+    const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==deformCount && at.holds(cam);
+    if(hit && !levelsVerify && bandCluster==uint32_t(-1)) {
       if((obj.level.impostor() || (obj.animPtr & ~MeshLevels::CanopyVertexNormal)!=0) &&
          obj.levelSub==0 && obj.visible && drawStatic &&
          scene.frustrum[SceneGlobals::V_Main].testPoint(at.middle,at.radius))
@@ -482,7 +485,7 @@ void VisualObjects::preFrameUpdateLevels() {
       lv = obj.level;
       sh = obj.shadowLevel;
       j  = obj.animPtr;
-      if(obj.bandCluster!=uint32_t(-1)) {
+      if(bandCluster!=uint32_t(-1)) {
         coarse = vsmStats && (clustersMem.shadow(obj.clusterId).commandId & DrawClusters::ShadowCoarse)!=0;
         sun = updateLevelBand(obj, obj.lodHeight, obj.lodShadowHeight, shadowLevels, fullShadows, lv, sh, coarse);
         }
@@ -508,7 +511,7 @@ void VisualObjects::preFrameUpdateLevels() {
                                HiZOccluders::canopy(obj.bucketId->mat.foliage, obj.alpha==Material::AlphaTest) &&
                                (cut || obj.bucketId->mat.normal!=nullptr);
       float height = 0, bandShadowHeight = 0;
-      if(obj.deformCount==0 && measurable) {
+      if(deformCount==0 && measurable) {
         at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
         const LevelPick pick = (aheadAll || aheadMisses)
                                  ? levelPicks[entry]
@@ -521,7 +524,7 @@ void VisualObjects::preFrameUpdateLevels() {
         if(pick.tree) {
           const float   shadowHeight = pick.shadowHeight;
           const uint8_t shadowNear   = pick.shadowNear, previousNear = pick.previousNear;
-          if(probePx && obj.bandCluster==uint32_t(-1)) {
+          if(probePx && bandCluster==uint32_t(-1)) {
             const bool probeWasSeparate = obj.shadowProbeLevel!=previousNear;
             const uint8_t probeLevel = fullShadows ? 0 : MeshLevels::pickShadow(mesh->levels.size(), obj.shadowProbeLevel,
                                                                               probeWasSeparate, shadowHeight, shadowNear,
@@ -547,7 +550,7 @@ void VisualObjects::preFrameUpdateLevels() {
               }
             }
           }
-        if(obj.bandCluster!=uint32_t(-1)) {
+        if(bandCluster!=uint32_t(-1)) {
           bandShadowHeight = height*1080.f/float(resY);
           sunFlags = updateLevelBand(obj, height, bandShadowHeight, shadowLevels, fullShadows, level, shadowLevel, shadowCoarse);
           }
@@ -558,8 +561,8 @@ void VisualObjects::preFrameUpdateLevels() {
         // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
         obj.animPtr = joint;
         obj.objInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
-        if(!obj.bandInstance.isEmpty())
-          obj.bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+        if(const auto* band = tryBandState(obj); band!=nullptr && !band->bandInstance.isEmpty())
+          band->bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
         }
       if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
         ++count[level.glb];
@@ -580,7 +583,7 @@ void VisualObjects::preFrameUpdateLevels() {
           mp.levelPx[i] = mesh->levels[i].px;
         mp.canImpostor  = canImpostor;
         mp.treeBough    = bool(mesh->treeBough);
-        mp.bandCluster  = obj.bandCluster!=uint32_t(-1);
+        mp.bandCluster  = bandCluster!=uint32_t(-1);
         mp.boughCrown   = cut;
         mp.isTree       = !obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage);
         mp.isGhost      = obj.isGhost;
@@ -594,14 +597,14 @@ void VisualObjects::preFrameUpdateLevels() {
         ms.shadowLevel  = shadowLevel;
         ms.shadowCoarse = shadowCoarse;
         ms.joint        = joint;
-        ms.bandWord     = obj.bandWord;
+        ms.bandWord     = coldPools.bandWord(obj);
 
         const float d0Sq = (at.middle-cam).quadLength();
         const auto  iv   = MeshLevelInterval::of(mp, ms, d0Sq);
         obj.lodLoSq         = iv.loSq;
         obj.lodHiSq         = iv.hiSq;
         obj.lodKey          = key;
-        obj.lodDeform       = obj.deformCount;
+        obj.lodDeform       = deformCount;
         obj.lodHeight       = height;
         obj.lodShadowHeight = bandShadowHeight;
         at.setInterval(iv.loSq, iv.hiSq);
@@ -610,7 +613,7 @@ void VisualObjects::preFrameUpdateLevels() {
         at.invalidateInterval();
         obj.lodLoSq = 1.f;
         obj.lodHiSq = 0.f;
-        if(obj.deformCount>0)
+        if(deformCount>0)
           obj.lodKey = 0; // a deformed object selects nothing; its return must select anew
         }
       if(hit) {
@@ -860,11 +863,16 @@ void VisualObjects::preFrameUpdateStrands() {
 void VisualObjects::preFrameUpdateMorph() {
   for(auto it=objectsMorph.begin(); it!=objectsMorph.end(); ) {
     auto& obj = objects[*it];
+    auto* ms  = !obj.isEmpty() ? tryMorphState(obj) : nullptr;
+    if(ms==nullptr) {
+      it = objectsMorph.erase(it);
+      continue;
+      }
 
     bool reschedule = false;
     MorphData data = {};
     for(size_t i=0; i<Resources::MAX_MORPH_LAYERS; ++i) {
-      auto&    ani  = obj.morphAnim[i];
+      auto&    ani  = ms->morphAnim[i];
       auto&    bk   = *obj.bucketId;
       auto&    anim = (*bk.staticMesh->morph.anim)[ani.id];
       uint64_t time = (scene.tickCount-ani.timeStart);
@@ -898,7 +906,7 @@ void VisualObjects::preFrameUpdateMorph() {
       data.morph[i].intensity   = uint16_t(intensity*uint16_t(-1));
       }
 
-    obj.objMorphAnim.set(&data, 0, sizeof(data));
+    ms->objMorphAnim.set(&data, 0, sizeof(data));
     if(!reschedule)
       it = objectsMorph.erase(it); else
       it++;
