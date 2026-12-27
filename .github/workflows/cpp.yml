@@ -608,7 +608,8 @@ jobs:
             cp "$RUNNER_TEMP/source.cpp" "$src"
           }
           measure after
-          base=${{ github.event.pull_request.base.sha }}
+          base=$(git cat-file -p HEAD | awk '/^parent / {if (++n == 1) print $2} END {if(n!=2) exit 1}')
+          echo "BASE $base"
           git fetch --no-tags --depth=1 origin "$base"
           git diff --binary --diff-filter=d HEAD "$base" -- OpenGothic | git apply
           measure before
