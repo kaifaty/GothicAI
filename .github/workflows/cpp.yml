@@ -39,12 +39,12 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 45
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
       CCACHE_COMPRESSLEVEL: "6"
-      CCACHE_MAXSIZE: "4G"
+      CCACHE_MAXSIZE: "2G"
       CCACHE_COMPILERCHECK: "%compiler% --version"
       CCACHE_SLOPPINESS: "include_file_mtime,include_file_ctime"
     steps:
@@ -576,41 +576,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Replay engine-rpg across the header refactor with equal cache seeds
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          base=f516b48120954a53cd33e1352ceea365a6a2ccdf
-          old=de8457f40874ac3af1bb9130cff0f7ae6e6d251e
-          build=OpenGothic/build
-          git fetch --no-tags --depth=1 origin "$old" "$base"
-          git diff --exit-code HEAD "$base" -- OpenGothic
-          seed="$CCACHE_DIR"
-          df -h "$RUNNER_TEMP"
-          replay() {
-            local label=$1 previous=$2 next=$3
-            git diff --binary --diff-filter=M "$previous" "$next" -- OpenGothic | git apply
-            find OpenGothic/common -name '*.cpp' -exec touch {} +
-            ccache --zero-stats
-            local start=$(date +%s%N)
-            cmake --build "$build" --target engine-rpg > "$RUNNER_TEMP/cache-build.log" 2>&1 || { tail -60 "$RUNNER_TEMP/cache-build.log"; exit 1; }
-            local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
-            local count=$(grep -c 'Building CXX object' "$RUNNER_TEMP/cache-build.log")
-            echo "REPLAY limit=$CCACHE_MAXSIZE stage=$label objects=$count elapsed_ms=$elapsed"
-            ccache --show-stats
-          }
-          for size in 2G 4G; do
-            export CCACHE_MAXSIZE=$size
-            export CCACHE_DIR="$RUNNER_TEMP/replay-$size"
-            if [[ "$size" == 2G ]]; then cp -a "$seed" "$CCACHE_DIR"; else export CCACHE_DIR="$seed"; fi
-            ccache --cleanup
-            replay previous "$base" "$old"
-            replay return "$old" "$base"
-            replay previous-again "$base" "$old"
-            replay return-again "$old" "$base"
-            git diff --exit-code HEAD -- OpenGothic
-            start=$(date +%s%N)
-            bytes=$(tar -C "$CCACHE_DIR" -cf - . | zstd -T0 -3 -c | wc -c)
-            echo "ARCHIVE limit=$size bytes=$bytes elapsed_ms=$(( ($(date +%s%N) - start) / 1000000 ))"
-          done
