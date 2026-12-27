@@ -451,16 +451,19 @@ bool routineCommand(const RoutineContext& context,const std::vector<std::string>
     auto& site=water ? benchState.questWater : benchState.questCliff;
     if(!chooseQuestSite(w,water,site)) { arenaAbort("no supported dry quest-guard hazard site");return true; }
     Settings::setI("GAME","ragdoll_quest_guard",enabled);
-    auto& flags=npc->handle().flags;
+    auto& flags=npc->mutableHandle().flags;
     flags=NpcFlag(uint32_t(flags)&~uint32_t(NpcFlag::IMMORTAL));
     npc->setAttitude(ATT_NEUTRAL);
     if(npc!=&pl && npc->isHuman()) {
-      npc->handle().attribute[ATR_HITPOINTSMAX]=100;
-      npc->handle().attribute[ATR_HITPOINTS]=2;
-      for(auto& protection:npc->handle().protection) protection=0;
+      auto& nh=npc->mutableHandle();
+      nh.attribute[ATR_HITPOINTSMAX]=100;
+      nh.attribute[ATR_HITPOINTS]=2;
+      for(auto& protection:nh.protection) protection=0;
       }
-    pl.closeWeapon(true);pl.handle().attribute[ATR_STRENGTH]=1000;
-    pl.handle().damage_type=1<<size_t(DamageType::BLUNT);
+    pl.closeWeapon(true);
+    auto& ph=pl.mutableHandle();
+    ph.attribute[ATR_STRENGTH]=1000;
+    ph.damage_type=1<<size_t(DamageType::BLUNT);
     npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->setPosition(site.dry);npc->setDirection(site.direction);npc->updateTransform();
     auto hero=site.dry-site.direction*300;
     if(const auto floor=w.physic()->landRay(hero+Vec3(0,300,0),1500);floor.hasCol) hero.y=floor.v.y;

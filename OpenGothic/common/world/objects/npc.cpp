@@ -1,6 +1,7 @@
 #include "npc.h"
 
 #include "asset/activitydefinitions.h"
+#include "world/records/liveinstances.h"
 #include "npc_transformback.h"
 #include "npc_melee_shadow.h"
 #include "npc_ranged_internal.h"
@@ -15,6 +16,7 @@
 #include "game/serialize.h"
 #include "game/gamerules.h"
 #include "game/gamehost.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/waypoint.h"
@@ -181,13 +183,16 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
   if(instance==size_t(-1))
     return;
 
-  owner.rules().initializeInstanceNpc(hnpc,instance);
+  if(!waypoint.empty())
+    setWaypointName(waypoint);
+
+  owner.rules().initializeInstanceNpc(*this,instance);
 
   // vanilla behavior: equip best weapon and set non-zero damage type
   if(!isPlayer())
     invent.autoEquipWeapons(*this);
   if(hnpc->damage_type==0)
-    hnpc->damage_type = 2;
+    mutableHandle().damage_type = 2;
   setTrueGuild(hnpc->guild); // https://worldofplayers.ru/threads/12446/post-878087
   setPerceptionTime(5000);   // https://github.com/Try/OpenGothic/pull/720#issuecomment-2602908614
   if(visual.visualSkeleton()==nullptr && !physic.hasBody() && owner.physic()!=nullptr)
@@ -232,6 +237,224 @@ Npc::~Npc(){
   if(currentInteract)
     currentInteract->detach(*this,true);
   owner.rules().detachNpc(hnpc,*this);
+  }
+
+bool Npc::isSharedRecord() const noexcept {
+  return hnpc != nullptr && static_cast<const NpcInstance*>(hnpc.get())->isImmutableTemplate();
+  }
+
+bool Npc::hasExternalRecordRefs() const noexcept {
+  return hnpc != nullptr && !isSharedRecord() && hnpc.use_count() > 1;
+  }
+
+void Npc::clearRecordOverrides() noexcept {
+  recordOverrideFlags = 0;
+  std::string{}.swap(wpOverride);
+  aivar19Override     = 0;
+  sensesOverride      = 0;
+  sensesRangeOverride = 0;
+  weaponOverride      = 0;
+  protectionTableId   = NpcProtectionTables::InvalidId;
+  }
+
+bool Npc::hasAnyRecordOverride() const noexcept {
+  return recordOverrideFlags != 0 || protectionTableId != NpcProtectionTables::InvalidId;
+  }
+
+void Npc::materializeRecordOverrides(NpcRecord& dst) const {
+  if(recordOverrideFlags & OVR_WP)
+    dst.wp = wpOverride;
+  if(recordOverrideFlags & OVR_AIVAR19)
+    dst.aivar[19] = aivar19Override;
+  if(recordOverrideFlags & OVR_SENSES)
+    dst.senses = sensesOverride;
+  if(recordOverrideFlags & OVR_SENSES_RANGE)
+    dst.senses_range = sensesRangeOverride;
+  if(recordOverrideFlags & OVR_WEAPON)
+    dst.weapon = weaponOverride;
+  if(protectionTableId != NpcProtectionTables::InvalidId) {
+    const auto& tbl = owner.npcProtectionTables().table(protectionTableId);
+    for(size_t i = 0; i < PROT_MAX; ++i)
+      dst.protection[i] = tbl[i];
+    }
+  }
+
+void Npc::applyLoadedRecordOverrides(const NpcRecord& loaded) {
+  if(!isSharedRecord())
+    return;
+  const NpcRecord& tmpl = *hnpc;
+  if(loaded.wp != tmpl.wp) {
+    wpOverride = loaded.wp;
+    recordOverrideFlags |= OVR_WP;
+    }
+  if(loaded.aivar[19] != tmpl.aivar[19]) {
+    aivar19Override = loaded.aivar[19];
+    recordOverrideFlags |= OVR_AIVAR19;
+    }
+  if(loaded.senses != tmpl.senses) {
+    sensesOverride = loaded.senses;
+    recordOverrideFlags |= OVR_SENSES;
+    }
+  if(loaded.senses_range != tmpl.senses_range) {
+    sensesRangeOverride = loaded.senses_range;
+    recordOverrideFlags |= OVR_SENSES_RANGE;
+    }
+  if(loaded.weapon != tmpl.weapon) {
+    weaponOverride = loaded.weapon;
+    recordOverrideFlags |= OVR_WEAPON;
+    }
+  bool protDiffers = false;
+  for(size_t i = 0; i < PROT_MAX; ++i) {
+    if(loaded.protection[i] != tmpl.protection[i]) {
+      protDiffers = true;
+      break;
+      }
+    }
+  if(protDiffers) {
+    NpcProtectionTables::Table tbl;
+    for(size_t i = 0; i < PROT_MAX; ++i)
+      tbl[i] = loaded.protection[i];
+    protectionTableId = owner.npcProtectionTables().intern(tbl);
+    }
+  }
+
+void Npc::ensureUniqueRecord() {
+  if(!isSharedRecord())
+    return;
+  const uint32_t kind = static_cast<const NpcInstance*>(hnpc.get())->symbol_index();
+  auto cloned = owner.rules().cloneNpc(*hnpc, *this, kind);
+  if(recordOverrideFlags & OVR_WP) {
+    cloned->wp = std::move(wpOverride);
+    std::string{}.swap(wpOverride);
+    }
+  if(recordOverrideFlags & OVR_AIVAR19)
+    cloned->aivar[19] = aivar19Override;
+  if(recordOverrideFlags & OVR_SENSES)
+    cloned->senses = sensesOverride;
+  if(recordOverrideFlags & OVR_SENSES_RANGE)
+    cloned->senses_range = sensesRangeOverride;
+  if(recordOverrideFlags & OVR_WEAPON)
+    cloned->weapon = weaponOverride;
+  if(protectionTableId != NpcProtectionTables::InvalidId) {
+    const auto& tbl = owner.npcProtectionTables().table(protectionTableId);
+    for(size_t i = 0; i < PROT_MAX; ++i)
+      cloned->protection[i] = tbl[i];
+    }
+  clearRecordOverrides();
+  hnpc = std::move(cloned);
+  owner.rules().bindNpc(hnpc);
+  }
+
+NpcRecord& Npc::mutableHandle() {
+  ensureUniqueRecord();
+  return *hnpc;
+  }
+
+const std::shared_ptr<NpcRecord>& Npc::handlePtr() {
+  ensureUniqueRecord();
+  return hnpc;
+  }
+
+std::string_view Npc::waypointName() const noexcept {
+  return (recordOverrideFlags & OVR_WP) ? std::string_view(wpOverride) : std::string_view(hnpc->wp);
+  }
+
+void Npc::setWaypointName(std::string_view wpName) {
+  if(waypointName() == wpName)
+    return;
+  if(!isSharedRecord()) {
+    hnpc->wp.assign(wpName);
+    return;
+    }
+  if(wpName == hnpc->wp) {
+    recordOverrideFlags &= uint8_t(~OVR_WP);
+    std::string{}.swap(wpOverride);
+    return;
+    }
+  wpOverride.assign(wpName);
+  recordOverrideFlags |= OVR_WP;
+  }
+
+int32_t Npc::aivar(size_t idx) const noexcept {
+  if(idx >= NpcRecord::aivar_count)
+    return 0;
+  return (idx == 19 && (recordOverrideFlags & OVR_AIVAR19)) ? aivar19Override : hnpc->aivar[idx];
+  }
+
+void Npc::setAivar(size_t idx, int32_t v) {
+  if(idx >= NpcRecord::aivar_count || aivar(idx) == v)
+    return;
+  if(idx == 19 && isSharedRecord()) {
+    if(v == hnpc->aivar[19]) {
+      recordOverrideFlags &= uint8_t(~OVR_AIVAR19);
+      aivar19Override = 0;
+      } else {
+      aivar19Override = v;
+      recordOverrideFlags |= OVR_AIVAR19;
+      }
+    return;
+    }
+  mutableHandle().aivar[idx] = v;
+  }
+
+int32_t Npc::senses() const noexcept {
+  return (recordOverrideFlags & OVR_SENSES) ? sensesOverride : hnpc->senses;
+  }
+
+void Npc::setSenses(int32_t v) {
+  if(senses() == v)
+    return;
+  if(!isSharedRecord()) {
+    hnpc->senses = v;
+    return;
+    }
+  if(v == hnpc->senses) {
+    recordOverrideFlags &= uint8_t(~OVR_SENSES);
+    sensesOverride = 0;
+    } else {
+    sensesOverride = v;
+    recordOverrideFlags |= OVR_SENSES;
+    }
+  }
+
+int32_t Npc::sensesRange() const noexcept {
+  return (recordOverrideFlags & OVR_SENSES_RANGE) ? sensesRangeOverride : hnpc->senses_range;
+  }
+
+void Npc::setSensesRange(int32_t v) {
+  if(sensesRange() == v)
+    return;
+  if(!isSharedRecord()) {
+    hnpc->senses_range = v;
+    return;
+    }
+  if(v == hnpc->senses_range) {
+    recordOverrideFlags &= uint8_t(~OVR_SENSES_RANGE);
+    sensesRangeOverride = 0;
+    } else {
+    sensesRangeOverride = v;
+    recordOverrideFlags |= OVR_SENSES_RANGE;
+    }
+  }
+
+int32_t Npc::weaponFlags() const noexcept {
+  return (recordOverrideFlags & OVR_WEAPON) ? weaponOverride : hnpc->weapon;
+  }
+
+void Npc::setWeaponFlags(int32_t v) {
+  if(weaponFlags() == v)
+    return;
+  if(!isSharedRecord()) {
+    hnpc->weapon = v;
+    return;
+    }
+  if(v == hnpc->weapon) {
+    recordOverrideFlags &= uint8_t(~OVR_WEAPON);
+    weaponOverride = 0;
+    } else {
+    weaponOverride = v;
+    recordOverrideFlags |= OVR_WEAPON;
+    }
   }
 
 void Npc::syncWorldItemRefTrackingImpl(bool want) {
@@ -337,7 +560,7 @@ std::string Npc::startupFloorDigest() const {
   ret += "wp=";
   ret += currentFp!=nullptr ? currentFp->name : std::string("-");
   ret += " ta=";
-  ret += hnpc->wp;
+  ret += waypointName();
   ret += " body=";
   if(physic.hasBody()) {
     const auto p = physic.position();
@@ -568,7 +791,7 @@ Npc *Npc::updateNearestEnemy() {
     dist = qDistTo(*ret);
     }
 
-  const float senseRange   = float(hnpc->senses_range);
+  const float senseRange   = float(sensesRange());
   const float senseRangeSq = senseRange*senseRange;
   const auto  selfPos      = position();
   for(Npc* ptr:owner.npcNearList()) {
@@ -599,7 +822,7 @@ Npc* Npc::updateNearestBody() {
   Npc*  ret  = nullptr;
   float dist = std::numeric_limits<float>::max();
 
-  const float senseRange   = float(hnpc->senses_range);
+  const float senseRange   = float(sensesRange());
   const float senseRangeSq = senseRange*senseRange;
   const auto  selfPos      = position();
   for(Npc* ptr:owner.npcNearList()) {
@@ -758,11 +981,9 @@ void Npc::tick(uint64_t dt) {
 
   if(!isDead()) {
     if(hnpc->attribute[ATR_REGENERATEHP]!=0)
-      tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
-                hnpc->attribute[ATR_REGENERATEHP],dt);
+      tickRegen(ATR_HITPOINTS,ATR_HITPOINTSMAX,hnpc->attribute[ATR_REGENERATEHP],dt);
     if(hnpc->attribute[ATR_REGENERATEMANA]!=0)
-      tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
-                hnpc->attribute[ATR_REGENERATEMANA],dt);
+      tickRegen(ATR_MANA,ATR_MANAMAX,hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
   tickAttention();

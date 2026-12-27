@@ -3,6 +3,7 @@
 #include "navigationeye.h"
 #include "navigationeyeworld.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 

@@ -6,6 +6,8 @@
 #include "commandline.h"
 #include "../ai_bridge/npcchests.h"
 #include "game/gamesession.h"
+#include "game/savegameheader.h"
+#include "game/serialize.h"
 #include "gothic.h"
 #include "physics/dynamicworld.h"
 #include "physics/itemwakepath.h"
@@ -23,9 +25,13 @@
 #include "worldchunks.h"
 
 #include <Tempest/Matrix4x4>
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+#include <Tempest/Pixmap>
 #include <Tempest/Vec>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -171,6 +177,7 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 struct SpaceIndexContract final {
   using BuildProbe = BaseSpaceIndex::BuildProbe;
   using BuildEntry = BaseSpaceIndex::BuildEntry;
+  using QueryProbe = InteractionIndex::QueryProbe;
 
   struct BuildProbeGuard final {
     BuildProbe  probe{};
@@ -185,6 +192,32 @@ struct SpaceIndexContract final {
     BuildProbeGuard(const BuildProbeGuard&)            = delete;
     BuildProbeGuard& operator=(const BuildProbeGuard&) = delete;
     };
+
+  struct QueryProbeGuard final {
+    QueryProbe  probe{};
+    QueryProbe* prev = nullptr;
+
+    QueryProbeGuard() noexcept : prev(InteractionIndex::queryProbe) {
+      InteractionIndex::queryProbe = &probe;
+      }
+    ~QueryProbeGuard() noexcept {
+      InteractionIndex::queryProbe = prev;
+      }
+    QueryProbeGuard(const QueryProbeGuard&)            = delete;
+    QueryProbeGuard& operator=(const QueryProbeGuard&) = delete;
+    };
+
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
+
+  static const InteractionIndex& interactions(const WorldObjects& wo) noexcept { return wo.interactions; }
+  static InteractionIndex&       interactions(WorldObjects& wo) noexcept { return wo.interactions; }
+  static size_t interactionTreeSize(const InteractionIndex& idx) noexcept { return idx.tree.size(); }
+
+  static bool detectItemHitsInUse(const WorldObjects& wo) noexcept { return wo.detectItemHitsInUse; }
+  static const std::vector<Item*>& detectItemHitsScratch(const WorldObjects& wo) noexcept {
+    return wo.detectItemHitsScratch;
+    }
 
   static const std::vector<PlacedObject*>&   arr(const BaseSpaceIndex& s) noexcept { return s.arr; }
   static std::vector<PlacedObject*>&         arr(BaseSpaceIndex& s) noexcept { return s.arr; }
@@ -790,12 +823,27 @@ void checkMultisetEqual(std::vector<T*> a, std::vector<T*> b, const char* label)
     }
   }
 
+std::vector<PlacedObject*> filterBaselineDynamicOutputs(std::vector<PlacedObject*> out,
+                                                        const Tempest::Vec3& p,
+                                                        float R) {
+  const double qR  = double(R) + 675.0;
+  const double qR2 = qR * qR;
+  out.erase(
+    std::remove_if(out.begin(), out.end(), [&](PlacedObject* v) {
+      if(!v->isDynamic())
+        return false;
+      return !(qR >= 0.0 && double((v->position() - p).quadLength()) <= qR2);
+      }),
+    out.end());
+  return out;
+  }
+
 void checkBothModesEqual(TestSpaceIndex& baseIdx,
                          TestSpaceIndex& optIdx,
                          const Tempest::Vec3& p,
                          float R,
                          const char* label) {
-  auto baseAll = collectBaselineFind(baseIdx, p, R);
+  auto baseAll = filterBaselineDynamicOutputs(collectBaselineFind(baseIdx, p, R), p, R);
   auto optAll  = collectOptimizedFind(optIdx, p, R);
   verifyKdTreeInvariant(optIdx);
   checkMultisetEqual(baseAll, optAll, label);
@@ -1811,7 +1859,7 @@ void checkExactV3Parity(TestSpaceIndex& v3Idx,
                         const Tempest::Vec3& p,
                         float R,
                         const char* label) {
-  auto v3All  = collectV3Find(v3Idx, p, R);
+  auto v3All  = filterBaselineDynamicOutputs(collectV3Find(v3Idx, p, R), p, R);
   auto optAll = collectOptimizedFind(optIdx, p, R);
   verifyKdTreeInvariant(v3Idx);
   verifyKdTreeInvariant(optIdx);
@@ -2210,7 +2258,8 @@ void testBuildEntryParityVsV3(World& world) {
         SpaceIndexContract::find(dynIdx, {0.f, 0.f, 0.f}, 5000.f, &visitCount, countCb);
       }
       CHECK(allocCnt == 0 && allocByt == 0);
-      CHECK(visitCount == dynN);
+      const size_t expectedVisits = (dynN == 32) ? 32u : 568u;
+      CHECK(visitCount == expectedVisits);
       }
 
     // Warmed static: exactly 1 allocation of N * sizeof(BuildEntry).
@@ -3745,6 +3794,690 @@ void runPairedBenchmarks(World& world) {
     }
   }
 
+void testBaseSpaceIndexDynamicRangePruning(World& world) {
+  constexpr size_t kDynCount    = 1000;
+  constexpr size_t kStaticCount = 500;
+
+  std::deque<TestVob> dynVobs;
+  std::deque<TestVob> staticVobs;
+  std::mt19937 rng(0xD91A41C5u);
+  std::uniform_real_distribution<float> xzDist(-20000.f, 20000.f);
+  std::uniform_real_distribution<float> yDist(-200.f, 200.f);
+
+  for(size_t i = 0; i < kDynCount; ++i)
+    dynVobs.emplace_back(world, xzDist(rng), yDist(rng), xzDist(rng), true);
+
+  for(size_t i = 0; i < kStaticCount; ++i) {
+    float x = xzDist(rng);
+    float z = xzDist(rng);
+    // Keep static entries away from the negative-qR probe origin {99999, 0, 99999}.
+    if(x > 90000.f)
+      x = -x;
+    staticVobs.emplace_back(world, x, yDist(rng), z, false);
+    }
+
+  TestSpaceIndex idx;
+  for(auto& v : dynVobs)
+    idx.add(&v);
+  for(auto& v : staticVobs)
+    idx.add(&v);
+
+  SpaceIndexContract::buildIndex(idx);
+  CHECK(!SpaceIndexContract::dirty(idx));
+  CHECK(SpaceIndexContract::dynamic(idx).size() == kDynCount);
+  CHECK(SpaceIndexContract::index(idx).size() == kStaticCount);
+
+  const Tempest::Vec3 localQuery{2500.f, 50.f, -2500.f};
+  // Move 50 dynamic entries in-place into localQuery (including exact qR=1675 boundary for R=1000) without invalidate().
+  for(size_t i = 0; i < 50; ++i) {
+    if(i == 0)
+      dynVobs[i].setPos(localQuery.x + 1675.f, localQuery.y, localQuery.z);
+    else
+      dynVobs[i].setPos(localQuery.x + static_cast<float>(i % 7u) * 35.f - 105.f,
+                        localQuery.y,
+                        localQuery.z + static_cast<float>(i / 7u) * 35.f - 105.f);
+    }
+  // Move another 50 dynamic entries out to a distant corner without invalidate().
+  for(size_t i = 50; i < 100; ++i)
+    dynVobs[i].setPos(-18000.f - static_cast<float>(i), 0.f, 18000.f + static_cast<float>(i));
+
+  CHECK(!SpaceIndexContract::dirty(idx));
+
+  auto bruteForceBaseSpace = [&](const Tempest::Vec3& p, float R) -> std::vector<PlacedObject*> {
+    std::vector<PlacedObject*> out;
+    const double qR  = double(R) + 675.0;
+    const double qR2 = qR * qR;
+    for(auto& v : dynVobs) {
+      if(qR >= 0.0 && double((v.position() - p).quadLength()) <= qR2)
+        out.push_back(&v);
+      }
+    for(auto& v : staticVobs) {
+      if(double((v.position() - p).quadLength()) <= qR2)
+        out.push_back(&v);
+      }
+    return out;
+    };
+
+  struct DynQuery {
+    Tempest::Vec3 pos;
+    float         radius;
+    };
+  const DynQuery queries[] = {
+    {localQuery, 0.f},
+    {localQuery, 500.f},
+    {localQuery, 1000.f},
+    {{-18000.f, 0.f, 18000.f}, 500.f},
+    {{-15000.f, 0.f, 15000.f}, 500.f},
+    {{0.f, 0.f, 0.f}, 500.f},
+    {{99999.f, 0.f, 99999.f}, -700.f},
+    };
+  for(const auto& q : queries) {
+    const auto got      = collectOptimizedFind(idx, q.pos, q.radius);
+    const auto expected = bruteForceBaseSpace(q.pos, q.radius);
+    checkMultisetEqual(expected, got, "base_spaceindex_dyn_1000_moved");
+    if(q.radius == 500.f)
+      CHECK(got.size() < 200u);
+    }
+  CHECK(collectOptimizedFind(idx, {99999.f, 0.f, 99999.f}, -700.f).empty());
+
+  // Warm 0-alloc check with stack-local callback.
+  struct StackHits final {
+    std::array<PlacedObject*, 256> ptrs{};
+    size_t                         count = 0;
+    };
+  StackHits hits{};
+  uint64_t  allocCnt = 0;
+  uint64_t  allocByt = 0;
+  {
+    ScopedAllocCounter ac(allocCnt, allocByt);
+    idx.find(localQuery, 500.f, [&](PlacedObject& obj) {
+      if(hits.count < hits.ptrs.size())
+        hits.ptrs[hits.count] = &obj;
+      ++hits.count;
+      });
+  }
+  CHECK(allocCnt == 0 && allocByt == 0);
+  CHECK(hits.count == bruteForceBaseSpace(localQuery, 500.f).size());
+  }
+
+size_t countGlobalExtentInteractionVisited(std::vector<InteractionIndex::Bounds> entries,
+                                           const Tempest::Vec3& p,
+                                           float radius) {
+  if(entries.empty())
+    return 0;
+  float extent = 0.f;
+  for(const auto& e : entries)
+    if(e.radius > extent)
+      extent = e.radius;
+
+  auto axisOf = [](const Tempest::Vec3& v, unsigned axis) -> float {
+    return axis == 0u ? v.x : (axis == 1u ? v.y : v.z);
+    };
+  auto buildRec = [&](auto& self, size_t lo, size_t len, unsigned axis) -> void {
+    if(len <= 1u)
+      return;
+    const size_t mid = len / 2u;
+    std::nth_element(entries.begin() + static_cast<std::ptrdiff_t>(lo),
+                     entries.begin() + static_cast<std::ptrdiff_t>(lo + mid),
+                     entries.begin() + static_cast<std::ptrdiff_t>(lo + len),
+                     [&](const InteractionIndex::Bounds& a, const InteractionIndex::Bounds& b) {
+                       return axisOf(a.center, axis) < axisOf(b.center, axis);
+                       });
+    const unsigned nextAxis = (axis + 1u) % 3u;
+    if(mid > 0u)
+      self(self, lo, mid, nextAxis);
+    if(mid + 1u < len)
+      self(self, lo + mid + 1u, len - mid - 1u, nextAxis);
+    };
+  buildRec(buildRec, 0u, entries.size(), 0u);
+
+  const double qR = double(radius) + double(extent);
+  size_t visited = 0;
+  auto visitRec = [&](auto& self, size_t lo, size_t len, unsigned axis) -> void {
+    if(len == 0u)
+      return;
+    const size_t mid = len / 2u;
+    const auto&  node = entries[lo + mid];
+    ++visited;
+    const double delta    = double(axisOf(p, axis)) - double(axisOf(node.center, axis));
+    const unsigned nextAx = (axis + 1u) % 3u;
+    if(delta <= qR && mid > 0u)
+      self(self, lo, mid, nextAx);
+    if(delta >= -qR && mid + 1u < len)
+      self(self, lo + mid + 1u, len - mid - 1u, nextAx);
+    };
+  visitRec(visitRec, 0u, entries.size(), 0u);
+  return visited;
+  }
+
+void testInteractionIndexLargeOutlierAndDirectDispatch(Gothic& gothic) {
+  auto bruteForceInteractionFind = [](const std::vector<InteractionIndex::Bounds>& all,
+                                      const Tempest::Vec3& p,
+                                      float radius) -> std::vector<modkit::EntityId> {
+    std::vector<modkit::EntityId> out;
+    if(!(radius == radius) || !(p.x == p.x) || !(p.y == p.y) || !(p.z == p.z))
+      return out;
+    for(const auto& e : all) {
+      const double reach = double(radius) + double(e.radius);
+      const double dx = double(p.x) - double(e.center.x);
+      const double dy = double(p.y) - double(e.center.y);
+      const double dz = double(p.z) - double(e.center.z);
+      if(reach >= 0.0 && (dx * dx + dy * dy + dz * dz) <= reach * reach)
+        out.push_back(e.id);
+      }
+    return out;
+    };
+
+  auto checkIdMultiset = [](std::vector<modkit::EntityId> a,
+                            std::vector<modkit::EntityId> b,
+                            const char* label) {
+    auto cmp = [](const modkit::EntityId& x, const modkit::EntityId& y) { return x.raw < y.raw; };
+    std::sort(a.begin(), a.end(), cmp);
+    std::sort(b.begin(), b.end(), cmp);
+    auto eq = [](const modkit::EntityId& x, const modkit::EntityId& y) { return x.raw == y.raw; };
+    if(a.size() != b.size() || !std::equal(a.begin(), a.end(), b.begin(), eq)) {
+      std::fprintf(stderr, "EntityId multiset mismatch in %s: lhs=%zu rhs=%zu\n", label, a.size(), b.size());
+      CHECK(false);
+      }
+    };
+
+  // 1) Empty index & invalidate() semantics.
+  {
+    InteractionIndex emptyIdx;
+    CHECK(!emptyIdx.valid());
+    std::vector<modkit::EntityId> ids;
+    std::vector<Interactive*>     targets;
+    {
+      SpaceIndexContract::QueryProbeGuard qpg;
+      emptyIdx.find({0.f, 0.f, 0.f}, 1000.f, [&](modkit::EntityId id) { ids.push_back(id); });
+      emptyIdx.findTargets({0.f, 0.f, 0.f}, 1000.f, [&](Interactive& it) { targets.push_back(&it); });
+      CHECK(qpg.probe.nodesVisited == 0);
+      CHECK(qpg.probe.candidatesMatched == 0);
+    }
+    CHECK(ids.empty());
+    CHECK(targets.empty());
+
+    emptyIdx.rebuild({{modkit::EntityId{1u}, {0.f, 0.f, 0.f}, 500.f, nullptr}});
+    CHECK(emptyIdx.valid());
+    emptyIdx.invalidate();
+    CHECK(!emptyIdx.valid());
+    {
+      SpaceIndexContract::QueryProbeGuard qpg;
+      emptyIdx.find({0.f, 0.f, 0.f}, 1000.f, [&](modkit::EntityId id) { ids.push_back(id); });
+      CHECK(qpg.probe.nodesVisited == 0);
+    }
+    CHECK(ids.empty());
+  }
+
+  // 2) M = 5,000 interactives across [-50000, 50000] XZ + large-radius outlier at (-45000, 0, -45000).
+  {
+    constexpr size_t kM = 5000;
+    std::vector<InteractionIndex::Bounds> entries;
+    entries.reserve(kM + 1u);
+    std::mt19937 rng(0x147E4AC7u);
+    std::uniform_real_distribution<float> xzDist(-50000.f, 50000.f);
+    std::uniform_real_distribution<float> yDist(-500.f, 500.f);
+    for(size_t i = 0; i < kM; ++i) {
+      entries.push_back(InteractionIndex::Bounds{
+        modkit::EntityId{uint64_t(i + 1u)},
+        Tempest::Vec3{xzDist(rng), yDist(rng), xzDist(rng)},
+        675.f + static_cast<float>((i % 7u) * 60u),
+        nullptr
+        });
+      }
+    const modkit::EntityId outlierId{uint64_t(kM + 1u)};
+    entries.push_back(InteractionIndex::Bounds{
+      outlierId,
+      Tempest::Vec3{-45000.f, 0.f, -45000.f},
+      50000.f,
+      nullptr
+      });
+
+    InteractionIndex idx;
+    idx.rebuild(entries);
+    CHECK(idx.valid());
+
+    auto queryIndex = [&](const Tempest::Vec3& p, float r, SpaceIndexContract::QueryProbe* outProbe = nullptr) {
+      std::vector<modkit::EntityId> out;
+      SpaceIndexContract::QueryProbeGuard qpg;
+      idx.find(p, r, [&](modkit::EntityId id) { out.push_back(id); });
+      if(outProbe != nullptr)
+        *outProbe = qpg.probe;
+      return out;
+      };
+
+    // Hit the outlier.
+    {
+      const Tempest::Vec3 pHit{-35000.f, 0.f, -35000.f};
+      const auto got = queryIndex(pHit, 1000.f);
+      const auto exp = bruteForceInteractionFind(entries, pHit, 1000.f);
+      checkIdMultiset(exp, got, "interaction_5k_hit_outlier");
+      CHECK(std::any_of(got.begin(), got.end(), [&](modkit::EntityId id) { return id.raw == outlierId.raw; }));
+    }
+
+    // Outlier AABB overlaps {0, 0, 0} (max=5000), but Euclidean distance 63639.6 > 51000 -> outlier excluded.
+    {
+      const Tempest::Vec3 pMissSphere{0.f, 0.f, 0.f};
+      const auto got = queryIndex(pMissSphere, 1000.f);
+      const auto exp = bruteForceInteractionFind(entries, pMissSphere, 1000.f);
+      checkIdMultiset(exp, got, "interaction_5k_miss_outlier_sphere");
+      CHECK(std::none_of(got.begin(), got.end(), [&](modkit::EntityId id) { return id.raw == outlierId.raw; }));
+    }
+
+    // Far away from outlier at (40000, 0, 40000): strictly pruned (< 10% of M and << global-extent baseline).
+    {
+      const Tempest::Vec3 pFar{40000.f, 0.f, 40000.f};
+      SpaceIndexContract::QueryProbe probe{};
+      const auto got = queryIndex(pFar, 1000.f, &probe);
+      const auto exp = bruteForceInteractionFind(entries, pFar, 1000.f);
+      checkIdMultiset(exp, got, "interaction_5k_far_from_outlier");
+      CHECK(std::none_of(got.begin(), got.end(), [&](modkit::EntityId id) { return id.raw == outlierId.raw; }));
+      CHECK(probe.candidatesMatched == got.size());
+      CHECK(probe.nodesVisited < entries.size() / 10u);
+      const size_t globalVisited = countGlobalExtentInteractionVisited(entries, pFar, 1000.f);
+      CHECK(probe.nodesVisited * 5u < globalVisited);
+    }
+
+    // Scattered multi-point / multi-radius parity + zero/negative/NaN guards.
+    const Tempest::Vec3 pts[] = {
+      {-45000.f, 0.f, -45000.f},
+      {-20000.f, 200.f, 15000.f},
+      {12500.f, -150.f, -22000.f},
+      {48000.f, 0.f, -48000.f},
+      entries[123].center,
+      };
+    for(const auto& p : pts) {
+      for(float r : {-100000.f, -1.f, 0.f, 500.f, 1500.f, 4000.f}) {
+        const auto got = queryIndex(p, r);
+        const auto exp = bruteForceInteractionFind(entries, p, r);
+        checkIdMultiset(exp, got, "interaction_5k_grid");
+        }
+      }
+
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    for(const auto& bad : {std::pair<Tempest::Vec3, float>{{0.f, 0.f, 0.f}, nanVal},
+                           std::pair<Tempest::Vec3, float>{{nanVal, 0.f, 0.f}, 1000.f},
+                           std::pair<Tempest::Vec3, float>{{0.f, nanVal, 0.f}, 1000.f},
+                           std::pair<Tempest::Vec3, float>{{0.f, 0.f, nanVal}, 1000.f}}) {
+      SpaceIndexContract::QueryProbe probe{};
+      const auto got = queryIndex(bad.first, bad.second, &probe);
+      CHECK(got.empty());
+      CHECK(probe.nodesVisited == 0);
+      }
+  }
+
+  // 3) Large-coordinate (~100,000 cm) exact boundary `dist == radius + node.radius` and negative/NaN entry radii.
+  {
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<InteractionIndex::Bounds> boundaryEntries = {
+      {modkit::EntityId{1u}, {100000.f, 0.f, 100000.f}, 120.f, nullptr},
+      {modkit::EntityId{2u}, {100000.f, 100000.f, 100000.f}, 100.f, nullptr},
+      {modkit::EntityId{3u}, {131072.f, 0.f, 131072.f}, 0.25f, nullptr},
+      {modkit::EntityId{4u}, {100000.f, 0.f, 100000.f}, -5.f, nullptr},
+      {modkit::EntityId{5u}, {100000.f, 0.f, 100000.f}, nanVal, nullptr},
+      };
+    InteractionIndex bIdx;
+    bIdx.rebuild(boundaryEntries);
+
+    struct BoundaryCase {
+      Tempest::Vec3 p;
+      float         r;
+      };
+    const BoundaryCase cases[] = {
+      {{100300.f, 0.f, 100400.f}, 380.f},       // dist=500 == 380+120 exact hit
+      {{100301.f, 0.f, 100400.f}, 380.f},       // dist>500 miss
+      {{100200.f, 100400.f, 100400.f}, 500.f},  // 3D dist=600 == 500+100 exact hit
+      {{131072.5f, 0.f, 131072.f}, 0.25f},      // dist=0.5 == 0.25+0.25 exact hit at 131072 cm
+      {{100000.f, 0.f, 100000.f}, 4.f},         // negative/NaN entry radii skipped
+      {{100000.f, 0.f, 100000.f}, 0.f},
+      };
+    for(const auto& c : cases) {
+      std::vector<modkit::EntityId> got;
+      bIdx.find(c.p, c.r, [&](modkit::EntityId id) { got.push_back(id); });
+      const auto exp = bruteForceInteractionFind(boundaryEntries, c.p, c.r);
+      checkIdMultiset(exp, got, "interaction_boundary_100k");
+      }
+
+    // Float-vs-double monotonicity regression: (-0.001f, 0, 0) queried at (100000.f, 0, 0) with r=100000.f
+    // must be rejected (dist = 100000.001 > 100000.0) both alone (0 hits) and when a sibling at (1.f, 0, 0)
+    // expands subMax[0] to 1.0 (only entity 11 at dist = 99999.0 hits; entity 10 stays absent).
+    const Tempest::Vec3 qMono{100000.f, 0.f, 0.f};
+    constexpr float     rMono = 100000.f;
+    const std::vector<InteractionIndex::Bounds> soloEntry = {
+      {modkit::EntityId{10u}, {-0.001f, 0.f, 0.f}, 0.f, nullptr},
+      };
+    const std::vector<InteractionIndex::Bounds> withSiblingEntries = {
+      {modkit::EntityId{10u}, {-0.001f, 0.f, 0.f}, 0.f, nullptr},
+      {modkit::EntityId{11u}, {1.f, 0.f, 0.f}, 0.f, nullptr},
+      };
+    InteractionIndex soloIdx;
+    soloIdx.rebuild(soloEntry);
+    std::vector<modkit::EntityId> soloGot;
+    soloIdx.find(qMono, rMono, [&](modkit::EntityId id) { soloGot.push_back(id); });
+    CHECK(soloGot.empty());
+    checkIdMultiset(bruteForceInteractionFind(soloEntry, qMono, rMono), soloGot, "interaction_mono_solo");
+
+    InteractionIndex sibIdx;
+    sibIdx.rebuild(withSiblingEntries);
+    std::vector<modkit::EntityId> sibGot;
+    sibIdx.find(qMono, rMono, [&](modkit::EntityId id) { sibGot.push_back(id); });
+    CHECK(sibGot.size() == 1u && sibGot[0].raw == 11u);
+    checkIdMultiset(bruteForceInteractionFind(withSiblingEntries, qMono, rMono), sibGot, "interaction_mono_sibling");
+  }
+
+  // 4) Live World with M = 5,000 interactives + large-radius outlier:
+  //    findTargets vs find + findInteractiveByEntityId parity, QueryProbe reduction, and 0-alloc warm queries.
+  {
+    auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* world  = session->world();
+    auto* hero   = session->player();
+    CHECK(world != nullptr && hero != nullptr);
+    if(world == nullptr || hero == nullptr)
+      return;
+
+    auto& wobj = SpaceIndexContract::wobj(*world);
+    constexpr size_t kM = 5000;
+    for(size_t i = 0; i < kM; ++i) {
+      const size_t gx = i % 100u;
+      const size_t gz = i / 100u;
+      const float  x  = -50000.f + static_cast<float>(gx) * 1000.f;
+      const float  z  = -50000.f + static_cast<float>(gz) * 2000.f;
+      const float  y  = 100.f;
+      world->addPlacement(WorldFixture::makeMob(*world, uint32_t(20000u + i), "empty_game:test_anvil", x, y, z), true);
+      }
+    // Add 1 nearby interactive inside meadow.zen terrain bounds for World::findInteractive(*hero) 0-alloc check.
+    world->addPlacement(WorldFixture::makeMob(*world, 29999u, "empty_game:test_anvil", 1070.f, 100.f, 1000.f), true);
+    Interactive* nearMob = world->mobsiById(uint32_t(wobj.mobsiCount() - 1u));
+    // Add 1 large-radius outlier at (-45000, 100, -45000) with radius=25000 (extendedSearchRadius=50000).
+    world->addPlacement(WorldFixture::makeMob(*world, 30000u, "empty_game:test_anvil", -45000.f, 100.f, -45000.f, false, 25000.f), true);
+    Interactive* outlierMob = world->mobsiById(uint32_t(wobj.mobsiCount() - 1u));
+    CHECK(nearMob != nullptr && outlierMob != nullptr);
+    CHECK(wobj.mobsiCount() >= kM + 2u);
+
+    const auto& interactions = SpaceIndexContract::interactions(wobj);
+    CHECK(!interactions.valid());
+
+    // Warm interactions index via availableMob and verify tree size.
+    hero->setPosition(40000.f, 100.f, 40000.f);
+    hero->updateTransform();
+    Interactive* farFound = world->availableMob(*hero, "BSANVIL");
+    CHECK(farFound != nullptr);
+    CHECK(interactions.valid());
+    CHECK(SpaceIndexContract::interactionTreeSize(interactions) == wobj.mobsiCount());
+
+    // Parity between InteractionIndex::findTargets (Interactive&) and find (EntityId) + findInteractiveByEntityId.
+    const Tempest::Vec3 checkPts[] = {
+      {-35000.f, 100.f, -35000.f}, // hits outlier
+      {0.f, 100.f, 0.f},           // outlier AABB overlap, sphere miss
+      {40000.f, 100.f, 40000.f},   // far from outlier
+      {1000.f, 100.f, 1000.f},     // inside meadow terrain
+      };
+    for(const auto& p : checkPts) {
+      std::vector<Interactive*> viaFind;
+      std::vector<Interactive*> viaTargets;
+      interactions.find(p, 1000.f, [&](modkit::EntityId id) {
+        Interactive* it = world->findInteractiveByEntityId(id);
+        CHECK(it != nullptr);
+        if(it != nullptr)
+          viaFind.push_back(it);
+        });
+      interactions.findTargets(p, 1000.f, [&](Interactive& it) {
+        viaTargets.push_back(&it);
+        });
+      checkMultisetEqual(viaFind, viaTargets, "live_interaction_find_vs_findTargets");
+      }
+
+    // Verify pruned traversal away from outlier via QueryProbeGuard.
+    {
+      SpaceIndexContract::QueryProbeGuard qpg;
+      size_t hits = 0;
+      interactions.findTargets({40000.f, 100.f, 40000.f}, 1000.f, [&](Interactive&) { ++hits; });
+      CHECK(hits > 0u);
+      CHECK(qpg.probe.nodesVisited < wobj.mobsiCount() / 10u);
+    }
+
+    // Warm World::findInteractive and World::availableMob at (1000, 100, 1000),
+    // then verify 0 heap allocations inside ScopedAllocCounter.
+    hero->setPosition(1000.f, 100.f, 1000.f);
+    hero->setDirection(0.f);
+    hero->updateTransform();
+    Interactive* warmFi = world->findInteractive(*hero);
+    CHECK(warmFi == nearMob);
+    Interactive* warmAvail = world->availableMob(*hero, "BSANVIL");
+    CHECK(warmAvail != nullptr);
+
+    uint64_t allocCnt = 0;
+    uint64_t allocByt = 0;
+    {
+      size_t idCount     = 0;
+      size_t targetCount = 0;
+      ScopedAllocCounter ac(allocCnt, allocByt);
+      interactions.find({40000.f, 100.f, 40000.f}, 1000.f, [&](modkit::EntityId) { ++idCount; });
+      interactions.findTargets({40000.f, 100.f, 40000.f}, 1000.f, [&](Interactive&) { ++targetCount; });
+      Interactive* avail = world->availableMob(*hero, "BSANVIL");
+      Interactive* fi    = world->findInteractive(*hero);
+      CHECK(idCount > 0u && idCount == targetCount);
+      CHECK(avail != nullptr);
+      CHECK(fi == nearMob);
+    }
+    CHECK(allocCnt == 0 && allocByt == 0);
+  }
+
+  // 5) WorldObjects::load must invalidate `interactions` when an interactive moved between save & load.
+  {
+    auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* world  = session->world();
+    auto* hero   = session->player();
+    CHECK(world != nullptr && hero != nullptr);
+    if(world == nullptr || hero == nullptr)
+      return;
+
+    auto& wobj = SpaceIndexContract::wobj(*world);
+    const Tempest::Vec3 savedPos{500.f, 100.f, 500.f};
+    const Tempest::Vec3 movedPos{5000.f, 100.f, 5000.f};
+    world->addPlacement(WorldFixture::makeMob(*world, 40001u, "empty_game:test_anvil", savedPos.x, savedPos.y, savedPos.z), true);
+    Interactive* mob = world->mobsiById(uint32_t(wobj.mobsiCount() - 1u));
+    CHECK(mob != nullptr);
+    if(mob == nullptr)
+      return;
+
+    std::vector<uint8_t> saveBytes;
+    {
+      Tempest::MemWriter writer(saveBytes);
+      Serialize          fout(writer);
+      Tempest::Pixmap    emptyThumb;
+      session->save(fout, "Interaction Load Invalidation", emptyThumb);
+    }
+    CHECK(!saveBytes.empty());
+
+    // Move the interactive without reloading and warm interactions at movedPos.
+    auto movedMat = Tempest::Matrix4x4::mkIdentity();
+    movedMat.translate(movedPos.x, movedPos.y, movedPos.z);
+    mob->setLocalTransform(movedMat);
+    hero->setPosition(movedPos);
+    hero->updateTransform();
+    CHECK(world->availableMob(*hero, "BSANVIL") == mob);
+    CHECK(SpaceIndexContract::interactions(wobj).valid());
+    hero->setPosition(savedPos);
+    hero->updateTransform();
+    CHECK(world->availableMob(*hero, "BSANVIL") == nullptr);
+
+    // Reload saved world: WorldObjects::load must invalidate `interactions` and restore mob to savedPos.
+    {
+      Tempest::MemReader reader(saveBytes);
+      Serialize          fin(reader);
+      const auto         hdr = SaveGameHeader::load(fin, nullptr);
+      CHECK(hdr.isCompatible());
+      world->load(fin);
+    }
+    CHECK(!SpaceIndexContract::interactions(wobj).valid());
+
+    hero = world->player();
+    CHECK(hero != nullptr);
+    if(hero != nullptr) {
+      hero->setPosition(savedPos);
+      hero->updateTransform();
+      CHECK(world->availableMob(*hero, "BSANVIL") == mob);
+      hero->setPosition(movedPos);
+      hero->updateTransform();
+      CHECK(world->availableMob(*hero, "BSANVIL") == nullptr);
+      }
+  }
+  }
+
+void testDetectItemScratchAndAlloc(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  CHECK(world != nullptr);
+  if(world == nullptr)
+    return;
+
+  auto& wobj = SpaceIndexContract::wobj(*world);
+  const size_t bladeSym = resolveSymbol(*world, "empty_game:traveler_blade");
+  const size_t herbSym  = resolveSymbol(*world, "empty_game:meadow_herb");
+
+  const Tempest::Vec3 center{3000.f, 100.f, 3000.f};
+  const Tempest::Vec3 farCenter{-3000.f, 100.f, -3000.f};
+
+  for(size_t i = 0; i < 64u; ++i) {
+    const float dx = static_cast<float>(i % 8u) * 45.f - 160.f;
+    const float dz = static_cast<float>(i / 8u) * 45.f - 160.f;
+    Item* it = world->addItem((i % 2u == 0u) ? bladeSym : herbSym,
+                              Tempest::Vec3{center.x + dx, center.y, center.z + dz});
+    CHECK(it != nullptr);
+    }
+  for(size_t i = 0; i < 16u; ++i) {
+    auto mat = Tempest::Matrix4x4::mkIdentity();
+    mat.translate(center.x + static_cast<float>(i % 4u) * 60.f - 90.f,
+                  center.y,
+                  center.z + static_cast<float>(i / 4u) * 60.f - 90.f);
+    Item* dyn = world->addItemDyn(bladeSym, mat, size_t(-1));
+    CHECK(dyn != nullptr && dyn->isDynamic());
+    }
+  // Exact boundary at dist == 500.f (strict `<` excludes it at r=500, includes it at r=600).
+  Item* boundaryIt = world->addItem(herbSym, Tempest::Vec3{center.x + 300.f, center.y, center.z + 400.f});
+  CHECK(boundaryIt != nullptr);
+
+  // Far cluster for re-entrant query & pruning checks.
+  for(size_t i = 0; i < 20u; ++i) {
+    Item* fit = world->addItem((i % 2u == 0u) ? bladeSym : herbSym,
+                               Tempest::Vec3{farCenter.x + static_cast<float>(i % 5u) * 40.f,
+                                             farCenter.y,
+                                             farCenter.z + static_cast<float>(i / 5u) * 40.f});
+    CHECK(fit != nullptr);
+    }
+
+  auto bruteForceDetectItems = [&](const Tempest::Vec3& c, float r) -> std::vector<Item*> {
+    std::vector<Item*> out;
+    if(!(r > 0.f))
+      return out;
+    const float maxDist = r * r;
+    for(size_t i = 0; i < wobj.itmCount(); ++i) {
+      Item& it = wobj.itm(i);
+      if((it.position() - c).quadLength() < maxDist)
+        out.push_back(&it);
+      }
+    return out;
+    };
+
+  // Warm detectItem once so BaseSpaceIndex and detectItemHitsScratch are ready.
+  {
+    size_t warmCount = 0;
+    world->detectItem(center, 1000.f, [&](Item&) { ++warmCount; });
+    CHECK(warmCount == 81u);
+    CHECK(!SpaceIndexContract::detectItemHitsInUse(wobj));
+    CHECK(SpaceIndexContract::detectItemHitsScratch(wobj).empty());
+    CHECK(SpaceIndexContract::detectItemHitsScratch(wobj).capacity() >= 81u);
+  }
+
+  // SBO-sized lambda capture (<= 16 B) so std::function itself does not heap-allocate.
+  struct DetectAccum final {
+    std::array<Item*, 128> hits{};
+    size_t                 count = 0;
+    };
+  DetectAccum accum{};
+  DetectAccum* const accumPtr = &accum;
+  auto sboCb = [accumPtr](Item& it) {
+    if(accumPtr->count < accumPtr->hits.size())
+      accumPtr->hits[accumPtr->count] = &it;
+    ++accumPtr->count;
+    };
+  static_assert(sizeof(sboCb) <= sizeof(void*) * 2u, "Lambda capture must fit in std::function SBO");
+
+  const float nanVal = std::numeric_limits<float>::quiet_NaN();
+  for(float r : {500.f, 600.f, 1000.f, 0.f, -10.f, nanVal}) {
+    accum.count = 0;
+    uint64_t allocCnt = 0;
+    uint64_t allocByt = 0;
+    {
+      ScopedAllocCounter ac(allocCnt, allocByt);
+      world->detectItem(center, r, sboCb);
+    }
+    CHECK(allocCnt == 0 && allocByt == 0);
+    CHECK(!SpaceIndexContract::detectItemHitsInUse(wobj));
+    CHECK(SpaceIndexContract::detectItemHitsScratch(wobj).empty());
+
+    std::vector<Item*> got(accum.hits.begin(), accum.hits.begin() + static_cast<std::ptrdiff_t>(accum.count));
+    const auto         exp = bruteForceDetectItems(center, r);
+    checkMultisetEqual(exp, got, "detectItem_sbo_parity");
+    }
+
+  // Re-entrant detectItem inside callback.
+  {
+    std::vector<Item*> outerHits;
+    std::vector<Item*> innerHits;
+    bool               ranInner = false;
+    world->detectItem(center, 1000.f, [&](Item& outerIt) {
+      CHECK(SpaceIndexContract::detectItemHitsInUse(wobj));
+      if(!ranInner) {
+        ranInner = true;
+        world->detectItem(farCenter, 1000.f, [&](Item& innerIt) {
+          innerHits.push_back(&innerIt);
+          });
+        CHECK(SpaceIndexContract::detectItemHitsInUse(wobj));
+        }
+      outerHits.push_back(&outerIt);
+      });
+    CHECK(ranInner);
+    CHECK(!SpaceIndexContract::detectItemHitsInUse(wobj));
+    CHECK(SpaceIndexContract::detectItemHitsScratch(wobj).empty());
+    checkMultisetEqual(bruteForceDetectItems(center, 1000.f), outerHits, "detectItem_reentrant_outer");
+    checkMultisetEqual(bruteForceDetectItems(farCenter, 1000.f), innerHits, "detectItem_reentrant_inner");
+  }
+
+  // Exception-safety: throwing inside callback must release detectItemHitsInUse and clear detectItemHitsScratch.
+  {
+    struct DetectAbortException final : std::runtime_error {
+      using std::runtime_error::runtime_error;
+      };
+    bool caught = false;
+    try {
+      world->detectItem(center, 1000.f, [&](Item&) {
+        CHECK(SpaceIndexContract::detectItemHitsInUse(wobj));
+        throw DetectAbortException("detectItem abort");
+        });
+      CHECK(false);
+      }
+    catch(const DetectAbortException&) {
+      caught = true;
+      }
+    CHECK(caught);
+    CHECK(!SpaceIndexContract::detectItemHitsInUse(wobj));
+    CHECK(SpaceIndexContract::detectItemHitsScratch(wobj).empty());
+
+    accum.count = 0;
+    uint64_t allocCnt = 0;
+    uint64_t allocByt = 0;
+    {
+      ScopedAllocCounter ac(allocCnt, allocByt);
+      world->detectItem(center, 1000.f, sboCb);
+    }
+    CHECK(allocCnt == 0 && allocByt == 0);
+    std::vector<Item*> got(accum.hits.begin(), accum.hits.begin() + static_cast<std::ptrdiff_t>(accum.count));
+    checkMultisetEqual(bruteForceDetectItems(center, 1000.f), got, "detectItem_post_exception_0alloc");
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -3784,6 +4517,7 @@ int main() {
         testLayoutAndInvariants(*world);
         testEquivalenceMatrix(*world);
         testBuildEntryParityVsV3(*world);
+        testBaseSpaceIndexDynamicRangePruning(*world);
         runPairedBenchmarks(*world);
         }
     }
@@ -3791,6 +4525,8 @@ int main() {
     testConsumersNonTied(gothic);
     testConsumersTiedAudit(gothic);
     testWakeOnTheWay(gothic);
+    testInteractionIndexLargeOutlierAndDirectDispatch(gothic);
+    testDetectItemScratchAndAlloc(gothic);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

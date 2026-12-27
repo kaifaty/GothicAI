@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include "world/bullet.h"
 #include "camera.h"
 #include "entitysimulation.h"
 #include "frameprofile.h"
@@ -10,6 +11,7 @@
 #include "gameservices.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "residentdistrict.h"
 #include "scenecomponents.h"
@@ -162,6 +164,7 @@ void WorldObjects::load(Serialize &fin) {
   unenabledNonPlacedItems.clear();
   interactivesByTag.invalidate();
   items.clear();
+  interactions.invalidate();
   npcByEntityId.clear();
   itemByEntityId.clear();
 
@@ -250,6 +253,7 @@ void WorldObjects::load(Serialize &fin) {
   scene->load(fin);
   loadItemPhysics(fin);
   mobStateIndex.invalidate();
+  interactions.invalidate();
 
   fin.setEntry("worlds/",fin.worldName(),"/routines");
   fin.read(sz);
@@ -1476,7 +1480,7 @@ void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& p
 
   //NOTE: in vanilla "passive perceptions" are ignoring INpc::senses
   if((msg.what==PERC_ASSESSENTERROOM || msg.what==PERC_ASSESSQUIETSOUND) &&
-     ((SensesBit(npc.handle().senses) & SensesBit::SENSE_HEAR)==SensesBit::SENSE_NONE)) {
+     ((SensesBit(npc.senses()) & SensesBit::SENSE_HEAR)==SensesBit::SENSE_NONE)) {
     //return;
     }
 
@@ -1515,7 +1519,7 @@ void WorldObjects::resetPositionToTA() {
   const bool keepBodies = Settings::physicsFlags().bodyTraces;
   std::vector<std::unique_ptr<Npc>> retired;
   for(auto& i:npcInvalid) {
-    if(i->handlePtr().use_count()<=1) {
+    if(!i->hasExternalRecordRefs()) {
       unregisterNpcEntity(*i);
       npcRemoved.push_back(std::move(i));
       }

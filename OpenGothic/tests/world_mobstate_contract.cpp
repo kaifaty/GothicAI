@@ -184,8 +184,8 @@ struct WorldMobStateContract final {
   static_assert(!std::is_copy_constructible_v<Interactive> && !std::is_move_constructible_v<Interactive>,
                 "Interactive must remain non-copyable and non-movable");
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static constexpr size_t containerLockStateBytes() noexcept {
     return sizeof(Interactive::ContainerLockState);
@@ -1236,6 +1236,10 @@ void testInteractiveLazyContainerLock(Gothic& gothic) {
     CHECK(hdr.isCompatible());
     world->load(fin);
   }
+  hero = session->player();
+  CHECK(hero != nullptr);
+  if(hero == nullptr)
+    return;
 
   // Non-containers and unlocked plain door that were untouched remain 0-alloc after save/load.
   CHECK(!WorldMobStateContract::hasContainerLock(chair));

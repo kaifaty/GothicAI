@@ -3,6 +3,7 @@
 #include <Tempest/Log>
 
 #include "graphics/worldview.h"
+#include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/movablevobs.h"
 #include "world/staticobjects.h"

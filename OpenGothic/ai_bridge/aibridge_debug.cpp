@@ -99,7 +99,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       return;
       }
     const float distance = std::sqrt(observer->qDistTo(*target));
-    const float extra = std::max(0.f,5000.f-float(observer->handle().senses_range));
+    const float extra = std::max(0.f,5000.f-float(observer->sensesRange()));
     JsonBuilder value;
     value.startObject()
          .num("distance_cm",distance)
@@ -672,7 +672,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       }
     bool vulnerable = false;
     for(size_t i=0; i<DamageType::NUM; ++i)
-      if((weapon->handle().damage_type&(1<<i))!=0 && victim->handle().protection[i]>=0)
+      if((weapon->handle().damage_type&(1<<i))!=0 && victim->protection(Protection(i))>=0)
         vulnerable = true;
     if(!vulnerable) {
       sendResult(req,false,"victim is immune to the attacker's damage");

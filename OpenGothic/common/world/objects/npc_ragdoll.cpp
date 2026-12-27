@@ -14,6 +14,7 @@
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
+#include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/physics_handoff.h"
 #include "world/bullet.h"
@@ -24,7 +25,7 @@
 using namespace Tempest;
 
 bool Npc::setRagdollDown(bool death) {
-  hnpc->attribute[ATR_HITPOINTS] = death ? 0 : 1;
+  mutableHandle().attribute[ATR_HITPOINTS] = death ? 0 : 1;
   onNoHealth(death,HS_NoSound);
   return isDown();
   }

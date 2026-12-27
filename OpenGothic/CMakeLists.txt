@@ -453,6 +453,17 @@ add_custom_target(check-vis-voxel-gpu
   COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch sw-off
   DEPENDS gothic-vis-voxel-gpu-test USES_TERMINAL)
 
+# The shallow water solver over synthetic basins (Metal / Vulkan, no Gothic base).
+if(UNIX)
+  add_executable(gothic-water-solver-gpu-test EXCLUDE_FROM_ALL tests/water_solver_gpu_test.cpp)
+  target_link_libraries(gothic-water-solver-gpu-test PRIVATE OpenGothic)
+  target_include_directories(gothic-water-solver-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-water-solver-gpu-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-water-solver-gpu
+    COMMAND $<TARGET_FILE:gothic-water-solver-gpu-test>
+    DEPENDS gothic-water-solver-gpu-test USES_TERMINAL)
+endif()
+
 # Uses the shared engine/CPU simulation without constructing a window or graphics/audio device.
 if(UNIX)
   add_executable(gothic-body-runner game/bodyrunner.cpp)
@@ -1271,6 +1282,16 @@ endif()
   add_custom_target(check-hitzones-shared-cache
     COMMAND $<TARGET_FILE:gothic-hitzones-shared-cache-contract>
     DEPENDS gothic-hitzones-shared-cache-contract USES_TERMINAL)
+  # Lazy MdlVisual::AuxVisualState footprint, zero-alloc cold invariants, lifecycle/pruning, dropAmmo bone retention, physical-pose rollback & APR1 header parity (zero Gothic II files).
+  add_executable(gothic-mdlvisual-aux-lazy-contract EXCLUDE_FROM_ALL tests/mdlvisual_aux_lazy_contract.cpp)
+  target_link_libraries(gothic-mdlvisual-aux-lazy-contract PRIVATE OpenGothic AiBridge)
+  target_compile_definitions(gothic-mdlvisual-aux-lazy-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  if(NOT MSVC)
+    target_compile_options(gothic-mdlvisual-aux-lazy-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-mdlvisual-aux-lazy
+    COMMAND $<TARGET_FILE:gothic-mdlvisual-aux-lazy-contract>
+    DEPENDS gothic-mdlvisual-aux-lazy-contract USES_TERMINAL)
   # Shared immutable FaceRig PreparedHead/PreparedLids & HeadSkin SharedTable caches + zero-alloc mix/updatePose/setRelativePose: pointer sharing, CSR delta bit-parity, memory accounting, ABA-safety & concurrency; no game data.
   add_executable(gothic-facerig-shared-cache-contract EXCLUDE_FROM_ALL tests/facerig_shared_cache_contract.cpp)
   target_link_libraries(gothic-facerig-shared-cache-contract PRIVATE OpenGothic AiBridge)
@@ -1741,6 +1762,18 @@ endif()
 add_custom_target(check-npc-logical-state
   COMMAND $<TARGET_FILE:gothic-npc-logical-state-contract>
   DEPENDS gothic-npc-logical-state-contract USES_TERMINAL)
+
+# Copy-on-Write NpcInstance templates & shared Npc::routines tables: pointer reuse, non-detaching hot paths, isolation, save/load parity, resetPositionToTA & 1k footprint proof (zero Gothic II files).
+add_executable(gothic-npc-instance-cow-contract EXCLUDE_FROM_ALL tests/npc_instance_cow_contract.cpp)
+target_link_libraries(gothic-npc-instance-cow-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-npc-instance-cow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-npc-instance-cow-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-npc-instance-cow-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-npc-instance-cow
+  COMMAND $<TARGET_FILE:gothic-npc-instance-cow-contract>
+  DEPENDS gothic-npc-instance-cow-contract USES_TERMINAL)
 
 # The meaning of NPC states by id, and no search by name or getenv in the NPC tick and pose update (zero Gothic II files).
 add_executable(gothic-hot-path-contract EXCLUDE_FROM_ALL tests/hot_path_contract.cpp)

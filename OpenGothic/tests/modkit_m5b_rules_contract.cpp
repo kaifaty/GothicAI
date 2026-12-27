@@ -1297,9 +1297,9 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
   Npc* target = world->addNpc(idOfNpc("m5b_game:target_npc"), "TARGET");
   Npc* trader = world->addNpc(idOfNpc("m5b_game:trader_npc"), "TARGET");
   CHECK(target != nullptr && trader != nullptr);
-  player->handle().guild = 1; // GIL_PAL
-  trader->handle().guild = 2; // GIL_MIL
-  target->handle().guild = 3; // GIL_ORC
+  player->mutableHandle().guild = 1; // GIL_PAL
+  trader->mutableHandle().guild = 2; // GIL_MIL
+  target->mutableHandle().guild = 3; // GIL_ORC
 
   // 3a. DamageValue hasHit preservation + miss (!hasHit) and invincible (PROT < 0) never deal combat.formula damage
   {
@@ -1330,8 +1330,8 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
     // Invincible (PROT < 0): damageValue sets invincible = true, value = 0, and Npc::takeDamage leaves HP unchanged
     int32_t savedProt[PROT_MAX]{};
     for(size_t i = 0; i < PROT_MAX; ++i) {
-      savedProt[i] = target->handle().protection[i];
-      target->handle().protection[i] = -1;
+      savedProt[i] = target->protection(Protection(i));
+      target->changeProtection(Protection(i), -1);
       }
     const DamageValue invDv = rules->damageValue(*player, *target, nullptr, false, Damage{}, COLL_DOEVERYTHING, 0);
     CHECK(invDv.invincible);
@@ -1340,7 +1340,7 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
     target->takeDamage(*player, nullptr, true);
     CHECK(target->attribute(ATR_HITPOINTS) == hpBeforeInv);
     for(size_t i = 0; i < PROT_MAX; ++i)
-      target->handle().protection[i] = savedProt[i];
+      target->changeProtection(Protection(i), savedProt[i]);
   }
 
   // 3b. Spell Bullet::isSpell() passes kind == "spell" + spell_id (NOT "ranged")
@@ -1458,7 +1458,7 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
       customProg.progression.hpPerLevel     = 12;
       customProg.xpThresholds.clear();
 
-      auto& hh = player->handle();
+      auto& hh = player->mutableHandle();
       const int32_t savedLvl = hh.level, savedExp = hh.exp, savedNext = hh.exp_next, savedLp = hh.lp;
       const int32_t savedHp  = hh.attribute[ATR_HITPOINTS], savedHpMax = hh.attribute[ATR_HITPOINTSMAX];
       hh.level    = 0;
@@ -1476,9 +1476,9 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
       hh.attribute[ATR_HITPOINTS] = savedHp; hh.attribute[ATR_HITPOINTSMAX] = savedHpMax;
     }
     CHECK(!gt.isFriendlyFire(*target, *player, 15));
-    target->handle().aivar[15] = 1; // AIV_PARTYMEMBER -> blocks friendly fire toward player even across hostile guilds
+    target->setAivar(15, 1); // AIV_PARTYMEMBER -> blocks friendly fire toward player even across hostile guilds
     CHECK(gt.isFriendlyFire(*target, *player, 15));
-    target->handle().aivar[15] = 0;
+    target->setAivar(15, 0);
 
     // GIL_PAL has falldown_height = 350, falldown_damage = 20 (speed is cm/ms -> 1.0 cm/ms ~= 510 cm fall)
     const DamageValue fallPal = rules->damageFall(*player, 1.0f); // ~510 cm > 350 cm
@@ -1490,10 +1490,10 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
   // 3f. Progression: G2 level-0 0 -> 1 at 500 sets exp_next = 1500, LP brackets, level.up override
   {
     // amount <= 0 at level == 0 must be ignored without uint32 wrap-around or overwriting exp_next
-    player->handle().level    = 0;
-    player->handle().exp      = 100;
-    player->handle().exp_next = 777;
-    player->handle().lp       = 0;
+    player->mutableHandle().level    = 0;
+    player->mutableHandle().exp      = 100;
+    player->mutableHandle().exp_next = 777;
+    player->mutableHandle().lp       = 0;
     const auto zeroOut = modkit::RpgProgression::applyLevelUpG2(reg.rules(), *player, 0, {});
     const auto negOut  = modkit::RpgProgression::applyLevelUpG2(reg.rules(), *player, -50, {});
     CHECK(!zeroOut.leveledUp && !negOut.leveledUp);
@@ -1503,18 +1503,18 @@ void testPartA3StandaloneSessionContracts(const fs::path& repoRoot, const fs::pa
     {
       modkit::RulesDef customRules = reg.rules();
       customRules.xpThresholds = {0, 500, 900, 1400};
-      player->handle().level    = 0;
-      player->handle().exp      = 0;
-      player->handle().exp_next = 500;
-      player->handle().lp       = 0;
+      player->mutableHandle().level    = 0;
+      player->mutableHandle().exp      = 0;
+      player->mutableHandle().exp_next = 500;
+      player->mutableHandle().lp       = 0;
       const auto thrOut = modkit::RpgProgression::applyLevelUpG2(customRules, *player, 500, {});
       CHECK(thrOut.leveledUp && player->handle().level == 1 && player->handle().exp_next == 900);
     }
 
-    player->handle().level    = 0;
-    player->handle().exp      = 0;
-    player->handle().exp_next = 500;
-    player->handle().lp       = 0;
+    player->mutableHandle().level    = 0;
+    player->mutableHandle().exp      = 0;
+    player->mutableHandle().exp_next = 500;
+    player->mutableHandle().lp       = 0;
     const int32_t hpMax0 = player->attribute(ATR_HITPOINTSMAX);
 
     CHECK(modkit::RpgProgression::xpRequiredForLevel(reg.rules(), 1) == 500);
@@ -1860,9 +1860,9 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
 
   // B.2b. XP / level-up: B_GIVEPLAYERXP + givePlayerXp path + level.up hook + lp_per_level patch
   {
-    player->handle().level    = 0;
-    player->handle().exp      = 0;
-    player->handle().exp_next = 500;
+    player->mutableHandle().level    = 0;
+    player->mutableHandle().exp      = 0;
+    player->mutableHandle().exp_next = 500;
     const int32_t lp0    = player->handle().lp;
     const int32_t hpMax0 = player->attribute(ATR_HITPOINTSMAX);
 
@@ -1907,7 +1907,7 @@ void testPartBLiveGothic2AndSaveRoundTrip(const fs::path& repoRoot, const fs::pa
         "B_GETLEARNCOSTATTRIBUTE", paladin, player, {player, int32_t(ATR_STRENGTH)});
     CHECK(costRes.ok && costRes.returned.i == 3); // patched attr_learn_brackets.str lp_cost == 3
 
-    player->handle().lp = 50;
+    player->mutableHandle().lp = 50;
     const int32_t strBefore = player->attribute(ATR_STRENGTH);
     const auto teachRes = sp->callStoryFunction(
         "B_TEACHATTRIBUTEPOINTS", paladin, player, {paladin, player, int32_t(ATR_STRENGTH), int32_t(2), int32_t(200)});

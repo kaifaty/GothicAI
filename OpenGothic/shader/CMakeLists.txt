@@ -714,6 +714,12 @@ add_shader(waterfall_surface.frag    water/waterfall_particles.frag -DWATERFALL_
 add_shader(waterfall_resolve.mesh    water/waterfall_resolve.mesh)
 add_shader(waterfall_resolve.frag    water/waterfall_resolve.frag)
 add_shader(river_sim.comp            water/river_sim.comp)
+add_shader(water_solver_fill.comp     water/water_solver.comp -DFILL)
+add_shader(water_solver_velocity.comp water/water_solver.comp -DVELOCITY)
+add_shader(water_solver_limit.comp    water/water_solver.comp -DLIMIT)
+add_shader(water_solver_depth.comp    water/water_solver.comp)
+add_shader(water_solver_view.vert     water/water_solver_view.vert)
+add_shader(water_solver_view.frag     water/water_solver_view.frag)
 
 # Based on Scalable and Production Ready Sky and Atmosphere
 # https://sebh.github.io/publications/egsr2020.pdf

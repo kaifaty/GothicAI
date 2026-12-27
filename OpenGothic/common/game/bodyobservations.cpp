@@ -3,6 +3,7 @@
 #include "bodycontroller.h"
 #include "world/simhooks.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -149,7 +150,7 @@ void validateActors(const std::vector<Npc*>& actors) {
   }
 
 bool visible(const Npc& observer, const Npc& target) {
-  return (observer.handlePtr()->senses & int32_t(SensesBit::SENSE_SEE))!=0 && observer.canSeeNpc(target,false);
+  return (observer.senses() & int32_t(SensesBit::SENSE_SEE))!=0 && observer.canSeeNpc(target,false);
   }
 
 int eventCode(std::string_view event) {

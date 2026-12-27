@@ -22,6 +22,7 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "world/worldsaveitemindex.h"
 
 #include <rapidjson/document.h>
 #include <Tempest/Log>
@@ -440,6 +441,10 @@ class RpgStoryProgramRunner::Host final : public NativeExecutionHost {
         }
       if(slot.kind == NativeSlot::Member) {
         const auto context = resolveInstance(slot.context);
+        if(context != nullptr && context->isImmutableTemplate()) {
+          error = "Cannot mutate immutable template record: " + ident(slot.name);
+          return false;
+          }
         bool written = false;
         if(!StoryRecordFields::visit(context.get(), [&](auto& record) {
               written = writeRecordField(record, slot, value, error);

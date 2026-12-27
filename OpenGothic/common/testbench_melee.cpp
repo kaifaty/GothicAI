@@ -90,7 +90,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
     const auto equip=[&](std::string_view weapon) {
       if(weapon!="1h" && weapon!="2h" && weapon!="fist") {arenaAbort("melee shadow expects 1h, 2h or fist");return false;}
       pl.clearAiQueue();pl.clearState(false);pl.clearGoTo();pl.stopWalking();pl.closeWeapon(true);
-      pl.handle().attribute[ATR_STRENGTH]=100;
+      pl.mutableHandle().attribute[ATR_STRENGTH]=100;
       pl.setTalentSkill(TALENT_1H,2);pl.setTalentSkill(TALENT_2H,2);
       if(weapon=="fist") pl.setToFistMode();
       else {
@@ -127,8 +127,9 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
         auto* npc=w.addNpc(*symbol,pos);
         if(!npc) {arenaAbort("melee shadow target insertion failed");return true;}
         npc->clearAiQueue();npc->clearState(true);npc->clearGoTo();npc->stopWalking();npc->setExternalControl(true);
-        npc->handle().attribute[ATR_HITPOINTSMAX]=100000;
-        npc->handle().attribute[ATR_HITPOINTS]=100000;
+        auto& nh=npc->mutableHandle();
+        nh.attribute[ATR_HITPOINTSMAX]=100000;
+        nh.attribute[ATR_HITPOINTS]=100000;
         npc->setDirection(forward*-1.f);npc->updateTransform();
         if(i==2) {
           const auto sword=w.rules().findItemInstance("ITMW_1H_COMMON_01");
@@ -170,7 +171,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       if(state.meleeShadowActors.size()!=3) {arenaAbort("melee shadow setup is required");return true;}
       auto& npc=*state.meleeShadowActors[2];
       if(!npc.hasStamina()) {arenaAbort("stamina backstep requires human melee stamina");return true;}
-      npc.handle().attribute[ATR_STRENGTH]=10;
+      npc.mutableHandle().attribute[ATR_STRENGTH]=10;
       npc.closeWeapon(true);npc.setToFistMode();
       for(unsigned i=0;i<16 && !npc.isStaminaExhausted();++i) {
         npc.stopAnim("");
@@ -309,7 +310,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       if(!floor.hasCol || floor.n.y<.98f) {arenaAbort("melee brawl actor has no level ground");return true;}
       position.y=floor.v.y;
       npc.clearAiQueue();npc.clearState(true);npc.clearGoTo();npc.stopWalking();
-      auto& h=npc.handle();
+      auto& h=npc.mutableHandle();
       h.flags=NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_HITPOINTSMAX]=100000;h.attribute[ATR_HITPOINTS]=100000;
       h.attribute[ATR_STRENGTH]=60;h.hitchance[TALENT_1H]=60;npc.setTalentSkill(TALENT_1H,2);

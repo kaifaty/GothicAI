@@ -21,7 +21,9 @@
 #include "world/triggers/pfxcontroller.h"
 #include "world/triggers/touchdamage.h"
 #include "world/triggers/earthquake.h"
+#include "physics/dynamicworld.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 #include "world/waymatrix.h"
 #include "world/entitysimulation.h"
 #include "world/triggers/movetrigger.h"
@@ -225,7 +227,7 @@ struct WorldDataContract {
     }
   static Rows snapshot(World& world, const WorldData::Source& original) {
     Rows rows;
-    auto& obj=world.wobj;
+    auto& obj=world.wobj();
     Census census;
     size_t roots=0;
     for(const auto& entry:original.scene) {
@@ -1109,21 +1111,21 @@ components.define("ruins:rune_lock", {
 
   static void checkMoverItem(Gothic& gothic, Rows& rows, const fs::path& profile) {
     auto handle=[](const World& world,std::string_view key) {
-      for(const auto& obj:world.wobj.placedObjects)
+      for(const auto& obj:world.wobj().placedObjects)
         if(obj->placementKey().path==key) return obj->handle();
-      for(const auto& source:world.wobj.placedItems)
+      for(const auto& source:world.wobj().placedItems)
         if(source.placement==key) return source.zenId;
       throw std::runtime_error("Missing placement "+std::string(key));
       };
     auto item=[&](World& world) -> Item& {
       const auto mover=handle(world,"NEWWORLD.ZEN/base_gothic/2838");
       const auto pickup=handle(world,"NEWWORLD.ZEN/base_gothic/2839");
-      const auto tree=world.wobj.vobAttachmentSnapshot(mover);
+      const auto tree=world.wobj().vobAttachmentSnapshot(mover);
       require(std::count_if(tree.begin(),tree.end(),[&](const auto& v) {
         return v.zenId==pickup && v.parentZenId==mover;
         })==1,"missing item below the troll grave mover");
       Item* found=nullptr;
-      for(const auto& source:world.wobj.placedItems)
+      for(const auto& source:world.wobj().placedItems)
         if(source.zenId==pickup) {
           require(!found && source.item,"missing or duplicate placed mover item");
           found=source.item;
@@ -1132,12 +1134,12 @@ components.define("ruins:rune_lock", {
       return *found;
       };
     auto platform=[&]() -> MoveTrigger& {
-      for(auto* t:gothic.world()->wobj.triggers)
+      for(auto* t:gothic.world()->wobj().triggers)
         if(t->name()=="EVT_TROLL_GRAVE_MOVER_01") return dynamic_cast<MoveTrigger&>(*t);
       throw std::runtime_error("missing grave mover");
       };
     auto childPose=[&] {
-      for(const auto& child:gothic.world()->wobj.vobAttachmentSnapshot(handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2838")))
+      for(const auto& child:gothic.world()->wobj().vobAttachmentSnapshot(handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2838")))
         if(child.zenId==handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2839")) return child.transform;
       throw std::runtime_error("missing rotating child");
       };
@@ -1167,7 +1169,7 @@ components.define("ruins:rune_lock", {
     Tempest::Vec3 release,velocity;
     if(!profile.empty()) {
       auto& world=*gothic.world();
-      for(auto& source:world.wobj.placedItems) {
+      for(auto& source:world.wobj().placedItems) {
         if(!source.item || source.item==&before || !source.validation.enabled) continue;
         picked={source.placement};
         retired=source.item->entityId();
@@ -1585,7 +1587,7 @@ components.define("ruins:rune_lock", {
           if(!useBase) {
             // Bind a stock pickup in the next session without changing the
             // imported package or its file manifest.
-            for(const auto& item:gothic.world()->wobj.placedItems) {
+            for(const auto& item:gothic.world()->wobj().placedItems) {
               if(!item.item || !item.validation.enabled || item.placement=="NEWWORLD.ZEN/base_gothic/2839") continue;
               const auto mod=root/"mods"/"pickup";
               fs::create_directories(mod/"scripts");

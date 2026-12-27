@@ -4,6 +4,7 @@
 #include "game/gamerules.h"
 #include "navbench.h"
 #include "game/knownroadsbench.h"
+#include "physics/dynamicworld.h"
 #include "world/world.h"
 #include "world/objects/npc.h"
 

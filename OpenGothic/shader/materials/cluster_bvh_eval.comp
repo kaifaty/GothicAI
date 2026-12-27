@@ -693,14 +693,18 @@ void evalOneCluster(const uint pagedInstIdx,
     bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + fatnessPad);
   else
     bounds.w += fatnessPad;
+  const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
 #if !defined(VSM)
+#ifdef SHOOTS
+  if(hasTransform && ((pageWords[clWord + 10u] >> 28u) & 8u) != 0u)
+    bounds = posedVoxelBounds(inst,pagedMeshletId,bounds,mat,fatnessPad);
+#endif
   vec4 clAabb;
   float clDepthMin;
   if(!sphereVisibleProj(bounds, clAabb, clDepthMin))
     return;
 #endif
 
-  const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
 #if defined(VSM)
   vec4 sunBounds = bounds;
 #ifdef SHOOTS

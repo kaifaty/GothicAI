@@ -11,6 +11,7 @@
 #include "game/serialize.h"
 #include "settings.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "utils/fileext.h"

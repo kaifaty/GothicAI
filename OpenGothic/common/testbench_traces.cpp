@@ -65,7 +65,8 @@ bool physicsTracesDebug(const PhysicsTracesContext& context,World& world,Npc& pl
     if(command=="setup" && !world.physic()->setMovableVobTransform(context.traceTable,context.traceOrigin))
       return fail("trace table baseline restoration failed");
     world.rules().skipImportantInfos(*context.traceHost,player);
-    player.handle().attribute[ATR_HITPOINTS]=100000;player.handle().attribute[ATR_HITPOINTSMAX]=100000;
+    auto& ph=player.mutableHandle();
+    ph.attribute[ATR_HITPOINTS]=100000;ph.attribute[ATR_HITPOINTSMAX]=100000;
     bool wallFound=false;
     const auto from=context.traceCenter+Vec3(0,120,0);
     for(unsigned i=0;i<96;++i) {

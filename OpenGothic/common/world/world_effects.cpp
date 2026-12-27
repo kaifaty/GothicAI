@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 
 #include "game/gamehost.h"
 #include "game/gamerules.h"
@@ -13,6 +14,7 @@
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/visualfx.h"
 #include "graphics/worldview.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
 #include "resources.h"
 #include "settings.h"
@@ -85,7 +87,7 @@ const char* materialTag(asset::MaterialGroup src) {
 }
 
 void World::runEffect(Effect&& e) {
-  wobj.runEffect(std::move(e));
+  wobj().runEffect(std::move(e));
   }
 
 void World::stopEffect(const VisualFx& root) {
@@ -94,7 +96,7 @@ void World::stopEffect(const VisualFx& root) {
     globFx->stopEffect(*vfx);
     vfx = vfx->emFXCreate;
     }
-  wobj.stopEffect(root);
+  wobj().stopEffect(root);
   }
 
 GlobalFx World::addGlobalEffect(std::string_view what, uint64_t len, const std::string* argv, size_t argc) {
@@ -293,7 +295,7 @@ void World::tickSpellFields(uint64_t dt) {
   if(seconds<=0.f)
     return;
   for(const auto& field:spellFields) {
-    auto* caster = wobj.validateNpc(field.caster);
+    auto* caster = wobj().validateNpc(field.caster);
     auto impulseAt = [&](const Vec3& position) {
       const auto r = position-field.center;
       const float distance = Vec3(r.x,0,r.z).length();
@@ -322,7 +324,7 @@ void World::tickSpellFields(uint64_t dt) {
     }
   }
 
-Bullet& World::shootSpell(const Item &itm, const Npc &npc, const Npc *target) {
+Bullet& World::shootSpell(const Item &itm, const Npc &npc, Npc *target) {
   Tempest::Vec3   dir     = {1.f,0.f,0.f};
   auto            pos     = npc.collosionCenter();
   const VisualFx* vfx     = rules().spellVfx(itm.spellId());
@@ -344,7 +346,7 @@ Bullet& World::shootSpell(const Item &itm, const Npc &npc, const Npc *target) {
     pos  = npc.mapWeaponBone();
     }
 
-  auto& b = wobj.shootBullet(itm, pos, dir, tgRange, DynamicWorld::spellSpeed);
+  auto& b = wobj().shootBullet(itm, pos, dir, tgRange, DynamicWorld::spellSpeed);
   b.setTarget(target);
   return b;
   }
@@ -361,7 +363,7 @@ Tempest::Vec3 World::bulletVelocity(const Tempest::Vec3& from, const Tempest::Ve
   return dir;
   }
 
-Bullet& World::shootBullet(const Item &itm, const Npc &npc, const Npc *target, const Interactive* inter) {
+Bullet& World::shootBullet(const Item &itm, const Npc &npc, Npc *target, const Interactive* inter) {
   Tempest::Vec3 dir = {1.f,0.f,0.f};
   auto          pos = npc.mapWeaponBone();
 
@@ -376,43 +378,43 @@ Bullet& World::shootBullet(const Item &itm, const Npc &npc, const Npc *target, c
     dir.z = std::sin(a);
     }
 
-  auto& b = wobj.shootBullet(itm, pos, dir, 0, DynamicWorld::bulletSpeed);
+  auto& b = wobj().shootBullet(itm, pos, dir, 0, DynamicWorld::bulletSpeed);
   b.setTarget(target);
   return b;
   }
 
 Bullet& World::shootArrow(const Item& itm, const Tempest::Vec3& pos, const Tempest::Vec3& dir, float speed) {
-  auto& b = wobj.shootBullet(itm, pos, dir, 0, speed);
+  auto& b = wobj().shootBullet(itm, pos, dir, 0, speed);
   b.setTarget(nullptr);
   return b;
   }
 
 bool World::hasActiveProjectileFrom(const Npc& npc) const {
-  return wobj.hasActiveProjectileFrom(npc);
+  return wobj().hasActiveProjectileFrom(npc);
   }
 
 void World::sendPassivePerc(Npc &self, Npc &other, int32_t perc) {
-  wobj.sendPassivePerc(self,other,nullptr,nullptr,perc);
+  wobj().sendPassivePerc(self,other,nullptr,nullptr,perc);
   }
 
 void World::sendPassivePerc(Npc& self, Npc& other, Npc& victim, int32_t perc, std::shared_ptr<HeroDeed> deed) {
-  wobj.sendPassivePerc(self,other,&victim,nullptr,perc,std::move(deed));
+  wobj().sendPassivePerc(self,other,&victim,nullptr,perc,std::move(deed));
   }
 
 void World::sendPassivePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc) {
-  wobj.sendPassivePerc(self,other,&victim,&item,perc);
+  wobj().sendPassivePerc(self,other,&victim,&item,perc);
   }
 
 void World::sendPassivePerc(Npc &self, Npc &other, Item& item, int32_t perc, std::shared_ptr<HeroDeed> deed) {
-  wobj.sendPassivePerc(self,other,nullptr,&item,perc,std::move(deed));
+  wobj().sendPassivePerc(self,other,nullptr,&item,perc,std::move(deed));
   }
 
 void World::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, int32_t perc) {
-  wobj.sendImmediatePerc(self,other,victim,nullptr,perc);
+  wobj().sendImmediatePerc(self,other,victim,nullptr,perc);
   }
 
 void World::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc) {
-  wobj.sendImmediatePerc(self,other,victim,&item,perc);
+  wobj().sendImmediatePerc(self,other,victim,&item,perc);
   }
 
 Sound World::addWeaponHitEffect(Npc& src, const Bullet* srcArrow, Npc& reciver) {
@@ -482,7 +484,7 @@ void World::emitPhysicsNoise(const PhysicsNoise& noise) {
     else if(noise.what.size()>=11 && noise.what.compare(noise.what.size()-11, 11, " burn break")==0)
       wview->emitGpuParticles(GpuPfx::preset(GpuPfx::Kind::Embers, noise.position + Tempest::Vec3(0.f, 20.f, 0.f), 48u));
     }
-  wobj.emitPhysicsNoise(noise);
+  wobj().emitPhysicsNoise(noise);
   }
 
 Sound World::addWeaponBlkEffect(ItemMaterial src, ItemMaterial reciver, const Tempest::Matrix4x4& pos) {

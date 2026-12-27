@@ -9,6 +9,7 @@
 #include "graphics/visualfx.h"
 #include "game/serialize.h"
 #include "world/arrowdepth.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/objects/interactive.h"
@@ -368,7 +369,7 @@ void Bullet::forgetTarget(const Npc& npc) {
     }
   }
 
-void Bullet::setTarget(const Npc* n) {
+void Bullet::setTarget(Npc* n) {
   if(wrld->npcPhysicsStreaming() && n) {
     if(destination()!=n)
       aimZone=HitZones::None;

@@ -6,7 +6,7 @@
 #include "world/objects/placedobject.h"
 #include "world/mechanism.h"
 #include "world/collisionzone.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 
 class Npc;
 class World;
@@ -40,9 +40,9 @@ class SignalReceiver {
     SignalReceiver(World& world,WorldEntities::Mechanism* state,bool mover,bool camera);
     void bind(const Placement& placement);
 
-    struct Cb : DynamicWorld::BBoxCallback {
+    struct Cb : DynamicWorldTypes::BBoxCallback {
       Cb(SignalReceiver* tg):tg(tg) {}
-      void onCollide(DynamicWorld::BulletBody &other) override;
+      void onCollide(DynamicWorldTypes::BulletBody &other) override;
       SignalReceiver* tg;
       };
 
@@ -63,7 +63,7 @@ class SignalReceiver {
     bool                         mover, ignoreActors;
     uint32_t                     registration=UINT32_MAX;
     Cb                           callback;
-    DynamicWorld::BBoxBody       box;
+    DynamicWorldTypes::BBoxBody       box;
     CollisionZone                boxNpc;
     Tempest::Vec3                bboxSize, bboxOrigin;
 

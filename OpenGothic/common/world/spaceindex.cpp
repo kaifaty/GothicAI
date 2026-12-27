@@ -288,8 +288,14 @@ bool BaseSpaceIndex::hasObject(const PlacedObject* v) const {
 void BaseSpaceIndex::find(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, PlacedObject*)) {
   if(dirty)
     buildIndex();
-  for(auto& i:dynamic)
-    (*func)(ctx,i);
+  const double qR = double(R) + 675.0;
+  if(qR >= 0.0) {
+    const double qR2 = qR * qR;
+    for(PlacedObject* const i : dynamic) {
+      if(double((i->position() - p).quadLength()) <= qR2)
+        (*func)(ctx, i);
+      }
+    }
   implFind(index.data(),indexSplits.data(),index.size(),0,p,R,ctx,func);
   }
 
@@ -480,35 +486,80 @@ static float coordinate(const Tempest::Vec3& v,unsigned axis) {
   }
 
 void InteractionIndex::rebuild(std::vector<Bounds> entries) {
-  tree=std::move(entries);
-  extent=0;
-  for(const auto& entry:tree) extent=std::max(extent,entry.radius);
-  split(tree,0);
+  tree.clear();
+  tree.reserve(entries.size());
+  for(const auto& entry:entries) {
+    Node node;
+    node.id     = entry.id;
+    node.target = entry.target;
+    node.center = entry.center;
+    node.radius = entry.radius;
+    tree.push_back(node);
+    }
+  build(tree,0);
   ready=true;
   }
 
-void InteractionIndex::split(std::span<Bounds> entries,unsigned axis) {
-  if(entries.size()<2) return;
-  const auto mid=entries.size()/2;
-  std::nth_element(entries.begin(),entries.begin()+ptrdiff_t(mid),entries.end(),[axis](const Bounds& a,const Bounds& b) {
-    return coordinate(a.center,axis)<coordinate(b.center,axis);
-    });
-  split(entries.first(mid),(axis+1)%3);
-  split(entries.subspan(mid+1),(axis+1)%3);
-  }
+void InteractionIndex::build(std::span<Node> entries,unsigned axis) {
+  if(entries.empty())
+    return;
+  if(entries.size()==1) {
+    Node& node = entries[0];
+    const double r = (node.radius>0.f) ? double(node.radius) : 0.0;
+    node.subMin[0] = double(node.center.x)-r;
+    node.subMin[1] = double(node.center.y)-r;
+    node.subMin[2] = double(node.center.z)-r;
+    node.subMax[0] = double(node.center.x)+r;
+    node.subMax[1] = double(node.center.y)+r;
+    node.subMax[2] = double(node.center.z)+r;
+    return;
+    }
 
-void InteractionIndex::find(const Tempest::Vec3& p,float radius,const std::function<void(modkit::EntityId)>& visit) const {
-  if(ready) query(tree,0,p,radius,visit);
-  }
+  const size_t mid = entries.size()/2;
+  std::nth_element(entries.begin(),
+                   entries.begin()+static_cast<std::ptrdiff_t>(mid),
+                   entries.end(),
+                   [axis](const Node& a,const Node& b) {
+                     return coordinate(a.center,axis)<coordinate(b.center,axis);
+                     });
+  const unsigned nextAxis = (axis+1u)%3u;
+  if(mid>0)
+    build(entries.first(mid),nextAxis);
+  if(mid+1<entries.size())
+    build(entries.subspan(mid+1),nextAxis);
 
-void InteractionIndex::query(std::span<const Bounds> entries,unsigned axis,const Tempest::Vec3& p,float radius,
-                             const std::function<void(modkit::EntityId)>& visit) const {
-  if(entries.empty()) return;
-  const auto mid=entries.size()/2;
-  const auto& node=entries[mid];
-  const float reach=radius+node.radius;
-  if((p-node.center).quadLength()<=reach*reach) visit(node.id);
-  const float delta=coordinate(p,axis)-coordinate(node.center,axis);
-  if(delta<=radius+extent) query(entries.first(mid),(axis+1)%3,p,radius,visit);
-  if(delta>=-radius-extent) query(entries.subspan(mid+1),(axis+1)%3,p,radius,visit);
+  Node& node = entries[mid];
+  const double r = (node.radius>0.f) ? double(node.radius) : 0.0;
+  double min0 = double(node.center.x)-r;
+  double min1 = double(node.center.y)-r;
+  double min2 = double(node.center.z)-r;
+  double max0 = double(node.center.x)+r;
+  double max1 = double(node.center.y)+r;
+  double max2 = double(node.center.z)+r;
+
+  if(mid>0) {
+    const Node& left = entries[mid/2];
+    min0 = std::min(min0,left.subMin[0]);
+    min1 = std::min(min1,left.subMin[1]);
+    min2 = std::min(min2,left.subMin[2]);
+    max0 = std::max(max0,left.subMax[0]);
+    max1 = std::max(max1,left.subMax[1]);
+    max2 = std::max(max2,left.subMax[2]);
+    }
+  if(mid+1<entries.size()) {
+    const auto rightSpan = entries.subspan(mid+1);
+    const Node& right = rightSpan[rightSpan.size()/2];
+    min0 = std::min(min0,right.subMin[0]);
+    min1 = std::min(min1,right.subMin[1]);
+    min2 = std::min(min2,right.subMin[2]);
+    max0 = std::max(max0,right.subMax[0]);
+    max1 = std::max(max1,right.subMax[1]);
+    max2 = std::max(max2,right.subMax[2]);
+    }
+  node.subMin[0] = min0;
+  node.subMin[1] = min1;
+  node.subMin[2] = min2;
+  node.subMax[0] = max0;
+  node.subMax[1] = max1;
+  node.subMax[2] = max2;
   }

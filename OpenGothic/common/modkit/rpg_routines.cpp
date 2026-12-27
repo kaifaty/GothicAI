@@ -189,6 +189,7 @@ void RpgRoutineRuntime::clear() {
   schemeBodystates.clear();
   monsterSchedulerInitPtr = 0;
   monsterRestInitPtr      = 0;
+  ++rebuildRevision;
   }
 
 void RpgRoutineRuntime::initDefaultSchemeBodystates() {
@@ -617,11 +618,11 @@ bool RpgRoutineRuntime::routineTimerDue(const Npc& npc, ScriptFn loop, const Wak
              !npc.isOnFreePoint("SMALLTALK");
     case WakeKind::Herald:
       return npc.stateTime() >= uint64_t(std::max<int32_t>(0, st.minStateTime)) * 1000u ||
-             (npc.handlePtr() && npc.handlePtr()->aivar[19] == 1);
+             npc.aivar(19) == 1;
     case WakeKind::Sleep:
       return !ActivityDefinitions::bodyStateContains(int32_t(npc.bodyState()), BS_LIE);
     case WakeKind::Concert:
-      return npc.handlePtr() && npc.handlePtr()->aivar[19] == 1;
+      return npc.aivar(19) == 1;
     }
   return true;
   }
@@ -653,9 +654,7 @@ std::optional<gtime> RpgRoutineRuntime::monsterRoutineWindowEnd(const Npc& npc, 
   if(st.windowStartAivar < 0 || st.windowStartAivar >= 100 ||
      st.windowEndAivar < 0   || st.windowEndAivar >= 100)
     return {};
-  if(!npc.handlePtr())
-    return {};
-  const auto& aivar = npc.handlePtr()->aivar;
+  const auto& aivar = npc.handle().aivar;
   const int32_t start = aivar[size_t(st.windowStartAivar)];
   const int32_t end   = aivar[size_t(st.windowEndAivar)];
   if(start == -1)
@@ -683,13 +682,25 @@ BodyState RpgRoutineRuntime::schemeToBodystate(std::string_view scheme) const no
 bool RpgRoutineRuntime::applyRoutineToNpc(World& world, Npc& npc, ScriptFn routineId) const {
   if(!routineId.isValid() || routinesById.empty())
     return false;
-  const auto it = routinesById.find(uint32_t(routineId.ptr));
+  const uint32_t rtnId = uint32_t(routineId.ptr);
+  auto& tables = world.npcRoutineTables();
+  tables.syncRevision(rebuildRevision);
+  if(const auto* cached = tables.findRoutine(rtnId)) {
+    npc.setRoutines(*cached);
+    return true;
+    }
+  const auto it = routinesById.find(rtnId);
   if(it == routinesById.end())
     return false;
-  (void)world;
+  std::vector<NpcRoutineTable::Row> rows;
+  rows.reserve(it->second.rows.size());
   for(const auto& row : it->second.rows) {
-    npc.addRoutine(row.start, row.end, uint32_t(row.stateInit.ptr), row.waypoint);
+    auto wp = world.findPoint(row.waypoint, false);
+    NpcRoutineTable::add(rows, row.start, row.end, uint32_t(row.stateInit.ptr), wp, row.waypoint);
     }
+  auto shared = tables.intern(std::move(rows));
+  tables.cacheRoutine(rtnId, shared);
+  npc.setRoutines(std::move(shared));
   return true;
   }
 
@@ -708,12 +719,22 @@ bool RpgRoutineRuntime::applyNpcInitialRoutine(World& world, Npc& npc, std::stri
   if(inlineSteps.empty())
     return false;
 
+  auto& tables = world.npcRoutineTables();
+  tables.syncRevision(rebuildRevision);
+  if(!npcCanonicalId.empty()) {
+    if(const auto* cached = tables.findNpcKey(npcCanonicalId)) {
+      npc.setRoutines(*cached);
+      return true;
+      }
+    }
+
   // Sort inline steps by (hour, minute) and turn them into continuous 24h routine slices.
   std::vector<NpcRoutineStep> sorted = inlineSteps;
   std::sort(sorted.begin(), sorted.end(), [](const NpcRoutineStep& a, const NpcRoutineStep& b) {
     return (a.hour * 60 + a.minute) < (b.hour * 60 + b.minute);
     });
-  bool addedAny = false;
+  std::vector<NpcRoutineTable::Row> rows;
+  rows.reserve(sorted.size());
   for(size_t i = 0; i < sorted.size(); ++i) {
     const auto& cur  = sorted[i];
     const auto& next = sorted[(i + 1) % sorted.size()];
@@ -722,10 +743,17 @@ bool RpgRoutineRuntime::applyNpcInitialRoutine(World& world, Npc& npc, std::stri
       stInit = findStateInit("ZS_STAND_WP");
     if(!stInit.isValid())
       continue;
-    npc.addRoutine(gtime(cur.hour, cur.minute), gtime(next.hour, next.minute), uint32_t(stInit.ptr), cur.waypoint);
-    addedAny = true;
+    auto wp = world.findPoint(cur.waypoint, false);
+    NpcRoutineTable::add(rows, gtime(cur.hour, cur.minute), gtime(next.hour, next.minute),
+                         uint32_t(stInit.ptr), wp, cur.waypoint);
     }
-  return addedAny;
+  if(rows.empty())
+    return false;
+  auto shared = tables.intern(std::move(rows));
+  if(!npcCanonicalId.empty())
+    tables.cacheNpcKey(std::string(npcCanonicalId), shared);
+  npc.setRoutines(std::move(shared));
+  return true;
   }
 
 int RpgRoutineRuntime::runPhase(World& world, Npc& npc, ScriptFn fn, const RunCallbacks& cb) const {
@@ -759,7 +787,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
     in.entity    = npc.entityId();
     in.npcSymbol = std::string(world.npcSymbolName(&npc));
     in.stateId   = st.canonicalId;
-    in.waypoint  = npc.handle().wp;
+    in.waypoint  = std::string(npc.waypointName());
     const auto t = world.time();
     in.hour      = int32_t(t.hour());
     in.minute    = int32_t(t.minute());
@@ -770,7 +798,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
     const auto res = cb.onEnter(buildHookInput());
     if(!res.nextState.empty()) {
       if(const auto nextInit = findStateInit(res.nextState); nextInit.isValid() && nextInit != ScriptFn(st.aiState.funcIni)) {
-        npc.startState(nextInit, npc.handle().wp, npc.aiState.eTime, false);
+        npc.startState(nextInit, npc.waypointName(), npc.aiState.eTime, false);
         result = 0;
         return true;
         }
@@ -786,7 +814,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
     ScriptFn nextFn;
     ~ExitNextGuard() {
       if(nextFn.isValid())
-        npc.aiPush(AiQueue::aiStartState(nextFn, 0, nullptr, nullptr, npc.handle().wp));
+        npc.aiPush(AiQueue::aiStartState(nextFn, 0, nullptr, nullptr, npc.waypointName()));
       }
     } exitNextGuard{npc, ScriptFn{}};
 
@@ -887,7 +915,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       host.gotoWaypoint(wp);
       }
     if(point->form != Form::Campfire)
-      npc.handle().aivar[19] = point->initialStage;
+      npc.setAivar(19, point->initialStage);
     result = 0;
     return true;
     }
@@ -903,9 +931,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       if(env.state->windowStartAivar < 0 || env.state->windowStartAivar >= 100 ||
          env.state->windowEndAivar < 0 || env.state->windowEndAivar >= 100)
         return false;
-      if(!actor.handlePtr())
-        return false;
-      const auto& aivar = actor.handlePtr()->aivar;
+      const auto& aivar = actor.handle().aivar;
       const int32_t start = aivar[size_t(env.state->windowStartAivar)];
       const int32_t end   = aivar[size_t(env.state->windowEndAivar)];
       if(start == -1)
@@ -916,7 +942,7 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       const gtime cur(0, now.hour(), now.minute());
       if(isTimeInWindow(cur, start, end))
         return false;
-      actor.aiPush(AiQueue::aiStartState(ScriptFn(env.schedulerInitPtr), 1, nullptr, nullptr, actor.handle().wp));
+      actor.aiPush(AiQueue::aiStartState(ScriptFn(env.schedulerInitPtr), 1, nullptr, nullptr, actor.waypointName()));
       return true;
       }
     };
@@ -985,7 +1011,8 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
     if(cb.getRuleInt) {
       const int32_t sgGuild = cb.getRuleInt("GIL_STONEGUARDIAN") > 0 ? cb.getRuleInt("GIL_STONEGUARDIAN") : 51;
       if(int32_t(npc.guild()) == sgGuild && cb.getRuleInt("RAVENISDEAD") == 1) {
-        npc.handle().flags = NpcFlag::NONE;
+        if(npc.handle().flags != NpcFlag::NONE)
+          npc.mutableHandle().flags = NpcFlag::NONE;
         if(const size_t oldCoin = world.rules().findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
           npc.addItem(oldCoin, 1);
         npc.changeAttribute(ATR_HITPOINTS, -npc.attribute(ATR_HITPOINTSMAX), false);
@@ -997,12 +1024,9 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       }
     const auto now = world.time();
     const gtime cur(0, now.hour(), now.minute());
-    if(!npc.handlePtr()) {
-      result = 0;
-      return true;
-      }
-    auto& aivar = npc.handlePtr()->aivar;
-    aivar[29] = 1; // AIV_MM_PRIORITY = PRIO_EAT
+    if(npc.handle().aivar[29] != 1)
+      npc.mutableHandle().aivar[29] = 1; // AIV_MM_PRIORITY = PRIO_EAT
+    const auto& aivar = npc.handle().aivar;
     for(const StateEntry* win : monsterWindowStates) {
       if(win == nullptr ||
          win->windowStartAivar < 0 || win->windowStartAivar >= 100 ||
@@ -1034,8 +1058,9 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       if(!def.perceptionsHook.empty())
         invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
-      if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
-        NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
+      const std::string_view wp = npc.waypointName();
+      if(!wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, wp) > 500)
+        NpcEngineCalls::gotoWaypoint(world, npc, wp);
       npc.aiPush(AiQueue::aiUseMob(mobScheme, 1));
       result = 0;
       return true;
@@ -1055,8 +1080,9 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       if(!def.perceptionsHook.empty())
         invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
-      if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
-        NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
+      const std::string_view wp = npc.waypointName();
+      if(!wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, wp) > 500)
+        NpcEngineCalls::gotoWaypoint(world, npc, wp);
       result = 0;
       return true;
       }
@@ -1082,8 +1108,9 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
       if(!def.perceptionsHook.empty())
         invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
-      if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > 500)
-        NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
+      const std::string_view wp = npc.waypointName();
+      if(!wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, wp) > 500)
+        NpcEngineCalls::gotoWaypoint(world, npc, wp);
       if(st.requiredItemRuntimeId > 0) {
         if(npc.itemCount(uint32_t(st.requiredItemRuntimeId)) == 0)
           invokeCreateItem(st.requiredItemRuntimeId);
@@ -1108,8 +1135,9 @@ bool RpgRoutineRuntime::tryRunPhase(World& world, Npc& npc, ScriptFn fn, const R
         invokePerceptionHelper(def.perceptionsHook);
       NpcEngineCalls::setWalkMode(npc, def.walkMode);
       const int32_t distLim = def.approachDistance > 0 ? def.approachDistance : 500;
-      if(!npc.handle().wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > distLim)
-        NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
+      const std::string_view wp = npc.waypointName();
+      if(!wp.empty() && NpcEngineCalls::distanceToWaypoint(world, npc, wp) > distLim)
+        NpcEngineCalls::gotoWaypoint(world, npc, wp);
       if(!def.enterAnimation.empty())
         npc.aiPush(AiQueue::aiPlayAnim(def.enterAnimation));
       else if(kind == "point" || kind == "social")

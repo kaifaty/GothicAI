@@ -1,6 +1,7 @@
 #include "npc.h"
 #include "npc_melee.h"
 #include "npc_melee_shadow.h"
+#include "world/bullet.h"
 #include "world/bloodspawn.h"
 #include "graphics/visualfx.h"
 #include "graphics/effect.h"
@@ -13,6 +14,7 @@
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -864,7 +866,7 @@ bool Npc::applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mas
   return applied>0;
   }
 
-void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact) {
+void Npc::hitReaction(Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact) {
   // the upper body gives way to the blow (graphics/mesh/flinch), on top of the stumble if one plays
   const Vec3  feet   = position();
   const Vec3  center = collosionCenter();
@@ -917,7 +919,7 @@ void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool st
   flinch(hit);
   }
 
-bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeContact* contact) {
+bool Npc::queueMeleeReaction(Npc& other, const Vec3& at, const MeleeBladeContact* contact) {
   syncDeferredAnimation();
   // the blow pushes the struck chain on the living rig like an arrow does, its motors bring it back
   if(!Settings::physicsFlags().meleeReactions || !living || !isHuman())

@@ -178,5 +178,5 @@ Npc* Npc::talkPartner() const {
   }
 
 std::vector<::DlgChoice> Npc::dialogChoices(Npc& player,const std::vector<uint32_t> &except,bool includeImp) {
-  return owner.rules().dialogChoices(player.hnpc,this->hnpc,except,includeImp);
+  return owner.rules().dialogChoices(player.handlePtr(),this->handlePtr(),except,includeImp);
   }

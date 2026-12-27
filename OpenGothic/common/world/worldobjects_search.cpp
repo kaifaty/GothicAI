@@ -99,9 +99,28 @@ void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {
 
 void WorldObjects::detectItem(const float x, const float y, const float z,
                               const float r, const std::function<void(Item&)>& f) {
+  if(!(r>0.f) || items.size()==0)
+    return;
   const Vec3 center(x,y,z);
   const float maxDist=r*r;
-  std::vector<Item*> nearby;
+  std::vector<Item*> localNearby;
+  struct DetectItemsScratchGuard final {
+    WorldObjects& self;
+    bool          owns;
+    ~DetectItemsScratchGuard() noexcept {
+      if(owns) {
+        self.detectItemHitsScratch.clear();
+        self.detectItemHitsInUse = false;
+        }
+      }
+    };
+  const bool useMemberScratch = !detectItemHitsInUse;
+  if(useMemberScratch) {
+    detectItemHitsInUse = true;
+    detectItemHitsScratch.clear();
+    }
+  DetectItemsScratchGuard scratchGuard{*this,useMemberScratch};
+  auto& nearby = useMemberScratch ? detectItemHitsScratch : localNearby;
   items.find(center,r,[&](Item& item) {
     const auto qDist = (item.position()-center).quadLength();
     if(qDist<maxDist)
@@ -171,7 +190,6 @@ Interactive* WorldObjects::findInteractive(const Npc &pl, Interactive* def, cons
       rlen = nlen;
       ret  = &n;
       }
-    return false;
     });
   return ret;
   }

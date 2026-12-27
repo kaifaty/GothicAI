@@ -16,6 +16,7 @@
 #include "modkit/contentregistry.h"
 #include "utils/string_frm.h"
 #include "world/triggers/abstracttrigger.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "utils/dbgpainter.h"

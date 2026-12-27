@@ -230,6 +230,19 @@ try {
         if ((Split-Path -Leaf $fallback.Slot) -ne 'slot-1') { throw 'Reused busy slot' }
     } finally { Close-RunnerSlot $fallback }
 } finally { Close-RunnerSlot $warm }
+# A directory without a marker is not ours: use the other slot, whatever its configuration.
+$pool = Join-Path $root 'island-pool'
+Remove-Item -Recurse -Force -LiteralPath "$pool/slot-1"
+[void][IO.Directory]::CreateDirectory("$pool/slot-1/sccache")
+$managed = Open-RunnerSlot $root $source $normal
+try {
+    if ((Split-Path -Leaf $managed.Slot) -ne 'slot-2') { throw 'Preferred an unmanaged slot' }
+} finally { Close-RunnerSlot $managed }
+[IO.File]::WriteAllText("$pool/slot-2/.island-slot", 'unknown')
+$refused = $null
+try { Close-RunnerSlot (Open-RunnerSlot $root $source $normal) } catch { $refused = "$_" }
+if ($refused -notlike '*unmanaged slot*') { throw "Took an unmanaged slot: $refused" }
+if (Test-Path -LiteralPath "$pool/slot-1/.island-slot") { throw 'Claimed an unmanaged slot' }
 """)
 
 

@@ -2,6 +2,7 @@
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/skeleton.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -257,7 +258,8 @@ void Npc::resetNavigationEpisode() {
   setInteraction(nullptr,true);
   clearAiQueue();
   clearState(true);
-  hnpc->attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
+  if(hnpc->attribute[ATR_HITPOINTS] != hnpc->attribute[ATR_HITPOINTSMAX])
+    mutableHandle().attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
   releaseRagdoll(false);
   ragdollState.reset();
   if(meleeCombat) {

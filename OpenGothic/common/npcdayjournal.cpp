@@ -15,6 +15,7 @@
 #include "game/gamerules.h"
 #include "game/inventory.h"
 #include "game/npcactivityhost.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -252,7 +253,7 @@ void writeSample(World& w, Journal& j, int64_t scheduledMs) {
                  point!=nullptr ? double(point->position().x) : 0.0,
                  point!=nullptr ? double(point->position().y) : 0.0,
                  point!=nullptr ? double(point->position().z) : 0.0,
-                 onPoint ? 1 : 0,npc->handle().aivar[19],available,onRoutine ? 1 : 0,
+                 onPoint ? 1 : 0,npc->aivar(19),available,onRoutine ? 1 : 0,
                  (unsigned long long)npc->entityId().raw,clean(npc->displayName()).c_str());
     ++j.rowCount;
     }

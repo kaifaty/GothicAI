@@ -279,7 +279,7 @@ class MockPhysicsHost final : public PhysicsHost {
     void setOriginalClothVisible(bool) override {}
     PhysicalSpell physicalSpell(int32_t) const override { return PhysicalSpell::None; }
 
-    std::weak_ptr<void> npcHandle(const Npc& npc) const override {
+    std::weak_ptr<void> npcHandle(Npc& npc) const override {
       for(const auto& r : records) {
         if(r.ptr == &npc && r.token)
           return r.token;

@@ -23,6 +23,7 @@
 #include "testbench.h"
 #include "stucklogger.h"
 #include "world/animationtail.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/waypoint.h"
@@ -823,7 +824,7 @@ public:
         if(!std::isfinite(y0) || std::abs(y0-first->pos.y)>120.f) continue;
         for(const auto* second:points) {
           const auto distance=(second->pos-first->pos).length();
-          if(distance<200.f || distance>std::min(float(actor->handle().senses_range)-250.f,2500.f)) continue;
+          if(distance<200.f || distance>std::min(float(actor->sensesRange())-250.f,2500.f)) continue;
           const auto y1=ground(second->pos);
           if(!std::isfinite(y1) || std::abs(y1-second->pos.y)>120.f) continue;
           ++attempts;

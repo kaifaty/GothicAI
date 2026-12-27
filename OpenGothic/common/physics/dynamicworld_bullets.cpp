@@ -311,7 +311,7 @@ DynamicWorld::BBoxBody::BBoxBody(DynamicWorld* ow, BBoxCallback* cb, const asset
   m.identity();
   m.translate(center);
   auto data = std::make_unique<BBoxShape>();
-  data->body = owner->world->addCollisionBody(box,m,0,C_Ghost,false,true);
+  data->body = owner->world->addCollisionBody(box,m,0,DynamicWorld::C_Ghost,false,true);
   shape = data.release();
   owner->bboxList->add(this);
   }
@@ -324,7 +324,7 @@ DynamicWorld::BBoxBody::BBoxBody(DynamicWorld* ow, BBoxCallback* cb, const Tempe
   m.identity();
   m.translate(pos);
   auto data = std::make_unique<BBoxShape>();
-  data->body = owner->world->addCollisionBody(capsule,m,0,C_Ghost,false,true);
+  data->body = owner->world->addCollisionBody(capsule,m,0,DynamicWorld::C_Ghost,false,true);
   shape = data.release();
   owner->bboxList->add(this);
   }

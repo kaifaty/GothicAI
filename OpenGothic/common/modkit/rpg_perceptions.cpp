@@ -224,8 +224,8 @@ void RpgPerceptionRuntime::applyPreset(World& world, Npc& npc, PerceptionPreset 
     }
 
   const bool normal = (preset == PerceptionPreset::Normal);
-  npc.handle().senses       = int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR);
-  npc.handle().senses_range = activeMax;
+  npc.setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR));
+  npc.setSensesRange(activeMax);
   if(normal)
     npc.setPerceptionTime(fastPoll ? 300 : 1000);
 
@@ -376,8 +376,8 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
       cb.startAttack(self, target, reason, waitSec);
       return;
       }
-    self.handle().aivar[sAttackReason] = reason;  // AIV_AttackReason
-    self.handle().aivar[sWaitBefore]   = waitSec; // AIV_WaitBeforeAttack
+    self.mutableHandle().aivar[sAttackReason] = reason;  // AIV_AttackReason
+    self.mutableHandle().aivar[sWaitBefore]   = waitSec; // AIV_WaitBeforeAttack
     self.setTarget(&target);
     const ScriptFn atk = world.rules().findFunction(isHuman ? "ZS_ATTACK" : "ZS_MM_ATTACK");
     if(atk.isValid())
@@ -502,7 +502,7 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
       if(remains != 0 || distBetween(self, *other) > 700.f)
         return true;
       self.aiPush(AiQueue::aiPlayAnim("T_RISE"));
-      auto& body = self.handle();
+      auto& body = self.mutableHandle();
       body.no_focus = 0;
       if(ctx.bridge != nullptr) {
         if(auto label = ctx.bridge->getText("AWAKENED_STONE_GOLEM_NAME"); label && !label->empty())
@@ -526,7 +526,7 @@ bool RpgPerceptionRuntime::dispatch(World& world, Npc& self, Npc* other, Npc* vi
       self.aiPush(AiQueue::aiPlayAnim("T_RISE"));
       if(const ScriptFn atk = world.rules().findFunction("ZS_MM_ATTACK"); atk.isValid())
         self.aiPush(AiQueue::aiStartState(atk, 0, other, nullptr, ""));
-      auto& body = self.handle();
+      auto& body = self.mutableHandle();
       body.bodystate_interruptable_override = 0;
       if(const ScriptFn sched = world.rules().findFunction("ZS_MM_ALLSCHEDULER"); sched.isValid())
         body.start_aistate = int32_t(sched.ptr);

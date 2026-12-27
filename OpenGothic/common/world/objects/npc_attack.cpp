@@ -8,6 +8,7 @@
 #include "world/simhooks.h"
 #include "game/meleeparry.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
@@ -628,7 +629,7 @@ bool Npc::implAttackMove(uint64_t dt, BodyState bs, bool bodyOverride) {
   const auto prBs     = bs;
 
   const float distance = qDistTo(*currentTarget);
-  const float range    = float(handle().senses_range);
+  const float range    = float(sensesRange());
 
   if(!prGRange && distance<range*range) {
     // if npc is reasonably far, we can switch to propper pathfinding
@@ -882,7 +883,7 @@ bool Npc::finishingMove() {
     return false;
 
   if(doAttack(Anim::AttackFinish,BS_HIT)) {
-    currentTarget->hnpc->attribute[ATR_HITPOINTS] = 0;
+    currentTarget->mutableHandle().attribute[ATR_HITPOINTS] = 0;
     currentTarget->checkHealth(true,false);
     owner.sendPassivePerc(*this,*this,*currentTarget,PERC_ASSESSMURDER);
     return true;

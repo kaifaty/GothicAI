@@ -810,7 +810,7 @@ bool waterBodiesAdd(Water& state,const WaterContext& context,World& world,Npc& p
   auto* npc=world.addNpc(instance,at);
   if(!npc) {arenaAbort("water corpse insertion failed");return false;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
+  npc->mutableHandle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
   npc->setDirection(state.direction);npc->updateTransform();
   if(npc->isHuman()) {
     const auto apple=world.rules().findSymbolIndex("ITFO_APPLE");
@@ -870,7 +870,7 @@ void prepareWaterBodiesFixture(Water& state,const WaterContext& context,World& w
     auto* human=context.spellActors[0].npc;
     for(size_t i=1;i<context.spellActors.size();++i)world.removeNpc(*context.spellActors[i].npc);
     context.spellActors.resize(1);context.crew.clear();context.crew.push_back(human);
-    human->handle().flags=NpcFlag(uint32_t(human->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
+    human->mutableHandle().flags=NpcFlag(uint32_t(human->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
     human->setPosition(lip);human->setDirection(direction);human->updateTransform();
     player.closeWeapon(true);player.clearAiQueue();player.stopWalking();
     player.setPosition(caster);player.setDirection(direction);player.updateTransform();
@@ -1219,7 +1219,8 @@ void prepareWaterSpell(Water& state,const WaterContext& context,World& world,Npc
   auto* npc=world.addNpc(world.rules().findSymbolIndex("BAU_904_BAUER"),dummy);
   if(!npc) {arenaAbort("water real spell target insertion failed");return;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);
-  npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+  auto& nh=npc->mutableHandle();
+  nh.attribute[ATR_HITPOINTS]=nh.attribute[ATR_HITPOINTSMAX]=50000;
   npc->updateTransform();context.spellActors.insert(context.spellActors.begin(),{npc,"water_target"});
   int32_t spell=-1;
   const auto* catalog=baseNativeCatalog();
@@ -1233,7 +1234,8 @@ void prepareWaterSpell(Water& state,const WaterContext& context,World& world,Npc
     }
   if(spell<0) {arenaAbort("water fixture real spell rune is missing");return;}
   player.closeWeapon(true);player.setPosition(caster);player.setDirection(direction);player.updateTransform();
-  player.handle().attribute[ATR_MANA]=player.handle().attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
+  auto& ph=player.mutableHandle();
+  ph.attribute[ATR_MANA]=ph.attribute[ATR_MANAMAX]=50000;player.setTalentSkill(TALENT_MAGE,6);
   Settings::setI("GAME","spell_physics",1);
   player.useItem(context.spellRunes[spell],Item::NSLOT,true);
   if(player.drawSpell(spell))context.spellCastingId=spell;

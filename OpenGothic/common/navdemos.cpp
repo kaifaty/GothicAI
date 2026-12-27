@@ -2390,7 +2390,7 @@ void NavDemos::command(const std::vector<std::string>& args,World& w,Npc& player
     if(goalKind=="approach") {
       // This is a navigation target, not a combat encounter. The cloned stand
       // NPC still follows the ordinary seeded wandering route below.
-      auto& handle=target.handle();
+      auto& handle=target.mutableHandle();
       handle.flags=NpcFlag(uint32_t(handle.flags)|uint32_t(NpcFlag::IMMORTAL));
       target.setAttitude(ATT_FRIENDLY);target.setTempAttitude(ATT_FRIENDLY);
     }

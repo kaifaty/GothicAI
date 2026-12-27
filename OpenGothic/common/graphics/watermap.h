@@ -81,6 +81,15 @@ class WaterMap final {
       float                dirX = 0.f, dirZ = 0.f; // towards the shoreline
       };
 
+    // The water over the ground in one cell of a flow solver, metres.
+    static constexpr float Wall = 1000.f; // the bed where the map knows no ground
+    struct Column {
+      float bed      = Wall;
+      float depth    = 0.f;                // at rest
+      float currentX = 0.f, currentZ = 0.f; // m/s
+      float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level
+      };
+
     // Gathers one landscape cell. Obstacles are the solid triangles near this cell's own water.
     class Cell final {
       public:
@@ -128,6 +137,12 @@ class WaterMap final {
     // Windows of the shore and flow grids at a snapped origin. False when the window has no water.
     bool shoreWindow(float originX, float originZ, std::vector<float>& rg32f) const;
     bool flowWindow (float originX, float originZ, std::vector<uint8_t>& rgba8, std::vector<float>& waterY) const;
+
+    // Columns of w x h cells from the world cell (x0,z0), row by row. Where sheets overlap open water wins over a bank
+    // and the higher water over the lower one.
+    void columns (int32_t x0, int32_t z0, int32_t w, int32_t h, float cellCm, Column* out) const;
+    // Whether any water stands in the square.
+    bool hasWater(float originX, float originZ, float extentCm) const;
 
     const Stats& stats() const { return info; }
     const std::vector<WaterShore::Tri>& triangles() const { return surface; }

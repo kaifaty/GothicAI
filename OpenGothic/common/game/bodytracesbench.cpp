@@ -209,7 +209,7 @@ std::string actorJson(World& world, const Npc& hero, const Actor& a) {
     ",\"culprit_truth\":"+jsonStr(trace.culprit)+",\"position_cm\":"+vec(npc.position())+
     ",\"hero_cm\":"+num((npc.position()-hero.position()).length())+",\"hero_sees\":"+(sees?"true":"false")+
     ",\"mission_items\":"+(rule.missionItems?"true":"false")+",\"immortal\":"+(rule.immortal?"true":"false")+
-    ",\"story_type\":"+(rule.storyType?"true":"false")+",\"npctype\":"+std::to_string(int(npc.handlePtr()->type))+
+    ",\"story_type\":"+(rule.storyType?"true":"false")+",\"npctype\":"+std::to_string(int(npc.handle().type))+
     ",\"rule_removable\":"+(BodyTraces::removable(rule)?"true":"false");
   if(a.fellKnown)
     r += ",\"moved_cm\":"+num((npc.position()-a.fell).length());
@@ -255,13 +255,13 @@ void setup(World& world, Npc& hero, bool sleepBatch) {
         role = &r;
     auto* npc = spawn(world,role->instance,anchor+right*places[i].side+fwd*places[i].ahead);
     if(!role->monster)
-      npc->handle().type = NpcType(std::string_view(role->name)=="story" ? main : ambient);
+      npc->mutableHandle().type = NpcType(std::string_view(role->name)=="story" ? main : ambient);
     if(std::string_view(role->name)=="mission" || std::string_view(role->name)=="sleeper_mission")
       giveMissionItem(world,*npc);
     kill(*npc,hero);
     // IMMORTAL people cannot be killed by damage: the flag is set on the body itself.
     if(std::string_view(role->name)=="immortal")
-      npc->handle().flags = npc->handle().flags | NpcFlag::IMMORTAL;
+      npc->mutableHandle().flags = npc->handle().flags | NpcFlag::IMMORTAL;
     st.actors[role->name] = Actor{role,npc,{},false,sleepBatch};
     }
   st.sleepBatch = sleepBatch;

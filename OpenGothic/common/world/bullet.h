@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 
 #include "game/damagetypes.h"
 #include "graphics/meshobjects.h"
@@ -16,7 +16,7 @@ class Item;
 class Npc;
 class Serialize;
 
-class Bullet final : public DynamicWorld::BulletCallback {
+class Bullet final : public DynamicWorldTypes::BulletCallback {
   public:
     Bullet()=default;
     Bullet(World &owner, const Item &itm, const Tempest::Vec3& pos);
@@ -51,7 +51,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
     void     setOrigin(Npc* n);
     Npc*     origin() const override;
 
-    void     setTarget(const Npc* n);
+    void     setTarget(Npc* n);
     void     forgetTarget(const Npc& npc);
 
     Flg      flags()     const { return flg;  }
@@ -79,8 +79,8 @@ class Bullet final : public DynamicWorld::BulletCallback {
 
   protected:
     bool     stopsAtWorldHit() const override;
-    void     onWorldHit(const DynamicWorld::BulletWorldHit& hit) override;
-    void     onSpellWorldHit(const DynamicWorld::BulletWorldHit& hit) override;
+    void     onWorldHit(const DynamicWorldTypes::BulletWorldHit& hit) override;
+    void     onSpellWorldHit(const DynamicWorldTypes::BulletWorldHit& hit) override;
     void     onStop() override;
     void     onMove() override;
     void     beforeTerrainChange() override;
@@ -90,7 +90,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
     bool     onCollidePrecise(Npc& other, const Tempest::Vec3& from, const Tempest::Vec3& to) override;
 
   private:
-    DynamicWorld::BulletBody* obj=nullptr;
+    DynamicWorldTypes::BulletBody* obj=nullptr;
     World*                    wrld=nullptr;
     Npc*                      ow=nullptr;
     std::weak_ptr<NpcRecord>  intended;
@@ -98,7 +98,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
 
     // Outside the player disk this is only flight data. It is not registered
     // with the world's projectile list or tested by moving NPCs.
-    std::unique_ptr<DynamicWorld::BulletBody> remote;
+    std::unique_ptr<DynamicWorldTypes::BulletBody> remote;
     float elapsed=0, flightMs=0;
     float clearSpellPath=0; // Verified distance along this straight flight, in cm.
     bool aimed=false;
@@ -141,5 +141,5 @@ class Bullet final : public DynamicWorld::BulletCallback {
   };
 
 namespace ArrowTrace {
-DynamicWorld::BulletTrace* hook();
+DynamicWorldTypes::BulletTrace* hook();
 }

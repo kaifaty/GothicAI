@@ -42,9 +42,9 @@ struct WorldNpcIdContract final {
   static constexpr size_t   SmallIndexThreshold = WorldObjects::NpcPtrIndex::SmallThreshold;
   static constexpr uint32_t NpcCellEmpty        = WorldObjects::NpcCellMap::Empty;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
   static void setClock(WorldObjects& wo, uint64_t clock) { wo.simTickClock=clock; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const std::vector<std::unique_ptr<Npc>>& npcArr(const WorldObjects& wo) noexcept {
     return wo.npcArr;
@@ -581,10 +581,10 @@ void testBaselineSanity(Gothic& gothic) {
   // updateSimTiers(true) sort preserves exact npcId parity.
   {
     const auto& arr = WorldNpcIdContract::npcArr(wobj);
-    hero->handle().id = -1000000;
+    hero->mutableHandle().id = -1000000;
     for(size_t i = 0; i < arr.size(); ++i) {
       if(!arr[i]->isPlayer())
-        arr[i]->handle().id = int32_t(10000 - int32_t(i));
+        arr[i]->mutableHandle().id = int32_t(10000 - int32_t(i));
       }
     WorldNpcIdContract::setNpcSortDirty(wobj, true);
     WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
@@ -782,10 +782,10 @@ void runSaveAfterDeleteAndSortCase(Gothic& gothic, size_t spawnCount, bool expec
     CHECK(arr.size() <= WorldNpcIdContract::SmallIndexThreshold);
 
   // Mutate handle().id and force updateSimTiers(true) to re-sort npcArr.
-  hero->handle().id = -1000000;
+  hero->mutableHandle().id = -1000000;
   for(size_t i = 0; i < arr.size(); ++i) {
     if(!arr[i]->isPlayer())
-      arr[i]->handle().id = int32_t(20000 - int32_t(i));
+      arr[i]->mutableHandle().id = int32_t(20000 - int32_t(i));
     }
   WorldNpcIdContract::setNpcSortDirty(wobj, true);
   WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
@@ -1101,12 +1101,12 @@ void testIndexLifecycleAndZeroOverhead(Gothic& gothic) {
       return;
     addedNpc->setProcessPolicy(NpcProcessPolicy::AiFar2);
 
-    hero->handle().id = -1000000;
+    hero->mutableHandle().id = -1000000;
     for(size_t i = 0; i < arr.size(); ++i) {
       if(!arr[i]->isPlayer())
-        arr[i]->handle().id = int32_t(30000 - int32_t(i));
+        arr[i]->mutableHandle().id = int32_t(30000 - int32_t(i));
       }
-    addedNpc->handle().id = 999999; // Place newly added NPC into the final slot after sort.
+    addedNpc->mutableHandle().id = 999999; // Place newly added NPC into the final slot after sort.
     WorldNpcIdContract::setNpcSortDirty(wobj, true);
     WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
     CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
@@ -1595,7 +1595,7 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
     const size_t sortRounds = (targetN <= 1000) ? 20 : 10;
 
     for(size_t i = 0; i < arr.size(); ++i)
-      arr[i]->handle().id = int32_t(i);
+      arr[i]->mutableHandle().id = int32_t(i);
     for(size_t w = 0; w < sortWarmup; ++w) {
       WorldNpcIdContract::setNpcSortDirty(wobj, true);
       WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
@@ -1616,7 +1616,7 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
 
     for(size_t w = 0; w < sortWarmup; ++w) {
       for(size_t i = 0; i < arr.size(); ++i)
-        arr[i]->handle().id = int32_t(arr.size() - i);
+        arr[i]->mutableHandle().id = int32_t(arr.size() - i);
       WorldNpcIdContract::setNpcSortDirty(wobj, true);
       WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
       }
@@ -1625,7 +1625,7 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
     reversedUs.reserve(sortRounds);
     for(size_t r = 0; r < sortRounds; ++r) {
       for(size_t i = 0; i < arr.size(); ++i)
-        arr[i]->handle().id = int32_t(arr.size() - i);
+        arr[i]->mutableHandle().id = int32_t(arr.size() - i);
       WorldNpcIdContract::setNpcSortDirty(wobj, true);
       const auto t0 = Clock::now();
       WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
@@ -1685,9 +1685,9 @@ void runSyntheticAndMaintenanceBench(Gothic& gothic, size_t targetN) {
     // Invalidated on updateSimTiers(true) real sort (perturb order first so std::is_sorted is false).
     CHECK(!WorldNpcIdContract::npcValidSetDirty(wobj));
     if(arr.size() >= 3) {
-      std::swap(arr[1]->handle().id, arr.back()->handle().id);
+      std::swap(arr[1]->mutableHandle().id, arr.back()->mutableHandle().id);
       if(arr[1]->handle().id == arr.back()->handle().id)
-        arr[1]->handle().id = arr.back()->handle().id + 1;
+        arr[1]->mutableHandle().id = arr.back()->handle().id + 1;
       WorldNpcIdContract::setNpcSortDirty(wobj, true);
       WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
       CHECK(WorldNpcIdContract::npcValidSetDirty(wobj));
@@ -1935,10 +1935,10 @@ void testIncrementalAddNpcContract(Gothic& gothic) {
   const auto& arr  = WorldNpcIdContract::npcArr(wobj);
 
   // Establish a completely clean steady state with sorted handle().id.
-  hero->handle().id = -1000000;
+  hero->mutableHandle().id = -1000000;
   for(size_t i = 0; i < arr.size(); ++i)
     if(!arr[i]->isPlayer())
-      arr[i]->handle().id = 0;
+      arr[i]->mutableHandle().id = 0;
   WorldNpcIdContract::updateSimTiersBeforeTick(wobj);
   WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
   WorldNpcIdContract::updateNpcPolicies(wobj, hero, hero->position());
@@ -2009,7 +2009,7 @@ void testIncrementalAddNpcContract(Gothic& gothic) {
   assertCellsAndDispatchParity(*world, false);
 
   // Out-of-order handle().id (< back()->handle().id) sets npcSortDirty and sorts cleanly on next updateSimTiers.
-  arr.back()->handle().id = 500;
+  arr.back()->mutableHandle().id = 500;
   WorldNpcIdContract::refreshSocietyPoseDispatch(wobj);
   WorldNpcIdContract::setNpcSortDirty(wobj, false);
   Npc* outOfOrder = world->addNpc(hero->instanceSymbol(), farPos + Tempest::Vec3{900.f, 0.f, 900.f});
@@ -2040,10 +2040,10 @@ void testIncrementalTakeNpcAndChurnContract(Gothic& gothic) {
   auto&       wobj = WorldNpcIdContract::wobj(*world);
   const auto& arr  = WorldNpcIdContract::npcArr(wobj);
 
-  hero->handle().id = -1000000;
+  hero->mutableHandle().id = -1000000;
   for(size_t i = 0; i < arr.size(); ++i)
     if(!arr[i]->isPlayer())
-      arr[i]->handle().id = 0;
+      arr[i]->mutableHandle().id = 0;
 
   // Move last 3 NPCs into distinct test roles: near+dead, lone cell, idle-parked.
   Npc* backA = arr[arr.size() - 1].get();
