@@ -38,9 +38,11 @@ void Simulation::bindTypes(modkit::ModHost& scripts,const std::function<EntityId
     for(const auto& [path,config]:type->placements) {
       auto world=worlds.find(path.substr(0,path.find('/')));
       const Key key{path};
-      // During RPG play only one world is attached. Bind the other worlds
-      // when they enter, before any of their events can be dispatched.
-      if(world==worlds.end() && resolve) continue;
+      // Joined regions share one simulation state but retain their original placement keys.
+      if(world==worlds.end() && resolve) {
+        if(!current().isNeighbour(key)) continue;
+        world=worlds.find(active);
+        }
       if(world==worlds.end()) throw std::invalid_argument("missing component world: "+path);
       auto& w=world->second;
       if(resolve && !w.sources[key].id) {

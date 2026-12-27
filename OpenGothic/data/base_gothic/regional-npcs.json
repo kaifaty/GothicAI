@@ -1,0 +1,12 @@
+[
+  {"routine": "requested", "variants": ["base_gothic:pc_thiefow", "base_gothic:pc_thief_nw"]},
+  {"routine": "requested", "variants": ["base_gothic:pc_mage_ow", "base_gothic:pc_mage_nw"]},
+  {"routine": "requested", "variants": ["base_gothic:pc_fighter_ow", "base_gothic:pc_fighter_nw_vor_djg", "base_gothic:pc_fighter_djg", "base_gothic:pc_fighter_nw_nach_djg"]},
+  {"routine": "requested", "variants": ["base_gothic:djg_705_angar", "base_gothic:djg_705_angar_nw"]},
+  {"routine": "requested", "variants": ["base_gothic:djg_713_biff", "base_gothic:djg_713_biff_nw"]},
+  {"routine": "requested", "variants": ["base_gothic:vlk_4130_talbin", "base_gothic:vlk_4132_talbin_nw"]},
+  {"routine": "requested", "variants": ["base_gothic:sld_806_sylvio", "base_gothic:djg_700_sylvio"]},
+  {"routine": "requested", "variants": ["base_gothic:sld_807_bullco", "base_gothic:djg_701_bullco"]},
+  {"routine": "requested", "variants": ["base_gothic:sld_804_rod", "base_gothic:djg_702_rod"]},
+  {"routine": "requested", "variants": ["base_gothic:sld_803_cipher", "base_gothic:djg_703_cipher"]}
+]

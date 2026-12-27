@@ -125,6 +125,7 @@ Item::Item(Item &&it)
   physic = std::move(it.physic);
   if(!physic.isEmpty())
     physic.setItem(this);
+  world.updateItemIndex(*this);
   }
 
 Item::~Item() {
@@ -311,16 +312,15 @@ const ProtoMesh* Item::physicsProto() {
   return proto;
   }
 
-void Item::setPhysicsEnable(World& world) {
+void Item::setPhysicsEnable(World&) {
   setPhysicsEnable(physicsProto());
-  world.invalidateVobIndex();
   }
 
 void Item::setPhysicsDisable() {
   if(!isDynamic())
     return;
   physic = DynamicWorld::Item();
-  world.invalidateVobIndex();
+  world.updateItemIndex(*this);
   if(inPlacedDynamic)
     world.onPlacedItemPhysicsDisabled(*this);
   if(inWorldItems && !isPlacedItem())
@@ -363,6 +363,7 @@ void Item::setPhysicsEnable(const ProtoMesh* mesh) {
                            mesh,hitem->visual,Settings::physicsFlags().itemHulls);
   physic.setItem(this);
   bindPhysicsEntity();
+  world.updateItemIndex(*this);
   if(isPlacedItem() && isDynamic())
     world.onPlacedItemPhysicsEnabled(*this);
   if(inWorldItems && !isPlacedItem() && isDynamic())
@@ -559,7 +560,7 @@ void Item::moveEvent() {
     }
   physic.setObjMatrix(transform());
   if(!isDynamic())
-    world.invalidateVobIndex();
+    world.updateItemIndex(*this);
   }
 
 void Item::drawInventory(InventoryRenderer& renderer, int x, int y, int w, int h) const {

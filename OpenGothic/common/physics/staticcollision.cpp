@@ -29,7 +29,7 @@ StaticCollision::Cache StaticCollision::gameCache(const PhysicsHost& host, bool 
   catch(const std::exception&) {
     // An unavailable derived cache must not prevent building the collision.
     }
-  const auto inputs=Resources::wayHeightInputs(host.name());
+  const auto inputs=Resources::wayHeightInputs(host.name(),host.hasJoinedPass());
   const auto& flags=Settings::physicsFlags();
   out.key={inputs.baseFingerprint,std::filesystem::path(host.name()).stem().string(),inputs.contentFingerprint,
            uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(split)<<2)|

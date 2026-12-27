@@ -590,7 +590,7 @@ std::string Resources::selectedBaseFingerprint() {
   return inst!=nullptr ? inst->baseFingerprint : std::string();
   }
 
-Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
+Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world, bool paired) {
   if(inst==nullptr || inst->baseFingerprint.empty())
     return {};
   try {
@@ -635,6 +635,33 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
       };
     if(!collectContentWorld(contentWorld))
       return {};
+    // Cache the layout actually loaded, including single-region saves.
+    std::string_view other;
+    if(paired && !isStandaloneMode()) {
+      const auto stem=worldContentDir({},world).filename();
+      if(stem=="NEWWORLD" || stem=="OLDWORLD") {
+        field("regional-vobs=1");
+        other=stem=="NEWWORLD" ? "OLDWORLD.ZEN" : "NEWWORLD.ZEN";
+        if(!collectContentWorld(worldOverrideDir(other)))
+          return {};
+        }
+      }
+    // Both initial terrain collision and waypoint heights use this key. The
+    // paired cook is a sibling of the normal world, outside its file census.
+    if(!contentWorld.empty()) {
+      const auto pair=contentWorld.parent_path()/"oretrail";
+      const auto terrain=pair/worldContentDir({},world).filename();
+      if(fs::is_directory(terrain)) {
+        if(paired) {
+          field("oretrail=1");
+          metadata(pair/"pair.sha256");
+          metadata(terrain/"chunks.wci");
+          metadata(terrain/wcol::FileName);
+          } else {
+          field("oretrail=0");
+          }
+        }
+      }
     if(collisionMeshEnabled()) {
       const auto baseWorld = worldBaseDir(world);
       if(!baseWorld.empty()) {
@@ -660,6 +687,8 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
       const auto extraWorld = worldContentDir(extraRoot, world);
       field(fs::absolute(extraWorld).lexically_normal().generic_string());
       if(!collectContentWorld(extraWorld))
+        return {};
+      if(!other.empty() && !collectContentWorld(worldContentDir(extraRoot,other)))
         return {};
       }
     // Indexed replacements may be shared by several worlds. The key must not

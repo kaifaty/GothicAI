@@ -42,8 +42,8 @@
 
 using namespace Tempest;
 
-WorldView::LandscapeStreaming::LandscapeStreaming(WorldView& view, asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs)
-  :view(view),residency(residency),source(residency.table().source),
+WorldView::LandscapeStreaming::LandscapeStreaming(WorldView& view, asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs, Vec3 shift)
+  :view(view),shift(shift),translated(shift!=Vec3()),residency(residency),source(residency.table().source),
    triangles(chunkSourceLists(residency.table())),materials(PackedMesh::landscapeMaterialMap(mesh)),
    chunks(residency.table().entries.size()),preloadMs(preloadMs) {
   if(!source)
@@ -110,7 +110,7 @@ WorldView::LandscapeStreaming::LandscapeStreaming(WorldView& view, asset::WorldM
     if(!syncNearBatch.empty())
       flushSyncNearBatch();
     });
-  const size_t workerCount = Workers::serialExecution() ? 1u :
+  const size_t workerCount = Workers::serialExecution() || translated ? 1u :
     std::clamp<size_t>(size_t(Workers::maxThreads())/2u, 1u, 4u);
   workers.reserve(workerCount);
   for(size_t w=0; w<workerCount; ++w)
@@ -158,6 +158,8 @@ void WorldView::LandscapeStreaming::releaseChunk(size_t i, bool immediateSeamCom
   const auto id = residency.table().entries[i].id;
   chunk.gpu.reset();
   residency.recordRelease();
+  if(translated)
+    return;
   if(view.grass)
     view.grass->dropChunk(id);
   view.landscapeSeams.dropChunk(id, immediateSeamCommit);
@@ -315,6 +317,8 @@ void WorldView::LandscapeStreaming::run() {
       std::exception_ptr error;
       try {
         packedTile = farTiles->packTile(job.index);
+        if(translated)
+          packedTile->mesh->translateLandscape(shift);
         }
       catch(...) {
         error = std::current_exception();
@@ -414,12 +418,18 @@ std::unique_ptr<WorldView::LandscapeStreaming::PackedChunk> WorldView::Landscape
   auto chunk=source->catalogue() ? source->readLandscape(i,currentFile) : source->read(i,triangles[i],currentFile);
   if(readMs!=nullptr)
     *readMs+=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
-  if(view.grass)
-    view.grass->addChunk(residency.table().entries[i].id,chunk.mesh);
-  view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
+  // These active-world systems key their data by local ChunkId.
+  if(!translated) {
+    if(view.grass)
+      view.grass->addChunk(residency.table().entries[i].id,chunk.mesh);
+    view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
+    }
   auto out = std::make_unique<PackedChunk>();
   out->mesh = packLandscapeChunkMesh(chunk,materials,residency.table().entries[i].file);
-  out->seams = LandscapeSeamField::extractRaw(*out->mesh);
+  if(translated)
+    out->mesh->translateLandscape(shift);
+  else
+    out->seams = LandscapeSeamField::extractRaw(*out->mesh);
   return out;
   }
 
@@ -429,7 +439,8 @@ void WorldView::LandscapeStreaming::publish(size_t i, const PackedChunk& packed,
   const Vec3 texturePosition((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
   Resources::TextureLoadScope textureLoadScope(true);
   const auto& mesh = *packed.mesh;
-  chunks[i].gpu=std::make_unique<Landscape>(view.visuals,mesh,pages,texturePosition,&view.landscapeSeams,&id,
+  chunks[i].gpu=std::make_unique<Landscape>(view.visuals,mesh,pages,texturePosition+shift,
+                                            translated ? nullptr : &view.landscapeSeams,&id,
                                             &packed.seams,immediateSeamCommit);
   // The GPU mesh and page pool now own their data. Drop the source's full
   // WCB file while keeping the cell resident and any in-flight readers alive.
@@ -457,7 +468,8 @@ void WorldView::LandscapeStreaming::publishTile(size_t ti, const LandscapeFarTil
   const Vec3 texPos = farTiles->texturePosition(ti);
   Resources::TextureLoadScope textureLoadScope(true);
   auto& tile = farTiles->tile(ti);
-  tile.gpu = std::make_unique<Landscape>(view.visuals,*packed.mesh,pages,texPos,&view.landscapeSeams,&seamId,
+  tile.gpu = std::make_unique<Landscape>(view.visuals,*packed.mesh,pages,texPos+shift,
+                                         translated ? nullptr : &view.landscapeSeams,&seamId,
                                          &packed.seams,false);
   tile.meshlets = packed.mesh->meshletBounds.size();
   for(const uint32_t c : farTiles->cellsOf(ti)) {
@@ -573,4 +585,32 @@ void WorldView::startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency&
     grass=std::make_unique<GrassField>(sGlobal,std::move(ids),worldContent);
     }
   streaming=std::make_unique<LandscapeStreaming>(*this,std::move(mesh),residency,preloadMs);
+  }
+
+WorldView::Neighbour::Neighbour(WorldView& view,asset::WorldMesh&& mesh,ChunkTable&& chunks,Vec3 shift)
+  :table(std::move(chunks)),cells(table),stream(view,std::move(mesh),cells,0,shift),
+   primary(view.streaming->residency) {
+  subscription=primary.subscribeView([this] {
+    cells.update(primary.viewHero()-stream.shift,primary.viewCamera()-stream.shift,primary.viewDistance());
+    });
+  }
+WorldView::Neighbour::~Neighbour() { primary.unsubscribe(subscription); }
+
+void WorldView::startNeighbour(asset::WorldMesh&& mesh,ChunkTable&& chunks,Vec3 shift) {
+  neighbour=std::make_unique<Neighbour>(*this,std::move(mesh),std::move(chunks),shift);
+  }
+
+const ChunkResidency* WorldView::neighbourResidency() const {
+  return neighbour ? &neighbour->cells : nullptr;
+  }
+
+size_t WorldView::residentLandscapeCells(bool adjacent) const {
+  const auto* stream=adjacent ? (neighbour ? &neighbour->stream : nullptr) : streaming.get();
+  if(!stream)
+    return 0;
+  size_t count=0;
+  for(size_t i=0;i<stream->chunks.size();++i)
+    if(stream->residency.desired(i)==ChunkResidency::State::Near && stream->chunks[i].gpu && !stream->chunks[i].hiddenForSwap)
+      ++count;
+  return count;
   }

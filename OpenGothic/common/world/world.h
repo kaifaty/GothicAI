@@ -15,6 +15,7 @@
 #include <unordered_map>
 
 #include "worlddata.h"
+#include "worldbase.h"
 #include "graphics/mesh/animation.h"
 #include "clothworld.h"
 #include "blooddecalsource.h"
@@ -67,6 +68,7 @@ struct NearestQueryProbe;
 struct WorldPlacedItem;
 struct WorldPhysicsDigest;
 namespace WorldEntities { class ComponentStream; class Simulation; class StaticObjects; }
+struct RegionalSave;
 class Focus;
 class WayMatrix;
 class VisualFx;
@@ -130,7 +132,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     World()=delete;
     World(const World&)=delete;
-    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress);
+    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair = true);
     ~World();
 
     void                 createPlayer(std::string_view cls);
@@ -199,6 +201,20 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     double               placedItemValidationMilliseconds() const;
     size_t               placedItemsCreatedThisFrame() const;
     const ChunkTable&    chunkTable() const { return chunks; }
+    bool                 hasJoinedPass() const override { return passages.oreTrail; }
+    bool                 hasJoinedMine() const { return passages.mine; }
+    RegionalSave         regionalSave() const;
+    // The save and coordinate frame keep name() for the entire visit.
+    const WorldRegions*  regionLayout() const { return layout; }
+    Tempest::Vec3        regionOrigin() const {
+      return hasJoinedPass() ? WorldRegions::find(name())->origin : Tempest::Vec3{};
+      }
+    std::string_view     storyWorld() const;
+    std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
+    bool                 inNeighbour() const { return storyInNeighbour; }
+    bool                 enterRegion(bool neighbour);
+    std::string          portalTarget(const WorldRegions::Region* destination, std::string_view waypoint) const;
+    std::string          regionalTarget(std::string_view target, bool neighbour) const;
     ChunkResidency*      chunkResidency() const { return residency.get(); }
     void                 adoptComponentThread();
     void                 updateLandscape(const Camera& camera);
@@ -326,6 +342,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 onPlacedItemPhysicsEnabled(Item& item);
     void                 onPlacedItemPhysicsDisabled(Item& item);
     void                 onItemPhysicsEnabled(Item& item);
+    void                 updateItemIndex(Item& item);
     void                 onItemPhysicsDisabled(Item& item);
     void                 onPlacedItemMoved(Item& item);
     void                 onItemRecordChanged(const Item&);
@@ -356,7 +373,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     GameSession&         gameSession() const { return game; }
 
     void                 assignRoomToGuild(std::string_view room, int32_t guildId);
+    void                 assignRoomToGuild(std::string_view room, int32_t guildId, bool neighbour);
     int32_t              guildOfRoom(const Tempest::Vec3& pos);
+    int32_t              guildOfRoom(std::string_view portalName,const Tempest::Vec3& pos);
     int32_t              guildOfRoom(std::string_view portalName);
 
     void                 runEffect(Effect&& e);
@@ -426,6 +445,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     MobReservations&     mobReservations();
     Interactive*         findInteractive(const Npc& pl);
     void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state);
+    void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
 
     void                 marchInteractives(DbgPainter& p) const;
     void                 marchPoints      (DbgPainter& p) const;
@@ -510,6 +530,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 invalidateVobIndex();
     void                 invalidateMobStateIndex();
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
   private:
     friend class WorldObjects;
@@ -556,6 +577,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
+    const WorldRegions*                  layout = nullptr;
+    WorldRegions::Passages                passages;
+    bool                                  storyInNeighbour = false;
+    bool                                  visitedNeighbour = false;
     std::unique_ptr<ChunkResidency>        residency;
 
     struct BspSector final {
@@ -570,8 +595,13 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       std::vector<std::uint64_t>          leaf_node_indices;
       std::vector<BspSector>              sectorsData;
       std::vector<uint32_t>               leafNodeToSector;
-      } bsp;
-    PortalRooms::Volumes                  windRooms;
+      PortalRooms::Volumes                windRooms;
+      void init(WorldData::Data& data);
+      void buildBspSectorLookup();
+      std::string_view roomAt(const Tempest::Vec3& p) const;
+      std::string_view roomAt(const asset::BspNode& node) const;
+      BspSector* portalAt(std::string_view tag);
+      } bsp, neighbourBsp;
 
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
     std::unordered_map<PlayerId,Npc*>      otherPlayers;
@@ -662,9 +692,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     modkit::IdGenerator                   fallbackModIds;
     mutable std::unique_ptr<modkit::ContentRegistry> fallbackRegistry;
 
-    void         buildBspSectorLookup();
-    auto         roomAt(const asset::BspNode &node) -> std::string_view;
-    auto         portalAt(std::string_view tag) -> BspSector*;
+    void         buildBspSectorLookup() { bsp.buildBspSectorLookup(); }
+    auto         roomAt(const asset::BspNode &node) -> std::string_view { return bsp.roomAt(node); }
+    bool         inNeighbour(const Tempest::Vec3& pos) const;
+    int32_t      portalGuild(std::string_view portalName, bool neighbour);
 
     void         initScripts(bool firstTime);
     void         tickSpellFields(uint64_t dt);

@@ -18,6 +18,7 @@
 
 enum class PlayerId : uint32_t;
 class World;
+class WorldRegions;
 class WorldView;
 class Npc;
 class Serialize;
@@ -45,6 +46,7 @@ class GameSession final {
     void         setWorld(std::unique_ptr<World> &&w);
     auto         clearWorld() -> std::unique_ptr<World>;
 
+    const WorldRegions* worldRegions();
     void         changeWorld(std::string_view world, std::string_view wayPoint);
     void         exitSession();
 
@@ -117,7 +119,10 @@ class GameSession final {
     void         initRpg(std::unique_ptr<GameRules> customRules, Serialize* archive);
     void         initMods();
     void         syncModRuleCallbacks();
-    void         initScripts(bool firstTime, std::string_view entryWaypoint = {});
+    void         initScripts(bool firstTime, std::string_view entryWaypoint = {}, bool firstRegionVisit = false);
+    void         leaveStoryWorld(std::string_view next, std::string_view waypoint);
+    void         enterStoryWorld(bool firstTime, std::string_view waypoint);
+    void         updateStoryRegion();
     auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;
 
@@ -125,6 +130,8 @@ class GameSession final {
 
     std::unique_ptr<Camera>        cam;
     std::unique_ptr<GameRules>     activeRules;
+    std::unique_ptr<WorldRegions>  regions;
+    bool                           triedRegions = false;
 
     std::map<std::string,std::string>        requiredPackages;
     modkit::IdGenerator                      modIds;

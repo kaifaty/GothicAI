@@ -58,6 +58,10 @@ Camera* Gothic::sessionCamera(GameSession& session) {
   return &session.camera();
   }
 
+const WorldRegions* Gothic::sessionRegions(GameSession& session) {
+  return session.worldRegions();
+  }
+
 GameRules* Gothic::sessionRules(GameSession& session) {
   return session.rules();
   }

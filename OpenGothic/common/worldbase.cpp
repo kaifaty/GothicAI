@@ -4,6 +4,7 @@
 #include "worldchunkcookedsource.h"
 #include "worldchunksruntime.h"
 #include "world/voblayer.h"
+#include "utils/ascii.h"
 #include "loadprobe.h"
 #include "resources.h"
 #include "settings.h"
@@ -16,17 +17,473 @@
 #include <fstream>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <stdexcept>
+#include <unordered_set>
 #include <cstdlib>
 
 using Tempest::Log;
+
+namespace {
+// NW_2_OW_ORETRAIL minus START_OW_ORETRAIL in the original bases. Keep the
+// frame fixed even when a mod moves one of the triggers or removes it.
+const WorldRegions::Region regions[] = {
+  {"NEWWORLD.ZEN", {0.f,0.f,0.f}},
+  {"OLDWORLD.ZEN", {30696.4355f-6660.63916f,5042.47754f-6519.19287f,-46101.5898f-41072.2461f}},
+  };
+
+std::filesystem::path cookedWorldDir(std::string_view name, const std::filesystem::path& dir,
+                                     const std::filesystem::path& overrides) {
+  if(!overrides.empty() || std::filesystem::exists(dir/"chunks.wci"))
+    return {};
+  const auto fingerprint = Resources::selectedBaseFingerprint();
+  if(fingerprint.empty() || dir!=Resources::worldBaseDir(name))
+    return {};
+  return BaseStore::worldCachePath(fingerprint)/dir.filename();
+  }
+
+std::filesystem::path geometryOverride(const WorldCellManifest& manifest,const std::filesystem::path& dir,bool paired) {
+  // A VOB-only directory must not shadow the base's cooked set.
+  if(!dir.empty()) {
+    if(paired)
+      return dir.parent_path()/"oretrail"/std::filesystem::path(manifest.source.world).stem();
+    std::error_code ec;
+    if(std::filesystem::is_regular_file(dir/"chunks.wci",ec))
+      return dir;
+    for(const auto& chunk:manifest.chunks)
+      if(std::filesystem::exists(dir/chunk,ec))
+        return dir;
+    }
+  return {};
+  }
+}
+
+std::span<const WorldRegions::Region> WorldRegions::all() {
+  return regions;
+  }
+
+const WorldRegions::Region* WorldRegions::find(std::string_view world) {
+  if(auto sep=world.find_last_of("/\\");sep!=std::string_view::npos)
+    world.remove_prefix(sep+1);
+  for(auto& r:regions)
+    if(std::equal(world.begin(),world.end(),r.world.begin(),r.world.end(),
+                  [](char c,char expected) { return GothicText::asciiUpper(c)==expected; }))
+      return &r;
+  return nullptr;
+  }
+
+static rapidjson::Document regionalData(const char* name,std::string_view defaults) {
+  const auto content=Resources::worldOverrideDir(regions[0].world);
+  const auto path=content.parent_path()/"oretrail"/name;
+  rapidjson::Document data;
+  if(!content.empty() && std::filesystem::exists(path)) {
+    std::ifstream file(path,std::ios::binary);
+    if(!file) throw std::runtime_error("Cannot read "+path.string());
+    const std::string text(std::istreambuf_iterator<char>{file},{});
+    data.Parse(text.data(),text.size());
+    } else {
+    data.Parse(defaults.data(),defaults.size());
+    }
+  if(data.HasParseError())
+    throw std::runtime_error("Invalid regional JSON in "+path.string());
+  return data;
+  }
+
+WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections) {
+  if(Resources::isStandaloneMode())
+    throw std::runtime_error("Shared regions require the Gothic II base");
+  const auto links=regionalData("regional-routes.json",connections);
+  if(!links.IsObject() || !links.HasMember("southWorld") || !links["southWorld"].IsString() ||
+     !links.HasMember("routes") || !links["routes"].IsArray())
+    throw std::runtime_error("Invalid regional boundary");
+  const auto coordinate=[](const rapidjson::Value& row,const char* key) {
+    if(!row.HasMember(key) || !row[key].IsInt())
+      throw std::runtime_error("Invalid regional boundary coordinate");
+    return float(row[key].GetInt());
+    };
+  south=find(links["southWorld"].GetString());
+  boundaryZ=coordinate(links,"boundaryZ");
+  margin=coordinate(links,"margin");
+  if(!south || margin<0) throw std::runtime_error("Invalid regional boundary policy");
+  for(const auto& link:links["routes"].GetArray()) {
+    if(!link.IsObject() || !link.HasMember("points") || !link["points"].IsArray() ||
+       !link.HasMember("requiresMine") || !link["requiresMine"].IsBool())
+      throw std::runtime_error("Invalid regional route");
+    const auto text=[&](const char* field) {
+      if(!link.HasMember(field) || !link[field].IsString() || !link[field].GetStringLength())
+        throw std::runtime_error("Invalid regional waypoint name");
+      return std::string(link[field].GetString(),link[field].GetStringLength());
+      };
+    auto& route=routes.emplace_back();
+    route.centerX=coordinate(link,"centerX");
+    route.halfWidth=coordinate(link,"halfWidth");
+    route.halfDepth=coordinate(link,"halfDepth");
+    if(route.halfWidth<=0 || route.halfDepth<=margin)
+      throw std::runtime_error("Invalid regional entry bounds");
+    route.northEntry=text("northEntry");
+    route.southEntry=text("southEntry");
+    route.northTrigger=text("northTrigger");
+    route.southTrigger=text("southTrigger");
+    route.start=text("start");
+    route.end=text("end");
+    route.prefix=text("prefix");
+    route.requiresMine=link["requiresMine"].GetBool();
+    for(const auto& point:link["points"].GetArray()) {
+      if(!point.IsArray() || point.Size()!=3 || !point[0].IsInt() || !point[1].IsInt() || !point[2].IsInt())
+        throw std::runtime_error("Invalid regional waypoint coordinates");
+      route.points.push_back({float(point[0].GetInt()),float(point[1].GetInt()),float(point[2].GetInt())});
+      }
+    }
+  const auto groups=regionalData("regional-npcs.json",defaults);
+  if(!groups.IsArray()) throw std::runtime_error("Expected regional NPC groups");
+  std::unordered_set<std::string> seen;
+  for(const auto& group:groups.GetArray()) {
+    if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
+       group["variants"].Size()<2 || !group.HasMember("routine") || !group["routine"].IsString())
+      throw std::runtime_error("Invalid regional NPC identity group");
+    const std::string_view policy(group["routine"].GetString(),group["routine"].GetStringLength());
+    if(policy!="requested" && policy!="keep")
+      throw std::runtime_error("Unknown regional routine policy");
+    auto& identity=identities.emplace_back();
+    identity.requestedRoutine=policy=="requested";
+    for(const auto& id:group["variants"].GetArray()) {
+      if(!id.IsString() || !id.GetStringLength() || !seen.emplace(id.GetString(),id.GetStringLength()).second)
+        throw std::runtime_error("Invalid or duplicate regional NPC variant");
+      identity.variants.emplace_back(id.GetString(),id.GetStringLength());
+      }
+    }
+  for(auto& r:regions) {
+    const auto dir = Resources::worldBaseDir(r.world);
+    if(dir.empty())
+      throw std::runtime_error("No base for "+std::string(r.world));
+    const auto manifest = readWorldChunkManifest(dir);
+    if(manifest.source.world!=r.world || manifest.chunkSize!=ChunkId::Size || manifest.cells.empty())
+      throw std::runtime_error("Incompatible regional grid for "+std::string(r.world));
+
+    // Translating a local tile by a fractional number of cells covers
+    // both neighbours on that axis, including south of the origin.
+    const auto offset = ChunkId::fromPosition(r.origin.x,r.origin.z);
+    const int nx = std::fmod(r.origin.x,ChunkId::Size)==0 ? 1 : 2;
+    const int nz = std::fmod(r.origin.z,ChunkId::Size)==0 ? 1 : 2;
+    for(size_t i=0;i<manifest.cells.size();++i) {
+      const auto id = manifest.cells[i].id;
+      for(int x=0;x<nx;++x)
+        for(int z=0;z<nz;++z) {
+          const int64_t gx = int64_t(id.x)+offset.x+x;
+          const int64_t gz = int64_t(id.z)+offset.z+z;
+          if(gx<INT32_MIN || gx>INT32_MAX || gz<INT32_MIN || gz>INT32_MAX)
+            throw std::runtime_error("Shared cell out of range for "+std::string(r.world));
+          grid[{int32_t(gx),int32_t(gz)}].push_back({&r,id,i});
+          }
+      }
+    }
+  }
+
+std::string_view WorldRegions::storyAt(Tempest::Vec3 global,std::string_view current) const {
+  const float distance=global.z-boundaryZ;
+  if(std::abs(distance)<margin) return current;
+  return distance<0 ? south->world : neighbour(*south).world;
+  }
+
+std::string_view WorldRegions::entryAt(Tempest::Vec3 global,std::string_view next,bool mine) const {
+  for(const auto& route:routes)
+    if((mine || !route.requiresMine) && std::abs(global.x-route.centerX)<route.halfWidth &&
+       std::abs(global.z-boundaryZ)<route.halfDepth)
+      return find(next)==south ? route.southEntry : route.northEntry;
+  return {};
+  }
+
+bool WorldRegions::replacesPortal(std::string_view destination,std::string_view trigger,
+                                  std::string_view entrance,bool mine) const {
+  const auto* to=find(destination);
+  if(!to) return false;
+  for(const auto& route:routes)
+    if((mine || !route.requiresMine) && trigger==(to==south ? route.southTrigger : route.northTrigger) &&
+       entrance==(to==south ? route.southEntry : route.northEntry))
+      return true;
+  return false;
+  }
+
+std::span<const WorldRegions::Source> WorldRegions::sources(ChunkId global) const {
+  auto it = grid.find({global.x,global.z});
+  if(it==grid.end())
+    return {};
+  return it->second;
+  }
+
+const WorldRegions::Source* WorldRegions::sourceAt(const Region& region, const Tempest::Vec3& global) const {
+  const auto inGrid=[](float p) {
+    return p>=double(INT32_MIN)*ChunkId::Size && p<(double(INT32_MAX)+1)*ChunkId::Size;
+    };
+  if(!inGrid(global.x) || !inGrid(global.z))
+    return nullptr;
+  // Compare in the shared frame. Subtracting the origin first can round a
+  // point across an exact tile boundary in the Valley.
+  const auto inside=[](float p,float origin,int32_t id) {
+    return p>=origin+float(id)*ChunkId::Size && p<origin+(float(id)+1.f)*ChunkId::Size;
+    };
+  for(auto& source:sources(ChunkId::fromPosition(global.x,global.z)))
+    if(source.region->world==region.world && inside(global.x,source.region->origin.x,source.local.x) &&
+       inside(global.z,source.region->origin.z,source.local.z))
+      return &source;
+  return nullptr;
+  }
+
+const WorldRegions::Region& WorldRegions::neighbour(const Region& active) {
+  return active.world==regions[0].world ? regions[1] : regions[0];
+  }
+
+asset::WorldMesh WorldRegions::openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const {
+  const auto& other=neighbour(active);
+  const auto dir=Resources::worldBaseDir(other.world);
+  const auto manifest=readWorldChunkManifest(dir);
+  const auto overrides=geometryOverride(manifest,Resources::worldOverrideDir(other.world),true);
+  auto mesh=startWorldChunks(dir,overrides,manifest,table,true,cookedWorldDir(other.world,dir,overrides),true);
+  for(size_t i=0;i<table.entries.size();++i) {
+    const auto id=table.entries[i].id;
+    const Tempest::Vec3 center((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
+    const auto* source=sourceAt(other,other.toGlobal(center));
+    if(!source || source->index!=i || source->local!=id)
+      throw std::runtime_error("Regional catalogue differs from the shared grid");
+    }
+  table.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
+                                             Settings::getI("INTERNAL","clusterLod")!=0);
+  shift=other.origin-active.origin;
+  Log::i("[region-stream] active=",std::string(active.world)," neighbour=",std::string(other.world),
+         " cells=",table.entries.size()," delta_cm=",shift.x,",",shift.y,",",shift.z);
+  return mesh;
+  }
+
+static WorldRegions::Passages readPair(const std::filesystem::path& root) {
+  // The original 64-byte pair has a closed mine. Prefix the new format so a
+  // truncated record cannot be mistaken for the original pair.
+  std::ifstream file(root/"pair.sha256",std::ios::binary|std::ios::ate);
+  const bool mine=file.tellg()!=64;
+  file.seekg(0);
+  char tag[4];
+  if(mine && (!file.read(tag,sizeof(tag)) || std::string_view(tag,sizeof(tag))!="MINE"))
+    throw std::runtime_error("Missing or unknown regional terrain pair");
+  WorldRegions::Passages pair{true,mine};
+  for(auto& digest:pair.indexes)
+    if(!file.read(reinterpret_cast<char*>(digest.data()),std::streamsize(digest.size())))
+      throw std::runtime_error("Incomplete regional terrain pair");
+  if(file.peek()!=std::char_traits<char>::eof())
+    throw std::runtime_error("Invalid regional terrain pair");
+  return pair;
+  }
+
+WorldRegions::Passages WorldRegions::installedPassages() {
+  const auto dir=Resources::worldOverrideDir(regions[0].world);
+  if(dir.empty() || !std::filesystem::exists(dir.parent_path()/"oretrail"))
+    return {};
+  return readPair(dir.parent_path()/"oretrail");
+  }
+
+WorldRegions::Passages WorldRegions::passages(const ChunkTable& active,const ChunkTable& neighbour) {
+  const auto* a=active.source->cooked().cookedSet();
+  const auto* b=neighbour.source->cooked().cookedSet();
+  if(!a || !b)
+    throw std::runtime_error("Regional terrain requires two cooked catalogues");
+  const auto root=a->overrideDir.parent_path();
+  if(root.filename()!="oretrail" && b->overrideDir.parent_path().filename()!="oretrail")
+    return {};
+  if(find(a->source.world)==&regions[1])
+    std::swap(a,b);
+  const auto pair=readPair(root);
+  if(a->overrideDir.parent_path()!=b->overrideDir.parent_path() ||
+     a->indexSha256!=pair.indexes[0] || b->indexSha256!=pair.indexes[1])
+    throw std::runtime_error("Ore trail catalogues do not match the cooked pair");
+  return pair;
+  }
+
+namespace {
+void applyWorldLayers(WorldData::Data& data,const WorldChunkSource& source,
+                      const std::filesystem::path& dir,const std::filesystem::path& overrideDir,
+                      const std::map<std::string,std::filesystem::path>* ownMeshes) {
+  if(data.source.world!=source.world || data.source.size!=source.size || data.source.crc32!=source.crc32)
+    throw std::runtime_error("world data source differs from world.json");
+  VobLayer::apply(data,dir,overrideDir,GameHost::inst().particleNameCheck(),ownMeshes);
+  for(const auto& extraRoot : Resources::extraContentDirs()) {
+    const auto extraWorld = Resources::worldContentDir(extraRoot,source.world);
+    if(!extraWorld.empty() && extraWorld!=overrideDir)
+      VobLayer::apply(data,dir,extraWorld,GameHost::inst().particleNameCheck(),ownMeshes);
+    }
+  }
+
+bool regionalObject(const WorldEntities::SceneEntry& row) {
+  using WorldEntities::Role;
+  if(row.role==Role::Model || row.role==Role::Scenery)
+    return row.visual && row.visual->type!=asset::VisualType::PARTICLE_EFFECT &&
+           (row.visual->type!=asset::VisualType::DECAL || row.facing==asset::SpriteAlignment::NONE);
+  return row.interactive() || row.role==Role::Platform || row.role==Role::Pickup;
+  }
+
+void connectPassages(asset::WayNet& net,const WorldRegions::Region& active,bool mine,
+                     std::span<const WorldRegions::Route> routes,std::unordered_set<std::string>& names) {
+  const auto endpoint=[&](std::string_view name) {
+    for(auto& wp:net.points)
+      if(wp->name==name)
+        return wp;
+    throw std::runtime_error("Missing regional waypoint "+std::string(name));
+    };
+  for(const auto& route:routes) {
+    if(route.requiresMine && !mine) continue;
+    auto prev=endpoint(route.start);
+    size_t i=0;
+    for(const auto& global:route.points) {
+      auto wp=std::make_shared<asset::WayPoint>();
+      const auto pos=active.toLocal(global);
+      // Height adjustment casts down from the waypoint. Start above the
+      // highest rail or sloping road surface but below the tunnel roof.
+      wp->position={pos.x,pos.y+85.f,pos.z};
+      wp->direction={0,0,-1};
+      wp->name=route.prefix+std::to_string(++i);
+      if(!names.emplace(wp->name).second)
+        throw std::runtime_error("Duplicate regional waypoint "+wp->name);
+      net.points.push_back(wp);
+      net.edges.emplace_back(prev,wp);
+      prev=wp;
+      }
+    net.edges.emplace_back(prev,endpoint(route.end));
+    }
+  }
+}
+
+std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourObjects(
+    const Region& active,WorldData::Data& local,Passages passages,
+    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
+    WorldData::Data* rooms) const {
+  using namespace WorldEntities;
+  const auto& other=neighbour(active);
+  const auto shift=other.origin-active.origin;
+  const auto dir=Resources::worldBaseDir(other.world);
+  const auto edits=Resources::worldOverrideDir(other.world);
+  auto data=WorldData::read(dir,edits);
+  const auto meshes=Resources::meshReplacementFiles();
+  const auto manifest=readWorldChunkManifest(dir);
+  applyWorldLayers(data,manifest.source,dir,edits,&meshes);
+
+  if(rooms) {
+    rooms->bsp=std::move(data.bsp);
+    rooms->rooms=std::move(data.rooms);
+    }
+
+  // The scene stores the role. The component blocks distinguish free points
+  // from player starts, one-shot effects from ambience and external exits.
+  auto definitions=readMechanisms(catalogue,manifest);
+  std::unordered_set<std::string> selected;
+  if(passages.oreTrail) {
+    for(const auto& block:catalogue.blocks()) {
+      if(block.kind!=Kind::Start && block.kind!=Kind::Sound) continue;
+      for(const auto& part:catalogue.read(block.kind,block.cell)) {
+        const auto& key=catalogue.entities()[part.entity].key;
+        if(const auto* point=std::get_if<Start>(&part.value)) {
+          if(point->freePoint) selected.insert(key.path);
+          }
+        else if(const auto* sound=std::get_if<Sound>(&part.value)) {
+          if(!sound->enabled && !sound->name.empty() && sound->alternate.empty() &&
+             sound->mode==uint8_t(asset::SoundMode::ONCE)) selected.insert(key.path);
+          }
+        }
+      }
+    for(const auto& [key,record]:definitions)
+      if(const auto& signal=record.signal; signal && signal->type==Signal::Level &&
+         !replacesPortal(signal->destination,signal->name,signal->entrance,passages.mine))
+        selected.insert(key.path);
+    }
+  std::unordered_set<uint32_t> ids;
+  for(const auto& entry:local.scene)
+    ids.insert(entry->handle);
+  const auto translate=[&](asset::Vec3& p) {
+    p.x+=shift.x;
+    p.y+=shift.y;
+    p.z+=shift.z;
+    };
+  // Layer entities bypass the catalogue. Keep their source keys for script bindings.
+  for(auto& placement:data.authored) {
+    translate(placement.world.position);
+    local.authored.emplace_back(std::move(placement));
+    }
+  const auto scope=[&](std::string& name) {
+    if(!name.empty())
+      name=std::string(other.world)+"/"+name;
+    };
+  if(passages.oreTrail) {
+    if(!data.waynet || !local.waynet)
+      throw std::runtime_error("Regional navigation requires both waynets");
+    auto& net=*local.waynet;
+    std::unordered_set<std::string> names;
+    for(auto& wp:net.points)
+      names.emplace(wp->name);
+    for(auto& wp:data.waynet->points) {
+      // The unqualified player start and graveyard belong to the starting map.
+      if(wp->name=="START" || wp->name=="TOT")
+        scope(wp->name);
+      if(!names.emplace(wp->name).second)
+        throw std::runtime_error("Ambiguous regional waypoint "+wp->name);
+      translate(wp->position);
+      net.points.push_back(wp);
+      }
+    net.edges.insert(net.edges.end(),data.waynet->edges.begin(),data.waynet->edges.end());
+    connectPassages(net,active,passages.mine,routes,names);
+    Log::i("[region-stream] waypoints=",net.points.size()," edges=",net.edges.size()," mine=",passages.mine);
+    }
+  decltype(data.scene) objects;
+  std::vector<uint32_t> parents(data.scene.size(),NoParent);
+  for(size_t i=0;i<data.scene.size();++i) {
+    auto& row=*data.scene[i];
+    // Positions are absolute. Keep descendants of skipped rows attached to
+    // their nearest surviving ancestor in the parent-first installation order.
+    if(row.parent!=NoParent && row.parent>=i)
+      throw std::runtime_error(row.placement.path+": invalid regional parent");
+    row.parent=row.parent==NoParent ? NoParent : parents[row.parent];
+    parents[i]=row.parent;
+    const bool event=passages.oreTrail && (row.role==Role::Emitter || row.role==Role::Camera ||
+                     row.role==Role::Damage || row.role==Role::Quake ||
+                     (row.role>=Role::Control && row.role<=Role::Script) || selected.contains(row.placement.path));
+    if(!regionalObject(row) && !event) continue;
+    if(VobLayer::isAdded(row)) row.handle|=1u;
+    else if(row.handle<NeighbourId) row.handle|=NeighbourId;
+    else throw std::runtime_error("Regional object handle out of range");
+    if(row.handle==UINT32_MAX || !ids.insert(row.handle).second)
+      throw std::runtime_error("Conflicting regional object handle "+std::to_string(row.handle));
+    translate(row.position);
+    translate(row.bounds.min);
+    translate(row.bounds.max);
+    if((event && row.role!=Role::Point) || row.role==Role::Platform)
+      scope(row.name);
+    if(row.action) {
+      scope(row.action->target);
+      scope(row.action->failure);
+      for(auto& input:row.action->inputs) scope(input);
+      for(auto& target:row.action->targets) scope(target.name);
+      }
+    if(auto record=definitions.extract(row.placement)) {
+      auto& m=record.mapped();
+      if(m.interaction) scope(m.interaction->target);
+      if(m.signal) {
+        scope(m.signal->name);
+        scope(m.signal->target);
+        }
+      if(m.motion)
+        for(auto& frame:m.motion->frames)
+          translate(frame.position);
+      if(!mechanisms.insert(std::move(record)).inserted)
+        throw std::runtime_error(row.placement.path+": duplicate regional mechanism");
+      }
+    parents[i]=uint32_t(objects.size());
+    objects.emplace_back(std::move(data.scene[i]));
+    }
+  Log::i("[region-stream] objects=",objects.size()," source=",std::string(other.world));
+  return objects;
+  }
 
 WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh,
                             std::string_view name, const std::filesystem::path& dir,
                             const std::filesystem::path& overrideDir,
                             const std::vector<std::pair<std::string,uintmax_t>>& baseArchives,
                             const std::map<std::string,std::filesystem::path>* ownMeshes,
-                            ChunkTable* chunks, bool catalogue) {
+                            ChunkTable* chunks, bool catalogue, bool paired) {
   WorldBaseResult result;
   const auto started = std::chrono::steady_clock::now();
   try {
@@ -78,38 +535,13 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
     if(!data.waynet)
       throw std::runtime_error("world waynet missing");
     probeT = LoadProbe::now();
-    VobLayer::apply(data,dir,overrideDir,GameHost::inst().particleNameCheck(),ownMeshes);
-    for(const auto& extraRoot : Resources::extraContentDirs()) {
-      const auto extraWorld = Resources::worldContentDir(extraRoot, name);
-      if(!extraWorld.empty() && extraWorld != overrideDir)
-        VobLayer::apply(data,dir,extraWorld,GameHost::inst().particleNameCheck(),ownMeshes);
-      }
+    applyWorldLayers(data,manifest.source,dir,overrideDir,ownMeshes);
     if(LoadProbe::enabled())
       LoadProbe::mark("voblayer",LoadProbe::msSince(probeT));
     ChunkTable chunkTable;
     probeT = LoadProbe::now();
-    // Only route cooked chunk / far-tile / collision lookup through overrideDir when it actually overrides
-    // chunk geometry or provides its own chunks.wci; vob-only or empty content directories use the base's cooked set.
-    std::filesystem::path chunkOverrideDir;
-    if(!overrideDir.empty()) {
-      std::error_code ec;
-      if(std::filesystem::is_regular_file(overrideDir/"chunks.wci", ec)) {
-        chunkOverrideDir = overrideDir;
-        } else {
-        for(const auto& chunk : manifest.chunks) {
-          if(std::filesystem::exists(overrideDir/chunk, ec)) {
-            chunkOverrideDir = overrideDir;
-            break;
-            }
-          }
-        }
-      }
-    std::filesystem::path cookedDir;
-    if(catalogue && chunkOverrideDir.empty() && !std::filesystem::exists(dir/"chunks.wci")) {
-      const auto fingerprint = Resources::selectedBaseFingerprint();
-      if(!fingerprint.empty() && dir==Resources::worldBaseDir(name))
-        cookedDir = BaseStore::worldCachePath(fingerprint)/dir.filename();
-      }
+    const auto chunkOverrideDir=geometryOverride(manifest,overrideDir,paired);
+    const auto cookedDir=catalogue ? cookedWorldDir(name,dir,chunkOverrideDir) : std::filesystem::path{};
     auto mesh = chunks==nullptr ? readWorldChunks(dir,chunkOverrideDir) :
                                   startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue,cookedDir);
     if(chunkTable.source)
@@ -296,7 +728,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
 
 } // namespace
 
-void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks) {
+void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired) {
   const bool catalogue = chunks!=nullptr;
   if(Resources::isStandaloneMode()) {
     std::filesystem::path standaloneDir;
@@ -323,7 +755,7 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
   // The catalogue start serves both streaming and non-streaming (-benchmark, OPENGOTHIC_STREAMING=0) loads
   // without stitching a whole WorldMesh (docs/landscape-plan.md, Д3, tasks 8–9).
   const auto result = tryWorldData(world,worldMesh,name,dir,Resources::worldOverrideDir(name),Resources::baseArchiveFiles(),
-                                   &ownMeshes,chunks,catalogue);
+                                   &ownMeshes,chunks,catalogue,paired);
   if(result.replaced) {
     if(Resources::contentCensus())
       Resources::contentCensus()->replaced(name,(Resources::worldContentDir("base",name)/"world.json").generic_string());

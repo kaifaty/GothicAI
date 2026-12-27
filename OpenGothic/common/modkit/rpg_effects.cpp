@@ -1562,8 +1562,8 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
       npc.setActiveSpellInfo(int32_t(trfSym));
     }
   else if(def->effectKind == "teleport" && !def->teleportWaypoint.empty()) {
-    if(!def->worldId.empty() && !wrld.name().empty() &&
-       worldStemLower(def->worldId) != worldStemLower(wrld.name())) {
+    if(!def->worldId.empty() && !wrld.storyWorld().empty() &&
+       worldStemLower(def->worldId) != worldStemLower(wrld.storyWorld())) {
       std::string msg = "Too far away.";
       if(env.symbolBridge != nullptr) {
         if(auto t = env.symbolBridge->getText("PRINT_TELEPORTTOOFARAWAY"); t && !t->empty())
