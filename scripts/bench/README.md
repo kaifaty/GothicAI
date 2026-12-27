@@ -921,7 +921,15 @@ A line `off: <command>` or `on: <command>` runs in that take only: `OPENGOTHIC_B
 `compare/film.sh` in gothic-shorts (without it the take is `on`). `OPENGOTHIC_NPCAIM=0|1`
 sets the NPC archers' manual aim over Gothic.ini.
 
-Scenarios for foot IK: `ik-sweep` (12 slopes all over the world: run up, run down, walk across; ~2 min),
+Run `ik-sweep` for foot placement and `ik-sweep-combat` for movement around hostile NPCs.
+Both visit 12 slopes and record a run uphill, a run downhill and a walk across each slope.
+The first clears NPCs within 45 m at each stop before recording. The physics suite rejects
+hero damage in that run. The second keeps the population active. God mode still allows
+hit reactions. Check `damage PC_HERO:` in `bench.log` and compare trajectories in `metrics.csv`
+before attributing changes in foot contact counts to IK. Each turn starts where the previous
+pass ended. Encounter timing and the number of hits depend on the world state.
+
+Other foot IK scenarios include
 `ik-stairs` (8 stairs: walk up and down, run up), `ik-moves` (stand, turn on the spot, strafe, walk
 backwards, sneak), `ik-ab` (IK off and on on the same run), `smoke` (the bench itself).
 Four legs: `quad-wolf` (the player as a wolf on 6 slopes), `quad-zoo` (molerat, shadowbeast, waran,

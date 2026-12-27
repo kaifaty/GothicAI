@@ -4,6 +4,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "collisionworld.h"
 
+#include <Jolt/Geometry/RayTriangle.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
@@ -97,42 +98,6 @@ namespace {
       hash *= 1099511628211ULL;
       }
     return hash;
-    }
-
-  // Keep the scalar operation order used by the original triangle ray query.
-  // Cyclic copies of a plane can otherwise disagree by a few float ULPs and
-  // expose a different material, even though their geometry is identical.
-  JPH::Vec3 scalarCross(JPH::Vec3Arg a, JPH::Vec3Arg b) {
-    return JPH::Vec3(a.GetY()*b.GetZ()-a.GetZ()*b.GetY(),
-                     a.GetZ()*b.GetX()-a.GetX()*b.GetZ(),
-                     a.GetX()*b.GetY()-a.GetY()*b.GetX());
-    }
-
-  float scalarDot(JPH::Vec3Arg a, JPH::Vec3Arg b) {
-    return (a.GetX()*b.GetX()+a.GetY()*b.GetY())+a.GetZ()*b.GetZ();
-    }
-
-  float rayPlaneFraction(const std::vector<JPH::Vec3>& vertices, const std::vector<uint32_t>& indices,
-                         uint32_t triangle, JPH::Vec3Arg from, JPH::Vec3Arg to, bool backfaces) {
-    const auto v0 = vertices[indices[3*size_t(triangle)]];
-    const auto v1 = vertices[indices[3*size_t(triangle)+1]];
-    const auto v2 = vertices[indices[3*size_t(triangle)+2]];
-    const auto normal = scalarCross(v1-v0,v2-v0);
-    const float plane = scalarDot(v0,normal);
-    const float a = scalarDot(normal,from)-plane;
-    const float b = scalarDot(normal,to)-plane;
-    if(a*b>=0.f || (!backfaces && a<=0.f))
-      return 1.f;
-    const float fraction = a/(a-b);
-    if(!std::isfinite(fraction) || fraction<=0.f || fraction>=1.f)
-      return 1.f;
-    const auto point = from*(1.f-fraction)+to*fraction;
-    const float tolerance = scalarDot(normal,normal)*-0.0001f;
-    if(scalarDot(scalarCross(v0-point,v1-point),normal)<tolerance ||
-       scalarDot(scalarCross(v1-point,v2-point),normal)<tolerance ||
-       scalarDot(scalarCross(v2-point,v0-point),normal)<tolerance)
-      return 1.f;
-    return fraction;
     }
 
   JPH::AABox meshBounds(const std::vector<JPH::Vec3>& vertices, const MeshTriangles& triangles,
@@ -425,7 +390,12 @@ float PhysicVbo::rayTriangleFraction(uint32_t triangle, JPH::Vec3Arg from, JPH::
   JPH::Vec3 vertices[3];
   if(!triangleVertices(triangle,vertices))
     return 1.f;
-  return rayPlaneFraction(vert,id,triangle,from,to,backfaces);
+  // Refine the hit with Jolt's mesh intersection on the unquantized source face.
+  const auto direction = to-from;
+  if(!backfaces && (vertices[2]-vertices[0]).Cross(vertices[1]-vertices[0]).Dot(direction)<0.f)
+    return 1.f;
+  const float fraction = JPH::RayTriangle(from,direction,vertices[0],vertices[1],vertices[2],rayEdgeTolerance);
+  return fraction<1.f ? fraction : 1.f;
   }
 
 bool PhysicVbo::rayTriangleNormal(uint32_t triangle, JPH::Vec3& normal) const {
@@ -437,14 +407,11 @@ bool PhysicVbo::rayTriangleNormal(uint32_t triangle, JPH::Vec3& normal) const {
       if(!std::isfinite(vertex[axis]))
         return false;
 
-  const auto cross = scalarCross(vertices[1]-vertices[0],vertices[2]-vertices[0]);
-  const float lengthSq = scalarDot(cross,cross);
+  const auto cross = (vertices[1]-vertices[0]).CrossPrecise(vertices[2]-vertices[0]);
+  const float lengthSq = cross.LengthSq();
   if(!std::isfinite(lengthSq) || lengthSq<=0.f)
     return false;
-  // Preserve the scalar source plane and reciprocal-multiply normalization.
-  // Component division changes otherwise identical float normals by one ULP.
-  const float inverseLength = 1.f/std::sqrt(lengthSq);
-  const auto unit = cross*inverseLength;
+  const auto unit = cross.Normalized();
   for(JPH::uint axis=0;axis<3;++axis)
     if(!std::isfinite(unit[axis]))
       return false;
@@ -494,21 +461,12 @@ bool PhysicVbo::hasRayDuplicates(uint32_t triangle) const {
   return duplicateGroup.find(triangle)!=duplicateGroup.end();
   }
 
-uint32_t PhysicVbo::resolveRayTriangle(uint32_t triangle, JPH::Vec3Arg from, JPH::Vec3Arg to, bool backfaces) const {
+uint32_t PhysicVbo::resolveRayTriangle(uint32_t triangle) const {
   prepareTriangleData();
   const auto group = duplicateGroup.find(triangle);
-  if(group==duplicateGroup.end())
-    return triangle;
-  float closest = 1.f;
-  auto result = triangle;
-  for(auto candidate:rayDuplicates[group->second]) {
-    const float fraction = rayPlaneFraction(vert,id,candidate,from,to,backfaces);
-    if(fraction<closest) {
-      closest = fraction;
-      result = candidate;
-      }
-    }
-  return result;
+  // Identical faces with the same winding share one material and sector for
+  // ray hits. Source segment order is stable across Jolt BVH rebuilds.
+  return group==duplicateGroup.end() ? triangle : rayDuplicates[group->second].front();
   }
 
 bool PhysicVbo::isEmpty() const {
@@ -557,7 +515,7 @@ JPH::ShapeRefC PhysicVbo::buildShape(bool splitLargeTriangles, SplitBuffers& buf
   const auto* vertices=&vert;
   if(splitLargeTriangles && hasLongTriangles) {
     // Subdivide only the native mesh. Source vertices, planes, material and
-    // sector IDs remain exact for gameplay rays and legacy movement queries.
+    // sector IDs remain exact for gameplay rays.
     buffers.vertices.assign(vert.begin(),vert.end());
     splitTriangles(buffers);
     vertices=&buffers.vertices;
