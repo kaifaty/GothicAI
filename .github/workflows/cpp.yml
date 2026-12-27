@@ -593,6 +593,7 @@ jobs:
           }
           bin="$build/opengothic/gothic-world-npcid-contract"
           cp "$bin" "$bin-after"
+          cmake --build "$build" --target gothic-wayheights-contract gothic-mesh-gltf-test gothic-vob-layer-test
           measure after
           git fetch --no-tags --depth=1 origin "$BASE"
           git diff --binary HEAD "$BASE" -- OpenGothic | git apply
