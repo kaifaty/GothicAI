@@ -590,6 +590,15 @@ One live run: 4 success, 2 failure, 2 surveillance, 8 queries; corpuscle
 
 ## Standalone island
 
+For Windows isolation use the default build with `TEMPEST_BUILD_DLSS=OFF`.
+The runner rejects SDK builds before starting ETW or the program (exit 76).
+It checks the CMake cache or, for a staged copy without a cache, the bundled
+`nvngx_dlss.dll`. Keep that DLL with the SDK build. Check DLSS separately
+in a normal game run on the Windows desktop. Verify the input and output
+sizes, the `Upscale-NGX` GPU marker and exit code 0. The SDK can probe
+outside the island and block in telemetry shutdown in Session 0 even
+without a reconstruction request. See the [paired checks](../reports/render-features/2026-12-22-dlss/README.md#windows-island-shutdown-2728).
+
 On Windows, keep the original ETW trace when investigating a failed run. Run `python3 scripts/island_check.py` on a copy of the output directory because the checker updates `report.json`. The checker ignores `NameDelete` (11), which releases a file name mapping. It still checks opens, including failed attempts, and `DeletePath` (26). Name events alone cannot establish that the trace captured file operations.
 
 The Vulkan loader probes layer manifests even when layers are disabled. The runner records exact JSON paths from the machine-wide Vulkan registry keys in `report.json`. The checker uses this snapshot, so the machine checking a recording does not need the same installations. Outside the usual system locations, it accepts registered Steam Overlay and Fossilize manifests and registered `VkLayer_*.json` files in an SDK `Bin` directory on any drive. The exception excludes user profiles under `Users`, Steam game libraries under `steamapps` and `userdata`. It covers only `NameCreate` and `Create` for the exact path. It grants no access to adjacent files or layer DLLs.
