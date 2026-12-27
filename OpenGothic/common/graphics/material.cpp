@@ -160,7 +160,8 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
                 maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
                    ? maps.parallax : Parallax::Params();
     displacement = (!hair && !eye && !strand && !skin && maps.antitile==Material::Antitile::Off &&
-                    maps.projectionTile<=0.f && !maps.foliage.on && !maps.grass.on &&
+                    (projectionTile<=0.f || (alpha==Solid && !foliage.on)) &&
+                    !maps.foliage.on && !maps.grass.on &&
                     !maps.layers.present() && !maps.layers.hasTrack() &&
                     (maps.displacement.params.source==Displacement::Source::HeightMap
                        ? (maps.displacement.height!=nullptr && !wrinkle.present() && !detailNormal.present())

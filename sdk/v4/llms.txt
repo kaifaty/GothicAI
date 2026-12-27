@@ -91,7 +91,7 @@ Package facilities include the following:
     meshes/meshes.json      # Skinned/static .glb overrides + animation profile ("ue65"/"base")
     animations/*.json       # Custom shared animations (format v1)
     textures/*.dds|*.png
-    materials.json
+    materials/materials.json     # Texture keys and relative DDS paths for the renderer
     fonts/*.ttf|*.json
   ai/                       # Optional AI WorldPack overlay (13 files, sdk/v4/schemas/ai/*.schema.json)
     world.json
@@ -288,6 +288,67 @@ And for localized strings (`data/strings.json`, `sdk/v4/schemas/data/strings.sch
   ]
 }
 ```
+
+### World-projected relief on a static mesh
+
+Use two opaque panels in a standalone game. No base-game assets or Luau are
+required. Each panel has two static faces meeting along a vertical edge.
+In metres, with Y up, draw the bottom edge through A = (0,0,0), B = (2,0,0)
+and C = (3.6,0,1.2). Duplicate these points 2 m higher as D, E and F.
+
+| Face corners | Mesh UVs in corner order |
+|---|---|
+| A B E D | (0,0) (1,0) (1,1) (0,1) |
+| B C F E | (0.25,0.5) (0.25,1.5) (1.25,1.5) (1.25,0.5) |
+
+Keep the positions and smooth normals identical on both copies of B and E
+when splitting vertices for the UV seam. Give both faces the same texture
+key `FINE.PNG`. Duplicate the panel 5 m along X and give both faces of the
+copy the key `COARSE.PNG`. For a static GLB use those exact material names.
+For `build-world` use the matching base-color image filenames or embedded
+image names. These are lookup keys for your own textures.
+
+Save this table as `content/materials/materials.json` in the game package.
+Place your own repeating opaque BC1 albedo and linear BC3 ORM alongside it.
+Use a visible asymmetric pattern in the albedo and the same pattern in
+ORM alpha so that a rotated or shifted seam would be easy to spot.
+
+```json
+{
+  "FINE.PNG": {
+    "albedo": "panel.dds",
+    "orm": "panel_orm.dds",
+    "projection": {"tile_m": 1},
+    "displacement": {"source": "orm_a", "scale_cm": 8, "center": 0.5}
+  },
+  "COARSE.PNG": {
+    "albedo": "panel.dds",
+    "orm": "panel_orm.dds",
+    "projection": {"tile_m": 2},
+    "displacement": {"source": "orm_a", "scale_cm": 8, "center": 0.5}
+  }
+}
+```
+
+The loader accepts both records together. Projected geometry (#2758) and
+aligned shading (#2759) are pending. To preview once both are available,
+use the visibility buffer and `OPENGOTHIC_DISPLACEMENT=1`.
+Inspect both panels within 8 m in grazing light. On the flat 2 m section expect two repeats on the first
+panel and one on the second. The UV change at B–E should neither rotate the
+pattern nor open a crack. A height of 0.5 is neutral. The range is −4 to
++4 cm along the smooth normal on both panels.
+
+To compare sources, put the same linear ramp in ORM red, ORM alpha and
+the red channel of a separate `height.dds`. Keep the first panel as a
+reference and change the second panel's `displacement` object:
+
+- ORM red (also used for occlusion): `{"source":"orm_r","scale_cm":8,"center":0.5}`.
+- Separate height: `{"source":"height","height":"height.dds","scale_cm":8,"center":0.5}`.
+
+The shape should remain the same for each source at a given period. Supply
+the referenced DDS files with mipmaps. Omit `fringe`, `wrinkle`, `detail_normal`
+and `emissive`, and leave `antitile` off. Use solid static surfaces only.
+See [authoring limits and fallback behavior](../../docs/own-content-textures.md#projected-geometric-displacement).
 
 ### M1 Audio, VFX, Music, Meshes & 65-Bone Animations (`content/`)
 - **SFX (`content/sfx.d/*.json` or `data/sfx.json`, `media/sfx.schema.json`):**
