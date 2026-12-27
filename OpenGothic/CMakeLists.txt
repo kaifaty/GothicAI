@@ -298,6 +298,14 @@ target_link_libraries(gothic-fade-interval-test PRIVATE Tempest)
 if(NOT MSVC)
   target_compile_options(gothic-fade-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
+# Analytical distance intervals for VisualObjects::preFrameUpdateLevels against full StaticMesh::pickLevel /
+# MeshLevels::pickShadow / canopyUsesVertexNormal / TreeBough::impostorJointWeight / TreeLevelBand; CPU only.
+add_executable(gothic-meshlevel-interval-test EXCLUDE_FROM_ALL tests/meshlevel_interval_test.cpp)
+target_include_directories(gothic-meshlevel-interval-test PRIVATE common)
+target_link_libraries(gothic-meshlevel-interval-test PRIVATE OpenGothic)
+if(NOT MSVC)
+  target_compile_options(gothic-meshlevel-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+endif()
 # Compile the builder with a replaceable simplifier call in the CPU test only.
 add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL
   tests/cluster_lod_test.cpp
