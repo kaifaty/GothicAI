@@ -587,7 +587,7 @@ jobs:
           measure() {
             local label=$1
             cmake --build "$build" --target engine-rpg > "$RUNNER_TEMP/$label-warm.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-warm.log"; exit 1; }
-            touch "OpenGothic/common/world/worldsound.h"
+            if [[ "$label" == after ]]; then touch "OpenGothic/common/world/worldsound_internal.h"; else touch "OpenGothic/common/world/worldsound.h"; fi
             local start=$(date +%s%N)
             CCACHE_DISABLE=1 cmake --build "$build" --target engine-rpg | tee "$RUNNER_TEMP/$label.log"
             local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
@@ -601,6 +601,10 @@ jobs:
             grep -q 'runTickBench(gothic, 10000); return' "$src"
             cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label-test.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-test.log"; exit 1; }
             cp "$bin" "$bin-$label"
+            sha256sum "$bin-$label"
+            objcopy -O binary --only-section=.text "$bin-$label" "$RUNNER_TEMP/$label.text"
+            sha256sum "$RUNNER_TEMP/$label.text"
+            (cd "$build"; find CMakeFiles/engine-rpg.dir -name '*.cpp.o' -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/$label.hashes"
             cp "$RUNNER_TEMP/source.cpp" "$src"
           }
           cmake --build "$build" --target gothic-vob-layer-test gothic-worlddata-contract
@@ -611,6 +615,8 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           git diff --binary --diff-filter=d HEAD "$base" -- OpenGothic | git apply
           measure before
+          echo "Matching RPG objects: $(comm -12 <(sort "$RUNNER_TEMP/before.hashes") <(sort "$RUNNER_TEMP/after.hashes") | wc -l) / $(wc -l < "$RUNNER_TEMP/before.hashes")"
+          diff -U0 "$RUNNER_TEMP/before.hashes" "$RUNNER_TEMP/after.hashes" | head -40 || true
           for i in {1..20}; do
             for label in before after after before; do
               taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }

@@ -16,7 +16,6 @@
 #include "world/benchhooks.h"
 #include "world/objects/item.h"
 #include "world/world.h"
-#include "world/worldsound.h"
 
 using namespace Tempest;
 

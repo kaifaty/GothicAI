@@ -5,7 +5,6 @@
 #include "world/chunkresidency.h"
 #include "world/componentstream.h"
 #include "world/world.h"
-#include "world/worldsound.h"
 
 #include <algorithm>
 #include <cmath>

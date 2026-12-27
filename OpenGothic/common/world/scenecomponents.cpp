@@ -14,7 +14,6 @@
 
 #include "loadprobe.h"
 #include "world.h"
-#include "worldsound.h"
 #include "worlddata.h"
 #include "staticobjects.h"
 #include "entitysimulation.h"

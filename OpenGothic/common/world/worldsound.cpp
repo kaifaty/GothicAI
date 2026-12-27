@@ -1,5 +1,6 @@
 #include "worldentities.h"
 #include "worldsound.h"
+#include "world/worldsound_internal.h"
 #include "worldsoundcomponents.h"
 #include "entitysimulation.h"
 #include "loadprobe.h"
@@ -108,22 +109,22 @@ struct WorldSound::Zone final {
     }
   };
 
-bool Sound::Effect::isEmpty() const {
+bool WorldSound::Effect::isEmpty() const {
   return simulationWorld==nullptr ? eff.isEmpty() : false;
   }
 
-bool Sound::Effect::isFinished() const {
+bool WorldSound::Effect::isFinished() const {
   if(simulationWorld==nullptr)
     return eff.isFinished();
   const auto now = simulationWorld->tickCount();
   return !simulationPlaying || (now>=simulationStartedAt && now-simulationStartedAt>=simulationDuration);
   }
 
-uint64_t Sound::Effect::timeLength() const {
+uint64_t WorldSound::Effect::timeLength() const {
   return simulationWorld==nullptr ? eff.timeLength() : simulationDuration;
   }
 
-void Sound::Effect::play() {
+void WorldSound::Effect::play() {
   // This is a no-op only for the empty headless effect. Rendered benchmarks retain real playback.
   eff.play();
   if(simulationWorld==nullptr)
@@ -132,12 +133,12 @@ void Sound::Effect::play() {
   simulationPlaying = true;
   }
 
-void Sound::Effect::setOcclusion(float v) {
+void WorldSound::Effect::setOcclusion(float v) {
   occ = v;
   eff.setVolume(occ*vol);
   }
 
-void Sound::Effect::setVolume(float v) {
+void WorldSound::Effect::setVolume(float v) {
   vol = v;
   eff.setVolume(occ*vol);
   }

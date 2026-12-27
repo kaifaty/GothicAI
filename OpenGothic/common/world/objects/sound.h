@@ -1,12 +1,6 @@
 #pragma once
 
-#include <Tempest/Vec>
-#include <cstdint>
-#include <memory>
-#include <string_view>
-
-class World;
-class WorldSound;
+#include "world/worldsound.h"
 
 class Sound final {
   public:
@@ -40,11 +34,10 @@ class Sound final {
     uint64_t      effectPrefferedTime() const;
 
   private:
-    struct Effect;
-    Sound(const std::shared_ptr<Effect>& val, const Tempest::Vec3& pos);
+    Sound(const std::shared_ptr<WorldSound::Effect>& val, const Tempest::Vec3& pos);
 
-    std::shared_ptr<Effect> val;
-    Tempest::Vec3           pos;
+    std::shared_ptr<WorldSound::Effect> val;
+    Tempest::Vec3                       pos;
 
   friend class WorldSound;
   };

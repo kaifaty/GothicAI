@@ -269,7 +269,7 @@ struct WorldDataContract {
       field(rows,key+".id",v ? census.source(v->handle()) : ids.at(obj.triggers[i]));
       field(rows,key+".name",obj.triggers[i]->name());
       }
-    const auto sources=world.wsound->sourceSnapshot();
+    const auto sources=world.wsound.sourceSnapshot();
     for(size_t i=0;i<sources.size();++i) {
       const auto key="sound["+std::to_string(i)+"]";
       field(rows,key+".name",sources[i].first);
@@ -544,7 +544,7 @@ struct WorldDataContract {
       sound.name=name;
       world.sound()->addSound(sound,{});
       }
-    const auto sources=world.wsound->sourceSnapshot();
+    const auto sources=world.wsound.sourceSnapshot();
     require(sources.size()>=2,"missing sound fixtures");
     const auto offset=sources.size()-2;
     require(sources[offset].first==shared && sources[offset+1].first==soundOnly,"sound registration order changed");
@@ -574,9 +574,9 @@ struct WorldDataContract {
       }
     for(size_t i=0;i<2;++i)
       field(rows,"dispatch["+std::to_string(i)+"]",events[first+i].target);
-    require(world.wsound->sourceSnapshot()==sources,"matching trigger also activated sound");
+    require(world.wsound.sourceSnapshot()==sources,"matching trigger also activated sound");
     world.execTriggerEvent({soundOnly,"contract",TriggerEvent::T_Trigger});
-    const auto active=world.wsound->sourceSnapshot();
+    const auto active=world.wsound.sourceSnapshot();
     require(!sources[offset].second && !sources[offset+1].second && active.size()==sources.size() &&
             !active[offset].second && active[offset+1].second && world.components().pendingTriggers().size()==events.size(),
             "sound fallback failed");

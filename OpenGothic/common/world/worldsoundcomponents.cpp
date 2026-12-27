@@ -1,4 +1,5 @@
 #include "worldsoundcomponents.h"
+#include "world/worldsound_internal.h"
 
 #include "resources.h"
 #include "world.h"
