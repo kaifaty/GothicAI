@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
       if(w.config.social.strictEconomy && (t-w.startTime())%Society::DaySeconds==0) {
         const auto day = (t-w.startTime())/Society::DaySeconds;
         const auto& ss = sim.s.social;
-        int64_t total = ss.treasuryGold;
+        int64_t total = ss.treasuryGold+Society::SupplyTotals(ss).escrow;
         for(auto balance:ss.gold) {
           if(balance<0)
             throw std::runtime_error("negative gold at day "+std::to_string(day));
@@ -191,7 +191,7 @@ int main(int argc, char** argv) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
       out << "day,people,gold,treasury,food,merchant_food,goods,no_gold,no_food,events,decisions,chats,meals,food_trades,paid_shifts,"
              "goods_trades,critical_food,empty_shops,forage_starts,first_empty_treasury_day,"
-             "home_members,no_gold_with_home,home_gold,home_food\n";
+             "home_members,no_gold_with_home,home_gold,home_food,order_escrow,reserve_food\n";
       std::optional<Society::FlowReport> report;
       if(flows)
         report.emplace(sim,outDir);
@@ -220,6 +220,7 @@ int main(int argc, char** argv) {
         int64_t people=0, gold=0, food=0, goods=0, stock=0, broke=0, emptyPantry=0;
         size_t criticalFood=0, emptyShops=0;
         Society::HomeTotals homes;
+        const Society::SupplyTotals orders(ss);
         for(size_t i=0; i<w.npcs.size(); ++i) {
           if(!w.npcs.person[i] || !w.npcNeeds[i])
             continue;
@@ -243,7 +244,7 @@ int main(int argc, char** argv) {
             << ',' << ss.stats.pairedChats << ',' << ss.stats.tradesMeal << ',' << ss.stats.tradesFood << ','
             << ss.stats.shiftsPaid << ',' << ss.stats.tradesGoods << ',' << criticalFood << ',' << emptyShops
             << ',' << forageStarts << ',' << emptyDay << ',' << homes.members << ',' << homes.brokeWithAccess
-            << ',' << homes.gold << ',' << homes.food << std::endl;
+            << ',' << homes.gold << ',' << homes.food << ',' << orders.escrow << ',' << orders.food << std::endl;
         }
       out.close();
       return EXIT_SUCCESS;
