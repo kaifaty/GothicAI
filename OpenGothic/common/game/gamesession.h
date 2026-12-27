@@ -12,9 +12,10 @@
 #include "game/scripttypes.h"
 #include "modkit/contentregistry.h"
 #include "modkit/entityid.h"
-#include "modkit/modhost.h"
 #include "camera.h"
 #include "gametime.h"
+
+namespace modkit { class ModHost; }
 
 class World;
 class WorldView;
@@ -57,9 +58,9 @@ class GameSession final {
     const modkit::IdGenerator&             modIdGenerator() const  { return modIds; }
     modkit::ContentRegistry&               contentRegistry()       { return modRegistry; }
     const modkit::ContentRegistry&         contentRegistry() const { return modRegistry; }
-    modkit::ModHost&                       modHost()               { return modRuntime; }
-    const modkit::ModHost&                 modHost() const         { return modRuntime; }
-    const std::vector<modkit::ModManifest>& loadedMods() const     { return modRuntime.manifests(); }
+    modkit::ModHost&                       modHost()               { return *modRuntime; }
+    const modkit::ModHost&                 modHost() const         { return *modRuntime; }
+    const std::vector<modkit::ModManifest>& loadedMods() const;
     uint32_t                               remapSavedItemId(uint32_t savedId) const;
     uint32_t                               remapSavedNpcId(uint32_t savedId) const;
     std::string                            takeModLoadWarning();
@@ -127,7 +128,7 @@ class GameSession final {
     std::map<std::string,std::string>        requiredPackages;
     modkit::IdGenerator                      modIds;
     modkit::ContentRegistry                  modRegistry;
-    modkit::ModHost                          modRuntime;
+    std::unique_ptr<modkit::ModHost>         modRuntime;
     // Component handlers and their entity IDs remain valid through world teardown.
     std::unique_ptr<World>                    wrld;
     std::unordered_map<uint32_t, uint32_t>   savedItemRemap;

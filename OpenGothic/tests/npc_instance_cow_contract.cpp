@@ -8,6 +8,7 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
+#include "modkit/modhost.h"
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
 #include "world/objects/npc.h"

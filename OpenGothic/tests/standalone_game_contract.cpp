@@ -18,6 +18,7 @@
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "modkit/modhost.h"
 #include "resources.h"
 #include "ui/standalonemenu.h"
 #include "utils/gthfont.h"

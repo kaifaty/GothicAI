@@ -36,6 +36,7 @@
 
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "modkit/modhost.h"
 #include "modkit/rpg_story_programs.h"
 #include "modkit/worldadapter.h"
 #include "physics/dynamicworld.h"
