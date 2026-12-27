@@ -78,7 +78,6 @@ void WaterSolver::allocate() {
     i = image(TextureFormat::RG16F);
   bedImg     = image(TextureFormat::R32F);
   restImg    = image(TextureFormat::RGBA32F);
-  limitImg   = image(TextureFormat::R16);
   lookImg    = image(TextureFormat::R8);
   surfaceImg = image(TextureFormat::RGBA32F);
   flowImg    = image(TextureFormat::RGBA16F);
@@ -87,6 +86,7 @@ void WaterSolver::allocate() {
   bounds     = device.ssbo(std::vector<int32_t>(size_t(GridSize / 8) * size_t(GridSize / 8) * 4u, 2)); // HasLevel: every group is cleared once
   wet        = device.ssbo(nullptr, size_t(GridSize / 8) * size_t(GridSize / 8) * sizeof(uint32_t));
   groups     = device.ssbo(Uninitialized, (4u + size_t(GridSize / 8) * size_t(GridSize / 8)) * sizeof(uint32_t));
+  listed     = false;
   stepId     = 16; // more than water_surface.glsl waits, so that zero is long ago
   running    = true;
   }
@@ -100,7 +100,7 @@ void WaterSolver::release() {
   steps    = 0;
   fills.clear();
   cells.clear();
-  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &limitImg, &lookImg,
+  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &lookImg,
                  &surfaceImg, &flowImg})
     if(!i->isEmpty())
       Resources::recycle(std::move(*i));
@@ -266,12 +266,6 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   velocityCur ^= 1u;
 
   bind();
-  cmd.setBinding(4, limitImg);
-  cmd.setPipeline(shaders.waterSolverLimit);
-  cmd.dispatchIndirect(groups, 0);
-
-  bind();
-  cmd.setBinding(4, limitImg, nearest);
   cmd.setBinding(5, depthImg[depthCur ^ 1u]);
   cmd.setBinding(7, wet);
   cmd.setPipeline(shaders.waterSolverDepth);
@@ -284,25 +278,34 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     return;
   cmd.setFramebuffer({});
   cmd.setDebugMarker("WaterSolver");
-  if(!fills.empty())
+  if(!fills.empty()) {
     upload(cmd, shaders, fId);
+    listed = false;
+    }
   if(!shown)
     return;
-  // One list serves all steps of a frame: water crosses less than half a cell in each, and a group is 8 cells wide.
-  const struct { int32_t originX, originZ; uint32_t stepId; } list = {x0, z0, stepId};
-  cmd.setBinding(0, wet);
-  cmd.setBinding(1, bounds);
-  cmd.setBinding(2, groups);
-  cmd.setBinding(3, draws);
-  cmd.setPushData(list);
-  cmd.setPipeline(shaders.waterGroupsClear);
-  cmd.dispatch(1);
-  cmd.setPipeline(shaders.waterGroups);
-  cmd.dispatchThreads(GridSize / 8, GridSize / 8);
+  // Water crosses less than half a cell in a step and a group is 8 cells wide, so a list with the neighbours of the
+  // water serves many steps.
+  if(!listed || stepId >= listStep + ListSteps) {
+    const struct { int32_t originX, originZ; uint32_t stepId; } list = {x0, z0, stepId};
+    cmd.setBinding(0, wet);
+    cmd.setBinding(1, bounds);
+    cmd.setBinding(2, groups);
+    cmd.setPushData(list);
+    cmd.setPipeline(shaders.waterGroupsClear);
+    cmd.dispatch(1);
+    cmd.setPipeline(shaders.waterGroups);
+    cmd.dispatchThreads(GridSize / 8, GridSize / 8);
+    listed   = true;
+    listStep = stepId;
+    }
   for(; steps > 0; --steps)
     step(cmd, shaders);
 
   cmd.setDebugMarker("WaterSurface-prepare");
+  cmd.setBinding(0, draws);
+  cmd.setPipeline(shaders.waterDrawsClear);
+  cmd.dispatch(1);
   struct {
     int32_t originX, originZ;
     float   focusX, focusZ; // m

@@ -575,10 +575,12 @@ uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId
                              normType == EncodeBatchOpt::DrawTypeAnimated));
   const bool    waterfallDepth = (!shadowOnly && effAlpha == EncodeBatchOpt::AlphaTransparent &&
                                   m.isWaterfallBody());
+  const bool    ownWater = (effAlpha == EncodeBatchOpt::AlphaWater && m.water.on &&
+                            normType == EncodeBatchOpt::DrawTypeLandscape);
 
   cx.bucketId        = bindless ? 0xFFFFFFFF : bucketId;
   cx.pipeSortKey     = EncodeBatchOpt::pipeSortKey(effAlpha, bindless, normType, uint8_t(bough),
-                                                   twoSided, trivial, waterfallDepth);
+                                                   twoSided, trivial, waterfallDepth || ownWater);
   cx.skinVisEligible = skinVis;
   cx.type            = type;
   cx.alpha           = m.alpha;

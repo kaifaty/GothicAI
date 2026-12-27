@@ -3,7 +3,7 @@
 #extension GL_GOOGLE_include_directive    : enable
 
 // Shallow water around the camera (graphics/watersolver.h): Chentanez and Mueller 2010 on a staggered grid, with the
-// outflow of a cell limited by the water in it. One step is VELOCITY, LIMIT, DEPTH; FILL writes cells of the water map.
+// outflow of a cell limited by the water in it. One step is VELOCITY, then the depth; FILL writes cells of the water map.
 // Metres and seconds. The world is addressed modulo the grid, so the window moves without copying.
 // Velocity: x through the face towards -X of a cell, y through the face towards -Z.
 
@@ -77,10 +77,7 @@ layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold
 layout(binding = 6, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 #if defined(VELOCITY)
 layout(binding = 4, rg16f) uniform writeonly image2D outVelocity;
-#elif defined(LIMIT)
-layout(binding = 4, r16)   uniform writeonly image2D outLimit;
 #else
-layout(binding = 4)        uniform sampler2D limitMap;
 layout(binding = 5, r32f)  uniform writeonly image2D outDepth;
 layout(binding = 7, std430) buffer Wet { uint wet[]; };
 #endif
@@ -110,12 +107,10 @@ float edge(ivec2 p) {
   }
 
 #if defined(VELOCITY)
-// Every face the advection below reads, as offsets into a 5x5 block around the cell.
-const ivec2 Near[17] = ivec2[17](
-  ivec2(0,-2), ivec2(1,-2), ivec2(-1,-1), ivec2(0,-1), ivec2(1,-1), ivec2(2,-1), ivec2(-2,0), ivec2(-1,0), ivec2(0,0),
-  ivec2(1,0), ivec2(2,0), ivec2(-2,1), ivec2(-1,1), ivec2(0,1), ivec2(1,1), ivec2(-1,2), ivec2(0,2));
-vec2 v[25];
-int  id(int x, int z) { return (z+2)*5 + x+2; }
+// The velocity in the group and two cells around it, as far as the advection of its faces reads.
+const int Block = 12;
+shared vec2 v[Block*Block];
+int id(int x, int z) { return (int(gl_LocalInvocationID.y)+z+2)*Block + int(gl_LocalInvocationID.x)+x+2; }
 
 vec2 centre(int x, int z) {
   return 0.5*(v[id(x,z)] + vec2(v[id(x+1,z)].x, v[id(x,z+1)].y));
@@ -140,12 +135,14 @@ float face(float speed, float current, float pull, float depthA, float depthB, f
   }
 
 void main() {
-  const ivec2 p = cellOfGroup();
+  const ivec2 p     = cellOfGroup();
+  const ivec2 first = p-ivec2(gl_LocalInvocationID.xy)-2;
+  for(int i=int(gl_LocalInvocationIndex); i<Block*Block; i+=64)
+    v[i] = velocityAt(first + ivec2(i%Block, i/Block));
+  barrier();
   const float d0 = depthAt(p), dx = depthAt(p-ex), dz = depthAt(p-ez);
   vec2 r = vec2(0);
   if(max(d0, max(dx,dz)) > Dry) {
-    for(int i=0; i<17; ++i)
-      v[id(Near[i].x,Near[i].y)] = velocityAt(p+Near[i]);
     const vec2  t    = transport(0,0);
     const float b0   = bedAt(p);
     const vec4  rest = texelFetch(restMap, at(p), 0);
@@ -158,36 +155,51 @@ void main() {
   imageStore(outVelocity, at(p), vec4(r,0,0));
   }
 
-#elif defined(LIMIT)
-void main() {
-  const ivec2 p     = cellOfGroup();
-  const float depth = depthAt(p);
-  float share = 1;
-  if(depth>0) {
-    const vec2  a = velocityAt(p);
-    const float r = velocityAt(p+ex).x, f = velocityAt(p+ez).y;
-    // Water leaves through a face only from this cell.
-    const float leaves = (max(r,0)+max(f,0)-min(a.x,0)-min(a.y,0))*min(depth,FlowDepth)*(Dt/Cell);
-    if(leaves>depth)
-      share = depth/leaves*0.999; // rounding to 16 bits must not let out more than there is
-    }
-  imageStore(outLimit, at(p), vec4(share,0,0,0));
+#else
+// The group with a cell around it. A face lies at -X or -Z of its cell, so the last ones belong to the cells after.
+const int Side  = 10;
+const int Faces = 11;
+shared float depths[Side*Side];
+shared float limits[Side*Side];
+shared vec2  speeds[Faces*Faces];
+
+int cell(ivec2 q) { return (q.y+1)*Side  + q.x+1; }
+int face(ivec2 q) { return (q.y+1)*Faces + q.x+1; }
+
+// Share of the outflow of a cell that its water allows. Water leaves through a face only from this cell.
+float limitOf(ivec2 q) {
+  const float depth = depths[cell(q)];
+  if(depth<=0)
+    return 1;
+  const vec2  a = speeds[face(q)];
+  const float r = speeds[face(q+ex)].x, f = speeds[face(q+ez)].y;
+  const float leaves = (max(r,0)+max(f,0)-min(a.x,0)-min(a.y,0))*min(depth,FlowDepth)*(Dt/Cell);
+  return leaves>depth ? depth/leaves*0.999 : 1.0; // rounding must not let out more than there is
   }
 
-#else
-float limitAt(ivec2 p) { return texelFetch(limitMap, at(p), 0).r; }
-float flux(float speed, float behind, float ahead) { return speed*min(speed>0 ? behind : ahead, FlowDepth); }
+float flux(float speed, ivec2 behind, ivec2 ahead) {
+  const int from = cell(speed>0 ? behind : ahead);
+  return speed*min(depths[from], FlowDepth)*limits[from];
+  }
 
 void main() {
-  const ivec2 p  = cellOfGroup();
-  const float d  = depthAt(p);
-  const vec2  a  = velocityAt(p);
-  const float vr = velocityAt(p+ex).x, vf = velocityAt(p+ez).y;
-  const float k  = limitAt(p);
-  const float l  = flux(a.x, depthAt(p-ex), d)*(a.x>0 ? limitAt(p-ex) : k);
-  const float r  = flux(vr,  d, depthAt(p+ex))*(vr >0 ? k : limitAt(p+ex));
-  const float n  = flux(a.y, depthAt(p-ez), d)*(a.y>0 ? limitAt(p-ez) : k);
-  const float f  = flux(vf,  d, depthAt(p+ez))*(vf >0 ? k : limitAt(p+ez));
+  const ivec2 p     = cellOfGroup();
+  const ivec2 q     = ivec2(gl_LocalInvocationID.xy);
+  const ivec2 first = p-q-1;
+  for(int i=int(gl_LocalInvocationIndex); i<Faces*Faces; i+=64)
+    speeds[i] = velocityAt(first + ivec2(i%Faces, i/Faces));
+  for(int i=int(gl_LocalInvocationIndex); i<Side*Side; i+=64)
+    depths[i] = depthAt(first + ivec2(i%Side, i/Side));
+  barrier();
+  for(int i=int(gl_LocalInvocationIndex); i<Side*Side; i+=64)
+    limits[i] = limitOf(ivec2(i%Side, i/Side)-1);
+  barrier();
+
+  const float d = depths[cell(q)];
+  const float l = flux(speeds[face(q)].x,    q-ex, q);
+  const float r = flux(speeds[face(q+ex)].x, q,    q+ex);
+  const float n = flux(speeds[face(q)].y,    q-ez, q);
+  const float f = flux(speeds[face(q+ez)].y, q,    q+ez);
   const vec4  rest = texelFetch(restMap, at(p), 0);
   const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
   const float pull = rest.w>0.0 ? rest.w*push.hold : dot(rest.yz,rest.yz)>0.0025 ? push.level : 0.0; // still ponds keep their water

@@ -286,7 +286,8 @@ layout(binding = L_WaterSurfaceFlow) uniform sampler2D surfaceFlowMap;
 #endif
 #endif
 
-#if defined(GL_FRAGMENT_SHADER) && defined(FLAT_NORMAL) && (defined(WATER) || (defined(GBUFFER) && defined(MATERIAL_MAPS)))
+#if defined(GL_FRAGMENT_SHADER) && defined(FLAT_NORMAL) && !defined(OWN_WATER) && \
+    (defined(WATER) || (defined(GBUFFER) && defined(MATERIAL_MAPS)))
 #define UNDER_WATER_SURFACE 1
 #include "water/water_surface.glsl"
 layout(binding = L_WaterSurface)     uniform sampler2D surfaceMap;

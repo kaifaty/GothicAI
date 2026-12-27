@@ -33,6 +33,7 @@ class WaterSolver final {
     static constexpr float   StepSec   = 1.f/60.f;
     static constexpr int32_t SnapCells = 8;
     static constexpr int     MaxSteps  = 4; // per frame; a longer frame slows the water down
+    static constexpr uint32_t ListSteps = 8; // between two lists of the groups in work
     static constexpr int32_t TileCells = 16;
     static constexpr int32_t EdgeCells = SnapCells;                              // of the window without a surface
     static constexpr int32_t TileCount = (GridSize - 2*EdgeCells)/TileCells;     // a side
@@ -152,12 +153,13 @@ class WaterSolver final {
     std::vector<Fill>               fills;
     std::vector<Cell>               cells;
 
-    Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg, lookImg;
+    Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, lookImg;
     Tempest::StorageImage           surfaceImg, flowImg;
     Tempest::StorageBuffer          tiles, draws; // visible tiles by density, and an indirect draw for each
     // By 8x8 cells: the last step with water, the surface's bounds, and the list of those in work with its dispatch.
     Tempest::StorageBuffer          wet, bounds, groups;
-    uint32_t                        stepId = 0;
+    uint32_t                        stepId = 0, listStep = 0;
+    bool                            listed = false; // the list fits the window
     uint32_t                        depthCur = 0, velocityCur = 0;
     Tempest::StorageBuffer          uploads[Resources::MaxFramesInFlight];
     size_t                          uploadSize[Resources::MaxFramesInFlight] = {};

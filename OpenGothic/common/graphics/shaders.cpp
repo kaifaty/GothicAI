@@ -300,10 +300,10 @@ void Shaders::compileWaterAndReflectionShaders() {
   riverSim             = computeShader("river_sim.comp.sprv");
   waterSolverFill      = computeShader("water_solver_fill.comp.sprv");
   waterSolverVelocity  = computeShader("water_solver_velocity.comp.sprv");
-  waterSolverLimit     = computeShader("water_solver_limit.comp.sprv");
   waterSolverDepth     = computeShader("water_solver_depth.comp.sprv");
   waterGroupsClear     = computeShader("water_groups_clear.comp.sprv");
   waterGroups          = computeShader("water_groups.comp.sprv");
+  waterDrawsClear      = computeShader("water_draws_clear.comp.sprv");
   waterSurfacePrepare  = computeShader("water_surface_prepare.comp.sprv");
   waterSurfaceTiles    = computeShader("water_surface_tiles.comp.sprv");
   {
@@ -727,12 +727,16 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   // Waterfall curtains write depth (with discard outside ragged edges) so Gothic's overlapping self-intersecting
   // 2002 waterfall polygons never double-blend into diagonal shards and TAA reprojects at the waterfall's true depth.
   const bool waterfallDepth = (alpha==Material::Transparent && mat.isWaterfallBody() && pt==T_Main);
+  // Water with a material of its own always stays its sheet. Without the discard that gives way to the solver's surface
+  // it writes depth before shading, which waves in front of waves need.
+  const bool ownWater = (alpha==Material::Water && mat.water.on && t==DrawCommands::Landscape);
 
   // the whole find-or-create under the lock: a concurrent caller must not see a half-built entry
   std::lock_guard<std::mutex> guard(pipelineSync);
   for(auto& i:materials) {
     if(i.alpha==alpha && i.type==t && i.pipelineType==pt && i.bindless==bl && i.trivial==trivial &&
-       i.twoSided==twoSided && i.pfx6Way==pfx6Way && i.waterfallDepth==waterfallDepth && i.bough==bough)
+       i.twoSided==twoSided && i.pfx6Way==pfx6Way && i.waterfallDepth==waterfallDepth && i.ownWater==ownWater &&
+       i.bough==bough)
       return &i.pipeline;
     }
 
@@ -880,7 +884,7 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
       break;
     case Material::Water:
       typeVsM = (!device.properties().tesselationShader && t==DrawCommands::Landscape) ? "_w" : "_f";
-      typeFsM = "_w";
+      typeFsM = ownWater ? "_w_own" : "_w";
       break;
     case Material::Waterfall:
       typeVsM = (t==DrawCommands::Landscape || t==DrawCommands::Movable) ? "_wf" : "_f";
@@ -946,6 +950,7 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   b.twoSided       = twoSided;
   b.pfx6Way        = pfx6Way;
   b.waterfallDepth = waterfallDepth;
+  b.ownWater       = ownWater;
   b.bough          = bough;
 
   if(mat.isTesselated() && device.properties().tesselationShader && t==DrawCommands::Landscape && true) {
