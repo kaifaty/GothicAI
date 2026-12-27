@@ -1271,6 +1271,16 @@ endif()
   add_custom_target(check-hitzones-shared-cache
     COMMAND $<TARGET_FILE:gothic-hitzones-shared-cache-contract>
     DEPENDS gothic-hitzones-shared-cache-contract USES_TERMINAL)
+  # Lazy MdlVisual::AuxVisualState footprint, zero-alloc cold invariants, lifecycle/pruning, dropAmmo bone retention, physical-pose rollback & APR1 header parity (zero Gothic II files).
+  add_executable(gothic-mdlvisual-aux-lazy-contract EXCLUDE_FROM_ALL tests/mdlvisual_aux_lazy_contract.cpp)
+  target_link_libraries(gothic-mdlvisual-aux-lazy-contract PRIVATE OpenGothic AiBridge)
+  target_compile_definitions(gothic-mdlvisual-aux-lazy-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  if(NOT MSVC)
+    target_compile_options(gothic-mdlvisual-aux-lazy-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-mdlvisual-aux-lazy
+    COMMAND $<TARGET_FILE:gothic-mdlvisual-aux-lazy-contract>
+    DEPENDS gothic-mdlvisual-aux-lazy-contract USES_TERMINAL)
   # Shared immutable FaceRig PreparedHead/PreparedLids & HeadSkin SharedTable caches + zero-alloc mix/updatePose/setRelativePose: pointer sharing, CSR delta bit-parity, memory accounting, ABA-safety & concurrency; no game data.
   add_executable(gothic-facerig-shared-cache-contract EXCLUDE_FROM_ALL tests/facerig_shared_cache_contract.cpp)
   target_link_libraries(gothic-facerig-shared-cache-contract PRIVATE OpenGothic AiBridge)

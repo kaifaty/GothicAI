@@ -317,8 +317,8 @@ bool MdlVisual::updateXsomaAnimation(Npc* npc, uint64_t dt, bool force, bool pau
     if(!xp->isActive()) {
       skInst->flushSkeleton();
       gr.rigPalette.resize(bodyRig->bones());
-      const Matrix4x4* src = renderedPose.empty() ? skInst->transform() : renderedPose.data();
-      const size_t srcCount = renderedPose.empty() ? skInst->boneCount() : renderedPose.size();
+      const Matrix4x4* src = (!aux || aux->renderedPose.empty()) ? skInst->transform() : aux->renderedPose.data();
+      const size_t srcCount = (!aux || aux->renderedPose.empty()) ? skInst->boneCount() : aux->renderedPose.size();
       RenderRig::Gait gait = gr.rigGait;
       const auto& rc = skInst->reachIk();
       const RenderRig::Hands rigHands{

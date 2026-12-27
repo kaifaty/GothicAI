@@ -126,39 +126,40 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
   else if(hybridActive)
     syncXsomaShadowPose();
   const auto* animated = (xpActive || hybridActive) ? xp->shadowTransform() : skInst->transform();
-  renderedPose.assign(animated,animated+count);
-  renderedMask.assign(count,0);
+  auto& a = ensureAux();
+  a.renderedPose.assign(animated,animated+count);
+  a.renderedMask.assign(count,0);
   constexpr uint8_t Selected=1, Finished=2, Affected=4, Visiting=8;
   for(const auto i:bones)
-    renderedMask[i]=Selected;
+    a.renderedMask[i]=Selected;
   weight=std::min(weight,1.f);
   auto bone=[&](auto&& self, size_t i) -> bool {
-    if(renderedMask[i]&Finished)
+    if(a.renderedMask[i]&Finished)
       return true;
-    if(renderedMask[i]&Visiting)
+    if(a.renderedMask[i]&Visiting)
       return false;
-    renderedMask[i]|=Visiting;
+    a.renderedMask[i]|=Visiting;
     const size_t parent=skeleton->nodes[i].parent;
     if(parent<count && !self(self,parent))
       return false;
-    if(renderedMask[i]&Selected) {
-      if(!blendPhysicalBone(animated[i],physical[i],weight,renderedPose[i]))
+    if(a.renderedMask[i]&Selected) {
+      if(!blendPhysicalBone(animated[i],physical[i],weight,a.renderedPose[i]))
         return false;
-      renderedMask[i]|=Affected;
+      a.renderedMask[i]|=Affected;
       }
-    else if(parent<count && (renderedMask[parent]&Affected)) {
-      if(!followPhysicalParent(animated[parent],renderedPose[parent],animated[i],renderedPose[i]))
+    else if(parent<count && (a.renderedMask[parent]&Affected)) {
+      if(!followPhysicalParent(animated[parent],a.renderedPose[parent],animated[i],a.renderedPose[i]))
         return false;
-      renderedMask[i]|=Affected;
+      a.renderedMask[i]|=Affected;
       }
-    renderedMask[i]=uint8_t((renderedMask[i]|Finished)&~Visiting);
+    a.renderedMask[i]=uint8_t((a.renderedMask[i]|Finished)&~Visiting);
     return true;
     };
   for(size_t i=0; i<count; ++i)
     if(!bone(bone,i))
       return clearPhysicalPose();
   if(xpActive || hybridActive)
-    xp->applyPhysicalDelta(renderedPose.data(),renderedPose.size());
+    xp->applyPhysicalDelta(a.renderedPose.data(),a.renderedPose.size());
   pushBodyPose();
   return true;
   }
@@ -166,17 +167,18 @@ bool MdlVisual::setPhysicalPose(const std::vector<Matrix4x4>& physical,
 bool MdlVisual::clearPhysicalPose() {
   if(auto* xp = xsomaPose())
     xp->clearPhysicalDelta();
-  if(renderedPose.empty())
+  if(!aux || aux->renderedPose.empty())
     return false;
-  renderedPose.clear();
-  renderedMask.clear();
+  aux->renderedPose.clear();
+  aux->renderedMask.clear();
+  pruneAuxIfUnused();
   pushBodyPose();
   return true;
   }
 
 const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
-  if(bone<renderedPose.size())
-    return renderedPose[bone];
+  if(aux && bone<aux->renderedPose.size())
+    return aux->renderedPose[bone];
   if(const auto* xp = xsomaPose(); xp!=nullptr && (xp->isActive() || isHybridOverlayActive()) && bone<xp->shadowBoneCount())
     return xp->shadowBone(bone);
   return skInst->bone(bone);
@@ -187,7 +189,7 @@ void MdlVisual::pushBodyPose() {
     bodyPoseDirty = true;
     return;
     }
-  const Matrix4x4* source = renderedPose.empty() ? skInst->transform() : renderedPose.data();
+  const Matrix4x4* source = (!aux || aux->renderedPose.empty()) ? skInst->transform() : aux->renderedPose.data();
   if(bodyRig==nullptr) {
     view.setPose(pos,source);
     return;
@@ -544,7 +546,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
         in.reload = pose.animProgress(ws==WeaponState::CBow ? Archery::CBowReload : Archery::BowReload,npc.world().tickCount())>=0.f;
         in.holdOrigin = npc.archerStage()==Archer::Reloading;
         // the shot leaves along the arrow (the bolt) as it lies: in the crossbow it is in the left hand
-        in.slot   = ammunition.boneId;
+        in.slot   = aux ? aux->ammunition.boneId : size_t(-1);
         } else {
         in.dir  = World::bulletVelocity(from,aimAt());
         }
@@ -632,7 +634,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   const float arDraw = ar!=nullptr ? ar->draw() : 0.f;
   bd.draw   = std::max(0.f,arDraw - (arStage==Archer::Drawing || arStage==Archer::Held ?
                                      npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
-  bd.arrow  = !ammunition.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
+  bd.arrow  = aux && !aux->ammunition.isEmpty() && aux->ammunition.bone=="ZS_RIGHTHAND";
   bd.cant   = npc.aimCant();
   bd.kick   = ar!=nullptr ? ar->releaseKick() : 0.f;
   bd.settle = ar!=nullptr ? ar->releaseSettle() : 0.f;
@@ -999,7 +1001,7 @@ float MdlVisual::bowSpan() const {
 
 bool MdlVisual::arrowRay(Vec3& p, Vec3& d) const {
   // the arrow (the bolt) lies along -X of its slot, the nock at the string (graphics/mesh/aim)
-  size_t id = ammunition.boneId;
+  size_t id = aux ? aux->ammunition.boneId : size_t(-1);
   if(id==size_t(-1) && skeleton!=nullptr)
     id = skeleton->findNode("ZS_RIGHTHAND");
   if(id==size_t(-1) || id>=skInst->boneCount())
@@ -1013,7 +1015,7 @@ bool MdlVisual::arrowRay(Vec3& p, Vec3& d) const {
   }
 
 bool MdlVisual::aimAttachmentBounds(bool ammo, Matrix4x4& matrix, Vec3 (&bounds)[2]) const {
-  const auto* itemView = ammo ? ammunition.view.get() : bow.view.get();
+  const auto* itemView = ammo ? (aux ? aux->ammunition.view.get() : nullptr) : bow.view.get();
   if(itemView==nullptr)
     return false;
   const auto& mesh = itemView->view();
