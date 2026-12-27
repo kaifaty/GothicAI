@@ -2,6 +2,7 @@
 // every NPC of the world. The list must always equal a scan of npcArr. Headless, without Gothic II files.
 
 #include "commandline.h"
+#include "game/constants.h"
 #include "game/gamesession.h"
 #include "game/savegameheader.h"
 #include "game/serialize.h"
@@ -477,7 +478,7 @@ void testNearestBodyParityAndScaling(Gothic& gothic) {
   for(size_t i = 0; i < nearNpcs.size(); ++i) {
     nearNpcs[i]->setSensesRange((i % 3u) == 0u ? 450 : ((i % 3u) == 1u ? 900 : 1800));
     if((i % 7u) == 0u)
-      nearNpcs[i]->mutableHandle().guild = GIL_WOLF;
+      nearNpcs[i]->mutableHandle().guild = int32_t(GIL_WOLF);
     }
 
   // 1. 0 dead NPCs in world: hasDeadNpcs() == false, 0 candidate visits, 0 spatial builds.

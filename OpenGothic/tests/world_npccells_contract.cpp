@@ -3,6 +3,7 @@
 // updateNpcPolicies, and detectNpc scratch reuse (zero Gothic II assets, zero GPU/window).
 
 #include "commandline.h"
+#include "game/constants.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"
@@ -1277,7 +1278,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
   for(size_t i = 0; i < nearNpcs.size(); ++i) {
     Npc& n = *nearNpcs[i];
     if((i % 7u) == 0u)
-      n.mutableHandle().guild = GIL_WOLF; // hostile to humans & player
+      n.mutableHandle().guild = int32_t(GIL_WOLF); // hostile to humans & player
     else if((i % 11u) == 0u)
       n.setAttitude(ATT_HOSTILE); // human hostile to player
     n.setSensesRange(senseRanges[i % (sizeof(senseRanges) / sizeof(senseRanges[0]))]);
@@ -1288,7 +1289,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
     }
   for(size_t i = 0; i < rimNpcs.size(); ++i) {
     Npc& r = *rimNpcs[i];
-    r.mutableHandle().guild = GIL_WOLF; // hostile rim monster just outside 3000 cm
+    r.mutableHandle().guild = int32_t(GIL_WOLF); // hostile rim monster just outside 3000 cm
     r.setSensesRange(2000);
     if(i < 4u)
       killNpc(r); // dead rim NPC outside npcNear
@@ -1382,10 +1383,10 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
     Npc* bodyA     = nearNpcs[3];
     Npc* bodyB     = nearNpcs[210];
     CHECK(foeA != nullptr && foeB != nullptr && foeC != nullptr);
-    foeA->mutableHandle().guild = GIL_WOLF;
-    foeB->mutableHandle().guild = GIL_WOLF;
-    foeC->mutableHandle().guild = GIL_WOLF;
-    probeSelf->mutableHandle().guild = GIL_NONE;
+    foeA->mutableHandle().guild = int32_t(GIL_WOLF);
+    foeB->mutableHandle().guild = int32_t(GIL_WOLF);
+    foeC->mutableHandle().guild = int32_t(GIL_WOLF);
+    probeSelf->mutableHandle().guild = int32_t(GIL_NONE);
     probeSelf->setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR | SensesBit::SENSE_SMELL));
     WorldNpcCellsContract::setNearestEnemyPtr(*probeSelf, nullptr);
 
@@ -1457,12 +1458,12 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
     Npc* obs  = nearNpcs[101];
     Npc* foe  = nearNpcs[21];
     Npc* body = nearNpcs[77];
-    obs->mutableHandle().guild = GIL_NONE;
+    obs->mutableHandle().guild = int32_t(GIL_NONE);
     obs->setSensesRange(1000);
     obs->setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR | SensesBit::SENSE_SMELL));
     obs->setPosition(Tempest::Vec3{1000.f, 50.f, 1000.f});
     obs->updateTransform();
-    foe->mutableHandle().guild = GIL_WOLF;
+    foe->mutableHandle().guild = int32_t(GIL_WOLF);
     foe->setPosition(Tempest::Vec3{1200.f, 50.f, 1000.f});
     foe->updateTransform();
     body->setPosition(Tempest::Vec3{1150.f, 50.f, 1000.f});
@@ -1515,7 +1516,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
     Npc* keptBody = rimNpcs[11];
     Npc* rimPlain = rimNpcs[12];
     keptFoe->clearState(true);
-    keptFoe->mutableHandle().guild = GIL_WOLF;
+    keptFoe->mutableHandle().guild = int32_t(GIL_WOLF);
     keptFoe->setPosition(Tempest::Vec3{3060.f, 50.f, 0.f}); // kept in npcNear outside 3000 rim
     keptFoe->updateTransform();
 
@@ -1524,12 +1525,12 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
     keptBody->updateTransform();
 
     rimPlain->clearState(true);
-    rimPlain->mutableHandle().guild = GIL_WOLF;
+    rimPlain->mutableHandle().guild = int32_t(GIL_WOLF);
     rimPlain->setPosition(Tempest::Vec3{3040.f, 50.f, 0.f}); // closer to observer, but NOT in npcNear!
     rimPlain->updateTransform();
 
     Npc* observer = nearNpcs[103];
-    observer->mutableHandle().guild = GIL_NONE;
+    observer->mutableHandle().guild = int32_t(GIL_NONE);
     observer->setSensesRange(2500);
     observer->setPosition(Tempest::Vec3{2950.f, 50.f, 0.f}); // inside 3000 rim, >=250 cm from crowd
     observer->updateTransform();
@@ -1699,7 +1700,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
       for(size_t i = 0; i < crowd.size(); ++i) {
         crowd[i]->setSensesRange(450);
         if((i % 10u) == 0u)
-          crowd[i]->mutableHandle().guild = GIL_WOLF;
+          crowd[i]->mutableHandle().guild = int32_t(GIL_WOLF);
         }
       for(size_t i = 0; i < 4u && i < crowd.size(); ++i)
         killNpc(*crowd[i * 37u % crowd.size()]);
@@ -1769,7 +1770,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
         actors[i]->setPerceptionEnable(PERC_ASSESSBODY,  fnAssessBody.ptr);
         WorldNpcCellsContract::setPerceptionNextTime(*actors[i], 0);
         if((i % 8u) == 0u)
-          actors[i]->mutableHandle().guild = GIL_WOLF;
+          actors[i]->mutableHandle().guild = int32_t(GIL_WOLF);
         }
       for(size_t i : {size_t(3), size_t(45), size_t(120)})
         killNpc(*actors[i]);
@@ -1839,7 +1840,7 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
       for(size_t i = 0; i < crowd.size(); ++i) {
         crowd[i]->setSensesRange(600);
         if((i % 9u) == 0u)
-          crowd[i]->mutableHandle().guild = GIL_WOLF;
+          crowd[i]->mutableHandle().guild = int32_t(GIL_WOLF);
         }
       for(size_t i = 0; i < 4u; ++i)
         killNpc(*crowd[(i * 137u) % crowd.size()]);
