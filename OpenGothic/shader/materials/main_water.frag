@@ -293,12 +293,13 @@ void mainWater(vec4 t) {
     surfNormal = wx.normal;
     }
 
-#if !defined(WATER_SURFACE)
-  if(gl_FrontFacing) {
-    // BROKEN: water mesh is two sided
-    surfNormal = -surfNormal;
-    }
+#if defined(WATER_SURFACE)
+  const bool fromBelow = dot(shInp.pos-scene.camPos, shInp.normal) > 0.0;
+#else
+  const bool fromBelow = gl_FrontFacing; // BROKEN: water mesh is two sided
 #endif
+  if(fromBelow)
+    surfNormal = -surfNormal;
 
   const bool  shoreOn = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
   const bool  wfOn    = ((scene.viewFlags2 & VF2_WATERFALLS)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0) && (waterId == 0u);
