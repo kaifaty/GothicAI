@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Fixed-step server command dispatch | Use the default client session | `common/game/gamesession.cpp` | `check-standalone-game` | [Server sessions](../architecture.md#fixed-step-rpg-server-sessions) |
 | Per-controller ownership of NPC bodies | Leave additional slots unassigned | `common/world/world.cpp`, `common/game/gamesession.cpp` | `check-world-npcid`, `check-standalone-game`, `teleport-streaming` | [Controller ownership](../architecture.md#controller-ownership-in-rpg-sessions) |
 | Game text in UTF-8, entering composite characters and editing graphemic boundaries | no | `common/utils/utf8.h`, `common/utils/codepage.h`, `common/utils/gthfont.cpp`, Tempest | `gothic-standalone-game-contract`, `gothic-modkit-phase4-contract` | [Device and inspection](../../reports/engine/2026-12-05-utf8.md) |
 | Reception of frames "hand movement" on local UDP `127.0.0.1:47821`: v1 format, history on each hand, losses on `seq`, transfer of sender’s hours to game hours; there is no consumer before the 2 step | flag of the game `--no-hand-motion` or `OPENGOTHIC_HAND_MOTION=0`; port - `OPENGOTHIC_HAND_MOTION_PORT`, magazine — `OPENGOTHIC_HAND_MOTION_LOG=1` | `common/input/handmotion.*`, format — `common/input/handmotionframe.h`; hold `MainWindow` | goal `gothic-hand-motion-test` | [hand-motion.md](../hand-motion.md) |

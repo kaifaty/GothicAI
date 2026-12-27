@@ -353,6 +353,107 @@ void testSolarClock(Gothic& gothic) {
   CHECK(!gothic.isInGameAndAlive() && !gothic.world() && !gothic.camera());
   }
 
+void testServerSession(Gothic& gothic) {
+  const auto server = GameSession::Mode::Server;
+  auto checkHeadless = [](GameSession& session) {
+    CHECK(!session.player());
+    CHECK(!session.tryCamera());
+    CHECK(!session.view());
+    CHECK(!session.hasAudioDevice());
+    };
+  Tempest::Vec3 referencePos = {};
+  int64_t referenceTime = 0;
+  for(unsigned fps : {60u, 30u, 120u}) {
+    auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules(), server);
+    checkHeadless(*session);
+    auto* world = session->world();
+    const auto symbol = session->rules()->findSymbolIndex("PC_HERO");
+    CHECK(symbol != size_t(-1));
+    if(symbol == size_t(-1))
+      return;
+
+    // Spawn a regular NPC above the meadow on the first committed step.
+    Npc* npc = nullptr;
+    const auto start = session->tickCount();
+    unsigned commands = 0;
+    auto dispatch = [&] {
+      CHECK(session->tickCount() == start + 16 * commands);
+      if(++commands == 1)
+        npc = world->addNpc(symbol, Tempest::Vec3{0.f, 160.f, 0.f});
+      };
+    unsigned steps = 0;
+    unsigned previous = 0;
+    for(unsigned frame = 1; frame <= 2 * fps; ++frame) {
+      const auto now = frame * 1000 / fps;
+      steps += session->advanceServer(now - previous, dispatch);
+      CHECK(steps == now / 16);
+      CHECK(commands == steps);
+      previous = now;
+      }
+    CHECK(session->tickCount() == start + 2000);
+    CHECK(world->npcSimTierStats().fullNpcTicks > 0);
+    CHECK(npc != nullptr);
+    if(!npc)
+      return;
+    CHECK(!world->assignPlayer(PlayerId::Local, *npc));
+    checkHeadless(*session);
+    const auto pos = npc->position();
+    CHECK(pos.y > -100.f && pos.y < 100.f);
+    if(fps == 60) {
+      referencePos = pos;
+      referenceTime = session->time().toInt();
+      }
+    else {
+      CHECK(session->time().toInt() == referenceTime);
+      CHECK(std::hypot(pos.x - referencePos.x, pos.y - referencePos.y, pos.z - referencePos.z) < 0.01f);
+      continue;
+      }
+
+    const auto id = npc->entityId();
+    CHECK(id.valid());
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize out(writer);
+      Tempest::Pixmap emptyThumb;
+      session->save(out, "Server", emptyThumb);
+    }
+    session.reset();
+    Tempest::MemReader reader(bytes);
+    Serialize in(reader);
+    GameSession loaded(in, gothic.createStandaloneRules(), server);
+    checkHeadless(loaded);
+    CHECK(loaded.tickCount() == start + 2000);
+    CHECK(loaded.time().toInt() == referenceTime);
+    auto* restored = loaded.world()->findNpcByEntityId(id);
+    CHECK(restored != nullptr);
+    if(restored) {
+      const auto p = restored->position();
+      CHECK(std::hypot(p.x - pos.x, p.y - pos.y, p.z - pos.z) < 0.01f);
+      }
+    // A stalled host drops excess whole steps and keeps the fractional remainder.
+    CHECK(loaded.advanceServer(1000, {}) == 4);
+    CHECK(loaded.advanceServer(0, {}) == 0);
+    CHECK(loaded.advanceServer(8, {}) == 1);
+    CHECK(loaded.tickCount() == start + 2080);
+
+    // The damage callback selects the sender and disables itself without a local hero.
+    if(restored) {
+      auto* sender = loaded.world()->addNpc(restored->instanceSymbol(), restored->position() + Tempest::Vec3{150.f, 0.f, 0.f});
+      const auto callback = loaded.rules()->findFunction("B_STOPMAGICFLEE");
+      CHECK(sender && callback.isValid());
+      if(!sender || !callback.isValid())
+        return;
+      restored->setSensesRange(500);
+      restored->setPerceptionEnable(PERC_ASSESSDAMAGE, callback.ptr);
+      loaded.world()->sendPassivePerc(*sender, *sender, PERC_ASSESSDAMAGE);
+      CHECK(restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() != sender);
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(!restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() == sender);
+      }
+    }
+  }
+
 void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {
   const std::string gameArg = tmpGameDir.string();
   const std::string coreArg = (repoRoot / "assets" / "engine-core").string();
@@ -380,6 +481,8 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
 
   if(solar)
     return testSolarClock(gothic);
+
+  testServerSession(gothic);
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());

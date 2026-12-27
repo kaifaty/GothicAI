@@ -56,7 +56,7 @@ const std::vector<ItmFlags>& Gothic::inventoryCategoryOrder() const {
   }
 
 Camera* Gothic::sessionCamera(GameSession& session) {
-  return &session.camera();
+  return session.tryCamera();
   }
 
 const WorldRegions* Gothic::sessionRegions(GameSession& session) {
