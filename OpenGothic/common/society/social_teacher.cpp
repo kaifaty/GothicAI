@@ -132,7 +132,8 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       }
     case SocialAction::TradeSellGoods: {
       const double needGold = ss.gold[npc]<20 ? 0.45 : ss.goodsStock[npc]>=2 ? 0.24 : 0.02;
-      return needGold + 0.05*double(greed) + 0.04*double(ss.goodsStock[npc]) - repPen - walkPen;
+      const double perishable = sim.world->config.social.strictEconomy && o.payloadSlot==0 ? 0.35 : 0.0;
+      return needGold + perishable + 0.05*double(greed) + 0.04*double(ss.goodsStock[npc]) - repPen - walkPen;
       }
     case SocialAction::HelpShareFood:
     case SocialAction::HelpGiveCoin: {
@@ -314,6 +315,7 @@ void sizeSocialGuest(Sim& sim, uint32_t slot) {
   ss.gold.resize(newN,sim.world->config.social.startGold);
   ss.foodStock.resize(newN,sim.world->config.social.startFood);
   ss.goodsStock.resize(newN,0);
+  ss.foodCargo.resize(newN,0);
   ss.mood.resize(newN,0);
   ss.safety.resize(newN,SafetyMax);
   ss.lastActions.resize(newN,{0,0,0});

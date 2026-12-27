@@ -50,6 +50,23 @@ class FlowReport {
       {"help_food_out",&F::helpFoodOut},
       {"theft_food_in",&F::theftFoodIn},
       {"theft_food_out",&F::theftFoodOut},
+      {"harvested",&F::harvested},
+      {"cargo_spoiled",&F::cargoSpoiled},
+      {"cargo_sold",&F::cargoSold},
+      {"tools_received",&F::toolsReceived},
+      {"freight",&F::freight},
+      {"planned_delivery_sec",&F::deliverySec},
+      {"supply_full",&F::supplyFull},
+      {"supply_slow",&F::supplySlow},
+      {"route_missing",&F::routeMissing},
+      {"route_far",&F::routeFar},
+      {"wider_offers",&F::widerOffers},
+      {"delivery_rejected",&F::deliveryRejected},
+      {"forage_taken",&F::forageTaken},
+      {"forage_eaten",&F::forageEaten},
+      {"forage_partial_sec",&F::foragePartialSec},
+      {"forage_empty",&F::forageEmpty},
+      {"forage_skipped",&F::forageSkipped},
       {"goods_made",&F::goodsMade},
       {"goods_sold",&F::goodsSold},
       {"goods_worn",&F::goodsWorn},
@@ -78,9 +95,9 @@ class FlowReport {
     };
 
   struct Stocks {
-    int64_t gold, food, goods, shop;
+    int64_t gold, food, goods, cargo, shop;
     Stocks(const SocialState& s, uint32_t i)
-      : gold(s.gold[i]), food(s.foodStock[i]), goods(s.goodsStock[i]),
+      : gold(s.gold[i]), food(s.foodStock[i]), goods(s.goodsStock[i]), cargo(s.foodCargo[i]),
         shop(s.merchantFood.count(i) ? s.merchantFood.at(i) : 0) {}
     };
 
@@ -186,6 +203,7 @@ class FlowReport {
           const auto& before = opening[i];
           const Stocks now(sim.s.social,i);
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
+             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);

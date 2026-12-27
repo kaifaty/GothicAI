@@ -910,10 +910,11 @@ void readSocial(Config& c, const Value& doc) {
     return;
   const auto& v = member(doc,"social");
   onlyKeys(v,{"note","enabled","strict_economy","equal_simulation","paired_social_only","start_gold","start_food",
+              "forage_capacity","forage_regen_hours",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
               "steal_cooldown_hours","gossip_ttl_days","major_ttl_days","merchant_refuse_aff",
-              "merchant_target_food","merchant_ids","innkeeper_ids","production_states","food_states",
+              "merchant_target_food","merchant_ids","innkeeper_ids","production_states","food_states","harvest_states",
               "guild_roles","talk_state","meal_state","off_duty_state"},"social");
   auto& s = c.social;
   const auto patterns = [&](const char* key, std::vector<std::string>& out) {
@@ -927,6 +928,8 @@ void readSocial(Config& c, const Value& doc) {
   patterns("innkeeper_ids",s.innkeeperIds);
   patterns("production_states",s.productionStates);
   patterns("food_states",s.foodStates);
+  std::vector<std::string> harvest;
+  patterns("harvest_states",harvest);
   if(v.HasMember("off_duty_state")) {
     s.offDutyState = str(v,"off_duty_state");
     const auto it = std::find(c.states.name.begin(),c.states.name.end(),s.offDutyState);
@@ -966,12 +969,16 @@ void readSocial(Config& c, const Value& doc) {
   optBool("enabled",s.enabled);
   need(!s.enabled || (c.decisions.loaded && c.decisions.menu>=2),"social decisions need at least two menu slots");
   optBool("strict_economy",s.strictEconomy);
+  if(s.strictEconomy && v.HasMember("harvest_states"))
+    s.foodStates = std::move(harvest);
   need(!s.strictEconomy || s.enabled,"strict_economy requires social.enabled");
   optBool("equal_simulation",s.equalSimulation);
   optBool("paired_social_only",s.pairedSocialOnly);
   int64_t tmp = 0;
   if(v.HasMember("start_gold"))        { optInt("start_gold",tmp,0,100000); s.startGold = int32_t(tmp); }
   if(v.HasMember("start_food"))        { optInt("start_food",tmp,0,16); s.startFood = uint8_t(tmp); }
+  if(v.HasMember("forage_capacity"))   { optInt("forage_capacity",tmp,1,255); s.forageCapacity = uint8_t(tmp); }
+  if(v.HasMember("forage_regen_hours")){ optInt("forage_regen_hours",tmp,1,8760); s.forageRegenSec = tmp*3600; }
   if(v.HasMember("base_meal_price"))   { optInt("base_meal_price",tmp,1,1000); s.baseMealPrice = int32_t(tmp); }
   if(v.HasMember("base_food_price"))   { optInt("base_food_price",tmp,1,1000); s.baseFoodPrice = int32_t(tmp); }
   if(v.HasMember("base_goods_price"))  { optInt("base_goods_price",tmp,1,1000); s.baseGoodsPrice = int32_t(tmp); }
@@ -986,7 +993,7 @@ void readSocial(Config& c, const Value& doc) {
   if(v.HasMember("gossip_ttl_days"))   { optInt("gossip_ttl_days",tmp,1,60); s.gossipTtlDays = int32_t(tmp); }
   if(v.HasMember("major_ttl_days"))    { optInt("major_ttl_days",tmp,1,365); s.majorTtlDays = int32_t(tmp); }
   if(v.HasMember("merchant_refuse_aff")) { optInt("merchant_refuse_aff",tmp,-127,127); s.merchantRefuseAff = int8_t(tmp); }
-  if(v.HasMember("merchant_target_food")) { optInt("merchant_target_food",tmp,1,1000); s.merchantTargetFood = int32_t(tmp); }
+  if(v.HasMember("merchant_target_food")) { optInt("merchant_target_food",tmp,s.strictEconomy ? 2 : 1,1000); s.merchantTargetFood = int32_t(tmp); }
   }
 
 void buildSocialIndices(World& w) {
