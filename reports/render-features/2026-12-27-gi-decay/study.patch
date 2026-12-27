@@ -1,0 +1,171 @@
+diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+index 9eaafd1b8..d34865cd8 100644
+--- a/OpenGothic/common/graphics/renderer.cpp
++++ b/OpenGothic/common/graphics/renderer.cpp
+@@ -1,4 +1,7 @@
+ #include "renderer.h"
++#include "lightgroup.h"
++extern LightGroup::Light* testLamp;
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1035,6 +1038,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
++  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{directShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawLights(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+   drawSky(cmd, wview);
+@@ -1546,6 +1556,10 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
++    directShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1554,6 +1568,25 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
++    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
++    const auto file = std::string("linear-")+std::to_string(++id)+".rgba16f";
++    std::ofstream out(file,std::ios::binary);
++    out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++    Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
++    if(!settings.pathTraceEnabled) {
++      auto direct = device.readPixels(directShot);
++      std::ofstream d("direct-"+std::to_string(id)+".rgba16f",std::ios::binary);
++      d.write(reinterpret_cast<const char*>(direct.data()),direct.dataSize());
++      Log::i("lamp: shot ",id," frame ",gi.frame);
++      if(testLamp!=nullptr && std::getenv("LAMP_EVENTS")!=nullptr) {
++        if(id==1) testLamp->setPosition(115.f,150.f,135.f);
++        if(id==2) testLamp->setEnabled(false);
++        }
++      }
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+index 6067fdcd6..2878300e9 100644
+--- a/OpenGothic/common/graphics/renderer.h
++++ b/OpenGothic/common/graphics/renderer.h
+@@ -441,6 +441,7 @@ class Renderer final {
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot, directShot;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+diff --git a/OpenGothic/common/graphics/renderer_gi.cpp b/OpenGothic/common/graphics/renderer_gi.cpp
+index 08d274307..5ca90f808 100644
+--- a/OpenGothic/common/graphics/renderer_gi.cpp
++++ b/OpenGothic/common/graphics/renderer_gi.cpp
+@@ -619,6 +619,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+     uint32_t maxRequests;
+     uint32_t activeDispatch;
+     uint32_t maxProbes;
++    uint32_t study;
+     } push = {};
+   push.alpha          = GiOpt::computeBlendAlpha(dt, giTau);
+   push.frameId        = gi.frame++;
+@@ -628,6 +629,9 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+   push.maxRequests    = giMaxRequests;
+   push.activeDispatch = useActiveDispatch ? 1u : 0u;
+   push.maxProbes      = gi.maxProbes;
++  if(const char* mode=std::getenv("GI_STUDY")) push.study=uint32_t(std::atoi(mode));
++  if(push.study==3) push.alpha=1.f;
++  if(push.study==4) push.relitPeriod=1;
+
+   struct PushHash {
+     uint32_t frameId;
+diff --git a/OpenGothic/common/world/scenecomponents.cpp b/OpenGothic/common/world/scenecomponents.cpp
+index b1de407e8..1c6b51ce1 100644
+--- a/OpenGothic/common/world/scenecomponents.cpp
++++ b/OpenGothic/common/world/scenecomponents.cpp
+@@ -34,6 +34,8 @@
+
+ using namespace Tempest;
+
++LightGroup::Light* testLamp = nullptr;
++
+ namespace {
+ using namespace WorldEntities;
+
+@@ -323,6 +325,8 @@ void SceneComponents::place(const WorldEntities::Component& component,const Matr
+     const auto* extra=dynamic_cast<const WorldEntities::LampExtra*>(source);
+     const auto p=extra && source->lamp ? *source->lamp : preset(*spec);
+     auto& light=e.handle.emplace<LightGroup::Light>(world.addLight(p));
++    if(spec->name=="probe_lamp")
++      testLamp=&light;
+     static const WorldEntities::LampExtra defaults;
+     const auto& lamp=extra ? *extra : defaults;
+     e.offset={lamp.offsetCm[0],lamp.offsetCm[1],lamp.offsetCm[2]};
+diff --git a/OpenGothic/shader/lighting/pt/pathtrace.frag b/OpenGothic/shader/lighting/pt/pathtrace.frag
+index 7b50d34ba..83347ccb3 100644
+--- a/OpenGothic/shader/lighting/pt/pathtrace.frag
++++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+@@ -299,7 +299,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+     direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+ #endif
+
+-    //if(bounce==0)
++    if(bounce>0)
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
+diff --git a/OpenGothic/shader/lighting/rt/probe_lighting.comp b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+index 6bc6302fb..f06615df2 100644
+--- a/OpenGothic/shader/lighting/rt/probe_lighting.comp
++++ b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+@@ -47,6 +47,7 @@ layout(push_constant, std140) uniform Push {
+   uint  maxRequests; // requests per frame
+   uint  activeDispatch;
+   uint  maxProbes;
++  uint  study;
+   };
+
+ layout(binding = 0, std140) readonly buffer UboScene { // ubo is broken on NVidia?
+@@ -464,7 +465,7 @@ vec3 bounce(vec3 pos, vec3 norm, uint probeId, uint sampleId, uint stamp, bool h
+   uint id = 0;
+   if(findProbe(pos, norm, stamp, probeId*samplesTotal + sampleId, id))
+     return probeReadIrradiance(probesLighting, id, norm);
+-  return readSelf(probeId, hasPrev, norm);
++  return study==5u ? vec3(0) : readSelf(probeId, hasPrev, norm);
+   }
+
+ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, uint sampleId, uint stamp, bool hasPrev) {
+@@ -475,7 +476,7 @@ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, ui
+   const bool  badbit = (bits & 0x2)!=0;
+
+   if(sky)
+-    return vec4(skyRadiance(rayOrigin, rayDirection), badbit ? 0 : 1);
++    return vec4(study==2u ? vec3(0) : skyRadiance(rayOrigin, rayDirection), badbit ? 0 : 1);
+
+   vec3 pos, norm;
+   const float rayT = readHit(uv, rayOrigin, rayDirection, pos, norm);
+@@ -508,7 +509,7 @@ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, ui
+   direct += localLight(sp, key) * (max(1.0, scene.exposure) / scene.exposure);
+
+   vec3 hit = albedo * direct * Fd_Lambert;
+-  hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
++  if(study!=1u) hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
+   return vec4(hit, 1);
+   }
+ #endif
