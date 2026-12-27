@@ -2219,37 +2219,42 @@ void testWayToAndWayPathParity(World& world) {
 // 8. #2704 Weighted / Non-Uniform wayTo Optimality, A* Admissibility & Scaling Suite.
 void testWayToWeightedAndAStar(World& world) {
   // 8a. Graph where unweighted hop-count BFS (baselineWayTo) returns a suboptimal path (2 hops, len 2004),
-  //     while Dijkstra/A* (wayTo) finds the true shortest weighted path (3 hops, len 100).
+  //     while Dijkstra/A* (wayTo) finds the true shortest weighted path (4 hops, len 100).
   {
     asset::WayNet net;
     auto a = makeAssetWp("A",   0.f, 0.f,    0.f);
     auto x = makeAssetWp("X",   0.f, 0.f, 1000.f);
-    auto b = makeAssetWp("B",  33.f, 0.f,    0.f);
-    auto c = makeAssetWp("C",  66.f, 0.f,    0.f);
+    auto b = makeAssetWp("B",  25.f, 0.f,    0.f);
+    auto c = makeAssetWp("C",  50.f, 0.f,    0.f);
+    auto d = makeAssetWp("D",  75.f, 0.f,    0.f);
     auto e = makeAssetWp("E", 100.f, 0.f,    0.f);
-    net.points = {a, x, b, c, e};
+    net.points = {a, x, b, c, d, e};
     net.edges.emplace_back(a, x); // 1000
     net.edges.emplace_back(x, e); // 1004 -> 2 hops, total 2004
-    net.edges.emplace_back(e, c); // 34
-    net.edges.emplace_back(c, b); // 33
-    net.edges.emplace_back(b, a); // 33   -> 3 hops, total 100
+    net.edges.emplace_back(e, d); // 25
+    net.edges.emplace_back(d, c); // 25
+    net.edges.emplace_back(c, b); // 25
+    net.edges.emplace_back(b, a); // 25   -> 4 hops, total 100
 
     WayMatrix m(world, net);
     m.buildIndex();
     const auto&     wps    = WayMatrixContract::wayPoints(m);
     const WayPoint* begPtr = &wps[0];
 
-    const WayPath basePath = WayMatrixContract::baselineWayTo(m, &begPtr, 1, wps[0].position(), wps[4]);
+    const WayPath basePath = WayMatrixContract::baselineWayTo(m, &begPtr, 1, wps[0].position(), wps[5]);
     const auto    baseSeq  = extractWayPathSeq(basePath);
-    CHECK(baseSeq.size() == 3); // [A, X, E] (BFS early-stopped on hop 2!)
+    CHECK(baseSeq.size() == 3); // [A, X, E] (BFS early-stopped on hop 2 before reaching B!)
 
-    const WayPath        optPath = m.wayTo(&begPtr, 1, wps[0].position(), wps[4]);
-    const RefWayToResult ref     = referenceWayToOracle(m, &begPtr, 1, wps[0].position(), wps[4]);
+    const WayPath        optPath = m.wayTo(&begPtr, 1, wps[0].position(), wps[5]);
+    const RefWayToResult ref     = referenceWayToOracle(m, &begPtr, 1, wps[0].position(), wps[5]);
     CHECK(ref.found && ref.pathEdgeCost == 100);
-    verifyWayPathOptimal(world, m, &begPtr, 1, wps[0].position(), wps[4], ref, optPath, "wayto_weighted_beats_bfs");
+    verifyWayPathOptimal(world, m, &begPtr, 1, wps[0].position(), wps[5], ref, optPath, "wayto_weighted_beats_bfs");
     const auto optSeq = extractWayPathSeq(optPath);
-    CHECK(optSeq.size() == 4);
-    CHECK(optSeq[0] == &wps[0] && optSeq[1] == &wps[2] && optSeq[2] == &wps[3] && optSeq[3] == &wps[4]);
+    CHECK(optSeq.size() == 5);
+    if(optSeq.size() == 5) {
+      CHECK(optSeq[0] == &wps[0] && optSeq[1] == &wps[2] && optSeq[2] == &wps[3] &&
+            optSeq[3] == &wps[4] && optSeq[4] == &wps[5]);
+      }
   }
 
   // 8b. Fractional-length collinear edges proving wayHeuristicScale preserves A* admissibility.
