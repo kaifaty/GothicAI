@@ -993,6 +993,16 @@ endif()
   add_custom_target(check-melee-shadow
     COMMAND $<TARGET_FILE:gothic-melee-shadow-contract>
     DEPENDS gothic-melee-shadow-contract USES_TERMINAL)
+  # Lazy-boxed CollisionBody::DynamicsAux, debugLabel & lastTransform contract (footprint, 0-alloc static ops, buoyancy, noise, item-wake & concurrency); platform layer, CPU only.
+  add_executable(gothic-collisionbody-lazy-contract EXCLUDE_FROM_ALL tests/collisionbody_lazy_contract.cpp)
+  target_link_libraries(gothic-collisionbody-lazy-contract PRIVATE engine-platform)
+  target_include_directories(gothic-collisionbody-lazy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-collisionbody-lazy-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-collisionbody-lazy
+    COMMAND $<TARGET_FILE:gothic-collisionbody-lazy-contract>
+    DEPENDS gothic-collisionbody-lazy-contract USES_TERMINAL)
   add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
   target_link_libraries(gothic-cloth-contract PRIVATE OpenGothic AiBridge gothic-base-import)
   add_executable(gothic-clothgeometry-contract EXCLUDE_FROM_ALL

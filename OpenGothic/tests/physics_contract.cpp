@@ -28,6 +28,9 @@
 #include <utility>
 #include <vector>
 
+static_assert(sizeof(CollisionWorld::CollisionBody) <= 176,
+              "CollisionWorld::CollisionBody must stay <= 176 bytes");
+
 using namespace PhysicsContract;
 
 namespace {

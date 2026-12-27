@@ -153,6 +153,43 @@ namespace CollisionWorldInternal {
 
 using namespace CollisionWorldInternal;
 
+struct CollisionWorld::CollisionBody::LastTransform {
+  JPH::Vec3 position = JPH::Vec3::sZero();
+  JPH::Quat rotation = JPH::Quat::sIdentity();
+  };
+
+struct CollisionWorld::CollisionBody::DynamicsAux {
+  DynamicsAux() { allocCount.fetch_add(1, std::memory_order_relaxed); }
+
+  inline static std::atomic<uint64_t> allocCount{0};
+
+  std::unique_ptr<Support> riding;
+  JPH::ShapeRefC           buoyancyBaseShape;
+  JPH::ShapeRefC           buoyancyShape;
+  Tempest::Matrix4x4       itemRestTransform = {};
+  std::string              noiseWhat = "item";
+  std::string              traceCause;
+  Npc*                     (*noiseCulpritResolver)(const CollisionBody&,uint64_t) = nullptr;
+  std::weak_ptr<void>      noiseCulprit;
+  uint64_t                 noiseCulpritUntilStep = 0;
+  uint64_t                 nextNoiseStep = 0;
+  uint64_t                 nextSplashStep = 0;
+  uint64_t                 itemWakeUntilStep = 0;
+  size_t                   rigidSlot = size_t(-1);
+  size_t                   subRigidSlot = size_t(-1);
+  float                    buoyancyFraction = 0.f;
+  float                    waterRestTime = 0.f;
+  float                    waterY = 0.f;
+  ItemMaterial             noiseMaterial = MAT_WOOD;
+  bool                     waterInitialized = false;
+  bool                     inWater = false;
+  bool                     waterSleepDisabled = false;
+  bool                     waterPreserveSleep = false;
+  bool                     itemRecovered = false;
+  bool                     itemRestValid = false;
+  bool                     itemSyncedSleeping = false;
+  };
+
 struct CollisionWorld::BuoyancyBody {
   JPH::BodyID id;
   const JPH::Shape* shape;
@@ -702,5 +739,23 @@ struct MeleeShadowContractAccess final {
     }
   static void stepShadowBlades(CollisionWorld& world, float fraction, bool bodiesLocked = false) {
     world.stepShadowBlades(fraction, bodiesLocked);
+    }
+  };
+
+struct CollisionBodyLazyContractAccess final {
+  static bool hasDynamicsAux(const CollisionWorld::CollisionBody& b) {
+    return b.aux!=nullptr;
+    }
+  static bool hasDebugLabel(const CollisionWorld::CollisionBody& b) {
+    return b.debugLabel!=nullptr;
+    }
+  static bool hasLastTransform(const CollisionWorld::CollisionBody& b) {
+    return b.lastTransform!=nullptr;
+    }
+  static uint64_t dynamicsAuxAllocations() {
+    return CollisionWorld::CollisionBody::DynamicsAux::allocCount.load(std::memory_order_relaxed);
+    }
+  static size_t dynamicsAuxSize() {
+    return sizeof(CollisionWorld::CollisionBody::DynamicsAux);
     }
   };
