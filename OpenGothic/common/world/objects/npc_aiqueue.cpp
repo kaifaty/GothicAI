@@ -296,7 +296,7 @@ void Npc::aiActionGoToPoint(AiQueue& queue, AiQueue::AiAction& act) {
           // A return behind the remaining commands also survives a save during an external walk.
           if(act.activity && activityEvents.activity->point->form==ActivityDefinitions::PointActivity::Form::Guard &&
              aiQueue.hasMovement()) {
-            if(const auto* row=NpcEngineCalls::resolveWaypoint(owner,*this,hnpc->wp))
+            if(const auto* row=NpcEngineCalls::resolveWaypoint(owner,*this,waypointName()))
               pushActivityCommand(AiQueue::aiGoToPoint(*row));
             }
           }
@@ -689,10 +689,10 @@ void Npc::aiActionDialogAndState(AiQueue& queue, AiQueue::AiAction& act) {
       break;
     case AI_SetNpcsToState: {
       const int32_t r = act.i0*act.i0;
-      owner.detectNpc(position(),float(hnpc->senses_range),[&act,this,r](Npc& other) {
+      owner.detectNpc(position(),float(sensesRange()),[&act,this,r](Npc& other) {
         if(&other==this || other.isDead() || qDistTo(other)>float(r))
           return;
-        other.aiPush(AiQueue::aiStartState(act.func,1,other.currentOther,other.currentVictim,other.hnpc->wp));
+        other.aiPush(AiQueue::aiStartState(act.func,1,other.currentOther,other.currentVictim,other.waypointName()));
         });
       break;
       }

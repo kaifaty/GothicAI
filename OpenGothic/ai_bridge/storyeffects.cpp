@@ -291,7 +291,7 @@ void StoryEffect::run(IStoryScriptHost& script, Npc& npc, Npc& player, std::stri
       }
     auto result = call("B_GETCURRENTABSOLUTIONLEVEL",{&npc});
     if(result.ok) {
-      auto& aiv = npc.handlePtr()->aivar;
+      auto& aiv = npc.mutableHandle().aivar;
       aiv[size_t(*crime)] = count;
       aiv[size_t(*when)]  = day;
       aiv[size_t(*stamp)] = result.returned.i;

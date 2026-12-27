@@ -76,8 +76,9 @@ Npc* bodyImpactActor(World& world,std::string_view symbol,const Vec3& position) 
   auto* npc=world.addNpc(world.rules().findSymbolIndex(symbol),position);
   if(!npc) {arenaAbort("body impact actor insertion failed");return nullptr;}
   npc->clearAiQueue();npc->clearState(false);npc->setExternalControl(true);npc->clearGoTo();npc->clearSpeed();
-  npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)&~uint32_t(NpcFlag::IMMORTAL));
-  npc->handle().attribute[ATR_HITPOINTS]=npc->handle().attribute[ATR_HITPOINTSMAX]=50000;
+  auto& h = npc->mutableHandle();
+  h.flags=NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
+  h.attribute[ATR_HITPOINTS]=h.attribute[ATR_HITPOINTSMAX]=50000;
   npc->setDirection(Vec3(0,0,-1));npc->updateTransform();
   return npc;
   }
@@ -122,7 +123,7 @@ void bodyImpactSetup(BodyImpact& state,const BodyImpactContext& context,World& w
     if(!npc.isMeleeKnockedDown() || !npc.ragdollBody() || npc.isDown()) {
       arenaAbort("body impact preparation did not create a living posture knockdown");return;
       }
-    npc.handle().attribute[ATR_HITPOINTS]=50000;
+    npc.mutableHandle().attribute[ATR_HITPOINTS]=50000;
     }
   if(!npc.ragdollBody()) {arenaAbort("body impact preparation has no native ragdoll");return;}
   if(paired) {
@@ -169,8 +170,8 @@ void bodyImpactLaunch(BodyImpact& state,World& world,Npc& player) {
     part.linearVelocity=part.linearVelocityMeters=part.angularVelocity={};part.sleeping=false;
     }
   if(!const_cast<Ragdoll*>(npc->ragdollBody())->restore(saved)) {arenaAbort("body impact launch cannot reset native velocities");return;}
-  if(state.mode=="immortal")npc->handle().flags=NpcFlag(uint32_t(npc->handle().flags)|uint32_t(NpcFlag::IMMORTAL));
-  if(state.mode=="fatal" || paired)npc->handle().attribute[ATR_HITPOINTS]=20;
+  if(state.mode=="immortal")npc->mutableHandle().flags=NpcFlag(uint32_t(npc->handle().flags)|uint32_t(NpcFlag::IMMORTAL));
+  if(state.mode=="fatal" || paired)npc->mutableHandle().attribute[ATR_HITPOINTS]=20;
   state.hpBefore=npc->attribute(ATR_HITPOINTS);state.animatedBefore=state.animated ? state.animated->attribute(ATR_HITPOINTS) : 0;
   state.damage=state.capsuleDamage=0;state.impacts=state.deeds=state.murders=state.defeats=0;
   state.maximumSpeed=0;state.started=world.tickCount();state.tracing=true;

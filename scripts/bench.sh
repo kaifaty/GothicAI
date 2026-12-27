@@ -544,6 +544,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import signal
 
 out, run = map(Path, sys.argv[1:3])
 timeout, progress, stall = map(int, sys.argv[3:6])
@@ -556,6 +557,13 @@ activity = {}
 complete = False
 reason = ''
 log_tail = ''
+def yield_gpu():
+    # Exit 75 also covers unrelated failures. Identify this attempt explicitly.
+    marker = os.environ.get('GQ_GPU_YIELD_FILE')
+    if marker:
+        Path(marker).touch(exist_ok=False)
+    raise SystemExit(75)
+
 guarded = os.environ.get('RYZEN_HOST') == 'dev-ubuntu' and os.environ['BENCH_RUN_MODE'] == 'offscreen'
 if guarded:
     sys.path.insert(0, sys.argv[6])
@@ -563,7 +571,7 @@ if guarded:
     reason = gpu_busy_reason(starting=True)
     if reason:
         print(f'bench: {reason}', file=sys.stderr)
-        raise SystemExit(75)
+        yield_gpu()
 with (out / 'game.log').open('w') as log:
     log.write(f"[bench] run mode: {os.environ['BENCH_RUN_MODE']}\n")
     log.flush()
@@ -582,10 +590,13 @@ with (out / 'game.log').open('w') as log:
             if guarded:
                 busy = gpu_busy_reason(starting=False)
                 if busy:
-                    print(f'bench: yielding GPU: {busy}', file=sys.stderr, flush=True)
-                    game.kill()
-                    game.wait()
-                    raise SystemExit(75)
+                    # The game can finish while nvidia-smi is sampling.
+                    if game.poll() is None:
+                        game.kill()
+                        if game.wait() == -signal.SIGKILL:
+                            print(f'bench: yielding GPU: {busy}', file=sys.stderr, flush=True)
+                            yield_gpu()
+                    continue  # Read the final log and preserve the actual result.
             if not complete:
                 changed = {}
                 for directory, _, files in os.walk(out):

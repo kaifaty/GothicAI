@@ -25,7 +25,7 @@ class PhysicsHost {
     virtual PhysicalSpell physicalSpell(int32_t spellId) const = 0;
 
     // The script instance owns the handle; resolve its live NPC only at the call site.
-    virtual std::weak_ptr<void> npcHandle(const Npc& npc) const = 0;
+    virtual std::weak_ptr<void> npcHandle(Npc& npc) const = 0;
     virtual Npc* resolveNpc(const std::shared_ptr<void>& handle) const = 0;
     virtual std::string npcTraceName(const Npc& npc) const = 0;
     virtual std::string_view npcSymbolName(const Npc* npc) const = 0;

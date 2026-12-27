@@ -80,13 +80,15 @@ void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool 
 
   if(!fromFarFight)
     wakeSociety();
-  hnpc->attribute[a]+=val;
-  if(hnpc->attribute[a]<0)
-    hnpc->attribute[a]=0;
-  if(a==ATR_HITPOINTS && hnpc->attribute[a]>hnpc->attribute[ATR_HITPOINTSMAX])
-    hnpc->attribute[a] = hnpc->attribute[ATR_HITPOINTSMAX];
-  if(a==ATR_MANA && hnpc->attribute[a]>hnpc->attribute[ATR_MANAMAX])
-    hnpc->attribute[a] = hnpc->attribute[ATR_MANAMAX];
+  int32_t nextVal = hnpc->attribute[a] + val;
+  if(nextVal<0)
+    nextVal=0;
+  if(a==ATR_HITPOINTS && nextVal>hnpc->attribute[ATR_HITPOINTSMAX])
+    nextVal = hnpc->attribute[ATR_HITPOINTSMAX];
+  if(a==ATR_MANA && nextVal>hnpc->attribute[ATR_MANAMAX])
+    nextVal = hnpc->attribute[ATR_MANAMAX];
+  if(nextVal != hnpc->attribute[a])
+    mutableHandle().attribute[a] = nextVal;
 
   if(val<0)
     invent.invalidateCond(*this);
@@ -99,14 +101,36 @@ void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool 
   }
 
 int32_t Npc::protection(Protection p) const {
-  if(p<PROT_MAX)
+  if(p<PROT_MAX) {
+    if(protectionTableId!=NpcProtectionTables::InvalidId)
+      return owner.npcProtectionTables().table(protectionTableId)[p];
     return hnpc->protection[p];
+    }
   return 0;
   }
 
 void Npc::changeProtection(Protection p, int32_t val) {
-  if(p<PROT_MAX)
+  if(p>=PROT_MAX || protection(p)==val)
+    return;
+  if(!isSharedRecord()) {
     hnpc->protection[p]=val;
+    return;
+    }
+  NpcProtectionTables::Table tbl;
+  for(size_t i=0; i<PROT_MAX; ++i)
+    tbl[i] = protection(Protection(i));
+  tbl[p] = val;
+  bool matchesTemplate = true;
+  for(size_t i=0; i<PROT_MAX; ++i) {
+    if(tbl[i]!=hnpc->protection[i]) {
+      matchesTemplate = false;
+      break;
+      }
+    }
+  if(matchesTemplate)
+    protectionTableId = NpcProtectionTables::InvalidId;
+  else
+    protectionTableId = owner.npcProtectionTables().intern(tbl);
   }
 
 uint32_t Npc::instanceSymbol() const {

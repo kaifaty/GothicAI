@@ -164,7 +164,6 @@ void copyGuildSlot(GuildRecord& dst, uint32_t dstIdx, uint32_t srcIdx) {
   }
 
 DamageValue evalRangeDamageG2(Npc& nother, Damage dmg, CollideMask bMsk) {
-  auto& other = nother.handle();
   if((bMsk & COLL_APPLYDOUBLEDAMAGE) != 0)
     dmg *= 2;
   if((bMsk & COLL_APPLYHALVEDAMAGE) != 0)
@@ -175,8 +174,9 @@ DamageValue evalRangeDamageG2(Npc& nother, Damage dmg, CollideMask bMsk) {
   for(unsigned int i = 0; i < DamageType::NUM; ++i) {
     if(dmg[size_t(i)] == 0)
       continue;
-    const int32_t vd = std::max<int32_t>(dmg[size_t(i)] - other.protection[i], 0);
-    if(other.protection[i] >= 0) {
+    const int32_t prot = nother.protection(Protection(i));
+    const int32_t vd = std::max<int32_t>(dmg[size_t(i)] - prot, 0);
+    if(prot >= 0) {
       value     += vd;
       invincible = false;
       }
@@ -662,11 +662,10 @@ int32_t RpgDamageCalculator::damageTypeMask(Npc& src) {
   }
 
 bool RpgDamageCalculator::checkDamageMask(Npc& src, Npc& other, const Bullet* bullet) {
-  auto& hOther = other.handle();
   if(bullet != nullptr) {
     auto dmg = bullet->damage();
     for(unsigned int i = 0; i < DamageType::NUM; ++i) {
-      if(dmg[size_t(i)] > 0 && hOther.protection[i] >= 0)
+      if(dmg[size_t(i)] > 0 && other.protection(Protection(i)) >= 0)
         return true;
       }
     } else {
@@ -889,7 +888,7 @@ bool RpgGuildTable::isFriendlyFire(const Npc& src, const Npc& dst, size_t partyM
   if(personAttitude(src, dst) == ATT_FRIENDLY)
     return true;
   if(partyMemberAivarIdx < NpcRecord::aivar_count && dst.isPlayer() &&
-     src.handlePtr() != nullptr && src.handlePtr()->aivar[partyMemberAivarIdx] != 0)
+     src.aivar(partyMemberAivarIdx) != 0)
     return true;
   return false;
   }
@@ -1065,14 +1064,15 @@ int32_t RpgProgression::talentLearnCost(const RulesDef& rules, int32_t talent, i
 
 LevelUpOutcome RpgProgression::applyLevelUpG2(const RulesDef& rules, Npc& hero, int32_t amount, const LevelUpFn& hookFn) {
   LevelUpOutcome out;
-  auto& h        = hero.handle();
-  out.oldLevel   = h.level;
-  out.newLevel   = h.level;
-  out.newExp     = h.exp;
-  out.newExpNext = h.exp_next;
+  const auto& ch = hero.handle();
+  out.oldLevel   = ch.level;
+  out.newLevel   = ch.level;
+  out.newExp     = ch.exp;
+  out.newExpNext = ch.exp_next;
   if(amount <= 0)
     return out;
 
+  auto& h    = hero.mutableHandle();
   h.exp      = clampAddI32(h.exp, amount);
   out.newExp = h.exp;
 
@@ -1547,7 +1547,7 @@ size_t RpgTrophyRuntime::applyDeathTrophies(Npc& victim,
     }
 
   if(givenIdx < std::size(victim.handle().aivar))
-    victim.handle().aivar[givenIdx] = 1;
+    victim.mutableHandle().aivar[givenIdx] = 1;
   return granted;
   }
 

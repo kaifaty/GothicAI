@@ -685,7 +685,8 @@ void clothArrowNpc(ClothContext ctx,World& world,Npc& player,std::string_view or
     }
   auto& npc=*state.clothArrowNpc;
   npc.clearAiQueue();npc.clearState(false);npc.stopWalking();npc.clearSpeed();npc.setExternalControl(true);
-  npc.handle().attribute[ATR_HITPOINTS]=npc.handle().attribute[ATR_HITPOINTSMAX]=50000;
+  auto& npcH = npc.mutableHandle();
+  npcH.attribute[ATR_HITPOINTS]=npcH.attribute[ATR_HITPOINTSMAX]=50000;
   const auto from=target+normal*200.f,to=target-normal*150.f;
   Vec3 expectedImpact;bool prepared=false;
   const float npcSide=order=="behind"?-70.f:70.f;

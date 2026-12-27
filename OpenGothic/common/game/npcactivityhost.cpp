@@ -85,7 +85,7 @@ void NpcActivityHost::setWalkMode(int32_t mode) {
   }
 
 std::string NpcActivityHost::waypoint() {
-  return npc.handle().wp;
+  return std::string(npc.waypointName());
   }
 
 std::string NpcActivityHost::nearestWaypoint() {

@@ -104,8 +104,7 @@ uint32_t parseStatusTagMask(std::string_view raw) {
 void applyProtectionDeltaWrap(Npc& actor, Protection p, int32_t delta) {
   if(delta == 0 || size_t(p) >= PROT_MAX)
     return;
-  auto& prot = actor.handle().protection[p];
-  prot = int32_t(uint32_t(prot) + uint32_t(delta));
+  actor.changeProtection(p, int32_t(uint32_t(actor.protection(p)) + uint32_t(delta)));
   }
 
 void applySingleEquipEffect(Npc& actor, const ItemEquipEffectDef& eff, int32_t signMultiplier) {
@@ -123,10 +122,11 @@ void applySingleEquipEffect(Npc& actor, const ItemEquipEffectDef& eff, int32_t s
   else if(eff.type == "stat_delta") {
     if(auto a = parseAttribute(eff.stat)) {
       if(eff.directWrite) {
-        int32_t& val = actor.handle().attribute[*a];
-        val += amount;
+        int32_t val = actor.handle().attribute[*a] + amount;
         if(eff.minValue.has_value() && val < *eff.minValue)
           val = *eff.minValue;
+        if(val != actor.handle().attribute[*a])
+          actor.mutableHandle().attribute[*a] = val;
         } else {
         actor.changeAttribute(*a, amount, false);
         }
@@ -136,8 +136,9 @@ void applySingleEquipEffect(Npc& actor, const ItemEquipEffectDef& eff, int32_t s
     bool isFightSkill = false;
     if(auto t = parseTalent(eff.stat, isFightSkill)) {
       if(isFightSkill && size_t(*t) < NpcRecord::hitchance_count) {
-        auto& hc = actor.handle().hitchance[*t];
-        hc += amount;
+        if(amount != 0)
+          actor.mutableHandle().hitchance[*t] += amount;
+        const int32_t hc = actor.handle().hitchance[*t];
         const int32_t skill = (hc >= 60) ? 2 : (hc >= 30 ? 1 : 0);
         actor.setTalentSkill(*t, skill);
         } else {
@@ -211,8 +212,8 @@ bool isGateGuardNpc(const Npc& npc) {
   if(guardFn.isValid())
     return npc.isInState(guardFn.ptr);
   const int32_t idx = npc.world().rules().intSymbol("AIV_Guardpassage_Status", kAivGuardpassageStatus);
-  const auto& h = npc.handlePtr();
-  if(h && idx >= 0 && idx < int32_t(NpcRecord::aivar_count) && h->aivar[idx] != 0)
+  const auto& h = npc.handle();
+  if(idx >= 0 && idx < int32_t(NpcRecord::aivar_count) && h.aivar[idx] != 0)
     return true;
   return false;
   }
@@ -1301,11 +1302,11 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const auto res = env.modHost->evaluateSpellMana(adapter, in);
     if(res.handled) {
       if(res.nextLevel.has_value())
-        npc.handle().aivar[kAivSpellLevel] = *res.nextLevel;
+        npc.mutableHandle().aivar[kAivSpellLevel] = *res.nextLevel;
       if(res.hasStatus) {
         const int32_t hookCost = res.manaCost.value_or(in.manaCost);
         if(hookCost > 0 && (res.status == SPL_SENDCAST || res.status == SPL_NEXTLEVEL || res.status == SPL_RECEIVEINVEST))
-          npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - hookCost);
+          npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - hookCost);
         return res.status;
         }
       if(res.manaCost.has_value())
@@ -1335,16 +1336,17 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const int32_t available     = npc.attribute(ATR_MANA);
     if(available < stepCost)
       return manaInvested == 0 ? SPL_SENDSTOP : SPL_DONTINVEST;
-    auto& chargeLevel = npc.handle().aivar[kAivSpellLevel];
+    int32_t chargeLevel = npc.handle().aivar[kAivSpellLevel];
     if(manaInvested <= stepThreshold) {
-      chargeLevel = 1;
+      if(chargeLevel != 1)
+        npc.mutableHandle().aivar[kAivSpellLevel] = 1;
       return SPL_STATUS_CANINVEST_NO_MANADEC;
       }
     for(int32_t level = 1; level <= 3; ++level) {
       if(chargeLevel <= level && manaInvested > level * stepThreshold) {
         if(stepCost > 0)
-          npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - stepCost);
-        chargeLevel = level + 1;
+          npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - stepCost);
+        npc.mutableHandle().aivar[kAivSpellLevel] = level + 1;
         return SPL_NEXTLEVEL;
         }
       }
@@ -1360,12 +1362,12 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
     const int32_t runeCost   = hookCostOverride.value_or(resolveManaCostForItem(*def, false));
     if(isScroll && available >= scrollCost) {
       if(scrollCost > 0)
-        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - scrollCost);
+        npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - scrollCost);
       return SPL_SENDCAST;
       }
     if(available >= runeCost) {
       if(runeCost > 0)
-        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - runeCost);
+        npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - runeCost);
       return SPL_SENDCAST;
       }
     return SPL_SENDSTOP;
@@ -1378,13 +1380,14 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       if(npc.attribute(ATR_MANA) < cost)
         return SPL_SENDSTOP;
       if(cost > 0)
-        npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - cost);
+        npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - cost);
       return SPL_SENDCAST;
       }
     const int32_t req = (manaInvested == 0) ? hookCostOverride.value_or(resolveManaCostForItem(*def, false)) : 1;
     if(npc.attribute(ATR_MANA) < req)
       return manaInvested == 0 ? SPL_SENDSTOP : SPL_SENDCAST;
-    npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - 1);
+    if(npc.attribute(ATR_MANA) > 0)
+      npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - 1);
     if(def->preCastMode == "suck_energy" && target != nullptr && !target->isDown()) {
       const int32_t drain = std::max(1, def->damage);
       target->changeAttribute(ATR_HITPOINTS, -drain, false);
@@ -1399,7 +1402,7 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
   if(npc.attribute(ATR_MANA) < cost)
     return SPL_SENDSTOP;
   if(cost > 0)
-    npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - cost);
+    npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - cost);
 
   const bool restoreAttitude = def->preCastMode == "charm_restore_attitude";
   if((restoreAttitude || def->preCastMode == "charm_clear_aggro") && target != nullptr) {
@@ -1408,8 +1411,10 @@ int32_t SpellRuntime::evaluateMana(Npc& npc, Npc* target, int32_t manaInvested, 
       if(env.symbolBridge->getInt("MIS_IGNAZ_CHARM").value_or(0) == logRunning && target->handle().aivar[1] != 0)
         env.symbolBridge->setInt("CHARM_TEST", 1);
       }
-    target->handle().aivar[1] = 0; // CRIME_NONE
-    target->handle().aivar[0] = 0; // FIGHT_NONE
+    if(target->handle().aivar[1] != 0)
+      target->mutableHandle().aivar[1] = 0; // CRIME_NONE
+    if(target->handle().aivar[0] != 0)
+      target->mutableHandle().aivar[0] = 0; // FIGHT_NONE
     const Attitude guildAtt = npc.world().rules().guildAttitude(*target, npc);
     if(guildAtt != ATT_HOSTILE && npc.world().rules().personAttitude(*target, npc) == ATT_HOSTILE)
       target->setTempAttitude(guildAtt);
@@ -1480,7 +1485,7 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
     const int32_t step = resolveSpellStepCost(*def);
     const int32_t spend = std::min(step, std::max<int32_t>(0, npc.attribute(ATR_MANA)));
     if(spend > 0)
-      npc.handle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.handle().attribute[ATR_MANA] - spend);
+      npc.mutableHandle().attribute[ATR_MANA] = std::max<int32_t>(0, npc.attribute(ATR_MANA) - spend);
     }
 
   // Optional spell.execute Luau hook (<= 2.0 ms).
@@ -1534,18 +1539,18 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
         const Tempest::Vec3 at = basePos + Tempest::Vec3(std::cos(angle) * radius * 0.4f, 0.f, std::sin(angle) * radius * 0.4f);
         if(Npc* summoned = wrld.addNpc(sym, at)) {
           if(s.selectionOrder == "before") {
-            summoned->handle().aivar[kAivSummonedByPc] = 1;
+            summoned->mutableHandle().aivar[kAivSummonedByPc] = 1;
             if(npc.isPlayer())
               summoned->setTempAttitude(ATT_FRIENDLY);
             }
           else if(s.selectionOrder == "both") {
-            summoned->handle().aivar[kAivSummonedByPc] = npc.isPlayer() ? 1 : 0;
+            summoned->mutableHandle().aivar[kAivSummonedByPc] = npc.isPlayer() ? 1 : 0;
             if(npc.isPlayer())
               summoned->setTempAttitude(ATT_FRIENDLY);
             }
           else {
             if(npc.isPlayer())
-              summoned->handle().aivar[kAivSummonedByPc] = 1;
+              summoned->mutableHandle().aivar[kAivSummonedByPc] = 1;
             }
           }
         }
@@ -1617,7 +1622,7 @@ void SpellRuntime::executeCast(Npc& npc, Npc* target, Item& item, const RpgEffec
 
   // Track AIV_SELECTSPELL (aivar[20]) matching G2 Spell_Cast_* (skip when caller already accounted for stock cast).
   if(!env.manaAlreadyPaid && def->effectKind != "heal" && def->effectKind != "teleport" && def->effectKind != "transform")
-    ++npc.handle().aivar[AivarSlotsDef::clampSlot(env.registry->rules().aivarSlots.selectSpell, 20)];
+    ++npc.mutableHandle().aivar[AivarSlotsDef::clampSlot(env.registry->rules().aivarSlots.selectSpell, 20)];
   }
 
 } // namespace modkit

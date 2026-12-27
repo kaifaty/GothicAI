@@ -182,7 +182,7 @@ std::string StoryCast::npc(World& world, const rapidjson::Value& msg, std::strin
     }
   npc->setDirection(d.at->direction());
 
-  auto& h = npc->handle();
+  auto& h = npc->mutableHandle();
   h.name[0] = d.name;
   if(d.guild) {
     h.guild = *d.guild;

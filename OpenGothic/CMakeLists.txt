@@ -453,6 +453,17 @@ add_custom_target(check-vis-voxel-gpu
   COMMAND $<TARGET_FILE:gothic-vis-voxel-gpu-test> --check-switch sw-off
   DEPENDS gothic-vis-voxel-gpu-test USES_TERMINAL)
 
+# The shallow water solver over synthetic basins (Metal / Vulkan, no Gothic base).
+if(UNIX)
+  add_executable(gothic-water-solver-gpu-test EXCLUDE_FROM_ALL tests/water_solver_gpu_test.cpp)
+  target_link_libraries(gothic-water-solver-gpu-test PRIVATE OpenGothic)
+  target_include_directories(gothic-water-solver-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-water-solver-gpu-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-water-solver-gpu
+    COMMAND $<TARGET_FILE:gothic-water-solver-gpu-test>
+    DEPENDS gothic-water-solver-gpu-test USES_TERMINAL)
+endif()
+
 # Uses the shared engine/CPU simulation without constructing a window or graphics/audio device.
 if(UNIX)
   add_executable(gothic-body-runner game/bodyrunner.cpp)
@@ -1741,6 +1752,18 @@ endif()
 add_custom_target(check-npc-logical-state
   COMMAND $<TARGET_FILE:gothic-npc-logical-state-contract>
   DEPENDS gothic-npc-logical-state-contract USES_TERMINAL)
+
+# Copy-on-Write NpcInstance templates & shared Npc::routines tables: pointer reuse, non-detaching hot paths, isolation, save/load parity, resetPositionToTA & 1k footprint proof (zero Gothic II files).
+add_executable(gothic-npc-instance-cow-contract EXCLUDE_FROM_ALL tests/npc_instance_cow_contract.cpp)
+target_link_libraries(gothic-npc-instance-cow-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-npc-instance-cow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-npc-instance-cow-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-npc-instance-cow-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-npc-instance-cow
+  COMMAND $<TARGET_FILE:gothic-npc-instance-cow-contract>
+  DEPENDS gothic-npc-instance-cow-contract USES_TERMINAL)
 
 # The meaning of NPC states by id, and no search by name or getenv in the NPC tick and pose update (zero Gothic II files).
 add_executable(gothic-hot-path-contract EXCLUDE_FROM_ALL tests/hot_path_contract.cpp)

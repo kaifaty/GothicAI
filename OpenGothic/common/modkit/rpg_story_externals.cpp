@@ -399,7 +399,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       return false;
     Npc*  ret  = nullptr;
     float dist = std::numeric_limits<float>::max();
-    wrld->detectNpc(npc->position(), float(npc->handle().senses_range), [&](Npc& n) {
+    wrld->detectNpc(npc->position(), float(npc->sensesRange()), [&](Npc& n) {
       if((inst == -1 || int32_t(n.instanceSymbol()) == inst) &&
          (st == -1 || n.isInState(uint32_t(st))) &&
          (guild == -1 || int32_t(n.guild()) == guild) &&
@@ -422,7 +422,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       return false;
     Npc*  ret  = nullptr;
     float dist = std::numeric_limits<float>::max();
-    wrld->detectNpc(npc->position(), float(npc->handle().senses_range), [&](Npc& n) {
+    wrld->detectNpc(npc->position(), float(npc->sensesRange()), [&](Npc& n) {
       if((inst == -1 || int32_t(n.instanceSymbol()) == inst) &&
          (st == -1 || n.isInState(uint32_t(st))) &&
          (guild == -1 || int32_t(n.guild()) == guild) &&
@@ -445,7 +445,7 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
       return false;
     Item* ret  = nullptr;
     float dist = std::numeric_limits<float>::max();
-    wrld->detectItem(npc->position(), float(npc->handle().senses_range), [&](Item& it) {
+    wrld->detectItem(npc->position(), float(npc->sensesRange()), [&](Item& it) {
       if((it.handle().main_flag & flags) == 0)
         return;
       const float d = (npc->position() - it.position()).quadLength();
@@ -812,9 +812,9 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     auto* npc  = resolveNpc(ref);
     Npc*  ret  = nullptr;
     if(wrld != nullptr && npc != nullptr) {
-      float dist = float(npc->handle().senses_range);
+      float dist = float(npc->sensesRange());
       dist *= dist;
-      wrld->detectNpc(npc->position(), float(npc->handle().senses_range), [&](Npc& oth) {
+      wrld->detectNpc(npc->position(), float(npc->sensesRange()), [&](Npc& oth) {
         if(&oth != npc && !oth.isDown() && oth.isEnemy(*npc) &&
            npc->canSenseNpc(oth, true) != SensesBit::SENSE_NONE) {
           const float qd = oth.qDistTo(*npc);
@@ -1329,7 +1329,8 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     if(auto* npc = findNpcById(uint32_t(npcInst))) {
       if(npc->isDead())
         return;
-      npc->handle().flags = NpcFlag(0); // clear immortal/ghost before lethal HP drop
+      if(npc->handle().flags != NpcFlag(0))
+      npc->mutableHandle().flags = NpcFlag(0); // clear immortal/ghost before lethal HP drop
       if(const size_t oldCoin = rules.findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
         npc->addItem(oldCoin, 1);
       npc->changeAttribute(ATR_HITPOINTS, -npc->attribute(ATR_HITPOINTSMAX), false);
@@ -1342,7 +1343,8 @@ void RpgStoryProgramRunner::registerBuiltinExternals() {
     if(wrld == nullptr || npcInst <= 0)
       return;
     if(auto* npc = findNpcById(uint32_t(npcInst)); npc != nullptr && !npc->isDead()) {
-      npc->handle().flags = NpcFlag::NONE;
+      if(npc->handle().flags != NpcFlag::NONE)
+        npc->mutableHandle().flags = NpcFlag::NONE;
       const auto* totWp = wrld->findPoint("TOT");
       if(totWp != nullptr)
         npc->aiPush(AiQueue::aiTeleport(*totWp));

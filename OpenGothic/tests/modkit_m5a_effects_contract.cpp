@@ -102,7 +102,7 @@ void checkAnimalCrime(Npc& player, Npc& witness, Npc& victim, bool animal, bool 
   cb.rules = &world.contentRegistry().rules();
   int observed = -1;
   cb.startAttack = [&](Npc&, Npc&, int32_t ar, int32_t) { observed = ar; };
-  auto& memory = witness.handle().aivar[cb.rules->aivarSlots.crimeType];
+  auto& memory = witness.mutableHandle().aivar[cb.rules->aivarSlots.crimeType];
   memory = 0;
   CHECK(modkit::RpgPerceptionRuntime::dispatch(world, witness, &player, &victim, "B_ASSESSMURDER", cb));
   CHECK(memory == crime);
@@ -1306,21 +1306,21 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   {
     auto* witness = world->addNpc(wolfSym, player->position());
     CHECK(witness != nullptr);
-    witness->handle().guild = 1;
-    targetNpc->handle().guild = 18;
+    witness->mutableHandle().guild = 1;
+    targetNpc->mutableHandle().guild = 18;
     checkAnimalCrime(*player, *witness, *targetNpc, false, false, 0, -1);
-    targetNpc->handle().guild = 38;
+    targetNpc->mutableHandle().guild = 38;
     checkAnimalCrime(*player, *witness, *targetNpc, true, false, 2, 25);
-    targetNpc->handle().aivar[54] = 1;
+    targetNpc->mutableHandle().aivar[54] = 1;
     checkAnimalCrime(*player, *witness, *targetNpc, true, true, 0, -1);
-    targetNpc->handle().aivar[54] = 0;
+    targetNpc->mutableHandle().aivar[54] = 0;
   }
   // Equal guild numbers carry no inherited grants or elemental properties.
   modkit::RpgCombatFsmRuntime::Callbacks combat;
   combat.otherActor = player;
   int result = 0;
   auto attack = [&](int guild) {
-    targetNpc->handle().guild = guild;
+    targetNpc->mutableHandle().guild = guild;
     targetNpc->clearAiQueue();
     CHECK(modkit::RpgCombatFsmRuntime::runHumanLifecycleAndCombat(*world, *targetNpc, "ZS_ATTACK_LOOP", result, combat));
     return targetNpc->aiQueueFront();
@@ -1338,15 +1338,15 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   CHECK(fallback && fallback->act != AI_DrawSpell);
   modkit::RpgStoryRuntime::setChapter(state, chapter);
   targetNpc->clearAiQueue();
-  targetNpc->handle().guild = 40;
+  targetNpc->mutableHandle().guild = 40;
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYHALVEDAMAGE) == 0);
-  targetNpc->handle().guild = 38;
+  targetNpc->mutableHandle().guild = 38;
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYHALVEDAMAGE) != 0);
-  targetNpc->handle().guild = 39;
+  targetNpc->mutableHandle().guild = 39;
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, boltDef->runtimeId) & COLL_APPLYDOUBLEDAMAGE) != 0);
-  targetNpc->handle().guild = 31; // Skeleton (excluded by curse, immune to frost_aura)
+  targetNpc->mutableHandle().guild = 31; // Skeleton (excluded by curse, immune to frost_aura)
   CHECK(rules->canNpcCollideWithSpell(*targetNpc, player, curseDef->runtimeId) == COLL_DONOTHING);
-  targetNpc->handle().guild = 8;  // Wolf
+  targetNpc->mutableHandle().guild = 8;  // Wolf
   CHECK((rules->canNpcCollideWithSpell(*targetNpc, player, curseDef->runtimeId) & COLL_DONTKILL) != 0);
 
   // StatusEffectSystem extensions + apply/remove/dispel items
@@ -1488,16 +1488,16 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     Item* item = prepRune(rune, spell->runtimeId);
     const auto mana = player->attribute(ATR_MANA);
     if(spell->preCastMode == "sleep_prepay_state") {
-      targetNpc->handle().guild = 2;
+      targetNpc->mutableHandle().guild = 2;
       CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDSTOP);
       CHECK(player->attribute(ATR_MANA) == mana && !world->statuses().hasStatus(targetNpc, id));
       }
-    targetNpc->handle().guild = guild;
+    targetNpc->mutableHandle().guild = guild;
     const auto flags = targetNpc->handle().flags;
-    targetNpc->handle().flags = NpcFlag::IMMORTAL | NpcFlag::GHOST;
+    targetNpc->mutableHandle().flags = NpcFlag::IMMORTAL | NpcFlag::GHOST;
     CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDSTOP);
     CHECK(player->attribute(ATR_MANA) == mana && !world->statuses().hasStatus(targetNpc, id));
-    targetNpc->handle().flags = flags;
+    targetNpc->mutableHandle().flags = flags;
     targetNpc->setPosition(player->position() + Tempest::Vec3(200.f, 0.f, 0.f));
     CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
     rules->invokeSpell(*player, targetNpc, *item);
@@ -1509,12 +1509,12 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     };
   checkControl("rpg_game:nap", "rpg_game:rune_nap", 1);
   const auto savedSlot = targetNpc->handle().aivar[42];
-  targetNpc->handle().aivar[42] = 1; // Unrelated to a timed shrink effect.
+  targetNpc->mutableHandle().aivar[42] = 1; // Unrelated to a timed shrink effect.
   checkControl("rpg_game:mini", "rpg_game:rune_mini", 8);
-  targetNpc->handle().aivar[42] = savedSlot;
+  targetNpc->mutableHandle().aivar[42] = savedSlot;
 
   // #2151 item 1: declarative fear status (control_flag="flee") makes NPC flee and exit flee on expiration
-  targetNpc->handle().guild = 8;
+  targetNpc->mutableHandle().guild = 8;
   CHECK(!targetNpc->isFleeing());
   const auto manaBeforeFear = player->attribute(ATR_MANA);
   Item* dreadIt = prepRune("rpg_game:rune_dread", dreadDef->runtimeId);
@@ -1589,18 +1589,18 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
     CHECK(!failErr.empty());
   }
 
-  targetNpc->handle().guild = 31; // immune to frost_aura
+  targetNpc->mutableHandle().guild = 31; // immune to frost_aura
   Item* curseIt = prepRune("rpg_game:rune_curse", curseDef->runtimeId);
   CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
   rules->invokeSpell(*player, targetNpc, *curseIt);
   CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
 
   // Regression: RealWorldAdapter tx:apply_status respects immune_guilds (31 Skeleton blocked, 8 Wolf applied)
-  targetNpc->handle().guild = 31;
+  targetNpc->mutableHandle().guild = 31;
   targetNpc->addItem(idOf("rpg_game:tx_frost_orb"), 1u);
   consumeOneItemViaUse(*session, *targetNpc, idOf("rpg_game:tx_frost_orb"));
   CHECK(!world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
-  targetNpc->handle().guild = 8;
+  targetNpc->mutableHandle().guild = 8;
   targetNpc->addItem(idOf("rpg_game:tx_frost_orb"), 1u);
   consumeOneItemViaUse(*session, *targetNpc, idOf("rpg_game:tx_frost_orb"));
   CHECK(world->statuses().hasStatus(targetNpc, "rpg_game:frost_aura"));
@@ -1668,7 +1668,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   const auto* curseBoltDef = reg.findSpell("rpg_game:curse_bolt");
   CHECK(curseBoltDef != nullptr);
   if(curseBoltDef != nullptr) {
-    targetNpc->handle().guild = 8; // non-immune
+    targetNpc->mutableHandle().guild = 8; // non-immune
     Item* curseBoltIt = prepRune("rpg_game:rune_curse_bolt", curseBoltDef->runtimeId);
     CHECK(curseBoltIt != nullptr && curseBoltIt->isSpellShoot());
     CHECK(rules->invokeMana(*player, targetNpc, 0) == SPL_SENDCAST);
@@ -1987,7 +1987,7 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     auto* caster = world->addNpc(reg.runtimeIdOfNpc(id).value(), player->position() + Tempest::Vec3(300.f, 0.f, 0.f));
     CHECK(caster != nullptr);
     caster->clearAiQueue();
-    caster->handle().aivar[20] = 1;
+    caster->mutableHandle().aivar[20] = 1;
     modkit::RpgCombatFsmRuntime::Callbacks combat;
     combat.otherActor = player;
     int result = 0;
@@ -2164,7 +2164,7 @@ void testG2BaseAndRuntimeOverrides(const fs::path& repoRoot, const fs::path& tmp
     Npc* targetNpc = world->findNpcByEntityId(targetEnt);
     CHECK(targetNpc != nullptr);
     if(targetNpc != nullptr) {
-      targetNpc->handle().flags = NpcFlag(0); // ensure mortal human target so lethal spell exercises COLL_DONTKILL
+      targetNpc->mutableHandle().flags = NpcFlag(0); // ensure mortal human target so lethal spell exercises COLL_DONTKILL
       CHECK(!targetNpc->isImmortal());
       targetNpc->changeAttribute(ATR_HITPOINTS, 10 - targetNpc->attribute(ATR_HITPOINTS), false);
       CHECK(targetNpc->attribute(ATR_HITPOINTS) == 10);

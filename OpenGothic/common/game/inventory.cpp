@@ -1462,7 +1462,19 @@ Item *Inventory::bestRangedWeapon(Npc &owner) {
   }
 
 void Inventory::applyWeaponStats(Npc& owner, const Item &weapon, int sgn) {
-  auto& hnpc = owner.handle();
+  bool anyChange = false;
+  for(size_t i=0; i<DamageType::NUM; ++i) {
+    int32_t d = sgn*weapon.handle().damage[i];
+    if(weapon.handle().damage_type & (1<<i))
+      d += sgn*weapon.handle().damage_total;
+    if(d!=0) {
+      anyChange = true;
+      break;
+      }
+    }
+  if(!anyChange)
+    return;
+  auto& hnpc = owner.mutableHandle();
   //hnpc.damagetype = sgn>0 ? weapon.handle()->damageType : (1 << GEngineClasses::DAM_INDEX_BLUNT);
   for(size_t i=0; i<DamageType::NUM; ++i){
     hnpc.damage[i] += sgn*weapon.handle().damage[i];

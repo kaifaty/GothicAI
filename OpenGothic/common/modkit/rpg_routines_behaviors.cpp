@@ -175,8 +175,14 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
      (a.kind != ItemKind::Eat && a.kind != ItemKind::Wash && a.kind != ItemKind::Hammer && prop == rb.props.end()))
     return false;
   const auto& slots = world.contentRegistry().rules().aivarSlots;
-  auto& stage       = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar))];
-  auto& foodChoice  = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.foodChoice, 18)]; // AIV_Food (saved in NPC record)
+  const size_t stageSlot      = AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar));
+  const size_t foodChoiceSlot = AivarSlotsDef::clampSlot(slots.foodChoice, 18); // AIV_Food (saved in NPC record)
+  int32_t stage               = npc.aivar(stageSlot);
+  const auto setStage         = [&](int32_t v) {
+    stage = v;
+    npc.setAivar(stageSlot, v);
+    };
+  const int32_t foodChoice    = npc.handle().aivar[foodChoiceSlot];
   constexpr int32_t held = 0, enter = 1, walking = 2;
 
   // The saved index, not a new random draw, selects both the prop and its animation.
@@ -215,19 +221,19 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
       });
     ActivityDefinitions::resetForActivity(host, "PERCEPTION_SET_NORMAL");
     host.setWalkMode(1);
-    const auto& wp = npc.handle().wp;
+    const auto& wp = npc.waypointName();
     if(a.kind == ItemKind::Brush ? host.nearestWaypoint() != wp : host.distanceToWaypoint(wp) > kApproachDistance)
       host.gotoWaypoint(wp);
     if(a.kind == ItemKind::Eat) {
-      stage = enter;
+      setStage(enter);
       const auto choice = roll(uint32_t(rb.foods.size()));
       ensureItem(rb.foods[choice].item);
-      foodChoice = int32_t(choice);
+      npc.mutableHandle().aivar[foodChoiceSlot] = int32_t(choice);
       } else {
       if(prop != rb.props.end())
         ensureItem(prop->second);
       if(a.kind != ItemKind::Brush && a.kind != ItemKind::Spit)
-        stage = enter;
+        setStage(enter);
       }
     return true;
     }
@@ -250,18 +256,18 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
   if(onPoint) {
     npc.aiPush(AiQueue::aiAlignToFp());
     if(stage == walking)
-      stage = enter;
+      setStage(enter);
     } else if(const auto* point = world.findFreePoint(npc, a.point)) {
     npc.aiPush(AiQueue::aiGoToPoint(*point));
     if(a.kind != ItemKind::Spit)
       npc.aiPush(AiQueue::aiStandup());
     npc.aiPush(AiQueue::aiAlignToFp());
     if(a.kind != ItemKind::Spit)
-      stage = walking;
+      setStage(walking);
     } else {
     npc.aiPush(AiQueue::aiAlignToWp());
     if(a.kind != ItemKind::Spit && stage == walking)
-      stage = enter;
+      setStage(enter);
     }
 
   if(a.kind != ItemKind::Spit && stage == enter) {
@@ -270,16 +276,16 @@ bool RpgRoutineRuntime::runItemBehavior(World& world, Npc& npc, std::string_view
         npc.aiPush(AiQueue::aiAlignToFp());
         npc.aiPush(AiQueue::aiStandup());
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_WASH"));
-        stage = held;
+        setStage(held);
         }
       } else if(a.kind == ItemKind::Hammer) {
       npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_HGUARD"));
-      stage = held;
+      setStage(held);
       } else if(const auto item = itemName(); !item.empty()) {
       use(item, a.enterState);
       if(food && !food->enterGesture.empty())
         animate(food->enterGesture);
-      stage = held;
+      setStage(held);
       }
     }
 
@@ -351,12 +357,17 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
 
   result = kLoopContinue;
   const auto& slots = world.contentRegistry().rules().aivarSlots;
-  auto& stage = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar))];
+  const size_t stageSlot = AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar));
+  int32_t stage = npc.aivar(stageSlot);
+  const auto setStage = [&](int32_t v) {
+    stage = v;
+    npc.setAivar(stageSlot, v);
+    };
   const auto gotoWaypoint = [&] {
-    NpcEngineCalls::gotoWaypoint(world, npc, npc.handle().wp);
+    NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
     };
   const auto awayFromWaypoint = [&] {
-    return NpcEngineCalls::distanceToWaypoint(world, npc, npc.handle().wp) > kApproachDistance;
+    return NpcEngineCalls::distanceToWaypoint(world, npc, npc.waypointName()) > kApproachDistance;
     };
   const auto awayFromHero = [&] {
     return distBetween(npc, resolveHero(world, ctx)) > kApproachDistance;
@@ -373,7 +384,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       NpcEngineCalls::setWalkMode(npc, 1);
       if(awayFromWaypoint())
         gotoWaypoint();
-      stage = kNeedsPose;
+      setStage(kNeedsPose);
       return true;
       }
     if(phase == Phase::Loop && stage == kNeedsPose) {
@@ -389,7 +400,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
         npc.aiPush(AiQueue::aiAlignToWp());
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_HGUARD"));
         }
-      stage = kInPose;
+      setStage(kInPose);
       }
     const bool seated = hasBodyState(npc, BS_SIT);
     if(phase == Phase::End) {
@@ -419,7 +430,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       }
     NpcEngineCalls::setWalkMode(npc, 1);
     const bool walk = (kind == PointKind::PrayIdol)
-                        ? (NpcEngineCalls::nearestWaypoint(world, npc) != npc.handle().wp)
+                        ? (NpcEngineCalls::nearestWaypoint(world, npc) != npc.waypointName())
                         : (kind == PointKind::GuardPassage || kind == PointKind::Study || awayFromWaypoint());
     if(walk)
       gotoWaypoint();
@@ -430,7 +441,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       npc.aiPush(AiQueue::aiEquipBestMeleeWeapon());
     // Imported magic routines inherit the previous stage, which affects RNG timing.
     if(kind == PointKind::PracticeSword || kind == PointKind::Study || (kind == PointKind::PracticeMagic && !imported))
-      stage = kNeedsPose;
+      setStage(kNeedsPose);
     return true;
     }
 
@@ -492,14 +503,14 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       if(npc.isOnFreePoint("STAND")) {
         npc.aiPush(AiQueue::aiAlignToFp());
         if(stage == kWalkingToPost)
-          stage = kNeedsPose;
+          setStage(kNeedsPose);
         } else if(const auto* point = world.findFreePoint(npc, "STAND")) {
         gotoAndAlign(*point);
-        stage = kWalkingToPost;
+        setStage(kWalkingToPost);
         } else {
         npc.aiPush(AiQueue::aiAlignToWp());
         if(stage == kWalkingToPost)
-          stage = kNeedsPose;
+          setStage(kNeedsPose);
         }
       if(stage == kNeedsPose && seconds > 7) {
         const auto roll = int32_t(rollRng(world, npc, 100, cb));
@@ -527,7 +538,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
             }
           }
         npc.aiPush(AiQueue::aiReadyMeleeWeapon());
-        stage = kInPose;
+        setStage(kInPose);
         }
       npc.aiPush(AiQueue::aiPlayAnim("T_1HSFREE"));
       gotoWaypoint();
@@ -588,7 +599,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
           npc.aiPush(AiQueue::aiPlayAnim(poses[size_t(roll)]));
           } else if(roll > 3) {
           npc.aiPush(AiQueue::aiPlayAnim("T_LGUARD_2_STAND"));
-          stage = kNeedsPose;
+          setStage(kNeedsPose);
           if(const auto scroll = lookupItem(world, "FAKESCROLL_ADDON", cb)) {
             if(npc.itemCount(*scroll) == 0) {
               Item* added = npc.addItem(*scroll, 1);
@@ -613,7 +624,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
         }
       if(stage == kNeedsPose) {
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_LGUARD"));
-        stage = kInPose;
+        setStage(kInPose);
         }
       break;
       }
@@ -631,21 +642,20 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
 
 bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_view phaseName,
                                             int& result, const RunCallbacks& cb, const CallContext& ctx) {
-  auto& properties = npc.handle();
   auto resetWeaponLook = [&] {
     if(npc.lookAtTarget() != nullptr)
       npc.aiPush(AiQueue::aiStopLookAt());
     npc.aiPush(AiQueue::aiRemoveWeapon());
     };
   auto goToWaypoint = [&] {
-    NpcEngineCalls::gotoWaypoint(world, npc, properties.wp);
+    NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
     };
 
   if(phaseName == "ZS_GOTOBED" || phaseName == "ZS_GOTOBED_DEEP") {
     applyPerceptionPreset(world, npc, "PERCEPTION_SET_NORMAL", cb);
     defaultResetRoutineNpc(npc, cb);
     npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
-    if(NpcEngineCalls::nearestWaypoint(world, npc) != properties.wp)
+    if(NpcEngineCalls::nearestWaypoint(world, npc) != npc.waypointName())
       goToWaypoint();
     const char* sleepName = (phaseName == "ZS_GOTOBED_DEEP") ? "ZS_SLEEP_DEEP" : "ZS_SLEEP";
     if(const ScriptFn sleepFn = world.rules().findFunction(sleepName); sleepFn.isValid())
@@ -703,7 +713,7 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
       else
         npc.addOverlay("HUMANS_FLEE.MDS", 0);
       }
-    if(NpcEngineCalls::distanceToWaypoint(world, npc, properties.wp) > kApproachDistance)
+    if(NpcEngineCalls::distanceToWaypoint(world, npc, npc.waypointName()) > kApproachDistance)
       goToWaypoint();
     npc.aiPush(AiQueue::aiAlignToWp());
     npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_HGUARD"));
@@ -728,8 +738,8 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
       applyPerceptionPreset(world, npc, "PERCEPTION_SET_MINIMAL", cb);
       resetWeaponLook();
       }
-    properties.senses       = int32_t(SensesBit::SENSE_SEE) | int32_t(SensesBit::SENSE_HEAR) | int32_t(SensesBit::SENSE_SMELL);
-    properties.senses_range = 2000;
+    npc.setSenses(int32_t(SensesBit::SENSE_SEE) | int32_t(SensesBit::SENSE_HEAR) | int32_t(SensesBit::SENSE_SMELL));
+    npc.setSensesRange(2000);
     npc.setPerceptionTime(following ? 300 : 1000);
     if(following)
       applyPerceptionPreset(world, npc, "PERCEPTION_SET_MINIMAL", cb);
@@ -742,8 +752,8 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
       resetWeaponLook();
       npc.aiPush(AiQueue::aiStandup());
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
-      if(properties.aivar[80] == 0)
-        properties.aivar[80] = 500;
+      if(npc.handle().aivar[80] == 0)
+        npc.mutableHandle().aivar[80] = 500;
       }
     result = 0;
     return true;
@@ -756,23 +766,23 @@ bool RpgRoutineRuntime::runMovementBehavior(World& world, Npc& npc, std::string_
         npc.setStateTime(0);
         }
       };
-    if(distBetween(npc, hero) <= properties.aivar[80]) {
+    if(distBetween(npc, hero) <= npc.handle().aivar[80]) {
       turnWhenDue();
       } else if(hero != nullptr) {
       if(!hasBodyState(npc, BS_SWIM))
         npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Run));
       npc.aiPush(AiQueue::aiGoToNpc(hero));
       const auto& slots = world.contentRegistry().rules().aivarSlots;
-      properties.aivar[AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar))] = 0;
+      npc.setAivar(AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar)), 0);
       }
     result = kLoopContinue;
     return true;
     }
   if(phaseName == "ZS_GUIDE_PLAYER_LOOP") {
     Npc* hero = resolveHero(world, ctx);
-    const int32_t selfDist = NpcEngineCalls::distanceToWaypoint(world, npc, properties.wp);
+    const int32_t selfDist = NpcEngineCalls::distanceToWaypoint(world, npc, npc.waypointName());
     const int32_t heroDist = (hero != nullptr)
-                               ? NpcEngineCalls::distanceToWaypoint(world, *hero, properties.wp)
+                               ? NpcEngineCalls::distanceToWaypoint(world, *hero, npc.waypointName())
                                : std::numeric_limits<int32_t>::max();
     if(selfDist < heroDist && distBetween(npc, hero) > 800) {
       if(cb.guidePlayerAssessment)
@@ -810,7 +820,12 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
   constexpr std::array<std::string_view, 3> roamGestures = {"R_ROAM1", "R_ROAM2", "R_ROAM3"};
 
   const auto& slots = world.contentRegistry().rules().aivarSlots;
-  auto& stage = npc.handle().aivar[AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar))];
+  const size_t stageSlot = AivarSlotsDef::clampSlot(slots.positionStage, size_t(kPositionStageAivar));
+  int32_t stage = npc.aivar(stageSlot);
+  const auto setStage = [&](int32_t v) {
+    stage = v;
+    npc.setAivar(stageSlot, v);
+    };
   const auto goToPoint = [&](std::string_view pt) {
     if(const auto* point = world.findFreePoint(npc, pt))
       npc.aiPush(AiQueue::aiGoToPoint(*point));
@@ -827,25 +842,25 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
         cb.setRuleInt("B_MM_DESYNCHRONIZE.MSEC", int32_t(delay));
       npc.aiPush(AiQueue::aiWait(delay));
       }
-    const auto& wp = npc.handle().wp;
+    const auto& wp = npc.waypointName();
     if(!wp.empty() && NpcEngineCalls::nearestWaypoint(world, npc) != wp)
       NpcEngineCalls::gotoWaypoint(world, npc, wp);
     };
 
   result = kLoopContinue;
   if(phaseName == "ZS_GOLEMDOWN") {
-    npc.handle().senses       = int32_t(SensesBit::SENSE_SMELL);
-    npc.handle().senses_range = 2000;
+    npc.setSenses(int32_t(SensesBit::SENSE_SMELL));
+    npc.setSensesRange(2000);
     npc.setPerceptionTime(1000);
     enablePerception(world, npc, PERC_ASSESSPLAYER, "B_GOLEMRISE", cb);
-    stage  = 1;
+    setStage(1);
     result = 0;
     return true;
     }
   if(phaseName == "ZS_GOLEMDOWN_LOOP") {
     if(stage == 1) {
       npc.aiPush(AiQueue::aiPlayAnim("T_DEAD"));
-      stage = 0;
+      setStage(0);
       }
     return true;
     }
@@ -855,18 +870,18 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     }
 
   if(phaseName == "ZS_PAL_ZOMBIE") {
-    npc.handle().senses       = int32_t(SensesBit::SENSE_SMELL);
-    npc.handle().senses_range = 2000;
+    npc.setSenses(int32_t(SensesBit::SENSE_SMELL));
+    npc.setSensesRange(2000);
     npc.setPerceptionTime(1000);
     enablePerception(world, npc, PERC_ASSESSPLAYER, "B_PAL_ZOMBIE_RISE", cb);
-    stage  = 1;
+    setStage(1);
     result = 0;
     return true;
     }
   if(phaseName == "ZS_PAL_ZOMBIE_LOOP") {
     if(stage == 1) {
       npc.aiPush(AiQueue::aiPlayAnim("T_DOWN"));
-      stage = 0;
+      setStage(0);
       }
     return true;
     }
@@ -899,7 +914,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
       goToPoint(freePoint);
       npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_EAT"));
       } else {
-      stage = 1;
+      setStage(1);
       }
     result = 0;
     return true;
@@ -915,7 +930,8 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     if(rest && cb.getRuleInt) {
       const int32_t sgGuild = cb.getRuleInt("GIL_STONEGUARDIAN") > 0 ? cb.getRuleInt("GIL_STONEGUARDIAN") : 51;
       if(int32_t(npc.guild()) == sgGuild && cb.getRuleInt("RAVENISDEAD") == 1) {
-        npc.handle().flags = NpcFlag::NONE;
+        if(npc.handle().flags != NpcFlag::NONE)
+          npc.mutableHandle().flags = NpcFlag::NONE;
         if(const size_t oldCoin = world.rules().findSymbolIndex("ITMI_OLDCOIN"); oldCoin != size_t(-1))
           npc.addItem(oldCoin, 1);
         npc.changeAttribute(ATR_HITPOINTS, -npc.attribute(ATR_HITPOINTSMAX), false);
@@ -935,7 +951,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
       if(npc.isOnFreePoint(pt)) {
         if(!rest)
           npc.aiPush(AiQueue::aiPlayAnimBs("T_STAND_2_GUARDSLEEP", BS_SIT));
-        stage = 0;
+        setStage(0);
         }
       } else if(rest && rollRng(world, npc, 1000, cb) <= 5) {
       const auto choice = rollRng(world, npc, 3, cb);
@@ -971,7 +987,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
     else
       applyPerceptionPreset(world, npc, "PERCEPTION_SET_MONSTER_RTN", cb);
     beginMonster(true, WalkBit::WM_Walk);
-    stage = outOfPosition;
+    setStage(outOfPosition);
     return true;
     }
   if(phaseName == "ZS_MM_RTN_WUSEL") {
@@ -996,13 +1012,13 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
       if(cb.setRuleInt)
         cb.setRuleInt("ZS_MM_RTN_ROAM_LOOP.WANDERTIME", wt);
       npc.setStateTime(0);
-      stage = inPosition;
+      setStage(inPosition);
       }
     const int32_t wanderTime = cb.getRuleInt ? cb.getRuleInt("ZS_MM_RTN_ROAM_LOOP.WANDERTIME") : 3;
     if(int32_t(npc.stateTime() / 1000) > wanderTime) {
       if(world.findNextFreePoint(npc, freePoint) != nullptr)
         npc.aiPush(AiQueue::aiGoToNextFp(freePoint));
-      stage = outOfPosition;
+      setStage(outOfPosition);
       } else if(rollRng(world, npc, 1000, cb) <= 5) {
       const auto roll = rollRng(world, npc, 3, cb);
       if(cb.setRuleInt)
@@ -1028,7 +1044,7 @@ bool RpgRoutineRuntime::runRoamBehavior(World& world, Npc& npc, std::string_view
           goToPoint(freePoint);
         }
       npc.setStateTime(0);
-      stage = outOfPosition;
+      setStage(outOfPosition);
       }
     return true;
     }
@@ -1047,8 +1063,11 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
   const bool init = (phase == Phase::Init);
   const bool loop = (phase == Phase::Loop);
   const bool end  = (phase == Phase::End);
-  auto& props     = npc.handle();
-  auto& position  = props.aivar[kPositionStageAivar];
+  int32_t position = npc.aivar(kPositionStageAivar);
+  const auto setPosition = [&](int32_t v) {
+    position = v;
+    npc.setAivar(kPositionStageAivar, v);
+    };
   const int32_t seconds = int32_t(npc.stateTime() / 1000);
 
   auto numberedLine = [](std::string_view prefix, int32_t index) {
@@ -1059,8 +1078,8 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
     return out;
     };
   auto goIfFar = [&](bool align) {
-    if(NpcEngineCalls::distanceToWaypoint(world, npc, props.wp) > kApproachDistance) {
-      NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+    if(NpcEngineCalls::distanceToWaypoint(world, npc, npc.waypointName()) > kApproachDistance) {
+      NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       if(align)
         npc.aiPush(AiQueue::aiAlignToWp());
       }
@@ -1085,7 +1104,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
         Npc* partner = nullptr;
         float bestDistSq = std::numeric_limits<float>::max();
         if(stFn.isValid()) {
-          world.detectNpc(npc.position(), float(props.senses_range), [&](Npc& other) {
+          world.detectNpc(npc.position(), float(npc.sensesRange()), [&](Npc& other) {
             if(&other == &npc || other.isDead() || !other.isInState(stFn.ptr))
               return;
             const float d = other.qDistTo(npc);
@@ -1136,7 +1155,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       if(cb.setRuleInt)
         cb.setRuleInt("ZS_DANCE_LOOP.DANCESTYLE", dance);
       npc.aiPush(AiQueue::aiPlayAnim(numberedLine("T_DANCE_", dance + 1)));
-      NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+      NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       npc.aiPush(AiQueue::aiAlignToWp());
       } else if(end) {
       npc.aiPush(AiQueue::aiStandup());
@@ -1152,15 +1171,15 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       npc.setPerceptionDisable(PERC_ASSESSQUIETSOUND);
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
-      NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+      NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       npc.aiPush(AiQueue::aiAlignToWp());
       if(herald)
-        position = 1;
+        setPosition(1);
       } else if(loop && herald) {
       Npc* hero = resolveHero(world, ctx);
       if(seconds >= 70 && (hero == nullptr || hero->handle().aivar[4] == 0)) {
         npc.aiPush(AiQueue::aiPlayAnim("T_HGUARD_2_STAND"));
-        position = 1;
+        setPosition(1);
         if(hasBodyState(npc, BS_SIT)) {
           npc.aiPush(AiQueue::aiStandup());
           if(hero != nullptr)
@@ -1205,16 +1224,17 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
         }
       if(position == 1) {
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_HGUARD"));
-        position = 0;
+        setPosition(0);
         }
       } else if(loop && seconds >= 13) {
-      if(position > 20)
-        position = 0;
+      int32_t nextPos = position;
+      if(nextPos > 20)
+        nextPos = 0;
       if(cb.setRuleInt)
-        cb.setRuleInt("B_PREACH_VATRAS.SATZ", position);
-      if(position >= 0)
-        npc.aiPush(AiQueue::aiOutput(npc, numberedLine("DIA_Vatras_PREACH_05_", position), 0));
-      ++position;
+        cb.setRuleInt("B_PREACH_VATRAS.SATZ", nextPos);
+      if(nextPos >= 0)
+        npc.aiPush(AiQueue::aiOutput(npc, numberedLine("DIA_Vatras_PREACH_05_", nextPos), 0));
+      setPosition(nextPos + 1);
       npc.setStateTime(0);
       }
     return true;
@@ -1236,7 +1256,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
       goIfFar(false);
-      position = 1;
+      setPosition(1);
       } else if(end || position == 1) {
       const std::string_view sym = world.rules().symbolName(npc.instanceSymbol());
       for(const auto& [musician, item] : musicians) {
@@ -1247,7 +1267,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
           }
         }
       if(loop)
-        position = 0;
+        setPosition(0);
       }
     return true;
     }
@@ -1261,7 +1281,7 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       npc.setPerceptionTime(100);
       npc.aiPush(AiQueue::aiStandup());
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
-      NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+      NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       npc.aiPush(AiQueue::aiAlignToWp());
       } else if(loop && seconds >= 5) {
       if(cb.getRuleInt && cb.setRuleInt) {
@@ -1275,7 +1295,8 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
           const auto* totWp = world.findPoint("TOT");
           if(totWp != nullptr)
             target->aiPush(AiQueue::aiTeleport(*totWp));
-          target->handle().flags = NpcFlag::NONE;
+          if(target->handle().flags != NpcFlag::NONE)
+            target->mutableHandle().flags = NpcFlag::NONE;
           world.rules().exchangeNpcRoutine(*target, "TOT");
           target->changeAttribute(ATR_HITPOINTS, -target->attribute(ATR_HITPOINTSMAX), false);
           if(totWp != nullptr)
@@ -1320,8 +1341,8 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       defaultResetRoutineNpc(npc, cb);
       npc.aiPush(AiQueue::aiStandup());
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
-      if(NpcEngineCalls::nearestWaypoint(world, npc) != props.wp)
-        NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+      if(NpcEngineCalls::nearestWaypoint(world, npc) != npc.waypointName())
+        NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       if(const auto* pt = world.findFreePoint(npc, roam))
         npc.aiPush(AiQueue::aiGoToPoint(*pt));
       } else if(loop && seconds >= 3) {
@@ -1347,16 +1368,16 @@ bool RpgRoutineRuntime::runSocialBehavior(World& world, Npc& npc, std::string_vi
       npc.setPerceptionTime(300);
       npc.aiPush(AiQueue::aiStandup());
       npc.aiPush(AiQueue::aiSetWalkMode(WalkBit::WM_Walk));
-      NpcEngineCalls::gotoWaypoint(world, npc, props.wp);
+      NpcEngineCalls::gotoWaypoint(world, npc, npc.waypointName());
       npc.aiPush(AiQueue::aiAlignToWp());
       } else if(loop) {
       // GIL_DMT = 12, GIL_KDW = 14
-      if(props.guild == 12) {
+      if(npc.handle().guild == 12) {
         if(seconds > int32_t(rollRng(world, npc, 3000, cb))) {
           npc.setStateTime(0);
           npc.aiPush(AiQueue::aiPlayAnim("T_PRACTICEMAGIC5"));
           }
-        } else if(props.guild == 14) {
+        } else if(npc.handle().guild == 14) {
         const int32_t threshold = int32_t(rollRng(world, npc, 2500, cb));
         (void)rollRng(world, npc, 2, cb);
         if(seconds > threshold) {

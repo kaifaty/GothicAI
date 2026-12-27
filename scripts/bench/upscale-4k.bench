@@ -1,0 +1,65 @@
+seed 73013
+cheat god
+blink off
+overlay off
+ui on
+view full
+cam lift off
+rain 0
+wet 0
+set time 12 0
+goto pos -10200 -130 -11400
+wait 7000
+cam at -12600 190 -8900 -9970 750 -11400
+wait 3000
+rec ship
+wait 700
+cam fly -12200 190 -8600 -9570 750 -11100 4000
+wait 4800
+stop
+wait 300
+cam cut
+set time 12 0
+goto NW_FOREST_PATH_16
+watch player
+cam look 150
+cam world 500 230 0
+wait 8000
+cam hold
+rec forest
+wait 700
+cloth camera-turn 18 4000
+wait 800
+stop
+wait 4300
+cam cut
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+watch player
+walkmode walk
+cam look 120
+cam follow 380 170 160
+wait 8000
+rec market
+wait 700
+walkto NW_CITY_MERCHANT_PATH_09
+wait 4800
+stop
+wait 300
+cam cut
+set time 23 0
+goto pos -3060 -130 -4490
+clear 2700
+face 150
+watch player
+cam look 125
+cam follow 310 140 45
+wait 8000
+cam hold
+rec torch
+wait 700
+cloth camera-turn 12 4000
+wait 800
+stop
+wait 4300
+wait 300

@@ -51,7 +51,7 @@ class Bullet final : public DynamicWorld::BulletCallback {
     void     setOrigin(Npc* n);
     Npc*     origin() const override;
 
-    void     setTarget(const Npc* n);
+    void     setTarget(Npc* n);
     void     forgetTarget(const Npc& npc);
 
     Flg      flags()     const { return flg;  }

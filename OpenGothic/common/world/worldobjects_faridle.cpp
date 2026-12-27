@@ -136,7 +136,7 @@ void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
     }
   const auto* point = activity->point;
   auto next = npc.aiState.loopNextTime;
-  if(point!=nullptr && point->timed() && npc.handlePtr()->aivar[19]==point->poseStage) {
+  if(point!=nullptr && point->timed() && npc.aivar(19)==point->poseStage) {
     auto gesture = npc.aiState.sTime + uint64_t(point->timerSeconds+1)*1000;
     if(point->form!=ActivityDefinitions::PointActivity::Form::Guard)
       gesture = std::max(gesture,npc.aiState.loopNextTime);

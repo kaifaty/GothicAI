@@ -27,7 +27,13 @@ constexpr uint64_t PointHandover = uint64_t(1)<<63;
 void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   tickFoodPool();
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/data");
-  fout.write(npcInstanceSymbol,*hnpc);
+  if(isSharedRecord() && hasAnyRecordOverride()) {
+    NpcRecord materialized = *hnpc;
+    materializeRecordOverrides(materialized);
+    fout.write(npcInstanceSymbol,materialized);
+    } else {
+    fout.write(npcInstanceSymbol,*hnpc);
+    }
   fout.write(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
   const bool transientFall = isLiveRagdollFall();
   const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition
@@ -140,7 +146,14 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   highFallRagdoll = false;
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/data");
 
+  clearRecordOverrides();
+  if(hnpc != nullptr)
+    owner.rules().detachNpc(hnpc,*this);
   hnpc = owner.rules().loadNpc(fin,this,npcInstanceSymbol);
+  if(isSharedRecord()) {
+    if(const auto* loaded = owner.rules().lastLoadedNpcScratch())
+      applyLoadedRecordOverrides(*loaded);
+    }
   fin.read(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
 
   owner.rules().bindNpc(hnpc);
@@ -390,8 +403,9 @@ void Npc::saveAiState(Serialize& fout) const {
     }
   AiQueue::saveLazy(aiQueueOverlay,fout,owner);
 
-  fout.write(uint32_t(routines.size()));
-  for(auto& i:routines) {
+  const auto& rows = routineRows();
+  fout.write(uint32_t(rows.size()));
+  for(const auto& i : rows) {
     fout.write(i.start,i.end,i.callback,i.point,i.fallbackName);
     }
   }
@@ -412,10 +426,15 @@ void Npc::loadAiState(Serialize& fin) {
 
   uint32_t size=0;
   fin.read(size);
-  routines.resize(size);
-  for(auto& i:routines) {
-    fin.read(i.start,i.end,i.callback,i.point);
-    fin.read(i.fallbackName);
+  if(size==0) {
+    routines.reset();
+    } else {
+    std::vector<Routine> loaded(size);
+    for(auto& i:loaded) {
+      fin.read(i.start,i.end,i.callback,i.point);
+      fin.read(i.fallbackName);
+      }
+    routines = owner.npcRoutineTables().intern(std::move(loaded));
     }
   }
 

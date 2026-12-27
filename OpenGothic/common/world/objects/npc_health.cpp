@@ -100,7 +100,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   const char* state = death ? "ZS_Dead"     : "ZS_Unconscious";
 
   if(!death)
-    hnpc->attribute[ATR_HITPOINTS]=1;
+    mutableHandle().attribute[ATR_HITPOINTS]=1;
 
   ScriptFn fdead=owner.rules().findFunction(state);
   startState(fdead,"",gtime::endOfTime(),true);
@@ -167,10 +167,12 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
                         ",\"down\":" + (isDown() ? "true" : "false") + ",\"dead\":" + (isDead() ? "true" : "false"));
   }
 
-void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint64_t dt) {
+void Npc::tickRegen(Attribute attr, Attribute maxAttr, const int32_t chg, const uint64_t dt) {
   uint64_t tick = owner.tickCount();
   if(tick<dt || chg==0)
     return;
+  const int32_t v   = attribute(attr);
+  const int32_t max = attribute(maxAttr);
   int32_t time0 = int32_t(tick%1000);
   int32_t time1 = time0+int32_t(dt);
 
@@ -179,9 +181,9 @@ void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint
 
   int32_t nextV = std::max(0,std::min(v+val1-val0,max));
   if(v!=nextV) {
-    if(&v==&hnpc->attribute[ATR_HITPOINTS] && nextV<v)
+    if(attr==ATR_HITPOINTS && nextV<v)
       interruptItemUse("regeneration");
-    v = nextV;
+    mutableHandle().attribute[attr] = nextV;
     // check health, in case of negative chg
     checkHealth(true,false);
     }

@@ -2896,10 +2896,13 @@ else echo '0 20 C - - - - - - model'; fi
             tool = self.binaries / name
             tool.write_text('#!/bin/sh\n' + body)
             tool.chmod(0o755)
-        process, out = self.bench_game('stall', RYZEN_HOST='dev-ubuntu', TEMPEST_OFFSCREEN='1')
+        marker = self.root / 'gpu-yield'
+        process, out = self.bench_game('stall', RYZEN_HOST='dev-ubuntu', TEMPEST_OFFSCREEN='1',
+                                       GQ_GPU_YIELD_FILE=str(marker))
         stdout, stderr = process.communicate(timeout=8)
         self.assertEqual(process.returncode, 75, stdout + stderr)
         self.assertIn('yielding GPU: GPU busy with model', stderr)
+        self.assertTrue(marker.is_file())
         self.assertFalse((out / 'report-built').exists())
 
     def test_bench_timeout_without_done_fails(self):
