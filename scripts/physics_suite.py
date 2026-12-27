@@ -13,7 +13,7 @@ import re
 from collections import Counter
 
 
-SCENARIOS = ("smoke", "ik-moves", "ik-stairs", "ik-sweep", "lean", "aim", "manual-aim", "crossbow", "quad-wolf", "quad-zoo", "flinch")
+SCENARIOS = ("smoke", "ik-moves", "ik-stairs", "ik-sweep", "ik-sweep-combat", "lean", "aim", "manual-aim", "crossbow", "quad-wolf", "quad-zoo", "flinch")
 
 
 def sha(path):
@@ -104,6 +104,8 @@ def main():
             errors.append("foreach coverage differs: " + repr((expected_foreach, actual_foreach)))
         if actual_records != expected_records:
             errors.append("record coverage differs: " + repr((expected_records, actual_records)))
+        if name == "ik-sweep" and "damage PC_HERO:" in bench:
+            errors.append("Hero took damage during the isolated IK sweep")
         finished = "done" in bench.splitlines()
         rows = 0
         if (out / "metrics.csv").exists():
