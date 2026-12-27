@@ -540,7 +540,7 @@ void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& lan
       const auto it=byId.find(node->placement);
       if(it==byId.end()) {
         require(node->role!=Role::Pickup && node->role!=Role::Platform && !freePoints.contains(node->placement) &&
-                !(node->role>=Role::Filter && node->role<=Role::Script) && !node->interactive(),
+                !(node->role>=Role::Control && node->role<=Role::Script) && !node->interactive(),
                 "lost a placed item, mover, spot, interactive or event");
         if(node->role==Role::Level)
           require(WorldRegions::find(originalDefinitions.at(node->placement).signal->destination)!=nullptr,

@@ -56,6 +56,7 @@ class WorldView {
 
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
     void startNeighbour(asset::WorldMesh&& mesh, ChunkTable&& chunks, Tempest::Vec3 shift);
+    const ChunkResidency* neighbourResidency() const;
     size_t residentLandscapeCells(bool neighbour) const;
     // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
     void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);

@@ -600,6 +600,10 @@ void WorldView::startNeighbour(asset::WorldMesh&& mesh,ChunkTable&& chunks,Vec3 
   neighbour=std::make_unique<Neighbour>(*this,std::move(mesh),std::move(chunks),shift);
   }
 
+const ChunkResidency* WorldView::neighbourResidency() const {
+  return neighbour ? &neighbour->cells : nullptr;
+  }
+
 size_t WorldView::residentLandscapeCells(bool adjacent) const {
   const auto* stream=adjacent ? (neighbour ? &neighbour->stream : nullptr) : streaming.get();
   if(!stream)

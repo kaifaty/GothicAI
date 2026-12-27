@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/chunkresidency.h"
+
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
 #include <Tempest/Point>
@@ -73,6 +75,7 @@ class ClothBulletBenchDriver final {
 struct FractureMesh;
 
 namespace testbench_detail {
+ChunkResidency::Stats streamingStats(const World& world);
 
 struct Hold {
   KeyCodec::Action a;

@@ -28,7 +28,10 @@ shutdown are safe. Before reuse, the render thread writes a completed snapshot t
 a buffered temporary file. An index keeps the output in attempt order even if
 callbacks finish out of order. The main and GPU CSV files are written at shutdown.
 [Streaming samples](../OpenGothic/common/testbench_report.cpp) go directly to a
-buffered `streaming.csv` while the bench runs.
+buffered `streaming.csv` while the bench runs. Paired worlds sum landscape
+cells, transitions, publications, releases and page pools across both maps.
+The shared queue, VOBs and textures count once. Earlier paired captures
+reported only the starting map for the landscape columns.
 
 Allow temporary space for snapshots alongside the output on Windows and in the
 system temporary directory on Unix. A long run can use about 1 GiB for 262,144

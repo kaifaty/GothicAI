@@ -382,7 +382,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     parents[i]=row.parent;
     const bool event=passages.oreTrail && (row.role==Role::Emitter || row.role==Role::Camera ||
                      row.role==Role::Damage || row.role==Role::Quake ||
-                     (row.role>=Role::Filter && row.role<=Role::Script) || selected.contains(row.placement.path));
+                     (row.role>=Role::Control && row.role<=Role::Script) || selected.contains(row.placement.path));
     if(!regionalObject(row) && !event) continue;
     if(VobLayer::isAdded(row)) row.handle|=1u;
     else if(row.handle<NeighbourId) row.handle|=NeighbourId;

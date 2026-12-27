@@ -819,14 +819,15 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
       state.perfSegment=a[2];state.perfFrame=0;
       state.streamingTexturesBefore=Resources::textureStats();
       state.streamingFlowBefore=Resources::textureFlowDistributions();
-      if(auto* residency=w.chunkResidency()) {
-        state.streamingNearBefore=residency->stats().transitionsNear;
-        state.streamingFarBefore=residency->stats().transitionsFar;
-        state.streamingPublishedBefore=residency->stats().published;
-        state.streamingReleasedBefore=residency->stats().released;
-        state.streamingVobCreatedBefore=residency->stats().vobCreated;
-        state.streamingVobReleasedBefore=residency->stats().vobReleased;
-        state.streamingVobMissingBefore=residency->stats().vobNearMissingSeconds;
+      if(w.chunkResidency()) {
+        const auto stats=streamingStats(w);
+        state.streamingNearBefore=stats.transitionsNear;
+        state.streamingFarBefore=stats.transitionsFar;
+        state.streamingPublishedBefore=stats.published;
+        state.streamingReleasedBefore=stats.released;
+        state.streamingVobCreatedBefore=stats.vobCreated;
+        state.streamingVobReleasedBefore=stats.vobReleased;
+        state.streamingVobMissingBefore=stats.vobNearMissingSeconds;
         state.streamingNpcTransitionsBefore=w.npcSimTierStats().toFull+w.npcSimTierStats().toSimplified;
         }
       if(state.perfSegment.starts_with("streaming-flythrough/"))

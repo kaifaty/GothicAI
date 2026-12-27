@@ -1298,6 +1298,29 @@ void TestBench::aiHeard(std::string_view text, std::string_view to) {
   }
 
 
+ChunkResidency::Stats testbench_detail::streamingStats(const World& world) {
+  auto total=world.chunkResidency()->stats();
+  const auto* neighbour=world.view() ? world.view()->neighbourResidency() : nullptr;
+  if(!neighbour) return total;
+  // The primary update runs both streams on one work queue. VOBs also
+  // share a single manager. Only landscape counters and pages are separate.
+  const auto& other=neighbour->stats();
+  total.near+=other.near;
+  total.far+=other.far;
+  total.outside+=other.outside;
+  total.transitionsNear+=other.transitionsNear;
+  total.transitionsFar+=other.transitionsFar;
+  total.published+=other.published;
+  total.released+=other.released;
+  total.landscapePageUsedBytes+=other.landscapePageUsedBytes;
+  total.landscapePageFreeBytes+=other.landscapePageFreeBytes;
+  total.landscapePageRetiredBytes+=other.landscapePageRetiredBytes;
+  total.landscapePageCount+=other.landscapePageCount;
+  total.publicationTimesMs.insert(total.publicationTimesMs.end(),other.publicationTimesMs.begin(),other.publicationTimesMs.end());
+  total.farPublicationTimesMs.insert(total.farPublicationTimesMs.end(),other.farPublicationTimesMs.begin(),other.farPublicationTimesMs.end());
+  return total;
+  }
+
 void TestBench::sampleStreaming(const World& world) {
   if(scenarioPath==nullptr || bench.done)return;
   const bool measuring=bench.world.perfSegment.starts_with("streaming-flythrough/");
@@ -1305,7 +1328,7 @@ void TestBench::sampleStreaming(const World& world) {
   if(!measuring && !shots && std::filesystem::path(scenarioPath).filename()!="streaming-flythrough.bench")return;
   const auto* residency=world.chunkResidency();
   if(residency==nullptr)return;
-  const auto& stats=residency->stats();
+  const auto stats=streamingStats(world);
   if(shots && !bench.shot.empty())
     event("streaming_shot","\"shot\":"+jsonStr(bench.shot)+
       ",\"vob_near\":"+std::to_string(stats.vobNear)+
