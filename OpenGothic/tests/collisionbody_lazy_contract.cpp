@@ -536,8 +536,12 @@ void testStaticZeroDynamicsAuxAndZeroAlloc() {
     CHECK(b.support() == nullptr);
     CHECK(!b.keepSleepingItem({0.f, 0.f, 0.f}));
     }
+  size_t expectedResident = chunkLandscape->resident() ? 1u : 0u;
+  for(const auto& b : staticBodies)
+    expectedResident += b->resident() ? 1u : 0u;
+  CHECK(expectedResident >= 2300u);
   const auto digest = world.bodyDigest();
-  CHECK(digest.bodies >= kStaticCount);
+  CHECK(digest.bodies == expectedResident);
 
   CHECK(Access::dynamicsAuxAllocations() == auxBefore);
 
