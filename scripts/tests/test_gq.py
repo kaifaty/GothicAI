@@ -41,7 +41,7 @@ def write_config(home):
             "ryzen": dict(cpus="1-14,17-30", threads=28, mem="20G", display=3,
                           display_columns=[[0, 2], [1]], gpu_mem="10G", quiet=True, min_disk="20G"),
             "dev-ubuntu": dict(cpus="0-7", threads=8, mem="18G", display=0,
-                               gpu_reserve="1G", quiet=False, min_disk="20G"),
+                               gpu_reserve="1G", offscreen_fps=15, quiet=False, min_disk="20G"),
             "ryzen-win": dict(threads=4, mem="8G", display=1, gpu_mem="3G", quiet=True, min_disk="1G"),
         },
     }))
@@ -1268,6 +1268,11 @@ def test_systemd_launch_sets_affinity_limits_runtime_and_stop_callback(gq, host,
 def test_profile_cpu_quota_preserves_ryzen_and_caps_dev_ubuntu(gq, host, monkeypatch, profile, kind, quota):
     monkeypatch.setenv("GQ_PROFILE", profile)
     q = make_queue(gq, host, monkeypatch)
+    monkeypatch.setenv("GQ_OFFSCREEN_FPS", "0")
+    if profile == "dev-ubuntu":
+        config = gq.config()
+        config["profiles"][profile]["offscreen_fps"] = 10
+        monkeypatch.setattr(gq, "config", lambda: config)
     request = spec(kind, threads=2)
     if quota is not None:
         request["cpu_quota"] = quota
@@ -1277,6 +1282,8 @@ def test_profile_cpu_quota_preserves_ryzen_and_caps_dev_ubuntu(gq, host, monkeyp
                       for value in calls(host, "systemd-run")[0] if value.startswith("--property="))
     expected = quota if profile == "ryzen" else "150%" if quota == "150%" else "200%"
     assert properties.get("CPUQuota") == expected
+    if profile == "dev-ubuntu":
+        assert "--setenv=GQ_OFFSCREEN_FPS=10" in calls(host, "systemd-run")[0]
     assert properties["CPUAffinity"] == ("1-14 17-30" if profile == "ryzen" else "0-7")
     assert properties["CPUWeight"] == ("10" if kind == "batch" else "100")
     assert properties["Nice"] == ("19" if kind == "batch" else "0")
@@ -2307,7 +2314,13 @@ def test_dev_ubuntu_status_shows_profile_and_resource_limits(gq, host, monkeypat
     monkeypatch.setattr(q, "disk_space", lambda: {q.local_root: 100 * GIB, Path("/"): 100 * GIB})
     gq.status(q)
     assert ("Profile dev-ubuntu: CPUs 0-7; threads 8 total; memory 18G; display 0; "
-            "quiet disabled; GPU memory from nvidia-smi (1G reserve); minimum disk 20G") in capsys.readouterr().out
+            "quiet disabled; GPU memory from nvidia-smi (1G reserve); minimum disk 20G; "
+            "offscreen 15 FPS") in capsys.readouterr().out
+    config = gq.config()
+    config["profiles"]["dev-ubuntu"]["offscreen_fps"] = 0
+    monkeypatch.setattr(gq, "config", lambda: config)
+    with pytest.raises(ValueError, match="offscreen_fps"):
+        gq.runner_profile("dev-ubuntu")
 
 
 @pytest.mark.parametrize("persisted", [False, True])
@@ -2854,7 +2867,7 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
 
     monkeypatch.setenv("HOME", str(tmp_path))
     for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "OPENGOTHIC_FPS_LOG",
-                "OPENGOTHIC_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW"):
+                "OPENGOTHIC_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW", "TEMPEST_OFFSCREEN_FPS"):
         monkeypatch.delenv(key, raising=False)
     root = tmp_path / ".local/share/gothic-ai/dispatch"
     root.mkdir(parents=True)
@@ -2891,6 +2904,9 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
     assert pool.bench(argv) == 76
     git("update-ref", "refs/remotes/origin/main", external)
     assert pool.trusted_head(tmp_path)
+    with pytest.raises(ValueError, match="capacity"):
+        pool.bench(argv)
+    states["alias"]["limits"]["offscreen_fps"] = 15
     revisions = iter([external, None])
     monkeypatch.setattr(pool, "trusted_head", lambda root: next(revisions))
     with pytest.raises(ValueError, match="Checkout changed"):
@@ -2903,5 +2919,7 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
     states["alias"]["gpu"] = 6 * GIB
     assert pool.bench(argv) == 0
     assert seen["BENCH_HOST"] == "dev-ubuntu" and seen["DEV_UBUNTU_HOST"] == "alias"
-    assert seen["TEMPEST_OFFSCREEN"] == "1" and seen["TEMPEST_OFFSCREEN_FPS"] == "5"
+    assert seen["TEMPEST_OFFSCREEN"] == "1" and "TEMPEST_OFFSCREEN_FPS" not in seen
+    monkeypatch.setenv("TEMPEST_OFFSCREEN_FPS", "0")
+    assert pool.bench(argv) == 76
     assert not list(root.glob("*.job"))

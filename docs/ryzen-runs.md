@@ -41,7 +41,7 @@ If desired, the training is carried out separately `RYZEN_HOST=dev-ubuntu script
 build application – `quick`, 6 streams and 10 GB RAM;  `batch`, 4 stream and 6 GB RAM without window
 and VRAM.  `/mnt/shared` and Ryzen storerooms are not there: `setup`, `clean` and `du` skip
  `RYZEN_BENCH_ARCHIVE` ends with 2 code before downloading.
-With `BENCH_HOST=auto`, the [shared queue](compute.md#shared-client-queue) selects a compatible Linux runner before upload. Functional graphics checks can share dev-ubuntu at 640×480 and 5 FPS. A window or timing request needs Ryzen. The default queue wait is 120 seconds. Check `host.txt` for the actual host. Remote failures are final.
+With `BENCH_HOST=auto`, the [shared queue](compute.md#shared-client-queue) selects a compatible Linux runner before upload. Functional graphics checks can share dev-ubuntu at 640×480 with the FPS limit set on the runner. A window or timing request needs Ryzen. The default queue wait is 120 seconds. Check `host.txt` for the actual host. Remote failures are final.
 
  torch (`nav-bc4`, `nav-dagger3`, `body-bc`) prepares a common [`scripts/ryzen-venv.sh`](../scripts/ryzen-venv.sh): `source` file and call `ryzen_task_venv <путь к venv> [доп. пакеты...]`. The new venv uses Python 3.12, `torch==2.14.1` with PyPI without a separate index, `numpy` and QQ `pytest`. On Ryzen, it's a CUDA build `2.14.1+cu130`; the same files in venv use hard links from the cache `uv`. The assistant is transmitted along with the scripts of the task, a separate installation on Ryzen is not necessary. V `body-bc` creation venv it's online, it's offline.
 

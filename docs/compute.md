@@ -28,7 +28,7 @@ Example runner file. Keep only the relevant profile on each system and choose li
 {
   "profiles": {
     "dev-ubuntu": {"cpus": "0-5", "threads": 6, "mem": "10G", "min_disk": "8G",
-                   "display": 0, "quiet": false, "gpu_reserve": "2G"},
+                   "display": 0, "quiet": false, "gpu_reserve": "2G", "offscreen_fps": 10},
     "ryzen": {"cpus": "2-13", "threads": 12, "mem": "16G", "min_disk": "8G",
               "display": 2, "display_columns": [[0], [1]], "quiet": true, "gpu_mem": "6G"},
     "ryzen-win": {"threads": 8, "mem": "16G", "min_disk": "8G",
@@ -52,7 +52,7 @@ Automatic bench uploads to dev-ubuntu require the canonical GitHub origin and a 
 Each foreground client holds one file lock in `~/.local/share/gothic-ai/dispatch`. Separate terminals can enqueue concurrently. The dispatcher drops abandoned tickets, probes configured machines in parallel and compares CPU and RAM load, disk and GPU reservations. Earlier compatible requests take precedence. The host checks admission under its own queue lock. A failed or disconnected command is never replayed on another machine. Busy waits expire with code 75. No compatible online runner returns 76.
 
 - Use `run` for commands already installed on eligible hosts. Bare commands must be portable. The client maps `python3` on Windows. POSIX shell commands and absolute POSIX paths require Linux. Windows executables require Windows. Raw GPU and display commands stay on Ryzen.
-- Use `bench` for Linux game scenarios with the existing upload and result collection. On dev-ubuntu graphics checks use Vulkan offscreen at 640×480 and 5 FPS. Ryzen retains its normal graphics settings. Window, archive, custom resolution and timing requests require Ryzen. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
+- Use `bench` for Linux game scenarios with the existing upload and result collection. On dev-ubuntu graphics checks use Vulkan offscreen at 640×480 with the shared runner’s `profiles.dev-ubuntu.offscreen_fps` limit. Install the updated queue before adding the field. Set a positive integer up to 1000. Without it, the shared runner remains available for headless work only. New jobs pick up changes without a service restart. Explicit `TEMPEST_OFFSCREEN_FPS` requests require Ryzen. Ryzen retains its normal graphics settings. Window, archive, custom resolution and timing requests require Ryzen. Use separate worktrees and output directories. Windows cannot run this Bash adapter. Model monitoring and limitations are in [the runner guide](ryzen.md#how-it-works-now).
 - For performance, submit one `run --class quiet` command containing the entire measurement series, with both variants prepared beforehand. The native Ryzen queue drains, then reserves quiet and every display slot for the command lifetime. This excludes interactive windows too. Other pooled CPU jobs can use dev-ubuntu. The reservation covers participating queue clients only. Existing Linux `scripts/perf.sh` uses its own native quiet reservation.
 - This is a shared foreground queue for one Mac account. Keep clients open. Detached submission, interactive play, archives and cancellation by ID use named queues. Use Ctrl-C to stop your pooled client. Old Windows clients must be updated before they participate.
 
@@ -109,6 +109,8 @@ Installation with Mac — `scripts/ryzen-janitor.sh install`, disabling and dele
 Checks: `unittest` for Ryzen, pytest for `test_gq.py` and `test_gq_job.py`;  Ryzen – Single and Triple e2e `orders`, `fight_reactions_bandits`, `calm`. In three rounds with diluted windows, `orders` passed 1/3, `fight_reactions_bandits` — 2/3, `calm` — 3/3; all three are still running with `--display-exclusive` ([results](../reports/compute/2026-10-19-ryzen-three-windows/README.md)). Details of the admission - in the section ["queue gq"](#queue-gq), launches - in [ryzen.md](ryzen.md).
 
 ## Plan and log
+
+2026-12-27. Shared offscreen pacing moved into the local runner profile. Check the reported limits with `scripts/gq status` and the actual interval in the game log. The model activity guard still preempts rendering.
 
 2026-12-26 — Moved queue inventory and capacity to private controller and runner files. Added coverage for missing routes and runner-reported limits.
 
