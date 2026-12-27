@@ -595,7 +595,7 @@ jobs:
           cp "$bin" "$bin-after"
           measure after
           git fetch --no-tags --depth=1 origin "$BASE"
-          git diff --binary HEAD "$BASE" -- OpenGothic | git apply
+          git diff --binary --diff-filter=d HEAD "$BASE" -- OpenGothic | git apply
           measure before
           cmake --build "$build" --target gothic-world-npcid-contract
           cp "$bin" "$bin-before"
