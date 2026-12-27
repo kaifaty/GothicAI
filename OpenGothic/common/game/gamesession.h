@@ -4,6 +4,7 @@
 #include <Tempest/Sound>
 #include <Tempest/SoundDevice>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -31,12 +32,13 @@ class GthFont;
 
 class GameSession final {
   public:
+    enum class Mode { Client, Server };
     GameSession()=delete;
     GameSession(const GameSession&)=delete;
     GameSession(std::string file);
-    GameSession(std::string file, std::unique_ptr<GameRules> customRules);
+    GameSession(std::string file, std::unique_ptr<GameRules> customRules, Mode mode = Mode::Client);
     GameSession(Serialize&  fin);
-    GameSession(Serialize&  fin, std::unique_ptr<GameRules> customRules);
+    GameSession(Serialize&  fin, std::unique_ptr<GameRules> customRules, Mode mode = Mode::Client);
     ~GameSession();
 
     static void  checkPackages(Serialize& archive);
@@ -69,7 +71,8 @@ class GameSession final {
     bool                                   reloadModData(std::string& report);
     bool                                   previewModReload(std::string& report);
 
-    Camera&      camera()       { return     *cam; }
+    Camera*      tryCamera()    { return cam.get(); }
+    Camera&      camera();
 
     auto         loadSound(const Tempest::Sound& raw) -> Tempest::SoundEffect;
     auto         loadSound(const SoundFx&        fx, bool& looped)  -> Tempest::SoundEffect;
@@ -83,6 +86,7 @@ class GameSession final {
     gtime        time() const { return  wrldTime; }
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
+    unsigned     advanceServer(uint64_t elapsedMs, const std::function<void()>& commands);
     uint64_t     tickCount() const { return ticks; }
     const uint64_t* tickCountPtr() const { return &ticks; }
 
@@ -104,6 +108,8 @@ class GameSession final {
     bool         isInDialog() const;
 
   private:
+    bool         step(uint64_t dt, const std::function<void()>* commands);
+    uint64_t     serverRemainder = 0;
     struct ChWorld {
       std::string zen, wp;
       };

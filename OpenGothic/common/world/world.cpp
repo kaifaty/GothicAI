@@ -120,7 +120,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
     if(LoadProbe::enabled())
       LoadProbe::mark("world_read_total",LoadProbe::msSince(loadStarted));
-    residency = ChunkResidency::create(chunks);
+    // Without a view every chunk would stay Outside, suspending NPC bodies.
+    if(!Resources::isHeadless() || GameHost::inst().sessionCamera(game))
+      residency = ChunkResidency::create(chunks);
     loadProgress(20);
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;

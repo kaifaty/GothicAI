@@ -148,8 +148,7 @@ static void resetWorldCamera(Camera& camera, World& world) {
     }
   }
 
-static void saveCamera(Serialize& s, const Camera& camera) {
-  auto saved = camera.saveState();
+static void saveCamera(Serialize& s, const Camera::SaveState& saved) {
   s.write(saved.range, saved.spin, saved.target);
   s.write(saved.interTarget, saved.rotOffset);
   s.write(saved.origin,saved.angles,saved.veloTrans);
@@ -215,10 +214,13 @@ GameSession::GameSession(std::string file)
   : GameSession(std::move(file), nullptr) {
   }
 
-GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRules) {
+GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRules, Mode mode) {
+  if(mode==Mode::Server && !Resources::isHeadless())
+    throw std::invalid_argument("Server sessions require headless resources");
   if(!Resources::isHeadless())
     sound = std::make_unique<Tempest::SoundDevice>();
-  cam.reset(new Camera());
+  if(mode==Mode::Client)
+    cam = std::make_unique<Camera>();
 
   Gothic::inst().setLoadingProgress(0);
   setupSettings();
@@ -262,7 +264,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   //std::string_view hero = "Gobbo_Skeleton";
   //std::string_view hero = "Swampshark";
   probeT = LoadProbe::now();
-  if(!Gothic::inst().isBenchmarkMode() && !playerlessGame())
+  if(cam && !Gothic::inst().isBenchmarkMode() && !playerlessGame())
     wrld->createPlayer(hero);
   wrld->postInit();
   if(LoadProbe::enabled())
@@ -281,8 +283,10 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
   wrld->startSocietyProjection(clockRate());
   if(LoadProbe::enabled())
     LoadProbe::mark("trigger_start",LoadProbe::msSince(probeT));
-  resetWorldCamera(*cam,*wrld);
-  wrld->updateLandscape(*cam);
+  if(cam) {
+    resetWorldCamera(*cam,*wrld);
+    wrld->updateLandscape(*cam);
+    }
   wrld->updateNpcSimTiers();
   Gothic::inst().setLoadingProgress(96);
   ticks = 1;
@@ -336,7 +340,9 @@ GameSession::GameSession(Serialize &fin)
   : GameSession(fin, nullptr) {
   }
 
-GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules) {
+GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules, Mode mode) {
+  if(mode==Mode::Server && !Resources::isHeadless())
+    throw std::invalid_argument("Server sessions require headless resources");
   const auto hdr=SaveGameHeader::load(fin,customRules ? nullptr : &baseStockProfile());
   hdr.requireCompatible();
 
@@ -366,7 +372,8 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   if(isWorldKnown(wname))
     throw std::runtime_error("Active world is also stored as a visited world");
 
-  cam.reset(new Camera());
+  if(mode==Mode::Client)
+    cam = std::make_unique<Camera>();
   initRpg(std::move(customRules), &fin);
   {
     hasSavedManifest = fin.setEntry("mods/manifest.json");
@@ -421,12 +428,17 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
-  fin.setEntry("game/camera");
-  loadCamera(fin,*cam,wrld->player());
-  if(playerlessGame())
-    cam->setMarvinMode(Camera::M_Free);
+  if(cam) {
+    fin.setEntry("game/camera");
+    loadCamera(fin,*cam,wrld->player());
+    if(playerlessGame())
+      cam->setMarvinMode(Camera::M_Free);
+    }
+  else if(wrld->player())
+    throw std::runtime_error("Server sessions cannot restore a local player");
   wrld->restoreSocietyProjection(clockRate(),fin);
-  wrld->updateLandscape(*cam);
+  if(cam)
+    wrld->updateLandscape(*cam);
   wrld->updateNpcSimTiers();
   Gothic::inst().setLoadingProgress(96);
   if(auto& fn = Gothic::inst().sessionStartFn)
@@ -487,7 +499,7 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   modRuntime.save(fout);
 
   fout.setEntry("game/camera");
-  saveCamera(fout,*cam);
+  saveCamera(fout,cam ? cam->saveState() : Camera::SaveState{});
   Gothic::inst().setLoadingProgress(5);
 
   for(auto& i:visitedWorlds) {
@@ -924,12 +936,41 @@ void GameSession::setTime(gtime t) {
   wrldTime = t;
   }
 
+Camera& GameSession::camera() {
+  if(!cam)
+    throw std::logic_error("Server sessions have no camera");
+  return *cam;
+  }
+
 bool GameSession::tick(uint64_t dt) {
+  if(!cam)
+    throw std::logic_error("Use advanceServer for server sessions");
+  return step(dt,nullptr);
+  }
+
+unsigned GameSession::advanceServer(uint64_t elapsedMs, const std::function<void()>& commands) {
+  if(cam)
+    throw std::logic_error("Server clock requires a server session");
+  constexpr uint64_t quantum = 16;
+  constexpr unsigned maxSteps = 4;
+  // Only the host clock contributes time. Discard excess whole steps after a stall.
+  const auto fraction = serverRemainder + elapsedMs%quantum;
+  serverRemainder = fraction%quantum;
+  const auto due = std::min<uint64_t>(maxSteps,elapsedMs/quantum + fraction/quantum);
+  unsigned done = 0;
+  while(done<due && step(quantum,&commands))
+    ++done;
+  return done;
+  }
+
+bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
   // A missed terrain deadline pauses the whole step, including fractional
   // time and script deadlines. Retry on the next frame without catching up.
   uint64_t installed=0;
   if(!wrld->preparePhysicsStep(dt,installed))
     return false;
+  if(commands && *commands)
+    (*commands)();
   if(wrld->physic()->demand().enabled() && wrld->player()!=nullptr)
     wrld->physic()->demand().observe(wrld->player()->position());
   wrld->scaleTime(dt);
@@ -957,6 +998,13 @@ bool GameSession::tick(uint64_t dt) {
     modRuntime.tick(adapter, dt);
     }
   // std::this_thread::sleep_for(std::chrono::milliseconds(60));
+
+  if(commands) {
+    if(exitSessionFlg || !chWorld.zen.empty())
+      throw std::runtime_error("Server sessions do not support client scene transitions");
+    updateAnimation(dt);
+    return true;
+    }
 
   if(exitSessionFlg) {
     exitSessionFlg = false;

@@ -393,7 +393,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   passive.clear();
   passive.swap(sndPerc);
 
-  auto       camera  = GameServices::inst().camera();
+  auto       camera  = GameHost::inst().sessionCamera(owner.gameSession());
   const bool freeCam = (camera!=nullptr && camera->isFree());
   const auto pl      = owner.player();
   // Body training with a frozen world: other NPCs (but the hero) and interactive objects stand still.
