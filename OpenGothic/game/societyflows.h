@@ -28,6 +28,23 @@ class FlowReport {
       {"reward_deferred",&F::rewardDeferred},
       {"tax",&F::tax},
       {"sales_tax",&F::salesTax},
+      {"demand_rows",&F::demandRows},
+      {"bulk_filled",&F::bulkFilled},
+      {"peer_offers",&F::peerOffers},
+      {"counter_offers",&F::counterOffers},
+      {"peer_refused",&F::peerRefused},
+      {"peer_sold",&F::peerSold},
+      {"peer_bought",&F::peerBought},
+      {"peer_revenue",&F::peerRevenue},
+      {"peer_cost",&F::peerCost},
+      {"barter_in",&F::barterIn},
+      {"barter_out",&F::barterOut},
+      {"deposited",&F::deposited},
+      {"returned",&F::returned},
+      {"cancelled",&F::cancelled},
+      {"consigned_sales",&F::consignedSales},
+      {"lot_spoiled",&F::lotSpoiled},
+      {"commission",&F::commission},
       {"late_loan_days",&F::lateLoans},
       {"subsidy",&F::subsidy},
       {"shop_revenue",&F::shopRevenue},
@@ -196,6 +213,11 @@ class FlowReport {
       if(elapsed%DaySeconds==0) {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
+        int64_t pending = 0;
+        for(const auto& f:sim.flows)
+          pending += f.deposited-f.returned-f.consignedSales-f.lotSpoiled;
+        if(pending!=int64_t(sim.s.social.consignments.size()))
+          throw std::runtime_error("consignment mismatch at day "+std::to_string(day));
         const auto& config = sim.world->config.social;
         // Residents without needs can still draw ordinary wages from the shared treasury.
         for(uint32_t i=0; i<sim.flows.size(); ++i) {
@@ -203,7 +225,7 @@ class FlowReport {
           const auto& before = opening[i];
           const Stocks now(sim.s.social,i);
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
-             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled || now.cargo>now.goods ||
+             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);

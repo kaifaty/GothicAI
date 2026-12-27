@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -163,6 +164,18 @@ struct DutyGroup {
                              0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu,0xFFFFFFFFu};
   };
 
+// Trade terms in Option::payloadSlot, retained in the chosen activity during travel.
+enum TradeTerms : uint8_t {
+  ToolLot = 1, Hauled = 2, Consign = 4, Reclaim = 8, BuyConsigned = 16,
+  PeerBid = 32, PeerCounter = 64, PeerBarter = 128
+  };
+
+struct Consignment {
+  uint32_t owner = 0;
+  int32_t price = 0;
+  Time expires = 0;
+  };
+
 // Finite social action types carried by Option when Option::type == OptionType::Social.
 enum class SocialAction : uint8_t {
   None             = 0,
@@ -286,6 +299,8 @@ struct SocialConfig {
   std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
+  bool    directTrade      = true;    // local cash and barter, strict economy only
+  bool    consignment      = true;    // one unpaid harvest lot per shop in strict mode
   bool    uniformStart     = false;   // identical initial resources regardless of occupation
   bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
   bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat
@@ -318,6 +333,9 @@ struct SocialFlows {
   int64_t rewardIn=0, rewardOut=0, publicReward=0, rewardDeferred=0, salesTax=0, tax=0, subsidy=0;
   int64_t shopRevenue=0, foodCost=0, goodsRevenue=0, goodsCost=0, clearing=0;
   int64_t lateLoans=0;
+  int64_t demandRows=0, bulkFilled=0, peerOffers=0, counterOffers=0, peerRefused=0;
+  int64_t peerSold=0, peerBought=0, peerRevenue=0, peerCost=0, barterIn=0, barterOut=0;
+  int64_t deposited=0, returned=0, cancelled=0, consignedSales=0, lotSpoiled=0, commission=0;
   int64_t helpGoldIn=0, helpGoldOut=0, theftGoldIn=0, theftGoldOut=0, debtIn=0, debtOut=0;
   int64_t foodMade=0, foodBought=0, foodEaten=0, foodSpoiled=0, foodSubsidy=0;
   int64_t helpFoodIn=0, helpFoodOut=0, theftFoodIn=0, theftFoodOut=0;
@@ -333,13 +351,13 @@ struct SocialFlows {
   int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
 
   int64_t goldDelta() const {
-    return shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
+    return peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
            goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
     }
   int64_t foodDelta() const {
     return foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
     }
-  int64_t goodsDelta() const { return goodsMade+toolsReceived-goodsSold-goodsWorn-cargoSpoiled; }
+  int64_t goodsDelta() const { return goodsMade+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
   int64_t shopDelta() const { return 2*(goodsReceived-toolsReceived)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
   int64_t treasuryDelta(bool strict) const { return tax-shiftPay-clearing-(strict ? workPay+publicReward : 0); }
   };
@@ -414,6 +432,7 @@ struct SocialState {
   std::unordered_map<uint32_t,uint64_t>       guestOriginTask; // guestSlot -> (srcTaskId<<32)|localTaskId
   std::unordered_map<uint64_t,SimTime>        pairCooldowns; // (min<<32)|max -> expiry
   std::unordered_map<uint32_t,SimTime>        stealCooldown; // npc -> expiry
+  std::map<uint32_t,Consignment>              consignments; // shop slot -> one harvest lot
   std::vector<Time>                           forageReady; // when each point will next be full
   std::unordered_map<uint32_t,int32_t>        merchantFood;  // merchant npc -> stock
   std::vector<DutyGroup>              dutyGroups;
