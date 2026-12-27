@@ -1458,6 +1458,25 @@ int main() {
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
         wMage.config.social.economicMemory = true;
+        // A retracted quote cannot monopolize gossip ahead of a live report.
+        {
+        auto news = Society::makeSim(wMage,cfg);
+        const auto now = uint32_t(news.s.now/60);
+        using Kind = Society::BeliefKind;
+        Society::addBelief(news,5,{7,3,now,uint8_t(Kind::Price),0,240,0});
+        Society::addBelief(news,5,{0,3,now,uint8_t(Kind::Price),0,240,0});
+        Society::addBelief(news,5,{5,2,now,uint8_t(Kind::Shortage),0,200,0});
+        news.s.now += 600;
+        auto options = bmb;
+        size_t count = 1;
+        Society::detail::appendSocialOptions(news,5,options,0,count,0,0,false);
+        bool useful = false;
+        for(size_t j=1; j<count; ++j)
+          if(options.menu[j].socialAction==Society::SocialAction::Gossip)
+            useful |= Society::beliefsOf(news,5)[options.menu[j].payloadSlot].subject==5;
+        check(useful,"offer the live shortage instead of the withdrawn price");
+        }
+
         // A distant shortage must not hide a reachable harvest bid.
         {
         auto routes = Society::makeSim(wMage,cfg);
@@ -1476,6 +1495,25 @@ int main() {
             reachable = true;
           }
         check(reachable,"a reachable price report must survive an out-of-range shortage");
+
+        // Both stores are at the same stop. Only the second can buy the shipment.
+        auto& stock = routes.s.social;
+        Society::detail::socialOnPlaceChange(routes,1,routes.s.place[1],1);
+        routes.s.place[1] = 1;
+        Society::detail::socialOnPlaceChange(routes,2,routes.s.place[2],1);
+        routes.s.place[2] = 1;
+        stock.merchantFood[0] = wMage.config.social.merchantTargetFood;
+        stock.merchantFood[1] = 0;
+        stock.gold[1] = 50;
+        routes.s.batch = bmb;
+        routes.s.batch.npc[0] = 2;
+        auto& delivery = routes.s.batch.menu[0];
+        delivery.socialAction = Society::SocialAction::TradeSellGoods;
+        delivery.targetNpc = Society::NoNpc;
+        delivery.payloadSlot = Society::Hauled;
+        const Society::Choice deliver{2,0,Society::Chooser::Teacher};
+        Society::act(routes,{&deliver,1});
+        check(stock.foodCargo[2]==0 && stock.merchantFood[1]==2,"skip the full shop at a reported stop");
         }
 
         // Compare the same alternatives with different information and obligations.

@@ -201,7 +201,8 @@ bool canTell(const Sim& sim, const BeliefSlot& b) {
   // Give the observation ten minutes to circulate. A retelling keeps its original age.
   const auto& cfg = sim.world->config.social;
   const auto now = currentMinute(sim);
-  return cfg.strictEconomy && cfg.economicMemory && now>=b.timeMin && now-b.timeMin>=10;
+  // A zero amount is a local retraction, not an offer for a new listener.
+  return cfg.strictEconomy && cfg.economicMemory && b.subject && now>=b.timeMin && now-b.timeMin>=10;
   }
 
 void observe(Sim& sim, uint32_t npc, BeliefKind kind, uint32_t point, int32_t coins) {
@@ -3142,11 +3143,13 @@ bool arrivedSocial(Sim& sim, uint32_t npc) {
   if(action==SocialAction::TradeSellGoods && expectedRes==NoNpc && sim.world->config.social.economicMemory) {
     // Check a reported destination only upon arrival, including empty locations.
     ss.forEachAtPoint(sim.world->points.graph[pt],[&](uint32_t shop) {
-      if(s.place[shop]==pt && merchantAvailable(sim,npc,shop)) {
-        tgt = shop;
-        return false;
-        }
-      return true;
+      if(s.place[shop]!=pt || !merchantAvailable(sim,npc,shop) || !acceptsLot(sim,shop,false))
+        return true;
+      const int32_t freight = (slot & Hauled) ? 1 : 0;
+      if(ss.gold[shop]<lotPrice(sim,shop,false)+freight)
+        return true;
+      tgt = shop;
+      return false;
       });
     if(tgt==NoNpc) {
       observe(sim,npc,BeliefKind::Shortage,pt,0);
