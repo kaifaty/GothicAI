@@ -69,8 +69,22 @@ Interactive* World::mobsiById(uint32_t id) {
   return nullptr;
   }
 
+World::SaveItemRecordIndexScope::SaveItemRecordIndexScope(const World& w) noexcept
+  : scope(w.wobj) {
+  }
+
+World::SaveItemRecordIndexScope::~SaveItemRecordIndexScope() noexcept = default;
+
+uint32_t World::itmId(const Item* ptr) const {
+  return wobj.itmId(ptr);
+  }
+
 uint32_t World::itmId(const void *ptr) const {
   return wobj.itmId(ptr);
+  }
+
+uint32_t World::itmId(std::nullptr_t) const {
+  return wobj.itmId(nullptr);
   }
 
 Item *World::itmById(uint32_t id) {

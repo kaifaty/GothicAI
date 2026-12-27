@@ -113,7 +113,7 @@ Item::Item(World &owner, Serialize &fin, Type type)
 Item::Item(Item &&it)
   : PlacedObject(it.world), hitem(std::move(it.hitem)),itemInstanceSymbol(it.itemInstanceSymbol),
     pos(it.pos),amount(it.amount),equipped(it.equipped),itSlot(it.itSlot),
-    placedZenId(it.placedZenId),placedAllowed(it.placedAllowed),
+    placedAllowed(it.placedAllowed),placedZenId(it.placedZenId),
     itemUid(it.itemUid),entId(it.entId),instanceProps(std::move(it.instanceProps)),
     proto(it.proto),visual(std::move(it.visual)) {
   placement = std::move(it.placement);
@@ -227,8 +227,11 @@ bool Item::isSharedRecord() const noexcept {
   }
 
 void Item::ensureUniqueRecord() {
-  if(isSharedRecord())
+  if(isSharedRecord()) {
     hitem = world.rules().cloneItem(*hitem,*this,itemInstanceSymbol);
+    if(inWorldItems)
+      world.onItemRecordChanged(*this);
+    }
   }
 
 ItemRecord& Item::mutableHandle() {
@@ -361,6 +364,8 @@ void Item::setPhysicsEnable(const ProtoMesh* mesh) {
   bindPhysicsEntity();
   if(isPlacedItem() && isDynamic())
     world.onPlacedItemPhysicsEnabled(*this);
+  if(inWorldItems && !isPlacedItem() && isDynamic())
+    world.onItemPhysicsEnabled(*this);
   }
 
 bool Item::addSpellImpulse(const Vec3& impulseNs, Npc* culprit) {
