@@ -27,6 +27,7 @@ class ParkourNet final {
       std::array<float, 16 * 11 * 11> conv0{};
       std::array<float, 32 * 6 * 6>   conv1{};
       std::array<float, 32 * 3 * 3>   conv2{};
+      std::array<float, 36 * 16 * 9>  im2col{};
       std::array<float, TrunkIn>      trunkIn{};
       std::array<float, 512>          h0{};
       std::array<float, 512>          h1{};
@@ -63,6 +64,7 @@ class ParkourNet final {
     std::array<float, VecDim> vecMean{};
     std::array<float, VecDim> vecInvStd{};
     Conv2d3x3                 conv0, conv1, conv2;
+    std::array<float, 16 * 9> conv0Packed{}; // [outCh/4][9][4] for branchless 4-wide conv0 SIMD
     Linear                    hfFc;
     Linear                    trunk0, trunk1, trunk2;
     Linear                    mu;
@@ -131,6 +133,12 @@ class ParkourClipBank final {
       bool     valid  = false;
       };
 
+    struct LocoQueryStats final {
+      size_t  candidatesScanned = 0;
+      size_t  dotEvaluated      = 0;
+      uint8_t resolvedTier      = 255; // 2=strict straight, 1=relaxed straight, 0=unfiltered, 255=none
+      };
+
     explicit ParkourClipBank(const std::filesystem::path& path);
 
     bool   isLoco() const { return bankKind == "loco"; }
@@ -138,7 +146,7 @@ class ParkourClipBank final {
     float  standPelvisZ() const { return standPz; }
     size_t clipCount() const { return isLoco() ? locoClips.size() : parkourClips.size(); }
     size_t frameCount() const { return numFrames; }
-    size_t queryCount() const { return queries.size(); }
+    size_t queryCount() const { return numQueries; }
 
     const LocoClipMeta&    locoClip(size_t idx) const { return locoClips.at(idx); }
     const ParkourClipMeta& parkourClip(size_t idx) const { return parkourClips.at(idx); }
@@ -146,16 +154,25 @@ class ParkourClipBank final {
     // Clamps frameIdx into [0, clip.length - 1].
     Frame sampleFrame(size_t clipId, int32_t frameIdx) const;
 
-    // Nearest-neighbor Motion Matching query over pre-scaled 28-D feature vectors (< 0.05 ms CPU).
+    // Single-pass kind-partitioned SoA nearest-neighbor Motion Matching query (< 0.05 ms CPU).
     LocoMatch queryLoco(const std::array<float, FeatDim>& rawFeat, const LocoQueryFilter& filter) const;
+    LocoMatch queryLoco(const std::array<float, FeatDim>& rawFeat, const LocoQueryFilter& filter,
+                        LocoQueryStats& stats) const;
 
     // Selects the best matching parkour clip permitted by enabledSkills (returns -1 if locked/none).
     int32_t selectParkourClip(uint64_t enabledSkills, uint8_t maneuverKind, float obstacleHeightM) const;
 
   private:
+    static constexpr size_t KindBucketCount = 32;
+
+    template<bool TrackStats>
+    LocoMatch queryLocoImpl(const std::array<float, FeatDim>& rawFeat, const LocoQueryFilter& filter,
+                            LocoQueryStats* stats) const;
+
     std::string                  bankKind;
-    float                        standPz   = 0.8789f;
-    size_t                       numFrames = 0;
+    float                        standPz    = 0.8789f;
+    size_t                       numFrames  = 0;
+    size_t                       numQueries = 0;
     std::vector<LocoClipMeta>    locoClips;
     std::vector<ParkourClipMeta> parkourClips;
 
@@ -165,10 +182,17 @@ class ParkourClipBank final {
     std::vector<float> fDp; // [N, 28]
     std::vector<float> fKl; // [N, 18]
 
-    std::array<float, FeatDim> featScale{};
-    std::vector<float>         qFeatsScaled; // [M, 28]
-    std::vector<float>         qFeatsSq;     // [M]
-    std::vector<QueryEntry>    queries;
+    std::array<float, FeatDim>               featScale{};
+    std::array<size_t, KindBucketCount + 2>  kindOffset{};     // prefix sums for kinds [0..31], overflow in [32]
+    std::vector<float>                       qFeatsScaled;     // [M, 28] partitioned by kind
+    std::vector<float>                       qFeatsSq;         // [M]
+    std::vector<float>                       qSpeed;           // [M]
+    std::vector<float>                       qVx0;             // [M]
+    std::vector<float>                       qClipEndSpd;      // [M]
+    std::vector<uint8_t>                     qStraightFlags;   // [M] bit0: tier2, bit1: tier1
+    std::vector<uint32_t>                    qClipId;          // [M]
+    std::vector<uint32_t>                    qFrame;           // [M]
+    std::vector<uint32_t>                    qOrigIdx;         // [M] original index for cross-kind tie parity
   };
 
 } // namespace SmallNet
