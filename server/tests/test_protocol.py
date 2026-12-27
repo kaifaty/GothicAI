@@ -127,10 +127,13 @@ def test_parses_snapshot_from_game():
     generation = link.world_generation
     crossing = msg.model_dump()
     crossing["npc"]["id"] = "PC_HERO"
+    link._dispatch(parse_game_message(_json(crossing)))
+    assert link.world == "OLDWORLD.ZEN"
+    snapshots = link.snapshots.copy()
     crossing["region_changed"] = True
     link._dispatch(parse_game_message(_json(crossing)))
     assert link.world == "NEWWORLD.ZEN" and link.world_generation == generation
-    assert link.snapshots == {msg.npc.id: msg}
+    assert link.snapshots == snapshots and snapshots[msg.npc.id] == msg
 
 
 def test_fake_game_snapshot_matches_protocol():
