@@ -1462,19 +1462,24 @@ void upsertRelation(Sim& sim, uint32_t npc, uint32_t otherId,
   ss.relPool[off+idx] = ns;
   }
 
-const BeliefSlot* economicBelief(const Sim& sim, uint32_t npc, BeliefKind kind) {
+template<class Accept>
+static const BeliefSlot* selectReport(const Sim& sim, uint32_t npc, BeliefKind kind, Accept accept) {
   const auto& cfg = sim.world->config.social;
   if(!cfg.strictEconomy || !cfg.economicMemory || !economicKind(kind))
     return nullptr;
   const BeliefSlot* best = nullptr;
   for(const auto& b:beliefsOf(sim,npc)) {
     if(b.kind!=uint8_t(kind) || !b.subject || !b.strength || b.object>=sim.world->points.size() ||
-       b.timeMin>currentMinute(sim) || beliefExpired(sim,b))
+       b.timeMin>currentMinute(sim) || beliefExpired(sim,b) || !accept(b.object))
       continue;
     if(!best || b.strength>best->strength || (b.strength==best->strength && b.timeMin>best->timeMin))
       best = &b;
     }
   return best;
+  }
+
+const BeliefSlot* economicBelief(const Sim& sim, uint32_t npc, BeliefKind kind) {
+  return selectReport(sim,npc,kind,[](uint32_t) { return true; });
   }
 
 bool addBelief(Sim& sim, uint32_t npc, const BeliefSlot& b) {
@@ -2688,18 +2693,20 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     }
 
   // Only loaded suppliers without a local offer look beyond the neighborhood.
-  if(cfg.strictEconomy && selling && !offered && econUsed<4 && count<K && cfg.economicMemory) {
+  if(cfg.strictEconomy && cfg.economicMemory && selling && ss.foodCargo[npc] && !offered && econUsed<4 && count<K) {
     // A report identifies a destination, never the current balance or shelf contents.
-    const auto* tip = economicBelief(sim,npc,BeliefKind::Shortage);
-    if(!tip)
-      tip = economicBelief(sim,npc,BeliefKind::Price);
-    if(tip && ss.foodCargo[npc]) {
+    for(const auto kind:{BeliefKind::Shortage,BeliefKind::Price}) {
+      const auto* tip = selectReport(sim,npc,kind,[&](uint32_t point) {
+        const auto tr = walkTimeBetween(sim,npc,origin,point);
+        return tr>0 && ahead+tr<=w.config.decisions.travelLimit;
+        });
+      if(!tip)
+        continue;
       const auto tr = walkTimeBetween(sim,npc,origin,tip->object);
-      if(tr>0 && ahead+tr<=w.config.decisions.travelLimit) {
-        offer(NoNpc,tip->object,ahead+tr,0,int32_t(std::min(tip->subject,30000u)));
-        if(offered)
-          recordFlow(sim,npc,&SocialFlows::widerOffers);
-        }
+      offer(NoNpc,tip->object,ahead+tr,0,int32_t(std::min(tip->subject,30000u)));
+      if(offered)
+        recordFlow(sim,npc,&SocialFlows::widerOffers);
+      break;
       }
     }
   // Keep the public shop directory for the original policy.

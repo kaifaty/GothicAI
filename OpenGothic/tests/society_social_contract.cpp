@@ -1458,6 +1458,26 @@ int main() {
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
         wMage.config.social.economicMemory = true;
+        // A distant shortage must not hide a reachable harvest bid.
+        {
+        auto routes = Society::makeSim(wMage,cfg);
+        routes.s.social.foodCargo[2] = routes.s.social.goodsStock[2] = 1;
+        const auto now = uint32_t(routes.s.now/60);
+        Society::addBelief(routes,2,{7,3,now,uint8_t(Society::BeliefKind::Shortage),0,240,0});
+        Society::addBelief(routes,2,{5,0,now,uint8_t(Society::BeliefKind::Price),0,160,0});
+        auto options = bmb;
+        size_t count = 1;
+        // From the field, 150 seconds covers 800 cm to the square, but not 1700 cm to the barracks.
+        Society::detail::appendSocialOptions(routes,2,options,0,count,4,wMage.config.decisions.travelLimit-150,false);
+        bool reachable = false;
+        for(size_t j=1; j<count; ++j) {
+          const auto& o = options.menu[j];
+          if(o.socialAction==Society::SocialAction::TradeSellGoods && o.targetNpc==Society::NoNpc && o.point==0)
+            reachable = true;
+          }
+        check(reachable,"a reachable price report must survive an out-of-range shortage");
+        }
+
         // Compare the same alternatives with different information and obligations.
         {
         auto village = Society::makeSim(wMage,cfg);
