@@ -139,6 +139,7 @@ def test_historical_checkout_uses_controller_from_main(tmp_path):
     scripts.mkdir()
     checkout = tmp_path / "Jivat"
     checkout.mkdir()
+    (checkout / "CMakeLists.txt").touch()
     (checkout / "main.cpp").write_text("local edits")
     for name in ("ryzen-run", "ryzen-build.sh", "island.sh"):
         shutil.copyfile(HELPER.with_name(name), scripts / name)

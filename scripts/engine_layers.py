@@ -403,7 +403,7 @@ def sources(engine: Path) -> list[Path]:
 
 
 def census(engine: Path) -> dict:
-    """Layers, include edges and violations of the engine tree at `engine` (an Jivat dir)."""
+    """Layers, include edges and violations of the engine tree at `engine` (a Jivat dir)."""
     engine = engine.resolve()
 
     def rel(path: Path) -> str:
@@ -533,8 +533,8 @@ def markdown(c: dict, top: int) -> str:
 
 
 def tree_at(root: Path, revision: str, dest: Path) -> Path:
-    """Extract the scanned engine dirs of `revision` into `dest`; return its Jivat dir."""
-    paths = [f"Jivat/{d}" for d in SCAN_DIRS]
+    """Read the engine at a revision, including merge bases before the rename."""
+    paths = [f"{engine}/{d}" for engine in ("Jivat", "OpenGothic") for d in SCAN_DIRS]
     present = subprocess.run(["git", "-C", str(root), "ls-tree", "--name-only", revision, *paths],
                              capture_output=True, text=True, check=True).stdout.split()
     if present:
@@ -542,7 +542,9 @@ def tree_at(root: Path, revision: str, dest: Path) -> Path:
                               capture_output=True, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
             tar.extractall(dest, filter="data")
-    (dest / "Jivat").mkdir(exist_ok=True)
+    if (dest / "OpenGothic").is_dir() and not (dest / "Jivat").is_dir():
+        return dest / "OpenGothic"
+    (dest / "Jivat").mkdir(parents=True, exist_ok=True)
     return dest / "Jivat"
 
 

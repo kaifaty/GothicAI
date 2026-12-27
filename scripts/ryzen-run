@@ -5,11 +5,11 @@ set -euo pipefail
 export RYZEN_SOURCE_ROOT="$(git rev-parse --show-toplevel)"
 revision="$(git rev-parse --verify origin/main)"
 # Use a pooled controller that understands the selected checkout's source layout.
-if [[ -d "$RYZEN_SOURCE_ROOT/Jivat" ]]; then
+if [[ -f "$RYZEN_SOURCE_ROOT/Jivat/CMakeLists.txt" ]]; then
   if git cat-file -e "$revision:OpenGothic/CMakeLists.txt" 2>/dev/null; then
     revision=""  # Local launcher before the rename reaches main.
   fi
-elif [[ -d "$RYZEN_SOURCE_ROOT/OpenGothic" ]]; then
+elif [[ -f "$RYZEN_SOURCE_ROOT/OpenGothic/CMakeLists.txt" ]]; then
   if git cat-file -e "$revision:Jivat/CMakeLists.txt" 2>/dev/null; then
     rename="$(git log -1 --no-renames --first-parent --format=%H --diff-filter=A "$revision" -- Jivat/CMakeLists.txt)"
     [[ -n "$rename" ]] || { echo 'Missing pre-rename runner history' >&2; exit 76; }

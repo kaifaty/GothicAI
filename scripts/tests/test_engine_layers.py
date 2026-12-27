@@ -78,7 +78,10 @@ def test_census_counts_violations_and_vm_reach(repo):
 def test_check_warns_only_about_added_edges(repo, monkeypatch, capsys):
     monkeypatch.chdir(repo)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    git(repo, "mv", "Jivat", "OpenGothic")
+    git(repo, "commit", "-qm", "Legacy layout")
     git(repo, "checkout", "-qb", "pr")
+    git(repo, "mv", "OpenGothic", "Jivat")
     write(repo, "common/graphics/mesh.cpp", '#include "mesh.h"\n#include "world/world.h"\n#include "import/loader.h"\n')
     git(repo, "commit", "-qam", "cross the boundary")
     base = git(repo, "rev-parse", "HEAD~1").strip()

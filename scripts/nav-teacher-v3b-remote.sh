@@ -81,7 +81,7 @@ rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
 # Compile the same offline benchmark against the memory immediately before the
 # cache change. These hot files stay outside the repository and are never edited.
 for name in navigationmemory.h navigationmemory.cpp; do
-  git -C "$ROOT" show "6bd8656c^:Jivat/common/game/$name" | \
+  git -C "$ROOT" show "6bd8656c^:OpenGothic/common/game/$name" | \
     ssh "$queue_host" "cat > '$task/pre-cache/game/$name'"
 done
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
