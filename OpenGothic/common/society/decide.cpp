@@ -1465,6 +1465,8 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       return;
       }
     --stock;
+    if(!sim.flows.empty())
+      ++sim.flows[npc].foodEaten;
     s.social.dutyFlags[npc] |= DutyPaidMeal;
     if(sim.world->config.social.strictEconomy)
       adjustNeedLevel(sim,npc,findNeedIndex(*sim.world,"food"),0.75);

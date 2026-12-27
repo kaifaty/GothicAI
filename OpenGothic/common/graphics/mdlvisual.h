@@ -81,7 +81,7 @@ class MdlVisual final {
     // the arrow (the bolt) has left: not shown in the hand till the next one is placed (the slot is kept:
     // the shot leaves from there)
     void                           dropAmmo();
-    bool                           hasAmmoShown() const { return !ammunition.isEmpty(); }
+    bool                           hasAmmoShown() const;
     void                           setSlotItem   (ItemView&& itm,  std::string_view bone);
     void                           setStateItem  (ItemView&& itm,  std::string_view bone);
     void                           clearSlotItem (std::string_view bone);
@@ -122,8 +122,8 @@ class MdlVisual final {
     void                           stopEffect  (int32_t slot);
     void                           stopLoopedEffects();
     // an effect of the animations' events that does not start (the native PEE while an aimed one plays)
-    void                           setMutedPfx(std::string_view name) { muted = name; }
-    std::string_view               mutedPfx() const { return muted; }
+    void                           setMutedPfx(std::string_view name);
+    std::string_view               mutedPfx() const;
     void                           setNpcEffect(World& owner, Npc& npc, std::string_view s, NpcFlag flags);
     void                           setFatness  (float f);
     void                           emitBlockEffect(Npc& dst, Npc& src);
@@ -172,7 +172,7 @@ class MdlVisual final {
     void                           saveStuckArrows(Serialize& fout) const;
     bool                           loadStuckArrows(Serialize& fin, World& world);
     void                           clearStuckArrows();
-    size_t                         stuckArrowCount() const { return stuckArrows.size(); }
+    size_t                         stuckArrowCount() const;
     bool                           stuckArrowProbe(size_t index, ArrowPinProbe& out) const;
     const HitZones&                hitZoneShape() const { return hitZones; }
     // the animation of that name plays k times as fast from its next start (1: as it is)
@@ -193,9 +193,7 @@ class MdlVisual final {
     bool                           updateGaze(Npc& npc, uint64_t dt);
     void                           processLayers  (World& world);
     bool                           processEvents(World& world, uint64_t &barrier, Animation::EvCount &ev, NpcLogicalState* logic=nullptr);
-    bool                           npcEffectUnchanged(std::string_view s, bool ghost) const {
-      return hnpcVisualName==s && hnpcFlagGhost==ghost;
-      }
+    bool                           npcEffectUnchanged(std::string_view s, bool ghost) const;
     auto                           mapBone(const size_t boneId) const -> Tempest::Vec3;
     auto                           mapWeaponBone() const -> Tempest::Vec3;
     auto                           mapHeadBone() const -> Tempest::Vec3;
@@ -339,26 +337,6 @@ class MdlVisual final {
     using ItemAttach = Attach<ItemView>;
     using PfxAttach  = Attach<Effect>;
 
-    struct PfxSlot {
-      Effect      view;
-      uint64_t    timeUntil=0;
-      int         id=0;
-      bool        noSlot = false;
-      bool        untilStop = false;
-      };
-
-    struct TorchSlot {
-      std::unique_ptr<ObjVisual> view;
-      size_t                     boneId=size_t(-1);
-      };
-
-    struct ArrowPin {
-      ItemView           view; // with the arrow's effect while it fades (graphics/itemview)
-      std::string        visual;
-      size_t             bone=size_t(-1);
-      Tempest::Matrix4x4 local;
-      };
-
     static constexpr size_t MaxStuckArrows=64;
 
     void implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, const int32_t version);
@@ -403,11 +381,14 @@ class MdlVisual final {
     struct TalkState;
     struct FaceState;
     struct GroomRigState;
+    struct AuxVisualState;
     QuiverState&               ensureQuiver();
     TalkState&                 ensureTalk();
     FaceState&                 ensureFace();
     GroomRigState&             ensureGroomRig();
     void                       pruneGroomRigIfUnused();
+    AuxVisualState&            ensureAux();
+    void                       pruneAuxIfUnused();
     void                       lookForGround(const Npc& npc, const Tempest::Vec3& hip, const Tempest::Vec3& mid,
                                              const Tempest::Vec3& bottom);
     void setupGestures();
@@ -446,6 +427,7 @@ class MdlVisual final {
     void                           refreshBounds();
     void                           updateHelmetHairVisibility();
     bool                           helmetHidesHair = false;
+    bool                           hnpcFlagGhost = false;
 
     MeshAttach                     head;
     LazyItemAttach                 sword, bow, shield;
@@ -453,48 +435,36 @@ class MdlVisual final {
     std::unique_ptr<TalkState>     talkState;
     std::unique_ptr<FaceState>     faceState;
     static constexpr uint64_t      ManualLeakMs = 2000;   // a leak started by hand: the line it makes, ms
-    LazyItemAttach                 ammunition, stateItm;
-    std::vector<ItemAttach>        item;
+    std::unique_ptr<AuxVisualState> aux;                  // lazy cold slots: ammo/state/item/stuckArrows/effects/pfx/torch/hnpcVisual/physicalPose
     std::vector<MeshAttach>        attach;
-    std::vector<ArrowPin>          stuckArrows;
     std::unique_ptr<QuiverState>   quiverState;
 
     uint64_t                       skippedAnimationSoundUntil = 0;
-    std::vector<PfxSlot>           effects;
-    std::string_view               muted;
-    std::unique_ptr<Effect>        pfx;
-
-    TorchSlot                      torch;
-
-    std::string                    hnpcVisualName;
-    bool                           hnpcFlagGhost = false;
-    std::unique_ptr<Effect>        hnpcVisual;
 
     const Skeleton*                skeleton=nullptr;
     size_t                         rightHandBoneId = size_t(-1);
     size_t                         leftHandBoneId  = size_t(-1);
     size_t                         rootBoneId      = size_t(-1);
     HitZones                       hitZones;
-    bool                           stringByHand = false; // the bow's string was set by the hand last frame
     uint64_t                       looseAt      = 0;     // when the hand let the string go (a shot)
 
-    WeaponState                    fgtMode=WeaponState::NoWeapon;
     AnimationSolver                solver;
     std::unique_ptr<Pose>          skInst;
-    std::vector<Tempest::Matrix4x4> renderedPose;
-    std::vector<uint8_t>           renderedMask;
     const RenderRig*               bodyRig = nullptr;  // the body's render skeleton, its palette as last solved
+    uint64_t                       lastAnimTick = 0;
+    float                          lastLeanYaw = 0.f;
+    float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
+    float                          rigStep = 0;                // seconds of this frame
+    WeaponState                    fgtMode = WeaponState::NoWeapon;
+    AnimBackendPath                lastAnimPath = AnimBackendPath::LegacyBip01;
+    bool                           stringByHand = false; // the bow's string was set by the hand last frame
     bool                           deferBodyPose = false;
     bool                           bodyPoseDirty = false;
     bool                           hasLastLeanYaw = false;
-    float                          lastLeanYaw = 0.f;
-    AnimBackendPath                lastAnimPath = AnimBackendPath::LegacyBip01;
     bool                           lastPathAParkour = false;
-    uint64_t                       lastAnimTick = 0;
-    float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
-    float                          rigStep = 0;                // seconds of this frame
     friend bool TestBench::ragdollBodyDrawable(const Npc& npc);
     friend struct MeshGltfTest;
     friend struct NpcDefinitionContract;
     friend struct HitZonesSharedCacheContract;
+    friend struct MdlVisualAuxLazyContract;
   };

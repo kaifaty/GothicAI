@@ -11,6 +11,7 @@
 #include "graphics/mesh/skeleton.h"
 #include "gothic.h"
 #include "resources.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/itemtorchburning.h"
 #include "world/objects/npc.h"
@@ -45,8 +46,8 @@ namespace fs = std::filesystem;
 struct WorldTakeItemContract final {
   using PlacedItem = WorldObjects::PlacedItem;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static std::vector<std::unique_ptr<Item>>& itemArr(WorldObjects& wo) noexcept {
     return wo.itemArr;

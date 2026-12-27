@@ -8,6 +8,7 @@
 #include "gothic.h"
 #include "resources.h"
 #include "world/animationlod.h"
+#include "world/nearnpcspatial.h"
 #include "world/npcsimtier.h"
 #include "world/objects/npc.h"
 #include "world/simhooks.h"
@@ -203,8 +204,8 @@ struct WorldNpcCellsContract final {
   using NearestQueryProbe = WorldObjects::NearestQueryProbe;
   using NpcNearIterGuard  = WorldObjects::NpcNearIterGuard;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const NpcCellMap&  npcCells(const WorldObjects& wo) noexcept { return wo.npcCells; }
   static const std::vector<uint32_t>& deferredNpcCells(const WorldObjects& wo) noexcept { return wo.deferredNpcCells; }

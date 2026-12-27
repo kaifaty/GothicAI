@@ -1052,6 +1052,7 @@ struct SameSecondCache {
   };
 
 struct Sim {
+  std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   const World*    world  = nullptr;
   SharedCaches*   shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
   SimConfig       config;

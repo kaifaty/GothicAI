@@ -184,8 +184,8 @@ struct WorldMobStateContract final {
   static_assert(!std::is_copy_constructible_v<Interactive> && !std::is_move_constructible_v<Interactive>,
                 "Interactive must remain non-copyable and non-movable");
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static constexpr size_t containerLockStateBytes() noexcept {
     return sizeof(Interactive::ContainerLockState);

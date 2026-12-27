@@ -1,4 +1,5 @@
 #include "mdlvisual.h"
+#include "mdlvisual_internal.h"
 
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
@@ -201,12 +202,13 @@ std::string MdlVisual::bowDump() const {
       put("straight drawn",inBow(m.peakAt+m.peakMove));
       }
     }
-  if(ammunition.boneId<skInst->boneCount()) {
+  if(aux && aux->ammunition.boneId<skInst->boneCount()) {
     // the arrow (the bolt) as it lies: where the shot leaves from, along what
-    const auto& m = skInst->bone(ammunition.boneId);
+    const auto& ammo = aux->ammunition;
+    const auto& m = skInst->bone(ammo.boneId);
     const Vec3  d = Vec3::normalize(Vec3(-m.at(0,0),-m.at(0,1),-m.at(0,2)));
-    std::snprintf(buf,sizeof(buf),"  ammo in %s%s, along %.3f %.3f %.3f (the arrow frame)\n",std::string(ammunition.bone).c_str(),
-                  ammunition.isEmpty() ? " (not shown)" : "",double(Vec3::dotProduct(d,ax)),double(Vec3::dotProduct(d,up)),
+    std::snprintf(buf,sizeof(buf),"  ammo in %s%s, along %.3f %.3f %.3f (the arrow frame)\n",std::string(ammo.bone).c_str(),
+                  ammo.isEmpty() ? " (not shown)" : "",double(Vec3::dotProduct(d,ax)),double(Vec3::dotProduct(d,up)),
                   double(Vec3::dotProduct(d,sd)));
     out += buf;
     put("ammo",Vec3(m.at(3,0),m.at(3,1),m.at(3,2)));

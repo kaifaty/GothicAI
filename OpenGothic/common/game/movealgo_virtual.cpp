@@ -1,4 +1,5 @@
 #include "movealgo_internal.h"
+#include "physics/dynamicworld.h"
 
 #include "settings.h"
 #include "world/simhooks.h"

@@ -9,6 +9,7 @@
 #include "resources.h"
 #include "world/bloodstains.h"
 #include "world/bodytraces.h"
+#include "world/nearnpcspatial.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
@@ -35,40 +36,40 @@ namespace fs = std::filesystem;
 struct WorldDeadNpcsContract final {
   using NearestQueryProbe = WorldObjects::NearestQueryProbe;
 
-  static const std::vector<Npc*>& dead(const World& w) { return w.wobj.deadNpcs(); }
-  static std::unique_ptr<Npc> takeNpc(World& w, const Npc& n) { return w.wobj.takeNpc(&n); }
-  static void sortNpcs(World& w) { w.wobj.npcSortDirty = true; w.wobj.updateSimTiers(true); }
+  static const std::vector<Npc*>& dead(const World& w) { return w.wobj().deadNpcs(); }
+  static std::unique_ptr<Npc> takeNpc(World& w, const Npc& n) { return w.wobj().takeNpc(&n); }
+  static void sortNpcs(World& w) { w.wobj().npcSortDirty = true; w.wobj().updateSimTiers(true); }
   static void sweepBodies(World& w, int64_t now) { w.sweepBodiesAt(now); }
   static void sweepBlood(World& w) { w.sweepBloodStains(); }
   static bool inNpcArr(const Npc& n) noexcept { return n.inNpcArr; }
   static bool hasDeadNpcs(const World& w) noexcept { return w.hasDeadNpcs(); }
   static const NearNpcSpatial& nearNpcSpatial(const World& w) noexcept { return w.nearNpcSpatial(); }
-  static const std::vector<Npc*>& npcNearList(const World& w) noexcept { return w.wobj.npcNearList(); }
+  static const std::vector<Npc*>& npcNearList(const World& w) noexcept { return w.wobj().npcNearList(); }
   static void updateNpcPolicies(World& w, const Npc* pl, const Tempest::Vec3& pos) {
-    w.wobj.updateNpcPolicies(pl, pos);
+    w.wobj().updateNpcPolicies(pl, pos);
     }
   static void setNearestQueryProbe(World& w, NearestQueryProbe* p) noexcept {
-    w.wobj.nearestQueryProbe = p;
+    w.wobj().nearestQueryProbe = p;
     }
   static Npc* updateNearestBody(Npc& n) { return n.updateNearestBody(); }
 
   // The scans the list replaced.
   static std::vector<Npc*> scanDead(World& w) {
     std::vector<Npc*> ret;
-    for(size_t i = 0; i < w.wobj.npcCount(); ++i)
-      if(w.wobj.npc(i).isDead())
-        ret.push_back(&w.wobj.npc(i));
+    for(size_t i = 0; i < w.wobj().npcCount(); ++i)
+      if(w.wobj().npc(i).isDead())
+        ret.push_back(&w.wobj().npc(i));
     return ret;
     }
   static bool scanBody(World& w, uint32_t id) {
-    for(size_t i = 0; i < w.wobj.npcCount(); ++i)
-      if(id != 0 && w.wobj.npc(i).bodyTrace().id == id && w.wobj.npc(i).isDead())
+    for(size_t i = 0; i < w.wobj().npcCount(); ++i)
+      if(id != 0 && w.wobj().npc(i).bodyTrace().id == id && w.wobj().npc(i).isDead())
         return true;
     return false;
     }
 
   static bool listMatches(World& w) {
-    const auto& dead = w.wobj.deadNpcs();
+    const auto& dead = w.wobj().deadNpcs();
     for(size_t i = 0; i < dead.size(); ++i)
       if(dead[i]->deadNpcIdx != i)
         return false;

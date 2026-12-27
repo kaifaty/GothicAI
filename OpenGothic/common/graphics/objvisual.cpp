@@ -681,7 +681,7 @@ size_t ObjVisual::viewNodesCount() const {
   return type==M_Mdl ? mdl.view->bodyNodesCount() : mesh.view.nodesCount()+(mesh.item ? mesh.item->nodesCount() : 0u);
   }
 
-void ObjVisual::setupFracture(World& world, DynamicWorld::Item& body) {
+void ObjVisual::setupFracture(World& world, DynamicWorldTypes::Item& body) {
   auto source = body.fractureMesh();
   if(source==nullptr || type!=M_Mesh)
     return;

@@ -4,6 +4,7 @@
 
 #include "asset/worldtypes.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/staticobjects.h"

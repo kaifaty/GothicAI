@@ -14,6 +14,7 @@
 #include "utils/string_frm.h"
 #include "world/entitysimulation.h"
 #include "worldstatestorage.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"

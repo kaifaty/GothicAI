@@ -29,6 +29,11 @@ inline uint32_t currentMinute(const Sim& sim) noexcept {
 
 using detail::residentIdOf;
 
+void recordFlow(Sim& sim, uint32_t npc, int64_t SocialFlows::*field, int64_t amount=1) {
+  if(!sim.flows.empty())
+    sim.flows[npc].*field += amount;
+  }
+
 inline uint32_t slotOfResidentId(const Sim& sim, uint32_t resId) noexcept {
   if(resId==NoNpc || resId==PlayerId)
     return NoNpc;
@@ -347,11 +352,15 @@ bool payReward(Sim& sim, const Task& task) {
       return false;
     amount = std::min(amount,gold[from]);
     gold[from] -= amount;
-    }
-  else if(sim.world->config.social.strictEconomy) {
-    if(sim.s.social.treasuryGold<amount)
-      return false;
-    sim.s.social.treasuryGold -= amount;
+    recordFlow(sim,from,&SocialFlows::rewardOut,amount);
+    recordFlow(sim,to,&SocialFlows::rewardIn,amount);
+    } else {
+    if(sim.world->config.social.strictEconomy) {
+      if(sim.s.social.treasuryGold<amount)
+        return false;
+      sim.s.social.treasuryGold -= amount;
+      }
+    recordFlow(sim,to,&SocialFlows::publicReward,amount);
     }
   gold[to] += amount;
   return true;
@@ -404,8 +413,11 @@ void completeTask(Sim& sim, uint32_t taskId, bool success) {
     if(t.parentId!=NoTask && t.parentId<ss.tasks.size() &&
        ss.tasks[t.parentId].status==uint8_t(TaskStatus::Active))
       completeTask(sim,t.parentId,true);
-    if(t.reward>0 && !payReward(sim,t))
+    if(t.reward>0 && !payReward(sim,t)) {
       ss.unpaidTasks.push_back(taskId);
+      if(exec<ss.gold.size())
+        recordFlow(sim,exec,&SocialFlows::rewardDeferred,t.reward);
+      }
     } else {
     ++ss.stats.tasksFailed;
     if(exec<ss.mood.size())
@@ -499,6 +511,11 @@ void payDutyShift(Sim& sim, uint32_t npc) {
     ss.gold[npc]     += wage;
     ss.treasuryGold  -= wage;
     ++ss.stats.shiftsPaid;
+    recordFlow(sim,npc,&SocialFlows::shiftPay,wage);
+    recordFlow(sim,npc,&SocialFlows::shiftPaidCount);
+    } else if(wage>0) {
+    recordFlow(sim,npc,&SocialFlows::shiftMiss,wage);
+    recordFlow(sim,npc,&SocialFlows::shiftMissCount);
     }
   }
 
@@ -512,27 +529,40 @@ void runDailyMaintenance(Sim& sim) {
     const auto role = SocialRole(ss.socialRole[i]);
     if(cfg.strictEconomy) {
       // Preserve two personal rations. Excess perishables spoil daily, tools wear weekly.
-      if(ss.foodStock[i]>2)
+      if(ss.foodStock[i]>2) {
         --ss.foodStock[i];
-      if((sim.s.now-sim.world->startTime())/DaySeconds%7==0 && ss.goodsStock[i]>0)
+        recordFlow(sim,i,&SocialFlows::foodSpoiled);
+        }
+      if((sim.s.now-sim.world->startTime())/DaySeconds%7==0 && ss.goodsStock[i]>0) {
         --ss.goodsStock[i];
+        recordFlow(sim,i,&SocialFlows::goodsWorn);
+        }
       }
     if(role==SocialRole::Merchant || role==SocialRole::Innkeeper) {
       auto& stock = ss.merchantFood[i];
-      if(cfg.strictEconomy && stock>cfg.merchantTargetFood)
+      if(cfg.strictEconomy && stock>cfg.merchantTargetFood) {
         --stock;
-      if(!cfg.strictEconomy && stock<cfg.merchantTargetFood)
+        recordFlow(sim,i,&SocialFlows::shopSpoiled);
+        }
+      if(!cfg.strictEconomy && stock<cfg.merchantTargetFood) {
+        const auto before = stock;
         stock = std::min(cfg.merchantTargetFood,stock+std::max(4,(cfg.merchantTargetFood-stock)/2));
+        recordFlow(sim,i,&SocialFlows::shopRestock,stock-before);
+        }
       if(ss.gold[i]>500) {
         const int32_t tax = (ss.gold[i]-500)/5;
         ss.gold[i]      -= tax;
         ss.treasuryGold += tax;
+        recordFlow(sim,i,&SocialFlows::tax,tax);
         }
       } else if(!cfg.strictEconomy && role==SocialRole::Outlaw) {
       // Off-city outlaw income (hunting/raiding/foraging) so outlaws participate without city treasury.
       ss.gold[i] += cfg.outlawDailyPay;
-      if(ss.foodStock[i]<2)
+      recordFlow(sim,i,&SocialFlows::subsidy,cfg.outlawDailyPay);
+      if(ss.foodStock[i]<2) {
         ss.foodStock[i] = uint8_t(ss.foodStock[i]+1);
+        recordFlow(sim,i,&SocialFlows::foodSubsidy);
+        }
       }
     // Recover baseline safety gradually each day if calm.
     clampSafety(ss.safety[i],+1500);
@@ -597,6 +627,8 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
       }
     } else if(ps.action==SocialAction::HelpShareFood && b!=NoNpc) {
     if(ss.foodStock[a]>0 && ss.foodStock[b]<16) {
+      recordFlow(sim,a,&SocialFlows::helpFoodOut);
+      recordFlow(sim,b,&SocialFlows::helpFoodIn);
       --ss.foodStock[a];
       ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
       if(!sim.world->config.social.strictEconomy && foodNeed<needCount(*sim.world))
@@ -621,6 +653,8 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
     const int32_t amt = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
     if(amt>0) {
       ss.gold[a] -= amt;
+      recordFlow(sim,a,&SocialFlows::helpGoldOut,amt);
+      recordFlow(sim,b,&SocialFlows::helpGoldIn,amt);
       ss.gold[b] += amt;
       upsertRelation(sim,a,residentIdOf(sim,b),8,+10,+8,int(amt),RelActiveDebt);
       upsertRelation(sim,b,residentIdOf(sim,a),8,+15,+12,-int(amt),RelActiveDebt);
@@ -633,6 +667,8 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
     const int32_t pay = std::min<int32_t>(ss.gold[a],std::max<int32_t>(1,ps.goldAmount));
     if(pay>0) {
       ss.gold[a] -= pay;
+      recordFlow(sim,a,&SocialFlows::debtOut,pay);
+      recordFlow(sim,b,&SocialFlows::debtIn,pay);
       ss.gold[b] += pay;
       upsertRelation(sim,a,residentIdOf(sim,b),6,+10,+12,+int(pay));
       upsertRelation(sim,b,residentIdOf(sim,a),6,+14,+16,-int(pay));
@@ -778,17 +814,27 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     return distCm3(location(sim,u).at,w.points.pos[sim.s.place[npc]])<=double(NearPointCm);
     };
 
+  const auto rejectTrade = [&](int64_t SocialFlows::*reason) {
+    recordFlow(sim,npc,reason);
+    return false;
+    };
   switch(o.socialAction) {
     case SocialAction::TradeBuyMeal: {
       if(!merchantAvailable(sim,npc,target))
-        return false;
+        return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = mealPrice(sim,target);
-      if(ss.gold[npc]<price || ss.merchantFood[target]<=0)
-        return false;
+      if(ss.gold[npc]<price)
+        return rejectTrade(&SocialFlows::failCash);
+      if(ss.merchantFood[target]<=0)
+        return rejectTrade(&SocialFlows::failStock);
       recordLastAction(ss,npc,o.socialAction);
       ss.gold[npc]    -= price;
       ss.gold[target] += price;
       --ss.merchantFood[target];
+      recordFlow(sim,npc,&SocialFlows::foodCost,price);
+      recordFlow(sim,target,&SocialFlows::shopRevenue,price);
+      recordFlow(sim,npc,&SocialFlows::mealsBought);
+      recordFlow(sim,target,&SocialFlows::shopMeals);
       ss.dutyFlags[npc] |= DutyPaidMeal;
       if(foodNeed<needCount(w))
         detail::adjustNeedLevel(sim,npc,foodNeed,+0.75);
@@ -805,14 +851,22 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       }
     case SocialAction::TradeBuyFood: {
       if(!merchantAvailable(sim,npc,target))
-        return false;
+        return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = foodPrice(sim,target);
-      if(ss.gold[npc]<price || ss.merchantFood[target]<bulkThreshold(w.config.social) || ss.foodStock[npc]>=15)
-        return false;
+      if(ss.gold[npc]<price)
+        return rejectTrade(&SocialFlows::failCash);
+      if(ss.merchantFood[target]<bulkThreshold(w.config.social))
+        return rejectTrade(&SocialFlows::failStock);
+      if(ss.foodStock[npc]>=15)
+        return rejectTrade(&SocialFlows::failCapacity);
       recordLastAction(ss,npc,o.socialAction);
       ss.gold[npc]      -= price;
       ss.gold[target]   += price;
       ss.merchantFood[target] -= 2;
+      recordFlow(sim,npc,&SocialFlows::foodCost,price);
+      recordFlow(sim,target,&SocialFlows::shopRevenue,price);
+      recordFlow(sim,npc,&SocialFlows::foodBought,2);
+      recordFlow(sim,target,&SocialFlows::shopBulk,2);
       ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
       upsertRelation(sim,npc,residentIdOf(sim,target),3,+2,+2,0);
       ++ss.stats.tradesFood;
@@ -820,18 +874,26 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       return true;
       }
     case SocialAction::TradeSellGoods: {
-      if(!merchantAvailable(sim,npc,target) || ss.goodsStock[npc]==0)
-        return false;
+      if(!merchantAvailable(sim,npc,target))
+        return rejectTrade(&SocialFlows::failUnavailable);
+      if(ss.goodsStock[npc]==0)
+        return rejectTrade(&SocialFlows::failStock);
       const int32_t price = goodsPrice(sim,target);
       if(w.config.social.strictEconomy && ss.gold[target]<price)
-        return false;
+        return rejectTrade(&SocialFlows::failCash);
       recordLastAction(ss,npc,o.socialAction);
       --ss.goodsStock[npc];
       ss.gold[npc] += price;
-      if(ss.gold[target]>=price)
+      recordFlow(sim,npc,&SocialFlows::goodsSold);
+      recordFlow(sim,target,&SocialFlows::goodsReceived);
+      recordFlow(sim,npc,&SocialFlows::goodsRevenue,price);
+      if(ss.gold[target]>=price) {
         ss.gold[target] -= price;
-      else
+        recordFlow(sim,target,&SocialFlows::goodsCost,price);
+        } else {
         ss.treasuryGold -= price; // district trade clearing
+        recordFlow(sim,target,&SocialFlows::clearing,price);
+        }
       ss.merchantFood[target] += 2; // The three-resource recipe converts one delivered good to two portions.
       upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+3,0);
       upsertRelation(sim,target,residentIdOf(sim,npc),4,+3,+3,0);
@@ -918,6 +980,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         } else if(t.kind==uint8_t(TaskKind::FetchFood)) {
         if(tSlot>=ss.gold.size() || !isNearNow(tSlot) || ss.foodStock[npc]==0 || ss.foodStock[tSlot]>=16)
           return false;
+        recordFlow(sim,npc,&SocialFlows::helpFoodOut);
+        recordFlow(sim,tSlot,&SocialFlows::helpFoodIn);
         --ss.foodStock[npc];
         ss.foodStock[tSlot] = uint8_t(std::min<int>(16,int(ss.foodStock[tSlot])+1));
         } else if(t.kind==uint8_t(TaskKind::SettleDebt)) {
@@ -929,6 +993,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         if(owed<=0 || ss.gold[npc]<owed)
           return false;
         ss.gold[npc]   -= owed;
+        recordFlow(sim,npc,&SocialFlows::debtOut,owed);
+        recordFlow(sim,tSlot,&SocialFlows::debtIn,owed);
         ss.gold[tSlot] += owed;
         upsertRelation(sim,npc,otherRes,6,+8,+12,+owed);
         upsertRelation(sim,tSlot,residentIdOf(sim,npc),6,+10,+14,-owed);
@@ -995,12 +1061,16 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         } else if(target<ss.gold.size()) {
         if(ss.foodStock[target]>0 && ss.foodStock[npc]<4) {
           --ss.foodStock[target];
+          recordFlow(sim,target,&SocialFlows::theftFoodOut);
+          recordFlow(sim,npc,&SocialFlows::theftFoodIn);
           ++ss.foodStock[npc];
           stolenFood = 1;
           }
         if(ss.gold[target]>0) {
           stolenGold = std::min<int32_t>(ss.gold[target],10);
           ss.gold[target] -= stolenGold;
+          recordFlow(sim,target,&SocialFlows::theftGoldOut,stolenGold);
+          recordFlow(sim,npc,&SocialFlows::theftGoldIn,stolenGold);
           ss.gold[npc]    += stolenGold;
           }
         }
@@ -1487,8 +1557,10 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
     return;
   // Legacy cooking consumes stock on exit. Strict rations are charged on arrival.
   if(!w.config.social.strictEconomy && foodNeed<needCount(w) && state!=NoState && fills(w,state,foodNeed) &&
-     durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0)
+     durationSec>=60 && (ss.dutyFlags[npc] & DutyPaidMeal)==0 && ss.foodStock[npc]>0) {
     --ss.foodStock[npc];
+    recordFlow(sim,npc,&SocialFlows::foodEaten);
+    }
   if(workNeed<needCount(w) && state!=NoState && fills(w,state,workNeed)) {
     // Accumulate only duty shift seconds not already accounted by dutyLastTick (prevents double-pay at boundaries).
     if(ss.dutyGroupOf[npc]!=NoDutyGroup && isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
@@ -1505,19 +1577,28 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
       const bool labor = cfg.strictEconomy && ss.gold[npc]<cfg.baseMealPrice &&
                          matchesAny(w.stateNames[state],cfg.productionStates);
       if(role==SocialRole::Producer || labor) {
-        if(ss.goodsStock[npc]<16)
+        if(ss.goodsStock[npc]<16) {
           ++ss.goodsStock[npc];
+          recordFlow(sim,npc,&SocialFlows::goodsMade);
+          }
         const bool isFoodProd = (w.socialIdx.ready && state<w.socialIdx.stateIsFoodProd.size())
                                 ? (w.socialIdx.stateIsFoodProd[state]!=0)
                                 : matchesAny(w.stateNames[state],w.config.social.foodStates);
-        if(isFoodProd && ss.foodStock[npc]<16)
+        if(isFoodProd && ss.foodStock[npc]<16) {
           ++ss.foodStock[npc];
+          recordFlow(sim,npc,&SocialFlows::foodMade);
+          }
         } else if((role==SocialRole::Citizen || role==SocialRole::Salaried) && ss.dutyGroupOf[npc]==NoDutyGroup) {
         const int32_t earn = std::max<int32_t>(4,int32_t(durationSec/600));
         if(!cfg.strictEconomy || ss.treasuryGold>=earn) {
           if(cfg.strictEconomy)
             ss.treasuryGold -= earn;
           ss.gold[npc] += earn;
+          recordFlow(sim,npc,&SocialFlows::workPay,earn);
+          recordFlow(sim,npc,&SocialFlows::workPaidCount);
+          } else {
+          recordFlow(sim,npc,&SocialFlows::workMiss,earn);
+          recordFlow(sim,npc,&SocialFlows::workMissCount);
           }
         }
       }
@@ -1964,6 +2045,11 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     }
 
   // --- Bucket 2: Economy (quota 4) ---
+  if(!anchored && ss.goodsStock[npc]>0) {
+    recordFlow(sim,npc,&SocialFlows::saleRows);
+    if(merchFound==0)
+      recordFlow(sim,npc,&SocialFlows::noShopRows);
+    }
   size_t econUsed = 0;
   for(uint32_t other:candNpcs) {
     if(econUsed>=4)
@@ -1971,21 +2057,31 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const auto role = SocialRole(ss.socialRole[other]);
     if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
       continue;
-    if(isAsleep(sim,other) || moving(sim.s,other))
+    if(isAsleep(sim,other) || moving(sim.s,other)) {
+      recordFlow(sim,npc,&SocialFlows::maskClosed);
       continue;
+      }
     // Hard mask: merchant refuses hostile customers (aff <= -50)!
     const int8_t mAff = relationAffinity(sim,other,residentIdOf(sim,npc));
-    if(mAff<=cfg.merchantRefuseAff)
+    if(mAff<=cfg.merchantRefuseAff) {
+      recordFlow(sim,npc,&SocialFlows::maskHostile);
       continue;
+      }
     const uint32_t targetPt = predictedPoint(sim,other);
     const Time tr = walkTimeBetween(sim,npc,origin,targetPt);
-    if(tr<0 || ahead+tr>w.config.decisions.travelLimit)
+    if(tr<0 || ahead+tr>w.config.decisions.travelLimit) {
+      recordFlow(sim,npc,&SocialFlows::maskTravel);
       continue;
+      }
     const int32_t mStock = ss.merchantFood.count(other) ? ss.merchantFood[other] : 0;
 
     // Buy meal (allowed even during anchor if food critical).
     const int32_t mp = mealPrice(sim,other);
-    if(ss.gold[npc]>=mp && mStock>0 && (!anchored || foodCrit)) {
+    if((!anchored || foodCrit) && ss.gold[npc]<mp)
+      recordFlow(sim,npc,&SocialFlows::maskPoor);
+    else if((!anchored || foodCrit) && mStock<=0)
+      recordFlow(sim,npc,&SocialFlows::maskStock);
+    else if(!anchored || foodCrit) {
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeBuyMeal;
@@ -1998,7 +2094,12 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       }
     // Buy food stock (free hours).
     const int32_t fp = foodPrice(sim,other);
-    if(!anchored && ss.gold[npc]>=fp && mStock>=bulkThreshold(cfg) && ss.foodStock[npc]<4) {
+    const bool wantsStock = !anchored && ss.foodStock[npc]<4;
+    if(wantsStock && ss.gold[npc]<fp)
+      recordFlow(sim,npc,&SocialFlows::maskPoor);
+    else if(wantsStock && mStock<bulkThreshold(cfg))
+      recordFlow(sim,npc,mStock<2 ? &SocialFlows::maskStock : &SocialFlows::maskReserve);
+    else if(wantsStock) {
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeBuyFood;
@@ -2013,8 +2114,10 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     // Sell goods stock (producers converting goods -> gold!).
     if(!anchored && ss.goodsStock[npc]>0) {
       const int32_t gp = goodsPrice(sim,other);
-      if(cfg.strictEconomy && ss.gold[other]<gp)
+      if(cfg.strictEconomy && ss.gold[other]<gp) {
+        recordFlow(sim,npc,&SocialFlows::maskBrokeShop);
         continue;
+        }
       Option o;
       o.type         = OptionType::Social;
       o.socialAction = SocialAction::TradeSellGoods;
@@ -2023,7 +2126,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.state        = talkState;
       o.travel       = ahead+tr;
       o.goldDelta    = int16_t(gp);
-      pushOpt(o,true,econUsed,4);
+      if(pushOpt(o,true,econUsed,4))
+        recordFlow(sim,npc,&SocialFlows::saleOffers);
       }
     }
 

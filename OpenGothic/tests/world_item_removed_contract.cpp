@@ -44,8 +44,8 @@
 namespace fs = std::filesystem;
 
 struct WorldItemRemovedContract final {
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static GameRules* swapGameRules(World& w, GameRules* next) noexcept {
     GameRules* prev = w.gameRules;

@@ -8,6 +8,16 @@
 #include <type_traits>
 #include <vector>
 
+struct NearestQueryProbe final {
+  uint64_t enemyCalls           = 0;
+  uint64_t enemyCandidateVisits = 0;
+  uint64_t enemyNpcDerefs       = 0;
+  uint64_t bodyCalls            = 0;
+  uint64_t bodyCandidateVisits  = 0;
+  uint64_t bodyNpcDerefs        = 0;
+  uint64_t spatialBuilds        = 0;
+  };
+
 struct NearNpcSpatial final {
   static constexpr float    CellSize        = 512.f;
   static constexpr float    InvCellSize     = 1.f / CellSize;

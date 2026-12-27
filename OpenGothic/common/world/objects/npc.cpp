@@ -16,9 +16,11 @@
 #include "game/serialize.h"
 #include "game/gamerules.h"
 #include "game/gamehost.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/waypoint.h"
+#include "world/nearnpcspatial.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
 #include "settings.h"
@@ -28,6 +30,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

@@ -56,14 +56,21 @@ void MdlVisual::clearOverlays() {
   }
 
 bool MdlVisual::canPauseAnimation() const {
-  if(!effects.empty() || (pfx && pfx->handle()!=nullptr) || (hnpcVisual && hnpcVisual->handle()!=nullptr) ||
-     isUsingTorch() || !stuckArrows.empty())
-    return false;
-  for(const auto* part:{&sword,&shield,&bow,&ammunition,&stateItm})
-    if(part->view && part->view->hasEffect())
+  if(aux) {
+    const auto& a = *aux;
+    if(!a.effects.empty() || (a.pfx && a.pfx->handle()!=nullptr) ||
+       (a.hnpcVisual && a.hnpcVisual->handle()!=nullptr) ||
+       a.torch.view!=nullptr || !a.stuckArrows.empty())
       return false;
-  for(const auto& part:item)
-    if(part.view.hasEffect())
+    for(const auto* part:{&a.ammunition,&a.stateItm})
+      if(part->view && part->view->hasEffect())
+        return false;
+    for(const auto& part:a.item)
+      if(part.view.hasEffect())
+        return false;
+    }
+  for(const auto* part:{&sword,&shield,&bow})
+    if(part->view && part->view->hasEffect())
       return false;
   // Let active transitions and particle events keep their ordinary pose samples.
   for(size_t i=0; i<skInst->logicalLayerCount(); ++i) {
@@ -81,17 +88,23 @@ bool MdlVisual::needsPoseUpdate() const {
 bool MdlVisual::isStaticIdle() const {
   if(bodyRig!=nullptr || solver.hasAnyOverlay() || !skInst->isSettledStatic())
     return false;
-  if((pfx && pfx->handle()!=nullptr) || (hnpcVisual && hnpcVisual->handle()!=nullptr) ||
-     isUsingTorch() || !stuckArrows.empty())
-    return false;
-  for(const auto& e:effects)
-    if(!e.untilStop || !e.view.isStatic())
+  if(aux) {
+    const auto& a = *aux;
+    if((a.pfx && a.pfx->handle()!=nullptr) || (a.hnpcVisual && a.hnpcVisual->handle()!=nullptr) ||
+       a.torch.view!=nullptr || !a.stuckArrows.empty())
       return false;
-  for(const auto* part:{&sword,&shield,&bow,&ammunition,&stateItm})
+    for(const auto& e:a.effects)
+      if(!e.untilStop || !e.view.isStatic())
+        return false;
+    for(const auto* part:{&a.ammunition,&a.stateItm})
+      if(part->view && part->view->hasEffect())
+        return false;
+    for(const auto& part:a.item)
+      if(part.view.hasEffect())
+        return false;
+    }
+  for(const auto* part:{&sword,&shield,&bow})
     if(part->view && part->view->hasEffect())
-      return false;
-  for(const auto& part:item)
-    if(part.view.hasEffect())
       return false;
   return true;
   }
@@ -114,23 +127,33 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
       }
     }
 
-  for(size_t i=0;i<effects.size();) {
-    if(!effects[i].untilStop && effects[i].timeUntil<tickCount) {
-      effects[i] = std::move(effects.back());
-      effects.pop_back();
-      } else {
-      effects[i].view.tick(dt);
-      ++i;
-      }
-    }
-  for(auto* i:{&sword,&shield,&bow,&ammunition,&stateItm})
+  for(auto* i:{&sword,&shield,&bow})
     if(i->view)
       i->view->tick(dt);
-  for(auto& i:item)
-    i.view.tick(dt);
-  // a stuck arrow's effect fades, the arrow stays
-  for(auto& pin:stuckArrows)
-    pin.view.tick(dt);
+  if(aux) {
+    auto& a = *aux;
+    bool effectsEmptied = false;
+    for(size_t i=0;i<a.effects.size();) {
+      if(!a.effects[i].untilStop && a.effects[i].timeUntil<tickCount) {
+        a.effects[i] = std::move(a.effects.back());
+        a.effects.pop_back();
+        effectsEmptied = a.effects.empty();
+        } else {
+        a.effects[i].view.tick(dt);
+        ++i;
+        }
+      }
+    for(auto* i:{&a.ammunition,&a.stateItm})
+      if(i->view)
+        i->view->tick(dt);
+    for(auto& i:a.item)
+      i.view.tick(dt);
+    // a stuck arrow's effect fades, the arrow stays
+    for(auto& pin:a.stuckArrows)
+      pin.view.tick(dt);
+    if(effectsEmptied)
+      pruneAuxIfUnused();
+    }
 
   // Effects retain their world-clock lifetime while the actor's solved bones hold still.
   if(pausePose)
@@ -245,8 +268,10 @@ float MdlVisual::animTime(std::string_view name) const {
 void MdlVisual::stopAnim(Npc& npc, std::string_view anim) {
   skInst->stopAnim(anim);
   // Avoid issues with pfx on/off events within looped animations. Such as for Rupert and Bulko.
-  if(anim.empty())
-    effects.clear();
+  if(anim.empty() && aux && !aux->effects.empty()) {
+    aux->effects.clear();
+    pruneAuxIfUnused();
+    }
   if(!skInst->hasAnim())
     startAnimAndGet(npc,AnimationSolver::Idle,0,fgtMode,npc.walkMode());
   }
@@ -474,7 +499,10 @@ void MdlVisual::setAnimWhirl(Npc &npc, int dir) {
 
 void MdlVisual::interrupt() {
   skInst->interrupt();
-  item.clear();
+  if(aux && !aux->item.empty()) {
+    aux->item.clear();
+    pruneAuxIfUnused();
+    }
   setStateItem(ItemView(),"");
   }
 

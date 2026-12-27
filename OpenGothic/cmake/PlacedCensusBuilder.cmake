@@ -5,6 +5,7 @@ set(PLACED_CENSUS_BUILDER_INPUTS
   common/physics/dynamicworld_stream.cpp
   common/physics/dynamicworld.cpp
   common/physics/dynamicworld.h
+  common/physics/dynamicworldtypes.h
   common/physics/dynamicworld_internal.h
   common/physics/collisionworld.cpp
   common/physics/collisionworld.h

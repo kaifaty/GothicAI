@@ -4,6 +4,7 @@
 #include <Tempest/Log>
 
 #include "graphics/mesh/skeleton.h"
+#include "world/bullet.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "visualfx.h"

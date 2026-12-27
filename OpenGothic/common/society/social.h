@@ -306,6 +306,36 @@ struct SocialConfig {
   int32_t merchantTargetFood = 24;    // soft restock target per merchant/innkeeper
   };
 
+// Optional per-resident totals for the single-world summary runner. Kept outside
+// State so the journal, checkpoint layout and normal player costs stay unchanged.
+struct SocialFlows {
+  int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;
+  int64_t shiftPaidCount=0, shiftMissCount=0, workPaidCount=0, workMissCount=0;
+  int64_t rewardIn=0, rewardOut=0, publicReward=0, rewardDeferred=0, tax=0, subsidy=0;
+  int64_t shopRevenue=0, foodCost=0, goodsRevenue=0, goodsCost=0, clearing=0;
+  int64_t helpGoldIn=0, helpGoldOut=0, theftGoldIn=0, theftGoldOut=0, debtIn=0, debtOut=0;
+  int64_t foodMade=0, foodBought=0, foodEaten=0, foodSpoiled=0, foodSubsidy=0;
+  int64_t helpFoodIn=0, helpFoodOut=0, theftFoodIn=0, theftFoodOut=0;
+  int64_t goodsMade=0, goodsSold=0, goodsWorn=0, goodsReceived=0;
+  int64_t shopRestock=0, shopSpoiled=0, shopMeals=0, shopBulk=0, mealsBought=0, forageStarts=0;
+
+  // Menu candidates and options are distinct from failed settlements on arrival.
+  int64_t saleRows=0, noShopRows=0, saleOffers=0;
+  int64_t maskClosed=0, maskHostile=0, maskTravel=0, maskStock=0, maskReserve=0, maskPoor=0, maskBrokeShop=0;
+  int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
+
+  int64_t goldDelta() const {
+    return shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
+           goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
+    }
+  int64_t foodDelta() const {
+    return foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
+    }
+  int64_t goodsDelta() const { return goodsMade-goodsSold-goodsWorn; }
+  int64_t shopDelta() const { return 2*goodsReceived+shopRestock-shopSpoiled-shopMeals-shopBulk; }
+  int64_t treasuryDelta(bool strict) const { return tax-shiftPay-clearing-(strict ? workPay+publicReward : 0); }
+  };
+
 // Runtime summary counters for fast 7d/30d reporting and contracts.
 struct SocialStats {
   uint64_t pairedChats      = 0;
