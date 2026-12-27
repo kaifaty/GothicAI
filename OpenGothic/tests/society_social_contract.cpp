@@ -1502,6 +1502,16 @@ int main() {
         routes.s.place[1] = 1;
         Society::detail::socialOnPlaceChange(routes,2,routes.s.place[2],1);
         routes.s.place[2] = 1;
+        stock.merchantFood[0] = 0;
+        stock.gold[0] = 50;
+        routes.s.now += 60;
+        stock.merchantFood[1] = wMage.config.social.merchantTargetFood;
+        count = 1;
+        Society::detail::appendSocialOptions(routes,2,options,0,count,1,0,false);
+        const auto* bid = Society::economicBelief(routes,2,Society::BeliefKind::Price);
+        const auto* shortage = Society::economicBelief(routes,2,Society::BeliefKind::Shortage);
+        check(bid && bid->object==1 && shortage && shortage->object==1,
+              "a full shop must not erase the other shop's bid and shortage at the same stop");
         stock.merchantFood[0] = wMage.config.social.merchantTargetFood;
         stock.merchantFood[1] = 0;
         stock.gold[1] = 50;

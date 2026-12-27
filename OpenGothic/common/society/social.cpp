@@ -956,10 +956,21 @@ void observeShop(Sim& sim, uint32_t npc, uint32_t shop) {
      detail::moving(sim.s,npc) || !merchantAvailable(sim,npc,shop))
     return;
   const auto point = sim.s.place[shop];
-  const int32_t price = goodsPrice(sim,shop);
-  const int32_t bid = acceptsLot(sim,shop,false) && ss.gold[shop]>=price ? price : 0;
+  // A report describes the entire waypoint. A full neighboring shop cannot
+  // withdraw another merchant's bid, regardless of observation order.
+  int32_t bid = 0, shortage = 0;
+  ss.forEachAtPoint(sim.world->points.graph[point],[&](uint32_t other) {
+    if(other==npc || sim.s.place[other]!=point || !ss.merchantFood.count(other) || !merchantAvailable(sim,npc,other))
+      return true;
+    const auto price = goodsPrice(sim,other);
+    if(acceptsLot(sim,other,false) && ss.gold[other]>=price)
+      bid = std::max(bid,price);
+    if(ss.merchantFood.at(other)<2)
+      shortage = std::max(shortage,price);
+    return true;
+    });
   observe(sim,npc,BeliefKind::Price,point,bid);
-  observe(sim,npc,BeliefKind::Shortage,point,ss.merchantFood.at(shop)<2 ? price : 0);
+  observe(sim,npc,BeliefKind::Shortage,point,shortage);
   }
 
 bool localPartners(const Sim& sim, uint32_t buyer, uint32_t seller) {
