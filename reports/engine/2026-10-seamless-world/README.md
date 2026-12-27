@@ -433,7 +433,9 @@ the same AI, perception, interactions and physics tiers. On a clock reset,
 distant NPCs use their adjusted support points. During normal play they
 continue moving on the graph outside the 128 m physics radius.
 
-**Identity.** The ten groups of stock variants are Diego, Milten, Gorn,
+**Identity.** The [stock package](../../../OpenGothic/data/base_gothic/regional-npcs.json)
+supplies the defaults even for existing cooked pairs. A [terrain package](../../../docs/modding.md#paired-world-npc-identities)
+can replace the list and choose the routine per group. The ten groups of stock variants are Diego, Milten, Gorn,
 Angar, Biff, Talbin, Sylvio, Bullco, Rod and Cipher. Instance lookup also
 resolves their other regional IDs. Inserting a variant of a living person
 changes the routine on the same actor. Death, inventory and the original

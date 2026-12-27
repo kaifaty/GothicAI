@@ -1,4 +1,5 @@
 #include "gamesession.h"
+#include "regionalnpcs.h"
 #include "utils/ascii.h"
 #include "bodycontroller.h"
 #include "savegameheader.h"
@@ -824,7 +825,7 @@ const WorldRegions* GameSession::worldRegions() {
   if(!triedRegions) {
     triedRegions=true;
     try {
-      regions=std::make_unique<WorldRegions>();
+      regions=std::make_unique<WorldRegions>(stockRegionalNpcs);
       }
     catch(const std::runtime_error& e) {
       Log::e("Shared region index unavailable: ",e.what());

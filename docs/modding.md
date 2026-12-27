@@ -340,6 +340,18 @@ Original proprietary formats Gothic (`.vdf`, `.zen`, `.dat`, `.bik`, `.mrm`, `.m
 
 ---
 
+### Paired world NPC identities
+
+A paired terrain package can replace the game’s NPC identity groups with
+`worlds/oretrail/regional-npcs.json` in the selected content root. This is
+world content loaded at session start. Use an array of groups, for example
+`[{"variants":["example:scout","example:guide"],"routine":"requested"}]`.
+Each group lists at least two distinct canonical NPC IDs in lookup order.
+An ID may appear only once. Inserting a living variant reuses its actor and
+takes the requested archetype’s daily routine with `requested`, or retains
+the current routine with `keep`. Dead actors stay dead. An empty array
+disables aliasing. Omit the file to inherit the game's groups.
+
 ## Debugging, testing and acceptance
 
 1. **Static Testing and headless Testing:**

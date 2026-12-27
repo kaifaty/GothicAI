@@ -2,6 +2,7 @@
 
 #include "contentregistry.h"
 #include "game/gamerules.h"
+#include "game/gamehost.h"
 #include "game/gametime.h"
 #include "modkit_text.h"
 #include "world/objects/npc.h"
@@ -283,30 +284,14 @@ Npc* regionalNpc(World& world, WorldObjects& objects, size_t instance, bool inse
     return nullptr;
   const auto& reg = world.contentRegistry();
   const auto* requested = reg.findNpcByRuntimeId(uint32_t(instance));
-  if(!requested || !requested->id.starts_with("base_gothic:"))
+  const auto* regions=GameHost::inst().sessionRegions(world.gameSession());
+  if(!requested || !regions)
     return nullptr;
-  // Audited Khorinis/Valley pairs only. Localised names, voice IDs and
-  // repeated monster or guard templates are not identities.
-  static constexpr std::string_view people[][4] = {
-    {"pc_thiefow","pc_thief_nw"},
-    {"pc_mage_ow","pc_mage_nw"},
-    {"pc_fighter_ow","pc_fighter_nw_vor_djg","pc_fighter_djg","pc_fighter_nw_nach_djg"},
-    {"djg_705_angar","djg_705_angar_nw"},
-    {"djg_713_biff","djg_713_biff_nw"},
-    {"vlk_4130_talbin","vlk_4132_talbin_nw"},
-    {"sld_806_sylvio","djg_700_sylvio"},
-    {"sld_807_bullco","djg_701_bullco"},
-    {"sld_804_rod","djg_702_rod"},
-    {"sld_803_cipher","djg_703_cipher"}
-    };
-  const auto key = std::string_view(requested->id).substr(sizeof("base_gothic:")-1);
-  for(auto& variants : people) {
-    if(std::find(std::begin(variants),std::end(variants),key)==std::end(variants))
+  for(const auto& group : regions->npcIdentities()) {
+    if(std::find(group.variants.begin(),group.variants.end(),requested->id)==group.variants.end())
       continue;
-    for(auto name : variants) {
-      if(name.empty())
-        break;
-      const auto* arch = reg.findNpc("base_gothic:"+std::string(name));
+    for(const auto& name : group.variants) {
+      const auto* arch = reg.findNpc(name);
       if(!arch)
         continue;
       auto* npc = objects.findNpcByInstance(arch->runtimeId);
@@ -314,7 +299,7 @@ Npc* regionalNpc(World& world, WorldObjects& objects, size_t instance, bool inse
         continue;
       // Reassign work in place. Keep the same inventory, health, entity and
       // position. The normal AI queue takes the route to the new assignment.
-      if(insert && !npc->isDead()) {
+      if(insert && group.requestedRoutine && !npc->isDead()) {
         if(!world.rules().exchangeNpcRoutine(*npc,requested->dailyRoutine))
           throw std::runtime_error("Missing regional routine for "+requested->id);
         npc->clearAiQueue();

@@ -126,7 +126,7 @@ bool SignalReceiver::hasTicksEnabled() const {
   }
 
 void SignalReceiver::onIntersect(Npc& n) {
-  if(n.inTransit() || neighbour!=owner.inNeighbour())
+  if(n.inTransit() || (script && neighbour!=owner.inNeighbour()))
     return;
   if(ignoreActors)
     return;

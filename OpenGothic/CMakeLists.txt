@@ -184,6 +184,12 @@ add_subdirectory(common/society)
 list(APPEND OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${OPENGOTHIC_SOURCES} ${ObjCSOURCES})
 
+# Ship the stock game's regional identities with the executable for existing terrain pairs.
+set(regional_npcs "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-npcs.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regional_npcs}")
+file(READ "${regional_npcs}" REGIONAL_NPCS)
+configure_file(common/game/regionalnpcs.h.in generated/regionalnpcs.h @ONLY)
+
 # The movable-vob allowlist is data, embedded so installed builds do not depend
 # on their working directory. Editing the CSV also triggers reconfiguration.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/movable-vobs.csv")

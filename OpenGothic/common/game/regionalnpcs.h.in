@@ -1,0 +1,3 @@
+#pragma once
+
+constexpr char stockRegionalNpcs[] = R"npcs(@REGIONAL_NPCS@)npcs";

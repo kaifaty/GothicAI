@@ -36,7 +36,12 @@ class WorldRegions final {
       size_t        index; // slot in this region's own manifest and ChunkTable
       };
 
-    WorldRegions();
+    struct NpcIdentity {
+      std::vector<std::string> variants;
+      bool requestedRoutine = false;
+      };
+    explicit WorldRegions(std::string_view defaults="[]");
+    std::span<const NpcIdentity> npcIdentities() const { return identities; }
     static std::span<const Region> all();
     static const Region* find(std::string_view world);
     static const Region& neighbour(const Region& active);
@@ -61,6 +66,7 @@ class WorldRegions final {
     asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
 
   private:
+    std::vector<NpcIdentity> identities;
     std::map<std::pair<int32_t,int32_t>,std::vector<Source>> grid;
   };
 

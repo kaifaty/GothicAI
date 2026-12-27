@@ -72,9 +72,38 @@ const WorldRegions::Region* WorldRegions::find(std::string_view world) {
   return nullptr;
   }
 
-WorldRegions::WorldRegions() {
+WorldRegions::WorldRegions(std::string_view defaults) {
   if(Resources::isStandaloneMode())
     throw std::runtime_error("Shared regions require the Gothic II base");
+  const auto content=Resources::worldOverrideDir(regions[0].world);
+  const auto path=content.parent_path()/"oretrail"/"regional-npcs.json";
+  rapidjson::Document groups;
+  if(!content.empty() && std::filesystem::exists(path)) {
+    std::ifstream file(path,std::ios::binary);
+    if(!file) throw std::runtime_error("Cannot read regional NPC identities");
+    const std::string data(std::istreambuf_iterator<char>{file},{});
+    groups.Parse(data.data(),data.size());
+    } else {
+    groups.Parse(defaults.data(),defaults.size());
+    }
+  if(!groups.IsArray())
+    throw std::runtime_error("Expected regional NPC identity groups");
+  std::unordered_set<std::string> seen;
+  for(const auto& group:groups.GetArray()) {
+    if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
+       group["variants"].Size()<2 || !group.HasMember("routine") || !group["routine"].IsString())
+      throw std::runtime_error("Invalid regional NPC identity group");
+    const std::string_view policy(group["routine"].GetString(),group["routine"].GetStringLength());
+    if(policy!="requested" && policy!="keep")
+      throw std::runtime_error("Unknown regional routine policy");
+    auto& identity=identities.emplace_back();
+    identity.requestedRoutine=policy=="requested";
+    for(const auto& id:group["variants"].GetArray()) {
+      if(!id.IsString() || !id.GetStringLength() || !seen.emplace(id.GetString(),id.GetStringLength()).second)
+        throw std::runtime_error("Invalid or duplicate regional NPC variant");
+      identity.variants.emplace_back(id.GetString(),id.GetStringLength());
+      }
+    }
   for(auto& r:regions) {
     const auto dir = Resources::worldBaseDir(r.world);
     if(dir.empty())
