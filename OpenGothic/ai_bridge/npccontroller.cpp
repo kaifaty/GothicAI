@@ -108,7 +108,8 @@ const WayPoint* nearestPoint(World& world, const rapidjson::Value& args) {
   for(auto& v:pos->value.GetArray())
     if(!v.IsNumber())
       return nullptr;
-  const Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),float(pos->value[2].GetDouble()));
+  Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),float(pos->value[2].GetDouble()));
+  at -= world.regionOrigin();
   std::vector<std::string> names;
   auto points = args.FindMember("points");
   if(points!=args.MemberEnd() && points->value.IsArray())
@@ -1141,7 +1142,9 @@ std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_vie
   j.object("npc")
      .str("id",symbol)
      .str("name",npc.displayName());
-  writePos(j,"pos",pos);
+  // The place book uses the shared frame even when the session started in the other region.
+  const auto origin = world.regionOrigin();
+  writePos(j,"pos",pos+origin);
   j.num("rot",double(npc.rotation()))
    .integer("hp",npc.attribute(ATR_HITPOINTS))
    .integer("hp_max",npc.attribute(ATR_HITPOINTSMAX))
@@ -1223,7 +1226,7 @@ std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_vie
        .str("name",pl->displayName())
        .str("animations",pl->animNames())
        .boolean("kneeling",pl->isPlayerKneeling());
-    writePos(j,"pos",pl->position());
+    writePos(j,"pos",pl->position()+origin);
     // v32: where he faces, for where places are from him (places.py)
     const auto ax = heroAxes(*pl);
     j.array("ahead").item(double(ax.aheadX)).item(double(ax.aheadZ)).endArray();

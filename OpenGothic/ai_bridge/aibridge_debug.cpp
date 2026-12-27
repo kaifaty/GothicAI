@@ -479,6 +479,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
       // a point of the world (v21), on the ground there
       Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),
                        float(pos->value[2].GetDouble()));
+      at -= world->regionOrigin();
       prepareJump(at);
       const auto land = world->physic()->landRay(at+Tempest::Vec3(0,100,0),1500);
       if(land.hasCol)
@@ -546,6 +547,7 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
     const auto*     phys     = world->physic();
     JsonBuilder     out;
     out.startArray();
+    const auto origin = world->regionOrigin();
     world->forEachWayPoint([&](const WayPoint& w) {
       const auto pos = w.position();
       int        roof = 0;
@@ -561,9 +563,9 @@ void AiBridge::Impl::runWorldDebug(const rapidjson::Value& msg) {
         }
       out.object()
          .str("name",w.name)
-         .integer("x",int64_t(std::llround(double(pos.x))))
-         .integer("y",int64_t(std::llround(double(pos.y))))
-         .integer("z",int64_t(std::llround(double(pos.z))))
+         .integer("x",int64_t(std::llround(double(pos.x+origin.x))))
+         .integer("y",int64_t(std::llround(double(pos.y+origin.y))))
+         .integer("z",int64_t(std::llround(double(pos.z+origin.z))))
          .boolean("fp",w.isFreePoint())
          .integer("roof",roof);
       if(phys->terrainReady(eye,eye)) {

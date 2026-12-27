@@ -197,6 +197,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     RegionalSave         regionalSave() const;
     // The save and coordinate frame keep name() for the entire visit.
     const WorldRegions*  regionLayout() const { return layout; }
+    Tempest::Vec3        regionOrigin() const {
+      return hasJoinedPass() ? WorldRegions::find(name())->origin : Tempest::Vec3{};
+      }
     std::string_view     storyWorld() const;
     std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
     bool                 inNeighbour() const { return storyInNeighbour; }
