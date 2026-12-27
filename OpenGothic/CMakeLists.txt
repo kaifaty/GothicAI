@@ -534,7 +534,13 @@ if(UNIX)
     target_compile_options(gothic-frame-profile-test PRIVATE -Wall -Wconversion -Werror)
   endif()
   # Real Resources/material loading with temporary DDS files; no game assets or window.
-  add_executable(gothic-material-texture-test EXCLUDE_FROM_ALL tests/material_texture_test.cpp)
+  add_custom_command(OUTPUT projected_height_spv.h
+    COMMAND "${GLSLANGVALIDATOR}" -V "-I${PROJECT_SOURCE_DIR}/shader" --vn projectedHeightSpv
+            -o projected_height_spv.h "${PROJECT_SOURCE_DIR}/tests/projected_height.comp"
+    DEPENDS tests/projected_height.comp shader/common.glsl shader/scene.glsl shader/materials/vis_displacement.glsl
+    VERBATIM)
+  add_executable(gothic-material-texture-test EXCLUDE_FROM_ALL tests/material_texture_test.cpp projected_height_spv.h)
+  target_include_directories(gothic-material-texture-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(gothic-material-texture-test PRIVATE OpenGothic AiBridge)
   target_include_directories(gothic-material-texture-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   target_compile_options(gothic-material-texture-test PRIVATE -Wall -Wconversion -Werror)

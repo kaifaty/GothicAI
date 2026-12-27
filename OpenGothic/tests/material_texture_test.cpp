@@ -18,6 +18,7 @@
 #include "graphics/treelevelband.h"
 #include "resources.h"
 #include "shader.h"
+#include "projected_height_spv.h"
 #include "texturebudget.h"
 #include "textureflow.h"
 #include "texturelevels.h"
@@ -1456,6 +1457,44 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   device.waitIdle();
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");
+  }
+
+void projectedHeight(Tempest::Device& device) {
+  using namespace Tempest;
+  Pixmap ramp(1,8,TextureFormat::RGBA8);
+  for(unsigned y=0;y<8;++y)
+    std::memset(static_cast<uint8_t*>(ramp.data())+4*y,int(y*32),4);
+  const auto height=device.texture(ramp,false);
+  const auto maps=device.descriptors(std::vector<const Texture2d*>{&height});
+  const auto pipeline=device.pipeline(device.shader(projectedHeightSpv,sizeof(projectedHeightSpv)));
+  struct Sample { float x,y,z,control; };
+  std::array<Sample,17> samples{};
+  auto output=device.ssbo(Uninitialized,sizeof(samples));
+  auto command=device.commandBuffer();
+  {
+  auto encoder=command.startEncoding(device);
+  encoder.setPipeline(pipeline);
+  encoder.setBinding(0,maps);
+  encoder.setBinding(1,Sampler::trillinear());
+  encoder.setBinding(2,output);
+  encoder.dispatch(1);
+  }
+  device.submit(command).wait();
+  device.readBytes(output,samples.data(),sizeof(samples));
+
+  const auto samePosition=[](Sample a,Sample b) {
+    return a.x==b.x && a.y==b.y && a.z==b.z;
+    };
+  for(uint32_t i=0;i<=8;++i) {
+    const auto k=5u-Displacement::Tess::snapEdgeUp(i,5,8);
+    require(samePosition(samples[k],samples[6+i]),"opposite projected edges must coincide at every snapped vertex");
+    }
+  require(samePosition(samples[0],samples[15]) && samePosition(samples[5],samples[16]),
+          "projected edge endpoints must coincide with whole-cluster vertices");
+  require(samples[1].z>0.1f && samples[2].z< -0.1f,
+          "projected height must vary across the seam with a one-metre period");
+  require(std::abs(samples[1].control-samples[12].control)>1.f,
+          "the same ramp sampled through the panel UVs must expose the seam");
   }
 
 Tempest::ComputePipeline descriptorColorProbe(Tempest::Device& device) {
@@ -3326,12 +3365,13 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
 int main(int argc, char** argv) {
   try {
     const bool crownOnly = argc==2 && std::string_view(argv[1])=="--crown-light";
+    const bool projectedOnly = argc==2 && std::string_view(argv[1])=="--projected-height";
     const bool grassHintOnly = argc==2 && std::string_view(argv[1])=="--grass-hint";
     const bool sidesOnly = (argc==2 || argc==3) && std::string_view(argv[1])=="--two-sided";
     const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
     const bool d5BucketsOnly = argc==2 && std::string_view(argv[1])=="--d5-buckets";
     const bool vsmOnly = argc==2 && std::string_view(argv[1])=="--vsm";
-    if(!crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
+    if(!projectedOnly && !crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3352,6 +3392,11 @@ int main(int argc, char** argv) {
     Tempest::VulkanApi api;
 #endif
     Tempest::Device device(api);
+    if(projectedOnly) {
+      projectedHeight(device);
+      std::cout << "{\"test\":\"projected_height\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
     if(d5BucketsOnly) {
       drawBuckets32BitO1(device);
       std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
