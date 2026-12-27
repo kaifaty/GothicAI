@@ -10,6 +10,7 @@
 // - Personality-gated Steal (honesty <= 2) + witness Belief(Theft);
 // - Validated Patch API (Hero -> Diego -> Lester task chain, StaleSeq rejection, InsufficientResource rejection);
 // - Snapshot / serialize v5 / deserialize bit-for-bit replay determinism & trace formatting.
+#include "../game/societyduration.h"
 #include "society/journal.h"
 #include "society/society.h"
 
@@ -216,6 +217,15 @@ int main() {
     check(sim.s.social.dutyPhase[3]!=sim.s.social.dutyPhase[4],"guards must have staggered shift phases");
     check(w.offDutyState!=Society::NoState && sim.s.state[4]==w.offDutyState &&
           w.statePost[sim.s.state[3]],"only the current guard starts on the post");
+    {
+    auto watch = sim;
+    Society::DayDurations duration(watch);
+    duration.sample(watch);
+    watch.s.flags[3] |= Society::Dead;
+    duration.sample(watch);
+    check(duration.required==2*Society::Marks::Period && duration.covered==Society::Marks::Period &&
+          duration.vacant==Society::Marks::Period,"an absent guard leaves one interval vacant without reducing demand");
+    }
     check(Society::dutyPartner(sim,3)==4,"Pablo's duty partner must be Mika");
     check(Society::findRelation(sim,3,4)!=nullptr &&
           (Society::findRelation(sim,3,4)->roleBits & Society::RelPinned)!=0,"shift partners must be Pinned");
@@ -1157,6 +1167,7 @@ int main() {
 
         // 9ae. P2: Purchased TradeBuyMeal must NOT consume the customer's personal foodStock when eating finishes.
         auto simMeal = Society::makeSim(w,cfg);
+        simMeal.flows.resize(w.npcs.size());
         simMeal.s.place[5] = 1; // put Diego right at Cardif (WP_TAVERN)
         simMeal.s.social.foodStock[5] = 2;
         simMeal.s.social.gold[5] = 40;
@@ -1176,6 +1187,11 @@ int main() {
         simMeal.s.batch = bmb;
         Society::Choice bmc{5,0,Society::Chooser::Teacher};
         Society::act(simMeal,{&bmc,1});
+        const auto& buyer = simMeal.flows[5];
+        const auto& seller = simMeal.flows[0];
+        check(buyer.mealsBought==1 && buyer.foodCost>0 && buyer.goldDelta()==simMeal.s.social.gold[5]-40 &&
+              buyer.goldDelta()+seller.goldDelta()==0 && buyer.foodDelta()==0 && seller.shopDelta()==-1,
+              "one meal must transfer the price and consume one shop portion");
         // Advance past the 15-min meal so it returns to routine and calls setState/socialOnNeedFilled!
         runTo(simMeal,w.startTime()+20*60);
         check(simMeal.s.social.stats.tradesMeal>=1 && simMeal.s.social.foodStock[5]>=2,
@@ -1427,6 +1443,7 @@ int main() {
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
         auto closed = Society::makeSim(wMage,cfg);
+        closed.flows.resize(wMage.npcs.size());
         auto& ledger = closed.s.social;
         ledger.treasuryGold = 1;
         ledger.merchantFood[0] = 0;
@@ -1443,12 +1460,25 @@ int main() {
         gift.goldDelta = 1;
         Society::PatchResult rejected{};
         const auto initial = money();
+        const auto initialGold = ledger.gold;
+        const auto initialGoods = ledger.goodsStock;
+        const auto initialFood = ledger.foodStock;
         Society::patch(closed,{&gift,1},{&rejected,1});
         check(rejected.status==Society::PatchRejectReason::InvalidArgs && money()==initial,
               "strict economy must reject external resource transfers");
         for(int day=1; day<=7; ++day) {
           runTo(closed,wMage.startTime()+day*Society::DaySeconds);
           check(ledger.treasuryGold>=0 && money()==initial,"strict economy must conserve funded money");
+          int64_t expectedTreasury = 1;
+          for(size_t i=0; i<closed.flows.size(); ++i) {
+            const auto& flows = closed.flows[i];
+            expectedTreasury += flows.treasuryDelta(true);
+            check(initialGold[i]+flows.goldDelta()==ledger.gold[i] &&
+                  initialFood[i]+flows.foodDelta()==ledger.foodStock[i] &&
+                  initialGoods[i]+flows.goodsDelta()==ledger.goodsStock[i],"individual daily flows must reconcile");
+            }
+          check(ledger.treasuryGold==expectedTreasury && ledger.merchantFood[0]==closed.flows[0].shopDelta(),
+                "treasury and depleted shop must reconcile daily");
           check(ledger.merchantFood[0]<=int64_t(ledger.stats.tradesGoods)*2,"strict stores cannot restock for free");
           }
 
