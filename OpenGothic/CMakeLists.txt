@@ -1425,6 +1425,7 @@ endif()
   # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
   add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
   target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)
+  target_include_directories(gothic-visualobject-layout-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-visualobject-layout-contract PRIVATE -Wall -Wconversion -Werror)
   endif()

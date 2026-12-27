@@ -341,6 +341,23 @@ TextureOwnerState makeTextureFixture(uint32_t seed) {
   return s;
   }
 
+void copyMorphFields(MorphState& dst, const MorphState& src) {
+  for(size_t i = 0; i < Resources::MAX_MORPH_LAYERS; ++i)
+    dst.morphAnim[i] = src.morphAnim[i];
+  }
+
+void copyDeformFields(DeformState& dst, const DeformState& src) {
+  dst.deformCount = src.deformCount;
+  dst.deformFirst = src.deformFirst;
+  }
+
+void copyLevelBandFields(LevelBandState& dst, const LevelBandState& src) {
+  dst.bandCluster = src.bandCluster;
+  dst.bandReserve = src.bandReserve;
+  dst.bandWord    = src.bandWord;
+  dst.bandCmd     = src.bandCmd;
+  }
+
 // ============================================================================
 // 1. Standard objects (Static / Movable / Animated / non-chunked Landscape) -> 0 side-pool & 0 read allocs
 // ============================================================================
@@ -495,7 +512,7 @@ void testSidePoolsParityIsolationAndReuse() {
     for(size_t i = 0; i < kBatch; ++i) {
       expected[i] = makeMorphFixture(uint32_t(i));
       auto& ms = pools.morph.getOrAlloc(slots[i].morphSlot);
-      ms = expected[i];
+      copyMorphFields(ms, expected[i]);
       origSlots[i] = slots[i].morphSlot;
       CHECK(origSlots[i] != Access::InvalidSideSlot);
       }
@@ -509,6 +526,14 @@ void testSidePoolsParityIsolationAndReuse() {
       const auto* got = pools.morph.tryGet(slots[i].morphSlot);
       CHECK(got != nullptr && morphStateEqual(*got, expected[i]));
       }
+
+    // Warm freeList capacity to full kBatch before ScopedAllocCounter checks.
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.morph.free(slots[i].morphSlot);
+    CHECK(pools.morph.freeList.size() == kBatch);
+    for(size_t i = 0; i < kBatch; ++i)
+      copyMorphFields(pools.morph.getOrAlloc(slots[i].morphSlot), expected[i]);
+    CHECK(pools.morph.activeCount() == kBatch);
 
     // Free odd slots -> verify activeCount, freeList & idempotent free.
     for(size_t i = 1; i < kBatch; i += 2u) {
@@ -527,7 +552,7 @@ void testSidePoolsParityIsolationAndReuse() {
         auto& reused = pools.morph.getOrAlloc(slots[i].morphSlot);
         CHECK(slots[i].morphSlot != Access::InvalidSideSlot);
         CHECK(morphStateEqual(reused, MorphState{})); // zero/default reset, no stale fields
-        reused = expected[i];
+        copyMorphFields(reused, expected[i]);
         }
       for(size_t i = 0; i < kBatch; ++i)
         pools.morph.free(slots[i].morphSlot);
@@ -544,7 +569,7 @@ void testSidePoolsParityIsolationAndReuse() {
     for(size_t i = 0; i < kBatch; ++i) {
       expected[i] = makeDeformFixture(uint32_t(i));
       auto& ds = pools.deform.getOrAlloc(slots[i].deformSlot);
-      ds = expected[i];
+      copyDeformFields(ds, expected[i]);
       }
     CHECK(pools.deform.activeCount() == kBatch);
     for(size_t i = 0; i < kBatch; ++i) {
@@ -553,6 +578,14 @@ void testSidePoolsParityIsolationAndReuse() {
       CHECK(pools.deformCount(slots[i]) == expected[i].deformCount);
       CHECK(pools.deformFirst(slots[i]) == expected[i].deformFirst);
       }
+
+    // Warm freeList capacity to full kBatch before ScopedAllocCounter checks.
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.deform.free(slots[i].deformSlot);
+    CHECK(pools.deform.freeList.size() == kBatch);
+    for(size_t i = 0; i < kBatch; ++i)
+      copyDeformFields(pools.deform.getOrAlloc(slots[i].deformSlot), expected[i]);
+    CHECK(pools.deform.activeCount() == kBatch);
 
     for(size_t i = 0; i < kBatch; i += 2u) {
       pools.deform.free(slots[i].deformSlot);
@@ -567,7 +600,7 @@ void testSidePoolsParityIsolationAndReuse() {
       for(size_t i = 0; i < kBatch; i += 2u) {
         auto& reused = pools.deform.getOrAlloc(slots[i].deformSlot);
         CHECK(deformStateEqual(reused, DeformState{}));
-        reused = expected[i];
+        copyDeformFields(reused, expected[i]);
         }
       for(size_t i = 0; i < kBatch; ++i)
         pools.deform.free(slots[i].deformSlot);
@@ -584,7 +617,7 @@ void testSidePoolsParityIsolationAndReuse() {
     for(size_t i = 0; i < kBatch; ++i) {
       expected[i] = makeLevelBandFixture(uint32_t(i));
       auto& bs = pools.levelBand.getOrAlloc(slots[i].bandSlot);
-      bs = expected[i];
+      copyLevelBandFields(bs, expected[i]);
       }
     CHECK(pools.levelBand.activeCount() == kBatch);
     for(size_t i = 0; i < kBatch; ++i) {
@@ -593,6 +626,14 @@ void testSidePoolsParityIsolationAndReuse() {
       CHECK(pools.bandCluster(slots[i]) == expected[i].bandCluster);
       CHECK(pools.bandWord(slots[i]) == expected[i].bandWord);
       }
+
+    // Warm freeList capacity to full kBatch before ScopedAllocCounter checks.
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.levelBand.free(slots[i].bandSlot);
+    CHECK(pools.levelBand.freeList.size() == kBatch);
+    for(size_t i = 0; i < kBatch; ++i)
+      copyLevelBandFields(pools.levelBand.getOrAlloc(slots[i].bandSlot), expected[i]);
+    CHECK(pools.levelBand.activeCount() == kBatch);
 
     for(size_t i = 0; i < kBatch; ++i)
       if((i % 3u) == 0u) {
@@ -608,7 +649,7 @@ void testSidePoolsParityIsolationAndReuse() {
         if((i % 3u) == 0u) {
           auto& reused = pools.levelBand.getOrAlloc(slots[i].bandSlot);
           CHECK(levelBandStateEqual(reused, LevelBandState{}));
-          reused = expected[i];
+          copyLevelBandFields(reused, expected[i]);
           }
       for(size_t i = 0; i < kBatch; ++i)
         pools.levelBand.free(slots[i].bandSlot);
@@ -636,6 +677,14 @@ void testSidePoolsParityIsolationAndReuse() {
       CHECK(pools.texturePlaced(slots[i]) == expected[i].texturePlaced);
       CHECK(pools.textureScheduled(slots[i]) == expected[i].textureScheduled);
       }
+
+    // Warm freeList capacity to full kBatch before ScopedAllocCounter checks.
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.texture.free(slots[i].textureStateSlot);
+    CHECK(pools.texture.freeList.size() == kBatch);
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.texture.getOrAlloc(slots[i].textureStateSlot) = expected[i];
+    CHECK(pools.texture.activeCount() == kBatch);
 
     for(size_t i = 0; i < kBatch / 2u; ++i) {
       pools.texture.free(slots[i].textureStateSlot);
@@ -673,15 +722,26 @@ void testSidePoolsParityIsolationAndReuse() {
       dExp[i] = makeDeformFixture(uint32_t(100u + i));
       bExp[i] = makeLevelBandFixture(uint32_t(100u + i));
       tExp[i] = makeTextureFixture(uint32_t(100u + i));
-      pools.morph.getOrAlloc(slots[i].morphSlot)            = mExp[i];
-      pools.deform.getOrAlloc(slots[i].deformSlot)          = dExp[i];
-      pools.levelBand.getOrAlloc(slots[i].bandSlot)         = bExp[i];
-      pools.texture.getOrAlloc(slots[i].textureStateSlot)   = tExp[i];
+      copyMorphFields(pools.morph.getOrAlloc(slots[i].morphSlot), mExp[i]);
+      copyDeformFields(pools.deform.getOrAlloc(slots[i].deformSlot), dExp[i]);
+      copyLevelBandFields(pools.levelBand.getOrAlloc(slots[i].bandSlot), bExp[i]);
+      pools.texture.getOrAlloc(slots[i].textureStateSlot) = tExp[i];
       }
     CHECK(pools.morph.activeCount() == kBatch &&
           pools.deform.activeCount() == kBatch &&
           pools.levelBand.activeCount() == kBatch &&
           pools.texture.activeCount() == kBatch);
+
+    // Warm all 4 freeList capacities to full kBatch before ScopedAllocCounter checks.
+    for(size_t i = 0; i < kBatch; ++i)
+      pools.detachAll(slots[i]);
+    CHECK(pools.empty());
+    for(size_t i = 0; i < kBatch; ++i) {
+      copyMorphFields(pools.morph.getOrAlloc(slots[i].morphSlot), mExp[i]);
+      copyDeformFields(pools.deform.getOrAlloc(slots[i].deformSlot), dExp[i]);
+      copyLevelBandFields(pools.levelBand.getOrAlloc(slots[i].bandSlot), bExp[i]);
+      pools.texture.getOrAlloc(slots[i].textureStateSlot) = tExp[i];
+      }
 
     // detachAll on first half leaves second half untouched.
     for(size_t i = 0; i < kBatch / 2u; ++i) {
@@ -710,9 +770,9 @@ void testSidePoolsParityIsolationAndReuse() {
         CHECK(deformStateEqual(ds, DeformState{}));
         CHECK(levelBandStateEqual(bs, LevelBandState{}));
         CHECK(textureOwnerStateEqual(ts, TextureOwnerState{}));
-        ms = mExp[i];
-        ds = dExp[i];
-        bs = bExp[i];
+        copyMorphFields(ms, mExp[i]);
+        copyDeformFields(ds, dExp[i]);
+        copyLevelBandFields(bs, bExp[i]);
         ts = tExp[i];
         }
       for(size_t i = 0; i < kBatch; ++i)
@@ -727,9 +787,9 @@ void testSidePoolsParityIsolationAndReuse() {
     {
       ScopedAllocCounter ac;
       for(size_t i = 0; i < kBatch; ++i) {
-        pools.morph.getOrAlloc(slots[i].morphSlot)          = mExp[i];
-        pools.deform.getOrAlloc(slots[i].deformSlot)        = dExp[i];
-        pools.levelBand.getOrAlloc(slots[i].bandSlot)       = bExp[i];
+        copyMorphFields(pools.morph.getOrAlloc(slots[i].morphSlot), mExp[i]);
+        copyDeformFields(pools.deform.getOrAlloc(slots[i].deformSlot), dExp[i]);
+        copyLevelBandFields(pools.levelBand.getOrAlloc(slots[i].bandSlot), bExp[i]);
         pools.texture.getOrAlloc(slots[i].textureStateSlot) = tExp[i];
         }
       for(size_t i = 0; i < kBatch; ++i)
@@ -806,17 +866,17 @@ void testConcurrentReadOnlyMixedHotCold() {
     if((i % 2u) == 0u) {
       e.hasMorph = true;
       e.morph = makeMorphFixture(uint32_t(i));
-      pools.morph.getOrAlloc(obj.morphSlot) = e.morph;
+      copyMorphFields(pools.morph.getOrAlloc(obj.morphSlot), e.morph);
       }
     if((i % 3u) == 0u) {
       e.hasDeform = true;
       e.deform = makeDeformFixture(uint32_t(i));
-      pools.deform.getOrAlloc(obj.deformSlot) = e.deform;
+      copyDeformFields(pools.deform.getOrAlloc(obj.deformSlot), e.deform);
       }
     if((i % 7u) == 0u) {
       e.hasBand = true;
       e.band = makeLevelBandFixture(uint32_t(i));
-      pools.levelBand.getOrAlloc(obj.bandSlot) = e.band;
+      copyLevelBandFields(pools.levelBand.getOrAlloc(obj.bandSlot), e.band);
       }
     if((i % 4u) != 0u) {
       e.hasTexture = true;
