@@ -440,12 +440,12 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 removeItem (Item& it);
     size_t               hasItems(std::string_view tag, size_t itemCls);
 
-    Bullet&              shootBullet(const Item &itmId, const Npc& npc, const Npc* target, const Interactive* inter);
+    Bullet&              shootBullet(const Item &itmId, const Npc& npc, Npc* target, const Interactive* inter);
     // an arrow aimed by hand: from there, that way (a unit vector), that fast (cm/ms)
     Bullet&              shootArrow(const Item& itm, const Tempest::Vec3& pos, const Tempest::Vec3& dir, float speed);
     // the velocity an arrow, a bolt leaves with to fall onto the target
     static Tempest::Vec3 bulletVelocity(const Tempest::Vec3& from, const Tempest::Vec3& to);
-    Bullet&              shootSpell(const Item &itm, const Npc &npc, const Npc *target);
+    Bullet&              shootSpell(const Item &itm, const Npc &npc, Npc *target);
     bool                 hasActiveProjectileFrom(const Npc& npc) const;
     void                 applySpellImpact(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     enum class SpellElement : uint8_t { None, Fire, Ice, Water };

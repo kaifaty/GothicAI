@@ -177,7 +177,6 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       i0 = 3;
       }
     Npc&   n    = *np;
-    const auto& h = n.handle();
     bool   more = &n!=&pl;
     bool oneHand = false, twoHand = false;
     for(size_t i=i0; i+1<a.size(); i+=2) {
@@ -186,6 +185,7 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
       }
     for(size_t i=i0; i+1<a.size(); i+=2) {
       if(a[i]=="talent") {
+        const auto& h = n.handle();
         auto level = [&](int32_t chance) {
           if(a[i+1]=="auto")
             return chance>=60 ? 2 : (chance>=30 ? 1 : 0);
@@ -202,25 +202,27 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
         }
       const int v = int(num(a,i+1,0));
       if(a[i]=="str")
-        h.attribute[ATR_STRENGTH] = v;
+        n.mutableHandle().attribute[ATR_STRENGTH] = v;
       else if(a[i]=="dex")
-        h.attribute[ATR_DEXTERITY] = v;
+        n.mutableHandle().attribute[ATR_DEXTERITY] = v;
       else if(a[i]=="1h")
-        h.hitchance[TALENT_1H] = v;
+        n.mutableHandle().hitchance[TALENT_1H] = v;
       else if(a[i]=="2h")
-        h.hitchance[TALENT_2H] = v;
+        n.mutableHandle().hitchance[TALENT_2H] = v;
       else if(a[i]=="bow")
-        h.hitchance[TALENT_BOW] = v;
+        n.mutableHandle().hitchance[TALENT_BOW] = v;
       else if(a[i]=="cbow")
-        h.hitchance[TALENT_CROSSBOW] = v;
+        n.mutableHandle().hitchance[TALENT_CROSSBOW] = v;
       else if(a[i]=="sneak")
         n.setTalentSkill(TALENT_SNEAK,v);
       else if(a[i]=="hp")
-        h.attribute[ATR_HITPOINTS] = v;
+        n.mutableHandle().attribute[ATR_HITPOINTS] = v;
       else if(a[i]=="hpmax")
-        h.attribute[ATR_HITPOINTSMAX] = v;
-      else if(a[i]=="mana")
-        h.attribute[ATR_MANA] = h.attribute[ATR_MANAMAX] = v;
+        n.mutableHandle().attribute[ATR_HITPOINTSMAX] = v;
+      else if(a[i]=="mana") {
+        auto& mh = n.mutableHandle();
+        mh.attribute[ATR_MANA] = mh.attribute[ATR_MANAMAX] = v;
+        }
       else if(a[i]=="circle")
         n.setTalentSkill(TALENT_MAGE,v);
       else

@@ -1024,6 +1024,52 @@ void testCowIsolationTransformAndRoutines(Gothic& gothic) {
       }
     }
 
+  // Npc::startState / exchangeNpcRoutine regression: ensureUniqueRecord() inside _End callback must not corrupt wpOverride mid-startState.
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(&world.rules())) {
+    const ScriptFn patrolFn  = world.rules().findFunction("empty_game:zs_patrol");
+    const ScriptFn citizenFn = world.rules().findFunction("empty_game:zs_citizen_work");
+    CHECK(patrolFn.isValid() && citizenFn.isValid());
+
+    Npc* stNpc1 = world.addNpc(syms.guard, "WP_PATROL_A");
+    Npc* stNpc2 = world.addNpc(syms.guard, "WP_PATROL_A");
+    CHECK(stNpc1 != nullptr && stNpc2 != nullptr);
+    if(stNpc1 != nullptr && stNpc2 != nullptr) {
+      CHECK(stNpc1->startState(patrolFn, "WP_POST"));
+      CHECK(stNpc2->startState(patrolFn, "WP_POST_LONG_OVERRIDDEN_WAYPOINT"));
+      for(int t = 0; t < 8 && (!stNpc1->isStateStarted() || !stNpc2->isStateStarted()); ++t)
+        CHECK(session->tick(34));
+      CHECK(stNpc1->isStateStarted() && stNpc2->isStateStarted());
+
+      stNpc1->setWaypointName("WP_POST");
+      stNpc2->setWaypointName("WP_POST_LONG_OVERRIDDEN_WAYPOINT");
+      CHECK(stNpc1->isSharedRecord() && stNpc2->isSharedRecord());
+
+      int exitHookCalls = 0;
+      mr->setRoutineExitCallback([&](const modkit::RoutineLifecycleHookInput& in) -> modkit::RoutineLifecycleHookResult {
+        if(in.entity == stNpc1->entityId()) {
+          ++exitHookCalls;
+          stNpc1->setAivar(5, 88); // triggers ensureUniqueRecord() -> clears wpOverride during clearState()
+          } else if(in.entity == stNpc2->entityId()) {
+          ++exitHookCalls;
+          stNpc2->setAivar(5, 89); // triggers ensureUniqueRecord() -> swaps & frees heap wpOverride during clearState()
+          }
+        return {};
+        });
+
+      CHECK(stNpc1->startState(citizenFn, stNpc1->waypointName()));
+      CHECK(mr->exchangeNpcRoutine(*stNpc2, "empty_game:zs_citizen_work"));
+      mr->setRoutineExitCallback({});
+
+      CHECK(exitHookCalls == 2);
+      CHECK(!stNpc1->isSharedRecord() && !stNpc2->isSharedRecord());
+      CHECK(stNpc1->aivar(5) == 88 && stNpc2->aivar(5) == 89);
+      CHECK(stNpc1->waypointName() == "WP_POST");
+      CHECK(stNpc1->handle().wp == "WP_POST");
+      CHECK(stNpc2->waypointName() == "WP_POST_LONG_OVERRIDDEN_WAYPOINT");
+      CHECK(stNpc2->handle().wp == "WP_POST_LONG_OVERRIDDEN_WAYPOINT");
+      }
+    }
+
   // TransformBack parity on shared NPC with all 6 overrides (both immediate & across save/load).
   {
     Npc* tfNpc = world.addNpc(syms.guard, "WP_PATROL_A");

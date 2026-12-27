@@ -384,7 +384,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
       NpcEngineCalls::setWalkMode(npc, 1);
       if(awayFromWaypoint())
         gotoWaypoint();
-      stage = kNeedsPose;
+      setStage(kNeedsPose);
       return true;
       }
     if(phase == Phase::Loop && stage == kNeedsPose) {
@@ -400,7 +400,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
         npc.aiPush(AiQueue::aiAlignToWp());
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_HGUARD"));
         }
-      stage = kInPose;
+      setStage(kInPose);
       }
     const bool seated = hasBodyState(npc, BS_SIT);
     if(phase == Phase::End) {
@@ -599,7 +599,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
           npc.aiPush(AiQueue::aiPlayAnim(poses[size_t(roll)]));
           } else if(roll > 3) {
           npc.aiPush(AiQueue::aiPlayAnim("T_LGUARD_2_STAND"));
-          stage = kNeedsPose;
+          setStage(kNeedsPose);
           if(const auto scroll = lookupItem(world, "FAKESCROLL_ADDON", cb)) {
             if(npc.itemCount(*scroll) == 0) {
               Item* added = npc.addItem(*scroll, 1);
@@ -624,7 +624,7 @@ bool RpgRoutineRuntime::runPointBehavior(World& world, Npc& npc, std::string_vie
         }
       if(stage == kNeedsPose) {
         npc.aiPush(AiQueue::aiPlayAnim("T_STAND_2_LGUARD"));
-        stage = kInPose;
+        setStage(kInPose);
         }
       break;
       }

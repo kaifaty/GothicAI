@@ -196,7 +196,7 @@ bool RpgCrimeRuntime::wantsToCallGuards(const Npc& self, const Npc& npc, const R
     return false;
   if(!guilds.isStandaloneDefaults())
     return RpgCrimeRules::wantsToCallGuards(guilds, uint32_t(npcHp.guild), selfHp.aivar[sParty]);
-  const uint32_t guild = uint32_t(npcHp->guild);
+  const uint32_t guild = uint32_t(npcHp.guild);
   return guild == kGilBau || guild == kGilSld || guild == kGilVlk || guild == kGilMil || guild == kGilPal;
   }
 

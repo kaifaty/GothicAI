@@ -35,29 +35,30 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
     return true;
     }
 
+  const std::string ownedWp(wp);
   wakeSociety();
   if(aiState.funcIni==id) {
     if(!noFinalize) {
       // NOTE: B_AssessQuietSound can cause soft-lock on npc without this
       aiState.started = false;
       }
-    if(!wp.empty())
-      setWaypointName(wp);
+    if(!ownedWp.empty())
+      setWaypointName(ownedWp);
     return true;
     }
 
   const bool wasDead = isDead();
   clearAiQueue();
   // The last point commands have drained. A new row at the same post inherits its lock.
-  if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || wp!=waypointName())
+  if(aiState.funcIni.isValid() || !activityEvents.activity || aiPrevState!=id || ownedWp!=waypointName())
     clearState(noFinalize);
-  if(!wp.empty())
-    setWaypointName(wp);
+  if(!ownedWp.empty())
+    setWaypointName(ownedWp);
 
   // ZS_GotoBed -> ZS_Sleep relie on clean state
   clearPerceptions();
 
-  if(wp=="TOT" && aiPolicy!=NpcProcessPolicy::Player && aiPolicy!=NpcProcessPolicy::AiNormal) {
+  if(ownedWp=="TOT" && aiPolicy!=NpcProcessPolicy::Player && aiPolicy!=NpcProcessPolicy::AiNormal) {
     // workaround for Pedro removal script
     auto& point = owner.deadPoint();
     attachToPoint(nullptr);
