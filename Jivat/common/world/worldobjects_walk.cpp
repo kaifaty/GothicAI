@@ -4,6 +4,7 @@
 #include "world/world.h"
 #include "worldchunkmanifest.h"
 #include "game/bodyobservations.h"
+#include "game/gamehost.h"
 #include "physics/terrainwindow.h"
 #include "settings.h"
 #include "frameprofile.h"
@@ -683,6 +684,8 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
   FrameProfile::Scope timing(FrameProfile::Zone::NpcPolicy);
   refreshNpcCells();
   const bool fixture = npcSimulationFixtureActive();
+  // Server sessions have no camera focus. Keep perception active away from the origin too.
+  const bool server = !player && !GameHost::inst().sessionCamera(owner.gameSession());
   bool nearChanged = npcPoliciesRebuild;
   if(npcPoliciesRebuild) {
     npcNearMembers.clear([](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
@@ -722,7 +725,7 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
 
   for(auto* npc:npcSpatialOrder) {
     const float dist = (npc->position()-position).quadLength();
-    if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
+    if(server || dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
       if(npcNearMembers.insert(*npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; }))
         nearChanged = true;
       if(!npc->isPlayer())
@@ -745,7 +748,7 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
   size_t near = 0;
   for(const auto& ptr:npcArr) {
     const auto dist = (ptr->position()-position).quadLength();
-    if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || keepsNearPolicy(*ptr)) {
+    if(server || dist<NpcNearPolicyRadius*NpcNearPolicyRadius || keepsNearPolicy(*ptr)) {
       assert(near<npcNear.size() && npcNear[near++]==ptr.get());
       assert(ptr->isPlayer() || ptr->processPolicy()==NpcProcessPolicy::AiNormal);
       } else {

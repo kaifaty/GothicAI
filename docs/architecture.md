@@ -28,6 +28,14 @@ These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) p
 
 SDK v4 supports standalone RPG packages and a [playerless camera and clock scene](modding.md#a-standalone-scene-without-a-player) without Gothic II data. Try [Ashvale](../mods/examples/ashvale_demo/) with `--game` and an engine core. Other genres may require new capabilities. Check [current limits and validation steps](modding.md) when planning a port.
 
+### Fixed-step RPG server sessions
+
+**How it works now.** Create a [GameSession](../Jivat/common/game/gamesession.h) with headless resources and `Mode::Server`. The host calls `advanceServer` with elapsed milliseconds from its own clock. Each 16 ms step waits for the physics readiness check, invokes the host's ordered command batch once, then advances the clock, rules, world, mods and animation. A missed terrain deadline consumes no commands. At most four steps run per call. Longer stalls drop excess whole steps and retain the fraction below 16 ms.
+
+**Limits.** The default client still uses `tick`, including headless clients with a free camera. A server creates no local player, camera or audio device. Until server interest regions exist, it skips camera-based chunk residency and uses full NPC simulation in automatic mode. NPCs process nearby enemies, bodies and passive events without a local hero. Player-specific assessments still require a local player. Save v65 keeps a neutral camera record. Server loads reject a local hero and start with no pending host time. Additional controllers must be released before saving. Client scene transitions, a network listener and command transport are outside this loop.
+
+**Plan and log.** M2 (#2792) adds a host clock to the RPG session. The `check-standalone-game` contract compares two seconds on the meadow at simulated 30, 60 and 120 FPS, then checks NPC persistence and recovery from a stall.
+
 ### Controller ownership in RPG sessions
 
 **How it works now.** [World](../Jivat/common/world/world.cpp) binds a nonzero session-local `PlayerId` to one active NPC at a time. The caller supplies the slot independently of the connection and the NPC's entity ID. `assignPlayer` validates the target before releasing the old body. A living, conscious NPC resumes its AI routine on release. Death retains ownership until release or removal. [GameSession::controlledNpc](../Jivat/common/game/gamesession.cpp) returns no input target while the actor is down or in transit. Resolve it again for each action. Never retain the pointer across world changes.

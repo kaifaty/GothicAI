@@ -260,7 +260,7 @@ const CameraTarget* Gothic::cameraTarget() {
 
 Camera* Gothic::camera() {
   if(game)
-    return &game->camera();
+    return game->tryCamera();
   return nullptr;
   }
 
