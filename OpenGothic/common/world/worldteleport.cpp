@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 
 #include "benchhooks.h"
 #include "world/bullet.h"
@@ -104,13 +105,13 @@ void World::detachTraveller() {
     hidden.set(3,1,-1.e6f);
     hero.visual.setObjMatrix(hidden,true);
     }
-  for(auto& actor:wobj.npcArr) {
+  for(auto& actor:wobj().npcArr) {
     if(actor->target()==&hero)
       actor->setTarget(nullptr);
     if(actor->nearestEnemy==&hero)
       actor->clearNearestEnemy();
     }
-  for(auto& shot:wobj.bullets)
+  for(auto& shot:wobj().bullets)
     shot.forgetTarget(hero);
   }
 
@@ -129,7 +130,7 @@ bool World::landingPosition(Vec3& at) {
   if(wdynamic->sweep(at+Vec3(0,radius+4,0),at+Vec3(0,height-radius+4,0),radius).hasCol)
     return false;
   bool blocked=false;
-  wobj.detectNpc(at.x,at.y,at.z,height+200.f,[&](Npc& npc) {
+  wobj().detectNpc(at.x,at.y,at.z,height+200.f,[&](Npc& npc) {
     if(&npc==npcPlayer || !npc.physic.collisionRequested())
       return;
     const auto d=npc.position()-at;
@@ -176,7 +177,7 @@ void World::tickTeleport() {
     const auto before=physicsFocus();
     const auto state=wdynamic->terrainWindow().update(targetArea(dest));
     if(state==TerrainWindow::State::Ready && before!=physicsFocus() && npcPhysicsStreaming())
-      wobj.updateSimTiers();
+      wobj().updateSimTiers();
     if(state==TerrainWindow::State::Loading)
       return;
     if(state==TerrainWindow::State::Failed)
@@ -253,7 +254,7 @@ void World::tickTeleport() {
   hero.setLogicalPhysics(false);
   hero.updateTransform();
   if(npcPhysicsStreaming())
-    wobj.updateSimTiers();
+    wobj().updateSimTiers();
   if(auto* services=GameServices::tryInst())
     if(auto* camera=services->camera())
       camera->reset(&hero);

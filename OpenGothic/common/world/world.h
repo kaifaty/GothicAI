@@ -22,12 +22,20 @@
 #include "graphics/meshobjects.h"
 #include "graphics/itemview.h"
 #include "game/gamerules.h"
+#include "game/gametime.h"
 #include "game/rpgvocabulary.h"
 #include "modkit/entityid.h"
 #include "world/actorcomponents.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/npc_tables.h"
-#include "worldobjects.h"
+#include "animationlod.h"
+#include "mechanism.h"
+#include "mobreservations.h"
+#include "npcsimtier.h"
+#include "objects/placedobject.h"
+#include "simeventbus.h"
+#include "simscheduler.h"
+#include "statuseffects.h"
 #include "worldsound.h"
 #include "waypoint.h"
 #include "wayheights.h"
@@ -38,6 +46,17 @@
 #include "bloodstains.h"
 
 class GameSession;
+class Bullet;
+class CsCamera;
+class CollisionZone;
+class DbgPainter;
+class MoveTrigger;
+class SaveArchive;
+class SceneComponents;
+class SignalReceiver;
+class WorldObjects;
+struct WorldPlacedItem;
+struct WorldPhysicsDigest;
 namespace WorldEntities { class ComponentStream; class Simulation; class StaticObjects; }
 class Focus;
 class WayMatrix;
@@ -122,64 +141,53 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 societyHoldsAnimation(const Npc& npc, uint64_t leadMs=0) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const;
-    uint64_t             farIdleViewGeneration() const { return wobj.farIdleViewGeneration(); }
+    uint64_t             farIdleViewGeneration() const;
     void                 recordSocietyRoutineExecution(bool skipped);
     void                 recordSocietyEarlyTick(const Npc& npc);
     void                 sleepSocietyNpc(Npc& npc);
     void                 wakeSocietyNpc(Npc& npc);
-    void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
+    void                 noteIdleNpcChange(Npc& npc);
     NpcPerceptionTables&       npcPerceptionTables() noexcept { return npcPerceptionTablesVal; }
     const NpcPerceptionTables& npcPerceptionTables() const noexcept { return npcPerceptionTablesVal; }
     NpcTalentTables&           npcTalentTables() noexcept { return npcTalentTablesVal; }
     const NpcTalentTables&     npcTalentTables() const noexcept { return npcTalentTablesVal; }
-    uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
-    uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
-    void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
-    void                 clearWalkIntervals() { wobj.clearWalkIntervals(); }
-    void                 noteSocietyWalkDispatch(Npc& npc, bool held) {
-      if(held) {
-        ++wobj.societyWalkOwnedCount;
-        ++wobj.simTiers.societyWalkHolds;
-        }
-      else if(wobj.societyWalkOwnedCount>0) {
-        --wobj.societyWalkOwnedCount;
-        ++wobj.simTiers.societyWalkMaterializations;
-        }
-      wobj.simTiers.societyWalkOwned = wobj.societyWalkOwnedCount;
-      wobj.updateSocietyDispatch(npc);
-      }
+    uint64_t             npcCadenceClock() const;
+    uint64_t             npcAnimationClock() const;
+    void                 finishWalkInterval(Npc& npc);
+    void                 clearWalkIntervals();
+    void                 noteSocietyWalkDispatch(Npc& npc, bool held);
     bool                 persistentSocietyEnabled() const;
     bool                 persistentIdleEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
-    void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
-    void                 noteNpcDeferredAnimation(Npc& npc) { wobj.noteNpcDeferredAnimation(npc); }
-    void                 applyWorldItemRefState(Npc& npc, bool want) { wobj.applyWorldItemRefState(npc,want); }
-    void                 noteNpcRagdoll(Npc& npc, bool active) { wobj.noteNpcRagdoll(npc,active); }
-    void                 syncDeadNpc(Npc& npc) { wobj.syncDeadNpc(npc); }
-    void                 noteNpcRagdollPrepare(Npc& npc) { wobj.noteNpcRagdollPrepare(npc); }
-    void                 removeNpcRagdollPrepare(Npc& npc) { wobj.removeNpcRagdollPrepare(npc); }
-    void                 noteNpcMeleeWindow(Npc& npc, bool active) { wobj.noteNpcMeleeWindow(npc,active); }
-    void                 noteNpcInstanceChange(Npc& npc) { wobj.noteNpcInstanceChange(npc); }
-    void                 noteNpcCombat(Npc& npc) { wobj.noteNpcCombat(npc); }
-    void                 noteInteractiveWake(Interactive& obj) { wobj.noteInteractiveWake(obj); }
-    void                 noteInteractiveTickActive(Interactive& obj) { wobj.noteInteractiveTickActive(obj); }
-    void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }
-    void                 invalidateNpcTiers() { wobj.npcTiersRebuild = true; }
+    void                 noteNpcCellChange(Npc& npc);
+    void                 noteNpcDeferredAnimation(Npc& npc);
+    void                 applyWorldItemRefState(Npc& npc, bool want);
+    void                 noteNpcRagdoll(Npc& npc, bool active);
+    void                 syncDeadNpc(Npc& npc);
+    void                 noteNpcRagdollPrepare(Npc& npc);
+    void                 removeNpcRagdollPrepare(Npc& npc);
+    void                 noteNpcMeleeWindow(Npc& npc, bool active);
+    void                 noteNpcInstanceChange(Npc& npc);
+    void                 noteNpcCombat(Npc& npc);
+    void                 noteInteractiveWake(Interactive& obj);
+    void                 noteInteractiveTickActive(Interactive& obj);
+    void                 stopFarFight(Npc& npc);
+    void                 invalidateNpcTiers();
     void                 updateSocietyInterest();
     std::optional<bool>  stepSocietyRoute(Npc& npc, const WayPoint* destination, uint64_t dt, float destDist);
     std::string_view     name() const override { return wname; }
     double               loadMilliseconds() const { return worldLoadMs; }
-    const std::vector<WorldObjects::PlacedItem>& placedItemCensus() const { return wobj.placedItemCensus(); }
-    WorldObjects::PhysicsDigest physicsDigest() const { return wobj.physicsDigest(); }
-    double               placedItemValidationMilliseconds() const { return wobj.placedItemValidationMilliseconds(); }
-    size_t               placedItemsCreatedThisFrame() const { return wobj.placedItemsCreatedThisFrame(); }
+    const std::vector<WorldPlacedItem>& placedItemCensus() const;
+    WorldPhysicsDigest   physicsDigest() const;
+    double               placedItemValidationMilliseconds() const;
+    size_t               placedItemsCreatedThisFrame() const;
     const ChunkTable&    chunkTable() const { return chunks; }
     ChunkResidency*      chunkResidency() const { return residency.get(); }
     void                 adoptComponentThread();
     void                 updateLandscape(const Camera& camera);
     // NPC simulation tiers (world/npcsimtier.h): recomputed every world tick;
     // loading calls updateNpcSimTiers() after the first residency update.
-    void                 updateNpcSimTiers() { placingNpcs=false; wobj.updateSimTiers(); }
+    void                 updateNpcSimTiers();
     bool                 npcPhysicsStreaming() const;
     void                 prepareTeleport(const WayPoint& to, int32_t mana);
     void                 cancelTeleport();
@@ -189,9 +197,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 inTransit(modkit::EntityId actor) const { return teleporting() && transfer.owns(actor); }
     bool                 canTeleportImmediately(const Tempest::Vec3& at);
     Tempest::Vec3        physicsFocus() const;
-    const NpcSimTiers::Stats& npcSimTierStats() const { return wobj.simTierStats(); }
-    void noteGraphFpLoadResolution() { wobj.noteGraphFpLoadResolution(); }
-    void noteNpcGraphFallback(bool ground) { wobj.noteNpcGraphFallback(ground); }
+    const NpcSimTiers::Stats& npcSimTierStats() const;
+    void noteGraphFpLoadResolution();
+    void noteNpcGraphFallback(bool ground);
     bool                 landscapeReady() const;
 
     void                 load(Serialize& fin );
@@ -252,20 +260,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t             mobsiId(const Interactive* ptr) const;
     Interactive*         mobsiById(uint32_t id);
 
-    class SaveItemRecordIndexScope final {
-      public:
-        explicit SaveItemRecordIndexScope(const World& w) noexcept;
-        ~SaveItemRecordIndexScope() noexcept;
-
-        SaveItemRecordIndexScope(const World&&) = delete;
-        SaveItemRecordIndexScope(const SaveItemRecordIndexScope&) = delete;
-        SaveItemRecordIndexScope& operator=(const SaveItemRecordIndexScope&) = delete;
-        SaveItemRecordIndexScope(SaveItemRecordIndexScope&&) = delete;
-        SaveItemRecordIndexScope& operator=(SaveItemRecordIndexScope&&) = delete;
-
-      private:
-        WorldObjects::SaveItemRecordIndexScope scope;
-      };
+    class SaveItemRecordIndexScope;
 
     uint32_t             itmId(const Item* ptr) const;
     uint32_t             itmId(const void* ptr) const;
@@ -283,9 +278,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                           syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
     bool                           setModNpcRoutine(Npc& npc, std::string_view routineName);
     Npc*                 activeActor(modkit::EntityId id) const;
-    Npc*                 findNpcByEntityId(modkit::EntityId id) const { return wobj.findNpcByEntityId(id); }
-    Interactive*         findInteractiveByEntityId(modkit::EntityId id) const { return wobj.findInteractiveByEntityId(id); }
-    Item*                findItemByEntityId(modkit::EntityId id) const { return wobj.findItemByEntityId(id); }
+    Npc*                 findNpcByEntityId(modkit::EntityId id) const;
+    Interactive*         findInteractiveByEntityId(modkit::EntityId id) const;
+    Item*                findItemByEntityId(modkit::EntityId id) const;
 
     const WayPoint*      findPoint(std::string_view name, bool inexact=true) const;
     const WayPoint*      findWayPoint(std::string_view name) const;
@@ -307,16 +302,16 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const WayPoint&      deadPoint() const;
 
     void                 detectNpcNear(std::function<void(Npc&)> f);
-    const std::vector<Npc*>& npcNearList() const { return wobj.npcNearList(); }
-    void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
-    void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
-    void                 onItemPhysicsEnabled(Item& item) { wobj.onItemPhysicsEnabled(item); }
-    void                 onItemPhysicsDisabled(Item& item) { wobj.onItemPhysicsDisabled(item); }
-    void                 onPlacedItemMoved(Item& item) { wobj.onPlacedItemMoved(item); }
-    void                 onItemRecordChanged(const Item&) { wobj.invalidateSaveItemRecordIndex(); }
+    const std::vector<Npc*>& npcNearList() const;
+    void                 onPlacedItemPhysicsEnabled(Item& item);
+    void                 onPlacedItemPhysicsDisabled(Item& item);
+    void                 onItemPhysicsEnabled(Item& item);
+    void                 onItemPhysicsDisabled(Item& item);
+    void                 onPlacedItemMoved(Item& item);
+    void                 onItemRecordChanged(const Item&);
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
-    uint64_t             itemsVersion() const { return wobj.itemsVersion(); }
+    uint64_t             itemsVersion() const;
     void                 enableCharacterItems(const Tempest::Vec3& p, float r, bool skipPlaced);
 
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
@@ -330,7 +325,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WorldEntities::Mechanism* mechanism(const WorldEntities::SceneEntry& source);
     WorldEntities::Simulation& components() { return *simulation; }
     WorldEntities::ComponentStream* streamComponents() const { return componentStream.get(); }
-    SceneComponents&     scene() { return *wobj.scene; }
+    SceneComponents&     scene();
     WorldEntities::StaticObjects* staticObjects() const { return staticParts.get(); }
     WorldSound*          sound()          { return &wsound;        }
     DynamicWorld*        physic()   const override { return wdynamic.get(); }
@@ -378,15 +373,15 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint64_t             tickCount() const override { return tickCountPtr!=nullptr ? *tickCountPtr : implTickCount(); }
     void                 setDayTime(int32_t h,int32_t min);
     gtime                time() const;
-    WorldScheduler&           scheduler()       { return wobj.scheduler(); }
-    const WorldScheduler&     scheduler() const { return wobj.scheduler(); }
-    SimEventBus&              events()          { return wobj.events(); }
-    const SimEventBus&        events()    const { return wobj.events(); }
-    StatusEffectSystem&       statuses()        { return wobj.statuses(); }
-    const StatusEffectSystem& statuses()  const { return wobj.statuses(); }
-    void                      syncModBindings() { wobj.syncModBindings(); }
-    void                      refreshAiStateStatus() { wobj.refreshAiStateStatus(); }
-    void                      syncModBindingsIfNeeded() { wobj.syncModBindingsIfNeeded(); }
+    WorldScheduler&           scheduler();
+    const WorldScheduler&     scheduler() const;
+    SimEventBus&              events();
+    const SimEventBus&        events()    const;
+    StatusEffectSystem&       statuses();
+    const StatusEffectSystem& statuses()  const;
+    void                      syncModBindings();
+    void                      refreshAiStateStatus();
+    void                      syncModBindingsIfNeeded();
 
     Focus                validateFocus(const Focus& def);
     Focus                findFocus(const Npc& pl, const Focus &def);
@@ -408,7 +403,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 disableCollizionZone(CollisionZone& z);
 
     Interactive*         availableMob(const Npc &pl, std::string_view name);
-    MobReservations&     mobReservations() { return wobj.mobReservations(); }
+    MobReservations&     mobReservations();
     Interactive*         findInteractive(const Npc& pl);
     void                 setMobRoutine(gtime time, std::string_view scheme, int32_t state);
 
@@ -494,7 +489,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 invalidateVobIndex();
     void                 invalidateMobStateIndex();
-    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const { return wobj.vobAttachmentSnapshot(zenId); }
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
 
   private:
     friend class SocietyProjection;
@@ -518,7 +513,6 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
     Resources::TextureStartup textureStartup;
-    const FocusRecord& searchPolicy(const Npc& pl, TargetCollect& collAlgo, TargetType& collType, WorldObjects::SearchFlg& opt) const;
     void pumpComponents();
     void bindComponents(Serialize* saved);
 
@@ -576,7 +570,16 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<AttachmentGroup*>         attachments;
     NpcPerceptionTables                   npcPerceptionTablesVal;
     NpcTalentTables                       npcTalentTablesVal;
-    WorldObjects                          wobj;
+    // NPC destructors can call back into World during WorldObjects teardown.
+    // Keep the pointer valid until delete returns, even on constructor unwind.
+    struct ObjectStorage final {
+      explicit ObjectStorage(World& world);
+      ObjectStorage(const ObjectStorage&) = delete;
+      ~ObjectStorage();
+      WorldObjects* const ptr;
+      } objectStorage;
+    WorldObjects&       wobj()       noexcept { return *objectStorage.ptr; }
+    const WorldObjects& wobj() const noexcept { return *objectStorage.ptr; }
     std::unique_ptr<SocietyProjection>    societyProjection;
     std::unique_ptr<ResidentDistrict>     residents;
     struct StuckArrow {

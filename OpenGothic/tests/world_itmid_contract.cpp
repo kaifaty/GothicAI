@@ -23,6 +23,7 @@
 #include "world/objects/itemtorchburning.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "world/worldsaveitemindex.h"
 #include "world/worldobjects.h"
 #include "world_placement_fixture.h"
 #include "worldchunks.h"
@@ -223,8 +224,8 @@ struct WorldItmIdContract final {
   using InteractivesByTagIndex   = WorldObjects::InteractivesByTagIndex;
   using HasItemsProbe            = WorldObjects::HasItemsProbe;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static std::vector<std::unique_ptr<Item>>& itemArr(WorldObjects& wo) noexcept {
     return wo.itemArr;

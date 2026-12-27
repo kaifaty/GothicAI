@@ -174,8 +174,8 @@ struct WorldMobsiIdContract final {
   using SaveMobsiIndex      = WorldObjects::SaveMobsiIndex;
   using SaveMobsiIndexScope = WorldObjects::SaveMobsiIndexScope;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static std::vector<Interactive*>& interactiveObj(WorldObjects& wo) noexcept {
     return wo.interactiveObj;

@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 #include "world/waymatrix.h"
 
 #include "game/gamerules.h"
@@ -203,19 +204,19 @@ const WayPoint& World::deadPoint() const {
   }
 
 void World::detectNpcNear(std::function<void (Npc &)> f) {
-  wobj.detectNpcNear(f);
+  wobj().detectNpcNear(f);
   }
 
 void World::detectNpc(const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f) {
-  wobj.detectNpc(p.x,p.y,p.z,r,f);
+  wobj().detectNpc(p.x,p.y,p.z,r,f);
   }
 
 void World::detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f) {
-  wobj.detectItem(p.x,p.y,p.z,r,f);
+  wobj().detectItem(p.x,p.y,p.z,r,f);
   }
 
 void World::enableCharacterItems(const Tempest::Vec3& p, float r, bool skipPlaced) {
-  wobj.enableCharacterItems(p,r,skipPlaced);
+  wobj().enableCharacterItems(p,r,skipPlaced);
   }
 
 WayPath World::wayTo(const WayPoint& begin, const WayPoint& end) const {

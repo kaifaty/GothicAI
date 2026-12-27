@@ -22,6 +22,7 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "world/worldsaveitemindex.h"
 
 #include <rapidjson/document.h>
 #include <Tempest/Log>

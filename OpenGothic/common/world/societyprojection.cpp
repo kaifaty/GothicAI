@@ -4,6 +4,7 @@
 #include "game/serialize.h"
 #include "resources.h"
 #include "world.h"
+#include "worldobjects.h"
 #include "world/objects/npc.h"
 #include "worldchunkmanifest.h"
 
@@ -542,14 +543,14 @@ void SocietyProjection::sleep(World& world, Npc& npc) {
   const auto actor = groupActors.at(npc.creationSeq());
   auto& record = sleeping[actor];
   record.npc = &npc;
-  record.entered = world.wobj.simTickClock;
-  record.poseClock = world.wobj.npcAnimationClock;
+  record.entered = world.wobj().simTickClock;
+  record.poseClock = world.wobj().npcAnimationClock;
   record.stepHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
   record.routineAt = std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
   record.routineHandle = routineDeadlines.push(record.routineAt,actor,actor);
   npc.societySleeping = true;
   npc.societyPoseSuspended = !npc.societyGestureNeedsPose(poseLead);
-  world.wobj.updateSocietyDispatch(npc);
+  world.wobj().updateSocietyDispatch(npc);
   ++sleepingCount;
   const auto position = npc.position();
   const auto chunk = ChunkId::fromPosition(position.x,position.z);
@@ -569,12 +570,12 @@ void SocietyProjection::resumePose(World& world, Npc& npc) {
   const auto actor = groupActors.at(npc.creationSeq());
   npc.societyPoseSuspended = false;
   const auto from = sleeping[actor].poseClock;
-  const auto to = world.wobj.npcAnimationClock;
+  const auto to = world.wobj().npcAnimationClock;
   if(to>from) {
     npc.deferSocietyAnimation(to-from);
-    world.wobj.societyPoseWakePending = true;
+    world.wobj().societyPoseWakePending = true;
     }
-  world.wobj.updateSocietyDispatch(npc);
+  world.wobj().updateSocietyDispatch(npc);
   }
 
 void SocietyProjection::wake(World& world, Npc& npc) {
@@ -593,7 +594,7 @@ void SocietyProjection::wake(World& world, Npc& npc) {
   // Dormant actors have no live tags or nutrition. Skip the idle interval on return.
   npc.lastEventTime = world.tickCount();
   npc.syncFoodPoolTick(world.tickCount());
-  world.wobj.updateSocietyDispatch(npc);
+  world.wobj().updateSocietyDispatch(npc);
   if(record.committed)
     heldGroup.push_back({actor,heldPoints[actor]});
   if(record.stepHandle!=IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle)
@@ -646,7 +647,7 @@ void SocietyProjection::runDeadlines(World& world, uint64_t dt) {
                             npc.pointGestureDue() :
                             loopDue && npc.mobGestureDue();
     if(loopDue || gestureDue) {
-      const auto elapsed = world.wobj.societyDueStep(npc,record.entered);
+      const auto elapsed = world.wobj().societyDueStep(npc,record.entered);
       if(elapsed>0) {
         if(gestureDue) {
           wake(world,npc);
@@ -667,7 +668,7 @@ void SocietyProjection::updateInterest(World& world) {
   const auto start = beginEligibility();
   const auto* hero = world.player();
   AnimationLod::View next;
-  if(hero==nullptr || !world.wobj.makeAnimationLodView(next)) {
+  if(hero==nullptr || !world.wobj().makeAnimationLodView(next)) {
     view.reset();
     wakeAll(world);
     if(start!=ProfileClock::time_point{})

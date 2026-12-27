@@ -175,7 +175,7 @@ std::vector<World::PhysicsTrace> World::physicsTraces(const Tempest::Vec3* viewe
     result.push_back(std::move(trace));
     }
   if(Settings::physicsFlags().bodyTraces) {
-    for(const Npc* dead:wobj.deadNpcs()) {
+    for(const Npc* dead:wobj().deadNpcs()) {
       const auto& npc   = *dead;
       const auto& state = npc.bodyTrace();
       if(state.id==0 || !BodyTraces::isTrace(true,npc.isDead(),npc.isPlayer(),npc.isHuman()))
@@ -238,7 +238,7 @@ const std::vector<BloodStains::Stain>& World::bloodStains() const {
 bool World::bodyInWorld(uint32_t bodyTraceId) const {
   if(bodyTraceId==0)
     return false;
-  for(const Npc* npc:wobj.deadNpcs())
+  for(const Npc* npc:wobj().deadNpcs())
     if(npc->bodyTrace().id==bodyTraceId)
       return true;
   return false;
@@ -249,7 +249,7 @@ bool World::bodyTraceInWorld(uint32_t bodyTraceId) const {
   // corpse, or any corpse with body_traces=0, is not, and its pool stays a find of its own.
   if(bodyTraceId==0 || !Settings::physicsFlags().bodyTraces)
     return false;
-  for(const Npc* npc:wobj.deadNpcs())
+  for(const Npc* npc:wobj().deadNpcs())
     if(npc->bodyTrace().id==bodyTraceId)
       return BodyTraces::isTrace(true,true,npc->isPlayer(),npc->isHuman());
   return false;
@@ -407,7 +407,7 @@ void World::sweepBodiesAt(int64_t now) {
   const Npc* hero = player();
   // A body that reached ZS_Dead past Npc::onNoHealth (a script's AI_StartState(ZS_Dead)) gets
   // its record here, as a body of an older save does at loading: whatever the flag says.
-  for(Npc* dead:wobj.deadNpcs()) {
+  for(Npc* dead:wobj().deadNpcs()) {
     auto& npc = *dead;
     if(&npc==hero || npc.bodyTrace().id!=0)
       continue;
@@ -424,7 +424,7 @@ void World::sweepBodiesAt(int64_t now) {
      (Bench::isActive() && !Bench::bodySweepAllowed()))
     return;
   std::vector<Npc*> gone;
-  for(Npc* dead:wobj.deadNpcs()) {
+  for(Npc* dead:wobj().deadNpcs()) {
     auto& npc = *dead;
     if(&npc==hero)
       continue;
@@ -441,7 +441,7 @@ void World::sweepBodiesAt(int64_t now) {
     const auto symbol = rules().symbolName(npc->instanceSymbol());
     Tempest::Log::i("body traces: ",bodyTraceId(*npc)," (",symbol.empty() ? std::string_view("?") : symbol,
                     ") leaves the world with its inventory");
-    wobj.removeNpc(*npc);
+    wobj().removeNpc(*npc);
     }
   }
 
@@ -467,7 +467,7 @@ void World::loadBodyTraces(Serialize& fin) {
       }
     }
   uint32_t last = 0;
-  wobj.forEachStoredNpc([&](Npc& npc) {
+  wobj().forEachStoredNpc([&](Npc& npc) {
     if(npc.isDead())
       last = std::max(last,npc.bodyTrace().id);
     });
@@ -476,7 +476,7 @@ void World::loadBodyTraces(Serialize& fin) {
   // stays unknown (npc_view age: null) and the three-day lifetime starts at this load.
   const auto now = gameMinute();
   size_t legacy = 0;
-  wobj.forEachStoredNpc([&](Npc& npc) {
+  wobj().forEachStoredNpc([&](Npc& npc) {
     if(!npc.isDead() || npc.bodyTrace().id!=0)
       return;
     Npc::BodyTrace trace;

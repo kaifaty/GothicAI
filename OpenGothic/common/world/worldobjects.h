@@ -65,6 +65,26 @@ struct WorldPlacedItemsLoadContract;
 struct WorldTakeItemContract;
 struct InteractiveLoadContract;
 
+struct WorldPlacedItem {
+  std::string placement;
+  uint32_t zenId = uint32_t(-1);
+  size_t instance = size_t(-1);
+  std::string visual;
+  Tempest::Matrix4x4 origin;
+  Item* item = nullptr;
+  DynamicWorld::PlacedItemCensusEntry validation;
+  // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
+  int64_t  cellKey     = 0;
+  uint32_t cellSlot    = uint32_t(-1);
+  uint32_t dynamicSlot = uint32_t(-1);
+  };
+
+struct WorldPhysicsDigest {
+  DynamicWorld::BodyDigest native;
+  size_t itemBodies = 0;
+  std::string items;
+  };
+
 class WorldObjects final {
   public:
     size_t probeVobBytes() const;
@@ -109,19 +129,7 @@ class WorldObjects final {
     void           removeNpcRagdollPrepare(Npc& npc);
     size_t         lastRagdollPrepareVisited() const noexcept { return lastRagdollPrepareVisitedCount; }
 
-    struct PlacedItem {
-      std::string placement;
-      uint32_t zenId = uint32_t(-1);
-      size_t instance = size_t(-1);
-      std::string visual;
-      Tempest::Matrix4x4 origin;
-      Item* item = nullptr;
-      DynamicWorld::PlacedItemCensusEntry validation;
-      // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
-      int64_t  cellKey     = 0;
-      uint32_t cellSlot    = uint32_t(-1);
-      uint32_t dynamicSlot = uint32_t(-1);
-      };
+    using PlacedItem = WorldPlacedItem;
     void           finalizePlacedItems();
     // Creates the temporary census bodies only when the live census runs
     // (cache miss, disabled cache or check mode); reports that in `bodies`.
@@ -139,11 +147,7 @@ class WorldObjects final {
     // Body-level equivalence of the census cache paths: every native body,
     // the owners of movable vob bodies, and every world Item with a body
     // (index, instance, ZEN-ID, body ID, sleep, matrix).
-    struct PhysicsDigest {
-      DynamicWorld::BodyDigest native;
-      size_t itemBodies = 0;
-      std::string items;
-      };
+    using PhysicsDigest = WorldPhysicsDigest;
     PhysicsDigest  physicsDigest() const;
     size_t         placedItemsCreatedThisFrame() const { return placedCreatedThisFrame; }
 

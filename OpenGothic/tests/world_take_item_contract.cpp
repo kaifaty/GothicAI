@@ -45,8 +45,8 @@ namespace fs = std::filesystem;
 struct WorldTakeItemContract final {
   using PlacedItem = WorldObjects::PlacedItem;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static std::vector<std::unique_ptr<Item>>& itemArr(WorldObjects& wo) noexcept {
     return wo.itemArr;

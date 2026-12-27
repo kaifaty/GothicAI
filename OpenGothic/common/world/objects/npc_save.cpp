@@ -12,6 +12,7 @@
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 
 using namespace Tempest;
 

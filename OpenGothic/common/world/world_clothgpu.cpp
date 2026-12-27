@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 #include "definitionjson.h"
 
 #include "graphics/clothgpu.h"
@@ -267,7 +268,7 @@ void World::tickClothGpu(uint64_t /*dt*/) {
     };
   if(pl != nullptr)
     ask(*pl);
-  for(Npc* npc : wobj.npcNearList())
+  for(Npc* npc : wobj().npcNearList())
     if(npc != nullptr && npc != pl)
       ask(*npc);
 
