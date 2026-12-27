@@ -1,4 +1,5 @@
 #include "mdlvisual.h"
+#include "resources.h"
 #include "settings.h"
 #include "gameservices.h"
 #include "camera.h"

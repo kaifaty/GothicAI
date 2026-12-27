@@ -385,7 +385,7 @@ TimeOfDay RealWorldAdapter::timeOfDay() const {
   }
 
 std::string_view RealWorldAdapter::worldId() const {
-  return wrld.name();
+  return wrld.storyWorld();
   }
 
 int32_t RealWorldAdapter::levelOf(EntityId entity) const {

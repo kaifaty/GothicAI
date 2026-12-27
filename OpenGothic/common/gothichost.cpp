@@ -1,4 +1,5 @@
 #include "gothic.h"
+#include "resources.h"
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/musicdefinitions.h"
@@ -56,6 +57,10 @@ const std::vector<ItmFlags>& Gothic::inventoryCategoryOrder() const {
 
 Camera* Gothic::sessionCamera(GameSession& session) {
   return &session.camera();
+  }
+
+const WorldRegions* Gothic::sessionRegions(GameSession& session) {
+  return session.worldRegions();
   }
 
 GameRules* Gothic::sessionRules(GameSession& session) {

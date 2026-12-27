@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "resources.h"
 #include "settings.h"
 #include "gameservices.h"
 #include "renderer_internal.h"
@@ -182,7 +183,7 @@ void Renderer::resetViewHistory() {
   ssao.cur   = 0;
   }
 
-void Renderer::updateCamera(const WorldView& wview, const Camera& camera) {
+void Renderer::updateCamera(const Camera& camera) {
   proj        = camera.projective();
   viewProj    = camera.viewProj();
   viewProjLwc = camera.viewProjLwc();
@@ -198,9 +199,6 @@ void Renderer::updateCamera(const WorldView& wview, const Camera& camera) {
   camHistory.cur    = view;
   camHistory.cuts   = camera.cuts();
   camHistory.hasCur = true;
-
-  for(size_t i=0; i<Resources::ShadowLayers; ++i)
-    shadowMatrix[i] = camera.viewShadow(wview.mainLight().dir(),i);
 
   auto zNear = camera.zNear();
   auto zFar  = camera.zFar();
@@ -504,6 +502,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
   shaders.waitCompiler();
 
+  // Detect cuts before the scale controller consumes another sample from the previous view.
+  updateCamera(camera);
   configureUpscale(result.size());
   updateRenderScale(cmd);
   auto res = internalResolution(result.size());
@@ -531,7 +531,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   if(requiresLightsTree())
     prepareLightsBvh(cmd, wview);
 
-  updateCamera(wview, camera);
+  for(size_t i=0; i<Resources::ShadowLayers; ++i)
+    shadowMatrix[i] = camera.viewShadow(wview.mainLight().dir(),i);
   updateEye(fId, camera);
   updateFogSky(camera);
   wview.setLandscapeMask(captureLandscapeDepth);

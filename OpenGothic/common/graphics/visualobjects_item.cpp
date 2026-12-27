@@ -51,6 +51,10 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     owner->updateRtAs(id);
     ++obj.posStamp; // the level cache's selection inputs moved
+    obj.lodLoSq = 1.f;
+    obj.lodHiSq = 0.f;
+    if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+      owner->levelEntries[obj.levelEntry].invalidateInterval();
     if(obj.type==DrawCommands::Static) {
       if(obj.posStamp==1u) {
         owner->bumpVsmStaticRev();
@@ -217,6 +221,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     obj.objDeform = InstanceStorage::Id();
     obj.deformCount = 0;
     obj.deformFirst = 0;
+    obj.lodKey  = 0;
+    obj.lodLoSq = 1.f;
+    obj.lodHiSq = 0.f;
+    if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+      owner->levelEntries[obj.levelEntry].invalidateInterval();
     if(auto mesh=obj.bucketId->staticMesh) {
       const float dispGrow = std::max(Displacement::enabled() ? obj.bucketId->mat.displacement.maxAbsCm() : 0.f,
                                       obj.bucketId->mat.maxWaterDisplacementCm());
@@ -236,6 +245,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     owner->updateInstance(id);
     return;
     }
+  obj.lodKey  = 0;
+  obj.lodLoSq = 1.f;
+  obj.lodHiSq = 0.f;
+  if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+    owner->levelEntries[obj.levelEntry].invalidateInterval();
   if(obj.pagedInstanceId!=uint32_t(-1))
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, false);
   const auto size = size_t(count)*2*sizeof(Tempest::Vec4);

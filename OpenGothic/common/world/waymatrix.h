@@ -19,6 +19,7 @@
 class World;
 class DbgPainter;
 class WayHeights;
+struct CookedSet;
 
 class WayMatrix final {
   public:
@@ -43,7 +44,7 @@ class WayMatrix final {
 
     const WayPoint& startPoint() const;
     const WayPoint& deadPoint() const;
-    void            buildIndex();
+    void            buildIndex(const CookedSet* neighbour=nullptr,Tempest::Vec3 shift={});
     void            prepareFreePointVisibility();
 
     const WayPoint* findWayPoint(std::string_view name) const;

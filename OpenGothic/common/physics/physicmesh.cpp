@@ -1,4 +1,5 @@
 #include "physicmesh.h"
+#include "resources.h"
 #include "physics/dynamicworld.h"
 #include "loadprobe.h"
 

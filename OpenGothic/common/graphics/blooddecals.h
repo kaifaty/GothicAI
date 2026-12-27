@@ -11,7 +11,7 @@
 
 #include <vector>
 
-#include "resources.h"
+#include "resourcetypes.h"
 #include "bloodstain.h"
 
 class BloodDecalSource;
@@ -55,7 +55,7 @@ class BloodDecals final {
       };
 
     Tempest::Texture2d          atlas;
-    Tempest::StorageBuffer      ssbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer      ssbo[ResourceTypes::MaxFramesInFlight];
     struct Near {
       float                     dist  = 0;
       const BloodStains::Stain* stain = nullptr;

@@ -2729,6 +2729,17 @@ void dynamicScaleMath() {
     require(sharp/all>0.95f, "no relief: the sharp level is kept");
     require(r.ctl.changes()<=8, "no relief: few attempts");
     }
+  { // A nearly fixed cost triggers a failed downshift. Only a retry in the same view should wait.
+    ScaleRun r; r.ctl.configure(cfg);
+    r.run(1000, cfg.targetMs, 0, scene(9.f,0.5f));
+    require(r.ctl.changes()==2 && near(r.ctl.scale(), 2.f/3.f, 1e-4f), "little relief restores the sharp level");
+    auto cut = r;
+    cut.ctl.dropSamples();
+    cut.run(2000, cfg.targetMs, 0, scene(3.6f,13.f));
+    require(near(cut.ctl.scale(), 0.5f, 1e-4f), "a cut clears the old view's downshift pause");
+    r.run(6000, cfg.targetMs, 0, scene(2.f,3.f));
+    require(near(r.ctl.scale(), 5.f/6.f, 1e-4f), "recovery does not wait for a downshift retry");
+    }
   { // the limits
     Config c; c.minScale = 0.6f; c.maxScale = 0.7f;
     ScaleRun r; r.ctl.configure(c);

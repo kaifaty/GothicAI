@@ -1,7 +1,6 @@
 #pragma once
 
 #include "camera.h"
-#include "resources.h"
 
 #include <Tempest/Window>
 #include <Tempest/CommandBuffer>
@@ -45,7 +44,7 @@
 #include "input/handmotion.h"
 
 #include "utils/keycodec.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 class MenuRoot;
 class GameSession;
@@ -131,11 +130,11 @@ class MainWindow : public Tempest::Window {
     Renderer              renderer;
 
     Tempest::VectorImage  uiLayer, numOverlay;
-    Tempest::VectorImage::Mesh uiMesh [Resources::MaxFramesInFlight];
-    Tempest::VectorImage::Mesh numMesh[Resources::MaxFramesInFlight];
+    Tempest::VectorImage::Mesh uiMesh [ResourceTypes::MaxFramesInFlight];
+    Tempest::VectorImage::Mesh numMesh[ResourceTypes::MaxFramesInFlight];
 
-    Tempest::Fence         fence   [Resources::MaxFramesInFlight];
-    Tempest::CommandBuffer commands[Resources::MaxFramesInFlight];
+    Tempest::Fence         fence   [ResourceTypes::MaxFramesInFlight];
+    Tempest::CommandBuffer commands[ResourceTypes::MaxFramesInFlight];
     uint8_t                cmdId = 0;
 
     // Render pipeline: frame N records on a dedicated thread while the main thread ticks N+1.
@@ -153,7 +152,7 @@ class MainWindow : public Tempest::Window {
     uint8_t                recFId = 0;
     Tempest::Attachment*   recResult = nullptr;
     WorldView*             recWview = nullptr;
-    Tempest::Encoder<Tempest::CommandBuffer>* recEnc[Resources::MaxFramesInFlight] = {};
+    Tempest::Encoder<Tempest::CommandBuffer>* recEnc[ResourceTypes::MaxFramesInFlight] = {};
     void                   recordLoop();
     void                   waitRecord(); // keeps the thread's exception for joinRecord
     void                   joinRecord();

@@ -5,7 +5,7 @@
 
 #include <vector>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class Bounds final {
   public:
@@ -15,8 +15,8 @@ class Bounds final {
     void assign(const Bounds& a, const Bounds& b);
     void assign(const Tempest::Vec3* bbox);
     void assign(const std::pair<Tempest::Vec3, Tempest::Vec3>& bbox);
-    void assign(const std::vector<Resources::Vertex>& vbo);
-    void assign(const std::vector<Resources::Vertex>& vbo, const std::vector<uint32_t>& ibo, size_t iboOffset, size_t iboLenght);
+    void assign(const std::vector<ResourceTypes::Vertex>& vbo);
+    void assign(const std::vector<ResourceTypes::Vertex>& vbo, const std::vector<uint32_t>& ibo, size_t iboOffset, size_t iboLenght);
 
     Tempest::Vec3 bbox[2];
     float         rConservative = 0;

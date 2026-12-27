@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "resources.h"
 #include "settings.h"
 
 #include <Tempest/Log>
@@ -181,7 +182,9 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   const bool shoreOn = wview.waterShore().active();
   const bool sprayOn = wview.waterfalls().hasSpray();
   const bool envOn   = wview.envField().active();
-  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn && !envOn))
+  // prepareFrame already selected the ORM lighting path. EnvField can become
+  // empty in preFrameUpdate, but this frame still needs the three outputs.
+  if(sz.w<=0 || sz.h<=0)
     return;
 
   wet.diffuse = transientPool.acquire(TextureFormat::RGBA8, sz, "wet.diffuse", true);

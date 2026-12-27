@@ -1,4 +1,5 @@
 #include "instancestorage.h"
+#include "resources.h"
 #include "shaders.h"
 #include "utils/workers.h"
 #include "frameprofile.h"

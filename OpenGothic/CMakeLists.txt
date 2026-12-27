@@ -184,6 +184,15 @@ add_subdirectory(common/society)
 list(APPEND OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${OPENGOTHIC_SOURCES} ${ObjCSOURCES})
 
+# Ship the stock game's regional identities with the executable for existing terrain pairs.
+set(regional_npcs "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-npcs.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regional_npcs}")
+file(READ "${regional_npcs}" REGIONAL_NPCS)
+set(regional_routes "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-routes.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regional_routes}")
+file(READ "${regional_routes}" REGIONAL_ROUTES)
+configure_file(common/game/regionalnpcs.h.in generated/regionalnpcs.h @ONLY)
+
 # The movable-vob allowlist is data, embedded so installed builds do not depend
 # on their working directory. Editing the CSV also triggers reconfiguration.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/movable-vobs.csv")
@@ -297,6 +306,14 @@ target_include_directories(gothic-fade-interval-test PRIVATE common)
 target_link_libraries(gothic-fade-interval-test PRIVATE Tempest)
 if(NOT MSVC)
   target_compile_options(gothic-fade-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+endif()
+# Analytical distance intervals for VisualObjects::preFrameUpdateLevels against full StaticMesh::pickLevel /
+# MeshLevels::pickShadow / canopyUsesVertexNormal / TreeBough::impostorJointWeight / TreeLevelBand; CPU only.
+add_executable(gothic-meshlevel-interval-test EXCLUDE_FROM_ALL tests/meshlevel_interval_test.cpp)
+target_include_directories(gothic-meshlevel-interval-test PRIVATE common)
+target_link_libraries(gothic-meshlevel-interval-test PRIVATE OpenGothic)
+if(NOT MSVC)
+  target_compile_options(gothic-meshlevel-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
 # Compile the builder with a replaceable simplifier call in the CPU test only.
 add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL
@@ -534,7 +551,13 @@ if(UNIX)
     target_compile_options(gothic-frame-profile-test PRIVATE -Wall -Wconversion -Werror)
   endif()
   # Real Resources/material loading with temporary DDS files; no game assets or window.
-  add_executable(gothic-material-texture-test EXCLUDE_FROM_ALL tests/material_texture_test.cpp)
+  add_custom_command(OUTPUT projected_height_spv.h
+    COMMAND "${GLSLANGVALIDATOR}" -V "-I${PROJECT_SOURCE_DIR}/shader" --vn projectedHeightSpv
+            -o projected_height_spv.h "${PROJECT_SOURCE_DIR}/tests/projected_height.comp"
+    DEPENDS tests/projected_height.comp shader/common.glsl shader/scene.glsl shader/materials/vis_displacement.glsl
+    VERBATIM)
+  add_executable(gothic-material-texture-test EXCLUDE_FROM_ALL tests/material_texture_test.cpp projected_height_spv.h)
+  target_include_directories(gothic-material-texture-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(gothic-material-texture-test PRIVATE OpenGothic AiBridge)
   target_include_directories(gothic-material-texture-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   target_compile_options(gothic-material-texture-test PRIVATE -Wall -Wconversion -Werror)
@@ -1022,6 +1045,7 @@ endif()
   add_executable(gothic-worldcloth-contract EXCLUDE_FROM_ALL tests/worldcloth_contract.cpp)
   target_link_libraries(gothic-worldcloth-contract PRIVATE OpenGothic AiBridge)
   add_executable(gothic-worldbase-contract EXCLUDE_FROM_ALL tests/worldbase_contract.cpp)
+  target_include_directories(gothic-worldbase-contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_link_libraries(gothic-worldbase-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)
   add_executable(gothic-wcb-contract EXCLUDE_FROM_ALL tests/wcb_contract.cpp)
   target_link_libraries(gothic-wcb-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)

@@ -112,6 +112,11 @@ uint classifyPixel(const uvec2 px) {
   const Bucket b             = bucket[cl.z];
   const uint   bFlags        = b.flags;
 
+  // Whole N=1 meshlets have ordinary visibility IDs. The heavy resolve reconstructs
+  // projected relief on world geometry as well as on static instances.
+  if((bFlags & BK_PROJECTION) != 0u && (b.extraFlags & BK2_DISPLACEMENT) != 0u)
+    return TILE_OBJ_HEAVY_BIT;
+
   if(isLandscape) {
     const bool hasGrass = (bFlags & (BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK)) != 0u;
     const bool hasBlend = (b.landscapeMeta != 0u) &&

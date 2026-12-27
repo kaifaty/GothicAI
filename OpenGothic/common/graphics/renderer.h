@@ -8,6 +8,7 @@
 #include <Tempest/UniformBuffer>
 #include <Tempest/VectorImage>
 
+#include "resourcetypes.h"
 #include "worldview.h"
 #include "shaders.h"
 #include "blooddecals.h"
@@ -172,7 +173,7 @@ class Renderer final {
     Tempest::Size effectResolution() const;
     Tempest::Size fogMaskResolution() const;
 
-    void updateCamera(const WorldView& wview, const Camera &camera);
+    void updateCamera(const Camera& camera);
     void prepareTaa(WorldView& wview, const Camera& camera);
     bool requiresRtScene() const;
     bool requiresLightsTree() const;
@@ -441,7 +442,7 @@ class Renderer final {
 
     Frustrum                  frustrum[SceneGlobals::V_Count];
     Tempest::Matrix4x4        proj, viewProj, viewProjLwc;
-    Tempest::Matrix4x4        shadowMatrix[Resources::ShadowLayers];
+    Tempest::Matrix4x4        shadowMatrix[ResourceTypes::ShadowLayers];
     Tempest::Vec3             clipInfo;
 
     RenderGraph::TransientPool transientPool;
@@ -452,7 +453,7 @@ class Renderer final {
     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
     static constexpr size_t   BloomLevels = 6;
     RenderGraph::TransientPool::ScopedAttachment bloomOutput;
-    Tempest::ZBuffer          zbuffer, shadowMap[Resources::ShadowLayers];
+    Tempest::ZBuffer          zbuffer, shadowMap[ResourceTypes::ShadowLayers];
     bool                      shadowMapsCleared = false;
     Tempest::ZBuffer          zbufferUi;
 
@@ -636,8 +637,8 @@ class Renderer final {
       int64_t                   dayTime     = -1;  // the game's time of day (gtime, ms) of this frame, set by draw
       int64_t                   lastDayTime = -1;  // of the last lighting: a jump lights the probes anew
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
-      Tempest::StorageBuffer    stats[Resources::MaxFramesInFlight];
-      bool                      statsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageBuffer    stats[ResourceTypes::MaxFramesInFlight];
+      bool                      statsWritten[ResourceTypes::MaxFramesInFlight] = {};
       Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
       Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
       Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
@@ -731,15 +732,15 @@ class Renderer final {
       // OPENGOTHIC_VSM_STATS=frames: each frame slot's copy of VsmHeader, read when the slot comes round again (its
       // fence waited for, or the bench's shot waited for the GPU), and the frame's number; the bins drawn by the
       // frames logged last, by number, to check the frame before's that the hysteresis takes
-      Tempest::StorageBuffer    frameStats[Resources::MaxFramesInFlight];
+      Tempest::StorageBuffer    frameStats[ResourceTypes::MaxFramesInFlight];
       Tempest::StorageBuffer    geometryStats;
-      Tempest::StorageBuffer    geometryRead[Resources::MaxFramesInFlight];
-      Tempest::StorageBuffer    sunPagesRead[Resources::MaxFramesInFlight][2];
-      bool                      sunCached[Resources::MaxFramesInFlight] = {};
-      Tempest::StorageBuffer    voxelRead[Resources::MaxFramesInFlight][2];
-      uint8_t                   voxelPasses[Resources::MaxFramesInFlight] = {};
-      uint64_t                  frameStatsNo[Resources::MaxFramesInFlight] = {};
-      bool                      frameStatsWritten[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageBuffer    geometryRead[ResourceTypes::MaxFramesInFlight];
+      Tempest::StorageBuffer    sunPagesRead[ResourceTypes::MaxFramesInFlight][2];
+      bool                      sunCached[ResourceTypes::MaxFramesInFlight] = {};
+      Tempest::StorageBuffer    voxelRead[ResourceTypes::MaxFramesInFlight][2];
+      uint8_t                   voxelPasses[ResourceTypes::MaxFramesInFlight] = {};
+      uint64_t                  frameStatsNo[ResourceTypes::MaxFramesInFlight] = {};
+      bool                      frameStatsWritten[ResourceTypes::MaxFramesInFlight] = {};
       uint64_t                  frameNo = 0;
       uint64_t                  frameLoggedNo[4] = {};
       uint32_t                  frameLoggedAdmit[4][9] = {};
@@ -813,7 +814,7 @@ class Renderer final {
 
     Tempest::TextureFormat    shadowFormat  = Tempest::TextureFormat::Depth16;
     Tempest::TextureFormat    zBufferFormat = Tempest::TextureFormat::Depth16;
-    Tempest::CommandBuffer    asyncComputeCmd[Resources::MaxFramesInFlight];
+    Tempest::CommandBuffer    asyncComputeCmd[ResourceTypes::MaxFramesInFlight];
 
     Shaders&                  shaders = Shaders::inst(false);
     BloodDecals               blood;

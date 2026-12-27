@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 // The UV density of a texture owner (reports/engine/2026-11-10-texture-mips/README.md): the lowest number of UV units
 // per metre over its triangles - the most stretched triangle decides, it shows the largest texels - and the bounds of
@@ -19,7 +19,7 @@ struct TexelDensity {
   bool valid() const { return uvPerMetre>0; }
 
   // Triangles of indices [first, first+count), positions in units of metresPerUnit (the game's centimetres).
-  static TexelDensity measure(const Resources::Vertex* vertices, size_t vertexCount, const uint32_t* indices,
+  static TexelDensity measure(const ResourceTypes::Vertex* vertices, size_t vertexCount, const uint32_t* indices,
                               size_t first, size_t count, float metresPerUnit = 0.01f);
 
   // The same owner placed by `transform`: bounds through it, the density divided by its largest axis scale.

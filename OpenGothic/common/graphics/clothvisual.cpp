@@ -1,4 +1,5 @@
 #include "clothvisual.h"
+#include "resources.h"
 #include "settings.h"
 #include "asset/modeltypes.h"
 

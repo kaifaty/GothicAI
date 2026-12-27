@@ -1,4 +1,5 @@
 #include "gamewindow.h"
+#include "resources.h"
 
 #include "gamescene.h"
 #include "freescene.h"

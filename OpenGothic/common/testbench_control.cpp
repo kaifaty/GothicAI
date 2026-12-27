@@ -159,6 +159,13 @@ bool controlCommand(const ControlContext& ctx,const std::string& line,const std:
       if(slopeAt(w,pl.position(),an,d,r))
         face(pl, m=="uphill" ? d*-1.f : m=="downhill" ? d : Vec3(d.z,0,-d.x));
       }
+    else if(m=="pos") {
+      if(a.size()!=4 || !isNumber(a[2]) || !isNumber(a[3])) {
+        arenaAbort("face pos expects local X and Z in cm");
+        return true;
+        }
+      face(pl,Vec3(num(a,2,0),pl.position().y,num(a,3,0))-pl.position());
+      }
     else if(m=="wp" && a.size()>2) {
       if(auto wp = w.findPoint(a[2]))
         face(pl,wp->pos-pl.position());

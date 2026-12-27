@@ -1,4 +1,5 @@
 #include "objvisual.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 

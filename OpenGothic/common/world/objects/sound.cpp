@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "world/worldsound_internal.h"
 
 #include "world/world.h"
 #include "utils/fileext.h"

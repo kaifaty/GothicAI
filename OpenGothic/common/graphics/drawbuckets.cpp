@@ -1,4 +1,5 @@
 #include "drawbuckets.h"
+#include "resources.h"
 #include "graphics/aquaticflora.h"
 
 #include <Tempest/Vec>
@@ -818,10 +819,10 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     // Nanite geometric displacement (graphics/displacement.h, Phase 3.1):
     // expands culling bounds by maxDisplacement and exposes packed parameters in BucketGpu.
     if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
-       (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
+       (bx.flags & (BK_ANTITILE | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
                     BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
        (bx.extraFlags & (BK2_CARPET | BK2_BUSH_OPT))==0 &&
-       (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest)) {
+       (i.mat.alpha==Material::Solid || (i.mat.alpha==Material::AlphaTest && !i.mat.hasProjection()))) {
       const auto& d = i.mat.displacement;
       const bool useHeightTex = d.params.source==Displacement::Source::HeightMap;
       const bool texOk = useHeightTex

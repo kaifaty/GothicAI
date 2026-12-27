@@ -13,6 +13,7 @@
 #include <bitset>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -24,6 +25,7 @@
 namespace modkit {
 
 class RpgStoryProgramRunner;
+std::string_view dialogNpcSymbol(Npc& npc);
 
 // Pure data + Luau implementation of GameRules for standalone `--game` RPG packages.
 // Lives in the `rpg` layer with zero dependency on Daedalus, GameScript, or OPENGOTHIC_BASE.
@@ -257,6 +259,8 @@ class ModGameRules final : public GameRules {
     int32_t storyChapterValue() const override;
     bool hasKnownDialog(std::string_view dialogId) const override;
     void markKnownDialog(std::string_view dialogId);
+    void setDialogOwner(uint32_t resident, uint32_t variant);
+    uint32_t dialogOwner(uint32_t resident) const;
     bool isItemDisabledOrRemoved(uint32_t runtimeId) const;
     bool isNpcDisabledOrRemoved(uint32_t runtimeId) const;
     bool openModDocument(Npc& actor, const DocumentOpenSpec& spec) override {
@@ -336,6 +340,7 @@ class ModGameRules final : public GameRules {
     std::unordered_map<const Npc*, std::mt19937> isolatedRandom;
     mutable std::unordered_map<std::string, uint32_t> msgTimings;
     std::unordered_set<std::string, TransparentStringHash, std::equal_to<>> knownDialogs;
+    std::map<uint32_t, uint32_t> regionalDialogOwners;
     std::unordered_set<std::string, TransparentStringHash, std::equal_to<>> knownDialogsBareLower;
     int32_t                                     playerMapInstance = 0;
     float                                       viewTimePerChar   = 550.f;

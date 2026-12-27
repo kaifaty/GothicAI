@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "resourcetypes.h"
 #include "graphics/encodebatch.h"
 #include "graphics/visbuffer.h"
 #include "sceneglobals.h"
@@ -282,8 +283,8 @@ class DrawCommands {
       View view;
       std::vector<HistoryCommand> uploadedCommands;
       Tempest::StorageBuffer commands, blocks, compactScratch, status, stats, counts[2];
-      Tempest::StorageBuffer read[Resources::MaxFramesInFlight];
-      bool written[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageBuffer read[ResourceTypes::MaxFramesInFlight];
+      bool written[ResourceTypes::MaxFramesInFlight] = {};
       bool dirty = true;
       uint32_t groupCount = 0;
       uint32_t previousCount = 0;
@@ -310,8 +311,8 @@ class DrawCommands {
     // the frame profile's counters of the main view (visibility_stats.comp): the GPU's sums, and per frame slot their
     // host-visible copy and whether it holds a frame not read yet
     Tempest::StorageBuffer   statsSum;
-    Tempest::StorageBuffer   statsRead[Resources::MaxFramesInFlight];
-    bool                     statsWritten[Resources::MaxFramesInFlight] = {};
+    Tempest::StorageBuffer   statsRead[ResourceTypes::MaxFramesInFlight];
+    bool                     statsWritten[ResourceTypes::MaxFramesInFlight] = {};
     std::unique_ptr<TreeBoughRender> liveBoughs;
     TreeBoughRender*         boughs = nullptr; // published at commit, before recording
     bool                     boughExpanded = false;

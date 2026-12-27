@@ -35,13 +35,32 @@ inline float upScale(const Tempest::Matrix4x4& m) {
   }
 
 // The box of a placed mesh as the level selection sees it: its middle, a radius no turn or scale gets out of, and
-// its height, in the world.
+// its height, in the world, plus the squared-distance interval where its discrete LOD selection holds (meshlevelinterval.h).
 struct Level final {
   Tempest::Vec3 middle;
   float         radius = 0.f;
   float         height = 0.f;
+  float         loSq   = 1.f;
+  float         hiSq   = 0.f;
   uint32_t      stamp  = 0;     // the transform it is of
   bool          known  = false;
+
+  void invalidateInterval() {
+    loSq = 1.f;
+    hiSq = 0.f;
+    }
+
+  void setInterval(float dLoSq, float dHiSq) {
+    loSq = dLoSq;
+    hiSq = dHiSq;
+    }
+
+  bool holds(const Tempest::Vec3& camera) const {
+    if(!known)
+      return false;
+    const float sq = (middle-camera).quadLength();
+    return sq>=loSq && sq<hiSq;
+    }
 
   void refresh(const Tempest::Matrix4x4& pos, const Tempest::Vec3* box, uint32_t posStamp) {
     if(known && stamp==posStamp)
@@ -57,6 +76,7 @@ struct Level final {
     height = (box[1].y-box[0].y)*upScale(pos);
     stamp  = posStamp;
     known  = true;
+    invalidateInterval();
     }
   };
 

@@ -22,6 +22,7 @@
 class AiOuputPipe;
 class GameRules;
 class GameSession;
+class WorldRegions;
 class GthFont;
 class IStoryScriptHost;
 class Interactive;
@@ -194,6 +195,7 @@ class GameHost {
     // Gothic's session and script types cross this boundary only opaquely.
     virtual Camera* sessionCamera(GameSession&) { return nullptr; }
     virtual GameRules* sessionRules(GameSession&) { return nullptr; }
+    virtual const WorldRegions* sessionRegions(GameSession&) { return nullptr; }
     virtual uint64_t sessionTickCount(GameSession&) const { return 0; }
     virtual const uint64_t* sessionTickCountPtr(GameSession&) const { return nullptr; }
     virtual gtime sessionTime(GameSession&) const { return gtime(); }

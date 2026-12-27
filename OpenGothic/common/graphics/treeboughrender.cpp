@@ -1,4 +1,5 @@
 #include "treeboughrender.h"
+#include "resources.h"
 
 #include "graphics/encodebatch.h"
 

@@ -178,6 +178,7 @@ class WorldObjects final {
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
     void           onItemPhysicsEnabled(Item& item);
+    void           updateItemIndex(Item& item);
     void           onItemPhysicsDisabled(Item& item);
     void           onPlacedItemMoved(Item& item);
     void           invalidateSaveItemRecordIndex() const noexcept;
@@ -319,10 +320,11 @@ class WorldObjects final {
     void           addInteractive(Interactive*         obj);
     void           removeInteractive(Interactive*      obj);
     void           addStatic     (StaticObj*           obj);
-    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup);
+    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup, PlacedObject::Flags flags=PlacedObject::None);
     void           invalidateVobIndex();
     void           invalidateMobStateIndex();
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
     Interactive*   validateInteractive(Interactive *def);
     Npc*           validateNpc        (Npc         *def);
@@ -341,7 +343,7 @@ class WorldObjects final {
 
     Interactive*   availableMob(const Npc& pl, std::string_view name);
     MobReservations& mobReservations() { return reservations; }
-    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state);
+    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
 
     void           sendPassivePerc  (Npc& self, Npc& other, Npc* victim, Item* itm, int32_t perc, std::shared_ptr<HeroDeed> deed = {});
     void           sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc);
@@ -861,6 +863,7 @@ class WorldObjects final {
       std::string             scheme;
       std::vector<MobRoutine> routines;
       int32_t                 curState = 0;
+      bool                    neighbour = false;
       int32_t                 stateByTime(gtime t) const;
       void                    save(Serialize& fout);
       void                    load(Serialize& fin);
@@ -878,6 +881,7 @@ class WorldObjects final {
     std::vector<CollisionZone*>        collisionZn;
     std::unique_ptr<SceneComponents>   scene;
     std::vector<std::unique_ptr<PlacedObject>>  placedObjects;
+    bool                               hasNeighbourObjects = false;
 
     struct MobStateIndex final {
       struct TransparentHash final {
@@ -1437,7 +1441,7 @@ class WorldObjects final {
     template<class T>
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
-    void             setMobState(std::string_view scheme, int32_t st);
+    void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& pl);
 
     void             tickNear(uint64_t dt);

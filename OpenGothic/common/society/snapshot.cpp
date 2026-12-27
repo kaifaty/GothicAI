@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace Society {
@@ -14,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV7 = 7; // v6 + outstanding consignments
 constexpr uint32_t VersionV6 = 6; // strict economy: food cargo and gathering point stocks
 constexpr uint32_t VersionV5 = 5; // v4 + outstanding task rewards
 constexpr uint32_t VersionV4 = 4; // v3 + S6-a SocialState
@@ -730,6 +732,28 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
     }
   }
 
+void validateConsignments(const State& s, const World& w) {
+  const auto& ss = s.social;
+  const auto& cfg = w.config.social;
+  std::unordered_set<uint32_t> owners;
+  for(const auto& [shop,lot]:ss.consignments) {
+    require(!ss.empty() && cfg.strictEconomy && cfg.consignment && shop<w.npcs.size() && lot.owner<w.npcs.size() &&
+            shop!=lot.owner && w.npcNeeds[shop] && w.npcNeeds[lot.owner] &&
+            shop<ss.socialRole.size() && lot.owner<ss.socialRole.size(),
+            "invalid consignment participants");
+    const auto owner = SocialRole(ss.socialRole[lot.owner]);
+    require(owner<=SocialRole::Outlaw && owner!=SocialRole::Merchant && owner!=SocialRole::Innkeeper &&
+            owners.insert(lot.owner).second,
+            "invalid or duplicate consignment owner");
+    const auto role = SocialRole(ss.socialRole[shop]);
+    const auto stock = ss.merchantFood.find(shop);
+    require((role==SocialRole::Merchant || role==SocialRole::Innkeeper) && stock!=ss.merchantFood.end() &&
+            stock->second>=0 && stock->second<=cfg.merchantTargetFood-2,"invalid consignment shop or capacity");
+    require(lot.price>=3 && lot.price==cfg.baseFoodPrice && lot.expires==ss.nextDailyAt &&
+            lot.expires>s.now && lot.expires<=s.now+DaySeconds,"invalid consignment terms");
+    }
+  }
+
 void validateSocial(const State& s, const World& w) {
   const auto& ss = s.social;
   if(ss.empty())
@@ -890,7 +914,8 @@ std::string serialize(const Sim& sim) {
 
   const bool hasSocial = !s.social.empty();
   Writer writer{std::string(Magic)};
-  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? VersionV6 : VersionV5) : Version);
+  validateConsignments(s,w);
+  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? VersionV7 : VersionV5) : Version);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -924,6 +949,13 @@ std::string serialize(const Sim& sim) {
     if(w.config.social.strictEconomy) {
       writer.array(s.social.foodCargo,w.npcs.size()+s.guests.size());
       writer.array(s.social.forageReady,w.points.size());
+      writer.scalar(uint32_t(s.social.consignments.size()));
+      for(const auto& [shop,lot]:s.social.consignments) {
+        writer.scalar(shop);
+        writer.scalar(lot.owner);
+        writer.scalar(lot.price);
+        writer.scalar(lot.expires);
+        }
       }
     }
   writer.scalar(detail::fnv1a64(writer.bytes));
@@ -946,7 +978,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint8_t decisions = 0;
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
-          version==VersionV6,"unsupported version");
+          version==VersionV6 || version==VersionV7,"unsupported version");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -1003,13 +1035,28 @@ void deserialize(Sim& sim, std::string_view bytes) {
           require(id<state.social.tasks.size() && state.social.tasks[id].status==uint8_t(TaskStatus::Done),
                   "invalid unpaid task");
         }
-      require((version==VersionV6)==w.config.social.strictEconomy,"strict economy requires a v6 checkpoint");
-      if(version==VersionV6) {
+      require((version>=VersionV6)==w.config.social.strictEconomy,"strict economy checkpoint mismatch");
+      if(version>=VersionV6) {
         reader.array(state.social.foodCargo,state.social.goodsStock.size());
         reader.array(state.social.forageReady,w.points.size());
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
+        if(version==VersionV7) {
+          uint32_t count = 0;
+          reader.scalar(count);
+          require(count<=state.social.merchantFood.size(),"invalid consignment count");
+          for(uint32_t i=0; i<count; ++i) {
+            uint32_t shop = 0;
+            reader.scalar(shop);
+            auto [it,inserted] = state.social.consignments.try_emplace(shop);
+            require(inserted,"duplicate consignment shop");
+            reader.scalar(it->second.owner);
+            reader.scalar(it->second.price);
+            reader.scalar(it->second.expires);
+            }
+          validateConsignments(state,w);
+          }
         } else {
         state.social.foodCargo.assign(state.social.goodsStock.size(),0);
         }
