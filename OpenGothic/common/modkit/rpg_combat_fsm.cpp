@@ -2,6 +2,7 @@
 
 #include "game/npcactivityhost.h"
 #include "gameservices.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_npc_util.h"
 #include "modkit/worldadapter.h"

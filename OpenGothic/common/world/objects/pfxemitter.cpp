@@ -1,4 +1,5 @@
 #include "pfxemitter.h"
+#include "resources.h"
 #include "loadprobe.h"
 
 #include <Tempest/Log>

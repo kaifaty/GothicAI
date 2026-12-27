@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "physics/physics.h"
 #include "physicvbo.h"
 

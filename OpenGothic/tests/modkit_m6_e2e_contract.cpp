@@ -15,6 +15,7 @@
 #include "game/definitions/sounddefinitions.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/modui.h"
 #include "modkit/rpg_routines.h"

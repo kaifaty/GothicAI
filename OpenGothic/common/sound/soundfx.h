@@ -2,9 +2,12 @@
 
 #include <Tempest/SoundEffect>
 #include <Tempest/Sound>
-#include <list>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -18,22 +21,45 @@ class SoundFx {
     // participate in eviction. A selected sample owns its buffer until use.
     class Cache {
       public:
-        explicit Cache(size_t budget = 16*1024*1024) : budget(budget) {}
+        explicit Cache(size_t budget = 16*1024*1024);
         ~Cache();
-        Buffer load(const std::string& file);
+        Cache(const Cache&) = delete;
+        Cache& operator=(const Cache&) = delete;
+        Buffer load(std::string_view file);
 
       private:
-        struct Entry {
-          std::string file;
-          Buffer      sound;
+        static constexpr uint32_t kInvalidSlot = uint32_t(-1);
+        static constexpr size_t   kMaxEntries  = 256;
+
+        struct TransparentStringHash final {
+          using is_transparent = void;
+          size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+          size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+          size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
           };
+
+        struct Slot {
+          const std::string* key  = nullptr;
+          Buffer             sound;
+          size_t             size = 0;
+          uint32_t           prev = kInvalidSlot;
+          uint32_t           next = kInvalidSlot;
+          };
+
+        uint32_t allocateSlot();
+        void     pushFront(uint32_t idx) noexcept;
+        void     moveToFront(uint32_t idx) noexcept;
+        uint32_t popBack() noexcept;
+
         const size_t budget;
         size_t bytes=0, peak=0, hits=0, evictions=0, bypasses=0;
         std::mutex sync;
-        std::list<Entry> recent;
-        std::unordered_map<std::string,std::list<Entry>::iterator> files;
+        std::vector<Slot> slots;
+        uint32_t head=kInvalidSlot, tail=kInvalidSlot, freeHead=kInvalidSlot;
+        std::unordered_map<std::string,uint32_t,TransparentStringHash,std::equal_to<>> files;
       };
 
+    static bool soundLogEnabled();
     static bool prepare(std::string_view name);
     enum class Source { Effect, File };
     SoundFx(Cache& cache, std::string_view name, Source source=Source::Effect);

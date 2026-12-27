@@ -1,4 +1,5 @@
 #include "freescene.h"
+#include "resources.h"
 
 #include "graphics/worldview.h"
 #include "graphics/mesh/submesh/packedmesh.h"

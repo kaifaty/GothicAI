@@ -7,7 +7,7 @@
 #include "hairwetness.h"
 #include "graphics/lightgroup.h"
 #include "graphics/visualobjects.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 #include <Tempest/Attachment>
 #include <Tempest/CommandBuffer>
@@ -239,9 +239,9 @@ class HairRenderer final {
     std::vector<SimDispatch>     simDispatches;
     std::vector<DrawCall>        gbufDraws;
     std::vector<DrawCall>        shadowDraws;
-    Tempest::StorageBuffer       instSsbo[Resources::MaxFramesInFlight];
-    Tempest::StorageBuffer       skinSsbo[Resources::MaxFramesInFlight];
-    Tempest::StorageBuffer       simParamsSsbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       instSsbo[ResourceTypes::MaxFramesInFlight];
+    Tempest::StorageBuffer       skinSsbo[ResourceTypes::MaxFramesInFlight];
+    Tempest::StorageBuffer       simParamsSsbo[ResourceTypes::MaxFramesInFlight];
     Tempest::StorageBuffer       dummyGuideStateSsbo;
     Stats                        lastStats;
   };

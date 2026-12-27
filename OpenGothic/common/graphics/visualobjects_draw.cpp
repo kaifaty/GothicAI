@@ -176,8 +176,17 @@ void VisualObjects::prepareImpostors(uint8_t fId) {
     return;
 
   const auto meshOf = [this](size_t id) { return objects[id].bucketId->staticMesh; };
+  // Near cards first within a mesh: the depth test then rejects the ones behind them.
+  const Vec3 eye = scene.camPos();
+  const auto distance = [&](size_t id) {
+    const auto& m = objects[id].pos;
+    return (Vec3(m.at(3,0), m.at(3,1), m.at(3,2)) - eye).quadLength();
+    };
   std::sort(impostorDraws.begin(), impostorDraws.end(), [&](size_t a, size_t b) {
-    return std::less<const StaticMesh*>()(meshOf(a), meshOf(b));
+    const auto *ma = meshOf(a), *mb = meshOf(b);
+    if(ma!=mb)
+      return std::less<const StaticMesh*>()(ma, mb);
+    return distance(a)<distance(b);
     });
   impostorInstances.resize(impostorDraws.size());
   const uint32_t lightFlags = (CrownLight::enabled() ? 0u : 1u) |
@@ -222,7 +231,10 @@ void VisualObjects::prepareImpostors(uint8_t fId) {
     run.joint = mesh->treeBough!=nullptr;
     const Vec3 lo = mesh->bbox.bbox[0], hi = mesh->bbox.bbox[1];
     const Vec3 center = (lo+hi)*0.5f;
-    run.push  = Vec4(center.x, center.y, center.z, (hi-lo).length()*0.5f);
+    const float radius = (hi-lo).length()*0.5f;
+    const Vec3  half   = radius>0.f ? (hi-lo)*(0.5f/radius) : Vec3();
+    run.push.centerRadius = Vec4(center.x, center.y, center.z, radius);
+    run.push.halfExtent   = Vec4(half.x, half.y, half.z, 0.f);
     for(size_t t=0; t<3; ++t)
       run.tex[t] = mesh->impostor.textures[t].shared();
     run.first = first;
@@ -240,6 +252,7 @@ void VisualObjects::drawImpostors(Tempest::Encoder<CommandBuffer>& cmd, uint8_t 
   const auto sampler = Sampler::trillinear(ClampMode::ClampToEdge);
   const auto& shaders = Shaders::inst();
   bool joint = pub.front().joint;
+  cmd.setDebugMarker("GBuffer-impostors"); // a row of their own in the pass timings
   cmd.setPipeline(shaders.impostorPipeline(history, joint));
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, impostorBuffer[fId]);
@@ -255,6 +268,7 @@ void VisualObjects::drawImpostors(Tempest::Encoder<CommandBuffer>& cmd, uint8_t 
       cmd.setBinding(4, run.tex[2], sampler);
     cmd.draw(nullptr, 0, 6, run.first, run.count);
     }
+  cmd.setDebugMarker("GBuffer");
   }
 
 void VisualObjects::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int layer) {

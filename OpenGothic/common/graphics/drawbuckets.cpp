@@ -1,4 +1,5 @@
 #include "drawbuckets.h"
+#include "resources.h"
 #include "graphics/aquaticflora.h"
 
 #include <Tempest/Vec>

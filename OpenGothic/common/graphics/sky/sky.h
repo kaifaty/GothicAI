@@ -3,9 +3,10 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Texture2d>
 
+#include <string_view>
+
 #include "graphics/lightsource.h"
 #include "graphics/sceneglobals.h"
-#include "resources.h"
 
 class World;
 
@@ -44,8 +45,8 @@ class Sky final {
 
     State                         clouds[2]; //day, night;
 
-    const Tempest::Texture2d*     sunImg   = &Resources::fallbackBlack();
-    const Tempest::Texture2d*     moonImg  = &Resources::fallbackBlack();
+    const Tempest::Texture2d*     sunImg;
+    const Tempest::Texture2d*     moonImg;
 
     float                         GSunIntensity  = 0;
     float                         GMoonIntensity = 0;
