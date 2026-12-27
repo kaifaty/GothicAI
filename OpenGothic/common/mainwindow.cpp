@@ -1305,6 +1305,8 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
 
   const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
   try {
+    if(auto* world = Gothic::inst().world())
+      world->requireSinglePlayer();
     SaveGameHeader::requireWritable(slot,profile);
     }
   catch(const std::exception& e) {
@@ -1347,6 +1349,7 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
 
     {
     // The UI preflight preceded the screenshot and worker handoff. Recheck the target before truncating it.
+    game->world()->requireSinglePlayer();
     SaveGameHeader::requireWritable(slot,profile);
     Tempest::WFile  f(slot);
     Serialize      s(f);

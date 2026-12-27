@@ -214,7 +214,8 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   const bool needsTierUpdate = npcPhysicsFocus && npc.npcCellPosition!=position &&
     (npc.logicalPhysics()!=(npc.simTier()==NpcSimTier::Simplified) ||
      NpcSimTiers::inPhysicsRange(*npcPhysicsFocus,position)==npc.logicalPhysics());
-  if(!hasPrevious || prevKey!=key || npc.npcCellTierOverride!=override || needsTierUpdate)
+  const bool playerChanged = (npc.npcCellPolicy==NpcProcessPolicy::Player)!=npc.isPlayer();
+  if(!hasPrevious || prevKey!=key || npc.npcCellTierOverride!=override || needsTierUpdate || playerChanged)
     noteNpcTierChange(npc);
   if(hasPrevious && (npc.npcCellPosition!=position || npc.npcCellPolicy!=policy)) {
     const auto step=position-npc.npcCellPosition;
@@ -724,12 +725,13 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
     if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
       if(npcNearMembers.insert(*npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; }))
         nearChanged = true;
-      if(npc!=player)
+      if(!npc->isPlayer())
         npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
       } else {
       if(npcNearMembers.erase(*npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; }))
         nearChanged = true;
-      npc->setProcessPolicy(dist<6000.f*6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2);
+      if(!npc->isPlayer())
+        npc->setProcessPolicy(dist<6000.f*6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2);
       }
     }
   FrameProfile::add(FrameProfile::Amount::NpcPolicyCandidates,npcSpatialOrder.size());

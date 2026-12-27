@@ -16,6 +16,7 @@
 #include "camera.h"
 #include "gametime.h"
 
+enum class PlayerId : uint32_t;
 class World;
 class WorldView;
 class Npc;
@@ -73,6 +74,7 @@ class GameSession final {
     auto         loadSound(std::unique_ptr<Tempest::SoundProducer>&& src) -> Tempest::SoundEffect;
 
     Npc*         player();
+    Npc*         controlledNpc(PlayerId id) const;
     bool         hasAudioDevice() const { return bool(sound); }
     void         updateListenerPos(const Camera::ListenerPos& lpos);
 

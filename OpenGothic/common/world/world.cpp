@@ -600,23 +600,61 @@ void World::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view waypoint) 
   rules().setInstanceNPC("HERO",*npcPlayer);
   }
 
-void World::setPlayer(Npc* npc) {
-  if(npc==nullptr)
-    return;
-  npcPlayer->setProcessPolicy(NpcProcessPolicy::AiNormal);
-  if(!npcPlayer->isDead()) {
-    npcPlayer->resumeAiRoutine();
-    }
-  
-  npc->setProcessPolicy(NpcProcessPolicy::Player);
-  npc->clearState(true);
-  npc->clearAiQueue();
+Npc* World::player(PlayerId id) const {
+  if(id==PlayerId::Local)
+    return npcPlayer;
+  auto it = otherPlayers.find(id);
+  return it==otherPlayers.end() ? nullptr : it->second;
+  }
 
-  npc->clearPerceptions();
-  
-  npcPlayer = npc;
+bool World::assignPlayer(PlayerId id, Npc& npc) {
+  if(id==PlayerId{} || !wobj().validateNpc(&npc) || findNpcByEntityId(npc.entityId())!=&npc)
+    return false;
+  auto* old = player(id);
+  if(old==&npc)
+    return true;
+  if(npc.isPlayer() || npc.isExternalControl() || npc.isDown())
+    return false;
+  if(id==PlayerId::Local && transfer.phase!=Transfer::Idle)
+    return false;
+
+  if(old!=nullptr)
+    releasePlayer(id);
+  npc.setProcessPolicy(NpcProcessPolicy::Player);
+  npc.clearState(true);
+  npc.clearAiQueue();
+  npc.clearPerceptions();
+  if(id==PlayerId::Local)
+    npcPlayer = &npc;
+  else
+    otherPlayers.emplace(id,&npc);
   if(npcPhysicsStreaming())
     wobj().updateSimTiers();
+  return true;
+  }
+
+bool World::releasePlayer(PlayerId id) {
+  auto* npc = player(id);
+  if(!npc || (id==PlayerId::Local && transfer.phase!=Transfer::Idle))
+    return false;
+  forgetPlayer(*npc);
+  npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
+  if(!npc->isDown())
+    npc->resumeAiRoutine();
+  return true;
+  }
+
+void World::forgetPlayer(Npc& npc) {
+  if(npcPlayer==&npc)
+    npcPlayer = nullptr;
+  else if(!otherPlayers.empty())
+    std::erase_if(otherPlayers,[&](const auto& entry){ return entry.second==&npc; });
+  }
+
+void World::requireSinglePlayer() const {
+  // Save v65 only records a Player policy, not the owner of each body.
+  if(!otherPlayers.empty())
+    throw std::runtime_error("Additional players must leave before saving or changing worlds");
   }
 
 void World::postInit() {
@@ -653,6 +691,7 @@ void World::load(Serialize &fin) {
   loadTeleport(fin);
   // Loading replaces the NPCs. Pose updates must not sample the previous hero.
   npcPlayer = nullptr;
+  otherPlayers.clear();
   wobj().load(fin);
   bindComponents(&fin);
   npcPlayer = wobj().findHero();
@@ -683,6 +722,7 @@ void World::load(Serialize &fin) {
   }
 
 void World::save(Serialize &fout) {
+  requireSinglePlayer();
   if(!wobj().walkEnds.empty())
     Tempest::Log::i("Society walk: materializing ",wobj().walkEnds.size()," intervals for save");
   wobj().releaseSocietyWalks();
