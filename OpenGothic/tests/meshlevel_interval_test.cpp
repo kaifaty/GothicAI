@@ -846,10 +846,15 @@ void testLevelEntries(std::mt19937& rng) {
     check(at.height == (box[1].y - box[0].y) * up.length(), "Level height");
 
     at.setInterval(100.f, 400.f);
-    check(at.holds(at.middle + Tempest::Vec3(10.f, 0.f, 0.f)), "holds at loSq");
-    check(!at.holds(at.middle + Tempest::Vec3(std::nextafter(10.f, 0.f), 0.f, 0.f)), "misses below loSq");
-    check(at.holds(at.middle + Tempest::Vec3(std::nextafter(20.f, 0.f), 0.f, 0.f)), "holds below hiSq");
-    check(!at.holds(at.middle + Tempest::Vec3(20.f, 0.f, 0.f)), "misses at hiSq");
+    check(!at.holds(at.middle + Tempest::Vec3(9.f, 0.f, 0.f)), "misses below loSq");
+    check(at.holds(at.middle + Tempest::Vec3(11.f, 0.f, 0.f)), "holds inside [loSq, hiSq)");
+    check(at.holds(at.middle + Tempest::Vec3(19.f, 0.f, 0.f)), "holds near hiSq");
+    check(!at.holds(at.middle + Tempest::Vec3(21.f, 0.f, 0.f)), "misses above hiSq");
+    for(const float dx : {10.f, 20.f}) {
+      const Tempest::Vec3 cam = at.middle + Tempest::Vec3(dx, 0.f, 0.f);
+      const float         sq  = (at.middle - cam).quadLength();
+      check(at.holds(cam) == (sq >= 100.f && sq < 400.f), "holds matches actual quadLength");
+      }
 
     // Same posStamp keeps middle, radius, and interval.
     const auto m1 = makePlace({posD(rng), posD(rng) * 0.05f, posD(rng)}, angleD(rng), scaleD(rng));
@@ -861,6 +866,18 @@ void testLevelEntries(std::mt19937& rng) {
     at.refresh(m1, box, 2u);
     check(!at.holds(at.middle + Tempest::Vec3(15.f, 0.f, 0.f)), "new stamp invalidates interval");
     }
+
+  // Exact 1-ULP [loSq, hiSq) boundaries around the origin (no float addition rounding).
+  {
+    ObjectEntries::Level origin;
+    const Tempest::Vec3  box[2] = {{-10.f, -10.f, -10.f}, {10.f, 10.f, 10.f}};
+    origin.refresh(makePlace({0.f, 0.f, 0.f}, 0.f, 1.f), box, 1u);
+    origin.setInterval(100.f, 400.f);
+    check(origin.holds({10.f, 0.f, 0.f}), "origin holds at loSq");
+    check(!origin.holds({std::nextafter(10.f, 0.f), 0.f, 0.f}), "origin misses 1 ULP below loSq");
+    check(origin.holds({std::nextafter(20.f, 0.f), 0.f, 0.f}), "origin holds 1 ULP below hiSq");
+    check(!origin.holds({20.f, 0.f, 0.f}), "origin misses at hiSq");
+  }
 
   // Horizon [0, +inf).
   ObjectEntries::Level horizon;

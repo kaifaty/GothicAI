@@ -219,7 +219,9 @@ inline Interval of(const Params& p, const State& s, float d0Sq) {
         const double scaleK = double(p.levelPx[k]) / 49.0;
         const double lowK   = 46.0 * scaleK;
         const double highK  = 56.0 * scaleK;
-        if(p.boughCrown) {
+        // updateLevelBand copies `shadow = main` when `!(isTree && (shadowLevels || fullShadows))`,
+        // so `bandWord` is still non-zero inside `(lowK, highK)` unless tree shadows are on or forced full.
+        if(p.boughCrown && p.isTree && (p.shadowLevels || p.fullShadows)) {
           if(double(height0) <= lowK)
             return singleton();
           vis.tightenLo(lowK, true);
