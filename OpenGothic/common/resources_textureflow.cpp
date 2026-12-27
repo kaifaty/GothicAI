@@ -2,6 +2,7 @@
 // texture in the missing or promotion queue is short of its wanted level and counted in one state; the state changes
 // as its load starts, moves on the worker, becomes ready and is published.
 #include "resources.h"
+#include "resources_texturereload_internal.h"
 #include "frameprofile.h"
 #include "texturelevels.h"
 #include "graphics/texturelookahead.h"

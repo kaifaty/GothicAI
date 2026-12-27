@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "resources_texturereload_internal.h"
 #include "loadprobe.h"
 #include "frameprofile.h"
 #include "contentcensus.h"
