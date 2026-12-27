@@ -441,6 +441,10 @@ void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t st
 
   for(auto& i:routines) {
     if(i.neighbour==neighbour && i.scheme==scheme) {
+      // INIT may register the saved schedule again after a visit to another world.
+      for(const auto& entry:i.routines)
+        if(entry.time.toInt()==time.toInt() && entry.state==state)
+          return;
       i.routines.push_back(r);
       std::sort(i.routines.begin(),i.routines.end(),[](const MobRoutine& l, const MobRoutine& r){
         return l.time<r.time;
