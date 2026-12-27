@@ -126,8 +126,9 @@ jobs:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
           key: ixwebsocket-src-v1-${{ hashFiles('OpenGothic/ai_bridge/CMakeLists.txt') }}
 
-      - name: Cache ccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore ccache
+        id: compiler-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-linux-gcc13-v1-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}-${{ github.sha }}
@@ -298,10 +299,15 @@ jobs:
             --target storygraph storygraph-ou -- -k 0
 
       - name: Show ccache statistics
+        id: stats
         if: always()
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
+            # A PR snapshot is private to this PR. Avoid uploading a full archive
+            # for a handful of changed objects. Always seed main and cold builds.
+            misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
+            echo "misses=$misses" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify AI bridge, native-v3 link census, and converter self-test
@@ -380,9 +386,7 @@ jobs:
             gothic-world-deferred-anim-contract
             gothic-world-npccells-contract
             gothic-world-sound-contract
-            gothic-world-npcid-contract
             gothic-world-dead-npcs-contract
-            gothic-world-mobsiid-contract
             gothic-world-itmid-contract
             gothic-world-mobstate-contract
             gothic-interactive-load-contract
@@ -439,7 +443,8 @@ jobs:
             gothic-collisionbody-lazy-contract
           )
           failed=0
-          for t in "${tests[@]}"; do
+          run_contract() {
+            local t=$1 start elapsed
             echo "=== Running $t ==="
             start=$(date +%s)
             if "$out/$t"; then
@@ -448,9 +453,24 @@ jobs:
             else
               elapsed=$(( $(date +%s) - start ))
               echo "FAIL $t (${elapsed}s)" >&2
-              failed=$((failed + 1))
+              return 1
             fi
+          }
+          for t in "${tests[@]}"; do
+            run_contract "$t" || failed=$((failed + 1))
           done
+
+          # Keep the full benchmark samples. Only serial runs give comparable timings.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            run_contract gothic-world-npcid-contract > "$RUNNER_TEMP/npcid.log" 2>&1 &
+            npc_pid=$!
+            run_contract gothic-world-mobsiid-contract || failed=$((failed + 1))
+            wait "$npc_pid" || failed=$((failed + 1))
+            cat "$RUNNER_TEMP/npcid.log"
+          else
+            run_contract gothic-world-npcid-contract || failed=$((failed + 1))
+            run_contract gothic-world-mobsiid-contract || failed=$((failed + 1))
+          fi
           for t in gothic-motionmatch-contract gothic-physics-handoff-contract; do
             echo "=== Running $t ==="
             start=$(date +%s)
@@ -540,3 +560,15 @@ jobs:
           cmake --build OpenGothic/build-asan --target gothic-parkour-contract
           echo "=== Running Release-ASan gothic-parkour-contract ==="
           ASAN_OPTIONS=abort_on_error=1 OpenGothic/build-asan/opengothic/gothic-parkour-contract "$parkour_fixture"
+
+      - name: Save ccache
+        if: >-
+          steps.compiler-cache.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' ||
+           !steps.compiler-cache.outputs.cache-matched-key ||
+           !steps.stats.outputs.misses ||
+           fromJSON(steps.stats.outputs.misses) >= 20)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}

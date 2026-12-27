@@ -13,6 +13,7 @@ namespace Detail {
 
 class VDevice;
 class VTexture;
+class VCommandBuffer;
 
 // NVIDIA DLSS Super Resolution behind Encoder::upscaleTemporal. The only file that knows the NGX SDK is vdlss.cpp.
 // The SDK is proprietary: cmake/Dlss.cmake downloads it into the build directory, it never enters the repository.
@@ -31,7 +32,8 @@ class VDlss {
     // Records the upscale; the inputs are in their default layout with their writes visible to compute, and so are
     // they after it. False if NGX refused: `dst` is untouched then.
     // Leaves foreign pipelines and descriptors bound on `cmd`.
-    bool evaluate(VkCommandBuffer cmd, VTexture& color, VTexture& depth, VTexture& motion, VTexture& dst,
+    TemporalRange range(Size output, TemporalMode mode);
+    bool evaluate(VCommandBuffer& encoder, VkCommandBuffer cmd, VTexture& color, VTexture& depth, VTexture& motion, VTexture& dst,
                   const TemporalUpscaleDesc& desc);
 
   private:

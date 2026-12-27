@@ -148,6 +148,13 @@ bool validInPageVoxelCluster(const ClusterPages::InPageCluster& cl,
                              uint32_t totalWords,
                              std::span<const uint32_t> pageWords);
 
+// The stored sphere of a skinned voxel cluster holds its whole wind travel, more than twice the cluster itself. For a
+// cluster on one or two bones write the sphere of its cells at rest into header words the GPU does not read for
+// voxels, posedVoxelBounds() in shoot_select.glsl poses it. For a validated page on its way to the GPU only:
+//   bitCounts bits 0..11 and 12..23: bones, bit 24: the sphere is there
+//   qUvOrigin[0]: centre in half cells from qOrigin, 8 bits an axis. qUvOrigin[1]: radius in cm as float bits
+void writeRestBounds(std::span<uint8_t> pageBytes);
+
 // Decode one ClusterFlagVoxel cluster from raw page bytes.
 bool decodeVoxelCluster(std::span<const uint8_t> pageBytes,
                         uint32_t localClusterIndex,

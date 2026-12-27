@@ -403,6 +403,9 @@ class VDevice : public AbstractGraphicsApi::Device {
     void                    waitIdle() override;
     void                    savePipelineCache() override;
     AbstractGraphicsApi::MemoryBudget memoryBudget() override;
+#if defined(TEMPEST_BUILD_DLSS)
+    TemporalRange temporalRange(Size output, TemporalMode mode) override;
+#endif
     AbstractGraphicsApi::GpuTime      lastGpuTime() override;
     void                              keepImageMemory(bool keep) override;
     AbstractGraphicsApi::ImageMemory  keptImageMemory() override;

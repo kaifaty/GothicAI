@@ -1373,6 +1373,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
         cmd.setBinding(11, ClusterPagePool::inst().voxelStatsSsbo());
       if(Shaders::options().doMeshShading && !shaders.vsmVoxelRasterMesh.isEmpty()) {
         cmd.setBinding(9, *voxInd);
+        cmd.setDebugMarker("VSM-draw-voxels");
         cmd.setPipeline(shaders.vsmVoxelRasterMesh);
         cmd.dispatchMeshIndirect(*voxInd, 16u);
         auto& pool = ClusterPagePool::inst();
@@ -1383,6 +1384,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
           cmd.setBinding(L_TreePoses, *treePoses);
           cmd.setBinding(L_GDepth, pool.shootDataSsbo());
           cmd.setBinding(L_Orm, *voxInd);
+          cmd.setDebugMarker("VSM-draw-dual");
           cmd.setPipeline(shaders.shootSunDual);
           cmd.dispatchMeshIndirect(*voxInd, 24u*sizeof(uint32_t));
           }

@@ -163,10 +163,10 @@ void WorldView::setTaaReactiveLref(float lref) {
   sGlobal.setTaaReactiveLref(lref);
   }
 
-void WorldView::setGbuffer(const Texture2d& diffuse, const Texture2d& norm) {
+void WorldView::setGbuffer(const Texture2d& diffuse, const Texture2d& norm, Tempest::Size output) {
   sGlobal.gbufDiffuse = &diffuse;
   sGlobal.gbufNormals = &norm;
-  sGlobal.setResolution(uint32_t(diffuse.w()),uint32_t(diffuse.h()));
+  sGlobal.setResolution(uint32_t(diffuse.w()),uint32_t(diffuse.h()),output);
   }
 
 void WorldView::setShadowMaps(const Tempest::Texture2d* sh[]) {

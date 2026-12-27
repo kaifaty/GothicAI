@@ -603,6 +603,7 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
       cp.isRoot       = true;
       cp.bytes.assign(ClusterPages::PageSizeBytes, 0u);
       std::memcpy(cp.bytes.data(), meta.rootPagesBlob.data() + ph.blobOffset, ph.byteSize);
+      ClusterVoxels::writeRestBounds(cp.bytes);
       ioCompleted_.push_back(std::move(cp));
       }
     if(!ioThread_.joinable() && !ioStop_)
@@ -1324,6 +1325,7 @@ void ClusterPagePool::ioWorkerLoop() {
       }
 
     if(ok) {
+      ClusterVoxels::writeRestBounds(pageBuf);
       std::lock_guard<std::mutex> lk(ioMutex_);
       CompletedPage cp;
       cp.globalPageId = req.globalPageId;

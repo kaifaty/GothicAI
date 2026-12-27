@@ -285,6 +285,10 @@ void runCluster(const uint clusterId) {
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
+  // Reject out-of-cascade clusters before material and per-instance foliage lookups.
+  if(!frustrumTest(cluster.sphere))
+    return;
+
   if(push.ownMeshMask != 0u) {
     const uint bucketId = cluster.bucketId;
     if(cluster.instanceId == 0xFFFFFFFF || (bucket[bucketId].flags & BK_OWN_MESH) == 0u)
@@ -306,9 +310,6 @@ void runCluster(const uint clusterId) {
       return;
 #endif
     }
-
-  if(!frustrumTest(cluster.sphere))
-    return;
 
 #if defined(TREE_BOUGH_LOD)
   const uint tree = boughEntry(clusterId);

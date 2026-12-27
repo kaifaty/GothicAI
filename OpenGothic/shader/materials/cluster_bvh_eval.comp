@@ -438,11 +438,12 @@ void emitVsmCutCluster(const VsmCutCluster c) {
   const bool useFields = casterMask!=1u || (inst.flags & VsmSkinnedCrown)!=0u;
   // Mixed lists cache the original sphere for lamp range and face tests.
   // Sun-only lists already contain the posed sphere.
-  if(useFields && vsm.header.pageOmniCount!=0u && !skipSun && ((inst.flags >> 8u)&63u)!=0u && inst.instanceId!=INVALID_INDEX) {
+  if(useFields && vsm.header.pageOmniCount!=0u && !skipSun && (isVoxel || ((inst.flags >> 8u)&63u)!=0u) && inst.instanceId!=INVALID_INDEX) {
     mat4x3 mat;
     float objScale, fatnessPad;
     pagedTransform(inst,mat,objScale,fatnessPad);
-    sunBounds = posedContourBounds(inst,c.pagedMeshletId,c.bounds,mat,fatnessPad);
+    sunBounds = isVoxel ? posedVoxelBounds(inst,c.pagedMeshletId,c.bounds,mat,fatnessPad) :
+                          posedContourBounds(inst,c.pagedMeshletId,c.bounds,mat,fatnessPad);
     }
 #endif
   const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, sunBounds, sunAabb, sunDepthMax);
@@ -488,7 +489,7 @@ void emitVsmCutCluster(const VsmCutCluster c) {
       const ivec2 sz = unpackVsmPageSize(data);
       if(sz == ivec2(0))
         continue;
-      hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxel && (inst.flags & 128u) != 0u);
+      hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxel && (inst.flags & 128u) != 0u, isVoxel);
       if(hit) {
         bin = vsmSunBin(page, sz);
         sunMip = page.z;
@@ -705,7 +706,8 @@ void evalOneCluster(const uint pagedInstIdx,
 #ifdef SHOOTS
   const bool useFields = ((push.flags>>12u)&3u)!=1u || crownLod;
   if(useFields && hasTransform)
-    sunBounds = posedContourBounds(inst,pagedMeshletId,bounds,mat,fatnessPad);
+    sunBounds = ((pageWords[clWord + 10u] >> 28u) & 8u) != 0u ? posedVoxelBounds(inst,pagedMeshletId,bounds,mat,fatnessPad) :
+                                                                posedContourBounds(inst,pagedMeshletId,bounds,mat,fatnessPad);
   if(vsm.header.pageOmniCount==0u)
     bounds = sunBounds;
 #endif
@@ -774,7 +776,7 @@ void evalOneCluster(const uint pagedInstIdx,
       const ivec2 sz = unpackVsmPageSize(data);
       if(sz == ivec2(0))
         continue;
-      hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxelP0 && (inst.flags & 128u) != 0u);
+      hit = vsmClusterPageOverlap(sunAabb, page, sz, scene.vsmPageOrigin, !isVoxelP0 && (inst.flags & 128u) != 0u, isVoxelP0);
 #ifdef SHOOTS
       // Count and cache the original contours unconditionally. The queued
       // detail only contributes a delta until the entire pass fits.

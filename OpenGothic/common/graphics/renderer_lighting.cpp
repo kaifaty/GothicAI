@@ -8,12 +8,17 @@ using namespace Tempest;
 
 void Renderer::drawShadowMap(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view) {
   FrameProfile::Scope timing(FrameProfile::Zone::EncodeShadows);
+  // Clear once at sunset or after recreation. No casters write these maps until sunrise.
+  const bool active = view.mainLight().dir().y > Camera::minShadowY;
+  if(!active && shadowMapsCleared)
+    return;
+  shadowMapsCleared = !active;
   for(uint8_t i=0; i<Resources::ShadowLayers; ++i) {
     if(shadowMap[i].isEmpty())
       continue;
     cmd.setDebugMarker(string_frm("ShadowMap #",i));
     cmd.setFramebuffer({}, {shadowMap[i], 0.f, Tempest::Preserve});
-    if(view.mainLight().dir().y > Camera::minShadowY)
+    if(active)
       view.drawShadow(cmd,fId,i);
     }
   }

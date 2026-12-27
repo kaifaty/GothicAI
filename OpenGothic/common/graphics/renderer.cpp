@@ -308,7 +308,8 @@ void Renderer::prepareUniforms(WorldView& wview) {
   wview.setVirtualShadowMap(settings.vsmEnabled, vsm.pageData, vsm.pageTbl, vsm.pageHiZ, vsm.pageList);
 
   wview.setHiZ(textureCast<const Texture2d&>(hiz.hiZ));
-  wview.setGbuffer(textureCast<const Texture2d&>(gbufDiffuse), textureCast<const Texture2d&>(gbufNormal));
+  wview.setGbuffer(textureCast<const Texture2d&>(gbufDiffuse), textureCast<const Texture2d&>(gbufNormal),
+                   temporal.outSize.w>0 ? temporal.outSize : gbufDiffuse.size());
   wview.setSceneImages(textureCast<const Texture2d&>(sceneOpaque), textureCast<const Texture2d&>(sceneDepth), zbuffer);
   wview.setFog(sky.fogLut3D, sky.fogLut3DMs);
   wview.setIrradianceLut(sky.irradianceLut);
@@ -401,6 +402,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   }
 
 void Renderer::resetShadowmap() {
+  shadowMapsCleared = false;
   auto& device = Resources::device();
 
   for(int i=0; i<Resources::ShadowLayers; ++i)
@@ -502,6 +504,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
   shaders.waitCompiler();
 
+  configureUpscale(result.size());
   updateRenderScale(cmd);
   auto res = internalResolution(result.size());
   // With TAA a screenshot (bench `shot`, every frame of `rec`) is drawn at the internal resolution it is the size of:

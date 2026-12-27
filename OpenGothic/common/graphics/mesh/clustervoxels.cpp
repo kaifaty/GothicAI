@@ -2,6 +2,7 @@
 #include "foliageprojection.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -1755,6 +1756,77 @@ bool validInPageVoxelCluster(const ClusterPages::InPageCluster& cl,
       return false;
     }
   return true;
+  }
+
+void writeRestBounds(std::span<uint8_t> pageBytes) {
+  ClusterPages::InPageHeader hdr {};
+  std::memcpy(&hdr, pageBytes.data(), sizeof(hdr));
+  for(uint32_t c = 0; c < hdr.clusterCount; ++c) {
+    uint8_t* at = pageBytes.data() + size_t(hdr.clusterTableWordOffset) * 4u + size_t(c) * sizeof(ClusterPages::InPageCluster);
+    ClusterPages::InPageCluster cl {};
+    std::memcpy(&cl, at, sizeof(cl));
+    if((cl.clusterFlags() & ClusterPages::ClusterFlagVoxel) == 0u || cl.triangleCount() == VoxelFormatCompact)
+      continue;
+
+    const uint32_t count = cl.vertexCount();
+    const auto     word  = [&](uint32_t i) {
+      uint32_t w = 0;
+      std::memcpy(&w, pageBytes.data() + size_t(i) * 4u, 4u);
+      return w;
+      };
+    std::array<std::array<uint32_t,6>,MaxBricksPerCluster> box; // occupied cells: lo, hi
+    std::array<uint32_t,6> all = {~0u,~0u,~0u,0u,0u,0u};
+    uint32_t bones[2] = {NoBone, NoBone};
+    bool     fits     = true;
+    for(uint32_t i = 0; i < count && fits; ++i) {
+      const uint32_t base = cl.vertexWordOffset() + i * BrickHeaderWords;
+      const uint64_t mask = uint64_t(word(base)) | (uint64_t(word(base + 1u)) << 32u);
+      const uint32_t w2   = word(base + 2u);
+      auto& b = box[i];
+      b = {4u,4u,4u,0u,0u,0u};
+      for(uint64_t m = mask; m != 0u; m &= m - 1u) {
+        const auto v = uint32_t(std::countr_zero(m));
+        for(uint32_t a = 0; a < 3u; ++a) {
+          const uint32_t cell = (v >> (2u * a)) & 3u;
+          b[a]      = std::min(b[a], cell);
+          b[a + 3u] = std::max(b[a + 3u], cell + 1u);
+          }
+        }
+      for(uint32_t a = 0; a < 3u; ++a) {
+        const uint32_t offset = (w2 >> (6u * a)) & 0x3Fu;
+        b[a]       += offset;
+        b[a + 3u]  += offset;
+        all[a]      = std::min(all[a], b[a]);
+        all[a + 3u] = std::max(all[a + 3u], b[a + 3u]);
+        }
+      for(const uint32_t bone : {(w2 >> 18u) & 0xFFFu, word(cl.indexWordOffset() - count + i) & 0xFFFu}) {
+        if(bone == bones[0] || bone == bones[1])
+          continue;
+        if(bones[1] != NoBone)
+          fits = false;
+        bones[bones[0] == NoBone ? 0 : 1] = bone;
+        }
+      }
+    if(!fits)
+      continue;
+    if(bones[1] == NoBone)
+      bones[1] = bones[0];
+
+    uint32_t r2 = 0; // in half cells
+    for(uint32_t i = 0; i < count; ++i) {
+      uint32_t d2 = 0;
+      for(uint32_t a = 0; a < 3u; ++a) {
+        const int32_t  mid = int32_t(all[a] + all[a + 3u]);
+        const uint32_t d   = uint32_t(std::max(std::abs(2 * int32_t(box[i][a]) - mid), std::abs(2 * int32_t(box[i][a + 3u]) - mid)));
+        d2 += d * d;
+        }
+      r2 = std::max(r2, d2);
+      }
+    cl.bitCounts    = (cl.bitCounts & 0xFE000000u) | bones[0] | (bones[1] << 12u) | (1u << 24u);
+    cl.qUvOrigin[0] = int32_t((all[0] + all[3]) | ((all[1] + all[4]) << 8u) | ((all[2] + all[5]) << 16u));
+    cl.qUvOrigin[1] = std::bit_cast<int32_t>(0.5f * cl.uvStep * std::sqrt(float(r2)));
+    std::memcpy(at, &cl, sizeof(cl));
+    }
   }
 
 bool decodeVoxelCluster(std::span<const uint8_t> pageBytes,

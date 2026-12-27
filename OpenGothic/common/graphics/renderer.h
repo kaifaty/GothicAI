@@ -163,6 +163,7 @@ class Renderer final {
       VolumetricLQ,
       VolumetricHQ,
       };
+    void          configureUpscale(Tempest::Size output);
     Tempest::Size internalResolution(Tempest::Size src) const;
     float         internalResolutionScale() const;
     Tempest::Size effectResolution() const;
@@ -353,6 +354,7 @@ class Renderer final {
       bool           ssaoHistory        = true;  // SSAO: 8 samples a frame with a history; off: 32 a frame
       float          taaMipBias         = -0.5f; // material textures of the main view with TAA
       // a study of the temporal upscale (graphics plan 1g): MetalFX Temporal in place of the TAA resolve
+      Tempest::TemporalMode upscaleMode = Tempest::TemporalMode::Auto;
       bool           temporalUpscale    = false; // the backend's own: OPENGOTHIC_UPSCALE=temporal, [INTERNAL] dlss
       float          renderScale        = 0;     // OPENGOTHIC_RENDER_SCALE=0.5..1 over vidResIndex; 0 unset
       bool           dynamicScale       = false; // [INTERNAL] dynamicScale, OPENGOTHIC_DYNAMIC_SCALE=0|1: by GPU time
@@ -447,6 +449,7 @@ class Renderer final {
     static constexpr size_t   BloomLevels = 6;
     RenderGraph::TransientPool::ScopedAttachment bloomOutput;
     Tempest::ZBuffer          zbuffer, shadowMap[Resources::ShadowLayers];
+    bool                      shadowMapsCleared = false;
     Tempest::ZBuffer          zbufferUi;
 
     Tempest::Attachment       sceneOpaque;
@@ -587,6 +590,8 @@ class Renderer final {
       } temporal;
 
     struct {
+      Tempest::Size configuredOutput;
+      Tempest::TemporalRange range;
       DynamicScale::Controller              ctl;
       uint32_t                              serial = 0; // of the last GPU time taken (Device::lastGpuTime)
       std::chrono::steady_clock::time_point lastTime;
