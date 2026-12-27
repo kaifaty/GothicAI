@@ -4,6 +4,7 @@
 
 | What | How |
 |---|---|
+| [4K reconstruction](../../reports/render-features/2026-12-27-upscale-4k/README.md) | [Route](../../scripts/bench/upscale-4k.bench), [Windows launcher](../../scripts/windows/upscale-4k.ps1), [frame times](../../scripts/bench/upscale_timing.py), [motion crops and quality](../../scripts/bench/upscale_quality.py) |
 | [Waterfall benchmark](../../scripts/bench/falls59/README.md) | [Build the shared gorge](../../scripts/bench/falls59/prepare.py), [run the island and Niagara probes](../../scripts/bench/falls59/Pass.ps1) and [compare the paired runs](../../scripts/bench/falls59/series.py). |
 | [OpenGothic V4.5 and UE 5.9 forest benchmark](../../scripts/bench/forest59/README.md) | [Prepare the shared scene](../../scripts/bench/forest59/prepare.py), [run the native, editor and packaged probes](../../scripts/bench/forest59/ForestPass.ps1) and [check paired frame timings](../../scripts/bench/forest59/series.py) for 1,024 spruces and empty terrain. |
 | Nightly Doarchivation of Mac Content NAS | [`scripts/content/archive_nas.py`](../../scripts/content/archive_nas.py): `run`, `status`, `plist`; source file, other units in tar, SHA-256 reconciliation, second copy of source on dev-ubuntu; `test_archive_nas.py` checks temporary folders without NAS and network. [Storage and recovery](../remaster-pipeline.md#artifacts-and-where-they-are-located) |
