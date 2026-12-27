@@ -194,8 +194,12 @@ mat3x2 dispPlanes(const vec3 p) {
   }
 
 vec3 dispWeights(const vec3 n) {
-  const vec3 w = n*n*n*n;
-  return w / max(w.x + w.y + w.z, 1e-8);
+  const vec3 n2 = n*n;
+  const vec3 w = n2*n2;
+  const vec3 share = w / max(w.x + w.y + w.z, 1e-8);
+  // Fade each minor contribution independently. A three-way tie stays symmetric.
+  const vec3 kept = share * smoothstep(vec3(0.001), vec3(0.01), share);
+  return kept / max(kept.x + kept.y + kept.z, 1e-8);
   }
 
 // DXT5nm axes grow in the same fixed world directions as dispPlanes, even
@@ -231,9 +235,10 @@ float dispSampleOffsetCm(const vec3 worldPos, const vec3 smoothN, const vec2 raw
   if(projected) {
     const mat3x2 uv = dispPlanes(worldPos * b.uvScale);
     const vec3 w = dispWeights(smoothN);
-    s = textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[0], hLod) * w.x
-      + textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[1], hLod) * w.y
-      + textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[2], hLod) * w.z;
+    s = vec4(0.0);
+    for(int axis = 0; axis < 3; ++axis)
+      if(w[axis] > 0.0)
+        s += textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[axis], hLod) * w[axis];
     } else {
     const vec2 texUv = (rawUv + texAnim) * b.uvScale;
     s = textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), texUv, hLod);

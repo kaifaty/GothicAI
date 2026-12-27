@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Tempest/VertexBuffer>
+#include <memory>
 #include <vector>
 #include <random>
 #include <map>
@@ -13,6 +14,7 @@
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxslots.h"
 #include "graphics/pfx/pfxmotion.h"
+#include "graphics/pfx/pfxtrails.h"
 #include "resourcetypes.h"
 
 class ChunkResidency;
@@ -186,20 +188,16 @@ class PfxBucket {
       float         grow      = 1.f;     // the share of its size a new emitter's card has grown to ("lean.grow")
       };
 
-    struct Trail final {
-      Tempest::Vec3 pos;
-      uint64_t      time = 0;
-      };
+    using Trail = PfxTrailPoint;
 
     struct ParState final {
       uint16_t      life=0, maxLife=1;
       Tempest::Vec3 pos, dir;
       bool          landed = false; // met the ground (particles.d "land"): stays, no sprite, its trail draws in
 
-      std::vector<Trail> trail;
-
       float         lifeTime() const;
       };
+    static_assert(sizeof(ParState) <= 32, "PfxBucket::ParState must stay <= 32 bytes");
 
     struct Draw {
       const Tempest::RenderPipeline* pMain    = nullptr;
@@ -239,7 +237,7 @@ class PfxBucket {
     void                        init     (Block& block, ImplEmitter& emitter, size_t particle);
     void                        finalize (Block& block, size_t particle);
     void                        tick     (Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt);
-    void                        tickTrail(ParState& ps, ImplEmitter& emitter, uint64_t dt);
+    void                        tickTrail(size_t particleIdx, const ParState& ps, ImplEmitter& emitter, uint64_t dt);
 
     void                        implTickCommon(uint64_t dt, const Tempest::Vec3& viewPos);
     void                        implTickDecals(uint64_t dt, const Tempest::Vec3& viewPos);
@@ -265,6 +263,7 @@ class PfxBucket {
     size_t                      blockSize = 0;
 
     std::vector<ParState>       particles;
+    std::unique_ptr<PfxTrailPool> trails;
     std::vector<ImplEmitter>    impl;
     std::vector<Block>          block;
     PfxSlots::Lowest            freeEmitters;
@@ -286,5 +285,6 @@ class PfxBucket {
 
     friend class PfxSlot;
     friend class PfxObjects;
+    friend struct PfxPerfContractAccess;
   };
 

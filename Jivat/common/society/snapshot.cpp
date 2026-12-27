@@ -15,6 +15,8 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV9 = 9; // v7 + hiring flag, optional v8 records and shared households
+constexpr uint32_t VersionV8 = 8; // v7 + careers and private jobs
 constexpr uint32_t VersionV7 = 7; // v6 + outstanding consignments
 constexpr uint32_t VersionV6 = 6; // strict economy: food cargo and gathering point stocks
 constexpr uint32_t VersionV5 = 5; // v4 + outstanding task rewards
@@ -754,6 +756,63 @@ void validateConsignments(const State& s, const World& w) {
     }
   }
 
+void validateHomes(const State& s, const World& w) {
+  const auto& homes = s.social.homes;
+  const auto n = w.npcs.size();
+  require(homes.size()==n && s.flags.size()>=n,"invalid household count");
+  for(size_t i=0; i<n; ++i) {
+    const auto& home = homes[i];
+    const auto other = home.partner;
+    if(other!=NoNpc)
+      require(other<n && other!=i && homes[other].partner==i && w.npcs.person[i] && w.npcNeeds[i] &&
+              !(s.flags[i] & (Dead|Absent)),"invalid household pair");
+    if(other==NoNpc || other<i)
+      require(!home.food && !home.gold,"unowned or duplicate household stock");
+    else
+      require(home.food<=4 && home.gold>=0 && home.gold<=2*w.config.social.baseMealPrice,"invalid household stock");
+    }
+  }
+
+void validateHiring(const State& s, const World& w) {
+  const auto& ss = s.social;
+  const auto n = w.npcs.size();
+  require(ss.careers.size()==n && ss.socialRole.size()>=n && ss.foodCargo.size()>=n &&
+          ss.dutyFlags.size()>=n && ss.dutyGroupOf.size()>=n && s.flags.size()>=n,"invalid career count");
+  size_t assigned = 0;
+  for(size_t i=0; i<n; ++i) {
+    require(ss.careers[i].experience<=5 && ss.careers[i].missed<=4,"invalid career history");
+    const auto role = SocialRole(ss.socialRole[i]);
+    const bool shop = role==SocialRole::Merchant || role==SocialRole::Innkeeper;
+    require(role<=SocialRole::Outlaw && shop==ss.merchantFood.contains(uint32_t(i)),"invalid career role");
+    if(ss.dutyGroupOf[i]!=NoDutyGroup) {
+      require(!(ss.dutyFlags[i] & DutyResigned),"resigned worker on duty roster");
+      ++assigned;
+      }
+    }
+  size_t listed = 0;
+  for(size_t group=0; group<ss.dutyGroups.size(); ++group) {
+    const auto& dg = ss.dutyGroups[group];
+    require(dg.memberCount<=8,"invalid duty roster size");
+    for(uint8_t k=0; k<dg.memberCount; ++k) {
+      const auto member = dg.members[k];
+      require(member<n && ss.dutyGroupOf[member]==group &&
+              std::find(dg.members,dg.members+k,member)==dg.members+k,"invalid duty roster member");
+      ++listed;
+      }
+    }
+  require(listed==assigned,"missing duty roster member");
+  require(ss.hiredWorker.size()==ss.privateJobs.size(),"invalid hiring index");
+  for(const auto& [worker,job]:ss.privateJobs) {
+    const auto shop = job.employer;
+    require(worker<n && shop<n && w.npcNeeds[worker] && w.npcNeeds[shop] &&
+            ((s.flags[worker]|s.flags[shop]) & (Dead|Absent))==0 &&
+            !ss.merchantFood.contains(worker) && ss.merchantFood.contains(shop) &&
+            ss.hiredWorker.contains(shop) && ss.hiredWorker.at(shop)==worker,"invalid private job participants");
+    require(job.wage>=0 && job.wage<=HireMax-HireBase && job.deadline>0 && job.harvested<=1 &&
+            job.harvested<=ss.foodCargo[worker],"invalid private job terms");
+    }
+  }
+
 void validateSocial(const State& s, const World& w) {
   const auto& ss = s.social;
   if(ss.empty())
@@ -915,7 +974,9 @@ std::string serialize(const Sim& sim) {
   const bool hasSocial = !s.social.empty();
   Writer writer{std::string(Magic)};
   validateConsignments(s,w);
-  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? VersionV7 : VersionV5) : Version);
+  const auto strictVersion = w.config.social.households ? VersionV9 :
+                             w.config.social.privateHiring ? VersionV8 : VersionV7;
+  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? strictVersion : VersionV5) : Version);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -956,6 +1017,31 @@ std::string serialize(const Sim& sim) {
         writer.scalar(lot.price);
         writer.scalar(lot.expires);
         }
+      if(w.config.social.households)
+        writer.scalar(uint8_t(w.config.social.privateHiring));
+      if(w.config.social.privateHiring) {
+        validateHiring(s,w);
+        for(const auto& career:s.social.careers) {
+          writer.scalar(career.experience);
+          writer.scalar(career.missed);
+          }
+        writer.scalar(uint32_t(s.social.privateJobs.size()));
+        for(const auto& [worker,job]:s.social.privateJobs) {
+          writer.scalar(worker);
+          writer.scalar(job.employer);
+          writer.scalar(job.wage);
+          writer.scalar(job.deadline);
+          writer.scalar(job.harvested);
+          }
+        }
+      if(w.config.social.households) {
+        validateHomes(s,w);
+        for(const auto& home:s.social.homes) {
+          writer.scalar(home.partner);
+          writer.scalar(home.food);
+          writer.scalar(home.gold);
+          }
+        }
       }
     }
   writer.scalar(detail::fnv1a64(writer.bytes));
@@ -978,7 +1064,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint8_t decisions = 0;
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
-          version==VersionV6 || version==VersionV7,"unsupported version");
+          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9,"unsupported version");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -1042,7 +1128,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
-        if(version==VersionV7) {
+        require((version==VersionV9)==cfg.households,"household checkpoint mismatch");
+        if(version>=VersionV7) {
           uint32_t count = 0;
           reader.scalar(count);
           require(count<=state.social.merchantFood.size(),"invalid consignment count");
@@ -1056,6 +1143,41 @@ void deserialize(Sim& sim, std::string_view bytes) {
             reader.scalar(it->second.expires);
             }
           validateConsignments(state,w);
+          }
+        uint8_t hiring = uint8_t(version==VersionV8);
+        if(version==VersionV9)
+          reader.scalar(hiring);
+        require(hiring==uint8_t(cfg.privateHiring),"private hiring checkpoint mismatch");
+        if(cfg.privateHiring) {
+          state.social.careers.resize(w.npcs.size());
+          for(auto& career:state.social.careers) {
+            reader.scalar(career.experience);
+            reader.scalar(career.missed);
+            }
+          uint32_t count = 0;
+          reader.scalar(count);
+          require(count<=state.social.merchantFood.size(),"invalid private job count");
+          for(uint32_t i=0; i<count; ++i) {
+            uint32_t worker = 0;
+            reader.scalar(worker);
+            auto [it,inserted] = state.social.privateJobs.try_emplace(worker);
+            require(inserted,"duplicate private job worker");
+            reader.scalar(it->second.employer);
+            reader.scalar(it->second.wage);
+            reader.scalar(it->second.deadline);
+            reader.scalar(it->second.harvested);
+            state.social.hiredWorker.emplace(it->second.employer,worker);
+            }
+          validateHiring(state,w);
+          }
+        if(cfg.households) {
+          state.social.homes.resize(w.npcs.size());
+          for(auto& home:state.social.homes) {
+            reader.scalar(home.partner);
+            reader.scalar(home.food);
+            reader.scalar(home.gold);
+            }
+          validateHomes(state,w);
           }
         } else {
         state.social.foodCargo.assign(state.social.goodsStock.size(),0);

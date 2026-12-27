@@ -122,7 +122,7 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       }
     case SocialAction::TradeBuyMeal: {
       const double hunger = std::pow(1.0-curFood,2.0)*1.35 + (1.0-curLeisure)*0.12 - 0.06;
-      const double priceRatio = double(-o.goldDelta)/double(std::max<int32_t>(1,ss.gold[npc]));
+      const double priceRatio = double(-o.goldDelta)/double(std::max<int64_t>(1,ss.mealFunds(npc)));
       const double greedPen = (0.08+0.04*double(greed))*priceRatio;
       return hunger - greedPen - repPen - walkPen;
       }
@@ -131,6 +131,14 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       return lowStock + (1.0-curFood)*0.25 - 0.03*double(greed) - repPen - walkPen;
       }
     case SocialAction::TradeSellGoods: {
+      if(o.payloadSlot==DeliverJob)
+        return 2.5-walkPen;
+      if(o.payloadSlot>=HireBase && o.payloadSlot<=HireMax && npc<ss.careers.size()) {
+        const auto& career = ss.careers[npc];
+        const double value = o.goldDelta ? 0.06*o.goldDelta : (ss.foodStock[npc]==0 ? 0.6 : 0.1);
+        return value+0.12*career.missed+0.04*career.experience+0.08*double(courage)+0.15*aff+
+               (ss.gold[npc]<20 ? 0.4 : 0.0)-walkPen;
+        }
       if(o.payloadSlot==Reclaim)
         return -1.0;
       const double needGold = ss.gold[npc]<20 ? 0.45 : ss.goodsStock[npc]>=2 ? 0.24 : 0.02;
@@ -464,7 +472,7 @@ bool socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o) {
     if(w.config.social.pairedSocialOnly && (flags & World::SocialIndices::ObjSmalltalk)!=0)
       return false;
     // Eating at home consumes food_stock: mask out if empty so NPCs buy food / work / ask help!
-    if((flags & World::SocialIndices::ObjConsumesMeal)!=0 && npc<ss.foodStock.size() && ss.foodStock[npc]==0)
+    if((flags & World::SocialIndices::ObjConsumesMeal)!=0 && npc<ss.foodStock.size() && !ss.hasRation(npc))
       return false;
     // Eating at tavern via raw object masked if a live Innkeeper/Merchant trade is available (use TradeBuyMeal).
     if((flags & World::SocialIndices::ObjEatTavern)!=0 && !ss.merchantFood.empty())
@@ -476,7 +484,7 @@ bool socialAllowsObjectOption(const Sim& sim, uint32_t npc, const Option& o) {
   if(w.config.social.pairedSocialOnly && kindId=="smalltalk")
     return false;
   // Eating at home consumes food_stock: mask out if empty so NPCs buy food / work / ask help!
-  if(consumesMeal(w,o.kind) && npc<ss.foodStock.size() && ss.foodStock[npc]==0)
+  if(consumesMeal(w,o.kind) && npc<ss.foodStock.size() && !ss.hasRation(npc))
     return false;
   // Eating at tavern via raw object masked if a live Innkeeper/Merchant trade is available (use TradeBuyMeal).
   if(kindId=="eat_tavern" && !ss.merchantFood.empty())
