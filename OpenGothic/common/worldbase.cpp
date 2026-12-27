@@ -399,6 +399,11 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     p.y+=shift.y;
     p.z+=shift.z;
     };
+  // Layer entities bypass the catalogue. Keep their source keys for script bindings.
+  for(auto& placement:data.authored) {
+    translate(placement.world.position);
+    local.authored.emplace_back(std::move(placement));
+    }
   const auto scope=[&](std::string& name) {
     if(!name.empty())
       name=std::string(other.world)+"/"+name;
