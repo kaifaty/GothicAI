@@ -108,8 +108,9 @@ class WaterSolver final {
       int32_t  sizeX = 0, sizeZ = 0;
       uint32_t offset = 0;
       float    drag = 0.f, guide = 0.f, hold = 0.f, level = 0.f;
+      uint32_t stepId = 0;
       };
-    static_assert(sizeof(Push) == 36);
+    static_assert(sizeof(Push) == 40);
 
     struct Fill {
       int32_t  x = 0, z = 0, w = 0, h = 0;
@@ -154,7 +155,9 @@ class WaterSolver final {
     Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg, lookImg;
     Tempest::StorageImage           surfaceImg, flowImg;
     Tempest::StorageBuffer          tiles, draws; // visible tiles by density, and an indirect draw for each
-    Tempest::StorageBuffer          bounds;       // of the surface in every 8x8 cells
+    // By 8x8 cells: the last step with water, the surface's bounds, and the list of those in work with its dispatch.
+    Tempest::StorageBuffer          wet, bounds, groups;
+    uint32_t                        stepId = 0;
     uint32_t                        depthCur = 0, velocityCur = 0;
     Tempest::StorageBuffer          uploads[Resources::MaxFramesInFlight];
     size_t                          uploadSize[Resources::MaxFramesInFlight] = {};

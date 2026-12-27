@@ -22,6 +22,13 @@ const vec2  FourM     = vec2(9.5, 12.0);
 const uint  TileFall  = 1u<<16; // after the tile's x and z in 8 bits each
 const int   TileEdge  = 17;     // bits of the edges at -x, +x, -z, +z that have to meet such a neighbour
 
+// What is known of 8x8 cells lies in a buffer by address.
+int groupAt(ivec2 cell) {
+  const ivec2 g = (cell & (SurfaceGrid-1))/8;
+  return g.y*(SurfaceGrid/8) + g.x;
+  }
+const uint WetSteps = 4u; // a group stays in work this long after its last water, until both copies of its state are still
+
 ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
 
 // The current of a river that nothing else is known about, from its slope (m/s).

@@ -302,6 +302,8 @@ void Shaders::compileWaterAndReflectionShaders() {
   waterSolverVelocity  = computeShader("water_solver_velocity.comp.sprv");
   waterSolverLimit     = computeShader("water_solver_limit.comp.sprv");
   waterSolverDepth     = computeShader("water_solver_depth.comp.sprv");
+  waterGroupsClear     = computeShader("water_groups_clear.comp.sprv");
+  waterGroups          = computeShader("water_groups.comp.sprv");
   waterSurfacePrepare  = computeShader("water_surface_prepare.comp.sprv");
   waterSurfaceTiles    = computeShader("water_surface_tiles.comp.sprv");
   {

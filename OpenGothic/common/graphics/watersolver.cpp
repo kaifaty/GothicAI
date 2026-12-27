@@ -85,6 +85,9 @@ void WaterSolver::allocate() {
   tiles      = device.ssbo(Uninitialized, size_t(Densities) * size_t(TileCount) * size_t(TileCount) * sizeof(uint32_t));
   draws      = device.ssbo(Uninitialized, size_t(Densities) * 4u * sizeof(uint32_t));
   bounds     = device.ssbo(std::vector<int32_t>(size_t(GridSize / 8) * size_t(GridSize / 8) * 4u, 2)); // HasLevel: every group is cleared once
+  wet        = device.ssbo(nullptr, size_t(GridSize / 8) * size_t(GridSize / 8) * sizeof(uint32_t));
+  groups     = device.ssbo(Uninitialized, (4u + size_t(GridSize / 8) * size_t(GridSize / 8)) * sizeof(uint32_t));
+  stepId     = 16; // more than water_surface.glsl waits, so that zero is long ago
   running    = true;
   }
 
@@ -101,7 +104,7 @@ void WaterSolver::release() {
                  &surfaceImg, &flowImg})
     if(!i->isEmpty())
       Resources::recycle(std::move(*i));
-  for(auto* b : {&tiles, &draws, &bounds})
+  for(auto* b : {&tiles, &draws, &wet, &bounds, &groups})
     if(!b->isEmpty())
       Resources::recycle(std::move(*b));
   for(size_t i = 0; i < Resources::MaxFramesInFlight; ++i) {
@@ -215,6 +218,8 @@ void WaterSolver::upload(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setBinding(4, restImg);
   cmd.setBinding(5, depthImg[depthCur ^ 1u]);
   cmd.setBinding(6, lookImg);
+  cmd.setBinding(7, wet);
+  cmd.setBinding(8, velocityImg[velocityCur ^ 1u]);
   cmd.setPipeline(shaders.waterSolverFill);
   for(size_t i = 0; i < count; ++i) {
     const auto& f = fills[i];
@@ -224,6 +229,7 @@ void WaterSolver::upload(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     push.sizeX   = f.w;
     push.sizeZ   = f.h;
     push.offset  = f.offset - first;
+    push.stepId  = stepId;
     cmd.setPushData(push);
     cmd.dispatchThreads(size_t(f.w), size_t(f.h));
     }
@@ -242,6 +248,7 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   push.guide   = 1.f - std::exp(-tuning.guide * StepSec);
   push.hold    = 1.f - std::exp(-tuning.hold * StepSec);
   push.level   = 1.f - std::exp(-tuning.level * StepSec);
+  push.stepId  = ++stepId;
 
   const auto nearest = Sampler::nearest();
   const auto bind = [&] {
@@ -249,24 +256,26 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
     cmd.setBinding(1, velocityImg[velocityCur], nearest);
     cmd.setBinding(2, bedImg,                   nearest);
     cmd.setBinding(3, restImg,                  nearest);
+    cmd.setBinding(6, groups);
     cmd.setPushData(push);
     };
   bind();
   cmd.setBinding(4, velocityImg[velocityCur ^ 1u]);
   cmd.setPipeline(shaders.waterSolverVelocity);
-  cmd.dispatchThreads(GridSize, GridSize);
+  cmd.dispatchIndirect(groups, 0);
   velocityCur ^= 1u;
 
   bind();
   cmd.setBinding(4, limitImg);
   cmd.setPipeline(shaders.waterSolverLimit);
-  cmd.dispatchThreads(GridSize, GridSize);
+  cmd.dispatchIndirect(groups, 0);
 
   bind();
   cmd.setBinding(4, limitImg, nearest);
   cmd.setBinding(5, depthImg[depthCur ^ 1u]);
+  cmd.setBinding(7, wet);
   cmd.setPipeline(shaders.waterSolverDepth);
-  cmd.dispatchThreads(GridSize, GridSize);
+  cmd.dispatchIndirect(groups, 0);
   depthCur ^= 1u;
   }
 
@@ -279,6 +288,17 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     upload(cmd, shaders, fId);
   if(!shown)
     return;
+  // One list serves all steps of a frame: water crosses less than half a cell in each, and a group is 8 cells wide.
+  const struct { int32_t originX, originZ; uint32_t stepId; } list = {x0, z0, stepId};
+  cmd.setBinding(0, wet);
+  cmd.setBinding(1, bounds);
+  cmd.setBinding(2, groups);
+  cmd.setBinding(3, draws);
+  cmd.setPushData(list);
+  cmd.setPipeline(shaders.waterGroupsClear);
+  cmd.dispatch(1);
+  cmd.setPipeline(shaders.waterGroups);
+  cmd.dispatchThreads(GridSize / 8, GridSize / 8);
   for(; steps > 0; --steps)
     step(cmd, shaders);
 
@@ -297,11 +317,11 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setBinding(5, lookImg,                  nearest);
   cmd.setBinding(6, surfaceImg);
   cmd.setBinding(7, flowImg);
-  cmd.setBinding(8, draws);
+  cmd.setBinding(8, groups);
   cmd.setBinding(9, bounds);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterSurfacePrepare);
-  cmd.dispatchThreads(GridSize, GridSize);
+  cmd.dispatchIndirect(groups, 0);
 
   cmd.setDebugMarker("WaterSurface-tiles");
   cmd.setBinding(0, scene);

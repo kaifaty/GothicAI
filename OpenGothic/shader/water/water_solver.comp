@@ -1,5 +1,6 @@
 #version 460
 #extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
 
 // Shallow water around the camera (graphics/watersolver.h): Chentanez and Mueller 2010 on a staggered grid, with the
 // outflow of a cell limited by the water in it. One step is VELOCITY, LIMIT, DEPTH; FILL writes cells of the water map.
@@ -16,9 +17,12 @@ layout(push_constant, std430) uniform Push {
   float guide;  // share of the way to the map's current per step
   float hold;   // share of the way to the level at rest per step, in standing water
   float level;  // the same in a river
+  uint  stepId; // of this step; FILL: of the last one
   } push;
 
-const int   GridSize  = 512;
+#include "water_surface.glsl"
+
+const int   GridSize  = SurfaceGrid;
 const float Cell      = 0.25;
 const float Dt        = 1.0/60.0;
 const float G         = 9.81;
@@ -26,7 +30,7 @@ const float Dry       = 1e-3;
 // A step stays stable while waves cross less than half a cell: deeper water carries them as if it were this deep.
 const float FlowDepth = 3.06;
 const float MaxSpeed  = 0.5*Cell/Dt;
-const float EdgeCells = 16.0; // over these cells the water returns to the map, which holds the rim itself
+const float RimCells  = 16.0; // over these cells the water returns to the map, which holds the rim itself
 
 #if defined(FILL)
 
@@ -44,6 +48,8 @@ layout(binding = 3, r32f)    uniform writeonly image2D outBed;
 layout(binding = 4, rgba32f) uniform writeonly image2D outRest;
 layout(binding = 5, r32f)    uniform writeonly image2D outDepthPrev;
 layout(binding = 6, r8)      uniform writeonly image2D outLook;
+layout(binding = 7, std430) buffer Wet { uint wet[]; };
+layout(binding = 8, rg16f)   uniform writeonly image2D outVelocityPrev; // groups out of work keep it
 
 void main() {
   const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -54,9 +60,12 @@ void main() {
   imageStore(outDepth,     a, vec4(c.depth,0,0,0));
   imageStore(outDepthPrev, a, vec4(c.depth,0,0,0));
   imageStore(outLook,      a, vec4(c.look/255.0,0,0,0));
-  imageStore(outVelocity, a, vec4(c.currentX,c.currentZ,0,0));
+  imageStore(outVelocity,     a, vec4(c.currentX,c.currentZ,0,0));
+  imageStore(outVelocityPrev, a, vec4(c.currentX,c.currentZ,0,0));
   imageStore(outBed,      a, vec4(c.bed,0,0,0));
   imageStore(outRest,     a, vec4(c.depth,c.currentX,c.currentZ,c.hold));
+  if(c.depth>Dry)
+    wet[groupAt(a)] = push.stepId;
   }
 
 #else
@@ -65,6 +74,7 @@ layout(binding = 0) uniform sampler2D depthMap;
 layout(binding = 1) uniform sampler2D velocityMap;
 layout(binding = 2) uniform sampler2D bedMap;
 layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold
+layout(binding = 6, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 #if defined(VELOCITY)
 layout(binding = 4, rg16f) uniform writeonly image2D outVelocity;
 #elif defined(LIMIT)
@@ -72,9 +82,16 @@ layout(binding = 4, r16)   uniform writeonly image2D outLimit;
 #else
 layout(binding = 4)        uniform sampler2D limitMap;
 layout(binding = 5, r32f)  uniform writeonly image2D outDepth;
+layout(binding = 7, std430) buffer Wet { uint wet[]; };
 #endif
 
 const ivec2 ex = ivec2(1,0), ez = ivec2(0,1);
+
+// This invocation's cell of the window.
+ivec2 cellOfGroup() {
+  const uint id = groups[gl_WorkGroupID.x];
+  return ivec2(id & 0xffffu, id>>16)*8 + ivec2(gl_LocalInvocationID.xy);
+  }
 
 ivec2 at(ivec2 p) { return (push.origin + clamp(p, ivec2(0), ivec2(GridSize-1))) & (GridSize-1); }
 
@@ -88,7 +105,7 @@ vec2  velocityAt(ivec2 p) {
 // Share of the way to the map in one step.
 float edge(ivec2 p) {
   const ivec2 e = min(p, GridSize-1-p);
-  const float s = max(1.0 - float(min(e.x,e.y))/EdgeCells, 0.0);
+  const float s = max(1.0 - float(min(e.x,e.y))/RimCells, 0.0);
   return s*s*s;
   }
 
@@ -123,7 +140,7 @@ float face(float speed, float current, float pull, float depthA, float depthB, f
   }
 
 void main() {
-  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  const ivec2 p = cellOfGroup();
   const float d0 = depthAt(p), dx = depthAt(p-ex), dz = depthAt(p-ez);
   vec2 r = vec2(0);
   if(max(d0, max(dx,dz)) > Dry) {
@@ -143,7 +160,7 @@ void main() {
 
 #elif defined(LIMIT)
 void main() {
-  const ivec2 p     = ivec2(gl_GlobalInvocationID.xy);
+  const ivec2 p     = cellOfGroup();
   const float depth = depthAt(p);
   float share = 1;
   if(depth>0) {
@@ -162,7 +179,7 @@ float limitAt(ivec2 p) { return texelFetch(limitMap, at(p), 0).r; }
 float flux(float speed, float behind, float ahead) { return speed*min(speed>0 ? behind : ahead, FlowDepth); }
 
 void main() {
-  const ivec2 p  = ivec2(gl_GlobalInvocationID.xy);
+  const ivec2 p  = cellOfGroup();
   const float d  = depthAt(p);
   const vec2  a  = velocityAt(p);
   const float vr = velocityAt(p+ex).x, vf = velocityAt(p+ez).y;
@@ -174,7 +191,11 @@ void main() {
   const vec4  rest = texelFetch(restMap, at(p), 0);
   const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
   const float pull = rest.w>0.0 ? rest.w*push.hold : dot(rest.yz,rest.yz)>0.0025 ? push.level : 0.0; // still ponds keep their water
-  imageStore(outDepth, at(p), vec4(mix(next, rest.x, max(edge(p), pull)),0,0,0));
+  const float depth = mix(next, rest.x, max(edge(p), pull));
+  imageStore(outDepth, at(p), vec4(depth,0,0,0));
+  const int group = groupAt(push.origin+p);
+  if((depth>Dry || rest.x>Dry) && wet[group]!=push.stepId)
+    wet[group] = push.stepId;
   }
 #endif
 #endif

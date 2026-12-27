@@ -14,21 +14,17 @@ layout(push_constant, std430) uniform Push {
   float time;   // from the step before the last one to the last one
   } push;
 
-struct Draw {
-  uint vertexCount, instanceCount, firstVertex, firstInstance;
-  };
-
-// Lowest and highest water (cm; the lowest is above the highest without water), wave (cm), HasFall and HasLevel. By address,
-// so that a group without water does not have to be cleared again.
+// Bounds by group: lowest and highest water (cm; the lowest is above the highest without water), wave (cm), HasFall
+// and HasLevel.
 const int HasFall  = 1;
 const int HasLevel = 2; // some height is stored, of the surface or of the map
-int boundsAt(ivec2 cell) {
-  const ivec2 g = (cell & (SurfaceGrid-1))/8;
-  return g.y*(SurfaceGrid/8) + g.x;
-  }
 
 #if defined(TILES)
 #include "scene.glsl"
+
+struct Draw {
+  uint vertexCount, instanceCount, firstVertex, firstInstance;
+  };
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -46,7 +42,7 @@ ivec4 boundsOf(ivec2 t) {
     return r;
   for(int z=0; z<3; ++z)
     for(int x=0; x<3; ++x) {
-      const ivec4 b = bounds[boundsAt(push.origin + EdgeCells + t*TileCells + ivec2(x,z)*8)];
+      const ivec4 b = bounds[groupAt(push.origin + EdgeCells + t*TileCells + ivec2(x,z)*8)];
       r = ivec4(min(r.x, b.x), ivec3(max(r.yz, b.yz), r.w | (b.w & HasFall)));
       }
   return r;
@@ -104,7 +100,7 @@ layout(binding = 4) uniform sampler2D restMap;
 layout(binding = 5) uniform sampler2D lookMap;
 layout(binding = 6, rgba32f) uniform writeonly image2D outSurface;
 layout(binding = 7, rgba16f) uniform writeonly image2D outFlow;
-layout(binding = 8, std430) writeonly buffer Draws  { Draw draws[Densities]; };
+layout(binding = 8, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 layout(binding = 9, std430) buffer Bounds { ivec4 bounds[]; };
 
 const float Dry      = 1e-3;
@@ -219,6 +215,8 @@ void surfaceOf(ivec2 p) {
   }
 
 void main() {
+  const uint  id    = groups[gl_WorkGroupID.x];
+  const ivec2 first = ivec2(id & 0xffffu, id>>16)*8;
   const int  quad  = int(gl_LocalInvocationIndex);
   const int  quads = Side/2;
   if(quad==0) {
@@ -232,16 +230,13 @@ void main() {
   barrier();
   if(quad<quads*quads) {
     const ivec2 c = ivec2(quad%quads, quad/quads)*2;
-    load(ivec2(gl_WorkGroupID.xy)*8 - Reach + c, uint(c.y*Side + c.x));
+    load(first - Reach + c, uint(c.y*Side + c.x));
     }
   memoryBarrierShared();
   barrier();
 
-  const ivec2 p     = ivec2(gl_GlobalInvocationID.xy);
-  const int   group = boundsAt(push.origin + p);
-  if(p==ivec2(0))
-    for(int i=0; i<Densities; ++i)
-      draws[i] = Draw(uint((TileCells>>i)*(TileCells>>i)*6), 0u, 0u, 0u);
+  const ivec2 p     = first + ivec2(gl_LocalInvocationID.xy);
+  const int   group = groupAt(push.origin + p);
   if(anyWater)
     surfaceOf(p);
   else if(bounds[group].w!=0) {
