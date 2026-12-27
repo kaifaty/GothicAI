@@ -615,6 +615,14 @@ The five `encode_*` zones measure sequential CPU command recording, not GPU exec
 Zones can nest; worker elapsed sums (including storage uploads) must not be added to enclosing wall time.
 Actor/pose/palette zones only cover the actors selected by the bench.
 
+In pipelined rendering the recording thread adopts the attempt that owns the commands.
+GPU spans and pass markers both use that context at submission. Without an adopted context
+they use the current attempt. Check this with `gothic-frame-profile-test` in a profiling build.
+Before #2726 a pipelined GPU span could land on the next attempt. Recollect such profiles
+before subtracting a pass from the total. The [4K analysis](upscale_timing.py) rejects
+ambiguous completed spans and markers outside the span, but those checks cannot detect
+every mismatched pair.
+
 Metal captures the exact attempt record at command submission and updates atomic counters from that
 buffer's completed handler, including presentation, uploads/readback and acceleration-structure builds
 submitted during the attempt. Slot reuse cannot redirect a late completion to a later attempt.
