@@ -161,12 +161,15 @@ void main() {
   const vec4 nD = fetchPrev(prevPx + ivec2( 0, -1));
   const vec4 nU = fetchPrev(prevPx + ivec2( 0,  1));
 
-  const float hL = (nL.a > 0.5) ? hC : nL.r;
-  const float hR = (nR.a > 0.5) ? hC : nR.r;
-  const float hD = (nD.a > 0.5) ? hC : nD.r;
-  const float hU = (nU.a > 0.5) ? hC : nU.r;
+  // Against the height that was here, as the neighbours are: with the advected one the difference feeds waves that run
+  // against the current until they reach the clamp.
+  const float h0 = cur.r;
+  const float hL = (nL.a > 0.5) ? h0 : nL.r;
+  const float hR = (nR.a > 0.5) ? h0 : nR.r;
+  const float hD = (nD.a > 0.5) ? h0 : nD.r;
+  const float hU = (nU.a > 0.5) ? h0 : nU.r;
 
-  const float laplacian = (hL + hR + hD + hU - 4.0 * hC) / (CELL_CM * CELL_CM);
+  const float laplacian = (hL + hR + hD + hU - 4.0 * h0) / (CELL_CM * CELL_CM);
   const float accel     = (waveC * waveC) * laplacian;
 
   float vNext    = (vC + accel * push.dt) * exp(-0.78 * push.dt);
