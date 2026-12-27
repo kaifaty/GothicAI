@@ -583,7 +583,14 @@ if guarded:
 with (out / 'game.log').open('w') as log:
     log.write(f"[bench] run mode: {os.environ['BENCH_RUN_MODE']}\n")
     log.flush()
-    game = subprocess.Popen(sys.argv[7:], cwd=run, stdout=log, stderr=subprocess.STDOUT)
+    # Live R1 keeps pre-rename binaries at binaries/<sha256>/Gothic2Notr.
+    binary = Path(sys.argv[7])
+    game_env = os.environ.copy()
+    if binary.match('binaries/*/Gothic2Notr') and len(binary.parent.name) == 64:
+        game_env = {key: value for key, value in game_env.items() if not key.startswith('OPENGOTHIC_')}
+        game_env.update({'OPENGOTHIC_' + key.removeprefix('JIVAT_'): value
+                         for key, value in os.environ.items() if key.startswith('JIVAT_')})
+    game = subprocess.Popen(sys.argv[7:], cwd=run, env=game_env, stdout=log, stderr=subprocess.STDOUT)
     with (out / 'game.log').open(errors='replace') as reader:
         while True:
             now = time.monotonic()
