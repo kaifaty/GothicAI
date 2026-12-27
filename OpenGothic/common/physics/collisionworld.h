@@ -43,6 +43,10 @@ namespace RagdollBrace { struct Contacts; }
 
 class WaterfallStream;
 
+struct CollisionBodyHistory;
+struct CollisionStaticTriangle;
+struct CollisionQueryResult;
+
 class CollisionWorld final {
   public:
     explicit CollisionWorld(PhysicsHost* host = nullptr);
@@ -124,12 +128,7 @@ class CollisionWorld final {
         bool restsOn(const CollisionBody& platform) const;
         const Support* support() const;
         void setSupport(const Support& link);
-        struct History {
-          std::string cause;
-          uint32_t wake=0, noise=0, splash=0;
-          bool touched=false;
-          Support support{};
-          };
+        using History = CollisionBodyHistory;
         History             history() const;
         void                restoreHistory(const History& state);
 
@@ -176,20 +175,7 @@ class CollisionWorld final {
       friend class CollisionWorld;
       };
 
-    struct QueryResult {
-      bool                 hasHit = false;
-      float                fraction = 1.f;
-      Tempest::Vec3        point = {};
-      Tempest::Vec3        normal = {};
-      CollisionBody*       body = nullptr;
-      asset::MaterialGroup material = asset::MaterialGroup::UNDEFINED;
-      const char*          sector = nullptr;
-      Ragdoll*             ragdoll = nullptr;
-      size_t               bone = size_t(-1);
-      // Selected ray hit only; navigation resolves live native rigs without changing ragdoll/bone semantics.
-      JPH::BodyID          nativeBodyId;
-      uint32_t             sourceTriangle = uint32_t(-1);
-      };
+    using QueryResult = CollisionQueryResult;
 
     struct CharacterMoveResult {
       Tempest::Vec3 position = {}, velocity = {}, groundNormal = {}, groundVelocity = {};
@@ -444,11 +430,7 @@ class CollisionWorld final {
     bool     overlapsMovedLandscape(const Tempest::Vec3& from, const Tempest::Vec3& to, uint64_t since) const;
     void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
-    struct StaticTriangle {
-      Tempest::Vec3 vertices[3]; // world metres, including the native shape's scale
-      bool water = false;
-      uint8_t category = 0; // 1 landscape, 2 static object, 3 water, 4 kinematic object
-      };
+    using StaticTriangle = CollisionStaticTriangle;
     // Bench-only snapshot of static collision geometry, never render meshes.
     // Water is exported separately from solid surfaces for depth filtering.
     // Returns body counts in category order. Kinematic objects are dump-only.
@@ -564,3 +546,31 @@ class CollisionWorld final {
   };
 
 static_assert(sizeof(CollisionWorld::CollisionBody) <= 176);
+
+struct CollisionBodyHistory {
+  std::string cause;
+  uint32_t wake=0, noise=0, splash=0;
+  bool touched=false;
+  CollisionWorld::CollisionBody::Support support{};
+  };
+
+struct CollisionStaticTriangle {
+  Tempest::Vec3 vertices[3]; // world metres, including the native shape's scale
+  bool water = false;
+  uint8_t category = 0; // 1 landscape, 2 static object, 3 water, 4 kinematic object
+  };
+
+struct CollisionQueryResult {
+  bool                 hasHit = false;
+  float                fraction = 1.f;
+  Tempest::Vec3        point = {};
+  Tempest::Vec3        normal = {};
+  CollisionWorld::CollisionBody* body = nullptr;
+  asset::MaterialGroup material = asset::MaterialGroup::UNDEFINED;
+  const char*          sector = nullptr;
+  Ragdoll*             ragdoll = nullptr;
+  size_t               bone = size_t(-1);
+  // Selected ray hit only; navigation resolves live native rigs without changing ragdoll/bone semantics.
+  JPH::BodyID          nativeBodyId;
+  uint32_t             sourceTriangle = uint32_t(-1);
+  };

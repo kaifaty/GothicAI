@@ -12,6 +12,7 @@
 #include "game/gamerules.h"
 #include "game/physicssave.h"
 #include "game/serialize.h"
+#include "physics/collisionworld.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
 #include "world/world.h"

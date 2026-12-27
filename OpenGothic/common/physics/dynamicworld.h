@@ -3,7 +3,8 @@
 #include "asset/worldmesh.h"
 #include "game/meleeimpact.h"
 #include "physics/physicsnoise.h"
-#include "physics/collisionworld.h"
+#include "physics/physicsdemand.h"
+#include "physics/watervelocityfield.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include "physics/navmesh.h"
 #include "physics/fracture.h"
@@ -16,6 +17,10 @@
 #include <limits>
 #include <vector>
 
+class CollisionWorld;
+struct CollisionBodyHistory;
+struct CollisionStaticTriangle;
+struct CollisionQueryResult;
 class PhysicMeshShape;
 struct StaticShape;
 class PhysicVbo;
@@ -323,8 +328,8 @@ class DynamicWorld final {
         bool isSleeping() const;
         void retainForItemWake();
         bool touchedByNpc() const;
-        CollisionWorld::CollisionBody::History history() const;
-        void restoreHistory(const CollisionWorld::CollisionBody::History& state);
+        CollisionBodyHistory history() const;
+        void restoreHistory(const CollisionBodyHistory& state);
         // World-space newton seconds (kg * metres/second), with native wake.
         bool addImpulse(const Tempest::Vec3& impulseNs, Npc* culprit = nullptr);
         void setTransformCallback(std::function<void(const Tempest::Matrix4x4&)> callback);
@@ -488,7 +493,7 @@ class DynamicWorld final {
       friend class DynamicWorld;
       };
 
-    PhysicsDemand& demand() const { return world->demand; }
+    PhysicsDemand& demand() const;
     using QuerySite = PhysicsDemand::Site;
     RayLandResult  landRay      (const Tempest::Vec3& from, float maxDy=0, QuerySite site=QuerySite::current()) const;
     // Down through props, furniture and items to the world mesh, the only geometry with room sector materials.
@@ -866,7 +871,7 @@ class DynamicWorld final {
     NavMesh::Geometry navigationGeometry() const;
     // Static and kinematic collision snapshot, in native category order.
     std::array<size_t,4> navigationCollisionTriangles(
-        const std::function<void(const CollisionWorld::StaticTriangle&)>& output) const;
+        const std::function<void(const CollisionStaticTriangle&)>& output) const;
 
     struct ElementalStats final {
       uint32_t iceSlabs     = 0u;
@@ -915,7 +920,7 @@ class DynamicWorld final {
     bool mayMeetWater(float x, float z, float minY) const;
     friend class ClothBulletBenchDriver;
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
-    CollisionWorld::QueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
+    CollisionQueryResult bulletObstacle(bool isSpell, const Tempest::Vec3& from, const Tempest::Vec3& to) const;
     RayWaterResult implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask = 0) const;
     bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);
