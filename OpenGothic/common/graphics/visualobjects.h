@@ -11,6 +11,7 @@
 #include "meshlevels.h"
 #include "objectentries.h"
 #include "texturescreendemand.h"
+#include "visualobjectslayout.h"
 
 #include <array>
 #include <atomic>
@@ -235,121 +236,30 @@ class VisualObjects final {
     struct MorphDesc;
     struct MorphData;
 
-    // A morph anim fades in from timeStart and out until timeUntil, at the speeds of its mesh (the original
-    // engine's blend in/out: a face comes and goes in about a second); one face replacing another on the
-    // same layer fades in while the other fades out
-    struct MorphAnim {
-      size_t   id        = 0;
-      uint64_t timeStart = 0;
-      uint64_t timeUntil = 0;
-      float    intensity = 0;
-      bool     manual    = false;  // frames set by the owner (setMMShape) instead of played in time
-      uint32_t frame0    = 0;
-      uint32_t frame1    = 0;
-      float    alpha     = 0;
-      };
+    using MorphAnim         = VisualObjectsLayout::MorphAnim;
+    using MorphState        = VisualObjectsLayout::MorphState;
+    using DeformState       = VisualObjectsLayout::DeformState;
+    using LevelBandState    = VisualObjectsLayout::LevelBandState;
+    using TextureOwnerState = VisualObjectsLayout::TextureOwnerState;
+    using ColdPools         = VisualObjectsLayout::ColdPools;
+    using Object            = VisualObjectsLayout::Object;
+    static constexpr uint8_t  NoLevels        = VisualObjectsLayout::kNoLevels;
+    static constexpr uint32_t InvalidSideSlot = VisualObjectsLayout::kInvalidSideSlot;
 
-    static constexpr uint8_t NoLevels = 0xFF;
-
-    struct Object {
-      bool     isEmpty() const { return cmdId==uint16_t(-1); }
-
-      Tempest::Matrix4x4  pos;
-      InstanceStorage::Id objInstance;
-      InstanceStorage::Id objMorphAnim;
-      InstanceStorage::Id objDeform;
-      uint32_t            deformCount = 0;
-      uint32_t            deformFirst = 0;  // the packed vertex objDeform starts at
-      uint32_t            wrinkleBits = 0;  // packed 4x7-bit wrinkle weights (SkinWrinkle::packWeights)
-
-      DrawCommands::Type  type      = DrawCommands::Type::Landscape;
-      uint32_t            iboOff    = 0;
-      uint32_t            iboLen    = 0;
-      uint32_t            animPtr   = 0;
-      uint32_t            rootSlope = 0;
-      DrawBuckets::Id     bucketId;
-      uint16_t            cmdId     = uint16_t(-1);
-      uint16_t            impostorShadowCmd = uint16_t(-1);
-      uint16_t            pagedMainCmdId    = uint16_t(-1);
-      uint32_t            pagedInstanceId   = uint32_t(-1);
-      uint32_t            pagedPayloadReserve = 0;
-      uint32_t            clusterId = 0;
-      uint32_t            clusterCount = 1;
-      uint64_t            timeShift = 0;
-
-      Material::AlphaFunc alpha = Material::Solid;
-      MorphAnim           morphAnim[MaxMorphLayers];
-      asset::AnimationType wind        = asset::AnimationType::NONE;
-      float               windIntensity = 0;
-      float               fatness       = 0;
-      uint32_t            strandMeshlets = 0;    // strands: the first meshlets of the list that are drawn now; 0: not strands
-      float               strandWider    = 1;    // ...and how much wider each strand is for the ones left out
-      uint8_t             strandLevel    = 0;    // ...the level: 2^(-level/8) of the list
-      bool                tree           = false; // a tree in the wind: its sphere follows the wind's fade
-      uint16_t            treeFade       = 0;     // ...the fade its sphere is grown by now (preFrameUpdateTrees)
-      // the fade's interval cache (foliagefadeinterval.h): the distance range where treeFade holds and the pixel scale
-      // it was derived with; empty when its size has changed. treeEntry: its place in treeEntries
-      float               fadePx         = -1;
-      float               fadeLo         = 0;
-      float               fadeHi         = 0;
-      uint32_t            treeEntry      = 0;
-      uint8_t             levelSub       = NoLevels; // its submesh of a mesh with levels of detail (meshlevels.h)
-      MeshLevels::Selection level;                // ...the stage selected for this instance, 0 the mesh itself
-      uint8_t             shadowLevel    = 0;
-      uint8_t             shadowProbeLevel = 0;
-      // A tree with a bough hierarchy (treelevelband.h): the second cluster, its instance and command for the coarser
-      // side of a level band, the meshlets reserved for it, and the band word of the object's own instance
-      uint32_t            bandCluster    = uint32_t(-1);
-      InstanceStorage::Id bandInstance;
-      uint16_t            bandCmd        = uint16_t(-1);
-      uint32_t            bandReserve    = 0;
-      uint32_t            bandWord       = 0;
-      // the level selection cache (preFrameUpdateLevels): the scene key and transform stamp of the last full
-      // selection, the deform count it was computed with, the heights the band replay takes, and the squared
-      // distance interval mirror (meshlevelinterval.h); levelEntry: its place in levelEntries;
-      // posStamp grows at setObjMatrix/setAsGhost
-      uint32_t            posStamp       = 0;
-      uint32_t            levelEntry     = 0;
-      uint64_t            lodKey         = 0;
-      uint32_t            lodDeform      = 0;
-      float               lodHeight      = 0;
-      float               lodShadowHeight = 0;
-      float               lodLoSq        = 1.f;
-      float               lodHiSq        = 0.f;
-      bool                clusterLod     = false;
-      bool                isGhost       = false;
-      bool                visible       = true;
-      bool                retained      = false;
-      bool                vsmDynamic    = false;
-      ResourceTypes::TextureCategory textureCategory = ResourceTypes::TextureCategory::Dynamic;
-      bool                textureDemand = false;
-      bool                textureChunkRegistered = false;
-      bool                textureChunkedLandscape = false;
-      bool                textureWorldOwner = false;
-      ResourceTypes::TextureNeed textureNeed;
-      // Measured on screen (texeldensity.h): a static mesh's submesh in mesh space, a landscape package's material in
-      // the world. textureTexel: in the world, where a static one was last placed (textureAnchor, its position).
-      bool                textureMeasured = false;
-      bool                texturePlaced = false;
-      bool                textureScheduled = false;
-      uint32_t            textureSlot = 0;  // position in the registered chunk's dense id list
-      uint64_t            textureStamp = 0;     // of its entry in textureScreen
-      TexelDensity        textureLocal;
-      TexelDensity        textureTexel;
-      // An owner placed by a position (textureWorldOwner): a sphere of this radius around texturePosition, centimetres;
-      // -1 for bounds from textureTexel.
-      float               textureRadius = -1;
-      float               textureScale  = 1;   // the scale of pos it was placed with
-      // How far it may move from texturePosition without calling back (setTextureOwner), centimetres: set only by its
-      // own calls; its evaluations measure to the sphere grown by it.
-      float               textureReach  = 0;
-      Tempest::Vec3       textureAnchor;
-      float               textureAxes[3][3] = {};  // the axes of pos it was placed with
-      Tempest::Vec3       texturePosition;
-      std::pair<int32_t,int32_t> textureChunk;
-      uint32_t            rtSlot  = RtScene::NoSlot;  // its slot of the ray scene
-      bool                rtDirty = false;            // in rtDirty: the slot takes the state at the next frame
-      };
+    MorphState*        tryMorphState(Object& obj)             { return coldPools.morph.tryGet(obj.morphSlot); }
+    const MorphState*  tryMorphState(const Object& obj) const { return coldPools.morph.tryGet(obj.morphSlot); }
+    MorphState&        ensureMorphState(Object& obj);
+    void               freeMorphState(Object& obj)            { coldPools.morph.free(obj.morphSlot); }
+    DeformState*       tryDeformState(Object& obj)            { return coldPools.deform.tryGet(obj.deformSlot); }
+    const DeformState* tryDeformState(const Object& obj) const { return coldPools.deform.tryGet(obj.deformSlot); }
+    void               freeDeformState(Object& obj)           { coldPools.deform.free(obj.deformSlot); }
+    LevelBandState*       tryBandState(Object& obj)           { return coldPools.levelBand.tryGet(obj.bandSlot); }
+    const LevelBandState* tryBandState(const Object& obj) const { return coldPools.levelBand.tryGet(obj.bandSlot); }
+    TextureOwnerState*       tryTextureState(Object& obj)             { return coldPools.texture.tryGet(obj.textureStateSlot); }
+    const TextureOwnerState* tryTextureState(const Object& obj) const { return coldPools.texture.tryGet(obj.textureStateSlot); }
+    TextureOwnerState&       ensureTextureState(Object& obj, const TexelDensity* prevLocal = nullptr);
+    void                     initTextureLocal(const Object& obj, TextureOwnerState& tex);
+    void                     freeTextureState(Object& obj) { coldPools.texture.free(obj.textureStateSlot); }
 
     void     preFrameUpdateWind();
     void     preFrameUpdateMorph();
@@ -379,7 +289,7 @@ class VisualObjects final {
     friend class Landscape;
     void     landscapeDemand(std::span<const Item> blocks, bool add);
     struct TextureBatch;
-    void     updateTextureDemand(size_t id, TextureBatch* batch=nullptr);
+    void     updateTextureDemand(size_t id, TextureBatch* batch=nullptr, const TexelDensity* prevLocal=nullptr);
     uint64_t textureBatchOwners=0, textureBatchGroups=0, textureBatchFlushes=0;
     void     setTextureDemand(Object& object, bool active);
     void     updateTextureFocus();
@@ -392,7 +302,7 @@ class VisualObjects final {
     // An owner placed by a position: measured to its sphere grown by its reach
     TextureScreenDemand::Result evaluateTexture(const Object& object) const;
     // the distance class it registered with its exponent, NoClass before it had one
-    static uint32_t textureClass(const Object& object);
+    uint32_t textureClass(const Object& object) const;
     // The reach of an owner placed by a position at its own evaluation (setTextureOwner); `moved`: it was registered
     // there already and moved past its previous reach
     float    textureAllowance(const Object& object, bool moved) const;
@@ -409,7 +319,7 @@ class VisualObjects final {
     void     setMMShape (size_t i, std::string_view animName, uint32_t frame0, uint32_t frame1, float alpha, float intensity);
     float    morphWeight(Object& obj, const MorphAnim& a);
     float    morphWeight(size_t i, std::string_view animName);
-    auto     morphSlot  (Object& obj) -> MorphAnim&;
+    auto     morphSlot  (Object& obj, MorphState& ms) -> MorphAnim&;
     void     setAsGhost(size_t i, bool g);
 
     void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr, bool skipClusterPos = false);
@@ -457,6 +367,9 @@ class VisualObjects final {
       void trim();
       };
     ObjectSlots                objects;
+    // Declared after instanceMem and bucketsMem so ~VisualObjects() releases cold side-pool
+    // InstanceStorage::Id handles before instanceMem is destroyed.
+    ColdPools                  coldPools;
     std::unordered_set<size_t> objectsWind;
     std::vector<WindEntry>     windEntries; // dense sorted cache of objectsWind + precomputed world bounds
     bool                       windEntriesDirty = true;
@@ -583,5 +496,6 @@ class VisualObjects final {
     std::vector<size_t>        rtLandscapeDirty, rtLandscapeDirtyFrame;
 
     friend class Item;
+    friend struct VisualObjectsContractAccess;
   };
 

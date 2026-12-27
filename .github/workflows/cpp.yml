@@ -294,6 +294,7 @@ jobs:
             gothic-npccontactgrid-contract \
             gothic-melee-shadow-contract \
             gothic-collisionbody-lazy-contract \
+            gothic-visualobject-layout-contract \
             gothic-worldcollision-chunks-contract \
             -- -k 0
 
@@ -435,6 +436,7 @@ jobs:
             gothic-npccontactgrid-contract
             gothic-melee-shadow-contract
             gothic-collisionbody-lazy-contract
+            gothic-visualobject-layout-contract
           )
           failed=0
           run_contract() {
