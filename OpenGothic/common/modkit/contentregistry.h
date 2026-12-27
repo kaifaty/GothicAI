@@ -172,6 +172,8 @@ class ContentRegistry final {
     std::vector<const ItemArchetype*> mapPresetItems() const;
     bool isItemDisabled(uint32_t runtimeId) const;
     bool isItemDisabled(std::string_view idOrSymbol) const;
+    bool hasRemovedItems() const noexcept { return !removedItemIds.empty() || hasRemovedItemPatch; }
+    bool hasDisabledItems() const noexcept { return frozen ? frozenHasDisabledItem : !itemsById.empty(); }
 
     const RecipeDef* findRecipe(std::string_view canonicalId) const;
     std::vector<const RecipeDef*> recipesForStation(std::string_view stationScheme) const;
@@ -362,7 +364,8 @@ class ContentRegistry final {
 
     std::map<std::string, ItemArchetype,   std::less<>> itemsById;
     std::unordered_map<uint32_t, const ItemArchetype*>  itemByRuntime;
-    std::unordered_set<std::string>                     removedItemIds;
+    std::unordered_set<std::string, TransparentStringHash, std::equal_to<>> removedItemIds;
+    bool                                                                    hasRemovedItemPatch = false;
     std::map<std::string, RecipeDef,       std::less<>> recipesById;
     std::map<std::string, QuestDef,        std::less<>> questsById;
     std::map<std::string, DialogDef,       std::less<>> dialogsById;
@@ -405,6 +408,13 @@ class ContentRegistry final {
     std::unordered_map<std::string, std::vector<size_t>, TransparentStringHash, std::equal_to<>> patchHistoryByTarget;
 
     // Immutable post-freeze query indices (populated in freeze(), cleared in clear()).
+    template<typename T>
+    using FrozenLookupMap = std::unordered_map<std::string, const T*, TransparentStringHash, std::equal_to<>>;
+    FrozenLookupMap<ItemArchetype>    frozenItemByLowerKey;
+    FrozenLookupMap<NpcArchetypeDef>  frozenNpcByLowerKey;
+    FrozenLookupMap<SpellDef>         frozenSpellByLowerKey;
+    bool                              frozenHasDisabledItem = false;
+
     template<typename T>
     using FrozenIndex = std::unordered_map<std::string, std::vector<const T*>, TransparentStringHash, std::equal_to<>>;
     FrozenIndex<ItemArchetype>        frozenHotkeyItems;

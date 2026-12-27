@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -16,6 +17,47 @@
 #include <vector>
 
 namespace modkit::detail {
+
+struct LowerKeyScratch final {
+  static constexpr size_t StackCapacity = 192;
+  char        stack[StackCapacity];
+  std::string heap;
+
+  std::string_view format(std::string_view part) {
+    const size_t needed = part.size();
+    char* dst = needed <= StackCapacity ? stack : (heap.resize(needed), heap.data());
+    for(size_t i = 0; i < needed; ++i)
+      dst[i] = GothicText::asciiLower(part[i]);
+    return std::string_view(dst, needed);
+    }
+
+  std::string_view formatPrefixed(std::string_view prefix, std::string_view suffix) {
+    const size_t needed = prefix.size() + 1u + suffix.size();
+    char* dst = needed <= StackCapacity ? stack : (heap.resize(needed), heap.data());
+    for(size_t i = 0; i < prefix.size(); ++i)
+      dst[i] = GothicText::asciiLower(prefix[i]);
+    dst[prefix.size()] = ':';
+    char* sDst = dst + prefix.size() + 1u;
+    for(size_t i = 0; i < suffix.size(); ++i)
+      sDst[i] = GothicText::asciiLower(suffix[i]);
+    return std::string_view(dst, needed);
+    }
+
+  std::string_view formatTwoPartPrefixed(std::string_view prefixWithColonLower,
+                                         std::string_view midLower,
+                                         std::string_view suffix) {
+    const size_t needed = prefixWithColonLower.size() + midLower.size() + suffix.size();
+    char* dst = needed <= StackCapacity ? stack : (heap.resize(needed), heap.data());
+    if(!prefixWithColonLower.empty())
+      std::memcpy(dst, prefixWithColonLower.data(), prefixWithColonLower.size());
+    if(!midLower.empty())
+      std::memcpy(dst + prefixWithColonLower.size(), midLower.data(), midLower.size());
+    char* sDst = dst + prefixWithColonLower.size() + midLower.size();
+    for(size_t i = 0; i < suffix.size(); ++i)
+      sDst[i] = GothicText::asciiLower(suffix[i]);
+    return std::string_view(dst, needed);
+    }
+  };
 
 bool readProtectedAnimals(const rapidjson::Value& animals, CrimeRulesDef::ProtectedAnimals& dst, std::string& error);
 

@@ -1009,6 +1009,311 @@ void testAdversarialBoundaryProbes() {
   std::cout << "PASS: Adversarial boundary probes (paths, indices, cross-domain, cycles, alias conflicts, remove/disable, malformed npc_registry_map, string_view stability)\n";
   }
 
+void testFrozenLookupParityAndReload() {
+  using namespace modkit;
+
+  const std::string longNs(64u, 'a');
+  const std::string longItemId      = longNs + ":" + std::string(128u, 'b');
+  const std::string longItemMixed   = longNs + ":" + std::string(128u, 'B');
+  const std::string longNpcId       = longNs + ":" + std::string(128u, 'n');
+  const std::string longNpcMixed    = longNs + ":" + std::string(128u, 'N');
+  const std::string longSpellId     = longNs + ":" + std::string(128u, 's');
+  const std::string longSpellMixed  = longNs + ":" + std::string(128u, 'S');
+  const std::string longUnknown     = std::string(256u, 'x');
+  const std::string longSplUnknown  = "SPL_" + std::string(220u, 'z');
+
+  auto populate = [&](ContentRegistry& reg, bool includeReloadedExtras) {
+    std::string err;
+    std::vector<std::string> warnings;
+
+    auto mkItem = [](const char* name, int32_t val) {
+      ItemRecord r{};
+      r.name      = name;
+      r.main_flag = int32_t(ITM_CAT_NONE);
+      r.value     = val;
+      return r;
+      };
+
+    CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, mkItem("Gold", 1), err));
+    CHECK(reg.registerStockItem("gothic:itmi_legacy", 11u, mkItem("Legacy", 2), err));
+    CHECK(reg.registerStockItem("base_gothic:itmi_disabled", 12u, mkItem("Disabled", 3), err));
+    CHECK(reg.registerStockItem("base_gothic:itmi_removed", 13u, mkItem("Removed", 4), err));
+    CHECK(reg.registerStockItem("gothic:itmi_removed_legacy", 14u, mkItem("RemovedLegacy", 5), err));
+
+    if(includeReloadedExtras) {
+      ItemArchetype extraItem;
+      extraItem.id       = "custom_mod:reloaded_gem";
+      extraItem.ownerMod = "custom_mod";
+      extraItem.record   = mkItem("Reloaded Gem", 88);
+      CHECK(reg.registerItem(std::move(extraItem), err));
+      }
+    {
+      ItemArchetype modItem;
+      modItem.id       = "custom_mod:relic";
+      modItem.ownerMod = "custom_mod";
+      modItem.record   = mkItem("Mod Relic", 40);
+      CHECK(reg.registerItem(std::move(modItem), err));
+    }
+    {
+      ItemArchetype gameItem;
+      gameItem.id       = "custom_game:token";
+      gameItem.ownerMod = "custom_game";
+      gameItem.record   = mkItem("Game Token", 15);
+      CHECK(reg.registerItem(std::move(gameItem), err));
+    }
+    {
+      ItemArchetype longItem;
+      longItem.id       = longItemId;
+      longItem.ownerMod = longNs;
+      longItem.record   = mkItem("Long Item", 99);
+      CHECK(reg.registerItem(std::move(longItem), err));
+    }
+
+    auto mkNpc = [](std::string id, std::string name) {
+      NpcArchetypeDef npc{};
+      npc.id    = std::move(id);
+      npc.name  = std::move(name);
+      npc.guild = 1;
+      return npc;
+      };
+    CHECK(reg.registerStockNpc("base_gothic:vlk_413_bosper", 413u, mkNpc("base_gothic:vlk_413_bosper", "Bosper"), err));
+    CHECK(reg.registerStockNpc("gothic:vlk_legacy", 414u, mkNpc("gothic:vlk_legacy", "LegacyNpc"), err));
+    CHECK(reg.registerStockNpc("base_gothic:vlk_disabled", 415u, mkNpc("base_gothic:vlk_disabled", "DisabledNpc"), err));
+    if(includeReloadedExtras)
+      CHECK(reg.registerNpc(mkNpc("custom_mod:reloaded_npc", "ReloadedNpc"), err));
+    CHECK(reg.registerNpc(mkNpc("custom_mod:scout", "Scout"), err));
+    CHECK(reg.registerNpc(mkNpc("custom_game:warden", "Warden"), err));
+    CHECK(reg.registerNpc(mkNpc(longNpcId, "LongNpc"), err));
+
+    auto mkSpell = [](std::string id, std::string name, int32_t mana) {
+      SpellDef sp{};
+      sp.id       = std::move(id);
+      sp.name     = std::move(name);
+      sp.costMana = mana;
+      return sp;
+      };
+    CHECK(reg.registerStockSpell("base_gothic:spell_firebolt", 1, mkSpell("base_gothic:spell_firebolt", "Firebolt", 5), err));
+    CHECK(reg.registerStockSpell("base_gothic:spl_icebolt", 2, mkSpell("base_gothic:spl_icebolt", "Icebolt", 6), err));
+    CHECK(reg.registerStockSpell("gothic:spell_legacy", 3, mkSpell("gothic:spell_legacy", "LegacySpell", 7), err));
+    CHECK(reg.registerStockSpell("base_gothic:direct_spell", 4, mkSpell("base_gothic:direct_spell", "DirectSpell", 8), err));
+    CHECK(reg.registerStockSpell("base_gothic:spell_spl_echo", 5, mkSpell("base_gothic:spell_spl_echo", "EchoSpell", 9), err));
+    CHECK(reg.registerStockSpell("base_gothic:spell_disabled", 6, mkSpell("base_gothic:spell_disabled", "DisabledSpell", 10), err));
+    if(includeReloadedExtras)
+      CHECK(reg.registerSpell(mkSpell("custom_mod:reloaded_spell", "ReloadedSpell", 9), err));
+    CHECK(reg.registerSpell(mkSpell("custom_mod:spark", "Spark", 4), err));
+    CHECK(reg.registerSpell(mkSpell(longSpellId, "LongSpell", 12), err));
+
+    CHECK(!reg.hasRemovedItems());
+    CHECK(reg.applyPatchesJson("parity_patch", R"({
+      "patches": [
+        { "domain": "items",  "target": "base_gothic:itmi_disabled",  "op": "disable" },
+        { "domain": "items",  "target": "base_gothic:itmi_removed",   "op": "remove"  },
+        { "domain": "items",  "target": "gothic:itmi_removed_legacy", "op": "remove"  },
+        { "domain": "npcs",   "target": "base_gothic:vlk_disabled",   "op": "disable" },
+        { "domain": "spells", "target": "base_gothic:spell_disabled", "op": "disable" }
+      ]
+    })", warnings, err));
+    CHECK(err.empty());
+    CHECK(reg.hasRemovedItems());
+    };
+
+  struct ProbeSnapshot final {
+    std::string ns;
+    std::string query;
+    bool        itemDisabled = false;
+    std::string itemId;
+    bool        itemArchDisabled = false;
+    std::string npcId;
+    bool        npcDisabled = false;
+    std::string spellId;
+    bool        spellDisabled = false;
+    };
+
+  const std::vector<std::string> namespaces = {"", "gothic", "custom_game"};
+  const std::vector<std::string> queries = {
+    "base_gothic:itmi_gold",
+    "GOTHIC:ITMI_GOLD",
+    "itmi_gold",
+    "ITMI_GOLD",
+    "gothic:itmi_legacy",
+    "BASE_GOTHIC:ITMI_LEGACY",
+    "ITMI_LEGACY",
+    "custom_mod:relic",
+    "Custom_Mod:Relic",
+    "custom_game:token",
+    "TOKEN",
+    "base_gothic:itmi_disabled",
+    "GOTHIC:ITMI_DISABLED",
+    "ITMI_DISABLED",
+    "base_gothic:itmi_removed",
+    "gothic:itmi_removed",
+    "GOTHIC:ITMI_REMOVED",
+    "ITMI_REMOVED",
+    "gothic:itmi_removed_legacy",
+    "BASE_GOTHIC:ITMI_REMOVED_LEGACY",
+    "itmi_removed_legacy",
+    "unknown_item",
+    "custom_mod:unknown",
+    "base_gothic:vlk_413_bosper",
+    "GOTHIC:VLK_413_BOSPER",
+    "VLK_413_Bosper",
+    "gothic:vlk_legacy",
+    "BASE_GOTHIC:VLK_LEGACY",
+    "vlk_legacy",
+    "custom_mod:scout",
+    "CUSTOM_MOD:SCOUT",
+    "custom_game:warden",
+    "VLK_DISABLED",
+    "GOTHIC:VLK_DISABLED",
+    "SPL_Firebolt",
+    "spl_firebolt",
+    "FIREBOLT",
+    "gothic:spell_firebolt",
+    "SPL_ICEBOLT",
+    "GOTHIC:SPL_ICEBOLT",
+    "SPL_LEGACY",
+    "BASE_GOTHIC:SPELL_LEGACY",
+    "DIRECT_SPELL",
+    "GOTHIC:DIRECT_SPELL",
+    "spl_spl_echo",
+    "SPL_DISABLED",
+    "custom_mod:spark",
+    "CUSTOM_MOD:SPARK",
+    "SPL_UNKNOWN",
+    longItemId,
+    longItemMixed,
+    longNpcId,
+    longNpcMixed,
+    longSpellId,
+    longSpellMixed,
+    longUnknown,
+    longSplUnknown,
+    };
+
+  auto captureSnapshots = [&](ContentRegistry& reg) -> std::vector<ProbeSnapshot> {
+    std::vector<ProbeSnapshot> out;
+    out.reserve(namespaces.size() * queries.size());
+    for(const std::string& ns : namespaces) {
+      reg.setActiveGameId(ns);
+      for(const std::string& q : queries) {
+        ProbeSnapshot snap;
+        snap.ns           = ns;
+        snap.query        = q;
+        snap.itemDisabled = reg.isItemDisabled(q);
+        if(const auto* it = reg.findItemBySymbolOrId(q)) {
+          snap.itemId           = it->id;
+          snap.itemArchDisabled = it->disabled;
+          }
+        if(const auto* npc = reg.findNpcBySymbolOrId(q)) {
+          snap.npcId       = npc->id;
+          snap.npcDisabled = npc->disabled;
+          }
+        if(const auto* sp = reg.findSpellBySymbolOrId(q)) {
+          snap.spellId       = sp->id;
+          snap.spellDisabled = sp->disabled;
+          }
+        out.push_back(std::move(snap));
+        }
+      }
+    reg.setActiveGameId("");
+    return out;
+    };
+
+  auto assertSnapshotsEqual = [](const std::vector<ProbeSnapshot>& expected,
+                                 const std::vector<ProbeSnapshot>& actual) {
+    CHECK(expected.size() == actual.size());
+    for(size_t i = 0; i < std::min(expected.size(), actual.size()); ++i) {
+      const auto& e = expected[i];
+      const auto& a = actual[i];
+      CHECK(e.ns == a.ns);
+      CHECK(e.query == a.query);
+      CHECK(e.itemDisabled == a.itemDisabled);
+      CHECK(e.itemId == a.itemId);
+      CHECK(e.itemArchDisabled == a.itemArchDisabled);
+      CHECK(e.npcId == a.npcId);
+      CHECK(e.npcDisabled == a.npcDisabled);
+      CHECK(e.spellId == a.spellId);
+      CHECK(e.spellDisabled == a.spellDisabled);
+      }
+    };
+
+  ContentRegistry reg;
+  populate(reg, false);
+  CHECK(!reg.isFrozen());
+  CHECK(reg.hasRemovedItems());
+  const std::vector<ProbeSnapshot> unfrozenSnapshots = captureSnapshots(reg);
+
+  // Sanity-check key expectations on captured unfrozen snapshots (removed, disabled, alias, custom_game, oversized).
+  {
+    reg.setActiveGameId("");
+    CHECK(!reg.isItemDisabled("GOTHIC:ITMI_GOLD"));
+    CHECK(reg.isItemDisabled("ITMI_DISABLED"));
+    CHECK(reg.isItemDisabled("GOTHIC:ITMI_REMOVED"));
+    CHECK(reg.isItemDisabled("BASE_GOTHIC:ITMI_REMOVED_LEGACY"));
+    CHECK(reg.findItemBySymbolOrId("itmi_removed") == nullptr);
+    CHECK(reg.findItemBySymbolOrId(longItemMixed) != nullptr);
+    CHECK(reg.findNpcBySymbolOrId(longNpcMixed) != nullptr);
+    CHECK(reg.findSpellBySymbolOrId(longSpellMixed) != nullptr);
+    reg.setActiveGameId("custom_game");
+    CHECK(reg.findItemBySymbolOrId("TOKEN") != nullptr);
+    CHECK(reg.findItemBySymbolOrId("itmi_gold") == nullptr);
+    CHECK(!reg.isItemDisabled("itmi_removed"));
+    reg.setActiveGameId("");
+  }
+
+  std::string err;
+  CHECK(reg.freeze(err) && err.empty());
+  CHECK(reg.isFrozen());
+  CHECK(reg.hasRemovedItems());
+  CHECK(reg.hasDisabledItems());
+
+  const std::vector<ProbeSnapshot> frozenSnapshots = captureSnapshots(reg);
+  assertSnapshotsEqual(unfrozenSnapshots, frozenSnapshots);
+
+  // Verify reloadDataPreservingRuntimeIds() preserves hasRemovedItems(), hasDisabledItems(), runtimeIds, and lookup parity.
+  const auto prevRelicId = reg.runtimeIdOfItem("custom_mod:relic");
+  const auto prevScoutId = reg.runtimeIdOfNpc("custom_mod:scout");
+  const auto* prevSpark  = reg.findSpellBySymbolOrId("custom_mod:spark");
+  CHECK(prevRelicId.has_value() && prevScoutId.has_value() && prevSpark != nullptr);
+  const int32_t prevSparkId = prevSpark ? prevSpark->runtimeId : 0;
+
+  {
+    ContentRegistry staged;
+    populate(staged, true);
+    CHECK(staged.freeze(err) && err.empty());
+
+    DataReloadResult reloadOut;
+    CHECK(reg.reloadDataPreservingRuntimeIds(std::move(staged), reloadOut));
+    CHECK(reloadOut.ok);
+    CHECK(reg.isFrozen());
+    CHECK(reg.hasRemovedItems());
+    CHECK(reg.hasDisabledItems());
+    CHECK(reg.runtimeIdOfItem("custom_mod:relic") == prevRelicId);
+    CHECK(reg.runtimeIdOfNpc("custom_mod:scout") == prevScoutId);
+    const auto* reloadedSpark = reg.findSpellBySymbolOrId("CUSTOM_MOD:SPARK");
+    CHECK(reloadedSpark != nullptr && reloadedSpark->runtimeId == prevSparkId);
+
+    const std::vector<ProbeSnapshot> reloadedSnapshots = captureSnapshots(reg);
+    assertSnapshotsEqual(unfrozenSnapshots, reloadedSnapshots);
+
+    CHECK(reg.findItemBySymbolOrId("CUSTOM_MOD:RELOADED_GEM") == reg.findItem("custom_mod:reloaded_gem"));
+    CHECK(reg.findNpcBySymbolOrId("CUSTOM_MOD:RELOADED_NPC") == reg.findNpc("custom_mod:reloaded_npc"));
+    CHECK(reg.findSpellBySymbolOrId("CUSTOM_MOD:RELOADED_SPELL") == reg.findSpell("custom_mod:reloaded_spell"));
+  }
+
+  // Verify clear() resets frozen, removed, and disabled flags as well as lookup tables.
+  reg.clear();
+  CHECK(!reg.isFrozen());
+  CHECK(!reg.hasRemovedItems());
+  CHECK(!reg.hasDisabledItems());
+  CHECK(!reg.isItemDisabled("base_gothic:itmi_removed"));
+  CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_gold") == nullptr);
+  CHECK(reg.findNpcBySymbolOrId("VLK_413_BOSPER") == nullptr);
+  CHECK(reg.findSpellBySymbolOrId("SPL_FIREBOLT") == nullptr);
+
+  std::cout << "PASS: Frozen vs unfrozen lookup parity, activeGameNamespace(), oversized keys, clear(), and reloadDataPreservingRuntimeIds()\n";
+  }
+
 void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRoot, const fs::path& g2Arg) {
   fs::path gothicDir = g2Arg;
   if(fs::is_regular_file(g2Arg / "base.json")) {
@@ -1763,6 +2068,7 @@ int main(int argc, char** argv) {
       testCanonicalAliasingAndSaveCompare();
       testAll17DomainsPatchesAndModHub(repoRoot, tmpRoot);
       testAdversarialBoundaryProbes();
+      testFrozenLookupParityAndReload();
       testCodexReviewRegressions(tmpRoot);
       }
     if(!g2Path.empty()) {
