@@ -89,6 +89,10 @@ class Probe final : public BenchHooks {
     BenchNpcTick beforeNpcTick(Npc& npc) override {
       return TestBench::beforeNpcTick(npc);
       }
+    bool ownsCombat(const Npc& npc) const override {
+      const auto& fight=testbench_detail::bench.npcCombatHandoff;
+      return fight.world && (fight.actors[0].npc==&npc || fight.actors[1].npc==&npc);
+      }
     bool tick(uint64_t dt, PlayerControl& player) override {
       return TestBench::tick(dt,player);
       }

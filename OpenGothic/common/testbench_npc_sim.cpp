@@ -342,10 +342,11 @@ void NpcCombatHandoff::hit(Npc& victim, Npc& by, int32_t loss, std::string_view 
     const bool melee = mode==Mode::Melee;
     const bool magic = mode==Mode::Magic;
     if(&by!=shooter.npc || kind!=(magic ? "spell" : melee ? "melee" : "ranged") || !nativeOwns(phase) ||
-       (magic && (i!=1 || victim.lastHitSpellId()!=spell || shooter.nativeHits>=shooter.nativeShots ||
-                  (phase==Phase::NativeDrain && (shooter.id!=drainingActor || nativeDrainHits!=0)))) ||
+       (phase==Phase::NativeDrain && (shooter.id!=drainingActor || nativeDrainHits!=0)) ||
+       (!melee && shooter.nativeHits>=shooter.nativeShots) ||
+       (magic && (i!=1 || victim.lastHitSpellId()!=spell)) ||
        (melee && (shooter.activeSwing==0 || shooter.activeSwing==shooter.lastHitSwing ||
-                  (phase==Phase::NativeDrain && (shooter.id!=drainingActor || shooter.activeSwing!=drainingSwing))))) {
+                  (phase==Phase::NativeDrain && shooter.activeSwing!=drainingSwing)))) {
       invalidNativeHit = true;
       return;
       }
@@ -464,6 +465,14 @@ void tickNpcCombatHandoff(World& world) {
       needHandoff(a!=nullptr && !a->awaitingProjectile,"departure requires one caster with an active projectile");
       fight.drainingActor = a->id;
       fields = "\"draining_actor\":"+std::to_string(a->id)+",\"spell\":"+std::to_string(fight.spell)+",";
+      } else {
+      const bool first=world.hasActiveProjectileFrom(*fight.actors[0].npc);
+      const bool second=world.hasActiveProjectileFrom(*fight.actors[1].npc);
+      needHandoff(first!=second,"departure requires exactly one archer with an arrow in flight");
+      const auto& shooter=fight.actors[first ? 0 : 1];
+      needHandoff(shooter.nativeShots==shooter.nativeHits+1,"expected one outstanding arrow");
+      fight.drainingActor=shooter.id;
+      fields="\"draining_actor\":"+std::to_string(shooter.id)+",";
       }
     fight.phase = Phase::NativeDrain;
     event("npc_combat_handoff_native_drain",fields+fightLedger(fight));
@@ -480,6 +489,8 @@ void tickNpcCombatHandoff(World& world) {
       needHandoff(fight.nativeDrainHits==1,"the departing melee swing did not land exactly once");
     else if(fight.mode==Mode::Magic)
       needHandoff(fight.nativeDrainHits==1,"the departing spell did not land exactly once");
+    else
+      needHandoff(fight.nativeDrainHits==1,"the departing arrow did not land exactly once");
     startFarCombat(fight,now);
     }
   if(fight.phase==Phase::Society && !far) {
@@ -617,7 +628,7 @@ void npcCombatHandoffCommand(const std::vector<std::string>& a, World& world, Np
     }
   needHandoff(a.size()==2 && a[1]=="end" && fight.phase==Phase::Returned && fight.releases==fight.impacts &&
               !fight.actors[0].awaitingProjectile &&
-              (fight.mode==Mode::Melee || fight.pendingAtReturn>0) && (fight.mode==Mode::Ranged || fight.nativeDrainHits==1),
+              (fight.mode==Mode::Melee || fight.pendingAtReturn>0) && fight.nativeDrainHits==1,
               "expected a complete round trip");
   event("npc_combat_handoff_end",fightLedger(fight));
   fight.stop();

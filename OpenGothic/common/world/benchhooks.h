@@ -37,6 +37,7 @@ class BenchHooks : public BenchProbe {
     virtual bool takeRenderReset() = 0;
     virtual void beforeWorldTick(uint64_t dt) = 0;
     virtual BenchNpcTick beforeNpcTick(Npc& npc) = 0;
+    virtual bool ownsCombat(const Npc&) const { return false; }
     virtual bool tick(uint64_t dt, PlayerControl& player) = 0;
     virtual void sampleSocietyPose(World& world) = 0;
     virtual void sampleStreaming(const World& world) = 0;

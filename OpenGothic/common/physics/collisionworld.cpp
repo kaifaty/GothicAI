@@ -32,6 +32,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
+#include <Jolt/Physics/Collision/InternalEdgeRemovingCollector.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -245,6 +246,19 @@ uint32_t Physics::triangleData(const JPH::Shape& shape, JPH::SubShapeID subShape
 CollisionWorld::CollisionWorld(PhysicsHost* host):host(host) {
   Physics::initialize();
   impl = std::make_unique<Impl>();
+  // Jolt orders the dynamic body before static terrain. A sliding item needs
+  // the same internal edge filtering on a resident mesh as on a compound.
+  // Enabling it on the mesh itself also changes support for spinning fragments.
+  impl->system.SetSimCollideBodyVsBody([](const JPH::Body& a,const JPH::Body& b,JPH::Mat44Arg ta,JPH::Mat44Arg tb,
+                                          JPH::CollideShapeSettings& settings,JPH::CollideShapeCollector& hits,
+                                          const JPH::ShapeFilter& filter) {
+    if(a.GetObjectLayer()!=DynamicWorld::C_Item || b.GetObjectLayer()!=DynamicWorld::C_Landscape ||
+       !b.IsStatic() || b.GetShape()->GetSubType()!=JPH::EShapeSubType::Mesh)
+      return JPH::PhysicsSystem::sDefaultSimCollideBodyVsBody(a,b,ta,tb,settings,hits,filter);
+    settings.mActiveEdgeMode=JPH::EActiveEdgeMode::CollideWithAll;
+    JPH::InternalEdgeRemovingCollector::sCollideShapeVsShape(a.GetShape(),b.GetShape(),JPH::Vec3::sOne(),JPH::Vec3::sOne(),
+                                                            ta,tb,{},{},settings,hits,filter);
+    });
   impl->waterStep=[this](float seconds) { applyBuoyancyStep(seconds); };
   if(const auto* mode=std::getenv("OPENGOTHIC_MELEE_BENCH"); mode!=nullptr &&
      (std::string_view(mode)=="blade" || std::string_view(mode)=="blade-motors"))
@@ -860,6 +874,12 @@ void CollisionWorld::createBody(CollisionBody& body, const Tempest::Matrix4x4& m
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     settings.mLinearDamping = 0.f;
     settings.mAngularDamping = 0.f;
+    if(body.categoryId==DynamicWorld::C_Item && body.shape()->GetSubType()==JPH::EShapeSubType::ConvexHull) {
+      // Resolve the impact through stacked thin hulls before integrating
+      // their positions. Linear casts alone cannot stop a pile compressing.
+      settings.mNumVelocityStepsOverride=32;
+      settings.mAngularDamping=0.2f;
+      }
     if(body.categoryId==DynamicWorld::C_MovableVob) {
       settings.mLinearDamping = 0.1f;
       settings.mAngularDamping = 0.2f;

@@ -396,6 +396,7 @@ class DynamicWorld final {
       virtual Npc* origin() const { return nullptr; }
       virtual void onStop(){}
       virtual void onMove(){}
+      virtual void beforeTerrainChange(){}
       virtual void onCollide(asset::MaterialGroup matId){(void)matId;}
       virtual bool onCollide(Npc& other){(void)other; return true; }
       // Requests an attachment after a legacy world stop; never changes flight.
@@ -907,6 +908,7 @@ class DynamicWorld final {
     void movePlatform(BodyData& obj,const Tempest::Matrix4x4& pose);
     void restoreSupport(BodyData& obj);
     void bindGroup(BodyData& obj,std::string key,bool platform);
+    void prepareProjectilesForTerrainChange();
     void publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
     void resetDynamics();
     void refreshTerrainObstacles();

@@ -205,6 +205,8 @@ std::unique_ptr<DynamicWorld> TerrainQueries::createMoving(std::shared_ptr<const
   }
 
 void TerrainQueries::publishObjects(ChunkId lo,ChunkId hi,const std::function<void()>& commit) {
+  if(moving && !bootstrap)
+    scene->prepareProjectilesForTerrainChange();
   placements->publish(lo,hi,[&] { scene->publishDynamics(lo,hi,commit); });
   if(bootstrap && moving)
     releaseStartup();

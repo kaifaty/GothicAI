@@ -140,6 +140,12 @@ void DynamicWorld::enableStreaming() {
   stream=std::make_unique<Stream>(*this);
   }
 
+void DynamicWorld::prepareProjectilesForTerrainChange() {
+  for(auto& shot:bulletList->body)
+    if(shot.cb && !shot.worldStopped)
+      shot.cb->beforeTerrainChange();
+  }
+
 void DynamicWorld::publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit) {
   stream->publish(lo,hi,commit);
   }
