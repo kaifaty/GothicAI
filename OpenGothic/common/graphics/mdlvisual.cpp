@@ -133,14 +133,40 @@ void MdlVisual::setVisual(const Skeleton *v) {
     syncAttaches();
   }
 
+MdlVisual::AuxVisualState::AuxVisualState() = default;
+MdlVisual::AuxVisualState::~AuxVisualState() = default;
+
+MdlVisual::AuxVisualState& MdlVisual::ensureAux() {
+  if(!aux)
+    aux = std::make_unique<AuxVisualState>();
+  return *aux;
+  }
+
+void MdlVisual::pruneAuxIfUnused() {
+  if(!aux)
+    return;
+  const auto& a = *aux;
+  if(!a.ammunition.isEmpty() || !a.ammunition.bone.empty() || a.ammunition.boneId!=size_t(-1))
+    return;
+  if(!a.stateItm.isEmpty() || !a.stateItm.bone.empty() || a.stateItm.boneId!=size_t(-1))
+    return;
+  if(!a.item.empty() || !a.stuckArrows.empty() || !a.effects.empty())
+    return;
+  if(!a.muted.empty() || a.pfx || a.torch.view || !a.hnpcVisualName.empty() || a.hnpcVisual)
+    return;
+  if(!a.renderedPose.empty() || !a.renderedMask.empty())
+    return;
+  aux.reset();
+  }
+
 MdlVisual::GroomRigState& MdlVisual::ensureGroomRig() {
   if(!groomRig) {
     groomRig = std::make_unique<GroomRigState>();
-    if(bodyRig!=nullptr) {
-      for(auto& e:effects)
+    if(bodyRig!=nullptr && aux) {
+      for(auto& e:aux->effects)
         e.view.setMesh(&view,bodySkin());
-      if(hnpcVisual)
-        hnpcVisual->setMesh(&view,bodySkin());
+      if(aux->hnpcVisual)
+        aux->hnpcVisual->setMesh(&view,bodySkin());
       }
     }
   return *groomRig;
@@ -168,7 +194,7 @@ const Matrix4x4* MdlVisual::skinPalette(size_t& count) const {
     return nullptr;
     }
   count = skInst->boneCount();
-  return renderedPose.empty() ? skInst->transform() : renderedPose.data();
+  return (!aux || aux->renderedPose.empty()) ? skInst->transform() : aux->renderedPose.data();
   }
 
 const Skeleton* MdlVisual::skinSkeleton() const {
@@ -200,12 +226,12 @@ bool MdlVisual::bindBodyRig() {
     rig = nullptr;
     }
   const bool rigChanged = (rig != was);
-  if(rigChanged && was != nullptr) {
+  if(rigChanged && was != nullptr && aux) {
     // Detach effect emitters from groomRig->rigPalette before modifying or pruning GroomRigState.
-    for(auto& e:effects)
+    for(auto& e:aux->effects)
       e.view.setMesh(&view, nullptr);
-    if(hnpcVisual)
-      hnpcVisual->setMesh(&view, nullptr);
+    if(aux->hnpcVisual)
+      aux->hnpcVisual->setMesh(&view, nullptr);
     }
   if(rig!=nullptr) {
     if(groomRig) {
@@ -248,12 +274,12 @@ bool MdlVisual::bindBodyRig() {
     faceState->face.bindSkin(skinSkeleton(),bodyRig,head.boneId);
   if(!rigChanged)
     return false;
-  if(rig!=nullptr) {
+  if(rig!=nullptr && aux) {
     // the effects on the skin (burning, spells): the new body's emitter mesh and its bones
-    for(auto& e:effects)
+    for(auto& e:aux->effects)
       e.view.setMesh(&view,bodySkin());
-    if(hnpcVisual)
-      hnpcVisual->setMesh(&view,bodySkin());
+    if(aux->hnpcVisual)
+      aux->hnpcVisual->setMesh(&view,bodySkin());
     }
   return true;
   }
@@ -328,9 +354,11 @@ void MdlVisual::setVisualBody(WorldView& owner, MeshObjects::Mesh&& body) {
   addTextureOwner(view);
   bindBodyRig();
   pushBodyPose();
-  for(auto& slot:item) {
-    slot.view.restore(owner);
-    addTextureOwner(slot.view);
+  if(aux) {
+    for(auto& slot:aux->item) {
+      slot.view.restore(owner);
+      addTextureOwner(slot.view);
+      }
     }
   syncAttaches();
   }
@@ -340,8 +368,10 @@ void MdlVisual::clearVisualBody() {
   refreshBounds();
   bindBodyRig();  // no body, no rig: the effects on its skin let go of the palette
   attach.clear();
-  for(auto& slot:item)
-    slot.view.release();
+  if(aux) {
+    for(auto& slot:aux->item)
+      slot.view.release();
+    }
   clearQuiver();
   bodyDetached=true;
   }
@@ -350,8 +380,10 @@ size_t MdlVisual::bodyNodesCount() const {
   size_t count=view.nodesCount();
   for(const auto& slot:attach)
     count+=slot.view.nodesCount();
-  for(const auto& slot:item)
-    count+=slot.view.nodesCount();
+  if(aux) {
+    for(const auto& slot:aux->item)
+      count+=slot.view.nodesCount();
+    }
   return count;
   }
 
@@ -441,8 +473,8 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   view.setFatness(npc==nullptr ? 0 : npc->fatness());
   const bool rigChanged = bindBodyRig();
   pushBodyPose();
-  if(hnpcVisual)
-    hnpcVisual->setMesh(&view,bodySkin());
+  if(aux && aux->hnpcVisual)
+    aux->hnpcVisual->setMesh(&view,bodySkin());
   fitHitZones();
   updateHelmetHairVisibility();
   if(rigChanged)
@@ -595,19 +627,25 @@ float MdlVisual::setTextureOwner(const Vec3& position, bool spatial) {
   reach=std::min(reach,head.view.setTextureOwner(position,spatial));
   if(groomRig)
     reach=std::min(reach,groomRig->groom.view.setTextureOwner(position,spatial));
-  for(auto* slot:{&sword,&shield,&bow,&ammunition,&stateItm})
+  for(auto* slot:{&sword,&shield,&bow})
     if(slot->view)
       reach=std::min(reach,slot->view->setTextureOwner(position,spatial));
-  for(auto& slot:item)
-    reach=std::min(reach,slot.view.setTextureOwner(position,spatial));
   for(auto& slot:attach)
     reach=std::min(reach,slot.view.setTextureOwner(position,spatial));
-  for(auto& pin:stuckArrows)
-    reach=std::min(reach,pin.view.setTextureOwner(position,spatial));
   if(quiverState)
     reach=std::min(reach,quiverState->quiv.setTextureOwner(position,spatial));
-  if(torch.view)
-    reach=std::min(reach,torch.view->setTextureOwner(position,spatial));
+  if(aux) {
+    auto& a = *aux;
+    for(auto* slot:{&a.ammunition,&a.stateItm})
+      if(slot->view)
+        reach=std::min(reach,slot->view->setTextureOwner(position,spatial));
+    for(auto& slot:a.item)
+      reach=std::min(reach,slot.view.setTextureOwner(position,spatial));
+    for(auto& pin:a.stuckArrows)
+      reach=std::min(reach,pin.view.setTextureOwner(position,spatial));
+    if(a.torch.view)
+      reach=std::min(reach,a.torch.view->setTextureOwner(position,spatial));
+    }
   textureOwnerReach=reach;
   return reach;
   }
@@ -647,7 +685,7 @@ Vec3 MdlVisual::mapBone(const size_t boneId) const {
 
 Vec3 MdlVisual::mapWeaponBone() const {
   if(fgtMode==WeaponState::Bow || fgtMode==WeaponState::CBow)
-    return mapBone(ammunition.boneId);
+    return mapBone(aux ? aux->ammunition.boneId : size_t(-1));
   if(fgtMode==WeaponState::Mage && skeleton!=nullptr)
     return mapBone(rightHandBoneId);
   return {pos.at(3,0), pos.at(3,1), pos.at(3,2)};

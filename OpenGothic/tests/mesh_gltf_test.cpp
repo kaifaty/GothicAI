@@ -151,10 +151,10 @@ struct MeshGltfTest {
   static Pose& modelPose(ObjVisual& visual) { return visual.mdl.view->pose(); }
   static bool modelDrawable(const ObjVisual& visual) { return !visual.mdl.view->view.isEmpty(); }
   static Tempest::Matrix4x4 modelMatrix(const ObjVisual& visual) { return visual.mdl.view->view.node(0).position(); }
-  static bool modelSlotDrawable(const ObjVisual& visual) { return !visual.mdl.view->item.at(0).view.isEmpty(); }
-  static Tempest::Matrix4x4 modelSlotMatrix(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.view().node(0).position(); }
-  static const Tempest::Texture2d* modelSlotTexture(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.view().node(0).material().tex; }
-  static const ProtoMesh* modelSlotProto(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.protoMesh(); }
+  static bool modelSlotDrawable(const ObjVisual& visual) { return visual.mdl.view->aux && !visual.mdl.view->aux->item.empty() && !visual.mdl.view->aux->item.at(0).view.isEmpty(); }
+  static Tempest::Matrix4x4 modelSlotMatrix(const ObjVisual& visual) { return visual.mdl.view->aux->item.at(0).view.view().node(0).position(); }
+  static const Tempest::Texture2d* modelSlotTexture(const ObjVisual& visual) { return visual.mdl.view->aux->item.at(0).view.view().node(0).material().tex; }
+  static const ProtoMesh* modelSlotProto(const ObjVisual& visual) { return visual.mdl.view->aux->item.at(0).view.protoMesh(); }
   // a slot item with no item behind it (graphics/itemview)
   static ItemView slotItem(MeshObjects::Mesh&& mesh, int32_t material) {
     const auto* proto = mesh.protoMesh();

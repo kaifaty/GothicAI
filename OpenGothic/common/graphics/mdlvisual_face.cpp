@@ -414,8 +414,8 @@ void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bo
     {sword.view ? &sword.view->view() : nullptr,sword.bone},
     {shield.view ? &shield.view->view() : nullptr,shield.bone},
     {bowMesh,bow.bone},
-    {ammunition.view ? &ammunition.view->view() : nullptr,ammunition.bone},
-    {stateItm.view ? &stateItm.view->view() : nullptr,stateItm.bone},
+    {(aux && aux->ammunition.view) ? &aux->ammunition.view->view() : nullptr, aux ? aux->ammunition.bone : std::string_view{}},
+    {(aux && aux->stateItm.view) ? &aux->stateItm.view->view() : nullptr, aux ? aux->stateItm.bone : std::string_view{}},
     };
   for(auto& [view,at]:mesh) {
     if(view==nullptr || (at!=bone && !bone.empty()))

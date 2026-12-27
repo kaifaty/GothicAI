@@ -47,7 +47,7 @@ bool MdlVisual::stickArrow(ItemView&& arrow, size_t bone, const Matrix4x4& world
   double inverse[3][3];
   if(!validRenderFrame(animated) || !inverseBasis(animated,inverse))
     return false;
-  ArrowPin pin;
+  AuxVisualState::ArrowPin pin;
   pin.visual=visualName;
   pin.bone=bone;
   pin.local.identity();
@@ -67,9 +67,10 @@ bool MdlVisual::stickArrow(ItemView&& arrow, size_t bone, const Matrix4x4& world
   arrow.setObjMatrix(renderedBone(bone)*pin.local);
   addTextureOwner(arrow);
   pin.view=std::move(arrow);
-  if(stuckArrows.size()>=MaxStuckArrows)
-    stuckArrows.erase(stuckArrows.begin());
-  stuckArrows.push_back(std::move(pin));
+  auto& arrows = ensureAux().stuckArrows;
+  if(arrows.size()>=MaxStuckArrows)
+    arrows.erase(arrows.begin());
+  arrows.push_back(std::move(pin));
   return true;
   }
 
@@ -77,11 +78,15 @@ void MdlVisual::saveStuckArrows(Serialize& fout) const {
   fout.write(ArrowSaveMagic,ArrowSaveVersion);
   fout.write(skeleton!=nullptr ? skeleton->name() : std::string_view());
   uint32_t count=0;
-  for(const auto& pin:stuckArrows)
-    if(!pin.visual.empty() && skeleton!=nullptr && pin.bone<skeleton->nodes.size())
-      ++count;
+  if(aux) {
+    for(const auto& pin:aux->stuckArrows)
+      if(!pin.visual.empty() && skeleton!=nullptr && pin.bone<skeleton->nodes.size())
+        ++count;
+    }
   fout.write(count);
-  for(const auto& pin:stuckArrows) {
+  if(!aux)
+    return;
+  for(const auto& pin:aux->stuckArrows) {
     if(pin.visual.empty() || skeleton==nullptr || pin.bone>=skeleton->nodes.size())
       continue;
     fout.write(pin.visual,skeleton->nodes[pin.bone].name,pin.local);
@@ -106,10 +111,10 @@ bool MdlVisual::loadStuckArrows(Serialize& fin, World& world) {
     fin.read(count);
     if(count>MaxStuckArrows)
       return false;
-    std::vector<ArrowPin> loaded;
+    std::vector<AuxVisualState::ArrowPin> loaded;
     loaded.reserve(count);
     for(uint32_t i=0; i<count; ++i) {
-      ArrowPin pin;
+      AuxVisualState::ArrowPin pin;
       std::string boneName;
       if(!readArrowName(fin,pin.visual) || !readArrowName(fin,boneName))
         return false;
@@ -131,7 +136,8 @@ bool MdlVisual::loadStuckArrows(Serialize& fin, World& world) {
       pin.view.setObjMatrix(renderedBone(pin.bone)*pin.local);
       loaded.push_back(std::move(pin));
       }
-    stuckArrows=std::move(loaded);
+    if(!loaded.empty())
+      ensureAux().stuckArrows=std::move(loaded);
     return true;
     } catch(const std::exception&) {
     return false;
@@ -139,13 +145,20 @@ bool MdlVisual::loadStuckArrows(Serialize& fin, World& world) {
   }
 
 void MdlVisual::clearStuckArrows() {
-  stuckArrows.clear();
+  if(!aux || aux->stuckArrows.empty())
+    return;
+  aux->stuckArrows.clear();
+  pruneAuxIfUnused();
+  }
+
+size_t MdlVisual::stuckArrowCount() const {
+  return aux ? aux->stuckArrows.size() : size_t(0);
   }
 
 bool MdlVisual::stuckArrowProbe(size_t index, ArrowPinProbe& out) const {
-  if(index>=stuckArrows.size())
+  if(!aux || index>=aux->stuckArrows.size())
     return false;
-  const auto& pin=stuckArrows[index];
+  const auto& pin=aux->stuckArrows[index];
   if(pin.view.isEmpty())
     return false;
   out.bone=pin.bone;
