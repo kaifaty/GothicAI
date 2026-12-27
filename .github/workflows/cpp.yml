@@ -126,8 +126,9 @@ jobs:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
           key: ixwebsocket-src-v1-${{ hashFiles('OpenGothic/ai_bridge/CMakeLists.txt') }}
 
-      - name: Cache ccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore ccache
+        id: compiler-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-linux-gcc13-v1-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}-${{ github.sha }}
@@ -298,10 +299,15 @@ jobs:
             --target storygraph storygraph-ou -- -k 0
 
       - name: Show ccache statistics
+        id: stats
         if: always()
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
+            # A PR snapshot is private to this PR. Avoid uploading a full archive
+            # for a handful of changed objects. Always seed main and cold builds.
+            misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
+            echo "misses=$misses" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify AI bridge, native-v3 link census, and converter self-test
@@ -554,3 +560,15 @@ jobs:
           cmake --build OpenGothic/build-asan --target gothic-parkour-contract
           echo "=== Running Release-ASan gothic-parkour-contract ==="
           ASAN_OPTIONS=abort_on_error=1 OpenGothic/build-asan/opengothic/gothic-parkour-contract "$parkour_fixture"
+
+      - name: Save ccache
+        if: >-
+          steps.compiler-cache.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' ||
+           !steps.compiler-cache.outputs.cache-matched-key ||
+           !steps.stats.outputs.misses ||
+           fromJSON(steps.stats.outputs.misses) >= 20)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
