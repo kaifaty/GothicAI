@@ -108,22 +108,22 @@ struct WorldSound::Zone final {
     }
   };
 
-bool WorldSound::Effect::isEmpty() const {
+bool Sound::Effect::isEmpty() const {
   return simulationWorld==nullptr ? eff.isEmpty() : false;
   }
 
-bool WorldSound::Effect::isFinished() const {
+bool Sound::Effect::isFinished() const {
   if(simulationWorld==nullptr)
     return eff.isFinished();
   const auto now = simulationWorld->tickCount();
   return !simulationPlaying || (now>=simulationStartedAt && now-simulationStartedAt>=simulationDuration);
   }
 
-uint64_t WorldSound::Effect::timeLength() const {
+uint64_t Sound::Effect::timeLength() const {
   return simulationWorld==nullptr ? eff.timeLength() : simulationDuration;
   }
 
-void WorldSound::Effect::play() {
+void Sound::Effect::play() {
   // This is a no-op only for the empty headless effect. Rendered benchmarks retain real playback.
   eff.play();
   if(simulationWorld==nullptr)
@@ -132,12 +132,12 @@ void WorldSound::Effect::play() {
   simulationPlaying = true;
   }
 
-void WorldSound::Effect::setOcclusion(float v) {
+void Sound::Effect::setOcclusion(float v) {
   occ = v;
   eff.setVolume(occ*vol);
   }
 
-void WorldSound::Effect::setVolume(float v) {
+void Sound::Effect::setVolume(float v) {
   vol = v;
   eff.setVolume(occ*vol);
   }

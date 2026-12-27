@@ -52,6 +52,7 @@
 #include "world/societyprojection.h"
 #include "world/worldobjects.h"
 #include "worldbase.h"
+#include "worldsound.h"
 #include "worldsoundcomponents.h"
 
 #include <Tempest/Log>
@@ -83,7 +84,7 @@ World::ObjectStorage::~ObjectStorage() {
 
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
-   wsound(game,*this), objectStorage(*this) {
+   wsound(std::make_unique<WorldSound>(game,*this)), objectStorage(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
   // Keep the entire fresh roster in collision queries until routine placement
   // has finished. The session clock can already be running on a level change.
@@ -300,12 +301,12 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     const bool stream=streamLandscape || (residency && !wview);
     if(!world.scene.empty()) {
       const auto& catalogue=simulation->openCatalogue(Resources::worldBaseDir(wname));
-      if(stream && wview) wsound.enableComponentStream();
-      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound.streamSources()!=nullptr);
+      if(stream && wview) wsound->enableComponentStream();
+      staticParts=std::make_unique<WorldEntities::StaticObjects>(catalogue,bool(wview),wsound->streamSources()!=nullptr);
       }
     if(stream) {
       using Stream=WorldEntities::ComponentStream;
-      auto* audio=wsound.streamSources();
+      auto* audio=wsound->streamSources();
       constexpr uint64_t block=1024*1024;
       componentStream=std::make_unique<Stream>(components(),Stream::Limits{512,8*block,block},
                                                audio ? audio->owner() : Stream::Owner{});
@@ -488,7 +489,7 @@ bool World::landscapeReady() const {
 void World::pumpComponents() {
   if(staticParts && wdynamic->movingTerrain()) staticParts->releaseIdleShapes();
   for(auto* group:attachments) group->tick();
-  auto* audio=SimHooks::arenaFrozenWorld() ? nullptr : wsound.streamSources();
+  auto* audio=SimHooks::arenaFrozenWorld() ? nullptr : wsound->streamSources();
   if(audio) audio->request(*componentStream);
   using Stream=WorldEntities::ComponentStream;
   constexpr uint64_t block=1024*1024;
@@ -849,7 +850,7 @@ void World::tick(uint64_t dt,uint64_t installed) {
     societyProjection->sample(*this);
   FrameProfile::Scope timing(FrameProfile::Zone::WorldMisc);
   if(auto pl = player(); pl!=nullptr && !SimHooks::arenaFrozenWorld())
-    wsound.tick(*pl);
+    wsound->tick(*pl);
   if(!componentStream) {
     for(auto* group:attachments) group->tick();
     }

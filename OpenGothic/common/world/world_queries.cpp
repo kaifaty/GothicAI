@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldsound.h"
 #include "worldobjects.h"
 #include "worldsaveitemindex.h"
 #include "world/waymatrix.h"
@@ -296,7 +297,7 @@ void World::execTriggerEvent(const TriggerEvent& e) {
 
   bool emitted = wobj().execTriggerEvent(e);
   if(!emitted) {
-    emitted = wsound.execTriggerEvent(e);
+    emitted = wsound->execTriggerEvent(e);
     }
 
   if(!emitted) {

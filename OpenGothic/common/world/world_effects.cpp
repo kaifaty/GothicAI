@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldsound.h"
 #include "worldobjects.h"
 
 #include "game/gamehost.h"
@@ -169,7 +170,7 @@ AiOuputPipe *World::openDlgOuput(Npc &player, Npc &npc) {
   }
 
 void World::aiOutputSound(Npc &player, std::string_view msg) {
-  wsound.aiOutput(player.position(),msg);
+  wsound->aiOutput(player.position(),msg);
   }
 
 bool World::isInDialog() const {
@@ -521,7 +522,7 @@ Sound World::addHitEffect(std::string_view src, std::string_view dst, std::strin
   }
 
 bool World::isInSfxRange(const Tempest::Vec3& pos,float margin) const {
-  return wsound.isInListenerRange(pos,WorldSound::talkRange+margin);
+  return wsound->isInListenerRange(pos,WorldSound::talkRange+margin);
   }
 
 bool World::isInPfxRange(const Tempest::Vec3& p) const {
@@ -534,7 +535,7 @@ bool World::isInPfxRange(const Tempest::Vec3& p) const {
 
 void World::addDlgSound(std::string_view s, const Tempest::Vec3& pos, float range, uint64_t& timeLen,
                         std::shared_ptr<LipSync::Track>* voice) {
-  auto sfx = wsound.addDlgSound(s,pos,range,timeLen,voice);
+  auto sfx = wsound->addDlgSound(s,pos,range,timeLen,voice);
   sfx.play();
   }
 

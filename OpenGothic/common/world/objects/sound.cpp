@@ -1,6 +1,7 @@
 #include "sound.h"
 
 #include "world/world.h"
+#include "world/worldsound.h"
 #include "utils/fileext.h"
 #include "game/gamehost.h"
 
@@ -69,7 +70,7 @@ Sound& Sound::operator =(Sound&& other) {
 Sound::~Sound() {
   }
 
-Sound::Sound(const std::shared_ptr<WorldSound::Effect>& val, const Tempest::Vec3& pos)
+Sound::Sound(const std::shared_ptr<Effect>& val, const Tempest::Vec3& pos)
   :val(val), pos(pos) {
   }
 

@@ -11,10 +11,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 #include "worlddata.h"
 #include "graphics/mesh/animation.h"
+#include "graphics/mesh/lipsync.h"
 #include "clothworld.h"
 #include "blooddecalsource.h"
 #include "physics/physicshost.h"
@@ -39,7 +41,6 @@
 #include "simeventbus.h"
 #include "simscheduler.h"
 #include "statuseffects.h"
-#include "worldsound.h"
 #include "waypoint.h"
 #include "wayheights.h"
 #include "waypath.h"
@@ -57,6 +58,8 @@ class MoveTrigger;
 class SaveArchive;
 class SceneComponents;
 class SignalReceiver;
+class Sound;
+class WorldSound;
 class WorldObjects;
 struct WorldPlacedItem;
 struct WorldPhysicsDigest;
@@ -335,7 +338,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WorldEntities::ComponentStream* streamComponents() const { return componentStream.get(); }
     SceneComponents&     scene();
     WorldEntities::StaticObjects* staticObjects() const { return staticParts.get(); }
-    WorldSound*          sound()          { return &wsound;        }
+    WorldSound*          sound()          { return wsound.get();   }
     DynamicWorld*        physic()   const override { return wdynamic.get(); }
     GlobalEffects*       globalFx() const { return globFx.get();   }
 
@@ -584,7 +587,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::unique_ptr<ClothGpuLive, ClothGpuLiveDeleter> clothGpuLive;
     mutable MeshObjects                  cpuObjects;
     std::unique_ptr<GlobalEffects>        globFx;
-    WorldSound                            wsound;
+    std::unique_ptr<WorldSound>           wsound;
     // The stream releases resident resources before their owners are destroyed.
     std::unique_ptr<WorldEntities::ComponentStream> componentStream;
     std::vector<AttachmentGroup*>         attachments;

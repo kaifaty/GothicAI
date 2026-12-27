@@ -18,16 +18,40 @@
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/lipsync.h"
 #include "physics/dynamicworldtypes.h"
+#include "objects/sound.h"
 
 class gtime;
 class GameSession;
 class TriggerEvent;
 class World;
 class Npc;
-class Sound;
 class SoundFx;
 
 namespace WorldEntities { struct Sound; struct Music; }
+
+struct Sound::Effect {
+  Tempest::SoundEffect eff;
+  Tempest::Vec3        pos;
+  float                vol     = 1.f;
+  float                occ     = 1.f;
+  float                maxDist = 0.f;
+  bool                 loop    = false;
+  bool                 active  = true;
+  bool                 ambient = false;
+  DynamicWorldTypes::OcclusionCache occlusion;
+  // Headless and benchmark effects share gameplay timing. Rendered benchmarks also play eff.
+  World*               simulationWorld = nullptr;
+  uint64_t             simulationDuration = 0;
+  uint64_t             simulationStartedAt = 0;
+  bool                 simulationPlaying = false;
+
+  bool isEmpty() const;
+  bool isFinished() const;
+  uint64_t timeLength() const;
+  void play();
+  void setOcclusion(float occ);
+  void setVolume(float v);
+  };
 
 class WorldSound final {
   public:
@@ -70,30 +94,7 @@ class WorldSound final {
     Zone* zoneAt(const Tempest::Vec3& position);
     static bool daytime(gtime time);
 
-    struct Effect {
-      Tempest::SoundEffect eff;
-      Tempest::Vec3        pos;
-      float                vol     = 1.f;
-      float                occ     = 1.f;
-      float                maxDist = 0.f;
-      bool                 loop    = false;
-      bool                 active  = true;
-      bool                 ambient = false;
-      DynamicWorldTypes::OcclusionCache occlusion;
-      // Headless and benchmark effects share gameplay timing. Rendered benchmarks also play eff.
-      World*               simulationWorld = nullptr;
-      uint64_t             simulationDuration = 0;
-      uint64_t             simulationStartedAt = 0;
-      bool                 simulationPlaying = false;
-
-      bool isEmpty() const;
-      bool isFinished() const;
-      uint64_t timeLength() const;
-      void play();
-      void setOcclusion(float occ);
-      void setVolume(float v);
-      };
-
+    using Effect = Sound::Effect;
     using PEffect = std::shared_ptr<Effect>;
 
     struct StringHash {

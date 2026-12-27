@@ -19,6 +19,7 @@
 #include "world/scenecomponents.h"
 #include "world/componentstream.h"
 #include "world/world.h"
+#include "world/worldsound.h"
 #include "world/worldobjects.h"
 #include "world/movablevobs.h"
 #include "world/objects/attachmentgroup.h"
@@ -1105,8 +1106,8 @@ struct WorldDataContract {
     auto pump=[&]{ queue.pump({0,0,Stream::Time::max()}); };
     pump();
     const auto count=world.attachments.size();
-    const auto sources=world.wsound.sourceSnapshot();
-    const auto listener=world.wsound.plPos;
+    const auto sources=world.wsound->sourceSnapshot();
+    const auto listener=world.wsound->plPos;
     const auto origin=Tempest::Matrix4x4::mkIdentity();
     {
     AttachmentGroup lamp(world,"FIRETREE_LAMP.ZEN",false);
@@ -1142,7 +1143,7 @@ struct WorldDataContract {
       require(torch.nodes[0].model && torch.nodes[2].light,"torch model and light resume on return");
       }
     AttachmentGroup hearth(world,"FIRETREE_MEDIUM.ZEN",false);
-    world.wsound.plPos={0,0,0};
+    world.wsound->plPos={0,0,0};
     hearth.setObjMatrix(origin);
     pump();
     require(hearth.nodes.size()==4 && hearth.nodes[0].hasFire && !hearth.nodes[1].voice.isEmpty() &&
@@ -1153,7 +1154,7 @@ struct WorldDataContract {
     hearth.tick();
     pump();
     require(std::abs(hearth.nodes[1].voice.position().x-150.f)<.01f,"voice follows the socket");
-    world.wsound.plPos={5000,0,0};
+    world.wsound->plPos={5000,0,0};
     hearth.tick();
     pump();
     require(hearth.nodes[1].voice.isEmpty() && hearth.nodes[2].particles,"leaving earshot only releases audio");
@@ -1162,14 +1163,14 @@ struct WorldDataContract {
     pump();
     require(!hearth.nodes[2].particles && !hearth.nodes[3].particles,"distant emitters released");
     world.hasHeadlessViewer=false;
-    world.wsound.plPos={0,0,0};
+    world.wsound->plPos={0,0,0};
     hearth.tick();
     pump();
     require(!hearth.nodes[1].voice.isEmpty() && hearth.nodes[2].particles && hearth.nodes[3].particles,
             "hearth resumes each component on return");
-    world.wsound.plPos={5000,0,0};
+    world.wsound->plPos={5000,0,0};
     hearth.tick();
-    world.wsound.plPos={0,0,0};
+    world.wsound->plPos={0,0,0};
     hearth.tick();
     require(!queue.stats().pending && !hearth.nodes[1].voice.isEmpty(),"return did not cancel voice eviction");
     world.setHeadlessViewer({5000,0,0});
@@ -1182,8 +1183,8 @@ struct WorldDataContract {
             stats.kinds[size_t(Kind::Model)].published && stats.kinds[size_t(Kind::Light)].published &&
             stats.kinds[size_t(Kind::Sound)].published,"attachment teardown left work or bypassed the queue");
     pump();
-    world.wsound.plPos=listener;
-    require(world.attachments.size()==count && world.wsound.sourceSnapshot()==sources,
+    world.wsound->plPos=listener;
+    require(world.attachments.size()==count && world.wsound->sourceSnapshot()==sources,
             "destroying all groups leaves no attached instances or persistent audio sources");
     }
 

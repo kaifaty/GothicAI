@@ -25,6 +25,7 @@
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "world/worldsound.h"
 
 #include "jsonread.h"
 #include "jsonwriter.h"
