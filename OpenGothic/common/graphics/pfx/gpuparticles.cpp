@@ -1,4 +1,5 @@
 #include "gpuparticles.h"
+#include "resources.h"
 
 #include <Tempest/Device>
 #include <Tempest/Log>

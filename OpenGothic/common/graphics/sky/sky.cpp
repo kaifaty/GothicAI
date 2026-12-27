@@ -44,7 +44,9 @@ static float linearstep(float edge0, float edge1, float x) {
   return t;
   };
 
-Sky::Sky(std::string_view wname) {
+Sky::Sky(std::string_view wname)
+  : sunImg(&Resources::fallbackBlack()),
+    moonImg(&Resources::fallbackBlack()) {
   auto dot  = wname.rfind('.');
   auto name = dot==std::string::npos ? wname : wname.substr(0,dot);
   for(size_t i=0; i<2; ++i) {

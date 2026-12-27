@@ -1,4 +1,5 @@
 #include "freescene.h"
+#include "resources.h"
 #include "meadow_fixture.h"
 #include "platform_services.h"
 

@@ -6,11 +6,13 @@
 #include <Tempest/UniformBuffer>
 
 #include <array>
+#include <mutex>
 #include <memory>
 #include <list>
 #include <unordered_map>
 #include <vector>
 
+#include "resourcetypes.h"
 #include "graphics/encodebatch.h"
 #include "graphics/visualobjects.h"
 #include "graphics/pfx/firehaze.h"
@@ -104,7 +106,7 @@ class PfxObjects final {
     std::unordered_map<const ParticleFx*,PfxBucket*> bucketOf; // by PfxBucket::decl
     std::vector<PfxBucket*>       ssboBuckets;
     std::vector<PubBucket>        pubBucket;
-    std::array<FrameWorklist, Resources::MaxFramesInFlight> passWorklists = {};
+    std::array<FrameWorklist, ResourceTypes::MaxFramesInFlight> passWorklists = {};
     std::vector<SpriteEmitter>    spriteEmit;
 
     Tempest::Vec3                 viewerPos={};

@@ -1,4 +1,5 @@
 #include "pfxbucket.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <cassert>

@@ -1,11 +1,12 @@
 #pragma once
 
 #include <Tempest/CommandBuffer>
+#include <Tempest/Encoder>
 #include <Tempest/StorageBuffer>
 #include <Tempest/StorageImage>
 #include <Tempest/Vec>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 #include <array>
 #include <cstdint>
@@ -111,6 +112,6 @@ class WaterSolver final {
 
     Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, limitImg;
     uint32_t                        depthCur = 0, velocityCur = 0;
-    Tempest::StorageBuffer          upload[Resources::MaxFramesInFlight];
-    size_t                          uploadSize[Resources::MaxFramesInFlight] = {};
+    Tempest::StorageBuffer          upload[ResourceTypes::MaxFramesInFlight];
+    size_t                          uploadSize[ResourceTypes::MaxFramesInFlight] = {};
   };

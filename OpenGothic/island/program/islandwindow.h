@@ -3,7 +3,7 @@
 // The island's window and its frame (engine layers, step 8.6): the loop of common/mainwindow.cpp without the game.
 // Each frame waits for its slot's fence, steps the island, updates the chunks and the textures, recycles the slot's
 // resources and draws through Renderer::draw into the swapchain (or, with --capture, into an image read back and
-// saved as PNG). Frames in flight: Resources::MaxFramesInFlight.
+// saved as PNG). Frames in flight: ResourceTypes::MaxFramesInFlight.
 //
 // The island's time goes in fixed steps of 1/60 s (16 or 17 ms): the same track gives the same walk on any machine.
 // In the window the steps follow the clock; with --capture every frame is two steps (four with --capture-every 2).
@@ -14,7 +14,7 @@
 #include "islandevents.h"
 
 #include "camera.h"
-#include "resources.h"
+#include "resourcetypes.h"
 #include "worldchunkmanifest.h"
 #include "graphics/renderer.h"
 
@@ -68,8 +68,8 @@ class Window final : public Tempest::Window {
 
     Tempest::Swapchain   swapchain;
     Tempest::Attachment  offscreen; // --capture, or a window that does not present
-    Tempest::Fence       fence   [Resources::MaxFramesInFlight];
-    Tempest::CommandBuffer commands[Resources::MaxFramesInFlight];
+    Tempest::Fence       fence   [ResourceTypes::MaxFramesInFlight];
+    Tempest::CommandBuffer commands[ResourceTypes::MaxFramesInFlight];
     uint8_t              cmdId = 0;
 
     Camera               camera;

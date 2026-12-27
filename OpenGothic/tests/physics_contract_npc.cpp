@@ -1,5 +1,6 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "physics_contract_common.h"
+#include "resources.h"
 #include "settings.h"
 #include "asset/fromzenkit.h"
 #include "physics/collisionworld.h"

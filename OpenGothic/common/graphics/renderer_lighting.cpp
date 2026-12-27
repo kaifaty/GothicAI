@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "resources.h"
 #include "renderer_internal.h"
 #include "camera.h"
 #include "frameprofile.h"

@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "resources.h"
 #include "settings.h"
 #include "renderer_internal.h"
 

@@ -14,6 +14,7 @@
 #include "modkit/rpg_routines.h"
 #include "modkit/rpg_story_programs.h"
 #include "resources.h"
+#include "sound/soundfx.h"
 #include "utils/hotpath.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -27,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -201,9 +203,12 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 
 // Every getenv of the program lands here. A setting may be read once inside the hot path, on its first use;
 // the second read of the same name there is reported like any other slow lookup.
+static std::atomic<uint64_t> g_hotGetenvCalls{0};
+
 static void noteGetenv(const char* name) noexcept {
   if(!HotPath::active())
     return;
+  g_hotGetenvCalls.fetch_add(1, std::memory_order_relaxed);
   static std::mutex sync;
   static char       seen[512][96] = {};
   std::lock_guard<std::mutex> guard(sync);
@@ -339,6 +344,48 @@ asset::WorldMesh buildMeadowMesh() {
   return mesh;
   }
 
+void writeSyntheticWav16(const fs::path& path, uint32_t frames = 4800u, uint32_t sampleRate = 48000u) {
+  const uint32_t dataSize = frames * 2u;
+  const uint32_t riffSize = 36u + dataSize;
+  const uint32_t byteRate = sampleRate * 2u;
+  std::vector<uint8_t> buf;
+  buf.reserve(44u + dataSize);
+  auto putBytes = [&](const void* p, size_t n) {
+    const auto* b = static_cast<const uint8_t*>(p);
+    buf.insert(buf.end(), b, b + n);
+    };
+  auto put16 = [&](uint16_t v) {
+    buf.push_back(uint8_t(v & 0xFFu));
+    buf.push_back(uint8_t((v >> 8) & 0xFFu));
+    };
+  auto put32 = [&](uint32_t v) {
+    buf.push_back(uint8_t(v & 0xFFu));
+    buf.push_back(uint8_t((v >> 8) & 0xFFu));
+    buf.push_back(uint8_t((v >> 16) & 0xFFu));
+    buf.push_back(uint8_t((v >> 24) & 0xFFu));
+    };
+  putBytes("RIFF", 4);
+  put32(riffSize);
+  putBytes("WAVEfmt ", 8);
+  put32(16u);
+  put16(1u);
+  put16(1u);
+  put32(sampleRate);
+  put32(byteRate);
+  put16(2u);
+  put16(16u);
+  putBytes("data", 4);
+  put32(dataSize);
+  for(uint32_t i = 0; i < frames; ++i) {
+    const int16_t s = static_cast<int16_t>((i * 19u) & 0x1FFFu);
+    put16(static_cast<uint16_t>(s));
+    }
+  fs::create_directories(path.parent_path());
+  std::ofstream f(path, std::ios::binary | std::ios::trunc);
+  if(!f || !f.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size())))
+    throw std::runtime_error("failed to write synthetic WAV: " + path.string());
+  }
+
 void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) {
   std::error_code ec;
   fs::remove_all(outDir, ec);
@@ -351,6 +398,10 @@ void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) 
   const auto     manifest = writeWorldChunks(mesh, WorldChunkSource{"MEADOW.ZEN", 0, 0}, worldDir, 6400);
   if(manifest.chunks.empty())
     throw std::runtime_error("writeWorldChunks produced zero chunks");
+
+  const fs::path soundDir = outDir / "content" / "sounds";
+  writeSyntheticWav16(soundDir / "LONG_HOT_PATH_SOUND_CACHE_OVER_SSO.WAV");
+  writeSyntheticWav16(soundDir / "LONG_HOT_PATH_SFX_FALLBACK_OVER_SSO.WAV");
   }
 
 struct StandaloneApp final {
@@ -719,6 +770,66 @@ void testInvokeStateZeroAllocAndParity(GameSession& session, modkit::ModGameRule
   CHECK(rules.invokeState(actor, hero, nullptr, ScriptFn(kStockTalkLoop)) == 0); // now ZS_DEAD_LOOP
   }
 
+void testSoundCacheHotPathAndZeroAlloc(Gothic& gothic) {
+  // #2715: SoundFx::selectSample(), Gothic::prepareSoundFx/loadSoundFx/loadSoundWavFx/emitGlobalSoundWav,
+  // and SoundFx::Cache::load must perform 0 getenv calls and 0 heap allocations on cache hits.
+  constexpr std::string_view kLongWav = "LONG_HOT_PATH_SOUND_CACHE_OVER_SSO.WAV";
+  constexpr std::string_view kLongSfx = "LONG_HOT_PATH_SFX_FALLBACK_OVER_SSO";
+
+  SoundFx* fx  = gothic.loadSoundFx(kLongSfx);
+  SoundFx* wav = gothic.loadSoundWavFx(kLongWav);
+  CHECK(fx != nullptr && wav != nullptr);
+  if(fx == nullptr || wav == nullptr)
+    return;
+  CHECK(fx->selectSample().sound != nullptr);
+  CHECK(wav->selectSample().sound != nullptr);
+
+  SoundFx::Cache localCache;
+  const auto     cachedBuf = localCache.load(kLongWav);
+  CHECK(cachedBuf != nullptr);
+
+  // Non-null-terminated string_view slices verify true transparent lookup without std::string temporaries.
+  const std::string paddedWav = std::string("xx") + std::string(kLongWav) + "yy";
+  const std::string paddedSfx = std::string("xx") + std::string(kLongSfx) + "yy";
+  const std::string_view wavSlice(paddedWav.data() + 2, kLongWav.size());
+  const std::string_view sfxSlice(paddedSfx.data() + 2, kLongSfx.size());
+
+  HotPath::resetCount();
+  g_hotGetenvCalls.store(0, std::memory_order_relaxed);
+  {
+    HotPath::Scope hot;
+    uint64_t       allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter counter(allocs, bytes);
+      for(int i = 0; i < 32; ++i) {
+        CHECK(gothic.prepareSoundFx(sfxSlice));
+        CHECK(gothic.loadSoundFx(sfxSlice) == fx);
+        CHECK(gothic.loadSoundWavFx(wavSlice) == wav);
+        const auto s1 = fx->selectSample();
+        const auto s2 = wav->selectSample();
+        CHECK(s1.sound != nullptr && s2.sound != nullptr);
+        const auto b = localCache.load(wavSlice);
+        CHECK(b == cachedBuf);
+        }
+    }
+    if(kCanCountAllocs && allocs != 0) {
+      std::fprintf(stderr, "FAIL: sound cache hits allocated %llu times (%llu bytes)\n",
+                   static_cast<unsigned long long>(allocs),
+                   static_cast<unsigned long long>(bytes));
+      ++failures;
+      }
+    CHECK(HotPath::slowCount() == 0);
+    CHECK(g_hotGetenvCalls.load(std::memory_order_relaxed) == 0);
+
+    // emitGlobalSoundWav must also avoid per-call std::getenv("OPENGOTHIC_SOUND_LOG").
+    for(int i = 0; i < 4; ++i)
+      gothic.emitGlobalSoundWav(wavSlice);
+    CHECK(HotPath::slowCount() == 0);
+    CHECK(g_hotGetenvCalls.load(std::memory_order_relaxed) == 0);
+  }
+  HotPath::resetCount();
+  }
+
 } // namespace
 
 int main() {
@@ -734,6 +845,7 @@ int main() {
     testGuard(*rules);
     testNpcFrames(*session, *rules);
     testInvokeStateZeroAllocAndParity(*session, *rules);
+    testSoundCacheHotPathAndZeroAlloc(*app.gothic);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

@@ -4,7 +4,7 @@
 #include "common.glsl"
 #include "scene.glsl"
 
-layout(local_size_x=17) in;
+layout(local_size_x=27) in;
 layout(binding=0) uniform texture2D textureOrm[];
 layout(binding=1) uniform sampler samplerDisp;
 layout(binding=2,std430) writeonly buffer Result { vec4 samples[]; };
@@ -19,6 +19,22 @@ void main() {
   const vec3 left = vec3(0,0,1), right = vec3(-0.6,0,0.8);
   const vec3 seam = vec3(-0.3162,0,0.9487);
   uint i = gl_LocalInvocationIndex;
+  if(i>=24u) {
+    const vec3 point = vec3(2,3,5);
+    int axis = int(i-24u);
+    samples[i] = vec4(dispPlanes(point)[axis],dispPlanes(-point)[axis]);
+    return;
+    }
+  if(i>=17u) {
+    // Both sides of each plane, then the sloping underside of an arch.
+    int axis = i==23u ? 1 : int(i-17u)/2;
+    vec3 face = mat3(1)[axis] * (i%2u==1u ? 1.0 : -1.0);
+    if(i==23u)
+      face = vec3(0.6,-0.8,0);
+    const vec4 tex = vec4(0,0.26,1,0.68); // DXT5nm tangent vector (0.36,-0.48,0.8)
+    samples[i] = vec4(dispPlaneNormal(axis,face,tex),0);
+    return;
+    }
   vec3 p, n, sn;
   vec2 uv;
   if(i<6u) {

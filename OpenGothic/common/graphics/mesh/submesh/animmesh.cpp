@@ -1,4 +1,5 @@
 #include "animmesh.h"
+#include "resources.h"
 #include "loadprobe.h"
 #include "packedmesh.h"
 

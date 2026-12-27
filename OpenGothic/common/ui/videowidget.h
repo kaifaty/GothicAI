@@ -1,10 +1,16 @@
 #pragma once
 
+#include <Tempest/Texture2d>
 #include <Tempest/Widget>
 
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <queue>
+#include <string>
+#include <string_view>
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class VideoWidget : public Tempest::Widget {
   public:
@@ -31,7 +37,7 @@ class VideoWidget : public Tempest::Widget {
     void  stopVideo();
 
     std::unique_ptr<Context>      ctx;
-    Tempest::Texture2d            tex[Resources::MaxFramesInFlight];
+    Tempest::Texture2d            tex[ResourceTypes::MaxFramesInFlight];
     Tempest::Texture2d*           frame  = nullptr;
     bool                          active = false;
     bool                          restoreMusic = false;

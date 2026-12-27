@@ -1,4 +1,5 @@
 #include "meshletspheres.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <cstring>
