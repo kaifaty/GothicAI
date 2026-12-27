@@ -988,14 +988,27 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
 
   std::promise<void> started;
   std::atomic_uint calls=0;
-  auto closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
+  std::unique_ptr<DynamicWorld> closing;
+  closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
     if(++calls==1)
       started.set_value();
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto end=deadline();
+    while(!closing->terrainWindow().stats().cancelled) {
+      require(Clock::now()<end,"shutdown did not cancel the pending read");
+      std::this_thread::yield();
+      }
     return src.readBlock(id);
     });
-  closing->terrainWindow().update(start);
+  auto& retiring=closing->terrainWindow();
+  retiring.update(start);
   require(started.get_future().wait_until(deadline())==std::future_status::ready,"close test did not start");
+  retiring.stop();
+  const auto stopped=retiring.stats();
+  require(stopped.cancelled==1 && stopped.discarded==calls && stopped.reserved==0 && stopped.installs==0,
+          "terrain shutdown did not drain in-flight reads");
+  retiring.prepare(far);
+  require(retiring.update(far)==State::Failed && retiring.stats().reads==stopped.reads,
+          "retired window accepted a new request");
   closing.reset();
   require(calls<=2,"closing the world drained the whole queue");
   std::puts("Moving terrain: delayed read, turn, save reset, stale error, budget, read failure, reader barrier and close passed");

@@ -68,6 +68,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Moving physics window.** [World::terrainDemand](../OpenGothic/common/world/worldphysics.cpp) keeps the 128 m interaction radius. Two workers read terrain in 64 m cells with at least 16 m of prefetch. Placements follow a 4 m grid with 8 m of reserve. [TerrainWindow](../OpenGothic/common/physics/terrainwindow.cpp) clips placements to the installed terrain. During walking they can move on the current surface while a new one loads. Teleports publish both together. Queries wait for placement coverage even when the terrain page is present. If mandatory terrain is late, the session clock, rules, movement and animation wait together. Rendering continues and the next frame retries. See the [stage 4 checks and limits](../reports/engine/2026-12-18-physics-streaming/stage-4.md).
 - **Terrain read failures.** A worker retries a failed file open, seek or hard read once while the same block is still pending. Both attempts share one reservation and count as separate reads. Truncated data and checksum failures skip the retry. A final error leaves the installed surface intact and propagates to the caller. Walking still raises an exception on a persistent failure.
+- **Level changes.** [World](../OpenGothic/common/world/world.cpp) stops its terrain window before disconnecting the component queue. Workers finish any read or shape build already in progress, discard late results and join before their dependencies are destroyed. The old surface remains available during teardown. This barrier applies whenever the moving window is active. Saving a continuing session does not close it. A blocked file operation can delay the transition.
 
 - **Terrain mesh buffers.** The worker building the surface has exclusive use of one [triangle, vertex and edge buffer set](../OpenGothic/common/physics/physicvbo.cpp) per moving window. Each build starts with fresh indices. Jolt owns the finished shape. The buffers retain capacity up to the largest build until the window closes. This scratch memory is separate from the page budget and the published surface sizes.
 
@@ -121,6 +122,8 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
 ## Plan and log
+
+2026-12-27 — [Level changes during terrain reads](../reports/engine/2026-12-20-world-components/implementation.md#terrain-level-change). The D4 contract holds a read until cancellation. The headless runner now completes native level loading before sampling the next world.
 
 2026-12-27 — The [D4 contract](../OpenGothic/tests/worldcollision_chunks_contract.cpp) checks a walking retry, persistent failure and cancellation during a read. Run `gothic-worldcollision-chunks-contract --d4` without game data.
 

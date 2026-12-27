@@ -281,8 +281,12 @@ struct TerrainWindow::Impl {
   void stop() {
     {
     std::lock_guard lock(mutex);
+    if(stopping)
+      return;
     stopping=true;
     shapes.reset();
+    if(pending)
+      ++counters.cancelled;
     pending.reset();
     }
     changed.notify_all();
@@ -496,6 +500,8 @@ void TerrainWindow::prepare(const TerrainDemand& target) {
   validate(target);
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
+  if(s.stopping)
+    return;
   if(!s.failure.empty() || (s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target)))
     s.request(target);
   if(s.failure.empty()) {

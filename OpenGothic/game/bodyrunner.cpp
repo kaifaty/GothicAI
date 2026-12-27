@@ -386,16 +386,38 @@ private:
       Serialize save(file);
       gothic.setGame(std::make_unique<GameSession>(save));
     }
-    if(gothic.world()==nullptr || gothic.player()==nullptr || gothic.world()->physic()==nullptr)
-      throw std::runtime_error("save or world did not restore a playable world");
     player = std::make_unique<PlayerControl>();
-    player->clearInput();
+    setupPlayer();
     gothic.gameSession()->setTimeMultiplyer(1.f);
-    gothic.camera()->setViewport(640,480);
-    player->clearFocus();
     // The rendered game announces the loaded world here (Gothic::finishLoading): with --game-parity the AI
     // bridge counts the important dialogs around a -nointro hero as told, as the game does.
     gothic.onWorldLoaded();
+  }
+
+  void setupPlayer() {
+    if(gothic.world()==nullptr || gothic.player()==nullptr || gothic.world()->physic()==nullptr)
+      throw std::runtime_error("save or world did not restore a playable world");
+    player->clearInput();
+    player->clearFocus();
+    gothic.camera()->setViewport(640,480);
+  }
+
+  void finishWorldChange() {
+    // The loader owns the session until finishLoading joins it on this thread.
+    // Do not advance the bench or sample actors from the departing world.
+    auto state=gothic.checkLoading();
+    while(state==Gothic::LoadState::Loading || state==Gothic::LoadState::Saving) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      state=gothic.checkLoading();
+    }
+    if(!gothic.finishLoading() || state!=Gothic::LoadState::Finalize)
+      throw std::runtime_error("headless world change failed");
+    setupPlayer();
+    BodyObservations::disable();
+    watchedActors.clear();
+    watchRequested=false;
+    if(modeNow=="realtime")
+      started=Clock::now()-std::chrono::milliseconds(elapsedSimMs);
   }
 
   void beginEpisode(const ResetPlan& p,Clock::time_point from,bool fromPrefix=false) {
@@ -493,7 +515,10 @@ public:
       return;
     }
     frame.simulation(dt);
-    SimulationStep::finishStep(dt,*player);
+    const bool changingWorld=gothic.world()==nullptr;
+    if(changingWorld)
+      finishWorldChange();
+    SimulationStep::finishStep(changingWorld ? 0 : dt,*player);
     FrameProfile::sample("headless",gothic.world()->tickCount());
     frame.outcome(FrameProfile::Outcome::Simulation);
     // As the rendered frame does after its step: chunk residency follows the hero and the camera
