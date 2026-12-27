@@ -352,6 +352,15 @@ takes the requested archetype’s daily routine with `requested`, or retains
 the current routine with `keep`. Dead actors stay dead. An empty array
 disables aliasing. Omit the file to inherit the game's groups.
 
+### Paired world routes
+
+The selected content root may replace the [game routes](../OpenGothic/data/base_gothic/regional-routes.json)
+with `worlds/oretrail/regional-routes.json`. Each array entry connects existing
+`start` and `end` waypoints through `points` in global integer centimetres
+(`[x,y,z]`, ground height). Generated names use `prefix` followed by a
+one-based index and must be unique. Set `requiresMine` to true for links
+that need the tunnel. An empty array leaves the two waynets disconnected.
+
 ## Debugging, testing and acceptance
 
 1. **Static Testing and headless Testing:**

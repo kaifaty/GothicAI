@@ -1009,7 +1009,7 @@ bool NpcController::requestSnapshot(World& world, std::string_view symbol) {
   Npc* npc = AiNpc::findNpc(world,symbol);
   if(npc==nullptr || npc->isPlayer())
     return false;
-  emitSnapshot(world,*npc,AiNpc::upper(symbol),"",false);
+  emit(buildSnapshot(world,*npc,AiNpc::upper(symbol),"",false));
   return true;
   }
 
@@ -1120,11 +1120,11 @@ void NpcController::emitActionResult(std::string_view id, std::string_view npc, 
   }
 
 void NpcController::emitSnapshot(World& world, Controlled& c, Npc& npc) {
-  emitSnapshot(world,npc,c.symbol,c.act ? std::string_view(c.act->type) : std::string_view(),c.follow.has_value());
+  emit(buildSnapshot(world,npc,c.symbol,c.act ? std::string_view(c.act->type) : std::string_view(),c.follow.has_value()));
   }
 
-void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action,
-                                 bool following) {
+std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action,
+                                         bool following) {
   const auto pos  = npc.position();
   const auto time = world.time();
 
@@ -1132,7 +1132,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   j.integer("t",int64_t(world.tickCount()));
 
   j.object("world")
-     .str("name",world.name())
+     .str("name",world.storyWorld())
      .integer("day",time.day())
      .integer("hour",time.hour())
      .integer("minute",time.minute())
@@ -1311,5 +1311,5 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     }
   j.endArray();
 
-  emit(j.finish());
+  return j.finish();
   }

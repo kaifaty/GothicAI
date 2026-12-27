@@ -576,7 +576,7 @@ void GameSession::initMods() {
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, wrld.get());
       std::vector<modkit::ModDialogChoice> modChoices;
-      modRuntime.collectDialogChoices(adapter, npc.entityId(), wrld->npcSymbolName(&npc), important, modChoices);
+      modRuntime.collectDialogChoices(adapter, npc.entityId(), modkit::dialogNpcSymbol(npc), important, modChoices);
       out.reserve(modChoices.size());
       for(auto& mc : modChoices) {
         DlgChoice ch;
@@ -825,7 +825,7 @@ const WorldRegions* GameSession::worldRegions() {
   if(!triedRegions) {
     triedRegions=true;
     try {
-      regions=std::make_unique<WorldRegions>(stockRegionalNpcs);
+      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes);
       }
     catch(const std::runtime_error& e) {
       Log::e("Shared region index unavailable: ",e.what());
@@ -1098,7 +1098,7 @@ std::vector<DlgChoice> GameSession::updateDialog(const DlgChoice &dlg, Npc& play
     wireModAdapter(adapter, wrld.get());
     std::vector<modkit::ModDialogChoice> sub;
     modRuntime.collectDialogSubChoices(adapter, std::string_view(dlg.external).substr(7),
-                                       player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc), sub);
+                                       player.entityId(), npc.entityId(), modkit::dialogNpcSymbol(npc), sub);
     ret.reserve(sub.size());
     for(auto& mc : sub) {
       ::DlgChoice ch;
@@ -1136,7 +1136,7 @@ DlgExecResult GameSession::dialogExec(const DlgChoice &dlg, Npc& player, Npc& np
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, wrld.get());
       const auto hr = modRuntime.execDialogResult(adapter, std::string_view(dlg.external).substr(7),
-                                                  player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+                                                  player.entityId(), npc.entityId(), modkit::dialogNpcSymbol(npc));
       out.openTrade = hr.openTrade;
       auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
       if(out.openTrade && !modRegistry.trades().empty() && mr &&

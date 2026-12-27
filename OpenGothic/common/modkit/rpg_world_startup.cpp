@@ -4,6 +4,7 @@
 #include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/gametime.h"
+#include "modgamerules.h"
 #include "modkit_text.h"
 #include "world/objects/npc.h"
 #include "world/startupfloor.h"
@@ -299,11 +300,16 @@ Npc* regionalNpc(World& world, WorldObjects& objects, size_t instance, bool inse
         continue;
       // Reassign work in place. Keep the same inventory, health, entity and
       // position. The normal AI queue takes the route to the new assignment.
-      if(insert && group.requestedRoutine && !npc->isDead()) {
-        if(!world.rules().exchangeNpcRoutine(*npc,requested->dailyRoutine))
-          throw std::runtime_error("Missing regional routine for "+requested->id);
-        npc->clearAiQueue();
-        npc->resumeAiRoutine();
+      if(insert && !npc->isDead()) {
+        if(group.requestedRoutine) {
+          if(!world.rules().exchangeNpcRoutine(*npc,requested->dailyRoutine))
+            throw std::runtime_error("Missing regional routine for "+requested->id);
+          npc->clearAiQueue();
+          npc->resumeAiRoutine();
+          }
+        // The resident keeps its record identity even when a chapter changes its dialogue.
+        if(auto* rules = dynamic_cast<ModGameRules*>(&world.rules()))
+          rules->setDialogOwner(arch->runtimeId, requested->runtimeId);
         }
       return npc;
       }

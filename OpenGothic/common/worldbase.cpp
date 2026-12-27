@@ -72,22 +72,48 @@ const WorldRegions::Region* WorldRegions::find(std::string_view world) {
   return nullptr;
   }
 
-WorldRegions::WorldRegions(std::string_view defaults) {
-  if(Resources::isStandaloneMode())
-    throw std::runtime_error("Shared regions require the Gothic II base");
+static rapidjson::Document regionalData(const char* name,std::string_view defaults) {
   const auto content=Resources::worldOverrideDir(regions[0].world);
-  const auto path=content.parent_path()/"oretrail"/"regional-npcs.json";
-  rapidjson::Document groups;
+  const auto path=content.parent_path()/"oretrail"/name;
+  rapidjson::Document data;
   if(!content.empty() && std::filesystem::exists(path)) {
     std::ifstream file(path,std::ios::binary);
-    if(!file) throw std::runtime_error("Cannot read regional NPC identities");
-    const std::string data(std::istreambuf_iterator<char>{file},{});
-    groups.Parse(data.data(),data.size());
+    if(!file) throw std::runtime_error("Cannot read "+path.string());
+    const std::string text(std::istreambuf_iterator<char>{file},{});
+    data.Parse(text.data(),text.size());
     } else {
-    groups.Parse(defaults.data(),defaults.size());
+    data.Parse(defaults.data(),defaults.size());
     }
-  if(!groups.IsArray())
-    throw std::runtime_error("Expected regional NPC identity groups");
+  if(!data.IsArray())
+    throw std::runtime_error("Expected regional array in "+path.string());
+  return data;
+  }
+
+WorldRegions::WorldRegions(std::string_view defaults,std::string_view connections) {
+  if(Resources::isStandaloneMode())
+    throw std::runtime_error("Shared regions require the Gothic II base");
+  const auto links=regionalData("regional-routes.json",connections);
+  for(const auto& link:links.GetArray()) {
+    if(!link.IsObject() || !link.HasMember("points") || !link["points"].IsArray() ||
+       !link.HasMember("requiresMine") || !link["requiresMine"].IsBool())
+      throw std::runtime_error("Invalid regional route");
+    const auto text=[&](const char* field) {
+      if(!link.HasMember(field) || !link[field].IsString() || !link[field].GetStringLength())
+        throw std::runtime_error("Invalid regional waypoint name");
+      return std::string(link[field].GetString(),link[field].GetStringLength());
+      };
+    auto& route=routes.emplace_back();
+    route.start=text("start");
+    route.end=text("end");
+    route.prefix=text("prefix");
+    route.requiresMine=link["requiresMine"].GetBool();
+    for(const auto& point:link["points"].GetArray()) {
+      if(!point.IsArray() || point.Size()!=3 || !point[0].IsInt() || !point[1].IsInt() || !point[2].IsInt())
+        throw std::runtime_error("Invalid regional waypoint coordinates");
+      route.points.push_back({float(point[0].GetInt()),float(point[1].GetInt()),float(point[2].GetInt())});
+      }
+    }
+  const auto groups=regionalData("regional-npcs.json",defaults);
   std::unordered_set<std::string> seen;
   for(const auto& group:groups.GetArray()) {
     if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
@@ -245,52 +271,40 @@ bool regionalObject(const WorldEntities::SceneEntry& row) {
   return row.interactive() || row.role==Role::Platform || row.role==Role::Pickup;
   }
 
-void connectPassages(asset::WayNet& net,const WorldRegions::Region& active,bool mine) {
+void connectPassages(asset::WayNet& net,const WorldRegions::Region& active,bool mine,
+                     std::span<const WorldRegions::Route> routes,std::unordered_set<std::string>& names) {
   const auto endpoint=[&](std::string_view name) {
     for(auto& wp:net.points)
       if(wp->name==name)
         return wp;
     throw std::runtime_error("Missing regional waypoint "+std::string(name));
     };
-  const auto connect=[&](const char* start,const char* end,const char* prefix,
-                         std::initializer_list<Tempest::Vec3> path) {
-    auto prev=endpoint(start);
+  for(const auto& route:routes) {
+    if(route.requiresMine && !mine) continue;
+    auto prev=endpoint(route.start);
     size_t i=0;
-    for(const auto& global:path) {
+    for(const auto& global:route.points) {
       auto wp=std::make_shared<asset::WayPoint>();
       const auto pos=active.toLocal(global);
       // Height adjustment casts down from the waypoint. Start above the
       // highest rail or sloping road surface but below the tunnel roof.
       wp->position={pos.x,pos.y+85.f,pos.z};
       wp->direction={0,0,-1};
-      wp->name=prefix+std::to_string(++i);
+      wp->name=route.prefix+std::to_string(++i);
+      if(!names.emplace(wp->name).second)
+        throw std::runtime_error("Duplicate regional waypoint "+wp->name);
       net.points.push_back(wp);
       net.edges.emplace_back(prev,wp);
       prev=wp;
       }
-    net.edges.emplace_back(prev,endpoint(end));
-    };
-  // Global cm on the paired terrain. WP_INTRO_WI14 is closer but isolated.
-  connect("NW_PASS_ORKS_12","WP_INTRO03","REGION_ORE_",{
-    {30630,4890,-44700},{30650,4930,-45500},{30650,4960,-46300}
-    });
-  if(mine) {
-    // Follow the curved approach, rail bed and exit of abandoned_mine.py.
-    connect("NW_PASS_SECRET_17","OW_VM_ENTRANCE","REGION_MINE_",{
-      {28540,5404,-35655},{28095,5404,-35790},{27756,5404,-36100},{27558,5404,-36512},
-      {27514,5404,-36959},{27597,5404,-37560},{27786,5320,-38600},{28010,5080,-40500},
-      {27710,4800,-42500},{27830,4420,-45500},{27940,4120,-47300},{27595,3850,-49600},
-      {27900,3730,-51400},{29150,3750,-53700},{30200,4020,-55500},{30350,4210,-57700},
-      {30710,4310,-59500},{30740,4330,-60200},{30620,4330,-60780},{30360,4330,-61150},
-      {29956,4330,-61315},{29635,4332,-61327},{29328,4347,-61201},{29028,4378,-60935}
-      });
+    net.edges.emplace_back(prev,endpoint(route.end));
     }
   }
 }
 
 std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourObjects(
     const Region& active,WorldData::Data& local,Passages passages,
-    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms) {
+    const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms) const {
   using namespace WorldEntities;
   const auto& other=neighbour(active);
   const auto shift=other.origin-active.origin;
@@ -353,7 +367,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
       net.points.push_back(wp);
       }
     net.edges.insert(net.edges.end(),data.waynet->edges.begin(),data.waynet->edges.end());
-    connectPassages(net,active,passages.mine);
+    connectPassages(net,active,passages.mine,routes,names);
     Log::i("[region-stream] waypoints=",net.points.size()," edges=",net.edges.size()," mine=",passages.mine);
     }
   decltype(data.scene) objects;

@@ -442,7 +442,14 @@ changes the routine on the same actor. Death, inventory and the original
 entity survive. A repeated monster or guard template still creates an
 individual actor for each placement. The table excludes ship and addon worlds.
 
-**Routes.** [WorldRegions](../../../OpenGothic/common/worldbase.cpp) translates
+The active variant owns dialogue choices even when the actor keeps its original
+instance. Rules state v2 stores that mapping when needed. Older slots without it
+use the original actor until the next transfer. The bridge sends the story
+region on connection and updates it with a hero snapshot at the crossing.
+The server retains the session, NPC roster and world generation.
+
+**Routes.** [Package routes](../../../docs/modding.md#paired-world-routes)
+supply both endpoints and the ground samples. [WorldRegions](../../../OpenGothic/common/worldbase.cpp) translates
 the neighbouring waynet and free points. The active start point and `TOT`
 remain local. The adjacent waypoints named `START` and `TOT` have their
 ZEN prefix. New links use global centimetres on the cooked track.

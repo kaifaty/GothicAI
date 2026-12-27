@@ -1,3 +1,4 @@
+#include "regionalnpcs.h"
 #include "asset/fromzenkit.h"
 #include "baseimport.h"
 #include "import/worldentities.h"
@@ -428,7 +429,7 @@ void worldDataContract(const zenkit::World& world, const WorldChunkSource& sourc
 
 void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& landscape) {
   using Tempest::Vec3;
-  const WorldRegions layout;
+  const WorldRegions layout(stockRegionalNpcs,stockRegionalRoutes);
   const auto* nw=layout.find(khorinis.source.world);
   const auto* ow=layout.find("Oldworld\\OldWorld.ZEN");
   require(nw && nw->origin==Vec3(0,0,0) && ow && ow->world=="OLDWORLD.ZEN" &&

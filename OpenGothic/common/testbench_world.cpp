@@ -174,6 +174,10 @@ bool checkRegionalNpcs(World& w,std::string_view phase) {
     identity=w.addNpc("PC_THIEF_NW","NW_CITY_MERCHANT_TRADE_02")==diego &&
              w.npcCount()==count && diego->attribute(ATR_HITPOINTS)==hp && (diego->position()-at).length()<1.f;
     }
+  if(identity && phase!="check") {
+    const auto* rules=dynamic_cast<const modkit::ModGameRules*>(&w.rules());
+    identity=rules && rules->dialogOwner(uint32_t(diego->instanceSymbol()))==w.rules().findSymbolIndex("PC_THIEF_NW");
+    }
   identity=identity && scheduled(diego,phase=="check" ? "LOCATION_02_05" : "NW_CITY_MERCHANT_TRADE_02");
   const bool pass=trail && mine && identity && clock && count==1766;
   event("regional_npcs","\"phase\":"+jsonStr(phase)+",\"count\":"+std::to_string(count)+

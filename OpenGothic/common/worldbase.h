@@ -40,7 +40,12 @@ class WorldRegions final {
       std::vector<std::string> variants;
       bool requestedRoutine = false;
       };
-    explicit WorldRegions(std::string_view defaults="[]");
+    struct Route {
+      std::string start,end,prefix;
+      bool requiresMine = false;
+      std::vector<Tempest::Vec3> points;
+      };
+    WorldRegions(std::string_view defaults,std::string_view connections);
     std::span<const NpcIdentity> npcIdentities() const { return identities; }
     static std::span<const Region> all();
     static const Region* find(std::string_view world);
@@ -55,9 +60,9 @@ class WorldRegions final {
       };
     static Passages installedPassages();
     // Extend the local waynet before WayMatrix takes its snapshot.
-    static std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
+    std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
         const Region& active,WorldData::Data& local,Passages passages,
-        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms);
+        const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms) const;
     static Passages passages(const ChunkTable& active,const ChunkTable& neighbour);
     // All source grid tiles overlapping the shared half-open 64 m cell.
     // These are ownership addresses, not bounds on individual triangles.
@@ -66,6 +71,7 @@ class WorldRegions final {
     asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
 
   private:
+    std::vector<Route> routes;
     std::vector<NpcIdentity> identities;
     std::map<std::pair<int32_t,int32_t>,std::vector<Source>> grid;
   };

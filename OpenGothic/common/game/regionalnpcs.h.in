@@ -1,3 +1,4 @@
 #pragma once
 
 constexpr char stockRegionalNpcs[] = R"npcs(@REGIONAL_NPCS@)npcs";
+constexpr char stockRegionalRoutes[] = R"routes(@REGIONAL_ROUTES@)routes";

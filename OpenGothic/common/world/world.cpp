@@ -109,6 +109,10 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
                       !GameHost::inst().isBenchmarkMode() && ChunkResidency::enabled() && compatible &&
                       (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
                       WorldRegions::installedPassages().oreTrail;
+    // Keep active and parked snapshots under the same name as regional-story.
+    // Existing single-world saves retain their original directory-qualified path.
+    if(paired && startup)
+      wname=active->world;
     loadWorld(world,worldMesh,wname,&chunks,paired);
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
@@ -129,12 +133,13 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     // Neighbouring terrain and authored objects share the same translation.
     std::unique_ptr<ChunkTable> adjacent;
     asset::WorldMesh neighbourMesh;
+    const WorldRegions* layout=nullptr;
     Tempest::Vec3 shift={};
     if(paired) {
       if(!streamLandscape ||
          !chunks.source || !chunks.source->catalogue())
         throw std::runtime_error("Regional streaming requires streamed graphics and cooked physics");
-      const auto* layout=GameHost::inst().sessionRegions(game);
+      layout=GameHost::inst().sessionRegions(game);
       if(!layout)
         throw std::runtime_error("Cannot open the shared region index");
       adjacent=std::make_unique<ChunkTable>();
@@ -321,7 +326,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(adjacent) {
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
       other=std::make_shared<WorldEntities::Catalogue>(WorldEntities::Catalogue::open(dir/"entities",readWorldChunkManifest(dir)));
-      neighbour=WorldRegions::neighbourObjects(*active,world,passages,*other,neighbourMechanisms);
+      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms);
       }
     wmatrix.reset(new WayMatrix(*this, *world.waynet));
     if(LoadProbe::enabled())
