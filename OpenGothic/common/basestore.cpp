@@ -967,24 +967,55 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
     }
   std::string rejection;
   if(reused && !matchesBase(pointed,identity,profile,rejection)) reused=false;
-  if(!projected && profile.projectedOnly && !reused)
-    throw std::runtime_error("no ready native base projection"+(rejection.empty() ? std::string{} : ": "+rejection));
-  if(!projected && !installed && !reused) throw missingBase(gothic,rejection);
-  if(!reused && !import) {
-    const auto ready=[](const fs::path& root) {
-      std::error_code error;
-      for(const auto& entry:fs::directory_iterator(root,error))
-        if(fingerprintName(FileUtil::pathToUtf8(entry.path().filename())) && fs::is_regular_file(entry.path()/"base.json",error))
-          return true;
+  const auto store=storeRoot();
+  if(!projected && profile.projectedOnly && !reused) {
+    // Alternating converters share one current pointer. The combined base may
+    // already be evicted, so compare a ready catalog directly with the install.
+    // The game supplies no mounted archives and never scans or imports here.
+    std::optional<rapidjson::Document> source;
+    const auto findCatalog=[&](const fs::path& root) {
+      std::error_code ec;
+      for(fs::directory_iterator it(root,ec),end; !ec && it!=end; it.increment(ec)) {
+        const auto& path=it->path();
+        const auto name=FileUtil::pathToUtf8(path.filename());
+        if(!fingerprintName(name) || it->is_symlink(ec) || !it->is_directory(ec)) continue;
+        BaseImport::Identity candidate;
+        try {
+          candidate=readRunnableBase(path,profile);
+          }
+        catch(const std::exception&) { continue; }
+        if(candidate.fingerprint!=name) continue;
+        if(!source) source.emplace(sourceIdentity(identify()));
+        if(sourceIdentity(candidate)!=*source || !matchesBase(path,candidate,profile,rejection)) continue;
+        identity=std::move(candidate);
+        pointed=path;
+        return true;
+        }
       return false;
       };
-    const auto store=storeRoot();
-    if(!ready(cache) && (store.empty() || !ready(store/"base"))) throw missingBase(gothic,rejection);
+    if(!installed || profile.catalogVersion<=0 ||
+       (!findCatalog(cache) && (store.empty() || !findCatalog(store/"base"))))
+      throw std::runtime_error("no ready native base projection"+(rejection.empty() ? std::string{} : ": "+rejection));
+    reused=pointed.parent_path()==cache;
     }
-  if(!reused) identity=projected ? *projected : identify();
+  else if(!reused) {
+    if(!projected && !installed) throw missingBase(gothic,rejection);
+    if(!import) {
+      const auto ready=[](const fs::path& root) {
+        std::error_code error;
+        for(const auto& entry:fs::directory_iterator(root,error))
+          if(fingerprintName(FileUtil::pathToUtf8(entry.path().filename())) && fs::is_regular_file(entry.path()/"base.json",error))
+            return true;
+        return false;
+        };
+      if(!ready(cache) && (store.empty() || !ready(store/"base"))) throw missingBase(gothic,rejection);
+      }
+    identity=projected ? *projected : identify();
+    }
   const auto destination=reused ? pointed : cache/identity.fingerprint;
-  auto store=storeRoot();
+  std::unique_ptr<Lock> replacement;
   const auto finish=[&](const char* source, bool upload=true) {
+    replacement.reset();
     Selection selected{destination,{},{}};
     current->save(pointerPart,destination,identity,snapshot);
     if(destination.parent_path()==cache) {
@@ -1027,7 +1058,11 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
     };
   if(reused) return finish(destination.parent_path()==cache ? "cache" : "pointer");
   if(matchesBase(destination,identity,profile,rejection)) return finish("cache");
-  if(fs::exists(destination)) log("base: rejected cache directory: "+rejection);
+  if(fs::exists(destination)) {
+    log("base: rejected cache directory: "+rejection);
+    replacement=std::make_unique<Lock>(cache/(identity.fingerprint+".use"),Lock::TryExclusive);
+    if(!replacement->acquired()) throw std::runtime_error("cannot replace a base cache part in use");
+    }
 
   std::unique_ptr<Lock> storeLock;
   fs::path stored;

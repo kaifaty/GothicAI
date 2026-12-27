@@ -64,8 +64,7 @@ def _compatible_fingerprint(kind, fingerprint, expected, roots, ready=None):
         raise ValueError(
             f"game-base.json names base {fingerprint} of importer format {pointed[0][:12]}, "
             f"but this engine needs {expected[:12]}; no ready base of the same installation "
-            f"in that format in {locations}. Start the game once on the Mac on this version "
-            "(it publishes the base to the shared store), or run scripts/ryzen.sh setup."
+            f"in that format in {locations}. Run scripts/ryzen.sh setup."
         )
     return fingerprint
 
@@ -130,6 +129,39 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
         if videos and "OPENGOTHIC_VIDEOS_FINGERPRINT" not in environ:
             result["OPENGOTHIC_VIDEOS_FINGERPRINT"] = _compatible_fingerprint("videos", videos, formats["videos"], roots)
     return result
+
+
+def prepare_base(action, inputs, converter):
+    """Run the checkout converter on a private snapshot before game admission."""
+    inputs = Path(inputs)
+    native = action != "pytest"
+    selected = subprocess.check_output(
+        [converter, "resolve" if native else "resolve-base", inputs / "installation"],
+        env=dict(os.environ, OPENGOTHIC_BASE_STORE="", OPENGOTHIC_VIDEOS_FINGERPRINT=""), text=True)
+    base = Path(selected.strip())
+    formats = json.loads(subprocess.check_output([converter, "formats"]))
+    identity = _identity(base, "base")
+    if (not base.is_absolute() or not re.fullmatch("[0-9a-f]{64}", base.name)
+            or not identity or identity[0] != formats["base"]
+            or json.loads((base / "base.json").read_bytes())["fingerprint"] != base.name
+            or not _ready_script_base(base, native=native, catalog_version=formats["catalog_version"])):
+        raise ValueError("Ryzen: converter returned an incompatible base")
+
+    # Pin this run even if a concurrent setup changes the host default.
+    (inputs / "native-base-path").write_text(str(base) + "\n")
+    pointer = Path.home() / "gothic-ai/game-base.json"
+    try:
+        previous = game_environment(environ={})["OPENGOTHIC_BASE_FINGERPRINT"]
+        roots = (Path.home() / ".cache/gothic-ai/base", Path("/mnt/shared/gothic-ai/base"))
+        usable = any(_identity(root / previous, "base") for root in roots)
+    except ValueError:
+        usable = False
+    if action == "setup" or not usable:
+        tmp = pointer.with_suffix(f".json.tmp-{os.getpid()}")
+        parts = {"base": base.name, "videos": os.environ.get("OPENGOTHIC_VIDEOS_FINGERPRINT", "")}
+        tmp.write_text(json.dumps(parts) + "\n")
+        os.replace(tmp, pointer)
+    print(f"Ryzen: {action} prepared {base.name}")
 
 
 def gpu_required_mib(*, starting):

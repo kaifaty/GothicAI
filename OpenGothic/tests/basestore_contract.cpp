@@ -194,6 +194,8 @@ void fingerprintSelection(const fs::path& root) {
           "production selection must reject even an unlisted full symbol table: "+reason);
   fs::remove(legacy);
 
+  // Keep the store empty until the explicit restore below.
+  setenv("OPENGOTHIC_BASE_STORE","",1);
   constexpr int catalogVersion=7;
   const BaseStore::Profile catalogProfile{.projectedOnly=true,.catalogVersion=catalogVersion};
   const auto rejectCatalog=[&](std::string_view expected, const BaseImport::Files& mounted={}) {
@@ -231,7 +233,6 @@ void fingerprintSelection(const fs::path& root) {
     if(fs::path(payload).parent_path()=="programs") fs::remove(catalogPath/"programs");
     }
   unsetenv("OPENGOTHIC_BASE");
-  setenv("OPENGOTHIC_BASE_STORE","",1);
   const auto archive=game/"Data/FIXTURE.VDF";
   fs::create_directories(archive.parent_path());
   fs::copy_file(source/"Data/FIXTURE.VDF",archive);
@@ -241,6 +242,29 @@ void fingerprintSelection(const fs::path& root) {
   identifies=0;
   require(BaseStore::resolve(game,mounted,observe,{},catalogProfile).path==catalogPath && identifies==0,
           "an unchanged installation must reuse the native catalog without hashing the sources");
+  const auto next=BaseStore::nativeCatalogIdentity(base,catalogVersion+1);
+  const auto nextPath=cache/next.fingerprint;
+  write(nextPath/"definitions/native-catalog.json","{\"format\":\"gothic-native-base-catalog\",\"version\":8}");
+  write(nextPath/"storygraph/story.json","{}");
+  write(nextPath/"outputunits/outputunits.json","{}");
+  writeBaseFixture(nextPath,next);
+  fs::remove_all(base);
+  const BaseStore::Profile newer{.projectedOnly=true,.catalogVersion=catalogVersion+1};
+  require(BaseStore::resolve(game,mounted,observe,{},newer).path==nextPath,
+          "the converter must find another ready catalog after eviction of its combined base");
+  rejectCatalog("no ready native base projection"); // No mounted installation in the game.
+  fs::create_directories(store/"base");
+  fs::rename(catalogPath,store/"base"/catalog.fingerprint);
+  setenv("OPENGOTHIC_BASE_STORE",store.c_str(),1);
+  {
+    auto restored=BaseStore::resolve(game,mounted,observe,{},catalogProfile);
+    require(restored.path==catalogPath && restored.lease && fs::exists(catalogPath/"base.json"),
+            "switching back must restore and lease a matching catalog from the store");
+    }
+  setenv("OPENGOTHIC_BASE_STORE","",1);
+  identifies=0;
+  require(BaseStore::resolve(game,mounted,observe,{},catalogProfile).path==catalogPath && identifies==0,
+          "a recovered native catalog must refresh the installation pointer");
   writeVdf(archive,{{"FIXTURE.TXT","different edition in the same installation"}},1000000001);
   mounted.front().second=fs::file_size(archive);
   rejectCatalog("no ready native base projection",mounted);
