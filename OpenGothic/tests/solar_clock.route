@@ -1,0 +1,26 @@
+hour 12
+mark
+key D
+moved
+mark
+key Alt+7
+hour 0
+state night true
+key F4
+key F2
+state night true
+hour 0
+key Alt+7
+hour 12
+state night false
+key F3
+hour 12
+moved
+key F5
+restored
+hour 0
+state night true
+key Alt+7
+hour 12
+state night false
+key Esc

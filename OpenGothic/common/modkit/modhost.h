@@ -6,22 +6,19 @@
 #include "modcombat.h"
 #include "modstate.h"
 #include "modtransaction.h"
+#include "scriptvm.h"
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -35,9 +32,9 @@ struct ComponentCall;
 struct ComponentUpdate;
 
 struct ModHostConfig final {
-  size_t   memoryLimitBytes       = 8u * 1024u * 1024u; // 8 MiB per mod
-  uint32_t cpuBudgetUs            = 2000u;              // 2.0 ms per callback
-  uint32_t initBudgetUs           = 50000u;             // 50 ms for one-shot init / hot-reload / save migrations
+  size_t   memoryLimitBytes       = ScriptVm::MemoryLimitBytes;
+  uint32_t cpuBudgetUs            = ScriptVm::CpuBudgetUs;
+  uint32_t initBudgetUs           = ScriptVm::InitBudgetUs; // init, hot reload and save migrations
   uint32_t syncHookBudgetUs       = 250u;               // <= 0.25 ms for synchronous combat/spell/tooltip hooks
   uint32_t maxEventDepth          = 8u;
   uint32_t quarantineFaultLimit   = 5u;                 // consecutive faults before auto-disable (0 = never)
@@ -528,43 +525,6 @@ class ModHost final {
       };
 
   private:
-    struct AllocTracker final {
-      size_t liveBytes  = 0;
-      size_t peakBytes  = 0;
-      size_t limitBytes = 0;
-      };
-
-    struct Watchdog final {
-      std::thread             worker;
-      std::mutex              wakeMtx;
-      std::condition_variable wakeCv;
-      std::atomic<bool>       stop{false};
-      std::atomic<bool>       sleeping{false};
-      std::atomic<bool>       firing{false};
-      std::atomic<uint64_t>   activeEpoch{0};
-      std::atomic<lua_State*> targetL{nullptr};
-      std::atomic<int64_t>    deadlineNs{0};
-      uint64_t                nextEpoch  = 0;
-      uint64_t                armedEpoch = 0;
-
-      void start();
-      void shutdown();
-      void arm(lua_State* L, uint32_t budgetUs);
-      void disarm(lua_State* L);
-      };
-
-    struct WatchdogGuard final {
-      Watchdog&  wd;
-      lua_State* L;
-      WatchdogGuard(Watchdog& w, lua_State* state, uint32_t budgetUs) : wd(w), L(state) {
-        wd.arm(L, budgetUs);
-        }
-      ~WatchdogGuard() { wd.disarm(L); }
-      };
-
-    static void* boundedAlloc(void* ud, void* ptr, size_t osize, size_t nsize);
-    static void  watchdogInterrupt(lua_State* L, int gc);
-
     bool loadResolvedMods(const std::map<std::string, std::filesystem::path>& dirByMod,
                           ContentRegistry& registry,
                           bool registerGothicStockBase,
@@ -664,7 +624,7 @@ class ModHost final {
     std::filesystem::file_time_type           dataLoadedAt{};
     std::filesystem::file_time_type           assetsLoadedAt{};
     ModStateStore                             state;
-    Watchdog                                  watchdog;
+    ScriptWatchdog                            watchdog;
     uint32_t                                  fastFlags       = 0;
     uint64_t                                  bindingsVersion = 0;
     uint32_t                                  activeEventDepth = 0;

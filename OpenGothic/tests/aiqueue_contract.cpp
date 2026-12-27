@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -271,6 +272,83 @@ int main() {
             "loaded AI_GotoItem has item == nullptr until postValidate");
     q.clear();
     require(q.size()==0 && q.itemRefCount()==0 && !q.hasItemRefs(), "final clear keeps 0 item refs");
+
+    // 8. AI_GoToPoint exact-point metadata, saveLazy/loadLazy, SavedGuardCommand activity restoration,
+    //    and AI_PrintScreen extended fields (point == nullptr never dereferences World::wmatrix).
+    {
+      AiQueue::AiAction extWalk;
+      extWalk.act = AI_GoToPoint;
+      extWalk.i1  = AiQueue::AiAction::ExternalPointWalk;
+      require(extWalk.hasExactPoint(), "ExternalPointWalk AI_GoToPoint reports hasExactPoint()");
+
+      AiQueue::AiAction guardWalk;
+      guardWalk.act      = AI_GoToPoint;
+      guardWalk.i1       = AiQueue::AiAction::SavedGuardCommand;
+      guardWalk.s0       = "GUARD_POST";
+      guardWalk.activity = true;
+      require(guardWalk.hasExactPoint(), "SavedGuardCommand AI_GoToPoint with non-empty s0 reports hasExactPoint()");
+
+      AiQueue::AiAction plainWalk;
+      plainWalk.act = AI_GoToPoint;
+      require(!plainWalk.hasExactPoint(), "plain AI_GoToPoint reports !hasExactPoint()");
+
+      AiQueue::AiAction guardAlign = AiQueue::aiAlignToFp();
+      guardAlign.i1       = AiQueue::AiAction::SavedGuardCommand;
+      guardAlign.activity = true;
+
+      AiQueue::AiAction printAct = AiQueue::aiPrintScreen(3, "FONT_OLD_10_WHITE.TGA", 10, 20, "hello");
+
+      auto srcLazy = std::make_unique<AiQueue>();
+      srcLazy->pushBack(std::move(extWalk), nullptr);
+      srcLazy->pushBack(std::move(guardWalk), nullptr);
+      srcLazy->pushBack(std::move(plainWalk), nullptr);
+      srcLazy->pushBack(std::move(guardAlign), nullptr);
+      srcLazy->pushBack(std::move(printAct), nullptr);
+
+      std::unique_ptr<AiQueue> emptyLazy;
+      std::vector<uint8_t>     lazyBytes;
+      {
+        Tempest::MemWriter writer(lazyBytes);
+        Serialize          fout(writer);
+        fout.setEntry("lazy_empty");
+        AiQueue::saveLazy(emptyLazy, fout, dummyWorld);
+        fout.setEntry("lazy_full");
+        AiQueue::saveLazy(srcLazy, fout, dummyWorld);
+      }
+
+      std::unique_ptr<AiQueue> loadedEmpty = std::make_unique<AiQueue>();
+      loadedEmpty->pushBack(AiQueue::aiWait(9), nullptr);
+      std::unique_ptr<AiQueue> loadedFull;
+      {
+        Tempest::MemReader reader(lazyBytes);
+        Serialize          fin(reader);
+        require(fin.setEntry("lazy_empty"), "lazy_empty entry exists");
+        AiQueue::loadLazy(loadedEmpty, fin, dummyWorld);
+        require(fin.setEntry("lazy_full"), "lazy_full entry exists");
+        AiQueue::loadLazy(loadedFull, fin, dummyWorld);
+      }
+
+      require(!loadedEmpty, "loadLazy resets destination unique_ptr when saved count == 0");
+      require(loadedFull && loadedFull->size()==5, "loadLazy restores all 5 actions");
+
+      const auto r0 = loadedFull->pop();
+      require(r0.act==AI_GoToPoint && r0.point==nullptr && r0.i1==AiQueue::AiAction::ExternalPointWalk && !r0.activity,
+              "ExternalPointWalk with null point round-trips without touching World");
+      const auto r1 = loadedFull->pop();
+      require(r1.act==AI_GoToPoint && r1.point==nullptr && r1.i1==AiQueue::AiAction::SavedGuardCommand &&
+              r1.s0=="GUARD_POST" && r1.activity,
+              "SavedGuardCommand AI_GoToPoint restores activity flag and s0");
+      const auto r2 = loadedFull->pop();
+      require(r2.act==AI_GoToPoint && r2.point==nullptr && r2.i1==0 && !r2.activity,
+              "plain AI_GoToPoint preserves i1==0 and activity==false");
+      const auto r3 = loadedFull->pop();
+      require(r3.act==AI_AlignToFp && r3.i1==AiQueue::AiAction::SavedGuardCommand && r3.activity,
+              "SavedGuardCommand AI_AlignToFp restores activity==true");
+      const auto r4 = loadedFull->pop();
+      require(r4.act==AI_PrintScreen && r4.i0==10 && r4.i1==20 && r4.s0=="hello" &&
+              r4.i2==3 && r4.s1=="FONT_OLD_10_WHITE.TGA" && !r4.activity,
+              "AI_PrintScreen restores all base and extended fields");
+    }
 
     std::printf("AiQueue ring-buffer contracts passed\n");
     return 0;

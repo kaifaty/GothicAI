@@ -504,10 +504,7 @@ bool Gothic::reloadModFull(std::string& report) {
     clearGame();
     refreshModStackDirs(/*includeContentLayers=*/true);
     reloadGlobalDataDefinitions();
-    if(isStandaloneGame())
-      setGame(std::make_unique<GameSession>(targetWorld, createStandaloneRules()));
-    else
-      setGame(std::make_unique<GameSession>(targetWorld));
+    setGame(createRpgSession(targetWorld));
     onModCatalogChanged();
     }
   report = "Full mod reload started: rebuilding clean session for world '" + targetWorld + "'";
@@ -695,6 +692,16 @@ std::string_view Gothic::standaloneGameTitle() const noexcept {
   if(!standaloneGame->title.empty())
     return standaloneGame->title;
   return standaloneGame->id;
+  }
+
+// The full application always runs an RPG world, even for a package with no player.
+std::unique_ptr<GameSession> Gothic::createRpgSession(std::string world) const {
+  return std::make_unique<GameSession>(std::move(world), isStandaloneGame() ? createStandaloneRules() : nullptr);
+  }
+
+std::unique_ptr<GameSession> Gothic::createRpgSession(Serialize& archive) const {
+  // A null override keeps the stock profile check before reading the session.
+  return std::make_unique<GameSession>(archive, isStandaloneGame() ? createStandaloneRules() : nullptr);
   }
 
 std::unique_ptr<GameRules> Gothic::createStandaloneRules() const {
@@ -1152,6 +1159,10 @@ std::string_view Gothic::defaultGameDatFile() const {
 
 std::string_view Gothic::defaultOutputUnits() const {
   return ouDef;
+  }
+
+std::span<const std::string_view> Gothic::ungroupedGround() const {
+  return Resources::isStandaloneMode() ? std::span<const std::string_view>{} : baseGround;
   }
 
 std::string_view Gothic::menuMain() const {

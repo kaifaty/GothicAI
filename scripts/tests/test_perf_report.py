@@ -242,12 +242,14 @@ def test_remote_perf_picks_base_of_stand_engine_format(tmp_path, converter):
         assert "missing" in result.stderr and "content-convert" in result.stderr
 
 
-def profile(directory, rows, gpu=False, extra_zone=False, geometry=False):
+def profile(directory, rows, gpu=False, extra_zone=False, geometry=False, queues=False):
     directory.mkdir(parents=True, exist_ok=True)
     fields = ["attempt", "segment", "begin_ns", "end_ns", "observer_ns", "outcome", "overflow",
               "encode_ns", "encode_calls", "encode_first_ns", "encode_last_ns", "palette_bytes"]
     if gpu:
         fields += ["gpu_ns", "gpu_done", "gpu_buffers"]
+    if queues:
+        fields += ["async_ns", "async_done", "async_buffers", "gpu_timestamp_bits", "async_timestamp_bits"]
     if extra_zone:
         fields += ["p30_ns", "p30_calls", "p30_first_ns", "p30_last_ns"]
     if geometry:
@@ -716,6 +718,61 @@ def test_gpu_completion_and_matching_cpu_duration(tmp_path):
     assert passes["GI-Trace"] == {"frames": 3, "mean_ms": 4, "p95_ms": pytest.approx(5.8)}
     assert passes["Sky"] == {"frames": 1, "mean_ms": .5, "p95_ms": .5}
     assert "| GI-Trace | 3 | 4.000 | 5.800 |" in report.report_markdown(result)
+
+
+def test_vulkan_queues_overlap_and_missing_data(tmp_path):
+    ms = 1_000_000
+    frame = {"gpu_ns": 10 * ms, "gpu_done": 1, "gpu_buffers": 1, "gpu_timestamp_bits": 64, "async_timestamp_bits": 64}
+    ran = {**frame, "async_ns": 4 * ms, "async_done": 1, "async_buffers": 1}
+    profile(tmp_path, [ran, ran, {**frame, "async_buffers": 1}, ran, frame,
+                       {**frame, "gpu_ns": 0, "gpu_done": 0, "gpu_buffers": 0}, frame], gpu=True, queues=True)
+    # attempt, queue, label, begin, length, valid; None is a pass without a place in the frame
+    passes = [
+        # 0: SSAO and GI overlap each other and two graphics passes; the graphics queue waits 1 ms for them.
+        (0, "graphics", "GBuffer", 0, 2, 1), (0, "async", "SSAO", 2, 2, 1), (0, "async", "GI", 3, 3, 1),
+        (0, "graphics", "Shadows", 2, 1.5, 1), (0, "graphics", "Fog", 3, 2, 1), (0, "graphics", "Async-wait", 5, 1, 1),
+        (0, "graphics", "Sky", 6, 4, 1),
+        # 1: the graphics queue has nothing to do meanwhile.
+        (1, "graphics", "GBuffer", 0, 2, 1), (1, "async", "GI", 2, 4, 1), (1, "graphics", "Async-wait", 2, 4, 1),
+        # 2: the compute queue has no timestamps.
+        (2, "graphics", "GBuffer", 0, 2, 1), (2, "async", "GI", None, 0, 0), (2, "graphics", "Async-wait", 5, 3, 1),
+        # 3: its clock disagrees with the graphics queue: the length is known, the place is not.
+        (3, "graphics", "GBuffer", 0, 2, 1), (3, "async", "GI", None, 4, 1),
+        # 4: the same pass on the graphics queue.
+        (4, "graphics", "GBuffer", 0, 2, 1), (4, "graphics", "GI", 2, 5, 1),
+    ]
+    with (tmp_path / "frameprofile.csv.gpu.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["attempt", "cmd_id", "segment", "frame", "encoder", "type", "labels", "gpu_ns", "vertex_ns",
+                         "fragment_ns", "draw_calls", "dispatch_calls", "valid", "queue", "begin_ns"])
+        for attempt, queue, label, begin, length, valid in passes:
+            writer.writerow([attempt, 0, "perf-market/view-1", 0, 0, "compute", label, int(length * ms), 0, 0, 0, 1,
+                             valid, queue, "" if begin is None else int(begin * ms)])
+    result = report.build_report(tmp_path)
+    summary = result["places"]["market"]["summary"]
+    assert summary["gpu"]["mean_ms"] == 10  # the async work is inside the frame, not on top of it
+    assert summary["gpu_queues"] == {
+        "frames": 5, "async_frames": 4, "graphics_timestamp_bits": 64, "async_timestamp_bits": 64,
+        "async": {"frames": 3, "mean_ms": 4, "p95_ms": 4},
+        "wait": {"frames": 3, "mean_ms": pytest.approx(8 / 3), "p95_ms": pytest.approx(3.9)},
+        "overlap": {"frames": 2, "mean_ms": 1.5, "p95_ms": pytest.approx(2.85)}}
+    assert summary["gpu_passes"]["GI"]["queue"] == "async+graphics"
+    assert summary["gpu_passes"]["SSAO"]["queue"] == "async"
+    assert "queue" not in summary["gpu_passes"]["GBuffer"]
+    text = report.report_markdown(result)
+    assert "Async compute: used in 4/5 frames with GPU data. Graphics queue: 64 bits; compute queue: 64 bits." in text
+    assert "| Both queues at work | 2/4 | 1.500 | 2.850 |" in text and "| SSAO (async) | 1 | 2.000 | 2.000 |" in text
+
+    # Async compute is off.
+    profile(tmp_path / "off", [{**frame, "async_timestamp_bits": 0}] * 3, gpu=True, queues=True)
+    result = report.build_report(tmp_path / "off")
+    assert result["places"]["market"]["summary"]["gpu_queues"]["async"] == {"frames": 0, "mean_ms": None, "p95_ms": None}
+    text = report.report_markdown(result)
+    assert "used in 0/2 frames with GPU data. Graphics queue: 64 bits; compute queue: not in use." in text
+    assert "GPU queues" not in text
+    # Older profiles have no queue columns.
+    profile(tmp_path / "old", [{"gpu_ns": 10 * ms, "gpu_done": 1, "gpu_buffers": 1}] * 3, gpu=True)
+    assert "gpu_queues" not in report.build_report(tmp_path / "old")["places"]["market"]["summary"]
 
 
 def test_compare_repeat_noise_sorted_regressions_and_leaf_inputs(tmp_path):

@@ -80,7 +80,8 @@
         {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^(\\*|(\\^|>=)?[0-9]+(\\.[0-9]+){0,2})$"
           }
         }
       ]

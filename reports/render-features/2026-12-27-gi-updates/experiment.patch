@@ -1,0 +1,125 @@
+diff --git a/OpenGothic/shader/lighting/rt/probe_aux.comp b/OpenGothic/shader/lighting/rt/probe_aux.comp
+index 74a98f9a9..6f42d742f 100644
+--- a/OpenGothic/shader/lighting/rt/probe_aux.comp
++++ b/OpenGothic/shader/lighting/rt/probe_aux.comp
+@@ -248,6 +248,11 @@ void pruneProbe(const uint probeId) {
+         bits |= SEEN_BIT;
+       if((bits & TRACED_BIT)!=0)
+         bits &= ~NEW_BIT;
++      // Deferred probes still relit their samples. Advance once before the next relight,
++      // including when visibility changes between frames.
++      const uint turn = probe[probeId].turn;
++      if((turn & probeDeferred)!=0u)
++        probe[probeId].turn = ((turn+1u) & probeTurnMask) | probeCatchUp;
+       if((bits & TRACED_BIT)!=0 && probeHeader.lightReset!=0) {
+         // lit anew: listed as new, probe_trace skips it (traced), probe_relight_new lights all its samples without
+         // the bounce of new probes, the integration takes no history
+@@ -306,20 +311,31 @@ void main_mkHash() {
+
+   const bool fresh = (bits & NEW_BIT)!=0 || !traced;
+   const bool off   = !fresh && (bits & SEEN_BIT)==0;
+-  if(off) {
++  const bool stable = !fresh && probeId!=0u && (probe[probeId].turn & probeStable)!=0u;
++  bool defer = false;
++  if(off || stable) {
+     uint phase = probeId;
+ #if defined(ORDERED)
+     uint key = probePositionKey(probe[probeId].pos);
+     phase = wangHash(key);
+ #endif
+-    if((frameId + phase)%max(offPeriod, 1u)!=0u)
+-      return;
++    if((frameId + phase)%max(offPeriod, 1u)!=0u) {
++      if(off)
++        return;
++      // Only defer on the opposite phase from offscreen work. The next frame is due
++      // even if the probe leaves the screen. Keep the relight list intact.
++      defer = offPeriod==2u;
++      }
+     }
+
+-  const uint lSlot = atomicAdd(activeProbes.lightingCmd.w, 1u);
+-  if(lSlot<maxProbes) {
+-    activeProbes.ids[maxProbes + lSlot] = probeId;
+-    atomicMax(activeProbes.lightingCmd.x, min(lSlot + 1u, 65535u));
++  if(defer) {
++    probe[probeId].turn = (probe[probeId].turn & probeTurnMask) | probeDeferred;
++    } else {
++    const uint lSlot = atomicAdd(activeProbes.lightingCmd.w, 1u);
++    if(lSlot<maxProbes) {
++      activeProbes.ids[maxProbes + lSlot] = probeId;
++      atomicMax(activeProbes.lightingCmd.x, min(lSlot + 1u, 65535u));
++      }
+     }
+
+   if(!fresh) {
+diff --git a/OpenGothic/shader/lighting/rt/probe_common.glsl b/OpenGothic/shader/lighting/rt/probe_common.glsl
+index 6039eec73..498ace4e2 100644
+--- a/OpenGothic/shader/lighting/rt/probe_common.glsl
++++ b/OpenGothic/shader/lighting/rt/probe_common.glsl
+@@ -78,12 +78,18 @@ struct ProbesHeader { // 64 bytes
+   uint offDrop;    // of 1024: the share of the probes no pixel takes that probe_prune frees this frame
+   };
+
++// A relight cycle has at most 32 turns. Higher bits track the one-frame integration delay.
++const uint probeTurnMask = 31u;
++const uint probeStable = 32u;
++const uint probeDeferred = 64u;
++const uint probeCatchUp = 128u;
++
+ struct Probe { // 32 bytes
+   vec3 pos;
+   uint pNext;
+   uint normal;  // packSnorm4x8: the normal of the pixel or the hit it was made for (debug)
+   uint lastUse; // ProbesHeader::frame when a pixel or a sample of another probe last took it
+-  uint turn;    // the relights of the probe so far (probe_lighting.comp): which of its samples are relit next
++  uint turn;    // next sample phase and integration state
+   uint bits;
+   };
+
+diff --git a/OpenGothic/shader/lighting/rt/probe_lighting.comp b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+index 6bc6302fb..354fd364d 100644
+--- a/OpenGothic/shader/lighting/rt/probe_lighting.comp
++++ b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+@@ -37,6 +37,7 @@ const float TMax         = 500*100;      // the shadow rays of the path tracer
+ const vec3  NightSky     = vec3(0.3, 0.26, 1)*0.15; // pathtrace.frag: added to the sky of a miss
+ // a change of the cube over this (relative, by luminance) drops its history
+ const float ResetChange  = 0.33;
++const float StableChange = 0.01;
+
+ layout(push_constant, std140) uniform Push {
+   float alpha;       // weight of the new estimate in the blend with the last frame, from dt
+@@ -684,7 +685,10 @@ void processProbe(const uint probeId) {
+   const bool off   = !fresh && (bits & SEEN_BIT)==0;
+   if(off && !offscreenTurn(probeId))
+     return;
+-  const float a = off ? 1.0 - pow(1.0 - alpha, float(offPeriod)) : alpha;
++  const uint turn = probe[probeId].turn;
++  if(!fresh && (turn & probeDeferred)!=0u)
++    return; // dense dispatch also visits probes omitted from the active list
++  const float a = (off || (turn & probeCatchUp)!=0u) ? 1.0 - pow(1.0 - alpha, float(offPeriod)) : alpha;
+
+ #if defined(MATERIAL_MAPS)
+   for(int i=0; i<3; ++i) {
+@@ -754,15 +758,17 @@ void processProbe(const uint probeId) {
+     const float change = abs(ln-lh)/max(max(ln, lh), eps);
+     if(change>ResetChange)
+       atomicOr(shReset, 1u);
++    else if(change>StableChange)
++      atomicOr(shReset, 2u);
+     }
+   barrier();
+   if(laneId<7) {
+-    const vec4 ret = mix(shHist[laneId], shEst[laneId], shReset!=0 ? 1.0 : a);
++    const vec4 ret = mix(shHist[laneId], shEst[laneId], (shReset & 1u)!=0u ? 1.0 : a);
+     imageStore(probesLighting, probeIrrTexel(probeId, int(laneId)), ret);
+     }
+-  // probe_relight relit it this frame (the same tests as there): the next frame takes the next samples
+-  if(laneId==0 && !fresh)
+-    probe[probeId].turn = probe[probeId].turn + 1;
++  // Fresh samples start a full-rate cycle. All six axes must agree before deferral.
++  if(laneId==0)
++    probe[probeId].turn = fresh ? 0u : (((turn+1u) & probeTurnMask) | (shReset==0u ? probeStable : 0u));
+   }
+
+ void main() {

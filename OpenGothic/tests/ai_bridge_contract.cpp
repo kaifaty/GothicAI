@@ -567,7 +567,16 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
   "id": "ashvale_ai_addon",
   "version": "1.0.0",
   "sdk_api": "^4.0",
-  "state_schema": 1
+  "state_schema": 1,
+  "data": ["data/npcs.json"]
+})");
+  // Two residents of one persona beside one who has his persona to himself.
+  writeTextFile(addonDir / "data" / "npcs.json", R"({
+  "npcs": [
+    { "id": "ashvale_ai_addon:watch_east", "name": "Guard", "ai_persona": "ASH_WATCH" },
+    { "id": "ashvale_ai_addon:watch_west", "name": "Guard", "ai_persona": "ash_watch" },
+    { "id": "ashvale_ai_addon:captain",    "name": "Guard", "ai_persona": "ASH_CAPTAIN" }
+  ]
 })");
   writeTextFile(addonDir / "ai" / "voices.json", R"({
   "npc_profiles": {
@@ -697,6 +706,23 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
       CHECK(reply.rfind("attached ASH_BRAN", 0) == 0);
       reply.clear();
       CHECK(gothic.consoleCommandFn("ai detach ASH_BRAN", reply));
+      }
+
+    // Memories are kept by this name: a shared persona gives way to the resident's own id, both ways.
+    if(auto* sh = world->rules().storyHost()) {
+      const auto* reg = world->modHost()->registry();
+      for(const auto& [id, key] : {std::pair{"ashvale_ai_addon:watch_east", "ashvale_ai_addon:watch_east"},
+                                   std::pair{"ashvale_ai_addon:watch_west", "ashvale_ai_addon:watch_west"},
+                                   std::pair{"ashvale_ai_addon:captain",    "ASH_CAPTAIN"}}) {
+        const auto* def = reg->findNpc(id);
+        CHECK(def != nullptr);
+        if(def == nullptr)
+          continue;
+        CHECK(reg->npcAiKey(*def) == key);
+        CHECK(sh->storyNpcName(def->runtimeId) == key);
+        CHECK(sh->storyNpcId(key) == def->runtimeId);
+        CHECK(AiNpc::npcInstanceId(*world, key) == size_t(def->runtimeId));
+        }
       }
 
     // 4. EntityId safety regression: remove an NPC while tagged in StoryWorld and attached in NpcController.

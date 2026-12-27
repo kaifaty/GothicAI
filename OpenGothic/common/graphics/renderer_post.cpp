@@ -1092,6 +1092,14 @@ void Renderer::drawMotionCamera(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawTaauFoliage(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
+  cmd.setDebugMarker("TAAU-foliage");
+  cmd.setFramebuffer({{temporal.foliage, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPipeline(Shaders::inst().taauFoliage);
+  cmd.draw(nullptr, 0, 3);
+  }
+
 void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   // Our own temporal upscale (graphics plan 1g): in linear HDR where the TAA resolve would be.
   // First, at the input's size, what the output pixels of one input texel share (taau_prepare.frag): the motion of
@@ -1134,6 +1142,7 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   cmd.setBinding(3, prevOf(temporal.depth[taa.cur^1]),  Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(4, prevOf(temporal.boxMid[taa.cur^1]), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(5, prevOf(temporal.boxExt[taa.cur^1]), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(6, temporal.foliage,                   Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(prep);
   cmd.setPipeline(shaders.taauPrepare);
   cmd.draw(nullptr, 0, 3);

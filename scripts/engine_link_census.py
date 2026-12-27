@@ -13,11 +13,12 @@ another layer: no platform object and no third-party object defines it. Weak def
 build are system ones; they are only counted.
 
     python3 scripts/engine_link_census.py OpenGothic/build             # markdown report
+    python3 scripts/engine_link_census.py OpenGothic/build --check-standalone  # Linux Ninja graph of engine-game
     python3 scripts/engine_link_census.py OpenGothic/build --json      # the same as JSON
     python3 scripts/engine_link_census.py OpenGothic/build --check-native-game --json
     python3 scripts/engine_link_census.py OpenGothic/build --check-native-v3 --target gothic-body-runner
 
-Both checks require the unstripped linked executable. The v2 check excludes the bytecode
+The native checks require the unstripped linked executable. The v2 check excludes the bytecode
 dispatcher and offline tooling. The v3 check also excludes the compatibility VM, program
 index and runtime bindings codec. Exit codes are 0 for a clean check, 1 for leaked code and 2
 for an uninspectable build.
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine_layers import LAYERS, layer_of
+from engine_layers import LAYERS, layer_of, standalone_graph
 
 LINKABLE = (".o", ".obj", ".a", ".lib")
 OBJECT = (".o", ".obj")
@@ -418,8 +419,17 @@ def main() -> int:
                               help="check the v2 game for bytecode dispatch and offline tooling")
     native_check.add_argument("--check-native-v3", action="store_true",
                               help="also reject compatibility VM, symbol data and runtime bindings")
+    native_check.add_argument("--check-standalone", action="store_true",
+                              help="check the complete Linux Ninja build graph of engine-game")
     args = ap.parse_args()
     build = args.build.resolve()
+    if args.check_standalone:
+        # query_inputs intentionally skips order-only prerequisites. Graph includes them.
+        graph = ninja(build, "-t", "graph", "engine-game")
+        nodes = set(re.findall(r'\[label="([^"]+)"', graph))
+        counts = standalone_graph(nodes, source_map(build), engine_dir(build), build)
+        print("engine-game build inputs:", dict(counts))
+        return 0
     if args.check_native_game or args.check_native_v3:
         try:
             result = check_native_game(build, args.target, args.nm, args.format, v3=args.check_native_v3)

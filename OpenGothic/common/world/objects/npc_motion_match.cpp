@@ -316,8 +316,8 @@ void Npc::applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeI
     return;
     }
 
-  auto* xp = visual.xsomaPose();
-  if(xp == nullptr || !xp->isBound())
+  const Skeleton* xsomaSkel = visual.xsomaSkeleton();
+  if(xsomaSkel == nullptr)
     return;
 
   if(!motionMatch)
@@ -325,11 +325,15 @@ void Npc::applyMotionMatchControl(uint64_t dt, float forwardInput, float strafeI
 
   if(!motionMatch->matcher.isBound()) {
     const auto* bank = acquireLocoMatchBank();
-    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xp->skeleton())) {
+    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xsomaSkel)) {
       motionMatch->bankUnavailable = true;
       return;
       }
     }
+
+  auto* xp = visual.ensureXsomaPose();
+  if(xp == nullptr)
+    return;
 
   const uint64_t nowTick = owner.tickCount();
   const float dtSec = float(dt) * 0.001f;
@@ -394,8 +398,8 @@ bool Npc::updateMotionMatchVisual(uint64_t dt, bool force) {
     return false;
     }
 
-  auto* xp = visual.xsomaPose();
-  if(xp == nullptr || !xp->isBound())
+  const Skeleton* xsomaSkel = visual.xsomaSkeleton();
+  if(xsomaSkel == nullptr)
     return false;
 
   if(!motionMatch)
@@ -403,11 +407,15 @@ bool Npc::updateMotionMatchVisual(uint64_t dt, bool force) {
 
   if(!motionMatch->matcher.isBound()) {
     const auto* bank = acquireLocoMatchBank();
-    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xp->skeleton())) {
+    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xsomaSkel)) {
       motionMatch->bankUnavailable = true;
       return false;
       }
     }
+
+  auto* xp = visual.ensureXsomaPose();
+  if(xp == nullptr)
+    return false;
 
   const uint64_t nowTick = owner.tickCount();
   const float dtSec = float(dt) * 0.001f;
@@ -457,8 +465,7 @@ bool Npc::canHandoffPhysicsToMotionMatch() const {
     return false;
   if(motionMatch && motionMatch->bankUnavailable)
     return false;
-  const auto* xp = visual.xsomaPose();
-  if(xp == nullptr || !xp->isBound())
+  if(visual.xsomaSkeleton() == nullptr)
     return false;
   return acquireLocoMatchBank() != nullptr;
   }
@@ -466,19 +473,23 @@ bool Npc::canHandoffPhysicsToMotionMatch() const {
 bool Npc::handoffPhysicsToMotionMatch(const PhysicsHandoffState& handoff, float groundYCm) {
   if(!handoff.valid || !canHandoffPhysicsToMotionMatch())
     return false;
-  auto* xp = visual.xsomaPose();
-  if(xp == nullptr || !xp->isBound())
+  const Skeleton* xsomaSkel = visual.xsomaSkeleton();
+  if(xsomaSkel == nullptr)
     return false;
 
   if(!motionMatch)
     motionMatch.reset(new MotionMatchState());
   if(!motionMatch->matcher.isBound()) {
     const auto* bank = acquireLocoMatchBank();
-    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xp->skeleton())) {
+    if(bank == nullptr || !motionMatch->matcher.bind(bank, *xsomaSkel)) {
       motionMatch->bankUnavailable = true;
       return false;
       }
     }
+
+  auto* xp = visual.ensureXsomaPose();
+  if(xp == nullptr)
+    return false;
 
   const uint64_t nowTick = owner.tickCount();
   size_t palCount = 0;

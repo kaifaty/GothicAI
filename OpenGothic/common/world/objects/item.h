@@ -15,6 +15,7 @@ class World;
 class Npc;
 class Serialize;
 class WorldObjects;
+struct WorldItmIdContract;
 class InventoryRenderer;
 
 class Item : public PlacedObject {
@@ -112,8 +113,9 @@ class Item : public PlacedObject {
     bool                checkCondRune(const Npc& other,int32_t& cPl,int32_t& cIt) const;
 
     const ItemRecord&                    handle() const { return *hitem; }
-    ItemRecord&                          handle() { return *hitem; }
-    const std::shared_ptr<ItemRecord>&    handlePtr()    { return hitem; }
+    ItemRecord&                          mutableHandle();
+    const std::shared_ptr<ItemRecord>&   handlePtr();
+    bool                                 isSharedRecord() const noexcept;
     size_t                              clsId() const;
 
     modkit::ItemUid                      uid() const { return itemUid; }
@@ -138,11 +140,13 @@ class Item : public PlacedObject {
     friend struct WorldItemRemovedContract;
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
+    friend struct WorldItmIdContract;
     void                bindPhysicsEntity();
     void                savePhysics(Serialize& fout) const;
     void                restorePhysics(const Tempest::Matrix4x4& matrix, const Tempest::Vec3& velocity,
                                        const Tempest::Vec3& angular, bool sleeping);
     void                updateMatrix();
+    void                ensureUniqueRecord();
     ObjVisual&          ensureVisual();
 
     std::shared_ptr<ItemRecord>     hitem={};
@@ -152,13 +156,13 @@ class Item : public PlacedObject {
     uint32_t                       amount   = 0;
     uint8_t                        equipped = 0;
     uint8_t                        itSlot   = NSLOT;
+    bool                           placedAllowed : 1 = true;
+    bool                           inPlacedDynamic : 1 = false;
+    bool                           inWorldItems : 1 = false;
     uint32_t                       placedZenId = uint32_t(-1);
     uint32_t                       itemArrIdx  = uint32_t(-1);
     uint32_t                       placedItemIdx = uint32_t(-1); // slot in WorldObjects::placedItems
-    bool                           placedAllowed = true;
-    bool                           inPlacedDynamic = false;
-    bool                           inWorldItems = false;
-    bool                           inUnenabledNonPlaced = false;
+    uint32_t                       unenabledSlot = uint32_t(-1); // slot in WorldObjects::unenabledNonPlacedItems
 
     modkit::ItemUid                itemUid{};
     modkit::EntityId               entId{};

@@ -69,7 +69,7 @@ enum class Amount : size_t { PaletteCalls, PaletteBytes, IdenticalCalls, Identic
   RtTlasBuilds, RtDirtySlots,
   // -gi 1 (Renderer::readGiStats): live probes, probes traced in a frame (new), of them allocated at the hits of other
   // probes' rays, and probes freed in the frame; of a frame slot one or two frames back
-  GiProbesLive, GiProbesTraced, GiProbesFromHits, GiProbesFreed,
+  GiProbesLive, GiProbesTraced, GiProbesFromHits, GiProbesFreed, GiProbesRelit, GiProbesIntegrated,
   // DrawCommands::visibilityStats: clusters and meshlets of the main view the visibility pass let through, and of them
   // those of the crowns of trees (BK_CANOPY); of a frame slot one or two frames back
   MainClusters, MainMeshlets, MainCanopyClusters, MainCanopyMeshlets,
@@ -144,6 +144,11 @@ void dropContext();
 void gpuCompleted(void* record, double startSeconds, double endSeconds);
 // Vulkan: the buffer's span from its timestamp queries; invalid leaves the attempt without gpu_ns.
 void gpuCompletedNs(void* record, uint64_t gpuNs, bool valid);
+// Vulkan: valid timestamp bits of the graphics queue and of the async compute queue; 0 means the queue has none.
+void gpuQueues(uint32_t graphicsBits, uint32_t asyncBits);
+// Vulkan: a buffer sent to the async compute queue. Its span lies inside gpu_ns of the frame and is not added to it.
+void asyncSubmitted(void* record);
+void asyncCompletedNs(void* record, uint64_t gpuNs, bool valid);
 void* geometrySubmitted();
 void geometryCompleted(void* record, uint64_t triangles, bool valid);
 
@@ -154,6 +159,8 @@ struct GpuPass {
   uint64_t gpuNs=0, vertexNs=0, fragmentNs=0;
   uint64_t drawCalls=0, dispatchCalls=0;
   bool valid=false;
+  bool async=false;                           // ran on the async compute queue
+  uint64_t beginNs=UINT64_MAX;                // from the start of the frame's graphics work; UINT64_MAX is unknown
   };
 void* gpuPassesSubmitted();
 void gpuPassesCompleted(void* record, std::vector<GpuPass>&& passes);

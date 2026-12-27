@@ -1,18 +1,17 @@
 #pragma once
 
+#include "scalarvalue.h"
+
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 class SaveArchive;
 
 namespace modkit {
-
-using ItemPropValue = std::variant<int64_t, double, bool, std::string>;
 
 // Optional per-instance properties attached to an Item (quality, durability, temperature, custom mod fields).
 // Vanilla items keep a null unique_ptr<ItemInstanceProps> for zero heap and save overhead.

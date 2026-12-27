@@ -47,6 +47,7 @@ class SaveArchive {
       }
 
     std::optional<uint64_t> entrySize(const char* name);
+    std::vector<std::string> entryNames(); // of an archive opened for reading
 
     // raw
     void writeBytes(const void* v,size_t sz);

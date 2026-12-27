@@ -74,10 +74,11 @@ WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Ve
 template<class F>
 void CollisionWorld::forEachBuoyancyBody(F&& callback, bool skipKinematic) const {
   for(auto* body:rigid) {
-    if(!waterThing(body->category())) continue;
-    BuoyancyBody target {body->id,body->buoyancyShape.GetPtr(),body->buoyancyFraction,
-      body->waterInitialized,body->inWater,body->waterSleepDisabled,body->waterPreserveSleep,
-      body->waterRestTime,body->waterY,body->nextSplashStep,body,nullptr,0};
+    if(!waterThing(body->category()) || !body->aux) continue;
+    auto& aux=*body->aux;
+    BuoyancyBody target {body->id,aux.buoyancyShape.GetPtr(),aux.buoyancyFraction,
+      aux.waterInitialized,aux.inWater,aux.waterSleepDisabled,aux.waterPreserveSleep,
+      aux.waterRestTime,aux.waterY,aux.nextSplashStep,body,nullptr,0};
     callback(target);
     }
   for(auto* rig:ragdolls) {
@@ -227,11 +228,17 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
           noise.volume=std::clamp(std::sqrt(momentum)/12.f,.015f,1.f);
           noise.radius=100.f+1500.f*noise.volume;
           if(target.wrapper!=nullptr) {
-            noise.material=target.wrapper->noiseMaterial;
-            noise.what=target.wrapper->noiseWhat+" splash";
+            if(const auto* aux=target.wrapper->aux.get()) {
+              noise.material=aux->noiseMaterial;
+              noise.what=aux->noiseWhat+" splash";
+              if(aux->noiseCulpritResolver!=nullptr)
+                noise.culprit=aux->noiseCulpritResolver(*target.wrapper,impl->simulationStep);
+              }
+            else {
+              noise.material=MAT_WOOD;
+              noise.what="item splash";
+              }
             noise.body=target.wrapper->nativeId();
-            if(target.wrapper->noiseCulpritResolver!=nullptr)
-              noise.culprit=target.wrapper->noiseCulpritResolver(*target.wrapper,impl->simulationStep);
             }
           else {
             // One splash per connected body, using its total native mass.

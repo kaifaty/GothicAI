@@ -1019,8 +1019,8 @@ void testPartA3StandaloneSessionRoutines(const fs::path& repoRoot, const fs::pat
 
         auto makeScrollItem = [&](int32_t spellRtId) {
           Item it(*world, 1, Item::T_Inventory);
-          it.handle().spell = spellRtId;
-          it.handle().main_flag = ITM_CAT_RUNE;
+          it.mutableHandle().spell = spellRtId;
+          it.mutableHandle().main_flag = ITM_CAT_RUNE;
           return it;
           };
 

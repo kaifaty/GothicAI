@@ -134,9 +134,24 @@ void MdlVisual::setVisual(const Skeleton *v) {
   }
 
 MdlVisual::GroomRigState& MdlVisual::ensureGroomRig() {
-  if(!groomRig)
+  if(!groomRig) {
     groomRig = std::make_unique<GroomRigState>();
+    if(bodyRig!=nullptr) {
+      for(auto& e:effects)
+        e.view.setMesh(&view,bodySkin());
+      if(hnpcVisual)
+        hnpcVisual->setMesh(&view,bodySkin());
+      }
+    }
   return *groomRig;
+  }
+
+void MdlVisual::pruneGroomRigIfUnused() {
+  if(!groomRig || bodyRig!=nullptr)
+    return;
+  if(groomRig->groom.view.isEmpty() && groomRig->hairV2.view.isEmpty() &&
+     !groomRig->xsomaPose && groomRig->rigPalette.empty() && groomRig->hybridLegacyBaseTr.empty())
+    groomRig.reset();
   }
 
 const std::vector<Tempest::Matrix4x4>* MdlVisual::bodySkin() const {
@@ -144,9 +159,13 @@ const std::vector<Tempest::Matrix4x4>* MdlVisual::bodySkin() const {
   }
 
 const Matrix4x4* MdlVisual::skinPalette(size_t& count) const {
-  if(bodyRig!=nullptr && groomRig) {
-    count = groomRig->rigPalette.size();
-    return groomRig->rigPalette.data();
+  if(bodyRig!=nullptr) {
+    if(groomRig && groomRig->rigPaletteValid && groomRig->rigPalette.size()>=bodyRig->bones()) {
+      count = groomRig->rigPalette.size();
+      return groomRig->rigPalette.data();
+      }
+    count = 0;
+    return nullptr;
     }
   count = skInst->boneCount();
   return renderedPose.empty() ? skInst->transform() : renderedPose.data();
@@ -180,39 +199,62 @@ bool MdlVisual::bindBodyRig() {
       Log::e("render rig ",rig->name(),": body \"",proto->fname,"\" ",why);
     rig = nullptr;
     }
+  const bool rigChanged = (rig != was);
+  if(rigChanged && was != nullptr) {
+    // Detach effect emitters from groomRig->rigPalette before modifying or pruning GroomRigState.
+    for(auto& e:effects)
+      e.view.setMesh(&view, nullptr);
+    if(hnpcVisual)
+      hnpcVisual->setMesh(&view, nullptr);
+    }
   if(rig!=nullptr) {
-    auto& gr = ensureGroomRig();
-    if(bodyRig!=rig) {
-      gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
-      gr.rigPaletteValid = false;
-      }
-    gr.rigPalette.resize(rig->bones());
-    gr.gpuPalette.resize(rig->bones());
-    if(!gr.xsomaPose || bodyRig!=rig || gr.xsomaPose->sourceSkeleton()!=skeleton) {
-      if(!gr.xsomaPose)
-        gr.xsomaPose = std::make_unique<XsomaPose>();
-      gr.xsomaPose->bind(rig, skeleton);
+    if(groomRig) {
+      auto& gr = *groomRig;
+      if(was!=rig) {
+        gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+        gr.rigPaletteValid         = false;
+        gr.hybridOverlayActive     = false;
+        gr.hasCachedLeanInput      = false;
+        gr.lastXsomaBaseSeq        = nullptr;
+        gr.lastXsomaBaseOrigin     = 0;
+        std::vector<Matrix4x4>{}.swap(gr.rigPalette);
+        std::vector<Matrix4x4>{}.swap(gr.hybridLegacyBaseTr);
+        gr.xsomaPose.reset();
+        } else if(gr.xsomaPose && gr.xsomaPose->sourceSkeleton()!=skeleton) {
+        gr.xsomaPose.reset();
+        std::vector<Matrix4x4>{}.swap(gr.hybridLegacyBaseTr);
+        }
       }
     }
   else if(groomRig) {
-    if(bodyRig!=rig)
-      groomRig->rigGait = groomRig->rigGaitNow = RenderRig::Gait();
-    groomRig->rigPalette.clear();
-    groomRig->gpuPalette.clear();
-    groomRig->xsomaPose.reset();
+    auto& gr = *groomRig;
+    if(was!=rig)
+      gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+    gr.rigPaletteValid     = false;
+    gr.hybridOverlayActive = false;
+    gr.hasCachedLeanInput  = false;
+    gr.lastXsomaBaseSeq    = nullptr;
+    gr.lastXsomaBaseOrigin = 0;
+    std::vector<Matrix4x4>{}.swap(gr.rigPalette);
+    std::vector<Matrix4x4>{}.swap(gr.hybridLegacyBaseTr);
+    gr.xsomaPose.reset();
     }
   bodyRig = rig;
+  if(bodyRig==nullptr)
+    pruneGroomRigIfUnused();
   syncXsomaBinding();
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
   if(faceState && faceState->face.hasSkin())
     faceState->face.bindSkin(skinSkeleton(),bodyRig,head.boneId);
-  if(bodyRig==was)
+  if(!rigChanged)
     return false;
-  // the effects on the skin (burning, spells): the new body's emitter mesh and its bones
-  for(auto& e:effects)
-    e.view.setMesh(&view,bodySkin());
-  if(hnpcVisual)
-    hnpcVisual->setMesh(&view,bodySkin());
+  if(rig!=nullptr) {
+    // the effects on the skin (burning, spells): the new body's emitter mesh and its bones
+    for(auto& e:effects)
+      e.view.setMesh(&view,bodySkin());
+    if(hnpcVisual)
+      hnpcVisual->setMesh(&view,bodySkin());
+    }
   return true;
   }
 
@@ -234,7 +276,9 @@ void MdlVisual::endBodyPoseBatch(const Npc* npc) {
 
 Matrix4x4 MdlVisual::attachMatrix(size_t node) const {
   Matrix4x4 m;
-  if(bodyRig!=nullptr && groomRig && bodyRig->socket(node,groomRig->rigPalette.data(),m))
+  if(bodyRig!=nullptr && groomRig && groomRig->rigPaletteValid &&
+     groomRig->rigPalette.size()>=bodyRig->bones() &&
+     bodyRig->socket(node,groomRig->rigPalette.data(),m))
     return m;
   return renderedBone(node);
   }

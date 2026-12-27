@@ -12,6 +12,7 @@
 #include "graphics/itemview.h"
 #include "graphics/visualfx.h"
 #include "modkit/contentregistry.h"
+#include "modkit/modgamerules.h"
 #include "records/definitions.h"
 #include "resources.h"
 #include "world/chunkresidency.h"
@@ -320,8 +321,11 @@ class BaselineInlineInventory final {
       for(auto& i : items) {
         if(i->clsId() == cls && modkit::ItemInstanceProps::canStack(i->props(), p->props())) {
           i->setCount(i->count() + p->count());
-          i->handle().owner       = p->handle().owner;
-          i->handle().owner_guild = p->handle().owner_guild;
+          if(i->handle().owner != p->handle().owner || i->handle().owner_guild != p->handle().owner_guild) {
+            auto& dst = i->mutableHandle();
+            dst.owner       = p->handle().owner;
+            dst.owner_guild = p->handle().owner_guild;
+            }
           return i.get();
           }
         }
@@ -3391,12 +3395,734 @@ void testItemVisualAndPlacedPhysicsPosContract(World& world, const TestSymbols& 
   }
   }
 
+void testItemRecordCowContract(World& world, const TestSymbols& syms) {
+  static_assert(sizeof(RecordInstance) <= 32, "RecordInstance must keep immutableTemplate inside existing padding");
+
+  const auto identity = Tempest::Matrix4x4::mkIdentity();
+
+  // 1. Sharing & 0-alloc warm creation on T_Inventory items.
+  {
+    Item warmSwd(world, syms.swd, Item::T_Inventory, identity);
+    Item warmGld(world, syms.gld, Item::T_Inventory, identity);
+    CHECK(warmSwd.isSharedRecord());
+    CHECK(warmGld.isSharedRecord());
+    CHECK(static_cast<const ItemInstance*>(&warmSwd.handle())->user_ptr == nullptr);
+
+    Item sharedSwd(world, syms.swd, Item::T_Inventory, identity);
+    CHECK(sharedSwd.isSharedRecord());
+    CHECK(&sharedSwd.handle() == &warmSwd.handle());
+
+    uint64_t warmAllocs = 0, warmBytes = 0;
+    {
+      ScopedAllocCounter counter(warmAllocs, warmBytes);
+      Item zeroAllocSwd(world, syms.swd, Item::T_Inventory, identity);
+      CHECK(zeroAllocSwd.isSharedRecord());
+      CHECK(&zeroAllocSwd.handle() == &warmSwd.handle());
+    }
+    if constexpr(kCanCountAllocs) {
+      CHECK(warmAllocs == 0u && warmBytes == 0u);
+      }
+
+    // 2. No-detach invariants: setCount, move construction, equal-owner stacking, ownerless addItemDyn.
+    sharedSwd.setCount(42u);
+    CHECK(sharedSwd.isSharedRecord());
+    const ItemRecord* tmplPtr = &sharedSwd.handle();
+
+    Item movedShared(std::move(sharedSwd));
+    CHECK(movedShared.isSharedRecord());
+    CHECK(&movedShared.handle() == tmplPtr);
+    CHECK(static_cast<const ItemInstance*>(&movedShared.handle())->user_ptr == nullptr);
+
+    Inventory inv;
+    Item* g1 = inv.addItem(syms.gld, 10u, world);
+    CHECK(g1 != nullptr && g1->isSharedRecord());
+    auto g2 = std::make_unique<Item>(world, syms.gld, Item::T_Inventory, identity);
+    g2->setCount(5u);
+    Item* stacked = inv.addItem(std::move(g2));
+    CHECK(stacked == g1 && stacked->count() == 15u && stacked->isSharedRecord());
+
+    auto* dynOwnerless = world.addItemDyn(syms.swd, identity, size_t(-1));
+    CHECK(dynOwnerless != nullptr);
+    if(dynOwnerless != nullptr) {
+      CHECK(dynOwnerless->isSharedRecord() && &dynOwnerless->handle() == tmplPtr);
+      world.removeItem(*dynOwnerless);
+      }
+  }
+
+  // 3. COW detach & mutation isolation (addItemDyn with owner, differing-owner stacking, move user_ptr update).
+  {
+    Item sibling(world, syms.swd, Item::T_Inventory, identity);
+    const ItemRecord* tmplPtr = &sibling.handle();
+    CHECK(sibling.isSharedRecord() && sibling.handle().owner == 0);
+
+    auto* dynOwned = world.addItemDyn(syms.swd, identity, 77u);
+    CHECK(dynOwned != nullptr);
+    if(dynOwned != nullptr) {
+      CHECK(!dynOwned->isSharedRecord());
+      CHECK(&dynOwned->handle() != tmplPtr);
+      CHECK(dynOwned->handle().owner == 77);
+      CHECK(static_cast<const ItemInstance*>(&dynOwned->handle())->user_ptr == dynOwned);
+      CHECK(sibling.isSharedRecord() && sibling.handle().owner == 0);
+      world.removeItem(*dynOwned);
+      }
+
+    Inventory inv;
+    Item* baseGold = inv.addItem(syms.gld, 10u, world);
+    CHECK(baseGold != nullptr && baseGold->isSharedRecord());
+    const ItemRecord* gldTmpl = &baseGold->handle();
+    auto ownedGold = std::make_unique<Item>(world, syms.gld, Item::T_Inventory, identity);
+    ownedGold->setCount(3u);
+    ownedGold->mutableHandle().owner       = 42;
+    ownedGold->mutableHandle().owner_guild = 5;
+    Item* merged = inv.addItem(std::move(ownedGold));
+    CHECK(merged == baseGold && !merged->isSharedRecord());
+    CHECK(merged->handle().owner == 42 && merged->handle().owner_guild == 5);
+    CHECK(gldTmpl->owner == 0 && gldTmpl->owner_guild == 0);
+
+    Item detached(world, syms.swd, Item::T_Inventory, identity);
+    detached.mutableHandle().value = 321;
+    CHECK(!detached.isSharedRecord());
+    CHECK(static_cast<const ItemInstance*>(&detached.handle())->user_ptr == &detached);
+    Item movedDetached(std::move(detached));
+    CHECK(!movedDetached.isSharedRecord());
+    CHECK(movedDetached.handle().value == 321);
+    CHECK(static_cast<const ItemInstance*>(&movedDetached.handle())->user_ptr == &movedDetached);
+  }
+
+  // 4. World::itmId() & handlePtr() StoryGraph detach / alias preservation.
+  {
+    auto* w1 = world.addItem(syms.swd, Tempest::Vec3(10.f, 0.f, 10.f));
+    auto* w2 = world.addItem(syms.swd, Tempest::Vec3(20.f, 0.f, 10.f));
+    CHECK(w1 != nullptr && w2 != nullptr);
+    if(w1 != nullptr && w2 != nullptr) {
+      CHECK(w1->isSharedRecord() && w2->isSharedRecord());
+      CHECK(&w1->handle() == &w2->handle());
+      const uint32_t id1 = world.itmId(w1);
+      const uint32_t id2 = world.itmId(w2);
+      CHECK(id1 != uint32_t(-1) && id2 != uint32_t(-1) && id1 != id2);
+
+      const int32_t origVal = w1->handle().value;
+      auto sp = w2->handlePtr();
+      CHECK(sp != nullptr);
+      CHECK(!w2->isSharedRecord() && w1->isSharedRecord());
+      CHECK(static_cast<const ItemInstance*>(sp.get())->user_ptr == w2);
+      CHECK(world.itmId(sp.get()) == id2);
+
+      // Mutating after handlePtr() must preserve the StoryGraph shared_ptr alias without re-cloning.
+      w2->mutableHandle().value = origVal + 777;
+      CHECK(&w2->handle() == sp.get());
+      CHECK(sp->value == origVal + 777);
+      CHECK(w1->handle().value == origVal);
+      }
+    if(w2 != nullptr)
+      world.removeItem(*w2);
+    if(w1 != nullptr)
+      world.removeItem(*w1);
+  }
+
+  // 5. Save/load deduplication (unmodified items re-attach with 0 allocs; mutated items stay detached with exact fidelity).
+  {
+    Item cleanItem(world, syms.swd, Item::T_Inventory, identity);
+    Item dirtyItem(world, syms.swd, Item::T_Inventory, identity);
+    dirtyItem.mutableHandle().value = 7777;
+    dirtyItem.mutableHandle().owner = 123;
+    dirtyItem.mutableHandle().name  = "Custom Forged Blade";
+    const ItemRecord* tmplPtr = &cleanItem.handle();
+
+    std::vector<uint8_t> bytes;
+    {
+      Tempest::MemWriter writer(bytes);
+      Serialize          fout(writer);
+      fout.setEntry("cow_items");
+      cleanItem.save(fout);
+      dirtyItem.save(fout);
+      cleanItem.save(fout);
+    }
+
+    Tempest::MemReader reader(bytes);
+    Serialize          fin(reader);
+    CHECK(fin.setEntry("cow_items"));
+
+    // First clean reload warms loadItemScratch string capacities.
+    Item reloadedClean1(world, fin, Item::T_Inventory);
+    CHECK(reloadedClean1.isSharedRecord() && &reloadedClean1.handle() == tmplPtr);
+
+    Item reloadedDirty(world, fin, Item::T_Inventory);
+    CHECK(!reloadedDirty.isSharedRecord() && &reloadedDirty.handle() != tmplPtr);
+    CHECK(reloadedDirty.handle().value == 7777);
+    CHECK(reloadedDirty.handle().owner == 123);
+    CHECK(reloadedDirty.handle().name == "Custom Forged Blade");
+    CHECK(static_cast<const ItemInstance*>(&reloadedDirty.handle())->user_ptr == &reloadedDirty);
+
+    // Second clean reload after scratch warmup must perform 0 heap allocations.
+    uint64_t loadAllocs = 0, loadBytes = 0;
+    {
+      ScopedAllocCounter counter(loadAllocs, loadBytes);
+      Item reloadedClean2(world, fin, Item::T_Inventory);
+      CHECK(reloadedClean2.isSharedRecord() && &reloadedClean2.handle() == tmplPtr);
+    }
+    if constexpr(kCanCountAllocs) {
+      CHECK(loadAllocs == 0u && loadBytes == 0u);
+      }
+  }
+
+  // 6. Hot-reload (setContentRegistry clears template cache): live items keep immutableTemplate=true and still detach cleanly.
+  if(auto* modRules = dynamic_cast<modkit::ModGameRules*>(&world.rules())) {
+    Item liveBeforeReload(world, syms.swd, Item::T_Inventory, identity);
+    CHECK(liveBeforeReload.isSharedRecord());
+    const ItemRecord* oldTmpl = &liveBeforeReload.handle();
+    modRules->setContentRegistry(modRules->contentRegistry());
+    CHECK(liveBeforeReload.isSharedRecord() && &liveBeforeReload.handle() == oldTmpl);
+    liveBeforeReload.mutableHandle().value = 555;
+    CHECK(!liveBeforeReload.isSharedRecord());
+    CHECK(liveBeforeReload.handle().value == 555);
+    CHECK(static_cast<const ItemInstance*>(&liveBeforeReload.handle())->user_ptr == &liveBeforeReload);
+    }
+
+  // 7. Measured actual memory & allocation savings across 1,000 items (baseline eager per-item ItemInstance vs COW).
+  {
+    constexpr size_t kCount = 1000u;
+    const std::array<size_t, 4> classes = {syms.swd, syms.arm, syms.bow, syms.gld};
+    // Warm shared templates once per archetype.
+    for(size_t cls : classes) {
+      Item warm(world, cls, Item::T_Inventory, identity);
+      CHECK(warm.isSharedRecord());
+      }
+
+    // Baseline: eager per-item make_shared<ItemInstance>() deep copy (pre-COW behavior).
+    std::vector<std::shared_ptr<ItemInstance>> baselineRecs;
+    baselineRecs.reserve(kCount);
+    uint64_t baseAllocs = 0, baseBytes = 0;
+    const auto tBase0 = std::chrono::steady_clock::now();
+    {
+      ScopedAllocCounter counter(baseAllocs, baseBytes);
+      for(size_t i = 0; i < kCount; ++i) {
+        const size_t cls = classes[i % classes.size()];
+        auto tmpl = world.rules().createItem(cls);
+        auto copy = std::make_shared<ItemInstance>();
+        static_cast<ItemRecord&>(*copy) = *tmpl;
+        copy->setRecordIdentity(uint32_t(cls));
+        baselineRecs.push_back(std::move(copy));
+        }
+    }
+    const double baseUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tBase0).count();
+
+    // COW: production Item creation sharing immutable templates.
+    std::vector<std::shared_ptr<ItemRecord>> cowRecs;
+    cowRecs.reserve(kCount);
+    uint64_t cowAllocs = 0, cowBytes = 0;
+    const auto tCow0 = std::chrono::steady_clock::now();
+    {
+      ScopedAllocCounter counter(cowAllocs, cowBytes);
+      for(size_t i = 0; i < kCount; ++i) {
+        const size_t cls = classes[i % classes.size()];
+        cowRecs.push_back(world.rules().createItem(cls));
+        }
+    }
+    const double cowUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tCow0).count();
+
+    CHECK(baselineRecs.size() == kCount && cowRecs.size() == kCount);
+    if constexpr(kCanCountAllocs) {
+      CHECK(baseAllocs >= kCount);
+      CHECK(baseBytes >= kCount * sizeof(ItemInstance));
+      CHECK(cowAllocs == 0u && cowBytes == 0u);
+      }
+    const double savedPerItem = double(baseBytes - std::min(baseBytes, cowBytes)) / double(kCount);
+    std::printf(
+        "ItemRecord COW measured (N=%zu, 4 empty_game archetypes): sizeof(RecordInstance)=%zu B | "
+        "sizeof(ItemRecord)=%zu B | sizeof(ItemInstance)=%zu B | "
+        "baseline=%llu allocs (%llu B, %.1f us) | cow=%llu allocs (%llu B, %.1f us) | "
+        "saved=%.1f B/item\n",
+        kCount, sizeof(RecordInstance), sizeof(ItemRecord), sizeof(ItemInstance),
+        static_cast<unsigned long long>(baseAllocs), static_cast<unsigned long long>(baseBytes), baseUs,
+        static_cast<unsigned long long>(cowAllocs), static_cast<unsigned long long>(cowBytes), cowUs,
+        savedPerItem);
+    std::printf("Scope note: ItemRecord COW numbers are measured on isolated synthetic empty_game items; "
+                "do not extrapolate directly to full-game RSS.\n");
+    std::fflush(stdout);
+  }
+  }
+
 void testPairedBenchmarks1kAnd10k(World& world, const TestSymbols& syms) {
   runPairedSuiteForN(world, syms, 1000u);
   runPairedSuiteForN(world, syms, 10000u);
   std::printf("Scope note: metrics apply strictly to Inventory::EquipState/ExtraSlots lazy allocation, "
               "Inventory footprint, and isolated 1k/10k empty/armed/mixed population microbenchmarks; "
               "do not extrapolate to full-game FPS or total engine RSS.\n");
+  }
+
+// ============================================================================
+// 7. Frozen ContentRegistry Zero-Alloc Lookups & Inventory::addItem Short-Circuit
+// ============================================================================
+
+void testContentRegistryZeroAllocLookups() {
+  using namespace modkit;
+
+  auto populateRegistry = [](ContentRegistry& reg, bool includeExtraReloaded) {
+    std::string err;
+    std::vector<std::string> warnings;
+
+    auto mkItem = [](const char* name, int32_t val = 10) {
+      ItemRecord rec{};
+      rec.name      = name;
+      rec.main_flag = int32_t(ITM_CAT_NONE);
+      rec.value     = val;
+      return rec;
+      };
+
+    CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, mkItem("Gold", 1), err));
+    CHECK(reg.registerStockItem("gothic:itmi_legacy", 11u, mkItem("Legacy", 2), err));
+    CHECK(reg.registerStockItem("base_gothic:itmi_disabled", 12u, mkItem("Disabled", 3), err));
+    CHECK(reg.registerStockItem("base_gothic:itmi_removed", 13u, mkItem("Removed", 4), err));
+    CHECK(reg.registerStockItem("gothic:itmi_removed_legacy", 14u, mkItem("RemovedLegacy", 5), err));
+
+    if(includeExtraReloaded) {
+      ItemArchetype extraItem;
+      extraItem.id       = "custom_mod:reloaded_gem";
+      extraItem.ownerMod = "custom_mod";
+      extraItem.record   = mkItem("Reloaded Gem", 77);
+      CHECK(reg.registerItem(std::move(extraItem), err));
+      }
+    {
+      ItemArchetype modItem;
+      modItem.id          = "custom_mod:relic";
+      modItem.ownerMod    = "custom_mod";
+      modItem.record      = mkItem("Mod Relic", 50);
+      CHECK(reg.registerItem(std::move(modItem), err));
+    }
+    {
+      ItemArchetype emptyItem;
+      emptyItem.id        = "empty_game:herb_x";
+      emptyItem.ownerMod  = "empty_game";
+      emptyItem.record    = mkItem("Empty Herb", 8);
+      CHECK(reg.registerItem(std::move(emptyItem), err));
+    }
+    {
+      ItemArchetype longItem;
+      longItem.id         = std::string(64u, 'a') + ":" + std::string(128u, 'b');
+      longItem.ownerMod   = std::string(64u, 'a');
+      longItem.record     = mkItem("Oversized Item", 99);
+      CHECK(reg.registerItem(std::move(longItem), err));
+    }
+
+    auto mkNpc = [](std::string id, std::string name) {
+      NpcArchetypeDef npc{};
+      npc.id    = std::move(id);
+      npc.name  = std::move(name);
+      npc.guild = 1;
+      return npc;
+      };
+    CHECK(reg.registerStockNpc("base_gothic:vlk_413_bosper", 413u, mkNpc("base_gothic:vlk_413_bosper", "Bosper"), err));
+    CHECK(reg.registerStockNpc("gothic:vlk_legacy", 414u, mkNpc("gothic:vlk_legacy", "LegacyNpc"), err));
+    CHECK(reg.registerStockNpc("base_gothic:vlk_disabled", 415u, mkNpc("base_gothic:vlk_disabled", "DisabledNpc"), err));
+    CHECK(reg.registerNpc(mkNpc("custom_mod:scout", "ModScout"), err));
+
+    auto mkSpell = [](std::string id, std::string name, int32_t mana) {
+      SpellDef sp{};
+      sp.id       = std::move(id);
+      sp.name     = std::move(name);
+      sp.costMana = mana;
+      return sp;
+      };
+    CHECK(reg.registerStockSpell("base_gothic:spell_firebolt", 1, mkSpell("base_gothic:spell_firebolt", "Firebolt", 5), err));
+    CHECK(reg.registerStockSpell("base_gothic:spl_icebolt", 2, mkSpell("base_gothic:spl_icebolt", "Icebolt", 6), err));
+    CHECK(reg.registerStockSpell("gothic:spell_legacy", 3, mkSpell("gothic:spell_legacy", "LegacySpell", 7), err));
+    CHECK(reg.registerStockSpell("base_gothic:direct_spell", 4, mkSpell("base_gothic:direct_spell", "DirectSpell", 8), err));
+    CHECK(reg.registerStockSpell("base_gothic:spell_spl_echo", 5, mkSpell("base_gothic:spell_spl_echo", "EchoSpell", 9), err));
+    CHECK(reg.registerStockSpell("base_gothic:spell_disabled", 6, mkSpell("base_gothic:spell_disabled", "DisabledSpell", 10), err));
+    CHECK(reg.registerSpell(mkSpell("custom_mod:spark", "ModSpark", 4), err));
+
+    CHECK(!reg.hasRemovedItems());
+    CHECK(reg.applyPatchesJson("patch_test", R"({
+      "patches": [
+        { "domain": "items",  "target": "base_gothic:itmi_disabled",       "op": "disable" },
+        { "domain": "items",  "target": "base_gothic:itmi_removed",        "op": "remove"  },
+        { "domain": "items",  "target": "gothic:itmi_removed_legacy",      "op": "remove"  },
+        { "domain": "npcs",   "target": "base_gothic:vlk_disabled",        "op": "disable" },
+        { "domain": "spells", "target": "base_gothic:spell_disabled",      "op": "disable" }
+      ]
+    })", warnings, err));
+    CHECK(err.empty());
+    CHECK(reg.hasRemovedItems());
+    CHECK(reg.freeze(err));
+    CHECK(err.empty());
+    CHECK(reg.isFrozen());
+    CHECK(reg.hasRemovedItems());
+    CHECK(reg.hasDisabledItems());
+    };
+
+  auto verifyFrozenZeroAlloc = [](ContentRegistry& reg) {
+    const ItemArchetype* goldIt   = reg.findItem("base_gothic:itmi_gold");
+    const ItemArchetype* legIt    = reg.findItem("gothic:itmi_legacy");
+    const ItemArchetype* modIt    = reg.findItem("custom_mod:relic");
+    const ItemArchetype* emptyIt  = reg.findItem("empty_game:herb_x");
+    const ItemArchetype* disIt    = reg.findItem("base_gothic:itmi_disabled");
+    const NpcArchetypeDef* bosper = reg.findNpc("base_gothic:vlk_413_bosper");
+    const NpcArchetypeDef* legNpc = reg.findNpc("gothic:vlk_legacy");
+    const NpcArchetypeDef* modNpc = reg.findNpc("custom_mod:scout");
+    const NpcArchetypeDef* disNpc = reg.findNpc("base_gothic:vlk_disabled");
+    const SpellDef* spFire        = reg.findSpell("base_gothic:spell_firebolt");
+    const SpellDef* spIce         = reg.findSpell("base_gothic:spl_icebolt");
+    const SpellDef* spLegacy      = reg.findSpell("gothic:spell_legacy");
+    const SpellDef* spDirect      = reg.findSpell("base_gothic:direct_spell");
+    const SpellDef* spEcho        = reg.findSpell("base_gothic:spell_spl_echo");
+    const SpellDef* spDis         = reg.findSpell("base_gothic:spell_disabled");
+    const SpellDef* spMod         = reg.findSpell("custom_mod:spark");
+
+    CHECK(goldIt && legIt && modIt && emptyIt && disIt && disIt->disabled);
+    CHECK(bosper && legNpc && modNpc && disNpc && disNpc->disabled);
+    CHECK(spFire && spIce && spLegacy && spDirect && spEcho && spDis && spDis->disabled && spMod);
+
+    // 1. Default namespace ("base_gothic"): stock, legacy, mod, bidirectional aliases, mixed-case, bare, disabled, removed, unknown.
+    reg.setActiveGameId("");
+    CHECK(reg.activeGameNamespace() == "base_gothic");
+    {
+      uint64_t allocs = 0, bytes = 0;
+      {
+        ScopedAllocCounter c(allocs, bytes);
+
+        // isItemDisabled
+        CHECK(!reg.isItemDisabled("base_gothic:itmi_gold"));
+        CHECK(!reg.isItemDisabled("GOTHIC:ITMI_GOLD"));
+        CHECK(!reg.isItemDisabled("itmi_gold"));
+        CHECK(!reg.isItemDisabled("ITMI_LEGACY"));
+        CHECK(!reg.isItemDisabled("base_gothic:itmi_legacy"));
+        CHECK(!reg.isItemDisabled("custom_mod:relic"));
+        CHECK(!reg.isItemDisabled("CUSTOM_MOD:RELIC"));
+        CHECK(reg.isItemDisabled("base_gothic:itmi_disabled"));
+        CHECK(reg.isItemDisabled("GOTHIC:ITMI_DISABLED"));
+        CHECK(reg.isItemDisabled("ITMI_DISABLED"));
+        CHECK(reg.isItemDisabled("base_gothic:itmi_removed"));
+        CHECK(reg.isItemDisabled("gothic:itmi_removed"));
+        CHECK(reg.isItemDisabled("GOTHIC:ITMI_REMOVED"));
+        CHECK(reg.isItemDisabled("ITMI_REMOVED"));
+        CHECK(reg.isItemDisabled("gothic:itmi_removed_legacy"));
+        CHECK(reg.isItemDisabled("BASE_GOTHIC:ITMI_REMOVED_LEGACY"));
+        CHECK(reg.isItemDisabled("itmi_removed_legacy"));
+        CHECK(!reg.isItemDisabled("itmi_unknown_item"));
+        CHECK(!reg.isItemDisabled("custom_mod:unknown_item"));
+
+        // findItemBySymbolOrId
+        CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_gold") == goldIt);
+        CHECK(reg.findItemBySymbolOrId("GOTHIC:ITMI_GOLD") == goldIt);
+        CHECK(reg.findItemBySymbolOrId("ITMI_GOLD") == goldIt);
+        CHECK(reg.findItemBySymbolOrId("gothic:itmi_legacy") == legIt);
+        CHECK(reg.findItemBySymbolOrId("BASE_GOTHIC:ITMI_LEGACY") == legIt);
+        CHECK(reg.findItemBySymbolOrId("ITMI_LEGACY") == legIt);
+        CHECK(reg.findItemBySymbolOrId("custom_mod:relic") == modIt);
+        CHECK(reg.findItemBySymbolOrId("CUSTOM_MOD:RELIC") == modIt);
+        CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_disabled") == disIt);
+        CHECK(reg.findItemBySymbolOrId("ITMI_DISABLED") == disIt);
+        CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_removed") == nullptr);
+        CHECK(reg.findItemBySymbolOrId("gothic:itmi_removed") == nullptr);
+        CHECK(reg.findItemBySymbolOrId("ITMI_REMOVED") == nullptr);
+        CHECK(reg.findItemBySymbolOrId("unknown_bare_item") == nullptr);
+
+        // findNpcBySymbolOrId
+        CHECK(reg.findNpcBySymbolOrId("base_gothic:vlk_413_bosper") == bosper);
+        CHECK(reg.findNpcBySymbolOrId("GOTHIC:VLK_413_BOSPER") == bosper);
+        CHECK(reg.findNpcBySymbolOrId("VLK_413_BOSPER") == bosper);
+        CHECK(reg.findNpcBySymbolOrId("gothic:vlk_legacy") == legNpc);
+        CHECK(reg.findNpcBySymbolOrId("BASE_GOTHIC:VLK_LEGACY") == legNpc);
+        CHECK(reg.findNpcBySymbolOrId("vlk_legacy") == legNpc);
+        CHECK(reg.findNpcBySymbolOrId("custom_mod:scout") == modNpc);
+        CHECK(reg.findNpcBySymbolOrId("CUSTOM_MOD:SCOUT") == modNpc);
+        CHECK(reg.findNpcBySymbolOrId("VLK_DISABLED") == disNpc);
+        CHECK(reg.findNpcBySymbolOrId("GOTHIC:VLK_DISABLED") == disNpc);
+        CHECK(reg.findNpcBySymbolOrId("VLK_UNKNOWN") == nullptr);
+        CHECK(reg.findNpcBySymbolOrId("custom_mod:unknown") == nullptr);
+
+        // findSpellBySymbolOrId
+        CHECK(reg.findSpellBySymbolOrId("SPL_FIREBOLT") == spFire);
+        CHECK(reg.findSpellBySymbolOrId("spl_firebolt") == spFire);
+        CHECK(reg.findSpellBySymbolOrId("FIREBOLT") == spFire);
+        CHECK(reg.findSpellBySymbolOrId("gothic:spell_firebolt") == spFire);
+        CHECK(reg.findSpellBySymbolOrId("SPL_ICEBOLT") == spIce);
+        CHECK(reg.findSpellBySymbolOrId("GOTHIC:SPL_ICEBOLT") == spIce);
+        CHECK(reg.findSpellBySymbolOrId("SPL_LEGACY") == spLegacy);
+        CHECK(reg.findSpellBySymbolOrId("BASE_GOTHIC:SPELL_LEGACY") == spLegacy);
+        CHECK(reg.findSpellBySymbolOrId("DIRECT_SPELL") == spDirect);
+        CHECK(reg.findSpellBySymbolOrId("GOTHIC:DIRECT_SPELL") == spDirect);
+        CHECK(reg.findSpellBySymbolOrId("spl_spl_echo") == spEcho);
+        CHECK(reg.findSpellBySymbolOrId("SPL_DISABLED") == spDis);
+        CHECK(reg.findSpellBySymbolOrId("custom_mod:spark") == spMod);
+        CHECK(reg.findSpellBySymbolOrId("CUSTOM_MOD:SPARK") == spMod);
+        CHECK(reg.findSpellBySymbolOrId("SPL_NONEXISTENT") == nullptr);
+        CHECK(reg.findSpellBySymbolOrId("unknown_spell") == nullptr);
+      }
+      if constexpr(kCanCountAllocs)
+        CHECK(allocs == 0 && bytes == 0);
+    }
+
+    // 2. activeGameNamespace() = "gothic": bare lookups resolve bidirectional base_gothic <-> gothic aliases.
+    reg.setActiveGameId("gothic");
+    CHECK(reg.activeGameNamespace() == "gothic");
+    {
+      uint64_t allocs = 0, bytes = 0;
+      {
+        ScopedAllocCounter c(allocs, bytes);
+        CHECK(reg.findItemBySymbolOrId("ITMI_GOLD") == goldIt);
+        CHECK(reg.findItemBySymbolOrId("itmi_legacy") == legIt);
+        CHECK(!reg.isItemDisabled("itmi_gold"));
+        CHECK(reg.isItemDisabled("ITMI_DISABLED"));
+        CHECK(reg.isItemDisabled("itmi_removed"));
+        CHECK(reg.isItemDisabled("ITMI_REMOVED_LEGACY"));
+        CHECK(reg.findItemBySymbolOrId("itmi_removed") == nullptr);
+        CHECK(reg.findNpcBySymbolOrId("VLK_413_BOSPER") == bosper);
+        CHECK(reg.findSpellBySymbolOrId("SPL_FIREBOLT") == spFire);
+      }
+      if constexpr(kCanCountAllocs)
+        CHECK(allocs == 0 && bytes == 0);
+    }
+
+    // 3. activeGameNamespace() = "empty_game": bare lookups resolve empty_game:* without leaking base_gothic:* bare items.
+    reg.setActiveGameId("empty_game");
+    CHECK(reg.activeGameNamespace() == "empty_game");
+    {
+      uint64_t allocs = 0, bytes = 0;
+      {
+        ScopedAllocCounter c(allocs, bytes);
+        CHECK(reg.findItemBySymbolOrId("HERB_X") == emptyIt);
+        CHECK(reg.findItemBySymbolOrId("itmi_gold") == nullptr);
+        CHECK(!reg.isItemDisabled("itmi_removed"));
+        CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_gold") == goldIt);
+        CHECK(reg.isItemDisabled("gothic:itmi_removed"));
+        CHECK(reg.findNpcBySymbolOrId("VLK_413_BOSPER") == bosper);
+        CHECK(reg.findSpellBySymbolOrId("SPL_FIREBOLT") == spFire);
+      }
+      if constexpr(kCanCountAllocs)
+        CHECK(allocs == 0 && bytes == 0);
+    }
+    reg.setActiveGameId("");
+
+    // 4. Oversized (>192-byte) key fallback correctness (heap fallback permitted, no truncation or crash).
+    {
+      const std::string longNs(64u, 'a');
+      const std::string longCanonical      = longNs + ":" + std::string(128u, 'b');
+      const std::string longCanonicalMixed = longNs + ":" + std::string(128u, 'B');
+      const std::string longUnknown        = std::string(256u, 'x');
+      const std::string longSplUnknown     = "SPL_" + std::string(220u, 'z');
+      CHECK(longCanonical.size() == 193u);
+
+      const ItemArchetype* longIt = reg.findItem(longCanonical);
+      CHECK(longIt != nullptr);
+      CHECK(reg.findItemBySymbolOrId(longCanonical) == longIt);
+      CHECK(reg.findItemBySymbolOrId(longCanonicalMixed) == longIt);
+      CHECK(!reg.isItemDisabled(longCanonicalMixed));
+      CHECK(reg.findItemBySymbolOrId(longUnknown) == nullptr);
+      CHECK(!reg.isItemDisabled(longUnknown));
+      CHECK(reg.findNpcBySymbolOrId(longUnknown) == nullptr);
+      CHECK(reg.findSpellBySymbolOrId(longUnknown) == nullptr);
+      CHECK(reg.findSpellBySymbolOrId(longSplUnknown) == nullptr);
+    }
+    };
+
+  ContentRegistry reg;
+  populateRegistry(reg, false);
+  verifyFrozenZeroAlloc(reg);
+
+  const auto prevRelicRtId = reg.runtimeIdOfItem("custom_mod:relic");
+  const auto prevScoutRtId = reg.runtimeIdOfNpc("custom_mod:scout");
+  CHECK(prevRelicRtId.has_value() && prevScoutRtId.has_value());
+
+  // Verify clear() + re-freeze()
+  reg.clear();
+  CHECK(!reg.isFrozen());
+  CHECK(!reg.hasRemovedItems());
+  CHECK(!reg.hasDisabledItems());
+  CHECK(reg.activeGameNamespace() == "base_gothic");
+  CHECK(reg.findItemBySymbolOrId("base_gothic:itmi_gold") == nullptr);
+  CHECK(!reg.isItemDisabled("itmi_removed"));
+  CHECK(reg.findNpcBySymbolOrId("VLK_413_BOSPER") == nullptr);
+  CHECK(reg.findSpellBySymbolOrId("SPL_FIREBOLT") == nullptr);
+
+  populateRegistry(reg, false);
+  verifyFrozenZeroAlloc(reg);
+
+  // Verify reloadDataPreservingRuntimeIds() preserves runtime IDs, removed/disabled flags, and zero-alloc lookups.
+  {
+    ContentRegistry staged;
+    populateRegistry(staged, true);
+    DataReloadResult reloadOut;
+    CHECK(reg.reloadDataPreservingRuntimeIds(std::move(staged), reloadOut));
+    CHECK(reloadOut.ok);
+    CHECK(reg.isFrozen());
+    CHECK(reg.hasRemovedItems());
+    CHECK(reg.hasDisabledItems());
+    CHECK(reg.runtimeIdOfItem("custom_mod:relic") == prevRelicRtId);
+    CHECK(reg.runtimeIdOfNpc("custom_mod:scout") == prevScoutRtId);
+    verifyFrozenZeroAlloc(reg);
+
+    const ItemArchetype* gem = reg.findItem("custom_mod:reloaded_gem");
+    CHECK(gem != nullptr);
+    uint64_t allocs = 0, bytes = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      CHECK(reg.findItemBySymbolOrId("CUSTOM_MOD:RELOADED_GEM") == gem);
+    }
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
+  }
+
+void testInventoryAddItemCleanContract(World& world, const TestSymbols& syms) {
+  const auto& reg = world.contentRegistry();
+  CHECK(reg.isFrozen());
+  CHECK(!reg.hasRemovedItems());
+  CHECK(!reg.hasDisabledItems());
+
+  // 1. Enabled item (arch != nullptr && !arch->disabled): 10,000 calls -> 0 heap allocs.
+  {
+    Inventory inv;
+    CHECK(inv.addItem(syms.herb, 1u, world) != nullptr);
+
+    uint64_t allocs = 0, bytes = 0;
+    size_t   nullCount = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      for(size_t i = 0; i < 10000u; ++i) {
+        if(inv.addItem(syms.herb, 1u, world) == nullptr)
+          ++nullCount;
+        }
+    }
+    CHECK(nullCount == 0u);
+    CHECK(inv.itemCount(syms.herb) == 10001u);
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
+
+  // 2. Unregistered arch == nullptr non-removed item (!hasRemovedItems() && !hasDisabledItems()):
+  //    pre-warm 1 stackable Item outside ScopedAllocCounter -> 10,000 calls -> 0 heap allocs.
+  {
+    constexpr size_t kUnknownSym = 0x1FFFFFFFu;
+    CHECK(reg.findItemByRuntimeId(uint32_t(kUnknownSym)) == nullptr);
+
+    Inventory inv;
+    auto prewarm = std::make_unique<Item>(world, std::make_shared<ItemInstance>(), uint32_t(kUnknownSym));
+    CHECK(inv.addItem(std::move(prewarm)) != nullptr);
+    CHECK(inv.itemCount(kUnknownSym) == 1u);
+
+    uint64_t allocs = 0, bytes = 0;
+    size_t   nullCount = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      for(size_t i = 0; i < 10000u; ++i) {
+        if(inv.addItem(kUnknownSym, 1u, world) == nullptr)
+          ++nullCount;
+        }
+    }
+    CHECK(nullCount == 0u);
+    CHECK(inv.itemCount(kUnknownSym) == 10001u);
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
+  }
+
+void testInventoryAddItemPatchedContract(Gothic& gothic, const TestSymbols& syms) {
+  auto probeSession = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  World* pw = probeSession->world();
+  auto*  modRules = dynamic_cast<modkit::ModGameRules*>(probeSession->rules());
+  CHECK(pw != nullptr && modRules != nullptr);
+  if(pw == nullptr || modRules == nullptr)
+    return;
+
+  modkit::ContentRegistry patchedReg;
+  patchedReg.setActiveGameId("empty_game");
+  {
+    std::string err;
+    std::vector<std::string> warnings;
+    ItemRecord potRec{};
+    potRec.name      = "Disabled Potion";
+    potRec.main_flag = int32_t(ITM_CAT_POTION);
+    potRec.value     = 25;
+    ItemRecord heroRec{};
+    heroRec.name      = "Removed Hero Marker";
+    heroRec.main_flag = int32_t(ITM_CAT_NONE);
+
+    CHECK(patchedReg.registerStockItem("empty_game:pot", uint32_t(syms.pot), std::move(potRec), err));
+    CHECK(patchedReg.registerStockItem("empty_game:pc_hero", 9999u, std::move(heroRec), err));
+    CHECK(patchedReg.applyPatchesJson("probe_patch", R"({
+      "patches": [
+        { "domain": "items", "target": "empty_game:pot",     "op": "disable" },
+        { "domain": "items", "target": "empty_game:pc_hero", "op": "remove"  }
+      ]
+    })", warnings, err));
+    CHECK(err.empty());
+    CHECK(patchedReg.freeze(err));
+    CHECK(err.empty());
+  }
+
+  probeSession->contentRegistry() = std::move(patchedReg);
+  modRules->setContentRegistry(&pw->contentRegistry());
+
+  const auto& reg = pw->contentRegistry();
+  CHECK(&reg == &probeSession->contentRegistry());
+  CHECK(reg.isFrozen());
+  CHECK(reg.hasRemovedItems());
+  CHECK(reg.hasDisabledItems());
+  CHECK(reg.findItemByRuntimeId(uint32_t(syms.pot)) != nullptr);
+  CHECK(reg.findItemByRuntimeId(uint32_t(syms.pot))->disabled);
+  CHECK(reg.findItemByRuntimeId(1u) == nullptr);
+  CHECK(pw->rules().symbolName(1u) == "PC_HERO");
+  CHECK(reg.isItemDisabled("PC_HERO"));
+
+  constexpr size_t kUnknownSym = 0x1FFFFFFFu;
+  Inventory inv;
+  auto prewarm = std::make_unique<Item>(*pw, std::make_shared<ItemInstance>(), uint32_t(kUnknownSym));
+  CHECK(inv.addItem(std::move(prewarm)) != nullptr);
+
+  // 1. Disabled item (arch != nullptr && arch->disabled): 10,000 calls -> nullptr, 0 heap allocs.
+  {
+    uint64_t allocs = 0, bytes = 0;
+    size_t   nonNull = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      for(size_t i = 0; i < 10000u; ++i) {
+        if(inv.addItem(syms.pot, 1u, *pw) != nullptr)
+          ++nonNull;
+        }
+    }
+    CHECK(nonNull == 0u);
+    CHECK(inv.itemCount(syms.pot) == 0u);
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
+
+  // 2. Patch-removed item (arch == nullptr && hasRemovedItems() == true, symbolName(1u) == "PC_HERO"):
+  //    10,000 calls -> nullptr, 0 heap allocs.
+  {
+    uint64_t allocs = 0, bytes = 0;
+    size_t   nonNull = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      for(size_t i = 0; i < 10000u; ++i) {
+        if(inv.addItem(1u, 1u, *pw) != nullptr)
+          ++nonNull;
+        }
+    }
+    CHECK(nonNull == 0u);
+    CHECK(inv.itemCount(1u) == 0u);
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
+
+  // 3. Unknown non-removed item (arch == nullptr && hasRemovedItems() == true):
+  //    10,000 calls -> pre-warmed stackable succeeds with 0 heap allocs.
+  {
+    uint64_t allocs = 0, bytes = 0;
+    size_t   nullCount = 0;
+    {
+      ScopedAllocCounter c(allocs, bytes);
+      for(size_t i = 0; i < 10000u; ++i) {
+        if(inv.addItem(kUnknownSym, 1u, *pw) == nullptr)
+          ++nullCount;
+        }
+    }
+    CHECK(nullCount == 0u);
+    CHECK(inv.itemCount(kUnknownSym) == 10001u);
+    if constexpr(kCanCountAllocs)
+      CHECK(allocs == 0 && bytes == 0);
+  }
   }
 
 } // namespace
@@ -4053,6 +4779,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   testItemVisualAndPlacedPhysicsPosContract(*world, syms);
   std::printf("PASS: section 5i (lazy Item::visual & PlacedObject::physicsPos)\n");
   std::fflush(stdout);
+  testItemRecordCowContract(*world, syms);
+  std::printf("PASS: section 5j (ItemRecord COW sharing, mutation, save/load & measured savings)\n");
+  std::fflush(stdout);
   ResidentItemsContract::test(*world, syms);
   std::printf("PASS: section 5g (items of residents with and without a body)\n");
   std::fflush(stdout);
@@ -4062,6 +4791,12 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   testPairedBenchmarks1kAnd10k(*world, syms);
   std::printf("PASS: section 6 (paired 1k/10k benchmarks)\n");
   std::fflush(stdout);
+  testContentRegistryZeroAllocLookups();
+  std::printf("PASS: section 7a (frozen ContentRegistry zero-alloc lookups)\n");
+  std::fflush(stdout);
+  testInventoryAddItemCleanContract(*world, syms);
+  std::printf("PASS: section 7b (Inventory::addItem clean 10k zero-alloc)\n");
+  std::fflush(stdout);
 
   // Release the primary GameSession before reloading saved sessions so two GameSessions never coexist.
   session.reset();
@@ -4070,6 +4805,9 @@ void runAllContracts(const fs::path& repoRoot, const fs::path& tmpGameDir) {
   std::fflush(stdout);
   testEndToEndGameSessionParity(gothic, syms);
   std::printf("PASS: section 5f (end-to-end GameSession parity & invalidateCond)\n");
+  std::fflush(stdout);
+  testInventoryAddItemPatchedContract(gothic, syms);
+  std::printf("PASS: section 7c (Inventory::addItem disabled/removed 10k zero-alloc)\n");
   std::fflush(stdout);
   }
 

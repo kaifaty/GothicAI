@@ -4,6 +4,7 @@
 #include "dynamicworld.h"
 #include "physicvbo.h"
 #include "ragdoll.h"
+#include "shadowbodygrid.h"
 
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -151,6 +152,43 @@ namespace CollisionWorldInternal {
   }
 
 using namespace CollisionWorldInternal;
+
+struct CollisionWorld::CollisionBody::LastTransform {
+  JPH::Vec3 position = JPH::Vec3::sZero();
+  JPH::Quat rotation = JPH::Quat::sIdentity();
+  };
+
+struct CollisionWorld::CollisionBody::DynamicsAux {
+  DynamicsAux() { allocCount.fetch_add(1, std::memory_order_relaxed); }
+
+  inline static std::atomic<uint64_t> allocCount{0};
+
+  std::unique_ptr<Support> riding;
+  JPH::ShapeRefC           buoyancyBaseShape;
+  JPH::ShapeRefC           buoyancyShape;
+  Tempest::Matrix4x4       itemRestTransform = {};
+  std::string              noiseWhat = "item";
+  std::string              traceCause;
+  Npc*                     (*noiseCulpritResolver)(const CollisionBody&,uint64_t) = nullptr;
+  std::weak_ptr<void>      noiseCulprit;
+  uint64_t                 noiseCulpritUntilStep = 0;
+  uint64_t                 nextNoiseStep = 0;
+  uint64_t                 nextSplashStep = 0;
+  uint64_t                 itemWakeUntilStep = 0;
+  size_t                   rigidSlot = size_t(-1);
+  size_t                   subRigidSlot = size_t(-1);
+  float                    buoyancyFraction = 0.f;
+  float                    waterRestTime = 0.f;
+  float                    waterY = 0.f;
+  ItemMaterial             noiseMaterial = MAT_WOOD;
+  bool                     waterInitialized = false;
+  bool                     inWater = false;
+  bool                     waterSleepDisabled = false;
+  bool                     waterPreserveSleep = false;
+  bool                     itemRecovered = false;
+  bool                     itemRestValid = false;
+  bool                     itemSyncedSleeping = false;
+  };
 
 struct CollisionWorld::BuoyancyBody {
   JPH::BodyID id;
@@ -615,6 +653,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     std::vector<MeleeBodyCapsule> capsules;
     JPH::AABox bounds;
     uint64_t serial = 0; // MeleeShadowBody::serial of the capsules held
+    uint64_t publishOrder = 0;
     };
   struct ShadowBlade {
     const Npc* owner = nullptr;
@@ -631,7 +670,15 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     };
   std::vector<ShadowBody> shadowBodies;
   std::unordered_map<const Npc*,size_t> shadowBodySlots; // owner: its index in shadowBodies
+  ShadowBodyGrid shadowBodyGrid;
+  uint64_t nextShadowBodyOrder = 0;
   std::vector<ShadowBlade> shadowBlades;
+  std::unordered_map<const Npc*,size_t> shadowBladeSlots; // owner: its index in shadowBlades
+  std::vector<size_t> shadowCandidateScratch;
+  uint64_t shadowGridUpdates = 0;
+  uint64_t shadowGridSlotVisits = 0;
+  uint64_t shadowSubstepCandidateChecks = 0;
+  uint64_t shadowRemoveReindexSteps = 0;
   std::mutex shadowMutex;
   std::atomic<bool> hasShadowBlades{false};
   int meleeSubsteps=0;
@@ -648,4 +695,67 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<MeleeStep> meleeSteps;
   std::string meleeOutput;
   float meleeDiagnosticMs=0;
+  };
+
+struct MeleeShadowContractAccess final {
+  static const ShadowBodyGrid& shadowBodyGrid(const CollisionWorld& world) {
+    return world.impl->shadowBodyGrid;
+    }
+  static ShadowBodyGrid& shadowBodyGrid(CollisionWorld& world) {
+    return world.impl->shadowBodyGrid;
+    }
+  static const std::vector<CollisionWorld::Impl::ShadowBody>& shadowBodies(const CollisionWorld& world) {
+    return world.impl->shadowBodies;
+    }
+  static const std::unordered_map<const Npc*,size_t>& shadowBodySlots(const CollisionWorld& world) {
+    return world.impl->shadowBodySlots;
+    }
+  static const std::unordered_map<const Npc*,size_t>& shadowBladeSlots(const CollisionWorld& world) {
+    return world.impl->shadowBladeSlots;
+    }
+  static const std::vector<CollisionWorld::Impl::ShadowBlade>& shadowBlades(const CollisionWorld& world) {
+    return world.impl->shadowBlades;
+    }
+  static uint64_t nextShadowBodyOrder(const CollisionWorld& world) {
+    return world.impl->nextShadowBodyOrder;
+    }
+  static uint64_t shadowGridUpdates(const CollisionWorld& world) {
+    return world.impl->shadowGridUpdates;
+    }
+  static uint64_t shadowGridSlotVisits(const CollisionWorld& world) {
+    return world.impl->shadowGridSlotVisits;
+    }
+  static uint64_t shadowSubstepCandidateChecks(const CollisionWorld& world) {
+    return world.impl->shadowSubstepCandidateChecks;
+    }
+  static uint64_t shadowRemoveReindexSteps(const CollisionWorld& world) {
+    return world.impl->shadowRemoveReindexSteps;
+    }
+  static void resetCounters(CollisionWorld& world) {
+    world.impl->shadowGridUpdates = 0;
+    world.impl->shadowGridSlotVisits = 0;
+    world.impl->shadowSubstepCandidateChecks = 0;
+    world.impl->shadowRemoveReindexSteps = 0;
+    }
+  static void stepShadowBlades(CollisionWorld& world, float fraction, bool bodiesLocked = false) {
+    world.stepShadowBlades(fraction, bodiesLocked);
+    }
+  };
+
+struct CollisionBodyLazyContractAccess final {
+  static bool hasDynamicsAux(const CollisionWorld::CollisionBody& b) {
+    return b.aux!=nullptr;
+    }
+  static bool hasDebugLabel(const CollisionWorld::CollisionBody& b) {
+    return b.debugLabel!=nullptr;
+    }
+  static bool hasLastTransform(const CollisionWorld::CollisionBody& b) {
+    return b.lastTransform!=nullptr;
+    }
+  static uint64_t dynamicsAuxAllocations() {
+    return CollisionWorld::CollisionBody::DynamicsAux::allocCount.load(std::memory_order_relaxed);
+    }
+  static size_t dynamicsAuxSize() {
+    return sizeof(CollisionWorld::CollisionBody::DynamicsAux);
+    }
   };

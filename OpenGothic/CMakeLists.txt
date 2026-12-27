@@ -983,6 +983,26 @@ endif()
     COMMAND $<TARGET_FILE:gothic-physics-contract>
     DEPENDS gothic-physics-contract
     USES_TERMINAL)
+  # ShadowBodyGrid 2D XZ spatial hash, O(1) removeShadowBody & bit-identical stepShadowBlades parity contract; platform layer, CPU only.
+  add_executable(gothic-melee-shadow-contract EXCLUDE_FROM_ALL tests/melee_shadow_contract.cpp)
+  target_link_libraries(gothic-melee-shadow-contract PRIVATE engine-platform)
+  target_include_directories(gothic-melee-shadow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-melee-shadow-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-melee-shadow
+    COMMAND $<TARGET_FILE:gothic-melee-shadow-contract>
+    DEPENDS gothic-melee-shadow-contract USES_TERMINAL)
+  # Lazy-boxed CollisionBody::DynamicsAux, debugLabel & lastTransform contract (footprint, 0-alloc static ops, buoyancy, noise, item-wake & concurrency); platform layer, CPU only.
+  add_executable(gothic-collisionbody-lazy-contract EXCLUDE_FROM_ALL tests/collisionbody_lazy_contract.cpp)
+  target_link_libraries(gothic-collisionbody-lazy-contract PRIVATE engine-platform)
+  target_include_directories(gothic-collisionbody-lazy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-collisionbody-lazy-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-collisionbody-lazy
+    COMMAND $<TARGET_FILE:gothic-collisionbody-lazy-contract>
+    DEPENDS gothic-collisionbody-lazy-contract USES_TERMINAL)
   add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
   target_link_libraries(gothic-cloth-contract PRIVATE OpenGothic AiBridge gothic-base-import)
   add_executable(gothic-clothgeometry-contract EXCLUDE_FROM_ALL
@@ -1441,7 +1461,7 @@ add_custom_target(check-modkit-phase1
   DEPENDS gothic-modkit-phase1-contract USES_TERMINAL)
 
 # Phase 2/R2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner, build-world).
-add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_worldbuilder.cpp)
+add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_upgrade.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-mod-runner PRIVATE OpenGothic AiBridge)
 target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
 if(NOT MSVC)
@@ -1579,6 +1599,17 @@ add_custom_target(check-world-mobsiid
   COMMAND $<TARGET_FILE:gothic-world-mobsiid-contract>
   DEPENDS gothic-world-mobsiid-contract USES_TERMINAL)
 
+# WorldObjects::itmId, SaveItemRecordIndex, InteractivesByTagIndex (hasItems), and O(1) untrackUnenabledNonPlacedItem contract, parity & 5k/2k benchmarks (zero Gothic II files).
+add_executable(gothic-world-itmid-contract EXCLUDE_FROM_ALL tests/world_itmid_contract.cpp)
+target_link_libraries(gothic-world-itmid-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-world-itmid-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-world-itmid-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-world-itmid
+  COMMAND $<TARGET_FILE:gothic-world-itmid-contract>
+  DEPENDS gothic-world-itmid-contract USES_TERMINAL)
+
 # WorldObjects::setMobState / resetPositionToTA indexed dispatch & Interactive::schemeName cache contract (zero Gothic II files).
 add_executable(gothic-world-mobstate-contract EXCLUDE_FROM_ALL tests/world_mobstate_contract.cpp)
 target_link_libraries(gothic-world-mobstate-contract PRIVATE OpenGothic AiBridge)
@@ -1589,6 +1620,17 @@ endif()
 add_custom_target(check-world-mobstate
   COMMAND $<TARGET_FILE:gothic-world-mobstate-contract>
   DEPENDS gothic-world-mobstate-contract USES_TERMINAL)
+
+# ContentRegistry::findMobPlacement / isFieldPatched & WorldObjects::ChestPlacementIndex contract (zero Gothic II files).
+add_executable(gothic-interactive-load-contract EXCLUDE_FROM_ALL tests/interactive_load_contract.cpp)
+target_link_libraries(gothic-interactive-load-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-interactive-load-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-interactive-load-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-interactive-load
+  COMMAND $<TARGET_FILE:gothic-interactive-load-contract>
+  DEPENDS gothic-interactive-load-contract USES_TERMINAL)
 
 # MobReservations O(1) lookup/waiter index & single-pass Interactive::isAvailable() contract (zero Gothic II files).
 add_executable(gothic-world-mobreservations-contract EXCLUDE_FROM_ALL tests/world_mobreservations_contract.cpp)
@@ -1868,6 +1910,7 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM6eTests.cmake")
   include(cmake/ModkitM6eTests.cmake)
 endif()
+include(cmake/ModkitUpgradeTests.cmake)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM7Tests.cmake")
   include(cmake/ModkitM7Tests.cmake)
 endif()

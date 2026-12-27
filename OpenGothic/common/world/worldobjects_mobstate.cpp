@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -74,24 +75,209 @@ void WorldObjects::noteInteractiveTickActive(Interactive& obj) {
     }
   }
 
+void WorldObjects::ChestPlacementIndex::clear() noexcept {
+  byPlacement.clear();
+  indexedCount = 0;
+  dirty        = false;
+  }
+
+void WorldObjects::ChestPlacementIndex::onAdd(Interactive* obj) {
+  if(obj == nullptr)
+    return;
+  if(auto* lock = obj->containerLock.get(); lock != nullptr && !lock->chestPlacement.empty()) {
+    auto [it, inserted] = byPlacement.try_emplace(lock->chestPlacement, Bucket{obj, 1});
+    if(!inserted) {
+      if(it->second.rep != nullptr && it->second.rep->containerLock != nullptr)
+        it->second.rep->containerLock->sharedPlacement = true;
+      lock->sharedPlacement = true;
+      ++it->second.count;
+      } else {
+      lock->sharedPlacement = false;
+      }
+    }
+  ++indexedCount;
+  }
+
+void WorldObjects::ChestPlacementIndex::rebuild(const std::vector<Interactive*>& mobs) {
+  byPlacement.clear();
+  dirty        = false;
+  indexedCount = 0;
+  for(auto* m : mobs) {
+    if(m != nullptr) {
+      if(m->containerLock != nullptr)
+        m->containerLock->sharedPlacement = false;
+      onAdd(m);
+      } else {
+      ++indexedCount;
+      }
+    }
+  }
+
+void WorldObjects::InteractivesByTagIndex::clear() noexcept {
+  byTag.clear();
+  indexedCount = 0;
+  dirty        = true;
+  }
+
+void WorldObjects::InteractivesByTagIndex::onAdd(Interactive* obj) {
+  ++indexedCount;
+  if(obj == nullptr)
+    return;
+  auto [it, inserted] = byTag.try_emplace(std::string(obj->tag()), Bucket{obj, 1});
+  if(!inserted)
+    ++it->second.count;
+  }
+
+void WorldObjects::InteractivesByTagIndex::onRemove(Interactive* obj, const std::vector<Interactive*>& mobs) {
+  if(indexedCount == 0) {
+    invalidate();
+    return;
+    }
+  --indexedCount;
+  if(obj == nullptr)
+    return;
+  auto it = byTag.find(obj->tag());
+  if(it == byTag.end()) {
+    invalidate();
+    return;
+    }
+  if(it->second.count <= 1) {
+    if(it->second.rep != obj)
+      invalidate();
+    else
+      byTag.erase(it);
+    return;
+    }
+  --it->second.count;
+  if(it->second.rep == obj) {
+    it->second.rep = nullptr;
+    for(Interactive* rem : mobs) {
+      if(rem != nullptr && rem->tag() == obj->tag()) {
+        it->second.rep = rem;
+        break;
+        }
+      }
+    if(it->second.rep == nullptr)
+      invalidate();
+    }
+  }
+
+void WorldObjects::InteractivesByTagIndex::rebuild(const std::vector<Interactive*>& mobs) {
+  byTag.clear();
+  byTag.reserve(mobs.size());
+  indexedCount = 0;
+  dirty        = false;
+  for(auto* m : mobs)
+    onAdd(m);
+  }
+
 void WorldObjects::addInteractive(Interactive* obj) {
   if(!obj) return;
   if(activeSaveMobsiIndex!=nullptr)
     activeSaveMobsiIndex->invalidate();
-  obj->interactiveOrderIndex=uint32_t(interactiveObj.size());
-  if(!obj->chestPlacement.empty()) {
-    for(auto* other:interactiveObj)
-      if(other->chestPlacement==obj->chestPlacement) {
-        other->sharedPlacement=true;
-        obj->sharedPlacement=true;
-        break;
-        }
+  if(chestPlacementIndex.dirty || chestPlacementIndex.indexedCount != interactiveObj.size())
+    chestPlacementIndex.rebuild(interactiveObj);
+  if(!interactivesByTag.dirty) {
+    if(interactivesByTag.indexedCount != interactiveObj.size())
+      interactivesByTag.invalidate();
+    else
+      interactivesByTag.onAdd(obj);
     }
+  obj->interactiveOrderIndex=uint32_t(interactiveObj.size());
+  chestPlacementIndex.onAdd(obj);
   interactiveObj.push_back(obj);
   interactiveValidSet.invalidate();
   interactions.invalidate();
   registerInteractiveEntity(*obj);
   noteInteractiveWake(*obj);
+  }
+
+void WorldObjects::removeInteractive(Interactive* obj) {
+  if(!obj)
+    return;
+  size_t idx = size_t(-1);
+  if(obj->interactiveOrderIndex < interactiveObj.size() &&
+     interactiveObj[obj->interactiveOrderIndex] == obj) {
+    idx = obj->interactiveOrderIndex;
+    } else {
+    auto it = std::find(interactiveObj.begin(), interactiveObj.end(), obj);
+    if(it == interactiveObj.end())
+      return;
+    idx = static_cast<size_t>(it - interactiveObj.begin());
+    }
+
+  interactiveObj.erase(interactiveObj.begin() + static_cast<std::ptrdiff_t>(idx));
+  for(size_t i = idx; i < interactiveObj.size(); ++i) {
+    if(interactiveObj[i] != nullptr)
+      interactiveObj[i]->interactiveOrderIndex = static_cast<uint32_t>(i);
+    }
+
+  if(activeSaveMobsiIndex != nullptr)
+    activeSaveMobsiIndex->invalidate();
+  interactiveValidSet.invalidate();
+  interactions.invalidate();
+  mobStateIndex.invalidate();
+  if(obj->entityId().valid()) {
+    auto eidIt = mobsiByEntityId.find(obj->entityId().raw);
+    if(eidIt != mobsiByEntityId.end() && eidIt->second == obj)
+      mobsiByEntityId.erase(eidIt);
+    }
+
+  {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeTick.erase(std::remove(pendingWakeTick.begin(), pendingWakeTick.end(), obj), pendingWakeTick.end());
+    if(pendingWakeTick.empty())
+      hasPendingWakeTick.store(false, std::memory_order_release);
+    pendingWakeAnim.erase(std::remove(pendingWakeAnim.begin(), pendingWakeAnim.end(), obj), pendingWakeAnim.end());
+    if(pendingWakeAnim.empty())
+      hasPendingWakeAnim.store(false, std::memory_order_release);
+  }
+  activeTickInteractives.erase(std::remove(activeTickInteractives.begin(), activeTickInteractives.end(), obj), activeTickInteractives.end());
+  activeAnimInteractives.erase(std::remove(activeAnimInteractives.begin(), activeAnimInteractives.end(), obj), activeAnimInteractives.end());
+  obj->inActiveTick.store(false, std::memory_order_relaxed);
+  obj->inActiveAnim.store(false, std::memory_order_relaxed);
+
+  if(chestPlacementIndex.dirty || chestPlacementIndex.indexedCount != interactiveObj.size() + 1) {
+    chestPlacementIndex.rebuild(interactiveObj);
+    } else {
+    --chestPlacementIndex.indexedCount;
+    if(auto* lock = obj->containerLock.get(); lock != nullptr && !lock->chestPlacement.empty()) {
+      auto it = chestPlacementIndex.byPlacement.find(lock->chestPlacement);
+      if(it == chestPlacementIndex.byPlacement.end()) {
+        chestPlacementIndex.rebuild(interactiveObj);
+        } else if(it->second.count <= 1) {
+        chestPlacementIndex.byPlacement.erase(it);
+        } else {
+        --it->second.count;
+        if(it->second.rep == obj) {
+          it->second.rep = nullptr;
+          for(Interactive* rem : interactiveObj) {
+            if(rem != nullptr && rem->containerLock != nullptr &&
+               rem->containerLock->chestPlacement == lock->chestPlacement) {
+              it->second.rep = rem;
+              break;
+              }
+            }
+          if(it->second.rep == nullptr) {
+            chestPlacementIndex.rebuild(interactiveObj);
+            } else if(it->second.count == 1 && it->second.rep->containerLock != nullptr) {
+            it->second.rep->containerLock->sharedPlacement = false;
+            }
+          } else if(it->second.count == 1 && it->second.rep != nullptr && it->second.rep->containerLock != nullptr) {
+          it->second.rep->containerLock->sharedPlacement = false;
+          }
+        }
+      }
+    }
+  if(obj->containerLock != nullptr)
+    obj->containerLock->sharedPlacement = false;
+
+  if(!interactivesByTag.dirty) {
+    if(interactivesByTag.indexedCount != interactiveObj.size() + 1)
+      interactivesByTag.invalidate();
+    else
+      interactivesByTag.onRemove(obj, interactiveObj);
+    }
   }
 
 void WorldObjects::addStatic(StaticObj* obj) {

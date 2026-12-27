@@ -210,10 +210,11 @@ void needsInUse(World& w, uint32_t i, std::vector<int64_t>& dist, std::vector<ui
         markOpen(k);
     };
   const bool socialDecider = w.config.social.enabled && w.npcs.person[i] && decides(w,i);
-  const size_t foodIdx    = socialDecider ? findNeedIndex(w,"food")    : n;
-  const size_t socialIdx  = socialDecider ? findNeedIndex(w,"social")  : n;
-  const size_t leisureIdx = socialDecider ? findNeedIndex(w,"leisure") : n;
-  const size_t safetyIdx  = socialDecider ? findNeedIndex(w,"safety")  : n;
+  const auto& idx = w.socialIdx;
+  const size_t foodIdx    = socialDecider ? cachedNeedIndex(w,idx.needFood,"food")       : n;
+  const size_t socialIdx  = socialDecider ? cachedNeedIndex(w,idx.needSocial,"social")   : n;
+  const size_t leisureIdx = socialDecider ? cachedNeedIndex(w,idx.needLeisure,"leisure") : n;
+  const size_t safetyIdx  = socialDecider ? cachedNeedIndex(w,idx.needSafety,"safety")   : n;
   if(socialDecider)
     markOpen(safetyIdx); // SafetyShelter at home/startPoint is always reachable
   // The routine's own states (into bed is asleep there); without a routine its start_aistate and schedule.

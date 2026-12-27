@@ -5,6 +5,8 @@
 #include <thread>
 #include <exception>
 #include <functional>
+#include <span>
+#include <string_view>
 #include <utility>
 
 #include <Tempest/Signal>
@@ -58,6 +60,9 @@ class Gothic final : public GameServices, public GameHost {
     Camera*                        activeCamera() override { return camera(); }
     const modkit::ContentRegistry* activeUiRegistry() const noexcept override { return &uiRegistry(); }
     std::string_view               menuMainName() const override { return menuMain(); }
+    std::span<const std::string_view> ungroupedGround() const override;
+    // Those of the base game; the program sets them before the first world. names must outlive this object.
+    void                           setUngroupedGround(std::span<const std::string_view> names) { baseGround = names; }
     std::string_view               defaultUiLocale() const noexcept override;
     const NativeBaseCatalog::Profile* saveGameProfile() const noexcept override;
     const std::vector<std::string>* stockStringTable(std::string_view name) const noexcept override;
@@ -89,6 +94,8 @@ class Gothic final : public GameServices, public GameHost {
     const modkit::ModManifest*   standaloneGameManifest() const noexcept override { return standaloneGame ? &*standaloneGame : nullptr; }
     const std::filesystem::path& standaloneGameDir() const noexcept override { return standaloneDir; }
     std::string_view             standaloneGameTitle() const noexcept override;
+    std::unique_ptr<GameSession> createRpgSession(std::string world) const;
+    std::unique_ptr<GameSession> createRpgSession(Serialize& archive) const;
     std::unique_ptr<GameRules>   createStandaloneRules() const;
 
     void                           initFrontendUi();
@@ -259,6 +266,7 @@ class Gothic final : public GameServices, public GameHost {
     DynamicWorld* physicsWorld() const override;
 
   private:
+    std::span<const std::string_view>       baseGround;
     void emitHeroDeed(const HeroDeed& deed) override;
     void emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view kind) override;
     void emitNpcDied(Npc& npc, Npc* killer) override;

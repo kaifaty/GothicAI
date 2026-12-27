@@ -2698,6 +2698,96 @@ void runBenchmarks() {
               "(not full renderer/world frame time).\n");
   }
 
+void testShadowDirtyFlushParity() {
+  const RigContext ctx(false);
+  const ClipBundle moveClip = makeXsomaClipAllBones(
+      ctx.rigSkel(), "SHADOW_DIRTY_MOVE", 24, 25.f, true, 0.35f, true, false);
+  XsomaPose opt;
+  BaselinePreHotpathXsomaPose base;
+  opt.bind(ctx.renderRig.get(), &ctx.srcSkel);
+  base.bind(ctx.renderRig.get(), &ctx.srcSkel);
+
+  Tempest::Matrix4x4 pos0 = Tempest::Matrix4x4::mkIdentity();
+  pos0.translate(120.f, 15.f, -80.f);
+  Tempest::Matrix4x4 pos1 = pos0;
+  pos1.translate(35.f, -4.f, 22.f);
+
+  // 1) Inactive setObjectMatrix(sync=false) followed by flushSkeleton must sync shadowTr bit-for-bit
+  opt.setObjectMatrix(pos0, false);
+  base.setObjectMatrix(pos0, false);
+  opt.flushSkeleton();
+  base.flushSkeleton();
+  for(size_t s = 0; s < opt.shadowBoneCount(); ++s)
+    require(matricesExact(opt.shadowBone(s), base.shadowBone(s)), "inactive setObjectMatrix shadowDirty parity");
+
+  // 2) Active clip + 4x repeated flushSkeleton calls (same frame) must remain bit-exact
+  opt.evaluateXsomaClip(moveClip.seq, *moveClip.clip, 250, true, 100, pos0, 1);
+  base.evaluateXsomaClip(moveClip.seq, *moveClip.clip, 250, true, 100, pos0, 1);
+  for(int repeat = 0; repeat < 4; ++repeat) {
+    opt.flushSkeleton();
+    base.flushSkeleton();
+    for(size_t s = 0; s < opt.shadowBoneCount(); ++s)
+      require(matricesExact(opt.shadowBone(s), base.shadowBone(s)), "repeated flushSkeleton shadowDirty parity");
+    }
+
+  // 3) Deferred setObjectMatrix(sync=false) + copy/move must preserve shadowDirty and sync on flushSkeleton
+  opt.setObjectMatrix(pos1, false);
+  base.setObjectMatrix(pos1, false);
+  XsomaPose copied(opt);
+  XsomaPose moved(std::move(copied));
+  opt.flushSkeleton();
+  moved.flushSkeleton();
+  base.flushSkeleton();
+  for(size_t s = 0; s < opt.shadowBoneCount(); ++s) {
+    require(matricesExact(opt.shadowBone(s), base.shadowBone(s)), "active setObjectMatrix shadowDirty parity");
+    require(matricesExact(moved.shadowBone(s), base.shadowBone(s)), "copy/move shadowDirty parity");
+    }
+
+  // 4) importWorldPalette followed by flushSkeleton must refresh shadowTr bit-for-bit
+  std::vector<Tempest::Matrix4x4> pal(opt.boneCount());
+  for(size_t i = 0; i < pal.size(); ++i)
+    pal[i] = opt.bone(i);
+  opt.importWorldPalette(pos0, pal.data(), pal.size(), 200);
+  base.importWorldPalette(pos0, pal.data(), pal.size(), 200);
+  opt.flushSkeleton();
+  base.flushSkeleton();
+  for(size_t s = 0; s < opt.shadowBoneCount(); ++s)
+    require(matricesExact(opt.shadowBone(s), base.shadowBone(s)), "importWorldPalette shadowDirty parity");
+
+  // 5) Inactive (hybrid) evaluateOverlays() + clear must mark shadowDirty so flushSkeleton syncs shadowTr bit-for-bit
+  {
+    XsomaPose hyb;
+    hyb.bind(ctx.renderRig.get(), &ctx.srcSkel);
+    hyb.importWorldPalette(pos0, pal.data(), pal.size(), 210);
+    hyb.flushSkeleton();
+    std::vector<Tempest::Matrix4x4> beforeShadow(hyb.shadowBoneCount());
+    for(size_t s = 0; s < beforeShadow.size(); ++s)
+      beforeShadow[s] = hyb.shadowBone(s);
+    ClipBundle ovClip = makeXsomaClipAllBones(
+        ctx.rigSkel(), "SHADOW_DIRTY_OV", 12, 25.f, true, 0.25f, true, false);
+    ovClip.clip->blendInMs  = 0;
+    ovClip.clip->blendOutMs = 0;
+    const XsomaPose::OverlayInput ovIn{&ovClip.seq, ovClip.clip.get(), 7, 160, 1.f};
+    hyb.evaluateOverlays(&ovIn, 1, 226);
+    XsomaPose hybRef(hyb);
+    hyb.flushSkeleton();
+    hybRef.syncShadowBasePose();
+    bool anyShadowChanged = false;
+    for(size_t s = 0; s < hyb.shadowBoneCount(); ++s) {
+      require(matricesExact(hyb.shadowBone(s), hybRef.shadowBone(s)), "inactive evaluateOverlays shadowDirty parity");
+      if(!matricesExact(hyb.shadowBone(s), beforeShadow[s]))
+        anyShadowChanged = true;
+      }
+    require(anyShadowChanged, "inactive evaluateOverlays must visibly update shadowTr (non-vacuous check)");
+    hyb.evaluateOverlays(nullptr, 0, 242);
+    hybRef.evaluateOverlays(nullptr, 0, 242);
+    hyb.flushSkeleton();
+    hybRef.syncShadowBasePose();
+    for(size_t s = 0; s < hyb.shadowBoneCount(); ++s)
+      require(matricesExact(hyb.shadowBone(s), hybRef.shadowBone(s)), "inactive clear-overlay shadowDirty parity");
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -2707,6 +2797,7 @@ int main() {
   testFkMatchesThePlainProduct();
   testStateStartsWhenNeeded();
   testLazyPrevPostIkAndRebuildSkipParity();
+  testShadowDirtyFlushParity();
   runBenchmarks();
   std::printf("PASS: gothic-xsoma-pose-perf-contract\n");
   return 0;

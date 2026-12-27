@@ -64,7 +64,7 @@ struct WorldTakeItemContract final {
 
   static uint32_t itemArrIdx(const Item& it) noexcept { return it.itemArrIdx; }
   static bool inWorldItems(const Item& it) noexcept { return it.inWorldItems; }
-  static bool inUnenabledNonPlaced(const Item& it) noexcept { return it.inUnenabledNonPlaced; }
+  static bool inUnenabledNonPlaced(const Item& it) noexcept { return it.unenabledSlot != uint32_t(-1); }
   static uint32_t placedZenId(const Item& it) noexcept { return it.placedZenId; }
   static bool placedAllowed(const Item& it) noexcept { return it.placedAllowed; }
 
@@ -498,6 +498,9 @@ class SpyGameRules final : public GameRules {
     std::shared_ptr<ItemRecord> createItem(size_t instance) override { return inner.createItem(instance); }
     std::shared_ptr<ItemRecord> loadItem(Serialize& fin, Item& owner, uint32_t& kind) override {
       return inner.loadItem(fin, owner, kind);
+      }
+    std::shared_ptr<ItemRecord> cloneItem(const ItemRecord& src, Item& owner, uint32_t kind) override {
+      return inner.cloneItem(src, owner, kind);
       }
     void attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override { inner.attachItem(item, owner); }
     void setInstanceNPC(std::string_view name, Npc& npc) override { inner.setInstanceNPC(name, npc); }

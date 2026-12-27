@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 stage="${1:?Usage: nav-jumps-remote.sh build|bootstrap|pilot|recheck|candidates|discover|routes|record-pilot [1|2]|demo-pilot|record|analyze}"
 attempt="${2:-1}"
 export GQ_OWNER=nav-jumps
-host=ryzen
+host="$("$ROOT/scripts/gq" resolve ryzen)"
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do

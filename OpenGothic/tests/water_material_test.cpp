@@ -3,6 +3,7 @@
 // and Material::AlphaFunc::Waterfall pipeline predicates. CPU only: no device, no game data.
 #include "graphics/material.h"
 #include "graphics/riverflow.h"
+#include "graphics/watermap.h"
 #include "graphics/watermaterial.h"
 #include "graphics/waterfallstream.h"
 #include "asset/worldmesh.h"
@@ -11,8 +12,11 @@
 
 #include <rapidjson/document.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -507,12 +511,264 @@ void testWaterVelocityField() {
   fs::remove_all(tmpRoot, ec);
   }
 
+// A river with a boulder and a waterfall, a separate lake and an open sea, on both sides of the world's origin.
+void testWaterMap() {
+  namespace fs = std::filesystem;
+  using namespace RiverFlow;
+  asset::WorldMesh mesh;
+  mesh.materials.resize(5);
+  mesh.materials[0].group = asset::MaterialGroup::WATER;
+  mesh.materials[0].name  = "NW_MISC_SWAMPWATER_01_SEA_01";
+  mesh.materials[1].group = asset::MaterialGroup::WATER;
+  mesh.materials[1].name  = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+  mesh.materials[2].group = asset::MaterialGroup::STONE;
+  mesh.materials[3].group = asset::MaterialGroup::WATER;
+  mesh.materials[3].name  = "DECOR";
+  mesh.materials[3].disable_collision = true;
+  mesh.materials[4].group   = asset::MaterialGroup::WATER;
+  mesh.materials[4].texture = "OWODWFALL_A0.TGA";
+  const auto quad = [&](std::array<asset::Vec3,4> v, uint32_t material, bool up) {
+    const auto i = uint32_t(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), v.begin(), v.end());
+    const std::array<uint32_t,6> order = up ? std::array<uint32_t,6>{i,i+2,i+1,i,i+3,i+2} : std::array<uint32_t,6>{i,i+1,i+2,i,i+2,i+3};
+    mesh.polygons.vertex_indices.insert(mesh.polygons.vertex_indices.end(), order.begin(), order.end());
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), 2, material);
+    };
+  // The vertices run along +X, then +Z: up gives a normal with +Y.
+  quad({{{-9000,900,-700},{3000,300,-700},{3000,300,900},{-9000,900,900}}}, 0, true);     // river
+  quad({{{3000,300,-700},{3100,-600,-700},{3100,-600,900},{3000,300,900}}}, 4, true);     // falling sheet
+  quad({{{-3300,800,-150},{-2900,800,-150},{-2900,800,250},{-3300,800,250}}}, 2, true);   // boulder
+  quad({{{4000,-600,-20000},{30000,-600,-20000},{30000,-600,20000},{4000,-600,20000}}}, 1, true); // sea
+  quad({{{-9000,2000,5000},{-6000,2000,5000},{-6000,2000,8000},{-9000,2000,8000}}}, 0, false); // a face seen from above only
+  quad({{{-2000,1000,5000},{0,1000,5000},{0,1000,7000},{-2000,1000,7000}}}, 3, true);     // water nobody swims in
+
+  std::array<WaterMap::Cell,1> cell;
+  cell[0].add(mesh);
+  const auto map = WaterMap::build(cell, nullptr);
+
+  // Heights.
+  const auto level = [&](float x, float z, float from, bool backfaces=false) { return map->above(x, z, from, 20000.f, backfaces); };
+  require(level(-3000.f, 100.f, 0.f) && std::abs(*level(-3000.f, 100.f, 0.f) - 600.f) < 0.01f, "sloped river height");
+  require(!level(-3000.f, 100.f, 601.f), "no water above the surface");
+  require(!level(-7000.f, 6000.f, 0.f) && level(-7000.f, 6000.f, 0.f, true), "single-sided water needs backfaces");
+  require(!level(-1000.f, 6000.f, 0.f), "disable_collision water is not swimmable");
+  float y = 0.f, d = 0.f;
+  require(map->nearest(-1000.f, 6000.f, 50.f, y, d) && y == 1000.f && d == 0.f, "plants still see it");
+  require(map->nearest(3950.f, 5000.f, 100.f, y, d) && y == -600.f && std::abs(d - 50.f) < 0.01f, "distance to the sea");
+  require(map->mayMeet(-3000.f, 100.f, 0.f) && !map->mayMeet(-3000.f, 100.f, 1000.f) && !map->mayMeet(-1000.f, 60000.f, 0.f),
+          "coarse water test");
+  require(std::abs(map->height(-6000.f, 0.f) - 750.f) < 3.f && map->height(-6000.f, 3000.f) == EmptyWaterY, "height grid");
+  require(map->current(-6000.f, 0.f).vx > 0.5f && map->current(-6000.f, 0.f).openWater > 0.9f, "river current runs downhill");
+  require(map->current(20000.f, 0.f).vx == 0.f && map->current(-3100.f, 50.f).openWater == 0.f, "calm sea and a boulder");
+  require(map->stats().flowBlocks < map->stats().flowTiles && map->stats().shoreBlocks < map->stats().shoreTiles,
+          "equal sea tiles share a block");
+
+  // The windows are the rasterisers' output, away from the edge where a window used to cut the flow.
+  std::vector<WaterShore::Tri> shore;
+  for(size_t i=0; i<map->triangles().size(); ++i)
+    if(map->triangleUses()[i] & WaterMap::Shore)
+      shore.push_back(map->triangles()[i]);
+  std::vector<Tri> flow;
+  std::vector<ObstacleTri> rocks;
+  for(size_t i=0; i<mesh.polygons.material_indices.size(); ++i) {
+    const auto m = mesh.polygons.material_indices[i];
+    const auto v = [&](size_t k) { const auto& p = mesh.vertices[mesh.polygons.vertex_indices[i*3+k]]; return Tempest::Vec3(p.x,p.y,p.z); };
+    const auto t = makeWaterTri(v(0), v(1), v(2), {}, {}, {}, {}, m==1, m==4);
+    if(m!=2) {
+      flow.push_back(t);
+      continue;
+      }
+    ObstacleTri o;
+    for(size_t k=0; k<3; ++k) { o.x[k]=v(k).x; o.y[k]=v(k).y; o.z[k]=v(k).z; }
+    o.minX=t.minX; o.maxX=t.maxX; o.minY=t.minY; o.maxY=t.maxY; o.minZ=t.minZ; o.maxZ=t.maxZ;
+    rocks.push_back(o);
+    }
+  for(const auto& camera : {Tempest::Vec2(0,0), Tempest::Vec2(-3111,87), Tempest::Vec2(4777,-6123), Tempest::Vec2(-7000,6000)}) {
+    float ox=0, oz=0;
+    std::vector<float> expected, got;
+    WaterShore::snapOrigin(camera.x, camera.y, ox, oz);
+    const bool any = WaterShore::rasterize(shore, ox, oz, expected);
+    require(map->shoreWindow(ox, oz, got) == any && got == expected, "shore window equals the rasteriser");
+    std::vector<uint8_t> pixels, mapPixels;
+    std::vector<float>   heights, mapHeights;
+    snapFlowOrigin(camera.x, camera.y, ox, oz);
+    const bool wet = rasterizeFlowField(flow, rocks, ox, oz, pixels, heights);
+    require(map->flowWindow(ox, oz, mapPixels, mapHeights) == wet && mapHeights == heights, "flow window heights equal the rasteriser");
+    for(int z=14; z<FlowGridSize-14; ++z) {
+      const size_t row = (size_t(z)*size_t(FlowGridSize)+14u)*4u, size = size_t(FlowGridSize-28)*4u;
+      require(std::memcmp(pixels.data()+row, mapPixels.data()+row, size)==0, "flow window equals the rasteriser");
+      }
+    }
+  std::vector<float> none;
+  require(!map->shoreWindow(-60000.f, -60000.f, none), "a dry window is empty");
+
+  // The derived file.
+  const auto root = fs::temp_directory_path()/"gothic_water_map_unit_test";
+  fs::remove_all(root);
+  const WaterMap::Cache cache{root, "0a", "TEST", "content"};
+  require(WaterMap::read(cache) == nullptr, "missing file is a miss");
+  map->save(cache);
+  const auto copy = WaterMap::read(cache);
+  require(copy && copy->stats().cacheHit && copy->triangleUses() == map->triangleUses() && copy->triangles() == map->triangles(),
+          "cached triangles");
+  std::vector<uint8_t> a, b;
+  std::vector<float>   ha, hb;
+  require(copy->flowWindow(-4800.f, -4800.f, a, ha) && map->flowWindow(-4800.f, -4800.f, b, hb) && a == b && ha == hb, "cached flow");
+  require(WaterMap::read({root, "0a", "TEST", "other content"}) == nullptr, "other content is a miss");
+  const auto file = root/"derived"/"0a"/"TEST.water";
+  {
+  std::fstream io(file, std::ios::in | std::ios::out | std::ios::binary);
+  io.seekp(400);
+  io.put(char(0x5a));
+  }
+  require(WaterMap::read(cache) == nullptr, "a damaged file is a miss");
+  fs::resize_file(file, 90);
+  require(WaterMap::read(cache) == nullptr, "a truncated file is a miss");
+  fs::remove_all(root);
+  }
+
+// The bed, the bodies and the shoreline: a lake over a cave with its own pool, a bridge, two pools joined by a fall
+// and a sea that runs off the ground. The ground lies in another cell than the water.
+void testWaterBed() {
+  using asset::MaterialGroup;
+  const std::array<std::string_view,1> ungrouped = {"DRY_SOIL"};
+  const auto classify = [&](MaterialGroup group, const char* name, bool collision=true) {
+    asset::Material m;
+    m.group             = group;
+    m.name              = name;
+    m.disable_collision = !collision;
+    return WaterBed::classify(m, ungrouped);
+    };
+  require(classify(MaterialGroup::EARTH, "SWEETGRASS") == WaterBed::Ground::Bed && classify(MaterialGroup::UNDEFINED, "DRY_SOIL") == WaterBed::Ground::Bed &&
+          classify(MaterialGroup::UNDEFINED, "WATER_LILY") == WaterBed::Ground::Ignored && classify(MaterialGroup::WOOD, "BARK") == WaterBed::Ground::Support &&
+          classify(MaterialGroup::STONE, "SPRAY_ROCK", false) == WaterBed::Ground::Ignored, "bed materials");
+  enum : uint32_t { Water, Sea, Rock, Wood, Weed, Decor };
+  std::array<asset::WorldMesh,2> mesh;
+  for(auto& m : mesh) {
+    m.materials.resize(6);
+    m.materials[Water].group = MaterialGroup::WATER;
+    m.materials[Water].name  = "NW_MISC_SWAMPWATER_SEA_01";
+    m.materials[Sea].group   = MaterialGroup::WATER;
+    m.materials[Sea].name    = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+    m.materials[Rock].group  = MaterialGroup::STONE;
+    m.materials[Wood].group  = MaterialGroup::WOOD;
+    m.materials[Weed].name   = "NW_MISC_DUCKWEED_01";
+    m.materials[Decor].group = MaterialGroup::STONE;
+    m.materials[Decor].disable_collision = true;
+    }
+  // Corners in the order (x0,z0) (x1,z0) (x1,z1) (x0,z1): up is seen from above.
+  const auto quad = [&](std::array<asset::Vec3,4> v, uint32_t material, bool up=true) {
+    auto&      m = mesh[material==Water || material==Sea ? 0 : 1];
+    const auto i = uint32_t(m.vertices.size());
+    m.vertices.insert(m.vertices.end(), v.begin(), v.end());
+    const std::array<uint32_t,6> order = up ? std::array<uint32_t,6>{i,i+1,i+2,i,i+2,i+3} : std::array<uint32_t,6>{i,i+2,i+1,i,i+3,i+2};
+    m.polygons.vertex_indices.insert(m.polygons.vertex_indices.end(), order.begin(), order.end());
+    m.polygons.material_indices.insert(m.polygons.material_indices.end(), 2, material);
+    };
+  const auto flat = [&](float x0, float x1, float z0, float z1, float y0, float y1, uint32_t material, bool up=true) {
+    quad({{{x0,y0,z0},{x1,y1,z0},{x1,y1,z1},{x0,y0,z1}}}, material, up);
+    };
+  // The lake, its floor and a bank that meets the water at x = 3500.
+  flat(0, 4000, 0, 4000, 1000, 1000, Water);
+  flat(0, 3000, 0, 4000, 700, 700, Rock);
+  flat(3000, 5000, 0, 4000, 700, 1900, Rock);
+  flat(0, 3000, 0, 4000, 1001, 1001, Weed);
+  flat(0, 3000, 0, 4000, 900, 1100, Decor);
+  // A bridge with one pier, and two logs that lie across the water, one of them on the floor.
+  flat(1000, 1400, 0, 4000, 1200, 1200, Wood);
+  flat(1000, 1400, 0, 4000, 1190, 1190, Wood, false);
+  quad({{{1210,690,2010},{1240,690,2010},{1240,1195,2010},{1210,1195,2010}}}, Wood);
+  quad({{{1240,690,2010},{1240,690,2040},{1240,1195,2040},{1240,1195,2010}}}, Wood);
+  quad({{{100,950,3010},{900,950,3010},{900,1050,3010},{100,1050,3010}}}, Wood);
+  quad({{{100,680,3510},{900,680,3510},{900,1050,3510},{100,1050,3510}}}, Wood);
+  // The cave under it.
+  flat(500, 1500, 500, 1500, -500, -500, Water);
+  flat(300, 1700, 300, 1700, -700, -700, Rock);
+  flat(300, 1700, 300, 1700, -100, -100, Rock, false);
+  // Two pools under one sheet: the strip between them has no ground.
+  flat(0, 1500, 6000, 6500, 2000, 2000, Water);
+  flat(0, 500, 6000, 6500, 1800, 1800, Rock);
+  flat(1000, 1500, 6000, 6500, 1700, 1700, Rock);
+  // A sloping river whose bank hangs over a pond.
+  flat(11000, 14000, 8000, 8500, 1500, 0, Water);
+  flat(11000, 14000, 7900, 8600, 1400, -100, Rock);
+  flat(11200, 11600, 8800, 9200, 0, 0, Water);
+  flat(11100, 11700, 8700, 9300, -100, -100, Rock);
+  // Above and below a fall.
+  flat(6000, 8000, 0, 1000, 5000, 5000, Water);
+  flat(6000, 8000, 0, 1000, 4900, 4900, Rock);
+  flat(8000, 10000, 0, 1000, 4000, 4000, Water);
+  flat(8000, 10000, 0, 1000, 3800, 3800, Rock);
+  // The sea: its floor ends 40 m from the shoreline at x = 21000.
+  flat(20000, 90000, 0, 10000, 0, 0, Sea);
+  flat(20000, 25000, 0, 10000, 100, -400, Rock);
+
+  std::array<WaterMap::Cell,2> cells;
+  cells[0].add(mesh[0]);
+  cells[1].add(mesh[1]);
+  const auto  map    = WaterMap::build(cells, nullptr);
+  const auto& sheets = map->waterSheets();
+  const auto& bodies = map->waterBodies();
+  require(sheets.size() == 8 && bodies.size() == 9, "one body in every sheet but the parted one");
+  const auto near = [](std::optional<float> v, float expected, float slack) { return v && std::abs(*v - expected) <= slack; };
+
+  const auto lake = map->ground(2025.f, 2025.f, 1000.f), cave = map->ground(1025.f, 1025.f, -500.f);
+  require(lake && near(lake->level, 1000.f, 0.f) && near(lake->bed, 700.f, 0.f), "lake level and floor, water weed is not a floor");
+  require(cave && near(cave->level, -500.f, 0.f) && near(cave->bed, -700.f, 0.f) && cave->body != lake->body, "the pool in the cave below");
+  const auto bridge = map->ground(1025.f, 525.f, 1000.f), log = map->ground(525.f, 3025.f, 1000.f), pier = map->ground(1225.f, 2025.f, 1000.f);
+  require(bridge && near(bridge->bed, 700.f, 0.f) && bridge->body == lake->body, "open water under the bridge");
+  require(log && near(log->bed, 700.f, 0.f) && log->shoreCm > 0.f, "a floating log is not a floor");
+  require(near(map->ground(525.f, 3525.f, 1000.f)->bed, 700.f, 0.f), "nor is a log that lies on the bottom");
+  require(pier && pier->bed && *pier->bed > 1000.f && pier->shoreCm < 0.f && pier->body == lake->body, "a pier stands in the water");
+  const auto beside = map->ground(1325.f, 2025.f, 1000.f);
+  require(beside && beside->shoreCm > 0.f && beside->shoreCm < 100.f && beside->dirX < -0.9f, "the way to the pier");
+
+  const auto wet = map->ground(3325.f, 1025.f, 1000.f), bank = map->ground(3725.f, 1025.f, 1000.f), dry = map->ground(4225.f, 1025.f, 1000.f);
+  require(wet && near(wet->shoreCm, 175.f, 2.f) && wet->dirX > 0.99f, "distance to the crossing of the sheet and the bank");
+  require(bank && near(bank->level, 1000.f, 0.f) && near(bank->shoreCm, -225.f, 2.f) && bank->dirX < -0.99f && near(bank->bed, 1135.f, 0.5f), "the buried part of the sheet");
+  require(dry && dry->shoreCm < 0.f && near(dry->level, 1000.f, 0.f) && near(dry->bed, 1435.f, 0.5f) && dry->body == lake->body, "ground beside the sheet");
+  require(!map->ground(4900.f, 1025.f, 1000.f) && !map->ground(-60000.f, 0.f, 0.f), "nothing is known far from the water");
+
+  const auto top = map->ground(7975.f, 525.f, 5000.f), foot = map->ground(8025.f, 525.f, 4000.f), beyond = map->ground(8025.f, 525.f, 5000.f);
+  require(top && foot && top->body != foot->body && near(top->bed, 4900.f, 0.f) && near(foot->bed, 3800.f, 0.f), "a fall parts two bodies");
+  require(std::abs(top->dirX) < 0.1f && near(top->shoreCm, 475.f, 30.f), "the rim of a fall is not a shore");
+  require(beyond && beyond->shoreCm <= 0.f && near(beyond->level, 5000.f, 0.f) && near(beyond->bed, 3800.f, 0.f), "the drop beyond the rim");
+
+  const auto left = map->ground(225.f, 6225.f, 2000.f), gap = map->ground(725.f, 6225.f, 2000.f), right = map->ground(1225.f, 6225.f, 2000.f);
+  require(left && right && gap && left->body != right->body && gap->shoreCm < 0.f && !gap->bed, "a strip without ground parts two pools");
+  require(bodies[left->body].area == 25.f && near(bodies[left->body].depth, 200.f, 0.f) && near(bodies[right->body].depth, 300.f, 0.f), "each pool has its own size");
+  const auto slope = map->ground(11425.f, 9025.f, 1287.5f), pond = map->ground(11425.f, 9025.f, 500.f);
+  require(slope && slope->shoreCm <= 0.f && near(slope->level, 1287.5f, 1.f), "the river's bank knows the river's level there");
+  require(pond && pond->shoreCm > 0.f && near(pond->level, 0.f, 0.f) && pond->body != slope->body, "the pond below the river's bank");
+
+  const auto surf = map->ground(22050.f, 5050.f, 0.f), deep = map->ground(45050.f, 5050.f, 0.f);
+  require(surf && near(surf->shoreCm, 1050.f, 2.f) && surf->dirX < -0.99f && near(surf->bed, -105.f, 0.5f), "depth and way to the beach");
+  require(deep && near(deep->level, 0.f, 0.f) && !deep->bed && near(deep->shoreCm, WaterBed::ReachCm, 0.f), "open sea without ground");
+  const auto& sea = bodies[surf->body];
+  require(sheets[sea.sheet].cellCm == WaterBed::CoarseCm && sheets[bodies[lake->body].sheet].cellCm == WaterBed::FineCm, "cell sizes");
+  require(std::abs(sea.area - 69000.f) < 1.f && std::abs(sea.openSea - 65000.f) < 1.f && sea.highest == 0.f, "sea areas");
+  require(map->stats().bedBlocks < map->stats().bedTiles, "equal tiles of the open sea share a block");
+
+  namespace fs = std::filesystem;
+  const auto root = fs::temp_directory_path()/"gothic_water_bed_unit_test";
+  fs::remove_all(root);
+  const WaterMap::Cache cache{root, "0a", "TEST", "content"};
+  map->save(cache);
+  const auto copy = WaterMap::read(cache);
+  require(copy && copy->waterSheets().size() == 8 && copy->waterBodies().size() == 9, "cached sheets");
+  const auto again = copy->ground(1225.f, 2025.f, 1000.f);
+  require(again && again->bed == pier->bed && again->shoreCm == pier->shoreCm && again->body == pier->body, "cached bed");
+  fs::remove_all(root);
+  }
+
 int main() {
   try {
     testParsing();
     testGpuPackAndSwitch();
     testWaterfallMaterialContract();
     testWaterVelocityField();
+    testWaterMap();
+    testWaterBed();
     std::cout << "water_material_test: " << assertions << " assertions passed\n";
     return 0;
     }

@@ -103,7 +103,7 @@ class CollisionWorld final {
         // The latest engine-known cause survives the short noise attribution
         // window and NPC destruction, until a new impulse replaces it.
         void                setTraceCulprit(Npc* culprit);
-        const std::string&  traceCulprit() const { return traceCause; }
+        const std::string&  traceCulprit() const;
         Tempest::Vec3       centerOfMass() const;
         bool                touchedByNpc() const { return npcContact.load(std::memory_order_relaxed); }
 
@@ -111,8 +111,8 @@ class CollisionWorld final {
         int                 ptrType() const { return pointerType; }
         void*               payload() const { return pointer; }
         const JPH::Shape*    shape() const { return scaledShape.GetPtr(); }
-        void                setLabel(std::string_view value) { debugLabel = value; }
-        const std::string&  label() const { return debugLabel; }
+        void                setLabel(std::string_view value);
+        const std::string&  label() const;
         uint32_t            nativeId() const { return id.GetIndexAndSequenceNumber(); }
         bool                resident() const { return !id.IsInvalid(); }
         void                suspend();
@@ -122,7 +122,7 @@ class CollisionWorld final {
           Tempest::Matrix4x4 local=Tempest::Matrix4x4::mkIdentity();
           };
         bool restsOn(const CollisionBody& platform) const;
-        const Support* support() const { return riding.get(); }
+        const Support* support() const;
         void setSupport(const Support& link);
         struct History {
           std::string cause;
@@ -134,54 +134,38 @@ class CollisionWorld final {
         void                restoreHistory(const History& state);
 
       private:
-        std::unique_ptr<Support> riding;
         struct Stored;
-        std::unique_ptr<Stored> stored;
+        struct DynamicsAux;
+        struct LastTransform;
+        DynamicsAux&        ensureDynamicsAux();
         CollisionBody(CollisionWorld& owner, JPH::ShapeRefC shape, int category);
         CollisionWorld*     owner = nullptr;
-        JPH::BodyID         id;
+        std::unique_ptr<DynamicsAux>   aux;
+        std::unique_ptr<Stored>        stored;
+        std::unique_ptr<std::string>   debugLabel;
+        std::unique_ptr<LastTransform> lastTransform;
         JPH::ShapeRefC      baseShape;
         JPH::ShapeRefC      scaledShape;
-        JPH::ShapeRefC      buoyancyBaseShape, buoyancyShape;
-        float               buoyancyFraction = 0.f;
-        bool                waterInitialized = false, inWater = false, waterSleepDisabled = false, waterPreserveSleep = false;
-        float               waterRestTime = 0, waterY = 0;
-        uint64_t            nextSplashStep = 0;
-        JPH::Vec3           scale = JPH::Vec3::sOne();
         std::shared_ptr<const PhysicMeshShape> meshOwner;
         const PhysicVbo*    mesh = nullptr;
-        int                 categoryId = 0;
-        int                 pointerType = 0;
         void*               pointer = nullptr;
-        std::atomic<bool>   npcContact{false};
-        ItemMaterial       noiseMaterial = MAT_WOOD;
-        asset::MaterialGroup noiseSurface = asset::MaterialGroup::STONE;
-        std::string         noiseWhat = "item";
-        Npc*                (*noiseCulpritResolver)(const CollisionBody&,uint64_t) = nullptr;
-        std::weak_ptr<void> noiseCulprit;
-        uint64_t            noiseCulpritUntilStep = 0;
-        uint64_t            nextNoiseStep = 0;
-        std::string         traceCause;
-        std::string         debugLabel;
-        Tempest::Matrix4x4  itemRestTransform;
-        uint64_t            itemWakeUntilStep = 0;
-        bool                itemRecovered = false;
-        bool                itemRestValid = false;
-        bool                itemSyncedSleeping = false;
-        bool                hasLastTransform = false;
-        JPH::Vec3           lastPosition = JPH::Vec3::sZero();
-        JPH::Quat           lastRotation = JPH::Quat::sIdentity();
+        size_t              bodiesSlot = size_t(-1);
         size_t              movedLandscapeSlot = size_t(-1);
         size_t              movedCharacterSlot = size_t(-1);
-        size_t              bodiesSlot = size_t(-1);
-        size_t              rigidSlot = size_t(-1);
-        size_t              subRigidSlot = size_t(-1);
+        JPH::BodyID         id;
+        int                 categoryId = 0;
+        JPH::Vec3           scale = JPH::Vec3::sOne();
+        int                 pointerType = 0;
+        std::atomic<bool>   npcContact{false};
+        bool                dynamicBody = false;
+        asset::MaterialGroup noiseSurface = asset::MaterialGroup::STONE;
 
       friend class CollisionWorld;
       friend class DynamicBody;
       friend class TerrainQueries;
       friend class TerrainObjects;
       friend Npc* noiseCulpritNpc(const CollisionBody& body, uint64_t step);
+      friend struct CollisionBodyLazyContractAccess;
       };
 
     class DynamicBody final : public CollisionBody {
@@ -283,6 +267,10 @@ class CollisionWorld final {
     void accountMeleeReachTime(float milliseconds);
     void setWaterSurfaceCallback(std::function<bool(const Tempest::Vec3&,float,float&)> callback);
     void setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
+    // An authored channel current runs through this point.
+    bool hasSurfaceCurrent(const Tempest::Vec3& posCm) const {
+      return waterField && waterField->surfaceCurrent(posCm).quadLength()>0.f;
+      }
     WaterVelocityField::Sample sampleWaterVelocity(const Tempest::Vec3& posCm) const;
     void setBuoyancyEnabled(bool enabled);
     struct FlowBody { uint64_t id; Tempest::Vec3 center, halfSize, velocity; };
@@ -512,6 +500,8 @@ class CollisionWorld final {
     JPH::JobSystem& jobSystem();
     friend class ClothContractDriver;
     friend class RagdollBraceContract;
+    friend struct MeleeShadowContractAccess;
+    friend struct CollisionBodyLazyContractAccess;
     // A braced rig's touches (collisionworld_brace.cpp); null stops them. Main thread, outside Update.
     void trackBraceContacts(uint32_t group, RagdollBrace::Contacts* contacts);
     uint32_t registerRagdoll(Ragdoll& body);
@@ -572,3 +562,5 @@ class CollisionWorld final {
     friend class Ragdoll;
     friend class Cloth;
   };
+
+static_assert(sizeof(CollisionWorld::CollisionBody) <= 176);

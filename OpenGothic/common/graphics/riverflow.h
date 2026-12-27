@@ -7,20 +7,13 @@
 
 #include <array>
 #include <cstdint>
-#include <future>
-#include <mutex>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
-#include "worldchunkmanifest.h"
-
-namespace asset {
-struct WorldMesh;
-}
-
-class PackedMesh;
+class WaterMap;
 class WaterVelocityField;
 
 // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver around the player
@@ -163,18 +156,13 @@ class RiverSystem final {
       };
 
     RiverSystem() = default;
-    // Assigned during world construction, before the first map request.
-    void setCurrents(std::shared_ptr<const WaterVelocityField> field) { currents=std::move(field); }
     ~RiverSystem();
 
     RiverSystem(const RiverSystem&) = delete;
     RiverSystem& operator=(const RiverSystem&) = delete;
 
-    // Thread-safe chunk / static mesh registration (mirrors WaterShore / WaterfallSystem).
-    void addChunk     (ChunkId id, const asset::WorldMesh& mesh);
-    void dropChunk    (ChunkId id);
-    void addPackedMesh(const PackedMesh& mesh);
-    void clear        ();
+    // The world's water, set once while the world loads.
+    void setMap(std::shared_ptr<const WaterMap> water) { map=std::move(water); }
 
     // Update nearby moving actors (Hero + nearby NPCs); called from World::updateLandscape.
     void setActors(const RiverFlow::ActorInput* actors, size_t count);
@@ -183,7 +171,7 @@ class RiverSystem final {
     // so the 2.5D GPU wave solver simulates real radiating plunge waves & radial foam outflow.
     void setPlunges(const Tempest::Vec4* plungePosRad, const Tempest::Vec4* plungeDirWeight);
 
-    // Per-frame CPU update: rebuilds LOD 1 flow map on recenter/chunk change, updates LOD 0 window & actor SSBO.
+    // Per-frame CPU update: copies the LOD 1 flow window from the map on recenter, updates LOD 0 window & actor SSBO.
     void update(const Tempest::Vec3& camPos, uint64_t tickCount, bool enabled);
 
     bool                      flowActive() const { return curFlow.active && !flowTexRing[flowTexSlot].isEmpty(); }
@@ -204,44 +192,22 @@ class RiverSystem final {
     float sampleWaterY(float worldX, float worldZ) const;
 
   private:
-    struct ChunkData {
-      std::vector<RiverFlow::Tri>         water;
-      std::vector<RiverFlow::ObstacleTri> obstacles;
-      };
-
     struct PrevActor {
       Tempest::Vec3 pos;
       bool          inWater = false;
       uint64_t      lastSeenFrame = 0;
       };
 
-    static uint64_t chunkKey(ChunkId id);
     void ensureSimResources();
     void releaseSimResources();
 
-    mutable std::mutex                      sync;
-    std::unordered_map<uint64_t, ChunkData> chunkData;
-    ChunkData                               staticData;
-    uint64_t                                dataEpoch = 0;
-
-    std::shared_ptr<const WaterVelocityField> currents;
+    std::shared_ptr<const WaterMap> map;
 
     // LOD 1 CPU -> GPU flow map
-    uint64_t             builtEpoch   = 0;
     bool                 hasBuilt     = false;
     float                lastFlowCamX = 0.f;
     float                lastFlowCamZ = 0.f;
     FlowParams           curFlow;
-    struct FlowMap {
-      float ox=0,oz=0;
-      uint64_t epoch=0;
-      ChunkData geometry;
-      std::vector<uint8_t> pixels;
-      std::vector<float> heights;
-      bool active=false;
-      };
-    FlowMap built;
-    std::future<FlowMap> pending;
     std::vector<float>   waterYGrid;
     Tempest::Texture2d   flowTexRing[3];
     uint32_t             flowTexSlot  = 0;

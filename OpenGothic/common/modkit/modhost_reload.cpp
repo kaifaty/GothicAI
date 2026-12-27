@@ -234,7 +234,6 @@ bool ModHost::prepareReload(const ContentRegistry& registry, const fs::path& mod
     auto rt = std::make_unique<ModRuntime>();
     rt->manifest         = m;
     rt->rootDir          = plan.dirs.at(m.id);
-    rt->alloc.limitBytes = config.memoryLimitBytes;
     rt->host             = this;
     if(auto it = prevState.find(m.id); it != prevState.end()) {
       rt->enabled    = it->second.first;

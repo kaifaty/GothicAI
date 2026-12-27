@@ -155,6 +155,9 @@ elif name == 'ssh':
     command = args[-1].replace('/mnt/shared', os.environ['MOCK_NAS'])
     sys.exit(subprocess.run(['bash', '-c', command], env=environment).returncode)
 elif name == 'gq':
+    if args == ['resolve', 'ryzen']:
+        print('test-runner')
+        sys.exit(0)
     fd = os.open(os.environ['MOCK_GQ_LOG'], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     os.write(fd, (json.dumps(args) + '\\n').encode())
     os.close(fd)

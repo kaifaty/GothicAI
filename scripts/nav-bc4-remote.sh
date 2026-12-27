@@ -16,15 +16,16 @@ for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
-game_settings="$(ssh -o ConnectTimeout=10 ryzen "$game_command")"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
 for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-bc4" "$HOME"')"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-bc4" "$HOME"')"
 archive=/mnt/shared/gothic-ai/nav-bc4
-ssh ryzen "bash -s -- '$task' '$archive' '$stage'" <<'INPUTS'
+ssh "$queue_host" "bash -s -- '$task' '$archive' '$stage'" <<'INPUTS'
 set -euo pipefail
 task="$1"; archive="$2"; stage="$3"
 df -h "$HOME" /mnt/shared
@@ -66,10 +67,10 @@ if [[ "$stage" == validate-* && "$stage" != validate-detour ]]; then
 fi
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "ryzen:$task/source/"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" \
-  "ryzen:$task/input/v5-compact.json"
-ssh ryzen "cat > '$task/phase.sh'" <<'PHASE'
+  "$queue_host:$task/input/v5-compact.json"
+ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 task="$(cd "$(dirname "$0")" && pwd)"

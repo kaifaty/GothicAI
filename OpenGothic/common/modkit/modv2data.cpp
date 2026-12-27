@@ -599,6 +599,14 @@ const NpcArchetypeDef* ContentRegistry::findNpcByRuntimeId(uint32_t runtimeId) c
 const NpcArchetypeDef* ContentRegistry::findNpcBySymbolOrId(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return nullptr;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    const std::string_view key = (idOrSymbol.find(':') != std::string_view::npos)
+      ? scratch.format(idOrSymbol)
+      : scratch.formatPrefixed("base_gothic", idOrSymbol);
+    const auto it = frozenNpcByLowerKey.find(key);
+    return it != frozenNpcByLowerKey.end() ? it->second : nullptr;
+    }
   if(const auto* direct = findNpc(idOrSymbol))
     return direct;
   const std::string lower = detail::toLowerAscii(idOrSymbol);
@@ -632,6 +640,33 @@ const SpellDef* ContentRegistry::findSpellByRuntimeId(int32_t runtimeId) const {
 const SpellDef* ContentRegistry::findSpellBySymbolOrId(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return nullptr;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    if(idOrSymbol.find(':') != std::string_view::npos) {
+      const auto it = frozenSpellByLowerKey.find(scratch.format(idOrSymbol));
+      return it != frozenSpellByLowerKey.end() ? it->second : nullptr;
+      }
+    auto probe = [&](std::string_view mid, std::string_view tail) -> const SpellDef* {
+      const auto key = scratch.formatTwoPartPrefixed("base_gothic:", mid, tail);
+      const auto it  = frozenSpellByLowerKey.find(key);
+      return it != frozenSpellByLowerKey.end() ? it->second : nullptr;
+      };
+    if(idOrSymbol.size() >= 4 &&
+       GothicText::asciiLower(idOrSymbol[0]) == 's' &&
+       GothicText::asciiLower(idOrSymbol[1]) == 'p' &&
+       GothicText::asciiLower(idOrSymbol[2]) == 'l' &&
+       idOrSymbol[3] == '_') {
+      const std::string_view suffix = idOrSymbol.substr(4);
+      if(const auto* s = probe("spell_", suffix))
+        return s;
+      if(const auto* s = probe("spl_", suffix))
+        return s;
+      return probe("spell_", idOrSymbol);
+      }
+    if(const auto* s = probe({}, idOrSymbol))
+      return s;
+    return probe("spell_", idOrSymbol);
+    }
   if(const auto* direct = findSpell(idOrSymbol))
     return direct;
   std::string lower = detail::toLowerAscii(idOrSymbol);

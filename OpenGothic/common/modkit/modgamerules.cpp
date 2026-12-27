@@ -568,6 +568,7 @@ AiStateTraits ModGameRules::aiStateTraits(ScriptFn init) const {
 void ModGameRules::syncPatchCaches() {
   rebuildStateTraits();
   stockDispatchCache.clear();
+  itemTemplateCache.clear();
   patchedUiStringKeys.clear();
   patchedOuStringKeys.clear();
   removedStringKeys.clear();

@@ -605,18 +605,19 @@ class DialogueTurnsMixin:
     async def _recall(self, conv: Conversation, query: str) -> str:
         """Older messages than the npc has in mind (folded into the summary, or beyond what was loaded), and
         what extensions that answer recall know of it (knowledge.py: the npc's dialogs in full)."""
-        first = conv.memory.entries[0].seq if conv.memory.entries else conv.memory.summary_seq + 1
-        before = min(conv.memory.summary_seq, first - 1)
+        before = conv.memory.summary_seq
+        # a talk under another of his names may be older than the summary and still not be in it (identity.py)
+        skip = {e.seq for e in conv.memory.entries if e.seq <= before}
         path, reason = "lexical", "embeddings disabled or unconfigured"
         if self.memory.embeddings is not None:
             try:
-                found = await self.memory.semantic_search(conv.branch, conv.npc, query, before)
+                found = await self.memory.semantic_search(conv.branch, conv.npc, query, before, skip=skip)
                 path, reason = "semantic", "none"
             except EmbedError as exc:
                 reason = str(exc).replace("\n", " ")
-                found = self.memory.search(conv.branch, conv.npc, query, before)
+                found = self.memory.search(conv.branch, conv.npc, query, before, skip=skip)
         else:
-            found = self.memory.search(conv.branch, conv.npc, query, before)
+            found = self.memory.search(conv.branch, conv.npc, query, before, skip=skip)
         parts = []
         if found:
             speaker = {"user": "Герой", "assistant": "Ты", "developer": ""}

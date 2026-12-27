@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hotkey.h"
 #include "utils/utf8.h"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ struct UiLimits final {
   static constexpr size_t   MaxRegisteredPanelsTotal  = 48;
   static constexpr size_t   MaxSettingsPerMod         = 16;
   static constexpr size_t   MaxSettingsTotal          = 96;
-  static constexpr size_t   MaxHotkeysPerMod          = 6;
+  static constexpr size_t   MaxHotkeysPerMod          = modkit::MaxHotkeysPerMod;
   static constexpr size_t   MaxHotkeysTotal           = 24;
   static constexpr size_t   MaxTabsOptions     = 8;
   static constexpr size_t   MaxListItems       = 48;
@@ -326,23 +327,9 @@ struct RegisteredHotkeyDef final {
   std::string ownerMod;
   std::string label;
   std::string description;
-  std::string defaultKey; // normalized key from allowedModHotkeys() or empty
+  std::string defaultKey; // normalized key from AllowedModHotkeys or empty
   std::string panelId;    // optional canonical panel_id to toggle automatically
   };
-
-// 24 conflict-free keys guaranteed not to collide with Gothic II gameplay, Marvin, voice (`T`), or Mod Hub (`F11`/`Alt+M`).
-inline constexpr std::array<std::string_view, 24> AllowedModHotkeys = {
-  "F6", "F7", "F8", "F9", "F10",
-  "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9",
-  "Alt+G", "Alt+H", "Alt+J", "Alt+K", "Alt+L", "Alt+N", "Alt+P", "Alt+R", "Alt+U", "Alt+Y",
-  };
-
-inline bool isAllowedModHotkey(std::string_view key) noexcept {
-  for(const auto k : AllowedModHotkeys)
-    if(k == key)
-      return true;
-  return false;
-  }
 
 inline PanelTone parsePanelTone(std::string_view s) noexcept {
   if(s == "accent") return PanelTone::Accent;

@@ -1,0 +1,5 @@
+#version 460
+// Stands in for the rest of the frame: evicts the solver's textures from the GPU caches
+layout(local_size_x = 64) in;
+layout(binding = 0, std430) buffer B { uint d[]; };
+void main() { const uint i = gl_GlobalInvocationID.x; d[i*4u] = d[i*4u+1u]*1664525u + i; }

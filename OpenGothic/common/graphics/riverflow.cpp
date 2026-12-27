@@ -8,11 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "asset/worldmesh.h"
-#include "graphics/mesh/submesh/packedmesh.h"
-#include "resources.h"
 #include "physics/watervelocityfield.h"
-#include "waterfalls.h"
+#include "resources.h"
+#include "watermap.h"
 
 namespace {
 
@@ -490,176 +488,6 @@ bool rasterizeFlowField(const std::vector<Tri>& waterTris,
 
 RiverSystem::~RiverSystem() = default;
 
-uint64_t RiverSystem::chunkKey(ChunkId id) {
-  return (uint64_t(uint32_t(id.x)) << 32u) | uint64_t(uint32_t(id.z));
-  }
-
-void RiverSystem::addChunk(ChunkId id, const asset::WorldMesh& mesh) {
-  using namespace RiverFlow;
-  const auto& p = mesh.polygons;
-
-  enum class MatKind : uint8_t { Other, Water, StreamBed, Waterfall };
-  std::vector<MatKind> matKind(mesh.materials.size(), MatKind::Other);
-  std::vector<bool>    matOcean(mesh.materials.size(), false);
-  bool anyWater = false;
-
-  for(size_t i = 0; i < mesh.materials.size(); ++i) {
-    const auto& mat = mesh.materials[i];
-    if(Waterfalls::classify(mat.name, mat.texture) == Waterfalls::Kind::Body) {
-      matKind[i] = MatKind::Waterfall;
-      anyWater   = true;
-      }
-    else if(mat.group == asset::MaterialGroup::WATER) {
-      matKind[i]  = MatKind::Water;
-      matOcean[i] = isOceanWater(mat.name, mat.texture, uint8_t(mat.wave_mode));
-      anyWater    = true;
-      }
-    // Note: solid stream-bed banks (NW_NATURE_SMALL_STREAM_01) are shaded directly in GBuffer via BK2_STREAM_BED;
-    // keeping them out of the WATER flow-field mesh prevents V-shaped opposing bank normals from cancelling
-    // longitudinal river flow along the creek centerline.
-    }
-
-  ChunkData data;
-  if(anyWater) {
-    float wMinX =  1e9f, wMaxX = -1e9f;
-    float wMinY =  1e9f, wMaxY = -1e9f;
-    float wMinZ =  1e9f, wMaxZ = -1e9f;
-
-    for(size_t i = 0; i < p.material_indices.size(); ++i) {
-      const uint32_t m = p.material_indices[i];
-      if(m >= matKind.size() || matKind[m] == MatKind::Other)
-        continue;
-      if(i < p.flags.size()) {
-        const auto& f = p.flags[i];
-        if(f.is_portal!=0 || f.is_sector!=0 || f.is_lod!=0 || f.is_ghost_occluder!=0)
-          continue;
-        }
-      const auto& v0 = mesh.vertices[p.vertex_indices[i * 3u + 0u]];
-      const auto& v1 = mesh.vertices[p.vertex_indices[i * 3u + 1u]];
-      const auto& v2 = mesh.vertices[p.vertex_indices[i * 3u + 2u]];
-      const Tempest::Vec3 a(v0.x, v0.y, v0.z);
-      const Tempest::Vec3 b(v1.x, v1.y, v1.z);
-      const Tempest::Vec3 c(v2.x, v2.y, v2.z);
-
-      Tempest::Vec2 uvA, uvB, uvC;
-      if(i * 3u + 2u < p.feature_indices.size()) {
-        const uint32_t f0 = p.feature_indices[i * 3u + 0u];
-        const uint32_t f1 = p.feature_indices[i * 3u + 1u];
-        const uint32_t f2 = p.feature_indices[i * 3u + 2u];
-        if(f0 < mesh.features.size() && f1 < mesh.features.size() && f2 < mesh.features.size()) {
-          uvA = Tempest::Vec2(mesh.features[f0].texture.x, mesh.features[f0].texture.y);
-          uvB = Tempest::Vec2(mesh.features[f1].texture.x, mesh.features[f1].texture.y);
-          uvC = Tempest::Vec2(mesh.features[f2].texture.x, mesh.features[f2].texture.y);
-          }
-        }
-
-      const auto& mat = mesh.materials[m];
-      const Tempest::Vec2 ani(mat.texture_anim_map_dir.x, mat.texture_anim_map_dir.y);
-      const bool isWf = (matKind[m] == MatKind::Waterfall);
-      const Tri t = makeWaterTri(a, b, c, uvA, uvB, uvC, ani, matOcean[m], isWf);
-      wMinX = std::min(wMinX, t.minX); wMaxX = std::max(wMaxX, t.maxX);
-      wMinY = std::min(wMinY, t.minY); wMaxY = std::max(wMaxY, t.maxY);
-      wMinZ = std::min(wMinZ, t.minZ); wMaxZ = std::max(wMaxZ, t.maxZ);
-      data.water.push_back(t);
-      }
-
-    // Collect protruding solid obstacles (rocks, bridge piers, steep banks) intersecting the water Y band.
-    if(!data.water.empty()) {
-      for(size_t i = 0; i < p.material_indices.size(); ++i) {
-        const uint32_t m = p.material_indices[i];
-        if(m >= matKind.size() || matKind[m] != MatKind::Other)
-          continue;
-        if(i < p.flags.size()) {
-          const auto& f = p.flags[i];
-          if(f.is_portal!=0 || f.is_sector!=0 || f.is_lod!=0 || f.is_ghost_occluder!=0)
-            continue;
-          }
-        const auto& v0 = mesh.vertices[p.vertex_indices[i * 3u + 0u]];
-        const auto& v1 = mesh.vertices[p.vertex_indices[i * 3u + 1u]];
-        const auto& v2 = mesh.vertices[p.vertex_indices[i * 3u + 2u]];
-        const float minX = std::min({v0.x, v1.x, v2.x}), maxX = std::max({v0.x, v1.x, v2.x});
-        const float minZ = std::min({v0.z, v1.z, v2.z}), maxZ = std::max({v0.z, v1.z, v2.z});
-        if(maxX < wMinX || minX > wMaxX || maxZ < wMinZ || minZ > wMaxZ)
-          continue;
-        const float minY = std::min({v0.y, v1.y, v2.y}), maxY = std::max({v0.y, v1.y, v2.y});
-        if(maxY < wMinY + 10.f || minY > wMaxY + 240.f)
-          continue;
-        ObstacleTri o;
-        o.x[0] = v0.x; o.y[0] = v0.y; o.z[0] = v0.z;
-        o.x[1] = v1.x; o.y[1] = v1.y; o.z[1] = v1.z;
-        o.x[2] = v2.x; o.y[2] = v2.y; o.z[2] = v2.z;
-        o.minX = minX; o.maxX = maxX;
-        o.minY = minY; o.maxY = maxY;
-        o.minZ = minZ; o.maxZ = maxZ;
-        data.obstacles.push_back(o);
-        }
-      }
-    }
-
-  std::lock_guard<std::mutex> guard(sync);
-  const uint64_t k = chunkKey(id);
-  if(data.water.empty()) {
-    if(chunkData.erase(k) > 0)
-      ++dataEpoch;
-    } else {
-    chunkData[k] = std::move(data);
-    ++dataEpoch;
-    }
-  }
-
-void RiverSystem::dropChunk(ChunkId id) {
-  std::lock_guard<std::mutex> guard(sync);
-  if(chunkData.erase(chunkKey(id)) > 0)
-    ++dataEpoch;
-  }
-
-void RiverSystem::addPackedMesh(const PackedMesh& mesh) {
-  using namespace RiverFlow;
-  std::vector<Tri> tris;
-  for(const auto& sm : mesh.subMeshes) {
-    const bool isWf     = Waterfalls::classify(sm.material.name, sm.material.texture) == Waterfalls::Kind::Body;
-    const bool isWater  = (sm.material.group == asset::MaterialGroup::WATER);
-    if(!isWf && !isWater)
-      continue;
-    const bool isOcean = isWater && !isWf &&
-                         isOceanWater(sm.material.name, sm.material.texture, uint8_t(sm.material.wave_mode));
-    const Tempest::Vec2 ani(sm.material.texture_anim_map_dir.x, sm.material.texture_anim_map_dir.y);
-    const size_t begin = sm.iboOffset;
-    const size_t end   = std::min(begin + sm.iboLength, mesh.indices.size());
-    for(size_t i = begin; i + 2u < end; i += 3u) {
-      const uint32_t i0 = mesh.indices[i + 0u];
-      const uint32_t i1 = mesh.indices[i + 1u];
-      const uint32_t i2 = mesh.indices[i + 2u];
-      if(i0 >= mesh.vertices.size() || i1 >= mesh.vertices.size() || i2 >= mesh.vertices.size())
-        continue;
-      const auto& v0 = mesh.vertices[i0];
-      const auto& v1 = mesh.vertices[i1];
-      const auto& v2 = mesh.vertices[i2];
-      const Tempest::Vec3 a(v0.pos[0], v0.pos[1], v0.pos[2]);
-      const Tempest::Vec3 b(v1.pos[0], v1.pos[1], v1.pos[2]);
-      const Tempest::Vec3 c(v2.pos[0], v2.pos[1], v2.pos[2]);
-      const Tempest::Vec2 uvA(v0.uv[0], v0.uv[1]);
-      const Tempest::Vec2 uvB(v1.uv[0], v1.uv[1]);
-      const Tempest::Vec2 uvC(v2.uv[0], v2.uv[1]);
-      tris.push_back(makeWaterTri(a, b, c, uvA, uvB, uvC, ani, isOcean, isWf));
-      }
-    }
-
-  if(tris.empty())
-    return;
-  std::lock_guard<std::mutex> guard(sync);
-  staticData.water.insert(staticData.water.end(), tris.begin(), tris.end());
-  ++dataEpoch;
-  }
-
-void RiverSystem::clear() {
-  std::lock_guard<std::mutex> guard(sync);
-  chunkData.clear();
-  staticData.water.clear();
-  staticData.obstacles.clear();
-  ++dataEpoch;
-  }
-
 void RiverSystem::setActors(const RiverFlow::ActorInput* actors, size_t count) {
   pendingActors.clear();
   if(actors == nullptr || count == 0)
@@ -728,7 +556,7 @@ void RiverSystem::consumeSimStepFlags() {
 
 void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool enabled) {
   using namespace RiverFlow;
-  if(!enabled || Resources::isHeadless()) {
+  if(!enabled || map == nullptr || Resources::isHeadless()) {
     curFlow.active = false;
     hasBuilt       = false;
     releaseSimResources();
@@ -736,104 +564,27 @@ void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool e
     return;
     }
 
-  uint64_t curEpoch = 0;
-  bool     hasAnyRegistered = false;
-  {
-    std::lock_guard<std::mutex> guard(sync);
-    curEpoch = dataEpoch;
-    hasAnyRegistered = !staticData.water.empty() || !chunkData.empty();
-  }
-
-  if(!hasAnyRegistered) {
-    curFlow.active = false;
-    releaseSimResources();
-    builtEpoch = curEpoch;
-    hasBuilt   = false;
-    lastTick   = tickCount;
-    return;
-    }
-
-  // 1. Update LOD 1 128x128 flow field when camera moved >= 9 m or chunks changed.
+  // 1. Copy the LOD 1 128x128 flow window when the camera has moved >= 9 m.
   const float dx = camPos.x - lastFlowCamX;
   const float dz = camPos.z - lastFlowCamZ;
-  const bool moved = !hasBuilt || (dx * dx + dz * dz >= FlowRecenterCm * FlowRecenterCm);
-  const bool ready=pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready;
-  if(ready || (!pending.valid() && (moved || builtEpoch!=curEpoch))) {
-    const bool completed=pending.valid();
-    FlowMap result;
-    if(completed)
-      result=pending.get();
+  if(!hasBuilt || dx * dx + dz * dz >= FlowRecenterCm * FlowRecenterCm) {
     float ox = 0.f, oz = 0.f;
     snapFlowOrigin(camPos.x, camPos.z, ox, oz);
-    // Accept a finished tile within its normal recenter radius while moving.
-    if(completed && std::hypot(ox-result.ox,oz-result.oz)<FlowRecenterCm) {
-      ox=result.ox;
-      oz=result.oz;
-      }
+    lastFlowCamX = ox + FlowExtentCm * 0.5f;
+    lastFlowCamZ = oz + FlowExtentCm * 0.5f;
+    hasBuilt     = true;
 
-    std::vector<Tri>         localWater;
-    std::vector<ObstacleTri> localObs;
-    // The worker already owns the exact clipped geometry for this tile.
-    // Recollect only if streaming changed the inputs or the camera left it.
-    const bool current=completed && result.epoch==curEpoch && result.ox==ox && result.oz==oz;
-    if(!current) {
-      std::lock_guard<std::mutex> guard(sync);
-      const float maxX = ox + FlowExtentCm;
-      const float maxZ = oz + FlowExtentCm;
-      auto collect = [&](const ChunkData& src) {
-        for(const auto& t : src.water) {
-          if(t.maxX < ox || t.minX > maxX || t.maxZ < oz || t.minZ > maxZ)
-            continue;
-          localWater.push_back(t);
-          }
-        for(const auto& o : src.obstacles) {
-          if(o.maxX < ox || o.minX > maxX || o.maxZ < oz || o.minZ > maxZ)
-            continue;
-          localObs.push_back(o);
-          }
-        };
-      collect(staticData);
-      for(const auto& kv : chunkData)
-        collect(kv.second);
-      curEpoch = dataEpoch;
-    }
-
-    auto matches=[&](const FlowMap& map) {
-      return map.ox==ox && map.oz==oz && map.geometry.water==localWater && map.geometry.obstacles==localObs;
-      };
-    const bool reuse=!current && hasBuilt && matches(built);
-    if(!current && !localWater.empty() && !reuse && !matches(result)) {
-      FlowMap next;
-      next.epoch=curEpoch;
-      next.ox=ox;
-      next.oz=oz;
-      next.geometry.water=std::move(localWater);
-      next.geometry.obstacles=std::move(localObs);
-      pending=std::async(std::launch::async,[map=std::move(next),field=currents]() mutable {
-        map.active=rasterizeFlowField(map.geometry.water,map.geometry.obstacles,map.ox,map.oz,map.pixels,map.heights,field.get());
-        return std::move(map);
-        });
-      } else {
-      lastFlowCamX = ox + FlowExtentCm * 0.5f;
-      lastFlowCamZ = oz + FlowExtentCm * 0.5f;
-      builtEpoch   = curEpoch;
-      hasBuilt     = true;
-      if(!reuse) {
-        built=(!current && localWater.empty()) ? FlowMap{} : std::move(result);
-        curFlow.active=false;
-        waterYGrid=std::move(built.heights);
-        if(built.active) {
-          Tempest::Pixmap pm(uint32_t(FlowGridSize),uint32_t(FlowGridSize),Tempest::TextureFormat::RGBA8);
-          std::memcpy(pm.data(),built.pixels.data(),built.pixels.size());
-          const uint32_t nextSlot=(flowTexSlot+1u)%3u;
-          flowTexRing[nextSlot]=Resources::device().texture(pm,false);
-          flowTexSlot=nextSlot;
-          curFlow.active=!flowTexRing[flowTexSlot].isEmpty();
-          curFlow.originX=ox;
-          curFlow.originZ=oz;
-          curFlow.invExtent=1.f/FlowExtentCm;
-          }
-        }
+    std::vector<uint8_t> pixels;
+    curFlow.active = map->flowWindow(ox, oz, pixels, waterYGrid);
+    if(curFlow.active) {
+      Tempest::Pixmap pm(uint32_t(FlowGridSize),uint32_t(FlowGridSize),Tempest::TextureFormat::RGBA8);
+      std::memcpy(pm.data(),pixels.data(),pixels.size());
+      flowTexSlot              = (flowTexSlot+1u)%3u;
+      flowTexRing[flowTexSlot] = Resources::device().texture(pm,false);
+      curFlow.active    = !flowTexRing[flowTexSlot].isEmpty();
+      curFlow.originX   = ox;
+      curFlow.originZ   = oz;
+      curFlow.invExtent = 1.f/FlowExtentCm;
       }
     }
 

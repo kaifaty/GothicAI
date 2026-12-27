@@ -299,8 +299,12 @@ class PeopleKnowledge:
     def __init__(self, chronicle: Chronicle) -> None:
         self.chronicle = chronicle
 
+    def _names(self, npc: str) -> tuple[str, ...]:
+        """What the person learned under any of his script names is his knowledge (identity.py)."""
+        return self.chronicle.memory.identities.names(npc)
+
     def of(self, npc: str) -> list[PersonKnowledge]:
-        npc = npc.upper()
+        names = self._names(npc)
         facts = self.chronicle.facts()
         dead = {f.get("npc") for f in facts if f.get("fact") == "died"}
         refuted = {f.get("blamed") for f in facts if f.get("fact") == "blame_refuted"}
@@ -315,9 +319,9 @@ class PeopleKnowledge:
                 or latest_belief.get((f.get("npc"), f.get("crime"))) != f.get("id")
             ):
                 continue
-            entry = next((e for e in source_events(f, facts) if e.source == npc), None)
+            entry = next((e for e in source_events(f, facts) if e.source in names), None)
             if entry is None and (
-                f.get("fact") == "rumor" and f.get("to") == npc
+                f.get("fact") == "rumor" and f.get("to") in names
                 and rumor_subject(f) != PLAYER and source_kind(f.get("kind", "")) is not None
             ):
                 entry = PersonKnowledge(
@@ -335,7 +339,7 @@ class PeopleKnowledge:
                 )
             elif entry is None:
                 continue
-            if entry.subject == npc or entry.subject in dead:
+            if entry.subject in names or entry.subject in dead:
                 continue
             key = (entry.kind, entry.subject, entry.key)
             # Replayed facts never multiply the knowledge, and hearsay cannot replace a discovery.
@@ -355,7 +359,7 @@ class PeopleKnowledge:
                 else f"со слов: {entry.source_name}"
             )
             description = entry.description()
-            if entry.kind == "blamed" and entry.direct and entry.about == npc.upper():
+            if entry.kind == "blamed" and entry.direct and entry.about in self._names(npc):
                 prefix = f"{entry.about_name} считает, что "
                 if description.startswith(prefix):
                     description = "ты считаешь, что " + description.removeprefix(prefix)
@@ -366,13 +370,13 @@ class PeopleKnowledge:
         return "\n".join(blocks) if blocks else None
 
     def _fame_context(self, npc: str) -> str | None:
-        npc = npc.upper()
+        names = self._names(npc)
         known: dict[str, tuple[str, bool]] = {}
         for fact in self.chronicle.facts():
-            direct = fact.get("fact") == "feat_fame" and npc in fact["witnesses"]
+            direct = fact.get("fact") == "feat_fame" and any(n in fact["witnesses"] for n in names)
             heard = (
                 fact.get("fact") == "rumor" and fact.get("kind") == "fame"
-                and fact.get("to") == npc and rumor_subject(fact) == PLAYER
+                and fact.get("to") in names and rumor_subject(fact) == PLAYER
             )
             if not direct and not heard:
                 continue
@@ -391,7 +395,7 @@ class PeopleKnowledge:
         )
 
     def warning(self, npc: str, subject: str) -> str | None:
-        entry = next((e for e in self.of(npc) if e.subject == subject.upper()), None)
+        entry = next((e for e in self.of(npc) if e.subject in self._names(subject)), None)
         if entry is None or (source := source_kind(entry.kind)) is None:
             return None
         text = source.warning_direct if entry.direct else source.warning_heard

@@ -42,7 +42,7 @@ class ModStoryHost final : public IStoryScriptHost {
         }
       if(const auto* reg = rules.contentRegistry()) {
         if(const auto* def = reg->findNpcByRuntimeId(id))
-          return def->aiPersona.empty() ? std::string_view(def->id) : std::string_view(def->aiPersona);
+          return reg->npcAiKey(*def);
         }
       return rules.symbolName(id);
       }

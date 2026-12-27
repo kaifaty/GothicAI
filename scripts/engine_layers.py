@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine layers: includes and member definitions across the engine/Gothic boundary.
 
-Every source file of OpenGothic/common, game, ai_bridge and island gets a
+Every source file of OpenGothic/common, game, ai_bridge, application and island gets a
 layer from LAYER_RULES (first matching rule wins). An include edge is a violation when the
 included file's layer is not in ALLOWED[layer of the including file].
 
@@ -10,7 +10,7 @@ included file's layer is not in ALLOWED[layer of the including file].
     python3 scripts/engine_layers.py check --base origin/main
 
 `check` compares the committed HEAD with its merge-base and warns about every forbidden
-include or foreign member definition that HEAD adds. It only warns and always exits 0. The layer map is a proposal:
+include or foreign member definition that HEAD adds. Use --strict to fail on violations. See
 reports/engine/2026-11-10-engine-layers/README.md.
 """
 from __future__ import annotations
@@ -28,14 +28,15 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-SCAN_DIRS = ("common", "game", "ai_bridge", "island")
+SCAN_DIRS = ("common", "game", "ai_bridge", "island", "application")
 EXTS = {".h", ".cpp", ".c", ".mm"}
 INCLUDE_ROOTS = ("common", ".", "ai_bridge")
 
 # Layers, bottom to top.
-LAYERS = ("platform", "rpg", "gothic", "import", "bridge", "island", "tools")
+LAYERS = ("platform", "modkit", "rpg", "gothic", "import", "bridge", "island", "tools")
 TITLES = {
     "platform": "Платформа",
+    "modkit": "Общий Mod Kit",
     "rpg": "Каркас RPG",
     "gothic": "Готика",
     "import": "Импорт Готики",
@@ -45,10 +46,11 @@ TITLES = {
 }
 ALLOWED = {
     "platform": {"platform"},
-    "rpg": {"platform", "rpg"},
-    "gothic": {"platform", "rpg", "gothic"},
-    "import": {"platform", "rpg", "gothic", "import"},
-    "bridge": {"platform", "rpg", "bridge"},
+    "modkit": {"platform", "modkit"},
+    "rpg": {"platform", "modkit", "rpg"},
+    "gothic": {"platform", "modkit", "rpg", "gothic"},
+    "import": {"platform", "modkit", "rpg", "gothic", "import"},
+    "bridge": {"platform", "modkit", "rpg", "bridge"},
     "island": {"platform", "island"},
     "tools": set(LAYERS),
 }
@@ -117,6 +119,18 @@ LAYER_RULES: list[tuple[str, str]] = [
     # The AI bridge and the independent society simulation used by the RPG world.
     ("ai_bridge/*", "bridge"),
     ("common/society/*", "rpg"),
+    # Shared package metadata and script runtime. RPG bindings stay in the framework.
+    ("common/modkit/manifest", "modkit"),
+    ("common/modkit/modversion", "modkit"),
+    ("common/modkit/hotkey", "modkit"),
+    ("common/modkit/modkit_text", "modkit"),
+    ("common/modkit/packagecommand", "modkit"),
+    ("common/modkit/packagehost", "modkit"),
+    ("common/modkit/packagestate", "modkit"),
+    ("common/modkit/scalarvalue", "modkit"),
+    ("common/modkit/scriptpaths", "modkit"),
+    ("common/modkit/scriptvalue", "modkit"),
+    ("common/modkit/scriptvm", "modkit"),
     ("common/modkit/*", "rpg"),
     # Offline Daedalus VM and import-only definition codecs (never linked into the game runtime).
     ("common/daedalus/*", "import"),
@@ -236,11 +250,12 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("game/*", "tools"),
     # The empty island (reports/engine/2026-11-13-empty-island/README.md): a program of the platform alone.
     ("island/*", "island"),
+    ("application/*", "modkit"),
 ]
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 SCRIPT_VM = "common/daedalus/"
-OWN_ANGLE = ("game/", "world/", "graphics/", "daedalus/")
+OWN_ANGLE = ("game/", "world/", "graphics/", "daedalus/", "modkit/")
 
 # Keep line numbers while hiding tokens that cannot introduce C++ scopes.
 HIDDEN_RE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|R"([^ ()\\\t\r\n]{0,16})\([\s\S]*?\)\1"'
@@ -346,6 +361,37 @@ def layer_of(path: str) -> str:
         if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(stem, pattern):
             return layer
     raise SystemExit(f"no layer rule for {path}")
+
+
+def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, build: Path) -> Counter:
+    """Check all build inputs, even order-only dependencies and unreferenced archive members."""
+    forbidden = {
+        "OpenGothic", "Gothic2Notr", "engine-rpg", "AiBridge", "StoryGraph", "StoryGraphRuntime",
+        "StoryGraphLift", "society-core", "gothic-base-import", "gothic-video-import", "gothic-rpg-runtime",
+        "gothic-import-runtime", "gothic-daedalus", "gothic-program-codec", "gothic-script-data",
+        "gothic-script-state", "gothic-npc-snapshot", "gothic-offline-bindings",
+    }
+    counts = Counter()
+    for node in sorted(nodes):
+        name = Path(node).name
+        if name.removeprefix("lib").removesuffix(".a") in forbidden:
+            raise SystemExit(f"engine-game: forbidden build dependency {node}")
+        if not node.endswith((".o", ".obj")):
+            continue
+        if node not in compiled:
+            raise SystemExit(f"engine-game: missing compile input for {node}")
+        path = Path(compiled[node]).resolve()
+        if path.is_relative_to(build) or path.is_relative_to(engine / "lib") or not path.is_relative_to(engine):
+            continue  # Generated and third-party inputs.
+        source = path.relative_to(engine).as_posix()
+        layer = layer_of(source)
+        if layer not in ALLOWED["modkit"]:
+            raise SystemExit(f"engine-game: {node} compiles [{layer}] {source}")
+        counts[layer] += 1
+    for layer in ("platform", "modkit"):
+        if not counts[layer]:
+            raise SystemExit(f"engine-game: no {layer} objects in Ninja graph")
+    return counts
 
 
 def sources(engine: Path) -> list[Path]:

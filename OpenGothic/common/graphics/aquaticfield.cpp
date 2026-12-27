@@ -12,7 +12,7 @@
 
 #include "graphics/aquaticflora.h"
 #include "graphics/waterfalls.h"
-#include "graphics/watershore.h"
+#include "graphics/watermap.h"
 #include "resources.h"
 
 namespace {
@@ -447,7 +447,7 @@ std::vector<AquaticField::Placement> AquaticField::plan(const std::vector<Habita
     const float fallbackY = h.pos.y - 32.f;
     Rng rng(h.seed != 0u ? h.seed : makeHabitatSeed(h.pos, h.kind));
 
-    // Determine whether this habitat sits in a region with loaded WaterShore geometry.
+    // Determine whether this habitat sits in a region with water.
     float probeY = 0.f, probeDist = 0.f;
     const bool regionHasWater = waterQuery && waterQuery(h.pos.x, h.pos.z, hRad + 150.f, probeY, probeDist);
 
@@ -721,7 +721,7 @@ void AquaticField::setAllOriginalsVisible(bool visible) {
     cb(visible);
   }
 
-void AquaticField::update(const WaterShore& shore, WaterfallSystem& waterfalls, MeshObjects& objGroup,
+void AquaticField::update(const WaterMap* water, WaterfallSystem& waterfalls, MeshObjects& objGroup,
                           const BedQueryFn& bedQuery, bool aquaticEnabled) {
   if(Resources::isHeadless())
     return;
@@ -759,9 +759,8 @@ void AquaticField::update(const WaterShore& shore, WaterfallSystem& waterfalls, 
     return;
     }
 
-  const uint64_t shoreVer = shore.dataVersion();
   const uint64_t wfVer    = waterfalls.dataVersion();
-  if(builtActive && builtEpoch == curEpoch && builtShoreVer == shoreVer && builtWfVer == wfVer)
+  if(builtActive && builtEpoch == curEpoch && builtWfVer == wfVer)
     return;
 
   // Snapshot inputs under lock, then run planning & mesh creation lock-free on the main thread.
@@ -788,48 +787,23 @@ void AquaticField::update(const WaterShore& shore, WaterfallSystem& waterfalls, 
       obsInputs.push_back(ObstacleInput{pl.x, pl.z, pl.w, 1u});
     }
 
-  // Gather union AABB of all habitats & duckweed mats to copy only relevant WaterShore triangles once.
-  float minX =  std::numeric_limits<float>::infinity();
-  float maxX = -std::numeric_limits<float>::infinity();
-  float minZ =  std::numeric_limits<float>::infinity();
-  float maxZ = -std::numeric_limits<float>::infinity();
-  for(const auto& h : habInputs) {
-    const float r = habitatRadiusCm(h.kind) * std::clamp(h.scale, 0.5f, 2.0f) + 400.f;
-    minX = std::min(minX, h.pos.x - r);
-    maxX = std::max(maxX, h.pos.x + r);
-    minZ = std::min(minZ, h.pos.z - r);
-    maxZ = std::max(maxZ, h.pos.z + r);
-    }
-  for(const auto& dp : dwPositions) {
-    minX = std::min(minX, dp.x - 400.f);
-    maxX = std::max(maxX, dp.x + 400.f);
-    minZ = std::min(minZ, dp.z - 400.f);
-    maxZ = std::max(maxZ, dp.z + 400.f);
-    }
-
-  std::vector<WaterShore::Tri> waterTris;
-  if(std::isfinite(minX))
-    shore.collectTris(minX, maxX, minZ, maxZ, waterTris);
-
-  // Skip re-spawning when a distant chunk changed WaterShore/Waterfalls outside all aquatic AABBs.
-  uint64_t geomSig = curEpoch * 0x9e3779b97f4a7c15ull ^ uint64_t(waterTris.size()) * 0xbf58476d1ce4e5b9ull
-                     ^ uint64_t(plunges.size()) * 0x94d049bb133111ebull;
-  for(const auto& t : waterTris)
-    geomSig = (geomSig * 1099511628211ull) ^ uint64_t(std::llround(double(t.y[0]) * 10.0));
+  // A distant chunk can change the waterfalls without touching any plunge circle.
+  uint64_t geomSig = curEpoch * 0x9e3779b97f4a7c15ull ^ uint64_t(plunges.size()) * 0x94d049bb133111ebull;
+  for(const auto& pl : plunges)
+    geomSig = (geomSig * 1099511628211ull) ^ uint64_t(std::llround(double(pl.x) + double(pl.z) * 3.0 + double(pl.w) * 7.0));
   if(builtActive && builtEpoch == curEpoch && builtGeomSig == geomSig) {
-    builtShoreVer = shoreVer;
     builtWfVer    = wfVer;
     return;
     }
 
-  // Seat every duckweed mat onto exact local WaterShore waterY + DuckweedSeatOffsetCm (strictly below lily pads!).
+  // Seat every duckweed mat onto exact local water height + DuckweedSeatOffsetCm (strictly below lily pads!).
   {
     std::vector<std::pair<std::function<void(bool, float)>, float>> updates;
     {
       std::lock_guard<std::mutex> guard(sync);
       for(auto& d : duckweeds) {
         float wy = 0.f, wd = 0.f;
-        const bool hasW = !waterTris.empty() && WaterShore::sampleFromTris(waterTris, d.pos.x, d.pos.z, 350.f, wy, wd);
+        const bool hasW = water != nullptr && water->nearest(d.pos.x, d.pos.z, 350.f, wy, wd);
         const float targetY = hasW ? (wy + DuckweedSeatOffsetCm) : (d.pos.y - 10.7f);
         if(!d.overridden || std::abs(d.appliedY - targetY) > 0.1f) {
           d.overridden = true;
@@ -844,9 +818,9 @@ void AquaticField::update(const WaterShore& shore, WaterfallSystem& waterfalls, 
   }
 
   WaterQueryFn waterQuery;
-  if(!waterTris.empty()) {
-    waterQuery = [&waterTris](float x, float z, float maxDistCm, float& outWaterY, float& outDistCm) {
-      return WaterShore::sampleFromTris(waterTris, x, z, maxDistCm, outWaterY, outDistCm);
+  if(water != nullptr) {
+    waterQuery = [water](float x, float z, float maxDistCm, float& outWaterY, float& outDistCm) {
+      return water->nearest(x, z, maxDistCm, outWaterY, outDistCm);
       };
     }
 
@@ -893,7 +867,6 @@ void AquaticField::update(const WaterShore& shore, WaterfallSystem& waterfalls, 
 
   spawned       = std::move(nextSpawned);
   builtEpoch    = curEpoch;
-  builtShoreVer = shoreVer;
   builtWfVer    = wfVer;
   builtGeomSig  = geomSig;
   builtActive   = true;

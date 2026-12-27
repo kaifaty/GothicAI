@@ -130,6 +130,7 @@ class ModGameRules final : public GameRules {
     auto     createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     auto     createItem(size_t instance) -> std::shared_ptr<ItemRecord> override;
     auto     loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
+    auto     cloneItem(const ItemRecord& src, Item& owner, uint32_t kind) -> std::shared_ptr<ItemRecord> override;
     void     attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override;
     void     setInstanceNPC(std::string_view name, Npc& npc) override;
     void     setInstanceItem(Npc& holder, size_t itemId) override;
@@ -366,6 +367,10 @@ class ModGameRules final : public GameRules {
     bool                                        cachedHasNpcAtPlayerFallbackId = false;
     std::bitset<GuildRecord::count>             wolfGuildMask;
     std::bitset<GuildRecord::count>             banditGuildMask;
+    std::shared_ptr<ItemInstance>               getOrCreateItemTemplate(uint32_t key);
+    std::unordered_map<uint32_t, std::shared_ptr<ItemInstance>> itemTemplateCache;
+    std::shared_ptr<ItemInstance>               emptyItemTemplate;
+    ItemRecord                                  loadItemScratch{};
     RpgCombatFsmRuntime::Callbacks              combatCbTemplate;
     RpgRoutineRuntime::RunCallbacks             routineCbTemplate;
     RpgPerceptionRuntime::Callbacks             perceptionCbTemplate;

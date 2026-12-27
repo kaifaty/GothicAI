@@ -268,6 +268,7 @@ def test_remote_submits_own_run_and_preserves_venv(tmp_path, monkeypatch):
     monkeypatch.setattr(loop.bench, "MEMORY_REPORT", memory)
     stamp = "submit-" + tmp_path.name
     monkeypatch.setattr(loop.bench, "run_stamp", lambda: stamp)
+    monkeypatch.setattr(loop.bench, "resolve_host", lambda role: "test-runner")
     monkeypatch.setattr(loop.bench, "ssh", lambda host, script: SimpleNamespace(
         stdout="/home/test" if script.startswith("printf") else ""))
     monkeypatch.setattr(loop.bench, "stage", lambda *args: None)

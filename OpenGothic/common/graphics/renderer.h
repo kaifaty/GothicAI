@@ -283,6 +283,7 @@ class Renderer final {
     void drawTaaSharpen   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Attachment& src);
     void drawUpscale      (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawTaauFoliage  (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTaau         (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawMotionCamera (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTonemappingTemporal(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -575,6 +576,7 @@ class Renderer final {
       Tempest::Attachment       boxMid[2], boxExt[2];// our own, RGBA16F of the input's size (taau_prepare.frag), by taa.cur: colour box + motion in alpha
       Tempest::Attachment       depth[2];            // our own, RGBA16F, by taa.cur: 1 - depth and the motion of the frame for the next one's test
       Tempest::Attachment       flags;               // our own, RG8: what that test found (hidden, the edge)
+      Tempest::Attachment       foliage;             // our own, R8 of the input's size: leaves, needles and grass (taau_foliage.frag)
       Tempest::StorageImage     output;              // MetalFX: linear HDR of the swapchain's size
       Tempest::Size             outSize;             // the resolved frame's size; 0 with no temporal upscale
       bool                      taau      = false;   // our own resolve, not MetalFX

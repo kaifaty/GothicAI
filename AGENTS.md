@@ -17,6 +17,16 @@ Follow the [architecture](docs/architecture.md). The engine supplies reusable su
 - Plan the run count and any queue time. Get approval before exceeding the budget.
 - Verify the requested result. If blocked, run independent checks and report what remains unverified and why. Agree on any change to the goal first.
 
+## Issue status
+
+Keep the status of every issue you work on current with `gh issue edit`. The [roadmap](https://kaifaty.github.io/GothicAI/roadmap/) reads it.
+
+- **Start.** Check that nobody has the issue: no `in progress` label, assignee or open PR, and no open issue blocks it. Then run `gh issue edit <number> --add-label "in progress" --add-assignee @me` before the first change. If it is taken and you are not continuing that work, choose another issue or ask the user. For an epic, label the sub-issue you are on and leave the epic itself alone.
+- **Review.** Put `Closes #N` in the PR when it meets every acceptance criterion, otherwise `Refs #N`. Keep `in progress` until the merge.
+- **Waiting for the user.** Replace `in progress` with `needs decision` and comment with the question and the evidence. Switch back when you resume.
+- **Stop without finishing.** Remove the label and assignee, and comment with what is done, where the branch is and what remains.
+- **Done.** After the merge confirm that the issue is closed and remove its status label. Never close an issue with unmet criteria.
+
 ## Pull requests and `main`
 
 - Start new worktrees at the latest `origin/main` with `scripts/new-worktree.sh <path> <branch>` or verify with `scripts/check-worktree-freshness.sh --sync` before work.

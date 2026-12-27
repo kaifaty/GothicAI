@@ -4,24 +4,18 @@
 #include <Tempest/Vec>
 
 #include <cstdint>
-#include <future>
-#include <mutex>
+#include <memory>
 #include <string_view>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
-#include "worldchunkmanifest.h"
-
-namespace asset {
-struct WorldMesh;
-}
-
-class PackedMesh;
+class WaterMap;
 
 // Water shoreline system (Stage 6 / B8; reports/render-features/2026-12-02-water-shoreline/README.md):
 //   - soft shoreline feathering, contact foam collar, lapping swash waves & wave-crest whitecaps
 //   - animated underwater sunlight caustics with chromatic dispersion (main.frag + water_shore.glsl)
-//   - world-aligned 128x128 RG32F water height/proximity map driving the wet shoreline band in wet_surface.frag
+//   - world-aligned 128x128 RG32F water height/proximity window of the WaterMap driving the wet shoreline band in
+//     wet_surface.frag
 // Toggle: [INTERNAL] waterShore=1, OPENGOTHIC_WATER_SHORE=0|1, bench `shore on|off|default`.
 class WaterShore final {
   public:
@@ -65,19 +59,11 @@ class WaterShore final {
     static void  snapOrigin(float camX, float camZ, float& outOriginX, float& outOriginZ);
     static bool  rasterize(const std::vector<Tri>& tris, float originX, float originZ,
                            std::vector<float>& outRg32f);
-    // Pure CPU water surface query over a triangle list: returns true when water exists within maxSearchCm.
-    static bool  sampleFromTris(const std::vector<Tri>& tris, float x, float z, float maxSearchCm,
-                                float& outWaterY, float& outDistCm);
 
-    // Thread-safe chunk / mesh water triangle registration (called from WorldView streaming & static paths).
-    void     addChunk     (ChunkId id, const asset::WorldMesh& mesh);
-    void     dropChunk    (ChunkId id);
-    void     addPackedMesh(const PackedMesh& mesh);
-    void     clear        ();
-    uint64_t dataVersion  () const;
-    void     collectTris  (float minX, float maxX, float minZ, float maxZ, std::vector<Tri>& out) const;
+    // The world's water, set once while the world loads.
+    void setMap(std::shared_ptr<const WaterMap> water) { map = std::move(water); }
 
-    // Update world-snapped RG32F GPU map if enabled and camera moved >= RecenterCm or chunks changed.
+    // Copies the world-snapped window from the map to the GPU when the camera has moved RecenterCm.
     void update(const Tempest::Vec3& camPos, bool enabled);
 
     bool                      active()  const { return curParams.active && !mapTexRing[texSlot].isEmpty(); }
@@ -85,26 +71,11 @@ class WaterShore final {
     const Tempest::Texture2d& texture() const { return mapTexRing[texSlot]; }
 
   private:
-    static uint64_t chunkKey(ChunkId id);
-
-    mutable std::mutex                             sync;
-    std::unordered_map<uint64_t, std::vector<Tri>> chunkTris;
-    std::vector<Tri>                               staticTris;
-    uint64_t                                       dataEpoch = 0;
-
-    uint64_t           builtEpoch  = 0;
+    std::shared_ptr<const WaterMap> map;
     bool               hasBuilt    = false;
     float              lastCamX    = 0.f;
     float              lastCamZ    = 0.f;
     Params             curParams;
-    struct Map {
-      float ox=0,oz=0;
-      std::vector<Tri> tris;
-      std::vector<float> pixels;
-      bool active=false;
-      };
-    Map built;
-    std::future<Map> pending;
     Tempest::Texture2d mapTexRing[3];
     uint32_t           texSlot     = 0;
   };

@@ -302,7 +302,8 @@ class ChunkReader {
             double tn[3];
             for(unsigned ax=0; ax<3; ++ax)
               tn[ax] = (cof[ax*3]*n[0] + cof[ax*3+1]*n[1] + cof[ax*3+2]*n[2])/det;
-            const double len = std::hypot(tn[0],tn[1],tn[2]);
+            // Not std::hypot: the standard libraries round it differently, and .wcb files must match across compilers.
+            const double len = std::sqrt(tn[0]*tn[0]+tn[1]*tn[1]+tn[2]*tn[2]);
             if(!std::isfinite(len) || len==0)
               fail("NORMAL must be finite and non-zero");
             r.value.normal = {float(-tn[0]/len),float(tn[1]/len),float(tn[2]/len)};

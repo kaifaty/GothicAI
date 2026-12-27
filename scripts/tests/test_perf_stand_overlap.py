@@ -83,7 +83,7 @@ class Stand:
         return root
 
     def start(self, root, run, gate=None):
-        environment = dict(os.environ, BENCH_HOST="ryzen", PERF_TEST_RUN=run,
+        environment = dict(os.environ, BENCH_HOST="ryzen", RYZEN_HOST="ryzen", PERF_TEST_RUN=run,
                            PERF_TEST_LOG=str(self.log), PERF_TEST_REMOTE_HOME=str(self.home),
                            PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}")
         for name in ("PERF_STAND_LOCKED", "PERF_SOURCE_FINGERPRINT", "NO_BUILD", "PERF_TEST_GATE"):

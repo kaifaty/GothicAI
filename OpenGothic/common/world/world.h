@@ -8,6 +8,7 @@
 #include <string>
 #include <functional>
 #include <array>
+#include <cstddef>
 #include <optional>
 
 #include "worlddata.h"
@@ -54,6 +55,7 @@ struct PhysicsNoise;
 struct WorldNpcIdContract;
 struct WorldDeadNpcsContract;
 struct WorldMobsiIdContract;
+struct WorldItmIdContract;
 struct WorldItemRemovedContract;
 struct WorldTakeItemContract;
 struct TerrainDemand;
@@ -249,7 +251,24 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t             mobsiId(const Interactive* ptr) const;
     Interactive*         mobsiById(uint32_t id);
 
+    class SaveItemRecordIndexScope final {
+      public:
+        explicit SaveItemRecordIndexScope(const World& w) noexcept;
+        ~SaveItemRecordIndexScope() noexcept;
+
+        SaveItemRecordIndexScope(const World&&) = delete;
+        SaveItemRecordIndexScope(const SaveItemRecordIndexScope&) = delete;
+        SaveItemRecordIndexScope& operator=(const SaveItemRecordIndexScope&) = delete;
+        SaveItemRecordIndexScope(SaveItemRecordIndexScope&&) = delete;
+        SaveItemRecordIndexScope& operator=(SaveItemRecordIndexScope&&) = delete;
+
+      private:
+        WorldObjects::SaveItemRecordIndexScope scope;
+      };
+
+    uint32_t             itmId(const Item* ptr) const;
     uint32_t             itmId(const void* ptr) const;
+    uint32_t             itmId(std::nullptr_t) const;
     Item*                itmById(uint32_t id);
 
     modkit::EntityId     allocEntityId();
@@ -269,6 +288,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     const WayPoint*      findPoint(std::string_view name, bool inexact=true) const;
     const WayPoint*      findWayPoint(std::string_view name) const;
+    int                  freePointOrdinal(const WayPoint& point) const;
+    const WayPoint*      findFreePointByOrdinal(std::string_view name, int ordinal) const;
     void                 forEachWayPoint(const std::function<void(const WayPoint&)>& f) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, const std::function<bool(const WayPoint&)>& f) const;
@@ -288,8 +309,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const std::vector<Npc*>& npcNearList() const { return wobj.npcNearList(); }
     void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
     void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
+    void                 onItemPhysicsEnabled(Item& item) { wobj.onItemPhysicsEnabled(item); }
     void                 onItemPhysicsDisabled(Item& item) { wobj.onItemPhysicsDisabled(item); }
     void                 onPlacedItemMoved(Item& item) { wobj.onPlacedItemMoved(item); }
+    void                 onItemRecordChanged(const Item&) { wobj.invalidateSaveItemRecordIndex(); }
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
     uint64_t             itemsVersion() const { return wobj.itemsVersion(); }
@@ -481,13 +504,16 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend struct WorldNpcIdContract;
     friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
+    friend struct WorldItmIdContract;
     friend struct WorldMobStateContract;
+    friend struct InteractiveLoadContract;
     friend struct MobReservationsContract;
     friend struct WorldItemRemovedContract;
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
     friend struct NpcDefinitionContract;
     friend struct WayHeightsContract;
+    friend struct WayMatrixContract;
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
     Resources::TextureStartup textureStartup;

@@ -4,6 +4,7 @@
 #include "asset/worldtypes.h"
 
 #include <atomic>
+#include <memory>
 #include <optional>
 
 #include "graphics/mesh/animationsolver.h"
@@ -20,10 +21,12 @@ class Npc;
 class World;
 class Trigger;
 struct HeroDeed;
+struct InteractiveLoadContract;
 
 class Interactive : public PlacedObject, public AnimationSound, public AnimationInteractive {
   public:
     Interactive(const WorldEntities::SceneEntry* parent, World& world, const WorldEntities::SceneEntry& vob, Flags flags);
+    ~Interactive() override;
 
     void                load(Serialize& fin) override;
     void                save(Serialize& fout) const override;
@@ -76,7 +79,7 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
     bool                isDoor() const;
     bool                isTrueDoor(const Npc& npc) const;
     bool                isLadder() const;
-    std::string_view    pickLockCode() const { return pickLockStr; }
+    std::string_view    pickLockCode() const { return containerLock ? std::string_view(containerLock->pickLockStr) : std::string_view{}; }
     void                setAsCracked(bool c) { use.isLockCracked = c; }
     bool                isCracked() const { return use.isLockCracked; }
     bool                needToLockpick(const Npc& pl) const;
@@ -85,10 +88,11 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
     std::string         chestAddress() const;
     std::string_view    modMobId() const;
     bool                isLocked() const { return use.locked && !use.isLockCracked; }
-    std::string_view    keyName() const { return keyInstance; }
-    std::string_view    startItems() const { return startContents; }  // "ItMi_Gold:29,ItRw_Arrow:15"
+    std::string_view    keyName() const { return containerLock ? std::string_view(containerLock->keyInstance) : std::string_view{}; }
+    std::string_view    startItems() const { return containerLock ? std::string_view(containerLock->startContents) : std::string_view{}; }  // "ItMi_Gold:29,ItRw_Arrow:15"
 
     Inventory&          inventory();
+    const Inventory&    inventory() const;
     void                setSlotItem(ItemView&& itm, std::string_view slot);
 
     uint32_t            stateMask() const;
@@ -145,6 +149,16 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
     virtual void        onStateChanged(){}
 
   private:
+    struct ContainerLockState final {
+      std::string keyInstance;
+      std::string pickLockStr;
+      Inventory   invent;
+      std::string chestPlacement;
+      std::string startContents;  // what the world's data put in it at the start (not saved: from the ZEN)
+      bool        sharedPlacement = false;
+      };
+
+    ContainerLockState& ensureContainerLock();
     void                setVisual(const WorldEntities::SceneEntry& vob);
     void                invokeStateFunc(Npc &npc);
     void                implTick(Pos &p);
@@ -180,23 +194,17 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
     std::shared_ptr<HeroDeed> useDeed;
     bool                focOver=false;
     bool                showVisual=true;
+    bool                rewind = false;
     Tempest::Vec3       displayOffset;
-    // oCMobInter
+    // oCMobInter / oCMobLadder
     int                 stateNum=0;
+    int                 stepsCount = 0;
     std::string         triggerTarget;
     std::string         useWithItem;
     std::string         conditionFunc;
     std::string         onStateFunc;
-    bool                rewind = false;
-    //  oCMobContainer
-    std::string         keyInstance;
-    std::string         pickLockStr;
-    Inventory           invent;
-    std::string         chestPlacement;
-    bool                sharedPlacement=false;
-    std::string         startContents;  // what the world's data put in it at the start (not saved: from the ZEN)
-    // oCMobLadder
-    int                 stepsCount = 0;
+    // oCMobContainer / locked oCMobDoor (lazy: null for chairs, benches, beds, anvils, ladders, unlocked doors)
+    std::unique_ptr<ContainerLockState> containerLock;
 
     WorldEntities::Mechanism* logic=nullptr;
     WorldEntities::UseState localUse;
@@ -210,15 +218,16 @@ class Interactive : public PlacedObject, public AnimationSound, public Animation
     std::atomic<bool>   inActiveTick{false};
     std::atomic<bool>   inActiveAnim{false};
     uint32_t            interactiveOrderIndex = 0;
+    mutable std::atomic<uint32_t> cachedStateMask{uint32_t(-1)};
 
     std::vector<Pos>    attPos;
     ObjVisual           visual;
     modkit::EntityId    entId{};
     std::string         cachedScheme;
     uint64_t            cachedSchemeRev = 0;
-    mutable std::atomic<uint32_t> cachedStateMask{uint32_t(-1)};
   friend class WorldObjects;
   friend struct WorldMobsiIdContract;
   friend struct WorldMobStateContract;
   friend struct MobReservationsContract;
+  friend struct InteractiveLoadContract;
   };

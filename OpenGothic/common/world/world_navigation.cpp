@@ -106,6 +106,14 @@ const WayPoint* World::findWayPoint(std::string_view name) const {
   return wmatrix->findWayPoint(name);
   }
 
+int World::freePointOrdinal(const WayPoint& point) const {
+  return wmatrix ? wmatrix->freePointOrdinal(point) : 0;
+  }
+
+const WayPoint* World::findFreePointByOrdinal(std::string_view name, int ordinal) const {
+  return wmatrix ? wmatrix->findFreePointByOrdinal(name,ordinal) : nullptr;
+  }
+
 void World::forEachWayPoint(const std::function<void(const WayPoint&)>& f) const {
   wmatrix->forEachPoint(f);
   }

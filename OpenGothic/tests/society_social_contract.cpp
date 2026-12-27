@@ -13,6 +13,7 @@
 #include "society/journal.h"
 #include "society/society.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -149,6 +150,7 @@ const char* SyntheticConfig = R"JSON({
   },
   "social": {
     "enabled": true,
+    "off_duty_state": "ZS_STAND_WP",
     "talk_state": "ZS_SMALLTALK",
     "meal_state": "ZS_STAND_EATING",
     "merchant_ids": ["ZURIS"],
@@ -212,6 +214,8 @@ int main() {
     check(sim.s.social.dutyGroups.size()==1,"Pablo & Mika must form 1 universal DutyGroup");
     check(sim.s.social.dutyGroupOf[3]==0 && sim.s.social.dutyGroupOf[4]==0,"guards assigned to DutyGroup 0");
     check(sim.s.social.dutyPhase[3]!=sim.s.social.dutyPhase[4],"guards must have staggered shift phases");
+    check(w.offDutyState!=Society::NoState && sim.s.state[4]==w.offDutyState &&
+          w.statePost[sim.s.state[3]],"only the current guard starts on the post");
     check(Society::dutyPartner(sim,3)==4,"Pablo's duty partner must be Mika");
     check(Society::findRelation(sim,3,4)!=nullptr &&
           (Society::findRelation(sim,3,4)->roleBits & Society::RelPinned)!=0,"shift partners must be Pinned");
@@ -1180,6 +1184,7 @@ int main() {
         // A meal selected before a transfer is charged only if food is still available on arrival.
         auto mealWorld = w;
         mealWorld.config.objectKinds.id[2] = "eat_home";
+        mealWorld.socialIdx = {}; // invalidate precomputed SocialIndices after mutating objectKinds
         for(bool empty:{false,true}) {
           auto home = Society::makeSim(mealWorld,cfg);
           home.s.social.foodStock[5] = 1;
@@ -1419,6 +1424,47 @@ int main() {
         check(simMage.s.social.dutyGroupOf[2]==Society::NoDutyGroup && simMage.s.social.gold[2]>mageGold0,
               "salaried non-guard resident performing work-filling routine must earn wages");
 
+        // Exhaust the budget while work and merchant activity continue.
+        wMage.config.social.strictEconomy = true;
+        auto closed = Society::makeSim(wMage,cfg);
+        auto& ledger = closed.s.social;
+        ledger.treasuryGold = 1;
+        ledger.merchantFood[0] = 0;
+        const auto money = [&]() {
+          int64_t total = ledger.treasuryGold;
+          for(auto balance:ledger.gold)
+            total += balance;
+          return total;
+          };
+        Society::Patch gift{};
+        gift.kind = Society::PatchKind::TransferResource;
+        gift.npc = 5;
+        gift.otherNpc = Society::PlayerId;
+        gift.goldDelta = 1;
+        Society::PatchResult rejected{};
+        const auto initial = money();
+        Society::patch(closed,{&gift,1},{&rejected,1});
+        check(rejected.status==Society::PatchRejectReason::InvalidArgs && money()==initial,
+              "strict economy must reject external resource transfers");
+        for(int day=1; day<=7; ++day) {
+          runTo(closed,wMage.startTime()+day*Society::DaySeconds);
+          check(ledger.treasuryGold>=0 && money()==initial,"strict economy must conserve funded money");
+          check(ledger.merchantFood[0]<=int64_t(ledger.stats.tradesGoods)*2,"strict stores cannot restock for free");
+          }
+
+        Society::Task due{};
+        due.executor = 5;
+        due.giver = Society::PlayerId;
+        due.status = uint8_t(Society::TaskStatus::Done);
+        due.reward = 1;
+        due.id = uint32_t(ledger.tasks.size());
+        ledger.tasks.push_back(due);
+        ledger.unpaidTasks.push_back(due.id);
+        ledger.treasuryGold = 10000;
+        const auto funded = money();
+        runTo(closed,wMage.startTime()+8*Society::DaySeconds);
+        check(ledger.unpaidTasks.empty() && money()==funded,"funded rewards must settle without travel");
+
         // 9ar. P2: Delegated NPC-funded Directive completed abroad must conserve gold (debit giver on returnHome).
         auto simConHome = Society::makeSim(w,cfg);
         auto districtCfg = cfg;
@@ -1471,16 +1517,25 @@ int main() {
         const std::string crdCk = Society::serialize(simCrd);
         auto simCrd2 = Society::makeSim(w,cfg);
         Society::deserialize(simCrd2,crdCk);
-        check(simCrd.s.social.atPoint[0]==simCrd2.s.social.atPoint[0],
+        check(simCrd.s.social.pointOccupants(0)==simCrd2.s.social.pointOccupants(0),
               "crowded-point occupancy order must be preserved bit-for-bit across checkpoint restore");
 
         // 9at. P2: Relation to a guest with residentId >= slot count must resolve to guest slot in candidate search.
-        auto simRelG = Society::makeSim(w,cfg);
+        // The guest is outside the local radius. Sleeping neighbours cannot
+        // supply a conversation and must not suppress the longer visit.
+        auto visitWorld = w;
+        visitWorld.config.decisions.travelLimit = 1;
+        auto simRelG = Society::makeSim(visitWorld,cfg);
+        for(uint16_t st=0; st<w.stateRow.size(); ++st)
+          if(w.stateRow[st]!=Society::NoState && w.config.states.asleep[w.stateRow[st]])
+            for(uint32_t i=0; i<w.npcs.size(); ++i)
+              if(i!=5)
+                simRelG.s.state[i] = st;
         auto simRelSrc = Society::makeSim(w,cfg);
         auto tRelG = Society::exportTraveler(simRelSrc,6,5005);
         const uint32_t gRel = Society::importTraveler(simRelG,tRelG,3,3); // WP_BARRACKS (2 hops from WP_SQUARE)
         Society::upsertRelation(simRelG,5,5005,120,+40,+40,0);
-        simRelG.s.needLevel[5*w.config.needs.id.size()+2] = 0.2; // low social
+        simRelG.s.needLevel[5*visitWorld.config.needs.size()+visitWorld.socialIdx.needSocial] = 0.2; // low social
         Society::DecisionBatch rgb;
         Society::advanceToMenu(simRelG,rgb,w.startTime()+10);
         bool sawGuestChat = false;
@@ -1488,7 +1543,9 @@ int main() {
           if(rgb.npc[r]==5)
             for(size_t j=0; j<rgb.count[r]; ++j)
               if(rgb.mask[r*rgb.stride+j] && rgb.menu[r*rgb.stride+j].type==Society::OptionType::Social &&
-                 rgb.menu[r*rgb.stride+j].targetNpc==gRel)
+                 rgb.menu[r*rgb.stride+j].targetNpc==gRel &&
+                 rgb.menu[r*rgb.stride+j].socialAction==Society::SocialAction::Chat &&
+                 rgb.menu[r*rgb.stride+j].travel>visitWorld.config.decisions.travelLimit)
                 sawGuestChat = true;
         check(sawGuestChat,"known guest acquaintance (residentId 5005) must resolve to local slot in social menu");
 
@@ -1521,9 +1578,7 @@ int main() {
         Society::setTravelGoal(simRedir,2,1);     // redirect mid-walk toward wp 1
         runTo(simRedir,w.startTime()+400);        // arrives at wp 1
         const uint32_t g1 = w.points.graph[1];
-        const bool atDest = simRedir.s.place[2]==1 &&
-                            simRedir.s.social.atPointPos[2]<simRedir.s.social.atPoint[g1].size() &&
-                            simRedir.s.social.atPoint[g1][simRedir.s.social.atPointPos[2]]==2;
+        const bool atDest = simRedir.s.place[2]==1 && simRedir.s.social.isAtPoint(2,g1);
         check(atDest,"setTravelGoal mid-walk must keep social occupancy synchronized at final destination");
 
         // 9aw. P2: FetchFood targeting guest residentId 10000 must NOT deliver to replacement resident 20000 reusing slot.
@@ -1559,7 +1614,7 @@ int main() {
         const auto savedMem = Society::save(simMem);
         auto simMem2 = Society::makeSim(w,cfg);
         Society::restore(simMem2,savedMem);
-        check(simMem.s.social.atPoint[0]==simMem2.s.social.atPoint[0],
+        check(simMem.s.social.pointOccupants(0)==simMem2.s.social.pointOccupants(0),
               "in-memory save()/restore() must preserve exact atPoint occupancy order");
 
         // 9ay. P2: SettleDebt must not offer TaskDelegate (personal debt cannot be discharged by proxy).
@@ -1838,6 +1893,161 @@ int main() {
         Society::returnHome(simSrcB,6,back,0);
         for(const auto& belief:Society::beliefsOf(simSrcB,6))
           check(belief.subject!=4,"returnHome must not accuse an unrelated local resident");
+
+        // 9bj. Precomputed World::SocialIndices, flat intrusive atPoint, and O(1) guestSlotByResId parity.
+        {
+          check(w.socialIdx.ready,"parseWorld must precompute World::SocialIndices");
+          Society::World wFallback = w;
+          wFallback.socialIdx = Society::World::SocialIndices{}; // force string-scan fallback path
+          auto simFast = Society::makeSim(w,cfg);
+          auto simSlow = Society::makeSim(wFallback,cfg);
+          const Society::Time parityEnd = w.startTime()+12*3600;
+          auto runAndCollect = [&](Society::Sim& s) {
+            std::string j;
+            Society::DecisionBatch b;
+            std::vector<Society::Choice> ch;
+            while(Society::advanceToMenu(s,b,parityEnd)!=0) {
+              Society::teacher(s,b,ch);
+              Society::act(s,ch);
+              Society::Journal::append(j,Society::drainEvents(s));
+              }
+            Society::Journal::append(j,Society::drainEvents(s));
+            return std::pair{std::move(j),Society::serialize(s)};
+            };
+          const auto [jFast,ckFast] = runAndCollect(simFast);
+          const auto [jSlow,ckSlow] = runAndCollect(simSlow);
+          check(jFast==jSlow,"precomputed World::SocialIndices journal must match string-scan fallback bit-for-bit");
+          check(ckFast==ckSlow,"precomputed World::SocialIndices checkpoint must match string-scan fallback bit-for-bit");
+
+          // Verify guestSlotByResId stays synchronized across import, export, dead syncActor, slot reuse, save/restore, and deserialize.
+          auto simG    = Society::makeSim(w,cfg);
+          auto simGSrc = Society::makeSim(w,cfg);
+          std::vector<uint32_t> guestSlots;
+          for(uint32_t k=0; k<16; ++k) {
+            auto tg = Society::exportTraveler(simGSrc,6,11000u+k);
+            guestSlots.push_back(Society::importTraveler(simG,tg,0,0));
+            }
+          check(simG.s.guestSlotByResId.size()==16u,"guestSlotByResId must index all 16 active guests");
+          for(uint32_t k=0; k<16; ++k) {
+            const auto it = simG.s.guestSlotByResId.find(11000u+k);
+            check(it!=simG.s.guestSlotByResId.end() && it->second==guestSlots[k],"guestSlotByResId mismatch after import");
+            }
+          // Export 4 guests and kill 4 guests -> verify removal from guestSlotByResId and flat atPoint head/mid/tail unlink.
+          for(uint32_t k=0; k<4; ++k)
+            Society::exportTraveler(simG,guestSlots[k],11000u+k);
+          for(uint32_t k=4; k<8; ++k)
+            Society::syncActor(simG,guestSlots[k],{0,true});
+          check(simG.s.guestSlotByResId.size()==8u,"guestSlotByResId must drop exported and dead guests");
+          for(uint32_t k=0; k<8; ++k)
+            check(!simG.s.guestSlotByResId.contains(11000u+k),"departed/dead guest must be absent from guestSlotByResId");
+          // Re-import 4 replacement guests into recycled slots.
+          for(uint32_t k=0; k<4; ++k) {
+            auto tg = Society::exportTraveler(simGSrc,6,12000u+k);
+            const uint32_t reused = Society::importTraveler(simG,tg,0,0);
+            const auto it = simG.s.guestSlotByResId.find(12000u+k);
+            check(it!=simG.s.guestSlotByResId.end() && it->second==reused,"guestSlotByResId must track recycled guest slot");
+            }
+          check(simG.s.guestSlotByResId.size()==12u,"guestSlotByResId must reflect 12 active guests after reuse");
+          // Verify serialize/deserialize and in-memory save/restore preserve both guestSlotByResId and flat atPoint order.
+          runTo(simG,w.startTime()+10);
+          Society::drainEvents(simG);
+          const std::string gCk = Society::serialize(simG);
+          auto simGDes = Society::makeSim(w,cfg);
+          Society::deserialize(simGDes,gCk);
+          check(simGDes.s.guestSlotByResId==simG.s.guestSlotByResId,"deserialize must rebuild exact guestSlotByResId");
+          check(simGDes.s.social.pointOccupants(0)==simG.s.social.pointOccupants(0),
+                "deserialize must preserve flat intrusive atPoint order");
+          auto simGRes = Society::makeSim(w,cfg);
+          Society::restore(simGRes,Society::save(simG));
+          check(simGRes.s.guestSlotByResId==simG.s.guestSlotByResId,"restore must preserve exact guestSlotByResId");
+          check(simGRes.s.social.pointOccupants(0)==simG.s.social.pointOccupants(0),
+                "restore must preserve flat intrusive atPoint order");
+          Society::reset(simG,42);
+          check(simG.s.guestSlotByResId.empty(),"reset must clear guestSlotByResId");
+        }
+
+        // 9bk. Crowded-bucket (>48) removal must preserve swap-tail order and select identical candidate IDs.
+        {
+          auto simCrowd    = Society::makeSim(w,cfg);
+          auto simCrowdSrc = Society::makeSim(w,cfg);
+          // Isolate bucket 0 to native 5 plus imported guests so all 48 candidate slots come solely from bucket 0.
+          for(uint32_t u=0; u<w.npcs.size(); ++u)
+            if(u!=5)
+              Society::syncActor(simCrowd,u,{0,true});
+          const uint32_t g0 = w.points.graph[0];
+          std::vector<uint32_t> expected{5u};
+          auto swapPopExpected = [&](uint32_t id) {
+            const auto it = std::find(expected.begin(),expected.end(),id);
+            check(it!=expected.end(),"expected bucket occupant missing");
+            *it = expected.back();
+            expected.pop_back();
+            };
+          // Import 48 non-decider guests (slots 8..55, fill the 48-candidate cap without Chat) and 4 decider guests (56..59).
+          const auto tBase = Society::exportTraveler(simCrowdSrc,6,13000u);
+          for(uint32_t k=0; k<52; ++k) {
+            auto tg = tBase;
+            tg.residentId = 13000u+k;
+            if(k<48)
+              tg.flags = uint8_t(tg.flags & ~Society::Guest::Decider);
+            else
+              tg.flags = uint8_t(tg.flags | Society::Guest::Decider);
+            const uint32_t slot = Society::importTraveler(simCrowd,tg,0,0);
+            expected.push_back(slot);
+            }
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"crowded bucket initial order mismatch");
+
+          // Remove early guests 8 and 9 from the >48 bucket: swap-tail moves 59 and 58 into indices 1 and 2,
+          // bringing {58, 59} inside the 48-candidate cap while leaving {56, 57} outside (simple unlink would pick {56, 57}).
+          Society::syncActor(simCrowd,expected[1],{4,false}); swapPopExpected(expected[1]);
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"swap-tail order mismatch after first mid removal");
+          Society::syncActor(simCrowd,expected[2],{4,false}); swapPopExpected(expected[2]);
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"swap-tail order mismatch after second mid removal");
+
+          Society::DecisionBatch cb;
+          Society::advanceToMenu(simCrowd,cb,w.startTime()+10);
+          std::vector<uint32_t> chatTargets;
+          bool foundRow5 = false;
+          for(size_t r=0; r<cb.npc.size(); ++r) {
+            if(cb.npc[r]!=5) continue;
+            foundRow5 = true;
+            const size_t base = r*cb.stride;
+            for(size_t j=0; j<cb.count[r]; ++j) {
+              const auto& o = cb.menu[base+j];
+              if(cb.mask[base+j]!=0 && o.type==Society::OptionType::Social &&
+                 o.socialAction==Society::SocialAction::Chat)
+                chatTargets.push_back(o.targetNpc);
+              }
+            }
+          check(foundRow5,"crowded-bucket test must generate decision menu for resident 5");
+          const std::vector<uint32_t> wantChat{58u,59u};
+          check(chatTargets==wantChat,
+                "crowded-bucket swap-tail removal must expose tail-swapped candidate IDs {58,59} instead of {56,57}");
+
+          // Exercise remaining swap-tail branches on bucket 0: head, adjacent-to-tail, and tail removals.
+          const uint32_t headId = expected.front();
+          Society::syncActor(simCrowd,headId,{4,false}); swapPopExpected(headId);
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"swap-tail order mismatch after head removal");
+          const uint32_t adjTailId = expected[expected.size()-2];
+          Society::syncActor(simCrowd,adjTailId,{4,false}); swapPopExpected(adjTailId);
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"swap-tail order mismatch after adjacent-to-tail removal");
+          const uint32_t tailId = expected.back();
+          Society::syncActor(simCrowd,tailId,{4,false}); swapPopExpected(tailId);
+          check(simCrowd.s.social.pointOccupants(g0)==expected,"swap-tail order mismatch after tail removal");
+
+          // Exercise small-bucket edge cases on wp 3: 3-elem head -> 2-elem head -> sole-elem removal.
+          const uint32_t g3 = w.points.graph[3];
+          Society::syncActor(simCrowd,56,{3,false});
+          Society::syncActor(simCrowd,57,{3,false});
+          Society::syncActor(simCrowd,58,{3,false});
+          check(simCrowd.s.social.pointOccupants(g3)==std::vector<uint32_t>({56u,57u,58u}),"3-elem bucket setup mismatch");
+          Society::syncActor(simCrowd,56,{4,false});
+          check(simCrowd.s.social.pointOccupants(g3)==std::vector<uint32_t>({58u,57u}),"3-elem head swap-tail mismatch");
+          Society::syncActor(simCrowd,58,{4,false});
+          check(simCrowd.s.social.pointOccupants(g3)==std::vector<uint32_t>({57u}),"2-elem head swap-tail mismatch");
+          Society::syncActor(simCrowd,57,{4,false});
+          check(simCrowd.s.social.pointOccupants(g3).empty() && simCrowd.s.social.pointCount(g3)==0u,
+                "sole-elem removal must leave empty bucket");
+        }
       }
     }
 

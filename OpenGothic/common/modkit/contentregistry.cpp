@@ -2,6 +2,7 @@
 #include "contentregistry_internal.h"
 
 #include "game/rpgvocabulary.h"
+#include "utils/ascii.h"
 #include "world/records/guildrecord.h"
 
 #include <rapidjson/document.h>
@@ -9,8 +10,9 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
-#include <queue>
-#include <set>
+#include <charconv>
+#include <cmath>
+#include <cstring>
 
 namespace modkit {
 
@@ -23,14 +25,6 @@ using detail::parseAttrCode;
 using detail::parseDamageIndex;
 using detail::parseItemFlagMask;
 using detail::worldPlace;
-
-bool isLowerIdentChar(char c) noexcept {
-  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-  }
-
-bool isLocalNameChar(char c) noexcept {
-  return isLowerIdentChar(c) || c == '-' || c == '.' || c == '/';
-  }
 
 std::string itemKey(std::string_view game, std::string_view idOrSymbol) {
   if(idOrSymbol.find(':') != std::string_view::npos)
@@ -164,52 +158,6 @@ void readStringArray(const rapidjson::Value& obj, const char* field, std::vector
     }
   }
 
-bool isSafeRelativeModPath(std::string_view rel) noexcept {
-  if(rel.empty())
-    return false;
-  if(rel.front() == '/' || rel.front() == '\\')
-    return false;
-  if(rel.size() >= 2 && rel[1] == ':')
-    return false;
-  if(rel.find('\\') != std::string_view::npos)
-    return false;
-  size_t pos = 0;
-  while(pos < rel.size()) {
-    size_t slash = rel.find('/', pos);
-    if(slash == std::string_view::npos)
-      slash = rel.size();
-    const std::string_view seg = rel.substr(pos, slash - pos);
-    if(seg == "..")
-      return false;
-    pos = slash + 1;
-    }
-  return true;
-  }
-
-bool readSafePathArray(const rapidjson::Value& obj, const char* field,
-                       std::vector<std::string>& out, std::string& error) {
-  auto it = obj.FindMember(field);
-  if(it == obj.MemberEnd())
-    return true;
-  if(!it->value.IsArray()) {
-    error = std::string("mod.json field '") + field + "' must be an array";
-    return false;
-    }
-  for(const auto& el : it->value.GetArray()) {
-    if(!el.IsString()) {
-      error = std::string("mod.json field '") + field + "' entries must be strings";
-      return false;
-      }
-    const std::string_view rel(el.GetString(), el.GetStringLength());
-    if(!isSafeRelativeModPath(rel)) {
-      error = std::string("mod.json unsafe path in '") + field + "': '" + std::string(rel) + "'";
-      return false;
-      }
-    out.emplace_back(rel);
-    }
-  return true;
-  }
-
 bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noexcept {
   if(child.size() <= parent.size() || child.compare(0, parent.size(), parent) != 0)
     return false;
@@ -220,6 +168,64 @@ bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noex
 bool fieldsConflict(std::string_view a, std::string_view b) noexcept {
   return a == b || a == "*" || b == "*" ||
          isFieldPrefixConflict(a, b) || isFieldPrefixConflict(b, a);
+  }
+
+std::string_view stripWorldExt(std::string_view name) noexcept {
+  const size_t slash = name.find_last_of("\\/");
+  if(slash != std::string_view::npos)
+    name = name.substr(slash + 1);
+  const size_t dot = name.rfind('.');
+  return dot == std::string_view::npos ? name : name.substr(0, dot);
+  }
+
+bool placementMatchesWorld(std::string_view defWorldId, std::string_view worldName) noexcept {
+  if(defWorldId.empty())
+    return true;
+  if(detail::eqIgnoreCase(defWorldId, worldName))
+    return true;
+  const std::string_view worldStem = stripWorldExt(worldName);
+  if(detail::eqIgnoreCase(stripWorldExt(defWorldId), worldStem))
+    return true;
+  const size_t colon = defWorldId.find(':');
+  if(colon != std::string_view::npos) {
+    const std::string_view suffix = defWorldId.substr(colon + 1);
+    if(detail::eqIgnoreCase(stripWorldExt(suffix), worldStem))
+      return true;
+    }
+  return false;
+  }
+
+template <size_t N>
+std::string_view asciiLowerView(std::string_view src, char (&stack)[N], std::string& heap) {
+  char* dst = nullptr;
+  if(src.size() <= N) {
+    dst = stack;
+    } else {
+    heap.resize(src.size());
+    dst = heap.data();
+    }
+  for(size_t i = 0; i < src.size(); ++i)
+    dst[i] = GothicText::asciiLower(src[i]);
+  return std::string_view(dst, src.size());
+  }
+
+template <size_t N>
+std::string_view concatWithUnderscore(std::string_view a, std::string_view b,
+                                      char (&stack)[N], std::string& heap) {
+  const size_t needed = a.size() + 1 + b.size();
+  char* dst = nullptr;
+  if(needed <= N) {
+    dst = stack;
+    } else {
+    heap.resize(needed);
+    dst = heap.data();
+    }
+  if(!a.empty())
+    std::memcpy(dst, a.data(), a.size());
+  dst[a.size()] = '_';
+  if(!b.empty())
+    std::memcpy(dst + a.size() + 1, b.data(), b.size());
+  return std::string_view(dst, needed);
   }
 
 } // namespace
@@ -266,37 +272,15 @@ std::string ContentRegistry::resolveCanonicalId(std::string_view id) const {
   }
 
 bool ContentRegistry::isValidNamespace(std::string_view ns) noexcept {
-  if(ns.empty() || ns.size() > 64)
-    return false;
-  if(!(ns.front() >= 'a' && ns.front() <= 'z'))
-    return false;
-  for(char c : ns) {
-    if(!isLowerIdentChar(c))
-      return false;
-    }
-  return true;
+  return modkit::isValidNamespace(ns);
   }
 
 bool ContentRegistry::isValidCanonicalId(std::string_view id) noexcept {
-  const size_t colon = id.find(':');
-  if(colon == std::string_view::npos || colon == 0 || colon + 1 >= id.size())
-    return false;
-  if(id.find(':', colon + 1) != std::string_view::npos)
-    return false;
-  const std::string_view ns   = id.substr(0, colon);
-  const std::string_view name = id.substr(colon + 1);
-  if(!isValidNamespace(ns) || name.size() > 128)
-    return false;
-  for(char c : name) {
-    if(!isLocalNameChar(c))
-      return false;
-    }
-  return true;
+  return modkit::isValidCanonicalId(id);
   }
 
 bool ContentRegistry::isCompatibleSdkApi(std::string_view sdkApi) noexcept {
-  if(sdkApi.starts_with('^')) sdkApi.remove_prefix(1);
-  return sdkApi=="4.0" || sdkApi=="4.0.0";
+  return modkit::isCompatibleSdkApi(sdkApi);
   }
 
 std::string_view ContentRegistry::namespaceOf(std::string_view id) noexcept {
@@ -305,209 +289,22 @@ std::string_view ContentRegistry::namespaceOf(std::string_view id) noexcept {
   }
 
 bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& out, std::string& error) {
-  rapidjson::Document doc;
-  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
-  if(doc.HasParseError() || !doc.IsObject()) {
-    error = "Invalid mod.json: expected JSON object";
+  if(!modkit::parseManifestJson(jsonText, out, error))
     return false;
+  if(out.game) {
+    auto& player = out.game->playerArchetype;
+    if(player.empty())
+      player = "PC_HERO";
+    else if(player == "@none")
+      player.clear();
     }
-  auto idIt = doc.FindMember("id");
-  if(idIt == doc.MemberEnd() || !idIt->value.IsString()) {
-    error = "mod.json missing string field 'id'";
-    return false;
-    }
-  out = ModManifest{};
-  out.id.assign(idIt->value.GetString(), idIt->value.GetStringLength());
-  if(!isValidNamespace(out.id)) {
-    error = "Invalid mod id '" + out.id + "': must match [a-z][a-z0-9_]*";
-    return false;
-    }
-  if(auto it = doc.FindMember("version"); it != doc.MemberEnd() && it->value.IsString())
-    out.version.assign(it->value.GetString(), it->value.GetStringLength());
-  else {
-    error = "mod.json missing string field 'version'";
-    return false;
-    }
-  if(auto it = doc.FindMember("title"); it != doc.MemberEnd() && it->value.IsString())
-    out.title.assign(it->value.GetString(), it->value.GetStringLength());
-  else if(auto it2 = doc.FindMember("name"); it2 != doc.MemberEnd() && it2->value.IsString())
-    out.title.assign(it2->value.GetString(), it2->value.GetStringLength());
-
-  if(auto it = doc.FindMember("kind"); it != doc.MemberEnd()) {
-    if(!it->value.IsString()) {
-      error = "mod.json field 'kind' must be a string ('mod' or 'game')";
-      return false;
-      }
-    const std::string_view k(it->value.GetString(), it->value.GetStringLength());
-    if(k == "mod")
-      out.kind = ModKind::Mod;
-    else if(k == "game")
-      out.kind = ModKind::Game;
-    else {
-      error = "mod.json invalid 'kind': expected 'mod' or 'game', got '" + std::string(k) + "'";
-      return false;
-      }
-    }
-
-  if(auto it = doc.FindMember("game"); it != doc.MemberEnd()) {
-    if(!it->value.IsObject()) {
-      error = "mod.json field 'game' must be an object";
-      return false;
-      }
-    GameEntryConfig cfg;
-    const auto& g = it->value;
-    if(auto m = g.FindMember("title"); m != g.MemberEnd() && m->value.IsString())
-      cfg.title.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("entry_world"); m != g.MemberEnd() && m->value.IsString())
-      cfg.entryWorld.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("start_waypoint"); m != g.MemberEnd() && m->value.IsString())
-      cfg.startWaypoint.assign(m->value.GetString(), m->value.GetStringLength());
-    // SDK v4 treats both an omitted archetype and an empty string as the RPG default.
-    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0) {
-      cfg.playerArchetype.assign(m->value.GetString(), m->value.GetStringLength());
-      if(cfg.playerArchetype == "@none")
-        cfg.playerArchetype.clear();
-      }
-    if(auto m = g.FindMember("rules"); m != g.MemberEnd() && m->value.IsString())
-      cfg.rulesFile.assign(m->value.GetString(), m->value.GetStringLength());
-    if(auto m = g.FindMember("ai_pack"); m != g.MemberEnd() && m->value.IsString())
-      cfg.aiPack.assign(m->value.GetString(), m->value.GetStringLength());
-    if(cfg.title.empty())
-      cfg.title = !out.title.empty() ? out.title : out.id;
-    out.game = std::move(cfg);
-    }
-
-  if(out.kind == ModKind::Game) {
-    if(!out.game || out.game->entryWorld.empty()) {
-      error = "mod.json with kind='game' requires game.entry_world";
-      return false;
-      }
-    }
-
-  if(auto it=doc.FindMember("sdk_api");it!=doc.MemberEnd() && it->value.IsString())
-    out.sdkApi.assign(it->value.GetString(),it->value.GetStringLength());
-  if(!isCompatibleSdkApi(out.sdkApi)) {
-    error = out.id+": unsupported sdk_api '"+(out.sdkApi.empty() ? "missing" : out.sdkApi)+"' (required 4.0)";
-    return false;
-    }
-  if(auto it = doc.FindMember("state_schema"); it != doc.MemberEnd() && it->value.IsUint())
-    out.stateSchema = it->value.GetUint();
-
-  if(auto it = doc.FindMember("dependencies"); it != doc.MemberEnd()) {
-    if(it->value.IsObject()) {
-      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m)
-        out.dependencies.emplace_back(m->name.GetString(), m->name.GetStringLength());
-      } else if(it->value.IsArray()) {
-      readStringArray(doc, "dependencies", out.dependencies);
-      }
-    }
-  readStringArray(doc, "load_after", out.loadAfter);
-  readStringArray(doc, "conflicts", out.conflicts);
-  readStringArray(doc, "permissions", out.permissions);
-  if(!readSafePathArray(doc, "data", out.dataFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "ui", out.uiFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "patches", out.patchFiles, error))
-    return false;
-  if(!readSafePathArray(doc, "scripts", out.scripts, error))
-    return false;
   return true;
   }
 
 bool ContentRegistry::resolveLoadOrder(const std::vector<ModManifest>& mods,
                                        std::vector<ModManifest>& outOrdered,
                                        std::string& error) {
-  outOrdered.clear();
-  std::map<std::string, size_t> byId;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(!isValidNamespace(mods[i].id)) {
-      error = "Invalid mod id: " + mods[i].id;
-      return false;
-      }
-    if(!byId.emplace(mods[i].id, i).second) {
-      error = "Duplicate mod id: " + mods[i].id;
-      return false;
-      }
-    }
-
-  // Check hard dependencies and conflicts.
-  for(const auto& m : mods) {
-    for(const auto& dep : m.dependencies) {
-      if(byId.find(dep) == byId.end()) {
-        error = "Mod '" + m.id + "' requires missing dependency '" + dep + "'";
-        return false;
-        }
-      }
-    for(const auto& c : m.conflicts) {
-      if(byId.find(c) != byId.end()) {
-        error = "Mod '" + m.id + "' conflicts with active mod '" + c + "'";
-        return false;
-        }
-      }
-    }
-
-  // Build directed graph: edge u -> v means u must load before v.
-  std::vector<std::set<size_t>> adj(mods.size());
-  std::vector<size_t> indeg(mods.size(), 0);
-  auto addEdge = [&](size_t u, size_t v) {
-    if(u != v && adj[u].insert(v).second)
-      indeg[v]++;
-    };
-
-  std::optional<size_t> gameIdx;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(mods[i].kind == ModKind::Game) {
-      if(gameIdx.has_value()) {
-        error = "Multiple game packages active simultaneously: '" + mods[*gameIdx].id + "' and '" + mods[i].id + "'";
-        return false;
-        }
-      gameIdx = i;
-      }
-    }
-
-  auto baseIt = byId.find("base_gothic");
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(baseIt != byId.end() && i != baseIt->second)
-      addEdge(baseIt->second, i);
-    if(gameIdx.has_value() && i != *gameIdx)
-      addEdge(*gameIdx, i);
-    for(const auto& dep : mods[i].dependencies)
-      addEdge(byId.at(dep), i);
-    for(const auto& after : mods[i].loadAfter) {
-      if(auto it = byId.find(after); it != byId.end())
-        addEdge(it->second, i);
-      }
-    }
-
-  // Min-heap keyed by mod id for deterministic lexicographical tie-breaking.
-  struct Ready {
-    std::string id;
-    size_t      idx;
-    bool operator>(const Ready& o) const { return id > o.id; }
-    };
-  std::priority_queue<Ready, std::vector<Ready>, std::greater<Ready>> ready;
-  for(size_t i = 0; i < mods.size(); ++i) {
-    if(indeg[i] == 0)
-      ready.push({mods[i].id, i});
-    }
-
-  while(!ready.empty()) {
-    const auto cur = ready.top();
-    ready.pop();
-    outOrdered.push_back(mods[cur.idx]);
-    for(size_t next : adj[cur.idx]) {
-      if(--indeg[next] == 0)
-        ready.push({mods[next].id, next});
-      }
-    }
-
-  if(outOrdered.size() != mods.size()) {
-    error = "Cyclic mod dependency or load_after ordering detected";
-    outOrdered.clear();
-    return false;
-    }
-  return true;
+  return modkit::resolveLoadOrder(mods, outOrdered, error, "base_gothic");
   }
 
 bool ContentRegistry::registerStockItem(std::string canonicalId, uint32_t fixedId, ItemRecord record, std::string& error) {
@@ -1466,11 +1263,13 @@ bool ContentRegistry::freeze(std::string& error) {
   removedItemIds.clear();
   for(const auto& rec : patchHistoryLog) {
     if(rec.domain == "items" && rec.op == "remove") {
-      removedItemIds.insert(rec.targetId);
-      if(const auto alias = canonicalAliasId(rec.targetId); !alias.empty())
-        removedItemIds.insert(alias);
+      std::string low = detail::toLowerAscii(rec.targetId);
+      if(std::string alias = canonicalAliasId(low); !alias.empty())
+        removedItemIds.insert(std::move(alias));
+      removedItemIds.insert(std::move(low));
       }
     }
+  hasRemovedItemPatch = !removedItemIds.empty();
   buildFrozenIndices();
   frozen = true;
   return true;
@@ -1478,6 +1277,29 @@ bool ContentRegistry::freeze(std::string& error) {
 
 void ContentRegistry::buildFrozenIndices() {
   clearFrozenIndices();
+  frozenItemByLowerKey.reserve(itemsById.size() * size_t(2));
+  for(const auto& [id, arch] : itemsById) {
+    if(arch.disabled)
+      frozenHasDisabledItem = true;
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenItemByLowerKey.emplace(std::move(alias), &arch);
+    frozenItemByLowerKey.emplace(std::move(low), &arch);
+    }
+  frozenNpcByLowerKey.reserve(npcsById.size() * size_t(2));
+  for(const auto& [id, npc] : npcsById) {
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenNpcByLowerKey.emplace(std::move(alias), &npc);
+    frozenNpcByLowerKey.emplace(std::move(low), &npc);
+    }
+  frozenSpellByLowerKey.reserve(spellsById.size() * size_t(2));
+  for(const auto& [id, sp] : spellsById) {
+    std::string low = detail::toLowerAscii(id);
+    if(std::string alias = canonicalAliasId(low); !alias.empty())
+      frozenSpellByLowerKey.emplace(std::move(alias), &sp);
+    frozenSpellByLowerKey.emplace(std::move(low), &sp);
+    }
   for(const auto& id:triggerOrder) {
     const auto& trigger=triggersById.at(id);
     if(!trigger.disabled)
@@ -1538,9 +1360,68 @@ void ContentRegistry::buildFrozenIndices() {
   indexDualKey(frozenTrophiesByTarget,  trophiesById,   [](const TrophyDef& d)    -> std::string_view { return d.target; });
   indexDualKey(frozenPlacementsByWorld, placementsById, [](const PlacementDef& d) -> std::string_view { return d.worldId; });
   indexDualKey(frozenRoutinesByNpc,     routinesById,   [](const RoutineDef& d)   -> std::string_view { return d.npcId; });
+  for(const auto& [id, npc] : npcsById) {
+    if(!npc.disabled && !npc.aiPersona.empty())
+      frozenNpcsByPersona[detail::toUpperAscii(npc.aiPersona)].push_back(&npc);
+    }
+
+  for(const auto& [id, def] : placementsById) {
+    if(def.kind != "mob" && !def.kind.empty())
+      continue;
+    if(!def.placementKey.empty()) {
+      frozenMobPlacementsByKey[def.placementKey].push_back(&def);
+      continue;
+      }
+    const size_t colon = id.find(':');
+    const std::string_view localId = (colon != std::string_view::npos)
+      ? std::string_view(id).substr(colon + 1)
+      : std::string_view(id);
+    const std::string lowerLocalId = detail::toLowerAscii(localId);
+    const std::string lowerArch = def.archetypeId.empty() ? std::string{} : detail::toLowerAscii(def.archetypeId);
+
+    auto indexIntoBucket = [&](MobPlacementWorldBucket& bucket) {
+      bucket.byLocalId[lowerLocalId].push_back(&def);
+      if(!lowerArch.empty())
+        bucket.byArchetype[lowerArch].push_back(&def);
+      if(def.pos.has_value())
+        bucket.posFallback.push_back(MobPosFallbackEntry{&def, def.pos->x, def.pos->y, def.pos->z});
+      };
+
+    if(def.worldId.empty()) {
+      indexIntoBucket(frozenMobPlacementsAnyWorld);
+      continue;
+      }
+    const std::string stem1 = detail::toLowerAscii(stripWorldExt(def.worldId));
+    indexIntoBucket(frozenMobPlacementsByWorld[stem1]);
+    if(const size_t wColon = def.worldId.find(':'); wColon != std::string::npos) {
+      const std::string stem2 = detail::toLowerAscii(stripWorldExt(std::string_view(def.worldId).substr(wColon + 1)));
+      if(stem2 != stem1)
+        indexIntoBucket(frozenMobPlacementsByWorld[stem2]);
+      }
+    }
+  }
+
+std::string_view ContentRegistry::npcAiKey(const NpcArchetypeDef& def) const {
+  if(def.aiPersona.empty())
+    return def.id;
+  const std::string persona = detail::toUpperAscii(def.aiPersona);
+  bool shared = false;
+  if(frozen) {
+    const auto it = frozenNpcsByPersona.find(persona);
+    shared = it != frozenNpcsByPersona.end() && it->second.size() > 1;
+    } else {
+    shared = std::any_of(npcsById.begin(), npcsById.end(), [&](const auto& kv) {
+      return !kv.second.disabled && kv.second.id != def.id && detail::toUpperAscii(kv.second.aiPersona) == persona;
+      });
+    }
+  return shared ? std::string_view(def.id) : std::string_view(def.aiPersona);
   }
 
 void ContentRegistry::clearFrozenIndices() {
+  frozenItemByLowerKey.clear();
+  frozenNpcByLowerKey.clear();
+  frozenSpellByLowerKey.clear();
+  frozenHasDisabledItem = false;
   frozenHotkeyItems.clear();
   frozenMapPresetItems.clear();
   frozenRecipesByStation.clear();
@@ -1550,6 +1431,210 @@ void ContentRegistry::clearFrozenIndices() {
   frozenTrophiesByTarget.clear();
   frozenPlacementsByWorld.clear();
   frozenRoutinesByNpc.clear();
+  frozenNpcsByPersona.clear();
+  frozenMobPlacementsByKey.clear();
+  frozenMobPlacementsByWorld.clear();
+  frozenMobPlacementsAnyWorld.byLocalId.clear();
+  frozenMobPlacementsAnyWorld.byArchetype.clear();
+  frozenMobPlacementsAnyWorld.posFallback.clear();
+  }
+
+const PlacementDef* ContentRegistry::findMobPlacement(std::string_view worldName,
+                                                      std::string_view placementKey,
+                                                      std::string_view vobName,
+                                                      float x, float y, float z) const {
+  if(placementsById.empty())
+    return nullptr;
+
+  const long ix = std::lround(x);
+  const long iy = std::lround(y);
+  const long iz = std::lround(z);
+  char posBuf[96];
+  char* posPtr = posBuf;
+  char* const posEnd = posBuf + sizeof(posBuf);
+  std::memcpy(posPtr, "pos_", 4);
+  posPtr += 4;
+  {
+    const auto r = std::to_chars(posPtr, posEnd - 1, ix);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr >= posEnd - 1)
+      return nullptr;
+    posPtr = r.ptr;
+    *posPtr++ = '_';
+  }
+  {
+    const auto r = std::to_chars(posPtr, posEnd - 1, iy);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr >= posEnd - 1)
+      return nullptr;
+    posPtr = r.ptr;
+    *posPtr++ = '_';
+  }
+  {
+    const auto r = std::to_chars(posPtr, posEnd, iz);
+    if(r.ec != std::errc{} || r.ptr < posBuf || r.ptr > posEnd)
+      return nullptr;
+    posPtr = r.ptr;
+  }
+  const std::string_view posSuffix(posBuf, static_cast<size_t>(posPtr - posBuf));
+
+  const std::string_view worldStem = stripWorldExt(worldName);
+
+  if(!frozen) {
+    const PlacementDef* fallback = nullptr;
+    for(const auto& [id, def] : placementsById) {
+      if(def.kind != "mob" && !def.kind.empty())
+        continue;
+      if(!placementMatchesWorld(def.worldId, worldName))
+        continue;
+      if(!def.placementKey.empty()) {
+        if(def.placementKey == placementKey)
+          return &def;
+        continue;
+        }
+      const size_t colon = id.find(':');
+      const std::string_view localId = (colon != std::string_view::npos)
+        ? std::string_view(id).substr(colon + 1)
+        : std::string_view(id);
+      auto matchesWorldPrefixed = [&](std::string_view suffix) noexcept {
+        return detail::eqIgnoreCase(localId, suffix) ||
+               (localId.size() == worldStem.size() + 1 + suffix.size() &&
+                detail::eqIgnoreCase(localId.substr(0, worldStem.size()), worldStem) &&
+                localId[worldStem.size()] == '_' &&
+                detail::eqIgnoreCase(localId.substr(worldStem.size() + 1), suffix));
+        };
+      if(matchesWorldPrefixed(posSuffix) ||
+         (!vobName.empty() && matchesWorldPrefixed(vobName))) {
+        return &def;
+        }
+      if(!def.archetypeId.empty() && !vobName.empty() && detail::eqIgnoreCase(def.archetypeId, vobName)) {
+        fallback = &def;
+        continue;
+        }
+      if(fallback == nullptr && vobName.empty() && def.pos.has_value()) {
+        const float dx = def.pos->x - x;
+        const float dy = def.pos->y - y;
+        const float dz = def.pos->z - z;
+        if(dx*dx + dy*dy + dz*dz <= 2500.f)
+          fallback = &def;
+        }
+      }
+    return fallback;
+    }
+
+  constexpr size_t kStackKeyCap = 512;
+  char worldStemStack[kStackKeyCap];
+  std::string worldStemHeap;
+  const std::string_view lowerWorldStem = asciiLowerView(worldStem, worldStemStack, worldStemHeap);
+
+  char worldPosStack[kStackKeyCap];
+  std::string worldPosHeap;
+  const std::string_view worldPosSuffix =
+    concatWithUnderscore(lowerWorldStem, posSuffix, worldPosStack, worldPosHeap);
+
+  char vobStack[kStackKeyCap];
+  std::string vobHeap;
+  std::string_view lowerVobName;
+  char worldVobStack[kStackKeyCap];
+  std::string worldVobHeap;
+  std::string_view worldVobName;
+  if(!vobName.empty()) {
+    lowerVobName = asciiLowerView(vobName, vobStack, vobHeap);
+    worldVobName = concatWithUnderscore(lowerWorldStem, lowerVobName, worldVobStack, worldVobHeap);
+    }
+
+  const PlacementDef* bestImmediate = nullptr;
+  auto considerImmediate = [&](const PlacementDef* cand) noexcept {
+    if(cand != nullptr && (bestImmediate == nullptr || cand->id < bestImmediate->id))
+      bestImmediate = cand;
+    };
+
+  if(!placementKey.empty() && !frozenMobPlacementsByKey.empty()) {
+    if(const auto keyIt = frozenMobPlacementsByKey.find(placementKey);
+       keyIt != frozenMobPlacementsByKey.end()) {
+      for(const PlacementDef* d : keyIt->second) {
+        if(placementMatchesWorld(d->worldId, worldName)) {
+          considerImmediate(d);
+          break;
+          }
+        }
+      }
+    }
+
+  const MobPlacementWorldBucket* worldBucket = nullptr;
+  if(!frozenMobPlacementsByWorld.empty()) {
+    if(const auto wbIt = frozenMobPlacementsByWorld.find(lowerWorldStem);
+       wbIt != frozenMobPlacementsByWorld.end())
+      worldBucket = &wbIt->second;
+    }
+
+  auto checkByLocalId = [&](const MobPlacementWorldBucket& bucket) {
+    if(bucket.byLocalId.empty())
+      return;
+    auto probe = [&](std::string_view key) {
+      if(const auto it = bucket.byLocalId.find(key); it != bucket.byLocalId.end() && !it->second.empty())
+        considerImmediate(it->second.front());
+      };
+    probe(posSuffix);
+    probe(worldPosSuffix);
+    if(!vobName.empty()) {
+      probe(lowerVobName);
+      probe(worldVobName);
+      }
+    };
+
+  if(worldBucket != nullptr)
+    checkByLocalId(*worldBucket);
+  checkByLocalId(frozenMobPlacementsAnyWorld);
+
+  if(bestImmediate != nullptr)
+    return bestImmediate;
+
+  if(!vobName.empty()) {
+    const PlacementDef* bestArch = nullptr;
+    auto checkArch = [&](const MobPlacementWorldBucket& bucket) {
+      if(bucket.byArchetype.empty())
+        return;
+      if(const auto it = bucket.byArchetype.find(lowerVobName);
+         it != bucket.byArchetype.end() && !it->second.empty()) {
+        const PlacementDef* cand = it->second.back();
+        if(bestArch == nullptr || bestArch->id < cand->id)
+          bestArch = cand;
+        }
+      };
+    if(worldBucket != nullptr)
+      checkArch(*worldBucket);
+    checkArch(frozenMobPlacementsAnyWorld);
+    return bestArch;
+    }
+
+  const PlacementDef* candA = nullptr;
+  if(worldBucket != nullptr) {
+    for(const auto& entry : worldBucket->posFallback) {
+      const float dx = entry.x - x;
+      const float dy = entry.y - y;
+      const float dz = entry.z - z;
+      if(dx*dx + dy*dy + dz*dz <= 2500.f) {
+        candA = entry.def;
+        break;
+        }
+      }
+    }
+
+  const PlacementDef* candB = nullptr;
+  for(const auto& entry : frozenMobPlacementsAnyWorld.posFallback) {
+    if(candA != nullptr && entry.def->id >= candA->id)
+      break;
+    const float dx = entry.x - x;
+    const float dy = entry.y - y;
+    const float dz = entry.z - z;
+    if(dx*dx + dy*dy + dz*dz <= 2500.f) {
+      candB = entry.def;
+      break;
+      }
+    }
+
+  if(candB != nullptr && (candA == nullptr || candB->id < candA->id))
+    return candB;
+  return candA;
   }
 
 void ContentRegistry::clear() {
@@ -1564,6 +1649,7 @@ void ContentRegistry::clear() {
   itemsById.clear();
   itemByRuntime.clear();
   removedItemIds.clear();
+  hasRemovedItemPatch = false;
   recipesById.clear();
   questsById.clear();
   dialogsById.clear();
@@ -1662,6 +1748,14 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfItem(std::string_view canoni
 const ItemArchetype* ContentRegistry::findItemBySymbolOrId(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return nullptr;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    const std::string_view key = (idOrSymbol.find(':') != std::string_view::npos)
+      ? scratch.format(idOrSymbol)
+      : scratch.formatPrefixed(activeGameNamespace(), idOrSymbol);
+    const auto it = frozenItemByLowerKey.find(key);
+    return it != frozenItemByLowerKey.end() ? it->second : nullptr;
+    }
   if(const auto* direct = findItem(idOrSymbol))
     return direct;
   return findItem(itemKey(activeGameNamespace(), idOrSymbol));
@@ -1711,6 +1805,17 @@ bool ContentRegistry::isItemDisabled(uint32_t runtimeId) const {
 bool ContentRegistry::isItemDisabled(std::string_view idOrSymbol) const {
   if(idOrSymbol.empty())
     return false;
+  if(frozen) {
+    detail::LowerKeyScratch scratch;
+    const std::string_view key = (idOrSymbol.find(':') != std::string_view::npos)
+      ? scratch.format(idOrSymbol)
+      : scratch.formatPrefixed(activeGameNamespace(), idOrSymbol);
+    if(const auto it = frozenItemByLowerKey.find(key); it != frozenItemByLowerKey.end())
+      return it->second->disabled;
+    if(!removedItemIds.empty())
+      return removedItemIds.contains(key);
+    return false;
+    }
   const auto key = itemKey(activeGameNamespace(), idOrSymbol);
   if(const auto* arch = findItem(key))
     return arch->disabled;
@@ -1720,7 +1825,7 @@ bool ContentRegistry::isItemDisabled(std::string_view idOrSymbol) const {
     if(const auto alias = canonicalAliasId(key); !alias.empty() && removedItemIds.contains(alias))
       return true;
     }
-  if(!frozen && !patchHistoryLog.empty()) {
+  if(!patchHistoryLog.empty()) {
     const auto alias = canonicalAliasId(key);
     for(const auto& rec : patchHistoryLog) {
       if(rec.domain == "items" && rec.op == "remove" &&
@@ -1793,6 +1898,26 @@ std::vector<PatchProvenanceRecord> ContentRegistry::patchConflicts() const {
       conflicts.push_back(rec);
     }
   return conflicts;
+  }
+
+bool ContentRegistry::isFieldPatched(std::string_view domain,
+                                     std::string_view targetId,
+                                     std::string_view field) const {
+  const auto idxIt = patchHistoryByTarget.find(targetId);
+  if(idxIt == patchHistoryByTarget.end())
+    return false;
+  for(const size_t idx : idxIt->second) {
+    const auto& rec = patchHistoryLog[idx];
+    if(rec.domain != domain || rec.targetId != targetId)
+      continue;
+    if(rec.field == field)
+      return true;
+    if(rec.field.size() > field.size() &&
+       std::string_view(rec.field).starts_with(field) &&
+       (rec.field[field.size()] == '.' || rec.field[field.size()] == '['))
+      return true;
+    }
+  return false;
   }
 
 void ContentRegistry::recordPatchField(const std::string& modId, std::string_view domain,

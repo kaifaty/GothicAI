@@ -523,6 +523,7 @@ void testV2SchemasAndValidation(const std::filesystem::path& tmpRoot) {
   CHECK(reg.findWorldByFile(".zen") == nullptr);
   CHECK(reg.findWorldByFile("") == nullptr);
   CHECK(reg.findNpc("valoria:guard") != nullptr);
+  CHECK(reg.npcAiKey(*reg.findNpc("valoria:guard")) == "guard_watch");
   CHECK(reg.findMob("valoria:anvil") != nullptr);
   CHECK(reg.findSpell("valoria:firebolt") != nullptr);
   CHECK(reg.rules().lpPerLevel == 12);

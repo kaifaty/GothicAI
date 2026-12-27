@@ -1,3 +1,4 @@
+#include "hotkey.h"
 #include "modhost.h"
 #include "modhost_internal.h"
 #include "modkit_text.h"
@@ -6,7 +7,6 @@
 #include <lualib.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -35,17 +35,6 @@ bool containsCaseInsensitive(std::string_view haystack, std::string_view needleL
   return toLowerAscii(haystack).find(needleLower) != std::string::npos;
   }
 
-std::string normalizeModHotkey(std::string_view raw) {
-  if(raw.empty())
-    return {};
-  const std::string low = toLowerAscii(raw);
-  for(const auto k : AllowedModHotkeys) {
-    if(toLowerAscii(k) == low)
-      return std::string(k);
-    }
-  return {};
-  }
-
 std::string formatSliderText(double v, float step) {
   char buf[48];
   if(std::fabs(double(step) - std::round(double(step))) < 1e-4)
@@ -53,24 +42,6 @@ std::string formatSliderText(double v, float step) {
   else
     std::snprintf(buf, sizeof(buf), "%.2f", v);
   return std::string(buf);
-  }
-
-bool qualifyModKey(std::string_view modId, std::string_view rawId,
-                   std::string& fullId, std::string& shortId) {
-  if(rawId.empty())
-    return false;
-  const size_t colon = rawId.find(':');
-  if(colon == std::string_view::npos) {
-    shortId = std::string(rawId);
-    fullId  = std::string(modId) + ":" + shortId;
-    } else {
-    fullId  = std::string(rawId);
-    shortId = std::string(rawId.substr(colon + 1));
-    }
-  const std::string prefix = std::string(modId) + ":";
-  if(shortId.empty() || !ContentRegistry::isValidCanonicalId(fullId) || fullId.rfind(prefix, 0) != 0)
-    return false;
-  return true;
   }
 
 ItemPropValue defaultValueOf(const RegisteredSettingDef& def) {

@@ -1279,6 +1279,10 @@ def _add_serve_parser(sub: Any) -> None:
         help="disable generated feat pictures; use category icons for toasts",
     )
     p.add_argument(
+        "--no-identity", action="store_true",
+        help="npc's met under several script names keep a memory per name (identity.py)",
+    )
+    p.add_argument(
         "--no-knowledge", action="store_true", help="npc's do not know the world from the scripts (M6)"
     )
     p.add_argument("--story-graph", help="storygraph JSON (default: made from the game's scripts and cached)")

@@ -282,8 +282,9 @@ struct SocialConfig {
   std::unordered_map<uint32_t,SocialRole> guildRoles;
   std::unordered_map<uint32_t,DutyRole> dutyRoles;
   std::vector<std::string> merchantIds, innkeeperIds, productionStates, foodStates;
-  std::string talkState, mealState;
+  std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
+  bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
   bool    equalSimulation  = true;    // simulate ALL human NPCs equally (no static plot ban)
   bool    pairedSocialOnly = true;    // mask empty-point standalone smalltalk in favor of paired Chat
   int32_t startGold        = 30;
@@ -366,7 +367,7 @@ struct SocialState {
   std::vector<uint32_t>               beliefBucket;// index in beliefBuckets or NoBeliefBucket
   std::vector<BeliefBucket>           beliefBuckets;
   std::vector<Task>                   tasks;
-  std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a returning resident
+  std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a resident or funds
   std::vector<PairedSession>          pairs;
   std::vector<uint32_t>               freePairs;
   std::unordered_map<uint32_t,SocialProposal> proposals;     // targetNpc -> incoming proposal
@@ -380,9 +381,37 @@ struct SocialState {
   SimTime                             nextDailyAt  = 0;
   SocialStats                         stats;
 
-  // --- Spatial occupancy index by graph point (rebuilt on restore; O(1) insert/remove & NearbyPeople) ---
-  std::vector<std::vector<uint32_t>>  atPoint;
-  std::vector<uint32_t>               atPointPos; // resident -> index inside atPoint[g], or NoNpc
+  // --- Spatial occupancy index by graph point (flat intrusive doubly-linked list: 0 inner heap allocs on Sim copy) ---
+  std::vector<uint32_t>               atPointHead;   // point -> first resident or NoNpc
+  std::vector<uint32_t>               atPointTail;   // point -> last resident or NoNpc
+  std::vector<uint32_t>               atPointCount;  // point -> occupant count
+  std::vector<uint32_t>               atPointPrev;   // resident -> prev resident in bucket or NoNpc
+  std::vector<uint32_t>               atPointNext;   // resident -> next resident in bucket or NoNpc
+  std::vector<uint32_t>               atPointBucket; // resident -> graph point g or NoPoint
+
+  uint32_t pointCount(uint32_t g) const noexcept {
+    return g<atPointCount.size() ? atPointCount[g] : 0u;
+    }
+  bool isAtPoint(uint32_t npc, uint32_t g) const noexcept {
+    return npc<atPointBucket.size() && atPointBucket[npc]==g;
+    }
+  template<class Fn>
+  void forEachAtPoint(uint32_t g, Fn&& fn) const {
+    if(g>=atPointHead.size())
+      return;
+    for(uint32_t p=atPointHead[g]; p!=0xFFFFFFFFu; p=atPointNext[p])
+      if(!fn(p))
+        break;
+    }
+  std::vector<uint32_t> pointOccupants(uint32_t g) const {
+    std::vector<uint32_t> out;
+    if(g>=atPointCount.size() || atPointCount[g]==0)
+      return out;
+    out.reserve(atPointCount[g]);
+    for(uint32_t p=atPointHead[g]; p!=0xFFFFFFFFu; p=atPointNext[p])
+      out.push_back(p);
+    return out;
+    }
 
   bool empty() const noexcept { return gold.empty(); }
   void clear() { *this = SocialState{}; }

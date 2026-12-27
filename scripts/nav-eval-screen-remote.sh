@@ -8,11 +8,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 }
 weights="$1"
 run="$(date -u +%Y%m%dT%H%M%SZ)-$(git -C "$ROOT" rev-parse --short HEAD)"
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-eval-screen" "$HOME"')"
+queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-eval-screen" "$HOME"')"
 runtime="$task/work/$run"
 output="$task/runs/$run"
 printf -v setup 'bash -s -- %q %q %q' "$runtime" "$output" "$weights"
-ssh ryzen "$setup" <<'SETUP'
+ssh "$queue_host" "$setup" <<'SETUP'
 set -euo pipefail
 runtime="$1"; output="$2"; weights="$3"
 test -f "$weights"
@@ -26,11 +27,11 @@ for name in save.sav accepted-links.txt jump-links.txt places.json familiar.bin;
 done
 SETUP
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "ryzen:$runtime/source/"
+  "$ROOT/OpenGothic" "$ROOT/scripts" "$queue_host:$runtime/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
-  "ryzen:$runtime/input/"
+  "$queue_host:$runtime/input/"
 printf -v phase 'cat > %q' "$runtime/phase.sh"
-ssh ryzen "$phase" <<'PHASE'
+ssh "$queue_host" "$phase" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail
 runtime="$(cd "$(dirname "$0")" && pwd)"

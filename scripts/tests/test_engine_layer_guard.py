@@ -48,12 +48,36 @@ def guard(tmp_path: Path, tree: dict[str, str], rules: Path = RULES) -> subproce
 def test_clean_tree_and_gothic_reaching_the_vm_pass(tmp_path):
     result = guard(tmp_path, TREE)
     assert result.returncode == 0, result.stderr
-    assert "2 platform and 3 RPG files of 8 files checked, none reach the script VM" in result.stdout
+    assert "2 platform, 0 Mod Kit and 3 RPG files of 8 files checked, none reach the script VM" in result.stdout
     stamp = tmp_path / "with space/guard.stamp"
     assert stamp.is_file()
     depfile = (tmp_path / "with space/guard.stamp.d").read_text()
     assert depfile.split(": ", 1)[0] == str(stamp).replace(" ", "\\ ")
     assert "with\\ space/OpenGothic/common/world/world.cpp" in depfile
+
+
+@pytest.mark.parametrize("source,include,error", [
+    ("common/world/world.cpp", "<modkit/manifest.h>", ""),
+    ("application/main.cpp", '"world/world.h"',
+     "[modkit] application/main.cpp must not include [rpg] common/world/world.h"),
+    ("common/graphics/mesh.cpp", "<modkit/manifest.h>",
+     "[platform] common/graphics/mesh.cpp must not include [modkit] common/modkit/manifest.h"),
+    ("common/modkit/manifest.cpp", '"world/world.h"',
+     "[modkit] common/modkit/manifest.cpp must not include [rpg] common/world/world.h"),
+])
+def test_modkit_dependencies(tmp_path, source, include, error):
+    tree = dict(TREE)
+    tree["common/modkit/manifest.h"] = '#include "graphics/mesh.h"\n'
+    tree["common/modkit/manifest.cpp"] = '#include "manifest.h"\n'
+    tree.setdefault(source, "")
+    tree[source] += f"#include {include}\n"
+    result = guard(tmp_path, tree)
+    if error:
+        assert result.returncode != 0
+        assert error in " ".join(result.stderr.split())
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "2 Mod Kit" in result.stdout
 
 
 def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path):
@@ -63,7 +87,7 @@ def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path):
     result = guard(tmp_path, tree)
     assert result.returncode != 0
     message = " ".join(result.stderr.split())
-    assert "2 of 6 platform and RPG files reach the script VM" in message
+    assert "2 of 6 platform, Mod Kit and RPG files reach the script VM" in message
     assert "[platform] common/graphics/light.cpp:1 -> common/daedalus/vm.h" in message
     assert "[platform] common/graphics/mesh.cpp:3 -> common/game/gamescript.h:2 -> common/daedalus/vm.h" in message
     assert "[rpg]" not in message
@@ -76,7 +100,7 @@ def test_rpg_reaching_the_vm_through_a_gothic_header_fails_with_the_chain(tmp_pa
     result = guard(tmp_path, tree)
     assert result.returncode != 0
     message = " ".join(result.stderr.split())
-    assert "2 of 5 platform and RPG files reach the script VM" in message
+    assert "2 of 5 platform, Mod Kit and RPG files reach the script VM" in message
     assert ("[rpg] common/world/world.cpp:1 -> common/world/world.h:2 -> common/game/gamescript.h:2"
             " -> common/daedalus/vm.h") in message
     assert "[rpg] common/world/world.h:2 -> common/game/gamescript.h:2 -> common/daedalus/vm.h" in message
@@ -175,13 +199,68 @@ def test_unsupported_glob_fails(tmp_path, glob):
     assert f'unsupported glob "{glob}"' in " ".join(result.stderr.split())
 
 
+@pytest.mark.skipif(shutil.which("ninja") is None, reason="no ninja")
+@pytest.mark.parametrize("extra,dependency,error", [
+    ("", "", ""),
+    (" unused.o", "", "unused.o compiles [rpg] common/world/world.cpp"),
+    ("", " || libengine-rpg.a", "forbidden build dependency libengine-rpg.a"),
+])
+def test_standalone_graph(tmp_path, extra, dependency, error):
+    # No compiler or symbol references. Only the Ninja graph and compilation database matter.
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path}\n")
+    (build / "build.ninja").write_text(f"""rule make
+  command = echo $in $out
+build main.o: make ../application/main.cpp
+build mesh.o: make ../common/graphics/mesh.cpp
+build unused.o: make ../common/world/world.cpp
+build libengine-rpg.a: make
+build libengine-platform.a: make mesh.o{extra}{dependency}
+build engine-game: make main.o libengine-platform.a
+""")
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/engine_link_census.py"), str(build),
+                             "--check-standalone"], capture_output=True, text=True)
+    if error:
+        assert result.returncode != 0
+        assert error in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("entry,error", [
+    ("LOAD libengine-rpg.a", ""),
+    ("libengine-rpg.a(world.cpp.o)", "engine-rpg.a(world.cpp.o)"),
+    ("libgothic-base-runtime.a(programdata.cpp.o)", "from common/programdata.cpp belongs to import"),
+    (None, "link.map"),
+])
+def test_game_map(tmp_path, entry, error):
+    link_map = tmp_path / "link.map"
+    if entry is not None:
+        link_map.write_text(f"libengine-modkit.a(manifest.cpp.o)\nlibgothic-base-runtime.a(sha256.cpp.o)\n{entry}\n")
+    inputs = tmp_path / "inputs.cmake"
+    inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
+                      "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.o|common/sha256.cpp;"
+                      "gothic-base-runtime|programdata.cpp.o|common/programdata.cpp]==])\n")
+    result = subprocess.run(["cmake", f"-DPLATFORM_MAP={link_map}", f"-DPLATFORM_INPUTS={inputs}",
+                             "-DPLATFORM_TARGET=engine-game", "-DPLATFORM_LAYERS=platform,modkit",
+                             "-P", str(PLATFORM_MAP)], capture_output=True, text=True)
+    if error:
+        assert result.returncode != 0
+        assert error in " ".join(result.stderr.split())
+    else:
+        assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("link_map,error", [
     ("libgothic-base-runtime.a(sha256.cpp.o)\n", ""),
     ("[ 9] /build/libgothic-base-runtime.a[5](sha256.cpp.o)\n", ""),
     ("libgothic-base-runtime.a(programdata.cpp.o)\n",
      "gothic-base-runtime(programdata.cpp.o) from common/programdata.cpp belongs to import, not platform"),
+    ("libgothic-base-runtime.a(sha256.cpp.o)\nlibgothic-rpg-runtime.a(outputunits.cpp.o)\n",
+     "gothic-rpg-runtime(outputunits.cpp.o) from common/outputunits.cpp belongs to rpg, not platform"),
     ("# Object files:\n[ 1] unrelated.cpp.o\n", "no mixed runtime objects found"),
-], ids=["gnu-platform", "ld64-platform", "gothic-object", "no-runtime-objects"])
+], ids=["gnu-platform", "ld64-platform", "gothic-object", "rpg-reader", "no-runtime-objects"])
 def test_platform_link_map(tmp_path, link_map, error):
     directory = tmp_path / "with space"
     directory.mkdir()
@@ -190,6 +269,7 @@ def test_platform_link_map(tmp_path, link_map, error):
     inputs = directory / "inputs.cmake"
     inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
                       "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.o|common/sha256.cpp;"
+                      "gothic-rpg-runtime|outputunits.cpp.o|common/outputunits.cpp;"
                       "gothic-base-runtime|programdata.cpp.o|common/programdata.cpp]==])\n")
     result = subprocess.run(["cmake", f"-DPLATFORM_MAP={map_file}", f"-DPLATFORM_INPUTS={inputs}",
                              "-P", str(PLATFORM_MAP)], capture_output=True, text=True)
@@ -233,9 +313,11 @@ def test_island_link_map(tmp_path, link_map, error):
     ("Loaded C:\\build with space\\gothic-base-runtime.lib(common\\sha256.cpp.obj)", ""),
     ("Loaded gothic-base-runtime.lib(programdata.cpp.obj)",
      "gothic-base-runtime(programdata.cpp.obj) from common/programdata.cpp belongs to import, not platform"),
+    ("Loaded gothic-import-runtime.lib(questclosuredata.cpp.obj)",
+     "gothic-import-runtime(questclosuredata.cpp.obj) from common/game/definitions/questclosuredata.cpp belongs to import"),
     ("Loaded gothic-video-runtime.lib(unknown.cpp.obj)", "unknown mixed runtime object"),
     ("", "no mixed runtime objects found"),
-], ids=["platform", "gothic-object", "unknown-object", "no-runtime-objects"])
+], ids=["platform", "gothic-object", "import-reader", "unknown-object", "no-runtime-objects"])
 def test_msvc_link_map(tmp_path, target, allowed, record, error):
     # /MAP symbols, references, discarded/folded COMDATs and searched libraries
     # cannot stand in for extraction records, even when they name a known member.
@@ -252,6 +334,7 @@ def test_msvc_link_map(tmp_path, target, allowed, record, error):
     inputs = tmp_path / "inputs.cmake"
     inputs.write_text(f"set(PLATFORM_RULES [==[{RULES}]==])\n"
                       "set(PLATFORM_MEMBERS [==[gothic-base-runtime|sha256.cpp.obj|common/sha256.cpp;"
+                      "gothic-import-runtime|questclosuredata.cpp.obj|common/game/definitions/questclosuredata.cpp;"
                       "gothic-base-runtime|programdata.cpp.obj|common/programdata.cpp]==])\n")
     result = subprocess.run(["cmake", f"-DPLATFORM_MAP={map_file}", f"-DPLATFORM_INPUTS={inputs}",
                              "-DPLATFORM_MAP_FORMAT=MSVC", f"-DPLATFORM_TARGET={target}",

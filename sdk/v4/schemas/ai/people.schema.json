@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gothicai.dev/sdk/v4/schemas/ai/people.schema.json",
+  "title": "GothicAI WorldPack: ai/people.json",
+  "description": "Characters met under several script names or archetype ids. Talks, sightings and what others told them are remembered under all of the names.",
+  "type": "object",
+  "required": [
+    "people"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "people": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

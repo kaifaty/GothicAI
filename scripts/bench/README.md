@@ -528,12 +528,14 @@ The complete column set is:
 | `palette_bytes`, `identical_bytes`, `patch_bytes`, `grow_bytes`, `upload_execution_bytes` | Bytes |
 | `draw_calls`, `dispatch_calls` | Encoded draw and compute dispatch counts; dispatch counting currently covers Metal |
 | `rt_tlas_builds`, `rt_dirty_slots` | With `-rt 1`: TLAS builds recorded into the frame (0 or 1) and slots of the ray scene written into it |
+| `gi_probes_relit`, `gi_probes_integrated` | Scheduled existing probes receiving partial sample updates and total probes scheduled for SH integration (including fresh probes and the sky slot when selected). Both use the same delayed readback as live counts. Compare older GPU profiles against the sum of `GI-Lighting` and `GI-Integrate` on the same queue, since integration used to share the lighting marker. |
 | `gi_probes_live`, `gi_probes_traced`, `gi_probes_from_hits`, `gi_probes_freed` | With `-gi 1`: probes alive after the allocation, probes traced anew (allocated by pixels and at hits), of them allocated at the hits of other probes' rays (requests of the last frame), and probes freed (unused for longer than the expiry, or the oldest when places run out); of a frame one or two frames back (`probe_stats` writes them into a host-visible buffer of the frame slot, the CPU reads it when the slot's fence is done; no wait); `per_frame` in the report is the mean |
 | `main_clusters`, `main_meshlets`, `main_canopy_clusters`, `main_canopy_meshlets` | Clusters and meshlets of the main view that passed its culling (frustum and HiZ), and of them those of the crowns of trees (`BK_CANOPY`, `graphics/hizoccluders.h`); a landscape meshlet is a cluster of its own, an object's submesh one cluster. The pass `Visibility-stats` (`visibility_stats.comp`, 0.03–0.04 ms on the RTX 3080, profiled builds only) sums the payload into a host-visible buffer of the frame slot; the CPU reads it when the slot's fence is done, no wait; of a frame one or two frames back; `per_frame` in the report is the mean |
 | `mesh_level0`, `mesh_level1`, `mesh_level2`, `mesh_level3`, `mesh_level4` | Objects of meshes with levels of detail (`graphics/meshlevels.h`, the field `levels` of `meshes.json`) drawn at the mesh itself and at its levels 1–4 in the frame, by the choice of `VisualObjects::preFrameUpdateLevels`; an object counts once, by its first submesh (a spruce of bark and boughs is one); `per_frame` in the report is the mean. Zero without such meshes or with `OPENGOTHIC_MESH_LEVELS=0` |
 | `tree_bough_nodes`, `tree_bough_source_cards`, `tree_bough_parent_cards`, `tree_bough_triangles`, `tree_bough_height_mpx` | Main-view foliage from trees with the hierarchy enabled. The first four columns sum submissions and the height is the maximum across visible hierarchy trees in thousandths of a pixel. The readback is delayed by the frame slots, with all five values sampled from the same draw. |
 | `mesh_impostors` | Impostor cards submitted to the main G-buffer after frustum culling. Each card submits two triangles. |
 | `gpu_ns`, `gpu_done`, `gpu_buffers` | Sum of the attempt's command buffer GPU time in nanoseconds (Metal `GPUEndTime-GPUStartTime`, Vulkan a timestamp pair per buffer); 1 only when all submitted buffers have valid timing; submitted buffer count |
+| `async_ns`, `async_done`, `async_buffers`, `gpu_timestamp_bits`, `async_timestamp_bits` | The same for the async compute queue of Vulkan, whose work lies inside the span of `gpu_ns` and must not be added to it, and the `timestampValidBits` of both queues. See [Async compute on Vulkan](../../docs/performance.md#how-it-works-now) |
 
 The complete `<zone>` list (each produces all four columns above):
 `tick`, `finish_step`, `camera`, `observations`, `bench`, `fence_poll`, `recycle`, `ui`,
@@ -638,7 +640,8 @@ On Vulkan, `OPENGOTHIC_GPU_PASSES=1` writes the same `.gpu.csv` columns with one
 Each region is a pair of `BOTTOM_OF_PIPE` timestamps, so a row runs from the end of the earlier work to the
 end of its own: work running without a barrier overlaps, rows must not be added into `gpu_ns`.
 Up to 255 regions per command buffer are timed, later ones get `valid=0`. Without the variable no region
-queries are written. `scripts/perf_report.py run` sums a label's valid rows per frame into `gpu_passes`
+queries are written. `queue` tells the graphics queue from the async one and `begin_ns` is the start of the pass from
+the start of the frame, empty when unknown. `scripts/perf_report.py run` sums a label's valid rows per frame into `gpu_passes`
 (`{"frames", "mean_ms", "p95_ms"}` per label) and a table in `report.md`; no `.gpu.csv`, no key.
 
 ### Plan and log

@@ -47,6 +47,12 @@ def _run(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
+def _gpu_host(recipe):
+    if recipe.gpu_host != "dev-ubuntu":
+        return recipe.gpu_host
+    return subprocess.check_output([_REPO_ROOT / "scripts/gq", "resolve", recipe.gpu_host], text=True).strip()
+
+
 def _blender_bin() -> str:
     return os.environ.get("BLENDER", shutil.which("blender") or "/opt/homebrew/bin/blender")
 
@@ -71,7 +77,7 @@ def _stage_generate_remote(recipe: flora_recipe.FloraRecipe, work_dir: Path, rgb
     lacy_species = [sp for sp in recipe.species if sp.route == "lacy_photo"]
 
     if trellis_species:
-        host = recipe.gpu_host
+        host = _gpu_host(recipe)
         rdir = recipe.remote_dir
         _run(["ssh", host, f"mkdir -p {rdir}/rgba {rdir}/raw {rdir}/refined"])
         needs_d3d = any(sp.refiner == "direct3d_v3" for sp in trellis_species)
@@ -123,7 +129,6 @@ def _stage_qem(recipe: flora_recipe.FloraRecipe, work_dir: Path) -> None:
     trellis_species = [sp for sp in recipe.species if sp.route == "trellis2"]
     if not trellis_species:
         return
-    host = recipe.gpu_host
     rdir = recipe.remote_dir
     mid_dir = work_dir / "mid40k"
     qem_dir = work_dir / "qem_lods"
@@ -137,6 +142,7 @@ def _stage_qem(recipe: flora_recipe.FloraRecipe, work_dir: Path) -> None:
             continue
         mid_p = mid_dir / f"{sp.name}_40k.npz"
         if not mid_p.is_file():
+            host = _gpu_host(recipe)
             # Stage 3A: GPU CuMesh 40k + repair on dev-ubuntu (convert TRELLIS Z-up -> OpenGothic Y-up)
             _run([
                 "ssh", host,
@@ -168,7 +174,7 @@ def _stage_qem(recipe: flora_recipe.FloraRecipe, work_dir: Path) -> None:
 
 def _stage_bake_and_export(recipe: flora_recipe.FloraRecipe, work_dir: Path, staged_root: Path) -> None:
     if recipe.target == "grass_pack":
-        host = recipe.gpu_host
+        host = _gpu_host(recipe)
         rdir = recipe.remote_dir
         pack_script = _REPO_ROOT / "scripts" / "content" / "grass" / "build_flora_mesh_pack.py"
         _run(["scp", "-q", str(pack_script), f"{host}:~/gothic-ai/mesh3d/build_flora_mesh_pack.py"])
@@ -202,7 +208,7 @@ def _stage_bake_and_export(recipe: flora_recipe.FloraRecipe, work_dir: Path, sta
             if sp.route == "trellis2" and not (work_dir / "baked" / f"{sp.name}_baked.npz").is_file()
         ]
         if trellis_vobs and (work_dir / "qem_lods").is_dir():
-            host = recipe.gpu_host
+            host = _gpu_host(recipe)
             rdir = recipe.remote_dir
             pack_script = _REPO_ROOT / "scripts" / "content" / "grass" / "build_flora_mesh_pack.py"
             _run(["scp", "-q", str(pack_script), f"{host}:~/gothic-ai/mesh3d/build_flora_mesh_pack.py"])

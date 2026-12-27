@@ -156,6 +156,9 @@ raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returnc
             monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
+    cfg = home / ".config/gothic-ai/gq.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('{"hosts":{"ryzen":{"machine":"pc","ssh":["test-pc"]}}}')
     monkeypatch.setenv("SSH_CALLS", str(calls))
     queue = tmp_path / "queue-command"
     monkeypatch.setenv("SSH_QUEUE", str(queue))

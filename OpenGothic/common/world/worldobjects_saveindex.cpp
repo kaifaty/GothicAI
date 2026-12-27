@@ -27,6 +27,12 @@ static size_t nextSaveMobsiIndexCap(size_t n) noexcept {
   return size_t(1) << static_cast<unsigned>(std::bit_width(minCap - 1));
   }
 
+static size_t nextSaveItemRecordIndexCap(size_t n) noexcept {
+  const size_t maxEntries = std::max<size_t>(1, n) * 2;
+  const size_t minCap     = std::max<size_t>(16, (maxEntries * 3 + 1) / 2);
+  return size_t(1) << static_cast<unsigned>(std::bit_width(minCap - 1));
+  }
+
 void WorldObjects::SaveMobsiIndex::invalidate() noexcept {
 #if INTPTR_MAX == INT64_MAX
   static_assert(sizeof(Entry) == 16);
@@ -147,13 +153,219 @@ WorldObjects::SaveMobsiIndexScope::~SaveMobsiIndexScope() noexcept {
     owner.activeSaveMobsiIndex = nullptr;
   }
 
-uint32_t WorldObjects::itmId(const void* ptr) const {
-  if(ptr == nullptr)
+void WorldObjects::SaveItemRecordIndex::invalidate() noexcept {
+#if INTPTR_MAX == INT64_MAX
+  static_assert(sizeof(Entry) == 16);
+#if !defined(_MSC_VER) || !defined(_DEBUG)
+  static_assert(sizeof(SaveItemRecordIndex) <= 48);
+#endif
+#endif
+  built     = false;
+  entries.clear();
+  mask      = 0;
+  builtSize = 0;
+  }
+
+void WorldObjects::SaveItemRecordIndex::build(const WorldObjects& wo) {
+  const bool probed = (wo.itmIdProbe != nullptr);
+  const auto t0     = probed ? std::chrono::steady_clock::now()
+                             : std::chrono::steady_clock::time_point{};
+
+  const size_t n = wo.itemArr.size();
+  assert(n < size_t(std::numeric_limits<uint32_t>::max()));
+
+  const size_t cap = nextSaveItemRecordIndexCap(n);
+  mask = cap - 1;
+  entries.assign(cap, Entry{});
+
+  auto insertPtr = [&](const void* p, uint32_t slot) {
+    if(p == nullptr)
+      return;
+    size_t pos = static_cast<size_t>(hashMobsiPtr(p)) & mask;
+    while(entries[pos].ptr != nullptr) {
+      if(entries[pos].ptr == p)
+        return;
+      pos = (pos + 1) & mask;
+      }
+    entries[pos] = Entry{p, slot};
+    };
+
+  const auto* arr = wo.itemArr.data();
+  for(size_t i = 0; i < n; ++i) {
+    if(arr[i] == nullptr)
+      continue;
+    const uint32_t slot = static_cast<uint32_t>(i);
+    insertPtr(arr[i].get(), slot);
+    insertPtr(&arr[i]->handle(), slot);
+    }
+  builtSize = n;
+  built     = true;
+
+  if(probed) {
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    ++wo.itmIdProbe->indexBuilds;
+    if(ns > 0)
+      wo.itmIdProbe->indexBuildNs += static_cast<uint64_t>(ns);
+    wo.itmIdProbe->indexBytes = std::max(
+        wo.itmIdProbe->indexBytes,
+        static_cast<uint64_t>(entries.capacity() * sizeof(Entry)));
+    wo.itmIdProbe->indexCapacity = std::max(
+        wo.itmIdProbe->indexCapacity,
+        static_cast<uint64_t>(entries.size()));
+    }
+  }
+
+uint32_t WorldObjects::SaveItemRecordIndex::lookup(const WorldObjects& wo, const void* ptr) {
+  const size_t n  = wo.itemArr.size();
+  const auto* arr = wo.itemArr.data();
+  if(n <= SmallSaveThreshold) {
+    for(size_t i = 0; i < n; ++i)
+      if(arr[i].get() == ptr || &arr[i]->handle() == ptr)
+        return static_cast<uint32_t>(i);
     return uint32_t(-1);
-  for(size_t i = 0; i < itemArr.size(); ++i)
-    if(&itemArr[i]->handle() == ptr)
-      return static_cast<uint32_t>(i);
-  return uint32_t(-1);
+    }
+  if(!built || builtSize != n)
+    build(wo);
+  size_t pos = static_cast<size_t>(hashMobsiPtr(ptr)) & mask;
+  for(;;) {
+    const Entry& e = entries[pos];
+    if(e.ptr == nullptr)
+      return uint32_t(-1);
+    if(e.ptr == ptr)
+      return e.slot;
+    pos = (pos + 1) & mask;
+    }
+  }
+
+uint32_t WorldObjects::SaveItemRecordIndex::lookupProbed(const WorldObjects& wo, const void* ptr, uint64_t& visited) {
+  const size_t n  = wo.itemArr.size();
+  const auto* arr = wo.itemArr.data();
+  if(n <= SmallSaveThreshold) {
+    for(size_t i = 0; i < n; ++i) {
+      ++visited;
+      if(arr[i].get() == ptr || &arr[i]->handle() == ptr)
+        return static_cast<uint32_t>(i);
+      }
+    return uint32_t(-1);
+    }
+  if(!built || builtSize != n)
+    build(wo);
+  size_t pos = static_cast<size_t>(hashMobsiPtr(ptr)) & mask;
+  for(;;) {
+    ++visited;
+    const Entry& e = entries[pos];
+    if(e.ptr == nullptr)
+      return uint32_t(-1);
+    if(e.ptr == ptr)
+      return e.slot;
+    pos = (pos + 1) & mask;
+    }
+  }
+
+void WorldObjects::invalidateSaveItemRecordIndex() const noexcept {
+  if(activeSaveItemRecordIndex != nullptr)
+    activeSaveItemRecordIndex->invalidate();
+  }
+
+WorldObjects::SaveItemRecordIndexScope::SaveItemRecordIndexScope(const WorldObjects& wo) noexcept
+  : owner(wo) {
+  if(owner.activeSaveItemRecordIndex == nullptr && !owner.saveItemRecordIndexBypass) {
+    owner.activeSaveItemRecordIndex = &storage;
+    owns = true;
+    }
+  }
+
+WorldObjects::SaveItemRecordIndexScope::~SaveItemRecordIndexScope() noexcept {
+  if(owns && owner.activeSaveItemRecordIndex == &storage)
+    owner.activeSaveItemRecordIndex = nullptr;
+  }
+
+uint32_t WorldObjects::itmId(const Item* ptr) const {
+  if(itmIdProbe == nullptr) [[likely]] {
+    if(ptr == nullptr)
+      return uint32_t(-1);
+    const uint32_t idx = ptr->itemArrIdx;
+    if(idx != uint32_t(-1) && size_t(idx) < itemArr.size() && itemArr[idx].get() == ptr)
+      return idx;
+    return uint32_t(-1);
+    }
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ++itmIdProbe->calls;
+  uint32_t ret = uint32_t(-1);
+  if(ptr != nullptr) {
+    ++itmIdProbe->visited;
+    const uint32_t idx = ptr->itemArrIdx;
+    if(idx != uint32_t(-1) && size_t(idx) < itemArr.size() && itemArr[idx].get() == ptr)
+      ret = idx;
+    }
+  if(itmIdProbe->recordedIds != nullptr)
+    itmIdProbe->recordedIds->push_back(ret);
+  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now() - t0).count();
+  if(ns > 0)
+    itmIdProbe->elapsedNs += static_cast<uint64_t>(ns);
+  return ret;
+  }
+
+uint32_t WorldObjects::itmId(std::nullptr_t) const {
+  return itmId(static_cast<const void*>(nullptr));
+  }
+
+uint32_t WorldObjects::itmId(const void* ptr) const {
+  if(itmIdProbe == nullptr) {
+    if(ptr == nullptr && !saveItemRecordIndexBypass) [[likely]]
+      return uint32_t(-1);
+    if(activeSaveItemRecordIndex != nullptr && !saveItemRecordIndexBypass)
+      return activeSaveItemRecordIndex->lookup(*this, ptr);
+    const size_t n = itemArr.size();
+    for(size_t i = 0; i < n; ++i)
+      if(itemArr[i].get() == ptr || &itemArr[i]->handle() == ptr)
+        return static_cast<uint32_t>(i);
+    return uint32_t(-1);
+    }
+
+  const auto t0 = std::chrono::steady_clock::now();
+  ++itmIdProbe->calls;
+  uint32_t ret = uint32_t(-1);
+  if(ptr == nullptr) {
+    const bool bypassNull = saveItemRecordIndexBypass || itmIdProbe->bypassNullFastPath;
+    if(bypassNull) {
+      const size_t n   = itemArr.size();
+      uint64_t visited = 0;
+      for(size_t i = 0; i < n; ++i) {
+        ++visited;
+        if(itemArr[i].get() == ptr || &itemArr[i]->handle() == ptr) {
+          ret = static_cast<uint32_t>(i);
+          break;
+          }
+        }
+      itmIdProbe->visited += visited;
+      }
+    } else {
+    uint64_t visited = 0;
+    if(activeSaveItemRecordIndex != nullptr && !saveItemRecordIndexBypass) {
+      ret = activeSaveItemRecordIndex->lookupProbed(*this, ptr, visited);
+      } else {
+      const size_t n = itemArr.size();
+      for(size_t i = 0; i < n; ++i) {
+        ++visited;
+        if(itemArr[i].get() == ptr || &itemArr[i]->handle() == ptr) {
+          ret = static_cast<uint32_t>(i);
+          break;
+          }
+        }
+      }
+    itmIdProbe->visited += visited;
+    }
+  if(itmIdProbe->recordedIds != nullptr)
+    itmIdProbe->recordedIds->push_back(ret);
+  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now() - t0).count();
+  if(ns > 0)
+    itmIdProbe->elapsedNs += static_cast<uint64_t>(ns);
+  return ret;
   }
 
 uint32_t WorldObjects::mobsiId(const void* ptr) const {

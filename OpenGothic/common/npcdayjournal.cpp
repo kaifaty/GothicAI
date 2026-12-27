@@ -584,7 +584,7 @@ void NpcDayJournal::arrived(const Npc& npc) {
     targetKey=target!=j.entries.end() ? target->second.key : symbolName(w,size_t(goal.npc->instanceSymbol()));
     }
   else if(goal.kind=="item" && head!=nullptr && head->act==AI_GotoItem && head->item!=nullptr)
-    targetId=w.itmId(&head->item->handle());
+    targetId=w.itmId(head->item);
   std::fprintf(j.arrivals,"%.4f,%s,%llu,%llu,%.4f,%d,%s,%s,%lld,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s,%s,%u,%s\n",
                relativeMinutes(j,gameMs),entry->second.key.c_str(),(unsigned long long)tick,
                (unsigned long long)(observed ? movement->second.tick : tick),

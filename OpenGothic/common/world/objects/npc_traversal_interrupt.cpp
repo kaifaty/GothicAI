@@ -106,8 +106,8 @@ bool Npc::isInParkourTraversal() const {
 bool Npc::startTraversalXsomaClip(const char* clipName) {
   if(clipName == nullptr || clipName[0] == '\0')
     return false;
-  auto* xp = visual.xsomaPose();
-  if(xp == nullptr || !xp->isBound())
+  const Skeleton* xsomaSkel = visual.xsomaSkeleton();
+  if(xsomaSkel == nullptr)
     return false;
 
   if(!traversalXsoma)
@@ -118,12 +118,12 @@ bool Npc::startTraversalXsomaClip(const char* clipName) {
 
   if(st.bank == nullptr) {
     const auto* bank = acquireTraversalBank();
-    if(bank == nullptr || !bank->isLoaded() || xp->skeleton() == nullptr) {
+    if(bank == nullptr || !bank->isLoaded()) {
       st.bankUnavailable = true;
       return false;
       }
     const uint64_t bid = bank->cacheId();
-    auto map = bank->bindSkeletonShared(*xp->skeleton());
+    auto map = bank->bindSkeletonShared(*xsomaSkel);
     if(!map || !map->valid || !bank->isLoaded() || bank->cacheId() != bid) {
       st.bankUnavailable = true;
       return false;
@@ -141,6 +141,10 @@ bool Npc::startTraversalXsomaClip(const char* clipName) {
 
   const int32_t ci = st.bank->findClipByName(clipName);
   if(ci < 0)
+    return false;
+
+  auto* xp = visual.ensureXsomaPose();
+  if(xp == nullptr)
     return false;
 
   const uint64_t nowTick = owner.tickCount();

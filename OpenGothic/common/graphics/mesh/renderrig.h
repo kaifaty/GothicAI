@@ -229,9 +229,12 @@ class RenderRig final {
       size_t             parent = None;  // rig node; None - under the source's root node
       size_t             source = None;  // source node of the turn; None - rigid behind the parent
       Tempest::Matrix4x4 local;          // bind pose under the parent's
+      Tempest::Vec3      localPos;       // IkMath::position(local)
       IkMath::Mat3       turn = {};      // R_source_bind^T * align * R_bind: R = R_source(t) * turn
-      IkMath::Mat3       bindRotT = {};  // R_bind^T for GPU dual-quaternion delta rotation
+      IkMath::Mat3       turnT = {};     // transpose(turn) for syncSourceFromRig / solveArm
+      IkMath::Mat3       bindRotT = {};  // R_bind^T fallback for GPU DQS when bind frame is reflected
       Role               role = Role::Plain;
+      uint8_t            shareIdx = 0;   // index into Fingers::shares for precomputed phalanx turn
       size_t             part = 0;       // the leg, the fingers or the twist
       float              share = 0;      // of the finger's bend
       size_t             shoulder = None; // the clavicle's rhythm
@@ -253,8 +256,9 @@ class RenderRig final {
       float         under = 0;           // heel: our ball's height against the source foot node's, bind pose, cm
       };
     struct Fingers final {
-      size_t        hand = None, finger = None;
-      IkMath::Mat3  bind = {};           // R_finger_bind^T * R_hand_bind
+      size_t             hand = None, finger = None;
+      IkMath::Mat3       bind = {};      // R_finger_bind^T * R_hand_bind
+      std::vector<float> shares;         // per-phalanx share weights (cached per-hand in solve())
       };
     struct Socket final {
       std::string        name;
@@ -263,15 +267,15 @@ class RenderRig final {
       };
     struct Twist final {
       size_t        bone = None, parent = None, of = None, against = None;
-      IkMath::Mat3  bindRel = {};        // R_against_bind^T * R_of_bind
+      IkMath::Mat3  bindRelT = {};       // transpose(R_against_bind^T * R_of_bind)
       Tempest::Vec3 axisAgainst;         // the axis in the frame of `against`, bind pose
       Tempest::Vec3 axisParent;          // the same axis in the parent's frame
       float         share = 0;
       };
     struct Shoulder final {
       size_t        clavicle = None, arm = None, chest = None;
-      Tempest::Vec3 clavAxis, armAxis, chestDown;  // in the bones' own frames, bind pose
-      float         share = 0, from = 0, max = 0;  // radians for from and max
+      Tempest::Vec3 clavAxis, armSourceAxis, chestDown;  // in the bones' own frames, bind pose
+      float         share = 0, from = 0, cosFrom = 1.f, max = 0;  // radians for from and max
       };
     struct Arm final {
       size_t        upper = None, lower = None, hand = None, sourceHand = None;
@@ -300,7 +304,7 @@ class RenderRig final {
     void               solveLeg(const Leg& leg, const Tempest::Matrix4x4* source, Tempest::Matrix4x4* out,
                                 float carry, const Pivot* pivot) const;
     Pivot              pivot(const Leg& leg, const Tempest::Matrix4x4* source, float lowBall, float scale,
-                             float plant) const;
+                             float plant, float cachedFootLow) const;
     float              footLow(const Leg& leg, const Tempest::Matrix4x4* source, float scale) const;
     float              kneeLift(const Tempest::Matrix4x4* source, float* carry, Pivot* pivots) const;
     float              heelLift(const Tempest::Matrix4x4* source, float* carry, Pivot* pivots, Gait* gait, float dt) const;
@@ -308,13 +312,15 @@ class RenderRig final {
                                 const Hands& hands) const;
     IkMath::Mat3       rhythm(const Shoulder& s, const Tempest::Matrix4x4& clavicle, const Tempest::Matrix4x4* source,
                               const Tempest::Matrix4x4* out) const;
-    void               solveTwist(const Twist& t, Tempest::Matrix4x4* out) const;
 
     std::string               rigName;
     std::unique_ptr<Skeleton> own;
     std::vector<std::string>  sourceNames;
     std::vector<Bone>         bone;
+    std::vector<IkMath::Quat> bindQuatInv; // contiguous 16B/bone bind inverse rotations for DQS encoding
+    bool                      bindQuatValid = true;
     std::vector<size_t>       order;       // parents first
+    std::vector<size_t>       mainOrder;   // order filtered for solve()'s main pass (no legs/arms children, twists, afterArms)
     size_t                    sourceRoot   = None;
     size_t                    sourceNeeded = 0;
     size_t                    rootBone     = None, rootSource = None;

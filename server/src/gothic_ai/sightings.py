@@ -446,8 +446,12 @@ class Sightings:
     def mind(self, npc: str) -> Mind:
         """What the npc saw, read from the save branch the first time."""
         npc = npc.upper()
-        mind = self._minds.get(npc)
-        if mind is None:
+        mind = next(
+            (self._minds[name] for name in self.memory.identities.names(npc) if name in self._minds), None
+        )
+        if mind is not None:
+            self._minds[npc] = mind  # one person under several script names has one mind
+        else:
             latest: dict[str, Sighting] = {}
             sounds: list[Heard] = []
             for raw in self.memory.seen(self.branch, npc) if self.branch is not None else []:

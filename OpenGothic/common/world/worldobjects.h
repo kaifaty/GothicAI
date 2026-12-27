@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cstddef>
+#include <string>
 #include <vector>
 #include <memory>
 #include <map>
@@ -41,6 +43,7 @@ class PlacedObject;
 class StaticObj;
 class Interactive;
 class World;
+class SaveArchive;
 class Serialize;
 class TriggerEvent;
 class SceneComponents;
@@ -53,10 +56,12 @@ struct WorldNpcIdContract;
 struct WorldDeadNpcsContract;
 struct WorldNpcCellsContract;
 struct WorldMobsiIdContract;
+struct WorldItmIdContract;
 struct WorldMobStateContract;
 struct WorldItemRemovedContract;
 struct WorldPlacedItemsLoadContract;
 struct WorldTakeItemContract;
+struct InteractiveLoadContract;
 
 class WorldObjects final {
   public:
@@ -163,8 +168,10 @@ class WorldObjects final {
     const std::vector<Npc*>& npcNearList() const { return npcNear; }
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
+    void           onItemPhysicsEnabled(Item& item);
     void           onItemPhysicsDisabled(Item& item);
     void           onPlacedItemMoved(Item& item);
+    void           invalidateSaveItemRecordIndex() const noexcept;
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
     uint64_t       itemsVersion() const { return items.version(); }
@@ -210,6 +217,45 @@ class WorldObjects final {
         SaveMobsiIndex      storage;
         bool                owns = false;
       };
+
+  private:
+    struct SaveItemRecordIndex final {
+      static constexpr size_t SmallSaveThreshold = 64;
+      struct Entry final {
+        const void* ptr  = nullptr;
+        uint32_t    slot = 0;
+        };
+
+      std::vector<Entry> entries;
+      size_t             mask      = 0;
+      size_t             builtSize = 0;
+      bool               built     = false;
+
+      void     invalidate() noexcept;
+      void     build(const WorldObjects& wo);
+      uint32_t lookup(const WorldObjects& wo, const void* ptr);
+      uint32_t lookupProbed(const WorldObjects& wo, const void* ptr, uint64_t& visited);
+      };
+
+  public:
+    class SaveItemRecordIndexScope final {
+      public:
+        static constexpr size_t SmallSaveThreshold = SaveItemRecordIndex::SmallSaveThreshold;
+
+        explicit SaveItemRecordIndexScope(const WorldObjects& wo) noexcept;
+        ~SaveItemRecordIndexScope() noexcept;
+
+        SaveItemRecordIndexScope(const WorldObjects&&) = delete;
+        SaveItemRecordIndexScope(const SaveItemRecordIndexScope&) = delete;
+        SaveItemRecordIndexScope& operator=(const SaveItemRecordIndexScope&) = delete;
+        SaveItemRecordIndexScope(SaveItemRecordIndexScope&&) = delete;
+        SaveItemRecordIndexScope& operator=(SaveItemRecordIndexScope&&) = delete;
+
+      private:
+        const WorldObjects& owner;
+        SaveItemRecordIndex storage;
+        bool                owns = false;
+      };
     Npc*           findNpcByEntityId(modkit::EntityId id) const;
     Interactive*   findInteractiveByEntityId(modkit::EntityId id) const;
     Item*          findItemByEntityId(modkit::EntityId id) const;
@@ -222,7 +268,9 @@ class WorldObjects final {
 
     size_t         itmCount()    const { return itemArr.size(); }
     Item&          itm(size_t i)       { return *itemArr[i];    }
+    uint32_t       itmId(const Item* ptr) const;
     uint32_t       itmId(const void* ptr) const;
+    uint32_t       itmId(std::nullptr_t) const;
 
     size_t         mobsiCount()    const { return interactiveObj.size();        }
     Interactive&   mobsi(size_t i)       { return *interactiveObj[i]; }
@@ -260,6 +308,7 @@ class WorldObjects final {
     bool           hasActiveProjectileFrom(const Npc& npc) const;
 
     void           addInteractive(Interactive*         obj);
+    void           removeInteractive(Interactive*      obj);
     void           addStatic     (StaticObj*           obj);
     void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup);
     void           invalidateVobIndex();
@@ -300,6 +349,10 @@ class WorldObjects final {
     void                      syncModBindings();
     void                      refreshAiStateStatus();
     void                      syncModBindingsIfNeeded();
+
+    // Placement keys of the interactive objects in a `worlds/<world>/entity-ids` entry. A world loads only with the
+    // same ones in the same order.
+    static std::vector<std::string> savedInteractives(SaveArchive& archive, const std::string& entry);
 
   private:
     friend class World;
@@ -774,10 +827,12 @@ class WorldObjects final {
     friend struct WorldNpcIdContract;
     friend struct WorldDeadNpcsContract;
     friend struct WorldMobsiIdContract;
+    friend struct WorldItmIdContract;
     friend struct WorldMobStateContract;
     friend struct WorldItemRemovedContract;
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
+    friend struct InteractiveLoadContract;
     void           saveItemPhysics(Serialize& fout) const;
     void           loadItemPhysics(Serialize& fin);
     void           savePlacedItems(Serialize& fout) const;
@@ -840,6 +895,46 @@ class WorldObjects final {
     void                               rebuildMobStateIndex();
 
     std::vector<Interactive*>          interactiveObj;
+    struct ChestPlacementIndex final {
+      struct Bucket final {
+        Interactive* rep   = nullptr;
+        uint32_t     count = 0;
+        };
+
+      std::unordered_map<std::string, Bucket, MobStateIndex::TransparentHash, std::equal_to<>> byPlacement;
+      size_t indexedCount = 0;
+      bool   dirty        = false;
+
+      void clear() noexcept;
+      void onAdd(Interactive* obj);
+      void rebuild(const std::vector<Interactive*>& mobs);
+      };
+    ChestPlacementIndex                chestPlacementIndex;
+    struct InteractivesByTagIndex final {
+      static constexpr size_t SmallThreshold = 64;
+      struct Bucket final {
+        Interactive* rep   = nullptr;
+        uint32_t     count = 0;
+        };
+
+      std::unordered_map<std::string, Bucket, MobStateIndex::TransparentHash, std::equal_to<>> byTag;
+      size_t indexedCount = 0;
+      bool   dirty        = true;
+
+      void clear() noexcept;
+      void invalidate() noexcept { dirty = true; }
+      void onAdd(Interactive* obj);
+      void onRemove(Interactive* obj, const std::vector<Interactive*>& mobs);
+      void rebuild(const std::vector<Interactive*>& mobs);
+      };
+    InteractivesByTagIndex             interactivesByTag;
+    struct HasItemsProbe final {
+      uint64_t calls       = 0;
+      uint64_t visited     = 0;
+      uint64_t indexBuilds = 0;
+      };
+    HasItemsProbe*                     hasItemsProbe       = nullptr;
+    bool                               hasItemsIndexBypass = false;
     InteractionIndex                   interactions;
     void nearbyInteractions(const Tempest::Vec3& p,float radius,const std::function<void(Interactive&)>& visit);
     std::mutex                         interactiveWakeLock;
@@ -1200,6 +1295,20 @@ class WorldObjects final {
     mutable MobsiIdProbe*              mobsiIdProbe         = nullptr;
     mutable SaveMobsiIndex*            activeSaveMobsiIndex = nullptr;
     mutable bool                       saveMobsiIndexBypass = false;
+    struct ItmIdProbe final {
+      uint64_t               calls              = 0;
+      uint64_t               visited            = 0;
+      uint64_t               elapsedNs          = 0;
+      uint64_t               indexBuilds        = 0;
+      uint64_t               indexBuildNs       = 0;
+      uint64_t               indexBytes         = 0;
+      uint64_t               indexCapacity      = 0;
+      bool                   bypassNullFastPath = false;
+      std::vector<uint32_t>* recordedIds        = nullptr;
+      };
+    mutable ItmIdProbe*                itmIdProbe                = nullptr;
+    mutable SaveItemRecordIndex*       activeSaveItemRecordIndex = nullptr;
+    mutable bool                       saveItemRecordIndexBypass = false;
     struct PlacedItemsLoadProbe final {
       uint64_t searchSteps   = 0; // linear scan visits (bypassed) or buildSteps + lookupSteps (indexed)
       uint64_t buildSteps    = 0; // placedItems elements inserted / probed during build

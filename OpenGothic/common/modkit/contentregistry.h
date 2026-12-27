@@ -1,6 +1,7 @@
 #pragma once
 
 #include "itemprops.h"
+#include "manifest.h"
 #include "modnarrative.h"
 #include "modreload.h"
 #include "modui_screens.h"
@@ -17,39 +18,9 @@
 #include <unordered_set>
 #include <vector>
 
+struct InteractiveLoadContract;
+
 namespace modkit {
-
-enum class ModKind : uint8_t {
-  Mod  = 0,
-  Game = 1,
-  };
-
-struct GameEntryConfig final {
-  std::string title;
-  std::string entryWorld;
-  std::string startWaypoint;
-  std::string playerArchetype = "PC_HERO";
-  std::string rulesFile;
-  std::string aiPack;
-  };
-
-struct ModManifest final {
-  std::string                    id;
-  std::string                    version;
-  std::string                    title;
-  ModKind                        kind = ModKind::Mod;
-  std::optional<GameEntryConfig> game;
-  std::string                    sdkApi;
-  uint32_t                       stateSchema = 1;
-  std::vector<std::string>       dependencies;
-  std::vector<std::string>       loadAfter;
-  std::vector<std::string>       conflicts;
-  std::vector<std::string>       permissions;
-  std::vector<std::string>       dataFiles;
-  std::vector<std::string>       uiFiles;
-  std::vector<std::string>       patchFiles;
-  std::vector<std::string>       scripts;
-  };
 
 struct ItemArchetype final {
   std::string                      id;        // canonical "namespace:name"
@@ -201,6 +172,8 @@ class ContentRegistry final {
     std::vector<const ItemArchetype*> mapPresetItems() const;
     bool isItemDisabled(uint32_t runtimeId) const;
     bool isItemDisabled(std::string_view idOrSymbol) const;
+    bool hasRemovedItems() const noexcept { return !removedItemIds.empty() || hasRemovedItemPatch; }
+    bool hasDisabledItems() const noexcept { return frozen ? frozenHasDisabledItem : !itemsById.empty(); }
 
     const RecipeDef* findRecipe(std::string_view canonicalId) const;
     std::vector<const RecipeDef*> recipesForStation(std::string_view stationScheme) const;
@@ -222,6 +195,9 @@ class ContentRegistry final {
     const NpcArchetypeDef* findNpcByRuntimeId(uint32_t runtimeId) const;
     const NpcArchetypeDef* findNpcBySymbolOrId(std::string_view idOrSymbol) const;
     std::optional<uint32_t> runtimeIdOfNpc(std::string_view canonicalId) const;
+    // The name the AI server knows this resident by (its memory key): `ai_persona` while one archetype has it,
+    // the archetype id once several share the card, so that they never share memories. The view lives in `def`.
+    std::string_view       npcAiKey(const NpcArchetypeDef& def) const;
     const MobDef*          findMob(std::string_view canonicalId) const;
     const SpellDef*        findSpell(std::string_view canonicalId) const;
     const SpellDef*        findSpellByRuntimeId(int32_t runtimeId) const;
@@ -243,6 +219,10 @@ class ContentRegistry final {
     const TrophyDef*                 findTrophy(std::string_view canonicalId) const;
     std::vector<const TrophyDef*>    trophiesForTarget(std::string_view targetOrSpecies) const;
     const PlacementDef*              findPlacement(std::string_view canonicalId) const;
+    const PlacementDef*              findMobPlacement(std::string_view worldName,
+                                                      std::string_view placementKey,
+                                                      std::string_view vobName,
+                                                      float x, float y, float z) const;
     std::vector<const PlacementDef*> placementsForWorld(std::string_view worldIdOrName) const;
     const RoutineDef*                findRoutine(std::string_view canonicalId) const;
     std::vector<const RoutineDef*>   routinesForNpc(std::string_view npcIdOrSymbol) const;
@@ -301,6 +281,9 @@ class ContentRegistry final {
 
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
+    bool                                      isFieldPatched(std::string_view domain,
+                                                             std::string_view targetId,
+                                                             std::string_view field) const;
 
     // Until reset, every registered world, item, NPC and spell is also written to `sink`.
     void setDefinitionSink(std::vector<ReloadDefinition>* sink) noexcept { definitionSink = sink; }
@@ -333,6 +316,8 @@ class ContentRegistry final {
                         std::string& error) const;
 
   private:
+    friend struct ::InteractiveLoadContract;
+
     struct TransparentStringHash final {
       using is_transparent = void;
       size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
@@ -379,7 +364,8 @@ class ContentRegistry final {
 
     std::map<std::string, ItemArchetype,   std::less<>> itemsById;
     std::unordered_map<uint32_t, const ItemArchetype*>  itemByRuntime;
-    std::unordered_set<std::string>                     removedItemIds;
+    std::unordered_set<std::string, TransparentStringHash, std::equal_to<>> removedItemIds;
+    bool                                                                    hasRemovedItemPatch = false;
     std::map<std::string, RecipeDef,       std::less<>> recipesById;
     std::map<std::string, QuestDef,        std::less<>> questsById;
     std::map<std::string, DialogDef,       std::less<>> dialogsById;
@@ -423,6 +409,13 @@ class ContentRegistry final {
 
     // Immutable post-freeze query indices (populated in freeze(), cleared in clear()).
     template<typename T>
+    using FrozenLookupMap = std::unordered_map<std::string, const T*, TransparentStringHash, std::equal_to<>>;
+    FrozenLookupMap<ItemArchetype>    frozenItemByLowerKey;
+    FrozenLookupMap<NpcArchetypeDef>  frozenNpcByLowerKey;
+    FrozenLookupMap<SpellDef>         frozenSpellByLowerKey;
+    bool                              frozenHasDisabledItem = false;
+
+    template<typename T>
     using FrozenIndex = std::unordered_map<std::string, std::vector<const T*>, TransparentStringHash, std::equal_to<>>;
     FrozenIndex<ItemArchetype>        frozenHotkeyItems;
     std::vector<const ItemArchetype*> frozenMapPresetItems;
@@ -431,8 +424,25 @@ class ContentRegistry final {
     FrozenIndex<TriggerDef>           frozenTriggersByHandler;
     FrozenIndex<TradeDef>             frozenTradesByTrader;
     FrozenIndex<TrophyDef>            frozenTrophiesByTarget;
+    FrozenIndex<NpcArchetypeDef>      frozenNpcsByPersona;
     FrozenIndex<PlacementDef>         frozenPlacementsByWorld;
     FrozenIndex<RoutineDef>           frozenRoutinesByNpc;
+
+    struct MobPosFallbackEntry final {
+      const PlacementDef* def = nullptr;
+      float               x   = 0.f;
+      float               y   = 0.f;
+      float               z   = 0.f;
+      };
+    struct MobPlacementWorldBucket final {
+      FrozenIndex<PlacementDef>        byLocalId;
+      FrozenIndex<PlacementDef>        byArchetype;
+      std::vector<MobPosFallbackEntry> posFallback;
+      };
+    FrozenIndex<PlacementDef> frozenMobPlacementsByKey;
+    std::unordered_map<std::string, MobPlacementWorldBucket, TransparentStringHash, std::equal_to<>>
+                              frozenMobPlacementsByWorld;
+    MobPlacementWorldBucket   frozenMobPlacementsAnyWorld;
   };
 
 namespace detail {

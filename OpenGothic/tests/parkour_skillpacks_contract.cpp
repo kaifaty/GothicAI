@@ -752,6 +752,251 @@ void testHeadlessJoltTableMantle(const std::filesystem::path& dir) {
               triggered ? 1 : 0, double(peakZ), double(endObs.rootPos.x), double(endObs.rootPos.y), double(endObs.rootPos.z));
   }
 
+void testHeadlessJolt17PartHumanoidAndCollisionFilter(const std::filesystem::path& dir) {
+  using namespace Parkour;
+  JPH::RegisterDefaultAllocator();
+  JPH::Factory::sInstance = new JPH::Factory();
+  JPH::RegisterTypes();
+
+  size_t drivenMotors = 0;
+  float standZ = 0.f;
+
+  {
+    JPH::TempAllocatorImpl tempAlloc(10 * 1024 * 1024);
+    JPH::JobSystemSingleThreaded jobSys(JPH::cMaxPhysicsJobs);
+    BPLayerInterfaceImpl bpIface;
+    ObjVsBPFilter objVsBp;
+    ObjPairFilter objPair;
+
+    JPH::PhysicsSystem phys;
+    phys.Init(1024, 0, 1024, 1024, bpIface, objVsBp, objPair);
+    JPH::PhysicsSettings ps = phys.GetPhysicsSettings();
+    ps.mNumVelocitySteps = 24;
+    ps.mNumPositionSteps = 12;
+    phys.SetPhysicsSettings(ps);
+    phys.SetGravity(JPH::Vec3(0.f, -9.81f, 0.f));
+
+    auto& bi = phys.GetBodyInterface();
+    JPH::BodyCreationSettings floorCfg(new JPH::BoxShape(JPH::Vec3(20.f, 0.5f, 20.f)),
+                                       JPH::RVec3(0.f, -0.5f, 0.f), JPH::Quat::sIdentity(),
+                                       JPH::EMotionType::Static, TestLayers::NonMoving);
+    floorCfg.mFriction = 1.0f;
+    const JPH::BodyID floorId = bi.CreateAndAddBody(floorCfg, JPH::EActivation::DontActivate);
+    require(!floorId.IsInvalid(), "created static floor body for 17-part humanoid");
+
+    // Canonical 17-part humanoid matching RagdollRig (Active Ragdoll v2):
+    // 136 distinct intra-ragdoll pairs => GroupFilterTable(17) allocates exact 17-byte mTable (zero padding bits).
+    constexpr size_t PartCount17 = 17;
+    struct PartSpec {
+      BoneRole role; int parent;
+      JPH::Vec3 pos; JPH::Vec3 pivot;
+      float halfH; float rad; float mass; bool isFoot;
+      };
+    const PartSpec specs[PartCount17] = {
+      {BoneRole::Pelvis,        -1, { 0.00f,  0.88f,  0.00f}, { 0.00f, 0.88f,  0.00f}, 0.07f,  0.09f,  10.500f, false},
+      {BoneRole::Spine,          0, { 0.00f,  1.03f,  0.00f}, { 0.00f, 0.96f,  0.00f}, 0.06f,  0.10f,  10.125f, false},
+      {BoneRole::Chest,          1, { 0.00f,  1.23f,  0.00f}, { 0.00f, 1.12f,  0.00f}, 0.08f,  0.11f,  14.250f, false},
+      {BoneRole::Neck,           2, { 0.00f,  1.37f,  0.00f}, { 0.00f, 1.34f,  0.00f}, 0.03f,  0.05f,   1.875f, false},
+      {BoneRole::Head,           3, { 0.00f,  1.51f,  0.00f}, { 0.00f, 1.41f,  0.00f}, 0.06f,  0.095f,  4.650f, false},
+      {BoneRole::RightUpperArm,  2, { 0.183f, 1.23f, -0.024f},{ 0.183f,1.36f, -0.024f},0.10f,  0.045f,  2.250f, false},
+      {BoneRole::RightLowerArm,  5, { 0.183f, 0.96f, -0.024f},{ 0.183f,1.085f,-0.024f},0.08f,  0.04f,   1.350f, false},
+      {BoneRole::RightHand,      6, { 0.183f, 0.82f, -0.024f},{ 0.183f,0.826f,-0.024f},0.02f,  0.04f,   0.750f, false},
+      {BoneRole::LeftUpperArm,   2, {-0.183f, 1.23f, -0.024f},{-0.183f,1.36f, -0.024f},0.10f,  0.045f,  2.250f, false},
+      {BoneRole::LeftLowerArm,   8, {-0.183f, 0.96f, -0.024f},{-0.183f,1.085f,-0.024f},0.08f,  0.04f,   1.350f, false},
+      {BoneRole::LeftHand,       9, {-0.183f, 0.82f, -0.024f},{-0.183f,0.826f,-0.024f},0.02f,  0.04f,   0.750f, false},
+      {BoneRole::RightThigh,     0, { 0.085f, 0.68f,  0.00f}, { 0.085f,0.88f,  0.00f}, 0.16f,  0.055f,  7.875f, false},
+      {BoneRole::RightCalf,     11, { 0.085f, 0.27f,  0.00f}, { 0.085f,0.458f, 0.00f}, 0.16f,  0.05f,   3.450f, false},
+      {BoneRole::RightFoot,     12, { 0.085f, 0.0275f,0.045f},{ 0.085f,0.049f, 0.00f}, 0.0275f,0.045f,  1.125f, true},
+      {BoneRole::LeftThigh,      0, {-0.085f, 0.68f,  0.00f}, {-0.085f,0.88f,  0.00f}, 0.16f,  0.055f,  7.875f, false},
+      {BoneRole::LeftCalf,      14, {-0.085f, 0.27f,  0.00f}, {-0.085f,0.458f, 0.00f}, 0.16f,  0.05f,   3.450f, false},
+      {BoneRole::LeftFoot,      15, {-0.085f, 0.0275f,0.045f},{-0.085f,0.049f, 0.00f}, 0.0275f,0.045f,  1.125f, true},
+      };
+
+    JPH::Ref<JPH::Skeleton> skel = new JPH::Skeleton();
+    JPH::Ref<JPH::RagdollSettings> rcfg = new JPH::RagdollSettings();
+    rcfg->mSkeleton = skel;
+    rcfg->mParts.resize(PartCount17);
+
+    std::vector<BoneRole> roles(PartCount17);
+    std::vector<JPH::Quat> bindRots(PartCount17, JPH::Quat::sIdentity());
+    std::vector<JPH::Quat> spawnRots(PartCount17, JPH::Quat::sIdentity());
+    spawnRots[5] = spawnRots[6] = spawnRots[7]  = policyToJoltQuat({std::cos(0.675f), std::sin(0.675f), 0.f, 0.f});
+    spawnRots[8] = spawnRots[9] = spawnRots[10] = policyToJoltQuat({std::cos(-0.675f), std::sin(-0.675f), 0.f, 0.f});
+
+    for(size_t i = 0; i < PartCount17; ++i) {
+      skel->AddJoint(std::string(SkeletonProfile::roleName(specs[i].role)), specs[i].parent);
+      roles[i] = specs[i].role;
+
+      auto& part = rcfg->mParts[i];
+      if(specs[i].isFoot)
+        part.SetShape(new JPH::BoxShape(JPH::Vec3(0.045f, 0.0275f, 0.0885f)));
+      else
+        part.SetShape(new JPH::CapsuleShape(specs[i].halfH, specs[i].rad));
+      part.mPosition = JPH::RVec3(specs[i].pos);
+      part.mRotation = spawnRots[i];
+      part.mFriction = 1.0f;
+      part.mMotionType = JPH::EMotionType::Dynamic;
+      part.mObjectLayer = TestLayers::Moving;
+      part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+      part.mMassPropertiesOverride.mMass = specs[i].mass;
+
+      if(specs[i].parent >= 0) {
+        auto* j = new JPH::SwingTwistConstraintSettings();
+        j->mPosition1 = j->mPosition2 = JPH::RVec3(specs[i].pivot);
+        j->mTwistAxis1 = j->mTwistAxis2 = JPH::Vec3::sAxisY();
+        j->mPlaneAxis1 = j->mPlaneAxis2 = JPH::Vec3::sAxisX();
+        j->mNormalHalfConeAngle = 2.4f;
+        j->mPlaneHalfConeAngle  = 2.4f;
+        j->mTwistMinAngle       = -2.4f;
+        j->mTwistMaxAngle       =  2.4f;
+        part.mToParent = j;
+        }
+      }
+    require(rcfg->Stabilize(), "stabilized 17-part humanoid ragdoll");
+    rcfg->DisableParentChildCollisions();
+    rcfg->CalculateBodyIndexToConstraintIndex();
+
+    constexpr JPH::CollisionGroup::GroupID ragdollGroupId = 7u;
+    std::unique_ptr<JPH::Ragdoll> ragdoll(rcfg->CreateRagdoll(ragdollGroupId, 0, &phys));
+    require(ragdoll != nullptr && ragdoll->GetBodyCount() == PartCount17,
+            "created 17-part Jolt Ragdoll");
+    ragdoll->AddToPhysicsSystem(JPH::EActivation::Activate);
+
+    auto router = std::make_unique<SkillRouter>();
+    router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "loco.parkournet"));
+    router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "acrobatics.parkournet"));
+    router->registerPack(std::make_shared<SmallNet::ParkourNet>(dir / "climb.parkournet"));
+    router->setLocoClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "loco.parkourclips"));
+    router->setParkourClips(std::make_shared<SmallNet::ParkourClipBank>(dir / "parkour.parkourclips"));
+
+    auto flatGround = [](float, float, float) -> float { return 0.f; };
+    RagdollController controller(std::move(router), flatGround, roles, bindRots);
+    JoltActiveDriver probeDriver;
+    probeDriver.bind(roles, bindRots);
+    require(probeDriver.boundPartCount() == BodyCount, "17-part humanoid binds all 15 CanonicalRoles");
+
+    // Triggers JoltActiveDriver::preparePhysicsBodies on 17 bodies.
+    StepCommand cmd;
+    controller.setCommand(cmd);
+    controller.fixedStep(0.f, *ragdoll, phys);
+    require(controller.lastDriveStats().allFinite && controller.lastDriveStats().drivenMotors == 16,
+            "17-part initial fixedStep drives 16 finite motors");
+
+    std::vector<JPH::CollisionGroup> bodyGroups(PartCount17);
+    for(size_t i = 0; i < PartCount17; ++i) {
+      bodyGroups[i] = bi.GetCollisionGroup(ragdoll->GetBodyID(int(i)));
+      require(bodyGroups[i].GetGroupFilter() != nullptr,
+              "17-part body has non-null GroupFilter");
+      require(bodyGroups[i].GetGroupID() == ragdollGroupId &&
+              bodyGroups[i].GetGroupID() != JPH::CollisionGroup::cInvalidGroup,
+              "17-part body preserves valid GroupID");
+      require(bodyGroups[i].GetSubGroupID() == uint32_t(i),
+              "17-part body SubGroupID equals body index");
+      require(!bodyGroups[i].CanCollide(bodyGroups[i]),
+              "17-part body self-collision (i, i) disabled");
+      }
+
+    size_t distinctPairs = 0;
+    for(size_t i = 0; i < PartCount17; ++i) {
+      for(size_t j = i + 1; j < PartCount17; ++j) {
+        require(!bodyGroups[i].CanCollide(bodyGroups[j]) &&
+                !bodyGroups[j].CanCollide(bodyGroups[i]),
+                "17-part distinct intra-ragdoll pair disabled");
+        ++distinctPairs;
+        }
+      }
+    require(distinctPairs == 136, "verified all 136 distinct intra-ragdoll pairs");
+
+    const JPH::CollisionGroup floorGroup = bi.GetCollisionGroup(floorId);
+    require(floorGroup.GetGroupID() == JPH::CollisionGroup::cInvalidGroup,
+            "static floor uses cInvalidGroup");
+    const JPH::CollisionGroup otherRagdollGroup(nullptr, ragdollGroupId + 1u, 0u);
+    for(size_t i = 0; i < PartCount17; ++i) {
+      require(bodyGroups[i].CanCollide(floorGroup) && floorGroup.CanCollide(bodyGroups[i]),
+              "17-part body collides symmetrically with static floor");
+      require(bodyGroups[i].CanCollide(otherRagdollGroup) && otherRagdollGroup.CanCollide(bodyGroups[i]),
+              "17-part body collides symmetrically with distinct GroupID");
+      }
+
+    // Verify nBodies == 1 edge case on JoltActiveDriver::preparePhysicsBodies (0-byte GroupFilterTable)
+    // and cross-collision against a second filtered ragdoll with GroupID = ragdollGroupId + 1.
+    {
+      JPH::Ref<JPH::Skeleton> singleSkel = new JPH::Skeleton();
+      singleSkel->AddJoint(std::string(SkeletonProfile::roleName(BoneRole::Pelvis)), -1);
+      JPH::Ref<JPH::RagdollSettings> singleCfg = new JPH::RagdollSettings();
+      singleCfg->mSkeleton = singleSkel;
+      singleCfg->mParts.resize(1);
+      auto& p0 = singleCfg->mParts[0];
+      p0.SetShape(new JPH::CapsuleShape(0.07f, 0.09f));
+      p0.mPosition = JPH::RVec3(2.0f, 0.88f, 0.0f);
+      p0.mMotionType = JPH::EMotionType::Dynamic;
+      p0.mObjectLayer = TestLayers::Moving;
+      p0.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+      p0.mMassPropertiesOverride.mMass = 10.5f;
+      require(singleCfg->Stabilize(), "stabilized 1-part ragdoll");
+      singleCfg->CalculateBodyIndexToConstraintIndex();
+
+      std::unique_ptr<JPH::Ragdoll> singleRagdoll(singleCfg->CreateRagdoll(ragdollGroupId + 1u, 0, &phys));
+      require(singleRagdoll != nullptr && singleRagdoll->GetBodyCount() == 1, "created 1-part Jolt Ragdoll");
+      singleRagdoll->AddToPhysicsSystem(JPH::EActivation::DontActivate);
+
+      JoltActiveDriver singleDriver;
+      singleDriver.bind({BoneRole::Pelvis});
+      singleDriver.preparePhysicsBodies(*singleRagdoll, phys);
+
+      const JPH::CollisionGroup g0 = bi.GetCollisionGroup(singleRagdoll->GetBodyID(0));
+      require(g0.GetGroupFilter() != nullptr &&
+              g0.GetGroupID() == ragdollGroupId + 1u &&
+              g0.GetSubGroupID() == 0u,
+              "1-part ragdoll collision group configured");
+      require(!g0.CanCollide(g0), "1-part ragdoll self-collision disabled");
+      require(g0.CanCollide(floorGroup) && floorGroup.CanCollide(g0),
+              "1-part ragdoll collides with floor");
+      for(size_t i = 0; i < PartCount17; ++i) {
+        require(bodyGroups[i].CanCollide(g0) && g0.CanCollide(bodyGroups[i]),
+                "17-part ragdoll collides symmetrically with second filtered ragdoll");
+        }
+
+      singleRagdoll->RemoveFromPhysicsSystem();
+      singleRagdoll.reset();
+    }
+
+    // Step 1.0 s at 60 Hz with 2 Jolt substeps (120 Hz).
+    for(int sub = 0; sub < 60; ++sub) {
+      controller.setCommand(cmd);
+      controller.fixedStep(1.f / 60.f, *ragdoll, phys);
+      phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
+      }
+
+    const auto lastStats = controller.lastDriveStats();
+    require(lastStats.allFinite && lastStats.drivenMotors == 16,
+            "17-part humanoid drives 16 finite motors after 60 Hz stepping");
+    drivenMotors = lastStats.drivenMotors;
+
+    BodyObservationInput obs;
+    require(probeDriver.extractObservation(*ragdoll, phys, flatGround, obs),
+            "17-part post-sim observation extracted");
+    require(std::isfinite(obs.rootPos.x) && std::isfinite(obs.rootPos.y) && std::isfinite(obs.rootPos.z),
+            "17-part post-sim pelvis position finite");
+    require(obs.rootPos.z > 0.04f && obs.rootPos.z < 3.0f,
+            "17-part post-sim pelvis height sane");
+    for(size_t i = 0; i < DofCount; ++i) {
+      require(std::isfinite(obs.dofPos[i]) && std::isfinite(obs.dofVel[i]),
+              "17-part post-sim DoF pos/vel finite");
+      }
+    standZ = obs.rootPos.z;
+
+    ragdoll->RemoveFromPhysicsSystem();
+    ragdoll.reset();
+  }
+
+  JPH::UnregisterTypes();
+  delete JPH::Factory::sInstance;
+  JPH::Factory::sInstance = nullptr;
+  std::printf("PASS: headless_jolt_17part_humanoid_collision_filter (bodies=17, pairs=136, motors=%zu, stand_z=%.3f m)\n",
+              drivenMotors, double(standZ));
+  }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -763,6 +1008,7 @@ int main(int argc, char** argv) {
   testParityAndLatency(fixtureDir, "fixture");
   testRouterSkillMaskAndOneStageHandoff(fixtureDir);
   testHeadlessJoltActiveRagdoll(fixtureDir, false);
+  testHeadlessJolt17PartHumanoidAndCollisionFilter(fixtureDir);
 
   if(argc >= 3) {
     const std::filesystem::path realDir(argv[2]);

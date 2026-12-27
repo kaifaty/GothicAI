@@ -1799,7 +1799,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
       vis.addOverlay(sk1hSt2, 0);
 
       CHECK(vis.useXsomaSidecars());
-      CHECK(vis.xsomaPose() != nullptr && vis.xsomaPose()->isBound());
+      CHECK(vis.xsomaPose() == nullptr); // lazy: not allocated until first X-SOMA animation activates
       CHECK(vis.xsomaSkeleton() != nullptr);
       CHECK(vis.xsomaRig() == somaRig);
 
@@ -1968,7 +1968,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           }
         CHECK(visIncomp.useXsomaSidecars());
         CHECK(!visIncomp.pose().usesXsomaSidecars());
-        CHECK(!visIncomp.xsomaPose()->isActive());
+        CHECK(visIncomp.xsomaPose() == nullptr);
         const size_t rHandIdx = humSkel->findNode("BIP01 R HAND");
         CHECK(rHandIdx < humSkel->nodes.size());
         CHECK(posDistance(visIncomp.pose().bone(rHandIdx), visIdle.pose().bone(rHandIdx)) > 5.f);
@@ -2249,7 +2249,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
         session->tick(16);
         vis.updateAnimation(nullptr, nullptr, *world, 16, false, false);
         }
-      CHECK(!vis.xsomaPose()->isActive());
+      CHECK(vis.xsomaPose() == nullptr);
       size_t palCount = 0;
       const Tempest::Matrix4x4* palPre = vis.skinPalette(palCount);
       CHECK(palPre != nullptr && palCount == somaRig->bones());
@@ -2464,7 +2464,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
           session->tick(16);
           visBatch.updateAnimation(nullptr, nullptr, *world, 16, false, false);
           }
-        CHECK(!visBatch.xsomaPose()->isActive());
+        CHECK(visBatch.xsomaPose() == nullptr);
 
         const size_t rigRootIdx = somaRig->skeleton().findNode("Root");
         const size_t humRootIdx = humSkel->findNode("BIP01");
@@ -2964,7 +2964,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
             visB2.updateAnimation(nullptr, nullptr, *world, 20, i == 0, false);
             }
           CHECK(!visB2.pose().usesXsomaSidecars());
-          CHECK(!visB2.xsomaPose()->isActive());
+          CHECK(visB2.xsomaPose() == nullptr);
           // Layer 2 (T_UNMIGRATED_OV -> RightHand) AND Layer 3 (S_TORCH -> LeftHand) both visibly animate!
           CHECK(posDistance(visB2.pose().bone(rHandIdx), visBase.pose().bone(rHandIdx)) > 5.f);
           CHECK(posDistance(visB2.pose().bone(lHandIdx), visBase.pose().bone(lHandIdx)) > 5.f);
@@ -2998,7 +2998,7 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
         visPark.setVisualBody(*world, MeshObjects::Mesh(cpuOwner, *bodyProto, 0, 0, 0, false));
         visPark.startAnimAndGet("T_DIALOGGESTURE_01", world->tickCount(), true);
         visPark.updateAnimation(player, nullptr, *world, 16, true, false);
-        CHECK(!visPark.xsomaPose()->hasActiveOverlays());
+        CHECK(visPark.xsomaPose() == nullptr || !visPark.xsomaPose()->hasActiveOverlays());
 
         AnimCoverage::reset();
         session->tick(16);
@@ -3104,6 +3104,97 @@ void testV4V5V6V7WithPilotWorld(const fs::path& repoRoot, const fs::path& tmpRoo
       CHECK(nearD(cov2.totalVisibleSec, 0.016, 1e-6));
       CHECK(nearD(cov2.pathVisibleSec[size_t(AnimBackendPath::XsomaNative)], 0.016, 1e-6));
       CHECK(nearD(cov2.pathActiveSec[size_t(AnimBackendPath::XsomaNative)], 0.096, 1e-6));
+    }
+
+    // ------------------------------------------------------------------
+    // V8: Lazy GroomRigState (xsomaPose & rigPalette) lifecycle and safety
+    // ------------------------------------------------------------------
+    {
+      MeshObjects cpuOwner;
+      MdlVisual visLazy;
+      visLazy.setVisual(humSkel);
+
+      // 1) Deferred bindBodyRig() leaves both xsomaPose and rigPalette unallocated while rig metadata is ready
+      visLazy.beginBodyPoseBatch();
+      visLazy.setVisualBody(*world, MeshObjects::Mesh(cpuOwner, *bodyProto, 0, 0, 0, false));
+      CHECK(visLazy.useXsomaSidecars());
+      CHECK(visLazy.xsomaRig() == somaRig);
+      CHECK(visLazy.xsomaSkeleton() == &somaRig->skeleton());
+      CHECK(visLazy.xsomaPose() == nullptr);
+      size_t palCnt = 999;
+      CHECK(visLazy.skinPalette(palCnt) == nullptr && palCnt == 0);
+      // Exercise attachMatrix() and skinPalette() paths before first pushBodyPose() without dereferencing empty rigPalette
+      const Tempest::Vec3 preEyes = visLazy.mapEyes();
+      CHECK(std::isfinite(preEyes.x) && std::isfinite(preEyes.y) && std::isfinite(preEyes.z));
+      visLazy.syncAttaches();
+      Tempest::Vec3 minPt{};
+      CHECK(!visLazy.minSkinnedVertex(0.f, minPt));
+
+      // Ending the batch populates rigPalette on demand while keeping xsomaPose unallocated
+      visLazy.endBodyPoseBatch(nullptr);
+      CHECK(visLazy.skinPalette(palCnt) != nullptr && palCnt == somaRig->bones());
+      CHECK(visLazy.xsomaPose() == nullptr);
+
+      // 2) Legacy-only animation and OPENGOTHIC_XSOMA_SIDECAR=0 must never allocate xsomaPose
+      visLazy.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+      for(int i = 0; i < 4; ++i) {
+        session->tick(16);
+        visLazy.updateAnimation(nullptr, nullptr, *world, 16, i == 0, false);
+        }
+      CHECK(visLazy.xsomaPose() == nullptr);
+
+      XsomaSidecar::setEnabled(false);
+      visLazy.startAnimAndGet("S_RUN", world->tickCount(), true);
+      session->tick(16);
+      visLazy.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+      CHECK(visLazy.xsomaPose() == nullptr);
+      XsomaSidecar::resetEnabled();
+
+      // 3) updateLean() on legacy BIP01 with xsomaPose==nullptr must NOT eagerly allocate xsomaPose,
+      //    yet must cache lean input for handoff when X-SOMA native activates
+      auto* player = session->player();
+      CHECK(player != nullptr);
+      for(int i = 0; i < 120 && (player->isTraversalActive() || player->isInAir()); ++i)
+        session->tick(50);
+      CHECK(!player->isTraversalActive() && !player->isInAir());
+      player->setWalkMode(WalkBit::WM_Run);
+      CHECK(player->setAnim(Npc::Anim::Move));
+      CHECK((player->bodyStateMasked() & BS_MAX) == BS_RUN);
+      CHECK(!player->isDown() && !player->isSwim() && !player->isDive() && !player->isSlide());
+
+      visLazy.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+      session->tick(16);
+      visLazy.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+      (void)visLazy.updateLean(*player, 16);
+      CHECK(visLazy.xsomaPose() == nullptr);
+
+      // 4) Entering X-SOMA native allocates xsomaPose on demand and hands off cached lean input
+      visLazy.startAnimAndGet("S_RUN", world->tickCount(), true);
+      session->tick(16);
+      visLazy.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+      CHECK(visLazy.xsomaPose() != nullptr && visLazy.xsomaPose()->isBound() && visLazy.xsomaPose()->isActive());
+      CHECK(visLazy.xsomaPose()->hasGroundIkAllocated());
+      CHECK(visLazy.skinPalette(palCnt) != nullptr && palCnt == somaRig->bones());
+
+      // 5) clearVisualBody() releases xsomaPose, rig metadata, and rigPalette safely
+      visLazy.clearVisualBody();
+      CHECK(visLazy.xsomaPose() == nullptr);
+      CHECK(visLazy.xsomaRig() == nullptr);
+      CHECK(visLazy.xsomaSkeleton() == nullptr);
+      CHECK(!visLazy.useXsomaSidecars());
+      const Tempest::Vec3 postEyes = visLazy.mapEyes();
+      CHECK(std::isfinite(postEyes.x) && std::isfinite(postEyes.y) && std::isfinite(postEyes.z));
+      visLazy.syncAttaches();
+
+      // 6) Re-attaching body and entering Hybrid Mode allocates xsomaPose on demand cleanly
+      visLazy.setVisualBody(*world, MeshObjects::Mesh(cpuOwner, *bodyProto, 0, 0, 0, false));
+      CHECK(visLazy.xsomaPose() == nullptr);
+      visLazy.startAnimAndGet("S_LEGACY_IDLE", world->tickCount(), true);
+      visLazy.startAnimAndGet("T_DIALOGGESTURE_01", world->tickCount(), true);
+      session->tick(16);
+      visLazy.updateAnimation(nullptr, nullptr, *world, 16, true, false);
+      CHECK(visLazy.xsomaPose() != nullptr && visLazy.xsomaPose()->isBound());
+      CHECK(visLazy.isHybridOverlayActive());
     }
 
     session.reset();

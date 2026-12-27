@@ -80,6 +80,8 @@ WorldObjects::WorldObjects(World& owner):owner(owner),scene(std::make_unique<Sce
 WorldObjects::~WorldObjects() {
   assert(activeSaveMobsiIndex==nullptr);
   activeSaveMobsiIndex = nullptr;
+  assert(activeSaveItemRecordIndex==nullptr);
+  activeSaveItemRecordIndex = nullptr;
   for(auto& i:npcArr) {
     if(i) {
       i->inNpcArr = false;
@@ -103,6 +105,13 @@ WorldObjects::~WorldObjects() {
   lastRagdollPrepareVisitedCount = 0;
   npcValidSet.clear();
   interactiveValidSet.clear();
+  chestPlacementIndex.clear();
+  interactivesByTag.clear();
+  for(Item* it:unenabledNonPlacedItems) {
+    if(it!=nullptr)
+      it->unenabledSlot = uint32_t(-1);
+    }
+  unenabledNonPlacedItems.clear();
   worldItemRefNpcs.clear();
   deadNpcArr.clear();
   deferredAnimations.clear();
@@ -149,6 +158,9 @@ void WorldObjects::load(Serialize &fin) {
   placedItemCells.clear();
   placedItemCellsDirty = true;
   itemArr.clear();
+  invalidateSaveItemRecordIndex();
+  unenabledNonPlacedItems.clear();
+  interactivesByTag.invalidate();
   items.clear();
   npcByEntityId.clear();
   itemByEntityId.clear();
@@ -220,13 +232,14 @@ void WorldObjects::load(Serialize &fin) {
     itemArr.back()->inWorldItems = true;
     items.add(itemArr.back().get());
     }
+  invalidateSaveItemRecordIndex();
 
   loadEntityIds(fin);
   loadActorComponents(fin);
   loadPlacedItems(fin);
   unenabledNonPlacedItems.clear();
   for(auto& it:itemArr) {
-    it->inUnenabledNonPlaced = false;
+    it->unenabledSlot = uint32_t(-1);
     if(!it->isPlacedItem() && !it->isDynamic())
       trackUnenabledNonPlacedItem(*it);
     }
@@ -269,6 +282,7 @@ void WorldObjects::load(Serialize &fin) {
 
 void WorldObjects::save(Serialize &fout) {
   SaveMobsiIndexScope saveMobsiIndex(*this);
+  SaveItemRecordIndexScope saveItemRecordIndex(*this);
   saveFarFights(fout);
   if(owner.npcPhysicsStreaming() && !bullets.empty()) {
     fout.setEntry("worlds/",fout.worldName(),"/projectiles");
@@ -552,11 +566,33 @@ Item* WorldObjects::findItemByEntityId(modkit::EntityId id) const {
   return it==itemByEntityId.end() ? nullptr : it->second;
   }
 
+static constexpr uint32_t EntityIdsMagic  = 0x31444945u; // "EID1"
+static constexpr uint16_t EntityIdsSchema = 1;
+
+std::vector<std::string> WorldObjects::savedInteractives(SaveArchive& archive, const std::string& entry) {
+  if(!archive.setEntry(entry))
+    throw std::runtime_error("Missing world entity ids");
+  uint32_t magic=0, count=0;
+  uint16_t schema=0;
+  archive.read(magic,schema);
+  if(magic!=EntityIdsMagic || schema!=EntityIdsSchema)
+    throw std::runtime_error("Invalid world entity id header");
+  modkit::EntityId id;
+  for(int list=0;list<3;++list) { // npcArr, npcInvalid, itemArr
+    archive.read(count);
+    for(;count>0;--count)
+      archive.read(id.raw);
+    }
+  std::vector<std::string> keys;
+  archive.read(count);
+  for(;count>0;--count)
+    archive.read(keys.emplace_back(),id.raw);
+  return keys;
+  }
+
 void WorldObjects::saveEntityIds(Serialize& fout) const {
-  static constexpr uint32_t Magic  = 0x31444945u; // "EID1"
-  static constexpr uint16_t Schema = 1;
   fout.setEntry("worlds/",fout.worldName(),"/entity-ids");
-  fout.write(Magic,Schema);
+  fout.write(EntityIdsMagic,EntityIdsSchema);
   fout.write(uint32_t(npcArr.size()));
   for(const auto& n:npcArr)
     fout.write(n->entityId().raw);
@@ -582,7 +618,7 @@ void WorldObjects::loadEntityIds(Serialize& fin) {
   uint32_t magic=0;
   uint16_t schema=0;
   fin.read(magic,schema);
-  if(magic!=0x31444945u || schema!=1)
+  if(magic!=EntityIdsMagic || schema!=EntityIdsSchema)
     throw std::runtime_error("Invalid world entity id header");
 
   const auto checkCount=[&](size_t expected) {
@@ -1210,6 +1246,7 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
     }
   itemArr.pop_back();
   ret->itemArrIdx = uint32_t(-1);
+  invalidateSaveItemRecordIndex();
 
   items.del(ret.get());
   ret->inWorldItems = false;
@@ -1236,10 +1273,34 @@ void WorldObjects::removeItem(Item &it) {
   }
 
 size_t WorldObjects::hasItems(std::string_view tag, size_t itemCls) {
-  for(auto& i:interactiveObj)
-    if(i->tag()==tag) {
-      return i->inventory().itemCount(itemCls);
+  if(hasItemsProbe!=nullptr)
+    ++hasItemsProbe->calls;
+  if(hasItemsIndexBypass || interactiveObj.size()<=InteractivesByTagIndex::SmallThreshold) {
+    if(!hasItemsIndexBypass && interactiveObj.size()<=InteractivesByTagIndex::SmallThreshold &&
+       !interactivesByTag.byTag.empty()) {
+      interactivesByTag.clear();
       }
+    for(auto& i:interactiveObj) {
+      if(hasItemsProbe!=nullptr)
+        ++hasItemsProbe->visited;
+      if(i!=nullptr && i->tag()==tag) {
+        return std::as_const(*i).inventory().itemCount(itemCls);
+        }
+      }
+    return 0;
+    }
+
+  if(interactivesByTag.dirty || interactivesByTag.indexedCount!=interactiveObj.size()) {
+    interactivesByTag.rebuild(interactiveObj);
+    if(hasItemsProbe!=nullptr)
+      ++hasItemsProbe->indexBuilds;
+    }
+  if(hasItemsProbe!=nullptr)
+    ++hasItemsProbe->visited;
+  if(const auto it = interactivesByTag.byTag.find(tag);
+     it!=interactivesByTag.byTag.end() && it->second.rep!=nullptr) {
+    return std::as_const(*it->second.rep).inventory().itemCount(itemCls);
+    }
   return 0;
   }
 
@@ -1301,6 +1362,7 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
   it->inWorldItems = true;
+  invalidateSaveItemRecordIndex();
   it->setPosition(pos.x,pos.y,pos.z);
   it->setDirection(dir.x,dir.y,dir.z);
   items.add(it);
@@ -1323,11 +1385,14 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
     ptr.reset(new Item(owner,itemInstance,Item::T_WorldDyn,pos));
 
   auto* it=ptr.get();
-  it->handle().owner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
+  const int32_t newOwner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
+  if(it->handle().owner!=newOwner)
+    it->mutableHandle().owner = newOwner;
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
   it->inWorldItems = true;
+  invalidateSaveItemRecordIndex();
   it->setObjMatrix(pos);
   items.add(it);
   if(!it->isDynamic())

@@ -4,11 +4,12 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 stage="${1:?Usage: raybench-remote.sh selftest|run|scaling}"
 case "$stage" in selftest|run|scaling) ;; *) echo "Unknown phase: $stage" >&2; exit 2;; esac
-task="$(ssh -o ConnectTimeout=10 ryzen 'printf "%s/gothic-ai/nav-sim-research/raybench" "$HOME"')"
-ssh ryzen "mkdir -p '$task/source/OpenGothic/lib' '$task/source/scripts/navsim'"
-rsync -a --exclude=.git --exclude=__pycache__ "$root/OpenGothic/lib/JoltPhysics" "ryzen:$task/source/OpenGothic/lib/"
-rsync -a "$root/scripts/ryzen-build.sh" "ryzen:$task/source/scripts/"
-rsync -a --exclude=__pycache__ "$root/scripts/navsim/raybench" "$root/scripts/navsim/formats.py" "ryzen:$task/source/scripts/navsim/"
+queue_host="$("$root/scripts/gq" resolve ryzen)"
+task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-research/raybench" "$HOME"')"
+ssh "$queue_host" "mkdir -p '$task/source/OpenGothic/lib' '$task/source/scripts/navsim'"
+rsync -a --exclude=.git --exclude=__pycache__ "$root/OpenGothic/lib/JoltPhysics" "$queue_host:$task/source/OpenGothic/lib/"
+rsync -a "$root/scripts/ryzen-build.sh" "$queue_host:$task/source/scripts/"
+rsync -a --exclude=__pycache__ "$root/scripts/navsim/raybench" "$root/scripts/navsim/formats.py" "$queue_host:$task/source/scripts/navsim/"
 export GQ_OWNER=navsim-raybench
 # This helper lives on the Mac; it cancels only this invocation's queue job.
 deadline_helper="$HOME/.codex/checks/gothic/gq-deadline.sh"
@@ -37,8 +38,8 @@ if [[ "$stage" == scaling ]]; then
   else
     rc=$?;cat "$quiet_log" >&2
     [[ "$rc" == 75 ]] || exit "$rc"
-    ssh ryzen 'mkdir -p /mnt/shared/gothic-ai/nav-sim-research/raybench'
-    rsync -a "$quiet_log" ryzen:/mnt/shared/gothic-ai/nav-sim-research/raybench/quiet-attempt.txt
+    ssh "$queue_host" 'mkdir -p /mnt/shared/gothic-ai/nav-sim-research/raybench'
+    rsync -a "$quiet_log" "$queue_host":/mnt/shared/gothic-ai/nav-sim-research/raybench/quiet-attempt.txt
     job_class=quick
   fi
 fi
@@ -49,6 +50,6 @@ if [[ "$stage" != scaling || "$job_class" != quiet ]]; then
 fi
 if [[ "$stage" != selftest ]]; then
   mkdir -p "$root/reports/navigation/2026-11-04-nav-sim-research/data/rays"
-  rsync -a 'ryzen:/mnt/shared/gothic-ai/nav-sim-research/raybench/standalone.json' \
+  rsync -a "$queue_host":'/mnt/shared/gothic-ai/nav-sim-research/raybench/standalone.json' \
     "$root/reports/navigation/2026-11-04-nav-sim-research/data/rays/standalone.json"
 fi

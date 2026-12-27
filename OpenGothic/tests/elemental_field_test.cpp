@@ -12,6 +12,7 @@
 #include "asset/worldmesh.h"
 #include "graphics/bounds.h"
 #include "graphics/envfield.h"
+#include "graphics/watermap.h"
 #include "physics/collisionworld.h"
 #include "physics/itemwakepath.h"
 #include "physics/dynamicworld.h"
@@ -499,6 +500,9 @@ void testDryFrozenCellsCastNoRays() {
   constexpr float dt = 0.f;
   const Tempest::Vec3 shore{800.f, 0.f, 0.f}; // the basin ends here
   DynamicWorld dyn(nullptr, makeWaterBasinMesh());
+  WaterMap::Cell basin;
+  basin.add(makeWaterBasinMesh());
+  dyn.setWaterMap(WaterMap::build({&basin, 1u}, nullptr));
   auto& world = dyn.collision();
   const auto tick = [&](DynamicWorld& w, ElementalField& f) { w.tickElemental(f, dt, shore, true); };
   const auto rays = [&](ElementalField& f) {
@@ -519,14 +523,14 @@ void testDryFrozenCellsCastNoRays() {
     return uint32_t(cells.size());
     };
 
-  // Far from any water the grid answers, at once and without a ray.
+  // Far from any water the water map answers, at once and without a ray.
   ElementalField land;
   land.addFrost({3000.f, 0.f, 0.f}, 400.f, 1.f);
   check(frozen(land) > 20u, "the dry field has frozen cells");
   check(rays(land) == 0u, "frost far from water casts no ray");
   check(dyn.elementalStats().iceSlabs == 0u, "frost on land makes no slab");
 
-  // On the shore the grid is too coarse: the dry cells are asked once.
+  // On the shore its index is too coarse: the dry cells are asked once.
   ElementalField edge;
   edge.addFrost(shore, 400.f, 1.f);
   check(rays(edge) > 0u, "a new frozen shore is examined");

@@ -1077,8 +1077,10 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::carry(uint
   }
 
 bool CollisionWorld::CollisionBody::keepSleepingItem(const Tempest::Vec3& positionCm) const {
-  if((owner->buoyancy && inWater) || itemRecovered ||
-     (owner->itemWake && itemWakeUntilStep>=owner->impl->simulationStep && itemWakeUntilStep!=0))
+  if(owner==nullptr)
+    return false;
+  if(aux && ((owner->buoyancy && aux->inWater) || aux->itemRecovered ||
+     (owner->itemWake && aux->itemWakeUntilStep>=owner->impl->simulationStep && aux->itemWakeUntilStep!=0)))
     return true;
   const auto position=toMeters(positionCm);
   const float range=toMeters(DynamicWorld::characterItemRange);

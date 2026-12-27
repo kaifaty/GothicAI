@@ -163,7 +163,7 @@ class WaterfallSystem final {
                                std::array<Tempest::Vec4, MaxPlunges>& outPlunges,
                                std::array<Tempest::Vec4, MaxPlunges>& outDirs);
 
-    // Thread-safe chunk / mesh triangle registration (called alongside WaterShore in WorldView).
+    // Thread-safe chunk / mesh triangle registration (called from WorldView).
     void     addChunk     (ChunkId id, const asset::WorldMesh& mesh);
     void     dropChunk    (ChunkId id);
     void     addPackedMesh(const PackedMesh& mesh);

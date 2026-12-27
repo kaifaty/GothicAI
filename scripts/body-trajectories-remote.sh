@@ -2,7 +2,7 @@
 # Stage 6 collection and dataset building run only on dev-ubuntu.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${GOTHIC_BODY_SSH:-dev-ubuntu}"
+HOST="${GOTHIC_BODY_SSH:-$("$ROOT/scripts/gq" resolve dev-ubuntu)}"
 REMOTE="gothic-ai/body"
 ENGINE="gothic-ai/body-api"
 REFERENCE="gothic-ai/body-baseline/runs/melee-reference-stage1-v4"

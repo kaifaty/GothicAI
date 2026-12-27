@@ -75,7 +75,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         return true;
         };
       }
-    aquatic.update(shore, waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
+    aquatic.update(water.get(), waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
     ForestField::GroundQueryFn groundQuery;
     if(physics != nullptr) {
       groundQuery = [physics](float x, float z, float refY, float& outGroundY, Vec3& outNormal) {
@@ -98,7 +98,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         return true;
         };
       }
-    forest.update(shore, objGroup, groundQuery, FoliageAuto::enabled());
+    forest.update(water.get(), objGroup, groundQuery, FoliageAuto::enabled());
   }
 
   pfxGroup.setViewerPos(camera.originLwc());

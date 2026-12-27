@@ -734,26 +734,9 @@ bool PlayerControl::tickCameraMove(uint64_t dt) {
     return false;
 
   rotMouse = 0;
-  if(ctrl[KeyCodec::Left] || (ctrl[KeyCodec::RotateL] && ctrl[KeyCodec::Jump])) {
-    camera->moveLeft(dt);
-    return true;
-    }
-  if(ctrl[KeyCodec::Right] || (ctrl[KeyCodec::RotateR] && ctrl[KeyCodec::Jump])) {
-    camera->moveRight(dt);
-    return true;
-    }
-
-  auto turningVal = movement.turnRightLeft.value();
-  if(turningVal > 0.f)
-    camera->rotateRight(dt);
-  else if(turningVal < 0.f)
-    camera->rotateLeft(dt);
-
-  auto forwardVal = movement.forwardBackward.value();
-  if(forwardVal > 0.f)
-    camera->moveForward(dt);
-  else if(forwardVal < 0.f)
-    camera->moveBack(dt);
+  camera->moveFree(dt, ctrl[KeyCodec::Left] || (ctrl[KeyCodec::RotateL] && ctrl[KeyCodec::Jump]),
+                   ctrl[KeyCodec::Right] || (ctrl[KeyCodec::RotateR] && ctrl[KeyCodec::Jump]),
+                   movement.turnRightLeft.value(), movement.forwardBackward.value());
   return true;
   }
 

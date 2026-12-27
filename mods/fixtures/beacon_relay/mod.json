@@ -1,0 +1,14 @@
+{
+  "id": "beacon_relay",
+  "version": "1.0.0",
+  "kind": "game",
+  "title": "Beacon Relay",
+  "description": "Set three signal lamps to match the target, then send the signal to bring back daylight.",
+  "sdk_api": "^4.0",
+  "state_schema": 1,
+  "game": {
+    "entry_world": "meadow.zen",
+    "player_archetype": "@none"
+  },
+  "scripts": ["scripts/main.luau"]
+}

@@ -373,7 +373,7 @@ void Npc::saveAiState(Serialize& fout) const {
 
   const auto* pending=pendingSimpleGoTo();
   const uint32_t pendingItem = (pending!=nullptr && pending->act==AI_GotoItem && pending->item!=nullptr) ?
-                               owner.itmId(&pending->item->handle()) : uint32_t(-1);
+                               owner.itmId(pending->item) : uint32_t(-1);
   if(pendingItem!=uint32_t(-1)) {
     // Item pointers were never part of AiQueue's layout. Its unused i1 carries
     // the world-item index for a retained graph terminal, without adding bytes.

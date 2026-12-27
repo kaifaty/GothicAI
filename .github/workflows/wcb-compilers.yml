@@ -1,0 +1,121 @@
+# MSVC, AppleClang and GCC must cook the same .wcb files from the same GLBs: verify-cooked-world rejects a set whose
+# cluster hierarchy differs from a rebuild. Each compiler builds content-convert alone (no engine, no Vulkan SDK) and
+# cooks the synthetic set of scripts/content/world/wcb_compilers.py; then each one checks the sets of the other two.
+# Runs only for changes to the cook itself. Never uses game data.
+name: Cooked chunks across compilers
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/wcb-compilers.yml"
+      - "scripts/content/world/wcb_compilers.py"
+      - "scripts/convert/CMakeLists.txt"
+      - "OpenGothic/cmake/BaseRuntime.cmake"
+      - "OpenGothic/cmake/ClusterLod.cmake"
+      - "OpenGothic/common/worldchunk*"
+      - "OpenGothic/common/worldfartile*"
+      - "OpenGothic/common/gltfmesh.*"
+      - "OpenGothic/common/gothicglb.*"
+      - "OpenGothic/common/graphics/mesh/cluster*"
+      - "OpenGothic/lib/cgltf/**"
+      - "OpenGothic/lib/meshoptimizer/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wcb-compilers-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TOOL: scripts/content/world/wcb_compilers.py
+  PYTHONUTF8: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cook:
+    name: Cook with ${{ matrix.compiler }}
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: &compilers
+        include:
+          - {compiler: msvc, platform: windows-2022, binary: content-convert.exe}
+          - {compiler: appleclang, platform: macos-15, binary: content-convert}
+          - {compiler: gcc, platform: ubuntu-24.04, binary: content-convert}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      # Ninja everywhere: the target names StoryGraph and storygraph meet in one folder of a Makefile build on macOS,
+      # and the Visual Studio generator finds a cycle in the project references.
+      - name: Load the MSVC environment
+        if: matrix.compiler == 'msvc'
+        shell: pwsh
+        run: |
+          . scripts/windows/common.ps1
+          Import-VsEnvironment (Find-VisualStudio)
+          foreach ($name in 'INCLUDE', 'LIB', 'LIBPATH', 'PATH') {
+            Add-Content $env:GITHUB_ENV "$name=$([Environment]::GetEnvironmentVariable($name))"
+          }
+          Add-Content $env:GITHUB_ENV 'CC=cl'
+          Add-Content $env:GITHUB_ENV 'CXX=cl'
+      - name: Build content-convert
+        run: |
+          cmake -S scripts/convert -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target content-convert -- -k 0
+      - name: Cook and verify the set
+        run: |
+          python "$TOOL" set set
+          python "$TOOL" cook "build/${{ matrix.binary }}" set "out/${{ matrix.compiler }}"
+          cp "build/${{ matrix.binary }}" out/
+          python "$TOOL" compare "out/${{ matrix.compiler }}" "out/${{ matrix.compiler }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wcb-${{ matrix.compiler }}
+          path: out
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    name: Verify with ${{ matrix.compiler }}
+    needs: cook
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: *compilers
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: cooked
+      - name: Compare the sets
+        run: python "$TOOL" compare cooked/wcb-msvc/msvc cooked/wcb-appleclang/appleclang cooked/wcb-gcc/gcc
+      - name: Check every set against a rebuild
+        if: ${{ !cancelled() }}
+        run: |
+          python "$TOOL" set set
+          binary="cooked/wcb-${{ matrix.compiler }}/${{ matrix.binary }}"
+          chmod +x "$binary"
+          failed=0
+          for compiler in msvc appleclang gcc; do
+            echo "== cooked by $compiler"
+            python "$TOOL" verify "$binary" set "cooked/wcb-$compiler/$compiler" || failed=1
+          done
+          exit $failed

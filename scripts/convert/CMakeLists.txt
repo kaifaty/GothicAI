@@ -3,6 +3,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 project(gothic_content_convert LANGUAGES C CXX)
 if(MSVC)
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8")
+  add_compile_definitions(_USE_MATH_DEFINES NOMINMAX) # M_PI and std::min, as OpenGothic/CMakeLists.txt does
 endif()
 set(CMAKE_CXX_STANDARD 20)
 set(ZK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -23,10 +24,6 @@ include(../../OpenGothic/cmake/BaseRuntime.cmake)
 include(../../OpenGothic/cmake/VideoImport.cmake)
 add_subdirectory(../../OpenGothic/common/daedalus daedalus)
 add_subdirectory(../../OpenGothic/ai_bridge/storygraph storygraph EXCLUDE_FROM_ALL)
-if(MSVC)
-  # M_PI in the Bink decoder; OpenGothic/CMakeLists.txt defines this for every target
-  target_compile_definitions(gothic-video-import PRIVATE _USE_MATH_DEFINES)
-endif()
 endif()
 add_executable(content-convert convert.cpp stressbase.cpp stressmeshes.cpp worldcook.cpp clusterlodcensus.cpp ../../OpenGothic/common/basestore.cpp
   treenanitecook.cpp ../../OpenGothic/tools/treenaniteasset.cpp

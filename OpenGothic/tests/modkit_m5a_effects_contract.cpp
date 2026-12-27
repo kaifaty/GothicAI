@@ -1226,8 +1226,8 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   const size_t beltId  = idOf("rpg_game:guard_belt");
   auto* ring = player->addItem(ringId, 1u);
   CHECK(ring != nullptr);
-  ring->handle().cond_atr[0] = ATR_MANAMAX;
-  ring->handle().cond_value[0] = 666666;
+  ring->mutableHandle().cond_atr[0] = ATR_MANAMAX;
+  ring->mutableHandle().cond_value[0] = 666666;
   const auto hpBeforeReject = player->attribute(ATR_HITPOINTS);
   player->useItem(ringId);
   CHECK(!ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
@@ -1236,7 +1236,7 @@ void testStandaloneDeclarativeItemsSpellsStatusesAndSave(const fs::path& repoRoo
   player->useItem(ringId, Item::NSLOT, true);
   CHECK(ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
   player->unequipItem(ringId);
-  ring->handle().cond_value[0] = 0;
+  ring->mutableHandle().cond_value[0] = 0;
   player->useItem(ringId);
   CHECK(ring->isEquipped() && player->attribute(ATR_HITPOINTS) == hpBeforeReject);
   CHECK(session->modHost().stateStore().get("rpg_game", "rejections") ==

@@ -32,6 +32,7 @@
 #include <cctype>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -1793,6 +1794,10 @@ ScriptVars::Value RpgStoryProgramRunner::serializeSlotValue(const ScriptVars::Sl
   }
 
 void RpgStoryProgramRunner::saveRuntimeState(Serialize& fout) const {
+  World* wrld = activeWorld();
+  std::optional<World::SaveItemRecordIndexScope> saveItemIndex;
+  if(wrld != nullptr)
+    saveItemIndex.emplace(*wrld);
   std::vector<ScriptVars::Row> rows;
   rows.reserve(state.slots().size());
   for(const auto& [id, slot] : state.slots()) {

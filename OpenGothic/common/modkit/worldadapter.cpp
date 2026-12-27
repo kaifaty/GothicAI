@@ -1451,9 +1451,6 @@ std::string_view HeadlessWorldAdapter::resolveString(std::string_view id) const 
 
 size_t spawnStandaloneWorldMobs(World& world, bool startup) {
   const auto& reg = world.contentRegistry();
-  const auto* wdef = reg.findWorldByFile(world.name());
-  if(wdef == nullptr || wdef->mobs.empty())
-    return 0;
 
   auto toVisual3ds = [](std::string vis) -> std::string {
     if(vis.size() > 4) {
@@ -1466,20 +1463,16 @@ size_t spawnStandaloneWorldMobs(World& world, bool startup) {
     };
 
   size_t count = 0;
-  std::map<std::string,size_t> occurrences;
   uint32_t nextHandle = 0x72000000u;
-  for(const auto& mp : wdef->mobs) {
+  for(auto& [key, placed] : WorldEntities::worldMobs(reg, world.components().activeWorld())) {
+    const auto& mp   = *placed;
     const auto* mdef = reg.findMob(mp.mobId);
-    if(mdef == nullptr || mdef->disabled)
-      continue;
 
     const bool isChest = (mdef->scheme == "CHEST" || !mdef->loot.empty());
     auto vob=std::make_shared<WorldEntities::SceneEntry>();
     vob->role=isChest ? WorldEntities::Role::Container : WorldEntities::Role::Use;
     vob->use=std::make_shared<WorldEntities::UseDetails>();
-    const auto instance=occurrences[mp.mobId]++;
-    vob->placement=WorldEntities::Key::placed(world.components().activeWorld(),"authored",mp.mobId);
-    if(instance) vob->placement=vob->placement.child("instance",std::to_string(instance));
+    vob->placement=std::move(key);
     auto& interaction=world.mechanism(*vob)->interaction.emplace();
     interaction.name=mdef->id;
     interaction.states=1;

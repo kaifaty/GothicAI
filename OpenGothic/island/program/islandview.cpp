@@ -74,33 +74,10 @@ std::unique_ptr<ProtoMesh> capsuleMesh() {
   return std::make_unique<ProtoMesh>(std::move(packed), "ISLAND_HERO.3DS", false);
   }
 
-View::View(World& world) {
-  // Until the first frame: textures that can have a tail are read at their coarsest level, as World does.
-  startup.begin();
-  chunks = ChunkResidency::create(world.chunks());
-  if(chunks==nullptr)
-    throw std::runtime_error("the island's chunks give no residency");
-
-  auto mesh = world.takeMesh();
-  {
-    // the ground's materials decoded before its chunks are published
-    const auto map = PackedMesh::landscapeMaterialMap(mesh);
-    Resources::TextureLoadScope scope(true);
-    std::vector<bool> loaded(mesh.materials.size());
-    for(auto id:mesh.polygons.material_indices) {
-      id = map[id];
-      if(!loaded[id]) {
-        Resources::loadMaterial(mesh.materials[id], true);
-        loaded[id] = true;
-        }
-      }
-  }
-  // WorldView of the bounds and the sky only: no World. The sky and the fog take the observer's height from the
-  // lowest vertex of the ground.
-  wview = std::make_unique<WorldView>(PackedMesh::landscapeBbox(mesh), WorldName);
-  wview->setTextureResidency(chunks.get());
-  wview->startLandscapeStreaming(std::move(mesh), *chunks, 0);
-
+View::View(World& world) : landscape(world.chunks(), world.takeMesh(), WorldName) {
+  auto* wview = landscape.view();
+  if(!wview)
+    throw std::runtime_error("Island view requires a graphics device");
   for(const auto& p:world.props()) {
     auto m = wview->addStaticView(p.visual);
     if(m.nodesCount()==0)
@@ -131,24 +108,8 @@ void View::setHero(const Matrix4x4& body) {
   hero.setObjMatrix(body);
   }
 
-// World::updateLandscape, with the island's hero in place of the player.
 void View::updateLandscape(const Camera& camera, const Vec3& at) {
-  Resources::setTextureView(float(camera.viewportHeight()), camera.fovY());
-  wview->prepareLandscapeWork();
-  chunks->setLookAhead(Resources::textureLookAhead());
-  chunks->update(at, camera.originLwc(), camera.zFar());
-  wview->finishLandscapeUpdate();
-  if(loadingPending) {
-    wview->flushTextureDemand();
-    startup.end();
-    Resources::finishTextureLoading();
-    loadingPending = false;
-    }
-  else if(chunks->viewJumped() && Resources::textureScreenMips()) {
-    wview->flushTextureDemand();
-    Resources::completeTextureJump();
-    }
-  Resources::updateTextures(chunks.get());
+  landscape.update(camera, at);
   }
 
 }

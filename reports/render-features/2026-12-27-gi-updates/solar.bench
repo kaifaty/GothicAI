@@ -1,0 +1,30 @@
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+cam lift off
+
+set time 12 0
+goto NW_CITY_HABOUR_POOR_AREA_HUT_01_IN
+clear 3000
+watch player
+cam look 110
+cam world 180 170 180
+wait 10000
+cam hold
+rec solar
+wait 1000
+set time 12 4
+wait 1000
+set time 12 8
+wait 1000
+set time 12 12
+wait 1000
+set time 12 16
+wait 1000
+set time 12 20
+wait 1000
+set time 22 0
+wait 6000
+stop
