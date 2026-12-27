@@ -900,7 +900,7 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
       if(delay.exchange(false)) {
         entered.set_value();
         require(gate.wait_until(deadline())==std::future_status::ready,"blocked reader timed out");
-        throw std::runtime_error("obsolete page failure");
+        throw std::ios_base::failure("obsolete page failure");
         }
       return src.readBlock(id);
       });
@@ -964,10 +964,18 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
           !reduced.covers(start.lo,start.hi) && reduced.update(far)==State::Failed,
           "page byte budget removed mandatory blocks or exposed the missing reserve");
 
-  std::atomic_bool fail=false;
+  std::atomic_bool fail=false,transient=false,persistent=false;
+  std::atomic_uint attempts=0;
+  const auto blocked=pages->select(start.requiredLo,start.requiredHi).front();
   auto scene=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
+    if(id==blocked && persistent) {
+      ++attempts;
+      throw std::ios_base::failure("persistent terrain I/O failure");
+      }
     if(fail.exchange(false))
-      throw std::runtime_error("injected terrain I/O failure");
+      throw std::runtime_error("invalid terrain data");
+    if(transient.exchange(false))
+      throw std::ios_base::failure("temporary terrain I/O failure");
     return src.readBlock(id);
     });
   auto& w=scene->terrainWindow();
@@ -977,7 +985,7 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
   const auto until=deadline();
   while(w.update(far)==State::Loading && Clock::now()<until)
     std::this_thread::yield();
-  require(w.error()=="injected terrain I/O failure" && epoch(*scene)==old && w.covers(start.lo,start.hi),
+  require(w.error()=="invalid terrain data" && epoch(*scene)==old && w.covers(start.lo,start.hi),
           "failed read replaced support");
   {
   DynamicWorld::ReadOnlyQueryScope readers(scene.get());
@@ -991,19 +999,54 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages) {
   finishWindow(w,back);
   require(epoch(*scene)!=old && !w.covers(start.requiredLo,start.requiredHi),"recovery kept stale terrain");
 
+  const auto before=w.stats();
+  transient=true;
+  const auto retryDeadline=deadline();
+  while(!w.canAdvance(far)) {
+    require(Clock::now()<retryDeadline && w.covers(back.requiredLo,back.requiredHi),
+            "retry timed out or lost support");
+    std::this_thread::yield();
+    }
+  const auto after=w.stats();
+  require(!transient && after.reads==before.reads+after.active+1 && after.installs==before.installs+1 &&
+          after.reserved==after.active && w.covers(far.requiredLo,far.requiredHi),
+          "walking retry duplicated reads, reservations or publication");
+
+  persistent=true;
+  const auto failDeadline=deadline();
+  while(w.update(start)==State::Loading && Clock::now()<failDeadline)
+    std::this_thread::yield();
+  require(attempts==2 && w.error().find("persistent terrain I/O failure")!=std::string::npos &&
+          w.installs()==after.installs && w.covers(far.requiredLo,far.requiredHi),
+          "persistent terrain failure exceeded one retry or lost support");
+
   std::promise<void> started;
   std::atomic_uint calls=0;
-  auto closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
+  std::unique_ptr<DynamicWorld> closing;
+  closing=TerrainQueries::createMoving(pages,routeLimits,[&](const CollisionPages& src,uint32_t id) {
     if(++calls==1)
       started.set_value();
-    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const auto end=deadline();
+    while(!closing->terrainWindow().stats().cancelled) {
+      require(Clock::now()<end,"shutdown did not cancel the pending read");
+      std::this_thread::yield();
+      }
     return src.readBlock(id);
     });
-  closing->terrainWindow().update(start);
+  auto& retiring=closing->terrainWindow();
+  retiring.update(start);
   require(started.get_future().wait_until(deadline())==std::future_status::ready,"close test did not start");
+  retiring.stop();
+  const auto stopped=retiring.stats();
+  require(stopped.cancelled==1 && stopped.discarded==calls && stopped.reserved==0 && stopped.installs==0,
+          "terrain shutdown did not drain in-flight reads");
+  retiring.prepare(far);
+  require(retiring.update(far)==State::Failed && retiring.stats().reads==stopped.reads,
+          "retired window accepted a new request");
   closing.reset();
   require(calls<=2,"closing the world drained the whole queue");
   std::puts("Moving terrain: delayed read, turn, save reset, stale error, budget, read failure, reader barrier and close passed");
+  std::puts("Walking retry: one transient failure recovered, persistent failure retained support");
   }
 
 void movingFixture(CookedSet set) {

@@ -56,12 +56,12 @@ class TerrainWindow final {
     bool coversObjects(ChunkId lo,ChunkId hi) const;
     uint32_t sourceTriangle(uint32_t local,bool water) const;
     void reset();
+    // Terminal barrier on the owner thread. Keep published terrain for teardown.
+    void stop();
     Stats stats() const;
     std::string error() const;
 
   private:
-    friend class DynamicWorld;
-    void stop();
     State update(const TerrainDemand& demand,bool walking);
     struct Impl;
     std::unique_ptr<Impl> impl;

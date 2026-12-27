@@ -191,9 +191,12 @@ void encodePart(wcb::Writer& file,wcb::Writer& index,const asset::WorldMesh& mes
 std::vector<uint8_t> readAt(std::ifstream& input,uint64_t offset,uint64_t bytes) {
   check(bytes<=SIZE_MAX && bytes<=uint64_t(std::numeric_limits<std::streamsize>::max()),"range too large");
   input.seekg(std::streamoff(offset));
-  check(bool(input),"seek failed");
+  if(!input)
+    throw std::ios_base::failure("collision pages: seek failed");
   std::vector<uint8_t> data(static_cast<size_t>(bytes));
   input.read(reinterpret_cast<char*>(data.data()),std::streamsize(bytes));
+  if(input.bad())
+    throw std::ios_base::failure("collision pages: read failed");
   check(bool(input),"truncated file");
   return data;
   }
@@ -430,7 +433,8 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
     const bool foreign=id>=secondary.firstBlock;
     if(!input.is_open() || (foreign && previous<secondary.firstBlock)) {
       input=std::ifstream(foreign ? secondary.file : file,std::ios::binary);
-      check(bool(input),"cannot reopen file");
+      if(!input)
+        throw std::ios_base::failure("collision pages: cannot reopen file");
       }
     previous=id;
     const auto vertexBase=foreign ? secondary.firstVertex : 0u;

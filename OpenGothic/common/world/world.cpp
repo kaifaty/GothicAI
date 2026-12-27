@@ -514,6 +514,9 @@ void World::adoptComponentThread() {
   }
 
 World::~World() {
+  // Join reads and shape jobs before detaching the component queue or its owners.
+  if(wdynamic->movingTerrain())
+    wdynamic->terrainWindow().stop();
   wobj().releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);

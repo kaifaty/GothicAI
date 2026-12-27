@@ -9,6 +9,7 @@
 #include <Tempest/Log>
 #include <algorithm>
 #include <condition_variable>
+#include <ios>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -283,8 +284,12 @@ struct TerrainWindow::Impl {
   void stop() {
     {
     std::lock_guard lock(mutex);
+    if(stopping)
+      return;
     stopping=true;
     shapes.reset();
+    if(pending)
+      ++counters.cancelled;
     pending.reset();
     }
     changed.notify_all();
@@ -418,14 +423,22 @@ struct TerrainWindow::Impl {
           break;
           }
         if(job) {
-          lock.unlock();
           std::unique_ptr<CollisionPages::Region> data;
           std::string error;
-          try {
-            data=std::make_unique<CollisionPages::Region>(read ? read(*pages,job->id) : pages->readBlock(job->id));
+          // Keep the reservation across one retry, but never retry stale or invalid data.
+          for(unsigned attempt=0;attempt<2;++attempt) {
+            bool ioFailure=false;
+            lock.unlock();
+            try {
+              data=std::make_unique<CollisionPages::Region>(read ? read(*pages,job->id) : pages->readBlock(job->id));
+              }
+            catch(const std::ios_base::failure& e) { ioFailure=true; error=e.what(); }
+            catch(const std::exception& e) { error=e.what(); }
+            lock.lock();
+            if(!ioFailure || attempt!=0 || !failure.empty() || !pending || pending->find(job->id)!=job)
+              break;
+            ++counters.reads;
             }
-          catch(const std::exception& e) { error=e.what(); }
-          lock.lock();
           if(!pending || pending->find(job->id)!=job)
             ++counters.discarded;
           else if(!data)
@@ -490,6 +503,8 @@ void TerrainWindow::prepare(const TerrainDemand& target) {
   validate(target);
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
+  if(s.stopping)
+    return;
   if(!s.failure.empty() || (s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target)))
     s.request(target);
   if(s.failure.empty()) {
