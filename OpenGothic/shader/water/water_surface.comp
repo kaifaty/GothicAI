@@ -82,6 +82,7 @@ const int   Side     = 8+2*Reach;
 const float Kept     = 255.0;
 
 shared vec3 cells[Side*Side]; // height, the map's height (m; NoWater), look
+shared bool anyWater;
 
 ivec2 at(ivec2 p) { return (push.origin + p) & (SurfaceGrid-1); }
 
@@ -91,16 +92,26 @@ float share(ivec2 p) {
   return 1.0 - smoothstep(42.0, 58.0, max(d.x,d.y));
   }
 
-vec3 load(ivec2 p) {
-  if(any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, ivec2(SurfaceGrid))))
-    return vec3(NoWater, NoWater, 0.0);
-  const ivec2 a     = at(p);
-  const float bed   = texelFetch(bedMap,  a, 0).r;
-  const float rest  = texelFetch(restMap, a, 0).r;
-  const float look  = round(texelFetch(lookMap, a, 0).r*255.0);
-  const float deep  = mix(texelFetch(depthPrevMap, a, 0).r, texelFetch(depthMap, a, 0).r, push.time);
-  const float depth = mix(rest, deep, share(p));
-  return vec3(depth>Dry ? bed + depth - 2.0*max(FilmM-depth, 0.0) : NoWater, rest>Dry ? bed + rest : NoWater, look);
+// Four cells from p on. Without water there or on the map only the first three reads are made.
+void load(ivec2 p, uint first) {
+  const vec2 uv    = vec2(push.origin + p + 1)/float(SurfaceGrid); // the corner the four share
+  const vec4 look  = round(textureGather(lookMap, uv)*255.0);
+  const vec4 deep  = mix(textureGather(depthPrevMap, uv), textureGather(depthMap, uv), push.time);
+  const bool water = any(notEqual(look, vec4(0.0))) || any(greaterThan(deep, vec4(Dry)));
+  const vec4 bed   = water ? textureGather(bedMap,  uv) : vec4(0.0);
+  const vec4 rest  = water ? textureGather(restMap, uv) : vec4(0.0);
+  const ivec2 of[4] = ivec2[4](ivec2(0,1), ivec2(1,1), ivec2(1,0), ivec2(0,0)); // the order of a gather
+  for(int i=0; i<4; ++i) {
+    const ivec2 q = p + of[i];
+    vec3 cell = vec3(NoWater, NoWater, 0.0);
+    if(water && all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, ivec2(SurfaceGrid)))) {
+      const float depth = mix(rest[i], deep[i], share(q));
+      cell = vec3(depth>Dry ? bed[i] + depth - 2.0*max(FilmM-depth, 0.0) : NoWater, rest[i]>Dry ? bed[i] + rest[i] : NoWater, look[i]);
+      if(cell.x!=NoWater || cell.y!=NoWater || cell.z!=0.0)
+        anyWater = true;
+      }
+    cells[first + uint(of[i].y*Side + of[i].x)] = cell;
+    }
   }
 
 // The slope along one axis from the wet neighbours that the water does not fall to.
@@ -110,9 +121,17 @@ float slope(float behind, float here, float ahead) {
   }
 
 void main() {
-  const uint count = uint(Side*Side);
-  for(uint i=gl_LocalInvocationIndex; i<count; i+=64u)
-    cells[i] = load(ivec2(gl_WorkGroupID.xy)*8 - Reach + ivec2(i%uint(Side), i/uint(Side)));
+  const int  quad  = int(gl_LocalInvocationIndex);
+  const int  quads = Side/2;
+  if(quad==0)
+    anyWater = false;
+  memoryBarrierShared();
+  barrier();
+  if(quad<quads*quads) {
+    const ivec2 c = ivec2(quad%quads, quad/quads)*2;
+    load(ivec2(gl_WorkGroupID.xy)*8 - Reach + c, uint(c.y*Side + c.x));
+    }
+  memoryBarrierShared();
   barrier();
 
   const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -122,6 +141,11 @@ void main() {
     }
   if(any(greaterThanEqual(p, ivec2(SurfaceGrid))))
     return;
+  if(!anyWater) {
+    imageStore(outSurface, at(p), vec4(NoWater, NoWater, 0.0, 0.0));
+    imageStore(outFlow,    at(p), vec4(0.0));
+    return;
+    }
 
   const int  c    = (int(gl_LocalInvocationID.y)+Reach)*Side + int(gl_LocalInvocationID.x)+Reach;
   const vec3 here = cells[c];
