@@ -424,6 +424,15 @@ void SceneGlobals::setRiverFlow(bool enabled,
   riverSimTex            = enabled ? simTex     : nullptr;
   }
 
+void SceneGlobals::setWaterSurface(const Tempest::Vec4& params, const Tempest::StorageImage* surface,
+                                   const Tempest::StorageImage* flow) {
+  static_assert(offsetof(UboGlobal, waterSurface)==offsetof(UboGlobal, wetZone)+32*WetZones::MaxZones,
+                "std140: vec4 waterSurface follows wetZone");
+  uboGlobalCpu.waterSurface = surface!=nullptr ? params : Tempest::Vec4{};
+  waterSurfaceTex           = surface;
+  waterFlowTex              = flow;
+  }
+
 void SceneGlobals::setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
                                     const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex) {
   static_assert(offsetof(UboGlobal, grassBendGrid)==offsetof(UboGlobal, riverSim)+16,

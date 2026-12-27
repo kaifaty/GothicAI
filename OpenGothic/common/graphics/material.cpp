@@ -81,7 +81,6 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
         }
       }
     }
-  isStreamBed = isSolid() && m.group!=asset::MaterialGroup::WATER && RiverFlow::isStreamBed(m.name, m.texture);
   if(isSolid() && alpha!=Water && waterfallKind==Waterfalls::Kind::None)
     aquaticFlora = uint8_t(AquaticFlora::classify(m.name, m.texture));
 
@@ -247,7 +246,6 @@ bool Material::operator ==(const Material& other) const {
          displacement==other.displacement &&
          landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
-         isStreamBed==other.isStreamBed &&
          aquaticFlora==other.aquaticFlora &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&

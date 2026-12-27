@@ -118,7 +118,9 @@ class Shaders {
     Tempest::ComputePipeline waterfallExpand, waterfallPrefix, waterfallScatter;
     Tempest::ComputePipeline waterfallTexGen, waterfallSim, waterfallSimRt;
     Tempest::ComputePipeline riverSim;
-    Tempest::ComputePipeline waterSolverFill, waterSolverVelocity, waterSolverLimit, waterSolverDepth;
+    Tempest::ComputePipeline waterSolverFill, waterSolverVelocity, waterSolverDepth;
+    Tempest::ComputePipeline waterGroupsClear, waterGroups, waterDrawsClear, waterSurfacePrepare, waterSurfaceTiles;
+    Tempest::RenderPipeline  waterSurface;
     Tempest::RenderPipeline  waterSolverView;
     Tempest::RenderPipeline  waterfallMist, waterfallParticles, waterfallAccum, waterfallSurface, waterfallDetail, waterfallResolve, waterfallResolveTiles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
@@ -250,6 +252,7 @@ class Shaders {
       bool                    twoSided       = false;
       bool                    pfx6Way        = false;
       bool                    waterfallDepth = false;
+      bool                    ownWater       = false;
       Bough                   bough          = Bough::None;
       };
 

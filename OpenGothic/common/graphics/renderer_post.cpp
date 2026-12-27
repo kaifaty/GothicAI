@@ -295,6 +295,7 @@ void Renderer::prepareRivers(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   const float    timeSec  = float(tickCount % 3600000u) * 0.001f;
   const auto     clampLin = Sampler::bilinear(ClampMode::ClampToEdge);
 
+  const auto& solver = wview.waterSolver();
   cmd.setDebugMarker("RiverSim");
   cmd.setFramebuffer({});
   for(uint32_t step = 0; step < substeps; ++step) {
@@ -311,11 +312,24 @@ void Renderer::prepareRivers(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
     push.actorCount    = sp.actorCount;
     push.reset         = (step == 0u && forceReset) ? 1u : 0u;
     push.hasFlow       = rivers.flowActive() ? 1u : 0u;
+    if(solver.active()) {
+      push.surface[0] = solver.shownX();
+      push.surface[1] = solver.shownZ();
+      push.surface[2] = WaterSolver::ShownCm;
+      push.surface[3] = 1.f;
+      }
 
     cmd.setBinding(0, rivers.simReadImage(), clampLin);
     cmd.setBinding(1, rivers.simWriteImage());
     cmd.setBinding(2, rivers.flowActive() ? rivers.flowTexture() : Resources::fallbackBlack(), clampLin);
     cmd.setBinding(3, rivers.actorBuffer());
+    if(solver.active()) {
+      cmd.setBinding(4, solver.surface(), Sampler::nearest());
+      cmd.setBinding(5, solver.flow(),    Sampler::nearest());
+      } else {
+      cmd.setBinding(4, Resources::fallbackBlack(), Sampler::nearest());
+      cmd.setBinding(5, Resources::fallbackBlack(), Sampler::nearest());
+      }
     cmd.setPushData(&push, sizeof(push));
     cmd.setPipeline(shaders.riverSim);
     cmd.dispatchThreads(RiverFlow::SimGridSize, RiverFlow::SimGridSize);

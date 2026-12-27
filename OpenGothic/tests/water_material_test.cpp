@@ -642,23 +642,28 @@ void testWaterBed() {
   require(classify(MaterialGroup::EARTH, "SWEETGRASS") == WaterBed::Ground::Bed && classify(MaterialGroup::UNDEFINED, "DRY_SOIL") == WaterBed::Ground::Bed &&
           classify(MaterialGroup::UNDEFINED, "WATER_LILY") == WaterBed::Ground::Ignored && classify(MaterialGroup::WOOD, "BARK") == WaterBed::Ground::Support &&
           classify(MaterialGroup::STONE, "SPRAY_ROCK", false) == WaterBed::Ground::Ignored, "bed materials");
-  enum : uint32_t { Water, Sea, Rock, Wood, Weed, Decor };
+  enum : uint32_t { Water, Sea, Rock, Wood, Weed, Decor, Bowl };
   std::array<asset::WorldMesh,2> mesh;
   for(auto& m : mesh) {
-    m.materials.resize(6);
+    m.materials.resize(7);
     m.materials[Water].group = MaterialGroup::WATER;
     m.materials[Water].name  = "NW_MISC_SWAMPWATER_SEA_01";
     m.materials[Sea].group   = MaterialGroup::WATER;
     m.materials[Sea].name    = "NW_WATER_LAKE01__OCEAN_CLOSE_01";
+    m.materials[Sea].texture = "SEA.TGA";
+    m.materials[Sea].wave_mode = asset::WaveMode::WIND;
+    m.materials[Sea].wave_max_amplitude = 30.f;
     m.materials[Rock].group  = MaterialGroup::STONE;
     m.materials[Wood].group  = MaterialGroup::WOOD;
     m.materials[Weed].name   = "NW_MISC_DUCKWEED_01";
     m.materials[Decor].group = MaterialGroup::STONE;
     m.materials[Decor].disable_collision = true;
+    m.materials[Bowl].group   = MaterialGroup::WATER;
+    m.materials[Bowl].texture = "BOWL.TGA";
     }
   // Corners in the order (x0,z0) (x1,z0) (x1,z1) (x0,z1): up is seen from above.
   const auto quad = [&](std::array<asset::Vec3,4> v, uint32_t material, bool up=true) {
-    auto&      m = mesh[material==Water || material==Sea ? 0 : 1];
+    auto&      m = mesh[material==Water || material==Sea || material==Bowl ? 0 : 1];
     const auto i = uint32_t(m.vertices.size());
     m.vertices.insert(m.vertices.end(), v.begin(), v.end());
     const std::array<uint32_t,6> order = up ? std::array<uint32_t,6>{i,i+1,i+2,i,i+2,i+3} : std::array<uint32_t,6>{i,i+2,i+1,i,i+3,i+2};
@@ -693,6 +698,7 @@ void testWaterBed() {
   flat(11000, 14000, 8000, 8500, 1500, 0, Water);
   flat(11000, 14000, 7900, 8600, 1400, -100, Rock);
   flat(11200, 11600, 8800, 9200, 0, 0, Water);
+  flat(11600, 11680, 8800, 9200, 0, 0, Bowl); // one sheet with the pond
   flat(11100, 11700, 8700, 9300, -100, -100, Rock);
   // Above and below a fall.
   flat(6000, 8000, 0, 1000, 5000, 5000, Water);
@@ -742,6 +748,13 @@ void testWaterBed() {
   require(pond && pond->shoreCm > 0.f && near(pond->level, 0.f, 0.f) && pond->body != slope->body, "the pond below the river's bank");
 
   const auto surf = map->ground(22050.f, 5050.f, 0.f), deep = map->ground(45050.f, 5050.f, 0.f);
+  const auto& seaSheet = sheets[bodies[surf->body].sheet];
+  const auto lookOf = [&](const WaterMap::Sheet& s) { return map->looks()[s.look]; };
+  require(std::string_view(lookOf(seaSheet).texture.data()) == "SEA.TGA" && lookOf(seaSheet).waveCm == 30.f && lookOf(sheets[bodies[lake->body].sheet]).waveCm == 0.f, "the look of a sheet");
+  std::array<WaterMap::Column,20> across;
+  map->columns(452, 360, 20, 1, 25.f, across.data()); // over the pond from x = 11300 on
+  require(across[0].look == int32_t(sheets[bodies[pond->body].sheet].look) && across[0].depth > 0.f, "the pond's own material");
+  require(across[13].look >= 0 && std::string_view(map->looks()[size_t(across[13].look)].texture.data()) == "BOWL.TGA", "a part of the pond with another one");
   require(surf && near(surf->shoreCm, 1050.f, 2.f) && surf->dirX < -0.99f && near(surf->bed, -105.f, 0.5f), "depth and way to the beach");
   require(deep && near(deep->level, 0.f, 0.f) && !deep->bed && near(deep->shoreCm, WaterBed::ReachCm, 0.f), "open sea without ground");
   const auto& sea = bodies[surf->body];

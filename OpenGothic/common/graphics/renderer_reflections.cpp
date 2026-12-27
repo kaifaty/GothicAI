@@ -54,8 +54,15 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
                       {gbufNormal,  Vec4(0,0,0,0),     Tempest::Preserve}},
                      {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("GWater");
-  if(benchWaterSolver<2) // the solver's own surface stands in for it
-    view.drawWater(cmd);
+  if(benchWaterSolver>1) // the solver's own view stands in for it
+    return;
+  // First, so that it hides the sheets it stands for.
+  const auto& solver = view.waterSolver();
+  if(solver.active()) {
+    DrawCommands::bindWaterSurface(cmd, view.sceneGlobals());
+    solver.drawSurface(cmd, shaders);
+    }
+  view.drawWater(cmd);
   }
 
 void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {

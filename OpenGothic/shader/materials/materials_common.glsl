@@ -54,6 +54,8 @@ const uint L_FogLutMs   = 18;
 const uint L_VsmPageTbl = 19; // the sun's virtual shadow map in the forward pass (vsm_sun_shadow.glsl)
 const uint L_VsmPageAtlas = 20;
 const uint L_InstancePrev = 21; // instanceMem after the previous frame (InstanceStorage::ssboPrev), motion vectors
+const uint L_WaterSurface     = L_FogLut;   // the solver's surface (WATER)
+const uint L_WaterSurfaceFlow = L_FogLutMs; // its slope and velocity (WATER_SURFACE)
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
 const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
@@ -279,6 +281,23 @@ layout(binding = L_EnvField)         uniform sampler2D envFieldMap;
 #if defined(GL_FRAGMENT_SHADER) && defined(WATER) && !defined(DEPTH_ONLY)
 layout(binding = L_RiverFlow)        uniform sampler2D riverFlowMap;
 layout(binding = L_RiverSim)         uniform sampler2D riverSimMap;
+#if defined(WATER_SURFACE)
+layout(binding = L_WaterSurfaceFlow) uniform sampler2D surfaceFlowMap;
+#endif
+#endif
+
+#if defined(GL_FRAGMENT_SHADER) && defined(FLAT_NORMAL) && defined(WATER) && !defined(OWN_WATER)
+#define UNDER_WATER_SURFACE 1
+#include "water/water_surface.glsl"
+layout(binding = L_WaterSurface)     uniform sampler2D surfaceMap;
+
+// The solver's surface over a point: height, the map's height (cm), wave (cm), depth (m).
+vec4 waterSurfaceAt(vec2 worldXZ) {
+  const vec2 p = worldXZ - scene.waterSurface.xy;
+  if(scene.waterSurface.w<=0.0 || min(p.x,p.y)<0.0 || max(p.x,p.y)>scene.waterSurface.z)
+    return vec4(NoWater, NoWater, 0.0, 0.0);
+  return texelFetch(surfaceMap, surfaceCell(worldXZ), 0);
+  }
 #endif
 
 #if defined(VIRTUAL_SHADOW)

@@ -250,6 +250,46 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const Encod
   setBindingsImpl(cmd, target, v, payload, st, vsmPageListOverride);
   }
 
+void DrawCommands::bindWaterfallMaps(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene) {
+  if(scene.waterfallFluid!=nullptr && !scene.waterfallFluid->isEmpty())
+    cmd.setBinding(L_WaterfallFluid, *scene.waterfallFluid, Sampler::bilinear());
+  else
+    cmd.setBinding(L_WaterfallFluid, Resources::fallbackTexture(), Sampler::bilinear());
+  if(scene.waterfallFoam!=nullptr && !scene.waterfallFoam->isEmpty())
+    cmd.setBinding(L_WaterfallFoam, *scene.waterfallFoam, Sampler::bilinear());
+  else
+    cmd.setBinding(L_WaterfallFoam, Resources::fallbackTexture(), Sampler::bilinear());
+  if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
+    cmd.setBinding(L_EnvField, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(L_EnvField, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  }
+
+void DrawCommands::bindRiverMaps(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene) {
+  if(scene.riverFlowTex!=nullptr && !scene.riverFlowTex->isEmpty())
+    cmd.setBinding(L_RiverFlow, *scene.riverFlowTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(L_RiverFlow, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  if(scene.riverSimTex!=nullptr && !scene.riverSimTex->isEmpty())
+    cmd.setBinding(L_RiverSim, *scene.riverSimTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(L_RiverSim, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  }
+
+void DrawCommands::bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene) {
+  cmd.setBinding(L_Scene,      scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(L_Irradiance, *scene.irradianceLut);
+  cmd.setBinding(L_Shadow0,    *scene.shadowMap[0], Resources::shadowSampler());
+  cmd.setBinding(L_Shadow1,    *scene.shadowMap[1], Resources::shadowSampler());
+  bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
+  cmd.setBinding(L_SceneClr,   *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
+  cmd.setBinding(L_GDepth,     *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
+  bindWaterfallMaps(cmd, scene);
+  bindRiverMaps(cmd, scene);
+  cmd.setBinding(L_WaterSurface,     *scene.waterSurfaceTex, Sampler::nearest());
+  cmd.setBinding(L_WaterSurfaceFlow, *scene.waterFlowTex,    Sampler::bilinear(ClampMode::Repeat));
+  }
+
 void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const BindTarget& cx,
                                    SceneGlobals::VisCamera v, const Tempest::StorageBuffer& payload,
                                    PassBindState& st, const Tempest::StorageBuffer* vsmPageListOverride) {
@@ -438,39 +478,31 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
 
   if(v==SceneGlobals::V_Main &&
      (cx.alpha==Material::Water || (cx.alpha==Material::Transparent && cx.type!=DrawCommands::Pfx)) && !st.waterfallBound) {
-    if(scene.waterfallFluid!=nullptr && !scene.waterfallFluid->isEmpty())
-      cmd.setBinding(L_WaterfallFluid, *scene.waterfallFluid, Sampler::bilinear());
-    else
-      cmd.setBinding(L_WaterfallFluid, Resources::fallbackTexture(), Sampler::bilinear());
-    if(scene.waterfallFoam!=nullptr && !scene.waterfallFoam->isEmpty())
-      cmd.setBinding(L_WaterfallFoam, *scene.waterfallFoam, Sampler::bilinear());
-    else
-      cmd.setBinding(L_WaterfallFoam, Resources::fallbackTexture(), Sampler::bilinear());
-    if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
-      cmd.setBinding(L_EnvField, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(L_EnvField, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    bindWaterfallMaps(cmd, scene);
     st.waterfallBound = true;
     st.landscapeBound = false; // shares slot 26 (L_GrassBorder)
     }
 
   if(v==SceneGlobals::V_Main && cx.alpha==Material::Water && !st.riverBound) {
-    if(scene.riverFlowTex!=nullptr && !scene.riverFlowTex->isEmpty())
-      cmd.setBinding(L_RiverFlow, *scene.riverFlowTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(L_RiverFlow, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
-    if(scene.riverSimTex!=nullptr && !scene.riverSimTex->isEmpty())
-      cmd.setBinding(L_RiverSim, *scene.riverSimTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(L_RiverSim, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    bindRiverMaps(cmd, scene);
     st.riverBound = true;
+    }
+
+  if(v==SceneGlobals::V_Main && cx.type==Landscape && cx.alpha==Material::Water && !st.surfaceBound) {
+    if(scene.waterSurfaceTex!=nullptr)
+      cmd.setBinding(L_WaterSurface, *scene.waterSurfaceTex, Sampler::nearest());
+    else
+      cmd.setBinding(L_WaterSurface, Resources::fallbackBlack(), Sampler::nearest());
+    st.surfaceBound = true;
+    st.fogBound     = false; // shares slot 17
     }
 
   if(v==SceneGlobals::V_Main && cx.fogReq && !st.fogBound) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
-    st.fogBound = true;
+    st.fogBound     = true;
+    st.surfaceBound = false;
     }
 
   if(batch && !bindless)
@@ -487,7 +519,7 @@ bool isSkinnedVisMaterial(const Material& m) {
          !m.parallax.enabled() && !m.displacement.enabled() &&
          !m.foliage.on && m.twoSided == Material::TwoSided::Off &&
          m.emissive <= 0.f && m.emberAuto == 0u && !m.window.on &&
-         !m.isStreamBed && m.aquaticFlora == 0u &&
+         m.aquaticFlora == 0u &&
          m.waterfallKind == Waterfalls::Kind::None;
   }
 
@@ -543,10 +575,12 @@ uint16_t DrawCommands::commandId(const Material& m, Type type, uint32_t bucketId
                              normType == EncodeBatchOpt::DrawTypeAnimated));
   const bool    waterfallDepth = (!shadowOnly && effAlpha == EncodeBatchOpt::AlphaTransparent &&
                                   m.isWaterfallBody());
+  const bool    ownWater = (effAlpha == EncodeBatchOpt::AlphaWater && m.water.on &&
+                            normType == EncodeBatchOpt::DrawTypeLandscape);
 
   cx.bucketId        = bindless ? 0xFFFFFFFF : bucketId;
   cx.pipeSortKey     = EncodeBatchOpt::pipeSortKey(effAlpha, bindless, normType, uint8_t(bough),
-                                                   twoSided, trivial, waterfallDepth);
+                                                   twoSided, trivial, waterfallDepth || ownWater);
   cx.skinVisEligible = skinVis;
   cx.type            = type;
   cx.alpha           = m.alpha;

@@ -164,7 +164,6 @@ ShoreResult evalWaterShore(vec3 waterPos, vec3 waveN, float rayDepthCm, float ve
   const float warpLo  = shoreFbm(waterPos.xz * 0.0065 + vec2(timeSec * 0.03, -timeSec * 0.02));
   const float warpHi  = shoreFbm(waterPos.xz * 0.022  - vec2(timeSec * 0.05,  timeSec * 0.04));
   const float warp    = warpLo * 0.65 + warpHi * 0.35;
-  const float bubble  = shoreFoamLace(waterPos.xz, timeSec, minLengthCm);
 
   // 2. Broken lacy contact foam collar hugging rocks, quay walls, pilings, boat hulls & sandy beaches.
   // Uses threshold erosion against `bubble` so clear-water holes remain visible instead of a solid grey stripe.
@@ -172,20 +171,29 @@ ShoreResult evalWaterShore(vec3 waterPos, vec3 waveN, float rayDepthCm, float ve
   const float wDist      = max(contactDist + (warp - 0.5) * 30.0, 0.0);
   const float collarW    = mix(26.0, 56.0, gentleMask) + 14.0 * warpLo;
   const float collarEnv  = (1.0 - smoothstep(0.0, collarW, wDist)) * smoothstep(0.0, 3.0, contactDist);
-  const float collarF    = smoothstep(0.74 - 0.48 * collarEnv, 0.90 - 0.32 * collarEnv, bubble) *
-                           smoothstep(0.0, 0.22, collarEnv);
 
   // 3. Rhythmic lapping swash wave bands rolling shoreward across gentle beaches & shallow shelves.
   const float swashZone  = smoothstep(2.5, 14.0, contactDist) * (1.0 - smoothstep(50.0, 155.0, contactDist));
   const float swashPhase = contactDist * 0.078 - timeSec * 1.65 + warp * 4.2;
   const float swashWave  = pow(max(sin(swashPhase), 0.0), 4.0);
   const float swashEnv   = swashWave * swashZone * (0.30 + 0.70 * gentleMask) * waveEnergy;
-  const float swashF     = smoothstep(0.72 - 0.48 * swashEnv, 0.88 - 0.32 * swashEnv, bubble) *
-                           smoothstep(0.0, 0.18, swashEnv);
 
   // 4. Subtle lacy whitecaps on choppy open-water wave crests (distance-faded for clean TAA).
-  const float crestEnv   = smoothstep(0.16, 0.38, steep) * smoothstep(35.0, 110.0, vertDepthCm) * waveEnergy;
-  const float crestF     = crestEnv * smoothstep(0.50, 0.86, bubble) * (1.0 - smoothstep(2200.0, 4800.0, camDistCm)) * 0.45;
+  const float crestEnv   = smoothstep(0.16, 0.38, steep) * smoothstep(35.0, 110.0, vertDepthCm) * waveEnergy *
+                           (1.0 - smoothstep(2200.0, 4800.0, camDistCm));
+
+  // The bubbles cost more than all the rest: only where one of the three has any foam.
+  if(max(max(collarEnv, swashEnv), crestEnv) <= 0.) {
+    r.foamCover = 0.;
+    r.foamColor = vec3(0.);
+    return r;
+    }
+  const float bubble  = shoreFoamLace(waterPos.xz, timeSec, minLengthCm);
+  const float collarF = smoothstep(0.74 - 0.48 * collarEnv, 0.90 - 0.32 * collarEnv, bubble) *
+                        smoothstep(0.0, 0.22, collarEnv);
+  const float swashF  = smoothstep(0.72 - 0.48 * swashEnv, 0.88 - 0.32 * swashEnv, bubble) *
+                        smoothstep(0.0, 0.18, swashEnv);
+  const float crestF  = crestEnv * smoothstep(0.50, 0.86, bubble) * 0.45;
 
   r.foamCover = clamp(max(max(collarF * 0.88, swashF * 0.78), crestF), 0.0, 0.90) * distFade;
 

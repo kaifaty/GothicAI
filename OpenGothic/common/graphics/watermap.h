@@ -36,7 +36,7 @@ class  WaterVelocityField;
 class WaterMap final {
   public:
     // Bump when the classification, the rasterisers or the file layout change.
-    static constexpr uint32_t Version  = 2;
+    static constexpr uint32_t Version  = 4;
     static constexpr int      TileSize = 64; // cells per side, for both grids
 
     // What a triangle takes part in. One classification for every consumer.
@@ -45,7 +45,9 @@ class WaterMap final {
       Shore = 1u << 1, // the WATER group without near-vertical sheets
       Below = 1u << 2, // seen by an upward ray; the river's single-sided faces are not
       Ocean = 1u << 3, // the sea: may have no ground below
+      Patch = 1u << 4, // of another material than most of its sheet
       };
+    static constexpr uint32_t LookShift = 8; // the bits above are the triangle's index into looks()
 
     struct Cache {
       std::filesystem::path root; // empty: no cache
@@ -64,12 +66,19 @@ class WaterMap final {
       float openWater = 0.f;    // [0..1], 0 on land and boulders
       };
 
+    // A water material.
+    struct Look {
+      float               waveCm  = 0.f; // amplitude, 0 without waves
+      std::array<char,64> texture = {};  // the name, cut to fit
+      };
+
     // One connected surface that bodies can swim in. Falling sheets have no collision and are not among them.
     struct Sheet {
       float    cellCm    = 0.f;
       float    area      = 0.f; // m2, buried parts included
       uint32_t firstTile = 0, tiles = 0;
       uint32_t firstBody = 0, bodies = 0;
+      uint32_t look = 0; // of the material that covers most of the sheet
       };
 
     // The bed grid's cell under (x,z).
@@ -88,6 +97,7 @@ class WaterMap final {
       float depth    = 0.f;                // at rest
       float currentX = 0.f, currentZ = 0.f; // m/s
       float hold     = 0.f;                // 1 in the open part of standing water, which keeps its level
+      int32_t look   = -1;                 // of the water at rest here
       };
 
     // Gathers one landscape cell. Obstacles are the solid triangles near this cell's own water.
@@ -103,6 +113,8 @@ class WaterMap final {
         friend class WaterMap;
         std::vector<WaterShore::Tri>        surface;
         std::vector<uint32_t>               uses;
+        std::vector<Look>                   looks;
+        std::vector<uint32_t>               lookOf; // by surface triangle
         std::vector<RiverFlow::Tri>         flow;
         std::vector<RiverFlow::ObstacleTri> obstacles;
         std::vector<WaterBed::Solid>        solids;
@@ -147,6 +159,7 @@ class WaterMap final {
     const Stats& stats() const { return info; }
     const std::vector<WaterShore::Tri>& triangles() const { return surface; }
     const std::vector<uint32_t>&        triangleUses() const { return uses; }
+    const std::vector<Look>&            looks() const { return materials; }
     const std::vector<Sheet>&           waterSheets() const { return sheets; }
     const std::vector<WaterBed::Body>&  waterBodies() const { return bodies; }
 
@@ -187,6 +200,7 @@ class WaterMap final {
     std::vector<Tile>            shoreTiles, flowTiles; // sorted by z, then x
     std::vector<ShoreBlock>      shoreBlocks;
     std::vector<FlowBlock>       flowBlocks;
+    std::vector<Look>            materials;
     std::vector<Sheet>           sheets;
     std::vector<WaterBed::Body>  bodies;
     std::vector<BedTile>         bedTiles; // by sheet, then z, then x
