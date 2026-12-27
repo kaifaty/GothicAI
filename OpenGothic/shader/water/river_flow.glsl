@@ -182,7 +182,11 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
 
   const float hasFlowFoam = (info.flowSpeed > 0.45 && (info.rapids > 0.02 || info.openWater < 0.72 || info.flowSpeed > 1.0)) ? 1.0 : 0.0;
   const float hasSimFoam  = (info.simFoam > 0.015) ? 1.0 : 0.0;
-  if(hasFlowFoam < 0.5 && hasSimFoam < 0.5)
+  const float speedK      = smoothstep(0.50, 2.4, info.flowSpeed);
+  const float bankRub     = (1.0 - smoothstep(0.10, 0.62, info.openWater)) * smoothstep(0.75, 2.0, info.flowSpeed) * 0.55;
+  const float ribbonK     = smoothstep(1.05, 2.5, info.flowSpeed);
+  const float rapidPow    = clamp(info.rapids * 0.95 + bankRub, 0.0, 1.0) * speedK;
+  if((hasFlowFoam < 0.5 || rapidPow + ribbonK <= 0.0) && hasSimFoam < 0.5)
     return;
 
   const float timeSec = float(scene.tickCount32 % 3600000u) * 0.001;
@@ -199,11 +203,8 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
 
   // A. Slope-driven whitewater rapids, crisp longitudinal foam ribbons & fast-current bank collars.
   if(hasFlowFoam > 0.5) {
-    const float speedK   = smoothstep(0.50, 2.4, info.flowSpeed);
-    const float bankRub  = (1.0 - smoothstep(0.10, 0.62, info.openWater)) * smoothstep(0.75, 2.0, info.flowSpeed) * 0.55;
-    const float ribbons  = smoothstep(1.05, 2.5, info.flowSpeed) * smoothstep(0.50, 0.84, fluidStr.g) *
+    const float ribbons  = ribbonK * smoothstep(0.50, 0.84, fluidStr.g) *
                            smoothstep(0.32, 0.70, foamLace.r) * 0.48;
-    const float rapidPow = clamp(info.rapids * 0.95 + bankRub, 0.0, 1.0) * speedK;
     // High-contrast eroded cellular lacy foam: bright frothy threads on crests, crystal-clear glossy water between streaks.
     const float crest    = smoothstep(0.38, 0.78, lace + rapidPow * 0.16);
     foam = max(foam, clamp(rapidPow * crest * 0.78 + ribbons, 0.0, 0.78));
