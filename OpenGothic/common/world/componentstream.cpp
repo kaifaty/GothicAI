@@ -1,4 +1,5 @@
 #include "componentstream.h"
+#include "resources.h"
 
 #include "chunkresidency.h"
 #include "graphics/mesh/protomesh.h"
@@ -114,6 +115,9 @@ struct ComponentStream::Impl {
 
   struct Slot {
     Position where;
+    // Blocks and row numbers are local to the source catalogue, even when
+    // both regions share a cell in the player's coordinate frame.
+    std::shared_ptr<const Catalogue> catalogue;
     const Block* block=nullptr;
     uint32_t row=0;
     uint64_t generation=0;
@@ -137,7 +141,6 @@ struct ComponentStream::Impl {
   Read read;
   std::thread::id thread=std::this_thread::get_id();
   std::shared_ptr<Simulation::Changes> feed;
-  std::shared_ptr<const Catalogue> catalogue;
   std::shared_ptr<std::atomic_uint64_t> bytes=std::make_shared<std::atomic_uint64_t>(0);
   struct RetainedMesh {
     std::unique_ptr<PreparedMesh> mesh;
@@ -343,7 +346,6 @@ struct ComponentStream::Impl {
       if(!game.changes.expired()) throw std::logic_error("world already has a component stream");
       clear(false);
       soundChains.clear();
-      catalogue=game.current().catalogue;
       feed=std::make_shared<Simulation::Changes>();
       feed->leave=[this]{ clear(true); };
       game.changes=feed;
@@ -456,7 +458,9 @@ struct ComponentStream::Impl {
     sync();
     const auto [id,kind]=target;
     const auto* instance=game.find(id);
-    const auto* row=instance && catalogue ? catalogue->find(instance->prototype) : nullptr;
+    if(!instance) throw std::invalid_argument("invalid component demand");
+    const auto& catalogue=game.current().catalogueFor(instance->prototype);
+    const auto* row=catalogue ? catalogue->find(instance->prototype) : nullptr;
     if(!owner.publish || !row || !row->has(kind) || (tier(d.reason)<2 && kind!=Kind::Collision))
       throw std::invalid_argument("invalid component demand");
     auto it=slots.find(target);
@@ -477,6 +481,7 @@ struct ComponentStream::Impl {
     const Ticket ticket=++serial;
     auto& slot=slots[target];
     if(!slot.block) {
+      slot.catalogue=catalogue;
       slot.block=catalogue->block(kind,row->cell);
       slot.row=uint32_t(row-catalogue->entities().data());
       slot.generation=ticket;
@@ -517,7 +522,7 @@ struct ComponentStream::Impl {
     auto job=std::move(flight);
     auto& m=metrics(job->block->kind);
     m.readTime+=job->elapsed;
-    if(job->cancelled || job->catalogue!=catalogue || job->users.empty()) ++m.discarded;
+    if(job->cancelled || job->users.empty()) ++m.discarded;
     else if(job->error.empty()) {
       const auto latency=job->elapsed;
       m.latency=m.latency.count()==0 ? latency : (3*m.latency+latency)/4;
@@ -556,7 +561,7 @@ struct ComponentStream::Impl {
       }
     if(charge+bytes->load()>cap) { ++counters.deferred; return; }
     budget.readBytes-=slot.block->size;
-    flight=std::make_shared<Job>(catalogue,slot.block,bytes);
+    flight=std::make_shared<Job>(slot.catalogue,slot.block,bytes);
     jobs.emplace(slot.block,flight);
     counters.peakBytes=std::max(counters.peakBytes,bytes->load()+counters.meshBytes);
     for(const auto& key:waiting.at(slot.block)) {
@@ -601,7 +606,7 @@ struct ComponentStream::Impl {
       else if(slot.job!=flight) {
         const auto* obj=game.find(target.first);
         auto& job=*slot.job;
-        if(!obj || obj->prototype!=catalogue->entities()[slot.row].key ||
+        if(!obj || obj->prototype!=slot.catalogue->entities()[slot.row].key ||
            job.cancelled || job.users.at(target)!=slot.generation) {
           ++m.discarded;
           drop(target,false);
@@ -918,7 +923,7 @@ bool ComponentStream::soundChanges(std::vector<SoundLocation>& changes) {
     auto where=position(impl->game,id);
     chain=std::move(where.chain);
     for(auto key:chain) feed.soundParents[key].insert(id);
-    const auto* row=impl->catalogue->find(obj->prototype);
+    const auto* row=impl->game.catalogueFor(obj->prototype)->find(obj->prototype);
     changes.push_back({id,where.point,row->soundRadius,row->soundOrder});
     }
   feed.movedSounds.clear();

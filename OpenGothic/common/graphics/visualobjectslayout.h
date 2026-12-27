@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "asset/worldtypes.h"
+#include "engineconstants.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/drawcommands.h"
 #include "graphics/instancestorage.h"
@@ -17,7 +18,7 @@
 #include "graphics/mesh/texeldensity.h"
 #include "graphics/meshlevels.h"
 #include "graphics/rtscene.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 namespace VisualObjectsLayout {
 
@@ -39,7 +40,7 @@ struct MorphAnim {
   };
 
 struct MorphState {
-  MorphAnim           morphAnim[Resources::MAX_MORPH_LAYERS];
+  MorphAnim           morphAnim[MaxMorphLayers];
   InstanceStorage::Id objMorphAnim;
   };
 
@@ -67,7 +68,7 @@ struct TextureOwnerState {
   float                      textureAxes[3][3] = {};  // the axes of pos it was placed with
   Tempest::Vec3              textureAnchor;
   Tempest::Vec3              texturePosition;
-  Resources::TextureNeed     textureNeed;
+  ResourceTypes::TextureNeed     textureNeed;
   std::pair<int32_t,int32_t> textureChunk{};
   uint32_t                   textureSlot   = 0;  // position in the registered chunk's dense id list
   float                      textureRadius = -1; // sphere radius around texturePosition, cm; -1 for bounds from textureTexel
@@ -135,7 +136,7 @@ struct Object {
   MeshLevels::Selection  level;                      // ...the stage selected for this instance, 0 the mesh itself
   uint8_t                shadowLevel         = 0;
   uint8_t                shadowProbeLevel    = 0;
-  Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
+  ResourceTypes::TextureCategory textureCategory = ResourceTypes::TextureCategory::Dynamic;
   bool                   tree                    = false; // a tree in the wind: its sphere follows the wind's fade
   bool                   clusterLod              = false;
   bool                   isGhost                 = false;
@@ -225,9 +226,9 @@ struct ColdPools final {
     return bs != nullptr ? bs->bandWord : 0u;
     }
 
-  Resources::TextureNeed textureNeed(const Object& obj) const {
+  ResourceTypes::TextureNeed textureNeed(const Object& obj) const {
     const auto* ts = texture.tryGet(obj.textureStateSlot);
-    return ts != nullptr ? ts->textureNeed : Resources::TextureNeed{};
+    return ts != nullptr ? ts->textureNeed : ResourceTypes::TextureNeed{};
     }
 
   bool textureChunkRegistered(const Object& obj) const {

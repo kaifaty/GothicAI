@@ -44,7 +44,7 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
   if(owner!=nullptr) {
     auto& obj = owner->objects[id];
     if(obj.pos==pos) {
-      if(obj.textureCategory==Resources::TextureCategory::Static) {
+      if(obj.textureCategory==ResourceTypes::TextureCategory::Static) {
         std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
         const auto* tex = owner->tryTextureState(obj);
         if(tex==nullptr || !tex->texturePlaced || tex->texturePosition!=texturePosition)
@@ -78,7 +78,7 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
     if(obj.tree)
       owner->treeMoved(obj,pos);
     obj.pos = pos;
-    if(obj.textureCategory==Resources::TextureCategory::Static)
+    if(obj.textureCategory==ResourceTypes::TextureCategory::Static)
       setTexturePosition(texturePosition);
     else if(obj.textureWorldOwner)
       owner->updateTextureScale(id);

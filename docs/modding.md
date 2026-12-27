@@ -340,6 +340,35 @@ Original proprietary formats Gothic (`.vdf`, `.zen`, `.dat`, `.bik`, `.mrm`, `.m
 
 ---
 
+### Paired world NPC identities
+
+A paired terrain package can replace the game’s NPC identity groups with
+`worlds/oretrail/regional-npcs.json` in the selected content root. This is
+world content loaded at session start. Use an array of groups, for example
+`[{"variants":["example:scout","example:guide"],"routine":"requested"}]`.
+Each group lists at least two distinct canonical NPC IDs in lookup order.
+An ID may appear only once. Inserting a living variant reuses its actor and
+takes the requested archetype’s daily routine with `requested`, or retains
+the current routine with `keep`. Dead actors stay dead. An empty array
+disables aliasing. Omit the file to inherit the game's groups.
+
+### Paired world routes
+
+The selected content root may replace the [game routes](../OpenGothic/data/base_gothic/regional-routes.json)
+with `worlds/oretrail/regional-routes.json`. Set `southWorld` to the map on
+the negative Z side of `boundaryZ`. The current story region remains active
+within `margin` centimetres on either side. Each entry in `routes` connects existing
+`start` and `end` waypoints through `points` in global integer centimetres
+(`[x,y,z]`, ground height). Generated names use `prefix` followed by a
+one-based index and must be unique. Set `requiresMine` to true for links
+that need the tunnel. An empty route array leaves the two waynets disconnected.
+
+The first enabled route within `halfWidth` of `centerX` and `halfDepth` of
+`boundaryZ` supplies the destination's `northEntry` or `southEntry` waypoint.
+Otherwise the closest waypoint is used. Pair each entry with the corresponding
+`northTrigger` or `southTrigger` on the departing side to replace that
+specific level change with a walkable passage. Distances are in centimetres.
+
 ## Debugging, testing and acceptance
 
 1. **Static Testing and headless Testing:**

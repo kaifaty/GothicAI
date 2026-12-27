@@ -2,7 +2,7 @@
 
 #include "gamescript.h"
 #include "graphics/renderer.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 #include <Tempest/CommandBuffer>
 #include <Tempest/Device>
@@ -51,12 +51,12 @@ class GameWindow final : public Tempest::Window {
     GameScript            script;
     Tempest::Swapchain    swapchain;
     Tempest::Attachment   offscreen;
-    Tempest::Fence        fence[Resources::MaxFramesInFlight];
-    Tempest::CommandBuffer commands[Resources::MaxFramesInFlight];
+    Tempest::Fence        fence[ResourceTypes::MaxFramesInFlight];
+    Tempest::CommandBuffer commands[ResourceTypes::MaxFramesInFlight];
     Renderer              renderer;
     Tempest::TextureAtlas atlas;
-    Tempest::VectorImage::Mesh hud[Resources::MaxFramesInFlight];
-    std::array<bool,Resources::MaxFramesInFlight> hudReady{};
+    Tempest::VectorImage::Mesh hud[ResourceTypes::MaxFramesInFlight];
+    std::array<bool,ResourceTypes::MaxFramesInFlight> hudReady{};
     bool                  capture = false;
     unsigned              nextCapture = 1;
     uint8_t               frameId = 0;

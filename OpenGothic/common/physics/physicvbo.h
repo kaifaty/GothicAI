@@ -8,7 +8,7 @@
 #include "asset/material.h"
 
 #include "physics/physics.h"
-#include "resources.h"
+#include "resourcetypes.h"
 #include <Jolt/Core/UnorderedMap.h>
 #include <Jolt/Geometry/IndexedTriangle.h>
 
@@ -16,7 +16,7 @@ class PackedMesh;
 
 class PhysicVbo final {
   public:
-    using Vertex = Resources::Vertex;
+    using Vertex = ResourceTypes::Vertex;
 
     struct SplitBuffers {
       struct Triangle {

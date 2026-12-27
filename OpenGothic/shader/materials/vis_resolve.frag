@@ -593,7 +593,7 @@ void main() {
       dispEvalGridAttr(ij, N, dispE01, dispE12, dispE20,
                        p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
                        mp[c], mn[c], msn[c], muv[c]);
-      const float offCm = dispSampleOffsetCm(mp[c], muv[c], dAnim, bucketId, bDisp, screenH);
+      const float offCm = dispSampleOffsetCm(mp[c], msn[c], muv[c], dAnim, bucketId, bDisp, screenH);
       mp[c] += msn[c] * offCm;
       }
     if(scene.motionVectors != 0u && hasInst) {
@@ -618,9 +618,9 @@ void main() {
     const vec3 sn2 = hasInst ? normalize(mat * vec4(sn2Local, 0.0)) : sn2Local;
     const vec2 dAnim = dispTexAnim(bDispMeta, scene.tickCount32);
     const float screenH = float(push.screenH);
-    const float o0 = dispSampleOffsetCm(p0, uv0, dAnim, bucketId, bDispMeta, screenH);
-    const float o1 = dispSampleOffsetCm(p1, uv1, dAnim, bucketId, bDispMeta, screenH);
-    const float o2 = dispSampleOffsetCm(p2, uv2, dAnim, bucketId, bDispMeta, screenH);
+    const float o0 = dispSampleOffsetCm(p0, sn0, uv0, dAnim, bucketId, bDispMeta, screenH);
+    const float o1 = dispSampleOffsetCm(p1, sn1, uv1, dAnim, bucketId, bDispMeta, screenH);
+    const float o2 = dispSampleOffsetCm(p2, sn2, uv2, dAnim, bucketId, bDispMeta, screenH);
     p0 += sn0 * o0;
     p1 += sn1 * o1;
     p2 += sn2 * o2;

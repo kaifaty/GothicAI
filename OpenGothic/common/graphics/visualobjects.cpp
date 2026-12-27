@@ -183,7 +183,7 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
 VisualObjects::MorphState& VisualObjects::ensureMorphState(Object& obj) {
   auto& ms = coldPools.morph.getOrAlloc(obj.morphSlot);
   if(ms.objMorphAnim.isEmpty()) {
-    ms.objMorphAnim = instanceMem.alloc(sizeof(MorphDesc)*Resources::MAX_MORPH_LAYERS);
+    ms.objMorphAnim = instanceMem.alloc(sizeof(MorphDesc)*MaxMorphLayers);
     const uint32_t ptr = ms.objMorphAnim.offsetId<MorphDesc>();
     if(obj.animPtr!=ptr) {
       obj.animPtr = ptr;
@@ -306,7 +306,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
       }
     }
 
-  obj.textureCategory=staticDraw ? Resources::TextureCategory::Static : Resources::TextureCategory::Dynamic;
+  obj.textureCategory=staticDraw ? ResourceTypes::TextureCategory::Static : ResourceTypes::TextureCategory::Dynamic;
   // The submesh's density, measured when the mesh was loaded; a slice that matches none keeps the whole chain.
   obj.textureMeasured=true;
   TexelDensity prevLocal;
@@ -538,7 +538,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
 
   if(obj.isEmpty())
     return Item(); // null command
-  obj.textureCategory=Resources::TextureCategory::Landscape;
+  obj.textureCategory=ResourceTypes::TextureCategory::Landscape;
   obj.textureChunkedLandscape=texturePosition!=nullptr;
   if(texturePosition) {
     auto& tex=coldPools.texture.getOrAlloc(obj.textureStateSlot);

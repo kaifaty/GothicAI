@@ -1,4 +1,6 @@
 #include "documentmenu.h"
+#include "utils/ascii.h"
+#include "world/world.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +54,19 @@ modkit::UiScreenDef normalizeLogicalScreen(const modkit::UiScreenDef& src) {
   return out;
   }
 
+Vec3 mapPosition(const Npc& hero) {
+  const auto& world=hero.world();
+  if(!world.inNeighbour()) return hero.position();
+  const auto& frame=*WorldRegions::find(world.name());
+  return WorldRegions::neighbour(frame).toLocal(frame.toGlobal(hero.position()));
+  }
+
 } // namespace
+
+bool DocumentMenu::matchesLevel(const World& world, std::string_view level) {
+  const auto basename=[](std::string_view path) { return path.substr(path.find_last_of("/\\")+1); };
+  return std::ranges::equal(basename(world.storyWorld()),basename(level),{},GothicText::asciiLower,GothicText::asciiLower);
+  }
 
 DocumentMenu::DocumentMenu(const KeyCodec& key)
   :keycodec(key) {
@@ -164,7 +178,7 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
                     i.text, Tempest::AlignLeft);
 
       if(document.showPlayer && markerTex != nullptr && pl != nullptr) {
-        const auto  pos = pl->position();
+        const auto  pos = mapPosition(*pl);
         const float wx  = (document.wbounds.w != 0) ? (pos.x - float(document.wbounds.x)) / float(document.wbounds.w) : 0.f;
         const float wy  = (document.wbounds.h != 0) ? (pos.z - float(document.wbounds.y)) / float(document.wbounds.h) : 0.f;
 
@@ -215,7 +229,7 @@ void DocumentMenu::paintEvent(PaintEvent &e) {
       out.marginRight  = mgr.right;
       out.marginBottom = mgr.bottom;
       if(document.showPlayer && pl != nullptr && document.wbounds.w != 0 && document.wbounds.h != 0) {
-        const auto pos = pl->position();
+        const auto pos = mapPosition(*pl);
         out.showMarker  = true;
         out.markerNormX = (pos.x - float(document.wbounds.x)) / float(document.wbounds.w);
         out.markerNormY = (pos.z - float(document.wbounds.y)) / float(document.wbounds.h);

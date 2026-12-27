@@ -127,6 +127,7 @@ WorldView::~WorldView() {
   Resources::waitIdle();
   aquatic.clear();
   forest.clear();
+  neighbour.reset();
   streaming.reset();
   staticLandChunks.clear();
   staticPages.reset();

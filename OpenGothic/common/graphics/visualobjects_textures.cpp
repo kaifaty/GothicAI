@@ -1,6 +1,7 @@
 // Texture owners of VisualObjects: the demand of each draw instance on its material's textures, by ring or by its size
 // on screen (docs/world-streaming-textures.md, reports/engine/2026-11-10-texture-mips/README.md).
 #include "visualobjects.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <cassert>
@@ -81,7 +82,7 @@ void VisualObjects::Item::setTexturePosition(const Vec3& position) {
   if(owner==nullptr)
     return;
   auto& obj=owner->objects[id];
-  if(obj.textureCategory!=Resources::TextureCategory::Static)
+  if(obj.textureCategory!=ResourceTypes::TextureCategory::Static)
     return;
   const auto chunk=ChunkId::fromPosition(position.x,position.z);
   std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
@@ -116,7 +117,7 @@ float VisualObjects::Item::setTextureOwner(const Vec3& position, bool spatial) {
   if(owner==nullptr)
     return Unbounded;
   auto& obj=owner->objects[id];
-  const bool same=obj.textureCategory==Resources::TextureCategory::Dynamic && obj.textureWorldOwner==spatial;
+  const bool same=obj.textureCategory==ResourceTypes::TextureCategory::Dynamic && obj.textureWorldOwner==spatial;
   if(same && !spatial)
     return Unbounded;
   std::lock_guard<std::recursive_mutex> guard(owner->textureSync);
@@ -136,7 +137,7 @@ float VisualObjects::Item::setTextureOwner(const Vec3& position, bool spatial) {
     } else {
     owner->setTextureDemand(obj,false);
     owner->detachTextureChunk(obj);
-    obj.textureCategory=Resources::TextureCategory::Dynamic;
+    obj.textureCategory=ResourceTypes::TextureCategory::Dynamic;
     obj.textureChunkedLandscape=false;
     obj.textureWorldOwner=spatial;
     }
@@ -156,7 +157,7 @@ float VisualObjects::Item::setTextureOwner(const Vec3& position, bool spatial) {
   return reach;
   }
 
-void VisualObjects::Item::setTextureCategory(Resources::TextureCategory category) {
+void VisualObjects::Item::setTextureCategory(ResourceTypes::TextureCategory category) {
   if(owner==nullptr)
     return;
   auto& obj=owner->objects[id];
@@ -175,7 +176,7 @@ void VisualObjects::Item::setTextureCategory(Resources::TextureCategory category
     }
   obj.textureCategory=category;
   obj.textureWorldOwner=false;
-  if(category!=Resources::TextureCategory::Landscape)
+  if(category!=ResourceTypes::TextureCategory::Landscape)
     obj.textureChunkedLandscape=false;
   owner->updateTextureDemand(id);
   }
@@ -183,7 +184,7 @@ void VisualObjects::Item::setTextureCategory(Resources::TextureCategory category
 void VisualObjects::placeTexture(Object& object) {
   if(!object.textureMeasured || object.textureChunkedLandscape)
     return;
-  if(object.textureCategory!=Resources::TextureCategory::Static && !object.textureWorldOwner)
+  if(object.textureCategory!=ResourceTypes::TextureCategory::Static && !object.textureWorldOwner)
     return;
   if(object.retained && tryTextureState(object)==nullptr)
     return;
@@ -307,7 +308,7 @@ struct VisualObjects::TextureBatch {
 
   explicit TextureBatch(VisualObjects& scene):scene(scene) {}
 
-  void add(Object& object, bool active, const Resources::TextureNeed& need) {
+  void add(Object& object, bool active, const ResourceTypes::TextureNeed& need) {
     const auto& mat=object.bucketId->mat;
     const auto curNeed=scene.coldPools.textureNeed(object);
     auto& next=changes[size];
@@ -458,7 +459,7 @@ bool VisualObjects::textureScreenOwner(const Object& object) const {
     return false;
   // Landscape packages and static objects, and since step 2 the owners placed by a position (NPCs, items, mobsi).
   return object.textureChunkedLandscape || object.textureWorldOwner ||
-         object.textureCategory==Resources::TextureCategory::Static;
+         object.textureCategory==ResourceTypes::TextureCategory::Static;
   }
 
 VisualObjects::StaticBatch::StaticBatch(VisualObjects& scene, size_t count)
@@ -548,7 +549,7 @@ void VisualObjects::StaticBatch::activate() {
       }
     auto* tex=scene.tryTextureState(obj);
     if(obj.textureDemand)
-      batch.add(obj,false,tex!=nullptr ? tex->textureNeed : Resources::TextureNeed{});
+      batch.add(obj,false,tex!=nullptr ? tex->textureNeed : ResourceTypes::TextureNeed{});
     obj.textureDemand=false;
     scene.unscheduleTexture(obj);
     scene.detachTextureChunk(obj);
@@ -564,9 +565,9 @@ void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch, const Te
   if(object.isEmpty() || object.retained)
     return;
   unscheduleTexture(object);
-  if(object.textureCategory!=Resources::TextureCategory::Static && !object.textureChunkedLandscape && !object.textureWorldOwner) {
+  if(object.textureCategory!=ResourceTypes::TextureCategory::Static && !object.textureChunkedLandscape && !object.textureWorldOwner) {
     detachTextureChunk(object);
-    if(const auto* tex=tryTextureState(object); tex!=nullptr && tex->textureNeed!=Resources::TextureNeed())
+    if(const auto* tex=tryTextureState(object); tex!=nullptr && tex->textureNeed!=ResourceTypes::TextureNeed())
       setTextureDemand(object,false);
     freeTextureState(object);
     setTextureDemand(object,true);
@@ -584,7 +585,7 @@ void VisualObjects::updateTextureDemand(size_t id, TextureBatch* batch, const Te
     ids.push_back(id);
     tex->textureChunkRegistered=true;
     }
-  Resources::TextureNeed need;
+  ResourceTypes::TextureNeed need;
   need.ring=textureResidency ? std::min(4u,textureResidency->textureDistance(chunk)) : 0;
   need.resolution=TextureLevels::NoExponent;
   // Measured on screen once placed; an unplaced static one keeps the ring rule until it is. An owner placed by a

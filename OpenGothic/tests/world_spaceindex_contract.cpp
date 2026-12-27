@@ -625,6 +625,8 @@ struct TempDirGuard final {
 class TestSpaceIndex final : public BaseSpaceIndex {
   public:
     using BaseSpaceIndex::BaseSpaceIndex;
+    using BaseSpaceIndex::insert;
+    using BaseSpaceIndex::update;
 
     void add(PlacedObject* v) { BaseSpaceIndex::add(v); }
     void del(PlacedObject* v) { BaseSpaceIndex::del(v); }
@@ -1149,6 +1151,60 @@ void testLayoutAndInvariants(World& world) {
   verifyKdTreeInvariant(idx);
 
   SpaceIndexContract::BuildProbeGuard probeGuard;
+
+  // An item can cross the root split while awake. Its replacement position
+  // must not change which half contains the other sleeping items.
+  {
+    TestSpaceIndex live;
+    std::deque<TestVob> objects;
+    for(int i=-8;i<=8;++i) {
+      objects.emplace_back(world,float(i)*2000.f,0.f,0.f);
+      live.insert(&objects.back());
+      }
+    CHECK(collectOptimizedFindStatic(live,{},1).size()==1);
+    const auto version = live.version();
+    auto& pivot = objects[8];
+    pivot.dynamicFlag = true;
+    live.update(&pivot);
+    CHECK(live.version()==version+1);
+    CHECK(collectOptimizedFindStatic(live,{},1).empty());
+    CHECK(collectOptimizedFind(live,{},1)==std::vector<PlacedObject*>{&pivot});
+    pivot.setPos(30000,0,0);
+    pivot.dynamicFlag = false;
+    live.update(&pivot);
+    CHECK(collectOptimizedFindStatic(live,pivot.position(),1)==std::vector<PlacedObject*>{&pivot});
+    CHECK(collectOptimizedFind(live,objects[9].position(),1)==std::vector<PlacedObject*>{&objects[9]});
+    auto& moved = objects.front();
+    moved.setPos(35000,0,0);
+    live.update(&moved);
+    CHECK(collectOptimizedFindStatic(live,{-16000,0,0},1).empty());
+    CHECK(collectOptimizedFindStatic(live,moved.position(),1)==std::vector<PlacedObject*>{&moved});
+    live.del(&moved);
+    CHECK(collectOptimizedFind(live,moved.position(),1).empty());
+    CHECK(collectOptimizedFind(live,{},50000).size()==16);
+    CHECK(probeGuard.probe.rebuilds==1);
+
+    // A vacant left leaf cannot host new objects to the right of the root.
+    // Keep them radius-filtered even while dynamic membership changes.
+    for(int i=0;i<63;++i) {
+      objects.emplace_back(world,40000.f,0.f,0.f);
+      live.insert(&objects.back());
+      }
+    pivot.dynamicFlag = true;
+    live.update(&pivot);
+    CHECK(collectOptimizedFind(live,pivot.position(),1)==std::vector<PlacedObject*>{&pivot});
+    CHECK(collectOptimizedFindStatic(live,{40000,0,0},1).size()==63);
+    pivot.dynamicFlag = false;
+    live.update(&pivot);
+    CHECK(collectOptimizedFind(live,{},50000).size()==79);
+    CHECK(probeGuard.probe.rebuilds==1);
+    objects.emplace_back(world,40000.f,0.f,0.f);
+    live.insert(&objects.back());
+    CHECK(probeGuard.probe.rebuilds==1);
+    CHECK(collectOptimizedFindStatic(live,{40000,0,0},1).size()==64);
+    CHECK(probeGuard.probe.rebuilds==2);
+    probeGuard.probe.rebuilds=0;
+  }
 
   // Empty index: find() and findStatic() trigger 0 rebuilds, even after invalidate().
   {
@@ -2803,6 +2859,16 @@ void testConsumersTiedAudit(Gothic& gothic) {
     const bool subsetDiffers = (baseWoken != liveWoken);
     std::printf("AUDIT wakeItems_16_budget_8 created=%zu woken=%zu subset_differs=%d\n",
                 created, liveWoken.size(), int(subsetDiffers));
+    SpaceIndexContract::BuildProbeGuard probe;
+    CHECK(world->wakeItems(wMin, wMax, {}, 8)==8);
+    CHECK(world->wakeItems(wMin, wMax, {}, 8)==0);
+    for(auto* it:items)
+      it->setPhysicsDisable();
+    CHECK(world->wakeItems(wMin, wMax, {}, 8)==8);
+    std::vector<Item*> found;
+    world->detectItem(center,radius,[&](Item& item) { found.push_back(&item); });
+    checkMultisetEqual(items,found,"wake_sleep_wake");
+    CHECK(probe.probe.rebuilds==0);
   }
   }
 

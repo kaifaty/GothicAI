@@ -13,6 +13,9 @@
 
 #include "graphics/visualobjects.h"
 #include "graphics/visualobjectslayout.h"
+#include "engineconstants.h"
+#include "resources.h"
+#include "resourcetypes.h"
 
 #include <Tempest/Matrix4x4>
 #include <Tempest/Vec>
@@ -239,7 +242,7 @@ bool morphAnimEqual(const MorphAnim& a, const MorphAnim& b) {
   }
 
 bool morphStateEqual(const MorphState& a, const MorphState& b) {
-  for(size_t i = 0; i < Resources::MAX_MORPH_LAYERS; ++i) {
+  for(size_t i = 0; i < MaxMorphLayers; ++i) {
     if(!morphAnimEqual(a.morphAnim[i], b.morphAnim[i]))
       return false;
     }
@@ -286,7 +289,7 @@ bool textureOwnerStateEqual(const TextureOwnerState& a, const TextureOwnerState&
 
 MorphState makeMorphFixture(uint32_t seed) {
   MorphState s{};
-  for(size_t l = 0; l < Resources::MAX_MORPH_LAYERS; ++l) {
+  for(size_t l = 0; l < MaxMorphLayers; ++l) {
     const uint32_t v = seed * 17u + uint32_t(l) * 5u + 1u;
     auto& a = s.morphAnim[l];
     a.id        = size_t(v);
@@ -342,7 +345,7 @@ TextureOwnerState makeTextureFixture(uint32_t seed) {
   }
 
 void copyMorphFields(MorphState& dst, const MorphState& src) {
-  for(size_t i = 0; i < Resources::MAX_MORPH_LAYERS; ++i)
+  for(size_t i = 0; i < MaxMorphLayers; ++i)
     dst.morphAnim[i] = src.morphAnim[i];
   }
 
@@ -374,23 +377,23 @@ void testColdStandardObjectsZeroSideAllocs() {
     switch(i % 4u) {
       case 0:
         obj.type            = DrawCommands::Static;
-        obj.textureCategory = Resources::TextureCategory::Static;
+        obj.textureCategory = ResourceTypes::TextureCategory::Static;
         break;
       case 1:
         obj.type            = DrawCommands::Movable;
-        obj.textureCategory = Resources::TextureCategory::Dynamic;
+        obj.textureCategory = ResourceTypes::TextureCategory::Dynamic;
         obj.textureMeasured = true;
         obj.textureDemand   = true;
         break;
       case 2:
         obj.type            = DrawCommands::Animated;
-        obj.textureCategory = Resources::TextureCategory::Dynamic;
+        obj.textureCategory = ResourceTypes::TextureCategory::Dynamic;
         obj.textureMeasured = true;
         obj.textureDemand   = true;
         break;
       default:
         obj.type                    = DrawCommands::Landscape;
-        obj.textureCategory         = Resources::TextureCategory::Landscape;
+        obj.textureCategory         = ResourceTypes::TextureCategory::Landscape;
         obj.textureChunkedLandscape = false;
         break;
       }
@@ -422,7 +425,7 @@ void testColdStandardObjectsZeroSideAllocs() {
         CHECK(pools.deformFirst(obj) == 0u);
         CHECK(pools.bandCluster(obj) == uint32_t(-1));
         CHECK(pools.bandWord(obj) == 0u);
-        CHECK(pools.textureNeed(obj) == Resources::TextureNeed{});
+        CHECK(pools.textureNeed(obj) == ResourceTypes::TextureNeed{});
         CHECK(!pools.textureChunkRegistered(obj));
         CHECK(!pools.texturePlaced(obj));
         CHECK(!pools.textureScheduled(obj));
@@ -689,7 +692,7 @@ void testSidePoolsParityIsolationAndReuse() {
     for(size_t i = 0; i < kBatch / 2u; ++i) {
       pools.texture.free(slots[i].textureStateSlot);
       CHECK(slots[i].textureStateSlot == Access::InvalidSideSlot);
-      CHECK(pools.textureNeed(slots[i]) == Resources::TextureNeed{});
+      CHECK(pools.textureNeed(slots[i]) == ResourceTypes::TextureNeed{});
       CHECK(!pools.textureChunkRegistered(slots[i]));
       CHECK(!pools.texturePlaced(slots[i]));
       CHECK(!pools.textureScheduled(slots[i]));
@@ -925,7 +928,7 @@ void testConcurrentReadOnlyMixedHotCold() {
           const auto* ts = pools.texture.tryGet(obj.textureStateSlot);
           if((ts != nullptr) != e.hasTexture ||
              (e.hasTexture && !textureOwnerStateEqual(*ts, e.texture)) ||
-             pools.textureNeed(obj) != (e.hasTexture ? e.texture.textureNeed : Resources::TextureNeed{}) ||
+             pools.textureNeed(obj) != (e.hasTexture ? e.texture.textureNeed : ResourceTypes::TextureNeed{}) ||
              pools.textureChunkRegistered(obj) != (e.hasTexture && e.texture.textureChunkRegistered) ||
              pools.texturePlaced(obj) != (e.hasTexture && e.texture.texturePlaced) ||
              pools.textureScheduled(obj) != (e.hasTexture && e.texture.textureScheduled))

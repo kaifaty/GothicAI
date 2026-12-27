@@ -871,7 +871,7 @@ void VisualObjects::preFrameUpdateMorph() {
 
     bool reschedule = false;
     MorphData data = {};
-    for(size_t i=0; i<Resources::MAX_MORPH_LAYERS; ++i) {
+    for(size_t i=0; i<MaxMorphLayers; ++i) {
       auto&    ani  = ms->morphAnim[i];
       auto&    bk   = *obj.bucketId;
       auto&    anim = (*bk.staticMesh->morph.anim)[ani.id];

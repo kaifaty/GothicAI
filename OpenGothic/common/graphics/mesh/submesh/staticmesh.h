@@ -15,7 +15,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/treeboughasset.h"
 
-#include "resources.h"
+#include "resourcetypes.h"
 
 class LandscapeRange;
 struct ClusterPageAsset;
@@ -50,11 +50,11 @@ class LandscapePages final {
 
 class StaticMesh {
   public:
-    using Vertex=Resources::Vertex;
+    using Vertex=ResourceTypes::Vertex;
 
     StaticMesh(const PackedMesh& data);
     StaticMesh(const PackedMesh& data, LandscapePages& pages);
-    StaticMesh(const Material& mat, std::vector<Resources::Vertex> vbo, std::vector<uint32_t> ibo);
+    StaticMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo);
     StaticMesh(StaticMesh&&)=default;
     StaticMesh& operator=(StaticMesh&&);
     ~StaticMesh();

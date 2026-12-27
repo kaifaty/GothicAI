@@ -1,5 +1,6 @@
 // OPENGOTHIC_TEXTURE_DUMP (texturedump.h): every texture owner of VisualObjects.
 #include "visualobjects.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 
@@ -26,7 +27,7 @@ void VisualObjects::dumpTextureOwners(const std::filesystem::path& file) const {
       continue;
     const auto* tex=tryTextureState(o);
     const auto  t=tex!=nullptr ? tex->textureTexel : TexelDensity{};
-    const auto  need=tex!=nullptr ? tex->textureNeed : Resources::TextureNeed{};
+    const auto  need=tex!=nullptr ? tex->textureNeed : ResourceTypes::TextureNeed{};
     const bool  placed=tex!=nullptr && tex->texturePlaced;
     const bool  scheduled=tex!=nullptr && tex->textureScheduled;
     const float localUv=tex!=nullptr ? tex->textureLocal.uvPerMetre : 0.f;

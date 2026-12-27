@@ -48,9 +48,14 @@ The full offset is `(height - center) * scale_cm` centimetres. Use
 [1, 8]. The default fade runs from 800 to 1600 cm. Set `fade_end_cm`
 above `fade_start_cm`. These offsets affect rendering only.
 
-**Limitations.** This initial contract loads both fields. The renderer still draws
-projected materials without relief until #2758. Matching the shading and
-height projections follows in #2759. Leave `antitile` off and omit `fringe`, `wrinkle`,
+The visibility buffer samples the original position in the Z/−Y, X/Z and
+X/−Y planes. Each axis contributes in proportion to the fourth power of the
+smooth displacement normal component. Raster, resolve and virtual shadow
+passes use the same height mip based on camera distance and repeat period.
+The mesh, meshlet and cluster bounds allow for both signs of the offset.
+
+**Limitations.** The existing biplanar shading may mirror the pattern or
+mix the planes differently from height until #2759. Leave `antitile` off and omit `fringe`, `wrinkle`,
 `detail_normal` and emissive lighting. Incompatible records are logged
 and skipped. A missing separate height texture or a projected ORM alpha
 source without DXT5 disables displacement for that material. Inspect the

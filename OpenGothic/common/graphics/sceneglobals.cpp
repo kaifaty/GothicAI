@@ -1,4 +1,5 @@
 #include "sceneglobals.h"
+#include "resources.h"
 #include "graphics/foliagefront.h"
 #include "graphics/contactao.h"
 #include "graphics/grass/grassdiag.h"
@@ -31,7 +32,18 @@ static uint32_t nextPot(uint32_t x) {
   return x;
   }
 
-SceneGlobals::SceneGlobals() {
+SceneGlobals::SceneGlobals()
+  : sceneColor(&Resources::fallbackBlack()),
+    sceneDepth(&Resources::fallbackBlack()),
+    sceneHaze(&Resources::fallbackBlack()),
+    zbuffer(&Resources::fallbackBlack()),
+    gbufDiffuse(&Resources::fallbackBlack()),
+    gbufNormals(&Resources::fallbackBlack()),
+    hiZ(&Resources::fallbackTexture()),
+    fogLut(&Resources::fallbackImage3d()),
+    fogLutMs(&Resources::fallbackImage3d()),
+    fogOcclusion(&Resources::fallbackImage()),
+    irradianceLut(&Resources::fallbackIrradiance()) {
   auto& device = Resources::device();
 
   uboGlobalCpu.sunDir=Tempest::Vec3::normalize({1,1,-1});

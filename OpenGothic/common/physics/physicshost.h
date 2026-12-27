@@ -20,6 +20,7 @@ class PhysicsHost {
 
     virtual ~PhysicsHost() = default;
     virtual std::string_view name() const = 0;
+    virtual bool hasJoinedPass() const { return false; }
     virtual uint64_t tickCount() const = 0;
     virtual void setOriginalClothVisible(bool visible) = 0;
     virtual PhysicalSpell physicalSpell(int32_t spellId) const = 0;

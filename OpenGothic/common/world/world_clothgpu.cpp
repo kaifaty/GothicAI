@@ -1,4 +1,5 @@
 #include "world.h"
+#include "resources.h"
 #include "worldobjects.h"
 #include "definitionjson.h"
 

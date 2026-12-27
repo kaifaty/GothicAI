@@ -17,6 +17,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/world.h"
 #include "world/worldsound.h"
+#include "world/worldsound_internal.h"
 #include "worldentities.h"
 #include "worldchunks.h"
 

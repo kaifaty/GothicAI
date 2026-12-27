@@ -1,4 +1,5 @@
 #include "rtscene.h"
+#include "resources.h"
 
 #include "clusterpagepool.h"
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import struct
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
+import society_worldgen as worldgen
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -145,3 +147,68 @@ def test_rules_equal_simulation_and_social_choice_mask(tmp_path: Path) -> None:
     assert rpt.check_choices(journal, rules)["out_of_mask"] == 0
     journal["records"][1] = (8 * 3600, 0, rpt.ACTION_CHOSEN, 1, 0, rpt.SOCIAL_KIND, 0, 18)
     assert rpt.check_choices(journal, rules)["out_of_mask"] == 1
+
+
+def test_generated_world_routes_and_resources():
+    for preset in worldgen.PRESETS:
+        files = worldgen.generate(preset, 41)
+        world = files["world.json"]
+        points = world["waypoints"]
+        roads = {p["id"]: set() for p in points if not p["freepoint"]}
+        for a, b, distance in world["edges"]:
+            assert a != b and distance > 0
+            roads[a].add(b)
+        assert all(a in roads[b] for a in roads for b in roads[a])
+        seen, pending = set(), [0]
+        while pending:
+            node = pending.pop()
+            if node not in seen:
+                seen.add(node)
+                pending.extend(roads[node] - seen)
+        assert seen == roads.keys()
+        for p in points:
+            if p["freepoint"]:
+                assert p["near_waypoint"] in seen
+        assert all(obj["waypoint"] in seen for obj in world["objects"])
+        assert all(npc["start_waypoint"] in seen for npc in world["npcs"])
+        if preset == "region":
+            assert len(world["npcs"]) >= 1000
+        if preset == "scarcity":
+            social = files["config.json"]["social"]
+            assert social["start_food"] == 0 and social["forage_capacity"] == 1
+            assert len([p for p in points if not p["room"]]) == 1
+            assert social["forage_regen_hours"] >= 365 * 24
+
+
+def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
+    shocks = tmp_path / "events.json"
+    shocks.write_text('[{"day":7,"kind":"crop_loss","fraction":0.5}]', encoding="utf-8")
+    for run in ("control", "shock"):
+        args = ["worldgen", "--pair", "--out", str(tmp_path / run), "--seed", "41"]
+        if run == "shock":
+            args += ["--shocks", str(shocks)]
+        monkeypatch.setattr(sys, "argv", args)
+        worldgen.main()
+    root = tmp_path / "control"
+    for path in root.rglob("*.json"):
+        if path.name != "shocks.json":
+            assert path.read_bytes() == (tmp_path / "shock" / path.relative_to(root)).read_bytes()
+    assert json.loads((tmp_path / "shock/shocks.json").read_bytes()) == json.loads(shocks.read_bytes())
+    assigned, free = ({p.name: json.loads(p.read_bytes()) for p in (root / mode).glob("*.json")}
+                      for mode in ("assigned", "free"))
+    config = free["config.json"]["social"]
+    assert config["uniform_start"] and not any(config[k] for k in ("guild_roles", "merchant_ids", "innkeeper_ids"))
+    other = assigned["config.json"]["social"]
+    assert len(other["merchant_ids"]) == 2
+    other.update(merchant_ids=[], guild_roles=[])
+    for files in (assigned, free):
+        world = files["world.json"]
+        world.pop("data_fingerprint")
+        assert len(world["npcs"]) == len(files["skills.json"]) == len(files["cards.json"]["cards"]) == 30
+        for npc in world["npcs"]:
+            routine = npc.pop("routine")
+            if files is free:
+                assert npc["guild"] == 0 and npc["mm_schedule"] is None and npc["start_aistate"] is None
+                assert len(routine) == 1 and routine[0]["state"] == "ZS_STAND_WP"
+                assert routine[0]["waypoint"] == npc["start_waypoint"]
+    assert assigned == free

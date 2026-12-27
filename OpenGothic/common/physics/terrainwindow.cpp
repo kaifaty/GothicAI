@@ -1,4 +1,5 @@
 #include "terrainwindow.h"
+#include "resources.h"
 
 #include "physicvbo.h"
 #include "loadprobe.h"
@@ -20,7 +21,9 @@ bool contains(ChunkId lo,ChunkId hi,ChunkId a,ChunkId b) {
 void validate(const TerrainDemand& target) {
   if(!contains(target.lo,target.hi,target.requiredLo,target.requiredHi) ||
      target.requiredLo.x>target.requiredHi.x || target.requiredLo.z>target.requiredHi.z ||
-     target.objectsLo.x>target.objectsHi.x || target.objectsLo.z>target.objectsHi.z)
+     target.objectReserve<0 ||
+     int64_t(target.objectsHi.x)-target.objectsLo.x<2*int64_t(target.objectReserve) ||
+     int64_t(target.objectsHi.z)-target.objectsLo.z<2*int64_t(target.objectReserve))
     throw std::invalid_argument("invalid terrain window");
   }
 
@@ -526,7 +529,14 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
   const auto& batch=replace ? *s.pending : *s.active;
   const auto [lo,hi]=batch.objectRange(target);
   s.prepareShapes(lo,hi);
-  if(!s.shapesReady()) return State::Loading;
+  if(!s.shapesReady()) {
+    // Keep the entire old batch until the replacement can be published.
+    // A missing shape in the prefetch band must not hold a covered step.
+    if(walking && covers(target.requiredLo,target.requiredHi) &&
+       coversObjects(target.requiredObjectsLo(),target.requiredObjectsHi()))
+      return State::Ready;
+    return State::Loading;
+    }
   const bool moveObjects=!s.active || lo!=s.objectsLo || hi!=s.objectsHi;
   if(!replace && !moveObjects)
     return State::Ready;

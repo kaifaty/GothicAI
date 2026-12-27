@@ -127,7 +127,7 @@ std::shared_ptr<HeroDeed> HeroDeed::snapshot(Npc& hero, std::string_view kind, N
       ground = world.physic()->floorRay(from,500);
     d->room = hasSector(ground) ? std::string_view(ground.sector) : world.roomAt(*ownershipPosition);
     }
-  d->roomGuild = world.guildOfRoom(d->room);
+  d->roomGuild = world.guildOfRoom(d->room,ownershipPosition ? *ownershipPosition : hero.position());
   d->roomOwner = resolveRoomOwner(hero,d->room);
   if(auto* wp = world.findWayPoint(hero.position()))
     d->waypoint = wp->name;

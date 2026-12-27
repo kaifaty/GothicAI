@@ -62,20 +62,22 @@ class Controller final {
       while(hi>lo && Ladder[hi]>cfg.maxScale+1e-3f)
         --hi;
       level = std::clamp<size_t>(2, lo, hi); // 2/3, the share whose look was accepted (2026-11-15)
-      restart();
+      dropSamples();
       }
 
     float    scale()    const { return Ladder[level]; }
     float    medianMs() const { return lastMedian; }
     uint32_t changes()  const { return changeCount; }
 
-    // Another scene behind the same numbers (a loading, a teleport): the samples say nothing about it, the level stays
+    // A cut keeps the level, but the previous view's samples and backoff no longer apply.
     void dropSamples() {
-      count    = 0;
-      windowMs = 0;
-      settle   = SettleFrames;
-      upMs     = 0;
-      check    = false;
+      clearWindow();
+      sinceChange = 0;
+      pauseMs     = 0;
+      noReliefMs  = NoReliefMs;
+      upHoldMs    = UpHoldMs;
+      lastUp      = false;
+      lastMedian  = 0;
       }
 
     // `gpuMs` of a finished frame, `dtMs` of the wall clock since the previous sample; true when the scale changed
@@ -126,14 +128,13 @@ class Controller final {
           }
         noReliefMs = NoReliefMs;
         }
-      if(pauseMs>0.f)
-        return false;
       if(sinceChange>CalmMs)
         upHoldMs = UpHoldMs;
 
       if(over) {
         upMs = 0;
-        if(level==lo)
+        // A failed probe blocks another drop, not recovery in a lighter view.
+        if(level==lo || pauseMs>0.f)
           return false;
         size_t to = level-1;
         while(to>lo && predictMs(ms, scale(), Ladder[to], FixedShareDown)>cfg.targetMs*DownAim)
@@ -150,6 +151,8 @@ class Controller final {
       if(level<hi && predictMs(ms, scale(), Ladder[level+1], FixedShareUp)<=cfg.targetMs*UpAim) {
         upMs += windowLen;
         if(upMs>=upHoldMs) {
+          pauseMs    = 0;
+          noReliefMs = NoReliefMs;
           change(level+1);
           lastUp = true;
           return true;
@@ -165,20 +168,18 @@ class Controller final {
       level       = to;
       lastUp      = false;
       sinceChange = 0;
-      dropSamples();
+      clearWindow();
       if(moved)
         ++changeCount;
       return moved;
       }
 
-    void restart() {
-      dropSamples();
-      sinceChange = 0;
-      pauseMs     = 0;
-      noReliefMs  = NoReliefMs;
-      upHoldMs    = UpHoldMs;
-      lastUp      = false;
-      lastMedian  = 0;
+    void clearWindow() {
+      count    = 0;
+      windowMs = 0;
+      settle   = SettleFrames;
+      upMs     = 0;
+      check    = false;
       }
 
     Config                   cfg;

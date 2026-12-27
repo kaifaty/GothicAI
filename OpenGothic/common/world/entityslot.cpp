@@ -627,7 +627,8 @@ void Simulation::bindSession(modkit::ModHost* scripts,Serialize* saved,
     previous=readSources(data,nextEvent);
     for(const auto& [key,record]:previous) {
       if(!record.sound) continue;
-      const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
+      const auto& catalogue=w.catalogueFor(key);
+      const auto* row=catalogue ? catalogue->find(key) : nullptr;
       check(row && row->has(Kind::Sound),"unknown sound placement");
       }
     // Discard events posted by scene construction before restoring the queue.

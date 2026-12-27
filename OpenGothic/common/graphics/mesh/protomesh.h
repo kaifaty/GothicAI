@@ -15,8 +15,9 @@
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/mesh/submesh/animmesh.h"
 
-#include "resources.h"
+#include "resourcetypes.h"
 
+class Skeleton;
 class PackedMesh;
 class PhysicMeshShape;
 struct GltfHeadMesh;
@@ -26,7 +27,7 @@ class ProtoMesh {
   public:
     size_t probeCpuBytes() const;
 
-    using Vertex = Resources::VertexA;
+    using Vertex = ResourceTypes::VertexA;
 
     // collision=false: a mesh that is only drawn (strands of a head): no hull, no physic shape, no hit points
     ProtoMesh(PackedMesh&&  pm, std::string_view fname, bool collision = true, const PackedMesh* visual = nullptr);
@@ -34,7 +35,7 @@ class ProtoMesh {
     ProtoMesh(const asset::ModelHierarchy& hierarchy, const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
     ProtoMesh(const asset::ModelHierarchy& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname);
     ProtoMesh(const asset::ModelMesh& lib, std::unique_ptr<Skeleton>&& sk, std::string_view fname, bool explicitAlphaTest = false);
-    ProtoMesh(const Material& mat, std::vector<Resources::Vertex> vbo, std::vector<uint32_t> ibo); //decals
+    ProtoMesh(const Material& mat, std::vector<ResourceTypes::Vertex> vbo, std::vector<uint32_t> ibo); //decals
     ProtoMesh(ProtoMesh&&)=delete;
     ProtoMesh& operator=(ProtoMesh&&)=delete;
     ~ProtoMesh();
@@ -118,7 +119,7 @@ class ProtoMesh {
                                                      const Tempest::Matrix4x4& object, float fatness,
                                                      Tempest::Vec3& point) const;
     // the exact indexed body skin (each vertex by up to four bones, in their frames): the quiver fits to it
-    const std::vector<Resources::VertexA>& skinVertexData() const { return skinVertices; }
+    const std::vector<ResourceTypes::VertexA>& skinVertexData() const { return skinVertices; }
     uint64_t                       cacheId() const noexcept { return cacheUid; }
 
   private:
