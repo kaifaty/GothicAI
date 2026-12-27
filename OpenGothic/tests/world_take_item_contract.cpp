@@ -64,7 +64,7 @@ struct WorldTakeItemContract final {
 
   static uint32_t itemArrIdx(const Item& it) noexcept { return it.itemArrIdx; }
   static bool inWorldItems(const Item& it) noexcept { return it.inWorldItems; }
-  static bool inUnenabledNonPlaced(const Item& it) noexcept { return it.inUnenabledNonPlaced; }
+  static bool inUnenabledNonPlaced(const Item& it) noexcept { return it.unenabledSlot != uint32_t(-1); }
   static uint32_t placedZenId(const Item& it) noexcept { return it.placedZenId; }
   static bool placedAllowed(const Item& it) noexcept { return it.placedAllowed; }
 

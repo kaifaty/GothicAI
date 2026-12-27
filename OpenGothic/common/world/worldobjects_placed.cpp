@@ -341,17 +341,34 @@ void WorldObjects::onPlacedItemMoved(Item& item) {
   }
 
 void WorldObjects::trackUnenabledNonPlacedItem(Item& item) {
-  if(item.inUnenabledNonPlaced || !item.inWorldItems || item.isPlacedItem() || item.isDynamic())
+  if(item.unenabledSlot != uint32_t(-1) || !item.inWorldItems || item.isPlacedItem() || item.isDynamic())
     return;
-  item.inUnenabledNonPlaced = true;
+  assert(unenabledNonPlacedItems.size() < size_t(uint32_t(-1)));
+  item.unenabledSlot = uint32_t(unenabledNonPlacedItems.size());
   unenabledNonPlacedItems.push_back(&item);
   }
 
 void WorldObjects::untrackUnenabledNonPlacedItem(Item& item) {
-  if(!item.inUnenabledNonPlaced)
+  const uint32_t slot = item.unenabledSlot;
+  if(slot == uint32_t(-1))
     return;
-  item.inUnenabledNonPlaced = false;
-  std::erase(unenabledNonPlacedItems,&item);
+  item.unenabledSlot = uint32_t(-1);
+  if(size_t(slot) >= unenabledNonPlacedItems.size() || unenabledNonPlacedItems[slot] != &item) {
+    assert(false);
+    return;
+    }
+  const size_t last = unenabledNonPlacedItems.size() - 1;
+  if(size_t(slot) != last) {
+    Item* moved = unenabledNonPlacedItems[last];
+    unenabledNonPlacedItems[slot] = moved;
+    moved->unenabledSlot = slot;
+    }
+  unenabledNonPlacedItems.pop_back();
+  }
+
+void WorldObjects::onItemPhysicsEnabled(Item& item) {
+  if(item.unenabledSlot != uint32_t(-1) && (!item.inWorldItems || item.isPlacedItem() || item.isDynamic()))
+    untrackUnenabledNonPlacedItem(item);
   }
 
 void WorldObjects::onItemPhysicsDisabled(Item& item) {
@@ -518,9 +535,10 @@ void WorldObjects::enableCharacterItems(const Tempest::Vec3& center, float r, bo
     for(size_t i=0; i<unenabledNonPlacedItems.size(); ++i) {
       auto* item = unenabledNonPlacedItems[i];
       if(!item->inWorldItems || item->isDynamic() || item->isPlacedItem()) {
-        item->inUnenabledNonPlaced = false;
+        item->unenabledSlot = uint32_t(-1);
         continue;
         }
+      item->unenabledSlot = uint32_t(write);
       unenabledNonPlacedItems[write++] = item;
       if((item->position()-center).quadLength()<maxDist)
         characterItemsScratch.push_back(item);
