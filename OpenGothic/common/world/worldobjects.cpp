@@ -120,6 +120,9 @@ WorldObjects::~WorldObjects() {
   deferredAnimChanges.clear();
   deferredSyncScratch.clear();
   deferredSyncOrderProbe = nullptr;
+  nearSpatial.clear();
+  nearSpatialDirty = true;
+  nearestQueryProbe = nullptr;
   clearNpcTrackingSets();
   statusEffects.clear();
   simScheduler.clear();
@@ -1105,6 +1108,8 @@ void WorldObjects::syncDeadNpc(Npc& npc) {
   const bool want = npc.inNpcArr && npc.isDead();
   if(want==(npc.deadNpcIdx!=uint32_t(-1)))
     return;
+  if(npc.inNpcNearMembers())
+    nearSpatialDirty = true;
   deadNpcOrderDirty = true;
   if(want) {
     npc.deadNpcIdx = uint32_t(deadNpcArr.size());
