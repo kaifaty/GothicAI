@@ -506,7 +506,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   updateNpcPolicies(pl,pl!=nullptr ? pl->position() : cpos);
   { FrameProfile::Scope timing(FrameProfile::Zone::NpcTickNear); tickNear(dt); }
 
-  if(pl==nullptr)
+  if(!pl && camera)
     return;
 
   FrameProfile::Scope perception(FrameProfile::Zone::NpcPerception);
@@ -521,14 +521,14 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
 
       const uint64_t percNextTime = i.percNextTime();
       if(percNextTime<=owner.tickCount()) {
-        i.perceptionProcess(*pl);
+        i.perceptionProcess(pl);
         if(isPendingNpcNearErase(ptr))
           continue;
         }
 
       if(i.processPolicy()==NpcProcessPolicy::AiNormal) {
         for(auto& r:passive) {
-          passivePerceptionProcess(r, i, *pl);
+          passivePerceptionProcess(r, i);
           if(isPendingNpcNearErase(ptr))
             break;
           }
@@ -1480,8 +1480,7 @@ void WorldObjects::sendPassivePerc(Npc &self, Npc &other, Npc* victim, Item* itm
   }
 
 void WorldObjects::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc) {
-  const auto pl = owner.player();
-  if(pl==nullptr)
+  if(!owner.player() && GameHost::inst().sessionCamera(owner.gameSession()))
     return;
 
   PerceptionMsg r;
@@ -1497,11 +1496,11 @@ void WorldObjects::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* i
   for(Npc* ptr:npcNear) {
     if(isPendingNpcNearErase(ptr))
       continue;
-    passivePerceptionProcess(r, *ptr, *pl);
+    passivePerceptionProcess(r, *ptr);
     }
   }
 
-void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& pl) {
+void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc) {
   if(npc.isPlayer() || npc.isDown())
     return;
 

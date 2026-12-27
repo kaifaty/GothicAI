@@ -62,8 +62,8 @@ void Npc::startDialog(Npc& pl) {
     setOther(&pl);
   }
 
-bool Npc::perceptionProcess(Npc &pl) {
-  if(inTransit() || pl.inTransit())
+bool Npc::perceptionProcess(Npc* pl) {
+  if(inTransit() || (pl && pl->inTransit()))
     return false;
   static bool dbg = false;
   static int  kId = -1;
@@ -78,7 +78,7 @@ bool Npc::perceptionProcess(Npc &pl) {
   const auto trace = [&](std::string_view gate) {
     if(!Bench::bodyTracing() || currentTarget==nullptr)
       return;
-    Bench::bodyEvent(*this,&pl,"native_perception",owner.tickCount(),
+    Bench::bodyEvent(*this,pl,"native_perception",owner.tickCount(),
                          "\"perception_kind\":\"periodic\",\"gate\":"+Bench::bodyJson(gate)+
                          ",\"process_policy\":"+std::to_string(int(processPolicy()))+
                          ",\"external_control\":"+(externalCtrl ? "true" : "false")+
@@ -92,12 +92,11 @@ bool Npc::perceptionProcess(Npc &pl) {
     return ret;
     }
 
-  const float quadDist = pl.qDistTo(*this);
-  const bool assessPlayer = hasPerc(PERC_ASSESSPLAYER);
+  const bool assessPlayer = pl && hasPerc(PERC_ASSESSPLAYER);
   if(assessPlayer)
-    sensedPlayer = canSenseNpc(pl,false);
+    sensedPlayer = canSenseNpc(*pl,false);
   if(assessPlayer && sensedPlayer!=SensesBit::SENSE_NONE) {
-    if(perceptionProcess(pl,nullptr,quadDist,PERC_ASSESSPLAYER)) {
+    if(perceptionProcess(*pl,nullptr,pl->qDistTo(*this),PERC_ASSESSPLAYER)) {
       ret = true;
       }
     }

@@ -436,6 +436,21 @@ void testServerSession(Gothic& gothic) {
     CHECK(loaded.advanceServer(0, {}) == 0);
     CHECK(loaded.advanceServer(8, {}) == 1);
     CHECK(loaded.tickCount() == start + 2080);
+
+    // The damage callback selects the sender and disables itself without a local hero.
+    if(restored) {
+      auto* sender = loaded.world()->addNpc(restored->instanceSymbol(), restored->position() + Tempest::Vec3{150.f, 0.f, 0.f});
+      const auto callback = loaded.rules()->findFunction("B_STOPMAGICFLEE");
+      CHECK(sender && callback.isValid());
+      if(!sender || !callback.isValid())
+        return;
+      restored->setSensesRange(500);
+      restored->setPerceptionEnable(PERC_ASSESSDAMAGE, callback.ptr);
+      loaded.world()->sendPassivePerc(*sender, *sender, PERC_ASSESSDAMAGE);
+      CHECK(restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() != sender);
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(!restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() == sender);
+      }
     }
   }
 
