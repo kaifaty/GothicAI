@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldchunkcatalogue.h"
 #include "world/waymatrix.h"
 #include "game/worldstatestorage.h"
 
@@ -106,7 +107,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     const auto tier=NpcSimTiers::mode();
     const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
     const bool paired=allowPair && active && !Resources::isStandaloneMode() && !Resources::isHeadless() &&
-                      !GameHost::inst().isBenchmarkMode() && ChunkResidency::enabled() && compatible &&
+                      !GameHost::inst().isBenchmarkMode() && ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
                       (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
                       WorldRegions::installedPassages().oreTrail;
     // Keep active and parked snapshots under the same name as regional-story.
@@ -133,7 +134,6 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     // Neighbouring terrain and authored objects share the same translation.
     std::unique_ptr<ChunkTable> adjacent;
     asset::WorldMesh neighbourMesh;
-    const WorldRegions* layout=nullptr;
     Tempest::Vec3 shift={};
     if(paired) {
       if(!streamLandscape ||

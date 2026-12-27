@@ -41,7 +41,8 @@ class WorldRegions final {
       bool requestedRoutine = false;
       };
     struct Route {
-      std::string start,end,prefix;
+      std::string start,end,prefix,northEntry,southEntry,northTrigger,southTrigger;
+      float centerX = 0, halfWidth = 0, halfDepth = 0;
       bool requiresMine = false;
       std::vector<Tempest::Vec3> points;
       };
@@ -59,6 +60,9 @@ class WorldRegions final {
       bool operator==(const Passages&) const = default;
       };
     static Passages installedPassages();
+    std::string_view storyAt(Tempest::Vec3 global,std::string_view current) const;
+    std::string_view entryAt(Tempest::Vec3 global,std::string_view next,bool mine) const;
+    bool replacesPortal(std::string_view destination,std::string_view trigger,std::string_view entrance,bool mine) const;
     // Extend the local waynet before WayMatrix takes its snapshot.
     std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
         const Region& active,WorldData::Data& local,Passages passages,
@@ -71,6 +75,8 @@ class WorldRegions final {
     asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
 
   private:
+    const Region* south = nullptr;
+    float boundaryZ = 0, margin = 0;
     std::vector<Route> routes;
     std::vector<NpcIdentity> identities;
     std::map<std::pair<int32_t,int32_t>,std::vector<Source>> grid;

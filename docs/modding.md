@@ -355,11 +355,19 @@ disables aliasing. Omit the file to inherit the game's groups.
 ### Paired world routes
 
 The selected content root may replace the [game routes](../OpenGothic/data/base_gothic/regional-routes.json)
-with `worlds/oretrail/regional-routes.json`. Each array entry connects existing
+with `worlds/oretrail/regional-routes.json`. Set `southWorld` to the map on
+the negative Z side of `boundaryZ`. The current story region remains active
+within `margin` centimetres on either side. Each entry in `routes` connects existing
 `start` and `end` waypoints through `points` in global integer centimetres
 (`[x,y,z]`, ground height). Generated names use `prefix` followed by a
 one-based index and must be unique. Set `requiresMine` to true for links
-that need the tunnel. An empty array leaves the two waynets disconnected.
+that need the tunnel. An empty route array leaves the two waynets disconnected.
+
+The first enabled route within `halfWidth` of `centerX` and `halfDepth` of
+`boundaryZ` supplies the destination's `northEntry` or `southEntry` waypoint.
+Otherwise the closest waypoint is used. Pair each entry with the corresponding
+`northTrigger` or `southTrigger` on the departing side to replace that
+specific level change with a walkable passage. Distances are in centimetres.
 
 ## Debugging, testing and acceptance
 

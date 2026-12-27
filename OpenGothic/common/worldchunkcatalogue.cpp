@@ -139,6 +139,10 @@ WorldChunkMesh WorldCatalogue::readGlb(size_t cell, const std::span<const uint32
   return s->source->read(cell,sources!=nullptr ? *sources : std::span<const uint32_t>(s->lists.at(cell)),currentFile);
   }
 
+bool worldCatalogueEnabled() {
+  return !switchedOff("OPENGOTHIC_WORLD_CATALOGUE") && !switchedOff("OPENGOTHIC_WCB");
+  }
+
 asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideDir, const WorldCellManifest& manifest,
                                   ChunkTable& chunks, bool catalogue, const fs::path& outDir, bool requireCatalogue) {
   const auto fallback=[&]() {
@@ -146,7 +150,7 @@ asset::WorldMesh startWorldChunks(const fs::path& dir, const fs::path& overrideD
       fail("Regional streaming requires a cooked landscape catalogue for "+manifest.source.world);
     return readWorldChunks(dir,overrideDir,&chunks);
     };
-  if(!catalogue || switchedOff("OPENGOTHIC_WORLD_CATALOGUE") || switchedOff("OPENGOTHIC_WCB"))
+  if(!catalogue || !worldCatalogueEnabled())
     return fallback();
   const auto indexPath = cookedIndexPath(dir,overrideDir,outDir);
   std::error_code error;

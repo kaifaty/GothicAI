@@ -434,6 +434,12 @@ void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& lan
   const auto* ow=layout.find("Oldworld\\OldWorld.ZEN");
   require(nw && nw->origin==Vec3(0,0,0) && ow && ow->world=="OLDWORLD.ZEN" &&
           !layout.find("ADDONWORLD.ZEN"),"unexpected regional frames");
+  require(layout.storyAt({30650,0,-45535},nw->world)==nw->world &&
+          layout.storyAt({30650,0,-45601},nw->world)==ow->world &&
+          layout.entryAt({30650,0,-45601},ow->world,false)=="START_OW_ORETRAIL" &&
+          layout.entryAt({27830,0,-45399},nw->world,false).empty() &&
+          layout.entryAt({27830,0,-45399},nw->world,true)=="START_NW_ABANDONEDMINE_OW",
+          "unexpected package story transition");
   WorldData::Data valley;
   asset::WorldMesh valleyMesh;
   loadWorld(valley,valleyMesh,ow->world);
@@ -515,8 +521,10 @@ void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& lan
       const auto& node=*tree[i];
       require(node.parent==NoParent || node.parent<i,"invalid regional parent");
       require(node.role!=Role::Point || freePoints.contains(node.placement),"imported the neighbouring hero start");
-      if(node.role==Role::Level)
-        require(!WorldRegions::find(definitions.at(node.placement).signal->destination),"imported a stitched level change");
+      if(node.role==Role::Level) {
+        const auto& portal=*originalDefinitions.at(node.placement).signal;
+        require(!layout.replacesPortal(portal.destination,portal.name,portal.entrance,true),"imported a stitched level change");
+        }
       require(byId.emplace(node.placement,&node).second,"duplicate regional object ID");
       }
     const auto same=[&](const asset::Vec3& a,const asset::Vec3& b) {
@@ -542,9 +550,10 @@ void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& lan
         require(node->role!=Role::Pickup && node->role!=Role::Platform && !freePoints.contains(node->placement) &&
                 !(node->role>=Role::Control && node->role<=Role::Script) && !node->interactive(),
                 "lost a placed item, mover, spot, interactive or event");
-        if(node->role==Role::Level)
-          require(WorldRegions::find(originalDefinitions.at(node->placement).signal->destination)!=nullptr,
-                  "lost an external level change");
+        if(node->role==Role::Level) {
+          const auto& portal=*originalDefinitions.at(node->placement).signal;
+          require(layout.replacesPortal(portal.destination,portal.name,portal.entrance,true),"lost a level change");
+          }
         continue;
         }
       const auto& copy=*it->second;

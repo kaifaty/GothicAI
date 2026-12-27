@@ -94,6 +94,8 @@ class WorldCatalogue {
                                              const WorldCellManifest&, ChunkTable&, bool, const std::filesystem::path&, bool);
   };
 
+bool worldCatalogueEnabled();
+
 // The world load's chunk reading: with catalogue set, the catalogue start when the set allows it (above), else
 // readWorldChunks(dir, overrideDir, &chunks). Throws as readWorldChunks does.
 asset::WorldMesh startWorldChunks(const std::filesystem::path& dir, const std::filesystem::path& overrideDir,

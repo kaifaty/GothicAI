@@ -536,7 +536,7 @@ and quest journal. Use the [stage 4 pair](#regional-stage-4). No new conversion 
 
 **Entry.** [GameSession](../../../OpenGothic/common/game/gamesession.cpp)
 checks the hero after physics preparation and before the next rules tick.
-A transfer in progress has no new visit. The two paths cross global
+A transfer in progress has no new visit. The [game package](../../../OpenGothic/data/base_gothic/regional-routes.json) defines the boundary and entry waypoints. The two paths cross global
 Z = −455 m. Inside a band of one metre on each side the last region wins.
 The threshold lies between the two stock ore trail starts. The mine passes
 under the same row. The entry hook gets the original route waypoint near
@@ -1639,7 +1639,7 @@ Accepted runs were KA2/3/5, KB3/4/5, VA3/4/6 and VB2/3/5.
 **2026-12-27.** New Gothic II sessions in Khorinis and the Valley use the
 [paired pass](#regional-stage-3) automatically with compatible terrain and
 physics streaming. Select the content root containing `worlds/oretrail/`,
-both cooked catalogues and their `pair.sha256`. The current cook opens both
+both cooked catalogues and their `pair.sha256`. Disabling either the catalogue or WCB keeps new sessions on one map. The current cook opens both
 routes. Older road-only pairs retain the level change at the mine.
 
 The [world loader](../../../OpenGothic/common/world/world.cpp) enables moving

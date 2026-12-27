@@ -84,8 +84,8 @@ static rapidjson::Document regionalData(const char* name,std::string_view defaul
     } else {
     data.Parse(defaults.data(),defaults.size());
     }
-  if(!data.IsArray())
-    throw std::runtime_error("Expected regional array in "+path.string());
+  if(data.HasParseError())
+    throw std::runtime_error("Invalid regional JSON in "+path.string());
   return data;
   }
 
@@ -93,7 +93,19 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
   if(Resources::isStandaloneMode())
     throw std::runtime_error("Shared regions require the Gothic II base");
   const auto links=regionalData("regional-routes.json",connections);
-  for(const auto& link:links.GetArray()) {
+  if(!links.IsObject() || !links.HasMember("southWorld") || !links["southWorld"].IsString() ||
+     !links.HasMember("routes") || !links["routes"].IsArray())
+    throw std::runtime_error("Invalid regional boundary");
+  const auto coordinate=[](const rapidjson::Value& row,const char* key) {
+    if(!row.HasMember(key) || !row[key].IsInt())
+      throw std::runtime_error("Invalid regional boundary coordinate");
+    return float(row[key].GetInt());
+    };
+  south=find(links["southWorld"].GetString());
+  boundaryZ=coordinate(links,"boundaryZ");
+  margin=coordinate(links,"margin");
+  if(!south || margin<0) throw std::runtime_error("Invalid regional boundary policy");
+  for(const auto& link:links["routes"].GetArray()) {
     if(!link.IsObject() || !link.HasMember("points") || !link["points"].IsArray() ||
        !link.HasMember("requiresMine") || !link["requiresMine"].IsBool())
       throw std::runtime_error("Invalid regional route");
@@ -103,6 +115,15 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
       return std::string(link[field].GetString(),link[field].GetStringLength());
       };
     auto& route=routes.emplace_back();
+    route.centerX=coordinate(link,"centerX");
+    route.halfWidth=coordinate(link,"halfWidth");
+    route.halfDepth=coordinate(link,"halfDepth");
+    if(route.halfWidth<=0 || route.halfDepth<=margin)
+      throw std::runtime_error("Invalid regional entry bounds");
+    route.northEntry=text("northEntry");
+    route.southEntry=text("southEntry");
+    route.northTrigger=text("northTrigger");
+    route.southTrigger=text("southTrigger");
     route.start=text("start");
     route.end=text("end");
     route.prefix=text("prefix");
@@ -114,6 +135,7 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
       }
     }
   const auto groups=regionalData("regional-npcs.json",defaults);
+  if(!groups.IsArray()) throw std::runtime_error("Expected regional NPC groups");
   std::unordered_set<std::string> seen;
   for(const auto& group:groups.GetArray()) {
     if(!group.IsObject() || !group.HasMember("variants") || !group["variants"].IsArray() ||
@@ -155,6 +177,31 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
           }
       }
     }
+  }
+
+std::string_view WorldRegions::storyAt(Tempest::Vec3 global,std::string_view current) const {
+  const float distance=global.z-boundaryZ;
+  if(std::abs(distance)<margin) return current;
+  return distance<0 ? south->world : neighbour(*south).world;
+  }
+
+std::string_view WorldRegions::entryAt(Tempest::Vec3 global,std::string_view next,bool mine) const {
+  for(const auto& route:routes)
+    if((mine || !route.requiresMine) && std::abs(global.x-route.centerX)<route.halfWidth &&
+       std::abs(global.z-boundaryZ)<route.halfDepth)
+      return find(next)==south ? route.southEntry : route.northEntry;
+  return {};
+  }
+
+bool WorldRegions::replacesPortal(std::string_view destination,std::string_view trigger,
+                                  std::string_view entrance,bool mine) const {
+  const auto* to=find(destination);
+  if(!to) return false;
+  for(const auto& route:routes)
+    if((mine || !route.requiresMine) && trigger==(to==south ? route.southTrigger : route.northTrigger) &&
+       entrance==(to==south ? route.southEntry : route.northEntry))
+      return true;
+  return false;
   }
 
 std::span<const WorldRegions::Source> WorldRegions::sources(ChunkId global) const {
@@ -334,8 +381,8 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
         }
       }
     for(const auto& [key,record]:definitions)
-      if(const auto& signal=record.signal; signal && signal->type==Signal::Level && (!find(signal->destination) ||
-         (!passages.mine && (signal->name=="OW_2_NW_ABANDONEDMINE" || signal->name=="NW_2_OW_ABANDONEDMINE"))))
+      if(const auto& signal=record.signal; signal && signal->type==Signal::Level &&
+         !replacesPortal(signal->destination,signal->name,signal->entrance,passages.mine))
         selected.insert(key.path);
     }
   std::unordered_set<uint32_t> ids;

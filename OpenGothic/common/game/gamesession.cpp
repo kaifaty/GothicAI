@@ -1256,14 +1256,10 @@ void GameSession::updateStoryRegion() {
   if(next==wrld->storyWorld())
     return;
   const auto pos=WorldRegions::find(wrld->name())->toGlobal(hero->position());
-  const bool valley=WorldRegions::find(next)->world=="OLDWORLD.ZEN";
-  std::string_view waypoint;
-  if(wrld->hasJoinedMine() && std::abs(pos.x-27830.f)<600 && std::abs(pos.z+45500.f)<2000)
-    waypoint=valley ? "START_OW_ABANDONEDMINE" : "START_NW_ABANDONEDMINE_OW";
-  else if(std::abs(pos.x-30650.f)<600 && std::abs(pos.z+45500.f)<2000)
-    waypoint=valley ? "START_OW_ORETRAIL" : "START_NW_ORETRAIL_OW";
-  else if(auto* near=wrld->findWayPoint(hero->position()))
-    waypoint=near->name;
+  auto waypoint=wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  if(waypoint.empty())
+    if(auto* near=wrld->findWayPoint(hero->position()))
+      waypoint=near->name;
   leaveStoryWorld(next,waypoint);
   const bool first=wrld->enterRegion(next!=wrld->name());
   enterStoryWorld(first,waypoint);

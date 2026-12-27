@@ -196,6 +196,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 hasJoinedMine() const { return passages.mine; }
     RegionalSave         regionalSave() const;
     // The save and coordinate frame keep name() for the entire visit.
+    const WorldRegions*  regionLayout() const { return layout; }
     std::string_view     storyWorld() const;
     std::string_view     storyWorldAt(const Tempest::Vec3& position) const;
     bool                 inNeighbour() const { return storyInNeighbour; }
@@ -555,6 +556,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
+    const WorldRegions*                  layout = nullptr;
     WorldRegions::Passages                passages;
     bool                                  storyInNeighbour = false;
     bool                                  visitedNeighbour = false;

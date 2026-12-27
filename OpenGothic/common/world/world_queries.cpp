@@ -357,7 +357,10 @@ void World::triggerChangeWorld(std::string_view world, std::string_view wayPoint
     };
   if((hasJoinedPass() && WorldRegions::find(world)) ||
      (!world.empty() && std::ranges::equal(stem(world),stem(wname),{},GothicText::asciiLower,GothicText::asciiLower))) {
-    if(const auto* to=findPoint(wayPoint,true))
+    const auto* destination=WorldRegions::find(world);
+    const bool scoped=hasJoinedPass() && destination && destination!=WorldRegions::find(wname) &&
+                      (wayPoint=="START" || wayPoint=="TOT");
+    if(const auto* to=findPoint(regionalTarget(wayPoint,scoped),!scoped))
       teleportPlayer(*to);
     else
       Tempest::Log::e("Unknown portal destination: ",wayPoint);
@@ -485,12 +488,7 @@ std::string_view World::storyWorldAt(const Tempest::Vec3& position) const {
   if(!hasJoinedPass())
     return name();
   const auto& home=*WorldRegions::find(wname);
-  // Both passages cross this row. Keep the last visit inside a two-metre
-  // band so a step back or a contact correction cannot replay entry hooks.
-  const float distance=home.toGlobal(position).z+45500.f;
-  if(std::abs(distance)<100.f)
-    return storyWorld();
-  return (distance<0)==(home.world=="OLDWORLD.ZEN") ? name() : WorldRegions::neighbour(home).world;
+  return layout->storyAt(home.toGlobal(position),storyWorld());
   }
 
 bool World::enterRegion(bool neighbour) {
