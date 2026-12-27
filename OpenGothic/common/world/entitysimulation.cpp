@@ -31,6 +31,14 @@ const Catalogue& Simulation::openCatalogue(const std::filesystem::path& director
   return *w.catalogue;
   }
 
+void Simulation::attachNeighbour(std::string_view world,std::shared_ptr<const Catalogue> catalogue) {
+  auto& w=current();
+  if(!w.catalogue || w.neighbour || !catalogue || world.empty() || world==active)
+    throw std::invalid_argument("invalid neighbouring catalogue");
+  w.neighbourPrefix=std::string(world)+"/";
+  w.neighbour=std::move(catalogue);
+  }
+
 void Simulation::bindReceiver(std::string_view name,uint32_t handle) {
   current().routes[std::string(name)].receivers.push_back(handle);
   }
@@ -59,13 +67,16 @@ std::span<const EntityId> Simulation::interactions(std::string_view name) const 
 
 void Simulation::registerSound(const Key& key,const Pose& pose) {
   auto& w=current();
-  const auto* row=w.catalogue ? w.catalogue->find(key) : nullptr;
+  const auto& catalogue=w.catalogueFor(key);
+  const auto* row=catalogue ? catalogue->find(key) : nullptr;
   if(!row || !row->has(Kind::Sound) || w.sources.contains(key))
     throw std::invalid_argument("invalid sound placement: "+key.path);
   auto& source=w.sources[key];
   source.transform.local=pose;
   source.sound=row->soundEnabled;
   source.soundName=row->soundName;
+  if(catalogue==w.neighbour && !source.soundName.empty())
+    source.soundName=w.neighbourPrefix+source.soundName;
   }
 
 bool Simulation::activateSound(std::string_view name) {
@@ -145,7 +156,7 @@ void Simulation::State::bind() {
         const auto& x=objects.at(a);
         const auto& y=objects.at(b);
         if(x.created || y.created) return !x.created && y.created;
-        return catalogue->find(x.prototype)->soundOrder<catalogue->find(y.prototype)->soundOrder;
+        return catalogueFor(x.prototype)->find(x.prototype)->soundOrder<catalogueFor(y.prototype)->find(y.prototype)->soundOrder;
         });
   }
 

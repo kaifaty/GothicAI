@@ -981,7 +981,7 @@ components.define("ruins:rune_lock", {
           }
         else {
           WorldEntities::Sound sound;
-          sound.clip="unavailable";
+          sound.clip=name+".wav";
           sound.name=id=="shared" ? "CONTRACT_SHARED" : id=="only" ? "CONTRACT_SOUND" :
                      id=="first" ? "CONTRACT_FIRST" : "CONTRACT_SECOND";
           row.components.emplace_back(std::move(sound));
@@ -991,6 +991,50 @@ components.define("ruins:rune_lock", {
       }
     const auto quick=profile/"save_slot_0.sav", regular=profile/"save_slot_1.sav";
     std::string originalSlot;
+    if(fresh) {
+      // Both scenes have the same cell, source name and row order.
+      using Stream=ComponentStream;
+      const auto local=home("shared"), remote=key("AWAY","shared");
+      modkit::IdGenerator ids;
+      auto attach=[&](Serialize* saved) {
+        Simulation joined("HOME");
+        joined.openCatalogue(scenes[0].directory);
+        const auto& dir=scenes[1].directory;
+        joined.attachNeighbour("AWAY",std::make_shared<Catalogue>(Catalogue::open(dir/"entities",readWorldChunkManifest(dir))));
+        joined.registerSound(local,{});
+        joined.registerSound(remote,{{1000,0,0}});
+        joined.bindSession(nullptr,saved,[&](const Key&,EntityId old){ return old ? old : ids.allocEntity(); },{});
+        return joined;
+        };
+      auto joined=attach(nullptr);
+      const auto a=joined.placed(local), b=joined.placed(remote);
+      require(a!=b && joined.activateSound("AWAY/CONTRACT_SHARED"),"missing regional sound");
+      std::vector<uint8_t> bytes;
+      {
+      Tempest::MemWriter writer(bytes);
+      Serialize out(writer);
+      joined.saveSession(out);
+      }
+      {
+      Tempest::MemReader reader(bytes);
+      Serialize in(reader);
+      joined=attach(&in);
+      }
+      require(joined.placed(local)==a && joined.placed(remote)==b && !joined.find(a)->sound.value() &&
+              joined.find(b)->sound.value(),"regional sound identity or activation lost");
+      std::map<Key,std::string> clips;
+      Stream stream(joined,{4,1024*1024,0},{
+        [&](const Stream::Resource& r,const Instance& i){ clips[i.prototype]=std::get<WorldEntities::Sound>(*r.data).clip; },
+        [](const auto&,Simulation*){}});
+      stream.request(a,Kind::Sound,{Stream::Reason::Listener});
+      stream.request(b,Kind::Sound,{Stream::Reason::Listener});
+      const auto deadline=Stream::Clock::now()+std::chrono::seconds(10);
+      while(clips.size()<2 && Stream::Clock::now()<deadline) {
+        stream.pump({UINT64_MAX,UINT64_MAX,deadline});
+        std::this_thread::yield();
+        }
+      require(clips[local]=="HOME.wav" && clips[remote]=="AWAY.wav","regional sound block collision");
+      }
     if(fresh) {
       require(!current.empty(),"missing game save");
       std::vector<uint8_t> old;

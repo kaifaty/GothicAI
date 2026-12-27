@@ -19,6 +19,7 @@ class SignalReceiver {
       const asset::Aabb& bounds;
       Tempest::Vec3 position;
       std::string_view name;
+      bool neighbour=false;
       };
     explicit SignalReceiver(const Placement& placement,bool camera=false);
     virtual ~SignalReceiver() = default;
@@ -61,6 +62,7 @@ class SignalReceiver {
     friend class WorldObjects;
     bool isMover() const { return mover; }
     bool                         mover, ignoreActors;
+    bool                         neighbour=false;
     uint32_t                     registration=UINT32_MAX;
     Cb                           callback;
     DynamicWorldTypes::BBoxBody       box;
@@ -70,6 +72,7 @@ class SignalReceiver {
     std::unique_ptr<WorldEntities::Mechanism> localLogic;
 
   protected:
+    bool                         script=false;
     World&                      owner;
     WorldEntities::Mechanism*    logic = nullptr;
     std::string                  vobName;

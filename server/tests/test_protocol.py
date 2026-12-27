@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from gothic_ai import triggers
+from gothic_ai.game import GameLink
 from gothic_ai.protocol import (
     BROKEN_TRACE_PROTOCOL,
     CRIME_MEET_PROTOCOL,
@@ -109,6 +110,7 @@ def test_body_policy_optional_interval_counters(counters):
 
 
 def test_parses_snapshot_from_game():
+    assert PROTOCOL_VERSION == 69
     msg = parse_game_message(
         '{"type":"snapshot","t":5,"world":{"name":"NEWWORLD.ZEN","day":0,"hour":8,"minute":30},'
         '"npc":{"id":"NONE_100_XARDAS","name":"Ксардас","pos":[1,2,3],"rot":0,"hp":10,"hp_max":10,'
@@ -117,6 +119,21 @@ def test_parses_snapshot_from_game():
     assert isinstance(msg, Snapshot)
     assert msg.npc.name == "Ксардас"
     assert msg.player is None
+    assert not msg.region_changed
+
+    link = GameLink(None)
+    link._dispatch(parse_game_message('{"type":"world_loaded","world":"OLDWORLD.ZEN"}'))
+    link._dispatch(msg)
+    generation = link.world_generation
+    crossing = msg.model_dump()
+    crossing["npc"]["id"] = "PC_HERO"
+    link._dispatch(parse_game_message(_json(crossing)))
+    assert link.world == "OLDWORLD.ZEN"
+    snapshots = link.snapshots.copy()
+    crossing["region_changed"] = True
+    link._dispatch(parse_game_message(_json(crossing)))
+    assert link.world == "NEWWORLD.ZEN" and link.world_generation == generation
+    assert link.snapshots == snapshots and snapshots[msg.npc.id] == msg
 
 
 def test_fake_game_snapshot_matches_protocol():

@@ -319,8 +319,9 @@ void WorldObjects::rebuildMobStateIndex() {
     ++mobStateProbe->indexBuilds;
   }
 
-void WorldObjects::installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows,bool startup) {
-  scene->install(rows,(startup ? PlacedObject::Startup : PlacedObject::None) | PlacedObject::Static,placedObjects);
+void WorldObjects::installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows,bool startup,PlacedObject::Flags flags) {
+  hasNeighbourObjects |= (flags&PlacedObject::Neighbour)!=PlacedObject::None;
+  scene->install(rows,(startup ? PlacedObject::Startup : PlacedObject::None) | PlacedObject::Static | flags,placedObjects);
   mobStateIndex.invalidate();
   }
 
@@ -328,6 +329,16 @@ std::vector<PlacedObject::AttachmentSnapshot> WorldObjects::vobAttachmentSnapsho
   std::vector<PlacedObject::AttachmentSnapshot> result;
   for(const auto& object:placedObjects)
     if(object->handle()==handle) {
+      scene->snapshot(*object,result);
+      break;
+      }
+  return result;
+  }
+
+std::vector<PlacedObject::AttachmentSnapshot> WorldObjects::vobAttachmentSnapshot(const WorldEntities::Key& key) const {
+  std::vector<PlacedObject::AttachmentSnapshot> result;
+  for(const auto& object:placedObjects)
+    if(object->placementKey()==key) {
       scene->snapshot(*object,result);
       break;
       }
@@ -396,7 +407,7 @@ void WorldObjects::tickMobRoutines() {
   for(auto& i:routines) {
     const auto s = i.stateByTime(now);
     if(s!=i.curState) {
-      setMobState(i.scheme,s);
+      setMobState(i.scheme,s,i.neighbour);
       i.curState = s;
       }
     if(i.routines.empty())
@@ -422,14 +433,18 @@ void WorldObjects::tickMobRoutines() {
   nextMobRoutineAt = nextChange;
   }
 
-void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
+void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour) {
   MobRoutine r;
   r.time  = time;
   r.state = state;
   mobRoutinesDirty = true;
 
   for(auto& i:routines) {
-    if(i.scheme==scheme) {
+    if(i.neighbour==neighbour && i.scheme==scheme) {
+      // INIT may register the saved schedule again after a visit to another world.
+      for(const auto& entry:i.routines)
+        if(entry.time.toInt()==time.toInt() && entry.state==state)
+          return;
       i.routines.push_back(r);
       std::sort(i.routines.begin(),i.routines.end(),[](const MobRoutine& l, const MobRoutine& r){
         return l.time<r.time;
@@ -439,14 +454,18 @@ void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t st
     }
   MobStates st;
   st.scheme = scheme;
+  st.neighbour = neighbour;
+  // Old paired saves have no recorded state for the neighbouring schedule.
+  if(neighbour) st.curState = -1;
   st.routines.push_back(r);
   routines.emplace_back(std::move(st));
   }
 
-void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
+void WorldObjects::setMobState(std::string_view scheme, int32_t st, bool neighbour) {
   if(mobStateIndexBypass) {
     for(auto& i:placedObjects)
-      i->setMobState(scheme,st);
+      if(i->fromNeighbour()==neighbour)
+        i->setMobState(scheme,st);
     return;
     }
   const uint64_t mobRev = owner.contentRegistry().mobRevision();
@@ -458,7 +477,8 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
     for(auto* inter : it->second) {
       if(mobStateProbe != nullptr)
         ++mobStateProbe->interactiveVisits;
-      inter->applyMobStateSelf(st);
+      if(inter->fromNeighbour()==neighbour)
+        inter->applyMobStateSelf(st);
       }
     }
 
@@ -472,7 +492,8 @@ void WorldObjects::setMobState(std::string_view scheme, int32_t st) {
       break;
     if(mobStateProbe != nullptr)
       ++mobStateProbe->staticVisits;
-    (*staticIt)->applyMobStateSelf(st);
+    if((*staticIt)->fromNeighbour()==neighbour)
+      (*staticIt)->applyMobStateSelf(st);
     }
   }
 

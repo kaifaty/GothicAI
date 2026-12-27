@@ -15,10 +15,12 @@
 #include <Tempest/Log>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <sstream>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 #include "ui/dialogmenu.h"
 #include "ui/menuroot.h"
@@ -30,6 +32,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/objects/npc.h"
 #include "game/serialize.h"
+#include "game/gamesession.h"
 #include "game/savegameheader.h"
 #include "game/definitions/basescripts.h"
 #include "game/simulationstep.h"
@@ -46,6 +49,7 @@
 #include "frameprofile.h"
 #include "marvin.h"
 #include "world/chunkresidency.h"
+#include "worldbase.h"
 
 using namespace Tempest;
 
@@ -445,8 +449,10 @@ void MainWindow::drawChunks(Painter& p, const World& world, const Camera& camera
   const int mapSize = std::min(240,std::min(w(),h())/2);
   const int mapY = y+19*line;
   const float cell = float(mapSize)/float(radius*2+1);
+  const char* legend = "Green Near  Blue Far  Gray Outside  H hero  C camera";
   p.setBrush(Color(0.f,0.f,0.f,0.8f));
-  p.drawRect(x-5,y-5,std::max(660,mapSize+10),mapSize+21*line+10);
+  p.drawRect(x-5,y-5,std::max({660,fnt.textSize(legend).w+10,2*mapSize+46+fnt.textSize("Z -1400.0 m").w}),
+             std::max(mapSize,6*line)+21*line+10);
 
   const auto& stats = chunks->stats();
   char text[160];
@@ -501,7 +507,48 @@ void MainWindow::drawChunks(Painter& p, const World& world, const Camera& camera
     };
   marker(cam,Color(1.f,0.8f,0.1f),"C");
   marker(hero->position(),Color(1.f),"H");
-  fnt.drawText(p,x,mapY+mapSize+line,"Green Near  Blue Far  Gray Outside  H hero  C camera");
+  fnt.drawText(p,x,mapY+std::max(mapSize,6*line)+line,legend);
+
+  // The left map describes residency in the active world. The right map
+  // shows coverage by both source grids, independent of residency.
+  const auto* region = WorldRegions::find(world.name());
+  const auto* layout = region ? world.gameSession().worldRegions() : nullptr;
+  if(!layout)
+    return;
+  const auto pos = region->toGlobal(hero->position());
+  const auto focus = ChunkId::fromPosition(pos.x,pos.z);
+  const int left = x+mapSize+14, info = left+mapSize+12;
+  constexpr int extent = 8;
+  const float step = float(mapSize)/(2*extent+1);
+  const Color colors[] = {Color(0.1f,0.75f,0.85f),Color(1.f,0.55f,0.15f),Color(0.8f,0.4f,1.f)};
+  const char* labels[] = {"Khorinis","Valley","Both"};
+  const auto* khorinis = WorldRegions::find("NEWWORLD.ZEN");
+  for(int dz=-extent;dz<=extent;++dz)
+    for(int dx=-extent;dx<=extent;++dx) {
+      int mask=0;
+      for(auto& src:layout->sources({focus.x+dx,focus.z+dz}))
+        mask |= src.region==khorinis ? 1 : 2;
+      if(mask==0)
+        continue;
+      p.setBrush(colors[mask-1]);
+      const int side = std::max(1,int(step)-1);
+      p.drawRect(left+int(float(dx+extent)*step),mapY+int(float(extent-dz)*step),side,side);
+      }
+  p.setBrush(Color(1.f));
+  p.drawRect(left+int((pos.x/ChunkId::Size-float(focus.x)+extent)*step)-3,
+             mapY+int((float(focus.z)-pos.z/ChunkId::Size+extent+1)*step)-3,7,7);
+  fnt.drawText(p,info,mapY,"Global 64 m");
+  for(int i=0;i<3;++i) {
+    p.setBrush(colors[i]);
+    p.drawRect(info,mapY+(i+1)*line-line/2-5,10,10);
+    fnt.drawText(p,info+15,mapY+(i+1)*line,labels[i]);
+    }
+  std::snprintf(text,sizeof(text),"X %.1f m",double(pos.x)/100);
+  fnt.drawText(p,info,mapY+4*line,text);
+  std::snprintf(text,sizeof(text),"Y %.1f m",double(pos.y)/100);
+  fnt.drawText(p,info,mapY+5*line,text);
+  std::snprintf(text,sizeof(text),"Z %.1f m",double(pos.z)/100);
+  fnt.drawText(p,info,mapY+6*line,text);
   }
 
 void MainWindow::resizeEvent(SizeEvent&) {
@@ -1345,13 +1392,23 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
     if(!game)
       return std::move(game);
 
-    {
-    // The UI preflight preceded the screenshot and worker handoff. Recheck the target before truncating it.
-    SaveGameHeader::requireWritable(slot,profile);
-    Tempest::WFile  f(slot);
-    Serialize      s(f);
-    game->save(s,name,pm);
-    }
+    // Keep the previous slot intact until the complete archive has been finalized.
+    const auto temp=slot+".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::filesystem::path temporary(std::u8string(temp.begin(),temp.end()));
+    try {
+      {
+      Tempest::WFile f(temp);
+      Serialize s(f);
+      game->save(s,name,pm);
+      }
+      SaveGameHeader::requireWritable(slot,profile);
+      std::filesystem::rename(temporary,std::u8string(slot.begin(),slot.end()));
+      }
+    catch(...) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary,ignored);
+      throw;
+      }
 
     // no print yet, because threading
     // gothic.print("Game saved");

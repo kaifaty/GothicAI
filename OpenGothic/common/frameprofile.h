@@ -137,7 +137,7 @@ class TextureWork final {
 // Capture the attempt at submission, never look up a reused cmdId on completion.
 void* gpuSubmitted();
 // Recording-thread handoff: adopt the dispatching frame's record so worker scopes and GPU
-// submissions attribute to it; records live for the process lifetime.
+// submissions attribute to it. Each capture pins one slot until dropContext().
 void* captureContext();
 void adoptContext(void* record);
 void dropContext();
@@ -147,7 +147,7 @@ void gpuCompletedNs(void* record, uint64_t gpuNs, bool valid);
 // Vulkan: valid timestamp bits of the graphics queue and of the async compute queue; 0 means the queue has none.
 void gpuQueues(uint32_t graphicsBits, uint32_t asyncBits);
 // Vulkan: a buffer sent to the async compute queue. Its span lies inside gpu_ns of the frame and is not added to it.
-void asyncSubmitted(void* record);
+void asyncSubmitted(void* record, void* passRecord=nullptr);
 void asyncCompletedNs(void* record, uint64_t gpuNs, bool valid);
 void* geometrySubmitted();
 void geometryCompleted(void* record, uint64_t triangles, bool valid);

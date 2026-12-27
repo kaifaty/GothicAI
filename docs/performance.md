@@ -22,10 +22,22 @@ with the same 5 and 50 ms. The shooting is still done immediately after
  `TestBench::frameDt` step does not change.
 
 Set `OPENGOTHIC_FRAME_PROFILE` to an output path to enable the [frame recorder](../OpenGothic/common/frameprofile.cpp).
-Leave it unset to disable recording. The recorder reserves aligned storage for 4,096 attempts
-at a time and constructs one record per attempt. It keeps addresses stable until process
-exit for late worker and GPU callbacks, including callbacks after `flush`. After 262,144
-attempts it increments `overflow` and drops further attempts. Discard truncated profiles.
+Leave it unset to disable recording. The recorder reuses 512 slots. A worker scope,
+recording context or GPU submission holds its slot until completion. Callbacks after
+shutdown are safe. Before reuse, the render thread writes a completed snapshot to
+a buffered temporary file. An index keeps the output in attempt order even if
+callbacks finish out of order. The main and GPU CSV files are written at shutdown.
+[Streaming samples](../OpenGothic/common/testbench_report.cpp) go directly to a
+buffered `streaming.csv` while the bench runs. Paired worlds sum landscape
+cells, transitions, publications, releases and page pools across both maps.
+The shared queue, VOBs and textures count once. Earlier paired captures
+reported only the starting map for the landscape columns.
+
+Allow temporary space for snapshots alongside the output on Windows and in the
+system temporary directory on Unix. A long run can use about 1 GiB for 262,144
+attempts plus any GPU pass labels. Disk stalls can affect frame intervals. The
+recorder increments `overflow` if all slots are busy, a scratch operation fails
+or the attempt limit is reached. Discard incomplete profiles.
 
 GPU callbacks store one copy of each distinct pass type and label per recording.
 The CSV retains the original strings, submission order and 64-bit counters.
@@ -622,6 +634,8 @@ transpose
   blocky spray, so particles now shade every pixel of their reduced targets.
   Full frame P95 was 9.60–10.72 ms, above the 8.33 ms frame budget for stable 120 FPS.
   Other GPUs and resolutions need their own measurements.
+- 2026-12-22. Bounded the number of live frame records and streamed the residency
+  samples. See [recorder memory and frame times](../reports/engine/2026-10-seamless-world/README.md#regional-frame-profile).
 
 - 2026-12-19. Reduced the per-attempt memory cost of CPU timing zones and NPC
   animation counters. See the [Khorinis allocation profiles](../reports/engine/2026-12-18-physics-streaming/stage-9.md#буферы-геометрии-и-кадровый-профиль).

@@ -97,6 +97,7 @@ class ChunkResidency {
     bool viewKnown() const { return focused; }
     const Tempest::Vec3& viewHero() const { return heroPosition; }
     const Tempest::Vec3& viewCamera() const { return cameraPosition; }
+    float viewDistance() const { return farDistance; }
     double viewOdometer() const { return odometer; }
     // The larger of the hero's and the camera's moves in the last update, metres; a jump past JumpDistance
     double viewMove() const { return lastMove; }

@@ -1,5 +1,17 @@
 # Streaming VOB visuals and sounds
 
+## Objects in two regions
+
+When the [paired pass](world-streaming.md#how-it-works-now) is active, [World](../OpenGothic/common/world/world.cpp) registers both sets of objects before finalizing movable bodies and placed items. [WorldRegions](../OpenGothic/common/worldbase.cpp) reads the adjacent `scene.json` and entity catalogue and applies the local layers. Placement keys retain their source world. The loader translates absolute positions, bounds and mover tracks into the starting world's frame. Models use the same chunk manager as local objects, including cells beyond the starting landscape. Collision follows the hero's physics window.
+
+In rendered regional play, the [component queue](../OpenGothic/common/world/componentstream.cpp) serves both catalogues under one budget. The source world in each placement key selects the catalogue. A read retains that catalogue until completion, so identical cell numbers and row indices in the two worlds remain independent. Neighbouring one-shot sounds use the translated position and the same world prefix as the triggers that activate them. The world data contract checks these bindings across save and load.
+
+Logical objects, animation state and shared mesh resources stay in memory. An open door keeps its state when the renderer drops its draw instances. Component streaming also covers the meshes of gates and other movers in both regions. The [paired pass](../reports/engine/2026-10-seamless-world/README.md#regional-stage-6) also links NPCs and their waynets. [Regional triggers](../reports/engine/2026-10-seamless-world/README.md#regional-stage-7) address their own switches and movers. Ambient sound and room classification still belong to the starting world.
+
+Use the [stage 5 checks](../reports/engine/2026-10-seamless-world/README.md#regional-stage-5) for both starting worlds. Start a fresh game with the paired content or load a save made with the same pair. Existing single-region saves keep their original layout.
+
+## Sound cache
+
 [SoundFx](../OpenGothic/common/sound/soundfx.cpp) keeps stable effect descriptors and variant names. Scripted effects and raw WAV effects share one least recently used cache per game instance. It retains up to 16 MiB of decoded PCM and 256 files. Larger samples bypass it. A selected sample and the audio device retain their own references until use finishes. Descriptor metadata, playing sounds, music and direct speech loads are outside the limit. Evicted samples reload synchronously on selection without another random draw.
 
 The limit applies independently of lazy VOB loading and physics streaming. It has no runtime switch. Check eviction and sample lifetime with `gothic-modkit-assets-contract`. With `OPENGOTHIC_LOADPROBE=1`, `[sound-cache]` reports retained PCM bytes, the high water mark and eviction counts at shutdown.

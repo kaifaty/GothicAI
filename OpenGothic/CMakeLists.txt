@@ -184,6 +184,15 @@ add_subdirectory(common/society)
 list(APPEND OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${OPENGOTHIC_SOURCES} ${ObjCSOURCES})
 
+# Ship the stock game's regional identities with the executable for existing terrain pairs.
+set(regional_npcs "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-npcs.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regional_npcs}")
+file(READ "${regional_npcs}" REGIONAL_NPCS)
+set(regional_routes "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-routes.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${regional_routes}")
+file(READ "${regional_routes}" REGIONAL_ROUTES)
+configure_file(common/game/regionalnpcs.h.in generated/regionalnpcs.h @ONLY)
+
 # The movable-vob allowlist is data, embedded so installed builds do not depend
 # on their working directory. Editing the CSV also triggers reconfiguration.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/movable-vobs.csv")
@@ -1036,6 +1045,7 @@ endif()
   add_executable(gothic-worldcloth-contract EXCLUDE_FROM_ALL tests/worldcloth_contract.cpp)
   target_link_libraries(gothic-worldcloth-contract PRIVATE OpenGothic AiBridge)
   add_executable(gothic-worldbase-contract EXCLUDE_FROM_ALL tests/worldbase_contract.cpp)
+  target_include_directories(gothic-worldbase-contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_link_libraries(gothic-worldbase-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)
   add_executable(gothic-wcb-contract EXCLUDE_FROM_ALL tests/wcb_contract.cpp)
   target_link_libraries(gothic-wcb-contract PRIVATE OpenGothic AiBridge gothic-base-import gothic-video-import)

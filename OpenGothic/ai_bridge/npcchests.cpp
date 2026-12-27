@@ -175,7 +175,8 @@ std::string NpcChests::of(World& world, Npc& npc) {
     w.StartObject();
     str("id",NpcChests::id(c));
     str("why",m.why);
-    w.Key("pos"); w.StartArray(); w.Double(p.x); w.Double(p.y); w.Double(p.z); w.EndArray();
+    const auto global = p+world.regionOrigin();
+    w.Key("pos"); w.StartArray(); w.Double(global.x); w.Double(global.y); w.Double(global.z); w.EndArray();
     w.Key("distance"); w.Int(int(m.d));
     if(auto wp = world.findWayPoint(p))
       str("waypoint",wp->name);

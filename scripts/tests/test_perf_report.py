@@ -460,6 +460,35 @@ def test_percentiles_dynamic_columns_segments_and_no_gpu(tmp_path):
     assert frames_only["views"]["fly"]["frame_ms"]["p99"] == 20
     assert "streaming" not in frames_only["summary"]
     assert report.main(["run", str(streaming)]) == 0
+
+    running = profile(tmp_path / "running", [
+        {"segment": f"streaming-flythrough/{name}", "begin_ns": (offset + frame * 10) * 1_000_000}
+        for name, offset in (("foot-valley", 0), ("fly", 3000)) for frame in range(3)])
+    trial = [
+        {"kind": "perf_segment", "segment": "streaming-flythrough/foot-valley", "t": 0},
+        *({"kind": "character_snapshot", "operation": op, "world": "OLDWORLD.ZEN",
+           "root_cm": [350 * i, 0, 0], "cv_active": True, "t": i * 1000}
+          for i, op in enumerate(("start", "p1", "finish"))),
+        {"kind": "streaming_end", "segment": "streaming-flythrough/foot-valley", "t": 2000},
+        {"kind": "note", "text": "high_fall_start PC_HERO: stress pass"}, completed[1]]
+    journal = running / "events.jsonl"
+    journal.write_text("\n".join(map(json.dumps, trial)))
+    split = report.build_report(running)
+    assert set(split["places"]["streaming-flythrough"]["views"]) == {"foot-valley", "fly"}
+    assert "| streaming-flythrough |" not in report.summary_table(split)
+    assert set(report.compare_reports(split, split)["places"]) == {
+        "streaming-flythrough/foot-valley", "streaming-flythrough/fly-valley"}
+    with pytest.raises(ValueError, match="different streaming routes"):
+        report.build_series([streaming], [running], 1)
+    trial[2]["root_cm"] = [0, 0, 0]
+    journal.write_text("\n".join(map(json.dumps, trial)))
+    with pytest.raises(ValueError, match="unexpected running speed"):
+        report.build_report(running)
+    trial.insert(2, trial.pop(-2))
+    journal.write_text("\n".join(map(json.dumps, trial)))
+    with pytest.raises(ValueError, match="hero fall"):
+        report.build_report(running)
+
     (streaming / "events.jsonl").write_text("\n".join(json.dumps(event) for event in [
         {"kind": "perf_segment", "segment": "streaming-flythrough/run", "residency_manager": True}, *completed]))
     with pytest.raises(ValueError, match="residency manager was enabled but samples are missing"):

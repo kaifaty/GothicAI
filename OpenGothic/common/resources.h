@@ -450,7 +450,7 @@ class Resources final {
       std::string baseFingerprint;
       std::string contentFingerprint;
       };
-    static WayHeightInputs           wayHeightInputs(std::string_view world);
+    static WayHeightInputs           wayHeightInputs(std::string_view world, bool paired = false);
     static void                      censusFile(std::u16string_view path);
     static ContentCensus*            contentCensus();
     static void                      censusProfile(std::string_view game, std::string_view outputUnits, int language);

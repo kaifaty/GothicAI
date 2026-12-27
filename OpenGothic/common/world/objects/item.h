@@ -66,6 +66,7 @@ class Item : public PlacedObject {
     bool    activatePhysics();
     bool    isPlacedItem() const { return placedZenId!=uint32_t(-1); }
     uint32_t placedItemZenId() const { return placedZenId; }
+    const ObjVisual* objVisual() const { return visual.get(); }
     bool    isDynamic() const override;
     float   physicsMass() const { return physic.mass(); }
     Tempest::Vec3 physicsVelocity() const { return physic.velocity(); } // cm/s

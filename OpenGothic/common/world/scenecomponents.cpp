@@ -112,19 +112,28 @@ SceneComponents::~SceneComponents() {
   }
 
 void SceneComponents::addPackagePlacements() {
-  for(auto& [key,def]:WorldEntities::packagePlacements(world.contentRegistry(),world.components().activeWorld())) {
-    const auto& row=*def;
-    WorldEntities::Placement p;
-    p.key=std::move(key);
-    p.world.position={row.pos->x,row.pos->y,row.pos->z};
-    const auto angle=row.yaw*float(3.14159265358979323846/180.);
-    auto& r=p.world.rotation;
-    r[0][0]=r[2][2]=std::cos(angle);
-    r[2][0]=std::sin(angle);
-    r[0][2]=-r[2][0];
-    if(!row.model.empty()) p.components.emplace_back(WorldEntities::Model{row.model});
-    if(!row.collision.empty()) p.components.emplace_back(WorldEntities::Collision{row.collision,row.massKg});
-    add(p);
+  const auto installRegion=[this](const std::string& name,const Vec3& shift) {
+    for(auto& [key,def]:WorldEntities::packagePlacements(world.contentRegistry(),name)) {
+      const auto& row=*def;
+      WorldEntities::Placement p;
+      p.key=std::move(key);
+      p.world.position={row.pos->x+shift.x,row.pos->y+shift.y,row.pos->z+shift.z};
+      const auto angle=row.yaw*float(3.14159265358979323846/180.);
+      auto& r=p.world.rotation;
+      r[0][0]=r[2][2]=std::cos(angle);
+      r[2][0]=std::sin(angle);
+      r[0][2]=-r[2][0];
+      if(!row.model.empty()) p.components.emplace_back(WorldEntities::Model{row.model});
+      if(!row.collision.empty()) p.components.emplace_back(WorldEntities::Collision{row.collision,row.massKg});
+      add(p);
+      }
+    };
+  installRegion(world.components().activeWorld(),{});
+  if(world.hasJoinedPass()) {
+    // The placement key stays in its source world. Only the pose changes frame.
+    const auto& home=*WorldRegions::find(world.name());
+    const auto& other=WorldRegions::neighbour(home);
+    installRegion(std::string(other.world),other.origin-home.origin);
     }
   }
 
@@ -241,6 +250,19 @@ void SceneComponents::install(std::span<const std::shared_ptr<SceneEntry>> rows,
     else if(VobLayer::isAdded(row) && row.role==Role::Effect) component=Particle{};
     else if(auto* table=world.staticObjects()) component=table->takeScene(key);
     if(!component) throw std::runtime_error(key.path+": missing scene component");
+    if((link.flags&PlacedObject::Neighbour)!=PlacedObject::None) {
+      if(auto* sound=std::get_if<WorldEntities::Sound>(&*component)) sound->name=row.name;
+      if(auto* camera=std::get_if<WorldEntities::SceneCamera>(&*component)) {
+        const auto& home=*WorldRegions::find(world.name());
+        const auto shift=WorldRegions::neighbour(home).origin-home.origin;
+        for(auto* track:{&camera->positions,&camera->targets})
+          for(auto& frame:*track) {
+            frame.position.x+=shift.x;
+            frame.position.y+=shift.y;
+            frame.position.z+=shift.z;
+            }
+        }
+      }
     if(auto* fx=std::get_if<Particle>(&*component);fx && row.visual) fx->visual=row.visual->name;
     place(*component,pose,row.bounds,key,parent,link.flags,&row,direct,link.fire);
     };
@@ -371,7 +393,7 @@ void SceneComponents::place(const WorldEntities::Component& component,const Matr
     }
 
   if(!source) throw std::runtime_error(key.path+": unsupported standalone component");
-  SignalReceiver::Placement placement{world,world.mechanism(*source),bounds,pos,source->name};
+  SignalReceiver::Placement placement{world,world.mechanism(*source),bounds,pos,source->name,(flags&PlacedObject::Neighbour)!=PlacedObject::None};
   std::unique_ptr<SignalReceiver> target;
   if(const auto* cam=std::get_if<WorldEntities::SceneCamera>(&component))
     target=std::make_unique<CsCamera>(placement,*cam);

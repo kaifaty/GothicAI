@@ -114,11 +114,7 @@ class Turnips:
         answer = self.quests.graph.node(ACCEPT).description
         if not await _until_async(self.link.dialog_menu, lambda menu: parent in menu, 30):
             raise RuntimeError("Lobart's native work offer did not appear")
-        await self.link.choose_dialog(LOBART, TAKE)
-        if not await _until_async(self.link.dialog_menu, lambda menu: answer in menu or parent in menu, 60):
-            raise RuntimeError("Lobart's work dialog did not finish")
-        if parent in await self.link.dialog_menu():
-            await self.link.pick_in_menu(parent)
+        await self.link.pick_in_menu(parent)
         if not await _until_async(self.link.dialog_menu, lambda menu: answer in menu, 60):
             raise RuntimeError("Lobart's native acceptance answer did not appear")
         await self.link.pick_in_menu(answer)

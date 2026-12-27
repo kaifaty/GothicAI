@@ -424,9 +424,10 @@ void NpcObserver::physicsNoise(World& world, Npc& self, const PhysicsNoise& nois
     return;
   JsonWriter j("npc_event");
   const auto now = world.time();
+  const auto at = noise.position+world.regionOrigin();
   j.str("npc",symbol).str("kind","noise")
    .integer("time",now.day()*24*60+now.hour()*60+now.minute())
-   .array("at").item(double(noise.position.x)).item(double(noise.position.y)).item(double(noise.position.z)).endArray()
+   .array("at").item(double(at.x)).item(double(at.y)).item(double(at.z)).endArray()
    .num("distance",double((self.position()-noise.position).length()))
    .num("loudness",double(noise.volume)).str("source",noiseSource(noise));
   if(const auto* point = world.findWayPoint(noise.position))
@@ -761,7 +762,8 @@ void NpcObserver::act(World& world, const rapidjson::Value& msg) {
         result("rejected","invalid investigation position");
         return;
         }
-    const Tempest::Vec3 point(float(at->value[0].GetDouble()),float(at->value[1].GetDouble()),float(at->value[2].GetDouble()));
+    Tempest::Vec3 point(float(at->value[0].GetDouble()),float(at->value[1].GetDouble()),float(at->value[2].GetDouble()));
+    point -= world.regionOrigin();
     if((point-npc->position()).quadLength()>EventRadius*EventRadius ||
        !npc->startPhysicsInvestigation(point,uint64_t(std::clamp<int64_t>(JsonRead::integer(args,"ms",5000),2000,8000)))) {
       result("rejected","npc cannot investigate this position now");
