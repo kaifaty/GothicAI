@@ -57,7 +57,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ("Jivat/common/game/knownroads.h", "Jivat/common/game/knownroads.cpp")
+SOURCES = ("knownroads.h", "knownroads.cpp")
 EPSILON_CM = .01  # a step of exactly the window is not a jump
 
 
@@ -130,15 +130,24 @@ def compile_replay(revision, scratch, navmesh=None):
     if (include / "replay").is_file():
         return include / "replay"
     (include / "game").mkdir(parents=True)
+    if revision == "WORKTREE":
+        source = ROOT / "Jivat/common/game"
+    elif Path(revision).is_dir():
+        source = Path(revision)
+    else:
+        source = None
+        git = ["git", "-C", str(ROOT)]
+        engine = subprocess.check_output(
+            [*git, "ls-tree", "--name-only", revision, "--", "Jivat", "OpenGothic"], text=True
+        ).splitlines()
+        if len(engine) != 1:
+            raise ValueError(f"{revision}: expected one engine source directory")
     for name in SOURCES:
-        target = include / "game" / Path(name).name
-        if revision == "WORKTREE":
-            target.write_bytes((ROOT / name).read_bytes())
-        elif Path(revision).is_dir():
-            target.write_bytes((Path(revision) / Path(name).name).read_bytes())
+        target = include / "game" / name
+        if source is not None:
+            target.write_bytes((source / name).read_bytes())
         else:
-            target.write_bytes(subprocess.run(["git", "-C", str(ROOT), "show", f"{revision}:{name}"],
-                                              check=True, capture_output=True).stdout)
+            target.write_bytes(subprocess.check_output([*git, "show", f"{revision}:{engine[0]}/common/game/{name}"]))
     binary = include / "replay"
     oracle = []
     if navmesh is not None:
