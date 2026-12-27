@@ -208,8 +208,11 @@ class Simulation final {
       std::string indexHash, onStart;
       std::shared_ptr<const Catalogue> catalogue, neighbour;
       std::string neighbourPrefix;
+      bool isNeighbour(const Key& key) const {
+        return neighbour && key.path.starts_with(neighbourPrefix);
+        }
       const std::shared_ptr<const Catalogue>& catalogueFor(const Key& key) const {
-        return neighbour && key.path.starts_with(neighbourPrefix) ? neighbour : catalogue;
+        return isNeighbour(key) ? neighbour : catalogue;
         }
       std::vector<TriggerBinding> triggers;
       Mechanisms definitions;
