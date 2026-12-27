@@ -193,6 +193,39 @@ vec4 posedContourBounds(PagedInstance inst, uint meshlet, vec4 bounds, mat4x3 ma
   }
 #endif
 
+#ifdef VSM
+mat4x3 bonePose(PagedInstance inst, uint bone) {
+  if(inst.rigPoseRef!=0u) {
+    const uvec4 meta = shootPoseMeta[inst.rigPoseRef-1u];
+    if(meta.x!=TREE_INVALID_POSE && meta.z!=0u) {
+      const TreePose p = shootPoses[meta.x + min(bone,meta.z-1u)];
+      return transpose(mat3x4(p.x,p.y,p.z));
+      }
+    }
+  return mat4x3(1.0);
+  }
+
+// The stored sphere of a voxel cluster holds the strongest wind and spans pages the cluster never reaches. Pose the
+// sphere of its cells instead (ClusterVoxels::writeRestBounds). Bricks mix the two bones with their own weights, so
+// every cell stays in the hull of the two posed spheres.
+vec4 posedVoxelBounds(PagedInstance inst, uint meshlet, vec4 bounds, mat4x3 mat, float pad) {
+  const uint page  = ((meshlet>>10u)&0x1FFFFFu)*CLUSTER_PAGE_WORDS;
+  const uint at    = page + pageWords[page+3u] + (meshlet&1023u)*16u;
+  const uint bones = pageWords[at+9u];
+  if((bones&(1u<<24u))==0u)
+    return bounds;
+  const vec3 origin = vec3(ivec3(pageWords[at+4u],pageWords[at+5u],pageWords[at+6u]))*uintBitsToFloat(pageWords[page+4u]);
+  const vec3 cell = vec3((uvec3(pageWords[at+12u])>>uvec3(0u,8u,16u))&255u);
+  const vec4 center = vec4(origin+cell*(0.5*uintBitsToFloat(pageWords[at+14u])),1.0);
+  const mat4x3 first  = mat * mat4(bonePose(inst,bones&4095u));
+  const mat4x3 second = mat * mat4(bonePose(inst,(bones>>12u)&4095u));
+  const vec3 a = first*center, b = second*center;
+  const float scale = max(clusterLodScale(first),clusterLodScale(second));
+  const float radius = uintBitsToFloat(pageWords[at+13u])*scale + 0.5*distance(a,b) + pad + 0.25;
+  return radius<bounds.w ? vec4(0.5*(a+b),radius) : bounds;
+  }
+#endif
+
 // The old cut still owns streaming and LOD. For a field there is one
 // ray-traced placement per leader, irrespective of its old triangle count.
 uint fieldOwner(PagedInstance inst, uint meshlet) {
@@ -528,7 +561,7 @@ void sunShoot(uvec4 job, uint lane, uint stride) {
       const vec3 pad = (abs(scene.viewProject[0].xyz)+abs(scene.viewProject[1].xyz)+abs(scene.viewProject[2].xyz))*0.25;
       const vec3 e = mat3(abs(basis[0]),abs(basis[1]),abs(basis[2])) * shootXYZ(group+4u) + pad;
       const vec4 box = vec4(c.xy-e.xy,c.xy+e.xy);
-      if(c.z-e.z>1.0 || c.z+e.z<0.0 || !vsmClusterPageOverlap(box,page,size,scene.vsmPageOrigin,false))
+      if(c.z-e.z>1.0 || c.z+e.z<0.0 || !vsmClusterPageOverlap(box,page,size,scene.vsmPageOrigin,false,false))
         continue;
       }
 #if defined(SHOOT_EXPAND) && !defined(VSM_EMIT)
