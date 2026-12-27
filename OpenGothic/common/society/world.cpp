@@ -909,7 +909,7 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","strict_economy","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","private_hiring","farming_skill","trade_skill","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
               "forage_capacity","forage_regen_hours",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
@@ -971,6 +971,22 @@ void readSocial(Config& c, const Value& doc) {
   optBool("strict_economy",s.strictEconomy);
   optBool("uniform_start",s.uniformStart);
   optBool("economic_memory",s.economicMemory);
+  optBool("private_hiring",s.privateHiring);
+  need(!s.privateHiring || s.strictEconomy,"private_hiring requires strict_economy");
+  const auto skills = [&](const char* name, auto& values) {
+    if(!v.HasMember(name))
+      return;
+    const auto& entries = member(v,name);
+    need(entries.IsObject(),"expected skills by NPC id");
+    for(auto it=entries.MemberBegin(); it!=entries.MemberEnd(); ++it) {
+      need(it->name.GetStringLength()>0 && it->value.IsUint() && it->value.GetUint()>=1 &&
+           it->value.GetUint()<=5,"expected skill in 1..5");
+      need(values.emplace(std::string(it->name.GetString(),it->name.GetStringLength()),
+                          uint8_t(it->value.GetUint())).second,"duplicate skill key");
+      }
+    };
+  skills("farming_skill",s.farmingSkill);
+  skills("trade_skill",s.tradeSkill);
   optBool("direct_trade",s.directTrade);
   optBool("consignment",s.consignment);
   if(s.strictEconomy && v.HasMember("harvest_states"))

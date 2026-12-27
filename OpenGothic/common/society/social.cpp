@@ -538,9 +538,13 @@ void payDutyShift(Sim& sim, uint32_t npc) {
     ss.gold[npc]     += wage;
     ss.treasuryGold  -= wage;
     ++ss.stats.shiftsPaid;
+    if(npc<ss.careers.size())
+      ss.careers[npc].missed = 0;
     recordFlow(sim,npc,&SocialFlows::shiftPay,wage);
     recordFlow(sim,npc,&SocialFlows::shiftPaidCount);
     } else if(wage>0) {
+    if(npc<ss.careers.size() && ss.careers[npc].missed<4)
+      ++ss.careers[npc].missed;
     observe(sim,npc,BeliefKind::Nonpayment,sim.s.place[npc],wage);
     recordFlow(sim,npc,&SocialFlows::shiftMiss,wage);
     recordFlow(sim,npc,&SocialFlows::shiftMissCount);
@@ -616,6 +620,33 @@ bool hasCargoSpace(const SocialState& ss, uint32_t owner) {
   return ss.goodsStock[owner]<16 && ss.foodCargo[owner]<4;
   }
 
+constexpr Time JobTerm = 8*3600;
+
+int farming(const Sim& sim, uint32_t npc) {
+  const auto& w = *sim.world;
+  const auto& ss = sim.s.social;
+  const auto& skills = w.config.social.farmingSkill;
+  const auto it = skills.find(w.npcs.id[npc]);
+  const int base = it!=skills.end() ? it->second : (SocialRole(ss.socialRole[npc])==SocialRole::Producer ? 3 : 1);
+  return std::min(5,base+ss.careers[npc].experience);
+  }
+
+void lapseJob(Sim& sim, uint32_t worker) {
+  auto& ss = sim.s.social;
+  if(auto it=ss.privateJobs.find(worker); it!=ss.privateJobs.end()) {
+    ss.hiredWorker.erase(it->second.employer);
+    ss.privateJobs.erase(it);
+    recordFlow(sim,worker,&SocialFlows::jobLapsed);
+    }
+  }
+
+void cancelJobs(Sim& sim, uint32_t npc) {
+  lapseJob(sim,npc);
+  const auto& workers = sim.s.social.hiredWorker;
+  if(auto it=workers.find(npc); it!=workers.end())
+    lapseJob(sim,it->second);
+  }
+
 // Unsold goods stay outside retail stock. Settle before either party leaves the world.
 void returnLots(Sim& sim, uint32_t leaving=NoNpc) {
   auto& ss = sim.s.social;
@@ -636,11 +667,102 @@ void returnLots(Sim& sim, uint32_t leaving=NoNpc) {
     }
   }
 
+// A vacancy is a missing shift, not a reason to stretch the remaining shifts.
+bool leaveUnpaidShift(Sim& sim, uint32_t npc) {
+  auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  if(!w.config.social.strictEconomy || !w.config.social.privateHiring || !ss.careers[npc].missed ||
+     ss.merchantFood.count(npc) || ss.privateJobs.count(npc))
+    return false;
+  auto& dg = ss.dutyGroups[ss.dutyGroupOf[npc]];
+  bool loyal = false;
+  for(uint8_t i=0; i<dg.memberCount; ++i) {
+    const auto peer = dg.members[i];
+    if(peer!=npc && isHumanActive(sim,peer) && relationAffinity(sim,npc,residentIdOf(sim,peer))>=30)
+      loyal = true;
+    }
+  const int risk = detail::cachedTraitScale(w,npc,w.socialIdx.scaleCourage,"courage")-w.config.middle;
+  const int tolerance = 2+loyal+(risk<0)-(risk>0)-(ss.careers[npc].experience>=2);
+  if(ss.careers[npc].missed<std::max(1,tolerance))
+    return false;
+  // Keep friendships and debts, release the pin unless they also share a household.
+  auto release = [&](uint32_t a, uint32_t b) {
+    if(auto* r = findRelationMut(sim,a,residentIdOf(sim,b))) {
+      r->roleBits &= uint8_t(~RelShiftPartner);
+      if(!(r->roleBits & RelHousehold))
+        r->roleBits &= uint8_t(~RelPinned);
+      }
+    };
+  uint8_t kept = 0;
+  for(uint8_t i=0; i<dg.memberCount; ++i) {
+    const auto peer = dg.members[i];
+    if(peer==npc)
+      continue;
+    release(npc,peer);
+    release(peer,npc);
+    dg.members[kept++] = peer;
+    }
+  if(kept<dg.memberCount)
+    dg.members[kept] = NoNpc;
+  dg.memberCount = kept;
+  ss.dutyGroupOf[npc] = NoDutyGroup;
+  ss.dutyPhase[npc] = 0;
+  ss.dutyFlags[npc] = uint8_t((ss.dutyFlags[npc] & ~DutyHandoffDue) | DutyResigned);
+  ss.workLastTick[npc] = detail::toSimTime(sim.s.now);
+  ss.socialRole[npc] = uint8_t(SocialRole::Producer);
+  recordFlow(sim,npc,&SocialFlows::leftService);
+  return true;
+  }
+
+void openReplacementShop(Sim& sim) {
+  auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const auto& cfg = w.config.social;
+  if(cfg.merchantTargetFood<2)
+    return;
+  for(const auto& shop:ss.merchantFood)
+    if(isHumanActive(sim,shop.first))
+      return;
+  // At least one other resident must be able to buy a meal at empty-shop prices.
+  const auto price = std::max<long>(1,std::lround(1.2*cfg.baseMealPrice));
+  auto customer = [&](uint32_t i) { return ss.foodStock[i]<2 && ss.gold[i]>=price; };
+  int customers = 0;
+  for(uint32_t i=0; i<w.npcs.size(); ++i)
+    if(canRespondSocial(sim,i) && customer(i))
+      ++customers;
+  if(!customers)
+    return;
+  uint32_t best = NoNpc;
+  std::array<int,3> rank{};
+  for(uint32_t i=0; i<w.npcs.size(); ++i) {
+    const auto role = SocialRole(ss.socialRole[i]);
+    if((role!=SocialRole::Citizen && role!=SocialRole::Producer) || !canRespondSocial(sim,i) ||
+       customers<=int(customer(i)) || ss.gold[i]<2*cfg.baseMealPrice+cfg.baseFoodPrice ||
+       ss.dutyGroupOf[i]!=NoDutyGroup || ss.activeTask[i]!=NoTask || ss.privateJobs.count(i) || ss.foodCargo[i] ||
+       std::any_of(ss.consignments.begin(),ss.consignments.end(),[i](const auto& lot) { return lot.second.owner==i; }))
+      continue;
+    const auto skill = cfg.tradeSkill.find(w.npcs.id[i]);
+    const std::array<int,3> score{skill==cfg.tradeSkill.end() ? 3 : skill->second,ss.careers[i].experience,ss.gold[i]};
+    if(score>rank) {
+      best = i;
+      rank = score;
+      }
+    }
+  if(best==NoNpc)
+    return;
+  // Retain the resident's own purse and relationship pool. Stock comes from deliveries.
+  ss.socialRole[best] = uint8_t(SocialRole::Merchant);
+  ss.merchantFood.emplace(best,0);
+  recordFlow(sim,best,&SocialFlows::openedShop);
+  }
+
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
   if(cfg.strictEconomy)
     settleLoans(sim);
+  if(cfg.strictEconomy && cfg.privateHiring)
+    openReplacementShop(sim);
   // Decide once for the district so collection never depends on resident order.
   const bool replenish = ss.treasuryGold<SocialState::OpeningTreasury;
   for(uint32_t i=0; i<sim.world->npcs.size(); ++i) {
@@ -659,6 +781,8 @@ void runDailyMaintenance(Sim& sim) {
         recordFlow(sim,i,&SocialFlows::foodSpoiled);
         }
       if(ss.foodCargo[i]>0) {
+        if(auto it=ss.privateJobs.find(i); it!=ss.privateJobs.end() && it->second.harvested)
+          lapseJob(sim,i);
         --ss.foodCargo[i];
         --ss.goodsStock[i];
         recordFlow(sim,i,&SocialFlows::cargoSpoiled);
@@ -994,11 +1118,90 @@ int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
   return terms==PeerBid ? bid : (bid+cfg.baseFoodPrice+1)/2;
   }
 
+// One outstanding order per shop. A quote reserves neither money nor goods.
+int jobWage(const Sim& sim, uint32_t worker, uint32_t shop) {
+  const auto& ss = sim.s.social;
+  const auto& cfg = sim.world->config.social;
+  if(worker>=ss.careers.size() || shop>=ss.careers.size() || !ss.merchantFood.count(shop) ||
+     ss.merchantFood.count(worker) || ss.privateJobs.count(worker) || ss.activeTask[worker]!=NoTask ||
+     ss.foodCargo[worker] || ss.goodsStock[worker]>=16 || isOnDutyShift(sim,worker,sim.s.now) ||
+     !merchantAvailable(sim,worker,shop) || !acceptsLot(sim,shop,false))
+    return -1;
+  const int skill = farming(sim,worker);
+  const int stock = ss.merchantFood.at(shop);
+  if(2*stock>=cfg.merchantTargetFood || (skill<3 && 4*stock>=cfg.merchantTargetFood))
+    return -1;
+  if(ss.hiredWorker.count(shop))
+    return -1;
+  const int wage = std::clamp(goodsPrice(sim,shop)-(5-skill)/2,1,int(HireMax-HireBase));
+  if(ss.gold[shop]>=wage)
+    return wage;
+  return ss.foodStock[shop]>2 && ss.foodStock[worker]<16 ? 0 : -1;
+  }
+
+bool privateTrade(Sim& sim, uint32_t worker, uint32_t shop, uint8_t terms) {
+  auto& ss = sim.s.social;
+  if(terms!=DeliverJob) {
+    const int wage = jobWage(sim,worker,shop);
+    if(wage<0 || terms!=HireBase+wage)
+      return false;
+    const auto deadline = sim.s.now+JobTerm;
+    ss.privateJobs.emplace(worker,PrivateJob{shop,wage,deadline,0});
+    ss.hiredWorker.emplace(shop,worker);
+    pushSocial(sim,deadline,worker);
+    recordFlow(sim,worker,&SocialFlows::jobStarted);
+    return true;
+    }
+  const auto it = ss.privateJobs.find(worker);
+  if(it==ss.privateJobs.end() || it->second.employer!=shop || !it->second.harvested ||
+     !ss.foodCargo[worker] || !merchantAvailable(sim,worker,shop))
+    return false;
+  const int wage = it->second.wage;
+  if(sim.s.now>=it->second.deadline || isOnDutyShift(sim,worker,sim.s.now) ||
+     !acceptsLot(sim,shop,false) || ss.gold[shop]<wage ||
+     (!wage && (!ss.foodStock[shop] || ss.foodStock[worker]>=16))) {
+    lapseJob(sim,worker);
+    return false;
+    }
+  if(wage) {
+    ss.gold[worker] += wage;
+    ss.gold[shop] -= wage;
+    recordFlow(sim,worker,&SocialFlows::jobCoinIn,wage);
+    recordFlow(sim,shop,&SocialFlows::jobCoinOut,wage);
+    } else {
+    ++ss.foodStock[worker];
+    --ss.foodStock[shop];
+    recordFlow(sim,worker,&SocialFlows::jobFoodIn);
+    recordFlow(sim,shop,&SocialFlows::jobFoodOut);
+    }
+  --ss.goodsStock[worker];
+  --ss.foodCargo[worker];
+  ss.merchantFood[shop] += 2;
+  recordFlow(sim,worker,&SocialFlows::goodsSold);
+  recordFlow(sim,worker,&SocialFlows::cargoSold);
+  recordFlow(sim,shop,&SocialFlows::goodsReceived);
+  recordFlow(sim,worker,&SocialFlows::jobDone);
+  ss.hiredWorker.erase(shop);
+  ss.privateJobs.erase(it);
+  auto& xp = ss.careers[worker].experience;
+  if(xp<5)
+    ++xp;
+  if(xp>=2 && SocialRole(ss.socialRole[worker])==SocialRole::Citizen && ss.dutyGroupOf[worker]==NoDutyGroup) {
+    ss.socialRole[worker] = uint8_t(SocialRole::Producer);
+    recordFlow(sim,worker,&SocialFlows::learned);
+    }
+  upsertRelation(sim,worker,residentIdOf(sim,shop),4,+3,+3,0);
+  upsertRelation(sim,shop,residentIdOf(sim,worker),4,+3,+3,0);
+  ++ss.stats.tradesGoods;
+  detail::emit(sim,EventKind::TradeDone,worker,uint8_t(SocialAction::TradeSellGoods),shop,uint32_t(wage),1);
+  return true;
+  }
+
 uint8_t peerQuote(const Sim& sim, uint32_t buyer, uint32_t seller) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
   if(!cfg.strictEconomy || !cfg.directTrade || !localPartners(sim,buyer,seller) ||
-     ss.foodStock[buyer]>14 || !ss.foodCargo[seller] || ss.merchantFood.count(seller))
+     ss.foodStock[buyer]>14 || !ss.foodCargo[seller] || ss.privateJobs.count(seller) || ss.merchantFood.count(seller))
     return 0;
   const auto terms = ss.foodCargo[seller]>1 ? PeerBid : PeerCounter;
   if(ss.gold[buyer]>=peerPrice(cfg,terms))
@@ -1012,7 +1215,7 @@ bool canConsign(const Sim& sim, uint32_t owner, uint32_t shop) {
   const auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
   return cfg.strictEconomy && cfg.consignment && cfg.baseFoodPrice>=3 && ss.nextDailyAt>sim.s.now &&
-         !ss.merchantFood.count(owner) && ss.foodCargo[owner] && !ss.consignments.count(shop) &&
+         !ss.merchantFood.count(owner) && !ss.privateJobs.count(owner) && ss.foodCargo[owner] && !ss.consignments.count(shop) &&
          acceptsLot(sim,shop,false) && localPartners(sim,owner,shop) &&
          std::none_of(ss.consignments.begin(),ss.consignments.end(),
                       [owner](const auto& entry) { return entry.second.owner==owner; });
@@ -1170,6 +1373,16 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       return true;
       }
     case SocialAction::TradeSellGoods: {
+      if(o.payloadSlot>=DeliverJob) {
+        if(!privateTrade(sim,npc,target,o.payloadSlot)) {
+          recordFlow(sim,npc,&SocialFlows::jobRejected);
+          return false;
+          }
+        recordLastAction(ss,npc,o.socialAction);
+        return true;
+        }
+      if(ss.privateJobs.count(npc))
+        return false;
       if(!merchantAvailable(sim,npc,target))
         return rejectTrade(&SocialFlows::failUnavailable);
       const bool strict = w.config.social.strictEconomy;
@@ -1731,6 +1944,8 @@ void initSocial(Sim& sim) {
   ss.dutyGroupOf.assign(n,NoDutyGroup);
   ss.dutyPhase.assign(n,0);
   ss.dutyWorkSec.assign(n,0);
+  if(sim.world->config.social.privateHiring)
+    ss.careers.resize(sim.world->npcs.size());
   ss.dutyLastTick.assign(n,NoSimTime);
   ss.workLastTick.assign(n,NoSimTime);
   ss.relOffset.assign(n,0);
@@ -1926,8 +2141,10 @@ void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
     return;
   cancelSocialActivity(sim,npc);
   auto& ss = sim.s.social;
-  if(dead)
+  if(dead) {
+    cancelJobs(sim,npc);
     returnLots(sim,npc);
+    }
   if(dead && npc<ss.activeTask.size() && ss.activeTask[npc]!=NoTask)
     completeTask(sim,ss.activeTask[npc],false);
   if(!dead && npc<ss.dutyGroupOf.size() && ss.dutyGroupOf[npc]!=NoDutyGroup &&
@@ -1980,7 +2197,7 @@ double HouseholdPlan::adjust(const Option& o, bool workOption) const {
     return foodDays>=1 && cashDays>=1 && !due ? 0.18 : 0;
   if(o.type==OptionType::Social && o.socialAction==SocialAction::TradeBuyFood)
     return foodDays>=1 ? -0.3 : (cashDays>=1 || o.goldDelta==0 ? 0.45 : (foodDays>0 ? -0.45 : 0));
-  if(o.type==OptionType::Social && o.socialAction==SocialAction::TradeSellGoods && o.payloadSlot!=Reclaim) {
+  if(o.type==OptionType::Social && o.socialAction==SocialAction::TradeSellGoods && o.payloadSlot<Reclaim) {
     const double signal = demand && demand->object==o.point && !o.payloadSlot
                           ? 0.6*demand->strength/255.0 : 0;
     return signal+(due && o.payloadSlot!=Consign ? 0.65 : 0);
@@ -2034,6 +2251,24 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
       if(sim.s.now>segStart)
         ss.dutyWorkSec[npc] += uint32_t(sim.s.now-segStart);
       ss.dutyLastTick[npc] = toSimTime(sim.s.now);
+      }
+    if(w.config.social.privateHiring) {
+      if(isOnDutyShift(sim,npc,sim.s.now-1))
+        return;
+      if(auto it=ss.privateJobs.find(npc); it!=ss.privateJobs.end()) {
+        auto& job = it->second;
+        const Time worked = std::min<Time>(durationSec,sim.s.now-(job.deadline-JobTerm));
+        if(!job.harvested && sim.s.now<job.deadline && !isOnDutyShift(sim,npc,sim.s.now) &&
+           matchesAny(w.stateNames[state],w.config.social.foodStates) &&
+           worked>=3600-450*(farming(sim,npc)-1) && ss.goodsStock[npc]<16) {
+          job.harvested = 1;
+          ++ss.goodsStock[npc];
+          ++ss.foodCargo[npc];
+          recordFlow(sim,npc,&SocialFlows::goodsMade);
+          recordFlow(sim,npc,&SocialFlows::harvested);
+          }
+        return;
+        }
       }
     // Produce goods/income on meaningful work blocks (>= 30 min).
     if(durationSec>=30*60) {
@@ -2104,6 +2339,10 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
   if(npc<ss.socialSeq.size())
     ss.socialSeq[npc] = 0;
 
+  if(auto it=ss.privateJobs.find(npc); it!=ss.privateJobs.end() &&
+     (sim.s.now>=it->second.deadline || isOnDutyShift(sim,npc,sim.s.now)))
+    lapseJob(sim,npc);
+
   // 1. Daily maintenance on slot 0.
   if(npc==0 && sim.s.now>=ss.nextDailyAt)
     runDailyMaintenance(sim);
@@ -2155,9 +2394,8 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
       const auto& w = *sim.world;
       const auto e = sim.s.entry[npc];
       const size_t workNeed = cachedNeedIndex(w,w.socialIdx.needWork,"work");
-      if(w.offDutyState!=NoState && e!=NoEntry && workNeed<needCount(w) &&
-         fills(w,w.routines.state[w.entryIndex(npc,e)],workNeed) &&
-         isOnDutyShift(sim,npc,sim.s.now)!=isOnDutyShift(sim,npc,sim.s.now-1)) {
+      const bool post = e!=NoEntry && workNeed<needCount(w) && fills(w,w.routines.state[w.entryIndex(npc,e)],workNeed);
+      auto refreshPost = [&]() {
         const auto st = entryState(sim,npc,e);
         emit(sim,EventKind::RoutineEntry,npc,0,st,entryPoint(sim,npc,e));
         if(sim.s.mode[npc]==uint8_t(Mode::Routine) && sim.s.stateEntry[npc]==e) {
@@ -2165,7 +2403,11 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
           if(!moving(sim.s,npc))
             follow(sim,npc);
           }
-        }
+        };
+      const bool relieved = w.offDutyState!=NoState && post &&
+                            isOnDutyShift(sim,npc,sim.s.now)!=isOnDutyShift(sim,npc,sim.s.now-1);
+      if(relieved)
+        refreshPost();
       if(workNeed<needCount(w) && sim.s.state[npc]!=NoState && sim.s.state[npc]!=w.forageState && !moving(sim.s,npc) &&
          fills(*sim.world,sim.s.state[npc],workNeed) &&
          isOnDutyShift(sim,npc,std::max<Time>(0,sim.s.now-1))) {
@@ -2173,17 +2415,24 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
                                           Time(ss.workLastTick[npc]));
         if(sim.s.now>since)
           ss.dutyWorkSec[npc] += uint32_t(sim.s.now-since);
+        // Chosen work can span relief without a state transition.
+        if(w.config.social.privateHiring)
+          ss.workLastTick[npc] = toSimTime(sim.s.now);
         }
       ss.dutyLastTick[npc] = toSimTime(sim.s.now);
       if(!isOnDutyShift(sim,npc,sim.s.now) || dg.shiftHours>=24) {
         if(ss.dutyWorkSec[npc]>=30*60) ss.dutyFlags[npc] = uint8_t(ss.dutyFlags[npc] | DutyHandoffDue);
         if(ss.dutyWorkSec[npc]>0) payDutyShift(sim,npc);
+        const bool resigned = isOnDutyShift(sim,npc,sim.s.now-1) && leaveUnpaidShift(sim,npc);
+        if(resigned && !relieved && e!=NoEntry && entryState(sim,npc,e)!=w.routines.state[w.entryIndex(npc,e)])
+          refreshPost();
         askSocial(sim,npc,CauseFreeEntry);
         } else {
         ss.dutyFlags[npc] = uint8_t(ss.dutyFlags[npc] & ~DutyHandoffDue);
         askSocial(sim,npc,CauseFreeEntry);
         }
-      pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
+      if(ss.dutyGroupOf[npc]!=NoDutyGroup)
+        pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
       }
     }
   }
@@ -2546,7 +2795,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
 
   // --- Bucket 2: Economy (quota 4) ---
   const auto sellerRole = SocialRole(ss.socialRole[npc]);
-  const bool selling = !anchored && ss.goodsStock[npc]>0 &&
+  const bool selling = !anchored && !ss.privateJobs.count(npc) && ss.goodsStock[npc]>0 &&
                        (!cfg.strictEconomy || (sellerRole!=SocialRole::Merchant && sellerRole!=SocialRole::Innkeeper));
   if(selling) {
     recordFlow(sim,npc,&SocialFlows::saleRows);
@@ -2572,6 +2821,36 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     };
   bool offered = false;
   size_t econUsed = 0;
+  if(cfg.privateHiring && !anchored && npc<ss.careers.size()) {
+    const auto job = ss.privateJobs.find(npc);
+    const bool delivery = job!=ss.privateJobs.end();
+    const auto candidates = delivery ? std::span<const uint32_t>(&job->second.employer,1) :
+                                       std::span<const uint32_t>(candNpcs);
+    for(const auto shop:candidates) {
+      if(!ss.merchantFood.count(shop) || onCooldown(sim,npc,shop))
+        continue;
+      if(delivery && (!job->second.harvested || moving(sim.s,shop) || isAsleep(sim,shop)))
+        continue;
+      const int wage = delivery ? job->second.wage : jobWage(sim,npc,shop);
+      if(wage<0)
+        continue;
+      Option o;
+      o.type = OptionType::Social;
+      o.socialAction = SocialAction::TradeSellGoods;
+      o.targetNpc = shop;
+      o.point = predictedPoint(sim,shop);
+      o.state = talkState;
+      o.travel = walkTimeBetween(sim,npc,origin,o.point);
+      if(o.travel<0 || ahead+o.travel>w.config.decisions.travelLimit)
+        continue;
+      o.payloadSlot = delivery ? uint8_t(DeliverJob) : uint8_t(HireBase+wage);
+      o.goldDelta = int16_t(wage);
+      o.foodDelta = wage==0;
+      if(pushOpt(o,true,econUsed,4) && !delivery)
+        recordFlow(sim,npc,&SocialFlows::jobOffers);
+      break;
+      }
+    }
   const auto offer = [&](uint32_t shop, uint32_t point, Time travel, int lot, int32_t estimate=0) {
     Option o;
     o.type         = OptionType::Social;
@@ -3221,6 +3500,7 @@ void socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t) {
   if(!socialEnabled(sim) || npc>=sim.s.social.gold.size())
     return;
   auto& ss = sim.s.social;
+  cancelJobs(sim,npc);
   returnLots(sim,npc);
   t.hasSocial  = true;
   t.gold       = ss.gold[npc];

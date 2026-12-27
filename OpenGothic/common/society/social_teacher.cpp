@@ -131,6 +131,14 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       return lowStock + (1.0-curFood)*0.25 - 0.03*double(greed) - repPen - walkPen;
       }
     case SocialAction::TradeSellGoods: {
+      if(o.payloadSlot==DeliverJob)
+        return 2.5-walkPen;
+      if(o.payloadSlot>=HireBase && o.payloadSlot<=HireMax && npc<ss.careers.size()) {
+        const auto& career = ss.careers[npc];
+        const double value = o.goldDelta ? 0.06*o.goldDelta : (ss.foodStock[npc]==0 ? 0.6 : 0.1);
+        return value+0.12*career.missed+0.04*career.experience+0.08*double(courage)+0.15*aff+
+               (ss.gold[npc]<20 ? 0.4 : 0.0)-walkPen;
+        }
       if(o.payloadSlot==Reclaim)
         return -1.0;
       const double needGold = ss.gold[npc]<20 ? 0.45 : ss.goodsStock[npc]>=2 ? 0.24 : 0.02;

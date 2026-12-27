@@ -172,6 +172,8 @@ struct DutyGroup {
 // Trade terms in Option::payloadSlot, retained in the chosen activity during travel.
 enum TradeTerms : uint8_t {
   ToolLot = 1, Hauled = 2, Consign = 4, Reclaim = 8, BuyConsigned = 16,
+  // TradeSellGoods offers carry the agreed wage in the payload through travel.
+  DeliverJob = 9, HireBase = 10, HireMax = 26,
   PeerBid = 32, PeerCounter = 64, PeerBarter = 128
   };
 
@@ -294,6 +296,7 @@ enum DutyFlag : uint8_t {
   DutyWorking    = 1u << 2,
   DutyPaidMeal   = 1u << 3, // already charged for this segment on arrival
   DutyHandoffDue = 1u << 4,
+  DutyResigned   = 1u << 5,
   };
 
 // Configuration block parsed from optional `"social"` JSON section in config.json.
@@ -304,6 +307,8 @@ struct SocialConfig {
   std::string talkState, mealState, offDutyState;
   bool    enabled          = false;
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
+  std::unordered_map<std::string,uint8_t> farmingSkill, tradeSkill;
+  bool    privateHiring    = false;   // strict harvest contracts and career changes
   bool    economicMemory   = false;    // strict local observations and planning
   bool    directTrade      = true;    // local cash and barter, strict economy only
   bool    consignment      = true;    // one unpaid harvest lot per shop in strict mode
@@ -334,6 +339,8 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t jobOffers=0, jobStarted=0, jobDone=0, jobLapsed=0, jobRejected=0;
+  int64_t jobCoinIn=0, jobCoinOut=0, jobFoodIn=0, jobFoodOut=0, learned=0, openedShop=0, leftService=0;
   int64_t shiftPay=0, shiftMiss=0, workPay=0, workMiss=0;
   int64_t shiftPaidCount=0, shiftMissCount=0, workPaidCount=0, workMissCount=0;
   int64_t rewardIn=0, rewardOut=0, publicReward=0, rewardDeferred=0, salesTax=0, tax=0, subsidy=0;
@@ -357,11 +364,11 @@ struct SocialFlows {
   int64_t failUnavailable=0, failCash=0, failStock=0, failCapacity=0;
 
   int64_t goldDelta() const {
-    return peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
+    return jobCoinIn-jobCoinOut+peerRevenue-peerCost+shiftPay+workPay+rewardIn+publicReward-rewardOut-tax+subsidy+shopRevenue-foodCost+
            goodsRevenue-goodsCost+helpGoldIn-helpGoldOut+theftGoldIn-theftGoldOut+debtIn-debtOut;
     }
   int64_t foodDelta() const {
-    return foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
+    return jobFoodIn-jobFoodOut+foodMade+foodBought-foodEaten-foodSpoiled+foodSubsidy+helpFoodIn-helpFoodOut+theftFoodIn-theftFoodOut;
     }
   int64_t goodsDelta() const { return goodsMade+toolsReceived+barterIn-barterOut-goodsSold-goodsWorn-cargoSpoiled-peerSold-deposited+returned; }
   int64_t shopDelta() const { return 2*(goodsReceived-toolsReceived)+shopRestock-shopSpoiled-shopMeals-shopBulk; }
@@ -400,7 +407,21 @@ struct BeliefBucket {
   };
 
 // Compact social state stored inside Society::State (empty / 0 bytes when social.enabled == false).
+struct Career {
+  uint8_t experience = 0, missed = 0;
+  };
+
+struct PrivateJob {
+  uint32_t employer = 0;
+  int32_t wage = 0; // zero denotes one personal ration
+  Time deadline = 0;
+  uint8_t harvested = 0;
+  };
+
 struct SocialState {
+  std::vector<Career> careers;
+  std::map<uint32_t,PrivateJob> privateJobs; // worker slot -> accepted harvest order
+  std::map<uint32_t,uint32_t> hiredWorker; // employer -> worker, rebuilt on load
   // --- Hot SoA arrays (19 bytes/resident -> total hot State ~172 B <= 200 B) ---
   std::vector<int32_t>                gold;        // 4 B
   std::vector<uint8_t>                foodStock;   // 1 B

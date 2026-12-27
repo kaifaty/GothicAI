@@ -2117,7 +2117,7 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         const auto& ss = sim.s.social;
         const auto role = SocialRole(ss.socialRole[npc]);
         if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
-          score += 0.08*detail::bestSupplyBid(sim,npc,false);
+          score += ss.privateJobs.count(npc) ? 2.5 : 0.08*detail::bestSupplyBid(sim,npc,false);
         }
       if(plan.enabled && plan.work>0) {
         const auto work = detail::cachedNeedIndex(w,w.socialIdx.needWork,"work");

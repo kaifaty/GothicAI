@@ -887,8 +887,9 @@ uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e) {
       return it->second;
   // Between shifts, staying with the routine means waiting where the last
   // activity ended, not commuting back to an unattended post.
-  if(socialEnabled(sim) && sim.world->offDutyState!=NoState && e!=NoEntry &&
-     sim.s.social.dutyGroupOf[npc]!=NoDutyGroup && entryState(sim,npc,e)==sim.world->offDutyState &&
+  if(socialEnabled(sim) && e!=NoEntry &&
+     ((sim.world->offDutyState!=NoState && sim.s.social.dutyGroupOf[npc]!=NoDutyGroup) ||
+      (sim.s.social.dutyFlags[npc] & DutyResigned)) && entryState(sim,npc,e)==sim.world->offDutyState &&
      sim.world->routines.state[sim.world->entryIndex(npc,e)]!=sim.world->offDutyState)
     return sim.s.place[npc];
   return e==NoEntry ? NoPoint : sim.world->routines.point[sim.world->entryIndex(npc,e)];
@@ -901,11 +902,16 @@ uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e) {
     return NoState;
   const auto& w = *sim.world;
   const auto state = w.routines.state[w.entryIndex(npc,e)];
-  if(socialEnabled(sim) && w.offDutyState!=NoState &&
-     sim.s.social.dutyGroupOf[npc]!=NoDutyGroup && !isOnDutyShift(sim,npc,sim.s.now)) {
-    const auto work = cachedNeedIndex(w,w.socialIdx.needWork,"work");
-    if(work<needCount(w) && fills(w,state,work))
+  if(socialEnabled(sim)) {
+    const bool resigned = (sim.s.social.dutyFlags[npc] & DutyResigned)!=0;
+    if(resigned && state<w.statePost.size() && w.statePost[state])
       return w.offDutyState;
+    if(resigned || (w.offDutyState!=NoState && sim.s.social.dutyGroupOf[npc]!=NoDutyGroup &&
+                    !isOnDutyShift(sim,npc,sim.s.now))) {
+      const auto work = cachedNeedIndex(w,w.socialIdx.needWork,"work");
+      if(work<needCount(w) && fills(w,state,work))
+        return w.offDutyState;
+      }
     }
   return state;
   }
