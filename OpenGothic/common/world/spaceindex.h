@@ -25,6 +25,8 @@ class BaseSpaceIndex {
   protected:
     BaseSpaceIndex() = default;
     void               add(PlacedObject* v);
+    void               insert(PlacedObject* v);
+    void               update(PlacedObject* v);
     void               del(PlacedObject* v);
     bool               hasObject(const PlacedObject* v) const;
 
@@ -73,9 +75,14 @@ class BaseSpaceIndex {
     size_t             tombstones = 0;
     uint64_t           ver = 1;
     bool               dirty = false;
+    uint8_t            pendingStatic = 0;
     // Lazily populated by hasObject() (> PtrTableSmallThreshold); main-thread only.
     mutable std::unique_ptr<PtrTable> ptrTable;
 
+    void               append(PlacedObject* v);
+    void               resetIndex();
+    void               insertMember(PlacedObject* v);
+    void               removeMember(PlacedObject* v);
     void               buildIndex();
     void               buildIndex(PlacedObject** v, size_t cnt, uint8_t depth);
     void               buildIndexImpl(PlacedObject** v, float* splits, size_t cnt, uint8_t depth);
@@ -99,6 +106,14 @@ class SpaceIndex final : public BaseSpaceIndex {
 
     void add(T* v) {
       BaseSpaceIndex::add(v);
+      }
+
+    void insert(T* v) {
+      BaseSpaceIndex::insert(v);
+      }
+
+    void update(T* v) {
+      BaseSpaceIndex::update(v);
       }
 
     void del(T* v) {

@@ -108,7 +108,8 @@ const WayPoint* nearestPoint(World& world, const rapidjson::Value& args) {
   for(auto& v:pos->value.GetArray())
     if(!v.IsNumber())
       return nullptr;
-  const Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),float(pos->value[2].GetDouble()));
+  Tempest::Vec3 at(float(pos->value[0].GetDouble()),float(pos->value[1].GetDouble()),float(pos->value[2].GetDouble()));
+  at -= world.regionOrigin();
   std::vector<std::string> names;
   auto points = args.FindMember("points");
   if(points!=args.MemberEnd() && points->value.IsArray())
@@ -1009,7 +1010,7 @@ bool NpcController::requestSnapshot(World& world, std::string_view symbol) {
   Npc* npc = AiNpc::findNpc(world,symbol);
   if(npc==nullptr || npc->isPlayer())
     return false;
-  emitSnapshot(world,*npc,AiNpc::upper(symbol),"",false);
+  emit(buildSnapshot(world,*npc,AiNpc::upper(symbol),"",false));
   return true;
   }
 
@@ -1120,19 +1121,21 @@ void NpcController::emitActionResult(std::string_view id, std::string_view npc, 
   }
 
 void NpcController::emitSnapshot(World& world, Controlled& c, Npc& npc) {
-  emitSnapshot(world,npc,c.symbol,c.act ? std::string_view(c.act->type) : std::string_view(),c.follow.has_value());
+  emit(buildSnapshot(world,npc,c.symbol,c.act ? std::string_view(c.act->type) : std::string_view(),c.follow.has_value()));
   }
 
-void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action,
-                                 bool following) {
+std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action,
+                                         bool following, bool regionChanged) {
   const auto pos  = npc.position();
   const auto time = world.time();
 
   JsonWriter j("snapshot");
+  if(regionChanged)
+    j.boolean("region_changed",true);
   j.integer("t",int64_t(world.tickCount()));
 
   j.object("world")
-     .str("name",world.name())
+     .str("name",world.storyWorld())
      .integer("day",time.day())
      .integer("hour",time.hour())
      .integer("minute",time.minute())
@@ -1141,7 +1144,9 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   j.object("npc")
      .str("id",symbol)
      .str("name",npc.displayName());
-  writePos(j,"pos",pos);
+  // The place book uses the shared frame even when the session started in the other region.
+  const auto origin = world.regionOrigin();
+  writePos(j,"pos",pos+origin);
   j.num("rot",double(npc.rotation()))
    .integer("hp",npc.attribute(ATR_HITPOINTS))
    .integer("hp_max",npc.attribute(ATR_HITPOINTSMAX))
@@ -1223,7 +1228,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
        .str("name",pl->displayName())
        .str("animations",pl->animNames())
        .boolean("kneeling",pl->isPlayerKneeling());
-    writePos(j,"pos",pl->position());
+    writePos(j,"pos",pl->position()+origin);
     // v32: where he faces, for where places are from him (places.py)
     const auto ax = heroAxes(*pl);
     j.array("ahead").item(double(ax.aheadX)).item(double(ax.aheadZ)).endArray();
@@ -1311,5 +1316,5 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     }
   j.endArray();
 
-  emit(j.finish());
+  return j.finish();
   }

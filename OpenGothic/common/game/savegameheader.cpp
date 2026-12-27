@@ -1,6 +1,8 @@
 #include "savegameheader.h"
 #include "serialize.h"
 #include "stocklanguage.h"
+#include "worldstatestorage.h"
+#include "utils/utf8.h"
 
 #include <Tempest/File>
 #include <array>
@@ -89,21 +91,35 @@ void SaveGameHeader::requireWritable(std::string_view slot,const NativeBaseCatal
 
 SaveGameHeader SaveGameHeader::load(Serialize& fin,const NativeBaseCatalog::Profile* active) {
   const bool matches=active ? matchesStockProgram(fin,*active) : !fin.entrySize(StockProgramEntry).has_value();
+  RegionalSave region;
+  std::string error;
+  if(active && matches) {
+    try {
+      region=RegionalSave::checkSlot(fin);
+      }
+    catch(const std::runtime_error& e) {
+      error=e.what();
+      }
+    }
+  // Leave the reader at the visited-world list following the header.
   if(!fin.setEntry("header")) throw std::runtime_error("Missing save header");
   SaveGameHeader header(fin);
   header.stockProgramMatches=matches;
+  header.regionError=std::move(error);
+  if(region.frame)
+    header.world=region.other ? WorldRegions::neighbour(*region.frame).world : region.frame->world;
   return header;
   }
 
 bool SaveGameHeader::isCompatible() const {
-  return version==Serialize::Current && stockProgramMatches;
+  return version==Serialize::Current && stockProgramMatches && regionError.empty();
   }
 
 std::string SaveGameHeader::incompatibility() const {
   if(version!=Serialize::Current)
     return "Unsupported save version "+std::to_string(version)+
            " (expected "+std::to_string(Serialize::Current)+")";
-  return stockProgramMatches ? std::string{} : std::string(differentEdition);
+  return stockProgramMatches ? regionError : std::string(differentEdition);
   }
 
 void SaveGameHeader::requireCompatible() const {

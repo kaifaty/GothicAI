@@ -27,6 +27,25 @@ class FlowReport {
       {"public_reward",&F::publicReward},
       {"reward_deferred",&F::rewardDeferred},
       {"tax",&F::tax},
+      {"sales_tax",&F::salesTax},
+      {"demand_rows",&F::demandRows},
+      {"bulk_filled",&F::bulkFilled},
+      {"peer_offers",&F::peerOffers},
+      {"counter_offers",&F::counterOffers},
+      {"peer_refused",&F::peerRefused},
+      {"peer_sold",&F::peerSold},
+      {"peer_bought",&F::peerBought},
+      {"peer_revenue",&F::peerRevenue},
+      {"peer_cost",&F::peerCost},
+      {"barter_in",&F::barterIn},
+      {"barter_out",&F::barterOut},
+      {"deposited",&F::deposited},
+      {"returned",&F::returned},
+      {"cancelled",&F::cancelled},
+      {"consigned_sales",&F::consignedSales},
+      {"lot_spoiled",&F::lotSpoiled},
+      {"commission",&F::commission},
+      {"late_loan_days",&F::lateLoans},
       {"subsidy",&F::subsidy},
       {"shop_revenue",&F::shopRevenue},
       {"food_cost",&F::foodCost},
@@ -48,6 +67,23 @@ class FlowReport {
       {"help_food_out",&F::helpFoodOut},
       {"theft_food_in",&F::theftFoodIn},
       {"theft_food_out",&F::theftFoodOut},
+      {"harvested",&F::harvested},
+      {"cargo_spoiled",&F::cargoSpoiled},
+      {"cargo_sold",&F::cargoSold},
+      {"tools_received",&F::toolsReceived},
+      {"freight",&F::freight},
+      {"planned_delivery_sec",&F::deliverySec},
+      {"supply_full",&F::supplyFull},
+      {"supply_slow",&F::supplySlow},
+      {"route_missing",&F::routeMissing},
+      {"route_far",&F::routeFar},
+      {"wider_offers",&F::widerOffers},
+      {"delivery_rejected",&F::deliveryRejected},
+      {"forage_taken",&F::forageTaken},
+      {"forage_eaten",&F::forageEaten},
+      {"forage_partial_sec",&F::foragePartialSec},
+      {"forage_empty",&F::forageEmpty},
+      {"forage_skipped",&F::forageSkipped},
       {"goods_made",&F::goodsMade},
       {"goods_sold",&F::goodsSold},
       {"goods_worn",&F::goodsWorn},
@@ -68,6 +104,7 @@ class FlowReport {
       {"mask_reserve",&F::maskReserve},
       {"mask_poor",&F::maskPoor},
       {"mask_broke_shop",&F::maskBrokeShop},
+      {"mask_full_shop",&F::maskFullShop},
       {"fail_unavailable",&F::failUnavailable},
       {"fail_cash",&F::failCash},
       {"fail_stock",&F::failStock},
@@ -75,9 +112,9 @@ class FlowReport {
     };
 
   struct Stocks {
-    int64_t gold, food, goods, shop;
+    int64_t gold, food, goods, cargo, shop;
     Stocks(const SocialState& s, uint32_t i)
-      : gold(s.gold[i]), food(s.foodStock[i]), goods(s.goodsStock[i]),
+      : gold(s.gold[i]), food(s.foodStock[i]), goods(s.goodsStock[i]), cargo(s.foodCargo[i]),
         shop(s.merchantFood.count(i) ? s.merchantFood.at(i) : 0) {}
     };
 
@@ -176,6 +213,11 @@ class FlowReport {
       if(elapsed%DaySeconds==0) {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
+        int64_t pending = 0;
+        for(const auto& f:sim.flows)
+          pending += f.deposited-f.returned-f.consignedSales-f.lotSpoiled;
+        if(pending!=int64_t(sim.s.social.consignments.size()))
+          throw std::runtime_error("consignment mismatch at day "+std::to_string(day));
         const auto& config = sim.world->config.social;
         // Residents without needs can still draw ordinary wages from the shared treasury.
         for(uint32_t i=0; i<sim.flows.size(); ++i) {
@@ -183,6 +225,7 @@ class FlowReport {
           const auto& before = opening[i];
           const Stocks now(sim.s.social,i);
           if(now.gold!=before.gold+f.goldDelta() || now.food!=before.food+f.foodDelta() ||
+             now.cargo!=before.cargo+f.harvested-f.cargoSold-f.cargoSpoiled-f.peerSold-f.deposited+f.returned || now.cargo>now.goods ||
              now.goods!=before.goods+f.goodsDelta() || now.shop!=before.shop+f.shopDelta())
             throw std::runtime_error("flow mismatch for NPC "+std::to_string(i)+" at day "+std::to_string(day));
           expected += f.treasuryDelta(config.strictEconomy);
@@ -192,11 +235,14 @@ class FlowReport {
         if(expected!=sim.s.social.treasuryGold)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
         write(sim,day,"world","all",people,true);
-        if(day==0 || day==7 || day==30 || day==365 || elapsed==end) {
+        if(day%30==0 || day==7 || day==365 || elapsed==end) {
           for(const auto& [name,ids]:roles)
             write(sim,day,"role",name,ids);
           for(const auto& [name,ids]:districts)
             write(sim,day,"district",name,ids);
+          for(auto i:people)
+            if(sim.s.social.merchantFood.count(i))
+              write(sim,day,"shop",std::to_string(i),{i});
           }
         durations.reset();
         }

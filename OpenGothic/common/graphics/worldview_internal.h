@@ -114,6 +114,9 @@ struct WorldView::LandscapeStreaming {
     uint64_t generation = 0;
     };
   WorldView& view;
+  const Tempest::Vec3 shift;
+  const bool translated;
+  bool workQueued=false;
   ChunkResidency& residency;
   std::shared_ptr<const ChunkMeshSource> source;
   std::vector<std::vector<uint32_t>> triangles;
@@ -143,7 +146,7 @@ struct WorldView::LandscapeStreaming {
   std::vector<std::thread> workers;
   uint64_t publishedBefore = 0;
 
-  LandscapeStreaming(WorldView& view, asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
+  LandscapeStreaming(WorldView& view, asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs, Tempest::Vec3 shift={});
   ~LandscapeStreaming();
 
   void updateFocusCells();
@@ -174,6 +177,19 @@ struct WorldView::LandscapeStreaming {
   std::unique_ptr<PackedChunk> pack(size_t i, bool currentFile = false, double* readMs = nullptr) const;
   void publish(size_t i, const PackedChunk& packed, bool immediateSeamCommit);
   void publishTile(size_t ti, const LandscapeFarTiles::PackedTile& packed);
-  void prepare();
+  void prepare(ChunkResidency& budget);
   void finish();
+  };
+
+// Two local grids share one camera, publication budget and GPU scene. Keep
+// the secondary table alive until its last worker and subscription have gone.
+struct WorldView::Neighbour {
+  ChunkTable table;
+  ChunkResidency cells;
+  LandscapeStreaming stream;
+  ChunkResidency& primary;
+  uint64_t subscription;
+
+  Neighbour(WorldView& view,asset::WorldMesh&& mesh,ChunkTable&& chunks,Tempest::Vec3 shift);
+  ~Neighbour();
   };

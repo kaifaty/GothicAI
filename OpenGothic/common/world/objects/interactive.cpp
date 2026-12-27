@@ -19,6 +19,7 @@
 #include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "worldbase.h"
 #include "utils/dbgpainter.h"
 #include "settings.h"
 
@@ -30,9 +31,17 @@ bool placementFieldPatched(const modkit::ContentRegistry& reg, std::string_view 
 
 const modkit::PlacementDef* findInteractivePlacement(const World& world,
                                                      const WorldEntities::SceneEntry& vob,
-                                                     std::string_view vobName) {
-  return world.contentRegistry().findMobPlacement(
-    world.name(), vob.placement.path, vobName, vob.position.x, vob.position.y, vob.position.z);
+                                                     std::string_view vobName, bool neighbour,
+                                                     Tempest::Vec3& shift) {
+  std::string_view worldName = world.name();
+  if(neighbour) {
+    const auto& active=*WorldRegions::find(worldName);
+    const auto& other=WorldRegions::neighbour(active);
+    worldName=other.world;
+    shift=other.origin-active.origin;
+    }
+  const auto pos=Tempest::Vec3(vob.position.x,vob.position.y,vob.position.z)-shift;
+  return world.contentRegistry().findMobPlacement(worldName,vob.placement.path,vobName,pos.x,pos.y,pos.z);
   }
 
 } // namespace
@@ -68,14 +77,15 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
   auto p = position();
   displayOffset = Tempest::Vec3(0,bbox[1].y-p.y,0);
 
-  const modkit::PlacementDef* placement = findInteractivePlacement(world, vob, vobName);
+  Tempest::Vec3 shift={};
+  const auto* placement=findInteractivePlacement(world,vob,vobName,fromNeighbour(),shift);
   if(placement != nullptr && !placement->disabled) {
     const auto& reg = world.contentRegistry();
     const bool hasYaw = (placement->yaw != 0.f) || placementFieldPatched(reg, placement->id, "yaw");
     if(placement->pos.has_value() || hasYaw) {
       Tempest::Matrix4x4 mat = transform();
       const Tempest::Vec3 targetPos = placement->pos.has_value()
-                                        ? Tempest::Vec3{placement->pos->x, placement->pos->y, placement->pos->z}
+                                        ? Tempest::Vec3{placement->pos->x, placement->pos->y, placement->pos->z}+shift
                                         : p;
       if(hasYaw) {
         mat.identity();
@@ -730,7 +740,8 @@ void Interactive::invokeStateFunc(Npc& npc) {
 void Interactive::emitTriggerEvent(TriggerEvent::Type type) const {
   if(triggerTarget.empty())
     return;
-  const TriggerEvent evt(triggerTarget,vobName,use.waitAnim,type);
+  // Code masters compare the emitter against their list of regional switches.
+  const TriggerEvent evt(triggerTarget,world.regionalTarget(vobName,fromNeighbour()),use.waitAnim,type);
   world.triggerEvent(evt);
   }
 

@@ -45,7 +45,7 @@ bool VFrameProfileQueries::span(const uint64_t* ticks, uint32_t first, uint64_t&
 void VFrameProfileQueries::addAsync(const std::shared_ptr<VFrameProfileQueries>& query) {
   query->gpuRecord=gpuRecord;
   query->passRecord=passRecord;
-  FrameProfile::asyncSubmitted(query->gpuRecord);
+  FrameProfile::asyncSubmitted(query->gpuRecord,query->passRecord);
   async.push_back(query);
   }
 

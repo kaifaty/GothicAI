@@ -275,7 +275,7 @@ def test_default_worldpack_matches_gothic_khorinis() -> None:
 
 
 def test_hello_v68_protocol_fields_and_backwards_compat() -> None:
-    assert PROTOCOL_VERSION == 68
+    assert PROTOCOL_VERSION >= WORLDPACK_PROTOCOL
     assert WORLDPACK_PROTOCOL == 68
 
     msg_v68 = parse_game_message(

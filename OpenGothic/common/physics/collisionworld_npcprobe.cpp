@@ -33,6 +33,10 @@ bool CollisionWorld::capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::V
     terrain->requireReady(toCentimeters(bounds.mMin),toCentimeters(bounds.mMax));
     if(terrain->land().body)
       terrain->land().shape.CollectTransformedShapes(bounds,candidates);
+    if(terrain->starting())
+      terrain->objects()->visitStartup(bounds,[&](const TerrainQueries::Surface& s) {
+        if(!candidates.ShouldEarlyOut()) s.shape.CollectTransformedShapes(bounds,candidates);
+        });
     if(candidates.ShouldEarlyOut())
       return false;
     }

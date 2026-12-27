@@ -79,24 +79,31 @@ std::unique_ptr<DynamicWorld> TerrainQueries::createBench(PhysicsHost& host,cons
   return result;
   }
 
-void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput) {
-  const auto* set=chunks.source ? chunks.source->cooked().cookedSet() : nullptr;
+void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool clothBundle,bool required,std::string& probeInput,
+                               const ChunkTable* neighbour,Tempest::Vec3 shift) {
   // Two collision cooks can share a chunk index but use different geometry.
   // Check before changing any ownership in the resident world, also on cache hits.
-  std::shared_ptr<CollisionPages> pages;
-  try {
-    if(!set || !clothBundle || !collisionMeshEnabled())
+  const auto open=[](const ChunkTable& table,bool cloth) {
+    const auto* set=table.source ? table.source->cooked().cookedSet() : nullptr;
+    if(!set || !cloth || !collisionMeshEnabled())
       throw std::runtime_error("physics streaming needs cooked D4 collision and cloth");
     const auto path=set->index.parent_path()/wcol::FileName;
     const auto bytes=gothicglb::readFile(path);
     checkCollisionBundle(CollisionBundle::open(bytes,path.string()),*set);
     const auto source=sha256Bytes(bytes);
-    pages=std::make_shared<CollisionPages>(CollisionPages::open(*set,&source));
-    if(pages->blocks().empty())
+    auto result=CollisionPages::open(*set,&source);
+    if(result.blocks().empty())
       throw std::runtime_error("empty collision page catalogue");
+    return result;
+    };
+  std::shared_ptr<CollisionPages> pages;
+  try {
+    pages=std::make_shared<CollisionPages>(open(chunks,clothBundle));
+    if(neighbour)
+      pages->attach(open(*neighbour,neighbour->source && neighbour->source->catalogue()),{shift.x,shift.y,shift.z});
     }
   catch(const std::runtime_error& error) {
-    if(required)
+    if(required || neighbour)
       throw;
     Tempest::Log::i("[physics-stream] keeping resident collision: ",error.what());
     probeInput+=" physics_streaming=0";
@@ -115,7 +122,8 @@ void TerrainQueries::startGame(DynamicWorld& scene,const ChunkTable& chunks,bool
   scene.enableStreaming();
   configureWindowJobs(world.impl->jobs);
   q->placements=std::make_unique<TerrainObjects>(world);
-  q->publishObjects({INT32_MIN,INT32_MIN},{INT32_MAX,INT32_MAX},[] {});
+  // Index placements for support queries. Only the first terrain commit
+  // establishes their residency.
   if(scene.originalClothMesh)
     scene.originalClothMesh->prepareTriangleData();
   const TerrainWindow::Limits budget{count,16ull*1024*1024};

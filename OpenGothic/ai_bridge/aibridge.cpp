@@ -33,7 +33,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int         ProtocolVersion = 68;
+constexpr int         ProtocolVersion = 69;
 AiBridge*             activeBridge    = nullptr;
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
 
@@ -406,6 +406,13 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     processInbound(world,in);
 
   if(world!=nullptr) {
+    // A region crossing keeps the same session and NPCs. A second world_loaded
+    // would invalidate them on the server. Retry this snapshot if the send fails.
+    if(connected && world->hasJoinedPass() && reportedWorld!=world->storyWorld()) {
+      if(auto* hero=world->player())
+        if(ws.sendText(ctrl.buildSnapshot(*world,*hero,"PC_HERO","",false,true)).success)
+          reportedWorld=world->storyWorld();
+      }
     const bool hasScript = world->rules().storyHost()!=nullptr;
     if(deathScan.hasPending()) {
       const auto newlyDead = deathScan.drain(*world);
@@ -668,7 +675,8 @@ void AiBridge::Impl::onStoryEval(World& world, const rapidjson::Value& msg) {
 void AiBridge::Impl::sendWorld(std::string_view type, World* world) {
   if(world==nullptr)
     return;
-  send(JsonWriter(type).str("world",world->name()).finish());
+  reportedWorld=world->storyWorld();
+  send(JsonWriter(type).str("world",reportedWorld).finish());
   }
 
 bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) {

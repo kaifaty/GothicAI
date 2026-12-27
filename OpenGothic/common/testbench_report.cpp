@@ -357,6 +357,84 @@ void writeHeartbeat(const World& world) {
     }
   }
 
+void writeStreamingSample(const Bench::StreamingSample& row) {
+  if(bench.streamingFailed)
+    return;
+  auto*& file=bench.streamingFile;
+  if(file==nullptr) {
+    file=std::fopen((outDir+"/streaming.csv").c_str(),"w");
+    if(file==nullptr) {
+      bench.streamingFailed=true;
+      return;
+      }
+    std::setvbuf(file,nullptr,_IOFBF,64*1024);
+    std::fprintf(file,"segment,frame,update_ms,work_ms,near,far,outside,near_transitions,far_transitions,publication_ms,published,released,page_used_bytes,page_free_bytes,page_retired_bytes,page_count,tex_live_bytes,tex_retired_bytes,tex_peak_bytes,tex_live_n,tex_evicted,tex_reloaded,tex_landscape_bytes,tex_landscape_n,tex_static_bytes,tex_static_n,tex_dynamic_bytes,tex_dynamic_n,tex_other_bytes,tex_other_n,tex_full_bytes,tex_tail_bytes,tex_promoted,tex_demoted,tex_promotion_queue,tex_near_tail_n,tex_near_tail_seconds,tex_level0_bytes,tex_level1_bytes,tex_level2_bytes,tex_level3_bytes,tex_level4_bytes,tex_level5_bytes,tex_shortfall_n,tex_shortfall_seconds,tex_jumps,tex_jumps_open,tex_jump_sync_max_ms,tex_jump_zero_max_ms,tex_device_budget_bytes,tex_device_usage_bytes,tex_device_shared,tex_device_measured,tex_target_bytes,tex_target_source,tex_budget_bytes,tex_stage,tex_stage_deepest,tex_stage_bytes0,tex_stage_bytes,"
+      "tex_shortfall_wait_seconds,tex_shortfall_read_seconds,tex_shortfall_upload_seconds,tex_shortfall_publish_seconds,"
+      "tex_shortfall_stale_seconds,tex_shortfall_wait_n,tex_visible_shortfall_n,tex_visible_shortfall_seconds,tex_loads,"
+      "tex_load_bytes,tex_short_entries,tex_latency_n,tex_latency_p50_ms,tex_latency_p90_ms,tex_latency_max_ms,"
+      "tex_ahead_n,tex_ahead_seconds,tex_lookahead_ms");
+    for(uint32_t stage=0;stage<=TextureBudget::MaxStage;++stage)
+      std::fprintf(file,",tex_stage%u_seconds",stage);
+    std::fprintf(file,",vob_near,vob_far,vob_outside,vob_created,vob_released,vob_pending,vob_publication_ms,vob_near_missing,vob_near_missing_seconds,npc_full,npc_simplified,npc_tier_transitions,npc_full_tick_ms,npc_simplified_tick_ms,"
+      "tex_visible_shortfall_duration_seconds,cluster_pool_resident_pages,cluster_pool_root_pages,cluster_pool_streaming_pages,"
+      "cluster_pool_uploads,cluster_pool_reloads,cluster_pool_evictions,cluster_pool_pending_io,"
+      "cluster_pool_capacity_bytes,cluster_pool_budget_bytes,cluster_pool_active_instances\n");
+    }
+  std::fprintf(file,"%s,%llu,%.9g,%.9g,%zu,%zu,%zu,%llu,%llu,",row.segment.c_str(),
+    (unsigned long long)row.frame,row.updateMs,row.workMs,row.near,row.far,row.outside,
+    (unsigned long long)row.nearTransitions,(unsigned long long)row.farTransitions);
+  for(size_t i=0;i<row.publicationTimesMs.size();++i)
+    std::fprintf(file,"%s%.9g",i==0 ? "" : ";",row.publicationTimesMs[i]);
+  std::fprintf(file,",%llu,%llu,%zu,%zu,%zu,%zu",(unsigned long long)row.published,(unsigned long long)row.released,
+    row.pageUsedBytes,row.pageFreeBytes,row.pageRetiredBytes,row.pageCount);
+  const auto& textures = row.textures;
+  std::fprintf(file,",%llu,%llu,%llu,%llu,%llu,%llu",
+    (unsigned long long)textures.liveBytes,(unsigned long long)textures.retiredBytes,
+    (unsigned long long)textures.peakBytes,(unsigned long long)textures.count,
+    (unsigned long long)textures.evicted,(unsigned long long)textures.reloaded);
+  for(size_t i=0;i<textures.categoryBytes.size();++i)
+    std::fprintf(file,",%llu,%llu",(unsigned long long)textures.categoryBytes[i],
+      (unsigned long long)textures.categoryCount[i]);
+  std::fprintf(file,",%llu,%llu,%llu,%llu,%llu,%llu,%.9g",
+    (unsigned long long)textures.fullBytes,(unsigned long long)textures.tailBytes,
+    (unsigned long long)textures.promoted,(unsigned long long)textures.demoted,
+    (unsigned long long)textures.promotionQueue,(unsigned long long)textures.nearTailCount,textures.nearTailSeconds);
+  for(const auto bytes:textures.levelBytes)
+    std::fprintf(file,",%llu",(unsigned long long)bytes);
+  std::fprintf(file,",%llu,%.9g",(unsigned long long)textures.shortfallCount,textures.shortfallSeconds);
+  std::fprintf(file,",%llu,%llu,%.9g,%.9g",(unsigned long long)textures.jumps,(unsigned long long)textures.jumpsOpen,
+    textures.jumpSyncMsMax,textures.jumpZeroMsMax);
+  std::fprintf(file,",%llu,%llu,%d,%d,%llu,%d,%llu,%u,%u,%llu,%llu",(unsigned long long)textures.device.budget,
+    (unsigned long long)textures.device.usage,int(textures.device.shared),int(textures.device.measured),
+    (unsigned long long)textures.targetBytes,int(textures.targetSource),(unsigned long long)textures.budgetBytes,
+    textures.stage,textures.stageDeepest,(unsigned long long)textures.stageBytes0,(unsigned long long)textures.stageBytes);
+  // step 4 (textureflow.h): cumulative texture-seconds by state, the visible shortfall, loads and bytes in flight,
+  // textures that became short, and the session's latency demand -> publication (0 before the first)
+  const auto& flow = textures.flow;
+  for(const auto seconds:flow.seconds)
+    std::fprintf(file,",%.9g",seconds);
+  std::fprintf(file,",%llu,%llu,%.9g,%llu,%llu,%llu,%llu,%.9g,%.9g,%.9g",(unsigned long long)flow.count[TextureFlow::Waiting],
+    (unsigned long long)flow.visible,flow.visibleSeconds,(unsigned long long)textures.loadsInFlight,
+    (unsigned long long)flow.bytesInFlight,(unsigned long long)flow.entries,(unsigned long long)flow.latencyN,
+    std::max(0.0,flow.latencyP50),std::max(0.0,flow.latencyP90),std::max(0.0,flow.latencyMax));
+  std::fprintf(file,",%llu,%.9g,%.9g",(unsigned long long)flow.ahead,flow.aheadSeconds,1000*flow.horizon);
+  for(const auto seconds:textures.stageSeconds)
+    std::fprintf(file,",%.9g",seconds);
+  std::fprintf(file,",%zu,%zu,%zu,%llu,%llu,%zu,%.9g,%zu,%.9g",
+    row.vobNear,row.vobFar,row.vobOutside,(unsigned long long)row.vobCreated,
+    (unsigned long long)row.vobReleased,row.vobPending,row.vobPublicationMs,
+    row.vobNearMissing,row.vobNearMissingSeconds);
+  std::fprintf(file,",%zu,%zu,%llu,%.9g,%.9g,%.9g,%u,%u,%u,%llu,%llu,%llu,%u,%zu,%zu,%u\n",
+    row.npcFull,row.npcSimplified,(unsigned long long)row.npcTierTransitions,
+    row.npcFullTickMs,row.npcSimplifiedTickMs,flow.visibleDurationSeconds,
+    row.pool.residentPages,row.pool.rootPages,row.pool.streamingPages,
+    (unsigned long long)row.pool.totalUploads,(unsigned long long)row.pool.totalReloads,
+    (unsigned long long)row.pool.totalEvictions,row.pool.pendingIoRequests,
+    row.pool.poolCapacityBytes,row.pool.poolBudgetBytes,row.pool.activeInstances);
+  if(std::ferror(file))
+    bench.streamingFailed=true;
+  }
+
 void finish() {
   if(auto* world=Gothic::inst().world()) {
     bench.heartbeatNext = {};
@@ -373,75 +451,13 @@ void finish() {
     bench.speaking = false;
     }
   stopRecording();
-  if(!bench.streamingSamples.empty()) {
-    if(auto* file=std::fopen((outDir+"/streaming.csv").c_str(),"w")) {
-      std::fprintf(file,"segment,frame,update_ms,work_ms,near,far,outside,near_transitions,far_transitions,publication_ms,published,released,page_used_bytes,page_free_bytes,page_retired_bytes,page_count,tex_live_bytes,tex_retired_bytes,tex_peak_bytes,tex_live_n,tex_evicted,tex_reloaded,tex_landscape_bytes,tex_landscape_n,tex_static_bytes,tex_static_n,tex_dynamic_bytes,tex_dynamic_n,tex_other_bytes,tex_other_n,tex_full_bytes,tex_tail_bytes,tex_promoted,tex_demoted,tex_promotion_queue,tex_near_tail_n,tex_near_tail_seconds,tex_level0_bytes,tex_level1_bytes,tex_level2_bytes,tex_level3_bytes,tex_level4_bytes,tex_level5_bytes,tex_shortfall_n,tex_shortfall_seconds,tex_jumps,tex_jumps_open,tex_jump_sync_max_ms,tex_jump_zero_max_ms,tex_device_budget_bytes,tex_device_usage_bytes,tex_device_shared,tex_device_measured,tex_target_bytes,tex_target_source,tex_budget_bytes,tex_stage,tex_stage_deepest,tex_stage_bytes0,tex_stage_bytes,"
-        "tex_shortfall_wait_seconds,tex_shortfall_read_seconds,tex_shortfall_upload_seconds,tex_shortfall_publish_seconds,"
-        "tex_shortfall_stale_seconds,tex_shortfall_wait_n,tex_visible_shortfall_n,tex_visible_shortfall_seconds,tex_loads,"
-        "tex_load_bytes,tex_short_entries,tex_latency_n,tex_latency_p50_ms,tex_latency_p90_ms,tex_latency_max_ms,"
-        "tex_ahead_n,tex_ahead_seconds,tex_lookahead_ms");
-      for(uint32_t stage=0;stage<=TextureBudget::MaxStage;++stage)
-        std::fprintf(file,",tex_stage%u_seconds",stage);
-      std::fprintf(file,",vob_near,vob_far,vob_outside,vob_created,vob_released,vob_pending,vob_publication_ms,vob_near_missing,vob_near_missing_seconds,npc_full,npc_simplified,npc_tier_transitions,npc_full_tick_ms,npc_simplified_tick_ms,"
-        "tex_visible_shortfall_duration_seconds,cluster_pool_resident_pages,cluster_pool_root_pages,cluster_pool_streaming_pages,"
-        "cluster_pool_uploads,cluster_pool_reloads,cluster_pool_evictions,cluster_pool_pending_io,"
-        "cluster_pool_capacity_bytes,cluster_pool_budget_bytes,cluster_pool_active_instances\n");
-      for(const auto& row:bench.streamingSamples) {
-        std::fprintf(file,"%s,%llu,%.9g,%.9g,%zu,%zu,%zu,%llu,%llu,",row.segment.c_str(),
-          (unsigned long long)row.frame,row.updateMs,row.workMs,row.near,row.far,row.outside,
-          (unsigned long long)row.nearTransitions,(unsigned long long)row.farTransitions);
-        for(size_t i=0;i<row.publicationTimesMs.size();++i)
-          std::fprintf(file,"%s%.9g",i==0 ? "" : ";",row.publicationTimesMs[i]);
-        std::fprintf(file,",%llu,%llu,%zu,%zu,%zu,%zu",(unsigned long long)row.published,(unsigned long long)row.released,
-          row.pageUsedBytes,row.pageFreeBytes,row.pageRetiredBytes,row.pageCount);
-        const auto& textures = row.textures;
-        std::fprintf(file,",%llu,%llu,%llu,%llu,%llu,%llu",
-          (unsigned long long)textures.liveBytes,(unsigned long long)textures.retiredBytes,
-          (unsigned long long)textures.peakBytes,(unsigned long long)textures.count,
-          (unsigned long long)textures.evicted,(unsigned long long)textures.reloaded);
-        for(size_t i=0;i<textures.categoryBytes.size();++i)
-          std::fprintf(file,",%llu,%llu",(unsigned long long)textures.categoryBytes[i],
-            (unsigned long long)textures.categoryCount[i]);
-        std::fprintf(file,",%llu,%llu,%llu,%llu,%llu,%llu,%.9g",
-          (unsigned long long)textures.fullBytes,(unsigned long long)textures.tailBytes,
-          (unsigned long long)textures.promoted,(unsigned long long)textures.demoted,
-          (unsigned long long)textures.promotionQueue,(unsigned long long)textures.nearTailCount,textures.nearTailSeconds);
-        for(const auto bytes:textures.levelBytes)
-          std::fprintf(file,",%llu",(unsigned long long)bytes);
-        std::fprintf(file,",%llu,%.9g",(unsigned long long)textures.shortfallCount,textures.shortfallSeconds);
-        std::fprintf(file,",%llu,%llu,%.9g,%.9g",(unsigned long long)textures.jumps,(unsigned long long)textures.jumpsOpen,
-          textures.jumpSyncMsMax,textures.jumpZeroMsMax);
-        std::fprintf(file,",%llu,%llu,%d,%d,%llu,%d,%llu,%u,%u,%llu,%llu",(unsigned long long)textures.device.budget,
-          (unsigned long long)textures.device.usage,int(textures.device.shared),int(textures.device.measured),
-          (unsigned long long)textures.targetBytes,int(textures.targetSource),(unsigned long long)textures.budgetBytes,
-          textures.stage,textures.stageDeepest,(unsigned long long)textures.stageBytes0,(unsigned long long)textures.stageBytes);
-        // step 4 (textureflow.h): cumulative texture-seconds by state, the visible shortfall, loads and bytes in flight,
-        // textures that became short, and the session's latency demand -> publication (0 before the first)
-        const auto& flow = textures.flow;
-        for(const auto seconds:flow.seconds)
-          std::fprintf(file,",%.9g",seconds);
-        std::fprintf(file,",%llu,%llu,%.9g,%llu,%llu,%llu,%llu,%.9g,%.9g,%.9g",(unsigned long long)flow.count[TextureFlow::Waiting],
-          (unsigned long long)flow.visible,flow.visibleSeconds,(unsigned long long)textures.loadsInFlight,
-          (unsigned long long)flow.bytesInFlight,(unsigned long long)flow.entries,(unsigned long long)flow.latencyN,
-          std::max(0.0,flow.latencyP50),std::max(0.0,flow.latencyP90),std::max(0.0,flow.latencyMax));
-        std::fprintf(file,",%llu,%.9g,%.9g",(unsigned long long)flow.ahead,flow.aheadSeconds,1000*flow.horizon);
-        for(const auto seconds:textures.stageSeconds)
-          std::fprintf(file,",%.9g",seconds);
-        std::fprintf(file,",%zu,%zu,%zu,%llu,%llu,%zu,%.9g,%zu,%.9g",
-          row.vobNear,row.vobFar,row.vobOutside,(unsigned long long)row.vobCreated,
-          (unsigned long long)row.vobReleased,row.vobPending,row.vobPublicationMs,
-          row.vobNearMissing,row.vobNearMissingSeconds);
-        std::fprintf(file,",%zu,%zu,%llu,%.9g,%.9g,%.9g,%u,%u,%u,%llu,%llu,%llu,%u,%zu,%zu,%u\n",
-          row.npcFull,row.npcSimplified,(unsigned long long)row.npcTierTransitions,
-          row.npcFullTickMs,row.npcSimplifiedTickMs,flow.visibleDurationSeconds,
-          row.pool.residentPages,row.pool.rootPages,row.pool.streamingPages,
-          (unsigned long long)row.pool.totalUploads,(unsigned long long)row.pool.totalReloads,
-          (unsigned long long)row.pool.totalEvictions,row.pool.pendingIoRequests,
-          row.pool.poolCapacityBytes,row.pool.poolBudgetBytes,row.pool.activeInstances);
-        }
-      std::fclose(file);
-      } else event("streaming_error","\"reason\":\"cannot write residency samples\"");
+  if(bench.streamingFile!=nullptr) {
+    if(std::fclose(bench.streamingFile)!=0)
+      bench.streamingFailed=true;
+    bench.streamingFile=nullptr;
     }
+  if(bench.streamingFailed)
+    event("streaming_error","\"reason\":\"cannot write residency samples\"");
   if(!bench.character.characterFrames.empty()) {
     if(auto* file=std::fopen((outDir+"/character-frames.csv").c_str(),"w")) {
       std::fprintf(file,"route,frame,t_game_ms,dt_ms,x_cm,y_cm,z_cm,move_held,in_air,falling,swimming,cv_enabled,cv_active,ground_vx_cm_s,ground_vy_cm_s,ground_vz_cm_s,step_ms,wall_ms,captured,normal_clock,visual_x_cm,visual_y_cm,visual_z_cm\n");

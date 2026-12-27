@@ -61,7 +61,8 @@ void WorldView::LandscapeStreaming::releaseTile(size_t ti, bool immediateSeamCom
   const auto& m = farTiles->meta(ti);
   tile.gpu.reset();
   residency.recordRelease();
-  view.landscapeSeams.dropChunk(LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ), immediateSeamCommit);
+  if(!translated)
+    view.landscapeSeams.dropChunk(LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ), immediateSeamCommit);
   }
 
 std::unique_ptr<LandscapeFarTiles::PackedTile> WorldView::LandscapeStreaming::takeReadyTile(LandscapeFarTiles::Tile& tile) {
@@ -137,6 +138,10 @@ void WorldView::LandscapeStreaming::reconcileFarTiles() {
   for(size_t ti=0; ti<farTiles->tileCount(); ++ti) {
     auto& tile = farTiles->tile(ti);
     const auto nextMode = farTiles->evaluate(ti,residency);
+    // Entering Outside already cancelled the tile and its cells. Queued
+    // releases drain independently, except when a jump needs them now.
+    if(!immediate && nextMode==FarTileMode::Outside && tile.mode==FarTileMode::Outside)
+      continue;
     tile.mode = nextMode;
     if(nextMode==FarTileMode::Outside) {
       {
@@ -274,13 +279,13 @@ std::string WorldView::LandscapeStreaming::waitState() {
 
 bool WorldView::LandscapeStreaming::ready() {
   std::lock_guard guard(mutex);
-  if(activePackers!=0 || readyCount!=0 || !jobs.empty() || !pendingReleases.empty() ||
+  if(workQueued || activePackers!=0 || readyCount!=0 || !jobs.empty() || !pendingReleases.empty() ||
      !pendingTileReleases.empty() || !residency.idle())
     return false;
   return countPendingLocked()==0;
   }
 
-void WorldView::LandscapeStreaming::prepare() {
+void WorldView::LandscapeStreaming::prepare(ChunkResidency& budget) {
   std::vector<std::pair<size_t,std::exception_ptr>> errors;
   std::vector<std::pair<size_t,std::exception_ptr>> tileErrors;
   {
@@ -311,7 +316,11 @@ void WorldView::LandscapeStreaming::prepare() {
   //   1. Drain pending Outside releases (cells and far tiles) within budget.
   //   2. Publish ready Near-ring chunks (always at least one if ready, then within budget).
   //   3. Publish at most one closest ready Far chunk or Far tile per frame within budget.
-  residency.enqueue([this](ChunkResidency::Clock::time_point deadline) {
+  if(workQueued)
+    return;
+  workQueued=true;
+  budget.enqueue([this](ChunkResidency::Clock::time_point deadline) {
+    workQueued=false;
     while(!pendingReleases.empty() && ChunkResidency::Clock::now()<deadline) {
       const size_t i = pendingReleases.front();
       pendingReleases.pop_front();
@@ -334,6 +343,10 @@ void WorldView::LandscapeStreaming::prepare() {
       uint32_t bestDist = UINT32_MAX;
       {
       std::lock_guard guard(mutex);
+      // The count covers both detail cells and far tiles. Check it after
+      // draining releases, even when the entire region is out of view.
+      if(readyCount==0)
+        return true;
       for(size_t i=0;i<chunks.size();++i) {
         if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed)
           continue;
@@ -506,7 +519,11 @@ void WorldView::LandscapeStreaming::finish() {
 void WorldView::prepareLandscapeWork(bool preparingArrival) {
   if(streaming) {
     streaming->preparingArrival=preparingArrival;
-    streaming->prepare();
+    streaming->prepare(streaming->residency);
+    if(neighbour) {
+      neighbour->stream.preparingArrival=preparingArrival;
+      neighbour->stream.prepare(streaming->residency);
+      }
     }
   if(visualStreaming) {
     visualStreaming->preparingArrival=preparingArrival;
@@ -517,6 +534,8 @@ void WorldView::prepareLandscapeWork(bool preparingArrival) {
 void WorldView::finishLandscapeUpdate() {
   if(streaming)
     streaming->finish();
+  if(neighbour)
+    neighbour->stream.finish();
   if(visualStreaming)
     visualStreaming->finish();
   }
@@ -532,18 +551,33 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
     };
   if(!cells.viewKnown() || ChunkId::fromPosition(cells.viewHero().x,cells.viewHero().z)!=center)
     return Arrival::Pending;
-  if(streaming) {
-    std::lock_guard guard(streaming->mutex);
-    for(size_t i=0;i<streaming->chunks.size();++i) {
-      const auto& cell=cells.table().entries[i];
-      if(cell.triangleCount==0 || !nearby(cell.id))
+  const auto check=[&](LandscapeStreaming& stream) {
+    const auto local=at-stream.shift;
+    const auto target=ChunkId::fromPosition(local.x,local.z);
+    const auto& hero=stream.residency.viewHero();
+    if(!stream.residency.viewKnown() || ChunkId::fromPosition(hero.x,hero.z)!=target)
+      return Arrival::Pending;
+    std::lock_guard guard(stream.mutex);
+    for(size_t i=0;i<stream.chunks.size();++i) {
+      const auto& cell=stream.residency.table().entries[i];
+      if(cell.triangleCount==0 || std::abs(int64_t(cell.id.x)-target.x)>ChunkResidency::NearRadius ||
+         std::abs(int64_t(cell.id.z)-target.z)>ChunkResidency::NearRadius)
         continue;
-      const auto& chunk=streaming->chunks[i];
+      const auto& chunk=stream.chunks[i];
       if(chunk.nearFailed)
         return Arrival::Failed;
       if(!chunk.gpu || chunk.hiddenForSwap)
         return Arrival::Pending;
       }
+    return Arrival::Ready;
+    };
+  if(streaming) {
+    const auto here=check(*streaming);
+    const auto there=neighbour ? check(neighbour->stream) : Arrival::Ready;
+    if(here==Arrival::Failed || there==Arrival::Failed)
+      return Arrival::Failed;
+    if(here!=Arrival::Ready || there!=Arrival::Ready)
+      return Arrival::Pending;
     }
   if(visualStreaming) {
     for(auto& [key,chunk]:visualStreaming->chunks) {
@@ -561,11 +595,14 @@ WorldView::Arrival WorldView::arrivalView(const Tempest::Vec3& at) const {
   }
 
 bool WorldView::landscapeReady() const {
-  return (!streaming || streaming->ready()) && (!visualStreaming || visualStreaming->ready()) && Resources::texturesReady();
+  return (!streaming || streaming->ready()) && (!neighbour || neighbour->stream.ready()) &&
+         (!visualStreaming || visualStreaming->ready()) && Resources::texturesReady();
   }
 
 std::string WorldView::landscapeWaitState() const {
   std::string ret="landscape: "+(streaming ? streaming->waitState() : std::string("whole"));
+  if(neighbour)
+    ret+="; neighbour: "+neighbour->stream.waitState();
   if(visualStreaming)
     ret+="; visuals: "+visualStreaming->waitState();
   return ret+"; textures: "+Resources::texturesWaitState();

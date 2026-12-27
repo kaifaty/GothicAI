@@ -9,11 +9,16 @@
 #include <vector>
 
 class StartupFloor;
+class Npc;
 class World;
+class WorldObjects;
 
 namespace modkit {
 
 class ContentRegistry;
+
+// Chapter variants of a named person share a single resident NPC.
+Npc* regionalNpc(World& world, WorldObjects& objects, size_t instance, bool insert);
 
 struct StartupPlacementOverride final {
   uint64_t                     entityRaw = 0;
@@ -54,6 +59,8 @@ class RpgWorldStartup final {
                                   int32_t currentChapter = 1,
                                   int32_t heroGuild = 0);
 
+    static void restoreNeighbourRooms(World& world, const FlagReaderFn& readFlag);
+    static void restoreNeighbourRoutines(World& world);
     static void applyOverrides(World& world, WorldStartupResult& result);
   };
 

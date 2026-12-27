@@ -155,7 +155,7 @@ void main() {
       wPos    = obj.mat * vec4(v.pos, 1.0) + wn * obj.fatness;
       wSmooth = normalize(obj.mat * vec4(sn, 0.0));
       }
-    const float dispCm = dispSampleOffsetCm(wPos, v.uv, texAnim, cl.z, b, max(scene.screenRes.y, 1.0));
+    const float dispCm = dispSampleOffsetCm(wPos, wSmooth, v.uv, texAnim, cl.z, b, max(scene.screenRes.y, 1.0));
     const vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
     float clip[4];
     gl_Position = mapViewportOrthoVsm(vsm.pageList[cl.w], cl.w, pos4, clip);
@@ -192,7 +192,7 @@ void main() {
   dispEvalGridAttr(ij, N, e01, e12, e20, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
                    wPos, wNorm, wSmooth, wUv);
 
-  const float dispCm = dispSampleOffsetCm(wPos, wUv, texAnim, cl.z, b, max(scene.screenRes.y, 1.0));
+  const float dispCm = dispSampleOffsetCm(wPos, wSmooth, wUv, texAnim, cl.z, b, max(scene.screenRes.y, 1.0));
   vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
 
   float clip[4];
@@ -297,7 +297,7 @@ void main() {
                        wPos, wNorm, wSmooth, wUv);
       const uint bId = sMpBucketId[sub];
       const Bucket b = bucket[bId];
-      const float dispCm = dispSampleOffsetCm(wPos, wUv, sMpTexAnim[sub], bId, b, max(scene.screenRes.y, 1.0));
+      const float dispCm = dispSampleOffsetCm(wPos, wSmooth, wUv, sMpTexAnim[sub], bId, b, max(scene.screenRes.y, 1.0));
       const vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
       float clip[4];
       gl_MeshVerticesEXT[vb + subLane].gl_Position = mapViewportOrthoVsm(sMpPageData[sub], sMpShadowPageId[sub], pos4, clip);
@@ -408,7 +408,7 @@ void main() {
         wSmooth = normalize(sMat * vec4(sn, 0.0));
         }
       const Bucket b = bucket[sBucketId];
-      const float dispCm = dispSampleOffsetCm(wPos, v.uv, sTexAnim, sBucketId, b, max(scene.screenRes.y, 1.0));
+      const float dispCm = dispSampleOffsetCm(wPos, wSmooth, v.uv, sTexAnim, sBucketId, b, max(scene.screenRes.y, 1.0));
       const vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
       float clip[4];
       gl_MeshVerticesEXT[lane].gl_Position = mapViewportOrthoVsm(sPageData, sShadowPageId, pos4, clip);
@@ -430,7 +430,7 @@ void main() {
                      sSN[0], sSN[1], sSN[2], sUv[0], sUv[1], sUv[2],
                      wPos, wNorm, wSmooth, wUv);
     const Bucket b = bucket[sBucketId];
-    const float dispCm = dispSampleOffsetCm(wPos, wUv, sTexAnim, sBucketId, b, max(scene.screenRes.y, 1.0));
+    const float dispCm = dispSampleOffsetCm(wPos, wSmooth, wUv, sTexAnim, sBucketId, b, max(scene.screenRes.y, 1.0));
     const vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
     float clip[4];
     gl_MeshVerticesEXT[lane].gl_Position = mapViewportOrthoVsm(sPageData, sShadowPageId, pos4, clip);
