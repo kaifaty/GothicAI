@@ -290,6 +290,7 @@ jobs:
             gothic-clothgpu-test \
             gothic-elemental-test \
             gothic-elemental-perf-contract \
+            gothic-pfx-perf-contract \
             gothic-render-lookup-contract \
             gothic-npccontactgrid-contract \
             gothic-melee-shadow-contract \
@@ -432,6 +433,7 @@ jobs:
             gothic-clothgpu-test
             gothic-elemental-test
             gothic-elemental-perf-contract
+            gothic-pfx-perf-contract
             gothic-render-lookup-contract
             gothic-npccontactgrid-contract
             gothic-melee-shadow-contract
