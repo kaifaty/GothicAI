@@ -1347,6 +1347,7 @@ class WorldObjects final {
     mutable bool                       nearSpatialDirty  = true;
     mutable NearestQueryProbe*         nearestQueryProbe = nullptr;
     const NearNpcSpatial&              nearNpcSpatial() const;
+    void                               noteNearSpatialMoved(const Npc& npc) noexcept;
     bool                               hasDeadNpcs() const noexcept { return !deadNpcArr.empty(); }
     NearestQueryProbe*                 nearestQueryProbePtr() const noexcept { return nearestQueryProbe; }
 

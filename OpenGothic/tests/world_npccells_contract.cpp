@@ -1774,10 +1774,36 @@ void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
       for(size_t i : {size_t(3), size_t(45), size_t(120)})
         killNpc(*actors[i]);
 
+      // Non-positional noteNpcCellChange (e.g. group aggro setTarget) must NOT invalidate nearSpatial.
+      (void)WorldNpcCellsContract::nearNpcSpatial(two);
+      CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+      {
+        ScopedNearestProbeGuard aggroProbe(two);
+        Npc*                    aggroTarget = actors[0];
+        for(Npc* a : actors) {
+          if(!a->isDead() && a != aggroTarget)
+            a->setTarget(aggroTarget);
+          }
+        CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+        for(Npc* a : actors) {
+          if(!a->isDead()) {
+            (void)WorldNpcCellsContract::updateNearestEnemy(*a);
+            (void)WorldNpcCellsContract::updateNearestBody(*a);
+            }
+          }
+        CHECK(aggroProbe.probe.spatialBuilds == 0u);
+        for(Npc* a : actors) {
+          if(a->target() != nullptr)
+            a->setTarget(nullptr);
+          }
+        CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+      }
+
       ScopedNearestProbeGuard probeGuard(two);
       WorldNpcCellsContract::tick(two, 16, 16);
       CHECK(probeGuard.probe.enemyCalls >= 200u);
       CHECK(probeGuard.probe.bodyCalls >= 200u);
+      CHECK(probeGuard.probe.spatialBuilds <= 1u);
       CHECK(probeGuard.probe.enemyCandidateVisits < two.npcNearList().size() * two.npcNearList().size() / 2u);
       CHECK(probeGuard.probe.bodyCandidateVisits <= probeGuard.probe.bodyCalls * 3u);
       }

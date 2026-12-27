@@ -180,8 +180,8 @@ void WorldObjects::syncDeferredCell(uint32_t poolIdx) {
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
-  if(!inAnimPass && npc.inNpcNearMembers())
-    nearSpatialDirty = true;
+  if(!inAnimPass)
+    noteNearSpatialMoved(npc);
   if(!inAnimPass && !npcDispatchDirty && npc.societyDispatchIndex<npcSpatial.size())
     npcSpatial.updatePosition(npc.societyDispatchIndex,npc.position(),bool(npc.walkInterval));
   if(npcCellsDirty || !npc.inNpcCellMembers)
@@ -773,6 +773,14 @@ Npc* WorldObjects::npcForRagdoll(const Ragdoll& body) const {
   return nullptr;
   }
 
+void WorldObjects::noteNearSpatialMoved(const Npc& npc) noexcept {
+  if(nearSpatialDirty || !npc.inNpcNearMembers())
+    return;
+  const auto pos = npc.position();
+  if(!nearSpatial.matchesSlotPosition(npc.npcNearMemberSlot,pos.x,pos.y,pos.z))
+    nearSpatialDirty = true;
+  }
+
 const NearNpcSpatial& WorldObjects::nearNpcSpatial() const {
   const bool walkStale = nearSpatial.hasWalkInterval &&
                          (nearSpatial.walkFrame != walkEpoch.frame ||
@@ -780,7 +788,9 @@ const NearNpcSpatial& WorldObjects::nearNpcSpatial() const {
   if(nearSpatialDirty || walkStale) {
     nearSpatial.rebuild(
         npcNear.size(),
-        [this](size_t i, float& outX, float& outY, float& outZ, bool& outDead, bool& outWalk) noexcept -> bool {
+        npcNearMembers.size(),
+        [this](size_t i, float& outX, float& outY, float& outZ,
+               bool& outDead, bool& outWalk, uint32_t& outSlot) noexcept -> bool {
           const Npc* ptr = npcNear[i];
           if(ptr == nullptr || isPendingNpcNearErase(ptr) || !ptr->inNpcNearMembers())
             return false;
@@ -790,6 +800,7 @@ const NearNpcSpatial& WorldObjects::nearNpcSpatial() const {
           outZ    = pos.z;
           outDead = ptr->isDead();
           outWalk = bool(ptr->walkInterval);
+          outSlot = ptr->npcNearMemberSlot;
           return true;
           },
         walkEpoch.frame,

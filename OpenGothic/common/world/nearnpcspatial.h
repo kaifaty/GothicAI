@@ -49,6 +49,7 @@ struct NearNpcSpatial final {
   std::vector<Entry>    deadEntries;
   std::vector<Bucket>   buckets;
   std::vector<uint32_t> scratchCellSlot;
+  std::vector<uint32_t> slotToEntry;
   bool                  useGrid         = false;
   bool                  hasWalkInterval = false;
   uint64_t              walkFrame       = 0;
@@ -80,10 +81,21 @@ struct NearNpcSpatial final {
     deadEntries.clear();
     buckets.clear();
     scratchCellSlot.clear();
+    slotToEntry.clear();
     useGrid         = false;
     hasWalkInterval = false;
     walkFrame       = 0;
     walkPassed      = 0;
+    }
+
+  bool matchesSlotPosition(uint32_t slot, float x, float y, float z) const noexcept {
+    if(slot >= slotToEntry.size())
+      return false;
+    const uint32_t idx = slotToEntry[slot];
+    if(idx >= entries.size())
+      return false;
+    const Entry& e = entries[idx];
+    return e.x == x && e.y == y && e.z == z;
     }
 
   bool canQueryGrid(float x, float z, float reach, size_t candidateCount) const noexcept {
@@ -133,10 +145,11 @@ struct NearNpcSpatial final {
     }
 
   template<class ReadEntryFn>
-  void rebuild(size_t count, ReadEntryFn&& readEntry, uint64_t frame, size_t passed) {
+  void rebuild(size_t count, size_t nearMemberCount, ReadEntryFn&& readEntry, uint64_t frame, size_t passed) {
     assert(count < size_t(DeadSlotBit));
     entries.clear();
     deadEntries.clear();
+    slotToEntry.assign(nearMemberCount, EmptyBucket);
     useGrid         = false;
     hasWalkInterval = false;
     walkFrame       = frame;
@@ -151,13 +164,17 @@ struct NearNpcSpatial final {
       hasWalkInterval = false;
       entries.reserve(count);
       for(size_t i = 0; i < count; ++i) {
-        float x = 0.f, y = 0.f, z = 0.f;
-        bool  dead = false, walk = false;
-        if(!readEntry(i, x, y, z, dead, walk))
+        float    x = 0.f, y = 0.f, z = 0.f;
+        bool     dead = false, walk = false;
+        uint32_t slot = EmptyBucket;
+        if(!readEntry(i, x, y, z, dead, walk, slot))
           continue;
         hasWalkInterval |= walk;
-        const Entry e{x, y, z, uint32_t(i)};
+        const Entry    e{x, y, z, uint32_t(i)};
+        const uint32_t dstIdx = static_cast<uint32_t>(entries.size());
         entries.push_back(e);
+        if(slot < slotToEntry.size())
+          slotToEntry[slot] = dstIdx;
         if(dead)
           deadEntries.push_back(e);
         }
@@ -183,9 +200,10 @@ struct NearNpcSpatial final {
     bool         allFinite = true;
 
     for(size_t i = 0; i < count; ++i) {
-      float x = 0.f, y = 0.f, z = 0.f;
-      bool  dead = false, walk = false;
-      if(!readEntry(i, x, y, z, dead, walk)) {
+      float    x = 0.f, y = 0.f, z = 0.f;
+      bool     dead = false, walk = false;
+      uint32_t slot = EmptyBucket;
+      if(!readEntry(i, x, y, z, dead, walk, slot)) {
         scratchCellSlot[i] = EmptyBucket;
         continue;
         }
@@ -246,18 +264,19 @@ struct NearNpcSpatial final {
         continue;
       const bool     dead      = (slot & DeadSlotBit) != 0u;
       const uint32_t bucketIdx = slot & ~DeadSlotBit;
-      float x = 0.f, y = 0.f, z = 0.f;
-      bool  unusedDead = false, unusedWalk = false;
-      if(!readEntry(i, x, y, z, unusedDead, unusedWalk)) {
+      float    x = 0.f, y = 0.f, z = 0.f;
+      bool     unusedDead = false, unusedWalk = false;
+      uint32_t memberSlot = EmptyBucket;
+      if(!readEntry(i, x, y, z, unusedDead, unusedWalk, memberSlot)) {
         assert(false);
         continue;
         }
       const Entry e{x, y, z, uint32_t(i)};
       auto& b = buckets[bucketIdx];
-      if(dead)
-        entries[b.end++] = e;
-      else
-        entries[b.pad++] = e;
+      const uint32_t dstIdx = dead ? b.end++ : b.pad++;
+      entries[dstIdx] = e;
+      if(memberSlot < slotToEntry.size())
+        slotToEntry[memberSlot] = dstIdx;
       }
 
     useGrid = true;
