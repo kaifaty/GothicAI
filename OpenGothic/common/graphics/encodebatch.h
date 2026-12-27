@@ -240,14 +240,14 @@ constexpr bool isFogRequiredAlpha(uint8_t alphaFunc) noexcept {
   }
 
 constexpr uint32_t pipeSortKey(uint8_t alphaFunc, bool bindless, uint8_t normType,
-                               uint8_t bough, bool twoSided, bool trivial, bool waterfallDepth) noexcept {
+                               uint8_t bough, bool twoSided, bool trivial, bool ownPipeline) noexcept {
   return (uint32_t(alphaFunc) << 24u) |
          (uint32_t(bindless ? 0u : 1u) << 20u) |
          (uint32_t(normType & 0xFu) << 16u) |
          (uint32_t(bough & 0xFu) << 12u) |
          (uint32_t(twoSided ? 1u : 0u) << 8u) |
          (uint32_t(trivial ? 1u : 0u) << 4u) |
-         uint32_t(waterfallDepth ? 1u : 0u);
+         uint32_t(ownPipeline ? 1u : 0u);
   }
 
 enum BakedDrawFlags : uint8_t {

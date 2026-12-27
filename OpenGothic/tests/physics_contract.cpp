@@ -1,5 +1,6 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "physics_contract_common.h"
+#include "resources.h"
 #include "physics/collisionworld.h"
 #include "physics/physicvbo.h"
 #include "graphics/mesh/protomesh.h"
@@ -934,7 +935,7 @@ int main() {
     testFlightInLongFrames();
     testGetupRoom();
     testBladeAndBodyInLongFrames();
-    testNpcScalarWitness();
+    testNpcWallApproach();
     testNpcSeparatedContactResponse();
     testFixedStepCarry();
     testFixedStepCadence();

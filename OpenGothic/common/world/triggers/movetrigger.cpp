@@ -1,4 +1,5 @@
 #include "movetrigger.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 

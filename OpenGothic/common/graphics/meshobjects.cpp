@@ -1,4 +1,5 @@
 #include "meshobjects.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 
@@ -93,6 +94,13 @@ void MeshObjects::Mesh::setWind(asset::AnimationType m, float intensity) {
       intensity = 0;
   for(size_t i=0;i<subCount;++i)
     sub[i].setWind(m,intensity);
+  }
+
+void MeshObjects::Mesh::setRootSlope(uint32_t packedSlope) {
+  if(packedSlope==0)
+    return;
+  for(size_t i=0;i<subCount;++i)
+    sub[i].setRootSlope(packedSlope);
   }
 
 void MeshObjects::Mesh::setVisible(bool visible) {

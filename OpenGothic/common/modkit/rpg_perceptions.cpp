@@ -2,6 +2,7 @@
 
 #include "game/herodeed.h"
 #include "game/npcactivityhost.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_npc_util.h"
 #include "modkit/worldadapter.h"
@@ -303,7 +304,7 @@ bool RpgPerceptionRuntime::isMonsterFleeOnly(uint32_t guild, const RulesDef* rul
 
 bool RpgPerceptionRuntime::isRoomIntrusion(World& world, const Npc& witness, Npc& intruder,
                                            const RpgGuildTable* guilds) {
-  const int32_t roomGuild   = world.guildOfRoom(intruder.portalName());
+  const int32_t roomGuild   = world.guildOfRoom(intruder.portalName(),intruder.position());
   const int32_t noneGuild   = int32_t(world.guildTraits().none);
   const int32_t publicGuild = int32_t(world.guildTraits().publicGuild);
   if(roomGuild <= noneGuild || roomGuild == publicGuild)

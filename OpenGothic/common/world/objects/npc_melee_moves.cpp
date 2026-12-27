@@ -9,6 +9,7 @@
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
 #include "graphics/mesh/skeleton.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "physics/ragdoll.h"

@@ -1,0 +1,95 @@
+seed 73013
+cheat god
+overlay off
+ui off
+view full
+set time 12 0
+goto pos 42700 3517 -2230
+clear 3000
+streaming wait
+grass wait
+cam at 43200 8210 -2400 47900 7510 -1100
+wait 3000
+shot grove
+wait 300
+cam at 46700 6500 -580 47701 6620 -295
+wait 1800
+shot oak
+wait 300
+cam at 46900 6540 -2720 48296 6810 -2516
+wait 1800
+shot fir
+wait 300
+cam at 47701 6390 380 47701 6410 -295
+wait 1800
+shot hollow
+wait 300
+cam at 47100 6800 3070 47701 7530 -295
+wait 1600
+shot crown
+wait 300
+cam at 46340 7000 650 47701 6980 -295
+wait 1600
+shot forks
+wait 300
+# Same GLB, yaw, eye height and framing. The three sites differ in slope.
+cam at 47701.2 6375.3 475.4 47701.2 6345.3 -294.6
+wait 1300
+shot roots-west
+wait 200
+cam at 47701.2 6330.3 290.4 47701.2 6270.3 -294.6
+wait 1300
+shot base-west
+wait 200
+cam at 47701.2 6485.3 955.4 47701.2 6520.3 -294.6
+wait 1300
+shot trunk-west
+wait 200
+cam at 47211.2 6355.3 425.4 47701.2 6315.3 -294.6
+wait 1300
+shot side-west
+wait 200
+cam at 49400.0 6595.6 -930.0 49400.0 6565.6 -1700.0
+wait 1300
+shot roots-crest
+wait 200
+cam at 49400.0 6550.6 -1115.0 49400.0 6490.6 -1700.0
+wait 1300
+shot base-crest
+wait 200
+cam at 49400.0 6705.6 -450.0 49400.0 6740.6 -1700.0
+wait 1300
+shot trunk-crest
+wait 200
+cam at 48910.0 6575.6 -980.0 49400.0 6535.6 -1700.0
+wait 1300
+shot side-crest
+wait 200
+cam at 50900.0 6122.7 -230.0 50900.0 6092.7 -1000.0
+wait 1300
+shot roots-east
+wait 200
+cam at 50900.0 6077.7 -415.0 50900.0 6017.7 -1000.0
+wait 1300
+shot base-east
+wait 200
+cam at 50900.0 6232.7 250.0 50900.0 6267.7 -1000.0
+wait 1300
+shot trunk-east
+wait 200
+cam at 51390.0 6102.7 -280.0 50900.0 6062.7 -1000.0
+wait 1300
+shot side-east
+wait 200
+cam at 49200 8220 4850 49200 7460 -860
+wait 1800
+shot three-oaks
+wait 200
+cam at 44700 7410 -2100 47900 7510 -1100
+wait 1500
+rec grove-wind
+wait 4800
+cam fly 36900 11100 -4290 47900 7510 -1100 6500
+wait 6500
+wait 600
+stop

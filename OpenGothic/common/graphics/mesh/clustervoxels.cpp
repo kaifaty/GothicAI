@@ -164,9 +164,9 @@ GroupDistance nearestGroup(std::span<const GroupCenter> nodes, const ClusterLod:
   return best;
   }
 
-std::array<float, 3> sampleTextureLinear(const TextureSample& tex, float u, float v) {
+std::array<float, 4> sampleTextureLinear(const TextureSample& tex, float u, float v) {
   if(tex.width == 0u || tex.height == 0u || tex.rgba8.size() < size_t(tex.width) * size_t(tex.height) * 4u)
-    return {1.f, 1.f, 1.f};
+    return {1.f, 1.f, 1.f, 1.f};
   auto wrap = [](float t) -> float {
     const float f = t - std::floor(t);
     return (f < 0.f) ? (f + 1.f) : f;
@@ -177,7 +177,7 @@ std::array<float, 3> sampleTextureLinear(const TextureSample& tex, float u, floa
   const int32_t y0 = int32_t(std::floor(fv));
   const float tx = fu - float(x0);
   const float ty = fv - float(y0);
-  auto fetch = [&](int32_t x, int32_t y) -> std::array<float, 3> {
+  auto fetch = [&](int32_t x, int32_t y) -> std::array<float, 4> {
     const int32_t w = int32_t(tex.width);
     const int32_t h = int32_t(tex.height);
     const uint32_t wx = uint32_t(((x % w) + w) % w);
@@ -187,14 +187,15 @@ std::array<float, 3> sampleTextureLinear(const TextureSample& tex, float u, floa
       srgbToLinear(float(tex.rgba8[off + 0u]) / 255.f),
       srgbToLinear(float(tex.rgba8[off + 1u]) / 255.f),
       srgbToLinear(float(tex.rgba8[off + 2u]) / 255.f),
+      float(tex.rgba8[off + 3u]) / 255.f,
       };
     };
   const auto c00 = fetch(x0,     y0);
   const auto c10 = fetch(x0 + 1, y0);
   const auto c01 = fetch(x0,     y0 + 1);
   const auto c11 = fetch(x0 + 1, y0 + 1);
-  std::array<float, 3> out {};
-  for(size_t ch = 0; ch < 3u; ++ch) {
+  std::array<float, 4> out {};
+  for(size_t ch = 0; ch < 4u; ++ch) {
     const float a = c00[ch] + (c10[ch] - c00[ch]) * tx;
     const float b = c01[ch] + (c11[ch] - c01[ch]) * tx;
     out[ch] = a + (b - a) * ty;
@@ -225,6 +226,7 @@ int32_t floorDiv2(int32_t v) {
 struct VoxelAccum {
   double areaSum      = 0.0;
   double moment[3]    = {};
+  double axes[6]      = {}; // area-weighted outer products of long edges, XX YY ZZ XY YZ ZX
   double projX        = 0.0;
   double projY        = 0.0;
   double projZ        = 0.0;
@@ -340,6 +342,14 @@ PorosityEval evaluateLevelQuality(const std::map<Int3, VoxelAccum>& continuousGr
   return res;
   }
 
+ClusterLod::Point surfaceAxis(uint32_t packed) {
+  const float x = float(int16_t(packed&65535u))/32767.f;
+  const float y = float(int16_t(packed>>16u))/32767.f;
+  const float z = 1.f-std::abs(x)-std::abs(y);
+  const float t = std::max(-z,0.f);
+  return normalize3({x+(x>0.f ? -t : t), y+(y>0.f ? -t : t), z});
+  }
+
 // Preserve the mean visible albedo of the six orthographic views. Interior
 // voxels keep their original shade. Only the existing 4-bit luma field changes.
 PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProjection::Reference& ref,
@@ -372,6 +382,8 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
     for(uint64_t mask=b.occMask; mask; mask&=mask-1) {
       const int i = std::countr_zero(mask);
       const int32_t pos[] = {4*p.x+(i&3),4*p.y+((i>>2)&3),4*p.z+(i>>4)};
+      const uint32_t axis = b.surfaceAxes.empty() ? 0u : b.surfaceAxes[rank];
+      const auto n = axis==0u ? ClusterLod::Point{} : surfaceAxis(axis);
       for(size_t d=0; d<3; ++d) {
         const auto u = (d+1)%3, v = (d+2)%3;
         if(!b.surfaces.empty()) {
@@ -383,7 +395,17 @@ PorosityEval fitVisibleTone(std::span<BuiltBrickEntry> bricks, const FoliageProj
           const double x = double((code>>(4*u))&15u)+0.5-(double(sample&255u)+0.5)/16.;
           const double y = double((code>>(4*v))&15u)+0.5-(double((sample>>8)&255u)+0.5)/16.;
           const double radius = double((code>>12)+1u)*(16./24.);
-          if(x*x+y*y>radius*radius)
+          if(axis!=0u) {
+            // Minimize |q|^2 - 15/16 (q.n)^2 along the part of the ray inside this cell.
+            // Semi-axes in the shader are 2r and r/2.
+            const double dot = x*n[u]+y*n[v];
+            const double center = double((code>>(4*d))&15u)+0.5;
+            const double z = std::clamp(15.*n[d]*dot/(16.-15.*n[d]*n[d]),center-16.,center);
+            const double along = dot+z*n[d];
+            if(x*x+y*y+z*z-(15./16.)*along*along>0.25*radius*radius)
+              continue;
+            }
+          else if(x*x+y*y>radius*radius)
             continue;
           }
         auto& ends = columns[d][{pos[u],pos[v]}];
@@ -766,6 +788,8 @@ std::map<Int3, VoxelAccum> downsampleGrid2x(const std::map<Int3, VoxelAccum>& fi
     for(const VoxelAccum* a : pc.ch) {
       if(!a) continue;
       out.areaSum     += a->areaSum;
+      for(size_t i=0; i<6; ++i)
+        out.axes[i] += a->axes[i];
       for(size_t i=0; i<3; ++i)
         out.moment[i] += a->moment[i];
       out.projX       += a->projX;
@@ -992,6 +1016,8 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
     throw std::invalid_argument("Expected one shoot ID per leaf of an unsimplified contour mesh");
 
   const bool crownBake = !config.crownSkin.empty();
+  if(config.orientedSurfaces && !crownBake)
+    throw std::invalid_argument("Oriented voxel surfaces require a skinned crown");
   const float crownLevelMult = config.crownLevelMult==0.f ? errMult : config.crownLevelMult;
   // The first parent doubles the cell size. Equal errors remove V0 from every cut.
   if(config.crownLevelMult!=0.f && (!crownBake || !std::isfinite(crownLevelMult) || crownLevelMult<=errMult*0.5f))
@@ -1153,7 +1179,7 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
     Int3 lastCell {};
     VoxelAccum* lastAccum = nullptr;
     std::array<float, 2> lastUv {Infinity, Infinity};
-    std::array<float, 3> lastRgb {};
+    std::array<float, 4> lastRgb {};
     const auto accumulate = [&](const ClusterLod::Vertex& v0, const ClusterLod::Vertex& v1,
                                 const ClusterLod::Vertex& v2, uint16_t triBone) {
         const double e1x = double(v1.position[0]) - double(v0.position[0]);
@@ -1181,6 +1207,21 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
         const uint32_t subN = std::clamp(uint32_t(std::ceil(maxEdge / (0.5 * double(baseVoxelCm)))), 1u, 12u);
         const uint32_t sampleCount = subN * subN;
         const double   sampleArea  = area / double(sampleCount);
+        // Use the longest edge in transformed rest space. Ignore triangles
+        // whose longest side is less than three times its altitude.
+        const bool slender = config.orientedSurfaces && maxEdge*maxEdge>=6.*area;
+        double tensor[6] {};
+        if(slender) {
+          const std::array<double,3> edges[] = {{e1x,e1y,e1z},{e2x,e2y,e2z},{e3x,e3y,e3z}};
+          const auto length2 = [](const auto& e) { return e[0]*e[0]+e[1]*e[1]+e[2]*e[2]; };
+          const auto& e = *std::max_element(std::begin(edges),std::end(edges),
+                                            [&](const auto& a, const auto& b) { return length2(a)<length2(b); });
+          const double weight = sampleArea/length2(e);
+          for(size_t i=0; i<3; ++i) {
+            tensor[i]   = weight*e[i]*e[i];
+            tensor[i+3] = weight*e[i]*e[(i+1)%3];
+            }
+          }
 
         auto unpackColor = [&](uint32_t rgba, std::array<float, 3>& linRgb, float& alpha) {
           if(matTex && matTex->vertexRgbIsWind) {
@@ -1243,6 +1284,10 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
                 lastUv = {u, v};
                 lastRgb = sampleTextureLinear(*matTex, u, v);
                 }
+              // Card holes contribute neither optical depth nor colour. Vertex alpha
+              // encodes crown openness and is independent of texture coverage.
+              if(!closed && lastRgb[3] < 0.5f)
+                continue;
               linRgb[0] *= lastRgb[0];
               linRgb[1] *= lastRgb[1];
               linRgb[2] *= lastRgb[2];
@@ -1262,6 +1307,9 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
               }
             VoxelAccum& acc = *lastAccum;
             acc.areaSum      += sampleArea;
+            if(slender)
+              for(size_t i=0; i<6; ++i)
+                acc.axes[i] += tensor[i];
             if(crownBake)
               for(size_t axis=0; axis<3; ++axis)
                 acc.moment[axis] += double(pos[axis])*sampleArea;
@@ -1327,8 +1375,8 @@ BuildResult buildFoliageVoxels(const ClusterLod::Graph& graph, const BuildOption
       }
 
     if(v0Grid.empty()) {
-      if(voxelOnly)
-        throw std::runtime_error("Empty voxel-only crown");
+      if(voxelOnly || matTex)
+        throw std::runtime_error("No occupied voxels in foliage material");
       return;
       }
     if(voxelOnly) {
@@ -1598,7 +1646,9 @@ void encodeVoxelClusterToWords(const VoxelCluster& vc,
   brickWordsOut.clear();
   const bool skinned = vc.bricks.front().secondBone!=NoBone;
   const bool surface = !vc.bricks.front().surfaces.empty();
-  const uint32_t format = surface ? VoxelFormatSurface : (skinned ? VoxelFormatSkinned : VoxelFormatCompact);
+  const bool oriented = !vc.bricks.front().surfaceAxes.empty();
+  const uint32_t format = oriented ? VoxelFormatOriented : surface ? VoxelFormatSurface :
+                          skinned ? VoxelFormatSkinned : VoxelFormatCompact;
   brickWordsOut.reserve(vc.bricks.size() * (BrickHeaderWords+uint32_t(skinned)));
   attrWordsOut.clear();
   uint32_t totalCells = 0;
@@ -1617,14 +1667,19 @@ void encodeVoxelClusterToWords(const VoxelCluster& vc,
       throw std::runtime_error("ClusterVoxels::encodeVoxelClusterToWords: voxelAttrs size mismatch");
     if((surface && !skinned) || b.surfaces.size()!=(surface ? occCount : 0u))
       throw std::runtime_error("Invalid voxel surface table");
+    if((oriented && !surface) || b.surfaceAxes.size()!=(oriented ? occCount : 0u))
+      throw std::runtime_error("Invalid voxel surface axis table");
     if(totalCells + occCount > 0xFFFFu)
       throw std::runtime_error("ClusterVoxels::encodeVoxelClusterToWords: total occupied voxels exceed uint16");
 
     const uint32_t attrStart = totalCells;
     for(size_t k=0; k<occCount; ++k) {
       const auto attr = uint32_t(b.voxelAttrs[k]);
-      if(surface)
+      if(surface) {
         attrWordsOut.push_back(attr | (uint32_t(b.surfaces[k])<<16));
+        if(oriented)
+          attrWordsOut.push_back(b.surfaceAxes[k]);
+        }
       else if((totalCells&1u)==0)
         attrWordsOut.push_back(attr);
       else
@@ -1712,7 +1767,8 @@ bool validInPageVoxelCluster(const ClusterPages::InPageCluster& cl,
     return false;
   const uint32_t brickCount  = cl.vertexCount();
   const uint32_t voxelFormat = cl.triangleCount();
-  const bool surface = voxelFormat==VoxelFormatSurface;
+  const bool oriented = voxelFormat==VoxelFormatOriented;
+  const bool surface = voxelFormat==VoxelFormatSurface || oriented;
   const bool skinned = voxelFormat==VoxelFormatSkinned || surface;
   if(brickCount == 0u || brickCount > MaxBricksPerCluster || (!skinned && voxelFormat != VoxelFormatCompact))
     return false;
@@ -1730,7 +1786,7 @@ bool validInPageVoxelCluster(const ClusterPages::InPageCluster& cl,
   const uint32_t brickWordOff   = cl.vertexWordOffset();
   const uint32_t attrWordOff    = cl.indexWordOffset();
   const uint32_t brickWordsNeed = brickCount * (BrickHeaderWords+uint32_t(skinned));
-  const uint32_t attrWordsNeed  = surface ? totalOccVoxels : (totalOccVoxels + 1u) / 2u;
+  const uint32_t attrWordsNeed  = oriented ? 2u*totalOccVoxels : surface ? totalOccVoxels : (totalOccVoxels + 1u) / 2u;
   if(surface && (totalOccVoxels>brickCount*VoxelsPerBrick ||
                  uint32_t(cl.qUvOrigin[0])!=brickWordsNeed+attrWordsNeed))
     return false;
@@ -1910,7 +1966,8 @@ bool decodeVoxelCluster(std::span<const uint8_t> pageBytes,
     b.roughnessToksvig = uint8_t((w4 >> 16u) & 0xFFu);
     b.albedoSpread     = uint8_t((w4 >> 24u) & 0xFFu);
     b.meanCoverage     = uint8_t((w5 >> 16u) & 0xFFu);
-    const bool surface = cl.triangleCount()==VoxelFormatSurface;
+    const bool oriented = cl.triangleCount()==VoxelFormatOriented;
+    const bool surface = cl.triangleCount()==VoxelFormatSurface || oriented;
     if(cl.triangleCount()==VoxelFormatSkinned || surface) {
       const auto skin = words[attrWordOff-brickCount+bi];
       b.secondBone = uint16_t(skin&4095u);
@@ -1922,9 +1979,12 @@ bool decodeVoxelCluster(std::span<const uint8_t> pageBytes,
     const uint32_t occCount  = uint32_t(std::popcount(b.occMask));
     b.voxelAttrs.resize(occCount);
     b.surfaces.resize(surface ? occCount : 0u);
+    b.surfaceAxes.resize(oriented ? occCount : 0u);
     for(uint32_t k = 0; k < occCount; ++k) {
       const uint32_t idx   = attrStart + k;
-      const uint32_t word  = words[attrWordOff + (surface ? idx : (idx >> 1u))];
+      const uint32_t word  = words[attrWordOff + (oriented ? 2u*idx : surface ? idx : (idx >> 1u))];
+      if(oriented)
+        b.surfaceAxes[k] = words[attrWordOff+2u*idx+1u];
       const uint32_t shift = !surface && (idx & 1u) ? 16u : 0u;
       if(surface)
         b.surfaces[k] = uint16_t(word>>16);
@@ -2127,7 +2187,8 @@ size_t appendVoxelTuftsToGraph(const VoxelCluster& vc, ClusterLod::Graph& graph,
   if(!(vc.voxelSizeCm > 0.f) || vc.bricks.empty())
     return 0u;
   for(const auto& b : vc.bricks)
-    if(b.surfaces.size()!=size_t(std::popcount(b.occMask)))
+    if(b.surfaces.size()!=size_t(std::popcount(b.occMask)) ||
+       (!b.surfaceAxes.empty() && b.surfaceAxes.size()!=b.surfaces.size()))
       return 0u;
 
   constexpr uint32_t TuftsPerCluster = std::min(ClusterLod::MaxVertices/6u, ClusterLod::MaxTriangles/8u);
@@ -2158,6 +2219,7 @@ size_t appendVoxelTuftsToGraph(const VoxelCluster& vc, ClusterLod::Graph& graph,
     size_t         rank = 0u;
     for(auto bits=b.occMask; bits; bits &= bits-1u) {
       const auto     bit  = uint32_t(std::countr_zero(bits));
+      const uint32_t axis = b.surfaceAxes.empty() ? 0u : b.surfaceAxes[rank];
       const uint32_t code = b.surfaces[rank++];
       // crownSurface(): the radius holds the share of the cell's face the needles cover. A closed convex body
       // of random orientation covers a quarter of its surface: sqrt(3)*r^2 for an octahedron.
@@ -2166,6 +2228,16 @@ size_t appendVoxelTuftsToGraph(const VoxelCluster& vc, ClusterLod::Graph& graph,
       ClusterLod::Point o;
       for(uint32_t a=0; a<3u; ++a)
         o[a] = vc.originCm[a] + (float(at[a]+((bit>>(2u*a))&3u)) + (float((code>>(4u*a))&15u)+0.5f)/16.f)*vc.voxelSizeCm;
+
+      ClusterLod::Point basis[3] = {{1,0,0},{0,1,0},{0,0,1}};
+      if(axis!=0u) {
+        const auto n = surfaceAxis(axis);
+        const auto t = normalize3(std::abs(n[0])<0.9f ? ClusterLod::Point{0.f,n[2],-n[1]}
+                                                       : ClusterLod::Point{-n[2],0.f,n[0]});
+        basis[0] = t;
+        basis[1] = {n[1]*t[2]-n[2]*t[1],n[2]*t[0]-n[0]*t[2],n[0]*t[1]-n[1]*t[0]};
+        basis[2] = n;
+        }
 
       if(c.triangleCount==0u) {
         c.level        = 0u;
@@ -2179,10 +2251,23 @@ size_t appendVoxelTuftsToGraph(const VoxelCluster& vc, ClusterLod::Graph& graph,
         }
       const auto base = uint8_t(c.vertexCount);
       for(uint32_t v=0; v<6u; ++v) {
-        ClusterLod::Point n = {0.f,0.f,0.f}, p = o;
-        n[v/2u]  = (v&1u) ? -1.f : 1.f;
-        p[v/2u] += n[v/2u]*radius;
+        auto n = basis[v/2u];
+        if(v&1u)
+          for(auto& coord : n)
+            coord = -coord;
+        float extent = radius;
+        if(axis!=0u) {
+          // Keep the six tips inside the same DDA cell as the raster sample.
+          extent *= v>=4u ? 2.f : 0.5f;
+          for(size_t a=0; a<3; ++a) {
+            const float center = (float((code>>(4*a))&15u)+0.5f)/16.f;
+            if(n[a]!=0.f)
+              extent = std::min(extent,((n[a]>0.f ? 1.f : 0.f)-center)*vc.voxelSizeCm/n[a]);
+            }
+          }
+        auto p = o;
         for(size_t a=0; a<3u; ++a) {
+          p[a] += n[a]*extent;
           lo[a] = std::min(lo[a],p[a]);
           hi[a] = std::max(hi[a],p[a]);
           }

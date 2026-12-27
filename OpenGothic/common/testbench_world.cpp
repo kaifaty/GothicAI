@@ -12,11 +12,16 @@
 #include "appcadence.h"
 #include "frameprofile.h"
 #include "game/gamerules.h"
+#include "game/gamesession.h"
+#include "modkit/modgamerules.h"
+#include "modkit/rpg_story_programs.h"
+#include "worldbase.h"
 #include "settings.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/renderer.h"
 #include "graphics/worldview.h"
+#include "physics/terrainqueries.h"
 #include "loadprobe.h"
 #include "physics/dynamicworld.h"
 #include "world/npcsimtier.h"
@@ -35,6 +40,226 @@ using namespace Tempest;
 using namespace testbench_detail;
 
 namespace {
+
+bool checkOreTrail(World& world,const WorldRegions::Region& region,Vec3 at) {
+  const bool fromNorth=region.world=="NEWWORLD.ZEN";
+  const auto pos=region.toGlobal(at);
+  if(!world.hasJoinedPass() || std::abs(pos.x-30650)>300 || pos.y<4700 || pos.y>5150 ||
+     (fromNorth ? pos.z>-46500 || pos.z<-47800 : pos.z<-44700 || pos.z>-43500))
+    return false;
+  auto& physics=*world.physic();
+  auto& collision=physics.collision();
+  auto* terrain=collision.terrainQueries();
+  std::vector<CollisionWorld::QueryResult> hits;
+  // Cast on the shared row too. Two coincident edge hits are one floor.
+  for(int x=30500;x<=30800;x+=50) {
+    float previous=0;
+    for(int z=-46600;z<=-44400;z+=50) {
+      const auto p=region.toLocal({float(x),4900,float(z)});
+      if(!physics.terrainReady(p,p))
+        return false;
+      const auto hit=collision.rayCast(p+Vec3(0,4000,0),p-Vec3(0,500,0),1u<<DynamicWorld::C_Landscape,false,&hits);
+      const float y=region.toGlobal(hit.point).y;
+      const bool adjacent=fromNorth ? z<-45500 : z>-45500;
+      if(!hit.hasHit || hit.sourceTriangle==UINT32_MAX || hit.normal.y<0.9f || y<4800 || y>5050 ||
+         (previous!=0 && std::abs(y-previous)>12) || (z!=-45500 && terrain->fromNeighbour(hit.sourceTriangle)!=adjacent) ||
+         std::any_of(hits.begin(),hits.end(),[&](const auto& h) { return std::abs(hit.point.y-h.point.y)>0.5f; })) {
+        Log::e("Ore trail support failed at ",x,", ",z,", hits=",hits.size(),", y=",y,", normal=",hit.normal.y);
+        return false;
+        }
+      previous=y;
+      }
+    }
+  return true;
+  }
+
+bool checkRegionalTerrain(World& world,Vec3 at,bool both) {
+  auto* view=world.view();
+  auto& physics=*world.physic();
+  auto& collision=physics.collision();
+  auto* terrain=collision.terrainQueries();
+  if(!view || !terrain || !terrain->window() || terrain->starting())
+    return false;
+  const size_t local=view->residentLandscapeCells(false);
+  const size_t other=view->residentLandscapeCells(true);
+  size_t localHits=0,otherHits=0;
+  std::vector<CollisionWorld::QueryResult> hits;
+  // Distinguish the two actual source ranges even where both slopes are
+  // under the same vertical ray. Restrict probes to the committed window.
+  for(int x=-4;x<=4;++x)
+    for(int z=-4;z<=4;++z) {
+      const Vec3 p=at+Vec3(float(x)*1000,0,float(z)*1000);
+      if(!physics.terrainReady(p,p))
+        continue;
+      collision.rayCast({p.x,30000,p.z},{p.x,-30000,p.z},1u<<DynamicWorld::C_Landscape,true,&hits);
+      for(const auto& hit:hits)
+        if(hit.sourceTriangle!=UINT32_MAX)
+          (terrain->fromNeighbour(hit.sourceTriangle) ? otherHits : localHits)++;
+      }
+  const bool pass=local && localHits && (other!=0)==both && (otherHits!=0)==both;
+  const auto stats=terrain->window()->stats();
+  event("regional_terrain","\"world\":"+jsonStr(world.name())+",\"near\":"+std::to_string(local)+
+        ",\"other_near\":"+std::to_string(other)+",\"hits\":"+std::to_string(localHits)+
+        ",\"other_hits\":"+std::to_string(otherHits)+",\"blocks\":"+std::to_string(stats.active)+
+        ",\"evictions\":"+std::to_string(stats.evictions)+",\"pass\":"+(pass ? "true" : "false"));
+  return pass;
+  }
+
+bool checkMineExit(World& world,const WorldRegions::Region& region,Vec3 at) {
+  const bool fromNorth=region.world=="NEWWORLD.ZEN";
+  const auto pos=region.toGlobal(at);
+  const auto target=fromNorth ? Vec3(29100,4350,-61000) : Vec3(28800,5400,-35600);
+  auto& physics=*world.physic();
+  auto& collision=physics.collision();
+  auto* terrain=collision.terrainQueries();
+  if(!world.hasJoinedMine() || (pos-target).length()>300 || !terrain ||
+     !world.view() || !world.view()->residentLandscapeCells(true) || !physics.terrainReady(at,at))
+    return false;
+  const auto floor=collision.rayCast(at+Vec3(0,100,0),at-Vec3(0,50,0),1u<<DynamicWorld::C_Landscape);
+  return floor.hasHit && floor.sourceTriangle!=UINT32_MAX && terrain->fromNeighbour(floor.sourceTriangle) &&
+         std::abs(floor.point.y-at.y)<15 && floor.normal.y>0.9f;
+  }
+
+bool checkRegionalNpcs(World& w,std::string_view phase) {
+  if(!w.hasJoinedPass())
+    return false;
+  const auto route=[&](const char* from,const char* to,std::string_view via) {
+    auto* a=w.findWayPoint(from);
+    auto* b=w.findWayPoint(to);
+    if(!a || !b)
+      return false;
+    auto path=w.wayTo(*a,*b);
+    if(path.first()!=a || path.last()!=b)
+      return false;
+    bool crossed=false;
+    while(auto* wp=path.pop()) {
+      if(wp->name.starts_with("REGION_")) {
+        if(!wp->name.starts_with(via) || wp->connections().size()!=2 ||
+           wp->position().y-wp->groundPos.y>180.f || wp->position().y<=wp->groundPos.y) {
+          say("regional route failed at "+wp->name+" height_cm="+std::to_string(wp->position().y-wp->groundPos.y));
+          return false;
+          }
+        crossed=true;
+        }
+      }
+    return crossed;
+    };
+  const bool trail=route("NW_CITY_MERCHANT_TRADE_04","OC1","REGION_ORE_") &&
+                   route("OC1","NW_CITY_MERCHANT_TRADE_04","REGION_ORE_");
+  const bool mine=w.hasJoinedMine() ?
+    route("NW_PASS_SECRET_17","OW_VM_ENTRANCE","REGION_MINE_") &&
+    route("OW_VM_ENTRANCE","NW_PASS_SECRET_17","REGION_MINE_") : !w.findPoint("REGION_MINE_1",false);
+  const auto one=[&](const char* name) -> Npc* {
+    auto id=w.rules().findSymbolIndex(name);
+    return w.findNpcByInstance(id,1) ? nullptr : w.findNpcByInstance(id);
+    };
+  auto* bosper=one("VLK_413_BOSPER");
+  auto* oric=one("PAL_251_ORIC");
+  auto* diego=one("PC_THIEFOW");
+  const auto hour=w.time().hour();
+  const auto scheduled=[&](Npc* npc,const char* name) {
+    auto* point=w.findPoint(name,false);
+    return point && npc && npc->currentTaPoint()==point;
+    };
+  const bool clock=(hour==12 || hour==2) &&
+    scheduled(bosper,hour==12 ? "NW_CITY_MERCHANT_SHOP01_IN_02" : "NW_CITY_BED_GRITTA") &&
+    scheduled(oric,hour==12 ? "OC_EBR_HALL_CENTER" : "OC_EBR_ROOM_02_SLEEP");
+  const auto count=w.npcCount();
+  bool identity=diego && diego==one("PC_THIEF_NW") && one("PC_MAGE_OW") &&
+                one("PC_MAGE_OW")==one("PC_MAGE_NW") && one("PC_FIGHTER_OW") &&
+                one("PC_FIGHTER_OW")==one("PC_FIGHTER_DJG");
+  if(identity && phase=="transfer") {
+    const auto at=diego->position();
+    const auto hp=diego->attribute(ATR_HITPOINTS);
+    identity=w.addNpc("PC_THIEF_NW","NW_CITY_MERCHANT_TRADE_02")==diego &&
+             w.npcCount()==count && diego->attribute(ATR_HITPOINTS)==hp && (diego->position()-at).length()<1.f;
+    }
+  if(identity && phase!="check") {
+    const auto* rules=dynamic_cast<const modkit::ModGameRules*>(&w.rules());
+    identity=rules && rules->dialogOwner(uint32_t(diego->instanceSymbol()))==w.rules().findSymbolIndex("PC_THIEF_NW");
+    }
+  identity=identity && scheduled(diego,phase=="check" ? "LOCATION_02_05" : "NW_CITY_MERCHANT_TRADE_02");
+  const bool pass=trail && mine && identity && clock && count==1766;
+  event("regional_npcs","\"phase\":"+jsonStr(phase)+",\"count\":"+std::to_string(count)+
+        ",\"hour\":"+std::to_string(hour)+",\"trail\":"+std::to_string(trail)+",\"mine\":"+std::to_string(mine)+
+        ",\"identity\":"+std::to_string(identity)+",\"clock\":"+std::to_string(clock)+
+        ",\"pass\":"+(pass ? "true" : "false"));
+  return pass;
+  }
+
+// Stock fixtures in the castle and at the Khorinis market. Deliberately use
+// source IDs and positions, independent of the order of the runtime arrays.
+bool checkNeighbourObjects(World& world,std::string_view phase) {
+  const auto* active=WorldRegions::find(world.name());
+  if(!active || !world.physic()->movingTerrain())
+    return false;
+  const bool valley=active->world=="NEWWORLD.ZEN";
+  const auto& other=WorldRegions::neighbour(*active);
+  const auto expected=active->toLocal(other.toGlobal(valley ? Vec3(-2011,690,-2871) : Vec3(7319,270,-5884)));
+  const auto key=[](std::string_view name,uint32_t id) {
+    return WorldEntities::Key::placed(name,"base_gothic",std::to_string(id));
+    };
+  if(phase=="pass") {
+    const auto at=[&](const WorldEntities::Key& placement,Vec3 global) {
+      const auto tree=world.vobAttachmentSnapshot(placement);
+      return !tree.empty() && tree.front().hasRenderedPosition &&
+             (active->toGlobal(tree.front().renderedPosition)-global).length()<1.f;
+      };
+    const bool north=at(key("NEWWORLD.ZEN",7425),{31166,4752,-43491});
+    const bool south=at(key("OLDWORLD.ZEN",7130),{31084,5021,-46998});
+    event("regional_trees","\"north\":"+std::to_string(north)+",\"south\":"+std::to_string(south)+
+          ",\"pass\":"+(north && south ? "true" : "false"));
+    return north && south;
+    }
+  Interactive* door=nullptr;
+  Interactive* chest=nullptr;
+  Item* item=nullptr;
+  for(uint32_t i=0;auto* mob=world.mobsiById(i);++i) {
+    if(mob->placementKey()==key(other.world,valley ? 977 : 22868)) door=mob;
+    if(mob->placementKey()==key(other.world,valley ? 232 : 20935)) chest=mob;
+    }
+  for(uint32_t i=0;auto* it=world.itmById(i);++i)
+    if(it->placementKey()==key(other.world,valley ? 63 : 20034)) item=it;
+  if(!door || !door->isDoor() || !chest || !chest->isContainer() || !item ||
+     (door->position()-expected).length()>1.f)
+    return false;
+  const bool near=phase!="away";
+  const auto expectedView=[near](const StreamedVisual& v) {
+    return v.isViewPublished()==near && (v.viewNodesCount()>0)==near;
+    };
+  const auto mesh=[&](uint32_t id) {
+    const auto objects=world.vobAttachmentSnapshot(key(other.world,id));
+    return !objects.empty() && objects.front().hasRenderedPosition==near;
+    };
+  const bool prop=mesh(valley ? 720 : 20933);
+  const bool tree=mesh(valley ? 143 : 19802);
+  const auto* itemView=item->objVisual();
+  const bool views=expectedView(door->objVisual()) && expectedView(chest->objVisual()) &&
+                   (itemView ? expectedView(*itemView) : !near);
+  bool hit=false;
+  if(near) {
+    const auto center=door->position()+Vec3(0,100,0);
+    const Vec3 dz(0,0,50);
+    if(!world.physic()->terrainReady(center-dz,center+dz))
+      return false;
+    std::vector<CollisionWorld::QueryResult> hits;
+    world.physic()->collision().rayCast(center-dz,center+dz,1u<<DynamicWorld::C_Object,true,&hits);
+    for(const auto& h:hits)
+      hit|=h.body && h.body->payload()==door;
+    }
+  if(phase=="prepare") {
+    door->setAsCracked(true);
+    door->resetPositionToTA(1);
+    }
+  const bool state=door->stateId()==1 && door->isCracked() && !door->isLocked();
+  const bool pass=views && prop && tree && state && hit==(phase=="prepare");
+  event("regional_objects","\"phase\":"+jsonStr(phase)+",\"source\":"+jsonStr(other.world)+
+        ",\"door_cm\":"+ragdollVector(door->position())+",\"views_ok\":"+std::to_string(views)+
+        ",\"prop_ok\":"+std::to_string(prop)+",\"tree_ok\":"+std::to_string(tree)+
+        ",\"open\":"+std::to_string(state)+",\"door_hit\":"+std::to_string(hit)+
+        ",\"pass\":"+(pass ? "true" : "false"));
+  return pass;
+  }
 
 // The migration oracle deliberately uses the public game API. A generated input file is replayed
 // verbatim by the other backend: even waypoint ground adjustment must not change the queries.
@@ -263,6 +488,64 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
                   double(stats.stepMilliseconds),stats.bodies,(unsigned long long)stats.rays);
     say(text);
     }
+  else if(c=="world-data" && (a.size()==3 || a.size()==4) && a[1]=="story" && WorldRegions::find(a[2])) {
+    auto* mr=dynamic_cast<modkit::ModGameRules*>(&w.rules());
+    auto* sp=mr ? mr->storyPrograms() : nullptr;
+    if(!sp || !sp->isLoaded()) {
+      arenaAbort("world-data story requires native story programs");
+      return true;
+      }
+    auto& store=w.gameSession().modHost().stateStore();
+    auto& log=mr->story().questLog();
+    const auto* quest=w.gameSession().contentRegistry().findQuest("base_gothic:topicbrutuskasse");
+    const std::string_view phase=a.size()==4 ? std::string_view(a[3]) : "visit";
+    if(!quest || (phase!="visit" && phase!="prepare" && phase!="check" && phase!="ready" &&
+                  phase!="chapter" && phase!="trigger")) {
+      arenaAbort("world-data story requires a stock quest and a supported phase");
+      return true;
+      }
+    if(phase=="prepare") {
+      log.add(quest->title,QuestLog::Mission);
+      log.addEntry(quest->title,"Regional journal entry");
+      auto& note=store.startQuest("bench:regional","Regional note",modkit::QuestSection::Note,"bench",w.tickCount());
+      store.addQuestEntry(note.id,"First visit",w.tickCount());
+      mr->story().syncQuest(note);
+      }
+    const bool valley=a[2]=="OLDWORLD.ZEN";
+    if(phase=="ready")
+      mr->story().setStoryFlag(valley ? "MIS_READYFORCHAPTER3" : "MIS_READYFORCHAPTER4",1);
+    auto value=[&](const char* key) { return sp->globalInt(key).value_or(-1); };
+    const auto* topic=log.findQuest(quest->title);
+    const auto* note=log.findQuest("Regional note");
+    const auto level=value("CURRENTLEVEL");
+    const auto expected=value(valley ? "OLDWORLD_ZEN" : "NEWWORLD_ZEN");
+    const auto stored=mr->story().storyFlag("CURRENTLEVEL");
+    const auto latch=mr->story().storyFlag(valley ? "B_CHAPTER4_ONETIME" : "B_CHAPTER3_ONETIME");
+    const auto trigger=value(valley ? "ENTER_OLDWORLD_FIRSTTIME_TRIGGER_ONETIME" : "EVT_CAVALORNSGOBBOS_FUNC_ONETIME");
+    event("regional_story","\"world\":"+jsonStr(w.storyWorld())+",\"phase\":"+jsonStr(phase)+
+          ",\"level\":"+std::to_string(level)+",\"expected\":"+std::to_string(expected)+
+          ",\"stored\":"+std::to_string(stored)+
+          ",\"chapter\":"+std::to_string(mr->storyChapterValue())+",\"latch\":"+std::to_string(latch)+
+          ",\"trigger\":"+std::to_string(trigger)+",\"npcs\":"+std::to_string(w.npcCount())+
+          ",\"journal\":"+std::to_string(topic ? topic->entry.size() : 0)+
+          ",\"notes\":"+std::to_string(note ? note->entry.size() : 0));
+    if(w.storyWorld()!=a[2] || level!=expected || expected<0 || (w.hasJoinedPass() && stored!=level) ||
+       (phase=="chapter" && (mr->storyChapterValue()!=(valley ? 4 : 3) || latch!=1)) ||
+       (phase=="trigger" && trigger!=1) ||
+       (phase!="visit" && (!topic || topic->entry.size()!=1 || topic->entry.front()!="Regional journal entry" ||
+                           !note || note->entry.size()!=1 || note->entry.front()!="First visit")))
+      arenaAbort("world-data story failed region, chapter, trigger or journal");
+    }
+  else if(c=="world-data" && a.size()==3 && a[1]=="population" &&
+          (a[2]=="check" || a[2]=="transfer" || a[2]=="restore")) {
+    if(!checkRegionalNpcs(w,a[2]))
+      arenaAbort("world-data population failed regional routes, NPC identity or schedule");
+    }
+  else if(c=="world-data" && a.size()==3 && a[1]=="neighbour" &&
+          (a[2]=="prepare" || a[2]=="away" || a[2]=="check" || a[2]=="pass")) {
+    if(!checkNeighbourObjects(w,a[2]))
+      arenaAbort("world-data neighbour failed object residency, collision or door state");
+    }
   else if(c=="world-data" && a.size()==3 && (a[1]=="prepare" || a[1]=="check")) {
     Interactive* door=nullptr;
     for(uint32_t id=0;auto* mob=w.mobsiById(id);++id)
@@ -452,18 +735,57 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
     context.waitUntil = context.time+1;
     }
   else if(c=="world-check") {
-    if(a.size()!=2 || !std::equal(w.name().begin(),w.name().end(),a[1].begin(),a[1].end(),[](char x,char y) {
+    const bool trail = a.size()==3 && a[2]=="trail";
+    const bool mine = a.size()==3 && a[2]=="mine";
+    const bool terrain = trail || (a.size()==3 && (a[2]=="both" || a[2]=="local"));
+    const bool checkRegions = terrain || mine || (a.size()==3 && a[2]=="regions");
+    if((a.size()!=2 && !checkRegions) || !std::equal(w.name().begin(),w.name().end(),a[1].begin(),a[1].end(),[](char x,char y) {
         return std::toupper(static_cast<unsigned char>(x))==std::toupper(static_cast<unsigned char>(y));
         })) {
       arenaAbort("world-check did not reach the requested world");
       return true;
       }
+    if(checkRegions) {
+      if(terrain && !checkRegionalTerrain(w,pl.position(),a[2]!="local")) {
+        arenaAbort("world-check unexpected regional GPU residency or terrain ray hits");
+        return true;
+        }
+      const auto* layout = w.gameSession().worldRegions();
+      const auto* region = WorldRegions::find(w.name());
+      if(layout==nullptr || region==nullptr) {
+        arenaAbort("world-check regions requires the Khorinis and Valley bases");
+        return true;
+        }
+      if(mine && !checkMineExit(w,*region,pl.position())) {
+        arenaAbort("world-check did not reach the opposite mine exit on the neighbouring floor");
+        return true;
+        }
+      // The exit can be beyond the last cell of the starting region.
+      const auto* owner=mine ? WorldRegions::find(region->world=="NEWWORLD.ZEN" ? "OLDWORLD.ZEN" : "NEWWORLD.ZEN") : region;
+      const auto global = region->toGlobal(pl.position());
+      if(trail && !checkOreTrail(w,*region,pl.position())) {
+        arenaAbort("world-check did not cross the joined ore trail on walkable terrain");
+        return true;
+        }
+      const auto& entries = w.chunkTable().entries;
+      const auto inOwner = mine ? owner->toLocal(global) : pl.position();
+      const auto local = ChunkId::fromPosition(inOwner.x,inOwner.z);
+      const auto* found = layout->sourceAt(*owner,global);
+      if(!found || found->local!=local || (!mine && (found->index>=entries.size() || entries[found->index].id!=local)) ||
+         (region->toLocal(global)-pl.position()).length()>0.02f) {
+        arenaAbort("world-check regions could not resolve the player's terrain cell");
+        return true;
+        }
+      event("world_region","\"world\":"+jsonStr(region->world)+",\"local_cm\":"+ragdollVector(pl.position())+
+            ",\"global_cm\":"+ragdollVector(global)+",\"origin_cm\":"+ragdollVector(region->origin)+
+            ",\"source_index\":"+std::to_string(found->index)+",\"pass\":true");
+      }
     say("world check passed: "+a[1]);
     event("world_check","\"world\":"+jsonStr(w.name())+",\"pass\":true");
     }
   else if(c=="solver" && a.size()>1) {
-    // solver off|on|view level|view speed: the shallow water solver, its surface drawn over the frame by the height
-    // over the map's level or by the speed
+    // solver off|on|view level|view speed: the world's own water sheets, or the shallow water solver in any world. The
+    // views show its surface alone by the height over the map's level or by the speed
     // solver report <label>: its state against the water map, as a line of events.jsonl
     if(a[1]=="report") {
       const auto r = w.view()->waterSolver().report();
@@ -497,14 +819,15 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
       state.perfSegment=a[2];state.perfFrame=0;
       state.streamingTexturesBefore=Resources::textureStats();
       state.streamingFlowBefore=Resources::textureFlowDistributions();
-      if(auto* residency=w.chunkResidency()) {
-        state.streamingNearBefore=residency->stats().transitionsNear;
-        state.streamingFarBefore=residency->stats().transitionsFar;
-        state.streamingPublishedBefore=residency->stats().published;
-        state.streamingReleasedBefore=residency->stats().released;
-        state.streamingVobCreatedBefore=residency->stats().vobCreated;
-        state.streamingVobReleasedBefore=residency->stats().vobReleased;
-        state.streamingVobMissingBefore=residency->stats().vobNearMissingSeconds;
+      if(w.chunkResidency()) {
+        const auto stats=streamingStats(w);
+        state.streamingNearBefore=stats.transitionsNear;
+        state.streamingFarBefore=stats.transitionsFar;
+        state.streamingPublishedBefore=stats.published;
+        state.streamingReleasedBefore=stats.released;
+        state.streamingVobCreatedBefore=stats.vobCreated;
+        state.streamingVobReleasedBefore=stats.vobReleased;
+        state.streamingVobMissingBefore=stats.vobNearMissingSeconds;
         state.streamingNpcTransitionsBefore=w.npcSimTierStats().toFull+w.npcSimTierStats().toSimplified;
         }
       if(state.perfSegment.starts_with("streaming-flythrough/"))

@@ -1,4 +1,5 @@
 #include "blooddecals.h"
+#include "resources.h"
 
 #include <Tempest/Device>
 

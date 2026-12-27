@@ -30,6 +30,7 @@
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modgamerules.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/rpg_effects.h"
 #include "modkit/rpg_routines.h"

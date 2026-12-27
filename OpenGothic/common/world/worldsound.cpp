@@ -1,5 +1,6 @@
 #include "worldentities.h"
 #include "worldsound.h"
+#include "world/worldsound_internal.h"
 #include "worldsoundcomponents.h"
 #include "entitysimulation.h"
 #include "loadprobe.h"

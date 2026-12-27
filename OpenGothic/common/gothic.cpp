@@ -1,4 +1,5 @@
 #include "savearchive.h"
+#include "resources.h"
 #include "gothic.h"
 #include "utils/ascii.h"
 #include "settings.h"
@@ -736,7 +737,7 @@ const Tempest::Texture2d* Gothic::loadingBanner() const {
 
 bool Gothic::prepareSoundFx(std::string_view name) {
   std::lock_guard<std::mutex> guard(syncSnd);
-  if(sndFxCache.find(std::string(name))!=sndFxCache.end())
+  if(sndFxCache.find(name)!=sndFxCache.end())
     return true;
   return SoundFx::prepare(name);
   }
@@ -746,38 +747,33 @@ SoundFx *Gothic::loadSoundFx(std::string_view name) {
   if(name.empty())
     return nullptr;
 
-  auto cname = std::string(name);
-
   std::lock_guard<std::mutex> guard(syncSnd);
-  auto it=sndFxCache.find(cname);
-  if(it!=sndFxCache.end())
+  if(auto it=sndFxCache.find(name); it!=sndFxCache.end())
     return &it->second;
 
   try {
-    auto ret = sndFxCache.try_emplace(cname,soundBuffers,name);
+    auto ret = sndFxCache.try_emplace(std::string(name),soundBuffers,name);
     return &ret.first->second;
     }
   catch(...) {
-    Tempest::Log::e("unable to load soundfx \"",cname,"\"");
+    Tempest::Log::e("unable to load soundfx \"",name,"\"");
     return nullptr;
     }
   }
 
 SoundFx *Gothic::loadSoundWavFx(std::string_view name) {
   LoadProbe::Vobs::Scope probe("sound_load");
-  auto cname = std::string(name);
 
   std::lock_guard<std::mutex> guard(syncSnd);
-  auto it=sndWavCache.find(cname);
-  if(it!=sndWavCache.end())
+  if(auto it=sndWavCache.find(name); it!=sndWavCache.end())
     return &it->second;
 
   try {
-    auto ret = sndWavCache.try_emplace(cname,soundBuffers,name,SoundFx::Source::File);
+    auto ret = sndWavCache.try_emplace(std::string(name),soundBuffers,name,SoundFx::Source::File);
     return &ret.first->second;
     }
   catch(...) {
-    Tempest::Log::e("unable to load soundfx \"",cname,"\"");
+    Tempest::Log::e("unable to load soundfx \"",name,"\"");
     return nullptr;
     }
   }
@@ -842,7 +838,7 @@ void Gothic::emitGlobalSound(const Tempest::Sound &sfx) {
 
 void Gothic::emitGlobalSoundWav(std::string_view wav) {
   // a raw wav goes around SoundFx::selectSample: the sound log names it here
-  if(std::getenv("OPENGOTHIC_SOUND_LOG")!=nullptr)
+  if(SoundFx::soundLogEnabled())
     Tempest::Log::i("sfx play: ",wav," (global wav)");
   auto raw = Resources::loadSoundBuffer(wav);
   if(!sndDev)
@@ -1165,6 +1161,15 @@ std::string_view Gothic::defaultOutputUnits() const {
 
 std::span<const std::string_view> Gothic::ungroupedGround() const {
   return Resources::isStandaloneMode() ? std::span<const std::string_view>{} : baseGround;
+  }
+
+bool Gothic::simulatesWater(std::string_view world) const {
+  if(Resources::isStandaloneMode())
+    return true;
+  world = world.substr(0, world.find('.'));
+  return std::ranges::any_of(flowingWorlds, [&](std::string_view name) {
+    return std::ranges::equal(name, world, [](char a, char b) { return std::toupper(uint8_t(a))==std::toupper(uint8_t(b)); });
+    });
   }
 
 std::string_view Gothic::menuMain() const {
@@ -1530,17 +1535,8 @@ void Gothic::doc_setlevel(int handle, std::string_view level) {
   if(doc==nullptr)
     return;
 
-  std::string str {level};
-  size_t bg = str.rfind('\\');
-  if(bg!=std::string::npos)
-    str = str.substr(bg+1);
-
-  for(auto& i:str)
-    i = GothicText::asciiLower(i);
-
-  if(auto w = world()) {
-    doc->showPlayer = (w->name()==str);
-    }
+  if(auto* w=world())
+    doc->showPlayer=DocumentMenu::matchesLevel(*w,level);
   }
 
 void Gothic::doc_setlevelcoords(int handle, int left, int top, int right, int bottom) {

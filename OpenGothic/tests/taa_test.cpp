@@ -1755,7 +1755,7 @@ void riverFlowMath() {
   using namespace RiverFlow;
   // 1. Switches, struct layouts & CFL stability bound.
   static_assert(sizeof(ActorGpu) == 32u, "ActorGpu std430 stride");
-  static_assert(sizeof(SimPush)  == 48u, "SimPush push-constant stride");
+  static_assert(sizeof(SimPush)  == 64u, "SimPush push-constant stride");
   bool sw = false;
   require(parseSwitch("on", sw) && sw, "river parseSwitch on");
   require(parseSwitch("0", sw) && !sw, "river parseSwitch 0");
@@ -1765,17 +1765,11 @@ void riverFlowMath() {
   const float cfl = cflNumber(SimWaveSpeedCms, SimMaxSubstepSec, SimCellSizeCm);
   require(cfl > 0.01f && cfl < 0.5f, "LOD0 2.5D wave solver satisfies strict CFL < 0.5");
 
-  // 2. Material classifiers (ocean vs mountain river vs solid creek bed).
+  // 2. Material classifiers (ocean vs mountain river).
   require(isOceanWater("NW_WATER_LAKE01__OCEAN_CLOSE_01", "NW_WATER_LAKE01_A0.TGA", 1u),
           "Khorinis ocean classified as calm ocean");
   require(!isOceanWater("NW_MISC_SWAMPWATER_01_SEA_01", "NW_MISC_SWAMPWATER_01.TGA", 0u),
           "mountain river NW_MISC_SWAMPWATER_01_SEA_01 is NOT ocean");
-  require(isStreamBed("NW_NATURE_SMALL_STREAM_01", "NW_NATURE_SMALL_STREAM_01.TGA"),
-          "NW_NATURE_SMALL_STREAM_01 classified as solid flowing stream bed");
-  require(!isStreamBed("NW_NATURE_GROUND_01", "NW_NATURE_GROUND_01.TGA"),
-          "ordinary ground is not stream bed");
-  require(!isStreamBed("COLLISION_SMALL_STREAM", "NW_NATURE_SMALL_STREAM_01.TGA"),
-          "collision helper excluded from stream bed");
 
   // 3. Exact zero encoding (128 == 0.0 m/s) & symmetric velocity round-trip.
   require(encodeVel(0.f) == 128u, "zero flow encodes to exact 128");
@@ -2273,10 +2267,10 @@ void aquaticFloraMath() {
   require(AquaticFlora::classify("ITFO_WATER", "IT_FOOD_01.TGA") == C::None,
           "water bottle item excluded");
 
-  // ExtraFlags bit packing coexists cleanly with BK2_STREAM_BED (bit 0)
+  // ExtraFlags bit packing leaves the other bits alone
   for(uint8_t c = 0; c <= uint8_t(C::WaterReed); ++c) {
     const uint32_t bits = 0x1u | AquaticFlora::packExtraFlags(static_cast<C>(c));
-    require((bits & 0x1u) == 0x1u, "BK2_STREAM_BED bit preserved");
+    require((bits & 0x1u) == 0x1u, "the bit below the class is preserved");
     require(AquaticFlora::unpackClass(bits) == static_cast<C>(c), "AquaticFlora class round-trips");
     }
 
@@ -2734,6 +2728,17 @@ void dynamicScaleMath() {
     r.run(120000, cfg.targetMs, 0, [&](float s) { all += 1; sharp += s>0.6f ? 1.f : 0.f; return 16.6f; });
     require(sharp/all>0.95f, "no relief: the sharp level is kept");
     require(r.ctl.changes()<=8, "no relief: few attempts");
+    }
+  { // A nearly fixed cost triggers a failed downshift. Only a retry in the same view should wait.
+    ScaleRun r; r.ctl.configure(cfg);
+    r.run(1000, cfg.targetMs, 0, scene(9.f,0.5f));
+    require(r.ctl.changes()==2 && near(r.ctl.scale(), 2.f/3.f, 1e-4f), "little relief restores the sharp level");
+    auto cut = r;
+    cut.ctl.dropSamples();
+    cut.run(2000, cfg.targetMs, 0, scene(3.6f,13.f));
+    require(near(cut.ctl.scale(), 0.5f, 1e-4f), "a cut clears the old view's downshift pause");
+    r.run(6000, cfg.targetMs, 0, scene(2.f,3.f));
+    require(near(r.ctl.scale(), 5.f/6.f, 1e-4f), "recovery does not wait for a downshift retry");
     }
   { // the limits
     Config c; c.minScale = 0.6f; c.maxScale = 0.7f;

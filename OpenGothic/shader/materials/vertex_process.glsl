@@ -220,6 +220,22 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
   Instance obj = pullInstance(instanceId);
 #if (MESH_TYPE==T_OBJ)
   applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+  // Static root fit precedes the motion history snapshot and every wind/shadow pass.
+  // World-space rise per cm, packed by VisualObjects::Item::setRootSlope.
+  if((obj.animPtr & 0xBF000000u)==0x20000000u && v.pos.y<200.0) {
+    vec2 slope = (vec2(obj.animPtr & 4095u, (obj.animPtr>>12u) & 4095u)-2048.0)/2047.0;
+    vec2 grad = vec2(dot(obj.mat[0].xz, slope), dot(obj.mat[2].xz, slope));
+    float h = dot(v.pos.xz, grad);
+    float t = clamp((200.0-v.pos.y)/140.0, 0.0, 1.0);
+    float fade = t*t*(3.0-2.0*t);
+    float drop = clamp(h, -250.0, 0.0);
+    // Inverse transpose of the local height displacement.
+    v.normal.y /= 1.0 - drop*6.0*t*(1.0-t)/140.0;
+    if(h<0.0 && h> -250.0)
+      v.normal.xz -= v.normal.y*fade*grad;
+    v.normal = normalize(v.normal);
+    v.pos.y += drop*fade;
+    }
 #endif
 #endif
 

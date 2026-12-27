@@ -1,4 +1,5 @@
 #include "voblayer.h"
+#include "resources.h"
 #include "movablevobs.h"
 #include "gothicglb.h"
 
@@ -24,7 +25,7 @@ using Json=rapidjson::Value;
 using gothicglb::jsonString;
 namespace {
 using Row = std::shared_ptr<WorldEntities::SceneEntry>;
-struct LayerModel final : WorldEntities::SceneEntry, Added {};
+struct LayerModel final : WorldEntities::SceneEntry, Added { Tempest::Vec2 slope = {}; };
 struct Context {
   std::vector<Row> removed;
   const std::map<std::string,fs::path>* ownMeshes = nullptr;
@@ -326,6 +327,7 @@ Result applyFile(WorldData::Data& data, Context& context, const fs::path& baseRo
           const auto kind=layerString(member(entry,"kind"));
           WorldData::Attachment node;
           std::shared_ptr<Visual> meshVisual;
+          float rootSlopeX=0, rootSlopeZ=0;
           node.key=key;
           if(kind=="entity" && !group) {
             layerFields(entry,{"key","kind","position","rotation","yaw_deg","components"});
@@ -346,7 +348,7 @@ Result applyFile(WorldData::Data& data, Context& context, const fs::path& baseRo
             continue;
             }
           if(kind=="mesh") {
-            layerFields(entry,{"key","kind","position","rotation","yaw_deg","visual","collision"});
+            layerFields(entry,{"key","kind","position","rotation","yaw_deg","visual","collision","root_slope"});
             auto name=layerString(member(entry,"visual"));
             require(name.find_first_of("/\\")==std::string::npos,"invalid visual name");
             for(auto& c:name) c=char(std::toupper(uint8_t(c)));
@@ -356,6 +358,15 @@ Result applyFile(WorldData::Data& data, Context& context, const fs::path& baseRo
             meshVisual=visuals.at(name);
             node.mesh=meshVisual->name;
             node.collision=collision=="mesh";
+            if(entry.HasMember("root_slope")) {
+              require(!group && !node.collision && entry.HasMember("yaw_deg"),
+                      "root_slope requires a non-colliding yaw-only mesh placement");
+              const auto& slope=entry["root_slope"];
+              array(slope,2);
+              rootSlopeX=layerFloat(slope[0]);
+              rootSlopeZ=layerFloat(slope[1]);
+              require(std::hypot(rootSlopeX,rootSlopeZ)<=1.f,"root_slope exceeds 45 degrees");
+              }
             } else if(kind=="emitter") {
             layerFields(entry,{"key","kind","position","rotation","yaw_deg","pfx","flicker","up_cm"});
             node.particle=particleName(layerString(member(entry,"pfx")),context,baseRoot,contentRoot);
@@ -454,8 +465,10 @@ Result applyFile(WorldData::Data& data, Context& context, const fs::path& baseRo
               v->visual->type=VisualType::PARTICLE_EFFECT;
               v->visual->name=std::move(node.particle);
               } else {
-              v=std::make_shared<LayerModel>();
-              v->visual=std::move(meshVisual);
+              auto model=std::make_shared<LayerModel>();
+              model->visual=std::move(meshVisual);
+              model->slope={rootSlopeX,rootSlopeZ};
+              v=std::move(model);
               }
             v->role=v->visual->type==VisualType::PARTICLE_EFFECT ? Role::Effect : Role::Model;
             v->visible=true;
@@ -687,6 +700,11 @@ fs::path baseRootFromWorldDir(const fs::path& baseWorldDir) {
   return contentOrBase;
   }
 } // namespace
+
+Tempest::Vec2 rootSlope(const WorldEntities::SceneEntry& vob) {
+  if(const auto* model=dynamic_cast<const LayerModel*>(&vob)) return model->slope;
+  return {};
+  }
 
 bool isAdded(const WorldEntities::SceneEntry& vob) {
   return dynamic_cast<const Added*>(&vob)!=nullptr;

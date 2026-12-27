@@ -1,4 +1,5 @@
 #include "treeboughasset.h"
+#include "resources.h"
 #include "drawcommands.h"
 #include "treeboughdraw.h"
 

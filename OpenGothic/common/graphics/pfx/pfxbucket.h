@@ -7,13 +7,16 @@
 #include <unordered_set>
 
 #include "graphics/encodebatch.h"
+#include "graphics/material.h"
 #include "graphics/lightgroup.h"
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxslots.h"
 #include "graphics/pfx/pfxmotion.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
+class ChunkResidency;
+class PfxEmitterMesh;
 class ParticleTarget;
 class ParticleFx;
 class PfxObjects;
@@ -29,7 +32,7 @@ struct PfxBindState final {
 
 class PfxBucket {
   public:
-    using Vertex = Resources::Vertex;
+    using Vertex = ResourceTypes::Vertex;
 
     PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlobals& scene, VisualObjects& visual);
     ~PfxBucket();
@@ -252,10 +255,10 @@ class PfxBucket {
     uint64_t                    textureSubscription = 0;
     std::map<std::pair<int32_t,int32_t>,std::unordered_set<size_t>> textureChunks;
 
-    Draw                        item  [Resources::MaxFramesInFlight];
+    Draw                        item  [ResourceTypes::MaxFramesInFlight];
     std::vector<PfxState>       pfxCpu;
 
-    Draw                        itemTrl[Resources::MaxFramesInFlight];
+    Draw                        itemTrl[ResourceTypes::MaxFramesInFlight];
     std::vector<PfxState>       trlCpu;
 
     uint64_t                    maxTrlTime = 0;
@@ -267,8 +270,8 @@ class PfxBucket {
     PfxSlots::Lowest            freeEmitters;
     PfxSlots::Lowest            freeBlocks;
     std::vector<LightGroup::Near> scratchNearLights;
-    bool                        forceUpdate[Resources::MaxFramesInFlight] = {};
-    uint32_t                    dirtyGpuMask        = (1u << Resources::MaxFramesInFlight) - 1u;
+    bool                        forceUpdate[ResourceTypes::MaxFramesInFlight] = {};
+    uint32_t                    dirtyGpuMask        = (1u << ResourceTypes::MaxFramesInFlight) - 1u;
     bool                        decalSsboDirty      = true;
     bool                        isAutoHaze          = false;
     bool                        isFireEmitter       = false;

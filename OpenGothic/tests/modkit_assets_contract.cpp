@@ -1955,6 +1955,53 @@ void verifyLoadedOverlayDefinitions(Gothic& gothic,
     auto again=tiny.load("data_a.wav");
     CHECK(uncached && again && again!=uncached);
 
+    // #2715: Transparent string_view hits (non-null-terminated slices), empty/missing safety,
+    // 1-slot & 3-slot flat LRU eviction order, and repeated slot-freelist reuse across cycles.
+    {
+      CHECK(small.load(std::string_view{}) == nullptr);
+      CHECK(small.load("missing_file_for_cache_check.wav") == nullptr);
+
+      // 1-slot budget: repeated touch + evict cycles exercise head==tail popBack & freeHead reuse.
+      // All four keys ("data_a.wav", "ab.wav", "data_a", "ab") resolve to 0.15 s (pcmBytes) PCM.
+      SoundFx::Cache single(pcmBytes);
+      const std::string paddedA = "XXdata_a.wavYY";
+      const std::string paddedB = "XXab.wavYY";
+      const std::string paddedC = "XXdata_aYY";
+      const std::string_view svA(paddedA.data() + 2, 10);
+      const std::string_view svB(paddedB.data() + 2, 6);
+      const std::string_view svC(paddedC.data() + 2, 6);
+
+      for(int cycle = 0; cycle < 4; ++cycle) {
+        auto bufA = single.load(svA);
+        CHECK(bufA != nullptr && single.load(svA) == bufA);
+        std::weak_ptr<const Tempest::Sound> weakA = bufA;
+        auto bufB = single.load(svB);
+        CHECK(bufB != nullptr && single.load(svB) == bufB);
+        bufA.reset();
+        CHECK(weakA.expired());
+        std::weak_ptr<const Tempest::Sound> weakB = bufB;
+        auto bufC = single.load(svC);
+        CHECK(bufC != nullptr && single.load(svC) == bufC);
+        bufB.reset();
+        CHECK(weakB.expired());
+        }
+
+      // 3-slot budget: verify middle-slot moveToFront (A->B->C, touch B => order B,C,A, load D evicts A).
+      SoundFx::Cache triple(3 * pcmBytes);
+      auto tA = triple.load(svA);
+      auto tB = triple.load(svB);
+      auto tC = triple.load(svC);
+      CHECK(tA && tB && tC);
+      CHECK(triple.load(svB) == tB); // middle element promoted to head: B -> C -> A
+      std::weak_ptr<const Tempest::Sound> weakTA = tA;
+      auto tD = triple.load("ab");
+      CHECK(tD != nullptr);
+      CHECK(triple.load(svB) == tB);
+      CHECK(triple.load(svC) == tC);
+      tA.reset();
+      CHECK(weakTA.expired());
+    }
+
     if(isG2Mode) {
       CHECK(sfx["LADDER_STEP"].file == "layer_b.ogg");
       CHECK(sfx["LADDER_STEP"].vol == 111);

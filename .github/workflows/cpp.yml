@@ -228,6 +228,7 @@ jobs:
             gothic-ragdoll-save-contract \
             gothic-parkour-contract \
             gothic-fade-interval-test \
+            gothic-meshlevel-interval-test \
             gothic-cluster-lod-test \
             gothic-cluster-voxels-test \
             gothic-mesh-impostor-test \
@@ -299,18 +300,6 @@ jobs:
           cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build "${flags[@]}"
           cmake --build OpenGothic/ai_bridge/storygraph/build \
             --target storygraph storygraph-ou -- -k 0
-
-      - name: Show ccache statistics
-        id: stats
-        if: always()
-        run: |
-          if command -v ccache >/dev/null 2>&1; then
-            ccache --show-stats
-            # A PR snapshot is private to this PR. Avoid uploading a full archive
-            # for a handful of changed objects. Always seed main and cold builds.
-            misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
-            echo "misses=$misses" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Verify AI bridge, native-v3 link census, and converter self-test
         run: |
@@ -385,6 +374,7 @@ jobs:
             gothic-ragdoll-v2-contract
             gothic-ragdoll-save-contract
             gothic-fade-interval-test
+            gothic-meshlevel-interval-test
             gothic-cluster-lod-test
             gothic-cluster-voxels-test
             gothic-world-deferred-anim-contract
@@ -564,6 +554,18 @@ jobs:
           cmake --build OpenGothic/build-asan --target gothic-parkour-contract
           echo "=== Running Release-ASan gothic-parkour-contract ==="
           ASAN_OPTIONS=abort_on_error=1 OpenGothic/build-asan/opengothic/gothic-parkour-contract "$parkour_fixture"
+
+      - name: Show ccache statistics
+        id: stats
+        if: always()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats
+            # A PR snapshot is private to this PR. Avoid uploading a full archive
+            # for a handful of changed objects. Always seed main and cold builds.
+            misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
+            echo "misses=$misses" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save ccache
         if: >-

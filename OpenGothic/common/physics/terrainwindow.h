@@ -14,6 +14,10 @@ struct TerrainDemand {
   ChunkId lo, hi; // includes prefetch
   // In placement cells. A request by chunk alone covers the full chunk.
   ChunkId objectsLo{INT32_MIN,INT32_MIN}, objectsHi{INT32_MAX,INT32_MAX};
+  // Number of outer placement cells that walking can prefetch.
+  int32_t objectReserve=0;
+  ChunkId requiredObjectsLo() const { return {objectsLo.x+objectReserve,objectsLo.z+objectReserve}; }
+  ChunkId requiredObjectsHi() const { return {objectsHi.x-objectReserve,objectsHi.z-objectReserve}; }
   bool samePages(const TerrainDemand& other) const { return lo==other.lo && hi==other.hi; }
   };
 

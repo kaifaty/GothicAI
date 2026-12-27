@@ -2,18 +2,30 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "materials/vis_voxel_slices.glsl"
 
-// Dispatch arguments of the slices of the sorted voxel queue.
+// Dispatch arguments of the slices of the sorted voxel queue, then of the two passes of the pyramid each slice tests
+// (VisBuffer::buildFineHiZ): an empty slice needs no pyramid.
 layout(local_size_x = 1) in;
 layout(binding = 0, std430) readonly  buffer Counts { uint visDrawIndirect[]; };
 layout(binding = 1, std430) writeonly buffer Args   { uint args[]; };
-layout(push_constant, std430) uniform Push { uint slices; uint maxGroupsX; } push;
+layout(binding = 2, std430) writeonly buffer LargeArgs { uvec4 largeArgs[]; };
+layout(push_constant, std430) uniform Push { uint slices; uint maxGroupsX; uvec2 pyramid; } push;
+
+const uint VOXEL_SLICES = 32u; // VisBuffer::VoxelSlices
+
+void put(uint at, uvec2 groups) {
+  args[4u*at]    = groups.x;
+  args[4u*at+1u] = groups.y;
+  args[4u*at+2u] = 1u;
+  args[4u*at+3u] = 0u;
+  }
 
 void main() {
   for(uint s=0u; s<push.slices; ++s) {
     const uint n = voxelSliceBegin(visDrawIndirect[55],s+1u,push.slices)-voxelSliceBegin(visDrawIndirect[55],s,push.slices);
-    args[4u*s]    = min(n,push.maxGroupsX);
-    args[4u*s+1u] = 1u;
-    args[4u*s+2u] = 1u;
-    args[4u*s+3u] = 0u;
+    largeArgs[s] = uvec4(0u,0u,1u,0u);
+    largeArgs[push.slices+s] = uvec4(256u,0u,1u,0u);
+    put(s, uvec2(min(n,push.maxGroupsX),1u));
+    put(VOXEL_SLICES+s,    n>0u ? push.pyramid : uvec2(0u));
+    put(2u*VOXEL_SLICES+s, n>0u ? (push.pyramid+15u)/16u : uvec2(0u));
     }
   }

@@ -15,7 +15,7 @@
 // hero wading parting, crisp procedural micro-detail/venation, anti-halo alpha refinement, wet PBR roughness
 // and backlit translucency — with 0 B binary assets in git.
 //
-// Packed in Bucket::extraFlags bits 1..3 (BK2_AQUATIC_MASK = 0xEu, BK2_AQUATIC_SHIFT = 1u; bit 0 = BK2_STREAM_BED).
+// Packed in Bucket::extraFlags bits 1..3 (BK2_AQUATIC_MASK = 0xEu, BK2_AQUATIC_SHIFT = 1u).
 // Gated by VF2_AQUATIC_FLORA = 0x400 in SceneDesc::viewFlags2.
 //
 // Switches:

@@ -13,3 +13,9 @@ inline constexpr std::array<std::string_view, 5> UngroupedGround = {
   "OW_SURFACE_TRANS_DRYGROUND_01_TO_01A",
   "OW_VOLCANO_GROUND_01",
   };
+
+// Original worlds whose water the solver carries (graphics/watersolver.h). The others keep their still sheets until
+// their levels and currents are checked: issues 2623 and 2624.
+inline constexpr std::array<std::string_view, 1> SimulatedWater = {
+  "NEWWORLD",
+  };

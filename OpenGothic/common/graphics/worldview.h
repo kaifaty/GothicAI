@@ -32,6 +32,7 @@
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
+namespace Tempest { class Painter; }
 namespace WorldEntities { class ComponentQueue; }
 class World;
 class Camera;
@@ -55,6 +56,9 @@ class WorldView {
     ~WorldView();
 
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
+    void startNeighbour(asset::WorldMesh&& mesh, ChunkTable&& chunks, Tempest::Vec3 shift);
+    const ChunkResidency* neighbourResidency() const;
+    size_t residentLandscapeCells(bool neighbour) const;
     // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
     void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);
     void startVisualStreaming(ChunkResidency& residency, WorldEntities::ComponentQueue& queue);
@@ -219,7 +223,8 @@ class WorldView {
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
     // The world's water: set once while the world loads, before the first frame.
-    void setWaterMap(std::shared_ptr<const WaterMap> map) {
+    void setWaterMap(std::shared_ptr<const WaterMap> map, bool simulated) {
+      flowing=simulated;
       shore.setMap(map);
       riverSys.setMap(map);
       solver.setMap(map);
@@ -242,6 +247,8 @@ class WorldView {
     // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.
     RiverSystem&           rivers()           { return riverSys; }
     const RiverSystem&     rivers() const     { return riverSys; }
+    // Whether the solver's water takes the place of the sheets near the camera in this world.
+    bool                   simulatesWater() const { return flowing; }
     // Shallow water around the camera on the bed of the water map.
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
@@ -283,6 +290,7 @@ class WorldView {
     std::vector<WetZones::Zone> wetZones;
     std::shared_ptr<WaterfallStream> streamSys = std::make_shared<WaterfallStream>();
     RiverSystem        riverSys;
+    bool                                flowing = false;
     WaterSolver        solver;
     GrassBendField     grassBend;
     VisualObjects      visuals;
@@ -302,6 +310,8 @@ class WorldView {
     std::unique_ptr<GpuParticles> gpuPfx;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
+    struct Neighbour;
+    std::unique_ptr<Neighbour> neighbour;
     struct VisualStreaming;
     std::shared_ptr<VisualStreaming> visualStreaming;
 

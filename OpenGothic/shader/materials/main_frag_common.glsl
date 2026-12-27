@@ -4,13 +4,18 @@
 // Shared fragment-stage interface declarations and utility functions used by
 // main_gbuffer.frag, main_water.frag, main_translucent.frag, and main_depth.frag.
 
-#if defined(MAT_MOTION) || defined(MAT_CLUSTER_LEVEL)
+#if defined(WATER_SURFACE)
+layout(location = 0) in vec3 surfacePos;
+layout(location = 1) in vec2 surfaceFall;
+#elif defined(MAT_MOTION) || defined(MAT_CLUSTER_LEVEL)
 layout(location = 0) in flat uint materialRef;
 uint bucketId;
 #elif defined(MAT_VARYINGS)
 layout(location = 0) in flat uint bucketId;
 #endif
-#if defined(MAT_VARYINGS)
+#if defined(WATER_SURFACE)
+Varyings shInp;
+#elif defined(MAT_VARYINGS)
 layout(location = 1) in Varyings shInp;
 #endif
 
@@ -80,7 +85,9 @@ float encodeHintBits() {
   const int atst = (0) << 2;
 #endif
 
-#if defined(WATER)
+#if defined(WATER_SURFACE)
+  const int water = 1 << 3;
+#elif defined(WATER)
   const int water = (gl_FrontFacing) ? 0 : (1 << 3);
 #elif defined(LVL_OBJECT)
   const int water = (0) << 3;

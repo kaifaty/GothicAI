@@ -151,6 +151,11 @@ void Renderer::configureUpscale(Tempest::Size output) {
   }
 
 void Renderer::updateRenderScale(Encoder<CommandBuffer>& cmd) {
+  // A capture can consume the first view after a cut without sampling GPU time.
+  if(settings.dynamicScale && !camHistory.continuous) {
+    dynScale.ctl.dropSamples();
+    dynScale.lastTime = {};
+    }
   if(!settings.dynamicScale || settings.pathTraceEnabled || taa.shot || captureLandscapeDepth || treeProbe!=nullptr) {
     dynScale.lastTime = {};
     return;
@@ -165,9 +170,6 @@ void Renderer::updateRenderScale(Encoder<CommandBuffer>& cmd) {
                         ? 0.f : std::chrono::duration<float,std::milli>(now-dynScale.lastTime).count();
   dynScale.serial   = gpu.serial;
   dynScale.lastTime = now;
-  if(!camHistory.continuous)
-    dynScale.ctl.dropSamples(); // a cut or a loading: the next samples are of another view
-
   const float was = dynScale.ctl.scale();
   if(dynScale.ctl.addSample(float(double(gpu.ns)*1e-6), dt)) {
     const auto mem = Resources::device().keptImageMemory();

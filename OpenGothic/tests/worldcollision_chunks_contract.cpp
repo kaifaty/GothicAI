@@ -585,6 +585,36 @@ void pageOwnership(CookedSet set,const asset::WorldMesh& input) {
   const auto collision=StaticCollision::fromPages(pages,cells,{},false);
   require(collision.land->hasRayDuplicates(0),"lost duplicate ray references");
 
+  // Two independent files reuse local IDs. The second crosses a negative
+  // boundary only after translation, and both floors occupy the same XZ.
+  auto adjacent=set;
+  adjacent.index=set.index.parent_path()/"adjacent"/wci::FileName;
+  fs::create_directories(adjacent.index.parent_path());
+  auto upper=m;
+  for(auto& v:upper.vertices)
+    v.y+=10;
+  CollisionPages::cook(adjacent,upper,{});
+  auto pair=std::make_shared<CollisionPages>(pages);
+  pair->attach(CollisionPages::open(adjacent),{-175,140,-30});
+  const auto remote=pair->read(pair->select(std::array{ChunkId{-1,-1}}));
+  require(!pages.neighbourCovers(-275,-30) && pair->neighbourCovers(-275,-30),"translated neighbour coverage missing");
+  require(remote.triangles==std::vector<uint32_t>{6,7} && remote.vertices.front()==9 &&
+          remote.mesh.vertices.front()==asset::Vec3{-275,150,-30} &&
+          remote.mesh.polygons.material_indices.front()==m.materials.size(),"translated page IDs or coordinates lost");
+  const auto both=pair->readAll();
+  require(both.vertices.size()==18 && both.triangles.size()==12 && pair->identity()!=pages.identity() &&
+          !pair->fromNeighbour(5) && pair->fromNeighbour(6) && !pair->fromNeighbour(UINT32_MAX),
+          "regional catalogue collision");
+  auto scene=TerrainQueries::createMoving(pair,{4,1024*1024});
+  scene->terrainWindow().prime(World::terrainDemand({1000,0,20},500,500,.25f,10));
+  const auto cast=[&](float y) {
+    return scene->collision().rayCast({1000,y,20},{1000,-100,20},1u<<DynamicWorld::C_Landscape,true);
+    };
+  const auto top=cast(300),bottom=cast(80);
+  require(top.hasHit && bottom.hasHit && pair->fromNeighbour(top.sourceTriangle) &&
+          !pair->fromNeighbour(bottom.sourceTriangle) && std::abs(top.point.y-150)<.1f && std::abs(bottom.point.y)<.1f,
+          "moving Jolt surface did not retain both regions");
+
   // Only the mountain is active. The recovery limit must still be a hundred
   // metres below the valley, even before the valley has been queried.
   set.index=set.index.parent_path()/"valley"/wci::FileName;
@@ -743,9 +773,13 @@ Route movingRoute(std::shared_ptr<const CollisionPages> pages,const asset::World
       for(int frame=0;frame<3200;++frame) {
         const Vec3 step{dx,0,0};
         const auto before=Clock::now();
-        const bool allowed=window.canAdvance(demand(pose.position+step));
+        const auto target=demand(pose.position+step);
+        const bool allowed=window.canAdvance(target);
         times.push_back(ms(before,Clock::now()));
         require(allowed,"normal movement exhausted the terrain reserve");
+        require(window.covers(target.requiredLo,target.requiredHi) &&
+                window.coversObjects(target.requiredObjectsLo(),target.requiredObjectsHi()),
+                "movement advanced outside the installed terrain or object range");
         pose=hero->move(step,dt,50,.785398163f,80,nullptr);
         if(frame==0) {
           box->setVelocity({dx/.017f,0,0},{});

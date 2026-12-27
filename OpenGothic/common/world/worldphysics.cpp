@@ -33,9 +33,10 @@ TerrainDemand World::terrainDemand(const Tempest::Vec3& position,float reachCm,f
   const auto objects=[&](double radius) {
     return ChunkId{TerrainObjects::cell(position.x+radius),TerrainObjects::cell(position.z+radius)};
     };
-  const double extent=double(reachCm)+800.;
+  constexpr int32_t objectReserve=2;
+  const double extent=double(reachCm)+objectReserve*TerrainObjects::CellSize;
   return {corner(-reachCm),corner(reachCm),corner(-reachCm-reserve),corner(reachCm+reserve),
-          objects(-extent),objects(extent)};
+          objects(-extent),objects(extent),objectReserve};
   }
 
 void World::setOriginalClothVisible(bool visible) {

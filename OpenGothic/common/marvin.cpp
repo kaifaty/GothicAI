@@ -1,4 +1,5 @@
 #include "marvin.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <charconv>

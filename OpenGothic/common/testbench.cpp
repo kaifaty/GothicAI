@@ -1298,6 +1298,29 @@ void TestBench::aiHeard(std::string_view text, std::string_view to) {
   }
 
 
+ChunkResidency::Stats testbench_detail::streamingStats(const World& world) {
+  auto total=world.chunkResidency()->stats();
+  const auto* neighbour=world.view() ? world.view()->neighbourResidency() : nullptr;
+  if(!neighbour) return total;
+  // The primary update runs both streams on one work queue. VOBs also
+  // share a single manager. Only landscape counters and pages are separate.
+  const auto& other=neighbour->stats();
+  total.near+=other.near;
+  total.far+=other.far;
+  total.outside+=other.outside;
+  total.transitionsNear+=other.transitionsNear;
+  total.transitionsFar+=other.transitionsFar;
+  total.published+=other.published;
+  total.released+=other.released;
+  total.landscapePageUsedBytes+=other.landscapePageUsedBytes;
+  total.landscapePageFreeBytes+=other.landscapePageFreeBytes;
+  total.landscapePageRetiredBytes+=other.landscapePageRetiredBytes;
+  total.landscapePageCount+=other.landscapePageCount;
+  total.publicationTimesMs.insert(total.publicationTimesMs.end(),other.publicationTimesMs.begin(),other.publicationTimesMs.end());
+  total.farPublicationTimesMs.insert(total.farPublicationTimesMs.end(),other.farPublicationTimesMs.begin(),other.farPublicationTimesMs.end());
+  return total;
+  }
+
 void TestBench::sampleStreaming(const World& world) {
   if(scenarioPath==nullptr || bench.done)return;
   const bool measuring=bench.world.perfSegment.starts_with("streaming-flythrough/");
@@ -1305,7 +1328,7 @@ void TestBench::sampleStreaming(const World& world) {
   if(!measuring && !shots && std::filesystem::path(scenarioPath).filename()!="streaming-flythrough.bench")return;
   const auto* residency=world.chunkResidency();
   if(residency==nullptr)return;
-  const auto& stats=residency->stats();
+  const auto stats=streamingStats(world);
   if(shots && !bench.shot.empty())
     event("streaming_shot","\"shot\":"+jsonStr(bench.shot)+
       ",\"vob_near\":"+std::to_string(stats.vobNear)+
@@ -1317,16 +1340,15 @@ void TestBench::sampleStreaming(const World& world) {
     bench.streamingWarmupQueueMaxMs=std::max(bench.streamingWarmupQueueMaxMs,stats.workMs);
     return;
     }
-  bench.streamingSamples.push_back({bench.world.perfSegment,bench.world.perfFrame,stats.updateMs,stats.workMs,
+  testbench_detail::Bench::StreamingSample sample{bench.world.perfSegment,bench.world.perfFrame,stats.updateMs,stats.workMs,
     stats.near,stats.far,stats.outside,stats.transitionsNear-bench.world.streamingNearBefore,
     stats.transitionsFar-bench.world.streamingFarBefore,stats.publicationTimesMs,
     stats.published-bench.world.streamingPublishedBefore,stats.released-bench.world.streamingReleasedBefore,
     stats.landscapePageUsedBytes,stats.landscapePageFreeBytes,stats.landscapePageRetiredBytes,stats.landscapePageCount,
     Resources::textureStats(),stats.vobNear,stats.vobFar,stats.vobOutside,stats.vobPending,stats.vobNearMissing,
     stats.vobCreated-bench.world.streamingVobCreatedBefore,stats.vobReleased-bench.world.streamingVobReleasedBefore,
-    stats.vobPublicationMs,stats.vobNearMissingSeconds-bench.world.streamingVobMissingBefore});
+    stats.vobPublicationMs,stats.vobNearMissingSeconds-bench.world.streamingVobMissingBefore};
   const auto& tiers=world.npcSimTierStats();
-  auto& sample=bench.streamingSamples.back();
   sample.npcFull=tiers.full;
   sample.npcSimplified=tiers.simplified;
   // Transitions since the previous sample, like near_transitions and far_transitions.
@@ -1335,6 +1357,7 @@ void TestBench::sampleStreaming(const World& world) {
   sample.npcFullTickMs=tiers.fullTickMs;
   sample.npcSimplifiedTickMs=tiers.simplifiedTickMs;
   sample.pool=ClusterPagePool::inst().stats();
+  writeStreamingSample(sample);
   bench.world.streamingNearBefore=stats.transitionsNear;bench.world.streamingFarBefore=stats.transitionsFar;
   bench.world.streamingPublishedBefore=stats.published;bench.world.streamingReleasedBefore=stats.released;
   bench.world.streamingVobCreatedBefore=stats.vobCreated;bench.world.streamingVobReleasedBefore=stats.vobReleased;

@@ -15,7 +15,7 @@
 
 #include "graphics/material.h"
 #include "graphics/rangeallocator.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 class StaticMesh;
 
@@ -129,7 +129,7 @@ class RtScene {
       std::vector<uint8_t>   cpu;
       std::vector<uint32_t>  dirty;      // bit per block
       bool                   anyDirty = false;
-      Tempest::StorageBuffer patch[Resources::MaxFramesInFlight];
+      Tempest::StorageBuffer patch[ResourceTypes::MaxFramesInFlight];
       std::vector<uint8_t>   patchCpu;
 
       void resize(size_t bytes);
@@ -170,7 +170,7 @@ class RtScene {
     std::vector<const Tempest::StorageBuffer*>                bucketVbo;
     std::vector<const Tempest::StorageBuffer*>                bucketIbo;
     std::unordered_map<const Tempest::Texture2d*,std::vector<uint32_t>> textureUsers;
-    TexBank                                                   texBanks[Resources::MaxFramesInFlight];
+    TexBank                                                   texBanks[ResourceTypes::MaxFramesInFlight];
     uint8_t                                                   currentFrame = 0;
     size_t                                                    bucketsUploaded = size_t(-1);
     uint64_t                                                  textureGeneration = 0;

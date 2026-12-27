@@ -1,12 +1,16 @@
 #pragma once
 
 #include <Tempest/Matrix4x4>
+#include <Tempest/StorageImage>
+#include <Tempest/UniformBuffer>
 #include <Tempest/Vec>
+#include <Tempest/ZBuffer>
+#include <array>
 #include <cmath>
 
 #include "graphics/dynamic/frustrum.h"
 #include "rtscene.h"
-#include "resources.h"
+#include "resourcetypes.h"
 #include "graphics/crownlight.h"
 #include "graphics/treewindfade.h"
 #include "graphics/foliagewind.h"
@@ -131,6 +135,8 @@ class SceneGlobals final {
     void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
     // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
     void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
+    // The solver's surface (WaterSolver), or nothing.
+    void setWaterSurface(const Tempest::Vec4& params, const Tempest::StorageImage* surface, const Tempest::StorageImage* flow);
     // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
     void setRiverFlow(bool enabled,
                       const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
@@ -209,21 +215,21 @@ class SceneGlobals final {
       } treeView, treeViewPrev;
     Tempest::Vec4                     treeFrontKPrev = {};
 
-    const Tempest::Texture2d*         sceneColor   = &Resources::fallbackBlack();
-    const Tempest::Texture2d*         sceneDepth   = &Resources::fallbackBlack();
-    const Tempest::Texture2d*         sceneHaze    = &Resources::fallbackBlack(); // the frame before the haze pass
-    const Tempest::Texture2d*         zbuffer      = &Resources::fallbackBlack();
+    const Tempest::Texture2d*         sceneColor;
+    const Tempest::Texture2d*         sceneDepth;
+    const Tempest::Texture2d*         sceneHaze; // the frame before the haze pass
+    const Tempest::Texture2d*         zbuffer;
 
-    const Tempest::Texture2d*         gbufDiffuse  = &Resources::fallbackBlack();
-    const Tempest::Texture2d*         gbufNormals  = &Resources::fallbackBlack();
+    const Tempest::Texture2d*         gbufDiffuse;
+    const Tempest::Texture2d*         gbufNormals;
 
-    const Tempest::Texture2d*         hiZ          = &Resources::fallbackTexture();
+    const Tempest::Texture2d*         hiZ;
 
-    const Tempest::StorageImage*      fogLut       = &Resources::fallbackImage3d();
-    const Tempest::StorageImage*      fogLutMs     = &Resources::fallbackImage3d();
+    const Tempest::StorageImage*      fogLut;
+    const Tempest::StorageImage*      fogLutMs;
     // the sun's bits along the ray of the volumetric fog (R32UI, fog3d.comp), read by the fog of translucent under GI
-    const Tempest::StorageImage*      fogOcclusion   = &Resources::fallbackImage();
-    const Tempest::StorageImage*      irradianceLut  = &Resources::fallbackIrradiance();
+    const Tempest::StorageImage*      fogOcclusion;
+    const Tempest::StorageImage*      irradianceLut;
     // 1024x1024 GPU-generated curl-advected fluid filament & lacy spider-web foam maps (waterfall_tex_gen.comp)
     const Tempest::StorageImage*      waterfallFluid = nullptr;
     const Tempest::StorageImage*      waterfallFoam  = nullptr;
@@ -232,6 +238,8 @@ class SceneGlobals final {
     // Stage 2 RiverFlow LOD 1 (128x128 RGBA8) & LOD 0 (256x256 RGBA16F) maps (graphics/riverflow.h)
     const Tempest::Texture2d*         riverFlowTex   = nullptr;
     const Tempest::StorageImage*      riverSimTex    = nullptr;
+    const Tempest::StorageImage*      waterSurfaceTex = nullptr; // setWaterSurface
+    const Tempest::StorageImage*      waterFlowTex    = nullptr;
     // GrassAuto v2 multi-actor elastic bend ping-pong images (256x256 RGBA16F, graphics/grass/grassbend.h)
     const Tempest::StorageImage*      grassBendTex     = nullptr;
     const Tempest::StorageImage*      grassBendPrevTex = nullptr;
@@ -256,9 +264,9 @@ class SceneGlobals final {
     struct UboGlobal final {
       Tempest::Matrix4x4              viewProject;
       Tempest::Matrix4x4              viewProjectInv;
-      Tempest::Matrix4x4              viewShadow[Resources::ShadowLayers];
+      Tempest::Matrix4x4              viewShadow[ResourceTypes::ShadowLayers];
       Tempest::Matrix4x4              viewProjectLwcInv;
-      Tempest::Matrix4x4              viewShadowLwc[Resources::ShadowLayers];
+      Tempest::Matrix4x4              viewShadowLwc[ResourceTypes::ShadowLayers];
       Tempest::Matrix4x4              viewVirtualShadow;
       Tempest::Matrix4x4              viewVirtualShadowLwc;
       Tempest::Matrix4x4              viewProject2VirtualShadow;
@@ -348,9 +356,10 @@ class SceneGlobals final {
       alignas(16) uint32_t            wetZoneCount          = 0;
       uint32_t                        wetZonePad[3]         = {};
       Tempest::Vec4                   wetZone[2*WetZones::MaxZones];
+      Tempest::Vec4                   waterSurface          = {}; // the solver's: xy: corner XZ, z: side (cm), w: active 0|1
       };
 
-    Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];
+    Tempest::UniformBuffer<UboGlobal> uboGlobalPf[ResourceTypes::MaxFramesInFlight][V_Count];
     Tempest::StorageBuffer            uboGlobal[V_Count];
 
     Frustrum                          frustrum[V_Count];

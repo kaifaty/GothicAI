@@ -1,5 +1,8 @@
 #version 460
 #extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+#include "water_surface.glsl"
 
 // Stage 2: LOD 0 real-time 2.5D shallow-water wave + flow advection solver around the player.
 // Grid: 256x256 RGBA16F (32x32 m, 12.5 cm/texel), world-snapped by integer texels.
@@ -29,16 +32,20 @@ layout(push_constant) uniform Push {
   uint  actorCount;
   uint  reset;
   uint  hasFlow;
+  vec4  surface; // the solver's surface, as in scene.glsl
   } push;
 
 layout(binding = 0)                  uniform sampler2D prevSim;
 layout(binding = 1, rgba16f)         uniform writeonly image2D nextSim;
 layout(binding = 2)                  uniform sampler2D riverFlowMap;
 layout(binding = 3, std430) readonly buffer ActorBuf { ActorWake actors[]; };
+layout(binding = 4)                  uniform sampler2D surfaceMap;
+layout(binding = 5)                  uniform sampler2D surfaceFlowMap;
 
 const int   GRID_SIZE  = 256;
 const float CELL_CM    = 12.5;
-const float WAVE_C     = 135.0; // cm/s (1.35 m/s shallow-water phase speed)
+const float WAVE_C     = 135.0; // cm/s, where the depth is unknown
+const float MAX_WAVE_C = 500.0; // water 2.5 m deep, well inside the largest stable step
 const float MAX_FLOW_M = 6.0;
 
 float hash21(vec2 p) {
@@ -71,6 +78,18 @@ void main() {
       flowVelCms = ((rf.rg * 255.0 - 128.0) * (MAX_FLOW_M / 127.0)) * 100.0;
       rapids     = rf.b;
       openWater  = rf.a;
+      }
+    }
+
+  float waveC = WAVE_C;
+  const vec2 onSurface = worldXZ - push.surface.xy;
+  if(push.surface.w > 0.0 && min(onSurface.x,onSurface.y) >= 0.0 && max(onSurface.x,onSurface.y) <= push.surface.z) {
+    const ivec2 cell = surfaceCell(worldXZ);
+    const vec4  s    = texelFetch(surfaceMap, cell, 0);
+    if(s.x > SurfaceWaterY) {
+      openWater  = s.w > 0.03 ? 1.0 : 0.0;
+      flowVelCms = texelFetch(surfaceFlowMap, cell, 0).zw * 100.0;
+      waveC      = clamp(sqrt(981.0 * s.w * 100.0), 40.0, MAX_WAVE_C);
       }
     }
 
@@ -142,13 +161,16 @@ void main() {
   const vec4 nD = fetchPrev(prevPx + ivec2( 0, -1));
   const vec4 nU = fetchPrev(prevPx + ivec2( 0,  1));
 
-  const float hL = (nL.a > 0.5) ? hC : nL.r;
-  const float hR = (nR.a > 0.5) ? hC : nR.r;
-  const float hD = (nD.a > 0.5) ? hC : nD.r;
-  const float hU = (nU.a > 0.5) ? hC : nU.r;
+  // Against the height that was here, as the neighbours are: with the advected one the difference feeds waves that run
+  // against the current until they reach the clamp.
+  const float h0 = cur.r;
+  const float hL = (nL.a > 0.5) ? h0 : nL.r;
+  const float hR = (nR.a > 0.5) ? h0 : nR.r;
+  const float hD = (nD.a > 0.5) ? h0 : nD.r;
+  const float hU = (nU.a > 0.5) ? h0 : nU.r;
 
-  const float laplacian = (hL + hR + hD + hU - 4.0 * hC) / (CELL_CM * CELL_CM);
-  const float accel     = (WAVE_C * WAVE_C) * laplacian;
+  const float laplacian = (hL + hR + hD + hU - 4.0 * h0) / (CELL_CM * CELL_CM);
+  const float accel     = (waveC * waveC) * laplacian;
 
   float vNext    = (vC + accel * push.dt) * exp(-0.78 * push.dt);
   float hNext    = (hC + vNext * push.dt) * exp(-0.24 * push.dt);

@@ -22,6 +22,7 @@
 class AiOuputPipe;
 class GameRules;
 class GameSession;
+class WorldRegions;
 class GthFont;
 class IStoryScriptHost;
 class Interactive;
@@ -97,6 +98,8 @@ class GameHost {
     virtual std::string_view menuMainName() const { return {}; }
     // Full names of the game's ground materials that belong to no material group.
     virtual std::span<const std::string_view> ungroupedGround() const { return {}; }
+    // Whether rivers and lakes of this world flow by the solver near the camera. Its water map must hold water that way.
+    virtual bool simulatesWater(std::string_view /*world*/) const { return true; }
     virtual const Tempest::Texture2d* loadingBanner() const { return nullptr; }
     virtual int loadingProgress() const { return 0; }
     virtual std::string_view defaultUiLocale() const noexcept { return "default"; }
@@ -192,6 +195,7 @@ class GameHost {
     // Gothic's session and script types cross this boundary only opaquely.
     virtual Camera* sessionCamera(GameSession&) { return nullptr; }
     virtual GameRules* sessionRules(GameSession&) { return nullptr; }
+    virtual const WorldRegions* sessionRegions(GameSession&) { return nullptr; }
     virtual uint64_t sessionTickCount(GameSession&) const { return 0; }
     virtual const uint64_t* sessionTickCountPtr(GameSession&) const { return nullptr; }
     virtual gtime sessionTime(GameSession&) const { return gtime(); }

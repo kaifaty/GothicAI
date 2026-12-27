@@ -140,6 +140,7 @@ int main(int argc,const char** argv) {
   Resources            resources{device};
   Gothic               gothic;
   gothic.setUngroupedGround(UngroupedGround);
+  gothic.setSimulatedWater(SimulatedWater);
   GameMusic            music;
   gothic.setupGlobalScripts();
   AiBridge             aiBridge;

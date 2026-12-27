@@ -1,5 +1,6 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "physics/itemwakepath.h"
+#include "resources.h"
 #include "physics_contract_common.h"
 #include "settings.h"
 #include "physics/collisionworld.h"

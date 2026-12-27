@@ -6,6 +6,7 @@
 #if defined(VISBUF_64)
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_atomic_int64 : require
+#extension GL_KHR_memory_scope_semantics : require
 #endif
 
 #include "common.glsl"
@@ -110,6 +111,9 @@ shared uint   sBrickWordOff;
 shared uint   sAttrWordOff;
 shared uint   sSurface;
 shared uint   sBigCount;
+#if defined(CAMERA_RAYS)
+shared uint sJob, sSpillCount;
+#endif
 
 // Keep the result of the parallel projection for the cooperative pass.
 // FINE_HIZ keeps the box and the depth in sPixels and builds the payload from the brick's number: the less memory a group
@@ -154,13 +158,14 @@ ProjectedBrick packBrick(const uvec2 mask, const vec3 originW, const mat3 inv, c
   ProjectedBrick b;
   b.mask      = unpackUint2x32(packUint2x32(mask) >> (lo.x + 4*lo.y + 16*lo.z));
   b.basis     = uvec3(packBasis(inv[0]/s),packBasis(inv[1]/s),packBasis(inv[2]/s)) | (last<<30u);
-  b.scaleAttr = packHalf2x16(vec2(s,0.0)) | (surfaceStart!=0u ? (surfaceStart-sAttrWordOff)<<16u : 0u);
+  // Only the page-relative offset is packed. brickSurface restores the stride tag.
+  b.scaleAttr = packHalf2x16(vec2(s,0.0)) | (surfaceStart!=0u ? ((surfaceStart & ~VOXEL_AXIS_TAG)-sAttrWordOff)<<16u : 0u);
   b.camera    = brickBasis(b.basis,b.scaleAttr) * (scene.camPos - originW) - vec3(lo);
   return b;
   }
 
 uint brickSurface(const ProjectedBrick b) {
-  return sSurface!=0u ? sAttrWordOff + (b.scaleAttr>>16u) : 0u;
+  return voxelSurfaceAddress(sAttrWordOff + (b.scaleAttr>>16u),sSurface);
   }
 #else
 struct ProjectedBrick {
@@ -189,7 +194,7 @@ shared uint sQueue;
 #if defined(CAMERA_RAYS)
 // Corner (16+16 bits), width (10) with the brick's number (6) and the first pixel (16), depth: all a hidden pixel needs.
 // Bricks past HugeArea keep width (13), number (6) and height (13) in the second word.
-const uint HugeArea = 1023u;
+const uint HugeArea = 511u;
 shared uvec3 sPixels[64];
 uvec4 pixelList(const uint slot) {
   const uvec3 v = sPixels[slot];
@@ -222,6 +227,11 @@ ivec2 listedPixel(const uvec4 cur, const uint p) {
   }
 #endif
 
+#ifdef TILE_BRICKS
+// One invocation owns one pixel across all projections queued for its tile.
+uint64_t bestPixel;
+float sceneDepth;
+#endif
 void writeVoxelPixel(const int px, const int py, const uint rowBase, const float z, const uint payload, const float existingZ) {
   if(z < 0.0 || z > 1.0)
     return;
@@ -233,7 +243,11 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
   const uint  pixIdx   = rowBase + uint(px);
 #if defined(VISBUF_64)
   const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
+#ifdef TILE_BRICKS
+  bestPixel = max(bestPixel, packed);
+#else
   atomicMax(visBuf64[pixIdx], packed);
+#endif
 #elif defined(VISBUF_32_DEPTH)
   atomicMax(visDepth32[pixIdx], depthKey);
 #elif defined(VISBUF_32_ID)
@@ -241,6 +255,14 @@ void writeVoxelPixel(const int px, const int py, const uint rowBase, const float
     atomicMax(visSwId32[pixIdx], payload);
 #endif
   }
+
+#if defined(VISBUF_64)
+// Other workgroups can update the same pixel during this dispatch.
+// The depth is only a rejection hint, so no ordering of other memory is needed.
+uint visibilityDepth(uint pixel) {
+  return uint(atomicLoad(visBuf64[pixel],gl_ScopeDevice,gl_StorageSemanticsNone,gl_SemanticsRelaxed) >> 32ul);
+  }
+#endif
 
 bool earlyRejectPixel(const int px, const int py, const uint rowBase, const float brickMinZ, out float limit) {
   const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
@@ -250,7 +272,7 @@ bool earlyRejectPixel(const int px, const int py, const uint rowBase, const floa
   const uint pixIdx      = rowBase + uint(px);
   // Keep equal depths for the payload tie-break and the 32-bit ID pass.
 #if defined(VISBUF_64)
-  const uint key = uint(visBuf64[pixIdx] >> 32ul);
+  const uint key = visibilityDepth(pixIdx);
 #else
   const uint key = visDepth32[pixIdx];
 #endif
@@ -269,7 +291,7 @@ bool earlyRejectPixel(const int px, const int py, const uint rowBase, const floa
 #if defined(FINE_HIZ)
 // earlyRejectPixel for the list of pixels. Most of them lie behind a voxel, so the z-buffer is read last.
 bool hiddenPixel(const ivec2 px, const float minZ) {
-  const uint key = uint(visBuf64[uint(px.y)*push.screenW+uint(px.x)] >> 32ul);
+  const uint key = visibilityDepth(uint(px.y)*push.screenW+uint(px.x));
   if(key!=0u && minZ > uintBitsToFloat(0xffffffffu-key+8u))
     return true;
   const float z = texelFetch(zbufferTex, px, 0).r;
@@ -457,6 +479,9 @@ float walkBox(const uvec2 mask, const vec3 size, const vec3 o, const vec3 dir, c
   float at   = dot(cell,vec3(1.0,4.0,16.0));
   float t    = tEnter;
   for(int i=0; i<10; ++i) {
+#ifdef VOXEL_STATS
+    ++rasterSteps;
+#endif
     const uint  v    = uint(at);
     const float next = min(tMax.x,min(tMax.y,tMax.z));
     if((((v<32u ? mask.x : mask.y)>>(v&31u))&1u)!=0u) {
@@ -476,14 +501,25 @@ float walkBox(const uvec2 mask, const vec3 size, const vec3 o, const vec3 dir, c
   return -1.0;
   }
 
-void traceCameraRay(const ivec2 px, const ProjectedBrick b, const uint payload, const vec2 invViewport) {
+void traceCameraRay(const ivec2 px, const ProjectedBrick b, const uint payload, const vec2 invViewport, const uint surface) {
 #ifdef VOXEL_STATS
   rasterSteps = 0u;
 #endif
-  const float existingZ = texelFetch(zbufferTex, px, 0).r; // asked for here, it arrives during the walk
+#ifdef TILE_BRICKS
+  const float existingZ = sceneDepth;
+#else
+  const float existingZ = texelFetch(zbufferTex, px, 0).r;
+#endif
   const float zNear = scene.clipInfo.x / scene.clipInfo.z;
   const float t = walkBox(b.mask, vec3(b.basis>>30u)+1.0, b.camera, brickBasis(b.basis,b.scaleAttr)*cameraRay(vec2(px),invViewport),
-                          zNear/scene.clipInfo.z, brickSurface(b));
+                          zNear/scene.clipInfo.z, surface);
+#ifdef VOXEL_STATS
+#ifdef TILE_BRICKS
+  rasterRay(visPayload[((payload & 0x1FFFFFFFu) >> 7u)-1u].y,t>=0.0);
+#else
+  rasterRay(sMeshletId,t>=0.0);
+#endif
+#endif
   if(t<0.0)
     return;
   const mat4 p = scene.project;
@@ -507,7 +543,7 @@ void prepareBrick(const uint bi,
   hdr.brickCount   = sBrickCount;
   hdr.brickWordOff = sBrickWordOff;
   hdr.attrWordOff  = sAttrWordOff;
-  hdr.surface      = sSurface!=0u;
+  hdr.surfaceWords = sSurface;
 
   mat3 basis;
   vec3 size;
@@ -597,6 +633,119 @@ void prepareBrick(const uint bi,
   valid = true;
   }
 
+#if defined(CAMERA_RAYS)
+// A single eye-plane brick can span the whole screen. Hand the packed projection
+// to multiple workgroups, preserving the original depth test and payload.
+struct LargeBrick {
+  uvec4 rect;     // corner, extent
+  uvec4 maskId;   // occupancy, visibility ID, conservative depth
+  uvec4 basis;
+  uvec4 camera;
+  };
+const uint TileCapacity = 32u;
+#if !defined(LARGE_BRICKS)
+// Each slice reserves two counters before the reusable tile counts.
+// The sole consumer of each active tile resets it for the next slice.
+// A tile enters the
+// active prefix of refs once; the remaining entries are per-tile lists.
+layout(binding = 17, std430) buffer TileCounts { uint counts[]; };
+layout(binding = 18, std430) buffer TileRefs { uint refs[]; };
+layout(binding = 19, std430) buffer TileJobs { LargeBrick projections[]; };
+uint tileCount() { return ((push.screenW+7u)/8u)*((push.screenH+7u)/8u); }
+#endif
+#if defined(LARGE_BRICKS)
+layout(binding = 16, std430) readonly buffer LargeJobs { LargeBrick jobs[]; };
+#else
+layout(binding = 15, std430) buffer LargeArgs { uvec4 largeArgs[]; };
+layout(binding = 16, std430) writeonly buffer LargeJobs { LargeBrick jobs[]; };
+#endif
+#endif
+
+#if defined(TILE_BRICKS)
+shared LargeBrick tileBricks[TileCapacity];
+shared uint tileOrder[TileCapacity];
+shared uint tileSize;
+void main() {
+  const uint activeIndex = gl_WorkGroupID.y*256u+gl_WorkGroupID.x;
+  if(activeIndex>=counts[2u*(push.flags&255u)+1u])
+    return;
+  const uint tile = refs[activeIndex];
+  const uint lane = gl_LocalInvocationIndex;
+  if(lane==0u)
+    tileSize = min(atomicExchange(counts[2u*(push.flags>>8u)+tile],0u),TileCapacity);
+  barrier();
+  const uint n = tileSize;
+  if(lane<n)
+    tileBricks[lane] = projections[refs[tileCount()+tile*TileCapacity+lane]];
+  barrier();
+  // Rank in parallel. Equal bounds retain distinct slots; the final
+  // visibility key, including its payload, resolves equal hit depths.
+  if(lane<n) {
+    const uint z = tileBricks[lane].maskId.w;
+    uint rank = 0u;
+    for(uint i=0u;i<n;++i) {
+      const uint other = tileBricks[i].maskId.w;
+      rank += uint(other<z || (other==z && i<lane));
+      }
+    tileOrder[rank] = lane;
+    }
+  barrier();
+  const uint cols = (push.screenW+7u)/8u;
+  const uvec2 px = uvec2(tile%cols,tile/cols)*8u + uvec2(lane&7u,lane>>3u);
+  if(px.x>=push.screenW || px.y>=push.screenH)
+    return;
+  const uint addr = px.y*push.screenW+px.x;
+  const uint64_t initial = visBuf64[addr];
+  bestPixel = initial;
+  sceneDepth = texelFetch(zbufferTex,ivec2(px),0).r;
+  const vec2 invVp = 1.0/vec2(push.screenW,push.screenH);
+  for(uint i=0u;i<n;++i) {
+    const LargeBrick job = tileBricks[tileOrder[i]];
+    const uint key = uint(bestPixel>>32ul);
+    const uint limit = min(key==0u ? 0xFFFFFFFFu : 0xFFFFFFFFu-key+8u,
+                           sceneDepth<1.0 ? floatBitsToUint(sceneDepth)+8u : 0xFFFFFFFFu);
+    if(job.maskId.w>limit) {
+#ifdef VOXEL_STATS
+      if(all(lessThan(px-job.rect.xy,job.rect.zw))) {
+        const uint mesh = visPayload[((job.maskId.z & 0x1FFFFFFFu)>>7u)-1u].y;
+        atomicAdd(rasterCounts[rasterBase(mesh)+3u],1ul);
+        }
+      continue;
+#else
+      break;
+#endif
+      }
+    if(any(greaterThanEqual(px-job.rect.xy,job.rect.zw)))
+      continue;
+    const ProjectedBrick b = ProjectedBrick(job.maskId.xy,uintBitsToFloat(job.camera.xyz),job.basis.xyz,job.basis.w);
+    traceCameraRay(ivec2(px),b,job.maskId.z,invVp,job.camera.w);
+    }
+  if(bestPixel>initial)
+    atomicMax(visBuf64[addr],bestPixel);
+  }
+#elif defined(LARGE_BRICKS)
+void main() {
+  const LargeBrick job = jobs[gl_WorkGroupID.y];
+#ifdef VOXEL_STATS
+  // Decode the same cluster ID as vis_resolve without enlarging the job.
+  if(gl_LocalInvocationIndex==0u)
+    sMeshletId = visPayload[((job.maskId.z & 0x1FFFFFFFu) >> 7u) - 1u].y;
+  barrier();
+#endif
+  const ProjectedBrick b = ProjectedBrick(job.maskId.xy, uintBitsToFloat(job.camera.xyz), job.basis.xyz, job.basis.w);
+  const uvec2 size = job.rect.zw;
+  const vec2 invVp = 1.0 / vec2(push.screenW, push.screenH);
+  for(uint p = gl_GlobalInvocationID.x; p < size.x*size.y; p += gl_NumWorkGroups.x*64u) {
+    const ivec2 px = ivec2(job.rect.xy + uvec2(p%size.x,p/size.x));
+    if(!hiddenPixel(px, uintBitsToFloat(job.maskId.w)))
+      traceCameraRay(px, b, job.maskId.z, invVp, job.camera.w);
+#ifdef VOXEL_STATS
+    else
+      atomicAdd(rasterCounts[rasterBase(sMeshletId)+3u],1ul);
+#endif
+    }
+  }
+#else
 void main() {
 #if defined(FINE_HIZ)
   const uint slice    = push.flags & 255u;
@@ -633,7 +782,7 @@ void main() {
       sBrickCount      = min(hdr.brickCount, 64u);
       sBrickWordOff    = hdr.brickWordOff;
       sAttrWordOff     = hdr.attrWordOff;
-      sSurface         = uint(hdr.surface);
+      sSurface         = hdr.surfaceWords;
       sBigCount        = 0u;
 #if defined(FINE_HIZ)
       sQueue           = 0u;
@@ -660,6 +809,19 @@ void main() {
         const uint area = bw * bh;
         const uint payload = VIS_ID_VOXEL_BIT | ((sVisClusterIdx + 1u) << 7u) | (1u << 6u) | lane;
 #if defined(FINE_HIZ)
+#if defined(CAMERA_RAYS)
+        if(area >= 16384u) {
+          const uint id = atomicAdd(largeArgs[slice].w,1u);
+          if(id < uint(jobs.length())) {
+            const ProjectedBrick b = makeBrick(occMask, brickOriginW, invBasis, surfaceStart);
+            jobs[id] = LargeBrick(uvec4(box.xy,bw,bh), uvec4(b.mask,payload,floatBitsToUint(minZ)),
+                                  uvec4(b.basis,b.scaleAttr), uvec4(floatBitsToUint(b.camera),brickSurface(b)));
+            atomicMax(largeArgs[slice].x,min(1024u,(area+255u)/256u));
+            atomicMax(largeArgs[slice].y,id+1u);
+            valid = false;
+            }
+          }
+#endif
         if(area <= HugeArea) {
           const uint at   = atomicAdd(sQueue, (1u<<25u) | area);
           const uint slot = at >> 25u;
@@ -669,7 +831,7 @@ void main() {
           sPixels[slot]    = uvec4(uint(box.x)|(uint(box.y)<<16u), bw|(lane<<13u)|(bh<<19u), at & 0x1ffffffu, floatBitsToUint(minZ));
 #endif
           sBigBricks[slot] = makeBrick(occMask, brickOriginW, invBasis, surfaceStart);
-          } else {
+          } else if(valid) {
           // Counted from the end: the two lists never hold more than 64 bricks together.
           const uint slot = 63u-atomicAdd(sBigCount, 1u);
 #if defined(CAMERA_RAYS)
@@ -726,7 +888,7 @@ void main() {
         // Ask for the depths of all pixels before looking at any: one wait instead of one for each.
         uint key[RayBatch];
         [[unroll]] for(uint k = 0u; k < RayBatch; ++k)
-          key[k] = uint(visBuf64[uint(at2[k].y)*push.screenW+uint(at2[k].x)] >> 32ul);
+          key[k] = visibilityDepth(uint(at2[k].y)*push.screenW+uint(at2[k].x));
         float z[RayBatch];
         [[unroll]] for(uint k = 0u; k < RayBatch; ++k)
           z[k] = texelFetch(zbufferTex, at2[k], 0).r;
@@ -748,7 +910,7 @@ void main() {
           const ivec2 px  = listedPixel(list, sRays[r]&0x1ffffffu);
           const ProjectedBrick b = sBigBricks[slot];
 #if defined(CAMERA_RAYS)
-          traceCameraRay(px, b, brickPayload(list.y>>13u), invVp);
+          traceCameraRay(px, b, brickPayload(list.y>>13u), invVp, brickSurface(b));
 #else
           pixelTested = true;
           traceBrickPixel(px.x, px.y, b.mask, b.originW, b.invBasis, uintBitsToFloat(list.w), brickPayload(list.y>>13u), b.surfaceStart, invVp);
@@ -786,19 +948,77 @@ void main() {
       const float bMinZ   = b.minZ;
       const uint  payload = b.payload;
 #endif
+#if defined(CAMERA_RAYS)
+      // Cooperatively bin a block. Each lane submits one tile, and only
+      // overflowing references return to the original 64-pixel trace.
+      const ivec2 firstTile = corner >> 3;
+      const ivec2 span = ((corner + ivec2(bw,bh) - 1) >> 3) - firstTile + 1;
+      const uint tiles = uint(span.x*span.y);
+      if(lane==0u) {
+        sJob = atomicAdd(counts[2u*slice],1u);
+        if(sJob<uint(projections.length()))
+          projections[sJob] = LargeBrick(uvec4(corner,bw,bh),uvec4(b.mask,payload,floatBitsToUint(bMinZ)),
+                                        uvec4(b.basis,b.scaleAttr),uvec4(floatBitsToUint(b.camera),brickSurface(b)));
+        }
+      for(uint base=0u;base<tiles;base+=64u) {
+        if(lane==0u)
+          sSpillCount = 0u;
+        barrier();
+        const uint t = base+lane;
+        if(t<tiles) {
+          const ivec2 tile = firstTile + ivec2(int(t)%span.x,int(t)/span.x);
+          const ivec2 origin = tile << 3;
+          if(packHiZ(bMinZ)>texelFetch(visPyramid,tile,1).x) {
+#ifdef VOXEL_STATS
+            const ivec2 covered = min(origin+8,corner+ivec2(bw,bh))-max(origin,corner);
+            atomicAdd(rasterCounts[rasterBase(sMeshletId)+3u],uint64_t(covered.x*covered.y));
+#endif
+            } else {
+            const uint idx = uint(tile.y)*((push.screenW+7u)/8u)+uint(tile.x);
+            const uint ref = tileCount()+idx*TileCapacity;
+            uint slot = TileCapacity;
+            if(sJob<uint(projections.length()) && ref+TileCapacity<=uint(refs.length()))
+              slot = atomicAdd(counts[2u*slices+idx],1u);
+            if(slot<TileCapacity) {
+              refs[ref+slot] = sJob;
+              if(slot==0u) {
+                const uint activeIdx = atomicAdd(counts[2u*slice+1u],1u);
+                refs[activeIdx] = idx;
+                atomicMax(largeArgs[slices+slice].y,1u+activeIdx/256u);
+                }
+              } else {
+              // Small rays are finished. Reuse their scratch for overflow tiles.
+              const uint spill = atomicAdd(sSpillCount,1u);
+              sRays[spill] = uint(origin.x);
+              sRays[64u+spill] = uint(origin.y);
+              }
+            }
+          }
+        barrier();
+        for(uint i=0u;i<sSpillCount;++i) {
+          const ivec2 px = ivec2(sRays[i],sRays[64u+i])+ivec2(lane&7u,lane>>3u);
+          if(any(greaterThanEqual(uvec2(px-corner),uvec2(bw,bh))))
+            continue;
+          if(!hiddenPixel(px,bMinZ))
+            traceCameraRay(px,b,payload,invVp,brickSurface(b));
+#ifdef VOXEL_STATS
+          else
+            atomicAdd(rasterCounts[rasterBase(sMeshletId)+3u],1ul);
+#endif
+          }
+        barrier();
+        }
+#else
       const uint area = bw * bh;
       for(uint p = lane; p < area; p += 64u) {
         const int py = corner.y + int(p / bw);
         const int px = corner.x + int(p % bw);
-#if defined(CAMERA_RAYS)
-        if(!hiddenPixel(ivec2(px,py), bMinZ))
-          traceCameraRay(ivec2(px,py), b, payload, invVp);
-#else
         traceBrickPixel(px, py, b.mask, b.originW, b.invBasis, bMinZ, payload, b.surfaceStart, invVp);
-#endif
         }
+#endif
       }
     // The next cluster reuses both the count and the projected bricks.
     barrier();
     }
   }
+#endif

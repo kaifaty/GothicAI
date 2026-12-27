@@ -2,16 +2,18 @@
 
 #include <Tempest/Attachment>
 #include <Tempest/CommandBuffer>
+#include <Tempest/Encoder>
 #include <Tempest/StorageBuffer>
 #include <Tempest/Texture2d>
 
+#include <Tempest/ZBuffer>
 #include <array>
 #include <cstdint>
 #include <vector>
 
 #include "graphics/rendergraph.h"
 #include "graphics/worlddecaldata.h"
-#include "resources.h"
+#include "resourcetypes.h"
 
 class SceneGlobals;
 
@@ -85,7 +87,7 @@ class WorldDecals final {
     Tempest::Texture2d    atlasOrm;
     bool                  atlasReady = false;
 
-    std::array<Tempest::StorageBuffer, Resources::MaxFramesInFlight> ssbo;
+    std::array<Tempest::StorageBuffer, ResourceTypes::MaxFramesInFlight> ssbo;
     std::vector<GpuDecal> gpuData;
     std::vector<Batch>    batches;
     bool                  active = false;

@@ -1,5 +1,6 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "physics_contract_common.h"
+#include "resources.h"
 #include "settings.h"
 #include "asset/fromzenkit.h"
 #include "physics/collisionworld.h"
@@ -50,17 +51,13 @@ namespace PhysicsContract {
       Interactive* vob = nullptr;
       const bool result = world.hasCollision(&capsule,{0,0,0},normal,vob);
       if(result)
-        require(normal.x<-.5f && normal.z<-.5f,"separated diagonal contact must face away from its triangle");
+        require(normal.x<-.5f && normal.z<-.5f,"diagonal contact must face away from its triangle");
       return result;
       };
-    // The previous contact callback reported this 40 mm gap even though the
-    // relative contact threshold is only 4.9 mm. Its final GJK distance bound
-    // included the capsule radius. Movement consumes these separated contacts.
-    require(contact(.099f,false,false),"NPC query must preserve separated contacts inside the original triangle AABB");
-    // Expanding the distance query also reaches this 4 mm gap, but the original
-    // triangle candidate box excluded it. The distant anchor admits broad phase.
-    require(!contact(0,true,false),"NPC proximity must retain the unexpanded triangle candidate box");
-    require(!contact(0,true,true),"rotated NPC mesh candidates must use the original mesh-local box");
+    require(!contact(.099f,false,false),"overlapping triangle bounds must not block a capsule with a 40 mm gap");
+    require(contact(.06f,false,false),"a diagonal wall must block a penetrating capsule");
+    require(!contact(0,true,false),"a 4 mm wall clearance must allow movement");
+    require(!contact(0,true,true),"rotating the wall must preserve its 4 mm clearance");
 
     CollisionWorld world;
     const std::vector<JPH::Vec3> vertices = {
@@ -76,11 +73,8 @@ namespace PhysicsContract {
     JPH::CapsuleShape capsule(.3f,.08f);
     Tempest::Vec3 normal;
     Interactive* vob = nullptr;
-    // Its true surface gap is 50.8 mm, inside the 87.93 mm distance envelope,
-    // and its triangle AABB overlaps. The old bounded GJK stopped with a 98.7 mm
-    // simplex approximation and excluded it; accepting the exact gap blocks early.
     require(!world.hasCollision(&capsule,{0,0,0},normal,vob),
-            "NPC contact eligibility must preserve the bounded query's previous simplex");
+            "an oblique triangle with 50.8 mm clearance must not block movement");
     }
 
   // Two npcs side by side: the arm of the farther one is in the way of the ray before the body of the nearer one
@@ -851,11 +845,9 @@ namespace PhysicsContract {
       }
     }
 
-  void testNpcScalarWitness() {
+  void testNpcWallApproach() {
     CollisionWorld world;
-    // This source face stopped the player one frame early in ik-sweep. The
-    // scalar witness keeps the tiny vertical direction that selects the next
-    // capsule support endpoint; the selected source geometry stays intact.
+    // Recorded ik-sweep poses approaching a slanted wall.
     const std::vector<JPH::Vec3> vertices = {
       {368.17807f,44.3249741f,-322.601501f},
       {366.899994f,45.7681885f,-329.008514f},
@@ -868,32 +860,24 @@ namespace PhysicsContract {
     JPH::CapsuleShape capsule(.231234491f,.0817193016f);
     Tempest::Vec3 normal;
     Interactive* vob = nullptr;
-    require(!world.hasCollision(&capsule,{36718.7188f,4488.04932f,-32690.3535f},normal,vob),
-            "NPC sweep frame 19 must retain the unblocked source-face pose");
-    require(world.hasCollision(&capsule,{36720.9766f,4488.3374f,-32688.2539f},normal,vob),
-            "NPC sweep frame 20 must block at the next source-face pose");
+    for(const Tempest::Vec3 pose : {Tempest::Vec3(36718.7188f,4488.04932f,-32690.3535f),
+                                    Tempest::Vec3(36720.9766f,4488.3374f,-32688.2539f),
+                                    Tempest::Vec3(36717.918f,4487.64941f,-32690.9551f),
+                                    Tempest::Vec3(36717.7148f,4488.04932f,-32691.7539f)})
+      require(!world.hasCollision(&capsule,pose,normal,vob),"a clear approach must not stop the NPC before the wall");
+    // Advance another 10 cm into the wall from the second sample.
+    require(world.hasCollision(&capsule,{36730.9766f,4488.3374f,-32688.2539f},normal,vob),
+            "the wall must block an overlapping capsule");
+    require(normal.x<-.9f,"the wall normal must oppose the NPC's approach");
     require(!world.capsuleBlockEmpty(capsule,{36600,4488,-32688},{36800,4489,-32688}),
-            "a block spanning a separated contact must retain the native query");
+            "a block spanning the wall must retain the native query");
     require(world.capsuleBlockEmpty(capsule,{36600,9000,-32688},{36800,9000,-32688}),
             "a block above the mesh must be empty");
-    // Frozen original scalar callback direction from this accepted pose.
-    requireNear(normal.x,-.976384342f,.000002f,"NPC separated contact must preserve the original conservative X direction");
-    requireNear(normal.y,-.126087219f,.000002f,"NPC separated contact must preserve the original conservative Y direction");
-    requireNear(normal.z,.175430045f,.000002f,"NPC separated contact must preserve the original conservative Z direction");
-
-    // These neighboring poses exercise the tetrahedron's BDC/ADB face weights.
-    // Changing interpolation order along with face evaluation regresses the second.
-    require(!world.hasCollision(&capsule,{36717.918f,4487.64941f,-32690.9551f},normal,vob),
-            "tetrahedron face weights must reject the original boundary pose");
-    require(world.hasCollision(&capsule,{36717.7148f,4488.04932f,-32691.7539f},normal,vob),
-            "tetrahedron face weights must preserve the neighboring accepted pose");
     }
 
   void testNpcSeparatedContactResponse() {
     CollisionWorld world;
-    // Frozen tick 80027 of ik-sweep: the same rejected downward movement touched
-    // an edge and an interior face. A tiny normal change redirected the fall,
-    // then changed the next slope heading and the later collision frame.
+    // Tick 80027 of ik-sweep, falling onto the shared edge of two sloping faces.
     const std::vector<JPH::Vec3> vertices = {
       {86.245079f,5.06495762f,118.298805f},
       {80.3646851f,5.83244085f,123.314186f},
@@ -909,22 +893,12 @@ namespace PhysicsContract {
     JPH::CapsuleShape capsule(.231234491f,.0817193016f);
     Tempest::Vec3 normal;
     Interactive* vob = nullptr;
-    require(world.hasCollision(&capsule,{8081.23877f,719.952087f,12290.1709f},normal,vob),
-            "NPC fall contact must block the frozen downward sample");
-    requireNear(normal.x,.00157767383f,.0000002f,"NPC fall contact must preserve original edge/face normal X");
-    requireNear(normal.y,.932768404f,.0000002f,"NPC fall contact must preserve original edge/face normal Y");
-    requireNear(normal.z,-.360472828f,.0000002f,"NPC fall contact must preserve original edge/face normal Z");
-
-    // Recorded gravity-controller response to this public collision normal.
-    // Test the branch's slope redirection without requiring NPC/world assets.
-    const float horizontal = std::sqrt(normal.x*normal.x+normal.z*normal.z);
-    const float complement = std::sqrt(1.f-horizontal*horizontal);
-    const auto redirected = Tempest::Vec3(complement*normal.x/horizontal,
-                                          horizontal*normal.y/complement,
-                                          complement*normal.z/horizontal)*.35966f;
-    requireNear(redirected.x,.00146827195f,.0000002f,"NPC fall response must preserve original horizontal velocity");
-    requireNear(redirected.y,.129648894f,.0000002f,"NPC fall response must preserve original vertical velocity");
-    requireNear(redirected.z,-.335476279f,.0000002f,"NPC fall response must preserve original forward velocity");
+    const Tempest::Vec3 falling(8081.23877f,719.952087f,12290.1709f);
+    require(!world.hasCollision(&capsule,falling,normal,vob),"a gap above the slope must allow the NPC to descend");
+    require(world.hasCollision(&capsule,falling-Tempest::Vec3(0,5,0),normal,vob),
+            "a further 5 cm descent must hit the slope");
+    requireNear(normal.length(),1.f,.001f,"the fall response requires a unit normal");
+    require(normal.y>.7f && normal.z<-.1f,"the slope must redirect the fall upward and downhill");
     }
 
   void testCharacterVirtualSkippedMove() {

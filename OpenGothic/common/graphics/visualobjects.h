@@ -2,6 +2,8 @@
 
 #include <iosfwd>
 
+#include "engineconstants.h"
+#include "resourcetypes.h"
 #include "drawbuckets.h"
 #include "drawclusters.h"
 #include "drawcommands.h"
@@ -16,7 +18,10 @@
 #include <unordered_set>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <span>
 
+namespace Tempest { class Painter; }
 class SceneGlobals;
 class Camera;
 class Frustrum;
@@ -61,10 +66,11 @@ class VisualObjects final {
       // Returns how far, in centimetres, it may move from `position` before a call can change its demand: the margin
       // of its exponent, or the edge of its chunk; infinity when not spatial.
       float    setTextureOwner(const Tempest::Vec3& position, bool spatial);
-      void     setTextureCategory(Resources::TextureCategory category);
+      void     setTextureCategory(ResourceTypes::TextureCategory category);
       void     setAsGhost  (bool g);
       void     setFatness  (float f);
       void     setWind     (asset::AnimationType m, float intensity);
+      void     setRootSlope(uint32_t packedSlope);
       void     setVisible  (bool visible);
       // Two vec4 entries (local position, local normal) per packed vertex.
       void     setDeformation(const std::vector<Tempest::Vec4>& vertices);
@@ -260,6 +266,7 @@ class VisualObjects final {
       uint32_t            iboOff    = 0;
       uint32_t            iboLen    = 0;
       uint32_t            animPtr   = 0;
+      uint32_t            rootSlope = 0;
       DrawBuckets::Id     bucketId;
       uint16_t            cmdId     = uint16_t(-1);
       uint16_t            impostorShadowCmd = uint16_t(-1);
@@ -271,7 +278,7 @@ class VisualObjects final {
       uint64_t            timeShift = 0;
 
       Material::AlphaFunc alpha = Material::Solid;
-      MorphAnim           morphAnim[Resources::MAX_MORPH_LAYERS];
+      MorphAnim           morphAnim[MaxMorphLayers];
       asset::AnimationType wind        = asset::AnimationType::NONE;
       float               windIntensity = 0;
       float               fatness       = 0;
@@ -298,24 +305,28 @@ class VisualObjects final {
       uint32_t            bandReserve    = 0;
       uint32_t            bandWord       = 0;
       // the level selection cache (preFrameUpdateLevels): the scene key and transform stamp of the last full
-      // selection, the deform count it was computed with and the heights the band replay takes;
+      // selection, the deform count it was computed with, the heights the band replay takes, and the squared
+      // distance interval mirror (meshlevelinterval.h); levelEntry: its place in levelEntries;
       // posStamp grows at setObjMatrix/setAsGhost
       uint32_t            posStamp       = 0;
+      uint32_t            levelEntry     = 0;
       uint64_t            lodKey         = 0;
       uint32_t            lodDeform      = 0;
       float               lodHeight      = 0;
       float               lodShadowHeight = 0;
+      float               lodLoSq        = 1.f;
+      float               lodHiSq        = 0.f;
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
       bool                retained      = false;
       bool                vsmDynamic    = false;
-      Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
+      ResourceTypes::TextureCategory textureCategory = ResourceTypes::TextureCategory::Dynamic;
       bool                textureDemand = false;
       bool                textureChunkRegistered = false;
       bool                textureChunkedLandscape = false;
       bool                textureWorldOwner = false;
-      Resources::TextureNeed textureNeed;
+      ResourceTypes::TextureNeed textureNeed;
       // Measured on screen (texeldensity.h): a static mesh's submesh in mesh space, a landscape package's material in
       // the world. textureTexel: in the world, where a static one was last placed (textureAnchor, its position).
       bool                textureMeasured = false;
@@ -465,13 +476,13 @@ class VisualObjects final {
     std::vector<ObjectEntries::Tree>  treeEntries;  // of treeIds, for treeEntriesPx
     std::vector<uint32_t>             treeMisses;   // the places in treeIds whose fade is not known to hold
     std::vector<ObjectEntries::Level> levelEntries; // of levelsIds
+    std::vector<uint32_t>             levelMisses;  // the places in levelsIds whose interval is not known to hold
     float                             treeEntriesPx = -1;
     bool                     waterIdsDirty  = true;
-    // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
+    // the level cache's scene key: grows when any non-camera input of the preFrameUpdateLevels selection changes
     uint32_t               lodSceneKey = 1;
     static constexpr uint32_t LodShadowLevels = 1u, LodFullShadows = 2u, LodVsmStats = 16u; // of LodSceneInputs::flags
     struct LodSceneInputs {
-      Tempest::Vec3 cam;
       float    py      = 0;
       int      resY    = 0;
       float    cardScale = 1;
@@ -495,7 +506,7 @@ class VisualObjects final {
       };
     std::vector<LevelPick>  levelPicks;
     LevelPick               pickObjectLevel(const Object& obj, const StaticMesh& mesh, const ObjectEntries::Level& at,
-                                            bool canImpostor) const; // for the scene inputs of lodScenePrev
+                                            const Tempest::Vec3& cam, bool canImpostor) const; // for the scene inputs of lodScenePrev
     struct ShadowProbe {
       uint32_t coarseTrees = 0, changedTrees = 0;
       uint64_t coarseMeshlets = 0, coarseTriangles = 0;
@@ -509,16 +520,18 @@ class VisualObjects final {
     static_assert(sizeof(ImpostorInstance)==80);
     std::vector<size_t>           impostorDraws;
     std::vector<ImpostorInstance> impostorInstances;
-    Tempest::StorageBuffer       impostorBuffer[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       impostorBuffer[ResourceTypes::MaxFramesInFlight];
     // Published impostor runs of the frame being recorded (prepareImpostors): one per mesh, its instance range in
     // impostorBuffer[fId], the push and the texture handles by value (ref-counted), as DrawBuckets::BucketPub
     struct ImpostorPub {
-      Tempest::Vec4      push;
+      struct Push {
+        Tempest::Vec4 centerRadius, halfExtent; // Push of impostor_common.glsl
+        }                push;
       Tempest::Texture2d tex[3];
       size_t             first = 0, count = 0;
       bool               joint = false;
       };
-    std::vector<ImpostorPub>      impostorPub[Resources::MaxFramesInFlight];
+    std::vector<ImpostorPub>      impostorPub[ResourceTypes::MaxFramesInFlight];
     std::vector<size_t>        objectsFree;
     mutable std::recursive_mutex textureSync;
     ChunkResidency*            textureResidency = nullptr;

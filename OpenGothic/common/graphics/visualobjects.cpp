@@ -63,7 +63,7 @@ bool VisualObjectsInternal::isVisBufferEligible(DrawCommands::Type type, const M
   if(!typeOk || !alphaOk || isGhost || deformCount!=0u)
     return false;
   if(mat.hair || mat.strand || mat.eye || mat.skin || mat.hasWrinkle() || mat.hasDetailNormal() ||
-     mat.sheen>0.f || mat.isStreamBed || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
+     mat.sheen>0.f || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
     return false;
   if(mat.foliage.on || mat.twoSided!=Material::TwoSided::Off)
     return VisBuffer::treeVisBufferEnabled();
@@ -103,7 +103,7 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   const auto& transform = pos==nullptr ? obj.pos : *pos;
   InstanceDesc d;
   d.setPosition(transform);
-  d.animPtr = obj.animPtr;
+  d.animPtr = obj.animPtr | obj.rootSlope;
   // strands have no fatness: the slot holds how much wider a strand is drawn (vertex_process.glsl, BK_STRAND)
   d.fatness = obj.strandMeshlets>0 ? obj.strandWider : obj.fatness*0.5f;
   // The shader reads deformPtr + vboOffset*8 for vboOffset < deformCount: an object deformed from a later packed
@@ -717,7 +717,11 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   obj.level       = {};
   obj.shadowLevel = 0;
   obj.lodKey      = 0;
+  obj.lodLoSq     = 1.f;
+  obj.lodHiSq     = 0.f;
   ++obj.posStamp; // the level cache's shadow path changed
+  if(obj.levelSub!=NoLevels && !levelsIdsDirty)
+    levelEntries[obj.levelEntry].invalidateInterval();
 
   if(bx.staticMesh!=nullptr)
     obj.bucketId = bucketsMem.alloc(mat, *bx.staticMesh); else

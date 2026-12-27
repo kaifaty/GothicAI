@@ -10,4 +10,4 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
                   const std::filesystem::path& targetGlb, const std::filesystem::path& rig = {},
                   bool enableVoxels = false, float baseVoxelSizeCm = 4.0f, float transitionErrorMult = 1.f,
                   const std::filesystem::path& voxelSource = {}, const std::filesystem::path& shootSource = {},
-                  std::string_view crownMotion = {}, float crownLevelMult = 0.f);
+                  std::string_view crownMotion = {}, float crownLevelMult = 0.f, bool orientedCrown = false);

@@ -79,32 +79,27 @@ void BaseSpaceIndex::rebuildPtrTable() const {
   tbl.valid = true;
   }
 
-void BaseSpaceIndex::clear() {
-  arr.clear();
+void BaseSpaceIndex::resetIndex() {
   index.clear();
   indexSplits.clear();
   dynamic.clear();
-  if(ptrTable) {
-    ptrTable->slots.clear();
-    ptrTable->live = 0;
-    ptrTable->tombstones = 0;
-    ptrTable->valid = false;
-    }
+  pendingStatic = 0;
   tombstones = 0;
-  dirty = false;
-  ++ver;
+  dirty = !arr.empty();
+  }
+
+void BaseSpaceIndex::clear() {
+  arr.clear();
+  ptrTable.reset();
+  invalidate();
   }
 
 void BaseSpaceIndex::invalidate() {
-  index.clear();
-  indexSplits.clear();
-  dynamic.clear();
-  tombstones = 0;
-  dirty = !arr.empty();
+  resetIndex();
   ++ver;
   }
 
-void BaseSpaceIndex::add(PlacedObject* v) {
+void BaseSpaceIndex::append(PlacedObject* v) {
   const size_t newIdx = arr.size();
   arr.push_back(v);
   if(ptrTable && ptrTable->valid && v!=nullptr && v!=ptrTombstoneKey()) {
@@ -137,12 +132,51 @@ void BaseSpaceIndex::add(PlacedObject* v) {
         }
       }
     }
-  index.clear();
-  indexSplits.clear();
-  dynamic.clear();
-  tombstones = 0;
-  dirty = true;
+  }
+
+void BaseSpaceIndex::add(PlacedObject* v) {
+  append(v);
+  invalidate();
+  }
+
+void BaseSpaceIndex::insert(PlacedObject* v) {
+  if(dirty || arr.empty()) {
+    add(v);
+    return;
+    }
+  append(v);
   ++ver;
+  insertMember(v);
+  }
+
+void BaseSpaceIndex::insertMember(PlacedObject* v) {
+  if(v->isDynamic()) {
+    dynamic.insert(dynamic.end()-pendingStatic,v);
+    return;
+    }
+  // An empty node can accept any point inside its ancestors' half-spaces.
+  // Its own split stays fixed because the two children have not moved.
+  if(tombstones>0) {
+    const auto slot = findIndexSlot(0,index.size(),0,nullptr,v->position());
+    if(slot!=size_t(-1)) {
+      index[slot] = v;
+      --tombstones;
+      return;
+      }
+    }
+  dynamic.push_back(v);
+  // Bound the extra radius checks even in a very large tree.
+  if(++pendingStatic>=64)
+    resetIndex();
+  }
+
+void BaseSpaceIndex::update(PlacedObject* v) {
+  ++ver;
+  if(dirty)
+    return;
+  removeMember(v);
+  if(!dirty)
+    insertMember(v);
   }
 
 void BaseSpaceIndex::del(PlacedObject* v) {
@@ -223,23 +257,29 @@ void BaseSpaceIndex::del(PlacedObject* v) {
     return;
 
   if(arr.empty()) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = false;
+    resetIndex();
     return;
     }
-
   if(dirty)
     return;
+  removeMember(v);
+  if(tombstones>0 && tombstones*TombstoneCompactionDivisor>=index.size())
+    resetIndex();
+  }
 
-  for(size_t i=0; i<dynamic.size(); ++i) {
-    if(dynamic[i]==v) {
-      dynamic[i] = dynamic.back();
-      dynamic.pop_back();
-      return;
+void BaseSpaceIndex::removeMember(PlacedObject* v) {
+  auto it = std::find(dynamic.begin(),dynamic.end(),v);
+  if(it!=dynamic.end()) {
+    if(it<dynamic.end()-pendingStatic) {
+      // Keep swap removal for dynamic objects. Only the bounded tail shifts.
+      auto last = dynamic.end()-pendingStatic-1;
+      *it = *last;
+      it = last;
+      } else {
+      --pendingStatic;
       }
+    dynamic.erase(it);
+    return;
     }
 
   size_t slot = findIndexSlot(0,index.size(),0,v,v->position());
@@ -252,23 +292,11 @@ void BaseSpaceIndex::del(PlacedObject* v) {
       }
     }
   if(slot==size_t(-1)) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = true;
+    resetIndex();
     return;
     }
-
   index[slot] = nullptr;
   ++tombstones;
-  if(tombstones*TombstoneCompactionDivisor>=index.size()) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = true;
-    }
   }
 
 bool BaseSpaceIndex::hasObject(const PlacedObject* v) const {
@@ -303,6 +331,12 @@ void BaseSpaceIndex::findStatic(const Tempest::Vec3& p, float R, const void* ctx
   if(dirty)
     buildIndex();
   implFind(index.data(),indexSplits.data(),index.size(),0,p,R,ctx,func);
+  const double radius = double(R)+675.0;
+  for(size_t i=dynamic.size()-pendingStatic;i<dynamic.size();++i) {
+    auto* obj = dynamic[i];
+    if(double((obj->position()-p).quadLength())<=radius*radius)
+      func(ctx,obj);
+    }
   }
 
 void BaseSpaceIndex::buildIndex() {
@@ -310,6 +344,7 @@ void BaseSpaceIndex::buildIndex() {
     ++buildProbe->rebuilds;
   dynamic.clear();
   std::vector<BuildEntry> entries;
+  pendingStatic = 0;
   for(size_t i=0; i<arr.size(); ++i) {
     PlacedObject* const v = arr[i];
     if(v->isDynamic()) {
@@ -423,9 +458,7 @@ size_t BaseSpaceIndex::findIndexSlot(size_t lo, size_t cnt, uint8_t depth,
     return size_t(-1);
 
   const uint8_t axis = uint8_t(depth%3u);
-  const float splitCoord = (index[idx]!=nullptr)
-                           ? axisCoord(index[idx]->position(),axis)
-                           : indexSplits[idx];
+  const float splitCoord = indexSplits[idx];
   const float targetCoord = axisCoord(targetPos,axis);
   const uint8_t nextDepth = uint8_t(axis+1u);
 
@@ -463,7 +496,7 @@ void BaseSpaceIndex::implFind(PlacedObject** v, const float* splits, size_t cnt,
     const Tempest::Vec3 pos = obj->position();
     if(double((pos-p).quadLength())<=qR*qR)
       func(ctx,obj);
-    splitPos = axisCoord(pos,depth);
+    splitPos = splits!=nullptr ? splits[mid] : axisCoord(pos,depth);
     } else {
     if(splits==nullptr)
       return;

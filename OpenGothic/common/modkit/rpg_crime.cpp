@@ -1,6 +1,7 @@
 #include "rpg_crime.h"
 
 #include "game/rpgvocabulary.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "world/objects/npc.h"

@@ -1,0 +1,40 @@
+#ifndef WATER_SURFACE_GLSL
+#define WATER_SURFACE_GLSL
+
+// The surface of the solver's water (graphics/watersolver.h): what its passes and its readers share.
+// surfaceMap: height and the map's height (cm, NoWater where there is none), the waves' amplitude (cm), depth (m).
+
+const int   SurfaceGrid   = 512;
+const float SurfaceCellCm = 25.0;
+const float NoWater       = -1e6;
+const float SurfaceWaterY = -1e5; // heights below are NoWater
+
+const int   TileCells = 16;
+const int   TileCount = 31;
+const int   EdgeCells = 8;
+
+// A tile has a vertex per cell, per two or per four. Between these distances from the camera along x or z (m) a grid
+// turns into the next one, and a tile that starts beyond the second has it. So both sides of a border between two
+// densities have the same edge. A tile with a fall does not turn, only its edges bend to neighbours of another kind.
+const int   Densities = 3;
+const vec2  TwoM      = vec2(3.0, 5.0);
+const vec2  FourM     = vec2(9.5, 12.0);
+const uint  TileFall  = 1u<<16; // after the tile's x and z in 8 bits each
+const int   TileEdge  = 17;     // bits of the edges at -x, +x, -z, +z that have to meet such a neighbour
+
+// What is known of 8x8 cells lies in a buffer by address.
+int groupAt(ivec2 cell) {
+  const ivec2 g = (cell & (SurfaceGrid-1))/8;
+  return g.y*(SurfaceGrid/8) + g.x;
+  }
+const uint WetSteps = 4u; // a group stays in work this long after its last water, until both copies of its state are still
+
+ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
+
+// The current of a river that nothing else is known about, from its slope (m/s).
+vec2 riverCurrentOfSlope(vec2 slope) {
+  const float s = length(slope);
+  return s>0.003 ? -slope/s*min(14.0*sqrt(s), 3.0)*smoothstep(0.003, 0.01, s) : vec2(0.0);
+  }
+
+#endif

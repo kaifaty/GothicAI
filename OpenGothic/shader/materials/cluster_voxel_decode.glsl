@@ -15,7 +15,7 @@ struct VoxelClusterHeader {
   uint brickCount;
   uint brickWordOff;
   uint attrWordOff;
-  bool surface;
+  uint surfaceWords; // 0: two materials per word, 1: sphere, 2: sphere plus needle axis
   };
 
 struct VoxelBrick {
@@ -94,7 +94,7 @@ VoxelClusterHeader pagedPullVoxelCluster(const uint meshletId) {
   hdr.brickCount   = (matCounts >> 16u) & 0xFFu;
   hdr.brickWordOff = pageBaseWord + (dataOffsets & 0xFFFFu);
   hdr.attrWordOff  = pageBaseWord + ((dataOffsets >> 16u) & 0xFFFFu);
-  hdr.surface      = (matCounts >> 24u)==2u;
+  hdr.surfaceWords = (matCounts >> 24u)>=2u ? (matCounts >> 24u)-1u : 0u;
   return hdr;
   }
 
@@ -122,6 +122,13 @@ VoxelBrick pagedPullVoxelBrick(const VoxelClusterHeader hdr, const uint brickIdx
   return b;
   }
 
+// The cluster pool is capped at 2 GiB. Tag word addresses in transit so
+// projected bricks and shadow varyings can carry the stride without growing.
+const uint VOXEL_AXIS_TAG = 0x80000000u;
+uint voxelSurfaceAddress(uint address, uint words) {
+  return words==0u ? 0u : (words==2u ? address | VOXEL_AXIS_TAG : address);
+  }
+
 // The source-area centroid and projected radius describe the occupied
 // part of this cell. Clip to the current DDA segment so neighbouring
 // cells and different motion groups keep independent ownership.
@@ -129,10 +136,23 @@ bool voxelSurfaceHit(uint start, uvec2 mask, uint bit, ivec3 cell,
                      vec3 origin, vec3 dir, float exitT, inout float t) {
   if(start==0u)
     return true;
-  const uint code = clusterPageWords[start+voxelRank(mask,bit)] >> 16u;
+  const bool oriented = (start & VOXEL_AXIS_TAG)!=0u;
+  const uint addr = (start & ~VOXEL_AXIS_TAG) + (voxelRank(mask,bit) << uint(oriented));
+  const uint code = clusterPageWords[addr] >> 16u;
   const vec3 center = (vec3((uvec3(code)>>uvec3(0,4,8))&15u)+0.5)*(1.0/16.0);
-  const float radius = float((code>>12u)+1u)*(1.0/24.0);
-  const vec3 q = center - ((origin+dir*t)-vec3(cell));
+  float radius = float((code>>12u)+1u)*(1.0/24.0);
+  vec3 q = center - ((origin+dir*t)-vec3(cell));
+  if(oriented) {
+    const uint axisCode = clusterPageWords[addr+1u];
+    if(axisCode!=0u) {
+      // Map the ellipsoid (2r, r/2, r/2) to a sphere of radius r/2.
+      // Transform both vectors so t remains in the original cell segment.
+      const vec3 axis = i_octahedral_32(axisCode);
+      q -= axis*(0.75*dot(axis,q));
+      dir -= axis*(0.75*dot(axis,dir));
+      radius *= 0.5;
+      }
+    }
   const float inv = 1.0/dot(dir,dir);
   const float h = dot(q,dir)*inv;
   const vec3 radial = q-dir*h;
@@ -156,8 +176,8 @@ void pagedPullVoxelAttr(const VoxelClusterHeader hdr, const VoxelBrick b, const 
     return;
     }
   const uint idx   = b.attrStart + voxelRank(b.occMask, vIdx);
-  const uint word  = clusterPageWords[hdr.attrWordOff + (hdr.surface ? idx : (idx >> 1u))];
-  const uint shift = !hdr.surface && (idx & 1u) != 0u ? 16u : 0u;
+  const uint word  = clusterPageWords[hdr.attrWordOff + (hdr.surfaceWords!=0u ? idx*hdr.surfaceWords : (idx >> 1u))];
+  const uint shift = hdr.surfaceWords==0u && (idx & 1u) != 0u ? 16u : 0u;
   const uint attr  = (word >> shift) & 0xFFFFu;
 
   localNrm = voxelDecodeOctNormal4x2(attr & 0xFFu);

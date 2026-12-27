@@ -12,6 +12,7 @@
 #include <iterator>
 #include <mutex>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -51,6 +52,10 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     owner->updateRtAs(id);
     ++obj.posStamp; // the level cache's selection inputs moved
+    obj.lodLoSq = 1.f;
+    obj.lodHiSq = 0.f;
+    if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+      owner->levelEntries[obj.levelEntry].invalidateInterval();
     if(obj.type==DrawCommands::Static) {
       if(obj.posStamp==1u) {
         owner->bumpVsmStaticRev();
@@ -92,6 +97,22 @@ void VisualObjects::Item::setFatness(float f) {
     owner->objects[id].fatness = f;
     owner->updateInstance(id);
     }
+  }
+
+void VisualObjects::Item::setRootSlope(uint32_t packedSlope) {
+  if(owner==nullptr)
+    return;
+  auto& obj = owner->objects[id];
+  const auto* mesh = obj.bucketId->staticMesh;
+  if(obj.type!=DrawCommands::Static || !mesh || mesh->pagedAsset || mesh->impostor.px>0.f ||
+     mesh->treeBough || !FoliageTree::isTree(obj.bucketId->mat.foliage))
+    throw std::invalid_argument("root_slope requires a static tree without paged geometry, boughs or impostors");
+  // Static trees without impostor blending have the low 30 animation bits free.
+  // Reserve bit 29 and two biased 12-bit gradients. Keep the canopy normal bit.
+  obj.rootSlope = 0x20000000u | packedSlope;
+  owner->clustersMem[obj.clusterId].r += 250.f;
+  owner->clustersMem.markClusters(obj.clusterId);
+  owner->updateInstance(id);
   }
 
 void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {
@@ -217,6 +238,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     obj.objDeform = InstanceStorage::Id();
     obj.deformCount = 0;
     obj.deformFirst = 0;
+    obj.lodKey  = 0;
+    obj.lodLoSq = 1.f;
+    obj.lodHiSq = 0.f;
+    if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+      owner->levelEntries[obj.levelEntry].invalidateInterval();
     if(auto mesh=obj.bucketId->staticMesh) {
       const float dispGrow = std::max(Displacement::enabled() ? obj.bucketId->mat.displacement.maxAbsCm() : 0.f,
                                       obj.bucketId->mat.maxWaterDisplacementCm());
@@ -236,6 +262,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     owner->updateInstance(id);
     return;
     }
+  obj.lodKey  = 0;
+  obj.lodLoSq = 1.f;
+  obj.lodHiSq = 0.f;
+  if(obj.levelSub!=NoLevels && !owner->levelsIdsDirty)
+    owner->levelEntries[obj.levelEntry].invalidateInterval();
   if(obj.pagedInstanceId!=uint32_t(-1))
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, false);
   const auto size = size_t(count)*2*sizeof(Tempest::Vec4);

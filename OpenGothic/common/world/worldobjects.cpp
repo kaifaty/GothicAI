@@ -1,3 +1,4 @@
+#include "game/worldstatestorage.h"
 #include "worldobjects.h"
 
 #include "world/bullet.h"
@@ -138,6 +139,16 @@ WorldObjects::~WorldObjects() {
   }
 
 void WorldObjects::load(Serialize &fin) {
+  // The item array and interactive indices describe the complete loaded tree.
+  // Never restore a two-region array into a single region or vice versa.
+  if(fin.setEntry("worlds/",fin.worldName(),"/regional-vobs")!=hasNeighbourObjects)
+    throw std::runtime_error("Saved object layout does not match the loaded regions");
+  if(hasNeighbourObjects) {
+    uint8_t layout=0;
+    fin.read(layout);
+    if(layout!=owner.regionalSave().layout())
+      throw std::runtime_error("Regional save requires the same navigation, NPC and story layout");
+    }
   bullets.clear();
   statusEffects.clear();
   simScheduler.clear();
@@ -258,11 +269,19 @@ void WorldObjects::load(Serialize &fin) {
   mobStateIndex.invalidate();
   interactions.invalidate();
 
+  routines.clear();
+  const auto loadRoutines=[&](bool neighbour) {
+    fin.read(sz);
+    for(uint32_t j=0;j<sz;++j) {
+      auto& routine=routines.emplace_back();
+      routine.neighbour=neighbour;
+      routine.load(fin);
+      }
+    };
   fin.setEntry("worlds/",fin.worldName(),"/routines");
-  fin.read(sz);
-  routines.resize(sz);
-  for(auto& i:routines)
-    i.load(fin);
+  loadRoutines(false);
+  if(hasNeighbourObjects && fin.setEntry("worlds/",fin.worldName(),"/regional-routines"))
+    loadRoutines(true);
   mobRoutinesDirty = true;
 
   for(auto& i:interactiveObj)
@@ -290,6 +309,10 @@ void WorldObjects::load(Serialize &fin) {
 void WorldObjects::save(Serialize &fout) {
   SaveMobsiIndexScope saveMobsiIndex(*this);
   SaveItemRecordIndexScope saveItemRecordIndex(*this);
+  if(hasNeighbourObjects) {
+    fout.setEntry("worlds/",fout.worldName(),"/regional-vobs");
+    fout.write(owner.regionalSave().layout());
+    }
   saveFarFights(fout);
   if(owner.npcPhysicsStreaming() && !bullets.empty()) {
     fout.setEntry("worlds/",fout.worldName(),"/projectiles");
@@ -321,10 +344,19 @@ void WorldObjects::save(Serialize &fout) {
   scene->save(fout);
   owner.components().saveSession(fout);
 
+  // Keep the original routine format and give each region its own entry.
+  const auto saveRoutines=[&](bool neighbour) {
+    const auto belongs=[&](const MobStates& r) { return r.neighbour==neighbour; };
+    fout.write(uint32_t(std::count_if(routines.begin(),routines.end(),belongs)));
+    for(auto& i:routines)
+      if(belongs(i)) i.save(fout);
+    };
   fout.setEntry("worlds/",fout.worldName(),"/routines");
-  fout.write(uint32_t(routines.size()));
-  for(auto& i:routines)
-    i.save(fout);
+  saveRoutines(false);
+  if(hasNeighbourObjects) {
+    fout.setEntry("worlds/",fout.worldName(),"/regional-routines");
+    saveRoutines(true);
+    }
 
   saveEntityIds(fout);
   saveActorComponents(fout);
@@ -532,7 +564,7 @@ void WorldObjects::registerInteractiveEntity(Interactive& obj) {
     owner.observeEntityId(obj.entityId());
   mobsiByEntityId[obj.entityId().raw] = &obj;
   if(obj.logic && (obj.isDoor() || obj.logic->interaction->type==WorldEntities::Interaction::Switch))
-    owner.components().bindInteraction(obj.vobNameStr(),obj.entityId());
+    owner.components().bindInteraction(owner.regionalTarget(obj.vobNameStr(),obj.fromNeighbour()),obj.entityId());
   }
 
 void WorldObjects::registerItemEntity(Item& item) {
@@ -837,6 +869,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     }
 
   auto& npc = *npcArr[idx];
+  if(owner.player()==ptr && owner.transfer.phase!=World::Transfer::Idle)
+    return nullptr;
   if(auto* district=owner.residentDistrict())
     district->forget(npc);
   npc.wakeSociety();
@@ -901,6 +935,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
     else if(npc.simTier()==NpcSimTier::Simplified && simTiers.simplified>0)
       --simTiers.simplified;
     }
+  owner.forgetPlayer(npc);
   npc.inNpcArr = false;
   removeNpcRagdollPrepare(npc);
   npc.syncWorldItemRefTracking();
@@ -1158,6 +1193,8 @@ bool WorldObjects::triggerOnStart(bool firstTime) {
   TriggerEvent evt("","",firstTime ? TriggerEvent::T_StartupFirstTime : TriggerEvent::T_Startup);
   for(auto& i:triggers) {
     if(auto ts = dynamic_cast<TriggerWorldStart*>(i)) {
+      if(ts->fromNeighbour()!=owner.inNeighbour())
+        continue;
       ts->processEvent(evt);
       ret = true;
       }
@@ -1370,11 +1407,11 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
-  it->inWorldItems = true;
   invalidateSaveItemRecordIndex();
   it->setPosition(pos.x,pos.y,pos.z);
   it->setDirection(dir.x,dir.y,dir.z);
-  items.add(it);
+  it->inWorldItems = true;
+  items.insert(it);
   trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
 
@@ -1400,10 +1437,10 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   assert(itemArr.size() < size_t(uint32_t(-1)));
   itemArr.emplace_back(std::move(ptr));
   it->itemArrIdx = uint32_t(itemArr.size()-1);
-  it->inWorldItems = true;
   invalidateSaveItemRecordIndex();
   it->setObjMatrix(pos);
-  items.add(it);
+  it->inWorldItems = true;
+  items.insert(it);
   if(!it->isDynamic())
     trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
@@ -1513,6 +1550,11 @@ void WorldObjects::emitPhysicsNoise(const PhysicsNoise& noise) {
     }
   }
 
+void WorldObjects::updateItemIndex(Item& item) {
+  if(item.inWorldItems)
+    items.update(&item);
+  }
+
 void WorldObjects::resetPositionToTA() {
   invalidateNpcOrder();
   for(auto& r:routines)
@@ -1555,7 +1597,12 @@ void WorldObjects::resetPositionToTA() {
       const auto symbol=owner.rules().symbolName(n.instanceSymbol());
       return symbol.empty() ? std::to_string(n.instanceSymbol()) : std::string(symbol);
       });
-    if(keepBodies && n.isDead() && !n.isPlayer()) {
+    // A dead player's body still belongs to the controller until release.
+    if(n.isPlayer() && n.isDead()) {
+      ++i;
+      continue;
+      }
+    if(keepBodies && n.isDead()) {
       owner.rules().startupFloorBeforeKeep(n);
       ++i;
       continue;
@@ -1570,6 +1617,7 @@ void WorldObjects::resetPositionToTA() {
         }
       ++i;
       } else {
+      owner.forgetPlayer(n);
       npcArr[i]->inNpcArr = false;
       npcArr[i]->nativePoseSlot = uint32_t(-1);
       removeNpcRagdollPrepare(*npcArr[i]);
@@ -1605,16 +1653,15 @@ void WorldObjects::resetPositionToTA() {
       for(auto& r:routines) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(i->schemeName()==r.scheme)
+        if(i->fromNeighbour()==r.neighbour && i->schemeName()==r.scheme)
           state = r.curState;
         }
       i->resetPositionToTA(state);
       }
     } else {
     struct RoutineSlot final {
-      const std::string* key   = nullptr;
-      size_t             hash  = 0;
-      int32_t            state = -1;
+      const MobStates* routine = nullptr;
+      size_t           hash    = 0;
       };
     const size_t rCount = routines.size();
     size_t cap = 16;
@@ -1631,29 +1678,23 @@ void WorldObjects::resetPositionToTA() {
     for(const auto& r : routines) {
       const size_t h = std::hash<std::string_view>{}(r.scheme);
       size_t idx = h & mask;
-      while(slots[idx].key != nullptr) {
-        if(slots[idx].hash == h && *slots[idx].key == r.scheme) {
-          slots[idx].state = r.curState;
+      while(slots[idx].routine != nullptr) {
+        if(slots[idx].hash == h && slots[idx].routine->neighbour == r.neighbour && slots[idx].routine->scheme == r.scheme)
           break;
-          }
         idx = (idx + 1) & mask;
         }
-      if(slots[idx].key == nullptr) {
-        slots[idx].key   = &r.scheme;
-        slots[idx].hash  = h;
-        slots[idx].state = r.curState;
-        }
+      slots[idx] = {&r,h};
       }
     for(auto& i:interactiveObj) {
       const std::string_view sc = i->schemeName();
       const size_t h = std::hash<std::string_view>{}(sc);
       size_t idx = h & mask;
       int32_t state = -1;
-      while(slots[idx].key != nullptr) {
+      while(slots[idx].routine != nullptr) {
         if(mobStateProbe != nullptr)
           ++mobStateProbe->resetRoutineComparisons;
-        if(slots[idx].hash == h && *slots[idx].key == sc) {
-          state = slots[idx].state;
+        if(slots[idx].hash == h && slots[idx].routine->neighbour == i->fromNeighbour() && slots[idx].routine->scheme == sc) {
+          state = slots[idx].routine->curState;
           break;
           }
         idx = (idx + 1) & mask;

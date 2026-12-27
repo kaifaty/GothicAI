@@ -174,7 +174,6 @@ class Material final {
     DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
     uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
     Waterfalls::Kind          waterfallKind    = Waterfalls::Kind::None;
-    bool                      isStreamBed      = false; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): BK2_STREAM_BED
     uint8_t                   aquaticFlora     = 0;     // AquaticFlora::Class packed in Bucket::extraFlags (bits 1..3)
     float                     envMapping       = 0;
 

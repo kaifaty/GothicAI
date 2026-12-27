@@ -147,16 +147,23 @@ void dispEvalGridAttr(const uvec2 ij, const uint N,
                       out vec3 outPos, out vec3 outNorm, out vec3 outSmooth, out vec2 outUv) {
   const uint i = ij.x;
   const uint j = ij.y;
+  // Snapped endpoints keep the exact smooth normal used by whole (N=1) meshlets.
   if(j == 0u) {
     const uint k = (i == 0u) ? 0u : ((i == N) ? e01 : ((2u * i * e01 + N) / (2u * N)));
     dispEvalEdgeCanon(p0, p1, n0, n1, sn0, sn1, uv0, uv1, k, e01, outPos, outNorm, outSmooth, outUv);
+    if(k == 0u || k == e01)
+      return;
     } else if(i == 0u) {
     // e20 runs v2->v0 CCW, so round-half-down along v0->v2 equals round-half-up along v2->v0.
     const uint k = (j == N) ? e20 : ((2u * j * e20 + N - 1u) / (2u * N));
     dispEvalEdgeCanon(p0, p2, n0, n2, sn0, sn2, uv0, uv2, k, e20, outPos, outNorm, outSmooth, outUv);
+    if(k == 0u || k == e20)
+      return;
     } else if(i + j == N) {
     const uint k = (2u * j * e12 + N) / (2u * N);
     dispEvalEdgeCanon(p1, p2, n1, n2, sn1, sn2, uv1, uv2, k, e12, outPos, outNorm, outSmooth, outUv);
+    if(k == 0u || k == e12)
+      return;
     } else {
     const float invN = 1.0 / float(N);
     const float b1   = float(i) * invN;
@@ -182,9 +189,29 @@ vec2 dispTexAnim(const Bucket b, const uint tickCount32) {
   }
 
 #if defined(DISP_HAS_HEIGHT_SAMPLER)
+mat3x2 dispPlanes(const vec3 p) {
+  return mat3x2(vec2(p.z, -p.y), p.xz, vec2(p.x, -p.y));
+  }
+
+vec3 dispWeights(const vec3 n) {
+  const vec3 w = n*n*n*n;
+  return w / max(w.x + w.y + w.z, 1e-8);
+  }
+
+// DXT5nm axes grow in the same fixed world directions as dispPlanes, even
+// on a negative face. Project the slope onto the surface before blending.
+vec3 dispPlaneNormal(const int axis, const vec3 n, const vec4 tex) {
+  const vec2 xy = tex.ag * 2.0 - 1.0;
+  const vec3 slope = axis == 0 ? vec3(0, -xy.y, xy.x) :
+                     axis == 1 ? vec3(xy.x, 0, xy.y) : vec3(xy.x, -xy.y, 0);
+  const float z = sqrt(max(0.0, 1.0 - dot(xy, xy)));
+  const vec3 mapped = slope + n * (z - dot(n, slope));
+  return dot(mapped, mapped) > 1e-12 ? normalize(mapped) : n;
+  }
+
 // Evaluates signed displacement offset in cm at a world vertex using a vertex-only distance LOD
 // so every shared corner/edge across adjacent triangles, clusters, and chunks samples identical height.
-float dispSampleOffsetCm(const vec3 worldPos, const vec2 rawUv, const vec2 texAnim,
+float dispSampleOffsetCm(const vec3 worldPos, const vec3 smoothN, const vec2 rawUv, const vec2 texAnim,
                          const uint bId, const Bucket b, const float screenH) {
   const float distCm = length(worldPos - scene.camPos);
   const float fadeW  = dispFadeWeight(distCm, b.dispFadePacked);
@@ -195,11 +222,22 @@ float dispSampleOffsetCm(const vec3 worldPos, const vec2 rawUv, const vec2 texAn
   nonuniformEXT uint hTex = hTexIdx;
   const ivec2 hSz = textureSize(textureOrm[hTex], 0);
   const float worldPerPx = (2.0 * max(distCm, 10.0)) / max(abs(scene.project[1][1]) * screenH, 1.0);
-  const float texDensity = float(max(hSz.x, hSz.y)) * 0.005 * max(b.uvScale, 0.25);
+  const bool projected = (b.flags & BK_PROJECTION) != 0u;
+  const float repeatsPerCm = projected ? b.uvScale : 0.005 * max(b.uvScale, 0.25);
+  const float texDensity = float(max(hSz.x, hSz.y)) * repeatsPerCm;
   const float hLod = clamp(log2(max(worldPerPx * texDensity, 1.0)), 0.0, 6.0);
 
-  const vec2 texUv = (rawUv + texAnim) * b.uvScale;
-  const vec4 s = textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), texUv, hLod);
+  vec4 s;
+  if(projected) {
+    const mat3x2 uv = dispPlanes(worldPos * b.uvScale);
+    const vec3 w = dispWeights(smoothN);
+    s = textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[0], hLod) * w.x
+      + textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[1], hLod) * w.y
+      + textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), uv[2], hLod) * w.z;
+    } else {
+    const vec2 texUv = (rawUv + texAnim) * b.uvScale;
+    s = textureLod(sampler2D(textureOrm[hTex], DISP_HEIGHT_SAMPLER), texUv, hLod);
+    }
   const float h = ((b.extraFlags & (BK2_DISPLACEMENT_AO | BK2_DISPLACEMENT_TEX)) != 0u) ? s.r : s.a;
   const float center = float(b.dispParams & 0xFFFFu) * (1.0 / 65535.0);
   return (h - center) * b.dispScaleCm * fadeW;

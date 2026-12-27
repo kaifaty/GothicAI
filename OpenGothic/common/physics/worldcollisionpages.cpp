@@ -48,6 +48,10 @@ Coverage cellsOf(const asset::Aabb& box) {
   return {cellOf(box.min.x,box.min.z),cellOf(box.max.x,box.max.z)};
   }
 
+Point translated(Point p,Point delta) {
+  return {p.x+delta.x,p.y+delta.y,p.z+delta.z};
+  }
+
 void writePoint(wcb::Writer& w,Point p) {
   w.f32(p.x);
   w.f32(p.y);
@@ -350,6 +354,38 @@ CollisionPages CollisionPages::openFile(const fs::path& path,const CookedSet& se
   return out;
   }
 
+void CollisionPages::attach(CollisionPages other,Point delta) {
+  check(!entries.empty() && !other.entries.empty() && secondary.file.empty() && other.secondary.file.empty(),
+        "expected two single-region catalogues");
+  check(std::isfinite(delta.x) && std::isfinite(delta.y) && std::isfinite(delta.z),"invalid translation");
+  check(other.entries.size()<=UINT32_MAX-entries.size() && other.materials.size()<=UINT32_MAX-materials.size() &&
+        other.vertexCount<=UINT32_MAX-vertexCount && other.triangleCount<=UINT32_MAX-triangleCount,
+        "combined ID space exhausted");
+  secondary={std::move(other.file),delta,uint32_t(entries.size()),vertexCount,triangleCount,uint32_t(materials.size())};
+  // Use translated geometry bounds. A triangle can span several ownership cells.
+  for(auto block:other.entries) {
+    block.bounds={translated(block.bounds.min,delta),translated(block.bounds.max,delta)};
+    const auto [lo,hi]=cellsOf(block.bounds);
+    const int64_t width=int64_t(hi.first)-lo.first+1,depth=int64_t(hi.second)-lo.second+1;
+    check(width<=262144/depth,"translated block spans too many cells");
+    for(int64_t x=lo.first;x<=hi.first;++x)
+      for(int64_t z=lo.second;z<=hi.second;++z)
+        coverage[{int32_t(x),int32_t(z)}].push_back(uint32_t(entries.size()));
+    extend(worldBounds,block.bounds.min);
+    extend(worldBounds,block.bounds.max);
+    entries.push_back(block);
+    }
+  materials.insert(materials.end(),other.materials.begin(),other.materials.end());
+  vertexCount+=other.vertexCount;
+  triangleCount+=other.triangleCount;
+  metadataBytes+=other.metadataBytes;
+  wcb::Writer key;
+  key.out.insert(key.out.end(),catalogueHash.begin(),catalogueHash.end());
+  key.out.insert(key.out.end(),other.catalogueHash.begin(),other.catalogueHash.end());
+  writePoint(key,delta);
+  catalogueHash=sha256Bytes(key.out);
+  }
+
 std::vector<uint32_t> CollisionPages::select(ChunkId lo,ChunkId hi) const {
   std::vector<uint32_t> ids;
   for(auto it=coverage.lower_bound({lo.x,lo.z});it!=coverage.end() && it->first.first<=hi.x;++it)
@@ -388,15 +424,25 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
     return result;
   // A separate handle per request keeps worker seeks independent. A replacement
   // after open() must still match each digest in the caller's pinned catalogue.
-  std::ifstream input(file,std::ios::binary);
-  if(!input)
-    throw std::ios_base::failure("collision pages: cannot reopen file");
+  std::ifstream input;
   std::unordered_map<uint32_t,uint32_t> local;
   std::vector<Face> faces;
   uint32_t previous=0;
   for(const auto id:selection) {
     check(id<entries.size() && (result.bytesRead==0 || previous<id),"invalid block selection");
+    const bool foreign=id>=secondary.firstBlock;
+    if(!input.is_open() || (foreign && previous<secondary.firstBlock)) {
+      input=std::ifstream(foreign ? secondary.file : file,std::ios::binary);
+      if(!input)
+        throw std::ios_base::failure("collision pages: cannot reopen file");
+      }
     previous=id;
+    const auto vertexBase=foreign ? secondary.firstVertex : 0u;
+    const auto faceBase=foreign ? secondary.firstFace : 0u;
+    const auto materialBase=foreign ? secondary.firstMaterial : 0u;
+    const auto vertices=foreign ? vertexCount-vertexBase : std::min(vertexCount,secondary.firstVertex);
+    const auto triangles=foreign ? triangleCount-faceBase : std::min(triangleCount,secondary.firstFace);
+    const auto materialCount=foreign ? materials.size()-materialBase : std::min(materials.size(),size_t(secondary.firstMaterial));
     const auto& block=entries[id];
     const auto data=readAt(input,block.offset,block.bytes);
     result.bytesRead+=data.size();
@@ -404,7 +450,7 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
       throw std::runtime_error("collision pages: checksum mismatch at block "+std::to_string(id));
     Cursor in{data};
     const auto nv=in.u32(),nt=in.u32();
-    check(nv>0 && nv<=vertexCount && nt<=triangleCount &&
+    check(nv>0 && nv<=vertices && nt<=triangles &&
           uint64_t(nv)*VertexBytes+uint64_t(nt)*TriangleBytes==in.bytes.size(),"invalid block counts");
     if(selection.size()==1) {
       // The window retains many single blocks. Keep their source ID arrays
@@ -417,8 +463,11 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
     std::vector<uint32_t> source(nv);
     for(auto& v:source) {
       v=in.u32();
-      const auto p=in.point();
-      check(v<vertexCount,"invalid source vertex");
+      auto p=in.point();
+      check(v<vertices,"invalid source vertex");
+      v+=vertexBase;
+      if(foreign)
+        p=translated(p,secondary.shift);
       const auto [it,inserted]=local.emplace(v,uint32_t(result.vertices.size()));
       if(inserted) {
         result.vertices.push_back(v);
@@ -430,14 +479,16 @@ CollisionPages::Region CollisionPages::decode(std::span<const uint32_t> selectio
     for(uint32_t i=0;i<nt;++i) {
       auto& face=faces.emplace_back();
       face.source=in.u32();
-      check(face.source<triangleCount,"invalid source face");
+      check(face.source<triangles,"invalid source face");
+      face.source+=faceBase;
       for(auto& v:face.vertex) {
         const auto index=in.u32();
         check(index<nv,"invalid local vertex");
         v=source[index];
         }
       face.material=in.u32();
-      check(face.material<materials.size(),"invalid face material");
+      check(face.material<materialCount,"invalid face material");
+      face.material+=materialBase;
       }
     }
   // Recover the source order before PK_Physic groups materials and resolves

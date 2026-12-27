@@ -40,6 +40,10 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     void* first=nullptr;
     void* geometry=nullptr;
     void* passes=nullptr;
+    void* compute=nullptr;
+    void* async=nullptr;
+    void* worker=nullptr;
+    void* previous=nullptr;
     for(size_t i=0;i<attempts;++i) {
       FrameProfile::Attempt attempt(uint8_t(i%3));
       FrameProfile::sample("segment-"+std::to_string(i/4096),i);
@@ -50,27 +54,42 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
       attempt.outcome(FrameProfile::Outcome::Submitted);
       if(i==1) {
         // Submit the previous frame on its adopted recording context.
-        FrameProfile::adoptContext(first);
+        FrameProfile::adoptContext(previous);
         auto* delayed=FrameProfile::gpuSubmitted();
-        require(delayed==first && delayed==FrameProfile::gpuPassesSubmitted(),"GPU span and passes split across attempts");
+        auto* delayedPasses=FrameProfile::gpuPassesSubmitted();
+        require(delayed==first && delayed==delayedPasses,"GPU span and passes split across attempts");
+        FrameProfile::gpuPassesCompleted(delayedPasses,{});
         FrameProfile::gpuCompletedNs(delayed,11,true);
         FrameProfile::dropContext();
         }
       auto* record=FrameProfile::gpuSubmitted();
       require((record!=nullptr)==(i<expectedRows),"attempt capacity mismatch");
       if(i==0) {
+        previous=FrameProfile::captureContext();
         first=record;
         geometry=FrameProfile::geometrySubmitted();
         passes=FrameProfile::gpuPassesSubmitted();
-        FrameProfile::asyncSubmitted(record);
+        compute=FrameProfile::gpuPassesSubmitted();
+        async=passes;
+        FrameProfile::asyncSubmitted(record,async);
         FrameProfile::asyncSubmitted(record);
         }
-      else
+      else {
+        if(i==1 || i==2)
+          FrameProfile::asyncSubmitted(record);
+        if(i==2)
+          FrameProfile::asyncCompletedNs(record,0,false); // the queue has no timestamps
         FrameProfile::gpuCompletedNs(record,100+i,true);
-      if(i==1 || i==2)
-        FrameProfile::asyncSubmitted(record);
-      if(i==2)
-        FrameProfile::asyncCompletedNs(record,0,false); // the queue has no timestamps
+        if(i==1)
+          worker=FrameProfile::captureContext();
+        if(i==2)
+          FrameProfile::gpuPassesCompleted(FrameProfile::gpuPassesSubmitted(),{{"compute","early",42,0,0,0,1,true,true,15}});
+        if(i==8192) {
+          FrameProfile::adoptContext(worker);
+          FrameProfile::add(FrameProfile::Amount::DrawCalls,7);
+          FrameProfile::dropContext();
+          }
+        }
       }
     // Complete the first chunk's work only after all subsequent chunks exist.
     FrameProfile::asyncCompletedNs(first,40,true);
@@ -78,8 +97,8 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     FrameProfile::gpuCompletedNs(first,123456789,true);
     FrameProfile::geometryCompleted(geometry,42,true);
     FrameProfile::gpuPassesCompleted(passes,{{"render","first chunk",987,0,0,1,0,true}});
-    FrameProfile::gpuPassesCompleted(passes,{{"compute","first chunk",12,3,4,0,2,true}});
-    FrameProfile::gpuPassesCompleted(passes,{{"compute","GI",40,0,0,0,1,true,true,500},{"compute","SSAO",0,0,0,0,1,false,true}});
+    FrameProfile::gpuPassesCompleted(compute,{{"compute","first chunk",12,3,4,0,2,true}});
+    FrameProfile::gpuPassesCompleted(async,{{"compute","GI",40,0,0,0,1,true,true,500},{"compute","SSAO",0,0,0,0,1,false,true}});
     FrameProfile::flush();
     require(!FrameProfile::enabled(),"profiler must be closed after flush");
     // Shutdown callbacks must retain valid records even after output is closed.
@@ -113,7 +132,7 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
       require(cells[3]=="segment-"+std::to_string(rows/4096),"wrong segment across chunk boundary");
       require(number(8)==unsigned(FrameProfile::Outcome::Submitted),"wrong attempt outcome");
       require(number(10)==overflow,"wrong overflow count");
-      require(number(tick)==1 && number(draws)==rows,"scope recorded in wrong attempt");
+      require(number(tick)==1 && number(draws)==rows+(rows==1 ? 7u : 0u),"scope recorded in wrong attempt");
       require(number(5)<=number(firstTick) && number(lastTick)<=number(7) &&
               number(lastTick)-number(firstTick)==number(tickNs),"incorrect absolute scope times");
       require(number(firstUi)==0 && number(lastUi)==0,"unused scope has timestamps");
@@ -138,6 +157,8 @@ void check(size_t attempts, size_t expectedRows, size_t overflow) {
     require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,2,compute,\"GI\",40,0,0,0,1,1,async,500","wrong async pass");
     require(bool(std::getline(sidecar,line)) && line=="0,0,segment-0,0,3,compute,\"SSAO\",0,0,0,0,1,0,async,",
             "wrong async pass without timestamps");
+    require(bool(std::getline(sidecar,line)) && line=="2,2,segment-0,2,0,compute,\"early\",42,0,0,0,1,1,async,15",
+            "spooled GPU pass missing or out of order");
     require(!std::getline(sidecar,line),"unexpected GPU pass row");
     std::cout << "frame profile: " << rows << " rows, overflow=" << overflow << ", callbacks preserved\n";
     }

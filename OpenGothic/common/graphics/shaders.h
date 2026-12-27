@@ -118,7 +118,9 @@ class Shaders {
     Tempest::ComputePipeline waterfallExpand, waterfallPrefix, waterfallScatter;
     Tempest::ComputePipeline waterfallTexGen, waterfallSim, waterfallSimRt;
     Tempest::ComputePipeline riverSim;
-    Tempest::ComputePipeline waterSolverFill, waterSolverVelocity, waterSolverLimit, waterSolverDepth;
+    Tempest::ComputePipeline waterSolverFill, waterSolverVelocity, waterSolverDepth;
+    Tempest::ComputePipeline waterGroupsClear, waterGroups, waterDrawsClear, waterSurfacePrepare, waterSurfaceTiles;
+    Tempest::RenderPipeline  waterSurface;
     Tempest::RenderPipeline  waterSolverView;
     Tempest::RenderPipeline  waterfallMist, waterfallParticles, waterfallAccum, waterfallSurface, waterfallDetail, waterfallResolve, waterfallResolveTiles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
@@ -164,7 +166,7 @@ class Shaders {
     Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalHiZ2, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
     Tempest::ComputePipeline treePose;
     // Visibility Buffer (Nanite Phase 2.1-2.3, 5.4, 6.1)
-    Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest, visPyramid, visPyramidUpper, visVoxelFine, visVoxelFineBricks, visVoxelSlices;
+    Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest, visPyramid, visPyramidUpper, visVoxelFine, visVoxelFineBricks, visVoxelLarge, visVoxelTiles, visVoxelSlices;
     Tempest::ComputePipeline visSwRasterAt, visSwRasterAt32Depth, visSwRasterAt32Id;
     Tempest::ComputePipeline visVoxelRaster, visVoxelRaster32Depth, visVoxelRaster32Id;
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
@@ -250,6 +252,7 @@ class Shaders {
       bool                    twoSided       = false;
       bool                    pfx6Way        = false;
       bool                    waterfallDepth = false;
+      bool                    ownWater       = false;
       Bough                   bough          = Bough::None;
       };
 

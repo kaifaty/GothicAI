@@ -4,10 +4,13 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include "resourcetypes.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "visualobjects.h"
 
+class AttachBinder;
+class PfxEmitterMesh;
 class Pose;
 class ProtoMesh;
 class LightSource;
@@ -67,7 +70,7 @@ class MeshObjects final {
 
         void   setObjMatrix(const Tempest::Matrix4x4& mt);
         void   setTexturePosition(const Tempest::Vec3& position);
-        void   setTextureCategory(Resources::TextureCategory category);
+        void   setTextureCategory(ResourceTypes::TextureCategory category);
         // As VisualObjects::Item::setTextureOwner for every part: returns how far the mesh may move from `position`
         // before a call can change any part's demand. Within that, a call is one comparison without a lock.
         float  setTextureOwner(const Tempest::Vec3& position, bool spatial);
@@ -78,6 +81,7 @@ class MeshObjects final {
         void   setAsGhost  (bool g);
         void   setFatness  (float f);
         void   setWind     (asset::AnimationType m, float intensity);
+        void   setRootSlope(uint32_t packedSlope);
         void   setVisible  (bool visible);
         bool   setStaticActive(bool active) {
           return VisualObjects::setStaticActive({sub.get(),subCount},active);

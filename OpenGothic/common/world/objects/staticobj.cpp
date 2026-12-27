@@ -46,6 +46,8 @@ StaticObj::StaticObj(const WorldEntities::SceneEntry* parent, World& world, cons
       visual.setObjMatrix(transform());
       }
     }
+  if(VobLayer::isAdded(vob))
+    visual.setRootSlope(VobLayer::rootSlope(vob));
   // the picture of a flame inside a house goes out with the lamps at it (graphics/houselamps.h)
   if((flags & Flags::Static)!=Flags::None && world.view()!=nullptr && vob.visual->type==asset::VisualType::DECAL &&
      scheme.find("FIRE")==0) {

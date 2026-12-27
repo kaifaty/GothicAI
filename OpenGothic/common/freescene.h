@@ -1,13 +1,14 @@
 #pragma once
 
 #include "camera.h"
-#include "resources.h"
+#include "resourcetypes.h"
 #include "world/chunkresidency.h"
 
 #include <filesystem>
 #include <memory>
 #include <string_view>
 
+namespace asset { struct WorldMesh; }
 class WorldView;
 
 // The table belongs to the caller and must outlive the landscape.
@@ -24,7 +25,7 @@ class SceneLandscape final {
   private:
     std::unique_ptr<ChunkResidency> chunks;
     std::unique_ptr<WorldView>      wview;
-    Resources::TextureStartup       startup;
+    ResourceTypes::TextureStartup       startup;
     bool                            loadingPending = true;
   };
 

@@ -1,4 +1,5 @@
 #include "videowidget.h"
+#include "resources.h"
 
 #include <Tempest/Painter>
 #include <Tempest/TextCodec>

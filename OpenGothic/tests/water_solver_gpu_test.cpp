@@ -9,6 +9,7 @@
 #include "platform_services.h"
 
 #include "asset/worldmesh.h"
+#include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
 #include "graphics/watermap.h"
 #include "graphics/watersolver.h"
@@ -129,23 +130,61 @@ struct Bench {
   WaterSolver&                    solver;
   std::shared_ptr<const WaterMap> map;
   uint32_t                        frame = 0;
+  const Tempest::StorageBuffer&   scene;       // zeros: a frustum that holds everything
   double                          time = 1000; // ms
 
-  void run(float x, float z, double ms) {
+  void draw(float x, float z) {
     const auto fId = uint8_t(frame++ % Resources::MaxFramesInFlight);
     Resources::resetRecycled(fId);
-    time += ms;
     solver.update(Tempest::Vec3(x * 100.f, 0.f, z * 100.f), uint64_t(time), true);
     Tempest::CommandBuffer cmd;
     {
       auto enc = cmd.startEncoding(device);
-      solver.record(enc, shaders, fId);
+      solver.record(enc, shaders, fId, scene);
     }
     device.submit(cmd).wait();
+    }
+  // One frame, after as many without time as the map's cells there need to arrive.
+  void run(float x, float z, double ms) {
+    do
+      draw(x, z);
+      while(!solver.settled());
+    time += ms;
+    draw(x, z);
     }
   void stay(float x, float z, double seconds) {
     for(double left = seconds * 1000; left > 0; left -= 50)
       run(x, z, 50);
+    }
+
+  // The drawn surface: on the water where there is any, the map's at the rim, and some way under the banks.
+  void surface(float x, float z) const {
+    constexpr int32_t n = WaterSolver::GridSize;
+    constexpr size_t  N = size_t(n) * size_t(n);
+    const auto level = levels(x, z);
+    const auto image = device.readPixels(solver.surface());
+    std::vector<std::array<float,4>> cells(N);
+    std::memcpy(cells.data(), image.data(), N * sizeof(cells[0]));
+    size_t wet = 0, bare = 0;
+    float  off = 0.f, rim = 0.f;
+    for(int32_t iz = WaterSolver::EdgeCells; iz < n - WaterSolver::EdgeCells; ++iz)
+      for(int32_t ix = WaterSolver::EdgeCells; ix < n - WaterSolver::EdgeCells; ++ix) {
+        const int32_t wx = solver.originX() + ix, wz = solver.originZ() + iz;
+        const auto    at = [&](int32_t dx, int32_t dz) { return size_t((wz + dz) & (n - 1)) * size_t(n) + size_t((wx + dx) & (n - 1)); };
+        const auto&   c  = cells[at(0, 0)];
+        if(std::isnan(level[at(0, 0)]))
+          continue;
+        ++wet;
+        off = std::max(off, std::abs(c[0] * 0.01f - level[at(0, 0)]));
+        for(const auto& [dx, dz] : {std::pair(1, 0), std::pair(-1, 0), std::pair(0, 1), std::pair(0, -1)})
+          bare += cells[at(dx, dz)][0] < -1e5f || cells[at(dx, dz)][1] < -1e5f ? 1u : 0u;
+        if(ix == WaterSolver::EdgeCells || ix == n - WaterSolver::EdgeCells - 1)
+          rim = std::max(rim, std::abs(c[0] - c[1]) * 0.01f);
+        }
+    std::printf("surface over %zu cells: %.4f m off the water, %.4f m off the map at the rim, %zu bare edges\n", wet, double(off), double(rim), bare);
+    require(wet > 1000 && off < 0.02f, "the surface lies on the water");
+    require(rim < 0.002f, "at its rim it meets the map");
+    require(bare == 0, "it reaches under the banks");
     }
 
   // Visible level by world cell: the solver near the camera, the map towards the rim, a hole where the cell is dry.
@@ -219,7 +258,9 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   WaterSolver solver;
   solver.setMap(map);
   solver.tuning.hold = 0.f;
-  Bench bench{device, shaders, solver, map};
+  std::vector<uint8_t> zeros(sizeof(SceneGlobals::UboGlobal), 0u);
+  const auto scene = device.ssbo(zeros.data(), zeros.size());
+  Bench bench{device, shaders, solver, map, 0, scene};
 
   bench.run(30.f, 30.f, 0);
   auto before = solver.report();
@@ -256,6 +297,7 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   auto r = solver.report();
   print("river", r);
   sound(r, "river");
+  bench.surface(2200.f, 0.f);
   auto    last = bench.levels(2200.f, 0.f);
   int32_t lx = solver.originX(), lz = solver.originZ();
   float   still = 0.f, flying = 0.f, rim = r.edgeStep;

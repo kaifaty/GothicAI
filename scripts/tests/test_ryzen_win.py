@@ -162,6 +162,32 @@ $root = $env:TEST_RUNNER
 
 
 @pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell")
+def test_runner_base_delegates_installation_selection_to_converter(tmp_path):
+    part = tmp_path / "base-cache" / ("a" * 64)
+    part.mkdir(parents=True)
+    (part / "base.json").write_text("{}")
+    (tmp_path / "content-convert.ps1").write_text(r"""
+if ($args.Count -ne 2 -or $args[0] -ne 'resolve' -or $args[1] -ne 'Gothic II') { throw 'Wrong invocation' }
+if ($env:OPENGOTHIC_BASE -or $env:OPENGOTHIC_BASE_FINGERPRINT -or
+    $env:OPENGOTHIC_BASE_STORE -or $env:OPENGOTHIC_VIDEOS_FINGERPRINT) { throw 'Leaked player settings' }
+Join-Path $env:OPENGOTHIC_BASE_CACHE ('a' * 64)
+exit 0
+""")
+    run_storage_script(tmp_path, r"""
+# Run the converter stub on both Unix and Windows.
+function Join-Path($Path, $ChildPath) {
+    if ($ChildPath -eq 'content-convert.exe') { $ChildPath = 'content-convert.ps1' }
+    [IO.Path]::Combine($Path, $ChildPath)
+}
+foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
+    Set-Item "Env:$key" 'player'
+}
+$selected = Resolve-RunnerBase $root (Join-Path $root 'Gothic2Notr.exe') 'Gothic II'
+if ($selected -ne (Join-Path (Join-Path $root 'base-cache') ('a' * 64))) { throw 'Ignored runner cache' }
+""")
+
+
+@pytest.mark.skipif(not shutil.which("pwsh"), reason="requires PowerShell")
 def test_scratch_cleanup_requires_closed_lease_and_idle_tree(tmp_path):
     run_storage_script(tmp_path, r"""
 $env:TEMP = 'original'

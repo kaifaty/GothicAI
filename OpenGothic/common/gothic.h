@@ -63,6 +63,9 @@ class Gothic final : public GameServices, public GameHost {
     std::span<const std::string_view> ungroupedGround() const override;
     // Those of the base game; the program sets them before the first world. names must outlive this object.
     void                           setUngroupedGround(std::span<const std::string_view> names) { baseGround = names; }
+    bool                           simulatesWater(std::string_view world) const override;
+    // The worlds of the base game whose water does; the program sets them as those above.
+    void                           setSimulatedWater(std::span<const std::string_view> worlds) { flowingWorlds = worlds; }
     std::string_view               defaultUiLocale() const noexcept override;
     const NativeBaseCatalog::Profile* saveGameProfile() const noexcept override;
     const std::vector<std::string>* stockStringTable(std::string_view name) const noexcept override;
@@ -267,6 +270,7 @@ class Gothic final : public GameServices, public GameHost {
 
   private:
     std::span<const std::string_view>       baseGround;
+    std::span<const std::string_view>       flowingWorlds;
     void emitHeroDeed(const HeroDeed& deed) override;
     void emitCombatHit(Npc& npc, Npc& other, int32_t lost, std::string_view kind) override;
     void emitNpcDied(Npc& npc, Npc* killer) override;
@@ -280,6 +284,7 @@ class Gothic final : public GameServices, public GameHost {
     const std::vector<ItmFlags>& inventoryCategoryOrder() const override;
     Camera* sessionCamera(GameSession& session) override;
     GameRules* sessionRules(GameSession& session) override;
+    const WorldRegions* sessionRegions(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
     const uint64_t* sessionTickCountPtr(GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;
@@ -356,11 +361,19 @@ class Gothic final : public GameServices, public GameHost {
     std::vector<std::unique_ptr<ParticlesDefinitions>> retiredParticleDef;
     std::vector<std::unique_ptr<MusicDefinitions>>     retiredMusic;
 
+    struct TransparentStringHash final {
+      using is_transparent = void;
+      size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+      size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+      size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
+      };
+    using SoundFxMap = std::unordered_map<std::string,SoundFx,TransparentStringHash,std::equal_to<>>;
+
     std::mutex                              syncSnd;
     std::unique_ptr<Tempest::SoundDevice>    sndDev;
     SoundFx::Cache                         soundBuffers;
-    std::unordered_map<std::string,SoundFx> sndFxCache;
-    std::unordered_map<std::string,SoundFx> sndWavCache;
+    SoundFxMap                              sndFxCache;
+    SoundFxMap                              sndWavCache;
     std::vector<Tempest::SoundEffect>       sndStorage;
 
     std::vector<std::unique_ptr<DocumentMenu::Show>> documents;

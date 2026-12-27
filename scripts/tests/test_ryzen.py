@@ -415,7 +415,8 @@ preparation_needed() { [[ "$TEST_PREPARE" == 1 ]]; }
                  (dict(window, TEMPEST_WINDOW_POS=''), 'smoke', True),
                  ({'KEEP': '1'}, 'smoke', True), ({'OPENGOTHIC_BENCH_VISIBLE': '1'}, 'smoke', True),
                  ({'OPENGOTHIC_FPS_LOG': '1'}, 'smoke', False), ({'RYZEN_BENCH_CLASS': 'quiet'}, 'smoke', True),
-                 ({}, 'streaming-flythrough', True)]
+                 ({}, 'streaming-flythrough', True), ({}, 'streaming-physics-khorinis', True),
+                 ({}, 'streaming-physics-valley', True)]
         for window, bench_name, exclusive in cases:
             with self.subTest(window=window, bench=bench_name):
                 result, requests = self.run_game('bench', prepare=False, window=window, bench_name=bench_name)
@@ -927,11 +928,11 @@ if [[ -n "${LOG_DIR:-}" ]]; then : >"$LOG_DIR/game.log"; fi
             (self.source / 'scripts' / filename).write_text(stamp)
         self.env['GOTHIC_DIR'] = '/Volumes/x'
         # Exercise the real Mac forwarding list, then enter a fresh remote environment.
-        forwarding = SCRIPT.read_text().split('BASE_ENV_ARGS=()\n', 1)[1].split('if [[ "$ACTION" != clean ]]', 1)[0]
+        forwarding = SCRIPT.read_text().split('BASE_ENV_ARGS=()\n', 1)[1].split('if [[ "$ACTION" != clean ', 1)[0]
         for action in ('e2e', 'bench', 'pytest'):
             with self.subTest(action=action):
                 entry = 'remote_bench' if action == 'bench' else f'remote_run {action}'
-                self.shell('BASE_ENV_ARGS=()\n' + forwarding + r'''
+                self.shell('import_required=0 BASE_ENV_ARGS=()\n' + forwarding + r'''
 unset GOTHIC_DIR
 for assignment in ${BASE_ENV_ARGS[@]+"${BASE_ENV_ARGS[@]}"}; do export "$assignment"; done
 require_prepared() { :; }
@@ -1142,8 +1143,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                 expected = (
                     f'game-base.json names base {"c" * 64} of importer format {"1" * 12}, '
                     f'but this engine needs {"2" * 12}; no ready base of the same installation '
-                    f'in that format in {location}. Start the game once on the Mac on this version '
-                    '(it publishes the base to the shared store), or run scripts/ryzen.sh setup.\n')
+                    f'in that format in {location}. Run scripts/ryzen.sh setup.\n')
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(result.stderr, expected)
@@ -1392,9 +1392,11 @@ cmake() {
 toolchain() { :; }
 verify_base_part() { [[ ! -e "$2/not-ready" && ( -f "$2/base.json" || -f "$2/videos.json" ) ]]; }
 ''' + function('remote') + '\n' + setup
-        if action != 'setup':
-            preflight = SCRIPT.read_text().split('# Validate prepared content', 1)[1]
-            harness += '\n# Validate prepared content' + preflight.split('\nif [[ "$ACTION" == bench ]]; then', 1)[0]
+        preflight = SCRIPT.read_text().split('# Validate prepared content', 1)[1]
+        harness += '\n# Validate prepared content' + preflight.split('\nif [[ "$ACTION" == bench ]]; then', 1)[0]
+        if action == 'setup':
+            harness += '\nprintf "%s\\n" "${BASE_ENV_ARGS[@]}"\n'
+        else:
             env_args = next(line for line in SCRIPT.read_text().splitlines() if line.startswith('ENV_ARGS=('))
             harness += r'''
 SESSION="$TEST_ROOT" STATE="$TEST_ROOT/remote/state" RUN=run JOBS=7 LOCK_WAIT=3 AI_PORT=''
@@ -1569,7 +1571,7 @@ preparation_needed() { return 1; }
         self.assertEqual(len(requests), 1, requests)
         for name, value in expected.items():
             self.assertIn(f'{name}={value}', requests[0])
-        for name in absent:
+        for name in (*absent, 'RYZEN_IMPORT_BASE'):
             for arguments in (check, requests[0]):
                 self.assertFalse(any(argument.startswith(f'{name}=') for argument in arguments), arguments)
 
@@ -1624,7 +1626,7 @@ preparation_needed() { return 1; }
         self.assertEqual(json.loads(pointer.read_text()), {kind: part['fingerprint'] for kind, part in parts.items()})
         self.assertFalse((self.root / 'store').exists())
 
-    def test_autosync_missing_checkout_base_fails_game_but_allows_pytest(self):
+    def test_autosync_rejects_missing_base_without_installation_inputs(self):
         parts = {'base': self.setup_part('base', 'c' * 64, 'f' * 64)}
         pointer = self.remote_game_setup()
         contents = pointer.read_bytes()
@@ -1632,25 +1634,87 @@ preparation_needed() { return 1; }
                         path=self.root / 'remote/.cache/gothic-ai/base' / ('0' * 64))
         self.setup_part('base', '1' * 64, 'a' * 64, source='another installation',
                         path=self.root / 'remote/.cache/gothic-ai/base' / ('1' * 64))
-        for action in ('bench', 'e2e'):
+        for action in ('bench', 'e2e', 'pytest'):
             with self.subTest(action=action):
                 result, copies = self.run_setup(parts, action=action,
                                                  overrides={'OPENGOTHIC_VIDEOS_FINGERPRINT': ''})
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn('Start the game once on the Mac on this version', result.stderr)
+                self.assertIn('No compatible base or installation inputs', result.stderr)
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                 self.assertEqual(copies, [])
                 self.assertTrue((self.root / 'remote-calls').exists())
                 self.assertFalse((self.root / 'requests.jsonl').exists())
-        result, copies = self.run_setup(parts, action='pytest', overrides={'OPENGOTHIC_VIDEOS_FINGERPRINT': ''})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-        self.assertIn('Warning: pytest:', result.stderr)
-        self.assertIn('Start the game once on the Mac on this version', result.stderr)
-        self.assertEqual(len(copies), 1, copies)
-        self.assertEqual(pointer.read_bytes(), contents)
-        self.assert_synced_environment({'OPENGOTHIC_VIDEOS_FINGERPRINT': ''},
-                                        absent=('OPENGOTHIC_BASE_FINGERPRINT',))
+                self.assertEqual(pointer.read_bytes(), contents)
+
+    def test_autosync_defers_missing_base_import_until_after_preflight(self):
+        game = self.root / 'installation'
+        (game / 'Data').mkdir(parents=True)
+        (game / 'Data/world.vdf').write_bytes(b'archive')
+        (game / '_work').mkdir()
+        pointer = self.remote_game_setup(videos='1' * 64)
+        contents = pointer.read_bytes()
+        for action in ('bench', 'e2e', 'pytest', 'setup'):
+            with self.subTest(action=action):
+                result, copies = self.run_setup(None, action=action)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(len(copies), 1, copies)
+                self.assertEqual(copies[0][2:], [str(game / 'system/Gothic.ini'), str(game / 'system/SystemPack.ini'),
+                                                 'test:gothic-ai/game-settings/system/'])
+                self.assertEqual(pointer.read_bytes(), contents)
+                calls = [json.loads(line) for line in (self.root / 'remote-calls').read_text().splitlines()]
+                self.assertFalse(any(call[-1] == '--check' for call in calls))
+                if action == 'setup':
+                    args = result.stdout.splitlines()
+                else:
+                    args = json.loads((self.root / 'requests.jsonl').read_text())
+                self.assertIn('RYZEN_IMPORT_BASE=1', args)
+                if action in ('bench', 'e2e'):
+                    self.assertIn('RYZEN_PREPARE_NATIVE_BASE=1', args)
+                elif action == 'pytest':
+                    self.assertNotIn('RYZEN_PREPARE_NATIVE_BASE=1', args)
+                self.assertFalse(any(arg.startswith('OPENGOTHIC_BASE_FINGERPRINT=') for arg in args), args)
+
+    def test_import_pins_verified_result_and_repairs_broken_pointer(self):
+        pointer = self.home / 'gothic-ai/game-base.json'
+        pointer.write_text('{broken')
+        base = self.setup_part('base', 'a' * 64, 'b' * 64)
+        converter = self.bin / 'content-convert'
+        converter.write_text(f"""#!/bin/bash
+if [[ "$1" == formats ]]; then
+  echo '{{"base":"{'b' * 64}","catalog_version":7}}'
+else
+  [[ "$1" == resolve && "$2" == "$TEST_ROOT/worktree/inputs/run/installation" ]] || exit 9
+  [[ -z "${{OPENGOTHIC_BASE_STORE-unset}}" ]] || exit 10
+  echo "{base['path']}"
+fi
+""")
+        converter.chmod(0o755)
+        self.shell('import_base bench "$TEST_ROOT/worktree" run "$TEST_ROOT/bin/content-convert"')
+        self.assertEqual(json.loads(pointer.read_text())['base'], base['fingerprint'])
+        self.assertEqual((self.state / 'inputs/run/native-base-path').read_text().strip(), base['path'])
+
+    def test_sync_import_sources_limits_snapshot_to_regular_game_inputs(self):
+        game = self.root / 'Gothic II'
+        expected = ['Data/world.vdf', 'Data/Addons/My World.VDF', '_work/Data/Scripts/GOTHIC.DAT']
+        for name in [*expected, 'Data/save.sav', '_work/notes.txt', 'system/Gothic.ini']:
+            path = game / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (game / 'Data/link.vdf').symlink_to(game / 'Data/save.sav')
+        self.shell(function('sync_import_sources') + r'''
+GOTHIC_DIR="$TEST_ROOT/Gothic II" STATE="$TEST_ROOT/worktree" RUN=run RYZEN_HOST=test
+queue=runner
+runner() { [[ "$1 $2 $3" == "resolve dev-ubuntu test" ]]; }
+remote() { "$@"; }
+rsync() {
+  [[ "$2" == --from0 && "$3" == --files-from=- && "$4" == "$GOTHIC_DIR/" ]]
+  [[ "$5" == "test:$STATE/inputs/run/installation/" ]]
+  cat > "$TEST_ROOT/files"
+}
+sync_import_sources
+''')
+        self.assertTrue((self.state / 'inputs/run/installation').is_dir())
+        self.assertCountEqual((self.root / 'files').read_text().split('\0'), [*expected, ''])
 
     def test_autosync_uses_compatible_host_parts_when_mac_pointer_parts_were_pruned(self):
         parts = {kind: self.setup_part(kind, fingerprint * 64, 'f' * 64, source='Mac installation')

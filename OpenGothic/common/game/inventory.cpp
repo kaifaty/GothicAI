@@ -1,4 +1,5 @@
 #include "inventory.h"
+#include "resources.h"
 #include <Tempest/Log>
 
 #include "utils/hotpath.h"
@@ -10,6 +11,7 @@
 #include "serialize.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modhooks.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 

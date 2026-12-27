@@ -22,6 +22,7 @@ class StaticObjects final {
 
     StaticObjects(const Catalogue& catalogue, bool graphics, bool streamSounds);
     ~StaticObjects();
+    void addCatalogue(const Catalogue& catalogue, bool graphics, bool streamSounds);
     const Registration* resolve(const WorldEntities::SceneEntry& source);
     std::optional<Component> takeScene(const Key& key);
     const Pickup* pickup(const Key& key) const;

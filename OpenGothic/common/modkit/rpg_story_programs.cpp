@@ -2,6 +2,7 @@
 
 #include "contentregistry.h"
 #include "modgamerules.h"
+#include "modkit/modhooks.h"
 #include "modhost.h"
 #include "modkit_text.h"
 #include "rpg_rules.h"
@@ -1359,7 +1360,7 @@ void RpgStoryProgramRunner::setNpcInfoKnown(uint32_t npcSym, uint32_t infoId) {
   }
 
 void RpgStoryProgramRunner::skipImportantInfos(Npc& npc, Npc& player) {
-  const uint32_t npcSym = uint32_t(npc.instanceSymbol());
+  const uint32_t npcSym = rules.dialogOwner(uint32_t(npc.instanceSymbol()));
   const uint32_t plSym  = uint32_t(player.instanceSymbol());
   const auto it = dialogsByNpc.find(int32_t(npcSym));
   if(it == dialogsByNpc.end())
@@ -1398,7 +1399,8 @@ std::vector<DlgChoice> RpgStoryProgramRunner::collectStockDialogChoices(
 
   const auto playerInst = actorRecord(player);
   const auto npcInst    = actorRecord(npc);
-  const uint32_t npcSym = npcInst ? npcInst->symbol_index() : uint32_t(npc->id);
+  const uint32_t resident = npcInst ? npcInst->symbol_index() : uint32_t(npc->id);
+  const uint32_t npcSym = rules.dialogOwner(resident);
   const uint32_t plSym  = playerInst ? playerInst->symbol_index() : uint32_t(player->id);
 
   ScopeObject selfScope(storyOwnedInstance("SELF"), npcInst);
@@ -1465,7 +1467,7 @@ std::vector<DlgChoice> RpgStoryProgramRunner::collectStockDialogChoices(
       }
 
     if(valid && (patchedDlg != nullptr || hasCanShowHook)) {
-      const std::string_view npcSymName = (wrld != nullptr && npcObj != nullptr)
+      const std::string_view npcSymName = (npcSym == resident && wrld != nullptr && npcObj != nullptr)
                                             ? wrld->npcSymbolName(npcObj)
                                             : symbolName(npcSym);
       if(patchedDlg != nullptr) {
@@ -1527,7 +1529,7 @@ std::vector<DlgChoice> RpgStoryProgramRunner::updateDialog(const DlgChoice& dlg,
       adapter.setSymbolBridge(rules.symbolBridge());
       std::vector<ModDialogChoice> sub;
       mh->collectDialogSubChoices(adapter, std::string_view(dlg.external).substr(7),
-                                  player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc), sub);
+                                  player.entityId(), npc.entityId(), dialogNpcSymbol(npc), sub);
       for(auto& mc : sub) {
         DlgChoice ch;
         ch.title    = std::move(mc.title);
@@ -1576,7 +1578,7 @@ std::vector<DlgChoice> RpgStoryProgramRunner::updateDialog(const DlgChoice& dlg,
     const std::string canonicalId = dialogId(info.symbol_index());
     std::vector<ModDialogChoice> sub;
     mh->collectDialogSubChoices(adapter, canonicalId, player.entityId(), npc.entityId(),
-                                wrld->npcSymbolName(&npc), sub);
+                                dialogNpcSymbol(npc), sub);
     for(auto& mc : sub) {
       DlgChoice ch;
       ch.title    = std::move(mc.title);
@@ -1606,8 +1608,8 @@ DlgExecResult RpgStoryProgramRunner::execDialog(const DlgChoice& dlg, Npc& playe
       const std::string_view tail = std::string_view(dlg.external).substr(7);
       const auto [dialogId, choiceId] = RpgStoryRuntime::splitDialogAndChoice(tail);
       const auto res = choiceId.empty()
-                         ? mh->execDialogResult(adapter, dialogId, player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc))
-                         : mh->execDialogChoice(adapter, dialogId, choiceId, player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+                         ? mh->execDialogResult(adapter, dialogId, player.entityId(), npc.entityId(), dialogNpcSymbol(npc))
+                         : mh->execDialogChoice(adapter, dialogId, choiceId, player.entityId(), npc.entityId(), dialogNpcSymbol(npc));
       execOut.openTrade = res.openTrade;
       execOut.endDialog = res.endDialog;
       return execOut;
@@ -1634,7 +1636,7 @@ DlgExecResult RpgStoryProgramRunner::execDialog(const DlgChoice& dlg, Npc& playe
     DialogExecHookInput in;
     in.player    = player.entityId();
     in.npc       = npc.entityId();
-    in.npcSymbol = std::string(wrld->npcSymbolName(&npc));
+    in.npcSymbol = std::string(dialogNpcSymbol(npc));
     in.dialogId  = dialogId(info.symbol_index());
     const auto hr = mh->evaluateDialogExec(adapter, in);
     if(hr.handled) {
@@ -1722,7 +1724,7 @@ void RpgStoryProgramRunner::assignAmbientInfos(const std::shared_ptr<NpcRecord>&
     return;
   const uint32_t typeBit = 1u << uint32_t(actor->type);
   const auto* inst       = static_cast<const NpcInstance*>(actor.get());
-  const int32_t ownerId  = int32_t(inst->symbol_index());
+  const int32_t ownerId  = int32_t(rules.dialogOwner(inst->symbol_index()));
   auto assign=[&](uint32_t id) {
     auto* info=findInfo(id);
     if(!info || info->npc==ownerId) return;

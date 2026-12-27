@@ -28,6 +28,7 @@
 #include "graphics/material.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
+#include "graphics/meshlevelinterval.h"
 #include "graphics/meshlevels.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -210,7 +211,7 @@ void VisualObjects::preFrameUpdateTrees() {
     const float dispGrow = std::max(Displacement::enabled() ? mat.displacement.maxAbsCm() : 0.f,
                                     mat.maxWaterDisplacementCm());
     clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude + dispGrow +
-                                   FoliageTree::travel(bits, reach, fade);
+                                   FoliageTree::travel(bits, reach, fade) + (obj.rootSlope ? 250.f : 0.f);
     clustersMem.markClusters(obj.clusterId);
     return true;
     };
@@ -258,6 +259,8 @@ void VisualObjects::refreshLevelIds() {
     return;
   VisualObjectsInternal::refreshIds(objectsLevels,levelsIds,levelsIdsDirty);
   levelEntries.assign(levelsIds.size(), ObjectEntries::Level());
+  for(size_t i=0; i<levelsIds.size(); ++i)
+    objects[levelsIds[i]].levelEntry = uint32_t(i);
   }
 
 void VisualObjects::writeTreeLevels(std::ostream& out) {
@@ -299,12 +302,13 @@ void VisualObjects::writeTreeLevels(std::ostream& out) {
 // Where the camera has moved every object is measured again: the pick by the height reads the object only and is
 // made on the worker pool, then the loop below writes one object after another.
 VisualObjects::LevelPick VisualObjects::pickObjectLevel(const Object& obj, const StaticMesh& mesh,
-                                                        const ObjectEntries::Level& at, bool canImpostor) const {
+                                                        const ObjectEntries::Level& at, const Vec3& cam,
+                                                        bool canImpostor) const {
   const auto& in           = lodScenePrev;
   const bool  shadowLevels = (in.flags & LodShadowLevels)!=0;
   const bool  fullShadows  = (in.flags & LodFullShadows)!=0;
   LevelPick   ret;
-  const float distance = (at.middle-in.cam).length();
+  const float distance = (at.middle-cam).length();
   ret.height = MeshLevels::screenHeight(at.height, distance, in.py, in.resY);
   const bool forceImpostor = canImpostor && benchImpostors==BenchImpostors::Force && obj.visible;
   if(canImpostor && mesh.treeBough && benchImpostors==BenchImpostors::Auto) {
@@ -351,26 +355,26 @@ void VisualObjects::preFrameUpdateLevels() {
     shadowProbe = {};
   const bool drawStatic = (DrawCommands::hiddenTypes & (1u << DrawCommands::Static))==0;
   const bool materialMaps = Shaders::options().doMaterialMaps;
-  // An object whose scene key (camera position, projection scale, resolutions, shadow/impostor/material flags)
-  // and transform stamp are unchanged
-  // keeps its last selection: the pick is a piecewise constant function of the screen height with hysteresis, so
-  // the same inputs give the same result. The band replay and the visibility-driven outputs (impostor list, probe
-  // counters, the cluster record's compare) still run every frame. The forced bench impostor and the shadow probe
-  // select by visibility or keep their own state: they take the full path. OPENGOTHIC_LOD_CACHE_VERIFY=1 predicts
+  // An object whose non-camera scene key (projection scale, resolutions, shadow/impostor/material flags),
+  // transform stamp, deform count, and analytical squared-distance interval [loSq, hiSq) hold keeps its last
+  // selection without sqrt or StaticMesh reads: the pick is a piecewise-constant function of screen height with
+  // hysteresis (meshlevelinterval.h). The band replay (when bandCluster is active) and visibility-driven outputs
+  // (impostor list, cluster counters) still run every frame. Continuous fade bands keep a singleton [d0Sq, nextafter)
+  // interval. Forced bench impostors and the shadow probe take the full path. OPENGOTHIC_LOD_CACHE_VERIFY=1 predicts
   // from the cache, selects fully and counts the mismatches (0 is parity).
   const bool levelsVerify = lodCacheVerifyEnabled();
+  const Vec3 cam = scene.originLwc; // camera.view() uses this origin; inverting the view adds rotation-dependent roundoff
   LodSceneInputs in;
-  in.cam     = scene.originLwc; // camera.view() uses this origin; inverting the view adds rotation-dependent roundoff
-  in.py      = py;
-  in.resY    = resY;
+  in.py        = py;
+  in.resY      = resY;
   in.cardScale = cardScale;
-  in.nearPx  = nearPx;
-  in.probePx = probePx ? *probePx : 0.f;
-  in.flags   = (shadowLevels ? LodShadowLevels : 0u) | (fullShadows ? LodFullShadows : 0u) | (drawStatic ? 4u : 0u) |
-               (materialMaps ? 8u : 0u) | (vsmStats ? LodVsmStats : 0u) | (probePx ? 32u : 0u) |
-               (uint32_t(benchImpostors) << 6) | (uint32_t(benchShadowLevels) << 8);
-  const bool sceneMoved = !(in==lodScenePrev);
-  if(sceneMoved) {
+  in.nearPx    = nearPx;
+  in.probePx   = probePx ? *probePx : 0.f;
+  in.flags     = (shadowLevels ? LodShadowLevels : 0u) | (fullShadows ? LodFullShadows : 0u) | (drawStatic ? 4u : 0u) |
+                 (materialMaps ? 8u : 0u) | (vsmStats ? LodVsmStats : 0u) | (probePx ? 32u : 0u) |
+                 (uint32_t(benchImpostors) << 6) | (uint32_t(benchShadowLevels) << 8);
+  const bool sceneChanged = !(in==lodScenePrev);
+  if(sceneChanged) {
     ++lodSceneKey;
     lodScenePrev = in;
     }
@@ -381,32 +385,84 @@ void VisualObjects::preFrameUpdateLevels() {
                                !obj.isGhost && mesh.impostor.px>0.f;
     return (obj.impostorShadowCmd!=uint16_t(-1) || pagedImpostor) && benchImpostors!=BenchImpostors::Off;
     };
-  const bool measurable = py!=0.f && resY>0;
-  const bool ahead      = sceneMoved && measurable && !levelsVerify;
-  if(ahead) {
-    levelPicks.resize(levelsIds.size());
-    prepTasks(levelsIds.size(), true, [&](size_t begin, size_t end) {
-      for(size_t i=begin; i<end; ++i) {
-        const auto& obj  = objects[levelsIds[i]];
-        const auto* mesh = obj.bucketId->staticMesh;
-        if(mesh==nullptr || obj.deformCount!=0)
-          continue;
-        levelEntries[i].refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
-        levelPicks[i] = pickObjectLevel(obj, *mesh, levelEntries[i], impostorAllowed(obj,*mesh));
-        }
-      });
+  const bool measurable     = py!=0.f && resY>0;
+  const bool cacheableScene = measurable && benchImpostors!=BenchImpostors::Force && !probePx;
+  bool aheadAll    = false;
+  bool aheadMisses = false;
+  if(!sceneChanged && cacheableScene && !levelsVerify) {
+    levelMisses.clear();
+    for(size_t i=0; i<levelEntries.size(); ++i) {
+      if(!levelEntries[i].holds(cam))
+        levelMisses.push_back(uint32_t(i));
+      }
+    if(!levelMisses.empty()) {
+      aheadMisses = true;
+      levelPicks.resize(levelsIds.size());
+      prepTasks(levelMisses.size(), true, [&](size_t begin, size_t end) {
+        for(size_t k=begin; k<end; ++k) {
+          const uint32_t i = levelMisses[k];
+          const auto& obj  = objects[levelsIds[i]];
+          const auto* mesh = obj.bucketId->staticMesh;
+          if(mesh==nullptr || obj.deformCount!=0)
+            continue;
+          auto& at = levelEntries[i];
+          at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+          const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
+          const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
+          if(staticInstance && obj.lodKey==key && obj.lodDeform==obj.deformCount) {
+            const float sq = (at.middle-cam).quadLength();
+            if(sq>=obj.lodLoSq && sq<obj.lodHiSq) {
+              at.setInterval(obj.lodLoSq, obj.lodHiSq);
+              continue;
+              }
+            }
+          levelPicks[i] = pickObjectLevel(obj, *mesh, at, cam, impostorAllowed(obj,*mesh));
+          }
+        });
+      }
+    }
+  else {
+    if(sceneChanged || !cacheableScene) {
+      for(auto& e : levelEntries)
+        e.invalidateInterval();
+      }
+    if(measurable && !levelsVerify) {
+      aheadAll = true;
+      levelPicks.resize(levelsIds.size());
+      prepTasks(levelsIds.size(), true, [&](size_t begin, size_t end) {
+        for(size_t i=begin; i<end; ++i) {
+          const auto& obj  = objects[levelsIds[i]];
+          const auto* mesh = obj.bucketId->staticMesh;
+          if(mesh==nullptr || obj.deformCount!=0)
+            continue;
+          levelEntries[i].refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+          levelPicks[i] = pickObjectLevel(obj, *mesh, levelEntries[i], cam, impostorAllowed(obj,*mesh));
+          }
+        });
+      }
     }
   for(size_t entry=0; entry<levelsIds.size(); ++entry) {
     const size_t id  = levelsIds[entry];
     auto&       obj  = objects[id];
-    const auto* mesh = obj.bucketId->staticMesh;
-    if(mesh==nullptr)
-      continue;
+    auto&       at   = levelEntries[entry];
     const bool staticInstance = obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable;
     const uint64_t key = (uint64_t(lodSceneKey)<<32) | obj.posStamp;
     const bool cacheable = staticInstance && obj.deformCount==0 && measurable &&
                            benchImpostors!=BenchImpostors::Force && !probePx;
-    const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount;
+    const bool hit = cacheable && obj.lodKey==key && obj.lodDeform==obj.deformCount && at.holds(cam);
+    if(hit && !levelsVerify && obj.bandCluster==uint32_t(-1)) {
+      if((obj.level.impostor() || (obj.animPtr & ~MeshLevels::CanopyVertexNormal)!=0) &&
+         obj.levelSub==0 && obj.visible && drawStatic &&
+         scene.frustrum[SceneGlobals::V_Main].testPoint(at.middle,at.radius))
+        impostorDraws.push_back(id);
+      if(obj.levelSub==0 && !obj.level.impostor() && !obj.clusterLod)
+        ++count[obj.level.glb];
+      FrameProfile::add(FrameProfile::Amount::LevelsSkipped,1);
+      continue;
+      }
+    const auto* mesh = obj.bucketId->staticMesh;
+    if(mesh==nullptr)
+      continue;
     MeshLevels::Selection level;
     uint8_t shadowLevel = 0;
     bool shadowCoarse = false;
@@ -414,11 +470,11 @@ void VisualObjects::preFrameUpdateLevels() {
     bool probeChanged = false;
     uint32_t joint = 0;
     // Selection depends on distance, but an impostor can enter or leave the view on a turn in place.
-    auto drawImpostor = [&](MeshLevels::Selection lv, uint32_t j) {
+    auto drawImpostor = [&](MeshLevels::Selection lv, uint32_t j, const StaticMesh* m) {
       if((!lv.impostor() && (j & ~MeshLevels::CanopyVertexNormal)==0) || obj.levelSub!=0 || !obj.visible || !drawStatic)
         return false;
-      auto& at = levelEntries[entry];
-      at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
+      if(m!=nullptr && (!at.known || at.stamp!=obj.posStamp))
+        at.refresh(obj.pos, m->bbox.bbox, obj.posStamp);
       return scene.frustrum[SceneGlobals::V_Main].testPoint(at.middle,at.radius);
       };
     // the cached selection: the band replay takes the stored heights and the fresh visibility
@@ -426,9 +482,11 @@ void VisualObjects::preFrameUpdateLevels() {
       lv = obj.level;
       sh = obj.shadowLevel;
       j  = obj.animPtr;
-      if(obj.bandCluster!=uint32_t(-1))
+      if(obj.bandCluster!=uint32_t(-1)) {
+        coarse = vsmStats && (clustersMem.shadow(obj.clusterId).commandId & DrawClusters::ShadowCoarse)!=0;
         sun = updateLevelBand(obj, obj.lodHeight, obj.lodShadowHeight, shadowLevels, fullShadows, lv, sh, coarse);
-      return drawImpostor(lv,j);
+        }
+      return drawImpostor(lv,j,nullptr);
       };
     if(hit && !levelsVerify) {
       if(cached(level, shadowLevel, joint, sunFlags, shadowCoarse))
@@ -443,11 +501,18 @@ void VisualObjects::preFrameUpdateLevels() {
       uint32_t pJoint = 0, pSun = 0;
       bool pCoarse = false;
       const bool pushCache = hit && cached(pLevel, pShadow, pJoint, pSun, pCoarse);
+      const bool canImpostor = impostorAllowed(obj,*mesh);
+      const bool cut = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
+      const float cutL2Px = cut && mesh->levels.size()>1 ? mesh->levels[1].px : 0.f;
+      const bool checkCanopy = staticInstance && materialMaps &&
+                               HiZOccluders::canopy(obj.bucketId->mat.foliage, obj.alpha==Material::AlphaTest) &&
+                               (cut || obj.bucketId->mat.normal!=nullptr);
       float height = 0, bandShadowHeight = 0;
       if(obj.deformCount==0 && measurable) {
-        auto& at = levelEntries[entry];
         at.refresh(obj.pos, mesh->bbox.bbox, obj.posStamp);
-        const LevelPick pick = ahead ? levelPicks[entry] : pickObjectLevel(obj, *mesh, at, impostorAllowed(obj,*mesh));
+        const LevelPick pick = (aheadAll || aheadMisses)
+                                 ? levelPicks[entry]
+                                 : pickObjectLevel(obj, *mesh, at, cam, canImpostor);
         height       = pick.height;
         level        = pick.level;
         joint        = pick.joint;
@@ -486,34 +551,69 @@ void VisualObjects::preFrameUpdateLevels() {
           bandShadowHeight = height*1080.f/float(resY);
           sunFlags = updateLevelBand(obj, height, bandShadowHeight, shadowLevels, fullShadows, level, shadowLevel, shadowCoarse);
           }
-        if(staticInstance && materialMaps && !level.impostor() &&
-           HiZOccluders::canopy(obj.bucketId->mat.foliage, obj.alpha==Material::AlphaTest)) {
-          const bool cut = obj.type==DrawCommands::Static && mesh->treeBough && obj.levelSub==mesh->treeBough->sourceSub;
-          const float cutL2Px = cut && mesh->levels.size()>1 ? mesh->levels[1].px : 0.f;
-          if((cut || obj.bucketId->mat.normal!=nullptr) && MeshLevels::canopyUsesVertexNormal(level.glb, height, cutL2Px))
-            joint |= MeshLevels::CanopyVertexNormal;
-          }
+        if(checkCanopy && !level.impostor() && MeshLevels::canopyUsesVertexNormal(level.glb, height, cutL2Px))
+          joint |= MeshLevels::CanopyVertexNormal;
         }
       if(staticInstance && obj.animPtr!=joint) {
         // The otherwise idle animation slot holds the impostor joint and the crown's normal-map choice.
         obj.animPtr = joint;
-        obj.objInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+        const uint32_t packed = joint | obj.rootSlope;
+        obj.objInstance.set(&packed, offsetof(InstanceDesc,animPtr), sizeof(packed));
         if(!obj.bandInstance.isEmpty())
-          obj.bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
+          obj.bandInstance.set(&packed, offsetof(InstanceDesc,animPtr), sizeof(packed));
         }
       if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
         ++count[level.glb];
-      const bool pushFull = drawImpostor(level,joint);
+      const bool pushFull = drawImpostor(level,joint,mesh);
       if(pushFull)
         impostorDraws.push_back(id);
       if(cacheable) {
+        MeshLevelInterval::Params mp;
+        mp.atHeight     = at.height;
+        mp.py           = py;
+        mp.resY         = resY;
+        mp.cardScale    = cardScale;
+        mp.nearPx       = nearPx;
+        mp.impostorPx   = mesh->impostor.px;
+        mp.cutL2Px      = cutL2Px;
+        mp.levelCount   = mesh->levels.size();
+        for(size_t i=0; i<std::min(mesh->levels.size(), MeshLevels::MaxLevels); ++i)
+          mp.levelPx[i] = mesh->levels[i].px;
+        mp.canImpostor  = canImpostor;
+        mp.treeBough    = bool(mesh->treeBough);
+        mp.bandCluster  = obj.bandCluster!=uint32_t(-1);
+        mp.boughCrown   = cut;
+        mp.isTree       = !obj.isGhost && FoliageTree::isTree(obj.bucketId->mat.foliage);
+        mp.isGhost      = obj.isGhost;
+        mp.shadowLevels = shadowLevels;
+        mp.fullShadows  = fullShadows;
+        mp.vsmStats     = vsmStats;
+        mp.checkCanopy  = checkCanopy;
+
+        MeshLevelInterval::State ms;
+        ms.level        = level;
+        ms.shadowLevel  = shadowLevel;
+        ms.shadowCoarse = shadowCoarse;
+        ms.joint        = joint;
+        ms.bandWord     = obj.bandWord;
+
+        const float d0Sq = (at.middle-cam).quadLength();
+        const auto  iv   = MeshLevelInterval::of(mp, ms, d0Sq);
+        obj.lodLoSq         = iv.loSq;
+        obj.lodHiSq         = iv.hiSq;
         obj.lodKey          = key;
         obj.lodDeform       = obj.deformCount;
         obj.lodHeight       = height;
         obj.lodShadowHeight = bandShadowHeight;
+        at.setInterval(iv.loSq, iv.hiSq);
         }
-      if(obj.deformCount>0)
-        obj.lodKey = 0; // a deformed object selects nothing; its return must select anew
+      else {
+        at.invalidateInterval();
+        obj.lodLoSq = 1.f;
+        obj.lodHiSq = 0.f;
+        if(obj.deformCount>0)
+          obj.lodKey = 0; // a deformed object selects nothing; its return must select anew
+        }
       if(hit) {
         FrameProfile::add(FrameProfile::Amount::LevelsVerified,1);
         if(!(level==pLevel && shadowLevel==pShadow && joint==pJoint && sunFlags==pSun && pushFull==pushCache))

@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "resourcetypes.h"
 #include "graphics/encodebatch.h"
 #include "graphics/visbuffer.h"
 #include "sceneglobals.h"
@@ -24,6 +25,8 @@ class DrawCommands {
     // workgroups of vsm_cull_meshlets.comp: each takes the candidates one after another
     static constexpr uint32_t VsmCullGroups  = 2048;
     static uint32_t vsmPairCap(); // VsmMaxMeshlets, or OPENGOTHIC_VSM_PAIRS for a study
+    // Everything but the grid for WaterSolver::drawSurface.
+    static void bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene);
     // the sun's virtual shadow map for a forward-lit draw, or the 1x1x1 table that sends it to the cascades
     static void bindSunVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene,
                            uint32_t tblSlot, uint32_t atlasSlot);
@@ -157,6 +160,8 @@ class DrawCommands {
       L_Orm        = 16,
       L_FogLut     = 17,
       L_FogLutMs   = 18,
+      L_WaterSurface     = L_FogLut,   // the solver's surface (landscape's water)
+      L_WaterSurfaceFlow = L_FogLutMs, // its slope and velocity (WaterSolver::drawSurface)
       L_VsmPageTbl = 19,
       L_VsmPageAtlas = 20,
       L_InstancePrev = 21, // the instance buffer after the previous frame (motion vectors, G-buffer pass)
@@ -216,11 +221,14 @@ class DrawCommands {
       bool waterfallBound     = false;
       bool riverBound         = false;
       bool fogBound           = false;
+      bool surfaceBound       = false;
       bool landscapeBound     = false;
       bool treePoseBound      = false;
       };
 
     struct BindTarget;
+    static void              bindWaterfallMaps(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene);
+    static void              bindRiverMaps(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene);
     void                     setBindingsImpl(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const BindTarget& cx,
                                              SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
                                              PassBindState& st, const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
@@ -275,8 +283,8 @@ class DrawCommands {
       View view;
       std::vector<HistoryCommand> uploadedCommands;
       Tempest::StorageBuffer commands, blocks, compactScratch, status, stats, counts[2];
-      Tempest::StorageBuffer read[Resources::MaxFramesInFlight];
-      bool written[Resources::MaxFramesInFlight] = {};
+      Tempest::StorageBuffer read[ResourceTypes::MaxFramesInFlight];
+      bool written[ResourceTypes::MaxFramesInFlight] = {};
       bool dirty = true;
       uint32_t groupCount = 0;
       uint32_t previousCount = 0;
@@ -303,8 +311,8 @@ class DrawCommands {
     // the frame profile's counters of the main view (visibility_stats.comp): the GPU's sums, and per frame slot their
     // host-visible copy and whether it holds a frame not read yet
     Tempest::StorageBuffer   statsSum;
-    Tempest::StorageBuffer   statsRead[Resources::MaxFramesInFlight];
-    bool                     statsWritten[Resources::MaxFramesInFlight] = {};
+    Tempest::StorageBuffer   statsRead[ResourceTypes::MaxFramesInFlight];
+    bool                     statsWritten[ResourceTypes::MaxFramesInFlight] = {};
     std::unique_ptr<TreeBoughRender> liveBoughs;
     TreeBoughRender*         boughs = nullptr; // published at commit, before recording
     bool                     boughExpanded = false;

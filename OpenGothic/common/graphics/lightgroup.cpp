@@ -1,4 +1,5 @@
 #include "lightgroup.h"
+#include "resources.h"
 #include "voblight.h"
 #include "loadprobe.h"
 

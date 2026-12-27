@@ -1,4 +1,5 @@
 #include "drawcommands.h"
+#include "resources.h"
 
 #include <Tempest/Log>
 #include <algorithm>

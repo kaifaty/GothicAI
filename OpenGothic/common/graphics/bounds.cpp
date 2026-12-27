@@ -1,4 +1,5 @@
 #include "bounds.h"
+#include "resourcetypes.h"
 
 #include <Tempest/Log>
 
@@ -36,7 +37,7 @@ void Bounds::assign(const std::pair<Tempest::Vec3, Tempest::Vec3>& src) {
   calcR();
   }
 
-void Bounds::assign(const std::vector<Resources::Vertex>& vbo) {
+void Bounds::assign(const std::vector<ResourceTypes::Vertex>& vbo) {
   if(vbo.size()==0) {
     *this = Bounds();
     return;
@@ -56,7 +57,7 @@ void Bounds::assign(const std::vector<Resources::Vertex>& vbo) {
   calcR();
   }
 
-void Bounds::assign(const std::vector<Resources::Vertex>& vbo, const std::vector<uint32_t>& ibo,
+void Bounds::assign(const std::vector<ResourceTypes::Vertex>& vbo, const std::vector<uint32_t>& ibo,
                     size_t iboOffset, size_t iboLenght) {
   if(ibo.size()==0){
     *this = Bounds();

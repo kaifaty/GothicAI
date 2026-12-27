@@ -13,6 +13,10 @@
 
 namespace WorldEntities {
 StaticObjects::StaticObjects(const Catalogue& catalogue,bool graphics,bool streamSounds) {
+  addCatalogue(catalogue,graphics,streamSounds);
+  }
+
+void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool streamSounds) {
   for(const auto& row:catalogue.entities())
     if(row.has(Kind::Model) || row.has(Kind::Collision)) objects.try_emplace(row.key);
   // Only immutable descriptors here. In particular navigation needs to know
