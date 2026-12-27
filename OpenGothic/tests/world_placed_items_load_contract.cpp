@@ -1213,6 +1213,15 @@ std::string bindBenchOtherKey(size_t idx) {
   return WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", "other_" + std::to_string(idx)).path;
   }
 
+Item* placeBindBenchItem(World& world, uint32_t handle, std::string_view instance, float x, float y, float z) {
+  WorldEntities::SceneEntry row;
+  row.role      = WorldEntities::Role::Pickup;
+  row.handle    = handle;
+  row.placement = WorldEntities::Key::placed("BINDBENCH.ZEN", "fixture", std::to_string(handle));
+  row.position  = asset::Vec3{x, y, z};
+  return world.addItem(row, WorldEntities::Pickup{std::string(instance)});
+  }
+
 std::shared_ptr<WorldEntities::SceneEntry> makeBindBenchMobEntry(uint32_t handle,
                                                                  std::string_view keyPath,
                                                                  float x, float y, float z) {
@@ -1347,7 +1356,7 @@ void populateBindBenchWorld(World& world) {
   auto pushItem = [&](size_t pickupIdx, float x, float z) {
     const uint32_t handle = kBindBenchPickupBaseId + static_cast<uint32_t>(pickupIdx);
     const std::string_view inst = (pickupIdx % 2u == 0u) ? "empty_game:traveler_blade" : "empty_game:meadow_herb";
-    Item* it = placeItem(world, handle, inst, x, 50.f, z);
+    Item* it = placeBindBenchItem(world, handle, inst, x, 50.f, z);
     CHECK(it != nullptr);
     };
   pushItem(0u, -100.f, 100.f);
@@ -1534,7 +1543,7 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
       "components.define(\"bindbench_mod:neg_null_pickup\", { version = 1, "
       "placements = { [\"BINDBENCH.ZEN/fixture/19999\"] = {} }, events = { trigger = function(ctx) end } })\n",
       [](World& w) {
-        Item* it = placeItem(w, kBindBenchNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        Item* it = placeBindBenchItem(w, kBindBenchNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
         CHECK(it != nullptr);
         if(it != nullptr)
           w.removeItem(*it);
@@ -1549,8 +1558,8 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
       "components.define(\"bindbench_mod:neg_dup_null_pickup\", { version = 1, "
       "placements = { [\"BINDBENCH.ZEN/fixture/19998\"] = {} }, events = { trigger = function(ctx) end } })\n",
       [](World& w) {
-        Item* it0 = placeItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
-        Item* it1 = placeItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 20.f, 50.f, 10.f);
+        Item* it0 = placeBindBenchItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        Item* it1 = placeBindBenchItem(w, kBindBenchDupNullPickupId, "empty_game:traveler_blade", 20.f, 50.f, 10.f);
         CHECK(it0 != nullptr && it1 != nullptr);
         if(it0 != nullptr)
           w.removeItem(*it0);
@@ -1575,7 +1584,7 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
       "components.define(\"bindbench_mod:neg_missing_pickup\", { version = 1, "
       "placements = { [\"BINDBENCH.ZEN/fixture/missing_pickup\"] = {} }, events = { trigger = function(ctx) end } })\n",
       [](World& w) {
-        placeItem(w, kBindBenchPickupBaseId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
+        placeBindBenchItem(w, kBindBenchPickupBaseId, "empty_game:traveler_blade", 10.f, 50.f, 10.f);
         },
       "BINDBENCH.ZEN/fixture/missing_pickup");
 
