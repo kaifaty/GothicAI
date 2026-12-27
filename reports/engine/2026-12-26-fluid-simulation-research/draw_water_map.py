@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the bed grid of a world's derived water map (<cache>/derived/<base>/<WORLD>.water, WaterMap version 2).
+"""Draw the bed grid of a world's derived water map (<cache>/derived/<base>/<WORLD>.water, WaterMap version 4).
 
 draw_water_map.py FILE OUT.png --box X0 X1 Z0 Z1 [--level Y] [--view depth|body|shore] [--scale 4]
 
@@ -15,23 +15,25 @@ from PIL import Image, ImageDraw
 
 TILE, NONE, STEP = 64, -32768, 0.25
 CELL = np.dtype([('level', '<i2'), ('bed', '<i2'), ('body', '<u2'), ('shore', '<i2'), ('dx', 'i1'), ('dz', 'i1')])
-SHEET = np.dtype([('cell', '<f4'), ('area', '<f4'), ('tile', '<u4'), ('tiles', '<u4'), ('body', '<u4'), ('bodies', '<u4')])
+SHEET = np.dtype([('cell', '<f4'), ('area', '<f4'), ('tile', '<u4'), ('tiles', '<u4'), ('body', '<u4'), ('bodies', '<u4'), ('look', '<u4')])
 BODY = np.dtype([('lowest', '<f4'), ('highest', '<f4'), ('area', '<f4'), ('depth', '<f4'), ('open_sea', '<f4'), ('sheet', '<u4')])
 BED_TILE = np.dtype([('x', '<i4'), ('z', '<i4'), ('base', '<f4'), ('block', '<u4')])
-# Bytes per record: triangles, shore tiles and blocks, flow tiles and blocks, then the bed.
+# Bytes per record: triangles, shore tiles and blocks, flow tiles and blocks. Then the bed and the materials.
 FIXED = (40, 12, TILE * TILE * 8, 12, TILE * TILE * 8)
+LOOK = 68
 
 
 def read(path):
     raw = Path(path).read_bytes()
-    if not raw.startswith(b'GOTHIC-WATERMAP-2\n'):
-        raise SystemExit(f'{path}: not a version 2 water map')
-    sizes = struct.unpack_from('<9Q', raw, 96)
-    at = 96 + 72 + sum(n * size for n, size in zip(sizes, FIXED))
+    if not raw.startswith(b'GOTHIC-WATERMAP-4\n'):
+        raise SystemExit(f'{path}: not a version 4 water map')
+    sizes = struct.unpack_from('<10Q', raw, 96)
+    at = 96 + 80 + sum(n * size for n, size in zip(sizes, FIXED))
     out = []
-    for n, kind in zip(sizes[5:], (SHEET, BODY, BED_TILE, np.dtype((CELL, (TILE, TILE))))):
+    for n, kind in zip(sizes[5:9], (SHEET, BODY, BED_TILE, np.dtype((CELL, (TILE, TILE))))):
         out.append(np.frombuffer(raw, kind, int(n), at))
         at += int(n) * kind.itemsize
+    at += int(sizes[9]) * LOOK
     if at != len(raw):
         raise SystemExit(f'{path}: {len(raw) - at} bytes left over')
     return out
