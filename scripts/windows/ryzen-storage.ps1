@@ -295,7 +295,11 @@ function Get-RunnerSlotOrder([string]$RunnerRoot, [string]$Source, [string[]]$Op
         $tree = if ($Source) { $Source } else { Join-Path $slot 'source\OpenGothic' }
         try {
             Assert-RunnerPath $build $RunnerRoot
-            if (![IO.Directory]::Exists($build)) { $rank += 1 }
+            $marker = Join-Path $slot '.island-slot'
+            # Initialize-RunnerSlot refuses such a directory: offer it last.
+            if ([IO.Directory]::Exists($slot) -and
+                (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker) -ne 'v1')) { $rank += 3 }
+            elseif (![IO.Directory]::Exists($build)) { $rank += 1 }
             elseif ((Get-RunnerConfig $slot) -ceq (Get-RunnerConfigKey $tree $Options)) { $rank += 0 }
             else { $rank += 2 }
         } catch { $rank += 3 }
