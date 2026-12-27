@@ -1,6 +1,7 @@
 #include "world.h"
 
 #include "benchhooks.h"
+#include "world/bullet.h"
 #include "camera.h"
 #include "gameservices.h"
 #include "game/gamehost.h"

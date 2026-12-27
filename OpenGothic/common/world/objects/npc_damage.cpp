@@ -1,6 +1,7 @@
 #include "npc.h"
 #include "npc_melee.h"
 #include "npc_melee_shadow.h"
+#include "world/bullet.h"
 #include "world/bloodspawn.h"
 #include "graphics/visualfx.h"
 #include "graphics/effect.h"

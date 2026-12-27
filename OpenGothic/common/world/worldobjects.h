@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <list>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -17,7 +18,7 @@
 
 #include "asset/worldtypes.h"
 
-#include "bullet.h"
+#include "graphics/effect.h"
 #include "mechanism.h"
 #include "spaceindex.h"
 #include "physics/dynamicworld.h"
@@ -37,6 +38,7 @@
 #include "statuseffects.h"
 #include "utils/deadlineheap.h"
 
+class Bullet;
 class Npc;
 class Item;
 class PlacedObject;

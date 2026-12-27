@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include "world/bullet.h"
 #include "camera.h"
 #include "entitysimulation.h"
 #include "frameprofile.h"

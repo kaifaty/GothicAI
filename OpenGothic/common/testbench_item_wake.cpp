@@ -7,6 +7,7 @@
 
 #include "game/gamerules.h"
 #include "game/playercontrol.h"
+#include "world/bullet.h"
 #include "settings.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/protomesh.h"
