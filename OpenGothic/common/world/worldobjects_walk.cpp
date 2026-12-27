@@ -747,9 +747,9 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
     const auto dist = (ptr->position()-position).quadLength();
     if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || keepsNearPolicy(*ptr)) {
       assert(near<npcNear.size() && npcNear[near++]==ptr.get());
-      assert(ptr.get()==player || ptr->processPolicy()==NpcProcessPolicy::AiNormal);
+      assert(ptr->isPlayer() || ptr->processPolicy()==NpcProcessPolicy::AiNormal);
       } else {
-      assert(ptr->processPolicy()==(dist<6000.f*6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2));
+      assert(ptr->isPlayer() || ptr->processPolicy()==(dist<6000.f*6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2));
       }
     }
   assert(near==npcNear.size());
