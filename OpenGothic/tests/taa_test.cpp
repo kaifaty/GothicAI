@@ -1755,7 +1755,7 @@ void riverFlowMath() {
   using namespace RiverFlow;
   // 1. Switches, struct layouts & CFL stability bound.
   static_assert(sizeof(ActorGpu) == 32u, "ActorGpu std430 stride");
-  static_assert(sizeof(SimPush)  == 48u, "SimPush push-constant stride");
+  static_assert(sizeof(SimPush)  == 64u, "SimPush push-constant stride");
   bool sw = false;
   require(parseSwitch("on", sw) && sw, "river parseSwitch on");
   require(parseSwitch("0", sw) && !sw, "river parseSwitch 0");
