@@ -527,8 +527,12 @@ void testNearestBodyParityAndScaling(Gothic& gothic) {
         }
       CHECK(C::updateNearestBody(*n) == baselineNearestBody(world, *n));
       }
-    for(Npc* f : farNpcs)
-      CHECK(C::updateNearestBody(*f) == nullptr);
+    for(Npc* f : farNpcs) {
+      if(f->processPolicy() != NpcProcessPolicy::AiNormal)
+        CHECK(C::updateNearestBody(*f) == nullptr);
+      else
+        CHECK(C::updateNearestBody(*f) == baselineNearestBody(world, *f));
+      }
     };
 
   // 3. Few (4) dead bodies in npcNear (via kill & startDead) -> bit-identical parity & visits <= 4 * calls.
@@ -577,7 +581,14 @@ void testNearestBodyParityAndScaling(Gothic& gothic) {
     nearNpcs[i]->setPosition(Tempest::Vec3{gx, 50.f, gz});
     nearNpcs[i]->updateTransform();
     }
+  for(size_t i = 0; i < farNpcs.size(); ++i) {
+    const float angle = (float(i) / float(farNpcs.size())) * 6.2831853f;
+    farNpcs[i]->setPosition(Tempest::Vec3{3150.f * std::cos(angle), 50.f, 3150.f * std::sin(angle)});
+    farNpcs[i]->updateTransform();
+    }
   C::updateNpcPolicies(world, &hero, hero.position());
+  for(Npc* f : farNpcs)
+    CHECK(f->processPolicy() != NpcProcessPolicy::AiNormal);
 
   size_t deadInNear = 0;
   for(Npc* n : nearNpcs)
