@@ -211,6 +211,7 @@ jobs:
             gothic-movealgo-lazy-contract \
             gothic-traversal-interrupt-contract \
             gothic-pose-combat-layers-contract \
+            gothic-pose-mesh-sbo-contract \
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
             gothic-society-social-contract \
@@ -359,6 +360,7 @@ jobs:
             gothic-movealgo-lazy-contract
             gothic-traversal-interrupt-contract
             gothic-pose-combat-layers-contract
+            gothic-pose-mesh-sbo-contract
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
             gothic-society-social-contract

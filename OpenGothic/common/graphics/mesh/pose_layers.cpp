@@ -388,8 +388,9 @@ void Pose::recordLogicalInput(LogicalInput::Kind kind, const Layer* layer, uint6
                               LogicalInput::Cause cause, uint64_t until) {
   if(!logicalInputEnabled)
     return;
-  logicalInputQueue.emplace_back();
-  auto& input=logicalInputQueue.back();
+  auto& q = logicalInputQueue.ensure();
+  q.emplace_back();
+  auto& input = q.back();
   input.kind=kind;
   input.cause=cause;
   input.at=at;
@@ -407,8 +408,8 @@ void Pose::recordLogicalInput(LogicalInput::Kind kind, const Layer* layer, uint6
 void Pose::recordLogicalWeapon(WeaponState weapon, bool natural) {
   recordLogicalInput(LogicalInput::Kind::Weapon,nullptr,lastUpdate,
                      natural ? LogicalInput::Cause::Natural : LogicalInput::Cause::Explicit);
-  if(logicalInputEnabled)
-    logicalInputQueue.back().weapon=weapon;
+  if(logicalInputEnabled && logicalInputQueue)
+    logicalInputQueue->back().weapon=weapon;
   }
 
 bool Pose::hasLayerEvents(const Pose::Layer& l) const {
@@ -668,9 +669,9 @@ uint64_t Pose::layerTime(const Layer& l, uint64_t t) {
   }
 
 float Pose::speedOf(const Animation::Sequence* seq) const {
-  if(seq==nullptr)
+  if(seq==nullptr || !speeds)
     return 1;
-  for(auto& i:speeds)
+  for(auto& i:*speeds)
     if(i.first==seq->name)
       return i.second;
   return 1;
@@ -680,20 +681,30 @@ void Pose::setAnimSpeed(std::string_view name, float k) {
   auto record=[&] {
     if(!logicalInputEnabled) return;
     recordLogicalInput(LogicalInput::Kind::Speed,nullptr,lastUpdate);
-    logicalInputQueue.back().name=name;
-    logicalInputQueue.back().speed=k;
+    if(logicalInputQueue) {
+      logicalInputQueue->back().name=name;
+      logicalInputQueue->back().speed=k;
+      }
     };
-  for(size_t i=0; i<speeds.size(); ++i)
-    if(speeds[i].first==name) {
-      if(speeds[i].second!=k)
+  if(!speeds) {
+    if(k==1.f)
+      return;
+    speeds.ensure().emplace_back(std::string(name),k);
+    record();
+    return;
+    }
+  auto& vec = *speeds;
+  for(size_t i=0; i<vec.size(); ++i)
+    if(vec[i].first==name) {
+      if(vec[i].second!=k)
         record();
       if(k==1.f)
-        speeds.erase(speeds.begin()+ptrdiff_t(i)); else
-        speeds[i].second = k;
+        vec.erase(vec.begin()+ptrdiff_t(i)); else
+        vec[i].second = k;
       return;
       }
   if(k!=1.f) {
-    speeds.emplace_back(std::string(name),k);
+    vec.emplace_back(std::string(name),k);
     record();
     }
   }
