@@ -316,6 +316,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 detectNpcNear(std::function<void(Npc&)> f);
     const std::vector<Npc*>& npcNearList() const { return wobj.npcNearList(); }
+    const NearNpcSpatial&    nearNpcSpatial() const { return wobj.nearNpcSpatial(); }
+    bool                     hasDeadNpcs() const noexcept { return wobj.hasDeadNpcs(); }
+    WorldObjects::NearestQueryProbe* nearestQueryProbe() const noexcept { return wobj.nearestQueryProbePtr(); }
     void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
     void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
     void                 onItemPhysicsEnabled(Item& item) { wobj.onItemPhysicsEnabled(item); }

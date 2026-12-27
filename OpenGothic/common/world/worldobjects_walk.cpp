@@ -28,6 +28,7 @@ void WorldObjects::invalidateNpcOrder() {
   ragdollPrepareOrderDirty = true;
   activeRagdollsOrderDirty = true;
   deadNpcOrderDirty = true;
+  nearSpatialDirty = true;
   npcValidSet.invalidate();
   latePosesDirty = true;
   }
@@ -68,6 +69,8 @@ void WorldObjects::clearNpcTrackingSets() {
   npcBodyCandidates.clear([](Npc& n) -> uint32_t& { return n.npcBodyCandidateSlot; });
   npcNearMembers.clear([](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
   npcNearPendingErase.clear();
+  nearSpatial.clear();
+  nearSpatialDirty = true;
   npcBodyCandidatesOrder.clear();
   npcBodyCandidatesDirty = true;
   bodyCheckDirty = true;
@@ -129,6 +132,7 @@ void WorldObjects::removeNpcFromTrackingSets(Npc& npc) {
     }
   const bool wasNearMember = npcNearMembers.erase(npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
   if(wasNearMember || npcPoliciesRebuild) {
+    nearSpatialDirty = true;
     if(npcNearIterDepth>0)
       npcNearPendingErase.push_back(&npc);
     else
@@ -152,6 +156,7 @@ void WorldObjects::removeNpcFromTrackingSets(Npc& npc) {
 void WorldObjects::flushPendingNpcNearErase() noexcept {
   if(npcNearPendingErase.empty())
     return;
+  nearSpatialDirty = true;
   for(Npc* removed:npcNearPendingErase)
     std::erase(npcNear,removed);
   npcNearPendingErase.clear();
@@ -175,6 +180,8 @@ void WorldObjects::syncDeferredCell(uint32_t poolIdx) {
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
+  if(!inAnimPass && npc.inNpcNearMembers())
+    nearSpatialDirty = true;
   if(!inAnimPass && !npcDispatchDirty && npc.societyDispatchIndex<npcSpatial.size())
     npcSpatial.updatePosition(npc.societyDispatchIndex,npc.position(),bool(npc.walkInterval));
   if(npcCellsDirty || !npc.inNpcCellMembers)
@@ -730,6 +737,7 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
     orderNpcCandidates(npcNearMembers.vector());
     npcNear.assign(npcSpatialOrder.begin(),npcSpatialOrder.end());
     npcNearPendingErase.clear();
+    nearSpatialDirty = true;
     }
 #ifndef NDEBUG
   size_t near = 0;
@@ -763,6 +771,34 @@ Npc* WorldObjects::npcForRagdoll(const Ragdoll& body) const {
     if(npc->ragdollBody()==&body)
       return npc;
   return nullptr;
+  }
+
+const NearNpcSpatial& WorldObjects::nearNpcSpatial() const {
+  const bool walkStale = nearSpatial.hasWalkInterval &&
+                         (nearSpatial.walkFrame != walkEpoch.frame ||
+                          nearSpatial.walkPassed != walkEpoch.passed);
+  if(nearSpatialDirty || walkStale) {
+    nearSpatial.rebuild(
+        npcNear.size(),
+        [this](size_t i, float& outX, float& outY, float& outZ, bool& outDead, bool& outWalk) noexcept -> bool {
+          const Npc* ptr = npcNear[i];
+          if(ptr == nullptr || isPendingNpcNearErase(ptr) || !ptr->inNpcNearMembers())
+            return false;
+          const auto pos = ptr->position();
+          outX    = pos.x;
+          outY    = pos.y;
+          outZ    = pos.z;
+          outDead = ptr->isDead();
+          outWalk = bool(ptr->walkInterval);
+          return true;
+          },
+        walkEpoch.frame,
+        walkEpoch.passed);
+    nearSpatialDirty = false;
+    if(nearestQueryProbe != nullptr)
+      ++nearestQueryProbe->spatialBuilds;
+    }
+  return nearSpatial;
   }
 
 void WorldObjects::noteNpcRagdollPrepare(Npc& npc) {

@@ -782,34 +782,76 @@ Npc *Npc::updateNearestEnemy() {
   if(aiPolicy!=NpcProcessPolicy::AiNormal)
     return nullptr;
 
-  Npc*  ret  = nullptr;
-  float dist = std::numeric_limits<float>::max();
+  auto* probe = owner.nearestQueryProbe();
+  if(probe!=nullptr)
+    ++probe->enemyCalls;
+
+  Npc*     ret       = nullptr;
+  float    dist      = std::numeric_limits<float>::max();
+  bool     retSticky = false;
+  uint32_t retOrder  = UINT32_MAX;
   if(nearestEnemy!=nullptr &&
      (!nearestEnemy->isDown() && canSenseNpc(*nearestEnemy,true)!=SensesBit::SENSE_NONE)) {
-    ret  = nearestEnemy;
-    dist = qDistTo(*ret);
+    ret       = nearestEnemy;
+    dist      = qDistTo(*ret);
+    retSticky = true;
     }
 
+  const auto& spatial = owner.nearNpcSpatial();
+  if(spatial.entries.empty()) {
+    nearestEnemy = ret;
+    return nearestEnemy;
+    }
+
+  const auto& nearList     = owner.npcNearList();
   const float senseRange   = float(sensesRange());
   const float senseRangeSq = senseRange*senseRange;
   const auto  selfPos      = position();
-  for(Npc* ptr:owner.npcNearList()) {
-    Npc& n = *ptr;
-    if(&n==this)
-      continue;
-    const auto  nPos = n.position();
-    const float dx   = selfPos.x - nPos.x;
-    const float dz   = selfPos.z - nPos.z;
+  const float reach        = std::abs(senseRange)+1.f;
+
+  auto visitEntry = [&](const NearNpcSpatial::Entry& e) {
+    if(probe!=nullptr)
+      ++probe->enemyCandidateVisits;
+    const float dx = selfPos.x - e.x;
+    const float dz = selfPos.z - e.z;
     if(dx*dx+dz*dz>senseRangeSq)
-      continue;
+      return;
+    Npc* ptr = nearList[e.nearIdx];
+    if(ptr==this)
+      return;
+    if(probe!=nullptr)
+      ++probe->enemyNpcDerefs;
+    Npc& n = *ptr;
     const float d = qDistTo(n);
-    if(d>=dist || n.isDown() || !isEnemy(n))
-      continue;
+    if(d>dist || (d==dist && (ret==nullptr || retSticky || e.nearIdx>=retOrder)))
+      return;
+    if(n.isDown() || !isEnemy(n))
+      return;
     if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
-      ret  = &n;
-      dist = d;
+      ret       = &n;
+      dist      = d;
+      retSticky = false;
+      retOrder  = e.nearIdx;
+      }
+    };
+
+  int32_t x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+  if(spatial.tryQueryBounds(selfPos.x,selfPos.z,reach,spatial.entries.size(),x0,x1,z0,z1)) {
+    for(int32_t cz=z0; cz<=z1; ++cz) {
+      for(int32_t cx=x0; cx<=x1; ++cx) {
+        const auto* bucket = spatial.findBucket(cx,cz);
+        if(bucket==nullptr)
+          continue;
+        for(uint32_t k=bucket->begin; k<bucket->deadBegin; ++k)
+          visitEntry(spatial.entries[k]);
+        }
+      }
+    } else {
+    for(const auto& e:spatial.entries) {
+      visitEntry(e);
       }
     }
+
   nearestEnemy = ret;
   return nearestEnemy;
   }
@@ -818,27 +860,67 @@ Npc* Npc::updateNearestBody() {
   if(aiPolicy!=NpcProcessPolicy::AiNormal)
     return nullptr;
 
-  Npc*  ret  = nullptr;
-  float dist = std::numeric_limits<float>::max();
+  auto* probe = owner.nearestQueryProbe();
+  if(probe!=nullptr)
+    ++probe->bodyCalls;
+
+  if(!owner.hasDeadNpcs())
+    return nullptr;
+
+  const auto& spatial = owner.nearNpcSpatial();
+  if(spatial.deadEntries.empty())
+    return nullptr;
+
+  const auto& nearList     = owner.npcNearList();
+  Npc*        ret          = nullptr;
+  float       dist         = std::numeric_limits<float>::max();
+  uint32_t    retOrder     = UINT32_MAX;
 
   const float senseRange   = float(sensesRange());
   const float senseRangeSq = senseRange*senseRange;
   const auto  selfPos      = position();
-  for(Npc* ptr:owner.npcNearList()) {
-    Npc& n = *ptr;
-    const auto  nPos = n.position();
-    const float dx   = selfPos.x - nPos.x;
-    const float dz   = selfPos.z - nPos.z;
+  const float reach        = std::abs(senseRange)+1.f;
+
+  auto visitDeadEntry = [&](const NearNpcSpatial::Entry& e) {
+    if(probe!=nullptr)
+      ++probe->bodyCandidateVisits;
+    const float dx = selfPos.x - e.x;
+    const float dz = selfPos.z - e.z;
     if(dx*dx+dz*dz>senseRangeSq)
-      continue;
+      return;
+    if(probe!=nullptr)
+      ++probe->bodyNpcDerefs;
+    Npc& n = *nearList[e.nearIdx];
     const float d = qDistTo(n);
-    if(d>=dist || !n.isDead())
-      continue;
+    if(d>dist || (d==dist && (ret==nullptr || e.nearIdx>=retOrder)))
+      return;
+    if(!n.isDead())
+      return;
     if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
-      ret  = &n;
-      dist = d;
+      ret      = &n;
+      dist     = d;
+      retOrder = e.nearIdx;
+      }
+    };
+
+  int32_t x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+  if(spatial.deadEntries.size()>NearNpcSpatial::DeadLinearLimit &&
+     spatial.tryQueryBounds(selfPos.x,selfPos.z,reach,spatial.deadEntries.size(),x0,x1,z0,z1)) {
+    for(int32_t cz=z0; cz<=z1; ++cz) {
+      for(int32_t cx=x0; cx<=x1; ++cx) {
+        const auto* bucket = spatial.findBucket(cx,cz);
+        if(bucket==nullptr)
+          continue;
+        for(uint32_t k=bucket->deadBegin; k<bucket->end; ++k)
+          visitDeadEntry(spatial.entries[k]);
+        }
+      }
+    } else {
+    for(const auto& e:spatial.deadEntries) {
+      visitDeadEntry(e);
       }
     }
+
   return ret;
   }
 
