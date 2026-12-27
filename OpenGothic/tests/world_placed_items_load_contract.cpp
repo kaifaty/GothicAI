@@ -1706,15 +1706,20 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
   }
   CHECK(!saveBytes.empty());
 
-  auto sessionBench = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
-  loadGameAndModIntoSession(*sessionBench, gameDir, modsRoot);
-
   // 3a. Startup bindComponents(nullptr) exact EntityId parity & probe scaling.
   WorldPlacedItemsLoadContract::BindComponentsProbe startupIndexedProbe{};
   WorldPlacedItemsLoadContract::BindComponentsProbe startupBypassProbe{};
   {
-    auto wIndexed  = std::make_unique<World>(*sessionBench, *sessionBench->rules(), "bindbench.zen", false, [](int){});
-    auto wBypassed = std::make_unique<World>(*sessionBench, *sessionBench->rules(), "bindbench.zen", false, [](int){});
+    auto sessionIndexed  = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    auto sessionBypassed = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+    loadGameAndModIntoSession(*sessionIndexed, gameDir, modsRoot);
+    loadGameAndModIntoSession(*sessionBypassed, gameDir, modsRoot);
+    auto* wIndexed  = sessionIndexed->world();
+    auto* wBypassed = sessionBypassed->world();
+    CHECK(wIndexed != nullptr && wBypassed != nullptr);
+    if(wIndexed == nullptr || wBypassed == nullptr)
+      return;
+
     wIndexed->components().openCatalogue(bindbenchDir);
     wBypassed->components().openCatalogue(bindbenchDir);
     populateBindBenchWorld(*wIndexed);
@@ -1756,6 +1761,9 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
     CHECK(startupIndexedProbe.searchSteps < startupBypassProbe.searchSteps);
     CHECK(startupBypassProbe.indexBuilds == 0u);
   }
+
+  auto sessionBench = std::make_unique<GameSession>("bindbench.zen", gothic.createStandaloneRules());
+  loadGameAndModIntoSession(*sessionBench, gameDir, modsRoot);
 
   // 3b. Save/load World::load(fin) -> bindComponents(&fin) exact EntityId parity & retired removal.
   WorldPlacedItemsLoadContract::BindComponentsProbe loadIndexedProbe{};
