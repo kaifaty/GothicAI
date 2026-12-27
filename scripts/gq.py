@@ -40,6 +40,8 @@ ACTIVE = {"starting", "running"}
 SCRIPT = str(Path(__file__).resolve())
 POLL = 0.25
 QUEUED_POLL = 1
+GPU_RETRY_DELAY = 15
+GPU_RETRY_WAIT = 120
 RECONCILE_INTERVAL = 5
 RETENTION = 24 * 3600
 
@@ -704,6 +706,9 @@ class Queue:
                 self.event(current, "archive", directory=directory, outcome=outcome,
                            bytes=size, error=error)
 
+    def gpu_marker(self, job):
+        return self.home / "logs" / f"{job['id']}.{job['attempt']}.gpu-yield"
+
     def _finish(self, job_id, result, exit_code="exited", exit_status="0", *, expected=None):
         with self.transaction() as state:
             for job in state["jobs"]:
@@ -711,12 +716,26 @@ class Queue:
                     continue
                 if expected is not None and (job["status"] != expected["status"] or not same_attempt(job, expected)):
                     continue
-                if job.get("retry") and not job.get("cancel_reason"):
+                gpu_retry = False
+                if "gpu_wait" in job and job["status"] == "running":
+                    marker = self.gpu_marker(job)
+                    if marker.is_file():
+                        marker.unlink()
+                        retry_at = self.now() + GPU_RETRY_DELAY
+                        if (not job.get("cancel_reason") and result == "exit-code"
+                                and exit_code == "exited" and str(exit_status) == "75"
+                                and retry_at < job["submitted"] + job["gpu_wait"]):
+                            gpu_retry = True
+                            job["gpu_retry_at"] = retry_at
+                            self.append_log(job_id, f"gq: GPU guard, retrying in {GPU_RETRY_DELAY}s\n")
+                if (gpu_retry or job.get("retry")) and not job.get("cancel_reason"):
                     job.update(status="queued", start=None, retry_pending=True)
                     job.pop("retry", None)
                     job.pop("display_slot", None)
                     job.pop("display_slots", None)
-                    self.event(job, "deferred", reason="legacy lock")
+                    job.pop("cgroup", None)
+                    job.pop("invocation_id", None)
+                    self.event(job, "deferred", reason="GPU guard" if gpu_retry else "legacy lock")
                     continue
                 try:
                     code = int(exit_status)
@@ -893,6 +912,14 @@ class Queue:
             queued = sorted((j for j in jobs if j["status"] == "queued"),
                             key=lambda j: not j.get("interactive", False))
             if dev_ubuntu:
+                now = self.now()
+                for job in queued:
+                    if "gpu_retry_at" in job and now >= job["submitted"] + job["gpu_wait"]:
+                        self.append_log(job["id"], "gq: GPU retry deadline reached\n")
+                        self.terminal(job, "failed", 75)
+                # A paused job must not block other batches or owner fairness.
+                queued = [j for j in queued if j["status"] == "queued"
+                          and j.get("gpu_retry_at", 0) <= now]
                 for job in queued:
                     job.pop("wait_reason", None)
                     if job["gpu_mem"] > 0 and gpu_free is None:
@@ -1063,6 +1090,12 @@ class Queue:
             props["CPUQuota"] = job["cpu_quota"]
         if self.profile_name == "dev-ubuntu":
             env.pop("GQ_OFFSCREEN_FPS", None)
+            env.pop("GQ_GPU_YIELD_FILE", None)
+            env.pop("GQ_GPU_RETRY", None)
+            if "gpu_wait" in job:
+                env["GQ_GPU_YIELD_FILE"] = str(self.gpu_marker(job))
+                if "gpu_retry_at" in job:
+                    env["GQ_GPU_RETRY"] = "1"
             # A waiter can launch jobs submitted after its profile was loaded.
             try:
                 fps = runner_profile(self.profile_name).get("offscreen_fps")
@@ -1702,6 +1735,10 @@ def main(argv=None):
                 "name": args.name, "owner": owner(), "command": command}
             if args.archive:
                 request["archive"] = args.archive
+            if (queue.profile_name == "dev-ubuntu" and args.class_ == "batch"
+                    and args.gpu_mem and not args.archive):
+                wait = getattr(args, "wait_max", None)
+                request["gpu_wait"] = GPU_RETRY_WAIT if wait is None else wait
             if args.action == "submit":
                 return submit_job(queue, request)
             job_id = queue.submit(request, waiter)

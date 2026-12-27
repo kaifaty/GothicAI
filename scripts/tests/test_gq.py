@@ -2422,6 +2422,45 @@ def test_follow_logs_reads_output_written_before_terminal_state(queue, gq, monke
 
 
 @requires_systemd
+def test_gpu_guard_requeues_only_marked_attempts_with_one_deadline(gq, host, monkeypatch):
+    monkeypatch.setenv("GQ_PROFILE", "dev-ubuntu")
+    monkeypatch.setattr(gq, "gpu_memory_free", lambda: 9 * GIB)
+    q = make_queue(gq, host, monkeypatch)
+    clock = [1000.0]
+    monkeypatch.setattr(q, "now", lambda: clock[0])
+    request = dict(spec("batch", gpu_mem=2 * GIB), gpu_wait=40)
+    ident = q.submit(request)
+    q.tick()
+
+    def yield_gpu():
+        assert q.started(ident)
+        marker = q.gpu_marker(q.get(ident))
+        assert f"--setenv=GQ_GPU_YIELD_FILE={marker}" in calls(host, "systemd-run")[-1]
+        marker.touch()
+        q.finish(ident, "exit-code", "exited", "75")
+        assert not marker.exists()
+        assert q.get(ident)["status"] == "queued"
+        (host["systemd"] / f"gq-{ident}.json").unlink()
+
+    yield_gpu()
+    other = q.submit(request)
+    clock[0] += 14
+    q.tick()
+    assert q.get(ident)["status"] == "queued"
+    assert q.started(other)
+    q.finish(other, "exit-code", "exited", "75")
+    assert q.get(other)["status"] == "failed"
+    clock[0] += 1
+    q.tick()
+    assert "--setenv=GQ_GPU_RETRY=1" in calls(host, "systemd-run")[-1]
+    yield_gpu()
+    clock[0] += 25
+    q.tick()
+    assert q.get(ident)["status"] == "failed" and q.get(ident)["code"] == 75
+    assert len(calls(host, "systemd-run")) == 3
+
+
+@requires_systemd
 def test_legacy_retry_waits_for_prior_exec_stop_post_to_unload(gq, host, monkeypatch):
     q = make_queue(gq, host, monkeypatch)
     ident = q.submit(spec())
