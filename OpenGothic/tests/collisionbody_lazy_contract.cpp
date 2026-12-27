@@ -1383,6 +1383,20 @@ void testSleepingItemsActiveDrivenSyncAndBuoyancy() {
   CHECK_MATRIX(items[3]->matrix(), itemInitialPoses[3]);
   CHECK(items[3]->isSleeping());
 
+  // Suspended sleeper relocated to a valid pose must refresh aux->itemRestTransform after resume.
+  CHECK(!Access::hasDynamicsAux(*items[5]));
+  const auto relocatedPose = at(itemInitialPoses[5].at(3, 0), 220.f, itemInitialPoses[5].at(3, 2));
+  items[5]->suspend();
+  items[5]->setObjMatrix(relocatedPose);
+  items[5]->resume();
+  world.tick(17);
+  CHECK_MATRIX(items[5]->matrix(), relocatedPose);
+  CHECK(items[5]->isSleeping());
+  items[5]->setObjMatrix(at(relocatedPose.at(3, 0), -12000.f, relocatedPose.at(3, 2)));
+  world.tick(17);
+  CHECK_MATRIX(items[5]->matrix(), relocatedPose);
+  CHECK(items[5]->isSleeping());
+
   // D. Legacy (isPlacedItem == false) sleeping C_Item: retained during 8-step wake window
   //    and while a VirtualCharacter is nearby, then disabled via setPhysicsDisable.
   {
@@ -1467,8 +1481,8 @@ void testSleepingItemsActiveDrivenSyncAndBuoyancy() {
     CHECK(Access::itemSyncVisits(world) == 0u);
     }
 
-  // Untouched dry sleepers (items[5..255] and all 128 vobs) still have zero DynamicsAux.
-  for(size_t i = 5; i < kSleepingItems; ++i)
+  // Untouched dry sleepers (items[6..255] and all 128 vobs) still have zero DynamicsAux.
+  for(size_t i = 6; i < kSleepingItems; ++i)
     CHECK(!Access::hasDynamicsAux(*items[i]));
   for(const auto& b : vobs)
     CHECK(!Access::hasDynamicsAux(*b));

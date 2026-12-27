@@ -1134,8 +1134,9 @@ void CollisionWorld::registerDynamic(DynamicBody& body) {
                       std::isfinite(p.GetX()) && std::isfinite(p.GetY()) && std::isfinite(p.GetZ()) &&
                       p.GetY()>=bboxMin.GetY()-100.f;
       }
-    body.itemRestValid = sleepingValid;
-    if(!sleepingValid)
+    const bool restAlreadyValid = !body.aux || body.itemRestValid;
+    body.itemRestValid = sleepingValid && restAlreadyValid;
+    if(!body.itemRestValid)
       markItemRecoveryDirty(body);
     body.itemSyncedSleeping = false;
     markItemSyncDirty(body);
