@@ -575,6 +575,12 @@ void main() {
 #endif
 
 #if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
+  // Keep the material coordinates on the original surface. Interpolation
+  // below uses the displaced triangle's perspective weights and derivatives.
+  const bool projectedRelief = (bDispMeta.flags & BK_PROJECTION) != 0u &&
+                               (bDispMeta.extraFlags & BK2_DISPLACEMENT) != 0u;
+  mat3 basePositions = mat3(p0, p1, p2);
+  mat3 smoothNormals = mat3(sn0Local, sn1Local, sn2Local);
   if(isDisplaced) {
     const uint N = max(dispE01, max(dispE12, dispE20));
     const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
@@ -593,6 +599,8 @@ void main() {
       dispEvalGridAttr(ij, N, dispE01, dispE12, dispE20,
                        p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
                        mp[c], mn[c], msn[c], muv[c]);
+      basePositions[c] = mp[c];
+      smoothNormals[c] = msn[c];
       const float offCm = dispSampleOffsetCm(mp[c], msn[c], muv[c], dAnim, bucketId, bDisp, screenH);
       mp[c] += msn[c] * offCm;
       }
@@ -616,6 +624,7 @@ void main() {
     const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
     const vec3 sn1 = hasInst ? normalize(mat * vec4(sn1Local, 0.0)) : sn1Local;
     const vec3 sn2 = hasInst ? normalize(mat * vec4(sn2Local, 0.0)) : sn2Local;
+    smoothNormals = mat3(sn0, sn1, sn2);
     const vec2 dAnim = dispTexAnim(bDispMeta, scene.tickCount32);
     const float screenH = float(push.screenH);
     const float o0 = dispSampleOffsetCm(p0, sn0, uv0, dAnim, bucketId, bDispMeta, screenH);
@@ -657,7 +666,8 @@ void main() {
   vec3       normal = normMat * weights;
   const vec3 dndx   = normMat * dx;
   const vec3 dndy   = normMat * dy;
-  if(frontFacing && (bucket[bucketId].flags & BK_TWO_SIDED_FLIP) != 0u)
+  const bool flipNormal = frontFacing && (bucket[bucketId].flags & BK_TWO_SIDED_FLIP) != 0u;
+  if(flipNormal)
     normal = -normal;
 
   vec2 motion = vec2(0.0);
@@ -734,7 +744,11 @@ void main() {
 
   const bool isAntitile = (bFlags & (BK_MATERIAL_MAPS | BK_ANTITILE)) == (BK_MATERIAL_MAPS | BK_ANTITILE);
   Projection proj;
+#if defined(VIS_HAS_DISP)
+  if(!skipPaint && !projectedRelief)
+#else
   if(!skipPaint)
+#endif
     visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
   else
     proj.on = false;
@@ -768,11 +782,36 @@ void main() {
       }
     }
 
+#if defined(VIS_HAS_DISP)
+  vec3 reliefOrm = vec3(0.0);
+  vec3 reliefNormal = vec3(0.0);
+#endif
   vec4 t = vec4(0.0);
   AntitileCell atA, atB, atC;
   vec3 atWeights = vec3(1.0, 0.0, 0.0);
   if(skipPaint) {
     t = vec4(0.0, 0.0, 0.0, 1.0);
+#if defined(VIS_HAS_DISP)
+    } else if(projectedRelief) {
+    const float scale = bDispMeta.uvScale;
+    const vec3 smoothN = smoothNormals * (flipNormal ? -weights : weights);
+    const vec3 n = dot(smoothN, smoothN) > 1e-12 ? normalize(smoothN) : normalize(normal);
+    const vec3 w = dispWeights(n);
+    const mat3x2 planes = dispPlanes((basePositions * weights) * scale);
+    const mat3x2 gx = dispPlanes((basePositions * dx) * (scale * scene.mipGradScale));
+    const mat3x2 gy = dispPlanes((basePositions * dy) * (scale * scene.mipGradScale));
+    nonuniformEXT uint mapId = bucketId;
+    for(int axis = 0; axis < 3; ++axis) {
+      const vec2 st = planes[axis], sx = gx[axis], sy = gy[axis];
+      t += w[axis] * textureGrad(sampler2D(textureMain[diffuseTexId], samplerMain), st, sx, sy);
+      if((bFlags & BK_ORM) != 0u)
+        reliefOrm += w[axis] * textureGrad(sampler2D(textureOrm[mapId], samplerMain), st, sx, sy).rgb;
+      if((bFlags & BK_NORMAL) != 0u) {
+        const vec4 tex = textureGrad(sampler2D(textureNormal[mapId], samplerMain), st, sx, sy);
+        reliefNormal += w[axis] * dispPlaneNormal(axis, n, tex);
+        }
+      }
+#endif
     } else if(isAntitile) {
     const float cellSize = bucket[bucketId].antitileCell;
     vec2 grid = uv / cellSize;
@@ -895,6 +934,14 @@ void main() {
 #endif
 #else
   if(!skipPaint) {
+#if defined(VIS_HAS_DISP)
+    if(projectedRelief) {
+      if((bFlags & BK_ORM) != 0u)
+        outOrm.rgb = reliefOrm;
+      if(dot(reliefNormal, reliefNormal) > 1e-12)
+        outNormal = encodeNormal(normalize(reliefNormal));
+      } else
+#endif
     if(isAntitile) {
       const bool hasNormal = (bFlags & BK_NORMAL) != 0u;
       const bool hasOrm    = (bFlags & BK_ORM) != 0u;
@@ -933,18 +980,18 @@ void main() {
         vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
         outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
         }
-#if defined(VIS_HAS_DISP)
-      else if(isDisplaced || dispClusterOffset) {
-        vec3 gFace = cross(p1 - p0, p2 - p0);
-        if(dot(gFace, gFace) > 1e-12) {
-          gFace = normalize(gFace);
-          if(dot(gFace, normal) < 0.0)
-            gFace = -gFace;
-          outNormal = encodeNormal(gFace);
-          }
-        }
-#endif
       }
+#if defined(VIS_HAS_DISP)
+    if((bFlags & BK_NORMAL) == 0u && (isDisplaced || dispClusterOffset)) {
+      vec3 gFace = cross(p1 - p0, p2 - p0);
+      if(dot(gFace, gFace) > 1e-12) {
+        gFace = normalize(gFace);
+        if(dot(gFace, normal) < 0.0)
+          gFace = -gFace;
+        outNormal = encodeNormal(gFace);
+        }
+      }
+#endif
 
 #if defined(VIS_HAS_LANDSCAPE_BLEND)
     if(isLandscape)
