@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 #include "asset/worldtypes.h"
 
@@ -107,16 +108,18 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
 
   if(isDoor() || isContainer()) {
     use.locked=spec.locked;
-    keyInstance=spec.key;
-    pickLockStr=spec.combination;
+    if(!spec.key.empty() || !spec.combination.empty()) {
+      auto& lock = ensureContainerLock();
+      lock.keyInstance = spec.key;
+      lock.pickLockStr = spec.combination;
+      }
     use.isLockCracked = !use.locked;
     }
 
   if(isContainer()) {
-    startContents=details.contents;
-
     if(placement != nullptr && placement->disabled) {
-      startContents.clear();
+      if(containerLock)
+        containerLock->startContents.clear();
       } else if((flags&Flags::Startup)==Flags::Startup) {
       LoadProbe::Vobs::Scope probe("script_contents");
       const auto& reg = world.contentRegistry();
@@ -129,40 +132,46 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
             continue;
           if(const auto* itemArch = reg.findItem(l.itemId); itemArch != nullptr && itemArch->disabled)
             continue;
-          invent.addItem(l.itemId, l.count, world);
+          ensureContainerLock().invent.addItem(l.itemId, l.count, world);
           if(!rebuiltContents.empty())
             rebuiltContents.push_back(',');
           rebuiltContents += l.itemId;
           if(l.count > 1)
             rebuiltContents += ":" + std::to_string(l.count);
           }
-        startContents = std::move(rebuiltContents);
-        } else {
-        auto items  = details.contents;
-        if(items.size()>0) {
-          char* it = &items[0];
-          for(auto i=it;;++i) {
-            if(*i==','){
-              *i='\0';
-              implAddItem(it);
-              it=i+1;
-              }
-            else if(*i=='\0'){
-              implAddItem(it);
-              it=i+1;
-              break;
-              }
+        if(!rebuiltContents.empty())
+          ensureContainerLock().startContents = std::move(rebuiltContents);
+        else if(containerLock)
+          containerLock->startContents.clear();
+        } else if(!details.contents.empty()) {
+        ensureContainerLock().startContents = details.contents;
+        auto items = details.contents;
+        char* it = &items[0];
+        for(auto i=it;;++i) {
+          if(*i==','){
+            *i='\0';
+            implAddItem(it);
+            it=i+1;
+            }
+          else if(*i=='\0'){
+            implAddItem(it);
+            it=i+1;
+            break;
             }
           }
         }
+      } else if(!details.contents.empty()) {
+      ensureContainerLock().startContents = details.contents;
       }
     }
 
   if(placement != nullptr && (isDoor() || isContainer())) {
     if(placement->disabled) {
       use.locked        = false;
-      keyInstance.clear();
-      pickLockStr.clear();
+      if(containerLock) {
+        containerLock->keyInstance.clear();
+        containerLock->pickLockStr.clear();
+        }
       use.isLockCracked = true;
       } else {
       const auto& reg = world.contentRegistry();
@@ -170,10 +179,14 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
         use.locked        = placement->locked;
         use.isLockCracked = !use.locked;
         }
-      if(!placement->keyItem.empty() || placementFieldPatched(reg, placement->id, "key_item"))
-        keyInstance = placement->keyItem;
-      if(!placement->pickLockCombo.empty() || placementFieldPatched(reg, placement->id, "pick_lock_combo"))
-        pickLockStr = placement->pickLockCombo;
+      if(!placement->keyItem.empty())
+        ensureContainerLock().keyInstance = placement->keyItem;
+      else if(placementFieldPatched(reg, placement->id, "key_item") && containerLock)
+        containerLock->keyInstance.clear();
+      if(!placement->pickLockCombo.empty())
+        ensureContainerLock().pickLockStr = placement->pickLockCombo;
+      else if(placementFieldPatched(reg, placement->id, "pick_lock_combo") && containerLock)
+        containerLock->pickLockStr.clear();
       }
     }
 
@@ -203,10 +216,18 @@ Interactive::Interactive(const WorldEntities::SceneEntry* parent, World &world, 
 
   if(isContainer() && vobName.empty()) {
     const auto at=position();
-    chestPlacement="MOB_"+std::to_string(std::lround(at.x))+"_"+std::to_string(std::lround(at.y))+"_"+
-                   std::to_string(std::lround(at.z));
+    ensureContainerLock().chestPlacement="MOB_"+std::to_string(std::lround(at.x))+"_"+std::to_string(std::lround(at.y))+"_"+
+                                         std::to_string(std::lround(at.z));
     }
   world.addInteractive(this);
+  }
+
+Interactive::~Interactive() = default;
+
+Interactive::ContainerLockState& Interactive::ensureContainerLock() {
+  if(!containerLock)
+    containerLock = std::make_unique<ContainerLockState>();
+  return *containerLock;
   }
 
 void Interactive::load(Serialize &fin) {
@@ -232,8 +253,9 @@ void Interactive::load(Serialize &fin) {
     }
 
   if(fin.setEntry("worlds/",fin.worldName(),"/placements/",placement.path,"/inventory"))
-    invent.load(fin,*this,world); else
-    invent.clear(world.rules(),*this,true);
+    ensureContainerLock().invent.load(fin,*this,world);
+  else if(containerLock)
+    containerLock->invent.clear(world.rules(),*this,true);
 
   if(fin.setEntry("worlds/", fin.worldName(), "/placements/", placement.path, "/visual"))
     visual.load(fin,*this);
@@ -264,9 +286,9 @@ void Interactive::save(Serialize &fout) const {
     fout.write(i.name,i.user,i.attachMode,uint8_t(i.started));
     }
 
-  if(!invent.isEmpty()) {
+  if(containerLock && !containerLock->invent.isEmpty()) {
     fout.setEntry("worlds/",fout.worldName(),"/placements/",placement.path,"/inventory");
-    invent.save(fout);
+    containerLock->invent.save(fout);
     }
 
   fout.setEntry("worlds/",fout.worldName(),"/placements/",placement.path,"/visual");
@@ -771,7 +793,8 @@ std::string_view Interactive::posSchemeName() const {
 
 std::string Interactive::chestAddress() const {
   if(!vobName.empty()) return vobName;
-  if(!sharedPlacement) return chestPlacement;
+  if(!containerLock) return {};
+  if(!containerLock->sharedPlacement) return containerLock->chestPlacement;
   // A coincident placement needs its own name. Compute it after slot ID
   // rebinding, without exposing this alias to the script trigger namespace.
   return "CHEST_ENTITY_"+std::to_string(entityId().raw);
@@ -799,14 +822,27 @@ bool Interactive::isLadder() const {
   }
 
 bool Interactive::needToLockpick(const Npc& pl) const {
-  const size_t keyInst = keyInstance.empty() ? size_t(-1) : world.rules().findSymbolIndex(keyInstance);
+  if(!containerLock)
+    return false;
+  const size_t keyInst = containerLock->keyInstance.empty() ? size_t(-1) : world.rules().findSymbolIndex(containerLock->keyInstance);
   if(keyInst!=size_t(-1) && pl.inventory().itemCount(keyInst)>0)
     return false;
-  return !(pickLockStr.empty() || use.isLockCracked);
+  return !(containerLock->pickLockStr.empty() || use.isLockCracked);
   }
 
-Inventory &Interactive::inventory()  {
-  return invent;
+Inventory& Interactive::inventory() {
+  return ensureContainerLock().invent;
+  }
+
+const Inventory& Interactive::inventory() const {
+  if(containerLock)
+    return containerLock->invent;
+  static const Inventory empty = [] {
+    Inventory inv;
+    (void)inv.iterator(Inventory::T_Inventory);
+    return inv;
+    }();
+  return empty;
   }
 
 void Interactive::setSlotItem(ItemView&& itm, std::string_view slot) {
@@ -895,15 +931,29 @@ float Interactive::qDistTo(const Npc &npc, const Interactive::Pos &to) const {
   }
 
 void Interactive::implAddItem(std::string_view name) {
-  size_t sep = name.find(':');
-  if(sep!=std::string::npos) {
-    auto itm = name.substr(0,sep);
-    long count = std::strtol(name.data()+sep+1,nullptr,10);
-    if(count>0)
-      invent.addItem(itm,size_t(count),world);
-    } else {
-    invent.addItem(name,1,world);
+  const size_t sep = name.rfind(':');
+  if(sep!=std::string_view::npos && sep+1<name.size()) {
+    const std::string_view tail = name.substr(sep+1);
+    bool   isCount = true;
+    size_t count   = 0;
+    for(char c : tail) {
+      if(c<'0' || c>'9') {
+        isCount = false;
+        break;
+        }
+      const size_t digit = size_t(c - '0');
+      if(count<=(std::numeric_limits<size_t>::max()-digit)/10u)
+        count = count*10u + digit;
+      else
+        count = std::numeric_limits<size_t>::max();
+      }
+    if(isCount) {
+      if(count>0)
+        ensureContainerLock().invent.addItem(name.substr(0,sep),count,world);
+      return;
+      }
     }
+  ensureContainerLock().invent.addItem(name,1,world);
   }
 
 void Interactive::autoDetachNpc() {
@@ -925,8 +975,9 @@ bool Interactive::checkUseConditions(Npc& npc) {
     const size_t           lockPickCnt    = npc.inventory().itemCount(ItKE_lockpick);
     const bool             canLockPick    = (npc.talentSkill(TALENT_PICKLOCK)!=0 && lockPickCnt>0);
 
-    const size_t           keyInst        = keyInstance.empty() ? size_t(-1) : sc.findSymbolIndex(keyInstance);
-    const bool             needToPicklock = (pickLockStr.size()>0);
+    const std::string_view keyInstName    = keyName();
+    const size_t           keyInst        = keyInstName.empty() ? size_t(-1) : sc.findSymbolIndex(keyInstName);
+    const bool             needToPicklock = !pickLockCode().empty();
 
     if(keyInst!=size_t(-1) && (use.isLockCracked || npc.itemCount(keyInst)>0)) {
       use.isLockCracked = true;

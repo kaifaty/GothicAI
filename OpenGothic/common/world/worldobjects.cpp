@@ -1261,7 +1261,7 @@ void WorldObjects::removeItem(Item &it) {
 size_t WorldObjects::hasItems(std::string_view tag, size_t itemCls) {
   for(auto& i:interactiveObj)
     if(i->tag()==tag) {
-      return i->inventory().itemCount(itemCls);
+      return std::as_const(*i).inventory().itemCount(itemCls);
       }
   return 0;
   }

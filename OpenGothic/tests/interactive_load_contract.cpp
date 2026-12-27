@@ -175,11 +175,12 @@ struct InteractiveLoadContract final {
   static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
 
   static const std::string& chestPlacement(const Interactive& mob) noexcept {
-    return mob.chestPlacement;
+    static const std::string empty;
+    return mob.containerLock ? mob.containerLock->chestPlacement : empty;
     }
 
   static bool sharedPlacement(const Interactive& mob) noexcept {
-    return mob.sharedPlacement;
+    return mob.containerLock ? mob.containerLock->sharedPlacement : false;
     }
 
   static uint32_t interactiveOrderIndex(const Interactive& mob) noexcept {
