@@ -579,6 +579,12 @@ PY
   fi
   require_prepared bench "$state" "$run" "$scenario"
   local out="$state/runs/$run"
+  if [[ "$DEV_UBUNTU" == 1 && "${GQ_GPU_RETRY:-0}" == 1 && -d "$out" ]]; then
+    # Keep interrupted frames and saves outside the collected result.
+    local partial
+    partial="$(mktemp -d "$state/inputs/$run/interrupted.XXXXXXXX")" || return 1
+    mv -- "$out" "$partial/out" || return 1
+  fi
   mkdir -p "$out"
   # The transport uploads only the scenario: a Society export asked for inside the output
   # is produced here with the same runner and base before the game reads it.
