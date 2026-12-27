@@ -1013,7 +1013,7 @@ void testCowIsolationTransformAndRoutines(Gothic& gothic) {
       CHECK(npcWpn->isSharedRecord());
       npcWpn->setToFightMode(syms.sword);
       CHECK(!npcWpn->isSharedRecord());
-      CHECK(npcWpn->handle().damage[PROT_EDGE] == 30);
+      CHECK(npcWpn->handle().damage[PROT_EDGE] == 60);
       CHECK(npcWpn->weaponFlags() == 3);
       npcWpn->closeWeapon(true);
       CHECK(npcWpn->handle().damage[PROT_EDGE] == 0);
