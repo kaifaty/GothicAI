@@ -1648,6 +1648,21 @@ void testBindComponentsContractAndBench(Gothic& gothic, const fs::path& gameDir,
       CHECK(placedSrc[0].item->entityId() != placedSrc[1].item->entityId());
       CHECK(startupIds[kBindBenchMobBindings] == placedSrc[0].item->entityId());
       }
+    CHECK(placedSrc[2].placement == bindBenchPickupKey(kBindBenchPickupBaseId + 1u));
+    CHECK(placedSrc[3].placement == bindBenchPickupKey(kBindBenchPickupBaseId + 1u));
+    CHECK(placedSrc[2].item != nullptr && placedSrc[3].item != nullptr);
+    if(placedSrc[2].item != nullptr && placedSrc[3].item != nullptr) {
+      CHECK(placedSrc[2].item->entityId() != placedSrc[3].item->entityId());
+      CHECK(startupIds[kBindBenchMobBindings + 1u] == placedSrc[2].item->entityId());
+      }
+
+    // Remove the duplicate second items so savePlacedItems writes each placement key once
+    // (WorldObjects::loadPlacedItems rejects duplicate live placement keys in the save stream),
+    // while keeping duplicate entries in wReload's placedItemCensus().
+    if(placedSrc[1].item != nullptr)
+      wSrc->removeItem(*placedSrc[1].item);
+    if(placedSrc[3].item != nullptr)
+      wSrc->removeItem(*placedSrc[3].item);
 
     // Remove 20 unique bound pickups before saving so World::load exercises it->item == nullptr && previous -> retired.
     retiredPickupIds.reserve(kRemovedCount);
