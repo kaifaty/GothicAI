@@ -4,6 +4,8 @@
 
 [Indirect light and path length](../../reports/render-features/2026-12-27-gi-reference/README.md) · [room](../../reports/render-features/2026-12-27-gi-reference/room.csv) · [game](../../reports/render-features/2026-12-27-gi-reference/game.csv)
 
+[1440p and 4K reconstruction decision](../../reports/render-features/2026-12-27-upscale-4k/README.md#choosing-reconstruction-at-1440p-and-4k-2730) · [mode selection](../../OpenGothic/common/graphics/renderer_settings.cpp) · [motion route](../../scripts/bench/upscale-4k.bench). Native TAA for detail, reduced TAAU for frame time. DLAA and DLSS remain optional.
+
 [GI ceiling seam](../../reports/render-features/2026-12-27-gi-ceiling/README.md) · [room measurements](../../reports/render-features/2026-12-27-gi-ceiling/room.csv)
 
 [GI lamp decay](../../reports/render-features/2026-12-27-gi-decay/README.md) · [linear measurements](../../reports/render-features/2026-12-27-gi-decay/measurements.csv)
