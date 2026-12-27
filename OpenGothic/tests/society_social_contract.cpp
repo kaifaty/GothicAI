@@ -1457,6 +1457,128 @@ int main() {
 
         // Exhaust the budget while work and merchant activity continue.
         wMage.config.social.strictEconomy = true;
+        wMage.config.social.privateHiring = true;
+        {
+        const auto crop = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
+                                   wMage.stateNames.begin());
+        for(int scenario=0; scenario<5; ++scenario) {
+          auto jobs = Society::makeSim(wMage,cfg);
+          jobs.flows.resize(wMage.npcs.size());
+          auto& ledger = jobs.s.social;
+          ledger.gold[0] = scenario==1 ? 0 : 50;
+          ledger.foodStock[0] = 4;
+          ledger.foodStock[5] = 0;
+          ledger.merchantFood[0] = 0;
+          ledger.merchantFood[1] = 20;
+          ledger.careers[5].experience = 1;
+          Society::detail::socialOnPlaceChange(jobs,5,jobs.s.place[5],1);
+          jobs.s.place[5] = 1;
+          auto options = bmb;
+          size_t count = 1;
+          Society::detail::appendSocialOptions(jobs,5,options,0,count,1,0,false);
+          uint8_t offer = 0;
+          for(size_t j=1; j<count; ++j)
+            if(options.menu[j].socialAction==Society::SocialAction::TradeSellGoods && options.menu[j].targetNpc==0)
+              offer = options.menu[j].payloadSlot;
+          check(offer>=Society::HireBase && (offer==Society::HireBase)==(scenario==1),"funded harvest quote");
+          const auto order = [&](uint8_t terms) {
+            jobs.s.batch = bmb;
+            jobs.s.batch.menu[0].socialAction = Society::SocialAction::TradeSellGoods;
+            jobs.s.batch.menu[0].payloadSlot = terms;
+            Society::act(jobs,{&bmc,1});
+            };
+          if(scenario==2)
+            ledger.gold[0] = 0;
+          order(offer);
+          if(scenario==2) {
+            check(ledger.privateJobs.empty() && jobs.flows[5].jobRejected==1,"cannot substitute food for quoted cash");
+            continue;
+            }
+          check(ledger.privateJobs.count(5) && !jobs.flows[5].goldDelta(),"agree without advance payment");
+          if(!ledger.privateJobs.count(5))
+            continue;
+          if(scenario==0) {
+            auto checkpoint = jobs;
+            runTo(checkpoint,checkpoint.s.now+1);
+            Society::drainEvents(checkpoint);
+            auto copy = Society::makeSim(wMage,cfg);
+            Society::deserialize(copy,Society::serialize(checkpoint));
+            check(copy.s.social.privateJobs.at(5).wage==offer-Society::HireBase &&
+                  copy.s.social.hiredWorker.at(0)==5 && copy.s.social.careers[5].experience==1,
+                  "private order and experience survive checkpoint reload");
+            }
+          if(scenario==3) {
+            jobs.s.now = ledger.privateJobs.at(5).deadline;
+            Society::detail::onSocialEvent(jobs,5);
+            check(ledger.privateJobs.empty() && jobs.flows[5].jobLapsed==1,"unfinished order expires once");
+            continue;
+            }
+          jobs.s.now += 1800;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,1800);
+          check(!ledger.foodCargo[5],"an apprentice cannot finish a half-hour harvest");
+          jobs.s.now += 1800;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
+          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
+          check(ledger.foodCargo[5]==1 && !jobs.flows[5].workPay,"one order produces once without public pay");
+          if(scenario==4)
+            ledger.gold[0] = 0;
+          order(Society::DeliverJob);
+          const auto& f = jobs.flows[5];
+          if(scenario==4) {
+            check(f.jobLapsed==1 && !f.jobDone && ledger.foodCargo[5]==1,"failed payment leaves the crop with worker");
+            continue;
+            }
+          check(f.jobDone==1 && ledger.merchantFood[0]==2 && !ledger.foodCargo[5] &&
+                f.jobCoinIn==offer-Society::HireBase && f.jobCoinIn==jobs.flows[0].jobCoinOut &&
+                f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
+                f.learned==1 && ledger.careers[5].experience==2,"settle agreed terms once and gain experience");
+          }
+        auto replacement = Society::makeSim(wMage,cfg);
+        replacement.flows.resize(wMage.npcs.size());
+        for(auto shop:{0u,1u})
+          Society::syncActor(replacement,shop,{0,true});
+        auto& ledger = replacement.s.social;
+        ledger.gold[5] = ledger.gold[6] = 100;
+        ledger.foodStock[6] = 0;
+        ledger.nextDailyAt = Society::detail::toSimTime(replacement.s.now);
+        Society::detail::onSocialEvent(replacement,0);
+        check(ledger.merchantFood.size()==3,"a resident can replace lost retailers");
+        auto unpaid = Society::makeSim(wMage,cfg);
+        unpaid.flows.resize(wMage.npcs.size());
+        auto& payroll = unpaid.s.social;
+        const uint32_t guard = payroll.dutyPhase[3]==0 ? 3 : 4;
+        auto overlap = Society::makeSim(wMage,cfg);
+        overlap.s.now = 18*3600;
+        overlap.s.mode[guard] = uint8_t(Society::Mode::Chosen);
+        Society::allocChosenActivity(overlap.s,guard).begin = 17*3600;
+        overlap.s.state[guard] = crop;
+        overlap.s.stateStart[guard] = 17*3600;
+        Society::detail::onSocialEvent(overlap,guard);
+        check(overlap.s.social.workLastTick[guard]==overlap.s.now && overlap.s.social.stats.shiftsPaid==1,
+              "paid work spanning relief must not count again as harvest");
+        payroll.treasuryGold = 0;
+        payroll.dutyWorkSec[guard] = 3600;
+        payroll.careers[guard].missed = 1;
+        unpaid.s.now = 18*3600;
+        auto loyal = unpaid;
+        Society::upsertRelation(unpaid,guard,Society::dutyPartner(unpaid,guard),100,-60,0,0);
+        auto daring = loyal;
+        auto boldWorld = wMage;
+        boldWorld.npcScale[guard*boldWorld.config.scales.size()+2] = 5; // courage in SyntheticConfig
+        daring.world = &boldWorld;
+        Society::detail::onSocialEvent(daring,guard);
+        check(daring.s.social.dutyGroupOf[guard]==Society::NoDutyGroup,"high courage reduces tolerance for missed shifts");
+        auto experienced = loyal;
+        experienced.s.social.careers[guard].experience = 2;
+        Society::detail::onSocialEvent(unpaid,guard);
+        Society::detail::onSocialEvent(loyal,guard);
+        Society::detail::onSocialEvent(experienced,guard);
+        check(payroll.dutyGroupOf[guard]==Society::NoDutyGroup && unpaid.flows[guard].leftService==1 &&
+              loyal.s.social.dutyGroupOf[guard]!=Society::NoDutyGroup &&
+              experienced.s.social.dutyGroupOf[guard]==Society::NoDutyGroup,
+              "loyalty delays exit after two missed wages unless the worker knows another trade");
+        }
+        wMage.config.social.privateHiring = false;
         wMage.config.social.economicMemory = true;
         // A retracted quote cannot monopolize gossip ahead of a live report.
         {

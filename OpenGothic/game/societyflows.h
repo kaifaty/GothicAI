@@ -14,6 +14,18 @@ class FlowReport {
   using F = SocialFlows;
   struct Column { const char* name; int64_t F::* value; };
   static constexpr Column columns[] = {
+      {"job_offers",&F::jobOffers},
+      {"job_started",&F::jobStarted},
+      {"job_done",&F::jobDone},
+      {"job_lapsed",&F::jobLapsed},
+      {"job_rejected",&F::jobRejected},
+      {"job_coin_in",&F::jobCoinIn},
+      {"job_coin_out",&F::jobCoinOut},
+      {"job_food_in",&F::jobFoodIn},
+      {"job_food_out",&F::jobFoodOut},
+      {"learned",&F::learned},
+      {"opened_shop",&F::openedShop},
+      {"left_service",&F::leftService},
       {"shift_pay",&F::shiftPay},
       {"shift_miss",&F::shiftMiss},
       {"work_pay",&F::workPay},
@@ -213,6 +225,14 @@ class FlowReport {
       if(elapsed%DaySeconds==0) {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
+        int64_t jobs = 0, wages = 0, rations = 0;
+        for(const auto& f:sim.flows) {
+          jobs += f.jobStarted-f.jobDone-f.jobLapsed;
+          wages += f.jobCoinIn-f.jobCoinOut;
+          rations += f.jobFoodIn-f.jobFoodOut;
+          }
+        if(jobs!=int64_t(sim.s.social.privateJobs.size()) || wages!=0 || rations!=0)
+          throw std::runtime_error("private employment mismatch at day "+std::to_string(day));
         int64_t pending = 0;
         for(const auto& f:sim.flows)
           pending += f.deposited-f.returned-f.consignedSales-f.lotSpoiled;
