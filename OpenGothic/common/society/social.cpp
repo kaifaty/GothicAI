@@ -756,11 +756,87 @@ void openReplacementShop(Sim& sim) {
   recordFlow(sim,best,&SocialFlows::openedShop);
   }
 
+void leaveHome(Sim& sim, uint32_t npc, bool dead) {
+  auto& ss = sim.s.social;
+  const auto* pool = ss.pool(npc);
+  if(!pool)
+    return;
+  const auto other = ss.homes[npc].partner;
+  // On separation the remaining member keeps the odd unit. Death transfers the entire pool.
+  int food = pool->food;
+  int gold = pool->gold;
+  for(auto member:{npc,other}) {
+    const int share = member==other ? gold : dead ? 0 : gold/2;
+    const int ration = member==other ? food : dead ? 0 : food/2;
+    const int kept = std::min(ration,16-int(ss.foodStock[member]));
+    ss.gold[member] += share;
+    ss.foodStock[member] += uint8_t(kept);
+    recordFlow(sim,member,&SocialFlows::homeGoldIn,share);
+    recordFlow(sim,member,&SocialFlows::homeFoodIn,ration);
+    recordFlow(sim,member,&SocialFlows::foodSpoiled,ration-kept);
+    recordFlow(sim,member,&SocialFlows::homeLeft);
+    gold -= share;
+    food -= ration;
+    ss.homes[member] = {};
+    }
+  }
+
+void settleHomes(Sim& sim) {
+  auto& ss = sim.s.social;
+  const int meal = sim.world->config.social.baseMealPrice;
+  const auto willing = [&](uint32_t a, uint32_t b) {
+    const auto id = residentIdOf(sim,b);
+    return relationAffinity(sim,a,id)>=10 && relationTrust(sim,a,id)>=128;
+    };
+  for(uint32_t i=0; i<ss.homes.size(); ++i) {
+    if(!canRespondSocial(sim,i))
+      continue;
+    auto& home = ss.homes[i];
+    if(home.partner==NoNpc) {
+      // Only known peers can form a pair. Stable slot order breaks ties.
+      for(uint8_t k=0; k<ss.relCount[i]; ++k) {
+        const auto j = slotOfResidentId(sim,ss.relPool[ss.relOffset[i]+k].otherId);
+        if(j<=i || j>=ss.homes.size() || ss.homes[j].partner!=NoNpc || !canRespondSocial(sim,j) ||
+           !willing(i,j) || !willing(j,i))
+          continue;
+        home.partner = j;
+        ss.homes[j].partner = i;
+        recordFlow(sim,i,&SocialFlows::homeJoined);
+        recordFlow(sim,j,&SocialFlows::homeJoined);
+        break;
+        }
+      }
+    const auto j = home.partner;
+    if(j==NoNpc || j<i)
+      continue;
+    const bool stay = willing(i,j);
+    if(!stay || !willing(j,i)) {
+      leaveHome(sim,stay ? j : i,false);
+      continue;
+      }
+    for(auto member:{i,j}) {
+      if(ss.foodStock[member]>1 && home.food<4) {
+        --ss.foodStock[member];
+        ++home.food;
+        recordFlow(sim,member,&SocialFlows::homeFoodOut);
+        }
+      if(ss.gold[member]>2*meal && home.gold<2*meal) {
+        const auto amount = std::min({meal,ss.gold[member]-2*meal,2*meal-home.gold});
+        ss.gold[member] -= amount;
+        home.gold += amount;
+        recordFlow(sim,member,&SocialFlows::homeGoldOut,amount);
+        }
+      }
+    }
+  }
+
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
   const auto& cfg = sim.world->config.social;
   if(cfg.strictEconomy)
     settleLoans(sim);
+  if(cfg.households)
+    settleHomes(sim);
   if(cfg.strictEconomy && cfg.privateHiring)
     openReplacementShop(sim);
   // Decide once for the district so collection never depends on resident order.
@@ -1306,11 +1382,17 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       if(!merchantAvailable(sim,npc,target))
         return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = mealPrice(sim,target);
-      if(ss.gold[npc]<price)
+      if(ss.mealFunds(npc)<price)
         return rejectTrade(&SocialFlows::failCash);
       if(ss.merchantFood[target]<=0)
         return rejectTrade(&SocialFlows::failStock);
       recordLastAction(ss,npc,o.socialAction);
+      if(ss.gold[npc]<price) {
+        const int deficit = price-ss.gold[npc];
+        ss.homes[std::min(npc,ss.homes[npc].partner)].gold -= deficit;
+        recordFlow(sim,npc,&SocialFlows::homeGoldIn,deficit);
+        ss.gold[npc] += deficit;
+        }
       ss.gold[npc]    -= price;
       ss.gold[target] += price;
       --ss.merchantFood[target];
@@ -1628,6 +1710,32 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
 
 } // namespace
 
+bool takeHomeRation(Sim& sim, uint32_t npc) {
+  auto& ss = sim.s.social;
+  const auto* pool = ss.pool(npc);
+  if(!pool || !pool->food || ss.foodStock[npc])
+    return false;
+  --ss.homes[std::min(npc,ss.homes[npc].partner)].food;
+  ++ss.foodStock[npc];
+  recordFlow(sim,npc,&SocialFlows::homeFoodIn);
+  return true;
+  }
+
+bool homeGrower(const Sim& sim, uint32_t npc) {
+  const auto& ss = sim.s.social;
+  const auto* pool = ss.pool(npc);
+  if(!pool || pool->food>=2)
+    return false;
+  const auto other = ss.homes[npc].partner;
+  const auto available = [&](uint32_t i) {
+    return !ss.merchantFood.count(i) && !ss.privateJobs.count(i) &&
+           ss.activeTask[i]==NoTask && !isOnDutyShift(sim,i,sim.s.now);
+    };
+  // The poorer available member supplies food while the other can earn cash.
+  return available(npc) && (!available(other) || ss.gold[npc]<ss.gold[other] ||
+                           (ss.gold[npc]==ss.gold[other] && npc<other));
+  }
+
 // --- Public S6-a API -----------------------------------------------------------------------------------------
 
 // findRelation / relationAffinity / relationTrust live in social_teacher.cpp.
@@ -1944,6 +2052,8 @@ void initSocial(Sim& sim) {
   ss.dutyGroupOf.assign(n,NoDutyGroup);
   ss.dutyPhase.assign(n,0);
   ss.dutyWorkSec.assign(n,0);
+  if(w.config.social.households)
+    ss.homes.resize(n);
   if(sim.world->config.social.privateHiring)
     ss.careers.resize(sim.world->npcs.size());
   ss.dutyLastTick.assign(n,NoSimTime);
@@ -2142,6 +2252,7 @@ void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
   cancelSocialActivity(sim,npc);
   auto& ss = sim.s.social;
   if(dead) {
+    leaveHome(sim,npc,true);
     cancelJobs(sim,npc);
     returnLots(sim,npc);
     }
@@ -2274,6 +2385,15 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
     if(durationSec>=30*60) {
       const auto role = SocialRole(ss.socialRole[npc]);
       const auto& cfg = w.config.social;
+      // Divert one field work block to the pantry instead of earning wages or a saleable lot.
+      if(durationSec>=3600 && homeGrower(sim,npc) && matchesAny(w.stateNames[state],cfg.foodStates) &&
+         !isOnDutyShift(sim,npc,sim.s.now-1)) {
+        ss.homes[std::min(npc,ss.homes[npc].partner)].food += 2;
+        recordFlow(sim,npc,&SocialFlows::foodMade,2);
+        recordFlow(sim,npc,&SocialFlows::homeFoodOut,2);
+        recordFlow(sim,npc,&SocialFlows::homeWork);
+        return;
+        }
       // Poor residents can take production work without changing their permanent role.
       const bool harvest = cfg.strictEconomy && matchesAny(w.stateNames[state],cfg.foodStates);
       const bool labor = cfg.strictEconomy && role!=SocialRole::Merchant && role!=SocialRole::Innkeeper &&
@@ -2416,7 +2536,7 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
         if(sim.s.now>since)
           ss.dutyWorkSec[npc] += uint32_t(sim.s.now-since);
         // Chosen work can span relief without a state transition.
-        if(w.config.social.privateHiring)
+        if(w.config.social.privateHiring || w.config.social.households)
           ss.workLastTick[npc] = toSimTime(sim.s.now);
         }
       ss.dutyLastTick[npc] = toSimTime(sim.s.now);
@@ -2942,7 +3062,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
 
     // Buy meal (allowed even during anchor if food critical).
     const int32_t mp = mealPrice(sim,other);
-    if((!anchored || foodCrit) && ss.gold[npc]<mp)
+    if((!anchored || foodCrit) && ss.mealFunds(npc)<mp)
       recordFlow(sim,npc,&SocialFlows::maskPoor);
     else if((!anchored || foodCrit) && mStock<=0)
       recordFlow(sim,npc,&SocialFlows::maskStock);
@@ -3500,6 +3620,7 @@ void socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t) {
   if(!socialEnabled(sim) || npc>=sim.s.social.gold.size())
     return;
   auto& ss = sim.s.social;
+  leaveHome(sim,npc,false);
   cancelJobs(sim,npc);
   returnLots(sim,npc);
   t.hasSocial  = true;

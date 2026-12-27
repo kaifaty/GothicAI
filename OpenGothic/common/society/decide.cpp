@@ -1515,7 +1515,7 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
       ++sim.flows[npc].forageTaken;
     } else if(socialEnabled(sim) && consumesMeal(w,act->kind)) {
     auto& stock = s.social.foodStock[npc];
-    if(stock==0)
+    if(stock==0 && !takeHomeRation(sim,npc))
       return unavailable();
     --stock;
     if(!sim.flows.empty())
@@ -2117,7 +2117,7 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         const auto& ss = sim.s.social;
         const auto role = SocialRole(ss.socialRole[npc]);
         if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
-          score += ss.privateJobs.count(npc) ? 2.5 : 0.08*detail::bestSupplyBid(sim,npc,false);
+          score += ss.privateJobs.count(npc) ? 2.5 : homeGrower(sim,npc) ? 1.0 : 0.08*detail::bestSupplyBid(sim,npc,false);
         }
       if(plan.enabled && plan.work>0) {
         const auto work = detail::cachedNeedIndex(w,w.socialIdx.needWork,"work");
