@@ -325,6 +325,28 @@ void Renderer::prepareRivers(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   wview.sceneGlobals().riverSimTex = &rivers.simReadImage();
   }
 
+void Renderer::drawWaterSolver(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const auto& solver = wview.waterSolver();
+  if(!solver.active())
+    return;
+  const auto& scene = wview.sceneGlobals();
+  struct Push {
+    int32_t  originX, originZ;
+    uint32_t mode;
+    float    time;
+    } push = {solver.originX(), solver.originZ(), uint32_t(benchWaterSolver-1), float(scene.tickCount%3600000u)*0.001f};
+  const auto nearest = Sampler::nearest();
+  cmd.setDebugMarker("WaterSolver-view");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, solver.depth(),    nearest);
+  cmd.setBinding(2, solver.velocity(), nearest);
+  cmd.setBinding(3, solver.bed(),      nearest);
+  cmd.setBinding(4, solver.rest(),     nearest);
+  cmd.setPushData(push);
+  cmd.setPipeline(shaders.waterSolverView);
+  cmd.draw(nullptr, 0, size_t(WaterSolver::GridSize-1)*size_t(WaterSolver::GridSize-1)*6u);
+  }
+
 void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
   auto& scene = wview.sceneGlobals();
   const auto& stream=wview.streams();
