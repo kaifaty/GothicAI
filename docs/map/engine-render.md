@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[GI ceiling seam](../../reports/render-features/2026-12-27-gi-ceiling/README.md) · [room measurements](../../reports/render-features/2026-12-27-gi-ceiling/room.csv)
+
 [GI lamp decay](../../reports/render-features/2026-12-27-gi-decay/README.md) · [linear measurements](../../reports/render-features/2026-12-27-gi-decay/measurements.csv)
 
 [Screen probe experiment](../../reports/render-features/2026-12-27-screen-gather/README.md) · [ambient comparison](../../reports/render-features/2026-12-27-screen-gather/compare.py)
