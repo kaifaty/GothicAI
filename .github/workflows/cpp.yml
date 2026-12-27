@@ -39,7 +39,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -572,3 +572,27 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      - name: Measure incremental engine-rpg rebuild on this runner
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          build=OpenGothic/build
+          measure() {
+            local label=$1
+            cmake --build "$build" --target engine-rpg > "$RUNNER_TEMP/$label-warm.log"
+            touch "OpenGothic/common/world/waymatrix.h"
+            local start=$(date +%s%N)
+            CCACHE_DISABLE=1 cmake --build "$build" --target engine-rpg | tee "$RUNNER_TEMP/$label.log"
+            local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+            local count=$(grep -c 'Building CXX object CMakeFiles/engine-rpg.dir/' "$RUNNER_TEMP/$label.log" || true)
+            (( count > 0 ))
+            echo "REBUILD $label objects=$count elapsed_ms=$elapsed"
+          }
+          cmake --build "$build" --target gothic-worlddata-contract gothic-wayheights-contract
+          measure after
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git diff --binary HEAD "$BASE" -- OpenGothic | git apply
+          measure before
