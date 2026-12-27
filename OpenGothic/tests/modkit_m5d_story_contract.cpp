@@ -1350,7 +1350,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   // 1. RpgCrimeRuntime via ModStateSymbolBridge
   auto* bridge = rules->symbolBridge();
   CHECK(bridge != nullptr);
-  guard->handle().guild = int32_t(GIL_MIL); // belongs to city (jurisdiction index 1)
+  guard->mutableHandle().guild = int32_t(GIL_MIL); // belongs to city (jurisdiction index 1)
   CHECK(modkit::RpgCrimeRuntime::belongsToCity(*guard, reg.rules()));
   modkit::RpgCrimeRuntime::memorizePlayerCrime(*guard, *hero, modkit::RpgCrimeRuntime::kDefaultCrimeTheft,
                                                reg.rules(), 2, bridge);
@@ -1364,7 +1364,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(modkit::RpgCrimeRuntime::playerCrime(*guard, reg.rules(), 2, bridge) ==
         modkit::RpgCrimeRuntime::kDefaultCrimeNone);
   // callGuards triggers $ALARM on AR_GUARDCALLEDTOTHIEF
-  guard->handle().aivar[modkit::RpgCrimeRuntime::kAttackReasonAivar] = 9; // AR_GUARDCALLEDTOTHIEF
+  guard->mutableHandle().aivar[modkit::RpgCrimeRuntime::kAttackReasonAivar] = 9; // AR_GUARDCALLEDTOTHIEF
   std::string shouted;
   modkit::RpgCrimeRuntime::CallGuardsCallbacks gcb;
   gcb.shout = [&](Npc&, Npc*, std::string_view line, bool) { shouted = std::string(line); };
@@ -1378,9 +1378,9 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(assessDmgFn.isValid() && assessMgkFn.isValid() && mmAssessDmg.isValid());
   CHECK(rules->playerPercAssessMagic() == assessMgkFn);
   modkit::RpgPerceptionRuntime::applyPreset(*world, *guard, modkit::PerceptionPreset::Normal, &reg.rules());
-  CHECK(guard->handle().senses_range == 2800);
+  CHECK(guard->sensesRange() == 2800);
   // Sheep flees when damaged (B_MM_ASSESSDAMAGE -> ZS_MM_FLEE)
-  sheep->handle().guild = int32_t(GIL_SHEEP);
+  sheep->mutableHandle().guild = int32_t(GIL_SHEEP);
   rules->invokeState(sheep, hero, nullptr, mmAssessDmg);
   CHECK(sheep->target() == hero);
 
@@ -1413,13 +1413,13 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(rules->invokeState(guard, nullptr, nullptr, healLoop) == 1); // LOOP_END (full HP)
 
   // ZS_MAGICFREEZE deals 2x damage (4 HP) to Fire Golem on second tick
-  guard->handle().guild = int32_t(GIL_FIREGOLEM);
+  guard->mutableHandle().guild = int32_t(GIL_FIREGOLEM);
   const int32_t hpBeforeFreeze = guard->attribute(ATR_HITPOINTS);
   CHECK(rules->invokeState(guard, hero, nullptr, freezeInit) == 0);
   guard->setStateTime(1000);
   CHECK(rules->invokeState(guard, hero, nullptr, freezeLoop) == 0);
   CHECK(guard->attribute(ATR_HITPOINTS) == hpBeforeFreeze - 4);
-  guard->handle().guild = int32_t(GIL_MIL);
+  guard->mutableHandle().guild = int32_t(GIL_MIL);
 
   // ZS_UNCONSCIOUS wakes up after 20s and awards victory XP once (AIV_VictoryXPGiven = aivar[16])
   const int32_t expBeforeUnc = hero->handle().exp;
@@ -1434,7 +1434,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   // Subsequent ZS_DEAD does NOT double-award XP when already knocked out; fresh defeat awards 125 XP
   CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
   CHECK(hero->handle().exp == expBeforeUnc + 125);
-  guard->handle().aivar[16] = 0;
+  guard->mutableHandle().aivar[16] = 0;
   const int32_t expBefore = hero->handle().exp;
   CHECK(rules->invokeState(guard, hero, nullptr, deadInit) == 0);
   CHECK(hero->handle().exp == expBefore + 125);
@@ -1541,7 +1541,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   // B_ASSESSMURDER ignores non-human, non-sheep monster victims (e.g. wolf)
   const ScriptFn assessMurder = rules->findFunction("B_ASSESSMURDER");
   CHECK(assessMurder.isValid());
-  sheep->handle().guild = 27; // GIL_WOLF
+  sheep->mutableHandle().guild = 27; // GIL_WOLF
   const int32_t crimeBeforeWolf = modkit::RpgCrimeRuntime::totalPetzCounter(*guard, reg.rules(), bridge);
   guard->setTarget(nullptr);
   rules->invokeState(guard, hero, sheep, assessMurder);
@@ -1558,8 +1558,8 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
     r.hpGained = 30;
     return r;
     });
-  guard->handle().aivar[16] = 0;
-  hero->handle().exp_next = hero->handle().exp + 10;
+  guard->mutableHandle().aivar[16] = 0;
+  hero->mutableHandle().exp_next = hero->handle().exp + 10;
   rules->invokeState(guard, hero, nullptr, deadInit);
   CHECK(levelUpHookCalled);
 
@@ -1595,11 +1595,11 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   const ScriptFn shrinkLoop = rules->findFunction("ZS_MAGICSHRINK_LOOP");
   const ScriptFn shrunkInit = rules->findFunction("ZS_MAGICSHRUNK");
   CHECK(shrinkInit.isValid() && shrinkLoop.isValid() && shrunkInit.isValid());
-  sheep->handle().attribute[ATR_HITPOINTS]    = 100;
-  sheep->handle().attribute[ATR_HITPOINTSMAX] = 100;
-  sheep->handle().attribute[ATR_STRENGTH]     = 100;
-  sheep->handle().protection[PROT_EDGE]       = 50;
-  sheep->handle().protection[PROT_FLY]        = 40;
+  sheep->mutableHandle().attribute[ATR_HITPOINTS]    = 100;
+  sheep->mutableHandle().attribute[ATR_HITPOINTSMAX] = 100;
+  sheep->mutableHandle().attribute[ATR_STRENGTH]     = 100;
+  sheep->changeProtection(PROT_EDGE, 50);
+  sheep->changeProtection(PROT_FLY, 40);
   CHECK(rules->invokeState(sheep, hero, nullptr, shrinkInit) == 0);
   CHECK(sheep->handle().aivar[42] == 0);
   for(int step = 0; step < 14; ++step)
@@ -1608,8 +1608,8 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(sheep->attribute(ATR_HITPOINTS) == 10);
   CHECK(sheep->attribute(ATR_HITPOINTSMAX) == 10);
   CHECK(sheep->attribute(ATR_STRENGTH) == 10);
-  CHECK(sheep->handle().protection[PROT_EDGE] == 5);
-  CHECK(sheep->handle().protection[PROT_FLY] == 0);
+  CHECK(sheep->protection(PROT_EDGE) == 5);
+  CHECK(sheep->protection(PROT_FLY) == 0);
   CHECK(rules->invokeState(sheep, hero, nullptr, shrinkLoop) == 1);
   CHECK(sheep->handle().start_aistate == int32_t(shrunkInit.ptr));
 
@@ -1618,7 +1618,7 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   const ScriptFn burnShortLoop = rules->findFunction("ZS_MAGICBURNSHORT_LOOP");
   const ScriptFn restartBurn   = rules->findFunction("B_RESTARTBURN");
   CHECK(pyroLoop.isValid() && burnShortLoop.isValid() && restartBurn.isValid());
-  guard->handle().attribute[ATR_HITPOINTS] = 100;
+  guard->mutableHandle().attribute[ATR_HITPOINTS] = 100;
   guard->setStateTime(1000);
   CHECK(rules->invokeState(guard, hero, nullptr, pyroLoop) == 0);
   CHECK(guard->attribute(ATR_HITPOINTS) == 80);
@@ -1627,9 +1627,9 @@ void testPartA6M7eCrimePerceptionsCombatFsm(const fs::path& tmpRoot) {
   CHECK(guard->attribute(ATR_HITPOINTS) == 79);
 
   // 5. RpgCrimeRuntime pickpocket check & progressive XP
-  hero->handle().attribute[ATR_DEXTERITY] = 35;
+  hero->mutableHandle().attribute[ATR_DEXTERITY] = 35;
   hero->setTalentSkill(TALENT_PICKPOCKET, 1);
-  guard->handle().aivar[6] = 0; // not yet robbed
+  guard->mutableHandle().aivar[6] = 0; // not yet robbed
   CHECK(modkit::RpgCrimeRuntime::canPickpocket(*guard, *hero, 40, 120, bridge, true));
   CHECK(bridge->getInt("THEFTDEXGLOB").value_or(0) == 40);
   CHECK(bridge->getInt("THEFTGOLDGLOB").value_or(0) == 120);
@@ -2085,9 +2085,9 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
           });
         CHECK(stockExitIt != normAfter.end());
         if(stockExitIt != normAfter.end()) {
-          hero->handle().level    = 0;
-          hero->handle().exp      = 0;
-          hero->handle().exp_next = 500;
+          hero->mutableHandle().level    = 0;
+          hero->mutableHandle().exp      = 0;
+          hero->mutableHandle().exp_next = 500;
           session->dialogExec(*stockExitIt, *hero, *bosper);
           CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "stock_exit_action_ran") == 1);
           CHECK(hero->level() == 1);
@@ -2160,7 +2160,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
         CHECK(bennet != nullptr);
         if(bennet != nullptr) {
           const auto savedGuild = hero->handle().guild;
-          hero->handle().guild = GIL_DJG;
+          hero->mutableHandle().guild = GIL_DJG;
           sp->setGlobalInt("KAPITEL", 3);
           sp->setGlobalInt("PLAYER_TALENT_SMITH", 1);
           sp->setGlobalInt("MIS_RESCUEBENNET", 2);
@@ -2173,7 +2173,7 @@ void testPartBLiveGothic2(const fs::path& explicitBase, const fs::path& tmpRoot)
             session->dialogExec(*smithOreIt, *hero, *bennet);
             CHECK(modkit::RpgStoryRuntime::flag(host.stateStore(), "bennet_ore_action_ran") == 1);
             }
-          hero->handle().guild = savedGuild;
+          hero->mutableHandle().guild = savedGuild;
           sp->setGlobalInt("KAPITEL", 2);
           }
 

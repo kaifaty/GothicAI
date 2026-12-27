@@ -46,11 +46,10 @@ void TouchDamage::tick(uint64_t dt) {
     mask[PROT_POINT]   = point;
     mask[PROT_FALL]    = fall;
 
-    auto& hnpc = npc->handle();
     for(size_t i=0; i<PROT_MAX; ++i) {
       if(!mask[i])
         continue;
-      takeDamage(*npc,int32_t(damage),hnpc.protection[i]);
+      takeDamage(*npc,int32_t(damage),npc->protection(Protection(i)));
       }
     }
 

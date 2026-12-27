@@ -208,7 +208,7 @@ bool ModGameRules::exchangeNpcRoutine(Npc& npc, std::string_view routineName) {
     return true;
     }
   if(const ScriptFn stInit = routineTable.findStateInit(routineName); stInit.isValid()) {
-    npc.startState(stInit, npc.handle().wp);
+    npc.startState(stInit, npc.waypointName());
     return true;
     }
   return false;
@@ -289,7 +289,7 @@ void ModGameRules::invokePickLock(Npc& npc, int success, int brokenOpen) {
   }
 void ModGameRules::invokeRefreshAtInsert(Npc& npc) {
   HotPath::Event event;
-  auto& record = npc.handle();
+  const auto& record = npc.handle();
   if(record.attribute[ATR_HITPOINTS] <= 0)
     return;
   const size_t heroSym = findSymbolIndex(config.playerArchetype);
@@ -298,7 +298,8 @@ void ModGameRules::invokeRefreshAtInsert(Npc& npc) {
     storyProgramRunner->setActor("B_REFRESHATINSERT.HER", hero);
   if(&npc == hero || npc.isPlayer() || !isHumanGuild(uint32_t(record.guild)))
     return;
-  record.attribute[ATR_HITPOINTS] = record.attribute[ATR_HITPOINTSMAX];
+  if(record.attribute[ATR_HITPOINTS] != record.attribute[ATR_HITPOINTSMAX])
+    npc.mutableHandle().attribute[ATR_HITPOINTS] = record.attribute[ATR_HITPOINTSMAX];
   if(npc.currentMeleeWeapon() != nullptr || npc.currentRangedWeapon() != nullptr)
     return;
   // G2 guild list: GIL_PAL(1), GIL_MIL(2), GIL_NOV(5), GIL_SLD(7), GIL_BAU(8)

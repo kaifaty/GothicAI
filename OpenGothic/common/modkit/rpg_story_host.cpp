@@ -273,7 +273,7 @@ class ModStoryHost final : public IStoryScriptHost {
         const int32_t genderAivar = p->intConstant("AIV_GENDER").value_or(17);
         const int32_t maleVal     = p->intConstant("MALE").value_or(0);
         if(genderAivar >= 0 && size_t(genderAivar) < NpcRecord::aivar_count)
-          npc.handle().aivar[size_t(genderAivar)] = look->gender;
+          npc.mutableHandle().aivar[size_t(genderAivar)] = look->gender;
         npc.setVisual("HUMANS.MDS");
         int32_t bodyTex = look->skin;
         const bool isMale = (look->gender == maleVal);
@@ -311,17 +311,17 @@ class ModStoryHost final : public IStoryScriptHost {
       }
 
     bool isPartyMember(const Npc& npc) override {
-      return npc.handlePtr() != nullptr && npc.handlePtr()->aivar[15] != 0; // AIV_PARTYMEMBER
+      return npc.aivar(15) != 0; // AIV_PARTYMEMBER
       }
 
     void setPartyMember(Npc& npc, bool active) override {
-      npc.handle().aivar[15] = active ? 1 : 0;
+      npc.setAivar(15, active ? 1 : 0);
       }
 
     std::optional<bool> queryNpcKnowsInfo(const Npc& npc, std::string_view name) override {
       if(const auto* p = programs()) {
-        if(const auto id = p->symbolIndex(name); id && *id > 0 && npc.handlePtr() != nullptr)
-          return p->doesNpcKnowInfo(*npc.handlePtr(), size_t(*id));
+        if(const auto id = p->symbolIndex(name); id && *id > 0)
+          return p->doesNpcKnowInfo(npc.handle(), size_t(*id));
         }
       const auto sym = rules.symbolName(npc.instanceSymbol());
       return rules.story().knowsDialog(sym, name);

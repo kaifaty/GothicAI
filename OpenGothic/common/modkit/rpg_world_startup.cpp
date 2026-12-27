@@ -77,7 +77,8 @@ WorldStartupResult RpgWorldStartup::run(World& world,
   auto killInitially = [&](Npc& npc) {
     if(npc.isDead())
       return;
-    npc.handle().flags = NpcFlag(0);
+    if(npc.handle().flags != NpcFlag(0))
+      npc.mutableHandle().flags = NpcFlag(0);
     if(wdef != nullptr) {
       for(const auto& bonusItem : wdef->initialDeadBonusItems) {
         const auto* itemArch = reg.findItem(bonusItem);
@@ -282,7 +283,8 @@ void RpgWorldStartup::applyOverrides(World& world, WorldStartupResult& result) {
       spawned->setDirection(*sp.yaw);
     spawned->updateTransform();
     if(sp.initialDead && !spawned->isDead()) {
-      spawned->handle().flags = NpcFlag(0);
+      if(spawned->handle().flags != NpcFlag(0))
+        spawned->mutableHandle().flags = NpcFlag(0);
       const int32_t hp = spawned->attribute(ATR_HITPOINTS);
       if(hp > 0)
         spawned->changeAttribute(ATR_HITPOINTS, -hp, true);

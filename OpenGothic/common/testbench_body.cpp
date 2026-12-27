@@ -464,7 +464,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       actor->clearInventory();
       actor->addItem(*sword,1); actor->useItem(*sword,Item::NSLOT,true);
       actor->addItem(*armor,1); actor->useItem(*armor,Item::NSLOT,true);
-      auto& h = actor->handle();
+      auto& h = actor->mutableHandle();
       h.flags = NpcFlag(uint32_t(h.flags)&~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_HITPOINTS] = h.attribute[ATR_HITPOINTSMAX] = 1000000;
       h.attribute[ATR_STRENGTH] = h.attribute[ATR_DEXTERITY] = 60;
@@ -585,7 +585,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       n.useItem(*sword,Item::NSLOT,true);
       n.addItem(*armor,1);
       n.useItem(*armor,Item::NSLOT,true);
-      auto& h = n.handle();
+      auto& h = n.mutableHandle();
       h.flags = NpcFlag(uint32_t(h.flags) & ~uint32_t(NpcFlag::IMMORTAL));
       h.attribute[ATR_STRENGTH] = 60;
       h.attribute[ATR_DEXTERITY] = 60;
@@ -684,7 +684,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
         return d0!=d1 ? d0<d1 : p0->name<p1->name;
         });
       bool found = false; size_t attempts = 0;
-      const float range = float(first.handle().senses_range);
+      const float range = float(first.sensesRange());
       for(const auto* p0:points) {
         if(found || attempts>=8192) break;
         const float y0 = groundY(w,p0->pos.x,p0->pos.z,p0->pos.y);
@@ -816,7 +816,7 @@ bool bodyCommand(const BodyContext& context,const std::vector<std::string>& a,Wo
       };
     std::string pointA = "native_arena", pointB = "native_arena";
     size_t attempts = 0;
-    const float range = float(first.handle().senses_range);
+    const float range = float(first.sensesRange());
     if(occluded) {
       // Both endpoints must be real ground waypoints, in range. This excludes a false result caused
       // only by FOV, LOD, distance or putting the source inside landscape geometry.

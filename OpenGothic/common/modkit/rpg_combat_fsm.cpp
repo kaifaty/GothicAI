@@ -229,15 +229,14 @@ bool checkToughGuy(const Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb) {
     return RpgCrimeRuntime::isToughGuy(npc, *cb.guilds);
   const auto& slots = npc.world().contentRegistry().rules().aivarSlots;
   const size_t sTough = AivarSlotsDef::clampSlot(slots.toughGuy, RpgCrimeRuntime::kToughGuyAivar);
-  return npc.handlePtr() && npc.handlePtr()->aivar[sTough] == 1;
+  return npc.handle().aivar[sTough] == 1;
   }
 
 bool hasAttackReasonToKill(const Npc& npc, const RpgCombatFsmRuntime::Callbacks& cb,
                            const RpgCombatFsmRuntime::CallContext& ctx) {
-  const auto h = npc.handlePtr();
   const auto& slots = npc.world().contentRegistry().rules().aivarSlots;
   const size_t sAr  = AivarSlotsDef::clampSlot(slots.attackReason, 9);
-  const int32_t reason = h != nullptr ? h->aivar[sAr] : 0; // AIV_ATTACKREASON
+  const int32_t reason = npc.handle().aivar[sAr]; // AIV_ATTACKREASON
   auto ruleEq = [&](std::string_view key, int32_t fallback) {
     return reason == getIntRule(cb, ctx, key, fallback);
     };
@@ -254,7 +253,7 @@ bool isEvilTarget(const World& world, const Npc* target) {
   if(!target)
     return false;
   const auto& rules = world.contentRegistry().rules();
-  const auto species = target->handlePtr()->aivar[AivarSlotsDef::clampSlot(rules.aivarSlots.speciesId, 43)];
+  const auto species = target->handle().aivar[AivarSlotsDef::clampSlot(rules.aivarSlots.speciesId, 43)];
   return world.guildTraits().has(target->guild(), GuildTraits::Undead) ||
          contains(rules.guildEcology.evilGuilds, int32_t(target->guild())) ||
          (species > 0 && contains(rules.guildEcology.evilSpecies, species));
@@ -292,8 +291,15 @@ bool chooseCombatSpell(World& world, Npc& npc, Npc* target,
   if(rules.combatSpells.empty())
     return false;
   const auto& slots = rules.aivarSlots;
-  auto& h = npc.handle();
-  auto& ordinal = h.aivar[AivarSlotsDef::clampSlot(slots.selectSpell, 20)];
+  const auto& h = npc.handle();
+  const size_t ordinalSlot = AivarSlotsDef::clampSlot(slots.selectSpell, 20);
+  int32_t ordinal = h.aivar[ordinalSlot];
+  const auto setOrdinal = [&](int32_t v) {
+    if(ordinal != v) {
+      ordinal = v;
+      npc.mutableHandle().aivar[ordinalSlot] = v;
+      }
+    };
   const auto species = h.aivar[AivarSlotsDef::clampSlot(slots.speciesId, 43)];
   const auto magic = h.aivar[AivarSlotsDef::clampSlot(slots.magicUser, 51)];
   const auto profile = [&](const Npc* actor) -> std::string_view {
@@ -322,15 +328,15 @@ bool chooseCombatSpell(World& world, Npc& npc, Npc* target,
     if(g.keepDrawn && drawingSpellId(npc) != 0)
       return true;
     if(g.startRoll && ordinal <= 0 && cb.randFn)
-      ordinal += int32_t(cb.randFn(uint32_t(*g.startRoll), &npc));
+      setOrdinal(ordinal + int32_t(cb.randFn(uint32_t(*g.startRoll), &npc)));
     if(g.resetAt && g.resetTo && ordinal >= *g.resetAt)
-      ordinal = *g.resetTo;
+      setOrdinal(*g.resetTo);
     std::optional<int32_t> roll;
     for(const auto& a : g.actions) {
       if((a.at && ordinal != *a.at) || (a.before && ordinal >= *a.before) ||
          (a.throughChapter && world.rules().storyChapterValue() > *a.throughChapter) ||
-         (a.hpBelow && h.attribute[ATR_HITPOINTS] >= *a.hpBelow) ||
-         (a.flags && int32_t(h.flags) != *a.flags) || (a.nonlethal && hasAttackReasonToKill(npc, cb, ctx)) ||
+         (a.hpBelow && npc.handle().attribute[ATR_HITPOINTS] >= *a.hpBelow) ||
+         (a.flags && int32_t(npc.handle().flags) != *a.flags) || (a.nonlethal && hasAttackReasonToKill(npc, cb, ctx)) ||
          (a.evil && !isEvilTarget(world, target)) ||
          (a.minDistance && distBetween(npc, target) < *a.minDistance) ||
          (!a.targetProfile.empty() && a.targetProfile != profile(target)))
@@ -350,11 +356,11 @@ bool chooseCombatSpell(World& world, Npc& npc, Npc* target,
       if(!spell || spell->disabled || !npc.inventory().hasSpell(spell->runtimeId))
         continue;
       if(a.next)
-        ordinal = *a.next;
+        setOrdinal(*a.next);
       return readyCombatSpell(npc, spell->runtimeId, spell->costMana);
       }
     if(g.resetAt && !g.resetTo && ordinal == *g.resetAt)
-      ordinal = 0;
+      setOrdinal(0);
     return g.hold;
     }
   return false;
@@ -689,7 +695,8 @@ bool RpgCombatFsmRuntime::runFearOrSleepSpellImpl(World& world, Npc& npc, StateK
     if(!fear)
       enablePerc(world, npc, PERC_ASSESSTALK, "B_ASSESSMAGICSLEEPTALK", cb);
 
-    npc.handle().aivar[12] = 0; // AIV_GUARDPOINT = GP_NONE
+    if(npc.handle().aivar[12] != 0)
+      npc.mutableHandle().aivar[12] = 0; // AIV_GUARDPOINT = GP_NONE
     npc.setRefuseTalkSeconds(0);
     Npc* hero = ctx.heroActor != nullptr ? ctx.heroActor : world.player();
     if(hero != nullptr)
@@ -743,7 +750,7 @@ bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpellImpl(World& world, Npc& npc, 
 
   const bool freeze = (kind == StateKind::MagicFreeze);
   constexpr size_t kFreezeSecond = 53, kWhirlwindSecond = 76; // AIV_FREEZESTATETIME / AIV_WHIRLWINDSTATETIME
-  auto& lastSecond = npc.handle().aivar[freeze ? kFreezeSecond : kWhirlwindSecond];
+  const size_t lastSecondSlot = freeze ? kFreezeSecond : kWhirlwindSecond;
   result = kLoopContinue;
   if(phase == Phase::Init) {
     enablePerc(world, npc, PERC_ASSESSMAGIC, freeze ? "B_RESTARTFREEZE" : "B_RESTARTWHIRLWIND", cb);
@@ -759,7 +766,8 @@ bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpellImpl(World& world, Npc& npc, 
       const char* pose = freeze ? "T_STAND_2_FREEZE_VICTIM" : "T_STAND_2_WHIRLWIND_VICTIM";
       npc.aiPush(AiQueue::aiPlayAnimBs(pose, BS_UNCONSCIOUS));
       }
-    lastSecond = 0;
+    if(npc.handle().aivar[lastSecondSlot] != 0)
+      npc.mutableHandle().aivar[lastSecondSlot] = 0;
     } else if(phase == Phase::Loop) {
     const int32_t seconds = int32_t(npc.stateTime() / 1000);
     if(seconds > (freeze ? 19 : 10)) {
@@ -767,9 +775,9 @@ bool RpgCombatFsmRuntime::runFreezeOrWhirlwindSpellImpl(World& world, Npc& npc, 
       result = kLoopEnd;
       return true;
       }
-    if(seconds == lastSecond)
+    if(seconds == npc.handle().aivar[lastSecondSlot])
       return true;
-    lastSecond = seconds;
+    npc.mutableHandle().aivar[lastSecondSlot] = seconds;
 
     int32_t damage = 0;
     if(freeze) {
@@ -904,7 +912,7 @@ bool RpgCombatFsmRuntime::runTimedSpellVictimImpl(World& world, Npc& npc, StateK
   const bool drain = (spell->kind == TimedSpellKind::Drain);
   result = 0;
 
-  auto& lastSecond = npc.handle().aivar[spell->lastSecond];
+  const size_t lastSecondSlot = spell->lastSecond;
   Npc* hero = ctx.heroActor != nullptr ? ctx.heroActor : world.player();
   if(phase == Phase::Init) {
     enablePerc(world, npc, PERC_ASSESSMAGIC, spell->restart, cb);
@@ -915,7 +923,7 @@ bool RpgCombatFsmRuntime::runTimedSpellVictimImpl(World& world, Npc& npc, StateK
       }
     if(!drain)
       playTransition();
-    lastSecond = drain ? 1 : 0;
+    npc.mutableHandle().aivar[lastSecondSlot] = drain ? 1 : 0;
     if(drain)
       setIntRule(cb, ctx, "TEMP_SUCKENERGY_DISTTOPLAYER", distBetween(npc, hero));
     return true;
@@ -942,7 +950,7 @@ bool RpgCombatFsmRuntime::runTimedSpellVictimImpl(World& world, Npc& npc, StateK
     }
 
   result = kLoopContinue;
-  if(seconds == lastSecond)
+  if(seconds == npc.handle().aivar[lastSecondSlot])
     return true;
 
   std::string_view line;
@@ -976,7 +984,7 @@ bool RpgCombatFsmRuntime::runTimedSpellVictimImpl(World& world, Npc& npc, StateK
   if(!line.empty())
     sayLine(npc, ctx.otherActor, line, false, cb);
 
-  lastSecond = int32_t(npc.stateTime() / 1000);
+  npc.mutableHandle().aivar[lastSecondSlot] = int32_t(npc.stateTime() / 1000);
   const int32_t hp         = npc.attribute(ATR_HITPOINTS);
   const int32_t fullDamage = getIntRule(cb, ctx, spell->damage, spell->defaultDamage);
   applyMagicDamage(npc, ctx.otherActor, hp > fullDamage ? fullDamage : hp - 1, cb);
@@ -1003,8 +1011,8 @@ bool RpgCombatFsmRuntime::runHealSelfImpl(World& world, Npc& npc, Phase phase,
                                           int& result, const Callbacks& cb, const CallContext& ctx) {
   result = 0;
   if(phase == Phase::Init) {
-    npc.handle().senses       = int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR);
-    npc.handle().senses_range = getIntRule(cb, ctx, "PERC_DIST_ACTIVE_MAX", 3000);
+    npc.setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR));
+    npc.setSensesRange(getIntRule(cb, ctx, "PERC_DIST_ACTIVE_MAX", 3000));
     enablePerc(world, npc, PERC_ASSESSMAGIC, "B_ASSESSMAGIC", cb);
     enablePerc(world, npc, PERC_ASSESSDAMAGE, "B_ASSESSDAMAGE", cb);
     enablePerc(world, npc, PERC_ASSESSMURDER, "B_ASSESSMURDER", cb);
@@ -1108,10 +1116,9 @@ bool RpgCombatFsmRuntime::runWatchFightImpl(World& world, Npc& npc, Phase phase,
   constexpr size_t kLastTurnAivar   = 68; // AIV_STATETIME
   Npc* other  = ctx.otherActor;
   Npc* victim = ctx.victimActor;
-  auto& aivar = npc.handle().aivar;
 
   auto guildOf = [](const Npc* a) -> int32_t {
-    return (a != nullptr && a->handlePtr()) ? int32_t(a->handlePtr()->guild) : 0;
+    return a != nullptr ? int32_t(a->guild()) : 0;
     };
   auto isInState = [&](const Npc* a, ScriptFn fn) -> bool {
     return a != nullptr && fn.isValid() && a->currentState() == fn;
@@ -1138,8 +1145,9 @@ bool RpgCombatFsmRuntime::runWatchFightImpl(World& world, Npc& npc, Phase phase,
       const bool tough = checkToughGuy(npc, cb);
       sayLine(npc, other, tough ? "$THERESAFIGHT" : "$OHMYGODITSAFIGHT", false, cb);
       }
-    aivar[kInPositionAivar] = getIntRule(cb, ctx, "NOTINPOS", 0);
-    aivar[kLastTurnAivar]   = 0;
+    npc.setAivar(kInPositionAivar, getIntRule(cb, ctx, "NOTINPOS", 0));
+    if(npc.handle().aivar[kLastTurnAivar] != 0)
+      npc.mutableHandle().aivar[kLastTurnAivar] = 0;
     result = 0;
     return true;
     }
@@ -1160,8 +1168,8 @@ bool RpgCombatFsmRuntime::runWatchFightImpl(World& world, Npc& npc, Phase phase,
 
     const int32_t sec = int32_t(npc.stateTime() / 1000);
     if(sec > 0 && !stillFighting(victim) && !stillFighting(other)) {
-      if((downActor(victim) || downActor(other)) && aivar[kInPositionAivar] == getIntRule(cb, ctx, "NOTINPOS", 0)) {
-        aivar[kInPositionAivar] = getIntRule(cb, ctx, "ISINPOS", 1);
+      if((downActor(victim) || downActor(other)) && npc.aivar(kInPositionAivar) == getIntRule(cb, ctx, "NOTINPOS", 0)) {
+        npc.setAivar(kInPositionAivar, getIntRule(cb, ctx, "ISINPOS", 1));
         result = kLoopContinue;
         } else {
         npc.clearAiQueue();
@@ -1177,11 +1185,11 @@ bool RpgCombatFsmRuntime::runWatchFightImpl(World& world, Npc& npc, Phase phase,
       if(Npc* turnTarget = otherIsCloser ? victim : other)
         npc.aiPush(AiQueue::aiTurnToNpc(turnTarget));
       npc.aiPush(AiQueue::aiDodge());
-      } else if(sec != aivar[kLastTurnAivar]) {
+      } else if(sec != npc.handle().aivar[kLastTurnAivar]) {
       const bool otherIsCloser = distBetween(npc, other) <= distBetween(npc, victim);
       if(Npc* turnTarget = otherIsCloser ? other : victim)
         npc.aiPush(AiQueue::aiTurnToNpc(turnTarget));
-      aivar[kLastTurnAivar] = sec;
+      npc.mutableHandle().aivar[kLastTurnAivar] = sec;
       }
     result = kLoopContinue;
     return true;
@@ -1208,8 +1216,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombatImpl(World& world, Npc& npc,
     const auto& slots = world.contentRegistry().rules().aivarSlots;
     const size_t kPartyMemberAivar        = AivarSlotsDef::clampSlot(slots.partyMember, 15);
     constexpr size_t kVictoryXpGivenAivar = 16;
-    auto& aivar = npc.handle().aivar;
-    if(aivar[kVictoryXpGivenAivar] != 0 || ctx.otherActor == nullptr)
+    if(npc.handle().aivar[kVictoryXpGivenAivar] != 0 || ctx.otherActor == nullptr)
       return;
     const bool playerOrAlly = ctx.otherActor->isPlayer() || ctx.otherActor->handle().aivar[kPartyMemberAivar] == 1;
     if(!playerOrAlly)
@@ -1230,7 +1237,7 @@ bool RpgCombatFsmRuntime::runHumanLifecycleAndCombatImpl(World& world, Npc& npc,
       const int32_t xp = std::max<int32_t>(1, npc.level()) * xpPerLvl;
       RpgProgression::applyLevelUpG2(activeRules, *hero, xp, cb.levelUpFn);
       }
-    aivar[kVictoryXpGivenAivar] = 1;
+    npc.mutableHandle().aivar[kVictoryXpGivenAivar] = 1;
     };
 
   switch(kind) {
@@ -1415,7 +1422,7 @@ bool RpgCombatFsmRuntime::runShrinkStateImpl(World& world, Npc& npc, StateKind k
   if(phase == Phase::End)
     return true;
 
-  auto& record = npc.handle();
+  auto& record = npc.mutableHandle();
   auto& stage  = record.aivar[kShrinkStageAivar];
   if(phase == Phase::Init) {
     if(npc.hasStateFlag(BS_FLAG_INTERRUPTABLE))

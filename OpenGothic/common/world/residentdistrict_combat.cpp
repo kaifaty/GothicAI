@@ -188,7 +188,7 @@ void startNativeAttack(World& owner, Npc& attacker, Npc& target, bool lethal) {
     const int32_t reasonIdx = owner.rules().intSymbol("AIV_ATTACKREASON",-1);
     const int32_t killVal   = owner.rules().intSymbol("AR_KILL",-1);
     if(reasonIdx>=0 && killVal>=0 && size_t(reasonIdx)<std::size(attacker.handle().aivar))
-      attacker.handle().aivar[size_t(reasonIdx)] = killVal;
+      attacker.setAivar(size_t(reasonIdx), killVal);
     }
   attacker.clearAiQueue();
   attacker.setExternalControl(false);

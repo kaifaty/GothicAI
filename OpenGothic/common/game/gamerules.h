@@ -62,8 +62,10 @@ class GameRules {
 
     // Creating, loading and binding NPC and item instances.
     virtual auto     createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> = 0;
-    virtual uint32_t initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) = 0;
+    virtual uint32_t initializeInstanceNpc(Npc& npc, size_t instance) = 0;
     virtual auto     loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> = 0;
+    virtual auto     cloneNpc(const NpcRecord& src, Npc& owner, uint32_t kind) -> std::shared_ptr<NpcRecord> = 0;
+    virtual const NpcRecord* lastLoadedNpcScratch() const { return nullptr; }
     virtual void     bindNpc(const std::shared_ptr<NpcRecord>& npc) = 0;
     virtual auto     copyNpc(const std::shared_ptr<NpcRecord>& npc) -> std::shared_ptr<NpcRecord> = 0;
     virtual void     restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::shared_ptr<NpcRecord>& src, Npc& owner) = 0;

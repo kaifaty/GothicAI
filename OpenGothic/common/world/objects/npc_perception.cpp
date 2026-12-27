@@ -261,7 +261,7 @@ bool Npc::canHearPhysicsNoise() const {
   }
 
 float Npc::perceptionRange(PercType perc) const {
-  return float(world().rules().percRanges().at(perc,hnpc->senses_range));
+  return float(world().rules().percRanges().at(perc,sensesRange()));
   }
 
 bool Npc::canWitnessDeed(const Npc& culprit, const Npc* victim, PercType perc) const {
@@ -529,7 +529,7 @@ bool Npc::canReachFreePoint(const WayPoint& point) const {
 
   // The waynet has already filtered by name and distance. An unloaded room
   // has no sight ray, but retains authored posts and their ground heights.
-  const float range=float(hnpc->senses_range);
+  const float range=float(sensesRange());
   const float height=navigationClearance();
   if(inTransit() || qDistTo(target)>range*range)
     return false;
@@ -548,7 +548,7 @@ bool Npc::canRayHitPoint(const Tempest::Vec3 pos, bool freeLos, float extRange) 
   }
 
 bool Npc::canRayHitPoint(const Tempest::Vec3 pos, float angOverride, float extRange) const {
-  const float range = float(hnpc->senses_range) + extRange;
+  const float range = float(sensesRange()) + extRange;
   if(qDistTo(pos)>range*range)
     return false;
   // npc eyesight height by default
@@ -556,7 +556,7 @@ bool Npc::canRayHitPoint(const Tempest::Vec3 pos, float angOverride, float extRa
   }
 
 bool Npc::canRayHitPoint(const Tempest::Vec3 self, const Tempest::Vec3 pos, float angOverride, float extRange) const {
-  const float range = float(hnpc->senses_range) + extRange;
+  const float range = float(sensesRange()) + extRange;
   if(qDistTo(pos)>range*range)
     return false;
 
@@ -591,7 +591,7 @@ SensesBit Npc::canSenseNpc(const Npc &oth, bool freeLos, float extRange) const {
   }
 
 SensesBit Npc::canSenseNpc(const Tempest::Vec3 pos, bool freeLos, bool isNoisy, float extRange) const {
-  const float range = float(hnpc->senses_range)+extRange;
+  const float range = float(sensesRange())+extRange;
   if(qDistTo(pos)>range*range)
     return SensesBit::SENSE_NONE;
 
@@ -602,11 +602,11 @@ SensesBit Npc::canSenseNpc(const Tempest::Vec3 pos, bool freeLos, bool isNoisy, 
     ret = ret | SensesBit::SENSE_HEAR;
     }
 
-  if((hnpc->senses & int32_t(SensesBit::SENSE_SEE))!=0 && canRayHitPoint(pos, freeLos, extRange)) {
+  if((senses() & int32_t(SensesBit::SENSE_SEE))!=0 && canRayHitPoint(pos, freeLos, extRange)) {
     ret = ret | SensesBit::SENSE_SEE;
     }
 
-  return ret & SensesBit(hnpc->senses);
+  return ret & SensesBit(senses());
   }
 
 bool Npc::canSeeItem(const Item& it, bool freeLos) const {
@@ -615,7 +615,7 @@ bool Npc::canSeeItem(const Item& it, bool freeLos) const {
   const auto  itMid = it.midPosition();
   const auto  cen   = mapHeadBone();
   const auto  dir   = itMid - cen;
-  const float range = float(hnpc->senses_range);
+  const float range = float(sensesRange());
 
   if(dir.quadLength()>range*range)
     return false;

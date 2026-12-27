@@ -120,8 +120,10 @@ class ModGameRules final : public GameRules {
 
     // Creating, loading and binding NPC and item instances.
     auto     createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
-    uint32_t initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) override;
+    uint32_t initializeInstanceNpc(Npc& npc, size_t instance) override;
     auto     loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
+    auto     cloneNpc(const NpcRecord& src, Npc& owner, uint32_t kind) -> std::shared_ptr<NpcRecord> override;
+    const NpcRecord* lastLoadedNpcScratch() const override;
     void     bindNpc(const std::shared_ptr<NpcRecord>& npc) override;
     auto     copyNpc(const std::shared_ptr<NpcRecord>& npc) -> std::shared_ptr<NpcRecord> override;
     void     restoreNpc(const std::shared_ptr<NpcRecord>& dst, const std::shared_ptr<NpcRecord>& src, Npc& owner) override;
@@ -280,6 +282,8 @@ class ModGameRules final : public GameRules {
     void syncPatchCaches();
     void rebuildStateTraits();
     RpgEffectEnv makeEffectEnv(World& wrld) const;
+    void populateDefaultNpcRecord(NpcRecord& rec, size_t instance) const;
+    std::shared_ptr<NpcInstance> makeDefaultNpcInstance(size_t instance) const;
     std::shared_ptr<NpcRecord> makeDefaultNpcRecord(size_t instance) const;
     std::string normalizeSymbol(std::string_view name) const;
     std::string_view uiText(std::string_view key, std::string_view fallback) const;
@@ -367,6 +371,10 @@ class ModGameRules final : public GameRules {
     bool                                        cachedHasNpcAtPlayerFallbackId = false;
     std::bitset<GuildRecord::count>             wolfGuildMask;
     std::bitset<GuildRecord::count>             banditGuildMask;
+    std::shared_ptr<NpcInstance>                getOrCreateNpcTemplate(uint32_t key);
+    std::unordered_map<uint32_t, std::shared_ptr<NpcInstance>> npcTemplateCache;
+    std::shared_ptr<NpcInstance>                emptyNpcTemplate;
+    std::shared_ptr<NpcInstance>                loadNpcScratch;
     std::shared_ptr<ItemInstance>               getOrCreateItemTemplate(uint32_t key);
     std::unordered_map<uint32_t, std::shared_ptr<ItemInstance>> itemTemplateCache;
     std::shared_ptr<ItemInstance>               emptyItemTemplate;

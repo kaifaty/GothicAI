@@ -130,7 +130,7 @@ void nativeActivityEventsContract(Gothic& gothic, const std::filesystem::path& c
     npc.clearState(true);
     Contract::aiState(npc) = {};
     npc.setPosition(pos);
-    npc.handle().wp = wpName;
+    npc.setWaypointName(wpName);
     npc.updateTransform();
     require(npc.startState(state,wpName,farEnd(),false),"activity events: NPC must enter state");
     };

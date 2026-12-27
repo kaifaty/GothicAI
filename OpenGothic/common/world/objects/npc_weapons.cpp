@@ -36,7 +36,7 @@ void Npc::setToFightMode(const size_t item) {
 
   auto& weapon = *currentMeleeWeapon();
   auto  st     = weapon.is2H() ? WeaponState::W2H : WeaponState::W1H;
-  hnpc->weapon  = (st==WeaponState::W1H ? 3:4);
+  setWeaponFlags(st==WeaponState::W1H ? 3:4);
   }
 
 void Npc::setToFistMode() {
@@ -46,7 +46,7 @@ void Npc::setToFistMode() {
   invent.switchActiveWeaponFist();
   if(visual.setToFightMode(WeaponState::Fist))
     updateWeaponSkeleton();
-  hnpc->weapon  = 1;
+  setWeaponFlags(1);
   }
 
 void Npc::setToBowMode(const size_t item) {
@@ -61,7 +61,7 @@ void Npc::setToBowMode(const size_t item) {
   const auto st = w->isCrossbow() ? WeaponState::CBow : WeaponState::Bow;
   if(visual.setToFightMode(st))
     updateWeaponSkeleton();
-  hnpc->weapon = (st==WeaponState::Bow ? 5:6);
+  setWeaponFlags(st==WeaponState::Bow ? 5:6);
   }
 
 bool Npc::canSwitchWeapon() const {
@@ -94,7 +94,7 @@ bool Npc::closeWeapon(bool noAnim) {
     visual.setToFightMode(WeaponState::NoWeapon);
     updateWeaponSkeleton();
     }
-  hnpc->weapon      = 0;
+  setWeaponFlags(0);
   // clear spell-cast state
   castLevel        = CS_NoCast;
   currentSpellCast = size_t(-1);
@@ -124,7 +124,7 @@ bool Npc::drawWeaponFist() {
     }
 
   invent.switchActiveWeaponFist();
-  hnpc->weapon = 1;
+  setWeaponFlags(1);
   emitDrawWeapon();
   return true;
   }
@@ -151,7 +151,7 @@ bool Npc::drawWeaponMelee() {
     return false;
 
   invent.switchActiveWeapon(*this,1);
-  hnpc->weapon = (st==WeaponState::W1H ? 3:4);
+  setWeaponFlags(st==WeaponState::W1H ? 3:4);
   emitDrawWeapon();
   return true;
   }
@@ -175,7 +175,7 @@ bool Npc::drawWeaponBow() {
   if(!visual.startAnim(*this,st))
     return false;
   invent.switchActiveWeapon(*this,2);
-  hnpc->weapon = (st==WeaponState::Bow ? 5:6);
+  setWeaponFlags(st==WeaponState::Bow ? 5:6);
   emitDrawWeapon();
   return true;
   }
@@ -207,7 +207,7 @@ bool Npc::drawSpell(int32_t spell) {
     return false;
 
   invent.switchActiveSpell(spell,*this);
-  hnpc->weapon = 7;
+  setWeaponFlags(7);
 
   updateWeaponSkeleton();
   if(weaponSt==WeaponState::NoWeapon)

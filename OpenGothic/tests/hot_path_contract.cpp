@@ -641,7 +641,7 @@ void testInvokeStateZeroAllocAndParity(GameSession& session, modkit::ModGameRule
   customRules.perceptionRanges["active_max"]  = 2750;
   customRules.perceptionRanges["assessenemy"] = 500; // < 700 cm distance so percRangeOr is exercised without triggering attack
   modkit::RpgPerceptionRuntime::applyPreset(*world, *actor, modkit::PerceptionPreset::Normal, &customRules);
-  CHECK(actor->handle().senses_range == 2750);
+  CHECK(actor->sensesRange() == 2750);
   actor->setAttitude(ATT_HOSTILE);
   actor->setTarget(nullptr);
   CHECK(rules.personAttitude(*actor, *hero) == ATT_HOSTILE);
