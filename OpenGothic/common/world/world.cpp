@@ -676,6 +676,15 @@ bool World::assignPlayer(PlayerId id, Npc& npc) {
     return false;
   if(id==PlayerId::Local && transfer.phase!=Transfer::Idle)
     return false;
+  // Never give up the current player for an actor without a safe first step.
+  if(id==PlayerId::Local && old && wdynamic->movingTerrain()) {
+    auto& window=wdynamic->terrainWindow();
+    const auto area=terrainDemand(npc.position(),NpcSimTiers::PhysicsRadius,0,0,0);
+    if(!window.coversStep(area) && !window.tryPrime(area)) {
+      window.cancelPreparation();
+      return false;
+      }
+    }
 
   if(old!=nullptr)
     releasePlayer(id);
@@ -704,8 +713,10 @@ bool World::releasePlayer(PlayerId id) {
   }
 
 void World::forgetPlayer(Npc& npc) {
-  if(npcPlayer==&npc)
+  if(npcPlayer==&npc) {
+    lastCoveredPosition.reset();
     npcPlayer = nullptr;
+    }
   else if(!otherPlayers.empty())
     std::erase_if(otherPlayers,[&](const auto& entry){ return entry.second==&npc; });
   }
@@ -760,6 +771,7 @@ void World::load(Serialize &fin) {
     }
   loadTeleport(fin);
   // Loading replaces the NPCs. Pose updates must not sample the previous hero.
+  lastCoveredPosition.reset();
   npcPlayer = nullptr;
   otherPlayers.clear();
   wobj().load(fin);
@@ -867,6 +879,7 @@ void World::resetPositionToTA() {
   }
 
 std::unique_ptr<Npc> World::takeHero() {
+  lastCoveredPosition.reset();
   return wobj().takeNpc(npcPlayer);
   }
 
@@ -887,8 +900,27 @@ bool World::preparePhysicsStep(uint64_t dt,uint64_t& installed) {
         wmatrix->prepareFreePointVisibility();
       window.prime(area);
       }
-    else if(!window.canAdvance(area))
-      return false;
+    else {
+      const auto step=window.walk(area);
+      if(step==TerrainWindow::State::Loading)
+        return false;
+      if(step==TerrainWindow::State::Failed && !window.coversStep(area)) {
+        // Rewind only the uncovered step. Keep gravity and input running at the edge.
+        if(!lastCoveredPosition ||
+           !window.coversStep(terrainDemand(*lastCoveredPosition,NpcSimTiers::PhysicsRadius,0,0,0)))
+          return false;
+        auto pos=*lastCoveredPosition;
+        const bool airborne=npcPlayer->isInAir() || npcPlayer->isFalling();
+        if(airborne)
+          pos.y=npcPlayer->position().y;
+        if(!npcPlayer->setPosition(pos))
+          return false;
+        if(!airborne)
+          npcPlayer->clearSpeed();
+        npcPlayer->updateTransform();
+        }
+      }
+    lastCoveredPosition=npcPlayer->position();
     if(LoadProbe::enabled() && before!=window.installs())
       installed=window.installs();
     if(LoadProbe::enabled() && tickCount()%500<dt) {
