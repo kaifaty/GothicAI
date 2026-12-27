@@ -597,20 +597,22 @@ jobs:
             echo "REBUILD $label objects=$count elapsed_ms=$elapsed rpg=$rpg"
             cp "$src" "$RUNNER_TEMP/source.cpp"
             sed -i '/^    testBaselineSanity(gothic);/i\    runTickBench(gothic, 10000); return failCount == 0 ? 0 : 1;' "$src"
+            sed -i "s/kBenchTicks  = 60;/kBenchTicks  = 360;/" "$src"
             grep -q 'runTickBench(gothic, 10000); return' "$src"
             cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label-test.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-test.log"; exit 1; }
             cp "$bin" "$bin-$label"
             cp "$RUNNER_TEMP/source.cpp" "$src"
           }
           cmake --build "$build" --target gothic-vob-layer-test gothic-worlddata-contract
+          cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
           measure after
           base=f516b48120954a53cd33e1352ceea365a6a2ccdf
           git fetch --no-tags --depth=1 origin "$base"
           git diff --binary --diff-filter=d HEAD "$base" -- OpenGothic | git apply
           measure before
-          for i in {1..10}; do
+          for i in {1..20}; do
             for label in before after after before; do
-              "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
+              taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
               grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
               test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
               sed "s/^/SAMPLE $label /" "$RUNNER_TEMP/ticks"
