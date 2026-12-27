@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Screen Probe Gather after the PT correction](../../reports/render-features/2026-12-27-gather-repeat/README.md)
+
 [Indirect light and path length](../../reports/render-features/2026-12-27-gi-reference/README.md) · [room](../../reports/render-features/2026-12-27-gi-reference/room.csv) · [game](../../reports/render-features/2026-12-27-gi-reference/game.csv)
 
 [GI ceiling seam](../../reports/render-features/2026-12-27-gi-ceiling/README.md) · [room measurements](../../reports/render-features/2026-12-27-gi-ceiling/room.csv)
