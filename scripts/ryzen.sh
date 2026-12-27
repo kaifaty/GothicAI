@@ -136,6 +136,10 @@ nvidia_vulkan() {
 offscreen_session() {
   # The engine draws into its own image (TEMPEST_OFFSCREEN=1): it opens no X or
   # Wayland display and shows nothing on the screen (reports/compute/2026-11-09-offscreen-bench).
+  if [[ "$DEV_UBUNTU" == 1 ]]; then
+    export TEMPEST_WINDOW_SIZE=640x480
+    export TEMPEST_OFFSCREEN_FPS="${GQ_OFFSCREEN_FPS:?Set offscreen_fps in the runner gq.json and update gq}"
+  fi
   unset DISPLAY WAYLAND_DISPLAY XAUTHORITY
   nvidia_vulkan
   export TEMPEST_OFFSCREEN=1 TEMPEST_WINDOW_SIZE="${TEMPEST_WINDOW_SIZE:-800x600}"
@@ -564,9 +568,6 @@ PY
   if [[ "${BENCH_HEADLESS:-0}" != 1 ]]; then
     command -v ffmpeg >/dev/null || { echo 'Missing tool: ffmpeg' >&2; return 1; }
     if [[ "${RYZEN_BENCH_OFFSCREEN:-0}" == 1 ]]; then
-      if [[ "$DEV_UBUNTU" == 1 ]]; then
-        export TEMPEST_WINDOW_SIZE=640x480 TEMPEST_OFFSCREEN_FPS=5
-      fi
       offscreen_session
     else
       # The window was asked for: draw into it even with TEMPEST_OFFSCREEN from the Mac.
@@ -727,8 +728,8 @@ if [[ "$ACTION" == bench ]]; then
       if [[ "${TEMPEST_OFFSCREEN:-0}" != 1 || "${RYZEN_BENCH_WINDOW:-0}" == 1 ||
             "${KEEP:-0}" == 1 || "${OPENGOTHIC_BENCH_VISIBLE:-0}" == 1 ||
             "${OPENGOTHIC_FPS_LOG:-0}" == 1 || "${RYZEN_BENCH_CLASS:-batch}" != batch ||
-            "${TEMPEST_WINDOW_SIZE:-640x480}" != 640x480 || "${TEMPEST_OFFSCREEN_FPS:-5}" != 5 ]]; then
-        echo 'dev-ubuntu requires an offscreen batch at 640x480 and 5 FPS without display or timing flags' >&2
+            "${TEMPEST_WINDOW_SIZE:-640x480}" != 640x480 || -n "${TEMPEST_OFFSCREEN_FPS+x}" ]]; then
+        echo 'dev-ubuntu requires an offscreen batch at 640x480 without FPS overrides, display or timing flags' >&2
         exit 2
       fi
     fi

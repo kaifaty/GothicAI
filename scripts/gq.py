@@ -347,7 +347,13 @@ def runner_profile(name):
         allowed.add("cpus")
     if name == "ryzen":
         allowed.add("display_columns")
-    allowed.add("gpu_reserve" if name == "dev-ubuntu" else "gpu_mem")
+    if name == "dev-ubuntu":
+        allowed.update(("gpu_reserve", "offscreen_fps"))
+        # The engine uses integer milliseconds. A zero interval disables pacing.
+        if "offscreen_fps" in p and (type(p["offscreen_fps"]) is not int or not 1 <= p["offscreen_fps"] <= 1000):
+            raise ValueError("offscreen_fps must be an integer from 1 to 1000")
+    else:
+        allowed.add("gpu_mem")
     if p.keys() - allowed:
         raise ValueError(f"Unknown settings for {name}: {sorted(p.keys() - allowed)}")
     if name not in ("ryzen", "ryzen-win", "dev-ubuntu"):
@@ -1056,6 +1062,9 @@ class Queue:
         if job.get("cpu_quota") is not None:
             props["CPUQuota"] = job["cpu_quota"]
         if self.profile_name == "dev-ubuntu":
+            env.pop("GQ_OFFSCREEN_FPS", None)
+            if "offscreen_fps" in self.profile:
+                env["GQ_OFFSCREEN_FPS"] = str(self.profile["offscreen_fps"])
             quota = job["threads"] * 100
             if job.get("cpu_quota") is None or float(job["cpu_quota"].rstrip("%")) > quota:
                 props["CPUQuota"] = f"{quota}%"
@@ -1572,9 +1581,11 @@ def owner():
 def status(queue):
     if queue.profile_name == "dev-ubuntu":
         p = queue.profile
+        pacing = f"{p['offscreen_fps']} FPS" if "offscreen_fps" in p else "disabled"
         print(f"Profile dev-ubuntu: CPUs {p['cpus']}; threads {p['threads']} total; "
               f"memory {p['mem']/GIB:g}G; display {p['display']}; quiet disabled; "
-              f"GPU memory from nvidia-smi ({p['gpu_reserve']/GIB:g}G reserve); minimum disk {p['min_disk']/GIB:g}G")
+              f"GPU memory from nvidia-smi ({p['gpu_reserve']/GIB:g}G reserve); minimum disk {p['min_disk']/GIB:g}G; "
+              f"offscreen {pacing}")
     print("ID           ВЛАДЕЛЕЦ         КЛАСС  СОСТОЯНИЕ  РЕСУРСЫ                         СТАРТ    ПОТОЛОК ОЦЕНКА")
     for job in queue.jobs():
         if job["status"] in TERMINAL:

@@ -2564,7 +2564,7 @@ if host not in json.loads(os.environ['TEST_REMOTE_RESULTS']):
     sys.exit(255)
 profile = 'dev-ubuntu' if host == 'bench-dev' else host
 print(json.dumps(dict(profile=profile, jobs=[], disk=100 << 30, gpu=6 << 30,
-                      limits=dict(threads=8, mem=10 << 30, min_disk=1 << 30, gpu_mem=6 << 30, quiet=True))))
+                      limits=dict(threads=8, mem=10 << 30, min_disk=1 << 30, gpu_mem=6 << 30, offscreen_fps=15, quiet=True))))
 ''')
             ssh.chmod(0o755)
             launcher = scripts / 'ryzen.sh'
