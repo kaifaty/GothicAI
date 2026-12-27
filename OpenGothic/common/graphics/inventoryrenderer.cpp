@@ -1,4 +1,5 @@
 #include "inventoryrenderer.h"
+#include "resourcetypes.h"
 
 #include "graphics/mesh/protomesh.h"
 
@@ -8,7 +9,7 @@ using namespace Tempest;
 
 InventoryRenderer::InventoryRenderer()
   :visual(scene,std::pair<Vec3,Vec3>()),itmGroup(visual) {
-  Tempest::Matrix4x4 p, mv, shMv[Resources::ShadowLayers];
+  Tempest::Matrix4x4 p, mv, shMv[ResourceTypes::ShadowLayers];
   p.identity();
   mv.identity();
   mv.scale(0.8f,1.f,1.f);

@@ -1468,7 +1468,7 @@ void projectedHeight(Tempest::Device& device) {
   const auto maps=device.descriptors(std::vector<const Texture2d*>{&height});
   const auto pipeline=device.pipeline(device.shader(projectedHeightSpv,sizeof(projectedHeightSpv)));
   struct Sample { float x,y,z,control; };
-  std::array<Sample,17> samples{};
+  std::array<Sample,27> samples{};
   auto output=device.ssbo(Uninitialized,sizeof(samples));
   auto command=device.commandBuffer();
   {
@@ -1495,6 +1495,30 @@ void projectedHeight(Tempest::Device& device) {
           "projected height must vary across the seam with a one-metre period");
   require(std::abs(samples[1].control-samples[12].control)>1.f,
           "the same ramp sampled through the panel UVs must expose the seam");
+
+  // The texture axes stay fixed across opposite faces. Only the normal component changes sign.
+  const auto checkNormal=[&](size_t index,float x,float y,float z) {
+    const auto& v=samples[index];
+    const float len=std::sqrt(x*x+y*y+z*z);
+    require(std::abs(v.x-x/len)<1e-5f && std::abs(v.y-y/len)<1e-5f && std::abs(v.z-z/len)<1e-5f,
+            "projected DXT5nm must follow the height plane on both sides of the surface");
+    };
+  checkNormal(17, 0.8f,0.48f,0.36f);
+  checkNormal(18,-0.8f,0.48f,0.36f);
+  checkNormal(19,0.36f, 0.8f,-0.48f);
+  checkNormal(20,0.36f,-0.8f,-0.48f);
+  checkNormal(21,0.36f,0.48f, 0.8f);
+  checkNormal(22,0.36f,0.48f,-0.8f);
+  // On the arch, projected +X is (0.64,0.48,0), length 0.8, while +Z keeps its full length.
+  checkNormal(23,0.7104f,-0.4672f,-0.48f);
+  const auto checkPlane=[&](size_t index,float u,float v) {
+    const auto& p=samples[index];
+    require(p.x==u && p.y==v && p.z==-u && p.control==-v,
+            "height plane coordinates must retain their orientation across the world origin");
+    };
+  checkPlane(24,5,-3);
+  checkPlane(25,2,5);
+  checkPlane(26,2,-3);
   }
 
 Tempest::ComputePipeline descriptorColorProbe(Tempest::Device& device) {

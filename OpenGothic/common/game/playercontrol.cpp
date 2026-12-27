@@ -703,7 +703,7 @@ void PlayerControl::marvinO() {
 
   auto target = w->player()->target();
 
-  w->setPlayer(target);
+  w->assignPlayer(PlayerId::Local,*target);
   }
 
 Focus PlayerControl::findFocus(const Focus* prev) const {

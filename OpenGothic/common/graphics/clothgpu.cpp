@@ -1,4 +1,5 @@
 #include "clothgpu.h"
+#include "resources.h"
 
 #include <Tempest/Device>
 #include <Tempest/RenderState>

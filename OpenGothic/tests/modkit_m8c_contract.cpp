@@ -1,4 +1,5 @@
 #include "common/game/archery.h"
+#include "modkit/modhooks.h"
 #include "common/game/meleedodge.h"
 #include "common/game/movealgo.h"
 #include "common/graphics/clothvisual.h"

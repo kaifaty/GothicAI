@@ -1,4 +1,5 @@
 #include "mdlvisual.h"
+#include "engineconstants.h"
 #include "mdlvisual_internal.h"
 
 #include "graphics/mesh/skeleton.h"
@@ -25,7 +26,7 @@ static void modelFrame(const Skeleton& skeleton, const Animation::AnimData& d, u
       local[d.nodeIndex[i]] = mkMatrix(d.samples[size_t(f)*d.nodeIndex.size()+i]);
   std::vector<bool> done(nodes.size(),false);
   for(size_t i=0; i<nodes.size(); ++i) {
-    size_t chain[Resources::MAX_NUM_SKELETAL_NODES];
+    size_t chain[MaxSkeletalNodes];
     size_t n = 0;
     for(size_t b=i; b<nodes.size() && !done[b] && n<nodes.size(); b=nodes[b].parent)
       chain[n++] = b;

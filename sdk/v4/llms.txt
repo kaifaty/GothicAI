@@ -331,8 +331,8 @@ ORM alpha so that a rotated or shifted seam would be easy to spot.
 ```
 
 Preview with the visibility buffer and `OPENGOTHIC_DISPLACEMENT=1`.
-Check the geometry at the seam. Biplanar shading can still mirror the
-pattern relative to height until #2759.
+Check the geometry and texture at the seam. Albedo, normal, ORM and
+height use the same world projection through the geometry fade.
 Inspect both panels within 8 m in grazing light. On the flat 2 m section expect two repeats on the first
 panel and one on the second. The UV change at B–E should neither rotate the
 pattern nor open a crack. A height of 0.5 is neutral. The range is −4 to

@@ -1,4 +1,5 @@
 #include "watersolver.h"
+#include "resources.h"
 
 #include "graphics/shaders.h"
 #include "graphics/watermap.h"

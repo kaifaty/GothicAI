@@ -1,4 +1,5 @@
 #include "physicmeshshape.h"
+#include "resources.h"
 #include "loadprobe.h"
 
 #include "graphics/mesh/submesh/packedmesh.h"

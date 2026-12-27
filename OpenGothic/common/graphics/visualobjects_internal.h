@@ -9,7 +9,7 @@
 
 #include "graphics/drawcommands.h"
 #include "graphics/material.h"
-#include "resources.h"
+#include "engineconstants.h"
 
 struct VisualObjects::MorphDesc final {
   uint32_t indexOffset = 0;
@@ -20,7 +20,7 @@ struct VisualObjects::MorphDesc final {
   };
 
 struct VisualObjects::MorphData {
-  MorphDesc morph[Resources::MAX_MORPH_LAYERS];
+  MorphDesc morph[MaxMorphLayers];
   };
 
 namespace VisualObjectsInternal {

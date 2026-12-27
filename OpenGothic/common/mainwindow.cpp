@@ -1,4 +1,5 @@
 #include "loadprobe.h"
+#include "resources.h"
 #include "appcadence.h"
 #include "mainwindow.h"
 #include "graphics/worldview.h"
@@ -1352,6 +1353,8 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
 
   const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
   try {
+    if(auto* world = Gothic::inst().world())
+      world->requireSinglePlayer();
     SaveGameHeader::requireWritable(slot,profile);
     }
   catch(const std::exception& e) {

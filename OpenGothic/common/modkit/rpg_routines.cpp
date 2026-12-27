@@ -1,4 +1,5 @@
 #include "rpg_routines.h"
+#include "modkit/modhooks.h"
 #include "modkit_text.h"
 
 #include "game/npcactivityhost.h"
