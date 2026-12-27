@@ -171,8 +171,22 @@ class CollisionWorld final {
       private:
         DynamicBody(CollisionWorld& owner, JPH::ShapeRefC shape, float mass, int category);
         const float bodyMass;
+        size_t      rigidSlot = size_t(-1);
+        size_t      subRigidSlot = size_t(-1);
+        size_t      dirtyItemRecoverySlot = size_t(-1);
+        size_t      dirtyItemSyncSlot = size_t(-1);
+        size_t      buoyancyPendingSlot = size_t(-1);
+        size_t      buoyancyWetSlot = size_t(-1);
+        uint64_t    itemSweepStep = 0;
+        uint64_t    itemRecoveryVisitedStamp = 0;
+        uint64_t    buoyancyVisitedStamp = 0;
+        bool        itemRestValid = false;
+        bool        itemSyncedSleeping = false;
+        bool        buoyancyInitPending = true;
+        bool        buoyancyPreserveSleep = false;
       friend class CollisionBody;
       friend class CollisionWorld;
+      friend struct CollisionBodyLazyContractAccess;
       };
 
     using QueryResult = CollisionQueryResult;
@@ -460,8 +474,16 @@ class CollisionWorld final {
     void unregisterBody(CollisionBody& body);
     void removeBody(CollisionBody& body);
     void registerDynamic(DynamicBody& body);
+    void markItemRecoveryDirty(DynamicBody& body);
+    void unmarkItemRecoveryDirty(DynamicBody& body);
+    void markItemSyncDirty(DynamicBody& body);
+    void unmarkItemSyncDirty(DynamicBody& body);
+    void markBuoyancyPending(DynamicBody& body);
+    void unmarkBuoyancyPending(DynamicBody& body);
+    void markBuoyancyWet(DynamicBody& body);
+    void unmarkBuoyancyWet(DynamicBody& body);
+    void drainItemActivationEvents(bool appendSweeps);
     struct BuoyancyBody;
-    template<class F> void forEachBuoyancyBody(F&& callback, bool skipKinematic = false) const;
     void restoreRagdollBuoyancy(Ragdoll& rig);
     void prepareBuoyancy(std::vector<PhysicsNoise>& splashes);
     void applyBuoyancyStep(float seconds);
@@ -506,9 +528,14 @@ class CollisionWorld final {
     std::vector<DynamicBody*> rigid;
     std::vector<DynamicBody*> rigidItems;
     std::vector<DynamicBody*> rigidFragments;
+    std::vector<DynamicBody*> dirtyItemRecovery;
+    std::vector<DynamicBody*> dirtyItemSync;
+    std::vector<DynamicBody*> buoyancyPending;
+    std::vector<DynamicBody*> buoyancyWet;
     std::vector<JPH::BodyID> itemSyncIds;
-    bool itemsRecoveryDirty = true;
-    bool rigidItemsSyncDirty = true;
+    uint64_t itemRecoveryVisitStamp = 0;
+    uint64_t buoyancyVisitStamp = 0;
+    bool lastPlacedMode = false;
     bool anyBuoyancyWet = false;
     std::vector<Ragdoll*> ragdolls;
     std::vector<RagdollBodySlot> ragdollBodyLookup;
@@ -533,7 +560,7 @@ class CollisionWorld final {
       };
     std::vector<ReleasedLoad> releasedLoads;
     size_t itemSweepCursor = 0;
-    std::vector<std::pair<CollisionBody*,Tempest::Vec3>> itemSweeps;
+    std::vector<std::pair<DynamicBody*,Tempest::Vec3>> itemSweeps;
     const Item* itemTraceTarget = nullptr;
     CollisionBody* itemSweepTraceBody = nullptr;
     size_t itemSweepTraceIndex = size_t(-1);
