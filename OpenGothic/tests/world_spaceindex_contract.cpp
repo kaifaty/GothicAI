@@ -4139,7 +4139,8 @@ void testInteractionIndexLargeOutlierAndDirectDispatch(Gothic& gothic) {
       }
 
     // Float-vs-double monotonicity regression: (-0.001f, 0, 0) queried at (100000.f, 0, 0) with r=100000.f
-    // must match the double brute-force oracle (0 hits) both alone and with a sibling at (1.f, 0, 0).
+    // must be rejected (dist = 100000.001 > 100000.0) both alone (0 hits) and when a sibling at (1.f, 0, 0)
+    // expands subMax[0] to 1.0 (only entity 11 at dist = 99999.0 hits; entity 10 stays absent).
     const Tempest::Vec3 qMono{100000.f, 0.f, 0.f};
     constexpr float     rMono = 100000.f;
     const std::vector<InteractionIndex::Bounds> soloEntry = {
@@ -4160,7 +4161,7 @@ void testInteractionIndexLargeOutlierAndDirectDispatch(Gothic& gothic) {
     sibIdx.rebuild(withSiblingEntries);
     std::vector<modkit::EntityId> sibGot;
     sibIdx.find(qMono, rMono, [&](modkit::EntityId id) { sibGot.push_back(id); });
-    CHECK(sibGot.empty());
+    CHECK(sibGot.size() == 1u && sibGot[0].raw == 11u);
     checkIdMultiset(bruteForceInteractionFind(withSiblingEntries, qMono, rMono), sibGot, "interaction_mono_sibling");
   }
 
