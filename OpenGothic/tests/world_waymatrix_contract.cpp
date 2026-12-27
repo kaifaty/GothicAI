@@ -2321,7 +2321,7 @@ void testWayToWeightedAndAStar(World& world) {
     }
 
     // begin[0] == nullptr / foreign / disconnected component -> 0 allocs, 0 expansions.
-    for(const WayPoint* badBeg : {static_cast<const WayPoint*>(nullptr), &foreignWp, &wps[3]}) {
+    for(const WayPoint* badBeg : std::array<const WayPoint*, 3>{nullptr, &foreignWp, &wps[3]}) {
       WayMatrixContract::QueryProbes probes{};
       uint64_t                       allocCnt = 0, allocByt = 0;
       WayPath                        p;
