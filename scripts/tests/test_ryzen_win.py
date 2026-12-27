@@ -90,6 +90,13 @@ def test_ps_quoting_and_utf16le_encoding():
     encoded = ryzen_win.encode_ps("Write-Output 'hi'")
     import base64
     assert base64.b64decode(encoded).decode("utf-16le") == "Write-Output 'hi'"
+    # A long script travels on stdin and must end by length, not at the end of the stream.
+    with mock.patch.object(ryzen_win.subprocess, "run") as run:
+        ryzen_win.run_ps("ryzen-win", "#" * 10000)
+    command, payload = run.call_args.args[0], run.call_args.kwargs["input"]
+    assert len(" ".join(command)) < 8191
+    reader = base64.b64decode(command[-1]).decode("utf-16le")
+    assert f"$got -lt {len(payload)}" in reader and "PeekNamedPipe" in reader and "ReadToEnd" not in reader
 
 
 @pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None,

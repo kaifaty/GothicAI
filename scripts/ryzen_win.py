@@ -63,6 +63,44 @@ def ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+# Under Windows OpenSSH a console read issued before a byte arrives never wakes
+# up, even after the data comes. Only read what PeekNamedPipe reports.
+PIPE_PS = """
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RunnerPipe {
+ [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
+ [DllImport("kernel32.dll")] public static extern bool PeekNamedPipe(IntPtr h, IntPtr b, uint n, IntPtr r, out uint avail, IntPtr left);
+}
+'@
+$handle=[RunnerPipe]::GetStdHandle(-10)
+$stream=[Console]::OpenStandardInput()
+""".strip()
+
+
+def read_script_ps(size: int) -> str:
+    """Read exactly size bytes of base64 from stdin without waiting for its end, then run them."""
+    return PIPE_PS + f"""
+$data = New-Object byte[] {size}
+$got = 0
+$timer = [Diagnostics.Stopwatch]::StartNew()
+while ($got -lt {size}) {{
+    $avail = [uint32]0
+    $open = [RunnerPipe]::PeekNamedPipe($handle,[IntPtr]::Zero,0,[IntPtr]::Zero,[ref]$avail,[IntPtr]::Zero)
+    if ($avail -gt 0) {{
+        $got += $stream.Read($data, $got, [Math]::Min([int]$avail, {size} - $got))
+        $timer.Restart()
+    }} elseif (!$open -or $timer.ElapsedMilliseconds -gt 45000) {{
+        [Console]::Error.WriteLine("Script input stopped at $got of {size} bytes")
+        exit 76
+    }} else {{ Start-Sleep -Milliseconds 20 }}
+}}
+$src = [Convert]::FromBase64String([Text.Encoding]::ASCII.GetString($data))
+& ([scriptblock]::Create([Text.Encoding]::Unicode.GetString($src)))
+"""
+
+
 def ssh_base(host: str, timeout: int = 10) -> list[str]:
     return ["ssh", "-T", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={timeout}", host]
 
@@ -75,9 +113,7 @@ def run_ps(host: str, script: str, *, check: bool = False, capture: bool = True,
     encoded = encode_ps(wrapped)
     if len(encoded) > 7500:
         payload = encoded
-        wrapped = ("$src=[Convert]::FromBase64String([Console]::In.ReadToEnd()); "
-                   "& ([scriptblock]::Create([Text.Encoding]::Unicode.GetString($src)))")
-        encoded = encode_ps(wrapped)
+        encoded = encode_ps(read_script_ps(len(payload)))
     cmd = ssh_base(host) + [
         "powershell", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text",
         "-EncodedCommand", encoded,
@@ -147,18 +183,7 @@ class RemoteWinLock:
         script = rf"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-# Windows PowerShell can stall an async console read issued before a byte
-# arrives. Only read data known to be available on the redirected pipe.
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class RunnerPipe {{
- [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n);
- [DllImport("kernel32.dll")] public static extern bool PeekNamedPipe(IntPtr h, IntPtr b, uint n, IntPtr r, out uint avail, IntPtr left);
-}}
-'@
-$handle=[RunnerPipe]::GetStdHandle(-10)
-$stream=[Console]::OpenStandardInput()
+{PIPE_PS}
 $lockPath = {ps_quote(self.lock_path)}
 $parent = Split-Path -Parent $lockPath
 if (-not (Test-Path -LiteralPath $parent)) {{ New-Item -ItemType Directory -Force -Path $parent | Out-Null }}
