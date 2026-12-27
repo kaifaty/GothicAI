@@ -564,7 +564,7 @@ void SceneGlobals::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
     }
   }
 
-void SceneGlobals::setResolution(uint32_t w, uint32_t h) {
+void SceneGlobals::setResolution(uint32_t w, uint32_t h, Tempest::Size output) {
   if(w==0)
     w = 1;
   if(h==0)
@@ -582,9 +582,13 @@ void SceneGlobals::setResolution(uint32_t w, uint32_t h) {
   // as far. The scale is the one the lod by the depth of the view had before (step 2b of the ray-tracing revisit):
   // 2^bias times the width of two pixels per cm of depth in probe cells, bias 4 + log2 of the pixels over 1080p, the
   // base field of view (aiming zooms it, the probes stay). 1440p: lod 0 up to 9,5 m, 1080p: 12,6 m.
-  const float bias    = 4 + std::max(std::log2(float(w*h)/float(1920*1080)), 0.f);
+  // Keep the world-space grid identical to native at this output, including during dynamic scaling.
+  if(output.w<=0 || output.h<=0)
+    output = Tempest::Size(int(w),int(h));
+  const float height  = float(output.h);
+  const float bias    = 4 + std::max(std::log2(float(output.w)*height/float(1920*1080)), 0.f);
   const float tanHalf = std::tan(Settings::options().cameraFov*0.5f*float(M_PI)/180.f);
-  uboGlobalCpu.probeLodScale = std::exp2(bias) * (4.f*tanHalf/float(h)) / 25.f;
+  uboGlobalCpu.probeLodScale = std::exp2(bias) * (4.f*tanHalf/height) / 25.f;
   }
 
 void SceneGlobals::setHiZ(const Tempest::Texture2d& t) {

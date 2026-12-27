@@ -337,9 +337,15 @@ namespace Tempest {
     uint32_t firstInstance = 0;
     };
 
+  enum class TemporalMode : uint8_t { Auto, Quality, Balanced, Performance, UltraPerformance, Native };
+  struct TemporalRange {
+    Size optimal{}, minimum{}, maximum{};
+    };
+
   // One frame of a temporal upscale (Encoder::upscaleTemporal: MetalFX Temporal on Metal, DLSS on Vulkan);
   // jitter and motion scales are in input pixels, camera planes in world units (cm in OpenGothic).
   struct TemporalUpscaleDesc {
+    TemporalMode mode = TemporalMode::Auto;
     float    jitterX       = 0;     // the camera's jitter this frame: pixel centre minus the sample point, -0.5..0.5
     float    jitterY       = 0;
     float    motionScaleX  = 1;     // motion texture units to input pixels
@@ -575,6 +581,7 @@ namespace Tempest {
         virtual void        savePipelineCache() {}
         // Cheap enough for once a second on the thread that owns the device; the default: nothing readable.
         virtual MemoryBudget memoryBudget() { return {}; }
+        virtual TemporalRange temporalRange(Size, TemporalMode) { return {}; }
         virtual GpuTime      lastGpuTime() { return {}; }
         virtual void         keepImageMemory(bool /*keep*/) {}
         virtual ImageMemory  keptImageMemory() { return {}; }

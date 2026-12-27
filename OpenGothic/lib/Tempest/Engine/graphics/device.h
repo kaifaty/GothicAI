@@ -77,6 +77,7 @@ class Device {
     MemoryBudget          memoryBudget();
     // The last command buffer measured by Encoder<CommandBuffer>::measureGpuTime. Known once that command buffer is
     // recorded again, so a few frames late. Vulkan only, `serial` stays 0 elsewhere.
+    TemporalRange         temporalRange(Size output, TemporalMode mode);
     GpuTime               lastGpuTime();
     // While on, new attachments, depth buffers, storage images and transient heaps share pages of memory that stay with
     // the device when they become empty: targets that change their size again and again do not go to the driver, which

@@ -681,6 +681,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   else
     cmd.dispatchThreads(gi.maxProbes*(256u/push.relitPeriod));
   // the new probes: all samples, a thread each
+  cmd.setDebugMarker("GI-RelightNew");
   cmd.setPipeline(ordered ? shaders.probeRelightNewOrdered : shaders.probeRelightNew);
   if(useActiveDispatch)
     cmd.dispatchIndirect(activeProbes, 16u);
@@ -692,6 +693,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
     }
   cmd.setDebugMarker("GI-Integrate");
   // a workgroup per probe: the samples projected on the harmonics, in place
+  cmd.setDebugMarker("GI-Integrate");
   cmd.setBinding(1, probesLighting);
   cmd.setPipeline(ordered ? shaders.probeLightingOrdered : shaders.probeLighting);
   if(useActiveDispatch)

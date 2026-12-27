@@ -295,9 +295,33 @@ void Renderer::setupUpscaleAndPostAaSettings() {
     const auto& gpu          = Resources::device().properties();
     const char* upscaleEnv   = std::getenv("OPENGOTHIC_UPSCALE");
     const auto  upscale      = std::string_view(upscaleEnv!=nullptr ? upscaleEnv : "");
-    const bool  wantDlss     = settings.taaEnabled &&
-                               (upscaleEnv!=nullptr ? upscale=="dlss" : ::Settings::getI("INTERNAL","dlss")!=0);
+    // Keep dlss=1 compatible with the original switch. The output size is known in prepareFrame.
+    auto mode = TemporalMode::Auto;
+    if(upscaleEnv==nullptr) {
+      const int requested = ::Settings::getI("INTERNAL","dlss");
+      if(requested>=1 && requested<=int(TemporalMode::Native))
+        mode = TemporalMode(requested);
+      else if(requested!=0)
+        Log::e("render: invalid DLSS mode ",requested);
+      }
+    else if(upscale=="dlss" || (upscale=="temporal" && std::string_view(gpu.temporalUpscaleName)=="dlss"))
+      mode = TemporalMode::Quality;
+    else if(upscale=="dlss-balanced")
+      mode = TemporalMode::Balanced;
+    else if(upscale=="dlss-performance")
+      mode = TemporalMode::Performance;
+    else if(upscale=="dlss-ultra")
+      mode = TemporalMode::UltraPerformance;
+    else if(upscale=="dlaa")
+      mode = TemporalMode::Native;
+    const bool wantDlss = settings.taaEnabled && mode!=TemporalMode::Auto;
     const bool  dlss         = wantDlss && gpu.temporalUpscale && std::string_view(gpu.temporalUpscaleName)=="dlss";
+    // A numeric scale is a bench override for plain dlss. Named modes always use the SDK size.
+    if(wantDlss && mode!=TemporalMode::Quality)
+      settings.renderScale = 0;
+    settings.upscaleMode = dlss && settings.renderScale==0 ? mode : TemporalMode::Auto;
+    dynScale.configuredOutput = Size();
+    dynScale.range = {};
     settings.temporalUpscale = dlss || (upscale=="temporal" && settings.taaEnabled && gpu.temporalUpscale);
     settings.taau            = settings.taaEnabled && !dlss &&
                                (wantDlss || (upscaleEnv!=nullptr ? upscale=="taau"
@@ -314,7 +338,7 @@ void Renderer::setupUpscaleAndPostAaSettings() {
     bool dynamicScale = ::Settings::getI("INTERNAL","dynamicScale")!=0;
     if(const char* e = std::getenv("OPENGOTHIC_DYNAMIC_SCALE"); e!=nullptr && *e!='\0')
       dynamicScale = std::string_view(e)!="0";
-    dynamicScale = dynamicScale && settings.taaEnabled && settings.renderScale==0 &&
+    dynamicScale = dynamicScale && settings.upscaleMode!=TemporalMode::Native && settings.taaEnabled && settings.renderScale==0 &&
                    (settings.taau || upscaleEnv==nullptr || settings.temporalUpscale) &&
                    (!settings.temporalUpscale || gpu.temporalUpscaleDynamic);
     settings.dynamicScaleCfg.targetMs = ::Settings::getF("INTERNAL","dynamicScaleMs");
@@ -326,7 +350,8 @@ void Renderer::setupUpscaleAndPostAaSettings() {
                                                    settings.dynamicScaleCfg.minScale, 1.f);
     if(dynamicScale) {
       settings.taau = !settings.temporalUpscale;
-      dynScale.ctl.configure(settings.dynamicScaleCfg);
+      if(settings.upscaleMode==TemporalMode::Auto)
+        dynScale.ctl.configure(settings.dynamicScaleCfg);
       if(!settings.dynamicScale)
         Log::i("render: dynamic scale = 1, target = ", settings.dynamicScaleCfg.targetMs, " ms, from ",
                settings.dynamicScaleCfg.minScale, " to ", settings.dynamicScaleCfg.maxScale);
@@ -839,10 +864,16 @@ void Renderer::togglePathtrace() {
   }
 
 bool Renderer::useTemporalUpscale(Tempest::Size res, Tempest::Size fullRes) const {
-  return (settings.temporalUpscale || settings.taau) && settings.taaEnabled && res.w<fullRes.w && res.h<fullRes.h;
+  if(!settings.taaEnabled)
+    return false;
+  if(res==fullRes)
+    return settings.temporalUpscale && std::string_view(Resources::device().properties().temporalUpscaleName)=="dlss";
+  return (settings.temporalUpscale || settings.taau) && res.w<fullRes.w && res.h<fullRes.h;
   }
 
 float Renderer::internalResolutionScale() const {
+  if(settings.upscaleMode!=TemporalMode::Auto && dynScale.configuredOutput.w>0)
+    return float(internalResolution(dynScale.configuredOutput).w)/float(dynScale.configuredOutput.w);
   if(settings.renderScale>0)
     return settings.renderScale;
   if(settings.dynamicScale)
@@ -857,6 +888,14 @@ Size Renderer::effectResolution() const {
   }
 
 Size Renderer::internalResolution(Tempest::Size src) const {
+  if(settings.upscaleMode!=TemporalMode::Auto && src==dynScale.configuredOutput) {
+    const auto& range = dynScale.range;
+    if(!settings.dynamicScale)
+      return range.optimal;
+    const float s = dynScale.ctl.scale();
+    return {std::clamp(int(float(src.w)*s), range.minimum.w, range.maximum.w),
+            std::clamp(int(float(src.h)*s), range.minimum.h, range.maximum.h)};
+    }
   if(settings.renderScale>0 || settings.dynamicScale) {
     const float s = internalResolutionScale();
     return Size(std::max(1, int(float(src.w)*s)), std::max(1, int(float(src.h)*s)));

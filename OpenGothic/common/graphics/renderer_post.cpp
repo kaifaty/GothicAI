@@ -1214,6 +1214,7 @@ void Renderer::drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd
     return s;
     }();
   TemporalUpscaleDesc desc;
+  desc.mode          = settings.upscaleMode;
   desc.jitterX       = taa.jitter.x*sign.x;
   desc.jitterY       = taa.jitter.y*sign.y;
   desc.motionScaleX  = float(temporal.motion.w());
@@ -1221,9 +1222,9 @@ void Renderer::drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd
   desc.inputW        = uint32_t(sceneLinear.w());
   desc.inputH        = uint32_t(sceneLinear.h());
   if(settings.dynamicScale) {
-    const float s    = settings.dynamicScaleCfg.maxScale; // as internalResolution()
-    desc.maxInputW   = uint32_t(float(temporal.outSize.w)*s);
-    desc.maxInputH   = uint32_t(float(temporal.outSize.h)*s);
+    const auto maxIn = dynScale.range.maximum;
+    desc.maxInputW   = uint32_t(maxIn.w);
+    desc.maxInputH   = uint32_t(maxIn.h);
     }
   desc.reset         = !taa.valid;
   desc.depthReversed = false;

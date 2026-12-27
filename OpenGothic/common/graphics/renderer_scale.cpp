@@ -2,6 +2,7 @@
 #include "renderer_internal.h"
 
 #include <Tempest/Log>
+#include <algorithm>
 
 #include "resources.h"
 
@@ -108,6 +109,45 @@ bool Renderer::canRescaleViewport(Tempest::Size res, Tempest::Size fullRes) cons
 void Renderer::rescaleViewport(Tempest::Size res) {
   resetInternalTargets(res);
   temporal.rescaled = true;
+  }
+
+void Renderer::configureUpscale(Tempest::Size output) {
+  if(settings.upscaleMode==Tempest::TemporalMode::Auto || output==dynScale.configuredOutput)
+    return;
+  auto& r = dynScale.range;
+  r = Resources::device().temporalRange(output,settings.upscaleMode);
+  if(r.optimal.w<=0 || r.optimal.h<=0) {
+    Tempest::Log::e("render: unsupported DLSS mode at ",output.w,"x",output.h,", using TAAU");
+    settings.temporalUpscale = false;
+    settings.taau = true;
+    settings.upscaleMode = Tempest::TemporalMode::Auto;
+    dynScale.ctl.configure(settings.dynamicScaleCfg);
+    return;
+    }
+  dynScale.configuredOutput = output;
+  if(!settings.dynamicScale)
+    return;
+
+  // Keep the entire ladder inside one feature. An empty intersection uses the fixed SDK optimum.
+  auto cfg = settings.dynamicScaleCfg;
+  const auto fits = [&](float scale) {
+    const int w = int(float(output.w)*scale), h = int(float(output.h)*scale);
+    return scale>=cfg.minScale-1e-3f && scale<=cfg.maxScale+1e-3f &&
+           w>=r.minimum.w && h>=r.minimum.h && w<=r.maximum.w && h<=r.maximum.h;
+    };
+  const auto& levels = DynamicScale::Ladder;
+  auto first = std::find_if(levels.begin(),levels.end(),fits);
+  if(first==levels.end()) {
+    Tempest::Log::i("render: no dynamic level in DLSS range, using fixed optimum");
+    settings.dynamicScale = false;
+    return;
+    }
+  auto last = std::find_if(levels.rbegin(),levels.rend(),fits);
+  cfg.minScale = *first;
+  cfg.maxScale = *last;
+  r.maximum = {int(float(output.w)*cfg.maxScale),int(float(output.h)*cfg.maxScale)};
+  dynScale.ctl.configure(cfg);
+  Tempest::Log::i("render: DLSS scale range ",cfg.minScale,"..",cfg.maxScale);
   }
 
 void Renderer::updateRenderScale(Encoder<CommandBuffer>& cmd) {
