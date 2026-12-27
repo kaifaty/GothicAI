@@ -241,4 +241,6 @@ class VisBuffer final {
     bool                   finePrevValid_            = false;
     bool                   fineActive_               = false;
     Tempest::StorageBuffer voxelSlices_;
+    Tempest::StorageBuffer largeBrickArgs_, largeBrickJobs_;
+    Tempest::StorageBuffer tileCounts_, tileRefs_, tileJobs_;
   };

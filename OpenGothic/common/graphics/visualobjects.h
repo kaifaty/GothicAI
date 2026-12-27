@@ -70,6 +70,7 @@ class VisualObjects final {
       void     setAsGhost  (bool g);
       void     setFatness  (float f);
       void     setWind     (asset::AnimationType m, float intensity);
+      void     setRootSlope(uint32_t packedSlope);
       void     setVisible  (bool visible);
       // Two vec4 entries (local position, local normal) per packed vertex.
       void     setDeformation(const std::vector<Tempest::Vec4>& vertices);
@@ -265,6 +266,7 @@ class VisualObjects final {
       uint32_t            iboOff    = 0;
       uint32_t            iboLen    = 0;
       uint32_t            animPtr   = 0;
+      uint32_t            rootSlope = 0;
       DrawBuckets::Id     bucketId;
       uint16_t            cmdId     = uint16_t(-1);
       uint16_t            impostorShadowCmd = uint16_t(-1);

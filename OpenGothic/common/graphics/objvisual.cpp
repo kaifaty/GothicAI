@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -179,6 +180,7 @@ ObjVisual::ObjVisual(ObjVisual&& other) {
   published = other.published;
   retained = other.retained;
   other.retained = false;
+  rootSlope = other.rootSlope;
   type = other.type;
   other.type = M_None;
 
@@ -225,6 +227,7 @@ ObjVisual& ObjVisual::operator =(ObjVisual&& other) {
   published = other.published;
   retained = other.retained;
   other.retained = false;
+  rootSlope = other.rootSlope;
   type = other.type;
   other.type = M_None;
 
@@ -301,6 +304,7 @@ void ObjVisual::cleanup() {
   worldItem = false;
   published = false;
   retained = false;
+  rootSlope = 0;
   }
 
 void ObjVisual::setType(Type t) {
@@ -589,6 +593,14 @@ std::string_view ObjVisual::coldModel() const {
   return {};
   }
 
+void ObjVisual::setRootSlope(Tempest::Vec2 slope) {
+  if(type!=M_Mesh || (slope.x==0 && slope.y==0))
+    return;
+  const auto pack = [](float f) { return uint32_t(std::lround(f*2047.f)+2048); };
+  rootSlope = pack(slope.x) | (pack(slope.y)<<12);
+  mesh.view.setRootSlope(rootSlope);
+  }
+
 bool ObjVisual::createView(bool required) {
   if(type==M_Mdl) {
     auto body=mdl.staticBody ? streamView->addStaticView(mdl.proto,true) : streamView->addView(mdl.proto);
@@ -622,6 +634,7 @@ bool ObjVisual::createView(bool required) {
     const auto* placement=mesh.component && !fracture ? &renderMatrix : nullptr;
     mesh.view=streamView->addStaticView(mesh.proto,true,placement);
     mesh.view.setWind(windMode,windStrength);
+    mesh.view.setRootSlope(rootSlope);
     if(!placement) {
       mesh.view.setObjMatrix(fracture && fracture->broken ? hiddenFractureMatrix() : renderMatrix);
       mesh.view.setTexturePosition(position);
