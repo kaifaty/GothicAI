@@ -9,6 +9,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "waypath.h"
@@ -79,11 +80,38 @@ class WayMatrix final {
       float    z = 0.f;
       uint32_t wpIdx = 0;
       };
+    struct FpKdNode final {
+      float    x = 0.f;
+      float    y = 0.f;
+      float    z = 0.f;
+      uint32_t fpIdx = 0;
+      };
+    static_assert(sizeof(FpKdNode) == 16);
+    static_assert(std::is_trivially_copyable_v<FpKdNode>);
     struct NextPointEntry final {
       float    x = 0.f;
       float    y = 0.f;
       float    z = 0.f;
       uint32_t idx = 0;
+      };
+    struct PathHeapNode final {
+      double   f   = 0.0;
+      int64_t  g   = 0;
+      uint32_t idx = 0;
+      };
+    struct WayBeginEntry final {
+      uint32_t wpIdx    = 0;
+      int64_t  offset   = 0;
+      size_t   orderIdx = 0;
+      bool     settled  = false;
+      };
+    struct QueryProbes final {
+      size_t wayToExpanded    = 0;
+      size_t wayToRelaxed     = 0;
+      size_t fpNodesVisited   = 0;
+      size_t fpCandidates     = 0;
+      size_t ladderTreeVisits = 0;
+      size_t ladderEdgeChecks = 0;
       };
     static constexpr uint32_t InvalidIdx = std::numeric_limits<uint32_t>::max();
 
@@ -101,19 +129,28 @@ class WayMatrix final {
 
     std::vector<WpKdNode>       wpKdTree;
     std::vector<NextPointEntry> nextPointByX;
+    std::vector<uint32_t>       wpComponent;
+    double                      wayHeuristicScale = 0.0;
 
     struct FpIndex {
       std::string                  key;
+      std::vector<FpKdNode>        kdTree;
       std::vector<const WayPoint*> index;
       };
     mutable std::vector<FpIndex>          fpIndex;
 
-    mutable uint16_t                      pathGen=0;
-    mutable std::vector<const WayPoint*>  stk[2];
+    mutable uint32_t                      pathGen32 = 0;
+    mutable std::vector<int64_t>          pathDist;
+    mutable std::vector<uint32_t>         pathNodeGen;
+    mutable std::vector<uint32_t>         pathParent;
+    mutable std::vector<PathHeapNode>     pathHeap;
+    mutable std::vector<WayBeginEntry>    beginScratch;
     mutable std::vector<const WayPoint*>  pathScratch;
-    mutable size_t*                       lookupStepsProbe=nullptr;
+    mutable size_t*                       lookupStepsProbe = nullptr;
+    mutable QueryProbes*                  queryProbes      = nullptr;
 
-    static void            buildWpKdTree(WpKdNode* nodes, size_t cnt, uint8_t depth);
+    template<class KdNode>
+    static void            buildKdTree(KdNode* nodes, size_t cnt, uint8_t depth);
     void                   adjustWaypoints(std::vector<WayPoint>& wp, WayHeights& heights);
     void                   rebuildFreePointIndex();
     void                   calculateLadderPoints();
