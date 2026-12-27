@@ -39,7 +39,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 45
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -572,38 +572,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Alternate World tick benchmarks across all four revisions
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          build=OpenGothic/build
-          bin="$build/opengothic/gothic-world-npcid-contract"
-          test_src=OpenGothic/tests/world_npcid_contract.cpp
-          previous=HEAD
-          prepare() {
-            local label=$1 rev=$2
-            if [[ "$rev" != HEAD ]]; then
-              git fetch --no-tags --depth=1 origin "$rev"
-              git diff --binary --diff-filter=d "$previous" "$rev" -- OpenGothic | git apply
-            fi
-            cp "$test_src" "$RUNNER_TEMP/contract.cpp"
-            sed -i '/^    testBaselineSanity(gothic);/i\    runTickBench(gothic, 10000); return failCount == 0 ? 0 : 1;' "$test_src"
-            grep -q 'runTickBench(gothic, 10000); return' "$test_src"
-            cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label.log"; exit 1; }
-            cp "$bin" "$bin-$label"
-            cp "$RUNNER_TEMP/contract.cpp" "$test_src"
-            previous="$rev"
-          }
-          prepare dynamic HEAD
-          prepare objects 5cc474f4d8062590263b1a032eec44ae572eaa89
-          prepare bullet f84bef20f2030eb332ee7053dfb3e308d17d3264
-          prepare base 02af79e187b5c88b53b77de25219561a47733af4
-          for i in {1..5}; do
-            for order in 'base bullet dynamic objects' 'bullet objects base dynamic' 'objects dynamic bullet base' 'dynamic base objects bullet'; do
-              for label in $order; do
-                "$bin-$label" > "$RUNNER_TEMP/tick.log" 2>&1 || { tail -50 "$RUNNER_TEMP/tick.log"; exit 1; }
-                grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/tick.log" | sed "s/^/TICK $label /"
-              done
-            done
-          done
