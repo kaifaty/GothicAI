@@ -36,6 +36,9 @@ layout(location = 3) out uint outHistoryOwner;
 #endif
 #endif
 
+// impostor.vert rasterizes the front of the capture sphere: keeps the early depth test.
+layout(depth_greater) out float gl_FragDepth;
+
 const int   Grid = 12;
 const float Tile = 128.0;
 const float Border = 16.0;
@@ -156,7 +159,7 @@ void main() {
   const vec4 clip = scene.viewProject * (transform * vec4(point, 1));
   if(clip.w<=0.0 || clip.z<0.0 || clip.z>clip.w)
     discard;
-  gl_FragDepth = clip.z/clip.w;
+  gl_FragDepth = max(clip.z/clip.w, gl_FragCoord.z);
 
   vec3 albedo = a.albedo.rgb*weights.x + b.albedo.rgb*weights.y + c.albedo.rgb*weights.z;
   vec3 normal = a.normal*weights.x + b.normal*weights.y + c.normal*weights.z;
