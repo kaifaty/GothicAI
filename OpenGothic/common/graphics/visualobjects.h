@@ -298,13 +298,17 @@ class VisualObjects final {
       uint32_t            bandReserve    = 0;
       uint32_t            bandWord       = 0;
       // the level selection cache (preFrameUpdateLevels): the scene key and transform stamp of the last full
-      // selection, the deform count it was computed with and the heights the band replay takes;
+      // selection, the deform count it was computed with, the heights the band replay takes, and the squared
+      // distance interval mirror (meshlevelinterval.h); levelEntry: its place in levelEntries;
       // posStamp grows at setObjMatrix/setAsGhost
       uint32_t            posStamp       = 0;
+      uint32_t            levelEntry     = 0;
       uint64_t            lodKey         = 0;
       uint32_t            lodDeform      = 0;
       float               lodHeight      = 0;
       float               lodShadowHeight = 0;
+      float               lodLoSq        = 1.f;
+      float               lodHiSq        = 0.f;
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
@@ -465,13 +469,13 @@ class VisualObjects final {
     std::vector<ObjectEntries::Tree>  treeEntries;  // of treeIds, for treeEntriesPx
     std::vector<uint32_t>             treeMisses;   // the places in treeIds whose fade is not known to hold
     std::vector<ObjectEntries::Level> levelEntries; // of levelsIds
+    std::vector<uint32_t>             levelMisses;  // the places in levelsIds whose interval is not known to hold
     float                             treeEntriesPx = -1;
     bool                     waterIdsDirty  = true;
-    // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
+    // the level cache's scene key: grows when any non-camera input of the preFrameUpdateLevels selection changes
     uint32_t               lodSceneKey = 1;
     static constexpr uint32_t LodShadowLevels = 1u, LodFullShadows = 2u, LodVsmStats = 16u; // of LodSceneInputs::flags
     struct LodSceneInputs {
-      Tempest::Vec3 cam;
       float    py      = 0;
       int      resY    = 0;
       float    cardScale = 1;
@@ -495,7 +499,7 @@ class VisualObjects final {
       };
     std::vector<LevelPick>  levelPicks;
     LevelPick               pickObjectLevel(const Object& obj, const StaticMesh& mesh, const ObjectEntries::Level& at,
-                                            bool canImpostor) const; // for the scene inputs of lodScenePrev
+                                            const Tempest::Vec3& cam, bool canImpostor) const; // for the scene inputs of lodScenePrev
     struct ShadowProbe {
       uint32_t coarseTrees = 0, changedTrees = 0;
       uint64_t coarseMeshlets = 0, coarseTriangles = 0;

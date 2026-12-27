@@ -1,6 +1,7 @@
 #include "waymatrix.h"
 #include "loadprobe.h"
 #include "wayheights.h"
+#include "physics/dynamicworld.h"
 #include "physics/worldcollisionmesh.h"
 #include "physics/terrainqueries.h"
 #include "sha256.h"
@@ -81,7 +82,7 @@ const WayHeights::Profile* WayMatrix::tryGroundProfile(const Tempest::Vec3& from
       try { cacheRoot=BaseStore::cacheRoot(); }
       catch(const std::exception&) { }
       }
-    const auto inputs=Resources::wayHeightInputs(world.name());
+    const auto inputs=Resources::wayHeightInputs(world.name(),world.hasJoinedPass());
     const auto& flags=Settings::physicsFlags();
     heightCache=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
        std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
@@ -98,7 +99,7 @@ const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,co
   throw std::runtime_error(error);
   }
 
-void WayMatrix::buildIndex() {
+void WayMatrix::buildIndex(const CookedSet* neighbour,Vec3 shift) {
   const auto started = std::chrono::steady_clock::now();
   stats = {};
   std::filesystem::path cacheRoot;
@@ -111,7 +112,7 @@ void WayMatrix::buildIndex() {
     catch(const std::exception&) {
       // An unavailable derived cache must not prevent the original ray queries.
       }
-    inputs = Resources::wayHeightInputs(world.name());
+    inputs = Resources::wayHeightInputs(world.name(),world.hasJoinedPass());
     }
   auto* terrain=world.physic()->collision().terrainQueries();
   if(terrain && !inputs.contentFingerprint.empty()) {
@@ -125,14 +126,21 @@ void WayMatrix::buildIndex() {
   const auto& flags = Settings::physicsFlags();
   auto initial=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
       std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
-      uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1) | (uint32_t(!collisionMeshEnabled())<<3)});
+      uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1) | (uint32_t(!collisionMeshEnabled())<<3) |
+      (uint32_t(neighbour!=nullptr)<<4)});
   auto& heights=*initial;
   const auto keyed = std::chrono::steady_clock::now();
+  std::vector<ChunkId> adjacent;
   if(terrain) {
     const auto request=[&](const auto& points) {
       for(const auto& point:points)
-        if(!heights.cached(point))
+        if(!heights.cached(point)) {
           terrain->ready(point.position(),point.position());
+          if(neighbour) {
+            const auto local=point.position()-shift;
+            adjacent.push_back(ChunkId::fromPosition(local.x,local.z));
+            }
+          }
       };
     request(wayPoints);
     request(freePoints);
@@ -146,9 +154,28 @@ void WayMatrix::buildIndex() {
   fpInd.clear();
   fpInd.reserve(freePoints.size());
   fpIndex.clear();
-  adjustWaypoints(wayPoints,heights);
-  adjustWaypoints(freePoints,heights);
-  adjustWaypoints(startPoints,heights);
+  const auto adjust=[&] {
+    adjustWaypoints(wayPoints,heights);
+    adjustWaypoints(freePoints,heights);
+    adjustWaypoints(startPoints,heights);
+    };
+  if(adjacent.empty()) {
+    adjust();
+    } else {
+    // The startup landscape covers only the starting map. Supply the other
+    // floor for uncached casts and release it before the first solver step.
+    auto& physics=*world.physic();
+    auto pages=CollisionPages::open(*neighbour);
+    auto surface=StaticCollision::fromPages(pages,adjacent,{},physics.staticCollisionSplit());
+    Matrix4x4 transform;
+    transform.identity();
+    transform.translate(shift);
+    std::unique_ptr<CollisionWorld::CollisionBody> body;
+    if(surface.landShape)
+      body=physics.collision().addCollisionBody(surface.landShape,transform,0,DynamicWorld::C_Landscape,
+                                               false,false,surface.land.get());
+    adjust();
+    }
   const auto adjusted = std::chrono::steady_clock::now();
   std::sort(indexPoints.begin(),indexPoints.end(),[](const WayPoint* a,const WayPoint* b){
     return a->name<b->name;
@@ -1105,7 +1132,7 @@ WayPath WayMatrix::wayTo(const WayPoint** begin, size_t beginSz, const Tempest::
     return WayPath();
 
   const size_t         wpCount = wayPoints.size();
-  const std::ptrdiff_t endId   = wpCount==0 ? std::ptrdiff_t(-1) : std::distance<const WayPoint*>(wayPoints.data(), &end);
+  const std::ptrdiff_t endId   = wpCount==0 || end.isFreePoint() ? std::ptrdiff_t(-1) : std::distance<const WayPoint*>(wayPoints.data(), &end);
   if(endId<0 || size_t(endId)>=wpCount) {
     if(!end.isConnected()) {
       // free-point

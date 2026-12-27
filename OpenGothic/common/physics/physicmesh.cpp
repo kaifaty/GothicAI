@@ -1,4 +1,5 @@
 #include "physicmesh.h"
+#include "physics/dynamicworld.h"
 #include "loadprobe.h"
 
 #include "graphics/mesh/attachbinder.h"

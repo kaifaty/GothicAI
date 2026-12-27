@@ -41,7 +41,7 @@ class ObjVisual : public StreamedVisual {
     // MeshObjects::Mesh::setTextureOwner of its view: how far it may move before a call can change its demand
     float setTextureOwner(const Tempest::Vec3& position, bool spatial);
     // Preload the cached cut surfaces and their draw instances before impacts.
-    void setupFracture(World& world, DynamicWorld::Item& body);
+    void setupFracture(World& world, DynamicWorldTypes::Item& body);
     bool renderPosition(Tempest::Vec3& out) const;
 
     void setSlotItem(ItemView&& itm, std::string_view slot);

@@ -3,13 +3,16 @@
 // updateNpcPolicies, and detectNpc scratch reuse (zero Gothic II assets, zero GPU/window).
 
 #include "commandline.h"
+#include "game/constants.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"
 #include "resources.h"
 #include "world/animationlod.h"
+#include "world/nearnpcspatial.h"
 #include "world/npcsimtier.h"
 #include "world/objects/npc.h"
+#include "world/simhooks.h"
 #include "world/world.h"
 #include "world/worldobjects.h"
 #include "worldchunks.h"
@@ -20,6 +23,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -32,6 +36,7 @@
 #include <memory>
 #include <new>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
@@ -195,11 +200,13 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 #endif
 
 struct WorldNpcCellsContract final {
-  using NpcCellMap  = WorldObjects::NpcCellMap;
-  using DenseNpcSet = WorldObjects::DenseNpcSet;
+  using NpcCellMap        = WorldObjects::NpcCellMap;
+  using DenseNpcSet       = WorldObjects::DenseNpcSet;
+  using NearestQueryProbe = WorldObjects::NearestQueryProbe;
+  using NpcNearIterGuard  = WorldObjects::NpcNearIterGuard;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const NpcCellMap&  npcCells(const WorldObjects& wo) noexcept { return wo.npcCells; }
   static const std::vector<uint32_t>& deferredNpcCells(const WorldObjects& wo) noexcept { return wo.deferredNpcCells; }
@@ -219,6 +226,20 @@ struct WorldNpcCellsContract final {
   static const std::vector<Npc*>& detectNpcHitsScratch(const WorldObjects& wo) noexcept { return wo.detectNpcHitsScratch; }
   static const std::vector<std::unique_ptr<Npc>>& npcArr(const WorldObjects& wo) noexcept { return wo.npcArr; }
   static bool npcCellsDirty(const WorldObjects& wo) noexcept { return wo.npcCellsDirty; }
+  static const NearNpcSpatial& nearNpcSpatial(const WorldObjects& wo) noexcept { return wo.nearNpcSpatial(); }
+  static bool nearSpatialDirty(const WorldObjects& wo) noexcept { return wo.nearSpatialDirty; }
+  static bool hasDeadNpcs(const WorldObjects& wo) noexcept { return wo.hasDeadNpcs(); }
+  static bool isPendingNpcNearErase(const WorldObjects& wo, const Npc* p) noexcept {
+    return wo.isPendingNpcNearErase(p);
+    }
+  static const std::vector<Npc*>& npcNearPendingErase(const WorldObjects& wo) noexcept {
+    return wo.npcNearPendingErase;
+    }
+  static void setNearestQueryProbe(const WorldObjects& wo, NearestQueryProbe* probe) noexcept {
+    wo.nearestQueryProbe = probe;
+    }
+  static void syncDeadNpc(WorldObjects& wo, Npc& npc) { wo.syncDeadNpc(npc); }
+  static void tick(WorldObjects& wo, uint64_t dt, uint64_t dtPlayer) { wo.tick(dt, dtPlayer); }
 
   static void refreshNpcCells(WorldObjects& wo) { wo.refreshNpcCells(); }
   static void refreshSocietyDispatch(WorldObjects& wo) { wo.refreshSocietyDispatch(); }
@@ -248,6 +269,11 @@ struct WorldNpcCellsContract final {
   static uint32_t npcNearMemberSlot(const Npc& n) noexcept { return n.npcNearMemberSlot; }
   static uint32_t societyDispatchIndex(const Npc& n) noexcept { return n.societyDispatchIndex; }
   static bool     cellDeferred(const Npc& n) noexcept { return n.cellDeferred; }
+  static Npc*     updateNearestEnemy(Npc& n) { return n.updateNearestEnemy(); }
+  static Npc*     updateNearestBody(Npc& n) { return n.updateNearestBody(); }
+  static Npc*     nearestEnemyPtr(const Npc& n) noexcept { return n.nearestEnemy; }
+  static void     setNearestEnemyPtr(Npc& n, Npc* target) noexcept { n.nearestEnemy = target; }
+  static void     setPerceptionNextTime(Npc& n, uint64_t t) noexcept { n.perceptionNextTime = t; }
 
   static void setWaitTime(Npc& n, uint64_t t) noexcept { n.waitTime = t; }
   static void setSimTierOverride(Npc& n, std::optional<NpcSimTier> ov) noexcept {
@@ -1058,6 +1084,935 @@ void testDetectNpcParityReentrancyAndZeroAlloc(Gothic& gothic) {
   }
   }
 
+struct NearestTimingStats final {
+  double medianUs = 0.0;
+  double p95Us    = 0.0;
+  };
+
+NearestTimingStats summarizeNearestUs(std::vector<double> samples) {
+  NearestTimingStats out;
+  if(samples.empty())
+    return out;
+  std::sort(samples.begin(), samples.end());
+  out.medianUs = samples[samples.size() / 2u];
+  const size_t p95Idx = std::min(samples.size() - 1u, (samples.size() * 95u) / 100u);
+  out.p95Us = samples[p95Idx];
+  return out;
+  }
+
+// Verbatim pre-#2706 baseline oracle for Npc::updateNearestEnemy (does not mutate self.nearestEnemy).
+Npc* baselineUpdateNearestEnemy(const WorldObjects& wobj, const Npc& self, uint64_t* visitsOut = nullptr) {
+  if(self.processPolicy() != NpcProcessPolicy::AiNormal)
+    return nullptr;
+
+  Npc*  ret  = nullptr;
+  float dist = std::numeric_limits<float>::max();
+  Npc*  sticky = WorldNpcCellsContract::nearestEnemyPtr(self);
+  if(sticky != nullptr &&
+     (!sticky->isDown() && self.canSenseNpc(*sticky, true) != SensesBit::SENSE_NONE)) {
+    ret  = sticky;
+    dist = self.qDistTo(*ret);
+    }
+
+  const float senseRange   = float(self.sensesRange());
+  const float senseRangeSq = senseRange * senseRange;
+  const auto  selfPos      = self.position();
+  for(Npc* ptr : wobj.npcNearList()) {
+    if(WorldNpcCellsContract::isPendingNpcNearErase(wobj, ptr))
+      continue;
+    if(visitsOut != nullptr)
+      ++(*visitsOut);
+    Npc& n = *ptr;
+    if(&n == &self)
+      continue;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx * dx + dz * dz > senseRangeSq)
+      continue;
+    const float d = self.qDistTo(n);
+    if(d < dist && !n.isDown() && self.isEnemy(n) &&
+       self.canSenseNpc(n, true) != SensesBit::SENSE_NONE) {
+      ret  = &n;
+      dist = d;
+      }
+    }
+  return ret;
+  }
+
+// Verbatim pre-#2706 baseline oracle for Npc::updateNearestBody.
+Npc* baselineUpdateNearestBody(const WorldObjects& wobj, const Npc& self, uint64_t* visitsOut = nullptr) {
+  if(self.processPolicy() != NpcProcessPolicy::AiNormal)
+    return nullptr;
+
+  Npc*        ret          = nullptr;
+  float       dist         = std::numeric_limits<float>::max();
+  const float senseRange   = float(self.sensesRange());
+  const float senseRangeSq = senseRange * senseRange;
+  const auto  selfPos      = self.position();
+  for(Npc* ptr : wobj.npcNearList()) {
+    if(WorldNpcCellsContract::isPendingNpcNearErase(wobj, ptr))
+      continue;
+    if(visitsOut != nullptr)
+      ++(*visitsOut);
+    Npc& n = *ptr;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx * dx + dz * dz > senseRangeSq)
+      continue;
+    const float d = self.qDistTo(n);
+    if(d < dist && n.isDead() &&
+       self.canSenseNpc(n, true) != SensesBit::SENSE_NONE) {
+      ret  = &n;
+      dist = d;
+      }
+    }
+  return ret;
+  }
+
+struct ScopedNearestProbeGuard final {
+  const WorldObjects&             wobj;
+  WorldNpcCellsContract::NearestQueryProbe probe{};
+
+  explicit ScopedNearestProbeGuard(const WorldObjects& wo) noexcept : wobj(wo) {
+    WorldNpcCellsContract::setNearestQueryProbe(wobj, &probe);
+    }
+  ~ScopedNearestProbeGuard() noexcept {
+    WorldNpcCellsContract::setNearestQueryProbe(wobj, nullptr);
+    }
+  ScopedNearestProbeGuard(const ScopedNearestProbeGuard&)            = delete;
+  ScopedNearestProbeGuard& operator=(const ScopedNearestProbeGuard&) = delete;
+  };
+
+struct ScopedNavDemosGuard final {
+  SimHooks::NavDemosCallbacks prev;
+  explicit ScopedNavDemosGuard(const SimHooks::NavDemosCallbacks& next) noexcept
+    : prev(SimHooks::navDemos()) {
+    SimHooks::setNavDemos(next);
+    }
+  ~ScopedNavDemosGuard() noexcept {
+    SimHooks::setNavDemos(prev);
+    }
+  ScopedNavDemosGuard(const ScopedNavDemosGuard&)            = delete;
+  ScopedNavDemosGuard& operator=(const ScopedNavDemosGuard&) = delete;
+  };
+
+const Npc* g_keptNearTargetA = nullptr;
+const Npc* g_keptNearTargetB = nullptr;
+
+// 5. Issue #2706: Npc::updateNearestEnemy & Npc::updateNearestBody bit-identical parity vs
+//    baseline npcNearList() scan, candidate-visit scaling, 0-alloc steady state & paired A/B/B/A speedup.
+void testNearestEnemyAndBodyParityAndScaling(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  CHECK(session->world() != nullptr && session->player() != nullptr);
+  auto* world = session->world();
+  auto* hero  = session->player();
+  if(world == nullptr || hero == nullptr)
+    return;
+
+  auto& wobj = WorldNpcCellsContract::wobj(*world);
+  configureHeadlessCamera(*session, Tempest::Vec3{0.f, 200.f, 0.f});
+  hero->setPosition(Tempest::Vec3{0.f, 50.f, 0.f});
+  hero->updateTransform();
+
+  const ScriptFn fnDead        = world->rules().findFunction("ZS_Dead");
+  const ScriptFn fnUnconscious = world->rules().findFunction("ZS_Unconscious");
+  const ScriptFn fnAssessEnemy = world->rules().findFunction("B_MM_ASSESSENEMY");
+  const ScriptFn fnAssessBody  = world->rules().findFunction("B_MM_ASSESSBODY");
+  CHECK(fnDead.isValid());
+  CHECK(fnUnconscious.isValid());
+  CHECK(fnAssessEnemy.isValid());
+  CHECK(fnAssessBody.isValid());
+
+  auto killNpc = [&](Npc& n) {
+    n.changeAttribute(ATR_HITPOINTS, -n.attribute(ATR_HITPOINTS), false);
+    CHECK(n.isDead());
+    };
+
+  // Spawn 620 AiNormal NPCs inside NpcNearPolicyRadius (< 3000 cm) and 30 AiFar/AiFar2 rim NPCs (> 3000 cm).
+  constexpr size_t kNearCount = 620;
+  constexpr size_t kRimCount  = 30;
+  std::vector<Npc*> nearNpcs;
+  std::vector<Npc*> rimNpcs;
+  nearNpcs.reserve(kNearCount);
+  rimNpcs.reserve(kRimCount);
+
+  std::mt19937_64 rng(0x2706BEEFCAFEULL);
+  auto randFloat = [&](float lo, float hi) -> float {
+    const double u = double(rng() & 0xFFFFFFFFull) / double(0x100000000ull);
+    return lo + float(u) * (hi - lo);
+    };
+
+  for(size_t i = 0; i < kNearCount; ++i) {
+    const float angle = randFloat(0.f, 6.2831853f);
+    const float rad   = std::sqrt(randFloat(0.f, 1.f)) * 2700.f;
+    const float x     = rad * std::cos(angle);
+    const float z     = rad * std::sin(angle);
+    Npc* n = world->addNpc(hero->instanceSymbol(), Tempest::Vec3{x, 50.f, z});
+    CHECK(n != nullptr);
+    if(n != nullptr)
+      nearNpcs.push_back(n);
+    }
+  for(size_t i = 0; i < kRimCount; ++i) {
+    const float angle = (float(i) / float(kRimCount)) * 6.2831853f;
+    const float rad   = (i & 1u) ? 3050.f : 6300.f; // AiFar just outside 3000 rim, and AiFar2 > 6000
+    Npc* n = world->addNpc(hero->instanceSymbol(),
+                           Tempest::Vec3{rad * std::cos(angle), 50.f, rad * std::sin(angle)});
+    CHECK(n != nullptr);
+    if(n != nullptr)
+      rimNpcs.push_back(n);
+    }
+  CHECK(nearNpcs.size() == kNearCount);
+  CHECK(rimNpcs.size() == kRimCount);
+  if(nearNpcs.size() != kNearCount || rimNpcs.size() != kRimCount)
+    return;
+
+  // Initialize landscape/physics once while all NPCs are neutral.
+  session->tick(16);
+  WorldNpcCellsContract::refreshNpcCells(wobj);
+  WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+
+  // Configure mixed guilds (human vs monster GIL_WOLF), attitudes to player, senses, and senses_range.
+  const int32_t senseRanges[] = {0, -400, 350, 700, 1200, 2000, 4500, 120000};
+  for(size_t i = 0; i < nearNpcs.size(); ++i) {
+    Npc& n = *nearNpcs[i];
+    if((i % 7u) == 0u)
+      n.mutableHandle().guild = int32_t(GIL_WOLF); // hostile to humans & player
+    else if((i % 11u) == 0u)
+      n.setAttitude(ATT_HOSTILE); // human hostile to player
+    n.setSensesRange(senseRanges[i % (sizeof(senseRanges) / sizeof(senseRanges[0]))]);
+    if((i % 13u) == 0u)
+      n.setSenses(int32_t(SensesBit::SENSE_SEE)); // ray-tested only
+    else if((i % 17u) == 0u)
+      n.setSenses(0); // blind/deaf/nosmell
+    }
+  for(size_t i = 0; i < rimNpcs.size(); ++i) {
+    Npc& r = *rimNpcs[i];
+    r.mutableHandle().guild = int32_t(GIL_WOLF); // hostile rim monster just outside 3000 cm
+    r.setSensesRange(2000);
+    if(i < 4u)
+      killNpc(r); // dead rim NPC outside npcNear
+    }
+
+  // Zero dead bodies in npcNear (only AiFar rim dead bodies exist!): bodyCandidateVisits must be 0.
+  {
+    CHECK(WorldNpcCellsContract::hasDeadNpcs(wobj));
+    ScopedNearestProbeGuard probeGuard(wobj);
+    CHECK(WorldNpcCellsContract::nearNpcSpatial(wobj).deadEntries.empty());
+    for(Npc* n : nearNpcs) {
+      Npc* expectedBody = baselineUpdateNearestBody(wobj, *n);
+      Npc* actualBody   = WorldNpcCellsContract::updateNearestBody(*n);
+      CHECK(actualBody == expectedBody);
+      CHECK(actualBody == nullptr);
+      }
+    CHECK(probeGuard.probe.bodyCalls == nearNpcs.size());
+    CHECK(probeGuard.probe.bodyCandidateVisits == 0);
+    CHECK(probeGuard.probe.bodyNpcDerefs == 0);
+  }
+
+  // Living unconscious NPCs (isUnconscious && !isDead) must be skipped by both updateNearestEnemy and updateNearestBody.
+  for(size_t idx : {size_t(5), size_t(14), size_t(28), size_t(35)}) {
+    CHECK(nearNpcs[idx]->startState(fnUnconscious, ""));
+    CHECK(nearNpcs[idx]->isUnconscious());
+    CHECK(nearNpcs[idx]->isDown());
+    CHECK(!nearNpcs[idx]->isDead());
+    }
+
+  // Few dead bodies in npcNear (4 dead bodies: monster + humans, scattered).
+  for(size_t idx : {size_t(3), size_t(77), size_t(210), size_t(490)})
+    killNpc(*nearNpcs[idx]);
+
+  auto verifyFullParity = [&](const char* /*label*/, bool checkPolicyGate) {
+    for(const auto& up : WorldNpcCellsContract::npcArr(wobj)) {
+      Npc& n = *up;
+      if(checkPolicyGate && n.processPolicy() != NpcProcessPolicy::AiNormal) {
+        Npc* sentinel = nearNpcs[1];
+        WorldNpcCellsContract::setNearestEnemyPtr(n, sentinel);
+        CHECK(WorldNpcCellsContract::updateNearestEnemy(n) == nullptr);
+        CHECK(WorldNpcCellsContract::nearestEnemyPtr(n) == sentinel); // not cleared on non-AiNormal early exit
+        CHECK(WorldNpcCellsContract::updateNearestBody(n) == nullptr);
+        WorldNpcCellsContract::setNearestEnemyPtr(n, nullptr);
+        continue;
+        }
+      Npc* expectedEnemy = baselineUpdateNearestEnemy(wobj, n);
+      Npc* actualEnemy   = WorldNpcCellsContract::updateNearestEnemy(n);
+      CHECK(actualEnemy == expectedEnemy);
+      CHECK(WorldNpcCellsContract::nearestEnemyPtr(n) == expectedEnemy);
+
+      Npc* expectedBody = baselineUpdateNearestBody(wobj, n);
+      Npc* actualBody   = WorldNpcCellsContract::updateNearestBody(n);
+      CHECK(actualBody == expectedBody);
+      }
+    };
+
+  verifyFullParity("initial_mixed_4dead", true);
+
+  // Randomized multi-step parity: positions, senses_range, sticky nearestEnemy, mid-sweep mutations.
+  for(int round = 0; round < 4; ++round) {
+    for(size_t i = 0; i < nearNpcs.size(); ++i) {
+      if((i % 5u) == 0u && !nearNpcs[i]->isDead()) {
+        const float angle = randFloat(0.f, 6.2831853f);
+        const float rad   = std::sqrt(randFloat(0.f, 1.f)) * 2700.f;
+        const float y     = 50.f + randFloat(-60.f, 60.f);
+        nearNpcs[i]->setPosition(Tempest::Vec3{rad * std::cos(angle), y, rad * std::sin(angle)});
+        nearNpcs[i]->updateTransform();
+        }
+      if((i % 9u) == 0u)
+        nearNpcs[i]->setSensesRange(senseRanges[(size_t(round) + i) % (sizeof(senseRanges) / sizeof(senseRanges[0]))]);
+      }
+    WorldNpcCellsContract::refreshNpcCells(wobj);
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+
+    // Pre-seed sticky nearestEnemy on half of the crowd (including dead/unconscious/out-of-range/valid).
+    for(size_t i = 0; i < nearNpcs.size(); ++i) {
+      if((i % 2u) == 0u)
+        WorldNpcCellsContract::setNearestEnemyPtr(*nearNpcs[i], nearNpcs[(i * 7u + 7u) % nearNpcs.size()]);
+      else
+        WorldNpcCellsContract::setNearestEnemyPtr(*nearNpcs[i], nullptr);
+      }
+    verifyFullParity("randomized_round", false);
+    }
+
+  // Exact equal-distance ties (coincident and symmetric across 4 cells) + zero/negative senses_range + sticky tie wins.
+  {
+    Npc* probeSelf = nearNpcs[100];
+    Npc* foeA      = nearNpcs[7];   // smaller nearIdx
+    Npc* foeB      = nearNpcs[140]; // middle nearIdx
+    Npc* foeC      = nearNpcs[350]; // larger nearIdx
+    Npc* bodyA     = nearNpcs[3];
+    Npc* bodyB     = nearNpcs[210];
+    CHECK(foeA != nullptr && foeB != nullptr && foeC != nullptr);
+    foeA->mutableHandle().guild = int32_t(GIL_WOLF);
+    foeB->mutableHandle().guild = int32_t(GIL_WOLF);
+    foeC->mutableHandle().guild = int32_t(GIL_WOLF);
+    probeSelf->mutableHandle().guild = int32_t(GIL_NONE);
+    probeSelf->setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR | SensesBit::SENSE_SMELL));
+    WorldNpcCellsContract::setNearestEnemyPtr(*probeSelf, nullptr);
+
+    // Clear any random crowd neighbors within 500 cm of (512, 50, 512) so tie-breaking is deterministic.
+    for(Npc* n : nearNpcs) {
+      if(n == probeSelf || n == foeA || n == foeB || n == foeC || n == bodyA || n == bodyB)
+        continue;
+      const auto dp = n->position() - Tempest::Vec3{512.f, 50.f, 512.f};
+      if(dp.x * dp.x + dp.z * dp.z < 500.f * 500.f) {
+        n->setPosition(Tempest::Vec3{-2000.f, 50.f, -2000.f});
+        n->updateTransform();
+        }
+      }
+
+    // Place probeSelf right on a 512 cm cell boundary (512, 50, 512) and test coincident zero senses_range.
+    probeSelf->setPosition(Tempest::Vec3{512.f, 50.f, 512.f});
+    probeSelf->updateTransform();
+    foeA->setPosition(Tempest::Vec3{512.f, 50.f, 512.f});
+    foeA->updateTransform();
+    foeB->setPosition(Tempest::Vec3{512.f, 50.f, 512.f});
+    foeB->updateTransform();
+    foeC->setPosition(Tempest::Vec3{512.f, 50.f, 512.f});
+    foeC->updateTransform();
+    probeSelf->setSensesRange(0);
+    WorldNpcCellsContract::refreshNpcCells(wobj);
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+
+    Npc* expZero = baselineUpdateNearestEnemy(wobj, *probeSelf);
+    Npc* actZero = WorldNpcCellsContract::updateNearestEnemy(*probeSelf);
+    CHECK(actZero == expZero && actZero == foeA);
+
+    // Symmetric (+/-100, 0, +/-100) across 4 different 512-cm cells around (512, 50, 512): smallest nearIdx must win.
+    probeSelf->setSensesRange(400);
+    WorldNpcCellsContract::setNearestEnemyPtr(*probeSelf, nullptr);
+    foeC->setPosition(Tempest::Vec3{412.f, 50.f, 412.f}); // cell (0,0) - visited first in (cx,cz) loop!
+    foeC->updateTransform();
+    foeB->setPosition(Tempest::Vec3{612.f, 50.f, 412.f}); // cell (1,0)
+    foeB->updateTransform();
+    foeA->setPosition(Tempest::Vec3{612.f, 50.f, 612.f}); // cell (1,1) - visited last in (cx,cz) loop, smallest nearIdx!
+    foeA->updateTransform();
+    Npc* expSym = baselineUpdateNearestEnemy(wobj, *probeSelf);
+    Npc* actSym = WorldNpcCellsContract::updateNearestEnemy(*probeSelf);
+    CHECK(actSym == expSym && actSym == foeA);
+
+    // Sticky tie-break: set sticky nearestEnemy to foeC (largest nearIdx, equal distance) -> sticky must win!
+    WorldNpcCellsContract::setNearestEnemyPtr(*probeSelf, foeC);
+    Npc* expStickyTie = baselineUpdateNearestEnemy(wobj, *probeSelf);
+    Npc* actStickyTie = WorldNpcCellsContract::updateNearestEnemy(*probeSelf);
+    CHECK(actStickyTie == expStickyTie && actStickyTie == foeC);
+
+    // Body symmetric tie-break across 4 cells.
+    bodyB->setPosition(Tempest::Vec3{412.f, 50.f, 412.f});
+    bodyB->updateTransform();
+    bodyA->setPosition(Tempest::Vec3{612.f, 50.f, 612.f});
+    bodyA->updateTransform();
+    Npc* expBodySym = baselineUpdateNearestBody(wobj, *probeSelf);
+    Npc* actBodySym = WorldNpcCellsContract::updateNearestBody(*probeSelf);
+    CHECK(actBodySym == expBodySym && actBodySym == bodyA);
+
+    // Negative senses_range (-400 => sq = 160000) matches symmetric foes at distance sqrt(100^2+100^2)=141.4.
+    probeSelf->setSensesRange(-400);
+    WorldNpcCellsContract::setNearestEnemyPtr(*probeSelf, nullptr);
+    CHECK(WorldNpcCellsContract::updateNearestEnemy(*probeSelf) == baselineUpdateNearestEnemy(wobj, *probeSelf));
+    CHECK(WorldNpcCellsContract::updateNearestBody(*probeSelf) == baselineUpdateNearestBody(wobj, *probeSelf));
+  }
+
+  // Mid-sweep mutation invalidation (setPosition, kill, clearState without calling updateNpcPolicies in between).
+  {
+    Npc* obs  = nearNpcs[101];
+    Npc* foe  = nearNpcs[21];
+    Npc* body = nearNpcs[77];
+    obs->mutableHandle().guild = int32_t(GIL_NONE);
+    obs->setSensesRange(1000);
+    obs->setSenses(int32_t(SensesBit::SENSE_SEE | SensesBit::SENSE_HEAR | SensesBit::SENSE_SMELL));
+    obs->setPosition(Tempest::Vec3{1000.f, 50.f, 1000.f});
+    obs->updateTransform();
+    foe->mutableHandle().guild = int32_t(GIL_WOLF);
+    foe->setPosition(Tempest::Vec3{1200.f, 50.f, 1000.f});
+    foe->updateTransform();
+    body->setPosition(Tempest::Vec3{1150.f, 50.f, 1000.f});
+    body->updateTransform();
+    // Clear any random crowd neighbors within 250 cm of (1000, 50, 1000) for deterministic mid-sweep checks.
+    Npc* freshVictim = nearNpcs[102];
+    for(Npc* n : nearNpcs) {
+      if(n == obs || n == foe || n == body || n == freshVictim)
+        continue;
+      const auto dp = n->position() - Tempest::Vec3{1000.f, 50.f, 1000.f};
+      if(dp.x * dp.x + dp.z * dp.z < 250.f * 250.f) {
+        n->setPosition(Tempest::Vec3{-2100.f, 50.f, -2100.f});
+        n->updateTransform();
+        }
+      }
+    WorldNpcCellsContract::refreshNpcCells(wobj);
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+
+    // Build spatial cache once.
+    WorldNpcCellsContract::setNearestEnemyPtr(*obs, nullptr);
+    CHECK(WorldNpcCellsContract::updateNearestEnemy(*obs) == baselineUpdateNearestEnemy(wobj, *obs));
+    CHECK(WorldNpcCellsContract::updateNearestBody(*obs) == baselineUpdateNearestBody(wobj, *obs));
+    CHECK(!WorldNpcCellsContract::nearSpatialDirty(wobj));
+
+    // Move foe closer via setPosition -> must mark nearSpatialDirty and match baseline on immediate query.
+    foe->setPosition(Tempest::Vec3{1020.f, 50.f, 1000.f});
+    foe->updateTransform();
+    CHECK(WorldNpcCellsContract::nearSpatialDirty(wobj));
+    WorldNpcCellsContract::setNearestEnemyPtr(*obs, nullptr);
+    CHECK(WorldNpcCellsContract::updateNearestEnemy(*obs) == baselineUpdateNearestEnemy(wobj, *obs));
+
+    // Kill an NPC mid-sweep -> must mark nearSpatialDirty / update deadEntries.
+    freshVictim->setPosition(Tempest::Vec3{1010.f, 50.f, 1000.f});
+    freshVictim->updateTransform();
+    killNpc(*freshVictim);
+    CHECK(WorldNpcCellsContract::nearSpatialDirty(wobj));
+    CHECK(WorldNpcCellsContract::updateNearestBody(*obs) == baselineUpdateNearestBody(wobj, *obs));
+    CHECK(WorldNpcCellsContract::updateNearestBody(*obs) == freshVictim);
+
+    // Revive freshVictim mid-sweep via clearState(true) -> must invalidate and revert to previous body.
+    freshVictim->clearState(true);
+    CHECK(!freshVictim->isDead());
+    CHECK(WorldNpcCellsContract::nearSpatialDirty(wobj));
+    CHECK(WorldNpcCellsContract::updateNearestBody(*obs) == baselineUpdateNearestBody(wobj, *obs));
+  }
+
+  // keepsNearPolicy + non-npcNear rim boundary + extreme coordinate (> CoordLimit = 1e7f) fallback parity.
+  {
+    Npc* keptFoe  = rimNpcs[10];
+    Npc* keptBody = rimNpcs[11];
+    Npc* rimPlain = rimNpcs[12];
+    keptFoe->clearState(true);
+    keptFoe->mutableHandle().guild = int32_t(GIL_WOLF);
+    keptFoe->setPosition(Tempest::Vec3{3060.f, 50.f, 0.f}); // kept in npcNear outside 3000 rim
+    keptFoe->updateTransform();
+
+    killNpc(*keptBody);
+    keptBody->setPosition(Tempest::Vec3{3070.f, 50.f, 0.f}); // kept in npcNear outside 3000 rim
+    keptBody->updateTransform();
+
+    rimPlain->clearState(true);
+    rimPlain->mutableHandle().guild = int32_t(GIL_WOLF);
+    rimPlain->setPosition(Tempest::Vec3{3040.f, 50.f, 0.f}); // closer to observer, but NOT in npcNear!
+    rimPlain->updateTransform();
+
+    Npc* observer = nearNpcs[103];
+    observer->mutableHandle().guild = int32_t(GIL_NONE);
+    observer->setSensesRange(2500);
+    observer->setPosition(Tempest::Vec3{2950.f, 50.f, 0.f}); // inside 3000 rim, >=250 cm from crowd
+    observer->updateTransform();
+
+    g_keptNearTargetA = keptFoe;
+    g_keptNearTargetB = keptBody;
+    SimHooks::NavDemosCallbacks hookCb = SimHooks::navDemos();
+    hookCb.hasFullSimulationActors = []() -> bool { return true; };
+    hookCb.fullSimulation          = [](const Npc& n) -> bool {
+      return &n == g_keptNearTargetA || &n == g_keptNearTargetB;
+      };
+    {
+      ScopedNavDemosGuard navGuard(hookCb);
+      WorldNpcCellsContract::refreshNpcCells(wobj);
+      WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+
+      WorldNpcCellsContract::setNearestEnemyPtr(*observer, nullptr);
+      Npc* expEnem = baselineUpdateNearestEnemy(wobj, *observer);
+      Npc* actEnem = WorldNpcCellsContract::updateNearestEnemy(*observer);
+      CHECK(actEnem == expEnem && actEnem == keptFoe);
+      CHECK(actEnem != rimPlain); // AiFar non-npcNear excluded even though closer
+
+      Npc* expBod = baselineUpdateNearestBody(wobj, *observer);
+      Npc* actBod = WorldNpcCellsContract::updateNearestBody(*observer);
+      CHECK(actBod == expBod && actBod == keptBody);
+
+      // Extreme coordinate (> CoordLimit = 1e7f) on keptFoe triggers safe linear fallback without UB.
+      keptFoe->setPosition(Tempest::Vec3{1.5e7f, 50.f, 1.5e7f});
+      keptFoe->updateTransform();
+      WorldNpcCellsContract::refreshNpcCells(wobj);
+      WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+      CHECK(!WorldNpcCellsContract::nearNpcSpatial(wobj).useGrid);
+      WorldNpcCellsContract::setNearestEnemyPtr(*observer, nullptr);
+      CHECK(WorldNpcCellsContract::updateNearestEnemy(*observer) == baselineUpdateNearestEnemy(wobj, *observer));
+      CHECK(WorldNpcCellsContract::updateNearestBody(*observer) == baselineUpdateNearestBody(wobj, *observer));
+    }
+    g_keptNearTargetA = nullptr;
+    g_keptNearTargetB = nullptr;
+    keptFoe->setPosition(Tempest::Vec3{3500.f, 50.f, 0.f});
+    keptFoe->updateTransform();
+    keptBody->setPosition(Tempest::Vec3{3600.f, 50.f, 0.f});
+    keptBody->updateTransform();
+    WorldNpcCellsContract::refreshNpcCells(wobj);
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+  }
+
+  // takeNpc during active NpcNearIterGuard (UAF safety on NearNpcSpatial::rebuild).
+  {
+    Npc* victim = nearNpcs.back();
+    nearNpcs.pop_back();
+    for(const auto& up : WorldNpcCellsContract::npcArr(wobj)) {
+      if(WorldNpcCellsContract::nearestEnemyPtr(*up) == victim)
+        WorldNpcCellsContract::setNearestEnemyPtr(*up, nullptr);
+      }
+    {
+      WorldNpcCellsContract::NpcNearIterGuard iterGuard(wobj);
+      auto taken = wobj.takeNpc(victim);
+      CHECK(taken != nullptr);
+      taken.reset(); // destroyed while pointer still resides in npcNear & npcNearPendingErase!
+      CHECK(!WorldNpcCellsContract::npcNearPendingErase(wobj).empty());
+      CHECK(WorldNpcCellsContract::nearSpatialDirty(wobj));
+
+      for(size_t i = 0; i < 32u && i < nearNpcs.size(); ++i) {
+        Npc& n = *nearNpcs[i];
+        WorldNpcCellsContract::setNearestEnemyPtr(n, nullptr);
+        CHECK(WorldNpcCellsContract::updateNearestEnemy(n) == baselineUpdateNearestEnemy(wobj, n));
+        CHECK(WorldNpcCellsContract::updateNearestBody(n) == baselineUpdateNearestBody(wobj, n));
+        }
+    }
+    CHECK(WorldNpcCellsContract::npcNearPendingErase(wobj).empty());
+    verifyFullParity("post_iter_guard_flush", false);
+  }
+
+  // Many dead bodies (> DeadLinearLimit = 32) parity & local-density pruning.
+  {
+    size_t deadInNear = 0;
+    for(Npc* n : nearNpcs)
+      if(n->isDead())
+        ++deadInNear;
+    for(size_t i = 0; i < nearNpcs.size() && deadInNear < 64u; ++i) {
+      if(!nearNpcs[i]->isDead()) {
+        killNpc(*nearNpcs[i]);
+        ++deadInNear;
+        }
+      }
+    CHECK(deadInNear >= 64u);
+    WorldNpcCellsContract::refreshNpcCells(wobj);
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
+    for(Npc* n : nearNpcs)
+      WorldNpcCellsContract::setNearestEnemyPtr(*n, nullptr);
+    verifyFullParity("many_dead_64", false);
+  }
+
+  // Zero-allocation steady state via ScopedAllocCounter (both cached query sweep and warmed dirty rebuild).
+  {
+    for(Npc* n : nearNpcs) {
+      n->setSensesRange(500);
+      WorldNpcCellsContract::setNearestEnemyPtr(*n, nullptr);
+      }
+    // Warm up spatial buffers and one dirty rebuild.
+    (void)WorldNpcCellsContract::nearNpcSpatial(wobj);
+    nearNpcs[10]->setPosition(nearNpcs[10]->position() + Tempest::Vec3{10.f, 0.f, 0.f});
+    nearNpcs[10]->updateTransform();
+    (void)WorldNpcCellsContract::nearNpcSpatial(wobj);
+
+    uint64_t steadyAllocs = 0, steadyBytes = 0;
+    {
+      ScopedAllocCounter c(steadyAllocs, steadyBytes);
+      for(Npc* n : nearNpcs) {
+        (void)WorldNpcCellsContract::updateNearestEnemy(*n);
+        (void)WorldNpcCellsContract::updateNearestBody(*n);
+        }
+    }
+    if(kCanCountAllocs)
+      CHECK(steadyAllocs == 0 && steadyBytes == 0);
+
+    // Dirty rebuild after position change with unchanged npcNear size must also reuse capacities (0 allocs).
+    nearNpcs[10]->setPosition(nearNpcs[10]->position() - Tempest::Vec3{10.f, 0.f, 0.f});
+    nearNpcs[10]->updateTransform();
+    uint64_t rebuildAllocs = 0, rebuildBytes = 0;
+    {
+      ScopedAllocCounter c(rebuildAllocs, rebuildBytes);
+      for(Npc* n : nearNpcs) {
+        (void)WorldNpcCellsContract::updateNearestEnemy(*n);
+        (void)WorldNpcCellsContract::updateNearestBody(*n);
+        }
+    }
+    if(kCanCountAllocs)
+      CHECK(rebuildAllocs == 0 && rebuildBytes == 0);
+  }
+
+  // Candidate-visit scaling proof at constant local density (120 cm spacing, senses_range=450, N=200, 600, 1200).
+  {
+    double avgEnemyVisits200  = 0.0;
+    double avgEnemyVisits600  = 0.0;
+    double avgEnemyVisits1200 = 0.0;
+
+    for(size_t nTotal : {size_t(200), size_t(600), size_t(1200)}) {
+      auto scaleSess = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+      auto* sw       = scaleSess->world();
+      auto* sh       = scaleSess->player();
+      CHECK(sw != nullptr && sh != nullptr);
+      if(sw == nullptr || sh == nullptr)
+        continue;
+      auto& swo = WorldNpcCellsContract::wobj(*sw);
+      configureHeadlessCamera(*scaleSess, Tempest::Vec3{0.f, 200.f, 0.f});
+      sh->setPosition(Tempest::Vec3{0.f, 50.f, 0.f});
+      sh->updateTransform();
+
+      const size_t side = static_cast<size_t>(std::ceil(std::sqrt(double(nTotal))));
+      const float  half = float(side - 1u) * 60.f;
+      std::vector<Npc*> crowd;
+      crowd.reserve(nTotal);
+      for(size_t i = 0; i < nTotal; ++i) {
+        const float gx = float(i % side) * 120.f - half;
+        const float gz = float(i / side) * 120.f - half;
+        Npc* n = sw->addNpc(sh->instanceSymbol(), Tempest::Vec3{gx, 50.f, gz});
+        CHECK(n != nullptr);
+        if(n != nullptr)
+          crowd.push_back(n);
+        }
+      scaleSess->tick(16);
+      WorldNpcCellsContract::refreshNpcCells(swo);
+      WorldNpcCellsContract::updateNpcPolicies(swo, sh, sh->position());
+      CHECK(swo.npcNearList().size() == nTotal + 1u); // all NPCs + hero within 3000 cm
+
+      for(size_t i = 0; i < crowd.size(); ++i) {
+        crowd[i]->setSensesRange(450);
+        if((i % 10u) == 0u)
+          crowd[i]->mutableHandle().guild = int32_t(GIL_WOLF);
+        }
+      for(size_t i = 0; i < 4u && i < crowd.size(); ++i)
+        killNpc(*crowd[i * 37u % crowd.size()]);
+
+      (void)WorldNpcCellsContract::nearNpcSpatial(swo); // warmup build outside probe
+      ScopedNearestProbeGuard probeGuard(swo);
+      for(Npc* n : crowd) {
+        if(n->isDead())
+          continue;
+        (void)WorldNpcCellsContract::updateNearestEnemy(*n);
+        (void)WorldNpcCellsContract::updateNearestBody(*n);
+        }
+      const double avgEnemy = probeGuard.probe.enemyCalls > 0
+          ? double(probeGuard.probe.enemyCandidateVisits) / double(probeGuard.probe.enemyCalls)
+          : 0.0;
+      const double avgBody  = probeGuard.probe.bodyCalls > 0
+          ? double(probeGuard.probe.bodyCandidateVisits) / double(probeGuard.probe.bodyCalls)
+          : 0.0;
+      CHECK(probeGuard.probe.spatialBuilds == 0);
+      CHECK(probeGuard.probe.bodyCandidateVisits <= probeGuard.probe.bodyCalls * 4u);
+      CHECK(avgEnemy < double(nTotal) * 0.9);
+      if(nTotal == 200) avgEnemyVisits200   = avgEnemy;
+      if(nTotal == 600) avgEnemyVisits600   = avgEnemy;
+      if(nTotal == 1200) avgEnemyVisits1200 = avgEnemy;
+      std::printf("PROBE nearest_scaling N=%zu enemy_calls=%llu enemy_visits=%llu avg_enemy_visits=%.1f "
+                  "enemy_derefs=%llu body_calls=%llu body_visits=%llu avg_body_visits=%.1f\n",
+                  nTotal,
+                  static_cast<unsigned long long>(probeGuard.probe.enemyCalls),
+                  static_cast<unsigned long long>(probeGuard.probe.enemyCandidateVisits),
+                  avgEnemy,
+                  static_cast<unsigned long long>(probeGuard.probe.enemyNpcDerefs),
+                  static_cast<unsigned long long>(probeGuard.probe.bodyCalls),
+                  static_cast<unsigned long long>(probeGuard.probe.bodyCandidateVisits),
+                  avgBody);
+      }
+    // Constant local density: 6x larger N (200 -> 1200) keeps per-query enemy visits bounded (< 2.5x of N=200),
+    // rather than scaling linearly with N (6x) or N^2 (36x total).
+    CHECK(avgEnemyVisits1200 <= avgEnemyVisits200 * 2.5 + 1.0);
+    CHECK(avgEnemyVisits600  <= avgEnemyVisits200 * 2.5 + 1.0);
+  }
+
+  // End-to-end Npc::perceptionProcess(*hero) & WorldObjects::tick parity/probe check.
+  {
+    auto tickSess = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* tw      = tickSess->world();
+    auto* th      = tickSess->player();
+    CHECK(tw != nullptr && th != nullptr);
+    if(tw != nullptr && th != nullptr) {
+      auto& two = WorldNpcCellsContract::wobj(*tw);
+      configureHeadlessCamera(*tickSess, Tempest::Vec3{0.f, 200.f, 0.f});
+      th->setPosition(Tempest::Vec3{0.f, 50.f, 0.f});
+      th->updateTransform();
+
+      std::vector<Npc*> actors;
+      for(size_t i = 0; i < 240; ++i) {
+        const float angle = (float(i) / 240.f) * 6.2831853f;
+        const float rad   = 400.f + float(i % 12u) * 180.f;
+        Npc* n = tw->addNpc(th->instanceSymbol(), Tempest::Vec3{rad * std::cos(angle), 50.f, rad * std::sin(angle)});
+        CHECK(n != nullptr);
+        if(n != nullptr)
+          actors.push_back(n);
+        }
+      tickSess->tick(16);
+      for(size_t i = 0; i < actors.size(); ++i) {
+        actors[i]->setSensesRange(600);
+        actors[i]->setPerceptionEnable(PERC_ASSESSENEMY, fnAssessEnemy.ptr);
+        actors[i]->setPerceptionEnable(PERC_ASSESSBODY,  fnAssessBody.ptr);
+        WorldNpcCellsContract::setPerceptionNextTime(*actors[i], 0);
+        if((i % 8u) == 0u)
+          actors[i]->mutableHandle().guild = int32_t(GIL_WOLF);
+        }
+      for(size_t i : {size_t(3), size_t(45), size_t(120)})
+        killNpc(*actors[i]);
+
+      // Non-positional noteNpcCellChange (e.g. group aggro setTarget) must NOT invalidate nearSpatial.
+      (void)WorldNpcCellsContract::nearNpcSpatial(two);
+      CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+      {
+        ScopedNearestProbeGuard aggroProbe(two);
+        Npc*                    aggroTarget = actors[0];
+        for(Npc* a : actors) {
+          if(!a->isDead() && a != aggroTarget)
+            a->setTarget(aggroTarget);
+          }
+        CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+        for(Npc* a : actors) {
+          if(!a->isDead()) {
+            (void)WorldNpcCellsContract::updateNearestEnemy(*a);
+            (void)WorldNpcCellsContract::updateNearestBody(*a);
+            }
+          }
+        CHECK(aggroProbe.probe.spatialBuilds == 0u);
+        for(Npc* a : actors) {
+          if(a->target() != nullptr)
+            a->setTarget(nullptr);
+          }
+        CHECK(!WorldNpcCellsContract::nearSpatialDirty(two));
+      }
+
+      ScopedNearestProbeGuard probeGuard(two);
+      WorldNpcCellsContract::tick(two, 16, 16);
+      CHECK(probeGuard.probe.enemyCalls >= 200u);
+      CHECK(probeGuard.probe.bodyCalls >= 200u);
+      CHECK(probeGuard.probe.spatialBuilds <= 1u);
+      CHECK(probeGuard.probe.enemyCandidateVisits < two.npcNearList().size() * two.npcNearList().size() / 2u);
+      CHECK(probeGuard.probe.bodyCandidateVisits <= probeGuard.probe.bodyCalls * 3u);
+      }
+  }
+
+  // Paired A/B/B/A speedup telemetry on 600+ AiNormal NPCs (updateNearestEnemy & updateNearestBody).
+  {
+    auto benchSess = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+    auto* bw       = benchSess->world();
+    auto* bh       = benchSess->player();
+    CHECK(bw != nullptr && bh != nullptr);
+    if(bw != nullptr && bh != nullptr) {
+      auto& bwo = WorldNpcCellsContract::wobj(*bw);
+      configureHeadlessCamera(*benchSess, Tempest::Vec3{0.f, 200.f, 0.f});
+      bh->setPosition(Tempest::Vec3{0.f, 50.f, 0.f});
+      bh->updateTransform();
+
+      constexpr size_t kBenchN = 625;
+      std::vector<Npc*> crowd;
+      crowd.reserve(kBenchN);
+      for(size_t i = 0; i < kBenchN; ++i) {
+        const float gx = float(i % 25u) * 150.f - 1800.f;
+        const float gz = float(i / 25u) * 150.f - 1800.f;
+        Npc* n = bw->addNpc(bh->instanceSymbol(), Tempest::Vec3{gx, 50.f, gz});
+        CHECK(n != nullptr);
+        if(n != nullptr)
+          crowd.push_back(n);
+        }
+      benchSess->tick(16);
+      WorldNpcCellsContract::refreshNpcCells(bwo);
+      WorldNpcCellsContract::updateNpcPolicies(bwo, bh, bh->position());
+
+      for(size_t i = 0; i < crowd.size(); ++i) {
+        crowd[i]->setSensesRange(600);
+        if((i % 9u) == 0u)
+          crowd[i]->mutableHandle().guild = int32_t(GIL_WOLF);
+        }
+      for(size_t i = 0; i < 4u; ++i)
+        killNpc(*crowd[(i * 137u) % crowd.size()]);
+
+      (void)WorldNpcCellsContract::nearNpcSpatial(bwo);
+
+      constexpr size_t kWarmup = 3;
+      constexpr size_t kRounds = 12;
+      using Clock = std::chrono::steady_clock;
+
+      auto runPairedEnemy = [&]() {
+        std::vector<double> baseUs, optUs;
+        baseUs.reserve(kRounds);
+        optUs.reserve(kRounds);
+        uint64_t baseVisits = 0, optVisits = 0, optDerefs = 0;
+        uintptr_t baseHash = 0, optHash = 0;
+
+        for(size_t r = 0; r < kWarmup + kRounds; ++r) {
+          auto runBase = [&]() -> double {
+            uintptr_t acc = 0;
+            uint64_t  vis = 0;
+            for(Npc* n : crowd)
+              WorldNpcCellsContract::setNearestEnemyPtr(*n, nullptr);
+            const auto t0 = Clock::now();
+            for(Npc* n : crowd) {
+              if(!n->isDead())
+                acc ^= reinterpret_cast<uintptr_t>(baselineUpdateNearestEnemy(bwo, *n, &vis));
+              }
+            const auto t1 = Clock::now();
+            baseVisits = vis;
+            baseHash   = acc;
+            return std::chrono::duration<double, std::micro>(t1 - t0).count();
+            };
+          auto runOpt = [&]() -> double {
+            uintptr_t acc = 0;
+            for(Npc* n : crowd)
+              WorldNpcCellsContract::setNearestEnemyPtr(*n, nullptr);
+            const auto t0 = Clock::now();
+            for(Npc* n : crowd) {
+              if(!n->isDead())
+                acc ^= reinterpret_cast<uintptr_t>(WorldNpcCellsContract::updateNearestEnemy(*n));
+              }
+            const auto t1 = Clock::now();
+            optHash = acc;
+            return std::chrono::duration<double, std::micro>(t1 - t0).count();
+            };
+
+          double b = 0.0, a = 0.0;
+          if((r & 1u) == 0u) {
+            b = runBase();
+            a = runOpt();
+            } else {
+            a = runOpt();
+            b = runBase();
+            }
+          CHECK(baseHash == optHash);
+          if(r >= kWarmup) {
+            baseUs.push_back(b);
+            optUs.push_back(a);
+            }
+          }
+        {
+          ScopedNearestProbeGuard pg(bwo);
+          for(Npc* n : crowd) {
+            if(!n->isDead()) {
+              WorldNpcCellsContract::setNearestEnemyPtr(*n, nullptr);
+              (void)WorldNpcCellsContract::updateNearestEnemy(*n);
+              }
+            }
+          optVisits = pg.probe.enemyCandidateVisits;
+          optDerefs = pg.probe.enemyNpcDerefs;
+        }
+        const auto bs = summarizeNearestUs(baseUs);
+        const auto os = summarizeNearestUs(optUs);
+        const double speedup = (os.medianUs > 0.0) ? (bs.medianUs / os.medianUs) : 0.0;
+        std::printf("BENCH nearest_enemy_625 N=%zu rounds=%zu base_visits=%llu opt_visits=%llu opt_derefs=%llu "
+                    "base_p50_us=%.1f base_p95_us=%.1f opt_p50_us=%.1f opt_p95_us=%.1f speedup=%.2fx\n",
+                    kBenchN, kRounds,
+                    static_cast<unsigned long long>(baseVisits),
+                    static_cast<unsigned long long>(optVisits),
+                    static_cast<unsigned long long>(optDerefs),
+                    bs.medianUs, bs.p95Us, os.medianUs, os.p95Us, speedup);
+        };
+
+      auto runPairedBody = [&](const char* label) {
+        std::vector<double> baseUs, optUs;
+        baseUs.reserve(kRounds);
+        optUs.reserve(kRounds);
+        uint64_t baseVisits = 0, optVisits = 0, optDerefs = 0;
+        uintptr_t baseHash = 0, optHash = 0;
+
+        for(size_t r = 0; r < kWarmup + kRounds; ++r) {
+          auto runBase = [&]() -> double {
+            uintptr_t acc = 0;
+            uint64_t  vis = 0;
+            const auto t0 = Clock::now();
+            for(Npc* n : crowd) {
+              if(!n->isDead())
+                acc ^= reinterpret_cast<uintptr_t>(baselineUpdateNearestBody(bwo, *n, &vis));
+              }
+            const auto t1 = Clock::now();
+            baseVisits = vis;
+            baseHash   = acc;
+            return std::chrono::duration<double, std::micro>(t1 - t0).count();
+            };
+          auto runOpt = [&]() -> double {
+            uintptr_t acc = 0;
+            const auto t0 = Clock::now();
+            for(Npc* n : crowd) {
+              if(!n->isDead())
+                acc ^= reinterpret_cast<uintptr_t>(WorldNpcCellsContract::updateNearestBody(*n));
+              }
+            const auto t1 = Clock::now();
+            optHash = acc;
+            return std::chrono::duration<double, std::micro>(t1 - t0).count();
+            };
+
+          double b = 0.0, a = 0.0;
+          if((r & 1u) == 0u) {
+            b = runBase();
+            a = runOpt();
+            } else {
+            a = runOpt();
+            b = runBase();
+            }
+          CHECK(baseHash == optHash);
+          if(r >= kWarmup) {
+            baseUs.push_back(b);
+            optUs.push_back(a);
+            }
+          }
+        {
+          ScopedNearestProbeGuard pg(bwo);
+          for(Npc* n : crowd) {
+            if(!n->isDead())
+              (void)WorldNpcCellsContract::updateNearestBody(*n);
+            }
+          optVisits = pg.probe.bodyCandidateVisits;
+          optDerefs = pg.probe.bodyNpcDerefs;
+        }
+        const auto bs = summarizeNearestUs(baseUs);
+        const auto os = summarizeNearestUs(optUs);
+        const double speedup = (os.medianUs > 0.0) ? (bs.medianUs / os.medianUs) : 0.0;
+        std::printf("BENCH %s N=%zu rounds=%zu base_visits=%llu opt_visits=%llu opt_derefs=%llu "
+                    "base_p50_us=%.1f base_p95_us=%.1f opt_p50_us=%.1f opt_p95_us=%.1f speedup=%.2fx\n",
+                    label, kBenchN, kRounds,
+                    static_cast<unsigned long long>(baseVisits),
+                    static_cast<unsigned long long>(optVisits),
+                    static_cast<unsigned long long>(optDerefs),
+                    bs.medianUs, bs.p95Us, os.medianUs, os.p95Us, speedup);
+        };
+
+      runPairedEnemy();
+      runPairedBody("nearest_body_625_4dead");
+
+      // Expand to 64 dead bodies to exercise grid-partitioned dead bucket queries.
+      size_t deadCnt = 0;
+      for(Npc* n : crowd)
+        if(n->isDead())
+          ++deadCnt;
+      for(size_t i = 0; i < crowd.size() && deadCnt < 64u; ++i) {
+        if(!crowd[i]->isDead()) {
+          killNpc(*crowd[i]);
+          ++deadCnt;
+          }
+        }
+      (void)WorldNpcCellsContract::nearNpcSpatial(bwo);
+      runPairedBody("nearest_body_625_64dead");
+      }
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -1091,6 +2046,7 @@ int main() {
     testCellsPoliciesAndTrackingSets(gothic);
     testSimTiersBodyCandidateGating(gothic);
     testDetectNpcParityReentrancyAndZeroAlloc(gothic);
+    testNearestEnemyAndBodyParityAndScaling(gothic);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

@@ -138,7 +138,7 @@ bool StoryTriggers::ready(Trigger& t, IStoryScriptHost& sc) {
   }
 
 bool StoryTriggers::inWorld(const Trigger& t, World& world) const {
-  return t.world.empty() || t.world==upper(world.name());
+  return t.world.empty() || t.world==upper(world.storyWorld());
   }
 
 bool StoryTriggers::spent(const Trigger& t) {
@@ -203,7 +203,8 @@ void StoryTriggers::onDeath(World& world, Npc& dead, Npc* killer) {
   const auto who = symbolOf(world,&dead);
   for(size_t i=0; i<triggers.size(); ++i) {
     auto& t = triggers[i];
-    if(t.on!=On::Death || (!t.npc.empty() && t.npc!=who) || !inWorld(t,world) || !ready(t,*sc) || spent(t))
+    if(t.on!=On::Death || (!t.npc.empty() && t.npc!=who) ||
+       (!t.world.empty() && t.world!=upper(world.storyWorldAt(dead.position()))) || !ready(t,*sc) || spent(t))
       continue;
     auto actors = std::pair{&dead,killer};
     if(holds(t,actors).value_or(false))

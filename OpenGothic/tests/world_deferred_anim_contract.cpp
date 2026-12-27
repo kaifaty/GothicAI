@@ -179,8 +179,8 @@ void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcep
 #endif
 
 struct WorldDeferredAnimContract final {
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static size_t deferredCount(const WorldObjects& wo) noexcept {
     return wo.deferredAnimations.size();

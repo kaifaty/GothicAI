@@ -14,6 +14,7 @@
 #include "gothic.h"
 #include "resources.h"
 #include "settings.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "worldchunks.h"

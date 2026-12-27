@@ -324,12 +324,42 @@ of each lap it reports the frame interval and the CPU time between G-buffer and 
 See the
 [reproduction steps and limits](../../reports/engine/2026-12-23-cluster-pages-return/README.md).
 
+### Regional physics
+
+Run `scripts/bench.sh streaming-physics-khorinis` or
+`scripts/bench.sh streaming-physics-valley` with the paired regional content.
+Both request physics streaming. A compatible [cooked pair](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-3)
+under `worlds/oretrail/` activates the neighbouring region automatically.
+For the single-map comparison, select a separate content root with the same
+stock catalogues and no `worlds/oretrail/`. Keep the same build and four
+Jolt workers for both runs.
+
+- `foot-khorinis` follows the road from the market towards the port.
+  `foot-valley` follows the climb towards the mine. The driver holds
+  forward and steers with `face pos`. The hero moves under normal player
+  control. Between snapshots, horizontal progress must stay within
+  2–5 m/s and CharacterVirtual must be active at each checkpoint.
+  Forced motion or a hero high fall invalidates this interval.
+- After a fresh start position, ten seconds and `streaming wait`, `fly`
+  places the hero along the full waypoint route at 20 m/s. Falls are
+  part of this stress case. It runs after the input segment so recovery
+  cannot affect the run.
+
+Compare the individual rows in `report.md` and `report.json`. Physics
+durations include frames with zero calls. A single frame can contain
+two fixed steps. The routes have different lengths and workloads.
+Compare each pass with itself across builds. The series command rejects
+mixed routes.
+
+### Forced flythrough
+
 `streaming-flythrough` measures runtime GPU chunk streaming: a god-mode hero
 follows the existing WayMatrix path from `NW_CITY_MERCHANT_TRADE_04` through
 `NW_CITY_HABOUR_BENCH_01` to `NW_FOREST_PATH_16`. `route <speed_cm_s> <wp1> <wp2> ...`
 blocks command execution until the connected path is complete. Each frame places the hero at
 the interpolated path position, including waypoint height, using the normal simulation step.
-The two passes use 500 cm/s (run) and 2000 cm/s (fly), with ten seconds to settle before each.
+Both passes force movement, including the historical `run` label at 500 cm/s.
+The `fly` pass uses 2000 cm/s. Each has ten seconds to settle.
 It records no video. Each pass waits for all desired Near/Far chunks before measuring;
 Outside chunks can be released along the route.
 
@@ -615,6 +645,14 @@ The five `encode_*` zones measure sequential CPU command recording, not GPU exec
 Zones can nest; worker elapsed sums (including storage uploads) must not be added to enclosing wall time.
 Actor/pose/palette zones only cover the actors selected by the bench.
 
+In pipelined rendering the recording thread adopts the attempt that owns the commands.
+GPU spans and pass markers both use that context at submission. Without an adopted context
+they use the current attempt. Check this with `gothic-frame-profile-test` in a profiling build.
+Before #2726 a pipelined GPU span could land on the next attempt. Recollect such profiles
+before subtracting a pass from the total. The [4K analysis](upscale_timing.py) rejects
+ambiguous completed spans and markers outside the span, but those checks cannot detect
+every mismatched pair.
+
 Metal captures the exact attempt record at command submission and updates atomic counters from that
 buffer's completed handler, including presentation, uploads/readback and acceleration-structure builds
 submitted during the attempt. Slot reuse cannot redirect a late completion to a later attempt.
@@ -787,6 +825,58 @@ immersion, sleep, 30-second stability and the 2 ms physics p95 budget.
 and an absolute census/output path. `world <ZEN> [waypoint]` requests the existing
 `World::triggerChangeWorld` transition and waits for native loading;
 `world-check <ZEN>` fails unless that world is current. Both commands use only indexed worlds.
+For Khorinis and the Valley, `world-check <ZEN> regions` also projects the player into the
+[shared frame](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-1), resolves the
+source tile in the active chunk table and checks the inverse within 0.02 cm. The `world_region`
+event records the local position, global position, region origin in centimetres and source slot.
+With moving physics, `world-check <ZEN> both` requires published Near landscape cells and live
+Jolt landscape hits from both regions. `world-check <ZEN> local` requires those only for the
+active region. See the [two-region route](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-2).
+`world-check <ZEN> trail` requires the [paired ore trail](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-3).
+It checks that the player is beyond the opposite trigger in the starting world,
+that both grids are resident and that seven lines of Jolt probes across the road
+find a single walkable floor with the expected source on either side of the join.
+`world-check <ZEN> mine` checks the [abandoned mine](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-4)
+exit beyond the opposite trigger. The player must still be in the starting world,
+with a neighbouring landscape cell resident and a Jolt hit on the neighbouring
+floor underfoot. The source slot in this case belongs to that neighbour.
+
+For the [regional object route](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-5),
+run `world-data neighbour prepare` at the opposite castle or market. It probes
+the closed door in Jolt and opens it. After returning to the starting region,
+`world-data neighbour away` checks that the door, chest, placed item, prop
+and tree have left the view. Repeat the first visit with
+`world-data neighbour check` to verify their return and a clear ray
+through the open door. At the ore trail, `world-data neighbour pass`
+checks the rendered positions of one tree on each side in the same frame.
+Use `streaming wait 60000` before each check. These fixtures use the stock
+object IDs and the default VOB streaming settings.
+
+For [regional story events](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-7), use
+`world-data story <ZEN>` with `NEWWORLD.ZEN` or `OLDWORLD.ZEN` to validate the
+current visit and native level. On paired maps the mod flag must agree.
+Append `prepare` once to seed a native journal entry and a mod note. Append
+`check` after travel or reload to require one copy of each. Use `trigger`
+after touching the first Valley visit or Cavalorn goblin volume. Use `ready`
+in the Valley to arm chapter 3 or in Khorinis to arm chapter 4. After the
+crossing, `chapter` checks the chapter number and its one-time flag.
+All phases after `prepare` check both entries. Keep fixture saves isolated.
+
+For a [shared save](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-8),
+cross the pass and run `character save seam`. Start another process with
+`SAVE=<output>/session-seam.sav` and the same terrain pair. Put `character initial`
+first and compare `root_cm` with the saved snapshot before the first tick.
+`world-check <ZEN>` checks the starting map. Use `world-data story <ZEN> check`
+for the hero's side after preparing the two journal entries.
+
+For [regional NPCs](../../reports/engine/2026-10-seamless-world/README.md#regional-stage-6),
+start a fresh stock session on the paired maps. Run `world-data population check`
+at noon and at 02:00 before removing any actors. It checks the population,
+both directions of each open crossing, the shared clock and story aliases.
+At noon, `world-data population transfer` inserts Diego's Khorinis variant
+and checks that his body stays in place. Save the session, reload it and
+run `world-data population restore` to check his new routine.
+
 Successful benchmark music selection logs `Dx8 music: <SGT>` after the mixer accepts it.
 A normal startup logs `Main menu ready: <id>` after menu initialization; no keyboard driver is needed.
 
@@ -1068,7 +1158,7 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `walkto <waypoint>` | walk there (AI path) |
 | `walkmode walk\|run\|sneak` | |
 | `hero-mob <SCHEME>`, `hero-mob leave` | the hero takes the nearest free mob of that scheme (`BENCH`, `CHAIR`, `CAULDRON`, `BSANVIL`, `LAB`, ...) as when the player uses it, event `hero_mob` with `used`; `leave` gets up |
-| `face uphill\|downhill\|across\|<yaw deg>`, `face wp <waypoint>`, `face rel <deg>`, `turn <deg>` | turn the player at once; `rel`: the watched npc's facing turned by that much (the angles of `place`) |
+| `face uphill\|downhill\|across\|<yaw deg>`, `face wp <waypoint>`, `face pos <x> <z>`, `face rel <deg>`, `turn <deg>` | Turn the player in place. `pos` aims at local world coordinates in cm. `rel` turns relative to the watched NPC. |
 | `press\|release\|tap <key>`, `hold <key> <ms>`, `release all` | player input; keys: `forward back left right turnl turnr jump walk sneak weapon melee bow spell action parade breath dodge` (`dodge`: the melee dodge's own key, the way from the movement keys held at the press; `left`/`right` strafe; aiming a bow: hold `action`, a shot: `tap forward` while holding it; in the manual aim holding `action` draws, releasing shoots, `parade` lowers the bow, `breath` (= walk) holds the breath) |
 | `aimwalk on\|off` | the legs stepping under the aim (graphics/mesh/aimwalk); off: forward and back do nothing while aiming |
 | `animinfo <name>...` | the hero's animations of those names: layer, frames, the nodes they move (when not all), the root's way and speed, the hips' turn at a few frames |

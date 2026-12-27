@@ -7,6 +7,7 @@
 #include "game/gamerules.h"
 #include "settings.h"
 #include "world/benchhooks.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 

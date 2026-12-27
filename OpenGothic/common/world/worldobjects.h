@@ -8,19 +8,21 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <list>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "asset/worldtypes.h"
 
-#include "bullet.h"
+#include "graphics/effect.h"
 #include "mechanism.h"
 #include "spaceindex.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "physics/npcwalkcursor.h"
 #include "game/gametime.h"
 #include "game/perceptionmsg.h"
@@ -31,12 +33,14 @@
 #include "npcsimtick.h"
 #include "animationlod.h"
 #include "mobreservations.h"
+#include "nearnpcspatial.h"
 #include "npcspatialtable.h"
 #include "simeventbus.h"
 #include "simscheduler.h"
 #include "statuseffects.h"
 #include "utils/deadlineheap.h"
 
+class Bullet;
 class Npc;
 class Item;
 class PlacedObject;
@@ -62,6 +66,27 @@ struct WorldItemRemovedContract;
 struct WorldPlacedItemsLoadContract;
 struct WorldTakeItemContract;
 struct InteractiveLoadContract;
+struct SpaceIndexContract;
+
+struct WorldPlacedItem {
+  std::string placement;
+  uint32_t zenId = uint32_t(-1);
+  size_t instance = size_t(-1);
+  std::string visual;
+  Tempest::Matrix4x4 origin;
+  Item* item = nullptr;
+  DynamicWorldTypes::PlacedItemCensusEntry validation;
+  // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
+  int64_t  cellKey     = 0;
+  uint32_t cellSlot    = uint32_t(-1);
+  uint32_t dynamicSlot = uint32_t(-1);
+  };
+
+struct WorldPhysicsDigest {
+  DynamicWorldTypes::BodyDigest native;
+  size_t itemBodies = 0;
+  std::string items;
+  };
 
 class WorldObjects final {
   public:
@@ -107,24 +132,12 @@ class WorldObjects final {
     void           removeNpcRagdollPrepare(Npc& npc);
     size_t         lastRagdollPrepareVisited() const noexcept { return lastRagdollPrepareVisitedCount; }
 
-    struct PlacedItem {
-      std::string placement;
-      uint32_t zenId = uint32_t(-1);
-      size_t instance = size_t(-1);
-      std::string visual;
-      Tempest::Matrix4x4 origin;
-      Item* item = nullptr;
-      DynamicWorld::PlacedItemCensusEntry validation;
-      // Where the item stands in placedItemCells and placedDynamicItems; -1: nowhere
-      int64_t  cellKey     = 0;
-      uint32_t cellSlot    = uint32_t(-1);
-      uint32_t dynamicSlot = uint32_t(-1);
-      };
+    using PlacedItem = WorldPlacedItem;
     void           finalizePlacedItems();
     // Creates the temporary census bodies only when the live census runs
     // (cache miss, disabled cache or check mode); reports that in `bodies`.
-    std::vector<DynamicWorld::PlacedItemCensusEntry> placedCensusVerdicts(
-        const std::vector<DynamicWorld::PlacedItemCandidate>& candidates, bool& bodies);
+    std::vector<DynamicWorldTypes::PlacedItemCensusEntry> placedCensusVerdicts(
+        const std::vector<DynamicWorldTypes::PlacedItemCandidate>& candidates, bool& bodies);
     const std::vector<PlacedItem>& placedItemCensus() const { return placedItems; }
     double         placedItemValidationMilliseconds() const { return placedValidationMs; }
     struct PlacedCensusLoad {
@@ -137,11 +150,7 @@ class WorldObjects final {
     // Body-level equivalence of the census cache paths: every native body,
     // the owners of movable vob bodies, and every world Item with a body
     // (index, instance, ZEN-ID, body ID, sleep, matrix).
-    struct PhysicsDigest {
-      DynamicWorld::BodyDigest native;
-      size_t itemBodies = 0;
-      std::string items;
-      };
+    using PhysicsDigest = WorldPhysicsDigest;
     PhysicsDigest  physicsDigest() const;
     size_t         placedItemsCreatedThisFrame() const { return placedCreatedThisFrame; }
 
@@ -169,6 +178,7 @@ class WorldObjects final {
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
     void           onItemPhysicsEnabled(Item& item);
+    void           updateItemIndex(Item& item);
     void           onItemPhysicsDisabled(Item& item);
     void           onPlacedItemMoved(Item& item);
     void           invalidateSaveItemRecordIndex() const noexcept;
@@ -310,10 +320,11 @@ class WorldObjects final {
     void           addInteractive(Interactive*         obj);
     void           removeInteractive(Interactive*      obj);
     void           addStatic     (StaticObj*           obj);
-    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup);
+    void           installScene(std::span<const std::shared_ptr<WorldEntities::SceneEntry>> rows, bool startup, PlacedObject::Flags flags=PlacedObject::None);
     void           invalidateVobIndex();
     void           invalidateMobStateIndex();
     std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const;
+    std::vector<PlacedObject::AttachmentSnapshot> vobAttachmentSnapshot(const WorldEntities::Key& key) const;
 
     Interactive*   validateInteractive(Interactive *def);
     Npc*           validateNpc        (Npc         *def);
@@ -332,7 +343,7 @@ class WorldObjects final {
 
     Interactive*   availableMob(const Npc& pl, std::string_view name);
     MobReservations& mobReservations() { return reservations; }
-    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state);
+    void           setMobRoutine(gtime time, std::string_view scheme, int32_t state, bool neighbour);
 
     void           sendPassivePerc  (Npc& self, Npc& other, Npc* victim, Item* itm, int32_t perc, std::shared_ptr<HeroDeed> deed = {});
     void           sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc);
@@ -676,6 +687,8 @@ class WorldObjects final {
     std::vector<Npc*> npcCellChanges, latePoses, cachedLatePoses;
     std::vector<Npc*> detectNpcHitsScratch;
     bool detectNpcHitsInUse = false;
+    std::vector<Item*> detectItemHitsScratch;
+    bool detectItemHitsInUse = false;
     bool latePosesDirty = true;
     bool cachedLatePosesPersistent = false;
     bool inAnimPass = false;
@@ -833,6 +846,7 @@ class WorldObjects final {
     friend struct WorldPlacedItemsLoadContract;
     friend struct WorldTakeItemContract;
     friend struct InteractiveLoadContract;
+    friend struct SpaceIndexContract;
     void           saveItemPhysics(Serialize& fout) const;
     void           loadItemPhysics(Serialize& fin);
     void           savePlacedItems(Serialize& fout) const;
@@ -849,6 +863,7 @@ class WorldObjects final {
       std::string             scheme;
       std::vector<MobRoutine> routines;
       int32_t                 curState = 0;
+      bool                    neighbour = false;
       int32_t                 stateByTime(gtime t) const;
       void                    save(Serialize& fout);
       void                    load(Serialize& fin);
@@ -866,6 +881,7 @@ class WorldObjects final {
     std::vector<CollisionZone*>        collisionZn;
     std::unique_ptr<SceneComponents>   scene;
     std::vector<std::unique_ptr<PlacedObject>>  placedObjects;
+    bool                               hasNeighbourObjects = false;
 
     struct MobStateIndex final {
       struct TransparentHash final {
@@ -936,7 +952,12 @@ class WorldObjects final {
     HasItemsProbe*                     hasItemsProbe       = nullptr;
     bool                               hasItemsIndexBypass = false;
     InteractionIndex                   interactions;
-    void nearbyInteractions(const Tempest::Vec3& p,float radius,const std::function<void(Interactive&)>& visit);
+    void ensureInteractionsIndex();
+    template<class Fn>
+    void nearbyInteractions(const Tempest::Vec3& p,float radius,Fn&& visit) {
+      ensureInteractionsIndex();
+      interactions.findTargets(p,radius,std::forward<Fn>(visit));
+      }
     std::mutex                         interactiveWakeLock;
     std::atomic<bool>                  hasPendingWakeTick{false};
     std::atomic<bool>                  hasPendingWakeAnim{false};
@@ -1325,6 +1346,15 @@ class WorldObjects final {
     mutable PlacedItemsLoadProbe*      placedItemsLoadProbe  = nullptr;
     mutable bool                       placedItemsLoadBypass = false;
 
+    using NearestQueryProbe = ::NearestQueryProbe;
+    mutable NearNpcSpatial             nearSpatial;
+    mutable bool                       nearSpatialDirty  = true;
+    mutable NearestQueryProbe*         nearestQueryProbe = nullptr;
+    const NearNpcSpatial&              nearNpcSpatial() const;
+    void                               noteNearSpatialMoved(const Npc& npc) noexcept;
+    bool                               hasDeadNpcs() const noexcept { return !deadNpcArr.empty(); }
+    NearestQueryProbe*                 nearestQueryProbePtr() const noexcept { return nearestQueryProbe; }
+
     std::vector<std::unique_ptr<Npc>>  npcArr;
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA
     std::vector<std::unique_ptr<Npc>>  npcRemoved; // removed, but may have a dangling references in game
@@ -1411,7 +1441,7 @@ class WorldObjects final {
     template<class T>
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
-    void             setMobState(std::string_view scheme, int32_t st);
+    void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc, Npc& pl);
 
     void             tickNear(uint64_t dt);

@@ -415,7 +415,8 @@ DynamicWorld::RayWaterResult DynamicWorld::waterRay(const Tempest::Vec3& from, f
   }
 
 bool DynamicWorld::mayMeetWater(float x, float z, float minY) const {
-  return waterMap==nullptr || waterMap->mayMeet(x,z,minY);
+  const auto* terrain=world->terrainQueries();
+  return waterMap==nullptr || waterMap->mayMeet(x,z,minY) || (terrain && terrain->neighbourCovers(x,z));
   }
 
 DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& from, float stepHeight, uint32_t solidMask) const {
@@ -424,7 +425,8 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
   ret.hasCol = false;
   const auto sFrom = from-Tempest::Vec3(0,stepHeight,0);
   const auto to    = Tempest::Vec3(from.x,from.y+worldHeight,from.z);
-  if(const auto* terrain=world->terrainQueries())
+  const auto* terrain=world->terrainQueries();
+  if(terrain)
     terrain->requireReady(sFrom,to);
   // The river alternates between paired triangles and single-sided water. A query from below must also see
   // the latter, even at the fork.
@@ -432,9 +434,13 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
   std::optional<float> level;
   if(waterMap!=nullptr)
     level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
-  // A scene built straight from a mesh or from collision pages has no world record: ask its water body.
-  else if(const auto hit = world->rayCast(sFrom,to,waterMask,backfaces); hit.hasHit)
-    level = hit.point.y;
+  // Only the primary region has a WaterMap. The collision surface includes translated
+  // water too. In overlapping cells keep the first surface reached from below.
+  if(!waterMap || (terrain && terrain->neighbourCovers(from.x,from.z))) {
+    const auto hit=world->rayCast(sFrom,to,waterMask,backfaces);
+    if(hit.hasHit && (!level || hit.point.y<*level))
+      level = hit.point.y;
+    }
 
   if(level) {
     const float waterY = *level;
@@ -1299,7 +1305,7 @@ void DynamicWorld::Item::setAttachmentMatrix(const Tempest::Matrix4x4& m) {
 
 void DynamicWorld::Item::setItem(::Item* it) {
   assert(obj->body->category()==DynamicWorld::C_Item);
-  obj->body->setPayload(it,P_Item);
+  obj->body->setPayload(it,DynamicWorld::P_Item);
   if(it!=nullptr) {
     const auto material=owner->host->itemMaterial(*it);
     const auto surface=material==MAT_WOOD ? asset::MaterialGroup::WOOD :
@@ -1313,19 +1319,19 @@ void DynamicWorld::Item::setInteractive(Interactive* it) {
   if(!obj)
     return;
   if(obj->placement)
-    return obj->placement->setPayload(it,P_Interactive);
+    return obj->placement->setPayload(it,DynamicWorld::P_Interactive);
   assert(obj->body->category()==DynamicWorld::C_Object);
-  obj->body->setPayload(it,P_Interactive);
+  obj->body->setPayload(it,DynamicWorld::P_Interactive);
   }
 
 void DynamicWorld::Item::setPayloadPtr(void* ptr) {
   if(obj && obj->placement)
-    return obj->placement->setPayload(ptr,P_Editor);
+    return obj->placement->setPayload(ptr,DynamicWorld::P_Editor);
   if(obj!=nullptr && obj->body!=nullptr)
-    obj->body->setPayload(ptr,P_Editor);
+    obj->body->setPayload(ptr,DynamicWorld::P_Editor);
   if(obj!=nullptr)
     for(auto& query:obj->query)
-      query->setPayload(ptr,P_Editor);
+      query->setPayload(ptr,DynamicWorld::P_Editor);
   }
 
 Tempest::Matrix4x4 DynamicWorld::Item::matrix() const {

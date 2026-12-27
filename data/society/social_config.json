@@ -165,6 +165,7 @@
     "merchant_ids": ["HAENDLER", "HALT", "ZURIS", "HAAKON", "JORGEN", "MATTEO", "BOSPER", "CONSTANTINO", "HARAD", "BRAHIM", "BALTRAM", "CANTHAR", "SARAH", "JORA", "SALANDRIL", "GORAX", "ELENA", "KHALED"],
     "innkeeper_ids": ["WIRT", "CARDIF", "CORAGON", "ORLAN", "THEKLA"],
     "production_states": ["COOK", "ROAST", "SMITH", "PICK", "RAKE", "SAW", "HERB", "ALCHEMY", "REPAIR", "SWEEP"],
+    "harvest_states": ["PICK_FP", "RAKE"],
     "food_states": ["COOK", "PICK_FP", "RAKE"],
     "guild_roles": [
       {"guilds": [1, 2], "role": "salaried", "duty": "guard"},
@@ -178,6 +179,8 @@
     "paired_social_only": true,
     "start_gold": 30,
     "start_food": 2,
+    "forage_capacity": 2,
+    "forage_regen_hours": 12,
     "base_meal_price": 6,
     "base_food_price": 8,
     "base_goods_price": 16,

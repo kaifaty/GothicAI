@@ -717,7 +717,11 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   obj.level       = {};
   obj.shadowLevel = 0;
   obj.lodKey      = 0;
+  obj.lodLoSq     = 1.f;
+  obj.lodHiSq     = 0.f;
   ++obj.posStamp; // the level cache's shadow path changed
+  if(obj.levelSub!=NoLevels && !levelsIdsDirty)
+    levelEntries[obj.levelEntry].invalidateInterval();
 
   if(bx.staticMesh!=nullptr)
     obj.bucketId = bucketsMem.alloc(mat, *bx.staticMesh); else

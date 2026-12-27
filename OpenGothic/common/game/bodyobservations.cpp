@@ -3,6 +3,7 @@
 #include "bodycontroller.h"
 #include "world/simhooks.h"
 
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 

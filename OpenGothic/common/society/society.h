@@ -254,7 +254,7 @@ struct World {
     size_t size() const { return state.size(); }
     } schedules;
 
-  uint16_t forageState = NoState;            // subsistence activity with no wage or stock debit
+  uint16_t forageState = NoState;            // subsistence activity with no wage
   uint16_t offDutyState = NoState;           // free routine between guarded shifts
   std::vector<std::string> stateNames;       // ZS_* names, sorted
   std::vector<uint16_t>    followState;      // by state: its follow-on (FollowStates) or NoState
@@ -693,6 +693,7 @@ struct Traveler {
   int32_t                                gold        = 0;
   uint8_t                                foodStock   = 0;
   uint8_t                                goodsStock  = 0;
+  uint8_t                                foodCargo   = 0;
   int16_t                                mood        = 0;
   uint16_t                               safety      = 10000;
   uint8_t                                beliefCount   = 0;
@@ -1052,6 +1053,7 @@ struct SameSecondCache {
   };
 
 struct Sim {
+  std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   const World*    world  = nullptr;
   SharedCaches*   shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
   SimConfig       config;

@@ -21,7 +21,9 @@
 #include "world/triggers/pfxcontroller.h"
 #include "world/triggers/touchdamage.h"
 #include "world/triggers/earthquake.h"
+#include "physics/dynamicworld.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 #include "world/waymatrix.h"
 #include "world/entitysimulation.h"
 #include "world/triggers/movetrigger.h"
@@ -225,7 +227,7 @@ struct WorldDataContract {
     }
   static Rows snapshot(World& world, const WorldData::Source& original) {
     Rows rows;
-    auto& obj=world.wobj;
+    auto& obj=world.wobj();
     Census census;
     size_t roots=0;
     for(const auto& entry:original.scene) {
@@ -979,7 +981,7 @@ components.define("ruins:rune_lock", {
           }
         else {
           WorldEntities::Sound sound;
-          sound.clip="unavailable";
+          sound.clip=name+".wav";
           sound.name=id=="shared" ? "CONTRACT_SHARED" : id=="only" ? "CONTRACT_SOUND" :
                      id=="first" ? "CONTRACT_FIRST" : "CONTRACT_SECOND";
           row.components.emplace_back(std::move(sound));
@@ -989,6 +991,50 @@ components.define("ruins:rune_lock", {
       }
     const auto quick=profile/"save_slot_0.sav", regular=profile/"save_slot_1.sav";
     std::string originalSlot;
+    if(fresh) {
+      // Both scenes have the same cell, source name and row order.
+      using Stream=ComponentStream;
+      const auto local=home("shared"), remote=key("AWAY","shared");
+      modkit::IdGenerator ids;
+      auto attach=[&](Serialize* saved) {
+        Simulation joined("HOME");
+        joined.openCatalogue(scenes[0].directory);
+        const auto& dir=scenes[1].directory;
+        joined.attachNeighbour("AWAY",std::make_shared<Catalogue>(Catalogue::open(dir/"entities",readWorldChunkManifest(dir))));
+        joined.registerSound(local,{});
+        joined.registerSound(remote,{{1000,0,0}});
+        joined.bindSession(nullptr,saved,[&](const Key&,EntityId old){ return old ? old : ids.allocEntity(); },{});
+        return joined;
+        };
+      auto joined=attach(nullptr);
+      const auto a=joined.placed(local), b=joined.placed(remote);
+      require(a!=b && joined.activateSound("AWAY/CONTRACT_SHARED"),"missing regional sound");
+      std::vector<uint8_t> bytes;
+      {
+      Tempest::MemWriter writer(bytes);
+      Serialize out(writer);
+      joined.saveSession(out);
+      }
+      {
+      Tempest::MemReader reader(bytes);
+      Serialize in(reader);
+      joined=attach(&in);
+      }
+      require(joined.placed(local)==a && joined.placed(remote)==b && !joined.find(a)->sound.value() &&
+              joined.find(b)->sound.value(),"regional sound identity or activation lost");
+      std::map<Key,std::string> clips;
+      Stream stream(joined,{4,1024*1024,0},{
+        [&](const Stream::Resource& r,const Instance& i){ clips[i.prototype]=std::get<WorldEntities::Sound>(*r.data).clip; },
+        [](const auto&,Simulation*){}});
+      stream.request(a,Kind::Sound,{Stream::Reason::Listener});
+      stream.request(b,Kind::Sound,{Stream::Reason::Listener});
+      const auto deadline=Stream::Clock::now()+std::chrono::seconds(10);
+      while(clips.size()<2 && Stream::Clock::now()<deadline) {
+        stream.pump({UINT64_MAX,UINT64_MAX,deadline});
+        std::this_thread::yield();
+        }
+      require(clips[local]=="HOME.wav" && clips[remote]=="AWAY.wav","regional sound block collision");
+      }
     if(fresh) {
       require(!current.empty(),"missing game save");
       std::vector<uint8_t> old;
@@ -1109,21 +1155,21 @@ components.define("ruins:rune_lock", {
 
   static void checkMoverItem(Gothic& gothic, Rows& rows, const fs::path& profile) {
     auto handle=[](const World& world,std::string_view key) {
-      for(const auto& obj:world.wobj.placedObjects)
+      for(const auto& obj:world.wobj().placedObjects)
         if(obj->placementKey().path==key) return obj->handle();
-      for(const auto& source:world.wobj.placedItems)
+      for(const auto& source:world.wobj().placedItems)
         if(source.placement==key) return source.zenId;
       throw std::runtime_error("Missing placement "+std::string(key));
       };
     auto item=[&](World& world) -> Item& {
       const auto mover=handle(world,"NEWWORLD.ZEN/base_gothic/2838");
       const auto pickup=handle(world,"NEWWORLD.ZEN/base_gothic/2839");
-      const auto tree=world.wobj.vobAttachmentSnapshot(mover);
+      const auto tree=world.wobj().vobAttachmentSnapshot(mover);
       require(std::count_if(tree.begin(),tree.end(),[&](const auto& v) {
         return v.zenId==pickup && v.parentZenId==mover;
         })==1,"missing item below the troll grave mover");
       Item* found=nullptr;
-      for(const auto& source:world.wobj.placedItems)
+      for(const auto& source:world.wobj().placedItems)
         if(source.zenId==pickup) {
           require(!found && source.item,"missing or duplicate placed mover item");
           found=source.item;
@@ -1132,12 +1178,12 @@ components.define("ruins:rune_lock", {
       return *found;
       };
     auto platform=[&]() -> MoveTrigger& {
-      for(auto* t:gothic.world()->wobj.triggers)
+      for(auto* t:gothic.world()->wobj().triggers)
         if(t->name()=="EVT_TROLL_GRAVE_MOVER_01") return dynamic_cast<MoveTrigger&>(*t);
       throw std::runtime_error("missing grave mover");
       };
     auto childPose=[&] {
-      for(const auto& child:gothic.world()->wobj.vobAttachmentSnapshot(handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2838")))
+      for(const auto& child:gothic.world()->wobj().vobAttachmentSnapshot(handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2838")))
         if(child.zenId==handle(*gothic.world(),"NEWWORLD.ZEN/base_gothic/2839")) return child.transform;
       throw std::runtime_error("missing rotating child");
       };
@@ -1167,7 +1213,7 @@ components.define("ruins:rune_lock", {
     Tempest::Vec3 release,velocity;
     if(!profile.empty()) {
       auto& world=*gothic.world();
-      for(auto& source:world.wobj.placedItems) {
+      for(auto& source:world.wobj().placedItems) {
         if(!source.item || source.item==&before || !source.validation.enabled) continue;
         picked={source.placement};
         retired=source.item->entityId();
@@ -1585,7 +1631,7 @@ components.define("ruins:rune_lock", {
           if(!useBase) {
             // Bind a stock pickup in the next session without changing the
             // imported package or its file manifest.
-            for(const auto& item:gothic.world()->wobj.placedItems) {
+            for(const auto& item:gothic.world()->wobj().placedItems) {
               if(!item.item || !item.validation.enabled || item.placement=="NEWWORLD.ZEN/base_gothic/2839") continue;
               const auto mod=root/"mods"/"pickup";
               fs::create_directories(mod/"scripts");

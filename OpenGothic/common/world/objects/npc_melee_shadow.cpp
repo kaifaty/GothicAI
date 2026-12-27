@@ -7,6 +7,7 @@
 #include "game/bodyobservations.h"
 #include "world/animationtail.h"
 #include "world/simhooks.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "utils/dbgpainter.h"

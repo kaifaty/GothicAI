@@ -6,7 +6,7 @@
 #include "world/objects/placedobject.h"
 #include "world/mechanism.h"
 #include "world/collisionzone.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 
 class Npc;
 class World;
@@ -19,6 +19,7 @@ class SignalReceiver {
       const asset::Aabb& bounds;
       Tempest::Vec3 position;
       std::string_view name;
+      bool neighbour=false;
       };
     explicit SignalReceiver(const Placement& placement,bool camera=false);
     virtual ~SignalReceiver() = default;
@@ -40,9 +41,9 @@ class SignalReceiver {
     SignalReceiver(World& world,WorldEntities::Mechanism* state,bool mover,bool camera);
     void bind(const Placement& placement);
 
-    struct Cb : DynamicWorld::BBoxCallback {
+    struct Cb : DynamicWorldTypes::BBoxCallback {
       Cb(SignalReceiver* tg):tg(tg) {}
-      void onCollide(DynamicWorld::BulletBody &other) override;
+      void onCollide(DynamicWorldTypes::BulletBody &other) override;
       SignalReceiver* tg;
       };
 
@@ -61,15 +62,17 @@ class SignalReceiver {
     friend class WorldObjects;
     bool isMover() const { return mover; }
     bool                         mover, ignoreActors;
+    bool                         neighbour=false;
     uint32_t                     registration=UINT32_MAX;
     Cb                           callback;
-    DynamicWorld::BBoxBody       box;
+    DynamicWorldTypes::BBoxBody       box;
     CollisionZone                boxNpc;
     Tempest::Vec3                bboxSize, bboxOrigin;
 
     std::unique_ptr<WorldEntities::Mechanism> localLogic;
 
   protected:
+    bool                         script=false;
     World&                      owner;
     WorldEntities::Mechanism*    logic = nullptr;
     std::string                  vobName;

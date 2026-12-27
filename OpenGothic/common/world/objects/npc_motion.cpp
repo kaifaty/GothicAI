@@ -2,6 +2,7 @@
 #include "game/rpgvocabulary.h"
 #include "graphics/mesh/skeleton.h"
 #include "game/gamerules.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -233,9 +234,16 @@ bool Npc::resetPositionToTA() {
       at = p;
     }
   owner.rules().startupFloorBeforeResetMove(*this,at->position());
-  setPosition (at->position() );
+  // The resident startup mesh ends at the pass. A distant actor already
+  // has an adjusted support point and will be grounded again on promotion.
+  const bool distant=owner.hasJoinedPass() && owner.player() &&
+                     !NpcSimTiers::inPhysicsRange(owner.physicsFocus(),at->position());
+  setPosition(distant ? at->groundPos : at->position());
   setDirection(at->direction());
-  owner.rules().fixNpcPosition(*this,0,100);
+  if(distant)
+    updateTransform();
+  else
+    owner.rules().fixNpcPosition(*this,0,100);
 
   if(!isDead) {
     attachToPoint(at);

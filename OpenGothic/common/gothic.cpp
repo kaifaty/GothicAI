@@ -38,10 +38,12 @@
 #include "modkit/modgamerules.h"
 #include "modkit/rpg_story_programs.h"
 #include "modkit/worldadapter.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/npc.h"
 
 #include "utils/fileutil.h"
 #include "utils/inifile.h"
+#include "utils/workers.h"
 
 #include "commandline.h"
 #include "mainwindow.h"
@@ -1528,17 +1530,8 @@ void Gothic::doc_setlevel(int handle, std::string_view level) {
   if(doc==nullptr)
     return;
 
-  std::string str {level};
-  size_t bg = str.rfind('\\');
-  if(bg!=std::string::npos)
-    str = str.substr(bg+1);
-
-  for(auto& i:str)
-    i = GothicText::asciiLower(i);
-
-  if(auto w = world()) {
-    doc->showPlayer = (w->name()==str);
-    }
+  if(auto* w=world())
+    doc->showPlayer=DocumentMenu::matchesLevel(*w,level);
   }
 
 void Gothic::doc_setlevelcoords(int handle, int left, int top, int right, int bottom) {

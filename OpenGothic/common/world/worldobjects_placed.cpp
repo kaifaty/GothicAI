@@ -4,6 +4,7 @@
 #include "game/physicssave.h"
 #include "game/serialize.h"
 #include "loadprobe.h"
+#include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/placedcensuscache.h"
 #include "resources.h"
@@ -132,7 +133,7 @@ std::vector<DynamicWorld::PlacedItemCensusEntry> WorldObjects::placedCensusVerdi
     catch(const std::exception&) {
       // Without a derived root the census is simply computed live.
       }
-    const auto inputs=Resources::wayHeightInputs(owner.name());
+    const auto inputs=Resources::wayHeightInputs(owner.name(),owner.hasJoinedPass());
     const auto& flags=Settings::physicsFlags();
     const uint32_t bits=uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(physic.staticCollisionSplit())<<2)|
                         (uint32_t(flags.furnitureParts)<<3)|(uint32_t(flags.itemHulls)<<4)|(uint32_t(flags.placedItems)<<5)|

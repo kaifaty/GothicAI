@@ -4,6 +4,8 @@
 #include "worldchunkmanifest.h"
 
 #include <Jolt/Physics/Collision/TransformedShape.h>
+#include <functional>
+#include <mutex>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -31,8 +33,7 @@ class TerrainObjects final {
     template<class T>
     using Cells=std::unordered_map<std::pair<int32_t,int32_t>,std::vector<T*>,CellHash>;
 
-    // Probe only the changed strips. For the unbounded bootstrap or a
-    // sparse reset, visit populated cells. Both callers order by stable ID.
+    // Probe the changed strips or visit populated cells for a sparse reset.
     template<class T,class Fn>
     static void visitChanges(const Cells<T>& cells,ChunkId a,ChunkId b,bool skip,ChunkId lo,ChunkId hi,Fn visit) {
       const auto width=int64_t(b.x)-a.x+1, height=int64_t(b.z)-a.z+1;
@@ -67,6 +68,14 @@ class TerrainObjects final {
     ~TerrainObjects();
     void setComponentQueue(WorldEntities::ComponentQueue* value) { queue=value; }
 
+    struct Surface {
+      std::unique_ptr<Body> body;
+      JPH::TransformedShape shape;
+      };
+    // Startup queries borrow the original shape and an identity for exclusions,
+    // without registering the placement in the solver.
+    void visitStartup(const JPH::AABox& bounds,const std::function<void(const Surface&)>& visit);
+
     class Entry final {
       public:
         ~Entry();
@@ -93,6 +102,7 @@ class TerrainObjects final {
         const asset::MaterialGroup material;
         Tempest::Matrix4x4 pose;
         ChunkId lo{},hi{};
+        float minY=0,maxY=0;
         bool indexed=false;
         void* payload=nullptr;
         int payloadType=0;
@@ -135,6 +145,9 @@ class TerrainObjects final {
     uint64_t nextId=0;
     Cells<Entry> cells;
     Entries entries;
+    std::mutex startupMutex;
+    std::unordered_map<Entry*,Surface> startup;
+    Surface makeSurface(const Entry& entry) const;
     ChunkId lo{},hi{};
     bool installed=false;
   };

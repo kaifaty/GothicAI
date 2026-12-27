@@ -82,6 +82,45 @@ struct MdlVisual::GroomRigState final {
   uint64_t                        lastXsomaBaseOrigin = 0;
   };
 
+struct MdlVisual::AuxVisualState final {
+  AuxVisualState();
+  AuxVisualState(const AuxVisualState&) = delete;
+  AuxVisualState& operator=(const AuxVisualState&) = delete;
+  ~AuxVisualState();
+
+  struct PfxSlot {
+    Effect   view;
+    uint64_t timeUntil = 0;
+    int      id = 0;
+    bool     noSlot = false;
+    bool     untilStop = false;
+    };
+
+  struct TorchSlot {
+    std::unique_ptr<ObjVisual> view;
+    size_t                     boneId = size_t(-1);
+    };
+
+  struct ArrowPin {
+    ItemView           view; // with the arrow's effect while it fades (graphics/itemview)
+    std::string        visual;
+    size_t             bone = size_t(-1);
+    Tempest::Matrix4x4 local;
+    };
+
+  LazyItemAttach                  ammunition, stateItm;
+  std::vector<ItemAttach>         item;
+  std::vector<ArrowPin>           stuckArrows;
+  std::vector<PfxSlot>            effects;
+  std::string_view                muted;
+  std::unique_ptr<Effect>         pfx;
+  TorchSlot                       torch;
+  std::string                     hnpcVisualName;
+  std::unique_ptr<Effect>         hnpcVisual;
+  std::vector<Tempest::Matrix4x4> renderedPose;
+  std::vector<uint8_t>            renderedMask;
+  };
+
 namespace MdlVisualInternal {
 
 bool inverseBasis(const Tempest::Matrix4x4& m, double inverse[3][3]);

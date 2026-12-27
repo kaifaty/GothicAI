@@ -535,8 +535,31 @@ void ModGameRules::loadEffectState(Serialize& fin) {
   itemRuntime.load(fin);
   }
 
+std::string_view dialogNpcSymbol(Npc& npc) {
+  auto& world = npc.world();
+  if(auto* rules = dynamic_cast<ModGameRules*>(&world.rules())) {
+    const auto resident = uint32_t(npc.instanceSymbol());
+    const auto owner = rules->dialogOwner(resident);
+    if(owner != resident)
+      return rules->symbolName(owner);
+    }
+  return world.npcSymbolName(&npc);
+  }
+
+void ModGameRules::setDialogOwner(uint32_t resident, uint32_t variant) {
+  if(resident == variant)
+    regionalDialogOwners.erase(resident);
+  else
+    regionalDialogOwners[resident] = variant;
+  }
+
+uint32_t ModGameRules::dialogOwner(uint32_t resident) const {
+  const auto it = regionalDialogOwners.find(resident);
+  return it == regionalDialogOwners.end() ? resident : it->second;
+  }
+
 void ModGameRules::saveRulesState(Serialize& fout) const {
-  constexpr uint32_t kVersion = 1u;
+  const uint32_t kVersion = regionalDialogOwners.empty() ? 1u : 2u;
   fout.write(kVersion);
   fout.write(uint32_t(PERC_Count));
   for(size_t i = 0; i < PERC_Count; ++i)
@@ -551,12 +574,18 @@ void ModGameRules::saveRulesState(Serialize& fout) const {
   std::sort(sorted.begin(), sorted.end());
   for(const auto& d : sorted)
     fout.write(d);
+  if(kVersion >= 2u) {
+    fout.write(uint32_t(regionalDialogOwners.size()));
+    for(const auto& [resident, variant] : regionalDialogOwners)
+      fout.write(resident, variant);
+    }
   }
 
 void ModGameRules::loadRulesState(Serialize& fin) {
   uint32_t version = 0;
   fin.read(version);
-  if(version != 1u)
+  regionalDialogOwners.clear();
+  if(version != 1u && version != 2u)
     return;
   uint32_t percCount = 0;
   fin.read(percCount);
@@ -589,6 +618,20 @@ void ModGameRules::loadRulesState(Serialize& fin) {
       const auto game = dialogNamespace(contentRegistry(), config.gameId);
       knownDialogsBareLower.emplace(dialogKey(detail::toLowerAscii(d), game));
       knownDialogs.insert(std::move(d));
+      }
+    }
+  if(version >= 2u) {
+    uint32_t count = 0;
+    fin.read(count);
+    for(uint32_t i = 0; i < count; ++i) {
+      uint32_t resident = 0, variant = 0;
+      fin.read(resident, variant);
+      if(config.remapSavedNpcId) {
+        resident = config.remapSavedNpcId(resident);
+        variant = config.remapSavedNpcId(variant);
+        }
+      if(resident != UINT32_MAX && variant != UINT32_MAX)
+        setDialogOwner(resident, variant);
       }
     }
   }

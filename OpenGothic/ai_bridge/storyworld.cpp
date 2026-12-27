@@ -446,7 +446,7 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
       w.Key("name");
       w.String(display.data(),rapidjson::SizeType(display.size()));
       // v48: authoritative positions for a batch of far NPCs, without running their bodies.
-      const auto pos = n->position();
+      const auto pos = n->position()+world.regionOrigin();
       w.Key("pos");
       w.StartArray(); w.Double(pos.x); w.Double(pos.y); w.Double(pos.z); w.EndArray();
       }
@@ -566,8 +566,9 @@ std::string StoryWorld::people(World& world) {
               homeRoom = ground.sector;
             }
           }
+        const auto global = p+world.regionOrigin();
         w.Key("pos");
-        w.StartArray(); w.Int(int(p.x)); w.Int(int(p.y)); w.Int(int(p.z)); w.EndArray();
+        w.StartArray(); w.Int(int(global.x)); w.Int(int(global.y)); w.Int(int(global.z)); w.EndArray();
         }
       w.EndObject();
       });

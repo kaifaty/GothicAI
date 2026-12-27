@@ -1,4 +1,4 @@
-# Game ↔ AI server protocol (v68)
+# Game ↔ AI server protocol (v69)
 
 ## Versions
 
@@ -89,6 +89,7 @@ None.
 | v66 | modkit projection: `mod_catalog`, `mod_fact`, Mod objects fields in `snapshot` (`player.mod_items`, `inventory[].canonical_id/uid/props/ai_tags`) | [modkit](#modkit-v66) |
 | v67 | the base price per unit in `snapshot.npc.inventory[].value` and `story_state.item_values` | [Deals](#deals-v10) |
 | v68 |  `WorldPack` selection in `hello`: `game_id`, `ai_pack`, `ai_overlays[]` for standalone RPG games and add-on overlays `<mod>/ai/` | [WorldPack](#worldpack-v68) |
+| v69 | Seamless region crossings and shared position coordinates | [Game → server](#game--server) |
 
 `ProtocolVersion` the bridge was behind the server number on v22 and with v27 again equal to it.
 
@@ -129,6 +130,14 @@ A message from a conventional bridge has a shell `{"type":"body_observations","p
 
 ## Game → server
 
+In v69 a seamless crossing sends a hero snapshot with `region_changed: true`.
+Update the active world from `world.name` and refresh the player without
+advancing the session generation, clearing the roster or caching the hero as an NPC.
+Ordinary snapshots omit this field. In a paired session the AI bridge uses
+shared coordinates (Khorinis origin, centimetres) for snapshots, routines,
+waypoints, chests, noise and position commands regardless of the starting region.
+Single maps keep their own coordinates. Use a matching v69 server for paired play.
+
 | `type` | Fields | When |
 |---|---|---|
 | `hello` | `protocol`, `client`, `codepage`, `body_net` (v54), `game_id`, `ai_pack`, `ai_overlays` (v68) | immediately |
@@ -143,7 +152,7 @@ A message from a conventional bridge has a shell `{"type":"body_observations","p
 | `result` | `req`, `ok`, `error?`, `value?` |  `attach` / `detach` / `debug` / `graph_patch` and body commands; `value` — debugging commands about dialogue (v8) and typed receipt/status/events combat API (v41). `accepted` non- `started` |
 | `attached` | `npc`, `name` | NPC managed |
 | `detached` | `npc`, `reason` | NPC let go |
-| `snapshot` | `t`, `world{name,day,hour,minute}`, `npc{…}`, `player{…}?`, `nearby_waypoints[]` | for NPC under control – once in 500 ms, after each action and on request;  v7 on demand and free NPC, one-time |
+| `snapshot` | `region_changed?`, `t`, `world{name,day,hour,minute}`, `npc{…}`, `player{…}?`, `nearby_waypoints[]` | for NPC under control – once in 500 ms, after each action and on request;  v7 on demand and free NPC, one-time |
 | `body_observations` | schema version, generation, limited numerical observation package and pass counters | only `body_watch`; 10 or 20 Hz on NPC, after world/player/animation updates. A conventional bridge sends a finished package to the next one `onTick` |
 | `body_control_events` | process/world epoch, `events[]`, `dropped_total` | limited lifecycle/ownership flow from the total encoder; it is sent with an active subscription. Beginning/Completion is related to command and execution IDs |
 | `body_policy` | identity lease, counters of decisions and failures, actions and resets of memory, p50/p99 step in μx | (v54) once per second on NPC with `policy:"engine"` and immediately upon request release; [contract](#the-politics-of-fighting-in-the-engine-v54) |

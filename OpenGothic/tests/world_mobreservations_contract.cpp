@@ -174,8 +174,8 @@ static_assert(!std::is_move_constructible_v<MobReservations>);
 static_assert(!std::is_move_assignable_v<MobReservations>);
 
 struct MobReservationsContract final {
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static size_t reservationCount(const MobReservations& mr) noexcept { return mr.reservations.size(); }
   static size_t byOwnerCount(const MobReservations& mr) noexcept { return mr.byOwner.size(); }

@@ -1,4 +1,5 @@
 #include "gamesession.h"
+#include "regionalnpcs.h"
 #include "utils/ascii.h"
 #include "bodycontroller.h"
 #include "savegameheader.h"
@@ -14,9 +15,11 @@
 #include "utils/string_frm.h"
 #include "world/entitysimulation.h"
 #include "worldstatestorage.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
+#include "worldbase.h"
 #include "world/chunkresidency.h"
 #include "sound/soundfx.h"
 #include "serialize.h"
@@ -35,6 +38,22 @@
 #include "loadprobe.h"
 
 using namespace Tempest;
+
+static modkit::RpgWorldStartup::FlagReaderFn startupFlags(const modkit::ModStateStore& store) {
+  return [&store](std::string_view key) -> int32_t {
+    std::string storyKey(modkit::RpgStoryRuntime::FlagPrefix);
+    storyKey.append(key);
+    if(store.get(modkit::RpgStoryRuntime::StoryNamespace, storyKey).has_value())
+      return modkit::RpgStoryRuntime::flag(store, key);
+    if(auto v = store.get("base_gothic", std::string(key))) {
+      if(const auto* iv = std::get_if<int64_t>(&*v))
+        return int32_t(*iv);
+      if(const auto* bv = std::get_if<bool>(&*v))
+        return *bv ? 1 : 0;
+      }
+    return 0;
+    };
+  }
 
 static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const World* wrld) {
   DocumentMenu::Show doc;
@@ -60,15 +79,8 @@ static bool showStandaloneDocument(const modkit::DocumentOpenSpec& spec, const W
       }
     }
   if(spec.isMap) {
-    if(!spec.level.empty() && wrld != nullptr) {
-      std::string lvl = spec.level;
-      const size_t bg = lvl.rfind('\\');
-      if(bg != std::string::npos)
-        lvl = lvl.substr(bg + 1);
-      for(char& ch : lvl)
-        ch = GothicText::asciiLower(ch);
-      doc.showPlayer = (wrld->name() == lvl);
-      }
+    if(!spec.level.empty() && wrld != nullptr)
+      doc.showPlayer = DocumentMenu::matchesLevel(*wrld,spec.level);
     doc.wbounds = Tempest::Rect(spec.levelCoords[0], spec.levelCoords[1],
                                 spec.levelCoords[2] - spec.levelCoords[0],
                                 spec.levelCoords[3] - spec.levelCoords[1]);
@@ -339,13 +351,20 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   visitedWorlds.resize(wssSize);
   for(size_t i=0; i<wssSize; ++i)
     fin.read(visitedWorlds[i].name);
-  for(size_t i=0; i<wssSize; ++i)
-    visitedWorlds[i].load(fin);
+  for(size_t i=0; i<wssSize; ++i) {
+    auto& saved=visitedWorlds[i];
+    saved.load(fin);
+    for(size_t j=0; j<i; ++j)
+      if(visitedWorlds[j].owns(saved.name) || saved.owns(visitedWorlds[j].name))
+        throw std::runtime_error("Duplicate visited world snapshot");
+    }
   }
 
   std::string    wname;
   fin.setEntry("game/session");
   fin.read(ticks,wrldTime,wrldTimePart,wname);
+  if(isWorldKnown(wname))
+    throw std::runtime_error("Active world is also stored as a visited world");
 
   cam.reset(new Camera());
   initRpg(std::move(customRules), &fin);
@@ -363,10 +382,16 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
   }
 
   if(true) {
+    // A pre-existing single-world object array must keep its original indices.
+    const bool paired=fin.entrySize(("worlds/"+wname+"/regional-vobs").c_str()).has_value();
     setWorld(std::unique_ptr<World>(new World(*this,*activeRules,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
-      })));
+      },paired)));
     wrld->load(fin);
+    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-rooms").c_str()))
+      modkit::RpgWorldStartup::restoreNeighbourRooms(*wrld,startupFlags(modRuntime.stateStore()));
+    if(wrld->hasJoinedPass() && !fin.entrySize(("worlds/"+wname+"/regional-routines").c_str()))
+      modkit::RpgWorldStartup::restoreNeighbourRoutines(*wrld);
     }
 
   Gothic::inst().setLoadingProgress(70);
@@ -387,7 +412,10 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
       mr->loadEffectState(fin);
     if(fin.setEntry("game/mod-rules-state"))
       mr->loadRulesState(fin);
-    mr->story().syncAllQuests(modRuntime.stateStore());
+    // The native journal also contains topics created by LOG_CreateTopic.
+    // Rebuilding it from the mod store alone would discard those entries.
+    for(const auto& [id,quest]:modRuntime.stateStore().quests())
+      mr->story().syncQuest(quest);
     }
 
   if(auto hero = wrld->player())
@@ -413,7 +441,8 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   SaveGameHeader hdr;
   hdr.version   = Serialize::Current;
   hdr.name      = name;
-  hdr.world     = wrld->name();
+  // The slot shows the hero's side. game/session retains the coordinate frame.
+  hdr.world     = wrld->storyWorld();
   {
   time_t now = std::time(nullptr);
   tm*    tp  = std::localtime(&now);
@@ -560,7 +589,7 @@ void GameSession::initMods() {
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, wrld.get());
       std::vector<modkit::ModDialogChoice> modChoices;
-      modRuntime.collectDialogChoices(adapter, npc.entityId(), wrld->npcSymbolName(&npc), important, modChoices);
+      modRuntime.collectDialogChoices(adapter, npc.entityId(), modkit::dialogNpcSymbol(npc), important, modChoices);
       out.reserve(modChoices.size());
       for(auto& mc : modChoices) {
         DlgChoice ch;
@@ -587,7 +616,7 @@ void GameSession::initMods() {
           modkit::TriggerFireHookInput in;
           in.hero        = heroId;
           in.handler     = std::string(fnName);
-          in.world       = std::string(wrld->name());
+          in.world       = std::string(wrld->storyWorld());
           (void)modRuntime.evaluateTriggerFire(adapter, in);
           }
         return;
@@ -600,13 +629,13 @@ void GameSession::initMods() {
           in.hero        = heroId;
           in.triggerId   = trig.id;
           in.handler     = trig.handler;
-          in.world       = std::string(wrld->name());
+          in.world       = std::string(wrld->storyWorld());
           const auto hr  = modRuntime.evaluateTriggerFire(adapter, in);
           return !(hr.cancel || hr.handled);
           };
         }
       mr->story().fireWorldTrigger(
-        fnName, wrld->name(), adapter, heroGuild, {},
+        fnName, wrld->storyWorld(), adapter, heroGuild, {},
         [this, &adapter](const modkit::QuestRuntimeState& q, std::string_view entry) {
           modRuntime.dispatchQuestChanged(adapter, q, entry);
           },
@@ -803,6 +832,21 @@ std::unique_ptr<World> GameSession::clearWorld() {
   return std::move(wrld);
   }
 
+const WorldRegions* GameSession::worldRegions() {
+  if(Resources::isStandaloneMode())
+    return nullptr;
+  if(!triedRegions) {
+    triedRegions=true;
+    try {
+      regions=std::make_unique<WorldRegions>(stockRegionalNpcs,stockRegionalRoutes);
+      }
+    catch(const std::runtime_error& e) {
+      Log::e("Shared region index unavailable: ",e.what());
+      }
+    }
+  return regions.get();
+  }
+
 void GameSession::changeWorld(std::string_view world, std::string_view wayPoint) {
   chWorld.zen = world;
   chWorld.wp  = wayPoint;
@@ -895,6 +939,8 @@ bool GameSession::tick(uint64_t dt) {
   wrldTimePart = add%divTime;
   wrldTime.addMilis(add/divTime);
 
+  if(wrld->hasJoinedPass())
+    updateStoryRegion();
   if(activeRules)
     activeRules->tick(dt);
   wrld->tick(dt,installed);
@@ -960,23 +1006,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   if(LoadProbe::enabled())
     LoadProbe::mark("change_begin",-1,"to="+std::string(w));
   auto probeT = LoadProbe::now();
-  if(wrld != nullptr) {
-    prevWorldName = std::string(wrld->name());
-    if(modRuntime.hasWorldLeaveHook()) {
-      modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get());
-      modkit::WorldLeaveHookInput leaveIn;
-      leaveIn.hero    = adapter.heroId();
-      leaveIn.worldId = std::string(wrld->name());
-      const auto dotPos = leaveIn.worldId.rfind('.');
-      leaveIn.worldStem = (dotPos == std::string::npos) ? leaveIn.worldId : leaveIn.worldId.substr(0, dotPos);
-      for(char& c : leaveIn.worldStem)
-        c = GothicText::asciiUpper(c);
-      leaveIn.nextWorld = std::string(w);
-      leaveIn.waypoint  = std::string(wayPoint);
-      modRuntime.evaluateWorldLeave(adapter, leaveIn);
-      }
-    }
+  if(wrld != nullptr)
+    leaveStoryWorld(w,wayPoint);
   HeroStorage hdata;
   if(auto hero = wrld->player())
     hdata.save(*hero);
@@ -993,6 +1024,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
       sp->resetVarPointers();
     }
 
+  const auto* destination=WorldRegions::find(w);
   const WorldStateStorage& wss = findStorage(w);
   // Update world name for non-empty wss in case we have a mixed-case world name - otherwise wss is empty for already visited world
   if(!wss.isEmpty())
@@ -1002,7 +1034,10 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     Gothic::inst().setLoadingProgress(v);
     };
 
-  std::unique_ptr<World> ret = std::unique_ptr<World>(new World(*this,*activeRules,w,wss.isEmpty(),loadProgress));
+  // A parked single-region snapshot also keeps the other side separate.
+  const bool allowPair=wss.isEmpty() ? destination && !isWorldKnown(WorldRegions::neighbour(*destination).world)
+                                     : wss.region.frame!=nullptr;
+  auto ret=std::make_unique<World>(*this,*activeRules,w,wss.isEmpty(),loadProgress,allowPair);
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
@@ -1014,20 +1049,21 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
   if(LoadProbe::enabled())
     LoadProbe::mark("change_restore_state",LoadProbe::msSince(probeT),"bytes="+std::to_string(wss.storage.size()));
 
-  if(1) {
-    // put hero to world
-    hdata.putToWorld(*game->wrld,wayPoint);
-    }
+  // Hero placement uses the frame's waypoint namespace. Entry scripts keep the original name.
+  hdata.putToWorld(*wrld,wrld->portalTarget(destination,wayPoint));
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
 
   probeT = LoadProbe::now();
-  initScripts(wss.isEmpty(), wayPoint);
+  bool firstVisit=wss.isEmpty();
+  if(destination && wrld->hasJoinedPass() && !wss.isEmpty())
+    firstVisit=wrld->enterRegion(destination!=WorldRegions::find(wrld->name()));
+  initScripts(wss.isEmpty(), wayPoint, firstVisit);
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_startup",LoadProbe::msSince(probeT),
                     "first="+std::to_string(wss.isEmpty())+" npcs="+std::to_string(wrld->npcCount()));
   probeT = LoadProbe::now();
-  wrld->triggerOnStart(wss.isEmpty());
+  wrld->triggerOnStart(firstVisit);
   if(LoadProbe::enabled())
     LoadProbe::mark("trigger_start",LoadProbe::msSince(probeT));
 
@@ -1049,7 +1085,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
 
 const WorldStateStorage& GameSession::findStorage(std::string_view name) {
   for(auto& i:visitedWorlds)
-    if(i.compareName(name))
+    if(i.owns(name))
       return i;
   static WorldStateStorage wss;
   return wss;
@@ -1073,7 +1109,7 @@ std::vector<DlgChoice> GameSession::updateDialog(const DlgChoice &dlg, Npc& play
     wireModAdapter(adapter, wrld.get());
     std::vector<modkit::ModDialogChoice> sub;
     modRuntime.collectDialogSubChoices(adapter, std::string_view(dlg.external).substr(7),
-                                       player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc), sub);
+                                       player.entityId(), npc.entityId(), modkit::dialogNpcSymbol(npc), sub);
     ret.reserve(sub.size());
     for(auto& mc : sub) {
       ::DlgChoice ch;
@@ -1094,26 +1130,24 @@ std::vector<DlgChoice> GameSession::updateDialog(const DlgChoice &dlg, Npc& play
   }
 
 DlgExecResult GameSession::dialogExec(const DlgChoice &dlg, Npc& player, Npc& npc) {
-  if(dlg.handle != nullptr) {
-    if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
-      if(auto* sp = mr->storyPrograms(); sp != nullptr && sp->isLoaded()) {
-        auto out = sp->execDialog(dlg, player, npc);
-        // Native dialogs completed by RpgStoryProgramRunner must still report the
-        // chosen parent/choice node once (dialog_chosen) before returning.
-        Gothic::inst().onDialogChosen(dlg, player, npc);
-        return out;
-        }
-      }
-    }
+  if(wrld == nullptr)
+    return {};
   DlgExecResult out;
-  if(wrld != nullptr && dlg.handle == nullptr) {
+  if(dlg.handle != nullptr) {
+    auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
+    auto* sp = mr != nullptr ? mr->storyPrograms() : nullptr;
+    if(sp == nullptr || !sp->isLoaded())
+      return {};
+    out = sp->execDialog(dlg, player, npc);
+    }
+  else {
     if(&player != &npc)
       player.stopAnim("");
     if(dlg.external.rfind("modkit:", 0) == 0) {
       modkit::RealWorldAdapter adapter(*wrld);
       wireModAdapter(adapter, wrld.get());
       const auto hr = modRuntime.execDialogResult(adapter, std::string_view(dlg.external).substr(7),
-                                                  player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+                                                  player.entityId(), npc.entityId(), modkit::dialogNpcSymbol(npc));
       out.openTrade = hr.openTrade;
       auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
       if(out.openTrade && !modRegistry.trades().empty() && mr &&
@@ -1130,8 +1164,8 @@ DlgExecResult GameSession::dialogExec(const DlgChoice &dlg, Npc& player, Npc& np
     else if(Gothic::inst().dialogExtraExecFn) {
       Gothic::inst().dialogExtraExecFn(dlg, player, npc);
       }
-    Gothic::inst().onDialogChosen(dlg, player, npc);
     }
+  Gothic::inst().onDialogChosen(dlg, player, npc);
   return out;
   }
 
@@ -1169,63 +1203,98 @@ bool GameSession::isInDialog() const {
 
 bool GameSession::isWorldKnown(std::string_view name) const {
   for(auto& i:visitedWorlds)
-    if(i.name==name)
+    if(i.owns(name))
       return true;
   return false;
   }
 
-void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint) {
+void GameSession::leaveStoryWorld(std::string_view next, std::string_view waypoint) {
+  prevWorldName = std::string(wrld->storyWorld());
+  if(modRuntime.hasWorldLeaveHook()) {
+    modkit::RealWorldAdapter adapter(*wrld);
+    wireModAdapter(adapter, wrld.get());
+    modkit::WorldLeaveHookInput leaveIn;
+    leaveIn.hero    = adapter.heroId();
+    leaveIn.worldId = std::string(wrld->storyWorld());
+    const auto dotPos = leaveIn.worldId.rfind('.');
+    leaveIn.worldStem = (dotPos == std::string::npos) ? leaveIn.worldId : leaveIn.worldId.substr(0, dotPos);
+    for(char& c : leaveIn.worldStem)
+      c = GothicText::asciiUpper(c);
+    leaveIn.nextWorld = std::string(next);
+    leaveIn.waypoint  = std::string(waypoint);
+    modRuntime.evaluateWorldLeave(adapter, leaveIn);
+    }
+  }
+
+void GameSession::enterStoryWorld(bool firstTime, std::string_view entryWaypoint) {
+  auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get());
+  if(!mr || !modRuntime.hasWorldEnterHook())
+    return;
+  auto* sp = mr->storyPrograms();
+  const auto wname = wrld->storyWorld();
+  const auto name = wname.substr(0,wname.rfind('.'));
+  modkit::RealWorldAdapter adapter(*wrld);
+  wireModAdapter(adapter, wrld.get());
+  modkit::WorldEnterHookInput enterIn;
+  enterIn.hero      = adapter.heroId();
+  enterIn.worldId   = std::string(wname);
+  enterIn.worldStem = std::string(name);
+  for(char& c : enterIn.worldStem)
+    c = GothicText::asciiUpper(c);
+  enterIn.prevWorld = prevWorldName;
+  if(!entryWaypoint.empty())
+    enterIn.waypoint = std::string(entryWaypoint);
+  else
+    enterIn.waypoint = wrld->startPoint().name;
+  enterIn.firstTime = firstTime;
+  enterIn.chapter   = mr->storyChapterValue();
+  enterIn.heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
+  (void)modRuntime.evaluateWorldEnter(adapter, enterIn);
+  if(sp != nullptr && sp->isLoaded()) {
+    // Keep declarative trigger conditions in sync with B_ENTER_*.
+    if(wrld->hasJoinedPass())
+      if(auto level=sp->globalInt("CURRENTLEVEL"))
+        mr->story().setStoryFlag("CURRENTLEVEL",*level);
+    sp->initNpcGlobals();
+    }
+  }
+
+void GameSession::updateStoryRegion() {
+  auto* hero=wrld->player();
+  if(!hero || hero->inTransit() || wrld->teleporting())
+    return;
+  const auto next=wrld->storyWorldAt(hero->position());
+  if(next==wrld->storyWorld())
+    return;
+  const auto pos=WorldRegions::find(wrld->name())->toGlobal(hero->position());
+  auto waypoint=wrld->regionLayout()->entryAt(pos,next,wrld->hasJoinedMine());
+  if(waypoint.empty())
+    if(auto* near=wrld->findWayPoint(hero->position()))
+      waypoint=near->name;
+  leaveStoryWorld(next,waypoint);
+  const bool first=wrld->enterRegion(next!=wrld->name());
+  enterStoryWorld(first,waypoint);
+  wrld->triggerOnStart(first);
+  if(LoadProbe::enabled())
+    Log::i("[region-stream] story=",std::string(next)," first=",int(first)," entry=",std::string(waypoint));
+  }
+
+void GameSession::initScripts(bool firstTime, std::string_view entryWaypoint, bool firstRegionVisit) {
   LoadProbe::Startup::Scope probe(LoadProbe::Startup::Script,true);
   LoadProbe::Startup::Detail::Scope script("script_phase");
   auto wname = wrld->name();
-  auto dot   = wname.rfind('.');
-  auto name  = (dot==std::string::npos ? wname : wname.substr(0,dot));
-
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     mr->applyWorldNavTolerances(wname);
     if(firstTime)
       mr->startupFloor().begin(wrld.get());
     const int32_t chapter   = mr->storyChapterValue();
     const int32_t heroGuild = wrld->player() ? int32_t(wrld->player()->guild()) : 0;
-    auto flagReader = [this](std::string_view key) -> int32_t {
-      std::string storyKey(modkit::RpgStoryRuntime::FlagPrefix);
-      storyKey.append(key);
-      if(modRuntime.stateStore().get(modkit::RpgStoryRuntime::StoryNamespace, storyKey).has_value())
-        return modkit::RpgStoryRuntime::flag(modRuntime.stateStore(), key);
-      if(auto v = modRuntime.stateStore().get("base_gothic", std::string(key))) {
-        if(const auto* iv = std::get_if<int64_t>(&*v))
-          return int32_t(*iv);
-        if(const auto* bv = std::get_if<bool>(&*v))
-          return *bv ? 1 : 0;
-        }
-      return 0;
-      };
     auto res = modkit::RpgWorldStartup::run(
-      *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), flagReader, chapter, heroGuild);
+      *wrld, modRegistry, wrld->name(), firstTime, &mr->startupFloor(), startupFlags(modRuntime.stateStore()), chapter, heroGuild);
     auto* sp = mr->storyPrograms();
     if(sp != nullptr && sp->isLoaded())
       sp->initNpcGlobals();
-    if(modRuntime.hasWorldEnterHook()) {
-      modkit::RealWorldAdapter adapter(*wrld);
-      wireModAdapter(adapter, wrld.get());
-      modkit::WorldEnterHookInput enterIn;
-      enterIn.hero      = adapter.heroId();
-      enterIn.worldId   = std::string(wname);
-      enterIn.worldStem = std::string(name);
-      for(char& c : enterIn.worldStem)
-        c = GothicText::asciiUpper(c);
-      enterIn.prevWorld = prevWorldName;
-      if(!entryWaypoint.empty())
-        enterIn.waypoint = std::string(entryWaypoint);
-      else
-        enterIn.waypoint = wrld->startPoint().name;
-      enterIn.firstTime = firstTime;
-      enterIn.chapter   = mr->storyChapterValue();
-      enterIn.heroGuild = heroGuild;
-      (void)modRuntime.evaluateWorldEnter(adapter, enterIn);
-      if(sp != nullptr && sp->isLoaded())
-        sp->initNpcGlobals();
-      }
+    enterStoryWorld(firstTime || firstRegionVisit, entryWaypoint);
     script.stop();
     LoadProbe::Startup::Scope placementProbe(LoadProbe::Startup::NpcPlacement);
     LoadProbe::Startup::Detail::Scope placement("placement_phase");

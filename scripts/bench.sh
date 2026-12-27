@@ -137,7 +137,15 @@ if [[ "$NAME" == routine-return || "$NAME" == npc-day-parity || "$NAME" == npc-t
     [[ "$WORLD" == NEWWORLD.ZEN ]] || { echo "bench: routine-return requires WORLD=NEWWORLD.ZEN" >&2; exit 2; }
   fi
 fi
-if [[ "$NAME" == streaming-flythrough || "$NAME" == streaming-shots || "$NAME" == furniture-parts ]]; then
+STREAMING_PROFILE=0
+case "$NAME" in
+  streaming-flythrough) STREAMING_PROFILE=1 ;;
+  streaming-physics-khorinis|streaming-physics-valley)
+    STREAMING_PROFILE=1
+    export OPENGOTHIC_PHYSICS_STREAMING="${OPENGOTHIC_PHYSICS_STREAMING:-1}"
+    ;;
+esac
+if [[ $STREAMING_PROFILE == 1 || "$NAME" == streaming-shots || "$NAME" == furniture-parts ]]; then
   export WORLD="${WORLD:-NEWWORLD.ZEN}"
   if [[ "$BENCH_HEADLESS" == 0 ]]; then
     export RYZEN_BENCH_CLASS="${RYZEN_BENCH_CLASS:-quiet}"
@@ -269,7 +277,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && "$NEEDS_CADENCE" == 1 ]]; then
 fi
 
 # Chunk publication measurements need frame profiling as well as normal cadence.
-if [[ "${RYZEN_BENCH:-}" != 1 && "$NAME" == streaming-flythrough ]]; then
+if [[ "${RYZEN_BENCH:-}" != 1 && $STREAMING_PROFILE == 1 ]]; then
   PROFILE_BUILD="$(dirname "$GAME_BIN")"
   PROFILE_SUPPORTED=0
   for ((i = 0; i < 4; i++)); do
@@ -282,7 +290,7 @@ if [[ "${RYZEN_BENCH:-}" != 1 && "$NAME" == streaming-flythrough ]]; then
     PROFILE_BUILD="$(dirname "$PROFILE_BUILD")"
   done
   if [[ "$PROFILE_SUPPORTED" != 1 ]]; then
-    echo 'bench: streaming-flythrough requires -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON; use BENCH_HOST=ryzen to wait for Ryzen' >&2
+    echo "bench: $NAME requires -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON; use BENCH_HOST=ryzen to wait for Ryzen" >&2
     exit 2
   fi
 fi
@@ -512,7 +520,7 @@ fi
 GAME_BIN="$GAME_BIN" bash "$ROOT/scripts/base-ensure.sh" "$GOTHIC_DIR"
 
 BACKGROUND=1
-if [[ "$NAME" == streaming-flythrough ]]; then
+if [[ $STREAMING_PROFILE == 1 ]]; then
   export OPENGOTHIC_FRAME_PROFILE="$OUT/frameprofile.csv" OPENGOTHIC_BENCH_VISIBLE=1 OPENGOTHIC_LOADPROBE=1
   BACKGROUND=0
 fi
@@ -742,7 +750,7 @@ if not valid:
     raise SystemExit('bench: normal-clock timing did not complete; no valid cadence measurement')
 PY
 fi
-if [[ "$NAME" == streaming-flythrough ]]; then
+if [[ $STREAMING_PROFILE == 1 ]]; then
   python3 "$ROOT/scripts/perf_report.py" run "$OUT" || REPORT_RC=1
 fi
 echo "bench: ran on $HOST"

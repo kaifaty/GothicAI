@@ -15,6 +15,9 @@
 #include "society/journal.h"
 #include "society/society.h"
 
+#include "societyflows.h"
+
+#include <optional>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -35,7 +38,7 @@ double since(Clock::time_point from) {
 
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
-                      "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only]\n");
+                      "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only [--flows]]\n");
   return 2;
   }
 
@@ -51,7 +54,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  bool summaryOnly = false;
+  bool summaryOnly = false, flows = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -68,6 +71,8 @@ int main(int argc, char** argv) {
       configPath = argv[++i];
     else if(std::strcmp(argv[i],"--policy")==0 && hasValue)
       policy = argv[++i];
+    else if(std::strcmp(argv[i],"--flows")==0)
+      flows = true;
     else if(std::strcmp(argv[i],"--summary-only")==0)
       summaryOnly = true;
     else if(std::strcmp(argv[i],"--trace")==0 && hasValue)
@@ -118,6 +123,8 @@ int main(int argc, char** argv) {
 
     if(w.config.social.strictEconomy && !decide)
       throw std::runtime_error("strict_economy requires teacher or random policy");
+    if(flows && !summaryOnly)
+      throw std::runtime_error("--flows requires --summary-only");
     if(summaryOnly && (!decide || !traceNpc.empty() || !w.config.social.enabled))
       throw std::runtime_error("--summary-only requires a social config, teacher or random policy and no trace");
     if(summaryOnly && days>=static_cast<unsigned long>((Society::NeverSimTime-w.startTime())/Society::DaySeconds))
@@ -179,6 +186,9 @@ int main(int argc, char** argv) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
       out << "day,people,gold,treasury,food,merchant_food,goods,no_gold,no_food,events,decisions,chats,meals,food_trades,paid_shifts,"
              "goods_trades,critical_food,empty_shops,forage_starts,first_empty_treasury_day\n";
+      std::optional<Society::FlowReport> report;
+      if(flows)
+        report.emplace(sim,outDir);
       uint64_t forageStarts = 0;
       Society::Time emptyDay = -1;
       // Match the journal runner's time boundaries and release events at the same cadence.
@@ -186,8 +196,13 @@ int main(int argc, char** argv) {
       for(Society::Time elapsed=0; elapsed<=end; elapsed+=Society::Marks::Period) {
         playTo(w.startTime()+elapsed);
         for(const auto& event:Society::drainEvents(sim))
-          if(event.kind==Society::EventKind::ActivityStarted && event.a==w.forageState && event.b!=Society::NoPoint)
+          if(event.kind==Society::EventKind::ActivityStarted && event.a==w.forageState && event.b!=Society::NoPoint) {
             ++forageStarts;
+            if(report)
+              ++sim.flows[event.npc].forageStarts;
+            }
+        if(report)
+          report->mark(sim,elapsed,end);
         const auto day = elapsed/Society::DaySeconds;
         if(elapsed%Society::DaySeconds!=0)
           continue;

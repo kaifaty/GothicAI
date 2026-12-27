@@ -79,32 +79,27 @@ void BaseSpaceIndex::rebuildPtrTable() const {
   tbl.valid = true;
   }
 
-void BaseSpaceIndex::clear() {
-  arr.clear();
+void BaseSpaceIndex::resetIndex() {
   index.clear();
   indexSplits.clear();
   dynamic.clear();
-  if(ptrTable) {
-    ptrTable->slots.clear();
-    ptrTable->live = 0;
-    ptrTable->tombstones = 0;
-    ptrTable->valid = false;
-    }
+  pendingStatic = 0;
   tombstones = 0;
-  dirty = false;
-  ++ver;
+  dirty = !arr.empty();
+  }
+
+void BaseSpaceIndex::clear() {
+  arr.clear();
+  ptrTable.reset();
+  invalidate();
   }
 
 void BaseSpaceIndex::invalidate() {
-  index.clear();
-  indexSplits.clear();
-  dynamic.clear();
-  tombstones = 0;
-  dirty = !arr.empty();
+  resetIndex();
   ++ver;
   }
 
-void BaseSpaceIndex::add(PlacedObject* v) {
+void BaseSpaceIndex::append(PlacedObject* v) {
   const size_t newIdx = arr.size();
   arr.push_back(v);
   if(ptrTable && ptrTable->valid && v!=nullptr && v!=ptrTombstoneKey()) {
@@ -137,12 +132,51 @@ void BaseSpaceIndex::add(PlacedObject* v) {
         }
       }
     }
-  index.clear();
-  indexSplits.clear();
-  dynamic.clear();
-  tombstones = 0;
-  dirty = true;
+  }
+
+void BaseSpaceIndex::add(PlacedObject* v) {
+  append(v);
+  invalidate();
+  }
+
+void BaseSpaceIndex::insert(PlacedObject* v) {
+  if(dirty || arr.empty()) {
+    add(v);
+    return;
+    }
+  append(v);
   ++ver;
+  insertMember(v);
+  }
+
+void BaseSpaceIndex::insertMember(PlacedObject* v) {
+  if(v->isDynamic()) {
+    dynamic.insert(dynamic.end()-pendingStatic,v);
+    return;
+    }
+  // An empty node can accept any point inside its ancestors' half-spaces.
+  // Its own split stays fixed because the two children have not moved.
+  if(tombstones>0) {
+    const auto slot = findIndexSlot(0,index.size(),0,nullptr,v->position());
+    if(slot!=size_t(-1)) {
+      index[slot] = v;
+      --tombstones;
+      return;
+      }
+    }
+  dynamic.push_back(v);
+  // Bound the extra radius checks even in a very large tree.
+  if(++pendingStatic>=64)
+    resetIndex();
+  }
+
+void BaseSpaceIndex::update(PlacedObject* v) {
+  ++ver;
+  if(dirty)
+    return;
+  removeMember(v);
+  if(!dirty)
+    insertMember(v);
   }
 
 void BaseSpaceIndex::del(PlacedObject* v) {
@@ -223,23 +257,29 @@ void BaseSpaceIndex::del(PlacedObject* v) {
     return;
 
   if(arr.empty()) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = false;
+    resetIndex();
     return;
     }
-
   if(dirty)
     return;
+  removeMember(v);
+  if(tombstones>0 && tombstones*TombstoneCompactionDivisor>=index.size())
+    resetIndex();
+  }
 
-  for(size_t i=0; i<dynamic.size(); ++i) {
-    if(dynamic[i]==v) {
-      dynamic[i] = dynamic.back();
-      dynamic.pop_back();
-      return;
+void BaseSpaceIndex::removeMember(PlacedObject* v) {
+  auto it = std::find(dynamic.begin(),dynamic.end(),v);
+  if(it!=dynamic.end()) {
+    if(it<dynamic.end()-pendingStatic) {
+      // Keep swap removal for dynamic objects. Only the bounded tail shifts.
+      auto last = dynamic.end()-pendingStatic-1;
+      *it = *last;
+      it = last;
+      } else {
+      --pendingStatic;
       }
+    dynamic.erase(it);
+    return;
     }
 
   size_t slot = findIndexSlot(0,index.size(),0,v,v->position());
@@ -252,23 +292,11 @@ void BaseSpaceIndex::del(PlacedObject* v) {
       }
     }
   if(slot==size_t(-1)) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = true;
+    resetIndex();
     return;
     }
-
   index[slot] = nullptr;
   ++tombstones;
-  if(tombstones*TombstoneCompactionDivisor>=index.size()) {
-    index.clear();
-    indexSplits.clear();
-    dynamic.clear();
-    tombstones = 0;
-    dirty = true;
-    }
   }
 
 bool BaseSpaceIndex::hasObject(const PlacedObject* v) const {
@@ -288,8 +316,14 @@ bool BaseSpaceIndex::hasObject(const PlacedObject* v) const {
 void BaseSpaceIndex::find(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, PlacedObject*)) {
   if(dirty)
     buildIndex();
-  for(auto& i:dynamic)
-    (*func)(ctx,i);
+  const double qR = double(R) + 675.0;
+  if(qR >= 0.0) {
+    const double qR2 = qR * qR;
+    for(PlacedObject* const i : dynamic) {
+      if(double((i->position() - p).quadLength()) <= qR2)
+        (*func)(ctx, i);
+      }
+    }
   implFind(index.data(),indexSplits.data(),index.size(),0,p,R,ctx,func);
   }
 
@@ -297,6 +331,12 @@ void BaseSpaceIndex::findStatic(const Tempest::Vec3& p, float R, const void* ctx
   if(dirty)
     buildIndex();
   implFind(index.data(),indexSplits.data(),index.size(),0,p,R,ctx,func);
+  const double radius = double(R)+675.0;
+  for(size_t i=dynamic.size()-pendingStatic;i<dynamic.size();++i) {
+    auto* obj = dynamic[i];
+    if(double((obj->position()-p).quadLength())<=radius*radius)
+      func(ctx,obj);
+    }
   }
 
 void BaseSpaceIndex::buildIndex() {
@@ -304,6 +344,7 @@ void BaseSpaceIndex::buildIndex() {
     ++buildProbe->rebuilds;
   dynamic.clear();
   std::vector<BuildEntry> entries;
+  pendingStatic = 0;
   for(size_t i=0; i<arr.size(); ++i) {
     PlacedObject* const v = arr[i];
     if(v->isDynamic()) {
@@ -417,9 +458,7 @@ size_t BaseSpaceIndex::findIndexSlot(size_t lo, size_t cnt, uint8_t depth,
     return size_t(-1);
 
   const uint8_t axis = uint8_t(depth%3u);
-  const float splitCoord = (index[idx]!=nullptr)
-                           ? axisCoord(index[idx]->position(),axis)
-                           : indexSplits[idx];
+  const float splitCoord = indexSplits[idx];
   const float targetCoord = axisCoord(targetPos,axis);
   const uint8_t nextDepth = uint8_t(axis+1u);
 
@@ -457,7 +496,7 @@ void BaseSpaceIndex::implFind(PlacedObject** v, const float* splits, size_t cnt,
     const Tempest::Vec3 pos = obj->position();
     if(double((pos-p).quadLength())<=qR*qR)
       func(ctx,obj);
-    splitPos = axisCoord(pos,depth);
+    splitPos = splits!=nullptr ? splits[mid] : axisCoord(pos,depth);
     } else {
     if(splits==nullptr)
       return;
@@ -480,35 +519,80 @@ static float coordinate(const Tempest::Vec3& v,unsigned axis) {
   }
 
 void InteractionIndex::rebuild(std::vector<Bounds> entries) {
-  tree=std::move(entries);
-  extent=0;
-  for(const auto& entry:tree) extent=std::max(extent,entry.radius);
-  split(tree,0);
+  tree.clear();
+  tree.reserve(entries.size());
+  for(const auto& entry:entries) {
+    Node node;
+    node.id     = entry.id;
+    node.target = entry.target;
+    node.center = entry.center;
+    node.radius = entry.radius;
+    tree.push_back(node);
+    }
+  build(tree,0);
   ready=true;
   }
 
-void InteractionIndex::split(std::span<Bounds> entries,unsigned axis) {
-  if(entries.size()<2) return;
-  const auto mid=entries.size()/2;
-  std::nth_element(entries.begin(),entries.begin()+ptrdiff_t(mid),entries.end(),[axis](const Bounds& a,const Bounds& b) {
-    return coordinate(a.center,axis)<coordinate(b.center,axis);
-    });
-  split(entries.first(mid),(axis+1)%3);
-  split(entries.subspan(mid+1),(axis+1)%3);
-  }
+void InteractionIndex::build(std::span<Node> entries,unsigned axis) {
+  if(entries.empty())
+    return;
+  if(entries.size()==1) {
+    Node& node = entries[0];
+    const double r = (node.radius>0.f) ? double(node.radius) : 0.0;
+    node.subMin[0] = double(node.center.x)-r;
+    node.subMin[1] = double(node.center.y)-r;
+    node.subMin[2] = double(node.center.z)-r;
+    node.subMax[0] = double(node.center.x)+r;
+    node.subMax[1] = double(node.center.y)+r;
+    node.subMax[2] = double(node.center.z)+r;
+    return;
+    }
 
-void InteractionIndex::find(const Tempest::Vec3& p,float radius,const std::function<void(modkit::EntityId)>& visit) const {
-  if(ready) query(tree,0,p,radius,visit);
-  }
+  const size_t mid = entries.size()/2;
+  std::nth_element(entries.begin(),
+                   entries.begin()+static_cast<std::ptrdiff_t>(mid),
+                   entries.end(),
+                   [axis](const Node& a,const Node& b) {
+                     return coordinate(a.center,axis)<coordinate(b.center,axis);
+                     });
+  const unsigned nextAxis = (axis+1u)%3u;
+  if(mid>0)
+    build(entries.first(mid),nextAxis);
+  if(mid+1<entries.size())
+    build(entries.subspan(mid+1),nextAxis);
 
-void InteractionIndex::query(std::span<const Bounds> entries,unsigned axis,const Tempest::Vec3& p,float radius,
-                             const std::function<void(modkit::EntityId)>& visit) const {
-  if(entries.empty()) return;
-  const auto mid=entries.size()/2;
-  const auto& node=entries[mid];
-  const float reach=radius+node.radius;
-  if((p-node.center).quadLength()<=reach*reach) visit(node.id);
-  const float delta=coordinate(p,axis)-coordinate(node.center,axis);
-  if(delta<=radius+extent) query(entries.first(mid),(axis+1)%3,p,radius,visit);
-  if(delta>=-radius-extent) query(entries.subspan(mid+1),(axis+1)%3,p,radius,visit);
+  Node& node = entries[mid];
+  const double r = (node.radius>0.f) ? double(node.radius) : 0.0;
+  double min0 = double(node.center.x)-r;
+  double min1 = double(node.center.y)-r;
+  double min2 = double(node.center.z)-r;
+  double max0 = double(node.center.x)+r;
+  double max1 = double(node.center.y)+r;
+  double max2 = double(node.center.z)+r;
+
+  if(mid>0) {
+    const Node& left = entries[mid/2];
+    min0 = std::min(min0,left.subMin[0]);
+    min1 = std::min(min1,left.subMin[1]);
+    min2 = std::min(min2,left.subMin[2]);
+    max0 = std::max(max0,left.subMax[0]);
+    max1 = std::max(max1,left.subMax[1]);
+    max2 = std::max(max2,left.subMax[2]);
+    }
+  if(mid+1<entries.size()) {
+    const auto rightSpan = entries.subspan(mid+1);
+    const Node& right = rightSpan[rightSpan.size()/2];
+    min0 = std::min(min0,right.subMin[0]);
+    min1 = std::min(min1,right.subMin[1]);
+    min2 = std::min(min2,right.subMin[2]);
+    max0 = std::max(max0,right.subMax[0]);
+    max1 = std::max(max1,right.subMax[1]);
+    max2 = std::max(max2,right.subMax[2]);
+    }
+  node.subMin[0] = min0;
+  node.subMin[1] = min1;
+  node.subMin[2] = min2;
+  node.subMax[0] = max0;
+  node.subMax[1] = max1;
+  node.subMax[2] = max2;
   }

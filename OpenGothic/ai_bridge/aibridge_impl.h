@@ -156,6 +156,7 @@ struct AiBridge::Impl final {
   bool                 replaceSvm = false;
   uint64_t             svmLines = 0;
   std::string          lastError;
+  std::string          reportedWorld;
 
   SessionBranch        session;
   BodyBridge           body;

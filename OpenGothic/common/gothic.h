@@ -280,6 +280,7 @@ class Gothic final : public GameServices, public GameHost {
     const std::vector<ItmFlags>& inventoryCategoryOrder() const override;
     Camera* sessionCamera(GameSession& session) override;
     GameRules* sessionRules(GameSession& session) override;
+    const WorldRegions* sessionRegions(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
     const uint64_t* sessionTickCountPtr(GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;

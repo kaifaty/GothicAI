@@ -172,7 +172,7 @@ class Renderer final {
     Tempest::Size effectResolution() const;
     Tempest::Size fogMaskResolution() const;
 
-    void updateCamera(const WorldView& wview, const Camera &camera);
+    void updateCamera(const Camera& camera);
     void prepareTaa(WorldView& wview, const Camera& camera);
     bool requiresRtScene() const;
     bool requiresLightsTree() const;

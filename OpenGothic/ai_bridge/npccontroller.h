@@ -38,6 +38,8 @@ class NpcController final {
     // a snapshot of the npc now: attached ones get theirs on the next tick, free ones (v7) at once;
     // false if there is no such npc
     bool requestSnapshot(World& world, std::string_view symbol);
+    std::string buildSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action, bool following,
+                              bool regionChanged=false);
     void tick(World& world);
     void perception(World& world, Npc& self, Npc& other, Npc* victim, PercType perc);
 
@@ -131,7 +133,6 @@ class NpcController final {
     void emitActionResult(std::string_view id, std::string_view npc, std::string_view status,
                           std::string_view detail, double distance);
     void emitSnapshot(World& world, Controlled& c, Npc& npc);
-    void emitSnapshot(World& world, Npc& npc, std::string_view symbol, std::string_view action, bool following);
 
     Emit                                   emit;
     std::vector<Controlled>                npcs;

@@ -46,12 +46,12 @@ void storeGbuffer(const uint probeId, uint sampleId, vec3 diff, vec3 norm, float
   imageStore(gbufferRayT, uv, vec4(r,    0,0,0));
   }
 
-bool skyRay(const vec3 rayOrigin, const vec3 rayDirection, uint flags, float tMin) {
+bool skyRay(const vec3 rayOrigin, const vec3 rayDirection, uint flags, float tMax) {
   flags |= gl_RayFlagsCullNoOpaqueEXT;
 
   rayQueryEXT rayQuery;
   rayQueryInitializeEXT(rayQuery, topLevelAS, flags, 0xFF,
-                        rayOrigin, tMin, rayDirection, probeRayDistance);
+                        rayOrigin, 0.0, rayDirection, tMax);
   rayQueryProceedShadow(rayQuery);
   if(rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT)
     return true;
@@ -61,11 +61,15 @@ bool skyRay(const vec3 rayOrigin, const vec3 rayDirection, uint flags, float tMi
 void sampleScene(const vec3 rayOrigin, const vec3 rayDirection, const uint probeId, uint sampleId) {
   // CullBack due to vegetation
   uint  flags = gl_RayFlagsSkipAABBEXT | gl_RayFlagsCullBackFacingTrianglesEXT; // | gl_RayFlagsCullNoOpaqueEXT;
-  float tMin  = 0;
+  // A grid point can lie exactly on a ceiling. Include the first millimetre behind
+  // it so a front face at t=0 counts as a near hit instead of leaking sky.
+  const float overlap = 0.1;
+  const vec3 start = rayOrigin - rayDirection*overlap;
+  const float tMax = probeRayDistance + overlap;
 
   rayQueryEXT rayQuery;
   rayQueryInitializeEXT(rayQuery, topLevelAS, flags, 0xFF,
-                        rayOrigin, tMin, rayDirection, probeRayDistance);
+                        start, 0.0, rayDirection, tMax);
   rayQueryProceedShadow(rayQuery); // NOTE: fix naming
 
   if(rayQueryGetIntersectionTypeEXT(rayQuery, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -77,11 +81,11 @@ void sampleScene(const vec3 rayOrigin, const vec3 rayDirection, const uint probe
 
   const HitDesc hit = pullCommitedHitDesc(rayQuery);
 
-  const float rayT   = rayQueryGetIntersectionTEXT(rayQuery, true);
+  const float rayT   = max(0.0, rayQueryGetIntersectionTEXT(rayQuery, true) - overlap);
   const bool  face   = !(rayQueryGetIntersectionFrontFaceEXT(rayQuery, true)); //NOTE: not working on vegetation
   const bool  badbit = (rayT<probeBadHitT) || (face && hit.opaque && !hit.twoSided);
 
-  const bool  skybit = (!hit.opaque && skyRay(rayOrigin,rayDirection,flags,tMin));
+  const bool  skybit = (!hit.opaque && skyRay(start,rayDirection,flags,tMax));
 
   const uint  id     = hit.instanceId;
   const uvec3 index  = pullTrinagleIds(id,hit.primitiveId);
