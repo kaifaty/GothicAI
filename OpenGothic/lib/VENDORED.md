@@ -23,16 +23,6 @@ automatically; to update one, copy the needed parts of a newer upstream version 
 
 Git metadata of the libraries (`.git`, `.github`, `.gitmodules`, `.gitignore`) was not copied.
 
-The Bullet backend has been removed. The scalar plane/edge operation order in
-`common/physics/physicvbo.cpp` adapts the former `btTriangleRaycastCallback::processTriangle` to
-resolve ambiguous native Jolt hits. This is modified compatibility code, not an upstream Bullet
-library or collision backend. The optional scalar witness interpolation in Jolt's
-`Geometry/GJKClosestPoint.h` also preserves the former query's scalar barycentric operation,
-tetrahedron face-weight order and triangle-to-edge witness interpolation. The native GJK loop and
-closest-feature selection remain Jolt code;
-there is no additional solver. The original zlib notice for the adapted compatibility arithmetic is
-retained in `BulletCompat.LICENSE`; the Jolt library and its existing code retain their MIT license.
-
 ## Local changes
 
 Keep these when updating a library from upstream.
@@ -102,20 +92,9 @@ Keep these when updating a library from upstream.
 - `JoltPhysics/Jolt/Geometry/RayTriangle.h`, `Physics/Collision/RayCast.h` and
   `Physics/Collision/Shape/MeshShape.cpp`: optional `RayCastSettings::mTriangleEdgeTolerance` adds a
   barycentric edge tolerance only to mesh ray queries, with matching expansion of the ray traversal
-  bounds. Its default is zero; OpenGothic queries opt in to `0.0001f` to preserve the previous ray edge
-  behavior. Shape casts, contacts, body bounds and other shapes keep the upstream tests. Preserve this
+  bounds. Its default is zero; OpenGothic queries opt in to `0.0001f` to avoid gaps at shared edges
+  of compressed triangles. Shape casts, contacts, body bounds and other shapes keep the upstream tests. Preserve this
   patch when updating the pinned Jolt version.
-- `JoltPhysics/Jolt/Geometry/GJKClosestPoint.h`: `GetClosestPoints<A,B,true>` optionally reconstructs
-  the separation axis from scalar interpolation of the native selected feature's witnesses. The
-  default third template argument is `false`, retaining upstream behavior. Only NPC contact
-  eligibility opts in. Accepted separated NPC–mesh contacts also expose the previous conservative
-  scalar witness direction to the controller, including early distance termination; this need not
-  be the exact closest-surface normal. Penetrating contact axes, simulation and shape casts remain
-  native Jolt. The controller retains the former scalar unit-axis and aggregate normalization order.
-  Finite/monotonic checks retain the native axis when reconstruction cannot be used. Finite opt-in
-  results return the same witness points used for the axis and distance. Preserve this patch and
-  its compatibility license notice when updating Jolt; regression fixtures are in
-  `tests/physics_contract.cpp` and evidence is in `reports/physics/2026-10-14-jolt-stage1/`.
 - `JoltPhysics/Jolt/Physics/Collision/ShapeCast.h` and `CastSphereVsTriangles.cpp`:
   `ShapeCastSettings::mUsePreciseSphereTriangleCast` defaults to false. The engine sphere query opts
   into double closest-approach tests for triangle edges and vertices, and double cross-product plane

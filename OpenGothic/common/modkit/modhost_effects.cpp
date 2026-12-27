@@ -1,4 +1,5 @@
 #include "modhost.h"
+#include "modkit/modhooks.h"
 #include "modhost_internal.h"
 #include "modkit_text.h"
 #include "modcontent.h"

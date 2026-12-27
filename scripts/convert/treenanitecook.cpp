@@ -65,6 +65,7 @@ struct Input {
   std::array<uint8_t,32>       sourceHash, materialsHash, rigHash;
   float                       height;
   bool                        closedFoliage = false;
+  std::string                 canopyTexture = "OWN_TREE_FIR_BOUGHS.TGA";
   bool                        hasContours = false;
   };
 
@@ -75,14 +76,14 @@ rapidjson::Document readJson(const std::vector<uint8_t>& bytes, const char* erro
   return document;
   }
 
-ClusterVoxels::TextureSample readBoughAlbedo(const std::filesystem::path& materials) {
+ClusterVoxels::TextureSample readBoughAlbedo(const std::filesystem::path& materials, const std::string& texture) {
   const auto doc = readJson(gothicglb::readFile(materials), "invalid materials JSON");
-  const auto& boughs = gothicglb::member(doc, "OWN_TREE_FIR_BOUGHS.TGA");
+  const auto& boughs = gothicglb::member(doc, texture.c_str());
   const auto path = materials.parent_path() / gothicglb::jsonToString(gothicglb::member(boughs, "albedo"), "albedo");
   const auto bytes = gothicglb::readFile(path);
-  // The spruce atlas is a BC3 DDS. Only mip zero contributes to the offline voxel bake.
+  // The foliage atlas is a BC3 DDS. Only mip zero contributes to the offline voxel bake.
   require(bytes.size()>=128 && std::memcmp(bytes.data(), "DDS ", 4)==0 &&
-          std::memcmp(bytes.data()+84, "DXT5", 4)==0, "expected a DXT5 spruce albedo atlas");
+          std::memcmp(bytes.data()+84, "DXT5", 4)==0, "expected a DXT5 foliage albedo atlas");
   ClusterVoxels::TextureSample tex;
   tex.vertexRgbIsWind = true;
   std::memcpy(&tex.height, bytes.data()+12, 4);
@@ -97,9 +98,14 @@ ClusterVoxels::TextureSample readBoughAlbedo(const std::filesystem::path& materi
 void readCardMesh(Input& out, const std::filesystem::path& glb, const rapidjson::Document& document) {
   std::vector<uint8_t> source;
   const auto mesh = loadGltfMesh(glb,&source);
-  require(mesh.sub_meshes.size()==2 && mesh.sub_meshes[0].mat.name=="OWN_TREE_FIR_BARK" &&
-          mesh.sub_meshes[1].mat.name=="OWN_TREE_FIR_BOUGHS" && mesh.hasVertexColors,
-          "expected the two spruce A materials with wind weights");
+  require(mesh.sub_meshes.size()==2 && mesh.hasVertexColors,
+          "expected bark and foliage with wind weights");
+  const auto& bark = mesh.sub_meshes[0].mat;
+  const auto& crown = mesh.sub_meshes[1].mat;
+  require((bark.name=="OWN_TREE_FIR_BARK" && crown.name=="OWN_TREE_FIR_BOUGHS") ||
+          (bark.name=="OWN_TREE_OAK_BARK" && crown.name=="OWN_TREE_OAK_LEAVES"),
+          "unsupported tree card material pair");
+  out.canopyTexture = crown.texture;
   out.sourceHash = sha256Bytes(source);
   out.height = mesh.bbox.max.y;
   for(uint32_t material=0; material<mesh.sub_meshes.size(); ++material) {
@@ -762,12 +768,14 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
                   const std::filesystem::path& targetGlb, const std::filesystem::path& rig,
                   bool enableVoxels, float baseVoxelSizeCm, float transitionErrorMult,
                   const std::filesystem::path& voxelSource, const std::filesystem::path& shootSource,
-                  std::string_view crownMotion, float crownLevelMult) {
+                  std::string_view crownMotion, float crownLevelMult, bool orientedCrown) {
   const auto glbBytes = gothicglb::readFile(targetGlb);
   require(!glbBytes.empty(), "target GLB is empty");
   const uint32_t glbCrc = uint32_t(mz_crc32(0, glbBytes.data(), glbBytes.size()));
 
   const bool dynamicShoots = !shootSource.empty();
+  require(!orientedCrown || (dynamicShoots && !crownMotion.empty() && enableVoxels),
+          "--oriented-crown requires --shoots and --crown-motion");
   require(crownMotion.empty() || (dynamicShoots && (crownMotion=="fixed" || crownMotion=="adaptive")),
           "Unified crown requires --shoots and fixed or adaptive motion");
   const auto& sourcePath = voxelSource.empty() ? shootSource : voxelSource;
@@ -811,7 +819,7 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
     std::array<uint8_t,3> isFoliage{0,1,0};
 
     std::array<ClusterVoxels::TextureSample,3> textures;
-    textures[1] = readBoughAlbedo(materials);
+    textures[1] = readBoughAlbedo(materials,input.canopyTexture);
     ClusterVoxels::BuildOptions vOpts;
     if(input.hasContours) {
       isFoliage[2] = 1;
@@ -828,12 +836,33 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
     vOpts.rigBones          = rigBones;
     vOpts.closedFoliage     = input.closedFoliage;
     vOpts.instances         = source.instances;
+    vOpts.orientedSurfaces  = orientedCrown;
     vOpts.shootIds          = shootIds;
     if(!crownMotion.empty()) {
       vOpts.crownSkin = source.skin;
       vOpts.adaptiveMotion = crownMotion=="adaptive";
       }
     voxRes = ClusterVoxels::buildFoliageVoxels(graph, vOpts);
+    if(orientedCrown) {
+      auto& clusters = voxRes.graph.clusters;
+      require(!voxRes.voxelClusters.empty() && !input.hasContours, "Expected a single voxel crown");
+      // The shoot mesh supplies the bake and binding, but is never drawn.
+      const auto removed = std::erase_if(clusters, [&](const auto& c) { return isFoliage.at(c.material)!=0; });
+      require(removed && !clusters.empty(), "Expected distinct trunk and foliage materials");
+      const auto base = voxRes.voxelClusters.front().level;
+      size_t directed = 0, total = 0;
+      for(auto& vc : voxRes.voxelClusters) {
+        vc.level -= base;
+        if(vc.level==0)
+          vc.refinedGroup = ClusterLod::NoGroup;
+        for(const auto& b : vc.bricks) {
+          total += b.surfaces.size();
+          directed += std::count_if(b.surfaceAxes.begin(),b.surfaceAxes.end(),[](auto axis){ return axis!=0; });
+          }
+        }
+      require(directed>0, "Crown has no oriented samples");
+      std::cout << "oriented_samples\t" << directed << "\ttotal\t" << total << '\n';
+      }
     if(input.hasContours) {
       // The two chains use the same foliage bucket, rig and material at runtime.
       for(auto& c : voxRes.graph.clusters)
@@ -858,7 +887,7 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
     opts.voxelClusters   = voxRes.voxelClusters;
 
   const auto asset = ClusterPages::build(buildGraph, opts);
-  if(dynamicShoots)
+  if(dynamicShoots && !orientedCrown)
     ShootTemplates::collectFallbacks(shoots,asset,shootIds);
   if(enableVoxels) {
     require(asset.hasVoxels(), "empty voxel bake");
@@ -899,7 +928,7 @@ void cookTreeClod(const std::filesystem::path& geometry, const std::filesystem::
 
   auto outPath = targetGlb;
   outPath.replace_extension(".clod");
-  if(dynamicShoots)
+  if(dynamicShoots && !orientedCrown)
     ShootTemplates::write(outPath,asset.clusterCount,uint32_t(rigBones.size()),shoots,voxRes.motionErrors);
   else // one of an earlier cook would not match these clusters
     std::filesystem::remove(std::filesystem::path(outPath).replace_extension(".shoots"));

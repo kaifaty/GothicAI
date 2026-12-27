@@ -88,6 +88,33 @@ uint16_t crownSurface(const VoxelAccum& a, const ClusterLod::Point& origin,
   return uint16_t(code | ((size-1u)<<12));
   }
 
+// Opposite triangle windings and flipped edges have the same outer product.
+// Power iteration starts on the strongest diagonal of this symmetric tensor.
+uint32_t crownAxis(const VoxelAccum& cell) {
+  const auto& m = cell.axes;
+  std::array<double,3> n {};
+  n[size_t(std::max_element(m,m+3)-m)] = 1.;
+  for(unsigned k=0; k<6; ++k) {
+    const double x = n[0]*m[0]+n[1]*m[3]+n[2]*m[5];
+    const double y = n[0]*m[3]+n[1]*m[1]+n[2]*m[4];
+    const double z = n[0]*m[5]+n[1]*m[4]+n[2]*m[2];
+    // Keep spherical coverage where no axis explains two thirds of the
+    // original surface area, including end caps and other broad faces.
+    if(k==5 && x*n[0]+y*n[1]+z*n[2] < (2./3.)*cell.areaSum)
+      return 0u;
+    const double len = std::sqrt(x*x+y*y+z*z);
+    if(len==0.)
+      return 0u;
+    n = {x/len,y/len,z/len};
+    }
+  // An axis has no sign, so use the positive Z octahedral hemisphere.
+  const double scale = (n[2]<0. ? -32767. : 32767.)/(std::abs(n[0])+std::abs(n[1])+std::abs(n[2]));
+  const uint32_t x = uint16_t(std::lround(n[0]*scale));
+  const uint32_t y = uint16_t(std::lround(n[1]*scale));
+  // The opposite pole represents the same axis without using the zero sentinel.
+  return x==0u && y==0u ? 0x7fff7fffu : x | (y<<16u);
+  }
+
 // One surviving sample retains its source skin. Different bindings in the
 // same 4^3 block get disjoint masks, never an averaged pair of joints.
 void crownBricks(const BuildOptions& config, Int3 bc, const std::array<const VoxelAccum*,64>& cells,
@@ -111,9 +138,13 @@ void crownBricks(const BuildOptions& config, Int3 bc, const std::array<const Vox
     b.weight = skin.weight;
     b.motionError = config.adaptiveMotion ? errors[source] : KeepBothBones;
     b.surfaces.reserve(b.voxelAttrs.size());
+    if(config.orientedSurfaces)
+      b.surfaceAxes.reserve(b.voxelAttrs.size());
     for(auto bits=same; bits; bits &= bits-1) {
       const auto bit = uint32_t(std::countr_zero(bits));
       b.surfaces.push_back(crownSurface(*cells[bit],origin,step,bc,bit));
+      if(config.orientedSurfaces)
+        b.surfaceAxes.push_back(crownAxis(*cells[bit]));
       }
     mask ^= same;
     }
@@ -121,6 +152,8 @@ void crownBricks(const BuildOptions& config, Int3 bc, const std::array<const Vox
 
 void combineCrownCells(VoxelAccum& a, const VoxelAccum& b) {
   a.areaSum += b.areaSum;
+  for(size_t i=0; i<6; ++i)
+    a.axes[i] += b.axes[i];
   a.covX = 1.-(1.-a.covX)*(1.-b.covX);
   a.covY = 1.-(1.-a.covY)*(1.-b.covY);
   a.covZ = 1.-(1.-a.covZ)*(1.-b.covZ);

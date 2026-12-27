@@ -47,13 +47,14 @@ class PhysicVbo final {
     asset::MaterialGroup   materialId(size_t triangle) const;
     auto                    sectorName(size_t triangle) const -> const char*;
     bool                    triangleVertices(uint32_t triangle, JPH::Vec3 (&vertices)[3]) const;
+    // Use the same barycentric allowance at compressed mesh seams and on source faces.
+    static constexpr float rayEdgeTolerance = 1.e-4f;
     float                   rayTriangleFraction(uint32_t triangle, JPH::Vec3Arg from, JPH::Vec3Arg to,
                                                bool backfaces=false) const;
     bool                    rayTriangleNormal(uint32_t triangle, JPH::Vec3& normal) const;
     bool                    isRayEdge(uint32_t triangle, JPH::Vec3Arg point, float tolerance) const;
     bool                    hasRayDuplicates(uint32_t triangle) const;
-    uint32_t                resolveRayTriangle(uint32_t triangle, JPH::Vec3Arg from, JPH::Vec3Arg to,
-                                              bool backfaces=false) const;
+    uint32_t                resolveRayTriangle(uint32_t triangle) const;
     bool                    isEmpty() const;
     JPH::ShapeRefC          shape(bool splitLargeTriangles = false) const;
     JPH::ShapeRefC          shape(SplitBuffers& buffers) const;

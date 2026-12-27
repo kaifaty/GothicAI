@@ -75,7 +75,7 @@ When importing classes, the list of states is taken from `routines.json` through
 | What is "converted" | Same Gothic resource in our format, unchanged: same tops, UV, pixels, materials. This is the original content: in git is not placed or distributed. It is built by a script from the installed user game, repeatable, so that a backup copy is not needed. |
 | Correction of the converted | The world's mesh can be manipulated as a derivative (2026-10-24 user decision: "Yes, I allow"): steps, edges, beams right in its geometry. In the registry, such edits have `converted world mesh <мир>/<кусок>` input, as do edits of original textures. It is suitable for remaster over Gothic, not for its entire game. Objects are still built by ourselves: the original is disturbed - only the substrate. |
 | Layers | Top-down: **content** (our resources and edits, `~/.local/share/gothic-ai/content`) → **base** (converted original, automatic print or non-empty cache `OPENGOTHIC_BASE`). The original formats of these types are analyzed only by imports. P10 separately hash archive bytes to verify identity before uploading resources. Editing a piece of the world lies in the content and covers the same piece of the database. |
-| Ryzen, P18s | `setup` carries only two INI in `~/gothic-ai/game-settings/` and prints in `~/gothic-ai/game-base.json`. Pre-made parts are selected from cache or storage; missing items are delivered from Mac cache with reconciliation. E2e/benches transmit prints and use a settings directory. The old `~/gothic-ai/game` is unchanged. |
+| Ryzen, P18s | [Runner preparation](ryzen.md) synchronizes two INI in `~/gothic-ai/game-settings/` and prints in `~/gothic-ai/game-base.json`. Pre-made parts are selected from cache or storage; missing bases can be imported from a private installation snapshot before launch. E2e/benches transmit prints and use a settings directory. The old `~/gothic-ai/game` is unchanged. |
 | Coincidence | Each view is transferred only after proving that the result is the same: a bit-by-bit comparison of the structures in the engine memory mesh, (materials, pixels across all) the files of the view, then shooting the "archive/base pairs" and checking the physics. Until there's a match, the base for this view is off. |
 | Mera | Census gets second number: how many files are open **format Gothic**. The goal of this plan is zero. The first number, how much resources the original loads the game, will remain until the stage 9 [content](own-content.md#stage-9-no-gothic). |
 | Who writes the code | Format, Converter and Everything About Models and Textures, — Claude. Engine loaders and replacement of ZenKit types inside the engine - Codex by brief: check them - match tests, not a look. |
@@ -658,6 +658,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-27 — BaseStore can recover a compatible native catalog after a pointer change even if the combined base was evicted. Windows delegates selection to the converter. Linux prepares missing bases in the queue.
 
 2026-12-26 — [Stage 8](../reports/engine/2026-12-24-game-boundaries/README.md#8-мир-физика-и-визуальные-подсистемы) moved stock choices into [world preparation](#world-preparation). Streaming coverage is unchanged.
 

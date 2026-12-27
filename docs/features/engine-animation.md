@@ -8,7 +8,7 @@ All in `common/graphics/mesh/`.
 |---|---|---|---|---|
 | Inertial transitions | `OPENGOTHIC_ANIBLEND=0` | `animblend.*` | bench `anim` | — |
 | Leg stop: from the left or right foot loop loop in the loop phase, if your content has a clip on the right (`T_RUNR_2_RUN`) with a flag `SETTLE` (64); this stop is inferior to other animations when the root has risen. With base clips, the behavior is the same | `OPENGOTHIC_STOPFOOT=0` | `stopfoot.*`, `pose.cpp` (`footTransition`), `animation.cpp` (`canInterrupt`) |  `gothic-stopfoot-contract` (`check-stopfoot`) contract, bench `hero-run-startstop` | [pilot, step 3](../../reports/content/2026-11-hero-locomotion/README.md#pilot-step-3-start-and-stop-running) |
-| Foot IK, quadrupeds, too | `OPENGOTHIC_FOOTIK=0` | `footik.*` | benches `ik-ab`, `ik-moves`, `ik-stairs`, `ik-sweep`, `quad-wolf`, `quad-zoo` | — |
+| Foot IK, quadrupeds, too | `OPENGOTHIC_FOOTIK=0` | `footik.*` | benches `ik-ab`, `ik-moves`, `ik-stairs`, `ik-sweep`, `ik-sweep-combat`, `quad-wolf`, `quad-zoo` | — |
 | morgania | `OPENGOTHIC_BLINK=0` | `eyeblink.*` | benches `blink`, `listen` | — |
 | Hand gestures in speech; head when speaking: swaying (nod to the percussion syllable turned off, `Nod` 0, - user choice 2026-11-13); smooth nod listener (minimum jerk) | `OPENGOTHIC_GESTURES=0` | `talkgestures.*`, `lipsync.*` (`judgedDb`) | bench `gestures`; `gothic-facerig-test` (the default speaker is not nodding and swaying; nod at `Nod` 3,5: first frame, smoothness, top, gap; nod listening); video by `player-voice-clip.bench`, freeze `a2f/nod_clip.py` | [npc-agent.md](../npc-agent.md#face) |
 | Lips to voice | `OPENGOTHIC_LIPSYNC=0` | `lipsync.*` | benches `lips`, `lips-dialog` | — |

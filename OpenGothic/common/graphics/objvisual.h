@@ -35,6 +35,7 @@ class ObjVisual : public StreamedVisual {
                    std::string_view placement = {});
     void setComponent(WorldView& view, const WorldEntities::Key& key, const WorldEntities::Model& model,
                       const Tempest::Matrix4x4& transform, WorldEntities::ComponentStream* stream=nullptr);
+    void setRootSlope(Tempest::Vec2 slope);
     void setObjMatrix(const Tempest::Matrix4x4& obj);
     void setRenderMatrix(const Tempest::Matrix4x4& obj);
     void setCollisionMatrix(const Tempest::Matrix4x4& obj);
@@ -98,11 +99,13 @@ class ObjVisual : public StreamedVisual {
       std::unique_ptr<AttachmentGroup> group;
       };
     // Pack view state alongside the tag so streamed models don't grow every Item.
-    Type type = M_None;
-    asset::AnimationType windMode = asset::AnimationType::NONE;
-    bool worldItem = false;
+    Type type : 3 = M_None;
+    asset::AnimationType windMode : 2 = asset::AnimationType::NONE;
+    bool worldItem : 1 = false;
     bool published : 1 = false;
     bool retained  : 1 = false;
+    // Two biased 12-bit gradients, zero when disabled. Keep the 336-byte LP64 layout.
+    uint32_t rootSlope : 24 = 0;
     float windStrength = 0;
 
     struct FractureView;

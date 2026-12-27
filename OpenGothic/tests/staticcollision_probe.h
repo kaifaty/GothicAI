@@ -8,8 +8,7 @@
 //     through every 16th roughly level triangle of a named sector material (a ':' in the name): hit, point and
 //     normal bit for bit, material, sector;
 //   - PhysicVbo's queries on the land and water meshes over a sample of triangles and the first ray duplicates:
-//     triangleVertices, materialId, sectorName, hasRayDuplicates, and resolveRayTriangle for a ray through the
-//     triangle's centre along its normal.
+//     triangleVertices, materialId, sectorName, hasRayDuplicates, and resolveRayTriangle.
 // Also the collision contract's fixture world with disable_collision, water and two named sectors, and the sources
 // of its fixtures.
 
@@ -209,11 +208,8 @@ struct StaticCollisionProbe {
       q.sector = sector==nullptr ? "" : sector;
       q.duplicates = mesh.hasRayDuplicates(t);
       out.duplicates += q.duplicates;
-      JPH::Vec3 normal;
-      if(q.valid && mesh.rayTriangleNormal(t,normal)) {
-        const auto centre = (v[0]+v[1]+v[2])/3.f;
-        q.resolved = mesh.resolveRayTriangle(t,centre+normal*.5f,centre-normal*.5f);
-        }
+      if(q.valid)
+        q.resolved = mesh.resolveRayTriangle(t);
       out.queries.push_back(std::move(q));
       }
     }

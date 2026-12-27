@@ -424,6 +424,12 @@ remote_probe() {
   fi
 }
 
+# Only the queued preparation job may access the installation snapshot.
+import_base() {
+  PYTHONPATH="$ROOT/scripts" python3 -c 'import sys, ryzen_game
+ryzen_game.prepare_base(*sys.argv[1:])' "$1" "$2/inputs/$3" "$4"
+}
+
 remote_prepare() {
   local action="$1" state="$2" run="$3" scenario="$4" digest project started=$SECONDS
   toolchain
@@ -444,7 +450,9 @@ remote_prepare() {
       (cd "$ROOT/$project" && uv sync --frozen)
     done < <(dependency_projects "$scenario")
   fi
-  if [[ "${RYZEN_PREPARE_NATIVE_BASE:-0}" == 1 ]]; then
+  if [[ "${RYZEN_IMPORT_BASE:-0}" == 1 ]]; then
+    import_base "$action" "$state" "$run" "${RYZEN_GAME_BIN%/*}/content-convert"
+  elif [[ "${RYZEN_PREPARE_NATIVE_BASE:-0}" == 1 ]]; then
     game_settings || return
     local prepared path="$state/inputs/$run/native-base-path"
     prepared="$("${RYZEN_GAME_BIN%/*}/content-convert" resolve "$GOTHIC_DIR")" || return
@@ -498,6 +506,10 @@ game_settings() {
 build_engine() {
   local state="$1" digest="$2" frame_profile="${3:-OFF}" require_runner="${4:-0}" started=$SECONDS
   if engine_ready "$state" "$digest" "$require_runner"; then
+    if [[ "${5:-}" == converter ]]; then
+      converter="${RYZEN_GAME_BIN%/*}/content-convert"
+      return
+    fi
     if [[ "$RYZEN_GAME_BIN" != "$state/build/opengothic/Gothic2Notr" ]]; then
       echo "Ryzen: engine from cache ${digest:0:12} (0s)"
       return
@@ -525,7 +537,9 @@ build_engine() {
       >"$state/build/configure.log" 2>&1 || { local rc=$?; cat "$state/build/configure.log"; return "$rc"; }
     rm -f "$state/build/source.sha256"
     local targets=(Gothic2Notr)
-    if [[ "$require_runner" == 1 ]]; then
+    if [[ "${5:-}" == converter ]]; then
+      targets=(content-convert)
+    elif [[ "$require_runner" == 1 ]]; then
       targets+=(gothic-body-runner)
     else
       rm -f "$state/build/opengothic/gothic-body-runner"
@@ -533,6 +547,10 @@ build_engine() {
     ryzen_cmake --build "$state/build" --target "${targets[@]}" --parallel "$jobs" \
       >"$state/build/build.log" 2>&1 || { local rc=$?; tail -80 "$state/build/build.log"; return "$rc"; }
     tail -5 "$state/build/build.log"
+    if [[ "${5:-}" == converter ]]; then
+      converter="$state/build/opengothic/content-convert"
+      return
+    fi
     printf '%s\n' "$digest" >"$state/build/source.sha256"
     echo "Ryzen: engine configure + build $((SECONDS - started))s"
   fi
@@ -623,6 +641,11 @@ remote_run() {
   [[ "${RYZEN_JOBS:-12}" =~ ^[1-9][0-9]*$ ]] || { echo 'RYZEN_JOBS must be positive' >&2; return 2; }
   if [[ "$action" == pytest ]]; then
     game_settings
+    if [[ "${RYZEN_IMPORT_BASE:-0}" == 1 ]]; then
+      IFS= read -r OPENGOTHIC_BASE <"$state/inputs/$run/native-base-path"
+      export OPENGOTHIC_BASE
+      unset OPENGOTHIC_BASE_FINGERPRINT
+    fi
     digest="$(storygraph_digest)"
     build_storygraph "$state" "$digest"
     # A pinned base is already selected. Otherwise refresh the installation's pointer.
@@ -690,6 +713,12 @@ WRAPPER
 if [[ "${1:-}" == __remote ]]; then
   shift
   case "${1:-}" in
+    import)
+      shift
+      toolchain
+      build_engine "$2" "$(source_digest OFF)" OFF 0 converter
+      import_base "$1" "$2" "$3" "$converter"
+      exit ;;
     probe) shift; remote_probe "$@"; exit $? ;;
     prepare) shift; remote_prepare "$@"; exit $? ;;
   esac
@@ -795,6 +824,25 @@ if [[ "$ACTION" == clean-cache ]]; then
   { declare -f cache_artifact; echo 'set -euo pipefail; cache_artifact clean engine unused'; } | remote bash -s
   exit
 fi
+
+sync_import_sources() {
+  # Only send import assets to configured household Linux runners. Never
+  # follow links into saves, executables or unrelated installation files.
+  if ! "$queue" resolve ryzen "$RYZEN_HOST" && ! "$queue" resolve dev-ubuntu "$RYZEN_HOST"; then
+    echo "Ryzen: refusing installation transfer to unknown runner $RYZEN_HOST" >&2
+    return 1
+  fi
+  local dest="$STATE/inputs/$RUN/installation"
+  remote mkdir -m 700 "$dest"
+  (
+    cd "$GOTHIC_DIR"
+    find Data -type f -iname '*.vdf' -print0
+    find _work -type f \( -iname '*.zen' -o -iname '*.mdh' -o -iname '*.mdm' -o -iname '*.mdl' -o \
+      -iname '*.man' -o -iname '*.msb' -o -iname '*.mds' -o -iname '*.mmb' -o -iname '*.fnt' -o \
+      -iname '*.wav' -o -iname '*.ogg' -o -iname '*.bik' -o -iname '*.sgt' -o -iname '*.sty' -o \
+      -iname '*.dls' -o -iname '*.dat' -o -iname '*.bin' \) -print0
+  ) | rsync -t --from0 --files-from=- "$GOTHIC_DIR/" "$RYZEN_HOST:$dest/"
+}
 
 sync_hd_textures() {
   # Upload only into this worktree: another admitted bench may still be reading
@@ -927,12 +975,10 @@ def identity(kind, directory):
 
 action, catalog_version = sys.argv[6], int(sys.argv[8]) if sys.argv[8] else None
 
-def import_required(message):
-    if action == 'setup':
-        raise SystemExit(message)
-    reason = message.removeprefix('needs_decision: ').split(';', 1)[0]
-    raise SystemExit(f'Mac: {reason}; Start the game once on the Mac on this version '
-                     'to import the base into ~/.cache/gothic-ai/base, then retry')
+# A settings-only setup still needs a ready pointer. A full installation
+# can instead supply a private snapshot to the queued converter.
+strict_setup = action == 'setup' and not (
+    (game / '_work').is_dir() and any((game / 'Data').glob('*.[vV][dD][fF]')))
 
 def select(kind, expected):
     native = kind == 'base' and action != 'pytest'
@@ -994,10 +1040,10 @@ def select(kind, expected):
                 fingerprint, path = fallback
                 project = True
             else:
-                import_required(
+                raise SystemExit(
                     f'needs_decision: Mac {kind} part {fingerprint} has importer format {actual}, '
-                    f'this checkout builds {expected}; build the engine from this checkout and run the game '
-                    'once on Mac through the launcher to prepare the base in ~/.cache/gothic-ai/base, then retry setup')
+                    f'this checkout builds {expected}; provide a matching part in ~/.cache/gothic-ai/base '
+                    'or set GOTHIC_DIR to the full installation')
         if action == 'setup':
             if project:
                 print(f'Ryzen: using combined base {fingerprint} to prepare the current native projection', file=sys.stderr)
@@ -1016,8 +1062,8 @@ try:
     if '1' in sys.argv[4:6] and (current.get('version') != 1 or current.get('gothic') != str(game)):
         raise ValueError('invalid or foreign game pointer')
 except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-    if action == 'setup':
-        import_required(f'needs_decision: cannot read ready Mac base pointer {pointer}: {error}')
+    if strict_setup:
+        raise SystemExit(f'needs_decision: cannot read ready Mac base pointer {pointer}: {error}')
     current = {}
 
 for kind, expected, enabled in zip(('base', 'videos'), sys.argv[2:4], sys.argv[4:6]):
@@ -1031,11 +1077,11 @@ for kind, expected, enabled in zip(('base', 'videos'), sys.argv[2:4], sys.argv[4
     try:
         select(kind, expected)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        if action == 'setup':
-            import_required(f'needs_decision: cannot read ready Mac base pointer {pointer}: {error}')
+        if strict_setup:
+            raise SystemExit(f'needs_decision: cannot read ready Mac base pointer {pointer}: {error}')
         print('\n\n' if kind == 'base' else '\n')
     except SystemExit:
-        if action == 'setup':
+        if strict_setup:
             raise
         print('\n\n' if kind == 'base' else '\n')
 PY
@@ -1074,7 +1120,7 @@ try:
     game_base = kind == 'base' and profile != 'pytest'
     for projected in (True, False) if game_base else (False,):
         def ready(directory):
-            if game_base and not _ready_script_base(directory, native=projected, catalog_version=catalog_version):
+            if kind == "base" and not _ready_script_base(directory, native=projected, catalog_version=catalog_version):
                 return False
             return subprocess.run(
                 ['bash', '-c', 'verify_base_part "$@"', '--', kind, str(directory), directory.name, 'quick'],
@@ -1122,10 +1168,14 @@ resolve_host_base_parts() {
       rc=$?
       [[ "$rc" == 3 ]] || exit "$rc"
       if [[ "$kind" == base ]]; then
-        local recovery="Mac: no ready base for importer format $expected; Start the game once on the Mac on this version to import the base into ~/.cache/gothic-ai/base, then retry"
-        [[ "$ACTION" == pytest ]] || { echo "$recovery" >&2; exit 1; }
-        echo "Warning: pytest: $recovery; using host game-base.json" >&2
-        auto_base=0
+        if [[ ! -d "$GOTHIC_DIR/_work" ]] || ! compgen -G "$GOTHIC_DIR/Data/*.[vV][dD][fF]" >/dev/null; then
+          echo "No compatible base or installation inputs for importer format $expected" >&2
+          return 1
+        fi
+        selected=''
+        import_required=1
+        if [[ "$ACTION" != pytest ]]; then base_project=1; fi
+        echo "Ryzen: preparing missing base on $RYZEN_HOST before launch"
       else
         auto_videos=0
       fi
@@ -1142,7 +1192,7 @@ sync_base_parts() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  # Preflight only after both Mac parts are compatible; failures must not copy anything.
+  # Verify the toolchain before copying settings or assets.
   { declare -f toolchain; echo 'set -euo pipefail; toolchain; echo "Ryzen: toolchain OK"'; } | remote bash -s
   [[ "$ACTION" != setup || "${DEV_UBUNTU:-0}" != 1 ]] || echo "Ryzen: $RYZEN_HOST has no shared store; using its local base cache"
   [[ "$ACTION" != setup || -n "$videos_fingerprint" ]] || echo 'Ryzen: videos will be skipped (Mac pointer has no video part)' >&2
@@ -1216,7 +1266,7 @@ REMOTE
   fi
   remote mkdir -p gothic-ai/game-settings/system
   rsync -a --checksum "$GOTHIC_DIR/system/Gothic.ini" "$GOTHIC_DIR/system/SystemPack.ini" "$RYZEN_HOST:gothic-ai/game-settings/system/"
-  if [[ "$initialize" == 1 && ( -n "$base_fingerprint" || -n "${OPENGOTHIC_BASE:-}" ) ]]; then
+  if [[ "$initialize" == 1 && "${import_required:-0}" == 0 && ( -n "$base_fingerprint" || -n "${OPENGOTHIC_BASE:-}" ) ]]; then
     remote python3 -c 'import json, os, pathlib, sys
 path = pathlib.Path.home() / "gothic-ai/game-base.json"
 base, videos, explicit = sys.argv[1:]
@@ -1230,32 +1280,29 @@ os.replace(temporary, path)' "$base_fingerprint" "$videos_fingerprint" "${OPENGO
   trap - EXIT HUP INT TERM
 }
 
-if [[ "$ACTION" == setup ]]; then
-  auto_base=1 auto_videos=1
-  select_mac_base_parts
-  sync_base_parts
-  exit
-fi
-if [[ "$ACTION" == bench || "$ACTION" == e2e || "$ACTION" == pytest ]]; then
+import_required=0
+if [[ "$ACTION" == setup || "$ACTION" == bench || "$ACTION" == e2e || "$ACTION" == pytest ]]; then
   auto_base=1 auto_videos=1
   if [[ -n "${OPENGOTHIC_BASE:-}" || -n "${OPENGOTHIC_BASE_FINGERPRINT:-}" ]]; then auto_base=0; fi
   if [[ -n "${OPENGOTHIC_VIDEOS_FINGERPRINT+x}" ]]; then auto_videos=0; fi
   select_mac_base_parts
-  resolve_host_base_parts
+  if [[ "$ACTION" != setup || -z "$base_fingerprint" ]]; then resolve_host_base_parts; fi
   sync_base_parts
-  if [[ "$auto_base" == 1 ]]; then export OPENGOTHIC_BASE_FINGERPRINT="$base_fingerprint"; fi
+  if [[ "$ACTION" == setup && "$import_required" == 0 ]]; then exit 0; fi
+  if [[ "$auto_base" == 1 && "$import_required" == 0 ]]; then export OPENGOTHIC_BASE_FINGERPRINT="$base_fingerprint"; fi
   if [[ "$auto_videos" == 1 ]]; then export OPENGOTHIC_VIDEOS_FINGERPRINT="$videos_fingerprint"; fi
 fi
 
 # Validate prepared content before creating a run directory, lock or queue request.
 BASE_ENV_ARGS=()
+if [[ "$import_required" == 1 ]]; then BASE_ENV_ARGS+=("RYZEN_IMPORT_BASE=1"); fi
 if [[ "${base_project:-}" == 1 ]]; then BASE_ENV_ARGS+=("RYZEN_PREPARE_NATIVE_BASE=1"); fi
 while IFS= read -r name; do
   case "$name" in
     OPENGOTHIC_BASE*|OPENGOTHIC_VIDEOS_FINGERPRINT) BASE_ENV_ARGS+=("$name=${!name}") ;;
   esac
 done < <(compgen -e)
-if [[ "$ACTION" != clean ]]; then
+if [[ "$ACTION" != clean && "$import_required" == 0 ]]; then
   remote env ${BASE_ENV_ARGS[@]+"${BASE_ENV_ARGS[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
 fi
 if [[ "$ACTION" == bench ]]; then
@@ -1286,7 +1333,7 @@ finish_run() {
   # A lost connection or interrupted caller may leave the remote task running.
   if [[ "$RUN_STARTED" == 1 && "$RUN_FINISHED" == 0 ]] || [[ "$RUN_RC" == 255 ]]; then
     echo "Ryzen: remote task status unknown; keeping artifacts for $RUN on $RYZEN_HOST" >&2
-  elif [[ "$ACTION" == pytest ]]; then
+  elif [[ "$ACTION" == pytest || "$ACTION" == setup ]]; then
     remote rm -rf -- "$STATE/inputs/$RUN" || echo "Ryzen: could not remove $STATE/inputs/$RUN" >&2
   else
     remote test -d "$STATE/runs/$RUN" && found=0 || found=$?
@@ -1654,7 +1701,9 @@ run_game() {
   if [[ "$ACTION" == bench ]]; then scenario="$STATE/inputs/$RUN/$(basename "$BENCH_SCENARIO")"; fi
   if preparation_needed "$scenario"; then
     if [[ "$ACTION" == bench ]]; then name="bench $(basename "$BENCH_SCENARIO" .bench)"; else name="e2e ${SCENARIO:-m0}"; fi
-    GQ_ARGS=(--class quick --threads "$JOBS" --mem "${BUILD_MEM:-10G}" --max "${RYZEN_MAX:-30m}" --name "build $name")
+    local limit=30m
+    if [[ "${import_required:-0}" == 1 ]]; then limit=60m; fi
+    GQ_ARGS=(--class quick --threads "$JOBS" --mem "${BUILD_MEM:-10G}" --max "${RYZEN_MAX:-$limit}" --name "build $name")
     if [[ "${DEV_UBUNTU:-0}" == 1 ]]; then GQ_ARGS+=(--wait-max "$LOCK_WAIT"); fi
     QUEUE_RUN="$RUN-build"
     run_quick env "${ENV_ARGS[@]}" bash "$STATE/source/scripts/ryzen.sh" __remote prepare \
@@ -1705,8 +1754,9 @@ check_bench_head
 if [[ -n "${RYZEN_RUNNER:-}" ]]; then
   runner_files=("$RYZEN_RUNNER/ryzen.sh" "$RYZEN_RUNNER/ryzen-build.sh")
   # Historical checkouts may lack the GPU guard. Ship both halves together.
+  runner_files+=("$RYZEN_RUNNER/ryzen_game.py")
   if [[ "$DEV_UBUNTU" == 1 && "$ACTION" == bench && "${BENCH_HEADLESS:-0}" == 0 ]]; then
-    runner_files+=("$RYZEN_RUNNER/bench.sh" "$RYZEN_RUNNER/ryzen_game.py")
+    runner_files+=("$RYZEN_RUNNER/bench.sh")
   fi
   rsync -ac "${runner_files[@]}" "$RYZEN_HOST:$REMOTE/source/scripts/"
 fi
@@ -1721,6 +1771,17 @@ fi
 if [[ "$ACTION" == pytest ]]; then GQ_ARGS+=(--wait-max "$LOCK_WAIT"); fi
 ENV_ARGS=("RYZEN_LOCK_WAIT=$LOCK_WAIT" "RYZEN_JOBS=$JOBS" ${BASE_ENV_ARGS[@]+"${BASE_ENV_ARGS[@]}"})
 if [[ "$DEV_UBUNTU" == 1 ]]; then ENV_ARGS+=(RYZEN_HOST=dev-ubuntu); fi
+if [[ "$import_required" == 1 ]]; then
+  sync_import_sources
+  if [[ "$ACTION" == setup || "$ACTION" == pytest ]]; then
+    QUEUE_RUN="$RUN-import"
+    GQ_ARGS=(--class quick --threads "$JOBS" --mem "$BUILD_MEM" --wait-max "$LOCK_WAIT" --max "${RYZEN_MAX:-60m}" --name "prepare base")
+    run_quick env "${ENV_ARGS[@]}" bash "$STATE/source/scripts/ryzen.sh" __remote import "$ACTION" "$STATE" "$RUN"
+    if [[ "$ACTION" == setup ]]; then exit 0; fi
+    QUEUE_RUN="$RUN"
+    GQ_ARGS=(--class quick --threads 4 --mem 6G --max "${RYZEN_MAX:-20m}" --wait-max "$LOCK_WAIT" --name pytest)
+  fi
+fi
 sync_content
 if [[ "$ACTION" == bench ]]; then
   [[ -z "$AI_PORT" ]] || ENV_ARGS+=("RYZEN_AI_TUNNEL=1")

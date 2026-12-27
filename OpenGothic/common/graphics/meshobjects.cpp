@@ -96,6 +96,13 @@ void MeshObjects::Mesh::setWind(asset::AnimationType m, float intensity) {
     sub[i].setWind(m,intensity);
   }
 
+void MeshObjects::Mesh::setRootSlope(uint32_t packedSlope) {
+  if(packedSlope==0)
+    return;
+  for(size_t i=0;i<subCount;++i)
+    sub[i].setRootSlope(packedSlope);
+  }
+
 void MeshObjects::Mesh::setVisible(bool visible) {
   for(size_t i=0;i<subCount;++i)
     sub[i].setVisible(visible);

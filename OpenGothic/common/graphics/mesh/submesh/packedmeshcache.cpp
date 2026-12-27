@@ -10,6 +10,7 @@
 #include <cctype>
 #include <miniz.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <iostream>

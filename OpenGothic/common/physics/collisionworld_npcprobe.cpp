@@ -8,9 +8,8 @@ bool CollisionWorld::capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::V
     };
   auto bounds = boundsAt(firstCenter);
   bounds.Encapsulate(boundsAt(lastCenter));
-  // All original centers interpolate monotonically per axis. Enclose their native
-  // query boxes, including separated contacts and a centimetre for transform rounding.
-  bounds.ExpandBy(JPH::Vec3::sReplicate(npcContactDistance(shape.GetInnerRadius(),angularMotionDisc(shape))+0.01f));
+  // Intermediate centers lie between the endpoints. Allow for transform rounding.
+  bounds.ExpandBy(JPH::Vec3::sReplicate(0.01f));
   PhysicsDemand::Query query(demand,"capsule-block",toCentimeters(bounds.mMin),toCentimeters(bounds.mMax),
                              0,PhysicsDemand::Site::current(),true);
   struct Candidates final : JPH::TransformedShapeCollector {

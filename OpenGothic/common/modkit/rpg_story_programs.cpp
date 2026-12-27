@@ -2,6 +2,7 @@
 
 #include "contentregistry.h"
 #include "modgamerules.h"
+#include "modkit/modhooks.h"
 #include "modhost.h"
 #include "modkit_text.h"
 #include "rpg_rules.h"
