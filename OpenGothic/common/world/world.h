@@ -269,6 +269,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     const WayPoint*      findPoint(std::string_view name, bool inexact=true) const;
     const WayPoint*      findWayPoint(std::string_view name) const;
+    int                  freePointOrdinal(const WayPoint& point) const;
+    const WayPoint*      findFreePointByOrdinal(std::string_view name, int ordinal) const;
     void                 forEachWayPoint(const std::function<void(const WayPoint&)>& f) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, const std::function<bool(const WayPoint&)>& f) const;
@@ -489,6 +491,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend struct WorldTakeItemContract;
     friend struct NpcDefinitionContract;
     friend struct WayHeightsContract;
+    friend struct WayMatrixContract;
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
     Resources::TextureStartup textureStartup;

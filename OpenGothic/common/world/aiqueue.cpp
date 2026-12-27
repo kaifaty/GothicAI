@@ -33,14 +33,8 @@ void AiQueue::save(Serialize& fout, const World& world) const {
     int i1=i.i1;
     if(i.act==AI_GoToPoint && i.point && (!i.s0.empty() || i.i1==AiAction::ExternalPointWalk)) {
       // A selected guard post is saved before the walk has a GoTo::pos. i1 is unused by GoToPoint.
-      int ordinal=0;
-      world.forEachWayPoint([&](const WayPoint& p) {
-        if(!p.isFreePoint() || p.name!=i.point->name)
-          return;
-        ++ordinal;
-        if(&p==i.point)
-          i1=ordinal;
-        });
+      if(const int ordinal = world.freePointOrdinal(*i.point); ordinal>0)
+        i1 = ordinal;
       }
     fout.write(i.point,i.func,i.i0,i1,i.s0);
     if(i.act==AI_PrintScreen)
@@ -64,13 +58,8 @@ void AiQueue::loadElements(uint32_t sz, Serialize& fin, const World& world) {
       i.activity=i.i1==AiAction::SavedGuardCommand &&
                  (i.act==AI_StandUp || i.act==AI_AlignToFp || i.act==AI_AlignToWp || i.act==AI_PlayAnim || i.act==AI_PlayAnimBs);
     if(i.act==AI_GoToPoint && i.point && i.i1>0) {
-      const auto& name=i.point->name;
-      int ordinal=0;
-      i.point=nullptr;
-      world.forEachWayPoint([&](const WayPoint& p) {
-        if(p.isFreePoint() && p.name==name && ++ordinal==i.i1)
-          i.point=&p;
-        });
+      const std::string_view name = i.point->name;
+      i.point = world.findFreePointByOrdinal(name,i.i1);
       i.i1=i.activity ? AiAction::SavedGuardCommand : AiAction::ExternalPointWalk;
       }
     if(i.act==AI_PrintScreen)

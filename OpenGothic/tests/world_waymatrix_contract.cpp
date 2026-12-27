@@ -9,6 +9,7 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "resources.h"
+#include "world/aiqueue.h"
 #include "world/fplock.h"
 #include "world/waymatrix.h"
 #include "world/waypath.h"
@@ -179,11 +180,41 @@ struct WayMatrixContract final {
   static const std::vector<WayPoint>& startPoints(const WayMatrix& m) noexcept { return m.startPoints; }
   static const std::vector<WayPoint*>& indexPoints(const WayMatrix& m) noexcept { return m.indexPoints; }
   static const std::vector<WayPoint*>& fpInd(const WayMatrix& m) noexcept { return m.fpInd; }
+  static const std::vector<const WayPoint*>& freePointsByName(const WayMatrix& m) noexcept { return m.freePointsByName; }
   static const std::vector<FpIndex>& fpIndex(const WayMatrix& m) noexcept { return m.fpIndex; }
   static const std::vector<WpKdNode>& wpKdTree(const WayMatrix& m) noexcept { return m.wpKdTree; }
   static const std::vector<NextPointEntry>& nextPointByX(const WayMatrix& m) noexcept { return m.nextPointByX; }
   static const std::vector<const WayPoint*>& pathScratch(const WayMatrix& m) noexcept { return m.pathScratch; }
   static const std::vector<const WayPoint*>& stk(const WayMatrix& m, size_t idx) noexcept { return m.stk[idx]; }
+
+  struct ScopedLookupStepsProbe final {
+    const WayMatrix& wm;
+    size_t*          prev = nullptr;
+    ScopedLookupStepsProbe(const WayMatrix& m, size_t& counter) noexcept
+      : wm(m), prev(m.lookupStepsProbe) {
+      wm.lookupStepsProbe = &counter;
+      }
+    ~ScopedLookupStepsProbe() noexcept {
+      wm.lookupStepsProbe = prev;
+      }
+    ScopedLookupStepsProbe(const ScopedLookupStepsProbe&)            = delete;
+    ScopedLookupStepsProbe& operator=(const ScopedLookupStepsProbe&) = delete;
+    };
+
+  struct ScopedWorldWayMatrixSwap final {
+    World&                     world;
+    std::unique_ptr<WayMatrix> saved;
+    ScopedWorldWayMatrixSwap(World& w, std::unique_ptr<WayMatrix> replacement) noexcept
+      : world(w), saved(std::move(w.wmatrix)) {
+      world.wmatrix = std::move(replacement);
+      }
+    ~ScopedWorldWayMatrixSwap() noexcept {
+      world.wmatrix = std::move(saved);
+      }
+    WayMatrix& active() noexcept { return *world.wmatrix; }
+    ScopedWorldWayMatrixSwap(const ScopedWorldWayMatrixSwap&)            = delete;
+    ScopedWorldWayMatrixSwap& operator=(const ScopedWorldWayMatrixSwap&) = delete;
+    };
 
   static const std::vector<const WayPoint*>& pathDat(const WayPath& p) noexcept { return p.dat; }
   static size_t pathCapBytes(const WayPath& p) noexcept { return p.dat.capacity() * sizeof(p.dat[0]); }
@@ -193,6 +224,7 @@ struct WayMatrixContract final {
       + m.edges.capacity() * sizeof(m.edges[0])
       + m.indexPoints.capacity() * sizeof(m.indexPoints[0])
       + m.fpInd.capacity() * sizeof(m.fpInd[0])
+      + m.freePointsByName.capacity() * sizeof(m.freePointsByName[0])
       + m.fpIndex.capacity() * sizeof(m.fpIndex[0])
       + m.wpKdTree.capacity() * sizeof(m.wpKdTree[0])
       + m.nextPointByX.capacity() * sizeof(m.nextPointByX[0])
@@ -685,12 +717,14 @@ void testLayoutAndProbeCpuBytes(World& world) {
   // Pre-buildIndex() probeCpuBytes parity.
   CHECK(WayMatrixContract::wpKdTree(m).empty());
   CHECK(WayMatrixContract::nextPointByX(m).empty());
+  CHECK(WayMatrixContract::freePointsByName(m).empty());
   CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
 
   // Post-buildIndex() probeCpuBytes parity.
   m.buildIndex();
   CHECK(WayMatrixContract::wpKdTree(m).size() == WayMatrixContract::wayPoints(m).size());
   CHECK(WayMatrixContract::nextPointByX(m).size() == WayMatrixContract::indexPoints(m).size());
+  CHECK(WayMatrixContract::freePointsByName(m).size() == WayMatrixContract::freePoints(m).size());
   CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
 
   // Populate fpIndex and pathScratch, then re-verify probeCpuBytes().
@@ -716,10 +750,377 @@ void testLayoutAndProbeCpuBytes(World& world) {
   m.buildIndex();
   CHECK(WayMatrixContract::indexPoints(m).size() == expectedIndexCount);
   CHECK(WayMatrixContract::fpInd(m).size() == expectedFpCount);
+  CHECK(WayMatrixContract::freePointsByName(m).size() == expectedFpCount);
   CHECK(WayMatrixContract::fpIndex(m).empty());
   CHECK(WayMatrixContract::wpKdTree(m).size() == wps.size());
   CHECK(WayMatrixContract::nextPointByX(m).size() == expectedIndexCount);
   CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
+
+  // Adding a freepoint after buildIndex() clears freePointsByName so pointers can never dangle.
+  m.addFreePoint({500.f, 0.f, 500.f}, {0.f, 0.f, 1.f}, "FP_BENCH_C");
+  CHECK(WayMatrixContract::freePointsByName(m).empty());
+  CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
+  m.buildIndex();
+  CHECK(WayMatrixContract::freePointsByName(m).size() == expectedFpCount + 1);
+  CHECK(m.probeCpuBytes() == WayMatrixContract::manualProbeCpuBytes(m));
+  }
+
+void baselineSaveAiQueueActions(const std::vector<AiQueue::AiAction>& actions,
+                                Serialize& fout,
+                                const World& world,
+                                size_t& visitCount) {
+  const uint32_t count = uint32_t(actions.size());
+  fout.write(count);
+  for(uint32_t idx = 0; idx < count; ++idx) {
+    const auto& i = actions[idx];
+    fout.write(uint32_t(i.act));
+    fout.write(i.target, i.victim);
+    int i1 = i.i1;
+    if(i.act == AI_GoToPoint && i.point && (!i.s0.empty() || i.i1 == AiQueue::AiAction::ExternalPointWalk)) {
+      int ordinal = 0;
+      world.forEachWayPoint([&](const WayPoint& p) {
+        ++visitCount;
+        if(!p.isFreePoint() || p.name != i.point->name)
+          return;
+        ++ordinal;
+        if(&p == i.point)
+          i1 = ordinal;
+        });
+      }
+    fout.write(i.point, i.func, i.i0, i1, i.s0);
+    if(i.act == AI_PrintScreen)
+      fout.write(i.i2, i.s1);
+    }
+  }
+
+int baselineFreePointOrdinal(const WayMatrix& m, const WayPoint& target, size_t& visits) {
+  int ordinal = 0;
+  int found   = 0;
+  m.forEachPoint([&](const WayPoint& p) {
+    ++visits;
+    if(!p.isFreePoint() || p.name != target.name)
+      return;
+    ++ordinal;
+    if(&p == &target)
+      found = ordinal;
+    });
+  return found;
+  }
+
+const WayPoint* baselineFindFreePointByOrdinal(const WayMatrix& m, std::string_view name, int targetOrd, size_t& visits) {
+  int             ordinal = 0;
+  const WayPoint* found   = nullptr;
+  m.forEachPoint([&](const WayPoint& p) {
+    ++visits;
+    if(p.isFreePoint() && p.name == name && ++ordinal == targetOrd)
+      found = &p;
+    });
+  return found;
+  }
+
+// 7. Indexed freePointOrdinal / findFreePointByOrdinal + AiQueue::save/loadElements parity & O(log F) complexity.
+void testFreePointOrdinalAndAiQueueSaveLoad(World& world) {
+  // 7a. Unit edge-case parity: pre-buildIndex fallback, post-buildIndex indexed zero-alloc,
+  //     duplicate names, colliding waypoint/startPoint names, empty name, foreign WayPoint,
+  //     out-of-range / non-positive ordinals, and post-buildIndex addFreePoint invalidation.
+  {
+    asset::WayNet net;
+    net.points.push_back(makeAssetWp("WP_PLAIN", 0.f, 0.f, 0.f));
+    net.points.push_back(makeAssetWp("FP_COLLIDE_WP", 10.f, 0.f, 0.f));
+    WayMatrix m(world, net);
+    m.addStartPoint({0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, "FP_COLLIDE_SP");
+    m.addFreePoint({10.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_GUARD");
+    m.addFreePoint({20.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_UNIQUE");
+    m.addFreePoint({30.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_GUARD");
+    m.addFreePoint({40.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_COLLIDE_WP");
+    m.addFreePoint({50.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_COLLIDE_SP");
+    m.addFreePoint({60.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_GUARD");
+    m.addFreePoint({70.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "");
+
+    WayPoint foreignFp({99.f, 0.f, 99.f}, {0.f, 0.f, 1.f}, "FP_GUARD", true);
+    WayPoint foreignWp({99.f, 0.f, 99.f}, {0.f, 0.f, 1.f}, "FP_GUARD", false);
+
+    auto verifyAll = [&](bool expectZeroAlloc) {
+      const auto& wps = WayMatrixContract::wayPoints(m);
+      const auto& fps = WayMatrixContract::freePoints(m);
+      const auto& sps = WayMatrixContract::startPoints(m);
+      size_t      baseVisits = 0;
+
+      for(const auto& fp : fps) {
+        const int baseOrd = baselineFreePointOrdinal(m, fp, baseVisits);
+        uint64_t  allocCnt = 0, allocBytes = 0;
+        int       optOrd = 0;
+        {
+          ScopedAllocCounter ac(allocCnt, allocBytes);
+          optOrd = m.freePointOrdinal(fp);
+        }
+        CHECK(optOrd == baseOrd && optOrd > 0);
+        if(expectZeroAlloc)
+          CHECK(allocCnt == 0);
+
+        const WayPoint* basePtr = baselineFindFreePointByOrdinal(m, fp.name, baseOrd, baseVisits);
+        const WayPoint* optPtr  = nullptr;
+        {
+          ScopedAllocCounter ac(allocCnt, allocBytes);
+          optPtr = m.findFreePointByOrdinal(fp.name, optOrd);
+        }
+        CHECK(optPtr == basePtr && optPtr == &fp);
+        if(expectZeroAlloc)
+          CHECK(allocCnt == 0);
+        }
+
+      // Non-freepoints, startPoints, and foreign pointers must return 0.
+      for(const auto& wp : wps)
+        CHECK(m.freePointOrdinal(wp) == 0);
+      for(const auto& sp : sps)
+        CHECK(m.freePointOrdinal(sp) == 0);
+      CHECK(m.freePointOrdinal(foreignFp) == 0);
+      CHECK(m.freePointOrdinal(foreignWp) == 0);
+
+      // Non-positive, missing, and out-of-range ordinals must return nullptr.
+      CHECK(m.findFreePointByOrdinal("FP_GUARD", 0) == nullptr);
+      CHECK(m.findFreePointByOrdinal("FP_GUARD", -1) == nullptr);
+      CHECK(m.findFreePointByOrdinal("FP_GUARD", 99) == nullptr);
+      CHECK(m.findFreePointByOrdinal("FP_MISSING", 1) == nullptr);
+      CHECK(m.findFreePointByOrdinal("WP_PLAIN", 1) == nullptr);
+      };
+
+    // Pre-buildIndex() fallback.
+    CHECK(WayMatrixContract::freePointsByName(m).empty());
+    verifyAll(false);
+
+    // Post-buildIndex() indexed zero-alloc path.
+    m.buildIndex();
+    CHECK(WayMatrixContract::freePointsByName(m).size() == WayMatrixContract::freePoints(m).size());
+    verifyAll(true);
+
+    // Post-buildIndex() addFreePoint invalidation & fallback, then re-buildIndex().
+    m.addFreePoint({80.f, 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_GUARD");
+    CHECK(WayMatrixContract::freePointsByName(m).empty());
+    verifyAll(false);
+    const auto& fpsAfter = WayMatrixContract::freePoints(m);
+    CHECK(m.freePointOrdinal(fpsAfter.back()) == 4);
+    CHECK(m.findFreePointByOrdinal("FP_GUARD", 4) == &fpsAfter.back());
+
+    m.buildIndex();
+    CHECK(WayMatrixContract::freePointsByName(m).size() == WayMatrixContract::freePoints(m).size());
+    verifyAll(true);
+    CHECK(m.freePointOrdinal(fpsAfter.back()) == 4);
+    CHECK(m.findFreePointByOrdinal("FP_GUARD", 4) == &fpsAfter.back());
+  }
+
+  // 7b. Acceptance criterion: 10,000 waypoints/freepoints (including duplicate names and collisions)
+  //     + 1,000 AI_GoToPoint queues -> bit-identical save stream, exact WayPoint* restoration on load,
+  //     and verified O(log F) step-count drop vs O(W) baseline scan.
+  {
+    constexpr size_t kNumWayPoints  = 6000;
+    constexpr size_t kNumFreePoints = 4000;
+    constexpr size_t kTotalPoints   = kNumWayPoints + kNumFreePoints;
+    constexpr size_t kNumQueues     = 1000;
+
+    asset::WayNet net;
+    net.points.reserve(kNumWayPoints);
+    for(size_t i = 0; i < kNumWayPoints; ++i) {
+      std::string nm = (i < 16) ? ("FP_DUP_COLLIDE_" + std::to_string(i))
+                                : ("WP_NODE_" + std::to_string(i));
+      net.points.push_back(makeAssetWp(nm, float(i % 100) * 100.f, 0.f, float(i / 100) * 100.f));
+      }
+
+    auto synth = std::make_unique<WayMatrix>(world, net);
+    for(size_t i = 0; i < 8; ++i)
+      synth->addStartPoint({float(i) * 50.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, "FP_SP_COLLIDE_" + std::to_string(i));
+
+    // Populate 4,000 freepoints: duplicate groups of 50 (500), 25 (1000), 10 (2000),
+    // colliding names with waypoints/startPoints (120), and unique names (380).
+    for(size_t g = 0; g < 10; ++g)
+      for(size_t d = 0; d < 50; ++d)
+        synth->addFreePoint({float(g * 50 + d), 0.f, 10.f}, {0.f, 0.f, 1.f}, "FP_G50_" + std::to_string(g));
+    for(size_t g = 0; g < 40; ++g)
+      for(size_t d = 0; d < 25; ++d)
+        synth->addFreePoint({float(g * 25 + d), 0.f, 20.f}, {0.f, 0.f, 1.f}, "FP_G25_" + std::to_string(g));
+    for(size_t g = 0; g < 200; ++g)
+      for(size_t d = 0; d < 10; ++d)
+        synth->addFreePoint({float(g * 10 + d), 0.f, 30.f}, {0.f, 0.f, 1.f}, "FP_G10_" + std::to_string(g));
+    for(size_t i = 0; i < 16; ++i)
+      for(size_t d = 0; d < 5; ++d)
+        synth->addFreePoint({float(i * 5 + d), 0.f, 40.f}, {0.f, 0.f, 1.f}, "FP_DUP_COLLIDE_" + std::to_string(i));
+    for(size_t i = 0; i < 8; ++i)
+      for(size_t d = 0; d < 5; ++d)
+        synth->addFreePoint({float(i * 5 + d), 0.f, 50.f}, {0.f, 0.f, 1.f}, "FP_SP_COLLIDE_" + std::to_string(i));
+    for(size_t i = 0; i < 380; ++i)
+      synth->addFreePoint({float(i), 0.f, 60.f}, {0.f, 0.f, 1.f}, "FP_UNIQ_" + std::to_string(i));
+
+    CHECK(WayMatrixContract::wayPoints(*synth).size() == kNumWayPoints);
+    CHECK(WayMatrixContract::freePoints(*synth).size() == kNumFreePoints);
+
+    WayMatrixContract::ScopedWorldWayMatrixSwap swapGuard(world, std::move(synth));
+    WayMatrix& wm = swapGuard.active();
+    wm.buildIndex();
+    CHECK(WayMatrixContract::freePointsByName(wm).size() == kNumFreePoints);
+
+    const auto& wps = WayMatrixContract::wayPoints(wm);
+    const auto& fps = WayMatrixContract::freePoints(wm);
+    const auto& sps = WayMatrixContract::startPoints(wm);
+    WayPoint    foreignFp({5.f, 0.f, 5.f}, {0.f, 0.f, 1.f}, "FP_G50_0", true);
+
+    std::vector<std::vector<AiQueue::AiAction>> recipes(kNumQueues);
+    std::vector<AiQueue>                        queues(kNumQueues);
+    size_t                                      expectedExactFpActions = 0;
+
+    for(size_t qIdx = 0; qIdx < kNumQueues; ++qIdx) {
+      auto& rec = recipes[qIdx];
+      // Primary exact freepoint AI_GoToPoint (alternating SavedGuardCommand with s0 and ExternalPointWalk with empty s0).
+      const WayPoint& fp = fps[(qIdx * 37u + 13u) % kNumFreePoints];
+      AiQueue::AiAction a = AiQueue::aiGoToPoint(fp);
+      if((qIdx % 2u) == 0u) {
+        a.i1       = AiQueue::AiAction::SavedGuardCommand;
+        a.s0       = "GUARD_POST";
+        a.activity = true;
+        } else {
+        a.i1       = AiQueue::AiAction::ExternalPointWalk;
+        a.s0.clear();
+        a.activity = false;
+        }
+      rec.push_back(a);
+      ++expectedExactFpActions;
+
+      // Mix in non-FP waypoint, startPoint, foreign WayPoint, and plain non-exact AI_GoToPoint edge cases.
+      if(qIdx < 16) {
+        AiQueue::AiAction wpAct = AiQueue::aiGoToPoint(wps[16 + qIdx]);
+        wpAct.i1       = AiQueue::AiAction::SavedGuardCommand;
+        wpAct.s0       = "WP_GUARD";
+        wpAct.activity = true;
+        rec.push_back(wpAct);
+        } else if(qIdx < 24) {
+        AiQueue::AiAction spAct = AiQueue::aiGoToPoint(sps[qIdx - 16]);
+        spAct.i1       = AiQueue::AiAction::SavedGuardCommand;
+        spAct.s0       = "SP_GUARD";
+        spAct.activity = true;
+        rec.push_back(spAct);
+        } else if(qIdx < 32) {
+        AiQueue::AiAction fAct = AiQueue::aiGoToPoint(foreignFp);
+        fAct.i1 = AiQueue::AiAction::ExternalPointWalk;
+        rec.push_back(fAct);
+        } else if(qIdx < 64) {
+        AiQueue::AiAction plainAct = AiQueue::aiGoToPoint(wps[100 + qIdx]);
+        rec.push_back(plainAct);
+        }
+
+      for(const auto& act : rec)
+        queues[qIdx].pushBack(AiQueue::AiAction(act), nullptr);
+      }
+
+    // Serialize all 1,000 queues with baseline linear scan vs indexed AiQueue::save.
+    std::vector<uint8_t> baseBytes;
+    size_t               baseSaveVisits = 0;
+    {
+      Tempest::MemWriter writer(baseBytes);
+      Serialize          fout(writer);
+      fout.setContext(&world);
+      fout.setEntry("aiqueues");
+      for(size_t qIdx = 0; qIdx < kNumQueues; ++qIdx)
+        baselineSaveAiQueueActions(recipes[qIdx], fout, world, baseSaveVisits);
+    }
+
+    std::vector<uint8_t> optBytes;
+    size_t               optSaveSteps = 0;
+    {
+      WayMatrixContract::ScopedLookupStepsProbe probe(wm, optSaveSteps);
+      Tempest::MemWriter                        writer(optBytes);
+      Serialize                                 fout(writer);
+      fout.setContext(&world);
+      fout.setEntry("aiqueues");
+      for(size_t qIdx = 0; qIdx < kNumQueues; ++qIdx)
+        queues[qIdx].save(fout, world);
+    }
+
+    CHECK(baseBytes == optBytes);
+    CHECK(baseSaveVisits >= expectedExactFpActions * kTotalPoints);
+    // Indexed freePointOrdinal is O(log F): <= 2 * ceil(log2(4000)) + 4 = 28 steps per lookup.
+    CHECK(optSaveSteps > 0);
+    CHECK(optSaveSteps <= (expectedExactFpActions + 32) * 32);
+
+    // Deserialize all 1,000 queues via AiQueue::load and verify exact WayPoint* + metadata restoration + O(log F) steps.
+    size_t optLoadSteps = 0;
+    {
+      WayMatrixContract::ScopedLookupStepsProbe probe(wm, optLoadSteps);
+      Tempest::MemReader                        reader(optBytes);
+      Serialize                                 fin(reader);
+      fin.setContext(&world);
+      CHECK(fin.setEntry("aiqueues"));
+      for(size_t qIdx = 0; qIdx < kNumQueues; ++qIdx) {
+        AiQueue loaded;
+        loaded.load(fin, world);
+        const auto& rec = recipes[qIdx];
+        CHECK(loaded.size() == rec.size());
+        for(size_t aIdx = 0; aIdx < rec.size(); ++aIdx) {
+          const auto got = loaded.pop();
+          const auto& exp = rec[aIdx];
+          CHECK(got.act == exp.act);
+          CHECK(got.s0 == exp.s0);
+          CHECK(got.i1 == exp.i1);
+          CHECK(got.activity == exp.activity);
+          if(exp.point == &foreignFp) {
+            // Foreign pointer was never in freePoints, so i1 stayed ExternalPointWalk (-2) and
+            // Serialize::implRead resolved the name via findPoint("FP_G50_0", false).
+            CHECK(got.point != nullptr && got.point->name == foreignFp.name);
+            } else {
+            CHECK(got.point == exp.point);
+            }
+          }
+        }
+    }
+    // Indexed findFreePointByOrdinal is O(log F): <= ceil(log2(4000)) + 2 = 14 steps per lookup.
+    CHECK(optLoadSteps > 0);
+    CHECK(optLoadSteps <= expectedExactFpActions * 20);
+
+    // Out-of-range ordinals (both past end of freePointsByName and in-bounds name mismatch)
+    // must resolve to nullptr (matching pre-optimization forEachWayPoint).
+    {
+      std::vector<uint8_t> badOrdBytes;
+      {
+        Tempest::MemWriter writer(badOrdBytes);
+        Serialize          fout(writer);
+        fout.setContext(&world);
+        fout.setEntry("bad_ord");
+        fout.write(uint32_t(3));
+        // Entry 0: SavedGuardCommand with out-of-range ordinal 9999 (hits end - it <= offset)
+        fout.write(uint32_t(AI_GoToPoint));
+        fout.write(static_cast<Npc*>(nullptr), static_cast<Npc*>(nullptr));
+        fout.write(&fps[0], ScriptFn(0), int(0), int(9999), std::string("GUARD_POST"));
+        // Entry 1: ExternalPointWalk with out-of-range ordinal 9999 (hits end - it <= offset)
+        fout.write(uint32_t(AI_GoToPoint));
+        fout.write(static_cast<Npc*>(nullptr), static_cast<Npc*>(nullptr));
+        fout.write(&fps[0], ScriptFn(0), int(0), int(9999), std::string(""));
+        // Entry 2: ExternalPointWalk with ordinal 51 on FP_G50_0 (50 duplicates; hits in-bounds cand->name != name)
+        fout.write(uint32_t(AI_GoToPoint));
+        fout.write(static_cast<Npc*>(nullptr), static_cast<Npc*>(nullptr));
+        fout.write(&fps[0], ScriptFn(0), int(0), int(51), std::string(""));
+      }
+      AiQueue loaded;
+      size_t  badSteps = 0;
+      {
+        WayMatrixContract::ScopedLookupStepsProbe probe(wm, badSteps);
+        Tempest::MemReader                        reader(badOrdBytes);
+        Serialize                                 fin(reader);
+        fin.setContext(&world);
+        CHECK(fin.setEntry("bad_ord"));
+        loaded.load(fin, world);
+      }
+      CHECK(loaded.size() == 3);
+      const auto a0 = loaded.pop();
+      const auto a1 = loaded.pop();
+      const auto a2 = loaded.pop();
+      CHECK(a0.point == nullptr && a0.i1 == AiQueue::AiAction::SavedGuardCommand && a0.activity);
+      CHECK(a1.point == nullptr && a1.i1 == AiQueue::AiAction::ExternalPointWalk && !a1.activity);
+      CHECK(a2.point == nullptr && a2.i1 == AiQueue::AiAction::ExternalPointWalk && !a2.activity);
+      CHECK(badSteps > 0 && badSteps <= 60);
+    }
+
+    std::printf("[aiqueue-fp-index] W=%zu F=%zu queues=%zu base_save_visits=%zu opt_save_steps=%zu opt_load_steps=%zu (%.1fx fewer save steps)\n",
+                kTotalPoints, kNumFreePoints, kNumQueues, baseSaveVisits, optSaveSteps, optLoadSteps,
+                optSaveSteps > 0 ? double(baseSaveVisits) / double(optSaveSteps) : 0.0);
+  }
   }
 
 // 2. Constructor Edge Resolution Parity (O(V + E) vs O(V * E) reference).
@@ -1871,6 +2272,7 @@ int main() {
         testFindNextPointParity(*world);
         testDeadPointParity(*world);
         testWayToAndWayPathParity(*world);
+        testFreePointOrdinalAndAiQueueSaveLoad(*world);
         runPairedBenchmarks(*world);
         }
     }
