@@ -171,8 +171,8 @@ void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexc
 struct InteractiveLoadContract final {
   using ChestPlacementIndex = WorldObjects::ChestPlacementIndex;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const std::string& chestPlacement(const Interactive& mob) noexcept {
     static const std::string empty;

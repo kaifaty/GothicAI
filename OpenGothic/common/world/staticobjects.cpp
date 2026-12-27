@@ -2,6 +2,7 @@
 
 #include "graphics/clothvisual.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "physics/dynamicworld.h"
 #include "physics/physicmeshshape.h"
 #include "resources.h"
 #include "world/voblayer.h"

@@ -39,8 +39,8 @@ struct WorldPlacedItemsLoadContract final {
   using PlacedItemsLoadProbe = WorldObjects::PlacedItemsLoadProbe;
   using PlacedItem           = WorldObjects::PlacedItem;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static std::vector<PlacedItem>& placedItems(WorldObjects& wo) noexcept {
     return wo.placedItems;

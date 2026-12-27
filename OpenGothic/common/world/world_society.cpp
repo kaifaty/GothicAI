@@ -1,4 +1,5 @@
 #include "world.h"
+#include "worldobjects.h"
 
 #include "world/animationlod.h"
 #include "world/objects/npc.h"
@@ -11,14 +12,14 @@
 void World::startSocietyProjection(double clockRate) {
   if(societyProjection)
     societyProjection->wakeAll(*this);
-  wobj.wakeAllFarIdle();
+  wobj().wakeAllFarIdle();
   societyProjection = SocietyProjection::start(*this,clockRate);
   }
 
 void World::restoreSocietyProjection(double clockRate, Serialize& archive) {
   if(societyProjection)
     societyProjection->wakeAll(*this);
-  wobj.wakeAllFarIdle();
+  wobj().wakeAllFarIdle();
   societyProjection = SocietyProjection::restore(*this,clockRate,archive);
   }
 
@@ -59,7 +60,7 @@ bool World::persistentSocietyEnabled() const {
   }
 
 bool World::persistentIdleEnabled() const {
-  return persistentSocietyEnabled() || wobj.farIdleEnabled();
+  return persistentSocietyEnabled() || wobj().farIdleEnabled();
   }
 
 void World::sleepSocietyNpc(Npc& npc) {
@@ -73,26 +74,26 @@ void World::sleepSocietyNpc(Npc& npc) {
 void World::wakeSocietyNpc(Npc& npc) {
   if(societyProjection)
     societyProjection->wake(*this,npc);
-  wobj.wakeFarIdle(npc);
+  wobj().wakeFarIdle(npc);
   }
 
 void World::prepareSocietyTick(uint64_t dt) {
   if(dt==0)
     return;
   if(persistentSocietyEnabled()) {
-    wobj.noteNpcCadence(dt);
+    wobj().noteNpcCadence(dt);
     societyProjection->updateInterest(*this);
     societyProjection->runDeadlines(*this,dt);
     return;
     }
-  wobj.prepareFarIdle(dt);
+  wobj().prepareFarIdle(dt);
   }
 
 void World::updateSocietyInterest() {
   if(persistentSocietyEnabled())
     societyProjection->updateInterest(*this);
   else
-    wobj.updateFarIdleInterest();
+    wobj().updateFarIdleInterest();
   }
 
 bool World::societyAnimationEnabled() const {
@@ -126,9 +127,9 @@ std::string_view World::societyVisibilityBlocker(const Npc& npc) const {
     const auto* view = societyProjection->interestView();
     return view!=nullptr ? societyVisibilityBlocker(npc,*view) : "no_camera";
     }
-  if(const auto* view = wobj.farIdleInterestView())
+  if(const auto* view = wobj().farIdleInterestView())
     return societyVisibilityBlocker(npc,*view);
-  if(!wobj.makeAnimationLodView(camera))
+  if(!wobj().makeAnimationLodView(camera))
     return "no_camera";
   return societyVisibilityBlocker(npc,camera);
   }
@@ -142,7 +143,7 @@ std::string_view World::societyVisibilityBlocker(const Npc& npc, const Animation
   if(view.visible(npc))
     return "camera_visible";
   const bool furniture = persistentIdleEnabled() && (npc.societyFurnitureHold() || npc.isSettledSleep());
-  if(wobj.mustUpdateAnimation(npc,view,furniture))
+  if(wobj().mustUpdateAnimation(npc,view,furniture))
     return "native_pose_needed";
   return {};
   }

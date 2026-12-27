@@ -19,6 +19,7 @@
 #include "world/scenecomponents.h"
 #include "world/componentstream.h"
 #include "world/world.h"
+#include "world/worldobjects.h"
 #include "world/movablevobs.h"
 #include "world/objects/attachmentgroup.h"
 #include "world/objects/fireplace.h"
@@ -1091,7 +1092,7 @@ void runtimeMesh(const Fixture& f) {
 
 struct WorldDataContract {
   static FirePlace& lampFire(World& world) {
-    for(auto& obj:world.wobj.placedObjects)
+    for(auto& obj:world.wobj().placedObjects)
       if(auto* fire=dynamic_cast<FirePlace*>(obj.get())) return *fire;
     throw std::runtime_error("missing stock lamp hearth");
     }
@@ -1358,13 +1359,13 @@ struct WorldDataContract {
       }
     }
   static const PlacedObject* runtimeObject(const World& world,uint32_t id) {
-    for(const auto& obj:world.wobj.placedObjects)
+    for(const auto& obj:world.wobj().placedObjects)
       if(obj->handle()==id) return obj.get();
     return nullptr;
     }
   static Tempest::Vec3 effectPosition(const World& world,uint32_t id,bool isLight) {
     require(!runtimeObject(world,id),"component also has a runtime object");
-    for(const auto& effect:world.wobj.scene->effects)
+    for(const auto& effect:world.wobj().scene->effects)
       if(effect.id==id) {
         require(isLight ? std::holds_alternative<LightGroup::Light>(effect.handle) :
                           std::holds_alternative<std::unique_ptr<PfxEmitter>>(effect.handle),
@@ -1376,9 +1377,9 @@ struct WorldDataContract {
     }
   static size_t layerCount(const World& world) {
     size_t count=0;
-    for(const auto& effect:world.wobj.scene->effects)
+    for(const auto& effect:world.wobj().scene->effects)
       if(effect.key.path.find("/layer/")!=std::string::npos) ++count;
-    for(const auto& root:world.wobj.placedObjects) count+=root->layerObject ? 1u : 0u;
+    for(const auto& root:world.wobj().placedObjects) count+=root->layerObject ? 1u : 0u;
     return count;
     }
   static std::vector<uint8_t> save(World& world) {
@@ -1470,7 +1471,7 @@ struct WorldDataContract {
           require(world.attachments.size()==unlit,"lamp removed all components on extinguish");
           }
         fixtureLamp.setMobState(fixtureLamp.schemeName(),1);
-        baseObjects=world.wobj.placedObjects.size();
+        baseObjects=world.wobj().placedObjects.size();
         baseline=save(world);
         require(!baseline.empty() && lampInPlace(world),"save without layer writes an archive");
         textFile(layer,"{\"format\":1,\"light\":[{\"key\":\""+lampKey+"\",\"color\":[230,84,15],\"near\":8}],"+
@@ -1522,7 +1523,7 @@ struct WorldDataContract {
         fixtureLamp.setMobState(fixtureLamp.schemeName(),0);
         require(world.attachments.size()+1==lit,"loaded lamp has one removable group");
         fixtureLamp.setMobState(fixtureLamp.schemeName(),1);
-        require(world.wobj.placedObjects.size()==baseObjects && layerCount(world)==6,"old save loads current mesh/light/emitters exactly once");
+        require(world.wobj().placedObjects.size()==baseObjects && layerCount(world)==6,"old save loads current mesh/light/emitters exactly once");
         require(runtimeObject(world,removed)==nullptr,"old save cannot resurrect a removed base vob");
         require(effectPosition(world,moved,false)==Tempest::Vec3(111,222,333),"old save cannot undo an authored layer move");
         require(lampInPlace(world),"a save made before the lamp's edit fits the edited lamp");
@@ -1535,7 +1536,7 @@ struct WorldDataContract {
         gothic.clearGame().reset();
         gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
         auto& reloaded=*gothic.world();
-        require(reloaded.wobj.placedObjects.size()==baseObjects && layerCount(reloaded)==6,
+        require(reloaded.wobj().placedObjects.size()==baseObjects && layerCount(reloaded)==6,
                 "recreating the world destroys the previous layer and creates its emitters once");
         load(reloaded,layered);
         require(layerCount(reloaded)==6,"loading a layered save into a recreated world does not duplicate emitters");
@@ -1552,7 +1553,7 @@ struct WorldDataContract {
         }
       else {
         load(world,layered);
-        require(world.wobj.placedObjects.size()==baseObjects && layerCount(world)==0,"layered save loads without the layer or extra objects");
+        require(world.wobj().placedObjects.size()==baseObjects && layerCount(world)==0,"layered save loads without the layer or extra objects");
         require(effectPosition(world,moved,false)==originalPosition,"layer move is not baked into a layer-free save load");
         require(lampInPlace(world),"a save made with the edited lamp fits the base lamp without the layer");
         require(runtimeObject(world,removed)!=nullptr,"disabled layer restores the base tree when reading a layered save");

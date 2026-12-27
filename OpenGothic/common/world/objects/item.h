@@ -5,7 +5,7 @@
 #include "graphics/objvisual.h"
 #include "modkit/entityid.h"
 #include "modkit/itemprops.h"
-#include "physics/dynamicworld.h"
+#include "physics/dynamicworldtypes.h"
 #include "placedobject.h"
 
 #include <memory>
@@ -170,5 +170,5 @@ class Item : public PlacedObject {
 
     const ProtoMesh*               proto = nullptr;
     std::unique_ptr<ObjVisual>     visual;
-    DynamicWorld::Item             physic;
+    DynamicWorldTypes::Item             physic;
   };

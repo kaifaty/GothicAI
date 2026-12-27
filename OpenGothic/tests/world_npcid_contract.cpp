@@ -42,9 +42,9 @@ struct WorldNpcIdContract final {
   static constexpr size_t   SmallIndexThreshold = WorldObjects::NpcPtrIndex::SmallThreshold;
   static constexpr uint32_t NpcCellEmpty        = WorldObjects::NpcCellMap::Empty;
 
-  static WorldObjects& wobj(World& w) noexcept { return w.wobj; }
+  static WorldObjects& wobj(World& w) noexcept { return w.wobj(); }
   static void setClock(WorldObjects& wo, uint64_t clock) { wo.simTickClock=clock; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const std::vector<std::unique_ptr<Npc>>& npcArr(const WorldObjects& wo) noexcept {
     return wo.npcArr;

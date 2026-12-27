@@ -198,8 +198,8 @@ struct WorldNpcCellsContract final {
   using NpcCellMap  = WorldObjects::NpcCellMap;
   using DenseNpcSet = WorldObjects::DenseNpcSet;
 
-  static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
-  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+  static WorldObjects&       wobj(World& w) noexcept { return w.wobj(); }
+  static const WorldObjects& wobj(const World& w) noexcept { return w.wobj(); }
 
   static const NpcCellMap&  npcCells(const WorldObjects& wo) noexcept { return wo.npcCells; }
   static const std::vector<uint32_t>& deferredNpcCells(const WorldObjects& wo) noexcept { return wo.deferredNpcCells; }

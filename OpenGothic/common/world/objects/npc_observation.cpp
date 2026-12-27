@@ -3,6 +3,7 @@
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
 #include "graphics/mesh/skeleton.h"
+#include "physics/dynamicworld.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
