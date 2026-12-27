@@ -1599,6 +1599,17 @@ add_custom_target(check-world-mobsiid
   COMMAND $<TARGET_FILE:gothic-world-mobsiid-contract>
   DEPENDS gothic-world-mobsiid-contract USES_TERMINAL)
 
+# WorldObjects::itmId, SaveItemRecordIndex, InteractivesByTagIndex (hasItems), and O(1) untrackUnenabledNonPlacedItem contract, parity & 5k/2k benchmarks (zero Gothic II files).
+add_executable(gothic-world-itmid-contract EXCLUDE_FROM_ALL tests/world_itmid_contract.cpp)
+target_link_libraries(gothic-world-itmid-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-world-itmid-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-world-itmid-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-world-itmid
+  COMMAND $<TARGET_FILE:gothic-world-itmid-contract>
+  DEPENDS gothic-world-itmid-contract USES_TERMINAL)
+
 # WorldObjects::setMobState / resetPositionToTA indexed dispatch & Interactive::schemeName cache contract (zero Gothic II files).
 add_executable(gothic-world-mobstate-contract EXCLUDE_FROM_ALL tests/world_mobstate_contract.cpp)
 target_link_libraries(gothic-world-mobstate-contract PRIVATE OpenGothic AiBridge)

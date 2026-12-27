@@ -234,6 +234,7 @@ jobs:
             gothic-world-npcid-contract \
             gothic-world-dead-npcs-contract \
             gothic-world-mobsiid-contract \
+            gothic-world-itmid-contract \
             gothic-world-mobstate-contract \
             gothic-interactive-load-contract \
             gothic-world-mobreservations-contract \
@@ -382,6 +383,7 @@ jobs:
             gothic-world-npcid-contract
             gothic-world-dead-npcs-contract
             gothic-world-mobsiid-contract
+            gothic-world-itmid-contract
             gothic-world-mobstate-contract
             gothic-interactive-load-contract
             gothic-world-mobreservations-contract

@@ -1,0 +1,101 @@
+--- a/OpenGothic/common/graphics/renderer.cpp
++++ b/OpenGothic/common/graphics/renderer.cpp
+@@ -1,4 +1,5 @@
+ #include "renderer.h"
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1052,6 +1053,14 @@
+     cmd.setBinding(7, gi.halfDepth, Sampler::nearest());
+     cmd.setPipeline(shaders.probeScreen);
+     cmd.dispatchThreads(grid);
++    if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++      for(unsigned i=0;i<3;++i) {
++        gatherMode = i;
++        cmd.setFramebuffer({{linearProbeShot[i], Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++        drawAmbient(cmd, wview);
++        }
++      gatherMode = 1;
++      }
+     cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     drawAmbient(cmd, wview);
+     } else {
+@@ -1567,6 +1576,10 @@
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr)
++    for(auto& img : linearProbeShot)
++      if(img.size()!=sceneLinear.size())
++        img = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1575,6 +1588,20 @@
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    ++id;
++    auto save = [&](const char* name, const Pixmap& frame) {
++      const auto file = std::string(name)+"-"+std::to_string(id)+".rgba16f";
++      std::ofstream out(file,std::ios::binary);
++      out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++      Log::i("linear: ",file," ",frame.w(),"x",frame.h());
++      };
++    save("linear",device.readPixels(linearProbeShot[0]));
++    save("screen",device.readPixels(linearProbeShot[1]));
++    save("both",device.readPixels(linearProbeShot[2]));
++    save("gather",device.readPixels(gi.screenGather));
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+--- a/OpenGothic/common/graphics/renderer.h
++++ b/OpenGothic/common/graphics/renderer.h
+@@ -441,6 +441,8 @@
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot[3];
++    unsigned                  gatherMode = 1;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+--- a/OpenGothic/common/graphics/renderer_gi.cpp
++++ b/OpenGothic/common/graphics/renderer_gi.cpp
+@@ -985,6 +985,7 @@
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
+       cmd.setBinding(10, gi.screenGather, Sampler::nearest());
++      cmd.setPushData(gatherMode);
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+--- a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
++++ b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+@@ -27,6 +27,7 @@
+ layout(binding  = 6) uniform sampler2D  halfDepth;
+ layout(binding  = 7) uniform usampler2D halfNormal;
+ layout(binding = 10) uniform sampler2D screenGather;
++layout(push_constant) uniform Mode { uint gatherMode; };
+ #if defined(MATERIAL_MAPS)
+ layout(binding  = 8) uniform sampler2D  halfFolCrown;
+ layout(binding  = 9) uniform sampler2D  probesLighting;
+@@ -161,12 +162,12 @@
+   vec3 color = linear;
+   color *= ambient * ao;
+   vec4 local = texelFetch(screenGather,fragCoord/4,0);
+-  if(local.a>0.0) {
++  if(gatherMode!=0u && local.a>0.0) {
+     ivec2 p = min((fragCoord/4)*4+2,fullSize-1);
+     float z0 = linearDepth(texelFetch(depth,p,0).r,scene.clipInfo);
+     if(abs(z0-linZ)<min(3.0,0.01*linZ) && dot(normalFetch(gbufNormal,p),norm)>0.92) {
+       vec3 incoming = min(local.rgb/probeStoreScale,4.0*ambient*local.a);
+-      color = linear * (ambient*ao*(1.0-local.a) + incoming);
++      color = linear * (ambient*ao*(1.0-local.a) + incoming*(gatherMode==2u ? ao : 1.0));
+       }
+     }
+ #if defined(MATERIAL_MAPS)

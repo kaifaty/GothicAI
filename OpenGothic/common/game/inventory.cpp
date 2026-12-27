@@ -466,10 +466,15 @@ Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
   const modkit::ItemArchetype* arch = nullptr;
   if(itemSymbol <= std::numeric_limits<uint32_t>::max()) {
     const uint32_t rtId = uint32_t(itemSymbol);
-    arch = owner.contentRegistry().findItemByRuntimeId(rtId);
-    if((arch != nullptr && arch->disabled) ||
-       owner.contentRegistry().isItemDisabled(owner.rules().symbolName(itemSymbol)))
-      return nullptr;
+    const auto& registry = owner.contentRegistry();
+    arch = registry.findItemByRuntimeId(rtId);
+    if(arch != nullptr) {
+      if(arch->disabled)
+        return nullptr;
+      } else if(registry.hasRemovedItems() || registry.hasDisabledItems()) {
+      if(registry.isItemDisabled(owner.rules().symbolName(itemSymbol)))
+        return nullptr;
+      }
     }
 
   sorted=false;

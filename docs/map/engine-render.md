@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Screen probe experiment](../../reports/render-features/2026-12-27-screen-gather/README.md) · [ambient comparison](../../reports/render-features/2026-12-27-screen-gather/compare.py)
+
 [Stable probe integration experiment](../../reports/render-features/2026-12-27-gi-updates/README.md) · [paired costs](../../reports/render-features/2026-12-27-gi-updates/costs.csv) · [lamp sequence](../../reports/render-features/2026-12-27-gi-updates/lamp.bench)
 
 [Near-field GI baseline](../../reports/render-features/2026-12-26-gi-baseline/README.md) · [probe update and integration counters](../../scripts/bench/README.md) · [standalone shelf scene](../../reports/render-features/2026-12-26-gi-baseline/room.py)
