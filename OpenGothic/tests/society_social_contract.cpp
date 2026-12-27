@@ -1551,6 +1551,115 @@ int main() {
                 copy.s.social.homes==homes && copy.s.social.gold==replay.s.social.gold &&
                 copy.s.social.foodStock==replay.s.social.foodStock,"household replay remains deterministic");
           }
+        // A shop buys two real harvests. The second payment stays locked after the first delivery.
+        for(bool reserve:{false,true}) {
+          auto market = wMage;
+          auto& policy = market.config.social;
+          policy.privateHiring = policy.supplyOrders = true;
+          policy.foodReserve = policy.households = reserve;
+          auto town = Society::makeSim(market,cfg);
+          town.flows.resize(market.npcs.size());
+          auto& store = town.s.social;
+          store.merchantFood[0] = store.merchantFood[1] = 0;
+          store.gold[0] = 50;
+          store.gold[1] = 0;
+          town.s.now += 3600;
+          Society::detail::onSocialEvent(town,0);
+          auto& order = store.supply.at(0);
+          const auto bid = order.wage;
+          check(bid>0 && order.remaining==2 && store.gold[0]==50-2*bid &&
+                town.flows[1].orderUnfunded==1 && !store.supply.at(1).remaining,
+                "only a solvent shop can lock both payments");
+          const auto actAtShop = [&](Society::Sim& test, Society::SocialAction action, uint8_t terms) {
+            Society::detail::socialOnPlaceChange(test,5,test.s.place[5],1);
+            test.s.place[5] = 1;
+            test.s.batch = bmb;
+            test.s.batch.menu[0].socialAction = action;
+            test.s.batch.menu[0].payloadSlot = terms;
+            Society::act(test,{&bmc,1});
+            };
+          const auto sell = Society::SocialAction::TradeSellGoods;
+          const auto field = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_PICK_FP")-
+                                      market.stateNames.begin());
+          for(int lot=0; lot<2; ++lot) {
+            actAtShop(town,sell,uint8_t(Society::HireBase+bid));
+            check(store.privateJobs.count(5)==1,"sign a funded order");
+            actAtShop(town,sell,Society::DeliverJob);
+            check(town.flows[0].orderPaid==lot*bid,"no advance or duplicate pay");
+            town.s.now += 3600;
+            Society::detail::socialOnNeedFilled(town,5,field,3600);
+            if(lot==0) {
+              auto road = town;
+              Society::detail::socialOnPlaceChange(road,5,1,4);
+              road.s.place[5] = 4;
+              auto options = bmb;
+              size_t count = 1;
+              Society::detail::appendSocialOptions(road,5,options,0,count,4,market.config.decisions.travelLimit,false);
+              check(road.flows[0].orderNoRoute==1,"a delivery beyond the travel budget is unavailable");
+              count = 1;
+              Society::detail::appendSocialOptions(road,5,options,0,count,4,0,false);
+              road.s.batch = bmb;
+              for(size_t j=1; j<count; ++j)
+                if(options.menu[j].socialAction==sell && options.menu[j].payloadSlot==Society::DeliverJob)
+                  road.s.batch.menu[0] = options.menu[j];
+              check(road.s.batch.menu[0].payloadSlot==Society::DeliverJob && road.s.batch.menu[0].travel>0,
+                    "reachable return journey offers the actual delivery");
+              Society::act(road,{&bmc,1});
+              check((road.s.flags[5] & Society::Moving) && road.s.arrive[5]>road.s.now &&
+                    !road.flows[0].orderPaid,"selecting a delivery from the field starts a real unpaid walk");
+              }
+            actAtShop(town,sell,Society::DeliverJob);
+            check(order.remaining==1-lot && town.flows[0].orderPaid==(lot+1)*bid &&
+                  store.gold[0]==50-2*bid,"debit escrow exactly once per real delivery");
+            if(lot==0) {
+              auto late = town;
+              late.s.now = order.deadline;
+              Society::detail::onSocialEvent(late,0);
+              check(late.flows[0].orderExpired==1 && late.flows[0].orderPartial==1 &&
+                    late.flows[0].orderRefund==bid && late.s.social.gold[0]+late.flows[0].homeGoldOut==50-bid,
+                    "timeout refunds only the unfilled part");
+              auto stopped = town;
+              Society::syncActor(stopped,0,{1,true});
+              check(stopped.flows[0].orderCancelled==1 && stopped.flows[0].orderRefund==bid &&
+                    !stopped.s.social.supply.count(0),"shop closure cancels the balance");
+              }
+            }
+          actAtShop(town,sell,Society::DeliverJob);
+          check(town.flows[0].orderFilled==1 && town.flows[0].orderPaid==2*bid &&
+                order.reserve==int(reserve) && store.merchantFood[0]+order.reserve==4,
+                "the reserve is carved from delivered food");
+          if(reserve) {
+            auto stale = town;
+            stale.s.now = market.startTime()+7*Society::DaySeconds;
+            Society::detail::onSocialEvent(stale,0);
+            check(!stale.s.social.supply.at(0).reserve && stale.flows[0].reserveLost==1,
+                  "weekly spoilage removes a real reserve portion");
+            auto raid = town;
+            raid.s.social.foodStock[5] = 0;
+            for(uint32_t i=0; i<market.npcs.size(); ++i)
+              if(i!=5)
+                raid.s.state[i] = uint16_t(std::find(market.stateNames.begin(),market.stateNames.end(),"ZS_SLEEP")-
+                                           market.stateNames.begin());
+            actAtShop(raid,Society::SocialAction::Steal,0);
+            check(raid.flows[0].reserveStolen==1 && !raid.s.social.supply.at(0).reserve &&
+                  raid.s.social.foodStock[5]==1,"unwitnessed theft transfers a single portion");
+            actAtShop(town,Society::SocialAction::TradeBuyMeal,0);
+            check(order.reserve==1 && store.merchantFood[0]==2,"buyers cannot draw the reserve directly");
+            actAtShop(town,Society::SocialAction::TradeBuyMeal,0);
+            check(!order.reserve && store.merchantFood[0]==2 && town.flows[0].reserveOut==1,
+                  "the shop releases only enough to restore two portions");
+            }
+
+          auto reload = Society::makeSim(market,cfg);
+          runTo(reload,reload.s.now+1);
+          Society::drainEvents(reload);
+          reload.s.social.supply[0] = {reload.s.now+3600,bid,1,uint8_t(reserve)};
+          auto copy = Society::makeSim(market,cfg);
+          Society::deserialize(copy,Society::serialize(reload));
+          const auto& restored = copy.s.social.supply.at(0);
+          check(restored.remaining==1 && restored.wage==bid && restored.reserve==int(reserve) &&
+                restored.deadline==reload.s.now+3600,"checkpoint preserves partial order and reserve");
+          }
         wMage.config.social.privateHiring = true;
         {
         const auto crop = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
