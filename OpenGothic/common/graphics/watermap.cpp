@@ -34,8 +34,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr std::string_view Magic = "GOTHIC-WATERMAP-3\n";
-constexpr size_t IdentityAt = 24, ChecksumAt = 88, SizesAt = 96, Sizes = 9, HeaderSize = SizesAt + Sizes * 8;
+constexpr std::string_view Magic = "GOTHIC-WATERMAP-4\n";
+constexpr size_t IdentityAt = 24, ChecksumAt = 88, SizesAt = 96, Sizes = 10, HeaderSize = SizesAt + Sizes * 8;
 
 constexpr float FlowTileCm  = float(WaterMap::TileSize) * RiverFlow::FlowCellSizeCm;
 // The flow of a cell depends on its neighbours through three erosion and ten diffusion steps. A tile is the
@@ -172,8 +172,12 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
   std::vector<bool> ocean(mesh.materials.size(), false);
   std::vector<WaterBed::Ground> grounds(mesh.materials.size(), WaterBed::Ground::Ignored);
   const auto firstLook = uint32_t(looks.size());
-  for(const auto& mat : mesh.materials)
-    looks.push_back({mat.wave_mode != asset::WaveMode::NONE ? std::max(mat.wave_max_amplitude, 0.f) : 0.f, mat.texture});
+  for(const auto& mat : mesh.materials) {
+    auto& look = looks.emplace_back();
+    if(mat.wave_mode != asset::WaveMode::NONE)
+      look.waveCm = std::max(mat.wave_max_amplitude, 0.f);
+    std::copy_n(mat.texture.data(), std::min(mat.texture.size(), look.texture.size() - 1u), look.texture.data());
+    }
   for(size_t i = 0; i < mesh.materials.size(); ++i) {
     const auto& mat     = mesh.materials[i];
     const bool  isWater = mat.group == asset::MaterialGroup::WATER;
@@ -324,9 +328,16 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
 
 std::shared_ptr<const WaterMap> WaterMap::build(std::span<const Cell> cells, const WaterVelocityField* currents) {
   auto map = std::make_shared<WaterMap>();
+  std::map<std::pair<std::array<char,64>, float>, uint32_t> looks;
   for(const auto& cell : cells) {
     map->surface.insert(map->surface.end(), cell.surface.begin(), cell.surface.end());
-    map->uses.insert(map->uses.end(), cell.uses.begin(), cell.uses.end());
+    for(size_t i = 0; i < cell.surface.size(); ++i) {
+      const auto& look = cell.looks[cell.lookOf[i]];
+      const auto [it, added] = looks.try_emplace({look.texture, look.waveCm}, uint32_t(map->materials.size()));
+      if(added)
+        map->materials.push_back(look);
+      map->uses.push_back(cell.uses[i] | (it->second << LookShift));
+      }
     }
   map->bakeShore(cells);
   map->bakeFlow(cells, currents);
@@ -444,29 +455,28 @@ void WaterMap::bakeBed(std::span<const Cell> cells) {
   std::vector<WaterBed::Solid> solids;
   for(const auto& cell : cells)
     solids.insert(solids.end(), cell.solids.begin(), cell.solids.end());
-  std::vector<const Cell::Look*> looks; // by triangle
-  for(const auto& cell : cells)
-    for(uint32_t look : cell.lookOf)
-      looks.push_back(&cell.looks[look]);
-  std::vector<WaterBed::Sheet>   done(groups.size());
-  std::vector<const Cell::Look*> mostly(groups.size());
+  std::vector<WaterBed::Sheet> done(groups.size());
+  std::vector<uint32_t>        mostly(groups.size(), 0u);
   forEach(groups.size(), [&](size_t n) {
     std::vector<WaterShore::Tri> water;
-    std::map<std::pair<std::string_view, float>, double> areas;
+    std::vector<double> areas(materials.size(), 0.0);
     double most  = -1;
     bool   ocean = false;
     for(uint32_t id : groups[n]) {
       const auto& t = surface[id];
       water.push_back(t);
       ocean |= (uses[id] & Ocean) != 0u;
-      double& area = areas[{looks[id]->texture, looks[id]->waveCm}];
+      double& area = areas[uses[id] >> LookShift];
       area += std::abs((double(t.x[1]) - double(t.x[0])) * (double(t.z[2]) - double(t.z[0])) -
                        (double(t.z[1]) - double(t.z[0])) * (double(t.x[2]) - double(t.x[0])));
       if(area > most) {
         most      = area;
-        mostly[n] = looks[id];
+        mostly[n] = uses[id] >> LookShift;
         }
       }
+    for(uint32_t id : groups[n])
+      if((uses[id] >> LookShift) != mostly[n])
+        uses[id] |= Patch;
     done[n] = WaterBed::bake(water, solids, ocean);
     });
 
@@ -475,9 +485,7 @@ void WaterMap::bakeBed(std::span<const Cell> cells) {
     const auto& sheet = done[n];
     const auto  id    = uint32_t(sheets.size());
     sheets.push_back({sheet.cellCm, sheet.area, uint32_t(bedTiles.size()), uint32_t(sheet.tiles.size()),
-                      uint32_t(bodies.size()), uint32_t(sheet.bodies.size()), mostly[n]->waveCm, {}});
-    std::copy_n(mostly[n]->texture.data(), std::min(mostly[n]->texture.size(), sheets.back().texture.size() - 1u),
-                sheets.back().texture.data());
+                      uint32_t(bodies.size()), uint32_t(sheet.bodies.size()), mostly[n]});
     for(const auto& tile : sheet.tiles)
       bedTiles.push_back({tile.x, tile.z, tile.base, store.add(tile.block)});
     for(auto body : sheet.bodies) {
@@ -818,7 +826,7 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
         if(!wet)
           continue;
         o.depth = (level - bed) * 0.01f;
-        o.sheet = int32_t(&sheet - sheets.data());
+        o.look  = int32_t(sheet.look);
         const auto v = current((float(x0 + x) + 0.5f) * cellCm, (float(z0 + z) + 0.5f) * cellCm);
         o.currentX = v.vx;
         o.currentZ = v.vz;
@@ -834,6 +842,24 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
         o.hold = still ? 1.f : 0.f;
         }
     }
+
+  // Parts of a sheet that have a material of their own.
+  constexpr float NearM = 0.5f;
+  const auto at = [&](int32_t cell) { return (float(cell) + 0.5f) * cellCm; };
+  visit(at(x0), at(x0 + w - 1), at(z0), at(z0 + h - 1), [&](uint32_t id) {
+    if((uses[id] & Patch) == 0u)
+      return;
+    const auto& t = surface[id];
+    const auto  from = [&](float v, int32_t origin) { return std::max(int32_t(std::ceil(v / cellCm - 0.5f)) - origin, 0); };
+    const auto  to   = [&](float v, int32_t origin, int32_t n) { return std::min(int32_t(std::floor(v / cellCm - 0.5f)) - origin, n - 1); };
+    for(int32_t z = from(t.minZ, z0); z <= to(t.maxZ, z0, h); ++z)
+      for(int32_t x = from(t.minX, x0); x <= to(t.maxX, x0, w); ++x) {
+        Column& o = out[size_t(z) * size_t(w) + size_t(x)];
+        float   y = 0.f;
+        if(o.look >= 0 && surfaceAt(t, at(x0 + x), at(z0 + z), y) && std::abs(y * 0.01f - o.bed - o.depth) < NearM)
+          o.look = int32_t(uses[id] >> LookShift);
+        }
+    });
   }
 
 bool WaterMap::hasWater(float originX, float originZ, float extentCm) const {
@@ -878,7 +904,8 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
     std::memcpy(&checksum, bytes.data() + ChecksumAt, 8);
     std::memcpy(size, bytes.data() + SizesAt, sizeof(size));
     constexpr uint64_t each[Sizes] = {sizeof(StoredTri), sizeof(Tile), sizeof(ShoreBlock), sizeof(Tile), sizeof(FlowBlock),
-                                        sizeof(Sheet), sizeof(WaterBed::Body), sizeof(BedTile), sizeof(WaterBed::Block)};
+                                        sizeof(Sheet), sizeof(WaterBed::Body), sizeof(BedTile), sizeof(WaterBed::Block),
+                                        sizeof(Look)};
     uint64_t expected = HeaderSize;
     for(size_t i = 0; i < Sizes; ++i) {
       if(size[i] > bytes.size() / each[i])
@@ -908,6 +935,7 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
     take(map->bodies,      size[6]);
     take(map->bedTiles,    size[7]);
     take(map->bedBlocks,   size[8]);
+    take(map->materials,   size[9]);
     for(const auto& t : map->shoreTiles)
       if(t.block >= map->shoreBlocks.size())
         fail("a tile names a missing block");
@@ -920,9 +948,14 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
     for(const auto& s : map->sheets)
       if(uint64_t(s.firstTile) + s.tiles > map->bedTiles.size() || uint64_t(s.firstBody) + s.bodies > map->bodies.size())
         fail("a sheet names missing tiles");
+    for(const auto& s : map->sheets)
+      if(s.look >= map->materials.size())
+        fail("a sheet names a missing material");
     map->surface.reserve(stored.size());
     map->uses.reserve(stored.size());
     for(const auto& t : stored) {
+      if((t.uses >> LookShift) >= map->materials.size())
+        fail("a triangle names a missing material");
       map->surface.push_back(WaterShore::makeTri({t.p[0], t.p[1], t.p[2]}, {t.p[3], t.p[4], t.p[5]}, {t.p[6], t.p[7], t.p[8]}));
       map->uses.push_back(t.uses);
       }
@@ -963,10 +996,11 @@ void WaterMap::save(const Cache& cache) const {
     put(bodies);
     put(bedTiles);
     put(bedBlocks);
+    put(materials);
     const auto     id       = identity(cache);
     const uint64_t checksum = CollisionCache::checksum(bytes.data() + HeaderSize, bytes.size() - HeaderSize);
     const uint64_t size[Sizes] = {stored.size(), shoreTiles.size(), shoreBlocks.size(), flowTiles.size(), flowBlocks.size(),
-                                  sheets.size(), bodies.size(), bedTiles.size(), bedBlocks.size()};
+                                  sheets.size(), bodies.size(), bedTiles.size(), bedBlocks.size(), materials.size()};
     std::memcpy(bytes.data(), Magic.data(), Magic.size());
     std::memcpy(bytes.data() + IdentityAt, id.data(), 64);
     std::memcpy(bytes.data() + ChecksumAt, &checksum, 8);

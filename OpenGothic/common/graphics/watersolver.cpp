@@ -64,8 +64,8 @@ void WaterSolver::setMap(std::shared_ptr<const WaterMap> water) {
   if(map == nullptr)
     return;
   auto list = std::make_shared<std::vector<float>>();
-  for(const auto& sheet : map->waterSheets())
-    list->push_back(Resources::hasWaterMaterial(sheet.texture.data()) ? KeepsSheet : std::clamp(sheet.waveCm + 1.f, 1.f, KeepsSheet - 1.f));
+  for(const auto& look : map->looks())
+    list->push_back(Resources::hasWaterMaterial(look.texture.data()) ? KeepsSheet : std::clamp(look.waveCm + 1.f, 1.f, KeepsSheet - 1.f));
   looks = std::move(list);
   }
 
@@ -121,7 +121,7 @@ WaterSolver::Job WaterSolver::read(const WaterMap& map, const std::vector<float>
     map.columns(x, z, w, h, CellCm, columns.data());
     job.fills.push_back({x, z, w, h, uint32_t(job.cells.size())});
     for(const auto& c : columns)
-      job.cells.push_back({c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.sheet < 0 ? 0.f : looks[size_t(c.sheet)]});
+      job.cells.push_back({c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.look < 0 ? 0.f : looks[size_t(c.look)]});
     };
   const int32_t dx = job.x - job.fromX, dz = job.z - job.fromZ;
   if(job.whole) {
@@ -301,6 +301,7 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setPipeline(shaders.waterSurfacePrepare);
   cmd.dispatchThreads(GridSize, GridSize);
 
+  cmd.setDebugMarker("WaterSurface-tiles");
   cmd.setBinding(0, scene);
   cmd.setBinding(1, surfaceImg, nearest);
   cmd.setBinding(2, tiles);

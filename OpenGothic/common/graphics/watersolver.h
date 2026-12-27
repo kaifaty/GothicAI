@@ -135,7 +135,7 @@ class WaterSolver final {
     void release();
 
     std::shared_ptr<const WaterMap> map;
-    std::shared_ptr<const std::vector<float>> looks; // Cell::look by sheet
+    std::shared_ptr<const std::vector<float>> looks; // Cell::look by the map's material
     std::future<Job>                job;
     bool                            running = false; // has its memory
     bool                            whole   = false; // the window is complete

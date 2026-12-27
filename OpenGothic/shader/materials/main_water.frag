@@ -142,11 +142,6 @@ void mainWater(vec4 t) {
   const float turbidityDepth   = bucket[bucketId].turbidityDepth;
   const uint  waterId          = bucket[bucketId].emberAuto;
 #endif
-#if defined(UNDER_WATER_SURFACE) && !defined(WATER_SURFACE)
-  // The solver's surface is drawn in place of this sheet.
-  if(waterId==0u && turbidity<=0.0 && abs(waterSurfaceAt(shInp.pos.xz).y - shInp.pos.y) < 50.0 + waveMaxAmplitude)
-    discard;
-#endif
   // Water in a pot (it has a turbidity) ripples at the pot's scale: the sea's waves, 25 times smaller and slower.
   const float rippleScale      = turbidity>0.0 ? 25.0 : 1.0;
   float       waveAmp          = waveAmplitude(waveMaxAmplitude);
@@ -415,6 +410,12 @@ void main() {
 #if defined(MAT_CLUSTER_LEVEL)
   bucketId = DRAW_MATERIAL_REF & 0x00FFFFFFu;
   uint clusterLevel = DRAW_MATERIAL_REF >> 24u;
+#endif
+#if defined(UNDER_WATER_SURFACE)
+  // The solver's surface is drawn in place of this sheet.
+  if(abs(waterSurfaceAt(shInp.pos.xz).y - shInp.pos.y) < 50.0 + bucket[bucketId].waveMaxAmplitude &&
+     bucket[bucketId].emberAuto==0u && bucket[bucketId].turbidity<=0.0)
+    discard;
 #endif
   vec4 t = diffuseTex();
 #if (MESH_TYPE!=T_PFX)

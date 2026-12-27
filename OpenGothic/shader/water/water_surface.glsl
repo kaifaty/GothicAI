@@ -15,8 +15,8 @@ const int   EdgeCells = 8;
 
 // The fine grid turns into the coarse one over these distances from the camera along x or z, m. A tile that starts
 // beyond the second is coarse, so both sides of a border between the densities have the same edge.
-const float FineM   = 18.0;
-const float CoarseM = 23.0;
+const float FineM   = 7.0;
+const float CoarseM = 10.0;
 
 ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
 
