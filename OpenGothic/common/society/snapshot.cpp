@@ -14,6 +14,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV6 = 6; // strict economy: food cargo and gathering point stocks
 constexpr uint32_t VersionV5 = 5; // v4 + outstanding task rewards
 constexpr uint32_t VersionV4 = 4; // v3 + S6-a SocialState
 constexpr size_t QueueRecordBytesV1 = sizeof(Time)+sizeof(uint64_t)+sizeof(uint32_t)+sizeof(uint8_t);
@@ -743,6 +744,7 @@ void validateSocial(const State& s, const World& w) {
           ss.relCap.size()==total && ss.beliefBucket.size()==total,
           "social state array length mismatch");
   for(size_t i=0; i<total; ++i) {
+    require(ss.foodCargo[i]<=ss.goodsStock[i],"invalid food cargo");
     require(ss.relCap[i]<=HubRelCap && ss.relCount[i]<=ss.relCap[i],"invalid social relation cap");
     require(size_t(ss.relOffset[i])+size_t(ss.relCap[i])<=ss.relPool.size(),"invalid social relation offset");
     require(ss.beliefBucket[i]==NoBeliefBucket || ss.beliefBucket[i]<ss.beliefBuckets.size(),"invalid social belief bucket");
@@ -860,14 +862,21 @@ std::string serializeTravelerSocial(const Traveler& tv) {
   if(!tv.hasSocial) return {};
   Writer writer;
   transferTravelSocial(writer,tv);
+  if(tv.foodCargo)
+    writer.scalar(tv.foodCargo);
   return std::move(writer.bytes);
   }
 
 void deserializeTravelerSocial(Traveler& tv, std::string_view bytes) {
+  tv.foodCargo = 0;
   tv.hasSocial = !bytes.empty();
   if(!tv.hasSocial) return;
   Reader reader{bytes};
   transferTravelSocial(reader,tv);
+  if(!reader.bytes.empty()) {
+    reader.scalar(tv.foodCargo);
+    require(tv.foodCargo>0 && tv.foodCargo<=tv.goodsStock,"invalid traveler food cargo");
+    }
   require(reader.bytes.empty(),"trailing traveler social data");
   }
 
@@ -881,7 +890,7 @@ std::string serialize(const Sim& sim) {
 
   const bool hasSocial = !s.social.empty();
   Writer writer{std::string(Magic)};
-  writer.scalar(hasSocial ? VersionV5 : Version);
+  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? VersionV6 : VersionV5) : Version);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -912,6 +921,10 @@ std::string serialize(const Sim& sim) {
     transferSocial(writer,s.social,w.npcs.size()+s.guests.size(),w.points.size());
     writer.scalar(uint32_t(s.social.unpaidTasks.size()));
     writer.array(s.social.unpaidTasks,s.social.unpaidTasks.size());
+    if(w.config.social.strictEconomy) {
+      writer.array(s.social.foodCargo,w.npcs.size()+s.guests.size());
+      writer.array(s.social.forageReady,w.points.size());
+      }
     }
   writer.scalar(detail::fnv1a64(writer.bytes));
   return std::move(writer.bytes);
@@ -932,7 +945,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint64_t world = 0, config = 0, seed = 0;
   uint8_t decisions = 0;
   reader.scalar(version);
-  require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5,"unsupported version");
+  require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
+          version==VersionV6,"unsupported version");
   reader.scalar(world);
   reader.scalar(config);
   reader.scalar(decisions);
@@ -988,6 +1002,16 @@ void deserialize(Sim& sim, std::string_view bytes) {
         for(uint32_t id:state.social.unpaidTasks)
           require(id<state.social.tasks.size() && state.social.tasks[id].status==uint8_t(TaskStatus::Done),
                   "invalid unpaid task");
+        }
+      require((version==VersionV6)==w.config.social.strictEconomy,"strict economy requires a v6 checkpoint");
+      if(version==VersionV6) {
+        reader.array(state.social.foodCargo,state.social.goodsStock.size());
+        reader.array(state.social.forageReady,w.points.size());
+        const auto& cfg = w.config.social;
+        for(auto ready:state.social.forageReady)
+          require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
+        } else {
+        state.social.foodCargo.assign(state.social.goodsStock.size(),0);
         }
       } else {
       require(!(w.config.social.enabled && sim.config.decisions && (w.npcs.size()+state.guests.size())>0),
