@@ -1564,6 +1564,10 @@ int main() {
           store.gold[0] = 50;
           store.gold[1] = 0;
           town.s.now += 3600;
+          policy.harvestContracts = false;
+          Society::detail::onSocialEvent(town,0);
+          check(store.gold[0]==50 && !town.flows[0].postedAt, "disabled hiring locks no funds");
+          policy.harvestContracts = true;
           Society::detail::onSocialEvent(town,0);
           auto& order = store.supply.at(0);
           const auto bid = order.wage;
@@ -2102,6 +2106,11 @@ int main() {
         stock.gold[2] = 0;
         stock.foodStock[5] = 0;
         stock.goodsStock[2] = stock.foodCargo[2] = 2;
+        wMage.config.social.marketExchange = false;
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
+        check(stock.gold[5]==13 && stock.foodCargo[2]==2 && !market.flows[5].firstTradeAt,
+              "disabled exchange rejects a stale bid");
+        wMage.config.social.marketExchange = true;
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         check(stock.gold[5]==7 && stock.gold[2]==6 && stock.foodCargo[2]==1 && stock.foodStock[5]==2,

@@ -909,7 +909,7 @@ void readSocial(Config& c, const Value& doc) {
   if(!doc.HasMember("social"))
     return;
   const auto& v = member(doc,"social");
-  onlyKeys(v,{"note","enabled","strict_economy","supply_orders","food_reserve","households","private_hiring","farming_skill","trade_skill","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
+  onlyKeys(v,{"note","enabled","strict_economy","supply_orders","food_reserve","households","private_hiring","farming_skill","trade_skill","local_knowledge","market_exchange","harvest_contracts","economic_memory","direct_trade","consignment","uniform_start","equal_simulation","paired_social_only","start_gold","start_food",
               "forage_capacity","forage_regen_hours",
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
@@ -989,6 +989,10 @@ void readSocial(Config& c, const Value& doc) {
     };
   skills("farming_skill",s.farmingSkill);
   skills("trade_skill",s.tradeSkill);
+  skills("local_knowledge",s.localKnowledge);
+  optBool("market_exchange",s.marketExchange);
+  optBool("harvest_contracts",s.harvestContracts);
+  need(s.strictEconomy || (s.marketExchange && s.harvestContracts),"market experiments require strict_economy");
   optBool("supply_orders",s.supplyOrders);
   optBool("food_reserve",s.foodReserve);
   need(!s.supplyOrders || s.privateHiring,"supply_orders requires private_hiring");

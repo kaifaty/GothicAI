@@ -137,23 +137,14 @@ The entrance of the core and what the test bench relies on:
 
 ### Synthetic worlds
 
-[The generator](../scripts/society_worldgen.py) builds self-contained society-world v3 inputs using the existing loader and [social config](../data/society/social_config.json). No game process or asset installation is needed. On a test machine with `gothic-society-day` on PATH, run from the project root.
-
-```sh
-out=.bench-out/village-41
-python3 scripts/society_worldgen.py --pair --seed 41 --out "$out"
-for variant in free assigned; do
-  dir="$out/$variant"
-  gothic-society-day --world "$dir/world.json" --config "$dir/config.json" \
-    --seed 41 --policy teacher --days 3 --summary-only --flows --out "$dir/run"
-done
-```
+[The generator](../scripts/society_worldgen.py) builds asset-free v3 inputs from the [social config](../data/society/social_config.json). See [paired replay, switches and checks](#paired-village-protocol-2773).
 
 Without `--pair`, choose `--preset village|port|fortress|monastery|border|region|scarcity` for 30, 120, 96, 48, 24, 1,024 or 30 residents respectively. The files are then directly under `--out`. Street geometry, housing, field slots and occupations are numerical inputs. The monastery also has public shrines. The scarcity case has one gathering site with one portion per year, no initial food and no fields.
 
 - Vary `--population` (1–10,000, region at least 1,000), `--producers`, `--merchants`, `--guards`, `--fields`, `--beds`, `--spacing-cm`, `--food`, `--gold` and `--traits mixed|uniform`. Population scales preset role and field counts down to whole numbers unless overridden. `--shift-hours` requests a minimum dividing 24. The core lengthens shifts for groups without enough relief. Three guards requesting six hours can work eight hours each. A lone guard leaves vacancies.
-- `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses. The flag is needed because changing only a routine or merchant list normally changes the initial inventory.
-- Keep the generated directory for replay. `scenario.json` records generation arguments including the seed. Repeat the command with the same runner seed, policy and revision. `cards.json` supplies six traits to the teacher. `skills.json` records skills and local knowledge for future experiments. For private hiring, transpose the farming and trade values into `social.farming_skill` and `social.trade_skill` maps keyed by resident ID. Craft and local knowledge are unused. To plan #2649 or #2650, pass `--shocks events.json`, for example `[{"day":7,"kind":"crop_loss","fraction":0.5}]`. Only `shocks.json` changes. The generator records the event parameters separately and does not apply shocks or prescribe a response.
+- `--pair` fixes the village at 30. Both groups share the same graph, private homes, speeds, field access, cards and personal supplies. Everyone has guild 0. Free residents have only a neutral home routine. Assigned occupations come from explicit schedules and a merchant list. `social.uniform_start` gives everyone the configured wallet and rations plus one nonfood good, with zero shop food. Omit it or set it false for the original shop capital, food and producer bonuses.
+- Keep `scenario.json` and replay with the same seed, policy and revision. `cards.json` supplies six traits. [society_village.py](../scripts/society_village.py) maps farming, trade and local knowledge from `skills.json` to `social.farming_skill`, `social.trade_skill` and `social.local_knowledge` by resident ID. Craft is unused.
+- For #2649 or #2650, `--shocks events.json` (e.g. `[{"day":7,"kind":"crop_loss","fraction":0.5}]`) writes only the plan to `shocks.json`. It does not apply shocks.
 - [Contract and report tests](map/tests.md) check inventory equality before the first action, graph connectivity, access to targets and byte-identical paired inputs with and without a shock plan. Connected roads do not guarantee that a remote destination fits the teacher's travel budget.
 
 ## What the test bench should be able to do
@@ -975,3 +966,57 @@ Generate `python3 scripts/society_worldgen.py --seed 1 --out DIR` and repeat in 
 In the default village ordinary supply cancelled both orders and returned all 28 coins. The one-field village demonstrates autonomous fulfillment. Shop 0 started empty and detected the shortage at 3,600 seconds. Ordinary trade first restored two portions at 3,892 seconds in all modes. With reserve enabled the first order remained active. A worker signed at 31,790 seconds, started delivery at 57,075 and was paid at 57,330 after 255 seconds of travel. That delivery restored the depleted shelf again. Without reserve the first paid lot for this shop came from a later order posted at 950,400 and delivered at 976,121. The reserve received 238 portions, released 226, lost two to spoilage and ten to theft. Orders locked 560 coins, paid 21, refunded 511 and still held 28. One seed cannot establish a general benefit.
 
 For [public tasks #2648](https://github.com/kaifaty/GothicAI/issues/2648), read each shop's flow deltas. `order_unfunded` means insufficient cash at inspection. `order_no_route` counts rejected journeys (no path or beyond travel budget). `order_idle` counts expirations without delivery, and `order_partial` counts closures after one delivery. Cancellation can mean ordinary restocking or shop closure. These counters do not infer why workers declined. In the one-field order run 22 inspections lacked funds, five orders expired without delivery and no route refusals were recorded.
+
+### Paired village protocol (#2773)
+
+For a three-day smoke test of the original generated pair, run from the project root.
+
+```sh
+out=.bench-out/village-41
+python3 scripts/society_worldgen.py --pair --seed 41 --out "$out"
+for variant in free assigned; do
+  dir="$out/$variant"
+  gothic-society-day --world "$dir/world.json" --config "$dir/config.json" \
+    --seed 41 --policy teacher --days 3 --summary-only --flows --out "$dir/run"
+done
+```
+
+**Annual experiment.** Run [society_village.py](../scripts/society_village.py) with `--runner PATH_TO_gothic-society-day --out NEW_DIR` to reproduce [the 30-resident experiment](#paired-village-protocol-2773). It checks equal inputs apart from assignments, starting roles, daily balances and disabled transactions. Only these generated configs add water and use the cards' companion skill maps. Omit `social.local_knowledge` for the usual four outgoing acquaintance attempts (1–5 when set, limited by nearby peers). In strict mode `social.market_exchange=false` blocks shop and peer trades including barter and consignment. Gifts, loans, household sharing and contract deliveries remain. `social.harvest_contracts=false` blocks private job offers and funded orders while preserving career changes. Both switches default on. Disabling `economic_memory` restores the old policy including the public shop directory.
+
+With `--flows`, [FlowReport](../OpenGothic/game/societyflows.h) adds world-only columns. Work and gathering sample stationary activity every five minutes. Workers are distinct participants in non-gathering work that day. Hunger snapshots at the first critical sample use the lowest affected NPC index, access to a personal or shared ration, meal funds, total ready portions and the subset on shelves. First events use elapsed seconds, blank until observed. The first reserve is a shop deposit, not a village-wide entitlement. The social contract checks disabled orders and stale bids.
+
+Before running, fix seeds 1, 41 and 73, assigned and free villages, full policy and separate removals of market exchange, harvest contracts and economic memory. Observe days 7, 30 and 365. A stable producer completes a harvest (including household work) on at least five distinct days in each of the last two seven-day windows. Repeat exchange requires trades on three distinct days in the last week. Count two ready portions per resident-day. After the first daily stock below 30 portions, recovery requires 60 or more within seven days and at least 60 the next day. Track critical hunger throughout. There is no mortality model.
+
+Each village has 30 residents, private beds, six field slots, four public wells (two places each, 30 minutes), renewable gathering (two portions per point, one back per 12 hours), 30 coins, one tool and four portions per person. The water supply is throughput-limited. Field time is scarce but soil does not deplete. The treasury starts at 10,000. No player or pre-stocked businesses. The free villagers have only a home idle routine, neutral guild and no named roles. Controls assign six producers, two merchants and three salaried guards. Fields near the first residents can favor assigned producers. Both worlds use the same traits, farming and trading skills and initial contact limits. Reciprocal contacts can exceed the limit. Craft skill is unused.
+
+Run `python3 scripts/society_village.py --runner ./gothic-society-day --out village`. Each of 24 runs balanced 10,900 coins daily including household and escrow funds. See `comparison.csv` for all 72 observations and `SEED/MODE/LAYOUT/society-flows.csv` for daily data. Means across the three seeds follow. Hunger hours accumulate from the start. Hungry, stable producers and repeat traders are resident counts at the cutoff. Day 7 cannot yet measure stability.
+
+| Policy | Layout | Day | Days of food | Critical person-hours | Hungry | Stable | Repeat | Wallet Gini |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Full | Free | 7 | 1.722 | 1.5 | 0 | – | 30 | .494 |
+| Full | Assigned | 7 | 1.844 | 12.9 | 0 | – | 30 | .589 |
+| Full | Free | 30 | .539 | 897 | 3.7 | 11 | 24.7 | .788 |
+| Full | Assigned | 30 | 1.489 | 1,218 | 3.3 | 14.7 | 23.3 | .723 |
+| Full | Free | 365 | .078 | 124,749 | 22 | 3 | 2.3 | .903 |
+| Full | Assigned | 365 | .395 | 23,093 | 4.7 | 16 | 25.7 | .752 |
+| No exchange | Free | 365 | .033 | 207,721 | 25.3 | 3.3 | 0 | .928 |
+| No exchange | Assigned | 365 | .072 | 186,567 | 24 | 8.7 | 0 | .813 |
+| No hiring | Free | 365 | .044 | 111,279 | 22 | 3.3 | 5 | .838 |
+| No hiring | Assigned | 365 | .478 | 22,486 | 3.3 | 16 | 25.3 | .748 |
+| No memory | Free | 365 | .178 | 200,755 | 26.3 | 8.7 | 0 | .938 |
+| No memory | Assigned | 365 | 1.039 | 25,674 | 3.3 | 16.7 | 22.7 | .729 |
+
+Full free villages traded after 11.3–12.7 hours, hired after 24.1–31.6 hours and deposited reserves after 25.6–33.3 hours. All three events occurred within 75 minutes in controls. Free stocks crossed below half a day on days 23, 23 and 25. None recovered on schedule. Controls crossed on days 48, 55 and 52. Only seed 41 recovered (five days). Free vs assigned averaged 26.9 vs 29.0 daily workers and 2.7% vs 2.2% gathering time among work plus gathering. Unpaid household harvests averaged 1,916 vs 2,751. These are blocks of work, independent of missed public work and shift payments (both zero). Work activity includes unsuccessful production. Removing exchange hurt both groups. Removing hiring reduced average hunger in this sample. The three seeds cannot establish a general benefit.
+
+#### First failure and replay
+
+Run the command above with `--seed 41 --days 2` and a fresh output directory. Replay the first sampled free-village shortage of personal nutrition with the following command.
+
+```sh
+d=village/41/full/free
+./gothic-society-day --world "$d/world.json" --config "$d/config.json" --policy teacher --seed 41 --days 2 --trace R_00011 --out trace
+```
+
+At D1 09:08 food crossed the critical line during drinking. At the 90,600-second sample this resident had a ration, 36 spendable coins and 77 portions in the village. Eating began at 09:11 when drinking ended. The control first sampled critical hunger at 202,800 seconds, also while drinking with a ration (repeat with `assigned`, `--days 3` and `--trace R_00001`). The earliest full-policy control across seeds (73, R_00028) was already walking to eat at 74,400 seconds. Brief scheduling delays alone do not explain the annual deficit.
+
+For the first full-policy stock failure, replay seed 1 for 23 days. The free village had 28 ready portions vs 86 assigned. Four hungry free residents lacked a personal or household portion. On day 365 the free village harvested 13 lots and lost 13 to spoilage, with zero completed purchases. Shops held all four ready portions, 29 personal wallets were empty, and 142 meal options were masked for insufficient funds. The control harvested 24 lots, lost none and completed 21 bulk and six meal purchases. Raw cargo cannot directly satisfy the ration check. Both insufficient ready food and blocked access matter. This comparison cannot determine whether extra land alone would help. Revisit enterprises, security and authority in #2649 and #2650.

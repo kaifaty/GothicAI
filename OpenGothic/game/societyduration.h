@@ -10,27 +10,53 @@ namespace Society {
 
 // Sample the left endpoint of each five-minute interval after decisions.
 struct DayDurations {
-  explicit DayDurations(const Sim& sim) : hungry(sim.world->npcs.size()) {}
+  explicit DayDurations(const Sim& sim) : hungry(sim.world->npcs.size()), worked(hungry.size()) {}
 
   Time required = 0;
   Time covered  = 0;
   Time vacant   = 0;
+  Time workSec = 0, forageSec = 0;
+  uint32_t workers = 0;
   std::vector<Time> hungry;
+  std::vector<uint8_t> worked;
 
   void reset() {
-    required = covered = vacant = 0;
+    required = covered = vacant = workSec = forageSec = 0;
+    workers = 0;
+    std::fill(worked.begin(),worked.end(),0);
     std::fill(hungry.begin(),hungry.end(),0);
     }
 
-  void sample(const Sim& sim) {
+  uint32_t sample(const Sim& sim) {
+    uint32_t first = NoNpc;
     const auto& w = *sim.world;
     const auto& s = sim.s;
     const auto food = w.socialIdx.needFood;
-    if(food<needCount(w)) {
-      for(uint32_t npc=0; npc<w.npcs.size(); ++npc)
-        if(w.npcs.person[npc] && w.npcNeeds[npc] && !(s.flags[npc] & (Dead|Absent)) &&
-           needLevel(sim,npc,food)<=w.config.needs.critical[food])
-          hungry[npc] += Marks::Period;
+    const auto work = w.socialIdx.needWork;
+    const auto fillsWork = [&](uint16_t state) {
+      const auto row = w.stateRow[state];
+      return work<needCount(w) && row!=NoState && w.config.states.fill[size_t(row)*needCount(w)+work]>0;
+      };
+    for(uint32_t npc=0; npc<w.npcs.size(); ++npc) {
+      if(!w.npcs.person[npc] || !w.npcNeeds[npc] || (s.flags[npc] & (Dead|Absent)))
+        continue;
+      if(food<needCount(w) && needLevel(sim,npc,food)<=w.config.needs.critical[food]) {
+        hungry[npc] += Marks::Period;
+        if(first==NoNpc)
+          first = npc;
+        }
+      const auto state = s.state[npc];
+      if(state==NoState || (s.flags[npc] & Moving))
+        continue;
+      if(state==w.forageState)
+        forageSec += Marks::Period;
+      else if(fillsWork(state)) {
+        workSec += Marks::Period;
+        if(!worked[npc]) {
+          worked[npc] = 1;
+          ++workers;
+          }
+        }
       }
 
     for(const auto& group:s.social.dutyGroups) {
@@ -50,15 +76,14 @@ struct DayDurations {
         if(state==NoState || state==w.forageState || state!=w.routines.state[entry] ||
            s.place[npc]==NoPoint || s.place[npc]!=w.routines.point[entry])
           continue;
-        const auto work = w.socialIdx.needWork;
-        const auto row = w.stateRow[state];
-        if(w.statePost[state] || (work<needCount(w) && row!=NoState && w.config.states.fill[size_t(row)*needCount(w)+work]>0))
+        if(w.statePost[state] || fillsWork(state))
           ++working;
         }
       required += Marks::Period*demand;
       covered  += Marks::Period*std::min(demand,working);
       vacant   += Marks::Period*(demand-std::min(demand,scheduled));
       }
+    return first;
     }
   };
 
