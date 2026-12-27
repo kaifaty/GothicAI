@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 #include <rapidjson/stringbuffer.h>
@@ -95,7 +96,7 @@ void writeStart(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
 
 void writeItems(World& world, Interactive& chest, rapidjson::Writer<rapidjson::StringBuffer>& w) {
   w.StartArray();
-  for(auto it = chest.inventory().iterator(Inventory::T_Ransack); it.isValid(); ++it) {
+  for(auto it = std::as_const(chest).inventory().iterator(Inventory::T_Ransack); it.isValid(); ++it) {
     const auto sym  = AiNpc::itemSymbol(world,it->clsId());
     const auto name = it->displayName();
     w.StartObject();

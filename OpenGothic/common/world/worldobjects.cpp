@@ -1284,7 +1284,7 @@ size_t WorldObjects::hasItems(std::string_view tag, size_t itemCls) {
       if(hasItemsProbe!=nullptr)
         ++hasItemsProbe->visited;
       if(i!=nullptr && i->tag()==tag) {
-        return i->inventory().itemCount(itemCls);
+        return std::as_const(*i).inventory().itemCount(itemCls);
         }
       }
     return 0;
@@ -1299,7 +1299,7 @@ size_t WorldObjects::hasItems(std::string_view tag, size_t itemCls) {
     ++hasItemsProbe->visited;
   if(const auto it = interactivesByTag.byTag.find(tag);
      it!=interactivesByTag.byTag.end() && it->second.rep!=nullptr) {
-    return it->second.rep->inventory().itemCount(itemCls);
+    return std::as_const(*it->second.rep).inventory().itemCount(itemCls);
     }
   return 0;
   }

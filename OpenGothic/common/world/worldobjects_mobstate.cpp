@@ -84,15 +84,15 @@ void WorldObjects::ChestPlacementIndex::clear() noexcept {
 void WorldObjects::ChestPlacementIndex::onAdd(Interactive* obj) {
   if(obj == nullptr)
     return;
-  if(!obj->chestPlacement.empty()) {
-    auto [it, inserted] = byPlacement.try_emplace(obj->chestPlacement, Bucket{obj, 1});
+  if(auto* lock = obj->containerLock.get(); lock != nullptr && !lock->chestPlacement.empty()) {
+    auto [it, inserted] = byPlacement.try_emplace(lock->chestPlacement, Bucket{obj, 1});
     if(!inserted) {
-      if(it->second.rep != nullptr)
-        it->second.rep->sharedPlacement = true;
-      obj->sharedPlacement = true;
+      if(it->second.rep != nullptr && it->second.rep->containerLock != nullptr)
+        it->second.rep->containerLock->sharedPlacement = true;
+      lock->sharedPlacement = true;
       ++it->second.count;
       } else {
-      obj->sharedPlacement = false;
+      lock->sharedPlacement = false;
       }
     }
   ++indexedCount;
@@ -104,7 +104,8 @@ void WorldObjects::ChestPlacementIndex::rebuild(const std::vector<Interactive*>&
   indexedCount = 0;
   for(auto* m : mobs) {
     if(m != nullptr) {
-      m->sharedPlacement = false;
+      if(m->containerLock != nullptr)
+        m->containerLock->sharedPlacement = false;
       onAdd(m);
       } else {
       ++indexedCount;
@@ -240,8 +241,8 @@ void WorldObjects::removeInteractive(Interactive* obj) {
     chestPlacementIndex.rebuild(interactiveObj);
     } else {
     --chestPlacementIndex.indexedCount;
-    if(!obj->chestPlacement.empty()) {
-      auto it = chestPlacementIndex.byPlacement.find(obj->chestPlacement);
+    if(auto* lock = obj->containerLock.get(); lock != nullptr && !lock->chestPlacement.empty()) {
+      auto it = chestPlacementIndex.byPlacement.find(lock->chestPlacement);
       if(it == chestPlacementIndex.byPlacement.end()) {
         chestPlacementIndex.rebuild(interactiveObj);
         } else if(it->second.count <= 1) {
@@ -251,23 +252,25 @@ void WorldObjects::removeInteractive(Interactive* obj) {
         if(it->second.rep == obj) {
           it->second.rep = nullptr;
           for(Interactive* rem : interactiveObj) {
-            if(rem != nullptr && rem->chestPlacement == obj->chestPlacement) {
+            if(rem != nullptr && rem->containerLock != nullptr &&
+               rem->containerLock->chestPlacement == lock->chestPlacement) {
               it->second.rep = rem;
               break;
               }
             }
           if(it->second.rep == nullptr) {
             chestPlacementIndex.rebuild(interactiveObj);
-            } else if(it->second.count == 1) {
-            it->second.rep->sharedPlacement = false;
+            } else if(it->second.count == 1 && it->second.rep->containerLock != nullptr) {
+            it->second.rep->containerLock->sharedPlacement = false;
             }
-          } else if(it->second.count == 1 && it->second.rep != nullptr) {
-          it->second.rep->sharedPlacement = false;
+          } else if(it->second.count == 1 && it->second.rep != nullptr && it->second.rep->containerLock != nullptr) {
+          it->second.rep->containerLock->sharedPlacement = false;
           }
         }
       }
     }
-  obj->sharedPlacement = false;
+  if(obj->containerLock != nullptr)
+    obj->containerLock->sharedPlacement = false;
 
   if(!interactivesByTag.dirty) {
     if(interactivesByTag.indexedCount != interactiveObj.size() + 1)

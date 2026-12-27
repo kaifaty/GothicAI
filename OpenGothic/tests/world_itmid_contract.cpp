@@ -331,7 +331,7 @@ struct WorldItmIdContract final {
     for(auto* i : wo.interactiveObj) {
       ++visited;
       if(i != nullptr && i->tag() == tag)
-        return i->inventory().itemCount(itemCls);
+        return std::as_const(*i).inventory().itemCount(itemCls);
       }
     return 0;
     }

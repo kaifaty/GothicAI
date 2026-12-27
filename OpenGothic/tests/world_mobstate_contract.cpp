@@ -49,6 +49,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -176,8 +177,27 @@ struct WorldMobStateContract final {
   using MobStates     = WorldObjects::MobStates;
   using MobRoutine    = WorldObjects::MobRoutine;
 
+  static_assert(sizeof(Interactive) <= 1064,
+                "Interactive footprint must stay <= 1064 B after lazy-boxing ContainerLockState");
+  static_assert(sizeof(Interactive::ContainerLockState) <= 176,
+                "Interactive::ContainerLockState footprint must stay <= 176 B");
+  static_assert(!std::is_copy_constructible_v<Interactive> && !std::is_move_constructible_v<Interactive>,
+                "Interactive must remain non-copyable and non-movable");
+
   static WorldObjects&       wobj(World& w) noexcept { return w.wobj; }
   static const WorldObjects& wobj(const World& w) noexcept { return w.wobj; }
+
+  static constexpr size_t containerLockStateBytes() noexcept {
+    return sizeof(Interactive::ContainerLockState);
+    }
+
+  static bool hasContainerLock(const Interactive& mob) noexcept {
+    return mob.containerLock != nullptr;
+    }
+
+  static bool hasSharedPlacement(const Interactive& mob) noexcept {
+    return mob.containerLock != nullptr && mob.containerLock->sharedPlacement;
+    }
 
   static void setProbe(WorldObjects& wo, MobStateProbe* p) noexcept { wo.mobStateProbe = p; }
   static void setMobStateBypass(WorldObjects& wo, bool b) noexcept { wo.mobStateIndexBypass = b; }
@@ -432,6 +452,22 @@ void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) 
       "damage_total": 25,
       "damage_type": "edge",
       "range": 95,
+      "stackable": false
+    },
+    {
+      "id": "empty_game:gold_coin",
+      "name": "Gold Coin",
+      "description": "Standard currency.",
+      "category": "misc",
+      "value": 1,
+      "stackable": true
+    },
+    {
+      "id": "empty_game:test_key",
+      "name": "Chest Key",
+      "description": "Opens a locked chest or door.",
+      "category": "misc",
+      "value": 5,
       "stackable": false
     }
   ]
@@ -998,7 +1034,246 @@ void testResetPositionToTAParityAndSaveLoad(Gothic& gothic) {
   }
   }
 
-// 5. Paired A/B/B/A microbenchmarks on dense world (2,000 static Vobs + 1,000 Interactives + 32 routines).
+// 5. Lazy ContainerLockState in Interactive: 0 allocations for non-containers & unlocked doors,
+//    full inventory / lock / picklock / chest-sharing / save-load parity for chests & locked doors.
+void testInteractiveLazyContainerLock(Gothic& gothic) {
+  auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
+  auto* world  = session->world();
+  auto* hero   = session->player();
+  CHECK(world != nullptr && hero != nullptr);
+  if(world == nullptr || hero == nullptr)
+    return;
+  auto& wobj = WorldMobStateContract::wobj(*world);
+
+  const size_t bladeSym = world->rules().findSymbolIndex("empty_game:traveler_blade");
+  const size_t goldSym  = world->rules().findSymbolIndex("empty_game:gold_coin");
+  const size_t keySym   = world->rules().findSymbolIndex("empty_game:test_key");
+  CHECK(bladeSym != size_t(-1) && goldSym != size_t(-1) && keySym != size_t(-1));
+
+  auto addConfiguredMob = [&](uint32_t handle, std::string_view name,
+                              WorldEntities::Role role, WorldEntities::Interaction::Type itype,
+                              float x, float y, float z,
+                              bool locked = false, std::string_view key = {},
+                              std::string_view combo = {}, std::string_view contents = {},
+                              std::string_view visName = {}, bool startup = true) -> Interactive& {
+    auto row = WorldFixture::makeMob(*world, handle, name, x, y, z, role == WorldEntities::Role::Container);
+    row->role = role;
+    auto& inter = *world->mechanism(*row)->interaction;
+    inter.type        = itype;
+    inter.locked      = locked;
+    inter.key         = std::string(key);
+    inter.combination = std::string(combo);
+    row->use->contents = std::string(contents);
+    if(!visName.empty())
+      row->visual->name = std::string(visName);
+    const size_t before = wobj.mobsiCount();
+    world->addPlacement(std::move(row), startup);
+    CHECK(wobj.mobsiCount() == before + 1u);
+    return wobj.mobsi(before);
+    };
+
+  // Non-container interactives + unlocked plain door: must allocate 0 ContainerLockState instances.
+  Interactive& bench   = addConfiguredMob(60001u, "empty_game:test_bench", WorldEntities::Role::Use, WorldEntities::Interaction::Generic, 10.f, 100.f, 10.f);
+  Interactive& chair   = addConfiguredMob(60002u, "CHAIR_SIMPLE",          WorldEntities::Role::Use, WorldEntities::Interaction::Generic, 20.f, 100.f, 10.f);
+  Interactive& anvil   = addConfiguredMob(60003u, "empty_game:test_anvil", WorldEntities::Role::Use, WorldEntities::Interaction::Generic, 30.f, 100.f, 10.f);
+  Interactive& bed     = addConfiguredMob(60004u, "BED_WOOD",              WorldEntities::Role::Bed, WorldEntities::Interaction::Bed,     40.f, 100.f, 10.f);
+  Interactive& ladder  = addConfiguredMob(60005u, "LADDER_SHORT",          WorldEntities::Role::Ladder, WorldEntities::Interaction::Ladder, 50.f, 100.f, 10.f, false, {}, {}, {}, "LADDER_4.ASC");
+  Interactive& unnamed = addConfiguredMob(60006u, "",                      WorldEntities::Role::Use, WorldEntities::Interaction::Generic, 60.f, 100.f, 10.f);
+  Interactive& plainDoor = addConfiguredMob(60007u, "DOOR_PLAIN",          WorldEntities::Role::Door, WorldEntities::Interaction::Door,   70.f, 100.f, 10.f);
+
+  Interactive* dormantMobs[] = {&bench, &chair, &anvil, &bed, &ladder, &unnamed, &plainDoor};
+  for(Interactive* m : dormantMobs) {
+    CHECK(!WorldMobStateContract::hasContainerLock(*m));
+    CHECK(m->pickLockCode().empty());
+    CHECK(m->keyName().empty());
+    CHECK(m->startItems().empty());
+    CHECK(!m->isLocked());
+    CHECK(m->isCracked() == m->isDoor());
+    CHECK(!m->needToLockpick(*hero));
+    }
+  CHECK(unnamed.chestAddress().empty());
+  CHECK(plainDoor.isDoor() && plainDoor.chestAddress() == "DOOR_PLAIN");
+
+  // Warm the function-local static empty Inventory once, then assert 0 heap allocations on all const reads.
+  CHECK(std::as_const(bench).inventory().isEmpty());
+  {
+    uint64_t allocCount = 0;
+    uint64_t allocBytes = 0;
+    size_t   sink       = 0;
+    {
+      ScopedAllocCounter alloc(allocCount, allocBytes);
+      for(Interactive* m : dormantMobs) {
+        sink += m->pickLockCode().size();
+        sink += m->keyName().size();
+        sink += m->startItems().size();
+        sink += static_cast<size_t>(m->isLocked());
+        sink += static_cast<size_t>(m->isCracked());
+        sink += static_cast<size_t>(m->needToLockpick(*hero));
+        const Inventory& cinv = std::as_const(*m).inventory();
+        sink += static_cast<size_t>(cinv.isEmpty());
+        sink += cinv.itemCount(bladeSym);
+        sink += static_cast<size_t>(cinv.iterator(Inventory::T_Inventory).isValid());
+        sink += wobj.hasItems(m->tag(), bladeSym);
+        }
+      sink += unnamed.chestAddress().size();
+    }
+    CHECK(sink > 0u);
+    CHECK(allocCount == 0u);
+    CHECK(allocBytes == 0u);
+    for(Interactive* m : dormantMobs)
+      CHECK(!WorldMobStateContract::hasContainerLock(*m));
+  }
+
+  // Named locked chest with ZEN contents, key, and picklock combination.
+  Interactive& lockedChest = addConfiguredMob(
+    60010u, "CHEST_LOCKED_A", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    100.f, 100.f, 100.f, true, "empty_game:test_key", "RLR",
+    "gold_coin:7,traveler_blade");
+  CHECK(WorldMobStateContract::hasContainerLock(lockedChest));
+  CHECK(lockedChest.isContainer() && lockedChest.isLocked() && !lockedChest.isCracked());
+  CHECK(lockedChest.keyName() == "empty_game:test_key");
+  CHECK(lockedChest.pickLockCode() == "RLR");
+  CHECK(lockedChest.startItems() == "gold_coin:7,traveler_blade");
+  CHECK(std::as_const(lockedChest).inventory().itemCount(goldSym) == 7u);
+  CHECK(std::as_const(lockedChest).inventory().itemCount(bladeSym) == 1u);
+  CHECK(wobj.hasItems(lockedChest.tag(), goldSym) == 7u);
+  CHECK(lockedChest.needToLockpick(*hero));
+  hero->addItem(keySym, 1);
+  CHECK(!lockedChest.needToLockpick(*hero));
+  hero->delItem(keySym, 1u);
+  CHECK(lockedChest.needToLockpick(*hero));
+  lockedChest.setAsCracked(true);
+  CHECK(!lockedChest.isLocked() && lockedChest.isCracked() && !lockedChest.needToLockpick(*hero));
+
+  // Locked door with key + picklock combination.
+  Interactive& lockedDoor = addConfiguredMob(
+    60011u, "DOOR_LOCKED_A", WorldEntities::Role::Door, WorldEntities::Interaction::Door,
+    120.f, 100.f, 100.f, true, "empty_game:test_key", "LR");
+  CHECK(WorldMobStateContract::hasContainerLock(lockedDoor));
+  CHECK(lockedDoor.isDoor() && lockedDoor.isLocked() && !lockedDoor.isCracked());
+  CHECK(lockedDoor.keyName() == "empty_game:test_key");
+  CHECK(lockedDoor.pickLockCode() == "LR");
+  CHECK(lockedDoor.needToLockpick(*hero));
+  hero->addItem(keySym, 1);
+  CHECK(!lockedDoor.needToLockpick(*hero));
+  hero->delItem(keySym, 1u);
+  lockedDoor.setAsCracked(true);
+  CHECK(!lockedDoor.isLocked() && lockedDoor.isCracked() && !lockedDoor.needToLockpick(*hero));
+
+  // Empty named unlocked chests stay dormant until first inventory mutation.
+  Interactive& emptyChest = addConfiguredMob(
+    60012u, "CHEST_EMPTY_A", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    140.f, 100.f, 100.f);
+  Interactive& emptySavedChest = addConfiguredMob(
+    60013u, "CHEST_EMPTY_B", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    160.f, 100.f, 100.f);
+  CHECK(!WorldMobStateContract::hasContainerLock(emptyChest));
+  CHECK(!WorldMobStateContract::hasContainerLock(emptySavedChest));
+  {
+    uint64_t allocCount = 0, allocBytes = 0;
+    size_t   cnt = 0;
+    {
+      ScopedAllocCounter alloc(allocCount, allocBytes);
+      cnt += static_cast<size_t>(std::as_const(emptyChest).inventory().isEmpty());
+      cnt += wobj.hasItems(emptyChest.tag(), goldSym);
+    }
+    CHECK(cnt == 1u && allocCount == 0u);
+    CHECK(!WorldMobStateContract::hasContainerLock(emptyChest));
+  }
+  emptyChest.inventory().addItem(goldSym, 3, *world);
+  CHECK(WorldMobStateContract::hasContainerLock(emptyChest));
+  CHECK(std::as_const(emptyChest).inventory().itemCount(goldSym) == 3u);
+
+  // Non-Startup chest construction preserves startItems() without populating live inventory.
+  Interactive& reloadChest = addConfiguredMob(
+    60016u, "CHEST_RELOAD_A", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    180.f, 100.f, 100.f, false, {}, {}, "empty_game:gold_coin:4", {}, false);
+  CHECK(WorldMobStateContract::hasContainerLock(reloadChest));
+  CHECK(reloadChest.startItems() == "empty_game:gold_coin:4");
+  CHECK(std::as_const(reloadChest).inventory().isEmpty());
+
+  // Coincident unnamed chest pair: sharedPlacement transitions cleanly on add & removeInteractive.
+  Interactive& coincA = addConfiguredMob(
+    60014u, "", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    300.f, 100.f, 300.f);
+  Interactive& coincB = addConfiguredMob(
+    60015u, "", WorldEntities::Role::Container, WorldEntities::Interaction::Container,
+    300.f, 100.f, 300.f);
+  CHECK(WorldMobStateContract::hasContainerLock(coincA) && WorldMobStateContract::hasContainerLock(coincB));
+  CHECK(WorldMobStateContract::hasSharedPlacement(coincA) && WorldMobStateContract::hasSharedPlacement(coincB));
+  CHECK(coincA.chestAddress() == "CHEST_ENTITY_" + std::to_string(coincA.entityId().raw));
+  CHECK(coincB.chestAddress() == "CHEST_ENTITY_" + std::to_string(coincB.entityId().raw));
+  CHECK(coincA.chestAddress() != coincB.chestAddress());
+
+  // Save -> mutate in-memory (including non-container lazy inventory write) -> reload round-trip.
+  std::vector<uint8_t> saveBytes;
+  {
+    Tempest::MemWriter writer(saveBytes);
+    Serialize          fout(writer);
+    Tempest::Pixmap    emptyThumb;
+    session->save(fout, "Interactive Lazy ContainerLock RoundTrip", emptyThumb);
+  }
+
+  lockedChest.setAsCracked(false);
+  lockedChest.inventory().clear(world->rules(), lockedChest, true);
+  CHECK(lockedChest.isLocked() && std::as_const(lockedChest).inventory().isEmpty());
+
+  lockedDoor.setAsCracked(false);
+  CHECK(lockedDoor.isLocked());
+
+  emptySavedChest.inventory().addItem(goldSym, 5, *world);
+  CHECK(WorldMobStateContract::hasContainerLock(emptySavedChest));
+  CHECK(std::as_const(emptySavedChest).inventory().itemCount(goldSym) == 5u);
+
+  bench.inventory().addItem(goldSym, 2, *world);
+  CHECK(WorldMobStateContract::hasContainerLock(bench));
+  CHECK(std::as_const(bench).inventory().itemCount(goldSym) == 2u);
+
+  {
+    Tempest::MemReader reader(saveBytes);
+    Serialize          fin(reader);
+    const auto         hdr = SaveGameHeader::load(fin, nullptr);
+    CHECK(hdr.isCompatible());
+    world->load(fin);
+  }
+
+  // Non-containers and unlocked plain door that were untouched remain 0-alloc after save/load.
+  CHECK(!WorldMobStateContract::hasContainerLock(chair));
+  CHECK(!WorldMobStateContract::hasContainerLock(anvil));
+  CHECK(!WorldMobStateContract::hasContainerLock(bed));
+  CHECK(!WorldMobStateContract::hasContainerLock(ladder));
+  CHECK(!WorldMobStateContract::hasContainerLock(unnamed));
+  CHECK(!WorldMobStateContract::hasContainerLock(plainDoor));
+
+  // Previously mutated empty chests / non-containers are cleared back to empty by load().
+  CHECK(std::as_const(bench).inventory().isEmpty());
+  CHECK(std::as_const(emptySavedChest).inventory().isEmpty());
+
+  // Chest and locked door state & contents restored identically.
+  CHECK(WorldMobStateContract::hasContainerLock(lockedChest));
+  CHECK(!lockedChest.isLocked() && lockedChest.isCracked() && !lockedChest.needToLockpick(*hero));
+  CHECK(lockedChest.keyName() == "empty_game:test_key" && lockedChest.pickLockCode() == "RLR");
+  CHECK(lockedChest.startItems() == "gold_coin:7,traveler_blade");
+  CHECK(std::as_const(lockedChest).inventory().itemCount(goldSym) == 7u);
+  CHECK(std::as_const(lockedChest).inventory().itemCount(bladeSym) == 1u);
+
+  CHECK(WorldMobStateContract::hasContainerLock(lockedDoor));
+  CHECK(!lockedDoor.isLocked() && lockedDoor.isCracked() && !lockedDoor.needToLockpick(*hero));
+  CHECK(lockedDoor.keyName() == "empty_game:test_key" && lockedDoor.pickLockCode() == "LR");
+
+  CHECK(WorldMobStateContract::hasContainerLock(emptyChest));
+  CHECK(std::as_const(emptyChest).inventory().itemCount(goldSym) == 3u);
+
+  // Removing one coincident unnamed chest after save/load clears sharedPlacement on the survivor.
+  wobj.removeInteractive(&coincB);
+  CHECK(!WorldMobStateContract::hasSharedPlacement(coincA));
+  CHECK(coincA.chestAddress() == "MOB_300_100_300");
+
+  std::printf("Interactive lazy ContainerLockState: sizeof(Interactive)=%zu B, sizeof(ContainerLockState)=%zu B\n",
+              sizeof(Interactive), WorldMobStateContract::containerLockStateBytes());
+  }
+
+// 6. Paired A/B/B/A microbenchmarks on dense world (2,000 static Vobs + 1,000 Interactives + 32 routines).
 void runPairedBenchmarks(Gothic& gothic) {
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());
   auto* world  = session->world();
@@ -1159,6 +1434,7 @@ int main() {
     testSchemeNameCachingAndReload(gothic);
     testSetMobStateParityAndIndexing(gothic);
     testResetPositionToTAParityAndSaveLoad(gothic);
+    testInteractiveLazyContainerLock(gothic);
     runPairedBenchmarks(gothic);
     testGameSessionHotReloadData(gothic, tmpGuard.path);
     }
