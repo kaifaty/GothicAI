@@ -395,6 +395,7 @@ void testServerSession(Gothic& gothic) {
     CHECK(npc != nullptr);
     if(!npc)
       return;
+    CHECK(!world->assignPlayer(PlayerId::Local, *npc));
     checkHeadless(*session);
     const auto pos = npc->position();
     CHECK(pos.y > -100.f && pos.y < 100.f);

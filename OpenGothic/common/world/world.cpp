@@ -84,6 +84,10 @@ World::ObjectStorage::~ObjectStorage() {
   delete ptr;
   }
 
+static bool hasLocalView(GameSession& session) {
+  return !Resources::isHeadless() || GameHost::inst().sessionCamera(session)!=nullptr;
+  }
+
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), objectStorage(*this) {
@@ -121,7 +125,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     if(LoadProbe::enabled())
       LoadProbe::mark("world_read_total",LoadProbe::msSince(loadStarted));
     // Without a view every chunk would stay Outside, suspending NPC bodies.
-    if(!Resources::isHeadless() || GameHost::inst().sessionCamera(game))
+    if(hasLocalView(game))
       residency = ChunkResidency::create(chunks);
     loadProgress(20);
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
@@ -630,6 +634,8 @@ bool World::npcPhysicsStreaming() const {
   }
 
 void World::createPlayer(std::string_view cls) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
   size_t id = rules().findSymbolIndex(cls);
   if(id==size_t(-1))
     return;
@@ -640,6 +646,8 @@ void World::createPlayer(std::string_view cls) {
   }
 
 void World::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view waypoint) {
+  if(!hasLocalView(game))
+    throw std::logic_error("Server sessions cannot create a local player");
   if(npc==nullptr)
     return;
   npcPlayer = wobj().insertPlayer(std::move(npc),waypoint);
@@ -654,6 +662,8 @@ Npc* World::player(PlayerId id) const {
   }
 
 bool World::assignPlayer(PlayerId id, Npc& npc) {
+  if(id==PlayerId::Local && !hasLocalView(game))
+    return false;
   if(id==PlayerId{} || !wobj().validateNpc(&npc) || findNpcByEntityId(npc.entityId())!=&npc)
     return false;
   auto* old = player(id);
