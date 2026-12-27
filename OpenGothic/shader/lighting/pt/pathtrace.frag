@@ -4,7 +4,6 @@
 #define RAY_QUERY_AT
 
 #define SOFT_SHADOW
-// #define RESCALE
 #define LOCAL_LIGHTS
 
 #include "lighting/rt/rt_common.glsl"
@@ -223,7 +222,8 @@ vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
   }
 
 vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
-  const int numBounces = 5;
+  // Bound work even for paths trapped between nearly lossless surfaces.
+  const int numBounces = 129;
 
   Random rngState   = srand(uvec2(gl_FragCoord.xy), scene.tickCount32);
   vec3   thruput    = vec3(1);
@@ -231,19 +231,14 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
   bool   underWater = (scene.underWater!=0);
   float  depth      = 0;
 
-  for(int bounce=0;; ++bounce) {
-    if(dot(thruput*scene.GSunIntensity*scene.exposure, vec3(0.2126, 0.7152, 0.0722)) < 0.01)
-      break;
-
-    if(bounce>=numBounces) {
-      // return 0.5*vec4(1,0,1,depth)*scene.GSunIntensity;
-#if defined(RESCALE)
-      // rescale to 100% thruput
-      vec3 scale = 1.0-thruput;
-      if(scale.r>0.01 && scale.g>0.01 && scale.b>0.01)
-        return vec4(color/scale, depth);
-#endif
-      return vec4(color, depth);
+  for(int bounce=0; bounce<numBounces; ++bounce) {
+    // Keep the first four indirect bounces. Estimate the tail by Russian
+    // roulette, compensating surviving paths independently of sun and exposure.
+    if(bounce>=5) {
+      const float survival = min(1.0, max(thruput.r, max(thruput.g, thruput.b)));
+      if(randf(rngState)>=survival)
+        break;
+      thruput /= survival;
       }
 
     HitResolve hit = rayQueryProceedPrimary(rayOrigin, rayDirection, (bounce==0 ? 0 : -1), rngState);
