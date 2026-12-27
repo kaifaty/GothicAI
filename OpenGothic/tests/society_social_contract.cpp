@@ -1585,6 +1585,90 @@ int main() {
               "a purchased meal must leave exactly one portion from this delivery");
         }
 
+        // One standing ask. A stale surplus bid must not silently pay the counter.
+        {
+        auto market = Society::makeSim(wMage,cfg);
+        market.flows.resize(wMage.npcs.size());
+        auto& stock = market.s.social;
+        using Action = Society::SocialAction;
+        const auto trade = [&](Society::Sim& test, uint32_t who, uint32_t other, Action action, uint8_t terms) {
+          Society::detail::socialOnPlaceChange(test,who,test.s.place[who],test.s.place[other]);
+          test.s.place[who] = test.s.place[other];
+          test.s.flags[who] &= uint8_t(~Society::Moving); // Force arrival at the counter.
+          auto& batch = test.s.batch;
+          batch = bmb;
+          batch.npc[0] = who;
+          batch.menu[0].targetNpc = other;
+          batch.menu[0].point = test.s.place[other];
+          batch.menu[0].socialAction = action;
+          batch.menu[0].payloadSlot = terms;
+          const Society::Choice choice{who,0,Society::Chooser::Teacher};
+          Society::act(test,{&choice,1});
+          };
+        stock.gold[5] = 13;
+        stock.gold[2] = 0;
+        stock.foodStock[5] = 0;
+        stock.goodsStock[2] = stock.foodCargo[2] = 2;
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
+        check(stock.gold[5]==7 && stock.gold[2]==6 && stock.foodCargo[2]==1 && stock.foodStock[5]==2,
+              "only the surplus lot may clear at the opening bid");
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerCounter);
+        check(stock.gold[5]==0 && stock.gold[2]==13 && stock.foodStock[5]==4 && !stock.goodsStock[2],
+              "last lot must clear at the counter price");
+        stock.goodsStock[5] = 1;
+        stock.goodsStock[2] = stock.foodCargo[2] = 1;
+        stock.foodStock[5] = 15;
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBarter);
+        check(stock.foodStock[5]==15 && stock.goodsStock[5]==1 && stock.foodCargo[2]==1,"reject overflow");
+        stock.foodStock[5] = 0;
+        trade(market,5,2,Action::TradeBuyFood,Society::PeerBarter);
+        check(stock.foodStock[5]==2 && !stock.goodsStock[5] && !stock.foodCargo[2] && stock.goodsStock[2]==1 &&
+              stock.gold[2]==13 && !stock.gold[5],"barter must exchange a tool for two portions without cash");
+
+        stock.merchantFood[0] = 0;
+        stock.gold[0] = 0;
+        stock.gold[5] = 8;
+        stock.foodStock[5] = 0;
+        stock.goodsStock[2] = stock.foodCargo[2] = 1;
+        const auto deposit = [&]() { trade(market,2,0,Action::TradeSellGoods,Society::Consign); };
+        deposit();
+        check(stock.consignments.count(0) && !stock.goodsStock[2] && stock.gold[2]==13 &&
+              !stock.gold[0] && !stock.merchantFood[0],"empty shop must hold the lot without paying");
+        trade(market,2,0,Action::TradeSellGoods,Society::Reclaim);
+        check(stock.foodCargo[2]==1 && stock.consignments.empty() && market.flows[2].cancelled==1,
+              "cancellation must restore exactly one lot");
+        deposit();
+        runTo(market,market.s.now+1);
+        Society::drainEvents(market);
+        auto replay = Society::makeSim(wMage,cfg);
+        Society::deserialize(replay,Society::serialize(market));
+        for(auto* test:{&market,&replay}) {
+          auto& ledger = test->s.social;
+          const auto treasury = ledger.treasuryGold;
+          trade(*test,5,0,Action::TradeBuyFood,Society::BuyConsigned);
+          check(ledger.consignments.empty() && ledger.gold[2]==19 && ledger.gold[0]==1 &&
+                ledger.treasuryGold==treasury+1 && !ledger.gold[5] && ledger.foodStock[5]==2,
+                "commission sale must split eight coins between owner, shop and treasury after reload");
+          }
+        stock.goodsStock[2] = stock.foodCargo[2] = 1;
+        deposit();
+        const auto expire = [&]() {
+          stock.nextDailyAt = Society::SimTime(market.s.now);
+          Society::detail::onSocialEvent(market,0);
+          };
+        expire();
+        check(stock.consignments.empty() && stock.foodCargo[2]==1 && market.flows[2].returned==2,
+              "daily close must return the unsold lot");
+        deposit();
+        stock.goodsStock[2] = stock.foodCargo[2] = 4;
+        trade(market,2,0,Action::TradeSellGoods,Society::Reclaim);
+        check(stock.consignments.count(0) && stock.foodCargo[2]==4,"a full owner cannot reclaim a fifth lot");
+        Society::syncActor(market,0,{1,true});
+        check(stock.consignments.empty() && market.flows[2].lotSpoiled==1 && stock.goodsStock[2]==4,
+              "an unreturnable lot must spoil once");
+        }
+
         auto closed = Society::makeSim(wMage,cfg);
         closed.flows.resize(wMage.npcs.size());
         auto& ledger = closed.s.social;

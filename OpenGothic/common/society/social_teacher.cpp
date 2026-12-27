@@ -131,8 +131,10 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       return lowStock + (1.0-curFood)*0.25 - 0.03*double(greed) - repPen - walkPen;
       }
     case SocialAction::TradeSellGoods: {
+      if(o.payloadSlot==Reclaim)
+        return -1.0;
       const double needGold = ss.gold[npc]<20 ? 0.45 : ss.goodsStock[npc]>=2 ? 0.24 : 0.02;
-      const double perishable = sim.world->config.social.strictEconomy && o.payloadSlot==0 ? 0.35 : 0.0;
+      const double perishable = sim.world->config.social.strictEconomy && (o.payloadSlot==0 || o.payloadSlot==Consign) ? 0.35 : 0.0;
       return needGold + perishable + 0.05*double(greed) + 0.04*double(ss.goodsStock[npc]) - repPen - walkPen;
       }
     case SocialAction::HelpShareFood:
