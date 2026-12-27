@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sceneinstance.h"
+#include "resourcetypes.h"
 
 #include <Tempest/VertexBuffer>
 #include <Tempest/IndexBuffer>
@@ -529,7 +530,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     mutable bool                 bindComponentsBypass = false;
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
-    Resources::TextureStartup textureStartup;
+    ResourceTypes::TextureStartup textureStartup;
     void pumpComponents();
     void bindComponents(Serialize* saved);
 

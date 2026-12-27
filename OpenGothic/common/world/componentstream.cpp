@@ -1,4 +1,5 @@
 #include "componentstream.h"
+#include "resources.h"
 
 #include "chunkresidency.h"
 #include "graphics/mesh/protomesh.h"

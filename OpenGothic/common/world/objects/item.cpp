@@ -1,4 +1,5 @@
 #include "loadprobe.h"
+#include "resources.h"
 #include "item.h"
 #include "world/records/liveinstances.h"
 #include "graphics/inventoryrenderer.h"

@@ -1,4 +1,5 @@
 #include "voblayer.h"
+#include "resources.h"
 #include "movablevobs.h"
 #include "gothicglb.h"
 

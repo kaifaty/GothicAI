@@ -1,4 +1,5 @@
 #include "terrainwindow.h"
+#include "resources.h"
 
 #include "physicvbo.h"
 #include "loadprobe.h"

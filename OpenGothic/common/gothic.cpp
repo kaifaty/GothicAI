@@ -1,4 +1,5 @@
 #include "savearchive.h"
+#include "resources.h"
 #include "gothic.h"
 #include "utils/ascii.h"
 #include "settings.h"

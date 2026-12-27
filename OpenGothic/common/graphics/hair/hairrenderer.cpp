@@ -1,4 +1,5 @@
 #include "hairrenderer.h"
+#include "resources.h"
 #include "hairhelmet.h"
 
 #include "graphics/mesh/protomesh.h"

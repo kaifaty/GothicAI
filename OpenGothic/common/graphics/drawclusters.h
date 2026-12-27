@@ -2,8 +2,11 @@
 
 #include <Tempest/StorageBuffer>
 #include <Tempest/Vec>
+#include <atomic>
 #include <cstdint>
+#include <span>
 
+#include "resourcetypes.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/drawbuckets.h"
 #include "graphics/rangeallocator.h"
@@ -140,9 +143,9 @@ class DrawClusters {
     Tempest::StorageBuffer         historyGpu;
 
     std::vector<uint32_t>          sidePatchScratch;
-    Tempest::StorageBuffer         sidePatch[Resources::MaxFramesInFlight][5];
+    Tempest::StorageBuffer         sidePatch[ResourceTypes::MaxFramesInFlight][5];
 
     ScratchPatch                   scratch;
 
-    Patch                          patch[Resources::MaxFramesInFlight];
+    Patch                          patch[ResourceTypes::MaxFramesInFlight];
   };

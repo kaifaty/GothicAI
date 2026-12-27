@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "resources.h"
 #include <Tempest/Log>
 
 #include "camera.h"

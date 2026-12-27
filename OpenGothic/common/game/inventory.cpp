@@ -1,4 +1,5 @@
 #include "inventory.h"
+#include "resources.h"
 #include <Tempest/Log>
 
 #include "utils/hotpath.h"

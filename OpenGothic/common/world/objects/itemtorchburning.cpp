@@ -1,4 +1,5 @@
 #include "itemtorchburning.h"
+#include "resources.h"
 
 #include "world/world.h"
 

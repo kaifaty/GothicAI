@@ -1,4 +1,5 @@
 #include "loadprobe.h"
+#include "resources.h"
 #include "appcadence.h"
 #include "mainwindow.h"
 #include "graphics/worldview.h"

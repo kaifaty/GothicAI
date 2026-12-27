@@ -1,6 +1,7 @@
 // Texture owners of VisualObjects: the demand of each draw instance on its material's textures, by ring or by its size
 // on screen (docs/world-streaming-textures.md, reports/engine/2026-11-10-texture-mips/README.md).
 #include "visualobjects.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <cassert>

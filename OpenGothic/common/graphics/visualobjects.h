@@ -2,6 +2,8 @@
 
 #include <iosfwd>
 
+#include "engineconstants.h"
+#include "resourcetypes.h"
 #include "drawbuckets.h"
 #include "drawclusters.h"
 #include "drawcommands.h"
@@ -16,6 +18,8 @@
 #include <unordered_set>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <span>
 
 class SceneGlobals;
 class Camera;
@@ -61,7 +65,7 @@ class VisualObjects final {
       // Returns how far, in centimetres, it may move from `position` before a call can change its demand: the margin
       // of its exponent, or the edge of its chunk; infinity when not spatial.
       float    setTextureOwner(const Tempest::Vec3& position, bool spatial);
-      void     setTextureCategory(Resources::TextureCategory category);
+      void     setTextureCategory(ResourceTypes::TextureCategory category);
       void     setAsGhost  (bool g);
       void     setFatness  (float f);
       void     setWind     (asset::AnimationType m, float intensity);
@@ -271,7 +275,7 @@ class VisualObjects final {
       uint64_t            timeShift = 0;
 
       Material::AlphaFunc alpha = Material::Solid;
-      MorphAnim           morphAnim[Resources::MAX_MORPH_LAYERS];
+      MorphAnim           morphAnim[MaxMorphLayers];
       asset::AnimationType wind        = asset::AnimationType::NONE;
       float               windIntensity = 0;
       float               fatness       = 0;
@@ -310,12 +314,12 @@ class VisualObjects final {
       bool                visible       = true;
       bool                retained      = false;
       bool                vsmDynamic    = false;
-      Resources::TextureCategory textureCategory = Resources::TextureCategory::Dynamic;
+      ResourceTypes::TextureCategory textureCategory = ResourceTypes::TextureCategory::Dynamic;
       bool                textureDemand = false;
       bool                textureChunkRegistered = false;
       bool                textureChunkedLandscape = false;
       bool                textureWorldOwner = false;
-      Resources::TextureNeed textureNeed;
+      ResourceTypes::TextureNeed textureNeed;
       // Measured on screen (texeldensity.h): a static mesh's submesh in mesh space, a landscape package's material in
       // the world. textureTexel: in the world, where a static one was last placed (textureAnchor, its position).
       bool                textureMeasured = false;
@@ -509,7 +513,7 @@ class VisualObjects final {
     static_assert(sizeof(ImpostorInstance)==80);
     std::vector<size_t>           impostorDraws;
     std::vector<ImpostorInstance> impostorInstances;
-    Tempest::StorageBuffer       impostorBuffer[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       impostorBuffer[ResourceTypes::MaxFramesInFlight];
     // Published impostor runs of the frame being recorded (prepareImpostors): one per mesh, its instance range in
     // impostorBuffer[fId], the push and the texture handles by value (ref-counted), as DrawBuckets::BucketPub
     struct ImpostorPub {
@@ -518,7 +522,7 @@ class VisualObjects final {
       size_t             first = 0, count = 0;
       bool               joint = false;
       };
-    std::vector<ImpostorPub>      impostorPub[Resources::MaxFramesInFlight];
+    std::vector<ImpostorPub>      impostorPub[ResourceTypes::MaxFramesInFlight];
     std::vector<size_t>        objectsFree;
     mutable std::recursive_mutex textureSync;
     ChunkResidency*            textureResidency = nullptr;
