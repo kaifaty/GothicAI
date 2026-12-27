@@ -606,7 +606,7 @@ jobs:
           cmake --build "$build" --target gothic-vob-layer-test gothic-worlddata-contract
           cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
           measure after
-          base=f516b48120954a53cd33e1352ceea365a6a2ccdf
+          base=${{ github.event.pull_request.base.sha }}
           git fetch --no-tags --depth=1 origin "$base"
           git diff --binary --diff-filter=d HEAD "$base" -- OpenGothic | git apply
           measure before
