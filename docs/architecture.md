@@ -28,6 +28,16 @@ These are responsibilities. The [C++ layer rules](../scripts/engine_layers.py) p
 
 SDK v4 supports standalone RPG packages and a [playerless camera and clock scene](modding.md#a-standalone-scene-without-a-player) without Gothic II data. Try [Ashvale](../mods/examples/ashvale_demo/) with `--game` and an engine core. Other genres may require new capabilities. Check [current limits and validation steps](modding.md) when planning a port.
 
+### Per-step player commands
+
+**How it works now.** [PlayerCommand](../Jivat/common/playercommand.h) carries movement axes, run, jump and look deltas. The island consumes it directly. RPG device input and server input meet at [PlayerControl::implMove](../Jivat/common/game/playercontrol.cpp) with an explicit actor. The client keeps its camera, focus, combat controls and UI.
+
+For a server session, the host assigns a body to a player slot, calls `bindInput` on that slot for a fresh nonzero session handle, then submits at most one complete command per `nextInputStep()`. The source comes from the host, never from the payload. On each admitted step the host callback runs first. The session consumes inputs in ascending source order before world simulation. It resolves the body again and checks its entity ID. A missing command supplies neutral input. Disconnect drops pending input and releases the matching body. Detaching or replacing the world invalidates all sources.
+
+**Limits.** This is an in-process interface. The host owns authentication and source lifetime. The session never recycles a handle. Zero indicates binding failure. RPG axes accept −1, 0 or 1. Yaw and pitch deltas are limited to 180 and 90 degrees respectively. Late, future, duplicate or invalid input is rejected. Look follows the actor's existing movement restrictions. No remote combat, menu actions, prediction or transport is included.
+
+**Plan and log.** M3 (#2793) starts with locomotion, turning and jump. Leave sources unbound to use local input alone. Run `check-standalone-game` for two sources and `scripts/island.sh` for the platform-only route.
+
 ### Fixed-step RPG server sessions
 
 **How it works now.** Create a [GameSession](../Jivat/common/game/gamesession.h) with headless resources and `Mode::Server`. The host calls `advanceServer` with elapsed milliseconds from its own clock. Each 16 ms step waits for the physics readiness check, invokes the host's ordered command batch once, then advances the clock, rules, world, mods and animation. A missed terrain deadline consumes no commands. At most four steps run per call. Longer stalls drop excess whole steps and retain the fraction below 16 ms.

@@ -18,6 +18,7 @@
 #include "gametime.h"
 
 enum class PlayerId : uint32_t;
+struct PlayerCommand;
 class World;
 class WorldRegions;
 class WorldView;
@@ -86,6 +87,10 @@ class GameSession final {
     gtime        time() const { return  wrldTime; }
     void         setTime(gtime t);
     bool         tick(uint64_t dt);
+    uint32_t     bindInput(PlayerId id);
+    bool         submitInput(uint32_t source, uint64_t step, const PlayerCommand& command);
+    bool         disconnectInput(uint32_t source);
+    uint64_t     nextInputStep() const { return inputStep; }
     unsigned     advanceServer(uint64_t elapsedMs, const std::function<void()>& commands);
     uint64_t     tickCount() const { return ticks; }
     const uint64_t* tickCountPtr() const { return &ticks; }
@@ -109,6 +114,11 @@ class GameSession final {
 
   private:
     bool         step(uint64_t dt, const std::function<void()>* commands);
+    struct Input;
+    std::map<uint32_t,std::unique_ptr<Input>> inputs;
+    uint32_t     nextSource = 1;
+    uint64_t     inputStep = 1;
+    void         applyInputs(uint64_t dt);
     uint64_t     serverRemainder = 0;
     struct ChWorld {
       std::string zen, wp;

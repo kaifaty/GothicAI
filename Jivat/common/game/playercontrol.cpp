@@ -1,4 +1,5 @@
 #include "playercontrol.h"
+#include "playercommand.h"
 #include <cmath>
 #include <cstring>
 #include "world/objects/npc.h"
@@ -827,7 +828,14 @@ bool PlayerControl::tickMove(uint64_t dt) {
   // implMove says if the bow is raised by hand
   const bool wasAiming = manualAiming;
   manualAiming = false;
-  implMove(dt);
+  PlayerCommand command;
+  command.forward = movement.forwardBackward.value();
+  command.strafe = movement.strafeRightLeft.value();
+  command.jump = ctrl[Action::Jump];
+  command.run = (pl->walkMode() & WalkBit::WM_Walk)!=WalkBit::WM_Walk;
+  command.turn = -rotMouse;
+  command.pitch = rotMouseY;
+  implMove(*pl,dt,command,true);
   if(!manualAiming && (wasAiming || pl->hasManualAim() || pl->archer().isRaised()))
     endManualAim(*pl);
 
@@ -852,9 +860,17 @@ bool PlayerControl::tickMove(uint64_t dt) {
   return true;
   }
 
-void PlayerControl::implMove(uint64_t dt) {
-  auto  w         = GameServices::inst().world();
-  Npc&  pl        = *w->player();
+void PlayerControl::applyRemote(Npc& pl, uint64_t dt, const PlayerCommand& command) {
+  if(pl.isMeleeStunned() || pl.isLiveRagdollFall() || pl.spellFrozen() ||
+     pl.world().isCutsceneLock() || pl.interactive()!=nullptr)
+    return;
+  if(command.jump && Settings::physicsFlags().traversal)
+    pl.bufferTraversalJump();
+  implMove(pl,dt,command,false);
+  }
+
+void PlayerControl::implMove(Npc& pl, uint64_t dt, PlayerCommand command, bool local) {
+  auto* w = &pl.world();
   float rot       = pl.rotation();
   float rotY      = pl.rotationY();
   // 100 / 200 according to some sources, yet my mesures are 90/180
@@ -940,10 +956,12 @@ void PlayerControl::implMove(uint64_t dt) {
     return;
     }
 
-  if(implManualAim(pl,dt))
+  if(local && implManualAim(pl,dt))
     return;
 
   int rotation = 0;
+  rotMouse = -command.turn;
+  rotMouseY = command.pitch;
   if(allowRot) {
     if(this->wantsToTurnLeft()) {
       rot += rspeed;
@@ -1044,8 +1062,10 @@ void PlayerControl::implMove(uint64_t dt) {
     actrl[ActMove]         = false;
     if(ws!=WeaponState::Mage) {
       actrl[ActForward] = false;
-      if(!ctrl[Action::Forward])
+      if(!ctrl[Action::Forward]) {
         movement.reset();
+        command.forward = command.strafe = 0.f;
+        }
       }
     switch(ws) {
       case WeaponState::NoWeapon:
@@ -1110,21 +1130,26 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+  if(!local && command.run==bool(pl.walkMode() & WalkBit::WM_Walk))
+    pl.setWalkMode(pl.walkMode()^WalkBit::WM_Walk);
+
   if(pl.isParkourSkillpacksActive()) {
-    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
-    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
-    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    const float fwd = command.forward;
+    const float str = command.strafe;
+    const bool  wlk = !command.run;
+    if(!local)
+      pl.setDirection(rot);
     pl.setParkourControlInput(fwd, str, wlk, pl.rotationRad());
     return;
     }
 
-  if(this->wantsToStrafeLeft()) {
+  if(command.strafe<0.f) {
     ani = Npc::Anim::MoveL;
     }
-  else if(this->wantsToStrafeRight()) {
+  else if(command.strafe>0.f) {
     ani = Npc::Anim::MoveR;
     }
-  else if(this->wantsToMoveForward()) {
+  else if(command.forward>0.f) {
     if((pl.walkMode()&WalkBit::WM_Dive)!=WalkBit::WM_Dive) {
       ani = Npc::Anim::Move;
       }
@@ -1133,7 +1158,7 @@ void PlayerControl::implMove(uint64_t dt) {
       return;
       }
     }
-  else if(this->wantsToMoveBackward()) {
+  else if(command.forward<0.f) {
     if((pl.walkMode()&WalkBit::WM_Dive)!=WalkBit::WM_Dive) {
       ani = Npc::Anim::MoveBack;
       } else if(pl.isDive()) {
@@ -1147,8 +1172,8 @@ void PlayerControl::implMove(uint64_t dt) {
      !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
      !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
      !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim())) {
-    const bool running = this->wantsToMoveForward() && !pl.isStanding();
-    if((running || ctrl[Action::Jump]) && pl.tryStartTraversal(running))
+    const bool running = (command.forward>0.f) && !pl.isStanding();
+    if((running || command.jump) && pl.tryStartTraversal(running))
       return;
     }
 
@@ -1156,12 +1181,12 @@ void PlayerControl::implMove(uint64_t dt) {
      !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
      !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
      !pl.isAttackAnim() && !pl.isCasting() && pl.weaponState()==WeaponState::NoWeapon) {
-    const bool running = this->wantsToMoveForward() && !pl.isStanding();
+    const bool running = (command.forward>0.f) && !pl.isStanding();
     if(pl.tryStartTraversalRoll(running))
       return;
     }
 
-  if(ctrl[Action::Jump]) {
+  if(command.jump) {
     if(pl.bodyStateMasked()==BS_JUMP) {
       ani = Npc::Anim::Idle;
       }
@@ -1228,9 +1253,9 @@ void PlayerControl::implMove(uint64_t dt) {
 
   if(pl.isFreeLocomotionForMotionMatch() && ani!=Npc::Anim::Jump && !pl.isJump() && !pl.isInAir() &&
      !pl.navigationClimbing() && pl.bodyStateMasked()!=BS_CLIMB) {
-    const float fwd = this->wantsToMoveForward() ? 1.f : (this->wantsToMoveBackward() ? -1.f : 0.f);
-    const float str = this->wantsToStrafeRight() ? 1.f : (this->wantsToStrafeLeft() ? -1.f : 0.f);
-    const bool  wlk = (pl.walkMode() & WalkBit::WM_Walk) == WalkBit::WM_Walk;
+    const float fwd = command.forward;
+    const float str = command.strafe;
+    const bool  wlk = !command.run;
     const bool  snk = (pl.walkMode() & WalkBit::WM_Sneak) == WalkBit::WM_Sneak;
     const bool  spr = (pl.bodyStateMasked() & BS_MAX) == BS_SPRINT;
     float dYawDeg = rot - pl.rotation();
@@ -1247,6 +1272,10 @@ void PlayerControl::implMove(uint64_t dt) {
     processAutoRotate(pl,rot,dt);
     }
 
+  if(!local) {
+    pl.setDirection(rot);
+    return;
+    }
   if(ani==Npc::Anim::Move && (rotation!=0 || rotY!=0)) {
     assignRunAngle(pl,rot,dt);
     } else {

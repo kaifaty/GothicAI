@@ -1,4 +1,8 @@
 #include "gamesession.h"
+#include "playercontrol.h"
+#include "playercommand.h"
+#include <cmath>
+#include <optional>
 #include "regionalnpcs.h"
 #include "modkit/modhooks.h"
 #include "utils/ascii.h"
@@ -210,6 +214,13 @@ void GameSession::HeroStorage::putToWorld(World& owner, std::string_view wayPoin
     }
   }
 
+
+struct GameSession::Input {
+  PlayerId                     slot;
+  modkit::EntityId             body;
+  PlayerControl                control;
+  std::optional<PlayerCommand> pending;
+  };
 
 GameSession::GameSession(std::string file)
   : GameSession(std::move(file), nullptr) {
@@ -829,6 +840,7 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
     if(!isWorldKnown(wrld->name()))
       visitedWorlds.emplace_back(*wrld);
     }
+  inputs.clear();
   wrld = std::move(w);
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(auto* sp = mr->storyPrograms())
@@ -843,6 +855,7 @@ std::unique_ptr<World> GameSession::clearWorld() {
       visitedWorlds.emplace_back(*wrld);
       }
     }
+  inputs.clear();
   return std::move(wrld);
   }
 
@@ -949,6 +962,72 @@ bool GameSession::tick(uint64_t dt) {
   return step(dt,nullptr);
   }
 
+uint32_t GameSession::bindInput(PlayerId id) {
+  if(cam || nextSource==0)
+    return 0;
+  auto* npc = controlledNpc(id);
+  if(!npc)
+    return 0;
+  for(auto& entry:inputs)
+    if(entry.second->slot==id)
+      return 0;
+  auto input = std::make_unique<Input>();
+  input->slot = id;
+  input->body = npc->entityId();
+  const auto source = nextSource++;
+  inputs.emplace(source,std::move(input));
+  return source;
+  }
+
+bool GameSession::submitInput(uint32_t source, uint64_t stepId, const PlayerCommand& command) {
+  auto it = inputs.find(source);
+  if(it==inputs.end() || stepId!=inputStep || it->second->pending)
+    return false;
+  auto& input = *it->second;
+  auto* npc = controlledNpc(input.slot);
+  if(!npc || npc->entityId()!=input.body)
+    return false;
+  // RPG movement is digital. Reject unsupported analog values instead of speeding up.
+  auto axis = [](float v) { return v==0.f || v==1.f || v==-1.f; };
+  if(!axis(command.forward) || !axis(command.strafe) ||
+     !(std::abs(command.turn)<=180.f && std::abs(command.pitch)<=90.f))
+    return false;
+  input.pending = command;
+  return true;
+  }
+
+bool GameSession::disconnectInput(uint32_t source) {
+  auto it = inputs.find(source);
+  if(it==inputs.end())
+    return false;
+  auto& input = *it->second;
+  auto* npc = wrld->player(input.slot);
+  if(npc && npc->entityId()==input.body) {
+    if(!npc->isDown() && !npc->inTransit()) {
+      if(npc->isParkourSkillpacksActive())
+        npc->setParkourControlInput(0.f,0.f,false,npc->rotationRad());
+      npc->deactivateMotionMatch(true);
+      if(!npc->isInAir() && !npc->isTraversalActive() && !npc->interactive())
+        npc->stopWalking();
+      }
+    wrld->releasePlayer(input.slot);
+    }
+  inputs.erase(it);
+  return true;
+  }
+
+void GameSession::applyInputs(uint64_t dt) {
+  ++inputStep;
+  for(auto& entry:inputs) {
+    auto& input = *entry.second;
+    auto command = input.pending.value_or(PlayerCommand{});
+    input.pending.reset();
+    auto* npc = controlledNpc(input.slot);
+    if(npc && npc->entityId()==input.body)
+      input.control.applyRemote(*npc,dt,command);
+    }
+  }
+
 unsigned GameSession::advanceServer(uint64_t elapsedMs, const std::function<void()>& commands) {
   if(cam)
     throw std::logic_error("Server clock requires a server session");
@@ -970,8 +1049,11 @@ bool GameSession::step(uint64_t dt, const std::function<void()>* commands) {
   uint64_t installed=0;
   if(!wrld->preparePhysicsStep(dt,installed))
     return false;
-  if(commands && *commands)
-    (*commands)();
+  if(commands) {
+    if(*commands)
+      (*commands)();
+    applyInputs(dt);
+    }
   if(wrld->physic()->demand().enabled() && wrld->player()!=nullptr)
     wrld->physic()->demand().observe(wrld->player()->position());
   wrld->scaleTime(dt);
