@@ -6,6 +6,37 @@ This guide explains how to build, run and test the game and services. See the [p
 
 The engine source is in `Jivat/`. Use a fresh build directory after the rename. CMake targets link to `Jivat`, and the default game executable is `Jivat/build/jivat/Gothic2Notr` (`.exe` on Windows). Update local scripts, CMake options and environment overrides from `OPENGOTHIC_*` to `JIVAT_*`. Existing saves keep their original binary signature.
 
+A fresh CMake build uses the content readers in `sdk/content/native`. You can omit the entire `converters/` directory, including ZenKit. Keep the rest of the checkout, including the shared SDK, engine fonts and build scripts. From the repository root, build and install into a new prefix.
+
+```sh
+cmake -S Jivat -B build/runtime -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build/runtime
+cmake --install build/runtime --prefix "$PWD/build/install"
+```
+
+Check for `bin/Gothic2Notr`, `bin/native-catalog-version.txt` and both `LICENSE` and `THIRD_PARTY_NOTICES.md` under `share/licenses/Jivat/`. For a [standalone game](modding.md) or a server reading prepared dialogue, request the corresponding target with `cmake --build build/runtime --target engine-game storygraph-ou`. The game, standalone host and dialogue reader have no import library dependency. Running Gothic II requires a prepared base. To prepare one from original files, use the developer build.
+
+### Developer tools
+
+In a full checkout, enable the source adapters and their contracts in a separate build directory. Select each executable you need. Building `Gothic2Notr` alone does not build `content-convert`.
+
+```sh
+cmake -S Jivat -B build/dev -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJIVAT_BUILD_TOOLS=ON
+cmake --build build/dev --target Gothic2Notr content-convert storygraph storygraph-ou
+build/dev/jivat/content-convert --self-test
+```
+
+On Linux, build `engine-game` in the same directory and check the dependency graph and unstripped binaries of all three readers.
+
+```sh
+cmake --build build/dev --target engine-game
+python3 scripts/engine_link_census.py build/dev --check-readers
+```
+
+Use `-DJIVAT_BUILD_TOOLS=OFF` to return a configured tree to reader mode. CMake keeps old binaries on disk, so verify isolation in a fresh tree. Contracts that use original files or the offline VM, such as `gothic-base-store-contract`, require the developer build. The runtime build includes reader contracts such as `gothic-world-catalogue-contract`.
+
+Independent CMake projects cover the [Gothic II importer](asset-migration-converter.md#standalone-gothic-ii-package), [offline SDK libraries](asset-migration-converter.md#offline-libraries), [converter CLI](asset-migration-converter.md#converter-commands) and [story tools](asset-migration-converter.md#zengin-import-profiles). For the standalone dialogue reader use `-DSTORYGRAPH_TOOL=OFF`.
+
 ## Repository layout
 
 | Path | What |
@@ -23,7 +54,7 @@ The engine source is in `Jivat/`. Use a fresh build directory after the rename. 
 | `docs/launcher.md` | Launcher plan: launch of the game and services with a single button, settings and keys in the window |
 | `scripts/e2e.sh` | End-to-end verification: server + new game, `SCENARIO=<имя>`. Scenarios by area - in `docs/README.md`, the description of each - in the script header |
 | `scripts/make-dev-app.sh` | The debugging wrapper in `Jivat Dev.app` |
-| `scripts/build-engine.sh` | Gathering a game: `Jivat/build/jivat/Gothic2Notr` |
+| `scripts/build-engine.sh` | Build `Gothic2Notr` and `content-convert` in `Jivat/build/jivat/` |
 | `scripts/bench.sh` | Test test bench mechanic: script in the game → video with debugging, metrics and report with suspicious frames, see. `scripts/bench/README.md` |
 | `site/` | Project site on GitHub Pages (https://kaifaty.github.io/GothicAI/): what is already working and the development diary in English and Russian, RSS; published from `main` (`.github/workflows/pages.yml`), see. `site/README.md` |
 | `reports/` | Final studies |
@@ -34,13 +65,13 @@ The roller tool lives in a private repository `kaifaty/gothic-shorts`.
 
 ## Building and running on macOS
 
-Game: Everything you need to build, including the engine libraries, is in the repository.
+Use the [platform prerequisites](../CONTRIBUTING.md#macos-and-linux) and the developer build script for the launcher.
 
 ```bash
 scripts/build-engine.sh
 ```
 
-`Gothic2Notr`  `gothic-body-runner` uses the database of the verified "Crow Night". Gambling goals are collected without an interpreter Daedalus. Start with custom DAT is rejected. The launcher prepares a staff database from the original data through `content-convert resolve`. Separate converter for mod transfer is planned for the future.
+`Gothic2Notr` and `gothic-body-runner` read a verified Night of the Raven base. Both run without a Daedalus interpreter and reject custom DAT files. The launcher runs `content-convert resolve` to prepare a missing base from the original installation.
 
 The game writes and accepts only **v65** ([SaveArchive::Current](../Jivat/common/savearchive.h)). Start a new game after upgrading. The launcher, menus, quick save (slot 0) and `-save N` use `world-components/save_slot_N.sav` under the selected game home. Slots in the old directory are left untouched. There is no migration or downgrade. A different version in the new directory is ineligible for loading or replacement.
 
@@ -257,7 +288,7 @@ SCENARIO=m3 ASR=voxtral scripts/e2e.sh
 
 ## Windows
 
-`scripts/build-engine.ps1` explicitly collects `Gothic2Notr` (with `content-convert`), `engine-platform-link`, `engine-island` and a separate `storygraph`; checks for all executable files. The island is included in `ALL` and on MSVC. In Windows, it is only assembled; mixed-check runtime on MSVC journal `/VERBOSE` through the same layer check as the maps Linux and Mac. The wrapper retains the output directly from `link.exe`, until possible filtration `vs_link_exe`. For `Loaded` records, she gives a linker `VSLANG=1033`. The construction of the manifest remains for CMake. The log capture is supported by single-configuration Ninja/Makefiles; the path of the journal is taken from `CMAKE_BUILD_TYPE` and the same at the wrapper and check after layout. In Visual Studio and other unsupported generators, configure issues a warning and only turns off card checks; the usual configuration and layout, including `/MAP` and `/WHOLEARCHIVE`, are retained.
+`scripts/build-engine.ps1` builds and checks `Gothic2Notr`, `content-convert`, `engine-platform-link`, `engine-island` and the separate `storygraph` and `storygraph-ou` tools. The island is included in `ALL` and on MSVC. In Windows, it is only assembled; mixed-check runtime on MSVC journal `/VERBOSE` through the same layer check as the maps Linux and Mac. The wrapper retains the output directly from `link.exe`, until possible filtration `vs_link_exe`. For `Loaded` records, she gives a linker `VSLANG=1033`. The construction of the manifest remains for CMake. The log capture is supported by single-configuration Ninja/Makefiles; the path of the journal is taken from `CMAKE_BUILD_TYPE` and the same at the wrapper and check after layout. In Visual Studio and other unsupported generators, configure issues a warning and only turns off card checks; the usual configuration and layout, including `/MAP` and `/WHOLEARCHIVE`, are retained.
 
 Finished archive for Windows 10/11 x64 collects GitHub Actions ([`release.yml`](../.github/workflows/release.yml), job `windows`): the engine of this fork with an AI bridge and the plot graph are compiled by MSVC, the core and input tests of ChatGPT go to Windows. It is only manually launched before release;  PR assembly does not go Windows. The issue is described in the section ["Release"](#release). The player does not need a compiler; instruction — [`START_HERE.ru.md`](../START_HERE.ru.md). Assembling the source code – `scripts/build-engine.ps1` (Visual Studio 2022 C++, Vulkan SDK, Git), then `Setup-GothicAI.cmd`. Only at the first setup, `setup` selects a profile without its servers: ChatGPT - the brain of NPC, Inworld - recognition with a spare ChatGPT and original voices; re-start saves the player's choice. Game, graphics and microphone on the real PC are not yet tested.
 

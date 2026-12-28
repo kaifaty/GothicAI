@@ -381,7 +381,7 @@ def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, bu
     forbidden = {
         "Jivat", "Gothic2Notr", "engine-rpg", "AiBridge", "StoryGraph", "StoryGraphRuntime",
         "StoryGraphLift", "society-core", "gothic-base-import", "gothic-video-import", "gothic-rpg-runtime",
-        "gothic-import-runtime", "gothic-daedalus", "gothic-program-codec", "gothic-script-data",
+        "gothic-import-runtime", "gothic-daedalus", "gothic-program-index", "gothic-program-codec", "gothic-script-data",
         "gothic-script-state", "gothic-npc-snapshot", "gothic-offline-bindings",
         "gothic-story-import", "gothic-record-codecs",
     }

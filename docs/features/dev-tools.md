@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Build offline tools and import contracts with Jivat | `-DJIVAT_BUILD_TOOLS=OFF` (default) | [Jivat CMake](../../Jivat/CMakeLists.txt), [ZenGin adapters](../../converters/zengin/) | Build and install without `converters/`. In a full checkout enable the option and run `content-convert --self-test`. | [Build guide](../development.md#developer-tools) |
 | Prepare world and model caches without the original installation | Omit `prepare` | `Jivat/tools/prepare/` | Run `content-convert prepare <base>` twice and compare cache modification times | [Offline preparation](../world-streaming.md#offline-preparation) |
 | Standalone Gothic II package and loss report | Omit the command | [Importer](../../converters/gothic2/), [shared content libraries](../../sdk/content/native/) | Run `package.py`, validate the package and compare the combined base with the same edition | [Instructions](../asset-migration-converter.md#standalone-gothic-ii-package) |
 | Portable content validator | Omit the command | `sdk/content/validate.py` | `python3 -I sdk/content/validate.py sdk/content/example` | [Contract](../../sdk/content/README.md) |

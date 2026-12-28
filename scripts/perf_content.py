@@ -258,6 +258,7 @@ def launch(args):
     def sync(local, destination, *flags):
         subprocess.run(["rsync", "-a", *flags, str(local), f"{host}:{destination}"], check=True)
     sync(str(ROOT / "Jivat") + "/", source + "/Jivat/", "--delete", "--exclude=/build*/", "--exclude=.git")
+    sync(str(ROOT) + "/./assets/engine-core/fonts", source + "/", "--relative")
     sync(ROOT / "converters", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
     sync(ROOT / "sdk", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
     sync(str(ROOT / "scripts/convert") + "/", source + "/scripts/convert/", "--delete", "--exclude=/build*/")
