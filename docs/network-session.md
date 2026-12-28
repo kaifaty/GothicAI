@@ -72,11 +72,15 @@ a transport object.
 
 ### Movement histories
 
-The opt-in Island fixture appends two little-endian 16-bit integers to each
-snapshot, the server tick and the owner's last processed input frame plus one
-(zero before any input). These fields cover the 360-tick scenario. Only an
-accepted snapshot advances the input confirmation. This is separate from the
-guest's acknowledgement of a replication baseline.
+Each admitted guest receives a private [48-byte trailer](../Jivat/tests/island_owner_snapshot.h)
+after the public snapshot. Twelve little-endian words carry the epoch, server tick,
+last processed input (zero before the first), feet XYZ, yaw, vertical speed, water
+depth, ground and jump flags, jump count and landing count. Only the owner gets
+this state. Apply the public snapshot before committing a correction. The guest
+returns its separate replication acknowledgement with the movement direction,
+fixture tick, epoch, input number and redundant jump edge in ten bytes. Input
+numbers restart at one after teleport. The host ignores old epochs and consumes
+the repeated jump request once per player in this single-jump fixture.
 
 [Prediction](../Jivat/network/prediction.h) keeps 64 contiguous commands with
 their original step durations, just over one second at 60 Hz. Start a new epoch
@@ -91,8 +95,11 @@ is performed.
 [Interpolation](../Jivat/network/interpolation.h) retains 16 accepted poses per
 remote body, matching the replication history length. Sample in server ticks.
 It blends positions and the shortest yaw arc, holds endpoints and clears on
-an epoch change. The UDP check probes six ticks behind the fixture clock and
-starts a new epoch on baseline recovery. These are initial test settings.
+an epoch change. The UDP guests render six ticks (100 ms)
+behind the fixture clock for remote bodies. This covers the usual two-tick relay
+delay, transport scheduling and a missed update without waiting for the twelve-tick
+outlier. On baseline recovery they start a new timeline. The 16 slots span more
+than twice this delay at 60 Hz. The local owner responds immediately.
 
 ### Limitations
 
@@ -101,9 +108,9 @@ package digest generation or player persistence. The host supplies trusted IDs
 and compatibility data. No player authority comes from the compatibility check.
 The bounded view is for small scenes. Selection scans the supplied candidates.
 Larger worlds need spatial preselection by the caller. The test command format
-is private to the fixture. The correction check uses a local Island trace with
-16 steps of delay, a reversal and one jump. UDP does not yet carry full owner
-physics state. Capture still shows raw snapshots. Release protocol versioning
+is private to the fixture. The fixture uses static scenery, synchronized clocks and
+a single jump per guest. Its short input numbers are specific to this scenario.
+At 120 FPS the 60 Hz owner repeats every other pose. Release protocol versioning
 and interactive multiplayer windows remain outside this contract.
 
 ### Check
@@ -142,13 +149,12 @@ By default the clients run without graphics. To capture both views, set
 `check-island-network` on a graphics-capable Unix host. Use the shared queue
 and its offscreen limits on shared machines. Leave the variable unset for CI.
 Each [guest view](../Jivat/tests/island_network_view.h) uses its own device,
-camera and Island scene. The only source of player transforms is the UDP
-replica. The client holds the last drawn pose while recovering its baseline.
-
-The red capsule belongs to guest 0, looking uphill. The blue capsule belongs to
-guest 1, looking toward the sea. They start 1.9 m apart across the path. Guest 0
-pauses input on ticks 120–173 and guest 1 on ticks 195–248. Both stop at tick
-300. Delivery delay and simulation affect when motion stops on screen.
+camera and Island scene. Each camera shows its locally predicted capsule
+and the other guest sampled from the remote buffer. The red capsule belongs to
+guest 0 looking uphill, the blue to guest 1 looking toward the sea. They start
+1.9 m apart. They jump on ticks 108 and 165 respectively, reverse on ticks
+150–188 and discard replication baselines at 210. The host teleports both on
+tick 255. Both stop issuing movement on tick 300.
 The first guest initially sees one entity and the late guest must receive both
 IDs in its first valid snapshot.
 
@@ -160,29 +166,53 @@ camera follows a player. The renderer warms up before saving the first pair.
 ### Observed result
 
 Linux Release, 360 ticks at 60 Hz with the impairment profile above. Both guests
-matched the final authoritative remote pose exactly after stopping. Each guest
-sent seven bytes of application input per admitted tick. The two-pose snapshot
-queue peaked at 60 bytes per guest.
+matched the final authoritative public poses for themselves and each other.
+The two-pose snapshot queue peaked at 108 bytes per guest.
 
 | Guest | Join ticks | Recovery ticks | Position updates including first | Server to guest bytes | Guest to server bytes | Dropped / reordered / duplicated |
 |---|---:|---:|---:|---:|---:|---:|
-| First | 20 | 9 | 136 | 25,431 | 13,775 | 71 / 69 / 69 |
-| Late | 19 | 8 | 136 | 21,591 | 11,622 | 59 / 57 / 57 |
+| First | 20 | 9 | 166 | 43,815 | 14,780 | 71 / 69 / 69 |
+| Late | 19 | 8 | 171 | 37,143 | 12,450 | 59 / 57 / 57 |
 
-The first guest ran for six simulated seconds and the late guest for five.
 The Linux Vulkan capture and the run without graphics returned identical counts.
-Both players were visible in all 90 frame pairs. From ticks 132 to 174 the red
-capsule moved at most one pixel on either camera while the blue one moved at
-least nine. From ticks 207 to 249 the blue one moved at most one pixel while
-the red one moved at least thirteen. Positions here are median pixel coordinates
-of the red and blue regions. Both ended stationary and both remote poses matched
-the authoritative world after the impaired link recovered.
+Both players were visible in all 90 frame pairs. Median red and blue pixel
+coordinates changed by at most one pixel from tick 318 to 357 in either view.
 
 These values describe the loopback fixture. The acceptance checks use convergence
 and actual delivery faults, without requiring identical packet counts.
+
+### Prediction comparison
+
+The same target runs the [motion matrix](../Jivat/tests/island_prediction_scenario.h)
+on a static Island collision platform. A 60 Hz reference run drops forward input at
+step 35, reverses at 61, jumps at 111, stops against an 8 m distant wall and
+teleports at 240. Both modes use the same 20 Hz snapshots delayed by four or
+ten input steps to model total RTT. This spans a short and a longer input
+round trip with room for several outstanding commands. FPS is presentation
+sampling frequency. These are simulation times, independent of GPU speed.
+The matrix and UDP capture are separate checks.
+
+| FPS | RTT ms | Start and reverse ms | p95 cm | Max cm | Held frames | RMS jitter cm |
+|---:|---:|---:|---:|---:|---:|---:|
+| 30 | 66.67 | 133.33 → 33.33 | 19.319 → 0.002 | 21.968 → 5.865 | 17 → 0 / 50 | 8.132 → 0.861 |
+| 60 | 66.67 | 116.67 → 16.67 | 19.319 → 0.002 | 21.968 → 5.865 | 66 → 0 / 99 | 8.070 → 0.567 |
+| 120 | 66.67 | 116.67 → 16.67 | 19.319 → 0.002 | 21.968 → 5.865 | 165 → 99 / 198 | 6.376 → 2.877 |
+| 30 | 166.67 | 233.33 → 33.33 | 19.319 → 0.001 | 21.968 → 5.866 | 17 → 0 / 50 | 8.132 → 0.861 |
+| 60 | 166.67 | 216.67 → 16.67 | 19.319 → 0.001 | 21.968 → 5.866 | 66 → 0 / 99 | 8.070 → 0.567 |
+| 120 | 166.67 | 216.67 → 16.67 | 19.319 → 0.001 | 21.968 → 5.866 | 165 → 99 / 198 | 6.376 → 2.877 |
+
+Each arrow goes from snapshot-only to prediction. Reaction ends at the first
+frame moving more than 0.1 cm in the requested direction. Start and reversal
+gave equal times. Correction is the 3D displacement on applying an update,
+excluding teleport. For snapshot-only this includes normal movement between
+updates. For prediction it measures the residual after replay. The 95th
+percentile uses nearest rank. Held frames move less than 0.1 cm horizontally.
+Jitter is RMS deviation of absolute horizontal travel from run speed divided
+by FPS. Both use straight segments at steps 16–57, 76–87 and 106–150.
+Every trace showed one jump event and converged after teleport.
 
 ## Plan and log
 
 M5a (#2795) introduces private-session admission. M5b (#2796) adds
 acknowledged pose replication and synchronized capture from two Island client processes.
-M6 (#2797) starts with input confirmations, Island movement replay and remote pose history.
+M6 (#2797) adds owner reconciliation, buffered remote poses, a motion matrix and two-client capture.

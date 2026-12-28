@@ -22,8 +22,7 @@
 #include <cstdlib>
 #include <thread>
 
-// One device and one island scene per guest. Only accepted snapshots move the
-// two meshes. Camera placement is fixed so their independent stops are visible.
+// The predicted capsule and the buffered remote pose share a fixed camera.
 class IslandNetworkView final {
   public:
     IslandNetworkView(int index,const char* shots)
@@ -52,6 +51,8 @@ class IslandNetworkView final {
     ~IslandNetworkView() {
       device.waitIdle();
       }
+
+    island::World& simulation() { return world; }
 
     void draw(std::span<const Jivat::Network::Pose> poses,int tick) {
       // Hold the last published transforms during baseline recovery.

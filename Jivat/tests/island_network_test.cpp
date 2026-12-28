@@ -1,4 +1,4 @@
-// Two headless processes on the real island. The socket pairs carry only
+// Two guests on the real island. The socket pairs carry only
 // invitations, clock barriers and the final test result. Gameplay uses UDP.
 #include "network_impairment.h"
 #include "interpolation.h"
@@ -10,6 +10,8 @@
 #include "islandworld.h"
 #include "physics/dynamicworld.h"
 #include "resources.h"
+#include "island_owner_snapshot.h"
+#include "island_prediction_scenario.h"
 
 #include <sys/wait.h>
 #include <algorithm>
@@ -26,8 +28,10 @@ namespace {
 constexpr Compatibility Build{42,{1,2,3}};
 constexpr int Steps = 360;
 constexpr int ResetAt = 210;
+constexpr int WarpAt = 255;
 constexpr int StopAt = 300;
 constexpr int Start[] = {0,60};
+static_assert(WarpAt<=255 && Steps-WarpAt<=255); // One-byte input number within each epoch.
 
 void require(bool ok,const char* why) {
   if(!ok)
@@ -46,7 +50,26 @@ T readTest(int fd) {
   return value;
   }
 
+struct Headless {
+  static island::DataDir folders() {
+    island::DataDir data{ISLAND_DATA_DIR};
+    island::useIslandFolders(data);
+    return data;
+    }
+  island::DataDir data = folders();
+  island::Arguments args{data.root};
+  Resources resources;
+  island::Options options{data.root};
+  island::Services services;
+  island::World world{data};
+
+  Headless() { services.physics = &world.physics(); }
+  };
+
+Jivat::Network::Pose poseOf(modkit::EntityId id,const island::Hero& hero);
+
 struct Result {
+  Jivat::Network::Pose local{};
   Jivat::Network::Pose last{};
   int joined = -1;
   int recovered = -1;
@@ -59,12 +82,22 @@ Result follow(int fd,int index) {
   Guest guest(invitation,Build);
   Replica view;
   Interpolation remote;
-  int confirmed = -1;
+  Prediction prediction;
+  uint32_t epoch = 0, sent = 0, confirmed = 0;
+  const modkit::EntityId id{uint64_t(index+1)};
+  int effects = 0;
   int sampleChanges = 0;
   Jivat::Network::Pose previous{};
   Result result;
   const char* shots = std::getenv("ISLAND_SHOTS_DIR");
   std::unique_ptr<IslandNetworkView> display;
+  std::unique_ptr<Headless> headless;
+  if(shots && *shots)
+    display = std::make_unique<IslandNetworkView>(index,shots);
+  else
+    headless = std::make_unique<Headless>();
+  auto& world = display ? display->simulation() : headless->world;
+  island::Hero hero(world.physics(),world.start().feet,world.start().yaw);
   Jivat::Network::Pose first{};
   for(int frame=Start[index];frame<Steps;++frame) {
     require(readTest<int>(fd)==frame,"Clock barrier mismatch");
@@ -73,18 +106,22 @@ Result follow(int fd,int index) {
     if(admission==Admission::Accepted) {
       Packet packet;
       while(guest.receive(packet)) {
-        // The fixture appends server tick and last processed input + 1.
-        // Consume them only if the matching snapshot was accepted.
-        require(packet.size>=4,"Missing Island snapshot trailer");
-        packet.size -= 4;
-        const auto* trailer = packet.bytes.data()+packet.size;
-        const auto tick = uint32_t(trailer[0]+256*trailer[1]);
-        const int processed = trailer[2]+256*trailer[3]-1;
+        island_test::Owner owner{};
+        require(island_test::extract(packet,owner),"Invalid owner state");
         if(!view.apply(packet))
           continue;
-        require(processed>=confirmed && processed<frame && tick<=uint32_t(frame),
-                "Invalid input confirmation");
-        confirmed = processed;
+        require(owner.tick<=uint32_t(frame) && owner.epoch>=epoch,"Invalid server clock");
+        if(epoch!=owner.epoch) {
+          require(owner.ack==0 && prediction.reset(owner.epoch,id,owner.tick,0,hero,owner.state),
+                  "Missing authoritative baseline");
+          epoch = owner.epoch;
+          sent = 0;
+          }
+        else {
+          require(prediction.reconcile(epoch,id,owner.tick,owner.ack,hero,owner.state),
+                  "Invalid input confirmation");
+          }
+        confirmed = owner.ack;
         if(result.joined<0) {
           const auto initial = view.poses();
           require(initial.size()==size_t(index+1) && initial[0].id.raw==1 &&
@@ -94,7 +131,7 @@ Result follow(int fd,int index) {
         for(auto& pose:view.poses()) {
           if(pose.id.raw!=uint64_t(2-index))
             continue;
-          require(remote.push(frame>ResetAt ? 2u : 1u,tick,pose),"Remote timeline rejected update");
+          require(remote.push(2*epoch+uint32_t(frame>ResetAt),owner.tick,pose),"Remote timeline rejected update");
           if(!first.id)
             first = pose;
           if(frame>ResetAt && result.recovered<0)
@@ -104,7 +141,7 @@ Result follow(int fd,int index) {
           result.last = pose;
           }
         }
-      // Probe a delayed presentation clock independently of raw M5b capture.
+      // Both headless and rendered guests sample the same presentation clock.
       if(const auto pose=remote.sample(frame-6.); pose && pose->id==result.last.id) {
         if(previous.id && *pose!=previous)
           ++sampleChanges;
@@ -114,25 +151,42 @@ Result follow(int fd,int index) {
         require(view.acknowledgement()!=0,"No baseline to invalidate");
         view.reset();
         }
-      // Fixed test input and acknowledgement. Identity is implicit in the slot.
-      Packet input;
-      input.size = 7;
-      for(unsigned j=0;j<4;++j)
-        input.bytes[j] = uint8_t(view.acknowledgement()>>(8*j));
-      const bool pause = index==0 ? (frame>=120 && frame<174) : (frame>=195 && frame<249);
-      input.bytes[4] = frame<StopAt && !pause ? 1 : 0;
-      input.bytes[5] = uint8_t(frame);
-      input.bytes[6] = uint8_t(frame>>8);
-      require(guest.send(input) && guest.queuedBytes()==input.size,"Guest input queue");
+      if(epoch!=0) {
+        const int jumpAt = index==0 ? 108 : 165;
+        PlayerCommand command;
+        command.forward = frame>=StopAt ? 0.f : (frame>=150 && frame<189 ? -1.f : 1.f);
+        command.jump = frame==jumpAt;
+        const auto dt = uint64_t((frame+1)*1000/60-frame*1000/60);
+        require(prediction.record(++sent,command,dt),"Missing prediction history");
+        hero.tick(command,dt);
+        if(command.jump)
+          ++effects; // Only the live input emits an effect.
+        result.local = poseOf(id,hero);
+        Packet input;
+        input.size = 10;
+        for(unsigned j=0;j<4;++j)
+          input.bytes[j] = uint8_t(view.acknowledgement()>>(8*j));
+        input.bytes[4] = uint8_t(command.forward+1);
+        input.bytes[5] = uint8_t(frame);
+        input.bytes[6] = uint8_t(frame>>8);
+        input.bytes[7] = uint8_t(epoch);
+        input.bytes[8] = uint8_t(sent);
+        // Repeat a single edge until the server can see it despite packet loss.
+        input.bytes[9] = uint8_t(frame>=jumpAt && frame<jumpAt+12);
+        require(guest.send(input) && guest.queuedBytes()==input.size,"Guest input queue");
+        }
       }
-    if(shots && *shots && frame>=90 && frame%3==0) {
-      if(!display)
-        display = std::make_unique<IslandNetworkView>(index,shots);
-      display->draw(view.poses(),frame);
+    if(display && frame>=90 && frame%3==0) {
+      Jivat::Network::Pose rendered[2]{};
+      rendered[index] = result.local;
+      rendered[1-index] = previous;
+      display->draw(rendered,frame);
       }
     writeTest(fd,frame);
     }
-  require(confirmed>=StopAt && sampleChanges>30 && remote.sample(Steps)==result.last,
+  require(effects==1 && hero.state().jumpCount==1 && epoch==2 && confirmed>uint32_t(StopAt-WarpAt),
+          "Lost teleport, stop or single jump");
+  require(sampleChanges>30 && remote.sample(Steps)==result.last,
           "Missing stop confirmation or final remote sample");
   require(result.joined>=0 && result.recovered>0 && result.updates>30,"Missing remote movement or recovery");
   require(std::hypot(result.last.x-first.x,result.last.z-first.z)>150,"Remote hero did not travel");
@@ -184,6 +238,11 @@ void checkPrediction(island::World& world) {
   for(int i=0;i<60;++i)
     hero.tick({},17);
   const auto initial = hero.state();
+  Packet packet;
+  island_test::Owner owner{};
+  require(!island_test::extract(packet,owner),"Truncated owner snapshot");
+  packet.size = uint16_t(packet.bytes.size());
+  require(!island_test::append(packet,{1,0,0,initial}),"Accepted owner snapshot overflow");
   require(initial.grounded,"Prediction start is airborne");
   const modkit::EntityId id{1};
   Prediction stream;
@@ -228,15 +287,10 @@ void run() {
   Child child[2];
   child[0].launch(0);
   child[1].launch(1);
-  const island::DataDir data{ISLAND_DATA_DIR};
-  island::useIslandFolders(data);
-  island::Arguments args(data.root);
-  Resources resources;
-  island::Options options(data.root);
-  island::Services services;
-  island::World world(data);
+  Headless server;
+  auto& world = server.world;
   require(Resources::selectedBaseFingerprint().empty(),"Unexpected RPG base");
-  services.physics = &world.physics();
+  island_test::checkMovement(world);
   checkPrediction(world);
   const auto& start = world.start();
   const float angle = start.yaw*3.14159265f/180.f;
@@ -255,6 +309,8 @@ void run() {
   Publisher publisher[2];
   PlayerCommand commands[2]{};
   uint16_t peak[2]{};
+  uint32_t processed[2]{};
+  bool jumped[2]{};
   int lastInput[2] = {-1,-1};
   enum Phase { Waiting, HasBase, RequestedFull, Recovered };
   Phase phase[2]{};
@@ -269,6 +325,16 @@ void run() {
       writeTest(child[i].fd,frame);
       require(readTest<int>(child[i].fd)==frame,"Guest tick failed");
       }
+    const uint32_t epoch = frame<WarpAt ? 1u : 2u;
+    if(frame==WarpAt) {
+      for(int i=0;i<2;++i) {
+        const float tx = (i==0 ? start.feet.x : x)+220.f*std::cos(angle);
+        const float tz = (i==0 ? start.feet.z : z)+220.f*std::sin(angle);
+        heroes[i].teleport({tx,world.land(tx,tz)+5,tz},start.yaw);
+        processed[i] = 0;
+        commands[i] = {};
+        }
+      }
     host.tick(double(frame)/60);
     bool active[2]{};
     for(int slot=0;slot<2;++slot) {
@@ -277,13 +343,22 @@ void run() {
       const int i = int(host.participant(slot))-10;
       require(i==0 || i==1,"Unknown participant");
       active[i] = true;
+      commands[i].jump = false;
       Packet p;
       while(host.receive(slot,p)) {
-        require(p.size==7 && p.bytes[4]<=1,"Invalid input");
+        require(p.size==10 && p.bytes[4]<=2 && p.bytes[9]<=1,"Invalid input");
+        if(p.bytes[7]!=epoch)
+          continue;
         const int sent = p.bytes[5]+256*p.bytes[6];
         if(sent<=lastInput[i])
           continue;
         lastInput[i] = sent;
+        require(p.bytes[8]>processed[i],"Non-monotonic input");
+        processed[i] = p.bytes[8];
+        if(p.bytes[9] && !jumped[i]) {
+          commands[i].jump = true;
+          jumped[i] = true;
+          }
         uint32_t ack = 0;
         for(unsigned j=0;j<4;++j)
           ack |= uint32_t(p.bytes[j])<<(8*j);
@@ -294,7 +369,7 @@ void run() {
         if(ack!=0 && phase[i]==RequestedFull)
           phase[i] = Recovered;
         publisher[i].acknowledge(ack);
-        commands[i].forward = float(p.bytes[4]);
+        commands[i].forward = float(p.bytes[4])-1.f;
         }
       }
     const auto dt = uint64_t((frame+1)*1000/60-frame*1000/60);
@@ -313,11 +388,8 @@ void run() {
         continue;
       const int i = int(host.participant(slot))-10;
       auto packet = publisher[i].snapshot({visible,count},poses[i],5000);
-      require(size_t(packet.size)+4<=packet.bytes.size(),"Island snapshot overflow");
-      packet.bytes[packet.size++] = uint8_t(frame);
-      packet.bytes[packet.size++] = uint8_t(frame>>8);
-      packet.bytes[packet.size++] = uint8_t(lastInput[i]+1);
-      packet.bytes[packet.size++] = uint8_t((lastInput[i]+1)>>8);
+      require(island_test::append(packet,{epoch,uint32_t(frame),processed[i],heroes[i].state()}),
+              "Island owner snapshot rejected");
       require(host.send(slot,packet),"Snapshot queue rejected pose");
       peak[i] = std::max(peak[i],host.queuedBytes(slot));
       }
@@ -326,6 +398,7 @@ void run() {
     const auto result = readTest<Result>(child[i].fd);
     auto& link = relay[i];
     require(phase[i]==Recovered,"Host never observed the resynchronization round trip");
+    require(result.local==poses[i] && heroes[i].state().jumpCount==1,"Owner did not converge");
     require(result.last==poses[1-i],"Remote pose did not converge");
     require(link.lost && link.duplicated && link.reordered,"Missing UDP impairment");
     std::printf("guest=%d join_ticks=%d recovery_ticks=%d updates=%d queued_bytes=%u "
