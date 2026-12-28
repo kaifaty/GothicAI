@@ -22,7 +22,7 @@ Step 1 [tracing](README.md#steps). Code - two tasks from [draft 1b](step-1b.md):
 ## Measurement method
 
 - Ryzen, RTX 3080, Vulkan,  `perf.sh` build with profiler, `main` `9b983390f`.
--  2560×1440, `OPENGOTHIC_GPU_PASSES=1`, five test bench seats in 4 perspective.
+-  2560×1440, `JIVAT_GPU_PASSES=1`, five test bench seats in 4 perspective.
 - The options went through one: `-rt 0`, `-rt 1`, `-rt 0`, `-rt 1`. So the drift of the machine falls on both. In the table, two numbers through "/" - the first and second circle.
 
 Storage records, `/mnt/shared/gothic-ai/perf-stand/runs/`:

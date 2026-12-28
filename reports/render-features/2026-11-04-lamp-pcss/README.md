@@ -42,7 +42,7 @@ The traps that follow from this:
 
 ## Frozen first
 
-Before changing the filter, spread its price on Mac, interior and night harbor, at intervals of encoders (`OPENGOTHIC_GPU_PASSES=1`), two runs per option mixed:
+Before changing the filter, spread its price on Mac, interior and night harbor, at intervals of encoders (`JIVAT_GPU_PASSES=1`), two runs per option mixed:
 - **three-way:** current PCSS; "hard" shadow (one sample of `textureGather` in the center); `-vsm 0`. The price of the filter is the difference between the first and second;
 - **counter** (measuring-switch vicariously):
   - the proportion of lamp pixels that come out after 4 samples;

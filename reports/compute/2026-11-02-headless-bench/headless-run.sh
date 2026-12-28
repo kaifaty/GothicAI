@@ -18,8 +18,8 @@ worldSounds=1
 INI
 cd "$out/run"
 started=$(date +%s.%N)
-env OPENGOTHIC_NPC_SIM_TIER="$tier" OPENGOTHIC_BENCH="$task/inputs/${SCENARIO:-npc-day-parity}.bench" OPENGOTHIC_BENCH_OUT="$out" "$@" \
-  /usr/bin/time -v "$task/build/opengothic/gothic-body-runner" -g "$GOTHIC_DIR" -g2 -devmode -nointro \
+env JIVAT_NPC_SIM_TIER="$tier" JIVAT_BENCH="$task/inputs/${SCENARIO:-npc-day-parity}.bench" JIVAT_BENCH_OUT="$out" "$@" \
+  /usr/bin/time -v "$task/build/jivat/gothic-body-runner" -g "$GOTHIC_DIR" -g2 -devmode -nointro \
   --game-parity --world NEWWORLD.ZEN --scenario "$task/inputs/${SCENARIO:-npc-day-parity}.bench" --output "$out" --mode lockstep \
   >"$out/game.log" 2>&1
 rc=$?

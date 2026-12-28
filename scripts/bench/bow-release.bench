@@ -5,7 +5,7 @@
 # 60 fps, all of them at 60 fps are 0.25 of the speed. Columns bd_back (cm the drawing hand is from where
 # it let go), bd_kick (cm the bow hand is thrown back), bd_turn (degrees the bow turns in the hand) beside
 # hd_hand, bd_bowmiss, bd_overgrip, rh_*; the log's "arrow shot ... draw" is f.
-# `bowrelease off` (OPENGOTHIC_BOWRELEASE=0): as before (the hand 4 cm back and to the face again)
+# `bowrelease off` (JIVAT_BOWRELEASE=0): as before (the hand 4 cm back and to the face again)
 cheat god
 set time 12 0
 view clean

@@ -66,7 +66,7 @@ Ryzen (Vulkan, RTX 3080) — control: we expect zero on it.
 
 ## How it works now (by code)
 
-- GLSL → SPIR-V when assembled: `glslangValidator -V` in [`OpenGothic/shader/CMakeLists.txt`](../../../OpenGothic/shader/CMakeLists.txt), about 224 variants via `#define`, bytecode sewn into binary ([`link_shaders.cmake`](../../../OpenGothic/shader/link_shaders.cmake)).
+- GLSL → SPIR-V when assembled: `glslangValidator -V` in [`Jivat/shader/CMakeLists.txt`](../../../Jivat/shader/CMakeLists.txt), about 224 variants via `#define`, bytecode sewn into binary ([`link_shaders.cmake`](../../../Jivat/shader/link_shaders.cmake)).
 - **No SPIR-V optimizer:** glslang it does not cause it, `spirv-opt` in the assembly is not worth it.
 - **`-g` stand-in both branch**  Debug/Release conditions: debugging information is also available.
 - Mac: SPIRV-Cross translates SPIR-V to MSL at startup (`gapi/metal/mtshader.cpp`), `newLibrary` with `MTL::CompileOptions` by default (fast math enabled), MSL ≤ 3.1. Translation cached on disk ([cache MSL](../2026-11-03-streaming-optimisation/msl-cache.md)).
@@ -83,11 +83,11 @@ Ryzen (Vulkan, RTX 3080) — control: we expect zero on it.
 
 ## Where we got frame time on Mac
 
-From [ VSM measurements Mac](../../render-features/2026-11-05-vsm-mac-hard/README.md): `GPU mean` 20–28 ms per frame but lighting - only 1,2–3,5 ms, VSM — 3,8–5,4, cascades — 3–4. More than half of the frame is not taken apart by the aisles. The first thing is to have a complete breakdown of the encoders (`OPENGOTHIC_GPU_PASSES=1`) and **limiter** of each pass from the GPU (`xctrace`,  `Metal GPU Counters` tool: ALU, F16/F32, texture sampling, employment). Candidates for fp16 will only be passes that are restricted to ALU or employment.
+From [ VSM measurements Mac](../../render-features/2026-11-05-vsm-mac-hard/README.md): `GPU mean` 20–28 ms per frame but lighting - only 1,2–3,5 ms, VSM — 3,8–5,4, cascades — 3–4. More than half of the frame is not taken apart by the aisles. The first thing is to have a complete breakdown of the encoders (`JIVAT_GPU_PASSES=1`) and **limiter** of each pass from the GPU (`xctrace`,  `Metal GPU Counters` tool: ALU, F16/F32, texture sampling, employment). Candidates for fp16 will only be passes that are restricted to ALU or employment.
 
 ## Procedure of experiments
 
-1. **Base.** Quiet Mac (no other people's play LA1 ≲ 8), `scripts/perf.sh` with `OPENGOTHIC_GPU_PASSES=1` on `market`, `forest`, `interior`; one record of GPU meters on the market. The result is the table of passes: time and limiter.
+1. **Base.** Quiet Mac (no other people's play LA1 ≲ 8), `scripts/perf.sh` with `JIVAT_GPU_PASSES=1` on `market`, `forest`, `interior`; one record of GPU meters on the market. The result is the table of passes: time and limiter.
 2. **`spirv-opt -O`, without `-g`.** One flag in CMake. Convergence of `streaming-shots` (`deterministic on`) frames with main,  `perf.sh` A B B A in the same places.
 3. **fp16  2–3 aisles**, step-by-step 1. Each pass is a separate measurement, option behind the macro, on Vulkan the former `float`.
 
@@ -100,7 +100,7 @@ From [ VSM measurements Mac](../../render-features/2026-11-05-vsm-mac-hard/READM
 ## Plan and log
 
 - 2026-11-05 — note; Mac is busy playing other people's games and Blender (LA1 ≈ 150), the measurements are waiting for a quiet Mac.
-- 2026-11-07 —  `OPENGOTHIC_SHADER_OPT` switch (empty, `strip`, `O`) in `shader/CMakeLists.txt`, default build former.  406 size of SPIR-V modules and game binary:
+- 2026-11-07 —  `JIVAT_SHADER_OPT` switch (empty, `strip`, `O`) in `shader/CMakeLists.txt`, default build former.  406 size of SPIR-V modules and game binary:
 
   | Variant | SPIR-V, byte | Binary, byte |
   |---|---:|---:|
@@ -109,5 +109,5 @@ From [ VSM measurements Mac](../../render-features/2026-11-05-vsm-mac-hard/READM
   | `-O --strip-debug` | 5 243 492 | 32 828 024 |
 
   A separate `-O` without debugging information leaves 23,1 MB: almost the entire volume is debugging information, not code.  `-O` removes 21 percent of the code. All modules pass `spirv-val`.
-- 2026-11-07 — A/B quiet Mac: `none`, `strip`, `O`,  `dead`, then `active` (reflection correction). The win was not in the aisles, but in the score of the frame as a whole: the first check of the frames showed that nothing was missing, the second - that it is enough to remove unused bindings.  Ryzen Vulkan SDK does not have `spirv-opt`, and this is another reason for editing in reflection, not for the build step. The `OPENGOTHIC_SHADER_OPT` switch was only for experiments and did not enter PR: the assembly of shaders is the same.
+- 2026-11-07 — A/B quiet Mac: `none`, `strip`, `O`,  `dead`, then `active` (reflection correction). The win was not in the aisles, but in the score of the frame as a whole: the first check of the frames showed that nothing was missing, the second - that it is enough to remove unused bindings.  Ryzen Vulkan SDK does not have `spirv-opt`, and this is another reason for editing in reflection, not for the build step. The `JIVAT_SHADER_OPT` switch was only for experiments and did not enter PR: the assembly of shaders is the same.
 - 2026-11-07 —  GPU meters on the market (`Metal System Trace` + `Metal GPU Counters`, 6 s: longer exports go into gigabytes).  SSAO and TAA Packaging in `half`: A/B, frames, clips. Subtraction of passes knocked down someone else's load (LA ≈ 265), its numbers are not used.

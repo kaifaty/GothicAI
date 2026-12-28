@@ -6,7 +6,7 @@ Stage 2 [schedule](../../../docs/graphics-plan.md). Research, Reference and Meth
 
 Cash is made and works, the picture matches the picture without cache. But there is no win in the frame on any machine, and on Ryzen the frame became slower. So it didn't enter `main`: [PR #861](https://github.com/kaifaty/GothicAI/pull/861) is closed, the code remains in the branch `codex/vsm-cache`.
 
-- **The premise of the study was not confirmed.** "≈5 + 5 " march 2and they were an artifact of subtraction `OPENGOTHIC_GPU_SKIP`: without the shadows of the lamps comes out earlier and PCSSAnd it was a great way to get rid of the pages. At intervals of encoders, the passages of VSM pages in the interior are ≈1,7 ms and without cache section (Price on the price "of the interior Mac"). The main price of VSM on Mac — PCSS lamps: ≈7,6 ms in the interior.
+- **The premise of the study was not confirmed.** "≈5 + 5 " march 2and they were an artifact of subtraction `JIVAT_GPU_SKIP`: without the shadows of the lamps comes out earlier and PCSSAnd it was a great way to get rid of the pages. At intervals of encoders, the passages of VSM pages in the interior are ≈1,7 ms and without cache section (Price on the price "of the interior Mac"). The main price of VSM on Mac — PCSS lamps: ≈7,6 ms in the interior.
 - **On Mac** cache and no frame are the same within the noise of runs.
 - **On Ryzen** (RTX 3080, Vulkan, `perf.sh harbour-night interior market`, 2560×1440, `-vsm 1`, one run) cache more expensive per ≈1,6 ms in all places and in all types. Frame time, Ms, mean / p95:
 
@@ -44,8 +44,8 @@ Why did this happen and what to fix if you go back to the [parsing](why-slower.m
 
   A lamp shifted more than 0,02 cm, or with a change of `shadowRange`, sheds all its faces.
 - **Selection.** The list of pages includes only the edges that are drawn in this frame.  `VSM-visibility` selects clusters only for them. For facets collected on top of the copy, only mobile clusters.
-- **Disable switch.** `[INTERNAL] vsmCache` (by default 1); and `OPENGOTHIC_VSM_CACHE=0|1`; paramount ini. In the magazine, a line `render: vsm = 1, vsmCache = 1, rtsm = 0`. With 0 cache, the faces are laid out and drawn in the old way, the atlas is cleaned entirely.
-- **Counters** `OPENGOTHIC_VSM_STATS=1`, time 5 s Line: `vsm cache: faces cached = …, composed = …, drawn = …; pages cached = …, composed = …, drawn = …; static from cache = …%, whole from cache = …%; no place = …; lamps cached = …, moved = …; caster spheres = … (static …, moved …)`.
+- **Disable switch.** `[INTERNAL] vsmCache` (by default 1); and `JIVAT_VSM_CACHE=0|1`; paramount ini. In the magazine, a line `render: vsm = 1, vsmCache = 1, rtsm = 0`. With 0 cache, the faces are laid out and drawn in the old way, the atlas is cleaned entirely.
+- **Counters** `JIVAT_VSM_STATS=1`, time 5 s Line: `vsm cache: faces cached = …, composed = …, drawn = …; pages cached = …, composed = …, drawn = …; static from cache = …%, whole from cache = …%; no place = …; lamps cached = …, moved = …; caster spheres = … (static …, moved …)`.
   - `cached` — cache-on;
   - `composed` — static cache, moving drawn over top;
   - `drawn` — facet drawn whole.
@@ -117,7 +117,7 @@ Folders: `.bench/perf-20261104T073025Z-35631` (0 cache) and `.bench/perf-2026110
 
 Noise is great: repeated runs of the interior with 0 cache gave 53,4, 55,5 and 58,2 ms (`.bench/skip-results.txt`).
 
-** VSM passes in the interior** — encoder interval Metal (`OPENGOTHIC_GPU_PASSES=1`). `VSM-visibility` glued into one compute encoder with page markup and fog, so its price is the difference between this encoder with and without `OPENGOTHIC_GPU_SKIP=VSM-visibility`. Ms. on frame:
+** VSM passes in the interior** — encoder interval Metal (`JIVAT_GPU_PASSES=1`). `VSM-visibility` glued into one compute encoder with page markup and fog, so its price is the difference between this encoder with and without `JIVAT_GPU_SKIP=VSM-visibility`. Ms. on frame:
 
 | Passage | Cash 0 | Cash 1 |
 |---|---:|---:|
@@ -128,7 +128,7 @@ Noise is great: repeated runs of the interior with 0 cache gave 53,4, 55,5 and 5
 | `VSM-cache-store` | — | 0,005 |
 | **sum** | **1,72** | **1,79** |
 
-Purpose "Amount below 3 "Ms" is done, but without cache5 + 5 " march 2a - subtraction artifact `OPENGOTHIC_GPU_SKIP`. Without painted faces PCSS lamps in `light.frag` comes out on first check, and lighting pass is cheaper. Subtraction attributed this cheapening to the passages VSM.
+Purpose "Amount below 3 "Ms" is done, but without cache5 + 5 " march 2a - subtraction artifact `JIVAT_GPU_SKIP`. Without painted faces PCSS lamps in `light.frag` comes out on first check, and lighting pass is cheaper. Subtraction attributed this cheapening to the passages VSM.
 
 You can see it now:
 - with 0 cache, the `VSM-visibility,VSM-rendering` subtraction gave 15,3 ms, and the encoders themselves gave 1,7 ms;
@@ -147,7 +147,7 @@ On TBDR Apple, the boot pass (`Preserve`) reads and writes the entire atlas.
 | Run | Cash 0 | Cash 1 |
 |---|---:|---:|
 | `PERF_REPEAT=2` | 43,4 / 56,0 | 46,8 / 61,7 |
-| `PERF_REPEAT=2`, `OPENGOTHIC_GPU_PASSES=1` | 45,8 / 68,1 | 37,4 / 44,6 |
+| `PERF_REPEAT=2`, `JIVAT_GPU_PASSES=1` | 45,8 / 68,1 | 37,4 / 44,6 |
 
 - All runs without cache: 38,6, 43,4 and 45,8 ms; cache: 37,4, 43,7, 44,6 and 46,8 ms. The spread of one option - up to 8 ms.
 -  VSM encoders in the harbor with cache are cheaper `VSM-rendering` 1,26–1,28 + `VSM-rendering-movable` 0,67–0,68 ms vs 2,33–2,92 ms without cache.
@@ -188,7 +188,7 @@ Average absolute difference of still pictures, 0.255:
 
 ## Test
 
-`gothic-vsm-cache-test` (`OpenGothic/tests/vsm_cache_test.cpp`) without GPU and without game data. It includes `shader/virtual_shadow/vsm_cache.glsl` as C++ – the same logic that goes into shaders is tested:
+`gothic-vsm-cache-test` (`Jivat/tests/vsm_cache_test.cpp`) without GPU and without game data. It includes `shader/virtual_shadow/vsm_cache.glsl` as C++ – the same logic that goes into shaders is tested:
 - **Decision on the boundary:** it's cached, it's drawn whole, it's assembled over the copy, it's waiting, it's deleted. The label is "obsolete" – at the waiting edge through which the mobile.
 - **Hysteresis size**, including rattles 2↔4.
 - **Places:** all 2 048 places are different and lie in the lines of lamps, block is the square of pages. 4×4 they fill the cells, the small cells divide the cells.

@@ -1,7 +1,7 @@
 # City set 1: original render-feature city camera, plus four authored city sites.
 # city: reports/render-features/2026-10-18/tools/rf.bench, unchanged through its night shot.
 # market MARKT and house NW_CITY_MERCHANT_HUT_02_IN_02: evals/npc-decisions/day_people.json.
-# harbour/upper anchors: OpenGothic/common/navbench.cpp's authored region anchors.
+# harbour/upper anchors: Jivat/common/navbench.cpp's authored region anchors.
 # Each site has the render survey's 6 s settle + 20 s ordinary-frame FPS window.
 cheat god
 set time 12 0

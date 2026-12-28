@@ -2,7 +2,7 @@
 """GPU clock journal of the perf stand: `perf_gpu_log.py OUT.csv` samples nvidia-smi once a second.
 
 Each row carries time.monotonic_ns(), the CLOCK_MONOTONIC of the frame profile's begin_ns
-(steady_clock in OpenGothic/common/frameprofile.cpp), so rows line up with frames.
+(steady_clock in Jivat/common/frameprofile.cpp), so rows line up with frames.
 SIGTERM stops nvidia-smi and exits 0; nvidia-smi ending on its own passes on its exit code.
 See docs/performance.md.
 """

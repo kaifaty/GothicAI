@@ -25,16 +25,16 @@ for tag in "$@"; do
   out="$OUT/runs/$HOST-$content_set-$world-$mode"
   [[ ! -e "$out" ]] || { echo "output already exists: $out; choose a fresh OUT" >&2; exit 2; }
   mkdir -p "$out"
-  envs=("BENCH_HOST=$HOST" "TIMEOUT=${TIMEOUT:-400}" OPENGOTHIC_LOADPROBE=1 OPENGOTHIC_LOADPROBE_SERIAL=0)
+  envs=("BENCH_HOST=$HOST" "TIMEOUT=${TIMEOUT:-400}" JIVAT_LOADPROBE=1 JIVAT_LOADPROBE_SERIAL=0)
   [[ "$HOST" != ryzen ]] || envs+=(RYZEN_BENCH_CLASS=quiet "RYZEN_LOCK_WAIT=${RYZEN_LOCK_WAIT:-3600}")
   if [[ "$content_set" == orig ]]; then
-    envs+=(OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES=)
+    envs+=(JIVAT_CONTENT= JIVAT_TEXTURES=)
   else
-    envs+=("OPENGOTHIC_CONTENT=${OPENGOTHIC_CONTENT-$HOME/.local/share/gothic-ai/content}")
+    envs+=("JIVAT_CONTENT=${JIVAT_CONTENT-$HOME/.local/share/gothic-ai/content}")
   fi
   scenario=loadprobe-idle
   case "$mode" in
-    serial) envs+=(OPENGOTHIC_LOADPROBE_SERIAL=1) ;;
+    serial) envs+=(JIVAT_LOADPROBE_SERIAL=1) ;;
     chain) scenario=loadprobe-chain ;;
   esac
   if [[ "$HOST" == local ]]; then

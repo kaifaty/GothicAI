@@ -114,8 +114,8 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
             "path": str(directory.resolve()), "fingerprint": fingerprint,
         },
     }))
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(cache))
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(directory) if explicit else "")
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(cache))
+    monkeypatch.setenv("JIVAT_BASE", str(directory) if explicit else "")
     return game, directory, pointer
 
 
@@ -129,7 +129,7 @@ def test_base_helper_matches_server_contract():
 
 
 def test_launcher_profiles_match_the_native_converter():
-    header = Path(__file__).resolve().parents[3] / "OpenGothic/common/stocklanguage.h"
+    header = Path(__file__).resolve().parents[3] / "Jivat/common/stocklanguage.h"
     source = header.read_text()
     registered = re.search(r"\bprofiles\[\]\s*=\s*\{([^}]*)\}", source)
     assert registered
@@ -193,8 +193,8 @@ def _stock_installation(game, monkeypatch, edition="gothic2-notr-ru"):
 
 
 def test_installation_without_base_promises_first_launch_import(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENGOTHIC_BASE", "")
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE", "")
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     game = _stock_installation(tmp_path / "game", monkeypatch)
     items = checks.game_folder(game)
     assert all(item.ok for item in items)
@@ -212,8 +212,8 @@ def test_installation_without_base_promises_first_launch_import(tmp_path, monkey
 
 
 def test_first_polish_install_can_prepare_before_media_is_verified(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENGOTHIC_BASE", "")
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE", "")
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     game = _stock_installation(tmp_path / "game", monkeypatch, "gothic2-notr-pl")
     items = checks.game_folder(game)
     assert items[-1].id == "polish" and items[-1].ok is None

@@ -67,10 +67,10 @@ def round_environment(task):
     settings = Path.home() / "gothic-ai/game-settings"
     if not all((settings / "system" / name).is_file() for name in ("Gothic.ini", "SystemPack.ini")):
         raise ValueError(f"Prepared round-one game settings are missing: {settings}")
-    return dict(GOTHIC_DIR=str(settings), OPENGOTHIC_BASE=str(base),
-        OPENGOTHIC_BASE_FINGERPRINT=ROUND_BASE_FINGERPRINT,
-        OPENGOTHIC_VIDEOS_FINGERPRINT=ROUND_VIDEOS_FINGERPRINT,
-        OPENGOTHIC_BASE_CACHE=str(task / "base-cache"), OPENGOTHIC_BASE_STORE=str(task / "base-store"))
+    return dict(GOTHIC_DIR=str(settings), JIVAT_BASE=str(base),
+        JIVAT_BASE_FINGERPRINT=ROUND_BASE_FINGERPRINT,
+        JIVAT_VIDEOS_FINGERPRINT=ROUND_VIDEOS_FINGERPRINT,
+        JIVAT_BASE_CACHE=str(task / "base-cache"), JIVAT_BASE_STORE=str(task / "base-store"))
 
 
 def emit(event, **values):
@@ -207,7 +207,7 @@ def parity(task):
     output = ARCHIVE / "round1/run/parity"
     run_command([python(task), "-X", "faulthandler", "-B", "-I", scripts(task) / "check_nav_policy.py", "--weights", weights(task, "r1"),
         "--source", entry["directory"], "--output", output, "--steps", "1000", "--torch"])
-    contract = task / "build/opengothic/gothic-navpolicy-contract"
+    contract = task / "build/jivat/gothic-navpolicy-contract"
     run_command([contract, weights(task, "r1"), output / "parity.bin.gz"])
     run_command([contract, "--memory", weights(task, "r1")])
     emit("dagger4_recorded_parity_complete", steps=1000, source=str(entry["directory"]), memory_version=4)
@@ -217,7 +217,7 @@ def screen_command(task):
     output = ARCHIVE / "round1/screen"
     command = [python(task), "-X", "faulthandler", "-B", "-I", scripts(task) / "nav_rl.py", "drive",
         "--eval-screen", task / f"source/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl",
-        "--runner", task / "build/opengothic/gothic-body-runner", "--assets", os.environ["GOTHIC_DIR"],
+        "--runner", task / "build/jivat/gothic-body-runner", "--assets", os.environ["GOTHIC_DIR"],
         "--save", task / "input/save.sav", "--cache", task / "validation-cache",
         "--links", task / "input/accepted-links.txt", "--jump-links", task / "input/jump-links.txt",
         "--roads", task / "input/places.json", "--weights", weights(task, "r1"), "--output", output,
@@ -429,7 +429,7 @@ def validation_command(task, phase):
             command += ["--indices", "0", "--safety-fixtures", task / "input/fixtures.json", "--fence-control"]
         if family == "jump":
             command += ["--jump-links", task / "input/jump-links.txt"]
-    command += ["--runner", task / "build/opengothic/gothic-body-runner", "--assets", os.environ["GOTHIC_DIR"],
+    command += ["--runner", task / "build/jivat/gothic-body-runner", "--assets", os.environ["GOTHIC_DIR"],
         "--save", task / "input/save.sav", "--cache", task / "validation-cache",
         "--links", task / "input/accepted-links.txt", "--roads", task / "input/places.json",
         "--weights", weights(task, phase["model"]), "--output", output, "--physics", "cv", "--parallel", "18",
@@ -787,14 +787,14 @@ def main():
     if args.enqueue is not None:
         return enqueue(args.task, args.step, args.enqueue, queue)
     os.environ.update(round_environment(args.task))
-    emit("dagger4_round1_base", step=args.step, fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"],
-         path=os.environ["OPENGOTHIC_BASE"], assets=os.environ["GOTHIC_DIR"])
+    emit("dagger4_round1_base", step=args.step, fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"],
+         path=os.environ["JIVAT_BASE"], assets=os.environ["GOTHIC_DIR"])
     os.environ.update(UV_CACHE_DIR=str(Path.home() / ".cache/uv"), TMPDIR=str(args.task / "tmp"),
         OMP_NUM_THREADS="1" if phases()[args.step]["kind"] in ("validate", "screen") else "6",
-        OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENGOTHIC_BODY_TRACE="0",
+        OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", JIVAT_BODY_TRACE="0",
         PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
-    os.environ.pop("OPENGOTHIC_NAV_JOURNEY_MEMORY", None)
-    os.environ.pop("OPENGOTHIC_NAV_FAMILIAR_MAP", None)
+    os.environ.pop("JIVAT_NAV_JOURNEY_MEMORY", None)
+    os.environ.pop("JIVAT_NAV_FAMILIAR_MAP", None)
     os.chdir(args.task / "source")
     with queue.own_task(args.task):
         run(args.task, args.step, queue)

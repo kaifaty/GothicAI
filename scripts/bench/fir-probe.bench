@@ -1,6 +1,6 @@
 # The modern spruce A on a probe (reports/content/2026-11-trees/fir/README.md, «Модель»): five spruces of 14 to
 # 22 m along the north edge of the meadow east of the tavern, 5 to 8 m south of the original's firs, built by
-# scripts/content/fir_set.py probe; run with OPENGOTHIC_CONTENT=<that set>. Stills only, at noon, each in the calm
+# scripts/content/fir_set.py probe; run with JIVAT_CONTENT=<that set>. Stills only, at noon, each in the calm
 # after a gust. The noon sun stands in the west (-x), 57 degrees high: the cameras look north-east, the sun to
 # their left and a little behind.
 #   row    from the meadow's south-west corner, 6 m over spruce A's root: the five spruces and the firs behind;
@@ -12,7 +12,7 @@
 # The cameras stand by PROBE of the script: change both together. Elsewhere the meadow's views are taken: the
 # crowns of the original's trees at (42681, -352) and (41111, -2898) are 30 m wide, and from the south-east the
 # spruces stand against the sun.
-#   OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh fir-probe
+#   JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh fir-probe
 # @timeout 600
 seed 73013
 cheat god

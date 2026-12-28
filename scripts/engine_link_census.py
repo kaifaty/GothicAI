@@ -4,7 +4,7 @@
 Reads a CMake + Ninja build dir where `Gothic2Notr` is built. The object set is exactly what the
 build system links into the target: its explicit and implicit `.o` and `.a` inputs, and the
 objects of every archive built in the same tree (`ninja -t query`). Each object is mapped to its
-source (`ninja -t compdb`); a source in OpenGothic/ outside lib/ and the build dir is our code and
+source (`ninja -t compdb`); a source in Jivat/ outside lib/ and the build dir is our code and
 gets its layer from `engine_layers.layer_of`, anything else is a third-party library.
 
 A hole is an undefined symbol of a platform object that is defined only by our objects of
@@ -12,11 +12,11 @@ another layer: no platform object and no third-party object defines it. Weak def
 (inline functions, template instances) count as definitions. Symbols defined nowhere in the
 build are system ones; they are only counted.
 
-    python3 scripts/engine_link_census.py OpenGothic/build             # markdown report
-    python3 scripts/engine_link_census.py OpenGothic/build --check-standalone  # Linux Ninja graph of engine-game
-    python3 scripts/engine_link_census.py OpenGothic/build --json      # the same as JSON
-    python3 scripts/engine_link_census.py OpenGothic/build --check-native-game --json
-    python3 scripts/engine_link_census.py OpenGothic/build --check-native-v3 --target gothic-body-runner
+    python3 scripts/engine_link_census.py Jivat/build             # markdown report
+    python3 scripts/engine_link_census.py Jivat/build --check-standalone  # Linux Ninja graph of engine-game
+    python3 scripts/engine_link_census.py Jivat/build --json      # the same as JSON
+    python3 scripts/engine_link_census.py Jivat/build --check-native-game --json
+    python3 scripts/engine_link_census.py Jivat/build --check-native-v3 --target gothic-body-runner
 
 The native checks require the unstripped linked executable. The v2 check excludes the bytecode
 dispatcher and offline tooling. The v3 check also excludes the compatibility VM, program
@@ -184,7 +184,7 @@ def source_map(build: Path) -> dict[str, str]:
 
 
 def classify(source: str | None, engine: Path, build: Path) -> tuple[str, str | None]:
-    """(path relative to OpenGothic/, layer) for our code; (source, None) for a third-party one."""
+    """(path relative to Jivat/, layer) for our code; (source, None) for a third-party one."""
     if source is None:
         return "", None
     path = Path(source)
@@ -271,7 +271,7 @@ def demangle(names: list[str], cxxfilt: str) -> dict[str, str]:
 class Unit:
     object: str
     library: str
-    source: str        # path relative to OpenGothic/ for our code, absolute (or empty) otherwise
+    source: str        # path relative to Jivat/ for our code, absolute (or empty) otherwise
     layer: str | None  # None for third-party code
     symbols: Symbols
 
@@ -408,7 +408,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("build", type=Path, help="CMake + Ninja build dir with the target built")
     ap.add_argument("--target", default="Gothic2Notr")
-    ap.add_argument("--engine", type=Path, help="OpenGothic source dir (default: from CMakeCache.txt)")
+    ap.add_argument("--engine", type=Path, help="Jivat source dir (default: from CMakeCache.txt)")
     ap.add_argument("--nm", default="nm")
     ap.add_argument("--cxxfilt", default="c++filt")
     ap.add_argument("--format", choices=("elf", "macho"), default="macho" if sys.platform == "darwin" else "elf")

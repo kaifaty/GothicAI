@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end check: starts the AI server with a scenario, then a new game in OpenGothic.
+# End-to-end check: starts the AI server with a scenario, then a new game in Jivat.
 # LLM defaults to the scenario group selected in server/src/gothic_ai/scenarios/groups.py.
 # Unset TIMEOUT/SAVE take the scenario's RUN timeout and save (slot 1); explicit TIMEOUT, SAVE or empty SAVE= win.
 # LLM=off forbids model calls except explicit scenario givens (given/silent).
@@ -453,7 +453,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
-GAME_BIN="${GAME_BIN:-$ROOT/OpenGothic/build/opengothic/Gothic2Notr}"
+GAME_BIN="${GAME_BIN:-$ROOT/Jivat/build/jivat/Gothic2Notr}"
 LOG_DIR="${LOG_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/gothic-e2e.XXXXXX")}"
 source "$ROOT/scripts/e2e-services.sh"
 # Unset TIMEOUT and SAVE take the scenario's declared run settings (RUN), before the checks below.
@@ -746,7 +746,7 @@ if os.environ.get("GOTHIC_TTS_RECORD", "0") == "1":
 with path.open("w") as output:
     ini.write(output, space_around_delimiters=False)
 PY
-echo "e2e: [ENGINE] zMaxFps=$E2E_MAX_FPS (0 = uncapped); OPENGOTHIC_FPS_LOG=${OPENGOTHIC_FPS_LOG:-1}"
+echo "e2e: [ENGINE] zMaxFps=$E2E_MAX_FPS (0 = uncapped); JIVAT_FPS_LOG=${JIVAT_FPS_LOG:-1}"
 # FileUtil::nestedPath resolves game paths case-insensitively, on both hosts.
 SYSTEMPACK_INI="$(find "$GOTHIC_DIR" -maxdepth 2 -iname SystemPack.ini -path '*[sS][yY][sS][tT][eE][mM]/*' -print -quit)"
 if [[ -n "$SYSTEMPACK_INI" ]]; then
@@ -775,7 +775,7 @@ fi
 if [ "$(uname -s)" = Darwin ]; then
   until ! LC_ALL=C pgrep -f '^[^ ]*python[0-9.]* [^ ]*bin/pytest|^[^ ]*Gothic2Notr -g' >/dev/null; do sleep 5; done
 fi
-GAME_ENV=("GOTHIC_AI_URL=ws://127.0.0.1:$PORT" "OPENGOTHIC_FPS_LOG=${OPENGOTHIC_FPS_LOG:-1}")
+GAME_ENV=("GOTHIC_AI_URL=ws://127.0.0.1:$PORT" "JIVAT_FPS_LOG=${JIVAT_FPS_LOG:-1}")
 if [[ "$SCENARIO" == humiliate ]]; then
   # Reuse the bench's file wait and real PlayerControl input after the scene has ended.
   rm -f "$LOG_DIR/humiliate-move"
@@ -784,8 +784,8 @@ bodylive wait $LOG_DIR/humiliate-move 120000
 hold back 3500
 wait 120000
 EOF
-  GAME_ENV+=("OPENGOTHIC_BENCH=$LOG_DIR/humiliate-input.bench" "OPENGOTHIC_BENCH_OUT=$LOG_DIR"
-    "OPENGOTHIC_BENCH_REALTIME=1" "OPENGOTHIC_BENCH_KEEP=1")
+  GAME_ENV+=("JIVAT_BENCH=$LOG_DIR/humiliate-input.bench" "JIVAT_BENCH_OUT=$LOG_DIR"
+    "JIVAT_BENCH_REALTIME=1" "JIVAT_BENCH_KEEP=1")
 fi
 if [[ "$SCENARIO" == neural-soak || "$SCENARIO" == road_bandits ]]; then
   # These fixtures must keep the ordinary game clock.
@@ -801,12 +801,12 @@ if [[ "$SCENARIO" == neural-soak || "$SCENARIO" == road_bandits ]]; then
   # Ryzen publishes the runtime directory into its shared cache. Its CMake
   # flags remain in this task's build directory, outside that runtime copy.
   if [[ "${GQ_PROFILE:-}" == ryzen && -f "$ROOT/../build/CMakeCache.txt" ]] &&
-     grep -qx 'OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON' "$ROOT/../build/CMakeCache.txt"; then
+     grep -qx 'JIVAT_ENABLE_APP_CADENCE:BOOL=ON' "$ROOT/../build/CMakeCache.txt"; then
     SOAK_NORMAL_CLOCK=1
   fi
   for ((i = 0; i < 4; i++)); do
     if [[ -f "$SOAK_BUILD/CMakeCache.txt" ]]; then
-      if grep -qx 'OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON' "$SOAK_BUILD/CMakeCache.txt"; then
+      if grep -qx 'JIVAT_ENABLE_APP_CADENCE:BOOL=ON' "$SOAK_BUILD/CMakeCache.txt"; then
         SOAK_NORMAL_CLOCK=1
       fi
       break
@@ -814,9 +814,9 @@ if [[ "$SCENARIO" == neural-soak || "$SCENARIO" == road_bandits ]]; then
     SOAK_BUILD="$(dirname "$SOAK_BUILD")"
   done
   if [[ "$SOAK_NORMAL_CLOCK" == 1 ]]; then
-    GAME_ENV+=("OPENGOTHIC_BENCH=$ROOT/scripts/bench/${SCENARIO//_/-}-e2e.bench" "OPENGOTHIC_BENCH_OUT=$LOG_DIR"
-      "OPENGOTHIC_BENCH_REALTIME=1" "OPENGOTHIC_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1"
-      "TEMPEST_WINDOW_SIZE=640x360" "OPENGOTHIC_BENCH_ENCODER=-c:v libx264 -preset ultrafast -crf 30")
+    GAME_ENV+=("JIVAT_BENCH=$ROOT/scripts/bench/${SCENARIO//_/-}-e2e.bench" "JIVAT_BENCH_OUT=$LOG_DIR"
+      "JIVAT_BENCH_REALTIME=1" "JIVAT_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1"
+      "TEMPEST_WINDOW_SIZE=640x360" "JIVAT_BENCH_ENCODER=-c:v libx264 -preset ultrafast -crf 30")
   elif [[ "$SCENARIO" == road_bandits ]]; then
     echo 'road_bandits requires a normal-clock bench build' >&2
     exit 2
@@ -835,8 +835,8 @@ if [[ -n "${GAME_EXTRA_ENV:-}" ]]; then
   done <<<"$GAME_EXTRA_ENV"
 fi
 if [ "$SCENARIO" = "trace" ] || [ "$SCENARIO" = "broken" ] || [ "$SCENARIO" = "trace_crime" ]; then
-  GAME_ENV+=("OPENGOTHIC_BENCH=$ROOT/scripts/bench/$SCENARIO-e2e.bench" "OPENGOTHIC_BENCH_OUT=$LOG_DIR"
-    "OPENGOTHIC_BENCH_REALTIME=1" "OPENGOTHIC_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1")
+  GAME_ENV+=("JIVAT_BENCH=$ROOT/scripts/bench/$SCENARIO-e2e.bench" "JIVAT_BENCH_OUT=$LOG_DIR"
+    "JIVAT_BENCH_REALTIME=1" "JIVAT_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1")
 fi
 if [[ "$SCENARIO" == live_lies ]]; then
   # Reuse the native arrow fixture once per selected trace case. A file barrier prevents
@@ -867,18 +867,18 @@ if blocks:
 PY
   )
   if [[ -f "$LOG_DIR/live-lies.bench" ]]; then
-    GAME_ENV+=("OPENGOTHIC_BENCH=$LOG_DIR/live-lies.bench" "OPENGOTHIC_BENCH_OUT=$LOG_DIR"
-      "OPENGOTHIC_BENCH_REALTIME=1" "OPENGOTHIC_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1")
+    GAME_ENV+=("JIVAT_BENCH=$LOG_DIR/live-lies.bench" "JIVAT_BENCH_OUT=$LOG_DIR"
+      "JIVAT_BENCH_REALTIME=1" "JIVAT_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1")
   fi
 fi
-if { [ "$SCENARIO" = "broken" ] || [ "$SCENARIO" = "trace_crime" ]; } && [[ -z "${OPENGOTHIC_FRACTURE+set}" ]]; then
-  GAME_ENV+=("OPENGOTHIC_FRACTURE=$HOME/.local/share/gothic-ai/fracture")
+if { [ "$SCENARIO" = "broken" ] || [ "$SCENARIO" = "trace_crime" ]; } && [[ -z "${JIVAT_FRACTURE+set}" ]]; then
+  GAME_ENV+=("JIVAT_FRACTURE=$HOME/.local/share/gothic-ai/fracture")
 fi
 if [[ "${GOTHIC_TTS_RECORD:-0}" == 1 ]]; then
-  GAME_ENV+=("OPENGOTHIC_BENCH=$ROOT/scripts/bench/tts-record.bench" "OPENGOTHIC_BENCH_OUT=$LOG_DIR"
-    "OPENGOTHIC_BENCH_REALTIME=1" "OPENGOTHIC_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1"
+  GAME_ENV+=("JIVAT_BENCH=$ROOT/scripts/bench/tts-record.bench" "JIVAT_BENCH_OUT=$LOG_DIR"
+    "JIVAT_BENCH_REALTIME=1" "JIVAT_BENCH_KEEP=1" "TEMPEST_BACKGROUND=1"
     "TEMPEST_AUDIO_LOOPBACK=48000" "TEMPEST_WINDOW_SIZE=320x180"
-    "OPENGOTHIC_BENCH_ENCODER=-c:v libx264 -preset ultrafast -crf 28")
+    "JIVAT_BENCH_ENCODER=-c:v libx264 -preset ultrafast -crf 28")
 fi
 env "${GAME_ENV[@]}" GAME_BIN="$GAME_BIN" bash "$ROOT/scripts/base-ensure.sh" "$GOTHIC_DIR"
 (cd "$LOG_DIR" && exec env "${GAME_ENV[@]}" "$GAME_BIN" -g "$GOTHIC_DIR" "${START_ARGS[@]}" -devmode) >"$LOG_DIR/game.log" 2>&1 &

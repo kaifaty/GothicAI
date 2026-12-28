@@ -1,6 +1,6 @@
 # Seamless world: measurements and streaming plan
 
-Research from 2026-10-30. Question: Is it possible to OpenGothic hold Khorinis (`NEWWORLD`), Mine Valley (`OLDWORLD`) and Yarkendar (`ADDONWORLD`) in one space, without loading screens, and load the world in a stream, not the whole. Irdorat (`DRAGONISLAND`) remains a separate world, there sail on a ship. The game code in this PR does not change: here only measurements, analysis and plan.
+Research from 2026-10-30. Question: Is it possible to Jivat hold Khorinis (`NEWWORLD`), Mine Valley (`OLDWORLD`) and Yarkendar (`ADDONWORLD`) in one space, without loading screens, and load the world in a stream, not the whole. Irdorat (`DRAGONISLAND`) remains a separate world, there sail on a ship. The game code in this PR does not change: here only measurements, analysis and plan.
 
 ## Summary
 
@@ -22,13 +22,13 @@ another scene. Coordinates are in Gothic centimetres with Y up.
 | Khorinis (`NEWWORLD.ZEN`) | 0, 0, 0 | 403 | 260,696 | 2,959 | 23,288 |
 | Valley of Mines (`OLDWORLD.ZEN`) | +240.358, −14.767, −871.738 | 429 | 48,332 | 1,408 | 7,971 |
 
-[WorldRegions](../../../OpenGothic/common/worldbase.cpp) subtracts the original
+[WorldRegions](../../../Jivat/common/worldbase.cpp) subtracts the original
 `START_OW_ORETRAIL` coordinates from `NW_2_OW_ORETRAIL`. Both project to
 (306.964, 50.425, −461.016) m. These constants keep the frame stable across
 edits to a trigger. Add the origin to points and subtract it for the inverse.
 Directions, rotations and relative offsets stay unchanged.
 
-The [game session](../../../OpenGothic/common/game/gamesession.cpp) reads the
+The [game session](../../../Jivat/common/game/gamesession.cpp) reads the
 two `world.json` manifests on the first shared query and retains the index across
 level changes. It does not open the neighbouring mesh or instantiate its NPCs.
 The 64 m grid uses half-open XZ intervals and floor division for negative positions.
@@ -96,30 +96,30 @@ content-convert cook-world "$source" --out "$out"
 content-convert build-collision "$source" --out "$out" --same
 ```
 
-Set `OPENGOTHIC_CONTENT` to the content root. Use a graphical session with
+Set `JIVAT_CONTENT` to the content root. Use a graphical session with
 landscape streaming, collision meshes and NPC tiers compatible with moving
 physics. Stage 2 required moving physics in both directions. An incompatible
 configuration or missing second catalogue failed that test explicitly.
 Standalone content, other ZENs and normal single-region play retain their
 existing loading paths.
 
-**Runtime.** [WorldRegions](../../../OpenGothic/common/worldbase.cpp) validates
+**Runtime.** [WorldRegions](../../../Jivat/common/worldbase.cpp) validates
 the second catalogue against the shared grid without loading its VOB tree,
 scripts, NPCs or a stitched world mesh. The translation is the neighbouring
 origin minus the active origin. This keeps the hero, saved positions and
 script coordinates in the active world's frame.
 
-- [WorldView](../../../OpenGothic/common/graphics/worldview.cpp) uses one
+- [WorldView](../../../Jivat/common/graphics/worldview.cpp) uses one
   scene and two source grids. The second grid follows the hero and camera
   in its own coordinates. A worker packs detail cells and far tiles.
   Publication and release share the active grid's frame budget. Near cells
   from both sides participate in arrival readiness. The view waits for
   both grids before reporting a settled scene.
-- [PackedMesh](../../../OpenGothic/common/graphics/mesh/submesh/packedmesh.cpp)
+- [PackedMesh](../../../Jivat/common/graphics/mesh/submesh/packedmesh.cpp)
   translates vertices, meshlet and LOD spheres, texture bounds and ray proxy
   geometry. Translated cells retain their packed LOD hierarchy locally because
   the on-disk cluster pages contain source coordinates.
-- [CollisionPages](../../../OpenGothic/common/physics/worldcollisionpages.cpp)
+- [CollisionPages](../../../Jivat/common/physics/worldcollisionpages.cpp)
   indexes translated block bounds and keeps independent file offsets and
   checksums. Vertices, faces and materials use disjoint ID ranges. The cache
   identity includes both catalogues and the translation. A single moving
@@ -131,7 +131,7 @@ script coordinates in the active world's frame.
 IDs in different files. It checks a negative boundary, reads both catalogues
 and casts through both floors after the moving window is installed.
 For the in-game check, run this route with `WORLD=NEWWORLD.ZEN` and
-`OPENGOTHIC_PHYSICS_STREAMING=1` with the [paired pass](#regional-stage-3).
+`JIVAT_PHYSICS_STREAMING=1` with the [paired pass](#regional-stage-3).
 For the control, use unpaired content and replace `both` with `local`.
 
 ```text
@@ -188,10 +188,10 @@ and a fresh local output directory. Both original terrain CRCs must match
 the surveyed maps. The working installation stays unchanged.
 
 ```sh
-export OPENGOTHIC_CONTENT="$PWD/.bench-out/regions3/paired-content"
-python3 scripts/content/world/oretrail.py "$OPENGOTHIC_BASE" "$OPENGOTHIC_CONTENT" \
-  "$PWD/OpenGothic/build/opengothic/content-convert"
-export OPENGOTHIC_PHYSICS_STREAMING=1
+export JIVAT_CONTENT="$PWD/.bench-out/regions3/paired-content"
+python3 scripts/content/world/oretrail.py "$JIVAT_BASE" "$JIVAT_CONTENT" \
+  "$PWD/Jivat/build/jivat/content-convert"
+export JIVAT_PHYSICS_STREAMING=1
 ```
 
 [oretrail.py](../../../scripts/content/world/oretrail.py) cuts the two rear
@@ -207,9 +207,9 @@ respectively. The same geometry feeds rendering and collision.
 The tool cooks and verifies both catalogues and builds both collision sets
 before writing `worlds/oretrail/pair.sha256`. The stage 3 record holds the two
 32-byte index digests in Khorinis, Valley order.
-[WorldRegions](../../../OpenGothic/common/worldbase.cpp) checks the selected
+[WorldRegions](../../../Jivat/common/worldbase.cpp) checks the selected
 catalogues against this record. An incomplete pair fails to open.
-[ZoneTrigger](../../../OpenGothic/common/world/triggers/zonetrigger.cpp)
+[ZoneTrigger](../../../Jivat/common/world/triggers/zonetrigger.cpp)
 suppresses only the two matching ore trail exits for this pair. Without the
 pair, the original exits remain active. The startup
 collision and waypoint caches track the selected terrain so switching modes
@@ -276,13 +276,13 @@ recorded frame. The cross slope now eases out over six metres.
 **Build and rollback.** Run the [paired cook](#regional-stage-3) in a
 fresh directory with both original maps. The current tool writes `MINE`
 before the two index digests after both worlds pass verification. The original
-64-byte pair still opens just the ore trail. [WorldRegions](../../../OpenGothic/common/worldbase.cpp)
-checks both digests before [ZoneTrigger](../../../OpenGothic/common/world/triggers/zonetrigger.cpp)
+64-byte pair still opens just the ore trail. [WorldRegions](../../../Jivat/common/worldbase.cpp)
+checks both digests before [ZoneTrigger](../../../Jivat/common/world/triggers/zonetrigger.cpp)
 can ignore either mine exit. An unrelated trigger keeps its destination.
 Use unpaired content for a new game with the original level changes.
 
 **Acceptance on Mac, 2026-12-21.** The local candidate is
-`.bench-out/regions4/pair3/`. Use that directory as `OPENGOTHIC_CONTENT`.
+`.bench-out/regions4/pair3/`. Use that directory as `JIVAT_CONTENT`.
 The repro below uses the recorded [bench](../../../scripts/bench/README.md)
 inputs from the same directory tree. Each file places the hero once, clears
 nearby actors for repeatability and holds forward through the entire turn.
@@ -293,8 +293,8 @@ of the opposite approach and a Jolt hit on the neighbour's floor within
 15 cm of the hero's feet.
 
 ```sh
-export OPENGOTHIC_PHYSICS_STREAMING=1
-export OPENGOTHIC_CONTENT="$PWD/.bench-out/regions4/pair3"
+export JIVAT_PHYSICS_STREAMING=1
+export JIVAT_CONTENT="$PWD/.bench-out/regions4/pair3"
 BENCH_HOST=local WORLD=NEWWORLD.ZEN scripts/bench.sh .bench-out/regions4/path5.bench .bench-out/regions4/replay-north
 BENCH_HOST=local WORLD=OLDWORLD.ZEN scripts/bench.sh .bench-out/regions4/path6.bench .bench-out/regions4/replay-south
 ```
@@ -332,7 +332,7 @@ state. Keep one game session, one renderer and one moving collision window.
 The normal launcher prepares the matching base after a converter revision.
 The terrain pair does not encode the object tree.
 
-[WorldRegions](../../../OpenGothic/common/worldbase.cpp) checks the source
+[WorldRegions](../../../Jivat/common/worldbase.cpp) checks the source
 name, size and CRC before applying each world's own content layers. The
 second region reads only its object file. Its static meshes, fixed decals,
 movable props, interactives, gates and placed items follow the original
@@ -348,7 +348,7 @@ and its mover use the same region prefix. Placement overrides match the
 source world and local ID before applying the translation. Height and item
 caches include the regional mode and neighbouring edits.
 
-**Lifetime.** [WorldObjects](../../../OpenGothic/common/world/worldobjects.cpp)
+**Lifetime.** [WorldObjects](../../../Jivat/common/world/worldobjects.cpp)
 owns logical state across eviction. The existing VOB streamer publishes and
 releases draw instances by distance in the starting frame, even outside the
 starting terrain. Jolt uses the transformed bounds. Items participate in the
@@ -424,7 +424,7 @@ the pass and keep the same identity through a save. Test both starting
 maps with the [paired cook](#regional-stage-4).
 Keep the stock content outside the repository. No new cook is required.
 
-**One clock.** [RpgWorldStartup](../../../OpenGothic/common/modkit/rpg_world_startup.cpp)
+**One clock.** [RpgWorldStartup](../../../Jivat/common/modkit/rpg_world_startup.cpp)
 adds the neighbouring NPC placements once on first creation. Each map supplies
 its own initial deaths, chapter and guild filters, and spawn coordinates.
 The starting map supplies the clock, hero, global startup, world-enter hook,
@@ -433,7 +433,7 @@ the same AI, perception, interactions and physics tiers. On a clock reset,
 distant NPCs use their adjusted support points. During normal play they
 continue moving on the graph outside the 128 m physics radius.
 
-**Identity.** The [stock package](../../../OpenGothic/data/base_gothic/regional-npcs.json)
+**Identity.** The [stock package](../../../Jivat/data/base_gothic/regional-npcs.json)
 supplies the defaults even for existing cooked pairs. A [terrain package](../../../docs/modding.md#paired-world-npc-identities)
 can replace the list and choose the routine per group. The ten groups of stock variants are Diego, Milten, Gorn,
 Angar, Biff, Talbin, Sylvio, Bullco, Rod and Cipher. Instance lookup also
@@ -449,7 +449,7 @@ region on connection and updates it with a hero snapshot at the crossing.
 The server retains the session, NPC roster and world generation.
 
 **Routes.** [Package routes](../../../docs/modding.md#paired-world-routes)
-supply both endpoints and the ground samples. [WorldRegions](../../../OpenGothic/common/worldbase.cpp) translates
+supply both endpoints and the ground samples. [WorldRegions](../../../Jivat/common/worldbase.cpp) translates
 the neighbouring waynet and free points. The active start point and `TOT`
 remain local. The adjacent waypoints named `START` and `TOT` have their
 ZEN prefix. New links use global centimetres on the cooked track.
@@ -465,7 +465,7 @@ approaches lead into the castle network. The mine follows the bends of the
 curved approaches measured in stage 4. A pass-only pair has no mine links.
 Without a cooked pass, the original single-map population remains in effect.
 
-[WayMatrix](../../../OpenGothic/common/world/waymatrix.cpp) indexes edges by
+[WayMatrix](../../../Jivat/common/world/waymatrix.cpp) indexes edges by
 point address. Startup initially has collision for the starting terrain
 alone. For uncached heights it temporarily adds the adjacent collision pages
 covering those points, then releases the shape before the first physics
@@ -534,9 +534,9 @@ single-map play. The comparison uses those original populations.
 entry as a level change while keeping one hero, roster, clock, chapter
 and quest journal. Use the [stage 4 pair](#regional-stage-4). No new conversion is needed.
 
-**Entry.** [GameSession](../../../OpenGothic/common/game/gamesession.cpp)
+**Entry.** [GameSession](../../../Jivat/common/game/gamesession.cpp)
 checks the hero after physics preparation and before the next rules tick.
-A transfer in progress has no new visit. The [game package](../../../OpenGothic/data/base_gothic/regional-routes.json) defines the boundary and entry waypoints. The two paths cross global
+A transfer in progress has no new visit. The [game package](../../../Jivat/data/base_gothic/regional-routes.json) defines the boundary and entry waypoints. The two paths cross global
 Z = −455 m. Inside a band of one metre on each side the last region wins.
 The threshold lies between the two stock ore trail starts. The mine passes
 under the same row. The entry hook gets the original route waypoint near
@@ -549,7 +549,7 @@ level. A cancelled chapter announcement restores the previous chapter in
 both script and mod state. The [stage 6 population](#regional-stage-6)
 stays in place. Crossings skip population startup and routine placement.
 
-**Event ownership.** [WorldRegions](../../../OpenGothic/common/worldbase.cpp)
+**Event ownership.** [WorldRegions](../../../Jivat/common/worldbase.cpp)
 translates the other region's event volumes and camera paths. Trigger
 lists, switches, code masters and script messages resolve to the original
 region's targets. The native function names stay unchanged. Triggered
@@ -557,7 +557,7 @@ one-shot sounds, effects and damage volumes follow their sources. An
 inactive script volume cannot be fired by a wandering NPC. A delayed
 script waits for the hero to return. External level exits still work.
 
-[Bridge triggers](../../../OpenGothic/ai_bridge/storytriggers.cpp) use the
+[Bridge triggers](../../../Jivat/ai_bridge/storytriggers.cpp) use the
 hero's region for state and dialogue and the victim's region for death.
 The waypoint query keeps all links, counts confirmed roof hits inside the
 physics window and uses the BSP room where the floor is absent. Unloaded
@@ -569,12 +569,12 @@ selected stock or custom reply. The bridge can then attribute a quest
 change to the speaker and the chosen script function. Changes outside
 dialogue still use the periodic quest check.
 
-The [native XP handler](../../../OpenGothic/common/modkit/rpg_story_externals.cpp)
+The [native XP handler](../../../Jivat/common/modkit/rpg_story_externals.cpp)
 also runs `B_CHECKLOG` when the original `B_GIVEPLAYERXP` calls it. This
 lets the stock scripts close the corresponding journal topic after the
 mission variable changes, even when the hero stays at the same level.
 
-**Saves.** [World](../../../OpenGothic/common/world/world.cpp) keeps the
+**Saves.** [World](../../../Jivat/common/world/world.cpp) keeps the
 starting ZEN as archive key. The active side and prior visit survive reload
 without a new entry. Returning from a third map also finds the archive under
 the paired name. Loading merges mod notes into the saved native journal
@@ -583,7 +583,7 @@ and mine) require the matching links and event tree. Start a new game for
 this stage. Layouts 2 and 3 lack the visit state and are rejected.
 
 **Checks on Mac, 2026-12-21.** Use the [story commands](../../../scripts/bench/README.md)
-and `OPENGOTHIC_LOADPROBE=1`. The runs and fixture saves are in
+and `JIVAT_LOADPROBE=1`. The runs and fixture saves are in
 `.bench-out/regions7/`. They use a separate cache and the stage 4 pair.
 
 | Run | Evidence |
@@ -607,7 +607,7 @@ visit flag. The original 14 launches included both diagnostic failures.
 The three follow-ups and one additional verification used byte-identical
 copies of the run 8 save. All four reached Lobart without the camera crash.
 For the hand-in, compare `game/quests` in `run17/save_slot_7.sav` and
-`run18/save_slot_7.sav` using [QuestLog::save](../../../OpenGothic/common/game/questlog.cpp).
+`run18/save_slot_7.sav` using [QuestLog::save](../../../Jivat/common/game/questlog.cpp).
 The scenario checks the mission variable and reloads the follow-up quest.
 The archive comparison separately verifies the native journal status.
 
@@ -641,11 +641,11 @@ Both regions must keep one roster, journal and set of object states through
 reloads and a visit to a separate world.
 
 **Slot identity.** With the cooked pass,
-[GameSession](../../../OpenGothic/common/game/gamesession.cpp)
+[GameSession](../../../Jivat/common/game/gamesession.cpp)
 writes the current story region to `header`. The starting map in
 `game/session` owns the coordinate frame, objects, NPC indices and paths.
 Crossing the pass leaves those coordinates intact. On a trip to Jharkendar,
-[WorldStateStorage](../../../OpenGothic/common/game/worldstatestorage.cpp)
+[WorldStateStorage](../../../Jivat/common/game/worldstatestorage.cpp)
 parks one snapshot under the frame name. Both regional names resolve to
 that snapshot. On return, only Jharkendar stays in the visited list.
 
@@ -654,12 +654,12 @@ two stage 7 bytes for the current side and whether the neighbour has been
 visited. Version 1 adds a version byte, the mine flag and two 32-byte
 terrain index hashes in Khorinis then Valley order. The record is 68 bytes.
 A parked snapshot also exposes this record outside its nested archive.
-[SaveGameHeader](../../../OpenGothic/common/game/savegameheader.cpp)
+[SaveGameHeader](../../../Jivat/common/game/savegameheader.cpp)
 can check the mode, layout, owner and installed pair before loading or
 replacing a slot without opening nested archives. A full load compares
 the inner and outer records and checks for duplicate worlds. Opening the
 terrain verifies both loaded indices against the installed pair.
-[MainWindow](../../../OpenGothic/common/mainwindow.cpp) writes a temporary
+[MainWindow](../../../Jivat/common/mainwindow.cpp) writes a temporary
 file in the slot directory, finalizes the archive, checks the destination
 again and renames the file over the slot.
 
@@ -708,7 +708,7 @@ slot without losing the world state? The frame target is 120 FPS, or
 Use one binary and an isolated base cache. Cook and verify both stock
 maps with full collision geometry. Verify the stage 4 pair against the
 same installation. The slot and both joined routes use this pair.
-Run with `OPENGOTHIC_STREAMING=1`, `OPENGOTHIC_PHYSICS_STREAMING=1`,
+Run with `JIVAT_STREAMING=1`, `JIVAT_PHYSICS_STREAMING=1`,
 four physics threads and automatic NPC tiers. The original measurements
 switched modes in the same content root. To repeat the comparison, use
 a second root with the same stock catalogues and no `worlds/oretrail/`.
@@ -762,7 +762,7 @@ only. This check covers the benchmark save path on Windows.
 
 **Geometry check.** The first controls A1 and C1 read 211 and 171 GLBs
 respectively. The converter had verified WCBs in the output directory.
-At runtime [cookedChunkPath](../../../OpenGothic/common/worldchunkcook.cpp)
+At runtime [cookedChunkPath](../../../Jivat/common/worldchunkcook.cpp)
 looks beside the selected GLB, which was still in the base. Exclude both
 controls. Copy the original GLBs beside the WCBs in the test content
 directory, compare their SHA-256 hashes with the base and verify all
@@ -776,7 +776,7 @@ symbols. The original measurements are kept separately.
 - In C2, a blocked NPC in the Valley tested an absolute destination
   near the map origin. The capsule swept outside the prepared terrain
   and `TerrainQueries::requireReady` raised an exception.
-  [MoveAlgo](../../../OpenGothic/common/game/movealgo.cpp) now adds the
+  [MoveAlgo](../../../Jivat/common/game/movealgo.cpp) now adds the
   rotated horizontal displacement to the current position for both
   side probe algorithms. The synchronous coverage check still applies.
 - In T1, the hero crossed the pass south and returned through the mine.
@@ -784,7 +784,7 @@ symbols. The original measurements are kept separately.
   bind an empty material attachment at slot 12. Frame preparation had
   already selected the wet lighting path. The environment field can
   go inactive during `WorldView::preFrameUpdate`. A second activity
-  check in [drawWetSurfaces](../../../OpenGothic/common/graphics/renderer_post.cpp)
+  check in [drawWetSurfaces](../../../Jivat/common/graphics/renderer_post.cpp)
   could then skip producing the promised outputs. The pass now follows
   the frame decision and uses the existing neutral input for an empty
   field. Dry frames that never scheduled the pass still skip it.
@@ -816,8 +816,8 @@ Require the expected route, world, story and checkpoint counts as well
 as no error events. Exclude T2 from the results.
 
 T3 repeated the same route with position snapshots. The 20 m/s
-[route driver](../../../OpenGothic/common/testbench_control.cpp) follows
-the authored positions. The [mine waypoints](../../../OpenGothic/common/worldbase.cpp)
+[route driver](../../../Jivat/common/testbench_control.cpp) follows
+the authored positions. The [mine waypoints](../../../Jivat/common/worldbase.cpp)
 are 85 cm above the intended floor for downward queries. The last
 position was (29028, 4463, −60935) cm. A high fall was already in
 progress. The game logged a 33.34 m/s landing 43 ms after route end.
@@ -873,7 +873,7 @@ on the medians, or 6.13 s and 7.11 s on the individual cache hits.
 | Joined | B2, B3, B4 | 115.87 | 8.52 / 10.56 / 13.64 | 54.69% | 1.39 | 1,335 / 2,672 | 1,240 |
 
 Joining the Valley cost 11.6% of throughput, about 1.00 ms per frame.
-The [NPC tick](../../../OpenGothic/common/world/worldobjects_npctick.cpp)
+The [NPC tick](../../../Jivat/common/world/worldobjects_npctick.cpp)
 accounts for much of the difference. Total population rose from 1,053
 to 1,766, while the median full tier went from 155 to 159. Simplified
 NPCs took 1.414 → 2.011 ms per rendered frame. The full tier took
@@ -922,9 +922,9 @@ than 1 cm in 3D. A horizontal offset within 1 cm of one metre accounted
 for 848 and 676 records respectively. The largest 3D difference was
 3.99 m for a snapper about 354 m away in the Valley.
 
-In the joined mode [routine placement](../../../OpenGothic/common/world/objects/npc_motion.cpp)
+In the joined mode [routine placement](../../../Jivat/common/world/objects/npc_motion.cpp)
 uses the calculated waypoint floor for distant NPCs. The ordinary
-[placement search](../../../OpenGothic/common/world/startupfloor.cpp)
+[placement search](../../../Jivat/common/world/startupfloor.cpp)
 starts at a 100 cm horizontal offset. The runs compare the two playable
 configurations with the same route, without assuming identical distant
 poses. Check the transition to full physics for the outliers before
@@ -967,11 +967,11 @@ ticks into `ModGameRules::isDead` and `isUnconscious`. A negative test
 could search NPC, item, dialogue, state and routine names in the story
 catalogue. The predicates for death, unconsciousness, conversation and
 attack depend on the current AI state and the bound rules.
-[ModGameRules](../../../OpenGothic/common/modkit/modgamerules.h) now
+[ModGameRules](../../../Jivat/common/modkit/modgamerules.h) now
 opts into the existing four flags on each NPC. The NPC updates them on
-[entry and exit](../../../OpenGothic/common/world/objects/npc_routine.cpp)
-and [load](../../../OpenGothic/common/world/objects/npc_save.cpp).
-[Rebinding rules](../../../OpenGothic/common/world/worldobjects_status.cpp)
+[entry and exit](../../../Jivat/common/world/objects/npc_routine.cpp)
+and [load](../../../Jivat/common/world/objects/npc_save.cpp).
+[Rebinding rules](../../../Jivat/common/world/worldobjects_status.cpp)
 refreshes them even for actors held outside the active array. No new
 per-actor storage, save fields or settings are required. Other rules
 implementations retain direct queries unless they opt in. Both simulation
@@ -982,7 +982,7 @@ because the local binary lacked that build option. The two samples used
 the same 84-point route without the Windows timing commands. On return
 from the forest, the test camera at the market cast a ray to an ankle
 still at the previous pose, beyond prepared terrain. The
-[bench visibility test](../../../OpenGothic/common/testbench.cpp)
+[bench visibility test](../../../Jivat/common/testbench.cpp)
 now considers an uncovered segment occluded and tries again on the next
 frame. The third launch reached the market again and exited normally,
 with zero physics stalls. Neither repeated status lookup appeared in
@@ -1093,9 +1093,9 @@ include allocations held for diagnostics.
 | Khorinis | +50.60 | +33.28 | +14.47 | +2.85 | 64.65 → 64.65 |
 | Valley | +78.77 | +55.47 | +21.70 | +1.60 | 60.42 → 60.39 |
 
-[FrameProfile](../../../OpenGothic/common/frameprofile.cpp) keeps
+[FrameProfile](../../../Jivat/common/frameprofile.cpp) keeps
 4,096-record blocks alive for late GPU callbacks.
-[TestBench](../../../OpenGothic/common/testbench.cpp) retains streaming
+[TestBench](../../../Jivat/common/testbench.cpp) retains streaming
 samples for CSV export. Their two backing stores explain 94% and 98%
 of the live C++ increase. The remainder includes sound buffers. Vulkan
 grew by 0.60 and 0.00 MiB across those returns. In C9 the two buffers
@@ -1139,25 +1139,25 @@ memory owners and localize the slowest frames. Keep the routes, output
 columns, absolute timestamps, GPU attribution and 262,144 attempt limit.
 Discard runs with missing samples, overflow or background interference.
 
-**Record lifetime.** [FrameProfile](../../../OpenGothic/common/frameprofile.cpp)
+**Record lifetime.** [FrameProfile](../../../Jivat/common/frameprofile.cpp)
 previously kept an entire block of 4,096 attempts for each new block of
 frames. A callback can outlive many later submissions, so recycling by
 frame number alone would corrupt data. The recorder now gives a slot to
 one attempt at a time. Worker scopes, handoffs and GPU operations hold
 references. If all 512 slots are busy, the next attempt counts as
-overflow. [Metal](../../../OpenGothic/lib/Tempest/Engine/gapi/metal/mtcommandbuffer.cpp)
+overflow. [Metal](../../../Jivat/lib/Tempest/Engine/gapi/metal/mtcommandbuffer.cpp)
 checks for a pass profile before acquiring a slot.
 
 Before reusing a slot, the render thread writes a binary snapshot to
 buffered temporary storage. A position index preserves order. Shutdown
 writes the same CSV columns for resident and stored records. The
-[bench](../../../OpenGothic/common/testbench_report.cpp) formats each
+[bench](../../../Jivat/common/testbench_report.cpp) formats each
 residency sample directly into a buffered CSV. The two changes trade
 memory for extra work during capture. The recorder can be disabled by
-unsetting `OPENGOTHIC_FRAME_PROFILE`. Details and limits are in
+unsetting `JIVAT_FRAME_PROFILE`. Details and limits are in
 [performance measurements](../../../docs/performance.md).
 
-**Local checks.** The [standalone test](../../../OpenGothic/tests/frame_profile_test.cpp)
+**Local checks.** The [standalone test](../../../Jivat/tests/frame_profile_test.cpp)
 passed at 25,000 and 262,145 attempts. The longer run reported exactly
 one overflow. It exercised an early GPU pass stored on disk, a delayed
 worker context, delayed GPU and geometry completions and callbacks after
@@ -1228,16 +1228,16 @@ classify the frames over 16.67 ms by the longest CPU phase.
 
 In the joined runs, all 70 Khorinis terrain publication frames and
 67 of 69 in the Valley landed in the slowest 1%. Each publication
-coincided with a [resource table update](../../../OpenGothic/common/graphics/drawbuckets.cpp).
+coincided with a [resource table update](../../../Jivat/common/graphics/drawbuckets.cpp).
 Mean CPU encoding rose from 1.89 to 6.57 ms in the Khorinis tail
 and from 1.69 to 6.77 ms in the Valley tail. The table update scope
 itself averaged only 0.72 and 0.66 ms there. Command recording took
 3.47 and 3.74 ms. These timings are nested. The overlap warrants
-profiling [frame preparation and recording](../../../OpenGothic/common/graphics/renderer.cpp)
+profiling [frame preparation and recording](../../../Jivat/common/graphics/renderer.cpp)
 around tile publication before attributing the delay to descriptors.
 
 The worst joined frames lasted 35.07 and 36.05 ms. The
-[NPC animation pass](../../../OpenGothic/common/world/worldobjects.cpp)
+[NPC animation pass](../../../Jivat/common/world/worldobjects.cpp)
 took 30.17 and 29.79 ms respectively, with no table update. All ten
 long Valley animation frames occurred in D2. The pass includes
 waiting for workers, so its elapsed time cannot identify an expensive
@@ -1324,10 +1324,10 @@ and `vk-pages.tsv` for the individual stacks.
 
 **What the benchmark measures.** Reuse the 12 clean Windows runs above
 (`46F9915C0E71`, four workers, 69,930 timed intervals). Both map modes
-stream physics. The [Physics scope](../../../OpenGothic/common/world/world.cpp)
-times [DynamicWorld::tick](../../../OpenGothic/common/physics/dynamicworld.cpp),
+stream physics. The [Physics scope](../../../Jivat/common/world/world.cpp)
+times [DynamicWorld::tick](../../../Jivat/common/physics/dynamicworld.cpp),
 including item queries, cloth preparation, fixed steps and synchronization.
-[Window installation](../../../OpenGothic/common/game/gamesession.cpp),
+[Window installation](../../../Jivat/common/game/gamesession.cpp),
 most character movement and deferred cloth completion are separate.
 [Jolt 5.6.0 Update](https://jrouwe.github.io/JoltPhysicsDocs/5.6.0/class_physics_system.html)
 waits for its worker jobs. Report elapsed time and avoid adding nested
@@ -1341,23 +1341,23 @@ zones, worker time or the overlapping `step_ms` diagnostic.
 | Valley joined | 0.168 | 0.202 | 3.38% | 0.807 | 0.464 / 0.059 |
 
 Pool means and divide total Physics time by total begin-to-begin time.
-Use the median of three per-run p99 values. The [game clock](../../../OpenGothic/common/mainwindow.cpp)
+Use the median of three per-run p99 values. The [game clock](../../../Jivat/common/mainwindow.cpp)
 skips short ticks. In the Valley, 43.7% of frames alone and 16.7% joined
 had no Physics call. With buoyancy enabled, the first
-[Water scope](../../../OpenGothic/common/physics/collisionworld_water.cpp)
+[Water scope](../../../Jivat/common/physics/collisionworld_water.cpp)
 marks an advancing step. This agreed with all 3,926 matched `advanced`
 flags. It cannot count substeps. Advancing frames accounted for 79.8%
 and 81.0% of joined Physics time. Across the 54 joined frames longer
 than 16.67 ms, Physics peaked at 0.779 ms.
 
 **Repeated falls inflate the baseline.** The 20 m/s
-[route](../../../OpenGothic/common/testbench_control.cpp) uses authored
-waypoint positions. The [driver](../../../OpenGothic/common/testbench_loop.cpp)
-sets the hero's position every tick. [Gravity](../../../OpenGothic/common/game/movealgo.cpp)
-can still accumulate fall speed. [High fall](../../../OpenGothic/common/world/objects/npc_ragdoll.cpp)
+[route](../../../Jivat/common/testbench_control.cpp) uses authored
+waypoint positions. The [driver](../../../Jivat/common/testbench_loop.cpp)
+sets the hero's position every tick. [Gravity](../../../Jivat/common/game/movealgo.cpp)
+can still accumulate fall speed. [High fall](../../../Jivat/common/world/objects/npc_ragdoll.cpp)
 creates a dynamic ragdoll. Subsequent position changes
-[relocate the rig](../../../OpenGothic/common/world/objects/npc_motion.cpp).
-While a dynamic ragdoll is awake, [CollisionWorld](../../../OpenGothic/common/physics/collisionworld.cpp)
+[relocate the rig](../../../Jivat/common/world/objects/npc_motion.cpp).
+While a dynamic ragdoll is awake, [CollisionWorld](../../../Jivat/common/physics/collisionworld.cpp)
 requests two collision substeps for the whole Jolt system to protect limb
 contacts. The fixed clock stays at 60 Hz. The joined routes logged 10
 hero falls in 95.22 s and 11 in 90.45 s. Time between start and landing,
@@ -1401,10 +1401,10 @@ slow frames coincided with installation. Across all installs, joined
 installation p99 was 0.229 and 0.153 ms. The two 6.6 ms outliers in
 Khorinis alone were later in the tick and lack direct Jolt samples.
 
-In the original build, [item activation, retirement and movement](../../../OpenGothic/common/world/objects/item.cpp)
-invalidated the [world indices](../../../OpenGothic/common/world/worldobjects.cpp).
-The next [wake query](../../../OpenGothic/common/world/worldphysics.cpp)
-could [rebuild the entire item tree](../../../OpenGothic/common/world/spaceindex.cpp)
+In the original build, [item activation, retirement and movement](../../../Jivat/common/world/objects/item.cpp)
+invalidated the [world indices](../../../Jivat/common/world/worldobjects.cpp).
+The next [wake query](../../../Jivat/common/world/worldphysics.cpp)
+could [rebuild the entire item tree](../../../Jivat/common/world/spaceindex.cpp)
 before integration. Direct timers inside `CollisionWorld::wakeItems` on
 the Mac measured the following work on the four primary runs.
 
@@ -1444,8 +1444,8 @@ the timed interval, settle for ten seconds and wait for residency before
 the 20 m/s forced path. The historical 5 m/s `run` is also forced.
 Compare each path with itself using [per-pass reports](../../../scripts/bench/README.md#regional-physics).
 
-**Index.** [Registered items](../../../OpenGothic/common/world/worldobjects.cpp)
-now update their own [index entry](../../../OpenGothic/common/world/spaceindex.cpp)
+**Index.** [Registered items](../../../Jivat/common/world/worldobjects.cpp)
+now update their own [index entry](../../../Jivat/common/world/spaceindex.cpp)
 on insertion, wake, sleep and static movement. Retain the original split
 coordinates when reusing an empty node inside its ancestors' bounds.
 New static entries without a suitable node share the end of the dynamic
@@ -1454,7 +1454,7 @@ rebuild. Bulk load, global invalidation and deletion compaction at 25%
 remain available. Moving across a split can require a linear pointer
 search. No new per-item storage or runtime switch.
 
-The [headless contract](../../../OpenGothic/tests/world_spaceindex_contract.cpp)
+The [headless contract](../../../Jivat/tests/world_spaceindex_contract.cpp)
 on Mac checked split reuse, moving across the root, tail compaction and
 the 120-byte index layout. A budget of eight woke the same subset of 16
 items as the reference. Repeated wake, sleep and wake needed zero further
@@ -1557,8 +1557,8 @@ the three save comparisons are in `.bench-out/regions12/`.
 
 **2026-12-25.** Reimport the installation with the matching converter and
 select the native base with `scene.json` and `entities/` in each world.
-Use the paired content with `OPENGOTHIC_STREAMING=1` and
-`OPENGOTHIC_PHYSICS_STREAMING=1` for both runs. The measured build allowed a comparison
+Use the paired content with `JIVAT_STREAMING=1` and
+`JIVAT_PHYSICS_STREAMING=1` for both runs. The measured build allowed a comparison
 between the previous visual streaming path and the component queue.
 [Current builds](../../../docs/world-streaming.md#how-it-works-now) use
 the component queue for both regions whenever streaming is active.
@@ -1569,7 +1569,7 @@ for selecting neighbouring sounds still apply.
 
 On Mac the stock world contract verified 18,214 neighbouring Khorinis
 objects and 7,093 Valley objects, both pass anchors and 17 cloth surfaces.
-Use `OPENGOTHIC_CONTENT=""` for this comparison with the original archive.
+Use `JIVAT_CONTENT=""` for this comparison with the original archive.
 The collision contract compared 10,746 rays and 6,127 queries.
 The world data contract restored two sources with identical local names
 and cell indices, activated independently, and loaded each clip from
@@ -1580,7 +1580,7 @@ not measure the live audio streaming path.
 
 **Walking coverage.** The first Khorinis component run held 66 simulation
 steps while static collision shapes were being prepared. The control
-held none. The [terrain window](../../../OpenGothic/common/physics/terrainwindow.cpp)
+held none. The [terrain window](../../../Jivat/common/physics/terrainwindow.cpp)
 now keeps the installed batch while the two outer placement cells
 (8 m) load. Walking still requires full coverage of the 128 m interaction
 radius by both terrain and placements. A request without an explicit
@@ -1642,7 +1642,7 @@ physics streaming. Select the content root containing `worlds/oretrail/`,
 both cooked catalogues and their `pair.sha256`. Disabling either the catalogue or WCB keeps new sessions on one map. The current cook opens both
 routes. Older road-only pairs retain the level change at the mine.
 
-The [world loader](../../../OpenGothic/common/world/world.cpp) enables moving
+The [world loader](../../../Jivat/common/world/world.cpp) enables moving
 physics on either starting map in a paired session. New games stay on one
 map in headless mode, in the built-in benchmark, with a fixed terrain query
 cell, with an NPC tier other than `auto` or `physics`, or with collision meshes,
@@ -1675,9 +1675,9 @@ from each starting side before relying on equivalent current behavior.
 
 - **Memory GPU.** On Mac, it's `MTLDevice::currentAllocatedSize`. On Linux, this is the sum of the `vkAllocateMemory` allocator's live Tempest: allocator pages, not exact bytes of resources. Therefore, the absolute GPU numbers on two machines are not compared, only sets and worlds on the same machine are compared.
 - **Stages.** `GameScript` (VM and `GOTHIC.DAT`), reading the world data (`vobs/waynet/bsp/rooms`), reading pieces of mesh, packaging the landscape for GPU and creating `WorldView`, static Jolt physics, fabric creation of vob's, `WayMatrix::buildIndex`, dialogues, player `initScripts` (`STARTUP_*`/`INIT_*`, NPC), a in the change of the world - preservation of the departing world and restoration of the visited.
-- **Regimes.** Normal Mode: Landscape and physics are built in two streams in parallel, as in a game.  `OPENGOTHIC_LOADPROBE_SERIAL=1` mode builds them in turn to spread memory through stages.
+- **Regimes.** Normal Mode: Landscape and physics are built in two streams in parallel, as in a game.  `JIVAT_LOADPROBE_SERIAL=1` mode builds them in turn to spread memory through stages.
 - **Scripts.** [`loadprobe-idle.bench`](loadprobe-idle.bench): new game in the world of `WORLD=…` and 5 with standing. [`loadprobe-chain.bench`](loadprobe-chain.bench): Khorinis → Yarkendar → Valley → Khorinis regular change of the world.
-- **Sets.** "The" original runs with `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=`. "The" remaster is a `working-8`: 30 of its materials (105 MB) and 394 textures of `hd-textures` (224 MB on disk).
+- **Sets.** "The" original runs with `JIVAT_CONTENT=` and `JIVAT_TEXTURES=`. "The" remaster is a `working-8`: 30 of its materials (105 MB) and 394 textures of `hd-textures` (224 MB on disk).
 - **Machines.** Mac — M1 Pro, Metal, `BENCH_HOST=local`. Ryzen — 3950X and RTX 3080, Vulkan, `BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet`.  `RelWithDebInfo` build, 800×600 window, single-print base.
 - **Repeats.** One round at a time, after the heat. The first run after assembly on Mac is called "cold" and shown separately. The probe's raw lines and summary CSV lie in [`measurements/`](measurements/).
 
@@ -1939,4 +1939,4 @@ SDF we do not consider it as a substitute for a landscape meddling, it has alrea
 6. **Distant species.** Leave Gothic fog and 1 km of visibility (HLOD will be needed later) or want to see the Valley from the pass and distant panoramas (HLOD earlier)?
 7. **NPC far away.** It is arranged that outside the near ring NPC "jump" according to the routine, as in the original when returning to the world, and not go with their feet?
 
-The permanent probe is now in `main`: `OPENGOTHIC_LOADPROBE=1`, launch - `scripts/loadprobe.sh`, CSV — `scripts/loadprobe_summary.py` (see below. [how it works now](../../../docs/world-streaming.md#how-it-works-now)).
+The permanent probe is now in `main`: `JIVAT_LOADPROBE=1`, launch - `scripts/loadprobe.sh`, CSV — `scripts/loadprobe_summary.py` (see below. [how it works now](../../../docs/world-streaming.md#how-it-works-now)).

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 import engine_layers as el  # noqa: E402
 
-ENGINE = ROOT / "OpenGothic"
+ENGINE = ROOT / "Jivat"
 UPPER = ("gothic", "tools", "import", "bridge")
 
 

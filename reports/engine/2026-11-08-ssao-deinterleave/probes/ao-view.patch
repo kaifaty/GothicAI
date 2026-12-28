@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
 index 01cef111..ca57b500 100644
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -1030,6 +1030,12 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
      }
    if(!upscale.input.isEmpty() && !shotNative)

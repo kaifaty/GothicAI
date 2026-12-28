@@ -2,7 +2,7 @@
 
 ## Versions
 
-The game and server share a protocol version. Keep `PROTOCOL_VERSION` in [protocol/core.py](../server/src/gothic_ai/protocol/core.py) and `ProtocolVersion` in [aibridge.cpp](../OpenGothic/ai_bridge/aibridge.cpp) in sync. Update this document's heading and the version table at the same time.
+The game and server share a protocol version. Keep `PROTOCOL_VERSION` in [protocol/core.py](../server/src/gothic_ai/protocol/core.py) and `ProtocolVersion` in [aibridge.cpp](../Jivat/ai_bridge/aibridge.cpp) in sync. Update this document's heading and the version table at the same time.
 
 ### Reserving a number
 
@@ -95,7 +95,7 @@ None.
 
 ## Basics
 
-WebSocket, one JSON message per frame, encoding UTF-8. Game (`OpenGothic/ai_bridge`) – client, AI server (`server/`) – server, by default `ws://127.0.0.1:47817`.
+WebSocket, one JSON message per frame, encoding UTF-8. Game (`Jivat/ai_bridge`) – client, AI server (`server/`) – server, by default `ws://127.0.0.1:47817`.
 
 Models: [server/src/gothic_ai/protocol/](../server/src/gothic_ai/protocol/__init__.py) (`core`, `dialogue`, `story`, `crime`, `body`, `modkit`).
 
@@ -118,7 +118,7 @@ Native-defender clearly returns as referee with `release_reason=reaction_activat
 |---|---|---|
 | `GOTHIC_AI_URL` | `ws://127.0.0.1:47817` | server address |
 | `GOTHIC_AI` | — | `0` bridge-off |
-| `OPENGOTHIC_BODY_NET` | `~/.local/share/gothic-ai/body/nets/p30.bodynet` | `.bodynet` P30, loads once at start; the error leaves the game without a network |
+| `JIVAT_BODY_NET` | `~/.local/share/gothic-ai/body/nets/p30.bodynet` | `.bodynet` P30, loads once at start; the error leaves the game without a network |
 
 The bridge itself is reconnected once in 0,5–3 s If the connection to the server is broken, all NPC under control return to routine.
 
@@ -230,7 +230,7 @@ For battle test bench (v43): `debug npc_hit` (`npc` - victim `by` – NPC strike
 `hello.body_net` look `{"loaded":true,"checkpoint_sha256":"…","error":null}`.
 When a download error `loaded:false`, `checkpoint_sha256:null`, `error` contains a cause;
 the game continues to work without the network. `.bodynet` it is loaded once at the start of the
-`OPENGOTHIC_BODY_NET`, variable-free from the home catalog
+`JIVAT_BODY_NET`, variable-free from the home catalog
 `.local/share/gothic-ai/body/nets/p30.bodynet`.
 
 Optional `policy:"engine"` in `body_acquire` entrusts the choice of primitives to the engine.
@@ -459,14 +459,14 @@ One line of the game log on the statement contains the number of pieces, duratio
 
 - **Branch** (`branch`) — play-line. A new game and each download starts a new branch with a random id. Changing location and keeping the branch does not change.
 - **Memory** NPC stored on the server, by branches: event log with numbers `seq`. After each recording, the server sends `memory{branch, seq}`.
-- **Conservation.** The game writes `{branch, seq}` to a separate save record `ai_bridge/session`. The original OpenGothic does not read such a record and saves it as usual.
+- **Conservation.** The game writes `{branch, seq}` to a separate save record `ai_bridge/session`. The original Jivat does not read such a record and saves it as usual.
 - **Downloading.** The game reads the record and starts a new branch with `parent=branch`, `parent_seq=seq`. The server copies the parent’s memory to `seq`: everything that happened after this saving, NPC is forgotten, as well as the game world.
 - A non-recorded save (old or made before the bridge) starts a branch with no memory.
 
 ## Planner NPC (v5)
 
 Messages for [planner NPC](npc-scheduler.md) oo NPCThose who live according to their own rules not under their (own rules `attach`).
-- In the bridge: [OpenGothic/ai_bridge/npcobserver.cpp](../OpenGothic/ai_bridge/npcobserver.cpp).
+- In the bridge: [Jivat/ai_bridge/npcobserver.cpp](../Jivat/ai_bridge/npcobserver.cpp).
 - On the server: `NpcPlanner`.
 - Perceptions are visible through a signal `Gothic::onObservedPerception`. The engine continues to process them as usual, the signal only copies the image.
 
@@ -565,7 +565,7 @@ The planner’s decisions are transformed into these actions `GameApplier` ([bra
 ## Story graph (v8)
 
 What dialogues NPC offers, decides the plot graph ([story-graph.md](story-graph.md), stage 3).
-- In the bridge: [OpenGothic/ai_bridge/dialoggraph.cpp](../OpenGothic/ai_bridge/dialoggraph.cpp), through engine hooks in `GameScript::dialogChoices`, `Npc_CheckInfo`, `updateDialog` and `exec`.
+- In the bridge: [Jivat/ai_bridge/dialoggraph.cpp](../Jivat/ai_bridge/dialoggraph.cpp), through engine hooks in `GameScript::dialogChoices`, `Npc_CheckInfo`, `updateDialog` and `exec`.
 - On the server: [story.py](../server/src/gothic_ai/story.py).
 
 Without edits, each dialogue is shown according to the condition of scripts. Editing can do three things:
@@ -691,7 +691,7 @@ The state of the plot of the director - the stages of his quests, flags, counter
 
 **The game is called `vars` operation in `graph_patch`** — `{"op": "vars", "vars": {"DIR_Q1": 0}}`: name starting-point.
 - Names begin with `DIR_`, meanings integer. The name taken by the script symbol is rejected.
-- The bridge starts the variable of the true global script variable (`DaedalusScript::add_int_symbol`, [VENDORED.md](../OpenGothic/lib/VENDORED.md)). Terms, programs, effects (`set`) and `story_state` read and write it by name as scripting.
+- The bridge starts the variable of the true global script variable (`DaedalusScript::add_int_symbol`, [VENDORED.md](../Jivat/lib/VENDORED.md)). Terms, programs, effects (`set`) and `story_state` read and write it by name as scripting.
 - The game saves it along with script variables. When you download the save, it is re-started with its value (`GameScript::loadVar`).
 - The operation is repeated in each session along with the rest of the branch edits. The variable that already exists retains its value: the initial is only put when it is started.
 -  `vars` should be done before the dialogs that read the variable.
@@ -700,7 +700,7 @@ The state of the plot of the director - the stages of his quests, flags, counter
 
 ## The director's hands in the world (v8)
 
-For director's orders, consequences of lies and quest repairs ([story-graph.md](story-graph.md), stages 4–5). In the bridge - [storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp), on the server - [chronicle.py](../server/src/gothic_ai/chronicle.py), [quests.py](../server/src/gothic_ai/quests.py) and [director.py](../server/src/gothic_ai/director.py).
+For director's orders, consequences of lies and quest repairs ([story-graph.md](story-graph.md), stages 4–5). In the bridge - [storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp), on the server - [chronicle.py](../server/src/gothic_ai/chronicle.py), [quests.py](../server/src/gothic_ai/quests.py) and [director.py](../server/src/gothic_ai/director.py).
 
 **Server → game:**
 
@@ -726,7 +726,7 @@ the lack of the right giver cancels the whole set of effects.
 `npc` (`self`) —  `by` is the name of the winner's court, `loss` is the integer ≥ 0.
 `story_effect{npc, effects:[{do:"wound", by, loss, by_loss}]}` it is completed at the limit of 120 s
 without a winner: `loss` - loss of HP `self`, `by_loss` - loss of HP `by`, both integers ≥ 0.
-Check is made in [`knockout.h`](../OpenGothic/ai_bridge/knockout.h) and is performed before any
+Check is made in [`knockout.h`](../Jivat/ai_bridge/knockout.h) and is performed before any
 changes in the set of effects, regardless of `check:true`: Failure does not change anything. Both effects
 use one test of participants.
 
@@ -803,7 +803,7 @@ Labels live as long as the world lives: downloading them resets. The creatures r
 
 ## Deals (v10)
 
- NPC 's deal with hero ([npc-tools.md](npc-tools.md#deals)). In the bridge - a window in [chatoverlay.cpp](../OpenGothic/ai_bridge/chatoverlay.cpp), on the server — [deals.py](../server/src/gothic_ai/deals.py).
+ NPC 's deal with hero ([npc-tools.md](npc-tools.md#deals)). In the bridge - a window in [chatoverlay.cpp](../Jivat/ai_bridge/chatoverlay.cpp), on the server — [deals.py](../server/src/gothic_ai/deals.py).
 
 With v67, the NPC image includes the base price (`Item::cost()`) for each item.  `story_state{items:[...]}` returns the names and base prices of requested items from the native catalog (including mod items) by their symbols. This allows you to evaluate the thing that the hero called, keeping the contents of his inventory secret. Zero means the known zero price. The unknown symbol and the old bridge have no price.
 
@@ -825,7 +825,7 @@ Y  N only works as long as the input line is closed; when the window is open, N 
 
 ## Instructions (v17)
 
-Rewards over inventory and commissions with reward ([contracts.md](contracts.md)). On the server - [contracts.py](../server/src/gothic_ai/contracts.py) and [deals.py](../server/src/gothic_ai/deals.py), in the bridge - [storyeffects.cpp](../OpenGothic/ai_bridge/storyeffects.cpp) and [storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp).
+Rewards over inventory and commissions with reward ([contracts.md](contracts.md)). On the server - [contracts.py](../server/src/gothic_ai/contracts.py) and [deals.py](../server/src/gothic_ai/deals.py), in the bridge - [storyeffects.cpp](../Jivat/ai_bridge/storyeffects.cpp) and [storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp).
 
 New effects `story_effect`:
 
@@ -840,7 +840,7 @@ With `check: true`, the bridge first counts all `teach` learning points – just
 
 ## Perception NPC (v11)
 
-What NPC perceives now: where he is, what he is doing, the hero he sees. Bridge: [npcview.cpp](../OpenGothic/ai_bridge/npcview.cpp), server: [perception.py](../server/src/gothic_ai/perception.py).
+What NPC perceives now: where he is, what he is doing, the hero he sees. Bridge: [npcview.cpp](../Jivat/ai_bridge/npcview.cpp), server: [perception.py](../server/src/gothic_ai/perception.py).
 
 **Vision is a motor,** as in scripts (`Npc::canSeeNpc`): Head field of view ±100° and beam, within `senses_range` NPC, no further than 30 m. The companion (scripted `AIV_PARTYMEMBER`) sees live monsters hostile to him or the hero up to 40 m, with the same field of view and beam. You can't see behind the wall or through the ceiling. Closer 15 m NPC he sees those who are out of sight, sideways or behind their backs, if there is nothing between them (v18, `noticed`).
 
@@ -908,7 +908,7 @@ Without a server, the same thing runs the console: `ai necro <npc> [spell] [pict
 
 ## Wolves hear the hero (v21)
 
-The hero can calm the wolf with his voice ([beasts.md](beasts.md)). Bridge: [beasts.cpp](../OpenGothic/ai_bridge/beasts.cpp), server: [beasts.py](../server/src/gothic_ai/beasts.py). Wolves share the symbol (`WOLF`), so each has its own number per session: `WOLF#3`.
+The hero can calm the wolf with his voice ([beasts.md](beasts.md)). Bridge: [beasts.cpp](../Jivat/ai_bridge/beasts.cpp), server: [beasts.py](../server/src/gothic_ai/beasts.py). Wolves share the symbol (`WOLF`), so each has its own number per session: `WOLF#3`.
 
 **Game → server: `beasts`** (`t`, `hero_weapon`, `wolves[]`). Wolves of the `GIL_WOLF` Guild are closer to the 25 m to the hero, twice per second as long as they are, and one blank list after the hero.
 
@@ -942,7 +942,7 @@ Debugging (`-devmode`): `debug player_hp` (`hp`) - Hero's health and limit, chec
 
 ## Objects on the ground (v22)
 
-2026-10-14 the author threw his letter under Cavalorna's feet and said, "Take it.". He replied, "I can’t even see where you threw him": the objects on the ground NPC was not seen at all. Bridge: [npcview.cpp](../OpenGothic/ai_bridge/npcview.cpp), [npccontroller.cpp](../OpenGothic/ai_bridge/npccontroller.cpp); server: [perception.py](../server/src/gothic_ai/perception.py), [npc_tools.py](../server/src/gothic_ai/npc_tools.py).
+2026-10-14 the author threw his letter under Cavalorna's feet and said, "Take it.". He replied, "I can’t even see where you threw him": the objects on the ground NPC was not seen at all. Bridge: [npcview.cpp](../Jivat/ai_bridge/npcview.cpp), [npccontroller.cpp](../Jivat/ai_bridge/npccontroller.cpp); server: [perception.py](../server/src/gothic_ai/perception.py), [npc_tools.py](../server/src/gothic_ai/npc_tools.py).
 
 **In the form NPC — `items[]`**: what he sees on the ground. Motion vision, `Npc::canSeeItem`: field of view and beam to the frame of the subject.  3 m NPC notices the object and out of sight if there is nothing between them.
 
@@ -969,7 +969,7 @@ The server is only reading the field in e2e `group` (step B4 [npc-tools.md](npc-
 
 ## Chests NPC (v28)
 
-Bridge: [npcchests.cpp](../OpenGothic/ai_bridge/npcchests.cpp), [npccontroller.cpp](../OpenGothic/ai_bridge/npccontroller.cpp); server: [chests.py](../server/src/gothic_ai/chests.py). Why and how the server uses it — [npc-tools.md](npc-tools.md#chests).
+Bridge: [npcchests.cpp](../Jivat/ai_bridge/npcchests.cpp), [npccontroller.cpp](../Jivat/ai_bridge/npccontroller.cpp); server: [chests.py](../server/src/gothic_ai/chests.py). Why and how the server uses it — [npc-tools.md](npc-tools.md#chests).
 
 **`npc_chests {req, npc}`** → `result.value`: the chests that NPC can consider its own are the closest to the first.
 
@@ -993,7 +993,7 @@ The owner opens the locked chest without a key: the lock is removed only for the
 
 ## Hearing the hero's voice (v30)
 
-`npc_roster.npcs[].heard` — how many centimeters does the hero's voice go up NPC. Counts the bridge, [npcobserver.cpp](../OpenGothic/ai_bridge/npcobserver.cpp):
+`npc_roster.npcs[].heard` — how many centimeters does the hero's voice go up NPC. Counts the bridge, [npcobserver.cpp](../Jivat/ai_bridge/npcobserver.cpp):
 1. There is nothing between the head of the hero and NPC  `distance`. The wall is not considered to be that which closes only a straight line: a pillar, a trunk of a tree. The bridge checks two more lines, on 40 cm on the sides.
 2. Between them is a rock or a wall, the voice goes around the network of paths:
    - the nearest point of the path, which can be seen from the head of the hero (no further than 20 m);
@@ -1018,7 +1018,7 @@ Example, e2e `SCENARIO=hearing`:
 - `ZS_Dead`  `ZS_Unconscious` gives the hero an experience (`level × XP_PER_VICTORY`) if the last hit is the hero or a member of the squad;
 - the strikes of a member of the squad on the "hero - his fire" (`isFriendlyFire`).
 
-The bridge ([storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp)) now sends `hero_kill` and about killed by a member of the squad: they counted the order to kill.
+The bridge ([storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp)) now sends `hero_kill` and about killed by a member of the squad: they counted the order to kill.
 
 The server ([orders.py](../server/src/gothic_ai/orders.py)) places a flag while NPC is walking with the hero (the purpose of the conversation is a companion, or is on his order), and takes pictures when he leaves. Removes only what he put himself: the mark that the companion dialogue put (Kavalorn in his quest, `vanilla.py`), will be removed by scripts. e2e `SCENARIO=companion`,  `party` and `xp` steps: Cavalorne beats bandit, hero gets 30 experience.
 
@@ -1035,7 +1035,7 @@ In the photo, the hero `ahead` and `right`: directions forward from him and to t
 
 ## Their script symbols (v33)
 
-The 1 layer of director's characters ([director.md, stage 2](director.md#2-new-character)). In the engine, the registry of our script symbols (`OwnSymbols`, [ownsymbols.h](../OpenGothic/common/game/ownsymbols.h)):
+The 1 layer of director's characters ([director.md, stage 2](director.md#2-new-character)). In the engine, the registry of our script symbols (`OwnSymbols`, [ownsymbols.h](../Jivat/common/game/ownsymbols.h)):
 - director's variables (`vars` of the director v29);
 - NPC director – a copy of `DIR_…` with its own character, class and template initialization code.
 
@@ -1052,7 +1052,7 @@ The True Character Command (`story_npc`) is a layer 2.
 
 ## Director's character (v34)
 
-The 2 layer of director's characters ([director.md, stage 2](director.md#2-new-character)). The character makes a bridge ([storycast.cpp](../OpenGothic/ai_bridge/storycast.cpp)), checks and stores the server ([cast.py](../server/src/gothic_ai/cast.py)).
+The 2 layer of director's characters ([director.md, stage 2](director.md#2-new-character)). The character makes a bridge ([storycast.cpp](../Jivat/ai_bridge/storycast.cpp)), checks and stores the server ([cast.py](../server/src/gothic_ai/cast.py)).
 
 **Server → game: `story_npc`** (`req`; reply `result`). Fields of description (`NpcSpec`):
 - `npc` — id character `DIR_NPC_…`;
@@ -1081,7 +1081,7 @@ The bridge first checks the entire description, and then makes sure that the hal
 
 ## Director's Triggers (v35)
 
-The 1 layer of the director's events ([director.md, stage 3](director.md#3-events-and-chains)). Trigger - Event, Condition and Program. Counts its bridge ([storytriggers.cpp](../OpenGothic/ai_bridge/storytriggers.cpp)), with and without a server. Programs and trigger conditions are executed in the same place as the director’s dialogues ([storyruntime.cpp](../OpenGothic/ai_bridge/storyruntime.cpp)). The server builds triggers through [triggers.py](../server/src/gothic_ai/triggers.py).
+The 1 layer of the director's events ([director.md, stage 3](director.md#3-events-and-chains)). Trigger - Event, Condition and Program. Counts its bridge ([storytriggers.cpp](../Jivat/ai_bridge/storytriggers.cpp)), with and without a server. Programs and trigger conditions are executed in the same place as the director’s dialogues ([storyruntime.cpp](../Jivat/ai_bridge/storyruntime.cpp)). The server builds triggers through [triggers.py](../server/src/gothic_ai/triggers.py).
 
 **Operation `trigger` in `graph_patch`:**
 
@@ -1234,7 +1234,7 @@ Launcher takes them from `settings.toml`: `tts.a2f`, `tts.a2f_url` (from `.env` 
 
 `fake` — track without network for tests and e2e (`A2F=fake` in `scripts/e2e.sh` by default): deterministic, `jawOpen` by volume of each frame, other forms 0; format and order.
 
-The bridge takes apart `say_face` (`LineCues::readFace`) and gives the track to the head of the `line` speaker, in any order with her voice; the broken track is `Log::e`, the line goes without it. The head with its `FaceRig` and `speech_face` section leads the entire face along the track, aligned with the sound played; the original head of the track does not use the. Disable switch — `OPENGOTHIC_SPEECH_FACE=0` ([`own-content-characters.md`](own-content-characters.md)).
+The bridge takes apart `say_face` (`LineCues::readFace`) and gives the track to the head of the `line` speaker, in any order with her voice; the broken track is `Log::e`, the line goes without it. The head with its `FaceRig` and `speech_face` section leads the entire face along the track, aligned with the sound played; the original head of the track does not use the. Disable switch — `JIVAT_SPEECH_FACE=0` ([`own-content-characters.md`](own-content-characters.md)).
 
 ### Blood is a mark (v60)
 

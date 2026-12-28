@@ -205,20 +205,20 @@ def test_the_game_runs_in_its_home_and_finds_the_server(config):
     config.set("game.dev_mode", "true")
     assert game(config, LAYOUT, PORTS).argv[-1] == "-devmode"
     config.set("llm.body_net", "/nets/p30.bodynet")
-    assert game(config, LAYOUT, PORTS).env["OPENGOTHIC_BODY_NET"] == "/nets/p30.bodynet"
+    assert game(config, LAYOUT, PORTS).env["JIVAT_BODY_NET"] == "/nets/p30.bodynet"
 
 
 def test_the_game_gets_the_sharper_textures_when_they_are_made(config, tmp_path):
-    assert "OPENGOTHIC_TEXTURES" not in game(config, LAYOUT, PORTS).env
+    assert "JIVAT_TEXTURES" not in game(config, LAYOUT, PORTS).env
     with_hd = Layout(LAYOUT.repo, LAYOUT.uv, LAYOUT.game_bin, LAYOUT.game_dir, LAYOUT.game_home, tmp_path)
-    assert game(config, with_hd, PORTS).env["OPENGOTHIC_TEXTURES"] == str(tmp_path)
+    assert game(config, with_hd, PORTS).env["JIVAT_TEXTURES"] == str(tmp_path)
 
 
 @pytest.mark.parametrize(
     "field,variable",
     [
-        ("fracture_cache", "OPENGOTHIC_FRACTURE"),
-        ("convex_parts_cache", "OPENGOTHIC_CONVEX_PARTS"),
+        ("fracture_cache", "JIVAT_FRACTURE"),
+        ("convex_parts_cache", "JIVAT_CONVEX_PARTS"),
     ],
 )
 def test_the_game_gets_the_physics_cache_when_made(config, tmp_path, monkeypatch, field, variable):
@@ -231,8 +231,8 @@ def test_the_game_gets_the_physics_cache_when_made(config, tmp_path, monkeypatch
 @pytest.mark.parametrize(
     "field,variable",
     [
-        ("fracture_cache", "OPENGOTHIC_FRACTURE"),
-        ("convex_parts_cache", "OPENGOTHIC_CONVEX_PARTS"),
+        ("fracture_cache", "JIVAT_FRACTURE"),
+        ("convex_parts_cache", "JIVAT_CONVEX_PARTS"),
     ],
 )
 @pytest.mark.parametrize("override", ["/another/cache", ""])
@@ -249,23 +249,23 @@ def test_content_preserves_an_explicit_override(config, tmp_path, monkeypatch, o
     (tmp_path / "materials").mkdir()
     (tmp_path / "materials" / "materials.json").write_text("{}")
     layout = replace(LAYOUT, play_content=tmp_path)
-    monkeypatch.setenv("OPENGOTHIC_CONTENT", override)
-    assert content_env(layout) == {"OPENGOTHIC_CONTENT": override}
-    assert game(config, layout, PORTS).env["OPENGOTHIC_CONTENT"] == override
+    monkeypatch.setenv("JIVAT_CONTENT", override)
+    assert content_env(layout) == {"JIVAT_CONTENT": override}
+    assert game(config, layout, PORTS).env["JIVAT_CONTENT"] == override
 
 
 def test_the_game_gets_the_personal_content_when_enabled(config, tmp_path, monkeypatch):
-    monkeypatch.delenv("OPENGOTHIC_CONTENT", raising=False)
+    monkeypatch.delenv("JIVAT_CONTENT", raising=False)
     (tmp_path / "materials").mkdir()
     (tmp_path / "materials" / "materials.json").write_text("{}")
     layout = replace(LAYOUT, play_content=tmp_path)
-    assert content_env(layout) == {"OPENGOTHIC_CONTENT": str(tmp_path)}
-    assert game(config, layout, PORTS).env["OPENGOTHIC_CONTENT"] == str(tmp_path)
+    assert content_env(layout) == {"JIVAT_CONTENT": str(tmp_path)}
+    assert game(config, layout, PORTS).env["JIVAT_CONTENT"] == str(tmp_path)
 
 
 @pytest.mark.parametrize("exists", [False, True])
 def test_content_without_materials_is_not_enabled(tmp_path, monkeypatch, exists):
-    monkeypatch.delenv("OPENGOTHIC_CONTENT", raising=False)
+    monkeypatch.delenv("JIVAT_CONTENT", raising=False)
     content = tmp_path / "play-content"
     if exists:
         content.mkdir()
@@ -314,12 +314,12 @@ def test_latest_save(tmp_path):
 def test_the_inherited_environment_cannot_override_the_settings(monkeypatch):
     monkeypatch.setenv("GOTHIC_TTS_PROVIDER", "codex")
     monkeypatch.setenv("INWORLD_API_KEY", "from-the-shell")
-    monkeypatch.setenv("OPENGOTHIC_BODY_NET", "/shell/p30.bodynet")
+    monkeypatch.setenv("JIVAT_BODY_NET", "/shell/p30.bodynet")
     monkeypatch.setenv("HOME_TEST_VALUE", "kept")
     monkeypatch.setenv("VIRTUAL_ENV", "/launcher/.venv")
     env = child_env({"GOTHIC_AI_URL": "ws://127.0.0.1:1"})
     assert "GOTHIC_TTS_PROVIDER" not in env and "INWORLD_API_KEY" not in env and "VIRTUAL_ENV" not in env
-    assert "OPENGOTHIC_BODY_NET" not in env
+    assert "JIVAT_BODY_NET" not in env
     assert env["HOME_TEST_VALUE"] == "kept" and env["GOTHIC_AI_URL"] == "ws://127.0.0.1:1"
     assert env["PYTHONUNBUFFERED"] == "1"
 
@@ -337,7 +337,7 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
 
     game_dir = tmp_path / "Gothic II"
     (game_dir / "DATA").mkdir(parents=True)  # case differs between installs
-    binary = repo / "OpenGothic" / "build" / "opengothic" / "Gothic2Notr"
+    binary = repo / "Jivat" / "build" / "jivat" / "Gothic2Notr"
     binary.parent.mkdir(parents=True)
     binary.write_text("#!/bin/sh\n")
     binary.chmod(0o755)
@@ -347,20 +347,20 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
     (content / "materials" / "materials.json").write_text("{}")
     monkeypatch.setattr(commands, "PLAY_CONTENT", content)
     monkeypatch.setattr(commands.sys, "platform", "linux")
-    monkeypatch.delenv("OPENGOTHIC_CONTENT", raising=False)
+    monkeypatch.delenv("JIVAT_CONTENT", raising=False)
     with pytest.raises(LaunchError, match="no ready base"):
         find_layout(config)
     converter = binary.with_name("content-convert")
     converter.touch(mode=0o755)
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "0" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "0" * 64)
     with pytest.raises(LaunchError, match="no ready base"):
         find_layout(config)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT")
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT")
     layout = find_layout(config)
     assert layout.game_bin == binary and layout.game_dir == game_dir and layout.uv == Path("/bin/sh")
     assert layout.play_content == content
 
-    bundled = binary.parent / "OpenGothic Dev.app" / "Contents" / "MacOS" / "Gothic2Notr"
+    bundled = binary.parent / "Jivat Dev.app" / "Contents" / "MacOS" / "Gothic2Notr"
     bundled.parent.mkdir(parents=True)
     bundled.symlink_to("../../../Gothic2Notr")  # as scripts/make-dev-app.sh makes it
     (bundled.parent / "content-convert").symlink_to("../../../content-convert")
@@ -382,13 +382,13 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
     layout = find_layout(config)
     assert layout.game_dir == settings
     assert preparation(binary, settings, tmp_path) is None
-    assert game(config, layout, PORTS).env["OPENGOTHIC_BASE"] == str(native)
+    assert game(config, layout, PORTS).env["JIVAT_BASE"] == str(native)
     config.set("voice.enabled", "true")
     config.set("tts.provider", "inworld")
     for name in ("server", "tts"):
-        assert by_name(services(config, layout, PORTS, tmp_path))[name].env["OPENGOTHIC_BASE"] == str(native)
+        assert by_name(services(config, layout, PORTS, tmp_path))[name].env["JIVAT_BASE"] == str(native)
     version_file.write_text("8\n7\n")
-    assert commands.prepared_game_environment(binary, settings)["OPENGOTHIC_BASE"] == str(native)
+    assert commands.prepared_game_environment(binary, settings)["JIVAT_BASE"] == str(native)
     version_file.write_text("6\n5\n")
     with pytest.raises(RuntimeError, match="native catalog version is 7, game requires 5 through 6"):
         commands.prepared_game_environment(binary, settings)
@@ -398,7 +398,7 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
     metadata = json.loads((native / "base.json").read_bytes())
     metadata["native_script_base"]["version"] = 2
     (native / "base.json").write_text(json.dumps(metadata))
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(native))
+    monkeypatch.setenv("JIVAT_BASE", str(native))
     config.set("game.dir", str(game_dir))
     with pytest.raises(LaunchError, match="needs a prepared native v3 profile"):
         find_layout(config)
@@ -414,13 +414,13 @@ def test_pinned_native_base_can_use_store_when_cached_catalog_is_invalid(tmp_pat
     shutil.copytree(fixture, stored)
     binary = tmp_path / "Gothic2Notr"
     binary.with_name("native-catalog-version.txt").write_text("7\n")
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", fingerprint)
-    monkeypatch.setenv("OPENGOTHIC_BASE_STORE", str(store_root))
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", fingerprint)
+    monkeypatch.setenv("JIVAT_BASE_STORE", str(store_root))
 
-    assert commands.prepared_game_environment(binary, game_dir)["OPENGOTHIC_BASE"] == str(cache)
+    assert commands.prepared_game_environment(binary, game_dir)["JIVAT_BASE"] == str(cache)
     catalog = cache / "definitions/native-catalog.json"
     catalog.write_bytes(catalog.read_bytes().replace(b'"version":7', b'"version":8'))
-    assert commands.prepared_game_environment(binary, game_dir)["OPENGOTHIC_BASE"] == str(stored)
+    assert commands.prepared_game_environment(binary, game_dir)["JIVAT_BASE"] == str(stored)
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin"])
@@ -455,10 +455,10 @@ def test_ryzen_settings_load_shared_fingerprints_before_preparation(config, tmp_
     config.set("game.dir", str(settings))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(commands.sys, "platform", "linux")
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
-    monkeypatch.setenv("OPENGOTHIC_BASE_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE_STORE", str(tmp_path / "store"))
     for key in (
-        "GOTHIC_DIR", "OPENGOTHIC_BASE", "OPENGOTHIC_BASE_FINGERPRINT", "OPENGOTHIC_VIDEOS_FINGERPRINT"
+        "GOTHIC_DIR", "JIVAT_BASE", "JIVAT_BASE_FINGERPRINT", "JIVAT_VIDEOS_FINGERPRINT"
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("GOTHIC_DIR", "/Volumes/x")
@@ -476,15 +476,15 @@ def test_ryzen_settings_load_shared_fingerprints_before_preparation(config, tmp_
     assert selected.env["GOTHIC_DIR"] == str(settings)
     assert selected.argv[-2:] == ["-save", "1"]
     assert selected.cwd == layout.game_home
-    assert selected.env["OPENGOTHIC_BASE_FINGERPRINT"] == "a" * 64
-    assert selected.env["OPENGOTHIC_VIDEOS_FINGERPRINT"] == "b" * 64
+    assert selected.env["JIVAT_BASE_FINGERPRINT"] == "a" * 64
+    assert selected.env["JIVAT_VIDEOS_FINGERPRINT"] == "b" * 64
     prepared = preparation(binary, settings, tmp_path, selected.env)
     assert prepared.argv == [str(converter), "resolve", str(settings)]
-    assert prepared.env["OPENGOTHIC_BASE_FINGERPRINT"] == "a" * 64
+    assert prepared.env["JIVAT_BASE_FINGERPRINT"] == "a" * 64
     assert not (home / ".cache/gothic-ai/base/current").exists()
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "c" * 64)
-    assert find_layout(config).game_env["OPENGOTHIC_BASE_FINGERPRINT"] == "c" * 64
-    monkeypatch.setenv("OPENGOTHIC_BASE", "/explicit/base")
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "c" * 64)
+    assert find_layout(config).game_env["JIVAT_BASE_FINGERPRINT"] == "c" * 64
+    monkeypatch.setenv("JIVAT_BASE", "/explicit/base")
     with pytest.raises(LaunchError, match="no ready base"):
         find_layout(config)
 
@@ -523,16 +523,16 @@ def test_ryzen_settings_replace_stale_base_with_engine_format(config, tmp_path, 
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(commands.sys, "platform", "linux")
     for key in tuple(os.environ):
-        if key.startswith("OPENGOTHIC_BASE") or key in ("GOTHIC_DIR", "OPENGOTHIC_VIDEOS_FINGERPRINT"):
+        if key.startswith("JIVAT_BASE") or key in ("GOTHIC_DIR", "JIVAT_VIDEOS_FINGERPRINT"):
             monkeypatch.delenv(key)
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(cache))
-    monkeypatch.setenv("OPENGOTHIC_BASE_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(cache))
+    monkeypatch.setenv("JIVAT_BASE_STORE", str(tmp_path / "store"))
     config.set("paths.repo", str(repo))
     config.set("paths.uv", "/bin/sh")
     config.set("paths.game_bin", str(binary))
     config.set("game.dir", str(settings))
 
-    assert find_layout(config).game_env["OPENGOTHIC_BASE_FINGERPRINT"] == "b" * 64
+    assert find_layout(config).game_env["JIVAT_BASE_FINGERPRINT"] == "b" * 64
 
 
 @posix_only
@@ -588,26 +588,26 @@ def test_free_ports_differ():
 
 @posix_only
 def test_preparation_uses_the_converter_beside_the_selected_game(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "")
-    binary = tmp_path / "OpenGothic Dev.app/Contents/MacOS/Gothic2Notr"
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "")
+    binary = tmp_path / "Jivat Dev.app/Contents/MacOS/Gothic2Notr"
     binary.parent.mkdir(parents=True)
     binary.symlink_to("/another/build/Gothic2Notr")
     converter = binary.with_name("content-convert")
     converter.write_text("#!/bin/sh\nexit 0\n")
     converter.chmod(0o755)
     game_dir = tmp_path / "Gothic II"
-    proc = preparation(binary, game_dir, tmp_path, {"OPENGOTHIC_BASE": ""})
+    proc = preparation(binary, game_dir, tmp_path, {"JIVAT_BASE": ""})
     assert proc is not None
     assert proc.argv == [str(converter), "resolve", str(game_dir)]
     assert proc.name == "prepare" and proc.cwd == tmp_path and not proc.restart
 
 
-@pytest.mark.parametrize("key", ["OPENGOTHIC_BASE", "OPENGOTHIC_BASE_FINGERPRINT"])
+@pytest.mark.parametrize("key", ["JIVAT_BASE", "JIVAT_BASE_FINGERPRINT"])
 @pytest.mark.parametrize("inherited", [True, False])
 def test_preparation_skips_explicit_game_bases(tmp_path, monkeypatch, key, inherited):
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT", raising=False)
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT", raising=False)
     env = {}
     if inherited:
         monkeypatch.setenv(key, "selected-base")
@@ -619,8 +619,8 @@ def test_preparation_skips_explicit_game_bases(tmp_path, monkeypatch, key, inher
 @posix_only
 @pytest.mark.parametrize("exists", [False, True])
 def test_preparation_requires_an_executable_converter(tmp_path, monkeypatch, exists):
-    monkeypatch.delenv("OPENGOTHIC_BASE", raising=False)
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT", raising=False)
+    monkeypatch.delenv("JIVAT_BASE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT", raising=False)
     converter = tmp_path / "content-convert"
     if exists:
         converter.write_text("#!/bin/sh\n")
@@ -667,13 +667,13 @@ def test_standalone_game_profile_layout_and_commands(tmp_path, monkeypatch):
     assert layout.standalone_game == ash.resolve()
     assert layout.standalone_game_id == "ashvale_demo"
     assert layout.world_pack == (ash / "ai").resolve()
-    assert layout.game_env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+    assert layout.game_env["JIVAT_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
     assert layout.hd_textures is None and layout.fracture_cache is None
 
     g = game(cfg, layout, PORTS)
     assert g.argv == [str(game_bin), "--game", str(ash.resolve())]
     assert "-g" not in g.argv
-    assert g.env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+    assert g.env["JIVAT_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
 
     procs = by_name(services(cfg, layout, PORTS, tmp_path))
     srv_argv = procs["server"].argv

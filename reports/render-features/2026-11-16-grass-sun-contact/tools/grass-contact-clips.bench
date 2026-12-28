@@ -1,9 +1,9 @@
 # The sun's screen ray over the grass (../README.md), the clips of the acceptance: the user judges
-# «без луча | с лучом» by eye. Two runs record the same clips, without it (OPENGOTHIC_GRASS_CONTACT=0) and the
+# «без луча | с лучом» by eye. Two runs record the same clips, without it (JIVAT_GRASS_CONTACT=0) and the
 # game's; ../../2026-11-15-night-interiors/tools/lamp_contact_clips.py puts them side by side:
 #   lamp_contact_clips.py <without> <with> <out> --prefix grass-contact-
-#   OPENGOTHIC_RT=1 OPENGOTHIC_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
-#     OPENGOTHIC_CONTENT=<the working content> [OPENGOTHIC_GRASS_CONTACT=0] scripts/bench.sh <this file> <out>
+#   JIVAT_RT=1 JIVAT_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
+#     JIVAT_CONTENT=<the working content> [JIVAT_GRASS_CONTACT=0] scripts/bench.sh <this file> <out>
 # The wind is the game's: the shadows move with the blades.
 # @timeout 900
 seed 73013

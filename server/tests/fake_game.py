@@ -1,4 +1,4 @@
-"""Minimal stand-in for OpenGothic's ai_bridge, for tests."""
+"""Minimal stand-in for Jivat's ai_bridge, for tests."""
 
 from __future__ import annotations
 

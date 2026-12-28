@@ -44,15 +44,15 @@ def test_resolve_host_explicit_windows_and_non_ryzen_hosts():
 
 
 def test_collect_local_manifest_excludes_build_and_private_dirs(tmp_path):
-    (tmp_path / "OpenGothic/island/program").mkdir(parents=True)
-    (tmp_path / "OpenGothic/island/program/main.cpp").write_text("int main(){}\n")
+    (tmp_path / "Jivat/island/program").mkdir(parents=True)
+    (tmp_path / "Jivat/island/program/main.cpp").write_text("int main(){}\n")
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/island.sh").write_text("#!/bin/sh\n")
     # Excluded directories and files
     for rel in (
         ".git/HEAD",
-        "OpenGothic/build/a.obj",
-        "OpenGothic/build-win/a.obj",
+        "Jivat/build/a.obj",
+        "Jivat/build-win/a.obj",
         "server/.venv/bin/python",
         "game/Gothic.ini",
         "data/foo.bin",
@@ -68,7 +68,7 @@ def test_collect_local_manifest_excludes_build_and_private_dirs(tmp_path):
 
     manifest = ryzen_win.collect_local_manifest(tmp_path)
     assert sorted(manifest.keys()) == [
-        "OpenGothic/island/program/main.cpp",
+        "Jivat/island/program/main.cpp",
         "scripts/island.sh",
     ]
 
@@ -168,9 +168,9 @@ def test_runner_base_delegates_installation_selection_to_converter(tmp_path):
     (part / "base.json").write_text("{}")
     (tmp_path / "content-convert.ps1").write_text(r"""
 if ($args.Count -ne 2 -or $args[0] -ne 'resolve' -or $args[1] -ne 'Gothic II') { throw 'Wrong invocation' }
-if ($env:OPENGOTHIC_BASE -or $env:OPENGOTHIC_BASE_FINGERPRINT -or
-    $env:OPENGOTHIC_BASE_STORE -or $env:OPENGOTHIC_VIDEOS_FINGERPRINT) { throw 'Leaked player settings' }
-Join-Path $env:OPENGOTHIC_BASE_CACHE ('a' * 64)
+if ($env:JIVAT_BASE -or $env:JIVAT_BASE_FINGERPRINT -or
+    $env:JIVAT_BASE_STORE -or $env:JIVAT_VIDEOS_FINGERPRINT) { throw 'Leaked player settings' }
+Join-Path $env:JIVAT_BASE_CACHE ('a' * 64)
 exit 0
 """)
     run_storage_script(tmp_path, r"""
@@ -179,7 +179,7 @@ function Join-Path($Path, $ChildPath) {
     if ($ChildPath -eq 'content-convert.exe') { $ChildPath = 'content-convert.ps1' }
     [IO.Path]::Combine($Path, $ChildPath)
 }
-foreach ($key in 'OPENGOTHIC_BASE','OPENGOTHIC_BASE_FINGERPRINT','OPENGOTHIC_VIDEOS_FINGERPRINT','OPENGOTHIC_BASE_STORE') {
+foreach ($key in 'JIVAT_BASE','JIVAT_BASE_FINGERPRINT','JIVAT_VIDEOS_FINGERPRINT','JIVAT_BASE_STORE') {
     Set-Item "Env:$key" 'player'
 }
 $selected = Resolve-RunnerBase $root (Join-Path $root 'Gothic2Notr.exe') 'Gothic II'

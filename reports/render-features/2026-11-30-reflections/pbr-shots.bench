@@ -1,5 +1,5 @@
 # Step 2 PBR reflections A/B capture (sky = legacy before | ssr = 2a L2 GI probes | rt = 2a+2b full PBR RT).
-# Run with OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content WORLD=NEWWORLD.ZEN TEMPEST_WINDOW_SIZE=1920x1080
+# Run with JIVAT_CONTENT=$HOME/.local/share/gothic-ai/content WORLD=NEWWORLD.ZEN TEMPEST_WINDOW_SIZE=1920x1080
 seed 73013
 cheat god
 overlay off

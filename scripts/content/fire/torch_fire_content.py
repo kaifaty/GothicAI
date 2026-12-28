@@ -9,7 +9,7 @@ reports/content/remaster/wall-torch/README.md, items 8 and 9. Both forms take th
 reports/content/remaster/wall-torch/fire/content and the flame atlas of fire_atlas.py (outside git, 2.8 MB) as
 OWN_TORCH_FLAME.TGA in materials/ with its line in materials.json.
 
-CONTENT_DIR is a content root (OPENGOTHIC_CONTENT) for a look at the torch: an empty folder, or a copy of the
+CONTENT_DIR is a content root (JIVAT_CONTENT) for a look at the torch: an empty folder, or a copy of the
 installed content for a shot in its real surroundings; never the installed content itself. It also gets
 OWN_HUT_SMOKE.TGA, the puff of the huts' smoke that the soot reuses (default: the installed content's).
 

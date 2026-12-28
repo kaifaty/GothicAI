@@ -7,7 +7,7 @@ description: Select, refine and test Kimodo clips for BIP01 in GothicAI, includi
 
 Contrast [motion-layer](../../../docs/movement-architecture.md) and the record that the engine plays. The scripts of this skill read `HUMANS.MDH` (BIP01). Apply them only to those records.
 
-- New locomotion and parkour used X-SOMA. Out-of-fight skid `T_ROLL_FORWARD` enters `traversal_xsoma.parkourclips`. Build — [locomatch_db.py](../../../scripts/locomatch_db.py) `build-traversal --roll-forward <образец.npz> --out <черновик>/traversal_xsoma.parkourclips`. For the test, point `OPENGOTHIC_PARKOUR_DIR=<черновик>`. Testing - [scripture Traversal](../../../scripts/bench/xsoma-parkour-traversal.bench), take `roll-forward`.
+- New locomotion and parkour used X-SOMA. Out-of-fight skid `T_ROLL_FORWARD` enters `traversal_xsoma.parkourclips`. Build — [locomatch_db.py](../../../scripts/locomatch_db.py) `build-traversal --roll-forward <образец.npz> --out <черновик>/traversal_xsoma.parkourclips`. For the test, point `JIVAT_PARKOUR_DIR=<черновик>`. Testing - [scripture Traversal](../../../scripts/bench/xsoma-parkour-traversal.bench), take `roll-forward`.
 - For migrated `AnimationSolver` clips (Layer 2B), export directly to native `HUM_RIG_SOMA.MDH` sidecars without `BIP01` retargeting via `scripts/content/anim/xsoma_export.py` (accepts Kimodo `somaskel77`/`somaskel30` `.npz` and BVH, supports `--warp`, `--trim`, `--fps`, `--mirror`, `--mask upper_body --mask-root Spine1`, `.json`/`.glb`) and pack into `<content>/animations/xsoma/` via `scripts/content/anim/xsoma_pack.py` (`--base-models <base>/content/models --strict-keys`, `--remove` for rollback). Measure and diff Khorinis migration coverage via `scripts/bench/xsoma-anim-coverage.bench` + `scripts/xsoma_anim_coverage.py --humans-only [--compare BEFORE AFTER]`. Editing a `BIP01` backup will not take effect on `HUM_RIG_SOMA` actors when an `animations/xsoma/*.json` sidecar is present.
 
 ## Choice of task
@@ -60,7 +60,7 @@ Skill scripts run from the root of the repository. If the script is drawing (Pil
 ## How the engine plays the move
 
 - **Name of move.** `MeleeDodge::animationName` it is assembled from the prefix of the rack, the form and the direction `T_1H` + `DASH`, `ROLL` or `ROLLHEAVY` + `B`, `L`, `R` or `F`. The type depends on the armor: light - jerk, medium - roll, heavy - heavy roll. Heavy forward with the battering ram on, a ram plays, a heavy roll forward - only a spare one.
-- **Invulnerability.** Window of invulnerability engine holds its, MS from the beginning: snatch 40–360, roll 40–470, heavy 40–390 (`OpenGothic/common/game/meleedodge.cpp`). The course lies on the ground and flips inside this window.
+- **Invulnerability.** Window of invulnerability engine holds its, MS from the beginning: snatch 40–360, roll 40–470, heavy 40–390 (`Jivat/common/game/meleedodge.cpp`). The course lies on the ground and flips inside this window.
 - **Stand teams:**
   - `melee-shadow weapon 1h` sword-leading 2;
   - `stats 1h <n> talent 0|1|2` level-up;
@@ -145,8 +145,8 @@ After each edit, run `defects.py` again: the edit should not give birth to a new
 4. Two runs, "was" with the game's content and "became" with a copy:
 
 ```sh
-TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content scripts/bench.sh $W/look.bench $W/bench-old
-TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local OPENGOTHIC_CONTENT=$W/content scripts/bench.sh $W/look.bench $W/bench-new
+TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local JIVAT_CONTENT=$HOME/.local/share/gothic-ai/content scripts/bench.sh $W/look.bench $W/bench-old
+TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local JIVAT_CONTENT=$W/content scripts/bench.sh $W/look.bench $W/bench-new
 ```
 
 **6. View and video.**

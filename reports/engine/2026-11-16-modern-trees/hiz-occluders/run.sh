@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The runs of hiz-occluders.md: the forest of 1 024 spruces of the tree cost stand (tree-cost/run.sh,
-# scripts/bench/perf-trees.bench) once with the crowns in the occluder pass (off: OPENGOTHIC_HIZ_SKIP_CROWNS=0, the
+# scripts/bench/perf-trees.bench) once with the crowns in the occluder pass (off: JIVAT_HIZ_SKIP_CROWNS=0, the
 # code of main) and once out of it (on), on one Ryzen build, in one quiet queue job (the user's limit of 2026-11-18:
 # no control of our own, no repeats; the control without spruces is the probe's). The set is a copy of
 # ~/gothic-ai/tree-cost/content/tree-cost-1024 in ~/gothic-ai/tree-hiz/content/. The frames of the views come back
@@ -21,10 +21,10 @@ REMOTE_OUT="$HOME_R/gothic-ai/tree-hiz/runs/$RUN"
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ')"
 
-ssh "$HOST" "mkdir -p '$SOURCE/OpenGothic' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$CONTENT'
+ssh "$HOST" "mkdir -p '$SOURCE/Jivat' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$CONTENT'
   [ -d '$CONTENT/tree-cost-1024' ] || cp -a ~/gothic-ai/tree-cost/content/tree-cost-1024 '$CONTENT/'"
 rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' \
-  "$ROOT/OpenGothic/" "$HOST:$SOURCE/OpenGothic/"
+  "$ROOT/Jivat/" "$HOST:$SOURCE/Jivat/"
 rsync -a "$ROOT"/scripts/{ryzen-build.sh,perf.sh,perf_report.py,perf_gpu_log.py,base-ensure.sh,ryzen_game.py} "$HOST:$SOURCE/scripts/"
 rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:$SOURCE/scripts/convert/"
 rsync -a "$ROOT"/scripts/bench/perf-*.bench "$HOST:$SOURCE/scripts/bench/"
@@ -44,7 +44,7 @@ JOB="set -u"$'\n'
 line() {  # variant, round
   local name="${1%%|*}" rest="${1#*|}"
   local set="${rest%%|*}" switch="${rest#*|}"
-  JOB+="echo \"tree-hiz: $name round $2\"; env ${ENV[*]} NO_BUILD=1 PERF_ENV='OPENGOTHIC_CONTENT=$CONTENT/$set OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_HIZ_SKIP_CROWNS=$switch' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name/round-$2 trees || echo \"tree-hiz: $name round $2 FAILED\""$'\n'
+  JOB+="echo \"tree-hiz: $name round $2\"; env ${ENV[*]} NO_BUILD=1 PERF_ENV='JIVAT_CONTENT=$CONTENT/$set JIVAT_GPU_PASSES=1 JIVAT_HIZ_SKIP_CROWNS=$switch' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name/round-$2 trees || echo \"tree-hiz: $name round $2 FAILED\""$'\n'
 }
 for v in "${VARIANTS[@]}"; do line "$v" 1; done
 "$ROOT/scripts/gq" --host "$HOST" run --class quiet --threads 4 --mem 5G --gpu-mem 4G --display --max 40m \

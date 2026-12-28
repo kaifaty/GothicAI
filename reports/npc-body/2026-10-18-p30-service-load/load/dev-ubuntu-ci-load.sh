@@ -5,7 +5,7 @@ set -euo pipefail
 root=$HOME/gothic-ai/p30-load
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$VULKAN_SDK/bin:$PATH"
-[[ -f "$root/build/build.ninja" ]] || cmake -S "$HOME/gothic-ai/body-video/source-merged/OpenGothic" -B "$root/build" -G Ninja \
+[[ -f "$root/build/build.ninja" ]] || cmake -S "$HOME/gothic-ai/body-video/source-merged/Jivat" -B "$root/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" > "$root/configure.log" 2>&1
 [[ "${1:-}" == configure ]] && exit 0

@@ -554,17 +554,17 @@ fs::path baseCatalogFile(const fs::path& base, std::string_view dir, std::string
   }
 
 fs::path meshCatalogBase() {
-  if(const auto* base = std::getenv("OPENGOTHIC_BASE"); base!=nullptr && *base!='\0')
+  if(const auto* base = std::getenv("JIVAT_BASE"); base!=nullptr && *base!='\0')
     return base;
   const auto cache = BaseStore::cacheRoot();
-  if(const auto* fingerprint = std::getenv("OPENGOTHIC_BASE_FINGERPRINT"); fingerprint!=nullptr && *fingerprint!='\0') {
+  if(const auto* fingerprint = std::getenv("JIVAT_BASE_FINGERPRINT"); fingerprint!=nullptr && *fingerprint!='\0') {
     const std::string_view key(fingerprint);
     if(key.size()!=64 || key.find_first_not_of("0123456789abcdef")!=std::string_view::npos)
-      throw std::runtime_error("invalid OPENGOTHIC_BASE_FINGERPRINT");
+      throw std::runtime_error("invalid JIVAT_BASE_FINGERPRINT");
     const auto local = cache/fingerprint;
     if(fs::is_regular_file(baseCatalogFile(local,"models","models.json")))
       return local;
-    if(const auto* store = std::getenv("OPENGOTHIC_BASE_STORE"); store!=nullptr && *store!='\0')
+    if(const auto* store = std::getenv("JIVAT_BASE_STORE"); store!=nullptr && *store!='\0')
       return fs::path(store)/"base"/fingerprint;
     return local;
     }
@@ -592,7 +592,7 @@ std::set<std::string> modelOnlyMeshes() {
   const auto modelIndex = baseCatalogFile(base,"models","models.json");
   const auto meshIndex = baseCatalogFile(base,"meshes","meshes.json");
   if(base.empty() || !fs::is_regular_file(modelIndex) || !fs::is_regular_file(meshIndex))
-    throw std::runtime_error("cook-mesh-lod needs a ready base with model and static mesh catalogs; set OPENGOTHIC_BASE");
+    throw std::runtime_error("cook-mesh-lod needs a ready base with model and static mesh catalogs; set JIVAT_BASE");
   const auto models = readIndex(modelIndex);
   const auto meshes = readIndex(meshIndex);
   if(!models.HasMember("files") || !models["files"].IsObject())

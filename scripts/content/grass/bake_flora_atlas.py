@@ -1209,7 +1209,7 @@ def main() -> None:
 
     albedo_rgba = np.concatenate([albedo_dil, alpha[..., None]], axis=2).astype(np.float32)
 
-    # Write DDS maps for OpenGothic (loaded via Resources::loadOptionalLinearTexture -> TextureKind::Orm)
+    # Write DDS maps for Jivat (loaded via Resources::loadOptionalLinearTexture -> TextureKind::Orm)
     # albedo.dds: DXT5 with coverage-preserving cutout mip chain (linear RGB + binary cutout alpha)
     write_cutout_dds_numpy(args.out_dir / "albedo.dds", albedo_rgba)
     # normal.dds: DXT1 linear RGB (nx, ny_up, nz_front in [0..1])

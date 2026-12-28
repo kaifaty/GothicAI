@@ -1,6 +1,6 @@
 # Onar's north field after step A of reports/content/2026-11-19-crop-fields/alive.md (the field grown and worked):
 # the four cameras of crop-onar.bench for the pairs «сейчас | стало», two new views and two clips.
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-onar-alive <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-onar-alive <out>
 # @timeout 600
 seed 73013
 cheat god

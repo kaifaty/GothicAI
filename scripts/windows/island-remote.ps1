@@ -514,7 +514,7 @@ if ($Action -eq 'build') {
         }
     }
 
-    $source = Join-Path $StateDir 'source\OpenGothic'
+    $source = Join-Path $StateDir 'source\Jivat'
     $cmakeExe = (Get-Command cmake.exe).Source
     $options = @(Get-RunnerOptions RelWithDebInfo -Benchmark:$Benchmark)
     try {
@@ -549,7 +549,7 @@ if ($Action -eq 'build') {
         exit 0
     }
 
-    $testExe = Join-Path $build 'opengothic\gothic-island-program-test.exe'
+    $testExe = Join-Path $build 'jivat\gothic-island-program-test.exe'
     if (-not (Test-Path -LiteralPath $testExe)) {
         Write-Error "island: missing test binary: $testExe"
         exit 1
@@ -563,7 +563,7 @@ if ($Action -eq 'build') {
 # NGX probes files outside the isolated roots and can block in telemetry shutdown in Session 0.
 # Prefer the configured build over a possibly stale DLL. Staged binaries may lack a CMake cache.
 $cache = Join-Path $StateDir 'build\CMakeCache.txt'
-$dlss = Test-Path -LiteralPath (Join-Path $StateDir 'build\opengothic\nvngx_dlss.dll') -PathType Leaf
+$dlss = Test-Path -LiteralPath (Join-Path $StateDir 'build\jivat\nvngx_dlss.dll') -PathType Leaf
 if (Test-Path -LiteralPath $cache -PathType Leaf) {
     $option = Select-String -LiteralPath $cache -Pattern '^TEMPEST_BUILD_DLSS:[^=]+=' | Select-Object -First 1
     if ($option) {
@@ -583,10 +583,10 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { Write-Error 'island: ETW kernel file tracing requires an elevated administrator SSH session'; exit 76 }
 
-$binaryDir = Join-Path $StateDir 'build\opengothic'
+$binaryDir = Join-Path $StateDir 'build\jivat'
 $islandExe = Join-Path $binaryDir 'engine-island.exe'
 $islandDataSrc = Join-Path $StateDir 'build\island'
-$routeSrc = Join-Path $StateDir 'source\OpenGothic\island\scripts\route.txt'
+$routeSrc = Join-Path $StateDir 'source\Jivat\island\scripts\route.txt'
 foreach ($req in $islandExe, $islandDataSrc, $routeSrc) {
     if (-not (Test-Path -LiteralPath $req)) { Write-Error "island: missing build output: $req"; exit 76 }
 }
@@ -673,7 +673,7 @@ try {
     $psi.EnvironmentVariables['DISABLE_VK_LAYER_VALVE_steam_overlay_1'] = '1'
     $psi.EnvironmentVariables['DISABLE_VK_LAYER_VALVE_steam_fossilize_1'] = '1'
     $psi.EnvironmentVariables['ALSOFT_DRIVERS'] = 'null'
-    $psi.EnvironmentVariables['OPENGOTHIC_CENSUS'] = $censusPath
+    $psi.EnvironmentVariables['JIVAT_CENSUS'] = $censusPath
 
     $proc = [System.Diagnostics.Process]::Start($psi)
     $rootPid = $proc.Id

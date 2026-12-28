@@ -9,7 +9,7 @@ While the speaker is playing the gesture of the hands, the head is held by a lay
 - **Head gestured** (`Gaze::Input::steady`, `graphics/mesh/gaze.*`). The clip of the gesture rocks the body along with the head. The look and before took the turn of the head to the side completely, and from the tilt forward and backward - only a slow part. Now, under gesture, he's taking everything the clip gives his head: a turn, a full tilt back and forth, and a sideways tilt. The head looks at the interlocutor (without the interlocutor – right on the body) and moves only from the voice (`TalkGestures`), the body and hands gesture under it. Limits: 50° sideways, 45° back and forth and 45° sideways.
 - **When he holds** (`MdlVisual::updateGestures`, field `gestureHead`). From the beginning of the gesture and 0,9 after the end of the gesture - until the bones return to the rack. The gesture starts from the rack, the clip has not yet moved its head, so the retention is switched on immediately completely; if the head is already shifted, the weight goes beyond 0,15 with a smooth curve. He's leaving for 0,25 s. If the gesture is interrupted by another animation (weapon, object, nod from the AI queue), the hold is removed immediately: the head belongs to this animation. Novoc and other animations outside the gesture work as before.
 - **Stopping the gesture without jerking** (`AnimBlend::easeOut`, `Pose::stopAnim(name, atEase)`). A gesture that is interrupted because the line has ended (via 0,5 with after the voice, `Tail`) or another (`DialogMenu`) has spoken stops "at will" his bones return to the rack no faster than they would return linear transition from the script model (`blendOut` gestures - 0,4 with the model). The inertial transition curve has a velocity in the middle of 1,875 times higher than that of a linear of the same length, so the transition lasts 0,4 × 1,875 = 0,75 s. The 0,3 limit with (`maxTime`) does not apply to such a transition: it is necessary for the legs, and the gesture does not lead them to the transition. The bones of another switch in the same frame save their time. A cliff for a weapon or object is the old, fast.
-- **Disable switch:** `OPENGOTHIC_GESTURE_HEAD=0` (in the `gestures head off` booth) - head goes for the clip of the gesture, the gesture is cut off for 0,3 s, as it was. Multiplier and limit of free stop — `aniblend param ease`, `easemax`.
+- **Disable switch:** `JIVAT_GESTURE_HEAD=0` (in the `gestures head off` booth) - head goes for the clip of the gesture, the gesture is cut off for 0,3 s, as it was. Multiplier and limit of free stop — `aniblend param ease`, `easemax`.
 - **Test setup:** [`gesture-head-clip.bench`](../../../scripts/bench/gesture-head-clip.bench) — hero speaks lines of his voice with the gesture that assigned the test bench (`gestures pick 6 3` - following gestures on the list instead of random gestures).  `metrics.csv` – tilt of the head sideways on the clip and on the screen (`g_animroll`, `g_froll`) and the weight of the retention (`g_steady`);  `gaze_jerk` report flag test bench now sees and tilt to the side.
 - **Tests:** `gothic-facerig-test` — head on a synthetic body under a gesture with 10 keys once per second, free stop, gestures on the list of the test bench.
 
@@ -86,14 +86,14 @@ The original led this transition linearly beyond 0,4 s: 75°/s for the head, 250
 
 ## Acceptance
 
-1. Numbers are watchmen, not reception.  `gesture-head-clip.bench` booth on Ryzen, "was" (`OPENGOTHIC_GESTURE_HEAD=0`) and "became", 3, 6, 8, 9, nod and voice swing switched off. Facial motion against wall per frame (`track.py`): the largest and most p95; threshold — 3 px.
+1. Numbers are watchmen, not reception.  `gesture-head-clip.bench` booth on Ryzen, "was" (`JIVAT_GESTURE_HEAD=0`) and "became", 3, 6, 8, 9, nod and voice swing switched off. Facial motion against wall per frame (`track.py`): the largest and most p95; threshold — 3 px.
 2. The look holds the interlocutor: `g_err` and the `gaze_off` flag report.
 3. Clip "Was | Became" - takes the user's eye. Close-up on gestures and general plan for the break of the (gesture hands drop).
 4. `gothic-facerig-test` reddens on the previous behavior: without holding the head swings with the clip (step more 2° per frame, slope more 20°), with it - step less 0,35°.
 
 ## Verification
 
- 13.11.2026 runs on Ryzen, `gesture-head-clip.bench`,  3a hero head with Mark (`content-tests/hero-head-3a-voice1`), 1280×720, 30 frames / s. "There was" - the same build with `OPENGOTHIC_GESTURE_HEAD=0`. Video, key and graph — `~/.local/share/gothic-ai/remaster/hero-head/gesture-head-1/` (`clip.mp4`, `key.txt`, `steps.png`; outside git).
+ 13.11.2026 runs on Ryzen, `gesture-head-clip.bench`,  3a hero head with Mark (`content-tests/hero-head-3a-voice1`), 1280×720, 30 frames / s. "There was" - the same build with `JIVAT_GESTURE_HEAD=0`. Video, key and graph — `~/.local/share/gothic-ai/remaster/hero-head/gesture-head-1/` (`clip.mp4`, `key.txt`, `steps.png`; outside git).
 
 | double | | screen: naib., px per frame | p95, px | higher-level 3 px | wall: naib., px | side-tilt, ° | pitch-over, ° | gaze, ° |
 |---|---|---|---|---|---|---|---|---|
@@ -120,5 +120,5 @@ The clip "was | became" was accepted by the user 13.11.2026.
 
 ## Remaining work
 
-- **Speed steps in the body and hands** — done with a separate task: clips with rare keys go along the curve through the keys ([study](../../engine/2026-11-13-smooth-sampling/README.md), `OPENGOTHIC_ANIM_SMOOTH=0` returns direct).
+- **Speed steps in the body and hands** — done with a separate task: clips with rare keys go along the curve through the keys ([study](../../engine/2026-11-13-smooth-sampling/README.md), `JIVAT_ANIM_SMOOTH=0` returns direct).
 - **Inhumans.** Orcs and Draconids have their own gesture clips; the book is general, but it is not written.

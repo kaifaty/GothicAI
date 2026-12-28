@@ -69,10 +69,15 @@ class Runner:
             settings += "\n[GAME]\nmovable_vobs=0\n"
         ini.write_text(settings, encoding="utf-8")
         self.stderr = (args.output / "runner-stderr.log").open("ab")
-        env = dict(os.environ, GOTHIC_AI="0", OPENGOTHIC_BODY_ANIMATION_RNG="isolated",
-                   OPENGOTHIC_PHYSICS_THREADS="0",
-                   OPENGOTHIC_STUCK_LOG=str(args.output / "stuck.jsonl"),
+        env = dict(os.environ, GOTHIC_AI="0", JIVAT_BODY_ANIMATION_RNG="isolated",
+                   JIVAT_PHYSICS_THREADS="0",
+                   JIVAT_STUCK_LOG=str(args.output / "stuck.jsonl"),
                    VK_DRIVER_FILES="/nonexistent", VK_ICD_FILENAMES="/nonexistent")
+        # A pinned pre-rename runner needs the same settings, including per-worker overrides.
+        if Path(args.runner).parent.name == "opengothic":
+            for key in ("NAV_FORCE_PACE", "NAV_JOURNEY_MEMORY", "NAV_FAMILIAR_MAP"):
+                env.pop("OPENGOTHIC_" + key, None)
+            env.update({"OPENGOTHIC_" + key.removeprefix("JIVAT_"): value for key, value in env.items() if key.startswith("JIVAT_")})
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)
         self.process = subprocess.Popen(

@@ -1,7 +1,7 @@
 # The crops of Lobart's field by time (reports/content/2026-11-19-crop-fields, plan step 5): four held views of
 # crop-pilot.bench at noon, over the strips of rye, stubble and plough of a set built by
 # scripts/content/crop_field_set.py. Compare the set with the content it was copied from:
-#   PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh <content today> <crop set> crops
+#   PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh <content today> <crop set> crops
 seed 73013
 cheat god
 set time 12 0

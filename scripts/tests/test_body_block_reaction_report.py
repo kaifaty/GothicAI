@@ -123,7 +123,7 @@ def test_api_binding_only_removes_transport_request_id():
 
 
 def order_fixture(tmp_path):
-    archive=tmp_path/"source.tar.gz";files={"OpenGothic/common.cpp":b"one","OpenGothic/common/a.cpp":b"two"}
+    archive=tmp_path/"source.tar.gz";files={"Jivat/common.cpp":b"one","Jivat/common/a.cpp":b"two"}
     with tarfile.open(archive,"w:gz") as output:
         for name,data in files.items():
             member=tarfile.TarInfo(name);member.size=len(data);output.addfile(member,io.BytesIO(data))

@@ -66,9 +66,9 @@ def find_runner() -> Path | None:
         if p.is_file():
             return p
     candidates = [
-        REPO_ROOT / "OpenGothic" / "build" / "opengothic" / "gothic-mod-runner",
-        REPO_ROOT / "OpenGothic" / "build-linux" / "opengothic" / "gothic-mod-runner",
-        REPO_ROOT / "OpenGothic" / "build" / "gothic-mod-runner",
+        REPO_ROOT / "Jivat" / "build" / "jivat" / "gothic-mod-runner",
+        REPO_ROOT / "Jivat" / "build-linux" / "jivat" / "gothic-mod-runner",
+        REPO_ROOT / "Jivat" / "build" / "gothic-mod-runner",
     ]
     for cand in candidates:
         if cand.is_file():

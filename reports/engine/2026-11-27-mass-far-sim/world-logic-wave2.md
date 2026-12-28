@@ -81,7 +81,7 @@ Isa **472** inclusive sample `WorldObjects::tick` after PR #2019 and PR #2021:
 
 1. Build on macOS for all purposes (`Gothic2Notr`, `gothic-body-runner`, `gothic-physics-contract`, `gothic-ragdoll-contract`, `gothic-archery-contract`, `gothic-render-rig-test`, `gothic-workers-test`, `gothic-anim-tail-test`, `engine-platform-link`, `engine-rpg-link`).
 2. All C++ contracts are green (including `gothic-physics-contract` tests of dynamic supports, pushing objects, falling and staircases and `gothic-anim-tail-test`, `gothic-archery-contract`, `gothic-ragdoll-contract --water`).
-3.  `OPENGOTHIC_ANIM_TAIL_CHECK=1` and `OPENGOTHIC_MELEE_SHADOW_CHECK=1` tests on 6-second `combat` (0 discrepancies).
+3.  `JIVAT_ANIM_TAIL_CHECK=1` and `JIVAT_MELEE_SHADOW_CHECK=1` tests on 6-second `combat` (0 discrepancies).
 4. `scripts/bench.sh npc-day-parity`  `dev-ubuntu` — 0 of daily parity regressions NPC.
 5. `BENCH_HOST=ryzen scripts/perf.sh market market-walk forest combat` —  `world_logic` and `active_cpu` declines in all 4 scenes PR #2021 (`.bench/perf-20261203T161151Z-67895`).
 6. garda: `engine_layers.py`, `debt.py`, `check.py`, `commit_identity.py`.
@@ -105,8 +105,8 @@ Isa **472** inclusive sample `WorldObjects::tick` after PR #2019 and PR #2021:
 
 - **C++-contract (macOS):** `gothic-workers-test` (9/9), `gothic-anim-tail-test`, `gothic-render-rig-test` (38 233) `gothic-archery-contract`, `gothic-ragdoll-contract --water`, `gothic-physics-contract` (including all `CharacterVirtual` tests on dynamic/swinging supports, debris, steps and pushing objects), `engine-platform-link`, `engine-rpg-link` — **everything PASS**.
 - **Tail checks of animation and shadow blades (`combat` 6 s, 8 bandits):**
-  - `OPENGOTHIC_ANIM_TAIL_CHECK=1`: `checked=696214 mismatched=0`;
-  - `OPENGOTHIC_MELEE_SHADOW_CHECK=1`: `checked=100000 mismatched=0`.
+  - `JIVAT_ANIM_TAIL_CHECK=1`: `checked=696214 mismatched=0`;
+  - `JIVAT_MELEE_SHADOW_CHECK=1`: `checked=100000 mismatched=0`.
 - **24-clock-parity `npc-day-parity` (`dev-ubuntu`, `.bench/npc-day-parity-20261204-002400` vs `.bench/npc-day-parity-20261203-152821`):**
   - `same ZS state`: **100.00%** (`first ZS difference: —`, 0 differences from 304 028 samples,) `same TA`: **100.00%**, `same HP`: **100.00%**, `same inventory`: **100.00%**, `same MOB`: **100.00%** (28 999 / 28 999, `0` discrepancies delayed arrival of `0 / 0 / 0` stuck `0`).
   - Positions `p50 / p95 = 0.00 / 0.00 м` on all 1 052 NPC (`max = 0.0 м` first 7 gaming hours; `simplified` day-by-day `0.00 / 0.00 / 0.1 м`).

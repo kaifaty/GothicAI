@@ -93,7 +93,7 @@ Options rejected:
 
 ## In-game verification
 
-Ryzen, `own-mesh-market` and `own-mesh-relief` with the root of the market set, before and after editing, and with `OPENGOTHIC_CONTENT=` for the originals.
+Ryzen, `own-mesh-market` and `own-mesh-relief` with the root of the market set, before and after editing, and with `JIVAT_CONTENT=` for the originals.
 
 ![Lots of boxes: original, before editing, after](crate-pile.jpg)
 
@@ -139,14 +139,14 @@ Mac M1 Pro, Metal. GI  Mac is off (`gi = 0`), so the reflection of the sky is th
 
 - Market and Box Atlases Have Not Changed. They are adjusted to the old render, and after editing the subjects in the frame on 6–15% darker than the previous one.
 - The reflection of the sky in its smooth materials without GI (Mac) is still unaware of enclosed spaces: it extinguishes only SSAO.
-- Threshold is set in shader, no flag. Turn off your cards completely — `OPENGOTHIC_CONTENT=`.
+- Threshold is set in shader, no flag. Turn off your cards completely — `JIVAT_CONTENT=`.
 
 ## How to reproduce
 
 - Assembling before editing – `main` to PR, after – branch PR. On Mac — `BENCH_HOST=local`. The test benchs are running like this:
-  - `BENCH_HOST=ryzen OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-staging/market-set/content scripts/bench.sh own-mesh-market`;
+  - `BENCH_HOST=ryzen JIVAT_CONTENT=~/.local/share/gothic-ai/content-staging/market-set/content scripts/bench.sh own-mesh-market`;
   - `own-mesh-relief` — equally;
-  - originals - c `OPENGOTHIC_CONTENT=`.
+  - originals - c `JIVAT_CONTENT=`.
 - Control on the same texel - the root with one `materials/materials.json`:
   `{"NW_HARBOUR_WOODCRATE_01.TGA": {"scale": 1.0}, "NW_HARBOUR_WOODCRATE_02.TGA": {"scale": 1.0}}`. The roughness variant adds `"orm"` with a permanent card (1, 0,88, 0) from `write_dds` to the QQ `scripts/content/test-material.py`.
 - Controls and runs on Mac went through seven points `own-mesh-market`: barrel with weapons, heap, shield, trolley, counter, barrel and box. The dot blocks are copied unchanged.

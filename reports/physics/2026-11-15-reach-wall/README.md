@@ -137,7 +137,7 @@ Clips are shown to the user only when there are hands in the frame, and running 
 
 -  3 involves stopping running in place: the legs stand up while the hero is stuck in an (obstacle user decision 2026-11-15).
 - Hands-on-hands-on-the-bones Gothic; the hero's wrists are following him.
-- The switch is the flag of the `wall_reach` game, like the 1 and 2 steps, not the `OPENGOTHIC_REACH` variable: the signal lives in the game code, not in the passage of the pose.
+- The switch is the flag of the `wall_reach` game, like the 1 and 2 steps, not the `JIVAT_REACH` variable: the signal lives in the game code, not in the passage of the pose.
 -  2 step body response against wall can change sign when hands are on wall.
 
 ## Challenges
@@ -153,7 +153,7 @@ Clips are shown to the user only when there are hands in the frame, and running 
 
 The first round was made the same day; view received by 2026-11-15 user on clips "Was | became".
 
-**Signals** ([`reachsignal.*`](../../../OpenGothic/common/game/reachsignal.h), contract `gothic-reach-contract`).
+**Signals** ([`reachsignal.*`](../../../Jivat/common/game/reachsignal.h), contract `gothic-reach-contract`).
 
 - "Now hit": two beams on the way on 130 and 90 cm, while the average speed ahead of 200 cm / s. Warning begins at 0,25 with to impact and convergence rate from 200 cm/s, held to 0,35 c and 150 cm/s. After contact, it is not: the body that slides along the wall, hands behind it does not pull.
 - "Resisted:"by the proportion of the requested move, which the body passed in either direction, not only forward. The first version counted only a loss forward, and the hero who hits the wall under the 13° and slides along it, appeared standing and rode sideways. The weight goes from 0 at 45 % of the traveled move to 1 at 15 %, per 150 ms.
@@ -162,7 +162,7 @@ The first round was made the same day; view received by 2026-11-15 user on clips
 
 **Stand instead of running** (`Pose::setHalt`). All-bones pose mixed with clip of the same gun stand and walking mode; the shift of the root from the cycle of running goes out with it. The sound of steps does not go until the weight is "resisted" above half.
 
-**Hands** ([`reach.*`](../../../OpenGothic/common/graphics/mesh/reach.h), last-pass `Pose`).
+**Hands** ([`reach.*`](../../../Jivat/common/graphics/mesh/reach.h), last-pass `Pose`).
 
 - Shoulder rays: straight, under 30° and under 55° down. Point on 12 cm wider than the shoulder and on 4 cm higher.
 - The hand is first placed along the path to the wrist, then bent: the elbow goes down and out. Without it, the elbow of the hanging hand went upwards.
@@ -173,7 +173,7 @@ The first round was made the same day; view received by 2026-11-15 user on clips
 
 **Corps.** When the palms are already on the wall, the 2 pitch stroke is on the new form of `braced`: the chest goes to the hands on 6° and returns, rather than flinging away from the wall.
 
-**Measurement** ( [`reach_bench.py`](reach_bench.py) scenario, numbers — [`reach_look.py`](reach_look.py); Ryzen, new body of the hero from `OPENGOTHIC_CONTENT`, `WALL_REACH=1`, running into the wall in the forehead, five takes):
+**Measurement** ( [`reach_bench.py`](reach_bench.py) scenario, numbers — [`reach_look.py`](reach_look.py); Ryzen, new body of the hero from `JIVAT_CONTENT`, `WALL_REACH=1`, running into the wall in the forehead, five takes):
 
 | What | It's out | Note threshold |
 |---|---|---|

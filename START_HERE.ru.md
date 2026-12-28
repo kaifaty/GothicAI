@@ -19,7 +19,7 @@
 3. Откройте командную строку в папке `GothicAI-windows-x64-…-tools` и подготовьте базу. Укажите путь к вашей чистой установке Gothic II или к папке из предыдущего шага.
 
    ```cmd
-   OpenGothic\build\opengothic\content-convert.exe resolve "C:\путь\к\Gothic II"
+   Jivat\build\jivat\content-convert.exe resolve "C:\путь\к\Gothic II"
    ```
 
    Это занимает несколько минут. Готовые данные и ролики хранятся в `%LOCALAPPDATA%\gothic-ai\base`.

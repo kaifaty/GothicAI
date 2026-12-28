@@ -2,15 +2,15 @@
 
 Дата: 2026-12-13  
 Ветка: `st_flip_water_simulation`  
-Live staging root (`OPENGOTHIC_CONTENT`): `~/.local/share/gothic-ai/content-staging/xardas-waterfall` (боевой `~/.local/share/gothic-ai/content` не затрагивался).  
-База (`OPENGOTHIC_BASE`, `catalog_version=8`, `nsb=3`): `/Volumes/shared/gothic-ai/base/fab0e9d2b263c7399a8cac19ab729e091b053a3aa33c2c19ac2cf4b7c258038b`  
+Live staging root (`JIVAT_CONTENT`): `~/.local/share/gothic-ai/content-staging/xardas-waterfall` (боевой `~/.local/share/gothic-ai/content` не затрагивался).<br>
+База (`JIVAT_BASE`, `catalog_version=8`, `nsb=3`): `/Volumes/shared/gothic-ai/base/fab0e9d2b263c7399a8cac19ab729e091b053a3aa33c2c19ac2cf4b7c258038b`<br>
 Связанные документы: [аудит реализма](realism-audit.md) · [архитектурный план](architecture-plan.md) · [визуальное исследование](visual-research.md).
 
 ---
 
 ## 1. Итоги и сравнение до/после (визуальная приёмка AAA Этапы 1 → 4)
 
-Сравнение **Stock (`OPENGOTHIC_WATER_V2=0`, Gothic 2 2002)** → **AAA Volumetric Pipeline (`OPENGOTHIC_WATER_V2=1`, Этап 4: реальный органический 3D-силуэт ST-FLIP + 64-кадровый бесшовный `RGBA16` VAT `wfall_vat.png` + 3-слойный параллакс + ST-FLIP 3D-рельеф комьев + 6-Way Lightmaps & Optical-Flow MV PFX + краевые шлейфы брызг)**:
+Сравнение **Stock (`JIVAT_WATER_V2=0`, Gothic 2 2002)** → **AAA Volumetric Pipeline (`JIVAT_WATER_V2=1`, Этап 4: реальный органический 3D-силуэт ST-FLIP + 64-кадровый бесшовный `RGBA16` VAT `wfall_vat.png` + 3-слойный параллакс + ST-FLIP 3D-рельеф комьев + 6-Way Lightmaps & Optical-Flow MV PFX + краевые шлейфы брызг)**:
 
 - **Этап 4 (Legacy 2002 | Stage 3 | Stage 4 ST-FLIP 3D VAT):** [общий вид (`compare_s4_wide.jpg`)](media/compare_s4_wide.jpg) · [боковой крупный (`compare_s4_oblique.jpg`)](media/compare_s4_oblique.jpg) · [чаша (`compare_s4_plunge.jpg`)](media/compare_s4_plunge.jpg)
 - **3D-объём в боковом ракурсе (`arch9` плоские ленты → AAA):** [compare_oblique_vol.jpg](media/compare_oblique_vol.jpg) · [oblique-close Этап 2 → 3](media/compare_stage3_oblique_close.jpg)
@@ -35,11 +35,11 @@ Live staging root (`OPENGOTHIC_CONTENT`): `~/.local/share/gothic-ai/content-stag
 
 ## 2. Что сделано по фазам (Phase 0 → 3)
 
-### Phase 0 — Изменения движка OpenGothic (C++ / UBO / GLSL)
-- **`OpenGothic/common/graphics/watermaterial.h` & `OpenGothic/shader/scene.glsl`:** расширен `std430` `WaterMaterial::GpuParams` / `WaterParams` с `64` до `80` байт полями `curl_warp`, `boil_height_cm`, `foam_scatter`.
-- **`OpenGothic/shader/CMakeLists.txt`, `OpenGothic/common/graphics/shaders.cpp`, `OpenGothic/shader/materials/materials_common.glsl`:** добавлены пермутации `main_lnd_wf_*` / `main_obj_wf_*` (живой `WATERFALL` WPO) и `main_lnd_w_orm_*` / `main_lnd_f_orm_*.{tesc,tese}` (3D-кипение чаши с `textureOrm`).
-- **`OpenGothic/shader/water/water_boil.glsl`:** общий 3D-генератор купола кипения и радиальных волн чаши с конечными разностями нормалей.
-- **`OpenGothic/shader/materials/vertex_process.glsl` & `main.frag`:** декодирование `strandId` + `localU`, длинноволновый 2-октавный `curl_warp` с неискажёнными `dFdx/dFdy`, реориентация `wx.normal` на 3D `macroN`, многократное рассеяние света пеной (`foamScatter`).
+### Phase 0 — Изменения движка Jivat (C++ / UBO / GLSL)
+- **`Jivat/common/graphics/watermaterial.h` & `Jivat/shader/scene.glsl`:** расширен `std430` `WaterMaterial::GpuParams` / `WaterParams` с `64` до `80` байт полями `curl_warp`, `boil_height_cm`, `foam_scatter`.
+- **`Jivat/shader/CMakeLists.txt`, `Jivat/common/graphics/shaders.cpp`, `Jivat/shader/materials/materials_common.glsl`:** добавлены пермутации `main_lnd_wf_*` / `main_obj_wf_*` (живой `WATERFALL` WPO) и `main_lnd_w_orm_*` / `main_lnd_f_orm_*.{tesc,tese}` (3D-кипение чаши с `textureOrm`).
+- **`Jivat/shader/water/water_boil.glsl`:** общий 3D-генератор купола кипения и радиальных волн чаши с конечными разностями нормалей.
+- **`Jivat/shader/materials/vertex_process.glsl` & `main.frag`:** декодирование `strandId` + `localU`, длинноволновый 2-октавный `curl_warp` с неискажёнными `dFdx/dFdy`, реориентация `wx.normal` на 3D `macroN`, многократное рассеяние света пеной (`foamScatter`).
 
 ### Phase 1 — Реальные ST-FLIP + Cycles OptiX ассеты (`dev-ubuntu`, RTX 3090, `ΔVRAM <= 1.79 GiB`)
 На Blender 5.2.5 LTS (`bl_ext.user_default.st_flip`, Cycles `OPTIX`) отрендерены и упакованы в 4 `1024×1024` `DXT5`/`DXT5nm` файла (устаревший `wfall_cascade_fb.dds` удалён):
@@ -57,14 +57,14 @@ Live staging root (`OPENGOTHIC_CONTENT`): `~/.local/share/gothic-ai/content-stag
 
 | Проверка | Команда / цель | Итог |
 |---|---|---|
-| Тест материалов воды и UBO (80 Б, включая `WF_HAS_VAT`) | `./OpenGothic/build/opengothic/gothic-water-material-test` | **155/155 assertions passed** |
-| Самопроверка конвертера | `./OpenGothic/build/opengothic/content-convert --self-test` | **Passed** |
+| Тест материалов воды и UBO (80 Б, включая `WF_HAS_VAT`) | `./Jivat/build/jivat/gothic-water-material-test` | **155/155 assertions passed** |
+| Самопроверка конвертера | `./Jivat/build/jivat/content-convert --self-test` | **Passed** |
 | Юнит-тесты Cycles & DDS | `pytest -v scripts/content/water/test_stflip_cycles.py` | **8/8 passed** |
 | Юнит-тесты ST-FLIP bake/pack + `RGBA16` VAT | `pytest -v scripts/content/water/test_stflip_bake.py` | **1/1 passed** |
 | Сборка и запекание мира (`NEWWORLD/4,-4,5,-4`) | `world_edit.py build-region xardas-waterfall-block-a --base "$BASE"` | `open_edges new=0`, `vertex light 0 changed`, **`verify-cooked-world passed`** |
 | Валидация `particles.d` | `content-convert check-particles "$BASE" "$STAGE"` | **`valid (6 particle effects)`** |
 | Валидация `vobs.d` | `content-convert check-vob-layer "$BASE/worlds/NEWWORLD" "$STAGE/worlds/NEWWORLD/vobs.d/xardas_waterfall.json" "$STAGE"` | **`valid (25 added, 14 removed, 0 moved)`** |
-| Живой бенч Этапа 4 (`OPENGOTHIC_WATER_V2=1`) | `scripts/bench.sh waterfall-xardas-look .bench-out/xardas_waterfall_aaa_s4b` | Exit `0` (66 с), органический ST-FLIP 3D-контур + 64-кадровый `RGBA16` VAT (`wfall_vat.png`) + `vatSurge` пена + 6-Way/MV PFX, все 8 видов проверены |
-| Регрессия Stock (`OPENGOTHIC_WATER_V2=0`) | `scripts/bench.sh waterfall-xardas-look .bench-out/xardas_waterfall_legacy_aaa` | Exit `0` (39 с), штатный рендер 2002 года не затронут |
+| Живой бенч Этапа 4 (`JIVAT_WATER_V2=1`) | `scripts/bench.sh waterfall-xardas-look .bench-out/xardas_waterfall_aaa_s4b` | Exit `0` (66 с), органический ST-FLIP 3D-контур + 64-кадровый `RGBA16` VAT (`wfall_vat.png`) + `vatSurge` пена + 6-Way/MV PFX, все 8 видов проверены |
+| Регрессия Stock (`JIVAT_WATER_V2=0`) | `scripts/bench.sh waterfall-xardas-look .bench-out/xardas_waterfall_legacy_aaa` | Exit `0` (39 с), штатный рендер 2002 года не затронут |
 | План тестов `scripts/check.py run` | `python3 scripts/check.py run` | **158/159 passed** (единственное падение — предсуществующий diff булевой триангуляции Mac Blender 5.3 в `test_rebuild_roof_holes_is_the_same_geometry`) |
 | Изоляция live content & git | Проверка `~/.local/share/gothic-ai/content` и `git status` | Live content не изменялся; коммиты/пуши не делались |

@@ -2,7 +2,7 @@
 # each view as it is, then with the blades through the whole vertex stage and off the screen (`grass parts 32768`:
 # the frame less this is their rasterising and pixels), then with the blades dropped at the start of the vertex stage
 # (`grass parts 128`: the difference to the sample before is the vertex stage's work). Read the pass `Grass` of
-# gpu_passes (OPENGOTHIC_GPU_PASSES=1); `grass parts 128` also paints the ground in bands, so the pass `GBuffer`
+# gpu_passes (JIVAT_GPU_PASSES=1); `grass parts 128` also paints the ground in bands, so the pass `GBuffer`
 # and the passes of light are not comparable in that sample.
 seed 73013
 cheat god

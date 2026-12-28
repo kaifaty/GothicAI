@@ -6,7 +6,7 @@ cover = "cover.jpg"
 youtube = "Eq3Qk0slZvY"
 wide = true
 +++
-We removed the built-in Daedalus script interpreter from Gothic II: Night of the Raven. The game runs on [OpenGothic](https://github.com/Try/OpenGothic), loads an old save, and goes through all four worlds with zero original script programs in its data. The seven-minute video above walks through the whole picture (Russian narration with English captions); here is the summary with links to the code.
+We removed the built-in Daedalus script interpreter from Gothic II: Night of the Raven. The game runs on Jivat Engine, loads an old save, and goes through all four worlds with zero original script programs in its data. The seven-minute video above walks through the whole picture (Russian narration with English captions); here is the summary with links to the code.
 
 ![Frames from the video (labels in Russian): Daedalus code and the Ikarus/LeGo/Union ecosystem; the three layers replacing the interpreter; 54,955 dialogue parity checks; the Lobart turnip lie comparison; two ways to play; Thorus's branch from the Old Camp to Trelis](sheet.jpg)
 
@@ -35,10 +35,10 @@ Going from the first StoryGraph commit to a build without the interpreter took j
 
 - Lobart's lie branch and the first agent-made two-quest chain were tested before the interpreter was removed — StoryGraph was already handling the rules.
 - Full parity and the VM-free build cover stock Night of the Raven today. Gothic I and Gothic III worlds and scripts are not ported yet.
-- The narration is the author's own voice. The music is Gothic II's (Kai Rosenkranz). All footage is captured in-game on OpenGothic.
+- The narration is the author's own voice. The music is Gothic II's (Kai Rosenkranz). All footage is captured in-game on Jivat Engine, based on [OpenGothic](https://github.com/Try/OpenGothic).
 
 ## Next
 
 The long-term goal is all three Gothic games running in one engine as one continuous campaign where player choices carry forward — from meeting Thorus at the Old Camp gate to Jharkendar and Trelis. Ahead are porting the worlds, unifying Gothic I and Gothic III rules, and building story authoring and validation tools that don't require coding.
 
-Not playable yet: it runs from source on macOS and needs your own copy of Gothic II: Night of the Raven. Details of the VM-free runtime are in the [migration report](https://github.com/kaifaty/GothicAI/blob/main/reports/engine/2026-11-24-native-game-runtime/README.md) and [`docs/story-graph.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/story-graph.md); the graph executor is in [`storyruntime.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/ai_bridge/storyruntime.cpp), lie consequences in [`consequences.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/consequences.py), and the AI director in [`director.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/director.py). The project is open source — ideas, bug reports, and pull requests are welcome on [GitHub](https://github.com/kaifaty/GothicAI).
+Not playable yet: it runs from source on macOS and needs your own copy of Gothic II: Night of the Raven. Details of the VM-free runtime are in the [migration report](https://github.com/kaifaty/GothicAI/blob/main/reports/engine/2026-11-24-native-game-runtime/README.md) and [`docs/story-graph.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/story-graph.md); the graph executor is in [`storyruntime.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/ai_bridge/storyruntime.cpp), lie consequences in [`consequences.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/consequences.py), and the AI director in [`director.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/director.py). The project is open source — ideas, bug reports, and pull requests are welcome on [GitHub](https://github.com/kaifaty/GothicAI).

@@ -31,7 +31,7 @@ from .common import (
 SCENARIOS = {
     "broken": ("GIVEN", {
         "save": True, "timeout": 240,
-        "env": {"OPENGOTHIC_FRACTURE": "~/.local/share/gothic-ai/fracture"},
+        "env": {"JIVAT_FRACTURE": "~/.local/share/gothic-ai/fracture"},
     }),
 }
 

@@ -31,14 +31,14 @@ physical NPC) runner re-assembled and verified in three ways:
   main.
   - Consolidated on Ryzen in a separate `~/gothic-ai/body-api-merged` folder, the previous `body-api` build is not
     touched.
-  - `gothic-body-runner` `2af9cd46…`, `libOpenGothic.a` `1a15fb62…`.
-  - `OPENGOTHIC_PHYSICS_THREADS=0` default.
+  - `gothic-body-runner` `2af9cd46…`, `libJivat.a` `1a15fb62…`.
+  - `JIVAT_PHYSICS_THREADS=0` default.
   - Tests resolver: 12 from 12.
 - **Model.** P30 (`edcb77c3…`, `~/gothic-ai/body/models/p30`, hey `working`).
 - **Realtime.** [`body-stage9-duels.sh`](../../../scripts/body-stage9-duels.sh) `realtime`, same
   64 delayed duels (seed 90000–90063) and configurations that
   [report gate P30](../2026-10-16-gate-r3m-p30/README.md#duels-in-realtime-p30): open-area
-  `near_wall`, `OPENGOTHIC_BODY_SCRIPT_RNG=isolated`.
+  `near_wall`, `JIVAT_BODY_SCRIPT_RNG=isolated`.
 - **Lockstep.** [`body_rl_collect.py`](../../../scripts/body_rl_collect.py) `--keep-journals
   --temperature 0 --seed-start 90000 --episodes 64 --workers 16` (и `--geometry near_wall`), later
   [`body_schedule_equivalence.py`](../../../scripts/body_schedule_equivalence.py).

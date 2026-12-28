@@ -2,8 +2,8 @@
 # field, 16:00, the sun from the side; still cameras: the camera at -80 (in front on the right (the drawing hand, the quiver, the
 # face), -140 the right side from behind (the quiver's turn, the draw past the flank). slowmo 4: three reloads a take;
 # to 60 fps of game time: ffmpeg setpts=0.25*PTS (real time), 0.5*PTS (half speed).
-# Content (OPENGOTHIC_CONTENT): the reload's clips T_BOWRELOADQ (scripts/content/anim/reload_quiver.py), the quiver's
-# meshes and materials. Before | after: the same run with OPENGOTHIC_QUIVERRELOAD=0 (G2's reload) and `quiver lift
+# Content (JIVAT_CONTENT): the reload's clips T_BOWRELOADQ (scripts/content/anim/reload_quiver.py), the quiver's
+# meshes and materials. Before | after: the same run with JIVAT_QUIVERRELOAD=0 (G2's reload) and `quiver lift
 # off` for the fletching. TEMPEST_WINDOW_SIZE=1280x720, TIMEOUT=2400.
 # Columns: rq_* (BowDraw: the points in the chest's frame, the hand, the forearm, the arrow out of the trunk and the
 # tube, the arrow off the axis), qv_fletch, qv_line, qv_drawout, qv_lift (the quiver's lift); rails.py next to the

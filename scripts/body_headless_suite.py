@@ -33,7 +33,7 @@ def sha256(path: Path) -> str:
 
 def engine_library_provenance(directory: Path) -> dict[str, Any]:
     """Hash our build archives by name; vendored archives are outside this set."""
-    for name in ("libOpenGothic.a", "libengine-platform.a"):
+    for name in ("libJivat.a", "libengine-platform.a"):
         if not (directory / name).is_file():
             raise FileNotFoundError(f"engine library missing: {directory / name}")
     libraries = {}
@@ -130,7 +130,7 @@ def provenance(args: argparse.Namespace) -> dict[str, Any]:
     source_files = 0
     for path in sorted(args.source.rglob("*")):
         if path.is_file():
-            source.update(str(Path("OpenGothic") / path.relative_to(args.source)).encode())
+            source.update(str(Path("Jivat") / path.relative_to(args.source)).encode())
             source.update(bytes.fromhex(sha256(path)))
             source_files += 1
     return {"schema_version": 1, "kind": "body_headless_stage2",
@@ -346,11 +346,11 @@ def animation_fixture(trace: Path) -> dict[str, Any]:
 
 def rng_environment(mode: str, fixture: Path | None = None) -> dict[str, str]:
     environment = dict(os.environ)
-    environment["OPENGOTHIC_BODY_ANIMATION_RNG"] = mode
+    environment["JIVAT_BODY_ANIMATION_RNG"] = mode
     if fixture is None:
-        environment.pop("OPENGOTHIC_BODY_ANIMATION_FIXTURE", None)
+        environment.pop("JIVAT_BODY_ANIMATION_FIXTURE", None)
     else:
-        environment["OPENGOTHIC_BODY_ANIMATION_FIXTURE"] = str(fixture)
+        environment["JIVAT_BODY_ANIMATION_FIXTURE"] = str(fixture)
     return environment
 
 
@@ -543,9 +543,9 @@ def rendered_series(args: argparse.Namespace, manifest: dict[str, Any]) -> dict[
                         "VK_ICD_FILENAMES": "/usr/share/vulkan/icd.d/lvp_icd.json",
                         "LP_NUM_THREADS": "2", "ALSOFT_DRIVERS": "null", "GOTHIC_AI": "0",
                         "TEMPEST_BACKGROUND": "1", "TEMPEST_WINDOW_SIZE": "640x480",
-                        "OPENGOTHIC_TEXTURES": "", "OPENGOTHIC_BODY_TRACE": "1",
-                        "OPENGOTHIC_BENCH_REALTIME": "1",
-                        "OPENGOTHIC_BENCH": str(args.scenario), "OPENGOTHIC_BENCH_OUT": str(output)})
+                        "JIVAT_TEXTURES": "", "JIVAT_BODY_TRACE": "1",
+                        "JIVAT_BENCH_REALTIME": "1",
+                        "JIVAT_BENCH": str(args.scenario), "JIVAT_BENCH_OUT": str(output)})
     argv = ["/usr/bin/time", "-v", "-o", str(output / "resources.txt"),
             "/usr/bin/xvfb-run", "-a", "-s", "-screen 0 640x480x24",
             str(args.rendered), "-g", str(args.assets), "-window", "-devmode", "-save", "1"]

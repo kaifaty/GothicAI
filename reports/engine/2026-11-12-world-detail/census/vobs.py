@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 REPO=str(Path(__file__).resolve().parents[4]/'scripts'/'content'/'world')
 sys.path.insert(0,REPO); import chunk_glb as cg
-B=Path(os.environ.get('OPENGOTHIC_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))
+B=Path(os.environ.get('JIVAT_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))
 world=sys.argv[1] if len(sys.argv)>1 else 'NEWWORLD'
 v=json.load(open(B/'worlds'/world/'vobs.json'))
 cnt=collections.Counter(); inst=collections.Counter(); cls=collections.Counter(); vt=collections.Counter()

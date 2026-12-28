@@ -37,7 +37,7 @@ In UE5 (Lumen Reflections), Frostbite and Cyberpunk 2077 use **tri-level** for r
 | Coverage of RT hits | `lightsTree.bvh` (all lamps in BVH), `probesLighting` (L2 SH + hash sample table, 25 cm at the camera), `skyViewLut`, `shadowRay` (`probe_lighting.comp`) | impression lighting functions (`sunLight`, `localLight`, `findProbe`) live inside `probe_lighting.comp` – they should be carried out / reused in general `.glsl` without duplication |
 | Water reflections |  `drawReflections` separate passage with `water_reflection.mesh` (`8×8`, draws only tiles with water!), additive blend `One + One`, `sceneOpaque` + `sceneDepth` + `sky.viewCldLut` | only naive 64-step SSR (`t*t`), fading only at the upper edge (`uv.y`), when missed - bare day sky; no RT fallback |
 | Reflections of PBR materials | `gbufOrm` (AO, roughness, metallic, own-bit), `materialEnvBrdf`, `materialSpecularWeight`, `gbufMotion`, `camHistory` | `probe_ambient.frag`  `ambient_light.frag` is only a reflection of `skyViewLut`; in the interior metal black (with GI) or reflects the street sky (without the GI) |
-| Switches and test bench | `settings.zEnvMappingEnabled` (only on/off SSR water) | no `[INTERNAL] reflections`, `OPENGOTHIC_REFLECTIONS`, test bench commands `reflections` |
+| Switches and test bench | `settings.zEnvMappingEnabled` (only on/off SSR water) | no `[INTERNAL] reflections`, `JIVAT_REFLECTIONS`, test bench commands `reflections` |
 
 ## 4. Implementation plan (phased, with independent acceptance)
 
@@ -50,7 +50,7 @@ In UE5 (Lumen Reflections), Frostbite and Cyberpunk 2077 use **tri-level** for r
     3.  RT illumination: `albedo * (sunLight * sunColor + lampLight * expScale + probeIrradiance) * Fd_Lambert * scene.exposure` (or `skyLUT * GSunIntensity * scene.exposure` when skipping the sky – with `sunLight` skipped at `sunDir.y <= minShadowY`, and for spot light lamps at the point the hit is enough 1 fast pass through `lightsTree.bvh` without heavy 8 ray square of the spot, because it is a point beam, not a sample cone!).
     4. If `ssrWeight` is partial (screen edge), smoothly mix `mix(rtColor, ssrColor, ssrWeight)` – no hard seams at the edge of the frame.
   - On the non--RT path (Mac / `-rt 0`): there remains an improved SSR with a 4-sided edge and, if there is no sky, no breakdown.
-- **Switches:** `[INTERNAL] reflections` (`auto` = `rt` active RT+GI, otherwise `ssr`), `OPENGOTHIC_REFLECTIONS=auto|rt|ssr|sky`, `reflections <mode>` (test bench command sample-based `tonemap <mode>`).
+- **Switches:** `[INTERNAL] reflections` (`auto` = `rt` active RT+GI, otherwise `ssr`), `JIVAT_REFLECTIONS=auto|rt|ssr|sky`, `reflections <mode>` (test bench command sample-based `tonemap <mode>`).
 - **Expected price:** `0,0 мс` waterless; `~0,3–0,7 мс` GPU in 1440p in the harbor (1 pixel-to-pixel water, no denuser).
 
 ###  2 Step – Reflections of the environment for all PBR materials (metal, armor, glass, wet stone)
@@ -83,7 +83,7 @@ The reflections are taken by **clips in motion** (no flickering "hole" at edges 
 
 ## 6. Results of the 1 (2026-11-30, accepted by the user)
 
-Based on the results of 5 iterations (`v1–v5b`, detailed analysis of noise and architecture change - in [`noise-research.md`](noise-research.md)) step 1 is implemented as **4-pass-through water-reflection architecture** (on by default on NVIDIA RTX Vulkan, `[INTERNAL] reflections=auto`, `OPENGOTHIC_REFLECTIONS=auto|rt|hybrid|ssr|sky`, test bench team `reflections <mode>`):
+Based on the results of 5 iterations (`v1–v5b`, detailed analysis of noise and architecture change - in [`noise-research.md`](noise-research.md)) step 1 is implemented as **4-pass-through water-reflection architecture** (on by default on NVIDIA RTX Vulkan, `[INTERNAL] reflections=auto`, `JIVAT_REFLECTIONS=auto|rt|hybrid|ssr|sky`, test bench team `reflections <mode>`):
 
 1. **Passage 1 (`water_reflection.frag`):** 1 coherent beam /px (`rayQueryEXT`) from smooth macroplane of water `N_smooth = (0, ±1, 0)` (on steep waterfalls `|normal.y| < 0.5` uses the real normal) with 16 phase subpixel Halton shift (`taaFrame & 15u`), physical cone beam by density of triangle texels, shadow of the sun, lamp tree `lightsTree.bvh` and reading `probesLighting`; slip-up — `skyLUT`. Writes `vec4(radiance, rayT_cm)` in `waterRefl.raw` (`RGBA16F`).
 2. **Passage 2 (`water_reflection_taa.frag`):** temporary accumulation with **virtual reflected 3D point** `start + view * rayT` (infinity to the sky), 3×3 YCoCg-clipping water masked and `textureGather`-protection from black leakage of the shores (`a >= 0.5`).
@@ -94,8 +94,8 @@ Based on the results of 5 iterations (`v1–v5b`, detailed analysis of noise and
 
 | Variant | FPS (ABBA mean) | Frame mean ms | GPU p50 ms (r1 / r2 / mean) | SM MHz (mean) |
 |---|---:|---:|---:|---:|
-| `OPENGOTHIC_REFLECTIONS=ssr` | `166.0` | `6.023` | `4.365 / 4.348 / 4.357` | `1773.5` |
-| **`OPENGOTHIC_REFLECTIONS=rt` (default)** | **`165.2`** | **`6.056`** | **`4.346 / 4.376 / 4.361`** | **`1774.5`** |
+| `JIVAT_REFLECTIONS=ssr` | `166.0` | `6.023` | `4.365 / 4.348 / 4.357` | `1773.5` |
+| **`JIVAT_REFLECTIONS=rt` (default)** | **`165.2`** | **`6.056`** | **`4.346 / 4.376 / 4.361`** | **`1774.5`** |
 | **Difference (`rt − ssr`)** | `-0.8` | `+0.033` | **`+0.004 мс` (+0,1 %, noiselessly)** | `+1.0` |
 
 The price of RT-reflections of water with stock fits into the target budget (`≤ 0,8 мс`): 1 coherent beam /px on RT RTX 3080 equal in cost to a screen 64-step SSR.

@@ -472,7 +472,7 @@ def checked_paths(args):
     args.output = args.output.resolve()
     token(args.output)
     args.output.mkdir(parents=True, exist_ok=True)
-    os.environ["OPENGOTHIC_BODY_TRACE"] = "0"
+    os.environ["JIVAT_BODY_TRACE"] = "0"
 
 
 def new_runner(args):

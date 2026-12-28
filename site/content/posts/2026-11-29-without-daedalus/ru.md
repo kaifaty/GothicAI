@@ -6,7 +6,7 @@ cover = "cover.jpg"
 youtube = "Eq3Qk0slZvY"
 wide = true
 +++
-Мы убрали из «Готики 2: Ночь Ворона» встроенный интерпретатор скриптов Daedalus. Игра запускается на [OpenGothic](https://github.com/Try/OpenGothic), открывает старое сохранение и проходит все четыре мира без исполняемых программ оригинала в базе. Видео выше разбирает это целиком за семь минут; ниже — короткая выжимка и ссылки на код.
+Мы убрали из «Готики 2: Ночь Ворона» встроенный интерпретатор скриптов Daedalus. Игра запускается на Jivat Engine, открывает старое сохранение и проходит все четыре мира без исполняемых программ оригинала в базе. Видео выше разбирает это целиком за семь минут; ниже — короткая выжимка и ссылки на код.
 
 ![Кадры видео: скрипты Daedalus и экосистема Ikarus/LeGo/Union; три слоя вместо интерпретатора; сверка 54 955 пар диалогов; пример с обманом Лобарта; два режима игры; сквозная ветка Торуса от Старого лагеря до Трелиса](sheet.jpg)
 
@@ -35,10 +35,10 @@ wide = true
 
 - Ветку с обманом Лобарта и первую пробную цепочку из двух квестов от модели мы проверяли ещё до удаления интерпретатора — на том этапе сработал сам StoryGraph.
 - Полная сверка и сборка без Daedalus сегодня проверены на штатной «Ночи Ворона». Миры и сюжеты первой и третьей «Готик» ещё не перенесены.
-- Голос в ролике записан человеком. Музыка — из «Готики 2» (Кай Розенкранц). Все кадры сняты в игре на движке OpenGothic.
+- Голос в ролике записан человеком. Музыка — из «Готики 2» (Кай Розенкранц). Все кадры сняты в игре на Jivat Engine, основанном на [OpenGothic](https://github.com/Try/OpenGothic).
 
 ## Дальше
 
 Главная цель — чтобы все три «Готики» работали в одном движке как одна сквозная кампания, где решения героя переносятся из части в часть: от встречи с Торусом у ворот Старого лагеря до Яркендара и Трелиса. Впереди — перенос миров, объединение правил первой и третьей частей и инструменты для создания и проверки сюжетов без программирования.
 
-Поиграть пока нельзя: проект запускается из исходников на macOS и требует своей копии Gothic II: Ночь Ворона. Подробности сборки без интерпретатора лежат в [отчёте о переносе](https://github.com/kaifaty/GothicAI/blob/main/reports/engine/2026-11-24-native-game-runtime/README.md) и в [`docs/story-graph.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/story-graph.md); исполнитель графа — в [`storyruntime.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/ai_bridge/storyruntime.cpp), последствия лжи — в [`consequences.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/consequences.py), а ИИ-режиссёр — в [`director.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/director.py). Проект открытый — будем рады идеям, баг-репортам и пул-реквестам на [GitHub](https://github.com/kaifaty/GothicAI).
+Поиграть пока нельзя: проект запускается из исходников на macOS и требует своей копии Gothic II: Ночь Ворона. Подробности сборки без интерпретатора лежат в [отчёте о переносе](https://github.com/kaifaty/GothicAI/blob/main/reports/engine/2026-11-24-native-game-runtime/README.md) и в [`docs/story-graph.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/story-graph.md); исполнитель графа — в [`storyruntime.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/ai_bridge/storyruntime.cpp), последствия лжи — в [`consequences.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/consequences.py), а ИИ-режиссёр — в [`director.py`](https://github.com/kaifaty/GothicAI/blob/main/server/src/gothic_ai/director.py). Проект открытый — будем рады идеям, баг-репортам и пул-реквестам на [GitHub](https://github.com/kaifaty/GothicAI).

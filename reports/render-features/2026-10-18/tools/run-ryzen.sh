@@ -5,7 +5,7 @@
 set -uo pipefail
 R="$HOME/gothic-ai/render-features"
 OUT="$1"; SCEN="$2"; CONFIGS="$3"
-BIN="$R/build/opengothic/Gothic2Notr"
+BIN="$R/build/jivat/Gothic2Notr"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 found=0
@@ -36,8 +36,8 @@ while IFS= read -r line; do
   python3 "$R/gpu-nvidia.py" "$D/gpu.csv" & SAMPLER=$!
   start=$(date +%s.%N)
   # shellcheck disable=SC2086
-  (cd "$D/run" && exec env GOTHIC_AI=0 TEMPEST_WINDOW_SIZE="${WINDOW:-1920x1080}" OPENGOTHIC_BENCH="$D/scenario.bench" OPENGOTHIC_BENCH_OUT="$D" \
-     OPENGOTHIC_FRAME_PROFILE="$D/frames.csv" OPENGOTHIC_TEXTURES="$R/hd-textures/textures" OPENGOTHIC_BENCH_FFMPEG="$R/discard-ffmpeg.sh" \
+  (cd "$D/run" && exec env GOTHIC_AI=0 TEMPEST_WINDOW_SIZE="${WINDOW:-1920x1080}" JIVAT_BENCH="$D/scenario.bench" JIVAT_BENCH_OUT="$D" \
+     JIVAT_FRAME_PROFILE="$D/frames.csv" JIVAT_TEXTURES="$R/hd-textures/textures" JIVAT_BENCH_FFMPEG="$R/discard-ffmpeg.sh" \
      timeout -k 10 "${GAME_TIMEOUT:-300}" "$BIN" -g "$HOME/gothic-ai/game" -window -devmode -save 1 $flags) >"$D/game.log" 2>&1
   rc=$?
   kill "$SAMPLER" 2>/dev/null; wait "$SAMPLER" 2>/dev/null

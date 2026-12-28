@@ -689,9 +689,9 @@ def cmd_vanilla_line(args) -> int:
         print("vanilla-line: wait-max must be nonnegative", file=sys.stderr)
         return 2
     game_dir = local_game_dir(args)
-    base = args.base or os.environ.get("OPENGOTHIC_BASE")
+    base = args.base or os.environ.get("JIVAT_BASE")
     engine = args.engine or os.environ.get("GOTHIC_ENGINE") or str(
-        root / "OpenGothic" / "build" / "opengothic" / "Gothic2Notr.exe")
+        root / "Jivat" / "build" / "jivat" / "Gothic2Notr.exe")
     converter = args.converter or os.environ.get("CONTENT_CONVERT") or str(Path(engine).with_name("content-convert.exe"))
     server_exe = args.server_exe or os.environ.get("GOTHIC_AI_SERVER_EXE") or str(
         root / "server" / ".venv" / "Scripts" / "gothic-ai.exe")

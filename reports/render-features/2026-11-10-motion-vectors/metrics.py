@@ -1,6 +1,6 @@
 """Trail and sharpness of a moving figure in motion-vectors-clips.bench, TAA without and with object vectors.
 
-    uv run --no-project --with numpy python -I metrics.py <OPENGOTHIC_TAA=0 out> <-mv 0 out> <-mv 1 out>
+    uv run --no-project --with numpy python -I metrics.py <JIVAT_TAA=0 out> <-mv 0 out> <-mv 1 out>
 
 The three runs record the same moments (a bench step is 1/30 s), so frame k of each clip shows the same scene.
 Frames come from the clips (yuv420 H.264), as gray.

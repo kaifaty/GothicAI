@@ -4,7 +4,7 @@
 # the sun, `2` for the lamps), `-new` the game's, `-old2` the old one again (the world does not stand still between
 # shots: what differs between the two old ones is not the fix), `-class` the facets by their cosine to the light,
 # `-diff` (the sun) where the fix changes the shadow in that very frame.
-#   TEMPEST_WINDOW_SIZE=1920x1080 OPENGOTHIC_LIGHT_FREEZE=1 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<content with the head> \
+#   TEMPEST_WINDOW_SIZE=1920x1080 JIVAT_LIGHT_FREEZE=1 BENCH_HOST=ryzen JIVAT_CONTENT=<content with the head> \
 #     scripts/bench.sh facet-shards <out>
 #   python reports/render-features/2026-11-11-facet-shards/tools/pairs.py <out>
 # @timeout 900

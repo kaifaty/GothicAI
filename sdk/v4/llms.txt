@@ -330,7 +330,7 @@ ORM alpha so that a rotated or shifted seam would be easy to spot.
 }
 ```
 
-Preview with the visibility buffer and `OPENGOTHIC_DISPLACEMENT=1`.
+Preview with the visibility buffer and `JIVAT_DISPLACEMENT=1`.
 Check the geometry and texture at the seam. Albedo, normal, ORM and
 height use the same world projection through the geometry fade.
 Inspect both panels within 8 m in grazing light. On the flat 2 m section expect two repeats on the first
@@ -346,9 +346,68 @@ reference and change the second panel's `displacement` object:
 - Separate height: `{"source":"height","height":"height.dds","scale_cm":8,"center":0.5}`.
 
 The shape should remain the same for each source at a given period. Supply
-the referenced DDS files with mipmaps. Omit `fringe`, `wrinkle`, `detail_normal`
+the referenced DDS files with mipmaps. With either ORM source, try this
+additional field on `FINE.PNG` to cover the low-V edge:
+
+```json
+"fringe": {"albedo":"grass.dds","normal":"grass_n.dds","orm":"grass_orm.dds","tile_m":4,"top":[0.2,0.4]}
+```
+
+Supply those three maps and move from 5 to 19 m and back across the default
+8–16 m fade. Check that the strip stays on the same edge. Compare with
+`JIVAT_DISPLACEMENT=0` in the visibility buffer. The underlying pattern
+should stay fixed as the silhouette flattens. A separate height map and
+fringe compete for one slot and cannot be combined. Omit `wrinkle`, `detail_normal`
 and `emissive`, and leave `antitile` off. Use solid static surfaces only.
 See [authoring limits and fallback behavior](../../docs/own-content-textures.md#projected-geometric-displacement).
+
+### Surface examples
+
+Merge these entries into the same `content/materials/materials.json`.
+Use your own opaque albedo, DXT5nm normals and linear ORM maps. Reuse
+the paving settings on masonry with the same UV density. For a 4 m
+source repeat the scaled repeat is 2 m. The trim below already repeats
+every 2 m. Store height in ORM alpha, with white on the top surface.
+
+```json
+{
+  "PAVING.PNG": {
+    "albedo":"stone.dds", "normal":"stone_n.dds", "orm":"stone_orm.dds", "scale":2,
+    "displacement":{"source":"alpha","scale_cm":4,"center":1},
+    "parallax":{"source":"alpha","scale":0.02}
+  },
+  "TRIM.PNG": {
+    "albedo":"trim.dds", "normal":"trim_n.dds", "orm":"trim_orm.dds",
+    "parallax":{"source":"alpha","scale":0.02}
+  },
+  "HANDLE.PNG": {"albedo":"handle.dds","normal":"handle_n.dds","orm":"handle_orm.dds"},
+  "SLEEVE.PNG": {"albedo":"cloth.dds","normal":"cloth_n.dds","orm":"cloth_orm.dds"},
+  "MEADOW.PNG": {
+    "grass":{},
+    "ground":{
+      "sward":{"albedo":"s.dds","normal":"s_n.dds","orm":"s_orm.dds","tile_m":4},
+      "earth":{"albedo":"e.dds","normal":"e_n.dds","orm":"e_orm.dds","tile_m":2},
+      "border":{"albedo":"l.dds","normal":"l_n.dds","orm":"l_orm.dds","tile_m":3}
+    }
+  },
+  "TRACK.PNG": {
+    "verge":{"of":"MEADOW.PNG"},
+    "track":{
+      "crust":{"albedo":"c.dds","normal":"c_n.dds","orm":"c_orm.dds","tile_m":4},
+      "loose":{"albedo":"l.dds","normal":"l_n.dds","orm":"l_orm.dds","tile_m":3},
+      "ribbon":{"tint":"tint.dds","normal":"rut_n.dds","mask":"mask.dds"}
+    }
+  }
+}
+```
+
+On adjacent landscape strips supply original base textures for grass-off
+mode. Use ORM blue for the soil blend height. Put occlusion, wear and layer
+share in the ribbon mask RGB. Rotate only the road UVs. Wheel ruts should
+rotate while soil grain stays fixed. These ruts are painted into the road.
+Leave displacement off the layered ground. Use `JIVAT_GRASS=ground` for
+layers alone and `JIVAT_GRASS=2` for grass. See the
+[surface matrix](../../docs/own-content-textures.md#choosing-relief-by-surface).
 
 ### M1 Audio, VFX, Music, Meshes & 65-Bone Animations (`content/`)
 - **SFX (`content/sfx.d/*.json` or `data/sfx.json`, `media/sfx.schema.json`):**
@@ -364,7 +423,7 @@ See [authoring limits and fallback behavior](../../docs/own-content-textures.md#
 - **Skinned glTF 2.0 characters & shared CC0 animations (`content/meshes/meshes.json`, `media/meshes.schema.json`):**
   - Default engine-core libraries (`assets/engine-core/animations/`, CC0 1.0, 37 Action-RPG clips: idle, walk/walk-back, run, jump, fall, 1H/2H/fist attacks & parries, bow aim/shoot with `S_BOWAIM`/`S_BOWSHOOT` aliases, `T_CAST`/`T_HEA_CAST`, sneak, sit/standup, directional dodges, hit staggers, death, and 4 layer-2 dialog gestures):
     - `humanoid_base.json`: 24-bone canonical UE/MPFB rig (default for 24-bone / generic humanoids).
-    - `humanoid_ue65.json`: optional 65-bone UE/MPFB rig (`53 game_engine` including 30 finger phalanges + `12 TWISTS` with analytical twist sharing `-1.0/-0.5/+0.5/+1.0`). Auto-selected when a glTF mesh contains UE/MPFB finger/twist bones, or forced via `"animations": "ue65"` (or `"animationProfile": "ue65"`) in `content/meshes/meshes.json`. Disable retargeting per-mesh with `"animations": false` or globally with `OPENGOTHIC_ANIM_RETARGET=0`.
+    - `humanoid_ue65.json`: optional 65-bone UE/MPFB rig (`53 game_engine` including 30 finger phalanges + `12 TWISTS` with analytical twist sharing `-1.0/-0.5/+0.5/+1.0`). Auto-selected when a glTF mesh contains UE/MPFB finger/twist bones, or forced via `"animations": "ue65"` (or `"animationProfile": "ue65"`) in `content/meshes/meshes.json`. Disable retargeting per-mesh with `"animations": false` or globally with `JIVAT_ANIM_RETARGET=0`.
 
 ---
 

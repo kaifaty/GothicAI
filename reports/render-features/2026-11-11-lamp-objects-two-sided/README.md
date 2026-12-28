@@ -88,7 +88,7 @@ The same 79 circumvention angles as 10.11: 40 darkest, 30 random, 10 lightest. 9
 
 ## Footage
 
-Ryzen, RTX 3080, 1280×720, light is frozen (`OPENGOTHIC_LIGHT_FREEZE=1`: the lamps flicker and without freezing the two pictures diverge by ±5 % throughout the frame).  [`tools/pairs.py`](tools/pairs.py): `player` - as the player sees (TAA, hero and flame); `ref` — without hero and flame, `-rt 1 -gi 1`, without TAA, and tracer with bilateral shadow rays, alpha test too, 12 with accumulation (full path of light: in the frame of the variant there is also a tracer of the GI).
+Ryzen, RTX 3080, 1280×720, light is frozen (`JIVAT_LIGHT_FREEZE=1`: the lamps flicker and without freezing the two pictures diverge by ±5 % throughout the frame).  [`tools/pairs.py`](tools/pairs.py): `player` - as the player sees (TAA, hero and flame); `ref` — without hero and flame, `-rt 1 -gi 1`, without TAA, and tracer with bilateral shadow rays, alpha test too, 12 with accumulation (full path of light: in the frame of the variant there is also a tracer of the GI).
 
 - [Discussion of bypassing sites](1-why.jpg): shelf by fireplace, floor under carpet, net - "before", "after", standard in direct light and view from the lamp or height of the receiver.
 - [Lamp angles](2-lamp-views.jpg) `gi-reference`: "before, "after,"difference ×6, standard.
@@ -131,7 +131,7 @@ Total within ±15 % — 72 % of cells before and 86 % after (341 cell). The plac
 
 ## The price of the frame
 
-`BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_REPEAT=2 scripts/perf.sh harbour-night interior`, RTX 3080, `-rt 0`, VSM soft-shaded. One branch assembly (`aac565658`, prior to infusion of `main` with #1186; engine code the same), run in a row: default (`3`), with `PERF_ENV='OPENGOTHIC_VSM_LAMP_SIDES=2'` (far side items like 10.11), again default.
+`BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_REPEAT=2 scripts/perf.sh harbour-night interior`, RTX 3080, `-rt 0`, VSM soft-shaded. One branch assembly (`aac565658`, prior to infusion of `main` with #1186; engine code the same), run in a row: default (`3`), with `PERF_ENV='JIVAT_VSM_LAMP_SIDES=2'` (far side items like 10.11), again default.
 
 | Place | GPU mean, ms: 3 → 2 → 3 | GPU p95, ms | FPS | p95 frame, ms |
 |---|---|---|---|---|
@@ -154,5 +154,5 @@ Runs – `perf-stand/runs/perf-20261111T083301Z-11197`, `…084656Z-38783`, `…
 ## Data and how to repeat
 
 - Storage: `/mnt/shared/gothic-ai/lamp-objects-two-sided/2026-11-11/` - debugging patches (`study-full.patch`: lamp, single sample, coloring, height; `pt-twosided-direct.patch` and `pt-twosided-full.patch`: reference), scenarios and frames of runs.
-- Reconciliation: Scenario from bypass angles (`census.py` 10.11), `vsm sides 1 2 3` variants, then tracer; `OPENGOTHIC_RT=1 OPENGOTHIC_TAA=0 OPENGOTHIC_GI=0 OPENGOTHIC_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=960x540`,  `pt-twosided-direct.patch` patch only for run time. Then `uv run tools/verify.py RUN OUT 2 3`.
-- Couples — [`tools/pairs.py`](tools/pairs.py) `player|ref`;  `ref` – `pt-twosided-full.patch` patch for run time, `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 OPENGOTHIC_TAA=0 OPENGOTHIC_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=1280x720`.
+- Reconciliation: Scenario from bypass angles (`census.py` 10.11), `vsm sides 1 2 3` variants, then tracer; `JIVAT_RT=1 JIVAT_TAA=0 JIVAT_GI=0 JIVAT_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=960x540`,  `pt-twosided-direct.patch` patch only for run time. Then `uv run tools/verify.py RUN OUT 2 3`.
+- Couples — [`tools/pairs.py`](tools/pairs.py) `player|ref`;  `ref` – `pt-twosided-full.patch` patch for run time, `JIVAT_RT=1 JIVAT_GI=1 JIVAT_TAA=0 JIVAT_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=1280x720`.

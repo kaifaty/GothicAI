@@ -204,7 +204,7 @@ def qualify(args):
             if not isolated(choice, excluded):
                 raise ValueError(f"A live qualification candidate overlaps a protected test route: {choice['id']}")
         candidates.extend(choices)
-    binary = args.runtime / 'build/opengothic/gothic-body-runner'
+    binary = args.runtime / 'build/jivat/gothic-body-runner'
     output = args.output / 'qualification' / f'{sha256(args.suite)[:12]}-{sha256(binary)[:12]}'
     output.mkdir(parents=True, exist_ok=True)
     options = SimpleNamespace(output=args.runtime / 'qualification-worker', runner=binary,
@@ -268,7 +268,7 @@ def qualify(args):
     print(json.dumps(dict(event='geometry_qualification', suite=str(destination), native_probe_count=len(measured),
                          accepted=len(selected), unresolved_geometry=failures, semantic_confirmation_required=semantic)), flush=True)
     live_args = SimpleNamespace(suite=destination, runtime=args.runtime, output=args.output,
-        binary=args.runtime / 'build/opengothic/Gothic2Notr', deadline=phase_deadline(),
+        binary=args.runtime / 'build/jivat/Gothic2Notr', deadline=phase_deadline(),
         inputs=dict(inputs, cache=str(args.runtime / 'navmesh-cache')),
         input_sha256={name: sha256(inputs[name]) for name in ('save', 'roads', 'familiar', 'links')})
     frozen_cases = suite_cases(frozen)
@@ -380,7 +380,7 @@ def requalify(args):
     current = read_json(args.suite)
     if previous['inputs'] != current['inputs']:
         raise ValueError('Selective requalification cannot change frozen input files')
-    binary = args.runtime / 'build/opengothic/Gothic2Notr'
+    binary = args.runtime / 'build/jivat/Gothic2Notr'
     binary_sha = sha256(binary)
     check_space(args.output)
     pinned = args.runtime / 'binaries' / binary_sha / 'Gothic2Notr'
@@ -498,7 +498,7 @@ def requalify(args):
     if any(not isolated(case, excluded) for case in [*target_legs, *rock_choices, *ordinary]):
         raise ValueError('A requalification candidate overlaps a protected test route')
     options = SimpleNamespace(output=args.runtime / 'requalification-worker',
-        runner=args.runtime / 'build/opengothic/gothic-body-runner', assets=Path(os.environ['GOTHIC_DIR']),
+        runner=args.runtime / 'build/jivat/gothic-body-runner', assets=Path(os.environ['GOTHIC_DIR']),
         save=Path(frozen['inputs']['save']), cache=args.runtime / 'navmesh-cache',
         links=Path(frozen['inputs']['links']), roads=Path(frozen['inputs']['roads']), npc=follow['npc'],
         ini=None, seed=follow['seeds'][0], physics='cv', watchdog_seconds=900, limit_ms=180000)
@@ -891,7 +891,7 @@ def main(argv=None):
     output = args.output / 'preparation'
     output.mkdir(parents=True, exist_ok=True)
     identity = dict(suite_sha256=sha256(args.suite),
-                    runner_sha256=sha256(args.runtime / 'build/opengothic/gothic-body-runner'))
+                    runner_sha256=sha256(args.runtime / 'build/jivat/gothic-body-runner'))
     if (output / 'complete.json').is_file():
         if read_json(output / 'complete.json').get('identity') != identity:
             raise ValueError('Completed preparation belongs to different inputs')
@@ -906,7 +906,7 @@ def main(argv=None):
         if not target.exists():
             shutil.copyfile(path, target)
     options = SimpleNamespace(output=args.runtime / 'preparation-worker',
-        runner=args.runtime / 'build/opengothic/gothic-body-runner',
+        runner=args.runtime / 'build/jivat/gothic-body-runner',
         assets=Path(os.environ['GOTHIC_DIR']), save=Path(inputs['save']), cache=cache,
         links=Path(inputs['links']), roads=Path(inputs['roads']), npc='BAU_954_MALETH',
         ini=None, seed=suite['seeds'][0], physics='cv', watchdog_seconds=900, limit_ms=180000)

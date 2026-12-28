@@ -197,9 +197,9 @@ def test_the_base_is_the_newest_cache_directory_with_compiled_scenes(tmp_path, m
             directory.mkdir(parents=True)
             (directory / 'scene.json').write_text('{"placements":[]}')
     monkeypatch.setenv('HOME', str(tmp_path))
-    monkeypatch.delenv('OPENGOTHIC_BASE', raising=False)
+    monkeypatch.delenv('JIVAT_BASE', raising=False)
     assert census.resolve_base(None) == cache / 'new'
-    monkeypatch.setenv('OPENGOTHIC_BASE', str(tmp_path / 'env'))
+    monkeypatch.setenv('JIVAT_BASE', str(tmp_path / 'env'))
     assert census.resolve_base(None) == tmp_path / 'env'
     assert census.resolve_base(str(tmp_path / 'arg')) == tmp_path / 'arg'
 

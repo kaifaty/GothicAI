@@ -74,5 +74,5 @@ uv run --no-project --with numpy --with pillow python scripts/content/mesh3d/pac
   --bake <bake dir> --visual <VISUAL> --name market-<item> --output <content-staging>/market-set/packs/<item>
 # play-off
 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN GOTHIC_AI=0 MOVABLE_VOBS=0 TIMEOUT=900 \
-  OPENGOTHIC_CONTENT=<root> OPENGOTHIC_CENSUS=<absolute out>/census.json scripts/bench.sh own-mesh-relief <absolute out>
+  JIVAT_CONTENT=<root> JIVAT_CENSUS=<absolute out>/census.json scripts/bench.sh own-mesh-relief <absolute out>
 ```

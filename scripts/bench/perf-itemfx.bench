@@ -4,7 +4,7 @@
 # scrolls on two floors), a stress of 24 items with an effect lying within 3 m of the hero by the tavern (view-3, 2.4
 # times the densest real place), the hero with the fire bow drawn by three fire arrows stuck in the ground, 61 m away (view-4).
 # `itemfx` writes how many effects live in each view. Compare the effects off and on in one content set:
-# PERF_ENV_A='OPENGOTHIC_ITEM_EFFECTS=0' scripts/perf-content.sh S S itemfx.
+# PERF_ENV_A='JIVAT_ITEM_EFFECTS=0' scripts/perf-content.sh S S itemfx.
 seed 73013
 cheat god
 set time 0 0

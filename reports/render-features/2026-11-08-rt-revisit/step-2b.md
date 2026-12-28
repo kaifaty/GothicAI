@@ -219,7 +219,7 @@ The same branch, 9–10.11.2026. The task of the presenter: to test the hypothes
 ### The "AO of your materials" hypothesis is not confirmed
 
  Ryzen does not have its own materials in the comparison frames.
-- There is no `~/.local/share/gothic-ai/content` content directory on Ryzen.  `gi-clips` and `gi-reference` test bench do not set `OPENGOTHIC_CONTENT`, so the engine takes this path.
+- There is no `~/.local/share/gothic-ai/content` content directory on Ryzen.  `gi-clips` and `gi-reference` test bench do not set `JIVAT_CONTENT`, so the engine takes this path.
 - In `game.log`, no GI (`final`, `turn-*`, all `exp` experiments) is a string `materials: N entries`. So `Resources::materialMapsEnabled()` is false, ORM is not created, and `probe_ambient.frag` is not created `MATERIAL_MAPS`.
 - The pixels of their materials are 0 in all 18 angles.  `orm.r * (1 - orm.b)` multiplier is not in the shader, `gi_compare` without it coincides with the previous one.
 
@@ -271,7 +271,7 @@ Correction: the sample queue goes on the counter of the lights of the sample its
 
 ### Light attenuation in sample chains
 
-`scripts/bench/gi-decay.bench`: cave of Bandits ( `hut-night-1`, `cave-night-1`), 1 from noon, `set time 22 0`, 14 from night; camera. The jump jump is off: `OPENGOTHIC_GI_JUMP_RESET=0`. `gi_compare.py --decay` prints how many times brighter the cells are at their end (night) through 0,5, 1, and 2 c, and the time when all cells are within the range of the cells 10 %. Flame cells (flickering at the end is greater than 10 %) are not counted, each cell is the median of 15 frames: fire sparks cross the cell on 3–5 frames. At night, only 5 cells at the campfire are lighter than the threshold.
+`scripts/bench/gi-decay.bench`: cave of Bandits ( `hut-night-1`, `cave-night-1`), 1 from noon, `set time 22 0`, 14 from night; camera. The jump jump is off: `JIVAT_GI_JUMP_RESET=0`. `gi_compare.py --decay` prints how many times brighter the cells are at their end (night) through 0,5, 1, and 2 c, and the time when all cells are within the range of the cells 10 %. Flame cells (flickering at the end is greater than 10 %) are not counted, each cell is the median of 15 frames: fire sparks cross the cell on 3–5 frames. At night, only 5 cells at the campfire are lighter than the threshold.
 
 | Variant | hut: brightest (median) via 0,5 / 1 / 2 s | cabin: all in 10 % | cave: brightest through 0,5 / 1 / 2 s | cave 10 % |
 |---|---|---|---|---|
@@ -645,7 +645,7 @@ From the perspective of leaks - 77 % of cells as is and 76 % without a hero from
 - **Leaks** (the brightest cell to the reference, frame as)is: `hut-day-1` 1,01, `hut-day-2` 1,12 (was 1,22), `hut-night-1` 1,02, `leak-lamp-night` 1,03, `leak-fire-night` 1,02, `leak-sun-day` 1,14. Threshold — 1,15.
 - **Turn** (`gi-turn`): largest cell change after rotation and return of 1,0 %, median 0,6 %; cell-wise 5 % of the first frame after the return (2b-1 — 1,2 %).
 - **Response** `hut-response`: first frame 95 % new brightness, the slowest cell 33 ms (2b-1 — 200 ms; at runs of candidates 133 and 200 ms: the response measures the set of rebound after reset at the jump, it makes noise on 1–6 frames at 30 k / s).
-- **Attenuation without discharge** (`gi-decay`, `OPENGOTHIC_GI_JUMP_RESET=0`): hut - all the cells in 10 Percentage of night 900 ms (2b-1 — 1067 ms  1300)threshold, via 0,5 / 1 / 2 with the brightest ×21,7 / ×1,08 / ×1,03; cave 900 ms (2b-1 — 800 ms).
+- **Attenuation without discharge** (`gi-decay`, `JIVAT_GI_JUMP_RESET=0`): hut - all the cells in 10 Percentage of night 900 ms (2b-1 — 1067 ms  1300)threshold, via 0,5 / 1 / 2 with the brightest ×21,7 / ×1,08 / ×1,03; cave 900 ms (2b-1 — 800 ms).
 
 ### Causes of remaining cells
 
@@ -825,7 +825,7 @@ Difference between variants (−0,03…+0,03 ms) within the range of the test be
 
 ### Results of the audit
 
-`gi-2b3-check.sh`  `5c5f79417` (after `main`)infusion: (`check.py` selected 4, passed), Ryzen and Mac,  `gi-ref-6860f17d1fff` (not changed), `gi-clips`, response, turn, fade, price. The frames coincided with the first run (`exp/runs/clips-exact`) to the hundredths in each row. The test was carried out with only weakened hot cell thresholds (`MAX_LEAK=1.35 HOT_GROWTH=0.25 MORE_OFF=4`): with strict it stops at comparison and does not reach the turn, attenuation and price. Strict verdict counted by the same `gi-2b3-limits.py` from her files - below. The price test bench transmits the base of the branch to the game via `OPENGOTHIC_BASE_FINGERPRINT`: the common `~/gothic-ai/game-base.json` pointer to Ryzen indicates the base of the old format, and the test bench with the `main` code does not start without this ("base importer format differs"). The first launch of the test bench in the test was interrupted by time on the market (the game was about 1 frame per second, 282 frame per 285 s), the repeat was unchanged.
+`gi-2b3-check.sh`  `5c5f79417` (after `main`)infusion: (`check.py` selected 4, passed), Ryzen and Mac,  `gi-ref-6860f17d1fff` (not changed), `gi-clips`, response, turn, fade, price. The frames coincided with the first run (`exp/runs/clips-exact`) to the hundredths in each row. The test was carried out with only weakened hot cell thresholds (`MAX_LEAK=1.35 HOT_GROWTH=0.25 MORE_OFF=4`): with strict it stops at comparison and does not reach the turn, attenuation and price. Strict verdict counted by the same `gi-2b3-limits.py` from her files - below. The price test bench transmits the base of the branch to the game via `JIVAT_BASE_FINGERPRINT`: the common `~/gothic-ai/game-base.json` pointer to Ryzen indicates the base of the old format, and the test bench with the `main` code does not start without this ("base importer format differs"). The first launch of the test bench in the test was interrupted by time on the market (the game was about 1 frame per second, 282 frame per 285 s), the repeat was unchanged.
 
 `gi_compare`, median of the cell to the standard (spreading):
 

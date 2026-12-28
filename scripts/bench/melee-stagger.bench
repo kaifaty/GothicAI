@@ -1,5 +1,5 @@
 # Functional smoke for the two-level human posture; run this same scenario with MELEE_STAGGER=1 and 0.
-# WORLD=NEWWORLD.ZEN BENCH_HOST=local MELEE_POSTURE=1 OPENGOTHIC_BODY_TRACE=1
+# WORLD=NEWWORLD.ZEN BENCH_HOST=local MELEE_POSTURE=1 JIVAT_BODY_TRACE=1
 # `strike` uses the ordinary human melee damage/posture path, without timing the scale fill to a MAN.
 seed 73013
 set time 12 0

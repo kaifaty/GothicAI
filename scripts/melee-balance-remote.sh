@@ -31,10 +31,10 @@ own when other sessions measure too. The runner never imports a base: with none 
 fingerprint in <folder>/base-cache or the store /mnt/shared/gothic-ai/melee-balance/base it
 answers with an error (body_sim_bench: "runner response schema/ID mismatch"). After a sync that
 changes the importer, or in a new folder, run under gq once:
-  OPENGOTHIC_BASE_CACHE=<folder>/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/melee-balance \
-    <folder>/build/opengothic/content-convert resolve-base ~/gothic-ai/body-baseline/assets
+  JIVAT_BASE_CACHE=<folder>/base-cache JIVAT_BASE_STORE=/mnt/shared/gothic-ai/melee-balance \
+    <folder>/build/jivat/content-convert resolve-base ~/gothic-ai/body-baseline/assets
 MELEE_BALANCE_PYTHON selects a remote Python with torch (default: body/.venv).
-OPENGOTHIC_CONTENT uploads explicit content into this task for each run.
+JIVAT_CONTENT uploads explicit content into this task for each run.
 MELEE_POSTURE_SCALE multiplies the knockdown threshold in every series (sweeps).
 MELEE_DOWN_TACTICS sets GAME melee_down_tactics in every series (0 or 1).
 MELEE_HITSTOP sets GAME melee_hitstop in every series (0 or 1).
@@ -102,13 +102,13 @@ mkdir -p "$HOME/$1/source" "$HOME/$1/provenance" "$HOME/$1/runs"
 mkdir -p /mnt/shared/gothic-ai/melee-balance
 df -h "$HOME" /mnt/shared/gothic-ai/melee-balance
 REMOTE
-  for directory in OpenGothic scripts body-service; do
+  for directory in Jivat scripts body-service; do
     rsync -a --delete --exclude=.git --exclude=build/ --exclude='build-*/' \
       --exclude=__pycache__/ --exclude=.pytest_cache/ --exclude=.venv/ --exclude=.DS_Store \
       "$ROOT/$directory/" "$HOST:$TASK/source/$directory/"
   done
   git -C "$ROOT" rev-parse HEAD | ssh -o BatchMode=yes "$HOST" "cat > '$TASK/provenance/source-commit.txt'"
-  git -C "$ROOT" diff --binary HEAD -- OpenGothic scripts body-service |
+  git -C "$ROOT" diff --binary HEAD -- Jivat scripts body-service |
     ssh -o BatchMode=yes "$HOST" "cat > '$TASK/provenance/source.patch'"
 }
 
@@ -134,24 +134,24 @@ jolt_x86=portable
 if grep -qw avx2 /proc/cpuinfo && grep -qw f16c /proc/cpuinfo && grep -qw bmi1 /proc/cpuinfo && grep -qw abm /proc/cpuinfo; then
   jolt_x86=x86-64-v3
 fi
-"$builder" -S "$task_root/source/OpenGothic" -B "$task_root/build" -G Ninja \
+"$builder" -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-  -DOPENGOTHIC_JOLT_X86="$jolt_x86" \
+  -DJIVAT_JOLT_X86="$jolt_x86" \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
   > "$task_root/provenance/configure.log" 2>&1 || { cat "$task_root/provenance/configure.log" >&2; exit 1; }
 "$builder" --build "$task_root/build" --target gothic-body-runner --parallel 4 \
   > "$task_root/provenance/build.log" 2>&1 || { tail -80 "$task_root/provenance/build.log" >&2; exit 1; }
-sha256sum "$task_root/build/opengothic/gothic-body-runner" > "$task_root/provenance/runner.sha256"
+sha256sum "$task_root/build/jivat/gothic-body-runner" > "$task_root/provenance/runner.sha256"
 tail -8 "$task_root/provenance/build.log"
 ' bash "$task_root" "$build_host"
 REMOTE
 }
 
 run_series() {
-  local content="${OPENGOTHIC_CONTENT:-}"
+  local content="${JIVAT_CONTENT:-}"
   if [[ -n "$content" ]]; then
     content="$(python3 -c 'import os, sys; print(os.path.realpath(os.path.expanduser(sys.argv[1])))' "$content")"
-    [[ -d "$content" ]] || { echo "Missing OPENGOTHIC_CONTENT directory: $content" >&2; exit 2; }
+    [[ -d "$content" ]] || { echo "Missing JIVAT_CONTENT directory: $content" >&2; exit 2; }
     local snapshot
     snapshot="$(ssh -o BatchMode=yes "$HOST" "bash -s -- '$TASK' '$RUN_NAME' '$SERIES'" <<'REMOTE'
 set -euo pipefail
@@ -168,7 +168,7 @@ REMOTE
     rsync -a "$content/" "$HOST:$snapshot/"
     content="$snapshot"
   fi
-  remote_script "$TASK" "$RUN_NAME" "$EPISODES" "$SEED" "$TIMEOUT_MS" "$SERIES" "${OPENGOTHIC_CONTENT+x}" "$content" <<'REMOTE'
+  remote_script "$TASK" "$RUN_NAME" "$EPISODES" "$SEED" "$TIMEOUT_MS" "$SERIES" "${JIVAT_CONTENT+x}" "$content" <<'REMOTE'
 set -euo pipefail
 task_root="$HOME/$1"
 run_name="$2"
@@ -177,7 +177,7 @@ seed="$4"
 timeout_ms="$5"
 IFS=, read -r -a series <<<"$6"
 python="${MELEE_BALANCE_PYTHON:-$HOME/gothic-ai/body/.venv/bin/python}"
-runner="$task_root/build/opengothic/gothic-body-runner"
+runner="$task_root/build/jivat/gothic-body-runner"
 reference="$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4"
 # gq --archive moves a folder under ~/gothic-ai to the same path under /mnt/shared/gothic-ai.
 archive_root="/mnt/shared/$1/runs/$run_name"
@@ -198,10 +198,10 @@ for name in "${series[@]}"; do
   if [[ "$7" == x ]]; then
     content="$8"
     [[ -z "$content" || "$content" == /* ]] || content="$HOME/$content"
-    scale_env+=("OPENGOTHIC_CONTENT=$content")
+    scale_env+=("JIVAT_CONTENT=$content")
   fi
   if [[ -n "${MELEE_POSTURE_SCALE:-}" ]]; then
-    scale_env+=("OPENGOTHIC_MELEE_POSTURE_SCALE=$MELEE_POSTURE_SCALE")
+    scale_env+=("JIVAT_MELEE_POSTURE_SCALE=$MELEE_POSTURE_SCALE")
     printf '%s\n' "$MELEE_POSTURE_SCALE" > "$out/posture-scale.txt"
   fi
   if [[ -n "${MELEE_DOWN_TACTICS:-}" ]]; then
@@ -238,9 +238,9 @@ for name in "${series[@]}"; do
     "DISPLAY=" "WAYLAND_DISPLAY=" "GOTHIC_AI=0" "CUDA_VISIBLE_DEVICES=" \
     "OMP_NUM_THREADS=1" "MKL_NUM_THREADS=1" "OPENBLAS_NUM_THREADS=1" \
     "VK_DRIVER_FILES=/nonexistent/melee-balance-no-vulkan.json" \
-    "VK_ICD_FILENAMES=/nonexistent/melee-balance-no-vulkan.json" "OPENGOTHIC_TEXTURES=" \
-    "OPENGOTHIC_BASE=" "OPENGOTHIC_BASE_CACHE=$task_root/base-cache" \
-    "OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/melee-balance" "${scale_env[@]}" \
+    "VK_ICD_FILENAMES=/nonexistent/melee-balance-no-vulkan.json" "JIVAT_TEXTURES=" \
+    "JIVAT_BASE=" "JIVAT_BASE_CACHE=$task_root/base-cache" \
+    "JIVAT_BASE_STORE=/mnt/shared/gothic-ai/melee-balance" "${scale_env[@]}" \
     bash -c 'out="$1"; shift; exec "$@" > "$out/launcher.log" 2>&1' bash "$out" \
     "$python" "$task_root/source/scripts/body_sim_bench.py" --runner "$runner" \
     --assets "$HOME/gothic-ai/body-baseline/assets" --save "$reference/run/world-components/save_slot_1.sav" \

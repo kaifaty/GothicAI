@@ -14,19 +14,19 @@ SETTINGS = {
     "GOTHIC_AI": "0",
     "TEMPEST_BACKGROUND": "0",
     "TEMPEST_WINDOW_SIZE": "2560x1440",
-    "OPENGOTHIC_BENCH_VISIBLE": "1",
-    "OPENGOTHIC_UPSCALE": "taau",
-    "OPENGOTHIC_RENDER_SCALE": "0.5",
-    "OPENGOTHIC_MS": "1",
-    "OPENGOTHIC_VSM": "1",
-    "OPENGOTHIC_VSM_STATS": "0",
-    "OPENGOTHIC_RT": "1",
-    "OPENGOTHIC_GI": "1",
-    "OPENGOTHIC_TREE_BOUGH_LOD": "1",
-    "OPENGOTHIC_HIZ_HISTORY": "1",
-    "OPENGOTHIC_TREE_WIND_FADE": "1",
-    "OPENGOTHIC_TREE_WIND_CACHE": "0",
-    "OPENGOTHIC_SHADOW_LEVELS": "1",
+    "JIVAT_BENCH_VISIBLE": "1",
+    "JIVAT_UPSCALE": "taau",
+    "JIVAT_RENDER_SCALE": "0.5",
+    "JIVAT_MS": "1",
+    "JIVAT_VSM": "1",
+    "JIVAT_VSM_STATS": "0",
+    "JIVAT_RT": "1",
+    "JIVAT_GI": "1",
+    "JIVAT_TREE_BOUGH_LOD": "1",
+    "JIVAT_HIZ_HISTORY": "1",
+    "JIVAT_TREE_WIND_FADE": "1",
+    "JIVAT_TREE_WIND_CACHE": "0",
+    "JIVAT_SHADOW_LEVELS": "1",
 }
 REQUIRED_LOG = (
     "[bench] done", "vsm = 1", "gi = 1", "tree HiZ history = 1", "tree bough LOD = 1",
@@ -74,19 +74,19 @@ def run(task, inputs):
     route = output / "capture.bench"
     for name in ("stand.py", "capture.bench", "analyze.py"):
         shutil.copyfile(Path(__file__).with_name(name), output / name)
-    env = {k:v for k,v in os.environ.items() if not k.startswith(("OPENGOTHIC_", "TEMPEST_"))}
+    env = {k:v for k,v in os.environ.items() if not k.startswith(("JIVAT_", "TEMPEST_"))}
     env.update(SETTINGS)
     env.update(
         LD_PRELOAD=str(inputs / "present.so"),
-        OPENGOTHIC_BASE=str(inputs / "base"), OPENGOTHIC_CONTENT=str(inputs / "content"),
-        OPENGOTHIC_BASE_CACHE=str(cache), OPENGOTHIC_BASE_STORE=str(task / "base-store"),
-        OPENGOTHIC_BENCH=str(route), OPENGOTHIC_BENCH_OUT=str(output),
-        OPENGOTHIC_FRAME_PROFILE=str(output / "frameprofile.csv"), OPENGOTHIC_TREE_NANITE="0",
+        JIVAT_BASE=str(inputs / "base"), JIVAT_CONTENT=str(inputs / "content"),
+        JIVAT_BASE_CACHE=str(cache), JIVAT_BASE_STORE=str(task / "base-store"),
+        JIVAT_BENCH=str(route), JIVAT_BENCH_OUT=str(output),
+        JIVAT_FRAME_PROFILE=str(output / "frameprofile.csv"), JIVAT_TREE_NANITE="0",
         FIR_PIXEL_OUT=str(output / "capture"),
     )
     binary = task / "bin/Gothic2Notr"
     (output / "metadata.json").write_text(json.dumps(dict(input_sha256=hashes, binary_sha256=digest(binary),
-        settings={k:env[k] for k in env if k.startswith(("OPENGOTHIC_", "TEMPEST_", "FIR_")) or k == "GOTHIC_AI"}),
+        settings={k:env[k] for k in env if k.startswith(("JIVAT_", "TEMPEST_", "FIR_")) or k == "GOTHIC_AI"}),
         indent=2) + "\n")
     command = [str(binary), "-g", str(settings_dir), "-window", "-devmode", "-nomenu", "-nointro",
                "-w", "NEWWORLD.ZEN", "-ms"]

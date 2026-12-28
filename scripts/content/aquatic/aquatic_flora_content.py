@@ -118,7 +118,7 @@ def patch_glb_alpha_mask(glb_path: Path, mask_material_keys: set[str]) -> bool:
 
 
 def validate_glb(glb_path: Path, valid_materials: set[str]) -> Dict[str, object]:
-    """Validate OpenGothic GLB contract (attributes, uint16 vertex limit, material keys)."""
+    """Validate Jivat GLB contract (attributes, uint16 vertex limit, material keys)."""
     doc = parse_glb_json(glb_path)
     meshes = doc.get("meshes", [])
     if not meshes:
@@ -260,7 +260,7 @@ def build_aquatic_pack(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build & validate 3D aquatic flora content pack.")
-    parser.add_argument("--out-dir", type=Path, required=True, help="Target OPENGOTHIC_CONTENT directory.")
+    parser.add_argument("--out-dir", type=Path, required=True, help="Target JIVAT_CONTENT directory.")
     parser.add_argument("--preview-dir", type=Path, default=None, help="Optional dir for Blender Workbench previews.")
     parser.add_argument("--blender", type=str, default=None, help="Path to Blender executable.")
     parser.add_argument("--skip-blender", action="store_true", help="Only regenerate PBR DDS + validate existing GLBs.")

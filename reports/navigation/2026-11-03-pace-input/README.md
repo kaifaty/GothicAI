@@ -21,11 +21,11 @@ HD — `/mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-run`: `policy.navb
 
 ## Test setup
 
-- `nav_rl.py drive --force-pace walk|run` (or `OPENGOTHIC_NAV_FORCE_PACE`) for v5 puts in the tempo and key walk. For the old scales only the key changes, as in the PR #676.
+- `nav_rl.py drive --force-pace walk|run` (or `JIVAT_NAV_FORCE_PACE`) for v5 puts in the tempo and key walk. For the old scales only the key changes, as in the PR #676.
 - The `follow` (follow family and live-set follow locations) target always runs at a forced pace. This also applies to the old scales with the flag; without a flag, the old weights do not change.
 - No `drive` flag with v5 fails: "Pace-input weights (.navbc v5) need --force-pace walk|run; the stand never picks a pace by default". Runner fails to load weights, `population` v5 does not accept.
 - `episode.json` writer `pace_input` factual `pace` (`walk`, `run` or `null`).
-- **Live kit.** The pace of the place is set by the `pace` field in [`scripts/nav-live/scenarios.json`](../../../scripts/nav-live/scenarios.json) and goes to the frozen `qualified-suite.json`: follow (№3) — run, rerouting (2, three positions)  walkThe other seven seats — run. The set rejects follow not with run. For scales v5 `nav_live.py` puts `OPENGOTHIC_NAV_FORCE_PACE` c the game environment within the application gq the sender's environment does not send, but `nav-live.sh` inherited value. The tempo is written in `episode.json` (`forced_pace`) and `summary.json` (`forced_pace` and applied `pace`). For v5, he's entering into `identity.json`; no `pace` with v5 is denied. Older weights (v1–v4) go without pace, their teams and `identity.json` are the same.
+- **Live kit.** The pace of the place is set by the `pace` field in [`scripts/nav-live/scenarios.json`](../../../scripts/nav-live/scenarios.json) and goes to the frozen `qualified-suite.json`: follow (№3) — run, rerouting (2, three positions)  walkThe other seven seats — run. The set rejects follow not with run. For scales v5 `nav_live.py` puts `JIVAT_NAV_FORCE_PACE` c the game environment within the application gq the sender's environment does not send, but `nav-live.sh` inherited value. The tempo is written in `episode.json` (`forced_pace`) and `summary.json` (`forced_pace` and applied `pace`). For v5, he's entering into `identity.json`; no `pace` with v5 is denied. Older weights (v1–v4) go without pace, their teams and `identity.json` are the same.
 - In a normal game, v5 is not included. The rule of the stage "into the world" is recorded in [navigation.md](../../../docs/navigation.md#how-it-works-now): pace from the NPC walking mode, companion - running.
 
 ## Checks
@@ -83,7 +83,7 @@ Admission 10⁻⁴. U v5 from HD divergence C++−NumPy same as HD. `gothic-navp
 
   The branch `pace_input=false`, `pace=null`. The first comparison of HD with main `479573c94` ( `26410e7fa255` application) yielded the same hashes.
 -  `nav_rl.py drive` flagless with v5 comes with 1 code before game launch: "Pace-input weights (.navbc v5) need --force-pace walk|run; the stand never picks a pace by default".
-- If you bypass this Python, runner will fail to load the scales: "Runner rejected advance: navdemos: pace-input weights (.navbc v5) need OPENGOTHIC_NAV_FORCE_PACE=walk|run (nav_rl.py drive --force-pace); the stand never picks a pace by default". `episode.json` it doesn't appear.
+- If you bypass this Python, runner will fail to load the scales: "Runner rejected advance: navdemos: pace-input weights (.navbc v5) need JIVAT_NAV_FORCE_PACE=walk|run (nav_rl.py drive --force-pace); the stand never picks a pace by default". `episode.json` it doesn't appear.
 - Outcome — `/mnt/shared/gothic-ai/nav-pace-input/drive/drive.json`.
 
 ### Alive smoke v5
@@ -100,7 +100,7 @@ Outcome — `/mnt/shared/gothic-ai/nav-pace-input/live/live.json`. Test `test_li
 
 ### Launcher
 
-- Each `nav-pace-remote.sh` application comes from its immutable image `~/gothic-ai/nav-pace-input/source/<хеш>`. The hash is taken by `OpenGothic/`, `scripts/`, `AGENTS.md` and manifest v5; the copy is first placed in a temporary folder and renamed. The existing image is not overwritten, and re-run with other source codes creates a new folder. Main lie `main/<ревизия>`.
+- Each `nav-pace-remote.sh` application comes from its immutable image `~/gothic-ai/nav-pace-input/source/<хеш>`. The hash is taken by `Jivat/`, `scripts/`, `AGENTS.md` and manifest v5; the copy is first placed in a temporary folder and renamed. The existing image is not overwritten, and re-run with other source codes creates a new folder. Main lie `main/<ревизия>`.
 - Build, venv, navmesh cache and work files each application has its own (`build/<этап>-<снимок>`, `venv-<этап>`, `work/<этап>-<снимок>`).
 -  drive and live are verified by separate teams with explicit stop to disk and build: "run the smoke stage first", "no converted weights", "missing main snapshot".  `test -f … && test -x …` under `set -e` did not stop the application. Checking `test_pace_launcher_stops_each_missing_precondition_explicitly`.
 

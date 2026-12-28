@@ -4,7 +4,7 @@
 
 ## Implementation
 
-- **Frequency.** NPC outside frustum and outside its shadow solves the pose once in `N` frames, `N` = `OPENGOTHIC_ANIM_LOD_RATE` (default 4). Update frame is separated over NPC in a stable phase (hash address), so there is no spike in `N` frames. The missed dt is accumulated in `Npc::animLodPendingDt` and taken by the next `Npc::updateAnimation` of any caller.
+- **Frequency.** NPC outside frustum and outside its shadow solves the pose once in `N` frames, `N` = `JIVAT_ANIM_LOD_RATE` (default 4). Update frame is separated over NPC in a stable phase (hash address), so there is no spike in `N` frames. The missed dt is accumulated in `Npc::animLodPendingDt` and taken by the next `Npc::updateAnimation` of any caller.
 - **Why Time is Not Lost and Doubled.** `Pose::update` he is a posture on the clock of the world `tickCount`, not on the clock dt. sfx/pfx take the `lastUpdate → tickCount` interval, events and layers - in `Npc::tick` on its barrier and animation does not depend on the. Root motion logicizes (`animMoveSpeed`). The accumulated dt is obtained only by filters (tilt, foot IK, sight, look, flinch), kinematic body speed and effect time - in one step over the entire interval.
 - **Visibility.** Conservative model scope (+50 cm per pose lagged behind `N−1` frames) in the current NPC logical position, rather than in the position of the backward visual. If the sun is known, a box is added to it, stretching from a sphere along the light to the level of the legs (no further than 30 m): the shadow of the body behind the frame also keeps NPC in full mode. Occlusion disregarded.
 - **Dogon at the entrance to the frame.** `WorldObjects::catchUpAnimation` it comes at the end of `SimulationStep::finishStep`: after the tick of the game camera and after the `TestBench::tick`, which moves the camera of the test bench, but before the capture and drawing. All the deferred, who sees the new camera or who is closer to 10 m to it, he catches up in parallel in the same frame. Quick turn, instant camera switch and teleport go the same way.
@@ -39,7 +39,7 @@ Dogon (`Npc::syncDeferredAnimation`) works only on the main stream and outside t
 
 ### View: Turning the camera to the market (Mac)
 
-Stand [`anim-lod-look.bench`](../../../scripts/bench/anim-lod-look.bench): Hero in the yard of the forge, ~41 m from the market, so most of the crowd behind the 30 m ring. The camera looks from the market. `turn` — the game camera is turned around by the hero 180°. `cut` — the camera test benchs behind the hero, and he instantly turns: the view jumps to the market in one frame. Mac M1 Pro, 1280×720, 30 s/s, one run off (`OPENGOTHIC_ANIM_LOD=0`) and on.
+Stand [`anim-lod-look.bench`](../../../scripts/bench/anim-lod-look.bench): Hero in the yard of the forge, ~41 m from the market, so most of the crowd behind the 30 m ring. The camera looks from the market. `turn` — the game camera is turned around by the hero 180°. `cut` — the camera test benchs behind the hero, and he instantly turns: the view jumps to the market in one frame. Mac M1 Pro, 1280×720, 30 s/s, one run off (`JIVAT_ANIM_LOD=0`) and on.
 
 ** Claude conclusion by personnel: accepted.** In `turn` and `cut`, the frames off and on at the moment of turning, in the first frame after it and further to the eye are the same. The position of the blacksmith is close and the distant crowd at the market coincide, there are no jerks and "reaching" poses. The pairs of frames 30–36 (`cut`) and 45–65 (`turn`) were compared, glued together next to each other.
 
@@ -56,7 +56,7 @@ Clips (outside git, ~3,4 MB): `~/.local/share/gothic-ai/anim-lod-look/{off,on}/{
 
 ###  `npc-day-parity` (dev-ubuntu, no window)
 
-`BENCH_HOST=dev-ubuntu scripts/bench.sh npc-day-parity` (windowless, `gothic-body-runner --game-parity`, lockstep 33 ms, `gq batch`): off - `OPENGOTHIC_ANIM_LOD=0`, on - default. Comparison – `scripts/npc_day_parity.py off on --tolerances scripts/bench/npc-day-parity.tolerances-6c.json`, full report — [anim-lod-parity.md](anim-lod-parity.md).
+`BENCH_HOST=dev-ubuntu scripts/bench.sh npc-day-parity` (windowless, `gothic-body-runner --game-parity`, lockstep 33 ms, `gq batch`): off - `JIVAT_ANIM_LOD=0`, on - default. Comparison – `scripts/npc_day_parity.py off on --tolerances scripts/bench/npc-day-parity.tolerances-6c.json`, full report — [anim-lod-parity.md](anim-lod-parity.md).
 
 | Days | Code | Time by the clock, with | ZS / TA / HP / stock | Position p50 / p95 / max, m | Tolerances 6in |
 |---|---|---|---|---|---|
@@ -75,7 +75,7 @@ Why on is slower off in the first version: the rule "gun in hand" fixed monsters
 
 #### Mac, pre-credit ()
 
-Mac M1 Pro, Metal, separate `RelWithDebInfo` build with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` and `APP_CADENCE=ON` (`OpenGothic/build-profile`), `GAME_BIN=… NO_BUILD=1 BENCH_HOST=local scripts/bench.sh streaming-flythrough`. Order - off1, on1, off2, on2, off3, on3, on a single binary. LA1  7,2–10,3 (LA1 ≤ 4 windows on Mac were not available). Summary — `python3 anim_lod_summary.py <прогоны>`, [anim-lod-mac.csv](anim-lod-mac.csv).
+Mac M1 Pro, Metal, separate `RelWithDebInfo` build with `JIVAT_ENABLE_FRAME_PROFILE=ON` and `APP_CADENCE=ON` (`Jivat/build-profile`), `GAME_BIN=… NO_BUILD=1 BENCH_HOST=local scripts/bench.sh streaming-flythrough`. Order - off1, on1, off2, on2, off3, on3, on a single binary. LA1  7,2–10,3 (LA1 ≤ 4 windows on Mac were not available). Summary — `python3 anim_lod_summary.py <прогоны>`, [anim-lod-mac.csv](anim-lod-mac.csv).
 
 | Segment | `parallel_animation` mean, MS, off → on (median n=3) | p99, ms | NPC updated outside frustum per frame | Delayed framed | Dogon at the entrance / when reading on frame |
 |---|---|---|---|---|---|
@@ -88,7 +88,7 @@ p99 frames on Mac (`perf_report.py series`, n=3+3): run 24,043 → 24,283 ms (+0
 
 #### Ryzen, score
 
-Ryzen 3950X / RTX 3080, Vulkan, 800×600, build-up `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`. Team - `BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet scripts/bench.sh streaming-flythrough`, applications `gq quiet`.  `161d4f43` code, one binary: assembled before off-1, the remaining nine runs misstated (`unchanged`). The order off1, on1, off2, on2 … off5, on5, 2026-11-04 09:27–11:43, all 10 exit 0. Off - `OPENGOTHIC_ANIM_LOD=0`, on - default (N=4). p99 frame — `scripts/perf_report.py series --tolerance-ms 1.0`; `parallel_animation` — [`anim_lod_summary.py`](anim_lod_summary.py), run-line — [anim-lod-ryzen.csv](anim-lod-ryzen.csv). median [minimum] by n=5 sideways.
+Ryzen 3950X / RTX 3080, Vulkan, 800×600, build-up `JIVAT_ENABLE_FRAME_PROFILE=ON`. Team - `BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet scripts/bench.sh streaming-flythrough`, applications `gq quiet`.  `161d4f43` code, one binary: assembled before off-1, the remaining nine runs misstated (`unchanged`). The order off1, on1, off2, on2 … off5, on5, 2026-11-04 09:27–11:43, all 10 exit 0. Off - `JIVAT_ANIM_LOD=0`, on - default (N=4). p99 frame — `scripts/perf_report.py series --tolerance-ms 1.0`; `parallel_animation` — [`anim_lod_summary.py`](anim_lod_summary.py), run-line — [anim-lod-ryzen.csv](anim-lod-ryzen.csv). median [minimum] by n=5 sideways.
 
 | Run | off1 | off2 | off3 | off4 | off5 | on1 | on2 | on3 | on4 | on5 |
 |---|---|---|---|---|---|---|---|---|---|---|

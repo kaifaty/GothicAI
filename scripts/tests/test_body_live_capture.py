@@ -206,9 +206,9 @@ def test_runtime_uses_settings_policy_native_sound_and_prepared_scene(capture, t
         assert env["GOTHIC_AI"] == "1" and env["GOTHIC_AI_URL"] == "ws://127.0.0.1:49717"
         assert env["TEMPEST_WINDOW_SIZE"] == "960x540"
         assert env["TEMPEST_AUDIO_LOOPBACK"] == "48000"
-        assert env["OPENGOTHIC_BENCH_REALTIME"] == "1" and env["OPENGOTHIC_PHYSICS_THREADS"] == "0"
-        assert env["OPENGOTHIC_BENCH"] == str(args.output / "scene.bench")
-        assert env["OPENGOTHIC_BENCH_OUT"] == str(args.output)
+        assert env["JIVAT_BENCH_REALTIME"] == "1" and env["JIVAT_PHYSICS_THREADS"] == "0"
+        assert env["JIVAT_BENCH"] == str(args.output / "scene.bench")
+        assert env["JIVAT_BENCH_OUT"] == str(args.output)
         assert env["LLM"] == "off"
         assert all(env[name] == "fake" for name in ("ASR", "TTS"))
         assert not any(name in env for name in ("ALSOFT_DRIVERS", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"))

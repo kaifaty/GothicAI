@@ -637,7 +637,7 @@ def run_compose(argv):
     n_full = np.asarray(Image.open(p_full_nrm).convert('RGB'), dtype=np.float32) / 255.0 * 2.0 - 1.0
     n_bald = np.asarray(Image.open(p_bald_nrm).convert('RGB'), dtype=np.float32) / 255.0 * 2.0 - 1.0
     # Blender Cycles bakes tangent normals in OpenGL convention (+Y = up in image = +v_blender),
-    # whereas OpenGothic mappedNormal() (main_gbuffer.frag), skin_material.py, ict_wrinkles.py,
+    # whereas Jivat mappedNormal() (main_gbuffer.frag), skin_material.py, ict_wrinkles.py,
     # and det_gy (-dH/dy_image) use Vulkan/DirectX UV convention (+Y = down in image = +v_vulkan).
     # Flip Y here so concave forehead wrinkles, brow furrows, eye bags and nasolabial folds shade
     # right-side up instead of lighting as inverted raised ridges under angled sun & sky!
@@ -997,7 +997,7 @@ def run_compose(argv):
     if bright_speck.any():
         sw_m = ndimage.gaussian_filter(ndimage.binary_dilation(bright_speck, iterations=2).astype(np.float32), 2.0)[..., None]
         skin[1240:1520, 460:1580] = jaw_p * (1.0 - sw_m) + jaw_med * sw_m
-    # OpenGothic DXT5 normal format: G=Y (also R,B=Y), A=X (clamped <= 254 so texpack uses DXT5!)
+    # Jivat DXT5 normal format: G=Y (also R,B=Y), A=X (clamped <= 254 so texpack uses DXT5!)
     xb = np.clip(np.round((nx * 0.5 + 0.5) * 255.0), 0, 254).astype(np.uint8)
     yb = np.clip(np.round((ny * 0.5 + 0.5) * 255.0), 0, 255).astype(np.uint8)
     Image.fromarray(np.dstack([yb, yb, yb, xb])).save(os.path.join(out_dir, 'skin_normal.png'))

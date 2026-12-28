@@ -4,7 +4,7 @@ Step 1 [grass-plane](../../../docs/grass-plan.md), 2026-11-18. Ryzen, RTX 3080, 
 
 ## Drawing order
 
-Four runs `grass-frames.bench` calmly-1, off-1swell-2, off-2. It was used to turn off `OPENGOTHIC_GRASS_ORDER=0`. All runs ended with 0, and all 16 shooting points completed the ring. To the left of `/` is the average absolute difference on RGB channels from 255, to the right is the fraction of pixels with a difference greater than 8 over at least one channel.
+Four runs `grass-frames.bench` calmly-1, off-1swell-2, off-2. It was used to turn off `JIVAT_GRASS_ORDER=0`. All runs ended with 0, and all 16 shooting points completed the ring. To the left of `/` is the average absolute difference on RGB channels from 255, to the right is the fraction of pixels with a difference greater than 8 over at least one channel.
 
 | Type | Including -1 /inclusive-2 | Off -1 /off-2 | On--1 /off-1 | On--1 /off-2 | On--2 /off-1 | On--2 /off-2 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -19,7 +19,7 @@ On `meadow-1` at the coincident wind phase, the steam on -2 /off -2  0,005 from 
 
 On `stone` four `grass stats` showed 347 567 grass 1 467 015 triangles and 76 renderings. On `far`, ring readiness events were shown with 447 992 blade blades and 1 827 590 triangles, with 447 702 off and 1 826 720. Drawings in all four runs 93. On `far`, these counters are taken before the frame is waiting. Sorting is performed after assembling the list of drawings and the table of segments, each call carries its original `push.table`.
 
-A normal `gothic-grass-test` run checks sorting by default and with `OPENGOTHIC_GRASS_ORDER=0` on CPU. In the fixture, two long-distance renderings and 40 at an equal distance, each with its own displacement. Separate launch of the same fixture with `std::sort` instead of `std::stable_sort` ended with the code 1. The call location in `GrassField::draw` checks the `grass-frames.bench` booth as this path requires buffers and commands GPU.
+A normal `gothic-grass-test` run checks sorting by default and with `JIVAT_GRASS_ORDER=0` on CPU. In the fixture, two long-distance renderings and 40 at an equal distance, each with its own displacement. Separate launch of the same fixture with `std::sort` instead of `std::stable_sort` ended with the code 1. The call location in `GrassField::draw` checks the `grass-frames.bench` booth as this path requires buffers and commands GPU.
 
 The footage lies in the `.bench/grass-order-links/` of this worktree. In each folder `order-on-1`, `order-off-1`, `order-on-2`, `order-off-2` eat `meadow-1.png`, `far.png`, `game-verge-across.png` and `stone.png`. The number of all pairs in `.bench/grass-order-links/order-comparison.txt`.
 

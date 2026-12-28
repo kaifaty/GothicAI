@@ -1029,7 +1029,7 @@ def test_stabilize_stance_feet_and_hips_root_motion(tmp_path: Path):
     tr = {t["bone"]: t for t in doc["clips"][0]["tracks"]}
     root_t = np.array(tr["Root"]["translation"])
     hips_t = np.array(tr["Hips"]["translation"])
-    # Root XZ must be identically zero (so hasMoveTr=false in OpenGothic -> zero world slide)
+    # Root XZ must be identically zero (so hasMoveTr=false in Jivat -> zero world slide)
     assert np.max(np.abs(root_t[:, [0, 2]])) < 1e-6
     # Hips preserves the authentic 4 cm weight shift (~0.04 m) without the 15 cm monocular drift
     hips_dx = float(np.max(np.abs(hips_t[:, 0] - hips_t[0, 0])))

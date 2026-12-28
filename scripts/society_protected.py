@@ -16,7 +16,7 @@ from gothic_ai.storyguard import StoryGuard  # noqa: E402
 
 GAME_DIR = Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II"))
 OUTPUT = REPO / "data/society/protected.json"
-CACHE = REPO / "OpenGothic/ai_bridge/storygraph/build/society-story.json"
+CACHE = REPO / "Jivat/ai_bridge/storygraph/build/society-story.json"
 
 
 def protected_npcs(graph: storygraph.StoryGraph) -> list[dict]:
@@ -38,7 +38,7 @@ def protected_npcs(graph: storygraph.StoryGraph) -> list[dict]:
 def from_game(game_dir: Path) -> list[dict]:
     path = storygraph.ensure(game_dir, CACHE)
     if path is None:
-        raise RuntimeError("story graph unavailable; build OpenGothic/ai_bridge/storygraph first")
+        raise RuntimeError("story graph unavailable; build Jivat/ai_bridge/storygraph first")
     return protected_npcs(storygraph.load(path))
 
 

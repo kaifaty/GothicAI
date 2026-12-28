@@ -38,9 +38,9 @@ Add to the `platform` layer a high-performance GPU compute pool mass visual part
 ## 3. Method of implementation in the engine
 
 - **New layer files `platform`:**
-  - `OpenGothic/common/graphics/pfx/gpuparticles.h` — public types (`Kind`, `SpawnParams`, `Stats`), `[INTERNAL] gpuParticles=0|1` / `OPENGOTHIC_GPU_PARTICLES=0|1`, CPU mirror of command packing and deterministic spawn quota (for unit contract).
-  - `OpenGothic/common/graphics/pfx/gpuparticles.cpp` — manager of SSBO pool, ring buffer spawn-commands, `Shaders::compileGpuParticlesShaders()`, `simulate(...)` (5 Compact compute Steps with `dispatchIndirect`) and `drawTranslucent(...)` (2 `drawIndirect`: Additive and Alpha).
-  - Shaders in `OpenGothic/shader/particles/`:
+  - `Jivat/common/graphics/pfx/gpuparticles.h` — public types (`Kind`, `SpawnParams`, `Stats`), `[INTERNAL] gpuParticles=0|1` / `JIVAT_GPU_PARTICLES=0|1`, CPU mirror of command packing and deterministic spawn quota (for unit contract).
+  - `Jivat/common/graphics/pfx/gpuparticles.cpp` — manager of SSBO pool, ring buffer spawn-commands, `Shaders::compileGpuParticlesShaders()`, `simulate(...)` (5 Compact compute Steps with `dispatchIndirect`) and `drawTranslucent(...)` (2 `drawIndirect`: Additive and Alpha).
+  - Shaders in `Jivat/shader/particles/`:
     - `gpu_particles_common.glsl` (structures, curl-noise, profiles, hashes);
     - `gpu_particles_init.comp` (primary initialization `deadList`);
     - `gpu_particles_prepare.comp` (spawn-rate + `dispatchIndirect`);
@@ -55,7 +55,7 @@ Add to the `platform` layer a high-performance GPU compute pool mass visual part
   - Live sources in play:
     - `PfxBucket` / `PfxObjects`: neat flow of sparks/coal from active fire emitters within a radius of 35 m from the camera;
     - `World::emitPhysicsNoise`: release of micro-chips / stone crumbs during destruction of objects (`break`).
-  - Team test bench `gpupfx` in `OpenGothic/common/testbench_gpupfx.cpp` (`on|off|default|clear|burst|emitter|stats`).
+  - Team test bench `gpupfx` in `Jivat/common/testbench_gpupfx.cpp` (`on|off|default|clear|burst|emitter|stats`).
 
 ## 4. Acceptance criteria
 

@@ -22,11 +22,11 @@ Related documents: [`docs/world-detail-plan.md`](../../../docs/world-detail-plan
 
 ## 3. Implementation
 
-1. **Surrounding fabric (`OpenGothic/common/physics/cloth.{h,cpp}`, `OpenGothic/common/graphics/clothvisual.cpp`, `OpenGothic/common/physics/dynamicworld_elemental.cpp`):**
+1. **Surrounding fabric (`Jivat/common/physics/cloth.{h,cpp}`, `Jivat/common/graphics/clothvisual.cpp`, `Jivat/common/physics/dynamicworld_elemental.cpp`):**
    - `Cloth::Instance::setActiveRadius(float radiusCm, float blendStartCm)`: default `4000 / 3500 см`; for `NW_SHIP_FLAG_01`, `NW_SHIP_FLAG_02`, `NW_SHIP_SAIL_02` and any world paintings with `boundsRadius >= 180 см` exhibited by `13500 / 11500 см` (135 m).
    - `Cloth::applyElementalField(const ElementalField&)` (espoused `DynamicWorld::tickElemental` only `!field.empty()` — `0 мкс` at)rest: at `temp >= 0,25` add up thermal thrust `+Y` and gust to the wind of the canvas, with `frost >= 0,25` extinguishes the wind multiplier `(1 - 0,85 * frost)`.
-2. **Automatic haze and enhanced GPU sparks (`OpenGothic/common/graphics/pfx/firehaze.{h,cpp}`, `pfxobjects.{h,cpp}`, `pfxbucket.cpp`, `gpuparticles.{h,cpp}`, `worldview.cpp`, `settings.cpp`):**
-   - New `FireHaze` (`[INTERNAL] fireHaze=1`, `OPENGOTHIC_FIRE_HAZE=0|1`, test bench command `firehaze on|off|default|stats`).
+2. **Automatic haze and enhanced GPU sparks (`Jivat/common/graphics/pfx/firehaze.{h,cpp}`, `pfxobjects.{h,cpp}`, `pfxbucket.cpp`, `gpuparticles.{h,cpp}`, `worldview.cpp`, `settings.cpp`):**
+   - New `FireHaze` (`[INTERNAL] fireHaze=1`, `JIVAT_FIRE_HAZE=0|1`, test bench command `firehaze on|off|default|stats`).
    -  `PfxObjects` creates 2 synthetic `ParticleFx` (small `Small` torches `34 см`, `shift = 2,2 см`, `1,2 с`; large `Large` – fires/fireplaces/fireplaces `ElementalField` `70 см`, `shift = 3,0 см`, `1,7 с`, using `Resources::fallbackWhite()`, as `mainGhost` draws procedural noise without texture sampling).
    - Pool up to **16** of the nearest active foci within a radius of `16 м` (`PfxBucket` lights + `ElementalField::collectFireLights`), with automatic omission of foci, next to which (`≤ 140 см`) is already a clear `"haze"` from the `particles.d`.
    - Improved `GpuPfx::isFireEmitterName` (`FIRE`, `TORCH`, `FLAME`, `PYRO`, `HEARTH`, `FORGE`, `BRAZIER`, `BURN`, `CAMP`, `LAVA`, `MAGMA`) and the scale of the GPU spark/charcoal plume by flame size (`visSizeStart`).

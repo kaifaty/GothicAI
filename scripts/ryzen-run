@@ -3,9 +3,23 @@
 # git show origin/main:scripts/ryzen-run | bash -s -- island RESULT_DIRECTORY
 set -euo pipefail
 export RYZEN_SOURCE_ROOT="$(git rev-parse --show-toplevel)"
-[[ -d "$RYZEN_SOURCE_ROOT/OpenGothic" ]] || { echo 'Run inside the source checkout' >&2; exit 76; }
 revision="$(git rev-parse --verify origin/main)"
-if git cat-file -e "$revision:scripts/ryzen-run" 2>/dev/null; then
+# Use a pooled controller that understands the selected checkout's source layout.
+if [[ -f "$RYZEN_SOURCE_ROOT/Jivat/CMakeLists.txt" ]]; then
+  if git cat-file -e "$revision:OpenGothic/CMakeLists.txt" 2>/dev/null; then
+    revision=""  # Local launcher before the rename reaches main.
+  fi
+elif [[ -f "$RYZEN_SOURCE_ROOT/OpenGothic/CMakeLists.txt" ]]; then
+  if git cat-file -e "$revision:Jivat/CMakeLists.txt" 2>/dev/null; then
+    rename="$(git log -1 --no-renames --first-parent --format=%H --diff-filter=A "$revision" -- Jivat/CMakeLists.txt)"
+    [[ -n "$rename" ]] || { echo 'Missing pre-rename runner history' >&2; exit 76; }
+    revision="$(git rev-parse "$rename^1")"
+  fi
+else
+  echo 'Run inside the source checkout' >&2
+  exit 76
+fi
+if [[ -n "$revision" ]] && git cat-file -e "$revision:scripts/ryzen-run" 2>/dev/null; then
   controller="$(mktemp -d)"
   trap 'rm -rf -- "$controller"' EXIT
   git -C "$RYZEN_SOURCE_ROOT" archive "$revision" \

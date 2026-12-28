@@ -48,7 +48,7 @@ User reference: dense wavy green clearing, smoothly going into green hills and a
 
 ---
 
-## 3.  OpenGothic audit ( `main` `19252287f` code) and gaps
+## 3.  Jivat audit ( `main` `19252287f` code) and gaps
 
 Code `grassparams.h`, `grassplace.cpp`, `grasspack.h`, `grassdraw.cpp`, `grass.vert`, `grass_ground.glsl` and `grass_pbr_v6` (`meadow_dense`: `362 047` of grass grass blades, `1 040 645` triangles, `194` draw calls, `25,4 МБ` SSBO):
 
@@ -71,7 +71,7 @@ Code `grassparams.h`, `grassplace.cpp`, `grasspack.h`, `grassdraw.cpp`, `grass.v
 
 ---
 
-## 4. Proposed architecture of the "Dense Sea of Grass" in OpenGothic (budget ≤ 1,5 ms)
+## 4. Proposed architecture of the "Dense Sea of Grass" in Jivat (budget ≤ 1,5 ms)
 
 All 4 levers are placed on our existing pipeline (`GRASS_PLAIN` with a s `early_fragment_tests`, `packIndices`, `grass_ground.glsl`) ** `0` byte-dope. RAM, `0` MS CPU `buildCell`, `0` extra draw calls and bit saving `placementKept`**:
 
@@ -112,8 +112,8 @@ The exact analogue of **Sucker Punch *Ghost of Tsushima* Short-Grass Folding** b
     - `Clump2MacroLink = 13` (`2 × 12`- = 50 vertices / 46 triangles  `< 0,6 м` forests) and `Clump2NearLink = 11` (`2 × 6`-segm on `0,6–2,4 м` forests);
     - `Clump2MidLink = 9` (`2 × 2`- = 10 vertices/ 6 triangles on `5,5–14 м` meadows and `2,4–14 м` forests **640 stems²**, smooth care of the second stem on `10,2–13,9 м`);
     -  `fine` (`kind == 1`): `6` segments (`< 0,8 м`) → `4` segment (`< 2,2 м`) → `2` / `1`;
-    - **projective (uniform) UV-interpolation of trapezoids** (`side * uvW, uvW`  `grass.vert` → `inBlade.x / inBlade.z` in `grass.frag`) removes diagonal fracture of the veins on tapering and twisted quads (`0` additional triangles) + soft natural contrast of secondary veins in `grassbladeatlas.cpp` (the central keel and texture of the sheet are preserved), + accurate `sideVPrev` in motion vectors. Disable switch: `OPENGOTHIC_GRASS_CLUMP_FOLD=0`.
-  - `grass_ground.glsl`, `grass_common.glsl`, `grassfield.cpp`, `grassdiag.h`: chlorophilic green bounce in the shadow of the roots (`GrassGroundChlorophyll`) + `grass.vert` 2D-synchronous wind waves `foliageWaves`, two-scale noise of bumps (`grassValueNoise / 65280.0`) and sliding velvet rim on distant hills (`GrassVelvetFarTint`). Disable switch: `OPENGOTHIC_GRASS_VELVET_GROUND=0`.
+    - **projective (uniform) UV-interpolation of trapezoids** (`side * uvW, uvW`  `grass.vert` → `inBlade.x / inBlade.z` in `grass.frag`) removes diagonal fracture of the veins on tapering and twisted quads (`0` additional triangles) + soft natural contrast of secondary veins in `grassbladeatlas.cpp` (the central keel and texture of the sheet are preserved), + accurate `sideVPrev` in motion vectors. Disable switch: `JIVAT_GRASS_CLUMP_FOLD=0`.
+  - `grass_ground.glsl`, `grass_common.glsl`, `grassfield.cpp`, `grassdiag.h`: chlorophilic green bounce in the shadow of the roots (`GrassGroundChlorophyll`) + `grass.vert` 2D-synchronous wind waves `foliageWaves`, two-scale noise of bumps (`grassValueNoise / 65280.0`) and sliding velvet rim on distant hills (`GrassVelvetFarTint`). Disable switch: `JIVAT_GRASS_VELVET_GROUND=0`.
   - Enhanced coherent 2D wind wave (`waveAmp` to `0,34`) and crest lighting (`waveCrest`) in `grass.vert` and `grass_ground.glsl`.
 - **Numbers and checks (`v5`):**
   - `gothic-grass-test`: **23 104 301** (`placementKept`, `packIndices` modes 1.13, switches) - passed; `engine-platform-link`, `engine-rpg-link`, `engine_layers.py check`, `debt.py check`, `check.py run --all` — green.
