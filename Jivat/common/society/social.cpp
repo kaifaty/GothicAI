@@ -34,6 +34,29 @@ void recordFlow(Sim& sim, uint32_t npc, int64_t SocialFlows::*field, int64_t amo
     sim.flows[npc].*field += amount;
   }
 
+MarketObservation& marketEvent(Sim& sim, uint32_t npc, const char* kind, uint32_t target=NoNpc,
+                               int64_t amount=0, const char* reason="") {
+  const auto& ss = sim.s.social;
+  const auto* pool = ss.pool(npc);
+  auto& ev = sim.marketObservations.emplace_back();
+  ev.elapsed = sim.s.now-sim.world->startTime();
+  ev.npc = npc;
+  ev.kind = kind;
+  ev.gold = ss.gold[npc];
+  ev.homeGold = pool ? pool->gold : 0;
+  ev.food = ss.foodStock[npc];
+  ev.homeFood = pool ? pool->food : 0;
+  ev.cargo = ss.foodCargo[npc];
+  ev.target = target;
+  ev.amount = amount;
+  ev.reason = reason;
+  return ev;
+  }
+
+bool ordinarySale(SocialAction action, uint8_t slot) {
+  return action==SocialAction::TradeSellGoods && slot<Reclaim;
+  }
+
 inline uint32_t slotOfResidentId(const Sim& sim, uint32_t resId) noexcept {
   if(resId==NoNpc || resId==PlayerId)
     return NoNpc;
@@ -1493,6 +1516,11 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     };
 
   const auto rejectTrade = [&](int64_t SocialFlows::*reason) {
+    if(sim.traceMarket && (ordinarySale(o.socialAction,o.payloadSlot) || o.socialAction==SocialAction::TradeBuyMeal)) {
+      const auto* why = reason==&SocialFlows::failCash ? "cash" : reason==&SocialFlows::failStock ? "stock" :
+                        reason==&SocialFlows::failCapacity ? "capacity" : "unavailable";
+      marketEvent(sim,npc,o.socialAction==SocialAction::TradeBuyMeal ? "meal_failed" : "sale_failed",target,0,why);
+      }
     if(o.socialAction==SocialAction::TradeSellGoods)
       recordFlow(sim,npc,&SocialFlows::deliveryRejected);
     recordFlow(sim,npc,reason);
@@ -1527,6 +1555,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
       recordShopSale(sim,target,price);
       recordFlow(sim,npc,&SocialFlows::mealsBought);
+      if(sim.traceMarket)
+        marketEvent(sim,npc,"meal_paid",target,price);
       recordFlow(sim,target,&SocialFlows::shopMeals);
       ss.dutyFlags[npc] |= DutyPaidMeal;
       if(foodNeed<needCount(w))
@@ -1579,6 +1609,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       recordFlow(sim,npc,&SocialFlows::bulkFilled);
       recordFlow(sim,target,&SocialFlows::shopBulk,2);
       ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
+      if(sim.traceMarket)
+        marketEvent(sim,npc,"stock_paid",target,price);
       upsertRelation(sim,npc,residentIdOf(sim,target),3,+2,+2,0);
       ++ss.stats.tradesFood;
       firstFlowEvent(sim,npc,&SocialFlows::firstTradeAt);
@@ -1594,8 +1626,11 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         recordLastAction(ss,npc,o.socialAction);
         return true;
         }
-      if(ss.privateJobs.count(npc))
+      if(ss.privateJobs.count(npc)) {
+        if(sim.traceMarket && ordinarySale(o.socialAction,o.payloadSlot))
+          marketEvent(sim,npc,"sale_failed",target,0,"contract");
         return false;
+        }
       if(!merchantAvailable(sim,npc,target))
         return rejectTrade(&SocialFlows::failUnavailable);
       const bool strict = w.config.social.strictEconomy;
@@ -1606,6 +1641,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         --ss.foodCargo[npc];
         --ss.goodsStock[npc];
         recordFlow(sim,npc,&SocialFlows::deposited);
+        if(sim.traceMarket)
+          marketEvent(sim,npc,"sale_consign",target);
         recordLastAction(ss,npc,o.socialAction);
         return true;
         }
@@ -1653,6 +1690,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         ss.merchantFood[target] += 2;
         updateShelf(sim,target,true);
         }
+      if(sim.traceMarket)
+        marketEvent(sim,npc,"sale_paid",target,price,tools ? "tools" : "crop");
       upsertRelation(sim,npc,residentIdOf(sim,target),4,+3,+3,0);
       upsertRelation(sim,target,residentIdOf(sim,npc),4,+3,+3,0);
       ++ss.stats.tradesGoods;
@@ -3082,6 +3121,11 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     }
 
   // --- Bucket 2: Economy (quota 4) ---
+  auto* market = sim.traceMarket ? &marketEvent(sim,npc,"menu") : nullptr;
+  if(market) {
+    market->critical = foodCrit;
+    market->anchored = anchored;
+    }
   const auto sellerRole = SocialRole(ss.socialRole[npc]);
   const bool selling = cfg.marketExchange && !anchored && !ss.privateJobs.count(npc) && ss.goodsStock[npc]>0 &&
                        (!cfg.strictEconomy || (sellerRole!=SocialRole::Merchant && sellerRole!=SocialRole::Innkeeper));
@@ -3105,6 +3149,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         return Consign;
       }
     recordFlow(sim,npc,space ? &SocialFlows::maskBrokeShop : &SocialFlows::maskFullShop);
+    if(market)
+      ++(space ? market->broke : market->full);
     return -1;
     };
   bool offered = false;
@@ -3155,6 +3201,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     if(pushOpt(o,true,econUsed,4) && lot!=Reclaim) {
       offered = true;
       recordFlow(sim,npc,&SocialFlows::saleOffers);
+      if(market)
+        ++market->saleOffers;
       }
     };
   const bool wantsStock = cfg.marketExchange && !anchored && ss.foodStock[npc]<4;
@@ -3199,21 +3247,38 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const auto role = SocialRole(ss.socialRole[other]);
     if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
       continue;
-    if(cfg.strictEconomy && cfg.economicMemory && !merchantAvailable(sim,npc,other))
+    if(market)
+      ++market->shops;
+    if(cfg.strictEconomy && cfg.economicMemory && !merchantAvailable(sim,npc,other)) {
+      if(market) {
+        if(!isHumanActive(sim,other) || isAsleep(sim,other) || moving(sim.s,other))
+          ++market->closed;
+        else if(relationAffinity(sim,other,residentIdOf(sim,npc))<=cfg.merchantRefuseAff)
+          ++market->hostile;
+        else
+          ++market->remote;
+        }
       continue;
+      }
     if(isAsleep(sim,other) || moving(sim.s,other)) {
+      if(market)
+        ++market->closed;
       recordFlow(sim,npc,&SocialFlows::maskClosed);
       continue;
       }
     // Hard mask: merchant refuses hostile customers (aff <= -50)!
     const int8_t mAff = relationAffinity(sim,other,residentIdOf(sim,npc));
     if(mAff<=cfg.merchantRefuseAff) {
+      if(market)
+        ++market->hostile;
       recordFlow(sim,npc,&SocialFlows::maskHostile);
       continue;
       }
     const uint32_t targetPt = predictedPoint(sim,other);
     const Time tr = walkTimeBetween(sim,npc,origin,targetPt);
     if(tr<0 || ahead+tr>w.config.decisions.travelLimit) {
+      if(market)
+        ++(tr<0 ? market->noRoute : market->tooFar);
       recordFlow(sim,npc,&SocialFlows::maskTravel);
       if(selling)
         recordFlow(sim,npc,tr<0 ? &SocialFlows::routeMissing : &SocialFlows::routeFar);
@@ -3233,6 +3298,15 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
 
     // Buy meal (allowed even during anchor if food critical).
     const int32_t mp = mealPrice(sim,other);
+    if(market && mStock>0) {
+      ++market->stocked;
+      if(!market->price || mp<market->price) {
+        market->price = mp;
+        market->travel = ahead+tr;
+        market->target = other;
+        market->amount = mStock;
+        }
+      }
     if((!anchored || foodCrit) && ss.mealFunds(npc)<mp)
       recordFlow(sim,npc,&SocialFlows::maskPoor);
     else if((!anchored || foodCrit) && mStock<=0)
@@ -3246,7 +3320,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.state        = eatState;
       o.travel       = ahead+tr;
       o.goldDelta    = int16_t(-mp);
-      pushOpt(o,true,econUsed,4);
+      if(pushOpt(o,true,econUsed,4) && market)
+        ++market->mealOffers;
       }
     // Buy food stock (free hours).
     const int32_t fp = foodPrice(sim,other);
@@ -3322,6 +3397,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     }
 
   // --- Bucket 3: Tasks & Duty Shifts (quota 4) ---
+  if(market)
+    market->quota = econUsed>=4 || count>=K;
   size_t taskUsed = 0;
   if(ss.activeTask[npc]!=NoTask && ss.activeTask[npc]<ss.tasks.size()) {
     const auto& t = ss.tasks[ss.activeTask[npc]];
@@ -3586,6 +3663,12 @@ bool applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t /*cause*
   act.end    = NeverSimTime;
   act.minEnd = NeverSimTime;
   act.finish = o.payloadSlot;
+  if(sim.traceMarket) {
+    if(ordinarySale(o.socialAction,o.payloadSlot))
+      marketEvent(sim,npc,"sale_start",target,o.goldDelta).travel = o.travel;
+    else if(o.socialAction==SocialAction::TradeBuyMeal)
+      marketEvent(sim,npc,"meal_start",target,-o.goldDelta).travel = o.travel;
+    }
   if(o.socialAction==SocialAction::TradeSellGoods && o.payloadSlot==DeliverJob && npc<sim.flows.size())
     sim.flows[npc].departedAt = s.now-sim.world->startTime()+1;
   if(o.socialAction==SocialAction::TradeSellGoods && sim.world->config.social.strictEconomy && o.travel>0 &&
@@ -3767,6 +3850,16 @@ void cancelSocialActivity(Sim& sim, uint32_t npc) {
   if(!socialEnabled(sim))
     return;
   auto& ss = sim.s.social;
+  if(sim.traceMarket) {
+    const auto* act = chosenActivity(sim.s,npc);
+    const auto it = ss.pendingTarget.find(npc);
+    if(act && OptionType(act->type)==OptionType::Social && it!=ss.pendingTarget.end()) {
+      const auto action = SocialAction(act->kind);
+      if(ordinarySale(action,act->finish) || action==SocialAction::TradeBuyMeal)
+        marketEvent(sim,npc,action==SocialAction::TradeBuyMeal ? "meal_failed" : "sale_failed",
+                    uint32_t(it->second),0,"interrupted");
+      }
+    }
   if(npc<ss.pairOf.size() && ss.pairOf[npc]!=NoPair) {
     const uint32_t pid = ss.pairOf[npc];
     const auto ps = ss.pairs[pid];

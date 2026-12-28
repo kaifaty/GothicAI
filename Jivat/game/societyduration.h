@@ -23,18 +23,19 @@ struct ShiftSeconds {
 // Sample the left endpoint of each five-minute interval after decisions.
 struct DayDurations : ShiftSeconds {
   explicit DayDurations(const Sim& sim)
-    : hungry(sim.world->npcs.size()), worked(hungry.size()), posts(sim.s.social.dutyGroups.size()) {}
+    : hungry(sim.world->npcs.size()), worked(hungry.size()), gathered(hungry.size()), posts(sim.s.social.dutyGroups.size()) {}
 
   Time workSec = 0, forageSec = 0;
   uint32_t workers = 0;
   std::vector<Time> hungry;
-  std::vector<uint8_t> worked;
+  std::vector<Time> worked, gathered;
   std::vector<ShiftSeconds> posts;
 
   void reset() {
     required = covered = vacant = workSec = forageSec = 0;
     workers = 0;
     std::fill(worked.begin(),worked.end(),0);
+    std::fill(gathered.begin(),gathered.end(),0);
     std::fill(hungry.begin(),hungry.end(),0);
     std::fill(posts.begin(),posts.end(),ShiftSeconds{});
     }
@@ -60,14 +61,15 @@ struct DayDurations : ShiftSeconds {
       const auto state = s.state[npc];
       if(state==NoState || (s.flags[npc] & Moving))
         continue;
-      if(state==w.forageState)
+      if(state==w.forageState) {
         forageSec += Marks::Period;
+        gathered[npc] += Marks::Period;
+        }
       else if(fillsWork(state)) {
         workSec += Marks::Period;
-        if(!worked[npc]) {
-          worked[npc] = 1;
+        if(!worked[npc])
           ++workers;
-          }
+        worked[npc] += Marks::Period;
         }
       }
 

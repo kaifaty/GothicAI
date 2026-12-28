@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import struct
 import sys
@@ -7,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
+import society_poverty as poverty
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
 
@@ -243,3 +245,53 @@ def test_critical_percentile_across_midnight():
     stats = rpt.critical_hours(journal, set(range(11)), 2, unused={(10, 0)})["food"]
     assert stats["person_days"] == 20
     assert (stats["median_h"], stats["p95_h"], stats["max_h"]) == (0, 1, 2)
+
+
+def test_poverty_windows_and_earnings(tmp_path):
+    import pytest
+
+    fields = ["gold", "food", "poor_7d", "critical_person_sec", "work_sec", "forage_sec",
+              "job_offers", "job_coin_in"]
+
+    def write(folder, last):
+        folder.mkdir()
+        with (folder/"society-flows.csv").open("w", newline="") as world, \
+             (folder/"society-residents.csv").open("w", newline="") as people:
+            totals, rows = csv.writer(world), csv.writer(people)
+            totals.writerow(["scope", "day", "people", *fields])
+            rows.writerow(["day", "npc", "home_gold", "home_food", "meal_funds", "base_meal_price", *fields])
+            for day in range(10):
+                # Poor on days 7-9 (three overlapping windows, one resident).
+                pay = int(day >= 7)
+                poor = [pay, 0, pay, last if day == 9 else 0, 0, 0, day, pay]
+                other = [10-pay, 0, 0, 0, 0, 0, 0, 0]
+                shared, ration = 5 * int(day == 8), int(day == 7)
+                rows.writerow([day, 1, shared, ration, shared+pay, 6, *poor])
+                rows.writerow([day, 2, shared, ration, shared+10-pay, 6, *other])
+                totals.writerow(["world", day, 2, *(x+y for x, y in zip(poor, other))])
+
+        (folder/"society-market.csv").write_text(
+            "npc,kind,critical,food,home_food,shops,closed,hostile,meal_offers,price,gold,home_gold\n"
+            "1,menu,1,0,0,2,0,2,0,0,12,0\n"
+            "1,menu,1,0,0,1,0,0,0,7,3,3\n"
+            "1,menu,1,0,0,1,0,0,1,7,3,4\n"
+            "1,menu,1,0,1,1,0,0,1,7,3,4\n")
+
+    old, new = tmp_path/"old", tmp_path/"new"
+    write(old, 0)
+    write(new, 3600)
+    report = poverty.compare(old, new)
+    assert report["increased_hunger_sec"] == {1: 3600}
+    run = report["variant"]
+    assert run["snapshots"] == 18 and run["unique_poor"] == 1
+    assert run["per_resident"] == dict(median_h=.5, p95_h=1, max_h=1)
+    npc = run["residents"][1]
+    assert npc["meal_access"] == {"all_hostile": 1, "unaffordable": 1, "offered": 1}
+    assert (npc["poor_7d_windows"], npc["poor_7d_streaks"]) == (3, 1)
+    assert (npc["shared_ration"], npc["funds_at_base_price"], npc["neither"]) == (1, 1, 1)
+    assert npc["flows_on_window_ends"] == {"job_offers": 3, "job_coin_in": 1}
+    assert (npc["least_hunger"]["last_day"], npc["most_hunger"]["last_day"]) == (7, 9)
+    with (new/"society-flows.csv").open("a") as stream:
+        stream.write("world,10,2\n")
+    with pytest.raises(ValueError):
+        poverty.summarize(new)
