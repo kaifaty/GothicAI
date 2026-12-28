@@ -43,6 +43,7 @@ struct Vertex {
 #include "materials/cluster_page_decode.glsl"
 
 #define DISP_HAS_HEIGHT_SAMPLER 1
+#define DISP_LANDSCAPE_CONTACTS 1
 #define DISP_HEIGHT_SAMPLER samplerDisp
 #include "materials/vis_displacement.glsl"
 
