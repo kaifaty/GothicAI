@@ -13,7 +13,8 @@ constexpr int Timeout = 5;
 constexpr int Lifetime = 60;
 constexpr int MaxPlayers = 4;
 constexpr int Reliable = 0;
-enum MessageType { Hello, Decision, Count };
+constexpr int Unreliable = 1;
+enum MessageType { Hello, Decision, Payload, Count };
 
 struct HelloMessage final : Message {
   Compatibility version = {};
@@ -38,10 +39,56 @@ struct DecisionMessage final : Message {
   YOJIMBO_VIRTUAL_SERIALIZE_FUNCTIONS()
   };
 
+struct PayloadMessage final : Message {
+  Packet packet;
+
+  template<class Stream>
+  bool Serialize(Stream& stream) {
+    serialize_int(stream,packet.size,1,int(packet.bytes.size()));
+    serialize_bytes(stream,packet.bytes.data(),packet.size);
+    return true;
+    }
+  YOJIMBO_VIRTUAL_SERIALIZE_FUNCTIONS()
+  };
+
 YOJIMBO_MESSAGE_FACTORY_START(Factory,Count);
 YOJIMBO_DECLARE_MESSAGE_TYPE(Hello,HelloMessage);
 YOJIMBO_DECLARE_MESSAGE_TYPE(Decision,DecisionMessage);
+YOJIMBO_DECLARE_MESSAGE_TYPE(Payload,PayloadMessage);
 YOJIMBO_MESSAGE_FACTORY_FINISH();
+
+bool replace(Packet& pending,const Packet& packet) {
+  if(packet.size==0 || packet.size>packet.bytes.size())
+    return false;
+  pending = packet;
+  return true;
+  }
+
+// The server overloads take a slot before the same arguments as the client.
+template<class Connection,class... Slot>
+void flush(Connection& peer,Packet& pending,Slot... slot) {
+  if(pending.size==0 || !peer.CanSendMessage(slot...,Unreliable))
+    return;
+  auto* msg = static_cast<PayloadMessage*>(peer.CreateMessage(slot...,Payload));
+  if(msg==nullptr)
+    return;
+  msg->packet = pending;
+  peer.SendMessage(slot...,Unreliable,msg);
+  pending.size = 0;
+  }
+
+template<class Connection,class... Slot>
+bool readPayload(Connection& peer,Packet& packet,Slot... slot) {
+  while(auto* msg = peer.ReceiveMessage(slot...,Unreliable)) {
+    const bool valid = msg->GetType()==Payload;
+    if(valid)
+      packet = static_cast<PayloadMessage*>(msg)->packet;
+    peer.ReleaseMessage(slot...,msg);
+    if(valid)
+      return true;
+    }
+  return false;
+  }
 
 struct Peer : Adapter {
   MessageFactory* CreateMessageFactory(Allocator& allocator) override {
@@ -54,7 +101,11 @@ ClientServerConfig config() {
   c.timeout = Timeout;
   c.maxConnectTokenLifetime = Lifetime;
   c.networkSimulator = false;
-  c.channel[1].type = CHANNEL_TYPE_UNRELIABLE_UNORDERED;
+  auto& channel = c.channel[Unreliable];
+  channel.type = CHANNEL_TYPE_UNRELIABLE_UNORDERED;
+  channel.messageSendQueueSize = 1;
+  channel.messageReceiveQueueSize = 16;
+  channel.maxMessagesPerPacket = 1;
   return c;
   }
 
@@ -79,6 +130,7 @@ struct Host::Impl final : Peer {
   struct Slot {
     Admission state = Admission::Pending;
     double deadline = 0;
+    Packet pending = {};
     };
   int capacity;
   std::string bindAddress;
@@ -111,6 +163,10 @@ struct Host::Impl final : Peer {
 
   void receive(int i) {
     auto& slot = slots[i];
+    // Drop any pre-admission traffic before the hello can expose this slot.
+    if(slot.state!=Admission::Accepted)
+      while(auto* msg = server.ReceiveMessage(i,Unreliable))
+        server.ReleaseMessage(i,msg);
     if(slot.state!=Admission::Accepted && now>=slot.deadline) {
       server.DisconnectClient(i);
       return;
@@ -181,9 +237,13 @@ void Host::tick(double seconds) {
   impl->now = seconds;
   server.AdvanceTime(seconds);
   server.ReceivePackets();
-  for(int i=0;i<impl->capacity;++i)
-    if(server.IsClientConnected(i))
-      impl->receive(i);
+  for(int i=0;i<impl->capacity;++i) {
+    if(!server.IsClientConnected(i))
+      continue;
+    impl->receive(i);
+    if(impl->slots[i].state==Admission::Accepted)
+      flush(server,impl->slots[i].pending,i);
+    }
   server.SendPackets();
   }
 
@@ -193,11 +253,24 @@ uint32_t Host::participant(int slot) const {
   return uint32_t(impl->server.GetClientId(slot));
   }
 
+bool Host::send(int slot,const Packet& packet) {
+  return participant(slot)!=0 && replace(impl->slots[slot].pending,packet);
+  }
+
+bool Host::receive(int slot,Packet& packet) {
+  return participant(slot)!=0 && readPayload(impl->server,packet,slot);
+  }
+
+uint16_t Host::queuedBytes(int slot) const {
+  return participant(slot)!=0 ? impl->slots[slot].pending.size : 0;
+  }
+
 struct Guest::Impl final : Peer {
   Compatibility version;
   Admission state = Admission::Pending;
   bool sent = false;
   double start = -1;
+  Packet pending;
   yojimbo::Client client;
 
   Impl(Invitation invitation,Compatibility version)
@@ -232,6 +305,9 @@ Admission Guest::tick(double seconds) {
     return state;
     }
   if(client.IsConnected()) {
+    if(state!=Admission::Accepted)
+      while(auto* msg = client.ReceiveMessage(Unreliable))
+        client.ReleaseMessage(msg);
     if(!impl->sent) {
       auto* hello = static_cast<HelloMessage*>(client.CreateMessage(Hello));
       if(hello==nullptr)
@@ -250,7 +326,21 @@ Admission Guest::tick(double seconds) {
         }
       }
     }
+  if(state==Admission::Accepted)
+    flush(client,impl->pending);
   client.SendPackets();
   return state;
+  }
+
+bool Guest::send(const Packet& packet) {
+  return impl->state==Admission::Accepted && replace(impl->pending,packet);
+  }
+
+bool Guest::receive(Packet& packet) {
+  return impl->state==Admission::Accepted && readPayload(impl->client,packet);
+  }
+
+uint16_t Guest::queuedBytes() const {
+  return impl->state==Admission::Accepted ? impl->pending.size : 0;
   }
 }

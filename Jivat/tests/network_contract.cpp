@@ -57,6 +57,9 @@ int main() try {
   NetworkImpairment relay{host.port()};
   Guest a(host.invite(7,endpoint(relay.port())),build);
   Guest b(host.invite(8,address),build);
+  Packet probe;
+  probe.size = 1;
+  require(!a.send(probe) && !host.send(0,probe),"Gameplay sent before admission");
   auto pair = [&](Guest& second,int ticks) {
     auto firstResult = Admission::Pending;
     auto secondResult = Admission::Pending;
@@ -71,6 +74,24 @@ int main() try {
     require((x==7 && y==8) || (x==8 && y==7),"Wrong participant binding");
     };
   pair(b,150);
+  const int slot = host.participant(0)==8 ? 0 : 1;
+  require(host.send(slot,probe),"First snapshot failed");
+  probe.size = 1024;
+  probe.bytes.back() = 37;
+  require(host.send(slot,probe) && host.queuedBytes(slot)==1024,"Replacement queue grew");
+  bool received = false;
+  for(int i=0;i<30 && !received;++i) {
+    pair(b,1);
+    Packet incoming;
+    if(b.receive(incoming)) {
+      require(incoming.size==1024 && incoming.bytes.back()==37,"Wrong replacement payload");
+      received = true;
+      }
+    require(!a.receive(incoming),"Message leaked across slots");
+    }
+  require(received && host.queuedBytes(slot)==0,"Maximum payload was not delivered");
+  probe.size = 1025;
+  require(!host.send(slot,probe) && !b.send(probe),"Oversized message accepted");
   {
     Guest extra(host.invite(9,address),build);
     Admission state = Admission::Pending;

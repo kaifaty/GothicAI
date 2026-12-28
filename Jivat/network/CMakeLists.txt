@@ -24,3 +24,11 @@ target_link_libraries(gothic-network-contract PRIVATE jivat-network)
 add_custom_target(check-network
   COMMAND $<TARGET_FILE:gothic-network-contract>
   DEPENDS gothic-network-contract USES_TERMINAL)
+
+target_sources(jivat-network PRIVATE replication.cpp)
+target_include_directories(jivat-network PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../common")
+add_executable(gothic-replication-contract EXCLUDE_FROM_ALL ../tests/replication_contract.cpp)
+target_link_libraries(gothic-replication-contract PRIVATE jivat-network)
+add_custom_target(check-replication
+  COMMAND $<TARGET_FILE:gothic-replication-contract>
+  DEPENDS gothic-replication-contract USES_TERMINAL)
