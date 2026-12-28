@@ -180,11 +180,11 @@ void DynamicWorld::breakMovableVob(BodyData& obj) {
   obj.pendingBreak=false;
   obj.trace=obj.tilted=false;
   obj.fragmentsWereSleeping=false;
-  syncFragments(obj);
   emitBreakNoise(obj,center);
   if(auto* probe=BenchProbe::get(); probe!=nullptr && probe->active())
     probe->destructionBreak(reinterpret_cast<uintptr_t>(&obj),obj.fragmentGroup.size(),
                             float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()),false);
+  syncFragments(obj);
   }
 
 void DynamicWorld::chooseLastingGroups(BodyData& obj) {
@@ -466,11 +466,17 @@ void DynamicWorld::loadDynamicGroups(SaveArchive& in) {
       throw std::runtime_error("Invalid fragment mass");
     }
 
-  for(auto* obj:movableVobs->bodies)
-    if(!obj->key.empty() && changedGroup(*obj)) {
-      movableVobs->untrack(*obj);
-      rebuildMovableVob(*obj);
+  {
+    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                              movableVobs->bodiesDirty,&BodyData::bodySlot);
+    for(size_t i=0;i<movableVobs->bodies.size();++i) {
+      auto* obj=movableVobs->bodies[i];
+      if(obj!=nullptr && !obj->key.empty() && changedGroup(*obj)) {
+        movableVobs->untrack(*obj);
+        rebuildMovableVob(*obj);
+        }
       }
+  }
   for(auto& g:staged) {
     auto& obj=*g.obj;
     if(g.parts.empty()) {
@@ -531,5 +537,12 @@ void DynamicWorld::loadDynamicGroups(SaveArchive& in) {
     obj.traceCulprit=std::move(g.culprit);
     restoreSupport(obj);
     if(stream) stream->changed(obj);
+    if(g.parts.empty() && movableVobs->destructionEnabled && obj.fractureRule &&
+       (obj.frostBrittle>0.f || obj.burnBreak) && !obj.pendingBreak &&
+       obj.body!=nullptr && obj.body->resident()) {
+      if(elemental==nullptr)
+        elemental=std::make_unique<ElementalState>();
+      elemental->activateProp(obj);
+      }
     }
   }

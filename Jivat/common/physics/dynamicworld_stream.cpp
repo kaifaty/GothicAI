@@ -50,7 +50,7 @@ void DynamicWorld::bindGroup(BodyData& obj,std::string key,bool platform) {
   obj.key=std::move(key);
   obj.platform=platform;
   if(node) stream->active.insert(std::move(node));
-  if(!platform && !obj.movableOwner) movableVobs->loose.insert(&obj);
+  if(!platform && !obj.movableOwner) movableVobs->insertLoose(obj);
   }
 
 void DynamicWorld::Item::bindEntity(std::string key) {
@@ -80,8 +80,8 @@ void DynamicWorld::restoreSupport(BodyData& obj) {
       attached=true;
       }
     });
-  if(attached) movableVobs->riders.insert(&obj);
-  else movableVobs->riders.erase(&obj);
+  if(attached) movableVobs->insertRider(obj);
+  else movableVobs->eraseRider(obj);
   obj.supportChecked=attached;
   }
 
@@ -113,30 +113,49 @@ void DynamicWorld::updateSupport(BodyData& obj) {
     attached|=body.support()!=nullptr;
     });
   obj.supportChecked=asleep;
-  if(attached) movableVobs->riders.insert(&obj);
-  else movableVobs->riders.erase(&obj);
+  if(attached) movableVobs->insertRider(obj);
+  else movableVobs->eraseRider(obj);
   }
 
 void DynamicWorld::movePlatform(BodyData& platform,const Tempest::Matrix4x4& pose) {
   if(PhysicsSave::sameTransform(platform.current,pose)) return;
   platform.current=pose;
-  for(auto* obj:movableVobs->riders) {
+  SlotIterGuard ridersGuard(movableVobs->riders,movableVobs->ridersIterDepth,
+                            movableVobs->ridersDirty,&BodyData::riderSlot);
+  for(size_t i=0;i<movableVobs->riders.size();++i) {
+    auto* obj=movableVobs->riders[i];
+    if(obj==nullptr) continue;
     bool moved=false;
-    visitLoads(*obj,[&](auto& body) {
+    auto stepBody=[&](auto& body) -> bool {
       auto* link=body.support();
-      if(!link || link->key!=platform.key || !body.isSleeping()) return;
+      if(!link || link->key!=platform.key || !body.isSleeping()) return true;
       const auto matrix=pose*link->local;
       body.restoreTransform(matrix,true);
       if(host && body.ptrType()==P_Item && body.payload())
         host->setPhysicsMatrix(*static_cast<::Item*>(body.payload()),matrix);
       moved=true;
-      });
-    if(!moved) continue;
+      return movableVobs->riders[i]==obj;
+      };
+    bool alive=true;
+    if(obj->body && obj->body->mass()>0.f)
+      alive=stepBody(*obj->body);
+    if(alive) {
+      for(size_t f=0;f<obj->fragments.size();++f) {
+        if(auto& fragment=obj->fragments[f]; fragment) {
+          if(!stepBody(*fragment)) {
+            alive=false;
+            break;
+            }
+          }
+        }
+      }
+    if(!alive || !moved || movableVobs->riders[i]!=obj) continue;
     if(obj->movableOwner) {
       obj->wasSleeping=obj->fragmentsWereSleeping=false;
       if(obj->pose->broken) syncFragments(*obj);
       else syncMovableVob(*obj);
       }
+    if(movableVobs->riders[i]!=obj) continue;
     if(stream) stream->changed(*obj);
     }
   }
@@ -228,6 +247,13 @@ void DynamicWorld::Stream::Entry::resume() {
   refreshBounds=true;
   if(obj.movableOwner && (obj.pose->broken || obj.pendingBreak || (obj.body && !obj.body->isSleeping())))
     obj.movableOwner->track(obj);
+  if(owner!=nullptr && obj.movableOwner!=nullptr && !obj.pose->broken && !obj.pendingBreak &&
+     obj.body!=nullptr && obj.body->resident() && (obj.frostBrittle>0.f || obj.burnBreak)) {
+    if(owner->scene.elemental==nullptr && obj.frostBrittle>0.f)
+      owner->scene.elemental=std::make_unique<DynamicWorld::ElementalState>();
+    if(owner->scene.elemental!=nullptr)
+      owner->scene.elemental->activateProp(obj);
+    }
   }
 
 void DynamicWorld::Stream::changed(BodyData& obj) {
@@ -276,7 +302,7 @@ void DynamicWorld::Stream::refresh() {
     dirty|=entry->update();
     // Sample the final pose once after a group falls asleep. MovableVobs
     // marks it again on wake. Loose items have no such tracking pass.
-    entry->refreshBounds=!entry->obj.movableOwner || entry->obj.inTracked;
+    entry->refreshBounds=!entry->obj.movableOwner || entry->obj.isTracked();
     }
   if(dirty)
     publish(ranges,[] {});

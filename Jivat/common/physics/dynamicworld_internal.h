@@ -17,9 +17,12 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstddef>
+#include <limits>
 #include <list>
 #include <map>
 #include <locale>
@@ -127,8 +130,16 @@ struct DynamicWorld::MovableVobs {
   std::vector<BodyData*> bodies;
   std::vector<BodyData*> tracked;
   std::map<std::string,BodyData*,std::less<>> entities,platforms;
-  std::set<BodyData*> riders;
-  std::set<BodyData*> loose;
+  std::vector<BodyData*> riders;
+  std::vector<BodyData*> loose;
+  uint32_t bodiesIterDepth = 0;
+  uint32_t trackedIterDepth = 0;
+  uint32_t ridersIterDepth = 0;
+  uint32_t looseIterDepth = 0;
+  bool bodiesDirty = false;
+  bool trackedDirty = false;
+  bool ridersDirty = false;
+  bool looseDirty = false;
   uint64_t nextOrderIndex = 1;
   std::vector<MovableVobContacts> census;
   const FractureMotion fractureMotion = FractureMotion::load();
@@ -138,8 +149,14 @@ struct DynamicWorld::MovableVobs {
   bool enabled = true;
   bool furniturePartsEnabled = true;
   bool destructionEnabled = true;
+  void addBody(BodyData& obj);
+  void removeBody(BodyData& obj) noexcept;
   void track(BodyData& obj);
-  void untrack(BodyData& obj);
+  void untrack(BodyData& obj) noexcept;
+  void insertRider(BodyData& obj);
+  void eraseRider(BodyData& obj) noexcept;
+  void insertLoose(BodyData& obj);
+  void eraseLoose(BodyData& obj) noexcept;
   };
 
 struct DynamicWorld::Stream {
@@ -183,24 +200,21 @@ struct DynamicWorldTypes::BodyData {
   MovableVobs* registry=nullptr;
   bool platform=false;
   bool supportChecked=false;
-  ~BodyData() {
-    if(registry) {
-      (platform ? registry->platforms : registry->entities).erase(key);
-      registry->riders.erase(this);
-      registry->loose.erase(this);
-      }
-    if(movableOwner!=nullptr) {
-      movableOwner->untrack(*this);
-      auto& bodies = movableOwner->bodies;
-      bodies.erase(std::remove(bodies.begin(),bodies.end(),this),bodies.end());
-      }
-    }
+  ~BodyData();
   std::unique_ptr<CollisionWorld::CollisionBody> body;
   std::unique_ptr<TerrainObjects::Entry> placement;
   std::unique_ptr<Stream::Entry> streamed;
   MovableVobs* movableOwner = nullptr;
   uint64_t movableOrderIndex = 0;
-  bool inTracked = false;
+  static constexpr uint32_t InvalidSlot = UINT32_MAX;
+  uint32_t bodySlot = InvalidSlot;
+  uint32_t trackedSlot = InvalidSlot;
+  uint32_t riderSlot = InvalidSlot;
+  uint32_t looseSlot = InvalidSlot;
+  uint32_t elementalSlot = InvalidSlot;
+  DynamicWorld::ElementalState* elementalOwner = nullptr;
+  uint64_t elementalVisitStamp = 0;
+  bool isTracked() const noexcept { return trackedSlot != InvalidSlot; }
   std::shared_ptr<MovableVobs::Shape> movableShape;
   std::vector<std::unique_ptr<CollisionWorld::CollisionBody>> query;
   Tempest::Matrix4x4 origin, current;
@@ -243,27 +257,16 @@ struct DynamicWorldTypes::BodyData {
   std::function<void(bool,const std::vector<Tempest::Matrix4x4>&)> fractureCallback;
   };
 
-inline void DynamicWorld::MovableVobs::track(BodyData& obj) {
-  if(obj.inTracked)
-    return;
-  if(obj.streamed)
-    obj.streamed->refreshBounds=true;
-  obj.inTracked = true;
-  tracked.push_back(&obj);
-  }
-
-inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) {
-  if(!obj.inTracked)
-    return;
-  obj.inTracked = false;
-  tracked.erase(std::remove(tracked.begin(),tracked.end(),&obj),tracked.end());
-  }
-
 struct DynamicWorldTypes::BBoxShape {
   std::unique_ptr<CollisionWorld::CollisionBody> body;
   };
 
 struct DynamicWorld::ElementalState {
+  ~ElementalState();
+  void activateProp(BodyData& obj);
+  void eraseProp(BodyData& obj) noexcept;
+  void clearActiveProps() noexcept;
+
   std::vector<ElementalField::FrozenCell> frozen;
   Tempest::Vec3 observer;
   bool hasObserver=false;
@@ -287,12 +290,180 @@ struct DynamicWorld::ElementalState {
   // Where a slab was: what slept on it wakes once the observer is near and there is still no slab. One is taken away not
   // only by melting: the observer left, the terrain is not loaded, a game is loaded. Then it may come back.
   std::unordered_map<uint64_t, Tempest::Vec3> iceLoads;
+  std::vector<BodyData*>                  activeProps;
+  uint32_t                                activeIterDepth = 0u;
+  bool                                    activeDirty = false;
+  uint64_t                                visitStamp = 0u;
+  uint32_t                                lastInspectedProps = 0u;
   uint32_t                                burningProps = 0u;
   uint32_t                                frozenProps  = 0u;
   uint32_t                                burnedBreaks = 0u;
   uint32_t                                frostBreaks  = 0u;
   uint64_t                                lastTickUs   = 0u;
   };
+
+namespace DynamicWorldInternal {
+inline void compactSlotVector(std::vector<DynamicWorldTypes::BodyData*>& vec,
+                              uint32_t DynamicWorldTypes::BodyData::* slotMember,
+                              bool& dirty) noexcept {
+  size_t out = 0;
+  for(size_t i = 0; i < vec.size(); ++i) {
+    auto* elem = vec[i];
+    if(elem != nullptr) {
+      elem->*slotMember = uint32_t(out);
+      vec[out++] = elem;
+      }
+    }
+  vec.resize(out);
+  dirty = false;
+  }
+
+inline void insertSlot(std::vector<DynamicWorldTypes::BodyData*>& vec,
+                       DynamicWorldTypes::BodyData& obj,
+                       uint32_t DynamicWorldTypes::BodyData::* slotMember) {
+  if(obj.*slotMember != DynamicWorldTypes::BodyData::InvalidSlot)
+    return;
+  obj.*slotMember = uint32_t(vec.size());
+  vec.push_back(&obj);
+  }
+
+inline void eraseSlot(std::vector<DynamicWorldTypes::BodyData*>& vec,
+                      DynamicWorldTypes::BodyData& obj,
+                      uint32_t DynamicWorldTypes::BodyData::* slotMember,
+                      uint32_t iterDepth,
+                      bool& dirty) noexcept {
+  const uint32_t slot = obj.*slotMember;
+  if(slot == DynamicWorldTypes::BodyData::InvalidSlot)
+    return;
+  assert(size_t(slot) < vec.size() && vec[slot] == &obj);
+  if(iterDepth > 0u) {
+    vec[slot] = nullptr;
+    obj.*slotMember = DynamicWorldTypes::BodyData::InvalidSlot;
+    dirty = true;
+    return;
+    }
+  const uint32_t lastIdx = uint32_t(vec.size() - 1u);
+  if(slot != lastIdx) {
+    auto* back = vec[lastIdx];
+    vec[slot] = back;
+    back->*slotMember = slot;
+    }
+  vec.pop_back();
+  obj.*slotMember = DynamicWorldTypes::BodyData::InvalidSlot;
+  }
+
+struct SlotIterGuard final {
+  std::vector<DynamicWorldTypes::BodyData*>& vec;
+  uint32_t& depth;
+  bool& dirty;
+  uint32_t DynamicWorldTypes::BodyData::* slotMember;
+
+  SlotIterGuard(std::vector<DynamicWorldTypes::BodyData*>& vec, uint32_t& depth, bool& dirty,
+                uint32_t DynamicWorldTypes::BodyData::* slotMember) noexcept
+    : vec(vec), depth(depth), dirty(dirty), slotMember(slotMember) {
+    ++depth;
+    }
+
+  ~SlotIterGuard() noexcept {
+    if(--depth == 0u && dirty)
+      compactSlotVector(vec, slotMember, dirty);
+    }
+
+  SlotIterGuard(const SlotIterGuard&) = delete;
+  SlotIterGuard& operator=(const SlotIterGuard&) = delete;
+  };
+}
+
+inline void DynamicWorld::MovableVobs::addBody(BodyData& obj) {
+  DynamicWorldInternal::insertSlot(bodies, obj, &BodyData::bodySlot);
+  }
+
+inline void DynamicWorld::MovableVobs::removeBody(BodyData& obj) noexcept {
+  DynamicWorldInternal::eraseSlot(bodies, obj, &BodyData::bodySlot, bodiesIterDepth, bodiesDirty);
+  }
+
+inline void DynamicWorld::MovableVobs::track(BodyData& obj) {
+  if(obj.isTracked())
+    return;
+  if(obj.streamed)
+    obj.streamed->refreshBounds = true;
+  DynamicWorldInternal::insertSlot(tracked, obj, &BodyData::trackedSlot);
+  }
+
+inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) noexcept {
+  DynamicWorldInternal::eraseSlot(tracked, obj, &BodyData::trackedSlot, trackedIterDepth, trackedDirty);
+  }
+
+inline void DynamicWorld::MovableVobs::insertRider(BodyData& obj) {
+  DynamicWorldInternal::insertSlot(riders, obj, &BodyData::riderSlot);
+  }
+
+inline void DynamicWorld::MovableVobs::eraseRider(BodyData& obj) noexcept {
+  DynamicWorldInternal::eraseSlot(riders, obj, &BodyData::riderSlot, ridersIterDepth, ridersDirty);
+  }
+
+inline void DynamicWorld::MovableVobs::insertLoose(BodyData& obj) {
+  DynamicWorldInternal::insertSlot(loose, obj, &BodyData::looseSlot);
+  }
+
+inline void DynamicWorld::MovableVobs::eraseLoose(BodyData& obj) noexcept {
+  DynamicWorldInternal::eraseSlot(loose, obj, &BodyData::looseSlot, looseIterDepth, looseDirty);
+  }
+
+inline DynamicWorld::ElementalState::~ElementalState() {
+  for(auto* obj : activeProps) {
+    if(obj != nullptr) {
+      obj->elementalOwner = nullptr;
+      obj->elementalSlot = DynamicWorldTypes::BodyData::InvalidSlot;
+      }
+    }
+  }
+
+inline void DynamicWorld::ElementalState::activateProp(BodyData& obj) {
+  if(obj.elementalOwner == this && obj.elementalSlot != DynamicWorldTypes::BodyData::InvalidSlot)
+    return;
+  if(obj.elementalOwner != nullptr && obj.elementalOwner != this)
+    obj.elementalOwner->eraseProp(obj);
+  obj.elementalOwner = this;
+  DynamicWorldInternal::insertSlot(activeProps, obj, &BodyData::elementalSlot);
+  }
+
+inline void DynamicWorld::ElementalState::eraseProp(BodyData& obj) noexcept {
+  if(obj.elementalOwner != this || obj.elementalSlot == DynamicWorldTypes::BodyData::InvalidSlot)
+    return;
+  DynamicWorldInternal::eraseSlot(activeProps, obj, &BodyData::elementalSlot, activeIterDepth, activeDirty);
+  obj.elementalOwner = nullptr;
+  }
+
+inline void DynamicWorld::ElementalState::clearActiveProps() noexcept {
+  for(size_t i = 0; i < activeProps.size(); ++i) {
+    if(auto* obj = activeProps[i]; obj != nullptr) {
+      obj->elementalOwner = nullptr;
+      obj->elementalSlot = DynamicWorldTypes::BodyData::InvalidSlot;
+      activeProps[i] = nullptr;
+      }
+    }
+  if(activeIterDepth > 0u)
+    activeDirty = true;
+  else {
+    activeProps.clear();
+    activeDirty = false;
+    }
+  }
+
+inline DynamicWorldTypes::BodyData::~BodyData() {
+  if(elementalOwner != nullptr)
+    elementalOwner->eraseProp(*this);
+  if(registry != nullptr) {
+    (platform ? registry->platforms : registry->entities).erase(key);
+    registry->eraseRider(*this);
+    registry->eraseLoose(*this);
+    }
+  if(movableOwner != nullptr) {
+    movableOwner->untrack(*this);
+    movableOwner->removeBody(*this);
+    }
+  }
 
 struct DynamicWorldTypes::NpcBody {
   NpcBody(float radius, float height, bool logical):radius(radius),cylinderHeight(height),suspended(logical),logical(logical) {
