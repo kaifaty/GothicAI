@@ -1503,6 +1503,44 @@ All three purchases required zero travel and cost six. They occurred much earlie
 
 **Decision.** Reject a larger menu as a remedy for these spells. A refusal change alone leaves two residents penniless. In 73/13 it could unlock at most 11 of 75 repeated decisions at the observed locations, with no guarantee of payment. Investigate the source and duration of hostility (#3030) separately from the free village collapse (#3028). [Jensen's fisheries study](https://academic.oup.com/qje/article-abstract/122/3/879/1879540) motivates testing market information when a trader can redirect a trip. It supplies no evidence that these sellers would accept the buyer. For #3029 compare a trip using only remembered locations against the same seeds. Charge travel time and recheck on arrival. Stop if paid meals do not rise or displaced work, poverty, other critical needs or the worst hunger spell worsen. Preserve the money identity and keep this diagnostic out of the policy.
 
+### Village factors (#3028)
+
+**Prediction.** If losing the field schedule drives the annual reversal, lower harvest should precede lower consumption and restoring it should close most of the gap. If exchange breaks, the extra raw output can coexist with fewer buyers, falling edible inflow and more loss. Treat the comparison with #2950 as retrospective.
+
+**Method.** Run `python3 scripts/society_factors.py --runner "$CONTROL" --out factors` with the personal-only #2950 reconstruction described above. Read `daily.csv` by seed, variant and day. The 48 annual strict teacher runs used the #3020 event queue at `543d48b62`. All eight pre-existing reports in each of 12 full controls matched the archived controls byte for byte. Original and contract-credit free results below use the archived #2962 runs. Each village starts with 30 residents, 900 personal coins, 120 portions and 10,000 treasury coins. The daily ledger includes family balances once and order escrow. Food buyers include barter and consignment. The crop buyer share covers direct shop purchases including contracts.
+
+Paired inputs match in homes, map, six fields, beds, wells, traits, skills, needs and endowments. Free residents stand at home by default. Assigned slots 0–5 have field routines 08–16, 6–7 have merchant IDs and stand on their squares 08–18, and 8–10 share a guard post with the guild duty mapping. Restore each factor alone to free. Only seller + square combines two. Low pay keeps the service assignment and changes the full shift rate from 25 to the minimum legal 1. Expected compensation can change attendance. This comparison cannot identify the effect of an unconditional transfer.
+
+**Cumulative critical person-hours**, six worlds together, rounded to the nearest hour.
+
+| Variant | Day 7 | 30 | 90 | 180 | 365 |
+|---|---:|---:|---:|---:|---:|
+| Assigned | 6 | 1,131 | 5,739 | 15,914 | 40,436 |
+| Free | 2 | 685 | 15,171 | 200,614 | 815,921 |
+| Field | 4 | 2,576 | 21,449 | 165,782 | 672,594 |
+| Seller | 1 | 997 | 63,427 | 326,672 | 923,291 |
+| Square | 3 | 976 | 21,126 | 241,193 | 851,513 |
+| Seller + square | 1 | 1,878 | 84,400 | 358,824 | 967,543 |
+| Service at 1 | 5 | 1,121 | 14,010 | 54,477 | 241,522 |
+| Service at 25 | 5 | 166 | 1,312 | 4,067 | 12,196 |
+
+**Timing.** Compare complete weeks from day 1. Require three consecutive weekly differences in the same direction. Free has less work time, harvest, direct crop sales and ready output than assigned from week one. Buyer-days fall behind from day 22 and hunger becomes consistently higher from day 29. Against the original free control without saved labor, harvest never falls behind for three weeks. Instead ready inflow and buyer-days fall behind together from day 106, when weekly hunger also overtakes the old control. By days 358–364 the personal-only villages still work 5,896 hours, harvest 836 lots, lose 836 and sell zero directly. Only 575 portion equivalents become edible versus 1,162 without saved labor. The result survives contract credit (811,012 annual hunger hours).
+
+**Mechanism.** In days 1–7 free and service at 25 harvest 2,012 and 1,997 lots. At day 28 outside-treasury money including escrow is already 3,498 versus 5,181 coins. By day 175 it is 142 versus 4,979. In that week shops buy 6 versus 348 lots and hunger reaches 21,127 versus 254 hours. Money conservation does not guarantee purchasing power. Compare the same post at 1 and 25. Actual annual shift payments rise from 6,164 to 159,906, while recorded work falls from 343,548 to 332,753 hours. Both service variants improve hunger in every seed. Simply adding the two sellers on the square worsens every seed.
+
+| Annual totals or closing state | Free | Service at 25 | Assigned |
+|---|---:|---:|---:|
+| Harvest / gross potential portions | 60,653 / 157,704 | 110,442 / 239,266 | 115,131 / 257,747 |
+| Ready inflow / final edible stock | 85,044 / 53 | 198,712 / 784 | 205,545 / 813 |
+| Crop lots spoiled / sold directly | 36,325 / 3,660 | 20,277 / 17,268 | 26,085 / 28,530 |
+| New shops / mean largest daily crop buyer share on trade days | 6 / 100% | 6 / 100% | 0 / 64% |
+| Mean daily food buyers / mean closing wallet Gini | 8.00 / .935 | 25.68 / .703 | 25.86 / .702 |
+| Work choice switches / household ration withdrawals | 20,532 / 21,855 | 81,020 / 7,967 | 104,047 / 22,107 |
+| Poor at year end / worst individual hours | 156 / 6,203 | 8 / 2,583 | 11 / 4,372 |
+| Hours per resident by home district 0–3 | 4,518 / 4,553 / 4,601 / 4,459 | 39 / 55 / 115 / 69 | 207 / 161 / 362 / 181 |
+
+**Decision.** Reproduce with free seed 1 alone (148,738 hours, falling to 393 with service at 25). Rank paid service first, field routines a distant second. Reject seller designation and scheduled presence as standalone repairs. One active crop buyer also supports the strongest result. The annual reversal points to blocked conversion and spending, with production declining later. In #3032 isolate the treasury flow before changing roles. Compare actual paid useful work against the same budget and no intervention. Stop if purchases fail to recover, displaced work worsens other needs or losses shift to the poorest district. Even the best arm leaves a 2,583-hour individual tail. Keep the #2644 gates and game package unchanged.
+
 ### Waynet pathfinding and shared caches (#2954)
 
 - **Admissible Euclidean A* + 4-ary heap (`World`, `Paths::search`, `SharedCaches::search`):** `World::computeHeuristicScale()` (`Jivat/common/society/world.cpp`) computes `min(edgeCm / dist) * (1 - 1e-6)` once in `parseExport()` (and lazily on construction of `Paths`/`SharedCaches` when `world.heuristicScale == -1.0`), falling back to `0.0` on empty, edgeless, negative-cost, non-finite-coordinate, or non-coincident zero-cost (`d > 0, cost == 0`) graphs while skipping coincident (`d == 0`) edges. Both `Paths::search` and `SharedCaches::search` call the shared `searchAStar4` template (`Jivat/common/society/sim.cpp`) with a 4-ary min-heap (`PathHeapNode`) and deterministic `(f, -g, idx)` tie-breaking. Setting `world.heuristicScale = 0.0` disables the heuristic and falls back to uninformed Dijkstra on the same 4-ary heap.
