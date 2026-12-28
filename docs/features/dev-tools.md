@@ -17,6 +17,8 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 | Society Lab buyer access | Omit `--trace` with `--access` | `game/societybuyer.h` | Matched village trials | [Evidence](../society-sim.md#buyer-access-3027) |
 | Society Lab village factors | Run only on demand | `scripts/society_factors.py` | Matched village trials | [Evidence](../society-sim.md#village-factors-3028) |
 | Society Lab remembered meal trips | Omit `--meal-trip` | `game/societyday.cpp` | Matched village trials | [Evidence](../society-sim.md#remembered-meal-trips-3029) |
+| Society Lab civic food sales | Omit `--civic-seller` | `game/societyday.cpp` | Social contract and assigned villages | [Access](../society-sim.md#civic-food-service-3087) |
+| Society Lab levy-funded relief | Omit `--relief-trial` | `game/societyday.cpp` | Social contract and weekly cash | [Budget](../society-sim.md#civic-food-service-3087) |
 | Society Lab weekly cash report | Run only on demand | `scripts/society_weekly_cash.py` | Matched village trials | [Evidence](../society-sim.md#weekly-village-cash-3032) |
 | Duty coverage and relief in Society Lab | Omit `--duty-trial` for the control and `--flows` for no duty report | `game/societyday.cpp`, `game/societyduration.h` | `gothic-society-social-contract` and matched villages | [Duty trials](../society-sim.md#duty-demand-and-relief-2930) |
 | Resident poverty and market access in Society Lab | Omit `--access` (default) | `game/societyflows.h`, `common/society/social.cpp` | `gothic-society-social-contract`, `scripts/tests/test_society_day_report.py` | [Access audit](../society-sim.md#resident-access-2926) |
