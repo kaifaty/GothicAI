@@ -732,6 +732,16 @@ endif()
     target_compile_options(gothic-society-social-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
 
+  # Hierarchical timing wheel Society::EventQueue contract: white-box fuzz, multi-day parity, 0-alloc & 50k/250k A/B/B/A; no game data.
+  add_executable(gothic-society-queue-contract EXCLUDE_FROM_ALL tests/society_queue_contract.cpp)
+  target_link_libraries(gothic-society-queue-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-queue-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+  add_custom_target(check-society-queue
+    COMMAND $<TARGET_FILE:gothic-society-queue-contract>
+    DEPENDS gothic-society-queue-contract USES_TERMINAL)
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)

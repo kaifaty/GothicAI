@@ -116,7 +116,7 @@ inline bool isShiftBoundary(Time now, Time span) noexcept {
 void finishSocialSlot(Sim& sim, uint32_t p) {
   auto& s = sim.s;
   const uint8_t held = s.deferred[p];
-  s.actSeq[p]   = 0;
+  detail::cancelActivity(s,p);
   s.deferred[p] = 0;
   freeChosenActivity(s,p);
   s.mode[p] = uint8_t(Mode::Finished);
@@ -1309,7 +1309,7 @@ void startActivePaired(Sim& sim, uint32_t pairId) {
       sim.s.dest[p]    = NoPoint;
       sim.s.depart[p]  = 0;
       sim.s.arrive[p]  = 0;
-      sim.s.bodySeq[p] = 0;
+      detail::cancelBody(sim.s,p);
       sim.s.flags[p]   = uint8_t(sim.s.flags[p] & ~Moving);
       }
     ss.pairOf[p] = pairId;
@@ -1322,7 +1322,7 @@ void startActivePaired(Sim& sim, uint32_t pairId) {
     act.begin  = ps.begin;
     act.end    = NeverSimTime;
     act.minEnd = ps.deadline;
-    sim.s.actSeq[p] = 0;
+    detail::cancelActivity(sim.s,p);
     detail::setState(sim,p,talkState,ActivityReason::Chosen,sim.s.place[p]);
     }
   if(ps.count>=2)
@@ -4020,7 +4020,7 @@ bool arrivedSocial(Sim& sim, uint32_t npc) {
   if(!act || OptionType(act->type)!=OptionType::Social)
     return false;
   auto& ss = s.social;
-  s.bodySeq[npc] = 0;
+  cancelBody(s,npc);
 
   // PatchKind::OverrideActivity arrival: keep active until act->end.
   if(act->kind==NoKind && act->end!=NeverSimTime) {

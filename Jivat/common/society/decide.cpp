@@ -287,14 +287,14 @@ bool unfilled(const Sim& sim, uint32_t npc) {
 
 void armRecheck(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  s.recheckSeq[npc] = push(s,s.now+dec(sim).recheck,npc,Pending::Recheck)+1;
+  pushRecheck(s,s.now+dec(sim).recheck,npc);
   }
 
 // A decision was taken: while a need is in want, the recheck comes decisions.recheck later; none without one.
 void decided(Sim& sim, uint32_t npc) {
   if(wanting(sim,npc))
     armRecheck(sim,npc); else
-    sim.s.recheckSeq[npc] = 0;
+    cancelRecheck(sim.s,npc);
   }
 
 // The state fills a need that is critical now.
@@ -445,20 +445,20 @@ void scheduleActivity(Sim& sim, uint32_t npc) {
   Time next = act->end==NeverSimTime ? Never : Time(act->end);
   if(s.deferred[npc]!=0 && act->minEnd!=NeverSimTime)
     next = std::min(next,Time(act->minEnd));
-  s.actSeq[npc] = push(s,std::max(next,s.now),npc,Pending::Activity)+1;
+  pushActivity(s,std::max(next,s.now),npc);
   }
 
 void release(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   const auto* act = chosenActivity(s,npc);
   if(act==nullptr) {
-    s.actSeq[npc]   = 0;
+    cancelActivity(s,npc);
     s.deferred[npc] = 0;
     return;
     }
   if(OptionType(act->type)==OptionType::Social) {
     cancelSocialActivity(sim,npc);
-    s.actSeq[npc]   = 0;
+    cancelActivity(s,npc);
     s.deferred[npc] = 0;
     freeChosenActivity(s,npc);
     return;
@@ -484,7 +484,7 @@ void release(Sim& sim, uint32_t npc) {
   const auto target = targetOf(OptionType(act->type),act->object,act->point);
   sim.places.removeChosen(target,npc);
   changedPlace(sim,target);
-  s.actSeq[npc]   = 0;
+  cancelActivity(s,npc);
   s.deferred[npc] = 0;
   freeChosenActivity(s,npc);
   }
@@ -588,7 +588,7 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   act.minEnd       = NeverSimTime;
   act.end          = NeverSimTime;
   act.finish       = uint8_t(FinishReason::MaxTime);
-  s.actSeq[npc]    = 0;
+  cancelActivity(s,npc);
   s.deferred[npc]  = 0;
   const uint32_t freed = releaseRoutine(sim,npc);
   ++holders(s,o.type,o.object,o.point);
@@ -598,7 +598,7 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   refill(sim,freed,npc);
   const bool walking = moving(s,npc);
   if(!walking)
-    s.bodySeq[npc] = 0; // a follow-on of the routine (into bed) no longer comes
+    cancelBody(s,npc); // a follow-on of the routine (into bed) no longer comes
   setState(sim,npc,o.state,ActivityReason::Chosen,walking ? NoPoint : s.place[npc]);
   if(!walking)
     follow(sim,npc);
@@ -1164,8 +1164,8 @@ void sizeDecisions(Sim& sim) {
   s.want.resize(n);
   s.deferred.resize(n);
   s.actSlot.resize(n,NoActSlot);
-  s.actSeq.resize(n);
-  s.recheckSeq.resize(n);
+  s.actHandle.resize(n);
+  s.recheckHandle.resize(n);
   s.forecastFor.resize(n);
   s.routineTarget.resize(n);
   s.routineKind.resize(n);
@@ -1185,8 +1185,8 @@ void resetDecisions(Sim& sim) {
   std::fill(s.actSlot.begin(),s.actSlot.end(),NoActSlot);
   s.chosenActs.clear();
   s.freeActSlots.clear();
-  std::fill(s.actSeq.begin(),s.actSeq.end(),0);
-  std::fill(s.recheckSeq.begin(),s.recheckSeq.end(),0);
+  std::fill(s.actHandle.begin(),s.actHandle.end(),0);
+  std::fill(s.recheckHandle.begin(),s.recheckHandle.end(),0);
   std::fill(s.forecastFor.begin(),s.forecastFor.end(),NoSimTime);
   std::fill(s.routineTarget.begin(),s.routineTarget.end(),NoObject);
   std::fill(s.routineKind.begin(),s.routineKind.end(),NoKind);
@@ -1202,8 +1202,8 @@ void clearDecisionsForSync(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   s.want[npc] = 0;
   s.deferred[npc] = 0;
-  s.actSeq[npc] = 0;
-  s.recheckSeq[npc] = 0;
+  cancelActivity(s,npc);
+  cancelRecheck(s,npc);
   s.forecastFor[npc] = NoSimTime;
   if(s.routineWait[npc]) {
     stopWaiting(sim,npc);
@@ -1270,7 +1270,7 @@ void releaseForSocial(Sim& sim, uint32_t npc) {
   refill(sim,freed,npc);
   s.flags[npc] = uint8_t(s.flags[npc] & ~PendingStart);
   if(!moving(s,npc))
-    s.bodySeq[npc] = 0;
+    cancelBody(s,npc);
   }
 
 void scheduleSocialActivity(Sim& sim, uint32_t npc) {
@@ -1318,15 +1318,15 @@ void beginEntry(Sim& sim, uint32_t npc) {
     return;
     }
   // Standing: the entry's state and its walk wait for the decision of this second.
-  s.flags[npc]   = uint8_t(s.flags[npc] | PendingStart);
-  s.bodySeq[npc] = 0;
+  s.flags[npc] = uint8_t(s.flags[npc] | PendingStart);
+  cancelBody(s,npc);
   routinePlace(sim,npc); // waiting for the decision it holds no place: the batch's menus must not see the old one
   ask(sim,npc,cause);
   }
 
 void onDown(Sim& sim, uint32_t npc, uint8_t zone) {
   // A need came into want: the recheck runs from now, if none does (a decision of this second sets it anew).
-  if(sim.s.recheckSeq[npc]==0)
+  if(sim.s.recheckHandle[npc]==0)
     armRecheck(sim,npc);
   const uint8_t cause = zone>=2 ? CauseNeedCritical : CauseNeedLow;
   if(modeOf(sim.s,npc)!=Mode::Routine) {
@@ -1376,7 +1376,6 @@ void onSegment(Sim& sim, uint32_t npc) {
 
 void onRecheck(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  s.recheckSeq[npc] = 0;
   if(!wanting(sim,npc))
     return;
   // The chain goes on while a need is in want, through masks and deferrals; a decision sets it anew.
@@ -1488,7 +1487,7 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
   if(arrivedSocial(sim,npc))
     return;
   auto& s = sim.s;
-  s.bodySeq[npc] = 0;
+  cancelBody(s,npc);
   auto* act = chosenActivity(s,npc);
   const auto& w = *sim.world;
   const auto unavailable = [&]() {
@@ -1536,7 +1535,6 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
 
 void onActivity(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  s.actSeq[npc] = 0;
   if(modeOf(s,npc)!=Mode::Chosen)
     return;
   const auto* act = chosenActivity(s,npc);

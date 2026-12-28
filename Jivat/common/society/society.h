@@ -26,6 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "eventqueue.h"
 #include "social.h"
 
 namespace Society {
@@ -609,26 +610,8 @@ struct Rng {
   };
 
 // What the queue holds: per NPC at most one routine change, one state end, one body event (an arrival or a
-// follow-on state), one need event and one activity event in force; a body, need or activity event replaced before
-// its time stays in the queue and is skipped by its sequence number (State::bodySeq, needSeq, actSeq).
-struct Pending {
-  // RoutineChange: the entry in force changes (the timeline); Begin: the state's end has passed and the next state
-  // starts (StartDelay after stateEnd); Arrival, Settle: body events; Need: a level may cross a threshold;
-  // Activity: a chosen activity's end or the end of its least time with a decision deferred; Recheck: a decider's
-  // check whether a need in want is still not filled by what it does (decisions.recheck after its last decision).
-  enum Kind : uint8_t { RoutineChange = 0, Arrival = 1, Begin = 2, Settle = 3, Need = 4, Activity = 5, Recheck = 6, Social = 7 };
-  static constexpr uint32_t MaxNpc = (1u<<29)-1u;
-  SimTime  time    = 0;
-  Seq      seq     = 0;
-  uint32_t npcKind = 0; // low 29 bits: npc index (< 536M/region); high 3 bits: Kind (0..6)
-
-  static constexpr Pending make(SimTime t, Seq s, uint32_t n, Kind k) noexcept {
-    return {t, s, (n & MaxNpc) | (uint32_t(k)<<29)};
-    }
-  constexpr uint32_t npc() const noexcept { return npcKind & MaxNpc; }
-  constexpr Kind     kind() const noexcept { return Kind(npcKind>>29); }
-  };
-static_assert(sizeof(Pending)==12,"Pending queue entry must stay 12 bytes");
+// follow-on state), one need event and one activity event in force; single-active events use 4-byte intrusive node
+// handles (State::bodyHandle, needHandle, actHandle, recheckHandle) so replacements/cancels leave zero tombstones.
 
 // Sparse payload for an NPC currently in Mode::Chosen (only ~4-11% of residents are chosen at any time).
 struct ChosenActivity {
@@ -712,12 +695,12 @@ struct State {
   uint64_t              seq = 0;       // total events ever pushed (seq - processed == queue.size())
   Seq                   queueSeq = 0;  // 32-bit sequence counter for Pending::seq, rebased before wrap
   Rng                   rng;
-  std::vector<Pending>  queue;         // binary heap by (time, seq)
+  EventQueue            queue;         // 2-level timing wheel by (time, seq)
   std::vector<uint32_t> place;         // the point it stands at, or the walk's start while Moving
   std::vector<uint32_t> dest;          // the walk's end, NoPoint when not Moving
   std::vector<SimTime>  depart;        // when the walk began, while Moving
   std::vector<SimTime>  arrive;        // when it arrives, while Moving
-  std::vector<Seq>      bodySeq;       // the sequence number + 1 of the body event in force, 0 for none
+  std::vector<uint32_t> bodyHandle;    // node index + 1 of the body event in force, 0 for none
   std::vector<uint16_t> entry;         // routine entry in force (Npc::currentRoutine), NoEntry
   std::vector<uint16_t> stateEntry;    // the entry whose state is done and whose point it goes to, NoEntry
   std::vector<SimTime>  stateEnd;      // when that state ends (stateEndAt; four hours on for start_aistate)
@@ -729,7 +712,7 @@ struct State {
   std::vector<uint8_t>  needZones;     // [npc × ceil(needs/4)]: 2 bits per need, the zone the journal last gave
   std::vector<uint16_t> needState;     // by NPC: state of the currently open needs segment
   std::vector<SimTime>  needSince;     // by NPC: when its segment began
-  std::vector<Seq>      needSeq;       // by NPC: the sequence number + 1 of its need event in force, 0 for none
+  std::vector<uint32_t> needHandle;    // by NPC: node index + 1 of its need event in force, 0 for none
   std::vector<SimTime>  needAt;        // by NPC: that event's time (never later than the first crossing)
   // Decisions, only with SimConfig::decisions (empty otherwise), by NPC unless said:
   std::vector<uint8_t>        mode;          // Mode
@@ -738,8 +721,8 @@ struct State {
   std::vector<uint32_t>       actSlot;       // index in chosenActs while Mode::Chosen, NoActSlot otherwise
   std::vector<ChosenActivity> chosenActs;    // sparse pool of active chosen activities
   std::vector<uint32_t>       freeActSlots;  // recycled indices in chosenActs
-  std::vector<Seq>            actSeq;        // the sequence number + 1 of its activity event in force, 0 for none
-  std::vector<Seq>      recheckSeq;    // the sequence number + 1 of its recheck event in force, 0 for none
+  std::vector<uint32_t>       actHandle;     // node index + 1 of its activity event in force, 0 for none
+  std::vector<uint32_t>       recheckHandle; // node index + 1 of its recheck event in force, 0 for none
   std::vector<uint16_t> objectUse;     // by object: holders — the routine's users, chosen activities, reservations
   std::vector<uint16_t> pointUse;      // by point: the same
   std::vector<uint32_t> routineTarget; // the place the routine uses now (World::targets' encoding), NoObject for none
