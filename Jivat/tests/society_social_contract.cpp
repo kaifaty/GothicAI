@@ -808,8 +808,10 @@ void testBfsAndCandStamp(const Society::SimConfig& cfg) {
     for(uint32_t r=0; r<kRows; ++r) {
       for(uint32_t c=0; c<kCols; ++c) {
         const uint32_t id = r*kCols + c;
-        if(c+1<kCols) { addEdge(id,id+1); addEdge(id+1,id); }
-        if(r+1<kRows) { addEdge(id,id+kCols); addEdge(id+kCols,id); }
+        if(r>0)       addEdge(id,id-kCols);
+        if(c>0)       addEdge(id,id-1);
+        if(c+1<kCols) addEdge(id,id+1);
+        if(r+1<kRows) addEdge(id,id+kCols);
         }
       }
     out += "\n  ],\n"
@@ -1059,10 +1061,11 @@ void testWalkMemoAndNearbyFastPath(const Society::SimConfig& cfg) {
       {"name": "EMPTY_ROOM", "owner_npc": null, "owner_guild": null}
     ],
     "edges": [
-      [0, 1, 300],  [1, 0, 300],
-      [0, 2, 1200], [2, 0, 1200],
-      [0, 4, 1800], [4, 0, 1800],
-      [2, 5, 10800],[5, 2, 10800]
+      [0, 1, 300],  [0, 2, 1200], [0, 4, 1800],
+      [1, 0, 300],
+      [2, 0, 1200], [2, 5, 10800],
+      [4, 0, 1800],
+      [5, 2, 10800]
     ],
     "objects": [
       {"id": 0, "vob": "BENCH_0", "scheme": "BENCH", "focus": "", "pos": [0.0,0.0,0.0],    "waypoint": 0, "owner_npc": null, "owner_guild": null, "room": null, "container": false},
