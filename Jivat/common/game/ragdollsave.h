@@ -1,6 +1,6 @@
 #pragma once
 
-#include "physics/ragdoll.h"
+#include "physics/ragdollstate.h"
 
 #include <optional>
 
@@ -30,7 +30,7 @@ namespace RagdollSave {
 
   struct Snapshot final {
     bool                          legacyDown = false;
-    std::optional<Ragdoll::State> body;
+    std::optional<RagdollState>   body;
     };
 
   bool valid(const Snapshot& snapshot);

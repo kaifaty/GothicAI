@@ -1,5 +1,6 @@
 #include "game/ragdollsave.h"
 #include "game/serialize.h"
+#include "physics/ragdoll.h"
 #include "world/records/itemrecord.h"
 #include "world/records/npcrecord.h"
 #include "sha256.h"

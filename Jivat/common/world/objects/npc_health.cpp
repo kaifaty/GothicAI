@@ -5,6 +5,7 @@
 #include "game/healing.h"
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
+#include "physics/ragdoll.h"
 #include "settings.h"
 #include "utils/hotpath.h"
 #include "world/benchhooks.h"

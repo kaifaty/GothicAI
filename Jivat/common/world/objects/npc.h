@@ -26,7 +26,7 @@
 #include "game/meleefighter.h"
 #include "physics/dynamicworldtypes.h"
 #include "physics/fracture.h"
-#include "physics/ragdoll.h"
+#include "physics/ragdollstate.h"
 struct PhysicsHandoffState;
 #include "world/activityevents.h"
 #include "world/aiqueue.h"
@@ -52,6 +52,7 @@ struct PhysicsHandoffState;
 
 #include "world/records/npcrecord.h"
 
+class Ragdoll;
 class Interactive;
 class ArcherAi;
 class Bullet;
@@ -1546,7 +1547,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       ArrowPhysicsProbe               meleeReaction;
       std::vector<ArrowImpact>        arrowImpacts;
       std::vector<Tempest::Matrix4x4> arrowPhysicalPose;
-      std::optional<Ragdoll::State>   dormant;
+      std::optional<RagdollState>     dormant;
       std::vector<Tempest::Matrix4x4> ragdollPose;
       Tempest::Matrix4x4              objectMatrix;
       HighFall                        highFall;

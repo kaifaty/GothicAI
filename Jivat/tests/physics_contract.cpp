@@ -3,6 +3,7 @@
 #include "resources.h"
 #include "physics/collisionworld.h"
 #include "physics/physicvbo.h"
+#include "physics/ragdoll.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/hitzones.h"
