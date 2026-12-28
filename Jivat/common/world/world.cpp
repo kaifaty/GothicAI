@@ -14,7 +14,7 @@
 #include "game/rpgvocabulary.h"
 #include "game/serialize.h"
 #include "graphics/clothvisual.h"
-#include "graphics/foliageactors.h"
+#include "graphics/foliageactorselection.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassfield.h"
 #include "graphics/landscapestart.h"
