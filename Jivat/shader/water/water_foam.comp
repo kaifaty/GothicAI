@@ -1,0 +1,147 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// Foam on the solver's water (graphics/watersolver.h), once for a frame with steps. It is born where the stream loses
+// energy: behind rocks, in rapids and under falls, and where waves break on a shoal. The water carries it and it fades.
+// The strongest places also throw spray. SPRAY hands these to the CPU, which has GpuParticles draw the drops.
+
+#include "scene.glsl"
+#include "water_surface.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#if defined(SPRAY)
+layout(binding = 0, std430) readonly  buffer Sprays { uint count, pad0, pad1, pad2; Spray sprays[]; };
+layout(binding = 1, std430) writeonly buffer Out    { uint outCount, outPad0, outPad1, outPad2; Spray outSprays[]; };
+
+void main() {
+  const uint i = gl_LocalInvocationIndex;
+  if(i==0u)
+    outCount = min(count, MaxSprays);
+  if(i<min(count, MaxSprays))
+    outSprays[i] = sprays[i];
+  }
+#else
+
+layout(push_constant, std430) uniform Push {
+  ivec2 origin;  // world cell of the window's corner
+  float seconds; // of water since the last time
+  uint  stepId;
+  } push;
+
+layout(binding = 0) uniform sampler2D foamMap; // bilinear, repeats like the grid
+layout(binding = 1, r32f) uniform writeonly image2D outFoam;
+layout(binding = 2) uniform sampler2D surfaceMap;
+layout(binding = 3) uniform sampler2D flowMap; // bilinear
+layout(binding = 4, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
+layout(binding = 5, std430) buffer Sprays { uint sprayCount, pad0, pad1, pad2; Spray sprays[]; };
+layout(binding = 6, std140) uniform UboScene { SceneDesc scene; };
+
+#include "gerstner_wave.glsl"
+
+const float Cell      = SurfaceCellCm*0.01;
+const float BirthRate = 2.6; // 1/s where the most is lost
+const vec2  LossMs    = vec2(0.055, 0.32); // head lost per second, m/s: a smooth stream has no foam, and all of it
+const vec2  FadeSec   = vec2(5.0, 2.6);   // in still and in fast water
+const float SprayLoss = 0.75;             // m/s, from here on drops fly
+
+float hash(uvec3 v) {
+  v = v*1664525u + 1013904223u;
+  v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y;
+  v ^= v>>16u;
+  v.x += v.y*v.z;
+  return float(v.x & 0xffffffu)/16777216.0;
+  }
+
+// Share of the solver's foam at a place: the bowls of the world's falls have foam and spray of their own
+// (applyWaterfallPlungeFoam).
+float outsideFalls(vec3 pos) {
+  float k = 1.0;
+  for(int i=0; i<4 && scene.waterfallPlunge[i].w>1.0; ++i) {
+    const vec4 p = scene.waterfallPlunge[i];
+    if(abs(pos.y-p.y)<350.0)
+      k = min(k, smoothstep(1.6, 2.6, distance(pos.xz, p.xz)/p.w));
+    }
+  return k;
+  }
+
+vec2 mapOf(vec2 cell) { return cell/float(SurfaceGrid); }
+
+// Catmull-Rom in five reads. A bilinear one 60 times a second would smear the foam over a metre before it fades.
+float carried(vec2 at) {
+  const vec2 c  = floor(at-0.5)+0.5;
+  const vec2 f  = at-c;
+  const vec2 w0 = f*(-0.5+f*(1.0-0.5*f));
+  const vec2 w1 = 1.0+f*f*(-2.5+1.5*f);
+  const vec2 w2 = f*(0.5+f*(2.0-1.5*f));
+  const vec2 w3 = f*f*(-0.5+0.5*f);
+  const vec2 w  = w1+w2;
+  const vec2 m  = mapOf(c+w2/w), a = mapOf(c-1.0), b = mapOf(c+2.0);
+  const float centre = textureLod(foamMap, m, 0.0).r;
+  float sum = centre*w.x*w.y, total = w.x*w.y;
+  sum += textureLod(foamMap, vec2(m.x,a.y), 0.0).r*w.x*w0.y;  total += w.x*w0.y;
+  sum += textureLod(foamMap, vec2(a.x,m.y), 0.0).r*w0.x*w.y;  total += w0.x*w.y;
+  sum += textureLod(foamMap, vec2(b.x,m.y), 0.0).r*w3.x*w.y;  total += w3.x*w.y;
+  sum += textureLod(foamMap, vec2(m.x,b.y), 0.0).r*w.x*w3.y;  total += w.x*w3.y;
+  const vec4 near = textureGather(foamMap, mapOf(c+0.5));
+  return clamp(sum/total, min(min(near.x,near.y),min(near.z,near.w)), max(max(near.x,near.y),max(near.z,near.w)));
+  }
+
+void main() {
+  const uint  id   = groups[gl_WorkGroupID.x];
+  const ivec2 at   = ivec2(id & 0xffffu, id>>16)*8 + ivec2(gl_LocalInvocationID.xy);
+  const ivec2 p    = push.origin + at;
+  const ivec2 a    = p & (SurfaceGrid-1);
+  const vec4  here = texelFetch(surfaceMap, a, 0);
+  // Upstream of the window's rim lies its other side.
+  const bool  rim  = any(lessThan(at, ivec2(2))) || any(greaterThan(at, ivec2(SurfaceGrid-3)));
+  if(rim || here.x<SurfaceWaterY || here.w<=0.0) {
+    imageStore(outFoam, a, vec4(0.0));
+    return;
+    }
+  const vec2  v     = texelFetch(flowMap, a, 0).zw;
+  const float speed = length(v);
+  const vec2  mid   = vec2(a)+0.5;
+
+  // Head lost over the last cell of the way. What falls loses all it had.
+  float loss = 0.0;
+  if(speed>0.1 && here.w>0.02) {
+    const vec2  back  = mid - v/speed;
+    const vec4  above = texelFetch(surfaceMap, ivec2(floor(back)) & (SurfaceGrid-1), 0);
+    if(above.x>SurfaceWaterY && above.w>0.0) {
+      const float before = length(textureLod(flowMap, mapOf(back), 0.0).zw);
+      loss = speed*max((above.x-here.x)*0.01 + (before*before-speed*speed)/19.62, 0.0)/Cell;
+      }
+    }
+  float born = BirthRate*smoothstep(LossMs.x, LossMs.y, loss);
+
+  // The wind's waves break where the water is shallower than they are high, crest by crest.
+  if(here.z>0.5) {
+    const float high = waveAmplitude(here.z);
+    if(here.w*100.0<high*2.5) {
+      const vec2  xz    = (vec2(p)+0.5)*SurfaceCellCm;
+      const float crest = wave(vec3(xz.x,0.0,xz.y), 0.0, waveIterationsLow, high).offset.y/high;
+      born = max(born, 2.0*smoothstep(0.1, 0.45, crest)*(1.0-smoothstep(1.2, 2.5, here.w*100.0/high)));
+      }
+    }
+
+  const vec3  pos     = vec3((float(p.x)+0.5)*SurfaceCellCm, here.x, (float(p.y)+0.5)*SurfaceCellCm);
+  const float outside = born>0.0 ? outsideFalls(pos) : 1.0;
+  born *= outside;
+
+  float foam = carried(mid - v*(push.seconds/Cell));
+  foam *= exp(-push.seconds/mix(FadeSec.x, FadeSec.y, smoothstep(0.2, 1.5, speed)));
+  foam  = 1.0-(1.0-foam)*exp(-born*push.seconds);
+  imageStore(outFoam, a, vec4(foam<0.004 ? 0.0 : foam, 0.0, 0.0, 0.0));
+
+  if(loss>SprayLoss && here.w>0.05 && outside>=1.0) {
+    const float often = 1.6*smoothstep(SprayLoss, 3.0, loss)+0.3; // 1/s
+    if(hash(uvec3(a, push.stepId))<often*push.seconds) {
+      const uint n = atomicAdd(sprayCount, 1u);
+      if(n<MaxSprays)
+        sprays[n] = Spray(vec4(pos, min(loss, 4.0)), vec4(v.x, 0.0, v.y, 0.0));
+      }
+    }
+  }
+#endif

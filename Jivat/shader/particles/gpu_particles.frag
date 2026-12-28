@@ -116,6 +116,8 @@ void main() {
       discard;
     alpha *= smoothstep(1.0, 0.25, d);
     reactiveW = 0.35; // gentle snow stays clean under TAA
+    } else if(kind == GpuPfxKindWater) {
+    alpha *= 1.0 - r2;
     } else {
     // Micro-debris shard/splinter: irregular faceted polygon with subtle bevel shading
     const float facets = (kind == GpuPfxKindDebrisWood) ? 4.0 : 5.0;

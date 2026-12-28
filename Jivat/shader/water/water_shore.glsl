@@ -128,6 +128,13 @@ float shoreFoamLace(vec2 worldXZ, float timeSec, float minLengthCm) {
   return mix(macro, lace, fineAa);
   }
 
+// Foams from several sources do not add up: what a new one shows on top of what the others cover.
+float foamOver(float foam, inout float covered) {
+  const float over = max(foam-covered, 0.0)/max(1.0-covered, 0.05);
+  covered = max(foam, covered);
+  return over;
+  }
+
 struct ShoreResult {
   float softEdge;     // 0 at exact shore contact -> 1 in water (>= 16 cm)
   float foamCover;    // 0..1 visual foam opacity
@@ -136,7 +143,7 @@ struct ShoreResult {
   };
 
 ShoreResult evalWaterShore(vec3 waterPos, vec3 waveN, float rayDepthCm, float vertDepthCm,
-                           float camDistCm, float minLengthCm, float waveAmpCm, float shadow) {
+                           float camDistCm, float minLengthCm, float waveAmpCm, float shadow, bool foams) {
   ShoreResult r;
   const float contactDist = min(rayDepthCm, vertDepthCm);
   const float timeSec     = float(scene.tickCount32 % 3600000u) * 0.001;
@@ -154,7 +161,7 @@ ShoreResult evalWaterShore(vec3 waterPos, vec3 waveN, float rayDepthCm, float ve
   // No shore bands can reach beyond 155 cm. Only steep whitecaps
   // can still contribute there, and those fade completely at 48 m.
   float steep = 1.0-clamp(abs(waveN.y),0.0,1.0);
-  if(distFade<=0. || (contactDist>=155. && (steep<=.16 || camDistCm>=4800.))) {
+  if(!foams || distFade<=0. || (contactDist>=155. && (steep<=.16 || camDistCm>=4800.))) {
     r.foamCover = 0.;
     r.foamColor = vec3(0.);
     return r;
@@ -279,7 +286,7 @@ void evalWaterfallPlungeWaves(vec3 waterPos, float camDistCm, float minLengthCm,
   }
 
 void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float minLengthCm,
-                              float shadow, inout vec3 color, inout float reflMask) {
+                              float shadow, inout vec3 color, inout float reflMask, inout float covered) {
   if((scene.viewFlags2 & VF2_WATERFALLS) == 0u || scene.waterfallPlunge[0].w <= 0.0)
     return;
 
@@ -371,7 +378,7 @@ void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float 
   if(totalFoam > 0.002) {
     const float relief   = mix(0.84, 1.10, clamp(0.5 + foamNormXZ.y * 0.6, 0.0, 1.0));
     const vec3 foamColor = vec3(0.92, 0.94, 0.96) * relief * (sunLit + ambLit) * scene.exposure;
-    color    = mix(color, foamColor, clamp(totalFoam, 0.0, 0.90));
+    color    = mix(color, foamColor, foamOver(clamp(totalFoam, 0.0, 0.90), covered));
     reflMask *= (1.0 - clamp(totalFoam * 0.88 + totalAer * 0.30, 0.0, 0.92));
     }
   }

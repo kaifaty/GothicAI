@@ -88,9 +88,10 @@ vec3 waterScatter(vec3 back, vec3 normal, float len, vec3 absorption, float abso
   }
 
 vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow, float minLength, float waveAmp,
-                  bool shoreOn, float riverFlowMask, vec3 absorption, float absorptionDepthCm,
-                  out float outReflMask) {
+                  bool shoreOn, float riverFlowMask, float solved, vec3 absorption, float absorptionDepthCm,
+                  out float outReflMask, out float covered) {
   outReflMask = 1.0;
+  covered     = 0.0;
   const bool underWater = (scene.underWater!=0);
 
   const float ior = underWater ? IorAir : IorWater;
@@ -119,13 +120,14 @@ vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow,
   if(shoreOn) {
     const float       camDist = length(shInp.pos - camPos.xyz);
     const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,
-                                               camDist, minLength, waveAmp, shadow);
+                                               camDist, minLength, waveAmp, shadow, solved<1.0);
     // Suppress standing sea-surf blobs on narrow shallow creeks while keeping natural bank/pier foam on wide rivers.
-    const float shoreFoam     = sh.foamCover * (1.0 - riverFlowMask);
+    const float shoreFoam     = sh.foamCover * (1.0 - riverFlowMask) * (1.0 - solved);
     color += sh.shallowTint * (1.0 - f);
     color  = mix(ds.origBack, color, sh.softEdge);
     color  = mix(color, sh.foamColor, shoreFoam);
     outReflMask = sh.softEdge * (1.0 - shoreFoam * 0.92);
+    covered     = shoreFoam;
     }
   return vec4(color,1);
   }
@@ -327,16 +329,16 @@ void mainWater(vec4 t) {
     evalRiverSurfaceWaves(shInp.pos, macroN, camDist, minLength, riverInfo, surfNormal);
     }
 
-  float reflMask = 1.0;
+  float reflMask = 1.0, covered = 0.0;
   const float riverFlowMask = riverOn
       ? smoothstep(0.22, 1.05, riverInfo.flowSpeed) * mix(0.86, 0.42, smoothstep(0.32, 0.80, riverInfo.openWater))
       : 0.0;
-  outColor = waterShading(bed, smoothstep(0.,18.,contact), surfNormal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, absorption, absorptionDepthCm, reflMask);
+  outColor = waterShading(bed, smoothstep(0.,18.,contact), surfNormal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, riverInfo.solved, absorption, absorptionDepthCm, reflMask, covered);
   if(wfOn) {
-    applyWaterfallPlungeFoam(shInp.pos, surfNormal, camDist, minLength, shadow, outColor.rgb, reflMask);
+    applyWaterfallPlungeFoam(shInp.pos, surfNormal, camDist, minLength, shadow, outColor.rgb, reflMask, covered);
     }
   if(riverOn) {
-    applyRiverFoam(shInp.pos, surfNormal, camDist, minLength, shadow, riverInfo, outColor.rgb, reflMask);
+    applyRiverFoam(shInp.pos, surfNormal, camDist, minLength, shadow, riverInfo, outColor.rgb, reflMask, covered);
     }
   const bool envIceOn = (scene.envField.w > 0.0) && (turbidity <= 0.0) && (scene.underWater == 0);
   if(envIceOn) {

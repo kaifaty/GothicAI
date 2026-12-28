@@ -2,6 +2,8 @@
 //   - a lake at rest stays at rest without the pull to the map's level
 //   - closed basins, one of them 22 m deep, slosh for ten minutes: no water is lost, no depth is negative or not finite
 //   - a window that flies along a river, and one that jumps, show neither a step on the rim nor a leap of the level
+//   - foam stands behind a rock, moves with the water and does not notice the window; still water has none
+//   - the ground remembers how high the water was and for how long it has been gone
 //   - nothing runs away from water
 //
 //   gothic-water-solver-gpu-test
@@ -211,6 +213,25 @@ struct Bench {
     return out;
     }
 
+  std::vector<float> foam() const {
+    const auto image = device.readPixels(solver.foam());
+    std::vector<float> out(size_t(WaterSolver::GridSize) * size_t(WaterSolver::GridSize));
+    std::memcpy(out.data(), image.data(), out.size() * sizeof(float));
+    return out;
+    }
+  static size_t at(float x, float z) {
+    constexpr int32_t mask = WaterSolver::GridSize - 1;
+    return size_t(int32_t(std::floor(z * 4.f)) & mask) * size_t(WaterSolver::GridSize) + size_t(int32_t(std::floor(x * 4.f)) & mask);
+    }
+  static float mean(const std::vector<float>& cells, float x0, float x1, float z0, float z1) {
+    float  sum = 0.f;
+    size_t n   = 0;
+    for(float z = z0; z < z1; z += 0.25f)
+      for(float x = x0; x < x1; x += 0.25f, ++n)
+        sum += cells[at(x, z)];
+    return sum / float(n);
+    }
+
   // Largest change of the level between two states of the cells both windows hold.
   static float leap(const std::vector<float>& a, int32_t ax, int32_t az, const std::vector<float>& b, int32_t bx, int32_t bz) {
     constexpr int32_t n = WaterSolver::GridSize;
@@ -363,6 +384,101 @@ void testDrift(Bench& bench) {
   bench.solver.setLive(nullptr);
   }
 
+// A rock in the middle of a river at x = 3100.
+void testFoam(Bench& bench) {
+  bench.run(3100.f, 0.f, 0);
+  bench.stay(3100.f, 0.f, 60);
+  auto        last   = bench.foam();
+  const float before = Bench::mean(last, 3088.f, 3096.f, -2.f, 2.f), behind = Bench::mean(last, 3101.f, 3107.f, -2.f, 2.f),
+              far    = Bench::mean(last, 3130.f, 3138.f, -2.f, 2.f);
+  std::printf("foam: %.3f before a rock, %.3f behind it, %.3f 30 m on\n", double(before), double(behind), double(far));
+  require(behind > 0.1f && behind > 3.f * before && behind > 3.f * far, "foam is born at the rock and fades");
+  for(float f : last)
+    require(f >= 0.f && f <= 1.f, "foam stays within its range");
+
+  // The same cells from frame to frame, in a window that stands and in one that moves on every other frame.
+  const auto change = [&](float speed) {
+    float worst = 0.f;
+    for(int i = 0; i < 120; ++i) {
+      bench.run(3100.f + speed * float(i) / 60.f, 0.f, 1000.0 / 60);
+      const auto now = bench.foam();
+      for(float z = -5.f; z < 5.f; z += 0.25f)
+        for(float x = 3090.f; x < 3120.f; x += 0.25f)
+          worst = std::max(worst, std::abs(now[Bench::at(x, z)] - last[Bench::at(x, z)]));
+      last = now;
+      }
+    return worst;
+    };
+  const float still = change(0.f), moving = change(15.f);
+  std::printf("foam per frame: %.4f, with a moving window %.4f\n", double(still), double(moving));
+  require(moving < still + 0.02f, "foam does not notice the window");
+  }
+
+// The water of the bowl at (1230,30) leaves its bank, which stays wet for a minute or so.
+void testTrace(Bench& bench) {
+  constexpr size_t N = size_t(WaterSolver::GridSize) * size_t(WaterSolver::GridSize);
+  std::vector<std::array<float, 2>> trace(N);
+  std::vector<float> depth(N), bed(N);
+  const auto read = [&]() {
+    bench.device.readBytes(bench.solver.trace(), trace.data(), N * sizeof(trace[0]));
+    const auto d = bench.device.readPixels(bench.solver.depth()), b = bench.device.readPixels(bench.solver.bed());
+    std::memcpy(depth.data(), d.data(), N * sizeof(float));
+    std::memcpy(bed.data(), b.data(), N * sizeof(float));
+    };
+  // As lighting/wet_surface.frag sees it: under the height the water reached, and not yet dried in 70 s.
+  const auto wet = [&](size_t i) {
+    return trace[i][1] > bench.solver.now() - 70.f && trace[i][0] > bed[i] * 100.f;
+    };
+
+  bench.run(1230.f, 30.f, 0);
+  std::vector<uint8_t> reached(N);
+  size_t under = 0, stale = 0, low = 0;
+  for(int t = 0; t < 20; ++t) {
+    bench.stay(1230.f, 30.f, 1);
+    read();
+    for(size_t i = 0; i < N; ++i)
+      if(depth[i] > 0.05f) {
+        ++under;
+        stale += trace[i][1] < bench.solver.now() - 0.1f;
+        low   += trace[i][0] < (bed[i] + depth[i]) * 100.f - 1.f;
+        reached[i] = 1;
+        }
+    }
+  require(under > 1000 && stale == 0 && low == 0, "under water the ground is wet up to the level");
+
+  // Of the bank farther from the water that remains than its damp creeps.
+  const auto count = [&]() {
+    constexpr int Side = int(WaterSolver::GridSize), Creep = 3;
+    std::vector<uint8_t> damp(N);
+    for(int z = 0; z < Side; ++z)
+      for(int x = 0; x < Side; ++x)
+        if(depth[size_t(z * Side + x)] > 1e-3f)
+          for(int dz = -Creep; dz <= Creep; ++dz)
+            for(int dx = -Creep; dx <= Creep; ++dx)
+              damp[size_t(((z + dz) & (Side - 1)) * Side + ((x + dx) & (Side - 1)))] = 1;
+    std::array<size_t, 3> r = {};
+    for(size_t i = 0; i < N; ++i) {
+      if(reached[i] != 0 && damp[i] == 0) {
+        ++r[0];
+        r[1] += wet(i);
+        }
+      r[2] += reached[i] == 0 && trace[i][1] < 0.f;
+      }
+    return r;
+    };
+  bench.stay(1230.f, 30.f, 5);
+  read();
+  const auto soon = count();
+  bench.stay(1230.f, 30.f, 240);
+  read();
+  const auto late = count();
+  std::printf("trace: of %zu cells the water has left %zu are wet, after 4 min %zu of %zu; %zu it never reached\n",
+              soon[0], soon[1], late[1], late[0], soon[2]);
+  require(soon[0] > 20 && soon[1] * 10 > soon[0] * 9, "it stays wet where the water has gone");
+  require(late[1] * 20 < late[0], "and dries with time");
+  require(soon[2] > 1000, "it is dry where none was");
+  }
+
 void testSolver(Tempest::Device& device, const Shaders& shaders) {
   Ground ground;
   // Three closed bowls: flat water, water that starts 40 cm out of level over 60 m, and the same 22 m deep.
@@ -372,12 +488,20 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   ground.add(402.f, 458.f, 2.f, 58.f, 56.f, [](float x, float) { return 10.f + (x - 430.f) / 150.f; }, true);
   ground.add(800.f, 860.f, 0.f, 60.f, 2.f, bowl(830.f, 30.f, 30.f, 10.f, 22.f), false);
   ground.add(802.f, 858.f, 2.f, 58.f, 56.f, [](float x, float) { return 10.f + (x - 830.f) / 150.f; }, true);
+  // A bowl with water in one half of it, which runs into the other and leaves its bank.
+  ground.add(1200.f, 1260.f, 0.f, 60.f, 2.f, bowl(1230.f, 30.f, 30.f, 10.f, 2.5f), false);
+  ground.add(1202.f, 1230.f, 2.f, 58.f, 28.f, [](float, float) { return 10.f; }, true);
   // A river 700 m long that falls 2 cm in a metre.
   const Height slope = [](float x, float) { return 40.f - (x - 2000.f) * 0.02f; };
   ground.add(2000.f, 2700.f, -12.f, 12.f, 1.f, [&](float x, float z) {
     return slope(x, z) - 0.8f + 0.02f * z * z + 0.1f * std::sin(x * 0.8f);
     }, false);
   ground.add(2000.f, 2700.f, -9.f, 9.f, 1.f, slope, true);
+  ground.add(3000.f, 3200.f, -12.f, 12.f, 0.5f, [](float x, float z) {
+    const float r = std::hypot(x - 3100.f, z) / 1.6f;
+    return 40.f - (x - 3000.f) * 0.02f - 0.8f + 0.02f * z * z + 1.8f * std::exp(-r * r * r * r);
+    }, false);
+  ground.add(3000.f, 3200.f, -9.f, 9.f, 1.f, [](float x, float) { return 40.f - (x - 3000.f) * 0.02f; }, true);
   const auto map = ground.bake();
   for(const auto& b : map->waterBodies())
     std::printf("body %.0f m2, %.2f-%.2f m, %.2f m deep\n", double(b.area), double(b.lowest) / 100, double(b.highest) / 100, double(b.depth) / 100);
@@ -398,6 +522,8 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   sound(after, "lake at rest");
   const float moved = Bench::leap(start, solver.originX(), solver.originZ(), bench.levels(30.f, 30.f), solver.originX(), solver.originZ());
   std::printf("%-14s level moved %.5f m, volume %+.5f%%\n", "", double(moved), (after.volume / before.volume - 1) * 100);
+  const float foam = Bench::mean(bench.foam(), 20.f, 40.f, 20.f, 40.f);
+  require(foam == 0.f, "a lake at rest has no foam");
   require(moved < 0.002f && after.fastest < 0.005f, "a lake at rest stays at rest");
   require(std::abs(after.volume / before.volume - 1) < 1e-3, "a lake at rest keeps its water");
 
@@ -472,6 +598,8 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
   require(jump < 0.05f, "nor does a jump");
   require(rim < 0.001f, "no step on the rim of the window");
 
+  testFoam(bench);
+  testTrace(bench);
   testLive(bench);
   testDrift(bench);
 

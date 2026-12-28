@@ -47,6 +47,7 @@ struct RiverSample {
   float simHeight;   // cm, live 2.5D wave height
   vec2  simGrad;     // dh/dx, dh/dz (dimensionless slope)
   float simFoam;     // [0..1] flow-advected dynamic wake & bow-wave foam
+  float solved;      // [0..1] share of the solver's foam, the rest is guessed from the slope and the banks
   };
 
 RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
@@ -59,6 +60,7 @@ RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
   r.simHeight = 0.0;
   r.simGrad   = vec2(0.0);
   r.simFoam   = 0.0;
+  r.solved    = 0.0;
   if(!enabled)
     return r;
 
@@ -81,8 +83,8 @@ RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
   {
     const vec2 p   = worldPos.xz - scene.waterSurface.xy;
     const vec2 rim = min(p, scene.waterSurface.z-p);
-    r.flowVelMs = mix(riverCurrentOfSlope(slope), texture(surfaceFlowMap, worldPos.xz/(SurfaceCellCm*float(SurfaceGrid))).zw,
-                      smoothstep(0.0, 800.0, min(rim.x, rim.y)));
+    r.solved    = smoothstep(0.0, 800.0, min(rim.x, rim.y));
+    r.flowVelMs = mix(riverCurrentOfSlope(slope), texture(surfaceFlowMap, worldPos.xz/(SurfaceCellCm*float(SurfaceGrid))).zw, r.solved);
     }
 #endif
   r.flowSpeed = length(r.flowVelMs);
@@ -174,18 +176,23 @@ void evalRiverSurfaceWaves(vec3 worldPos, vec3 geomNormal, float camDist, float 
   }
 
 void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLength, float shadow,
-                    const RiverSample info, inout vec3 waterColor, inout float reflMask) {
+                    const RiverSample info, inout vec3 waterColor, inout float reflMask, inout float covered) {
   const float distFade = 1.0 - smoothstep(5500.0, 12500.0, camDist);
   if(distFade <= 0.001)
     return;
 
-  const float hasFlowFoam = (info.flowSpeed > 0.45 && (info.rapids > 0.02 || info.openWater < 0.72 || info.flowSpeed > 1.0)) ? 1.0 : 0.0;
+  float solverFoam = 0.0;
+#if defined(WATER_SURFACE)
+  if(info.solved > 0.0)
+    solverFoam = textureLod(surfaceFoamMap, worldPos.xz/(SurfaceCellCm*float(SurfaceGrid)), 0.0).r * info.solved;
+#endif
+  const float hasFlowFoam = (info.solved < 1.0 && info.flowSpeed > 0.45 && (info.rapids > 0.02 || info.openWater < 0.72 || info.flowSpeed > 1.0)) ? 1.0 : 0.0;
   const float hasSimFoam  = (info.simFoam > 0.015) ? 1.0 : 0.0;
   const float speedK      = smoothstep(0.50, 2.4, info.flowSpeed);
   const float bankRub     = (1.0 - smoothstep(0.10, 0.62, info.openWater)) * smoothstep(0.75, 2.0, info.flowSpeed) * 0.55;
   const float ribbonK     = smoothstep(1.05, 2.5, info.flowSpeed);
   const float rapidPow    = clamp(info.rapids * 0.95 + bankRub, 0.0, 1.0) * speedK;
-  if((hasFlowFoam < 0.5 || rapidPow + ribbonK <= 0.0) && hasSimFoam < 0.5)
+  if((hasFlowFoam < 0.5 || rapidPow + ribbonK <= 0.0) && hasSimFoam < 0.5 && solverFoam < 0.02)
     return;
 
   const float timeSec = float(scene.tickCount32 % 3600000u) * 0.001;
@@ -206,7 +213,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
                            smoothstep(0.32, 0.70, foamLace.r) * 0.48;
     // High-contrast eroded cellular lacy foam: bright frothy threads on crests, crystal-clear glossy water between streaks.
     const float crest    = smoothstep(0.38, 0.78, lace + rapidPow * 0.16);
-    foam = max(foam, clamp(rapidPow * crest * 0.78 + ribbons, 0.0, 0.78));
+    foam = max(foam, clamp(rapidPow * crest * 0.78 + ribbons, 0.0, 0.78) * (1.0 - info.solved));
     }
 
   // B. LOD 0 2.5D dynamic wake, plunge outflow & boulder bow-wave foam (advected by river_sim.comp).
@@ -217,6 +224,20 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
     const float bubbles  = smoothstep(0.30, 0.78, laceFine * 0.68 + laceMid * 0.50 + info.simFoam * 0.18);
     const float simF     = smoothstep(0.08, 0.86, info.simFoam) * bubbles * 0.76;
     foam = max(foam, simF);
+    }
+
+  // C. The solver's foam: froth in patches with a lace rim, the more of it the smaller the clear water between them. The
+  // textures have no mips, so the lace goes first with the distance, and far away only the share is left.
+  if(solverFoam >= 0.02) {
+    const vec2  round2  = vec2(1.0, 2.0); // the plumes of this texture are twice as long as wide
+    const float froth   = rfSampleDualFlow(waterfallFluidTex, worldPos.xz * round2, info.flowVelMs * round2, 1.0 / 520.0, timeSec * 0.82).g;
+    const float broad   = rfSampleDualFlow(waterfallFoamTex, worldPos.xz, info.flowVelMs, 1.0 / 310.0, timeSec * 0.88).r;
+    const float bubbles = froth * 0.60 + broad * 0.36 * (1.0 - 0.5 * smoothstep(2.0, 8.0, minLength)) +
+                          (foamLace.r - 0.25) * 0.26 * (1.0 - smoothstep(0.6, 2.5, minLength)) +
+                          (rfNoise2(worldPos.xz * (1.0 / 170.0)) - 0.5) * 0.30;
+    const float need    = mix(0.70, -0.15, pow(solverFoam, 0.75));
+    const float patches = smoothstep(need, need + 0.36, bubbles) * smoothstep(0.02, 0.20, solverFoam);
+    foam = max(foam, mix(patches, smoothstep(0.1, 1.0, solverFoam) * 0.8, smoothstep(5.0, 18.0, minLength)) * 0.86);
     }
 
   foam = clamp(foam * distFade, 0.0, 0.86);
@@ -231,7 +252,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   const vec3  albedo = mix(vec3(0.82, 0.88, 0.91), vec3(0.95, 0.97, 0.99), smoothstep(0.35, 0.85, foam));
   const vec3  foamLit = albedo * (sun + amb) * scene.exposure;
 
-  waterColor = mix(waterColor, foamLit, foam);
+  waterColor = mix(waterColor, foamLit, foamOver(foam, covered));
   reflMask  *= (1.0 - foam * 0.90);
   }
 

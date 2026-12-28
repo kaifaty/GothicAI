@@ -202,10 +202,19 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   const bool  hasRt    = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
   const auto& sp       = wview.waterShore().params();
   const auto& sc       = wview.waterfalls().sprayCapsule();
-  const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt,
+  const auto& solver   = wview.waterSolver();
+  auto        push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt,
                                            shoreOn, sp.originX, sp.originZ, sp.invExtent,
                                            sprayOn ? sc.bottom : nullptr,
                                            sprayOn ? sc.top    : nullptr);
+  if(solver.active()) {
+    push.flags   |= Wetness::FlagHasTrace;
+    push.trace[0] = solver.now();
+    }
+  else if(wet.noTrace.isEmpty()) {
+    const float never[2] = {};
+    wet.noTrace = Resources::device().ssbo(never, sizeof(never));
+    }
 
   cmd.setDebugMarker("WetSurfaces");
   cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
@@ -227,6 +236,7 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
     cmd.setBinding(12, wview.envField().texture(), Sampler::bilinear(ClampMode::ClampToEdge));
   else
     cmd.setBinding(12, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(13, solver.active() ? solver.trace() : wet.noTrace);
   if(hasRt) {
     cmd.setBinding(6, scene.rtScene.tlas);
     cmd.setPipeline(shaders.wetSurfaceRT);
