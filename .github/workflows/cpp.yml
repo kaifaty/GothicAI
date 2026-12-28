@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 160
+    timeout-minutes: 210
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -632,10 +632,18 @@ jobs:
           git restore --source="$base" --worktree -- Jivat
           cmake -S Jivat -B "$build"
           measure before
-          echo "Matching RPG objects: $(comm -12 <(sort "$RUNNER_TEMP/before.hashes") <(sort "$RUNNER_TEMP/after.hashes") | wc -l) / $(wc -l < "$RUNNER_TEMP/before.hashes")"
-          diff -U0 "$RUNNER_TEMP/before.hashes" "$RUNNER_TEMP/after.hashes" | head -40 || true
+          git restore --source=HEAD --staged --worktree -- Jivat
+          for sha in df6426837b410d140444b7fb0407e912fcaf3e78 48de87e8a7dd08327011e83992244ff219c09141 ec6cca059da5648e4e47c93498027557d0071cc6 9e6ef2a364d9d89ee612baa3c5ec68b32fe884df; do
+            git fetch --no-tags --depth=2 origin "$sha"
+            git diff "$sha^" "$sha" -- Jivat | git apply --3way
+          done
+          cmake --build "$build" --target Gothic2Notr gothic-taa-test gothic-water-material-test gothic-grass-test gothic-material-texture-test gothic-mesh-impostor-test
+          for test in taa water-material grass mesh-impostor; do
+            "$build/jivat/gothic-$test-test"
+          done
+          measure combined
           for i in {1..20}; do
-            for label in before after after before; do
+            for label in before after combined combined after before; do
               taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
               grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
               test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
