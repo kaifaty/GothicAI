@@ -495,7 +495,11 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   // query: a lower landing is allowed, a bottomless step is not. Test the
   // resolved endpoint too, since wall sliding can change the requested X/Z.
   const auto candidate = resolvedClipped ? initial : moved.position;
-  const bool preFall = !hasFloorBelow({candidate.x,std::max(initial.y,candidate.y),candidate.z});
+  const CollisionWorld::VirtualCharacter* floorSupport =
+      (!resolvedClipped && moved.grounded) ? obj->virtualCharacter.get() : nullptr;
+  const Tempest::Vec3 floorFrom(candidate.x,std::max(initial.y,candidate.y)+obj->groundOffset()+1.f,candidate.z);
+  const bool preFall = !owner->world->hasFloorBelowCachedWithSupport(
+      floorFrom,DynamicWorld::worldHeight,landscapeMask,obj->floorHitCache,floorSupport);
   const auto accepted = preFall ? initial : candidate;
   if(preFall) {
     result.collision.preFall = true;

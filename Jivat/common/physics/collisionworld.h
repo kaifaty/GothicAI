@@ -152,7 +152,6 @@ class CollisionWorld final {
         void*               pointer = nullptr;
         size_t              bodiesSlot = size_t(-1);
         size_t              movedLandscapeSlot = size_t(-1);
-        size_t              movedCharacterSlot = size_t(-1);
         JPH::BodyID         id;
         int                 categoryId = 0;
         JPH::Vec3           scale = JPH::Vec3::sOne();
@@ -224,9 +223,11 @@ class CollisionWorld final {
       private:
         struct Impl;
         VirtualCharacter(CollisionWorld& owner, float radius, float height, const Tempest::Vec3& feet);
+        bool staticSupportContact(JPH::BodyID& bodyId, JPH::SubShapeID& subShapeId, JPH::RVec3& position) const;
         std::unique_ptr<Impl> impl;
         void* userPointer = nullptr;
         friend class CollisionWorld;
+        friend struct VirtualCharacterContractAccess;
       };
 
     std::unique_ptr<VirtualCharacter> createVirtualCharacter(float radius, float height, const Tempest::Vec3& feet);
@@ -326,6 +327,7 @@ class CollisionWorld final {
                             std::span<float> out, PhysicsDemand::Site site=PhysicsDemand::Site::current()) const;
 
     struct FloorHitCache {
+      static constexpr uint8_t MaxFaceVerts = 8;
       Tempest::Vec3 from = {};
       float         maxDy = 0.f;
       JPH::BodyID   bodyId;
@@ -333,9 +335,18 @@ class CollisionWorld final {
       uint64_t      epoch = 0;
       double        bodyPos[3] = {};
       float         bodyRot[4] = {};
+      float         planeRef[3] = {};
+      float         planeNormal[3] = {};
+      float         edgeX[MaxFaceVerts] = {};
+      float         edgeZ[MaxFaceVerts] = {};
+      float         edgeNx[MaxFaceVerts] = {};
+      float         edgeNz[MaxFaceVerts] = {};
+      uint8_t       faceEdgeCount = 0;
       bool          valid = false;
       };
     bool hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const;
+    bool hasFloorBelowCachedWithSupport(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache,
+                                        const VirtualCharacter* support) const;
 
     // Accepted capsule contacts: support, outward normal, world point and support point velocity (cm/s).
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
@@ -510,6 +521,7 @@ class CollisionWorld final {
     friend class RagdollBraceContract;
     friend struct MeleeShadowContractAccess;
     friend struct CollisionBodyLazyContractAccess;
+    friend struct VirtualCharacterContractAccess;
     // A braced rig's touches (collisionworld_brace.cpp); null stops them. Main thread, outside Update.
     void trackBraceContacts(uint32_t group, RagdollBrace::Contacts* contacts);
     uint32_t registerRagdoll(Ragdoll& body);
