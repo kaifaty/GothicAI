@@ -10,7 +10,7 @@
 #include <exception>
 
 #include "frameprofile.h"
-#include "graphics/watermaterial.h"
+#include "graphics/watermaterialswitch.h"
 #include "physics/dynamicworld.h"
 #include "resources.h"
 #include "utils/workers.h"

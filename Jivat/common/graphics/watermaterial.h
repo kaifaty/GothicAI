@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 
 #include "watermaterialparams.h"
+#include "watermaterialswitch.h"
 
 // Water and waterfall material parameters (reports/engine/2026-12-waterfall-st-flip):
 // the `water` object in materials.json.
@@ -105,38 +105,6 @@ inline GpuParams packGpu(const Params& p, bool hasNormal, bool hasFlow, bool has
     g.vatFps     = p.vatFps;
     }
   return g;
-  }
-
-// Global Water V2 switch: JIVAT_WATER_V2=0|1 overrides [INTERNAL] waterV2 (default 1).
-struct SwitchState final {
-  bool setting  = true;
-  int  override = -1; // -1: none, 0: forced off, 1: forced on
-  };
-
-inline SwitchState& switchState() {
-  static SwitchState s;
-  return s;
-  }
-
-inline void syncSetting(bool on) {
-  switchState().setting = on;
-  }
-
-inline void setEnabled(bool on) {
-  switchState().override = on ? 1 : 0;
-  }
-
-inline void clearOverride() {
-  switchState().override = -1;
-  }
-
-inline bool enabled() {
-  const auto& s = switchState();
-  if(s.override>=0)
-    return s.override!=0;
-  if(const char* e = std::getenv("JIVAT_WATER_V2"))
-    return std::string_view(e)!="0";
-  return s.setting;
   }
 
 // Parse `water` JSON object from materials.json. Returns false on invalid type or out-of-range value.

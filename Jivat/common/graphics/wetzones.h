@@ -11,7 +11,7 @@
 #include <fstream>
 #include <vector>
 
-#include "watermaterial.h"
+#include "watermaterialswitch.h"
 
 // Smooth per-pixel rock & shoreline wetting zones around waterfalls and rapids
 // (worlds/<WORLD>/wet-zones.d/*.json -> SceneDesc::wetZone in mainGBuffer).
