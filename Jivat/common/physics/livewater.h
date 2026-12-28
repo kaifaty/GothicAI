@@ -10,11 +10,14 @@
 #include <span>
 #include <vector>
 
+class RiverState;
+class RiverStateLoad;
+
 // The solver's water (graphics/watersolver.h) as bodies and characters meet it, and what they do to it.
 //   - the WaterMap stays the base. Here is only how far the visible water stands from it and how fast it runs, for the
 //     blocks of 8x8 solver cells around those who ask. They come from the GPU a few frames late
-//   - the level never leaps: a new block starts from the map, a lost one returns to it, both at MaxRise. Without a
-//     solver (far away, no rendering) nothing arrives and the map is all there is
+//   - without a solver (far away, no rendering) the rivers run as RiverState has them, over the WaterMap
+//   - the level never leaps: a new block starts from there, a lost one returns to it at MaxRise
 //   - bodies and characters in the water go the other way: the water they displace and their velocity
 // Nothing here is saved. Between two calls of advance() everything but ask() is constant, so any thread may read.
 class LiveWater final {
@@ -64,6 +67,8 @@ class LiveWater final {
       bool covers(float levelCm) const { return levelCm>rest-SheetCm && levelCm<rest+SheetCm; }
       };
 
+    // How the rivers run where no solver tells, set while the world loads.
+    void setRivers(std::shared_ptr<const RiverStateLoad> state);
     // Asks for the water around the point from the next frames on. Any thread.
     void ask(float x, float z) const;
     std::optional<Sample> at(float x, float z) const;
@@ -107,7 +112,8 @@ class LiveWater final {
       uint64_t                     answeredAt = 0;
       bool                         lost = false;    // the target is the map
       bool                         settled = false; // the levels are where they go
-      Cells                        target = {};
+      Cells                        target = {}, calmly = {}; // calmly: without the solver, as RiverState has it
+      bool                         river = false;   // which knows this block
       std::array<float, BlockSize> offset = {}, calm = {};
       };
     struct Splash {
@@ -119,7 +125,10 @@ class LiveWater final {
     static Block  blockOf(float x, float z);
     const Held*   find(Block b) const;
     void          drop(size_t i);
+    void          takeRivers(Held& h) const;
 
+    std::shared_ptr<const RiverStateLoad>   rivers;
+    const RiverState*                       running = nullptr; // of rivers, once it is there
     std::vector<std::unique_ptr<Held>>      blocks;
     std::array<int32_t, size_t(Slots)*size_t(Slots)> slots = [] { std::array<int32_t, size_t(Slots)*size_t(Slots)> s; s.fill(-1); return s; }();
     // Who asked since the last advance(): the block's coordinates, with a bit set.

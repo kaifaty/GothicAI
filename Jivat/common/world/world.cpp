@@ -19,6 +19,7 @@
 #include "graphics/grass/grassfield.h"
 #include "graphics/landscapestart.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/riverstate.h"
 #include "graphics/watermap.h"
 #include "graphics/waterfallstream.h"
 #include "graphics/worldview.h"
@@ -236,11 +237,15 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
 
     const auto currents=WaterVelocityField::load(Resources::worldOverrideDir(wname));
     double probeWaterMs = 0;
+    std::shared_ptr<const RiverStateLoad> riverState;
     auto waterFut = std::async(probeLaunch, [&]() -> std::shared_ptr<const WaterMap> {
       Workers::setThreadName("Loading: water thread");
       const auto t = LoadProbe::now();
       try {
-        auto water = WaterMap::load(wname,chunks,worldMesh,GameHost::inst().ungroupedGround());
+        const auto key = WaterMap::gameCache(wname,GameHost::inst().ungroupedGround());
+        auto water = WaterMap::load(wname,chunks,worldMesh,key,GameHost::inst().ungroupedGround());
+        if(GameHost::inst().simulatesWater(wname))
+          riverState = std::make_shared<const RiverStateLoad>(water,key,Resources::isHeadless());
         probeWaterMs = LoadProbe::msSince(t);
         return water;
         }
@@ -298,8 +303,10 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
     const bool simulated=GameHost::inst().simulatesWater(wname);
     const auto live=simulated && water!=nullptr ? std::make_shared<LiveWater>() : nullptr;
+    if(live!=nullptr)
+      live->setRivers(riverState);
     if(wview)
-      wview->setWaterMap(water,simulated,live);
+      wview->setWaterMap(water,simulated,live,riverState);
     wdynamic->setWaterMap(std::move(water),live);
     }
     auto streams = std::make_shared<WaterfallStream>();
