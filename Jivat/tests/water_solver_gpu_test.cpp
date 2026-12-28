@@ -42,6 +42,8 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 namespace {
 
 size_t assertions = 0;
