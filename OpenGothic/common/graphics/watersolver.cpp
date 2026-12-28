@@ -91,7 +91,7 @@ void WaterSolver::allocate() {
     f.bodies = device.ssbo(BufferHeap::Upload,   Uninitialized, 2u * LiveWater::MaxBodies * sizeof(LiveWater::Body));
     f.reach  = device.ssbo(BufferHeap::Upload,   Uninitialized, MaxPushed * sizeof(LiveWater::Block));
     f.asked  = device.ssbo(BufferHeap::Upload,   Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Block));
-    f.cells  = device.ssbo(BufferHeap::Readback, Uninitialized, LiveWater::MaxBlocks * LiveWater::BlockSize * sizeof(LiveWater::Cell));
+    f.cells  = device.ssbo(BufferHeap::Readback, Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Cells));
     }
   listed     = false;
   stepId     = 16; // more than water_surface.glsl waits, so that zero is long ago
@@ -314,7 +314,7 @@ void WaterSolver::pushWater(Encoder<CommandBuffer>& cmd, const Shaders& shaders,
         for(int32_t x = int32_t(std::floor((b.x - b.radius) / block)); float(x) * block < b.x + b.radius + 0.25f; ++x)
           if(const LiveWater::Block at{x, z}; b.height > 0.f && inWindow(at) && std::find(reach.begin(), reach.end(), at) == reach.end())
             reach.push_back(at);
-  if(!reach.empty() && reach.size() <= MaxPushed) {
+  if(!reach.empty()) {
     auto& f = liveFrames[fId];
     const uint32_t now = uint32_t(bodies.size());
     f.reach.update(reach.data(), 0, reach.size() * sizeof(reach[0]));
@@ -349,10 +349,9 @@ void WaterSolver::readLive(uint8_t fId) {
   auto& f = liveFrames[fId];
   if(live == nullptr || f.blocks.empty())
     return;
-  std::vector<LiveWater::Cell> answer(f.blocks.size() * LiveWater::BlockSize);
+  answer.resize(f.blocks.size());
   Resources::device().readBytes(f.cells, answer.data(), answer.size() * sizeof(answer[0]));
-  live->answer(std::move(f.blocks), std::move(answer));
-  f.blocks.clear();
+  live->answer(f.blocks, answer);
   }
 
 void WaterSolver::askLive(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId) {

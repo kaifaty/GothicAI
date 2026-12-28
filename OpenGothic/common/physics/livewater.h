@@ -33,14 +33,14 @@ class LiveWater final {
       int32_t x = 0, z = 0;                           // of the world, in blocks
       bool operator==(const Block&) const = default;
       };
-    // What the GPU writes for a cell (water_live.comp).
-    struct Cell {
-      float offset = 0.f;                             // cm, of the visible water over the map's
-      float rest   = 2.f*NoWater;                     // cm, the map's water
-      float speedX = 0.f, speedZ = 0.f;               // m/s
+    static constexpr size_t  BlockSize  = size_t(BlockCells)*size_t(BlockCells);
+    // What the GPU writes for a block (water_live.comp), a plane after a plane so that the CPU takes many cells at once.
+    struct Cells {
+      std::array<float,BlockSize> offset;             // cm, of the visible water over the map's
+      std::array<float,BlockSize> rest;               // cm, the map's water
+      std::array<float,BlockSize> speedX, speedZ;     // m/s
       };
-    static_assert(sizeof(Cell)==16);
-    static constexpr size_t BlockSize = size_t(BlockCells)*size_t(BlockCells);
+    static_assert(sizeof(Cells)==16*BlockSize);
 
     // What the GPU takes of a body (water_bodies.comp): a round column of water it stands in for.
     struct Body {
@@ -85,7 +85,8 @@ class LiveWater final {
     // The renderer's side, never at the same time as advance().
     std::span<const Block> wanted()   const { return asked; }
     std::span<const Body>  displaced() const { return bodies; }
-    void answer(std::vector<Block>&& blocks, std::vector<Cell>&& cells);
+    // Leaves the emptied vectors of the last answer for the next one.
+    void answer(std::vector<Block>& blocks, std::vector<Cells>& cells);
 
     size_t blocksHeld() const { return blocks.size(); }
 
@@ -104,7 +105,7 @@ class LiveWater final {
       uint64_t                     answeredAt = 0;
       bool                         lost = false;    // the target is the map
       bool                         settled = false; // the levels are where they go
-      std::array<Cell, BlockSize>  target;
+      Cells                        target = {};
       std::array<float, BlockSize> offset = {}, calm = {};
       };
     struct Splash {
@@ -123,7 +124,7 @@ class LiveWater final {
     std::vector<Block>  asked, missing;
     std::vector<Body>   bodies;
     std::vector<Block>  answeredBlocks;
-    std::vector<Cell>   answeredCells;
+    std::vector<Cells>  answeredCells;
     std::vector<Splash> splashes;
     uint64_t            now   = 0;
     uint32_t            frame = 0;

@@ -146,7 +146,7 @@ class WaterSolver final {
     void allocate();
     void release();
 
-    static constexpr size_t MaxPushed = 1024; // blocks of cells the bodies of two frames may reach
+    static constexpr size_t MaxPushed = 2u*LiveWater::MaxBodies*4u*4u; // blocks the bodies of two frames reach, each 4 m wide at most
 
     std::shared_ptr<const WaterMap> map;
     std::shared_ptr<LiveWater>      live;
@@ -184,4 +184,5 @@ class WaterSolver final {
       std::vector<LiveWater::Block> blocks;        // on their way back in cells
       };
     LiveFrame                       liveFrames[ResourceTypes::MaxFramesInFlight];
+    std::vector<LiveWater::Cells>   answer;
   };

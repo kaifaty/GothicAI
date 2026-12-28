@@ -221,8 +221,12 @@ void testLiveWater() {
   const auto frame = [&](std::optional<float> offset, float speed = 0.f, float cameraX = -1234.f) {
     if(offset) {
       std::vector<LiveWater::Block> blocks(live.wanted().begin(), live.wanted().end());
-      std::vector<LiveWater::Cell>  cells(blocks.size()*LiveWater::BlockSize, LiveWater::Cell{*offset, 300.f, speed, 0.f});
-      live.answer(std::move(blocks), std::move(cells));
+      LiveWater::Cells cell = {};
+      cell.offset.fill(*offset);
+      cell.rest.fill(300.f);
+      cell.speedX.fill(speed);
+      std::vector<LiveWater::Cells> cells(blocks.size(), cell);
+      live.answer(blocks, cells);
       }
     time += 20;
     live.advance({cameraX, 0, z}, time, {});

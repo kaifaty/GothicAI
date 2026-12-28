@@ -1,5 +1,9 @@
 #include "livewater.h"
 
+#include <Jolt/Jolt.h>
+#include <Jolt/Math/Float4.h>
+#include <Jolt/Math/Vec4.h>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -17,6 +21,14 @@ uint64_t packed(LiveWater::Block b) {
 
 LiveWater::Block unpacked(uint64_t v) {
   return {int32_t(uint32_t(v >> 32u) << 1u) >> 1, int32_t(uint32_t(v))};
+  }
+
+using Plane = std::array<float, LiveWater::BlockSize>;
+JPH::Vec4 load(const Plane& p, size_t at) {
+  return JPH::Vec4::sLoadFloat4(reinterpret_cast<const JPH::Float4*>(p.data() + at));
+  }
+void store(Plane& p, size_t at, JPH::Vec4 v) {
+  v.StoreFloat4(reinterpret_cast<JPH::Float4*>(p.data() + at));
   }
 
 }
@@ -56,16 +68,16 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
     if(h == nullptr || w <= 0.f)
       continue;
     const size_t c = size_t(cz & (BlockCells - 1)) * size_t(BlockCells) + size_t(cx & (BlockCells - 1));
-    const auto&  t = h->target[c];
-    if(t.rest < NoWater)
+    const auto&  t = h->target;
+    if(t.rest[c] < NoWater)
       continue;
     sum      += w;
     out.calm += w * h->calm[c];
     out.wave += w * (h->offset[c] - h->calm[c]);
-    out.speed += Tempest::Vec3(t.speedX, 0.f, t.speedZ) * w;
+    out.speed += Tempest::Vec3(t.speedX[c], 0.f, t.speedZ[c]) * w;
     if(w > most) {
       most     = w;
-      out.rest = t.rest;
+      out.rest = t.rest[c];
       }
     }
   if(sum <= 0.f)
@@ -111,9 +123,10 @@ bool LiveWater::stirred(const Tempest::Vec3& posCm) const {
   return false;
   }
 
-void LiveWater::answer(std::vector<Block>&& at, std::vector<Cell>&& cells) {
-  answeredBlocks = std::move(at);
-  answeredCells  = std::move(cells);
+void LiveWater::answer(std::vector<Block>& at, std::vector<Cells>& cells) {
+  answeredBlocks.swap(at);
+  answeredCells.swap(cells);
+  at.clear();
   }
 
 void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::vector<Body>&& displacedNow) {
@@ -133,28 +146,31 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
   std::erase_if(splashes, [&](const Splash& s) { return s.time > now || now - s.time > SplashMs; });
 
   const float step = MaxRise * seconds, calm = 1.f - std::exp(-seconds / CalmSec);
-  for(size_t i = 0; i < answeredBlocks.size() && (i + 1u) * BlockSize <= answeredCells.size(); ++i) {
+  for(size_t i = 0; i < std::min(answeredBlocks.size(), answeredCells.size()); ++i) {
     const int32_t slot = slots[slotOf(answeredBlocks[i])];
     if(slot < 0 || !(blocks[size_t(slot)]->at == answeredBlocks[i]))
       continue; // forgotten since
     auto& h = *blocks[size_t(slot)];
     h.answeredAt = now;
-    uint32_t    moving = h.settled ? 0u : 1u;
-    const Cell* cells = answeredCells.data() + i * BlockSize;
-    for(size_t c = 0; c < BlockSize; ++c) {
-      const Cell& cell = cells[c];
+    const Cells& cells = answeredCells[i];
+    auto&        to    = h.target;
+    JPH::UVec4   moving = JPH::UVec4::sZero(); // cells not where they go
+    for(size_t c = 0; c < BlockSize; c += 4) {
       // No water of the solver, or not a number: a level on its way back keeps the rest it belongs to.
-      const bool wet = cell.rest >= NoWater && std::isfinite(cell.offset + cell.speedX + cell.speedZ) && std::isfinite(cell.rest);
-      h.target[c].offset = wet ? cell.offset : 0.f;
-      h.target[c].speedX = wet ? cell.speedX : 0.f;
-      h.target[c].speedZ = wet ? cell.speedZ : 0.f;
-      h.target[c].rest   = wet ? cell.rest   : h.target[c].rest;
-      moving |= std::abs(h.target[c].offset - h.offset[c]) >= Settled ? 1u : 0u;
+      const auto rest = load(cells.rest, c), offset = load(cells.offset, c), speedX = load(cells.speedX, c), speedZ = load(cells.speedZ, c);
+      const auto sum  = offset + speedX + speedZ + rest;
+      const auto wet  = JPH::UVec4::sAnd(JPH::Vec4::sGreaterOrEqual(rest, JPH::Vec4::sReplicate(NoWater)),
+                                         JPH::Vec4::sEquals(sum - sum, JPH::Vec4::sZero()));
+      const auto level = JPH::Vec4::sSelect(JPH::Vec4::sZero(), offset, wet);
+      store(to.offset, c, level);
+      store(to.speedX, c, JPH::Vec4::sSelect(JPH::Vec4::sZero(), speedX, wet));
+      store(to.speedZ, c, JPH::Vec4::sSelect(JPH::Vec4::sZero(), speedZ, wet));
+      store(to.rest,   c, JPH::Vec4::sSelect(load(to.rest, c), rest, wet));
+      moving = JPH::UVec4::sOr(moving, JPH::Vec4::sGreaterOrEqual((level - load(h.offset, c)).Abs(), JPH::Vec4::sReplicate(Settled)));
       }
-    h.settled = moving == 0u;
+    h.settled = h.settled && !moving.TestAnyTrue();
     }
   answeredBlocks.clear();
-  answeredCells.clear();
 
   // Everyone's block and those around it, so that the water ahead is there in time. What is held already is only marked.
   const auto far = [&](const Block& b) {
@@ -181,8 +197,7 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
 
   for(auto& h : blocks) {
     if(now - h->answeredAt > LostAfterMs && !h->lost) {
-      for(auto& c : h->target)
-        c.offset = c.speedX = c.speedZ = 0.f;
+      h->target.offset = h->target.speedX = h->target.speedZ = {};
       h->lost    = true;
       h->settled = false;
       }
@@ -190,14 +205,16 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
       h->lost = false;
     if(h->settled)
       continue;
-    uint32_t moving = 0u;
-    for(size_t c = 0; c < BlockSize; ++c) {
-      const float move = std::min(std::max(h->target[c].offset - h->offset[c], -step), step);
-      h->offset[c] += move;
-      h->calm[c]   += (h->offset[c] - h->calm[c]) * calm;
-      moving |= std::abs(h->target[c].offset - h->offset[c]) + std::abs(h->offset[c] - h->calm[c]) >= Settled ? 1u : 0u;
+    JPH::UVec4 moving = JPH::UVec4::sZero();
+    for(size_t c = 0; c < BlockSize; c += 4) {
+      const auto to     = load(h->target.offset, c), was = load(h->offset, c), level = load(h->calm, c);
+      const auto offset = was + JPH::Vec4::sMax(JPH::Vec4::sMin(to - was, JPH::Vec4::sReplicate(step)), JPH::Vec4::sReplicate(-step));
+      const auto still  = level + (offset - level) * calm;
+      store(h->offset, c, offset);
+      store(h->calm,   c, still);
+      moving = JPH::UVec4::sOr(moving, JPH::Vec4::sGreaterOrEqual((to - offset).Abs() + (offset - still).Abs(), JPH::Vec4::sReplicate(Settled)));
       }
-    h->settled = moving == 0u;
+    h->settled = !moving.TestAnyTrue();
     }
 
   for(const auto& b : missing) {
@@ -208,6 +225,7 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
       continue; // until an old one is forgotten
     auto h = std::make_unique<Held>();
     h->at         = b;
+    h->target.rest.fill(2.f * NoWater);
     h->askedOn    = frame;
     h->answeredAt = now;
     if(i >= 0) {

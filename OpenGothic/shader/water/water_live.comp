@@ -12,7 +12,7 @@ layout(binding = 0) uniform sampler2D surfaceMap;
 layout(binding = 1) uniform sampler2D surfaceFlowMap;
 layout(binding = 2) uniform sampler2D bedMap;
 layout(binding = 3, std430) readonly  buffer Blocks { ivec2 blocks[]; };
-layout(binding = 4, std430) writeonly buffer Cells  { vec4  cells[]; }; // LiveWater::Cell
+layout(binding = 4, std430) writeonly buffer Cells  { float cells[]; }; // LiveWater::Cells
 
 void main() {
   const ivec2 a = (blocks[gl_WorkGroupID.x]*8 + ivec2(gl_LocalInvocationID.xy)) & (SurfaceGrid-1);
@@ -24,5 +24,6 @@ void main() {
     cell.x = s.x>SurfaceWaterY ? s.x-s.y : min(texelFetch(bedMap, a, 0).r*100.0 - s.y, 0.0);
     cell.zw = texelFetch(surfaceFlowMap, a, 0).zw;
     }
-  cells[gl_WorkGroupID.x*64u + gl_LocalInvocationIndex] = cell;
+  for(uint i=0; i<4; ++i)
+    cells[(gl_WorkGroupID.x*4u + i)*64u + gl_LocalInvocationIndex] = cell[i];
   }
