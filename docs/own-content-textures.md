@@ -121,6 +121,12 @@ Check `gothic-material-texture-test --projected-height` for material
 selection, `gothic-cluster-lod-test` for handoff, `gothic-grass-test` for
 ground cover and `gothic-skin-normal-test` for skinned normals.
 
+For a projected rock with a grass strip, visibility resolve checks the
+repeated mesh V against both outer limits before evaluating edge noise.
+The limits include the shader's minimum transition width even on a hard
+edge. Only pixels inside the resulting noisy band need both grass planes.
+Ordinary biplanar rock still uses its two planes outside the band.
+
 #### Active planes in visibility resolve
 
 Resolve builds a three-bit mask from positive weights **after** the fade.

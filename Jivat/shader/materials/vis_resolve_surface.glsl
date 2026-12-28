@@ -14,7 +14,7 @@ VisShInp shInp;
 #include "materials/material_projection.glsl"
 #include "materials/parallax.glsl"
 
-void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, vec3 dpdy) {
+void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, vec3 dpdy, bool fringeOnly) {
   p.on      = false;
   p.fringe  = false;
   p.fOrmSet = false;
@@ -23,6 +23,12 @@ void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, 
   p.on      = (bucket[bucketId].flags & BK_PROJECTION) != 0u;
   if(!p.on)
     return;
+  // Only the grass overlay needs biplanar coordinates on projected relief.
+  const float edge = projectionFringeDistance();
+  if(fringeOnly && edge>=1.0) {
+    p.on = false;
+    return;
+    }
   const vec3 n = normalize(rawNormal);
   vec3 face = cross(dpdx, dpdy);
   face = dot(face, face) > 1e-20 ? normalize(face) : n;
@@ -49,7 +55,7 @@ void visProjectionPlanes(out Projection p, vec3 pos, vec3 rawNormal, vec3 dpdx, 
   const float frame = dot(n, cross(dpdx, dpdy)) < 0.0 ? -1.0 : 1.0;
   projectionPlane(p.uv0, p.dx0, p.dy0, p.t0, p.b0, major,  select, n, pos, dpdx, dpdy, k, frame);
   projectionPlane(p.uv1, p.dx1, p.dy1, p.t1, p.b1, median, select, n, pos, dpdx, dpdy, k, frame);
-  projectionFringe(p);
+  projectionFringe(p, edge);
   }
 
 struct AntitileCell {

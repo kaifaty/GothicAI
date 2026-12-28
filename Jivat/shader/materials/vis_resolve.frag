@@ -756,11 +756,11 @@ void main() {
       // must stay on the undisplaced surface throughout the distance fade.
       if((bFlags & BK_FRINGE) != 0u) {
         shInp.pos = basePositions * weights;
-        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy);
+        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy, true);
         }
       } else
 #endif
-      visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
+      visProjectionPlanes(proj, pos, normal, dpdx, dpdy, false);
     }
   float pomHeight = 1.0;
   if(!skipPaint && (scene.viewFlags2 & VF2_PARALLAX) != 0u &&
