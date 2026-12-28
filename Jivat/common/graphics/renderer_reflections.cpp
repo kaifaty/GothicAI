@@ -403,7 +403,7 @@ void Renderer::drawUnderwater(Encoder<CommandBuffer>& cmd, const WorldView& wvie
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, zbuffer);
   cmd.setBinding(2, wview.sceneGlobals().waterOptics);
-  cmd.setBinding(3, wview.sky().irradianceLut);
+  cmd.setBinding(3, sky.irradianceLut);
 
   cmd.setPipeline(shaders.underwaterT);
   cmd.draw(nullptr, 0, 3);
