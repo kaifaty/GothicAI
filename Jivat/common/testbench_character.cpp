@@ -1829,6 +1829,22 @@ bool characterCommand(Character& state,const CharacterContext& context,const std
     }
   else if(c=="character" && a.size()==3 && a[1]=="prop") prepareCharacterProp(state,context,w,pl,a[2]);
   else if(c=="character" && a.size()==2 && a[1]=="prop-checkpoint") characterPropCheckpoint(state,w,pl);
+  else if(c=="character" && a.size()==6 && a[1]=="prop-push") {
+    // character prop-push <x> <y> <z> <cm/s>: the prop of the stand gets that speed at once
+    const Vec3  direction(num(a,2,0),num(a,3,0),num(a,4,0));
+    const float speed=num(a,5,0)*0.01f;
+    size_t      pushed=0;
+    if(direction.length()>0.f)
+      for(const auto& body:w.physic()->movableVobSnapshot())if(body.id==state.characterPropId) {
+        auto center=(body.localBounds[0]+body.localBounds[1])*.5f;body.transform.project(center);
+        pushed=w.physic()->applyMovableVobImpulse(center,140.f,[&](const Vec3&,float mass) {
+          return std::abs(mass-body.mass)<.001f ? Vec3::normalize(direction)*(speed*mass) : Vec3();
+          },nullptr,&center);
+        break;
+        }
+    event("character_prop_push","\"id\":"+std::to_string(state.characterPropId)+",\"affected\":"+std::to_string(pushed));
+    if(pushed==0)arenaAbort("character prop push found no prop");
+    }
   else if(c=="character" && a.size()==2 && a[1]=="cleanup") {
     if(state.characterItem)w.removeItem(*state.characterItem);
     state.characterItem=nullptr;state.characterProp.reset();state.characterPropId=0;state.characterPropRole.clear();

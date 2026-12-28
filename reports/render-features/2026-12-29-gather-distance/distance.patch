@@ -1,0 +1,93 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 41ef87672..aa2e253a5 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1085,6 +1085,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     cmd.setBinding(19,lightsTree.tree);
+     cmd.setBinding(20,usesSsboInit(gi.incident,count ? count*16*16 : 16));
+     usesSsboInit(gi.taps,count ? count*3*16 : 16);
++    cmd.setBinding(21,gi.probesGBuffRayT,Sampler::nearest());
++    cmd.setBinding(22,usesSsboInit(gi.distanceSplit,count ? count*16*16 : 16));
++    const auto phase = std::getenv("JIVAT_SHOT_TURN");
++    const uint32_t turn = phase ? uint32_t(std::atoi(phase)) : 0u;
++    cmd.setPushData(turn);
+     cmd.setPipeline(shaders.probeScreen);
+     cmd.dispatchThreads(taa.shot ? zbuffer.size() : grid);
+     if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
+@@ -1652,6 +1657,8 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+     dump(gi.audit,"audit");
+     dump(gi.taps,"taps");
+     dump(gi.incident,"incident");
++    dump(gi.distanceSplit,"split");
++    Log::i("shot turn ",std::getenv("JIVAT_SHOT_TURN") ? std::getenv("JIVAT_SHOT_TURN") : "0");
+       }
+     }
+   if(landscapeCoverage!=nullptr) {
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index 87ffe0d47..f9a6bf83e 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -642,7 +642,7 @@ class Renderer final {
+       Tempest::StorageBuffer    stats[ResourceTypes::MaxFramesInFlight];
+       bool                      statsWritten[ResourceTypes::MaxFramesInFlight] = {};
+       Tempest::StorageImage     screenGather;
+-      Tempest::StorageBuffer    audit, taps, incident;
++      Tempest::StorageBuffer    audit, taps, incident, distanceSplit;
+       Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+       Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+       Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+diff --git a/Jivat/shader/lighting/rt/probe_screen.comp b/Jivat/shader/lighting/rt/probe_screen.comp
+index 3785323f4..cc5517819 100644
+--- a/Jivat/shader/lighting/rt/probe_screen.comp
++++ b/Jivat/shader/lighting/rt/probe_screen.comp
+@@ -34,6 +34,9 @@ layout(binding=17,r32ui) readonly uniform uimage2D samplesRGB;
+ layout(binding=18) uniform sampler2D skyLUT;
+ layout(binding=19,std430) readonly buffer BVH { PTreeNode node[]; } bvhData;
+ layout(binding=20,std430) buffer Incident { vec4 data[]; } incident;
++layout(binding=21) uniform sampler2D samplesT;
++layout(binding=22,std430) buffer Split { vec4 data[]; } distanceSplit;
++layout(push_constant) uniform Phase { uint turn; };
+ layout(primitive_culling);
+
+ // PT continuation starting at the first indirect bounce.
+@@ -327,8 +330,8 @@ Probe readProbe(const ivec3 gridPos, const vec3 wpos, out uint id, inout bool er
+   }
+
+ void sectors(int base,vec3 p,vec3 n,vec3 dirs[8]) {
+-  vec4 sums[8];
+-  for(int k=0;k<8;++k) sums[k]=vec4(0);
++  vec4 sums[8], fromProbe[8], fromSurface[8];
++  for(int k=0;k<8;++k) sums[k]=fromProbe[k]=fromSurface[k]=vec4(0);
+   probeQuery q;
+   probeQueryInitialize(q,p+n*probeCageBias,probeGridLod(p,scene.camPos,scene.probeLodScale));
+   bool err=false;
+@@ -354,10 +357,18 @@ void sectors(int base,vec3 p,vec3 n,vec3 dirs[8]) {
+         float a=dot(v,dirs[k]);
+         if(a>best) { best=a; bin=k; }
+         }
+-      sums[bin]+=vec4(unpackRGB9E5(val),1.)*(w*x);
++      vec4 term=vec4(unpackRGB9E5(val),1.)*(w*x);
++      sums[bin]+=term;
++      float t=texelFetch(samplesT,gbufferCoord(id,i),0).r*probeRayDistance;
++      if(t<=45.) fromProbe[bin]+=term;
++      if(length((pr.pos-p)+v*t-n*.5)<=45.) fromSurface[bin]+=term;
+       }
+     }
+-  for(int k=0;k<8;++k) audit.data[base+16+k]=sums[k];
++  for(int k=0;k<8;++k) {
++    audit.data[base+16+k]=sums[k];
++    distanceSplit.data[(base/24)*16+k]=fromProbe[k];
++    distanceSplit.data[(base/24)*16+8+k]=fromSurface[k];
++    }
+   }
+
+ vec4 traceLocal(vec3 origin,vec3 dir,ivec2 size,out vec4 info) {
+@@ -412,7 +423,7 @@ void main() {
+     vec3 dirs[8];
+     for(int i=0;i<8;++i) {
+       float r2=(float(i)+.5)/8.;
+-      float angle=float(i)*2.39996323;
++      float angle=float(i)*2.39996323+float(turn)*1.570796327;
+       vec3 dir=n*sqrt(1.-r2)+sqrt(r2)*(cos(angle)*t+sin(angle)*b);
+       dirs[i]=dir;
+       vec4 info;

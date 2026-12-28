@@ -1,0 +1,297 @@
+# A climb that is broken off after the hands have the ledge (#2400). The jump is pressed again on the way down, and
+# after every break the same climb is made once more from the ground. The climbs at rest are in traversal-smoke.bench.
+# 1) Coragon's table is pushed from under the hero -> lets go and lands on the feet
+# 2) A blow in the middle of the climb onto the table -> a fall as a ragdoll, then gets up
+# 3) Somebody stands where a vault over the fence of Lobart's farm would end -> lets go and comes down on the rail or beside it
+# 4) Somebody stands on the roof of the harbour shack -> stays on its edge in front of them
+# @timeout 420
+seed 73302
+cheat god
+set time 12 0
+release all
+overlay off
+ragdoll on
+living on
+walkmode run
+
+label table-pushed
+release all
+character prop table
+clear 800
+goto pos 8470 128 1280
+wait 500
+face 90
+walkmode run
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 500
+rec table-pushed
+tap jump
+wait 200
+character prop-push 0 0 1 400
+shot table-pushed-01
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-02
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-03
+pos
+wait 40
+pos
+wait 40
+tap jump
+shot table-pushed-04
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-05
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-06
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-07
+pos
+wait 40
+pos
+wait 40
+shot table-pushed-08
+pos
+wait 40
+pos
+wait 40
+wait 1200
+pos
+stop
+character cleanup
+# the same climb once more from the ground
+character prop table
+goto pos 8470 128 1280
+wait 500
+face 90
+wait 300
+rec table-pushed-again
+tap jump
+wait 1500
+pos
+stop
+character cleanup
+
+label table-blow
+release all
+character prop table
+clear 800
+goto pos 8470 128 1280
+wait 500
+face 90
+walkmode run
+watch player
+cam at 8770 260 1280 8470 215 1360
+wait 500
+rec table-blow
+tap jump
+wait 200
+strike player nearest
+shot table-blow-01
+pos
+wait 40
+pos
+wait 40
+shot table-blow-02
+pos
+wait 40
+pos
+wait 40
+shot table-blow-03
+pos
+wait 40
+pos
+wait 40
+tap jump
+shot table-blow-04
+pos
+wait 40
+pos
+wait 40
+shot table-blow-05
+pos
+wait 40
+pos
+wait 40
+shot table-blow-06
+pos
+wait 40
+pos
+wait 40
+shot table-blow-07
+pos
+wait 40
+pos
+wait 40
+shot table-blow-08
+pos
+wait 40
+pos
+wait 40
+wait 4500
+pos
+stop
+character cleanup
+# the same climb once more from the ground, after the hero has got up
+wait 3000
+character prop table
+goto pos 8470 128 1280
+wait 500
+face 90
+wait 300
+pos
+rec table-blow-again
+tap jump
+wait 1500
+pos
+stop
+character cleanup
+
+label fence-guest
+release all
+destruction2 farm NEWWORLD.ZEN/base_gothic/19355
+clear 3000
+tap weapon
+wait 900
+walkmode run
+hold back 400
+wait 600
+watch player
+cam follow 340 160 220
+wait 400
+rec fence-guest
+hold forward 760
+wait 460
+hold jump 250
+wait 180
+put-at nearest 12436 1617 -17131
+shot fence-guest-01
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-02
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-03
+pos
+wait 40
+pos
+wait 40
+tap jump
+shot fence-guest-04
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-05
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-06
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-07
+pos
+wait 40
+pos
+wait 40
+shot fence-guest-08
+pos
+wait 40
+pos
+wait 40
+wait 1200
+pos
+stop
+
+label roof-guest
+release all
+clear 3000
+goto pos 3320 -100 -4020
+wait 500
+face 76
+walkmode run
+watch player
+cam follow 320 120 250
+wait 500
+rec roof-guest
+hold forward 850
+wait 550
+hold jump 250
+wait 300
+put-at nearest 3388 187 -3722
+shot roof-guest-01
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-02
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-03
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-04
+pos
+wait 40
+pos
+wait 40
+tap jump
+shot roof-guest-05
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-06
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-07
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-08
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-09
+pos
+wait 40
+pos
+wait 40
+shot roof-guest-10
+pos
+wait 40
+pos
+wait 40
+wait 1500
+pos
+stop
