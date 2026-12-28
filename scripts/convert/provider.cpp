@@ -78,15 +78,10 @@ Package validate(const fs::path& root, std::string_view game, bool imported) {
               "invalid Gothic II package payloads");
       return {{},true};
       }
-  if(imported || !game.empty() || paths.count("report.json")) {
+  // The SDK reserves no report filename for unprofiled author packages.
+  if(imported || !game.empty()) {
     require(paths.count("report.json")!=0,"missing package report resource");
-    const auto report=read(root/"report.json");
-    if(game.empty()) {
-      const auto doc=json(report);
-      require(field(doc,"game","gothic1") || field(doc,"game","gothic3"),"unknown package game");
-      game=field(doc,"game","gothic1") ? "gothic1" : "gothic3";
-      }
-    checkReport(report,game,"package");
+    checkReport(read(root/"report.json"),game,"package");
     }
   return {BaseImport::sha256(bytes),false};
   }

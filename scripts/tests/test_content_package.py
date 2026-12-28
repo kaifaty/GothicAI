@@ -137,7 +137,11 @@ def check_providers(binary, root):
     third = root / "Trelis"
     third.mkdir()
     (third / "Gothic3.exe").touch()
-    assert resolve(CONTENT / "example") == (CONTENT / "example").resolve()
+    author = shutil.copytree(CONTENT / "example", root / "Author")
+    (author / "card.txt").rename(author / "report.json")
+    manifest = author / "manifest.json"
+    manifest.write_text(manifest.read_text().replace("card.txt", "report.json"))
+    assert resolve(author) == author
     resolve(first, error="gothic1-import")
 
     for game in ("gothic1", "gothic3"):

@@ -1759,32 +1759,19 @@ int main(int argc, char** argv) {
       const bool pinned=args[0]=="resolve-videos" ? videoFingerprint!=nullptr :
                         (explicitBase && *explicitBase) || (fingerprint && *fingerprint);
       if(args.size()==4 && args[3].empty()) throw std::runtime_error("empty game");
-      if(auto package=Provider::package(installation,args.size()==4 ? args[3] : "",args[0],pinned)) {
-        BaseStore::Selection native;
-        BaseStore::Selection videos;
-        if(package->combined && args[0]=="resolve") {
-          const auto identity=BaseStore::nativeCatalogIdentity(package->path,NativeBaseCatalog::catalogVersion);
-          native=BaseStore::resolve(installation,{},progress,[&](const auto& temporary) {
-            prepareProgramProjection(package->path,temporary,ProgramProjection::NativeCatalogs,true);
-            },{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion},&identity);
-          if(native.publication.valid()) native.publication.get();
-          ContentPrepare::prepareResolved(native.path);
-          }
-        if(package->combined && args[0]!="resolve-base" && (!videoFingerprint || *videoFingerprint)) {
-          const auto source=installation/"videos";
-          videos=BaseStore::resolveVideos(installation,package->path,progress,{},[&](const auto& temporary) {
-            fs::copy_file(source/"videos.json",temporary/"videos.json");
-            for(const auto& entry:VideoData::readIndex(source))
-              fs::copy_file(source/entry.file,temporary/entry.file);
-            });
-          if(videos.publication.valid()) videos.publication.get();
-          }
-        selected=args[0]=="resolve-videos" ? videos.path : native.path.empty() ? package->path : native.path;
-        output << FileUtil::pathToUtf8(selected) << std::endl;
+      const auto package=Provider::package(installation,args.size()==4 ? args[3] : "",args[0],pinned);
+      if(package && (!package->combined || args[0]=="resolve-base")) {
+        output << FileUtil::pathToUtf8(package->path) << std::endl;
         return 0;
         }
       BaseStore::Selection base;
-      if(args[0]!="resolve-videos") {
+      if(package && args[0]=="resolve") {
+        const auto identity=BaseStore::nativeCatalogIdentity(package->path,NativeBaseCatalog::catalogVersion);
+        base=BaseStore::resolve(installation,{},progress,[&](const auto& temporary) {
+          prepareProgramProjection(package->path,temporary,ProgramProjection::NativeCatalogs,true);
+          },{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion},&identity);
+        }
+      else if(args[0]!="resolve-videos") {
         BaseImport::Files archives;
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
           for(const auto& archive:BaseImport::runtimeArchives(installation))
@@ -1793,6 +1780,8 @@ int main(int argc, char** argv) {
           base=resolveNativeBase(installation,archives,progress,explicitBase && *explicitBase);
         else
           base=resolveCombined(installation,archives,progress);
+        }
+      if(args[0]!="resolve-videos") {
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
         if(args[0]=="resolve") ContentPrepare::prepareResolved(selected);
@@ -1802,9 +1791,20 @@ int main(int argc, char** argv) {
         std::cerr << "video base: disabled by JIVAT_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
-          auto videos=BaseStore::resolveVideos(installation,{},progress,{},
-            [&](const auto& out) { Provider::gothic2("videos",installation,out); },
-            [&] { return VideoData::identify(installation); });
+          BaseStore::Selection videos;
+          if(package) {
+            const auto source=installation/"videos";
+            videos=BaseStore::resolveVideos(installation,package->path,progress,{},[&](const auto& temporary) {
+              fs::copy_file(source/"videos.json",temporary/"videos.json");
+              for(const auto& entry:VideoData::readIndex(source))
+                fs::copy_file(source/entry.file,temporary/entry.file);
+              });
+            }
+          else {
+            videos=BaseStore::resolveVideos(installation,{},progress,{},
+              [&](const auto& out) { Provider::gothic2("videos",installation,out); },
+              [&] { return VideoData::identify(installation); });
+            }
           if(videos.publication.valid()) videos.publication.get();
           if(args[0]=="resolve-videos") selected=videos.path;
           else if(VideoData::readIndex(videos.path).empty())
