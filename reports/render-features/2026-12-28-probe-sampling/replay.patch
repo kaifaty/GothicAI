@@ -1,0 +1,472 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 475486206..a4cec5cb0 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1,5 +1,6 @@
+ #include "renderer.h"
+ #include "resources.h"
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1050,6 +1051,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
++  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+   drawSky(cmd, wview);
+@@ -1563,6 +1569,8 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1571,6 +1579,27 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    auto dump = [&](auto& buf,const char* name) {
++      std::vector<char> bytes(buf.byteSize());
++      if(bytes.size()<=16) return;
++      device.readBytes(buf,bytes.data(),bytes.size());
++      std::ofstream dst(std::string(name)+std::to_string(id+1)+".bin",std::ios::binary);
++      dst.write(bytes.data(),bytes.size());
++      Log::i("audit: ",name," ",bytes.size());
++      };
++    dump(gi.audit,"audit");
++    dump(gi.taps,"taps");
++    dump(pt.accum,"accum");
++    dump(pt.results,"results");
++    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
++    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
++    const auto file = std::string("linear-")+std::to_string(++id)+".rgba16f";
++    std::ofstream out(file,std::ios::binary);
++    out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++    Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index 72343bcea..2be8fe1ff 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -448,6 +448,7 @@ class Renderer final {
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+@@ -622,6 +623,8 @@ class Renderer final {
+       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
+       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
+       Tempest::StorageBuffer    probes;
++      Tempest::StorageBuffer    audit, taps;
++      Tempest::StorageImage     pointLit, originLit;
+       Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
+       Tempest::StorageImage     probesGBuffDiff;
+       Tempest::StorageImage     probesGBuffNorm;
+@@ -677,6 +680,7 @@ class Renderer final {
+     struct {
+       Tempest::Attachment       frame;
+       uint32_t                  numFrames = 0;
++      Tempest::StorageBuffer inputs, results, accum;
+       Tempest::Matrix4x4        mvpLast;
+       } pt;
+
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index bf87b6ab3..f7ac0a095 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -5,6 +5,7 @@
+
+ #include <Tempest/Log>
+ #include <cmath>
++#include <fstream>
+ #include <cstdlib>
+ #include <string_view>
+
+@@ -101,7 +102,7 @@ void Renderer::prepareLightsBvh(Tempest::Encoder<Tempest::CommandBuffer>& cmd, W
+   // the stochastic tree of the path tracer; the bounding boxes of the lamps' ranges for the surfels and the probes of
+   // -gi 1 (all lamps at a hit, probe_lighting.comp)
+   const bool ltree = settings.pathTraceEnabled;
+-  const bool lbvh  = (settings.giMethod==GiMethod::IrrC || settings.giMethod==GiMethod::Probes);
++  const bool lbvh  = ltree || (settings.giMethod==GiMethod::IrrC || settings.giMethod==GiMethod::Probes);
+
+   cmd.setDebugMarker("LightsTree");
+   cmd.setFramebuffer({});
+@@ -669,6 +670,8 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+   cmd.setBinding(14,probes);
+   cmd.setBinding(15,lightsTree.bvh);
+   cmd.setBinding(16,probesRadiance);
++  cmd.setBinding(22, usesImage2d(gi.pointLit,TextureFormat::R32U,4096,4096));
++  cmd.setBinding(23, usesImage2d(gi.originLit,TextureFormat::R32U,4096,4096));
+   cmd.setBinding(17,newList);
+   cmd.setBinding(18,voteTable);
+   cmd.setBinding(19,requests);
+@@ -773,6 +776,12 @@ void Renderer::prepareGiAmbientHalf(Encoder<CommandBuffer>& cmd, const WorldView
+   cmd.setBinding(7, halfDiffSky);
+   cmd.setBinding(8, halfDepth);
+   cmd.setBinding(9, halfNormal);
++  cmd.setBinding(12, usesSsboInit(gi.audit, taa.shot ? 248*540*26*16 : 16));
++  cmd.setBinding(13, gi.probesRadiance);
++  cmd.setBinding(14, gi.probesGBuffDiff, Sampler::nearest());
++  cmd.setBinding(15, gi.pointLit);
++  cmd.setBinding(16, gi.originLit);
++  usesSsboInit(gi.taps, taa.shot ? 480*1080*4*16 : 16);
+   if(useOrm) {
+     cmd.setBinding(10, activeGbufOrm(),  Sampler::nearest());
+     cmd.setBinding(11, gi.halfFolCrown);
+@@ -849,6 +858,22 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
+   cmd.setBinding(9, scene.rtScene.vbo);
+   cmd.setBinding(10,scene.rtScene.ibo);
+   cmd.setBinding(11,scene.rtScene.rtDesc);
++  if(taa.shot) {
++    static unsigned shotIndex=0;
++    const auto name=std::string("receivers")+std::to_string(++shotIndex)+".bin";
++    std::ifstream src(name,std::ios::binary);
++    std::vector<float> fields(512*10*8);
++    if(!src.read(reinterpret_cast<char*>(fields.data()),fields.size()*sizeof(float)))
++      throw std::runtime_error("Missing replay inputs");
++    Resources::recycle(std::move(pt.inputs));
++    pt.inputs=Resources::device().ssbo(fields.data(),fields.size()*sizeof(float));
++    } else {
++    usesSsboInit(pt.inputs,16);
++    }
++  cmd.setBinding(12,lightsTree.bvh);
++  cmd.setBinding(13,pt.inputs);
++  cmd.setBinding(14,usesSsboInit(pt.results,taa.shot ? 512*10*6*32*6*16 : 16));
++  cmd.setBinding(15,usesSsboInit(pt.accum,480*1080*16));
+
+   cmd.setPipeline(shaders.rtPathtrace);
+   cmd.draw(nullptr, 0, 3);
+@@ -988,6 +1013,7 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
++      cmd.setBinding(15, gi.taps);
+       cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+       if(useOrm) {
+diff --git a/Jivat/shader/lighting/pt/pathtrace.frag b/Jivat/shader/lighting/pt/pathtrace.frag
+index 131bace19..801e1687c 100644
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
+@@ -223,7 +223,7 @@ vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
+
+ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+   // Bound work even for paths trapped between nearly lossless surfaces.
+-  const int numBounces = 129;
++  const int numBounces = 2;
+
+   Random rngState   = srand(uvec2(gl_FragCoord.xy), scene.tickCount32);
+   vec3   thruput    = vec3(1);
+@@ -294,7 +294,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+     direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+ #endif
+
+-    //if(bounce==0)
++    if(bounce>0)
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
+@@ -303,6 +303,112 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+
+   return vec4(color, depth);
+   }
++layout(binding=12,std430) readonly buffer Boxes { BVHNode node[]; } boxes;
++layout(binding=13,std430) readonly buffer Inputs { vec4 value[]; } records;
++layout(binding=14,std430) buffer Results { vec4 value[]; } results;
++layout(binding=15,std430) buffer Accum { vec4 value[]; } accum;
++
++vec3 rotateSet(vec3 d,uint turn) {
++  if(turn==0u) return d;
++  Random r=srand(turn*9719u);
++  vec3 axis=randVec3(r);
++  float a=6.2831853*randf(r);
++  return d*cos(a)+cross(axis,d)*sin(a)+axis*dot(axis,d)*(1.-cos(a));
++  }
++
++// Enumerate the same leaves as the probability tree, pruning only disjoint range boxes.
++void lamps(vec3 p,vec3 n,Random r,out vec3 soft,out vec3 hard,out vec3 visible,out vec3 cut,inout float error) {
++  soft=vec3(0); hard=vec3(0); visible=vec3(0); cut=vec3(0);
++  uint ids[48];
++  float probs[48];
++  int top=0;
++  uint id=BVH_BoxNode;
++  float pdf=1.;
++  randf(r);
++  while(true) {
++    uint i=id&0x0fffffffu;
++    if(bvhGetNodeType(id)==BVH_BoxNode) {
++      PTreeNode t=bvhData.node[i];
++      BVHNode b=boxes.node[i];
++      if(t.ptrL!=b.ptrL || t.ptrR!=b.ptrR) {error=1.; return;}
++      bool l=t.ptrL!=0u && bvhIntersectBox(p,b.lmin,b.lmax);
++      bool h=t.ptrR!=0u && bvhIntersectBox(p,b.rmin,b.rmax);
++      float a=bvhLightsNodeWeight(p,n,t.centerL,t.weightL);
++      float c=bvhLightsNodeWeight(p,n,t.centerR,t.weightR);
++      if(l && h) {
++        if(top>=48) {error=1.; return;}
++        ids[top]=t.ptrR;
++        probs[top++]=pdf*(c/(a+c));
++        }
++      if(l || h) {
++        id=l ? t.ptrL : t.ptrR;
++        pdf*= (l ? a : c)/(a+c);
++        continue;
++        }
++      }
++    else if(bvhGetNodeType(id)==BVH_LightNode) {
++      PTreeNode t=bvhData.node[i];
++      vec3 delta=t.centerL-p;
++      float len=length(delta);
++      if(len>0. && len<t.weightR) {
++        vec3 dir=delta/len;
++        Random jitter=r;
++        vec3 sh=randomizeRay(dir,.0375,jitter);
++        float dist=len-t.weightR*.0375;
++        float vs=dist<=0. ? 1. : rayQueryProceedShadow(p,sh,dist,jitter);
++        float vh=dist<=0. ? 1. : rayQueryProceedShadow(p,dir,dist,jitter);
++        vec3 point=t.centerR*lightIntensity(n,len,-dir,t.weightR);
++        vec3 term=t.centerR*lightIntensity(n,len,-sh,t.weightR)*vs;
++        hard+=point*vh;
++        visible+=point*vs;
++        soft+=term;
++        if(pdf<.001) cut+=term;
++        }
++      }
++    if(top==0) break;
++    id=ids[--top]; pdf=probs[top];
++    }
++  }
++
++void replay(uint lane) {
++  if(records.value.length()<2 || lane>=512u*10u*6u*32u) return;
++  uint turn=(lane/32u)%6u;
++  uint row=lane/(6u*32u);
++  vec4 origin=records.value[row*2u];
++  if(origin.w==0.) return;
++  vec3 normal=records.value[row*2u+1u].xyz;
++  vec3 sum[6];
++  for(int j=0;j<6;j++) sum[j]=vec3(0);
++  float error=0.;
++  for(uint j=0u;j<8u;j++) {
++    uint sampleId=(lane%32u)*8u+j;
++    vec3 d=rotateSet(sampleSphere(sampleId,256u,0.),turn);
++    float weight=max(dot(normal,d),0.)*(4./256.);
++    if(weight<=0.) continue;
++    Random rng=srand(uvec2(row/10u,sampleId),turn+17u);
++    HitResolve hit=rayQueryProceedPrimary(origin.xyz,d,-1.,rng);
++    if(hit.rayT<0.) {hit.rayT=-hit.rayT; hit.norm=-hit.norm;}
++    if(hit.rayT==TMax) {
++      vec3 sky=textureSkyLUT(skyLUT,vec3(0,RPlanet+max(origin.y*.01,0),0),d,scene.sunDir)*scene.GSunIntensity;
++      sum[0]+=(sky+vec3(.3,.26,1)*.15)*weight;
++      continue;
++      }
++    if(hit.water) continue;
++    vec3 p=origin.xyz+d*hit.rayT;
++    vec3 factor=min(textureAlbedo(hit.diff.rgb),vec3(.95))*Fd_Lambert*weight;
++    sum[0]+=factor*sampleDirectLight(hit.norm,p,scene.sunDir,true,.54*M_PI/180.,rng)*scene.sunColor;
++    vec3 soft,hard,visible,cut;
++    lamps(p,hit.norm,rng,soft,hard,visible,cut,error);
++    factor*=max(1.,scene.exposure)/scene.exposure;
++    sum[1]+=factor*soft;
++    sum[2]+=factor*hard;
++    sum[3]+=factor*visible;
++    sum[4]+=factor*cut;
++    sum[5]+=factor*sampleLocalLight(hit.norm,p,rng);
++    }
++  for(uint j=0u;j<6u;j++)
++    results.value[lane*6u+j]=vec4(sum[j],1.+error);
++  }
+
+ float nonLinearDepth(float d, vec3 clipInfo) {
+   float near = 10.f;
+@@ -338,6 +444,13 @@ void main() {
+   const vec3 dir    = normalize(e.xyz/e.w - origin);
+
+   const vec4 pt = pathtrace(origin, dir);
++  ivec2 px=ivec2(gl_FragCoord.xy);
++  replay(uint(px.y*1920+px.x));
++  if(px.y<1080 && (px.x<240 || px.x>=1680) && px.x<1920) {
++    int k=px.y*480+(px.x%480);
++    vec4 prev=frameId==0u ? vec4(0) : accum.value[k];
++    accum.value[k]=prev+vec4(pt.rgb*scene.exposure,1.);
++    }
+   if(pt.a==0)
+     discard;
+
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_apply.frag b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..39124f6f7 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+@@ -42,6 +42,7 @@ vec3 unprojectDepthAt(ivec2 fragCoord, float z, ivec2 screenSize, mat4 viewProje
+   return ret.xyz / ret.w;
+   }
+
++layout(binding=15,std430) buffer Taps { vec4 data[]; } taps;
+ void main() {
+   const ivec2 fragCoord = ivec2(gl_FragCoord.xy);
+   const ivec2 fullSize  = ivec2(textureSize(depth, 0));
+@@ -82,6 +83,7 @@ void main() {
+   const float wx[2]      = float[2](1.0 - f.x, f.x);
+   const float wy[2]      = float[2](1.0 - f.y, f.y);
+   const float sigmaZInv2 = 1.0 / (0.06 * 0.06);
++  vec4 weights=vec4(0);
+
+   vec3  ambAcc  = vec3(0.0);
+   float wAcc    = 0.0;
+@@ -120,6 +122,7 @@ void main() {
+
+       const vec4 t0 = texelFetch(halfDiffSky, hc, 0);
+       ambAcc += t0.rgb * w;
++      weights[oy*2+ox]=w;
+       wAcc   += w;
+ #if defined(MATERIAL_MAPS)
+       skyAcc += t0.a * w;
+@@ -159,6 +162,13 @@ void main() {
+
+   vec3 color = linear;
+   color *= ambient * ao;
++  if(taps.data.length()>1 && fragCoord.y<1080 && (fragCoord.x<240 || fragCoord.x>=1680) && fragCoord.x<1920) {
++    int k=(fragCoord.y*480+(fragCoord.x<240 ? fragCoord.x : fragCoord.x-1440))*4;
++    taps.data[k]=vec4(linear*scene.exposure,ao);
++    taps.data[k+1]=vec4(ambient,wAcc);
++    taps.data[k+2]=weights;
++    taps.data[k+3]=vec4(bestTap,base);
++    }
+ #if defined(MATERIAL_MAPS)
+   if(orm.a > 0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_half.comp b/Jivat/shader/lighting/rt/probe_ambient_half.comp
+index 6bede17c8..7b6890cb3 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_half.comp
++++ b/Jivat/shader/lighting/rt/probe_ambient_half.comp
+@@ -34,6 +34,78 @@ layout(binding = 11, rgba16f) uniform writeonly image2D outFolCrown;
+ #endif
+
+ #include "lighting/rt/probe_ambient_common.glsl"
++layout(binding=12,std430) buffer Capture { vec4 data[]; } audit;
++layout(binding=13,r32ui) uniform readonly uimage2D samplesRGB;
++layout(binding=14) uniform sampler2D samplesHit;
++layout(binding=15,r32ui) uniform readonly uimage2D pointLit;
++layout(binding=16,r32ui) uniform readonly uimage2D originLit;
++
++void recordProbe(ivec2 hc,vec3 p,vec3 n,int lod,vec3 stored) {
++  if(audit.data.length()<2 || hc.y>=540 || (hc.x>=124 && hc.x<836) || hc.x>=960)
++    return;
++  int off = (hc.y*248 + (hc.x<124 ? hc.x : hc.x-712))*26;
++  audit.data[off] = vec4(p,lod);
++  audit.data[off+1] = vec4(n,scene.exposure);
++  audit.data[off+2] = vec4(stored / probeStoreScale,1);
++  probeQuery q;
++  probeQueryInitialize(q,p+n*probeCageBias,lod);
++  int j=0;
++  bool err=false;
++  float total=0;
++  vec3 exact=vec3(0), est=vec3(0), rear=vec3(0), sky=vec3(0), raw=vec3(0);
++  vec3 pointSum=vec3(0),originSum=vec3(0);
++  while(probeQueryProceed(q)) {
++    vec3 node=probeQueryWorldPos(q);
++    vec3 d=node-p;
++    uint id=0;
++    Probe pr=readProbe(probeQueryGridPos(q),node,id,err);
++    float w=dot(d,n)>0.0 ? max(.01,dot(normalize(d),n))/(dot(d,d)+.00001) : 0.;
++    bool valid=(pr.bits & TRACED_BIT)!=0u;
++    bool bad=(pr.bits & BAD_BIT)!=0u;
++    float weight=valid ? w*(bad ? .00001 : 1.) : 0.;
++    audit.data[off+8+j*2]=vec4(valid ? pr.pos : node,valid ? float(id) : -1.);
++    audit.data[off+9+j*2]=vec4(w,weight,float(valid),float(bad));
++    ++j;
++    if(weight<=0.) continue;
++    total+=weight;
++    float count=0.;
++    vec3 a=vec3(0), b=vec3(0), c=vec3(0), e=vec3(0);
++    vec3 ps=vec3(0),os=vec3(0);
++    for(uint i=0u;i<256u;++i) {
++      ivec2 uv=gbufferCoord(id,i);
++      uint v=imageLoad(samplesRGB,uv).r;
++      if(v==0xffffffffu) continue;
++      vec3 l=unpackRGB9E5(v)/probeStoreScale;
++      float x=dot(n,sampleSphere(i,256u,0.));
++      vec3 s=l*(1.+2.*x+.625*(3.*x*x-1.));
++      a+=l*4.*max(x,0.);
++      b+=s;
++      if(x<=0.) c+=s;
++      if((uint(texelFetch(samplesHit,uv,0).a*255.+.5)&4u)!=0u) e+=l*4.*max(x,0.);
++      else {
++        ps+=unpackRGB9E5(imageLoad(pointLit,uv).r)/probeStoreScale*4.*max(x,0.);
++        os+=unpackRGB9E5(imageLoad(originLit,uv).r)/probeStoreScale*4.*max(x,0.);
++        }
++      count++;
++      }
++    float f=weight/max(count,1.);
++    exact+=a*f;
++    pointSum+=(ps+e)*f;
++    originSum+=(os+e)*f;
++    est+=max(b,vec3(0))*f;
++    rear+=c*f;
++    sky+=e*f;
++    raw+=a*weight/256.;
++    }
++  float div=total>0. ? total : 1.;
++  audit.data[off+3]=vec4(exact/div,total);
++  audit.data[off+4]=vec4(est/div,float(err));
++  audit.data[off+5]=vec4(rear/div,0.);
++  audit.data[off+6]=vec4(sky/div,0.);
++  audit.data[off+7]=vec4(raw/div,0.);
++  audit.data[off+24]=vec4(pointSum/div,0.);
++  audit.data[off+25]=vec4(originSum/div,0.);
++  }
+
+ void main() {
+   const ivec2 halfCoord = ivec2(gl_GlobalInvocationID.xy);
+@@ -103,6 +175,7 @@ void main() {
+   ProbeGatherResult res;
+   bool err = false;
+   probeGather(basePos, pos, norm, lod, true, probeSpecOn, reflDir, crownThrough, throughDir, false, res, err);
++  recordProbe(halfCoord,basePos,norm,lod,res.colorSum.rgb);
+
+   imageStore(outDiffSky, halfCoord, vec4(res.colorSum.rgb, res.skyVisibilitySum));
+ #if defined(MATERIAL_MAPS)
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
+index 6bc6302fb..edd51daa9 100644
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
+@@ -67,6 +67,8 @@ layout(binding = 13, std430) readonly buffer Hbo { uint hashTable[]; };
+ layout(binding = 14, std430) buffer Pbo { ProbesHeader probeHeader; Probe probe[]; };
+ layout(binding = 15, std430) readonly buffer BVH { BVHNode node[]; } lightsTree; // lights_bvh.comp
+ layout(binding = 16, r32ui) uniform restrict uimage2D probesRadiance;
++layout(binding=22,r32ui) uniform writeonly uimage2D pointLit;
++layout(binding=23,r32ui) uniform writeonly uimage2D originLit;
+ layout(binding = 17, std430) readonly buffer Nbo { uint newList[]; }; // the new probes, probe_allocation.comp
+ layout(binding = 18, std430) buffer Hbo0 { uint voteTable[]; };          // requests of probes at hits
+ layout(binding = 19, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; ProbeRequest request[]; } req;
+@@ -508,7 +510,12 @@ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, ui
+   direct += localLight(sp, key) * (max(1.0, scene.exposure) / scene.exposure);
+
+   vec3 hit = albedo * direct * Fd_Lambert;
+-  hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
++  sp.a=0.; sp.b=0.;
++  vec3 lamps=localLight(sp,key)*(max(1.,scene.exposure)/scene.exposure);
++  vec3 pointColor=albedo*(sunLight(norm,at)*scene.sunColor+lamps)*Fd_Lambert;
++  vec3 originColor=albedo*(sunLight(norm,pos)*scene.sunColor+lamps)*Fd_Lambert;
++  imageStore(pointLit,uv,uvec4(packRGB9E5(pointColor*probeStoreScale)));
++  imageStore(originLit,uv,uvec4(packRGB9E5(originColor*probeStoreScale)));
+   return vec4(hit, 1);
+   }
+ #endif

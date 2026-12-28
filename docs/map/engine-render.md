@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Probe directions and lamp sampling](../../reports/render-features/2026-12-28-probe-sampling/README.md)
+
 [Probe selection and directional reconstruction](../../reports/render-features/2026-12-28-probe-origin/README.md)
 
 [Screen Probe Gather after the PT correction](../../reports/render-features/2026-12-27-gather-repeat/README.md)
