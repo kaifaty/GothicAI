@@ -9,7 +9,7 @@ bool isNpcMoveSkipped(const Tempest::Vec3& displacement) {
   }
 }
 
-DynamicWorld::NpcItem::~NpcItem() {
+DynamicWorldTypes::NpcItem::~NpcItem() {
   if(owner==nullptr || obj==nullptr)
     return;
   if(!obj->suspended)

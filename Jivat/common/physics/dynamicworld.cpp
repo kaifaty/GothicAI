@@ -1266,7 +1266,7 @@ uint32_t DynamicWorld::Item::nativeId() const {
   return obj!=nullptr && obj->body!=nullptr ? obj->body->nativeId() : uint32_t(-1);
   }
 
-DynamicWorld::Item::~Item() {
+DynamicWorldTypes::Item::~Item() {
   delete obj;
   }
 
