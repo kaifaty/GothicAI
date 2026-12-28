@@ -430,11 +430,21 @@ struct SupplyOrder {
   uint8_t remaining = 0, reserve = 0;
   };
 
+struct FieldProgress {
+  uint32_t point;
+  SimTime  day;
+  uint16_t seconds;
+  };
+
+constexpr Time JobTerm = 8*3600;
+
 struct PrivateJob {
   uint32_t employer = 0;
   int32_t wage = 0; // zero denotes one personal ration
   Time deadline = 0;
   uint8_t harvested = 0;
+  uint16_t worked = 0;
+  Time creditedUntil = 0;
   };
 
 struct Home {
@@ -463,6 +473,8 @@ struct SocialState {
   std::vector<Career> careers;
   std::map<uint32_t,SupplyOrder> supply; // shop -> reserved wages and emergency food
   std::map<uint32_t,PrivateJob> privateJobs; // worker slot -> accepted harvest order
+  std::map<uint32_t,FieldProgress> fieldProgress; // one unfinished personal lot per worker
+  std::unordered_map<uint32_t,uint32_t> fieldTargets; // current activity target, rebuilt on load
   std::map<uint32_t,uint32_t> hiredWorker; // employer -> worker, rebuilt on load
   // --- Hot SoA arrays (19 bytes/resident -> total hot State ~172 B <= 200 B) ---
   std::vector<int32_t>                gold;        // 4 B

@@ -5,6 +5,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -115,11 +117,7 @@ std::string NpcChests::id(Interactive& chest) {
   }
 
 Interactive* NpcChests::find(World& world, std::string_view id) {
-  const auto want = upper(id);
-  for(uint32_t i=0; Interactive* m = world.mobsiById(i); ++i)
-    if(m->isContainer() && NpcChests::id(*m)==want)
-      return m;
-  return nullptr;
+  return world.findContainerByAddress(id);
   }
 
 std::string NpcChests::whose(World& world, Npc& npc, Interactive& chest) {
@@ -151,16 +149,70 @@ std::string NpcChests::items(World& world, Interactive& chest) {
   }
 
 std::string NpcChests::of(World& world, Npc& npc) {
-  struct Mine { Interactive* chest; std::string why; float d; };
+  struct Mine { Interactive* chest; std::string_view why; float d; uint32_t order; bool hasKeyFlag; };
   std::vector<Mine> mine;
-  for(uint32_t i=0; Interactive* m = world.mobsiById(i); ++i) {
-    if(!m->isContainer())
+  const auto npcPos = npc.position();
+  const auto me     = npcSymbol(world,npc);
+
+  const auto& owned = world.containersByOwner(me);
+  const auto& keyed = world.keyedContainers();
+
+  std::unordered_set<const Interactive*> seen;
+  seen.reserve(owned.size() + 8u);
+  mine.reserve(owned.size());
+
+  // Memoize per-call key inventory lookups in O(1) so each distinct key name resolves once.
+  std::unordered_map<std::string_view, bool> keyCache;
+  auto npcHasKey = [&](Interactive& c) -> bool {
+    const std::string_view kn = c.keyName();
+    if(kn.empty())
+      return false;
+    auto [it, inserted] = keyCache.emplace(kn, false);
+    if(inserted)
+      it->second = hasKey(world, npc, c);
+    return it->second;
+    };
+
+  // 1) Owner-matched containers (exact `upper(owner) == me` via indexed uppercase bucket).
+  //    `ContainerIndex::rebuild` inserts each container once, so we record directly into `seen` in O(1).
+  for(Interactive* m : owned) {
+    if(m == nullptr)
       continue;
-    auto why = whose(world,npc,*m);
-    if(!why.empty())
-      mine.push_back({m,why,dist(npc.position(),m->position())});
+    seen.insert(m);
+    mine.push_back({m, "owner", dist(npcPos, m->position()), world.containerOrder(m), npcHasKey(*m)});
     }
-  std::sort(mine.begin(),mine.end(),[](const Mine& a, const Mine& b){ return a.d<b.d; });
+
+  // 2) Keyed containers (checked before other-owner exclusion, matching `whose()`).
+  for(Interactive* m : keyed) {
+    if(m == nullptr || seen.find(m) != seen.end())
+      continue;
+    if(npcHasKey(*m)) {
+      seen.insert(m);
+      mine.push_back({m, "key", dist(npcPos, m->position()), world.containerOrder(m), true});
+      }
+    }
+
+  // 3) Unowned containers within HomeRange of any point in the NPC's daily routine (resolved once).
+  std::vector<const WayPoint*> routineWps;
+  npc.forEachRoutine([&](const Npc::RoutineInfo& r) {
+    if(r.point.empty())
+      return;
+    if(const WayPoint* wp = world.findPoint(r.point)) {
+      if(std::find(routineWps.begin(), routineWps.end(), wp) == routineWps.end())
+        routineWps.push_back(wp);
+      }
+    });
+  for(const WayPoint* wp : routineWps) {
+    world.forEachUnownedContainerInRadius(wp->position(), HomeRange, [&](Interactive& c) {
+      if(!seen.insert(&c).second)
+        return;
+      mine.push_back({&c, "home", dist(npcPos, c.position()), world.containerOrder(&c), false});
+      });
+    }
+
+  // Restore exact `mobsiById` input order before sorting by distance so equal-distance ties match identically.
+  std::sort(mine.begin(), mine.end(), [](const Mine& a, const Mine& b) { return a.order < b.order; });
+  std::sort(mine.begin(), mine.end(), [](const Mine& a, const Mine& b) { return a.d < b.d; });
 
   rapidjson::StringBuffer                    buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
@@ -183,7 +235,7 @@ std::string NpcChests::of(World& world, Npc& npc) {
     w.Key("locked"); w.Bool(c.isLocked());
     if(!c.keyName().empty())
       str("key",upper(c.keyName()));
-    w.Key("has_key"); w.Bool(hasKey(world,npc,c));
+    w.Key("has_key"); w.Bool(m.hasKeyFlag);
     w.Key("items");
     writeItems(world,c,w);
     w.Key("start");

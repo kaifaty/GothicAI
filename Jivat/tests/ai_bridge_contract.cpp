@@ -36,20 +36,33 @@
 #include "modkit/modhost.h"
 #include "modkit/modnarrative.h"
 #include "npcfind.h"
+#include "npcchests.h"
 #include "npccontroller.h"
+#include "npcobserver.h"
 #include "npcview.h"
+#include "physics/dynamicworld.h"
 #include "resources.h"
 #include "speechdirector.h"
 #include "storyeffects.h"
 #include "storyworld.h"
 #include "voicebuffer.h"
 #include "tools/mod_worldbuilder.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
+#include "world/waymatrix.h"
+#include "world/waypoint.h"
 #include "world/world.h"
+#include "world_placement_fixture.h"
+
+#include <Tempest/Matrix4x4>
 
 #include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,13 +71,45 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <queue>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
+
+struct AiBridgePerfContract final {
+  using QueryProbes = WayMatrix::QueryProbes;
+
+  struct ScopedWayMatrixSwap final {
+    World&                     world;
+    std::unique_ptr<WayMatrix> saved;
+    ScopedWayMatrixSwap(World& w, std::unique_ptr<WayMatrix> replacement) noexcept
+      : world(w), saved(std::move(w.wmatrix)) {
+      world.wmatrix = std::move(replacement);
+      }
+    ~ScopedWayMatrixSwap() noexcept {
+      world.wmatrix = std::move(saved);
+      }
+    WayMatrix& active() noexcept { return *world.wmatrix; }
+    };
+
+  struct ScopedWayMatrixProbes final {
+    const WayMatrix&        wm;
+    WayMatrix::QueryProbes* prev = nullptr;
+    ScopedWayMatrixProbes(const WayMatrix& m, WayMatrix::QueryProbes& p) noexcept
+      : wm(m), prev(m.queryProbes) {
+      p               = WayMatrix::QueryProbes{};
+      wm.queryProbes  = &p;
+      }
+    ~ScopedWayMatrixProbes() noexcept {
+      wm.queryProbes = prev;
+      }
+    };
+  };
 
 namespace {
 
@@ -138,9 +183,21 @@ void writeSelfContainedAshvaleGlb(const fs::path& path, bool crate = false) {
     nrm.resize(12);
     uv.resize(8);
     idx = {0,1,2, 0,3,1, 1,3,2, 2,3,0};
+    } else {
+    // Double-sided solid vertical wall at z = -38 m, x in [-20, 20] m, y in [0, 8] m for #2714 walled-voice tests
+    // (20+ m away from ashvale_demo waypoints, which lie in z in [-18, 35] m).
+    const uint32_t wBase = uint32_t(pos.size() / 3);
+    const float wx0 = -20.f, wx1 = 20.f, wy0 = 0.f, wy1 = 8.f, wz = -38.f;
+    pos.insert(pos.end(), {wx0, wy0, wz,  wx1, wy0, wz,  wx0, wy1, wz,  wx1, wy1, wz});
+    nrm.insert(nrm.end(), {0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f});
+    uv.insert(uv.end(),   {0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 1.f});
+    idx.insert(idx.end(), {
+      wBase + 0, wBase + 2, wBase + 1,  wBase + 1, wBase + 2, wBase + 3,
+      wBase + 0, wBase + 1, wBase + 2,  wBase + 1, wBase + 3, wBase + 2,
+      });
     }
   gothicglb::GlbBuilder glb;
-  const std::string minMax = crate ? R"(,"min":[-0.4,0,-0.4],"max":[0.4,0.8,0.4])" : ",\"min\":[-50,0,-50],\"max\":[50,0,50]";
+  const std::string minMax = crate ? R"(,"min":[-0.4,0,-0.4],"max":[0.4,0.8,0.4])" : ",\"min\":[-50,0,-50],\"max\":[50,8,50]";
   const size_t aPos = glb.accessor(pos, 5126, "VEC3", 3, false, 34962, minMax);
   const size_t aNrm = glb.accessor(nrm, 5126, "VEC3", 3, false, 34962);
   const size_t aUv  = glb.accessor(uv,  5126, "VEC2", 2, false, 34962);
@@ -299,6 +356,13 @@ rapidjson::Document parseJson(std::string_view text) {
   rapidjson::Document doc;
   doc.Parse(text.data(), text.size());
   CHECK(!doc.HasParseError() && doc.IsObject());
+  return doc;
+  }
+
+rapidjson::Document parseJsonArray(std::string_view text) {
+  rapidjson::Document doc;
+  doc.Parse(text.data(), text.size());
+  CHECK(!doc.HasParseError() && doc.IsArray());
   return doc;
   }
 
@@ -1017,6 +1081,531 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
         CHECK(!speechProbe.isBusy());
         speechProbe.shutdown();
         hero->setPosition(savedHeroPos);
+        }
+      }
+
+    // 8. #2714 dense 200+ NPC, 2,000+ interactive, 4,000+ waypoint parity & algorithmic probe contract:
+    //    - NpcObserver shared single-source waynet Dijkstra (1 run per emitRoster across 200+ walled NPCs),
+    //      EntityId proximity/throttle maps, and 0 nested armedApproach work when idle.
+    //    - NpcView hoisted HeroAxes (1 call per multi-viewer batch) with exact from_hero parity.
+    //    - NpcController::buildSnapshot O(log W) wpKdTree nearby_waypoints with bit-exact parity.
+    //    - NpcChests::find / NpcChests::of indexed container lookups & live mutation coherence.
+    {
+      Npc* hero = world->player();
+      Npc* kale = AiNpc::findNpc(*world, "ASH_KALE");
+      CHECK(hero != nullptr && kale != nullptr);
+      if(hero != nullptr && kale != nullptr) {
+        const auto savedHeroPos = hero->position();
+        const auto savedKalePos = kale->position();
+
+        // Confirm solid Jolt wall at z = -3800 cm, x in [-2000, 2000] cm.
+        CHECK(world->physic()->ray({0.f, 150.f, -3500.f}, {0.f, 150.f, -4100.f}).hasCol);
+        CHECK(!world->physic()->ray({2500.f, 150.f, -3500.f}, {2500.f, 150.f, -4100.f}).hasCol);
+
+        // 8a-8d run inside a nested scope so ScopedWayMatrixSwap restores Ashvale's real
+        // WayMatrix (WP_ASH_SQUARE, WP_ASH_FOREST) before 8e tests NpcChests::of().
+        {
+          // 8a) Build a 4,096-node connected grid WayMatrix (64x64) spanning both sides of the wall,
+          //     routing edges cleanly around the wall ends (|x| > 2050 cm), plus 200 freepoints and ties.
+          constexpr size_t kCols = 64, kRows = 64;
+          asset::WayNet denseNet;
+          denseNet.points.reserve(kCols * kRows + 2);
+          for(size_t r = 0; r < kRows; ++r) {
+            const float z = -4960.f + float(r) * 40.f; // [-4960, -2440]
+            for(size_t c = 0; c < kCols; ++c) {
+              const float x = -3150.f + float(c) * 100.f; // [-3150, 3150]
+              auto wp = std::make_shared<asset::WayPoint>();
+              wp->name     = "WP_G_" + std::to_string(r) + "_" + std::to_string(c);
+              wp->position = {x, 50.f, z};
+              denseNet.points.push_back(std::move(wp));
+              }
+            }
+          // Deliberate equal-distance tie pair at +/-15 cm around (-150, 50, -3500) -> competes for top-2!
+          auto addExtraWp = [&](const char* nm, float x, float z) {
+            auto wp = std::make_shared<asset::WayPoint>();
+            wp->name     = nm;
+            wp->position = {x, 50.f, z};
+            denseNet.points.push_back(std::move(wp));
+            };
+          addExtraWp("WP_TIE_EARLY", -150.f + 15.f, -3500.f);
+          addExtraWp("WP_TIE_LATE",  -150.f - 15.f, -3500.f);
+
+          auto crossesWall = [](const Tempest::Vec3& a, const Tempest::Vec3& b) -> bool {
+            const bool straddlesZ = (a.z < -3800.f && b.z > -3800.f) || (a.z > -3800.f && b.z < -3800.f) ||
+                                    (a.z == -3800.f || b.z == -3800.f);
+            if(!straddlesZ)
+              return false;
+            const float midX = 0.5f * (a.x + b.x);
+            return std::abs(midX) <= 2050.f;
+            };
+          for(size_t r = 0; r < kRows; ++r) {
+            for(size_t c = 0; c < kCols; ++c) {
+              const size_t i = r * kCols + c;
+              const auto&  a = denseNet.points[i];
+              if(c + 1 < kCols) {
+                const auto& b = denseNet.points[i + 1];
+                if(!crossesWall({a->position.x, a->position.y, a->position.z},
+                                {b->position.x, b->position.y, b->position.z}))
+                  denseNet.edges.emplace_back(a, b);
+                }
+              if(r + 1 < kRows) {
+                const auto& b = denseNet.points[i + kCols];
+                if(!crossesWall({a->position.x, a->position.y, a->position.z},
+                                {b->position.x, b->position.y, b->position.z}))
+                  denseNet.edges.emplace_back(a, b);
+                }
+              }
+            }
+
+          auto denseWm = std::make_unique<WayMatrix>(*world, denseNet);
+          for(size_t i = 0; i < 200; ++i)
+            denseWm->addFreePoint({-150.f + float(i % 10) * 5.f, 0.f, -3500.f + float(i / 10) * 5.f},
+                                  {1.f, 0.f, 0.f}, "FP_DENSE_2714_" + std::to_string(i));
+          denseWm->buildIndex();
+          AiBridgePerfContract::ScopedWayMatrixSwap wmSwap(*world, std::move(denseWm));
+
+          // 8b) Spawn 205 human NPCs (200 behind the wall, 5 unwalled) and verify NpcObserver single-source Dijkstra.
+          const auto humanInst = AiNpc::npcInstanceId(*world, "ASH_BRAN");
+          CHECK(humanInst.has_value());
+          std::vector<Npc*> spawnedNpcs;
+          if(humanInst) {
+            hero->setPosition({0.f, 50.f, -3500.f});
+            hero->updateTransform();
+            spawnedNpcs.reserve(205);
+            for(size_t i = 0; i < 200; ++i) {
+              const float nx = -1600.f + float(i % 20) * 165.f;
+              const float nz = -4400.f + float(i / 20) * 40.f; // behind z = -3800 wall
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, nz})) {
+                n->updateTransform();
+                spawnedNpcs.push_back(n);
+                }
+              }
+            for(size_t i = 0; i < 5; ++i) {
+              const float nx = -400.f + float(i) * 200.f;
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, -3300.f})) {
+                n->updateTransform();
+                spawnedNpcs.push_back(n);
+                }
+              }
+            CHECK(spawnedNpcs.size() == 205u);
+
+            std::vector<std::string> obsMsgs;
+            NpcObserver obs(
+              [&](std::string&& s) { obsMsgs.push_back(std::move(s)); },
+              [](const Npc&, std::string_view) -> std::string_view { return {}; });
+            NpcObserver::RosterProbe rProbe{};
+            obs.setProbe(&rProbe);
+            obs.tick(*world);
+
+            // Single shared Dijkstra across all 200+ walled NPCs!
+            CHECK(rProbe.dijkstraRuns == 1u);
+            CHECK(rProbe.armedPairsChecked == 0u);
+
+            // Parse npc_roster and verify exact per-NPC `heard` parity in exact detectNpc traversal order.
+            std::string rosterJson;
+            for(const auto& m : obsMsgs) {
+              const auto d = parseJson(m);
+              if(std::string_view(d["type"].GetString()) == "npc_roster") {
+                rosterJson = m;
+                break;
+                }
+              }
+            CHECK(!rosterJson.empty());
+            const auto rDoc = parseJson(rosterJson);
+            CHECK(rDoc["npcs"].IsArray() && rDoc["npcs"].Size() >= 205u);
+
+            std::vector<Npc*> expectedOrder;
+            world->detectNpc(hero->position(), 6000.f, [&](Npc& npc) {
+              if(npc.isPlayer() || !world->rules().isHumanGuild(npc.guild()))
+                return;
+              if(AiNpc::npcId(*world, npc).empty())
+                return;
+              expectedOrder.push_back(&npc);
+              });
+            const auto& rosterArr = rDoc["npcs"].GetArray();
+            CHECK(rosterArr.Size() == expectedOrder.size());
+
+            auto refWalled = [&](const Tempest::Vec3& a, const Tempest::Vec3& b) -> bool {
+              const float dx = b.x - a.x, dz = b.z - a.z;
+              const float len = std::sqrt(dx * dx + dz * dz);
+              if(len < 1.f)
+                return false;
+              const Tempest::Vec3 side = Tempest::Vec3(-dz / len, 0.f, dx / len) * 40.f;
+              const auto& ph = *world->physic();
+              return ph.ray(a, b).hasCol && ph.ray(a + side, b + side).hasCol && ph.ray(a - side, b - side).hasCol;
+              };
+            auto refWayInSight = [&](const Tempest::Vec3& eye) -> const WayPoint* {
+              const auto& ph = *world->physic();
+              return world->findWayPoint(eye, [&](const WayPoint& w) {
+                if(!w.isConnected() || (w.position() - eye).quadLength() > 2000.f * 2000.f)
+                  return false;
+                return !ph.ray(eye, w.position() + Tempest::Vec3(0.f, 100.f, 0.f)).hasCol;
+                });
+              };
+            auto refAround = [&](const WayPoint* from, const Tempest::Vec3& a, const Tempest::Vec3& b) -> float {
+              const WayPoint* to = refWayInSight(b);
+              if(from == nullptr || to == nullptr)
+                return 20000.f;
+              const float start = (from->position() - a).length();
+              const float end   = (to->position() - b).length();
+              using Step = std::pair<float, const WayPoint*>;
+              std::priority_queue<Step, std::vector<Step>, std::greater<Step>> open;
+              std::unordered_map<const WayPoint*, float> best;
+              open.push({start, from});
+              best[from] = start;
+              while(!open.empty()) {
+                auto [len, w] = open.top();
+                open.pop();
+                if(len > best[w])
+                  continue;
+                if(len + end > 10000.f)
+                  break;
+                if(w == to)
+                  return len + end;
+                for(const auto& c : w->connections()) {
+                  const float next = len + float(c.len);
+                  auto it = best.find(c.point);
+                  if(it != best.end() && it->second <= next)
+                    continue;
+                  best[c.point] = next;
+                  open.push({next, c.point});
+                  }
+                }
+              return 20000.f;
+              };
+
+            const Tempest::Vec3 heroHead = hero->mapHeadBone();
+            const WayPoint*     heroWay  = refWayInSight(heroHead);
+            CHECK(heroWay != nullptr);
+
+            size_t walledReachable = 0;
+            size_t unwalledChecked = 0;
+            size_t walledSeen      = 0;
+            const size_t nCheck = std::min<size_t>(rosterArr.Size(), expectedOrder.size());
+            for(size_t idx = 0; idx < nCheck; ++idx) {
+              Npc* n = expectedOrder[idx];
+              const float dist = std::sqrt(n->qDistTo(*hero));
+              const Tempest::Vec3 nHead = n->mapHeadBone();
+              const bool isWalled = (dist <= 6000.f) && refWalled(heroHead, nHead);
+              if(isWalled && ((walledSeen++) % 8u) != 0u)
+                continue;
+              float expected = 20000.f;
+              if(dist <= 6000.f) {
+                if(!isWalled) {
+                  expected = dist;
+                  ++unwalledChecked;
+                  } else {
+                  expected = refAround(heroWay, heroHead, nHead);
+                  if(expected < 20000.f)
+                    ++walledReachable;
+                  }
+                }
+              CHECK(std::abs(rosterArr[rapidjson::SizeType(idx)]["heard"].GetDouble() - double(expected)) <= 1.e-2);
+              }
+            CHECK(walledReachable > 0u);
+            CHECK(unwalledChecked >= 5u);
+
+            // Advance 600 ms and run second roster tick: still strictly 1 Dijkstra per tick.
+            for(int st = 0; st < 12; ++st)
+              gothic.tick(50);
+            obsMsgs.clear();
+            obs.tick(*world);
+            CHECK(rProbe.dijkstraRuns == 2u);
+            obs.setProbe(nullptr);
+            obs.clear();
+
+            // 8d) NpcController::buildSnapshot nearby_waypoints: O(log W) wpKdTree & exact parity on 4,096+ WPs!
+            {
+              Npc* probeNpc = spawnedNpcs[200];
+              probeNpc->setPosition({-150.f, 50.f, -3500.f});
+              NpcController snapCtrl([](std::string&&) {});
+              AiBridgePerfContract::QueryProbes wpProbes{};
+              std::string snapStr;
+              {
+                AiBridgePerfContract::ScopedWayMatrixProbes pScope(wmSwap.active(), wpProbes);
+                snapStr = snapCtrl.buildSnapshot(*world, *probeNpc, AiNpc::npcId(*world, *probeNpc), "", false);
+              }
+              CHECK(wpProbes.wpNearestNodesVisited > 0u);
+              CHECK(wpProbes.wpNearestNodesVisited < 800u); // << 4,098 + 200 linear scan!
+
+              const auto snapDoc = parseJson(snapStr);
+              CHECK(snapDoc["nearby_waypoints"].IsArray());
+
+              // Exact reference linear forEachWayPoint oracle.
+              struct RefNear { const WayPoint* wp; float qd; };
+              std::vector<RefNear> refNear;
+              const auto nPos = probeNpc->position();
+              world->forEachWayPoint([&](const WayPoint& w) {
+                if(w.isFreePoint())
+                  return;
+                const float qd = (w.position() - nPos).quadLength();
+                if(qd >= 2000.f * 2000.f)
+                  return;
+                auto it = std::lower_bound(refNear.begin(), refNear.end(), qd,
+                                           [](const RefNear& a, float d) { return a.qd < d; });
+                if(refNear.size() < 6u || it != refNear.end()) {
+                  refNear.insert(it, RefNear{&w, qd});
+                  if(refNear.size() > 6u)
+                    refNear.pop_back();
+                  }
+                });
+              const auto& actualArr = snapDoc["nearby_waypoints"].GetArray();
+              CHECK(actualArr.Size() == refNear.size());
+              CHECK(actualArr.Size() == 6u);
+              if(actualArr.Size() >= 2u) {
+                // WP_TIE_LATE (higher index) must precede WP_TIE_EARLY on exact 15-cm distance tie.
+                CHECK(std::string_view(actualArr[0]["name"].GetString()) == "WP_TIE_LATE");
+                CHECK(std::string_view(actualArr[1]["name"].GetString()) == "WP_TIE_EARLY");
+                }
+              for(size_t i = 0; i < std::min<size_t>(actualArr.Size(), refNear.size()); ++i) {
+                CHECK(std::string_view(actualArr[rapidjson::SizeType(i)]["name"].GetString()) == refNear[i].wp->name);
+                CHECK(std::abs(actualArr[rapidjson::SizeType(i)]["distance"].GetDouble() -
+                               std::sqrt(double(refNear[i].qd))) <= 1.e-6);
+                }
+            }
+
+            for(Npc* n : spawnedNpcs)
+              world->removeNpc(*n);
+            spawnedNpcs.clear();
+            }
+
+          // 8c) NpcView::views hoisted HeroAxes: 1 heroAxes() call across 4 distinct live NPCs in all 4 quadrants!
+          {
+            const auto branInst   = AiNpc::npcInstanceId(*world, "ashvale_demo:bran");
+            const auto miraInst   = AiNpc::npcInstanceId(*world, "ashvale_demo:mira");
+            const auto vardInst   = AiNpc::npcInstanceId(*world, "ashvale_demo:vard");
+            const auto raiderInst = AiNpc::npcInstanceId(*world, "ashvale_demo:raider_scout");
+            CHECK(branInst.has_value() && miraInst.has_value() && vardInst.has_value() && raiderInst.has_value());
+            if(branInst && miraInst && vardInst && raiderInst) {
+              hero->setPosition({0.f, 50.f, -3300.f});
+              hero->updateTransform();
+              Npc* branTmp   = world->addNpc(*branInst,   {0.f, 50.f, -3000.f});
+              Npc* miraTmp   = world->addNpc(*miraInst,   {0.f, 50.f, -3600.f});
+              Npc* vardTmp   = world->addNpc(*vardInst,   {300.f, 50.f, -3300.f});
+              Npc* raiderTmp = world->addNpc(*raiderInst, {-300.f, 50.f, -3300.f});
+              CHECK(branTmp != nullptr && miraTmp != nullptr && vardTmp != nullptr && raiderTmp != nullptr);
+              if(branTmp != nullptr && miraTmp != nullptr && vardTmp != nullptr && raiderTmp != nullptr) {
+                branTmp->updateTransform();
+                miraTmp->updateTransform();
+                vardTmp->updateTransform();
+                raiderTmp->updateTransform();
+                const std::string reqJson = "[\"" + AiNpc::npcId(*world, *branTmp) + "\",\"" +
+                                            AiNpc::npcId(*world, *miraTmp) + "\",\"" +
+                                            AiNpc::npcId(*world, *vardTmp) + "\",\"" +
+                                            AiNpc::npcId(*world, *raiderTmp) + "\"]";
+                const auto reqDoc = parseJsonArray(reqJson);
+                uint64_t axesCalls = 0;
+                setHeroAxesCallCounter(&axesCalls);
+                NpcView viewProbe([](std::string&&) {});
+                const std::string viewsOut = viewProbe.views(*world, reqDoc);
+                setHeroAxesCallCounter(nullptr);
+                CHECK(axesCalls == 1u);
+                const auto vDoc = parseJsonArray(viewsOut);
+                CHECK(vDoc.IsArray() && vDoc.Size() == 4u);
+                const HeroAxes refAx = heroAxes(*hero);
+                auto refFromHero = [&](const Tempest::Vec3& at) -> std::string_view {
+                  const auto  d   = at - hero->position();
+                  const float len = std::sqrt(d.x * d.x + d.z * d.z);
+                  if(len < 1.f)
+                    return "ahead";
+                  const float ahead = (d.x * refAx.aheadX + d.z * refAx.aheadZ) / len;
+                  const float right = (d.x * refAx.rightX + d.z * refAx.rightZ) / len;
+                  if(ahead >= 0.7f)
+                    return "ahead";
+                  if(ahead <= -0.7f)
+                    return "behind";
+                  return right > 0.f ? "right" : "left";
+                  };
+                for(const auto& vw : vDoc.GetArray()) {
+                  if(!vw.HasMember("sees") || !vw["sees"].IsArray())
+                    continue;
+                  for(const auto& seenObj : vw["sees"].GetArray()) {
+                    if(!seenObj.HasMember("id") || !seenObj.HasMember("from_hero"))
+                      continue;
+                    if(Npc* seenNpc = AiNpc::findNpc(*world, seenObj["id"].GetString()))
+                      CHECK(std::string_view(seenObj["from_hero"].GetString()) == refFromHero(seenNpc->position()));
+                    }
+                  }
+                }
+              if(raiderTmp != nullptr) world->removeNpc(*raiderTmp);
+              if(vardTmp   != nullptr) world->removeNpc(*vardTmp);
+              if(miraTmp   != nullptr) world->removeNpc(*miraTmp);
+              if(branTmp   != nullptr) world->removeNpc(*branTmp);
+              }
+          }
+        } // wmSwap destructs here, restoring Ashvale's real WayMatrix before 8e.
+
+        // 8e) NpcChests::find & NpcChests::of indexed lookup + cache coherence across 2,048 interactives.
+        {
+          uint32_t nextH = 271400u;
+          // 1 non-container sharing vobName with duplicate containers (MUST be skipped by find()).
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "CHEST_DUP_2714", 0.f, 0.f, -3200.f, false), true);
+          // 2 containers sharing vobName "CHEST_DUP_2714" (first container MUST win!).
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "CHEST_DUP_2714", 10.f, 0.f, -3200.f, true), true);
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "CHEST_DUP_2714", 20.f, 0.f, -3200.f, true), true);
+          // 999 non-container filler mobs.
+          for(size_t i = 0; i < 999; ++i) {
+            const float x = -4000.f + float(i % 50) * 160.f;
+            const float z = -4000.f + float(i / 50) * 160.f;
+            world->addPlacement(WorldFixture::makeMob(*world, nextH++, "MOB_DECO_" + std::to_string(i), x, 0.f, z, false), true);
+            }
+          // 500 named containers spread across a 240m x 240m world extent.
+          for(size_t i = 0; i < 500; ++i) {
+            const float x = -12000.f + float(i % 25) * 1000.f;
+            const float z = -12000.f + float(i / 25) * 1200.f;
+            world->addPlacement(WorldFixture::makeMob(*world, nextH++, "CHEST_NAMED_" + std::to_string(i), x, 0.f, z, true), true);
+            }
+          // 10 owned containers (5 for ASH_KALE, 5 for OTHER_OWNER_2714).
+          const std::string kaleSym = AiNpc::npcSymbol(*world, *kale);
+          for(size_t i = 0; i < 10; ++i) {
+            auto row = WorldFixture::makeMob(*world, nextH++, "CHEST_OWNED_" + std::to_string(i),
+                                             500.f + float(i) * 80.f, 0.f, -3400.f, true);
+            row->use->owner = (i < 5) ? kaleSym : "OTHER_OWNER_2714";
+            world->addPlacement(row, true);
+            }
+          // 2 coincident unnamed containers at (1200, 0, -3500) -> CHEST_ENTITY_<id>.
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "", 1200.f, 0.f, -3500.f, true), true);
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "", 1200.f, 0.f, -3500.f, true), true);
+          // 1 unique unnamed container at (1300, 0, -3500) -> MOB_1300_0_-3500 (later mutated to coincident!).
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "", 1300.f, 0.f, -3500.f, true), true);
+          // 1 keyed container unlocked by ASH_KALE's wolf_pelt inventory item, plus 1 unowned chest near WP_ASH_SQUARE.
+          {
+            auto keyedRow = WorldFixture::makeMob(*world, nextH++, "CHEST_KEYED_KALE", 600.f, 0.f, -3400.f, true);
+            world->mechanism(*keyedRow)->interaction->key = "ashvale_demo:wolf_pelt";
+            world->addPlacement(keyedRow, true);
+            world->addPlacement(WorldFixture::makeMob(*world, nextH++, "CHEST_NEAR_SQUARE", 100.f, 50.f, 0.f, true), true);
+          }
+          // 531 scattered unowned unnamed containers across a 240m x 240m world extent.
+          for(size_t i = 0; i < 531; ++i) {
+            const float x = -12500.f + float(i % 27) * 950.f;
+            const float z = -12500.f + float(i / 27) * 1250.f;
+            if(std::lround(x) == 1200 || std::lround(x) == 1300)
+              continue;
+            world->addPlacement(WorldFixture::makeMob(*world, nextH++, "", x, 0.f, z, true), true);
+            }
+
+          auto refFind = [&](std::string_view id) -> Interactive* {
+            const auto want = AiNpc::upper(id);
+            for(uint32_t i = 0; Interactive* m = world->mobsiById(i); ++i)
+              if(m->isContainer() && NpcChests::id(*m) == want)
+                return m;
+            return nullptr;
+            };
+          auto refOf = [&](Npc& n) -> std::string {
+            struct M { Interactive* c; std::string why; float d; };
+            std::vector<M> mine;
+            for(uint32_t i = 0; Interactive* m = world->mobsiById(i); ++i) {
+              if(!m->isContainer())
+                continue;
+              auto w = NpcChests::whose(*world, n, *m);
+              if(!w.empty()) {
+                const auto dv = n.position() - m->position();
+                mine.push_back({m, std::move(w), std::sqrt(dv.x * dv.x + dv.y * dv.y + dv.z * dv.z)});
+                }
+              }
+            std::sort(mine.begin(), mine.end(), [](const M& a, const M& b) { return a.d < b.d; });
+            rapidjson::StringBuffer buf;
+            rapidjson::Writer<rapidjson::StringBuffer> wr(buf);
+            wr.StartArray();
+            for(const auto& m : mine) {
+              Interactive& c = *m.c;
+              wr.StartObject();
+              const auto cid = NpcChests::id(c);
+              wr.Key("id");       wr.String(cid.data(), rapidjson::SizeType(cid.size()));
+              wr.Key("why");      wr.String(m.why.data(), rapidjson::SizeType(m.why.size()));
+              wr.Key("distance"); wr.Int(int(m.d));
+              wr.EndObject();
+              }
+            wr.EndArray();
+            return std::string(buf.GetString(), buf.GetSize());
+            };
+
+          ContainerQueryProbe cProbe{};
+          world->setContainerQueryProbe(&cProbe);
+
+          // Indexed find() parity across named, mixed-case, duplicate, MOB_x_y_z, CHEST_ENTITY_*, non-container, miss.
+          CHECK(NpcChests::find(*world, "chest_dup_2714") == refFind("chest_dup_2714"));
+          CHECK(NpcChests::find(*world, "CHEST_DUP_2714") != nullptr);
+          CHECK(NpcChests::find(*world, "MOB_DECO_0") == nullptr);
+          CHECK(NpcChests::find(*world, "NO_SUCH_CHEST_2714") == nullptr);
+          CHECK(NpcChests::find(*world, "MOB_1300_0_-3500") == refFind("MOB_1300_0_-3500"));
+          CHECK(NpcChests::find(*world, "MOB_1300_0_-3500") != nullptr);
+          for(size_t i = 0; i < 200; ++i) {
+            const std::string q = (i % 2 == 0) ? ("chest_named_" + std::to_string(i)) : ("CHEST_NAMED_" + std::to_string(i));
+            CHECK(NpcChests::find(*world, q) == refFind(q));
+            }
+          // Coincident chests resolved via CHEST_ENTITY_<id>.
+          size_t coincidentChecked = 0;
+          for(uint32_t i = 0; Interactive* m = world->mobsiById(i); ++i) {
+            if(!m->isContainer())
+              continue;
+            const auto cid = NpcChests::id(*m);
+            if(cid.rfind("CHEST_ENTITY_", 0) == 0) {
+              CHECK(NpcChests::find(*world, cid) == m);
+              ++coincidentChecked;
+              }
+            }
+          CHECK(coincidentChecked >= 2u);
+          CHECK(cProbe.indexBuilds == 1u);
+          // O(1) containerOrder() matches linear mobsiId() across named, owned, keyed, and unnamed containers.
+          if(Interactive* dupC = NpcChests::find(*world, "CHEST_DUP_2714"))
+            CHECK(world->containerOrder(dupC) == world->mobsiId(dupC));
+          if(Interactive* keyC = NpcChests::find(*world, "CHEST_KEYED_KALE"))
+            CHECK(world->containerOrder(keyC) == world->mobsiId(keyC));
+          CHECK(world->containerOrder(nullptr) == uint32_t(-1));
+
+          // NpcChests::of() exact parity vs linear oracle (covers owner, key, and k-d tree unowned routine radius).
+          kale->setPosition({500.f, 0.f, -3400.f});
+          const std::string actualOf = NpcChests::of(*world, *kale);
+          const auto        actualOfDoc = parseJsonArray(actualOf);
+          const auto        refOfDoc    = parseJsonArray(refOf(*kale));
+          CHECK(actualOfDoc.IsArray() && refOfDoc.IsArray());
+          CHECK(actualOfDoc.Size() == refOfDoc.Size());
+          CHECK(actualOfDoc.Size() >= 7u); // 5 owned + 1 keyed + 1 near WP_ASH_SQUARE
+          CHECK(cProbe.ownerLookups == 1u);
+          CHECK(cProbe.unownedKdVisits > 0u);
+          CHECK(cProbe.unownedKdVisits < 500u); // << ~1,038 unowned linear scan * 2 routine waypoints (~2,076)
+          for(rapidjson::SizeType i = 0; i < std::min(actualOfDoc.Size(), refOfDoc.Size()); ++i) {
+            CHECK(std::string_view(actualOfDoc[i]["id"].GetString()) == std::string_view(refOfDoc[i]["id"].GetString()));
+            CHECK(std::string_view(actualOfDoc[i]["why"].GetString()) == std::string_view(refOfDoc[i]["why"].GetString()));
+            CHECK(actualOfDoc[i]["distance"].GetInt() == refOfDoc[i]["distance"].GetInt());
+            }
+
+          // Live mutation coherence: adding a coincident chest at (1300, 0, -3500) flips MOB_1300_0_-3500 -> CHEST_ENTITY_*.
+          Interactive* origUnique = NpcChests::find(*world, "MOB_1300_0_-3500");
+          CHECK(origUnique != nullptr);
+          world->addPlacement(WorldFixture::makeMob(*world, nextH++, "", 1300.f, 0.f, -3500.f, true), true);
+          CHECK(NpcChests::find(*world, "MOB_1300_0_-3500") == nullptr);
+          if(origUnique != nullptr) {
+            const std::string flippedId = NpcChests::id(*origUnique);
+            CHECK(flippedId.rfind("CHEST_ENTITY_", 0) == 0);
+            CHECK(NpcChests::find(*world, flippedId) == origUnique);
+            }
+          CHECK(cProbe.indexBuilds == 2u);
+
+          // Live moveEvent coherence: moving an unowned chest into WP_ASH_FOREST's 1500 cm HomeRange updates spatial index.
+          const WayPoint* forestWp = world->findPoint("WP_ASH_FOREST");
+          CHECK(forestWp != nullptr);
+          if(origUnique != nullptr && forestWp != nullptr) {
+            const auto targetPos = forestWp->position() + Tempest::Vec3(50.f, 0.f, 0.f);
+            Tempest::Matrix4x4 moved = Tempest::Matrix4x4::mkIdentity();
+            moved.translate(targetPos.x, targetPos.y, targetPos.z);
+            origUnique->setLocalTransform(moved);
+            const std::string afterMoveOf = NpcChests::of(*world, *kale);
+            const auto        afterDoc    = parseJsonArray(afterMoveOf);
+            const auto        afterRef    = parseJsonArray(refOf(*kale));
+            CHECK(afterDoc.Size() == afterRef.Size());
+            CHECK(afterDoc.Size() == actualOfDoc.Size() + 1u);
+            CHECK(cProbe.indexBuilds == 3u);
+            }
+
+          world->setContainerQueryProbe(nullptr);
+          std::cout << "PASS: #2714 dense 205-NPC / 2,048-interactive / 4,096-WP parity & probes verified\n";
+        }
+
+        hero->setPosition(savedHeroPos);
+        hero->updateTransform();
+        kale->setPosition(savedKalePos);
         }
       }
     }

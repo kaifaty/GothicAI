@@ -1,6 +1,7 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "physics_contract_common.h"
 #include "asset/fromzenkit.h"
+#include "graphics/bounds.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "physics/collisionworld.h"
@@ -1108,6 +1109,24 @@ namespace PhysicsContract {
     awaitSurface(window,strip(2,2));
     require(scene->collision().bodyCount()==0 && !window.stats().waterTriangles,"empty cell retained water or placements");
     std::puts("Streamed water: shore, cave, water-only, camera, 180 buoyancy steps, ice and thaw passed");
+
+    Bounds cube;
+    cube.assign(std::pair(Tempest::Vec3(-20,-20,-20),Tempest::Vec3(20,20,20)));
+    auto west=scene->addDynamicObj(at(16000,100,3500),cube,asset::MaterialGroup::WOOD);
+    auto gap=scene->addDynamicObj(at(22000,100,3500),cube,asset::MaterialGroup::WOOD);
+    auto east=scene->addDynamicObj(at(28000,100,3500),cube,asset::MaterialGroup::WOOD);
+    const auto id=west.nativeId();
+    const std::array split{strip(2,2),strip(4,4)};
+    require(id!=UINT32_MAX && east.nativeId()==UINT32_MAX,"unexpected initial dynamic residency");
+    require(window.tryPrime(split) && west.nativeId()==id && east.nativeId()!=UINT32_MAX && gap.nativeId()==UINT32_MAX,
+            "separate players must not activate dynamic bodies in the gap");
+    awaitSurface(window,strip(2,2));
+    require(west.nativeId()==id && east.nativeId()==UINT32_MAX && scene->collision().bodyCount()==1,
+            "a departing player retained a dynamic body or replaced another player's body");
+    window.reset();
+    require(west.nativeId()==UINT32_MAX && scene->collision().bodyCount()==0,"last player left dynamic bodies resident");
+    require(window.tryPrime(split) && west.nativeId()!=UINT32_MAX && east.nativeId()!=UINT32_MAX && gap.nativeId()==UINT32_MAX,
+            "players did not recover their dynamic bodies on return");
     }
 
   void testCompoundChunkSeams() {

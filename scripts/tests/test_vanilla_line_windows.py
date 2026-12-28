@@ -170,6 +170,10 @@ def test_discover_base_uses_current_pointer_not_mtime(tmp_path, monkeypatch):
     found, errors = runner.discover_base(None, formats, game, cache)
     assert not errors and found == new.resolve()
 
+    formats["import_sha256"] = "9" * 64
+    found, errors = runner.discover_base(None, formats, game, cache)
+    assert found is None and any("different importer" in item for item in errors)
+
     # A foreign pointer must fail instead of scanning sibling directories.
     pointer.write_text(json.dumps({
         "version": 1, "gothic": str(tmp_path / "Other"),

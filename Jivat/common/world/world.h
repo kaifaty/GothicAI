@@ -102,6 +102,15 @@ class ModHost;
 struct QuestRuntimeState;
 }
 
+struct ContainerQueryProbe final {
+  uint64_t findCalls       = 0;
+  uint64_t indexBuilds     = 0;
+  uint64_t ownerLookups    = 0;
+  uint64_t keyedScans      = 0;
+  uint64_t unownedKdVisits = 0;
+  uint64_t unownedHits     = 0;
+  };
+
 class World final : public ClothWorld, public BloodDecalSource, public PhysicsHost {
   public:
     static TerrainDemand terrainDemand(const Tempest::Vec3& position,float reachCm,float speedCmSec,
@@ -160,7 +169,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 societyAnimationEnabled() const;
     bool                 societyHoldsAnimation(const Npc& npc, uint64_t leadMs=0) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc) const;
-    std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const;
+    std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View* view) const;
     uint64_t             farIdleViewGeneration() const;
     void                 recordSocietyRoutineExecution(bool skipped);
     void                 recordSocietyEarlyTick(const Npc& npc);
@@ -227,6 +236,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // loading calls updateNpcSimTiers() after the first residency update.
     void                 updateNpcSimTiers();
     bool                 npcPhysicsStreaming() const;
+    bool                 hasPlayers() const { return npcPlayer || !otherPlayers.empty(); }
+    bool                 emptyPhysicsWindow() const;
+    bool                 inPlayerPhysicsRange(const Tempest::Vec3& position) const;
     void                 prepareTeleport(const WayPoint& to, int32_t mana);
     void                 cancelTeleport();
     bool                 teleportPlayer(const WayPoint& to, bool spell=false);
@@ -298,6 +310,14 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     uint32_t             mobsiId(const Interactive* ptr) const;
     Interactive*         mobsiById(uint32_t id);
+    Interactive*                     findContainerByAddress(std::string_view address);
+    const std::vector<Interactive*>& containersByOwner(std::string_view ownerExactUpper);
+    const std::vector<Interactive*>& keyedContainers();
+    void                             forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
+                                                                     const std::function<void(Interactive&)>& visit);
+    uint32_t                         containerOrder(const Interactive* ptr);
+    void                             invalidateContainerIndex();
+    void                             setContainerQueryProbe(ContainerQueryProbe* probe) noexcept;
 
     class SaveItemRecordIndexScope;
 
@@ -329,6 +349,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, const std::function<bool(const WayPoint&)>& f) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, std::string_view name) const;
+    size_t               findNearestWayPoints(const Tempest::Vec3& pos, float maxRadius,
+                                              NearestWayPoint* out, size_t maxCount) const;
 
     const WayPoint*      findFreePoint(const Npc& npc, std::string_view name, std::vector<const WayPoint*>* occupied=nullptr) const;
     const WayPoint*      findFreePoint(const Tempest::Vec3& pos, std::string_view name) const;
@@ -560,6 +582,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     friend struct NpcDefinitionContract;
     friend struct WayHeightsContract;
     friend struct WayMatrixContract;
+    friend struct AiBridgePerfContract;
     struct BindComponentsProbe final {
       uint64_t searchSteps   = 0;
       uint64_t indexBuilds   = 0;
@@ -616,7 +639,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       } bsp, neighbourBsp;
 
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
-    std::optional<Tempest::Vec3>          lastCoveredPosition;
+    bool withinPlayerRange(const Tempest::Vec3& lo,const Tempest::Vec3& hi,float range) const;
+    std::span<const TerrainDemand> playerAreas(PlayerId replace={},const Tempest::Vec3& target={});
+    std::vector<TerrainDemand>             physicsAreas;
+    std::unordered_map<Npc*,Tempest::Vec3> lastCoveredPosition;
     std::unordered_map<PlayerId,Npc*>      otherPlayers;
 
     using Transfer=WorldEntities::ActorTransfer;

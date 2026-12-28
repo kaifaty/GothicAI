@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <queue>
 #include <unordered_map>
 #include <utility>
 
@@ -90,39 +89,6 @@ const WayPoint* wayInSight(World& world, const Tempest::Vec3& eye) {
       return false;
     return !physic.ray(eye,w.position()+Tempest::Vec3(0,WayEye,0)).hasCol;
     });
-  }
-
-// how far a voice goes from `a` to `b` round rock or a wall between them: to the waynet in sight, along it,
-// and from it (it goes nowhere through the rock); farther than `limit`: NotHeard
-float around(World& world, const WayPoint* from, const Tempest::Vec3& a, const Tempest::Vec3& b, float limit) {
-  const WayPoint* to = wayInSight(world,b);
-  if(from==nullptr || to==nullptr)
-    return NotHeard;
-  const float start = (from->position()-a).length(), end = (to->position()-b).length();
-  using Step = std::pair<float,const WayPoint*>;
-  std::priority_queue<Step,std::vector<Step>,std::greater<Step>> open;
-  std::unordered_map<const WayPoint*,float> best;
-  open.push({start,from});
-  best[from] = start;
-  while(!open.empty()) {
-    auto [len,w] = open.top();
-    open.pop();
-    if(len>best[w])
-      continue;
-    if(len+end>limit)
-      break;
-    if(w==to)
-      return len+end;
-    for(auto& c:w->connections()) {
-      const float next = len+float(c.len);
-      auto it = best.find(c.point);
-      if(it!=best.end() && it->second<=next)
-        continue;
-      best[c.point] = next;
-      open.push({next,c.point});
-      }
-    }
-  return NotHeard;
   }
 
 std::string_view activity(Npc& npc, std::string_view owner) {
@@ -228,6 +194,12 @@ void NpcObserver::clear() {
   close.clear();
   lastEvent.clear();
   previousPositions.clear();
+  positionsScratch.clear();
+  cameCloseScratch.clear();
+  peopleScratch.clear();
+  armedMoversScratch.clear();
+  dijkstraBest.clear();
+  dijkstraHeap.clear();
   running.clear();
   held.clear();
   verdicts.clear();
@@ -276,6 +248,47 @@ void NpcObserver::tick(World& world) {
   emitRoster(world);
   }
 
+void NpcObserver::runSharedDijkstra(const WayPoint* from, const Tempest::Vec3& head, float limit) {
+  dijkstraBest.clear();
+  dijkstraHeap.clear();
+  if(from==nullptr)
+    return;
+  if(rosterProbe!=nullptr) [[unlikely]]
+    ++rosterProbe->dijkstraRuns;
+  const float start = (from->position()-head).length();
+  if(start>limit)
+    return;
+  using Step = std::pair<float,const WayPoint*>;
+  auto cmp = std::greater<Step>{};
+  dijkstraBest.emplace(from,start);
+  dijkstraHeap.emplace_back(start,from);
+  while(!dijkstraHeap.empty()) {
+    std::pop_heap(dijkstraHeap.begin(),dijkstraHeap.end(),cmp);
+    const auto [len,w] = dijkstraHeap.back();
+    dijkstraHeap.pop_back();
+    if(rosterProbe!=nullptr) [[unlikely]]
+      ++rosterProbe->dijkstraPops;
+    const auto cur = dijkstraBest.find(w);
+    if(cur==dijkstraBest.end() || len>cur->second)
+      continue;
+    if(len>limit)
+      break;
+    for(const auto& c:w->connections()) {
+      const float next = len+float(c.len);
+      if(next>limit)
+        continue;
+      auto [it,inserted] = dijkstraBest.try_emplace(c.point,next);
+      if(!inserted) {
+        if(it->second<=next)
+          continue;
+        it->second = next;
+        }
+      dijkstraHeap.emplace_back(next,c.point);
+      std::push_heap(dijkstraHeap.begin(),dijkstraHeap.end(),cmp);
+      }
+    }
+  }
+
 void NpcObserver::emitRoster(World& world) {
   Npc* pl = world.player();
   if(pl==nullptr)
@@ -287,10 +300,23 @@ void NpcObserver::emitRoster(World& world) {
    .integer("minute",t.minute())
    .boolean("full",true)
    .array("npcs");
-  struct Near { std::string symbol; float dist; };
-  std::vector<Near> cameClose;  // reported after the roster, so the server already knows these npc's
-  std::vector<std::pair<Npc*,std::string>> people;
-  std::unordered_map<modkit::EntityId,Tempest::Vec3> positions;
+  struct ScratchGuard final {
+    NpcObserver& self;
+    ~ScratchGuard() noexcept {
+      self.positionsScratch.clear();
+      self.cameCloseScratch.clear();
+      self.peopleScratch.clear();
+      self.armedMoversScratch.clear();
+      self.dijkstraBest.clear();
+      self.dijkstraHeap.clear();
+      }
+    } scratchGuard{*this};
+  cameCloseScratch.clear();
+  peopleScratch.clear();
+  armedMoversScratch.clear();
+  positionsScratch.clear();
+  dijkstraBest.clear();
+  dijkstraHeap.clear();
   const Tempest::Vec3 head = pl->mapHeadBone();
   const WayPoint*     way  = nullptr;  // the player's, once someone is behind a wall
   bool                wayFound = false;
@@ -302,10 +328,25 @@ void NpcObserver::emitRoster(World& world) {
     if(!walled(*world.physic(),head,at))
       return dist;
     if(!wayFound) {
+      if(rosterProbe!=nullptr) [[unlikely]]
+        ++rosterProbe->wayInSightCalls;
       way      = wayInSight(world,head);
       wayFound = true;
+      if(way!=nullptr)
+        runSharedDijkstra(way,head,AroundMax);
       }
-    return around(world,way,head,at,AroundMax);
+    if(way==nullptr)
+      return NotHeard;
+    if(rosterProbe!=nullptr) [[unlikely]]
+      ++rosterProbe->wayInSightCalls;
+    const WayPoint* to = wayInSight(world,at);
+    if(to==nullptr)
+      return NotHeard;
+    const auto it = dijkstraBest.find(to);
+    if(it==dijkstraBest.end())
+      return NotHeard;
+    const float total = it->second+(to->position()-at).length();
+    return total>AroundMax ? NotHeard : total;
     };
   world.detectNpc(pl->position(),RosterRadius,[&](Npc& npc) {
     if(npc.isPlayer() || !world.rules().isHumanGuild(npc.guild()))
@@ -314,11 +355,17 @@ void NpcObserver::emitRoster(World& world) {
     if(symbol.empty())
       return;
     const float dist = std::sqrt(npc.qDistTo(*pl));
-    positions[npc.entityId()] = npc.position();
+    positionsScratch[npc.entityId()] = npc.position();
     if(dist<=EventRadius)
-      people.emplace_back(&npc,symbol);
+      peopleScratch.push_back({&npc,symbol});
+    if(!npc.isMonster() && !npc.isDown() &&
+       npc.weaponState()!=WeaponState::NoWeapon && npc.weaponState()!=WeaponState::Fist &&
+       AiNpc::isMoving(npc)) {
+      if(const auto prev = previousPositions.find(npc.entityId()); prev!=previousPositions.end())
+        armedMoversScratch.push_back({&npc,prev->second,symbol});
+      }
     if(trackProximity(world,npc,symbol,dist))
-      cameClose.push_back({symbol,dist});
+      cameCloseScratch.push_back({symbol,dist});
     j.object()
        .str("id",symbol)
        .str("name",npc.displayName())
@@ -333,40 +380,52 @@ void NpcObserver::emitRoster(World& world) {
     });
   j.endArray();
   emit(j.finish());
-  for(auto& n:cameClose)
+  for(auto& n:cameCloseScratch)
     emitEvent(n.symbol,"player_near","PLAYER",double(n.dist),"","");
-  for(auto& n:people)
-    armedApproach(world,*n.first,n.second);
-  previousPositions = std::move(positions);
+  if(!armedMoversScratch.empty()) {
+    for(auto& n:peopleScratch)
+      armedApproach(world,*n.npc,n.symbol);
+    }
+  previousPositions.swap(positionsScratch);
+  positionsScratch.clear();
+  cameCloseScratch.clear();
+  peopleScratch.clear();
+  armedMoversScratch.clear();
+  dijkstraBest.clear();
+  dijkstraHeap.clear();
   }
 
 void NpcObserver::armedApproach(World& world, Npc& self, std::string_view symbol) {
   const auto who = owner(self,symbol);
   if((!who.empty() && who!="attached") || self.isDown() || self.isTalk() || self.isAttack())
     return;
-  world.detectNpc(self.position(),ArmedThreatRange,[&](Npc& other) {
-    if(&other==&self || other.isPlayer() || other.isMonster() || other.isDown() ||
-       other.weaponState()==WeaponState::NoWeapon || other.weaponState()==WeaponState::Fist ||
-       !AiNpc::isMoving(other))
-      return;
+  constexpr float maxDistSq = ArmedThreatRange*ArmedThreatRange;
+  const auto selfPos = self.position();
+  for(const auto& m:armedMoversScratch) {
+    Npc& other = *m.npc;
+    if(&other==&self)
+      continue;
+    if(rosterProbe!=nullptr) [[unlikely]]
+      ++rosterProbe->armedPairsChecked;
+    const float qd = self.qDistTo(other);
+    if(!(qd<maxDistSq))
+      continue;
     if(!(other.isAttack() && other.target()==&self) && world.rules().personAttitude(other,self)!=ATT_HOSTILE)
-      return;
-    const auto previous = previousPositions.find(other.entityId());
-    const float dist = std::sqrt(self.qDistTo(other));
+      continue;
+    const float dist = std::sqrt(qd);
     // Compare the attacker's actual movement to the victim's current position: the victim walking
     // towards a stationary armed npc is not an approaching attacker.
-    if(previous==previousPositions.end() || (previous->second-self.position()).length()<dist+15 ||
-       !self.canSeeNpc(other,true))
-      return;
-    const auto otherId = npcId(world,other);
-    if(otherId.empty() || throttled(symbol,"npc_threat",otherId,world.tickCount(),ArmedThreatPeriodMs))
-      return;
-    emitEvent(symbol,"npc_threat",otherId,dist,"you",other.displayName());
-    });
+    if((m.prevPos-selfPos).length()<dist+15 || !self.canSeeNpc(other,true))
+      continue;
+    if(throttled(self.entityId(),"npc_threat",other.entityId(),world.tickCount(),ArmedThreatPeriodMs))
+      continue;
+    emitEvent(symbol,"npc_threat",m.symbol,dist,"you",other.displayName());
+    }
   }
 
 bool NpcObserver::trackProximity(World& world, Npc& npc, std::string_view symbol, float dist) {
-  auto it = close.find(symbol);
+  const auto eid = npc.entityId();
+  auto it = close.find(eid);
   bool near = (it!=close.end() && it->second);
   if(near && dist>NearLeave) {
     it->second = false;
@@ -376,10 +435,10 @@ bool NpcObserver::trackProximity(World& world, Npc& npc, std::string_view symbol
     return false;
   if(it!=close.end())
     it->second = true; else
-    close.emplace(std::string(symbol),true);
+    close.emplace(eid,true);
   if(!owner(npc,symbol).empty() || npc.isDead() || npc.isDown())
     return false;
-  return !throttled(symbol,"player_near",world.tickCount(),NearPeriodMs);
+  return !throttled(eid,"player_near",world.tickCount(),NearPeriodMs);
   }
 
 void NpcObserver::perception(World& world, Npc& self, Npc& other, Npc* victim, PercType perc) {
@@ -397,7 +456,7 @@ void NpcObserver::perception(World& world, Npc& self, Npc& other, Npc* victim, P
   if(symbol.empty() || !owner(self,symbol).empty())
     return;
   const auto otherId = npcId(world,other);
-  if(otherId.empty() || throttled(symbol,seen.kind,otherId,world.tickCount(),seen.periodMs))
+  if(otherId.empty() || throttled(self.entityId(),seen.kind,other.entityId(),world.tickCount(),seen.periodMs))
     return;
   std::string detail;
   if(seen.about==&self)
@@ -420,7 +479,7 @@ void NpcObserver::physicsNoise(World& world, Npc& self, const PhysicsNoise& nois
   if(pl==nullptr || self.qDistTo(*pl)>EventRadius*EventRadius)
     return;
   const auto symbol = npcId(world,self);
-  if(symbol.empty() || !owner(self,symbol).empty() || throttled(symbol,"noise",world.tickCount(),NoisePeriodMs))
+  if(symbol.empty() || !owner(self,symbol).empty() || throttled(self.entityId(),"noise",world.tickCount(),NoisePeriodMs))
     return;
   JsonWriter j("npc_event");
   const auto now = world.time();
@@ -500,14 +559,17 @@ bool NpcObserver::intercept(World& world, Npc& self, Npc& other, Npc* victim, Pe
   const uint64_t now = world.tickCount();
   // Separate actions of the hero must never inherit a verdict about an earlier
   // theft or strike. Threats from other actors keep their existing pair cache.
-  const auto     key = symbol + "/" + otherId + (bandit ? "/bandit" : (room ? "/room" : (hero ? "/"+std::string(deedId) : "")));
-  if(auto v = verdicts.find(key); v!=verdicts.end() && now<v->second.until)
+  const VerdictScope scope = bandit ? VerdictScope::Bandit : (room ? VerdictScope::Room : (hero ? VerdictScope::Deed : VerdictScope::Pair));
+  const std::string_view keyDeed = (scope==VerdictScope::Deed) ? deedId : std::string_view{};
+  const VerdictKeyView keyView{self.entityId(),other.entityId(),scope,keyDeed};
+  if(auto v = verdicts.find(keyView); v!=verdicts.end() && now<v->second.until)
     return v->second.to!=HoldTo::Scripts;  // pending, leased, or already assigned to the scripts
+  VerdictKey key{self.entityId(),other.entityId(),scope,std::string(keyDeed)};
   verdicts[key] = Verdict{HoldTo::Server,now+HoldMs,bandit};
 
   Held h;
   h.id     = "h" + std::to_string(nextHold++);
-  h.key    = key;
+  h.key    = std::move(key);
   if(hero && !room && !bandit) {
     h.item = deed->item;
     h.deed = deedId;
@@ -1121,16 +1183,16 @@ void NpcObserver::emitEvent(std::string_view npc, std::string_view kind, std::st
   emit(j.finish());
   }
 
-bool NpcObserver::throttled(std::string_view npc, std::string_view kind, std::string_view extra,
+bool NpcObserver::throttled(modkit::EntityId npc, std::string_view kind, modkit::EntityId other,
                             uint64_t now, uint64_t periodMs) {
-  const ThrottleKeyView view{npc,kind,extra};
-  auto it = lastEvent.find(view);
+  const ThrottleKey key{npc,other,kind};
+  auto it = lastEvent.find(key);
   if(it!=lastEvent.end() && it->second.at<=now && now<it->second.until)
     return true;
   const ThrottleEntry entry{now,now+periodMs};
   if(it!=lastEvent.end())
     it->second = entry; else
-    lastEvent.emplace(ThrottleKey{std::string(npc),std::string(kind),std::string(extra)},entry);
+    lastEvent.emplace(key,entry);
   return false;
   }
 

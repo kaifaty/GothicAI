@@ -4,6 +4,7 @@
 // by chunks through a ChunkResidency of its own (the seven calls of World::updateLandscape), the props and two lamps
 // at the shed, and the hero's capsule. Needs Resources with a device.
 
+#include "asset/math.h"
 #include "graphics/worldview.h"
 #include "freescene.h"
 
@@ -39,6 +40,6 @@ class View final {
   };
 
 // The hero's capsule as a mesh: BodyRadius and BodyHeight of islandbody.h, its feet at the origin, one colour.
-std::unique_ptr<ProtoMesh> capsuleMesh();
+std::unique_ptr<ProtoMesh> capsuleMesh(asset::Color color = {168,52,38,255});
 
 }

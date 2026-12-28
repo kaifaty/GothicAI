@@ -478,6 +478,134 @@ const WayPoint *WayMatrix::findWayPoint(const Vec3& at, const std::function<bool
   return bestIdx!=InvalidIdx ? &wayPoints[bestIdx] : nullptr;
   }
 
+size_t WayMatrix::findNearestWayPoints(const Vec3& at, float maxRadius,
+                                       NearestWayPoint* out, size_t maxCount) const {
+  if(out==nullptr || maxCount==0 || wayPoints.empty() || !(maxRadius>0.f) ||
+     !std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z))
+    return 0;
+
+  const float maxQDist = maxRadius * maxRadius;
+  if(!(maxQDist>0.f))
+    return 0;
+
+  const size_t          limit = std::min(maxCount, wayPoints.size());
+  uint32_t              idxStack[32];
+  std::vector<uint32_t> idxHeap;
+  uint32_t*             outIdx = idxStack;
+  if(limit > 32) {
+    idxHeap.resize(limit, 0);
+    outIdx = idxHeap.data();
+    }
+
+  size_t count = 0;
+  auto insertCandidate = [&](uint32_t idx, const WayPoint* wp, float qd) noexcept {
+    if(wp->isFreePoint() || !(qd < maxQDist))
+      return;
+    size_t pos = 0;
+    while(pos < count) {
+      if(qd < out[pos].qDist || (qd == out[pos].qDist && idx > outIdx[pos]))
+        break;
+      ++pos;
+      }
+    if(pos >= limit)
+      return;
+    const size_t newCount = count < limit ? (count + 1) : limit;
+    for(size_t k = newCount - 1; k > pos; --k) {
+      out[k]    = out[k - 1];
+      outIdx[k] = outIdx[k - 1];
+      }
+    out[pos]    = NearestWayPoint{wp, qd};
+    outIdx[pos] = idx;
+    count       = newCount;
+    };
+
+  if(wpKdTree.size()!=wayPoints.size()) {
+    for(size_t i = 0; i < wayPoints.size(); ++i) {
+      if(queryProbes!=nullptr) [[unlikely]]
+        ++queryProbes->wpNearestNodesVisited;
+      const auto& w  = wayPoints[i];
+      const float qd = (w.position() - at).quadLength();
+      if(qd < maxQDist && !w.isFreePoint()) {
+        if(queryProbes!=nullptr) [[unlikely]]
+          ++queryProbes->wpNearestCandidates;
+        insertCandidate(uint32_t(i), &w, qd);
+        }
+      }
+    return count;
+    }
+
+  struct KdStackEntry final {
+    size_t  lo       = 0;
+    size_t  cnt      = 0;
+    uint8_t depth    = 0;
+    float   minDist2 = 0.f;
+    };
+
+  auto isPruned = [&](float minDist2) noexcept -> bool {
+    if(count < limit)
+      return minDist2 >= maxQDist;
+    return minDist2 > out[limit - 1].qDist;
+    };
+
+  KdStackEntry stkBuf[64];
+  int sp = 0;
+  stkBuf[sp++] = KdStackEntry{0, wpKdTree.size(), 0, 0.f};
+
+  while(sp > 0) {
+    const KdStackEntry entry = stkBuf[--sp];
+    if(entry.cnt==0 || isPruned(entry.minDist2))
+      continue;
+
+    if(queryProbes!=nullptr) [[unlikely]]
+      ++queryProbes->wpNearestNodesVisited;
+
+    const size_t    mid  = entry.cnt / 2;
+    const WpKdNode& node = wpKdTree[entry.lo + mid];
+
+    const Vec3  dp = Vec3(node.x, node.y, node.z) - at;
+    const float l  = dp.quadLength();
+    if(l < maxQDist &&
+       (count < limit || l < out[limit - 1].qDist ||
+        (l == out[limit - 1].qDist && node.wpIdx > outIdx[limit - 1]))) {
+      const auto& wp = wayPoints[node.wpIdx];
+      if(!wp.isFreePoint()) {
+        if(queryProbes!=nullptr) [[unlikely]]
+          ++queryProbes->wpNearestCandidates;
+        insertCandidate(node.wpIdx, &wp, l);
+        }
+      }
+
+    const uint8_t axis = uint8_t(entry.depth % 3u);
+    float diff = 0.f;
+    switch(axis) {
+      case 0:  diff = at.x - node.x; break;
+      case 1:  diff = at.y - node.y; break;
+      default: diff = at.z - node.z; break;
+      }
+    const float planeDist2  = diff * diff;
+    const float farMinDist2 = std::max(entry.minDist2, planeDist2);
+
+    const size_t leftLo   = entry.lo;
+    const size_t leftCnt  = mid;
+    const size_t rightLo  = entry.lo + mid + 1;
+    const size_t rightCnt = entry.cnt - mid - 1;
+
+    const bool   leftIsNear = (diff < 0.f);
+    const size_t nearLo     = leftIsNear ? leftLo   : rightLo;
+    const size_t nearCnt    = leftIsNear ? leftCnt  : rightCnt;
+    const size_t farLo      = leftIsNear ? rightLo  : leftLo;
+    const size_t farCnt     = leftIsNear ? rightCnt : leftCnt;
+
+    const uint8_t nextDepth = uint8_t(entry.depth + 1u);
+    if(farCnt>0 && !isPruned(farMinDist2) && sp<64)
+      stkBuf[sp++] = KdStackEntry{farLo, farCnt, nextDepth, farMinDist2};
+    if(nearCnt>0 && !isPruned(entry.minDist2) && sp<64)
+      stkBuf[sp++] = KdStackEntry{nearLo, nearCnt, nextDepth, entry.minDist2};
+    }
+
+  return count;
+  }
+
 const WayPoint *WayMatrix::findFreePoint(const Vec3& at, std::string_view name, const std::function<bool(const WayPoint&)>& filter) const {
   auto&  index = findFpIndex(name);
   return findFreePoint(at,index,filter);

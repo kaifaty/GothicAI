@@ -16,6 +16,11 @@
 #include "world/world.h"
 #include "world/worldobjects.h"
 #include "worldchunks.h"
+#include "worldchunkcook.h"
+#include "physics/dynamicworld.h"
+#include "physics/terrainwindow.h"
+#include "physics/worldcollisionbuild.h"
+#include <thread>
 
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
@@ -314,8 +319,9 @@ asset::WorldMesh buildMeadowMesh() {
   grass.disable_collision = false;
   mesh.materials.push_back(grass);
 
-  constexpr int   N    = 32;
-  constexpr float Half = 6400.f;
+  // Keep the 4 m grid and support two disjoint 128 m interaction disks.
+  constexpr int   N    = 96;
+  constexpr float Half = 19200.f;
   constexpr float Step = (2.f * Half) / float(N);
 
   mesh.vertices.reserve(size_t((N + 1) * (N + 1)));
@@ -761,28 +767,55 @@ void testCellsPoliciesAndTrackingSets(Gothic& gothic) {
     {-6400.f, 50.f,  6400.f},
     {    0.f, 50.f,     0.f},
     };
-  for(const auto& hp : heroPositions) {
-    hero->setPosition(hp);
-    hero->updateTransform();
-    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hp);
+  const auto checkPolicies = [&](const Npc* guest) {
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
     assertAllWorldCellAndSetInvariants(wobj);
 
     std::vector<Npc*> expectedNear;
     for(const auto& up : WorldNpcCellsContract::npcArr(wobj)) {
-      const float d2 = (up->position() - hp).quadLength();
+      float d2 = (up->position() - hero->position()).quadLength();
+      if(guest)
+        d2 = std::min(d2, (up->position() - guest->position()).quadLength());
       if(d2 < 3000.f * 3000.f) {
         expectedNear.push_back(up.get());
-        if(up.get() != hero)
+        if(up.get() == hero || up.get() == guest)
+          CHECK(up->processPolicy() == NpcProcessPolicy::Player);
+        else
           CHECK(up->processPolicy() == NpcProcessPolicy::AiNormal);
         } else {
         CHECK(up->processPolicy() == (d2 < 6000.f * 6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2));
         }
       }
     CHECK(wobj.npcNearList() == expectedNear);
+    };
+  for(const auto& hp : heroPositions) {
+    hero->setPosition(hp);
+    hero->updateTransform();
+    checkPolicies(nullptr);
     }
 
-  // Zero-alloc steady-state cell boundary crossing across two lone cells (exercises cell erase + freeList reuse).
+  // Overlap, cross a cell boundary, then disconnect and rejoin without moving either body.
   Npc& walker = *npcs[6];
+  const auto guestId = PlayerId(2);
+  CHECK(world->assignPlayer(guestId, walker));
+  checkPolicies(&walker);
+  for(float x : {6390.f, 6410.f, -6400.f}) {
+    moveNpc(walker, Tempest::Vec3{x, 50.f, 500.f});
+    checkPolicies(&walker);
+    }
+  // Small steps across the guest's outer ring while both players stand still.
+  for(float x : {-12500.f, -12300.f}) {
+    moveNpc(*npcs[7], Tempest::Vec3{x, 50.f, 500.f});
+    checkPolicies(&walker);
+    }
+  CHECK(world->releasePlayer(guestId));
+  checkPolicies(nullptr);
+  CHECK(world->assignPlayer(guestId, walker));
+  checkPolicies(&walker);
+  CHECK(world->releasePlayer(guestId));
+  checkPolicies(nullptr);
+
+  // Zero-alloc steady-state cell boundary crossing across two lone cells (exercises cell erase + freeList reuse).
   const Tempest::Vec3 loneCellA{19500.f, 50.f, 500.f}; // cell (3, 0)
   const Tempest::Vec3 loneCellB{26000.f, 50.f, 500.f}; // cell (4, 0)
   walker.setPosition(loneCellA);
@@ -944,6 +977,102 @@ void testSimTiersBodyCandidateGating(Gothic& gothic) {
   }
   if(kCanCountAllocs)
     CHECK(simpAllocs == 0);
+  }
+
+void testServerPlayerTiers(Gothic& gothic, bool stream) {
+  GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
+  auto* world = session.world();
+  const auto symbol = session.rules()->findSymbolIndex("PC_HERO");
+  const auto spawn = [&](float x) { return world->addNpc(symbol, Tempest::Vec3{x, 160.f, 0.f}); };
+  auto* first = spawn(-14500.f);
+  auto* second = spawn(14500.f);
+  auto* left = spawn(-14300.f);
+  auto* middle = spawn(0.f);
+  auto* right = spawn(14300.f);
+  CHECK(first && second && left && middle && right);
+  if(!first || !second || !left || !middle || !right)
+    return;
+  CHECK(world->assignPlayer(PlayerId(2), *first));
+  CHECK(world->assignPlayer(PlayerId(3), *second));
+  CHECK(world->physic()->movingTerrain() == stream);
+  if(world->physic()->movingTerrain() != stream)
+    return;
+  const auto step = [&](const char* phase, size_t full) {
+    const auto before = world->npcSimTierStats().fullNpcTicks;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(session.advanceServer(16, {}) == 0) {
+      if(std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error(std::string("Terrain not ready at ") + phase);
+      std::this_thread::yield();
+      }
+    const auto& stats = world->npcSimTierStats();
+    std::printf("PROBE player_tiers phase=%s blocks=%zu full=%zu simplified=%zu near=%zu full_ticks=%llu\n",
+                phase, stream ? world->physic()->terrainWindow().stats().active : size_t(0), stats.full, stats.simplified, world->npcNearList().size(),
+                static_cast<unsigned long long>(stats.fullNpcTicks - before));
+    CHECK(stats.full == full && stats.simplified == 5 - full);
+    CHECK(stats.fullNpcTicks - before == full);
+    CHECK(left->logicalPhysics() == (full == 0) && first->logicalPhysics() == (full == 0));
+    if(stream) {
+      for(auto id : {PlayerId(2),PlayerId(3)}) {
+        if(auto* actor = world->player(id))
+          CHECK(world->physic()->floorRay(actor->position() + Tempest::Vec3{0,100,0},500).hasCol);
+        }
+      }
+    };
+  step("split", 4);
+  const auto both = stream ? world->physic()->terrainWindow().stats().active : 0;
+  // Covered steps may run while the smaller replacement surface is being built.
+  const auto awaitRelease = [&] {
+    if(!stream)
+      return;
+    auto& window = world->physic()->terrainWindow();
+    const auto away = ChunkId::fromPosition(right->position().x,right->position().z);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while(window.covers(away,away)) {
+      if(std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error("Unoccupied terrain remained published");
+      session.advanceServer(16, {});
+      std::this_thread::yield();
+      }
+    CHECK(window.stats().active > 0 && window.stats().active < both);
+    CHECK(window.coversStep(World::terrainDemand(first->position(),NpcSimTiers::PhysicsRadius,0,0,0)));
+    };
+  CHECK(middle->logicalPhysics() && !right->logicalPhysics());
+  // One step crosses both a 64 m cell boundary and the interaction radius.
+  second->setPosition(Tempest::Vec3{12700.f, 160.f, 0.f});
+  step("boundary", 5);
+  CHECK(!middle->logicalPhysics());
+  second->setPosition(Tempest::Vec3{-14100.f, 160.f, 0.f});
+  step("overlap", 3);
+  awaitRelease();
+  if(stream)
+    step("merged", 3);
+  CHECK(middle->logicalPhysics() && right->logicalPhysics());
+  second->setPosition(Tempest::Vec3{14500.f, 160.f, 0.f});
+  step("return", 4);
+  CHECK(!right->logicalPhysics());
+  CHECK(world->releasePlayer(PlayerId(3)));
+  step("disconnect", 2);
+  awaitRelease();
+  if(stream)
+    step("released", 2);
+  CHECK(second->logicalPhysics() && right->logicalPhysics());
+  CHECK(world->assignPlayer(PlayerId(3), *second));
+  step("rejoin", 4);
+  if(stream)
+    CHECK(world->physic()->terrainWindow().stats().active == both);
+  CHECK(!second->logicalPhysics() && !right->logicalPhysics());
+  CHECK(world->releasePlayer(PlayerId(3)));
+  CHECK(world->releasePlayer(PlayerId(2)));
+  step("no_players", stream ? 0 : 5);
+  CHECK(middle->logicalPhysics() == stream && right->logicalPhysics() == stream);
+  if(stream) {
+    CHECK(world->physic()->terrainWindow().stats().active == 0);
+    CHECK(world->npcNearList().empty());
+    CHECK(world->assignPlayer(PlayerId(2), *first));
+    step("restart", 2);
+    CHECK(world->physic()->terrainWindow().stats().active > 0);
+    }
   }
 
 // 4. detectNpc cell-query branch (> 4096 NPCs): exact order parity, re-entrancy safety,
@@ -2045,8 +2174,20 @@ int main() {
 
     testCellsPoliciesAndTrackingSets(gothic);
     testSimTiersBodyCandidateGating(gothic);
+    testServerPlayerTiers(gothic, false);
     testDetectNpcParityReentrancyAndZeroAlloc(gothic);
     testNearestEnemyAndBodyParityAndScaling(gothic);
+
+    // Repeat the same route on actual cooked terrain, after all resident cases.
+    const auto meadow = tmpGuard.path / "content" / "worlds" / "meadow";
+    cookWorldChunks(meadow);
+    CHECK(cookCollisionBundle(meadow).written);
+#if defined(_WIN32)
+    _putenv_s("JIVAT_PHYSICS_STREAMING","1");
+#else
+    setenv("JIVAT_PHYSICS_STREAMING","1",1);
+#endif
+    testServerPlayerTiers(gothic, true);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());

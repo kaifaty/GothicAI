@@ -27,7 +27,7 @@ struct CacheTag {
 layout(push_constant, std430) uniform UboPush {
   uint count, previousCount, visible;
   int firstMip; // finer levels are drawn every frame
-  uint windTurns; // frames to redraw every fine page under a swaying crown, a power of two. 0: no caching in the wind
+  uint windTurns; // frames to redraw every page of mips 0 and 1 under a swaying crown, a power of two. 0: no caching in the wind
   uint frame;
   } push;
 layout(binding = 0, std140) uniform UboScene { SceneDesc scene; };
@@ -65,14 +65,17 @@ void dirtyPages(ivec4 box, int flag) {
 void dirtyTurn(ivec4 box) {
   const int n = VSM_PAGE_TBL_SIZE;
   for(int mip=push.firstMip; mip<VSM_PAGE_MIPS; ++mip) {
-    // The same sway covers half the texels on the next mip.
-    const uint period = min(push.windTurns<<uint(max(mip-1,0)),max(push.windTurns,16u));
+    // The same sway covers half the texels on the next mip, so its pages wait twice as long, up to 64 frames.
+    const uint period = min(push.windTurns<<uint(max(mip-1,0)),64u);
     const ivec2 first = vsmMipWorldOrigin(mip,scene.vsmPageOrigin)-n/2;
     const ivec2 lo = max(box.xy >> mip,first);
     const ivec2 hi = min(box.zw >> mip,first+n-1);
-    // vsmPageTurn(page) is the frame in its low bits: x takes bits 0 and 2 of the period, y bits 1 and 3
-    const ivec2 stride = ivec2(period>=8u ? 4 : (period>=2u ? 2 : 1), period>=16u ? 4 : (period>=4u ? 2 : 1));
-    const ivec2 phase  = ivec2((push.frame&1u)|((push.frame>>1u)&2u),((push.frame>>1u)&1u)|((push.frame>>2u)&2u));
+    // The low bits of the frame name the turn, as in vsmPageTurn: x takes the even bits of the period, y the odd ones
+    const int   bits   = findMSB(period);
+    const ivec2 stride = ivec2(1<<((bits+1)/2),1<<(bits/2));
+    const uvec3 fx = (uvec3(push.frame)>>uvec3(0,1,2))&uvec3(1,2,4);
+    const uvec3 fy = (uvec3(push.frame)>>uvec3(1,2,3))&uvec3(1,2,4);
+    const ivec2 phase  = ivec2(fx.x|fx.y|fx.z,fy.x|fy.y|fy.z);
     const ivec2 start  = lo+((phase-lo)&(stride-1));
     for(int y=start.y; y<=hi.y; y+=stride.y)
       for(int x=start.x; x<=hi.x; x+=stride.x) {

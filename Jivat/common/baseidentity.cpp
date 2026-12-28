@@ -279,7 +279,23 @@ std::string snapshot(const fs::path& gothic) {
   return snapshot(gothic,defaultMounted(gothic));
   }
 
-Identity identify(const fs::path& gothic, Files mounted) {
+// Only explicit selection may request the legacy v2 representation without a stamp.
+static std::string importerStamp(const Identity* selected) {
+  if(!selected) return BaseImportSha256;
+  rapidjson::Document json;
+  json.Parse(selected->json.c_str());
+  require(json.IsObject(),"invalid selected base identity");
+  if(!json.HasMember("import_sha256")) return {};
+  const auto& stamp=json["import_sha256"];
+  require(stamp.IsString(),"invalid selected importer");
+  return stamp.GetString();
+  }
+
+std::string importSnapshot(const fs::path& gothic, Files mounted, const Identity* selected) {
+  return importerStamp(selected)+"\n"+snapshot(gothic,std::move(mounted));
+  }
+
+Identity identify(const fs::path& gothic, Files mounted, const Identity* selected) {
   const auto inputs=installationFiles(gothic,std::move(mounted));
   const auto& archives=inputs.archives;
   const auto& loose=inputs.loose;
@@ -297,7 +313,9 @@ Identity identify(const fs::path& gothic, Files mounted) {
     looseJson+=std::string(i ? "," : "")+"\n    {\"path\":"+gothicglb::jsonString(loose[i].first)+
                ",\"size\":"+std::to_string(fs::file_size(loose[i].second))+",\"sha256\":\""+sums[archives.size()+i]+"\"}";
   // "archives" is in mount order; equal timestamps keep the engine's tie order.
+  const auto stamp=importerStamp(selected);
   const auto source="\n  \"format\":\"gothic-base\",\n  \"version\":2,\n  \"format_sha256\":\""+std::string(BaseFormatSha256)+
+                    (stamp.empty() ? std::string() : "\",\n  \"import_sha256\":\""+stamp)+
                     "\",\n  \"archives\":"+archiveJson+"\n  ],\n  \"loose_files\":"+looseJson+"\n  ]\n}\n";
   Identity identity;
   identity.fingerprint=sha256("{"+source);
@@ -328,6 +346,7 @@ void checkIdentity(const rapidjson::Value& value) {
   require(value.IsObject() && value.HasMember("format") && value["format"]=="gothic-base" &&
           value.HasMember("version") && value["version"]==2 && value.HasMember("format_sha256") &&
           value["format_sha256"]==BaseFormatSha256,"base importer format differs");
+  require(!value.HasMember("import_sha256") || digestString(value["import_sha256"]),"invalid base importer digest");
   require(value.HasMember("fingerprint") && digestString(value["fingerprint"]),"invalid base fingerprint");
   require(value.HasMember("archives") && value["archives"].IsArray(),"invalid base archives");
   for(const auto& a:value["archives"].GetArray())

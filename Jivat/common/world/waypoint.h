@@ -65,3 +65,8 @@ class WayPoint final {
 
   friend class FpLock;
   };
+
+struct NearestWayPoint final {
+  const WayPoint* wp    = nullptr;
+  float           qDist = 0.f;
+  };

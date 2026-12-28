@@ -57,10 +57,13 @@ bool WorldObjects::makeAnimationLodView(AnimationLod::View& view) const {
   }
 
 bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture) const {
-  // NpcProcessPolicy::AiNormal is the hero's 30 m ring: perceptions, living
-  // bodies, dialogs and native combat around the hero read the pose there.
+  return mustUpdateAnimation(npc,allowSettledFurniture) || view.nearCamera(npc);
+  }
+
+bool WorldObjects::mustUpdateAnimation(const Npc& npc, bool allowSettledFurniture) const {
+  // Perceptions, living bodies, dialogs and combat read poses near any player.
   return npc.processPolicy()!=NpcProcessPolicy::AiFar && npc.processPolicy()!=NpcProcessPolicy::AiFar2 ? true :
-         npc.animationLodPinned(allowSettledFurniture) || view.nearCamera(npc) || BodyObservations::watched(npc) ||
+         npc.animationLodPinned(allowSettledFurniture) || BodyObservations::watched(npc) ||
          SimHooks::arenaIsActor(npc) || SimHooks::navDemosFullSimulation(npc) || animationProbed(npc);
   }
 
@@ -274,7 +277,7 @@ void WorldObjects::catchUpAnimation() {
   const bool hadSocietyWake = societyPoseWakePending;
   // A camera can see a fight owned by the logical scheduler. Collect
   // its poses through the existing cell index without waking the fighters.
-  const bool farPoses=npcPhysicsFocus && !farStrikes.empty();
+  const bool farPoses=!npcPhysicsCenters.empty() && !farStrikes.empty();
   const bool catchUp = animationLodDeferred!=0 || hadSocietyWake || societyWalkOwnedCount!=0 || farPoses;
   societyPoseWakePending = false;
   if(!catchUp && !npcBodiesSuspended)

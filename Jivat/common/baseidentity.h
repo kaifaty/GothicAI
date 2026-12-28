@@ -34,10 +34,14 @@ std::vector<RuntimeArchive> runtimeArchives(const std::filesystem::path& gothic)
 // The identity binds the format, the content and mount order of the mounted archives
 // and the content of every loose _work input. `mounted` is the engine's list.
 Identity identify(const std::filesystem::path& gothic);
-Identity identify(const std::filesystem::path& gothic, Files mounted);
+// For explicit reads, reproduce the selected importer stamp over freshly identified inputs.
+Identity identify(const std::filesystem::path& gothic, Files mounted, const Identity* selected=nullptr);
 // The same source membership/order as identify, with sizes and modification times only.
 std::string snapshot(const std::filesystem::path& gothic);
 std::string snapshot(const std::filesystem::path& gothic, Files mounted);
+// Only automatic base selection depends on the importer, not video selection.
+std::string importSnapshot(const std::filesystem::path& gothic, Files mounted, const Identity* selected);
+
 // Read a current importer identity without accessing the source installation.
 Identity readIdentity(const std::filesystem::path& dir);
 // base.json binds the source census and base-files.json by size and SHA-256.

@@ -39,7 +39,7 @@ double since(Clock::time_point from) {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
   std::optional<std::string> shock;
-  bool summaryOnly = false, flows = false;
+  bool summaryOnly = false, flows = false, access = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
   for(int i=1; i<argc; ++i) {
@@ -73,6 +73,8 @@ int main(int argc, char** argv) {
       configPath = argv[++i];
     else if(std::strcmp(argv[i],"--policy")==0 && hasValue)
       policy = argv[++i];
+    else if(std::strcmp(argv[i],"--access")==0)
+      access = true;
     else if(std::strcmp(argv[i],"--flows")==0)
       flows = true;
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
@@ -129,6 +131,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("strict_economy requires teacher or random policy");
     if(flows && !summaryOnly)
       throw std::runtime_error("--flows requires --summary-only");
+    if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
+      throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
     if(shock && (!flows || !w.config.social.strictEconomy))
       throw std::runtime_error("--opening-shock requires strict_economy and --summary-only --flows");
     if(shock && *shock!="empty-treasury" && *shock!="concentration")
@@ -161,6 +165,7 @@ int main(int argc, char** argv) {
     config.seed      = seed;
     config.decisions = decide;
     auto sim = Society::makeSim(w,config);
+    sim.traceMarket = access;
     // Apply the intervention before both the balance checks and the flow report take their baseline.
     if(shock=="empty-treasury")
       sim.s.social.treasuryGold = 0;

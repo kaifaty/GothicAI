@@ -4,8 +4,10 @@
 // integration (with and without JIVAT_NPC_PAIR_BOUNDS_FIRST=0), and paired
 // A/B/B/A microbenchmarks for:
 //   - NpcContactGrid flat power-of-2 open-addressed CellBucket table + intrusive SlotNode lists
-//   - NpcBodyList::del O(1) activeSlot/frozen tombstone deletion & amortized compaction
-//   - NpcBodyList::rayTest / rayTestAll and hasCollision against a scan of every body
+//   - NpcContactGrid::candidatesSegment / estimateSegmentCells 2D segment traversal
+//   - DynamicWorld::NpcBodyList::frozenCells 2D XZ spatial hash & O(1) swap-tail erase
+//   - NpcBodyList::visitFrozen, clipNpc, rayTest / rayTestAll, and hasCollision parity
+//   - 5k-20k frozen NPC paired A/B/B/A microbenchmarks vs Baseline1DFrozenNpcIndex
 // (zero Gothic II assets, zero GPU/window).
 
 #include "physics/npccontactgrid.h"
@@ -83,8 +85,109 @@ struct NpcBodyRayContract final {
     }
   static size_t active(DynamicWorld& w)       { return w.npcList->body.size(); }
   static size_t frozen(DynamicWorld& w)       { return w.npcList->frozen.size(); }
-  static size_t tombstones(DynamicWorld& w)   { return w.npcList->frozenTombstones; }
-  static bool   frozenSorted(DynamicWorld& w) { return w.npcList->frozenSorted; }
+  static const NpcContactGrid& frozenGrid(DynamicWorld& w) { return w.npcList->frozenCells; }
+
+  static size_t visitedFrozen(DynamicWorld& w, float loX, float hiX, float loZ, float hiZ) {
+    size_t n = 0;
+    w.npcList->visitFrozen(loX, hiX, loZ, hiZ, [&](Body&) { ++n; });
+    return n;
+    }
+
+  static void visitFrozenOrder(DynamicWorld& w, float loX, float hiX, float loZ, float hiZ,
+                               std::vector<const Body*>& out) {
+    out.clear();
+    w.npcList->visitFrozen(loX, hiX, loZ, hiZ, [&](Body& b) { out.push_back(&b); });
+    }
+
+  static void visitFrozenScan(DynamicWorld& w, float loX, float hiX, float loZ, float hiZ,
+                              std::vector<const Body*>& out) {
+    out.clear();
+    const auto& frozen = w.npcList->frozen;
+    if(frozen.empty() || !std::isfinite(loX) || !std::isfinite(hiX) || !std::isfinite(loZ) || !std::isfinite(hiZ) ||
+       static_cast<double>(hiX) + 2.0 < static_cast<double>(loX) ||
+       static_cast<double>(hiZ) + 2.0 < static_cast<double>(loZ))
+      return;
+    const double cs     = static_cast<double>(NpcContactGrid::CellSize);
+    const double cellsX = (static_cast<double>(hiX) - static_cast<double>(loX)) / cs + 2.0;
+    const double cellsZ = (static_cast<double>(hiZ) - static_cast<double>(loZ)) / cs + 2.0;
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    const bool useBox = NpcContactGrid::tryCellBounds(
+                            static_cast<double>(loX) - 1.0, static_cast<double>(hiX) + 1.0,
+                            static_cast<double>(loZ) - 1.0, static_cast<double>(hiZ) + 1.0,
+                            x0, x1, z0, z1) &&
+                        cellsX * cellsZ < static_cast<double>(frozen.size());
+    for(const auto& r : frozen) {
+      if(r.body == nullptr)
+        continue;
+      if(useBox) {
+        const int cx = static_cast<int>(std::floor(r.body->pos.x / static_cast<float>(NpcContactGrid::CellSize)));
+        const int cz = static_cast<int>(std::floor(r.body->pos.z / static_cast<float>(NpcContactGrid::CellSize)));
+        if(cx < x0 || cx > x1 || cz < z0 || cz > z1)
+          continue;
+        }
+      out.push_back(r.body);
+      }
+    }
+
+  static void tickAabbs(DynamicWorld& w) { w.npcList->tickAabbs(); }
+
+  static bool hasCollisionPair(const DynamicWorld& w, const Body& a, const Body& b,
+                               Tempest::Vec3& normal, float& depth) {
+    return w.npcList->hasCollision(a, b, normal, depth);
+    }
+
+  static bool rayTestBody(DynamicWorld& w, Body& b, const Tempest::Vec3& s, const Tempest::Vec3& dir,
+                          float tMax, float extR, float& proj) {
+    return w.npcList->rayTest(b, s, dir, tMax, extR, proj);
+    }
+
+  static const Body* lastActiveBody(DynamicWorld& w) {
+    return w.npcList->body.empty() ? nullptr : w.npcList->body.back().body;
+    }
+
+  static const void* frozenTokenAt(DynamicWorld& w, size_t slot) {
+    return (slot < w.npcList->frozen.size() && w.npcList->frozen[slot].body != nullptr)
+               ? w.npcList->frozen[slot].body->userPointer
+               : nullptr;
+    }
+
+  static void buildLinearTwin(DynamicWorld& src, DynamicWorld& dst,
+                              const std::vector<const Skeleton*>& shapePool,
+                              std::vector<DynamicWorld::NpcItem>& dstItems,
+                              std::vector<const Body*>& srcBodies) {
+    dst.npcList->cells.reset();
+    dstItems.clear();
+    srcBodies.clear();
+    const size_t total = src.npcList->body.size() + src.npcList->frozen.size();
+    dstItems.reserve(total);
+    srcBodies.reserve(total);
+    auto append = [&](const Body* b) {
+      if(b == nullptr)
+        return;
+      const Skeleton* sk = shapePool[0];
+      for(const auto* cand : shapePool) {
+        if(std::abs((cand->bboxCol[1].y - cand->bboxCol[0].y) - b->h) < 1.f) {
+          sk = cand;
+          break;
+          }
+        }
+      dstItems.push_back(dst.addGhostObj(sk));
+      srcBodies.push_back(b);
+      auto& item = dstItems.back();
+      item.setUserPointer(b->userPointer);
+      item.setPosition(b->pos);
+      if(!b->enable)
+        item.setEnable(false);
+      if(b->walk != nullptr)
+        item.setWalkCursor(b->walk);
+      if(!dst.npcList->body.empty() && dst.npcList->body.back().body != nullptr)
+        dst.npcList->body.back().body->angle = b->angle;
+      };
+    for(const auto& r : src.npcList->body)
+      append(r.body);
+    for(const auto& r : src.npcList->frozen)
+      append(r.body);
+    }
 
   static size_t visited(DynamicWorld& w, const Tempest::Vec3& s, const Tempest::Vec3& e, float extR) {
     size_t n = 0;
@@ -848,6 +951,7 @@ void testZeroAllocAndCrowdedTableCap() {
 
 // Live DynamicWorld + NpcBodyList::del integration test (both cells enabled and disabled).
 void testDynamicWorldNpcBodyList(bool cellsEnabled) {
+  using R = NpcBodyRayContract;
   asset::ModelHierarchy hierarchy{};
   hierarchy.collision_bbox.min = {-25.f, 0.f, -25.f};
   hierarchy.collision_bbox.max = {25.f, 180.f, 25.f};
@@ -910,22 +1014,25 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
     // Freeze everything.
     world.tick(0);
     world.tick(0);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "lifecycle-all-frozen");
 
-    // Move one frozen NPC out of order to set frozenSorted=false, then delete neighbors.
+    // Move one frozen NPC across a cell boundary (promotes to active), then delete neighbors.
     items[3].setPosition({10000.f, 0.f, 0.f});
     items[1].suspendBody();
     items[5].suspendBody();
     items[7].setLogical(true);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "lifecycle-promote-and-suspend");
     CHECK(!items[7].hasBody() && items[7].isLogical());
     CHECK(world.rayNpc({9900.f, 90.f, 0.f}, {10100.f, 90.f, 0.f}, nullptr).npcHit ==
           reinterpret_cast<Npc*>(&tokens[3]));
     world.tick(0);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "lifecycle-post-tick");
     CHECK(world.rayNpc({9900.f, 90.f, 0.f}, {10100.f, 90.f, 0.f}, nullptr).npcHit ==
           reinterpret_cast<Npc*>(&tokens[3]));
   }
 
-  // 3. Mass freeze-then-delete (2,000 frozen NPCs): exercises amortized compaction (>64 && >=50%)
-  //    and full tombstone drain (frozenTombstones == frozen.size()).
+  // 3. Mass freeze-then-delete (2,000 frozen NPCs): exercises O(1) swap-tail eraseSwap
+  //    on frozenCells and full drain to empty.
   {
     constexpr int kMass = 2000;
     std::vector<DynamicWorld::NpcItem> crowd;
@@ -937,13 +1044,15 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
       crowd.back().setPosition({float(i) * 150.f, 0.f, 0.f});
       }
     world.tick(0);
-    world.tick(0); // all 2,000 now frozen & sorted
+    world.tick(0); // all 2,000 now frozen in frozenCells
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "mass-all-frozen");
 
-    // Delete first 1,800 frozen NPCs (triggers multiple compactFrozenTombstones() passes).
+    // Delete first 1,800 frozen NPCs via O(1) swap-tail erase.
     const auto t0 = Clock::now();
     for(int i = 0; i < 1800; ++i)
       crowd[size_t(i)].suspendBody();
     const double usMassDel = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "mass-after-1800-del");
 
     // Survivors [1800..1999] must remain intact and queryable (including moving a survivor).
     const float survX = float(1900) * 150.f;
@@ -953,8 +1062,9 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
     const float delX = float(500) * 150.f;
     CHECK(world.rayNpc({delX - 60.f, 90.f, 0.f}, {delX + 60.f, 90.f, 0.f}, nullptr).npcHit == nullptr);
 
-    // Move a surviving frozen NPC after compaction to confirm its cached body->frozen index is exact.
+    // Move a surviving frozen NPC after swap-tail erase to confirm its cached body->frozen index is exact.
     crowd[1900].setPosition({-2500.f, 0.f, 0.f});
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "mass-after-survivor-move");
     CHECK(world.rayNpc({-2560.f, 90.f, 0.f}, {-2440.f, 90.f, 0.f}, nullptr).npcHit ==
           reinterpret_cast<Npc*>(&tokens[1900]));
 
@@ -962,6 +1072,7 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
     for(int i = 1800; i < kMass; ++i)
       crowd[size_t(i)].suspendBody();
     world.tick(0);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "mass-after-drain");
 
     // Re-add one NPC after full drain to ensure clean state.
     crowd[0].resumeBody();
@@ -1352,16 +1463,17 @@ void testNpcContacts() {
   for(size_t i = 0; i < crowd.items.size(); i += 9)
     host.graph.insert(reinterpret_cast<const Npc*>(&crowd.tokens[i]));
   checkContactParity(crowd, hits, __LINE__);
-  // Steps in place, so that x is out of order, then teleports.
+  // Steps in place and teleports across 2D frozenCells.
   for(int round = 0; round < 3; ++round) {
     for(size_t i = size_t(round); i < crowd.items.size(); i += 2)
       crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{crowd.coord(-25.f, 25.f), 0.f, crowd.coord(-25.f, 25.f)});
-    CHECK(!R::frozenSorted(world) && R::frozen(world) > 600);
+    CHECK(R::frozen(world) > 600);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "contacts-step-in-place");
     checkContactParity(crowd, hits, __LINE__);
     }
   for(size_t i = 0; i < crowd.items.size(); i += 5)
     crowd.items[i].setPosition(crowd.point());
-  CHECK(R::list(world).frozenShift <= 512.f);
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "contacts-teleport");
   checkContactParity(crowd, hits, __LINE__);
   CHECK(hits > 1000);
   }
@@ -1443,10 +1555,11 @@ void testNpcRays(bool cellsEnabled, bool people) {
   crowd.stopWalks();
   checkRayParity(crowd, sum, __LINE__);
 
-  // Everyone frozen and sorted by X, walkers too.
+  // Everyone frozen in frozenCells, walkers too.
   world.tick(0);
   world.tick(0);
-  CHECK(R::active(world) == 0 && R::frozen(world) > 1000 && R::frozenSorted(world));
+  CHECK(R::active(world) == 0 && R::frozen(world) > 1000);
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "rays-all-frozen");
   checkRayParity(crowd, sum, __LINE__);
   for(size_t i = 1; i < 1500; i += 3)
     if(crowd.items[i].hasBody())
@@ -1456,26 +1569,28 @@ void testNpcRays(bool cellsEnabled, bool people) {
   for(size_t i = 1; i < 1500; i += 6)
     if(crowd.items[i].hasBody())
       crowd.items[i].publishWalkIndex();
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "rays-publish-walk");
   checkRayParity(crowd, sum, __LINE__);
   crowd.stopWalks();
 
-  // Frozen bodies that stepped in place: x is out of order until the next tick.
+  // Frozen bodies that stepped in place (cross-cell movers promote to active).
   world.tick(0);
   for(size_t i = 0; i < 1500; i += 4)
     if(crowd.items[i].hasBody())
       crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{crowd.coord(-90.f, 90.f), 0.f, crowd.coord(-90.f, 90.f)});
-  CHECK(!R::frozenSorted(world) && R::frozen(world) > 1000);
-  CHECK(R::list(world).frozenShift > 0.f && R::list(world).frozenShift < 91.f);
+  CHECK(R::frozen(world) > 700);
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "rays-step-in-place");
   checkRayParity(crowd, sum, __LINE__);
   {
     const Tempest::Vec3 at = crowd.items[1].position();
     CHECK(R::visited(world, at, at, 0.f) < 700); // still a part of them
   }
 
-  // Half thawed: records without a body between the frozen ones, in and out of order.
+  // Half thawed: remaining frozen NPCs stay packed in frozenCells while movers enter body.
   for(size_t i = 0; i < 1500; i += 2)
     crowd.items[i].setPosition(crowd.point());
-  CHECK(R::active(world) > 100 && R::frozen(world) > 100 && R::tombstones(world) > 0);
+  CHECK(R::active(world) > 100 && R::frozen(world) > 100);
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "rays-half-thawed");
   checkRayParity(crowd, sum, __LINE__);
   world.tick(0);
   checkRayParity(crowd, sum, __LINE__);
@@ -1515,6 +1630,977 @@ void testNpcRays(bool cellsEnabled, bool people) {
   CHECK(ac.count() == 0);
   CHECK(met > 0);
   }
+
+// ============================================================================
+// candidatesSegment & estimateSegmentCells Differential Parity
+// ============================================================================
+bool pointWithinChebyshevSegment(double px, double pz, double sx, double sz, double ex, double ez, double r) {
+  const double dx = ex - sx;
+  const double dz = ez - sz;
+  double tLo = 0.0, tHi = 1.0;
+  auto clipAxis = [&](double s, double d, double p) -> bool {
+    if(d == 0.0)
+      return std::abs(s - p) <= r;
+    const double a = (p - r - s) / d;
+    const double b = (p + r - s) / d;
+    tLo = std::max(tLo, std::min(a, b));
+    tHi = std::min(tHi, std::max(a, b));
+    return tLo <= tHi;
+    };
+  return clipAxis(sx, dx, px) && clipAxis(sz, dz, pz);
+  }
+
+void testCandidatesSegmentParity() {
+  std::vector<size_t> segOut, boxOut;
+
+  // 1. Empty grid + non-finite / negative-pad inputs.
+  {
+    NpcContactGrid emptyGrid;
+    emptyGrid.candidatesSegment(0.f, 0.f, 1000.f, 1000.f, 50.f, segOut);
+    CHECK(segOut.empty());
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+    CHECK(NpcContactGrid::estimateSegmentCells(qnan, 0.f, 10.f, 10.f, 5.f) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, pinf, 10.f, 10.f, 5.f) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, 0.f, ninf, 10.f, 5.f) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, 0.f, 10.f, qnan, 5.f) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, 0.f, 10.f, 10.f, qnan) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, 0.f, 10.f, 10.f, pinf) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(0.f, 0.f, 10.f, 10.f, -0.01f) == 0u);
+    CHECK(NpcContactGrid::estimateSegmentCells(-1e15f, -1e15f, 1e15f, 1e15f, 10.f) ==
+          std::numeric_limits<size_t>::max());
+  }
+
+  // 2. Boundary +/-512, large finite coords, zero-length, axis-aligned, steep, shallow, diagonal.
+  {
+    NpcContactGrid grid;
+    std::vector<std::pair<float, float>> pts;
+    const float edgeCoords[] = {
+      -5120.f, -512.01f, -512.f, -511.99f, -0.01f, 0.f, 0.01f,
+      511.99f, 512.f, 512.01f, 5120.f, 900000.f, 900512.f, -900000.f
+      };
+    for(float x : edgeCoords) {
+      for(float z : edgeCoords) {
+        pts.emplace_back(x, z);
+        grid.add(x, z);
+        }
+      }
+    // Dense 2D cloud across [-10000, 10000]^2.
+    std::mt19937 rng(0x5E63E47u);
+    std::uniform_real_distribution<float> posDist(-10000.f, 10000.f);
+    for(int i = 0; i < 4000; ++i) {
+      const float x = posDist(rng);
+      const float z = posDist(rng);
+      pts.emplace_back(x, z);
+      grid.add(x, z);
+      }
+    NpcContactGridContractAccess::verifyInvariants(grid, "segment-parity-grid");
+
+    // Non-finite / negative pad must return empty on non-empty grid too.
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    grid.candidatesSegment(qnan, 0.f, 100.f, 100.f, 10.f, segOut);
+    CHECK(segOut.empty());
+    grid.candidatesSegment(0.f, 0.f, 100.f, 100.f, -1.f, segOut);
+    CHECK(segOut.empty());
+    grid.candidatesSegment(0.f, 0.f, 100.f, pinf, 10.f, segOut);
+    CHECK(segOut.empty());
+
+    // Huge finite coords overflow int cells -> SIZE_MAX + emitAllSlots.
+    grid.candidatesSegment(-1e15f, -1e15f, 1e15f, 1e15f, 10.f, segOut);
+    CHECK(segOut.size() == pts.size());
+    for(size_t i = 0; i < segOut.size(); ++i)
+      CHECK(segOut[i] == i);
+
+    struct SegCase { float sx, sz, ex, ez, pad; };
+    std::vector<SegCase> cases = {
+      {0.f, 0.f, 0.f, 0.f, 0.f},                               // zero-length at origin
+      {512.f, -512.f, 512.f, -512.f, 1.f},                     // zero-length on cell corner
+      {-512.f, 0.f, 512.f, 0.f, 0.f},                          // horizontal on z=0
+      {0.f, -5120.f, 0.f, 5120.f, 10.f},                       // vertical on x=0
+      {-5000.f, 512.f, 5000.f, 512.5f, 5.f},                   // near-horizontal (|dz| < 1)
+      {512.f, -5000.f, 512.5f, 5000.f, 5.f},                   // near-vertical (|dx| < 1)
+      {-5000.f, -5000.f, 5000.f, 5000.f, 50.f},                // 14142 cm 45-deg diagonal
+      {-8000.f, 1000.f, 8000.f, -1500.f, 75.f},                // shallow diagonal
+      {1000.f, -8000.f, -1500.f, 8000.f, 75.f},                // steep diagonal
+      {899000.f, 899000.f, 901000.f, 901000.f, 20.f},          // large finite coordinates
+      {-901000.f, -5000.f, -899000.f, 5000.f, 20.f}
+      };
+    const float pads[] = {0.f, 10.f, 64.f, 300.f};
+    for(int i = 0; i < 400; ++i) {
+      const float sx = posDist(rng);
+      const float sz = posDist(rng);
+      float ex = posDist(rng);
+      float ez = posDist(rng);
+      if(i % 10 == 0) {
+        ex = sx; ez = sz; // zero-length
+        } else if(i % 10 == 1) {
+        ez = sz + 0.25f; // shallow near-horizontal
+        } else if(i % 10 == 2) {
+        ex = sx + 0.25f; // steep near-vertical
+        }
+      cases.push_back({sx, sz, ex, ez, pads[static_cast<size_t>(i % 4)]});
+      }
+
+    std::vector<uint8_t> inBox(pts.size(), 0u);
+    std::vector<uint8_t> inSeg(pts.size(), 0u);
+    for(const auto& sc : cases) {
+      grid.candidatesSegment(sc.sx, sc.sz, sc.ex, sc.ez, sc.pad, segOut);
+      const float loX = std::min(sc.sx, sc.ex) - sc.pad - 2.f;
+      const float hiX = std::max(sc.sx, sc.ex) + sc.pad + 2.f;
+      const float loZ = std::min(sc.sz, sc.ez) - sc.pad - 2.f;
+      const float hiZ = std::max(sc.sz, sc.ez) + sc.pad + 2.f;
+      grid.candidatesBox(loX, hiX, loZ, hiZ, boxOut);
+
+      for(size_t i = 1; i < segOut.size(); ++i)
+        CHECK(segOut[i - 1] < segOut[i]);
+
+      std::fill(inBox.begin(), inBox.end(), 0u);
+      std::fill(inSeg.begin(), inSeg.end(), 0u);
+      for(size_t s : boxOut)
+        inBox[s] = 1u;
+      for(size_t s : segOut) {
+        CHECK(s < pts.size());
+        CHECK(inBox[s] != 0u);
+        inSeg[s] = 1u;
+        }
+      for(size_t s = 0; s < pts.size(); ++s) {
+        if(pointWithinChebyshevSegment(static_cast<double>(pts[s].first), static_cast<double>(pts[s].second),
+                                       static_cast<double>(sc.sx), static_cast<double>(sc.sz),
+                                       static_cast<double>(sc.ex), static_cast<double>(sc.ez),
+                                       static_cast<double>(sc.pad) + 1.0)) {
+          CHECK(inSeg[s] != 0u);
+          }
+        }
+      }
+
+    // Diagonal 10,000 cm ray locality vs full box: estimate and candidates must be O(L / CellSize).
+    const size_t estDiag = NpcContactGrid::estimateSegmentCells(-3500.f, -3500.f, 3571.f, 3571.f, 50.f);
+    CHECK(estDiag > 0u && estDiag < 200u);
+    grid.candidatesSegment(-3500.f, -3500.f, 3571.f, 3571.f, 50.f, segOut);
+    grid.candidatesBox(-3552.f, 3623.f, -3552.f, 3623.f, boxOut);
+    CHECK(segOut.size() * 3u < boxOut.size());
+  }
+  std::puts("candidatesSegment & estimateSegmentCells differential parity passed");
+  }
+
+// ============================================================================
+// Multi-Band XZ Parity (visitFrozen, hasCollision, clipNpc/moveVirtual, visitRay)
+// ============================================================================
+asset::WorldMesh makeTiledFloorMesh(float halfSpan, int tilesPerAxis) {
+  asset::WorldMesh mesh;
+  mesh.materials.resize(1);
+  mesh.materials[0].group = asset::MaterialGroup::STONE;
+  const float step = (2.f * halfSpan) / static_cast<float>(tilesPerAxis);
+  for(int iz = 0; iz < tilesPerAxis; ++iz) {
+    for(int ix = 0; ix < tilesPerAxis; ++ix) {
+      const float x0 = -halfSpan + static_cast<float>(ix) * step;
+      const float x1 = x0 + step;
+      const float z0 = -halfSpan + static_cast<float>(iz) * step;
+      const float z1 = z0 + step;
+      const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+      mesh.vertices.push_back({x0, 0.f, z0});
+      mesh.vertices.push_back({x0, 0.f, z1});
+      mesh.vertices.push_back({x1, 0.f, z1});
+      mesh.vertices.push_back({x1, 0.f, z0});
+      for(uint32_t idx : {0u, 1u, 2u, 0u, 2u, 3u})
+        mesh.polygons.vertex_indices.push_back(base + idx);
+      mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), 2u, 0u);
+      }
+    }
+  return mesh;
+  }
+
+void checkMultiBandFrozenAndRayParity(DynamicWorld& world, std::vector<DynamicWorld::NpcItem>& items,
+                                      std::vector<int>& tokens, const std::vector<const Skeleton*>& shapePool,
+                                      const std::vector<DynamicWorld::NpcItem>& probes,
+                                      const std::vector<int>& probeTokens,
+                                      const asset::WorldMesh& floorMesh, std::mt19937& rng, const char* tag) {
+  using R = NpcBodyRayContract;
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), tag);
+
+  // 1. visitFrozen parity across 120 Z-bands, multi-band spans, +/-512 edges, and huge bounds.
+  std::vector<const R::Body*> gotF, wantF;
+  for(int b = 0; b < 120; b += 3) {
+    const float zMid = static_cast<float>(b - 60) * 600.f;
+    R::visitFrozenOrder(world, -900.f, 900.f, zMid - 120.f, zMid + 120.f, gotF);
+    R::visitFrozenScan(world, -900.f, 900.f, zMid - 120.f, zMid + 120.f, wantF);
+    CHECK(gotF == wantF);
+    }
+  // Exact boundary, inverted, NaN, and huge finite fallback boxes.
+  R::visitFrozenOrder(world, -512.f, 512.f, -512.f, 512.f, gotF);
+  R::visitFrozenScan(world, -512.f, 512.f, -512.f, 512.f, wantF);
+  CHECK(gotF == wantF);
+  R::visitFrozenOrder(world, 100.f, -100.f, 100.f, -100.f, gotF);
+  CHECK(gotF.empty());
+  R::visitFrozenOrder(world, std::numeric_limits<float>::quiet_NaN(), 100.f, 0.f, 100.f, gotF);
+  CHECK(gotF.empty());
+  R::visitFrozenOrder(world, -1e15f, 1e15f, -1e15f, 1e15f, gotF);
+  R::visitFrozenScan(world, -1e15f, 1e15f, -1e15f, 1e15f, wantF);
+  CHECK(gotF == wantF);
+
+  // 2. hasCollision parity (including normal accumulation and tie-breaking in dense clusters).
+  for(size_t i = 0; i < items.size(); i += 3) {
+    if(!items[i].hasBody())
+      continue;
+    CHECK(R::contact(world, items[i]) == R::contactScan(world, &tokens[i]));
+    }
+  for(size_t pi = 0; pi < probes.size(); ++pi)
+    CHECK(R::contact(world, probes[pi]) == R::contactScan(world, &probeTokens[pi]));
+
+  // 3. visitRay / rayTest / rayTestAll parity across Z bands.
+  std::uniform_real_distribution<float> xDist(-1400.f, 1400.f);
+  std::uniform_real_distribution<float> zDist(-37000.f, 37000.f);
+  std::uniform_real_distribution<float> yawDist(0.f, 6.283185f);
+  std::vector<const Npc*> gotR, wantR;
+  for(int r = 0; r < 180; ++r) {
+    const size_t bandIdx = static_cast<size_t>((r * 7) % static_cast<int>(items.size()));
+    const bool useBandPos = (r & 1) != 0 && items[bandIdx].hasBody();
+    const auto s = useBandPos
+                       ? items[bandIdx].position() + Tempest::Vec3{xDist(rng) * 0.1f, 90.f, xDist(rng) * 0.1f}
+                       : Tempest::Vec3{xDist(rng), 90.f, zDist(rng)};
+    const float yaw = yawDist(rng);
+    static constexpr float kReaches[4] = {60.f, 600.f, 3000.f, 10000.f};
+    const float reach = kReaches[static_cast<size_t>(r % 4)];
+    const auto e = s + Tempest::Vec3{std::cos(yaw), 0.f, std::sin(yaw)} * reach;
+    const float extR = (r % 3 == 0) ? 40.f : 1.f;
+    const Npc* except = (r % 4 == 0) ? reinterpret_cast<const Npc*>(&tokens[bandIdx]) : nullptr;
+    float gotAt = 0.f, wantAt = 0.f;
+    const Npc* one = R::one(world, s, e, extR, except, gotAt);
+    const Npc* oneW = R::oneScan(world, s, e, extR, except, wantAt);
+    CHECK(one == oneW && gotAt == wantAt);
+    R::all(world, s, e, extR, gotR);
+    R::allScan(world, s, e, extR, wantR);
+    CHECK(gotR == wantR);
+    }
+
+  // 4. clipNpc (moveVirtual on floor mesh) parity vs zero-grid linear-scan twin DynamicWorld.
+  ContactHost twinHost;
+  DynamicWorld twin(nullptr, floorMesh);
+  R::setHost(twin, twinHost);
+  std::vector<DynamicWorld::NpcItem> twinItems;
+  std::vector<const R::Body*> srcBodies;
+  R::buildLinearTwin(world, twin, shapePool, twinItems, srcBodies);
+
+  for(size_t pi = 0; pi < probes.size(); ++pi) {
+    // Locate matching twin probe by body pointer via userPointer token.
+    const R::Body* srcProbeBody = R::find(world, &probeTokens[pi]);
+    size_t twinIdx = size_t(-1);
+    for(size_t k = 0; k < srcBodies.size(); ++k) {
+      if(srcBodies[k] == srcProbeBody) {
+        twinIdx = k;
+        break;
+        }
+      }
+    CHECK(twinIdx != size_t(-1));
+    if(twinIdx == size_t(-1))
+      continue;
+
+    auto& fastProbe = const_cast<DynamicWorld::NpcItem&>(probes[pi]);
+    fastProbe.resetVirtual();
+    auto& slowProbe = twinItems[twinIdx];
+    const Tempest::Vec3 disp{(pi % 2 == 0) ? 45.f : -45.f, 0.f, (pi % 3 == 0) ? 20.f : -20.f};
+    const auto rFast = fastProbe.moveVirtual(disp, 17, 50.f, 0.785398f, 80.f, nullptr);
+    const auto rSlow = slowProbe.moveVirtual(disp, 17, 50.f, 0.785398f, 80.f, nullptr);
+    CHECK(rFast.position == rSlow.position);
+    CHECK(rFast.blocked == rSlow.blocked);
+    CHECK(rFast.collision.npc == rSlow.collision.npc);
+    CHECK(rFast.collision.npcCol == rSlow.collision.npcCol);
+    CHECK(rFast.collision.normal == rSlow.collision.normal);
+    CHECK(rFast.obstacleNpc == rSlow.obstacleNpc);
+    CHECK(rFast.obstacleNormal == rSlow.obstacleNormal);
+    }
+  }
+
+void testMultiBandXZParity(bool cellsEnabled) {
+  using R = NpcBodyRayContract;
+  const asset::WorldMesh floorMesh = makeTiledFloorMesh(40000.f, 16);
+  ContactHost host;
+  DynamicWorld world(nullptr, floorMesh);
+  R::setHost(world, host);
+  CHECK((R::list(world).cells != nullptr) == cellsEnabled);
+
+  std::unique_ptr<Skeleton> shapes[3];
+  static constexpr float half[3] = {25.f, 70.f, 180.f};
+  static constexpr float height[3] = {180.f, 130.f, 420.f};
+  for(size_t i = 0; i < 3; ++i) {
+    asset::ModelHierarchy h{};
+    h.collision_bbox.min = {-half[i], 0.f, -half[i]};
+    h.collision_bbox.max = {half[i], height[i], half[i]};
+    shapes[i] = std::make_unique<Skeleton>(h, nullptr, "MULTIBAND_CONTRACT_SHAPE");
+    }
+  const std::vector<const Skeleton*> shapePool = {shapes[0].get(), shapes[1].get(), shapes[2].get()};
+
+  // 120 Z bands ([-36000, +35400]), 10 NPCs/band = 1,200 NPCs at overlapping X in [-800, 800].
+  constexpr int kBands = 120;
+  constexpr int kPerBand = 10;
+  constexpr size_t kTotal = size_t(kBands * kPerBand);
+  std::mt19937 rng(0x2956B4D1u);
+  std::uniform_real_distribution<float> xDist(-800.f, 800.f);
+  std::uniform_real_distribution<float> jitter(-40.f, 40.f);
+  std::vector<DynamicWorld::NpcItem> items;
+  std::vector<int> tokens(kTotal, 0);
+  items.reserve(kTotal);
+
+  for(int b = 0; b < kBands; ++b) {
+    const float zBand = static_cast<float>(b - 60) * 600.f;
+    for(int j = 0; j < kPerBand; ++j) {
+      const size_t idx = static_cast<size_t>(b * kPerBand + j);
+      const size_t skIdx = (idx % 37 == 0) ? 2u : ((idx % 9 == 0) ? 1u : 0u);
+      items.push_back(world.addGhostObj(shapes[skIdx].get()));
+      items.back().setUserPointer(reinterpret_cast<Npc*>(&tokens[idx]));
+      // Dense overlapping clusters in bands 10, 40, 75, 110 for normal accumulation & tie-breaking.
+      if((b == 10 || b == 40 || b == 75 || b == 110) && j < 5) {
+        items.back().setPosition({100.f + static_cast<float>(j) * 8.f, 0.f, zBand + static_cast<float>(j) * 4.f});
+        } else {
+        items.back().setPosition({xDist(rng), 0.f, zBand + jitter(rng)});
+        }
+      items.back().setRotation(static_cast<float>((idx * 37u) % 360u));
+      }
+    }
+
+  // Disabled, suspended, and logical NPCs across bands.
+  for(size_t i = 2; i < kTotal; i += 29)
+    items[i].setEnable(false);
+  for(size_t i = 5; i < kTotal; i += 41)
+    items[i].suspendBody();
+  for(size_t i = 7; i < kTotal; i += 53)
+    items[i].setLogical(true);
+
+  // 8 active probe movers in distinct Z bands separated by > 3,600 cm so they never interact.
+  constexpr int kProbeBands[8] = {10, 22, 40, 52, 75, 88, 102, 110};
+  std::vector<DynamicWorld::NpcItem> probes;
+  std::vector<int> probeTokens(8, 0);
+  probes.reserve(8);
+  for(int p = 0; p < 8; ++p) {
+    const float zBand = static_cast<float>(kProbeBands[p] - 60) * 600.f;
+    probes.push_back(world.addGhostObj(shapes[0].get()));
+    probes.back().setUserPointer(reinterpret_cast<Npc*>(&probeTokens[static_cast<size_t>(p)]));
+    probes.back().setPosition({80.f, 0.f, zBand});
+    }
+
+  // Phase 1: Freeze all 1,200 band NPCs (keep probes active via fresh position touch).
+  R::tick(world);
+  R::tick(world);
+  for(int p = 0; p < 8; ++p) {
+    const float zBand = static_cast<float>(kProbeBands[p] - 60) * 600.f;
+    probes[static_cast<size_t>(p)].setPosition({65.f, 0.f, zBand});
+    }
+  CHECK(R::frozen(world) > 1000);
+  checkMultiBandFrozenAndRayParity(world, items, tokens, shapePool, probes, probeTokens,
+                                   floorMesh, rng, "multiband-all-frozen");
+
+  // Phase 2: Same-cell frozen walk publication vs cross-cell promotion.
+  NpcWalkCursor::Epoch walkEpoch{10, 8};
+  walkEpoch.steps[11 % NpcWalkCursor::Capacity] = {10, 10};
+  walkEpoch.steps[12 % NpcWalkCursor::Capacity] = {20, 30};
+  std::vector<std::unique_ptr<NpcWalkCursor>> walkCursors;
+  std::vector<size_t> sameCellWalkIdx, promoteWalkIdx;
+  for(size_t i = 0; i < kTotal; i += 25) {
+    if(!items[i].hasBody() || !items[i].isWalkFrozen())
+      continue;
+    auto c = std::make_unique<NpcWalkCursor>();
+    const auto p = items[i].position();
+    const bool promote = (promoteWalkIdx.size() < 20);
+    // Align start to stay in cell or cross +512 cell boundary on step 11.
+    const float cellStart = std::floor(p.x / 512.f) * 512.f;
+    const auto startPos = promote ? Tempest::Vec3{cellStart + 490.f, 0.f, p.z}
+                                  : Tempest::Vec3{cellStart + 100.f, 0.f, p.z};
+    items[i].setPosition(startPos);
+    c->epoch = &walkEpoch;
+    c->start = 10;
+    c->slot = 7;
+    c->anchor = {items[i].position(), 0.f, 0, 10};
+    c->lo = c->anchor.position;
+    c->hi = c->anchor.position + Tempest::Vec3{150.f, 0.f, 0.f};
+    c->advance = [](const NpcWalkCursor&, const NpcWalkCursor::Pose& pose, NpcWalkCursor::Step s) {
+      return NpcWalkCursor::Pose{pose.position + Tempest::Vec3{5.f, 0.f, 0.f} * static_cast<float>(s.dt),
+                                 pose.degrees, s.dt, s.tick};
+      };
+    if(items[i].isWalkFrozen()) {
+      items[i].setWalkCursor(c.get());
+      if(std::floor((c->anchor.position.x + 50.f) / 512.f) != std::floor(c->anchor.position.x / 512.f))
+        promoteWalkIdx.push_back(i);
+      else
+        sameCellWalkIdx.push_back(i);
+      walkCursors.push_back(std::move(c));
+      }
+    }
+  walkEpoch.frame = 11;
+  CHECK(!sameCellWalkIdx.empty() && !promoteWalkIdx.empty());
+  for(size_t idx : sameCellWalkIdx) {
+    CHECK(items[idx].publishWalkIndex());
+    CHECK(items[idx].isWalkFrozen());
+    }
+  for(size_t idx : promoteWalkIdx) {
+    CHECK(items[idx].publishWalkIndex());
+    CHECK(!items[idx].isWalkFrozen());
+    }
+  for(size_t i = 0; i < kTotal; ++i)
+    if(items[i].hasBody())
+      items[i].setWalkCursor(nullptr);
+  checkMultiBandFrozenAndRayParity(world, items, tokens, shapePool, probes, probeTokens,
+                                   floorMesh, rng, "multiband-walk-publish");
+
+  // Phase 3: Cross-band teleports + active<->frozen tick transitions.
+  for(size_t i = 0; i < kTotal; i += 8) {
+    if(!items[i].hasBody())
+      continue;
+    const float zNew = static_cast<float>(((static_cast<int>(i) * 17) % kBands) - 60) * 600.f;
+    items[i].setPosition({xDist(rng), 0.f, zNew});
+    }
+  R::tick(world); // freezes previous active movers that did not move this tick
+  for(int p = 0; p < 8; ++p) {
+    const float zBand = static_cast<float>(kProbeBands[p] - 60) * 600.f;
+    probes[static_cast<size_t>(p)].setPosition({72.f, 0.f, zBand});
+    }
+  checkMultiBandFrozenAndRayParity(world, items, tokens, shapePool, probes, probeTokens,
+                                   floorMesh, rng, "multiband-teleport-tick");
+
+  // Phase 4: Head, middle, and tail deletions from frozen (via both suspendBody and ~NpcItem).
+  R::tick(world);
+  R::tick(world);
+  for(int p = 0; p < 8; ++p) {
+    const float zBand = static_cast<float>(kProbeBands[p] - 60) * 600.f;
+    probes[static_cast<size_t>(p)].setPosition({76.f, 0.f, zBand});
+    }
+  const auto removeFrozenAtSlot = [&](size_t targetSlot, bool destroyItem) {
+    if(targetSlot >= R::frozen(world))
+      return;
+    const void* targetToken = R::frozenTokenAt(world, targetSlot);
+    for(size_t idx = 0; idx < items.size(); ++idx) {
+      if(&tokens[idx] == targetToken) {
+        if(destroyItem)
+          items[idx] = DynamicWorld::NpcItem();
+        else
+          items[idx].suspendBody();
+        break;
+        }
+      }
+    };
+  removeFrozenAtSlot(0u, false); // head
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "multiband-del-head");
+  removeFrozenAtSlot(R::frozen(world) / 2u, true); // middle (~NpcItem / del)
+  NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "multiband-del-mid");
+  if(R::frozen(world) > 0u) {
+    removeFrozenAtSlot(R::frozen(world) - 1u, false); // tail
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "multiband-del-tail");
+    }
+  checkMultiBandFrozenAndRayParity(world, items, tokens, shapePool, probes, probeTokens,
+                                   floorMesh, rng, "multiband-head-mid-tail");
+  std::puts(cellsEnabled ? "Multi-band XZ parity (cells=ON) passed" : "Multi-band XZ parity (cells=OFF) passed");
+  }
+
+// ============================================================================
+// O(1) Local Candidate Count in visitFrozen & O(L / CellSize) Ray Locality
+// ============================================================================
+void testFrozenVisitO1AndRayLocality() {
+  using R = NpcBodyRayContract;
+  asset::ModelHierarchy h{};
+  h.collision_bbox.min = {-25.f, 0.f, -25.f};
+  h.collision_bbox.max = {25.f, 180.f, 25.f};
+  Skeleton shape(h, nullptr, "O1_LOCALITY_SHAPE");
+
+  // 1. visitFrozen target-band candidate count must stay constant across N = 100, 5000, 20000
+  //    when off-band frozen NPCs share the exact same X coordinate in distant Z bands.
+  for(const size_t totalN : {size_t(100), size_t(5000), size_t(20000)}) {
+    DynamicWorld world(nullptr, asset::WorldMesh{});
+    std::vector<DynamicWorld::NpcItem> items;
+    items.reserve(totalN);
+    constexpr size_t kLocalCount = 8;
+    for(size_t i = 0; i < kLocalCount; ++i) {
+      items.push_back(world.addGhostObj(&shape));
+      items.back().setPosition({120.f + static_cast<float>(i) * 35.f, 0.f, 150.f + static_cast<float>(i) * 30.f});
+      }
+    for(size_t i = kLocalCount; i < totalN; ++i) {
+      items.push_back(world.addGhostObj(&shape));
+      // Exact same X range [120..365] inside cell ix=0, separated along Z in distant bands!
+      const float xSame = 120.f + static_cast<float>(i % kLocalCount) * 35.f;
+      const float zFar  = 2000.f + static_cast<float>(i - kLocalCount) * 600.f;
+      items.back().setPosition({xSame, 0.f, zFar});
+      }
+    world.tick(0);
+    world.tick(0);
+    CHECK(R::active(world) == 0u && R::frozen(world) == totalN);
+    NpcContactGridContractAccess::verifyInvariants(R::frozenGrid(world), "o1-frozen-visit");
+
+    // Box stays strictly within cell (0, 0) even with +/-1 cm padding.
+    const size_t visitedLocal = R::visitedFrozen(world, 50.f, 450.f, 50.f, 450.f);
+    CHECK(visitedLocal == kLocalCount);
+    // Box spanning two cells (0, 0) and (0, 1) where (0, 1) is empty also sees only kLocalCount.
+    const size_t visitedTwoCell = R::visitedFrozen(world, 50.f, 450.f, 50.f, 700.f);
+    CHECK(visitedTwoCell == kLocalCount);
+    }
+
+  // 2. Ray locality: 10,000 cm diagonal ray visits O(L / CellSize) bodies regardless of total N.
+  std::vector<size_t> diagCounts;
+  for(const int zHalfRows : {50, 100}) {
+    DynamicWorld world(nullptr, asset::WorldMesh{});
+    const size_t total = static_cast<size_t>(100 * (2 * zHalfRows)); // 10,000 vs 20,000
+    std::vector<DynamicWorld::NpcItem> items;
+    std::vector<int> tokens(total, 0);
+    items.reserve(total);
+    for(int iz = -zHalfRows; iz < zHalfRows; ++iz) {
+      for(int ix = -50; ix < 50; ++ix) {
+        const size_t idx = items.size();
+        items.push_back(world.addGhostObj(&shape));
+        items.back().setUserPointer(reinterpret_cast<Npc*>(&tokens[idx]));
+        items.back().setPosition({static_cast<float>(ix) * 256.f + 64.f, 0.f,
+                                  static_cast<float>(iz) * 256.f + 64.f});
+        }
+      }
+    world.tick(0);
+    world.tick(0);
+    CHECK(R::frozen(world) == total);
+
+    const Tempest::Vec3 s{-3500.f, 90.f, -3500.f};
+    const Tempest::Vec3 e{3571.f, 90.f, 3571.f}; // length ~= 10,000 cm
+    const size_t visited = R::visited(world, s, e, 1.f);
+    CHECK(visited > 0u && visited < 450u); // O(L/CellSize) << O((L/CellSize)^2) (~1000+ in box)
+    diagCounts.push_back(visited);
+
+    float gotAt = 0.f, wantAt = 0.f;
+    CHECK(R::one(world, s, e, 1.f, nullptr, gotAt) == R::oneScan(world, s, e, 1.f, nullptr, wantAt));
+    CHECK(gotAt == wantAt);
+    std::vector<const Npc*> gotAll, wantAll;
+    R::all(world, s, e, 1.f, gotAll);
+    R::allScan(world, s, e, 1.f, wantAll);
+    CHECK(gotAll == wantAll);
+    }
+  CHECK(diagCounts[0] == diagCounts[1]);
+  std::puts("O(1) local visitFrozen candidate count and O(L/CellSize) ray locality passed");
+  }
+
+// ============================================================================
+// Zero Steady-State Heap Allocations across Queries, Walks & Transitions
+// ============================================================================
+void testZeroAllocSteadyState() {
+  using R = NpcBodyRayContract;
+  const asset::WorldMesh floorMesh = makeTiledFloorMesh(20000.f, 8);
+  ContactHost host;
+  DynamicWorld world(nullptr, floorMesh);
+  R::setHost(world, host);
+
+  asset::ModelHierarchy h{};
+  h.collision_bbox.min = {-25.f, 0.f, -25.f};
+  h.collision_bbox.max = {25.f, 180.f, 25.f};
+  Skeleton shape(h, nullptr, "ZERO_ALLOC_CONTRACT_SHAPE");
+
+  // Populate 200 frozen background NPCs across 40 cells so both cells and frozenCells
+  // reach steady table capacity (128+) with no rehash during steady-state churn.
+  std::vector<DynamicWorld::NpcItem> bg;
+  std::vector<int> bgTokens(210, 0);
+  bg.reserve(210);
+  for(int i = 0; i < 200; ++i) {
+    bg.push_back(world.addGhostObj(&shape));
+    bg.back().setUserPointer(reinterpret_cast<Npc*>(&bgTokens[static_cast<size_t>(i)]));
+    const float x = static_cast<float>(i % 10) * 512.f + 250.f;
+    const float z = static_cast<float>((i / 10) % 4) * 512.f + 250.f;
+    bg.back().setPosition({x, 0.f, z});
+    }
+  // Keep anchors in cells (10..13, 0) so those buckets never empty/re-allocate.
+  for(int c = 10; c <= 13; ++c) {
+    bg.push_back(world.addGhostObj(&shape));
+    bg.back().setUserPointer(reinterpret_cast<Npc*>(&bgTokens[static_cast<size_t>(200 + c - 10)]));
+    bg.back().setPosition({static_cast<float>(c) * 512.f + 250.f, 0.f, 250.f});
+    }
+
+  int actorTokens[8] = {};
+  auto colProbe       = world.addGhostObj(&shape);
+  auto mover          = world.addGhostObj(&shape);
+  auto sameCellFrozen = world.addGhostObj(&shape);
+  auto walkSame       = world.addGhostObj(&shape);
+  auto walkPromote    = world.addGhostObj(&shape);
+  auto toFreeze       = world.addGhostObj(&shape);
+  auto suspender      = world.addGhostObj(&shape);
+
+  colProbe.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[0]));
+  mover.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[1]));
+  sameCellFrozen.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[2]));
+  walkSame.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[3]));
+  walkPromote.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[4]));
+  toFreeze.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[5]));
+  suspender.setUserPointer(reinterpret_cast<Npc*>(&actorTokens[6]));
+
+  colProbe.setPosition({250.f, 0.f, 250.f});
+  mover.setPosition({10.f * 512.f + 200.f, 0.f, 250.f});
+  sameCellFrozen.setPosition({750.f, 0.f, 250.f});
+  walkSame.setPosition({1200.f, 0.f, 250.f});
+  walkPromote.setPosition({1950.f, 0.f, 250.f});
+  toFreeze.setPosition({2750.f, 0.f, 250.f});
+  suspender.setPosition({3250.f, 0.f, 250.f});
+
+  NpcWalkCursor::Epoch clockSame{10, 8}, clockPromote{10, 8};
+  clockSame.steps[11 % NpcWalkCursor::Capacity] = {10, 10};
+  clockPromote.steps[11 % NpcWalkCursor::Capacity] = {15, 15};
+
+  NpcWalkCursor walkSameCur, walkPromoteCur;
+  walkSameCur.epoch = &clockSame;
+  walkSameCur.start = 10;
+  walkSameCur.slot  = 7;
+  walkSameCur.anchor = {{1200.f, 0.f, 250.f}, 0.f, 0, 10};
+  walkSameCur.lo = walkSameCur.anchor.position;
+  walkSameCur.hi = {1350.f, 0.f, 250.f};
+  walkSameCur.advance = [](const NpcWalkCursor&, const NpcWalkCursor::Pose& p, NpcWalkCursor::Step s) {
+    return NpcWalkCursor::Pose{p.position + Tempest::Vec3{10.f, 0.f, 0.f} * static_cast<float>(s.dt),
+                               p.degrees, s.dt, s.tick};
+    };
+
+  walkPromoteCur.epoch = &clockPromote;
+  walkPromoteCur.start = 10;
+  walkPromoteCur.slot  = 7;
+  walkPromoteCur.anchor = {{1950.f, 0.f, 250.f}, 0.f, 0, 10};
+  walkPromoteCur.lo = walkPromoteCur.anchor.position;
+  walkPromoteCur.hi = {2150.f, 0.f, 250.f};
+  walkPromoteCur.advance = walkSameCur.advance;
+
+  std::vector<const Npc*> rayOut;
+  rayOut.reserve(256);
+
+  // Warmup all scratch buffers, VirtualCharacter, FloorHitCache, cells, frozenCells, and transitions.
+  for(int i = 0; i < 15; ++i) {
+    const float dx = (i % 2 == 0) ? 4.f : -4.f;
+    mover.moveVirtual({dx, 0.f, 0.f}, 17, 50.f, 0.785398f, 80.f, nullptr);
+    R::tick(world);
+    }
+  mover.setPosition({10.f * 512.f + 200.f, 0.f, 250.f});
+  mover.moveVirtual({}, 17, 50.f, 0.785398f, 80.f, nullptr);
+
+  R::tick(world);
+  R::tick(world); // freeze all
+  CHECK(R::visitedFrozen(world, 0.f, 4000.f, 0.f, 1000.f) > 0u);
+  CHECK(colProbe.hasCollision());
+  float dummyDist = 0.f;
+  (void)R::visited(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f);
+  (void)R::one(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f, nullptr, dummyDist);
+  R::all(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f, rayOut);
+  suspender.suspendBody();
+  suspender.resumeBody();
+
+  // Warmup walk cursors and promotion once.
+  walkSame.setPosition({1200.f, 0.f, 250.f});
+  walkPromote.setPosition({1950.f, 0.f, 250.f});
+  R::tick(world);
+  R::tick(world);
+  walkSame.setWalkCursor(&walkSameCur);
+  walkPromote.setWalkCursor(&walkPromoteCur);
+  clockSame.frame = 11;
+  clockPromote.frame = 11;
+  CHECK(walkSame.publishWalkIndex());
+  CHECK(walkPromote.publishWalkIndex());
+  walkSame.setWalkCursor(nullptr);
+  walkPromote.setWalkCursor(nullptr);
+
+  // Reset exact pre-measurement state:
+  // - sameCellFrozen, walkSame, walkPromote frozen in cells (1,0), (2,0), (3,0)
+  // - colProbe, mover, toFreeze, suspender active in body; after 1 tick toFreeze has lastMove == tick - 1.
+  sameCellFrozen.setPosition({750.f, 0.f, 250.f});
+  walkSame.setPosition({1200.f, 0.f, 250.f});
+  walkPromote.setPosition({1950.f, 0.f, 250.f});
+  R::tick(world);
+  R::tick(world);
+  clockSame.frame = 10;
+  clockPromote.frame = 10;
+  walkSame.setWalkCursor(&walkSameCur);
+  walkPromote.setWalkCursor(&walkPromoteCur);
+  clockSame.frame = 11;
+  clockPromote.frame = 11;
+
+  // Promote colProbe, mover, toFreeze, suspender into active body via cross-cell move + restore.
+  colProbe.setPosition({800.f, 0.f, 250.f});
+  colProbe.setPosition({250.f, 0.f, 250.f});
+  mover.setPosition({11.f * 512.f + 200.f, 0.f, 250.f});
+  mover.setPosition({10.f * 512.f + 200.f, 0.f, 250.f});
+  for(int i = 0; i < 4; ++i)
+    mover.moveVirtual({(i % 2 == 0) ? 2.f : -2.f, 0.f, 0.f}, 17, 50.f, 0.785398f, 80.f, nullptr);
+  mover.setPosition({10.f * 512.f + 200.f, 0.f, 250.f});
+  mover.moveVirtual({}, 17, 50.f, 0.785398f, 80.f, nullptr);
+  toFreeze.setPosition({3300.f, 0.f, 250.f});
+  toFreeze.setPosition({2750.f, 0.f, 250.f});
+  suspender.setPosition({3800.f, 0.f, 250.f});
+  suspender.setPosition({3250.f, 0.f, 250.f});
+  R::tick(world); // increments tick; active items now have lastMove == tick - 1 so next tick freezes them
+
+  if(kAllocCountingEnabled) {
+    ScopedAllocCounter ac;
+    const size_t vf = R::visitedFrozen(world, 0.f, 1600.f, 0.f, 600.f);
+    CHECK(vf > 0u);
+    CHECK(colProbe.hasCollision());
+    const auto moved = mover.moveVirtual({2.f, 0.f, 0.f}, 17, 50.f, 0.785398f, 80.f, nullptr);
+    CHECK(moved.position.x >= 10.f * 512.f + 200.f);
+    CHECK(R::visited(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f) > 0u);
+    CHECK(R::one(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f, nullptr, dummyDist) != nullptr);
+    R::all(world, {0.f, 90.f, 250.f}, {5500.f, 90.f, 250.f}, 1.f, rayOut);
+    CHECK(!rayOut.empty());
+    sameCellFrozen.setPosition({760.f, 0.f, 250.f});
+    CHECK(sameCellFrozen.isWalkFrozen());
+    CHECK(walkSame.publishWalkIndex() && walkSame.isWalkFrozen());
+    CHECK(walkPromote.publishWalkIndex() && !walkPromote.isWalkFrozen());
+    suspender.suspendBody();
+    suspender.resumeBody();
+    R::tick(world); // tickAabbs() freezes toFreeze & colProbe with 0 allocs
+    CHECK(toFreeze.isWalkFrozen());
+    CHECK(ac.count() == 0u);
+    if(ac.count() != 0u) {
+      std::fprintf(stderr, "Expected 0 allocs in steady-state DynamicWorld queries/transitions, got %llu (%llu B)\n",
+                   static_cast<unsigned long long>(ac.count()),
+                   static_cast<unsigned long long>(ac.bytes()));
+      }
+    }
+  walkSame.setWalkCursor(nullptr);
+  walkPromote.setWalkCursor(nullptr);
+  std::puts("Steady-state 0-alloc queries, moveVirtual, walks, suspend/resume, and transitions passed");
+  }
+
+// Self-contained model of the pre-change 1D X-sorted NpcBodyList::frozen + adjustSort()
+// + frozenShift + tombstones baseline for paired A/B/B/A microbenchmarks.
+class Baseline1DFrozenNpcIndex final {
+  public:
+    struct Actor final {
+      const NpcBodyRayContract::Body* body = nullptr;
+      float    x        = 0.f;
+      float    y        = 0.f;
+      float    z        = 0.f;
+      float    maxRXZ   = 25.f;
+      float    maxRY    = 180.f;
+      float    maxR     = 180.f;
+      bool     enable   = true;
+      size_t   frozen   = size_t(-1);
+      size_t   active   = size_t(-1);
+      uint64_t lastMove = 0;
+      };
+
+    struct Record final {
+      uint32_t id    = UINT32_MAX;
+      float    x     = 0.f;
+      float    sortX = 0.f;
+      };
+
+    void init(const std::vector<Tempest::Vec3>& positions, const std::vector<const NpcBodyRayContract::Body*>& bodies,
+              float maxRXZIn, float maxRYIn) {
+      actors.clear();
+      actors.resize(positions.size());
+      body.clear();
+      body.reserve(positions.size());
+      frozen.clear();
+      frozen.reserve(positions.size());
+      cells = NpcContactGrid{};
+      maxRXZ = maxRXZIn;
+      maxRY  = maxRYIn;
+      tick   = 0;
+      frozenShift = 0.f;
+      frozenTombstones = 0;
+      frozenSorted = true;
+      frozenDirty  = false;
+      for(size_t i = 0; i < positions.size(); ++i) {
+        auto& a = actors[i];
+        a.body = (i < bodies.size()) ? bodies[i] : nullptr;
+        a.x = positions[i].x;
+        a.y = positions[i].y;
+        a.z = positions[i].z;
+        a.maxRXZ = maxRXZIn;
+        a.maxRY  = maxRYIn;
+        a.maxR   = std::max(maxRXZIn, maxRYIn);
+        addActive(static_cast<uint32_t>(i));
+        }
+      }
+
+    void addActive(uint32_t id) {
+      auto& a = actors[id];
+      a.active = body.size();
+      cells.add(a.x, a.z);
+      body.push_back(id);
+      }
+
+    void removeActive(size_t i) {
+      cells.eraseSwap(i);
+      const uint32_t moved = body.back();
+      actors[moved].active = i;
+      actors[body[i]].active = size_t(-1);
+      body[i] = moved;
+      body.pop_back();
+      }
+
+    void setPosition(uint32_t id, float x, float y, float z) {
+      auto& a = actors[id];
+      if(a.active != size_t(-1))
+        cells.move(a.active, x, z);
+      a.x = x;
+      a.y = y;
+      a.z = z;
+      onMove(id);
+      }
+
+    void onMove(uint32_t id) {
+      auto& a = actors[id];
+      if(a.frozen == size_t(-1)) {
+        a.lastMove = tick;
+        return;
+        }
+      static constexpr float MaxFrozenShift = 512.f;
+      auto& fr = frozen[a.frozen];
+      const float x = fr.x;
+      if(std::abs(a.x - fr.sortX) <= MaxFrozenShift &&
+         (a.frozen == 0u || frozen[a.frozen - 1u].x < x) &&
+         (a.frozen + 1u == frozen.size() || x < frozen[a.frozen + 1u].x)) {
+        fr.x = a.x;
+        frozenShift = std::max(frozenShift, std::abs(a.x - fr.sortX));
+        if((a.frozen > 0u && fr.x < frozen[a.frozen - 1u].x) ||
+           (a.frozen + 1u < frozen.size() && fr.x > frozen[a.frozen + 1u].x)) {
+          frozenSorted = false;
+          frozenDirty  = true;
+          }
+        return;
+        }
+      fr.id = UINT32_MAX;
+      ++frozenTombstones;
+      frozenDirty = true;
+      addActive(id);
+      a.lastMove = tick;
+      a.frozen   = size_t(-1);
+      }
+
+    void adjustSort() {
+      std::sort(frozen.begin(), frozen.end(), [](const Record& a, const Record& b) {
+        return a.x < b.x;
+        });
+      for(size_t i = 0; i < frozen.size(); ++i) {
+        actors[frozen[i].id].frozen = i;
+        frozen[i].sortX = frozen[i].x;
+        }
+      frozenShift  = 0.f;
+      frozenSorted = true;
+      frozenDirty  = false;
+      }
+
+    void tickAabbs() {
+      for(size_t i = 0; i < body.size();) {
+        const uint32_t id = body[i];
+        if(actors[id].lastMove != tick) {
+          const float ax = actors[id].x;
+          removeActive(i);
+          frozen.push_back(Record{id, ax, ax});
+          frozenDirty = true;
+          } else {
+          ++i;
+          }
+        }
+      if(frozenTombstones != 0u) {
+        for(size_t i = 0; i < frozen.size();) {
+          const uint32_t id = frozen[i].id;
+          if(id == UINT32_MAX) {
+            frozen[i] = frozen.back();
+            frozen.pop_back();
+            frozenDirty = true;
+            }
+          else if(actors[id].lastMove == tick) {
+            actors[id].frozen = size_t(-1);
+            addActive(id);
+            frozen[i] = frozen.back();
+            frozen.pop_back();
+            frozenDirty = true;
+            }
+          else {
+            ++i;
+            }
+          }
+        frozenTombstones = 0u;
+        }
+      if(frozenDirty)
+        adjustSort();
+      ++tick;
+      }
+
+    template<class F>
+    void visitFrozen(float loX, float hiX, F&& visit) const {
+      auto l = std::lower_bound(frozen.begin(), frozen.end(), loX - frozenShift,
+                                [](const Record& b, float x) { return b.sortX < x; });
+      auto r = std::upper_bound(l, frozen.end(), hiX + frozenShift,
+                                [](float x, const Record& b) { return x < b.sortX; });
+      for(; l != r; ++l)
+        if(l->id != UINT32_MAX)
+          visit(actors[l->id]);
+      }
+
+    size_t queryLocalBox(float loX, float hiX, float loZ, float hiZ) const {
+      size_t hits = 0;
+      visitFrozen(loX, hiX, [&](const Actor& a) {
+        if(a.z >= loZ && a.z <= hiZ)
+          ++hits;
+        });
+      return hits;
+      }
+
+    bool hasCollision(const DynamicWorld& wrld, const NpcBodyRayContract::Body& probe,
+                      Tempest::Vec3& normal, float& colDepth) const {
+      bool ret = false;
+      const float reach = maxRXZ + probe.maxRXZ;
+      visitFrozen(probe.pos.x - reach, probe.pos.x + reach, [&](const Actor& a) {
+        if(a.body != nullptr && a.enable &&
+           NpcBodyRayContract::hasCollisionPair(wrld, probe, *a.body, normal, colDepth)) {
+          ret = true;
+          }
+        });
+      return ret;
+      }
+
+    const NpcBodyRayContract::Body* rayTestFirst(DynamicWorld& wrld, const Tempest::Vec3& s,
+                                                 const Tempest::Vec3& e, float extR, float& outDist) {
+      const auto diff = e - s;
+      const float tMax = diff.length();
+      if(tMax <= 0.f) {
+        outDist = 0.f;
+        return nullptr;
+        }
+      const auto dir = diff / tMax;
+      const float pad = 1.5f * maxRXZ + 2.f * std::max(maxRXZ, maxRY) + extR + 8.f;
+      const float loX = std::min(s.x, e.x) - pad;
+      const float hiX = std::max(s.x, e.x) + pad;
+      const float loZ = std::min(s.z, e.z) - pad;
+      const float hiZ = std::max(s.z, e.z) + pad;
+      const float cellsX = (hiX - loX) / static_cast<float>(NpcContactGrid::CellSize) + 2.f;
+      const float cellsZ = (hiZ - loZ) / static_cast<float>(NpcContactGrid::CellSize) + 2.f;
+
+      const NpcBodyRayContract::Body* best = nullptr;
+      float bestT = tMax;
+      auto consider = [&](const Actor& a) {
+        if(a.body == nullptr)
+          return;
+        float proj = 0.f;
+        if(NpcBodyRayContract::rayTestBody(wrld, *const_cast<NpcBodyRayContract::Body*>(a.body),
+                                           s, dir, tMax, extR, proj) && proj < bestT) {
+          best  = a.body;
+          bestT = proj;
+          }
+        };
+      if(cellsX * cellsZ < static_cast<float>(body.size())) {
+        cells.candidatesBox(loX, hiX, loZ, hiZ, querySlots);
+        for(auto slot : querySlots)
+          consider(actors[body[slot]]);
+        } else {
+        for(uint32_t id : body)
+          consider(actors[id]);
+        }
+      visitFrozen(loX, hiX, consider);
+      outDist = bestT;
+      return best;
+      }
+
+  private:
+    std::vector<Actor>   actors;
+    std::vector<uint32_t> body;
+    std::vector<Record>  frozen;
+    NpcContactGrid       cells;
+    mutable std::vector<size_t> querySlots;
+    float    maxRXZ = 0.f;
+    float    maxRY  = 0.f;
+    uint64_t tick   = 0;
+    float    frozenShift = 0.f;
+    size_t   frozenTombstones = 0;
+    bool     frozenSorted = true;
+    bool     frozenDirty  = false;
+  };
 
 struct BenchStats final {
   double p50 = 0.0;
@@ -1671,7 +2757,8 @@ void runBenchmarks() {
     world.tick(0);
     for(size_t i = 0; i < 10000; i += 10)
       crowd.items[i].setPosition(crowd.items[i].position() + Tempest::Vec3{5.f, 0.f, 5.f});
-    std::printf("npc rays: %zu active, %zu frozen, in order of x: %d\n", R::active(world), R::frozen(world), int(R::frozenSorted(world)));
+    std::printf("npc rays: %zu active, %zu frozen (frozenCells=%zu)\n",
+                R::active(world), R::frozen(world), R::frozenGrid(world).occupiedCells());
     std::vector<std::pair<Tempest::Vec3, float>> rays(200);
     for(auto& r : rays)
       r = {crowd.point() + Tempest::Vec3{0.f, 90.f, 0.f}, crowd.coord(0.f, 6.28f)};
@@ -1722,6 +2809,198 @@ void runBenchmarks() {
         return kChurn;
         });
   }
+
+  // 5. 5k-20k multi-band XZ frozen NPCs + active movers: paired A/B/B/A comparison against
+  //    Baseline1DFrozenNpcIndex (1D X-sorted frozen + sortX/frozenShift + adjustSort + tombstones).
+  std::puts("=== Paired A/B/B/A: 1D X-sorted Baseline vs 2D frozenCells (5k-20k multi-band XZ) ===");
+  {
+    using R = NpcBodyRayContract;
+    asset::ModelHierarchy h{};
+    h.collision_bbox.min = {-25.f, 0.f, -25.f};
+    h.collision_bbox.max = {25.f, 180.f, 25.f};
+    Skeleton shape(h, nullptr, "FROZEN_BENCH_SHAPE");
+
+    for(const int frozenN : {5000, 20000}) {
+      constexpr int kChurnPerGroup = 100;
+      constexpr int kMovers = 2 * kChurnPerGroup;
+      const int totalN = frozenN + kMovers;
+
+      ContactHost host;
+      DynamicWorld world(nullptr, asset::WorldMesh{});
+      R::setHost(world, host);
+      std::mt19937 rng(0x29560000u + static_cast<uint32_t>(frozenN));
+      std::uniform_real_distribution<float> xDist(-8000.f, 8000.f);
+      std::vector<DynamicWorld::NpcItem> items;
+      std::vector<int> tokens(static_cast<size_t>(totalN), 0);
+      std::vector<Tempest::Vec3> initPos(static_cast<size_t>(totalN));
+      std::vector<const R::Body*> bodies(static_cast<size_t>(totalN), nullptr);
+      items.reserve(static_cast<size_t>(totalN));
+
+      // Distribute across 100 Z bands sharing overlapping X in [-8000, 8000].
+      for(int i = 0; i < totalN; ++i) {
+        const int band = i % 100;
+        const float x = xDist(rng);
+        const float z = static_cast<float>(band - 50) * 600.f + static_cast<float>((i * 13) % 100);
+        initPos[static_cast<size_t>(i)] = {x, 0.f, z};
+        items.push_back(world.addGhostObj(&shape));
+        items.back().setUserPointer(reinterpret_cast<Npc*>(&tokens[static_cast<size_t>(i)]));
+        items.back().setPosition(initPos[static_cast<size_t>(i)]);
+        bodies[static_cast<size_t>(i)] = R::lastActiveBody(world);
+        }
+
+      Baseline1DFrozenNpcIndex baseIdx;
+      baseIdx.init(initPos, bodies, 25.f, 180.f);
+
+      R::tick(world);
+      R::tick(world);
+      baseIdx.tickAabbs();
+      baseIdx.tickAabbs();
+
+      // Local query & hasCollision benchmarks (200 probes in random Z bands).
+      constexpr int kProbes = 200;
+      std::vector<Tempest::Vec3> qPts(kProbes);
+      std::vector<DynamicWorld::NpcItem> probeItems;
+      std::vector<int> probeTokens(kProbes, 0);
+      std::vector<const R::Body*> probeBodies(kProbes, nullptr);
+      probeItems.reserve(kProbes);
+      for(int i = 0; i < kProbes; ++i) {
+        qPts[static_cast<size_t>(i)] = initPos[static_cast<size_t>(i * (frozenN / kProbes))];
+        probeItems.push_back(world.addGhostObj(&shape));
+        probeItems.back().setUserPointer(reinterpret_cast<Npc*>(&probeTokens[static_cast<size_t>(i)]));
+        probeItems.back().setPosition(qPts[static_cast<size_t>(i)]);
+        probeBodies[static_cast<size_t>(i)] = R::lastActiveBody(world);
+        }
+
+      char label[64];
+      std::snprintf(label, sizeof(label), "frozen_visit_local_N%d", frozenN);
+      runPairedABBA(label, 6,
+        [&]() -> uint64_t {
+          uint64_t acc = 0;
+          for(const auto& q : qPts)
+            acc += baseIdx.queryLocalBox(q.x - 50.f, q.x + 50.f, q.z - 50.f, q.z + 50.f);
+          return acc;
+          },
+        [&]() -> uint64_t {
+          uint64_t acc = 0;
+          for(const auto& q : qPts)
+            acc += R::visitedFrozen(world, q.x - 50.f, q.x + 50.f, q.z - 50.f, q.z + 50.f);
+          return acc;
+          });
+
+      std::snprintf(label, sizeof(label), "frozen_hasCollision_N%d", frozenN);
+      runPairedABBA(label, 6,
+        [&]() -> uint64_t {
+          uint64_t acc = 0;
+          Tempest::Vec3 nrm;
+          float depth = 0.f;
+          for(const R::Body* pb : probeBodies)
+            acc += baseIdx.hasCollision(world, *pb, nrm, depth) ? 1u : 0u;
+          return acc;
+          },
+        [&]() -> uint64_t {
+          uint64_t acc = 0;
+          for(const auto& p : probeItems)
+            acc += R::contact(world, p).hit ? 1u : 0u;
+          return acc;
+          });
+
+      // Remove probes before tickAabbs churn so probes don't join frozen.
+      probeItems.clear();
+
+      // Active<->frozen tickAabbs churn: 100 active movers freeze while 100 frozen thaw/promote.
+      // Group 0 = [frozenN .. frozenN+99], Group 1 = [frozenN+100 .. frozenN+199].
+      int stepBase = 0, stepFast = 0;
+      for(int i = 0; i < kChurnPerGroup; ++i) {
+        const size_t idx = static_cast<size_t>(frozenN + i);
+        const auto p = initPos[idx] + Tempest::Vec3{600.f, 0.f, 0.f};
+        items[idx].setPosition(p);
+        baseIdx.setPosition(static_cast<uint32_t>(idx), p.x, p.y, p.z);
+        }
+      R::tickAabbs(world);
+      baseIdx.tickAabbs();
+      constexpr float kChurnDx[4] = {600.f, 1200.f, 0.f, 600.f};
+      std::snprintf(label, sizeof(label), "frozen_tick_churn_N%d", frozenN);
+      runPairedABBA(label, 6,
+        [&]() -> uint64_t {
+          const int s = stepBase++;
+          const int grp = (s & 1) ? 0 : 1;
+          const float dx = kChurnDx[static_cast<size_t>(s & 3)];
+          for(int i = 0; i < kChurnPerGroup; ++i) {
+            const size_t idx = static_cast<size_t>(frozenN + grp * kChurnPerGroup + i);
+            const auto& baseP = initPos[idx];
+            baseIdx.setPosition(static_cast<uint32_t>(idx), baseP.x + dx, baseP.y, baseP.z);
+            }
+          baseIdx.tickAabbs();
+          return static_cast<uint64_t>(kChurnPerGroup);
+          },
+        [&]() -> uint64_t {
+          const int s = stepFast++;
+          const int grp = (s & 1) ? 0 : 1;
+          const float dx = kChurnDx[static_cast<size_t>(s & 3)];
+          for(int i = 0; i < kChurnPerGroup; ++i) {
+            const size_t idx = static_cast<size_t>(frozenN + grp * kChurnPerGroup + i);
+            const auto& baseP = initPos[idx];
+            items[idx].setPosition({baseP.x + dx, baseP.y, baseP.z});
+            }
+          R::tickAabbs(world);
+          return static_cast<uint64_t>(kChurnPerGroup);
+          });
+      }
+
+    // Ray benchmarks (60 cm and 10,000 cm) at N = 10,000 and N = 20,000 frozen NPCs.
+    for(const int rayN : {10000, 20000}) {
+      DynamicWorld world(nullptr, asset::WorldMesh{});
+      std::mt19937 rng(0x2956A110u + static_cast<uint32_t>(rayN));
+      std::uniform_real_distribution<float> xDist(-16000.f, 16000.f);
+      std::uniform_real_distribution<float> zDist(-32000.f, 32000.f);
+      std::uniform_real_distribution<float> yawDist(0.f, 6.283185f);
+      std::vector<DynamicWorld::NpcItem> items;
+      std::vector<int> tokens(static_cast<size_t>(rayN), 0);
+      std::vector<Tempest::Vec3> initPos(static_cast<size_t>(rayN));
+      std::vector<const R::Body*> bodies(static_cast<size_t>(rayN), nullptr);
+      items.reserve(static_cast<size_t>(rayN));
+
+      for(int i = 0; i < rayN; ++i) {
+        initPos[static_cast<size_t>(i)] = {xDist(rng), 0.f, zDist(rng)};
+        items.push_back(world.addGhostObj(&shape));
+        items.back().setUserPointer(reinterpret_cast<Npc*>(&tokens[static_cast<size_t>(i)]));
+        items.back().setPosition(initPos[static_cast<size_t>(i)]);
+        bodies[static_cast<size_t>(i)] = R::lastActiveBody(world);
+        }
+      Baseline1DFrozenNpcIndex baseIdx;
+      baseIdx.init(initPos, bodies, 25.f, 180.f);
+      R::tick(world);
+      R::tick(world);
+      baseIdx.tickAabbs();
+      baseIdx.tickAabbs();
+
+      std::vector<std::pair<Tempest::Vec3, float>> rays(200);
+      for(auto& r : rays)
+        r = {{xDist(rng), 90.f, zDist(rng)}, yawDist(rng)};
+      for(const float reach : {60.f, 10000.f}) {
+        const auto endAt = [&](const auto& r) {
+          return r.first + Tempest::Vec3{std::cos(r.second), 0.f, std::sin(r.second)} * reach;
+          };
+        char label[64];
+        std::snprintf(label, sizeof(label), "frozen_ray_1d_vs_2d_%dcm_N%d", static_cast<int>(reach), rayN);
+        runPairedABBA(label, 4,
+          [&]() -> uint64_t {
+            uint64_t acc = 0;
+            float t = 0.f;
+            for(const auto& r : rays)
+              acc += baseIdx.rayTestFirst(world, r.first, endAt(r), 1.f, t) != nullptr ? 1u : 0u;
+            return acc;
+            },
+          [&]() -> uint64_t {
+            uint64_t acc = 0;
+            float t = 0.f;
+            for(const auto& r : rays)
+              acc += R::one(world, r.first, endAt(r), 1.f, nullptr, t) != nullptr ? 1u : 0u;
+            return acc;
+            });
+        }
+      }
+  }
   }
 
 } // namespace
@@ -1731,6 +3010,7 @@ int main(int argc, char** argv) {
     testDynamicWorldNpcBodyList(false);
     testNpcRays(false, false);
     testNpcRays(false, true);
+    testMultiBandXZParity(false);
     testRidersOfMovingSupports();
     testSleepingItemsNearCharacters();
     testLoneFrozenNeighbour();
@@ -1769,9 +3049,13 @@ int main(int argc, char** argv) {
   testAllEraseSwapTopologies();
   testKnuthRChurnAndDifferentialFuzz();
   testZeroAllocAndCrowdedTableCap();
+  testCandidatesSegmentParity();
   testDynamicWorldNpcBodyList(true);
   testNpcRays(true, false);
   testNpcRays(true, true);
+  testMultiBandXZParity(true);
+  testFrozenVisitO1AndRayLocality();
+  testZeroAllocSteadyState();
   testRidersOfMovingSupports();
   testSleepingItemsNearCharacters();
   testLoneFrozenNeighbour();

@@ -30,11 +30,6 @@ int mode() {
   return value;
   }
 
-bool outsideHeroRange(const Tempest::Vec3& pos,const Tempest::Vec3& lo,const Tempest::Vec3& hi) {
-  const Tempest::Vec3 closest(std::clamp(pos.x,lo.x,hi.x),std::clamp(pos.y,lo.y,hi.y),std::clamp(pos.z,lo.z,hi.z));
-  constexpr auto far = SocietyProjection::FarDistance;
-  return (closest-pos).quadLength()>=far*far;
-  }
 }
 
 void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
@@ -61,11 +56,9 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
     }
   AnimationLod::View view;
   if(makeAnimationLodView(view)) {
-    const bool changed = !societyWalkView || !societyWalkView->sameView(view);
+    const bool changed = !owner.otherPlayers.empty() || !societyWalkView || !societyWalkView->sameView(view);
     societyWalkView = view;
     if(changed && !walkEnds.empty()) {
-      const auto* hero = owner.player();
-      const auto  heroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
       auto& toRelease = interestEnds;
       toRelease.clear();
       for(const auto& entry:walkEnds.entries()) {
@@ -74,11 +67,11 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
         AnimationLod::View::bodyBounds(npc,lo,hi);
         const auto pos = npc.position();
         bool outside = false;
-        if(hero!=nullptr && !mustUpdateAnimation(npc,view)) {
+        if(owner.hasPlayers() && !mustUpdateAnimation(npc,view)) {
           const auto delta = npc.go2.wp->groundPos-pos;
           const Tempest::Vec3 segLo = lo+Tempest::Vec3(std::min(delta.x,0.f),std::min(delta.y,0.f),std::min(delta.z,0.f));
           const Tempest::Vec3 segHi = hi+Tempest::Vec3(std::max(delta.x,0.f),std::max(delta.y,0.f),std::max(delta.z,0.f));
-          outside = outsideHeroRange(heroPos,segLo,segHi) && !view.couldSee(segLo,segHi);
+          outside = !owner.withinPlayerRange(segLo,segHi,SocietyProjection::FarDistance) && !view.couldSee(segLo,segHi);
           }
         if(!outside || owner.isInSfxRange(npc.walkInterval->anchor.position,250.f) ||
            view.couldSee(lo+(npc.walkInterval->lo-pos),hi+(npc.walkInterval->hi-pos)))
@@ -101,8 +94,7 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
   }
 
 bool WorldObjects::societyWalkOutsideInterest(const Npc& npc) const {
-  const auto* hero = owner.player();
-  if(hero==nullptr || mustUpdateAnimation(npc,*societyWalkView))
+  if(!owner.hasPlayers() || mustUpdateAnimation(npc,*societyWalkView))
     return false;
   Tempest::Vec3 lo,hi;
   AnimationLod::View::bodyBounds(npc,lo,hi);
@@ -110,7 +102,7 @@ bool WorldObjects::societyWalkOutsideInterest(const Npc& npc) const {
   const auto delta = next-npc.position();
   lo += Tempest::Vec3(std::min(delta.x,0.f),std::min(delta.y,0.f),std::min(delta.z,0.f));
   hi += Tempest::Vec3(std::max(delta.x,0.f),std::max(delta.y,0.f),std::max(delta.z,0.f));
-  return outsideHeroRange(hero->position(),lo,hi) && !societyWalkView->couldSee(lo,hi);
+  return !owner.withinPlayerRange(lo,hi,SocietyProjection::FarDistance) && !societyWalkView->couldSee(lo,hi);
   }
 
 void WorldObjects::stepNpc(Npc& npc, uint64_t dt, bool simplified) {
@@ -278,7 +270,7 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   AnimationLod::View::bodyBounds(npc,lo,hi);
   lo+=cursor.lo-anchor;
   hi+=cursor.hi-anchor;
-  if(!outsideHeroRange(owner.player()->position(),lo,hi) || societyWalkView->couldSee(lo,hi) || owner.isInSfxRange(anchor,250.f))
+  if(owner.withinPlayerRange(lo,hi,SocietyProjection::FarDistance) || societyWalkView->couldSee(lo,hi) || owner.isInSfxRange(anchor,250.f))
     return;
   gtime worldDeadline = npc.aiState.eTime;
   if(npc.activityEvents.activity)

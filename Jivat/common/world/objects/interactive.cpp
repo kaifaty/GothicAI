@@ -244,6 +244,8 @@ void Interactive::load(Serialize &fin) {
   PlacedObject::load(fin);
 
   fin.read(bbox[0],bbox[1],owner);
+  if(isContainer())
+    world.invalidateContainerIndex();
   uint32_t sz=0;
   fin.read(sz);
   for(size_t i=0; i<sz; ++i) {
@@ -1478,6 +1480,8 @@ void Interactive::moveEvent() {
     if(p.user!=nullptr)
       p.user->wakeSociety();
   PlacedObject::moveEvent();
+  if(isContainer())
+    world.invalidateContainerIndex();
   visual.setObjMatrix(transform());
   }
 

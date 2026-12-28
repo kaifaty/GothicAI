@@ -142,6 +142,7 @@ void   initSocial(Sim& sim);
 void   resetSocial(Sim& sim, uint64_t seed);
 void   sizeSocialGuest(Sim& sim, uint32_t slot);
 void   rebuildSocialIndex(Sim& sim);
+void   rememberFieldTarget(Sim& sim, uint32_t npc);
 void   socialOnPlaceChange(Sim& sim, uint32_t npc, uint32_t oldPoint, uint32_t newPoint);
 void   socialClearForSync(Sim& sim, uint32_t npc, bool dead);
 void   onSocialEvent(Sim& sim, uint32_t npc);

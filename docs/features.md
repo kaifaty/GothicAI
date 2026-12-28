@@ -39,4 +39,4 @@ The video tool lives in the private `kaifaty/gothic-shorts` repository.
 | Engine input | [engine-input.md](features/engine-input.md) | 7 | Text input, player controls, hand movement and the Joy-Con bridge. |
 | Disabled by default | [off-by-default.md](features/off-by-default.md) | 28 | Experimental and opt-in features. |
 | Coverage gaps | [coverage-gaps.md](features/coverage-gaps.md) | 0 | Features without e2e tests or benchmarks and features with special test requirements. |
-| Development tools | [dev-tools.md](features/dev-tools.md) | 77 | Builds, test environments, worktree freshness, project site, checks and developer tools. |
+| Development tools | [dev-tools.md](features/dev-tools.md) | 85 | Builds, test environments, worktree freshness, project site, checks and developer tools. |

@@ -53,6 +53,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -892,6 +893,50 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
   const auto start=request(0),far=request(4),back=request(-3);
   const auto epoch=[](DynamicWorld& world) {return world.collision().landscapeStaticEpoch();};
   const auto deadline=[] {return Clock::now()+std::chrono::seconds(5);};
+  {
+    auto pair=TerrainQueries::createMoving(pages,{pages->blocks().size(),routeLimits.pageBytes});
+    auto& window=pair->terrainWindow();
+    const auto support=[&](float x) {
+      return pair->collision().rayCast({x,100,3030},{x,-100,3030},1u<<DynamicWorld::C_Landscape).hasHit;
+      };
+    window.prime(start);
+    const auto single=window.stats();
+    require(window.tryPrime(std::array{start,start}),"overlap rejected");
+    const auto overlap=window.stats();
+    require(overlap.active==single.active && overlap.reads==single.reads && overlap.triangles==single.triangles,
+            "overlap duplicated terrain");
+    const auto close=World::terrainDemand({5200,0,3030},500,500,.25f,10);
+    require(window.tryPrime(std::array{start,close}) && window.coversObjects({8,7},{13,7}),
+            "continuous placements rejected a query across the overlap");
+    const auto split=std::array{start,far};
+    require(window.tryPrime(split),"could not separate terrain windows");
+    std::set<uint32_t> expected;
+    for(const auto& region:split) {
+      const auto blocks=pages->select(region.lo,region.hi);
+      expected.insert(blocks.begin(),blocks.end());
+      }
+    const auto both=window.stats();
+    require(both.active==expected.size() && both.reads==expected.size() &&
+            !window.covers({2,0},{2,0}) && !window.coversObjects({40,7},{40,7}) &&
+            !window.coversObjects({8,7},{72,7}) && support(3200) && support(28800),
+            "split terrain lost support or filled the gap");
+    for(float x:{25590.f,25610.f}) {
+      const auto crossing=World::terrainDemand({x,0,3030},500,500,.25f,10);
+      const auto until=deadline();
+      while(window.walk(std::array{start,crossing})==State::Loading)
+        require(Clock::now()<until,"timed out crossing the guest cell");
+      require(window.error().empty() && support(3200) && support(x),"guest crossing lost support");
+      }
+    require(window.tryPrime(start),"could not release guest terrain");
+    const auto disconnected=window.stats();
+    require(disconnected.active==single.active && !window.coversStep(far) &&
+            !window.coversObjects(far.requiredObjectsLo(),far.requiredObjectsHi()) && support(3200),
+            "disconnect retained the guest window or evicted the host");
+    require(window.tryPrime(split) && window.stats().active==both.active && support(3200) && support(28800),
+            "guest terrain did not recover on return");
+    std::printf("Player terrain blocks: single=%zu overlap=%zu split=%zu disconnect=%zu return=%zu\n",
+                single.active,overlap.active,both.active,disconnected.active,window.stats().active);
+    }
   const auto retreat=[&](DynamicWorld& world,const TerrainDemand& failed,const TerrainDemand& safe) {
     auto& window=world.terrainWindow();
     const auto surface=epoch(world);
@@ -981,6 +1026,9 @@ void movingFailures(std::shared_ptr<const CollisionPages> pages,const fs::path& 
           !reduced.covers(start.lo,start.hi) && reduced.update(far)==State::Failed,
           "page byte budget removed mandatory blocks or exposed the missing reserve");
   retreat(*minimal,far,start);
+  require(!reduced.tryPrime(std::array{start,far}) && reduced.coversStep(start) &&
+          reduced.stats().active==reduced.stats().reserved,"over-budget guest lost host support");
+  reduced.cancelPreparation();
 
   std::atomic_bool transient=false,persistent=false;
   std::atomic_uint attempts=0;

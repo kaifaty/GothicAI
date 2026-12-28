@@ -152,6 +152,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto worldCloth=WorldCloth::extract(worldMesh,&chunks);
     const bool clothBundle=WorldCloth::lastPath()==WorldCloth::Path::Bundle;
     // With the ray scene a chunk brings its BLAS when it is published (Landscape) and takes them when it goes
+    const bool serverPhysics=!hasLocalView(game) && ChunkResidency::enabled();
     const bool streamLandscape=residency && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode();
     if(residency && !Resources::isHeadless() && !streamLandscape)
       Tempest::Log::i("Landscape streaming disabled: built-in benchmark requires the complete landscape");
@@ -182,7 +183,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       WorldCollisionSource collision(chunks,clothBundle,worldMesh); // read and built only if the collision cache misses
       std::unique_ptr<DynamicWorld> ret;
       const bool required=adjacent || (ChunkResidency::enabled() && flag && std::string_view(flag)=="1");
-      const bool automatic=!flag && streamLandscape && compatible && world.physicsStreaming &&
+      const bool automatic=!flag && (streamLandscape || serverPhysics) && compatible && world.physicsStreaming &&
                            !Resources::isStandaloneMode() && collisionMeshEnabled();
       if(required && !compatible)
         throw std::runtime_error("physics streaming requires NPC simulation tier auto or physics");
@@ -704,7 +705,7 @@ bool World::npcPhysicsStreaming() const {
   if(placingNpcs)
     return false;
   const auto mode=NpcSimTiers::mode();
-  return mode==NpcSimTiers::Mode::Physics || (mode==NpcSimTiers::Mode::Auto && wdynamic && wdynamic->movingTerrain());
+  return mode==NpcSimTiers::Mode::Physics || (mode==NpcSimTiers::Mode::Auto && wdynamic && (wdynamic->movingTerrain() || !otherPlayers.empty()));
   }
 
 void World::createPlayer(std::string_view cls) {
@@ -735,6 +736,36 @@ Npc* World::player(PlayerId id) const {
   return it==otherPlayers.end() ? nullptr : it->second;
   }
 
+bool World::emptyPhysicsWindow() const {
+  return !hasPlayers() && wdynamic && wdynamic->movingTerrain() && !wdynamic->collision().terrainQueries()->starting();
+  }
+
+bool World::inPlayerPhysicsRange(const Tempest::Vec3& position) const {
+  if(npcPlayer && NpcSimTiers::inPhysicsRange(physicsFocus(),position))
+    return true;
+  for(const auto& entry:otherPlayers)
+    if(NpcSimTiers::inPhysicsRange(entry.second->position(),position))
+      return true;
+  return false;
+  }
+
+// Preview a handoff or a teleport without changing ownership before publication.
+std::span<const TerrainDemand> World::playerAreas(PlayerId replace,const Tempest::Vec3& target) {
+  physicsAreas.clear();
+  const auto add=[&](const Tempest::Vec3& pos) {
+    physicsAreas.push_back(terrainDemand(pos,NpcSimTiers::PhysicsRadius,0,0,0));
+    };
+  if(replace==PlayerId::Local)
+    add(target);
+  else if(npcPlayer)
+    add(npcPlayer->position());
+  for(const auto& [id,npc]:otherPlayers)
+    add(id==replace ? target : npc->position());
+  if(replace!=PlayerId{} && replace!=PlayerId::Local && !otherPlayers.contains(replace))
+    add(target);
+  return physicsAreas;
+  }
+
 bool World::assignPlayer(PlayerId id, Npc& npc) {
   if(id==PlayerId::Local && !hasLocalView(game))
     return false;
@@ -745,13 +776,16 @@ bool World::assignPlayer(PlayerId id, Npc& npc) {
     return true;
   if(npc.isPlayer() || npc.isExternalControl() || npc.isDown())
     return false;
-  if(id==PlayerId::Local && transfer.phase!=Transfer::Idle)
+  if(transfer.phase!=Transfer::Idle)
     return false;
   // Never give up the current player for an actor without a safe first step.
-  if(id==PlayerId::Local && old && wdynamic->movingTerrain()) {
+  if((old || id!=PlayerId::Local || !otherPlayers.empty()) && wdynamic->movingTerrain()) {
     auto& window=wdynamic->terrainWindow();
-    const auto area=terrainDemand(npc.position(),NpcSimTiers::PhysicsRadius,0,0,0);
-    if(!window.coversStep(area) && !window.tryPrime(area)) {
+    const auto areas=playerAreas(id,npc.position());
+    if(wdynamic->collision().terrainQueries()->starting())
+      wmatrix->prepareFreePointVisibility();
+    if(!std::all_of(areas.begin(),areas.end(),[&](const auto& area){ return window.coversStep(area); }) &&
+       !window.tryPrime(areas)) {
       window.cancelPreparation();
       return false;
       }
@@ -769,6 +803,8 @@ bool World::assignPlayer(PlayerId id, Npc& npc) {
     otherPlayers.emplace(id,&npc);
   if(npcPhysicsStreaming())
     wobj().updateSimTiers();
+  if(wdynamic->movingTerrain() && !wdynamic->collision().terrainQueries()->starting())
+    lastCoveredPosition[&npc]=npc.position();
   return true;
   }
 
@@ -784,8 +820,8 @@ bool World::releasePlayer(PlayerId id) {
   }
 
 void World::forgetPlayer(Npc& npc) {
+  lastCoveredPosition.erase(&npc);
   if(npcPlayer==&npc) {
-    lastCoveredPosition.reset();
     npcPlayer = nullptr;
     }
   else if(!otherPlayers.empty())
@@ -842,7 +878,7 @@ void World::load(Serialize &fin) {
     }
   loadTeleport(fin);
   // Loading replaces the NPCs. Pose updates must not sample the previous hero.
-  lastCoveredPosition.reset();
+  lastCoveredPosition.clear();
   npcPlayer = nullptr;
   otherPlayers.clear();
   wobj().load(fin);
@@ -950,7 +986,7 @@ void World::resetPositionToTA() {
   }
 
 std::unique_ptr<Npc> World::takeHero() {
-  lastCoveredPosition.reset();
+  lastCoveredPosition.erase(npcPlayer);
   return wobj().takeNpc(npcPlayer);
   }
 
@@ -960,38 +996,69 @@ void World::scaleTime(uint64_t& dt) {
 
 bool World::preparePhysicsStep(uint64_t dt,uint64_t& installed) {
   installed=0;
-  if(npcPlayer && wdynamic->movingTerrain() && transfer.phase==Transfer::Idle) {
+  if(emptyPhysicsWindow() && !physicsAreas.empty()) {
+    wdynamic->terrainWindow().reset();
+    physicsAreas.clear();
+    }
+  if(hasPlayers() && wdynamic->movingTerrain()) {
     auto& window=wdynamic->terrainWindow();
+    // Only rewind uncovered actors. Keep gravity and input running at the edge.
+    const auto recover=[&](Npc& npc) {
+      const auto covered=[&](const auto& p) {
+        return window.coversStep(terrainDemand(p,NpcSimTiers::PhysicsRadius,0,0,0));
+        };
+      if(covered(npc.position()))
+        return true;
+      auto last=lastCoveredPosition.find(&npc);
+      if(last==lastCoveredPosition.end() || !covered(last->second))
+        return false;
+      auto pos=last->second;
+      const bool airborne=npc.isInAir() || npc.isFalling();
+      if(airborne)
+        pos.y=npc.position().y;
+      if(!npc.setPosition(pos))
+        return false;
+      if(!airborne)
+        npc.clearSpeed();
+      npc.updateTransform();
+      return true;
+      };
+    // The local transfer owns the pending terrain batch. Other players
+    // can still walk on published ground while the destination is loading.
+    if(transfer.phase!=Transfer::Idle) {
+      for(auto& entry:otherPlayers) {
+        if(!recover(*entry.second))
+          return false;
+        lastCoveredPosition[entry.second]=entry.second->position();
+        }
+      return true;
+      }
     const auto started=LoadProbe::now();
-    const auto area=terrainDemand(npcPlayer->position(),NpcSimTiers::PhysicsRadius,0,0,0);
+    const auto areas=playerAreas();
     const auto demandMs=LoadProbe::msSince(started);
     const auto before=LoadProbe::enabled() ? window.installs() : 0;
     if(wdynamic->collision().terrainQueries()->starting()) {
       if(npcPhysicsStreaming())
         wmatrix->prepareFreePointVisibility();
-      window.prime(area);
+      if(!window.tryPrime(areas))
+        throw std::runtime_error(window.error());
       }
     else {
-      const auto step=window.walk(area);
+      const auto step=window.walk(areas);
       if(step==TerrainWindow::State::Loading)
         return false;
-      if(step==TerrainWindow::State::Failed && !window.coversStep(area)) {
-        // Rewind only the uncovered step. Keep gravity and input running at the edge.
-        if(!lastCoveredPosition ||
-           !window.coversStep(terrainDemand(*lastCoveredPosition,NpcSimTiers::PhysicsRadius,0,0,0)))
+      if(step==TerrainWindow::State::Failed) {
+        if(npcPlayer && !recover(*npcPlayer))
           return false;
-        auto pos=*lastCoveredPosition;
-        const bool airborne=npcPlayer->isInAir() || npcPlayer->isFalling();
-        if(airborne)
-          pos.y=npcPlayer->position().y;
-        if(!npcPlayer->setPosition(pos))
-          return false;
-        if(!airborne)
-          npcPlayer->clearSpeed();
-        npcPlayer->updateTransform();
+        for(auto& entry:otherPlayers)
+          if(!recover(*entry.second))
+            return false;
         }
       }
-    lastCoveredPosition=npcPlayer->position();
+    if(npcPlayer)
+      lastCoveredPosition[npcPlayer]=npcPlayer->position();
+    for(auto& entry:otherPlayers)
+      lastCoveredPosition[entry.second]=entry.second->position();
     if(LoadProbe::enabled() && before!=window.installs())
       installed=window.installs();
     if(LoadProbe::enabled() && tickCount()%500<dt) {

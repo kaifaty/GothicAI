@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Screen Probe Gather after probe rotation](../../reports/render-features/2026-12-28-gather-rotated/README.md)
+
 [Stable probe directions, lamp sampling and full GI checks](../../reports/render-features/2026-12-28-probe-sampling/README.md)
 
 [Probe selection and directional reconstruction](../../reports/render-features/2026-12-28-probe-origin/README.md)

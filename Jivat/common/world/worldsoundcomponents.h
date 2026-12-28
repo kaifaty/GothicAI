@@ -27,6 +27,24 @@ class WorldSound::Components final {
     std::string error(Id id) const;
 
   private:
+    friend struct WorldSoundContract;
+    struct OrderedEntry final {
+      Id       id{};
+      bool     audible=false;
+      uint32_t order=0;
+      };
+    struct TicketSnapshot final {
+      Id             id{};
+      Stream::Ticket ticket=0;
+      bool           audible=false;
+      };
+    Components(WorldEntities::Simulation& game,Tempest::SoundDevice* device,WorldSound* live);
+    void requestAt(Stream& stream,const Tempest::Vec3& listener,bool enabled);
+    void applyLocationChanges(std::span<const Stream::SoundLocation> batch,bool reset,Stream* stream=nullptr);
+    void snapshotOrder(std::vector<OrderedEntry>& out) const;
+    void snapshotTickets(std::vector<TicketSnapshot>& out) const;
+    void setLiveVoiceForTest(Id id,bool active);
+
     struct Impl;
     std::unique_ptr<Impl> impl;
   };

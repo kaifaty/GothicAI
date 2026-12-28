@@ -76,7 +76,7 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspe
     resetVirtual();
     implSetPosition(pos);
     if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame()) {
-      owner->npcList->syncFrozenX(*obj);
+      owner->npcList->syncFrozenCell(*obj);
       return; // Materializing an already observed step is not another physical move.
       }
     owner->npcList->onMove(*obj);
@@ -157,7 +157,7 @@ bool DynamicWorld::NpcItem::isWalkFrozen() const {
 bool DynamicWorld::NpcItem::publishWalkIndex() {
   if(obj->frozen==size_t(-1))
     return false;
-  // The sorted X record can move or switch into the active list. Later NPCs
+  // The frozen cell can update or promote the body into the active list. Later NPCs
   // must see exactly the change onMove would have made in this actor's slot.
   obj->pos=obj->walk->read().position;
   owner->npcList->noteWalk(*obj);
@@ -423,7 +423,8 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       for(const auto& record:owner->npcList->body)
         consider(record.body);
       }
-    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,[&](NpcBody& other) { consider(&other); });
+    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,loZ-maxReachXZ,hiZ+maxReachXZ,
+                                [&](NpcBody& other) { consider(&other); });
     const auto delta = target-initial;
     if(obstacles.empty())
       return initial+delta;
@@ -495,7 +496,11 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   // query: a lower landing is allowed, a bottomless step is not. Test the
   // resolved endpoint too, since wall sliding can change the requested X/Z.
   const auto candidate = resolvedClipped ? initial : moved.position;
-  const bool preFall = !hasFloorBelow({candidate.x,std::max(initial.y,candidate.y),candidate.z});
+  const CollisionWorld::VirtualCharacter* floorSupport =
+      (!resolvedClipped && moved.grounded) ? obj->virtualCharacter.get() : nullptr;
+  const Tempest::Vec3 floorFrom(candidate.x,std::max(initial.y,candidate.y)+obj->groundOffset()+1.f,candidate.z);
+  const bool preFall = !owner->world->hasFloorBelowCachedWithSupport(
+      floorFrom,DynamicWorld::worldHeight,landscapeMask,obj->floorHitCache,floorSupport);
   const auto accepted = preFall ? initial : candidate;
   if(preFall) {
     result.collision.preFall = true;

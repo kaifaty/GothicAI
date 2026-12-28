@@ -28,6 +28,7 @@
 #include "game/perceptionmsg.h"
 #include "game/rpgvocabulary.h"
 #include "modkit/entityid.h"
+#include "utils/ascii.h"
 #include "objects/placedobject.h"
 #include "npcsimtier.h"
 #include "npcsimtick.h"
@@ -56,6 +57,7 @@ class MoveTrigger;
 class CsCamera;
 class CollisionZone;
 struct PhysicsNoise;
+struct ContainerQueryProbe;
 struct WorldNpcIdContract;
 struct WorldDeadNpcsContract;
 struct WorldNpcCellsContract;
@@ -285,6 +287,14 @@ class WorldObjects final {
     size_t         mobsiCount()    const { return interactiveObj.size();        }
     Interactive&   mobsi(size_t i)       { return *interactiveObj[i]; }
     uint32_t       mobsiId(const void* ptr) const;
+    Interactive*                     findContainerByAddress(std::string_view address);
+    const std::vector<Interactive*>& containersByOwner(std::string_view ownerExactUpper);
+    const std::vector<Interactive*>& keyedContainers();
+    void                             forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
+                                                                     const std::function<void(Interactive&)>& visit);
+    uint32_t                         containerOrder(const Interactive* ptr);
+    void                             invalidateContainerIndex();
+    void                             setContainerQueryProbe(ContainerQueryProbe* probe) noexcept;
 
     void           setCurrentCs(CsCamera* cs);
     CsCamera*      currentCs() const;
@@ -720,8 +730,9 @@ class WorldObjects final {
     const Npc* npcTierHero = nullptr;
     const Npc* npcPolicyHero = nullptr;
     std::optional<std::pair<ChunkId,ChunkId>> npcTierFocus;
-    std::optional<Tempest::Vec3> npcPhysicsFocus;
-    std::optional<Tempest::Vec3> npcPolicyPosition;
+    bool npcPhysicsEmpty = false;
+    std::vector<Tempest::Vec3> npcPhysicsCenters;
+    std::vector<Tempest::Vec3> npcPolicyCenters;
     std::vector<Npc*> npcTierChanges, npcPolicyChanges;
     DenseNpcSet npcNearMembers, npcCombat, npcBodyCandidates;
     std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
@@ -749,6 +760,7 @@ class WorldObjects final {
     uint64_t societyDueStep(const Npc& npc, uint64_t entered) const;
     bool           makeAnimationLodView(AnimationLod::View& view) const;
     void           pinAnimationLodTargets();
+    bool           mustUpdateAnimation(const Npc& npc, bool allowSettledFurniture=false) const;
     bool           mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture=false) const;
     // worldobjects_animtail.cpp: the main-thread steps after the animation pass (world/animationtail.h)
     static bool    animationTailKeepsShadow();
@@ -944,6 +956,54 @@ class WorldObjects final {
       void rebuild(const std::vector<Interactive*>& mobs);
       };
     InteractivesByTagIndex             interactivesByTag;
+    struct ContainerIndex final {
+      struct AsciiUpperHash final {
+        using is_transparent = void;
+        size_t operator()(std::string_view sv) const noexcept {
+          size_t h = 14695981039346656037ULL;
+          for(char c : sv) {
+            h ^= static_cast<unsigned char>(GothicText::asciiUpper(c));
+            h *= 1099511628211ULL;
+            }
+          return h;
+          }
+        size_t operator()(const std::string& s) const noexcept { return (*this)(std::string_view(s)); }
+        size_t operator()(const char* s) const noexcept { return (*this)(std::string_view(s)); }
+        };
+      struct AsciiUpperEqual final {
+        using is_transparent = void;
+        bool operator()(std::string_view a, std::string_view b) const noexcept {
+          if(a.size() != b.size())
+            return false;
+          for(size_t i = 0; i < a.size(); ++i)
+            if(GothicText::asciiUpper(a[i]) != GothicText::asciiUpper(b[i]))
+              return false;
+          return true;
+          }
+        };
+      struct UnownedKdNode final {
+        float    x   = 0.f;
+        float    y   = 0.f;
+        float    z   = 0.f;
+        uint32_t idx = 0;
+        };
+
+      std::unordered_map<std::string, Interactive*, AsciiUpperHash, AsciiUpperEqual>               byAddress;
+      std::unordered_map<std::string, std::vector<Interactive*>, MobStateIndex::TransparentHash, std::equal_to<>> byOwner;
+      std::unordered_map<const Interactive*, uint32_t>                                              orderByPtr;
+      std::vector<Interactive*>                                                                     withKey;
+      std::vector<Interactive*>                                                                     unowned;
+      std::vector<UnownedKdNode>                                                                    unownedKd;
+      size_t indexedCount = 0;
+      bool   dirty        = true;
+
+      void clear() noexcept;
+      void invalidate() noexcept { dirty = true; }
+      void rebuild(const std::vector<Interactive*>& mobs);
+      };
+    ContainerIndex                     containerIndex;
+    ContainerQueryProbe*               containerQueryProbe = nullptr;
+    void                               ensureContainerIndex();
     struct HasItemsProbe final {
       uint64_t calls       = 0;
       uint64_t visited     = 0;
@@ -1394,6 +1454,7 @@ class WorldObjects final {
     bool                               npcBodiesSuspended = false;
     static bool                       keepsFullSimulation(const Npc& npc);
     static bool                       keepsNearPolicy(const Npc& npc);
+    bool                              inNpcPhysicsRange(const Tempest::Vec3& position) const;
     void                              updateSimTiers(bool beforeTick);
     void                              updateSimTiers(bool beforeTick, bool physics);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
@@ -1422,6 +1483,7 @@ class WorldObjects final {
     struct InterestEnd { uint64_t due, tie; Npc* npc; };
     std::vector<InterestEnd>          interestEnds;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
+    float                             npcPolicyDistance2(const Tempest::Vec3& position) const;
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 
     std::vector<SignalReceiver*>      triggers;
@@ -1442,6 +1504,7 @@ class WorldObjects final {
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
     void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
+    void             periodicPerceptionProcess(Npc& npc);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc);
 
     void             tickNear(uint64_t dt);

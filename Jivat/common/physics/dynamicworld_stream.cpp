@@ -22,8 +22,12 @@ void visitCells(ChunkId lo,ChunkId hi,Fn visit) {
       visit(std::pair{int32_t(x),int32_t(z)});
   }
 
-bool intersects(ChunkId a,ChunkId b,ChunkId lo,ChunkId hi) {
-  return a.x<=hi.x && a.z<=hi.z && b.x>=lo.x && b.z>=lo.z;
+// A group spanning several ranges can touch a gap. Keep it in the boundary walk.
+bool insideOneRange(std::span<const TerrainRange> ranges,ChunkId a,ChunkId b) {
+  for(const auto& r:ranges)
+    if(a.x>=r.lo.x && a.z>=r.lo.z && b.x<=r.hi.x && b.z<=r.hi.z)
+      return true;
+  return false;
   }
 }
 
@@ -147,8 +151,8 @@ void DynamicWorld::prepareProjectilesForTerrainChange() {
       shot.cb->beforeTerrainChange();
   }
 
-void DynamicWorld::publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit) {
-  stream->publish(lo,hi,commit);
+void DynamicWorld::publishDynamics(std::span<const TerrainRange> ranges,const std::function<void()>& commit) {
+  stream->publish(ranges,commit);
   }
 
 void DynamicWorld::resetDynamics() {
@@ -195,11 +199,8 @@ bool DynamicWorld::Stream::Entry::update() {
   box.ExpandBy(JPH::Vec3::sReplicate(.01f));
   if(indexed && bounds.mMin==box.mMin && bounds.mMax==box.mMax)
     return false;
-  const auto outside=[this](ChunkId a,ChunkId b) {
-    return a.x<owner->lo.x || a.z<owner->lo.z || b.x>owner->hi.x || b.z>owner->hi.z;
-    };
   // Motion wholly inside the published area never changes its membership.
-  const bool wasOutside=!indexed || outside(lo,hi);
+  const bool wasOutside=!indexed || !insideOneRange(owner->ranges,lo,hi);
   bounds=box;
   const auto cell=[](JPH::Vec3Arg p) {
     if(!(std::abs(p.GetX())<=1.e6f && std::abs(p.GetZ())<=1.e6f))
@@ -214,7 +215,7 @@ bool DynamicWorld::Stream::Entry::update() {
     indexed=true;
     visitCells(lo,hi,[&](auto key) { owner->cells[key].push_back(this); });
     }
-  return wasOutside || outside(lo,hi);
+  return wasOutside || !insideOneRange(owner->ranges,lo,hi);
   }
 
 void DynamicWorld::Stream::Entry::suspend() {
@@ -243,7 +244,7 @@ void DynamicWorld::Stream::changed(BodyData& obj) {
   // The initial furniture and item census needs native hulls for pair
   // contacts and lowestPoint(). The first publish retires distant groups.
   const bool census=!installed && scene.collision().terrainQueries()->starting();
-  if(census || (installed && intersects(entry.lo,entry.hi,lo,hi))) {
+  if(census || (installed && TerrainRange::overlapsAny(ranges,entry.lo,entry.hi))) {
     if(obj.pose->broken)
       scene.cleanupFragments(obj);
     try {
@@ -278,10 +279,11 @@ void DynamicWorld::Stream::refresh() {
     entry->refreshBounds=!entry->obj.movableOwner || entry->obj.inTracked;
     }
   if(dirty)
-    publish(lo,hi,[] {});
+    publish(ranges,[] {});
   }
 
-void DynamicWorld::Stream::publish(ChunkId first,ChunkId last,const std::function<void()>& commit) {
+void DynamicWorld::Stream::publish(std::span<const TerrainRange> next,const std::function<void()>& commit) {
+  ranges.reserve(next.size());
   // Mark the connected component for this attempt. A failed commit leaves
   // active intact and a retry gets a fresh mark, including for edge groups.
   ++selection;
@@ -289,15 +291,18 @@ void DynamicWorld::Stream::publish(ChunkId first,ChunkId last,const std::functio
   std::vector<Entry*> edge;
   auto mark=[&](Entry* entry) {
     entry->selection=selection;
-    if(entry->lo.x<first.x || entry->lo.z<first.z || entry->hi.x>last.x || entry->hi.z>last.z)
+    if(!insideOneRange(next,entry->lo,entry->hi))
       edge.push_back(entry);
     };
   // Retained groups are already unique and ordered. Seed the boundary walk
   // from them too, even when their cells did not change.
   for(auto* entry:active)
-    if(entry->indexed && intersects(entry->lo,entry->hi,first,last))
+    if(entry->indexed && TerrainRange::overlapsAny(next,entry->lo,entry->hi))
       mark(entry);
-  TerrainObjects::visitChanges(cells,first,last,installed && !dirty,lo,hi,[&](int32_t,int32_t,const auto& row) {
+  std::span<const TerrainRange> skip;
+  if(installed && !dirty)
+    skip=ranges;
+  TerrainObjects::visitChanges(cells,next,skip,[&](const TerrainRange&,int32_t,int32_t,const auto& row) {
     for(auto* entry:row)
       if(entry->selection!=selection) {
         mark(entry);
@@ -343,8 +348,8 @@ void DynamicWorld::Stream::publish(ChunkId first,ChunkId last,const std::functio
       scene.syncFragments(entry->obj);
       }
   active.merge(entering);
-  lo=first;
-  hi=last;
+  if(next.data()!=ranges.data())
+    ranges.assign(next.begin(),next.end());
   installed=true;
   dirty=false;
   }
@@ -353,5 +358,6 @@ void DynamicWorld::Stream::reset() {
   for(auto* entry:active)
     entry->suspend();
   active.clear();
+  ranges.clear();
   installed=false;
   }

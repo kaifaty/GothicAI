@@ -28,12 +28,14 @@ def _identity(directory, kind):
         return None
 
 
-def _ready_script_base(directory, *, native, catalog_version=None):
+def _ready_script_base(directory, *, native, catalog_version=None, import_sha256=None):
     try:
         metadata = json.loads((directory / "base.json").read_bytes())
     except (OSError, ValueError):
         return False
     if not isinstance(metadata, dict) or "no_programs_fixture" in metadata:
+        return False
+    if import_sha256 is not None and metadata.get("import_sha256") != import_sha256:
         return False
     if not native:
         return "native_script_base" not in metadata
@@ -61,6 +63,11 @@ def _compatible_fingerprint(kind, fingerprint, expected, roots, ready=None):
                 return directory.name
     if kind == "base":
         locations = " or ".join(str(root) for root in roots)
+        if pointed[0] == expected:
+            raise ValueError(
+                "no ready base of the same installation for the selected importer and script profile "
+                f"in {locations}. Run scripts/ryzen.sh setup."
+            )
         raise ValueError(
             f"game-base.json names base {fingerprint} of importer format {pointed[0][:12]}, "
             f"but this engine needs {expected[:12]}; no ready base of the same installation "
@@ -124,6 +131,7 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
                 "base", base, formats["base"], roots,
                 ready=lambda directory: _ready_script_base(
                     directory, native=native, catalog_version=formats.get("catalog_version"),
+                    import_sha256=formats.get("import_sha256"),
                 ),
             )
         if videos and "JIVAT_VIDEOS_FINGERPRINT" not in environ:
@@ -144,7 +152,8 @@ def prepare_base(action, inputs, converter):
     if (not base.is_absolute() or not re.fullmatch("[0-9a-f]{64}", base.name)
             or not identity or identity[0] != formats["base"]
             or json.loads((base / "base.json").read_bytes())["fingerprint"] != base.name
-            or not _ready_script_base(base, native=native, catalog_version=formats["catalog_version"])):
+            or not _ready_script_base(base, native=native, catalog_version=formats["catalog_version"],
+                                      import_sha256=formats.get("import_sha256"))):
         raise ValueError("Ryzen: converter returned an incompatible base")
 
     # Pin this run even if a concurrent setup changes the host default.

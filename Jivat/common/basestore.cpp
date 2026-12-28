@@ -887,7 +887,8 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
   // Automatic preparation supplies the mounted archives even when it first probes a ready catalog.
   const bool checkSource=profile.catalogVersion==0 || projected || (explicitBase.empty() && !mounted.empty());
   const bool installed=!directBase && checkSource && hasInstallation(gothic);
-  const auto snapshot=installed ? BaseImport::snapshot(gothic,mounted) : std::string();
+  const auto* selectedSource=explicitIdentity ? &*explicitIdentity : nullptr;
+  const auto snapshot=installed ? BaseImport::importSnapshot(gothic,mounted,selectedSource) : std::string();
   BaseImport::Identity identity;
   fs::path pointed;
   const auto* expectedSnapshot=installed ? &snapshot : nullptr;
@@ -910,7 +911,7 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
     reused=readPointer("base");
   const auto identify=[&] {
     log("base: identifying installation");
-    return BaseImport::identify(gothic,mounted);
+    return BaseImport::identify(gothic,mounted,selectedSource);
     };
   const auto matchesInstalledSource=[&](const BaseImport::Identity& candidate) {
     const auto requested=sourceIdentity(candidate);
