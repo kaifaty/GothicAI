@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <functional>
+#include <future>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -133,7 +134,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     World()=delete;
     World(const World&)=delete;
-    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair = true);
+    World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress,
+          bool allowPair = true, std::shared_ptr<PreparedWorld> prepared = {});
+    static std::future<std::shared_ptr<PreparedWorld>> prepare(std::string_view file,bool allowPair);
+    std::string_view nearbyPortal(const Tempest::Vec3& position,float radius) const;
     ~World();
 
     void                 createPlayer(std::string_view cls);
@@ -227,6 +231,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 cancelTeleport();
     bool                 teleportPlayer(const WayPoint& to, bool spell=false);
     void                 spentTeleportScroll(std::string_view symbol);
+    bool                 returningFromTeleport() const { return transfer.phase==Transfer::Returning; }
     bool                 teleporting() const { return transfer.travelling(); }
     bool                 inTransit(modkit::EntityId actor) const { return teleporting() && transfer.owns(actor); }
     bool                 canTeleportImmediately(const Tempest::Vec3& at);
@@ -576,6 +581,12 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const GuildTraits&                    guildKinds;
     uint64_t                              implTickCount() const;
 
+    struct LevelPortal {
+      asset::Aabb bounds;
+      const WorldEntities::Mechanism* mechanism;
+      bool neighbour;
+      };
+    std::vector<LevelPortal>              levelPortals;
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;
     const WorldRegions*                  layout = nullptr;
