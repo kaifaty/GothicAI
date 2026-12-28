@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "resources_texturereload_internal.h"
 #include "gamebasecontent.h"
 #include "gameservices.h"
 #include "resources_internal.h"

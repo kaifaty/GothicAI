@@ -166,7 +166,7 @@ namespace {
     return true;
     }
 
-  bool validNativeState(const Ragdoll::PartState& part) {
+  bool validNativeState(const RagdollState::PartState& part) {
     if(!finiteVector(part.centerOfMassMeters,maxCoordinate*0.01f) ||
        !finiteVector(part.linearVelocityMeters,maxLinearSpeed*0.01f))
       return false;
@@ -199,7 +199,7 @@ namespace {
     return true;
     }
 
-  bool validState(const Ragdoll::State& body) {
+  bool validState(const RagdollState& body) {
     std::array<double,3> objectScale = {};
     if(!supportedVersion(body.version) || body.skeleton.empty() || body.skeleton.size()>maxSkeletonBytes ||
        body.skeleton.find('\0')!=std::string::npos || !validMatrix(body.rootTransform,objectScale) ||
@@ -411,7 +411,7 @@ bool RagdollSave::load(Serialize& fin, Snapshot& snapshot) {
       Payload payload;
       payload.bytes.resize(size);
       fin.readBytes(payload.bytes.data(),payload.bytes.size());
-      Ragdoll::State body;
+      RagdollState body;
       uint32_t count = 0;
       if(!payload.read(body.version) || !supportedVersion(body.version) || !payload.readString(body.skeleton) ||
          !payload.readMatrix(body.rootTransform) || !payload.read(count) ||

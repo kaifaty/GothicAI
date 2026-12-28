@@ -76,6 +76,10 @@ data/
 .claude/worktrees/
 .claude/settings.local.json
 
+# Local builds left behind when the engine directory was renamed
+/OpenGothic/build/
+/OpenGothic/build-*/
+
 # Jivat runtime files (written to the directory the game was started from)
 Gothic.ini
 log.txt

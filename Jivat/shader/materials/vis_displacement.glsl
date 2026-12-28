@@ -193,6 +193,12 @@ mat3x2 dispPlanes(const vec3 p) {
   return mat3x2(vec2(p.z, -p.y), p.xz, vec2(p.x, -p.y));
   }
 
+// Use the post-fade weights. A weight can round to one while a second
+// plane still contributes, so testing the largest weight alone is unsafe.
+uint dispPlaneMask(const vec3 w) {
+  return (w.x > 0.0 ? 1u : 0u) | (w.y > 0.0 ? 2u : 0u) | (w.z > 0.0 ? 4u : 0u);
+  }
+
 vec3 dispWeights(const vec3 n) {
   const vec3 n2 = n*n;
   const vec3 w = n2*n2;

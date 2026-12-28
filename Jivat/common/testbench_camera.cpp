@@ -1,5 +1,6 @@
 #include "testbench.h"
 #include "testbench_internal.h"
+#include "physics/ragdoll.h"
 
 #include <Tempest/Pixmap>
 #include <Tempest/SoundDevice>

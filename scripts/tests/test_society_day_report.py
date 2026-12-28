@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
 import society_worldgen as worldgen
+import society_viability_sweep as sweep
 
 
 def _write_v7_journal(path: Path, records: list[tuple[int, int, int, int, int, int, int, int]]) -> None:
@@ -212,3 +213,21 @@ def test_generated_pair_changes_only_assignments(tmp_path, monkeypatch):
                 assert len(routine) == 1 and routine[0]["state"] == "ZS_STAND_WP"
                 assert routine[0]["waypoint"] == npc["start_waypoint"]
     assert assigned == free
+
+
+def test_viability_recovery():
+    from collections import Counter
+
+    # Exactly 115% output, 5% persistent poverty and Gini 0.75. No conversions.
+    days = [Counter(day=d, food_made=23*d, food_eaten=20*d, poor_7d=1+d%2,
+                    treasury=10, gini=0.75) for d in range(45)]
+    assert not sweep.score(days, 1, 31)["failed"]
+    assert sweep.recovery(days, days)["confirmed"] == 43
+    days[31]["treasury"] = 0
+    assert sweep.recovery(days, days)["confirmed"] is None
+    days[31]["treasury"] = 10
+    days[31]["critical_person_sec"] = 300
+    assert sweep.score(days, 1, 31)["failed"] == "hunger"
+    days[31]["critical_person_sec"] = 0
+    days[31]["food_made"] -= 1
+    assert sweep.score(days, 1, 31)["failed"] == "production"

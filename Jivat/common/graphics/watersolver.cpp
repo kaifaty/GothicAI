@@ -57,7 +57,7 @@ WaterSolver::~WaterSolver() {
 
 void WaterSolver::setMap(std::shared_ptr<const WaterMap> water) {
   if(job.valid())
-    job.get(); // reads the old map
+    (void)job.get(); // Discard the result for the old map.
   release();
   dry = false;
   map = std::move(water);

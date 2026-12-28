@@ -1288,6 +1288,8 @@ def population_worker(args, worker_index, barrier=None):
             raise ValueError(f"Population output already exists: {directory}; choose a fresh --output")
         if barrier is not None:
             barrier.wait(timeout=720 + args.watchdog_seconds)
+            # Aborting after release can break peers still returning from wait().
+            barrier = None
         command = (f"navdemos population {args.npc} {pair_file} {args.limit_ms} {args.weights} "
                    f"{args.population} {worker.seed} {args.action_mode} {args.episodes} {int(args.record)} {args.hero} {args.run_ms}")
         started = time.monotonic()

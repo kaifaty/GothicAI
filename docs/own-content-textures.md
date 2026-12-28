@@ -91,7 +91,58 @@ source without DXT5 disables displacement for that material. Inspect the
 restores mesh UV displacement. Removing `displacement` keeps the existing
 projected surface shading.
 
+#### Choosing relief by surface
+
+| Surface | Coordinates and height | What to check |
+|---|---|---|
+| Opaque static rock | World planes and one shared height field | Match tile, normals, source, amplitude and center on adjoining pieces. |
+| Meadow and track | World XZ for soil layers, mesh UV for the track ribbon. ORM blue controls layer blending. | Preserve grass, the verge and wheel ruts. These layers exclude displacement. Keep the adjoining rock flat if its edge opens. |
+| Paving and masonry | Authored UV and ORM alpha or red | Align mortar in all maps. Match the POM source to displacement for handoff. |
+| Small trim | UV and POM alone | No silhouette change. Use `JIVAT_PARALLAX=0` for comparison. |
+| Moving prop and skinned character | Mesh UV and tangent-space normals | Turn the object or pose the arm. A landmark should stay on its vertex. Give each a UV material. |
+
+For a rigid movable copy of a projected mesh, `VisualObjects::get` uses
+`Material::forMovable` before bucket lookup. This keeps the original UV
+scale and maps and drops projection, its fringe and projected height.
+A static instance can still use the same source record. Skinning transforms
+normals with the pose. World projection is unavailable on the skin path.
+
+With a 4 m source UV repeat and `scale: 2`, a repeat covers 200 cm.
+A 4 cm recess corresponds to POM scale 4/200 = 0.02 at unit global gain.
+Use `center: 1` so white is the unshifted crest. This matches the nominal
+range on a square UV grid. Stretch, angle limiting and mip filtering
+affect the apparent depth. A separate height texture cannot supply POM.
+With both effects enabled in visibility resolve, geometry fades from 8 to
+16 m by default. POM ramps up with the missing geometry weight and fades
+out from 12 to 20 m. POM alone fades from 8 to 16 m.
+
+See [package examples](../sdk/v4/llms.txt#surface-examples).
+Check `gothic-material-texture-test --projected-height` for material
+selection, `gothic-cluster-lod-test` for handoff, `gothic-grass-test` for
+ground cover and `gothic-skin-normal-test` for skinned normals.
+
+#### Active planes in visibility resolve
+
+Resolve builds a three-bit mask from positive weights **after** the fade.
+It takes the lowest set bit first to keep XYZ accumulation order. With
+one plane it copies the samples directly. A rounded weight of one alone
+cannot identify this case because another axis may still contribute.
+
+In the #2855 heavy material variant (`glslangValidator -V -H
+-DVIS_RESOLVE_HEAVY -DMATERIAL_MAPS`), SPIR-V replaced the three-index
+scan with `FindILsb` and a mask loop. The single-plane branch exits before
+the three vector multiplies and adds for color, ORM and normal. With all
+maps present, one, two and three active axes still require 3, 6 and 9
+gradient samples respectively. The mask adds integer work. Driver
+optimization and divergence determine the net cost. The earlier timings
+below predate this change. See #2857 for the joint measurement.
+
 #### Rock projection cost
+
+The [joint pilot](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#joint-pilot-2764)
+kept the existing package. Check for an open edge against adjacent flat
+ground before enabling relief. Restore the original material records and
+restart to roll back both mapping and geometry.
 
 One exclusive RTX 3080 run (#2760), Vulkan, TAA, 2560×1440. Three modes
 used the same executable, route and 4K rock maps. Each used a 5.75 m period,

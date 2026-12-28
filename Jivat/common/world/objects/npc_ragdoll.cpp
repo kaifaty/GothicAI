@@ -17,6 +17,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/collisionworld.h"
 #include "physics/physics_handoff.h"
+#include "physics/ragdoll.h"
 #include "world/bullet.h"
 #include "world/world.h"
 #include "frameprofile.h"

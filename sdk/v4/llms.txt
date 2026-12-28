@@ -361,6 +361,54 @@ fringe compete for one slot and cannot be combined. Omit `wrinkle`, `detail_norm
 and `emissive`, and leave `antitile` off. Use solid static surfaces only.
 See [authoring limits and fallback behavior](../../docs/own-content-textures.md#projected-geometric-displacement).
 
+### Surface examples
+
+Merge these entries into the same `content/materials/materials.json`.
+Use your own opaque albedo, DXT5nm normals and linear ORM maps. Reuse
+the paving settings on masonry with the same UV density. For a 4 m
+source repeat the scaled repeat is 2 m. The trim below already repeats
+every 2 m. Store height in ORM alpha, with white on the top surface.
+
+```json
+{
+  "PAVING.PNG": {
+    "albedo":"stone.dds", "normal":"stone_n.dds", "orm":"stone_orm.dds", "scale":2,
+    "displacement":{"source":"alpha","scale_cm":4,"center":1},
+    "parallax":{"source":"alpha","scale":0.02}
+  },
+  "TRIM.PNG": {
+    "albedo":"trim.dds", "normal":"trim_n.dds", "orm":"trim_orm.dds",
+    "parallax":{"source":"alpha","scale":0.02}
+  },
+  "HANDLE.PNG": {"albedo":"handle.dds","normal":"handle_n.dds","orm":"handle_orm.dds"},
+  "SLEEVE.PNG": {"albedo":"cloth.dds","normal":"cloth_n.dds","orm":"cloth_orm.dds"},
+  "MEADOW.PNG": {
+    "grass":{},
+    "ground":{
+      "sward":{"albedo":"s.dds","normal":"s_n.dds","orm":"s_orm.dds","tile_m":4},
+      "earth":{"albedo":"e.dds","normal":"e_n.dds","orm":"e_orm.dds","tile_m":2},
+      "border":{"albedo":"l.dds","normal":"l_n.dds","orm":"l_orm.dds","tile_m":3}
+    }
+  },
+  "TRACK.PNG": {
+    "verge":{"of":"MEADOW.PNG"},
+    "track":{
+      "crust":{"albedo":"c.dds","normal":"c_n.dds","orm":"c_orm.dds","tile_m":4},
+      "loose":{"albedo":"l.dds","normal":"l_n.dds","orm":"l_orm.dds","tile_m":3},
+      "ribbon":{"tint":"tint.dds","normal":"rut_n.dds","mask":"mask.dds"}
+    }
+  }
+}
+```
+
+On adjacent landscape strips supply original base textures for grass-off
+mode. Use ORM blue for the soil blend height. Put occlusion, wear and layer
+share in the ribbon mask RGB. Rotate only the road UVs. Wheel ruts should
+rotate while soil grain stays fixed. These ruts are painted into the road.
+Leave displacement off the layered ground. Use `JIVAT_GRASS=ground` for
+layers alone and `JIVAT_GRASS=2` for grass. See the
+[surface matrix](../../docs/own-content-textures.md#choosing-relief-by-surface).
+
 ### M1 Audio, VFX, Music, Meshes & 65-Bone Animations (`content/`)
 - **SFX (`content/sfx.d/*.json` or `data/sfx.json`, `media/sfx.schema.json`):**
   ```json
