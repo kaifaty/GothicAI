@@ -8,6 +8,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 ## How it works now
 
+[Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
+
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
 
 The publication profile specifies the encoding of the displayed fields when importing. The v10 directory links the profile to the GOTHIC.DAT and MENU.DAT programs and the selected line library OU. Russian profile uses Windows-1251, Polish profile Gothic II: Noc Kruka from Steam — Windows-1250. Menu, NPC names, items, books, magazine and subtitles are recorded in the UTF-8.  WAV and DAT characters retain the original bytes. The game also opens Russian projections of v8 and v9 verified versions of the importer. For v8, the reader restores old lines to the recorded version.
@@ -442,6 +444,8 @@ P8 made the base mandatory for world, meddling and textures; P18a separates the 
 - **Playing the P18b** — `Resources::loadBase` base oc18a without installation; flat-footed `JIVAT_BASE_FINGERPRINT` and the absence of `JIVAT_BASE` P18d also misses the preparatory round-up of the list of reference VDF. The rest of the way P18b. remain in place. All indexes and `world.json.archives` are matched to the identity of the selected base. The presence of worlds is taken from `base-files.json`programs/OU - from VFS/host-map, paths Dx8 from `music.json`. `CommandLine` accepts catalogue `Data`/`_work`; the lack of a ready base explains the only mistake P18.  Gothic II NotR version, language - the first suitable variant in the program indices and OU (conventional, then the first suitable variant EN…CZ). `system/SystemPack.ini` and `system/Gothic.ini` is optional;  `Gothic.ini` is working as before. `[FILES] VDF` fashion-INI ignored, other settings are maintained; `-g1`/`-g2`/`-g2nr`  INI `GAME/language` no longer overrides the database profile. Imports and independent benchmarks have their own source VFS outside of the game `Resources`. The format of the database and video has not changed. Keeping the size of /mtime when replacing the source - the accepted risk of rapid reconciliation, more info [limitations of s18](#how-it-works-now).  `scripts/bench/p18b-base.bench`: `world` calls the standard `World::triggerChangeWorld`, `world-check` checks the result.  `Main menu ready:` and `Dx8 music:` Markers Confirm Menu Initialization and Music Accepted by the Mixer; the second is included only in the bench. File path boundary – after selecting both parts, addressing the choice of P18a in any stream are considered separately.
 
 ## Steps
+
+2026-12-28 — [#2906](https://github.com/kaifaty/GothicAI/issues/2906) separated the v2 reader ID from automatic import selection and mesh packing. The release lock remains unchanged.
 
 | Step | What | Ready when |
 |---|---|---|

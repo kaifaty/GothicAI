@@ -941,10 +941,11 @@ PY
 }
 
 select_mac_base_parts() {
-  local parts
-  base_format='' videos_format='' base_catalog_version=''
+  local parts base_keys
+  base_format='' base_import='' videos_format='' base_catalog_version=''
   if [[ "$auto_base" == 1 ]]; then
-    base_format="$(cmake -DBASE_ROOT="$ROOT/Jivat" -P "$ROOT/Jivat/cmake/BaseFormat.cmake")"
+    base_keys="$(cmake -DBASE_ROOT="$ROOT/Jivat" -DPRINT_BASE_IMPORT=ON -P "$ROOT/Jivat/cmake/BaseFormat.cmake")"
+    read -r base_format base_import <<<"$base_keys"
     if [[ "$ACTION" != pytest ]]; then
       base_catalog_version="$(sed -nE 's/^inline constexpr int catalogVersion = ([0-9]+);$/\1/p' \
         "$ROOT/Jivat/common/game/definitions/nativebasecatalog.h")"
@@ -954,7 +955,7 @@ select_mac_base_parts() {
   if [[ "$auto_videos" == 1 ]]; then videos_format="$(cmake -DVIDEO_ROOT="$ROOT/Jivat" -P "$ROOT/Jivat/cmake/VideoFormat.cmake")"; fi
   GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
   # Select checkout-compatible ready parts without identifying or changing the installation.
-  parts="$(python3 - "$GOTHIC_DIR" "$base_format" "$videos_format" "$auto_base" "$auto_videos" "$ACTION" "$ROOT/scripts" "$base_catalog_version" <<'PY'
+  parts="$(python3 - "$GOTHIC_DIR" "$base_format" "$videos_format" "$auto_base" "$auto_videos" "$ACTION" "$ROOT/scripts" "$base_catalog_version" "$base_import" <<'PY'
 import hashlib
 import json
 import os
@@ -974,6 +975,7 @@ def identity(kind, directory):
     return metadata if kind == 'base' else json.loads(metadata['identity'])
 
 action, catalog_version = sys.argv[6], int(sys.argv[8]) if sys.argv[8] else None
+base_import = sys.argv[9]
 
 # A settings-only setup still needs a ready pointer. A full installation
 # can instead supply a private snapshot to the queued converter.
@@ -1005,11 +1007,15 @@ def select(kind, expected):
         pointed = identity(kind, path)
     actual = pointed['format_sha256']
 
+    def compatible(metadata):
+        return metadata['format_sha256'] == expected and (
+            kind != 'base' or not base_import or metadata.get('import_sha256') == base_import)
+
     def ready(directory):
         return not native or _ready_script_base(directory, native=True, catalog_version=catalog_version)
 
     project = False
-    if actual != expected or not ready(path):
+    if not compatible(pointed) or not ready(path):
         sources = _installation_identity(pointed, kind)
         root = cache if kind == 'base' else cache / 'videos'
         candidates = [(fingerprint, path)]
@@ -1025,7 +1031,7 @@ def select(kind, expected):
         for candidate, directory in candidates:
             try:
                 cached = identity(kind, directory)
-                if cached['format_sha256'] != expected or _installation_identity(cached, kind) != sources:
+                if not compatible(cached) or _installation_identity(cached, kind) != sources:
                     continue
                 if not ready(directory):
                     if fallback is None and native and _ready_script_base(directory, native=False):
@@ -1039,6 +1045,10 @@ def select(kind, expected):
             if fallback is not None:
                 fingerprint, path = fallback
                 project = True
+            elif actual == expected and not compatible(pointed):
+                raise SystemExit(
+                    f'needs_decision: Mac base {fingerprint} requires reimport with {base_import}; '
+                    'set GOTHIC_DIR to the full installation or select a compatible base explicitly')
             else:
                 raise SystemExit(
                     f'needs_decision: Mac {kind} part {fingerprint} has importer format {actual}, '
@@ -1103,7 +1113,7 @@ export -f verify_base_part
   printf "__name__ = 'ryzen_game'\n"
   printf '%s\n' "$3"
   cat <<'PY_HOST'
-kind, expected, profile, version = sys.argv[1:]
+kind, expected, profile, version, base_import = sys.argv[1:]
 catalog_version = int(version) if version else None
 fingerprint = ''
 try:
@@ -1120,7 +1130,8 @@ try:
     game_base = kind == 'base' and profile != 'pytest'
     for projected in (True, False) if game_base else (False,):
         def ready(directory):
-            if kind == "base" and not _ready_script_base(directory, native=projected, catalog_version=catalog_version):
+            if kind == "base" and not _ready_script_base(directory, native=projected, catalog_version=catalog_version,
+                                                         import_sha256=base_import or None):
                 return False
             return subprocess.run(
                 ['bash', '-c', 'verify_base_part "$@"', '--', kind, str(directory), directory.name, 'quick'],
@@ -1144,9 +1155,9 @@ except (OSError, ValueError, KeyError, TypeError):
 print(fingerprint)
 sys.exit(3)
 PY_HOST
-} | python3 - "$1" "$2" "$4" "$5"
+} | python3 - "$1" "$2" "$4" "$5" "$6"
 REMOTE
-  } | remote bash -s -- "$1" "$2" "$(cat "$ROOT/scripts/ryzen_game.py")" "$ACTION" "$base_catalog_version"
+  } | remote bash -s -- "$1" "$2" "$(cat "$ROOT/scripts/ryzen_game.py")" "$ACTION" "$base_catalog_version" "$base_import"
 }
 
 resolve_host_base_parts() {

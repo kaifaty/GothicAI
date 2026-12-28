@@ -27,10 +27,14 @@ using Digest=std::array<char,64>;
 using Vertex=PackedMesh::Vertex;
 using Cluster=PackedMesh::Cluster;
 
-// Little endian, no pointers or native size_t. Bump when packing rules or the vertex layout change.
+// The archive index is checked before any mesh is decoded. Bump both tags together
+// when packing rules, vertex layout or the set of archive payloads changes.
+constexpr uint32_t packingRevision=uint32_t('1')<<24;
+
+// Little endian, no pointers or native size_t.
 // Each stream has a byte count. Meshlets determine the decoded sizes of all four arrays.
 struct Header {
-  uint32_t magic=0x314d5047; // GPM1
+  uint32_t magic=0x004d5047 | packingRevision; // GPM + revision
   Digest source{};
   uint32_t codec=0, meshlets=0, materials=0;
   Tempest::Vec3 bounds[2]{};
@@ -84,7 +88,7 @@ struct Entry {
   uint32_t size;
   };
 struct Footer {
-  uint32_t magic=0x31415047, count=0, crc=0;
+  uint32_t magic=0x00415047 | packingRevision, count=0, crc=0; // GPA + revision
   };
 static_assert(sizeof(Entry)==68 && sizeof(Footer)==12);
 

@@ -52,7 +52,7 @@
 //       Select or import the base through BaseStore; resolve also prepares videos.
 //       Progress goes to stderr and the selected base path goes to stdout.
 //   content-convert formats
-//       Print the compiled base and video importer hashes and accepted script base profile as JSON.
+//       Print the base format, import and video hashes and accepted script base profile as JSON.
 //   content-convert no-programs-fixture <ready stock base> <new dir>
 //       Copy a ready base for metadata tests, extracting stock game symbols and omitting executable programs.
 //   content-convert native-base <ready stock base> <new dir>
@@ -1420,6 +1420,46 @@ int selfTest() {
   require(!videoId.fingerprint.empty(),"VideoData::identify must tolerate non-UTF8 VFS entries");
   }
 
+#if CONTENT_CONVERT_PACKED_MESH
+  // Use only the temporary cache for this last check in the self-test process.
+  const auto cache=dir/"base-cache";
+#ifdef _WIN32
+  require(_wputenv_s(L"JIVAT_BASE_CACHE",cache.c_str())==0,"set temporary cache");
+#else
+  require(setenv("JIVAT_BASE_CACHE",cache.c_str(),1)==0,"set temporary cache");
+#endif
+  const auto meshes=dir/"meshes";
+  fs::create_directories(meshes);
+  fs::copy_file(dir/"mesh.glb",meshes/"mesh.glb");
+  const auto original=gothicglb::readFile(meshes/"mesh.glb");
+  const auto key=BaseImport::sha256("packing fixture");
+  const auto index=gothicglb::readFile(dir/"cooked"/"chunks.wci");
+  size_t worldCooks=0, meshCooks=0;
+  auto prepare=[&] {
+    BaseStore::prepareWorld(key,"TEST",
+      [&](const auto& out) { require(gothicglb::readFile(out/"chunks.wci")==index,"cached world index"); },
+      [&](const auto& out) {
+        ++worldCooks;
+        fs::copy_file(dir/"cooked"/"chunks.wci",out/"chunks.wci");
+        });
+    BaseStore::preparePackedMeshes(key,
+      [](const auto& file) { PackedMesh::openCache(file); },
+      [&](const auto& file) { ++meshCooks; PackedMesh::cookCache(meshes,file,true); });
+    };
+  prepare();
+  prepare();
+  require(worldCooks==1 && meshCooks==1,"reuse current world and packing revision");
+  const auto packed=BaseStore::packedMeshPath(key);
+  auto stale=gothicglb::readFile(packed);
+  // First record follows its CRC. The 12-byte footer starts with the archive tag.
+  require(stale.size()>19 && stale[7]==stale[stale.size()-9],"matching GPM and GPA revisions");
+  stale[stale.size()-9]='0';
+  gothicglb::writeFile(packed,stale.data(),stale.size());
+  prepare();
+  require(worldCooks==1 && meshCooks==2 && gothicglb::readFile(meshes/"mesh.glb")==original,
+          "a stale packing revision must rebuild only the derived mesh archive");
+  PackedMesh::openCache(packed);
+#endif
   fs::remove_all(dir);
   std::cout << "self-test passed\n";
   return 0;
@@ -1449,7 +1489,8 @@ int main(int argc, char** argv) {
       }
     const auto path=[&](size_t i) { return FileUtil::pathFromUtf8(args[i]); };
     if(args.size()==1 && args[0]=="formats") {
-      std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"videos\":\"" << VideoData::formatSha256()
+      std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"import_sha256\":\"" << BaseImportSha256
+                << "\",\"videos\":\"" << VideoData::formatSha256()
                 << "\",\"script_base\":\"native\",\"catalog_version\":" << NativeBaseCatalog::catalogVersion << "}\n";
       return 0;
       }
