@@ -1398,6 +1398,7 @@ void testMultiDayEndToEndParity() {
       // Corrupt tombstone rejection checks (must throw std::invalid_argument and leave sim untouched)
       const auto expectReject = [&](const std::string& badBytes, const char* reason) {
         auto guard = Society::makeSim(w, cfg);
+        Society::drainEvents(guard);
         const std::string before = Society::serialize(guard);
         bool threw = false;
         try {
@@ -1528,8 +1529,9 @@ void testMultiDayEndToEndParity() {
       base.pushMulti(t0, i, Society::Pending::RoutineChange);
       wheel.pushMulti(t0 + 20, i, Society::Pending::Begin);
       base.pushMulti(t0 + 20, i, Society::Pending::Begin);
-      wheel.pushNeed(t0 + 1800 + int32_t(rng() % 3600u), i);
-      base.pushNeed(t0 + 1800 + int32_t(rng() % 3600u), i);
+      const Society::SimTime need0T = t0 + 1800 + int32_t(rng() % 3600u);
+      wheel.pushNeed(need0T, i);
+      base.pushNeed(need0T, i);
       }
 
     Society::SimTime simNow = 28800;
