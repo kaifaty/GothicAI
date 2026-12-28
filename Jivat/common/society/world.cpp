@@ -1291,6 +1291,7 @@ World parseExport(std::string_view json, DistrictResidents* rows) {
     readRooms(w,doc);
     readPoints(w,doc);
     readEdges(w,doc);
+    w.computeHeuristicScale();
     readObjects(w,doc);
     if(rows!=nullptr) {
       groupRoutines(doc,*rows);
@@ -1306,6 +1307,68 @@ World parseExport(std::string_view json, DistrictResidents* rows) {
   }
 
 }
+
+namespace detail {
+
+double computeWorldHeuristicScale(const World& w) noexcept {
+  const size_t n = w.points.size();
+  const size_t m = w.edgeTo.size();
+  if(n==0 || m==0 || w.points.pos.size()!=n || w.edgeBegin.size()!=n+1 || w.edgeCm.size()!=m)
+    return 0.0;
+  for(size_t i=0; i<n; ++i) {
+    const auto& p = w.points.pos[i];
+    if(!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]))
+      return 0.0;
+    }
+  double minRatio = std::numeric_limits<double>::infinity();
+  bool hasScaledEdge = false;
+  for(size_t u=0; u<n; ++u) {
+    const uint32_t begin = w.edgeBegin[u];
+    const uint32_t end   = w.edgeBegin[u+1];
+    if(begin>end || size_t(end)>m)
+      return 0.0;
+    const auto& pu = w.points.pos[u];
+    for(uint32_t k=begin; k<end; ++k) {
+      const uint32_t v = w.edgeTo[k];
+      if(size_t(v)>=n)
+        return 0.0;
+      const int32_t cost = w.edgeCm[k];
+      if(cost<0)
+        return 0.0;
+      const auto& pv = w.points.pos[v];
+      // One operation per statement: no fused multiply-add.
+      const double dx  = double(pu[0])-double(pv[0]);
+      const double dy  = double(pu[1])-double(pv[1]);
+      const double dz  = double(pu[2])-double(pv[2]);
+      const double xx  = dx*dx;
+      const double yy  = dy*dy;
+      const double zz  = dz*dz;
+      const double sum = xx+yy;
+      const double d   = std::sqrt(sum+zz);
+      if(!std::isfinite(d))
+        return 0.0;
+      if(d==0.0)
+        continue; // coincident endpoints (cost >= 0): h(u) == h(v) bit-for-bit
+      if(cost==0)
+        return 0.0;
+      const double ratio = double(cost)/d;
+      if(!std::isfinite(ratio))
+        return 0.0;
+      minRatio = std::min(minRatio,ratio);
+      hasScaledEdge = true;
+      }
+    }
+  if(!hasScaledEdge)
+    return 0.0;
+  const double scaled = std::min(minRatio,1e6)*(1.0-1e-6);
+  return (std::isfinite(scaled) && scaled>0.0) ? scaled : 0.0;
+  }
+
+}
+
+void World::computeHeuristicScale() {
+  heuristicScale = detail::computeWorldHeuristicScale(*this);
+  }
 
 World parseRoutineDistrict(std::string_view json, DistrictResidents& residents) {
   residents={};

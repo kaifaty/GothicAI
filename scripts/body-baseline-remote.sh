@@ -46,6 +46,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 REMOTE_SCRIPT
   rsync -a --exclude=build/ --exclude=.git/ --exclude=.DS_Store --exclude='*.o' --exclude='*.a' \
     "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
+  rsync -aR "$ROOT/./assets/engine-core/fonts" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-baseline-toolchain.sh" "$ROOT/scripts/body-baseline-remote.sh" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_baseline_report.py" \
@@ -57,7 +58,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/reference/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -104,11 +105,11 @@ export PATH="$VULKAN_SDK/bin:$PATH"
 [[ -x "$VULKAN_SDK/bin/glslangValidator" && -f "$VULKAN_SDK/include/vulkan/vulkan.h" ]] || {
   echo 'Prepare the user-local toolchain first' >&2; exit 1;
 }
-"$builder" -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja \
+"$builder" -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo ${RYZEN_CACHE_FLAGS[@]+"${RYZEN_CACHE_FLAGS[@]}"} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
   > "$task_root/reference/configure.log" 2>&1
-"$builder" --build "$task_root/build" --target Gothic2Notr --parallel 2 \
+"$builder" --build "$task_root/build" --target Gothic2Notr content-convert --parallel 2 \
   > "$task_root/reference/build.log" 2>&1 || {
   tail -60 "$task_root/reference/build.log" >&2; exit 1;
 }
@@ -125,11 +126,11 @@ else
   [[ -x "$VULKAN_SDK/bin/glslangValidator" && -f "$VULKAN_SDK/include/vulkan/vulkan.h" ]] || {
     echo 'Prepare the user-local toolchain first' >&2; exit 1;
   }
-  nice -n 10 cmake -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja \
+  nice -n 10 cmake -S "$task_root/source/Jivat" -B "$task_root/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
     > "$task_root/reference/configure.log" 2>&1
-  nice -n 10 cmake --build "$task_root/build" --target Gothic2Notr --parallel 2 \
+  nice -n 10 cmake --build "$task_root/build" --target Gothic2Notr content-convert --parallel 2 \
     > "$task_root/reference/build.log" 2>&1 || {
     tail -60 "$task_root/reference/build.log" >&2; exit 1;
   }
@@ -162,20 +163,20 @@ cp "$task_root/reference/save_slot_1.sav" "$out/run/world-components/save_slot_1
 mkdir -p "$out/reference"
 cp "$binary" "$out/reference/Gothic2Notr"
 if [[ -x "$(dirname "$binary")/content-convert" ]]; then
-  cp "$(dirname "$binary")/content-convert" "$out/reference/"
+  cp "$(dirname "$binary")"/{content-convert,gothic2-import,content-validate.py} "$out/reference/"
 fi
 [[ ! -f "$task_root/reference/source.patch" ]] || cp "$task_root/reference/source.patch" "$out/source.patch"
 suite_source="$task_root/source"
 source_provenance="$task_root/reference"
 if gq_available; then
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts scripts evals
   suite_source="$out/reference/source"
   mkdir -p "$suite_source"
   tar -xzf "$out/source.tar.gz" -C "$suite_source"
   [[ ! -f "$task_root/reference/source-head.txt" ]] || cp "$task_root/reference/source-head.txt" "$out/source-head.txt"
   source_provenance="$out"
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts
 fi
 cat > "$out/run/Gothic.ini" <<'INI'
 [INTERNAL]

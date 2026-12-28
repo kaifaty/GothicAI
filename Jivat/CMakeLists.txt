@@ -229,18 +229,21 @@ elseif(UNIX)
   target_link_libraries(${PROJECT_NAME} -lpthread -ldl)
 endif()
 
-# ZenKit
-set(BUILD_SQUISH_WITH_SSE2     OFF CACHE INTERNAL "")
-set(ZK_ENABLE_ASAN             OFF CACHE INTERNAL "")
-set(ZK_ENABLE_DEPRECATION      OFF CACHE INTERNAL "")
-
-add_subdirectory(../converters/zengin/vendor/ZenKit zenkit EXCLUDE_FROM_ALL)
-
-# dmusic (import-only: excluded from game runtime)
-set(DM_BUILD_STATIC            ON  CACHE INTERNAL "")
-set(DM_ENABLE_ASAN             OFF CACHE INTERNAL "")
-
-add_subdirectory(../sdk/content/native/lib/dmusic dmusic EXCLUDE_FROM_ALL)
+option(JIVAT_BUILD_TOOLS "Build offline content tools and enable import contracts" OFF)
+if(JIVAT_BUILD_TOOLS)
+  set(BASE_READER_ONLY OFF)
+  set(BUILD_SQUISH_WITH_SSE2 OFF CACHE INTERNAL "")
+  set(ZK_ENABLE_ASAN OFF CACHE INTERNAL "")
+  set(ZK_ENABLE_DEPRECATION OFF CACHE INTERNAL "")
+  set(ZK_BUILD_TESTS OFF CACHE INTERNAL "")
+  set(ZK_ENABLE_INSTALL OFF CACHE INTERNAL "")
+  add_subdirectory(../converters/zengin/vendor/ZenKit zenkit EXCLUDE_FROM_ALL)
+  set(DM_BUILD_STATIC ON CACHE INTERNAL "")
+  set(DM_ENABLE_ASAN OFF CACHE INTERNAL "")
+  add_subdirectory(../sdk/content/native/lib/dmusic dmusic EXCLUDE_FROM_ALL)
+else()
+  set(BASE_READER_ONLY ON)
+endif()
 
 # Rapidjson
 include_directories(../sdk/content/native/lib/rapidjson/include)
@@ -313,11 +316,8 @@ if(NOT MSVC)
   target_compile_options(gothic-cluster-voxels-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
 target_link_libraries(${PROJECT_NAME} gothic-base-runtime gothic-video-runtime)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/convert/CMakeLists.txt")
-  add_subdirectory(../scripts/convert content-convert)
-  add_dependencies(Gothic2Notr content-convert)
-else()
-  message(STATUS "content-convert is not built: scripts/convert is not available")
+if(JIVAT_BUILD_TOOLS)
+  add_subdirectory(../scripts/convert content-convert EXCLUDE_FROM_ALL)
 endif()
 target_link_libraries(${PROJECT_NAME} zlibstatic)
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -464,9 +464,6 @@ if(UNIX)
   # Pure production resolver/command gates: no assets, simulation or rendering device.
   add_executable(gothic-body-resolver-test tests/body_resolver_test.cpp)
   target_link_libraries(gothic-body-resolver-test PRIVATE Jivat AiBridge)
-  add_executable(gothic-npc-day-contract tests/npc_day_contract.cpp common/game/gamescript_daystats.cpp)
-  target_link_libraries(gothic-npc-day-contract PRIVATE Jivat AiBridge StoryGraph gothic-daedalus)
-  target_include_directories(gothic-npc-day-contract SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # Real NPC/world fixture for growing and shrinking the live observation subscription.
   add_executable(gothic-body-watch-test tests/body_watch_test.cpp)
   target_link_libraries(gothic-body-watch-test PRIVATE Jivat AiBridge)
@@ -614,13 +611,6 @@ if(UNIX)
   add_executable(gothic-render-rig-test EXCLUDE_FROM_ALL tests/render_rig_test.cpp)
   target_link_libraries(gothic-render-rig-test PRIVATE Jivat AiBridge)
   target_compile_options(gothic-render-rig-test PRIVATE -Wall -Wconversion -Werror)
-  # Indexed GLB replacement and fallback, generated assets only; no game or window.
-  add_executable(gothic-mesh-gltf-test EXCLUDE_FROM_ALL tests/mesh_gltf_test.cpp common/game/definitions/baseprogram.cpp)
-  target_link_libraries(gothic-mesh-gltf-test PRIVATE Jivat AiBridge gothic-base-import)
-  target_include_directories(gothic-mesh-gltf-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
-  target_compile_definitions(gothic-mesh-gltf-test PRIVATE
-    GOTHIC_TEST_BARREL_SCRIPT="${PROJECT_SOURCE_DIR}/../scripts/meshes/make_test_barrel.py")
-  target_compile_options(gothic-mesh-gltf-test PRIVATE -Wall -Wconversion -Werror)
   # The platform draws a glTF mesh into a frame without a window, Gothic, its base or sound (engine layers 8.4).
   add_executable(gothic-platform-draw-test EXCLUDE_FROM_ALL tests/platform_draw_test.cpp)
   target_link_libraries(gothic-platform-draw-test PRIVATE Jivat)
@@ -713,6 +703,16 @@ endif()
   add_custom_target(check-society-queue
     COMMAND $<TARGET_FILE:gothic-society-queue-contract>
     DEPENDS gothic-society-queue-contract USES_TERMINAL)
+
+  # Society::Paths & SharedCaches contract: admissible A* + 4-ary heap, 64-shard flat caches, RouteSlab, prefixCm binary search & paired Release A/B/B/A; no game data.
+  add_executable(gothic-society-paths-contract EXCLUDE_FROM_ALL tests/society_paths_contract.cpp)
+  target_link_libraries(gothic-society-paths-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-paths-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+  add_custom_target(check-society-paths
+    COMMAND $<TARGET_FILE:gothic-society-paths-contract>
+    DEPENDS gothic-society-paths-contract USES_TERMINAL)
 
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
@@ -854,32 +854,11 @@ endif()
   add_custom_target(check-navoracle
     COMMAND $<TARGET_FILE:gothic-navoracle-contract>
     DEPENDS gothic-navoracle-contract USES_TERMINAL)
-  add_executable(gothic-aim-contract EXCLUDE_FROM_ALL tests/aim_contract.cpp)
-  target_link_libraries(gothic-aim-contract PRIVATE Jivat AiBridge gothic-base-import)
-  add_custom_target(check-aim
-    COMMAND $<TARGET_FILE:gothic-aim-contract>
-    DEPENDS gothic-aim-contract USES_TERMINAL)
   add_executable(gothic-archery-contract EXCLUDE_FROM_ALL tests/archery_contract.cpp)
-  target_link_libraries(gothic-archery-contract PRIVATE Jivat AiBridge gothic-base-import)
+  target_link_libraries(gothic-archery-contract PRIVATE Jivat AiBridge)
   add_custom_target(check-archery
     COMMAND $<TARGET_FILE:gothic-archery-contract>
     DEPENDS gothic-archery-contract USES_TERMINAL)
-  add_executable(gothic-aimwalk-contract EXCLUDE_FROM_ALL tests/aimwalk_contract.cpp)
-  target_link_libraries(gothic-aimwalk-contract PRIVATE Jivat AiBridge gothic-base-import)
-  add_custom_target(check-aimwalk
-    COMMAND $<TARGET_FILE:gothic-aimwalk-contract>
-    DEPENDS gothic-aimwalk-contract USES_TERMINAL)
-  add_executable(gothic-physics-contract EXCLUDE_FROM_ALL
-    tests/physics_contract.cpp
-    tests/physics_contract_common.cpp
-    tests/physics_contract_rays.cpp
-    tests/physics_contract_npc.cpp
-    tests/physics_contract_getup.cpp
-    tests/physics_contract_items.cpp
-    tests/physics_contract_movables.cpp
-    tests/physics_contract_noise.cpp
-    tests/physics_bonds_contract.cpp)
-  target_link_libraries(gothic-physics-contract PRIVATE Jivat AiBridge gothic-base-import)
   # The society stand's world (docs/society-sim.md): runs gothic-body-runner --society-export twice on the
   # game's data (GOTHIC_DIR) and checks it against evals/npc-decisions/day_people.json and places.json.
   # Only where the runner exists (UNIX, see above).
@@ -1001,11 +980,7 @@ endif()
     COMMAND $<TARGET_FILE:gothic-meleecharge-contract>
     DEPENDS gothic-meleecharge-contract USES_TERMINAL)
   add_executable(gothic-furniture-parts-contract EXCLUDE_FROM_ALL tests/furniture_parts_contract.cpp)
-  target_link_libraries(gothic-furniture-parts-contract PRIVATE Jivat AiBridge gothic-base-import)
-  add_custom_target(check-physics
-    COMMAND $<TARGET_FILE:gothic-physics-contract>
-    DEPENDS gothic-physics-contract
-    USES_TERMINAL)
+  target_link_libraries(gothic-furniture-parts-contract PRIVATE Jivat AiBridge)
   # ShadowBodyGrid 2D XZ spatial hash, O(1) removeShadowBody & bit-identical stepShadowBlades parity contract; platform layer, CPU only.
   add_executable(gothic-melee-shadow-contract EXCLUDE_FROM_ALL tests/melee_shadow_contract.cpp)
   target_link_libraries(gothic-melee-shadow-contract PRIVATE engine-platform)
@@ -1036,25 +1011,20 @@ endif()
   add_custom_target(check-virtualcharacter-spatial
     COMMAND $<TARGET_FILE:gothic-virtualcharacter-spatial-contract>
     DEPENDS gothic-virtualcharacter-spatial-contract USES_TERMINAL)
-  add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
-  target_link_libraries(gothic-cloth-contract PRIVATE Jivat AiBridge gothic-base-import)
   add_executable(gothic-clothgeometry-contract EXCLUDE_FROM_ALL
     tests/clothgeometry_contract.cpp common/physics/clothgeometry.cpp)
   target_include_directories(gothic-clothgeometry-contract PRIVATE common)
   add_executable(gothic-worldcloth-contract EXCLUDE_FROM_ALL tests/worldcloth_contract.cpp)
   target_link_libraries(gothic-worldcloth-contract PRIVATE Jivat AiBridge)
-  add_executable(gothic-worldbase-contract EXCLUDE_FROM_ALL tests/worldbase_contract.cpp)
-  target_include_directories(gothic-worldbase-contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  target_link_libraries(gothic-worldbase-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
   add_executable(gothic-wcb-contract EXCLUDE_FROM_ALL tests/wcb_contract.cpp)
-  target_link_libraries(gothic-wcb-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-wcb-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-wcb-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-wcb-source-contract EXCLUDE_FROM_ALL tests/wcb_source_contract.cpp)
-  target_link_libraries(gothic-wcb-source-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-wcb-source-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-wcb-source-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # The catalogue start (worldchunkcatalogue.h): the same table, materials, bounds, cloth, collision and cells.
   add_executable(gothic-world-catalogue-contract EXCLUDE_FROM_ALL tests/world_catalogue_contract.cpp)
-  target_link_libraries(gothic-world-catalogue-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-world-catalogue-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-world-catalogue-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-world-catalogue-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1077,7 +1047,7 @@ endif()
     DEPENDS gothic-chunkresidency-contract USES_TERMINAL)
   if(TARGET content-convert)
     add_executable(gothic-worldcloth-cooked-contract EXCLUDE_FROM_ALL tests/worldcloth_cooked_contract.cpp)
-    target_link_libraries(gothic-worldcloth-cooked-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+    target_link_libraries(gothic-worldcloth-cooked-contract PRIVATE Jivat AiBridge)
     target_include_directories(gothic-worldcloth-cooked-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_definitions(gothic-worldcloth-cooked-contract PRIVATE GOTHIC_CONTENT_CONVERT="$<TARGET_FILE:content-convert>")
     add_dependencies(gothic-worldcloth-cooked-contract content-convert)
@@ -1086,23 +1056,17 @@ endif()
     endif()
   endif()
   add_executable(gothic-fartiles-contract EXCLUDE_FROM_ALL tests/fartiles_contract.cpp)
-  target_link_libraries(gothic-fartiles-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-fartiles-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-fartiles-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-fartiles-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
   add_executable(gothic-worldcollision-chunks-contract EXCLUDE_FROM_ALL tests/worldcollision_chunks_contract.cpp)
-  target_link_libraries(gothic-worldcollision-chunks-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-worldcollision-chunks-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-worldcollision-chunks-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-collisioncache-cpu-contract EXCLUDE_FROM_ALL tests/collisioncache_cpu_contract.cpp)
-  target_link_libraries(gothic-collisioncache-cpu-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-collisioncache-cpu-contract PRIVATE Jivat AiBridge)
   target_include_directories(gothic-collisioncache-cpu-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
-  add_executable(gothic-asset-digest EXCLUDE_FROM_ALL tests/asset_digest.cpp)
-  target_link_libraries(gothic-asset-digest PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-asset-digest SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
-  add_executable(gothic-worlddata-contract EXCLUDE_FROM_ALL tests/worlddata_contract.cpp)
-  target_link_libraries(gothic-worlddata-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-worlddata-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # Asset-free WorldData::read / parseZen & gothicglb::utf8ToBytes parity, error-parity, allocation & A/B/B/A benchmark contract.
   add_executable(gothic-worlddata-read-contract EXCLUDE_FROM_ALL ../sdk/content/native/tests/worlddata_read_contract.cpp)
   target_link_libraries(gothic-worlddata-read-contract PRIVATE gothic-content-codecs)
@@ -1114,7 +1078,7 @@ endif()
     COMMAND $<TARGET_FILE:gothic-worlddata-read-contract>
     DEPENDS gothic-worlddata-read-contract USES_TERMINAL)
   add_executable(gothic-wayheights-contract EXCLUDE_FROM_ALL tests/wayheights_contract.cpp)
-  target_link_libraries(gothic-wayheights-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+  target_link_libraries(gothic-wayheights-contract PRIVATE Jivat AiBridge)
   add_executable(gothic-settings-test EXCLUDE_FROM_ALL tests/settings_test.cpp)
   target_link_libraries(gothic-settings-test PRIVATE Jivat AiBridge)
   if(NOT MSVC)
@@ -1128,7 +1092,7 @@ endif()
   endif()
   if(TARGET content-convert)
     add_executable(gothic-vob-layer-test EXCLUDE_FROM_ALL tests/vob_layer_test.cpp)
-    target_link_libraries(gothic-vob-layer-test PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
+    target_link_libraries(gothic-vob-layer-test PRIVATE Jivat AiBridge)
     target_include_directories(gothic-vob-layer-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_definitions(gothic-vob-layer-test PRIVATE
       GOTHIC_VOB_FIXTURE_SCRIPT="${PROJECT_SOURCE_DIR}/../scripts/vob_layer_fixture.py"
@@ -1139,9 +1103,75 @@ endif()
       target_compile_options(gothic-vob-layer-test PRIVATE -Wall -Wconversion -Werror)
     endif()
   endif()
+  if(NOT MSVC)
+    target_compile_options(gothic-wayheights-contract PRIVATE -Wall -Wconversion -Werror)
+    target_compile_options(gothic-wcb-contract PRIVATE -Wall -Wconversion -Werror)
+    target_compile_options(gothic-wcb-source-contract PRIVATE -Wall -Wconversion -Werror)
+    target_compile_options(gothic-worldcollision-chunks-contract PRIVATE -Wall -Wconversion -Werror)
+    target_compile_options(gothic-collisioncache-cpu-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+
+# These contracts use the offline VM, ZenKit fixtures or the original installation.
+if(JIVAT_BUILD_TOOLS)
+  if(UNIX)
+    add_executable(gothic-npc-day-contract tests/npc_day_contract.cpp common/game/gamescript_daystats.cpp)
+    target_link_libraries(gothic-npc-day-contract PRIVATE Jivat AiBridge StoryGraph gothic-daedalus)
+    target_include_directories(gothic-npc-day-contract SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+    # Indexed GLB replacement and fallback, generated assets only; no game or window.
+    add_executable(gothic-mesh-gltf-test EXCLUDE_FROM_ALL tests/mesh_gltf_test.cpp common/game/definitions/baseprogram.cpp)
+    target_link_libraries(gothic-mesh-gltf-test PRIVATE Jivat AiBridge gothic-base-import)
+    target_include_directories(gothic-mesh-gltf-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+    target_compile_definitions(gothic-mesh-gltf-test PRIVATE
+      GOTHIC_TEST_BARREL_SCRIPT="${PROJECT_SOURCE_DIR}/../scripts/meshes/make_test_barrel.py")
+    target_compile_options(gothic-mesh-gltf-test PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_executable(gothic-aim-contract EXCLUDE_FROM_ALL tests/aim_contract.cpp)
+  target_link_libraries(gothic-aim-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_custom_target(check-aim
+    COMMAND $<TARGET_FILE:gothic-aim-contract>
+    DEPENDS gothic-aim-contract USES_TERMINAL)
+  add_executable(gothic-aimwalk-contract EXCLUDE_FROM_ALL tests/aimwalk_contract.cpp)
+  target_link_libraries(gothic-aimwalk-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_custom_target(check-aimwalk
+    COMMAND $<TARGET_FILE:gothic-aimwalk-contract>
+    DEPENDS gothic-aimwalk-contract USES_TERMINAL)
+  add_executable(gothic-melee-network-contract EXCLUDE_FROM_ALL tests/melee_network_contract.cpp)
+  target_link_libraries(gothic-melee-network-contract PRIVATE Jivat AiBridge gothic-base-import)
+  if(JIVAT_ENABLE_NETWORK)
+    target_link_libraries(gothic-melee-network-contract PRIVATE jivat-network)
+    target_compile_definitions(gothic-melee-network-contract PRIVATE MELEE_NETWORK_UDP)
+  endif()
+  add_custom_target(check-melee-network
+    COMMAND $<TARGET_FILE:gothic-melee-network-contract>
+    DEPENDS gothic-melee-network-contract USES_TERMINAL)
+  add_executable(gothic-physics-contract EXCLUDE_FROM_ALL
+    tests/physics_contract.cpp
+    tests/physics_contract_common.cpp
+    tests/physics_contract_rays.cpp
+    tests/physics_contract_npc.cpp
+    tests/physics_contract_getup.cpp
+    tests/physics_contract_items.cpp
+    tests/physics_contract_movables.cpp
+    tests/physics_contract_noise.cpp
+    tests/physics_bonds_contract.cpp)
+  target_link_libraries(gothic-physics-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_custom_target(check-physics
+    COMMAND $<TARGET_FILE:gothic-physics-contract>
+    DEPENDS gothic-physics-contract
+    USES_TERMINAL)
+  add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
+  target_link_libraries(gothic-cloth-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_executable(gothic-worldbase-contract EXCLUDE_FROM_ALL tests/worldbase_contract.cpp)
+  target_include_directories(gothic-worldbase-contract PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  target_link_libraries(gothic-worldbase-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_executable(gothic-asset-digest EXCLUDE_FROM_ALL tests/asset_digest.cpp)
+  target_link_libraries(gothic-asset-digest PRIVATE Jivat AiBridge gothic-base-import)
+  target_include_directories(gothic-asset-digest SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
+  add_executable(gothic-worlddata-contract EXCLUDE_FROM_ALL tests/worlddata_contract.cpp)
+  target_link_libraries(gothic-worlddata-contract PRIVATE Jivat AiBridge gothic-base-import)
+  target_include_directories(gothic-worlddata-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-basecontent-contract EXCLUDE_FROM_ALL tests/basecontent_contract.cpp common/game/definitions/baseprogram.cpp)
-  target_link_libraries(gothic-basecontent-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import
-    gothic-offline-bindings)
+  target_link_libraries(gothic-basecontent-contract PRIVATE Jivat AiBridge gothic-base-import gothic-offline-bindings)
   target_include_directories(gothic-basecontent-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(UNIX)
     add_executable(gothic-video-contract EXCLUDE_FROM_ALL tests/video_contract.cpp)
@@ -1154,13 +1184,8 @@ endif()
   endif()
   if(NOT MSVC)
     target_compile_options(gothic-worlddata-contract PRIVATE -Wall -Wconversion -Werror)
-    target_compile_options(gothic-wayheights-contract PRIVATE -Wall -Wconversion -Werror)
     target_compile_options(gothic-basecontent-contract PRIVATE -Wall -Wconversion -Werror)
     target_compile_options(gothic-worldbase-contract PRIVATE -Wall -Wconversion -Werror)
-    target_compile_options(gothic-wcb-contract PRIVATE -Wall -Wconversion -Werror)
-    target_compile_options(gothic-wcb-source-contract PRIVATE -Wall -Wconversion -Werror)
-    target_compile_options(gothic-worldcollision-chunks-contract PRIVATE -Wall -Wconversion -Werror)
-    target_compile_options(gothic-collisioncache-cpu-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
   add_custom_target(check-cloth
     COMMAND $<TARGET_FILE:gothic-cloth-contract>
@@ -1174,6 +1199,22 @@ endif()
   add_custom_target(check-ragdoll-v2
     COMMAND $<TARGET_FILE:gothic-ragdoll-v2-contract>
     DEPENDS gothic-ragdoll-v2-contract USES_TERMINAL)
+  add_executable(gothic-ragdoll-save-contract EXCLUDE_FROM_ALL tests/ragdoll_save_contract.cpp)
+  target_link_libraries(gothic-ragdoll-save-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_custom_target(check-ragdoll-save
+    COMMAND $<TARGET_FILE:gothic-ragdoll-save-contract>
+    DEPENDS gothic-ragdoll-save-contract USES_TERMINAL)
+  add_custom_target(check-ragdoll
+    COMMAND $<TARGET_FILE:gothic-ragdoll-contract>
+    COMMAND $<TARGET_FILE:gothic-ragdoll-save-contract>
+    DEPENDS gothic-ragdoll-contract gothic-ragdoll-save-contract USES_TERMINAL)
+  add_executable(gothic-navigation-eye-contract EXCLUDE_FROM_ALL tests/navigation_eye_contract.cpp)
+  target_link_libraries(gothic-navigation-eye-contract PRIVATE Jivat AiBridge gothic-base-import)
+  add_custom_target(check-navigation-eye
+    COMMAND $<TARGET_FILE:gothic-navigation-eye-contract>
+    DEPENDS gothic-navigation-eye-contract USES_TERMINAL)
+endif()
+
   add_executable(gothic-bump-contract EXCLUDE_FROM_ALL tests/bump_contract.cpp common/game/bumpsignal.cpp)
   target_include_directories(gothic-bump-contract PRIVATE
     common lib/Tempest/Engine/include lib/Tempest/Engine)
@@ -1269,15 +1310,6 @@ endif()
         ${CMAKE_CURRENT_BINARY_DIR}/motionmatch-fixture/locomatch.parkourclips
       DEPENDS gothic-physics-handoff-contract USES_TERMINAL)
   endif()
-  add_executable(gothic-ragdoll-save-contract EXCLUDE_FROM_ALL tests/ragdoll_save_contract.cpp)
-  target_link_libraries(gothic-ragdoll-save-contract PRIVATE Jivat AiBridge gothic-base-import)
-  add_custom_target(check-ragdoll-save
-    COMMAND $<TARGET_FILE:gothic-ragdoll-save-contract>
-    DEPENDS gothic-ragdoll-save-contract USES_TERMINAL)
-  add_custom_target(check-ragdoll
-    COMMAND $<TARGET_FILE:gothic-ragdoll-contract>
-    COMMAND $<TARGET_FILE:gothic-ragdoll-save-contract>
-    DEPENDS gothic-ragdoll-contract gothic-ragdoll-save-contract USES_TERMINAL)
   # Lazy BowDraw matrix buffer contract, copy/rebind parity & paired bind/hold/reload CI benchmark; no game data.
   add_executable(gothic-bowdraw-contract EXCLUDE_FROM_ALL tests/bowdraw_contract.cpp)
   target_link_libraries(gothic-bowdraw-contract PRIVATE Jivat AiBridge)
@@ -1456,12 +1488,6 @@ endif()
     COMMAND $<TARGET_FILE:gothic-npc-deeds-contract>
     DEPENDS gothic-npc-deeds-contract USES_TERMINAL)
 
-# Navigation eye has an independent contract block to keep parallel navigation work isolated.
-  add_executable(gothic-navigation-eye-contract EXCLUDE_FROM_ALL tests/navigation_eye_contract.cpp)
-  target_link_libraries(gothic-navigation-eye-contract PRIVATE Jivat AiBridge gothic-base-import)
-  add_custom_target(check-navigation-eye
-    COMMAND $<TARGET_FILE:gothic-navigation-eye-contract>
-    DEPENDS gothic-navigation-eye-contract USES_TERMINAL)
   add_executable(gothic-navigation-memory-contract EXCLUDE_FROM_ALL tests/navigation_memory_contract.cpp)
   target_link_libraries(gothic-navigation-memory-contract PRIVATE Jivat AiBridge)
   add_custom_target(check-navigation-memory
@@ -1986,10 +2012,12 @@ endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/licenses/Jivat)
-install(FILES ../converters/zengin/vendor/ZenKit/license.md
-  DESTINATION share/licenses/converters/zengin/vendor/ZenKit)
-install(FILES ../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt
-  DESTINATION share/licenses/converters/zengin/vendor/ZenKit/vendor/libsquish)
+if(JIVAT_BUILD_TOOLS)
+  install(FILES ../converters/zengin/vendor/ZenKit/license.md
+    DESTINATION share/licenses/converters/zengin/vendor/ZenKit)
+  install(FILES ../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt
+    DESTINATION share/licenses/converters/zengin/vendor/ZenKit/vendor/libsquish)
+endif()
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/Jivat/ptserif)
 install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/Jivat/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

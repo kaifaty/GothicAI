@@ -736,29 +736,41 @@ async def test_macos_preparation_progress_and_order_reach_the_window(setup, prep
         await c.shutdown()
 
 
-@pytest.mark.parametrize(("explicit", "code"), [(False, 0), (True, 13)])
-def test_prepare_cli_selects_installation_without_starting_services(setup, monkeypatch, explicit, code):
+@pytest.mark.parametrize(("source", "game", "code"), [
+    (None, None, 0), ("another install", None, 13), ("Старый лагерь", "gothic1", 0),
+    ("Gothic II", "gothic2", 0), ("Trelis", "gothic3", 7), ("package", None, 0),
+])
+def test_prepare_cli_selects_installation_without_starting_services(setup, monkeypatch, source, game, code):
     c, window, root = setup
     monkeypatch.setattr(cli, "_config", c._config)
     monkeypatch.setattr(cli, "SessionFile", lambda: SessionFile(root / "prepare-session.json"))
     monkeypatch.setattr(sv, "SessionFile", lambda: SessionFile(root / "prepare-session.json"))
     monkeypatch.setattr(cli, "new_log_dir", lambda: root / "prepare-logs")
     monkeypatch.setattr(cli, "services", lambda *args, **kwargs: pytest.fail("prepare started services"))
+    data = root / "repo/server/src/gothic_ai/gamedata"
+    data.mkdir(parents=True)
+    expected_data = str(data.resolve()) if game in (None, "gothic2") else None
     trace = root / "resolve.json"
     (root / "Gothic2Notr").write_text("#!/bin/sh\nexit 77\n")
     (root / "content-convert").write_text(
-        f"#!{sys.executable}\nimport json, pathlib, sys\n"
+        f"#!{sys.executable}\nimport json, os, pathlib, sys\n"
+        f"assert os.getenv('GOTHIC_AI_GAMEDATA') == {expected_data!r}\n"
         f"pathlib.Path({str(trace)!r}).write_text(json.dumps(sys.argv[1:]))\n"
         f"print('converter exit {code}', file=sys.stderr)\nsys.exit({code})\n"
     )
-    selected = root / "another install" if explicit else root / "Gothic II"
-    if explicit:
-        (selected / "Data").mkdir(parents=True)
-    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "prepare", *([str(selected)] if explicit else [])])
+    selected = root / (source or "Gothic II")
+    selected.mkdir(exist_ok=True)
+    if source == "another install":
+        (selected / "Data").mkdir()
+    if source == "package":
+        (selected / "manifest.json").write_text("{}")
+    selector = ["--game", game] if game else []
+    argv = ["gothic-launcher", "prepare", *([str(selected)] if source else []), *selector]
+    monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as result:
         cli.main()
     assert result.value.code == code
-    assert json.loads(trace.read_text()) == ["resolve", str(selected)]
+    assert json.loads(trace.read_text()) == ["resolve", str(selected), *selector]
     assert (c.config_dir / "settings.toml").read_text().find(str(root / "Gothic II")) >= 0
 
 

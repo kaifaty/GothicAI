@@ -71,6 +71,8 @@ The [project map](docs/README.md) links the internal guides. If you use a coding
 
 Skip this section for tasks that use only the checks above. To run Gothic II from `main`, use your own clean Russian or Polish Steam edition of Gothic II Gold with Night of the Raven. The build needs Git, a C++20 compiler, CMake 3.21 or later, Ninja and network access for build dependencies. The launcher uses Python 3.12 and uv.
 
+The scripts below build the game and converter for a first launch from original data. To use prepared content or develop a standalone game, follow the [Jivat build and install guide](docs/development.md#jivat-engine). It also covers [selecting individual tools](docs/development.md#developer-tools).
+
 ### Windows x64
 
 Install Visual Studio 2022 or Build Tools with **Desktop development with C++**, the Windows SDK, CMake tools and the Vulkan SDK. In PowerShell, check prerequisites and build the engine, converter and story tools.

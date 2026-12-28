@@ -66,9 +66,10 @@ ACTIVE
     local destination="$1" root="$2" incoming
     shift 2
     if ssh "$queue_host" "test -d '$destination'"; then return; fi
-    if [[ -d "$root/converters/zengin" ]]; then set -- "$@" converters/zengin; fi
-    if [[ -d "$root/sdk/content/native" ]]; then set -- "$@" sdk/content/native; fi
-    if [[ -d "$root/assets/engine-core/fonts" ]]; then set -- "$@" assets/engine-core/fonts; fi
+    local tree
+    for tree in converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts; do
+      if [[ -e "$root/$tree" ]]; then set -- "$@" "$tree"; fi
+    done
     incoming="$destination.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
@@ -76,7 +77,7 @@ ACTIVE
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat converters/zengin sdk/content/native scripts assets/engine-core/fonts)" ]] || {
+  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py scripts assets/engine-core/fonts)" ]] || {
     echo 'Commit engine sources, fonts and scripts first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"
@@ -146,7 +147,7 @@ build() { # SOURCE BUILD TARGET...
   source "$source/scripts/ryzen-build.sh"
   local prefix=JIVAT
   if [[ "$1" == */OpenGothic ]]; then prefix=OPENGOTHIC; fi
-  ryzen_cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  ryzen_cmake -S "$1" -B "$2" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     "${RYZEN_CMAKE_FLAGS[@]/-DJIVAT_/-D${prefix}_}" "-D${prefix}_JOLT_X86=x86-64-v3" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target "${@:3}" --parallel 12

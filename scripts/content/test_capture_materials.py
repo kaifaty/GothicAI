@@ -111,6 +111,8 @@ raise SystemExit(subprocess.call(command, env=remote_env))
         for variant in ("A", "B"):
             # B changes every previously shared input while A waits for admission.
             executable(binary, f"JIVAT_CONTENT engine-{variant}\n")
+            executable(binary.with_name("gothic2-import"), f"importer-{variant}")
+            binary.with_name("content-validate.py").write_text(f"validator-{variant}")
             executable(binary.with_name("content-convert"), "#!/bin/sh\nexit 0\n")
             (tools / "gpu-nvidia.py").write_text(f"gpu-{variant}")
             (tools / "discard-ffmpeg.sh").write_text(f"ffmpeg-{variant}")
@@ -128,7 +130,8 @@ import json
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
-files = ('build/jivat/Gothic2Notr', 'save_slot_1.sav', 'gpu-nvidia.py', 'discard-ffmpeg.sh')
+files = ('build/jivat/Gothic2Notr', 'build/jivat/gothic2-import', 'build/jivat/content-validate.py',
+         'save_slot_1.sav', 'gpu-nvidia.py', 'discard-ffmpeg.sh')
 data = {name: (root / name).read_text() for name in files}
 data['runner'] = 'VARIANT'
 import os
@@ -174,6 +177,8 @@ printf 'materials: 1 entries from fixture\n[bench] goto NW_CITY_MERCHANT_SHOP01_
         variant = data["runner"]
         seen.add(variant)
         assert data == {
+            "build/jivat/gothic2-import": f"importer-{variant}",
+            "build/jivat/content-validate.py": f"validator-{variant}",
             "build/jivat/Gothic2Notr": f"JIVAT_CONTENT engine-{variant}\n",
             "save_slot_1.sav": f"save-{variant}",
             "gpu-nvidia.py": f"gpu-{variant}",

@@ -78,7 +78,7 @@ try {
     $graph = Join-Path $engine 'ai_bridge\storygraph'
     $build = Join-Path $engine 'build'
     $graphBuild = Join-Path $graph 'build'
-    $options = @(Get-RunnerOptions $BuildType -Benchmark:([bool]$BenchmarkOutput))
+    $options = @(Get-RunnerOptions $BuildType -Benchmark:([bool]$BenchmarkOutput) -Tools)
     $options += "-DTEMPEST_BUILD_DLSS=$(if ($Dlss) { 'ON' } else { 'OFF' })"
     $flags = @()
     if ($BenchmarkOutput -and !$runnerRoot) { throw 'Ryzen: set RYZEN_WIN_ROOT for managed benchmarks' }
@@ -88,17 +88,17 @@ try {
         $graphBuild = Join-Path $build 'storygraph'
         $flags = @(Get-RunnerCompilerFlags $lease.Slot)
     }
-    $targets = @('Gothic2Notr')
+    $targets = @('Gothic2Notr', 'content-convert')
     if (!$BenchmarkOutput) { $targets += @('engine-platform-link', 'engine-island') }
     Invoke-Step (@('-S', $engine, '-B', $build, '-G', 'Ninja') + $options + $flags)
     try { Invoke-Step (@('--build', $build, '--target') + $targets + $parallel + $keepGoing) }
     finally { if ($lease) { Assert-RunnerDeps $build } }
     if ($BenchmarkOutput) {
-        Copy-RunnerTarget $build 'Gothic2Notr' $BenchmarkOutput
+        foreach ($target in $targets) { Copy-RunnerTarget $build $target $BenchmarkOutput }
         return
     }
 
-    Invoke-Step (@('-S', $graph, '-B', $graphBuild, '-G', 'Ninja') + $options + $flags)
+    Invoke-Step (@('-S', $graph, '-B', $graphBuild, '-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$BuildType") + $flags)
     try { Invoke-Step (@('--build', $graphBuild, '--target', 'storygraph', 'storygraph-ou') + $parallel + $keepGoing) }
     finally { if ($lease) { Assert-RunnerDeps $graphBuild } }
     if ($lease) {
@@ -120,10 +120,11 @@ try {
     Close-RunnerTemp $scratch
 }
 
-# The runtime output folder already holds the game, its converter (a dependency of the game target),
+# The runtime output folder already holds the game, the requested converter,
 # Tempest.dll and the shader compiler DLLs Tempest copies.
 $out = Join-Path $build 'jivat'
-$expected = @('Gothic2Notr.exe', 'content-convert.exe', 'engine-platform-link.exe', 'engine-island.exe',
+$expected = @('Gothic2Notr.exe', 'content-convert.exe', 'gothic2-import.exe', 'content-validate.py',
+    'engine-platform-link.exe', 'engine-island.exe',
     'Tempest.dll', 'dxcompiler.dll', 'dxil.dll' |
     ForEach-Object { Join-Path $out $_ })
 $expected += @('storygraph.exe', 'storygraph-ou.exe' | ForEach-Object { Join-Path $graphBuild $_ })

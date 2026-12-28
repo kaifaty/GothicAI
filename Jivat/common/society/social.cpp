@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string_view>
 
 namespace Society {
 namespace {
@@ -50,6 +51,13 @@ void markOffer(Sim& sim,uint32_t npc,uint8_t slot,uint8_t reason=0) {
     ss.foodDates.at({Store::Cargo,npc}).front().attempts |= uint8_t(1|reason);
   }
 
+void traceTrip(MarketObservation& event,const MealTrip& trip,Time age) {
+  event.tripAge = age;
+  event.tripSeller = trip.seller;
+  event.tripPoint = trip.point;
+  event.tripPrice = trip.price;
+  }
+
 MarketObservation& marketEvent(Sim& sim, uint32_t npc, const char* kind, uint32_t target=NoNpc,
                                int64_t amount=0, const char* reason="") {
   const auto& ss = sim.s.social;
@@ -58,6 +66,11 @@ MarketObservation& marketEvent(Sim& sim, uint32_t npc, const char* kind, uint32_
   ev.elapsed = sim.s.now-sim.world->startTime();
   ev.npc = npc;
   ev.kind = kind;
+  if(npc==sim.traceBuyer && std::string_view(kind).starts_with("meal_")) {
+    if(std::string_view(kind)=="meal_start")
+      sim.pendingMealMenu = sim.buyerMenu;
+    ev.mealMenu = sim.pendingMealMenu;
+    }
   ev.gold = ss.gold[npc];
   ev.homeGold = pool ? pool->gold : 0;
   ev.food = ss.foodStock[npc];
@@ -66,6 +79,12 @@ MarketObservation& marketEvent(Sim& sim, uint32_t npc, const char* kind, uint32_
   ev.target = target;
   ev.amount = amount;
   ev.reason = reason;
+  if(npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && std::string_view(kind).starts_with("meal_")) {
+    auto& trip = sim.mealTrips[npc];
+    traceTrip(ev,trip,trip.age);
+    if(std::string_view(kind)!="meal_start")
+      trip = {};
+    }
   return ev;
   }
 
@@ -633,6 +652,8 @@ void recordShopSale(Sim& sim, uint32_t merchant, int32_t price) {
     const int32_t levy = (price+4)/8;
     collectTax(sim,merchant,levy);
     recordFlow(sim,merchant,&SocialFlows::salesTax,levy);
+    if(!sim.nextRelief.empty())
+      sim.reliefCredit += levy;
     }
   }
 
@@ -1168,6 +1189,11 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
       }
     } else if(ps.action==SocialAction::HelpShareFood && b!=NoNpc) {
     if(ss.foodStock[a]>0 && ss.foodStock[b]<16) {
+      const auto fee = sim.world->config.social.baseMealPrice;
+      const bool relief = b<sim.nextRelief.size() && sim.s.now>=sim.nextRelief[b] &&
+                          foodNeed<needCount(*sim.world) && !ss.hasRation(b) && ss.mealFunds(b)<fee &&
+                          needLevel(sim,b,foodNeed)<=sim.world->config.needs.critical[foodNeed] &&
+                          sim.reliefCredit>=fee && ss.treasuryGold>=SocialState::OpeningTreasury+fee;
       recordFlow(sim,a,&SocialFlows::helpFoodOut);
       recordFlow(sim,b,&SocialFlows::helpFoodIn);
       moveFood(sim,Store::Personal,a,Store::Personal,b);
@@ -1175,6 +1201,15 @@ void finishPairedSession(Sim& sim, uint32_t pairId) {
       ss.foodStock[b] = uint8_t(std::min<int>(16,int(ss.foodStock[b])+1));
       if(!sim.world->config.social.strictEconomy && foodNeed<needCount(*sim.world))
         detail::adjustNeedLevel(sim,b,foodNeed,+0.45);
+      if(relief) {
+        ss.treasuryGold -= fee;
+        ss.gold[a] += fee;
+        sim.reliefCredit -= fee;
+        sim.nextRelief[b] = sim.s.now+DaySeconds;
+        recordFlow(sim,a,&SocialFlows::publicReward,fee);
+        if(sim.traceMarket)
+          marketEvent(sim,a,"relief_paid",b,fee);
+        }
       const int debt = sim.world->config.social.strictEconomy ? 0 : 6;
       upsertRelation(sim,a,residentIdOf(sim,b),10,+12,+10,debt);
       upsertRelation(sim,b,residentIdOf(sim,a),10,+18,+16,-debt);
@@ -1352,14 +1387,19 @@ int32_t lotPrice(const Sim& sim, uint32_t shop, bool tools) {
   return tools ? std::max(1,sim.world->config.social.baseGoodsPrice/4) : goodsPrice(sim,shop);
   }
 
-bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target) {
+bool civicSeller(const Sim& sim, uint32_t shop) {
+  return shop<sim.civicSellers.size() && sim.civicSellers[shop];
+  }
+
+bool merchantAvailable(const Sim& sim, uint32_t npc, uint32_t target, bool retail=false) {
   const auto& ss = sim.s.social;
   if(target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target) || detail::moving(sim.s,target))
     return false;
   const auto role = SocialRole(ss.socialRole[target]);
   if(role!=SocialRole::Merchant && role!=SocialRole::Innkeeper)
     return false;
-  if(relationAffinity(sim,target,residentIdOf(sim,npc))<=sim.world->config.social.merchantRefuseAff)
+  if(!(retail && civicSeller(sim,target)) &&
+     relationAffinity(sim,target,residentIdOf(sim,npc))<=sim.world->config.social.merchantRefuseAff)
     return false;
   return sim.s.place[target]==sim.s.place[npc] || detail::near(*sim.world,sim.s.place[target],sim.s.place[npc]);
   }
@@ -1371,6 +1411,13 @@ void observeShop(Sim& sim, uint32_t npc, uint32_t shop) {
      detail::moving(sim.s,npc) || !merchantAvailable(sim,npc,shop))
     return;
   const auto point = sim.s.place[shop];
+  if(npc<sim.mealTrips.size() && sim.mealTrips[npc].age<0) {
+    auto& trip = sim.mealTrips[npc];
+    if(ss.merchantFood.at(shop)>0)
+      trip = {shop,point,mealPrice(sim,shop),sim.s.now};
+    else if(trip.seller==shop)
+      trip = {};
+    }
   // A report describes the entire waypoint. A full neighboring shop cannot
   // withdraw another merchant's bid, regardless of observation order.
   int32_t bid = 0, shortage = 0;
@@ -1633,6 +1680,10 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     return distCm3(location(sim,u).at,w.points.pos[sim.s.place[npc]])<=double(NearPointCm);
     };
 
+  const auto retailReason = [&]() {
+    return civicSeller(sim,target) && relationAffinity(sim,target,residentIdOf(sim,npc))<=w.config.social.merchantRefuseAff
+           ? "civic" : "";
+    };
   const auto rejectTrade = [&](int64_t SocialFlows::*reason) {
     if(o.socialAction==SocialAction::TradeSellGoods)
       markOffer(sim,npc,o.payloadSlot,reason==&SocialFlows::failCapacity ? 2 : reason==&SocialFlows::failCash ? 4 : 0);
@@ -1642,6 +1693,17 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     if(sim.traceMarket && (ordinarySale(o.socialAction,o.payloadSlot) || o.socialAction==SocialAction::TradeBuyMeal)) {
       const auto* why = reason==&SocialFlows::failCash ? "cash" : reason==&SocialFlows::failStock ? "stock" :
                         reason==&SocialFlows::failCapacity ? "capacity" : "unavailable";
+      if(o.socialAction==SocialAction::TradeBuyMeal && npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 &&
+         reason==&SocialFlows::failUnavailable) {
+        if(target>=ss.gold.size() || !isHumanActive(sim,target) || isAsleep(sim,target))
+          why = "closed";
+        else if(detail::moving(sim.s,target) || sim.s.place[target]!=o.point)
+          why = "moved";
+        else if(relationAffinity(sim,target,residentIdOf(sim,npc))<=w.config.social.merchantRefuseAff)
+          why = "hostile";
+        else
+          why = "closed";
+        }
       marketEvent(sim,npc,o.socialAction==SocialAction::TradeBuyMeal ? "meal_failed" : "sale_failed",target,0,why);
       }
     if(o.socialAction==SocialAction::TradeSellGoods)
@@ -1657,7 +1719,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
     }
   switch(o.socialAction) {
     case SocialAction::TradeBuyMeal: {
-      if(!merchantAvailable(sim,npc,target))
+      if(!merchantAvailable(sim,npc,target,true) ||
+         (npc<sim.mealTrips.size() && sim.mealTrips[npc].age>=0 && sim.s.place[target]!=o.point))
         return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = mealPrice(sim,target);
       if(ss.mealFunds(npc)<price)
@@ -1679,14 +1742,18 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       recordFlow(sim,npc,&SocialFlows::foodCost,price);
       recordShopSale(sim,target,price);
       recordFlow(sim,npc,&SocialFlows::mealsBought);
-      if(sim.traceMarket)
-        marketEvent(sim,npc,"meal_paid",target,price);
+      auto* paid = sim.traceMarket ? &marketEvent(sim,npc,"meal_paid",target,price,retailReason()) : nullptr;
       recordFlow(sim,target,&SocialFlows::shopMeals);
       if(!sim.shelfPrices.empty())
         ++sim.shelfPrices.at(target).today;
       ss.dutyFlags[npc] |= DutyPaidMeal;
-      if(foodNeed<needCount(w))
+      if(foodNeed<needCount(w)) {
+        if(paid && npc==sim.traceBuyer)
+          paid->foodBefore = needLevel(sim,npc,foodNeed);
         detail::adjustNeedLevel(sim,npc,foodNeed,+0.75);
+        if(paid && npc==sim.traceBuyer)
+          paid->foodAfter = needLevel(sim,npc,foodNeed);
+        }
       if(leisureNeed<needCount(w))
         detail::adjustNeedLevel(sim,npc,leisureNeed,+0.25);
       if(socialNeed<needCount(w))
@@ -1715,7 +1782,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
                            peerPrice(w.config.social,o.payloadSlot);
         return rejectTrade(ss.gold[npc]<price ? &SocialFlows::failCash : &SocialFlows::failUnavailable);
         }
-      if(!merchantAvailable(sim,npc,target))
+      if(!merchantAvailable(sim,npc,target,true))
         return rejectTrade(&SocialFlows::failUnavailable);
       const int32_t price = foodPrice(sim,target);
       if(ss.gold[npc]<price)
@@ -1739,7 +1806,7 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
         sim.shelfPrices.at(target).today += 2;
       ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
       if(sim.traceMarket)
-        marketEvent(sim,npc,"stock_paid",target,price);
+        marketEvent(sim,npc,"stock_paid",target,price,retailReason());
       upsertRelation(sim,npc,residentIdOf(sim,target),3,+2,+2,0);
       ++ss.stats.tradesFood;
       firstFlowEvent(sim,npc,&SocialFlows::firstTradeAt);
@@ -3063,6 +3130,70 @@ bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   return true;
   }
 
+static std::span<SellerObservation> traceSellers(Sim& sim, MarketObservation& menu, uint32_t origin,
+                                                  Time ahead, double walkSpeed, std::span<const uint32_t> candidates) {
+  const auto& w = *sim.world;
+  const auto& ss = sim.s.social;
+  const auto npc = menu.npc;
+  if(!sim.buyerMenu)
+    sim.sellerPaths = Paths(w);
+  menu.mealMenu = ++sim.buyerMenu;
+  SellerObservation row;
+  row.menu = menu.mealMenu;
+  row.elapsed = menu.elapsed;
+  row.buyer = npc;
+  row.origin = origin;
+  row.ahead = ahead;
+  row.gold = menu.gold;
+  row.homeGold = menu.homeGold;
+  row.food = menu.food;
+  row.homeFood = menu.homeFood;
+  row.foodNeed = menu.foodBefore;
+  row.critical = menu.critical!=0;
+  row.anchored = menu.anchored!=0;
+  row.blockedAnchor = row.anchored && !row.critical;
+  const auto first = sim.sellerObservations.size();
+  for(uint32_t other=0; other<ss.gold.size(); ++other) {
+    const auto role = SocialRole(ss.socialRole[other]);
+    if(other==npc || (role!=SocialRole::Merchant && role!=SocialRole::Innkeeper))
+      continue;
+    auto& r = sim.sellerObservations.emplace_back(row);
+    r.seller = other;
+    r.candidate = std::binary_search(candidates.begin(),candidates.end(),other);
+    r.point = predictedPoint(sim,other);
+    r.inactive = !isHumanActive(sim,other);
+    r.asleep = isAsleep(sim,other);
+    r.moving = detail::moving(sim.s,other);
+    r.buyerAff = relationAffinity(sim,npc,residentIdOf(sim,other));
+    r.sellerAff = relationAffinity(sim,other,residentIdOf(sim,npc));
+    r.hostile = r.sellerAff<=w.config.social.merchantRefuseAff;
+    const auto place = sim.s.place[other];
+    r.remote = place!=sim.s.place[npc] && (place>=w.points.size() || !detail::near(w,place,sim.s.place[npc]));
+    if(r.point<w.points.size()) {
+      r.distanceCm = sim.sellerPaths.length(origin,r.point);
+      if(r.point==origin || detail::near(w,origin,r.point))
+        r.travel = 0;
+      else if(r.distanceCm>=0)
+        r.travel = travelSeconds(r.distanceCm,walkSpeed,w.clockRate);
+      }
+    r.noRoute = r.travel<0;
+    r.tooFar = !r.noRoute && ahead+r.travel>w.config.decisions.travelLimit;
+    if(const auto it=ss.merchantFood.find(other); it!=ss.merchantFood.end())
+      r.stock = it->second;
+    r.price = mealPrice(sim,other);
+    r.empty = r.stock<=0;
+    r.poor = ss.mealFunds(npc)<r.price;
+    const auto here = [&](uint32_t point) { return point==r.point; };
+    if(const auto* report=selectReport(sim,npc,BeliefKind::Price,here))
+      r.bid = report->subject;
+    if(const auto* report=selectReport(sim,npc,BeliefKind::Shortage,here))
+      r.shortage = report->subject;
+    }
+  if(first==sim.sellerObservations.size())
+    sim.sellerObservations.push_back(row);
+  return std::span<SellerObservation>(sim.sellerObservations).subspan(first);
+  }
+
 void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt, size_t& count,
                          uint32_t origin, Time ahead, bool anchored, const RowNeedMemo* memo) {
   if(!socialEnabled(sim) || npc>=sim.s.social.gold.size() || !isHumanActive(sim,npc))
@@ -3443,6 +3574,11 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     if(foodCrit && !market->food && !market->homeFood)
       traceStoreAccess(sim,*market);
     }
+  std::span<SellerObservation> sellers;
+  if(market && npc==sim.traceBuyer) {
+    market->foodBefore = curFood;
+    sellers = traceSellers(sim,*market,origin,ahead,walkSpeed,candNpcs);
+    }
   const auto sellerRole = SocialRole(ss.socialRole[npc]);
   const bool selling = cfg.marketExchange && !anchored && !ss.privateJobs.count(npc) && ss.goodsStock[npc]>0 &&
                        (!cfg.strictEconomy || (sellerRole!=SocialRole::Merchant && sellerRole!=SocialRole::Innkeeper));
@@ -3569,11 +3705,19 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       continue;
     if(market)
       ++market->shops;
-    if(cfg.strictEconomy && cfg.economicMemory && !merchantAvailable(sim,npc,other)) {
+    SellerObservation* traced = nullptr;
+    for(auto& seller:sellers)
+      if(seller.seller==other) {
+        traced = &seller;
+        traced->inspected = true;
+        traced->quota = count>=K;
+        break;
+        }
+    if(cfg.strictEconomy && cfg.economicMemory && !merchantAvailable(sim,npc,other,true)) {
       if(market) {
         if(!isHumanActive(sim,other) || isAsleep(sim,other) || moving(sim.s,other))
           ++market->closed;
-        else if(relationAffinity(sim,other,residentIdOf(sim,npc))<=cfg.merchantRefuseAff)
+        else if(!civicSeller(sim,other) && relationAffinity(sim,other,residentIdOf(sim,npc))<=cfg.merchantRefuseAff)
           ++market->hostile;
         else
           ++market->remote;
@@ -3586,9 +3730,9 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       recordFlow(sim,npc,&SocialFlows::maskClosed);
       continue;
       }
-    // Hard mask: merchant refuses hostile customers (aff <= -50)!
-    const int8_t mAff = relationAffinity(sim,other,residentIdOf(sim,npc));
-    if(mAff<=cfg.merchantRefuseAff) {
+    // A public retail mandate does not extend to suppliers or private consignments.
+    const bool refused = relationAffinity(sim,other,residentIdOf(sim,npc))<=cfg.merchantRefuseAff;
+    if(refused && !civicSeller(sim,other)) {
       if(market)
         ++market->hostile;
       recordFlow(sim,npc,&SocialFlows::maskHostile);
@@ -3608,7 +3752,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const int32_t mStock = mfIt!=ss.merchantFood.end() ? mfIt->second : 0;
 
     const auto lotIt = ss.consignments.find(other);
-    if(lotIt!=ss.consignments.end() && localPartners(sim,npc,other)) {
+    if(!refused && lotIt!=ss.consignments.end() && localPartners(sim,npc,other)) {
       if(lotIt->second.owner==npc) {
         if(!anchored && hasCargoSpace(ss,npc))
           offer(other,targetPt,ahead+tr,Reclaim);
@@ -3617,6 +3761,9 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
         purchase(other,targetPt,ahead+tr,BuyConsigned,lotIt->second.price);
       }
 
+    // Consignment may have used the last slot before the meal.
+    if(traced)
+      traced->quota = econUsed>=4 || count>=K;
     // Buy meal (allowed even during anchor if food critical).
     const int32_t mp = mealPrice(sim,other);
     if(market && mStock>0) {
@@ -3642,8 +3789,11 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       o.state        = eatState;
       o.travel       = ahead+tr;
       o.goldDelta    = int16_t(-mp);
-      if(pushOpt(o,true,econUsed,4) && market)
+      if(pushOpt(o,true,econUsed,4) && market) {
         ++market->mealOffers;
+        if(traced)
+          traced->offered = true;
+        }
       }
     // Buy food stock (free hours).
     const int32_t fp = foodPrice(sim,other);
@@ -3664,10 +3814,42 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
       pushOpt(o,true,econUsed,4);
       }
     // Sell goods stock (producers converting goods -> gold!).
-    if(selling) {
+    if(selling && !refused) {
       const int lot = quote(other,ahead+tr);
       if(lot>=0)
         offer(other,targetPt,ahead+tr,lot);
+      }
+    }
+
+  for(auto& seller:sellers)
+    if(seller.candidate && !seller.inspected)
+      seller.quota = cfg.marketExchange && econUsed>=4;
+
+  // The buyer can try one remembered location, never the seller's current position.
+  if(market && npc<sim.mealTrips.size() && cfg.strictEconomy && cfg.economicMemory && cfg.marketExchange &&
+     foodCrit && !ss.hasRation(npc) && !market->mealOffers && econUsed<4 && count<K) {
+    const auto& trip = sim.mealTrips[npc];
+    const Time age = sim.s.now-trip.seen;
+    if(trip.seller!=NoNpc && trip.age<0 && age>=0 && age<DaySeconds && ss.mealFunds(npc)>=trip.price) {
+      const auto tr = walkTime(trip.point);
+      if(tr>0 && ahead+tr<=w.config.decisions.travelLimit) {
+        Option o;
+        o.type         = OptionType::Social;
+        o.socialAction = SocialAction::TradeBuyMeal;
+        o.payloadSlot  = 1;
+        o.targetNpc    = trip.seller;
+        o.point        = trip.point;
+        o.state        = eatState;
+        o.travel       = ahead+tr;
+        o.goldDelta    = int16_t(-trip.price);
+        if(pushOpt(o,true,econUsed,4)) {
+          ++market->mealOffers;
+          traceTrip(*market,trip,age);
+          for(auto& seller:sellers)
+            if(seller.seller==trip.seller)
+              seller.offered = true;
+          }
+        }
       }
     }
 
@@ -3993,8 +4175,11 @@ bool applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t /*cause*
       traceJob(sim,npc,target,o.payloadSlot==DeliverJob ? "delivery_start" : "hire_start",o.travel,o.goldDelta);
     if(ordinarySale(o.socialAction,o.payloadSlot))
       marketEvent(sim,npc,"sale_start",target,o.goldDelta).travel = o.travel;
-    else if(o.socialAction==SocialAction::TradeBuyMeal)
+    else if(o.socialAction==SocialAction::TradeBuyMeal) {
+      if(o.payloadSlot==1 && npc<sim.mealTrips.size())
+        sim.mealTrips[npc].age = s.now-sim.mealTrips[npc].seen;
       marketEvent(sim,npc,"meal_start",target,-o.goldDelta).travel = o.travel;
+      }
     }
   if(o.socialAction==SocialAction::TradeSellGoods && o.payloadSlot==DeliverJob && npc<sim.flows.size())
     sim.flows[npc].departedAt = s.now-sim.world->startTime()+1;

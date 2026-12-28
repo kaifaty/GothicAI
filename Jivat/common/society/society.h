@@ -9,6 +9,7 @@
 // asks nothing, and the run is the routine-only one.
 // Folder rule (README.md here): the standard library and rapidjson only, nothing from the engine.
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -24,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "eventqueue.h"
@@ -169,6 +171,8 @@ struct Config {
   std::vector<TraitRule> traits;
   SocialConfig social;                       // optional `"social"` section (S6-a)
   };
+
+struct SocietyPathsContractAccess;
 
 // The world that does not change during a run: everything of the export (v1, v2 or v3), read once. Capacities are fixed.
 // Every list keeps the export's order and ids: point = `waypoints[].id`, NPC = index in `npcs[]`, object =
@@ -337,10 +341,14 @@ struct World {
   std::vector<Unmet>       unmet;
   double                   deciderWalk = 0;  // the fastest decider's walk, cm/s: the reach of the menu
   size_t                   protectedListed = 0, protectedFound = 0;
+  double                   heuristicScale = -1.0; // -1 unset; >= 0 admissible Euclidean A* scale (cm / dist)
 
+  void     computeHeuristicScale();
   Time     startTime() const { return Time(startDay)*DaySeconds+Time(startMinute)*60; }
   uint32_t entryCount(uint32_t npc) const { return npcs.routineBegin[npc+1]-npcs.routineBegin[npc]; }
   uint32_t entryIndex(uint32_t npc, uint16_t entry) const { return npcs.routineBegin[npc]+entry; }
+
+  friend struct SocietyPathsContractAccess;
   };
 
 // Reads the export (format "society-world", version 1, 2 or 3) and, when a path is given, the config file; throws
@@ -387,8 +395,198 @@ uint8_t needZone(const World& world, size_t need, double level);
 // The first whole second after `now` at which a segment's zone leaves `zone`; Time max when it never does.
 Time    needCrossing(const World& world, size_t need, double level, double rate, Time since, uint8_t zone, Time now);
 
+namespace detail {
+
+inline uint64_t mixKey64(uint64_t k) noexcept {
+  k ^= k>>30;
+  k *= 0xbf58476d1ce4e5b9ull;
+  k ^= k>>27;
+  k *= 0x94d049bb133111ebull;
+  k ^= k>>31;
+  return k;
+  }
+
+// Tombstone-free open-addressed flat hash map for uint64_t keys (0 alloc when empty, load <= 0.70).
+template<class V>
+struct FlatU64Map {
+  static constexpr uint64_t EmptyKey = std::numeric_limits<uint64_t>::max();
+  struct Slot {
+    uint64_t key = EmptyKey;
+    V        val{};
+    };
+
+  std::vector<Slot> slots;
+  size_t            count = 0;
+  size_t            mask  = 0;
+
+  FlatU64Map() = default;
+  FlatU64Map(const FlatU64Map&) = default;
+  FlatU64Map& operator=(const FlatU64Map&) = default;
+  FlatU64Map(FlatU64Map&& other) noexcept
+    : slots(std::move(other.slots)), count(other.count), mask(other.mask) {
+    other.count = 0;
+    other.mask  = 0;
+    }
+  FlatU64Map& operator=(FlatU64Map&& other) noexcept {
+    if(this!=&other) {
+      slots = std::move(other.slots);
+      count = other.count;
+      mask  = other.mask;
+      other.count = 0;
+      other.mask  = 0;
+      }
+    return *this;
+    }
+
+  bool   empty() const noexcept { return count==0; }
+  size_t size()  const noexcept { return count; }
+
+  const V* findWithHash(uint64_t key, uint64_t probeHash) const noexcept {
+    if(slots.empty())
+      return nullptr;
+    size_t idx = size_t(probeHash) & mask;
+    for(;;) {
+      const auto& s = slots[idx];
+      if(s.key==key)
+        return &s.val;
+      if(s.key==EmptyKey)
+        return nullptr;
+      idx = (idx+1) & mask;
+      }
+    }
+
+  const V* find(uint64_t key) const noexcept {
+    return findWithHash(key,mixKey64(key)>>6);
+    }
+
+  std::pair<V*,bool> tryInsertWithHash(uint64_t key, const V& val, uint64_t probeHash) {
+    if(slots.empty())
+      rehash(16);
+    else if((count+1)*10>slots.size()*7)
+      rehash(slots.size()*2);
+    size_t idx = size_t(probeHash) & mask;
+    for(;;) {
+      auto& s = slots[idx];
+      if(s.key==key)
+        return {&s.val,false};
+      if(s.key==EmptyKey) {
+        s.key = key;
+        s.val = val;
+        ++count;
+        return {&s.val,true};
+        }
+      idx = (idx+1) & mask;
+      }
+    }
+
+  std::pair<V*,bool> tryInsert(uint64_t key, const V& val) {
+    return tryInsertWithHash(key,val,mixKey64(key)>>6);
+    }
+
+  void rehash(size_t newCap) {
+    std::vector<Slot> next(newCap);
+    const size_t newMask = newCap-1;
+    for(const auto& s:slots) {
+      if(s.key==EmptyKey)
+        continue;
+      size_t idx = size_t(mixKey64(s.key)>>6) & newMask;
+      while(next[idx].key!=EmptyKey)
+        idx = (idx+1) & newMask;
+      next[idx] = s;
+      }
+    slots = std::move(next);
+    mask  = newMask;
+    }
+  };
+
+// Pointer-stable chunked slab (0 alloc when empty; deep-copied on Sim/Paths copy).
+template<class T, size_t BlockCap = 64>
+struct ChunkedSlab {
+  struct Block {
+    std::array<T,BlockCap> items;
+    };
+  std::vector<std::unique_ptr<Block>> blocks;
+  uint32_t                            count = 0;
+
+  ChunkedSlab() = default;
+  ChunkedSlab(ChunkedSlab&& other) noexcept
+    : blocks(std::move(other.blocks)), count(other.count) {
+    other.count = 0;
+    }
+  ChunkedSlab& operator=(ChunkedSlab&& other) noexcept {
+    if(this!=&other) {
+      blocks = std::move(other.blocks);
+      count  = other.count;
+      other.count = 0;
+      }
+    return *this;
+    }
+  ChunkedSlab(const ChunkedSlab& other) {
+    copyFrom(other);
+    }
+  ChunkedSlab& operator=(const ChunkedSlab& other) {
+    if(this!=&other) {
+      ChunkedSlab tmp(other);
+      *this = std::move(tmp);
+      }
+    return *this;
+    }
+
+  size_t size() const noexcept { return size_t(count); }
+  size_t blockCount() const noexcept { return blocks.size(); }
+
+  std::pair<uint32_t,const T*> emplace(T&& item) {
+    const uint32_t idx    = count;
+    const size_t   blkIdx = size_t(idx)/BlockCap;
+    const size_t   off    = size_t(idx)%BlockCap;
+    if(blkIdx==blocks.size())
+      blocks.push_back(std::make_unique<Block>());
+    T& dst = blocks[blkIdx]->items[off];
+    dst = std::move(item);
+    ++count;
+    return {idx,&dst};
+    }
+
+  const T* get(uint32_t idx) const noexcept {
+    if(idx>=count)
+      return nullptr;
+    const size_t blkIdx = size_t(idx)/BlockCap;
+    const size_t off    = size_t(idx)%BlockCap;
+    return &blocks[blkIdx]->items[off];
+    }
+
+  void copyFrom(const ChunkedSlab& other) {
+    blocks.reserve(other.blocks.size());
+    for(size_t b=0; b<other.blocks.size(); ++b) {
+      auto blk = std::make_unique<Block>();
+      const size_t base = b*BlockCap;
+      const size_t end  = std::min(size_t(other.count),base+BlockCap);
+      for(size_t i=base; i<end; ++i)
+        blk->items[i-base] = other.blocks[b]->items[i-base];
+      blocks.push_back(std::move(blk));
+      }
+    count = other.count;
+    }
+  };
+
+struct PathHeapNode {
+  double   f   = 0.0;
+  int64_t  g   = 0;
+  uint32_t idx = 0;
+  };
+
+struct SearchScratch {
+  std::vector<uint32_t>     previous;
+  std::vector<uint32_t>     stamp;
+  std::vector<int64_t>      dist;
+  std::vector<PathHeapNode> heap;
+  uint32_t                  round = 0;
+  };
+
+} // namespace detail
+
 // Length in cm of the shortest walk between two points over the waynet (a freepoint through its near_waypoint and
-// a straight segment); -1 when they are in different components. Dijkstra, cached by the pair of waynet points.
+// a straight segment); -1 when they are in different components. Admissible A*, cached by the pair of waynet points.
 class Paths {
   public:
     Paths() = default;
@@ -408,24 +606,25 @@ class Paths {
 
     struct CachedRoute {
       std::vector<uint32_t> points;
-      std::vector<int32_t>  stepCm;
+      std::vector<int64_t>  prefixCm;
       int64_t               totalCm = 0;
       };
 
   private:
+    friend struct SocietyPathsContractAccess;
+    using RouteSlab = detail::ChunkedSlab<CachedRoute,64>;
+
     const CachedRoute& routeEntry(uint32_t from, uint32_t to);
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr);
 
-    const World*                         world;
-    std::unordered_map<uint64_t,int64_t> cache;
-    std::unordered_map<uint64_t,CachedRoute> routes;
-    std::vector<uint32_t>                previous;
-    std::vector<uint32_t>                walk;
-    std::vector<int64_t>                 dist;
-    std::vector<uint32_t>                stamp;
-    std::vector<std::pair<int64_t,uint32_t>> heap;
-    uint32_t                             round = 0;
-    size_t                               searchCount = 0;
+    const World*                 world = nullptr;
+    double                       heuristicScale = 0.0;
+    detail::FlatU64Map<int64_t>  cache;
+    detail::FlatU64Map<uint32_t> routeMap;
+    RouteSlab                    routeSlab;
+    detail::SearchScratch        scratch;
+    std::vector<uint32_t>        walk;
+    size_t                       searchCount = 0;
   };
 
 enum class EventKind : uint8_t {
@@ -951,19 +1150,30 @@ class SharedCaches {
     const Nearby::Index&             nearbyIndexAt(uint32_t waynetPoint);
 
   private:
+    friend struct SocietyPathsContractAccess;
+    static constexpr size_t ShardCount = 64;
+    struct alignas(64) LengthShard {
+      mutable std::shared_mutex   mu;
+      detail::FlatU64Map<int64_t> table;
+      };
+    struct alignas(64) RouteShard {
+      mutable std::shared_mutex                   mu;
+      detail::FlatU64Map<uint32_t>                table;
+      detail::ChunkedSlab<Paths::CachedRoute,64>  slab;
+      };
+
     const Paths::CachedRoute& routeEntry(uint32_t from, uint32_t to);
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const;
 
-    const World*                                                     world = nullptr;
-    uint64_t                                                         cacheId = 0;
-    int64_t                                                          reach = 0;
-    std::shared_mutex                                                lengthMu;
-    std::unordered_map<uint64_t,int64_t>                             lengthCache;
-    std::shared_mutex                                                routeMu;
-    std::unordered_map<uint64_t,std::unique_ptr<Paths::CachedRoute>> routeCache;
-    std::mutex                                                       nearbyMu;
-    std::vector<Nearby::Index>                                       nearbyLists;
-    std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;
+    const World*                            world = nullptr;
+    uint64_t                                cacheId = 0;
+    double                                  heuristicScale = 0.0;
+    int64_t                                 reach = 0;
+    std::array<LengthShard,ShardCount>      lengthShards;
+    std::array<RouteShard,ShardCount>       routeShards;
+    std::mutex                              nearbyMu;
+    std::vector<Nearby::Index>              nearbyLists;
+    std::unique_ptr<std::atomic<uint8_t>[]> nearbyDone;
   };
 
 // Transient same-second memoization cache populated by buildBatchInPlace and teacher() and reused across
@@ -1053,6 +1263,28 @@ struct MarketObservation {
   uint32_t partner=NoNpc;
   Time storeTripSec=-1;
   int32_t maxStock=0;
+  Time tripAge=-1;
+  uint32_t tripSeller=NoNpc, tripPoint=NoPoint;
+  int32_t tripPrice=0;
+  uint64_t mealMenu=0;
+  double foodBefore=-1, foodAfter=-1;
+  };
+
+// Stand-only census, including sellers outside the buyer's candidate set.
+struct SellerObservation {
+  int choice=-1;
+  bool automatic=false;
+  Option selected;
+  uint64_t menu=0;
+  Time elapsed=0, ahead=0, travel=-1;
+  uint32_t buyer=NoNpc, seller=NoNpc, origin=NoPoint, point=NoPoint;
+  int64_t distanceCm=-1, gold=0, homeGold=0, food=0, homeFood=0;
+  double foodNeed=-1;
+  int32_t stock=0, price=0, buyerAff=0, sellerAff=0;
+  uint32_t bid=0, shortage=0;
+  bool critical=false, anchored=false, candidate=false, inspected=false, quota=false;
+  bool inactive=false, asleep=false, moving=false, hostile=false, remote=false;
+  bool noRoute=false, tooFar=false, poor=false, empty=false, blockedAnchor=false, offered=false;
   };
 
 struct PeerSettlement {
@@ -1083,11 +1315,27 @@ struct PriceHistory {
     }
   };
 
+// Stand-only trial. Freeze the last personal quote during the walk.
+struct MealTrip {
+  uint32_t seller=NoNpc, point=NoPoint;
+  int32_t price=0;
+  Time seen=0, age=-1;
+  };
+
 struct Sim {
+  // Optional day-runner experiments, disabled by empty vectors.
+  std::vector<uint8_t> civicSellers;
+  std::vector<Time> nextRelief;
+  int64_t reliefCredit=0; // Unspent levy allowance, already included in treasuryGold.
+  std::vector<MealTrip> mealTrips;
   std::vector<PriceHistory> directPrices, shelfPrices;
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   bool traceMarket=false;
   std::vector<MarketObservation> marketObservations;
+  uint32_t traceBuyer=NoNpc;
+  uint64_t buyerMenu=0, pendingMealMenu=0;
+  std::vector<SellerObservation> sellerObservations;
+  Paths sellerPaths; // Never warm or evict policy routes with diagnostic queries.
   std::vector<JobObservation> jobObservations;
   std::vector<PeerSettlement> peerSettlements;
   const World*    world  = nullptr;

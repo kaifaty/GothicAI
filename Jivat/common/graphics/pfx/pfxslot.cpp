@@ -122,15 +122,11 @@ void PfxSlot::setActive(bool act) {
   if(bucket==nullptr)
     return;
   std::lock_guard<std::recursive_mutex> guard(bucket->parent.sync);
-  auto& v     = bucket->get(id);
-  auto  state = (act ? PfxBucket::S_Active : PfxBucket::S_Inactive);
-  if(v.st==state)
+  if(!bucket->setEmitterActive(id,act))
     return;
-  v.st = state;
+  auto& v = bucket->get(id);
   if(v.next!=nullptr)
     v.next->setActive(act);
-  if(act==true)
-    v.waitforNext = bucket->decl.ppsCreateEmDelay;
   }
 
 bool PfxSlot::isActive() const {

@@ -600,7 +600,7 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
 
 
 def preparation(
-    game_bin: Path, game_dir: Path, cwd: Path, env: dict[str, str] | None = None
+    game_bin: Path, game_dir: Path, cwd: Path, env: dict[str, str] | None = None, *, repo: Path | None = None
 ) -> Proc | None:
     """Prepare content with the adjacent converter when the game has one."""
     if (game_dir / "mod.json").is_file():
@@ -624,7 +624,23 @@ def preparation(
                 f"and set JIVAT_BASE. For source builds, {build} installs the converter at {converter}"
             ) from error
         return None
-    return Proc("prepare", [str(converter), "resolve", str(game_dir)], cwd, env or {}, restart=False)
+    return resolve_content(converter, game_dir, cwd, env, repo=repo)
+
+
+def resolve_content(
+    converter: Path, source: Path, cwd: Path, env: dict[str, str] | None = None, *,
+    game: str | None = None, repo: Path | None = None,
+) -> Proc:
+    argv = [str(converter), "resolve", str(source)]
+    if game:
+        argv.extend(["--game", game])
+    # The converter runs from the log directory, outside the checkout.
+    environment = dict(env or {})
+    if repo and repo != Path() and game in (None, "gothic2"):
+        data = repo / "server/src/gothic_ai/gamedata"
+        if data.is_dir():
+            environment["GOTHIC_AI_GAMEDATA"] = str(data.resolve())
+    return Proc("prepare", argv, cwd, environment, restart=False)
 
 
 def stock_game_home(root: Path, program: str | None) -> Path:

@@ -225,7 +225,8 @@ function Get-RunnerRoot {
     if (Test-Path -LiteralPath 'D:\gothic-ai' -PathType Container) { return 'D:\gothic-ai' }
 }
 
-function Get-RunnerOptions([string]$BuildType, [switch]$Benchmark) {
+function Get-RunnerOptions([string]$BuildType, [switch]$Benchmark, [switch]$Tools) {
+    if ($Tools) { '-DJIVAT_BUILD_TOOLS=ON' }
     "-DCMAKE_BUILD_TYPE=$BuildType"
     if ($Benchmark) { '-DJIVAT_ENABLE_FRAME_PROFILE=ON', '-DJIVAT_ENABLE_APP_CADENCE=ON' }
 }
@@ -403,8 +404,8 @@ function Copy-RunnerTarget([string]$Build, [string]$Target, [string]$Destination
     $bin = Join-Path $Build 'jivat'
     [void][IO.Directory]::CreateDirectory($Destination)
     Copy-Item -LiteralPath "$bin\$Target.exe" -Destination $Destination -Force
-    Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force
-    if ($Target -eq 'Gothic2Notr') {
-        Copy-Item -LiteralPath "$bin\content-convert.exe" -Destination $Destination -Force
+    if ($Target -eq 'content-convert') {
+        Copy-Item -LiteralPath "$bin\gothic2-import.exe", "$bin\content-validate.py" -Destination $Destination -Force
     }
+    Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force
 }

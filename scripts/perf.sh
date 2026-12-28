@@ -26,7 +26,12 @@ import sys
 
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
-for tree in ("Jivat", "converters/zengin", "sdk/content/native"):
+for name in ("converters/gothic2/main.cpp", "sdk/content/validate.py"):
+    path = root / name
+    if path.is_file():
+        digest.update(name.encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+for tree in ("Jivat", "converters/zengin", "sdk/content/native", "scripts/convert", "assets/engine-core/fonts"):
     for directory, dirs, files in os.walk(root / tree):
         dirs[:] = sorted(name for name in dirs if name != '.git'
                          and not name.startswith(('build', 'cmake-build-')))
@@ -64,11 +69,11 @@ build_game() {
     flags+=("${RYZEN_CMAKE_FLAGS[@]}")
     flags+=("-DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include" "-DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib")
   fi
-  "$builder" -S "$ROOT/Jivat" -B "$BUILD" -G Ninja \
+  "$builder" -S "$ROOT/Jivat" -B "$BUILD" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DJIVAT_ENABLE_FRAME_PROFILE=ON -DJIVAT_ENABLE_APP_CADENCE=ON \
     "${flags[@]}" >"$out/configure.log" 2>&1 || { tail -60 "$out/configure.log"; return 1; }
-  "$builder" --build "$BUILD" --target Gothic2Notr --parallel "${RYZEN_JOBS:-8}" \
+  "$builder" --build "$BUILD" --target Gothic2Notr content-convert --parallel "${RYZEN_JOBS:-8}" \
     >"$out/build.log" 2>&1 || { tail -80 "$out/build.log"; return 1; }
   printf '%s\n' "$PERF_SOURCE_FINGERPRINT" >"$BUILD/source_fingerprint"
   tail -5 "$out/build.log"
@@ -237,10 +242,13 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     fi
     REMOTE_OUT="$TASK/runs/$RUN_ID"
     NAS_OUT="/mnt/shared/gothic-ai/perf-stand/runs/$RUN_ID"
-    remote mkdir -p "$SOURCE/Jivat" "$SOURCE/scripts/bench" "$REMOTE_OUT"
+    remote mkdir -p "$SOURCE/Jivat" "$SOURCE/scripts/bench" "$SOURCE/assets/engine-core/fonts" "$REMOTE_OUT"
     remote df -h "$REMOTE_HOME"
     # Stamp changed sources now: old source mtimes could otherwise skip rebuilding newer objects.
     rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/Jivat/" "$RYZEN_HOST:$SOURCE/Jivat/"
+    if [[ -d "$ROOT/assets/engine-core/fonts" ]]; then
+      rsync -a --checksum --no-times --delete "$ROOT/assets/engine-core/fonts/" "$RYZEN_HOST:$SOURCE/assets/engine-core/fonts/"
+    fi
     if [[ -d "$ROOT/converters/zengin" ]]; then
       rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/converters" "$RYZEN_HOST:$SOURCE/"
     fi

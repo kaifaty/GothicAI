@@ -645,16 +645,19 @@ std::vector<PlacementDetail> Catalogue::details(ChunkId cell) const {
 
 std::vector<Entry> Catalogue::read(Kind kind, ChunkId cell, const std::atomic_bool* cancelled) const {
   const auto* part=block(kind,cell);
-  const auto stopped=[&]{ return cancelled && cancelled->load(std::memory_order_relaxed); };
-  if(!part || stopped()) return {};
+  if(!part || (cancelled && cancelled->load(std::memory_order_relaxed))) return {};
   const auto bytes=blockBytes(*part,cancelled);
-  if(stopped()) return {};
+  return decodeBlock(*part,bytes,cancelled);
+  }
+
+std::vector<Entry> Catalogue::decodeBlock(const Block& part,std::span<const uint8_t> bytes,const std::atomic_bool* cancelled) const {
+  if(cancelled && cancelled->load(std::memory_order_relaxed)) return {};
   Input in{bytes};
   std::vector<Entry> result;
-  result.reserve(part->owners.size());
-  for(auto owner:part->owners) {
-    if(stopped()) return {};
-    auto value=emptyComponent(kind);
+  result.reserve(part.owners.size());
+  for(auto owner:part.owners) {
+    if(cancelled && cancelled->load(std::memory_order_relaxed)) return {};
+    auto value=emptyComponent(part.kind);
     component(in,value);
     const auto& row=rows[owner];
     if(const auto* l=std::get_if<Light>(&value))

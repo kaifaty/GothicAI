@@ -139,9 +139,9 @@ def prepare():
     run(["bash", "-euc", r"""
 source scripts/ryzen-build.sh
 flags=(-G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${RYZEN_CMAKE_FLAGS[@]}")
-ryzen_cmake -S Jivat -B Jivat/build "${flags[@]}" -DJIVAT_ENABLE_APP_CADENCE=ON \
+ryzen_cmake -S Jivat -B Jivat/build "${flags[@]}" -DJIVAT_BUILD_TOOLS=ON -DJIVAT_ENABLE_APP_CADENCE=ON \
   "-DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include" "-DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib"
-ryzen_cmake --build Jivat/build --target Gothic2Notr --parallel 12
+ryzen_cmake --build Jivat/build --target Gothic2Notr content-convert --parallel 12
 graph=Jivat/ai_bridge/storygraph
 ryzen_cmake -S "$graph" -B "$graph/build" "${flags[@]}" "-DCMAKE_CXX_FLAGS=-include algorithm"
 ryzen_cmake --build "$graph/build" --target storygraph --parallel 12

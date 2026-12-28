@@ -199,6 +199,10 @@ def test_native_game_check_on_linked_targets(tmp_path):
         "target_link_libraries(Gothic2Notr PRIVATE StoryGraphRuntime)\n"
         "add_executable(gothic-body-runner main.cpp)\n"
         "target_link_libraries(gothic-body-runner PRIVATE StoryGraphRuntime)\n"
+        "add_executable(engine-game main.cpp)\n"
+        "add_executable(storygraph-ou main.cpp)\n"
+        "add_custom_target(content-convert)\n"
+        "add_dependencies(storygraph-ou content-convert)\n"
         "add_executable(dispatcher-archive main.cpp)\n"
         "target_link_libraries(dispatcher-archive PRIVATE gothic-daedalus)\n"
         "add_executable(compatibility-archive main.cpp)\n"
@@ -225,6 +229,12 @@ def test_native_game_check_on_linked_targets(tmp_path):
         assert status == 0 and clean["status"] == "clean"
         assert Path(clean["binary"]) == build / "jivat" / target
         assert not any(items for key, items in clean.items() if key.startswith("compatibility_"))
+    readers = subprocess.run([sys.executable, str(SPEC.origin), str(build), "--check-readers"],
+                             capture_output=True, text=True)
+    assert readers.returncode == 1
+    results = json.loads(readers.stdout)
+    assert results["engine-game"]["status"] == results["Gothic2Notr"]["status"] == "clean"
+    assert "content-convert" in results["storygraph-ou"]["import_dependencies"]
     status, archive = run("dispatcher-archive")
     assert status == 1 and archive["status"] == "leaked"
     assert archive["daedalus_archives"] == ["libgothic-daedalus.a"]

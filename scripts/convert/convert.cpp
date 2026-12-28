@@ -79,7 +79,8 @@
 #include "baseimport.h"
 #include "utils/utf8path.h"
 #include "baseformat.h"
-#include "basestoreimport.h"
+#include "basestore.h"
+#include "provider.h"
 #include "videodata.h"
 #include "sha256.h"
 #include "asset/fromzenkit.h"
@@ -418,6 +419,13 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
               << " (" << identity.fingerprint << ", " << programs.size() << " program files omitted).\n";
   }
 
+BaseStore::Selection resolveCombined(const fs::path& input, const BaseImport::Files& archives,
+                                     const BaseImport::Progress& progress) {
+  return BaseStore::resolve(input,archives,progress,[&](const auto& out) {
+    Provider::gothic2("base",input,out);
+    });
+  }
+
 BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport::Files& archives,
                                       const BaseImport::Progress& progress, bool explicitBase) {
   const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
@@ -433,7 +441,7 @@ BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport:
     progress(error.what());
     }
 
-  auto combined=BaseStore::ensure(gothic,archives,progress);
+  auto combined=resolveCombined(gothic,archives,progress);
   if(combined.publication.valid())
     combined.publication.get();
   const auto identity=BaseStore::nativeCatalogIdentity(combined.path,NativeBaseCatalog::catalogVersion);
@@ -1522,6 +1530,13 @@ int main(int argc, char** argv) {
     for(size_t i=0; i<rawArgs.size(); ++i) {
       if(rawArgs[i]=="--ai-gamedata" && i+1<rawArgs.size()) {
         BaseGothicAi::setGamedataDir(FileUtil::pathFromUtf8(rawArgs[++i]));
+        (void)BaseGothicAi::resolveGamedataDir();
+        // A provider inherits the same authored data override as its caller.
+#ifdef _WIN32
+        require(_wputenv_s(L"GOTHIC_AI_GAMEDATA",FileUtil::pathFromUtf8(rawArgs[i]).c_str())==0,"cannot set gamedata");
+#else
+        require(setenv("GOTHIC_AI_GAMEDATA",rawArgs[i].c_str(),1)==0,"cannot set gamedata");
+#endif
         continue;
         }
       args.push_back(rawArgs[i]);
@@ -1728,7 +1743,7 @@ int main(int argc, char** argv) {
       return BaseImport::convertMusic(path(1),path(2),args[0]=="verify-music");
     if(args.size()==3 && (args[0]=="videos" || args[0]=="verify-videos"))
       return VideoData::convert(path(1),path(2),args[0]=="verify-videos");
-    if(args.size()==2 && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
+    if((args.size()==2 || (args.size()==4 && args[2]=="--game")) && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
       const auto installation=path(1);
       // Importers also write detailed reports to cout. Keep stdout exclusively for the result path.
       struct StdoutRedirect {
@@ -1738,29 +1753,58 @@ int main(int argc, char** argv) {
       std::ostream output(redirect.original);
       const auto progress=[](std::string_view message) { std::cerr << message << '\n'; };
       fs::path selected;
+      const auto* explicitBase=std::getenv("JIVAT_BASE");
+      const auto* fingerprint=std::getenv("JIVAT_BASE_FINGERPRINT");
+      const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
+      const bool pinned=args[0]=="resolve-videos" ? videoFingerprint!=nullptr :
+                        (explicitBase && *explicitBase) || (fingerprint && *fingerprint);
+      if(args.size()==4 && args[3].empty()) throw std::runtime_error("empty game");
+      const auto package=Provider::package(installation,args.size()==4 ? args[3] : "",args[0],pinned);
+      if(package && (!package->combined || args[0]=="resolve-base")) {
+        output << FileUtil::pathToUtf8(package->path) << std::endl;
+        return 0;
+        }
       BaseStore::Selection base;
-      if(args[0]!="resolve-videos") {
+      if(package && args[0]=="resolve") {
+        const auto identity=BaseStore::nativeCatalogIdentity(package->path,NativeBaseCatalog::catalogVersion);
+        base=BaseStore::resolve(installation,{},progress,[&](const auto& temporary) {
+          prepareProgramProjection(package->path,temporary,ProgramProjection::NativeCatalogs,true);
+          },{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion},&identity);
+        }
+      else if(args[0]!="resolve-videos") {
         BaseImport::Files archives;
-        const auto* explicitBase=std::getenv("JIVAT_BASE");
-        const auto* fingerprint=std::getenv("JIVAT_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
           for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
         if(args[0]=="resolve")
           base=resolveNativeBase(installation,archives,progress,explicitBase && *explicitBase);
         else
-          base=BaseStore::ensure(installation,archives,progress);
+          base=resolveCombined(installation,archives,progress);
+        }
+      if(args[0]!="resolve-videos") {
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
         if(args[0]=="resolve") ContentPrepare::prepareResolved(selected);
         }
-      const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;
       if(videosDisabled)
         std::cerr << "video base: disabled by JIVAT_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
-          auto videos=BaseStore::ensureVideos(installation,progress);
+          BaseStore::Selection videos;
+          if(package) {
+            const auto source=installation/"videos";
+            videos=BaseStore::resolveVideos(installation,package->path,progress,{},[&](const auto& temporary) {
+              fs::copy_file(source/"videos.json",temporary/"videos.json");
+              for(const auto& entry:VideoData::readIndex(source))
+                fs::copy_file(source/entry.file,temporary/entry.file);
+              });
+            }
+          else {
+            videos=BaseStore::resolveVideos(installation,{},progress,{},
+              [&](const auto& out) { Provider::gothic2("videos",installation,out); },
+              [&] { return VideoData::identify(installation); });
+            }
           if(videos.publication.valid()) videos.publication.get();
           if(args[0]=="resolve-videos") selected=videos.path;
           else if(VideoData::readIndex(videos.path).empty())
@@ -1797,7 +1841,7 @@ int main(int argc, char** argv) {
                  "       content-convert audio|verify-audio <gothic dir> <dir>\n"
                  "       content-convert music|verify-music <gothic dir> <dir>\n"
                  "       content-convert videos|verify-videos <gothic dir> <dir>\n"
-                 "       content-convert resolve-base|resolve-videos|resolve <gothic dir>\n"
+                 "       content-convert resolve-base|resolve-videos|resolve <directory> [--game gothic1|gothic2|gothic3]\n"
                  "       content-convert sources|verify-sources <gothic dir> <dir>\n"
                  "       content-convert base <gothic dir> <dir>\n"
                  "       content-convert no-programs-fixture <ready stock base> <new dir>\n"

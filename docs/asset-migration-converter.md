@@ -20,6 +20,47 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## Launcher import
+
+Run `gothic-launcher prepare DIR` for Gothic II or a ready SDK package. Select a provider explicitly with
+`gothic-launcher prepare DIR --game gothic2`. The underlying command is
+`content-convert resolve DIR [--game gothic1|gothic2|gothic3]`. It accepts a single source per invocation.
+Use separate invocations for separate installations. The launcher passes the configured repository’s authored `server/src/gothic_ai/gamedata` to Gothic II imports when present. The launcher’s game profile for play is independent of this option.
+
+- `resolve-base` selects the combined Gothic II base. `resolve-videos` selects the independent video cache.
+  `resolve` projects the native base and prepares world caches plus packed meshes in the engine build.
+  A nonempty `JIVAT_BASE` or fingerprint keeps the existing ready selection. An empty
+  `JIVAT_VIDEOS_FINGERPRINT` disables video preparation in `resolve`.
+- On a cache miss the [coordinator](../scripts/convert/provider.cpp) starts the sibling
+  `gothic2-import base DIR STAGE` or `gothic2-import videos DIR STAGE`. BaseStore holds the part lock,
+  validates metadata and payloads against the installation and publishes the completed directory by rename.
+  A failed video import warns in `resolve` and fails in `resolve-videos`.
+- A ready `manifest.json` bypasses provider execution. Keep `content-validate.py` beside the converter
+  and Python 3 on PATH for SDK packages. Validation uses the [SDK rules](../sdk/content/README.md).
+  Gothic II combined packages additionally require their loss report, base inventory and matching videos.
+  Author packages return their validated directory. Loading an author game still requires its game adapter.
+
+### Provider process contract
+
+Use trusted sibling executables only. On Windows append `.exe`. Progress goes to stderr.
+Exit zero after closing all output files and print one UTF-8 JSON object on stdout, at most 64 KiB.
+For example, a Gothic I provider would return
+`{"schema":1,"game":"gothic1","kind":"package","status":"complete"}`.
+Use the requested game and kind. A diagnostic result uses `"status":"diagnostic"` and cannot be published.
+The coordinator returns only the selected path on stdout, exits 1 on execution or validation failures and 2 for usage errors.
+
+The Gothic I and III interfaces are tested with synthetic providers. Neither game ships an importer yet.
+Automatic CLI detection uses the ZenGin edition markers or a root `Gothic3.exe`. Mixed executable markers fail.
+`gothic1-import package DIR STAGE` and `gothic3-import package DIR STAGE` receive an existing empty directory.
+Include `report.json` with the completion fields as a hashed resource. Validated packages are published
+under `packages/GAME/MANIFEST_SHA256` in the base cache. Concurrent producers may share only a validated winner.
+Pass the resulting directory directly to avoid another import. Separate video selection is specific to Gothic II.
+
+Run `python3 scripts/tests/test_content_package.py /path/to/content-convert` on Linux with pytest installed
+for Unicode paths, concurrent calls, interrupted imports, incompatible results and ready packages.
+For Gothic II compare a fresh import, repeated selection and a ready package using separate empty caches.
+Check `resolve-videos` independently and exercise `prepare` with the engine tools.
+
 ## Standalone Gothic II package
 
 The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
@@ -119,7 +160,8 @@ ctest --test-dir build/offline --output-on-failure
 |---|---|
 | `gothic-content-codecs` | SHA-256, GLB file I/O, meshes, models, world data and chunks. The platform and offline tools use the same implementations. The world reader contract exercises versions 1 and 2. |
 | `gothic-definition-codecs` and `gothic-record-codecs` | The first reads NPC, helper, routine and activity records. The second adds RPG records, effects, dialogue metadata and output units. Only the RPG layer and tools link the second library. |
-| `gothic-program-codec` and `gothic-npc-snapshot` | Read prepared programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
+| `gothic-program-index` | Read `programs.json` metadata. On a combined base, `storygraph-ou` uses this index to match the dialogue language without decoding bytecode. |
+| `gothic-program-codec` and `gothic-npc-snapshot` | Decode complete programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
 | `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
 
 The standalone [binding recipe](../sdk/content/native/cmake/RuntimeBindingRecipe.cmake) scans the SDK sources. The integrated build also passes the client sources through `RUNTIME_CLIENT_ROOT`. To reproduce that client's literal references when building the offline libraries alone, pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from its matching `runtime-bindings-generated` directory. Keep the relative layout of the SDK sources, RapidJSON, cgltf, schema generator and contract.
@@ -170,7 +212,7 @@ The rest of what the plan is based on:
 
 The entire database is one command - `scripts/content/build-base.sh [папка]` (by default `~/.local/share/gothic-ai/base/v1`): collects a converter, runs a self-test, four worlds, `zen/`, textures, mixes and models, each is checked with the source. Freeze to P6on Mac — 9 s 416 MB  104 MB (Khorinis 473 502 triangle, 87 963,  331 888, Dragon Island 93 002),  287 MB textures, mixing 25 MB. New dimensions and time of the data of the world are given in the journal P6below.  Ryzen – with an explicit task folder only.
 
-Collect and check the converter:
+Build and check the standalone converter in a full checkout. For engine-specific preparation commands use the [developer build](development.md#developer-tools).
 
 ```sh
 cmake -S scripts/convert -B ~/.cache/gothic-ai/content-convert-build -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -40,6 +40,8 @@ esac
 
 tool() {
   local build="$ROOT/Jivat/build" src="$ROOT/scripts/content/world-textures.cpp"
+  # A reader-only build has no ZenKit target. Keep the standalone cache out of its subdirectories.
+  if ! grep -qs '^JIVAT_BUILD_TOOLS:BOOL=ON$' "$build/CMakeCache.txt"; then build="$build/content-tools"; fi
   local library="$build/zenkit/libzenkit.a" squish="$build/zenkit/vendor/libsquish/libsquish.a"
   local bin="$build/content/world-textures" cmake_build intent_src="$ROOT/scripts/content/world-intent.inc"
 

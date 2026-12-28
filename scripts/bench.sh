@@ -250,9 +250,12 @@ if [[ "${GOTHIC_INTRO:-0}" != 1 ]]; then
 fi
 
 if [[ "${NO_BUILD:-}" != 1 ]]; then
-  BUILD_TARGET=Gothic2Notr
-  if [[ "$BENCH_HEADLESS" == 1 ]]; then BUILD_TARGET=gothic-body-runner; fi
-  cmake --build "$ROOT/Jivat/build" --target "$BUILD_TARGET" >"$OUT/build.log" 2>&1 \
+  targets=(Gothic2Notr)
+  if [[ "$BENCH_HEADLESS" == 1 ]]; then targets=(gothic-body-runner); fi
+  if [[ -z "${JIVAT_BASE:-}${JIVAT_BASE_FINGERPRINT:-}${CONTENT_CONVERT:-}" ]]; then
+    targets+=(content-convert)
+  fi
+  cmake --build "$ROOT/Jivat/build" --target "${targets[@]}" >"$OUT/build.log" 2>&1 \
     || { tail -30 "$OUT/build.log"; exit 1; }
 fi
 

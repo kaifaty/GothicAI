@@ -1,0 +1,715 @@
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
+index 3d81fd0d1..41ef87672 100644
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
+@@ -1,5 +1,6 @@
+ #include "renderer.h"
+ #include "resources.h"
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1053,8 +1054,53 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
+-  drawAmbient(cmd, wview);
+-  drawLights(cmd, wview);
++  if(gi.halfPreparedThisFrame && canUseHalfResGiAmbient()) {
++    // All direct contributions are available now. Sample them before adding any ambient.
++    drawLights(cmd, wview);
++    cmd.setFramebuffer({});
++    cmd.setDebugMarker("GI-ScreenGather");
++    const Size grid((zbuffer.w()+3)/4, (zbuffer.h()+3)/4);
++    auto& gather = usesImage2d(gi.screenGather, TextureFormat::RGBA16F, grid);
++    cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
++    cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
++    cmd.setBinding(2, activeGbufNormal(), Sampler::nearest());
++    cmd.setBinding(3, zbuffer, Sampler::nearest());
++    cmd.setBinding(4, gi.halfDiffSky, Sampler::nearest());
++    cmd.setBinding(5, sceneLinear, Sampler::nearest());
++    const auto& rt = wview.sceneGlobals().rtScene;
++    const size_t count = !taa.shot ? 0u : (zbuffer.w()==640 ? 640u*480u : 240u*812u);
++    cmd.setBinding(6, rt.tlas);
++    cmd.setBinding(7, Sampler::trillinear());
++    cmd.setBinding(8, rt.textures());
++    cmd.setBinding(9, rt.vbo);
++    cmd.setBinding(10,rt.ibo);
++    cmd.setBinding(11,rt.rtDesc);
++    cmd.setBinding(12,gather);
++    cmd.setBinding(13,gi.halfDepth,Sampler::nearest());
++    cmd.setBinding(14,usesSsboInit(gi.audit,count ? count*24*16 : 16));
++    cmd.setBinding(15,gi.hashTable);
++    cmd.setBinding(16,gi.probes);
++    cmd.setBinding(17,gi.probesRadiance);
++    cmd.setBinding(18,sky.viewCldLut,sky.sampler);
++    cmd.setBinding(19,lightsTree.tree);
++    cmd.setBinding(20,usesSsboInit(gi.incident,count ? count*16*16 : 16));
++    usesSsboInit(gi.taps,count ? count*3*16 : 16);
++    cmd.setPipeline(shaders.probeScreen);
++    cmd.dispatchThreads(taa.shot ? zbuffer.size() : grid);
++    if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++      for(unsigned i=0;i<3;++i) {
++        gatherMode = i;
++        cmd.setFramebuffer({{linearProbeShot[i], Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++        drawAmbient(cmd, wview);
++        }
++      gatherMode = 1;
++      }
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    } else {
++    drawAmbient(cmd, wview);
++    drawLights(cmd, wview);
++    }
+   drawSky(cmd, wview);
+   drawLightTreeDbg(sceneLinear, cmd, wview);
+   frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear);
+@@ -1566,6 +1612,10 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr)
++    for(auto& img : linearProbeShot)
++      if(img.size()!=sceneLinear.size())
++        img = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1574,6 +1624,36 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    ++id;
++    auto save = [&](const char* name, const Pixmap& frame) {
++      const auto file = std::string(name)+"-"+std::to_string(id)+".rgba16f";
++      std::ofstream out(file,std::ios::binary);
++      out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++      Log::i("linear: ",file," ",frame.w(),"x",frame.h());
++      };
++    if(settings.pathTraceEnabled) {
++      save("linear",device.readPixels(textureCast<const Texture2d&>(pt.frame)));
++      Log::i("PT frames ",pt.numFrames);
++      } else {
++    save("linear",device.readPixels(linearProbeShot[0]));
++    save("screen",device.readPixels(linearProbeShot[1]));
++    save("both",device.readPixels(linearProbeShot[2]));
++    save("gather",device.readPixels(gi.screenGather));
++    auto dump = [&](auto& buf,const char* name) {
++      std::vector<char> bytes(buf.byteSize());
++      if(bytes.size()<=16) return;
++      device.readBytes(buf,bytes.data(),bytes.size());
++      std::ofstream dst(std::string(name)+std::to_string(id)+".bin",std::ios::binary);
++      dst.write(bytes.data(),bytes.size());
++      Log::i("audit: ",name," ",bytes.size());
++      };
++    dump(gi.audit,"audit");
++    dump(gi.taps,"taps");
++    dump(gi.incident,"incident");
++      }
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
+index e330b981b..87ffe0d47 100644
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
+@@ -448,6 +448,8 @@ class Renderer final {
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot[3];
++    unsigned                  gatherMode = 1;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+@@ -639,6 +641,8 @@ class Renderer final {
+       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)
+       Tempest::StorageBuffer    stats[ResourceTypes::MaxFramesInFlight];
+       bool                      statsWritten[ResourceTypes::MaxFramesInFlight] = {};
++      Tempest::StorageImage     screenGather;
++      Tempest::StorageBuffer    audit, taps, incident;
+       Tempest::StorageImage     halfDiffSky;   // RGBA16F half-res: rgb = diffuse GI irradiance (in probeStoreScale units), a = skyVisibility (>= 0)
+       Tempest::StorageImage     halfFolCrown;  // RGBA16F half-res (when hasActiveOrm()): rgb = reflSum or throughSum (in probeStoreScale units), a = 0|1(refl)|2(through)
+       Tempest::StorageImage     halfDepth;     // R32F half-res: selected representative pixel raw zbuffer depth (1.0 if all 2x2 sky)
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
+index bf87b6ab3..2fcd47015 100644
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
+@@ -100,7 +100,7 @@ void Renderer::prepareLightsBvh(Tempest::Encoder<Tempest::CommandBuffer>& cmd, W
+
+   // the stochastic tree of the path tracer; the bounding boxes of the lamps' ranges for the surfels and the probes of
+   // -gi 1 (all lamps at a hit, probe_lighting.comp)
+-  const bool ltree = settings.pathTraceEnabled;
++  const bool ltree = settings.pathTraceEnabled || settings.giMethod==GiMethod::Probes;
+   const bool lbvh  = (settings.giMethod==GiMethod::IrrC || settings.giMethod==GiMethod::Probes);
+
+   cmd.setDebugMarker("LightsTree");
+@@ -987,6 +987,9 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+     const bool useHalf = gi.halfPreparedThisFrame && canUseHalfResGiAmbient() &&
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
++      cmd.setBinding(10, gi.screenGather, Sampler::nearest());
++      cmd.setBinding(15,gi.taps);
++      cmd.setPushData(gatherMode);
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+diff --git a/Jivat/common/graphics/renderer_scale.cpp b/Jivat/common/graphics/renderer_scale.cpp
+index 6a3716613..c0fa75d6b 100644
+--- a/Jivat/common/graphics/renderer_scale.cpp
++++ b/Jivat/common/graphics/renderer_scale.cpp
+@@ -90,6 +90,7 @@ void Renderer::resetInternalTargets(Tempest::Size res) {
+   boughHiZDiag.valid = false;
+   sky.cloudValid     = false;
+   gi.halfPreparedThisFrame = false;
++  Resources::recycle(std::move(gi.screenGather));
+   Resources::recycle(std::move(gi.halfDiffSky));
+   Resources::recycle(std::move(gi.halfFolCrown));
+   Resources::recycle(std::move(gi.halfDepth));
+diff --git a/Jivat/common/graphics/shaders.h b/Jivat/common/graphics/shaders.h
+index dce6a6d4c..8a44b9b0e 100644
+--- a/Jivat/common/graphics/shaders.h
++++ b/Jivat/common/graphics/shaders.h
+@@ -58,7 +58,7 @@ class Shaders {
+     Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
+     Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet, lightsVsmStochasticWet;
+     Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
+-    Tempest::ComputePipeline probeAmbientHalf, probeAmbientHalfWet;
++    Tempest::ComputePipeline probeScreen, probeAmbientHalf, probeAmbientHalfWet;
+     Tempest::RenderPipeline  probeAmbientApply, probeAmbientApplyWet;
+     // Deferred rain wetness & puddle G-buffer pass (Stage 3)
+     Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
+diff --git a/Jivat/common/graphics/shaders_vsm_gi.cpp b/Jivat/common/graphics/shaders_vsm_gi.cpp
+index 6daf5a4b3..071d954c7 100644
+--- a/Jivat/common/graphics/shaders_vsm_gi.cpp
++++ b/Jivat/common/graphics/shaders_vsm_gi.cpp
+@@ -62,6 +62,7 @@ void Shaders::compileGiAndLightsTreeShaders() {
+       fs = device.shader(sh.data,sh.len);
+       probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
+       }
++    probeScreen       = computeShader("probe_screen.comp.sprv");
+     probeAmbientHalf  = computeShader(string_frm("probe_ambient_half",  materialMaps, ".comp.sprv"));
+     probeAmbientApply = ambientLightShader(string_frm("probe_ambient_apply", materialMaps));
+     if(!opts.doMaterialMaps) {
+diff --git a/Jivat/shader/CMakeLists.txt b/Jivat/shader/CMakeLists.txt
+index 066dffdd8..89f052bde 100644
+--- a/Jivat/shader/CMakeLists.txt
++++ b/Jivat/shader/CMakeLists.txt
+@@ -843,6 +843,7 @@ add_shader(probe_lighting_ordered_orm.comp lighting/rt/probe_lighting.comp -DMAT
+ add_shader(probe_ambient.vert        triangle.vert)
+ add_shader(probe_ambient.frag        lighting/rt/probe_ambient.frag --target-env vulkan1.1)
+ add_shader(probe_ambient_orm.frag     lighting/rt/probe_ambient.frag -DMATERIAL_MAPS --target-env vulkan1.1)
++add_shader(probe_screen.comp           lighting/rt/probe_screen.comp -DRAY_QUERY -DRAY_QUERY_AT)
+ add_shader(probe_ambient_half.comp     lighting/rt/probe_ambient_half.comp --target-env vulkan1.1)
+ add_shader(probe_ambient_half_orm.comp lighting/rt/probe_ambient_half.comp -DMATERIAL_MAPS --target-env vulkan1.1)
+ add_shader(probe_ambient_apply.frag     lighting/rt/probe_ambient_apply.frag --target-env vulkan1.1)
+diff --git a/Jivat/shader/lighting/pt/pathtrace.frag b/Jivat/shader/lighting/pt/pathtrace.frag
+index 131bace19..8d0458b95 100644
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
+@@ -294,7 +294,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+     direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+ #endif
+
+-    //if(bounce==0)
++    if(bounce>0)
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
+diff --git a/Jivat/shader/lighting/rt/probe_ambient_apply.frag b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..761d540c2 100644
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
+@@ -26,6 +26,16 @@ layout(binding  = 4) uniform sampler2D  depth;
+ layout(binding  = 5) uniform sampler2D  halfDiffSky;
+ layout(binding  = 6) uniform sampler2D  halfDepth;
+ layout(binding  = 7) uniform usampler2D halfNormal;
++layout(binding = 10) uniform sampler2D screenGather;
++layout(push_constant) uniform Mode { uint gatherMode; };
++int auditIndex(ivec2 p,ivec2 sz) {
++  if(sz==ivec2(640,480)) return p.y*640+p.x;
++  if(sz!=ivec2(1920,1080)) return -1;
++  if(p.x<240 && p.y>=540) return (p.y-540)*240+p.x;
++  if(p.x>=1680 && p.y>=268 && p.y<540) return (540+p.y-268)*240+p.x-1680;
++  return -1;
++  }
++layout(binding=15,std430) buffer Taps { vec4 data[]; } taps;
+ #if defined(MATERIAL_MAPS)
+ layout(binding  = 8) uniform sampler2D  halfFolCrown;
+ layout(binding  = 9) uniform sampler2D  probesLighting;
+@@ -159,6 +169,25 @@ void main() {
+
+   vec3 color = linear;
+   color *= ambient * ao;
++  vec4 local = texelFetch(screenGather,fragCoord/4,0);
++  if(gatherMode==0u && taps.data.length()>1) {
++    int k=auditIndex(fragCoord,fullSize);
++    if(k>=0) {
++      ivec2 p=min((fragCoord/4)*4+2,fullSize-1);
++      float z0=linearDepth(texelFetch(depth,p,0).r,scene.clipInfo);
++      taps.data[k*3]=vec4(linear*scene.exposure,ao);
++      taps.data[k*3+1]=vec4(ambient,float(abs(z0-linZ)<min(3.,.01*linZ)));
++      taps.data[k*3+2]=vec4(norm,dot(normalFetch(gbufNormal,p),norm));
++      }
++    }
++  if(gatherMode!=0u && local.a>0.0) {
++    ivec2 p = min((fragCoord/4)*4+2,fullSize-1);
++    float z0 = linearDepth(texelFetch(depth,p,0).r,scene.clipInfo);
++    if(abs(z0-linZ)<min(3.0,0.01*linZ) && dot(normalFetch(gbufNormal,p),norm)>0.92) {
++      vec3 incoming = min(local.rgb/probeStoreScale,4.0*ambient*local.a);
++      color = linear * (ambient*ao*(1.0-local.a) + incoming*(gatherMode==2u ? ao : 1.0));
++      }
++    }
+ #if defined(MATERIAL_MAPS)
+   if(orm.a > 0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
+diff --git a/Jivat/shader/lighting/rt/probe_screen.comp b/Jivat/shader/lighting/rt/probe_screen.comp
+new file mode 100644
+index 000000000..3785323f4
+--- /dev/null
++++ b/Jivat/shader/lighting/rt/probe_screen.comp
+@@ -0,0 +1,440 @@
++#version 460
++
++#extension GL_ARB_separate_shader_objects : enable
++#extension GL_GOOGLE_include_directive    : enable
++#extension GL_EXT_control_flow_attributes : enable
++
++#define PROBE_TURN
++#include "lighting/rt/probe_common.glsl"
++#include "lighting/rt/rt_common.glsl"
++#include "lighting/tonemapping.glsl"
++#include "lighting/purkinje_shift.glsl"
++#include "scene.glsl"
++#include "common.glsl"
++#include "lighting/material_brdf.glsl"
++
++layout(local_size_x=8, local_size_y=8) in;
++layout(binding=0, std140) uniform UboScene { SceneDesc scene; };
++layout(binding=1) uniform sampler2D diffuse;
++layout(binding=2) uniform usampler2D normals;
++layout(binding=3) uniform sampler2D depth;
++layout(binding=4) uniform sampler2D halfDiffSky;
++layout(binding=5) uniform sampler2D directLight;
++layout(binding=12, rgba16f) writeonly uniform image2D result;
++layout(binding=13) uniform sampler2D halfDepth;
++
++layout(binding=14,std430) buffer Rays { vec4 data[]; } audit;
++layout(binding=15,std430) readonly buffer Hbo { uint hashTable[]; };
++layout(binding=16,std430) readonly buffer Pbo { ProbesHeader probeHeader; Probe probe[]; };
++layout(binding=17,r32ui) readonly uniform uimage2D samplesRGB;
++#define SOFT_SHADOW
++#define LOCAL_LIGHTS
++#include "lighting/pt/pathtrace_common.glsl"
++#include "lighting/lightstree/lights_common.glsl"
++layout(binding=18) uniform sampler2D skyLUT;
++layout(binding=19,std430) readonly buffer BVH { PTreeNode node[]; } bvhData;
++layout(binding=20,std430) buffer Incident { vec4 data[]; } incident;
++layout(primitive_culling);
++
++// PT continuation starting at the first indirect bounce.
++vec3 randomizeRay(vec3 ray, float off, inout Random rngState) {
++#if !defined(SOFT_SHADOW)
++  return ray;
++#else
++  // https://www.shadertoy.com/view/3sfBWs
++  const vec2 blueNoiseInDisk[64] = vec2[64](
++      vec2(0.478712,0.875764),
++      vec2(-0.337956,-0.793959),
++      vec2(-0.955259,-0.028164),
++      vec2(0.864527,0.325689),
++      vec2(0.209342,-0.395657),
++      vec2(-0.106779,0.672585),
++      vec2(0.156213,0.235113),
++      vec2(-0.413644,-0.082856),
++      vec2(-0.415667,0.323909),
++      vec2(0.141896,-0.939980),
++      vec2(0.954932,-0.182516),
++      vec2(-0.766184,0.410799),
++      vec2(-0.434912,-0.458845),
++      vec2(0.415242,-0.078724),
++      vec2(0.728335,-0.491777),
++      vec2(-0.058086,-0.066401),
++      vec2(0.202990,0.686837),
++      vec2(-0.808362,-0.556402),
++      vec2(0.507386,-0.640839),
++      vec2(-0.723494,-0.229240),
++      vec2(0.489740,0.317826),
++      vec2(-0.622663,0.765301),
++      vec2(-0.010640,0.929347),
++      vec2(0.663146,0.647618),
++      vec2(-0.096674,-0.413835),
++      vec2(0.525945,-0.321063),
++      vec2(-0.122533,0.366019),
++      vec2(0.195235,-0.687983),
++      vec2(-0.563203,0.098748),
++      vec2(0.418563,0.561335),
++      vec2(-0.378595,0.800367),
++      vec2(0.826922,0.001024),
++      vec2(-0.085372,-0.766651),
++      vec2(-0.921920,0.183673),
++      vec2(-0.590008,-0.721799),
++      vec2(0.167751,-0.164393),
++      vec2(0.032961,-0.562530),
++      vec2(0.632900,-0.107059),
++      vec2(-0.464080,0.569669),
++      vec2(-0.173676,-0.958758),
++      vec2(-0.242648,-0.234303),
++      vec2(-0.275362,0.157163),
++      vec2(0.382295,-0.795131),
++      vec2(0.562955,0.115562),
++      vec2(0.190586,0.470121),
++      vec2(0.770764,-0.297576),
++      vec2(0.237281,0.931050),
++      vec2(-0.666642,-0.455871),
++      vec2(-0.905649,-0.298379),
++      vec2(0.339520,0.157829),
++      vec2(0.701438,-0.704100),
++      vec2(-0.062758,0.160346),
++      vec2(-0.220674,0.957141),
++      vec2(0.642692,0.432706),
++      vec2(-0.773390,-0.015272),
++      vec2(-0.671467,0.246880),
++      vec2(0.158051,0.062859),
++      vec2(0.806009,0.527232),
++      vec2(-0.057620,-0.247071),
++      vec2(0.333436,-0.516710),
++      vec2(-0.550658,-0.315773),
++      vec2(-0.652078,0.589846),
++      vec2(0.008818,0.530556),
++      vec2(-0.210004,0.519896)
++      );
++
++  // get a blue noise sample position
++  vec2 samplePos = blueNoiseInDisk[wangHash(rngState.state)%blueNoiseInDisk.length()];
++  samplePos *= off; //tan(angle);
++
++  vec3  r  = normalize(vec3(0,0,1) + vec3(samplePos,0));
++
++  vec3  uu = normalize( cross( ray, vec3(0.0,1.0,1.0) ) );
++  vec3  vv = normalize( cross( uu, ray ) );
++
++  return vec3( r.x*uu + r.y*vv + r.z*ray );
++#endif
++  }
++
++float sampleDirectLight(vec3 norm, vec3 rayOrigin, vec3 rayDirection, bool shadowed, float softAngle, inout Random rngState) {
++  vec3  shRay = randomizeRay(rayDirection, tan(0.5*M_PI/180.0), rngState);
++  float lamb  = max(dot(norm, rayDirection), 0);
++  if(!shadowed || lamb==0)
++    return lamb;
++
++  float shadow = rayQueryProceedShadow(rayOrigin, shRay, rngState);
++  // float shadow = shadowFactor(rayOrigin);
++  return (lamb * shadow);
++  }
++
++float samplePointLight(vec3 norm, vec3 rayOrigin, vec3 lightPos, float range, bool shadowed, float softAngle, inout Random rngState) {
++  const vec3    ldir         = lightPos - rayOrigin;
++  const float   dirLength    = length(ldir);
++  const vec3    rayDirection = ldir/dirLength;
++  const vec3    shRay        = randomizeRay(rayDirection, 0.0375, rngState);
++
++  const float   intensity    = lightIntensity(norm, dirLength, -shRay, range);
++  if(!shadowed || intensity<=0)
++    return 0;
++
++  float rayDistance = dirLength - range*0.0375; //NOTE: padding of ~3%, in case if light inside wall
++  if(rayDistance<=0)
++    return intensity;
++
++  float shadow = rayQueryProceedShadow(rayOrigin, shRay, rayDistance, rngState);
++  return (intensity * shadow);
++  }
++
++vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
++  float pdf  = 1.0;
++  float key  = randf(rngState);
++  uint  node = 0 | BVH_BoxNode;
++
++  while(true) {
++    const uint type = bvhGetNodeType(node);
++    if(type==BVH_LightNode) {
++      // light
++      break;
++      }
++    if(type!=BVH_BoxNode) {
++      // something else
++      return vec3(0);
++      }
++
++    const PTreeNode n      = bvhData.node[node & 0x0FFFFFFF];
++    const float     wLeft  = bvhLightsNodeWeight(rayOrigin, norm, n.centerL, n.weightL);
++    const float     wRight = bvhLightsNodeWeight(rayOrigin, norm, n.centerR, n.weightR);
++    const float     pLeft  = wLeft /(wLeft + wRight);
++    const float     pRight = wRight/(wLeft + wRight);
++    if(key < pLeft) {
++      pdf *= pLeft;
++      node = n.ptrL;
++      key = key/pLeft;
++      } else {
++      pdf *= pRight;
++      node = n.ptrR;
++      key = (key-pLeft)/pRight;
++      }
++    }
++
++  // light
++  PTreeNode n         = bvhData.node[node & 0x0FFFFFFF];
++  vec3      color     = n.centerR;
++  float     intensity = samplePointLight(norm, rayOrigin, n.centerL, n.weightR, true, 0, rngState);
++  if(pdf < 0.001)
++    return vec3(0); // numerically unstable + fireflys
++  return (intensity * color) / pdf;
++  }
++
++vec4 incidentPT(vec3 rayOrigin, vec3 rayDirection, Random rngState) {
++  // Bound work even for paths trapped between nearly lossless surfaces.
++  const int numBounces = 129;
++
++
++  vec3   thruput    = vec3(1);
++  vec3   color      = vec3(0);
++  bool   underWater = (scene.underWater!=0);
++  float  depth      = 0;
++
++  for(int bounce=1; bounce<numBounces; ++bounce) {
++    // Keep the first four indirect bounces. Estimate the tail by Russian
++    // roulette, compensating surviving paths independently of sun and exposure.
++    if(bounce>=5) {
++      const float survival = min(1.0, max(thruput.r, max(thruput.g, thruput.b)));
++      if(randf(rngState)>=survival)
++        break;
++      thruput /= survival;
++      }
++
++    HitResolve hit = rayQueryProceedPrimary(rayOrigin, rayDirection, (bounce==0 ? 0 : -1), rngState);
++    if(bounce==1)
++      depth = abs(hit.rayT);
++
++    if(hit.rayT<0) {
++      hit.rayT = abs(hit.rayT); // backfaces are fine for PT
++      hit.norm = -hit.norm;
++      }
++
++    if(hit.rayT==TMax) {
++      vec3 sky = textureSkyLUT(skyLUT, vec3(0,RPlanet+max(rayOrigin.y*0.01,0),0), rayDirection, scene.sunDir) * scene.GSunIntensity;
++      color += thruput*sky;
++      color += thruput*(vec3(0.3, 0.26, 1)*0.15); //HACK for the night sky
++      break;
++      }
++
++    if(underWater) {
++      thruput *= waterTransmittance(hit.rayT);
++      }
++
++    if(hit.water) {
++      const float ior  = (underWater ? IorAir : IorWater);
++      const vec3  refl = reflect(rayDirection, hit.norm);
++      const float f    = fresnel(refl,hit.norm,ior);
++      const bool  path = (f>randf(rngState));
++
++      rayOrigin    = (rayOrigin + rayDirection * hit.rayT);
++      rayDirection = path ? refl : refract(rayDirection, hit.norm, ior);
++      underWater   = path ? underWater : !underWater;
++      thruput    *= WaterAlbedo;
++      continue;
++      }
++
++    rayOrigin    = (rayOrigin + rayDirection * hit.rayT);
++    rayDirection = randCosWeightedHemisphereDirection(hit.norm, rngState);
++    vec3 albedo  = textureAlbedo(hit.diff.rgb);
++    if(bounce>0)
++      albedo = min(albedo, 0.95);
++    thruput     *= albedo;
++    //thruput    *= vec3(0.85); //snow
++    //thruput    *= vec3(0.04); // asphalt
++    //if(bounce>0)
++    //  thruput *= groundAlbedo;
++    //if(bounce>0)
++    //  thruput    *= textureAlbedo(hit.diff.rgb);
++
++    vec3  direct = vec3(0);
++    direct += sampleDirectLight(hit.norm, rayOrigin, scene.sunDir, true, 0.54*M_PI/180.0, rngState) * scene.sunColor;
++    //direct += sampleDirectLight(hit.norm, rayOrigin, normalize(vec3(-1,1,0)), false, 0.56*M_PI/180.0, rngState) * (vec3(0.3, 0.26, 1)*GMoonIntensity);
++#if defined(LOCAL_LIGHTS)
++    direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
++#endif
++
++    if(bounce>0)
++      color += thruput*direct*Fd_Lambert;
++
++    if(bounce==0)
++      ;//color += thruput*(hit.norm.y*0.25+0.75) * NightAmbient;
++    }
++
++  return vec4(color, depth);
++  }
++
++
++
++float firstHit(vec3 origin,vec3 dir) {
++  rayQueryEXT q;
++  rayQueryInitializeEXT(q,topLevelAS,gl_RayFlagsSkipAABBEXT|gl_RayFlagsCullBackFacingTrianglesEXT,
++                        0xffu,origin,0.,dir,45.);
++  rayQueryProceedAlphaTest(q);
++  if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) return -1.;
++  return rayQueryGetIntersectionTEXT(q,true);
++  }
++
++int auditIndex(ivec2 p,ivec2 sz) {
++  if(sz==ivec2(640,480)) return p.y*640+p.x;
++  if(sz!=ivec2(1920,1080)) return -1;
++  if(p.x<240 && p.y>=540) return (p.y-540)*240+p.x;
++  if(p.x>=1680 && p.y>=268 && p.y<540) return (540+p.y-268)*240+p.x-1680;
++  return -1;
++  }
++Probe mkZeroProbe() {
++  Probe px;
++  px.bits = UNUSED_BIT;
++  return px;
++  }
++
++Probe readProbe(const ivec3 gridPos, const vec3 wpos, out uint id, inout bool err) {
++  const uint h       = probeGridPosHash(gridPos) % hashTable.length();
++  const uint count   = min(probeHeader.count, uint(probe.length()));
++  uint       probeId = hashTable[h];
++
++  [[loop]]
++  for(uint i = 0u; i < count && probeId < count; ++i) {
++    const Probe p = probe[probeId];
++    if((p.bits & UNUSED_BIT) != 0u)
++      err = true;
++
++    if((p.bits & TRACED_BIT) == 0u) {
++      probeId = p.pNext;
++      continue;
++      }
++
++    if(!probeIsSame(p.pos, wpos, 0)) {
++      probeId = p.pNext;
++      continue;
++      }
++    id = probeId;
++    return p;
++    }
++
++  return mkZeroProbe();
++  }
++
++void sectors(int base,vec3 p,vec3 n,vec3 dirs[8]) {
++  vec4 sums[8];
++  for(int k=0;k<8;++k) sums[k]=vec4(0);
++  probeQuery q;
++  probeQueryInitialize(q,p+n*probeCageBias,probeGridLod(p,scene.camPos,scene.probeLodScale));
++  bool err=false;
++  while(probeQueryProceed(q)) {
++    vec3 node=probeQueryWorldPos(q);
++    vec3 d=node-p;
++    if(dot(d,n)<=0.) continue;
++    uint id=0;
++    Probe pr=readProbe(probeQueryGridPos(q),node,id,err);
++    if((pr.bits&TRACED_BIT)==0u) continue;
++    float w=max(.01,dot(normalize(d),n))/(dot(d,d)+.00001);
++    if((pr.bits&BAD_BIT)!=0u) w*=.00001;
++    [[loop]]
++    for(uint i=0u;i<256u;++i) {
++      vec3 v=probeRay(pr.pos,i);
++      float x=dot(n,v);
++      if(x<=0.) continue;
++      uint val=imageLoad(samplesRGB,gbufferCoord(id,i)).r;
++      if(val==0xffffffffu) continue;
++      float best=-2.;
++      int bin=0;
++      for(int k=0;k<8;++k) {
++        float a=dot(v,dirs[k]);
++        if(a>best) { best=a; bin=k; }
++        }
++      sums[bin]+=vec4(unpackRGB9E5(val),1.)*(w*x);
++      }
++    }
++  for(int k=0;k<8;++k) audit.data[base+16+k]=sums[k];
++  }
++
++vec4 traceLocal(vec3 origin,vec3 dir,ivec2 size,out vec4 info) {
++  const float steps[8]=float[](2,4,7,11,16,23,32,45);
++  info=vec4(1,0,0,0);
++  for(int j=0;j<8;++j) {
++    vec4 clip=scene.viewProject*vec4(origin+dir*steps[j],1);
++    vec2 uv=clip.xy/clip.w*.5+.5;
++    if(clip.w<=0 || clip.z<0 || clip.z>=clip.w || any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1)))) {
++      info.x=2.; break;
++      }
++    ivec2 p=ivec2(uv*vec2(size));
++    float raw=texelFetch(depth,p,0).r;
++    float z=linearDepth(raw,scene.clipInfo);
++    float gap=linearDepth(clip.z/clip.w,scene.clipInfo)-z;
++    if(gap<0.) continue;
++    vec4 h=scene.viewProjectInv*vec4((vec2(p)+.5)*2./vec2(size)-1.,raw,1);
++    vec3 offset=h.xyz/h.w-origin;
++    float along=dot(offset,dir);
++    info=vec4(3,steps[j],along,length(offset-dir*along));
++    if(gap>min(5.,1.+steps[j]*.22)) break;
++    info.x=4.;
++    if(dot(normalFetch(normals,p),-dir)<.15) break;
++    info.x=5.;
++    float halfZ=linearDepth(texelFetch(halfDepth,p/2,0).r,scene.clipInfo);
++    if(abs(halfZ-z)>2.) break;
++    info.x=6.;
++    vec3 albedo=textureAlbedo(texelFetch(diffuse,p,0).rgb);
++    vec3 direct=texelFetch(directLight,p,0).rgb*(probeStoreScale/max(scene.exposure,1e-6));
++    return vec4(direct+albedo*texelFetch(halfDiffSky,p/2,0).rgb,1);
++    }
++  return vec4(0);
++  }
++void main() {
++  ivec2 size=textureSize(depth,0);
++  bool shot=audit.data.length()>1;
++  ivec2 p=ivec2(gl_GlobalInvocationID.xy);
++  if(!shot) p=p*4+2;
++  if(any(greaterThanEqual(p,size))) return;
++  bool center=all(equal(p%4,ivec2(2)));
++  int base=shot ? auditIndex(p,size)*24 : -1;
++  if(!center && base<0) return;
++  float z=texelFetch(depth,p,0).r;
++  vec4 sum=vec4(0);
++  if(z<1. && linearDepth(z,scene.clipInfo)<1200.) {
++    vec4 w=scene.viewProjectInv*vec4((vec2(p)+.5)*2./vec2(size)-1.,z,1);
++    vec3 pos=w.xyz/w.w;
++    vec3 n=normalFetch(normals,p);
++    vec3 origin=pos+n*.5;
++    vec3 t=normalize(cross(abs(n.y)<.95 ? vec3(0,1,0) : vec3(1,0,0),n));
++    vec3 b=cross(n,t);
++    vec3 dirs[8];
++    for(int i=0;i<8;++i) {
++      float r2=(float(i)+.5)/8.;
++      float angle=float(i)*2.39996323;
++      vec3 dir=n*sqrt(1.-r2)+sqrt(r2)*(cos(angle)*t+sin(angle)*b);
++      dirs[i]=dir;
++      vec4 info;
++      vec4 light=traceLocal(origin,dir,size,info);
++      sum+=light;
++      if(base>=0) {
++        float rt=firstHit(origin,dir);
++        audit.data[base+i]=vec4(light.rgb/probeStoreScale,info.x);
++        audit.data[base+8+i]=vec4(rt,info.yzw);
++        for(int batch=0;batch<2;++batch) {
++          vec4 value=vec4(0);
++          for(int sampleId=0;sampleId<4;++sampleId) {
++            uint seed=uint(i*8+batch*4+sampleId);
++            value+=incidentPT(origin,dirs[i],srand(uvec2(p),seed));
++            }
++          incident.data[(base/24)*16+batch*8+i]=value*.25;
++          }
++        }
++      }
++    if(base>=0) sectors(base,pos,n,dirs);
++    } else if(base>=0) {
++      for(int i=0;i<24;++i) audit.data[base+i]=vec4(0);
++      }
++  if(center) imageStore(result,p/4,sum/8.);
++  }
