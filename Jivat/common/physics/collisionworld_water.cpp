@@ -2,6 +2,7 @@
 #include "terrainqueries.h"
 #include "frameprofile.h"
 #include "graphics/waterfallstream.h"
+#include "graphics/watermap.h"
 
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -60,13 +61,70 @@ void CollisionWorld::setWaterVelocityField(std::shared_ptr<const WaterVelocityFi
   waterField=std::move(field);
   }
 
-WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Vec3& posCm) const {
+void CollisionWorld::setRivers(std::shared_ptr<const WaterMap> map, std::shared_ptr<const LiveWater> live) {
+  rivers=std::move(map);
+  liveWater=std::move(live);
+  }
+
+void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<LiveWater::Body>& out) const {
+  if(!liveWater)
+    return;
+  constexpr float Least=.005f; // m3, less makes no wave worth a solver cell
+  const auto& bodies=impl->system.GetBodyInterfaceNoLock(); // between the steps
+  for(const auto* body : buoyancyWet) {
+    if(!body->aux || !body->aux->inWater)
+      continue;
+    const auto center=toCentimeters(bodies.GetCenterOfMassPosition(body->id));
+    if(std::max(std::abs(center.x-camera.x),std::abs(center.z-camera.z))>LiveWater::ReachCm)
+      continue;
+    liveWater->ask(center.x,center.z); // a sleeper too: it wakes in the water that is there
+    body->aux->waterHeld=LiveWater::held(body->aux->waterHeld,body->aux->waterVolume);
+    if(body->aux->waterHeld<Least)
+      continue;
+    const auto extent=toCentimeters(bodies.GetTransformedShape(body->id).GetWorldSpaceBounds().GetExtent());
+    const auto speed=bodies.GetLinearVelocity(body->id);
+    out.push_back(LiveWater::body(center,body->aux->waterY,std::sqrt(extent.x*extent.z),body->aux->waterHeld,{speed.GetX(),0.f,speed.GetZ()}));
+    }
+  for(auto* rig : ragdolls) {
+    float volume=0,level=0;
+    Tempest::Vec3 center,velocity;
+    for(auto& p : rig->buoyancyParts()) {
+      if(!p.inWater || p.volume<=0.f)
+        continue;
+      const float share=p.waterHeld=LiveWater::held(p.waterHeld,p.volume);
+      const JPH::BodyID id(p.body);
+      const auto speed=bodies.GetLinearVelocity(id);
+      volume+=share;
+      level+=p.waterY*share;
+      center+=toCentimeters(bodies.GetCenterOfMassPosition(id))*share;
+      velocity+=Tempest::Vec3(speed.GetX(),0.f,speed.GetZ())*share;
+      }
+    if(volume>=Least)
+      out.push_back(LiveWater::body(center/volume,level/volume,45.f,volume,velocity/volume));
+    }
+  }
+
+WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Vec3& posCm, float levelCm) const {
   auto flow=waterField ? waterField->sample(posCm) : WaterVelocityField::Sample{};
   if(streams) {
     const auto v=streams->velocity(posCm);
     flow.velocityMs+=v;
     if(v.quadLength()>0.f && flow.npcScale==0)
       flow.npcScale=1.f;
+    }
+  Tempest::Vec3 river;
+  const auto near=liveWater ? liveWater->at(posCm.x,posCm.z) : std::nullopt;
+  if(near && near->flows && near->covers(levelCm-near->calm))
+    river=near->speed;
+  else if(rivers && std::abs(rivers->height(posCm.x,posCm.z)-levelCm)<LiveWater::SheetCm) {
+    const auto current=rivers->current(posCm.x,posCm.z);
+    river={current.vx,0.f,current.vz};
+    }
+  // A waterfall's own flow takes over from the river that feeds it.
+  river*=std::max(0.f,1.f-flow.velocityMs.length()/1.5f);
+  if(river.quadLength()>1e-4f) {
+    flow.velocityMs+=river;
+    flow.npcScale=std::max(flow.npcScale,.65f);
     }
   return flow;
   }
@@ -75,6 +133,7 @@ void CollisionWorld::restoreRagdollBuoyancy(Ragdoll& rig) {
   for(auto& part:rig.buoyancyParts()) {
     part.initialized=false;
     part.inWater=false;
+    part.volume=0;
     part.sleepDisabled=false;
     part.restTime=0;
     const JPH::BodyID id(part.body);
@@ -182,9 +241,9 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   const auto& locksNoLock = impl->system.GetBodyLockInterfaceNoLock();
   const auto sample = [&](BuoyancyBody& target) {
     bool waveWake=false;
-    if(target.initialized && target.inWater && streams && !bodyNoLock.IsActive(target.id)) {
+    if(target.initialized && target.inWater && (streams || liveWater) && !bodyNoLock.IsActive(target.id)) {
       const auto pos=toCentimeters(bodyNoLock.GetCenterOfMassPosition(target.id));
-      waveWake=streams->velocity(pos).quadLength()>.0025f;
+      waveWake=(streams && streams->velocity(pos).quadLength()>.0025f) || (liveWater && liveWater->stirred(pos));
       }
     if(target.initialized && !waveWake && (!anyActive || !bodyNoLock.IsActive(target.id)))
       return;
@@ -229,6 +288,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       target.initialized=true;
       target.waterY=surface;
       target.inWater=wet;
+      target.volume=wet ? submerged : 0.f;
       if(!wet) {
         target.restTime=0;
         if(target.sleepDisabled) body.SetAllowSleeping(true);
@@ -238,6 +298,8 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       if(entering && body.IsActive() && impl->simulationStep>=target.nextSplashStep) {
         const float speed=body.GetLinearVelocity().Length();
         const float momentum=speed*(target.rig!=nullptr ? target.rig->mass() : 1.f/body.GetMotionProperties()->GetInverseMass());
+        if(liveWater && momentum>20.f && liveSplashes.size()<64)
+          liveSplashes.push_back({center.x,surface,center.z});
         if(speed>.2f && momentum>.02f) {
           PhysicsNoise noise;
           noise.position={center.x,surface,center.z};
@@ -363,7 +425,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     auto& aux = *body->aux;
     BuoyancyBody target {body->id,aux.buoyancyShape.GetPtr(),aux.buoyancyFraction,
       aux.waterInitialized,aux.inWater,aux.waterSleepDisabled,aux.waterPreserveSleep,
-      aux.waterRestTime,aux.waterY,aux.nextSplashStep,body,nullptr,0};
+      aux.waterRestTime,aux.waterY,aux.waterVolume,aux.nextSplashStep,body,nullptr,0};
     sample(target);
     if(aux.waterInitialized) {
       body->buoyancyInitPending = false;
@@ -412,7 +474,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
     for(size_t i=0; i<parts.size(); ++i) {
       auto& p = parts[i];
       BuoyancyBody target {JPH::BodyID(p.body),nullptr,p.fraction,p.initialized,p.inWater,
-        p.sleepDisabled,p.preserveSleep,p.restTime,p.waterY,p.nextSplashStep,nullptr,rig,uint32_t(bones[i])};
+        p.sleepDisabled,p.preserveSleep,p.restTime,p.waterY,p.volume,p.nextSplashStep,nullptr,rig,uint32_t(bones[i])};
       if(waterSurface) {
         sample(target);
         anyBuoyancyWet |= target.inWater;
@@ -463,12 +525,13 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
     float total=0,submerged=0;
     JPH::Vec3 buoyancyCenter=JPH::Vec3::sZero();
     submergedVolume(body,*shape,target.waterY*.01f,total,submerged,buoyancyCenter);
+    target.volume=submerged;
     if(total<=0.f || submerged<=0.f) continue;
     const float inverseMass=body.GetMotionProperties()->GetInverseMass();
     const float factor=target.fraction>0.f ? 1.f/target.fraction : 1000.f*total*inverseMass;
     JPH::Vec3 fluidVel=JPH::Vec3::sZero();
-    if(waterField || streams) {
-      const auto flow=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()));
+    if(waterField || streams || rivers || liveWater) {
+      const auto flow=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY);
       fluidVel=JPH::Vec3(flow.velocityMs.x,flow.velocityMs.y,flow.velocityMs.z);
       }
     // Dampen velocity relative to the local fluid current (exact identity when fluidVel == 0).
@@ -495,8 +558,8 @@ void CollisionWorld::finishBuoyancy(float seconds) {
       const float radius=shape->GetLocalBounds().GetExtent().Length();
       const float pointSpeed=body.GetLinearVelocity().Length()+radius*body.GetAngularVelocity().Length();
       float fluidSpeed=0.f;
-      if(waterField || streams)
-        fluidSpeed=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition())).velocityMs.length();
+      if(waterField || streams || rivers || liveWater)
+        fluidSpeed=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY).velocityMs.length();
       target.restTime=(pointSpeed<.01f && fluidSpeed<.15f) ? target.restTime+seconds : 0.f;
       // Let Jolt sleep the whole contact island together. Deactivating one
       // float by itself can freeze a support while its neighbour still moves,

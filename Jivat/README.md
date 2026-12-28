@@ -9,4 +9,4 @@ Jivat Engine runs [Gothic AI](../README.md) and standalone games built with the 
 
 ## Credits
 
-Jivat Engine is based on [OpenGothic](https://github.com/Try/OpenGothic) by Try and the OpenGothic contributors. See the [MIT license](LICENSE) and [third-party notices](lib/VENDORED.md).
+Jivat Engine is based on [OpenGothic](https://github.com/Try/OpenGothic) by Try and the OpenGothic contributors. See the [Jivat MIT license](LICENSE), [OpenGothic notice](THIRD_PARTY_NOTICES.md#opengothic) and [library licenses](lib/VENDORED.md).

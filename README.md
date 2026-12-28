@@ -43,6 +43,6 @@ Gothic AI is experimental. Features vary by build, hardware and configured servi
 
 ## License and credits
 
-Gothic AI is an independent fan project released under the [MIT License](LICENSE). Jivat Engine builds on [OpenGothic](https://github.com/Try/OpenGothic) by Try and its contributors. See the [original MIT license](Jivat/LICENSE) and [third-party licenses](Jivat/lib/VENDORED.md). Gothic II and its assets belong to their respective rights holders.
+Gothic AI is an independent fan project released under the [MIT License](LICENSE). Jivat Engine builds on [OpenGothic](https://github.com/Try/OpenGothic) by Try and its contributors. See the [original MIT license](Jivat/THIRD_PARTY_NOTICES.md#opengothic) and [third-party licenses](Jivat/lib/VENDORED.md). Gothic II and its assets belong to their respective rights holders.
 
 Please report security issues [privately](SECURITY.md).

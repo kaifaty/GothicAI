@@ -88,7 +88,31 @@ static bool hasLocalView(GameSession& session) {
   return !Resources::isHeadless() || GameHost::inst().sessionCamera(session)!=nullptr;
   }
 
-World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress, bool allowPair)
+namespace {
+struct WorldStreaming {
+  const char* flag=std::getenv("JIVAT_PHYSICS_STREAMING");
+  const char* cell=std::getenv("JIVAT_TERRAIN_QUERY_CELL");
+  NpcSimTiers::Mode tier=NpcSimTiers::mode();
+  bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
+
+  bool canPair() const {
+    return !Resources::isStandaloneMode() && !Resources::isHeadless() && !GameHost::inst().isBenchmarkMode() &&
+           ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
+           (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
+           WorldRegions::installedPassages().oreTrail;
+    }
+  };
+}
+
+std::future<std::shared_ptr<PreparedWorld>> World::prepare(std::string_view file,bool allowPair) {
+  if(file.empty() || Resources::isStandaloneMode() || Resources::isHeadless() || GameHost::inst().isBenchmarkMode())
+    return {};
+  const bool paired=allowPair && WorldRegions::find(file) && WorldStreaming{}.canPair();
+  return prepareWorld(file,paired);
+  }
+
+World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup,
+             std::function<void(int)> loadProgress, bool allowPair, std::shared_ptr<PreparedWorld> prepared)
   :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()),
    wsound(game,*this), objectStorage(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
@@ -106,19 +130,16 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     WorldData::Data world;
     asset::WorldMesh worldMesh;
     const auto* active=WorldRegions::find(wname);
-    const auto* flag=std::getenv("JIVAT_PHYSICS_STREAMING");
-    const auto* cell=std::getenv("JIVAT_TERRAIN_QUERY_CELL");
-    const auto tier=NpcSimTiers::mode();
-    const bool compatible=tier==NpcSimTiers::Mode::Auto || tier==NpcSimTiers::Mode::Physics;
-    const bool paired=allowPair && active && !Resources::isStandaloneMode() && !Resources::isHeadless() &&
-                      !GameHost::inst().isBenchmarkMode() && ChunkResidency::enabled() && worldCatalogueEnabled() && compatible &&
-                      (!flag || std::string_view(flag)=="1") && (!cell || !*cell) && collisionMeshEnabled() &&
-                      WorldRegions::installedPassages().oreTrail;
+    const WorldStreaming streaming;
+    const auto* flag=streaming.flag;
+    const auto* cell=streaming.cell;
+    const bool compatible=streaming.compatible;
+    const bool paired=allowPair && active && streaming.canPair();
     // Keep active and parked snapshots under the same name as regional-story.
     // Existing single-world saves retain their original directory-qualified path.
     if(paired && startup)
       wname=active->world;
-    loadWorld(world,worldMesh,wname,&chunks,paired);
+    loadWorld(world,worldMesh,wname,&chunks,paired,prepared.get());
     // Launchers and level changes can pass a lower-case filename. Bind packages
     // using the same canonical world as the imported placement keys.
     simulation=std::make_unique<WorldEntities::Simulation>(world.source.world);
@@ -148,7 +169,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       if(!layout)
         throw std::runtime_error("Cannot open the shared region index");
       adjacent=std::make_unique<ChunkTable>();
-      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift);
+      neighbourMesh=layout->openNeighbour(*active,*adjacent,shift,prepared.get());
       passages=WorldRegions::passages(chunks,*adjacent);
       }
     const bool probeSerial = LoadProbe::serial();
@@ -218,7 +239,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       Workers::setThreadName("Loading: water thread");
       const auto t = LoadProbe::now();
       try {
-        auto water = WaterMap::load(wname,chunks,worldMesh,currents.get(),GameHost::inst().ungroupedGround());
+        auto water = WaterMap::load(wname,chunks,worldMesh,GameHost::inst().ungroupedGround());
         probeWaterMs = LoadProbe::msSince(t);
         return water;
         }
@@ -274,9 +295,11 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto water=waterFut.get();
     if(LoadProbe::enabled())
       LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
+    const bool simulated=GameHost::inst().simulatesWater(wname);
+    const auto live=simulated && water!=nullptr ? std::make_shared<LiveWater>() : nullptr;
     if(wview)
-      wview->setWaterMap(water,GameHost::inst().simulatesWater(wname));
-    wdynamic->setWaterMap(std::move(water));
+      wview->setWaterMap(water,simulated,live);
+    wdynamic->setWaterMap(std::move(water),live);
     }
     auto streams = std::make_shared<WaterfallStream>();
     streams->load(Resources::worldOverrideDir(wname));
@@ -326,7 +349,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
       other=std::make_shared<WorldEntities::Catalogue>(WorldEntities::Catalogue::open(dir/"entities",readWorldChunkManifest(dir)));
       WorldData::Data rooms;
-      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms);
+      neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms,prepared.get());
       neighbourBsp.init(rooms);
       }
     wmatrix.reset(new WayMatrix(*this, *world.waynet));
@@ -419,7 +442,35 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
 
 WorldEntities::Mechanism* World::mechanism(const WorldEntities::SceneEntry& source) {
   if(source.placement.path.empty()) return nullptr;
-  return &components().mechanisms()[source.placement];
+  auto& state=components().mechanisms()[source.placement];
+  if(source.role==WorldEntities::Role::Level && state.signal) {
+    const auto& target=state.signal->destination;
+    if(!target.empty() && !(hasJoinedPass() && WorldRegions::find(target)) &&
+       Resources::worldContentDir({},target)!=Resources::worldContentDir({},wname)) {
+      const auto path=std::string_view(source.placement.path);
+      const bool other=hasJoinedPass() && path.substr(0,path.find('/'))!=components().activeWorld();
+      levelPortals.push_back({source.bounds,&state,other});
+      }
+    }
+  return &state;
+  }
+
+std::string_view World::nearbyPortal(const Tempest::Vec3& p,float radius) const {
+  float nearest=radius*radius;
+  std::string_view result;
+  for(const auto& portal:levelPortals) {
+    if(portal.neighbour!=storyInNeighbour || portal.mechanism->receiver.disabled)
+      continue;
+    const auto& b=portal.bounds;
+    const Tempest::Vec3 closest(std::clamp(p.x,b.min.x,b.max.x),std::clamp(p.y,b.min.y,b.max.y),
+                               std::clamp(p.z,b.min.z,b.max.z));
+    const auto distance=(p-closest).quadLength();
+    if(distance<=nearest) {
+      nearest=distance;
+      result=portal.mechanism->signal->destination;
+      }
+    }
+  return result;
   }
 
 void World::bindComponents(Serialize* saved) {
@@ -565,6 +616,9 @@ void World::updateLandscape(const Camera& camera) {
     // Feed hero + up to 15 nearby NPCs into RiverSystem for live 2.5D water wakes (platform-agnostic).
     std::array<RiverFlow::ActorInput, RiverFlow::MaxActors> riverActors;
     size_t riverActorCount = 0;
+    std::vector<LiveWater::Body> wetActors;
+    std::vector<WaterActor>      nowInWater;
+    const float sinceLast = float(tickCount()-waterActorsTime)*.001f;
     const auto camOrigin = camera.originLwc();
     const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
     auto pushRiverActor = [&](const Npc& npc) {
@@ -579,6 +633,18 @@ void World::updateLandscape(const Camera& camera) {
       dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
       dst.pos      = p;
       dst.radiusCm = 38.f;
+      // A swimmer moves the water around, a diver far below it does not.
+      const float share = npc.isDive() ? 0.f : npc.waterImmersion();
+      if(share<=0.f)
+        return;
+      Tempest::Vec3 speed;
+      for(const auto& was : waterActors)
+        if(was.id==dst.id && sinceLast>0.f)
+          speed = (p-was.pos)*(.01f/sinceLast);
+      if(speed.length()>8.f)
+        speed = {}; // a teleport
+      wetActors.push_back(LiveWater::body(p,npc.waterLevel(),dst.radiusCm,ActorVolume*share,speed,LiveWater::SwimDrag));
+      nowInWater.push_back({dst.id,p});
       };
     if(npcPlayer!=nullptr)
       pushRiverActor(*npcPlayer);
@@ -588,6 +654,11 @@ void World::updateLandscape(const Camera& camera) {
       pushRiverActor(npc);
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
+    if(sinceLast>0.f || nowInWater.empty()) {
+      waterActors     = std::move(nowInWater);
+      waterActorsTime = tickCount();
+      }
+    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors)); }
     }
   const bool hasFocus = npcPlayer || camera.isFree();
   if(!residency || !hasFocus) {

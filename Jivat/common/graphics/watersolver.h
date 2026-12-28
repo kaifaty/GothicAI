@@ -6,6 +6,7 @@
 #include <Tempest/StorageImage>
 #include <Tempest/Vec>
 
+#include "physics/livewater.h"
 #include "resourcetypes.h"
 
 #include <array>
@@ -26,6 +27,7 @@ class WaterMap;
 //   - another thread reads the WaterMap. A whole window goes to the GPU over several frames and shows once it is there
 //   - the surface is a grid of 4 m tiles in three densities. It takes the place of the world's own water sheets inside
 //     (shownX(),shownZ(),ShownCm), except for those with a water material of their own
+//   - bodies push the water and learn its level and velocity through LiveWater
 // It holds no memory and records no pass until something needs it and the map has water in the window.
 class WaterSolver final {
   public:
@@ -43,7 +45,7 @@ class WaterSolver final {
 
     struct Tuning {
       float manning = 0.045f; // bed roughness
-      float guide   = 0.3f;   // 1/s, pull of a river's velocity to the map's current
+      float haste   = 3.f;    // times steeper than it is a river runs; its own slope gives half the pace the owner chose
       float hold    = 1.f;    // 1/s, pull of standing water to the map's level
       float level   = 0.3f;   // 1/s, the same for a river that stands above it
       float feed    = 0.02f;  // 1/s, for one far below it (water_solver.comp)
@@ -68,6 +70,7 @@ class WaterSolver final {
 
     // The world's water, set once while the world loads.
     void setMap(std::shared_ptr<const WaterMap> water);
+    void setLive(std::shared_ptr<LiveWater> water) { live = std::move(water); }
 
     // Follows the camera, gathers the cells to fill and the steps of game time to take. Without a need or water in the
     // window it lets its memory go.
@@ -110,7 +113,7 @@ class WaterSolver final {
       int32_t  originX = 0, originZ = 0;
       int32_t  sizeX = 0, sizeZ = 0;
       uint32_t offset = 0;
-      float    drag = 0.f, guide = 0.f, hold = 0.f, level = 0.f, feed = 0.f;
+      float    drag = 0.f, haste = 1.f, hold = 0.f, level = 0.f, feed = 0.f;
       uint32_t stepId = 0;
       };
     static_assert(sizeof(Push) == 44);
@@ -136,10 +139,20 @@ class WaterSolver final {
     void take(Job&& done, uint64_t tickCount);
     void upload(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void step(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders);
+    void pushWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
+    void readLive (uint8_t fId);
+    void askLive  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
+    bool inWindow (LiveWater::Block b) const;
     void allocate();
     void release();
 
+    static constexpr size_t MaxPushed = 2u*LiveWater::MaxBodies*4u*4u; // blocks the bodies of two frames reach, each 4 m wide at most
+
     std::shared_ptr<const WaterMap> map;
+    std::shared_ptr<LiveWater>      live;
+    std::vector<LiveWater::Body>    pushed;              // the bodies the water has felt last
+    bool                            pushedKnown = false; // since the window was filled
+    bool                            liveDue     = false; // the water has changed since it was read last
     std::shared_ptr<const std::vector<float>> looks; // Cell::look by the map's material
     std::future<Job>                job;
     bool                            running = false; // has its memory
@@ -165,4 +178,11 @@ class WaterSolver final {
     uint32_t                        depthCur = 0, velocityCur = 0;
     Tempest::StorageBuffer          uploads[ResourceTypes::MaxFramesInFlight];
     size_t                          uploadSize[ResourceTypes::MaxFramesInFlight] = {};
+    struct LiveFrame {
+      Tempest::StorageBuffer        bodies, reach; // displaced water and the blocks it reaches
+      Tempest::StorageBuffer        asked, cells;
+      std::vector<LiveWater::Block> blocks;        // on their way back in cells
+      };
+    LiveFrame                       liveFrames[ResourceTypes::MaxFramesInFlight];
+    std::vector<LiveWater::Cells>   answer;
   };

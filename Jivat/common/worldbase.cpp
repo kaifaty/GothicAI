@@ -15,6 +15,7 @@
 #include <rapidjson/document.h>
 #include <algorithm>
 #include <fstream>
+#include <optional>
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -58,6 +59,51 @@ std::filesystem::path geometryOverride(const WorldCellManifest& manifest,const s
   }
 }
 
+// A single transition owns the decoded files. Resolve resource paths before
+// launching the worker. Layer scripts, engine settings and the content census
+// stay on the normal world loading path.
+struct PreparedWorld {
+  struct Region {
+    std::filesystem::path dir, edits, cache;
+    WorldData::Data data;
+    asset::WorldMesh mesh;
+    ChunkTable chunks;
+
+    explicit Region(std::string_view name)
+      :dir(Resources::worldBaseDir(name)),edits(Resources::worldOverrideDir(name)),
+       cache(cookedWorldDir(name,dir,{})) {}
+
+    void read(bool paired) {
+      const auto manifest=readWorldChunkManifest(dir);
+      data=WorldData::read(dir,edits);
+      const auto geometry=geometryOverride(manifest,edits,paired);
+      mesh=startWorldChunks(dir,geometry,manifest,chunks,true,geometry.empty() ? cache : std::filesystem::path{},paired);
+      }
+
+    bool matches(const std::filesystem::path& base,const std::filesystem::path& overrides,
+                 const WorldChunkSource& source) const {
+      return dir==base && edits==overrides && data.source.world==source.world &&
+             data.source.size==source.size && data.source.crc32==source.crc32;
+      }
+    };
+  Region home;
+  std::optional<Region> other;
+
+  PreparedWorld(std::string_view name,bool paired):home(name) {
+    if(paired)
+      other.emplace(WorldRegions::neighbour(*WorldRegions::find(name)).world);
+    }
+  };
+
+std::future<std::shared_ptr<PreparedWorld>> prepareWorld(std::string_view name,bool paired) {
+  auto files=std::make_shared<PreparedWorld>(name,paired);
+  return std::async(std::launch::async,[files] {
+    files->home.read(files->other.has_value());
+    if(files->other) files->other->read(true);
+    return files;
+    });
+  }
+
 std::span<const WorldRegions::Region> WorldRegions::all() {
   return regions;
   }
@@ -69,6 +115,17 @@ const WorldRegions::Region* WorldRegions::find(std::string_view world) {
     if(std::equal(world.begin(),world.end(),r.world.begin(),r.world.end(),
                   [](char c,char expected) { return GothicText::asciiUpper(c)==expected; }))
       return &r;
+  return nullptr;
+  }
+
+const WorldRegions::Portal* WorldRegions::portal(std::string_view from,std::string_view to) const {
+  const auto same=[](std::string_view file,std::string_view expected) {
+    file.remove_prefix(file.find_last_of("/\\")+1);
+    return std::ranges::equal(file,expected,{},GothicText::asciiUpper,GothicText::asciiUpper);
+    };
+  for(const auto& p:portals)
+    if(same(from,p.from) && same(to,p.to))
+      return &p;
   return nullptr;
   }
 
@@ -96,6 +153,22 @@ WorldRegions::WorldRegions(std::string_view defaults,std::string_view connection
   if(!links.IsObject() || !links.HasMember("southWorld") || !links["southWorld"].IsString() ||
      !links.HasMember("routes") || !links["routes"].IsArray())
     throw std::runtime_error("Invalid regional boundary");
+  // Older pass overrides contain only the road geometry and boundary.
+  rapidjson::Document stock;
+  if(!links.HasMember("portals"))
+    stock.Parse(connections.data(),connections.size());
+  const auto& policy=links.HasMember("portals") ? links : stock;
+  if(policy.IsObject() && policy.HasMember("portals")) {
+    if(!policy["portals"].IsArray()) throw std::runtime_error("Invalid regional portal list");
+    for(const auto& row:policy["portals"].GetArray()) {
+      for(const auto key:{"from","to","entry"})
+        if(!row.IsObject() || !row.HasMember(key) || !row[key].IsString() || !row[key].GetStringLength())
+          throw std::runtime_error("Invalid regional portal endpoint");
+      if(portal(row["from"].GetString(),row["to"].GetString()))
+        throw std::runtime_error("Duplicate regional portal");
+      portals.push_back({row["from"].GetString(),row["to"].GetString(),row["entry"].GetString()});
+      }
+    }
   const auto coordinate=[](const rapidjson::Value& row,const char* key) {
     if(!row.HasMember(key) || !row[key].IsInt())
       throw std::runtime_error("Invalid regional boundary coordinate");
@@ -233,12 +306,19 @@ const WorldRegions::Region& WorldRegions::neighbour(const Region& active) {
   return active.world==regions[0].world ? regions[1] : regions[0];
   }
 
-asset::WorldMesh WorldRegions::openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const {
+asset::WorldMesh WorldRegions::openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift,PreparedWorld* prepared) const {
   const auto& other=neighbour(active);
   const auto dir=Resources::worldBaseDir(other.world);
   const auto manifest=readWorldChunkManifest(dir);
-  const auto overrides=geometryOverride(manifest,Resources::worldOverrideDir(other.world),true);
-  auto mesh=startWorldChunks(dir,overrides,manifest,table,true,cookedWorldDir(other.world,dir,overrides),true);
+  const auto edits=Resources::worldOverrideDir(other.world);
+  asset::WorldMesh mesh;
+  if(prepared && prepared->other && prepared->other->matches(dir,edits,manifest.source)) {
+    table=std::move(prepared->other->chunks);
+    mesh=std::move(prepared->other->mesh);
+    } else {
+    const auto overrides=geometryOverride(manifest,edits,true);
+    mesh=startWorldChunks(dir,overrides,manifest,table,true,cookedWorldDir(other.world,dir,overrides),true);
+    }
   for(size_t i=0;i<table.entries.size();++i) {
     const auto id=table.entries[i].id;
     const Tempest::Vec3 center((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
@@ -352,15 +432,16 @@ void connectPassages(asset::WayNet& net,const WorldRegions::Region& active,bool 
 std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourObjects(
     const Region& active,WorldData::Data& local,Passages passages,
     const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
-    WorldData::Data* rooms) const {
+    WorldData::Data* rooms,PreparedWorld* prepared) const {
   using namespace WorldEntities;
   const auto& other=neighbour(active);
   const auto shift=other.origin-active.origin;
   const auto dir=Resources::worldBaseDir(other.world);
   const auto edits=Resources::worldOverrideDir(other.world);
-  auto data=WorldData::read(dir,edits);
   const auto meshes=Resources::meshReplacementFiles();
   const auto manifest=readWorldChunkManifest(dir);
+  auto data=prepared && prepared->other && prepared->other->matches(dir,edits,manifest.source) ?
+            std::move(prepared->other->data) : WorldData::read(dir,edits);
   applyWorldLayers(data,manifest.source,dir,edits,&meshes);
 
   if(rooms) {
@@ -483,7 +564,7 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
                             const std::filesystem::path& overrideDir,
                             const std::vector<std::pair<std::string,uintmax_t>>& baseArchives,
                             const std::map<std::string,std::filesystem::path>* ownMeshes,
-                            ChunkTable* chunks, bool catalogue, bool paired) {
+                            ChunkTable* chunks, bool catalogue, bool paired, PreparedWorld* prepared) {
   WorldBaseResult result;
   const auto started = std::chrono::steady_clock::now();
   try {
@@ -524,7 +605,9 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
     if(LoadProbe::enabled())
       LoadProbe::mark("world_index");
     auto probeT = LoadProbe::now();
-    auto data = WorldData::read(dir,overrideDir);
+    const bool reuse=prepared && chunks && catalogue && paired==prepared->other.has_value() &&
+                     prepared->home.matches(dir,overrideDir,manifest.source);
+    auto data = reuse ? std::move(prepared->home.data) : WorldData::read(dir,overrideDir);
     data.physicsStreaming=manifest.physicsStreaming;
     if(LoadProbe::enabled())
       LoadProbe::mark("world_data_read",LoadProbe::msSince(probeT),
@@ -540,10 +623,17 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
       LoadProbe::mark("voblayer",LoadProbe::msSince(probeT));
     ChunkTable chunkTable;
     probeT = LoadProbe::now();
-    const auto chunkOverrideDir=geometryOverride(manifest,overrideDir,paired);
-    const auto cookedDir=catalogue ? cookedWorldDir(name,dir,chunkOverrideDir) : std::filesystem::path{};
-    auto mesh = chunks==nullptr ? readWorldChunks(dir,chunkOverrideDir) :
-                                  startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue,cookedDir);
+    asset::WorldMesh mesh;
+    if(reuse) {
+      mesh=std::move(prepared->home.mesh);
+      chunkTable=std::move(prepared->home.chunks);
+      Log::i("[portal] reused world data and landscape for ",manifest.source.world);
+      } else {
+      const auto chunkOverrideDir=geometryOverride(manifest,overrideDir,paired);
+      const auto cookedDir=catalogue ? cookedWorldDir(name,dir,chunkOverrideDir) : std::filesystem::path{};
+      mesh = chunks==nullptr ? readWorldChunks(dir,chunkOverrideDir) :
+                               startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue,cookedDir);
+      }
     if(chunkTable.source)
       chunkTable.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
                                                       Settings::getI("INTERNAL","clusterLod")!=0);
@@ -728,7 +818,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
 
 } // namespace
 
-void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired) {
+void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks, bool paired, PreparedWorld* prepared) {
   const bool catalogue = chunks!=nullptr;
   if(Resources::isStandaloneMode()) {
     std::filesystem::path standaloneDir;
@@ -755,7 +845,7 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
   // The catalogue start serves both streaming and non-streaming (-benchmark, JIVAT_STREAMING=0) loads
   // without stitching a whole WorldMesh (docs/landscape-plan.md, Д3, tasks 8–9).
   const auto result = tryWorldData(world,worldMesh,name,dir,Resources::worldOverrideDir(name),Resources::baseArchiveFiles(),
-                                   &ownMeshes,chunks,catalogue,paired);
+                                   &ownMeshes,chunks,catalogue,paired,prepared);
   if(result.replaced) {
     if(Resources::contentCensus())
       Resources::contentCensus()->replaced(name,(Resources::worldContentDir("base",name)/"world.json").generic_string());

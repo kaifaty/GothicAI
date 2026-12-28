@@ -2,6 +2,8 @@
 
 ## How it works now
 
+[jharkendar-portal](jharkendar-portal.bench) enters the stock change-level volume behind the temple gate. Run in a window with the paired pass and stock story. Copy the resulting `session-jharkendar.sav` to an isolated slot and start [jharkendar-portal-return](jharkendar-portal-return.bench) with that slot in a new process. Verify both journal entries and a repeat visit. These scenarios bypass the puzzle.
+
 [teleport-streaming](teleport-streaming.bench) exercises a NEWWORLD portal, player AI transfer and seaport rune. `teleport gate physics` and `teleport gate view` hold independent readiness checks. Use `failure` for a failed read or `open` to release. Put the gate first when restoring an in-flight save. `teleport check away` and `teleport check here [waypoint]` assert body, spatial visibility and health. See [stage 8](../../reports/engine/2026-12-18-physics-streaming/stage-8.md) for the save cycle.
 
 Bench families are extracted into `common/testbench_<family>.cpp`, with shared state types and helpers in `testbench_internal.h`.

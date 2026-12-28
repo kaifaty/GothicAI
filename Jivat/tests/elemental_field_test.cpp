@@ -502,7 +502,7 @@ void testDryFrozenCellsCastNoRays() {
   DynamicWorld dyn(nullptr, makeWaterBasinMesh());
   WaterMap::Cell basin;
   basin.add(makeWaterBasinMesh());
-  dyn.setWaterMap(WaterMap::build({&basin, 1u}, nullptr));
+  dyn.setWaterMap(WaterMap::build({&basin, 1u}));
   auto& world = dyn.collision();
   const auto tick = [&](DynamicWorld& w, ElementalField& f) { w.tickElemental(f, dt, shore, true); };
   const auto rays = [&](ElementalField& f) {

@@ -330,10 +330,8 @@ def by_npc(records: list) -> dict[int, list]:
     return out
 
 
-def critical_hours(journal: dict, people: set[int], days: int, unused: set | None = None) -> dict:
-    """Seconds in critical by person, day and need, from need_threshold; the needs not in use (`unused`: (npc, need
-    index)) are not counted."""
-    unused = unused or set()
+def critical_seconds(journal: dict, people: set[int], days: int) -> dict[int, list[list[float]]]:
+    """Integrate need_threshold intervals by NPC index, elapsed day and need index."""
     needs = journal["needs"]
     start = journal["start"]
     zone = {i: [0] * len(needs) for i in people}
@@ -363,6 +361,14 @@ def critical_hours(journal: dict, people: set[int], days: int, unused: set | Non
         for k in range(len(needs)):
             if zone[i][k] == CRITICAL:
                 spend(i, k, since[i][k], end)
+    return out
+
+
+def critical_hours(journal: dict, people: set[int], days: int, unused: set | None = None) -> dict:
+    """Summarize person-days, excluding unused (NPC index, need index) pairs."""
+    unused = unused or set()
+    needs = journal["needs"]
+    out = critical_seconds(journal, people, days)
     per_need = {}
     for k, need in enumerate(needs):
         using = [i for i in people if (i, k) not in unused]
@@ -371,6 +377,7 @@ def critical_hours(journal: dict, people: set[int], days: int, unused: set | Non
         per_need[need] = {
             "median_h": round(statistics.median(values), 3) if values else 0.0,
             "p90_h": round(values[int(len(values) * 0.9)] if values else 0.0, 3),
+            "p95_h": round(values[math.ceil(0.95 * len(values)) - 1] if values else 0.0, 3),
             "max_h": round(values[-1] if values else 0.0, 3),
             "person_days_over_4h": sum(1 for v in values if v > 4),
             "person_days": len(values),
@@ -824,6 +831,7 @@ def main() -> int:
     people = rules.decider
     work = args.work or Path(tempfile.mkdtemp(prefix="society-day-report-"))
     work = work.resolve()
+    work.mkdir(parents=True, exist_ok=True)
 
     def variant(name: str, change) -> Path:
         """The config with one change, its relative paths made absolute."""
@@ -844,7 +852,17 @@ def main() -> int:
 
     print("runs in", work, file=sys.stderr)
     horizon = max(1, args.days)
-    routine1, routineN = run("routine-1", "routine", 1), run(f"routine-{horizon}", "routine", horizon)
+    # Routine has no decision policy. Only its schedule/marks serve as a reference.
+    routine_config = config_path
+    if config.get("social", {}).get("strict_economy"):
+        def schedule_only(c):
+            c["social"].update(strict_economy=False, households=False, private_hiring=False,
+                               supply_orders=False, food_reserve=False, economic_memory=False,
+                               market_exchange=True, harvest_contracts=True)
+
+        routine_config = variant("routine", schedule_only)
+    routine1 = run("routine-1", "routine", 1, routine_config)
+    routineN = run(f"routine-{horizon}", "routine", horizon, routine_config)
     teacher1, teacherN = run("teacher-1", "teacher", 1), run(f"teacher-{horizon}", "teacher", horizon)
     randomN = run(f"random-{horizon}", "random", horizon)
     tN_key = f"teacher-{horizon}"
@@ -855,6 +873,7 @@ def main() -> int:
         "world": args.world.name,
         "world_hash": teacher1["journal"]["world_hash"],
         "config_hash": teacher1["journal"]["config_hash"],
+        "routine_config_hash": routine1["journal"]["config_hash"],
         "seed": args.seed,
         "thresholds": THRESHOLDS,
         "people": {

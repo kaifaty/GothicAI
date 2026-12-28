@@ -121,6 +121,12 @@ Check `gothic-material-texture-test --projected-height` for material
 selection, `gothic-cluster-lod-test` for handoff, `gothic-grass-test` for
 ground cover and `gothic-skin-normal-test` for skinned normals.
 
+For a projected rock with a grass strip, visibility resolve checks the
+repeated mesh V against both outer limits before evaluating edge noise.
+The limits include the shader's minimum transition width even on a hard
+edge. Only pixels inside the resulting noisy band need both grass planes.
+Ordinary biplanar rock still uses its two planes outside the band.
+
 #### Active planes in visibility resolve
 
 Resolve builds a three-bit mask from positive weights **after** the fade.
@@ -134,8 +140,12 @@ scan with `FindILsb` and a mask loop. The single-plane branch exits before
 the three vector multiplies and adds for color, ORM and normal. With all
 maps present, one, two and three active axes still require 3, 6 and 9
 gradient samples respectively. The mask adds integer work. Driver
-optimization and divergence determine the net cost. The earlier timings
-below predate this change. See #2857 for the joint measurement.
+optimization and divergence determine the net cost. Projected rock and grass fringe
+share the original position and both gradients. With this change the
+[8K pilot](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#shared-projection-gradients-2857)
+met the +0.20 ms surface limit on all three views. The slide added
+0.164 ms and reached 8.653 ms for full GPU p95. Keep projected relief
+opt-in while the road contact line remains visible.
 
 #### Rock projection cost
 

@@ -5,6 +5,8 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <map>
 #include <span>
 #include <string>
@@ -17,6 +19,9 @@
 #include "worldchunkmanifest.h"
 
 struct ChunkTable;
+struct PreparedWorld;
+
+std::future<std::shared_ptr<PreparedWorld>> prepareWorld(std::string_view name,bool paired);
 
 // The shared Gothic II frame is in centimetres. Files, save positions and
 // simulation stay in their regional frames. Directions need no translation.
@@ -40,6 +45,10 @@ class WorldRegions final {
       std::vector<std::string> variants;
       bool requestedRoutine = false;
       };
+    struct Portal {
+      std::string from,to,entry;
+      };
+    const Portal* portal(std::string_view from,std::string_view to) const;
     struct Route {
       std::string start,end,prefix,northEntry,southEntry,northTrigger,southTrigger;
       float centerX = 0, halfWidth = 0, halfDepth = 0;
@@ -67,17 +76,19 @@ class WorldRegions final {
     std::vector<std::shared_ptr<WorldEntities::SceneEntry>> neighbourObjects(
         const Region& active,WorldData::Data& local,Passages passages,
         const WorldEntities::Catalogue& catalogue,WorldEntities::Mechanisms& mechanisms,
-        WorldData::Data* rooms=nullptr) const;
+        WorldData::Data* rooms=nullptr,PreparedWorld* prepared=nullptr) const;
     static Passages passages(const ChunkTable& active,const ChunkTable& neighbour);
     // All source grid tiles overlapping the shared half-open 64 m cell.
     // These are ownership addresses, not bounds on individual triangles.
     std::span<const Source> sources(ChunkId global) const;
     const Source* sourceAt(const Region& region, const Tempest::Vec3& global) const;
-    asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift) const;
+    asset::WorldMesh openNeighbour(const Region& active,ChunkTable& table,Tempest::Vec3& shift,
+                                   PreparedWorld* prepared=nullptr) const;
 
   private:
     const Region* south = nullptr;
     float boundaryZ = 0, margin = 0;
+    std::vector<Portal> portals;
     std::vector<Route> routes;
     std::vector<NpcIdentity> identities;
     std::map<std::pair<int32_t,int32_t>,std::vector<Source>> grid;
@@ -92,7 +103,7 @@ struct WorldBaseResult {
   };
 
 void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name,
-               ChunkTable* chunks = nullptr, bool paired = false);
+               ChunkTable* chunks = nullptr, bool paired = false, PreparedWorld* prepared = nullptr);
 std::shared_ptr<const WorldData::AttachmentGroup> loadAttachments(std::string_view name);
 
 // Select a complete world against the selected base identity, without opening its ZEN.
@@ -104,4 +115,4 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
                             const std::filesystem::path& overrideDir,
                             const std::vector<std::pair<std::string,uintmax_t>>& baseArchives,
                             const std::map<std::string,std::filesystem::path>* ownMeshes = nullptr,
-                            ChunkTable* chunks = nullptr, bool catalogue = false, bool paired = false);
+                            ChunkTable* chunks = nullptr, bool catalogue = false, bool paired = false, PreparedWorld* prepared = nullptr);

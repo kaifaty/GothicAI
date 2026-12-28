@@ -228,7 +228,8 @@ bool MoveAlgo::checkLastBounce() const {
 
 float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   const auto epoch=npc.world().physic()->streamedGeometryEpoch();
-  if(cacheW.streamedEpoch!=epoch || std::fabs(cacheW.x-pos.x)>eps || std::fabs(cacheW.y-pos.y)>eps || std::fabs(cacheW.z-pos.z)>eps) {
+  const auto live=npc.world().physic()->waterRevision(pos);
+  if(cacheW.streamedEpoch!=epoch || cacheW.liveRevision!=live || std::fabs(cacheW.x-pos.x)>eps || std::fabs(cacheW.y-pos.y)>eps || std::fabs(cacheW.z-pos.z)>eps) {
     const float stp = stepHeight();
     if(movePrefetch!=nullptr && movePrefetch->hasWater &&
        movePrefetch->epoch==npc.world().physic()->geometryEpoch() &&
@@ -241,9 +242,11 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
     cacheW.y = pos.y;
     cacheW.z = pos.z;
     cacheW.streamedEpoch=epoch;
+    cacheW.liveRevision=live;
     }
   if(!std::isfinite(cacheW.wdepth))
     return cacheW.wdepth;
+  npc.world().physic()->askWater(pos);
   // Feet on the bottom use the stable shoreline. A passing crest must
   // not toggle the jump key between climbing and diving.
   if(flags!=Swim && flags!=Dive)
@@ -253,8 +256,21 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   const float wave=physics->waveHeight(surface);
   // Downward flow depresses a swimmer's buoyant equilibrium, without
   // changing the waterline or triggering a dive.
-  const float push=flags==Swim ? std::clamp(-physics->waterVelocityAt(surface).velocityMs.y*2.f,0.f,18.f) : 0.f;
+  const float push=flags==Swim ? std::clamp(-physics->waterVelocityAt(surface,surface.y).velocityMs.y*2.f,0.f,18.f) : 0.f;
   return cacheW.wdepth+wave-push;
+  }
+
+float MoveAlgo::immersion() const {
+  if(flags==Swim || flags==Dive)
+    return 1.f;
+  if(flags!=InWater)
+    return 0.f;
+  const auto pos = npc.position();
+  return std::clamp((waterRay(pos)-pos.y)/std::max(1.f,waterDepthChest()),0.f,1.f);
+  }
+
+float MoveAlgo::waterLevel() const {
+  return waterRay(npc.position());
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {

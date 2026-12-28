@@ -57,7 +57,7 @@ WaterSolver::~WaterSolver() {
 
 void WaterSolver::setMap(std::shared_ptr<const WaterMap> water) {
   if(job.valid())
-    job.get(); // reads the old map
+    (void)job.get(); // Discard the result for the old map.
   release();
   dry = false;
   map = std::move(water);
@@ -87,6 +87,12 @@ void WaterSolver::allocate() {
   bounds     = device.ssbo(std::vector<int32_t>(size_t(GridSize / 8) * size_t(GridSize / 8) * 4u, 2)); // HasLevel: every group is cleared once
   wet        = device.ssbo(nullptr, size_t(GridSize / 8) * size_t(GridSize / 8) * sizeof(uint32_t));
   groups     = device.ssbo(Uninitialized, (4u + size_t(GridSize / 8) * size_t(GridSize / 8)) * sizeof(uint32_t));
+  for(auto& f : liveFrames) {
+    f.bodies = device.ssbo(BufferHeap::Upload,   Uninitialized, 2u * LiveWater::MaxBodies * sizeof(LiveWater::Body));
+    f.reach  = device.ssbo(BufferHeap::Upload,   Uninitialized, MaxPushed * sizeof(LiveWater::Block));
+    f.asked  = device.ssbo(BufferHeap::Upload,   Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Block));
+    f.cells  = device.ssbo(BufferHeap::Readback, Uninitialized, LiveWater::MaxBlocks * sizeof(LiveWater::Cells));
+    }
   listed     = false;
   stepId     = 16; // more than water_surface.glsl waits, so that zero is long ago
   running    = true;
@@ -101,6 +107,14 @@ void WaterSolver::release() {
   steps    = 0;
   fills.clear();
   cells.clear();
+  pushed.clear();
+  pushedKnown = false;
+  for(auto& f : liveFrames) {
+    for(auto* b : {&f.bodies, &f.reach, &f.asked, &f.cells})
+      if(!b->isEmpty())
+        Resources::recycle(std::move(*b));
+    f.blocks.clear();
+    }
   for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &lookImg,
                  &surfaceImg, &flowImg})
     if(!i->isEmpty())
@@ -161,6 +175,7 @@ void WaterSolver::take(Job&& done, uint64_t tickCount) {
   if(!running)
     allocate();
   whole    = false;
+  pushedKnown = false;
   pending  = 0;
   lastTick = tickCount;
   }
@@ -246,7 +261,7 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   push.originX = x0;
   push.originZ = z0;
   push.drag    = tuning.manning * tuning.manning;
-  push.guide   = 1.f - std::exp(-tuning.guide * StepSec);
+  push.haste   = tuning.haste;
   push.hold    = 1.f - std::exp(-tuning.hold * StepSec);
   push.level   = 1.f - std::exp(-tuning.level * StepSec);
   push.feed    = 1.f - std::exp(-tuning.feed * StepSec);
@@ -275,9 +290,94 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
   depthCur ^= 1u;
   }
 
+bool WaterSolver::inWindow(LiveWater::Block b) const {
+  constexpr int32_t cells = LiveWater::BlockCells;
+  return b.x * cells >= x0 && b.z * cells >= z0 && (b.x + 1) * cells <= x0 + GridSize && (b.z + 1) * cells <= z0 + GridSize;
+  }
+
+void WaterSolver::pushWater(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId) {
+  std::vector<LiveWater::Body> bodies(live->displaced().begin(), live->displaced().end());
+  for(auto& b : bodies)
+    b.height *= share(std::max(std::abs(b.x * 100.f - focus.x), std::abs(b.z * 100.f - focus.z)));
+  if(!pushedKnown) { // who already stands in the water makes no wave
+    pushed      = bodies;
+    pushedKnown = true;
+    }
+  const bool drags = std::any_of(bodies.begin(), bodies.end(), [](const LiveWater::Body& b) { return b.drag > 0.f; });
+  if(!drags && bodies == pushed)
+    return; // at rest
+  std::vector<LiveWater::Block> reach;
+  constexpr float block = LiveWater::BlockCm * 0.01f;
+  for(const auto* list : {&bodies, &pushed})
+    for(const auto& b : *list)
+      for(int32_t z = int32_t(std::floor((b.z - b.radius) / block)); float(z) * block < b.z + b.radius + 0.25f; ++z)
+        for(int32_t x = int32_t(std::floor((b.x - b.radius) / block)); float(x) * block < b.x + b.radius + 0.25f; ++x)
+          if(const LiveWater::Block at{x, z}; b.height > 0.f && inWindow(at) && std::find(reach.begin(), reach.end(), at) == reach.end())
+            reach.push_back(at);
+  if(!reach.empty()) {
+    auto& f = liveFrames[fId];
+    const uint32_t now = uint32_t(bodies.size());
+    f.reach.update(reach.data(), 0, reach.size() * sizeof(reach[0]));
+    if(!bodies.empty())
+      f.bodies.update(bodies.data(), 0, bodies.size() * sizeof(bodies[0]));
+    if(!pushed.empty())
+      f.bodies.update(pushed.data(), size_t(now) * sizeof(bodies[0]), pushed.size() * sizeof(pushed[0]));
+    const struct { uint32_t bodies, before; float seconds; } push = {now, uint32_t(pushed.size()), float(steps) * StepSec};
+    cmd.setDebugMarker("WaterSolver-bodies");
+    cmd.setBinding(0, velocityImg[velocityCur], Sampler::nearest());
+    cmd.setBinding(1, velocityImg[velocityCur ^ 1u]);
+    cmd.setBinding(2, f.reach);
+    cmd.setBinding(3, f.bodies);
+    cmd.setBinding(4, depthImg[depthCur]);
+    cmd.setBinding(5, bedImg,  Sampler::nearest());
+    cmd.setBinding(6, restImg, Sampler::nearest());
+    cmd.setPushData(push);
+    cmd.setPipeline(shaders.waterBodies);
+    cmd.dispatch(reach.size());
+    if(drags) { // else the velocity is what it was
+      cmd.setBinding(0, velocityImg[velocityCur ^ 1u], Sampler::nearest());
+      cmd.setBinding(1, velocityImg[velocityCur]);
+      cmd.setBinding(2, f.reach);
+      cmd.setPushData(push);
+      cmd.setPipeline(shaders.waterBodiesCopy);
+      cmd.dispatch(reach.size());
+      }
+    }
+  pushed = std::move(bodies);
+  }
+
+// The frame that asked with this fId is over.
+void WaterSolver::readLive(uint8_t fId) {
+  auto& f = liveFrames[fId];
+  if(live == nullptr || f.blocks.empty())
+    return;
+  answer.resize(f.blocks.size());
+  Resources::device().readBytes(f.cells, answer.data(), answer.size() * sizeof(answer[0]));
+  live->answer(f.blocks, answer);
+  }
+
+void WaterSolver::askLive(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId) {
+  auto& f = liveFrames[fId];
+  for(const auto& b : live->wanted())
+    if(inWindow(b) && f.blocks.size() < LiveWater::MaxBlocks)
+      f.blocks.push_back(b);
+  if(f.blocks.empty())
+    return;
+  f.asked.update(f.blocks.data(), 0, f.blocks.size() * sizeof(f.blocks[0]));
+  cmd.setDebugMarker("WaterSolver-live");
+  cmd.setBinding(0, surfaceImg, Sampler::nearest());
+  cmd.setBinding(1, flowImg,    Sampler::nearest());
+  cmd.setBinding(2, bedImg,     Sampler::nearest());
+  cmd.setBinding(3, f.asked);
+  cmd.setBinding(4, f.cells);
+  cmd.setPipeline(shaders.waterLive);
+  cmd.dispatch(f.blocks.size());
+  }
+
 void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId, const StorageBuffer& scene) {
   if(!running)
     return;
+  readLive(fId);
   cmd.setFramebuffer({});
   cmd.setDebugMarker("WaterSolver");
   if(!fills.empty()) {
@@ -301,6 +401,9 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
     listed   = true;
     listStep = stepId;
     }
+  const bool stepped = steps > 0;
+  if(stepped && live != nullptr)
+    pushWater(cmd, shaders, fId);
   for(; steps > 0; --steps)
     step(cmd, shaders);
 
@@ -327,6 +430,11 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterSurfacePrepare);
   cmd.dispatchIndirect(groups, 0);
+
+  // Once for a step, in a frame without one where there is such.
+  if(live != nullptr && liveDue)
+    askLive(cmd, shaders, fId);
+  liveDue = stepped;
 
   cmd.setDebugMarker("WaterSurface-tiles");
   cmd.setBinding(0, scene);

@@ -938,7 +938,7 @@ void WaterfallStream::drift(size_t begin,size_t end,const DynamicWorld* physics,
       while(travel>0.f) {
         const float delta=std::min(travel,1.f/15.f);
         if(!h.plume || !h.transported || refresh) {
-          h.v=physics->waterVelocityAt(h.p).velocityMs;
+          h.v=physics->waterVelocityAt(h.p,h.p.y).velocityMs;
           }
         h.p.x+=h.v.x*(100.f*delta);
         h.p.z+=h.v.z*(100.f*delta);

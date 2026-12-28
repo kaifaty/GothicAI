@@ -136,21 +136,30 @@ float fringeNoise(vec2 x) {
              mix(fringeHash(c + ivec2(0,1)), fringeHash(c + ivec2(1,1)), f.x), f.y);
   }
 
-void projectionFringe(inout Projection p) {
-  if(!p.on || (bucket[bucketId].flags & BK_FRINGE)==0u)
-    return;
+float projectionFringeDistance() {
+  if((bucket[bucketId].flags & BK_FRINGE)==0u)
+    return 2.0;
   // a strip repeats down its v: each repeat has its own edges
   const float u = shInp.uv.y;
   const float v = (u>=-FringeOverTop && u<=1.0 + FringeOverFoot) ? clamp(u, 0.0, 1.0) : fract(u);
+  vec2 top = vec2(bucket[bucketId].fringeTop0,    bucket[bucketId].fringeTop1);
+  vec2 bot = vec2(bucket[bucketId].fringeBottom0, bucket[bucketId].fringeBottom1);
+  // Wander only narrows the bands. Include the minimum blend span even for a hard edge.
+  const float minSpan = 1e-4;
+  if(v>top.y+minSpan && 1.0-v>bot.y+minSpan)
+    return 2.0;
   const vec2  x = shInp.pos.xz/FringeWanderCm;
   const float n = 0.8*fringeNoise(x) + 0.2*fringeNoise(x*4.0 + 17.0);
   const float m = 1.0 - FringeWander*(0.5 + 0.5*n);
-  const vec2  top = vec2(bucket[bucketId].fringeTop0,    bucket[bucketId].fringeTop1)*m;
-  const vec2  bot = vec2(bucket[bucketId].fringeBottom0, bucket[bucketId].fringeBottom1)*m;
+  top *= m;
+  bot *= m;
   // across the tufts 0..1 from the solid band, below 0 in it
-  const float tTop = top.y>0.0 ? (v - top.x)/max(top.y - top.x, 1e-4)       : 2.0;
-  const float tBot = bot.y>0.0 ? (1.0 - v - bot.x)/max(bot.y - bot.x, 1e-4) : 2.0;
-  const float t    = min(tTop, tBot);
+  const float tTop = top.y>0.0 ? (v - top.x)/max(top.y - top.x, minSpan)       : 2.0;
+  const float tBot = bot.y>0.0 ? (1.0 - v - bot.x)/max(bot.y - bot.x, minSpan) : 2.0;
+  return min(tTop, tBot);
+  }
+
+void projectionFringe(inout Projection p, float t) {
   if(t>=1.0)
     return;
   p.fTex = bucket[bucketId].fringeTex;
@@ -206,7 +215,8 @@ void projectionPlanes(out Projection p) {
   const float frame = dot(n, cross(dpdx,dpdy))<0.0 ? -1.0 : 1.0;
   projectionPlane(p.uv0, p.dx0, p.dy0, p.t0, p.b0, major,  select, n, pos, dpdx, dpdy, k, frame);
   projectionPlane(p.uv1, p.dx1, p.dy1, p.t1, p.b1, median, select, n, pos, dpdx, dpdy, k, frame);
-  projectionFringe(p);
+  if(p.on)
+    projectionFringe(p, projectionFringeDistance());
 #endif
   }
 

@@ -231,3 +231,15 @@ def test_viability_recovery():
     days[31]["critical_person_sec"] = 0
     days[31]["food_made"] -= 1
     assert sweep.score(days, 1, 31)["failed"] == "production"
+
+
+def test_critical_percentile_across_midnight():
+    def crossing(t, reason):
+        return (t, 0, rpt.NEED_THRESHOLD, reason, 0, 0, 0, 0)
+
+    journal = dict(start=0, needs=["food"], records=[
+        crossing(1, rpt.DOWN), crossing(rpt.DAY-3600, rpt.DOWN), crossing(rpt.DAY+7200, 1),
+    ])
+    stats = rpt.critical_hours(journal, set(range(11)), 2, unused={(10, 0)})["food"]
+    assert stats["person_days"] == 20
+    assert (stats["median_h"], stats["p95_h"], stats["max_h"]) == (0, 1, 2)

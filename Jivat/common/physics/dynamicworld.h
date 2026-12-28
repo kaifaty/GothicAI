@@ -3,6 +3,7 @@
 #include "dynamicworldtypes.h"
 #include "game/meleeimpact.h"
 #include "physics/physicsnoise.h"
+#include "physics/livewater.h"
 #include "physics/watervelocityfield.h"
 #include "physics/charactervirtualdiagnostics.h"
 #include "physics/navmesh.h"
@@ -197,9 +198,16 @@ class DynamicWorld final {
     float          waveHeight(Tempest::Vec3 pos) const;
     bool           waveSurface(Tempest::Vec3 pos,float& level) const;
     // The world's water, for every height query of this scene. Set while the world loads, before the first query.
-    void           setWaterMap(std::shared_ptr<const WaterMap> map);
+    // With live its rivers carry bodies, and near the camera the solver moves the level.
+    void           setWaterMap(std::shared_ptr<const WaterMap> map, std::shared_ptr<LiveWater> live=nullptr);
+    // The solver's water around the point is needed from the next frames on. Any thread.
+    void           askWater(const Tempest::Vec3& pos) const;
+    // Changes when the level there may, 0 where only the map knows it.
+    uint32_t       waterRevision(const Tempest::Vec3& pos) const;
+    // Once a frame between two ticks.
+    void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
-    WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm) const;
+    WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const;
     void           setItemWakeEnabled(bool enabled);
     void           setItemDeepestContactEnabled(bool enabled);
     void           setRagdollBirthGuardEnabled(bool enabled);
@@ -564,6 +572,7 @@ class DynamicWorld final {
     struct ElementalState;
     std::unique_ptr<MovableVobs>       movableVobs;
     std::shared_ptr<const WaterMap>    waterMap;
+    std::shared_ptr<LiveWater>         liveWater;
     std::unique_ptr<Stream>            stream;
     std::unique_ptr<ElementalState>    elemental;
     std::unique_ptr<ItemHulls>         itemHulls;

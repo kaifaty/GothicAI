@@ -28,32 +28,6 @@ def route(points, waypoints):
     return distance, tangent, offset, s[i]
 
 
-def current(points):
-    d, t, offset, station = route(points, MAIN)
-    f, branch, pull, _ = route(points, FORK)
-    weight = np.clip((d-f+.65)/1.8,0,1)[...,None]
-    flow = (t*3.1+offset*1.35)*(1-weight)+(branch*2.7+pull*1.35)*weight
-    speed = np.linalg.norm(flow,axis=-1)
-    fade = np.clip((4.25-np.minimum(d,f))/2,0,1)*np.clip(station/5,0,1)
-    # The measured Greg inlet accelerates from rest to 2.4 m/s in the last
-    # two metres. Hand off to it before the falling velocity takes over.
-    fade *= np.clip((-points[...,1]-130.8)/2.2,0,1)
-    return flow*(fade/np.maximum(speed/4.5,1))[...,None]
-
-
-def field(out):
-    x,z = np.meshgrid(np.linspace(375,480,128),np.linspace(-264,-124,128))
-    v = np.zeros((128,2,128,3))
-    v[:,0,:,::2] = current(np.stack((x,z),axis=-1))
-    v[:,1] = v[:,0]
-    out.mkdir(exist_ok=True,parents=True)
-    np.rint(v*32767/5).astype("<i2").tofile(out/"bengar.wvf")
-    volume = dict(min_cm=[37500,2120,-26400],max_cm=[48000,3020,-12400],
-                  dims=[128,2,128],max_speed_m_s=5,air_drag=0,npc_scale=.65,
-                  surface_current=True,data="bengar.wvf")
-    (out/"bengar.json").write_text(json.dumps(dict(format=1,volumes=[volume])))
-
-
 def terrain(source, out):
     """Edit a staged copy of the channel chunks; retain vertex IDs and lighting."""
     import struct
@@ -129,7 +103,6 @@ if __name__ == "__main__":
     cli.add_argument("out",type=Path)
     cli.add_argument("--chunks",type=Path)
     args = cli.parse_args()
-    field(args.out/"water-fields.d")
     if args.chunks:
         terrain(args.chunks,args.out/"chunks")
         # These stock plants were rooted in the original shallow bed.

@@ -22,7 +22,6 @@ struct WorldMesh;
 }
 
 struct ChunkTable;
-class  WaterVelocityField;
 
 // The water of a whole world: one immutable record of height and flow for rendering, physics and headless runs
 // (reports/engine/2026-12-26-fluid-simulation-research/README.md, stage 1).
@@ -123,9 +122,9 @@ class WaterMap final {
     // The world load: the derived cache, else every cell of the loaded table. Call before the table's triangle
     // lists are released. Throws when a cell cannot be read.
     static std::shared_ptr<const WaterMap> load(std::string_view world, const ChunkTable& chunks,
-                                                const asset::WorldMesh& landscape, const WaterVelocityField* currents,
+                                                const asset::WorldMesh& landscape,
                                                 std::span<const std::string_view> ungroupedGround);
-    static std::shared_ptr<const WaterMap> build(std::span<const Cell> cells, const WaterVelocityField* currents);
+    static std::shared_ptr<const WaterMap> build(std::span<const Cell> cells);
 
     // null on a miss; a damaged or foreign file is a miss with one log line.
     static std::shared_ptr<const WaterMap> read(const Cache& cache);
@@ -186,7 +185,7 @@ class WaterMap final {
     static_assert(sizeof(ShoreBlock) == TileCells * 8u && sizeof(FlowBlock) == TileCells * 8u);
 
     void bakeShore(std::span<const Cell> cells);
-    void bakeFlow (std::span<const Cell> cells, const WaterVelocityField* currents);
+    void bakeFlow (std::span<const Cell> cells);
     void bakeBed  (std::span<const Cell> cells);
     void finish();
     static const Tile* find(const std::vector<Tile>& tiles, int32_t x, int32_t z);
