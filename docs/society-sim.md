@@ -1688,3 +1688,27 @@ Completed batches alone cost 31,844 / 3,580 labor hours plus 2,526 / 304 travel 
 Each signed worker reached harvest in time. Two extra trips were rejected and one harvested job was cancelled by the shop. Divide actual pay by time from hire choice to settlement, rejection or cancellation including travel, waiting and interruptions. There is no trip charge. This excludes foregone trading income. A meal followed every payment eventually, seven / eight within a day, allowing the same purchase to follow two payments. On seed 41 worker 27 signed at 4,072, collected seven at 9,844 and next bought a meal for seven at 144,020. The wallet already held 44 at signing. Resident 4 still suffered 2,231 hours versus 437 before contract credit, without signing. The day 118 exclusion persisted.
 
 **For #2963.** Reject notices as a poverty intervention. Seed 101 gained 6,257 hours, 103 lost 207 and four were unchanged. Twenty residents worsened. Twenty-one delivered or sold fewer lots (802 fewer combined), despite higher aggregate trade. These differences cannot identify the displaced counterparties. Target real unmet delivery demand and verify a willing solvent buyer before redirecting independent sellers. No new hiring rule ships.
+
+### Separate retail discounts from crop bids (#3035)
+
+**Prediction and test.** If the wholesale cap transmits the discount to growers, protecting their bid should restore receipts but may exhaust the shop. Repeat [#2961](#seller-prices-2961) on b780d0bec with #2950 personal progress only, six annual assigned worlds. For split pricing use the identical shelf trigger. Only in strict goodsPrice compute both rounded retail prices for the proceeds cap using the undiscounted stock multiplier (the goods branch). This also restores the bid used in tax reserves. Keep actual sale prices, levy, escrow, agreements, capacity and arrival cash checks unchanged. No clearing occurred.
+
+Both social contract runs passed. At 22/24 portions, base meal / bid are 6 / 6, one lot fits and a second is refused. After 12 hours without sales the meal / pack / bid become 5 / 6 / 4 under shelf and 5 / 6 / 6 under split. A pack sold for six incurs one coin levy. Its contribution after buying the lot goes from +1 to −1 before freight. There is no reimbursement.
+
+| Annual assigned totals | Base | Shelf | Split | Direct |
+|---|---:|---:|---:|---:|
+| Mean meal / crop payment | 6.21 / 6.24 | 5.45 / 4.98 | 6.16 / 6.21 | 6.19 / 6.25 |
+| Goods and peer receipts per work hour | 1.645 | 1.478 | 1.729 | 1.645 |
+| Shop margin / per delivered cargo lot | 55,242 / 1.94 | 52,008 / 1.70 | 54,028 / 1.81 | 56,267 / 1.92 |
+| Margin by shop index 6 / 7 | 28,522 / 26,720 | 25,155 / 26,853 | 24,886 / 29,142 | 28,634 / 27,633 |
+| Sales rejected for cash / shop-days closing empty of cash | 110 / 274 | 84 / 323 | 236 / 423 | 110 / 252 |
+| Meals paid / critical rationless menus with a meal offer | 27,616 / 678 | 27,862 / 960 | 29,176 / 362 | 28,338 / 527 |
+| Personal / shelf portions lost | 10,143 / 4,151 | 9,048 / 3,952 | 12,200 / 3,077 | 10,270 / 4,174 |
+| Seven-day poor person-days / critical hours | 6,041 / 40,436 | 8,932 / 50,153 | 4,112 / 18,017 | 5,393 / 33,199 |
+| Residents with worse hunger than base | — | 119 | 54 | 64 |
+
+Use #2961 margin including tools and wages, divided by cargo deliveries as a throughput measure. The weakest annual split margin was +1,851. Personal losses include other sources and cannot be assigned uniquely to purchases. Menu denominators were 77,373 / 88,931 / 35,686 / 67,313. Different purchases changed stock and hence later discounts.
+
+**Seed 73.** In all four runs the first unavailable sales were at seconds 4,594 for resident 28 and 46,275 for 13. First free cargo losses followed at 172,800 and 86,400 respectively. In base and split, 28 first failed to buy at shop 6 at 178,835 with 16 coins. For 13 this happened at 899,542 with 21 coins versus 1,578,905 with 12. All were unavailable, not cash failures. At 26,348,541 both shops were hostile to 13 despite seven coins in split. Critical hours for 28 / 13 went from 0.25 / 0.08 to 90.42 / 161.92 in split, below shelf's 1,551.50 / 999.75.
+
+**Decision.** Protecting the bid restored aggregate income. It also more than doubled cash rejections relative to base and increased personal waste. Keep this as a research candidate outside #3038 until shop liquidity and individual regressions are addressed. No new price policy ships.
