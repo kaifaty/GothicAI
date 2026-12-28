@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "physics/watervelocityfield.h"
 #include "resources.h"
 #include "watermap.h"
 
@@ -216,8 +215,7 @@ bool rasterizeFlowField(const std::vector<Tri>& waterTris,
                         const std::vector<ObstacleTri>& obstacleTris,
                         float originX, float originZ,
                         std::vector<uint8_t>& outRgba8,
-                        std::vector<float>& outWaterY,
-                        const WaterVelocityField* currents) {
+                        std::vector<float>& outWaterY) {
   constexpr size_t N = size_t(FlowGridSize) * size_t(FlowGridSize);
   outRgba8.assign(N * 4u, 0u);
   outWaterY.assign(N, EmptyWaterY);
@@ -287,16 +285,6 @@ bool rasterizeFlowField(const std::vector<Tri>& waterTris,
   std::vector<float> curVx(N, 0.f);
   std::vector<float> curVz(N, 0.f);
   for(size_t i = 0; i < N; ++i) {
-    if(currents && waterMask[i] && !oceanMask[i]) {
-      const auto v=currents->surfaceCurrent({originX+(float(i%FlowGridSize)+.5f)*FlowCellSizeCm,
-                                             outWaterY[i],
-                                             originZ+(float(i/FlowGridSize)+.5f)*FlowCellSizeCm});
-      if(v.x*v.x+v.z*v.z>1e-4f) {
-        srcVx[i]=v.x;
-        srcVz[i]=v.z;
-        srcWeight[i]=1.f;
-        }
-      }
     if(srcWeight[i] > 0.f && oceanMask[i] == 0u) {
       srcVx[i] /= srcWeight[i];
       srcVz[i] /= srcWeight[i];

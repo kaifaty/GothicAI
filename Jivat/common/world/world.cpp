@@ -239,7 +239,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
       Workers::setThreadName("Loading: water thread");
       const auto t = LoadProbe::now();
       try {
-        auto water = WaterMap::load(wname,chunks,worldMesh,currents.get(),GameHost::inst().ungroupedGround());
+        auto water = WaterMap::load(wname,chunks,worldMesh,GameHost::inst().ungroupedGround());
         probeWaterMs = LoadProbe::msSince(t);
         return water;
         }
@@ -295,9 +295,11 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     auto water=waterFut.get();
     if(LoadProbe::enabled())
       LoadProbe::mark("water_map",probeWaterMs,"wait_ms="+std::to_string(LoadProbe::msSince(waited)));
+    const bool simulated=GameHost::inst().simulatesWater(wname);
+    const auto live=simulated && water!=nullptr ? std::make_shared<LiveWater>() : nullptr;
     if(wview)
-      wview->setWaterMap(water,GameHost::inst().simulatesWater(wname));
-    wdynamic->setWaterMap(std::move(water));
+      wview->setWaterMap(water,simulated,live);
+    wdynamic->setWaterMap(std::move(water),live);
     }
     auto streams = std::make_shared<WaterfallStream>();
     streams->load(Resources::worldOverrideDir(wname));
@@ -614,6 +616,9 @@ void World::updateLandscape(const Camera& camera) {
     // Feed hero + up to 15 nearby NPCs into RiverSystem for live 2.5D water wakes (platform-agnostic).
     std::array<RiverFlow::ActorInput, RiverFlow::MaxActors> riverActors;
     size_t riverActorCount = 0;
+    std::vector<LiveWater::Body> wetActors;
+    std::vector<WaterActor>      nowInWater;
+    const float sinceLast = float(tickCount()-waterActorsTime)*.001f;
     const auto camOrigin = camera.originLwc();
     const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
     auto pushRiverActor = [&](const Npc& npc) {
@@ -628,6 +633,18 @@ void World::updateLandscape(const Camera& camera) {
       dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
       dst.pos      = p;
       dst.radiusCm = 38.f;
+      // A swimmer moves the water around, a diver far below it does not.
+      const float share = npc.isDive() ? 0.f : npc.waterImmersion();
+      if(share<=0.f)
+        return;
+      Tempest::Vec3 speed;
+      for(const auto& was : waterActors)
+        if(was.id==dst.id && sinceLast>0.f)
+          speed = (p-was.pos)*(.01f/sinceLast);
+      if(speed.length()>8.f)
+        speed = {}; // a teleport
+      wetActors.push_back(LiveWater::body(p,npc.waterLevel(),dst.radiusCm,ActorVolume*share,speed,LiveWater::SwimDrag));
+      nowInWater.push_back({dst.id,p});
       };
     if(npcPlayer!=nullptr)
       pushRiverActor(*npcPlayer);
@@ -637,6 +654,11 @@ void World::updateLandscape(const Camera& camera) {
       pushRiverActor(npc);
       });
     wview->setRiverActors(riverActors.data(), riverActorCount);
+    if(sinceLast>0.f || nowInWater.empty()) {
+      waterActors     = std::move(nowInWater);
+      waterActorsTime = tickCount();
+      }
+    { FrameProfile::Scope timing(FrameProfile::Zone::Water); wdynamic->advanceWater(camOrigin,tickCount(),std::move(wetActors)); }
     }
   const bool hasFocus = npcPlayer || camera.isFree();
   if(!residency || !hasFocus) {

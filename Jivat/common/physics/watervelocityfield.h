@@ -37,7 +37,6 @@ class WaterVelocityField final {
       float                strength   = 1.f;
       float                npcScale   = 0.75f;
       float                airDrag    = 0.85f;
-      bool                 surfaceCurrent = false;
       std::vector<int16_t> samples; // [nz][ny][nx][3], quantized to [-32767..+32767]
 
       bool contains(const Tempest::Vec3& p) const {
@@ -102,16 +101,6 @@ class WaterVelocityField final {
 
     bool empty() const { return volumes.empty(); }
     size_t size() const { return volumes.size(); }
-
-    // Only authored channel currents drive the river map. Impact volumes
-    // are already represented by the local plunge solver.
-    Tempest::Vec3 surfaceCurrent(const Tempest::Vec3& posCm) const {
-      Tempest::Vec3 result = {};
-      for(const auto& v:volumes)
-        if(v.surfaceCurrent)
-          result+=v.sampleVelocity(posCm);
-      return result;
-      }
 
     Sample sample(const Tempest::Vec3& posCm) const {
       Sample out;
@@ -217,12 +206,9 @@ class WaterVelocityField final {
           if(badRel)
             continue;
 
-          if(item.HasMember("surface_current")) {
-            if(!item["surface_current"].IsBool()) {
-              Tempest::Log::e("water-fields: invalid surface_current in ",path.string());
-              continue;
-              }
-            vol.surfaceCurrent=item["surface_current"].GetBool();
+          if(item.HasMember("surface_current") && item["surface_current"].IsTrue()) {
+            Tempest::Log::e("water-fields: skipped a river current in ",path.string(),", the water solver finds it itself");
+            continue;
             }
           vol.maxSpeedMs = num("max_speed_m_s", 0.f, 0.01f, 100.f);
           vol.strength   = num("strength",      1.f, 0.f,    10.f);

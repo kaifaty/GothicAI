@@ -5,7 +5,6 @@
 #include "graphics/waterfalls.h"
 #include "physics/collisioncache.h"
 #include "physics/staticcollision.h"
-#include "physics/watervelocityfield.h"
 #include "resources.h"
 #include "sha256.h"
 #include "utils/workers.h"
@@ -137,7 +136,7 @@ fs::path cachePath(const WaterMap::Cache& cache) {
   return cache.root / "derived" / cache.base / (cache.world + ".water");
   }
 
-WaterMap::Cache gameCache(std::string_view world, bool currents, std::span<const std::string_view> ungroupedGround) {
+WaterMap::Cache gameCache(std::string_view world, std::span<const std::string_view> ungroupedGround) {
   WaterMap::Cache out;
   if(Resources::isStandaloneMode())
     return out;
@@ -147,13 +146,13 @@ WaterMap::Cache gameCache(std::string_view world, bool currents, std::span<const
   catch(const std::exception&) {
     return out; // an unavailable cache only costs a rebuild
     }
-  // The content fingerprint covers the chunks and the authored currents of the content directories.
+  // The content fingerprint covers the chunks of the content directories.
   const auto inputs = Resources::wayHeightInputs(world);
   out.base    = inputs.baseFingerprint;
   out.world   = fs::path(world).stem().string();
   out.content = inputs.contentFingerprint;
   if(!out.content.empty()) {
-    out.content += "\n" + StaticCollision::clothRules() + (currents ? "\ncurrents" : "\nno currents");
+    out.content += "\n" + StaticCollision::clothRules();
     for(auto name : ungroupedGround)
       out.content += "\n" + std::string(name);
     }
@@ -277,11 +276,11 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
   }
 
 std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const ChunkTable& chunks,
-                                               const asset::WorldMesh& landscape, const WaterVelocityField* currents,
+                                               const asset::WorldMesh& landscape,
                                                std::span<const std::string_view> ungroupedGround) {
   using Clock = std::chrono::steady_clock;
   const auto started = Clock::now();
-  const auto cache   = gameCache(world, currents != nullptr, ungroupedGround);
+  const auto cache   = gameCache(world, ungroupedGround);
   std::shared_ptr<const WaterMap> map = read(cache);
   if(map == nullptr) {
     std::vector<Cell> cells;
@@ -310,7 +309,7 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
       cells.resize(1);
       cells[0].add(landscape, nullptr, ungroupedGround);
       }
-    map = build(cells, currents);
+    map = build(cells);
     map->save(cache);
     }
   const auto& s  = map->stats();
@@ -326,7 +325,7 @@ std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const Chu
   return map;
   }
 
-std::shared_ptr<const WaterMap> WaterMap::build(std::span<const Cell> cells, const WaterVelocityField* currents) {
+std::shared_ptr<const WaterMap> WaterMap::build(std::span<const Cell> cells) {
   auto map = std::make_shared<WaterMap>();
   std::map<std::pair<std::array<char,64>, float>, uint32_t> looks;
   for(const auto& cell : cells) {
@@ -340,7 +339,7 @@ std::shared_ptr<const WaterMap> WaterMap::build(std::span<const Cell> cells, con
       }
     }
   map->bakeShore(cells);
-  map->bakeFlow(cells, currents);
+  map->bakeFlow(cells);
   map->bakeBed(cells);
   map->finish();
   return map;
@@ -390,7 +389,7 @@ void WaterMap::bakeShore(std::span<const Cell> cells) {
       shoreTiles.push_back({key.second, key.first, store.add(block)});
   }
 
-void WaterMap::bakeFlow(std::span<const Cell> cells, const WaterVelocityField* currents) {
+void WaterMap::bakeFlow(std::span<const Cell> cells) {
   using namespace RiverFlow;
   struct Window {
     std::vector<Tri>         water;
@@ -423,7 +422,7 @@ void WaterMap::bakeFlow(std::span<const Cell> cells, const WaterVelocityField* c
     std::vector<uint8_t> rgba;
     std::vector<float>   heights;
     if(!rasterizeFlowField(jobs[n].second->water, jobs[n].second->obstacles, float(tx) * FlowTileCm - margin,
-                           float(tz) * FlowTileCm - margin, rgba, heights, currents))
+                           float(tz) * FlowTileCm - margin, rgba, heights))
       return;
     auto block = std::make_unique<FlowBlock>();
     bool any   = false;

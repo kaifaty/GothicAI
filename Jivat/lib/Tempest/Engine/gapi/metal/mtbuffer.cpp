@@ -141,6 +141,12 @@ void MtDevice::submitUpload(MTL::CommandBuffer& cmd, size_t bytes) {
   }
 
 void MtBuffer::read(void *data, size_t off, size_t size) {
+  // As on Vulkan the caller waits for the GPU work that writes a host-visible buffer. A copy would wait for all of the queue.
+  if(impl->storageMode()==MTL::StorageModeShared) {
+    std::memcpy(data,reinterpret_cast<const uint8_t*>(impl->contents())+off,size);
+    return;
+    }
+
   auto pool = NsPtr<NS::AutoreleasePool>::init();
 
   MTL::ResourceOptions opt   = MTL::ResourceStorageModeShared | MTL::ResourceCPUCacheModeDefaultCache |

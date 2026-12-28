@@ -223,11 +223,12 @@ class WorldView {
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
     // The world's water: set once while the world loads, before the first frame.
-    void setWaterMap(std::shared_ptr<const WaterMap> map, bool simulated) {
+    void setWaterMap(std::shared_ptr<const WaterMap> map, bool simulated, std::shared_ptr<LiveWater> live) {
       flowing=simulated;
       shore.setMap(map);
       riverSys.setMap(map);
       solver.setMap(map);
+      solver.setLive(std::move(live));
       water=std::move(map);
       }
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).

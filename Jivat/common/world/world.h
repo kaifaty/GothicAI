@@ -633,6 +633,13 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::unique_ptr<WorldEntities::StaticObjects> staticParts;
     std::unique_ptr<DynamicWorld>         wdynamic;
     std::unique_ptr<WorldView>            wview;
+    static constexpr float                ActorVolume = 0.08f; // m3 of a character under water
+    struct WaterActor {
+      uint64_t      id = 0;
+      Tempest::Vec3 pos;
+      };
+    std::vector<WaterActor>               waterActors; // those in the water a frame ago
+    uint64_t                              waterActorsTime = 0;
     Tempest::Vec3                         headlessViewer;
     bool                                  hasHeadlessViewer = false;
     bool                                  placingNpcs = false;

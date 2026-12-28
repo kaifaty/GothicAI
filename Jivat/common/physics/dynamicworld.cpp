@@ -233,8 +233,10 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
     constexpr uint32_t solids=(1u<<C_Landscape)|(1u<<C_Object);
     const auto water=implWaterRay(center,std::max(0.f,center.y-bottom)+.1f,solids);
     surface=water.wdepth;
-    if(water.hasCol)
+    if(water.hasCol) {
       surface+=waveHeight({center.x,surface,center.z});
+      askWater(center);
+      }
     return water.hasCol;
     });
   world->setBodyImpactCallback([this](CollisionWorld::CollisionBody& body,float impulse,const Tempest::Vec3& point,
@@ -430,10 +432,23 @@ DynamicWorld::RayWaterResult DynamicWorld::implWaterRay(const Tempest::Vec3& fro
     terrain->requireReady(sFrom,to);
   // The river alternates between paired triangles and single-sided water. A query from below must also see
   // the latter, even at the fork.
-  const bool backfaces = world->hasSurfaceCurrent(sFrom);
+  bool backfaces = false;
   std::optional<float> level;
-  if(waterMap!=nullptr)
-    level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
+  if(waterMap!=nullptr) {
+    if(liveWater) {
+      const auto current = waterMap->current(from.x,from.z);
+      backfaces = current.vx*current.vx+current.vz*current.vz>1e-4f;
+      }
+    if(const auto near = liveWater ? liveWater->at(from.x,from.z) : std::nullopt) {
+      level = waterMap->above(from.x,from.z,sFrom.y-near->calm,to.y,backfaces);
+      if(level && near->covers(*level))
+        *level += near->calm;
+      else if(level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces); level && near->covers(*level))
+        level.reset(); // it has sunk below the start
+      }
+    else
+      level = waterMap->above(from.x,from.z,sFrom.y,to.y,backfaces);
+    }
   // Only the primary region has a WaterMap. The collision surface includes translated
   // water too. In overlapping cells keep the first surface reached from below.
   if(!waterMap || (terrain && terrain->neighbourCovers(from.x,from.z))) {
@@ -668,7 +683,13 @@ void DynamicWorld::setBuoyancyEnabled(bool enabled) {
 
 float DynamicWorld::waveHeight(Tempest::Vec3 pos) const {
   const auto* streams=world->waterfall();
-  return streams ? streams->height(pos) : 0.f;
+  float wave=streams ? streams->height(pos) : 0.f;
+  if(liveWater) {
+    const auto near=liveWater->at(pos.x,pos.z);
+    if(near && near->covers(pos.y-near->calm))
+      wave+=near->wave;
+    }
+  return wave;
   }
 
 bool DynamicWorld::waveSurface(Tempest::Vec3 pos,float& level) const {
@@ -682,16 +703,36 @@ bool DynamicWorld::waveSurface(Tempest::Vec3 pos,float& level) const {
   return true;
   }
 
-void DynamicWorld::setWaterMap(std::shared_ptr<const WaterMap> map) {
-  waterMap = std::move(map);
+void DynamicWorld::setWaterMap(std::shared_ptr<const WaterMap> map, std::shared_ptr<LiveWater> live) {
+  waterMap   = std::move(map);
+  liveWater  = std::move(live);
+  world->setRivers(liveWater ? waterMap : nullptr,liveWater);
+  }
+
+void DynamicWorld::askWater(const Tempest::Vec3& pos) const {
+  if(liveWater)
+    liveWater->ask(pos.x,pos.z);
+  }
+
+uint32_t DynamicWorld::waterRevision(const Tempest::Vec3& pos) const {
+  return liveWater ? liveWater->revision(pos.x,pos.z) : 0u;
+  }
+
+void DynamicWorld::advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters) {
+  if(!liveWater)
+    return;
+  for(const auto& at : world->takeSplashes())
+    liveWater->splash(at);
+  world->displacedWater(camera,characters);
+  liveWater->advance(camera,tickCount,std::move(characters));
   }
 
 void DynamicWorld::setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field) {
   world->setWaterVelocityField(std::move(field));
   }
 
-WaterVelocityField::Sample DynamicWorld::waterVelocityAt(const Tempest::Vec3& posCm) const {
-  return world->sampleWaterVelocity(posCm);
+WaterVelocityField::Sample DynamicWorld::waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const {
+  return world->sampleWaterVelocity(posCm,levelCm);
   }
 
 void DynamicWorld::setItemWakeEnabled(bool enabled) {

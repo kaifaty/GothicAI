@@ -1420,10 +1420,8 @@ struct WorldCollisionChunksContract {
   // Every swimmable triangle of the map: its centre and points towards its corners, from 30 cm above the surface
   // down to 20 m below it. collision answers with its own upward ray.
   static void waterHeight(const char* name, const std::shared_ptr<const WaterMap>& map, const asset::WorldMesh& collision,
-                          float tolerance, const std::shared_ptr<const WaterVelocityField>& currents = nullptr) {
+                          float tolerance) {
     DynamicWorld ray(nullptr,collision), mapped(nullptr,collision);
-    ray.setWaterVelocityField(currents);
-    mapped.setWaterVelocityField(currents);
     mapped.setWaterMap(map);
     std::vector<Tempest::Vec3> points;
     for(size_t i=0;i<map->triangles().size();++i) {
@@ -1565,8 +1563,7 @@ struct WorldCollisionChunksContract {
     }
 
   // The world's water map against the collision's own upward ray and against the rasterisers it replaces.
-  static std::shared_ptr<const WaterMap> waterMap(const char* name, const Loaded& loaded,
-                                                  const std::shared_ptr<const WaterVelocityField>& currents = nullptr) {
+  static std::shared_ptr<const WaterMap> waterMap(const char* name, const Loaded& loaded) {
     const auto lists = chunkTriangleLists(loaded.landscape,loaded.table);
     std::vector<WaterMap::Cell> cells(lists.size());
     const auto started = Clock::now();
@@ -1574,12 +1571,12 @@ struct WorldCollisionChunksContract {
       const std::span<const uint32_t> list(lists[i]);
       cells[i].add(loaded.landscape,&list,UngroupedGround);
       }
-    const auto map = WaterMap::build(cells,currents.get());
+    const auto map = WaterMap::build(cells);
     const auto& s = map->stats();
     std::printf("%s water map: %.0f ms, %zu triangles, shore %zu tiles in %zu blocks, flow %zu tiles in %zu blocks, %zu bytes\n",
                 name,ms(started,Clock::now()),s.triangles,s.shoreTiles,s.shoreBlocks,s.flowTiles,s.flowBlocks,s.bytes);
 
-    waterHeight(name,map,loaded.landscape,1.f,currents);
+    waterHeight(name,map,loaded.landscape,1.f);
 
     waterBed(name,*map,loaded.landscape);
 
@@ -1616,7 +1613,7 @@ struct WorldCollisionChunksContract {
       std::vector<uint8_t> a, b;
       std::vector<float>   ha, hb;
       RiverFlow::snapFlowOrigin(flow[i].x[0]+731.f,flow[i].z[0]-419.f,ox,oz);
-      const bool wet = RiverFlow::rasterizeFlowField(flow,obstacles,ox,oz,a,ha,currents.get());
+      const bool wet = RiverFlow::rasterizeFlowField(flow,obstacles,ox,oz,a,ha);
       require(map->flowWindow(ox,oz,b,hb)==wet,std::string(name)+": the map and the rasteriser disagree about a river window");
       if(!wet)
         continue;
@@ -1659,9 +1656,9 @@ struct WorldCollisionChunksContract {
       }
     }
 
-  // The water the player meets: the content directory's cells and authored currents over the base.
+  // The water the player meets: the content directory's cells over the base.
   static void contentWater(const fs::path& world, const fs::path& content) {
-    waterMap("NEWWORLD with content",load(world,content),WaterVelocityField::load(content));
+    waterMap("NEWWORLD with content",load(world,content));
     }
   };
 
