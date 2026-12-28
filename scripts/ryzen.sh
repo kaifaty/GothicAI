@@ -201,7 +201,7 @@ digest = hashlib.sha256()
 if sys.argv[2] == 'ON':
     digest.update(b'JIVAT_ENABLE_FRAME_PROFILE=ON\0')
 digest.update((root / 'scripts/ryzen-build.sh').read_bytes())
-for source in ('Jivat', 'scripts/convert'):
+for source in ('Jivat', 'converters/zengin', 'scripts/convert'):
     for path in sorted((root / source).rglob('*')):
         if 'build' in path.relative_to(root).parts:
             continue

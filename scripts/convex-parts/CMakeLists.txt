@@ -9,4 +9,4 @@ add_executable(convex-parts-extract extract.cpp
   ../../Jivat/common/gothicglb.cpp
   ../../Jivat/common/basemesh.cpp)
 target_include_directories(convex-parts-extract PRIVATE
-  ../../Jivat/lib/ZenKit/include ../../Jivat/lib/rapidjson/include)
+  ../../Jivat/lib/rapidjson/include)

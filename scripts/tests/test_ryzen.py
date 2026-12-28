@@ -2202,9 +2202,9 @@ remote() { "$@"; }
 
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
         # storygraph links base and video import from the engine tree, so it
-        # shares the engine digest: Jivat plus scripts/convert.
+        # shares the engine digest: Jivat, ZenGin and scripts/convert.
         inputs = ['Jivat/ai_bridge/storygraph/main.cpp', 'Jivat/common/utils/utf8.h',
-                  'Jivat/lib/ZenKit/src/Archive.cc', 'Jivat/common/basestore.cpp',
+                  'converters/zengin/vendor/ZenKit/src/Archive.cc', 'converters/zengin/baseimport.cpp', 'Jivat/common/basestore.cpp',
                   'Jivat/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh']
         for relative in inputs:
             path = self.source / relative
@@ -2228,7 +2228,7 @@ remote() { "$@"; }
                 path.write_text(relative)
         self.assertEqual(digest('storygraph_digest'), original)
         for relative in ['Jivat/ai_bridge/storygraph/build/generated.cpp',
-                         'Jivat/build/generated.cpp', 'Jivat/lib/ZenKit/build/generated.cpp',
+                         'Jivat/build/generated.cpp', 'converters/zengin/vendor/ZenKit/build/generated.cpp',
                          'scripts/convert/build/generated.cpp', 'scripts/other/tool.py']:
             path = self.source / relative
             path.parent.mkdir(parents=True, exist_ok=True)

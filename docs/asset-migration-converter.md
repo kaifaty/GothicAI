@@ -20,6 +20,32 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## ZenGin import profiles
+
+[The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.
+
+The selected edition controls VOBs, light presets, cameras and dialogue libraries, including repeat reads and serialization checks. It is independent of text encoding. A single external library has no installation marker. Use `content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]`. Omitting the edition selects Gothic II. The converter self-test covers synthetic archives and loose files for both editions. This support covers resource import only. A playable Gothic I package still needs its own gameplay and content checks.
+
+Build `storygraph` with the source adapters for offline analysis. To read prepared lines without ZenKit, use a separate build directory from the repository root.
+
+```sh
+cmake -S Jivat/ai_bridge/storygraph -B build/ou -G Ninja -DSTORYGRAPH_TOOL=OFF
+cmake --build build/ou --target storygraph-ou
+```
+
+### Dependency inventory
+
+[Vendored revisions and local changes](../Jivat/lib/VENDORED.md) track the source snapshots. License links below point to the notices in those snapshots.
+
+| Component | Purpose and license |
+|---|---|
+| [ZenKit](../converters/zengin/vendor/ZenKit/license.md) | GothicKit archive and resource parsers, MIT. The separate Daedalus code in `Jivat/common/daedalus/` derives from the same project. |
+| [libsquish](../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt) | ZenKit texture blocks, MIT. [Cluster fitting](../converters/zengin/vendor/ZenKit/vendor/libsquish/clusterfit.cpp) also credits Ignacio Castano. The importer uses distinct symbols from the copy in Tempest. |
+| [miniz](../Jivat/lib/miniz/LICENSE) | Image and video compression in the converter, MIT. ZenKit's optional zipped VDF support is off by default. |
+| [RapidJSON](../Jivat/lib/rapidjson/license.txt), [cgltf](../Jivat/lib/cgltf/LICENSE), [meshoptimizer](../Jivat/lib/meshoptimizer/LICENSE.md) | Record I/O, GLB and geometry preparation. MIT, with separate third-party notices in the RapidJSON license. |
+| [dmusic](../Jivat/lib/dmusic/LICENSE.md), [TinySoundFont](../Jivat/lib/TinySoundFont/LICENSE) | DirectMusic parsing and soundfont processing, MIT Modern Variant and MIT respectively. |
+| [Tempest](../Jivat/lib/Tempest/LICENSE) | Native file, text, memory stream and logging support in the full converter, MIT. The offline libraries below build independently. |
+
 ## Offline libraries
 
 Build the C++20 record readers and capture tools without configuring the application, graphics, ZenKit, audio or server. From the repository root run
@@ -61,10 +87,10 @@ The module is a library boundary. Raw archive conversion still uses the source a
   - `resolve-base`  `base` is preparing a full base for offline tools. `native-base` creates a v2 profile for comparison checks. These teams work with the original data of the state game. Transferring DAT modes remains a separate task.
 - **Archives** converter mounts according to the same rules of the game: all `Data/*.vdf` with `OLDER`, each name wins the newest archive.
 - **Common modules**, they're taken by the engine loader:
-  - `common/baseimport.*` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
+  - `converters/zengin/baseimport.cpp` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
   - `common/worlddata.{h,cpp}` — world data and other `.ZEN`, without Tempest: writing, reading, room volumes and independent verification through ASCII ZenKit;
   - `common/modeldata.{h,cpp}` — own records of models, skeletons, animations and morphs: JSON, binary arrays and reconciliation;
-  - `common/asset/` — their own mixes, materials, data of the world and models; `fromzenkit.*`, `worldfromzenkit.cpp`, `modelfromzenkit.cpp` — archetype;
+  - `common/asset/` contains the record types. [Source adapters](../converters/zengin/asset/) translate the ZenKit objects into these types.
   - `common/worldchunks.{h,cpp}` — chunks of the world (`asset::WorldMesh`): writing, reading with edits over, canonical view of the mesh and bit-by-bit comparison;
   - `common/basemesh.{h,cpp}` — (`asset::StaticMesh`): Write, read, and compare `.MRM` fields that the engine reads;
   - `common/gothicglb.{h,cpp}` — general format assistants: complete Gothic recording of `extras` material, accurate number recording, assembly and strict parsing GLB.

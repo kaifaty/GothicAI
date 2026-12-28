@@ -69,7 +69,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 5242880 ]] || { echo 'Less than 5 GiB free for headless build' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --delete --exclude=build/ --exclude=.git/ --exclude=.DS_Store \
-    --exclude='*.o' --exclude='*.a' "$ROOT/Jivat/" "$HOST:$REMOTE/source/Jivat/"
+    --exclude='*.o' --exclude='*.a' "$ROOT/Jivat" "$ROOT/converters" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-headless-remote.sh" "$ROOT/scripts/body_headless_suite.py" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_headless_ipc_probe.py" \
@@ -81,7 +81,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/provenance/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'

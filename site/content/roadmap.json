@@ -4262,7 +4262,7 @@
       ],
       "status": "active",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Контент игр",
         "now": "Для Gothic II есть рабочий импорт. Для Gothic I и III сначала нужно описать исходные данные. У каждой игры свой мир, правила и задания. Их можно переносить параллельно.",
@@ -4319,7 +4319,7 @@
       ],
       "status": "planned",
       "source": "docs/asset-migration-runtime.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Импорт I",
         "task": "Gothic I · Подключить сцену к общей архитектуре",
@@ -4387,7 +4387,7 @@
       ],
       "status": "planned",
       "source": "docs/gothic1-differences.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Лагеря и шахты",
         "now": "Одна пробная сцена покрывает лишь часть Колонии. Потребуются поселения, шахты, пути и расстановка жителей.",
@@ -4517,7 +4517,7 @@
       ],
       "status": "done",
       "source": "docs/asset-migration-runtime.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Импорт II",
         "task": "Gothic II · Подключить сцену к общей архитектуре",
@@ -4584,7 +4584,7 @@
         "routes-npc"
       ],
       "status": "done",
-      "source": "Jivat/common/baseimport.cpp",
+      "source": "converters/zengin/baseimport.cpp",
       "start": "reports/engine/2026-11-24-native-game-runtime/README.md",
       "ru": {
         "label": "Четыре мира",
@@ -4682,7 +4682,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "Jivat/common/basesources.cpp",
+      "start": "converters/zengin/basesources.cpp",
       "ru": {
         "label": "Gothic III",
         "title": "Жизнь на материке",
@@ -4712,7 +4712,7 @@
       ],
       "status": "planned",
       "source": "docs/asset-migration-runtime.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Импорт III",
         "task": "Gothic III · Подключить сцену к общей архитектуре",
@@ -4734,7 +4734,7 @@
       "needs": [],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "Jivat/common/basesources.cpp",
+      "start": "converters/zengin/basesources.cpp",
       "ru": {
         "label": "Инвентаризация III",
         "task": "Gothic III · Описать ресурсы Трелиса",
@@ -4780,7 +4780,7 @@
       ],
       "status": "planned",
       "source": "reports/engine/2026-11-24-native-game-runtime/video-script.md",
-      "start": "Jivat/common/baseimport.cpp",
+      "start": "converters/zengin/baseimport.cpp",
       "ru": {
         "label": "Земли материка",
         "now": "После пробной сцены предстоит перенести остальные поселения, земли между ними и маршруты жителей.",

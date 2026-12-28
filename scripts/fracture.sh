@@ -19,11 +19,11 @@ extract() {
   local bin="$FRACTURE_DIR/bin/fracture-extract" build="$ROOT/Jivat/build"
   mkdir -p "$FRACTURE_DIR/bin" "$FRACTURE_DIR/source"
   if [ ! -x "$bin" ] || [ "$ROOT/scripts/fracture/extract.cpp" -nt "$bin" ]; then
-    if [ -f "$build/lib/ZenKit/libzenkit.a" ]; then
+    if [ -f "$build/zenkit/libzenkit.a" ]; then
       c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 \
-        -I"$ROOT/Jivat/lib/ZenKit/include" \
-        "$ROOT/scripts/fracture/extract.cpp" "$build/lib/ZenKit/libzenkit.a" \
-        "$build/lib/ZenKit/vendor/libsquish/libsquish.a" "$build/libminiz.a" -o "$bin"
+        -I"$ROOT/converters/zengin/vendor/ZenKit/include" \
+        "$ROOT/scripts/fracture/extract.cpp" "$build/zenkit/libzenkit.a" \
+        "$build/zenkit/vendor/libsquish/libsquish.a" "$build/libminiz.a" -o "$bin"
     else
       cmake -S "$ROOT/scripts/fracture" -B "$FRACTURE_DIR/build" -DCMAKE_BUILD_TYPE=Release
       cmake --build "$FRACTURE_DIR/build" --target fracture-extract -j2

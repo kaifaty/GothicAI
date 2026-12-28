@@ -1,4 +1,5 @@
 #include "baseimport.h"
+#include "profile.h"
 #include "import/basegothicexport.h"
 #include "import/basegothic_ai.h"
 #include "import/basegothic_ui.h"
@@ -117,7 +118,7 @@ std::vector<std::byte> readAll(const zenkit::VfsNode& file) {
   }
 
 // The engine checks size and CRC32 of the .ZEN it opened against world.json.
-SourceWorld loadWorld(const fs::path& gothic, const std::string& name) {
+SourceWorld loadWorld(const fs::path& gothic, const std::string& name, zenkit::GameVersion version) {
   zenkit::Vfs vfs;
   const auto archives = mountArchives(vfs,gothic);
   const auto* file = vfs.find(name);
@@ -133,11 +134,11 @@ SourceWorld loadWorld(const fs::path& gothic, const std::string& name) {
   auto in = zenkit::Read::from(&bytes);
   try {
     ImportErrors errors;
-    world.load(in.get(),zenkit::GameVersion::GOTHIC_2);
+    world.load(in.get(),version);
     errors.check();
     }
   catch(const std::exception& e) { throw std::runtime_error(name+": "+e.what()); }
-  r.data = WorldData::fromWorld(world,r.source);
+  r.data = WorldData::fromWorld(world,r.source,version);
   r.archives = archives;
   r.mesh = asset::fromZenKit(world.world_mesh);
   return r;
@@ -368,6 +369,7 @@ void onZenkitLog(zenkit::LogLevel level, const char* component, const char* mess
   }
 
 int convertZen(const fs::path& gothic, const fs::path& out, bool verifyOnly) {
+  const auto version=ZenGin::detect(gothic);
   const auto t0=std::chrono::steady_clock::now();
   std::string openedSource;
   zenkit::Vfs vfs;
@@ -399,7 +401,7 @@ int convertZen(const fs::path& gothic, const fs::path& out, bool verifyOnly) {
     const WorldChunkSource source{name,sourceBytes.size(),worldChunkCrc32(sourceBytes.data(),sourceBytes.size())};
     try {
       ImportErrors errors;
-      const bool meshless=WorldData::loadZen(sourceBytes,source,zen);
+      const bool meshless=WorldData::loadZen(sourceBytes,source,zen,version);
       errors.check();
       if(!meshless) { ++worlds; continue; }
       const auto file=name.substr(0,name.size()-4)+".json";
@@ -699,7 +701,7 @@ int convertModels(const fs::path& gothic, const fs::path& out, bool verifyOnly) 
 
 
 int convertWorld(const fs::path& gothic, const std::string& name, const fs::path& out) {
-      const auto world = loadWorld(gothic,name);
+      const auto world = loadWorld(gothic,name,ZenGin::detect(gothic));
       require(!fs::exists(out/"entities"),"world destination already contains an entity catalogue");
       const auto& id=world.source.world;
       const bool stock=id=="NEWWORLD.ZEN" || id=="OLDWORLD.ZEN" || id=="ADDONWORLD.ZEN" || id=="DRAGONISLAND.ZEN";
@@ -814,10 +816,11 @@ int convertFonts(const fs::path& gothic, const fs::path& out, bool verifyOnly) {
   }
 
 int verifyWorld(const fs::path& gothic, const std::string& name, const fs::path& out, const fs::path& overrides) {
-  return verifyWorld(loadWorld(gothic,name),out,overrides);
+  return verifyWorld(loadWorld(gothic,name,ZenGin::detect(gothic)),out,overrides);
   }
 
 void build(const fs::path& gothic, const fs::path& out, const Progress& progress) {
+  require(ZenGin::detect(gothic)==zenkit::GameVersion::GOTHIC_2,"the combined base requires Gothic II");
   const auto identity=identify(gothic);
   fs::remove(out/"base.json");
   fs::remove(out/"base-files.json");

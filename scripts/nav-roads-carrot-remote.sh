@@ -66,6 +66,7 @@ ACTIVE
     local destination="$1" root="$2" incoming
     shift 2
     if ssh "$queue_host" "test -d '$destination'"; then return; fi
+    if [[ -d "$root/converters/zengin" ]]; then set -- "$@" converters/zengin; fi
     if [[ -d "$root/assets/engine-core/fonts" ]]; then set -- "$@" assets/engine-core/fonts; fi
     incoming="$destination.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
@@ -74,7 +75,7 @@ ACTIVE
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat scripts assets/engine-core/fonts)" ]] || {
+  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat converters/zengin scripts assets/engine-core/fonts)" ]] || {
     echo 'Commit engine sources, fonts and scripts first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"

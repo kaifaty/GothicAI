@@ -7,7 +7,7 @@
 
 #include <set>
 
-namespace zenkit { class Vfs; enum class LogLevel : std::uint8_t; }
+namespace zenkit { enum class GameVersion; class Vfs; enum class LogLevel : std::uint8_t; }
 
 namespace BaseImport {
 // Forward the application's ZenKit log callback here. Only active import reads
@@ -61,7 +61,7 @@ int convertNpcHelperDefinitions(const std::filesystem::path& base);
 int convertOutputUnits(const std::filesystem::path& gothic, const std::filesystem::path& out, bool verifyOnly);
 // One external OU.BIN/OU.DAT to a native record at `record` (import only; prints both SHA-256).
 int convertOutputUnitsFile(const std::filesystem::path& source, const std::filesystem::path& record,
-                           std::optional<GothicText::Codepage> encoding = {});
+                           std::optional<GothicText::Codepage> encoding, zenkit::GameVersion version);
 // P15: audio/audio.json and one exact copy per distinct payload (common/audiodata.h) of every .WAV/.OGG
 // request of the runtime VFS and its Vfs::find winner. An installation without sounds gives an empty index.
 int convertAudio(const std::filesystem::path& gothic, const std::filesystem::path& out, bool verifyOnly);

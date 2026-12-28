@@ -15,7 +15,7 @@ target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunkmanife
   "${BASE_ROOT}/common/worldchunkcatalogue.cpp" "${BASE_ROOT}/common/meshclusterlod.cpp"
   "${BASE_ROOT}/common/worldfartilebundle.cpp")
 include(${CMAKE_CURRENT_LIST_DIR}/WorldCloth.cmake)
-if(MSVC)
+if(MSVC AND TARGET gothic-base-import)
   # basemusic.c/musicnativeimport.c/musicnative.c (import only) read dmusic's private structs
   # with C11 _Atomic counters; dmusic opts its own sources in the same way.
   target_compile_options(gothic-base-import PRIVATE $<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
