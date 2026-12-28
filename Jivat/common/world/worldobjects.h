@@ -721,7 +721,7 @@ class WorldObjects final {
     const Npc* npcPolicyHero = nullptr;
     std::optional<std::pair<ChunkId,ChunkId>> npcTierFocus;
     std::optional<Tempest::Vec3> npcPhysicsFocus;
-    std::optional<Tempest::Vec3> npcPolicyPosition;
+    std::vector<Tempest::Vec3> npcPolicyCenters;
     std::vector<Npc*> npcTierChanges, npcPolicyChanges;
     DenseNpcSet npcNearMembers, npcCombat, npcBodyCandidates;
     std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
@@ -1422,6 +1422,7 @@ class WorldObjects final {
     struct InterestEnd { uint64_t due, tie; Npc* npc; };
     std::vector<InterestEnd>          interestEnds;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
+    float                             npcPolicyDistance2(const Tempest::Vec3& position) const;
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 
     std::vector<SignalReceiver*>      triggers;

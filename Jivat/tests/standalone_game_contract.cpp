@@ -451,6 +451,32 @@ void testServerSession(Gothic& gothic) {
       CHECK(restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() != sender);
       CHECK(loaded.advanceServer(16, {}) == 1);
       CHECK(!restored->hasPerc(PERC_ASSESSDAMAGE) && restored->target() == sender);
+
+      // Use a fresh observer. The previous callback queued a flee state.
+      auto* observer = loaded.world()->addNpc(restored->instanceSymbol(), restored->position() - Tempest::Vec3{150.f, 0.f, 0.f});
+      CHECK(observer);
+      if(!observer)
+        return;
+      CHECK(loaded.world()->assignPlayer(PlayerId(2), *restored));
+      CHECK(loaded.world()->assignPlayer(PlayerId(3), *sender));
+      observer->setSensesRange(500);
+      observer->setPerceptionEnable(PERC_ASSESSDAMAGE, callback.ptr);
+      loaded.world()->sendPassivePerc(*restored, *restored, PERC_ASSESSDAMAGE);
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(!observer->hasPerc(PERC_ASSESSDAMAGE));
+      CHECK(observer->target() == restored);
+      const auto& near = loaded.world()->npcNearList();
+      CHECK(std::count(near.begin(), near.end(), observer) == 1);
+
+      restored->setPosition(observer->position() + Tempest::Vec3{8000.f, 0.f, 0.f});
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(std::count(near.begin(), near.end(), observer) == 1);
+      CHECK(loaded.world()->releasePlayer(PlayerId(3)));
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(std::count(near.begin(), near.end(), observer) == 0);
+      CHECK(loaded.world()->releasePlayer(PlayerId(2)));
+      CHECK(loaded.advanceServer(16, {}) == 1);
+      CHECK(std::count(near.begin(), near.end(), observer) == 1);
       }
     }
   }

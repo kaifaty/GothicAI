@@ -761,28 +761,55 @@ void testCellsPoliciesAndTrackingSets(Gothic& gothic) {
     {-6400.f, 50.f,  6400.f},
     {    0.f, 50.f,     0.f},
     };
-  for(const auto& hp : heroPositions) {
-    hero->setPosition(hp);
-    hero->updateTransform();
-    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hp);
+  const auto checkPolicies = [&](const Npc* guest) {
+    WorldNpcCellsContract::updateNpcPolicies(wobj, hero, hero->position());
     assertAllWorldCellAndSetInvariants(wobj);
 
     std::vector<Npc*> expectedNear;
     for(const auto& up : WorldNpcCellsContract::npcArr(wobj)) {
-      const float d2 = (up->position() - hp).quadLength();
+      float d2 = (up->position() - hero->position()).quadLength();
+      if(guest)
+        d2 = std::min(d2, (up->position() - guest->position()).quadLength());
       if(d2 < 3000.f * 3000.f) {
         expectedNear.push_back(up.get());
-        if(up.get() != hero)
+        if(up.get() == hero || up.get() == guest)
+          CHECK(up->processPolicy() == NpcProcessPolicy::Player);
+        else
           CHECK(up->processPolicy() == NpcProcessPolicy::AiNormal);
         } else {
         CHECK(up->processPolicy() == (d2 < 6000.f * 6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2));
         }
       }
     CHECK(wobj.npcNearList() == expectedNear);
+    };
+  for(const auto& hp : heroPositions) {
+    hero->setPosition(hp);
+    hero->updateTransform();
+    checkPolicies(nullptr);
     }
 
-  // Zero-alloc steady-state cell boundary crossing across two lone cells (exercises cell erase + freeList reuse).
+  // Overlap, cross a cell boundary, then disconnect and rejoin without moving either body.
   Npc& walker = *npcs[6];
+  const auto guestId = PlayerId(2);
+  CHECK(world->assignPlayer(guestId, walker));
+  checkPolicies(&walker);
+  for(float x : {6390.f, 6410.f, -6400.f}) {
+    moveNpc(walker, Tempest::Vec3{x, 50.f, 500.f});
+    checkPolicies(&walker);
+    }
+  // Small steps across the guest's outer ring while both players stand still.
+  for(float x : {-12500.f, -12300.f}) {
+    moveNpc(*npcs[7], Tempest::Vec3{x, 50.f, 500.f});
+    checkPolicies(&walker);
+    }
+  CHECK(world->releasePlayer(guestId));
+  checkPolicies(nullptr);
+  CHECK(world->assignPlayer(guestId, walker));
+  checkPolicies(&walker);
+  CHECK(world->releasePlayer(guestId));
+  checkPolicies(nullptr);
+
+  // Zero-alloc steady-state cell boundary crossing across two lone cells (exercises cell erase + freeList reuse).
   const Tempest::Vec3 loneCellA{19500.f, 50.f, 500.f}; // cell (3, 0)
   const Tempest::Vec3 loneCellB{26000.f, 50.f, 500.f}; // cell (4, 0)
   walker.setPosition(loneCellA);
