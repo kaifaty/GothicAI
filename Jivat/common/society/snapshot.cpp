@@ -168,6 +168,14 @@ struct RawQueue {
   std::vector<Pending> items;
   };
 
+void writeHandleSeq(Writer& io, const EventQueue& queue, const std::vector<uint32_t>& handles, size_t count) {
+  require(handles.size()==count,"state size does not match the world");
+  for(uint32_t h:handles) {
+    require(h==0 || queue.isLive(h-1u),"invalid queue handle");
+    io.scalar(h!=0 ? Seq(queue.node(h-1u).p.seq+1u) : Seq(0));
+    }
+  }
+
 template<class Codec, class S>
 void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs, RawQueue* rawQ) {
   const size_t n = needCount(w);
@@ -188,16 +196,10 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs, Ra
   io.array(s.dest,npcs);
   io.array(s.depart,npcs);
   io.array(s.arrive,npcs);
-  const auto writeHandleSeq = [&](const std::vector<uint32_t>& handles, size_t count) {
-    require(handles.size()==count,"state size does not match the world");
-    for(uint32_t h:handles) {
-      require(h==0 || s.queue.isLive(h-1u),"invalid queue handle");
-      io.scalar(h!=0 ? Seq(s.queue.node(h-1u).p.seq+1u) : Seq(0));
-      }
-    };
-  if constexpr(std::is_same_v<Codec,Writer>)
-    writeHandleSeq(s.bodyHandle,npcs);
-  else
+  if constexpr(std::is_same_v<Codec,Writer>) {
+    (void)rawQ;
+    writeHandleSeq(io,s.queue,s.bodyHandle,npcs);
+    } else
     io.array(rawQ->body,npcs);
   io.array(s.entry,npcs);
   io.array(s.stateEntry,npcs);
@@ -210,7 +212,7 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs, Ra
   io.array(s.needState,needing);
   io.array(s.needSince,needing);
   if constexpr(std::is_same_v<Codec,Writer>)
-    writeHandleSeq(s.needHandle,needing);
+    writeHandleSeq(io,s.queue,s.needHandle,needing);
   else
     io.array(rawQ->need,needing);
   io.array(s.needAt,needing);
@@ -267,8 +269,8 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs, Ra
     packChosenActivities(s,choosing,actType,actKind,actPoint,actObject,actBegin,actMin,actEnd,actFinish);
     }
   if constexpr(std::is_same_v<Codec,Writer>) {
-    writeHandleSeq(s.actHandle,choosing);
-    writeHandleSeq(s.recheckHandle,choosing);
+    writeHandleSeq(io,s.queue,s.actHandle,choosing);
+    writeHandleSeq(io,s.queue,s.recheckHandle,choosing);
     } else {
     io.array(rawQ->act,choosing);
     io.array(rawQ->recheck,choosing);
