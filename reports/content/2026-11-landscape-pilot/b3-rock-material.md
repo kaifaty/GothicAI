@@ -702,3 +702,50 @@ The narrow dark contact with soil is still visible along the road.
 Samples near 8, 12 and 16 m in both directions agree with the #2762
 pattern and band placement. Still frames cannot rule out transient
 shimmer. No installed asset or acceptance status changed.
+
+## Shared projection gradients (#2857)
+
+**All three views meet the +0.20 ms surface limit.** Keep the installed
+materials. The road contact still needs work and the full GPU frame on
+the slide exceeds 8.33 ms at p95 in both modes.
+
+The projected resolve now computes the original position and its two
+gradients once for the grass boundary and rock maps. The heavy shader
+with all maps emits three matrix-vector products for the base triangle
+in SPIR-V, down from six. This count does not predict driver timings.
+
+One build from `0f15e2c88` plus this change and a temporary UV control
+ran A then B in one exclusive RTX 3080 session. We repeated the
+[8K protocol](#optimized-8k-comparison-2857) on original NEWWORLD geometry
+with the same route, warm-up, noon light, Vulkan, TAA and 2560×1440.
+Both modes used 8192² albedo, normal and ORM, 11.5 m repeat, 24 cm height
+range centered at 0.5, subdivision cap 8 and 4 m grass fringe on 02 and 04.
+Only shading changed from mesh UV (A) to world projection (B).
+Peak device use was 4025 MiB for A and 4015 MiB for B.
+
+Times in ms. Surface is the median of per-frame sums of all
+`VisBuffer-Disp*` and `VisBuffer-Resolve*` passes on valid frames.
+Delta uses unrounded medians within this pair. Headroom is 8.33 minus
+full GPU p95.
+
+| View | Mode | Frames | Surface | Delta | GPU p50 | GPU p95 | Headroom |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Road | A | 618 | 1.18170 | — | 7.88891 | 8.10506 | +0.22494 |
+| Road | B | 605 | 1.24928 | +0.06758 | 8.00563 | 8.25487 | +0.07513 |
+| Ledge | A | 619 | 1.47258 | — | 7.88096 | 8.13097 | +0.19903 |
+| Ledge | B | 611 | 1.63533 | +0.16275 | 7.89805 | 8.25874 | +0.07126 |
+| Slide | A | 601 | 1.44323 | — | 8.10707 | 8.36787 | −0.03787 |
+| Slide | B | 586 | 1.60682 | +0.16358 | 8.34474 | 8.65286 | −0.32286 |
+
+The five one-second slide windows added 0.161, 0.152, 0.146, 0.177
+and 0.188 ms to surface time. Resolve accounts for most of the gap.
+The UV baseline also changed between sessions, so the two series cannot
+isolate the speedup from reusing gradients.
+
+Against the prior projected captures, cracks and the grass edge stay
+in place at the ledge and slide end. The oblique edge shows no new gap.
+The triangular shadow on the grass and dark line along the road remain.
+The outward and return samples at 8, 12 and 16 m match the earlier fade
+pattern. Still frames cannot exclude brief shimmer. The comparison
+control stayed outside the product. Local captures and profiles are in
+`.bench-out/relief/{uvgrad,trigrad}` alongside `route2857.bench`.

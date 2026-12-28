@@ -749,15 +749,18 @@ void main() {
   Projection proj;
   proj.on = false;
   proj.fringe = false;
+#if defined(VIS_HAS_DISP)
+  vec3 baseDx, baseDy;
+#endif
   if(!skipPaint) {
 #if defined(VIS_HAS_DISP)
     if(projectedRelief) {
-      // The strip follows the original V coordinate. Its noise and map derivatives
-      // must stay on the undisplaced surface throughout the distance fade.
-      if((bFlags & BK_FRINGE) != 0u) {
-        shInp.pos = basePositions * weights;
-        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy, true);
-        }
+      // The fringe and the exposed rock share the same undisplaced surface.
+      shInp.pos = basePositions * weights;
+      baseDx = basePositions * dx;
+      baseDy = basePositions * dy;
+      if((bFlags & BK_FRINGE) != 0u)
+        visProjectionPlanes(proj, shInp.pos, normal, baseDx, baseDy, true);
       } else
 #endif
       visProjectionPlanes(proj, pos, normal, dpdx, dpdy, false);
@@ -807,9 +810,9 @@ void main() {
     const vec3 smoothN = smoothNormals * (flipNormal ? -weights : weights);
     const vec3 n = dot(smoothN, smoothN) > 1e-12 ? normalize(smoothN) : normalize(normal);
     const vec3 w = dispWeights(n);
-    const mat3x2 planes = dispPlanes((basePositions * weights) * scale);
-    const mat3x2 gx = dispPlanes((basePositions * dx) * (scale * scene.mipGradScale));
-    const mat3x2 gy = dispPlanes((basePositions * dy) * (scale * scene.mipGradScale));
+    const mat3x2 planes = dispPlanes(shInp.pos * scale);
+    const mat3x2 gx = dispPlanes(baseDx * (scale * scene.mipGradScale));
+    const mat3x2 gy = dispPlanes(baseDy * (scale * scene.mipGradScale));
     nonuniformEXT uint mapId = bucketId;
     uint axes = dispPlaneMask(w);
     const bool singlePlane = (axes & (axes - 1u)) == 0u;

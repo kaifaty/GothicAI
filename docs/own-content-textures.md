@@ -140,10 +140,12 @@ scan with `FindILsb` and a mask loop. The single-plane branch exits before
 the three vector multiplies and adds for color, ORM and normal. With all
 maps present, one, two and three active axes still require 3, 6 and 9
 gradient samples respectively. The mask adds integer work. Driver
-optimization and divergence determine the net cost. The earlier timings
-below predate this change. The [8K comparison](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#optimized-8k-comparison-2857)
-met the surface budget on the road and ledge. The slide added 0.236 ms
-against a 0.20 ms limit. Keep projected relief opt-in.
+optimization and divergence determine the net cost. Projected rock and grass fringe
+share the original position and both gradients. With this change the
+[8K pilot](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#shared-projection-gradients-2857)
+met the +0.20 ms surface limit on all three views. The slide added
+0.164 ms and reached 8.653 ms for full GPU p95. Keep projected relief
+opt-in while the road contact line remains visible.
 
 #### Rock projection cost
 
