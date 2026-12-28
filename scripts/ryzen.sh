@@ -201,7 +201,7 @@ digest = hashlib.sha256()
 if sys.argv[2] == 'ON':
     digest.update(b'JIVAT_ENABLE_FRAME_PROFILE=ON\0')
 digest.update((root / 'scripts/ryzen-build.sh').read_bytes())
-for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts/convert'):
+for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts/convert', 'assets/engine-core/fonts'):
     for path in sorted((root / source).rglob('*')):
         if 'build' in path.relative_to(root).parts:
             continue
@@ -529,14 +529,14 @@ build_engine() {
       if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
       RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
     fi
-    ryzen_cmake -S "$ROOT/Jivat" -B "$state/build" -G Ninja \
+    ryzen_cmake -S "$ROOT/Jivat" -B "$state/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
       -DJIVAT_ENABLE_APP_CADENCE=ON -DJIVAT_ENABLE_FRAME_PROFILE="$frame_profile" \
       -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
       >"$state/build/configure.log" 2>&1 || { local rc=$?; cat "$state/build/configure.log"; return "$rc"; }
     rm -f "$state/build/source.sha256"
-    local targets=(Gothic2Notr)
+    local targets=(Gothic2Notr content-convert)
     if [[ "${5:-}" == converter ]]; then
       targets=(content-convert)
     elif [[ "$require_runner" == 1 ]]; then

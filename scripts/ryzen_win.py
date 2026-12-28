@@ -846,6 +846,8 @@ def cmd_island(args: argparse.Namespace) -> int:
     archived = False
     try:
         profile = "-Benchmark" if getattr(args, "benchmark", False) else ""
+        if target:
+            profile += " -Tools"
         order = storage_ps(host, f"Get-RunnerSlotOrder {ps_quote(win_root)} '' "
                            f"@(Get-RunnerOptions RelWithDebInfo {profile})").split()
         if sorted(order) != ["1", "2"]:

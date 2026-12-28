@@ -191,7 +191,8 @@ def prepare(remote, task_name, suite):
         prepare(remote, "body-api", "body_api_suite.py")
     task = remote["home"] / "gothic-ai" / task_name
     source = task / "source"
-    for directory in ("Jivat", "converters/zengin", "sdk/content/native", "scripts/bench", "evals/npc-body"):
+    for directory in ("Jivat", "converters/zengin", "sdk/content/native", "assets/engine-core/fonts",
+                      "scripts/bench", "evals/npc-body"):
         (source / directory).mkdir(parents=True)
     (source / "scripts" / suite).write_text(SUITE)
     (source / "scripts/snapshot_dependency.py").write_text('VERSION = "v1"\n')
