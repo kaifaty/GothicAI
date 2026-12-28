@@ -1,7 +1,6 @@
-# MSVC, AppleClang and GCC must cook the same .wcb files from the same GLBs: verify-cooked-world rejects a set whose
-# cluster hierarchy differs from a rebuild. Each compiler builds content-convert alone (no engine, no Vulkan SDK) and
-# cooks the synthetic set of scripts/content/world/wcb_compilers.py; then each one checks the sets of the other two.
-# Runs only for changes to the cook itself. Never uses game data.
+# PRs check MSVC and GCC. A manual run also checks AppleClang on macOS ARM64.
+# Each compiler builds content-convert alone and verifies every synthetic set.
+# No engine, Vulkan SDK or installation required.
 name: Cooked chunks across compilers
 
 on:
@@ -42,15 +41,14 @@ defaults:
 jobs:
   cook:
     name: Cook with ${{ matrix.compiler }}
-    runs-on: ${{ matrix.platform }}
+    runs-on: &platform ${{ matrix.compiler == 'msvc' && 'windows-2022' || matrix.compiler == 'appleclang' && 'macos-15' || 'ubuntu-24.04' }}
+    env: &toolchain
+      BINARY: ${{ matrix.compiler == 'msvc' && 'content-convert.exe' || 'content-convert' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix: &compilers
-        include:
-          - {compiler: msvc, platform: windows-2022, binary: content-convert.exe}
-          - {compiler: appleclang, platform: macos-15, binary: content-convert}
-          - {compiler: gcc, platform: ubuntu-24.04, binary: content-convert}
+        compiler: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["msvc","gcc","appleclang"]' || '["msvc","gcc"]') }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -79,8 +77,8 @@ jobs:
       - name: Cook and verify the set
         run: |
           python "$TOOL" set set
-          python "$TOOL" cook "build/${{ matrix.binary }}" set "out/${{ matrix.compiler }}"
-          cp "build/${{ matrix.binary }}" out/
+          python "$TOOL" cook "build/$BINARY" set "out/${{ matrix.compiler }}"
+          cp "build/$BINARY" out/
           python "$TOOL" compare "out/${{ matrix.compiler }}" "out/${{ matrix.compiler }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -92,7 +90,8 @@ jobs:
   verify:
     name: Verify with ${{ matrix.compiler }}
     needs: cook
-    runs-on: ${{ matrix.platform }}
+    runs-on: *platform
+    env: *toolchain
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -109,16 +108,21 @@ jobs:
         with:
           path: cooked
       - name: Compare the sets
-        run: python "$TOOL" compare cooked/wcb-msvc/msvc cooked/wcb-appleclang/appleclang cooked/wcb-gcc/gcc
+        run: |
+          sets=(cooked/wcb-msvc/msvc cooked/wcb-gcc/gcc)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            sets+=(cooked/wcb-appleclang/appleclang)
+          fi
+          python "$TOOL" compare "${sets[@]}"
       - name: Check every set against a rebuild
         if: ${{ !cancelled() }}
         run: |
           python "$TOOL" set set
-          binary="cooked/wcb-${{ matrix.compiler }}/${{ matrix.binary }}"
+          binary="cooked/wcb-${{ matrix.compiler }}/$BINARY"
           chmod +x "$binary"
           failed=0
-          for compiler in msvc appleclang gcc; do
-            echo "== cooked by $compiler"
-            python "$TOOL" verify "$binary" set "cooked/wcb-$compiler/$compiler" || failed=1
+          for dataset in cooked/wcb-*/*/; do
+            echo "== checking $dataset"
+            python "$TOOL" verify "$binary" set "$dataset" || failed=1
           done
           exit $failed

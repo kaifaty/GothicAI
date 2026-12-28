@@ -28,3 +28,16 @@ endif()
 add_executable(gothic2-import main.cpp "${native}/common/game/definitions/nativebasecatalog.cpp")
 target_include_directories(gothic2-import SYSTEM PRIVATE "${native}/lib/rapidjson/include")
 target_link_libraries(gothic2-import PRIVATE gothic-video-import gothic-base-import)
+if(MSVC)
+  # Archive paths also pass through narrow file APIs in the standalone build.
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/utf8.manifest" CONTENT [=[
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+]=])
+  target_sources(gothic2-import PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/utf8.manifest")
+endif()

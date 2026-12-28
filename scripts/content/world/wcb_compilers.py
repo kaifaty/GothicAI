@@ -15,7 +15,7 @@ from integers alone, so its files are the same on every machine:
   wcb_compilers.py compare OUT OUT [OUT...]   SHA-256 of every hierarchy section of every cell; fails on a difference
                                               in any section or in the index, world cloth and far tile bundles
 
-.github/workflows/wcb-compilers.yml runs it with MSVC, AppleClang and GCC. Standard library only.
+.github/workflows/wcb-compilers.yml runs MSVC and GCC on PRs and adds AppleClang on manual dispatch. Standard library only.
 """
 from __future__ import annotations
 

@@ -51,7 +51,7 @@ if [[ "$stage" != run ]]; then
       --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
-  inputs=(Jivat scripts assets/engine-core/fonts converters/zengin sdk/content/native)
+  inputs=(Jivat scripts assets/engine-core/fonts converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py)
   snapshot="$(python3 - "$ROOT" "${inputs[@]}" AGENTS.md "$v5_compact" <<'HASH'
 import hashlib
 import os
@@ -86,8 +86,9 @@ HASH
       GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
       trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
       inputs=(Jivat scripts assets/engine-core/fonts)
-      if [[ -d "$main/tree/converters/zengin" ]]; then inputs+=(converters/zengin); fi
-      if [[ -d "$main/tree/sdk/content/native" ]]; then inputs+=(sdk/content/native); fi
+      for tree in converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py; do
+        if [[ -e "$main/tree/$tree" ]]; then inputs+=("$tree"); fi
+      done
       publish "$task/main/${main_revision}-fonts" "$main/tree" "${inputs[@]}"
     fi
   fi

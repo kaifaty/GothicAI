@@ -81,6 +81,10 @@ with socket.socket() as probe:
 PY
 cp "$binary" "$out/reference/Gothic2Notr"
 cp "$converter" "$out/"
+# Frozen reference builds may predate the external importer.
+for tool in "${converter%/*}"/{gothic2-import,content-validate.py}; do
+  if [[ -f "$tool" ]]; then cp "$tool" "$out/"; fi
+done
 binary="$out/reference/Gothic2Notr"
 sha256sum "$binary" > "$out/binary.sha256"
 sha256sum "$HOME/gothic-ai/body-baseline/reference/save_slot_1.sav" > "$out/save.sha256"

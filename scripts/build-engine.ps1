@@ -123,7 +123,8 @@ try {
 # The runtime output folder already holds the game, the requested converter,
 # Tempest.dll and the shader compiler DLLs Tempest copies.
 $out = Join-Path $build 'jivat'
-$expected = @('Gothic2Notr.exe', 'content-convert.exe', 'engine-platform-link.exe', 'engine-island.exe',
+$expected = @('Gothic2Notr.exe', 'content-convert.exe', 'gothic2-import.exe', 'content-validate.py',
+    'engine-platform-link.exe', 'engine-island.exe',
     'Tempest.dll', 'dxcompiler.dll', 'dxil.dll' |
     ForEach-Object { Join-Path $out $_ })
 $expected += @('storygraph.exe', 'storygraph-ou.exe' | ForEach-Object { Join-Path $graphBuild $_ })

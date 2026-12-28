@@ -7,7 +7,7 @@ if [[ "${1:-}" != run ]]; then
   [[ $# == 0 ]] || { echo 'Usage: scripts/navsim/package-remote.sh' >&2; exit 2; }
   revision="$(git -C "$root" rev-parse HEAD)"
   baseline="$(git -C "$root" rev-parse origin/main)"
-  inputs=(Jivat scripts assets/engine-core/fonts converters/zengin sdk/content/native)
+  inputs=(Jivat scripts assets/engine-core/fonts converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py)
   changes="$(git -C "$root" status --porcelain -- "${inputs[@]}")"
   [[ -z "$changes" ]] || {
     echo 'Commit engine sources, scripts and fonts before submitting revisioned runs' >&2; exit 2; }
@@ -37,7 +37,7 @@ if [[ "${1:-}" != run ]]; then
     incoming="$before.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     inputs=(Jivat scripts assets/engine-core/fonts)
-    for tree in converters/zengin sdk/content/native; do
+    for tree in converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py; do
       if git -C "$root" cat-file -e "$baseline:$tree" 2>/dev/null; then inputs+=("$tree"); fi
     done
     git -C "$root" archive "$baseline" "${inputs[@]}" | ssh "$queue_host" "tar -xf - -C '$incoming'"

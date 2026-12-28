@@ -667,6 +667,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 
 ## Plan and log
 
+2026-12-28 — #2912 routes [launcher preparation](asset-migration-converter.md#launcher-import) through separate import processes and validates ready packages.
+
 2026-12-28 — #2911 made offline tools optional in the [engine build](development.md#developer-tools).
 
 2026-12-28 — #2909 moved ZenKit and source adapters to `converters/zengin/`. Archive readers and round-trip checks now use the same edition.
