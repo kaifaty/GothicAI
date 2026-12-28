@@ -1067,6 +1067,8 @@ struct MarketObservation {
   int64_t amount=0;
   const char* reason="";
   int64_t quota=0;
+  uint32_t partner=NoNpc;
+  Time storeTripSec=-1;
   };
 
 struct JobObservation {

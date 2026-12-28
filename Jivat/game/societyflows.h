@@ -457,7 +457,7 @@ class FlowReport {
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
-                  "target,amount,reason,quota\n";
+                  "target,amount,reason,quota,partner,store_trip_sec\n";
         }
       out << "day,scope,name,people,gold,food,goods,merchant_food,no_gold,poor_7d,p10,p50,p90,gini,"
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
@@ -495,7 +495,7 @@ class FlowReport {
                  << ',' << m.shops << ',' << m.closed << ',' << m.hostile << ',' << m.remote << ',' << m.noRoute
                  << ',' << m.tooFar << ',' << m.stocked << ',' << m.price << ',' << m.travel << ',' << m.mealOffers
                  << ',' << m.saleOffers << ',' << m.full << ',' << m.broke << ',' << m.target << ',' << m.amount
-                 << ',' << m.reason << ',' << m.quota << '\n';
+                 << ',' << m.reason << ',' << m.quota << ',' << m.partner << ',' << m.storeTripSec << '\n';
         sim.marketObservations.clear();
         for(const auto& j:sim.jobObservations)
           contracts << j.elapsed << ',' << j.worker << ',' << j.shop << ',' << j.event << ',' << j.seconds
