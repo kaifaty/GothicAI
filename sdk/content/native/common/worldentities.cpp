@@ -1,6 +1,7 @@
 #include "worldentities.h"
 
 #include "gothicglb.h"
+#include "worldbinary.h"
 
 #include <algorithm>
 #include <array>
@@ -34,13 +35,7 @@ uint32_t count(size_t n) {
   return uint32_t(n);
   }
 
-struct Output {
-  std::vector<uint8_t> out;
-  void u8(uint8_t v) { out.push_back(v); }
-  void u32(uint32_t v) { for(unsigned i=0;i<4;++i) u8(uint8_t(v>>(8*i))); }
-  void u64(uint64_t v) { u32(uint32_t(v)); u32(uint32_t(v>>32)); }
-  void i32(int32_t v) { u32(uint32_t(v)); }
-
+struct Output : wcb::ByteWriter {
   void field(uint32_t v) { u32(v); }
   void field(int32_t v) { i32(v); }
   void field(const SceneCamera::Frame& f) {

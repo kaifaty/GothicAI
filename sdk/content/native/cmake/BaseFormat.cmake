@@ -56,7 +56,7 @@ file(GLOB_RECURSE BASE_FORMAT_INPUTS ${BASE_FORMAT_CONFIGURE_DEPENDS} RELATIVE "
 # Runtime chunk reading (worldchunksruntime.*) is deliberately outside this
 # fingerprint: changing residency metadata or reading must not reimport the base.
 list(APPEND BASE_FORMAT_INPUTS ${BASE_SOURCES}
-  ../../../converters/zengin/profile.h common/worldentities.h common/sceneinstance.h common/import/worldsource.h common/import/worldentities.h
+  ../../../converters/zengin/profile.h common/worldentities.h common/worldbinary.h common/worldentityarchive.cpp common/sceneinstance.h common/import/worldsource.h common/import/worldentities.h
   common/sha256.h common/baseimport.h common/baseidentity.h common/basemusic.h common/worldchunks.h common/worlddata.h common/modeldata.h common/fontdata.h common/programdata.h common/programdatajson.h common/import/programcodec.cpp common/outputunits.h common/audiodata.h common/basemesh.h
   common/gothicglb.h common/gltfmesh.h common/utils/fileutil.h common/dmusic/sourcefile.h common/dmusic/riff.h common/dmusic/segment.h
   common/dmusic/track.h common/dmusic/style.h common/dmusic/band.h common/dmusic/reference.h common/dmusic/info.h common/dmusic/pattern.h

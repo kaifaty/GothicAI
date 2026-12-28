@@ -2,7 +2,7 @@ get_filename_component(BASE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 include("${CMAKE_CURRENT_LIST_DIR}/BaseFormat.cmake")
 add_subdirectory("${BASE_ROOT}/cmake/offline" offline EXCLUDE_FROM_ALL)
 set(BASE_RUNTIME_SOURCES
-  common/worldentities.cpp
+  common/worldentities.cpp common/worldentityarchive.cpp
   common/baseidentity.cpp common/fontdata.cpp common/audiodata.cpp
   common/game/definitions/fightdefinitiondata.cpp
   common/game/definitions/cameradefinitiondata.cpp common/game/definitions/sfxdefinitiondata.cpp

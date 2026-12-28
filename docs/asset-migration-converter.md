@@ -63,7 +63,7 @@ then enabled packages in resolved order. The last layer addressing a block wins.
 Changes to placement or ownership, component membership or indexed defaults require
 a new catalogue. Layer hashes contribute to save requirements.
 
-[WCA1 and WCL1](../Jivat/common/worldentityarchive.cpp) are little-endian.
+[WCA1 and WCL1](../sdk/content/native/common/worldentityarchive.cpp) are little-endian.
 Raw records precede a directory and a 12-byte footer (four magic bytes, directory
 length and directory CRC32 as u32). The directory starts with 0x01020304 and
 64 lowercase ASCII hex digits. WCA1 uses the base fingerprint or the SDK index

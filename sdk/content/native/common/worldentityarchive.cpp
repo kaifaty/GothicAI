@@ -1,7 +1,7 @@
 #include "worldentities.h"
 
 #include "sha256.h"
-#include "worldchunkbinary.h"
+#include "worldbinary.h"
 
 #include <algorithm>
 #include <array>
@@ -36,7 +36,7 @@ bool validKey(std::string_view key) {
 
 struct Writer {
   std::ofstream out;
-  wcb::Writer index;
+  wcb::ByteWriter index;
   uint64_t cursor=0;
 
   Writer(const fs::path& file,std::string_view key) {
