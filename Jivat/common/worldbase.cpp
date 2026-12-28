@@ -738,7 +738,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
             if(auto provider=doc.FindMember("provider");provider!=doc.MemberEnd()) {
               if(!provider->value.IsString()) throw std::runtime_error("invalid world provider");
               data.authored=WorldEntities::readStandalone(dir,provider->value.GetString());
-              if(std::filesystem::exists(dir/"entities/components.wca"))
+              if(std::filesystem::exists(dir/"entities/index.bin") || std::filesystem::exists(dir/"entities/components.wca"))
                 WorldEntities::Simulation::loadCatalogue(dir,manifest)->applyTo(data.authored);
               }
             else if(doc.HasMember("objects") || doc.HasMember("sounds") || doc.HasMember("lights"))

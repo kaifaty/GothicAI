@@ -417,7 +417,7 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
   std::map<std::string,fs::path> assets;
   std::set<std::string> required;
   // The local override precedes package layers and has no package manifest.
-  if(!root.empty() && !Resources::selectedBaseFingerprint().empty() && root==Resources::baseDir()) {
+  if(!root.empty() && fs::is_regular_file(root/"base.json")) {
     const auto content=Resources::contentDir();
     if(!content.empty() && fs::is_directory(content/"worlds")) {
       for(const auto& world:fs::directory_iterator(content/"worlds")) {

@@ -732,11 +732,25 @@ void componentStreaming(const fs::path& root) {
   source.visual->type=asset::VisualType::MESH;
   source.visual->name="mesh";
   for(bool graphics:{false,true}) {
-    StaticObjects objects(packed,graphics,false);
+    StaticObjects objects(packed,graphics,true);
     const auto* entry=objects.resolve(source);
     require(entry && (!graphics || entry->second.model.asset=="replacement") &&
             entry->second.collision.asset=="collider","scene overwrote a component layer");
     }
+  auto effect=first;
+  WorldEntities::Particle fx;
+  fx.visual="fire";
+  effect.components={fx};
+  Catalogue::write(root/"fire",manifest,{effect});
+  auto particles=Catalogue::open(root/"fire",manifest);
+  std::get<WorldEntities::Particle>(effect.components.front()).visual="sparks";
+  Catalogue::write(root/"sparks",manifest,{effect});
+  particles.writeLayer(root/"effect.wclayer",Catalogue::open(root/"sparks",manifest));
+  particles.applyLayer(root/"effect.wclayer");
+  source.visual->name="fire";
+  StaticObjects effects(particles,true,false);
+  const auto installed=effects.takeScene(effect.key,source.visual.get());
+  require(installed && std::get<WorldEntities::Particle>(*installed).visual=="sparks","particle override lost");
   damaged=bytes;
   damage(Kind::Light);
   }

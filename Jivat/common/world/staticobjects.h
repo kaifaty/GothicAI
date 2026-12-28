@@ -25,7 +25,7 @@ class StaticObjects final {
     ~StaticObjects();
     void addCatalogue(const Catalogue& catalogue, bool graphics, bool streamSounds);
     const Registration* resolve(const WorldEntities::SceneEntry& source);
-    std::optional<Component> takeScene(const Key& key);
+    std::optional<Component> takeScene(const Key& key,const asset::Visual* visual);
     const Pickup* pickup(const Key& key) const;
     const Registration& at(const Key& key) const;
     DynamicWorldTypes::Item place(const Registration& entry, DynamicWorld& physics, const Tempest::Matrix4x4& transform,
@@ -35,7 +35,8 @@ class StaticObjects final {
 
   private:
     std::map<Key,Parts> objects;
-    std::map<Key,Component> scene;
+    struct ScenePart { Component value; bool overridden=false; };
+    std::map<Key,ScenePart> scene;
     std::map<Key,Pickup> pickups;
     std::map<std::string,StaticShape> shapes;
     size_t evicted=0;

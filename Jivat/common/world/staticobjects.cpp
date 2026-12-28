@@ -27,7 +27,7 @@ void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool s
        block.kind==Kind::Sound || block.kind==Kind::SceneCamera || block.kind==Kind::Damage || block.kind==Kind::Particle) {
       for(auto& row:catalogue.read(block.kind,block.cell)) {
         const auto& key=catalogue.identities()[row.entity].key;
-        if(!scene.emplace(key,std::move(row.value)).second)
+        if(!scene.emplace(key,ScenePart{std::move(row.value),catalogue.overridden(block.kind,row.entity)}).second)
           throw std::runtime_error(key.path+": conflicting scene roles");
         }
       continue;
@@ -67,10 +67,13 @@ size_t StaticObjects::releaseIdleShapes() {
   return released;
   }
 
-std::optional<Component> StaticObjects::takeScene(const Key& key) {
+std::optional<Component> StaticObjects::takeScene(const Key& key,const asset::Visual* visual) {
   auto record=scene.extract(key);
   if(record.empty()) return std::nullopt;
-  return std::move(record.mapped());
+  auto& part=record.mapped();
+  if(auto* fx=std::get_if<Particle>(&part.value);fx && visual && !part.overridden)
+    fx->visual=visual->name;
+  return std::move(part.value);
   }
 
 const Pickup* StaticObjects::pickup(const Key& key) const {
