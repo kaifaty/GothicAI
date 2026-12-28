@@ -21,6 +21,7 @@
 #include "graphics/grass/grassdiag.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/treeboughasset.h"
+#include "graphics/watermaterial.h"
 
 using namespace Tempest;
 

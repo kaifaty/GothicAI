@@ -5,6 +5,7 @@
 #include "graphics/hearthfire.h"
 #include "graphics/riverflow.h"
 #include "graphics/skinsss.h"
+#include "graphics/watermaterial.h"
 #include "graphics/windowauto.h"
 
 #include "utils/parser.h"
