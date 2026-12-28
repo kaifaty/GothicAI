@@ -2769,7 +2769,7 @@ window of walking to and fro; `appcadence.csv` supplies complete app-frame inter
 must never be presented as game FPS. Limits are +0.3 ms native physics p95 and 5% mean FPS loss.
 
 `character on|off`, `character route <name>`, `character begin|end`, `character prop <item|mug|barrel|table>`,
-`character prop-checkpoint`, `character ride <dynamic|kinematic|mover>`, `character ride-start`,
+`character prop-checkpoint`, `character prop-push <x> <y> <z> <cm/s>`, `character ride <dynamic|kinematic|mover>`, `character ride-start`,
 `character ride-checkpoint`, `character cleanup`, `character save <label>` and the first-command
 `character initial` are test-only commands. `CHARACTER_VIRTUAL=1` also works with `scripts/e2e.sh`
 for the single requested `SCENARIO=m5b` check, without changing the user's Gothic.ini.
