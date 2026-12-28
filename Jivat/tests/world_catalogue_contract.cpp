@@ -835,6 +835,56 @@ void componentStreaming(const fs::path& root) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
   {
+  // Two neighbouring ranges, with two consumers of one placement and a
+  // second placement in the same block. Cancel only one consumer in flight.
+  size_t sounds=0;
+  Stream stream(game,limits,{
+    [&](const Stream::Resource& r,const Instance&) {
+      require(r.kind==Kind::Sound && std::get<WorldEntities::Sound>(*r.data)==bell,"wrong batched component");
+      ++sounds;
+      },
+    [](const Stream::Resource&,Simulation*){}
+    });
+  const auto localBytes=index.block(Kind::Sound,{0,0})->size;
+  const auto remoteBytes=index.block(Kind::Sound,{1,0})->size;
+  const auto total=localBytes+remoteBytes;
+  const auto local=stream.request(a,Kind::Sound,{Reason::Listener,1});
+  const auto child=stream.request(b,Kind::Sound,{Reason::Listener});
+  const auto remote=stream.request(c,Kind::Sound,{Reason::Listener});
+  stream.pump({total,0,frame.until});
+  const auto keep=stream.request(a,Kind::Sound,{Reason::Listener,2});
+  stream.cancel(local);
+  drain(stream);
+  const auto stats=stream.stats();
+  require(local && sounds==3 && stream.status(local)==Status::Missing && stream.status(keep)==Status::Resident &&
+          stream.status(child)==Status::Resident && stream.status(remote)==Status::Resident &&
+          stats.ioBlocks==2 && stats.ioReads==1 && stats.ioBytes==total && !stats.ioExtraBytes &&
+          stats.openHandles && stats.bufferPeak>=total && stats.poolPeak>=stats.bufferPeak && stats.poolPeak<=limits.bytes,
+          "shared range was reread, overread or cancelled for a live consumer");
+  for(auto ticket:{keep,child,remote}) stream.cancel(ticket);
+  require(!stream.stats().bytes && !stream.stats().bufferBytes,"shared read leaked a reservation");
+
+  // The next frame permits only the first range, reusing the same buffer.
+  const auto again=stream.request(a,Kind::Sound,{Reason::Listener});
+  const auto far=stream.request(c,Kind::Sound,{Reason::Listener});
+  stream.pump({localBytes,0,frame.until});
+  waitComponent([&]{ stream.pump({0,UINT64_MAX,frame.until}); return !stream.stats().reading; });
+  require(stream.status(again)==Status::Resident && stream.status(far)==Status::Pending &&
+          stream.stats().ioBytes==total+localBytes && stream.stats().bufferReuses,"batch exceeded frame budget or lost buffer");
+  stream.cancel(again);
+  stream.cancel(far);
+
+  // A CRC failure in one range must not poison its neighbour.
+  const auto bad=stream.request(a,Kind::Light,{Reason::View});
+  const auto good=stream.request(a,Kind::Sound,{Reason::Listener});
+  drain(stream);
+  require(stream.status(bad)==Status::Failed && stream.status(good)==Status::Resident &&
+          stream.stats().ioReads==3 && sounds==5,"bad CRC escaped its range");
+  stream.cancel(bad);
+  stream.cancel(good);
+  require(!stream.stats().bytes && !stream.stats().bufferBytes,"failed block retained a buffer");
+  }
+  {
   Stream stream(game,limits,callbacks);
   const auto listen=stream.request(a,Kind::Sound,{Reason::Listener,1});
   const auto another=stream.request(a,Kind::Sound,{Reason::Listener,2});
@@ -960,6 +1010,16 @@ void componentStreaming(const fs::path& root) {
   require(stream.status(blocked)==Status::Resident,"deferred component never resumed");
   }
   {
+  const auto charge=Stream::reservation(*index.block(Kind::Collision,{0,0}));
+  Stream stream(game,{3,charge,charge},callbacks);
+  const auto optional=stream.request(a,Kind::Collision,{Reason::Prefetch});
+  stream.pump(frame);
+  const auto mandatory=stream.request(a,Kind::Collision,{Reason::Support});
+  drain(stream);
+  require(optional && stream.status(optional)==Status::Missing && stream.status(mandatory)==Status::Resident &&
+          stream.stats().ioReads==1,"rejected prediction poisoned mandatory support");
+  }
+  {
   // Complete a genuine old read after each invalidation, even if cancellation
   // has been observed. The final session deliberately reuses the same IDs.
   std::atomic_bool started=false,allow=false,stopped=false;
@@ -970,7 +1030,7 @@ void componentStreaming(const fs::path& root) {
     return cat.read(block.kind,block.cell);
     });
   published.clear();
-  for(int step=0;step<3;++step) {
+  for(int step=0;step<4;++step) {
     started=false;
     allow=false;
     stopped=false;
@@ -983,10 +1043,14 @@ void componentStreaming(const fs::path& root) {
       game.move(a,transform);
       }
     if(step==1) game.remove(c);
-    if(step==2) game=fresh();
+    if(step==2) {
+      game.enter("AWAY");
+      game.enter("SESSION");
+      }
+    if(step==3) game=fresh();
     require(stream.status(stale)==Status::Missing,"obsolete ticket survived invalidation");
     if(step==1) game=fresh();
-    if(step==2) {
+    if(step==3) {
       require(game.placed(other.key)==c,"expected reused entity id");
       stream.request(c,Kind::Sound,{Reason::Listener});
       game.setSound(c,true);
@@ -995,7 +1059,7 @@ void componentStreaming(const fs::path& root) {
     allow=true;
     drain(stream);
     require(stream.stats().kinds[size_t(Kind::Sound)].discarded==uint64_t(step+1) &&
-            (step==2 ? published.size()==1 && latest : stopped && published.empty()),"published obsolete work");
+            (step==3 ? published.size()==1 && latest : stopped && published.empty()),"published obsolete work");
     }
   }
   {
@@ -1020,22 +1084,36 @@ void componentStreaming(const fs::path& root) {
   }
   std::atomic_bool started=false,cancelled=false;
   {
-  Stream stream(game,limits,callbacks,[&](const Catalogue&,const Block&,const std::atomic_bool& stop) {
+  Stream stream(game,limits,callbacks,[&](const Catalogue& cat,const Block& block,const std::atomic_bool& stop) {
+    if(block.kind==Kind::Collision) return cat.read(block.kind,block.cell,&stop);
     started=true;
     waitComponent([&]{ return stop.load(); });
     cancelled=true;
     return std::vector<Entry>{};
     });
-  stream.request(a,Kind::Model,{Reason::View});
+  const auto background=stream.request(a,Kind::Model,{Reason::NearView});
   stream.pump(frame);
   waitComponent([&]{ return started.load(); });
+  const auto support=stream.request(a,Kind::Collision,{Reason::Support});
+  waitComponent([&]{ stream.pump(frame); return stream.status(support)==Status::Resident; });
+  require(!cancelled && stream.status(background)==Status::Pending,"support waited for the background reader");
   }
   require(cancelled,"shutdown did not stop the reader");
   Stream reopened(game,limits,callbacks);
   const auto model=reopened.request(a,Kind::Model,{Reason::View});
   drain(reopened);
   require(reopened.status(model)==Status::Resident,"stream did not reopen");
-  std::puts("Component stream: independent owners, budgets, cancellation, 3 late reads discarded, shutdown and reopen passed");
+  reopened.cancel(model);
+  // Truncate a live generation after indexing, leaving all but one byte of
+  // the requested range. A partial response must not reach the owner.
+  const auto* part=game.catalogueFor(first.key)->block(Kind::Sound,{0,0});
+  fs::resize_file(dir/"entities/components.wca",part->offset+part->size-1);
+  const auto before=published.size();
+  const auto partial=reopened.request(a,Kind::Sound,{Reason::Listener});
+  drain(reopened);
+  require(reopened.status(partial)==Status::Failed && published.size()==before &&
+          !reopened.stats().bytes && !reopened.stats().bufferBytes,"partial range published or leaked a reservation");
+  std::puts("Component stream: batched ranges, independent owners, budgets, cancellation, 4 late reads discarded, shutdown and reopen passed");
   }
 
 void fixtureSets(const fs::path& root) {
