@@ -5,6 +5,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -152,40 +154,42 @@ std::string NpcChests::of(World& world, Npc& npc) {
   const auto npcPos = npc.position();
   const auto me     = npcSymbol(world,npc);
 
-  auto alreadyAdded = [&](const Interactive* c) noexcept -> bool {
-    for(const auto& m : mine)
-      if(m.chest == c)
-        return true;
-    return false;
-    };
+  const auto& owned = world.containersByOwner(me);
+  const auto& keyed = world.keyedContainers();
 
-  // Memoize per-call key inventory lookups so each distinct key name resolves once.
-  std::vector<std::pair<std::string_view, bool>> keyCache;
+  std::unordered_set<const Interactive*> seen;
+  seen.reserve(owned.size() + 8u);
+  mine.reserve(owned.size());
+
+  // Memoize per-call key inventory lookups in O(1) so each distinct key name resolves once.
+  std::unordered_map<std::string_view, bool> keyCache;
   auto npcHasKey = [&](Interactive& c) -> bool {
     const std::string_view kn = c.keyName();
     if(kn.empty())
       return false;
-    for(const auto& kv : keyCache)
-      if(kv.first == kn)
-        return kv.second;
-    const bool ok = hasKey(world, npc, c);
-    keyCache.emplace_back(kn, ok);
-    return ok;
+    auto [it, inserted] = keyCache.emplace(kn, false);
+    if(inserted)
+      it->second = hasKey(world, npc, c);
+    return it->second;
     };
 
   // 1) Owner-matched containers (exact `upper(owner) == me` via indexed uppercase bucket).
-  for(Interactive* m : world.containersByOwner(me)) {
-    if(m == nullptr || alreadyAdded(m))
+  //    `ContainerIndex::rebuild` inserts each container once, so we record directly into `seen` in O(1).
+  for(Interactive* m : owned) {
+    if(m == nullptr)
       continue;
+    seen.insert(m);
     mine.push_back({m, "owner", dist(npcPos, m->position()), world.containerOrder(m), npcHasKey(*m)});
     }
 
   // 2) Keyed containers (checked before other-owner exclusion, matching `whose()`).
-  for(Interactive* m : world.keyedContainers()) {
-    if(m == nullptr || alreadyAdded(m))
+  for(Interactive* m : keyed) {
+    if(m == nullptr || seen.find(m) != seen.end())
       continue;
-    if(npcHasKey(*m))
+    if(npcHasKey(*m)) {
+      seen.insert(m);
       mine.push_back({m, "key", dist(npcPos, m->position()), world.containerOrder(m), true});
+      }
     }
 
   // 3) Unowned containers within HomeRange of any point in the NPC's daily routine (resolved once).
@@ -200,7 +204,7 @@ std::string NpcChests::of(World& world, Npc& npc) {
     });
   for(const WayPoint* wp : routineWps) {
     world.forEachUnownedContainerInRadius(wp->position(), HomeRange, [&](Interactive& c) {
-      if(alreadyAdded(&c))
+      if(!seen.insert(&c).second)
         return;
       mine.push_back({&c, "home", dist(npcPos, c.position()), world.containerOrder(&c), false});
       });

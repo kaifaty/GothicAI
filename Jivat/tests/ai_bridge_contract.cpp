@@ -359,6 +359,13 @@ rapidjson::Document parseJson(std::string_view text) {
   return doc;
   }
 
+rapidjson::Document parseJsonArray(std::string_view text) {
+  rapidjson::Document doc;
+  doc.Parse(text.data(), text.size());
+  CHECK(!doc.HasParseError() && doc.IsArray());
+  return doc;
+  }
+
 void testRpgContractsAndBaseGothicHello(const fs::path& repoRoot, const fs::path& tmpRoot) {
   // 1. GameRules guild predicates & storyHost() on standalone Ashvale content.
   {
@@ -1109,15 +1116,15 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
               const float x = -3150.f + float(c) * 100.f; // [-3150, 3150]
               auto wp = std::make_shared<asset::WayPoint>();
               wp->name     = "WP_G_" + std::to_string(r) + "_" + std::to_string(c);
-              wp->position = {x, 0.f, z};
+              wp->position = {x, 50.f, z};
               denseNet.points.push_back(std::move(wp));
               }
             }
-          // Deliberate equal-distance tie pair at +/-15 cm around (-150, 0, -3500) -> competes for top-2!
+          // Deliberate equal-distance tie pair at +/-15 cm around (-150, 50, -3500) -> competes for top-2!
           auto addExtraWp = [&](const char* nm, float x, float z) {
             auto wp = std::make_shared<asset::WayPoint>();
             wp->name     = nm;
-            wp->position = {x, 0.f, z};
+            wp->position = {x, 50.f, z};
             denseNet.points.push_back(std::move(wp));
             };
           addExtraWp("WP_TIE_EARLY", -150.f + 15.f, -3500.f);
@@ -1162,20 +1169,22 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
           CHECK(humanInst.has_value());
           std::vector<Npc*> spawnedNpcs;
           if(humanInst) {
-            hero->setPosition({0.f, 0.f, -3500.f});
+            hero->setPosition({0.f, 50.f, -3500.f});
             spawnedNpcs.reserve(205);
             for(size_t i = 0; i < 200; ++i) {
               const float nx = -1600.f + float(i % 20) * 165.f;
               const float nz = -4400.f + float(i / 20) * 40.f; // behind z = -3800 wall
-              if(Npc* n = world->addNpc(*humanInst, {nx, 0.f, nz}))
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, nz}))
                 spawnedNpcs.push_back(n);
               }
             for(size_t i = 0; i < 5; ++i) {
               const float nx = -400.f + float(i) * 200.f;
-              if(Npc* n = world->addNpc(*humanInst, {nx, 0.f, -3300.f}))
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, -3300.f}))
                 spawnedNpcs.push_back(n);
               }
             CHECK(spawnedNpcs.size() == 205u);
+            // Flush deferred TR_Pos transforms into visual.pos so mapHeadBone() reflects new positions.
+            gothic.tick(16);
 
             std::vector<std::string> obsMsgs;
             NpcObserver obs(
@@ -1305,7 +1314,7 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
             // 8d) NpcController::buildSnapshot nearby_waypoints: O(log W) wpKdTree & exact parity on 4,096+ WPs!
             {
               Npc* probeNpc = spawnedNpcs[200];
-              probeNpc->setPosition({-150.f, 0.f, -3500.f});
+              probeNpc->setPosition({-150.f, 50.f, -3500.f});
               NpcController snapCtrl([](std::string&&) {});
               AiBridgePerfContract::QueryProbes wpProbes{};
               std::string snapStr;
@@ -1376,14 +1385,14 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
                                             AiNpc::npcId(*world, *miraTmp) + "\",\"" +
                                             AiNpc::npcId(*world, *vardTmp) + "\",\"" +
                                             AiNpc::npcId(*world, *raiderTmp) + "\"]";
-                const auto reqDoc = parseJson(reqJson);
+                const auto reqDoc = parseJsonArray(reqJson);
                 uint64_t axesCalls = 0;
                 setHeroAxesCallCounter(&axesCalls);
                 NpcView viewProbe([](std::string&&) {});
                 const std::string viewsOut = viewProbe.views(*world, reqDoc);
                 setHeroAxesCallCounter(nullptr);
                 CHECK(axesCalls == 1u);
-                const auto vDoc = parseJson(viewsOut);
+                const auto vDoc = parseJsonArray(viewsOut);
                 CHECK(vDoc.IsArray() && vDoc.Size() == 4u);
                 const HeroAxes refAx = heroAxes(*hero);
                 auto refFromHero = [&](const Tempest::Vec3& at) -> std::string_view {
@@ -1540,8 +1549,8 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
           // NpcChests::of() exact parity vs linear oracle (covers owner, key, and k-d tree unowned routine radius).
           kale->setPosition({500.f, 0.f, -3400.f});
           const std::string actualOf = NpcChests::of(*world, *kale);
-          const auto        actualOfDoc = parseJson(actualOf);
-          const auto        refOfDoc    = parseJson(refOf(*kale));
+          const auto        actualOfDoc = parseJsonArray(actualOf);
+          const auto        refOfDoc    = parseJsonArray(refOf(*kale));
           CHECK(actualOfDoc.IsArray() && refOfDoc.IsArray());
           CHECK(actualOfDoc.Size() == refOfDoc.Size());
           CHECK(actualOfDoc.Size() >= 7u); // 5 owned + 1 keyed + 1 near WP_ASH_SQUARE
@@ -1567,13 +1576,16 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
           CHECK(cProbe.indexBuilds == 2u);
 
           // Live moveEvent coherence: moving an unowned chest into WP_ASH_FOREST's 1500 cm HomeRange updates spatial index.
-          if(origUnique != nullptr) {
+          const WayPoint* forestWp = world->findPoint("WP_ASH_FOREST");
+          CHECK(forestWp != nullptr);
+          if(origUnique != nullptr && forestWp != nullptr) {
+            const auto targetPos = forestWp->position() + Tempest::Vec3(50.f, 0.f, 0.f);
             Tempest::Matrix4x4 moved = Tempest::Matrix4x4::mkIdentity();
-            moved.translate(-1550.f, 50.f, 3200.f);
+            moved.translate(targetPos.x, targetPos.y, targetPos.z);
             origUnique->setLocalTransform(moved);
             const std::string afterMoveOf = NpcChests::of(*world, *kale);
-            const auto        afterDoc    = parseJson(afterMoveOf);
-            const auto        afterRef    = parseJson(refOf(*kale));
+            const auto        afterDoc    = parseJsonArray(afterMoveOf);
+            const auto        afterRef    = parseJsonArray(refOf(*kale));
             CHECK(afterDoc.Size() == afterRef.Size());
             CHECK(afterDoc.Size() == actualOfDoc.Size() + 1u);
             CHECK(cProbe.indexBuilds == 3u);
