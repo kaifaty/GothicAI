@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle, Fact
@@ -20,6 +20,7 @@ from .deal_text import term
 from .game import GameError, GameLink
 from .gamedata.storygraph import StoryGraph
 from .mercy import fresh_surrender, fresh_yield
+from .npc_cheat import keeps
 from .people_knowledge import rumor_subject
 from .promise_breach import silence_facts
 from .protocol import DeedItem, DeedSnapshot, GameMessage, HeroDeed, NpcRoster, NpcViews, Session, Snapshot
@@ -94,6 +95,38 @@ def pickpocket_outcome(
     return None
 
 
+@dataclass
+class _CrimeIndex:
+    branch: str | None = None
+    seq: int = 0
+    crimes_first: dict[Any, Fact] = field(default_factory=dict)
+    crimes_latest: dict[Any, Fact] = field(default_factory=dict)
+    crime_entries_by_id: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    sides_by_npc_crime: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    forgiven_by_npc_crime: set[tuple[Any, Any]] = field(default_factory=set)
+    ordinary_silences: dict[tuple[Any, Any], list[tuple[int, Any]]] = field(default_factory=dict)
+    cover_silences: dict[tuple[Any, Any], list[tuple[int, Any]]] = field(default_factory=dict)
+    testimonies_by_tid: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    evidence_by_npc: dict[Any, list[tuple[int, Fact]]] = field(default_factory=dict)
+    seen_ids_by_npc: dict[Any, set[Any]] = field(default_factory=dict)
+    attitude_applied_by_npc: dict[Any, set[tuple[Any, Any]]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.crimes_first.clear()
+        self.crimes_latest.clear()
+        self.crime_entries_by_id.clear()
+        self.sides_by_npc_crime.clear()
+        self.forgiven_by_npc_crime.clear()
+        self.ordinary_silences.clear()
+        self.cover_silences.clear()
+        self.testimonies_by_tid.clear()
+        self.evidence_by_npc.clear()
+        self.seen_ids_by_npc.clear()
+        self.attitude_applied_by_npc.clear()
+
+
 class Crimes:
     def __init__(
         self,
@@ -123,6 +156,7 @@ class Crimes:
         self.react: CrimeReact | None = None
         self.people: dict[str, dict[str, Any]] = {}  # static world metadata, never beliefs
         self.sides = CrimeSides(self)
+        self._index = _CrimeIndex()
         self._noncrimes: set[str] = set()  # completed negative classifications, only in this world
         self.on_noncrime: list[Callable[[str], None]] = []
         chronicle.on_fact.append(self._on_fact)
@@ -138,11 +172,87 @@ class Crimes:
         if self._on_fact in self.chronicle.on_fact:
             self.chronicle.on_fact.remove(self._on_fact)
 
+    def _sync_index(self) -> _CrimeIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _CrimeIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        for seq, f in entries:
+            kind = f.get("fact")
+            if kind == "crime":
+                cid = f.get("id")
+                idx.crimes_first.setdefault(cid, f)
+                idx.crimes_latest[cid] = f
+                idx.crime_entries_by_id.setdefault(cid, []).append((seq, f))
+            elif kind == "crime_side":
+                idx.sides_by_npc_crime.setdefault((f.get("npc"), f.get("crime")), f)
+            elif kind == "forgiven":
+                idx.forgiven_by_npc_crime.add((f.get("npc"), f.get("crime")))
+            elif kind == "silenced":
+                key = (f.get("npc"), f.get("crime"))
+                deal = f.get("deal", "")
+                if f.get("cover"):
+                    idx.cover_silences.setdefault(key, []).append((seq, deal))
+                else:
+                    idx.ordinary_silences.setdefault(key, []).append((seq, deal))
+            elif kind == "deal":
+                npc_raw = f.get("npc")
+                deal = str(f.get("deal", ""))
+                for s_key in f.get("silence", ()):
+                    if isinstance(s_key, str) and s_key.startswith("crime:"):
+                        idx.ordinary_silences.setdefault(
+                            (npc_raw, s_key.removeprefix("crime:")), []
+                        ).append((seq, deal))
+                promise = f.get("cover")
+                if isinstance(promise, dict) and promise.get("crime"):
+                    idx.cover_silences.setdefault((npc_raw, promise["crime"]), []).append((seq, deal))
+            elif kind == "crime_seen":
+                npc_raw = f.get("npc")
+                idx.evidence_by_npc.setdefault(npc_raw, []).append((seq, f))
+                idx.seen_ids_by_npc.setdefault(npc_raw, set()).add(f.get("crime"))
+            elif kind == "rumor":
+                if rumor_subject(f) == "PLAYER" and f.get("crime"):
+                    idx.evidence_by_npc.setdefault(f.get("to"), []).append((seq, f))
+            elif kind == "testimony":
+                idx.testimonies_by_tid.setdefault(f.get("id"), []).append((seq, f))
+                idx.evidence_by_npc.setdefault(f.get("npc"), []).append((seq, f))
+            elif kind == "crime_suspected":
+                idx.evidence_by_npc.setdefault(f.get("npc"), []).append((seq, f))
+            elif kind == "crime_attitude":
+                idx.attitude_applied_by_npc.setdefault(f.get("npc"), set()).add(
+                    (f.get("crime"), f.get("attitude"))
+                )
+        idx.seq = head
+        return idx
+
+    def _is_silenced(self, idx: _CrimeIndex, npc: str, crime: str) -> bool:
+        key = (npc, crime)
+        for _, deal in idx.ordinary_silences.get(key, ()):
+            if keeps(self.chronicle, deal, "silence"):
+                return True
+        if self.cover:
+            for _, deal in idx.cover_silences.get(key, ()):
+                if keeps(self.chronicle, deal, "cover"):
+                    return True
+        return False
+
     def crime(self, crime: str) -> Fact | None:
+        if (idx := self._sync_index()) is not None:
+            return idx.crimes_first.get(crime)
         return next((f for f in self.facts() if f.get("id") == crime), None)
 
     def side(self, npc: str, crime: str) -> Fact | None:
         """A witness's recorded side, inherited with the save branch like the deed itself."""
+        if (idx := self._sync_index()) is not None:
+            return idx.sides_by_npc_crime.get((npc.upper(), crime))
         return next((
             fact for fact in self.chronicle.facts("crime_side")
             if fact.get("npc") == npc.upper() and fact.get("crime") == crime
@@ -181,7 +291,11 @@ class Crimes:
         npc = npc.upper()
         if side := self._side_excuse(npc, crime):
             return side
-        for fact in self.chronicle.facts():
+        if (idx := self._sync_index()) is not None:
+            facts_iter: Iterable[Fact] = (f for _, f in idx.evidence_by_npc.get(npc, ()))
+        else:
+            facts_iter = self.chronicle.facts()
+        for fact in facts_iter:
             if (
                 fact.get("fact") == "rumor" and fact.get("to") == npc
                 and fact.get("crime") == crime and rumor_subject(fact) == "PLAYER"
@@ -238,6 +352,17 @@ class Crimes:
                 listener(deed)
 
     def seen(self, npc: str) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            ids = idx.seen_ids_by_npc.get(npc.upper())
+            if not ids:
+                return []
+            matched = [
+                entry
+                for cid in ids
+                for entry in idx.crime_entries_by_id.get(cid, ())
+            ]
+            matched.sort(key=lambda pair: pair[0])
+            return [f for _, f in matched]
         ids = {f.get("crime") for f in self.chronicle.facts("crime_seen") if f.get("npc") == npc.upper()}
         return [f for f in self.facts() if f.get("id") in ids]
 
@@ -248,6 +373,22 @@ class Crimes:
             return []  # testimony about another NPC never proves anything about the hero
         if self.cover or not testimony.get("cover"):
             return list(testimony.get("crime_told", []))
+        if (idx := self._sync_index()) is not None:
+            t_seq = next(
+                (s for s, f in idx.testimonies_by_tid.get(testimony.get("id"), ()) if f == testimony),
+                None,
+            )
+            witness = testimony.get("witness")
+            out: list[str] = []
+            for c in testimony.get("crime_saw", ()):
+                silences = idx.ordinary_silences.get((witness, c))
+                if silences and any(
+                    (t_seq is None or s_seq < t_seq) and keeps(self.chronicle, deal, "silence")
+                    for s_seq, deal in silences
+                ):
+                    continue
+                out.append(c)
+            return out
         silent = set()
         for fact in self.chronicle.facts():
             if fact == testimony:
@@ -262,18 +403,65 @@ class Crimes:
     def known(self, npc: str) -> list[CrimeKnowledge]:
         """The single view of an npc's knowledge. Ownership alone never teaches it anything."""
         npc = npc.upper()
+        rank = {"suspects": 0, "heard": 1, "seen": 2}
+        if (idx := self._sync_index()) is not None:
+            out: dict[tuple[str, str], CrimeKnowledge] = {}
+            for _, f in idx.evidence_by_npc.get(npc, ()):
+                entries: list[tuple[str, str, str, int, str]] = []
+                kind = f.get("fact")
+                if kind == "crime_seen":
+                    entries.append((f["crime"], "seen", npc, 0, "PLAYER"))
+                elif kind == "rumor":
+                    entries.append((f["crime"], "heard", f.get("from", ""), int(f.get("hops", 1)), "PLAYER"))
+                elif kind == "testimony":
+                    told = self.testimony_crimes(f)
+                    entries += [(c, "heard", f.get("witness", ""), 1, "PLAYER") for c in told]
+                elif kind == "crime_suspected":
+                    entries.append((f["crime"], "suspects", npc, 0, f.get("suspect", "PLAYER")))
+                for crime, degree, source, hops, suspect in entries:
+                    crime_fact = idx.crimes_latest.get(crime)
+                    if crime_fact is None:
+                        continue
+                    key = (crime, suspect)
+                    previous = out.get(key)
+                    excuse: dict[str, str] = {}
+                    if degree == "heard":
+                        excuse = (
+                            self._testimony_excuse(f, crime) if kind == "testimony"
+                            else {k: f.get(k, "") for k in ("excuse", "excuse_by", "excuse_by_name")}
+                        )
+                    if (
+                        previous is None
+                        or rank[degree] > rank[previous.degree]
+                        or (
+                            degree == previous.degree == "heard"
+                            and excuse.get("excuse")
+                            and not previous.excuse
+                        )
+                    ):
+                        forgiven = (npc, crime) in idx.forgiven_by_npc_crime
+                        silenced = self._is_silenced(idx, npc, crime)
+                        out[key] = CrimeKnowledge(
+                            crime_fact, degree, source, hops, suspect, forgiven, silenced,
+                            excuse.get("excuse", ""), excuse.get("excuse_by", ""),
+                            excuse.get("excuse_by_name", ""),
+                        )
+            return list(out.values())
         facts = self.chronicle.facts()
         crimes = {f["id"]: f for f in facts if f.get("fact") == "crime"}
         silences = {
             (promise.get("npc"), promise.get("crime"))
             for f in facts for promise in silence_facts(self.chronicle, f, cover=self.cover)
         }
-        out: dict[tuple[str, str], CrimeKnowledge] = {}
-        rank = {"suspects": 0, "heard": 1, "seen": 2}
+        forgiven_set = {
+            (s.get("npc"), s.get("crime"))
+            for s in facts if s.get("fact") == "forgiven"
+        }
+        out = {}
         for f in facts:
             if f.get("fact") == "rumor" and rumor_subject(f) != "PLAYER":
                 continue
-            entries: list[tuple[str, str, str, int, str]] = []
+            entries = []
             if f.get("fact") == "crime_seen" and f.get("npc") == npc:
                 entries.append((f["crime"], "seen", npc, 0, "PLAYER"))
             elif f.get("fact") == "rumor" and f.get("to") == npc and f.get("crime"):
@@ -292,16 +480,13 @@ class Crimes:
                 if degree == "heard":
                     excuse = (
                         self._testimony_excuse(f, crime) if f.get("fact") == "testimony"
-                        else {key: f.get(key, "") for key in ("excuse", "excuse_by", "excuse_by_name")}
+                        else {k: f.get(k, "") for k in ("excuse", "excuse_by", "excuse_by_name")}
                     )
                 if (
                     previous is None or rank[degree] > rank[previous.degree]
                     or (degree == previous.degree == "heard" and excuse.get("excuse") and not previous.excuse)
                 ):
-                    forgiven = any(
-                        s.get("fact") == "forgiven" and s.get("npc") == npc and s.get("crime") == crime
-                        for s in facts
-                    )
+                    forgiven = (npc, crime) in forgiven_set
                     silenced = (npc, crime) in silences
                     out[key] = CrimeKnowledge(
                         crimes[crime], degree, source, hops, suspect, forgiven, silenced,
@@ -448,11 +633,14 @@ class Crimes:
         if self.dialogue is None:
             return
         npc = npc.upper()
-        applied = {
-            (f.get("crime"), f.get("attitude"))
-            for f in self.chronicle.facts("crime_attitude")
-            if f.get("npc") == npc
-        }
+        if (idx := self._sync_index()) is not None:
+            applied: set[tuple[Any, Any]] = idx.attitude_applied_by_npc.get(npc, set())
+        else:
+            applied = {
+                (f.get("crime"), f.get("attitude"))
+                for f in self.chronicle.facts("crime_attitude")
+                if f.get("npc") == npc
+            }
         pending = []
         for knowledge in self.known(npc):
             crime = knowledge.crime["id"]
@@ -738,7 +926,7 @@ class Crimes:
             return None
         # Reconnect delivery or duplicate perceptions cannot turn one deed into two crimes. The
         # branch query also survives a save/load, unlike a process-wide set of event ids.
-        if any(f.get("id") == deed.id for f in self.facts()):
+        if self.crime(deed.id) is not None:
             return None
 
         victim, owner = self._npc(deed.victim), ""
