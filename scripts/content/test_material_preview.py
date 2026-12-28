@@ -16,7 +16,7 @@ def test_meadow_road_preview_matches_shader_constants():
     # Read the defaults used by scripts/content/landscape_meadow_road.py.
     import landscape_meadow_road as road
 
-    shader = Path(__file__).resolve().parents[2] / "OpenGothic/shader/grass/grass_track.glsl"
+    shader = Path(__file__).resolve().parents[2] / "Jivat/shader/grass/grass_track.glsl"
     source = re.sub(r"/\*.*?\*/|//[^\n]*", "", shader.read_text(encoding="utf-8"), flags=re.DOTALL)
     scalars = {
         "GrassTrackBody": road.BODY,

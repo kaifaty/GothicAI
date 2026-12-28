@@ -29,7 +29,7 @@ content-convert time-world $T/w16/worlds/NEWWORLD
 
 *This section describes version 1, as task 2 measured it. Version 2 and its index are in [«Version 2»](#version-2-2026-11-13) below.*
 
-Little-endian, uncompressed, one file per cell beside its GLB (`chunks/4_-2.glb` → `chunks/4_-2.wcb`). Code: [`OpenGothic/common/worldchunkbinary.h`](../../../../OpenGothic/common/worldchunkbinary.h), whose header comment holds the byte table.
+Little-endian, uncompressed, one file per cell beside its GLB (`chunks/4_-2.glb` → `chunks/4_-2.wcb`). Code: [`Jivat/common/worldchunkbinary.h`](../../../../Jivat/common/worldchunkbinary.h), whose header comment holds the byte table.
 
 | Part | Size | Content |
 |---|---|---|
@@ -121,7 +121,7 @@ So a base cell's `.wcb` cooked with an override is not the one cooked without it
 
 ## Version 2 (2026-11-13)
 
-Task 2b answers the override question by the second choice above: a `.wcb` keeps only what follows from its own GLB and `world.json`, and what depends on the whole world and override set moves to one index per set, `chunks.wci`. Code: [`worldchunkbinary.h`](../../../../OpenGothic/common/worldchunkbinary.h) (the cell) and [`worldchunkindex.h`](../../../../OpenGothic/common/worldchunkindex.h) (the index); both header comments hold the byte tables.
+Task 2b answers the override question by the second choice above: a `.wcb` keeps only what follows from its own GLB and `world.json`, and what depends on the whole world and override set moves to one index per set, `chunks.wci`. Code: [`worldchunkbinary.h`](../../../../Jivat/common/worldchunkbinary.h) (the cell) and [`worldchunkindex.h`](../../../../Jivat/common/worldchunkindex.h) (the index); both header comments hold the byte tables.
 
 ### The layout as built
 
@@ -209,7 +209,7 @@ At ×16, reading and validating every cell and the index takes 99 ms (73 + 26), 
 
 ## Task 3: the game's reader (2026-11-13)
 
-`ChunkMeshSource::read`, which the streaming manager calls each time a cell enters the ring, now takes the cell from its `.wcb` and the set's index ([`worldchunkcookedsource.h`](../../../../OpenGothic/common/worldchunkcookedsource.h)). It does so when the index found at world load names the same source world, lists the same cells in the same order and carries the totals `readWorldChunks` has just produced, the cell's GLB has the length of the index's entry, and the `.wcb` carries that entry's GLB length and SHA-256. Otherwise the cell is read from its GLB, with the same result; `OPENGOTHIC_WCB=0` turns the cooked path off. The start of the game is unchanged: `readWorldChunks` still parses every GLB, and now also reads and checks the index (0.1 ms).
+`ChunkMeshSource::read`, which the streaming manager calls each time a cell enters the ring, now takes the cell from its `.wcb` and the set's index ([`worldchunkcookedsource.h`](../../../../Jivat/common/worldchunkcookedsource.h)). It does so when the index found at world load names the same source world, lists the same cells in the same order and carries the totals `readWorldChunks` has just produced, the cell's GLB has the length of the index's entry, and the `.wcb` carries that entry's GLB length and SHA-256. Otherwise the cell is read from its GLB, with the same result; `JIVAT_WCB=0` turns the cooked path off. The start of the game is unchanged: `readWorldChunks` still parses every GLB, and now also reads and checks the index (0.1 ms).
 
 ### Machine and commands
 
@@ -224,7 +224,7 @@ content-convert time-world $T/<set>/worlds/NEWWORLD
 
 ### Wall time, `NEWWORLD`
 
-Five runs each, milliseconds: median, then min–max. The GLB row reads with `currentFile=true`, which always takes the GLB path; with the files unchanged it reads what `OPENGOTHIC_WCB=0` reads. The triangle lists are now built before the timed region in both rows.
+Five runs each, milliseconds: median, then min–max. The GLB row reads with `currentFile=true`, which always takes the GLB path; with the files unchanged it reads what `JIVAT_WCB=0` reads. The triangle lists are now built before the timed region in both rows.
 
 | Stage | ×1 | ×16 |
 |---|---:|---:|
@@ -239,9 +239,9 @@ The cooked read is 10 times faster at ×1 and 20 times at ×16 (1 013 458 triang
 
 ### In the game
 
-The flight bench `scripts/bench.sh streaming-flythrough` on Ryzen with the ×1 copy (`OPENGOTHIC_BASE=$T/x1`, its own `OPENGOTHIC_BASE_CACHE`, `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=` empty), once with the cooked path and then once with `OPENGOTHIC_WCB=0`. The cooked run came first, with cold derived and pipeline caches. Both exited 0. The `[world-chunks]` line the bench now logs at the end of each pass counts reads since world load:
+The flight bench `scripts/bench.sh streaming-flythrough` on Ryzen with the ×1 copy (`JIVAT_BASE=$T/x1`, its own `JIVAT_BASE_CACHE`, `JIVAT_CONTENT=` and `JIVAT_TEXTURES=` empty), once with the cooked path and then once with `JIVAT_WCB=0`. The cooked run came first, with cold derived and pipeline caches. Both exited 0. The `[world-chunks]` line the bench now logs at the end of each pass counts reads since world load:
 
-| | cooked path | `OPENGOTHIC_WCB=0` |
+| | cooked path | `JIVAT_WCB=0` |
 |---|---:|---:|
 | bench | exit 0, 202 s | exit 0, 197 s |
 | index line at load | 403 of 403 cells from `.wcb` | none (path off) |
@@ -255,7 +255,7 @@ Every cell was read once, during load and warm-up: in this route no cell leaves 
 
 ## Task 4: world cloth (2026-11-13)
 
-`WorldCloth::extract` searches the stitched mesh for cloth islands, which cross cell borders. The cook now runs that search once per world and override set and writes its result beside the index as `cloth.wcl` ([`worldclothbundle.h`](../../../../OpenGothic/common/physics/worldclothbundle.h) holds the byte table): the surfaces, the original mesh, and per cell the ascending local triangle ordinals taken out as cloth. At load `extract` takes it when the cooked index is in use, every GLB had its index entry's length, and the bundle names the same source world, the SHA-256 of the index bytes the load read, this build's rules hash and `WorldCloth::Algorithm`. Otherwise, and on any failure, it runs the island search as before. The landscape and the chunk table come from the same `retainWorldTriangles` call on both paths. `OPENGOTHIC_WCB=0` turns the bundle off with the index. The whole cook now runs under an exclusive lock on the index's directory (`flock`; a named mutex on Windows, not run here).
+`WorldCloth::extract` searches the stitched mesh for cloth islands, which cross cell borders. The cook now runs that search once per world and override set and writes its result beside the index as `cloth.wcl` ([`worldclothbundle.h`](../../../../Jivat/common/physics/worldclothbundle.h) holds the byte table): the surfaces, the original mesh, and per cell the ascending local triangle ordinals taken out as cloth. At load `extract` takes it when the cooked index is in use, every GLB had its index entry's length, and the bundle names the same source world, the SHA-256 of the index bytes the load read, this build's rules hash and `WorldCloth::Algorithm`. Otherwise, and on any failure, it runs the island search as before. The landscape and the chunk table come from the same `retainWorldTriangles` call on both paths. `JIVAT_WCB=0` turns the bundle off with the index. The whole cook now runs under an exclusive lock on the index's directory (`flock`; a named mutex on Windows, not run here).
 
 ### Machine and commands
 
@@ -298,9 +298,9 @@ The bundle saves 12 ms of the island search at ×1 and 150 ms at ×16. What is l
 
 ### In the game
 
-`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`) with the ×1 copy (`OPENGOTHIC_BASE=$T/x1`, its own `OPENGOTHIC_BASE_CACHE`, `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=` empty), once with the cooked path and then once with `OPENGOTHIC_WCB=0`. The look of the cloth was not assessed: nothing in its simulation or drawing changed.
+`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`) with the ×1 copy (`JIVAT_BASE=$T/x1`, its own `JIVAT_BASE_CACHE`, `JIVAT_CONTENT=` and `JIVAT_TEXTURES=` empty), once with the cooked path and then once with `JIVAT_WCB=0`. The look of the cloth was not assessed: nothing in its simulation or drawing changed.
 
-| | cooked path | `OPENGOTHIC_WCB=0` |
+| | cooked path | `JIVAT_WCB=0` |
 |---|---|---|
 | bench | exit 0, 203 s | exit 0, 197 s |
 | `[world-cloth]` line | `bundle …/x1/worlds/NEWWORLD/cloth.wcl: 17 surfaces, 1280 triangles` | none: no index in use, the island search ran |
@@ -309,7 +309,7 @@ The bundle saves 12 ms of the island search at ×1 and 150 ms at ×16. What is l
 
 ## Task 5: the collision input (2026-11-13)
 
-Static collision packed the whole stitched landscape (`PackedMesh PK_Physic` in `DynamicWorld`'s constructor). The world load now builds that input from the cooked records instead ([`worldcollisionmesh.h`](../../../../OpenGothic/common/physics/worldcollisionmesh.h)): a slim `asset::WorldMesh` with the vertices, the vertex and material indices and the materials table, made from every cell's `.wcb` and the index by the assembler the converter's checks use (`assembleCookedWorld` with `CookedParts`, now in `worldchunkassemble.cpp`), with the world cloth bundle's exclusions left out. It is used when the index is in use, no GLB had another length at load, `WorldCloth::extract` took the bundle and every `.wcb` passes `checkCookedCell`; otherwise the stitched landscape, with one `[world-collision]` line. Until task 8 the stitched mesh still exists at load, so the cells are read a second time; the numbers below are that cost.
+Static collision packed the whole stitched landscape (`PackedMesh PK_Physic` in `DynamicWorld`'s constructor). The world load now builds that input from the cooked records instead ([`worldcollisionmesh.h`](../../../../Jivat/common/physics/worldcollisionmesh.h)): a slim `asset::WorldMesh` with the vertices, the vertex and material indices and the materials table, made from every cell's `.wcb` and the index by the assembler the converter's checks use (`assembleCookedWorld` with `CookedParts`, now in `worldchunkassemble.cpp`), with the world cloth bundle's exclusions left out. It is used when the index is in use, no GLB had another length at load, `WorldCloth::extract` took the bundle and every `.wcb` passes `checkCookedCell`; otherwise the stitched landscape, with one `[world-collision]` line. Until task 8 the stitched mesh still exists at load, so the cells are read a second time; the numbers below are that cost.
 
 ### Machine and commands
 
@@ -344,9 +344,9 @@ The Near summary of `time-world` now counts the ring's triangles before the bund
 
 ### In the game
 
-`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`) with the ×1 copy (`OPENGOTHIC_BASE=$T/x1`, its own `OPENGOTHIC_BASE_CACHE=$T/x1.cache`, `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=` empty): first the cooked path with a cold derived cache, then `OPENGOTHIC_WCB=0` on the caches the first run wrote. The look was not assessed.
+`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`) with the ×1 copy (`JIVAT_BASE=$T/x1`, its own `JIVAT_BASE_CACHE=$T/x1.cache`, `JIVAT_CONTENT=` and `JIVAT_TEXTURES=` empty): first the cooked path with a cold derived cache, then `JIVAT_WCB=0` on the caches the first run wrote. The look was not assessed.
 
-| | cooked path | `OPENGOTHIC_WCB=0` |
+| | cooked path | `JIVAT_WCB=0` |
 |---|---|---|
 | bench | exit 0, 202 s | exit 0, 197 s |
 | `[world-collision]` line | `chunks …/x1/worlds/NEWWORLD/chunks.wci: 472222 triangles, 260696 vertices, 57.1 ms` | none (no index in use) |
@@ -355,17 +355,17 @@ The Near summary of `time-world` now counts the ring's triangles before the bund
 | `landscape_pack` (Near ring at the start) | 35.4 ms | 95.8 ms |
 | frames, whole route: FPS, p99 | 105.3, 11.9 ms | 107.2, 11.8 ms |
 
-The second run accepted the collision cache the first run built from the collision mesh: the key is the same and the shapes are the same. The bench does not build a navigation mesh, so it shows no navigation cache; the contract shows its input instead: on `NEWWORLD` two `DynamicWorld`s from the stitched landscape and from the collision mesh give byte-identical `navigationGeometry()` (1 564 611 land and 10 530 water triangles) and the same answer to 8 192 vertical grid rays and 3 035 short rays through named-sector triangles. The builder cost 57 ms of the first run's 821.6 ms `physics_static`, on the BVH thread beside the view's packing; with one run each there is no noise estimate. The `OPENGOTHIC_WCB=0` run was repeated once after a machine restart lost its local report; its first try, before the restart, also exited 0.
+The second run accepted the collision cache the first run built from the collision mesh: the key is the same and the shapes are the same. The bench does not build a navigation mesh, so it shows no navigation cache; the contract shows its input instead: on `NEWWORLD` two `DynamicWorld`s from the stitched landscape and from the collision mesh give byte-identical `navigationGeometry()` (1 564 611 land and 10 530 water triangles) and the same answer to 8 192 vertical grid rays and 3 035 short rays through named-sector triangles. The builder cost 57 ms of the first run's 821.6 ms `physics_static`, on the BVH thread beside the view's packing; with one run each there is no noise estimate. The `JIVAT_WCB=0` run was repeated once after a machine restart lost its local report; its first try, before the restart, also exited 0.
 
 ## Task 6: the collision cache's CPU data (2026-11-13)
 
-Until now `DynamicWorld` built static collision's CPU data on every start: the collision input (task 5: every `.wcb` read again and placed), `PackedMesh PK_Physic`, the vertices in metres and the land and water index lists, and only then asked the collision cache, which held the two Jolt shapes alone; after a hit it still ran `prepareTriangleData` on both meshes. The cache file now holds everything the static landscape and water bodies need, from one build ([`collisioncache.h`](../../../../OpenGothic/common/physics/collisioncache.h) has the byte table): the sector names, the vertices in metres, for the land and the water mesh the index list, the segments (offset, triangle count, material group, sector) and the ray duplicate groups, then the shapes. The set-up before the bodies lives in [`staticcollision.*`](../../../../OpenGothic/common/physics/staticcollision.h) and gets the input lazily: `World` passes a `WorldCollisionSource` that runs `worldCollisionInput` on its first call, and only a miss or the cache off calls it. On a hit nothing is built from a mesh: no `.wcb` is read for the collision, no `PackedMesh`, no `[world-collision]` line, and `physics_static` says `input=cache input_ms=0`.
+Until now `DynamicWorld` built static collision's CPU data on every start: the collision input (task 5: every `.wcb` read again and placed), `PackedMesh PK_Physic`, the vertices in metres and the land and water index lists, and only then asked the collision cache, which held the two Jolt shapes alone; after a hit it still ran `prepareTriangleData` on both meshes. The cache file now holds everything the static landscape and water bodies need, from one build ([`collisioncache.h`](../../../../Jivat/common/physics/collisioncache.h) has the byte table): the sector names, the vertices in metres, for the land and the water mesh the index list, the segments (offset, triangle count, material group, sector) and the ray duplicate groups, then the shapes. The set-up before the bodies lives in [`staticcollision.*`](../../../../Jivat/common/physics/staticcollision.h) and gets the input lazily: `World` passes a `WorldCollisionSource` that runs `worldCollisionInput` on its first call, and only a miss or the cache off calls it. On a hit nothing is built from a mesh: no `.wcb` is read for the collision, no `PackedMesh`, no `[world-collision]` line, and `physics_static` says `input=cache input_ms=0`.
 
 **Stored or recomputed.** Stored: the ray duplicate groups `prepareTriangleData` finds (`rayDuplicates`, in their order); the lookup from a triangle to its group and each triangle's segment are filled from the groups and the segments when the file is read. The reason is the table below: `prepareTriangleData` hashes every triangle into a multimap, 61 ms at ×1 and 1.7 s at ×16, while the groups are 25 at ×1 (300 bytes in the file) and 506 at ×16 (6 152 bytes). Each triangle's segment is a fill over the segments and is not stored (it would add 4 bytes per triangle, 30 MB at ×16).
 
 **Validation.** Magic and format version 2 (a version 1 file, the shapes alone, misses and is replaced), the identity of the key, the file size against the twelve section sizes, an XXH64 checksum of the payload, then the ranges: every index below the vertex count, segments that tile their index list, sector references inside the names, duplicate members inside their mesh and each once; Jolt restores the shapes last. Any failure is a miss with one line `[collision-cache] derived/<base>/<WORLD>.collision: <reason>; rebuilding`, at most 255 bytes so that Tempest does not split it, then a rebuild from the input and a rewrite. A missing file is a miss without a line, unless temporary files of an interrupted write lie beside it: the line counts them, and they are not removed, since their age does not prove that their writer has finished.
 
-**The key.** As before: the base fingerprint, the world, the content fingerprint, `cloth`, `movableVobs` and `static_collision_split`, the bake version (now 2), the Jolt version, word sizes, architecture and endianness. Added: the SHA-256 of the world cloth rules compiled into the build and `WorldCloth::Algorithm`. `WorldCloth::extract` runs at every world load and takes the cloth triangles out of the landscape with cloth on or off (cloth off adds them back as a body of their own), so the rules are part of the key in both cases, not only with cloth on. The content fingerprint (`Resources::wayHeightInputs`) lists the absolute path, size and modification time in nanoseconds of every regular file under `<content>/worlds/<WORLD>/`, recursively, plus the content set's `meshes.json`, its `particles.d/*.json` and every indexed mesh override: the override GLBs of a world, their `.wcb`, and the set's `chunks.wci` and `cloth.wcl`, which lie in the override folder when there is one, are covered; the way heights contract's case «content file edit must force collision rebuild» edits such a file. The base's own world folder is not in it: it is covered by the base fingerprint alone, on the assumption that a base does not change. `content-convert stress-base` copies keep the source base's fingerprint, so a ×1 or ×16 copy needs its own `OPENGOTHIC_BASE_CACHE`, as every measurement here uses.
+**The key.** As before: the base fingerprint, the world, the content fingerprint, `cloth`, `movableVobs` and `static_collision_split`, the bake version (now 2), the Jolt version, word sizes, architecture and endianness. Added: the SHA-256 of the world cloth rules compiled into the build and `WorldCloth::Algorithm`. `WorldCloth::extract` runs at every world load and takes the cloth triangles out of the landscape with cloth on or off (cloth off adds them back as a body of their own), so the rules are part of the key in both cases, not only with cloth on. The content fingerprint (`Resources::wayHeightInputs`) lists the absolute path, size and modification time in nanoseconds of every regular file under `<content>/worlds/<WORLD>/`, recursively, plus the content set's `meshes.json`, its `particles.d/*.json` and every indexed mesh override: the override GLBs of a world, their `.wcb`, and the set's `chunks.wci` and `cloth.wcl`, which lie in the override folder when there is one, are covered; the way heights contract's case «content file edit must force collision rebuild» edits such a file. The base's own world folder is not in it: it is covered by the base fingerprint alone, on the assumption that a base does not change. `content-convert stress-base` copies keep the source base's fingerprint, so a ×1 or ×16 copy needs its own `JIVAT_BASE_CACHE`, as every measurement here uses.
 
 ### Machine and commands
 
@@ -418,7 +418,7 @@ The CPU part adds 21 % to the file at ×1 and 80 % at ×16; the shapes grow 4.2 
 
 ### In the game
 
-`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`, `RYZEN_BENCH_CLASS=quiet`, `TIMEOUT=600`) with the ×1 copy (`OPENGOTHIC_BASE=$T/x1`, `OPENGOTHIC_BASE_CACHE=$T/x1.cache` removed before the first run, `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=` empty): cold, then warm on the caches the first run wrote; both runs on the same engine build (`09e54323de11`). The look was not assessed.
+`scripts/bench.sh streaming-flythrough` on Ryzen (`BENCH_HOST=ryzen`, `RYZEN_BENCH_CLASS=quiet`, `TIMEOUT=600`) with the ×1 copy (`JIVAT_BASE=$T/x1`, `JIVAT_BASE_CACHE=$T/x1.cache` removed before the first run, `JIVAT_CONTENT=` and `JIVAT_TEXTURES=` empty): cold, then warm on the caches the first run wrote; both runs on the same engine build (`09e54323de11`). The look was not assessed.
 
 | | cold | warm |
 |---|---|---|
@@ -438,16 +438,16 @@ With streaming on and a cooked set the world load no longer goes through `readWo
 
 ### Machine and commands
 
-Ryzen as above; branch `codex/landscape-d3-task8` at `b7ff75044`; the game of `scripts/bench.sh` (`RelWithDebInfo`), `scripts/loadprobe.sh ryzen orig:NEWWORLD:par` (class `quiet`, `OPENGOTHIC_CONTENT=` and `OPENGOTHIC_TEXTURES=` empty), one run per cell of the table. Base `693b9370…9cbc`; the copies are cooked as `stress-base` writes them, with this branch's converter:
+Ryzen as above; branch `codex/landscape-d3-task8` at `b7ff75044`; the game of `scripts/bench.sh` (`RelWithDebInfo`), `scripts/loadprobe.sh ryzen orig:NEWWORLD:par` (class `quiet`, `JIVAT_CONTENT=` and `JIVAT_TEXTURES=` empty), one run per cell of the table. Base `693b9370…9cbc`; the copies are cooked as `stress-base` writes them, with this branch's converter:
 
 ```
 content-convert stress-base $B $T/x1  --subdivide 0 --meshes 0      # 8.6 s, peak RSS 0.30 GB
 content-convert stress-base $B $T/w16 --subdivide 2 --meshes 0      # 40.7 s, peak RSS 4.16 GB
-OPENGOTHIC_BASE=$T/<set> OPENGOTHIC_BASE_CACHE=$T/<set>-<before|after>.cache [OPENGOTHIC_WORLD_CATALOGUE=0] \
+JIVAT_BASE=$T/<set> JIVAT_BASE_CACHE=$T/<set>-<before|after>.cache [JIVAT_WORLD_CATALOGUE=0] \
   OUT=<fresh> scripts/loadprobe.sh ryzen orig:NEWWORLD:par
 ```
 
-"Before" is the same build with `OPENGOTHIC_WORLD_CATALOGUE=0`: the stitched start of tasks 3–7 (cells from `.wcb`, bundle and collision input from the cooked set). "Cold" is a fresh `OPENGOTHIC_BASE_CACHE` (no collision cache, way heights or pipelines), "warm" the second run on it; the page cache was warm in every run except the very first (×1 after, cold), which is repeated below — its first run gave `landscape_view` 2 217 ms against 281 ms on the repeat, the rest within a few percent. ×16 after, warm, is the build with the merged runs (`b7ff75044`); the other runs sorted each cell, which cost ×16's ring 100.2 ms instead of 89.8 ms in `read_ms` and touches no other mark.
+"Before" is the same build with `JIVAT_WORLD_CATALOGUE=0`: the stitched start of tasks 3–7 (cells from `.wcb`, bundle and collision input from the cooked set). "Cold" is a fresh `JIVAT_BASE_CACHE` (no collision cache, way heights or pipelines), "warm" the second run on it; the page cache was warm in every run except the very first (×1 after, cold), which is repeated below — its first run gave `landscape_view` 2 217 ms against 281 ms on the repeat, the rest within a few percent. ×16 after, warm, is the build with the merged runs (`b7ff75044`); the other runs sorted each cell, which cost ×16's ring 100.2 ms instead of 89.8 ms in `read_ms` and touches no other mark.
 
 ### Load probe, `NEWWORLD`
 
@@ -485,20 +485,20 @@ The look was not assessed: the contract compares every cell's triangles, ids and
 
 ## Task 9 & Task 10: non-streaming path without whole `WorldMesh` and final D3 acceptance (2026-12-05)
 
-### Task 9: non-streaming complete landscape (`OPENGOTHIC_STREAMING=0`, `-benchmark`) without stitching
+### Task 9: non-streaming complete landscape (`JIVAT_STREAMING=0`, `-benchmark`) without stitching
 
-Until Task 9, `OPENGOTHIC_STREAMING=0` (`worldchunkcatalogue.cpp`) and `-benchmark` (`worldbase.cpp`) refused the catalogue start and fell back to `readWorldChunks` + a whole stitched `asset::WorldMesh` + `PackedMesh(worldMesh, PK_VisualLnd)`.
+Until Task 9, `JIVAT_STREAMING=0` (`worldchunkcatalogue.cpp`) and `-benchmark` (`worldbase.cpp`) refused the catalogue start and fell back to `readWorldChunks` + a whole stitched `asset::WorldMesh` + `PackedMesh(worldMesh, PK_VisualLnd)`.
 
-Now `startWorldChunks` runs for non-streaming and `-benchmark` loads whenever `OPENGOTHIC_WORLD_CATALOGUE != 0` and `OPENGOTHIC_WCB != 0`:
-- `loadWorld` takes the catalogue start (`start=catalogue`, zero GLBs/whole `WorldMesh` stitched), while `ChunkResidency::create` still returns `nullptr` for `OPENGOTHIC_STREAMING=0` (keeping every NPC Full and vobs resident).
+Now `startWorldChunks` runs for non-streaming and `-benchmark` loads whenever `JIVAT_WORLD_CATALOGUE != 0` and `JIVAT_WCB != 0`:
+- `loadWorld` takes the catalogue start (`start=catalogue`, zero GLBs/whole `WorldMesh` stitched), while `ChunkResidency::create` still returns `nullptr` for `JIVAT_STREAMING=0` (keeping every NPC Full and vobs resident).
 - `WorldView::loadCompleteLandscape(worldMesh, chunks)` (`common/graphics/worldview.cpp`, shared `packLandscapeChunkMesh` in `common/graphics/landscapestart.cpp`) reads and packs all non-empty cells from `.wcb` in bounded parallel waves (`Batch = 16`, `Workers::parallelTasks`) directly into paged GPU storage (`LandscapePages` + `staticLandChunks`) with per-chunk Cluster LOD (`.wcb` v6) and RT BLAS support (`-rt 1`), then releases `chunks.source` right after load.
-- Kill-switches `OPENGOTHIC_WORLD_CATALOGUE=0` and `OPENGOTHIC_WCB=0` retain the stitched `PackedMesh(worldMesh, PK_VisualLnd)` fallback.
+- Kill-switches `JIVAT_WORLD_CATALOGUE=0` and `JIVAT_WCB=0` retain the stitched `PackedMesh(worldMesh, PK_VisualLnd)` fallback.
 
-### Ryzen RTX 3080 acceptance (`NEWWORLD`, offscreen Vulkan, `OPENGOTHIC_CONTENT=""`, `OPENGOTHIC_TEXTURES=""`)
+### Ryzen RTX 3080 acceptance (`NEWWORLD`, offscreen Vulkan, `JIVAT_CONTENT=""`, `JIVAT_TEXTURES=""`)
 
 Measured on Ryzen 3950X / RTX 3080 (`RelWithDebInfo`, `TEMPEST_OFFSCREEN=1`, `800×600`, `gq quick`), cooked ×1 (`stress-base --subdivide 0`) and `g16` (`stress-base --subdivide 2`, with D4 coarse `collision.wcol` and D5 parallel streaming):
 
-#### Task 9 — Non-streaming (`OPENGOTHIC_STREAMING=0` and `-benchmark`)
+#### Task 9 — Non-streaming (`JIVAT_STREAMING=0` and `-benchmark`)
 
 | Stage (`stage_ms` / MB) | `g16` stitched warm (`CATALOGUE=0`) | `g16` Task 9 cold (`STREAMING=0`) | `g16` Task 9 warm (`STREAMING=0`) | `g16` `-benchmark` warm | ×1 stitched warm | ×1 Task 9 warm (`STREAMING=0`) | ×1 `-benchmark` warm |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -527,7 +527,7 @@ Measured on Ryzen 3950X / RTX 3080 (`RelWithDebInfo`, `TEMPEST_OFFSCREEN=1`, `80
 
 #### Task 10 — Saves (`cloth-legacy-load`) and contracts
 
-- **Pre-change saves note:** Archived saves from October–November 2026 on Ryzen (`save_slot_1.sav` 2026-10-11, `height-load-rewind-slot7.sav` 2026-11-03) are save format version 55 (`Unsupported save version 55 (expected 57-58)` due to an unrelated save-schema bump on `main`). A v58 save (`session-cloth-stitched.sav`, 12 MiB) written by the legacy stitched path (`OPENGOTHIC_STREAMING=0 OPENGOTHIC_WORLD_CATALOGUE=0 OPENGOTHIC_WCB=0`) was loaded through `scripts/bench/cloth-legacy-load.bench` (`cloth=0` in `Gothic.ini`) into both D3 catalogue streaming (`OPENGOTHIC_STREAMING=1`) and Task 9 non-streaming (`OPENGOTHIC_STREAMING=0`):
+- **Pre-change saves note:** Archived saves from October–November 2026 on Ryzen (`save_slot_1.sav` 2026-10-11, `height-load-rewind-slot7.sav` 2026-11-03) are save format version 55 (`Unsupported save version 55 (expected 57-58)` due to an unrelated save-schema bump on `main`). A v58 save (`session-cloth-stitched.sav`, 12 MiB) written by the legacy stitched path (`JIVAT_STREAMING=0 JIVAT_WORLD_CATALOGUE=0 JIVAT_WCB=0`) was loaded through `scripts/bench/cloth-legacy-load.bench` (`cloth=0` in `Gothic.ini`) into both D3 catalogue streaming (`JIVAT_STREAMING=1`) and Task 9 non-streaming (`JIVAT_STREAMING=0`):
   - both logged `[world-catalogue] ... 403 cells` and `[world-cloth] bundle ... 17 surfaces, 1280 triangles`, passed `ini-off`, `marvin-on`, `marvin-off`, `cloth verify anchors` (`pass=True`, `17/17` surfaces, `max_anchor_err=0 cm`), and `after-legacy-load` (`[bench] done`);
   - `cloth-legacy-off.png` visual parity between streaming and Task 9 non-streaming: `MAE = 0.596 / 255` (0.23 %).
-- **Contracts:** `gothic-world-catalogue-contract` (updated to assert `OPENGOTHIC_STREAMING=0` takes the catalogue start while `OPENGOTHIC_WORLD_CATALOGUE=0` / `OPENGOTHIC_WCB=0` fall back to stitched) and `gothic-wcb-source-contract` passed; `scripts/check.py run` (24/24), `scripts/engine_layers.py`, and `scripts/debt.py check` passed.
+- **Contracts:** `gothic-world-catalogue-contract` (updated to assert `JIVAT_STREAMING=0` takes the catalogue start while `JIVAT_WORLD_CATALOGUE=0` / `JIVAT_WCB=0` fall back to stitched) and `gothic-wcb-source-contract` passed; `scripts/check.py run` (24/24), `scripts/engine_layers.py`, and `scripts/debt.py check` passed.

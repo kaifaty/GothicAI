@@ -1,5 +1,5 @@
 --!strict
--- GothicAI Modkit SDK v4.0.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v4.0.0 (auto-generated from Jivat/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number

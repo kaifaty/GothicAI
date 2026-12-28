@@ -11,16 +11,16 @@ In the verified "Crow Night" staffing conditions, answers, options and nested ca
  v3 profile places game data without `programs/`, `program-symbols.*` and `symbols.json`. Preparation from the original game data and comparison with Daedalus are performed by offline tools. StoryGraph links names to session fields and living objects. Before execution, it checks names, number of arguments and chain of enclosed calls. Returned links are read at the time of use. Director swaps and typed engine handlers keep priority.
 
 - [Server graph](../server/src/gothic_ai/gamedata/storygraph.py) reads the dialogs, conditions and quest variables from `storygraph/story.json`. When importing a verified "Crow Night," the base keeps this JSON with the same scheme v1. Import builds it from [own-account12](asset-migration.md#daedalus-programmes-p12) and [ OU library14](asset-migration.md#line-library-ou-p14). For a ready-made graph, the server has enough base with a manifest. Older databases and other programs use the tool `storygraph`.
-- **Selection of the base.**  `gamedata/base.py` reads non-empty `OPENGOTHIC_BASE`, otherwise `native_base` in pointer `<OPENGOTHIC_BASE_CACHE>/current/<sha256(канонический каталог игры)>.json`. Cash is the default in the `~/.cache/gothic-ai/base`. Python checks `base.json`, SHA-256 bound `base-files.json` manifest and integrity of read files. The game profile prepares `content-convert`. If the pointer is not yet available, the server writes the reason with a warning and starts without a ready graph.
+- **Selection of the base.**  `gamedata/base.py` reads non-empty `JIVAT_BASE`, otherwise `native_base` in pointer `<JIVAT_BASE_CACHE>/current/<sha256(канонический каталог игры)>.json`. Cash is the default in the `~/.cache/gothic-ai/base`. Python checks `base.json`, SHA-256 bound `base-files.json` manifest and integrity of read files. The game profile prepares `content-convert`. If the pointer is not yet available, the server writes the reason with a warning and starts without a ready graph.
 - **The initial programme and OU.** Offline utility `storygraph` finds GOTHIC and corresponding OU in full source base indices. Argument `<путь DAT>` choose imported host- Source, a `--ou` receiver JSON `cutscene_library`. Indexes and records are checked by SHA-256.
 - **Server lines.** In the supply `ou.py` calls for `storygraph --ou-messages`. Under this name comes `storygraph-ou`, the reader of prepared weekend lines from the profile v3. The process holds the base's lease until withdrawal. Starting with the v10 directory, it reads the OU library of the selected language and compares the SHA-256 of the source file with the directory. Format `gothic-ou-messages` v2 keeper `source`, `native_sha256` and pairs of reversible name audio (U+00xx) and subtitled in UTF-8. When reading v1, the server translates the original subtitle bytes from Windows-1251. The server and TTS match WAV names by source bytes and lead to the upper case of only ASCII letters. So are six names of Saturas with byte recognized `0xDF`. The server removes the extreme spaces of the subtitles and saves the last value for the repeating name. While the base is not available, PersonaProvider returns empty original lines and repeats the attempt after a pause to 30 seconds.
 - **Voice keys.** In standard `AI_OUTPUT`, the third argument saves bytes of the OU/WAV key, including Saturas names with bytes `0xDF`. In JSON, the `line_encoding` field stores the encoding of the source code DAT.  `windows-1251` for Russian version and `windows-1250` for Polish version are supported. The tag is saved when the server reads the program and returns it via `graph_patch`. For old edits without a label, the engine uses the original spelling if it corresponds to OU, a registered line or WAV. In the absence of a match, the engine restores bytes in the encoding of the game base and checks the name in the original game OU. In Windows-1250, five byte values have no symbol. If the U+FFFD replacement symbol is in the key, the recovery will end in an error.
 - **Miscellaneous submissions OU.** The server receives messages in an archival order with a single visit to common objects; the graph sorts the roots of the former `std::sort`, then the last assignment of `upper(имя блока) → субтитр в UTF-8` wins. The engine saves its search, including `lower_bound` without equality check.  `sources` graphs remain SHA native program records and OU, their imported sources and tools. Imports record `converter_sha256: null` in finished graph. A clear OU from your own record gives `ou_source_sha256: null`.
 - **Freshness of server cache.** The server compares the finished graph with the database manifest and associates the cache with the base print, the algorithm version and the SHA graph in the neighboring one `<story>.base.json`. Damage to Manifest Recording Causing Error. If there is no record, the previous base, algorithm and SHA of the tool is checked. The matching cache is reused; otherwise, the tool builds a temporary JSON with a 1800 timeout, then publishes it atomically. Inappropriate base is rejected before cache is used. With an unavailable tool, the existing graph is returned only when the base print and the version of the algorithm in the stamp match;  `converter unavailable, converter freshness unverified` warning clearly marks untested freshness of converter. Without a matching stamp or when a working tool fails, `ensure` returns `None`, saving the previous JSON on the disk. `--story-graph` it is still a predefined JSON clearly.
 - Full import prepares the initial base for offline reconciliations. `content-convert native-base-v3 <готовая база> <новая папка>` selects a v3 game profile with typed definitions and graphs. The conversion rules are included in the profile print. `content-convert resolve` select or prepare it through a pointer `native_base`. [Transition to a native base](../reports/engine/2026-11-24-native-game-runtime/legacy-cutover-plan.md#playing-base-without-full-table)
-- [Bridge of dialogue](../OpenGothic/ai_bridge/dialoggraph.cpp) executes them with [storyruntime](../OpenGothic/ai_bridge/storyruntime.cpp) programs, including response options and effects. In the executable program, `NPC_SETREFUSETALK` sets the timer of a live NPC through the engine, and `NPC_SETATTITUDE` sets its constant relationship to the hero. Preservation uses the previous NPC fields and separates the recovery `DIR_*`.  `NPC_KNOWSINFO`, `NPC_ISDEAD` and `NPC_HASITEMS` live graph conditions read known dialogs, status and inventory through the engine. `NPC_ISINSTATE`, `NPC_WASINSTATE`  `NPC_ISINROUTINE` is checked against the current state of NPC, previous state and engine schedule.  `LOG_CREATETOPIC`, `LOG_SETTOPICSTATUS` and `LOG_ADDENTRY` calls from the graph program record the engine log in the order of the program steps. For the proven Crow Nights "program," the `ZS_TALK` phases in the engine protect participants during the dialogue, wait for it to end, and set a delay before a new conversation. On entry, `B_ASSIGNAMBIENTINFOS` assigns conversational topics by guild, type and voice NPC. Normal perception of a hero request via `B_ASSESSTALK` uses the engine to choose between conversation and rejection. Checks on available `C_INFO`, feuds, crimes and disguises remain common.
-- Terms, programs, story effects and director's requests use the same bindings. The server still transmits programs and expressions in the previous JSON. Calling an unknown function or an incorrect number of arguments is deflected before the first effects. [Bridge implementation](../OpenGothic/ai_bridge/storyruntime.cpp)
--  `DIR_*` director's integer variables store game session. StoryGraph and the bridge reads and changes session fields through one native storage.  v57 saves director's ads in `game/director` and restores them to ID before the world loads.  `game/runtime` records values and object references by numerical ID. The item reference in the inventory contains the owner’s ID and the item index in his inventory. [Variable storage](../OpenGothic/common/game/definitions/scriptvars.h)
+- [Bridge of dialogue](../Jivat/ai_bridge/dialoggraph.cpp) executes them with [storyruntime](../Jivat/ai_bridge/storyruntime.cpp) programs, including response options and effects. In the executable program, `NPC_SETREFUSETALK` sets the timer of a live NPC through the engine, and `NPC_SETATTITUDE` sets its constant relationship to the hero. Preservation uses the previous NPC fields and separates the recovery `DIR_*`.  `NPC_KNOWSINFO`, `NPC_ISDEAD` and `NPC_HASITEMS` live graph conditions read known dialogs, status and inventory through the engine. `NPC_ISINSTATE`, `NPC_WASINSTATE`  `NPC_ISINROUTINE` is checked against the current state of NPC, previous state and engine schedule.  `LOG_CREATETOPIC`, `LOG_SETTOPICSTATUS` and `LOG_ADDENTRY` calls from the graph program record the engine log in the order of the program steps. For the proven Crow Nights "program," the `ZS_TALK` phases in the engine protect participants during the dialogue, wait for it to end, and set a delay before a new conversation. On entry, `B_ASSIGNAMBIENTINFOS` assigns conversational topics by guild, type and voice NPC. Normal perception of a hero request via `B_ASSESSTALK` uses the engine to choose between conversation and rejection. Checks on available `C_INFO`, feuds, crimes and disguises remain common.
+- Terms, programs, story effects and director's requests use the same bindings. The server still transmits programs and expressions in the previous JSON. Calling an unknown function or an incorrect number of arguments is deflected before the first effects. [Bridge implementation](../Jivat/ai_bridge/storyruntime.cpp)
+-  `DIR_*` director's integer variables store game session. StoryGraph and the bridge reads and changes session fields through one native storage.  v57 saves director's ads in `game/director` and restores them to ID before the world loads.  `game/runtime` records values and object references by numerical ID. The item reference in the inventory contains the owner’s ID and the item index in his inventory. [Variable storage](../Jivat/common/game/definitions/scriptvars.h)
 - The engine fills 4 139 fields of `C_INFO` themes from prepared records.  v3 profile reads order and ID of the topics from the native directory. Five topics with a price use the `B_BUILDLEARNSTRING` format and record learning parameters in the session state. `B_GETLEARNCOSTATTRIBUTE`  `B_GETLEARNCOSTTALENT` calculates the price by mastered levels of characteristics and weapons, and for other skills use the initial fixed prices. The signature and price are returned by reference to the `.CONCATTEXT` fields and `.KOSTEN`. `B_TEACHATTRIBUTEPOINTS` checks the limit of the mentor, writes off points and increases the attribute. `B_TEACHFIGHTTALENTPERCENT` trains four types of weapons, increases pairing skills at the baseline in the 30 of the mastered points and updates the combat stage. `B_TEACHPLAYERTALENTRUNES` keeps mastered runes, recipe records and stock of scroll merchants. Prepared programs of these purchases read and change the NPC fields through a typed engine interface.
 - Session links ID `Init`, `Loop` and `End` at launch. Transition NPC to state reads the finished record on ID, and the download continues the active state from the saved phases.
 - StoryGraph reads and changes NPC fields, items, dialogues, focus and menu items directly in the engine entries. Allowable names come from content anchorages. Array types and boundaries are determined by record announcements.
@@ -79,7 +79,7 @@ Validator Achievability Assessment Approximate. In the game engine, the author�
 
 2026-11-23: `B_TEACHFIGHTTALENTPERCENT` and her assistants perform 92 full-time call weapons training and clear effect StoryGraph. The reconciliation with the original covered four weapons, the mentor limit, the lack of points, the difference between mastered and current skill and the updating of pairs skills.
 
-2026-11-23:  `ZS_TALK` ends apply the general premises rule. Enclosed requests to this check use the same native route, save the room guild and return the original reference to the logical result. [Room checks](../OpenGothic/common/game/gamescript_rules.cpp)
+2026-11-23:  `ZS_TALK` ends apply the general premises rule. Enclosed requests to this check use the same native route, save the room guild and return the original reference to the logical result. [Room checks](../Jivat/common/game/gamescript_rules.cpp)
 
 2026-11-23:  `B_LOGENTRY` and `B_GETDAYPLUS` calls from the "Crow Night programs" are executed in the engine. The entry is added to the journal before the message and sound. The term is calculated on the game day with the original window from 22:00 to 23:59. The game contract compares both implementations at the window boundaries and checks the log after downloading.
 
@@ -123,7 +123,7 @@ Status: 0–4 steps made;  5 stage - five iterations: repair quests after death,
 
 Ground:
 -  [Dynamic quests and AI story director](../reports/Динамические%20квесты%20и%20ИИ%20режиссёр%20сюжета.md) and its research [measurement-enhancement](../reports/Динамические%20квесты%20и%20ИИ%20режиссёр%20сюжета.md#2026-10-12-supplement-measurement-and-revision-of-conclusions);
--  `storygraph` measurement by `GOTHIC.DAT` of the Russian installation ([OpenGothic/ai_bridge/storygraph/](../OpenGothic/ai_bridge/storygraph/main.cpp)).
+-  `storygraph` measurement by `GOTHIC.DAT` of the Russian installation ([Jivat/ai_bridge/storygraph/](../Jivat/ai_bridge/storygraph/main.cpp)).
 
 ## Task
 
@@ -219,7 +219,7 @@ Estimates - engineering judgment, prototypes not tested. Until the end of the 4 
 
 ### 0. Measurement ✅ 2026-10-12
 
- `storygraph` tool in the repository ([main.cpp](../OpenGothic/ai_bridge/storygraph/main.cpp), [bytecode.cpp](../OpenGothic/ai_bridge/storygraph/bytecode.cpp)):
+ `storygraph` tool in the repository ([main.cpp](../Jivat/ai_bridge/storygraph/main.cpp), [bytecode.cpp](../Jivat/ai_bridge/storygraph/bytecode.cpp)):
 - bytecode;
 - argument, including those transmitted as `int`;
 - calls, Readings and Records of Globals;
@@ -250,7 +250,7 @@ Ready when:
 - lobart's quest matches manual parsing;
 - server JSON.
 
-**Work completed.** Code: [lifter.cpp](../OpenGothic/ai_bridge/storygraph/lifter.cpp) (decompiler), [model.cpp](../OpenGothic/ai_bridge/storygraph/model.cpp) (nodes, effects, quests, JSON), [expr.cpp](../OpenGothic/ai_bridge/storygraph/expr.cpp) (expressions), [vocab.h](../OpenGothic/ai_bridge/storygraph/vocab.h) (dictionary). On the server - the bootloader [gamedata/storygraph.py](../server/src/gothic_ai/gamedata/storygraph.py), the JSON format is described in it.
+**Work completed.** Code: [lifter.cpp](../Jivat/ai_bridge/storygraph/lifter.cpp) (decompiler), [model.cpp](../Jivat/ai_bridge/storygraph/model.cpp) (nodes, effects, quests, JSON), [expr.cpp](../Jivat/ai_bridge/storygraph/expr.cpp) (expressions), [vocab.h](../Jivat/ai_bridge/storygraph/vocab.h) (dictionary). On the server - the bootloader [gamedata/storygraph.py](../server/src/gothic_ai/gamedata/storygraph.py), the JSON format is described in it.
 
 - **decompiler.**  Daedalus has no cycles, so the control flow is an acyclic graph. Instructions are passed in the order of addresses, where branches converge, states merge. For each instruction, the condition under which it is performed, in the form of DNF, is known.  `if`/`else` branches are collapsing back: `(c && x) || (c && !x)` → `c`.
 - **Results under the terms of.**  4 138 conditions from 4 139. One thing hasn't risen: `Wld_DetectNpc` is changing the global `other`. After correction to [stage 2](#2-reconciliation-of-the-model-with-vm--2026-10-12) — 4 137  4 139.
@@ -274,25 +274,25 @@ What's turned out along the way:
 Build and run:
 
 ```bash
-cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build -G Ninja
+cmake -S Jivat/ai_bridge/storygraph -B Jivat/ai_bridge/storygraph/build -G Ninja
 ```
 
 ```bash
-cmake --build OpenGothic/ai_bridge/storygraph/build
+cmake --build Jivat/ai_bridge/storygraph/build
 ```
 
 ```bash
-OpenGothic/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --json story.json
+Jivat/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --json story.json
 ```
 
-C.P12 argument; the previous DAT path within its `_work` is also taken as a source selector. The program is read from the mandatory base; A cold start can import it first. For checks on Ryzen clearly set their own `OPENGOTHIC_BASE_CACHE` and `OPENGOTHIC_BASE_STORE` either ready-made `OPENGOTHIC_BASE`.
+C.P12 argument; the previous DAT path within its `_work` is also taken as a source selector. The program is read from the mandatory base; A cold start can import it first. For checks on Ryzen clearly set their own `JIVAT_BASE_CACHE` and `JIVAT_BASE_STORE` either ready-made `JIVAT_BASE`.
 
 C.P18in `--ou` accept only his own JSON `cutscene_library`. Raw OU requires explicit importation:
 
 ```bash
 content-convert outputunits-file /path/to/OU.BIN /path/to/ou.json
-OpenGothic/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --ou /path/to/ou.json --json story.json
-OpenGothic/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --ou-messages
+Jivat/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --ou /path/to/ou.json --json story.json
+Jivat/ai_bridge/storygraph/build/storygraph "/path/to/Gothic II" --ou-messages
 ```
 
 `--ou-messages` outputs JSON to stdout, diagnostics to stderr and does not build a story graph. Server `ou.py` requires this assembled tool and ready-made base: use the build commands above or `STORYGRAPH_TOOL`. The launcher and its installation mechanism are not changed by this transfer. P14 verified: both forms overridefull server-viewThe graph and his identity matched the standards.
@@ -310,12 +310,12 @@ What was planned:
 
 Ready when on the saves of the chapters 1–6 all the raised nodes coincide with VMDisparities are disassembled as converter errors.
 
-**Why offline, not in the bridge.** OpenGothic we don’t read the original game’s saves, and we don’t have any 2–6 chapters saved. The originals are on the web, they are read ZenKit. Therefore, the reconciliation is made in `storygraph` itself, without the engine. The comparison in the living bridge moves to the 3 stage: there is still a hook in `dialogChoices`, and the computer is ready.
+**Why offline, not in the bridge.** Jivat we don’t read the original game’s saves, and we don’t have any 2–6 chapters saved. The originals are on the web, they are read ZenKit. Therefore, the reconciliation is made in `storygraph` itself, without the engine. The comparison in the living bridge moves to the 3 stage: there is still a hook in `dialogChoices`, and the computer is ready.
 
 **Design.**
-- **Computer** ([eval.cpp](../OpenGothic/ai_bridge/storygraph/eval.cpp), library). Considers the raised expression by the state of VM: the globals and fields read from its symbols, the assistants (`C_Beklauen`...) read from their raised bodies. He'll need a bridge for the director's extra conditions.
+- **Computer** ([eval.cpp](../Jivat/ai_bridge/storygraph/eval.cpp), library). Considers the raised expression by the state of VM: the globals and fields read from its symbols, the assistants (`C_Beklauen`...) read from their raised bodies. He'll need a bridge for the director's extra conditions.
 - **Common engine.** External functions for both VM and the computer are answered by one object. So the discrepancy is a converter error, not a mistake about how accurately the world is modeled.
-- **A world of preservation** ([saveworld.cpp](../OpenGothic/ai_bridge/storygraph/saveworld.cpp)): story variables, the hero's famous lines, time, guild relationships. For NPC: Attributes, `aivar`, Guild, Talents, Inventory, Equipment, AI State, Position or Disposal Point. NPC, the one you talk to is in `ZS_TALK`, like assembling a dialogue menu. Repetitions repeat OpenGothic. What the save does not store is the default value and shown in the report: `Mob_HasItems`, `Wld_GetPlayerPortalGuild`, `Npc_GetBodyState`.
+- **A world of preservation** ([saveworld.cpp](../Jivat/ai_bridge/storygraph/saveworld.cpp)): story variables, the hero's famous lines, time, guild relationships. For NPC: Attributes, `aivar`, Guild, Talents, Inventory, Equipment, AI State, Position or Disposal Point. NPC, the one you talk to is in `ZS_TALK`, like assembling a dialogue menu. Repetitions repeat Jivat. What the save does not store is the default value and shown in the report: `Mob_HasItems`, `Wld_GetPlayerPortalGuild`, `Npc_GetBodyState`.
 - **Each dialogue is one state of affairs.** After each condition, VM variables roll back: `C_Beklauen` and static local variables write to globals.
 
 **Conservation.** Seven pieces in `~/.local/share/gothic-ai/saves/original`, sources and hashes in `SOURCES.md`:
@@ -325,7 +325,7 @@ Ready when on the saves of the chapters 1–6 all the raised nodes coincide with
 
 The 4 chapter was not found on the network.
 
-**Found a Converter Error.** On the preservation of the 3 chapter, three conditions of the guards at the gates diverged. The condition is first **record** `self.aivar[AIV_PASSGATE]` - when `PAL_205_SCHONMALREINGELASSEN == TRUE` - and then **read** is its condition. Model read the value before recording. Records in globals, fields and variables-examples did not reach readings further in the same function; previously, only local variables worked like this. Corrected to [lifter.cpp](../OpenGothic/ai_bridge/storygraph/lifter.cpp): Reading after writing on the same path sees the written value, and where the branches converge — `cases`.
+**Found a Converter Error.** On the preservation of the 3 chapter, three conditions of the guards at the gates diverged. The condition is first **record** `self.aivar[AIV_PASSGATE]` - when `PAL_205_SCHONMALREINGELASSEN == TRUE` - and then **read** is its condition. Model read the value before recording. Records in globals, fields and variables-examples did not reach readings further in the same function; previously, only local variables worked like this. Corrected to [lifter.cpp](../Jivat/ai_bridge/storygraph/lifter.cpp): Reading after writing on the same path sees the written value, and where the branches converge — `cases`.
 
 Price of correction: counters (Engor meat, votes for the student, debts, "need more N"). The value of the counter is now included in the conditions of the following `if`. The expression grows fourfold at every step and rests on the limit. Outcome:
 - 245  32 dialogs with unknown condition instead of 169  18;
@@ -333,7 +333,7 @@ Price of correction: counters (Engor meat, votes for the student, debts, "need m
 
 Before, these conditions were not unknown, they were **false**: read the old value of the counter. To compress the merger of `x + a` and `x + b` in `x + case(…)` tried – did not help, the growth comes from the conditions of branches.
 
-**Random states.** Save shows each dialog in one state, most branches of the condition not being fulfilled. The Guardians' error showed one save out of seven. So there's a second regime, `--fuzz N` ([fuzz.cpp](../OpenGothic/ai_bridge/storygraph/fuzz.cpp)):
+**Random states.** Save shows each dialog in one state, most branches of the condition not being fulfilled. The Guardians' error showed one save out of seven. So there's a second regime, `--fuzz N` ([fuzz.cpp](../Jivat/ai_bridge/storygraph/fuzz.cpp)):
 - each condition is considered in N random states;
 - variables and fields that the function reads and engine responses are taken from the condition constants and their neighbors ±1, and 0 and 1 are more likely to fall out: flags are almost always `TRUE`/`FALSE`;
 - within the same run to the same question the engine answers the same;
@@ -358,11 +358,11 @@ Tests in [test_storygraph.py](../server/tests/test_storygraph.py):
 Running:
 
 ```bash
-OpenGothic/ai_bridge/storygraph/build/storygraph "/Volumes/DevSSD/Dev/games/Gothic II/_work/Data/Scripts/_compiled/GOTHIC.DAT" --check ~/.local/share/gothic-ai/saves/original/ch5
+Jivat/ai_bridge/storygraph/build/storygraph "/Volumes/DevSSD/Dev/games/Gothic II/_work/Data/Scripts/_compiled/GOTHIC.DAT" --check ~/.local/share/gothic-ai/saves/original/ch5
 ```
 
 ```bash
-OpenGothic/ai_bridge/storygraph/build/storygraph "/Volumes/DevSSD/Dev/games/Gothic II/_work/Data/Scripts/_compiled/GOTHIC.DAT" --fuzz 2000
+Jivat/ai_bridge/storygraph/build/storygraph "/Volumes/DevSSD/Dev/games/Gothic II/_work/Data/Scripts/_compiled/GOTHIC.DAT" --fuzz 2000
 ```
 
 `--check` repeat. With `--node ID`, both sides print the track: what engine features are asked and what got.
@@ -394,9 +394,9 @@ Ready when:
   - `dialogChoiceFilterFn`: variant `Info_AddChoice`;
   - `dialogExtraFn`  `dialogExtraExecFn`: Director's Dialogues. In `DlgChoice`, they have `external` instead of Q `IInfo`;
   - `onDialogChosen`: choice of dialogue.
-- **ZenKit.**  `DaedalusVm::unsafe_call_external` added: engine function is called from C++ just as script calls it. Through it, the computer considers the conditions of the director to be real functions of the engine. This is the only edit in the library recorded in [VENDORED.md](../OpenGothic/lib/VENDORED.md).
-- **Bridge** ([dialoggraph.cpp](../OpenGothic/ai_bridge/dialoggraph.cpp)). Rule of visibility: `видимо = условие_VM && !выключено && доп_условия`.
-  - Conditions are raised in the game itself on demand ([predicates.cpp](../OpenGothic/ai_bridge/storygraph/predicates.cpp)). JSON server-reading [exprjson.cpp](../OpenGothic/ai_bridge/storygraph/exprjson.cpp).
+- **ZenKit.**  `DaedalusVm::unsafe_call_external` added: engine function is called from C++ just as script calls it. Through it, the computer considers the conditions of the director to be real functions of the engine. This is the only edit in the library recorded in [VENDORED.md](../Jivat/lib/VENDORED.md).
+- **Bridge** ([dialoggraph.cpp](../Jivat/ai_bridge/dialoggraph.cpp)). Rule of visibility: `видимо = условие_VM && !выключено && доп_условия`.
+  - Conditions are raised in the game itself on demand ([predicates.cpp](../Jivat/ai_bridge/storygraph/predicates.cpp)). JSON server-reading [exprjson.cpp](../Jivat/ai_bridge/storygraph/exprjson.cpp).
   -  `StoryGraph` Library Enters Bridge with Object Files. If you link it separately, ZenKit pulls up the second copy squish.
 - **Director's dialogue.**
   - Remarks: original with voiceover in ID or their own, so far only subtitled.
@@ -456,9 +456,9 @@ Ready when the chain "lied → got the reward → revealed → fight and rumor" 
   - orders, payment, beliefs, lies, disclosure, rumors.
 
   Once per second, the game tells you how much is alive on each tag and how far away from the NPC being watched (`story_world`).
-- **The director's hands in the world** ([storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp), protocol v8, [protocol.md](protocol.md#the-directors-hands-in-the-world-v8)):
+- **The director's hands in the world** ([storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp), protocol v8, [protocol.md](protocol.md#the-directors-hands-in-the-world-v8)):
   - the creatures under the label (`story_spawn`) and their death;
-  - effects through the functions of the scripts themselves: `B_Attack` with `AR_NONE` (beat until the hero falls, not to death), `Npc_SetRefuseTalk`, objects, etc. (`story_effect`), shared with the director's dialogues ([storyeffects.cpp](../OpenGothic/ai_bridge/storyeffects.cpp));
+  - effects through the functions of the scripts themselves: `B_Attack` with `AR_NONE` (beat until the hero falls, not to death), `Npc_SetRefuseTalk`, objects, etc. (`story_effect`), shared with the director's dialogues ([storyeffects.cpp](../Jivat/ai_bridge/storyeffects.cpp));
   - standing by (`story_nearby`).
 
   The engine has one line: `Npc::lastHitBy()` – who hit last.
@@ -538,7 +538,7 @@ Ready when after the quest-giver's murder, the director offers repairs, the vali
   - fields, strings, scripting assistants - anything.
 
   It is an overestimation: "impossible" is impossible, "possible" may require luck.
-- **State of the world** — request `story_state` ([storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp), [protocol.md](protocol.md#the-directors-hands-in-the-world-v8)). One challenge comes:
+- **State of the world** — request `story_state` ([storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp), [protocol.md](protocol.md#the-directors-hands-in-the-world-v8)). One challenge comes:
   - globalism;
   - is NPC alive, with names;
   - what dialogues did the hero hear (via the `Npc_KnowsInfo` engine);
@@ -625,7 +625,7 @@ The hero can lie to the original game's questor that made his case, and the lie 
 
 ##### Convergence of effects with VM
 
-As a 2 matching, only to have **do** ([effects.cpp](../OpenGothic/ai_bridge/storygraph/effects.cpp)): `storygraph … --check <сейв> --effects` and `--fuzz N --effects`.
+As a 2 matching, only to have **do** ([effects.cpp](../Jivat/ai_bridge/storygraph/effects.cpp)): `storygraph … --check <сейв> --effects` and `--fuzz N --effects`.
 - **Party VM.** The function of the dialogue (or response) is performed in VM. Each script function is wrapped: the wrapper records the calls that the dialogue function itself makes, and executes the original. Engine function calls are recorded in the same place where they are answered by the save world or the random world.
 - **Model side.** The elevated events of the same function whose conditions are true in the same state: the challenges with calculated arguments and the global records.
 - **What's the comparison:**
@@ -645,7 +645,7 @@ Result:
 Finding a correlation:
 - **Converter error.** Reading after calling the function that writes it. Watras causes `B_RaiseAttribute(other, ATR_MANA_MAX, 3)` and immediately puts the mana to the maximum. Diego gives `B_GivePlayerXP` experience, then adds more to `hero.exp`. Garond's dialogue calls `B_InitNpcGlobals` and reads the variables-exemplary she rewrote. Model read values before call.
 
-  Corrected to [lifter.cpp](../OpenGothic/ai_bridge/storygraph/lifter.cpp): Once the global is called, fields and variables—exemplary variables—that a function can write (transitively, bytecode) are read as unknowns. Reconciliation of conditions unchanged: 4 137 raised, 0 discrepancies. The effects of an unknown condition became 298 instead 245.
+  Corrected to [lifter.cpp](../Jivat/ai_bridge/storygraph/lifter.cpp): Once the global is called, fields and variables—exemplary variables—that a function can write (transitively, bytecode) are read as unknowns. Reconciliation of conditions unchanged: 4 137 raised, 0 discrepancies. The effects of an unknown condition became 298 instead 245.
 - **The Random World Mistake.** `Hlp_GetNpc(Attila)` with a variable-example, builds NPC from its symbol. The variables have "a junk" address, and VM executes garbage. Now NPC is built only from the definitions of `C_NPC`, and the variable gives what it is.
 
 ##### Lies
@@ -749,7 +749,7 @@ Whether NPC will believe, only the model decided, and the player could not see w
   1. "All of you, you say? I'll check the field first. If there is none left, you will receive the promised twenty gold" coins `check_claim`caught;
   2. "After you lie about the predators in the field, I don't take your word for it. Bring all twenty raps here, then you will get your five gold ones, she" refused, the rule in the code did not get to the bottom;
   3. "I see one dead. I will check the rest myself - after your lies it will" not be otherwise.
-- **The engine freezes.** About half of `vcheck` runs were terminated: the game ceased to meet the bridge in any phase. The `sample` video showed that the main stream is spinning in `InstanceStorage::join()` and waiting for the download stream to flow. He fell asleep, losing the notification: waited for `uploadCnd.wait` without a condition, and the render managed to put the frame before the stream returned to the expectation. This is a OpenGothic upstream error, and under the load (the other sessions were playing nearby), it worked more often. In parallel, it was found and fixed by another session in `main` (`da26b806`, waiting with the condition). After fixing `vcheck` passed 4 times from 4, although there were up to four other people's games nearby.
+- **The engine freezes.** About half of `vcheck` runs were terminated: the game ceased to meet the bridge in any phase. The `sample` video showed that the main stream is spinning in `InstanceStorage::join()` and waiting for the download stream to flow. He fell asleep, losing the notification: waited for `uploadCnd.wait` without a condition, and the render managed to put the frame before the stream returned to the expectation. This is a Jivat upstream error, and under the load (the other sessions were playing nearby), it worked more often. In parallel, it was found and fixed by another session in `main` (`da26b806`, waiting with the condition). After fixing `vcheck` passed 4 times from 4, although there were up to four other people's games nearby.
 - **Regression:** `vlie` 9/9, `lie` 7/7, `repair` 12/12, `graph` 12/12, `m5e` 7/7, 183 server-test.
 
 Outstanding work:
@@ -1102,8 +1102,8 @@ From here, three levels. The price is increasing by an order of magnitude from l
 The graph performs the conditions and functions of dialogues. VM it's down below, it's got variables, it's got assistants that the graph doesn't understand, and everything that's not dialogue.
 
 **What's there:**
-- **The performer in the bud.** The director's dialogue bridge performs without bytecode (`DialogGraph::onExec` in [dialoggraph.cpp](../OpenGothic/ai_bridge/dialoggraph.cpp)): lines queue like `AI_Output`, effects cause engine functions. The effects are 5 (`give`, `xp`, `set`, `journal`, `end`), in the model — 23.
-- **One-point interception.** `GameScript::exec` ([gamescript.cpp](../OpenGothic/common/game/gamescript.cpp)) it performs the function of a dialogue with one line, `vm.call_function`. She has a hook: first the bridge, then the bridge VM. The engine still puts the "remark heard" mark, so `Npc_KnowsInfo` works in other conditions.
+- **The performer in the bud.** The director's dialogue bridge performs without bytecode (`DialogGraph::onExec` in [dialoggraph.cpp](../Jivat/ai_bridge/dialoggraph.cpp)): lines queue like `AI_Output`, effects cause engine functions. The effects are 5 (`give`, `xp`, `set`, `journal`, `end`), in the model — 23.
+- **One-point interception.** `GameScript::exec` ([gamescript.cpp](../Jivat/common/game/gamescript.cpp)) it performs the function of a dialogue with one line, `vm.call_function`. She has a hook: first the bridge, then the bridge VM. The engine still puts the "remark heard" mark, so `Npc_KnowsInfo` works in other conditions.
 - **Conditions.** The computer already considers the raised conditions to be the functions of the engine. In the live game on the preservation of Xardas - 4 047 conditions without discrepancies with the VM ([stage 3](#3-the-engine-asks-the-count-what-lines-to-show--2026-10-12)). I don't have to call the condition in VM.
 - **The state of the world VM.** Saves don't change. AI, objects, and triggers see the same variables.
 
@@ -1131,21 +1131,21 @@ This does not give independence from Daedalus: everything that is not dialogues 
 It started with what was the second calculation: the order of calculations. Instead of the performer of flat effects, the function has a second form - the program. The flat model remained for the director and validator.
 
 **Work completed.**
-- **Programme** ([program.cpp](../OpenGothic/ai_bridge/storygraph/program.cpp)): steps of function in order of bytecode, branching as is. The expression reads the state when a step came to it. The program reads all the functions of the dialogs: 4 139 conditions 4 139 dialog functions, 2 706 response options.
+- **Programme** ([program.cpp](../Jivat/ai_bridge/storygraph/program.cpp)): steps of function in order of bytecode, branching as is. The expression reads the state when a step came to it. The program reads all the functions of the dialogs: 4 139 conditions 4 139 dialog functions, 2 706 response options.
   - It's thought VM. Operator operands from right to left, call arguments from left to right. `&&`  `||` counts both sides.
   - A variable is read when it is taken off the stack, not when it is named: VM links the stack.
   - The challenge expression that no one took is a step. Bullko has a typo in the original, `Bullco_Leave_Day == B_GetDayPlus();` instead of `=`: no one needs a comparison, and the call is executed.
   - `storygraph <GOTHIC.DAT> --program DIA_LOBART_WORKNOW` — dialogue programs (condition and function) readable text.
-- **Executive** ([exec.cpp](../OpenGothic/ai_bridge/storygraph/exec.cpp)), library.
+- **Executive** ([exec.cpp](../Jivat/ai_bridge/storygraph/exec.cpp)), library.
   - Variables and fields read and write in VM characters, the engine functions call its own.
-  - The functions of the scripts that the program calls run by VM as the `BL` instruction: engine swaps (`override_function`) also work. For this in ZenKit added `DaedalusVm::unsafe_call_bl`, edited in [VENDORED.md](../OpenGothic/lib/VENDORED.md).
+  - The functions of the scripts that the program calls run by VM as the `BL` instruction: engine swaps (`override_function`) also work. For this in ZenKit added `DaedalusVm::unsafe_call_bl`, edited in [VENDORED.md](../Jivat/lib/VENDORED.md).
   - A script function can return a link to its static variable and read it later. In the original, "all the talents of the thief" are three times more expensive than the last talent, not the sum of three: `B_GetLearnCostTalent` writes one variable three times, adding reads it after all three calls. The performer repeats this.
-- **Programme reconciliation with VM** ([execcheck.cpp](../OpenGothic/ai_bridge/storygraph/execcheck.cpp)): `--check <сейв> --exec` and `--fuzz N --exec`.
+- **Programme reconciliation with VM** ([execcheck.cpp](../Jivat/ai_bridge/storygraph/execcheck.cpp)): `--check <сейв> --exec` and `--fuzz N --exec`.
   - The function is executed twice from the same state: VM and the performer.
   - Comparison of all engine calls at any depth with arguments and answers in order, returned value, all script variables and instance fields to which the function reaches.
   - The world of reconciliation now remembers items: Issue and withdrawal change the answer `Npc_HasItems`. Alric's case is being tested: there was 39 gold, after 89 was issued, both sides counted 89.
 - **Engine, 20 lines**  `gothic.h`, `gamescript.h` and `gamescript.cpp`. The `dialogScriptFn` Hook is in three places: two conditions calculations (menu and `Npc_CheckInfo`) and the launch of the dialog or response function. If the bridge does not take the function, it performs it VM.
-- **Bridge** ([dialoggraph.cpp](../OpenGothic/ai_bridge/dialoggraph.cpp)) in this version, he raised the function program at the first call. The measurements could be returned to VM. Counters were seen in `ai status` and in `debug check` (response field `programs`).
+- **Bridge** ([dialoggraph.cpp](../Jivat/ai_bridge/dialoggraph.cpp)) in this version, he raised the function program at the first call. The measurements could be returned to VM. Counters were seen in `ai status` and in `debug check` (response field `programs`).
 
 | Programme reconciliation | Runs | Engine calls checked | Disparities |
 |---|---|---|---|
@@ -1185,13 +1185,13 @@ Director changes what vanilla dialogues do and gives programs to his own. Protoc
   - You can replace the dialog function, its condition or the function of the answer option. `steps: null` scripting.
   - The director takes the current program with `story_program`, rules and gives back: "replace the effect" is to change the step.
   - The program is replaced in its entirety, not in steps: the steps are fragile, and the program is short (at the end of Lobart's 27 lines).
-- **Programme JSON** ([exprjson.cpp](../OpenGothic/ai_bridge/storygraph/exprjson.cpp), `readProgram`).
+- **Programme JSON** ([exprjson.cpp](../Jivat/ai_bridge/storygraph/exprjson.cpp), `readProgram`).
   - Expressions are taken as written, without convolution of constants. `a && b && c` it is considered as `(a && b) && c` as compiler collects it.
   - New step `say` - line, original or own. It goes through `AI_Output`, so it gets in line with the scripting dialogue.
 - **Bridging through JSON** (`--exec --via-json`): each program is written in JSON, read back, and then executed against the code VM.
   - Outcome: 6 845 dialogs and 5 state variants – 54 920 runs 767 990 engine calls, 0 discrepancies.
   - So the program that the bridge gave, after the return, is executed in the same way as the scripting.
-- **Bridge** ([dialoggraph.cpp](../OpenGothic/ai_bridge/dialoggraph.cpp)) when taken, checks the names, number of functions arguments, that the record is not in constant and that the return corresponds to the function.
+- **Bridge** ([dialoggraph.cpp](../Jivat/ai_bridge/dialoggraph.cpp)) when taken, checks the names, number of functions arguments, that the record is not in constant and that the return corresponds to the function.
   - In this version, the director’s programs were performed even when the performer of regular dialogues was turned off. The calls they made were carried out VM.
   - Live reconciliation of conditions misses the conditions that the director replaced.
 - **Dialogues between the director and the program** (`add_node.program`). The program is executed after `effects` and can do everything that vanilla dialog: any engine and script functions, branching. The dictionary of 5 effects remained: they are used for repairs and pay for lies.
@@ -1339,7 +1339,7 @@ There was no experience or entry in the journal.
 - **The Count never saw the end of the quest.** Both ends of Cavalorne close the quest in the `B_Addon_Cavalorn_VatrasBrief` script auxiliary function, and the converter held it with an opaque call. For the model, the quest had no endings. This is the case with 16 quests, their variables write only such functions.
 - **Cavalorn didn't know what was next.** Lines of the same function ("Take it to Watras...") his model did not see. That's why he took a letter to himself.
 
-**Converter: Auxiliary quest function unfolds in dialogue** (`Lifter::inlines` in [lifter.cpp](../OpenGothic/ai_bridge/storygraph/lifter.cpp)).
+**Converter: Auxiliary quest function unfolds in dialogue** (`Lifter::inlines` in [lifter.cpp](../Jivat/ai_bridge/storygraph/lifter.cpp)).
 - **What function is unfolding.** The function of scripts that:
   - nothing back;
   - quest-variable `MIS_*`;

@@ -37,7 +37,7 @@
 - **asynchronous compute driver-dependent [Source].**  Apple software queues are divided by one hardware [24].
 - **Ordinarily dependent transparency (OIT) [Source]:** in DX12 — ROVin Vulkan — interlockin Metal — raster order groups [25]. Fire, which is mostly folded, order is almost irrelevant [Inference].
 
-**We have:**  OpenGothic draws through its Tempest library, which contains all three backends (`lib/Tempest/Engine/gapi/`: `vulkan`, `directx12`, `metal`). Shaders alone, GLSL → SPIR-V, for Metal translated. Mesh-shaders are already being used for clusters (`drawclusters`). You don’t need to change API for fire.
+**We have:**  Jivat draws through its Tempest library, which contains all three backends (`lib/Tempest/Engine/gapi/`: `vulkan`, `directx12`, `metal`). Shaders alone, GLSL → SPIR-V, for Metal translated. Mesh-shaders are already being used for clusters (`drawclusters`). You don’t need to change API for fire.
 
 ## 3. What our engine can do (by code)
 
@@ -133,7 +133,7 @@ User: "Yes, with them".
 **Bloom.**
 - 6 reduction levels, first with a Caris filter, reverse awning.
 - Mixed 5 % in `sceneLinear` before tonmapping, so the same for the normal path, CMAA2 and upscale.
--  `OPENGOTHIC_BLOOM=0` switch, in the journal - a line `render: … bloom = 1`.
+-  `JIVAT_BLOOM=0` switch, in the journal - a line `render: … bloom = 1`.
 - Bloom soft: during the day almost not visible, at night by the fire gives a halo.
 
 **The restriction that came out.** The light of (the) sun is only visible and the light is not visible. Therefore, the night pair is stained with lunar purple. While it's hidden by the warm color of the couple; the present correction is point light in `mainForward` for particles.

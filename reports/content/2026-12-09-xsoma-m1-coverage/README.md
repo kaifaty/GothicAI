@@ -4,7 +4,7 @@ Date: 2026-12-13 (Stage M1 of the X-SOMA animation migration following M0 `PR #2
 
 ## Goal
 
-1. Measure real visible screen time of human animations in Khorinis (`NEWWORLD.ZEN`) via `OPENGOTHIC_ANIM_COVERAGE` to prioritize migration waves by actual player-visible impact rather than raw clip count (`1,035` clips in `HUMANS*.MSB`).
+1. Measure real visible screen time of human animations in Khorinis (`NEWWORLD.ZEN`) via `JIVAT_ANIM_COVERAGE` to prioritize migration waves by actual player-visible impact rather than raw clip count (`1,035` clips in `HUMANS*.MSB`).
 2. Establish a zero-`BIP01` offline export and packaging pipeline (`xsoma_export.py` + `xsoma_pack.py` + `xsoma_anim_coverage.py`) that converts Kimodo SOMA (`somaskel77` and `somaskel30` `.npz`) and BVH (100STYLE/LAFAN1) directly onto `HUM_RIG_SOMA.MDH` as native `animations/xsoma/*.json` / `.glb` sidecars.
 3. Verify end-to-end in live Khorinis (`scripts/bench/xsoma-anim-coverage.bench`) that exported and packed native sidecars (`full_body` and `upper_body`) load cleanly without errors and shift telemetry from `legacy-bip01` to `xsoma-native`.
 

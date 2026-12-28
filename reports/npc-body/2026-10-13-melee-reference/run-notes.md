@@ -1,6 +1,6 @@
 #  1: native melee reference on dev-ubuntu
 
-13 october 2026. **Verification completed: `body baseline complete`.** This is reference of the present window OpenGothic before the selection headless runner. Neural network, LLM and external body API did not participate in the battles.
+13 october 2026. **Verification completed: `body baseline complete`.** This is reference of the present window Jivat before the selection headless runner. Neural network, LLM and external body API did not participate in the battles.
 
 Numerical data: [report](body-baseline.md) and [JSON with manifest](body-baseline.json). Setting up: [melee-v1](../../../evals/npc-body/melee-v1.json); mechanics and budgets: [battle-contract](../../../docs/npc-body-combat-contract.md).
 

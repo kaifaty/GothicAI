@@ -10,8 +10,8 @@ Know the price of one head with strands near the face and far on RTX 3080 and Ma
 
 - **Test setup** `scripts/perf.sh`:  `face` - the face of the hero is large, 38–60 cm, four angles;  `face-far` ([`perf-face-far.bench`](../../../scripts/bench/perf-face-far.bench)) is the same market point at noon with 1,2, 3 and 7 m front sideways and with 15 m back. In the frame with 15 m hero closes the canopy pole.
 - **Ryzen**: RTX 3080, 1920×1080, permission, VSM. All options - on one binary, each start of the game is fresh, two repetitions; bidder `gq quiet`.
-- **Options**: head original; strandless head; it's not like it's normal maps and skin roughness; card-cut; whole strands and the proportion of 0,5, 0,25 and 0,1 (`OPENGOTHIC_GROOM_SHARE`: smaller strands, each wider).
-- **We believe.** On the market, the frame rests on the processor: 8,5 ms at 2,7 ms of video card operation. The frame rate from strands on Ryzen does not change, so the measure is the time of the graphics card per frame (`gpu_ns`) and the time on the passes (`OPENGOTHIC_GPU_PASSES=1`, one repeat).
+- **Options**: head original; strandless head; it's not like it's normal maps and skin roughness; card-cut; whole strands and the proportion of 0,5, 0,25 and 0,1 (`JIVAT_GROOM_SHARE`: smaller strands, each wider).
+- **We believe.** On the market, the frame rests on the processor: 8,5 ms at 2,7 ms of video card operation. The frame rate from strands on Ryzen does not change, so the measure is the time of the graphics card per frame (`gpu_ns`) and the time on the passes (`JIVAT_GPU_PASSES=1`, one repeat).
 - **Mac**: M1 Pro,  1728×1117 window (3456×1918 frame), one repeat, with default game resolution and full gameplay. The machine was under someone else's load (18–40 average load), the numbers are rough.
 
 ![Types of test bench face-far: 1,2, 3, 7 and 15 m](cost-3a-views.jpg)
@@ -103,8 +103,8 @@ Crowd of the market in 20 heads even on the tenth share of strands - 2–4 ms on
 ```
 # one head, one option (Ryzen; for Mac — BENCH_HOST=local)
 BENCH_HOST=ryzen PERF_WINDOW=1920x1080 PERF_REPEAT=2 \
-  PERF_ENV='OPENGOTHIC_CONTENT=<корень контента> OPENGOTHIC_GROOM_SHARE=0.25' scripts/perf.sh face face-far
-# time on passages: add to PERF_ENV OPENGOTHIC_GPU_PASSES=1
+  PERF_ENV='JIVAT_CONTENT=<корень контента> JIVAT_GROOM_SHARE=0.25' scripts/perf.sh face face-far
+# time on passages: add to PERF_ENV JIVAT_GPU_PASSES=1
 ```
 
 Content variants – copies of `hero-head-3a-skin6`: without `groom` in `characters.json`, without `normal` and `orm` in skin recording. Reports of runs outside git: `/mnt/shared/gothic-ai/busy-euclid-ac58db/perf-hair/runs/` on storage Ryzen.

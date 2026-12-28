@@ -89,7 +89,7 @@ def test_validate_glb_checks_attributes_and_material_limits(tmp_path: Path) -> N
     assert stats["tris"] == 2
     assert stats["materials"] == ["OWN_AQUATIC_LILYPAD.TGA"]
 
-    # Exceeding OpenGothic's uint16 vertex cap must raise
+    # Exceeding Jivat's uint16 vertex cap must raise
     too_big = tmp_path / "too_big.glb"
     too_big.write_bytes(_make_minimal_glb("OWN_AQUATIC_LILYPAD", vert_count=70000))
     with pytest.raises(ValueError, match="limit"):

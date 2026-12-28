@@ -84,7 +84,7 @@ EOF
       if [[ -n "${RUNNER:-}" ]]; then
         mkdir -p "$run/run"
         printf '[GAME]\nnpc_character_virtual=%s\n' "$value" >"$run/run/Gothic.ini"
-        if ! (cd "$run/run" && GOTHIC_AI=0 OPENGOTHIC_STUCK_LOG="$run/stuck.jsonl" \
+        if ! (cd "$run/run" && GOTHIC_AI=0 JIVAT_STUCK_LOG="$run/stuck.jsonl" \
           python3 - "$limit" "$RUNNER" -g "$GOTHIC_DIR" -devmode --save "$SAVE" \
           --scenario "$scenario" --output "$run" --mode lockstep <<'PY'
 import subprocess
@@ -103,7 +103,7 @@ PY
         fi
       else
         GOTHIC_AI=0 NO_BUILD=1 KEEP= NPC_CHARACTER_VIRTUAL="$value" TIMEOUT="$limit" \
-          OPENGOTHIC_STUCK_LOG="$run/stuck.jsonl" \
+          JIVAT_STUCK_LOG="$run/stuck.jsonl" \
           "$ROOT/scripts/bench.sh" "$scenario" "$run" >"$run/runner.log" 2>&1
       fi
       if ! check_window "$run" "$name" "$mode"; then

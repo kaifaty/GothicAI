@@ -3,7 +3,7 @@
 # him through the real voice path (face_listen_demo: his nods on the accents of Lobart's voice, the face of his
 # attitude to Lobart), then the hero speaks to him as the bridge does with his voice (hear): friendly, then angry.
 # Needs an AI server with the scenario face_listen_demo and a TTS service, and an own head for BAU_952_VINO whose face
-# profile has speech_brows and listen_face; OPENGOTHIC_LISTEN_FACE=0 films the same without the layer. How to run it
+# profile has speech_brows and listen_face; JIVAT_LISTEN_FACE=0 films the same without the layer. How to run it
 # and make the clip - scripts/bench/README.md, "Face listen clip".
 # @timeout 420
 seed 73013

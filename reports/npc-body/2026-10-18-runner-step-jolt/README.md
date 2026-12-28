@@ -19,7 +19,7 @@ and new runner, found the cause and checked editing.
   the tree in the rays goes through the software plugs: half → float, popcount, permutations of the components.
   They take about 2 ms of step.
 - **Edited: Jolt on set x86-64-v3.** These are AVX2, F16C, BMI1 and LZCNT, without FMA.
-  - New option CMake `OPENGOTHIC_JOLT_X86`. By default, the former `portable`.
+  - New option CMake `JIVAT_JOLT_X86`. By default, the former `portable`.
   -  runner (`scripts/body-api-remote.sh`) build includes `x86-64-v3` if the host has a
     proper instructions. Ryzen and dev-ubuntu supports them.
   -  Jolt Code Step: 8,4 → 6,1 ms, faster than Bullet before the merger (7,7). All step: 25,3 → 22,9 ms
@@ -96,8 +96,8 @@ Step new on subtrees, against old:
 | — NPC (`WorldObjects::tick` without objects) | 2,1 | 2,2 | +0,1 |
 
 **The largest part is foot IK, and all the time they are consistent.** Jolt flow-in
-runner (`OPENGOTHIC_PHYSICS_THREADS=0`).  Jolt flows are parallelized only by the step of physics
-0,2 ms.  `OPENGOTHIC_PHYSICS_THREADS=4`, however, did not give much.
+runner (`JIVAT_PHYSICS_THREADS=0`).  Jolt flows are parallelized only by the step of physics
+0,2 ms.  `JIVAT_PHYSICS_THREADS=4`, however, did not give much.
 
 **In Jolt rays, stubs are visible SSE2.** MS step up:
 
@@ -108,8 +108,8 @@ runner (`OPENGOTHIC_PHYSICS_THREADS=0`).  Jolt flows are parallelized only by th
 
 This is exactly what Jolt does with F16C, POPCNT and QQ SSE4.1.
 
-OpenGothic builds Jolt without x86 extensions for portable binary
-([`OpenGothic/CMakeLists.txt`](../../../OpenGothic/CMakeLists.txt)). In main, this is not noticeable
+Jivat builds Jolt without x86 extensions for portable binary
+([`Jivat/CMakeLists.txt`](../../../Jivat/CMakeLists.txt)). In main, this is not noticeable
 Mac goes ARMAnd there Jolt use NEON.
 
 **On v3, the Jolt code costs 6,1 ms a step**:  2,2 ms less than SSE2 and 1,5 ms less than
@@ -123,8 +123,8 @@ this edit does not affect: each would have to be separately checked for the immu
 
 ## Change
 
-- **[`OpenGothic/CMakeLists.txt`](../../../OpenGothic/CMakeLists.txt): option
-  `OPENGOTHIC_JOLT_X86`.**
+- **[`Jivat/CMakeLists.txt`](../../../Jivat/CMakeLists.txt): option
+  `JIVAT_JOLT_X86`.**
   - `portable`, and then he leaves the previous one behind SSE2.
   - `x86-64-v3` includes Jolt SSE4.1/4.2, AVX, AVX2, LZCNT, TZCNT, and F16C.
   - FMA  `USE_FMADD` is turned off, `-ffp-contract=off` is left off.
@@ -162,7 +162,7 @@ mask, rearrangement. Checked for runner:
 ## Realtime-duel
 
 [`body-stage9-duels.sh`](../../../scripts/body-stage9-duels.sh) `realtime`, P30, same 64 + 64
-delayed duels and configurations that are in recheck, `OPENGOTHIC_BODY_SCRIPT_RNG=isolated`, class
+delayed duels and configurations that are in recheck, `JIVAT_BODY_SCRIPT_RNG=isolated`, class
 quiet. Runner I went under gdb just to catch a fall; there were no falls.
 
 | P30 | Before the merger | After the merger | v3 |

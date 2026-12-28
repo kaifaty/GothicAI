@@ -76,7 +76,7 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
     settings = home / "gothic-ai/game-settings"
     selected = assets if assets is not None else environ.get("GOTHIC_DIR") or settings
     overrides = {key: value for key, value in environ.items()
-                 if key.startswith("OPENGOTHIC_BASE") or key == "OPENGOTHIC_VIDEOS_FINGERPRINT"}
+                 if key.startswith("JIVAT_BASE") or key == "JIVAT_VIDEOS_FINGERPRINT"}
     # Generic runner tools also accept installations unrelated to Ryzen setup.
     if Path(selected).expanduser() != settings:
         return {"GOTHIC_DIR": str(selected), **overrides}
@@ -93,12 +93,12 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
         raise ValueError(f"Run scripts/ryzen.sh setup first: {error}") from None
     result = {
         "GOTHIC_DIR": str(selected),
-        "OPENGOTHIC_BASE_FINGERPRINT": base,
-        "OPENGOTHIC_VIDEOS_FINGERPRINT": videos,
+        "JIVAT_BASE_FINGERPRINT": base,
+        "JIVAT_VIDEOS_FINGERPRINT": videos,
     }
     result.update(overrides)
-    if not result["OPENGOTHIC_BASE_FINGERPRINT"]:
-        result["OPENGOTHIC_BASE_FINGERPRINT"] = base
+    if not result["JIVAT_BASE_FINGERPRINT"]:
+        result["JIVAT_BASE_FINGERPRINT"] = base
     if converter is not None:
         try:
             output = subprocess.run([str(converter), "formats"], capture_output=True, check=True, timeout=5)
@@ -108,26 +108,26 @@ def game_environment(home=None, environ=None, assets=None, converter=None):
                 return result
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, UnicodeError):
             return result
-        cache = environ.get("OPENGOTHIC_BASE_CACHE", str(home / ".cache/gothic-ai/base"))
+        cache = environ.get("JIVAT_BASE_CACHE", str(home / ".cache/gothic-ai/base"))
         if not cache:
             return result  # Let the engine report an explicitly empty cache path.
         roots = [Path(cache).resolve()]
-        store = environ.get("OPENGOTHIC_BASE_STORE")
+        store = environ.get("JIVAT_BASE_STORE")
         if store is None:
             shared = Path("/mnt/shared/gothic-ai")
             store = str(shared) if shared.is_dir() else ""
         if store:
             roots.append(Path(store) / "base")
-        if not environ.get("OPENGOTHIC_BASE") and not environ.get("OPENGOTHIC_BASE_FINGERPRINT"):
+        if not environ.get("JIVAT_BASE") and not environ.get("JIVAT_BASE_FINGERPRINT"):
             native = formats.get("script_base") == "native"
-            result["OPENGOTHIC_BASE_FINGERPRINT"] = _compatible_fingerprint(
+            result["JIVAT_BASE_FINGERPRINT"] = _compatible_fingerprint(
                 "base", base, formats["base"], roots,
                 ready=lambda directory: _ready_script_base(
                     directory, native=native, catalog_version=formats.get("catalog_version"),
                 ),
             )
-        if videos and "OPENGOTHIC_VIDEOS_FINGERPRINT" not in environ:
-            result["OPENGOTHIC_VIDEOS_FINGERPRINT"] = _compatible_fingerprint("videos", videos, formats["videos"], roots)
+        if videos and "JIVAT_VIDEOS_FINGERPRINT" not in environ:
+            result["JIVAT_VIDEOS_FINGERPRINT"] = _compatible_fingerprint("videos", videos, formats["videos"], roots)
     return result
 
 
@@ -137,7 +137,7 @@ def prepare_base(action, inputs, converter):
     native = action != "pytest"
     selected = subprocess.check_output(
         [converter, "resolve" if native else "resolve-base", inputs / "installation"],
-        env=dict(os.environ, OPENGOTHIC_BASE_STORE="", OPENGOTHIC_VIDEOS_FINGERPRINT=""), text=True)
+        env=dict(os.environ, JIVAT_BASE_STORE="", JIVAT_VIDEOS_FINGERPRINT=""), text=True)
     base = Path(selected.strip())
     formats = json.loads(subprocess.check_output([converter, "formats"]))
     identity = _identity(base, "base")
@@ -151,14 +151,14 @@ def prepare_base(action, inputs, converter):
     (inputs / "native-base-path").write_text(str(base) + "\n")
     pointer = Path.home() / "gothic-ai/game-base.json"
     try:
-        previous = game_environment(environ={})["OPENGOTHIC_BASE_FINGERPRINT"]
+        previous = game_environment(environ={})["JIVAT_BASE_FINGERPRINT"]
         roots = (Path.home() / ".cache/gothic-ai/base", Path("/mnt/shared/gothic-ai/base"))
         usable = any(_identity(root / previous, "base") for root in roots)
     except ValueError:
         usable = False
     if action == "setup" or not usable:
         tmp = pointer.with_suffix(f".json.tmp-{os.getpid()}")
-        parts = {"base": base.name, "videos": os.environ.get("OPENGOTHIC_VIDEOS_FINGERPRINT", "")}
+        parts = {"base": base.name, "videos": os.environ.get("JIVAT_VIDEOS_FINGERPRINT", "")}
         tmp.write_text(json.dumps(parts) + "\n")
         os.replace(tmp, pointer)
     print(f"Ryzen: {action} prepared {base.name}")

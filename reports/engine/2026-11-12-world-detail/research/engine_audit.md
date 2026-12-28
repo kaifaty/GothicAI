@@ -1,7 +1,7 @@
 # Engine and content-tool audit for a denser, more detailed world (read-only, 2026-11-12)
 
 Worktree: `gothic-skeletal-animations-mpfb2-f32f5d` (branch from `main` at `668c1521a`). Paths are relative to the
-repo root; `OG/` = `OpenGothic/`. Nothing was built or run. "UNVERIFIED" marks inference not confirmed in code.
+repo root; `OG/` = `Jivat/`. Nothing was built or run. "UNVERIFIED" marks inference not confirmed in code.
 Docs read: `docs/map/engine.md`, `docs/world-streaming.md` (How it works now + plan), `docs/graphics-plan.md`,
 `docs/world-detail-plan.md`, `docs/remaster-pipeline.md#правка-геометрии-мира`, `docs/asset-migration.md#мир`,
 `reports/performance/2026-11-10-content-stress/README.md`, `reports/engine/2026-11-03-streaming-optimisation/README.md`,
@@ -44,7 +44,7 @@ NEWWORLD 11,546 instances (7,126 "nature"), ~2.11 M triangles over all instances
   - landscape view: if streaming, all landscape materials are decoded first (`world.cpp:172-182`), then
     `WorldView::startLandscapeStreaming(std::move(worldMesh))` (`world.cpp:274`), which keeps only per-chunk id lists
     and re-reads each chunk GLB on demand via `ChunkMeshSource::read` (`worldchunksruntime.h:55-68`,
-    `worldview.cpp:401-406`). Without streaming (RT/GI, `-benchmark`, `OPENGOTHIC_STREAMING=0`) one whole-world
+    `worldview.cpp:401-406`). Without streaming (RT/GI, `-benchmark`, `JIVAT_STREAMING=0`) one whole-world
     `PackedMesh(worldMesh, PK_VisualLnd)` (`world.cpp:185-191`).
 - GPU packing: `PackedMesh::packMeshletsLnd` (`OG/common/graphics/mesh/submesh/packedmesh.cpp:807-871`): triangles
   sorted by (merged) material, meshlets of `MaxVert=64`, `MaxPrim=64` (`packedmesh.h:22-27`), keyed on (source vertex,
@@ -98,7 +98,7 @@ x64 (stress report). The real blocker is that every load reads, parses and stitc
   shader, `visibility_pass.comp:223-224`). Allocation is a linear scan over all buckets (`drawbuckets.cpp:44-60`),
   command lookup is a linear scan over all commands (`drawcommands.cpp:186-192`). Each streamed landscape chunk has
   its own `StaticMesh`, hence its own bucket per material.
-- Mesh shaders (`-ms`, env `OPENGOTHIC_MS`): default ON except macOS (`OG/common/commandline.h:65-69`, "slower on M1");
+- Mesh shaders (`-ms`, env `JIVAT_MS`): default ON except macOS (`OG/common/commandline.h:65-69`, "slower on M1");
   enabled only if the device reports it (`OG/common/graphics/shaders.cpp:76`). Vulkan: from `VK_EXT_mesh_shader`
   features (`OG/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp:629-637`). Metal: reported on Metal3 + Apple7 GPUs
   (`OG/lib/Tempest/Engine/gapi/metal/mtdevice.mm:575-582`) but the engine default keeps it off on macOS; it is the same

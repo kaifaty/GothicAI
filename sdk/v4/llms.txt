@@ -330,7 +330,7 @@ ORM alpha so that a rotated or shifted seam would be easy to spot.
 }
 ```
 
-Preview with the visibility buffer and `OPENGOTHIC_DISPLACEMENT=1`.
+Preview with the visibility buffer and `JIVAT_DISPLACEMENT=1`.
 Check the geometry and texture at the seam. Albedo, normal, ORM and
 height use the same world projection through the geometry fade.
 Inspect both panels within 8 m in grazing light. On the flat 2 m section expect two repeats on the first
@@ -355,7 +355,7 @@ additional field on `FINE.PNG` to cover the low-V edge:
 
 Supply those three maps and move from 5 to 19 m and back across the default
 8–16 m fade. Check that the strip stays on the same edge. Compare with
-`OPENGOTHIC_DISPLACEMENT=0` in the visibility buffer. The underlying pattern
+`JIVAT_DISPLACEMENT=0` in the visibility buffer. The underlying pattern
 should stay fixed as the silhouette flattens. A separate height map and
 fringe compete for one slot and cannot be combined. Omit `wrinkle`, `detail_normal`
 and `emissive`, and leave `antitile` off. Use solid static surfaces only.
@@ -375,7 +375,7 @@ See [authoring limits and fallback behavior](../../docs/own-content-textures.md#
 - **Skinned glTF 2.0 characters & shared CC0 animations (`content/meshes/meshes.json`, `media/meshes.schema.json`):**
   - Default engine-core libraries (`assets/engine-core/animations/`, CC0 1.0, 37 Action-RPG clips: idle, walk/walk-back, run, jump, fall, 1H/2H/fist attacks & parries, bow aim/shoot with `S_BOWAIM`/`S_BOWSHOOT` aliases, `T_CAST`/`T_HEA_CAST`, sneak, sit/standup, directional dodges, hit staggers, death, and 4 layer-2 dialog gestures):
     - `humanoid_base.json`: 24-bone canonical UE/MPFB rig (default for 24-bone / generic humanoids).
-    - `humanoid_ue65.json`: optional 65-bone UE/MPFB rig (`53 game_engine` including 30 finger phalanges + `12 TWISTS` with analytical twist sharing `-1.0/-0.5/+0.5/+1.0`). Auto-selected when a glTF mesh contains UE/MPFB finger/twist bones, or forced via `"animations": "ue65"` (or `"animationProfile": "ue65"`) in `content/meshes/meshes.json`. Disable retargeting per-mesh with `"animations": false` or globally with `OPENGOTHIC_ANIM_RETARGET=0`.
+    - `humanoid_ue65.json`: optional 65-bone UE/MPFB rig (`53 game_engine` including 30 finger phalanges + `12 TWISTS` with analytical twist sharing `-1.0/-0.5/+0.5/+1.0`). Auto-selected when a glTF mesh contains UE/MPFB finger/twist bones, or forced via `"animations": "ue65"` (or `"animationProfile": "ue65"`) in `content/meshes/meshes.json`. Disable retargeting per-mesh with `"animations": false` or globally with `JIVAT_ANIM_RETARGET=0`.
 
 ---
 

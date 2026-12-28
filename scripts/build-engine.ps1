@@ -4,12 +4,12 @@ Builds this fork's game, with its AI bridge, and the story graph converter on Wi
 
 .DESCRIPTION
 The Windows counterpart of scripts/build-engine.sh, plus the converter the AI server and TTS run:
-  OpenGothic\build\opengothic\Gothic2Notr.exe            the game; Tempest.dll, dxcompiler.dll, dxil.dll beside it
-  OpenGothic\build\opengothic\content-convert.exe        the base and video converter the launcher runs first
-  OpenGothic\build\opengothic\engine-platform-link.exe   the platform's complete link check
-  OpenGothic\build\opengothic\engine-island.exe          the standalone island (also in ALL)
-  OpenGothic\ai_bridge\storygraph\build\storygraph.exe    the offline story graph converter
-  OpenGothic\ai_bridge\storygraph\build\storygraph-ou.exe the packaged server's native OU reader
+  Jivat\build\jivat\Gothic2Notr.exe            the game; Tempest.dll, dxcompiler.dll, dxil.dll beside it
+  Jivat\build\jivat\content-convert.exe        the base and video converter the launcher runs first
+  Jivat\build\jivat\engine-platform-link.exe   the platform's complete link check
+  Jivat\build\jivat\engine-island.exe          the standalone island (also in ALL)
+  Jivat\ai_bridge\storygraph\build\storygraph.exe    the offline story graph converter
+  Jivat\ai_bridge\storygraph\build\storygraph-ou.exe the packaged server's native OU reader
 
 Needs Visual Studio 2022 or its Build Tools with "Desktop development with C++" (MSVC x64, Windows SDK and
 "C++ CMake tools", which bring CMake and Ninja), the Vulkan SDK (VULKAN_SDK, glslangValidator) and Git. The
@@ -21,7 +21,7 @@ The game also needs vulkan-1.dll at run time, which graphics drivers and the Vul
   ... -BuildType Release        (RelWithDebInfo by default; Debug is not supported by the engine's MSVC flags)
   ... -Jobs 4                   fewer parallel compilers on a PC with little memory
   ... -Dlss                     with NVIDIA DLSS: downloads its proprietary SDK. Before you give such a build to other
-                                people, read OpenGothic\lib\Tempest\Engine\cmake\Dlss.cmake
+                                people, read Jivat\lib\Tempest\Engine\cmake\Dlss.cmake
   ... -CheckOnly                only report missing prerequisites (exit 2 when something is missing)
 #>
 [CmdletBinding()]
@@ -74,7 +74,7 @@ try {
     # Ninja keeps compiling the other objects after an error (-k 0), so one failed build reports every
     # broken file; the build still exits nonzero and Invoke-Step throws.
     $keepGoing = @('--', '-k', '0')
-    $engine = Join-Path $Root 'OpenGothic'
+    $engine = Join-Path $Root 'Jivat'
     $graph = Join-Path $engine 'ai_bridge\storygraph'
     $build = Join-Path $engine 'build'
     $graphBuild = Join-Path $graph 'build'
@@ -104,7 +104,7 @@ try {
     if ($lease) {
         # Keep setup and packaging paths stable without exposing a mutable slot.
         $dest = Join-Path $engine 'build'
-        $runtime = Join-Path $dest 'opengothic'
+        $runtime = Join-Path $dest 'jivat'
         foreach ($target in $targets) { Copy-RunnerTarget $build $target $runtime }
         Copy-Item "$build\island" $dest -Recurse -Force
         $build = $dest
@@ -122,7 +122,7 @@ try {
 
 # The runtime output folder already holds the game, its converter (a dependency of the game target),
 # Tempest.dll and the shader compiler DLLs Tempest copies.
-$out = Join-Path $build 'opengothic'
+$out = Join-Path $build 'jivat'
 $expected = @('Gothic2Notr.exe', 'content-convert.exe', 'engine-platform-link.exe', 'engine-island.exe',
     'Tempest.dll', 'dxcompiler.dll', 'dxil.dll' |
     ForEach-Object { Join-Path $out $_ })
@@ -130,7 +130,7 @@ $expected += @('storygraph.exe', 'storygraph-ou.exe' | ForEach-Object { Join-Pat
 $absent = @($expected | Where-Object { -not (Test-Path -LiteralPath $_) })
 if ($absent.Count -gt 0) { throw "the build finished without: $($absent -join ', ')" }
 
-# This fork, not a stock OpenGothic: the AI bridge reads its server address from GOTHIC_AI_URL.
+# This fork, not a stock Jivat: the AI bridge reads its server address from GOTHIC_AI_URL.
 $game = Join-Path $out 'Gothic2Notr.exe'
 if (-not [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($game)).Contains('GOTHIC_AI_URL')) {
     throw "$game has no AI bridge (GOTHIC_AI_URL not found)"

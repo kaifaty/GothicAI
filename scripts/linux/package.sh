@@ -7,8 +7,8 @@
 #   LICENSE, scripts/linux/common.sh, scripts/linux/microphone_check.py
 #   launcher/core, server, asr-service, tts-service, libs/chatgpt-auth, libs/gothic-common
 #                                          sources, pyproject.toml, uv.lock, .python-version (no tests)
-#   OpenGothic/build/opengothic/           Gothic2Notr
-#   OpenGothic/ai_bridge/storygraph/build/ storygraph (native OU reader)
+#   Jivat/build/jivat/           Gothic2Notr
+#   Jivat/ai_bridge/storygraph/build/ storygraph (native OU reader)
 #   tools/uv/                              the pinned official uv and its licenses
 #   licenses/                              the licenses of everything compiled in or shipped
 # tar keeps the executable bits. Python and the locked wheels are not packed: Setup downloads them once
@@ -56,8 +56,8 @@ done
   fail 'needs --uv-tar, --uv-licenses, --out-dir and --name'
 
 PYTHON_PROJECTS=(launcher/core server asr-service tts-service libs/chatgpt-auth libs/gothic-common)
-GAME=OpenGothic/build/opengothic
-STORYGRAPH=OpenGothic/ai_bridge/storygraph/build
+GAME=Jivat/build/jivat
+STORYGRAPH=Jivat/ai_bridge/storygraph/build
 LICENSE_NAME='^(licen[cs]e|copying|notice|unlicense)([._-].*)?$|\.license$'
 # The list of scripts/windows/package.ps1 ($Forbidden) with its Linux object files (.o, .a): build-only
 # files, game data, saves, settings, keys, sign-ins, venvs, tests and the internal port briefs
@@ -140,17 +140,17 @@ add_license() {  # <source file> <relative path under licenses/>
   copy_into "$1" "licenses/$2"
   licenses+=("$2")
 }
-add_license "$ROOT/OpenGothic/LICENSE" OpenGothic/LICENSE
+add_license "$ROOT/Jivat/LICENSE" Jivat/LICENSE
 add_license "$ROOT/assets/engine-core/fonts/OFL.txt" ptserif/OFL.txt
-add_license "$ROOT/OpenGothic/common/utils/Unicode-LICENSE.txt" unicode/Unicode-LICENSE.txt
-add_license "$ROOT/OpenGothic/lib/VENDORED.md" OpenGothic/lib/VENDORED.md
+add_license "$ROOT/Jivat/common/utils/Unicode-LICENSE.txt" unicode/Unicode-LICENSE.txt
+add_license "$ROOT/Jivat/lib/VENDORED.md" Jivat/lib/VENDORED.md
 while IFS= read -r -d '' file; do
   if grep -Eiq "$LICENSE_NAME" <<< "$(basename "$file")"; then
-    add_license "$file" "OpenGothic/lib/${file#"$ROOT/OpenGothic/lib/"}"
+    add_license "$file" "Jivat/lib/${file#"$ROOT/Jivat/lib/"}"
   fi
-done < <(find "$ROOT/OpenGothic/lib" -type f -print0 | sort -z)
+done < <(find "$ROOT/Jivat/lib" -type f -print0 | sort -z)
 fetched=ixwebsocket  # linked into the game; the DirectX shader compiler of Windows is not fetched here
-dep="$ROOT/OpenGothic/build/_deps/$fetched-src"
+dep="$ROOT/Jivat/build/_deps/$fetched-src"
 found=0
 while IFS= read -r -d '' file; do
   if grep -Eiq "$LICENSE_NAME" <<< "$(basename "$file")"; then
@@ -168,7 +168,7 @@ add_license "$work/GCC-Runtime.txt" GCC-Runtime.txt
 cat > "$work/SOURCE.txt" << EOF
 Built from $REPOSITORY at commit $COMMIT.
 The complete corresponding source of every binary here, including OpenAL Soft linked statically into
-Gothic2Notr (LGPL, OpenGothic/lib/Tempest/Engine/thirdparty/openal-soft/COPYING), is that commit of the
+Gothic2Notr (LGPL, Jivat/lib/Tempest/Engine/thirdparty/openal-soft/COPYING), is that commit of the
 repository; scripts/linux/build.sh rebuilds and relinks it.
 EOF
 add_license "$work/SOURCE.txt" SOURCE.txt

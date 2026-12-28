@@ -2,9 +2,9 @@
 
 ## How it works now
 
-`scripts/perf.sh` collects a separate `OpenGothic/build-perf` with optimization
-`RelWithDebInfo`, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` and
-`OPENGOTHIC_ENABLE_APP_CADENCE=ON`. The usual build of the game does not change.
+`scripts/perf.sh` collects a separate `Jivat/build-perf` with optimization
+`RelWithDebInfo`, `JIVAT_ENABLE_FRAME_PROFILE=ON` and
+`JIVAT_ENABLE_APP_CADENCE=ON`. The usual build of the game does not change.
 The test bench starts fresh `NEWWORLD.ZEN`, sets seed and time of day, turns off
  `zMaxFps` limiter, leaves `view full` and turns off overlay. Video,
 screenshots and time-lapse unloading of the interferences are not recorded.
@@ -21,13 +21,13 @@ with the same 5 and 50 ms. The shooting is still done immediately after
  `Outcome::Capture` without sending a frame through the window.  `cadence` watch and fixed watch
  `TestBench::frameDt` step does not change.
 
-Set `OPENGOTHIC_FRAME_PROFILE` to an output path to enable the [frame recorder](../OpenGothic/common/frameprofile.cpp).
+Set `JIVAT_FRAME_PROFILE` to an output path to enable the [frame recorder](../Jivat/common/frameprofile.cpp).
 Leave it unset to disable recording. The recorder reuses 512 slots. A worker scope,
 recording context or GPU submission holds its slot until completion. Callbacks after
 shutdown are safe. Before reuse, the render thread writes a completed snapshot to
 a buffered temporary file. An index keeps the output in attempt order even if
 callbacks finish out of order. The main and GPU CSV files are written at shutdown.
-[Streaming samples](../OpenGothic/common/testbench_report.cpp) go directly to a
+[Streaming samples](../Jivat/common/testbench_report.cpp) go directly to a
 buffered `streaming.csv` while the bench runs. Paired worlds sum landscape
 cells, transitions, publications, releases and page pools across both maps.
 The shared queue, VOBs and textures count once. Earlier paired captures
@@ -56,7 +56,7 @@ The `parallel_animation` zone is divided into postures NPC (`animation_npc_pass`
 then the scorching of the head, and the scorching of the (head
 zone), `melee_shadow`, `melee_contacts`, `interactive_animation`,
 `logical_body_sync`. Passage is on a `Workers` bullet: the flow takes on the
-`OPENGOTHIC_WORKERS_GRAIN` elements (by default 64, permissible 16…1024;
+`JIVAT_WORKERS_GRAIN` elements (by default 64, permissible 16…1024;
 128 gives the same number of)streams, flows no more `Workers::maxThreads()`,
 arrays up to 128 of elements are considered on the caller stream. Passage leaves
  NPC cycle plan (`common/world/animationtail.h`): cycles do not read NPC,
@@ -96,20 +96,20 @@ actual NPC in the `gothic-body-watch-test` (`preTickOrder`).
 | `interior` | `scripts/bench/perf-interior.bench` | interior with local light sources |
 | `combat` | `scripts/bench/perf-combat.bench` | eight fighters next to the hero, physics and animation |
 | `shot` | `scripts/bench/perf-shot.bench` | frames for comparison of settings: two perspectives of the market, forest, interior |
-| `face` | `scripts/bench/perf-face.bench` | the hero’s face is large on the market during the day: the price of hair, eyebrows and eyelashes of your head, run with its content (`PERF_ENV='OPENGOTHIC_CONTENT=…'`) |
+| `face` | `scripts/bench/perf-face.bench` | the hero’s face is large on the market during the day: the price of hair, eyebrows and eyelashes of your head, run with its content (`PERF_ENV='JIVAT_CONTENT=…'`) |
 | `face-far` | `scripts/bench/perf-face-far.bench` | head of the hero with 1,2, 3, 7 and 15 m ibid.: the price of strands when the head is small in the frame; after each view |
-| `grass` | `scripts/bench/perf-grass.bench` | the price of the blades themselves piece by piece on four standing meadow species: the view as is, then `view-N-vertex` (`grass parts 32768`: grass blades pass the top stage and go beyond the screen) and `view-N-hidden` (`grass parts 128`: discarded at the beginning of the top stage); read `Grass` in `gpu_passes`, run with meadow content and `OPENGOTHIC_GPU_PASSES=1` |
-| `grass-track` | `scripts/bench/perf-grass-track.bench` | price of 5 and 1 track material from `perf-meadow`: read `GBuffer.mean_ms` in `gpu_passes`, from the full view subtract `-noroad` for the price of the material or a sample with one part off for its contribution; run the road with content and `OPENGOTHIC_GPU_PASSES=1` |
-| `trees` | `scripts/bench/perf-trees.bench` | price of forest from spruce A: inside, with 30, 100 and 300 m and passage through the forest; run with `scripts/content/fir_set.py forest` (`PERF_ENV='OPENGOTHIC_CONTENT=… OPENGOTHIC_GPU_PASSES=1'`) set, all variants with one application — [`tree-cost/run.sh`](../reports/engine/2026-11-16-modern-trees/tree-cost/run.sh), [note](../reports/engine/2026-11-16-modern-trees/tree-cost.md) |
-| `rock` | `scripts/bench/perf-rock.bench` | wall by the road south of Akila Farm, `road-3` view of rock material, and bundles of grass by the camera, `ledge-near` view: the price of its material rocks and living foliage, run with a set (`PERF_ENV='OPENGOTHIC_CONTENT=…'`) |
+| `grass` | `scripts/bench/perf-grass.bench` | the price of the blades themselves piece by piece on four standing meadow species: the view as is, then `view-N-vertex` (`grass parts 32768`: grass blades pass the top stage and go beyond the screen) and `view-N-hidden` (`grass parts 128`: discarded at the beginning of the top stage); read `Grass` in `gpu_passes`, run with meadow content and `JIVAT_GPU_PASSES=1` |
+| `grass-track` | `scripts/bench/perf-grass-track.bench` | price of 5 and 1 track material from `perf-meadow`: read `GBuffer.mean_ms` in `gpu_passes`, from the full view subtract `-noroad` for the price of the material or a sample with one part off for its contribution; run the road with content and `JIVAT_GPU_PASSES=1` |
+| `trees` | `scripts/bench/perf-trees.bench` | price of forest from spruce A: inside, with 30, 100 and 300 m and passage through the forest; run with `scripts/content/fir_set.py forest` (`PERF_ENV='JIVAT_CONTENT=… JIVAT_GPU_PASSES=1'`) set, all variants with one application — [`tree-cost/run.sh`](../reports/engine/2026-11-16-modern-trees/tree-cost/run.sh), [note](../reports/engine/2026-11-16-modern-trees/tree-cost.md) |
+| `rock` | `scripts/bench/perf-rock.bench` | wall by the road south of Akila Farm, `road-3` view of rock material, and bundles of grass by the camera, `ledge-near` view: the price of its material rocks and living foliage, run with a set (`PERF_ENV='JIVAT_CONTENT=…'`) |
 | `temple` | `scripts/bench/perf-temple.bench` | temple in the troll lands at midnight, 48 wall torches with a static 700–900 lamp: hall, torch in 3 m, torch with two behind the opening, torch on the frieze; kit-comparison — `scripts/perf-content.sh A B temple` |
 | `xardas` | `scripts/bench/perf-xardas.bench` | xardas Tower at midnight, 23 wall torches of the first scene: start room with two torches in 5 m, entrance passage with three, lower hall, staircase torch in 1,3 m; price of the model and the torch fire, comparison of sets — `scripts/perf-content.sh A B xardas` |
 | `fires` | `scripts/bench/perf-fires.bench` | fire of fires, roasting and hearths: fire of the port at midnight with 4 m (flame, smoke, marsh), it is also at noon with 2 m, the brazier of the city at midnight, a wide fireplace of the upper quarter with five lights; kit-comparison — `scripts/perf-content.sh A B fires` |
 | `firerain` | `scripts/bench/perf-firerain.bench` | fire rain in the meadow east of the tavern, four 8 drops with impacts and fire on the grass: all the rain with 18 at night, the hero at night, all the rain during the day, camera inside the rain with a look up; kit-comparison — `scripts/perf-content.sh A B firerain` ([note](../reports/content/remaster/magic-fire/rain.md)) |
 | `crops` | `scripts/bench/perf-crops.bench` | lobart field bread at noon: from the edge of the field, with 15 m on top, inside the rye and at the edge of the strip;  `scripts/content/crop_field_set.py` set price, comparison of sets — `scripts/perf-content.sh A B crops` ([note](../reports/content/2026-11-19-crop-fields/README.md)) |
-| `itemfx` | `scripts/bench/perf-itemfx.bench` | effects of objects at midnight: Xardas's launch room (7 live effects closer to 40 m), slope at the exit of the city to the forest (10), stress from 24 objects with an effect in 3 m from the hero at the tavern, the hero with a strained fire bow at three stuck fire arrows; price — `PERF_ENV_A='OPENGOTHIC_ITEM_EFFECTS=0' scripts/perf-content.sh S S itemfx` ([note](../reports/engine/2026-11-19-item-effects/README.md)) |
+| `itemfx` | `scripts/bench/perf-itemfx.bench` | effects of objects at midnight: Xardas's launch room (7 live effects closer to 40 m), slope at the exit of the city to the forest (10), stress from 24 objects with an effect in 3 m from the hero at the tavern, the hero with a strained fire bow at three stuck fire arrows; price — `PERF_ENV_A='JIVAT_ITEM_EFFECTS=0' scripts/perf-content.sh S S itemfx` ([note](../reports/engine/2026-11-19-item-effects/README.md)) |
 | `crops-onar` | `scripts/bench/perf-crops-onar.bench` | bread of the northern field of Onar, 12 thousand items set: southern edge, with 15 m, inside the rye, the whole field from the upper edge; kit-comparison — `scripts/perf-content.sh A B crops-onar` |
-| `crops-game` | `scripts/bench/perf-crops-game.bench` | rye of the northern field of Onar with the game camera behind the hero: the middle of the field in both directions, the western and upper eastern edges; run with a set where rye stems (`PERF_ENV='OPENGOTHIC_CONTENT=… OPENGOTHIC_GPU_PASSES=1'`), a pair - with `OPENGOTHIC_GRASS_GPU_CULL=0` |
+| `crops-game` | `scripts/bench/perf-crops-game.bench` | rye of the northern field of Onar with the game camera behind the hero: the middle of the field in both directions, the western and upper eastern edges; run with a set where rye stems (`PERF_ENV='JIVAT_CONTENT=… JIVAT_GPU_PASSES=1'`), a pair - with `JIVAT_GRASS_GPU_CULL=0` |
 
 `shot`, `face`, `face-far`  `rock` is not included in the default run. `shot` shoot off PNG `market-a`, `market-b`,
 `forest`, `interior` to the replay folder with `ui on`: the frame goes to the screen,
@@ -132,15 +132,15 @@ The prefix pass records the actual layer starts in the last scan entry. Scatter 
 
 The river map worker returns the geometry revision used for rasterization. When the tile origin and revision still match, the renderer accepts that snapshot without collecting triangles again. A changed revision or another tile still requires the geometry comparison. Check `river_map_ns` during the return over the bridge with streaming enabled.
 
-[Format 2 particles](../OpenGothic/shader/water/waterfall_expand.comp) use a shared read-only profile table, a frame-local snapshot and a stable three-layer prefix scan. The renderer issues three indirect draws without reading back the counts. Conservative lane and particle bounds exclude offscreen volumes. On mesh shader devices a [tile test](../OpenGothic/shader/water/waterfall_resolve.mesh) skips empty 32×32 regions with a one-cell halo for both filter footprints. Other devices use the full resolve triangle. Set `OPENGOTHIC_WATER_GPU=0` before world load to reconstruct particles on CPU. The CPU path also handles mixed or older formats, profile tables above 64 MiB and batches above 262144 inputs. The [reflection mask](../OpenGothic/shader/water/water_reflection_mask.glsl) selects the same representative pixel for tracing and reprojection using a single gather. Each mesh thread gathers a 2×2 mask block. A 4×4 group at full resolution and an 8×8 group at half resolution both emit an 8×8 target tile. Edge gathers clamp to the last texel. The trace skips sky evaluation for opaque screen hits, and temporal filtering reuses the centre tap. The fullscreen triangle remains available without mesh shading. The two raster levels retain the Karis filter and have separate timers. The switch affects particles only.
+[Format 2 particles](../Jivat/shader/water/waterfall_expand.comp) use a shared read-only profile table, a frame-local snapshot and a stable three-layer prefix scan. The renderer issues three indirect draws without reading back the counts. Conservative lane and particle bounds exclude offscreen volumes. On mesh shader devices a [tile test](../Jivat/shader/water/waterfall_resolve.mesh) skips empty 32×32 regions with a one-cell halo for both filter footprints. Other devices use the full resolve triangle. Set `JIVAT_WATER_GPU=0` before world load to reconstruct particles on CPU. The CPU path also handles mixed or older formats, profile tables above 64 MiB and batches above 262144 inputs. The [reflection mask](../Jivat/shader/water/water_reflection_mask.glsl) selects the same representative pixel for tracing and reprojection using a single gather. Each mesh thread gathers a 2×2 mask block. A 4×4 group at full resolution and an 8×8 group at half resolution both emit an 8×8 target tile. Edge gathers clamp to the last texel. The trace skips sky evaluation for opaque screen hits, and temporal filtering reuses the centre tap. The fullscreen triangle remains available without mesh shading. The two raster levels retain the Karis filter and have separate timers. The switch affects particles only.
 
 A world whose full surface loops fit within 192 MiB retains frames on first use. Bigger worlds and the 24-frame streaming mode still evict unreferenced frames. Clean slots upload only the surface header until the site changes or a contact modifies the coverage mask.
 
-The [waterfall solver](../OpenGothic/common/graphics/waterfallstream.cpp) advances format 2 releases on a 120 Hz lane clock. It restores the full state for possible collisions, lake arrivals and visible particles. Redirected water stays in the simulation until it lands or settles. Independent rock queries and foam advection share the engine worker pool. Both finish before applying new impulses. Contact events and wave impulses still run in release order. Format 1 retains the original stepper.
+The [waterfall solver](../Jivat/common/graphics/waterfallstream.cpp) advances format 2 releases on a 120 Hz lane clock. It restores the full state for possible collisions, lake arrivals and visible particles. Redirected water stays in the simulation until it lands or settles. Independent rock queries and foam advection share the engine worker pool. Both finish before applying new impulses. Contact events and wave impulses still run in release order. Format 1 retains the original stepper.
 
 For the [water CPU benchmark](../reports/engine/2026-12-water-architecture/cpu-plan.md), time obstacle collection, the complete stream update and buoyancy once per frame. Include wake time outside the update exactly once. The `water_ns` counter includes simulation and buoyancy. Obstacle collection has its own timer. Buoyancy is also part of physics. Report particle preparation separately and check the combined cost before accepting a speedup.
 
-With Water V2 enabled, the engine keeps every fifth surface phase resident and reads up to 16 consecutive phases per background request. The 192 MiB per-world limit covers vertex and index payloads, including buffers still referenced by submitted frames. It excludes alignment, driver overhead, CPU pages, flow, spray and shared textures. Headless simulation skips graphics residency. `OPENGOTHIC_WATER_PRELOAD=0` caps the window at 24 phases. During frame profiling set `OPENGOTHIC_WATER_DELAY_READ=1` to delay each background request by 250 ms. Leave it unset for timing runs.
+With Water V2 enabled, the engine keeps every fifth surface phase resident and reads up to 16 consecutive phases per background request. The 192 MiB per-world limit covers vertex and index payloads, including buffers still referenced by submitted frames. It excludes alignment, driver overhead, CPU pages, flow, spray and shared textures. Headless simulation skips graphics residency. `JIVAT_WATER_PRELOAD=0` caps the window at 24 phases. During frame profiling set `JIVAT_WATER_DELAY_READ=1` to delay each background request by 250 ms. Leave it unset for timing runs.
 
 `falls_skin` includes surface preparation. `falls_upload` includes buffer allocation. `falls_read_ns` and `falls_check_ns` belong to a completed background page and can overlap other frames. `falls_wait` and `falls_miss` are legacy counters. Check actual frame intervals, uploads, wake and memory even when both are zero. `falls_resident_bytes` counts resident geometry and `falls_bytes` counts newly uploaded payload.
 
@@ -171,7 +171,7 @@ BENCH_HOST=local NO_BUILD=1 PERF_WINDOW=1728x1117 scripts/perf.sh forest
  metadata and report separately from the requested window size. Installation
 `TEMPEST_BACKGROUND=1` in ordinary `bench.sh` chooses to AppKit activation policy
 Accessory and does not activate the application. Here's the normal activation
-`TEMPEST_BACKGROUND=0`  `OPENGOTHIC_BENCH_VISIBLE=1`: `MainWindow` is creating
+`TEMPEST_BACKGROUND=0`  `JIVAT_BENCH_VISIBLE=1`: `MainWindow` is creating
 window-surface. Without this variable behavior
 existing benches are retained.
 
@@ -180,7 +180,7 @@ surroundings. Both meanings are understood as shell words with quotation marks, 
 shell-code; put the paths in the spaces in quotes inside the meaning.
 
 ```bash
-PERF_ARGS='-rt 0' PERF_ENV='OPENGOTHIC_FOOTIK=0' scripts/perf.sh market
+PERF_ARGS='-rt 0' PERF_ENV='JIVAT_FOOTIK=0' scripts/perf.sh market
 ```
 
 Switch specific features check in [register](features.md), and the arguments of the game —
@@ -193,7 +193,7 @@ drawable, stretchy. In the game itself, Metal defaults the middle stage
 `PERF_VID_RES=game` he does not write the key and measures what the player will receive. Meaning is written in `metadata.json` (`vid_res`).
 On Metal, a reduced frame with 2026-11-15 collects its temporary upscale TAAU
 (`[INTERNAL] temporalUpscale`,  1 on Metal)is the default, and the middle stage is 2/3 of the frame.
-`PERF_ENV='OPENGOTHIC_UPSCALE=off'` or `PERF_INI='INTERNAL.temporalUpscale=0'` is returned
+`PERF_ENV='JIVAT_UPSCALE=off'` or `PERF_INI='INTERNAL.temporalUpscale=0'` is returned
 previous path: TAA in internal resolution, middle stage 75 %, stretches MetalFX Spatial;
 on the other backends and with `PERF_INI='INTERNAL.spatialUpscale=0'` — Lanczos in tonmapping.
 
@@ -209,14 +209,14 @@ NO_BUILD=1 PERF_INI='INTERNAL.halfResAoFog=0' scripts/perf.sh market
 ```
 
 **Native GPU Intervals Metal.** With FrameProfile enabled and explicit
-`OPENGOTHIC_GPU_PASSES=1` near-main
+`JIVAT_GPU_PASSES=1` near-main
 CSV spelled `<frameprofile.csv>.gpu.csv`: intervals render/compute/blit encoder,
 VS/FS-time draw/dispatch. Tags of passages that divide one encoder,
 remain united. Timestamp it is removed at the boundaries of the stages, the result
 read after completion GPU; additional encoder, Barriers and Expectations
 no-add. The stages may overlap, so they cannot be
 common `gpu_ns`. `valid=0` means that there is no reliable measurement.
- MetalFX Temporal (`OPENGOTHIC_UPSCALE=temporal`) encoders do not accept meters: their string
+ MetalFX Temporal (`JIVAT_UPSCALE=temporal`) encoders do not accept meters: their string
  `metalfx` receives a period from the end of the previous measured line to the beginning of the next,
  render encoder - before the beginning of its fragments: the top it starts earlier, without waiting for MetalFX.
 The gap includes a simple GPUif MetalFX waiting for a job outside GPU.
@@ -228,7 +228,7 @@ this mode is turned off, and for breakdown include in a separate diagnostic run.
  timestamp Queries (beginning and end, `BOTTOM_OF_PIPE`)
 with a standard fence check, as `triangles` statistics, without expectations and unnecessary
 shipment. Tics are translated into nanoseconds by `timestampPeriod`; line
-`timestampValidBits` grant `gpu_done=0`.  `OPENGOTHIC_GPU_PASSES=1` paired
+`timestampValidBits` grant `gpu_done=0`.  `JIVAT_GPU_PASSES=1` paired
 timestamp is placed on each area of `setDebugMarker` (until the next label or
 at the end of the)buffer, Vulkan writes the same `.gpu.csv`: line is a domain, type `render`
 or `compute` by presence draw, `vertex_ns`/`fragment_ns` = 0. The line goes from
@@ -238,7 +238,7 @@ marker `gpu_passes` (`frames`, `mean_ms`, `p95_ms`; per frame - sum of lines
  `valid=1` tags) and the passage table in `report.md`. Grass grasses of the meadow go in the aisle
 G-buffer-first marking `Grass`;  `GBuffer` - The rest of the world.
 
-**Async compute on Vulkan.** SSAO and GI go to a second queue unless `OPENGOTHIC_ASYNC_COMPUTE=0`. Its buffer has its
+**Async compute on Vulkan.** SSAO and GI go to a second queue unless `JIVAT_ASYNC_COMPUTE=0`. Its buffer has its
 own timestamps and is read after the frame's fence, without a wait or a submit of its own.
 
 - `gpu_ns` stays the span of the frame on the graphics queue. It contains the async work and the wait for it.
@@ -254,7 +254,7 @@ own timestamps and is read after the frame's fence, without a wait or a submit o
 `perf_report.py` writes `gpu_queues` and a table for each view: frames with async compute, timestamp bits, the async
 buffer, the time both queues worked and the wait, each with its number of measured frames. Passes of the async queue
 are marked `(async)`. Frames whose buffers did not reach the profile are not counted. Overlap and wait need
-`OPENGOTHIC_GPU_PASSES=1`. Profiles without the new columns read as before.
+`JIVAT_GPU_PASSES=1`. Profiles without the new columns read as before.
 
 The `rt_scene` zone is
 `WorldView::updateRtScene`: objects changed over the frame, move to their slots
@@ -270,7 +270,7 @@ events: landscape assembly and new arrays of descriptors (bytes on the Metal —
 Metal System Trace (`xcrun xctrace record --template 'Metal System Trace'
 --attach <pid>`, таблица `metal-gpu-intervals`) it shows SSAO, fog and
 single-space exposure. The price of a separate passage is measured by subtraction:
-in the build with the profiler `OPENGOTHIC_GPU_SKIP` skips the renderings and dispatch
+in the build with the profiler `JIVAT_GPU_SKIP` skips the renderings and dispatch
 under the comma-listed `setDebugMarker` tags (only Metal,
 the picture is incorrect, and the)difference in `GPU mean` in the report is the pass price.
 Label gaps are not counted: `ShadowMap#1` misses `ShadowMap #1`, and list
@@ -288,7 +288,7 @@ Mac nearly. So keep `TMPDIR` and the track on track `/Volumes/DevSSD`
 drops from `could not lock kperf` and remove the buffer after disassembly.
 
 ```bash
-NO_BUILD=1 PERF_ENV='OPENGOTHIC_GPU_SKIP=SSAO' scripts/perf.sh market
+NO_BUILD=1 PERF_ENV='JIVAT_GPU_SKIP=SSAO' scripts/perf.sh market
 ```
 
 ### Ryzen
@@ -299,7 +299,7 @@ BENCH_HOST=ryzen PERF_REPEAT=2 scripts/perf.sh market harbour
 
 Each checkout keeps sources under `~/gothic-ai/perf-stand/<checkout>/source/`.
 The [Linux pool](ryzen-storage.md#linux-runner) publishes runtime files and build settings
-to `OpenGothic/build-perf` before the measurement enters the queue.
+to `Jivat/build-perf` before the measurement enters the queue.
 `<checkout>` —  worktree folder name with the first 12 characters SHA-256 absolute
 path `ROOT`different checkout they don’t change each other’s sources and binary.
 The source is copied from the content and gets the copying time to
@@ -320,7 +320,7 @@ bottom Xwayland ([#1686](https://github.com/kaifaty/GothicAI/issues/1686),
 [analysis](../reports/engine/2026-11-21-stand-stall-crop-layer/README.md)).
 
 Before rsync, the test bench counts `source_fingerprint`: SHA-256 relative paths
-and the contents of the `OpenGothic/` tree, including unaccounted files, without `.git`
+and the contents of the `Jivat/` tree, including unaccounted files, without `.git`
 and folders of assembly (`build*`, `cmake-build-*`).  Ryzen `__build` application first
 remove the old `build-perf/source_fingerprint` and re-read the print
 timber-water. If it is different from the launch print (e.g., the second one
@@ -363,7 +363,7 @@ reports `content-convert formats` from `build-perf`. If `~/gothic-ai/game-base.j
 calls a base of another format, takes the ready base of the same installation in the desired
 cache or storage format, like `bench.sh`, without `scripts/ryzen.sh setup`.
 If there is no such base, the application falls before the game starts. Clear
-`OPENGOTHIC_BASE_FINGERPRINT` more important.
+`JIVAT_BASE_FINGERPRINT` more important.
 
 #### Video card heating and warming
 
@@ -400,16 +400,16 @@ With `PERF_DRY_RUN=1`, the test bench prints limit and body of the application t
 scripts/perf-content.sh none working-8 harbour market
 scripts/perf-content.sh working-8 working-8
 scripts/perf-content.sh none working-8 harbour market --noise-pct 2 --threshold-pct 5
-PERF_ENV_A='OPENGOTHIC_ITEM_EFFECTS=0' scripts/perf-content.sh working-34 working-34 itemfx
+PERF_ENV_A='JIVAT_ITEM_EFFECTS=0' scripts/perf-content.sh working-34 working-34 itemfx
 ```
 
 `scripts/perf-content.sh <A> <B> [места]` compares
 `~/.local/share/gothic-ai/content-staging/<набор>/` on Mac; `none` target
-play-in `OPENGOTHIC_CONTENT=`. Default seats — `harbour market`;
+play-in `JIVAT_CONTENT=`. Default seats — `harbour market`;
  `harbour-night` (Midnight port, night light), `forest`, `interior`, `combat`, `xardas` (Tower of Xardas at midnight, 23 wall torches), `temple` (temple in the lands of trolls, 48 torches) `fires` (fire, roasting and wide fireplace), `firerain` (fire rain in the meadow at night), `crops` (lobart field bread), `crops-onar` (northern field bread Onar), `itemfx` (object effects at night). Run only on Ryzen, no
 automatic Mac. The window and settings are the same `PERF_WINDOW`,
 `PERF_VID_RES`, `PERF_ARGS`, `PERF_ENV`, `PERF_INI`, what `perf.sh`;
-`OPENGOTHIC_CONTENT` always determined by the argument A/B.
+`JIVAT_CONTENT` always determined by the argument A/B.
 `PERF_ENV_A`  `PERF_ENV_B` adds variables only to its side: so the price
 switch is measured in one set, for example, the effects of objects off (A) and on (B).
 
@@ -419,7 +419,7 @@ sides. Working Content Directories are not used. Separate assembly
 `RelWithDebInfo` pass through `gq quick`. After that, the base is selected by format
 the importation, which reports the `content-convert` of this assembly, as `perf.sh`. Ready
 A database from `~/.cache/gothic-ai/base` or `/mnt/shared/gothic-ai/base` is copied
-in the task cache, `scripts/ryzen.sh setup` is not required. Clear `OPENGOTHIC_BASE_FINGERPRINT`
+in the task cache, `scripts/ryzen.sh setup` is not required. Clear `JIVAT_BASE_FINGERPRINT`
 more important. Shared cache and database storage are not changed, video is disabled. Print
 base `metadata.json`.  **single-handed `gq quiet --display`** then executes on each seat
 **A B B A** single-binary. Each game launch is fresh, with the same four
@@ -442,7 +442,7 @@ only the final reports are copied back.
 The saved CSV counts `perf_content.write_report(directory,
 noise_pct=2, threshold_pct=5, output=...)`; the game and assembly are not started.
 
-In the build with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` Vulkan adds `draw_calls`,
+In the build with `JIVAT_ENABLE_FRAME_PROFILE=ON` Vulkan adds `draw_calls`,
 `triangles`, `geometry_done`. Draw calls — number of graphical API commands,
 including indirect/mesh and zero-work teams, without compute. Triangles —
 GPU clipping-stage input primitives triangular pipeline: indirect/mesh,
@@ -585,8 +585,8 @@ transpose
 
   | GPU mean, ms | view-1 | view-2 | view-3 | view-4 |
   |---|---:|---:|---:|---:|
-  | `OPENGOTHIC_ASYNC_COMPUTE=0` | 1.826 / 1.850 | 1.977 / 1.990 | 2.382 / 2.365 | 2.393 / 2.396 |
-  | `OPENGOTHIC_ASYNC_COMPUTE=1` | 1.770 / 1.709 | 1.847 / 1.876 | 2.260 / 2.295 | 2.248 / 2.223 |
+  | `JIVAT_ASYNC_COMPUTE=0` | 1.826 / 1.850 | 1.977 / 1.990 | 2.382 / 2.365 | 2.393 / 2.396 |
+  | `JIVAT_ASYNC_COMPUTE=1` | 1.770 / 1.709 | 1.847 / 1.876 | 2.260 / 2.295 | 2.248 / 2.223 |
 
   With async compute its buffer takes 0.76–0.78 ms, both queues work for 0.65 ms and the graphics queue waits 0.16–0.18 ms.
   The cost of measuring: the mean interval between frames of the whole second round was 2.783 ms with the profile and
@@ -597,10 +597,10 @@ transpose
 - 2026-12-21. [Whole-water budget](../reports/engine/2026-12-water-architecture/gpu-plan.md) adds per-frame accounting, GPU reconstruction of visual particles and shared reflection mask sampling.
 
 - 2026-12-21. [Waterfall CPU measurements](../reports/engine/2026-12-water-architecture/README.md#физика-водопадов-на-cpu)
-  cover the three-site route and collisions in two pools. The [water test](../OpenGothic/tests/water_material_test.cpp)
+  cover the three-site route and collisions in two pools. The [water test](../Jivat/tests/water_material_test.cpp)
   checks delayed and early activation, overlap, rock bounces and retained flux.
 
-- 2026-12-20. [Waterfall reconstruction](../OpenGothic/shader/water/waterfall_resolve.frag)
+- 2026-12-20. [Waterfall reconstruction](../Jivat/shader/water/waterfall_resolve.frag)
   reduced the 2×2 curtain and 4×4 spray grid patterns. Three 24 s repeats per
   view passed on an idle RTX 3080 at 1920×1080 with Vulkan and half-resolution
   RT reflections. Worst water GPU P95 was 0.975 / 0.952 ms at Xardas and
@@ -770,7 +770,7 @@ transpose
   "Irradiance · Exposure · SSAO · Fog-LUTs" takes 65–76 % of the time GPU
   (21–25 pics); further illumination 2–4 ms, GBuffer 1–2,3, shadow map
   #1 1,9, transparent 1–1,4, CMAA2 and 1–1,7 ms. Subtraction
-  (`OPENGOTHIC_GPU_SKIP`, market, one run per option):
+  (`JIVAT_GPU_SKIP`, market, one run per option):
 
   | Missed | FPS | GPU mean, ms |
   |---|---:|---:|
@@ -990,7 +990,7 @@ transpose
   9,52 → 9,53, 9,60 → 9,65 ms. Not given a win and not entered: the table of directions
   and one barrier in SSAO, grid in 8 bit, blurring in 16×16 groups, cycle reversal
   fog, encoder fusion. Four readings of depth in a pack made the frame worse
-  0,4–1,8 ms. The `SSAO-blur` tag separates the blur in `OPENGOTHIC_GPU_SKIP`.
+  0,4–1,8 ms. The `SSAO-blur` tag separates the blur in `JIVAT_GPU_SKIP`.
   [Note](../reports/engine/2026-11-07-shader-optimisation/README.md).
 
 - 2026-11-08, second round: frame expectations and animation tail. Profiler divides
@@ -1045,7 +1045,7 @@ transpose
 - 2026-11-08, step 0 [tracing](../reports/render-features/2026-11-08-rt-revisit/README.md#steps):
   Vulkan writer `gpu_ns` and `.gpu.csv` by timestamp- Requests, report brings aisles to `gpu_passes`,
    `rt_scene` and `render: rt scene` line show price and size of ray scene. First run
-  (Ryzen, RTX 3080,  1920×1080, `-rt 1 -gi 1`, `OPENGOTHIC_GPU_PASSES=1`): GPU 6,84 ms
+  (Ryzen, RTX 3080,  1920×1080, `-rt 1 -gi 1`, `JIVAT_GPU_PASSES=1`): GPU 6,84 ms
   (p95 7,64), frame 20,11 ms; `rt_scene` 11,18 ms CPU per frame, the scene is reassembled each frame
   (1767 lines on the 1593 frame), at the end of the 20 937 instances 659 BLAS, 5,23 million triangles,
   TLAS 7,3 MB, BLAS 67,2 MB, `buildTlas` 6,7 ms.
@@ -1055,8 +1055,8 @@ transpose
   (`rt_scene` 11,3)  +4,2 ms GPU, of which ≈2,9 ms are extra reassembly buffers (5,9 per frame instead of frame 2).
   On the street 26–30 reassembly for a run on 6,7–40 ms. Light shadows with rays (1,87 ms) are not cheaper VSM (1,33).
 - 2026-11-08, reason for reassembling the ray scene in the interior ([analysis](../reports/render-features/2026-11-08-rt-revisit/step-0.md#reassembly-of-the-scene)): the test bench puts the hero on the `NW_CITY_TABLE_PEASANT_01` table, and the table and candle on it are mobile vob. The hero's weight wakes up their island Jolt every step, the candle shifts to 0,0007 cm per frame, `syncMovableVob` → `setObjMatrix` → `updateRtAs` (`Static`). Ryzen, 1920×1080, `-rt 1`: 1751 reassembly, `rt_scene` 11,31 ms, frame 20,5 ms;  `movable_vobs=0` — 28, 0,0003 ms, 7,43 ms. It's not noise, it's body movement, so the code hasn't changed;  28.10 (Mac: `MOVABLE_VOBS=0` frame not saved) recording on current `main` and Ryzen is not repeated.
-- 2026-11-09, step 1b-1 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-1b.md#1b-1-done): TLAS in Tempest he keeps his memory and is going to in the command frame buffer ( `RT-TLAS`), Metal does not wait for BLAS builds and TLAS. Ryzen, 3080, interior 1920×1080, `-rt 1`, `OPENGOTHIC_GPU_PASSES=1`, scene still reassembled each frame  5,9 → 4,27, `RT-TLAS` – (single sending) → 0,28 ms GPU, `rt_scene` 11,18 → 4,42 ms `build_ms` 6,7 → 0,7–1,7 ms frame 20,11 → 13,13 ms GPU 6,84 → 4,87 ms (to – first run of the 0 step above, buffers – from the step series 0);  `shot` matched the `main` (standard average difference 0,03). Mac (M1 Pro under someone else’s)load: `rt_scene` 142,6 ms, frame 158 ms, of which 134,7 ms is synchronous loading arrays of descriptors `vbo`/`ibo`, it waits for the assembly of the BLAS landscape on the GPU; it's going away 1b-2.
-- 2026-11-09, step 1b-2 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-1b.md#1b-2-done): ray scene constant. The object has its own slot (the TLAS instance and the `rtDesc` record), the change only marks the object, and the slots take its state at the beginning of the frame. Landscape is built once, buckets are searched by hash. Modified slots leave a patch in the frame, TLAS is collected only in the frame with changes.  Metal has BLAS permanent numbers on the list TLAS. Ryzen, 3080, interior 1920×1080, `-rt 1`, `OPENGOTHIC_GPU_PASSES=1`, 1b-1 → 1b-2: cumulator 4,27 → 2,00, `rt_scene` 4,42 → 0,027 ms `RT-TLAS` 0,28 → 0,27 ms (44 % of frames) sum of passes / GPU frame 3,0 / 4,87 → 2,76 / 2,78 ms  13,13 → 7,49 ms (with `-rt 0` — 7,44 ms and 2,0 buffer), lines `render: rt scene` 2094 → 21. A frame of `shot` without frame limit gives 0,05–0,6 % of pixels against the `main` (standard threshold 0,1 %). The reason is not a scene: the `perf-shot` camera is tied to the hero, and he after `goto` settles down in physics with variable pitch, and with twice the shorter frame stands differently on 0,004–0,015 cm.  `ENGINE.zMaxFps=77` ( `main`) — 0,039 % against the benchmark and 0,03–0,05 % against two runs `main`. Mac (M1 Pro under someone else’s)load: `rt_scene` 142,6 → 0,38 ms, no loading expectations in it.
+- 2026-11-09, step 1b-1 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-1b.md#1b-1-done): TLAS in Tempest he keeps his memory and is going to in the command frame buffer ( `RT-TLAS`), Metal does not wait for BLAS builds and TLAS. Ryzen, 3080, interior 1920×1080, `-rt 1`, `JIVAT_GPU_PASSES=1`, scene still reassembled each frame  5,9 → 4,27, `RT-TLAS` – (single sending) → 0,28 ms GPU, `rt_scene` 11,18 → 4,42 ms `build_ms` 6,7 → 0,7–1,7 ms frame 20,11 → 13,13 ms GPU 6,84 → 4,87 ms (to – first run of the 0 step above, buffers – from the step series 0);  `shot` matched the `main` (standard average difference 0,03). Mac (M1 Pro under someone else’s)load: `rt_scene` 142,6 ms, frame 158 ms, of which 134,7 ms is synchronous loading arrays of descriptors `vbo`/`ibo`, it waits for the assembly of the BLAS landscape on the GPU; it's going away 1b-2.
+- 2026-11-09, step 1b-2 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-1b.md#1b-2-done): ray scene constant. The object has its own slot (the TLAS instance and the `rtDesc` record), the change only marks the object, and the slots take its state at the beginning of the frame. Landscape is built once, buckets are searched by hash. Modified slots leave a patch in the frame, TLAS is collected only in the frame with changes.  Metal has BLAS permanent numbers on the list TLAS. Ryzen, 3080, interior 1920×1080, `-rt 1`, `JIVAT_GPU_PASSES=1`, 1b-1 → 1b-2: cumulator 4,27 → 2,00, `rt_scene` 4,42 → 0,027 ms `RT-TLAS` 0,28 → 0,27 ms (44 % of frames) sum of passes / GPU frame 3,0 / 4,87 → 2,76 / 2,78 ms  13,13 → 7,49 ms (with `-rt 0` — 7,44 ms and 2,0 buffer), lines `render: rt scene` 2094 → 21. A frame of `shot` without frame limit gives 0,05–0,6 % of pixels against the `main` (standard threshold 0,1 %). The reason is not a scene: the `perf-shot` camera is tied to the hero, and he after `goto` settles down in physics with variable pitch, and with twice the shorter frame stands differently on 0,004–0,015 cm.  `ENGINE.zMaxFps=77` ( `main`) — 0,039 % against the benchmark and 0,03–0,05 % against two runs `main`. Mac (M1 Pro under someone else’s)load: `rt_scene` 142,6 → 0,38 ms, no loading expectations in it.
 - 2026-11-09, the result of the 1 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-1.md):  `main` `9b983390f`, Ryzen, 3080, 2560×1440, five seats, `-rt 0` and `-rt 1` through one, two laps. Interior: frame 7,39/7,50 → 7,52/7,63 ms (in step 0 s `-rt 1` — 20,06), `rt_scene` 0,027 ms  2,0 buffers as without tracing, the sum of passes converges from the GPU frame to 0,01 ms. Street: `rt_scene` 0,001 ms, no TLAS assembly, p99 market harbour and forest no worse than `-rt 0` more than 0,58 ms. GPU  `-rt 1` +0,65…1,4 ms, of which GI 0,52–1,2 ms. p99 combat – the noise of NPC logic in a fight (`npc_full_tick`, 25–80 ms) in both versions.
 - 2026-11-09, step 2 [tracing](../reports/render-features/2026-11-08-rt-revisit/step-2.md#2a-done):
    `-gi 1` samples illuminate hits with all lamps in radius (frame tree, one ray of shadow) and the sun with a beam
@@ -1081,7 +1081,7 @@ transpose
   Ryzen,  GPU: tracing 0,12 / 0,19 / 0,18 → 0,08 / 0,08 / 0,07 ms.
   Mac under someone else's load: SSAO 3,32 / 4,57 / 3,16 ms vs 3,58 / 6,22 / 4,14
   quietly `main`. View at rest within 0,004, clips - sharpness 1,00–1,02,
-  flicker 1,00. Disable switch `OPENGOTHIC_SSAO_HISTORY=0`.
+  flicker 1,00. Disable switch `JIVAT_SSAO_HISTORY=0`.
 - 2026-11-10, revision of 2-1 ([analysis](../reports/render-features/2026-11-08-rt-revisit/step-2b.md#2b-1revision)):
   samples of samples are over-lighted by 0,125 with instead of 0,25 c – attenuation of light in the sample chains without resetting twice
   shorter (hut 1,93 → 1,07 s). At the test bench (Ryzen, 3080, 2560×1440, about 126 f/s) relight period 32 → 16 frames.
@@ -1113,7 +1113,7 @@ transpose
   0,92–1,09 → 1,00–1,16  `GI-Lighting` 0,36–0,50 → 0,44–0,58 (+0,02–0,08), other GI passes unchanged.
   Weight formula 2A. The exact average for the selected lamp alone cost the same amount (`GI-Lighting` 0,42–0,57).
 - 2026-11-12, eye-adjustment GI ([ 2 step of revising the tracing](../reports/render-features/2026-11-08-rt-revisit/step-2-shade.md#eye-habituation-done-12112026)):
-  Ryzen, RTX 3080, 2560×1440, `-rt 1 -gi 1`, `OPENGOTHIC_GPU_PASSES=1`, five-place `perf.sh`. Measurement passage `Eye-meter` —
+  Ryzen, RTX 3080, 2560×1440, `-rt 1 -gi 1`, `JIVAT_GPU_PASSES=1`, five-place `perf.sh`. Measurement passage `Eye-meter` —
   0,025 ms everywhere (one 16×16 group, grid 128×72). All GI 0,97–1,12 ms. Smoke after veil editing
   0,088–0,105 ms vs. 0,085–0,102 at the threshold base (`main` `8e59d13aa`). Without GI, no measurement pass is placed.
 - 2026-11-12, haze under GI across the sky by the camera (D4, [circle 3](../reports/render-features/2026-11-08-rt-revisit/step-2-shade.md#smoke-in-the-shade-done-circle-3-12112026---d4-in-the-sky-by-camera)):
@@ -1144,7 +1144,7 @@ transpose
 
 - 2026-11-15,  NPC animation pass to more cores and tail passage according to plan ([PR #1406](https://github.com/kaifaty/GothicAI/pull/1406)).
   On Ryzen, the frame rests on the processor (GPU 2,8–4,2 ms at a 8,3–8,7 ms frame), and about three-quarters of the frame was in one
-  flow. Two zone changes `parallel_animation`. One: Pool grain `Workers` 128 → 64 (`OPENGOTHIC_WORKERS_GRAIN`),
+  flow. Two zone changes `parallel_animation`. One: Pool grain `Workers` 128 → 64 (`JIVAT_WORKERS_GRAIN`),
   posture 1053 NPC goes 17 flow 9. Second: the pass leaves each NPC with a master flow cycle plan
   (face, shadow body, contacts, logical body reconciliation,)and cycles do not read NPC, which has nothing to do.
   Ryzen 3950X + RTX 3080, Vulkan, 2560×1440, 2 repetition, `quiet`. Order of runs: `main` → branch with grain 128 →
@@ -1163,8 +1163,8 @@ transpose
   The plan in these places was not outdated (`npc_tail_full` 0).  32 grains produce as many streams as 64 (limit
   `Workers::maxThreads()`), and it didn't get faster: silence — 64.
    `npc-day-parity` at `full` (dev-ubuntu) – `main` logs and branches coincide, 304 028
-  sample; `OPENGOTHIC_ANIM_TAIL_CHECK=1` in the test environment - 17,2 million missed steps market, 17,8 million forest, 8,6 million battle,
-  divergence 0; `OPENGOTHIC_MELEE_SHADOW_CHECK=1` — market and battle over 3,7–3,8 million bodies, discrepancies 0; island 0.
+  sample; `JIVAT_ANIM_TAIL_CHECK=1` in the test environment - 17,2 million missed steps market, 17,8 million forest, 8,6 million battle,
+  divergence 0; `JIVAT_MELEE_SHADOW_CHECK=1` — market and battle over 3,7–3,8 million bodies, discrepancies 0; island 0.
   Limitations: In an open-window shot, the plan becomes obsolete and cycles run throughout NPC, so the battle benefits the game
   only grain (in place of `combat`, the plan became obsolete in 8 frames from the 10).  Mac is not measured: there the frame rests on the GPU,
   a grain-passage 64 borrow 11 flow 10 nuclei M1 Pro instead 9.

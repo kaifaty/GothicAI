@@ -1,6 +1,6 @@
 # The four big-field views from perf-grass-fields.bench, with blade pack sizes 1, 4, 16 and 64.
 # Run with scripts/perf.sh grass-fields-pack and PERF_ENV containing the grass-stress-working-34
-# content path and OPENGOTHIC_GPU_PASSES=1. The content set is described in reports/engine/2026-11-18-grass-volume.
+# content path and JIVAT_GPU_PASSES=1. The content set is described in reports/engine/2026-11-18-grass-volume.
 seed 73013
 cheat god
 set time 12 0

@@ -28,19 +28,19 @@ Profiling of one region (`farm-4a9c6e45.json`, `2 001` resident) and parsing `fr
 ## 2. Implemented optimizations (0 visible simplifications, 100 % bit parity)
 
 1. **Compact `Society::Pending` (`16 Б → 12 Б`, `static_assert(sizeof(Pending) == 12)`):**
-   - `OpenGothic/common/society/{society.h,sim.cpp,snapshot.cpp}`, `OpenGothic/tests/society_core_contract.cpp`: `npc` (`29` bit) + `kind` (`3` bit) in `uint32_t npcKind` with methods `Pending::make()`, `npc()`, `kind()`.  V1/V2/V3 binary checkpoint format in `snapshot.cpp` saved unchanged.
+   - `Jivat/common/society/{society.h,sim.cpp,snapshot.cpp}`, `Jivat/tests/society_core_contract.cpp`: `npc` (`29` bit) + `kind` (`3` bit) in `uint32_t npcKind` with methods `Pending::make()`, `npc()`, `kind()`.  V1/V2/V3 binary checkpoint format in `snapshot.cpp` saved unchanged.
 2. **A sparse pool `ChosenActivity` (`24 Б`, `static_assert(sizeof(ChosenActivity) == 24)`):**
-   - `OpenGothic/common/society/{society.h,decide.cpp,sim.cpp,placeindex.cpp,snapshot.cpp,journal.cpp,encode.cpp}`, `OpenGothic/common/world/{residentdistrict.cpp,residentdistrict_combat.cpp}`, `OpenGothic/tests/society_core_contract.cpp`: 8  `act*` replaced by `std::vector<uint32_t> actSlot` (`NoActSlot`) + sparse pool `chosenActs` / `freeActSlots` with backwards compatibility of V1/V2/V3 serialization and update `stateArrayBytes()`. Removed `7` allocations of `std::vector` per region (`−3 500` allocations per copy `PrepareLead`).
+   - `Jivat/common/society/{society.h,decide.cpp,sim.cpp,placeindex.cpp,snapshot.cpp,journal.cpp,encode.cpp}`, `Jivat/common/world/{residentdistrict.cpp,residentdistrict_combat.cpp}`, `Jivat/tests/society_core_contract.cpp`: 8  `act*` replaced by `std::vector<uint32_t> actSlot` (`NoActSlot`) + sparse pool `chosenActs` / `freeActSlots` with backwards compatibility of V1/V2/V3 serialization and update `stateArrayBytes()`. Removed `7` allocations of `std::vector` per region (`−3 500` allocations per copy `PrepareLead`).
 3. **Release of unused buffers `PlaceIndex::trim()`:**
-   - `OpenGothic/common/society/{society.h,placeindex.cpp}`, `OpenGothic/common/world/residentdistrict_internal.h`:  `waiterBySlot` releases `capacity` via `swap` with empty container (bypassing `initializer_list` behavior `= {}` in `libc++`), with empty - presses `waitingHead`/`freeWaitLinks`. On `23:00:20` size `PlaceIndex` fall off `46,2–63,4 КиБ` up to **`7,68 КиБ`** (`−83..88 %`). Evoked from `Timeline::trimTemporaryBuffers()`.
+   - `Jivat/common/society/{society.h,placeindex.cpp}`, `Jivat/common/world/residentdistrict_internal.h`:  `waiterBySlot` releases `capacity` via `swap` with empty container (bypassing `initializer_list` behavior `= {}` in `libc++`), with empty - presses `waitingHead`/`freeWaitLinks`. On `23:00:20` size `PlaceIndex` fall off `46,2–63,4 КиБ` up to **`7,68 КиБ`** (`−83..88 %`). Evoked from `Timeline::trimTemporaryBuffers()`.
 4. **Transient `SameSecondCache` + stack deduplication of teacher grades + early omission of occupied places:**
-   - `OpenGothic/common/society/{society.h,decide.cpp,sim.cpp,snapshot.cpp}`, `OpenGothic/common/world/residentdistrict_internal.h`:
+   - `Jivat/common/society/{society.h,decide.cpp,sim.cpp,snapshot.cpp}`, `Jivat/common/world/residentdistrict_internal.h`:
      - Replaced `BatchRowCache` on `SameSecondCache` with `O(touched)` cleaning, checking of invariants (`needSince`, `needState`, `entry`, `flags`, `held`, `r0State`, `r0Travel`),  `8` `ScoreItem` (`kind, state, travel, back → double baseScore`), empty copy designer (`0 Б` copy-in `PrepareLead`) and complete release in `trimTemporaryBuffers()` (`0 Б` in steady state).
      - Reuses `now`/`decay`/`under`/`forecastRun`  `buildRow()` and `routineRate`/`afterWalk`/`base`/`baseScore`  `teacher()` between repeat `ActionFailed::Taken` batches of one second; maintains const security `teacherScores(const Sim&, ...)`.
      -  `scanKind` (`KindAt::Listed`) has moved `use >= cap && closed >= ClosedPerKind` check before reading `targetAccessFast`.
      - In the measurement of one region on Mac (`farm-4a9c6e45.json`, ) `23:00:20` accelerated from `23,74 мс` to **`16,70–18,23 мс`** (`teach`: `11,46 → 6,87–7,07 мс`), copying `Sim` on `22:55` c `0,068 мс` up to **`0,039 мс`** (`−43 %`).
 5. ** `horiz` -ordered early output before `support()` in `ResidentDistrict::tick()`:**
-   - `OpenGothic/common/world/residentdistrict.cpp`: groups within `MaterializeRadius` are sorted by horizontal distance `horiz` (without `support()`), threshold maintained `worstCandDist2` for `targetCands = max(autoMaxBodies * 2, 16)` the next candidates are being selected and `break` strictly `hg.horiz > worstCandDist2`. Mathematically guarantees bitwise identical top-`targetCands` (including tie-break over `globalId`), avoiding `~130+` cold `groundProfile()` rakes on first arrival.
+   - `Jivat/common/world/residentdistrict.cpp`: groups within `MaterializeRadius` are sorted by horizontal distance `horiz` (without `support()`), threshold maintained `worstCandDist2` for `targetCands = max(autoMaxBodies * 2, 16)` the next candidates are being selected and `break` strictly `hg.horiz > worstCandDist2`. Mathematically guarantees bitwise identical top-`targetCands` (including tie-break over `globalId`), avoiding `~130+` cold `groundProfile()` rakes on first arrival.
 
 ---
 
@@ -62,7 +62,7 @@ Profiling of one region (`farm-4a9c6e45.json`, `2 001` resident) and parsing `fr
 
 ### 3.2. Steamed window 1440p +1M on `ryzen-win` (`society-npc-1m-windowed`, Windows 11, RTX 3080, `2560×1440`, `bodies=8`, `4a9c6e45` base, closes #2065)
 
-Double run conditions: identical build `Gothic2Notr.exe` (`MSVC 19.50 + Ninja`, `RelWithDebInfo`, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`), stock content (`OPENGOTHIC_CONTENT=`), `2560×1440`, full effects (`RT + GI + VSM + TAA + волосы`), 120 Hz VSync, sequentially `control` (0 logical) `+1M` (`1 000 500` logical inhabitants in `500` regions, `OPENGOTHIC_SOCIETY_DISTRICT_BODIES=8`).
+Double run conditions: identical build `Gothic2Notr.exe` (`MSVC 19.50 + Ninja`, `RelWithDebInfo`, `JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`), stock content (`JIVAT_CONTENT=`), `2560×1440`, full effects (`RT + GI + VSM + TAA + волосы`), 120 Hz VSync, sequentially `control` (0 logical) `+1M` (`1 000 500` logical inhabitants in `500` regions, `JIVAT_SOCIETY_DISTRICT_BODIES=8`).
 
 | Window (`society-npc-1m-windowed`) | Mode | Footage | FPS | Active CPU `mean / p99 / max` | `tick` `mean / p99` | `world_logic` `p99` | GPU `mean / p99` |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -79,7 +79,7 @@ Double run conditions: identical build `Gothic2Notr.exe` (`MSVC 19.50 + Ninja`, 
 - **All 4 windows: exactly `120,0 FPS`, active CPU `p99 = 5,81–7,59 мс ≤ 8,33 мс`**, GPU `p99 = 3,12–3,72 мс` (zero-degradation GPU).
 - **Mass transition `23:00:20` (`last_due = 82820`):** `prepared = true`, `ready_at_due = true`, **`wait_ns = 0` (`total_wait_ns = 0`)**, **`missed_deadlines = 0`**, blank **`0,47 мс`**, `max_advance_ns = 1,85 мс`, `worker_ns = 105,9 мс`.
 - **Materialization and memory:** `active_bodies: 0 → 8 → 0`, `materialized = 8`, `dematerialized = 8`, `native_npcs: 1053 → 1061 → 1053`, `state_bytes = 138,6 МиБ`, `queue_bytes = 68,8 МиБ`, `index_bytes = 0,75 МиБ` (it is built only for the farm area); Windows `PeakWorkingSet64`: `1 861,3 МиБ` (`control`) → `2 391,4 МиБ` (`+1M`, delta `+530,1 МиБ` with double buffer `PrepareLead`).
-- Note on Windows-assembly booth: on Windows to enable `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` locally in the test environment used a compatibility patch MSVC open-minded PR #2063, static `Tempest` linking and `FrameProfile::flush()` call to `setGame(nullptr)` (the Wave 4 branch does not include these temporary poster edits).
+- Note on Windows-assembly booth: on Windows to enable `JIVAT_ENABLE_FRAME_PROFILE=ON` locally in the test environment used a compatibility patch MSVC open-minded PR #2063, static `Tempest` linking and `FrameProfile::flush()` call to `setGame(nullptr)` (the Wave 4 branch does not include these temporary poster edits).
 
 ---
 

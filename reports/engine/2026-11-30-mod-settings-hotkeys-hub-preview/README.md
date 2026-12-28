@@ -1,7 +1,7 @@
 # Mod-UI v1.4 (SDK v1.4.0): settings and hotkeys of mods in `ModState` + 3D-preview Mod Hub
 
 Date: 2026-11-30
-The Domain: `OpenGothic/common/modkit`, `OpenGothic/common/mainwindow.cpp`, `mods/examples`, `sdk/v1`
+The Domain: `Jivat/common/modkit`, `Jivat/common/mainwindow.cpp`, `mods/examples`, `sdk/v1`
 
 ## 1. Goal and quantitative reference
 
@@ -33,11 +33,11 @@ After the appearance of Mod Hub (`gothic:mod_hub`, `PR #1901`), the player can o
 
 ## 3. The engine gaps that we close
 
-1. `OpenGothic/common/modkit/modui.h`: `iconItem`  `RegisteredPanelDef`, `ModSettingKind`, `RegisteredSettingDef`, `RegisteredHotkeyDef`, `allowedModHotkeys()` / `isAllowedModHotkey()` and limits in `UiLimits`.
-2. `OpenGothic/common/modkit/modhub.cpp` + `modhost.{h,cpp}` + `modhost_internal.h`: binding `ui.register_setting`, `ui.get_setting`, `ui.register_hotkey`; 3- Mod Hub (`Panels` with 3D `ItemPreview`, `Settings & Keys`  `Reset Defaults`, `Loaded Mods`); `ModHost::dispatchHotkey(...)` support for switching panels and events `modkit:hotkey`.
-3. `OpenGothic/common/mainwindow.cpp`: broadcasting of safe `Tempest::KeyEvent` to `ModHost::dispatchHotkey(...)`.
-4. `OpenGothic/common/testbench_exec.cpp`:  `modui hotkey <key>` team for autochecking hotkey panel launch.
-5. `OpenGothic/common/modkit/sdkschema.h` (`v1.4.0`) +  `sdk/v1/` overgeneration + examples in `mods/examples/ember_combat` (`icon_item`, `auto_hud`, `forge_target`, hotkey `F6`) and `mods/examples/guild_renown` (`icon_item`, `discount_alerts`, hotkey `F7`).
+1. `Jivat/common/modkit/modui.h`: `iconItem`  `RegisteredPanelDef`, `ModSettingKind`, `RegisteredSettingDef`, `RegisteredHotkeyDef`, `allowedModHotkeys()` / `isAllowedModHotkey()` and limits in `UiLimits`.
+2. `Jivat/common/modkit/modhub.cpp` + `modhost.{h,cpp}` + `modhost_internal.h`: binding `ui.register_setting`, `ui.get_setting`, `ui.register_hotkey`; 3- Mod Hub (`Panels` with 3D `ItemPreview`, `Settings & Keys`  `Reset Defaults`, `Loaded Mods`); `ModHost::dispatchHotkey(...)` support for switching panels and events `modkit:hotkey`.
+3. `Jivat/common/mainwindow.cpp`: broadcasting of safe `Tempest::KeyEvent` to `ModHost::dispatchHotkey(...)`.
+4. `Jivat/common/testbench_exec.cpp`:  `modui hotkey <key>` team for autochecking hotkey panel launch.
+5. `Jivat/common/modkit/sdkschema.h` (`v1.4.0`) +  `sdk/v1/` overgeneration + examples in `mods/examples/ember_combat` (`icon_item`, `auto_hud`, `forge_target`, hotkey `F6`) and `mods/examples/guild_renown` (`icon_item`, `discount_alerts`, hotkey `F7`).
 
 ## 4. Acceptance criteria
 

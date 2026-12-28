@@ -139,8 +139,8 @@ def original_base(tmp_path, monkeypatch):
             "sha256": hashlib.sha256(manifest).hexdigest(),
         },
     }))
-    monkeypatch.setenv("OPENGOTHIC_BASE", str(selected))
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("JIVAT_BASE", str(selected))
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(tmp_path / "cache"))
     return selected
 
 

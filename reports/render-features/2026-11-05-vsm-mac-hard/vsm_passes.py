@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GPU cost of perf.sh runs for the hard VSM lamp shadows on the Mac (OPENGOTHIC_GPU_PASSES=1).
+"""GPU cost of perf.sh runs for the hard VSM lamp shadows on the Mac (JIVAT_GPU_PASSES=1).
 
     python3 vsm_passes.py <variant>=<perf dir>[:<place>] [...]
 

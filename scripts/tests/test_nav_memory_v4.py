@@ -38,12 +38,12 @@ def test_same_actor_and_teacher_are_used_without_recording_or_oracle(tmp_path):
     ("familiar-local", "familiar-stranger", "1", "1"),
 ])
 def test_residency_is_independent_of_memory_mode(monkeypatch, local, stranger, journey, familiar):
-    monkeypatch.setenv("OPENGOTHIC_NAV_JOURNEY_MEMORY", "old")
-    monkeypatch.setenv("OPENGOTHIC_NAV_FAMILIAR_MAP", "old")
+    monkeypatch.setenv("JIVAT_NAV_JOURNEY_MEMORY", "old")
+    monkeypatch.setenv("JIVAT_NAV_FAMILIAR_MAP", "old")
     for mode in (local, stranger):
         measurement.mode_environment(mode)
-        assert measurement.os.environ["OPENGOTHIC_NAV_JOURNEY_MEMORY"] == journey
-        assert measurement.os.environ["OPENGOTHIC_NAV_FAMILIAR_MAP"] == familiar
+        assert measurement.os.environ["JIVAT_NAV_JOURNEY_MEMORY"] == journey
+        assert measurement.os.environ["JIVAT_NAV_FAMILIAR_MAP"] == familiar
 
 
 @pytest.mark.parametrize("mode,memory_version,demo_version,journey", [

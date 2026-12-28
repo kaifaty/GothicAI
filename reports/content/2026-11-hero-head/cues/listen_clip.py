@@ -2,7 +2,7 @@
 # clip.mp4 (its video and sound, the part over each stretch of listening), key.txt (each part: whom Vino listens to,
 # the lines said to him, the accents he heard, each nod with its time and the face that came with it or none, the
 # apex of ls_w) and sheet.jpg (for several faces the frame before and the frame at its apex). With --off only the
-# clip, as clip-off.mp4 (the same bench with OPENGOTHIC_LISTEN_FACE=0).
+# clip, as clip-off.mp4 (the same bench with JIVAT_LISTEN_FACE=0).
 #   uv run --with pillow python listen_clip.py <bench out dir> <out dir> [--off]
 # The parts are the stretches where the watched npc listens (ge_listen of metrics.csv): the first ones while Lobart's
 # lines are said to it (his npc_line events), the last two the bench's `hear` (friendly, then angry). The nods are where

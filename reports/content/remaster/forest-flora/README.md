@@ -50,21 +50,21 @@ The main defects of the 2002 year: flat crossed X cards (20–120 triangles) wit
    - 4 species of ferns (`OWN_FF_FERN_WOODLAND`, `OWN_FF_FERN_SMALL`, `OWN_FF_FERN_BRACKEN`, `OWN_FF_FERN_CREEPING`) — 3D-vayi with cirrus leaves in strictly monotonous non-intersecting tiers.
    - 5 species of bushes (`OWN_FF_BUSH_HAZEL`, `OWN_FF_BUSH_LOW`, `OWN_FF_BUSH_BRAMBLE`, `OWN_FF_BUSH_SAPLING`, `OWN_FF_BUSH_CONIFER`) – branched 3D-stabs in non-intersecting sectors + bulk beams of 3D-leaves (DXT1, without alpha-card overdraw).
    - 3 species of forest high grass and grasses (`OWN_FF_GRASS_TUFT_A`, `OWN_FF_GRASS_TUFT_B`, `OWN_FF_HERB_CLUMP`) — V-ribbed bundles in monotonous tiers + forest inflorescences.
-2. **Worldwide planner `ForestField` (`OpenGothic/common/graphics/forestfield.{h,cpp}`, layer `platform`):**
-   - Intercepts all 20 types of land bushes/ferns/herbal groups (`cd_static == false`) with  `OWN_FF_*` package in `OPENGOTHIC_CONTENT` (in the absence of a package - `0` overhead and 100 % vanilla).
+2. **Worldwide planner `ForestField` (`Jivat/common/graphics/forestfield.{h,cpp}`, layer `platform`):**
+   - Intercepts all 20 types of land bushes/ferns/herbal groups (`cd_static == false`) with  `OWN_FF_*` package in `JIVAT_CONTENT` (in the absence of a package - `0` overhead and 100 % vanilla).
    - Takes into account tree trunks (layer 1), water `WaterShore`, relief and slope on `physics->rayStatic`, deconflicts all bushes (2 layer, with `14 см` wind buffer) and ferns/grasses (3 layer) worldwide.
-   - Total `foliageAuto=0` / `bench foliage auto off` is turned off or `OPENGOTHIC_FOREST_FIELD=0`.
+   - Total `foliageAuto=0` / `bench foliage auto off` is turned off or `JIVAT_FOREST_FIELD=0`.
 3. **Acceptance criteria:**
    - Unit tests C++ (`gothic-taa-test`: `forestFieldMath()`, 0 paired intersections on superimposed bush biotopes + ferns + trees + water + steep slopes, determinism) and Python (`scripts/content/forest/test_forest_flora_gen.py`).
    - Blender Workbench-preview of each single species (checking the silhouette, branches, leaves and the absence of internal intersections).
    - 1080p BOTH FORE Ryzen RTX 3080 at 4 points xardas road (`29726, 2943, -18977` — 36 of superimposed bushes) xardas Valley (`30619, 791, -15279` – bushes + ferns), Lobart Forest (`6561, 494, -8824`) and Oriental Forest (`20348, 1070, 1400` — 6 types of ferns / bushes) + **live MP4 clip of leaf movement in the wind**.
-   - Quiet 1440p GPU- Profile (`quiet`, `OPENGOTHIC_GPU_PASSES=1`) DE/FOLL ON RTX 3080.
+   - Quiet 1440p GPU- Profile (`quiet`, `JIVAT_GPU_PASSES=1`) DE/FOLL ON RTX 3080.
    - Mandatory `engine-platform-link`, `engine-rpg-link`, `scripts/island.sh`, `engine_layers.py check`, `debt.py check`, `scripts/check.py run --all`, green GitHub CI.
 
 ## 3. How it works now and the results of measurements
 
 ### 3.1. Compact library of single 3D-types (`scripts/content/forest/`, `0` B binary in the git)
- `scripts/content/forest/forest_flora_content.py` generator assembles `OPENGOTHIC_CONTENT` 8 procedural PBR DDS sets (4 high-detail `1024×1024` DXT5 atlas with dilatation of edges and `cutout_mip_chain` — `OWN_FOREST_TWIG_HAZEL`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_FERN_FROND`, `OWN_FOREST_CONIFER_BOUGH` – and 4 Opaque DXT1 Set `OWN_FOREST_BARK`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM`, `OWN_FOREST_BERRY`; all with `"two_sided": "flip"` on leaves/whips, `0,52–0,74` and `"foliage": {"anchor": "auto"}`) roughness, and 12 single 3D mesh in Blender 5.3 (`bmesh`, SpeedTree/KCD2 architecture a real 3D skeleton of tree branches + curved 3D branches with atlas ~1 500–2 200 carved leaves on a bush):
+ `scripts/content/forest/forest_flora_content.py` generator assembles `JIVAT_CONTENT` 8 procedural PBR DDS sets (4 high-detail `1024×1024` DXT5 atlas with dilatation of edges and `cutout_mip_chain` — `OWN_FOREST_TWIG_HAZEL`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_FERN_FROND`, `OWN_FOREST_CONIFER_BOUGH` – and 4 Opaque DXT1 Set `OWN_FOREST_BARK`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM`, `OWN_FOREST_BERRY`; all with `"two_sided": "flip"` on leaves/whips, `0,52–0,74` and `"foliage": {"anchor": "auto"}`) roughness, and 12 single 3D mesh in Blender 5.3 (`bmesh`, SpeedTree/KCD2 architecture a real 3D skeleton of tree branches + curved 3D branches with atlas ~1 500–2 200 carved leaves on a bush):
 
 | Key key GLB | Treug. | Tops | Max. radius (limit) | Materials |
 |---|---:|---:|---:|---|
@@ -101,7 +101,7 @@ In `NEWWORLD`, the `ForestField` scheduler placed **`16 598` deconflicted 3D Ins
   3. **Honest 1-in -1 height in Blender:** `OWN_FF_FERN_SMALL` raised from `0,74 м` to `1,23 м` (`FARN_SMALL_102P`), `OWN_FF_FERN_WOODLAND`: `0,96 м` to `1,52 м` (`FARN_102P`/`FARNTEPPICH`), `OWN_FF_FERN_BRACKEN` - up to `2,08 м` (`FARN_BIG_01`), `OWN_FF_BUSH_SAPLING` – up to `4,32 м` (up to `~5,3 м` on `BUSH_25P`).
   4. **Suppression of flat shader `GrassFlora::KindFern`:** when active 3D packet `ForestField` in `grassflora.h` (`Grass::setForestFernsSuppressed`) is turned off half-buried shader ferns of grass ( `KindFlower` flowers and `KindCattail` horns preserved).
 
-### 3.3. Productivity (2560×1440 `quiet`, Ryzen RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
+### 3.3. Productivity (2560×1440 `quiet`, Ryzen RTX 3080, `JIVAT_GPU_PASSES=1`)
 Measured at the densest 6-view point of the Eastern Forest (`19820, 1360, 1920`, `179` of installed 3D frames RT + GI + VSM + TAA):
 
 | The GPU (passage median, ms) | OFF (vanilla cards) | ON (`ForestField` + `content-forest`) | Delta |

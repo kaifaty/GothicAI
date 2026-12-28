@@ -2,7 +2,7 @@
 
 Replaces all 8 legacy 2002 low-poly aquatic vob meshes with sculpted, high-detail
 3D botanical meshes authored via pure `bmesh` (zero `bpy.ops` mesh mutations) and
-exported as glTF-binary (`.glb`, +Y up, meters) for OpenGothic `meshes.json`.
+exported as glTF-binary (`.glb`, +Y up, meters) for Jivat `meshes.json`.
 
 Usage:
     blender -b --factory-startup --python scripts/content/aquatic/aquatic_flora_gen.py -- \
@@ -27,7 +27,7 @@ from mathutils import Matrix, Vector
 # Coordinate conversion: Gothic meters -> Blender meters
 #
 # Blender (bx, by, bz) --[glTF export_yup]--> (bx, bz, -by)
-# --[OpenGothic gltfmesh.cpp (-x, y, z)*100]--> Gothic (-bx, bz, -by) * 100
+# --[Jivat gltfmesh.cpp (-x, y, z)*100]--> Gothic (-bx, bz, -by) * 100
 #
 # Therefore: bx = -gx, by = -gz, bz = gy gives an exact identity round-trip!
 # ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ def get_or_create_material(name: str, preview_rgb: Tuple[float, float, float]) -
             bsdf.inputs["Base Color"].default_value = (*preview_rgb, 1.0)
             bsdf.inputs["Roughness"].default_value = 0.35
     mat.diffuse_color = (*preview_rgb, 1.0)
-    # OpenGothic sound/physics material group stored in glTF material extras
+    # Jivat sound/physics material group stored in glTF material extras
     mat["group"] = "UNDEF"
     return mat
 

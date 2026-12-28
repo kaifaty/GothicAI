@@ -3,7 +3,7 @@
 # and Item consumption (Potion / Meat / FoodHuge / Joint) for side-by-side comparison.
 # Usage:
 #   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1280x720 BENCH_HOST=local WORLD=NEWWORLD.ZEN MOTION_MATCHING=1 \
-#     OPENGOTHIC_CONTENT=<content> OPENGOTHIC_ANIM_COVERAGE=/abs/out/anim_coverage.json \
+#     JIVAT_CONTENT=<content> JIVAT_ANIM_COVERAGE=/abs/out/anim_coverage.json \
 #     scripts/bench.sh scripts/bench/xsoma-m2-showcase.bench /abs/out
 # @world NEWWORLD.ZEN
 # @timeout 300

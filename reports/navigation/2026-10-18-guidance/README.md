@@ -1,6 +1,6 @@
 # The direction of the road and the teacher's turns — 2026-10-18
 
-The route begins at the nearest known node ([knownroads.cpp:195](../../../OpenGothic/common/game/knownroads.cpp#L195)); `readPath` selects its first node further than 1 m from NPC, otherwise the last (empty path - goal), including behind the NPC ([knownroadsbench.cpp:397](../../../OpenGothic/common/game/knownroadsbench.cpp#L397)). `navdemos` records normalized direction in the body system and direct 3D distance ([navdemos.cpp:248](../../../OpenGothic/common/navdemos.cpp#L248)).
+The route begins at the nearest known node ([knownroads.cpp:195](../../../Jivat/common/game/knownroads.cpp#L195)); `readPath` selects its first node further than 1 m from NPC, otherwise the last (empty path - goal), including behind the NPC ([knownroadsbench.cpp:397](../../../Jivat/common/game/knownroadsbench.cpp#L397)). `navdemos` records normalized direction in the body system and direct 3D distance ([navdemos.cpp:248](../../../Jivat/common/navdemos.cpp#L248)).
 
 Ryzen, `nav_demos.iter_chunks`,  split `nav-bc/cache/index.json`: All successful episodes of training pairs; DAgger — all trips including unsuccessful (30 train / 31 validation / 1 control). Angle: between `roads.next_direction` and `teacher_hint.next_corner_cm − position_cm`, translated through `body_yaw_deg` into the body system.
 
@@ -18,7 +18,7 @@ Ryzen, `nav_demos.iter_chunks`,  split `nav-bc/cache/index.json`: All successful
 
 Rule: `α=atan2(x,z)`, turn=−1 with α>10°, +1 with α<−10°otherwise 0; standard `keys.turn`. No zero vectors. Neighbours - inside the episode, step 100 ms; last 5 m – `roads.goal_distance_cm ≤ 500` in late decision.  yaw Compensation Does Not Change Horizontal Jumps: 1 137→1 134 / 273→271.
 
-Reservations deadband teacher 4,5°/9°, climbing forbidding turn ([navkeyteacher.cpp:45](../../../OpenGothic/common/navkeyteacher.cpp#L45));  `waynet_fallback` is recorded hint of another mesh query, keys remains from the backup path ([navdemos.cpp:253](../../../OpenGothic/common/navdemos.cpp#L253)). The written position is physical, the teacher uses the `n.position()` ([navdemos.cpp:221](../../../OpenGothic/common/navdemos.cpp#L221)).
+Reservations deadband teacher 4,5°/9°, climbing forbidding turn ([navkeyteacher.cpp:45](../../../Jivat/common/navkeyteacher.cpp#L45));  `waynet_fallback` is recorded hint of another mesh query, keys remains from the backup path ([navdemos.cpp:253](../../../Jivat/common/navdemos.cpp#L253)). The written position is physical, the teacher uses the `n.position()` ([navdemos.cpp:221](../../../Jivat/common/navdemos.cpp#L221)).
 
 Repeat: [script](../../../scripts/nav_guidance.py), lock packs, read 32 solution; RSS **77,3 MiB**, [test](../../../scripts/tests/test_nav_guidance.py) **13 passed**. Numbers/matrixes: `/home/kaifaty/gothic-ai/nav-guidance/metrics.json`.
 

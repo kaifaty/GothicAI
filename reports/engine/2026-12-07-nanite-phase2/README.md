@@ -7,7 +7,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 
 - **Architectural purpose of the game:** 1 000 000  NPC with 120 FPS (8,33 ms full frame) with no apparent simplifications.
 - **Static geometry budget separate from (the game's purpose):** `VisBuffer + Resolve ≤ 1,75 мс` in `2560×1440` on RTX 3080, `GBuffer` without degradation from 2×2 quad overdraw on subpixel triangles.
-- **Parity:** `OPENGOTHIC_VISBUFFER=1` against `=0` on the same geometry - `MAE ≤ 0,5/255` (on static frames with `deterministic on`), identical vectors of motion TAA, correct decals, sputum, GI, VSM, SSR, AgX and 0 holes/cracks at the junction of HW and SW clusters.
+- **Parity:** `JIVAT_VISBUFFER=1` against `=0` on the same geometry - `MAE ≤ 0,5/255` (on static frames with `deterministic on`), identical vectors of motion TAA, correct decals, sputum, GI, VSM, SSR, AgX and 0 holes/cracks at the junction of HW and SW clusters.
 - **Cross-platformity:** Vulkan RTX 3080 (64- SSBO VisBuffer `atomicMax` + Mesh Shaders + Compute SW raster)  Apple Silicon Metal (native `R32U` + `Depth32F` HW path and 32-bit SW-raster, because built-in SPIRV-Cross `spirv_msl.cpp:10470` supportive 64- beats atoms in MSL).
 
 ## Architectural conclusions of the engine code study
@@ -26,7 +26,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 
 ### Implementation
 - **Tempest Vulkan (`abstractgraphicsapi.h`, `vdevice.cpp`):**  `Props::bufferInt64Atomics` flag added to include `VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME`, `shaderInt64` and `VkPhysicalDeviceShaderAtomicInt64FeaturesKHR::shaderBufferInt64Atomics`. On Metal flag `false`therefore 64- bit shaders are not served in SPIRV-Cross MSL.
-- **Module `OpenGothic/common/graphics/visbuffer.{h,cpp}` (`platform`):** controls `OPENGOTHIC_VISBUFFER` / `[INTERNAL] visBuffer` (in 2.1 default step `0`), lazily allocates `visBuf64_` (`W×H×8` bytes per byte Vulkan64) or `visIdTex_` (`R32U` Attachment on Metal/fallback), launches `vis_clear.comp` + `vis_hw_raster.{mesh,vert,frag}` to G-Buffer and `vis_resolve*.frag` first pass inside `Renderer::drawGBuffer` (including `-DHISTORY_OWNER` variants for compatibility with the `treeHistory`).
+- **Module `Jivat/common/graphics/visbuffer.{h,cpp}` (`platform`):** controls `JIVAT_VISBUFFER` / `[INTERNAL] visBuffer` (in 2.1 default step `0`), lazily allocates `visBuf64_` (`W×H×8` bytes per byte Vulkan64) or `visIdTex_` (`R32U` Attachment on Metal/fallback), launches `vis_clear.comp` + `vis_hw_raster.{mesh,vert,frag}` to G-Buffer and `vis_resolve*.frag` first pass inside `Renderer::drawGBuffer` (including `-DHISTORY_OWNER` variants for compatibility with the `treeHistory`).
 - **Routing `ClusterPagePool` (`clusterpagepool.{h,cpp}`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `visualobjects.cpp`):**  `3` (`8u`) bit in `GpuInstance::flags` tags suitable opaque static instances (`Static`, `Solid`no ghostno two-sidedwithout `deform`/hair/eye/skin/foliage/crown/waterfall/wrinkle). In `V_Main`, with active VisBuffer, clusters are written in `visPayloadGpu_` (`visDrawIndirectGpu_` with limited content `meshlets.maxGroups.x`); when the queue is overflowing, the excess seamlessly falls into the standard `DrawCommands` (0 of lost triangles).
 
 ### Measurements and checks (2026-12-07)
@@ -60,14 +60,14 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 ##  2.2 — Compute Software Rasterizer (`vis_sw_raster.comp`) + hybrid routing
 
 ### Implementation
-- **Compute SW-rasterizer (`OpenGothic/shader/materials/vis_sw_raster.comp`, compiled into `vis_sw_raster64.comp.sprv` with `-DVISBUF_64 --target-env vulkan1.2`):**
+- **Compute SW-rasterizer (`Jivat/shader/materials/vis_sw_raster.comp`, compiled into `vis_sw_raster64.comp.sprv` with `-DVISBUF_64 --target-env vulkan1.2`):**
   - 1 working group (64) flow SWCluster: Cooperative decoding and transformation to 64 vertices in shared `sClip[64]` (including `applyWorldWind` and `fatness`),  1 flow per triangle (up to 64 primitives).
   - Exact match of cut-off facets with Vulkan (`VK_FRONT_FACE_CLOCKWISE` + `VK_CULL_MODE_FRONT_BIT` → visible triangles with `areaSub < 0` in screen space Y-down).
   - Conservative subpixel empty-bbox cull (`±0.5/256`), a single constant 8-bit integer subpixel grid (`SUB = 256`, the HW network is the same as the NVIDIA Ampere network on all triangle sizes fast 32-bit `int` with `span ≤ 64 пкс`, precise 64-bit `int64_t` major triangles without cracks on common ribs and without overflowing,)the exact rule of **top-left fill** (`(e.y > 0) || (e.y == 0 && e.x < 0)` → bias `0`, otherwise `-1`), branchless `(c01 | c12 | c20) >= 0` test, delta form of affinity depth `z`, prepass-Secure early-Z vs. `zbufferTex` and one 64-bit `atomicMax` in total `visBuf64[]`.
 - **Single allocator `visPayload[]` + separate lists `visIndexLists[]` (`clusterpagepool.{h,cpp}`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hw_raster.vert`):**
   -  `visDrawIndirect[12]` ’s common counter guarantees `hwCount + swCount ≤ visCap` without collisions; `vis_resolve.frag` no changes are required, as both rasterizers write the same `visClusterIdx`.
   - The cluster is sent to SW queue (`visIndexLists[visCap + swIdx]`, indirect dispatch `visDrawIndirect[8..10]` with grid-stride cycle over `maxGroupsX`), if `clDepthMin > 0.0` (strictly in front of the near plane) and `max(pxSize.x, pxSize.y) ≤ swThresholdPx`; large and near-clipped clusters are in HW-queue (`visIndexLists[hwIdx]`);  `visCap` overflows still seamlessly fall into `DrawCommands`.
-  - The threshold is set by the `OPENGOTHIC_VISBUFFER_SW_PX` / `[INTERNAL] visBufferSwPx` flag (by default `32.0` px; `0` disables the SW branch and leaves it 100% HW).
+  - The threshold is set by the `JIVAT_VISBUFFER_SW_PX` / `[INTERNAL] visBufferSwPx` flag (by default `32.0` px; `0` disables the SW branch and leaves it 100% HW).
 
 ### Measurements and checks (2026-12-07)
 
@@ -79,7 +79,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
   - `view-1-closeup`: `SW_PX=32` against `SW_PX=0` — **`MAE = 0,0679/255`** (`p99 = 1,0`, `px(>5) = 0,0057%`); forced 100% SW (`SW_PX=10000`) vs `SW_PX=0` — **`MAE = 0,2354/255`** (`p99 = 2,0`).
   - `view-2-flythrough` (>90% clusters in SW): `SW_PX=32` vs `SW_PX=0` — **`MAE = 0,0538/255`** (`p99 = 1,0`, `px(>5) = 0,0485%`); 100% SW (`SW_PX=10000`) against `SW_PX=0` — **`MAE = 0,1307/255`** (`p99 = 2,0`).
   - Visual reception of crops with 16×diff (`crop_v1_sw0_vs_sw32.jpg`, `crop_v2_sw0_vs_sw32.jpg`, `crop_v1_sw0_vs_sw10000.jpg`, `crop_v2_sw0_vs_sw10000.jpg` in `.bench-out/phase2-2/`): 0 holes, 0 cracks at the junctions of HW/SW clusters, 0 inverted faces.
-- **Calibration of the `OPENGOTHIC_VISBUFFER_SW_PX` threshold by `highpoly-84m` (`2560×1440`, RTX 3080):**
+- **Calibration of the `JIVAT_VISBUFFER_SW_PX` threshold by `highpoly-84m` (`2560×1440`, RTX 3080):**
 
 | Threshold `SW_PX` | `view-1` SW / HW / Res (**Vis**) | `view-2` SW / HW / Res (**Vis**) | `view-3` SW / HW / Res (**Vis**) | Accelerating the raster `v3` | Frequency GPU (mid) |
 |---|---:|---:|---:|---:|---:|
@@ -96,9 +96,9 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 ## Step 2.3 — 2-Pass Hi-Z deep VisBuffer, 32-bit SW parity on Mac Metal and enable by default
 
 ### Implementation
-- **Straight Hi-Z from deep VisBuffer (`OpenGothic/shader/hiz/hiz_pot.comp`, `renderer.{h,cpp}`, `shaders.{h,cpp}`):**  `hiz_pot_vis{64,32}` and `hiz_history_pot_vis{64,32}` variants added, folding `min(zbuffer, visDepth)` directly from older 32  `visBuf64[]` (Vulkan) or `visDepth32[]` (Metal) bits without additional depth copying pass.
+- **Straight Hi-Z from deep VisBuffer (`Jivat/shader/hiz/hiz_pot.comp`, `renderer.{h,cpp}`, `shaders.{h,cpp}`):**  `hiz_pot_vis{64,32}` and `hiz_history_pot_vis{64,32}` variants added, folding `min(zbuffer, visDepth)` directly from older 32  `visBuf64[]` (Vulkan) or `visDepth32[]` (Metal) bits without additional depth copying pass.
 - **2-occlusive-cooling VisBuffer (`visbuffer.{h,cpp}`, `clusterpagepool.{h,cpp}`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp`, `drawcommands.{h,cpp}`):**
-  - Incorporation by default of the flag `OPENGOTHIC_VISBUFFER_HIZ` / `[INTERNAL] visBufferHiZ` (default `1`).
+  - Incorporation by default of the flag `JIVAT_VISBUFFER_HIZ` / `[INTERNAL] visBufferHiZ` (default `1`).
   - Pass 1 (`cullVisBufferPass1`) cuts off static clusters by `prevHiZ` (8-angular conservative projection via `scene.reprojectClip * scene.viewProject`), delaying closed candidates in `visDisoccluded[]`, and razorizats visible in `VisBuffer-SW` + `VisBuffer-HW` to `visibilityPass(1)` and `drawGBuffer`.
   - The `hiz.hiZ` enrichment is built from `min(zbuffer, visDepth)` and is immediately used by `vis_hiz_retest.comp` (Pass 2: repeated `visDisoccluded[]` test + pre-rasterization of the clusters that have opened) `visibilityPass(1)` (cutting off the remaining vob’s/trees/grass behind VisBuffer occluders) and `drawTreeHistory`. After Pass 2, `prevHiZ_` is saved for the next frame.
 - **Portable 32-bit Compute SW rasterizer for Apple Silicon Metal (`!uses64BitAtomics()`):**
@@ -106,7 +106,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
   - `vis_resolve.frag`  `-DVISBUF_ATT` composes `visDepth32` + `visSwId32` on top of the `visIdTex` and records `gl_FragDepth` (`ZWriteEnabled(true)` on both tracks).
 - **Correction of the order of `dispatchIndirect` barriers in Tempest (`vcommandbuffer.cpp`, `dxcommandbuffer.cpp`):**
   - V `VCommandBuffer::dispatchIndirect` and `DxCommandBuffer::dispatchIndirect` record `S_Compute` stood up `S_Indirect`This is why the consumption of previous `S_Compute → S_Indirect` (`clusterBvhTraverseHiZ → bvhIndirectGpu_`) cleared `uavWrite[S_Indirect].depend[S_Compute]` and erased the newly recorded relationship `visDrawIndirectGpu_` / `visDrawIndirectPass2Gpu_`. Replacing `S_Indirect` before `S_Compute` completely eliminated the `ComputeWrite → DrawIndirect` race (on `view-1-closeup`: `767/782` passes → **`0/856`**).
-- **Default activation:** `OPENGOTHIC_VISBUFFER` / `[INTERNAL] visBuffer` translated to `true` (return of one variable `OPENGOTHIC_VISBUFFER=0` / `[INTERNAL] visBuffer=0`).
+- **Default activation:** `JIVAT_VISBUFFER` / `[INTERNAL] visBuffer` translated to `true` (return of one variable `JIVAT_VISBUFFER=0` / `[INTERNAL] visBuffer=0`).
 
 ### Measurements and checks (2026-12-07)
 
@@ -117,7 +117,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 - All checks: `gothic-cluster-lod-test`, `gothic-mesh-impostor-test --gpu` (`2 960` prov.) `gothic-island-content-test` (`42 588` prov.), `gothic-island-program-test` (`835` prov.), `scripts/engine_layers.py`, `scripts/debt.py check --base origin/main`, `scripts/check.py run` (`12/12`) — PASS.
 
 **2. `ryzen-win` RTX 3080 (`2560×1440`, Vulkan 64-bit SSBO + 2-Pass Hi-Z, defaulted):**
-- **Deterministic visual parity (`highpoly-shots-det-p22.bench`, `Default ON` against `OPENGOTHIC_VISBUFFER=0`):**
+- **Deterministic visual parity (`highpoly-shots-det-p22.bench`, `Default ON` against `JIVAT_VISBUFFER=0`):**
   - `view-1-closeup`: **`MAE = 0,1702/255`** (`px(>2) = 0,909%`).
   - `view-2-flythrough`: **`MAE = 0,1867/255`** (`px(>2) = 1,559%`).
   - Visual reception of crops with 16×diff (`crop_v1_vis0_vs_default.jpg`, `crop_v2_vis0_vs_default.jpg` in `.bench-out/phase2-3b/`): 0 holes 0 artifacts, clean boundary of brick wall and cobblestone.
@@ -136,7 +136,7 @@ Previous phase: [`reports/engine/2026-12-06-nanite-phase1/README.md`](../2026-12
 | `view-3-dense-city` | **`Default ON`** | **`1,094`** (`0,771 / 0,016 / 0,317`) | `0,402` | `1,742` | **`13,558 мс` (`−0,940 мс`)** | **`587` (`+6,5%`)** | **`0/587`** |
 
 - **Results of the 2.3 step and the entire Phase 2:**
-  - `Default ON` (`OPENGOTHIC_VISBUFFER=1`, `OPENGOTHIC_VISBUFFER_HIZ=1`, `SW_PX=32`) faster and `VISBUFFER=0`,  `HIZ=0` on **all three angles** (`2 232` frame vs. `2 023` for `VISBUFFER=0`, **`+10,3%`** total throughput;  VRAM `4 610 МиБ` peak vs `4 673 МиБ`, 0 OOM).
+  - `Default ON` (`JIVAT_VISBUFFER=1`, `JIVAT_VISBUFFER_HIZ=1`, `SW_PX=32`) faster and `VISBUFFER=0`,  `HIZ=0` on **all three angles** (`2 232` frame vs. `2 023` for `VISBUFFER=0`, **`+10,3%`** total throughput;  VRAM `4 610 МиБ` peak vs `4 673 МиБ`, 0 OOM).
   - Subsystem budget `VisBuffer (SW + HW + Resolve) ≤ 1,75 мс` is made with a margin: **`1,006 / 0,785 / 1,094 мс`** (subsystem measurements are given separately from the target budget 8,33 ms on the full frame of the game).
   - Compatibility with `NEWWORLD g16` (`streaming-flythrough.bench`, `2560×1440`, `Default ON`): `run p50 = 8,521 мс` (`117,4 FPS`), `fly p50 = 9,238 мс` (`108,3 FPS`), `VisBuffer = 0,000 мс`, `17 670` segment frames (`20 372` total), peak VRAM `4 898 МиБ`, 0 OOM.
   - Simulation and logic NPC not affected (changes strictly in the `common/graphics/`, `shader/` and `Tempest/Engine/gapi/`). Local artifacts and crops: `.bench-out/phase2-3b/`.

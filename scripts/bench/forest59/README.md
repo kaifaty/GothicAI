@@ -1,4 +1,4 @@
-# OpenGothic V4.5 and Unreal Engine 5.9 forest benchmark
+# Jivat V4.5 and Unreal Engine 5.9 forest benchmark
 
 ## How it works now
 
@@ -14,15 +14,15 @@ Both paths use 2560 × 1440 at 100% scale, 67.5° vertical FOV, a 10 cm near pla
 
 ## Wind
 
-`FOREST_WIND=1` turns on the game's wind in OpenGothic, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.
+`FOREST_WIND=1` turns on the game's wind in Jivat, `-ForestWind` plants the swaying spruce in UE. Both clocks advance 33 ms a frame, whatever the frame costs, so a slow frame does not make the crowns jump further.
 
-- **OpenGothic** poses 274 bones per tree on the GPU: trunk, whorls and branches, with the game's gusts. Distant trees come to rest.
+- **Jivat** poses 274 bones per tree on the GPU: trunk, whorls and branches, with the game's gusts. Distant trees come to rest.
 - **UE** uses its own path for Nanite foliage: an instanced skinned mesh with the experimental Dynamic Wind plugin and its default simulation. Every trunk vertex and shoot has the same two bones and weights as in the game. By default UE stops posing trees below 10% of the screen (`r.Skinning.DefaultAnimationMinScreenSize`), and that default stays.
 - `-ForestWindSpeed=` and `-ForestWindAmplitude=` set the UE wind. The two wind laws differ, so match the travel of the crowns in captures of a held camera, not the metres per second. With `-ForestWindAmplitude=4` at the default speed most of the frame travels as far as in the game (1–8 px of 2560 from the `close` view). At the default amplitude of 1 the UE crowns move about a third of that. A shoot right in front of the camera still swings about three times further in the game.
 
 Measured on 2026-12-25, frame time in ms, 2560×1440, RTX 3080, medians of the runs. The engines took turns on the same PC:
 
-| View | OpenGothic calm | OpenGothic wind | UE calm | UE wind |
+| View | Jivat calm | Jivat wind | UE calm | UE wind |
 |---|---:|---:|---:|---:|
 | Inside | 8.1 | 11.5 | 9.4 | 45.1 |
 | Near 30 | 6.4 | 7.8 | 5.7 | 13.6 |
@@ -31,9 +31,9 @@ Measured on 2026-12-25, frame time in ms, 2560×1440, RTX 3080, medians of the r
 | Close | 8.0 | 10.1 | 8.7 | 36.9 |
 | Flight | 9.4 | 11.8 | 15.0 | 49.0 |
 
-- **Where the difference comes from:** UE redraws the shadows of every swaying tree each frame, 34.5 of 46.2 ms of its GPU time inside the forest. OpenGothic redraws a page under a swaying crown once in 16 frames, so a shadow can lag behind its branch by that much. With `OPENGOTHIC_VSM_WIND_TURNS=1` it redraws them each frame as well and takes 39.9 ms inside, 30.5 close and 41.3 in flight.
+- **Where the difference comes from:** UE redraws the shadows of every swaying tree each frame, 34.5 of 46.2 ms of its GPU time inside the forest. Jivat redraws a page under a swaying crown once in 16 frames, so a shadow can lag behind its branch by that much. With `JIVAT_VSM_WIND_TURNS=1` it redraws them each frame as well and takes 39.9 ms inside, 30.5 close and 41.3 in flight.
 - **UE settings tried in the wind:** `r.Shadow.Virtual.DynamicHZB=1`, `r.Shadow.Virtual.Cache.ForceInvalidateDirectional=1` and `r.Shadow.Virtual.DeferredInvalidationBudget=256` left the inside view at 39–53 ms. Shadows that ignore the wind were not measured.
-- UE calm is its last run: two earlier ones shared the PC with other load. Its wind figures are medians of three runs, OpenGothic's of two.
+- UE calm is its last run: two earlier ones shared the PC with other load. Its wind figures are medians of three runs, Jivat's of two.
 
 `FOREST_SCENE` and `-ForestScene=` select another camera path. `FOREST_FRAMES=1` and `-ForestFrames` save every pose of the flight.
 
@@ -49,12 +49,12 @@ From the checkout containing this benchmark, with `RENDERER` and `BASE` pointing
 
 ```sh
 git -C "$RENDERER" rev-parse HEAD  # c2b5822cbcb48bd1849ff98590454903644a4fa6
-cmake -S "$RENDERER/OpenGothic" -B "$RENDERER/.bench-out/forest-tools" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S "$RENDERER/Jivat" -B "$RENDERER/.bench-out/forest-tools" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$RENDERER/.bench-out/forest-tools" --target content-convert
 uv run --no-project --python 3.12 --with numpy==2.5.5 --with scipy==1.18.1 --with pillow==13.0.0 \
   --with shapely==2.2.0 --with contourpy==1.4.0 \
   python -B scripts/bench/forest59/prepare.py "$RENDERER" "$BASE" \
-  "$RENDERER/.bench-out/forest-tools/opengothic/content-convert" .bench-out/forest59
+  "$RENDERER/.bench-out/forest-tools/jivat/content-convert" .bench-out/forest59
 ```
 
 Copy only `.bench-out/forest59/bench` to a fresh Windows directory without spaces. Keep the generated inputs, binaries, editor files, logs and captures outside Git. The reference SHA-256 of `Forest59/SourceData/forest.json` is `7003a43f22a3b9db32b8677de1f10446fca395f25ddf76869d0ff88f483a8f6f`. Check it before comparing to the table below. Floating-point libraries can change the fitted transforms.
@@ -102,7 +102,7 @@ python3 -B ridge.py passes/vis-native-empty passes/vis-game-empty
 
 [measure.py](measure.py) writes per-run `intervals.csv` with temperature, clock, power and whole-board memory samples. Short views can have no sensor sample. [series.py](series.py) validates all eight runs and writes `comparison.csv`. It checks timestamps, shot order, device name, GPU history and foliage paths before pooling the two repeats. UE GPU timestamps arrive asynchronously. The table uses application frame-start intervals in both engines.
 
-Capture passes warm up for exactly 95 frames on the first view and 30 on subsequent views. OpenGothic advances its sky with each draw. A wall-clock warmup shifted the clouds between populated and empty captures and corrupted the silhouette mask. The comparison stops if the top 280 rows of clear sky change by at least six levels in any channel, the lowest mask threshold.
+Capture passes warm up for exactly 95 frames on the first view and 30 on subsequent views. Jivat advances its sky with each draw. A wall-clock warmup shifted the clouds between populated and empty captures and corrupted the silhouette mask. The comparison stops if the top 280 rows of clear sky change by at least six levels in any channel, the lowest mask threshold.
 
 A cold UE launch produced an unusually dark first view, even after 12 seconds. Exclude the separate `prime` process from comparison. Check the first view again in `repeat`. Warm reference medians were 17.91–18.57 on a 0–255 luma scale, compared with 7.01 in the dark capture. A difference above two levels between the two post-prime medians stops the comparison. This is a repeatability check within UE. It cannot establish lighting parity between engines.
 
@@ -112,7 +112,7 @@ Timed passes warm up for at least 95 frames and 12 seconds on the first view and
 
 15 December 2026 · Ryzen 9 3950X · RTX 3080 10 GiB · driver 621.47 · Windows 11 · UE 5.9.0 CL 61469031. [Baseline CSV](baseline.csv) includes per-repeat means and empty controls. The original offline evidence is under `.bench-out/v45/ue59/` in the renderer checkout. Timings are in milliseconds.
 
-| View | OpenGothic mean / p95 | UE mean / p95 | OpenGothic increment | UE increment |
+| View | Jivat mean / p95 | UE mean / p95 | Jivat increment | UE increment |
 |---|---:|---:|---:|---:|
 | Inside | 36.05 / 38.07 | 9.64 / 10.27 | 34.62 | 7.17 |
 | Overhead | 21.30 / 22.59 | 6.00 / 6.48 | 19.53 | 3.40 |
@@ -121,10 +121,10 @@ Timed passes warm up for at least 95 frames and 12 seconds on the first view and
 | Close | 20.55 / 22.00 | 9.04 / 9.72 | 18.95 | 6.43 |
 | Flight | 34.02 / 36.76 | 15.57 / 17.93 | 32.43 | 12.91 |
 
-**The OpenGothic column lacks the shadows of nearby trees.** Until 23 December 2026 the probe left the camera's target at the world's origin, 540 m from the trees, and the sun's page grid is centred on that target. The probe now moves the target with the camera, so compare new runs only with runs of the fixed probe.
+**The Jivat column lacks the shadows of nearby trees.** Until 23 December 2026 the probe left the camera's target at the world's origin, 540 m from the trees, and the sun's page grid is centred on that target. The probe now moves the target with the camera, so compare new runs only with runs of the fixed probe.
 
 `FOREST_TAA=1` turns on the game's TAA. Timed runs leave it unset.
 
-The flight averaged 29.4 FPS in OpenGothic and 64.2 in UE. Both exceeded the 8.33 ms target. Only two repeats were taken, with varying clocks and temperatures. Recheck small differences, especially at 300 m. The results apply to these exact builds and settings.
+The flight averaged 29.4 FPS in Jivat and 64.2 in UE. Both exceeded the 8.33 ms target. Only two repeats were taken, with varying clocks and temperatures. Recheck small differences, especially at 300 m. The results apply to these exact builds and settings.
 
 The fitted rest pose differs from the original tree by 2.73 mm RMS and up to 101.68 mm. Some vertices on 71 shoots moved over 50 mm. The cross-engine input bound before UE import was 0.00067 mm. [ridge.py](ridge.py) checked the terrain skyline at `far-100` with p95 error at most one pixel. [compare.py](compare.py) measured 95.1% silhouette intersection over union above that ridge using filled versus empty frames with RGB thresholds 6–32. The lighting, sky, tone mapping and internal gaps still differ. Three flight snapshots cannot establish temporal stability, wind quality or close-range needle depth parity.

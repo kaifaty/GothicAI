@@ -17,11 +17,11 @@
 - **Grid decals.** The triangles of the world are cut off by a box at the moment of its appearance. The shape of the surface repeats exactly, but pays CPU when appearing and memory.
 - **A meadow growing on the threshold.** Gray map of spill; and then the threshold comes down, and the edge flows unevenly. This is how puddles grow in Hitman and The Last of Us. In TLOU2, the blood on the characters is a separate render target ([SIGGRAPH 2020](https://history.siggraph.org/?p=76957)).
 - **Limits.** Limits are put everywhere: Fallout 3 holds the decal 10 s Dying Light 2 is about 60 s Bannerlord — 150 tel.  Hitman Trap – Blood without NPC reaction, empty decoration.
-- **Original Gothic 2.**  `Gothic2.exe` has a `zCAIPlayer::AddBlood`, "Blood Decals Emitter", "Blood Trail Emitter"and option `bloodDetail`. So particles, spots on the floor and traces. OpenGothic nothing does that.
+- **Original Gothic 2.**  `Gothic2.exe` has a `zCAIPlayer::AddBlood`, "Blood Decals Emitter", "Blood Trail Emitter"and option `bloodDetail`. So particles, spots on the floor and traces. Jivat nothing does that.
 
 ## Our engine's capabilities
 
-Code analysis - by `OpenGothic` on `main` (a784b69cb).
+Code analysis - by `Jivat` on `main` (a784b69cb).
 
 - **renderer.** Order: `drawGBuffer` → shadows → lighting → water → `Multiply` → fog → `Translucent` (`common/graphics/renderer.cpp:634-795`).
   - GBuffer:
@@ -49,7 +49,7 @@ Code analysis - by `OpenGothic` on `main` (a784b69cb).
   - `World::isIndoor(pos)` there is, but not free: we call once when you appear.
 - **There's no rain in the engine.** `wld_israining` not implemented. The rule "in rain 4 times faster" will not be turned on until the weather is out.
 - **Traces.** `World::PhysicsTrace` and `body` (`common/world/bodytraces.h`, save records with magic and circuit) - a ready-made sample for the `blood`.
-- **Measurement of price.**  Metal has a `OPENGOTHIC_GPU_PASSES=1` and a pass mark `setDebugMarker`; `OPENGOTHIC_GPU_SKIP` switch off the passage for comparison (`docs/performance.md`).
+- **Measurement of price.**  Metal has a `JIVAT_GPU_PASSES=1` and a pass mark `setDebugMarker`; `JIVAT_GPU_SKIP` switch off the passage for comparison (`docs/performance.md`).
 
 ## User decisions 2026-11-02
 
@@ -126,7 +126,7 @@ Blood shows where the person or beast died and lives by game time like a real on
   - there is no stretching on slopes steeper than 60°.
 - **Price for Mac:**
   - 256 decals in the frame - p95 frame +0,2 ms or less, a pair ON/OFF;
-  - diagnostic run with `OPENGOTHIC_GPU_PASSES=1`, pass "Blood decals" separately.
+  - diagnostic run with `JIVAT_GPU_PASSES=1`, pass "Blood decals" separately.
 - **Evidence:**
   - e2e — the guard finds blood without a body and suspects only the one he saw next to him;
   - with a body, one find, not two;

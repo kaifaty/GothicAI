@@ -1,5 +1,5 @@
 # The cost of meadow ground on views 3, 4 (standing) and 5 from perf-meadow.bench.
-# Use working-34 and OPENGOTHIC_GPU_PASSES=1. Each sample removes one part of the ground.
+# Use working-34 and JIVAT_GPU_PASSES=1. Each sample removes one part of the ground.
 seed 73013
 cheat god
 set time 12 0

@@ -85,7 +85,7 @@ reception 2026-10-28.
 
 The old engine needs a base of its format. The format is considered to be `cmake/BaseImport.cmake` (up to 2026-11-01)
  `cmake/BaseFormat.cmake` in the same way as in the assembly; base searched for `format_sha256` in
-`/mnt/shared/gothic-ai/base/*/base.json`, and her print is transmitted as `OPENGOTHIC_BASE_FINGERPRINT`
+`/mnt/shared/gothic-ai/base/*/base.json`, and her print is transmitted as `JIVAT_BASE_FINGERPRINT`
 (old scripts let it into the game). Without this, the old engine goes beyond 1 with exit 0 and
 `base importer format differs` in `game.log`.  2026-10-17…10-25 Commits Read Archives Without a Database and Launch
 the game is (called `~/gothic-ai/game` the game is played on the Ryzen); `bench.sh`  10-17 Ryzen did not know and would have run the game Mac.

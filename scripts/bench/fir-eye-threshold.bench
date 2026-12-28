@@ -3,7 +3,7 @@
 # Log-spaced segments run from 23 to 400 m and back. The 56-48 px band is slower so the
 # 50 px mesh level and 49 px impostor switches are separated in both directions, including hysteresis.
 # Keep each wait equal to its cam fly duration. The marks timestamp the route for fir_eye_frames.py.
-# OPENGOTHIC_CONTENT=<set> OPENGOTHIC_MESH_LEVELS=1 OPENGOTHIC_IMPOSTORS=1 TEMPEST_WINDOW_SIZE=1920x1080 \
+# JIVAT_CONTENT=<set> JIVAT_MESH_LEVELS=1 JIVAT_IMPOSTORS=1 TEMPEST_WINDOW_SIZE=1920x1080 \
 #   BENCH_HOST=ryzen RYZEN_BENCH_WINDOW=1 RYZEN_LOCK_WAIT=1200 scripts/bench.sh fir-eye-threshold <output>
 # @timeout 1200
 seed 73013

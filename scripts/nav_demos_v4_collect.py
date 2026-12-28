@@ -282,7 +282,7 @@ def follow_enabled(task, requested):
         return False
     result = v3.read_json(Path(task) / "validation/attempt-2/metrics.json")
     group = result.get("by_kind", {}).get("follow", {}).get("v3", {})
-    current_runner = campaign.binary_digest(Path(task) / "build/opengothic/gothic-body-runner")
+    current_runner = campaign.binary_digest(Path(task) / "build/jivat/gothic-body-runner")
     passed = (result.get("complete") is True and result.get("collection", {}).get("follow") is True
             and result.get("settings", {}).get("runner_sha256") == current_runner
             and group.get("episodes") == 10
@@ -566,12 +566,12 @@ class StorageBudget:
 def runner_args(options, index, jump=False):
     task = options.task
     return SimpleNamespace(output=task / "recording-workers" / str(index) / ("jumps" if jump else "v3"),
-        runner=task / "build/opengothic/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
+        runner=task / "build/jivat/gothic-body-runner", assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")),
         save=task / "input/save.sav", cache=task / "recording-cache" / ("jumps" if jump else "v3"),
         links=task / "input" / ("jump-links.txt" if jump else "accepted-links.txt"),
         roads=task / "input/places.json", npc="BAU_954_MALETH", ini=None, seed=SEED,
         physics="cv", watchdog_seconds=900, limit_ms=options.limit_ms,
-        contract=task / "build/opengothic/gothic-navmemoryteacher-contract", corpus_version=5 if v5(options) else 4,
+        contract=task / "build/jivat/gothic-navmemoryteacher-contract", corpus_version=5 if v5(options) else 4,
         familiar=task / "input/familiar.bin")
 
 
@@ -906,8 +906,8 @@ def settings(options, include_follow):
         demo_version=3 if v5(options) else 2, perception_mode="gaze", physics="cv",
         validation_attempt_2_sha256=campaign.binary_digest(validation) if validation.is_file() else None,
         input_sha256={name: campaign.binary_digest(task / "input" / name) for name in INPUTS},
-        runner_sha256=campaign.binary_digest(task / "build/opengothic/gothic-body-runner"),
-        contract_sha256=campaign.binary_digest(task / "build/opengothic/gothic-navmemoryteacher-contract"),
+        runner_sha256=campaign.binary_digest(task / "build/jivat/gothic-body-runner"),
+        contract_sha256=campaign.binary_digest(task / "build/jivat/gothic-navmemoryteacher-contract"),
         limit_ms=options.limit_ms, include_follow=include_follow, seed=SEED, max_bytes=options.max_bytes)
     if v5(options):
         result.update(corpus_version=5, teacher_variant="v3b", student_input="hd", teacher_familiar_hint=False,
@@ -1148,9 +1148,9 @@ def run(options):
             raise ValueError("V5 requires all 400 road pairs and an absolute archive root")
         if not Path(options.archive_root).is_absolute():
             raise ValueError("V5 archive root must be absolute")
-        os.environ["OPENGOTHIC_NAV_JOURNEY_MEMORY"] = "1"
+        os.environ["JIVAT_NAV_JOURNEY_MEMORY"] = "1"
         # Unset attaches familiar memory while keeping the teacher hint disabled.
-        os.environ.pop("OPENGOTHIC_NAV_FAMILIAR_MAP", None)
+        os.environ.pop("JIVAT_NAV_FAMILIAR_MAP", None)
     if follow_below_gate and options.include_follow == "yes":
         raise ValueError("--follow-below-gate is a separate family; it cannot enable ordinary follow")
     include_follow = False if follow_below_gate else follow_enabled(options.task, options.include_follow)

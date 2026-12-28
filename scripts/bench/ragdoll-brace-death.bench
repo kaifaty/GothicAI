@@ -1,5 +1,5 @@
 # Early death / unconsciousness must release an active protective fall in the same step.
-# Requires RAGDOLL_BRACE=1 and OPENGOTHIC_CONTENT containing S_BRACE_*.
+# Requires RAGDOLL_BRACE=1 and JIVAT_CONTENT containing S_BRACE_*.
 # @headless
 # @timeout 300
 cheat god

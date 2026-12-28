@@ -6,7 +6,7 @@
 # past it at the flame.
 # Run it twice with the same content: as it is (the original FIRE_MEDIUM) and with the demo layer of
 # reports/content/remaster/wall-torch/particles/content (OWN_TORCH_SPARKS_DEMO and a lamp with flicker_from),
-# OPENGOTHIC_FLICKER_LOG=1 logs both signals each frame. reports/content/remaster/wall-torch/README.md, "Сделано".
+# JIVAT_FLICKER_LOG=1 logs both signals each frame. reports/content/remaster/wall-torch/README.md, "Сделано".
 seed 73013
 cheat god
 overlay off

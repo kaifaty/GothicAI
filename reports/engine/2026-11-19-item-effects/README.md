@@ -36,7 +36,7 @@ With 2026-11-19, the subject in the world shows its effect (`C_ITEM.effect`) as 
   systems.
 - **Unknown name of effect** — one line of the "invalid visual effect"engine to a name in any register the (second time the name is not
   searched), object without effect.
-- **How to disable:** `[GAME] itemEffects=0` (1 as in the original,) or `OPENGOTHIC_ITEM_EFFECTS=0` as in the default
+- **How to disable:** `[GAME] itemEffects=0` (1 as in the original,) or `JIVAT_ITEM_EFFECTS=0` as in the default
   kick-off. The variable in `Gothic.ini` is not written. The key is read when the view is made and when the unloaded view returns:
   live effects remain until the change of (appearance wear, remove, unload a piece).
 - **What's being tested:** `gothic-placed-items-contract`,  `itemEffects` function on base items NEWWORLD:
@@ -69,7 +69,7 @@ With 2026-11-19, the subject in the world shows its effect (`C_ITEM.effect`) as 
     the frozen world of the)arena loses its effect on its first update after 20 s, before it is seen again;
   - the radius of light of the effect screenless contract does not see (such a world does not have light sources): 300 and 400 cm are checked by
      `SPELLFX_FIREARROW` keys, the light itself - on the clip;
-  - noise-price (2026-11-20, `PERF_ENV_A='OPENGOTHIC_ITEM_EFFECTS=0' scripts/perf-content.sh fb-view-45 fb-view-45 itemfx`,
+  - noise-price (2026-11-20, `PERF_ENV_A='JIVAT_ITEM_EFFECTS=0' scripts/perf-content.sh fb-view-45 fb-view-45 itemfx`,
     Ryzen, A B B A): p50 8,371 → 8,442 ms (+0,84 %), p95 10,074 → 10,011 ms (−0,63 %); triangles by 3 % greater,
     drawing-in 8. In no way, including the 24 of the subject in the hero, the difference does not come from the scatter of repetitions.
     The first measurement rested on the hanging of the video card with rays - it was fixed PR 1664
@@ -91,7 +91,7 @@ work and modern tools». The reason - the fire of the bow and arrow ([magic](../
 ## Summary
 
 - In Gothic, 280 objects have their own effect (`C_ITEM.effect`): runes, stones, amulets and potions flicker, claw smokes
-  Beliara, burning fire bow and arrows, glowing staffs. Like OpenGothic, our engine doesn’t show any of them.
+  Beliara, burning fire bow and arrows, glowing staffs. Like Jivat, our engine doesn’t show any of them.
 - The original rule is one: **the effect lives as long as the object is in the world**. It means lying on the ground, in the hand, on the belt
   or on the back, in the slot of an object at NPC or at an object, flies an arrow, sticks out. There is no effect in the inventory and in the chest.
   Particles are born on the grid of the object itself. The arrow effect when fired goes to the second level, when hit —
@@ -111,14 +111,14 @@ Source: Recovered code Gothic II ([g2-rmk](https://github.com/Hedede/g2-rmk), `d
   there is no effect yet and the name is not empty. The object is the source of the effect; `SetPFXShapeVisual(visual)` gives particles a grid of an object.
 - `ThisVobAddedToWorld`  `InsertEffect()` is called if the world is "not the inventory world"; `ThisVobRemovedFromWorld` — `RemoveEffect()`.
   An object in the hand or on the belt is also an object in the world: it is inserted into the slot of the bone NPC (`PutInSlot`).  `PutInSlot` bodies in
-  no re-established code, this is the conclusion. It confirms it [task OpenGothic #494](https://github.com/Try/OpenGothic/issues/494):
+  no re-established code, this is the conclusion. It confirms it [task Jivat #494](https://github.com/Try/OpenGothic/issues/494):
   beliara's claw lacks black smoke in his hand.
 - Arrow: when fired `effectVob->SetLevel(2,1)`, when hit by `SetLevel(3,1)` (in the code, the author's note "doesn't make
   much sense»). `RemoveEffect()` it is called when the arrow is thrown out.  `n` level – key to the `KEY_INVEST_n` effect:
   the light in the fire arrow grows from 100 to 300 and 400 cm.
 -  `oCItem::s_bItemEffectEnabled` flag reads from `[GAME] itemEffects`, by default 1.
 - Armor on the body is not an object in the world, but a change of the net of the body (`visual_change`). The effect of the object in the armor is not.
-- Upstream OpenGothic the effects of objects do not: the task #494 open-mindedly. V
+- Upstream Jivat the effects of objects do not: the task #494 open-mindedly. V
   [#871](https://github.com/Try/OpenGothic/issues/871) the author gives the reason for the price of particles on the grid, which are considered to be
   processor.
 
@@ -212,7 +212,7 @@ Each place puts a bare net of the subject (`World::addView(const ItemRecord&)`).
    (`particles.d` `replaces`), fire-magic. No need for a new format. If you need different effects on the site
    (for example, "only in the")hand – the rule will be in one type, not ten places.
 5. **Disable switch:** `[GAME] itemEffects`  `Gothic.ini`, default 1, as in the original. More
-   `OPENGOTHIC_ITEM_EFFECTS=0` project-rule.
+   `JIVAT_ITEM_EFFECTS=0` project-rule.
 6. **Tools:**
    - `census.py` — census of objects and their effects;
    - A team of test bench that puts an object into the world next to a hero;
@@ -223,7 +223,7 @@ Each place puts a bare net of the subject (`World::addView(const ItemRecord&)`).
 
 Particles on the object grid - 100–150 per second during 0,3–0,4 lifetime with: 30–60 alive on the subject while the camera is closer to 40 m.
 The emitter is still without emissions. The scene with the most items next to the price "included | off" will remove one run
-after merger (`perf.sh` with `PERF_ENV=OPENGOTHIC_ITEM_EFFECTS=0`).
+after merger (`perf.sh` with `PERF_ENV=JIVAT_ITEM_EFFECTS=0`).
 
 ## Acceptance
 

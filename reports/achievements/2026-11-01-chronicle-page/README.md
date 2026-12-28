@@ -17,4 +17,4 @@ GOTHIC_DIR=<Gothic II> ./shot.sh open0 "chronicle 0 open"
 
 What was corrected for the first frames: the tab ran over the date and time (they are now shifted by a step down); the tab had no frame frame is (part of the background of the diary, the strip with the line is copied a step lower, only in the left column); the long title and the line "Another Fate..." were cut to one line.
 
-The name NPC in focus ("Xardas") shines through the diary - so in the original OpenGothic diary, the tab here has nothing to do with it.
+The name NPC in focus ("Xardas") shines through the diary - so in the original Jivat diary, the tab here has nothing to do with it.

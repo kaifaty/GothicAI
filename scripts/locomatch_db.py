@@ -5,7 +5,7 @@ Binary format: `SmallNet::TensorFile` (`SNET0001` single-line JSON header + cont
 tensors) with `format = "locomatch.v1"` and `meta_magic = 0x4C4D5431` ("LMT1").
 
 Joint quaternion convention:
-  `joint_quats` stores unit quaternions `(w, x, y, z)` in OpenGothic `asset::Quat` convention
+  `joint_quats` stores unit quaternions `(w, x, y, z)` in Jivat `asset::Quat` convention
   (the conjugate of the usual column-vector local rotation so `AnimMath::mkMatrix(sample)` yields
   the exact parent-to-child transform matrix in column-major `Tempest::Matrix4x4`).
 
@@ -127,7 +127,7 @@ def _to_actor_xz(vx: np.ndarray, vz: np.ndarray, yaw: np.ndarray) -> Tuple[np.nd
 
 
 def _mat_to_asset_quat(R_col: np.ndarray) -> np.ndarray:
-    """Convert column-vector 3x3 rotation matrix to OpenGothic asset::Quat (conjugate w, x, y, z)."""
+    """Convert column-vector 3x3 rotation matrix to Jivat asset::Quat (conjugate w, x, y, z)."""
     q = rs.mat_to_quat(R_col.T)
     if q[0] < 0.0:
         q = -q
@@ -804,7 +804,7 @@ def _resample_and_pack_clip(
 # ---------------------------------------------------------------------------
 
 class RenderRigSolver:
-    """Pure Python/NumPy replica of OpenGothic's RenderRig::solve for HUM_RIG_SOMA."""
+    """Pure Python/NumPy replica of Jivat's RenderRig::solve for HUM_RIG_SOMA."""
 
     def __init__(self, humans_mdh: Path, soma_mdh: Path, render_rigs_json: Path, rig_name: str = "HUM_RIG_SOMA"):
         self.src = ga.read_skeleton(humans_mdh)

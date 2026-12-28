@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GPU-simplify, UV-unwrap, PBR-bake and pack 10 TRELLIS.2 botanical 3D species into a 2-LOD OpenGothic pack.
+"""GPU-simplify, UV-unwrap, PBR-bake and pack 10 TRELLIS.2 botanical 3D species into a 2-LOD Jivat pack.
 
 Runs on dev-ubuntu (RTX 3090, MIT CuMesh, zero nvdiffrast):
     ~/gothic-ai/mesh3d/.venv-trellis2/bin/python build_flora_mesh_pack.py \\
@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# Exact 10 species IDs matching OpenGothic/common/graphics/grass/grassfloramesh.h & grass_mesh.vert
+# Exact 10 species IDs matching Jivat/common/graphics/grass/grassfloramesh.h & grass_mesh.vert
 SPECIES = [
     # (id, name, target_height_scale, max_radius_ratio, sss_base, cattail_head_mode, bury_frac)
     (0, "daisy",      1.00, 0.72, 0.78, False, 0.025),
@@ -69,8 +69,8 @@ def tile_rect(species_id: int, lod: int) -> tuple[int, int, int]:
     return cx * LOD0_TILE + sx * LOD1_TILE, cy * LOD0_TILE + sy * LOD1_TILE, LOD1_TILE
 
 
-def trellis_to_opengothic_yup(verts: np.ndarray, height_scale: float, max_rad_ratio: float, bury_frac: float = 0.025) -> tuple[np.ndarray, float]:
-    """Convert Z-up TRELLIS.2 vertices to right-handed Y-up OpenGothic plant coordinates.
+def trellis_to_jivat_yup(verts: np.ndarray, height_scale: float, max_rad_ratio: float, bury_frac: float = 0.025) -> tuple[np.ndarray, float]:
+    """Convert Z-up TRELLIS.2 vertices to right-handed Y-up Jivat plant coordinates.
 
     Roots sit slightly buried so plants never float on sloped terrain.
     """
@@ -490,7 +490,7 @@ def main() -> None:
             if not raw_path.is_file():
                 raise FileNotFoundError(f"Missing raw mesh for species {sp_id} ({name}): {raw_path}")
             d = np.load(raw_path)
-            rv_np, max_y = trellis_to_opengothic_yup(d["vertices"], h_scale, max_r, bury_frac)
+            rv_np, max_y = trellis_to_jivat_yup(d["vertices"], h_scale, max_r, bury_frac)
             rv = torch.tensor(rv_np, dtype=torch.float32, device="cuda")
             rf = torch.tensor(d["faces"], dtype=torch.long, device="cuda")
             rc = torch.tensor(d["color"], dtype=torch.float32, device="cuda")

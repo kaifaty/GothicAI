@@ -2,7 +2,7 @@
 
 Date: 2026-12-06
 Branch: `docs/nanite-geometry-plan` (base `d6638d7d0`)
-Render edits: **0** (`git diff origin/main -- OpenGothic/common/graphics/ OpenGothic/shader/` empty)
+Render edits: **0** (`git diff origin/main -- Jivat/common/graphics/ Jivat/shader/` empty)
 Related documents: [`docs/nanite-geometry-plan.md`](../../../docs/nanite-geometry-plan.md), [`reports/engine/2026-11-18-cluster-lod/README.md`](../2026-11-18-cluster-lod/README.md), [`reports/engine/2026-12-05-landscape-far-tiles/README.md`](../2026-12-05-landscape-far-tiles/README.md).
 
 ## 1. Purpose and target architectural context
@@ -18,22 +18,22 @@ According to `AGENTS.md`, the entire game’s architectural goal and subsystem b
 ## 2. Stand, method and isolation of runs
 
 - **Test setup:** `ryzen-win` (Windows 11 x64, NVIDIA GeForce RTX 3080 10 GiB VRAM, driver `621.47`, Vulkan; physical monitor `1920×1080`).
-- **Build:**  `d6638d7d0` committ, `RelWithDebInfo` configuration with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`, `TEMPEST_BUILD_SHARED=OFF` (`0` edits in render: `OpenGothic/common/graphics/` and `OpenGothic/shader/` unchanged;  [`OpenGothic/common/mainwindow.cpp`](../../../OpenGothic/common/mainwindow.cpp) layer `gothic` `FrameProfile::flush()` / `AppCadence::flush()` calls are carried out to `Gothic::inst().setGame(...)`).
+- **Build:**  `d6638d7d0` committ, `RelWithDebInfo` configuration with `JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`, `TEMPEST_BUILD_SHARED=OFF` (`0` edits in render: `Jivat/common/graphics/` and `Jivat/shader/` unchanged;  [`Jivat/common/mainwindow.cpp`](../../../Jivat/common/mainwindow.cpp) layer `gothic` `FrameProfile::flush()` / `AppCadence::flush()` calls are carried out to `Gothic::inst().setGame(...)`).
 - **Native `2560×1440` without engine edits:** `WindowsApi::implCreateWindow` (`windowsapi.cpp`) ignore `TEMPEST_WINDOW_SIZE` and create a window `800×600`. The launcher [`scripts/windows/run_perf_1440p.ps1`](../../../scripts/windows/run_perf_1440p.ps1) after the window appears applies Win32 `WS_VISIBLE | WS_POPUP` (`0x90000000`) and `SetWindowPos(0, 0, 2560, 1440)`, reverts `GetClientRect == 2560×1440` (re-creating swapchain, G-Buffer and Hi-Z bottom `2560×1440`) [`scripts/nanite_phase0_telemetry.py`](../../../scripts/nanite_phase0_telemetry.py) demand `[bench] drawable 2560x1440` as the final resolution in `log.txt`.
-- **Insulation and frequency:** each run starts in a separate `<OutDir>\run` directory with a pure `Gothic.ini` (`zMaxFps=0`, `vidResIndex=0` = 100 % scale, sound off, `ALSOFT_DRIVERS=null`), `OPENGOTHIC_GPU_PASSES=1`, `OPENGOTHIC_LOADPROBE=1`, `OPENGOTHIC_FAR_TILES=1`, external `nvidia-smi` survey each `250 мс`. For stock runs of `×1` and `g16`, a clear empty `OPENGOTHIC_CONTENT=D:\gothic-ai\nanite-phase0\empty-content` directory is transmitted (in Windows, an empty string removes the environment variable and loads user content; in all 10 stock runs `content_loads = []`).
+- **Insulation and frequency:** each run starts in a separate `<OutDir>\run` directory with a pure `Gothic.ini` (`zMaxFps=0`, `vidResIndex=0` = 100 % scale, sound off, `ALSOFT_DRIVERS=null`), `JIVAT_GPU_PASSES=1`, `JIVAT_LOADPROBE=1`, `JIVAT_FAR_TILES=1`, external `nvidia-smi` survey each `250 мс`. For stock runs of `×1` and `g16`, a clear empty `JIVAT_CONTENT=D:\gothic-ai\nanite-phase0\empty-content` directory is transmitted (in Windows, an empty string removes the environment variable and loads user content; in all 10 stock runs `content_loads = []`).
 - **Transparent features of the test bench and the completion of the process:**
-  1. **Procedure for the discharge of telemetry in `MainWindow::~MainWindow()`:** 4- `FrameProfile::flush()` / `AppCadence::flush()` lowercase ordering before `Gothic::inst().setGame(...)` enabled  [`OpenGothic/common/mainwindow.cpp`](../../../OpenGothic/common/mainwindow.cpp) (shell layer `gothic`, `0` render edits; revision PR #2086) to keep fresh checkout reproduced telemetry without local patches;  `-AllowedPostBenchExitCodes 3` is also transmitted in the launcher for pre-existing fall of the `Voice::~Voice()` destructor when exiting after `[bench] done` - in all 12 runs `bench_done=True`, `overflow=0`, `invalid_gpu_rows=0`.
+  1. **Procedure for the discharge of telemetry in `MainWindow::~MainWindow()`:** 4- `FrameProfile::flush()` / `AppCadence::flush()` lowercase ordering before `Gothic::inst().setGame(...)` enabled  [`Jivat/common/mainwindow.cpp`](../../../Jivat/common/mainwindow.cpp) (shell layer `gothic`, `0` render edits; revision PR #2086) to keep fresh checkout reproduced telemetry without local patches;  `-AllowedPostBenchExitCodes 3` is also transmitted in the launcher for pre-existing fall of the `Voice::~Voice()` destructor when exiting after `[bench] done` - in all 12 runs `bench_done=True`, `overflow=0`, `invalid_gpu_rows=0`.
   2. To transfer the original installation to the fresh base `26bfb9eb...` at the start of `content-convert base`, bypass `utf8.manifest` (CP-1252 at the reading stage of the source base was used);  `stress-base --subdivide 0` (`base-x1`) and `--subdivide 2` (`base-g16` with `fartiles.wft`).
   3. Because `VSwapchain::findSwapPresentMode` chooses `VK_PRESENT_MODE_FIFO_KHR` (VSync 120 Hz),  `frame_ms` wall limited to top ~8,33 ms; the real GPU load is measured through Vulkan-timestemp `gpu_ns` and `.gpu.csv`.
 - ** `Visibility#0` / `Visibility#1` and Couple Ablation Confoundation `LOD=1/0`:**
   - In `.gpu.csv`, the `Visibility` marker is written twice per frame: **`Visibility#0`** (0: `clusterInit` + `selectClusterLodCut` [`cluster_lod_cut.comp`] + `V_HiZ`) and **`Visibility#1`** (1: `V_Main` + shadow cascades `visibility_pass`). The `nanite_phase0_telemetry.py` parser divides them in chronological order and sums up the repeat passes (`GBuffer`, `VSM-*`, `GI-*`) within each attempt before calculating `mean`/`p95`/`p99`.
-  - When `0` edits render paired comparison `OPENGOTHIC_CLUSTER_LOD=1` vs `0` is **paired ablation of visibility/hierarchy**: `OPENGOTHIC_CLUSTER_LOD=0` disables the download of the `.wcb`/`.clod` (`CookedChunkSource::readHierarchy=false`), it changes both `selectClusterLodCut` and the amount of work `V_HiZ` has inside `Visibility#0`.
+  - When `0` edits render paired comparison `JIVAT_CLUSTER_LOD=1` vs `0` is **paired ablation of visibility/hierarchy**: `JIVAT_CLUSTER_LOD=0` disables the download of the `.wcb`/`.clod` (`CookedChunkSource::readHierarchy=false`), it changes both `selectClusterLodCut` and the amount of work `V_HiZ` has inside `Visibility#0`.
 
 ---
 
 ## 3.  0.1 - Basic telemetry `NEWWORLD ×1` and `g16` (`2560×1440`)
 
-All runs below are performed with `OPENGOTHIC_FAR_TILES=1`, `empty-content` and verified `drawable=2560x1440`, `OOM=False`, `invalid_gpu_rows=0`. The passage times are given in **ms** (`mean / p95`; for `GPU total` — `mean / p95 / p99`).
+All runs below are performed with `JIVAT_FAR_TILES=1`, `empty-content` and verified `drawable=2560x1440`, `OOM=False`, `invalid_gpu_rows=0`. The passage times are given in **ms** (`mean / p95`; for `GPU total` — `mean / p95 / p99`).
 
 ### Summary table of GPU passes and VRAM (`NEWWORLD ×1` and Q `g16`, `2560×1440`)
 
@@ -55,7 +55,7 @@ Additional meters and geometry residency (`LOD=1`):
 - **`g16` (`streaming-flythrough`):** average per frame `1 971 444` triug., `3574.9` clusters, `11 432.4` mellets;  `ClusterLod` peak geometry `382.2 / 390.0 MiB` (`120 432` smacklets), `RtScene` `41 500 416` triug., `TLAS 10.8 MiB`, `tex_device_usage_peak 3248.8 MiB`, `WorkingSet / Private` `3885.1 / 5194.9 MiB`. Segment `fly`: GPU `9.191 / 11.039 / 13.959 мс` (`107.09 FPS`).
 - **Critical points `g16`:** `perf-market/view-3` (`8.925 / 9.162 / 9.367 мс`, `111.83 FPS` — as in `x1`, where `view-3` gives `8.676 мс` because of `Other/Post = 6.503 мс`), `perf-forest/view-3` (`8.546 / 8.935 / 9.672 мс`, `VSM = 1.790 мс`) and `perf-forest/view-4` (`9.108 / 9.411 / 9.635 мс`, `109.62 FPS`, `GBuffer = 1.360 мс`, `VSM = 1.336 мс`).
 
-### A paired ablation of visibility/hierarchy on `streaming-flythrough` (`OPENGOTHIC_CLUSTER_LOD=1` vs `0`)
+### A paired ablation of visibility/hierarchy on `streaming-flythrough` (`JIVAT_CLUSTER_LOD=1` vs `0`)
 
 | Set | Segment | `Vis#0 LOD=1` (mean/p95) | `Vis#0 LOD=0` (mean/p95) | `ΔVis#0` (mean/p95) | `Vis#1 LOD=1` (mean/p95) | `Vis#1 LOD=0` (mean/p95) | `ΔVis#1` (mean/p95) |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -80,7 +80,7 @@ Generation parameters (`seed=73013`, `tile_grid=250`, `tex_size=512`, `instances
 - **A cobbled plaza (`OWN_HP_PLAZA_00..31`):** `32` tile (`8×4`, `40×20 м`), `2 016 032` vertices, **`4 000 000`** unique triangles.
 - **Totally:** `56`  GLB-tiles (`63 001 ≤ 65 535` vertices and `125 000` triug. per tile), `3 528 056` unique vertices, `7 000 000` unique triangles for assembly.  `worlds/NEWWORLD/vobs.d/highpoly-nanite.json` contains `12` assemblies (`672` vob, `"collision": "none"`, heroic complex `[4700, 320, -6150]` cm in Khorinis harbor + 11 dense assemblies on the coastal shelf) = **`84 000 000` reference triangles**.
 - **Textures and materials:** `512×512` `BC1` albedo, `DXT5nm` normal, `BC3` `linear_alpha=True` `orm.a` (8-bit map of heights,) `"parallax": {"scale": 0.035, "source": "alpha"}` in `materials.json`.
-- **Two content options:** raw `content-highpoly` (`OPENGOTHIC_CLUSTER_LOD=0`, OFF-base L0) and baked `content-highpoly-clod` via `content-convert.exe cook-mesh-lod` (`OPENGOTHIC_CLUSTER_LOD=1`, `.clod` prototype).
+- **Two content options:** raw `content-highpoly` (`JIVAT_CLUSTER_LOD=0`, OFF-base L0) and baked `content-highpoly-clod` via `content-convert.exe cook-mesh-lod` (`JIVAT_CLUSTER_LOD=1`, `.clod` prototype).
 
 ### Comparison of `highpoly-84m-lod0` (OFF-base L0) and `highpoly-84m-lod1` (`.clod`) in `2560×1440`
 
@@ -106,7 +106,7 @@ Generation parameters (`seed=73013`, `tile_grid=250`, `tex_size=512`, `instances
 | `Process WorkingSet / Private` | 1912.3 / 4637.1 MiB | 2875.8 / **6740.3 MiB** | +963.5 / **+2103.2 MiB** |
 | OOM | `False` | `False` | Instant 7M unique triuges. |
 
-### Pair ablation `highpoly-84m` (`OPENGOTHIC_CLUSTER_LOD=1` vs `0`)
+### Pair ablation `highpoly-84m` (`JIVAT_CLUSTER_LOD=1` vs `0`)
 
 | Segment | `Vis#0 LOD=1` (mean/p95) | `Vis#0 LOD=0` (mean/p95) | `ΔVis#0` (mean/p95) | `ΔGBuffer` (mean/p95) | `ΔTotalPassSum` (mean/p95) |
 |---|---:|---:|---:|---:|---:|
@@ -127,9 +127,9 @@ Generation parameters (`seed=73013`, `tile_grid=250`, `tex_size=512`, `instances
 
 - **Only `ryzen-win` (RTX 3080 Vulkan):**  Apple Silicon / Metal measurements were not performed in 0 phase;  Metal comparison moved to Phase 2.
 - **VSync FIFO:** window `frame_ms` is limited by frequency `120 Hz` (`VK_PRESENT_MODE_FIFO_KHR`); speed is based on `gpu_ns` and `.gpu.csv`.
-- **Confound `LOD=1/0` with `0` render edits:** `OPENGOTHIC_CLUSTER_LOD=0` disables reading of hierarchies (`CookedChunkSource::readHierarchy=false`), so `ΔVisibility#0` reflects the sum of `selectClusterLodCut` and changes `V_HiZ`.
+- **Confound `LOD=1/0` with `0` render edits:** `JIVAT_CLUSTER_LOD=0` disables reading of hierarchies (`CookedChunkSource::readHierarchy=false`), so `ΔVisibility#0` reflects the sum of `selectClusterLodCut` and changes `V_HiZ`.
 - **Intensification in a stress test bench:** `84M` the triangles are assembled from `12` instances of `7M` unique triangles (`672` vob, `"collision": "none"`), therefore BLAS and top/index buffers are divided between copies.
-- **Exiting the process Windows:** pre-existing `Voice::~Voice()` drop after `[bench] done` is carried over `FrameProfile::flush()` / `AppCadence::flush()` before `Gothic::inst().setGame(...)` in [`OpenGothic/common/mainwindow.cpp`](../../../OpenGothic/common/mainwindow.cpp) (`0` edits in `common/graphics/` and `shader/`) and the `-AllowedPostBenchExitCodes 3` flag in `run_perf_1440p.ps1`.
+- **Exiting the process Windows:** pre-existing `Voice::~Voice()` drop after `[bench] done` is carried over `FrameProfile::flush()` / `AppCadence::flush()` before `Gothic::inst().setGame(...)` in [`Jivat/common/mainwindow.cpp`](../../../Jivat/common/mainwindow.cpp) (`0` edits in `common/graphics/` and `shader/`) and the `-AllowedPostBenchExitCodes 3` flag in `run_perf_1440p.ps1`.
 
 ---
 
@@ -146,7 +146,7 @@ Generation parameters (`seed=73013`, `tile_grid=250`, `tex_size=512`, `instances
 
 ```bash
 # Local checks (Mac / Linux)
-git diff origin/main -- OpenGothic/common/graphics/ OpenGothic/shader/
+git diff origin/main -- Jivat/common/graphics/ Jivat/shader/
 uv run --no-project --with numpy --with pytest pytest -q scripts/content/test_highpoly_bench_assets.py
 uv run --no-project --with pytest pytest -q scripts/tests/test_nanite_phase0_telemetry.py
 python3 scripts/nanite_phase0_telemetry.py summarize .bench-out/nanite-phase0/runs/highpoly-84m-lod1 \
@@ -161,7 +161,7 @@ uv run --no-project --with numpy python scripts\content\highpoly_bench_assets.py
   --out D:\gothic-ai\nanite-phase0\content-highpoly --seed 73013 --tile-grid 250 --tex-size 512 --instances 12
 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run_perf_1440p.ps1 `
-  -ExePath D:\gothic-ai\nanite-phase0\build\opengothic\Gothic2Notr.exe `
+  -ExePath D:\gothic-ai\nanite-phase0\build\jivat\Gothic2Notr.exe `
   -GothicDir "D:\Games\Gothic II" `
   -BaseDir D:\gothic-ai\nanite-phase0\base-x1 `
   -ContentDir D:\gothic-ai\nanite-phase0\content-highpoly `

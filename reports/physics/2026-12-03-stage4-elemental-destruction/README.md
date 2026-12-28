@@ -45,7 +45,7 @@ Close the hybrid architecture of physics and effects (`GpuParticles` + `ClothGpu
    - Check in a live bench that the hero standing on ice falls into the water during `elemental clear` (melting).
 3. **Hot files (`scripts/debt.py`):**
    - `world.cpp`, `dynamicworld.cpp`, `npc.cpp` — hotfile.
-   - **Solution:** we put all the new physical logic into a new file `OpenGothic/common/physics/dynamicworld_elemental.cpp`eh RPG- binding (classification of spells `World::applySpellElemental`, `World::tickElemental`, save/load) - in `OpenGothic/common/world/world_elemental.cpp`.  `world.cpp` and `dynamicworld.cpp`: Minimum strings (calls only).
+   - **Solution:** we put all the new physical logic into a new file `Jivat/common/physics/dynamicworld_elemental.cpp`eh RPG- binding (classification of spells `World::applySpellElemental`, `World::tickElemental`, save/load) - in `Jivat/common/world/world_elemental.cpp`.  `world.cpp` and `dynamicworld.cpp`: Minimum strings (calls only).
 4. **Backward compatibility and no vanilla regression/e2e:**
    - Vanilla scenes without fire/ice in `ElementalField` have `0` active cells → game behavior, physics and FPS do not change to 0%.
    -  `elemental-field` is only written when `!field.empty()`.

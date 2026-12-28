@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-Runs an OpenGothic TestBench scenario at native 2560x1440 on Windows 11 without engine edits.
+Runs an Jivat TestBench scenario at native 2560x1440 on Windows 11 without engine edits.
 
 .DESCRIPTION
 Windows PowerShell 5.1+ compatible launcher for Phase 0 1440p GPU pass and VRAM telemetry:
   1. Creates an isolated <OutDir>\run working directory with a clean Gothic.ini:
      [ENGINE] zMaxFps=0, [INTERNAL] vidResIndex=0, [SOUND] muted.
-  2. Sets ALSOFT_DRIVERS=null, OPENGOTHIC_BASE, explicit non-empty OPENGOTHIC_CONTENT,
-     OPENGOTHIC_BENCH_OUT, OPENGOTHIC_FRAME_PROFILE, OPENGOTHIC_GPU_PASSES=1,
-     OPENGOTHIC_LOADPROBE=1, OPENGOTHIC_CLUSTER_LOD, and OPENGOTHIC_FAR_TILES.
+  2. Sets ALSOFT_DRIVERS=null, JIVAT_BASE, explicit non-empty JIVAT_CONTENT,
+     JIVAT_BENCH_OUT, JIVAT_FRAME_PROFILE, JIVAT_GPU_PASSES=1,
+     JIVAT_LOADPROBE=1, JIVAT_CLUSTER_LOD, and JIVAT_FAR_TILES.
   3. Starts nvidia-smi polling at -PollMs (default 250 ms, `-lms 250`) into <OutDir>\nvidia-smi.csv.
   4. Launches Gothic2Notr.exe, finds its visible window by PID, applies Win32
      WS_VISIBLE | WS_POPUP (0x90000000) and SetWindowPos(0, 0, Width, Height) so
@@ -20,7 +20,7 @@ Windows PowerShell 5.1+ compatible launcher for Phase 0 1440p GPU pass and VRAM 
 
 Example:
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\run_perf_1440p.ps1 `
-    -ExePath .\OpenGothic\build\opengothic\Gothic2Notr.exe `
+    -ExePath .\Jivat\build\jivat\Gothic2Notr.exe `
     -GothicDir D:\Games\GothicII `
     -BaseDir D:\work\base-x1 `
     -ContentDir D:\work\empty-content `
@@ -99,7 +99,7 @@ function Find-NvidiaSmi {
     return $null
 }
 
-# Validate paths and non-empty OPENGOTHIC_CONTENT contract
+# Validate paths and non-empty JIVAT_CONTENT contract
 if ([string]::IsNullOrWhiteSpace($ContentDir)) {
     throw 'ContentDir must be a non-empty directory path (pass an explicit empty directory for stock runs so user content is never implicitly loaded).'
 }
@@ -369,20 +369,20 @@ try {
     $psi.Arguments = Join-Arguments @('-g', $gothicResolved, '-window', '-devmode', '-nomenu', '-w', $World, '-nointro')
     $psi.UseShellExecute = $false
 
-    $psi.EnvironmentVariables.Remove('OPENGOTHIC_BENCH_KEEP')
-    $psi.EnvironmentVariables.Remove('OPENGOTHIC_BENCH_REALTIME')
+    $psi.EnvironmentVariables.Remove('JIVAT_BENCH_KEEP')
+    $psi.EnvironmentVariables.Remove('JIVAT_BENCH_REALTIME')
     $psi.EnvironmentVariables['ALSOFT_DRIVERS'] = 'null'
     $psi.EnvironmentVariables['TEMPEST_BACKGROUND'] = '0'
-    $psi.EnvironmentVariables['OPENGOTHIC_BENCH_VISIBLE'] = '1'
-    $psi.EnvironmentVariables['OPENGOTHIC_BENCH'] = $benchResolved
-    $psi.EnvironmentVariables['OPENGOTHIC_BENCH_OUT'] = $outResolved
-    $psi.EnvironmentVariables['OPENGOTHIC_FRAME_PROFILE'] = $frameProfilePath
-    $psi.EnvironmentVariables['OPENGOTHIC_GPU_PASSES'] = '1'
-    $psi.EnvironmentVariables['OPENGOTHIC_LOADPROBE'] = '1'
-    $psi.EnvironmentVariables['OPENGOTHIC_BASE'] = $baseResolved
-    $psi.EnvironmentVariables['OPENGOTHIC_CONTENT'] = $contentResolved
-    $psi.EnvironmentVariables['OPENGOTHIC_CLUSTER_LOD'] = $ClusterLod
-    $psi.EnvironmentVariables['OPENGOTHIC_FAR_TILES'] = $FarTiles
+    $psi.EnvironmentVariables['JIVAT_BENCH_VISIBLE'] = '1'
+    $psi.EnvironmentVariables['JIVAT_BENCH'] = $benchResolved
+    $psi.EnvironmentVariables['JIVAT_BENCH_OUT'] = $outResolved
+    $psi.EnvironmentVariables['JIVAT_FRAME_PROFILE'] = $frameProfilePath
+    $psi.EnvironmentVariables['JIVAT_GPU_PASSES'] = '1'
+    $psi.EnvironmentVariables['JIVAT_LOADPROBE'] = '1'
+    $psi.EnvironmentVariables['JIVAT_BASE'] = $baseResolved
+    $psi.EnvironmentVariables['JIVAT_CONTENT'] = $contentResolved
+    $psi.EnvironmentVariables['JIVAT_CLUSTER_LOD'] = $ClusterLod
+    $psi.EnvironmentVariables['JIVAT_FAR_TILES'] = $FarTiles
 
     $gameProc = [System.Diagnostics.Process]::Start($psi)
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)

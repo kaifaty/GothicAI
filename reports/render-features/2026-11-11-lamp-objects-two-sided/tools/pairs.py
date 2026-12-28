@@ -2,8 +2,8 @@
 """Pairs "objects one-sided | two-sided" (`vsm sides 2 | 3`) at the lamp views of gi-reference and at census views.
 
 pairs.py player META OUT.bench -> as the player sees: TAA, the hero and flames, a bare shot without them
-pairs.py ref META OUT.bench    -> bare shots and the path tracer, 12 s each (OPENGOTHIC_RT=1 OPENGOTHIC_GI=1
-                                  OPENGOTHIC_TAA=0, the tracer with two-sided shadow rays: a study patch)
+pairs.py ref META OUT.bench    -> bare shots and the path tracer, 12 s each (JIVAT_RT=1 JIVAT_GI=1
+                                  JIVAT_TAA=0, the tracer with two-sided shadow rays: a study patch)
 META is meta.json of the census of 2026-11-10 (census.py bench; /mnt/shared/gothic-ai/lamp-one-sided/2026-11-10/scripts).
 """
 import json, sys

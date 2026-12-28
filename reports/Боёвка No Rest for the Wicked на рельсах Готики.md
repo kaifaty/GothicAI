@@ -58,7 +58,7 @@ The game was released in early access Steam 18 April 2024. Last big early access
 
 ## Current implementation
 
-**Gothic 2** (code [`damagecalculator.cpp`](../OpenGothic/common/game/damagecalculator.cpp), [`npc.cpp`](../OpenGothic/common/world/objects/npc.cpp)):
+**Gothic 2** (code [`damagecalculator.cpp`](../Jivat/common/game/damagecalculator.cpp), [`npc.cpp`](../Jivat/common/world/objects/npc.cpp)):
 - **Damage.**  1H/2H Talent Percentage – Chance of Full Strike. Otherwise, damage `(сила + оружие − защита − 1) / 10`. Beasts always beat full.
 - **combo.** Click to get into `COMBO_WINDOW` animation, early click tears up series. The set of animations, and with it the length of the series and the speed, changes with the growth of talent. Blows to the left and right - separate animations.
 - **Block** — parade-animation. While the position opens the window of protection (`isDefence`), the blow from the front is extinguished completely, without a price. The rebound (`isJumpBack`) also extinguishes the impact in its coal. There are no shields in Gothic 2.

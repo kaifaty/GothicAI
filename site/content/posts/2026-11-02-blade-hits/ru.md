@@ -70,7 +70,7 @@ youtube = "TgeheWkXcwI"
 Поиграть пока нельзя: проект запускается из исходников на macOS и требует своей копии Gothic II: Ночь
 Ворона. Как это работает сейчас, описано в
 [`docs/physics.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/physics.md) (этап 7), множитель лежит в
-[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/damagecalculator.cpp),
-толчок — в [`meleeimpact.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/meleeimpact.cpp).
+[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/damagecalculator.cpp),
+толчок — в [`meleeimpact.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/meleeimpact.cpp).
 Шортс снят на [тестовом стенде](https://github.com/kaifaty/GothicAI/tree/main/scripts/bench) и нарисован
 с помощью [`shorts/explain`](https://github.com/kaifaty/GothicAI/tree/0061fde837235378936b735d9669f20bfeef56f8/shorts/explain).

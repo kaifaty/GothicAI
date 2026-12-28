@@ -8,7 +8,7 @@ BUILD="${BUILD:-$TASK/build}"
 OUT="${OUT:-$TASK/runs/$ACTION}"
 SAVE="${SAVE:-$TASK/save_slot_1.sav}"
 GOTHIC_DIR="${GOTHIC_DIR:-$HOME/gothic-ai/game}"
-RUNNER="${RUNNER:-$BUILD/opengothic/gothic-body-runner}"
+RUNNER="${RUNNER:-$BUILD/jivat/gothic-body-runner}"
 for path in "$BUILD" "$OUT" "$SAVE" "$GOTHIC_DIR" "$RUNNER"; do
   [[ "$path" == /* ]] || { echo "Absolute path required: $path" >&2; exit 2; }
 done
@@ -27,7 +27,7 @@ if [[ "$ACTION" == build ]]; then
   if [[ "$(uname -s)" == Linux ]]; then
     FLAGS=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include" "-DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib")
   fi
-  cmake -S "$ROOT/OpenGothic" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1
+  cmake -S "$ROOT/Jivat" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1
   TARGETS=(Gothic2Notr gothic-body-runner)
   [[ "${CONTRACT:-1}" == 0 ]] || TARGETS+=(check-navigation-memory)
   # Resume a partial Ninja build in the next batch, releasing the shared lock.
@@ -71,7 +71,7 @@ SCENARIO
   *) echo 'Usage: run.sh build|fence|perf20|perf50|mac' >&2; exit 2 ;;
 esac
 cd "$OUT"
-env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_BODY_TRACE=0 \
+env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_BODY_TRACE=0 \
   VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent \
   nice -n 10 "$RUNNER" -g "$GOTHIC_DIR" -g2 -devmode \
   --save "$SAVE" --scenario "$OUT/scenario.bench" --output "$OUT" --mode lockstep \

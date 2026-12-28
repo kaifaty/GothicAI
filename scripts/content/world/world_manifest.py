@@ -1,4 +1,4 @@
-"""The cells of a converted world's world.json, as the engine reads them (OpenGothic/common/worldchunkmanifest.*).
+"""The cells of a converted world's world.json, as the engine reads them (Jivat/common/worldchunkmanifest.*).
 
 An entry of "chunks" is a string, one draw level 0 mesh in the cell of its file stem <x>_<z>, or an object
 {"cell": [x, z], "meshes": [{"file": ..., "role": "draw", "level": 0}, {"file": ..., "role": "collision"}]} with

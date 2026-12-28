@@ -2,7 +2,7 @@
 
 Used by `scripts/gothic_mod.py build-world` as a portable fallback when the C++
 `gothic-mod-runner` binary is not built (or when `--python-only` is passed).
-Produces the exact `gothic-world` v2 format consumed by `OpenGothic`
+Produces the exact `gothic-world` v2 format consumed by `Jivat`
 (`world.json`, `chunks/<x>_<z>.glb`, `unreferenced.bin`) plus extracted
 `START`/`WP_*`/`FP_*`/`ZONE_*`/`SPAWN_*`/`MOB_*`/`LIGHT_*` metadata and an
 optional SDK v4.0 `data/worlds.json` template.

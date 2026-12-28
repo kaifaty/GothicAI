@@ -40,7 +40,7 @@
 >
 > The journey from the first graph of dialogues to assembly without an interpreter took a little more than six weeks. First, we put the rules in the graph and tables, and at this stage the game was no longer a black box, its behavior could be changed and checked. And then they took down the interpreter. For "Night of the Raven" it became simply not necessary, and without it we are one hundred percent sure that the game is nowhere quietly calls old scripts.
 
-[First graph of dialogues](https://github.com/kaifaty/GothicAI/commit/8ee760c50c4fc6cecf39818d0ed8440b612cc079) · [Deferral of staff dialogues](https://github.com/kaifaty/GothicAI/pull/1772) · [How the engine updates the magazine](../../../OpenGothic/common/game/gamescript_rules.cpp)
+[First graph of dialogues](https://github.com/kaifaty/GothicAI/commit/8ee760c50c4fc6cecf39818d0ed8440b612cc079) · [Deferral of staff dialogues](https://github.com/kaifaty/GothicAI/pull/1772) · [How the engine updates the magazine](../../../Jivat/common/game/gamescript_rules.cpp)
 
 ## 2:32–3:34 · Scale and how we checked that nothing was broken
 

@@ -29,11 +29,11 @@ Basic numbers (phase 0): engine on 10k ~20,9 frame, 99% — `Npc::tick` (Simplif
 
  Society — **shadow**: It never writes state/position `Npc`. Possession of = skip the native tick while the core model coincides with the native state (eligibility), and awakening by model/timeline/camera events.
 
-- Permanent pilot: `OPENGOTHIC_SOCIETY_PILOT_WIDE=1` + `_EARLY=1` (`persistentEnabled`, `societyprojection.h:35`). Admission – stationary forms only: `ZS_STAND_GUARDING/WP`, crossed arms, stable `ZS_SIT_BENCH/CHAIR/THRONE`, standing waiting at the point of order (Stage::Wait). Gates `Npc::societyRoutineBlocker` (`npc_routine.cpp:187-250`), `World::societyVisibilityBlocker` (>60 m, outside of the frustum+shadow, `world.cpp:497-525`), `SocietyProjection::holdRoutine` (`societyprojection.cpp:425-483`).
+- Permanent pilot: `JIVAT_SOCIETY_PILOT_WIDE=1` + `_EARLY=1` (`persistentEnabled`, `societyprojection.h:35`). Admission – stationary forms only: `ZS_STAND_GUARDING/WP`, crossed arms, stable `ZS_SIT_BENCH/CHAIR/THRONE`, standing waiting at the point of order (Stage::Wait). Gates `Npc::societyRoutineBlocker` (`npc_routine.cpp:187-250`), `World::societyVisibilityBlocker` (>60 m, outside of the frustum+shadow, `world.cpp:497-525`), `SocietyProjection::holdRoutine` (`societyprojection.cpp:425-483`).
 - Tick pass: `worldobjects_npctick.cpp:272-283` — `societyEarly && AiFar2 && societyHoldsRoutineAfterTick && trySocietyEarlyTick` → `++societySkipped`, persistent → `sleepSocietyNpc`, `continue`. Sleeping NPC does not reach `Npc::tick` (at all `nativeNpcMask`). Remains: Dogon posture, logical body/shadow, politics, capsule, FpLock/waiting subscription.
 - Awakening: Camera/approximation (`updateInterest`, policy change), model events (`advanceSimulation`: RoutineEntry/TravelStarted/Arrived/ActivityStarted/Teleported), timing (`runDeadlines`), native-hook `Npc::wakeSociety` (startState/setTarget/aiPush/setPosition/perception/noise/interactive etc.), release of the point (`FpLock::release`), saving/resetting time.
 - Route-pilot (`_ROUTE`): the only walking path, but hard-to-cut on `PAL_238_RITTER#0` and `NW_CITY_PALCAMP_03→10` route, single mode only, and **tick-free** is only gatelit native graph artist (`stepSocietyWaypoint→implSimpleGoTo`). Position moves nativ.
-- Binding: `World::startSocietyProjection(clockRate)` (`world.cpp:410`) reads v3 upload from `OPENGOTHIC_SOCIETY_WORLD`, compares world/base/time/list NPC (`bind`); the null projection is the entirely native path. Overhead binding (D4): eligibility+bridge sleep + interest ~0,093 ms/frame with ~69 sleepers; sleepy.
+- Binding: `World::startSocietyProjection(clockRate)` (`world.cpp:410`) reads v3 upload from `JIVAT_SOCIETY_WORLD`, compares world/base/time/list NPC (`bind`); the null projection is the entirely native path. Overhead binding (D4): eligibility+bridge sleep + interest ~0,093 ms/frame with ~69 sleepers; sleepy.
 
 ### Gaps for 10k (which is not owned)
 
@@ -52,7 +52,7 @@ Basic numbers (phase 0): engine on 10k ~20,9 frame, 99% — `Npc::tick` (Simplif
 
 ### Disable switch
 
-Pilot behind existing `OPENGOTHIC_SOCIETY_PILOT_WIDE/_EARLY` flags, by default OFF.  1 increment does not add a flag (bench command includes existing flags).  2–3 increments - behind the same switch; default Enablement – User Decision After Acceptance.
+Pilot behind existing `JIVAT_SOCIETY_PILOT_WIDE/_EARLY` flags, by default OFF.  1 increment does not add a flag (bench command includes existing flags).  2–3 increments - behind the same switch; default Enablement – User Decision After Acceptance.
 
 ## Journal and increment result 1
 

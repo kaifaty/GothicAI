@@ -1,5 +1,5 @@
 # Stage 1: native attacks and real authored collision, with no forced damage.
-# OPENGOTHIC_BODY_TRACE=1 WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 scripts/bench.sh melee-blade-shadow /absolute/output
+# JIVAT_BODY_TRACE=1 WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 scripts/bench.sh melee-blade-shadow /absolute/output
 seed 73013
 cheat god
 set time 12 0

@@ -21,7 +21,7 @@ Definitions are those of the research census (reports/engine/2026-11-12-world-de
 
 A chunk of the manifest is the draw level 0 mesh of a cell of world.json (world_manifest.py: a string entry or an
 object with a list of meshes). With --content DIR, a chunk <DIR>/worlds/<WORLD>/<file> replaces the base chunk of the
-same file (as OpenGothic/common/worldchunksruntime.cpp does), <DIR>/worlds/<WORLD>/scene.json replaces the base scene.json, the
+same file (as Jivat/common/worldchunksruntime.cpp does), <DIR>/worlds/<WORLD>/scene.json replaces the base scene.json, the
 vob layers <DIR>/worlds/<WORLD>/vobs.d/*.json are applied in name order (docs/asset-migration.md, «Данные мира»)
 and the meshes of <DIR>/meshes/meshes.json replace base meshes of the same name for the triangle counts.
 """
@@ -57,7 +57,7 @@ RASTER_BATCH = 3_000_000      # candidate (triangle, cell) pairs per batch of th
 # --- where the data is
 
 def resolve_base(given: str | None) -> Path:
-    """--base, else OPENGOTHIC_BASE, else the newest compiled scene base under ~/.cache/gothic-ai/base."""
+    """--base, else JIVAT_BASE, else the newest compiled scene base under ~/.cache/gothic-ai/base."""
     def worlds_root(p: Path) -> Path:
         if not (p / 'worlds').is_dir() and (p / 'content' / 'worlds').is_dir():
             return p / 'content'
@@ -65,13 +65,13 @@ def resolve_base(given: str | None) -> Path:
 
     if given:
         return worlds_root(Path(given).expanduser())
-    if os.environ.get('OPENGOTHIC_BASE'):
-        return worlds_root(Path(os.environ['OPENGOTHIC_BASE']).expanduser())
+    if os.environ.get('JIVAT_BASE'):
+        return worlds_root(Path(os.environ['JIVAT_BASE']).expanduser())
     cache = Path.home() / '.cache' / 'gothic-ai' / 'base'
     found = [p for p in cache.iterdir() if (p / 'base.json').is_file()
              and any((worlds_root(p) / 'worlds').glob('*/scene.json'))] if cache.is_dir() else []
     if not found:
-        raise SystemExit('no base: pass --base or set OPENGOTHIC_BASE')
+        raise SystemExit('no base: pass --base or set JIVAT_BASE')
     return worlds_root(max(found, key=lambda p: (p / 'base.json').stat().st_mtime))
 
 

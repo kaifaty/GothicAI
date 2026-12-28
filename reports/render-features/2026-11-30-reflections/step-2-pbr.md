@@ -42,8 +42,8 @@ Use two roughness levels with smooth `surfaceReflWeight(roughness, metallic) = 1
 
 | Variant | FPS (ABBA mean) | Frame mean ms | GPU p50 ms (r1 / r2 / mean) | SM MHz (mean) |
 |---|---:|---:|---:|---:|
-| `OPENGOTHIC_REFLECTIONS=sky` (legacy) | `159.6` | `6.268` | `4.855 / 4.930 / 4.893` | `1742.0` |
-| **`OPENGOTHIC_REFLECTIONS=rt` (2a + 2b)** | **`160.6`** | **`6.227`** | **`4.896 / 4.940 / 4.918`** | **`1745.0`** |
+| `JIVAT_REFLECTIONS=sky` (legacy) | `159.6` | `6.268` | `4.855 / 4.930 / 4.893` | `1742.0` |
+| **`JIVAT_REFLECTIONS=rt` (2a + 2b)** | **`160.6`** | **`6.227`** | **`4.896 / 4.940 / 4.918`** | **`1745.0`** |
 | **Difference (`rt − sky`)** | `+1.0` | `-0.041` | **`+0.025 мс` (+0,5 %, noiselessly)** | `+3.0` |
 
 ### Visual inspection observations (`pbr-shots.bench`, RTX 3080 1920×1080)

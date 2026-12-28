@@ -9,7 +9,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "base-ensure.sh"
 
 
-@pytest.mark.parametrize("selection", [None, "OPENGOTHIC_BASE", "OPENGOTHIC_BASE_FINGERPRINT"])
+@pytest.mark.parametrize("selection", [None, "JIVAT_BASE", "JIVAT_BASE_FINGERPRINT"])
 def test_resolve_and_ready_base_skip(tmp_path, selection):
     binary = tmp_path / "engine with spaces" / "Gothic2Notr"
     binary.parent.mkdir()
@@ -18,7 +18,7 @@ def test_resolve_and_ready_base_skip(tmp_path, selection):
     converter.chmod(0o755)
     calls = tmp_path / "calls"
     env = {key: value for key, value in os.environ.items()
-           if key not in ("OPENGOTHIC_BASE", "OPENGOTHIC_BASE_FINGERPRINT", "CONTENT_CONVERT")}
+           if key not in ("JIVAT_BASE", "JIVAT_BASE_FINGERPRINT", "CONTENT_CONVERT")}
     env.update(GAME_BIN=str(binary), CALLS=str(calls))
     if selection:
         env[selection] = "selected"
@@ -35,7 +35,7 @@ def test_converter_override_propagates_failure(tmp_path):
     converter.write_text('#!/bin/sh\nexit 23\n')
     converter.chmod(0o755)
     env = {key: value for key, value in os.environ.items()
-           if key not in ("OPENGOTHIC_BASE", "OPENGOTHIC_BASE_FINGERPRINT")}
+           if key not in ("JIVAT_BASE", "JIVAT_BASE_FINGERPRINT")}
     env.update(CONTENT_CONVERT=str(converter), GAME_BIN="/unused/Gothic2Notr")
     result = subprocess.run(["bash", str(SCRIPT), str(tmp_path)], env=env, check=False)
     assert result.returncode == 23

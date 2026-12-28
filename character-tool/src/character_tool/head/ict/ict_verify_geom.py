@@ -231,7 +231,7 @@ def check_textures(build_dir: Path, *, eye_style: str = "auto") -> list[dict[str
     checks: list[dict[str, Any]] = []
     bake_dir = build_dir / "bake"
 
-    # 1. skin_normal.png: OpenGothic DXT5 layout when RGBA (R=G=B=ny, A=nx) or tangent RGB (R=nx, G=ny)
+    # 1. skin_normal.png: Jivat DXT5 layout when RGBA (R=G=B=ny, A=nx) or tangent RGB (R=nx, G=ny)
     nrm_p = bake_dir / "skin_normal.png"
     if nrm_p.is_file():
         with Image.open(nrm_p) as im:

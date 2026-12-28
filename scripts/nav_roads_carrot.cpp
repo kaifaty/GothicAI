@@ -1,7 +1,7 @@
 // Offline replay of familiar-road guidance (KnownRoads::updateGuidance) on
 // recorded positions; no world, physics or policy. scripts/nav_roads_carrot.py
 // writes the text input and compiles this file together with one revision of
-// OpenGothic/common/game/knownroads.cpp, so the same trajectories are replayed
+// Jivat/common/game/knownroads.cpp, so the same trajectories are replayed
 // by the old and the new rule.
 //
 // Usage: replay [NAVMESH [never|oracle]]. Built with -DROADS_ORACLE and Detour,

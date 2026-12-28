@@ -31,11 +31,11 @@ Visual analysis of all textures with `WINDOW`/`FENSTER` in the database Gothic I
 
 ## 3. Architecture and switches
 
-- New `platform`: [`OpenGothic/common/graphics/windowauto.h`](../../../OpenGothic/common/graphics/windowauto.h) (`Style` 0.12, `classify`, `autoParams`, switch).
+- New `platform`: [`Jivat/common/graphics/windowauto.h`](../../../Jivat/common/graphics/windowauto.h) (`Style` 0.12, `classify`, `autoParams`, switch).
 - `WindowGlow::Params::autoStyle` packs into free bits of `16..23` field `Bucket::foliage` (without changing the size of the structures `BucketGpu` / `UboGlobal`).
--  `VF2_WINDOW_AUTO = 0x80` live flag in `SceneDesc::viewFlags2` (`[INTERNAL] windowAuto=1`, `OPENGOTHIC_WINDOW_AUTO=0|1`, test bench command `window auto on|off|default`).
+-  `VF2_WINDOW_AUTO = 0x80` live flag in `SceneDesc::viewFlags2` (`[INTERNAL] windowAuto=1`, `JIVAT_WINDOW_AUTO=0|1`, test bench command `window auto on|off|default`).
 -  `windowLight(...)` is released in the first hour comparison (`0,000 мс`);  `windowAutoMask` at night in `shader/materials/window_glow.glsl` gives off the opening/slit/stained glass mask  `main.frag` sets `outOrm.a = 1 - EmissiveOrmCode * share` and `GBufWindowBit` (including `houses.d` homes via `windowHouse`, and `emissiveMeshGlow` in `ambient_light.frag` and `probe_ambient.frag`).
-- `LightSource::baseSourceSize` / `currentSourceSize()`  `common/graphics/lightsource.{h,cpp}` + `lightgroup.cpp`: for dynamic flickering lights, `sourceSize` breathes smoothly in the `[0,72× .. 1,38×]` range in synchrony with the flickering energy of the flame, respecting the lights `OPENGOTHIC_LIGHT_FREEZE=1`.
+- `LightSource::baseSourceSize` / `currentSourceSize()`  `common/graphics/lightsource.{h,cpp}` + `lightgroup.cpp`: for dynamic flickering lights, `sourceSize` breathes smoothly in the `[0,72× .. 1,38×]` range in synchrony with the flickering energy of the flame, respecting the lights `JIVAT_LIGHT_FREEZE=1`.
 
 ## 4. Acceptance procedure
 

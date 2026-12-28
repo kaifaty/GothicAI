@@ -4,7 +4,7 @@
 
 ## How it works now
 
-[Probe allocation](../../../OpenGothic/shader/lighting/rt/probe_aux.comp) makes two lists every frame. The first schedules a subset of directions for existing probes. The second schedules integration into spherical harmonics, including newly lit probes. Neither list counts rays. New geometry traces have a separate counter. The sky slot can contribute to the lists but is excluded from the live population. Use steady segments for comparisons because readback trails the GPU by one frame slot.
+[Probe allocation](../../../Jivat/shader/lighting/rt/probe_aux.comp) makes two lists every frame. The first schedules a subset of directions for existing probes. The second schedules integration into spherical harmonics, including newly lit probes. Neither list counts rays. New geometry traces have a separate counter. The sky slot can contribute to the lists but is excluded from the live population. Use steady segments for comparisons because readback trails the GPU by one frame slot.
 
 The [profile](../../../scripts/bench/README.md) reads both list sizes from the existing indirect commands. `GI-Integrate` starts after relighting and request ordering. For historical comparisons combine this time with `GI-Lighting` within each frame. Keep `GI-Trace`, `GI-Ambient-Half` when used, and `AmbientLight` separate. Never add async work to the full-frame GPU interval. Disable frame profiling for normal play.
 
@@ -39,9 +39,9 @@ Run the generated `empty_game` directories with `Gothic2Notr -window --game <dir
 
 ### Closed room, RTX 3090
 
-Source `433d1dd43`, Linux, 640×480 offscreen at 5 FPS with a fixed 30 Hz bench clock. Use the same [camera](room.bench) for both builds. Set `OPENGOTHIC_RT=1`, `OPENGOTHIC_EYE=0`, `OPENGOTHIC_RENDER_PIPELINE=0`. Use `OPENGOTHIC_GI=1` for probes. For the reference set GI to 0, insert `toggle pathtrace` before the camera settles and wait 16000 ms instead of 10000. Both reference shots accumulated 481 frames. Each package passed the mod runner. The world manifests differed only in lamp X. Standalone runs reported missing base light presets and no connected AI service.
+Source `433d1dd43`, Linux, 640×480 offscreen at 5 FPS with a fixed 30 Hz bench clock. Use the same [camera](room.bench) for both builds. Set `JIVAT_RT=1`, `JIVAT_EYE=0`, `JIVAT_RENDER_PIPELINE=0`. Use `JIVAT_GI=1` for probes. For the reference set GI to 0, insert `toggle pathtrace` before the camera settles and wait 16000 ms instead of 10000. Both reference shots accumulated 481 frames. Each package passed the mod runner. The world manifests differed only in lamp X. Standalone runs reported missing base light presets and no connected AI service.
 
-For quality only, apply [the capture patch](linear.patch) and set `OPENGOTHIC_LINEAR_SHOT=1`. The patch records the ambient pass in a cleared attachment or reads the accumulated PT target after skipping direct light at bounce zero. Files are little-endian RGBA16F in the working directory. Both GPUs logged giContactAo=1 and half-resolution ambient enabled. This measures the applied ambient term including contact AO. It cannot isolate the spherical harmonic approximation alone. Compare diffuse surfaces only. The regular GI screenshot still includes direct lighting, so do not compare PNG brightness. Restore the normal build before timing.
+For quality only, apply [the capture patch](linear.patch) and set `JIVAT_LINEAR_SHOT=1`. The patch records the ambient pass in a cleared attachment or reads the accumulated PT target after skipping direct light at bounce zero. Files are little-endian RGBA16F in the working directory. Both GPUs logged giContactAo=1 and half-resolution ambient enabled. This measures the applied ambient term including contact AO. It cannot isolate the spherical harmonic approximation alone. Compare diffuse surfaces only. The regular GI screenshot still includes direct lighting, so do not compare PNG brightness. Restore the normal build before timing.
 
 Pixel rectangles use a top-left origin, with width and height in pixels. Short (220,192,160,7) and wide (220,216,160,18) cover the two upper gaps. Back (300,110,100,35) covers the wall above them. Blue (355,84,20,6) and near (388,84,18,6) sample the ceiling seam and a neighbouring area. One shot per condition, without an estimate of repeat spread. These are exploratory controls.
 
@@ -58,7 +58,7 @@ Pixel rectangles use a top-left origin, with width and height in pixels. Short (
 | white | blue | 0.09215 | 0.05041 | 82.8 | 118.3 |
 | white | near | 0.12324 | 0.05918 | 108.3 | 131.9 |
 
-The wall itself is overlit. Divide short by back to isolate contrast. With the light near white, this gives 0.517 for GI versus 0.260 for PT. Near red the ratios are 1.080 versus 0.892. A global multiplier cannot recover the local contrast. Three blue patches appear near the ceiling in both raster views. The central patch has more blue than green in the ambient buffer in both cases. Neither reference shows this reversal. Check the [zero-weight fallback](../../../OpenGothic/shader/lighting/rt/probe_ambient_common.glsl) and visibility before attributing the difference to probe spacing.
+The wall itself is overlit. Divide short by back to isolate contrast. With the light near white, this gives 0.517 for GI versus 0.260 for PT. Near red the ratios are 1.080 versus 0.892. A global multiplier cannot recover the local contrast. Three blue patches appear near the ceiling in both raster views. The central patch has more blue than green in the ambient buffer in both cases. Neither reference shows this reversal. Check the [zero-weight fallback](../../../Jivat/shader/lighting/rt/probe_ambient_common.glsl) and visibility before attributing the difference to probe spacing.
 
 ### Windows performance, RTX 3080
 
@@ -80,7 +80,7 @@ Across static views the median number of newly traced probes was zero while 18,3
 
 ### Temporal controls, RTX 3080
 
-Use the profiling build in a separate reservation, 1920×1080 at 30 recorded FPS, pipeline recording disabled (`OPENGOTHIC_RENDER_PIPELINE=0`), eye adaptation off, jump reset off. Run [gi_compare.py](../../../scripts/gi_compare.py) with `--turn` and `--decay`. These clip measurements include tone mapping. They do not measure raw radiance. Flicker is the standard deviation divided by the mean per cell over the last 30 unsmoothed frames, including cells with mean above 0.002. Record the median and maximum. The settling test uses the script's 15-frame median, excludes highly variable end cells and tolerates the larger of 10% or three noise estimates.
+Use the profiling build in a separate reservation, 1920×1080 at 30 recorded FPS, pipeline recording disabled (`JIVAT_RENDER_PIPELINE=0`), eye adaptation off, jump reset off. Run [gi_compare.py](../../../scripts/gi_compare.py) with `--turn` and `--decay`. These clip measurements include tone mapping. They do not measure raw radiance. Flicker is the standard deviation divided by the mean per cell over the last 30 unsmoothed frames, including cells with mean above 0.002. Record the median and maximum. The settling test uses the script's 15-frame median, excludes highly variable end cells and tolerates the larger of 10% or three noise estimates.
 
 | Clip | Eligible cells for response | Flicker median / max | Settling median / slowest |
 |---|---:|---:|---:|

@@ -77,7 +77,7 @@ def prepare(task, source, data):
 
 
 def runner_args(task, output):
-    return SimpleNamespace(output=output, runner=task / "build/opengothic/gothic-body-runner",
+    return SimpleNamespace(output=output, runner=task / "build/jivat/gothic-body-runner",
         assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=task / "input/save.sav", cache=task / "cache",
         links=task / "input/accepted-links.txt", roads=task / "input/places.json", ini=None,
         npc="BAU_954_MALETH", seed=20102026, physics="cv", watchdog_seconds=5400)

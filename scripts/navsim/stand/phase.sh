@@ -69,7 +69,7 @@ out.write_text(json.dumps({
     "cpu": next(l.split(":", 1)[1].strip() for l in run("lscpu").splitlines() if l.startswith("Model name")),
     "compiler": run("c++", "--version").splitlines()[0], "flags": flags,
     "embree": "4.4.0 release archive, sha256 cb3d4402...3c57",
-    "eye_core": "OpenGothic/common/game/navigationeye.cpp compiled into the library as is"}, indent=1) + "\n")
+    "eye_core": "Jivat/common/game/navigationeye.cpp compiled into the library as is"}, indent=1) + "\n")
 EOF
 if [[ "$stage" == run ]]; then "$py" "$stand/eye_accept.py" parity "$input" "$raw" --threads "$threads"
 else "$py" "$stand/eye_accept.py" parity "$input" "$raw" --reuse; fi  # the current analysis of the stored replay

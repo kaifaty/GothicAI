@@ -1,8 +1,8 @@
 # Motion vectors of objects (graphics plan 1b, reports/render-features/2026-11-10-motion-vectors/step-1b.md): clips
 # for the user's eye, «без векторов | с векторами». The same scenario three times, 1920x1080 on Ryzen:
-#   OPENGOTHIC_MOTION_VECTORS=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN \
+#   JIVAT_MOTION_VECTORS=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN \
 #     scripts/bench.sh scripts/bench/motion-vectors-clips.bench <absolute out>
-#   the same with OPENGOTHIC_MOTION_VECTORS=1, and with OPENGOTHIC_TAA=0 for the trail measure (the frame without
+#   the same with JIVAT_MOTION_VECTORS=1, and with JIVAT_TAA=0 for the trail measure (the frame without
 #   any history). A bench step is 1/30 s, so the frames of the three runs show the same moments.
 seed 73013
 cheat god

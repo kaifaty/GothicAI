@@ -32,7 +32,7 @@ These are authoring rules. The atlas supplies no runtime triggers. The current [
 - **Masters.** Archive each finished mix as lossless FLAC (`.flac`) in the composition workspace. Keep the master out of game packages.
 - **Game copies.** Encode each version directly from its FLAC master as Ogg Opus (`.opus`), 48 kHz stereo, **128 kbps VBR** for the stereo pair.
 
-The renderers produce WAV. The [RPG music player](../../../OpenGothic/common/gamemusic.cpp) streams Ogg Opus, Ogg Vorbis and PCM WAV in audio-enabled builds. Use the complete `.opus` filename. Leave `loopEndMs` at zero to include the final partial millisecond. Before switching a cue to Opus, verify playback in the target build. Compare the decoded PCM frame count with the master at 48 kHz, then listen through the handoff and any loop boundary in the game.
+The renderers produce WAV. The [RPG music player](../../../Jivat/common/gamemusic.cpp) streams Ogg Opus, Ogg Vorbis and PCM WAV in audio-enabled builds. Use the complete `.opus` filename. Leave `loopEndMs` at zero to include the final partial millisecond. Before switching a cue to Opus, verify playback in the target build. Compare the decoded PCM frame count with the master at 48 kHz, then listen through the handoff and any loop boundary in the game.
 
 ### Play or rebuild K1
 
@@ -90,7 +90,7 @@ uv run --python 3.12 scripts/content/music/start.py "$scores/start-v1/bank" "$sc
 
 The full score renders S01 v1.1. The 8-second arrangement is unchanged. The earlier S01 v1 and its reference comparison remain in `music/compositions/start-v1/`.
 
-The [first render](../../../OpenGothic/common/mainwindow.cpp) checks for `music/GAMESTART.opus` and falls back to `music/GAMESTART.WAV` when music is enabled. This one-shot needs no area assignment. The [music provider](../../../OpenGothic/common/gamemusic.cpp) lets the full tail finish before starting the latest requested theme from its first frame. Selecting New Game later in the same process does not replay the cue. Without a music override the engine uses the original global sound path.
+The [first render](../../../Jivat/common/mainwindow.cpp) checks for `music/GAMESTART.opus` and falls back to `music/GAMESTART.WAV` when music is enabled. This one-shot needs no area assignment. The [music provider](../../../Jivat/common/gamemusic.cpp) lets the full tail finish before starting the latest requested theme from its first frame. Selecting New Game later in the same process does not replay the cue. Without a music override the engine uses the original global sound path.
 
 ### Render S02, Under the Sky of Myrtana
 
@@ -120,7 +120,7 @@ The previous WAV pair remains in `content-staging/music-start-menu-g2-v2/`. For 
 
 Memory v1.1 groups 249 places into 33 day/night pairs across Khorinis, the Valley of Mines, Jharkendar, Irdorath and Ashvale. Twelve regional pairs cover threat and combat. Eight smaller areas reuse the parent day, night and threat tracks and change only the combat track. These are location variants for an ambush, a training ground, the sewers, the canyon camp, a ritual hall, an ice lair, the siege ramp and an inner chamber. They do not inspect quests or infer enemy strength. The remaining two recordings are the startup and menu. Each world has a fallback area followed by more specific volumes. The volumes approximate boundaries between surveyed points. Check them again if the map changes.
 
-Set `OPENGOTHIC_CONTENT` for the test process to the candidate directory containing both `music/` and `music.d/`. Omit that override to use the normal installation, which uses the Memory v1.1 set on the project Mac. The [music loader](../../../OpenGothic/common/resources_media.cpp) resolves `file` relative to `music/`. Use the exact filename with extension. Preserve the imported base.
+Set `JIVAT_CONTENT` for the test process to the candidate directory containing both `music/` and `music.d/`. Omit that override to use the normal installation, which uses the Memory v1.1 set on the project Mac. The [music loader](../../../Jivat/common/resources_media.cpp) resolves `file` relative to `music/`. Use the exact filename with extension. Preserve the imported base.
 
 For the main menu, record a normal launch with music enabled and stay on the main screen for at least 145 seconds. Measure from the start of S01. S02 should start at 43.143 seconds and repeat at 130.311 seconds. Compare the mix at both boundaries with the masters. A bench that loads a world at launch checks the early exit separately.
 
@@ -140,7 +140,7 @@ K1 v1.1 covers the tower descent and Lobart's farm. The candidate in `content-st
 
 On 2026-12-20 the user requested installation of K1 v1.1. All six WAV files and `music.d/k1.json` were installed under the normal Mac content root and registered as `music-k1` with status `installed_under_review`. The stage remains available for comparison. [Installation record](../../../docs/content-delivery.md#log).
 
-On 2026-12-20 the user selected the full S01 v1. The first installation of `music/GAMESTART.WAV` matched `music/compositions/start-v1/master/S01.wav` and the copy in `content-staging/music-s01-v1/`. The 8-second arrangement and the early crossfade in `master/into-road.wav` remain listening examples. To check the actual handoff, start recording on the first bench command, change areas and time during S01 and record past its end. Check both the mix and the log with `OPENGOTHIC_SOUND_LOG=1` to catch a second copy on the effects channel.
+On 2026-12-20 the user selected the full S01 v1. The first installation of `music/GAMESTART.WAV` matched `music/compositions/start-v1/master/S01.wav` and the copy in `content-staging/music-s01-v1/`. The 8-second arrangement and the early crossfade in `master/into-road.wav` remain listening examples. To check the actual handoff, start recording on the first bench command, change areas and time during S01 and record past its end. Check both the mix and the log with `JIVAT_SOUND_LOG=1` to catch a second copy on the effects channel.
 
 S02 v1 is a listening candidate at `music/compositions/menu-v1/master/`. Its first sixteen bars span one 43.584-second menu cycle. The horn and flute trade a new melody before the orchestral return. This version was never installed.
 

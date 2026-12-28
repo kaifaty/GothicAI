@@ -129,7 +129,7 @@ Runner without rendering, so the re-recording is removed
 2. `prepare` pulls out of the logs arena reset settings and received commands of the main participant.
    Time of each team - the number of steps from the first shot after the reset.
 3. Render game (`Gothic2Notr`, Xvfb, lavapipe) plays the beginning of the same booth scenario.
-    `bodyarena` is replaced by `bodyreplay` (`OpenGothic/common/game/bodyreplay.cpp`): the same
+    `bodyarena` is replaced by `bodyreplay` (`Jivat/common/game/bodyreplay.cpp`): the same
    arena from the same line, then everything that runner and driver do between steps – subscription to the new arena
    observations, snapshot, body capture, start, heartbeat and commands on the same steps. Teams are coming
    conventionally `BodyController`.  `cam two arena` camera holds both participants.

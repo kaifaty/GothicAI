@@ -1,10 +1,10 @@
 # Catch a long-range fight in the game
 
-28 november 2026. `OPENGOTHIC_FAR_FIGHT=1`, default-off. In a windowless game, the hero left the fighting farmer and bandit, returned to them alive and inflicted damage with his weapon. The winner of the hero’s departure is not selected.
+28 november 2026. `JIVAT_FAR_FIGHT=1`, default-off. In a windowless game, the hero left the fighting farmer and bandit, returned to them alive and inflicted damage with his weapon. The winner of the hero’s departure is not selected.
 
 ## What's being transmitted
 
-Participants must already attack **each other**, see the enemy, be at a strike distance and beyond 60 m from the hero, outside the frame and visible shadow. Open swing, native projectile in flight, an outside attacker or external control leave the engine fighting. [Executive](../../../OpenGothic/common/world/worldobjects_farfight.cpp) keep one term per fighter. Damage, defense, death and knockout use the rules of the game; the pace and chance of hand-to-hand hits - approximation. Parity of outcomes with physical duels was not measured.
+Participants must already attack **each other**, see the enemy, be at a strike distance and beyond 60 m from the hero, outside the frame and visible shadow. Open swing, native projectile in flight, an outside attacker or external control leave the engine fighting. [Executive](../../../Jivat/common/world/worldobjects_farfight.cpp) keep one term per fighter. Damage, defense, death and knockout use the rules of the game; the pace and chance of hand-to-hand hits - approximation. Parity of outcomes with physical duels was not measured.
 
 Between deadlines, fighters are excluded from the circumvention of `Npc::tick`, passing poses and its late stages. Collision bodies removed. When hit, a real arrow or mana is spent, the HP of the person itself changes NPC. At the entrance, each fighter receives one grain from the game generator; further hit and crit throws use its own 32-bit state.  `worlds/<имя>/far-strikes` contains terms, order, and these states. It is a game performer, separate from `Society::Combat` in the test environment and server `hits_v3`.
 
@@ -23,7 +23,7 @@ Windowless `NEWWORLD.ZEN`, Mac, step 33–34 ms:
 
 ## Price of the queue
 
-One separate run with 18 set pairs of full-time NPC, a still hero and a camera, `OPENGOTHIC_FAR_CLASS_PROFILE=1`. At the beginning and end of the measuring window, the 34 and 36 fighters were in line. In 360 steps (12 game seconds), she processed **168 attempts for 0,403 ms total**, or **0,0011 step-by-step**.
+One separate run with 18 set pairs of full-time NPC, a still hero and a camera, `JIVAT_FAR_CLASS_PROFILE=1`. At the beginning and end of the measuring window, the 34 and 36 fighters were in line. In 360 steps (12 game seconds), she processed **168 attempts for 0,403 ms total**, or **0,0011 step-by-step**.
 
 This is `tickFarFights` time: checking interest in front of a tick and handling deadlines, including misses. It doesn't include new pairings, late camera check, rendering and the rest of the world. There is no comparison of frame time with the car combat turned off. Measurement does not set the price of a step world with 10 000 NPC and does not prove the achievement of 33 ms.
 

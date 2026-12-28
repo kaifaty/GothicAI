@@ -31,7 +31,7 @@ for variant in ('before', 'after'):
     require(result.get('exit') == '0' and result.get('done') is True, f'{variant}: game did not finish successfully')
     profile = root / variant / 'frames.csv'
     require(profile.is_file() and profile.stat().st_size > 0,
-            f'{variant}: missing frames.csv; build with OPENGOTHIC_ENABLE_FRAME_PROFILE=ON')
+            f'{variant}: missing frames.csv; build with JIVAT_ENABLE_FRAME_PROFILE=ON')
     with profile.open(newline='') as stream:
         reader = csv.DictReader(stream)
         require({'flags', 'outcome', 'begin_ns', 'end_ns', 'dt'} <= set(reader.fieldnames or []),
@@ -254,7 +254,7 @@ if [[ "${1:-}" == --remote ]]; then
   export CITY_CAPTURE_ROOT="$CAPTURE/runtime"
   game_environment="$(python3 "$(dirname "$0")/ryzen_game.py")"
   eval "$game_environment"
-  GAME_BIN="$CITY_CAPTURE_ROOT/build/opengothic/Gothic2Notr" \
+  GAME_BIN="$CITY_CAPTURE_ROOT/build/jivat/Gothic2Notr" \
     bash "$(dirname "$0")/base-ensure.sh" "$GOTHIC_DIR"
   OUT="$TASK/runs/$RUN"
   mkdir -p "$OUT"
@@ -262,7 +262,7 @@ if [[ "${1:-}" == --remote ]]; then
   [[ "$SET" != city-2-imagegen ]] || VARIANTS=(before flux after)
   for variant in "${VARIANTS[@]}"; do
     printf '%s\t\t\n' "$variant" >"$CAPTURE/config.tsv"
-    OPENGOTHIC_CONTENT="$CAPTURE/content/$variant" OPENGOTHIC_CENSUS="$OUT/$variant/census.json" \
+    JIVAT_CONTENT="$CAPTURE/content/$variant" JIVAT_CENSUS="$OUT/$variant/census.json" \
       GAME_TIMEOUT="${GAME_TIMEOUT:-420}" \
       bash "$CITY_CAPTURE_ROOT/tools/run-ryzen.sh" "$OUT" "$CITY_CAPTURE_ROOT/tools/city.bench" "$CAPTURE/config.tsv"
     index_variant="$variant"
@@ -299,7 +299,7 @@ fi
 CONTENT="$(cd "$CONTENT" && pwd -P)"
 if [[ "$MAC" == 0 ]]; then
   GAME_ENV=()
-  for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE; do
+  for name in JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE; do
     [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
   done
   printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
@@ -410,7 +410,7 @@ PY
   mkdir -p "$STAGING/captures"
   for variant in before after; do
     printf '%s\t\t\n' "$variant" >"$STAGING/config.tsv"
-    OPENGOTHIC_CONTENT="$STAGING/content/$variant" OPENGOTHIC_CENSUS="$STAGING/captures/$variant/census.json" \
+    JIVAT_CONTENT="$STAGING/content/$variant" JIVAT_CENSUS="$STAGING/captures/$variant/census.json" \
       bash "$STAGING/tools/run-mac.sh" "$STAGING/captures" "$STAGING/tools/city.bench" "$STAGING/config.tsv"
     # City-only FPS checks the observed target textures; the Ryzen tour checks the full set.
     bash "$STAGING/tools/capture-city.sh" --check "$STAGING/captures/$variant" \
@@ -422,7 +422,7 @@ PY
   exit 0
 fi
 
-DIGEST="$(python3 - "$ROOT/OpenGothic" <<'PY'
+DIGEST="$(python3 - "$ROOT/Jivat" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
@@ -465,15 +465,15 @@ task="$1"; digest="$2"; run="$3"; set_name="$4"
 df -h "$HOME"
 bin="$HOME/gothic-ai/engine-cache/$digest/Gothic2Notr"
 [[ -x "$bin" ]] || { echo "no source-matching engine cache for $digest" >&2; exit 2; }
-for feature in OPENGOTHIC_CONTENT OPENGOTHIC_CENSUS; do
+for feature in JIVAT_CONTENT JIVAT_CENSUS; do
   grep -aq "$feature" "$bin" || { echo "cached engine lacks $feature" >&2; exit 2; }
 done
 mkdir -p "$task/inputs"
 mkdir "$task/inputs/$run"
 runtime="$task/inputs/$run/runtime"
-mkdir -p "$runtime/build/opengothic" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
-cp -p "$bin" "$runtime/build/opengothic/Gothic2Notr"
-cp -p "$(dirname "$bin")/content-convert" "$runtime/build/opengothic/content-convert"
+mkdir -p "$runtime/build/jivat" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
+cp -p "$bin" "$runtime/build/jivat/Gothic2Notr"
+cp -p "$(dirname "$bin")/content-convert" "$runtime/build/jivat/content-convert"
 printf '%s\n' "$digest" >"$runtime/build/source.sha256"
 SH
 RUNTIME="$TASK/inputs/$RUN/runtime"

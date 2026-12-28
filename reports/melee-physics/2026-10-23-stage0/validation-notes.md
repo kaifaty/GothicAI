@@ -14,7 +14,7 @@ Date: 23 October 2026. All the main tables and recommendations below are calcula
 
 ## What exactly is included behind the flag
 
-Without `OPENGOTHIC_MELEE_BENCH`, the old ways of physics and game behavior are preserved. Flag is not saved in game settings. `fixture` includes only bench commands; `blade`  `blade-motors` connects the sample to two watched participants in the existing arena runner. No damage, block or combo calls from the sample.
+Without `JIVAT_MELEE_BENCH`, the old ways of physics and game behavior are preserved. Flag is not saved in game settings. `fixture` includes only bench commands; `blade`  `blade-motors` connects the sample to two watched participants in the existing arena runner. No damage, block or combo calls from the sample.
 
 Used actual anatomical restrictions, joint friction and binding of the collarbone to the chest from the chest main; cadaver muscle attenuation is kept separate from the permanent motors of the live bench. Human HitZones: 24  NPC, native ragdoll joints and SwingTwist position motors. In `full`, dynamic 23 parts at the kinematic pelvis or all 24 at dynamic. In `chain`, all spinal segments and right collarbone/shoulder/forearm/hand/fingers are active: 8 parts, with dynamic pelvis — 9. The rest of the chain regime kinematic. Motors work constantly, without attenuation of the reaction, do not fall asleep and are drawn to the current author's pose; physical posture is not mixed into the image. The shock pulse is not specifically applied: the constantly active frame is measured, not the form of reaction to a particular impact.
 
@@ -174,7 +174,7 @@ The check is limited to 30 windows with no specially applied shock pulse, inclin
 
 ## Ryzen: deterministic duel with unchanged P30
 
-Ryzen 3950X, 30 GiB, Linux; render and GPU turned off. Own copy of `~/gothic-ai/melee-0/source` source, assembly `~/gothic-ai/melee-0/build`. Jolt flow-driven (`OPENGOTHIC_PHYSICS_THREADS=0`), native workers serial; collector `workers=1`, `envs_per_worker=1`, Torch intra-op 1. Affinity  `2-15,18-31` queues, `0,1,16,17` body reserve excluded.  2 threads means queue reserve, CPU quota not asked.
+Ryzen 3950X, 30 GiB, Linux; render and GPU turned off. Own copy of `~/gothic-ai/melee-0/source` source, assembly `~/gothic-ai/melee-0/build`. Jolt flow-driven (`JIVAT_PHYSICS_THREADS=0`), native workers serial; collector `workers=1`, `envs_per_worker=1`, Torch intra-op 1. Affinity  `2-15,18-31` queues, `0,1,16,17` body reserve excluded.  2 threads means queue reserve, CPU quota not asked.
 
 Existing LeanRunner/LeanEnv and `body_rl_collect.py`, frozen checkpoint, greedy `temperature=0`, sampling seed 1, four seed 100000–100003 duels per variant, timeout 30000 ms. No changes to P30, model or service. Tick  30 Hz games (33/33/34 ms); fixed physics 60 Hz, both blade variants make two 1/120 steps with per quantum. `blade-motors`: two rigs on 24 part, on 23 dynamic, pelvis kinematic, two sensor blades. In `blade` parts kinematic.
 
@@ -203,18 +203,18 @@ SHA-256:
 Mac root worktree:
 
 ```sh
-cmake -S OpenGothic -B OpenGothic/build -G Ninja \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENGOTHIC_ENABLE_APP_CADENCE=ON
-cmake --build OpenGothic/build --target Gothic2Notr check-physics check-ragdoll -j 4
+cmake -S Jivat -B Jivat/build -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DJIVAT_ENABLE_APP_CADENCE=ON
+cmake --build Jivat/build --target Gothic2Notr check-physics check-ragdoll -j 4
 BENCH_HOST=local python3 scripts/melee_physics_bench.py .bench/melee-stage0-reproduce
 # Single case; use a fresh output directory:
 BENCH_HOST=local python3 scripts/melee_physics_bench.py .bench/melee-stage0-single \
   --case 2:full:kinematic:2
 ```
 
-Driver's transmitting `NO_BUILD=1`, `GOTHIC_AI=0`, `WORLD=NEWWORLD.ZEN`, `OPENGOTHIC_MELEE_BENCH=fixture`; scripture — [`melee-physics.bench`](../../../scripts/bench/melee-physics.bench). For paired windows, separate new directories for repeating databases are needed. Driver waiting for free Mac-game, does not complete other people's processes.
+Driver's transmitting `NO_BUILD=1`, `GOTHIC_AI=0`, `WORLD=NEWWORLD.ZEN`, `JIVAT_MELEE_BENCH=fixture`; scripture — [`melee-physics.bench`](../../../scripts/bench/melee-physics.bench). For paired windows, separate new directories for repeating databases are needed. Driver waiting for free Mac-game, does not complete other people's processes.
 
-Ryzen was allowed through `scripts/gq`: build **b617098715a7**, `quick --threads 8 --mem 8G --max 40m`; measurement **f8b89d19e055**, `quiet --threads 2 --mem 4G --display-exclusive --max 20m`. Both exit 0. The machine had one duel at a time, all three window slots were exclusively occupied. Assembling GNU C++ 15.2.0, Ninja, C++20, RelWithDebInfo `-O2 -g -DNDEBUG`, target `gothic-body-runner`, `OPENGOTHIC_JOLT_X86=x86-64-v3`, single precision, deterministic ON, FMADD/IPO OFF, Vulkan SDK 1.4.341.0 of total read-only toolchain.
+Ryzen was allowed through `scripts/gq`: build **b617098715a7**, `quick --threads 8 --mem 8G --max 40m`; measurement **f8b89d19e055**, `quiet --threads 2 --mem 4G --display-exclusive --max 20m`. Both exit 0. The machine had one duel at a time, all three window slots were exclusively occupied. Assembling GNU C++ 15.2.0, Ninja, C++20, RelWithDebInfo `-O2 -g -DNDEBUG`, target `gothic-body-runner`, `JIVAT_JOLT_X86=x86-64-v3`, single precision, deterministic ON, FMADD/IPO OFF, Vulkan SDK 1.4.341.0 of total read-only toolchain.
 
 The command inside the allowed quiet-job (paths - existing training fixture):
 
@@ -222,10 +222,10 @@ The command inside the allowed quiet-job (paths - existing training fixture):
 task_root="$HOME/gothic-ai/melee-0"
 reference="$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4"
 PYTHONPATH="$task_root/source/body-service/src:$task_root/source/scripts" \
-DISPLAY= WAYLAND_DISPLAY= GOTHIC_AI=0 OPENGOTHIC_TEXTURES= \
+DISPLAY= WAYLAND_DISPLAY= GOTHIC_AI=0 JIVAT_TEXTURES= \
 VK_DRIVER_FILES=/nonexistent/no-vulkan.json VK_ICD_FILENAMES=/nonexistent/no-vulkan.json \
 "$HOME/gothic-ai/body/.venv/bin/python" "$task_root/source/scripts/body_sim_bench.py" \
-  --runner "$task_root/build/opengothic/gothic-body-runner" \
+  --runner "$task_root/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/body-baseline/assets" \
   --save "$reference/run/save_slot_1.sav" --reference "$reference" \
   --scenario "$task_root/source/scripts/bench/body-arena.bench" \

@@ -17,7 +17,7 @@ Then PR, which added the most strings. Read the code in `{HEAD}`.
 **Slice {SLICE}:** {PATHS}
 
 **Don't look** the visual part is the work of another artist:
-- `OpenGothic/shader`, `OpenGothic/common/graphics`, `OpenGothic/common/ui`;
+- `Jivat/shader`, `Jivat/common/graphics`, `Jivat/common/ui`;
 - `scripts/content`, `scripts/meshes`, `scripts/hd`;
 - `shorts/`, `site/`, `launcher/app`;
 - in the rest of the code, everything that serves the view: render, materials, textures, animations, cameras and shooting to evaluate the view, layout.

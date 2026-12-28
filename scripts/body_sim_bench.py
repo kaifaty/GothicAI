@@ -25,11 +25,11 @@ from body_arena_env import preserve_melee_journals  # noqa: E402
 
 
 # Training mode of the RL collector: culls, frozen world, isolated arena randomness.
-FROZEN_ENV = {"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1", "OPENGOTHIC_ANIM_SKIP_FAR": "1",
-              "OPENGOTHIC_FREEZE_WORLD": "1", "OPENGOTHIC_BODY_SCRIPT_RNG": "isolated"}
-VISUAL_EXTRAS = ("OPENGOTHIC_FOOTIK", "OPENGOTHIC_LEAN", "OPENGOTHIC_AIM", "OPENGOTHIC_AIMWALK", "OPENGOTHIC_ANIBLEND",
-                 "OPENGOTHIC_BOWDRAW", "OPENGOTHIC_BLINK", "OPENGOTHIC_FLINCH", "OPENGOTHIC_GAZE", "OPENGOTHIC_LIPSYNC",
-                 "OPENGOTHIC_GESTURES")
+FROZEN_ENV = {"JIVAT_FOOTIK_WATCHED_ONLY": "1", "JIVAT_ANIM_SKIP_FAR": "1",
+              "JIVAT_FREEZE_WORLD": "1", "JIVAT_BODY_SCRIPT_RNG": "isolated"}
+VISUAL_EXTRAS = ("JIVAT_FOOTIK", "JIVAT_LEAN", "JIVAT_AIM", "JIVAT_AIMWALK", "JIVAT_ANIBLEND",
+                 "JIVAT_BOWDRAW", "JIVAT_BLINK", "JIVAT_FLINCH", "JIVAT_GAZE", "JIVAT_LIPSYNC",
+                 "JIVAT_GESTURES")
 
 
 def run_policy(args: argparse.Namespace, output: Path) -> dict:
@@ -243,16 +243,16 @@ def run_variant(args: argparse.Namespace, name: str, *, serial: bool, trace: boo
             config.set("GAME", "melee_stagger", stagger)
         with settings.open("w") as stream:
             config.write(stream)
-    os.environ.pop("OPENGOTHIC_BODY_TRACE", None)
+    os.environ.pop("JIVAT_BODY_TRACE", None)
     if trace:
-        os.environ["OPENGOTHIC_BODY_TRACE"] = "1"
+        os.environ["JIVAT_BODY_TRACE"] = "1"
     for key in VISUAL_EXTRAS:
         os.environ.pop(key, None)
     for key in off:
         os.environ[key] = "0"
     for key in FROZEN_ENV:
         os.environ.pop(key, None)
-    os.environ.pop("OPENGOTHIC_MELEE_BENCH", None)
+    os.environ.pop("JIVAT_MELEE_BENCH", None)
     os.environ.update(env or {})
     cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     runner = None if args.policy_only else ObserverRunner(variant)
@@ -368,22 +368,22 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=False)
     table = {"gate": dict(serial=True, trace=True, watch=True), "lean": dict(serial=True, trace=False, watch=False),
              "pool-lean": dict(serial=False, trace=False, watch=False), "pool-gate": dict(serial=False, trace=True, watch=True),
-             "lean-nofootik": dict(serial=True, trace=False, watch=False, off=("OPENGOTHIC_FOOTIK",)),
+             "lean-nofootik": dict(serial=True, trace=False, watch=False, off=("JIVAT_FOOTIK",)),
              "lean-novisual": dict(serial=True, trace=False, watch=False, off=VISUAL_EXTRAS),
              "pool-novisual": dict(serial=False, trace=False, watch=False, off=VISUAL_EXTRAS),
-             "lean-footik-watched": dict(serial=True, trace=False, watch=False, env={"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1"}),
-             "gate-footik-watched": dict(serial=True, trace=True, watch=True, env={"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1"}),
+             "lean-footik-watched": dict(serial=True, trace=False, watch=False, env={"JIVAT_FOOTIK_WATCHED_ONLY": "1"}),
+             "gate-footik-watched": dict(serial=True, trace=True, watch=True, env={"JIVAT_FOOTIK_WATCHED_ONLY": "1"}),
              "lean-cull": dict(serial=True, trace=False, watch=False,
-                               env={"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1", "OPENGOTHIC_ANIM_SKIP_FAR": "1"}),
+                               env={"JIVAT_FOOTIK_WATCHED_ONLY": "1", "JIVAT_ANIM_SKIP_FAR": "1"}),
              "lean-cull-fork": dict(serial=True, trace=False, watch=False, extra=("--fork-reset",),
-                                    env={"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1", "OPENGOTHIC_ANIM_SKIP_FAR": "1"}),
+                                    env={"JIVAT_FOOTIK_WATCHED_ONLY": "1", "JIVAT_ANIM_SKIP_FAR": "1"}),
              "frozen-fork": dict(serial=True, trace=False, watch=False, extra=("--fork-reset",), env=FROZEN_ENV),
              "frozen-prefix": dict(serial=True, trace=False, watch=False, extra=("--fork-reset", "--fork-prefix"),
                                    env=FROZEN_ENV),
              "melee-blade": dict(serial=True, trace=False, watch=True, visibility=False, extra=("--fork-reset", "--fork-prefix"),
-                                 env={**FROZEN_ENV, "OPENGOTHIC_MELEE_BENCH": "blade"}),
+                                 env={**FROZEN_ENV, "JIVAT_MELEE_BENCH": "blade"}),
              "melee-blade-motors": dict(serial=True, trace=False, watch=True, visibility=False, extra=("--fork-reset", "--fork-prefix"),
-                                        env={**FROZEN_ENV, "OPENGOTHIC_MELEE_BENCH": "blade-motors"}),
+                                        env={**FROZEN_ENV, "JIVAT_MELEE_BENCH": "blade-motors"}),
              "shadow-off": dict(serial=True, trace=True, watch=True, visibility=False, extra=("--fork-reset", "--fork-prefix"),
                                 env=FROZEN_ENV, melee_shadow=0, melee_physics_hits=0),
              "shadow-on": dict(serial=True, trace=True, watch=True, visibility=False, extra=("--fork-reset", "--fork-prefix"),

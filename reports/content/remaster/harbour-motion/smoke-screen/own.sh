@@ -9,23 +9,23 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../../../../.." && pwd)"
 LAYERS="${LAYERS:-${TMPDIR:-/tmp}/harbour-motion-own-smoke}"  # output of gen_own.py
 TASK=gothic-ai/remaster-harbour-motion; HOST=ryzen; STAGING=~/.local/share/gothic-ai/content-staging
-BUILD=gothic-ai/remaster-engine/build/opengothic
-BASE_ENV="OPENGOTHIC_BASE_CACHE=\$HOME/$TASK/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/$TASK"
+BUILD=gothic-ai/remaster-engine/build/jivat
+BASE_ENV="JIVAT_BASE_CACHE=\$HOME/$TASK/base-cache JIVAT_BASE_STORE=/mnt/shared/$TASK"
 GQ="env GQ_OWNER=remaster-harbour-motion $ROOT/scripts/gq --host $HOST run --class quick"
 case "$1" in
 prepare)
-  rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ "$ROOT/OpenGothic/" "$HOST:gothic-ai/remaster-engine/source/OpenGothic/"
+  rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ "$ROOT/Jivat/" "$HOST:gothic-ai/remaster-engine/source/Jivat/"
   rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:gothic-ai/remaster-engine/source/scripts/convert/"
   rsync -a "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
     "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$HOST:$TASK/scripts/"
   job='set -e; t=$HOME/gothic-ai/remaster-engine
     export VULKAN_SDK=$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0 PATH=$HOME/.local/bin:$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0/bin:$PATH
-    cmake -S $t/source/OpenGothic -B $t/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    cmake -S $t/source/Jivat -B $t/build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       -DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include -DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib >$t/build/configure.log 2>&1 || { tail -40 $t/build/configure.log; exit 1; }
     cmake --build $t/build --target Gothic2Notr content-convert --parallel 2 >$t/build/build.log 2>&1 || { tail -60 $t/build/build.log; exit 1; }
     tail -2 $t/build/build.log
     mkdir -p $HOME/'"$TASK"'/base-cache /mnt/shared/'"$TASK"'
-    base=$(env '"$BASE_ENV"' $t/build/opengothic/content-convert resolve-base $HOME/gothic-ai/game 2>$HOME/'"$TASK"'/base-import.log)
+    base=$(env '"$BASE_ENV"' $t/build/jivat/content-convert resolve-base $HOME/gothic-ai/game 2>$HOME/'"$TASK"'/base-import.log)
     tail -3 $HOME/'"$TASK"'/base-import.log; echo "base: $base"; basename "$base" >$HOME/'"$TASK"'/base-fp.txt'
   $GQ --threads 4 --mem 6G --max 90m --wait-max 10800 --name 'remaster engine + base (harbour-motion r5)' -- bash -c "$job"
   echo "rc=$?";;
@@ -34,9 +34,9 @@ capture)
   IFS=, read -ra BENCHES <<<"$benches"
   rsync -a "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
     "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "${BENCHES[@]}" "$HOST:$TASK/scripts/"
-  cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV OPENGOTHIC_BASE_FINGERPRINT=\$fp OPENGOTHIC_VIDEOS_FINGERPRINT="
+  cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV JIVAT_BASE_FINGERPRINT=\$fp JIVAT_VIDEOS_FINGERPRINT="
   cmd+=" QUALITY_PILOT_TIMEOUT=600 QUALITY_PILOT_TASK=$TASK; rc=0; mkdir -p $TASK/out/$round"
-  cmd+="; b=\$OPENGOTHIC_BASE_CACHE/\$fp"
+  cmd+="; b=\$JIVAT_BASE_CACHE/\$fp"
   for v in "$@"; do
     if [[ $v == own-* ]]; then
       rsync -a --delete "$STAGING/harbour-motion-2/" "$HOST:$TASK/content/harbour-motion-2/"

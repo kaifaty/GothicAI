@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sheets of the short occlusion over the GI probes (../README.md) from two runs of contact-ambient.bench, without it
-(OPENGOTHIC_GI_CONTACT_AO=0) and with it: every view as a crop of its two shots and what the occlusion took away
+(JIVAT_GI_CONTACT_AO=0) and with it: every view as a crop of its two shots and what the occlusion took away
 (the difference, brightened).
 
     uv run --no-project --with numpy --with pillow python contact_ambient_sheets.py <without> <with> <out dir> [view ...]

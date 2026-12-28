@@ -3,9 +3,9 @@
 # (1530 ms: half a cycle of the loop less) - from the side, from behind in three quarters and the legs close; then a
 # run started again 0.4 s after the key is let go (a stop gives way once the root rests), a tap of the key, and two
 # stops of a walk. Run it once per content root with the same build and judge the takes side by side;
-# OPENGOTHIC_STOPFOOT=0 plays the left stop from any phase and to its end, OPENGOTHIC_STOPFOOT_LOG=1 names the
+# JIVAT_STOPFOOT=0 plays the left stop from any phase and to its end, JIVAT_STOPFOOT_LOG=1 names the
 # right stops taken in game.log. `anim pop` at the switches tells how the clips meet. A new game, noon, no armour.
-#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root> \
+#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root> \
 #     scripts/bench.sh scripts/bench/hero-run-startstop.bench <abs out>
 seed 73013
 cheat god

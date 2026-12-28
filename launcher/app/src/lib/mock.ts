@@ -120,8 +120,8 @@ async function runUpdate(u: Update) {
   const lines = [
     "gq: waiting for admission (Gothic AI install/update, quick, 12 threads)",
     "+ git -C /home/kaifaty/gothic-ai/play reset --hard 685c693e0b1d",
-    "+ cmake --build /home/kaifaty/gothic-ai/play/OpenGothic/build --target Gothic2Notr --parallel 12",
-    "[412/1240] Building CXX object opengothic/CMakeFiles/Gothic2Notr.dir/game/world/objects/npc.cpp.o",
+    "+ cmake --build /home/kaifaty/gothic-ai/play/Jivat/build --target Gothic2Notr --parallel 12",
+    "[412/1240] Building CXX object jivat/CMakeFiles/Gothic2Notr.dir/game/world/objects/npc.cpp.o",
     "+ /home/kaifaty/.local/bin/uv sync --locked --project /home/kaifaty/gothic-ai/play/server",
     "+ /home/kaifaty/gothic-ai/play/scripts/build-launcher.sh --no-install",
   ];

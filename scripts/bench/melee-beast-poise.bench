@@ -1,5 +1,5 @@
 # Functional beast-poise smoke; run the same scenario with MELEE_BEAST_POISE=1 and 0.
-# BENCH_HOST=local WORLD=NEWWORLD.ZEN MELEE_POSTURE=1 MELEE_STAGGER=1 OPENGOTHIC_BODY_TRACE=1
+# BENCH_HOST=local WORLD=NEWWORLD.ZEN MELEE_POSTURE=1 MELEE_STAGGER=1 JIVAT_BODY_TRACE=1
 # Scale filling uses the ordinary melee damage path (`strike`); the bonus swing and snapper bite are native hits.
 seed 73013
 set time 12 0

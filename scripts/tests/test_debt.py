@@ -330,7 +330,7 @@ def repository(tmp_path, monkeypatch):
         "docs/map.md": "я" * 120,
         "docs/list.md": "я" * 60,
         "reports/ignored.md": "## Как работает сейчас\n" + "я" * 500,
-        "OpenGothic/lib/vendor.py": "pass\n" * 100,
+        "Jivat/lib/vendor.py": "pass\n" * 100,
         "scripts/lonely.py": "pass\n",
         "scripts/used.sh": "exit 0\n",
         "README.md": "used.sh\n",
@@ -447,7 +447,7 @@ def test_workflow_serializes_each_ref_without_cancelling_running_jobs():
 def ratchet_repository(repository, config, monkeypatch):
     config["hotspot"].update(open_lines=15, close_lines=10, open_score=20, close_score=10)
     config["doc-now"].update(open_score=150, close_score=100)
-    target = repository / "OpenGothic/common/testbench.cpp"
+    target = repository / "Jivat/common/testbench.cpp"
     target.parent.mkdir(parents=True)
     (repository / "src/hot.py").rename(target)
     commit(repository, "Move hot fixture", "2026-03-02T12:00:00+00:00")
@@ -467,7 +467,7 @@ def ratchet_repository(repository, config, monkeypatch):
 def test_check_hotspot_annotation_exit_and_summary(ratchet_repository, config, monkeypatch, capsys,
                                                  today, level, exit_code):
     repository = ratchet_repository
-    path = "OpenGothic/common/testbench.cpp"
+    path = "Jivat/common/testbench.cpp"
     (repository / path).write_text("pass\n" * 22)
     # HEAD is outside the baseline's activity window; baseline findings must still apply.
     commit(repository, "Grow hot file", "2026-05-01T12:00:00+00:00")
@@ -487,7 +487,7 @@ def test_check_hotspot_annotation_exit_and_summary(ratchet_repository, config, m
             "Проверка не пройдена: горячие файлы и большие разделы «Как работает сейчас» не должны расти.")
     assert summary.read_text() == (
         "Earlier step.\n### Храповик техдолга\n\n| Файл | Мера | Было | Стало | Рост |\n"
-        "|---|---|---|---|---|\n| OpenGothic/common/testbench.cpp | строк | 20 | 22 | +2 |\n\n"
+        "|---|---|---|---|---|\n| Jivat/common/testbench.cpp | строк | 20 | 22 | +2 |\n\n"
         + mode + "\n")
 
 
@@ -495,7 +495,7 @@ def test_check_hotspot_annotation_exit_and_summary(ratchet_repository, config, m
 def test_check_ignores_non_growth_and_files_not_open_on_base(ratchet_repository, config, monkeypatch,
                                                           capsys, change):
     repository = ratchet_repository
-    hot = repository / "OpenGothic/common/testbench.cpp"
+    hot = repository / "Jivat/common/testbench.cpp"
     if change == "delete":
         hot.unlink()
     else:
@@ -522,7 +522,7 @@ def test_check_ignores_non_growth_and_files_not_open_on_base(ratchet_repository,
 def test_check_excludes_growth_on_base_after_branching(ratchet_repository, config, capsys, merge):
     repository = ratchet_repository
     git(repository, "switch", "-q", "main")
-    (repository / "OpenGothic/common/testbench.cpp").write_text("pass\n" * 25)
+    (repository / "Jivat/common/testbench.cpp").write_text("pass\n" * 25)
     commit(repository, "Growth on main", "2026-03-03T12:00:00+00:00")
     git(repository, "switch", "-q", "branch")
     (repository / "README.md").write_text("Branch change.\n")
@@ -569,15 +569,15 @@ def test_check_document_section_growth(ratchet_repository, config, monkeypatch, 
 
 def test_check_escapes_workflow_command_properties(ratchet_repository, config, capsys):
     repository = ratchet_repository
-    target = repository / "OpenGothic/common/test,bench:100%.cpp"
-    (repository / "OpenGothic/common/testbench.cpp").rename(target)
+    target = repository / "Jivat/common/test,bench:100%.cpp"
+    (repository / "Jivat/common/testbench.cpp").rename(target)
     commit(repository, "Rename hot file", "2026-03-03T12:00:00+00:00")
     base = git(repository, "rev-parse", "HEAD")
     target.write_text(target.read_text() + "pass\n")
     commit(repository, "Grow renamed file", "2026-05-01T12:00:00+00:00")
     assert debt.check(repository, config, base, today=date(2026, 11, 18)) == 0
     assert capsys.readouterr().out.startswith(
-        "::warning file=OpenGothic/common/test%2Cbench%3A100%25.cpp,")
+        "::warning file=Jivat/common/test%2Cbench%3A100%25.cpp,")
     assert debt.workflow_escape("%\r\n:,", property_value=True) == "%25%0D%0A%3A%2C"
     assert debt.workflow_escape("%\r\n:,") == "%25%0D%0A:,"
 
@@ -616,7 +616,7 @@ OLD_DEBT = (
     "parser.parse_args()\n"
 )
 RATCHET_CONFIG = """\
-exclude = ["OpenGothic/lib", "reports", "research_notes"]
+exclude = ["Jivat/lib", "reports", "research_notes"]
 
 [ratchet]
 enforce_from = 2099-01-01
@@ -648,7 +648,7 @@ def run_ratchet_step(repository, base):
 
 @pytest.mark.parametrize("base_tool", ["ratchet", "before-ratchet", "missing"])
 def test_ratchet_step_measures_old_branch_with_base_tool(repository, base_tool):
-    hot = repository / "OpenGothic/common/testbench.cpp"
+    hot = repository / "Jivat/common/testbench.cpp"
     hot.parent.mkdir(parents=True)
     (repository / "src/hot.py").rename(hot)
     (repository / "scripts/debt.py").write_text(OLD_DEBT)
@@ -672,7 +672,7 @@ def test_ratchet_step_measures_old_branch_with_base_tool(repository, base_tool):
     assert "invalid choice" not in result.stderr
     if base_tool == "ratchet":
         assert result.stdout == (
-            "::warning file=OpenGothic/common/testbench.cpp,title=Техдолг%3A горячий файл растёт::"
+            "::warning file=Jivat/common/testbench.cpp,title=Техдолг%3A горячий файл растёт::"
             "Строк в горячем файле: 20 → 22 (+2). Новый код — в новые файлы; рост, уже влитый в main, "
             "не считается. Пока это предупреждение; с 2099-01-01 такой рост не пройдёт проверку.\n")
     else:
@@ -704,7 +704,7 @@ def test_ingest_config_has_audit_kinds_visual_exclusions_and_limit(config):
         "untested-logic", "fragile-test", "doc-drift",
     }
     assert set(config["codex"]["exclude"]) == {
-        "OpenGothic/shader", "OpenGothic/common/graphics", "OpenGothic/common/ui",
+        "Jivat/shader", "Jivat/common/graphics", "Jivat/common/ui",
         "scripts/content", "scripts/meshes", "scripts/hd", "site", "launcher/app",
     }
     assert config["codex"]["max_new"] == 3
@@ -714,7 +714,7 @@ def test_ingest_config_has_audit_kinds_visual_exclusions_and_limit(config):
     {"kind": "style"}, {"severity": "low"}, {"size": "XL"}, {"match": "#abc"},
     {"evidence": []}, {"evidence": [{"path": "src/hot.py", "start": 1, "end": 1,
                                    "note": "Repeated."}] * 5},
-    {"path": "OpenGothic/common/graphics/render.cpp"},
+    {"path": "Jivat/common/graphics/render.cpp"},
     {"evidence": [{"path": "scripts/content/mesh.py", "start": 1, "end": 1, "note": "Excluded."}]},
     {"evidence": [{"path": "src/missing.py", "start": 1, "end": 1, "note": "Missing."}]},
     {"evidence": [{"path": "src/hot.py", "start": 0, "end": 1, "note": "Invalid."}]},

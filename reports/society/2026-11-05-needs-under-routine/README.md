@@ -61,7 +61,7 @@ Open questions to the user, the report does not solve them:
 ```sh
 gothic-body-runner -g "$GOTHIC_DIR" -g2 --world NEWWORLD.ZEN --society-export "$PWD/world.json"
 python3 scripts/society_needs_report.py --world world.json --config data/society/config.json \
-  --tool OpenGothic/build/opengothic/gothic-society-day --out reports/society/2026-11-05-needs-under-routine
+  --tool Jivat/build/jivat/gothic-society-day --out reports/society/2026-11-05-needs-under-routine
 ```
 
 The script itself runs `gothic-society-day --config` for a day and on 7 days. Numbers "was -" the same command on setting up before the decisions of the presenter (committee `e6ab3e30`). Analysis by the state of sizing and the longest breaks between classes were considered one-time according to the 7 magazine of the day, they are not included in the script.

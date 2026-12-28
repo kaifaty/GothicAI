@@ -63,7 +63,7 @@ Pitfalls:
 
 ### Our engine's capabilities
 
-Aye (ways from `OpenGothic/`):
+Aye (ways from `Jivat/`):
 
 -  `"emissive"` 0–1 in `materials.json` (`common/resources_textures.cpp:220`), only in materials with a map ORM (`common/graphics/material.cpp:93`). Mask alpha ORM.
 -  G buffer: `shader/materials/main.frag:615` - the proportion of the glow goes to alpha ORM, the albedo darkens on this share, the share "breathes" spots (`emberBreath`).
@@ -189,9 +189,9 @@ Shader code and window textures - work Claude ([rules](../../../AGENTS.md)).
 
 **Previous state.** With GI tests, the heat of its meddlings did not glow. In the working content (`working-18`), the glow is given to one material - the head of the wall torch `OWN_WALL_TORCH_FIRE` (heat in the folds of the winding); the stains in the work set do not have it. Therefore, the check was on the torch "at the Red Lantern".
 
-**Change.** The glow counts one function of `emissiveMeshGlow` in `OpenGothic/shader/common.glsl`. It is caused by both shaders of ambient light: `lighting/ambient_light.frag` (formula former) and `lighting/rt/probe_ambient.frag` (additives have not been previously available).
+**Change.** The glow counts one function of `emissiveMeshGlow` in `Jivat/shader/common.glsl`. It is caused by both shaders of ambient light: `lighting/ambient_light.frag` (formula former) and `lighting/rt/probe_ambient.frag` (additives have not been previously available).
 
-**Verification.** Ryzen, RTX 3080, Vulkan,  1280×720 window, midnight, four types of torch head, particles hidden, lamp flicker frozen (`OPENGOTHIC_LIGHT_FREEZE=1`). Stand - [`emissive-probes.bench`](emissive-probes.bench), comparison — [`emissive_probes_compare.py`](emissive_probes_compare.py). One run per variant.
+**Verification.** Ryzen, RTX 3080, Vulkan,  1280×720 window, midnight, four types of torch head, particles hidden, lamp flicker frozen (`JIVAT_LIGHT_FREEZE=1`). Stand - [`emissive-probes.bench`](emissive-probes.bench), comparison — [`emissive_probes_compare.py`](emissive_probes_compare.py). One run per variant.
 
 | Type | With the sample: pixels of heat | Adding red, levels from 255 | The pixels of the frame have changed | No rays: the pixels have changed |
 |---|---:|---:|---:|---:|
@@ -220,7 +220,7 @@ Status: code and staff — 2026-11-15. The user left the glow with a base layer 
 
 **Work completed.**
 
-- **Field `window`**  `materials.json` records next to `emissive`: `{"lit": 0.6, "until": 23.5}` is the fraction of windows that light up at all and the hour by which half goes out. Record numbers and one-window evening — `OpenGothic/common/graphics/windowglow.h`.
+- **Field `window`**  `materials.json` records next to `emissive`: `{"lit": 0.6, "until": 23.5}` is the fraction of windows that light up at all and the hour by which half goes out. Record numbers and one-window evening — `Jivat/common/graphics/windowglow.h`.
 - **One window, one repetition of texture.** Three of its numbers (whether lit, when, when extinguished) are taken from the repeat number and smooth noise from the wall site, so that two walls with the same repeats do not burn the same way. The middle of the repetition in the world is considered derivative; its error is near (estimated to ~10 cm in a meter from the wall; unmeasured) shifts numbers by hundredths and does not divide the window.
 - **Schedule.** The first candles are in 21:15 (the sun sets in 21:33), the last one is an hour later; go out within an hour of `until`; rise and Extinction – 12 minutes; no one survives until dawn (04:45) except for `until` records 28,75. Candle sways slightly: up to 18 % brightness, each window at its own time.
 - **The window light.** Warm candlelight (1,0; 0,45; 0,10) instead of a heat scale, the albedo doesn't darken. In G buffer, a 7 bit of clues next to the fraction of glow in alpha ORM; add both shaders of ambient light (`emissiveMeshGlow`).
@@ -287,7 +287,7 @@ Status: code and staff — 2026-11-15; view received by the user on the same day
 
 ### Work completed
 
-- **Recording at home** —  `worlds/<МИР>/houses.d/*.json` content files (at first it was one of the files `houses.json`; folder appeared when included in the working content, so that each part of the set brings its own houses:)key, box center, (size, turn around the vertical and the) hour of quitting `until`. Without `until`, the house lies between 23:00 and 00:30 on its own key. Numbers and rules — `OpenGothic/common/graphics/houselights.h`.
+- **Recording at home** —  `worlds/<МИР>/houses.d/*.json` content files (at first it was one of the files `houses.json`; folder appeared when included in the working content, so that each part of the set brings its own houses:)key, box center, (size, turn around the vertical and the) hour of quitting `until`. Without `until`, the house lies between 23:00 and 00:30 on its own key. Numbers and rules — `Jivat/common/graphics/houselights.h`.
 - **Lamps.** The lamp of the world, which stands deeper than 20 cm inside the box, belongs to the house (`common/graphics/houselamps.*`). Lamps closer 80 cm to each other - one lamp. The lamps of the house go out one after another for nine game minutes before the break, the last one is exactly in the distance; in the morning, they return 05:30 and 06:30. Day and night the lamps burn as before.
 - **Flames.** A picture of a flame next to a lamp disappears with it and returns in the morning.
 - **Fireplace** he had fire and lamps burning all night long, and he had a fire, but not a fire.
@@ -363,7 +363,7 @@ RTX 3080, 2560×1440,  `house-night` seat frame test bench (`scripts/bench/perf-
 The glow is considered in the passage of the G buffer. On the view where windows occupy the most frame, it is more expensive on 0,005–0,01 ms; the difference between the sets is less than the spread between runs of one set. The time of the entire graphics card with windows is not higher (7,9–8,1 vs. 8,5–8,7 ms on the facade), the frame rests on the processor - 8,6–9,4 ms in both sets. The limiter in 0,3 ms is sustained.
 
 ```bash
-BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_ENV='OPENGOTHIC_CONTENT=<набор на Ryzen> OPENGOTHIC_GPU_PASSES=1' scripts/perf.sh house-night
+BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_ENV='JIVAT_CONTENT=<набор на Ryzen> JIVAT_GPU_PASSES=1' scripts/perf.sh house-night
 ```
 
 ##  3 step: Measurement of contact shadows
@@ -372,11 +372,11 @@ BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_ENV='OPENGOTHIC_CONTENT=<набор 
 
 ### How it's taken
 
-RTX 3080, 2560×1440,  `working-20` working content, lights frozen (`OPENGOTHIC_LIGHT_FREEZE=1`). Scenario: [`tools/contact-shadow.bench`](tools/contact-shadow.bench), 26 frames, three runs of the same types:
+RTX 3080, 2560×1440,  `working-20` working content, lights frozen (`JIVAT_LIGHT_FREEZE=1`). Scenario: [`tools/contact-shadow.bench`](tools/contact-shadow.bench), 26 frames, three runs of the same types:
 
 - **play** — how to draw by default: maps of shadows, rays, GI samples;
-- **standard** — `OPENGOTHIC_VSM=0`: the lamps and the sun take a shadow with a precise ray on the scene of the rays;
-- **without GI** — `OPENGOTHIC_GI=0`: ambient light gets SSAO instead of samples.
+- **standard** — `JIVAT_VSM=0`: the lamps and the sun take a shadow with a precise ray on the scene of the rays;
+- **without GI** — `JIVAT_GI=0`: ambient light gets SSAO instead of samples.
 
 Sheets up [`tools/contact_sheets.py`](tools/contact_sheets.py). Before that, there was an exploration passage on 38 frames; it removed the extra views and added legs at the lantern, feet at the torch and the hero in the grass.
 
@@ -444,11 +444,11 @@ Short beam from illuminated point to lamp on depth buffer – `shader/lighting/l
 - **Hair without a beam:** hair cards take light by the shell, not the surface.
 - **The lamp valves are stopping the beam**  30 cm to the lamp, as well as the shadow map.
 
-Switch: `[INTERNAL] lampContact=0`, `OPENGOTHIC_LAMP_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.  `vsm study 32` test bench team shows frame without beam.
+Switch: `[INTERNAL] lampContact=0`, `JIVAT_LAMP_CONTACT=0|1` stronger.  Metal is off by default: the price of Mac is not measured.  `vsm study 32` test bench team shows frame without beam.
 
 ### What do you see
 
-RTX 3080, 2560×1440, [`tools/lamp-contact.bench`](tools/lamp-contact.bench) two rounds, without a beam (`OPENGOTHIC_VSM_STUDY=32`) and with it. Runs are repeated moment by moment: no kind becomes brighter with the beam (up to 0,02 % of the pixels of the cutout), darker — 0,1–2,7 %.
+RTX 3080, 2560×1440, [`tools/lamp-contact.bench`](tools/lamp-contact.bench) two rounds, without a beam (`JIVAT_VSM_STUDY=32`) and with it. Runs are repeated moment by moment: no kind becomes brighter with the beam (up to 0,02 % of the pixels of the cutout), darker — 0,1–2,7 %.
 
 | Type | What's the beam |
 |---|---|

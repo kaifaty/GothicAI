@@ -14,7 +14,7 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
   1. **0 severance:** in `maxDisplacement = 10 см`, no offset triangle is cut off by frustum / Hi-Z / 2-pass `prevHiZ` / VSM at the edges of the screen, corners and at the boundaries of the occluders.
   2. **0 cleft:** at 90° corners of walls, UV seams, material joints, cluster joints, mixed LOD slices and 64-meter joints of `.wcb` chunks matching vertices receive bitwise identical smooth positional displacement normal.
   3. **0 ("flicker"):** symmetrical function of rib division factor `tessEdge(vA, vB)` (depends only on edge and camera ends) + step height mip 3.2.
-  4. **Backward compatibility:** existing `.clod` v3 and `.wcb` v7 on disk continue to read without the need for overcooking;  `OPENGOTHIC_DISPLACEMENT` / `[INTERNAL] displacement` flag isolates the route.
+  4. **Backward compatibility:** existing `.clod` v3 and `.wcb` v7 on disk continue to read without the need for overcooking;  `JIVAT_DISPLACEMENT` / `[INTERNAL] displacement` flag isolates the route.
 
 ---
 
@@ -23,7 +23,7 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
 ### Reference solutions and standard traps
 
 1. **UE 5.3–5.4 Nanite Tessellation (Karis et al., SIGGRAPH 2023–2024) and D3D12 Displacement Micro-Maps (DMM):**
-   - Classic hardware tessellation (`HS/DS` / `tesc/tese`) is not used: incompatible with Mesh Shaders and SW rasterizer, dramatically loses utilization on microtriangles `< 4 пкс`.  OpenGothic `main.tesc`/`main.tese` left under the water waves of Gerstner.
+   - Classic hardware tessellation (`HS/DS` / `tesc/tese`) is not used: incompatible with Mesh Shaders and SW rasterizer, dramatically loses utilization on microtriangles `< 4 пкс`.  Jivat `main.tesc`/`main.tese` left under the water waves of Gerstner.
    - **Waterproof crushing (Tessellation Table):** for each edge `(A, B)` is considered an integer factor `1..8` as a symmetric function only from `(posA, posB, camPos, projScale)` with a binding order `(min(A,B), max(A,B))`, so that both adjacent triangles receive the same bitwise number of segments and bitwise identical barycentric nodes.
    - **Trap No1 - the gap of angles and UV-sew:** normal shading displacement (`v.normal`) on 90° corner of the wall divides two matching vertices in perpendicular directions (slit `sqrt(2) * maxDisp`,i.e. `14,1 см` with `maxDisp = 10 см`). The solution is a single smooth positional normal (angle-weighted average, Thürmer & Wüthrich 1998), invariant to diagonal triangulation of flat faces.
    - **Trap No2 - drift normal on mixed LOD-Slice:** if we count the smooth normals separately for each level of DAG, then the blocked vertex on the boundary between the L0 cluster and the L1 cluster will receive slightly different normals. The solution is the canonical table on the quantum lattice L0 (`QuantPosKey` on the same `positionStep` as `ClusterPages`), and for new inner vertices `level > 0` - accumulation by their level;  `.wcb` – a global passageway through the cross-linked world `worldchunkcook.cpp`.
@@ -33,7 +33,7 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
 
 ### Audit of the current state of the code (after the Phase 2.3, PR #2108)
 
-- **Compressed page format (`OpenGothic/common/graphics/mesh/clusterpages.{h,cpp}`, `cluster_page_decode.glsl`):**
+- **Compressed page format (`Jivat/common/graphics/mesh/clusterpages.{h,cpp}`, `cluster_page_decode.glsl`):**
   - `InPageCluster` it occupies exactly `64` byte (1 cache line);  `colorBitsAndStride` field has 4 bit `clusterFlags` (`bits 28..31`), of which only the bit is occupied 0 (`ClusterFlagGreyRgb = 1u`).
   - A 1 (`ClusterFlagSmoothNormal = 2u`) bit is ideal for optional 16-bit octahedral smooth normal (`oct8x2`) storage in the tail of each vertex’s bit record (`vertexBitStride += 16`):
     - **0 overhead** on smooth clusters (where `octSmooth == octShading` is at all vertices).
@@ -52,16 +52,16 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
 
 1. **Step 3.1 (completed, PR #2111):** `Displacement::Params` (`common/graphics/displacement.h`), parsing and strict validation of `"displacement"` block in `materials.json` (`orm.a`, `orm.r`, separate `height` card,) `BucketGpu` (`176` B) + `BK2_DISPLACEMENT*`, smooth positional displacement normals (`ClusterFlagSmoothNormal = 2u`) in `ClusterPages` / `.clod` / `.wcb` (including through normals via 64 m chunk boundaries in `worldchunkcook.cpp`), offline and runtime extension of bounds to `maxDisplacement` in all culling + CPU/GPU contracts (0 breaks at corners/seams, 0 false cuts at `maxDisplacement = 10 см` at edges, corners of the screen and beyond Hi-Z).
 2. **Step 3.2 (completed, PR #2112):** Table watertight microtesselation (`1..8`), symmetrical `dispTessEdge(vA, vB)`, distance-driven height sample mip recording of microtriangles in VisBuffer (SW + HW Mesh/Vertex Shader) and analytical recovery of biased geometry and derivatives in `vis_resolve.frag`; CPU 512/512, Metal GPU and RTX 3080 1440p verification passed (c  whole-cluster `N=1` fast-path and zero-overflow fallback in step 3.3).
-3. **Step 3.3 (completed – 3 phase completed):** Consistent `displacement (0..8 м) -> POM (8..16 м) -> normal map (16..20 м)` joint, the cache of the static VSM pages of the sun (`OPENGOTHIC_VSM_CACHE=1`, default ON) depth-only rastered the near-display in the dirty VSM (`mip <= 2`), whole-cluster `N=1` fast-path + zero-overflow fallback + 2D mesh dispatch and acceleration of reassembly `link_shaders.cmake`.
+3. **Step 3.3 (completed – 3 phase completed):** Consistent `displacement (0..8 м) -> POM (8..16 м) -> normal map (16..20 м)` joint, the cache of the static VSM pages of the sun (`JIVAT_VSM_CACHE=1`, default ON) depth-only rastered the near-display in the dirty VSM (`mip <= 2`), whole-cluster `N=1` fast-path + zero-overflow fallback + 2D mesh dispatch and acceleration of reassembly `link_shaders.cmake`.
 
 ---
 
 ##  3.1 step – Material metadata, smooth displacement normals and expansion bounds
 
 ### Implementation
-- **Metadata and `materials.json` (`OpenGothic/common/graphics/displacement.h`, `material.{h,cpp}`, `resources.h`, `resources_textures.cpp`, `renderer_settings.cpp`):**
+- **Metadata and `materials.json` (`Jivat/common/graphics/displacement.h`, `material.{h,cpp}`, `resources.h`, `resources_textures.cpp`, `renderer_settings.cpp`):**
   - Added a clean header `Displacement::Params` (`scale_cm`, `center`, `max_subdiv` `1..8`, `fade_start_cm`, `fade_end_cm`, `source`: `OrmAlpha` / `OrmAo` / `HeightMap`) with methods for calculating the conservative radius of `maxAbsCm()`, the `fadeWeight(distCm)` attenuation curve and bit packing `packParams()` / `packFade()`.
-  -  `OPENGOTHIC_DISPLACEMENT` / `[INTERNAL] displacement` switch (in the default 3.1 step `0`).
+  -  `JIVAT_DISPLACEMENT` / `[INTERNAL] displacement` switch (in the default 3.1 step `0`).
   - Strict parsing of `"displacement"` block in `materials.json` (object supported  `scale_cm` and `bool`, reuse of `orm.a`/`orm.r` or a separate number  `"height"` linear card via `TextureKind::Orm` + `fringeTex` slot, rejecting unknown keys, out-of-bands, `fade_end <= fade_start`, conflicts with `emissive > 0` and `fringeTex`).
   - `BucketGpu` (`drawbuckets.{h,cpp}`, `shader/scene.glsl`) expanded from `160` to `176` bytes (`std140`,  16)B alignment: `dispScaleCm`, `dispMaxCm`, `dispParams`, `dispFadePacked` and `BK2_DISPLACEMENT`, `BK2_DISPLACEMENT_AO`, `BK2_DISPLACEMENT_TEX` (compatible with simultaneous `BK_PARALLAX` for step 3.3).
 - **Smooth positional displacement norms and offline expansion bounds (`clusterpages.{h,cpp}`, `cluster_page_decode.glsl`, `worldchunkbinary.{h,cpp}`, `worldchunkcook.cpp`):**
@@ -84,22 +84,22 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
   - Existing regressions `GPU VisBuffer parity (r32u-att+sw32)` (`hw`/`sw64` `maeAll = 2,54e-5`), `GPU BVH cut parity` (`8` angles) — PASS.
 - **Related contracts and static checks:**
   - `gothic-vsm-grid-test` (`9 705` ) `gothic-island-content-test` (`42 588` prov.), `gothic-island-program-test` (`835` prov `27` mixed runtime objects checked), `gothic-wcb-contract` (all baseless sections `Independence`, `Second cook`, `Cluster hierarchy`, `Cross-chunk contacts`, `Rejections`, `Index rejections`), `scripts/engine_layers.py` (`0` of new violations), `scripts/debt.py check --base origin/main` — PASS.
-  - `OpenGothic/tests/material_texture_test.cpp` (including `vsm_pair_cap_test.h` with `BucketGpu == 176 Б`) compiled without errors (`-Wall -Wconversion -Werror`).
+  - `Jivat/tests/material_texture_test.cpp` (including `vsm_pair_cap_test.h` with `BucketGpu == 176 Б`) compiled without errors (`-Wall -Wconversion -Werror`).
 
 ---
 
 ## Step 3.2 – Waterproof microtesselation in SW and HW rasterizers + `vis_resolve.frag`
 
 ### Implementation
-- **Waterproof Tessellation table (`OpenGothic/common/graphics/displacement.h`, `OpenGothic/shader/materials/vis_displacement.glsl`):**
+- **Waterproof Tessellation table (`Jivat/common/graphics/displacement.h`, `Jivat/shader/materials/vis_displacement.glsl`):**
   - Instead of `tesc/tese`, closed O(1) triangulation is used on a triangular the `N = max(e01, e12, e20) ∈ [1..8]` (`≤ 45` vertices, `≤ 64` microtriangles - 1-in -1 lies in the 64 stream group compute SW and `max_vertices=64, max_primitives=64` Mesh Shader) with coordinated CCW snapping perimeter (`up` along `v0→v1`, `up` along `v1→v2`, `down` along the `v0→v2` = `up` along the `v2→v0`).
-  - The canonical ordering of the edge ends of the `dispLessPos(a, b)` rib guarantees the bitwise symmetry of `dispTessEdge(A, B) == dispTessEdge(B, A)` (invariant to camera rotation, target pitch of `OPENGOTHIC_DISPLACEMENT_PX = 1.75` px smooth decline in the far quarter of the `fade_start..fade_end` band) and bit-identical interpolation of intermediate vertices on all adjacent edges, corners, clusters and 64 m chunk seams.
+  - The canonical ordering of the edge ends of the `dispLessPos(a, b)` rib guarantees the bitwise symmetry of `dispTessEdge(A, B) == dispTessEdge(B, A)` (invariant to camera rotation, target pitch of `JIVAT_DISPLACEMENT_PX = 1.75` px smooth decline in the far quarter of the `fade_start..fade_end` band) and bit-identical interpolation of intermediate vertices on all adjacent edges, corners, clusters and 64 m chunk seams.
   - The height sample level (`dispSampleOffsetCm`, trilinear `textureLod`) depends strictly on the world position of the vertex, camera and `uvScale` of the material (not from the lengths of the triangle's edges), excluding cracks on the common vertexes of multi-sized triangles.
 - **Two-stage GPU pipeline (`clusterpagepool.cpp`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp`, `vis_disp_split.comp`, `vis_disp_sw_raster.comp`, `vis_disp_hw_raster.vert`, `visbuffer.{h,cpp}`, `shaders.{h,cpp}`, `renderer.cpp`, `renderer_settings.cpp`):**
-  - Clusters with `BK2_DISPLACEMENT` within `minDist < fadeEndCm` (with active `OPENGOTHIC_DISPLACEMENT=1`) are directed to the display queue `visIndexLists[2*visCap..]` (`visDrawIndirect[14]` / `[20..22]`). Outside `fadeEndCm` and with `OPENGOTHIC_DISPLACEMENT=0`, there are no overheads (pools of patches are allocated lazily only when the display is turned on).
+  - Clusters with `BK2_DISPLACEMENT` within `minDist < fadeEndCm` (with active `JIVAT_DISPLACEMENT=1`) are directed to the display queue `visIndexLists[2*visCap..]` (`visDrawIndirect[14]` / `[20..22]`). Outside `fadeEndCm` and with `JIVAT_DISPLACEMENT=0`, there are no overheads (pools of patches are allocated lazily only when the display is turned on).
   - `vis_disp_split.comp` (1 group per cluster) counts `(e01, e12, e20)` for each base triangle writes 8-byte `uvec2(visClusterIdx, primId | e01 | e12 | e20)` in `visDispPatches[]` (up to 262 144 patches monotone allocator via Pass 1 and Pass 2 2-pass Hi-Z) and distribute patches between SW (`vis_disp_sw_raster{64,32_depth,32_id}.comp`) and HW (`vis_disp_hw_raster.{mesh,vert}` + former `vis_hw_raster*.frag` unchanged).
   - Encoding in 32-bit `visId`: the 31 (`VIS_ID_DISPLACED_BIT = 0x80000000u`) bit distinguishes the offset microtriangle from the usual one bits `7..30` carry-on `patchIdx + 1`bit 6 — `frontFacing`bits `0..5` — `microTriId ∈ [0..63]`.
-- **Analytical resolve (`OpenGothic/shader/materials/vis_resolve.frag`):**
+- **Analytical resolve (`Jivat/shader/materials/vis_resolve.frag`):**
   - On ordinary pixels (`(visId & VIS_ID_DISPLACED_BIT) == 0`), the code does not change (`0` is overworked).
   - On offset pixels (`#if defined(MATERIAL_MAPS)`) restores exactly 3 offset vertices of the microtriangle of the same `dispEvalGridAttr` + `dispSampleOffsetCm`, it is delivered to `visInterpolation` / `visQuadDerivative` (exact screen derivatives of `dpdx`/`dpdy`/`duvdx`/`duvdy`, `gl_FragDepth`, motion vectors, SpecularAA), and for materials without a normal map (`(bFlags & BK_NORMAL) == 0`) calculates the geometric normal of the microtriangle for honest relief illumination.
 
@@ -126,7 +126,7 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
   - An analytical table of `Displacement::handoffWeights(distCm, params)`: `0..fadeStart` (`0..8 м`) — `100 %` geometric display and strictly `0 %` POM (zero double relief); `fadeStart..fadeEnd` (`8..12/16 м`) — cross-faith `1,0`; `0,75·fadeEnd..1,25·fadeEnd` (`12..20 м`) — smooth output of POM in the normal map (`parallaxDisplaceUvRange`).
   -  `vis_resolve.frag` transmits a 1 (`Displacement::enabled()`) bit to `push.swEnabled`; with active display POM and its slit shading `pomHeight = mix(1.0, pomHeight, pomBlend)` smoothly switch off in the near zone and pick up the relief on the `8..20 м`.
 - **Cache of static pages of the VSM sun (`common/graphics/vsmcache.h`, `renderer_vsm.cpp`, `renderer.cpp`, `renderer_settings.cpp`, `sceneglobals.h`, `visualobjects.{h,cpp}`, `drawcommands.{h,cpp}`, `clusterpagepool.{h,cpp}`, `shader/virtual_shadow/vsm_cache_{sync.comp,clear.{vert,frag},copy.{vert,frag}}`):**
-  -  `OPENGOTHIC_VSM_CACHE=0|1` / `[INTERNAL] vsmCache=0|1` switch ( `1`, env higher).
+  -  `JIVAT_VSM_CACHE=0|1` / `[INTERNAL] vsmCache=0|1` switch ( `1`, env higher).
   - `VsmCache::Controller` sniffle `(sunDir, vsmDepthTz, vsmStaticRev, dispEnabled)`; world change (`onWorldChanged`), turning the sun over a threshold, changing static objects or display flag increment the era and clear the cache.
   - The `32×32×16` toroidal table in `vsm_cache_sync.comp` compares the world coordinates of each active sun page (`vsmMipWorldOrigin`) with the `staticPageData` (`8192×8192 Depth16`), it forms sparse `dirtyPageList` (missing only) and indirect cleaning (`vsm_cache_clear`) and copying lists (`vsm_cache_copy` → `pageData`).
   - Two-pass VSM (`VsmPassMode::StaticDirty` / `DynamicOverlay`, `casterMask = 1 / 2`) culling with `pageHiZTest` shutdown  `staticPageData` filling (page cache does not depend on the camera’s time position) automatic translation of shifted `T_OBJ` (`posStamp > 1`) to the dynamic layer, indirect start of `vsmPackDraw1` (`dispatchIndirect(vsmIndirectCmd, 0)`) and early output to `vsm_cull_meshlets.comp` when `pageCount == 0` / `candidateCount == 0`.
@@ -137,7 +137,7 @@ Previous phase: [`reports/engine/2026-12-07-nanite-phase2/README.md`](../2026-12
   - Clusters with all base triangles already smaller than the target step (`max(N) == 1`, or VSM-texel step in `vsm_disp_split.comp`), encoded by a single `DISP_PATCH_WHOLE_CLUSTER = 0xFFFFFFFFu` (`1` WG all `≤ 64` triangles instead of `64` WG, 100 % loading 64 streams, mathematical water resistance on common edges `e = 1`).
   - Conservative frustum + backface culling base triangles (with `±dispMaxCm`), increase of lazy patch buffer to `524 288`, 2D indirect mesh dispatch (`32768 × gy`) and cluster zero-overflow fallback (when overflowing, the cluster degrades to whole-cluster / `VisBuffer-HW`, guaranteeing `0` of missing slabs and `0` of cropped shadows at any geometry density).
   - On GPU with Mesh Shaders (Vulkan) offset patches go into  `vis_disp_hw_raster.mesh` hardware (saving `swPx > 48` for GPU HW-vs-SW tests).
-- **Assembly infrastructure (`OpenGothic/shader/link_shaders.cmake`, `OpenGothic/shader/CMakeLists.txt`):**
+- **Assembly infrastructure (`Jivat/shader/link_shaders.cmake`, `Jivat/shader/CMakeLists.txt`):**
   - `GothicShader::get()` transferred inline-chains `~1200` `if`-branch `shader.h` on sorted-table `kShaderTable[]` + `std::lower_bound` in `shader.cpp` (removed >5-minute freeze of the optimizer MSVC 14.50; incremental build on Windows takes ~10 s).
 
 ### Measurements and checks
@@ -182,10 +182,10 @@ Artifacts of the run are stored locally outside git: `.bench-out/phase3-3/` (`p3
 ![Transition comparison 8–22 left Disp=0, centre Disp=1right ×8 diff](disp-handoff-22m.jpg)
 
 ### Conclusions and Limitations (as recorded in the Phase 4)
-1. **VSM Static Sun Page Cache (`OPENGOTHIC_VSM_CACHE=1`, by default):**
+1. **VSM Static Sun Page Cache (`JIVAT_VSM_CACHE=1`, by default):**
    - In `view-1-closeup`, the total VSM fell **`1,311 → 0,564 мс` (`−57,0 %`, budget `≤ 0,80 мс`)**, with the display turned on - **`0,558 мс`** (`0,00 мс` surcharges for shifted shadows in a stationary sun).
    - In `view-2-flythrough` and `view-3-dense-city`, total VSM decreased in **`2,64–2,65×`** (`4,088 → 1,549 мс`, `4,725 → 1,780 мс`), accelerating the full frame on **`−2,68 / −2,90 мс` (`+23,9 % / +27,1 %` staff)** at bit parity `MAE = 0,03–0,33 / 255`.
    - The remaining `~1,5–1,7 мс` in `view-2`/`view-3` ( `VSM-static-dirty = 0,049 мс`) — this is a dynamic overlay (`VSM-dynamic-overlay = 0,52–0,61 мс` + `VSM-rendering = 0,67–0,89 мс`: dozens of Khorinis torches/bonfires `pageOmniCount`, ~1 000 dynamic NPC and copying `vsmCacheCopy`), rather than static sun.
 2. ** `*` restriction on display surcharge on ultra-dense grids (`highpoly-84m`):**
-   - Outside `fade_end_cm` (`view-2`/`view-3`) overhead display costs are **`0,010 мс`**; at `OPENGOTHIC_DISPLACEMENT=0` (default value) — **`0,000 мс` and `0 Б`**.
-   - Extreme `highpoly-84m` stress set in `view-1-closeup` (`4 м`) within `16 м` is found to be `~350 000–450 000` already superdense base triangles (`125 000` triug. on 1 tile `OWN_HP_PLAZA`/`OWN_HP_WALL`), and with the scheme "1 patch = 1 Mesh Shader workgroup (64 stream)" at `max_subdiv = 4` (`15` versh / `16` microtriug., 25 % of group filling) surcharge was `2,67 мс` (`VisBuffer-Disp-HW`) + `0,21 мс` (`Resolve`). On conventional remaster geometry (`10–30 см`/triug., `12–20×` has fewer base patches in `16 м`) this corresponds to the `~0,18–0,30 мс ≤ 0,45 мс`. Packing multiple patches (`4×` at `N ≤ 4`) into one 64 streaming group `vis_disp_hw_raster.mesh` remains a target optimization before converting `OPENGOTHIC_DISPLACEMENT` to default ON.
+   - Outside `fade_end_cm` (`view-2`/`view-3`) overhead display costs are **`0,010 мс`**; at `JIVAT_DISPLACEMENT=0` (default value) — **`0,000 мс` and `0 Б`**.
+   - Extreme `highpoly-84m` stress set in `view-1-closeup` (`4 м`) within `16 м` is found to be `~350 000–450 000` already superdense base triangles (`125 000` triug. on 1 tile `OWN_HP_PLAZA`/`OWN_HP_WALL`), and with the scheme "1 patch = 1 Mesh Shader workgroup (64 stream)" at `max_subdiv = 4` (`15` versh / `16` microtriug., 25 % of group filling) surcharge was `2,67 мс` (`VisBuffer-Disp-HW`) + `0,21 мс` (`Resolve`). On conventional remaster geometry (`10–30 см`/triug., `12–20×` has fewer base patches in `16 м`) this corresponds to the `~0,18–0,30 мс ≤ 0,45 мс`. Packing multiple patches (`4×` at `N ≤ 4`) into one 64 streaming group `vis_disp_hw_raster.mesh` remains a target optimization before converting `JIVAT_DISPLACEMENT` to default ON.

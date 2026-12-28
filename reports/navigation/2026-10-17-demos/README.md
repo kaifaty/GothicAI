@@ -8,11 +8,11 @@ Main set **173 692 solutions, 2,951 GB** saved. **20/20 repetition** coincided a
 
 ## Executive
 
-[NavKeyTeacher](../../../OpenGothic/common/navkeyteacher.cpp) — function from current posture, speed, body condition and path with transitions to goal. The path is the only state of management that is preserved; no corner passed index, recovery phase and action timer. Current segment and position relative to link are restored geometrically. A new path can be built from an arbitrary posture, including the state of the student.
+[NavKeyTeacher](../../../Jivat/common/navkeyteacher.cpp) — function from current posture, speed, body condition and path with transitions to goal. The path is the only state of management that is preserved; no corner passed index, recovery phase and action timer. Current segment and position relative to link are restored geometrically. A new path can be built from an arbitrary posture, including the state of the student.
 
 The teacher turns to the next corner and walks a step. On jump/climb/drop, a run is chosen; jump  climb is issued at the beginning of the transition when the support and the appropriate turn, climb waits for the standing body. In flight, the solution is restored to position, speed and body flags. When you move away from the path, you will be re-painted. The spare version uses Waynet copyright roads with Detour segments and a grid tail; clap-size. If the road is full, all corners of the road are preserved links.
 
-[Test setup](../../../OpenGothic/common/navdemos.cpp) decides each **100 ms**. The keys are held through `NpcKeys::set`; existing `NpcKeys::applyKeys` applies them to every runner (30 Hz, 33/33/34 ms). Speed in observation - the difference in physical positions of the legs in the last frame. Progress meters are only needed for diagnosis and do not choose actions.
+[Test setup](../../../Jivat/common/navdemos.cpp) decides each **100 ms**. The keys are held through `NpcKeys::set`; existing `NpcKeys::applyKeys` applies them to every runner (30 Hz, 33/33/34 ms). Speed in observation - the difference in physical positions of the legs in the last frame. Progress meters are only needed for diagnosis and do not choose actions.
 
 NPC — `BAU_954_MALETH`. Used [starting-point 204 pair 2](../2026-10-16-navmesh/raw/pairs.jsonl), without a new sample; each completed pair begins a fresh saved world, seed 7, 10:00. Limit - 240 000 ms simulation. Success – legs closer to 100 cm to `goal.groundPos` in 3D, without flying or lifting. The hero stands in 5 m at +Z from the start.
 
@@ -142,7 +142,7 @@ Main body on Ryzen: **`~/gothic-ai/nav-demos/episodes/`**, 191 episode, **173 69
 
  `dagger/`: 50 episodes, **29 249 decision-making**, **482 024 121 byte** with all files. Main and side body together — **241 episode, 202 941 decision, 3,433 GB**. Repeats, short speed measurements, archives of previous versions, source/build/cache are not included in these numbers. No data was added to git. Unsuccessful episodes are retained with `success=false`; to imitate successful passes, they can be selected on this field.
 
-In the episode: `samples.bin.gz`, `episode.json`, `actions.txt`, `trajectory.txt`. Observations are gzip of 1, inside packed little-endian: 32byte-header `<8s6I` (`NAVDEMO\0`version 1, the size of the 173838, 238 rays recording near=64, far=100,  100 ms period), then fixed length recordings. Full dtype - in [loader](../../../scripts/nav_demos.py); record — [NavDemoWriter](../../../OpenGothic/common/navdemowriter.cpp).
+In the episode: `samples.bin.gz`, `episode.json`, `actions.txt`, `trajectory.txt`. Observations are gzip of 1, inside packed little-endian: 32byte-header `<8s6I` (`NAVDEMO\0`version 1, the size of the 173838, 238 rays recording near=64, far=100,  100 ms period), then fixed length recordings. Full dtype - in [loader](../../../scripts/nav_demos.py); record — [NavDemoWriter](../../../Jivat/common/navdemowriter.cpp).
 
 | Field | Form and type | Meaning and units |
 |---|---|---|
@@ -227,7 +227,7 @@ TASK="$HOME/gothic-ai/nav-demos"
 flock "$HOME/gothic-ai/body-simulation.lock" \
   cmake --build "$TASK/build" --target Gothic2Notr gothic-body-runner check-navkeyteacher --parallel 8
 
-args=(--runner "$TASK/build/opengothic/gothic-body-runner"
+args=(--runner "$TASK/build/jivat/gothic-body-runner"
       --assets "$HOME/gothic-ai/game"
       --save "$HOME/gothic-ai/nav-mesh/save_slot_1.sav"
       --cache "$TASK/cache" --output "$TASK")

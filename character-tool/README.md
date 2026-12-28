@@ -59,7 +59,7 @@ For a dressed hero, ask `RIG=1` when `create`. The step creates `body.blend` and
 
 ### Pipeline of bodies of a new generation (NVIDIA SOMA-X + Tripo 3.5)
 
-For assembly of high polygon bodies and clothing on 110-bone  `HUM_RIG_SOMA` (33 twist Bones + Dual-Quaternion Skinning in OpenGothic) modules are used `character_tool.body.soma.*`. Prerequisites: Assets NVIDIA SOMA-X (`Apache 2.0`: `SOMA_neutral.npz`, `SOMA_template_rig.usda`, `SOMA_procedural_transforms.json`) in `~/.local/share/gothic-ai/soma-x/assets/`,  Tripo 3.5 (`naked/model.glb`, `outfit/model.glb`), Blender 5.x base cache (`HUMANS.MDH.json`, `HUM_BODY_NAKED0.MDM.json`).
+For assembly of high polygon bodies and clothing on 110-bone  `HUM_RIG_SOMA` (33 twist Bones + Dual-Quaternion Skinning in Jivat) modules are used `character_tool.body.soma.*`. Prerequisites: Assets NVIDIA SOMA-X (`Apache 2.0`: `SOMA_neutral.npz`, `SOMA_template_rig.usda`, `SOMA_procedural_transforms.json`) in `~/.local/share/gothic-ai/soma-x/assets/`,  Tripo 3.5 (`naked/model.glb`, `outfit/model.glb`), Blender 5.x base cache (`HUMANS.MDH.json`, `HUM_BODY_NAKED0.MDM.json`).
 
 ```sh
 # 1.  SOMA-X PCA fit + hand posture + application of proportion (archetype default gothic_male_hero)
@@ -77,8 +77,8 @@ blender -b --python character-tool/src/character_tool/body/soma/soma_blender_bak
 PYTHONPATH=character-tool/src uv run --with numpy --with pillow --with scipy \
   python3 -m character_tool.body.soma.soma_export \
   --run ~/.local/share/gothic-ai/soma-x/hero-run-1 \
-  --mdh "$OPENGOTHIC_BASE/models/HUMANS.MDH.json" \
-  --orig-mdm "$OPENGOTHIC_BASE/models/HUM_BODY_NAKED0.MDM.json" \
+  --mdh "$JIVAT_BASE/models/HUMANS.MDH.json" \
+  --orig-mdm "$JIVAT_BASE/models/HUM_BODY_NAKED0.MDM.json" \
   --head-skin ~/.local/share/gothic-ai/content/materials/head/skin.dds \
   --out ~/.local/share/gothic-ai/soma-x/hero-run-1/staged --archetype gothic_male_hero
 
@@ -86,7 +86,7 @@ PYTHONPATH=character-tool/src uv run --with numpy --with pillow --with scipy \
 character-tool body install ~/.local/share/gothic-ai/soma-x/hero-run-1/staged ./test-content
 ```
 
-Keys: `--archetype gothic_male_hero|gothic_male_standard|gothic_male_heavy|none`, `--skip-skin-bake`, `--reuse-outfit` (recalculates raw weight and skin cut on top of the saved grid and 4K cards), `--skip-dds`, `--no-auto-tuck`; in the `OPENGOTHIC_SKIN_DQS=0` engine, it returns LBS. Detailed description and journal - in [piple-body](../reports/content/2026-12-07-body-pipeline-research/README.md#how-it-works-now).
+Keys: `--archetype gothic_male_hero|gothic_male_standard|gothic_male_heavy|none`, `--skip-skin-bake`, `--reuse-outfit` (recalculates raw weight and skin cut on top of the saved grid and 4K cards), `--skip-dds`, `--no-auto-tuck`; in the `JIVAT_SKIN_DQS=0` engine, it returns LBS. Detailed description and journal - in [piple-body](../reports/content/2026-12-07-body-pipeline-research/README.md#how-it-works-now).
 
 | Team team | Programme and data |
 |---|---|
@@ -116,4 +116,4 @@ character-tool head ./recipe --work ./work --content ./out
 
 Steps save intermediate files in `work` and check them the next time you run them. `--only export` repeats export from finished intermediate files. The result is recorded in `out/characters/hero/` and `out/materials/`. For each recipe, use your output catalogue. The current exporter records the head index for the `PC_HERO`.
 
-The collector reads the imported game base from `OPENGOTHIC_BASE_CACHE` and the original source from `GOTHIC_AI_DATA`, including `mpfb/work/probe.blend`. Program paths and models can be specified via `BLENDER`, `BLENDER_USER_RESOURCES`, `MPFB_PYTHON`, `MEDIAPIPE_PYTHON`, `FACE_LANDMARKER`, and `TEXPACK`. To transfer Mark forms, add `"shapes": "mark"` and provide external data Mark.  Pixal3D launch source and DDS packer are included in the distribution. [Building texpack](src/character_tool/backends/texpack/BUILD.md)
+The collector reads the imported game base from `JIVAT_BASE_CACHE` and the original source from `GOTHIC_AI_DATA`, including `mpfb/work/probe.blend`. Program paths and models can be specified via `BLENDER`, `BLENDER_USER_RESOURCES`, `MPFB_PYTHON`, `MEDIAPIPE_PYTHON`, `FACE_LANDMARKER`, and `TEXPACK`. To transfer Mark forms, add `"shapes": "mark"` and provide external data Mark.  Pixal3D launch source and DDS packer are included in the distribution. [Building texpack](src/character_tool/backends/texpack/BUILD.md)

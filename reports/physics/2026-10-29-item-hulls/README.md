@@ -373,10 +373,10 @@ In the current round, water/water-reload games have not been re-launched; famous
 
 ```bash
 export BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet RYZEN_CLEAN_IDLE_HOURS=0
-export OPENGOTHIC_BASE_CACHE=/home/kaifaty/gothic-ai/claude-item-hulls/base-cache
-export OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/claude-item-hulls
-export OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES= OPENGOTHIC_FRACTURE=
-REMOTE_ENV='GOTHIC_DIR=/home/kaifaty/gothic-ai/game-settings OPENGOTHIC_BASE_FINGERPRINT=3436f2bee419cf7655388e6e24cd82878747ca749abb01f6dcb27ede9ac99264 OPENGOTHIC_BASE_CACHE=/home/kaifaty/gothic-ai/claude-item-hulls/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/claude-item-hulls' \
+export JIVAT_BASE_CACHE=/home/kaifaty/gothic-ai/claude-item-hulls/base-cache
+export JIVAT_BASE_STORE=/mnt/shared/gothic-ai/claude-item-hulls
+export JIVAT_CONTENT= JIVAT_TEXTURES= JIVAT_FRACTURE=
+REMOTE_ENV='GOTHIC_DIR=/home/kaifaty/gothic-ai/game-settings JIVAT_BASE_FINGERPRINT=3436f2bee419cf7655388e6e24cd82878747ca749abb01f6dcb27ede9ac99264 JIVAT_BASE_CACHE=/home/kaifaty/gothic-ai/claude-item-hulls/base-cache JIVAT_BASE_STORE=/mnt/shared/gothic-ai/claude-item-hulls' \
   ~/.codex/checks/gothic/engine-targets.sh . \
   gothic-physics-contract gothic-ragdoll-contract gothic-ragdoll-save-contract
 

@@ -20,11 +20,11 @@ Two clarifications that set priorities:
 
 | Direction | Status | Winning/result |
 |---|---|---|
-| A. LTO engine (OpenAL excluded) | **done**, `OPENGOTHIC_ENABLE_LTO` (default OFF, Ryzen/release ON) | −0,5…−0,76 I'm sorry, parity by chance |
+| A. LTO engine (OpenAL excluded) | **done**, `JIVAT_ENABLE_LTO` (default OFF, Ryzen/release ON) | −0,5…−0,76 I'm sorry, parity by chance |
 | R2. Legacy-fruit-wind + N3. Interactive parking | **done** (#1812) | −0,25…−0,3 ms. CPU work |
-| C1. parallel wind cycle on the Workers | **done**, `OPENGOTHIC_WIND_PARALLEL` (default ON) | −0,21/−0,22 ms encode_main market/forest |
+| C1. parallel wind cycle on the Workers | **done**, `JIVAT_WIND_PARALLEL` (default ON) | −0,21/−0,22 ms encode_main market/forest |
 | C2.  lights tick parallel / copy of the plan storage | **rejected** | +0,03/+0,02 ms, 0,08–0,09 cycles don't pay off dispatch |
-| Pipeline tick N+1   recording N (#1845) | **implemented**, `OPENGOTHIC_RENDER_PIPELINE` (default OFF) |  −0,755 ms market, −0,369 ms forest in final pair v1; joint-regime coverage — P2a |
+| Pipeline tick N+1   recording N (#1845) | **implemented**, `JIVAT_RENDER_PIPELINE` (default OFF) |  −0,755 ms market, −0,369 ms forest in final pair v1; joint-regime coverage — P2a |
 | D1–D4. Event simulation Society | **closed, negative** | overhead shadow simulation of > savings;  ~0,1–0,2 ms ceiling (long-range AiFar2 only), near Full inaccessible;  0,8–1 ms score overestimated |
 | B. Parallel tics NPC | blocked by an orderly-dependent mutation | ~1–1,4 ms, Mass redesign |
 | N1. MoveAlgo / N4. visible LOD postures / R3. descriptors (home world) / N2. livingBody | rejected/deferred | N1 0,033 ms; N4 principledly; R3 0,07 ms; N2 low-level |
@@ -65,7 +65,7 @@ A lower priority item is also measured after #1860 freshly-frustrated imposter i
 
 ### Implementation of the prototype
 
-`DrawBuckets::publishBuckets()` received the selective path over `Resources::textureChanges(pubGeneration)` with the update of the existing vector in place.  `bucket_publish` zone, `buckets_total/buckets_refreshed` counters and rollbacks added `OPENGOTHIC_BUCKET_SELECTIVE_REFRESH=0`. Complete reassembly saved for `cpuDirty`, Baket change and mesh/streaming publications; steady-the path without a generation change has not changed.
+`DrawBuckets::publishBuckets()` received the selective path over `Resources::textureChanges(pubGeneration)` with the update of the existing vector in place.  `bucket_publish` zone, `buckets_total/buckets_refreshed` counters and rollbacks added `JIVAT_BUCKET_SELECTIVE_REFRESH=0`. Complete reassembly saved for `cpuDirty`, Baket change and mesh/streaming publications; steady-the path without a generation change has not changed.
 
 Existing `gothic-material-texture-test` is supplemented with albedo/normal/ORM and animation frames replacement checks, mip requested and neighboring material retained. Focused- Ryzen has passed **2 546 501** selective and **2 546 477** checks full fallback; logic and SHA-256 binary — `/mnt/shared/gothic-ai/cpu-steady-analysis/{test-receipt,focused-receipt}/`. Outside of the task: the complete Ryzen test stops in independent `vsmRecords` and fallback, so the focused variant only ruled out this test, not the validation test mip.
 

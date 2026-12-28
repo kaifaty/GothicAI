@@ -34,8 +34,8 @@ Source: [note-book](../../engine/2026-11-12-world-detail/research/terrain_materi
 
 ## Engine capabilities
 
-- Material by name of textures: `materials/materials.json` - color maps, normal and ORM, `scale`, `antitile`. The data of the material in the shader - `Bucket` (`OpenGothic/shader/scene.glsl`), fills in `drawbuckets.cpp`.
-- Shader `OpenGothic/shader/materials/main.frag` writes G buffer; normal from the card is built on the screen derivatives of the position and UV (`mappedNormal`), there are no tangents in the top. The world position of the pixel in this passage is.
+- Material by name of textures: `materials/materials.json` - color maps, normal and ORM, `scale`, `antitile`. The data of the material in the shader - `Bucket` (`Jivat/shader/scene.glsl`), fills in `drawbuckets.cpp`.
+- Shader `Jivat/shader/materials/main.frag` writes G buffer; normal from the card is built on the screen derivatives of the position and UV (`mappedNormal`), there are no tangents in the top. The world position of the pixel in this passage is.
 - What's not: projections across the world, second layer of material, major variation. The color of the top of the world mesh is free (not used in the frame), but the format of the pieces is now changing in step D3 No new data is added to the top with this step.
 - Reflected light takes the color of the material by sweeping the mesh; how he's going to behave with projection, figure out the problem 1.
 
@@ -80,7 +80,7 @@ Spare from the sample: `rock_face_03` (stone without layers), a set of boulders 
 
 ##  1 task: What happened
 
-2026-11-13.  `"projection": {"tile_m": 5.75}` recording field: record cards are taken by world position, `tile_m` meters of the world for repeat; `scale` fails. Code - [`material_projection.glsl`](../../../OpenGothic/shader/materials/material_projection.glsl), parsing and failure - `resources_textures.cpp`, `Material`, flag `BK_PROJECTION` in `drawbuckets.cpp`; how to do this: Projecting "the World" in [material](../../../docs/own-content-textures.md#maps-and-render).
+2026-11-13.  `"projection": {"tile_m": 5.75}` recording field: record cards are taken by world position, `tile_m` meters of the world for repeat; `scale` fails. Code - [`material_projection.glsl`](../../../Jivat/shader/materials/material_projection.glsl), parsing and failure - `resources_textures.cpp`, `Material`, flag `BK_PROJECTION` in `drawbuckets.cpp`; how to do this: Projecting "the World" in [material](../../../docs/own-content-textures.md#maps-and-render).
 
 **Approach.**
 - Two planes (Quilez): the main and middle axis of normal, the proportion of `clamp((|n| − 0,577)/0,423)` squared; the share below 1/64 is zeroed, both shares are recalculated the same (on 45° - exactly 0,5 and 0,5), so the second plane is selected only on the faces of 37–53° from the axis, otherwise one sample per card.
@@ -114,7 +114,7 @@ Spare from the sample: `rock_face_03` (stone without layers), a set of boulders 
 |---|---|---|
 | Scene, 1 I pair | 2,45 (two-level shots, p95 3,23 – warming up) | 2,79 |
 | Scene, 2 I pair | 2,78 | 2,83 |
-| Scene, couple with `OPENGOTHIC_GPU_PASSES=1` | 2,75 | 2,98 |
+| Scene, couple with `JIVAT_GPU_PASSES=1` | 2,75 | 2,98 |
 |  `GBuffer` pass in the same pair | 0,358 | 0,418 |
 
 Projection adds G buffer pass 0,06 ms (+16 %); the remaining passes in this pair diverge by the amount of noise (−0,13…+0,03 ms). By frame, the entire difference in 0,01–0,05 ms in the second pair, in pairs broken down - 0,23 ms, of which 0,06 — G buffer; repeats one by one, the spread between launches of the same set - up to 0,3 ms.  1920×1080 resolution, not 2560×1440 frames: screen Ryzen 1920×1080.
@@ -130,7 +130,7 @@ How measured: the test environment window on the Ryzen desktop was frame per sec
            "orm": "landscape_fringe/orm.dds", "tile_m": 2, "top": [0.20, 0.40], "bottom": [0.14, 0.26]}
 ```
 
-`top`  `bottom` is the proportion of v from the top edge (v = 0) and from the foot (v = 1): all the way to the first, bundles to the second; one-off.  `STRIPS` tests: `STEIN_02` has only `top` 0,20/0,40,  `STEIN_04` `top` 0,17/0,33 and `bottom` 0,14/0,26. Code - [`material_projection.glsl`](../../../OpenGothic/shader/materials/material_projection.glsl), parsing - `resources_textures.cpp`, `Material::Fringe`, flag `BK_FRINGE` in `drawbuckets.cpp`; how to do it – the "grass on the edge" item in [material](../../../docs/own-content-textures.md#maps-and-render).
+`top`  `bottom` is the proportion of v from the top edge (v = 0) and from the foot (v = 1): all the way to the first, bundles to the second; one-off.  `STRIPS` tests: `STEIN_02` has only `top` 0,20/0,40,  `STEIN_04` `top` 0,17/0,33 and `bottom` 0,14/0,26. Code - [`material_projection.glsl`](../../../Jivat/shader/materials/material_projection.glsl), parsing - `resources_textures.cpp`, `Material::Fringe`, flag `BK_FRINGE` in `drawbuckets.cpp`; how to do it – the "grass on the edge" item in [material](../../../docs/own-content-textures.md#maps-and-render).
 
 **Weight.**
 - Where: d – the proportion of v from the edge. `t = (d − сплошь)/(конец − сплошь)`: less 0 is grass, from 0 to 1 is the zone of beams, then stone.
@@ -190,7 +190,7 @@ The place of grass is checked with the sample layout (pixels of the original on 
 
 | Run |  UV messes | projection | Projection and edge |
 |---|---|---|---|
-| Frame, `OPENGOTHIC_GPU_PASSES=1` | 2,52 | 2,65; 2,54 | 2,57; 2,53 |
+| Frame, `JIVAT_GPU_PASSES=1` | 2,52 | 2,65; 2,54 | 2,57; 2,53 |
 |  `GBuffer` pass is also there | 0,315 | 0,380; 0,364 | 0,379; 0,375 |
 | Undistributed footage | 2,54 | 2,58 | 2,44 |
 | Slots (`-bl 0`): frame / `GBuffer` | — | 4,03 / 1,020 | 4,14 / 0,942 |
@@ -235,7 +235,7 @@ On top is one repeat, 4 × 4 m. Below - a layout of the wall 8 m: a solid band 1
 
 ### Colour calibration
 
-Original `OPENGOTHIC_CONTENT=`, "now" — `rock-fringe-2`. Average R / G / B and brightness in linear RGB frame, ratios are original/layer. Fences: average brightness within 10 %, scattering — 25 %. Table shot in 3 circle on the entire band, all sets - again. The numbers of 1 and 2 circles are taken on a part of the band and lie [below](#1-and-2-circles-cause-of-pallor-and-trial) as history: they cannot be compared with this table.
+Original `JIVAT_CONTENT=`, "now" — `rock-fringe-2`. Average R / G / B and brightness in linear RGB frame, ratios are original/layer. Fences: average brightness within 10 %, scattering — 25 %. Table shot in 3 circle on the entire band, all sets - again. The numbers of 1 and 2 circles are taken on a part of the band and lie [below](#1-and-2-circles-cause-of-pallor-and-trial) as history: they cannot be compared with this table.
 
 | View, pixels | Set | Average R / G / B | Brightness | Scattering | Original/layer, R / G / B | Brightness | Scattering |
 |---|---|---|---|---|---|---|---|

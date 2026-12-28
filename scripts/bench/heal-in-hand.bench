@@ -1,4 +1,4 @@
-# WORLD=NEWWORLD.ZEN; OPENGOTHIC_CONTENT=.../content-staging/anim-uses-1.
+# WORLD=NEWWORLD.ZEN; JIVAT_CONTENT=.../content-staging/anim-uses-1.
 # Run once with MELEE_USE_IN_HAND=1 and once with 0; Part A flags stay enabled.
 # Native item events, player controls, AI_UseItem, dodge/attack and bandit takeDamage.
 seed 73013

@@ -4,7 +4,7 @@ Discussion [move 2](step-2d/vsm-still.bench) ([move 1](step-2c.md), [research](R
 
 ## Outcome
 
-- **The past fence measured the flames main.**  `OPENGOTHIC_LIGHT_FREEZE=1` light freezing is only available in the branch.  main ’s binary doesn’t know her, and his footage was animated with radius and color of the lamps. Hence the penumbra mask in 42,6 % of the interior-3 frame: in fact, this is the 4,6 %. The " main error on the wide table".
+- **The past fence measured the flames main.**  `JIVAT_LIGHT_FREEZE=1` light freezing is only available in the branch.  main ’s binary doesn’t know her, and his footage was animated with radius and color of the lamps. Hence the penumbra mask in 42,6 % of the interior-3 frame: in fact, this is the 4,6 %. The " main error on the wide table".
 - **Shifting to the light side is an early exit "all lit" on the outer search ring (1 hypothesis, yes).** The first stage takes the 2 external samples (0,79–0,94 `searchR`), does not see the flap inside the ring and gives the 1,0. In interior-2, the prohibition of this exit to the end of the search (`litall`) returns the contact shadow under the shelf: distance to the truth 5,39 → 2,77 main 2,69. In interior-3 and interior-4, it only removes part of the shift 7,29 → 4,79 and 7,87 → 5,29,  main 3,64 and 3,88.
 - **Grain and netting - the rest of the noise after TAANot the wrong expectation of pattern (hypothesis 3partly).** The average 16 of patterns in a single frame (`expect`) flickers almost as if it were a main (+7…+18 %). But it's as far away as the truth is as 2+2/4/6 (interior-2.4: 5,14 / 6,90 / 7,37 against 5,39 / 7,29 / 7,87). The shift sits in the assessment itself, and TAA does not create or remove it: the output of TAA coincides with the expectation on average and differs only in flickering.
 - **Constant radii have nothing to do with it (2 hypothesis, no).** Radial shift in personnel (arts`radial`) gives the same numbers as 2+2/4/6within 0,05.
@@ -13,7 +13,7 @@ Discussion [move 2](step-2d/vsm-still.bench) ([move 1](step-2c.md), [research](R
 
 ##  main standard with frozen light
 
-- `OPENGOTHIC_LIGHT_FREEZE` transferred to the main binary in temporary worktree (`/tmp/lamp-pcss-main`, `cbabc302` plus the same editing `LightGroup::tick`, no committ).
+- `JIVAT_LIGHT_FREEZE` transferred to the main binary in temporary worktree (`/tmp/lamp-pcss-main`, `cbabc302` plus the same editing `LightGroup::tick`, no committ).
 - With the `still` mode of the shader measurement, it coincides almost to the pixel: the average 0,000. Single pixels differ: up to 17 levels, ≤0,001 % pixels in the harbor, in the interior no more than 2 levels.
 - It is not "up to the pixel", so the main benchmark is the main binary itself with freezing (`main-fz`; table `main`). Binary without freezing - a line `main-bin`.
 - Penumbra mask – main with freezing against "hard" shadow, more 2 levels.
@@ -24,20 +24,20 @@ Everything is in the `light_vsm_probe` shader, which includes any of these varia
 
 | Switcher | What it does | Hypothesis |
 |---|---|---|
-| `OPENGOTHIC_VSM_LAMP_EXP=still` |  TAA - fixed pattern and number of samples main | standard |
+| `JIVAT_VSM_LAMP_EXP=still` |  TAA - fixed pattern and number of samples main | standard |
 | `…_EXP=inner` | the first step of the search takes internal samples of Vogel's disk, not external ones | 1 |
 | `…_EXP=litall` | "all lighted" is counted only after all search samples; the "all in the shadow" exit is the old | 1 |
 | `…_EXP=radial` | sample radius `sqrt((i + ξ)/n)`, ξ is the second IGN, its own per frame | 2 |
 | `…_EXP=expect` |  16 average of patterns (`taaFrame`…`+15`) in one frame | 3 |
 | `…_EXP=paths` | the way of exit by color instead of light: green - illuminated after the first step, red - in the shade, blue - narrow filter, yellow - wide, gray — `faint`; lamp deposits add up | 1 |
-| `OPENGOTHIC_VSM_LAMP=truth` | standard of truth: 32 search and Vogel 64 filter, no early outputs, fixed pattern | 4 |
-| `OPENGOTHIC_LIGHT_FREEZE=1` | animation of the radius and color of the lamps is on the first frame | everything |
+| `JIVAT_VSM_LAMP=truth` | standard of truth: 32 search and Vogel 64 filter, no early outputs, fixed pattern | 4 |
+| `JIVAT_LIGHT_FREEZE=1` | animation of the radius and color of the lamps is on the first frame | everything |
 
  `EXP` flags are written in comma. Scenario – [`step-2d/vsm-still.bench`](step-2d/vsm-still.bench): 1,5 exposure with, then 8 frames in a row. The last frame of the series is taken after the camera turns to the next view, so the analysis takes the first 7 frames (6 pairs). Discussion — [`why.py`](why.py).
 
 ## Table
 
-Mac, 1920×1080 (frame 1920×959), `-vsm 1`, TAA, `OPENGOTHIC_LIGHT_FREEZE=1`. Options:
+Mac, 1920×1080 (frame 1920×959), `-vsm 1`, TAA, `JIVAT_LIGHT_FREEZE=1`. Options:
 - `main` —  main binary with freezing; `main-bin` — without;
 - `d6` — 2+2/4/6 (constant-binary);
 - `a1` — 1+1/4/6 (constant-binary);

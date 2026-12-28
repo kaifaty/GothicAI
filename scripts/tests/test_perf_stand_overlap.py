@@ -71,8 +71,8 @@ class Stand:
         root = self.tmp / name
         (root / "scripts/bench").mkdir(parents=True)
         (root / "scripts/convert").mkdir()
-        (root / "OpenGothic").mkdir()
-        (root / "OpenGothic/main.cpp").write_text(name)
+        (root / "Jivat").mkdir()
+        (root / "Jivat/main.cpp").write_text(name)
         for file in ("perf.sh", "perf_lock.py"):
             shutil.copyfile(SCRIPTS / file, root / "scripts" / file)
         for file in ("perf_report.py", "ryzen_game.py", "ryzen-build.sh", "base-ensure.sh",
@@ -132,7 +132,7 @@ def test_second_run_of_one_checkout_waits_for_the_first(stand):
     second = stand.start(root, "B")
     wait_for(lambda: "waiting for it to finish" in stand.stderr(second), "the second run to wait")
     # An edit made while the second run waits belongs to the second run only.
-    (root / "OpenGothic/main.cpp").write_text("edited while the first run was queued")
+    (root / "Jivat/main.cpp").write_text("edited while the first run was queued")
     time.sleep(0.2)
     assert stand.lines("B") == []
     assert first.poll() is None
@@ -176,9 +176,9 @@ def test_runs_of_different_checkouts_overlap_in_their_own_stand_folders(stand):
 
 def test_variant_dry_run_prints_the_quiet_job_in_round_order(stand):
     root = stand.checkout("variants")
-    env_a = "OPENGOTHIC_CONTENT='${HOME}/control set' OPENGOTHIC_GPU_PASSES=1"
-    env_b = "OPENGOTHIC_CONTENT=forest OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_RT=0"
-    env_stats = "OPENGOTHIC_CONTENT=forest OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_VSM_STATS=1"
+    env_a = "JIVAT_CONTENT='${HOME}/control set' JIVAT_GPU_PASSES=1"
+    env_b = "JIVAT_CONTENT=forest JIVAT_GPU_PASSES=1 JIVAT_RT=0"
+    env_stats = "JIVAT_CONTENT=forest JIVAT_GPU_PASSES=1 JIVAT_VSM_STATS=1"
     environment = dict(os.environ, BENCH_HOST="ryzen", PERF_DRY_RUN="1", PERF_REPEAT="1",
                        PERF_VARIANTS=f"C|{env_a}\nF|{env_b}", PERF_COUNTERS=f"F-vsmstats|{env_stats}",
                        PERF_ONLY="", PATH=f"{stand.bin}{os.pathsep}{os.environ['PATH']}",
