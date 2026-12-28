@@ -6,6 +6,8 @@ on:
     paths:
       - "Jivat/**"
       - "converters/zengin/**"
+      - "sdk/content/native/**"
+      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -17,6 +19,8 @@ on:
     paths:
       - "Jivat/**"
       - "converters/zengin/**"
+      - "sdk/content/native/**"
+      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"

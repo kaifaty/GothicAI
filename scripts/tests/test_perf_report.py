@@ -46,7 +46,8 @@ def test_perf_source_fingerprint_hashes_content_without_builds(tmp_path):
              "bash", str(script), str(tmp_path)], text=True).strip()
 
     original = fingerprint()
-    for name in ("build-perf", "../converters/zengin/vendor/ZenKit/build", "cmake-build-debug", ".git"):
+    for name in ("build-perf", "../converters/zengin/vendor/ZenKit/build",
+                 "../sdk/content/native/build", "cmake-build-debug", ".git"):
         directory = engine / name
         directory.mkdir(parents=True)
         (directory / "output").write_text("ignored")
@@ -60,8 +61,12 @@ def test_perf_source_fingerprint_hashes_content_without_builds(tmp_path):
     assert fingerprint() != original
     added.unlink()
     assert fingerprint() == original
-    (tmp_path / "converters/zengin/baseimport.cpp").write_text("adapter")
-    assert fingerprint() != original
+    for path in ("converters/zengin/baseimport.cpp", "sdk/content/native/common/baseidentity.cpp"):
+        source = tmp_path / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("adapter")
+        assert fingerprint() != original
+        source.unlink()
 
 
 @pytest.mark.parametrize("built", ("missing", "foreign", "stale", "match", "explicit_mismatch", "explicit_match"))

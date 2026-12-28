@@ -5,7 +5,7 @@
 #include <memory>
 #include <stdexcept>
 
-#include "../../lib/cgltf/cgltf.h"
+#include "../../../sdk/content/native/lib/cgltf/cgltf.h"
 
 using namespace TreeBough;
 

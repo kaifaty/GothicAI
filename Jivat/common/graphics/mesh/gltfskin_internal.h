@@ -15,7 +15,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wconversion"
 #endif
-#include "../../../lib/cgltf/cgltf.h"
+#include "../../../../sdk/content/native/lib/cgltf/cgltf.h"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif

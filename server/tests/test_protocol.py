@@ -82,7 +82,7 @@ def test_native_chronicle_parser_contract(tmp_path):
     subprocess.run(
         [compiler, "-std=c++20", "-Wall", "-Wconversion", "-Werror",
          "-I", str(bridge), "-I", str(engine / "common"),
-         "-isystem", str(engine / "lib" / "rapidjson" / "include"),
+         "-isystem", str(engine.parent / "sdk/content/native/lib/rapidjson/include"),
          str(bridge / "tests" / "chronicle_contract.cpp"), str(bridge / "chronicledata.cpp"),
          "-o", str(executable)],
         check=True, capture_output=True, text=True, timeout=60,

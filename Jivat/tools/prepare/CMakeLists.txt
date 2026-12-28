@@ -1,6 +1,6 @@
 add_library(jivat-content-prepare OBJECT prepare.cpp worldcook.cpp)
 target_link_libraries(jivat-content-prepare PRIVATE gothic-base-runtime gothic-cluster-lod meshoptimizer)
-target_include_directories(jivat-content-prepare SYSTEM PRIVATE ../../lib/rapidjson/include ../../lib/miniz)
+target_include_directories(jivat-content-prepare SYSTEM PRIVATE ../../../sdk/content/native/lib/rapidjson/include ../../../sdk/content/native/lib/miniz)
 if(NOT MSVC)
   target_compile_options(jivat-content-prepare PRIVATE -Wall -Wconversion)
 endif()

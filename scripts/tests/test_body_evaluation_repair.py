@@ -46,13 +46,15 @@ def test_source_archive_digest_matches_native_provenance(tmp_path):
     path = tmp_path / "source.tar.gz"
     with tarfile.open(path, "w:gz") as archive:
         for name, data in [("Jivat/z.cpp", b"z"), ("scripts/irrelevant.py", b"script"),
-                           ("Jivat/a.cpp", b"a")]:
+                           ("Jivat/a.cpp", b"a"), ("sdk/content/native/codec.cpp", b"c"),
+                           ("converters/zengin/adapter.cpp", b"b")]:
             member = tarfile.TarInfo(name); member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
     h = repair.hashlib.sha256()
-    for name, data in [("Jivat/a.cpp", b"a"), ("Jivat/z.cpp", b"z")]:
+    for name, data in [("Jivat/a.cpp", b"a"), ("Jivat/z.cpp", b"z"),
+                       ("converters/zengin/adapter.cpp", b"b"), ("sdk/content/native/codec.cpp", b"c")]:
         h.update(name.encode()); h.update(repair.hashlib.sha256(data).digest())
-    assert repair.archive_source_identity(path) == {"source_sha256": h.hexdigest(), "source_files_hashed": 2}
+    assert repair.archive_source_identity(path) == {"source_sha256": h.hexdigest(), "source_files_hashed": 4}
 
 
 def test_source_digest_uses_path_components_not_flat_string_order(tmp_path):

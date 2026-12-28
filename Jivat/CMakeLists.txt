@@ -53,7 +53,7 @@ add_executable(Gothic2Notr)
 target_compile_definitions(${PROJECT_NAME} PRIVATE GOTHIC_NATIVE_V3=1)
 target_compile_definitions(Gothic2Notr PRIVATE GOTHIC_NATIVE_V3=1)
 
-set(nativeCatalogHeader "${PROJECT_SOURCE_DIR}/common/game/definitions/nativebasecatalog.h")
+get_filename_component(nativeCatalogHeader "${PROJECT_SOURCE_DIR}/../sdk/content/native/common/game/definitions/nativebasecatalog.h" ABSOLUTE)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${nativeCatalogHeader}")
 file(STRINGS "${nativeCatalogHeader}" nativeCatalogVersion REGEX "^inline constexpr int catalogVersion = [1-9][0-9]*;")
 if(NOT nativeCatalogVersion MATCHES "catalogVersion = ([1-9][0-9]*)")
@@ -117,13 +117,11 @@ endif()
 
 # sources
 file(GLOB_RECURSE JIVAT_SOURCES "common/*.h" "common/*.cpp")
-foreach(source daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle physics/worldcollisionbuild worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh
-               worldentities worldentityarchive worldentitiesauthored import/worldentities
-               utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
-               dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
-               dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines import/basegothic_story
-               videodata bink/video bink/frame)
+list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/common/game/definitions/nativebasecatalog.cpp")
+foreach(source worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
+               worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild
+               physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle
+               physics/worldcollisionbuild worldentitiesauthored dmusic/dxmusicsource)
   list(REMOVE_ITEM JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
 list(REMOVE_ITEM JIVAT_SOURCES
@@ -131,39 +129,9 @@ list(REMOVE_ITEM JIVAT_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterpages.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clustervoxels.cpp")
-list(REMOVE_ITEM JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/npchelperdefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/asset/npchelperdefinitions.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npchelperdefinitions.cpp")
-list(REMOVE_ITEM JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/fightdefinitiondata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/fightdefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/gameplaydefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/dialoginfodata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/questclosuredata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/questclosuredata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/dialoginfodata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/npcworlddata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npcworlddata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/tradeinventorydata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/tradeinventorydata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/menudefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/menudefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/cameradefinitiondata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/cameradefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/sfxdefinitiondata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/sfxdefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/musicdefinitiondata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/musicthemedefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/effectdefinitiondata.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/effectdefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/stockstoryprograms.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/deathtrophydefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/deathtrophydefinitions.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/symbolcatalog.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/runtimebindings.cpp"
+list(REMOVE_ITEM JIVAT_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/baseprogram.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/definitiontypes.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/game/placementdefinitionruntime.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/stockstoryprograms.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/common/import/storygraph.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npcdefinitionruntime_vm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npchelperruntime_vm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/import/particlecontent_vm.cpp"
@@ -268,11 +236,11 @@ add_subdirectory(../converters/zengin/vendor/ZenKit zenkit EXCLUDE_FROM_ALL)
 set(DM_BUILD_STATIC            ON  CACHE INTERNAL "")
 set(DM_ENABLE_ASAN             OFF CACHE INTERNAL "")
 
-add_subdirectory(lib/dmusic EXCLUDE_FROM_ALL)
+add_subdirectory(../sdk/content/native/lib/dmusic dmusic EXCLUDE_FROM_ALL)
 
 # Rapidjson
-include_directories(lib/rapidjson/include)
-target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE lib/rapidjson/include)
+include_directories(../sdk/content/native/lib/rapidjson/include)
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ../sdk/content/native/lib/rapidjson/include)
 
 # Tempest
 if(WIN32 AND NOT JIVAT_ENABLE_FRAME_PROFILE)
@@ -296,9 +264,9 @@ if(WIN32)
 endif()
 
 # zip
-include_directories(lib/miniz)
+include_directories(../sdk/content/native/lib/miniz)
 add_definitions(-DMINIZ_NO_STDIO)
-add_library(miniz STATIC EXCLUDE_FROM_ALL "lib/miniz/miniz.h" "lib/miniz/miniz.c")
+add_library(miniz STATIC EXCLUDE_FROM_ALL "../sdk/content/native/lib/miniz/miniz.h" "../sdk/content/native/lib/miniz/miniz.c")
 target_link_libraries(${PROJECT_NAME} miniz)
 include(cmake/BaseImport.cmake)
 # Runtime manifest reading, cooked chunks, world cloth and the MSVC flag: one list for every build with the base.
@@ -463,7 +431,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/e
 # Nanite Voxels GPU VisBuffer + VSM-Voxel + RT Proxy-BLAS contract (Metal / Vulkan, cross-platform, no Gothic base).
 add_executable(gothic-vis-voxel-gpu-test EXCLUDE_FROM_ALL tests/vis_voxel_gpu_test.cpp)
 target_link_libraries(gothic-vis-voxel-gpu-test PRIVATE Jivat)
-target_include_directories(gothic-vis-voxel-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-vis-voxel-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 if(NOT MSVC)
   target_compile_options(gothic-vis-voxel-gpu-test PRIVATE -Wall -Wconversion -Werror)
 endif()
@@ -477,7 +445,7 @@ add_custom_target(check-vis-voxel-gpu
 if(UNIX)
   add_executable(gothic-water-solver-gpu-test EXCLUDE_FROM_ALL tests/water_solver_gpu_test.cpp)
   target_link_libraries(gothic-water-solver-gpu-test PRIVATE Jivat)
-  target_include_directories(gothic-water-solver-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-water-solver-gpu-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-water-solver-gpu-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-water-solver-gpu
     COMMAND $<TARGET_FILE:gothic-water-solver-gpu-test>
@@ -494,11 +462,11 @@ if(UNIX)
   target_link_libraries(gothic-body-resolver-test PRIVATE Jivat AiBridge)
   add_executable(gothic-npc-day-contract tests/npc_day_contract.cpp common/game/gamescript_daystats.cpp)
   target_link_libraries(gothic-npc-day-contract PRIVATE Jivat AiBridge StoryGraph gothic-daedalus)
-  target_include_directories(gothic-npc-day-contract SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-npc-day-contract SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # Real NPC/world fixture for growing and shrinking the live observation subscription.
   add_executable(gothic-body-watch-test tests/body_watch_test.cpp)
   target_link_libraries(gothic-body-watch-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-body-watch-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-body-watch-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-body-watch-test PRIVATE -Wall -Wconversion -Werror)
   # The worker pool (utils/workers): JIVAT_WORKERS_GRAIN, short arrays on the caller, the serial mode; a process
   # per grain. No engine or game data.
@@ -562,7 +530,7 @@ if(UNIX)
   add_executable(gothic-material-texture-test EXCLUDE_FROM_ALL tests/material_texture_test.cpp projected_height_spv.h)
   target_include_directories(gothic-material-texture-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(gothic-material-texture-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-material-texture-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-material-texture-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-material-texture-test PRIVATE -Wall -Wconversion -Werror)
   # Skinned normals that follow the bones (graphics/mesh/submesh/packedmesh): rest frames fitted from a synthetic skin.
   add_executable(gothic-skin-normal-test EXCLUDE_FROM_ALL tests/skin_normal_test.cpp)
@@ -593,7 +561,7 @@ if(UNIX)
   # wind's travelling front; CPU only, no device or game data.
   add_executable(gothic-grass-test EXCLUDE_FROM_ALL tests/grass_test.cpp tests/grass_cover_test.cpp)
   target_link_libraries(gothic-grass-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-grass-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include ${PROJECT_SOURCE_DIR}/shader)
+  target_include_directories(gothic-grass-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include ${PROJECT_SOURCE_DIR}/shader)
   target_compile_options(gothic-grass-test PRIVATE -Wall -Wconversion -Werror)
   # Stage 1 GPU particle pool contract (graphics/pfx/gpuparticles.h): layouts, quota planner, presets, fire/debris classifiers, switches; CPU only.
   add_executable(gothic-gpuparticles-test EXCLUDE_FROM_ALL tests/gpu_particles_test.cpp)
@@ -626,17 +594,17 @@ if(UNIX)
   # Windows that glow at night (graphics/windowglow.h) and the house they go out with (graphics/houselights.h); CPU only.
   add_executable(gothic-window-glow-test EXCLUDE_FROM_ALL tests/window_glow_test.cpp)
   target_link_libraries(gothic-window-glow-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-window-glow-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-window-glow-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-window-glow-test PRIVATE -Wall -Wconversion -Werror)
   # Water and waterfall v2 material contract (graphics/watermaterial.h, Material::Waterfall); CPU only.
   add_executable(gothic-water-material-test EXCLUDE_FROM_ALL tests/water_material_test.cpp)
   target_link_libraries(gothic-water-material-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-water-material-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-water-material-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-water-material-test PRIVATE -Wall -Wconversion -Werror)
   # The own head's face (graphics/mesh/facerig): a synthetic head and profile, the bridge's say cues; CPU only, no device or game data.
   add_executable(gothic-facerig-test EXCLUDE_FROM_ALL tests/facerig_test.cpp)
   target_link_libraries(gothic-facerig-test PRIVATE Jivat AiBridge)
-  target_include_directories(gothic-facerig-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-facerig-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-facerig-test PRIVATE -Wall -Wconversion -Werror)
   # Our render skeleton under a Gothic one (graphics/mesh/renderrig): synthetic skeletons and rig table; CPU only.
   add_executable(gothic-render-rig-test EXCLUDE_FROM_ALL tests/render_rig_test.cpp)
@@ -645,19 +613,19 @@ if(UNIX)
   # Indexed GLB replacement and fallback, generated assets only; no game or window.
   add_executable(gothic-mesh-gltf-test EXCLUDE_FROM_ALL tests/mesh_gltf_test.cpp common/game/definitions/baseprogram.cpp)
   target_link_libraries(gothic-mesh-gltf-test PRIVATE Jivat AiBridge gothic-base-import)
-  target_include_directories(gothic-mesh-gltf-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-mesh-gltf-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_definitions(gothic-mesh-gltf-test PRIVATE
     GOTHIC_TEST_BARREL_SCRIPT="${PROJECT_SOURCE_DIR}/../scripts/meshes/make_test_barrel.py")
   target_compile_options(gothic-mesh-gltf-test PRIVATE -Wall -Wconversion -Werror)
   # The platform draws a glTF mesh into a frame without a window, Gothic, its base or sound (engine layers 8.4).
   add_executable(gothic-platform-draw-test EXCLUDE_FROM_ALL tests/platform_draw_test.cpp)
   target_link_libraries(gothic-platform-draw-test PRIVATE Jivat)
-  target_include_directories(gothic-platform-draw-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-platform-draw-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-platform-draw-test PRIVATE -Wall -Wconversion -Werror)
   # Dynamic facial wrinkle maps GPU contract (Metal / Vulkan, no Gothic base).
   add_executable(gothic-skin-wrinkle-test EXCLUDE_FROM_ALL tests/skin_wrinkle_test.cpp)
   target_link_libraries(gothic-skin-wrinkle-test PRIVATE Jivat)
-  target_include_directories(gothic-skin-wrinkle-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-skin-wrinkle-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-skin-wrinkle-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-skin-wrinkle
     COMMAND $<TARGET_FILE:gothic-skin-wrinkle-test>
@@ -665,7 +633,7 @@ if(UNIX)
   # Projected PBR world decals (Step D5) CPU + GPU contract (Metal / Vulkan, no Gothic base).
   add_executable(gothic-world-decals-test EXCLUDE_FROM_ALL tests/world_decals_test.cpp)
   target_link_libraries(gothic-world-decals-test PRIVATE Jivat)
-  target_include_directories(gothic-world-decals-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-world-decals-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-world-decals-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-world-decals
     COMMAND $<TARGET_FILE:gothic-world-decals-test>
@@ -683,7 +651,7 @@ if(UNIX)
     tests/mesh_impostor_gpu_batch_test.cpp
     tests/mesh_impostor_gpu_bvh_test.cpp)
   target_link_libraries(gothic-mesh-impostor-test PRIVATE Jivat)
-  target_include_directories(gothic-mesh-impostor-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-mesh-impostor-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-mesh-impostor-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-mesh-impostor
     COMMAND $<TARGET_FILE:gothic-mesh-impostor-test>
@@ -705,14 +673,14 @@ if(UNIX)
     DEPENDS gothic-groom-test USES_TERMINAL)
   add_executable(gothic-hair-render-test EXCLUDE_FROM_ALL tests/hair_render_test.cpp)
   target_link_libraries(gothic-hair-render-test PRIVATE Jivat)
-  target_include_directories(gothic-hair-render-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-hair-render-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-hair-render-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-hair-render
     COMMAND $<TARGET_FILE:gothic-hair-render-test>
     DEPENDS gothic-hair-render-test USES_TERMINAL)
   add_executable(gothic-hair-physics-test EXCLUDE_FROM_ALL tests/hair_physics_test.cpp)
   target_link_libraries(gothic-hair-physics-test PRIVATE Jivat)
-  target_include_directories(gothic-hair-physics-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-hair-physics-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_compile_options(gothic-hair-physics-test PRIVATE -Wall -Wconversion -Werror)
   add_custom_target(check-hair-physics
     COMMAND $<TARGET_FILE:gothic-hair-physics-test>
@@ -763,7 +731,7 @@ endif()
     tests/bodypolicy_contract.cpp common/game/bodypolicy.cpp common/nets/smallnet.cpp)
   target_include_directories(gothic-bodypolicy-contract PRIVATE
     common lib/Tempest/Engine/thirdparty/zlib ${CMAKE_BINARY_DIR}/lib/Tempest/thirdparty/zlib)
-  target_include_directories(gothic-bodypolicy-contract SYSTEM BEFORE PRIVATE lib/rapidjson/include)
+  target_include_directories(gothic-bodypolicy-contract SYSTEM BEFORE PRIVATE ../sdk/content/native/lib/rapidjson/include)
   target_link_libraries(gothic-bodypolicy-contract PRIVATE zlibstatic)
   find_program(BODY_POLICY_UV_EXECUTABLE NAMES uv HINTS "$ENV{HOME}/.local/bin")
   if(BODY_POLICY_UV_EXECUTABLE)
@@ -788,7 +756,7 @@ endif()
     if(UNIX)
     add_executable(gothic-body-engine-test EXCLUDE_FROM_ALL tests/body_engine_test.cpp)
     target_link_libraries(gothic-body-engine-test PRIVATE Jivat AiBridge zlibstatic)
-    target_include_directories(gothic-body-engine-test SYSTEM BEFORE PRIVATE lib/rapidjson/include)
+    target_include_directories(gothic-body-engine-test SYSTEM BEFORE PRIVATE ../sdk/content/native/lib/rapidjson/include)
     target_include_directories(gothic-body-engine-test PRIVATE lib/Tempest/Engine/thirdparty/zlib
       ${CMAKE_BINARY_DIR}/lib/Tempest/thirdparty/zlib)
     target_compile_options(gothic-body-engine-test PRIVATE -Wall -Wconversion -Werror)
@@ -914,7 +882,7 @@ endif()
   if(TARGET gothic-body-runner)
     add_executable(gothic-society-export-contract EXCLUDE_FROM_ALL tests/society_export_contract.cpp)
     add_dependencies(gothic-society-export-contract gothic-body-runner)
-    target_include_directories(gothic-society-export-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+    target_include_directories(gothic-society-export-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_definitions(gothic-society-export-contract PRIVATE
       SOCIETY_RUNNER="$<TARGET_FILE:gothic-body-runner>"
       SOCIETY_REPO="${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -1037,7 +1005,7 @@ endif()
   # ShadowBodyGrid 2D XZ spatial hash, O(1) removeShadowBody & bit-identical stepShadowBlades parity contract; platform layer, CPU only.
   add_executable(gothic-melee-shadow-contract EXCLUDE_FROM_ALL tests/melee_shadow_contract.cpp)
   target_link_libraries(gothic-melee-shadow-contract PRIVATE engine-platform)
-  target_include_directories(gothic-melee-shadow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-melee-shadow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-melee-shadow-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1047,7 +1015,7 @@ endif()
   # Lazy-boxed CollisionBody::DynamicsAux, debugLabel & lastTransform contract (footprint, 0-alloc static ops, buoyancy, noise, item-wake & concurrency); platform layer, CPU only.
   add_executable(gothic-collisionbody-lazy-contract EXCLUDE_FROM_ALL tests/collisionbody_lazy_contract.cpp)
   target_link_libraries(gothic-collisionbody-lazy-contract PRIVATE engine-platform)
-  target_include_directories(gothic-collisionbody-lazy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-collisionbody-lazy-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-collisionbody-lazy-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1057,7 +1025,7 @@ endif()
   # Local 2D XZ spatial VirtualCharacter rest tracking (ActiveCharacterGrid/MovedCellGrid) & face-polygon FloorHitCache walking raycast elimination; platform layer, CPU only.
   add_executable(gothic-virtualcharacter-spatial-contract EXCLUDE_FROM_ALL tests/virtualcharacter_spatial_contract.cpp)
   target_link_libraries(gothic-virtualcharacter-spatial-contract PRIVATE engine-platform)
-  target_include_directories(gothic-virtualcharacter-spatial-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-virtualcharacter-spatial-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-virtualcharacter-spatial-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1076,14 +1044,14 @@ endif()
   target_link_libraries(gothic-worldbase-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
   add_executable(gothic-wcb-contract EXCLUDE_FROM_ALL tests/wcb_contract.cpp)
   target_link_libraries(gothic-wcb-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-wcb-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-wcb-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-wcb-source-contract EXCLUDE_FROM_ALL tests/wcb_source_contract.cpp)
   target_link_libraries(gothic-wcb-source-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-wcb-source-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-wcb-source-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # The catalogue start (worldchunkcatalogue.h): the same table, materials, bounds, cloth, collision and cells.
   add_executable(gothic-world-catalogue-contract EXCLUDE_FROM_ALL tests/world_catalogue_contract.cpp)
   target_link_libraries(gothic-world-catalogue-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-world-catalogue-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-world-catalogue-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-world-catalogue-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1106,7 +1074,7 @@ endif()
   if(TARGET content-convert)
     add_executable(gothic-worldcloth-cooked-contract EXCLUDE_FROM_ALL tests/worldcloth_cooked_contract.cpp)
     target_link_libraries(gothic-worldcloth-cooked-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-    target_include_directories(gothic-worldcloth-cooked-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+    target_include_directories(gothic-worldcloth-cooked-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_definitions(gothic-worldcloth-cooked-contract PRIVATE GOTHIC_CONTENT_CONVERT="$<TARGET_FILE:content-convert>")
     add_dependencies(gothic-worldcloth-cooked-contract content-convert)
     if(NOT MSVC)
@@ -1115,26 +1083,26 @@ endif()
   endif()
   add_executable(gothic-fartiles-contract EXCLUDE_FROM_ALL tests/fartiles_contract.cpp)
   target_link_libraries(gothic-fartiles-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-fartiles-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-fartiles-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-fartiles-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
   add_executable(gothic-worldcollision-chunks-contract EXCLUDE_FROM_ALL tests/worldcollision_chunks_contract.cpp)
   target_link_libraries(gothic-worldcollision-chunks-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-worldcollision-chunks-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-worldcollision-chunks-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-collisioncache-cpu-contract EXCLUDE_FROM_ALL tests/collisioncache_cpu_contract.cpp)
   target_link_libraries(gothic-collisioncache-cpu-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-collisioncache-cpu-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-collisioncache-cpu-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-asset-digest EXCLUDE_FROM_ALL tests/asset_digest.cpp)
   target_link_libraries(gothic-asset-digest PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-asset-digest SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-asset-digest SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   add_executable(gothic-worlddata-contract EXCLUDE_FROM_ALL tests/worlddata_contract.cpp)
   target_link_libraries(gothic-worlddata-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-  target_include_directories(gothic-worlddata-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-worlddata-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   # Asset-free WorldData::read / parseZen & gothicglb::utf8ToBytes parity, error-parity, allocation & A/B/B/A benchmark contract.
-  add_executable(gothic-worlddata-read-contract EXCLUDE_FROM_ALL tests/worlddata_read_contract.cpp)
+  add_executable(gothic-worlddata-read-contract EXCLUDE_FROM_ALL ../sdk/content/native/tests/worlddata_read_contract.cpp)
   target_link_libraries(gothic-worlddata-read-contract PRIVATE gothic-content-codecs)
-  target_include_directories(gothic-worlddata-read-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-worlddata-read-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-worlddata-read-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1157,7 +1125,7 @@ endif()
   if(TARGET content-convert)
     add_executable(gothic-vob-layer-test EXCLUDE_FROM_ALL tests/vob_layer_test.cpp)
     target_link_libraries(gothic-vob-layer-test PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-    target_include_directories(gothic-vob-layer-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+    target_include_directories(gothic-vob-layer-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_definitions(gothic-vob-layer-test PRIVATE
       GOTHIC_VOB_FIXTURE_SCRIPT="${PROJECT_SOURCE_DIR}/../scripts/vob_layer_fixture.py"
       GOTHIC_CONTENT_CONVERT="$<TARGET_FILE:content-convert>"
@@ -1170,14 +1138,14 @@ endif()
   add_executable(gothic-basecontent-contract EXCLUDE_FROM_ALL tests/basecontent_contract.cpp common/game/definitions/baseprogram.cpp)
   target_link_libraries(gothic-basecontent-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import
     gothic-offline-bindings)
-  target_include_directories(gothic-basecontent-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-basecontent-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(UNIX)
     add_executable(gothic-video-contract EXCLUDE_FROM_ALL tests/video_contract.cpp)
     target_link_libraries(gothic-video-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
     target_compile_options(gothic-video-contract PRIVATE -Wall -Wconversion -Werror)
     add_executable(gothic-base-store-contract EXCLUDE_FROM_ALL tests/basestore_contract.cpp ../converters/zengin/zenkitlog.cpp)
     target_link_libraries(gothic-base-store-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
-    target_include_directories(gothic-base-store-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+    target_include_directories(gothic-base-store-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
     target_compile_options(gothic-base-store-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
   if(NOT MSVC)
@@ -1230,7 +1198,7 @@ endif()
     common/physics/parkour_skill_router.cpp
     common/graphics/mesh/skeletonprofile.cpp)
   target_include_directories(gothic-parkour-contract PRIVATE common)
-  target_include_directories(gothic-parkour-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-parkour-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   target_link_libraries(gothic-parkour-contract PRIVATE Jolt)
   if(NOT MSVC)
     target_compile_options(gothic-parkour-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1247,7 +1215,7 @@ endif()
   endif()
   add_executable(gothic-motionmatch-contract EXCLUDE_FROM_ALL tests/motionmatch_contract.cpp)
   target_link_libraries(gothic-motionmatch-contract PRIVATE engine-platform)
-  target_include_directories(gothic-motionmatch-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-motionmatch-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-motionmatch-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1264,7 +1232,7 @@ endif()
   # Shared MotionMatchBank::SkeletonMap cache on Skeleton + O((N + J) log N) cold binding: footprint, 0-alloc invariants, sharing, ABA-safety, LRU eviction, concurrency, parity & 1k/10k benchmarks; no game data.
   add_executable(gothic-motionmatch-cache-contract EXCLUDE_FROM_ALL tests/motionmatch_cache_contract.cpp)
   target_link_libraries(gothic-motionmatch-cache-contract PRIVATE engine-platform)
-  target_include_directories(gothic-motionmatch-cache-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-motionmatch-cache-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-motionmatch-cache-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1274,7 +1242,7 @@ endif()
   # MotionMatcher 2-stage SIMD AABB/frame search, 64-frame super-blocks, search-only timing & sampleFramePair contract + paired A/B/B/A microbenchmarks; CPU only.
   add_executable(gothic-motionmatch-perf-contract EXCLUDE_FROM_ALL tests/motionmatch_perf_contract.cpp)
   target_link_libraries(gothic-motionmatch-perf-contract PRIVATE engine-platform)
-  target_include_directories(gothic-motionmatch-perf-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-motionmatch-perf-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-motionmatch-perf-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1283,7 +1251,7 @@ endif()
     DEPENDS gothic-motionmatch-perf-contract USES_TERMINAL)
   add_executable(gothic-physics-handoff-contract EXCLUDE_FROM_ALL tests/physics_handoff_contract.cpp)
   target_link_libraries(gothic-physics-handoff-contract PRIVATE engine-platform)
-  target_include_directories(gothic-physics-handoff-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-physics-handoff-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-physics-handoff-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1468,7 +1436,7 @@ endif()
   # Compact VisualObjects::Object (<= 320 B) and cold side-pool layout (MorphState, DeformState, LevelBandState, TextureOwnerState); platform layer, CPU only.
   add_executable(gothic-visualobject-layout-contract EXCLUDE_FROM_ALL tests/visualobject_layout_contract.cpp)
   target_link_libraries(gothic-visualobject-layout-contract PRIVATE engine-platform)
-  target_include_directories(gothic-visualobject-layout-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_include_directories(gothic-visualobject-layout-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-visualobject-layout-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
@@ -1545,7 +1513,7 @@ add_custom_target(check-modkit-phase1
 # Phase 2/R2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner, build-world).
 add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_upgrade.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-mod-runner PRIVATE Jivat AiBridge)
-target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 if(NOT MSVC)
   target_compile_options(gothic-mod-runner PRIVATE -Wall -Wconversion -Werror)
 endif()
@@ -1827,7 +1795,7 @@ add_custom_target(check-npc-logical-state
 # Copy-on-Write NpcInstance templates & shared Npc::routines tables: pointer reuse, non-detaching hot paths, isolation, save/load parity, resetPositionToTA & 1k footprint proof (zero Gothic II files).
 add_executable(gothic-npc-instance-cow-contract EXCLUDE_FROM_ALL tests/npc_instance_cow_contract.cpp)
 target_link_libraries(gothic-npc-instance-cow-contract PRIVATE Jivat AiBridge)
-target_include_directories(gothic-npc-instance-cow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-npc-instance-cow-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-npc-instance-cow-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-npc-instance-cow-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1851,7 +1819,7 @@ add_custom_target(check-hot-path
 add_executable(gothic-modkit-v2-contract EXCLUDE_FROM_ALL tests/modkit_v2_contract.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-modkit-v2-contract PRIVATE Jivat)
 target_include_directories(gothic-modkit-v2-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-modkit-v2-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-modkit-v2-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-modkit-v2-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-v2-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1875,7 +1843,7 @@ add_custom_target(check-modkit-status
 add_executable(gothic-ashvale-demo-contract EXCLUDE_FROM_ALL tests/ashvale_demo_contract.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-ashvale-demo-contract PRIVATE Jivat)
 target_include_directories(gothic-ashvale-demo-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-ashvale-demo-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-ashvale-demo-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-ashvale-demo-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-ashvale-demo-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1887,7 +1855,7 @@ add_custom_target(check-ashvale-demo
 # Native glTF 2.0 skins + animations & BoneRole / SkeletonProfile unit tests.
 add_executable(gothic-gltf-skin-test EXCLUDE_FROM_ALL tests/gltf_skin_test.cpp)
 target_link_libraries(gothic-gltf-skin-test PRIVATE engine-platform)
-target_include_directories(gothic-gltf-skin-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-gltf-skin-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-gltf-skin-test PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-gltf-skin-test PRIVATE -Wall -Wconversion -Werror)
@@ -1899,7 +1867,7 @@ add_custom_target(check-gltf-skin
 # Native X-SOMA animation sidecar migration contract (M0: V1-V7, synthetic assets only, no Gothic base).
 add_executable(gothic-xsoma-anim-migration-test EXCLUDE_FROM_ALL tests/xsoma_anim_migration_test.cpp)
 target_link_libraries(gothic-xsoma-anim-migration-test PRIVATE Jivat AiBridge)
-target_include_directories(gothic-xsoma-anim-migration-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-xsoma-anim-migration-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-xsoma-anim-migration-test PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-xsoma-anim-migration-test PRIVATE -Wall -Wconversion -Werror)
@@ -1912,7 +1880,7 @@ add_custom_target(check-xsoma-anim-migration
 add_executable(gothic-modkit-assets-contract EXCLUDE_FROM_ALL tests/modkit_assets_contract.cpp)
 target_link_libraries(gothic-modkit-assets-contract PRIVATE Jivat)
 target_include_directories(gothic-modkit-assets-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-modkit-assets-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-modkit-assets-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-modkit-assets-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-assets-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1925,7 +1893,7 @@ add_custom_target(check-modkit-assets
 add_executable(gothic-modkit-patches-contract EXCLUDE_FROM_ALL tests/modkit_patches_contract.cpp tests/modkit_patches_relocation_contract.cpp)
 target_link_libraries(gothic-modkit-patches-contract PRIVATE Jivat AiBridge)
 target_include_directories(gothic-modkit-patches-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-modkit-patches-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-patches-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1950,7 +1918,7 @@ add_custom_target(check-modkit-ui
 add_executable(gothic-ai-bridge-contract EXCLUDE_FROM_ALL tests/ai_bridge_contract.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-ai-bridge-contract PRIVATE Jivat AiBridge)
 target_include_directories(gothic-ai-bridge-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-ai-bridge-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-ai-bridge-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-ai-bridge-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-ai-bridge-contract PRIVATE -Wall -Wconversion -Werror)
@@ -1971,7 +1939,7 @@ add_executable(gothic-ai-chronicle-contract EXCLUDE_FROM_ALL
 target_include_directories(gothic-ai-chronicle-contract PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/ai_bridge
   ${CMAKE_CURRENT_SOURCE_DIR}/common)
-target_include_directories(gothic-ai-chronicle-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-ai-chronicle-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 if(NOT MSVC)
   foreach(ai_unit_target
       gothic-ai-chesttake-contract

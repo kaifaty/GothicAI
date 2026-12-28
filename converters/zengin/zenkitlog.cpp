@@ -1,6 +1,6 @@
 #include "zenkitlog.h"
 
-#include <Tempest/Log>
+#include <iostream>
 #include <zenkit/Logger.hh>
 
 namespace {
@@ -12,14 +12,12 @@ void ZenKitLog::write(zenkit::LogLevel level, const char*, const char* message) 
   switch(level) {
     case zenkit::LogLevel::ERROR:
     case zenkit::LogLevel::WARNING:
-      Tempest::Log::e("[zenkit] ", message);
+      std::cerr << "[zenkit] " << message << '\n';
       break;
     case zenkit::LogLevel::INFO:
-      Tempest::Log::i("[zenkit] ", message);
-      break;
     case zenkit::LogLevel::DEBUG:
     case zenkit::LogLevel::TRACE:
-      Tempest::Log::d("[zenkit] ", message);
+      std::clog << "[zenkit] " << message << '\n';
       break;
     }
   }

@@ -37,11 +37,19 @@ freeze_engine_reference() {
   engine_library="$out/reference/engine-libraries"
   if [[ ! -d "$engine_source" ]]; then
     snapshot_tmp=$(mktemp -d "$out/reference/.source.XXXXXX")
-    if ! tar -xzf "$out/source.tar.gz" -C "$snapshot_tmp" Jivat; then
+    # Pre-extraction archives have only Jivat. Never mix them with a live SDK.
+    local trees=(Jivat)
+    if tar -tzf "$out/source.tar.gz" | grep -Fx 'sdk/content/native/' >/dev/null; then
+      trees+=(converters/zengin sdk/content/native)
+    fi
+    if ! tar -xzf "$out/source.tar.gz" -C "$snapshot_tmp" "${trees[@]}"; then
       rm -rf "$snapshot_tmp"
       return 1
     fi
     mkdir -p "$out/reference/source"
+    if [[ -d "$snapshot_tmp/sdk" ]]; then
+      mv "$snapshot_tmp/sdk" "$snapshot_tmp/converters" "$out/reference/source/"
+    fi
     mv "$snapshot_tmp/Jivat" "$engine_source"
     rmdir "$snapshot_tmp"
   fi
@@ -157,7 +165,7 @@ cp "$engine_root/build/jivat/gothic-body-runner" \
    "$engine_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
 cp "$provenance/"{source-head.txt,source.patch,configure.log,build.log,resolver-tests.json} "$task_root/provenance/body-environment.txt" "$out/"
 nice -n 10 tar --exclude=__pycache__ --exclude=.pytest_cache -czf "$out/source.tar.gz" \
-  -C "$engine_root/source" Jivat -C "$out/code" scripts evals body-service
+  -C "$engine_root/source" Jivat converters/zengin sdk/content/native -C "$out/code" scripts evals body-service
 if gq_available; then
   freeze_engine_reference "$out" "$engine_root" true
   flock -u 8

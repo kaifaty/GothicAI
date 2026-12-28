@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the game and adjacent content-convert (Jivat/build/jivat/). Everything it needs is in the repository,
-# including the engine's libraries (Jivat/lib, see Jivat/lib/VENDORED.md).
+# including libraries in Jivat/lib and sdk/content/native/lib (see Jivat/lib/VENDORED.md).
 #
 #   scripts/build-engine.sh                 # RelWithDebInfo
 #   BUILD_TYPE=Debug scripts/build-engine.sh

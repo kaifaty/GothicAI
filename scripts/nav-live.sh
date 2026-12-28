@@ -38,7 +38,7 @@ from pathlib import Path
 import sys
 root, suite = map(Path, sys.argv[1:])
 hash = hashlib.sha256()
-for source in ('Jivat', 'converters/zengin', 'scripts'):
+for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts'):
     for path in sorted((root/source).rglob('*')):
         relative = path.relative_to(root)
         if (not path.is_file() or any(part.startswith('build') or part in ('.git', '__pycache__', '.pytest_cache')
@@ -69,7 +69,7 @@ mkdir -p "$source" "$output" "$task/logs"
 PREFLIGHT
 # Own immutable snapshots only; neither game installations nor other tasks are synced.
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$queue_host:$source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$queue_host:$source/"
 rsync -rt --no-links "$suite" "$queue_host:$source/suite.json"
 if [[ "$stage" == auto || "$stage" == baseline ]]; then
   if ssh "$queue_host" "python3 - '$source/scripts' '$task' '$output' '$weights'" <<'READY'
@@ -311,7 +311,7 @@ from pathlib import Path
 import sys
 root=Path(sys.argv[1])
 hash=hashlib.sha256()
-for path in sorted(path for tree in ('Jivat', 'converters/zengin') for path in (root/tree).rglob('*')):
+for path in sorted(path for tree in ('Jivat', 'converters/zengin', 'sdk/content/native') for path in (root/tree).rglob('*')):
     if path.is_file():
         hash.update(path.relative_to(root).as_posix().encode()+b'\0')
         hash.update(path.read_bytes())
