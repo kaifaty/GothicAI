@@ -117,6 +117,8 @@ def market_access(folder, residents):
         for row in csv.DictReader(stream):
             person = residents[int(row["npc"])]
             kind = row["kind"]
+            if kind == "cargo_loss":
+                continue
             if kind != "menu":
                 person.setdefault("last_trade_events", {})[kind] = {
                     k: int(row[k]) for k in ("elapsed", "target", "amount", "gold", "cargo")

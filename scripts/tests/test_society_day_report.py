@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import society_day_report as rpt
 import society_poverty as poverty
+import society_storage as storage
 import society_worldgen as worldgen
 import society_viability_sweep as sweep
 
@@ -295,3 +296,33 @@ def test_poverty_windows_and_earnings(tmp_path):
         stream.write("world,10,2\n")
     with pytest.raises(ValueError):
         poverty.summarize(new)
+
+
+def test_storage_receipts():
+    # Time, actor, deposit, partner, trip, block, poverty, next observed action.
+    end = 2*storage.DAY
+    events = [
+        (0, 1, True, 2, 0, "contract", False, end),
+        (1, 1, True, 2, -1, "", False, end),
+        (2, 1, True, 2, 0, "", False, end),
+        (3, 3, True, 4, 0, "", False, end),
+        (700, 3, False, 1, 0, "", False, end),  # stranger, owner absent
+        (800, 2, False, 1, 0, "", True, 900),   # interrupted, no charge
+        (900, 2, False, 1, 0, "", True, end),
+        (900, 2, False, 1, 0, "", True, end),   # duplicate
+        (901, 1, False, 2, 0, "", False, end),  # unused half still in transit
+        (1200, 1, False, 2, 0, "", False, end),
+    ]
+    def counts(access, budget=3):
+        return storage.replay(events, end, budget, access, 1, 1, 1)["counts"]
+
+    shared = counts("family")
+    assert shared["deposit_contract"] == shared["deposit_unreachable"] == shared["deposit_full"] == 1
+    assert shared["issue_restricted"] == shared["issue_no_time"] == shared["issue_not_ready_or_expiring"] == 1
+    assert shared["used_lots"] == shared["stored"] == shared["poor_meals"] == 1
+    assert shared["poor_recipients"] == 1 and shared["recipients"] == 2
+    assert shared["consumed"] == 2 and shared["fees"] == 3 and not shared["remaining"]
+    assert counts("private")["nonowner"] == 0
+    assert counts("public")["nonowner"] == 1
+    assert counts("family", 1)["expired"] == 2
+    assert counts("family", 0)["stored"] == 0

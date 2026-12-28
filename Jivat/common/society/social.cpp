@@ -314,6 +314,36 @@ Time walkTimeBetween(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
   return travelSeconds(cm,npcWalkSpeed(sim,npc),sim.world->clockRate);
   }
 
+bool socialAnchor(const Sim& sim, uint32_t npc) {
+  const auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
+  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
+  if(w.offDutyState!=NoState)
+    return eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor);
+  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
+                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
+                         ss.dutyGroupOf[npc]==NoDutyGroup);
+  return anchored;
+  }
+
+// Numeric storage replay only. Synthetic villages use point zero as the common square.
+void traceStoreAccess(Sim& sim,MarketObservation& event) {
+  const auto npc = event.npc;
+  const auto& ss = sim.s.social;
+  if(ss.pool(npc))
+    event.partner = ss.homes[npc].partner;
+  if(!isHumanActive(sim,npc) || detail::moving(sim.s,npc) || isAsleep(sim,npc))
+    return;
+  const auto place = sim.s.place[npc];
+  if(place>=sim.world->points.size())
+    return;
+  const auto outward = walkTimeBetween(sim,npc,place,0);
+  const auto back = walkTimeBetween(sim,npc,0,place);
+  if(outward>=0 && back>=0)
+    event.storeTripSec = outward+back;
+  }
+
 uint32_t predictedPoint(const Sim& sim, uint32_t other) noexcept {
   if(detail::moving(sim.s,other) && sim.s.dest[other]!=NoPoint)
     return sim.s.dest[other];
@@ -1025,7 +1055,14 @@ void runDailyMaintenance(Sim& sim) {
         recordFlow(sim,i,&SocialFlows::foodSpoiled);
         }
       if(!cfg.foodLifetime && ss.foodCargo[i]>0) {
-        if(auto it=ss.privateJobs.find(i); it!=ss.privateJobs.end() && it->second.harvested)
+        const auto it = ss.privateJobs.find(i);
+        const bool reserved = it!=ss.privateJobs.end() && it->second.harvested;
+        if(sim.traceMarket) {
+          auto& event = marketEvent(sim,i,"cargo_loss",NoNpc,1,reserved ? "contract" : "free");
+          event.anchored = socialAnchor(sim,i);
+          traceStoreAccess(sim,event);
+          }
+        if(reserved)
           lapseJob(sim,i,"spoiled");
         --ss.foodCargo[i];
         --ss.goodsStock[i];
@@ -2921,19 +2958,6 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
     }
   }
 
-static bool socialAnchor(const Sim& sim, uint32_t npc) {
-  const auto& ss = sim.s.social;
-  const auto& w = *sim.world;
-  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
-  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
-  if(w.offDutyState!=NoState)
-    return eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor);
-  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
-                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
-                         ss.dutyGroupOf[npc]==NoDutyGroup);
-  return anchored;
-  }
-
 bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   if(!socialEnabled(sim))
     return false;
@@ -3299,6 +3323,8 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
   if(market) {
     market->critical = foodCrit;
     market->anchored = anchored;
+    if(foodCrit && !market->food && !market->homeFood)
+      traceStoreAccess(sim,*market);
     }
   const auto sellerRole = SocialRole(ss.socialRole[npc]);
   const bool selling = cfg.marketExchange && !anchored && !ss.privateJobs.count(npc) && ss.goodsStock[npc]>0 &&
