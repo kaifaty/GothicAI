@@ -451,10 +451,14 @@ def test_compose_and_enable_carry_a_vob_layer(tmp_path, monkeypatch):
     patches = tmp_path / 'content-staging/crops-1/worlds/NEWWORLD/grass.d/crop-field.json'
     patches.parent.mkdir(parents=True)
     patches.write_text('{"format": 1, "patches": []}\n')
+    waters = patches.parents[1] / 'water.d/bodies.json'  # and the colours of a world's waters
+    waters.parent.mkdir()
+    waters.write_text('{"format": 1, "waters": []}\n')
     result = building_set.compose('city-3', ['city-2', 'crops-1'])
-    assert result['parts'] == {'city-2': 3, 'crops-1': 1}
+    assert result['parts'] == {'city-2': 3, 'crops-1': 2}
     composition = json.loads((tmp_path / 'content-staging/city-3/composition.json').read_text())
-    assert composition['parts']['crops-1'] == ['worlds/NEWWORLD/grass.d/crop-field.json']
+    assert composition['parts']['crops-1'] == ['worlds/NEWWORLD/grass.d/crop-field.json',
+                                               'worlds/NEWWORLD/water.d/bodies.json']
     building_set.enable('city-3')
     assert (tmp_path / 'content/worlds/NEWWORLD/grass.d/crop-field.json').read_text() == patches.read_text()
     building_set.enable('city-2')
