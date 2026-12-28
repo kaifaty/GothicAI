@@ -314,6 +314,19 @@ Time walkTimeBetween(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
   return travelSeconds(cm,npcWalkSpeed(sim,npc),sim.world->clockRate);
   }
 
+bool socialAnchor(const Sim& sim, uint32_t npc) {
+  const auto& ss = sim.s.social;
+  const auto& w = *sim.world;
+  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
+  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
+  if(w.offDutyState!=NoState)
+    return eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor);
+  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
+                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
+                         ss.dutyGroupOf[npc]==NoDutyGroup);
+  return anchored;
+  }
+
 // Numeric storage replay only. Synthetic villages use point zero as the common square.
 void traceStoreAccess(Sim& sim,MarketObservation& event) {
   const auto npc = event.npc;
@@ -1046,7 +1059,7 @@ void runDailyMaintenance(Sim& sim) {
         const bool reserved = it!=ss.privateJobs.end() && it->second.harvested;
         if(sim.traceMarket) {
           auto& event = marketEvent(sim,i,"cargo_loss",NoNpc,1,reserved ? "contract" : "free");
-          event.anchored = isOnDutyShift(sim,i,sim.s.now);
+          event.anchored = socialAnchor(sim,i);
           traceStoreAccess(sim,event);
           }
         if(reserved)
@@ -2943,19 +2956,6 @@ void onSocialEvent(Sim& sim, uint32_t npc) {
         pushSocial(sim,nextShiftBoundary(sim.s.now,span),npc);
       }
     }
-  }
-
-static bool socialAnchor(const Sim& sim, uint32_t npc) {
-  const auto& ss = sim.s.social;
-  const auto& w = *sim.world;
-  const uint16_t eSt  = detail::entryState(sim,npc,sim.s.entry[npc]);
-  const uint16_t eRow = eSt==NoState ? NoState : w.stateRow[eSt];
-  if(w.offDutyState!=NoState)
-    return eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor);
-  const bool anchored = isOnDutyShift(sim,npc,sim.s.now) ||
-                        (eRow!=NoState && w.config.states.kind[eRow]==uint8_t(StateKind::Anchor) &&
-                         ss.dutyGroupOf[npc]==NoDutyGroup);
-  return anchored;
   }
 
 bool buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
