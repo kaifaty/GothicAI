@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 
 #include "utils/string_frm.h"
 #include "world/entitysimulation.h"

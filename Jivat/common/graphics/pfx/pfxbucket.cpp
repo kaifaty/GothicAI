@@ -2,9 +2,16 @@
 #include "resources.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
+
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "frameprofile.h"
 #include "graphics/mesh/submesh/pfxemittermesh.h"
@@ -58,7 +65,200 @@ float PfxBucket::ParState::lifeTime() const {
   return 1.f-life/float(maxLife);
   }
 
-std::mt19937 PfxBucket::rndEngine;
+void PfxBucket::PfxPointLightsSoA::pack(const std::vector<LightGroup::Near>& lights) {
+  count = lights.size();
+  if(count == 0)
+    return;
+  const size_t padded = (count + 3u) & ~size_t(3u);
+  if(px.size() < padded) {
+    px.resize(padded);
+    py.resize(padded);
+    pz.resize(padded);
+    invRangeSq.resize(padded);
+    cr.resize(padded);
+    cg.resize(padded);
+    cb.resize(padded);
+    }
+  for(size_t i = 0; i < count; ++i) {
+    const auto& l = lights[i];
+    px[i] = l.pos.x;
+    py[i] = l.pos.y;
+    pz[i] = l.pos.z;
+    const float r2    = l.range * l.range;
+    const float invR2 = (r2 > 0.f) ? (1.f / r2) : 0.f;
+    invRangeSq[i]     = std::isfinite(invR2) ? invR2 : 0.f;
+    cr[i] = l.color.x;
+    cg[i] = l.color.y;
+    cb[i] = l.color.z;
+    }
+  for(size_t i = count; i < padded; ++i) {
+    px[i]         = 0.f;
+    py[i]         = 0.f;
+    pz[i]         = 0.f;
+    invRangeSq[i] = 0.f;
+    cr[i]         = 0.f;
+    cg[i]         = 0.f;
+    cb[i]         = 0.f;
+    }
+  }
+
+// Irradiance of point lights at a particle, as light.frag lights a surface facing them, a quarter of it (a thin
+// puff scatters to all sides and lets most light through), without the shadow; held at 1/0.02 next to the
+// source, where the inverse square would light a puff over a fire like a lamp.
+Tempest::Vec3 PfxBucket::PfxPointLightsSoA::evalScalar(const Tempest::Vec3& at) const noexcept {
+  Vec3 sum;
+  for(size_t i = 0; i < count; ++i) {
+    const float invR2 = invRangeSq[i];
+    if(invR2 <= 0.f)
+      continue;
+    const float dx     = px[i] - at.x;
+    const float dy     = py[i] - at.y;
+    const float dz     = pz[i] - at.z;
+    const float factor = (dx * dx + dy * dy + dz * dz) * invR2;
+    if(!(factor < 1.f))
+      continue;
+    const float smooth = 1.f - factor * factor;
+    const float weight = (0.25f / std::max(factor, 0.02f)) * (smooth * smooth);
+    sum.x += cr[i] * weight;
+    sum.y += cg[i] * weight;
+    sum.z += cb[i] * weight;
+    }
+  return sum;
+  }
+
+Tempest::Vec3 PfxBucket::PfxPointLightsSoA::evalSimd(const Tempest::Vec3& at) const noexcept {
+  if(count == 0)
+    return {};
+  const size_t padded = (count + 3u) & ~size_t(3u);
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+  const __m128 vx       = _mm_set1_ps(at.x);
+  const __m128 vy       = _mm_set1_ps(at.y);
+  const __m128 vz       = _mm_set1_ps(at.z);
+  const __m128 vZero    = _mm_setzero_ps();
+  const __m128 vOne     = _mm_set1_ps(1.f);
+  const __m128 vMinF    = _mm_set1_ps(0.02f);
+  const __m128 vQuarter = _mm_set1_ps(0.25f);
+  __m128       sumR     = _mm_setzero_ps();
+  __m128       sumG     = _mm_setzero_ps();
+  __m128       sumB     = _mm_setzero_ps();
+
+  for(size_t i = 0; i < padded; i += 4u) {
+    const __m128 dx     = _mm_sub_ps(_mm_loadu_ps(px.data() + i), vx);
+    const __m128 dy     = _mm_sub_ps(_mm_loadu_ps(py.data() + i), vy);
+    const __m128 dz     = _mm_sub_ps(_mm_loadu_ps(pz.data() + i), vz);
+    const __m128 invR2  = _mm_loadu_ps(invRangeSq.data() + i);
+    const __m128 distSq = _mm_add_ps(_mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy)), _mm_mul_ps(dz, dz));
+    const __m128 factor = _mm_mul_ps(distSq, invR2);
+    const __m128 mask   = _mm_and_ps(_mm_cmplt_ps(factor, vOne), _mm_cmpgt_ps(invR2, vZero));
+    if(_mm_movemask_ps(mask) == 0)
+      continue;
+    const __m128 smooth  = _mm_sub_ps(vOne, _mm_mul_ps(factor, factor));
+    const __m128 smooth2 = _mm_mul_ps(smooth, smooth);
+    const __m128 denom   = _mm_max_ps(factor, vMinF);
+    const __m128 weight  = _mm_and_ps(_mm_mul_ps(_mm_div_ps(vQuarter, denom), smooth2), mask);
+    sumR = _mm_add_ps(sumR, _mm_mul_ps(_mm_loadu_ps(cr.data() + i), weight));
+    sumG = _mm_add_ps(sumG, _mm_mul_ps(_mm_loadu_ps(cg.data() + i), weight));
+    sumB = _mm_add_ps(sumB, _mm_mul_ps(_mm_loadu_ps(cb.data() + i), weight));
+    }
+
+  auto hsum = [](__m128 v) noexcept -> float {
+    __m128 shuf = _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 3, 0, 1));
+    __m128 s    = _mm_add_ps(v, shuf);
+    shuf        = _mm_movehl_ps(shuf, s);
+    s           = _mm_add_ss(s, shuf);
+    return _mm_cvtss_f32(s);
+    };
+  return Vec3(hsum(sumR), hsum(sumG), hsum(sumB));
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+  const float32x4_t vx       = vdupq_n_f32(at.x);
+  const float32x4_t vy       = vdupq_n_f32(at.y);
+  const float32x4_t vz       = vdupq_n_f32(at.z);
+  const float32x4_t vZero    = vdupq_n_f32(0.f);
+  const float32x4_t vOne     = vdupq_n_f32(1.f);
+  const float32x4_t vMinF    = vdupq_n_f32(0.02f);
+  const float32x4_t vQuarter = vdupq_n_f32(0.25f);
+  float32x4_t       sumR     = vdupq_n_f32(0.f);
+  float32x4_t       sumG     = vdupq_n_f32(0.f);
+  float32x4_t       sumB     = vdupq_n_f32(0.f);
+
+  for(size_t i = 0; i < padded; i += 4u) {
+    const float32x4_t dx     = vsubq_f32(vld1q_f32(px.data() + i), vx);
+    const float32x4_t dy     = vsubq_f32(vld1q_f32(py.data() + i), vy);
+    const float32x4_t dz     = vsubq_f32(vld1q_f32(pz.data() + i), vz);
+    const float32x4_t invR2  = vld1q_f32(invRangeSq.data() + i);
+    const float32x4_t distSq = vmlaq_f32(vmlaq_f32(vmulq_f32(dx, dx), dy, dy), dz, dz);
+    const float32x4_t factor = vmulq_f32(distSq, invR2);
+    const uint32x4_t  mask   = vandq_u32(vcltq_f32(factor, vOne), vcgtq_f32(invR2, vZero));
+    if(vmaxvq_u32(mask) == 0u)
+      continue;
+    const float32x4_t smooth  = vsubq_f32(vOne, vmulq_f32(factor, factor));
+    const float32x4_t smooth2 = vmulq_f32(smooth, smooth);
+    const float32x4_t denom   = vmaxq_f32(factor, vMinF);
+    const float32x4_t rawW    = vmulq_f32(vdivq_f32(vQuarter, denom), smooth2);
+    const float32x4_t weight  = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(rawW), mask));
+    sumR = vmlaq_f32(sumR, vld1q_f32(cr.data() + i), weight);
+    sumG = vmlaq_f32(sumG, vld1q_f32(cg.data() + i), weight);
+    sumB = vmlaq_f32(sumB, vld1q_f32(cb.data() + i), weight);
+    }
+  return Vec3(vaddvq_f32(sumR), vaddvq_f32(sumG), vaddvq_f32(sumB));
+#else
+  (void)padded;
+  return evalScalar(at);
+#endif
+  }
+
+bool PfxBucket::emitterNeedsTick(const ImplEmitter& e, bool isDecal, size_t blockCount) noexcept {
+  if(e.st == S_Free)
+    return false;
+  if(isDecal) {
+    if(e.st == S_Fade)
+      return true;
+    return (e.block == size_t(-1)) || (blockCount == 0u);
+    }
+  return (e.st == S_Active) || (e.st == S_Fade) || (e.block != size_t(-1));
+  }
+
+void PfxBucket::syncLiveList(std::vector<uint32_t>& liveList, uint32_t id, uint32_t& posSlot, bool needLive,
+                             std::vector<ImplEmitter>& allEmitters) {
+  if(needLive) {
+    if(posSlot == kInvalidLivePos) {
+      posSlot = uint32_t(liveList.size());
+      liveList.push_back(id);
+      }
+    return;
+    }
+  if(posSlot != kInvalidLivePos) {
+    const uint32_t pos     = posSlot;
+    const uint32_t lastPos = uint32_t(liveList.size() - 1u);
+    if(pos != lastPos) {
+      const uint32_t movedId = liveList[lastPos];
+      liveList[pos] = movedId;
+      allEmitters[movedId].livePos = pos;
+      }
+    liveList.pop_back();
+    posSlot = kInvalidLivePos;
+    }
+  }
+
+void PfxBucket::swapTailKillParticle(std::vector<ParState>& particles, PfxTrailPool* trails,
+                                     size_t offset, size_t& count, size_t& liveTotal, size_t localIdx) noexcept {
+  assert(count > 0 && localIdx < count);
+  const size_t lastLocal = count - 1u;
+  const size_t dstIdx    = offset + localIdx;
+  const size_t srcIdx    = offset + lastLocal;
+  if(localIdx != lastLocal) {
+    particles[dstIdx] = particles[srcIdx];
+    if(trails)
+      trails->moveSlot(dstIdx, srcIdx);
+    } else {
+    if(trails)
+      trails->clear(dstIdx);
+    }
+  particles[srcIdx] = {};
+  --count;
+  if(liveTotal > 0)
+    --liveTotal;
+  }
 
 bool PfxBucket::Draw::isEmpty() const {
   return count==0 || pfxGpu.isEmpty();
@@ -89,6 +289,16 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
   blockSize        = decl.flipSteady ? size_t(std::ceil(decl.ppsValue)) : size_t(reserve);
   if(blockSize==0)
     blockSize=1;
+
+  // Deterministic per-bucket PCG32 seed derived from effect name + monotonic bucket sequence.
+  static std::atomic<uint64_t> gBucketRngSeq{1u};
+  uint64_t nameHash = 14695981039346656037ULL;
+  for(const char ch : decl.dbgName) {
+    nameHash ^= uint64_t(uint8_t(ch));
+    nameHash *= 1099511628211ULL;
+    }
+  const uint64_t seq = gBucketRngSeq.fetch_add(1u, std::memory_order_relaxed);
+  rng.seed(nameHash ^ (seq * 0x9e3779b97f4a7c15ULL), seq);
 
   isAutoHaze    = FireHaze::isAutoHazeName(decl.dbgName);
   isFireEmitter = (decl.visMaterial.alpha==Material::AdditiveLight) && GpuPfx::isFireEmitterName(decl.dbgName);
@@ -217,10 +427,7 @@ bool PfxBucket::isEmptyForFrame(uint8_t fId) const {
 size_t PfxBucket::liveDynamicParticles() const {
   if(decl.isDecal())
     return 0;
-  size_t total = 0;
-  for(const auto& p : block)
-    total += p.count;
-  return total;
+  return liveParticlesCount;
   }
 
 void PfxBucket::invalidateDecal() {
@@ -231,17 +438,85 @@ void PfxBucket::invalidateDecal() {
     dirty = true;
   }
 
+void PfxBucket::syncEmitterLive(size_t id) {
+  auto&        e          = impl[id];
+  const size_t blockCount = (e.block != size_t(-1)) ? block[e.block].count : 0u;
+  const bool   needLive   = emitterNeedsTick(e, decl.isDecal(), blockCount);
+  if(!needLive)
+    e.carried = false;
+  syncLiveList(liveEmitters, uint32_t(id), e.livePos, needLive, impl);
+  }
+
+bool PfxBucket::setEmitterActive(size_t id, bool act) {
+  auto&            v     = impl[id];
+  const AllocState state = (act ? S_Active : S_Inactive);
+  if(v.st == state)
+    return false;
+  v.st = state;
+  if(act)
+    v.waitforNext = decl.ppsCreateEmDelay;
+  syncEmitterLive(id);
+  return true;
+  }
+
+void PfxBucket::syncBlockActive(Block& b) {
+  const bool needActive = (b.count > 0);
+  if(needActive) {
+    if(b.activePos == kInvalidLivePos) {
+      const uint32_t id = uint32_t(&b - block.data());
+      b.activePos = uint32_t(activeBlocks.size());
+      activeBlocks.push_back(id);
+      }
+    return;
+    }
+  if(b.activePos != kInvalidLivePos) {
+    const uint32_t pos     = b.activePos;
+    const uint32_t lastPos = uint32_t(activeBlocks.size() - 1u);
+    if(pos != lastPos) {
+      const uint32_t movedId = activeBlocks[lastPos];
+      activeBlocks[pos] = movedId;
+      block[movedId].activePos = pos;
+      }
+    activeBlocks.pop_back();
+    b.activePos = kInvalidLivePos;
+    }
+  }
+
+void PfxBucket::killParticle(Block& p, size_t localIdx) noexcept {
+  swapTailKillParticle(particles, trails.get(), p.offset, p.count, liveParticlesCount, localIdx);
+  if(p.count == 0)
+    syncBlockActive(p);
+  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+  }
+
+void PfxBucket::clearBlockParticles(Block& p) noexcept {
+  if(p.count == 0)
+    return;
+  const size_t end = p.offset + p.count;
+  for(size_t idx = p.offset; idx < end; ++idx) {
+    particles[idx] = {};
+    if(trails)
+      trails->clear(idx);
+    }
+  assert(liveParticlesCount >= p.count);
+  liveParticlesCount -= p.count;
+  p.count = 0;
+  syncBlockActive(p);
+  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+  }
+
 size_t PfxBucket::allocBlock() {
   decalSsboDirty = true;
   dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
 
-  const size_t i = freeBlocks.take(block.size(),[&](size_t i){ return !block[i].allocated; });
+  const size_t i = freeBlocks.take(block.size(),[&](size_t idx){ return !block[idx].allocated; });
   if(i<block.size()) {
     block[i].allocated = true;
+    block[i].activePos = kInvalidLivePos;
     block[i].timeTotal = 0;
-    block[i].births    = {};
+    block[i].count     = 0;
     block[i].flicker   = 1.f;
     return i;
     }
@@ -250,15 +525,17 @@ size_t PfxBucket::allocBlock() {
 
   Block& b = block.back();
   b.allocated = true;
+  b.activePos = kInvalidLivePos;
   b.offset    = particles.size();
+  b.count     = 0;
   b.timeTotal = 0;
 
   particles.resize(particles.size()+blockSize);
   if(trails)
     trails->resize(particles.size());
 
-  for(size_t i=0; i<blockSize; ++i)
-    particles[b.offset+i].life = 0;
+  for(size_t k=0; k<blockSize; ++k)
+    particles[b.offset+k].life = 0;
   return block.size()-1;
   }
 
@@ -267,6 +544,7 @@ void PfxBucket::freeBlock(size_t& i) {
     return;
   auto& b = block[i];
   assert(b.count==0);
+  assert(b.activePos==kInvalidLivePos);
 
   decalSsboDirty = true;
   dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
@@ -293,10 +571,12 @@ PfxBucket::Block& PfxBucket::getBlock(PfxSlot& e) {
   }
 
 size_t PfxBucket::allocEmitter() {
-  const size_t i = freeEmitters.take(impl.size(),[&](size_t i){ return impl[i].st==S_Free; });
+  const size_t i = freeEmitters.take(impl.size(),[&](size_t idx){ return impl[idx].st==S_Free; });
   if(i<impl.size()) {
     auto& b = impl[i];
+    assert(b.livePos==kInvalidLivePos);
     b.st      = S_Inactive;
+    b.livePos = kInvalidLivePos;
     b.flicker = {};
     // a new flame in an old slot: it has not moved yet and has no air of the last one
     b.carried = false;
@@ -306,23 +586,29 @@ size_t PfxBucket::allocEmitter() {
     b.spent   = false;
     b.born    = parent.now;
     updateTextureDemand(i);
+    syncEmitterLive(i);
     return i;
     }
   impl.emplace_back();
+  const size_t idx = impl.size()-1;
   auto& e = impl.back();
-  e.block = size_t(-1); // no backup memory
-  e.st    = S_Inactive;
-  e.born  = parent.now;
-  updateTextureDemand(impl.size()-1);
-  for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
-    forceUpdate[i] = true;
+  e.block   = size_t(-1); // no backup memory
+  e.st      = S_Inactive;
+  e.livePos = kInvalidLivePos;
+  e.born    = parent.now;
+  updateTextureDemand(idx);
+  syncEmitterLive(idx);
+  for(size_t f=0; f<Resources::MaxFramesInFlight; ++f)
+    forceUpdate[f] = true;
 
-  return impl.size()-1;
+  return idx;
   }
 
 void PfxBucket::releaseEmitter(ImplEmitter& e) {
+  const size_t id = size_t(&e-impl.data());
   e.st = S_Free;
-  freeEmitters.release(size_t(&e-impl.data()));
+  syncEmitterLive(id);
+  freeEmitters.release(id);
   }
 
 void PfxBucket::freeEmitter(size_t& id) {
@@ -333,6 +619,8 @@ void PfxBucket::freeEmitter(size_t& id) {
     if(b.count==0) {
       freeBlock(v.block);
       releaseEmitter(v);
+      } else {
+      syncEmitterLive(id);
       }
     } else {
     releaseEmitter(v);
@@ -340,9 +628,10 @@ void PfxBucket::freeEmitter(size_t& id) {
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
   updateTextureDemand(id);
-  v.next.reset();
   v.skin = nullptr;  // its owner's palette may go: a free or fading emitter emits no more
+  auto nextSlot = std::move(v.next);
   id = size_t(-1);
+  nextSlot.reset();
   shrink();
   }
 
@@ -351,12 +640,14 @@ bool PfxBucket::shrink() {
     auto& b = impl.back();
     if(b.st!=S_Free)
       break;
+    assert(b.livePos==kInvalidLivePos);
     impl.pop_back();
     }
   while(block.size()>0) {
     auto& b = block.back();
     if(b.allocated)
       break;
+    assert(b.activePos==kInvalidLivePos);
     block.pop_back();
     }
   if(particles.size()!=block.size()*blockSize) {
@@ -368,17 +659,18 @@ bool PfxBucket::shrink() {
   return false;
   }
 
-float PfxBucket::randf() {
-  return float(rndEngine()%10000)/10000.f;
+float PfxBucket::randf() noexcept {
+  return rng.nextFloat();
   }
 
-float PfxBucket::randf(float base, float var) {
+float PfxBucket::randf(float base, float var) noexcept {
   return (2.f*randf()-1.f)*var + base;
   }
 
 void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t particle) {
   auto& p   = particles[particle];
   p.landed  = false;
+  p.seed    = uint16_t(rng.nextU32() >> 16u);
   if(trails)
     trails->clear(particle);
 
@@ -581,29 +873,20 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
     }
   }
 
-void PfxBucket::finalize(Block& block, size_t particle) {
-  const size_t idx = particle+block.offset;
-  particles[idx] = {};
-  if(trails)
-    trails->clear(idx);
-  block.births.died(particle,blockSize);
-  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
-  }
-
-void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt) {
+bool PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt) {
   const size_t idx = particle+sys.offset;
   ParState& ps = particles[idx];
-  if(ps.life==0)
-    return;
+  if(ps.life==0) {
+    killParticle(sys, particle);
+    return false;
+    }
 
   if(decl.flipSteady)
-    return;
+    return true;
 
-  if(ps.life<=dt){
-    ps.life = 0;
-    sys.count--;
-    finalize(sys,particle);
-    return;
+  if(ps.life<=dt) {
+    killParticle(sys, particle);
+    return false;
     }
 
   const float dtF = float(dt);
@@ -614,7 +897,7 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
     // it lies where it landed while its trail draws in (tickTrail: the head stays, the rest ages out)
     if(maxTrlTime!=0)
       tickTrail(idx,ps,emitter,dt);
-    return;
+    return true;
     }
   const Vec3 was = ps.pos;
   if(decl.motion.active()) {
@@ -639,15 +922,15 @@ void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t
       ps.life   = uint16_t(std::min<uint64_t>(ps.life,maxTrlTime));
       parent.landAsked.emplace_back(decl.land,hit);
       if(ps.life==0) {
-        sys.count--;
-        finalize(sys,particle);
-        return;
+        killParticle(sys, particle);
+        return false;
         }
       }
     }
 
   if(maxTrlTime!=0)
     tickTrail(idx,ps,emitter,dt);
+  return true;
   }
 
 void PfxBucket::tickTrail(size_t particleIdx, const ParState& ps, ImplEmitter& emitter, uint64_t dt) {
@@ -667,9 +950,29 @@ void PfxBucket::tick(uint64_t dt, const Vec3& viewPos) {
 
 void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
   bool doShrink = false;
-  for(auto& emitter:impl) {
-    if(emitter.st==S_Free)
+  // Reverse iteration: swap-tail removal moves an already-visited/newly-appended back() into `li`,
+  // and self-spawned children (`decl.ppsCreateEm == &decl`) appended to the back wait until next tick.
+  for(size_t li = liveEmitters.size(); li-- > 0; ) {
+    if(li >= liveEmitters.size())
       continue;
+    const uint32_t id = liveEmitters[li];
+    if(impl[id].st==S_Free) {
+      syncEmitterLive(id);
+      continue;
+      }
+
+    if(impl[id].next==nullptr && decl.ppsCreateEm!=nullptr && impl[id].waitforNext<dt && impl[id].st==S_Active) {
+      // new PfxSlot() may call allocEmitter() on this same bucket when decl.ppsCreateEm == &decl,
+      // reallocating `impl`; re-index `impl[id]` afterwards.
+      auto nextSlot = std::make_unique<PfxSlot>(parent, decl.ppsCreateEm);
+      auto& em = impl[id];
+      nextSlot->setPosition(em.pos.x, em.pos.y, em.pos.z);
+      nextSlot->setActive(true);
+      nextSlot->setLooped(em.isLoop);
+      em.next = std::move(nextSlot);
+      }
+
+    auto& emitter = impl[id];
 
     const auto  dp     = emitter.pos-viewPos;
     const float dist2  = dp.quadLength();
@@ -679,22 +982,13 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
       }
     if(isFireEmitter && emitter.st==S_Active && nearby && dt>0 && dist2<3200.f*3200.f) {
       if(emitsAutoFireEmbers) {
-        const uint32_t eid = uint32_t(size_t(&emitter-impl.data())) ^
-                             uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
+        const uint32_t eid = id ^ uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
         parent.world.emitFireGpuSparks(emitter.pos, fireRateScale, float(dt)*0.001f, eid, fireSizeScale);
         }
       if(fireHazeScale != FireHaze::Scale::None && dist2 < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
         const float liftY = (fireHazeScale == FireHaze::Scale::Large) ? 28.f : 14.f;
         parent.autoHazeCandidates.push_back({emitter.pos + Vec3(0.f, liftY, 0.f), fireHazeScale});
         }
-      }
-
-    if(emitter.next==nullptr && decl.ppsCreateEm!=nullptr && emitter.waitforNext<dt && emitter.st==S_Active) {
-      emitter.next.reset(new PfxSlot(parent,decl.ppsCreateEm));
-      auto& e = *emitter.next;
-      e.setPosition(emitter.pos.x,emitter.pos.y,emitter.pos.z);
-      e.setActive(true);
-      e.setLooped(emitter.isLoop);
       }
 
     if(emitter.waitforNext>=dt)
@@ -713,15 +1007,14 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
     if(decl.flipSteady && emitter.block!=size_t(-1) && (emitter.st!=S_Active || !nearby || spent)) {
       // steady particles never die on their own: they go with their emitter or when it is out of view range
       auto& p = getBlock(emitter);
-      for(size_t i=0;i<blockSize;++i)
-        if(particles[p.offset+i].life!=0)
-          finalize(p,i);
-      p.count = 0;
+      clearBlockParticles(p);
       if(emitter.st==S_Fade || !nearby) {
         freeBlock(emitter.block);
         if(emitter.st==S_Fade) {
           releaseEmitter(emitter);
-          updateTextureDemand(size_t(&emitter-impl.data()));
+          updateTextureDemand(id);
+          } else {
+          syncEmitterLive(id);
           }
         doShrink = true;
         continue;
@@ -760,9 +1053,9 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
       const float share = decl.flipSteady ? 1.f : decl.inherit;
       if(emitter.block!=size_t(-1) && moved.quadLength()>0 && !(decl.useEmittersFOR && !decl.flipSteady)) {
         auto& p = getBlock(emitter);
-        for(size_t i=0;i<blockSize;++i)
-          if(particles[p.offset+i].life!=0)
-            particles[p.offset+i].pos += moved*share;
+        const Vec3 delta = moved*share;
+        for(size_t i=0;i<p.count;++i)
+          particles[p.offset+i].pos += delta;
         }
       if((decl.leanRise>0 || decl.plumeCm>0) && dt>0) {
         // the air past the wick is minus the emitter's motion; a jump (a teleport, the first frame) is no motion
@@ -806,23 +1099,22 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
     if(emitter.block!=size_t(-1)) {
       auto& p = getBlock(emitter);
       if(p.count>0 && !decl.flipSteady) {
-        size_t rem = p.count;
-        for(size_t i=0; i<blockSize && rem>0; ++i) {
-          if(particles[p.offset+i].life==0)
-            continue;
-          --rem;
-          tick(p,emitter,i,dt);
+        for(size_t i=0; i<p.count; ) {
+          if(tick(p,emitter,i,dt))
+            ++i;
           }
-        if(p.count==0 && (emitter.st==S_Fade || !nearby)) {
-          // free mem
-          freeBlock(emitter.block);
-          if(emitter.st==S_Fade) {
-            releaseEmitter(emitter);
-            updateTextureDemand(size_t(&emitter-impl.data()));
-            }
-          doShrink = true;
-          continue;
+        }
+      if(p.count==0 && (emitter.st==S_Fade || !nearby)) {
+        // free mem
+        freeBlock(emitter.block);
+        if(emitter.st==S_Fade) {
+          releaseEmitter(emitter);
+          updateTextureDemand(id);
+          } else {
+          syncEmitterLive(id);
           }
+        doShrink = true;
+        continue;
         }
       }
 
@@ -850,40 +1142,61 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
   }
 
 void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
-  for(auto& emitter:impl) {
-    if(emitter.st==S_Free)
+  bool doShrink = false;
+  for(size_t li = liveEmitters.size(); li-- > 0; ) {
+    if(li >= liveEmitters.size())
       continue;
-
-    auto& p = getBlock(emitter);
+    const uint32_t id = liveEmitters[li];
+    auto& emitter = impl[id];
+    if(emitter.st==S_Free) {
+      syncEmitterLive(id);
+      } else
     if(emitter.st==S_Active || emitter.st==S_Inactive) {
+      auto& p = getBlock(emitter);
       if(p.count==0) {
         tickEmit(p,emitter,1);
         decalSsboDirty = true;
         }
+      syncEmitterLive(id);
       } else
     if(emitter.st==S_Fade) {
-      for(size_t i=0; i<blockSize; ++i) {
-        particles[p.offset+i].life = 0;
-        if(trails)
-          trails->clear(p.offset+i);
+      if(emitter.block!=size_t(-1)) {
+        auto& p = block[emitter.block];
+        clearBlockParticles(p);
+        freeBlock(emitter.block);
         }
-      p.count = 0;
-      freeBlock(emitter.block);
       releaseEmitter(emitter);
       decalSsboDirty = true;
-      updateTextureDemand(size_t(&emitter-impl.data()));
+      updateTextureDemand(id);
+      doShrink = true;
       }
     }
+  if(doShrink)
+    shrink();
   }
 
 void PfxBucket::tickEmit(Block& p, ImplEmitter& emitter, uint64_t emited) {
-  p.births.emit(blockSize,emited,
-    [&](size_t i) { return particles[p.offset+i].life!=0; },
-    [&](size_t i) {
-      init(p,emitter,p.offset+i);
-      if(particles[p.offset+i].life!=0)
-        p.count++;
-      });
+  if(emited==0 || p.count>=blockSize)
+    return;
+  const size_t canEmit   = size_t(std::min<uint64_t>(emited, uint64_t(blockSize - p.count)));
+  const size_t prevCount = p.count;
+  for(size_t n = 0; n < canEmit && p.count < blockSize; ++n) {
+    const size_t dst = p.offset + p.count;
+    init(p, emitter, dst);
+    if(particles[dst].life != 0) {
+      ++p.count;
+      ++liveParticlesCount;
+      } else {
+      // Keep dense tail clean on stillborn particles (life == 0).
+      particles[dst] = {};
+      if(trails)
+        trails->clear(dst);
+      }
+    }
+  if(p.count != prevCount) {
+    syncBlockActive(p);
+    dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+    }
   }
 
 // RGB9E5: a non-negative HDR colour in 32 bits (unpackRgb9e5 in pfx.vert)
@@ -907,28 +1220,18 @@ static uint32_t packRgb9e5(const Vec3& c) {
   return q(r) | (q(g) << 9) | (q(b) << 18) | (uint32_t(e) << 27);
   }
 
-// Irradiance of point lights at a particle, as light.frag lights a surface facing them, a quarter of it (a thin
-// puff scatters to all sides and lets most light through), without the shadow; held at 1/0.02 next to the
-// source, where the inverse square would light a puff over a fire like a lamp.
-static Vec3 pointLightAt(const std::vector<LightGroup::Near>& lights, const Vec3& at) {
-  Vec3 sum;
-  for(auto& l:lights) {
-    const float factor = (l.pos-at).quadLength()/(l.range*l.range);
-    if(factor>=1.f)
-      continue;
-    const float smooth = 1.f - factor*factor;
-    sum += l.color * (0.25f/std::max(factor, 0.02f) * smooth*smooth);
-    }
-  return sum;
-  }
-
 void PfxBucket::buildSsbo(bool readOnlyLights) {
-  buildSsboTrails();
+  if(decl.hasTrails() && trails) {
+    if(trails->activeCount() > 0 || !trlCpu.empty())
+      buildSsboTrails();
+    }
 
   if(decl.isDecal()) {
     if(!decalSsboDirty)
       return;
     decalSsboDirty = false;
+    } else if(liveParticlesCount == 0 && pfxCpu.empty()) {
+    return;
     }
 
   const bool wasEmpty = pfxCpu.empty();
@@ -953,7 +1256,8 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
                                   ? ((1u << 6) | (uint32_t(decl.flipCols-1) << 7) | (uint32_t(decl.flipRows-1) << 10))
                                   : 0u;
 
-  for(auto& p:block) {
+  for(const uint32_t blockIdx : activeBlocks) {
+    auto& p = block[blockIdx];
     if(p.count==0)
       continue;
     if(lit) {
@@ -961,14 +1265,11 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
         parent.world.lights().nearLightsReadOnly(p.pos, 300.f, lights);
       else
         parent.world.lights().nearLights(p.pos, 300.f, lights);
+      scratchLightsSoA.pack(lights);
       }
 
-    size_t seen = 0;
-    for(size_t pId=0; pId<blockSize && seen<p.count; ++pId) {
-      ParState& ps = particles[pId+p.offset];
-      if(ps.life==0)
-        continue;
-      ++seen;
+    for(size_t pId=0; pId<p.count; ++pId) {
+      const ParState& ps = particles[pId+p.offset];
       if(ps.landed)
         continue;
       auto& px = pfxCpu.emplace_back();
@@ -983,14 +1284,14 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
       const float scale = 1.f*(1.f-a) + a*visSizeEndScale;
       float szX   = visSizeStart.x*scale*p.grow;
       float szY   = visSizeStart.y*scale*p.grow;
-      uint32_t flipSeed = 0;
-      if(decl.flipFrames>0) {
-        flipSeed = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
-        if(!decl.flipSteady && decl.leanRise<=0) {
-          const float jScale = 0.76f + 0.50f * float((flipSeed >> 8) & 255u) / 255.f;
-          szX *= jScale;
-          szY *= jScale;
-          }
+      // Stable per-particle flipbook seed (invariant across swap-tail compaction).
+      const uint32_t flipSeed = hasFlip
+                                  ? (uint32_t(ps.seed)*2654435761u ^ uint32_t(ps.maxLife)*40503u)
+                                  : 0u;
+      if(hasFlip && !decl.flipSteady && decl.leanRise<=0) {
+        const float jScale = 0.76f + 0.50f * float((flipSeed >> 8) & 255u) / 255.f;
+        szX *= jScale;
+        szY *= jScale;
         }
       const float szZ   = 0.1f*((szX+szY)*0.5f);
 
@@ -1022,11 +1323,10 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
       uint32_t colorU32;
       std::memcpy(&colorU32,&color,4);
       buildBilboard(px,p,ps, colorU32, szX,szY,szZ);
-      px.colorB = (lit && !lights.empty()) ? packRgb9e5(pointLightAt(lights, px.pos)) : 0;
+      px.colorB = (lit && scratchLightsSoA.count>0) ? packRgb9e5(scratchLightsSoA.evalSimd(px.pos)) : 0u;
       if(hasFlip) {
         // the atlas frame by the particle's age (a steady one: by its emitter's clock) from its own start frame
-        // (a hash of its slot and birth time)
-        const uint32_t seed  = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
+        const uint32_t seed  = flipSeed;
         const float    age   = decl.flipSteady ? float(p.timeTotal%3600000u) : float(ps.maxLife-ps.life);
         // once: the whole atlas over the particle's life, from the first frame, the last one held
         const float    t     = decl.flipOnce ? std::min(age/float(std::max<uint16_t>(ps.maxLife,1))*flipFramesF, flipFramesF-1.f)
