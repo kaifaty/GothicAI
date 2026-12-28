@@ -5,6 +5,7 @@
 #include "physicvbo.h"
 #include "ragdoll.h"
 #include "shadowbodygrid.h"
+#include "characterstaticgrid.h"
 
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -215,6 +216,8 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     };
   void OnBodyActivated(const JPH::BodyID& inBodyID, JPH::uint64) override {
     const auto* native = system.GetBodyLockInterfaceNoLock().TryGetBody(inBodyID);
+    if(native==nullptr || isCharacterCategory(logicalCategory(native->GetObjectLayer())))
+      activeCharacterGridDirty.store(true, std::memory_order_release);
     if(native==nullptr || !native->IsDynamic() || native->GetObjectLayer()!=DynamicWorld::C_Item)
       return;
     std::lock_guard<std::mutex> guard(activationMutex);
@@ -222,6 +225,8 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     }
   void OnBodyDeactivated(const JPH::BodyID& inBodyID, JPH::uint64) override {
     const auto* native = system.GetBodyLockInterfaceNoLock().TryGetBody(inBodyID);
+    if(native==nullptr || isCharacterCategory(logicalCategory(native->GetObjectLayer())))
+      activeCharacterGridDirty.store(true, std::memory_order_release);
     if(native==nullptr || !native->IsDynamic() || native->GetObjectLayer()!=DynamicWorld::C_Item)
       return;
     std::lock_guard<std::mutex> guard(activationMutex);
@@ -530,6 +535,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   uint64_t geometryEpoch = 1;
   uint64_t landscapeStaticEpoch = 1;
   uint64_t characterStaticEpoch = 1;
+  uint64_t characterMoveSeq = 1;
   struct MovedBoxCm {
     float minX = 0.f, minY = 0.f, minZ = 0.f;
     float maxX = 0.f, maxY = 0.f, maxZ = 0.f;
@@ -545,8 +551,14 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
       (1u << DynamicWorld::C_Ragdoll) | (1u << DynamicWorld::C_Fragment);
   std::vector<MovedBoxCm> movedLandscapeBoxes;
   std::vector<CollisionBody*> movedLandscapeBodies;
-  std::vector<JPH::AABox> movedCharacterBoxes;
-  std::vector<CollisionBody*> movedCharacterBodies;
+  std::vector<std::pair<JPH::BodyID, JPH::AABox>> preActiveCharacterScratch;
+  mutable ActiveCharacterGrid activeCharacterGrid;
+  mutable std::atomic<bool> activeCharacterGridDirty{true};
+  MovedCellGrid movedCharacterGrid;
+  uint64_t virtualRestHits = 0;
+  uint64_t virtualExtendedUpdates = 0;
+  std::atomic<uint64_t> floorBelowRayCasts{0};
+  std::atomic<uint64_t> floorBelowCacheHits{0};
 
   static bool isLandscapeCategory(int category) {
     return category>=0 && category<32 && ((1u<<category) & landscapeCategoryMask)!=0;
@@ -568,12 +580,12 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     movedLandscapeBodies.clear();
     movedLandscapeBoxes.clear();
     }
+  uint64_t minLiveCharacterRestSeq() const;
   void bumpCharacterStaticEpoch() {
     ++characterStaticEpoch;
-    for(auto* b : movedCharacterBodies)
-      b->movedCharacterSlot = size_t(-1);
-    movedCharacterBodies.clear();
-    movedCharacterBoxes.clear();
+    ++characterMoveSeq;
+    movedCharacterGrid.clear();
+    activeCharacterGridDirty.store(true, std::memory_order_release);
     }
   void recordMovedLandscape(CollisionBody& body, const JPH::AABox& oldM, const JPH::AABox& newM) {
     JPH::AABox merged = oldM;
@@ -598,43 +610,116 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     movedLandscapeBoxes.push_back(box);
     movedLandscapeBodies.push_back(&body);
     }
-  void recordMovedCharacter(CollisionBody* body, const JPH::AABox& oldM, const JPH::AABox& newM) {
-    JPH::AABox merged = oldM;
-    merged.Encapsulate(newM);
-    merged.ExpandBy(JPH::Vec3::sReplicate(0.05f));
-    if(body!=nullptr && body->movedCharacterSlot!=size_t(-1)) {
-      movedCharacterBoxes[body->movedCharacterSlot].Encapsulate(merged);
-      return;
+  void recordMovedCharacterAtSeq(const JPH::AABox& oldB, const JPH::AABox& newB, uint64_t seq) {
+    const auto minSeq = [this]() { return minLiveCharacterRestSeq(); };
+    const auto onOverflow = [this]() { bumpCharacterStaticEpoch(); };
+    if((oldB.GetCenter() - newB.GetCenter()).LengthSq() <= 16.f) {
+      JPH::AABox merged = oldB;
+      merged.Encapsulate(newB);
+      merged.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+      movedCharacterGrid.recordBox(merged, seq, minSeq, onOverflow);
+      } else {
+      const uint64_t epochBefore = characterStaticEpoch;
+      JPH::AABox a = oldB;
+      a.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+      movedCharacterGrid.recordBox(a, seq, minSeq, onOverflow);
+      if(characterStaticEpoch != epochBefore)
+        return;
+      JPH::AABox b = newB;
+      b.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+      movedCharacterGrid.recordBox(b, seq, minSeq, onOverflow);
       }
-    if(movedCharacterBoxes.size()>=MaxMovedBoxes) {
-      bumpCharacterStaticEpoch();
-      return;
-      }
-    if(body!=nullptr) {
-      body->movedCharacterSlot = movedCharacterBoxes.size();
-      movedCharacterBodies.push_back(body);
-      }
-    movedCharacterBoxes.push_back(merged);
     }
-  bool overlapsMovedOrActiveCharacterBody(const JPH::AABox& bounds) const {
-    for(const auto& box : movedCharacterBoxes)
-      if(box.Overlaps(bounds))
-        return true;
-    const uint32_t activeCount = system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
-    if(activeCount==0)
-      return false;
-    if(activeCount>32)
-      return true;
+  void recordMovedCharacterBox(const JPH::AABox& bounds) {
+    activeCharacterGridDirty.store(true, std::memory_order_release);
+    if(virtualCharacters.empty())
+      return;
+    const uint64_t seq = ++characterMoveSeq;
+    JPH::AABox expanded = bounds;
+    expanded.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+    movedCharacterGrid.recordBox(
+        expanded, seq,
+        [this]() { return minLiveCharacterRestSeq(); },
+        [this]() { bumpCharacterStaticEpoch(); });
+    }
+  void recordMovedCharacterPair(const JPH::AABox& oldB, const JPH::AABox& newB) {
+    activeCharacterGridDirty.store(true, std::memory_order_release);
+    if(virtualCharacters.empty())
+      return;
+    const uint64_t seq = ++characterMoveSeq;
+    recordMovedCharacterAtSeq(oldB, newB, seq);
+    }
+  void capturePreActiveCharacters() {
+    preActiveCharacterScratch.clear();
+    if(virtualCharacters.empty())
+      return;
+    const uint32_t activeBefore = system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+    if(activeBefore == 0u)
+      return;
     const JPH::BodyID* ids = system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
     const auto& bodiesNoLock = system.GetBodyLockInterfaceNoLock();
-    for(uint32_t i=0; i<activeCount; ++i) {
-      const auto* native = bodiesNoLock.TryGetBody(ids[i]);
-      if(native==nullptr || !isCharacterCategory(logicalCategory(native->GetObjectLayer())))
+    for(uint32_t k = 0; k < activeBefore; ++k) {
+      const auto* native = bodiesNoLock.TryGetBody(ids[k]);
+      if(native == nullptr || !isCharacterCategory(logicalCategory(native->GetObjectLayer())))
         continue;
-      if(native->GetWorldSpaceBounds().Overlaps(bounds))
-        return true;
+      preActiveCharacterScratch.emplace_back(ids[k], native->GetWorldSpaceBounds());
       }
-    return false;
+    }
+  void commitPostActiveCharacters() {
+    activeCharacterGridDirty.store(true, std::memory_order_release);
+    if(virtualCharacters.empty()) {
+      preActiveCharacterScratch.clear();
+      return;
+      }
+    const uint32_t activeAfter = system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+    if(preActiveCharacterScratch.empty() && activeAfter == 0u)
+      return;
+    const uint64_t seq = ++characterMoveSeq;
+    const uint64_t epochBefore = characterStaticEpoch;
+    const auto& bodiesNoLock = system.GetBodyLockInterfaceNoLock();
+    for(const auto& pre : preActiveCharacterScratch) {
+      if(characterStaticEpoch != epochBefore)
+        break;
+      const auto* native = bodiesNoLock.TryGetBody(pre.first);
+      if(native != nullptr && native->GetID() == pre.first)
+        recordMovedCharacterAtSeq(pre.second, native->GetWorldSpaceBounds(), seq);
+      else
+        recordMovedCharacterAtSeq(pre.second, pre.second, seq);
+      }
+    if(characterStaticEpoch == epochBefore && activeAfter > 0u) {
+      const JPH::BodyID* ids = system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+      for(uint32_t k = 0; k < activeAfter; ++k) {
+        if(characterStaticEpoch != epochBefore)
+          break;
+        const auto* native = bodiesNoLock.TryGetBody(ids[k]);
+        if(native == nullptr || !isCharacterCategory(logicalCategory(native->GetObjectLayer())))
+          continue;
+        const auto b = native->GetWorldSpaceBounds();
+        recordMovedCharacterAtSeq(b, b, seq);
+        }
+      }
+    preActiveCharacterScratch.clear();
+    }
+  bool overlapsMovedOrActiveCharacterBody(const JPH::AABox& bounds, uint64_t sinceSeq) const {
+    if(movedCharacterGrid.overlaps(bounds, sinceSeq))
+      return true;
+    const uint32_t activeCount = system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+    if(activeCount == 0u)
+      return false;
+    if(activeCharacterGridDirty.load(std::memory_order_acquire)) {
+      activeCharacterGrid.beginRebuild();
+      const JPH::BodyID* ids = system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+      const auto& bodiesNoLock = system.GetBodyLockInterfaceNoLock();
+      for(uint32_t i = 0; i < activeCount; ++i) {
+        const auto* native = bodiesNoLock.TryGetBody(ids[i]);
+        if(native == nullptr || !isCharacterCategory(logicalCategory(native->GetObjectLayer())))
+          continue;
+        activeCharacterGrid.addBox(native->GetWorldSpaceBounds());
+        }
+      activeCharacterGrid.endRebuild();
+      activeCharacterGridDirty.store(false, std::memory_order_release);
+      }
+    return activeCharacterGrid.query(bounds);
     }
   bool     broadphaseNeedsMaintenance = true;
   uint64_t probedInstall = 0;
@@ -799,5 +884,38 @@ struct CollisionBodyLazyContractAccess final {
     bi.SetPosition(b.id, CollisionWorld::toMeters({pose.at(3,0), pose.at(3,1), pose.at(3,2)}),
                    JPH::EActivation::DontActivate);
     bi.DeactivateBody(b.id);
+    }
+  };
+
+struct VirtualCharacterContractAccess final {
+  static bool staticRestValid(const CollisionWorld::VirtualCharacter& character);
+  static uint64_t staticRestEpoch(const CollisionWorld::VirtualCharacter& character);
+  static uint64_t staticRestSeq(const CollisionWorld::VirtualCharacter& character);
+  static uint64_t characterStaticEpoch(const CollisionWorld& world) {
+    return world.impl->characterStaticEpoch;
+    }
+  static uint64_t virtualRestHits(const CollisionWorld& world) {
+    return world.impl->virtualRestHits;
+    }
+  static uint64_t virtualExtendedUpdates(const CollisionWorld& world) {
+    return world.impl->virtualExtendedUpdates;
+    }
+  static uint64_t floorBelowRayCasts(const CollisionWorld& world) {
+    return world.impl->floorBelowRayCasts.load(std::memory_order_relaxed);
+    }
+  static uint64_t floorBelowCacheHits(const CollisionWorld& world) {
+    return world.impl->floorBelowCacheHits.load(std::memory_order_relaxed);
+    }
+  static size_t activeGridCells(const CollisionWorld& world) {
+    return world.impl->activeCharacterGrid.occupiedCells();
+    }
+  static size_t movedGridCells(const CollisionWorld& world) {
+    return world.impl->movedCharacterGrid.occupiedCells();
+    }
+  static void resetContractCounters(CollisionWorld& world) {
+    world.impl->virtualRestHits = 0;
+    world.impl->virtualExtendedUpdates = 0;
+    world.impl->floorBelowRayCasts.store(0, std::memory_order_relaxed);
+    world.impl->floorBelowCacheHits.store(0, std::memory_order_relaxed);
     }
   };
