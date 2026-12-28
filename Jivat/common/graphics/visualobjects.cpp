@@ -236,7 +236,10 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     if(hit && batch->sources[hit-1]==&mat)
       previous=&objects[batch->ids[hit-1]];
     }
-  obj.bucketId = previous ? previous->bucketId.share() : bucketsMem.alloc(mat,mesh);
+  if(type==DrawCommands::Movable && mat.hasProjection())
+    obj.bucketId = bucketsMem.alloc(mat.forMovable(),mesh);
+  else
+    obj.bucketId = previous ? previous->bucketId.share() : bucketsMem.alloc(mat,mesh);
   uint32_t pagedSubIndex = uint32_t(-1);
   if(mesh.pagedAsset!=nullptr && (obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable)) {
     if(subIndex < mesh.pagedAsset->submeshMaxClusters.size()) {
@@ -256,7 +259,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
       command = drawCmd.commandId(mat, type, obj.bucketId.toInt());
     obj.cmdId = command;
     } else {
-    obj.cmdId = drawCmd.commandId(mat, type, obj.bucketId.toInt());
+    obj.cmdId = drawCmd.commandId(obj.bucketId->mat, type, obj.bucketId.toInt());
     }
   const bool usePaged = pagedSubIndex!=uint32_t(-1) && obj.cmdId!=uint16_t(-1);
   obj.alpha     = mat.alpha;
@@ -270,7 +273,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.pagedMainCmdId      = obj.cmdId;
     obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
-    const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, mat, mat.isGhost, 0u);
+    const bool visEligible = VisualObjectsInternal::isVisBufferEligible(obj.type, obj.bucketId->mat, mat.isGhost, 0u);
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
         this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false,
         visEligible);

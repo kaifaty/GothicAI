@@ -186,6 +186,7 @@ class Material final {
     bool hasProjection()         const { return materialMaps && projectionTile>0; }
     // repeats per cm the shader projects by world position (BK_PROJECTION, opaque only); 0: by the mesh UV
     float projectionUvScale()    const;
+    Material forMovable() const;
     // the layer drawn over the projection (BK_FRINGE): it needs the projection and all three of its maps
     bool hasFringe()             const { return projectionUvScale()>0 && fringe.present(); }
     // dynamic facial wrinkle maps (BK_WRINKLE): skin only, shares fringeTex bindless slot (mutually exclusive with projection/grass/layers)

@@ -256,6 +256,17 @@ bool Material::operator ==(const Material& other) const {
          envMapping==other.envMapping;
   }
 
+Material Material::forMovable() const {
+  Material local = *this;
+  if(hasProjection()) {
+    // Projected height has no corresponding UV height field on a moving copy.
+    local.projectionTile = 0.f;
+    local.fringe = {};
+    local.displacement = {};
+    }
+  return local;
+  }
+
 float Material::projectionUvScale() const {
   return hasProjection() && alpha==Solid ? 1.f/(projectionTile*100.f) : 0.f;
   }
