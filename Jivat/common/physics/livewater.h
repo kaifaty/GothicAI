@@ -110,7 +110,7 @@ class LiveWater final {
       Block                        at;
       uint32_t                     askedOn = 0;
       uint64_t                     answeredAt = 0;
-      bool                         lost = false;    // the target is the map
+      bool                         lost = false;    // the target is calmly
       bool                         settled = false; // the levels are where they go
       Cells                        target = {}, calmly = {}; // calmly: without the solver, as RiverState has it
       bool                         river = false;   // which knows this block
