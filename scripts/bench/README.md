@@ -55,7 +55,7 @@ Record [camera cuts](water-bengar-motion.bench) and [barrel transit](water-benga
 separately. The latter follows one barrel from `water setup bengar` to the lower pond.
 With physics streaming enabled, the fixture can move its saved city barrel from an unloaded
 area to the loaded outlet. Check that the body becomes active there before measuring drift.
-The [swimming route](water-bengar-swim.bench) checks passive drift, upstream input, bank exit and a ford.
+The [swimming route](water-bengar-swim.bench) checks passive drift and upstream input in the pond under Greg's falls, then the bank exit and a ford near Bengar.
 
 Their `Water` state and `WaterContext` references to shared bench fields are in `testbench_internal.h`;
 Water-film fixtures live in `testbench_water_film.cpp` and use the same shared water helpers.
