@@ -2129,6 +2129,7 @@ int main() {
           Society::act(supply,{&choice,1});
           };
         store.gold[0] = 40;
+        supply.traceMarket = true;
         trade(2,Society::SocialAction::TradeSellGoods);
         check(store.foodCargo[2]==1 && store.merchantFood[0]==2 && supply.flows[2].cargoSold==1 &&
               supply.flows[2].goodsRevenue==supply.flows[0].goodsCost && supply.flows[0].goodsCost>0,
@@ -2140,6 +2141,13 @@ int main() {
         trade(5,Society::SocialAction::TradeBuyMeal);
         check(supply.flows[5].mealsBought==1 && store.merchantFood[0]==1,
               "a purchased meal must leave exactly one portion from this delivery");
+        const auto& events = supply.marketObservations;
+        check(events.size()==6 && std::string(events[0].kind)=="sale_start" &&
+              std::string(events[1].kind)=="sale_paid" && events[1].cargo==1 &&
+              events[1].amount==supply.flows[2].goodsRevenue && events[1].gold==store.gold[2] &&
+              std::string(events[3].kind)=="sale_failed" && std::string(events[3].reason)=="capacity" &&
+              std::string(events[5].kind)=="meal_paid" && events[5].amount==supply.flows[5].foodCost,
+              "market observations must distinguish rejection from settlement and report closing stocks");
         }
 
         wMage.config.social.economicMemory = true;
