@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Portable content validator | Omit the command | `sdk/content/validate.py` | `python3 -I sdk/content/validate.py sdk/content/example` | [Contract](../../sdk/content/README.md) |
 | Interrupted personal field work in Society Lab | Disable `social.strict_economy` | `common/society/{sim,social,snapshot}.cpp` | `gothic-society-social-contract` and paired village runs | [Field work](../society-sim.md#interrupted-field-work-2925) |
 | Automatic selection of one open issue GothicAI, fix in a separate working copy and PR in `main` | Manually run in Playbooks panel without settings | [playbook](../../.paseo/plugins/playbooks/issue-to-pr.yaml) | `validate_playbooks`, selection and publication PR | [Documentation index](../map/documents.md) |
 | Assembling characters from the installed Python package | Called manually by the team `character-tool` | [character-tool](../../character-tool/README.md) |  MAN head and tool collector tests, cross-checking of exports and tracks with previous teams | [NPC](../npc-pipeline.md), [full-length](../character-tool-plan.md) |
