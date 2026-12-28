@@ -1565,3 +1565,34 @@ In `society-trips.csv`, count menu offers separately from starts and outcomes. A
 **Reject for transfer.** Of 635 offers, 633 started and 73 paid. Sellers had moved in 387 cases and were closed in 173. Planned travel totaled 211,647 seconds. Work rose by 270,300 seconds and sleep fell by 160,800. Paid meals fell by 118 while consumed equivalents including gathering rose by 343.4. Critical hours fell from 39,049.6 to 36,635.5, yet four worlds and 89 of 180 residents worsened. Residents with no successful trial purchase lost 528 paid meals in aggregate. This is a descriptive subgroup selected after treatment.
 
 In 101/21 just one remembered trip paid, while total meals rose from 19 to 66. In 73/13 none paid and meals fell from 49 to 29. Changing earlier decisions changes subsequent interactions. These differences cannot be attributed to individual walks. Preserve the baseline. Investigate hostility in #3030 and predictable attendance in #3031 before adding more travel. Reconsider only if completed meals increase without displacing hunger onto other residents.
+
+### Merchant refusal and reputation (#3030)
+
+**Question.** If the two shops are merely closed, relaxing only their affinity check should yield no extra completed meals. If a reputation penalty is binding, paid exceptions should appear. Reject a policy if it increases hunger or persistent poverty, even with higher sales.
+
+**Provenance.** Use the assigned #3027 controls, #2950 personal-only for 101/21 and #2931 contract credit with work selection and direct prices for 73/13. Temporary instrumentation at `b780d0bec` reproduced the existing eight CSVs of both runs. At `upsertRelation` log elapsed seconds, seller, buyer, current decayed affinity, affinity delta and trust delta. Join a crossing from above −50 to −50 or below to the same second in `passGossipBelief`, the caught branch of Steal or ConflictAccuse. Preserve source minute, subject, object, teller, listener and strength. Direct witness penalties are −25, victim penalties −35 and accepted theft reports −12.
+
+| Buyer → seller | First downward threshold crossing, elapsed seconds | Affinity | Origin |
+|---|---:|---|---|
+| 101/21 → 7 | 2,144,275 | −45 → −57 | Victim 1 passed the report of the attempt at 2,087,364. Witnesses 0, 3, 8, 20. |
+| 101/21 → 6 | 2,924,069 | −44 → −56 | Teller 2 reported the attempt against 0 at 2,911,225. Witnesses 10, 22, 26, 27. |
+| 73/13 → 7 | 5,202,019 | −36 → −61 | Witnessed the attempt against 1 alongside 5, 8, 12, 15. |
+| 73/13 → 6 | 7,576,520 | −41 → −53 | At 7,555,299 resident 17 accused 13. The story followed 13 → 12 → 1 → 29 → 6, preserving minute 126401. |
+
+The last source was an inference. `ConflictAccuse` can arise from affinity at or below −40. It puts a Theft belief on the accused, who can repeat it. No matching witnessed attempt generated that report. Yet actual attempts also recur. Resident 21 was caught 188 times in 235 attempts, resident 13 was caught 121 times in 231. Each pair crossed downward once and still had affinity −127 immediately before the last recorded update. For unpinned links, decay starts after seven idle days at two points per day. Updates refresh that clock. A paid meal normally adds two points for the seller and three for the buyer. It cannot provide that recovery when refusal prevents payment.
+
+**One event or many?** In copies of the initial state, give 11 a Theft observation about 19 against 22 at strength 255. Pass it to 10, then 12, then back to 10. The weaker return and a second equally strong source 14 were rejected by 10. Total penalty −12. Move the second event seven hours later and the total becomes −24. Keep the same minute but reduce the first source to strength 100 and it is also −24. A stronger account can replace an existing belief and trigger the penalty again. Eviction can also remove the six-hour duplicate check. A teller may pass a belief three times and a new listener gets a fresh count. Major beliefs expire after 14 days.
+
+In 101/21, shops 6 and 7 accepted 829 and 1,090 theft reports with 707 and 751 distinct (subject, object, original minute) keys. In 73/13 the counts were 345 and 1,352 with 276 and 1,215 keys. One key reached shop 7 in 101 eighteen times. These keys approximate incidents. They cannot distinguish replacement from eviction. [Weaver et al.](https://pubmed.ncbi.nlm.nih.gov/17484607/) motivate distinguishing repeated exposure from independent testimony. Their study does not set a simulation penalty.
+
+**Counterfactual.** Rebuild temporary copies of `social.cpp` for six assigned contract-credit controls (1, 41, 73, 101, 102, 103), teacher, 365 days. In the shop loop bypass only the seller affinity check for a single TradeBuyMeal. Keep ordinary quotas, hours, proximity, stock and price. Skip consignment, bulk purchases and supplier actions for this exception. Recheck at settlement, debit full payment before handing over the portion and keep normal relationship updates. The second version also requires seller consent at both checks. Refuse when the seller retains an unexpired nonzero Theft report about this customer dated within the last 4,320 minutes. The risk is that older or evicted reports leave repeat offenders eligible. No loan or global reset.
+
+| Rule | Critical hours by seed in order | Total hours | Meals | Exceptional sales / coins | Poor at close | Stolen coins / portions |
+|---|---|---:|---:|---:|---:|---:|
+| Unchanged | 2,033 / 6,246 / 4,202 / 15,128 / 5,021 / 6,419 | 39,050 | 27,788 | 0 / 0 | 14 | 24,571 / 1,640 |
+| Ignore refusal | 1,224 / 8,940 / 3,944 / 9,996 / 7,738 / 8,761 | 40,602 | 28,409 | 1,006 / 6,263 | 22 | 24,490 / 1,601 |
+| Conditional prepayment | 1,767 / 8,809 / 3,628 / 11,717 / 5,783 / 8,360 | 40,063 | 28,901 | 1,010 / 6,249 | 18 | 24,349 / 1,620 |
+
+With consent and contract credit, 101/21 waited 748,344 and 835,478 seconds from the first downward crossing in the intervention arm to the first exceptional payment at shops 6 and 7. A separate combined 73/13 replay took 135,121 and 683,941 seconds. Only six of 1,010 exceptional sales lifted affinity above the threshold. In the unconditional arm the monitored pairs (13 and 21 against 6 and 7 in each seed) crossed back into refusal three times after an exception. With consent none did, but long exclusions remained.
+
+**Decision.** Reject both overrides. The greater number of meals masks losses elsewhere. Keep the reputation system unchanged for now. Test separating inferred accusations from witnessed theft and counting one penalty per incident before changing decay. Preserve independent crimes, seller losses and the original control. Stop if genuine repeat offenses escape consequences or a smaller penalty simply moves hunger to others.
