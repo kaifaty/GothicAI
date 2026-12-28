@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any
 
@@ -140,7 +141,7 @@ def _seed_facts(store: MemoryStore, branch: str, facts: list[dict[str, Any]]) ->
 
 
 def _build_scale_dataset(filler_count: int = 1650) -> list[dict[str, Any]]:
-    """Build F >= 2,000 facts exercising crimes, silences, covers, intents, testimonies, and rumors."""
+    """Build a mixed dataset exercising crimes, silences, covers, intents, testimonies, and rumors."""
     facts: list[dict[str, Any]] = []
 
     # 1. Crimes, witnesses, sides, deals, intents, silences, covers, testimonies, forgiveness.
@@ -376,11 +377,10 @@ def _build_scale_dataset(filler_count: int = 1650) -> list[dict[str, Any]]:
     })
     facts.append({"fact": "died", "npc": BANDIT, "name": "Бандит", "tag": "BDT", "killer": "PLAYER"})
 
-    # 3. Filler facts to reach F >= 2,000.
+    # 3. Filler facts to reach the requested size.
     for i in range(filler_count):
         facts.append({"fact": "belief", "npc": LOBART, "key": f"b{i}", "value": i})
 
-    assert len(facts) >= 2000
     return facts
 
 
@@ -407,12 +407,18 @@ def _assert_full_parity(
     CrimeReact(ref_link, ref_crimes)  # type: ignore[arg-type]
     ref_concerns = Concerns(ref_link, ref_chronicle, _stub_deals(ref_crimes))  # type: ignore[arg-type]
     ref_pk = PeopleKnowledge(ref_chronicle)  # type: ignore[arg-type]
-    ref_rumors = Rumors(
-        ref_link,  # type: ignore[arg-type]
-        _StubDialogue(),  # type: ignore[arg-type]
-        ref_chronicle,  # type: ignore[arg-type]
-        crimes=ref_crimes,
-    )
+    ref_rumors = Rumors.__new__(Rumors)
+    ref_rumors.link = ref_link  # type: ignore[assignment]
+    ref_rumors.dialogue = _StubDialogue()  # type: ignore[assignment]
+    ref_rumors.chronicle = ref_chronicle  # type: ignore[assignment]
+    ref_rumors.crimes = ref_crimes
+    ref_rumors.social = rumors.social
+    ref_rumors.rumors = {}
+    ref_rumors.dead = set()
+    ref_rumors.tells = defaultdict(int)
+    ref_rumors.waiting = None
+    for fact in raw_facts:
+        ref_rumors._on_fact(fact, loading=True)
 
     for npc in NPCS:
         assert crimes.known(npc) == ref_crimes.known(npc)
@@ -451,6 +457,7 @@ async def test_scale_2000_facts_exact_parity_and_o_delta_f(monkeypatch):
     link = _FakeLink("A")
     chronicle = Chronicle(link, store)  # type: ignore[arg-type]
     facts = _build_scale_dataset(1650)
+    assert len(facts) >= 2000
     _seed_facts(store, "A", facts)
 
     people_meta = {p["npc"]: {"guild": p["guild"], "npctype": 0} for p in PEOPLE}
@@ -595,7 +602,7 @@ async def test_branch_save_load_rollback_and_dynamic_flags_parity():
     pk = PeopleKnowledge(chronicle)
     rumors = Rumors(link, _StubDialogue(), chronicle, crimes=crimes)  # type: ignore[arg-type]
 
-    base_facts = _build_scale_dataset(300)[:350]
+    base_facts = _build_scale_dataset(0)
     _seed_facts(store, "A", base_facts)
     split_seq = chronicle.entries()[-1][0]
 
