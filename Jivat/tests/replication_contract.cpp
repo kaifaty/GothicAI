@@ -1,3 +1,4 @@
+#include "interpolation.h"
 #include "replication.h"
 
 #include <algorithm>
@@ -12,7 +13,28 @@ static void require(bool result,const char* message) {
     throw std::runtime_error(message);
   }
 
+static void checkInterpolation() {
+  Interpolation remote;
+  const Pose start{{1},-10,20,40,170};
+  const Pose end{{1},50,0,-20,-170};
+  const Pose other{{2},90,30,70,0};
+  require(!remote.sample(0) && !remote.push(1,1,{}),"Empty timeline produced a pose");
+  require(remote.push(1,10,start) && remote.push(1,12,end),"Valid poses rejected");
+  require(!remote.push(1,11,start) && !remote.push(1,12,start) && !remote.push(1,13,other),
+          "Stale, duplicate or wrong body accepted");
+  require(remote.sample(9)==start && remote.sample(13)==end,"Remote pose extrapolated");
+  require(remote.sample(10.5)==Pose{{1},5,15,25,175},"Fractional tick missed the shortest turn");
+  require(remote.push(2,13,start) && !remote.push(1,14,end) && remote.sample(12)==start,
+          "Teleport blended with the previous timeline");
+  require(remote.push(3,0,other) && remote.sample(0)==other,"Body change retained the old pose");
+  for(uint32_t tick=1;tick<=20;++tick)
+    require(remote.push(3,tick,Pose{{2},int32_t(tick),0,0,0}),"Timeline stopped accepting poses");
+  require(remote.sample(0)==Pose{{2},5,0,0,0} && remote.sample(18)==Pose{{2},18,0,0,0},
+          "Timeline eviction broke sample order");
+  }
+
 int main() try {
+  checkInterpolation();
   Publisher host;
   Replica guest;
   const Pose viewer{{1},0,0,0,0};

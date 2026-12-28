@@ -34,13 +34,24 @@ float Hero::speed(bool run) {
   }
 
 void Hero::teleport(const Vec3& at, float yaw) {
-  feet   = at;
-  angle  = wrap(yaw);
-  vy     = 0;
-  inJump = false;
+  restore({at, wrap(yaw), 0, depth, false, false, jumpCount, landCount});
+  }
+
+Hero::State Hero::state() const {
+  return {feet, angle, vy, depth, grounded, inJump, jumpCount, landCount};
+  }
+
+void Hero::restore(const State& saved) {
+  feet      = saved.feet;
+  angle     = saved.angle;
+  vy        = saved.vy;
+  depth     = saved.depth;
+  grounded  = saved.grounded;
+  inJump    = saved.inJump;
+  jumpCount = saved.jumpCount;
+  landCount = saved.landCount;
   body->setPosition(feet);
   body->move({}, 0, StepHeight*100.f, WalkSlope*Pi/180.f, BodyMass, nullptr);
-  grounded = false;
   }
 
 float Hero::waterAt(float x, float z, float& ground) const {

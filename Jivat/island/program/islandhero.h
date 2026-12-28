@@ -21,6 +21,17 @@ using Control = PlayerCommand;
 
 class Hero final : public CameraTarget {
   public:
+    struct State {
+      Tempest::Vec3 feet      = {};
+      float         angle     = 0;
+      float         vy        = 0;
+      float         depth     = 0;
+      bool          grounded  = false;
+      bool          inJump    = false;
+      uint32_t      jumpCount = 0;
+      uint32_t      landCount = 0;
+      };
+
     // feet: centimetres, on the ground or above it; yaw: degrees, the direction (cos, sin) of x and z
     Hero(DynamicWorld& physics, const Tempest::Vec3& feet, float yaw);
     ~Hero() override;
@@ -29,6 +40,9 @@ class Hero final : public CameraTarget {
     void tick(const Control& control, uint64_t dt);
     // Puts the hero there, standing (no fall, no jump).
     void teleport(const Tempest::Vec3& feet, float yaw);
+    // Resume from the end of a step before replaying later commands.
+    State state() const;
+    void  restore(const State& saved);
 
     const Tempest::Vec3& position() const { return feet; } // the feet, centimetres
     float                yaw()      const { return angle; }
