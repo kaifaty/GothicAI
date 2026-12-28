@@ -8,23 +8,35 @@
 
 namespace Society {
 
-// Sample the left endpoint of each five-minute interval after decisions.
-struct DayDurations {
-  explicit DayDurations(const Sim& sim) : hungry(sim.world->npcs.size()), worked(hungry.size()) {}
-
+struct ShiftSeconds {
   Time required = 0;
   Time covered  = 0;
   Time vacant   = 0;
+
+  void add(const ShiftSeconds& interval) {
+    required += interval.required;
+    covered += interval.covered;
+    vacant += interval.vacant;
+    }
+  };
+
+// Sample the left endpoint of each five-minute interval after decisions.
+struct DayDurations : ShiftSeconds {
+  explicit DayDurations(const Sim& sim)
+    : hungry(sim.world->npcs.size()), worked(hungry.size()), posts(sim.s.social.dutyGroups.size()) {}
+
   Time workSec = 0, forageSec = 0;
   uint32_t workers = 0;
   std::vector<Time> hungry;
   std::vector<uint8_t> worked;
+  std::vector<ShiftSeconds> posts;
 
   void reset() {
     required = covered = vacant = workSec = forageSec = 0;
     workers = 0;
     std::fill(worked.begin(),worked.end(),0);
     std::fill(hungry.begin(),hungry.end(),0);
+    std::fill(posts.begin(),posts.end(),ShiftSeconds{});
     }
 
   uint32_t sample(const Sim& sim) {
@@ -59,7 +71,8 @@ struct DayDurations {
         }
       }
 
-    for(const auto& group:s.social.dutyGroups) {
+    for(size_t g=0; g<s.social.dutyGroups.size(); ++g) {
+      const auto& group = s.social.dutyGroups[g];
       // minActive is concurrent demand. The group's work points can be alternatives.
       const Time demand = group.minActive;
       Time scheduled = 0, working = 0;
@@ -79,9 +92,10 @@ struct DayDurations {
         if(w.statePost[state] || fillsWork(state))
           ++working;
         }
-      required += Marks::Period*demand;
-      covered  += Marks::Period*std::min(demand,working);
-      vacant   += Marks::Period*(demand-std::min(demand,scheduled));
+      const ShiftSeconds interval{Marks::Period*demand, Marks::Period*std::min(demand,working),
+                                  Marks::Period*(demand-std::min(demand,scheduled))};
+      add(interval);
+      posts[g].add(interval);
       }
     return first;
     }

@@ -38,7 +38,8 @@ double since(Clock::time_point from) {
 
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
-                      "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only [--flows]]\n");
+                      "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
+                      "[--flows [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -54,6 +55,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
+  std::optional<std::string> shock;
   bool summaryOnly = false, flows = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -73,6 +75,8 @@ int main(int argc, char** argv) {
       policy = argv[++i];
     else if(std::strcmp(argv[i],"--flows")==0)
       flows = true;
+    else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
+      shock = argv[++i];
     else if(std::strcmp(argv[i],"--summary-only")==0)
       summaryOnly = true;
     else if(std::strcmp(argv[i],"--trace")==0 && hasValue)
@@ -125,6 +129,10 @@ int main(int argc, char** argv) {
       throw std::runtime_error("strict_economy requires teacher or random policy");
     if(flows && !summaryOnly)
       throw std::runtime_error("--flows requires --summary-only");
+    if(shock && (!flows || !w.config.social.strictEconomy))
+      throw std::runtime_error("--opening-shock requires strict_economy and --summary-only --flows");
+    if(shock && *shock!="empty-treasury" && *shock!="concentration")
+      throw std::runtime_error("unknown --opening-shock: "+*shock);
     if(summaryOnly && (!decide || !traceNpc.empty() || !w.config.social.enabled))
       throw std::runtime_error("--summary-only requires a social config, teacher or random policy and no trace");
     if(summaryOnly && days>=static_cast<unsigned long>((Society::NeverSimTime-w.startTime())/Society::DaySeconds))
@@ -153,6 +161,20 @@ int main(int argc, char** argv) {
     config.seed      = seed;
     config.decisions = decide;
     auto sim = Society::makeSim(w,config);
+    // Apply the intervention before both the balance checks and the flow report take their baseline.
+    if(shock=="empty-treasury")
+      sim.s.social.treasuryGold = 0;
+    if(shock=="concentration") {
+      auto& wallets = sim.s.social.gold;
+      if(wallets.size()!=30 || w.people!=30)
+        throw std::runtime_error("concentration requires exactly 30 residents");
+      for(size_t i=0; i<wallets.size(); ++i)
+        if(!w.npcNeeds[i] || wallets[i]!=30)
+          throw std::runtime_error("concentration requires 30 active residents with 30 coins each");
+      // The first ten residents in export order hold 80% of the same 900 coins.
+      for(size_t i=0; i<wallets.size(); ++i)
+        wallets[i] = i<10 ? 72 : 9;
+      }
     Society::DecisionBatch batch;
     std::vector<Society::Choice> choices;
     uint64_t rows = 0;
