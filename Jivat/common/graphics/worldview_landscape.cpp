@@ -429,7 +429,7 @@ std::unique_ptr<WorldView::LandscapeStreaming::PackedChunk> WorldView::Landscape
   if(translated)
     out->mesh->translateLandscape(shift);
   else
-    out->seams = LandscapeSeamField::extractRaw(*out->mesh);
+    out->seams = LandscapeSeamField::extractRaw(*out->mesh,Resources::projectedReliefPresent());
   return out;
   }
 
@@ -538,7 +538,7 @@ void WorldView::loadCompleteLandscape(const asset::WorldMesh& landscape, const C
         waterfallSys.addChunk(cellId, chunk.mesh);
         }
         it.mesh  = packLandscapeChunkMesh(chunk, materials, chunks.entries[idx].file);
-        it.seams = LandscapeSeamField::extractRaw(*it.mesh);
+        it.seams = LandscapeSeamField::extractRaw(*it.mesh,Resources::projectedReliefPresent());
         }
       catch(...) {
         it.error = std::current_exception();
