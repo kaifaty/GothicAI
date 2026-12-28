@@ -498,15 +498,15 @@ struct ResidentDistrict::Timeline {
   Society::Time nextEventTime() const {
     if(!sim.s.asked.empty())
       return sim.s.now;
-    if(sim.s.queue.empty())
-      return std::numeric_limits<Society::Time>::max();
-    return sim.s.queue.front().time;
+    const Society::Time next = sim.s.queue.empty() ? std::numeric_limits<Society::Time>::max() : sim.s.queue.front().time;
+    const auto& dates = sim.s.social.foodExpiry;
+    return dates.empty() ? next : std::min(next,std::get<0>(*dates.begin()));
     }
 
   void advance(Society::Time now, bool trim = true) {
     if(now<sim.s.now)
       throw std::runtime_error("resident district cannot rewind without its checkpoint");
-    if(sim.s.asked.empty() && (sim.s.queue.empty() || sim.s.queue.front().time>now)) {
+    if(nextEventTime()>now) {
       sim.s.now = now;
       return;
       }

@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV13 = 13; // v7-v12 strict layout plus FIFO food dates
 constexpr uint32_t VersionV12 = 12; // v11 layout, possibly no field entries, with private job credit
 constexpr uint32_t VersionV11 = 11; // v7-v10 strict layout with sparse unfinished field work
 constexpr uint32_t VersionV10 = 10; // v8 + household and food reserve flags, optional homes and supply orders
@@ -964,6 +965,58 @@ void validateSocial(const State& s, const World& w) {
 }
 
 namespace {
+template<class Codec, class Units>
+void transferFoodUnits(Codec& io, Units& units, size_t count) {
+  if constexpr(std::is_same_v<Codec,Reader>) {
+    require(count<=io.bytes.size()/(sizeof(Time)+1),"truncated food dates");
+    units.resize(count);
+    }
+  require(units.size()==count,"food date count mismatch");
+  Time previous = 0;
+  for(auto& unit:units) {
+    io.scalar(unit.born);
+    io.scalar(unit.attempts);
+    require(unit.born>=previous && unit.born<=MaxTime && unit.attempts<=7,"invalid food date or sale history");
+    previous = unit.born;
+    }
+  }
+
+void readFoodDates(Reader& reader, State& s, const SocialConfig& cfg) {
+  auto& ss = s.social;
+  int32_t lifetime = 0;
+  reader.scalar(lifetime);
+  require(lifetime==cfg.foodLifetime,"food lifetime mismatch");
+  uint32_t stores = 0;
+  reader.scalar(stores);
+  require(stores<=6*s.flags.size(),"too many food stores");
+  for(uint32_t i=0; i<stores; ++i) {
+    uint8_t kind = 0;
+    uint32_t npc = 0;
+    uint16_t count = 0;
+    reader.scalar(kind);
+    reader.scalar(npc);
+    reader.scalar(count);
+    require(kind<=uint8_t(FoodStore::Consigned) && npc<s.flags.size(),"invalid food store");
+    const auto store = FoodStore(kind);
+    require(count>0 && count<=(store==FoodStore::Shelf ? cfg.merchantTargetFood : 16),"invalid food store size");
+    auto [it,inserted] = ss.foodDates.try_emplace(std::pair{store,npc});
+    require(inserted,"duplicate food store");
+    transferFoodUnits(reader,it->second,count);
+    ss.foodExpiry.emplace(it->second.front().born+cfg.foodLifetime,store,npc);
+    }
+  validateFoodDates(ss,s.now,cfg.foodLifetime);
+  }
+
+template<class Codec, class Packet>
+void transferTravelDates(Codec& io, Packet& tv) {
+  io.scalar(tv.foodLifetime);
+  io.scalar(tv.foodCargo);
+  require(tv.foodLifetime>0 && tv.foodStock<=16 && tv.foodCargo<=4 &&
+          tv.foodCargo<=tv.goodsStock,"invalid dated traveler stock");
+  transferFoodUnits(io,tv.foodDates,tv.foodStock);
+  transferFoodUnits(io,tv.cargoDates,tv.foodCargo);
+  }
+
 template<class Codec, class Packet>
 void transferTravelSocial(Codec& io, Packet& tv) {
   io.scalar(tv.gold); io.scalar(tv.foodStock); io.scalar(tv.goodsStock);
@@ -986,20 +1039,32 @@ std::string serializeTravelerSocial(const Traveler& tv) {
   if(!tv.hasSocial) return {};
   Writer writer;
   transferTravelSocial(writer,tv);
-  if(tv.foodCargo)
-    writer.scalar(tv.foodCargo);
+  if(tv.foodLifetime) {
+    writer.scalar(uint8_t(0)); // Legacy trailers contain only a nonzero cargo count.
+    transferTravelDates(writer,tv);
+    } else {
+    require(tv.foodDates.empty() && tv.cargoDates.empty(),"unexpected traveler food dates");
+    if(tv.foodCargo)
+      writer.scalar(tv.foodCargo);
+    }
   return std::move(writer.bytes);
   }
 
 void deserializeTravelerSocial(Traveler& tv, std::string_view bytes) {
   tv.foodCargo = 0;
+  tv.foodLifetime = 0;
+  tv.foodDates.clear();
+  tv.cargoDates.clear();
   tv.hasSocial = !bytes.empty();
   if(!tv.hasSocial) return;
   Reader reader{bytes};
   transferTravelSocial(reader,tv);
   if(!reader.bytes.empty()) {
     reader.scalar(tv.foodCargo);
-    require(tv.foodCargo>0 && tv.foodCargo<=tv.goodsStock,"invalid traveler food cargo");
+    if(!tv.foodCargo)
+      transferTravelDates(reader,tv);
+    else
+      require(tv.foodCargo<=tv.goodsStock,"invalid traveler food cargo");
     }
   require(reader.bytes.empty(),"trailing traveler social data");
   }
@@ -1028,7 +1093,11 @@ std::string serialize(const Sim& sim) {
   require(!hasProgress || (hasSocial && w.config.social.strictEconomy),"field work requires strict economy");
   const auto socialVersion = w.config.social.strictEconomy ? strictVersion : VersionV5;
   const auto progressVersion = jobProgress ? VersionV12 : VersionV11;
-  writer.scalar(hasProgress ? progressVersion : (hasSocial ? socialVersion : Version));
+  const auto layout = hasProgress ? progressVersion : (hasSocial ? socialVersion : Version);
+  const bool dated = hasSocial && w.config.social.foodLifetime>0;
+  require(!dated || w.config.social.strictEconomy,"food dates require strict economy");
+  require(dated || (s.social.foodDates.empty() && s.social.foodExpiry.empty()),"unexpected food dates");
+  writer.scalar(dated ? VersionV13 : layout);
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -1062,6 +1131,8 @@ std::string serialize(const Sim& sim) {
     if(w.config.social.strictEconomy) {
       writer.array(s.social.foodCargo,w.npcs.size()+s.guests.size());
       writer.array(s.social.forageReady,w.points.size());
+      if(dated)
+        writer.scalar(uint8_t(layout));
       if(hasProgress) {
         writer.scalar(uint8_t(strictVersion));
         writer.scalar(uint32_t(s.social.fieldProgress.size()));
@@ -1123,6 +1194,17 @@ std::string serialize(const Sim& sim) {
           writer.scalar(order.reserve);
           }
         }
+      if(dated) {
+        validateFoodDates(s.social,s.now,w.config.social.foodLifetime);
+        writer.scalar(w.config.social.foodLifetime);
+        writer.scalar(uint32_t(s.social.foodDates.size()));
+        for(const auto& [key,units]:s.social.foodDates) {
+          writer.scalar(uint8_t(key.first));
+          writer.scalar(key.second);
+          writer.scalar(uint16_t(units.size()));
+          transferFoodUnits(writer,units,units.size());
+          }
+        }
       }
     }
   writer.scalar(detail::fnv1a64(writer.bytes));
@@ -1146,7 +1228,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
           version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10 ||
-          version==VersionV11 || version==VersionV12,
+          version==VersionV11 || version==VersionV12 || version==VersionV13,
           "unsupported version");
   reader.scalar(world);
   reader.scalar(config);
@@ -1211,6 +1293,14 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
+        const bool dated = version==VersionV13;
+        require(dated==(cfg.foodLifetime>0),"food dating mode mismatch");
+        if(dated) {
+          uint8_t layout = 0;
+          reader.scalar(layout);
+          require(layout>=VersionV7 && layout<=VersionV12,"invalid dated food layout");
+          version = layout;
+          }
         const bool jobProgress = version==VersionV12;
         if(version>=VersionV11) {
           uint8_t layout = 0;
@@ -1310,6 +1400,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
             }
           validateSupply(state,w);
           }
+        if(dated)
+          readFoodDates(reader,state,cfg);
         } else {
         state.social.foodCargo.assign(state.social.goodsStock.size(),0);
         }

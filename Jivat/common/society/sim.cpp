@@ -1197,6 +1197,15 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
         return s.batch.size();
       continue;
       }
+    if(!s.social.foodExpiry.empty()) {
+      const auto expiry = std::get<0>(*s.social.foodExpiry.begin());
+      if(expiry<=(more ? s.queue.front().time : horizon)) {
+        s.now = expiry;
+        sim.sameSecCache.clear();
+        expireFood(sim);
+        continue;
+        }
+      }
     if(!more)
       break;
     std::pop_heap(s.queue.begin(),s.queue.end(),later);
@@ -1520,6 +1529,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
   auto& s = sim.s;
   if(entryPoint>=w.points.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: importTraveler point out of range");
+  checkTravelerFood(sim,traveler);
   sim.sameSecCache.clear();
   const size_t nNeeds = needCount(w);
   uint32_t slot = NoNpc;
@@ -1618,6 +1628,7 @@ void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_
   auto& s = sim.s;
   if(nativeSlot>=w.npcs.size() || entryPoint>=w.points.size())
     throw std::out_of_range("society core: returnHome npc or point out of range");
+  checkTravelerFood(sim,traveler);
   sim.sameSecCache.clear();
   s.travelGoals.erase(nativeSlot);
   if(!s.needSince.empty()) {

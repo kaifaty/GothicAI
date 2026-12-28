@@ -2212,6 +2212,92 @@ int main() {
           const Society::Choice choice{who,0,Society::Chooser::Teacher};
           Society::act(test,{&choice,1});
           };
+        // Lots harvested on opposite sides of the daily tick get the same shelf life.
+        {
+          using Store = Society::FoodStore;
+          auto dated = wMage;
+          auto& policy = dated.config.social;
+          policy.foodLifetime = 2*Society::DaySeconds;
+          policy.uniformStart = true;
+          policy.startFood = 0;
+          policy.economicMemory = false;
+          auto town = Society::makeSim(dated,cfg);
+          auto& food = town.s.social;
+          food.socialRole[2] = uint8_t(Society::SocialRole::Producer);
+          const auto field = uint16_t(std::find(dated.stateNames.begin(),dated.stateNames.end(),"ZS_PICK_FP")-
+                                      dated.stateNames.begin());
+          const auto first = dated.startTime()+Society::DaySeconds-1;
+          const auto second = first+1800;
+          town.s.now = first;
+          Society::detail::socialOnNeedFilled(town,2,field,1800);
+          ++town.s.now;
+          Society::detail::onSocialEvent(town,0);
+          town.s.now = second;
+          Society::detail::socialOnNeedFilled(town,2,field,1800);
+          check(food.foodCargo[2]==2,"the daily tick must preserve the previous harvest");
+          trade(town,2,0,Action::TradeSellGoods,0);
+          check(food.merchantFood[0]==2 && food.foodDates.at({Store::Shelf,0}).at(1).born==first &&
+                food.foodDates.at({Store::Cargo,2}).at(0).born==second,
+                "delivery splits the oldest lot without refreshing either portion");
+          auto raid = town;
+          policy.foodReserve = true;
+          trade(raid,2,0,Action::TradeSellGoods,0);
+          policy.foodReserve = false;
+          auto& ledger = raid.s.social;
+          check(ledger.foodDates.at({Store::Reserve,0}).front().born==first,"reserve keeps the oldest portion");
+          for(uint32_t i=0;i<dated.npcs.size();++i)
+            if(i!=5)
+              raid.s.state[i] = uint16_t(std::find(dated.stateNames.begin(),dated.stateNames.end(),"ZS_SLEEP")-
+                                         dated.stateNames.begin());
+          trade(raid,5,0,Action::Steal,0);
+          check(ledger.foodDates.at({Store::Personal,5}).front().born==first,"theft keeps the reserve date");
+          ledger.homes.resize(dated.npcs.size());
+          ledger.homes[5].partner = 6;
+          ledger.homes[6].partner = 5;
+          ledger.homes[5].food = 1;
+          --ledger.foodStock[5];
+          Society::detail::moveFood(raid,Store::Personal,5,Store::Home,5);
+          check(Society::takeHomeRation(raid,6) && ledger.foodDates.at({Store::Personal,6}).front().born==first,
+                "withdrawing a family ration keeps its date");
+          Society::validateFoodDates(ledger,raid.s.now,policy.foodLifetime);
+
+          trade(town,2,0,Action::TradeSellGoods,0);
+          trade(town,5,0,Action::TradeBuyMeal,0);
+          town.s.now = first+policy.foodLifetime-1;
+          Society::detail::expireFood(town);
+          check(food.merchantFood[0]==3,"all unsold portions survive until the exact deadline");
+          ++town.s.now;
+          Society::detail::expireFood(town);
+          check(food.merchantFood[0]==2 && food.foodDates.at({Store::Shelf,0}).at(0).born==second,
+                "one older portion was eaten first and the other expired");
+          town.s.now = second+policy.foodLifetime;
+          Society::detail::expireFood(town);
+          check(!food.merchantFood[0] && food.goodsStock[2]==1,"only the tool survives both harvests");
+          Society::validateFoodDates(food,town.s.now,policy.foodLifetime);
+
+          policy.startFood = 2;
+          auto fresh = Society::makeSim(dated,cfg);
+          runTo(fresh,fresh.s.now+1);
+          Society::drainEvents(fresh);
+          auto restored = Society::makeSim(dated,cfg);
+          Society::deserialize(restored,Society::serialize(fresh));
+          const auto packet = Society::exportTraveler(restored,5,5005);
+          auto arrived = packet;
+          arrived.foodDates.clear();
+          Society::deserializeTravelerSocial(arrived,Society::serializeTravelerSocial(packet));
+          const auto guest = Society::importTraveler(restored,arrived,0,1);
+          auto& stores = restored.s.social;
+          check(stores.foodDates.at({Store::Personal,guest}).at(0).born==dated.startTime(),
+                "reload and travel must preserve the original date of the packed meals");
+          Society::syncActor(restored,guest,{0,true});
+          restored.flows.resize(dated.npcs.size());
+          check(Society::importTraveler(restored,arrived,0,1)==guest,"recycle guest slot");
+          Society::validateFoodDates(stores,restored.s.now,policy.foodLifetime);
+          restored.s.now = dated.startTime()+policy.foodLifetime;
+          Society::detail::expireFood(restored);
+          check(!stores.foodStock[guest] && !stores.foodStock[6],"guest and resident meals expire together");
+          Society::validateFoodDates(stores,restored.s.now,policy.foodLifetime);
+        }
         stock.gold[5] = 13;
         stock.gold[2] = 0;
         stock.foodStock[5] = 0;

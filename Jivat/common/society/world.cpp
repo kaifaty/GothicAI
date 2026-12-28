@@ -914,7 +914,7 @@ void readSocial(Config& c, const Value& doc) {
               "base_meal_price","base_food_price","base_goods_price","default_shift_pay","outlaw_daily_pay",
               "shift_hours","chat_range_min","gossip_range_min","task_range_min","pair_cooldown_min",
               "steal_cooldown_hours","gossip_ttl_days","major_ttl_days","merchant_refuse_aff",
-              "merchant_target_food","merchant_ids","innkeeper_ids","production_states","food_states","harvest_states",
+              "food_lifetime_hours","merchant_target_food","merchant_ids","innkeeper_ids","production_states","food_states","harvest_states",
               "guild_roles","talk_state","meal_state","off_duty_state"},"social");
   auto& s = c.social;
   const auto patterns = [&](const char* key, std::vector<std::string>& out) {
@@ -1005,6 +1005,11 @@ void readSocial(Config& c, const Value& doc) {
   optBool("equal_simulation",s.equalSimulation);
   optBool("paired_social_only",s.pairedSocialOnly);
   int64_t tmp = 0;
+  if(v.HasMember("food_lifetime_hours")) {
+    optInt("food_lifetime_hours",tmp,1,8760);
+    need(s.strictEconomy,"food_lifetime_hours requires strict_economy");
+    s.foodLifetime = int32_t(tmp*3600);
+    }
   if(v.HasMember("start_gold"))        { optInt("start_gold",tmp,0,100000); s.startGold = int32_t(tmp); }
   if(v.HasMember("start_food"))        { optInt("start_food",tmp,0,16); s.startFood = uint8_t(tmp); }
   if(v.HasMember("forage_capacity"))   { optInt("forage_capacity",tmp,1,255); s.forageCapacity = uint8_t(tmp); }

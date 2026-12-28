@@ -202,7 +202,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts;
+  std::ofstream out, residents, market, contracts, freshness;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -212,6 +212,47 @@ class FlowReport {
   Time firstSecond = 0;
   bool firstRation = false;
   int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
+
+  void writeFreshness(const Sim& sim, Time day) {
+    const auto& s = sim.s.social;
+    validateFoodDates(s,sim.s.now,sim.world->config.social.foodLifetime);
+    struct Dates {
+      Time cargoAge=0, shelfAge=0;
+      size_t count=0;
+      };
+    int64_t portions = 0, losses = 0, classified = 0, converted = 0;
+    for(uint32_t i=0; i<sim.flows.size(); ++i) {
+      const auto& f = sim.flows[i];
+      portions += opening[i].food+opening[i].shop+2*opening[i].cargo+2*f.harvested+f.foodMade
+                  -f.foodEaten-f.shopMeals-f.agedUnits-f.overflowUnits-f.closedUnits;
+      losses += f.cargoSpoiled+f.lotSpoiled;
+      classified += f.lostRawNoAttempt+f.lostRawCapacity+f.lostRawPrice+f.lostRawOther;
+      converted += f.convertedLots-f.cargoSold-f.peerSold-f.consignedSales;
+      }
+    std::vector<Dates> dates(sim.flows.size());
+    for(const auto& [key,units]:s.foodDates) {
+      auto& d = dates.at(key.second);
+      d.count += units.size();
+      const bool raw = key.first==FoodStore::Cargo || key.first==FoodStore::Consigned;
+      portions -= int64_t(units.size())*(raw ? 2 : 1);
+      if(key.first==FoodStore::Cargo)
+        d.cargoAge = sim.s.now-units.front().born;
+      if(key.first==FoodStore::Shelf)
+        d.shelfAge = sim.s.now-units.front().born;
+      }
+    if(portions || losses!=classified || converted)
+      throw std::runtime_error("food balance mismatch at day "+std::to_string(day));
+    for(uint32_t i=0; i<sim.flows.size(); ++i) {
+      const auto& f = sim.flows[i];
+      const auto& d = dates[i];
+      const Stocks now(s,i);
+      freshness << day << ',' << i << ',' << f.homeSpoiled << ',' << f.agedUnits << ',' << f.overflowUnits
+                << ',' << f.closedUnits << ',' << f.convertedLots << ',' << f.lostRawNoAttempt
+                << ',' << f.lostRawCapacity << ',' << f.lostRawPrice << ',' << f.lostRawOther
+                << ',' << f.returned << ',' << f.shopMeals+f.shopBulk << ',' << d.cargoAge << ',' << d.shelfAge
+                << ',' << now.cargo << ',' << now.shop << ',' << d.count << '\n';
+      }
+    }
 
   void writeResidents(const Sim& sim, Time day) {
     const auto& s = sim.s.social;
@@ -394,6 +435,13 @@ class FlowReport {
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
+      if(sim.world->config.social.foodLifetime>0) {
+        freshness.exceptions(std::ios::failbit | std::ios::badbit);
+        freshness.open(dir/"society-freshness.csv",std::ios::binary);
+        freshness << "day,npc,home_spoiled,aged_units,overflow_units,closed_units,converted_lots,"
+                     "lost_raw_no_attempt,lost_raw_capacity,lost_raw_price,lost_raw_other,returned,shelf_sold,"
+                     "oldest_cargo_sec,oldest_shelf_sec,cargo,shelf,date_entries\n";
+        }
       if(sim.traceMarket) {
         residents.exceptions(std::ios::failbit | std::ios::badbit);
         market.exceptions(std::ios::failbit | std::ios::badbit);
@@ -461,7 +509,7 @@ class FlowReport {
         int64_t homeGold = 0, homeFood = 0;
         for(const auto& f:sim.flows) {
           homeGold += f.homeGoldOut-f.homeGoldIn;
-          homeFood += f.homeFoodOut-f.homeFoodIn;
+          homeFood += f.homeFoodOut-f.homeFoodIn-f.homeSpoiled;
           jobs += f.jobStarted-f.jobDone-f.jobLapsed;
           wages += f.jobCoinIn-f.jobCoinOut;
           rations += f.jobFoodIn-f.jobFoodOut;
@@ -501,6 +549,8 @@ class FlowReport {
           }
         if(expected!=sim.s.social.treasuryGold)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
+        if(freshness.is_open())
+          writeFreshness(sim,day);
         if(sim.traceMarket)
           writeResidents(sim,day);
         write(sim,day,"world","all",people,true);
@@ -527,6 +577,8 @@ class FlowReport {
         sample(sim);
       else {
         out.close();
+        if(freshness.is_open())
+          freshness.close();
         if(sim.traceMarket) {
           residents.close();
           market.close();
