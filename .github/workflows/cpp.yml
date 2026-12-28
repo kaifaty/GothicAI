@@ -601,12 +601,9 @@ jobs:
           set -euo pipefail
           cat > "$RUNNER_TEMP/probe.cmake" <<'CMAKE'
           function(enable_probe_pch)
-            # GCC 13 emits an array-bounds error with the STL PCH in this file. Keep normal diagnostics.
-            set_source_files_properties(common/basestore.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
             foreach(target IN ITEMS engine-platform engine-rpg)
               set_property(TARGET ${target} PROPERTY DISABLE_PRECOMPILE_HEADERS OFF)
-              target_precompile_headers(${target} PRIVATE <algorithm> <array> <cmath> <filesystem>
-                <functional> <memory> <string> <unordered_map> <vector>)
+              target_precompile_headers(${target} PRIVATE <algorithm> <array> <cmath> <vector>)
               target_compile_options(${target} PRIVATE -Werror=invalid-pch)
             endforeach()
           endfunction()
