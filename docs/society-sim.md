@@ -1621,3 +1621,29 @@ In seed 1 the original shop slept for 29,044 of 104,832 samples and moved for 13
 **Displacement.** Each entry run had exactly one extra opening and one closure. In seed order the original shops' annual trading margins (shop receipts less goods cost and sales tax, before time costs) were 1,017, 985, 1,016, 1,040, 1,042, 1,096 in control. With entry they earned 836, 736, 627, 710, 780, 784. Entrants earned 238, 121, 430, 313, 312, 298. They received 986 crop lots while the original shops lost 1,014. In matched windows including the entire opening day and ending on the last full day before closure, entrants worked 193.3 hours more overall but 53.3 fewer in seed 103. All six resumed work after closure (8,489 hours excluding the closure days).
 
 **Decision.** Neither arm qualifies. Only four critical menus without rations had two meal offers. A smaller funded population can reduce the unmet count even as hunger increases. The proximity test excludes unobserved demand, and the margin excludes implicit labor costs. Check cash circulation in #3032 before revisiting posted hours together with informed buyers. Keep the #2645 transfer boundary.
+
+### Weekly village cash (#3032)
+
+**Prediction.** A levy without returning expenditure should shrink liquid balances while trade is still active. If lack of produce alone causes the collapse, changing the levy should leave turnover depressed. The first six full free contract-credit years come from #2962. Keep the 30 people, policy, seed, private hiring and dynamic prices fixed. Compare two separate temporary builds at `b780d0bec` with that control.
+
+* Waiver. Set only the retail levy in `recordShopSale` to zero instead of integer `(price+4)/8`. This is a diagnostic.
+* Delivery reward. Keep the levy. At completion of HelpShareFood, issue six treasury coins to the helper after a real portion moves to someone who was critically hungry, without personal or family rations and with less than six accessible coins. One payment per recipient per game day, with settlement at handoff. Require actual treasury funds and cap total expenditure at 900 per village. No payment for an interrupted transfer or an unfilled request. Use the existing public reward ledger. This tests payment for observed service, without advance job advertising.
+
+**Accounting.** Run `python3 scripts/society_weekly_cash.py --out weekly.csv RUN_DIR ...` on full-year `--summary-only --flows --access` folders. Reconcile all 10,900 coins per world daily, including household cash once and unspent order escrow. Difference cumulative receipts and sum daily durations. Each world reports 52 weeks and day 365 separately. Turnover counts business receipts including intermediary transactions. Idle days have zero such receipts. Idle coin-days count personal balances with neither credits nor debits that day. These measures cannot track the identities of coins.
+
+| Six years of village observations | Control | Waiver | Delivery reward |
+|---|---:|---:|---:|
+| Sales levy / other tax / public rewards | 5,327 / 0 / 0 | 0 / 0 / 0 | 10,603 / 0 / 5,400 |
+| Closing wallets + households | 73 | 5,400 | 197 |
+| Turnover / idle village-days | 199,529 / 1,179 | 530,680 / 0 | 422,868 / 390 |
+| Idle personal coin-days | 30,764 | 28,076 | 47,327 |
+| Meals bought / edible stock at close | 4,197 / 53 | 11,237 / 332 | 8,029 / 58 |
+| Critical person-hours / work hours | 811,012 / 301,503 | 143,627 / 296,717 | 355,274 / 297,509 |
+| Closing mean wallet Gini / poor residents | .93 / 155 | .94 / 77 | .88 / 151 |
+| Residents below six accessible coins at close | 173 | 138 | 166 |
+
+**Sequence.** Combined control liquidity fell from 5,400 to 5,013 by day 7 and 3,937 by day 21. During those three weeks meals rose 320 → 418 → 444 as opening food ran down. In week four sales fell to 362 with 619 edible portions remaining. By day 175 only 134 liquid coins and 60 portions remained, 59 of them on shelves. The last full week saw zero sales. All three arms had zero public work and shift pay, missed wages and clearing. The higher turnover with a waiver reduced hunger in all six seeds. The reward also helped in all six but every village exhausted its allocation, between days 148 and 298. A larger tax base then drained cash again.
+
+**Distribution.** Take the opening bottom decile by accessible funds, including ties. Net income counts earned receipts less food, inputs, hired labor and taxes, excluding theft and household transfers. In week 25 the mean of village group means was +0.16 / +1.85 / +2.03 coins respectively. Only 7/127, 9/48 and 7/38 members could afford a six-coin meal at week end. That price is a purchasing power reference, not a local quote. The populations change as balances diverge.
+
+**For #2647.** Cash loss precedes the collapse but restoring the total does not give everyone a buyer or an income. Reject both as complete repairs. Fund a recurring useful service from realized receipts with a hard reserve and a deadline. Verify the beneficiary and delivery before paying. Guard against repeated claims and ration cycling. Track displacement of private work, bottom-decile access, treasury arrears and hunger against these controls. Stop if the expenditure exhausts available funds or increases exclusion.
