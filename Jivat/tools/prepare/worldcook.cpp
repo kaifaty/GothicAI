@@ -39,7 +39,28 @@ const char* const usage =
   "       content-convert build-far-tiles <world dir> [--content <override world dir>] [--out <dir>] [--tile-cells N] [--error-cm <cm>]\n"
   "       content-convert time-world <world dir> [--content <dir>] [--out <dir>]\n";
 
-void prepareWorlds(const fs::path& base, const std::string& fingerprint) {
+// The index identifies the input GLBs, not the derived payloads. Hash the files
+// in a fixed order independent of the cache root and directory enumeration.
+static std::string cacheDigest(const fs::path& out, const WorldCellManifest& manifest) {
+  std::string entries;
+  const auto add=[&](const fs::path& relative) {
+    entries+=relative.generic_string();
+    entries+='\0';
+    entries+=BaseImport::sha256File(out/relative);
+    };
+  add(wci::FileName);
+  add(wcl::FileName);
+  add(wcol::FileName);
+  add(CollisionPages::FileName);
+  add(wft::FileName);
+  for(const auto& cell:manifest.cells)
+    add(fs::path(cell.drawFile()).replace_extension(".wcb"));
+  return BaseImport::sha256(entries);
+  }
+
+bool prepareWorlds(const fs::path& base, const std::string& fingerprint) {
+  bool prepared=false;
+  constexpr const char* marker="d4.sha256";
   for(const auto& entry:fs::directory_iterator(base/"content"/"worlds")) {
     const auto& dir=entry.path();
     if(!entry.is_directory() || !fs::is_regular_file(dir/"world.json") || fs::exists(dir/wci::FileName))
@@ -49,7 +70,8 @@ void prepareWorlds(const fs::path& base, const std::string& fingerprint) {
     const auto verify=[&](const fs::path& out) {
       const auto path=out/wci::FileName;
       const auto bytes=gothicglb::readFile(path);
-      checkCookedIndex(CookedIndex::open(bytes,path.string()),manifest);
+      const auto index=CookedIndex::open(bytes,path.string());
+      checkCookedIndex(index,manifest);
       const CookedSet set{path,sha256Bytes(bytes),manifest.source,manifest.cells.size(),{},dir,{}};
       checkClothBundle(ClothBundle::read(out/wcl::FileName),set);
       const auto collision=out/wcol::FileName;
@@ -59,19 +81,35 @@ void prepareWorlds(const fs::path& base, const std::string& fingerprint) {
       if(CollisionPages::open(set,&source).blocks().empty())
         throw std::runtime_error("empty collision page catalogue");
       checkFarTileBundle(FarTileBundle::openHeader(out/wft::FileName),set);
-      for(const auto& cell:manifest.cells)
-        if(fs::file_size(cookedChunkPath(dir,{},cell.drawFile(),out))==0)
-          throw std::runtime_error("empty cooked world cell");
+      if(fs::exists(out/marker)) {
+        const auto digest=cacheDigest(out,manifest);
+        if(fs::file_size(out/marker)!=digest.size())
+          throw std::runtime_error("invalid cooked world digest");
+        const auto stored=gothicglb::readFile(out/marker);
+        if(!std::equal(stored.begin(),stored.end(),digest.begin(),digest.end()))
+          throw std::runtime_error("cooked world digest mismatch");
+        return;
+        }
+      // Older caches have no digest. Validate their records without rewriting them.
+      for(size_t i=0;i<manifest.cells.size();++i) {
+        const auto& file=manifest.cells[i].drawFile();
+        const auto chunk=CookedChunk::read(cookedChunkPath(dir,{},file,out),true);
+        checkCookedCell(chunk,i,manifest,index,chunkGlbPath(dir,{},file));
+        }
       };
     BaseStore::prepareWorld(fingerprint,dir.filename(),verify,[&](const fs::path& out) {
       std::cerr << "Preparing world " << FileUtil::pathToUtf8(dir.filename()) << "\n";
       const auto stats=cookWorldChunks(dir,{},out);
       const auto collision=cookCollisionBundle(dir,{},out,{});
       const auto far=cookFarTileBundle(dir,{},out,{});
+      const auto digest=cacheDigest(out,manifest);
+      gothicglb::writeFile(out/marker,digest.data(),digest.size());
       std::cerr << stats.cells << " cells, " << stats.clothSurfaces << " cloth surfaces, "
                 << collision.outputTriangles << " collision triangles, " << far.tileCount << " far tiles\n";
       });
+    prepared=true;
     }
+  return prepared;
   }
 
 namespace {

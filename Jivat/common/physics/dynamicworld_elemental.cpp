@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
+#include <cmath>
 
 // Stage 4 of docs/physics-fx-architecture.md:
 // 1. Temporary Jolt ice-crust colliders over frozen water cells (ice bridges).
@@ -52,16 +54,24 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
       elemental->frozen.clear();
     }
   if(!ElementalCfg::enabled()) {
-    if(elemental != nullptr && (!elemental->iceSlabs.empty() || elemental->burningProps != 0u || elemental->frozenProps != 0u))
+    if(elemental != nullptr &&
+       (!elemental->iceSlabs.empty() || elemental->burningProps != 0u ||
+        elemental->frozenProps != 0u || !elemental->activeProps.empty()))
       clearElemental();
+    if(elemental != nullptr)
+      elemental->lastInspectedProps = 0u;
     releaseIceLoads();
     return;
     }
   if(fieldEmpty) {
     if(elemental == nullptr)
       return;
-    if(elemental->iceSlabs.empty() && elemental->burningProps == 0u && elemental->frozenProps == 0u) {
+    const bool propsActive =
+        (movableVobs != nullptr && movableVobs->destructionEnabled && !elemental->activeProps.empty());
+    if(elemental->iceSlabs.empty() && elemental->burningProps == 0u &&
+       elemental->frozenProps == 0u && !propsActive) {
       elemental->lastTickUs = 0u;
+      elemental->lastInspectedProps = 0u;
       releaseIceLoads();
       return;
       }
@@ -83,25 +93,29 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
   // ---------------------------------------------------------------------------
   // 2. Elemental destruction & frost embrittlement of FractureMesh v3 props
   // ---------------------------------------------------------------------------
-  uint32_t burningProps = 0u;
-  uint32_t frozenProps  = 0u;
+  uint32_t burningProps   = 0u;
+  uint32_t frozenProps    = 0u;
+  uint32_t inspectedProps = 0u;
   if(movableVobs != nullptr && movableVobs->destructionEnabled) {
     Tempest::Vec2 lo, hi;
-    field.boundsXZ(lo, hi);
-    for(auto* obj : movableVobs->bodies) {
+    const bool hasBounds = !fieldEmpty && field.boundsXZ(lo, hi);
+
+    const auto processProp = [&](BodyData* obj, bool allowInField) {
       if(obj == nullptr || obj->body == nullptr || !obj->body->resident() || obj->fractureRule == nullptr ||
          obj->movableShape == nullptr || obj->movableShape->fracture == nullptr ||
-         obj->pose->broken || obj->pendingBreak)
-        continue;
-
-      if(fieldEmpty) {
-        obj->frostBrittle = 0.f;
-        continue;
+         obj->pose->broken || obj->pendingBreak) {
+        if(obj != nullptr && obj->elementalOwner == elemental.get())
+          elemental->eraseProp(*obj);
+        return;
         }
 
-      if(outsideField(obj->current, obj->localBounds, lo, hi)) {
+      ++inspectedProps;
+
+      if(!allowInField || !hasBounds || outsideField(obj->current, obj->localBounds, lo, hi)) {
         obj->frostBrittle = 0.f;
-        continue;
+        if(obj->elementalOwner == elemental.get())
+          elemental->eraseProp(*obj);
+        return;
         }
 
       const Tempest::Vec3 pos = obj->body->centerOfMass();
@@ -110,14 +124,18 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
         const float dz = pos.z - observerPos.z;
         if(dx * dx + dz * dz > maxDistSq) {
           obj->frostBrittle = 0.f;
-          continue;
+          if(obj->elementalOwner == elemental.get())
+            elemental->eraseProp(*obj);
+          return;
           }
         }
 
+      bool keepActive = false;
       const auto s = field.sample(pos);
       if(s.frost >= kFrostThreshold) {
         obj->frostBrittle = std::clamp(s.frost, 0.f, 1.f);
         ++frozenProps;
+        keepActive = true;
         } else {
         obj->frostBrittle = 0.f;
         }
@@ -125,6 +143,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
       if(s.temp > kFireBurnThreshold &&
          fracturePropFlammable(obj->fractureRule->className, obj->movableShape->material)) {
         ++burningProps;
+        keepActive = true;
         if(dt > 0.f) {
           const float heat01 = std::clamp((s.temp - kFireBurnThreshold) / (1.f - kFireBurnThreshold), 0.f, 1.f);
           const float burnDmg = kFireBurnDps * heat01 * dt;
@@ -140,7 +159,97 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
             obj->breakDirection = Tempest::Vec3(0.f, 1.f, 0.f);
             obj->breakImpulse   = 65.f;
             ++elemental->burnedBreaks;
+            keepActive = false;
             }
+          }
+        }
+
+      if(keepActive)
+        elemental->activateProp(*obj);
+      else if(obj->elementalOwner == elemental.get())
+        elemental->eraseProp(*obj);
+      };
+
+    if(!hasBounds) {
+      if(!elemental->activeProps.empty()) {
+        MovableVobs::SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
+                                  elemental->activeDirty, &BodyData::elementalSlot);
+        for(size_t i = 0; i < elemental->activeProps.size(); ++i)
+          processProp(elemental->activeProps[i], false);
+        }
+      } else {
+      if(++elemental->visitStamp == 0u)
+        ++elemental->visitStamp;
+      const uint64_t stamp = elemental->visitStamp;
+
+      if(stream != nullptr && stream->installed) {
+        constexpr double kSamplePadCm = double(ElementalCfg::CellSizeCm);
+        double qMinX = double(lo.x) - kSamplePadCm;
+        double qMaxX = double(hi.x) + kSamplePadCm;
+        double qMinZ = double(lo.y) - kSamplePadCm;
+        double qMaxZ = double(hi.y) + kSamplePadCm;
+        if(hasObserver) {
+          qMinX = std::max(qMinX, double(observerPos.x) - double(kObserverRadiusCm));
+          qMaxX = std::min(qMaxX, double(observerPos.x) + double(kObserverRadiusCm));
+          qMinZ = std::max(qMinZ, double(observerPos.z) - double(kObserverRadiusCm));
+          qMaxZ = std::min(qMaxZ, double(observerPos.z) + double(kObserverRadiusCm));
+          }
+        if(std::isfinite(qMinX) && std::isfinite(qMaxX) && std::isfinite(qMinZ) && std::isfinite(qMaxZ) &&
+           qMinX <= qMaxX && qMinZ <= qMaxZ) {
+          const auto clampCell = [](double cm) -> int32_t {
+            const double c = std::floor(cm / double(TerrainObjects::CellSize));
+            if(c <= double(INT32_MIN))
+              return INT32_MIN;
+            if(c >= double(INT32_MAX))
+              return INT32_MAX;
+            return int32_t(c);
+            };
+          const ChunkId qLo{clampCell(qMinX), clampCell(qMinZ)};
+          const ChunkId qHi{clampCell(qMaxX), clampCell(qMaxZ)};
+          TerrainObjects::visitChanges(stream->cells, qLo, qHi, false, {}, {},
+            [&](int32_t, int32_t, const std::vector<Stream::Entry*>& row) {
+              for(auto* entry : row) {
+                if(entry == nullptr || entry->obj.movableOwner != movableVobs.get())
+                  continue;
+                auto* obj = &entry->obj;
+                if(obj->elementalVisitStamp == stamp)
+                  continue;
+                obj->elementalVisitStamp = stamp;
+                processProp(obj, true);
+                }
+              });
+          }
+
+        if(!movableVobs->tracked.empty()) {
+          MovableVobs::SlotIterGuard trackedGuard(movableVobs->tracked, movableVobs->trackedIterDepth,
+                                     movableVobs->trackedDirty, &BodyData::trackedSlot);
+          for(size_t i = 0; i < movableVobs->tracked.size(); ++i) {
+            auto* obj = movableVobs->tracked[i];
+            if(obj == nullptr || obj->elementalVisitStamp == stamp)
+              continue;
+            obj->elementalVisitStamp = stamp;
+            processProp(obj, true);
+            }
+          }
+        } else {
+        for(size_t i = 0; i < movableVobs->bodies.size(); ++i) {
+          auto* obj = movableVobs->bodies[i];
+          if(obj == nullptr || obj->elementalVisitStamp == stamp)
+            continue;
+          obj->elementalVisitStamp = stamp;
+          processProp(obj, true);
+          }
+        }
+
+      if(!elemental->activeProps.empty()) {
+        MovableVobs::SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
+                                  elemental->activeDirty, &BodyData::elementalSlot);
+        for(size_t i = 0; i < elemental->activeProps.size(); ++i) {
+          auto* obj = elemental->activeProps[i];
+          if(obj == nullptr || obj->elementalVisitStamp == stamp)
+            continue;
+          obj->elementalVisitStamp = stamp;
+          processProp(obj, false);
           }
         }
       }
@@ -153,9 +262,10 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
       clothWorld->clearElementalField();
     }
 
-  elemental->burningProps = burningProps;
-  elemental->frozenProps  = frozenProps;
-  elemental->lastTickUs   = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+  elemental->burningProps       = burningProps;
+  elemental->frozenProps        = frozenProps;
+  elemental->lastInspectedProps = inspectedProps;
+  elemental->lastTickUs         = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - t0).count());
   }
 
@@ -311,9 +421,11 @@ void DynamicWorld::clearElemental() {
       elemental->iceLoads.emplace(slab.first, slab.second.body->position());
     elemental->iceSlabs.clear();
     elemental->noSlab.clear();
-    elemental->burningProps = 0u;
-    elemental->frozenProps  = 0u;
-    elemental->lastTickUs   = 0u;
+    elemental->clearActiveProps();
+    elemental->burningProps       = 0u;
+    elemental->frozenProps        = 0u;
+    elemental->lastTickUs         = 0u;
+    elemental->lastInspectedProps = 0u;
     if(hadSlabs)
       world->bumpGeometryEpoch();
     }

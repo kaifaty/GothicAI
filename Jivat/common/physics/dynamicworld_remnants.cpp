@@ -14,7 +14,8 @@ DynamicWorld::BodyData* DynamicWorld::fragmentOf(uintptr_t fragment, uint32_t& g
     return nullptr;
   // The pointer came from a query: it is trusted only as one of the live bodies of debris.
   const auto* body=reinterpret_cast<const CollisionWorld::CollisionBody*>(fragment);
-  for(auto* obj:movableVobs->bodies)
+  for(auto* obj:movableVobs->bodies) {
+    if(obj==nullptr) continue;
     for(uint32_t g=0;g<obj->fragments.size();++g) {
       if(obj->fragments[g].get()!=body || !body->resident())
         continue;
@@ -24,6 +25,7 @@ DynamicWorld::BodyData* DynamicWorld::fragmentOf(uintptr_t fragment, uint32_t& g
       group=g;
       return obj;
       }
+    }
   return nullptr;
   }
 
@@ -79,7 +81,11 @@ void DynamicWorld::breakRemnants(BodyData& obj) {
       });
     if(next==obj.fragmentRemnant.end())
       return;
+    const uint32_t slot=obj.trackedSlot;
     breakRemnant(obj,uint32_t(next-obj.fragmentRemnant.begin()));
+    if(movableVobs->trackedIterDepth>0u && slot!=BodyData::InvalidSlot &&
+       (slot>=movableVobs->tracked.size() || movableVobs->tracked[slot]!=&obj))
+      return;
     }
   }
 
@@ -148,12 +154,12 @@ void DynamicWorld::breakRemnant(BodyData& obj, uint32_t group) {
   obj.fragmentGroup=pieceGroup;
   chooseLastingGroups(obj);
   obj.fragmentsWereSleeping=false;
-  syncFragments(obj);
   obj.breakImpulse=blow.impulse;
   emitBreakNoise(obj,center);
   if(auto* probe=BenchProbe::get(); probe!=nullptr && probe->active())
     probe->destructionBreak(reinterpret_cast<uintptr_t>(&obj),obj.fragmentGroup.size(),
                             float(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count()),true);
+  syncFragments(obj);
   }
 
 bool DynamicWorld::meleeStoppedRemnant(const MeleeBladeContact& contact, float weaponDamage, float strength,
