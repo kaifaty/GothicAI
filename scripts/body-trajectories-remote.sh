@@ -106,7 +106,7 @@ cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" 
    "$task_root/provenance/configure.log" "$task_root/provenance/build.log" \
    "$task_root/provenance/resolver-tests.json" "$out/"
 cp "$engine_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
-nice -n 10 tar -czf "$out/source.tar.gz" -C "$engine_root/source" Jivat -C "$task_root/source" scripts evals
+nice -n 10 tar -czf "$out/source.tar.gz" -C "$engine_root/source" Jivat converters/zengin sdk/content/native -C "$task_root/source" scripts evals
 suite_source="$task_root/source"
 engine_source="$engine_root/source/Jivat"
 engine_library="$engine_root/build"

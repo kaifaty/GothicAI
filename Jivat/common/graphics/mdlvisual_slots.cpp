@@ -1,4 +1,5 @@
 #include "mdlvisual.h"
+#include "game/gamerules.h"
 #include "resources.h"
 #include "mdlvisual_internal.h"
 #include "gameservices.h"

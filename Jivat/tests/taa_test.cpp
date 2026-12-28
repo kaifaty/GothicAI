@@ -1135,8 +1135,8 @@ void waterShoreMath() {
   require(WaterShore::resolveEnabled(true, 0) == false, "bench 0 overrides ini");
   require(WaterShore::resolveEnabled(false, 1) == true, "bench 1 overrides ini");
 
-  // 2. Wetness::Push layout with shoreline parameters (must stay 32 bytes).
-  static_assert(sizeof(Wetness::Push) == 64, "Wetness::Push is 64 bytes (base + shore + waterfall spray capsule)");
+  // 2. Wetness::Push layout with shoreline parameters (as in wet_surface.frag).
+  static_assert(sizeof(Wetness::Push) == 80, "Wetness::Push is 80 bytes (base + shore + waterfall spray capsule + water trace)");
   const auto p = Wetness::makePush(Wetness::State{}, 12345u, true, false, true, -6400.f, -6400.f, 1.f / 12800.f);
   require((p.flags & Wetness::FlagHasShore) != 0u, "shore flag packed in Wetness::Push");
   require(std::abs(p.shoreOriginX + 6400.f) < 1e-3f && std::abs(p.shoreInvExtent - 1.f / 12800.f) < 1e-7f,

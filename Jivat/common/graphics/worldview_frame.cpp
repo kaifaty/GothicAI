@@ -135,6 +135,16 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
           }
         }
       }
+    if(gpuPfx) {
+      for(const auto& s : solver.takeSpray()) {
+        const float strong = std::clamp(s.pos.w / 3.f, 0.25f, 1.f);
+        auto drops = GpuPfx::preset(GpuPfx::Kind::Water, {s.pos.x, s.pos.y + 4.f, s.pos.z}, uint32_t(3.f + 6.f * strong));
+        drops.dir       = {s.velocity.x * 0.45f, 1.f, s.velocity.z * 0.45f};
+        drops.speedMin *= 0.6f + 0.7f * strong;
+        drops.speedMax *= 0.6f + 0.7f * strong;
+        gpuPfx->emit(drops);
+        }
+      }
     envMap.update(elemField, camera.originLwc());
     const auto& ep = envMap.params();
     sGlobal.setEnvField(envMap.active() ? Vec4(ep.originX, ep.originZ, ep.invExtent, 1.f) : Vec4(),

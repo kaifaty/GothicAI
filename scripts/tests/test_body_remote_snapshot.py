@@ -191,13 +191,15 @@ def prepare(remote, task_name, suite):
         prepare(remote, "body-api", "body_api_suite.py")
     task = remote["home"] / "gothic-ai" / task_name
     source = task / "source"
-    for directory in ("Jivat", "scripts/bench", "evals/npc-body"):
+    for directory in ("Jivat", "converters/zengin", "sdk/content/native", "scripts/bench", "evals/npc-body"):
         (source / directory).mkdir(parents=True)
     (source / "scripts" / suite).write_text(SUITE)
     (source / "scripts/snapshot_dependency.py").write_text('VERSION = "v1"\n')
     shutil.copy2(SCRIPTS / "base-ensure.sh", source / "scripts/base-ensure.sh")
     (source / "scripts/body_trajectory_report.py").write_text(REPORT)
     (source / "Jivat/native.cpp").write_text("v1")
+    (source / "converters/zengin/adapter.cpp").write_text("v1")
+    (source / "sdk/content/native/codec.cpp").write_text("v1")
     for name in ("body-api.bench", "body-observe.bench", "body-melee.bench", "body-headless-senses.bench", "body-arena.bench"):
         (source / "scripts/bench" / name).write_text("v1")
     for name in ("body-api-v1.json", "body-observe-v1.json", "melee-v1.json", "body-arena-v1.json", "body-trajectories-v1.json"):
@@ -254,6 +256,8 @@ def test_queued_body_suite_runs_archived_snapshot_after_sync(remote, script, act
         out = run_output(task, "snapshot-test")
         with tarfile.open(out / "source.tar.gz") as archive:
             assert archive.extractfile("scripts/" + suite).read().decode() == SUITE
+            assert archive.extractfile("converters/zengin/adapter.cpp").read() == b"v1"
+            assert archive.extractfile("sdk/content/native/codec.cpp").read() == b"v1"
             assert archive.extractfile("evals/npc-body/" + config).read() == b"v1"
         # The real sync heredoc must permit another run in this workspace;
         # executing this queued run is safe because its inputs are frozen.
@@ -463,7 +467,7 @@ Path("log.txt").write_text("test runner\\n")
             process.communicate(timeout=5)
 
 
-def prepare_bc_run(remote):
+def prepare_bc_run(remote, with_sdk=False):
     task = prepare(remote, "body", "body_setup_probe.py")
     source = task / "source"
     (source / "body-service/src").mkdir(parents=True)
@@ -479,6 +483,9 @@ def prepare_bc_run(remote):
     (out / "environment.json").write_text("{}")
     with tarfile.open(out / "source.tar.gz", "w:gz") as archive:
         archive.add(engine_task(task) / "source/Jivat", arcname="Jivat")
+        if with_sdk:
+            for tree in ("converters/zengin", "sdk/content/native"):
+                archive.add(engine_task(task) / "source" / tree, arcname=tree)
     (task / ".venv/bin").mkdir(parents=True)
     (task / ".venv/bin/python").symlink_to(sys.executable)
     binary_dir = Path(remote["env"]["GQ_BIN"]).parent
@@ -488,7 +495,7 @@ def prepare_bc_run(remote):
 
 @pytest.mark.parametrize("existing_snapshot", [False, True])
 def test_queued_bc_phase_keeps_frozen_native_inputs(remote, existing_snapshot):
-    task, out = prepare_bc_run(remote)
+    task, out = prepare_bc_run(remote, with_sdk=not existing_snapshot)
     engine = engine_task(task)
     if existing_snapshot:
         shutil.copytree(engine / "source/Jivat", out / "reference/source/Jivat")
@@ -511,6 +518,9 @@ def test_queued_bc_phase_keeps_frozen_native_inputs(remote, existing_snapshot):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         command = json.loads((remote["root"] / "command.json").read_text())["command"]
         assert command[command.index("--source") + 1] == str(out / "reference/source/Jivat")
+        if not existing_snapshot:
+            assert (out / "reference/source/sdk/content/native/codec.cpp").read_text() == "v1"
+            assert (out / "reference/source/converters/zengin/adapter.cpp").read_text() == "v1"
         assert command[command.index("--engine-library") + 1] == str(out / "reference/engine-libraries")
         (engine / "source/Jivat/native.cpp").write_text("v3")
         for library in (engine / "build").rglob("*.a"):

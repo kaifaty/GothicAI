@@ -52,7 +52,7 @@ tool() {
   mkdir -p "$HD_DIR/bin"
   if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ]; then
     c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 -w \
-      -I"$ROOT/converters/zengin/vendor/ZenKit/include" -I"$build/zenkit/include" -I"$ROOT/Jivat/lib/miniz" \
+      -I"$ROOT/converters/zengin/vendor/ZenKit/include" -I"$build/zenkit/include" -I"$ROOT/sdk/content/native/lib/miniz" \
       -I"$ROOT/converters/zengin/vendor/ZenKit/vendor/libsquish" -I"$build/zenkit/vendor/libsquish" \
       -I"$ROOT/Jivat/lib/Tempest/Engine/thirdparty" \
       "$src" "$build/zenkit/libzenkit.a" "$build/zenkit/vendor/libsquish/libsquish.a" "$build/libminiz.a" \

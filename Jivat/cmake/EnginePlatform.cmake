@@ -26,7 +26,7 @@ list(REMOVE_ITEM base_sources ${base_rpg_sources} ${base_import_sources})
 set_property(TARGET gothic-base-runtime PROPERTY SOURCES "${base_sources}")
 foreach(layer rpg import)
   add_library(gothic-${layer}-runtime STATIC ${base_${layer}_sources})
-  target_include_directories(gothic-${layer}-runtime SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+  target_include_directories(gothic-${layer}-runtime SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
   target_link_libraries(gothic-${layer}-runtime PUBLIC gothic-base-runtime)
   if(NOT MSVC)
     target_compile_options(gothic-${layer}-runtime PRIVATE -Wall -Wconversion)
@@ -61,7 +61,7 @@ if(JIVAT_ENABLE_FRAME_PROFILE)
   target_compile_definitions(engine-platform INTERFACE JIVAT_ENABLE_FRAME_PROFILE=1)
 endif()
 # CMake exposes no target property for PRIVATE SYSTEM include directories.
-target_include_directories(engine-platform SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(engine-platform SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 # Explicit current link inputs: vendored libraries, generated platform shader data, OS
 # libraries and the base and video readers. SOURCE_DIR alone would reject miniz, which is
 # created in the root directory. New dependencies require an intentional review here.
@@ -174,7 +174,7 @@ endforeach()
 # A prepared meadow, free camera and scene checkpoint with no game or mod host.
 add_executable(gothic-scene-contract EXCLUDE_FROM_ALL tests/scene_contract.cpp)
 target_link_libraries(gothic-scene-contract PRIVATE engine-platform)
-target_include_directories(gothic-scene-contract SYSTEM BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(gothic-scene-contract SYSTEM BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 if(NOT MSVC)
   target_compile_options(gothic-scene-contract PRIVATE -Wall -Wconversion -Werror)
 endif()

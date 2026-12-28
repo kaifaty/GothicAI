@@ -1,5 +1,6 @@
 #include "npc.h"
 
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
 #include "graphics/mesh/skeleton.h"

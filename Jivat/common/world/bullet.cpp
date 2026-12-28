@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "graphics/visualfx.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "world/arrowdepth.h"
 #include "physics/dynamicworld.h"

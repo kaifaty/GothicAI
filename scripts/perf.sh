@@ -26,7 +26,7 @@ import sys
 
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
-for tree in ("Jivat", "converters/zengin"):
+for tree in ("Jivat", "converters/zengin", "sdk/content/native"):
     for directory, dirs, files in os.walk(root / tree):
         dirs[:] = sorted(name for name in dirs if name != '.git'
                          and not name.startswith(('build', 'cmake-build-')))
@@ -243,6 +243,9 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/Jivat/" "$RYZEN_HOST:$SOURCE/Jivat/"
     if [[ -d "$ROOT/converters/zengin" ]]; then
       rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/converters" "$RYZEN_HOST:$SOURCE/"
+    fi
+    if [[ -d "$ROOT/sdk/content/native" ]]; then
+      rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/sdk" "$RYZEN_HOST:$SOURCE/"
     fi
     rsync -a "$runner/ryzen-build.sh" "$runner/perf.sh" "$runner/perf_report.py" "$runner/perf_gpu_log.py" "$runner/base-ensure.sh" "$runner/ryzen_game.py" "$RYZEN_HOST:$SOURCE/scripts/"
     rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$RYZEN_HOST:$SOURCE/scripts/convert/"

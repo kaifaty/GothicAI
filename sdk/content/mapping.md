@@ -14,11 +14,19 @@ Use the game's namespace for new registrations. Check each destination schema. F
 
 ## Reusing payloads
 
-- Keep [world data](../../Jivat/common/worlddata.h) in centimetres and preserve [placement keys](../../Jivat/common/worldentities.h). Retain format 2 vertex, feature and material numbering, including unreferenced data. Renumbering changed meshlet grouping in the migration study.
-- Reuse the [static mesh](../../Jivat/common/basemesh.h) and [model](../../Jivat/common/modeldata.h) codecs for representable geometry, hierarchies and animation. Before projection check track and influence indices against the selected rig. Report unsupported bindings rather than dropping them.
-- Use [program data](../../Jivat/common/programdata.h) and [output units](../../Jivat/common/outputunits.h) for matching ZenGin payloads inside game extensions. Keep schedules, dialogue logic and source programs out of the common placement format. An author can supply v4 definitions directly.
+- Keep [world data](native/common/worlddata.h) in centimetres and preserve [placement keys](native/common/worldentities.h). Retain format 2 vertex, feature and material numbering, including unreferenced data. Renumbering changed meshlet grouping in the migration study.
+- Reuse the [static mesh](native/common/basemesh.h) and [model](native/common/modeldata.h) codecs for representable geometry, hierarchies and animation. Before projection check track and influence indices against the selected rig. Report unsupported bindings rather than dropping them.
+- Use [program data](native/common/programdata.h) and [output units](native/common/outputunits.h) for matching ZenGin payloads inside game extensions. Keep schedules, dialogue logic and source programs out of the common placement format. An author can supply v4 definitions directly.
 
-These links identify existing codec implementations for extraction. Structural validation does not load Jivat, execute programs or establish that a codec can represent every source variant.
+The [native libraries](native/cmake/offline/CMakeLists.txt) provide these shared codecs. Structural validation does not load Jivat, execute programs or establish that a codec can represent every source variant.
+
+## The Gothic II package
+
+The [producer](../../converters/gothic2/package.py) places the combined base in `base/` and the separate video base in `videos/`. Each keeps its own index and identity. The optional `gothic2:combined` v1 extension lists the selected profile and resource IDs. A generic reader can validate the graph. A Gothic II consumer also needs to interpret the base, program, dialogue and media records.
+
+Each placement uses `gothic2:` plus the lowercase world placement key. Its template binds the scene resource. Both retain the exact `source_key` for lookups by mods and saves. Resolve parents by stable ID, never by row number. Convert the source world pose into a parent-local pose before mirroring X on both sides of the rotation and in the translation. Keep centimetres. The root pose has no parent transform.
+
+The resource index covers the original base inventory, the videos and the aggregate `report.json`. Localized projections carry the selected locale. A stock filename with spaces keeps its original base entry for existing readers. Its SDK resource uses a portable copy under `payloads/` and records `original_path`. Check the base inventory separately when using the original paths. Follow the [build and comparison procedure](../../docs/asset-migration-converter.md#standalone-gothic-ii-package) before changing any active selection.
 
 ## Rebuild criterion
 

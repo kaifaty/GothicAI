@@ -480,7 +480,7 @@ void MtDevice::deductProps(AbstractGraphicsApi::Props& prop, MTL::Device& dev) {
                                       TextureFormat::R16,  TextureFormat::RG16,  TextureFormat::RGBA16,
                                       TextureFormat::R32U, TextureFormat::RG32U, TextureFormat::RGBA32U,
                                       TextureFormat::R32F, TextureFormat::RGBA32F,
-                                      TextureFormat::R11G11B10UF, TextureFormat::RGBA16F,
+                                      TextureFormat::R11G11B10UF, TextureFormat::RGBA16F, TextureFormat::RG16F,
                                      };
 
   static const TextureFormat ds[]  = {TextureFormat::Depth16, TextureFormat::Depth32F};

@@ -29,6 +29,21 @@ int groupAt(ivec2 cell) {
   }
 const uint WetSteps = 4u; // a group stays in work this long after its last water, until both copies of its state are still
 
+// What the water leaves on the ground, by cell: the height it reached (cm) and when it was last there (s of the
+// solver's time).
+const vec2 NeverWet = vec2(NoWater, NoWater);
+int traceAt(ivec2 cell) {
+  const ivec2 a = cell & (SurfaceGrid-1);
+  return a.y*SurfaceGrid + a.x;
+  }
+
+// Where water breaks up into drops (water_foam.comp).
+struct Spray {
+  vec4 pos; // cm, and the head the water loses there, m/s
+  vec4 velocity; // of the water, m/s
+  };
+const uint MaxSprays = 64u;
+
 ivec2 surfaceCell(vec2 worldXZ) { return ivec2(floor(worldXZ/SurfaceCellCm)) & (SurfaceGrid-1); }
 
 // The current of a river that nothing else is known about, from its slope (m/s).

@@ -120,16 +120,20 @@ def replay(events, end, budget, access, capacity, days, fee):
                 closing=[dict(owner=lot.owner, age_sec=end-lot.deposited, portions=lot.portions) for lot in stock])
 
 
-def experiment(folder):
+def experiment(folder, days=None):
     if (folder/"society-freshness.csv").exists():
         raise ValueError("storage replay requires legacy daily losses")
-    audit = summarize(folder)
-    end = DAY*audit["days"]
+    available = summarize(folder)["days"]
+    if days is None:
+        days = available
+    elif days not in (7, 30, 365) or days > available:
+        raise ValueError(f"{folder}: expected a complete 7, 30 or 365 day prefix")
+    end = DAY*days
     with (folder/"society-flows.csv").open(newline="") as stream:
-        world = [r for r in csv.DictReader(stream) if r["scope"] == "world"]
+        world = [r for r in csv.DictReader(stream) if r["scope"] == "world" and int(r["day"]) <= days]
     budget = min(int(r["treasury"]) for r in world)
     with (folder/"society-residents.csv").open(newline="") as stream:
-        residents = list(csv.DictReader(stream))
+        residents = [r for r in csv.DictReader(stream) if int(r["day"]) <= days]
     poor = {(int(r["day"]), int(r["npc"])) for r in residents if int(r["poor_7d"])}
     expected = Counter()
     last = Counter()
@@ -147,6 +151,9 @@ def experiment(folder):
             raise ValueError("missing storage observations")
         for r in rows:
             now, npc = int(r["elapsed"]), int(r["npc"])
+            # Include closing write-offs. Later observations cannot extend a pending trip.
+            if now > end and days < available:
+                break
             # The next observed action by the same actor bounds the available time.
             if npc not in last:
                 raise ValueError("market event for an unknown resident")
@@ -172,7 +179,7 @@ def experiment(folder):
     baseline["turnover"] = sum(int(world[-1][k]) for k in ("cargo_sold", "peer_sold", "consigned_sales"))
     baseline["hires"] = int(world[-1]["job_started"])
     baseline["budget"] = budget
-    baseline["days"] = audit["days"]
+    baseline["days"] = days
     rules = dict(off=("private", 0, 2, 1), private=("private", 4, 2, 1), family=("family", 4, 2, 1),
                  public=("public", 4, 2, 1), short=("public", 4, 1, 1), large=("public", 8, 2, 1))
     return dict(baseline=baseline, runs={k: replay(events, end, budget, *v) for k, v in rules.items()})
@@ -181,4 +188,6 @@ def experiment(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    print(json.dumps(experiment(parser.parse_args().folder), sort_keys=True, indent=2))
+    parser.add_argument("--days", type=int, choices=(7, 30, 365), help="Replay only the first N days")
+    args = parser.parse_args()
+    print(json.dumps(experiment(args.folder, args.days), sort_keys=True, indent=2))

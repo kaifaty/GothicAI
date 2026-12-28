@@ -202,7 +202,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts, freshness, duty;
+  std::ofstream out, residents, market, contracts, freshness, duty, prices;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -468,6 +468,9 @@ class FlowReport {
         contracts.exceptions(std::ios::failbit | std::ios::badbit);
         contracts.open(dir/"society-jobs.csv",std::ios::binary);
         contracts << "elapsed,worker,shop,event,seconds,wage,gold\n";
+        prices.exceptions(std::ios::failbit | std::ios::badbit);
+        prices.open(dir/"society-prices.csv",std::ios::binary);
+        prices << "elapsed,npc,target,amount,reason\n";
         market.open(dir/"society-market.csv",std::ios::binary);
         residents << "day,npc,gold,food,home_gold,home_food,meal_funds,has_ration,base_meal_price,"
                      "poor_7d,critical_person_sec,work_sec,forage_sec";
@@ -476,7 +479,7 @@ class FlowReport {
         residents << '\n';
         market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
                   "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
-                  "target,amount,reason,quota,partner,store_trip_sec\n";
+                  "target,amount,reason,quota,partner,store_trip_sec,max_stock\n";
         }
       out << "day,scope,name,people,gold,food,goods,merchant_food,no_gold,poor_7d,p10,p50,p90,gini,"
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
@@ -514,8 +517,11 @@ class FlowReport {
                  << ',' << m.shops << ',' << m.closed << ',' << m.hostile << ',' << m.remote << ',' << m.noRoute
                  << ',' << m.tooFar << ',' << m.stocked << ',' << m.price << ',' << m.travel << ',' << m.mealOffers
                  << ',' << m.saleOffers << ',' << m.full << ',' << m.broke << ',' << m.target << ',' << m.amount
-                 << ',' << m.reason << ',' << m.quota << ',' << m.partner << ',' << m.storeTripSec << '\n';
+                 << ',' << m.reason << ',' << m.quota << ',' << m.partner << ',' << m.storeTripSec << ',' << m.maxStock << '\n';
         sim.marketObservations.clear();
+        for(const auto& p:sim.peerSettlements)
+          prices << p.elapsed << ',' << p.buyer << ',' << p.seller << ',' << p.amount << ',' << p.reason << '\n';
+        sim.peerSettlements.clear();
         for(const auto& j:sim.jobObservations)
           contracts << j.elapsed << ',' << j.worker << ',' << j.shop << ',' << j.event << ',' << j.seconds
                     << ',' << j.wage << ',' << j.gold << '\n';
@@ -603,6 +609,7 @@ class FlowReport {
         if(sim.traceMarket) {
           residents.close();
           market.close();
+          prices.close();
           contracts.close();
           }
         }

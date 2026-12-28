@@ -786,6 +786,7 @@ class Renderer final {
       uint64_t                  lastTick        = 0;
       uint64_t                  timeMs          = 0;
       bool                      activeThisFrame = false;
+      Tempest::StorageBuffer    noTrace; // bound while there is no water solver
       } wet;
 
     struct {

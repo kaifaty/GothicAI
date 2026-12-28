@@ -80,16 +80,18 @@ def test_modkit_dependencies(tmp_path, source, include, error):
         assert "2 Mod Kit" in result.stdout
 
 
-def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path):
+@pytest.mark.parametrize("vm", ["common/daedalus/vm.h", "../sdk/content/native/common/daedalus/vm.h"])
+def test_platform_reaching_the_vm_fails_with_the_chain(tmp_path, vm):
     tree = dict(TREE)
+    tree[vm] = tree.pop("common/daedalus/vm.h")
     tree["common/graphics/mesh.cpp"] = '#include "mesh.h"\n// draws the script\n#include "game/gamescript.h"\n'
     tree["common/graphics/light.cpp"] = '#include "daedalus/vm.h"\n'
     result = guard(tmp_path, tree)
     assert result.returncode != 0
     message = " ".join(result.stderr.split())
     assert "2 of 6 platform, Mod Kit and RPG files reach the script VM" in message
-    assert "[platform] common/graphics/light.cpp:1 -> common/daedalus/vm.h" in message
-    assert "[platform] common/graphics/mesh.cpp:3 -> common/game/gamescript.h:2 -> common/daedalus/vm.h" in message
+    assert f"[platform] common/graphics/light.cpp:1 -> {vm}" in message
+    assert f"[platform] common/graphics/mesh.cpp:3 -> common/game/gamescript.h:2 -> {vm}" in message
     assert "[rpg]" not in message
     assert "scripts/engine_layers.py" in message
 

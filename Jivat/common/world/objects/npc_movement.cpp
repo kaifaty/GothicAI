@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "asset/activitydefinitions.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "physics/dynamicworld.h"
 #include "world/objects/item.h"

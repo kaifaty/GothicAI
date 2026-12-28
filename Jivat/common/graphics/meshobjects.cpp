@@ -1,5 +1,6 @@
 #include "meshobjects.h"
 #include "resources.h"
+#include "graphics/foliagetree.h"
 
 #include <Tempest/Log>
 

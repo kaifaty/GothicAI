@@ -1325,3 +1325,157 @@ The pair works 12-hour shifts versus eight for one or three. Worker 9's harvest 
 - **Dense `FlatMap<K, V>` tables:** Replaced the 6 `std::unordered_map` fields in `SocialState` (`proposals`, `pendingTarget`, `guestOriginTask`, `pairCooldowns`, `stealCooldown`, `merchantFood`) with dense packed `entries` + power-of-2 `buckets` and Knuth Algorithm R backward-shift deletion (0 heap allocations when empty, unambiguous `erase(const K&)` vs `erase(const_iterator)` safe during pruning loops, order-independent `operator==`).
 - **`O(qt)` candidate gathering, travel memoization, & `RowNeedMemo` propagation:** `appendSocialOptions` uses `thread_local` generation-stamped `candStamp`/`bfsStamp` vectors, a stack-allocated 128-slot `WalkMemo` + `Nearby::Index::findPointCm` + `component` fast-path (replacing `appendSocialOptions`' `walkTimeBetween` calls while keeping the helper for `traceStoreAccess`), and `RowNeedMemo` levels. `buildRow` populates `memo.now`, `memo.decay`, and `memo.under` on `SameSecondCache` hits, and `scoreSocialOption` consumes `decay` directly from `teacherScores`.
 - **Verification:** `gothic-society-social-contract` verifies lazy `relPool`, `relFree` reuse & `deserialize()` gap recovery, `validateSocial` rejection cases, 5,000+-op `FlatMap` differential fuzz vs `std::unordered_map`, 256-NPC sparse `Sim` copy parity, 512-waypoint `O(qt)` BFS & `candStamp` oracle parity + 0-alloc steady state, multi-component `WalkMemo`/`Nearby::Index` parity + 0-alloc steady state, and `RowNeedMemo`/`SameSecondCache` hit parity.
+
+### Seller prices (#2961)
+
+**Prediction.** [Sanders' grocery study](https://doi.org/10.1287/mksc.2020.0214) models how markdowns shift purchases before spoilage. Here a seller sees receipts and local sales, without an estimated demand curve. A cheaper shelf should help cash-limited buyers, but the bid cap may cut grower earnings. Direct discounts can clear old lots only when partners meet. Reject wider use if hunger grows, spoilage moves to buyers or supplier receipts collapse. Check individual outcomes even when totals improve.
+
+**Mechanism.** In the social contract, 22 of 24 portions allow one more two-portion lot, then refuse another. The legacy multiplier rounds the meal to 6 and the bid to 6. With `--price-trial shelf`, at least half the target, an oldest receipt aged 12 hours and more portions than sold during the last maintenance interval (including zero sales) give a multiplier of 0.8. The meal rounds to 5, pack to 6 and capped bid falls to 4. The tax reserve also depends on that bid. Empty stock or recovered demand removes the markdown. With `direct`, a similarly aged cargo lot and excess over prior direct sales or a cash/capacity refusal on that lot trigger a four-coin quote instead of six or seven. Barter remains possible. Receipt age resets on re-entry. FIFO receipt order requires legacy losses. Contracts and consignments retain agreed terms, peer quotes are checked on arrival and ordinary shop trades still settle at arrival prices.
+
+**Reproduction.** Build the day runner at this revision and a #2950 control on the same sources. In the latter's `social.cpp` remove the assignment to `ss.workLastTick[worker]` in lapseJob and replace the two partial-credit writes under `total<needed` with zero assignments to `job.worked` and `job.creditedUntil`. This retains hiring, traces and personal work. Use that control binary for every arm below. No port or lifetime override. From the repository root with `PYTHONPATH=scripts`, generate each input directory using the following loop.
+
+```python
+from pathlib import Path
+from society_village import village
+from society_worldgen import encode
+
+for seed in (1, 41, 73, 101, 102, 103):
+    for layout in ("assigned", "free"):
+        folder = Path(f"{layout}-{seed}")
+        folder.mkdir()
+        for key, value in village(seed, layout == "free", "full").items():
+            (folder/key).write_text(encode(value), encoding="utf-8")
+```
+
+For each folder run `$CONTROL --world "$folder/world.json" --config "$folder/config.json" --policy teacher --seed "${folder##*-}" --days 365 --summary-only --flows --access --out "$out"` in fresh output directories with no flag, then `--price-trial direct`, `shelf`, `both` separately. Base e825b0967, world v3 and strict v1 (assigned 101 hashes 8323154900f41a35 and 54cbc4fa53c7c51f). `society-prices.csv` records peer payments including zero for barter. Market `max_stock` is the maximum among eligible shops inspected, possibly different from the cheapest shop. A missing route, closed door, rejected payment and no offer are different observations. Unseen customers cannot establish lack of demand.
+
+**Observed.** Six assigned villages pooled through each day. Prices are means per completed meal, pack, crop delivery including freight, and peer lot including barter. Margin is shop receipts less goods purchases (including tools and consignment payouts), sales levy and private coin wages. Receipts per hour divide goods and peer receipts by all sampled work hours. Food hours are the resident median of six coins times hours worked divided by positive earnings before food spending (wages and sales less taxes, purchases of goods and job payments), excluding zero work. Losses count two portions per lost lot.
+
+| Day | Arm | Meal / pack / crop / peer | Margin | Receipts/h | Food h | Critical h | Lost portions |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 7 | Control | 6.73 / 8.71 / 6.40 / 6.03 | 619 | 1.785 | 2.94 | 5.6 | 1,549 |
+| 7 | Direct | 6.60 / 8.58 / 6.41 / 5.94 | 592 | 1.780 | 2.91 | 3.9 | 1,513 |
+| 7 | Shelf | 6.52 / 7.97 / 6.16 / 5.91 | 651 | 1.752 | 3.01 | 8.7 | 1,508 |
+| 7 | Both | 6.45 / 8.07 / 6.10 / 5.88 | 637 | 1.745 | 3.01 | 6.0 | 1,570 |
+| 30 | Control | 6.31 / 8.31 / 6.32 / 6.38 | 4,001 | 1.664 | 3.21 | 1,131 | 6,424 |
+| 30 | Direct | 6.26 / 8.28 / 6.34 / 6.23 | 3,915 | 1.657 | 3.13 | 909 | 6,505 |
+| 30 | Shelf | 5.65 / 6.76 / 5.20 / 6.30 | 3,994 | 1.502 | 3.41 | 2,074 | 6,549 |
+| 30 | Both | 5.66 / 6.85 / 5.29 / 6.18 | 3,907 | 1.529 | 3.42 | 1,422 | 6,469 |
+| 365 | Control | 6.21 / 8.25 / 6.24 / 6.61 | 55,242 | 1.645 | 3.06 | 40,436 | 67,088 |
+| 365 | Direct | 6.19 / 8.26 / 6.25 / 6.50 | 56,267 | 1.645 | 2.96 | 33,199 | 66,900 |
+| 365 | Shelf | 5.45 / 6.60 / 4.98 / 6.60 | 52,008 | 1.478 | 3.32 | 50,153 | 66,058 |
+| 365 | Both | 5.39 / 6.53 / 4.92 / 6.45 | 51,006 | 1.486 | 3.32 | 44,623 | 65,658 |
+
+| Losses, day and arm | Raw lots | Personal portions | Shelf | Reserve | Consigned lots | Residents with more hunger |
+|---|---:|---:|---:|---:|---:|---:|
+| 7 control | 551 | 390 | 45 | 12 | 0 | — |
+| 7 direct | 528 | 400 | 45 | 12 | 0 | 10 |
+| 7 shelf | 523 | 405 | 45 | 12 | 0 | 9 |
+| 7 both | 563 | 385 | 47 | 12 | 0 | 8 |
+| 30 control | 2,418 | 1,224 | 316 | 48 | 0 | — |
+| 30 direct | 2,431 | 1,280 | 315 | 48 | 0 | 49 |
+| 30 shelf | 2,505 | 1,180 | 311 | 48 | 0 | 80 |
+| 30 both | 2,420 | 1,264 | 317 | 48 | 0 | 59 |
+| 365 control | 26,085 | 10,143 | 4,151 | 624 | 0 | — |
+| 365 direct | 25,916 | 10,270 | 4,174 | 624 | 0 | 64 |
+| 365 shelf | 26,217 | 9,048 | 3,952 | 624 | 0 | 119 |
+| 365 both | 25,769 | 9,352 | 4,144 | 624 | 0 | 107 |
+
+Direct discounts settled 3,080 times. Personal losses rose by 127 portions. The ledger cannot attribute those units to particular purchases. Assigned hunger fell in five seeds but rose from 2,667 to 4,720 hours in 73. With both rules, resident 13 there went from 0.08 to 2,594.42 hours despite working 973 versus 836 hours. Earnings before food fell from 1,430 to −235 coins. Across the six controls 394 critical menus without rations saw an accessible full shelf, 290 without a meal offer. No disconnected path appeared in the unstocked critical menu sample. A stock count alone misses hostility, closures and travel limits.
+
+**Decision.** Reject the shelf rule. Lower retail prices coincided with lower bids and more poverty (6,041 to 8,932 person-days). In free villages annual hunger was 815,921 / 633,106 / 859,069 / 679,205 hours in the same arm order. Carry direct alone into the interaction test, retaining the control for deployment. No annual arm passed #2643 on every seed. All daily balances held at 10,900 and repeating both on assigned 101 matched every CSV. A next test could hold wholesale bids fixed, charging the difference to the shop and stopping on insolvency.
+
+**Failure trace.** In that combined run, resident 13 spent all of day 138 critically hungry. Of 51 critical menus without rations that day, all shops were hostile on 26 and closed or hostile on the other 25. At day 180 the resident still had 45 coins. By year end 240 of 301 harvested lots had spoiled. The matching control recorded just five critical minutes. Check access to a second independent seller before attributing this failure to price alone.
+
+### Work selection (#2962)
+
+**Prediction.** [Jensen's fisheries study](https://files.givewell.org/files/DWDA%202009/Interventions/jensen2007.pdf) links market information to less unsold fish. These villagers have only local beliefs and personal history. If speculative harvesting drives waste, selling inventory or accepting funded work should reduce losses. If legal alternatives are scarce, choice alone may barely change. Reject adoption if shortages, hunger or income among previously poor residents worsen.
+
+Use the [seller price controls](#seller-prices-2961) with unchanged prices and compare with `--work-trial`. The external policy requires memory and private hiring. After Teacher selects work, rank legal alternatives from other work categories by estimated coins per hour. Include travel, waiting and a dwell penalty for switching. Use prior receipts and losses with one assumed success and failure, remembered bids and shortages, family food value, commission and a conservative hour in the field for hires. This is a proxy. Sales menus and rejected deliveries can include tools, barter has zero cash proceeds and actual harvest time depends on skill. Active contracts keep their existing settlement and cancellation rules. Meals, sleep and non-work choices keep Teacher priority.
+
+With `--access`, sum `society-work.csv` through each checkpoint including day zero. Switches compare successive work choices across breaks. A return requires a previous field choice. These counts measure decisions, including interrupted ones. Use the job ledger for completed contracts.
+
+**Results.** Six assigned worlds per arm. The income cohort contains anyone with at least one seven-day poverty flag in the control through that horizon. Net cash is wages and sales less goods, job payments, taxes, food and peer purchases. Transfers, borrowing and changes in stores are outside this measure. Shortage days have fewer than 30 ready portions across the village.
+
+| Day | Arm | Switches | Field exits / returns | Starts / paid | Poor cohort net | Poor person-days | Critical h | Shortage days |
+|---:|---|---:|---|---|---:|---:|---:|---:|
+| 7 | Teacher | 2,193 | 1,130 / 1,033 | 14 / 7 | No cohort | 0 | 5.6 | 0 |
+| 7 | Trial | 2,236 | 1,148 / 1,051 | 20 / 7 | No cohort | 0 | 4.6 | 0 |
+| 30 | Teacher | 9,387 | 4,717 / 4,640 | 14 / 7 | −2,028 (62) | 331 | 1,131 | 0 |
+| 30 | Trial | 9,351 | 4,694 / 4,618 | 20 / 7 | −1,903 (62) | 246 | 936 | 0 |
+| 365 | Teacher | 104,047 | 52,039 / 51,978 | 14 / 7 | −16,005 (124) | 6,041 | 40,436 | 0 |
+| 365 | Trial | 104,982 | 52,505 / 52,438 | 20 / 7 | −16,505 (124) | 5,648 | 37,644 | 0 |
+
+Against unchanged prices there were 6,163 overrides. At most 25 distinct residents switched away from a field within a day versus 24 before. This bounds collective movement at daily resolution, without establishing simultaneous departure. Extra starts yielded no extra paid jobs. Contrary to the prediction, harvest rose from 115,131 to 116,882 lots and lost portions from 67,088 to 69,621. Free villages had 1,537 shortage days versus 1,511 despite critical hours falling from 815,921 to 767,644. The contract test isolates a masked alternative, a funded hire, return on a local shortage, a loss history and reserved delivery. Seed 101 repeated byte for byte with strict balances.
+
+**Failure and decision.** Hunger increased for 81 of 180 assigned residents. In seed 41, worker 4 went from 436.5 to 2,589.1 hours. Crop losses rose from 176 of 947 to 293 of 473. Meal purchases fell from 248 to 34. On day 155 all 24 hours were critical. All 54 critical menus without rations encountered hostile or closed sellers. Better pay estimates alone cannot open a closed shop. Reject default use. Test the interaction with direct sales in #2931 and keep the original policy as control. Next isolate a reachable second outlet at fixed prices, measuring the cost in travel and lost work.
+
+### Matched village stability (#2931)
+
+**Protocol.** Keep #2643 unchanged. Every reference year must have positive consumption, gross supply at least 115% of consumption, a positive daily treasury, no missed wages, poverty at most 5% of person-days, average Gini at most 0.75, critical hunger at most 5% of person-time and no increase from opening to closing 30 days. Early cuts are descriptive. All six seeds have already informed development. Reserve 701, 709 and 719 for a later independent check, without opening them to select rules.
+
+Before the interaction test, direct discounts had the lowest total hunger of the price arms. A more attractive outlet might reverse the increase in waste under work selection or simply induce more production. Require lower hunger and losses without worse individual tails, and apply the same viability gates. Keep scenarios with failed gates out of independent transfer. Public storage remains a conditional service estimate under #2929. It can expose potential access, never a measured fall in hunger or lost labor.
+
+**Repeat.** Use the [price trial inputs and commands](#seller-prices-2961) at 2d48b78c3. The first three arms, threshold journals and sweeps used e825b0967. After #2713 the integrated build reproduced the annual flow, resident and job CSVs for all three controls. Price variants at f70b94536 reproduced all 48 original annual CSV sets. Run all twelve worlds per arm. For the pre-work control start with the instrumented #2950 control and replace the body of `if(durationSec<perLot)` in `social.cpp` with `recordFlow(sim,npc,&SocialFlows::supplySlow); return;`. Compare with personal progress alone and the unmodified build with contract credit. Run direct, shelf, both prices and work separately on #2950. Then use `--price-trial direct --work-trial` on #2950 and the unmodified build. Preserve the same input files, 10,900 coins and seed. All arms retain private hiring.
+
+Run `python3 scripts/society_stability.py FOLDER ... > stability.csv` on 365-day access directories. Each cut uses balances at close, cumulative counter differences and daily durations. For storage alone, `scripts/society_storage.py FOLDER --days 30` restricts the budget and events to the prefix. Compare each row with zero rescue to obtain the labor × storage comparison. Pooled poverty counts seven consecutive closes below one base meal with personal and common cash available to that resident. Shared cash cannot be spent twice. This is potential access, not purchasing power for simultaneous meals. Net income and affordability follow the definitions in the preceding trials. Report the count outside the positive-income work sample. Volatility uses the population standard deviation of daily harvest.
+
+Repeat `scripts/society_village.py --runner "$DAY" --out village --days 365` and `scripts/society_viability_sweep.py --runner "$DAY" --out sweep` with the unmodified runner. For the three non-price controls omit `--summary-only`, `--flows` and `--access`, sum `society_day_report.critical_seconds(read_journal(path), set(range(30)), 365)` over residents and days, and divide by 3,600. Journal crossings differ slightly from five-minute samples.
+
+**Controls.** The assigned personal-progress arm reproduced 40,436 critical hours, 67,088 lost potential portions and seven paid contracts. In seed 101 resident 21 rose from 2,597.83 to 4,371.83 critical hours. Day 73 had 25 menus with only hostile sellers and 19 with closures or mixed exclusions, all without rations. At year end 302 of 355 lots had spoiled and 20 coins remained. Only two of 10,119 critical menus without rations had a stocked but unaffordable quote. Contract credit left that episode unchanged. Across assigned #2950 worlds 394 such menus saw at least 24 accessible portions and 290 of those lacked a meal offer. Repeated menus are observations, not hours.
+
+The prototype's seed 41 resident 4 went from 809.67 hours before credit to 436.50 with personal credit and 2,231.25 with contract credit. The prototype combined a different plot identity and loss schedule. Its 3,656 hours are not the current control. On day 118 with contract credit all 62 critical menus without rations met hostile or closed sellers. Annual harvest fell from 947 to 549 lots, crop losses rose from 176 to 286 and meal purchases fell from 248 to 39. This was the largest deterioration among 54 assigned residents worse off than under personal credit.
+
+**Other needs.** Exact annual critical person-hours across six villages per layout, rounded.
+
+| Layout and progress | Food | Sleep | Safety | Social | Work | Faith | Leisure | Water |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Assigned, none | 147,518 | 1,387 | 0 | 226 | 136,151 | 0.06 | 115 | 364 |
+| Assigned, personal | 40,421 | 1,011 | 0 | 123 | 56,632 | 0 | 18 | 205 |
+| Assigned, both | 39,041 | 1,046 | 0 | 123 | 55,271 | 0 | 16 | 219 |
+| Free, none | 669,536 | 1,083 | 0 | 762 | 220,770 | 0 | 475 | 452 |
+| Free, personal | 815,927 | 16 | 0 | 1,982 | 252,943 | 0 | 1 | 83 |
+| Free, both | 811,019 | 18 | 0 | 2,376 | 252,579 | 0 | 1 | 86 |
+
+**Repeat of #2773 and #2643.** For seeds 1, 41 and 73 with contract credit, assigned / free hunger hours totaled about 12,481 / 398,257 with all rules, 552,359 / 621,385 without exchange, 16,772 / 397,199 without hiring and 29,328 / 528,400 without memory. Exchange matters much more than an extra job offer here. Without assigned roles, changing hiring alone left severe hunger.
+
+All six references failed year one. Over five years assigned 1 passed years 2, 3 and 5, assigned 73 only year 5. Neither layout of 41 passed any of ten years. All free villages failed every tested year on poverty, inequality and hunger. Empty treasury missed 67 coins of pay. Recovery under the rolling criterion was confirmed on day 305, versus 186 for concentration and 261 without initial merchants. No exchange or no households failed to recover in-year. The deliberately scarce world failed as expected.
+
+**Matched outcomes.** Six villages per row. Hours use daily samples. Storage shows portions issued from otherwise lost lots in the public replay. With storage off all issued counts and fees are zero. Fees below cover deposits and issues for the year. Every prefix in the replay has its own budget. In assigned 101, seven- and thirty-day replays matched standalone short runs, and the 365-day cut matched the uncapped report.
+
+| Layout and progress | Critical hours at 7 / 30 / 365 days | Storage issues at 7 / 30 / 365 days | Annual fees | Issues to poor residents | Lost portions before rescue |
+|---|---|---|---:|---:|---:|
+| Assigned, none | 59.9 / 6,932 / 147,580 | 5 / 415 / 1,958 | 2,978 | 945 | 9,249 |
+| Assigned, personal | 5.6 / 1,131 / 40,436 | 0 / 173 / 5,516 | 10,134 | 2,111 | 67,088 |
+| Assigned, both | 4.1 / 1,283 / 39,050 | 0 / 194 / 5,403 | 10,017 | 1,780 | 68,033 |
+| Free, none | 37.4 / 5,273 / 669,542 | 6 / 118 / 5,301 | 7,999 | 3,848 | 21,461 |
+| Free, personal | 2.5 / 685 / 815,921 | 0 / 112 / 13,725 | 20,968 | 10,526 | 75,588 |
+| Free, both | 2.4 / 717 / 811,012 | 0 / 112 / 13,724 | 20,976 | 10,554 | 75,366 |
+
+The free layout reverses the short-run conclusion. Personal progress helped in month one, yet annual hunger rose by 146,379 hours. Even issuing every eligible public portion in the replay leaves the measured access failure unresolved. For the six assigned villages, original / personal / both lost 2,531 / 26,085 / 26,359 raw lots, 3,466 / 10,143 / 10,511 personal portions, 429 / 4,151 / 4,180 shelf portions, 292 / 624 / 624 reserve portions and zero consigned lots. Goods and peer receipts per work hour rose from 1.106 to 1.645 and 1.651. Job offers / starts / completions fell from 1,473 / 919 / 191 to 43 / 14 / 7 and 23 / 10 / 10. These are menu offers, not unique vacancies. Annual covered seconds fell from 159,128,100 to 156,563,100 and 155,617,200 of 189,216,000 required. Free runs had no required shifts.
+
+**Distribution.** Poverty is in person-days. The last three columns use medians of the six village statistics, unlike the pooled resident median in the price comparison. Negative cash flow can coexist with family transfers.
+
+| Layout and progress | Personal / pooled poor | Poor without rations or funds | Net p10 / median / p90 | Hours per base meal | Daily harvest SD |
+|---|---:|---:|---|---:|---:|
+| Assigned, none | 14,162 / 7,748 | 6,208 | −1,047.5 / −31.5 / 689 | 4.26 | 7.30 |
+| Assigned, personal | 6,041 / 5,095 | 2,018 | −838 / −38.25 / 629 | 3.03 | 5.61 |
+| Assigned, both | 5,874 / 4,673 | 1,833 | −810 / −30.75 / 616.5 | 2.91 | 5.52 |
+| Free, none | 35,188 / 30,087 | 28,230 | −211 / −14.5 / 55 | 8.33 | 7.52 |
+| Free, personal | 42,656 / 41,933 | 38,800 | −176 / −31 / 75 | 11.21 | 11.51 |
+| Free, both | 42,763 / 42,080 | 38,940 | −169.5 / −31 / 75 | 11.29 | 11.73 |
+
+**Interaction.** Direct discounts plus work selection, with personal progress in every row. Contract credit is the only difference within each layout. Paid jobs, stage losses and income are observed before storage. The replay has no feedback into seller choices.
+
+| Layout | Contract credit | Critical hours at 7 / 30 / 365 days | Storage issues at 7 / 30 / 365 days | Annual lost portions | Paid jobs | Personal / pooled poor |
+|---|---|---|---|---:|---:|---:|
+| Assigned | Off | 5.75 / 1,073 / 37,993 | 1 / 170 / 5,355 | 68,558 | 7 | 6,100 / 4,760 |
+| Assigned | On | 2.75 / 1,130 / 36,884 | 0 / 191 / 5,346 | 67,444 | 9 | 5,199 / 4,245 |
+| Free | Off | 1.92 / 490 / 621,505 | 0 / 88 / 12,538 | 65,272 | 8 | 46,383 / 45,386 |
+| Free | On | 1.58 / 809 / 607,758 | 0 / 132 / 12,713 | 65,077 | 9 | 46,309 / 45,166 |
+
+With contract credit the assigned villages lost 25,887 raw lots, 10,823 personal portions, 4,223 shelf portions and 624 reserve portions. Nothing expired on consignment. Goods and peer receipts were 1.655 coins per work hour. Median village meal cost was 2.90 hours of work. Median village net p10 / p50 / p90 was −740.5 / −26.5 / 458. Harvest SD was 5.46. Shops offered 26 jobs, ten started and nine paid. Of 560 critical menus without rations at accessible full shelves, 427 lacked a meal offer. Annual coverage was 161,855,100 of 189,216,000 seconds. Public storage cost 9,780 coins for 5,346 potential portions, 1,675 going to poor residents. Repeating assigned 101 matched all CSVs byte for byte.
+
+Relative to the same personal-only control, 81 residents had more hunger under the pair and 80 under all three rules. These are paired increases, distinct from the absolute maximum in `worst_npc`. With all three, resident 21 in 101 improved to 1,676 hours, but resident 13 in 73 went from five minutes to 2,191 hours. Earnings before food for the latter fell from 1,430 to −74 coins. More work time did not secure access. On day 186 all 24 hours were critical. At 30 of 75 critical menus without rations every seller was hostile. The other 45 also involved closures. By year end, 253 of 348 lots had spoiled and 40 coins remained. Lowering a price cannot unlock these menus.
+
+**Decision for #2644.** Do not transfer the trial policies. None of the combinations cleared the annual reference gates, so none qualified for additional five-year acceptance or the reserved worlds. In assigned villages the combination missed even the direct-only result of 33,199 hours. In free villages it cut hunger while increasing personal poverty versus #2950. Reconcile this with the access failures in #2926 and the hiring shortfall in #2927. The #2643 checks remain mandatory. Return live storage and time displacement to #2645 and mediated access to #2933. Compare one independent outlet against the same villages at fixed prices. Require fewer excluded critical menus without displacing existing deliveries, raising poverty or worsening the worst resident. No package schedule or production policy changes here.

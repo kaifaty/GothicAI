@@ -2,7 +2,7 @@
 
 The Blender glTF exporter does not keep a chunk byte for byte: the normals of the source corners come back with
 other float bits (98 % of them, by some 1e-5), the vertex light of a few by one step, and the triangles lose their
-order, flags and lightmap (the primitives' extras). The engine's chunk reader (Jivat/common/worldchunks.cpp)
+order, flags and lightmap (the primitives' extras). The engine's chunk reader (sdk/content/native/common/worldchunks.cpp)
 keeps a source corner's feature only when its bits match, and puts a triangle without an order after all others,
 so every material of the chunk got new meshlets all over the world (PackedMesh::packMeshletsLnd packs one chain
 per material): the culled-triangle counter of C1 jumped by +-100-200 thousand per view, and the triangles' flags

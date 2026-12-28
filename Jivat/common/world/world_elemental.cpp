@@ -1,4 +1,5 @@
 #include "world.h"
+#include "game/gamerules.h"
 #include "worldobjects.h"
 
 #include "graphics/worldview.h"

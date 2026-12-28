@@ -11,6 +11,7 @@ const uint GpuPfxKindSteam       = 3u;
 const uint GpuPfxKindDebrisWood  = 4u;
 const uint GpuPfxKindDebrisStone = 5u;
 const uint GpuPfxKindDebrisIce   = 6u;
+const uint GpuPfxKindWater       = 7u;
 
 const uint GpuPfxFlagAdditive = 1u << 0u;
 const uint GpuPfxFlagStretch  = 1u << 1u;
@@ -186,6 +187,15 @@ GpuPfxProfile gpuPfxProfile(uint kind) {
     p.curlDrift    = 25.0;
     p.restitution  = 0.42;
     p.friction     = 0.22; // icy chips slide further
+    } else if(kind == GpuPfxKindWater) {
+    p.gravity      = -980.0;
+    p.drag         = 0.90;
+    p.windGain     = 0.30;
+    p.curlStrength = 30.0;
+    p.curlWave     = 0.030;
+    p.curlDrift    = 30.0;
+    p.restitution  = 0.0;
+    p.friction     = 1.0;
     } else { // GpuPfxKindDebrisStone
     p.gravity      = -980.0;
     p.drag         = 0.32;

@@ -9,6 +9,7 @@
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/worldview.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "objvisual.h"
 #include "world/objects/interactive.h"

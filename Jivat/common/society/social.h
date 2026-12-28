@@ -183,7 +183,7 @@ enum TradeTerms : uint8_t {
   ToolLot = 1, Hauled = 2, Consign = 4, Reclaim = 8, BuyConsigned = 16,
   // TradeSellGoods offers carry the agreed wage in the payload through travel.
   DeliverJob = 9, HireBase = 10, HireMax = 26,
-  PeerBid = 32, PeerCounter = 64, PeerBarter = 128
+  PeerBid = 32, PeerDiscount = 33, PeerCounter = 64, PeerBarter = 128
   };
 
 struct Consignment {

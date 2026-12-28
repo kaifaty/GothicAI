@@ -1663,6 +1663,12 @@ int main(int argc, char** argv) {
                 << " removed, " << result.moved << " moved)\n";
       return 0;
       }
+    if(args.size()==4 && args[0]=="world-component-layer") {
+      const auto manifest=readWorldChunkManifest(path(1));
+      const auto base=WorldEntities::Catalogue::open(path(1)/"entities",manifest);
+      base.writeLayer(path(3),WorldEntities::Catalogue::open(path(2),manifest));
+      return 0;
+      }
     if(args.size()==4 && args[0]=="world-entities") {
       WorldEntities::writeStandalone(path(1),args[2],path(3));
       return 0;
@@ -1776,6 +1782,7 @@ int main(int argc, char** argv) {
       return BaseImport::verifyWorld(path(1),args[2],path(3),args.size()==5 ? path(4) : fs::path());
       }
     std::cerr << "usage: content-convert world|verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
+                 "       content-convert world-component-layer <base world dir> <replacement entities dir> <new components.wclayer>\n"
                  "       content-convert world-entities <standalone world dir> <provider> <new directory>\n"
                  "       content-convert check-vob-layer <base world dir> <layer.json> [content dir]\n"
                  "       content-convert check-vob-tree <base root> <tree.json> [content root]\n"

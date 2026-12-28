@@ -36,6 +36,21 @@ inline bool later(const Pending& x, const Pending& y) {
 SimTime  toSimTime(Time t);
 Seq      push(State& s, Time t, uint32_t npc, Pending::Kind kind);
 void     pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind);
+void     pushNeed(State& s, Time t, uint32_t npc);
+void     pushActivity(State& s, Time t, uint32_t npc);
+void     pushRecheck(State& s, Time t, uint32_t npc);
+
+inline void cancelHandle(State& s, uint32_t& handle) {
+  if(handle!=0) {
+    s.queue.erase(handle-1u);
+    handle = 0;
+    ++s.processed;
+    }
+  }
+inline void cancelBody(State& s, uint32_t npc)     { cancelHandle(s,s.bodyHandle[npc]); }
+inline void cancelNeed(State& s, uint32_t npc)     { cancelHandle(s,s.needHandle[npc]); }
+inline void cancelActivity(State& s, uint32_t npc) { cancelHandle(s,s.actHandle[npc]); }
+inline void cancelRecheck(State& s, uint32_t npc)  { cancelHandle(s,s.recheckHandle[npc]); }
 // An event of the journal; one that can change what a person does ends its needs' segment (thresholds first).
 void     emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0);
 void     setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uint32_t at);

@@ -11,6 +11,7 @@
 
 #include "asset/worldtypes.h"
 
+#include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/serialize.h"
 #include "modkit/contentregistry.h"

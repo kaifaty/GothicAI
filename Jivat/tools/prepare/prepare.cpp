@@ -5,6 +5,7 @@
 #include "gothicglb.h"
 #if CONTENT_CONVERT_PACKED_MESH
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "worldentities.h"
 #endif
 
 #include <cstdlib>
@@ -44,7 +45,7 @@ void prepare(const fs::path& base) {
   if(!BaseImport::matches(root,identity,true,&reason))
     throw std::runtime_error("invalid full base: "+reason);
   if(!WorldCook::prepareWorlds(root,identity.fingerprint))
-    throw std::runtime_error("prepare requires uncooked world inputs");
+    throw std::runtime_error("prepare requires world catalogues or uncooked world inputs");
   prepareMeshes(root,identity.fingerprint);
 #else
   (void)base;
@@ -94,7 +95,17 @@ void selfTest(const fs::path& dir) {
   const auto original=gothicglb::readFile(meshes/"mesh.glb");
   const auto key=BaseImport::sha256("packing fixture");
   const auto index=gothicglb::readFile(dir/"cooked"/"chunks.wci");
-  size_t worldCooks=0, meshCooks=0;
+  WorldChunkManifest manifest;
+  manifest.source={"TEST.ZEN",12,34};
+  WorldEntities::Placement start{};
+  start.key=WorldEntities::Key::placed(manifest.source.world,"pack","entry");
+  start.components.emplace_back(WorldEntities::Start{"START"});
+  const auto entities=dir/"archive-entities";
+  WorldEntities::Catalogue::write(entities,manifest,{start});
+  const auto verifyComponents=[&](const fs::path& file) {
+    WorldEntities::Catalogue::openArchive(file,manifest,key).verify();
+    };
+  size_t worldCooks=0, meshCooks=0, componentCooks=0;
   auto prepare=[&] {
     BaseStore::prepareWorld(key,"TEST",
       [&](const auto& out) { require(gothicglb::readFile(out/"chunks.wci")==index,"cached world index"); },
@@ -102,13 +113,35 @@ void selfTest(const fs::path& dir) {
         ++worldCooks;
         fs::copy_file(dir/"cooked"/"chunks.wci",out/"chunks.wci");
         });
+    BaseStore::prepareComponentArchive(key,"TEST",verifyComponents,
+      [&](const auto& file) {
+        ++componentCooks;
+        WorldEntities::Catalogue::open(entities,manifest).pack(file,manifest,key);
+        });
     BaseStore::preparePackedMeshes(key,
       [](const auto& file) { PackedMesh::verifyCache(file); },
       [&](const auto& file) { ++meshCooks; PackedMesh::cookCache(meshes,file,true); });
     };
   prepare();
   prepare();
-  require(worldCooks==1 && meshCooks==1,"reuse current world and packing revision");
+  require(worldCooks==1 && meshCooks==1 && componentCooks==1,"reuse current world, component and packing revisions");
+  const auto archive=BaseStore::componentArchivePath(key,"TEST");
+  const auto components=gothicglb::readFile(archive);
+  bool failed=false;
+  try {
+    BaseStore::prepareComponentArchive(key,"TEST",
+      [&](const auto& file) {
+        if(file==archive) throw std::runtime_error("force replacement");
+        verifyComponents(file);
+        },
+      [](const auto& file) { gothicglb::writeFile(file,"partial",7); });
+    }
+  catch(const std::runtime_error&) { failed=true; }
+  require(failed && gothicglb::readFile(archive)==components,"invalid replacement must preserve the component archive");
+  gothicglb::writeFile(archive,"partial",7);
+  prepare();
+  require(componentCooks==2 && worldCooks==1 && meshCooks==1 && gothicglb::readFile(archive)==components,
+          "repair only the damaged component archive");
   const auto packed=BaseStore::packedMeshPath(key);
   auto stale=gothicglb::readFile(packed);
   // First record follows its CRC. The 12-byte footer starts with the archive tag.

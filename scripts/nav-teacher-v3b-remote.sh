@@ -77,7 +77,7 @@ fi
 INPUT
 fi
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$queue_host:$task/source/"
 # Compile the same offline benchmark against the memory immediately before the
 # cache change. These hot files stay outside the repository and are never edited.
 for name in navigationmemory.h navigationmemory.cpp; do

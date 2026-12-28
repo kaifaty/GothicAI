@@ -11,6 +11,7 @@
 // - Validated Patch API (Hero -> Diego -> Lester task chain, StaleSeq rejection, InsufficientResource rejection);
 // - Snapshot / serialize v5 / deserialize bit-for-bit replay determinism & trace formatting.
 #include "../game/societyduration.h"
+#include "../game/societywork.h"
 #include "society/core.h"
 #include "society/journal.h"
 #include "society/society.h"
@@ -3049,6 +3050,45 @@ int main() {
         }
         wMage.config.social.privateHiring = false;
         wMage.config.social.economicMemory = true;
+        // A worker can leave the field only for a legal offer and reconsider when local demand returns.
+        {
+        auto local = wMage;
+        local.config.social.privateHiring = true;
+        auto town = Society::makeSim(local,cfg);
+        town.flows.resize(local.npcs.size());
+        Society::DecisionBatch menu;
+        menu.stride = 2;
+        menu.count = {2};
+        menu.mask = {1,0};
+        menu.menu.resize(2);
+        menu.menu[0].state = uint16_t(std::find(local.stateNames.begin(),local.stateNames.end(),"ZS_PICK_FP")-
+                                     local.stateNames.begin());
+        auto& offer = menu.menu[1];
+        offer.type = Society::OptionType::Social;
+        offer.socialAction = Society::SocialAction::TradeSellGoods;
+        offer.targetNpc = 0;
+        offer.payloadSlot = Society::HireBase+2;
+        offer.goldDelta = 2;
+        Society::WorkTrial trial;
+        Society::Choice choice{5,0};
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==0,"a masked hire cannot displace field work");
+        menu.mask[1] = 1;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1 && trial.left==1,"prefer a funded offer over an unknown outlet");
+        Society::addBelief(town,5,{7,3,uint32_t(town.s.now/60),uint8_t(Society::BeliefKind::Shortage),0,240,0});
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==0 && trial.returned==1,"local shortage can bring a worker back");
+        town.flows[5].cargoSpoiled = 20;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1,"the worker discounts a history of spoiled lots");
+        town.s.social.privateJobs[5] = {0,2,town.s.now+3600,1};
+        town.s.social.foodCargo[5] = 1;
+        offer.payloadSlot = Society::DeliverJob;
+        choice.option = 0;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1,"deliver a contracted lot before seeking new work");
+        }
         // A retracted quote cannot monopolize gossip ahead of a live report.
         {
         auto news = Society::makeSim(wMage,cfg);
@@ -3442,6 +3482,32 @@ int main() {
           const Society::Choice choice{who,0,Society::Chooser::Teacher};
           Society::act(test,{&choice,1});
           };
+        {
+          auto retail = wMage;
+          retail.config.social.merchantTargetFood = 24;
+          retail.config.social.economicMemory = false;
+          auto shop = Society::makeSim(retail,cfg);
+          auto& ledger = shop.s.social;
+          ledger.merchantFood[0] = 22;
+          ledger.goodsStock[2] = ledger.foodCargo[2] = 2;
+          check(Society::mealPrice(shop,0)==6 && Society::goodsPrice(shop,0)==6,
+                "22 of 24 portions still round to base meal and bid");
+          trade(shop,2,0,Action::TradeSellGoods,0);
+          trade(shop,2,0,Action::TradeSellGoods,0);
+          check(ledger.merchantFood[0]==24 && ledger.foodCargo[2]==1,"accept exactly one more two-portion lot");
+          shop.shelfPrices.resize(retail.npcs.size());
+          auto& shelf = shop.shelfPrices[0];
+          shelf.received.assign(22,shop.s.now);
+          ledger.merchantFood[0] = 22;
+          shop.s.now += Society::DaySeconds/2;
+          check(Society::mealPrice(shop,0)==5 && Society::foodPrice(shop,0)==6 && Society::goodsPrice(shop,0)==4,
+                "aged shelf with zero sales gets a discount before full capacity and lowers the capped bid");
+          shelf.yesterday = 22;
+          check(Society::mealPrice(shop,0)==6,"a day of demand restores the price");
+          shelf.received.clear();
+          ledger.merchantFood[0] = 0;
+          check(Society::mealPrice(shop,0)==7,"an empty shelf never discounts");
+        }
         // Lots harvested on opposite sides of the daily tick get the same shelf life.
         {
           using Store = Society::FoodStore;
@@ -3532,6 +3598,23 @@ int main() {
         stock.gold[2] = 0;
         stock.foodStock[5] = 0;
         stock.goodsStock[2] = stock.foodCargo[2] = 2;
+        {
+          auto direct = market;
+          direct.traceMarket = true;
+          direct.directPrices.resize(wMage.npcs.size());
+          auto& lots = direct.directPrices[2];
+          lots.received = {direct.s.now,direct.s.now+1};
+          direct.s.now += Society::DaySeconds/2;
+          lots.yesterday = 2;
+          check(!lots.surplus(direct.s.now),"one day of sales covers the old lot");
+          lots.refused = true;
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerBid);
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerDiscount);
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerDiscount);
+          check(direct.peerSettlements.size()==1 && direct.peerSettlements.front().amount==4 &&
+                direct.s.social.gold[5]==9 && lots.today==1 && !lots.refused,
+                "stale bids fail and the discount clears with the refused lot");
+        }
         wMage.config.social.marketExchange = false;
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         check(stock.gold[5]==13 && stock.foodCargo[2]==2 && !market.flows[5].firstTradeAt,

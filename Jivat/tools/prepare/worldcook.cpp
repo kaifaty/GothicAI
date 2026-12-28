@@ -15,6 +15,7 @@
 #include "worldchunkcookedsource.h"
 #include "worldchunks.h"
 #include "worlddata.h"
+#include "worldentities.h"
 #include "worldfartilebuild.h"
 #include "worldfartilebundle.h"
 
@@ -63,10 +64,20 @@ bool prepareWorlds(const fs::path& base, const std::string& fingerprint) {
   constexpr const char* marker="d4.sha256";
   for(const auto& entry:fs::directory_iterator(base/"content"/"worlds")) {
     const auto& dir=entry.path();
-    if(!entry.is_directory() || !fs::is_regular_file(dir/"world.json") || fs::exists(dir/wci::FileName))
+    if(!entry.is_directory() || !fs::is_regular_file(dir/"world.json"))
       continue;
+    const auto entities=dir/"entities";
+    const bool haveEntities=fs::is_regular_file(entities/"index.bin");
+    const bool cooked=fs::exists(dir/wci::FileName);
+    if(cooked && !haveEntities) continue;
     const auto manifest=readWorldChunkManifest(dir);
-    if(manifest.cells.empty()) continue;
+    if(haveEntities) {
+      BaseStore::prepareComponentArchive(fingerprint,dir.filename(),
+        [&](const auto& file) { WorldEntities::Catalogue::openArchive(file,manifest,fingerprint).verify(); },
+        [&](const auto& file) { WorldEntities::Catalogue::open(entities,manifest).pack(file,manifest,fingerprint); });
+      prepared=true;
+      }
+    if(cooked || manifest.cells.empty()) continue;
     const auto verify=[&](const fs::path& out) {
       const auto path=out/wci::FileName;
       const auto bytes=gothicglb::readFile(path);

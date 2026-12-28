@@ -45,7 +45,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 10485760 ]] || { echo 'Less than 10 GiB free for reference build/assets' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --exclude=build/ --exclude=.git/ --exclude=.DS_Store --exclude='*.o' --exclude='*.a' \
-    "$ROOT/Jivat" "$ROOT/converters" "$HOST:$REMOTE/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-baseline-toolchain.sh" "$ROOT/scripts/body-baseline-remote.sh" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_baseline_report.py" \
@@ -57,7 +57,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/reference/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -168,14 +168,14 @@ fi
 suite_source="$task_root/source"
 source_provenance="$task_root/reference"
 if gq_available; then
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native scripts evals
   suite_source="$out/reference/source"
   mkdir -p "$suite_source"
   tar -xzf "$out/source.tar.gz" -C "$suite_source"
   [[ ! -f "$task_root/reference/source-head.txt" ]] || cp "$task_root/reference/source-head.txt" "$out/source-head.txt"
   source_provenance="$out"
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native
 fi
 cat > "$out/run/Gothic.ini" <<'INI'
 [INTERNAL]
@@ -196,7 +196,8 @@ def sha(path):
     return h.hexdigest()
 source = hashlib.sha256()
 count = 0
-for path in sorted((suite_source / 'Jivat').rglob('*')):
+for path in sorted(path for tree in ('Jivat', 'converters/zengin', 'sdk/content/native')
+                   for path in (suite_source / tree).rglob('*')):
     if path.is_file():
         source.update(str(path.relative_to(suite_source)).encode())
         source.update(bytes.fromhex(sha(path)))

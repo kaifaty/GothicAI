@@ -1,4 +1,5 @@
 #include "worldentities.h"
+#include "baseidentity.h"
 #include "definitionjson.h"
 
 #include <cmath>
@@ -166,6 +167,24 @@ std::vector<Placement> readStandalone(const std::filesystem::path& worldDir, std
 
 void writeStandalone(const std::filesystem::path& worldDir, std::string_view provider,
                      const std::filesystem::path& destination) {
-  Catalogue::write(destination,readWorldChunkManifest(worldDir),readStandalone(worldDir,provider));
+  namespace fs=std::filesystem;
+  const auto manifest=readWorldChunkManifest(worldDir);
+  auto staging=destination;
+  staging+=".standalone";
+  if(fs::exists(destination) || !fs::create_directories(staging))
+    throw std::runtime_error("entity catalogue destination already exists");
+  try {
+    const auto dir=staging/"entities";
+    Catalogue::write(dir,manifest,readStandalone(worldDir,provider));
+    Catalogue::open(dir,manifest).pack(dir/"components.wca",manifest,BaseImport::sha256File(dir/"index.bin"));
+    fs::rename(dir,destination);
+    }
+  catch(...) {
+    std::error_code ec;
+    fs::remove_all(staging,ec);
+    throw;
+    }
+  std::error_code ec;
+  fs::remove(staging,ec);
   }
 }

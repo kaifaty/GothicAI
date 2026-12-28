@@ -1,6 +1,7 @@
 #include "npc.h"
 
 #include "asset/activitydefinitions.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/npcactivityhost.h"
 #include "world/mobreservations.h"
