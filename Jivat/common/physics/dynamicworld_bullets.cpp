@@ -359,7 +359,7 @@ DynamicWorld::BBoxBody& DynamicWorld::BBoxBody::operator=(BBoxBody&& other) {
   return *this;
   }
 
-DynamicWorld::BBoxBody::~BBoxBody() {
+DynamicWorldTypes::BBoxBody::~BBoxBody() {
   if(owner==nullptr)
     return;
   owner->bboxList->del(this);

@@ -78,6 +78,8 @@ When updating the part, fix the version and solution, check the files on SHA-256
 
 ## Log
 
+**2026-12-28 — Xardas preview on Jivat Engine.** Restored the previous [project](world-storage-plan.md) from NAS and rebuilt the native base for format `54b59a8c9c79`. Verified full recovery from a separate NAS archive before updating the [world lock](../data/content/world.lock.json). Only the tool and base metadata in `project.json` changed in the source snapshot. All 1,483 game files match layer `423ddc1c90af`. The working editor and game installation are unchanged.
+
 **2026-12-23 — Published Wolf v1.1.** The `sfx-wolf-v1.1` release contains the 14 installed wolf calls, the project license and credits for the CC0 recordings. The manifest pins the ZIP under `sfx-wolf-v1`. The installation, review status and separate `play-content` feed are unchanged.
 
 **2026-12-23 — Wolf v1.1.** Installed 14 mono WAVs under `sfx-wolf-v1` on the project Mac at the user's request. The three revised hurt calls reduce the high whine. The remaining 11 recordings match v1. The seven silent slots and all preset levels stay in the base. The installation is under review. The published feed is unchanged.
