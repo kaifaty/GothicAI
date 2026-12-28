@@ -1,5 +1,6 @@
 #include "rtscene.h"
 #include "resources.h"
+#include "graphics/foliagebush.h"
 
 #include "clusterpagepool.h"
 
