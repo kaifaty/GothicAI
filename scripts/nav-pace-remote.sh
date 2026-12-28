@@ -51,7 +51,8 @@ if [[ "$stage" != run ]]; then
       --exclude=.pytest_cache --exclude=.venv --exclude=.git "$@" "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
-  snapshot="$(python3 - "$ROOT" Jivat scripts AGENTS.md "$v5_compact" <<'HASH'
+  inputs=(Jivat scripts assets/engine-core/fonts)
+  snapshot="$(python3 - "$ROOT" "${inputs[@]}" AGENTS.md "$v5_compact" <<'HASH'
 import hashlib
 import os
 from pathlib import Path
@@ -74,17 +75,17 @@ print(digest.hexdigest()[:20])
 HASH
 )"
   ssh "$queue_host" "mkdir -p '$task/source' '$task/main' '$archive/logs'"
-  publish "$task/source/$snapshot" "$ROOT" Jivat scripts AGENTS.md "$v5_compact"
+  publish "$task/source/$snapshot" "$ROOT" "${inputs[@]}" AGENTS.md "$v5_compact"
   main_revision=-
   if [[ "$stage" == drive ]]; then
     # The unchanged main runner is the reference for byte-equal actions of older weights without the flag.
     git -C "$ROOT" fetch -q origin main
     main_revision="$(git -C "$ROOT" rev-parse origin/main)"
-    if ! ssh "$queue_host" "test -d '$task/main/$main_revision'"; then
+    if ! ssh "$queue_host" "test -d '$task/main/${main_revision}-fonts'"; then
       main="$(mktemp -d)"
       GOTHIC_SKIP_WORKTREE_SYNC=1 git -C "$ROOT" worktree add -q --detach "$main/tree" "$main_revision"
       trap 'git -C "$ROOT" worktree remove --force "$main/tree"; rm -rf "$main"' EXIT
-      publish "$task/main/$main_revision" "$main/tree" Jivat scripts
+      publish "$task/main/${main_revision}-fonts" "$main/tree" "${inputs[@]}"
     fi
   fi
   case "$stage" in
@@ -128,7 +129,7 @@ if [[ "$stage" == drive || "$stage" == live ]]; then
   [[ -f "$archive/pace-from-hd/policy.navbc" ]] || stop "no converted weights $archive/pace-from-hd/policy.navbc"
 fi
 if [[ "$stage" == drive ]]; then
-  [[ -d "$task/main/$main_revision/Jivat" ]] || stop "missing main snapshot $task/main/$main_revision"
+  [[ -d "$task/main/${main_revision}-fonts/Jivat" ]] || stop "missing main snapshot $task/main/${main_revision}-fonts"
 fi
 df -h "$HOME" /mnt/shared
 python3 -c 'import pathlib,shutil; assert shutil.disk_usage(pathlib.Path.home()).free >= 26*1024**3, "Less than 26 GiB free"'
@@ -480,7 +481,7 @@ fi
 # drive
 build "$source/Jivat" "$build_dir" gothic-body-runner
 main_build="$task/build-main/$main_revision"
-build "$task/main/$main_revision/Jivat" "$main_build" gothic-body-runner
+build "$task/main/${main_revision}-fonts/Jivat" "$main_build" gothic-body-runner
 game_environment
 navmesh="$task/navmesh/$snapshot"
 for worker in 0 1 2; do

@@ -7,8 +7,10 @@ if [[ "${1:-}" != run ]]; then
   [[ $# == 0 ]] || { echo 'Usage: scripts/navsim/package-remote.sh' >&2; exit 2; }
   revision="$(git -C "$root" rev-parse HEAD)"
   baseline="$(git -C "$root" rev-parse origin/main)"
-  [[ -z "$(git -C "$root" status --porcelain -- Jivat scripts)" ]] || {
-    echo 'Commit Jivat/ and scripts/ before submitting revisioned runs' >&2; exit 2; }
+  inputs=(Jivat scripts assets/engine-core/fonts)
+  changes="$(git -C "$root" status --porcelain -- "${inputs[@]}")"
+  [[ -z "$changes" ]] || {
+    echo 'Commit engine sources, scripts and fonts before submitting revisioned runs' >&2; exit 2; }
   queue_host="$("$root/scripts/gq" resolve ryzen)"
   task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-stand-package" "$HOME"')"
   ssh "$queue_host" "for target in '/mnt/shared/gothic-ai/nav-sim-research/stand/package/$revision' \
@@ -21,19 +23,20 @@ if [[ "${1:-}" != run ]]; then
   attempt="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
   raw="$task/raw-$revision-$attempt"
   source="$task/source/$revision"
-  before="$task/main/$baseline"
+  # Older immutable baseline snapshots omitted the embedded fonts.
+  before="$task/main/${baseline}-fonts"
   if ! ssh "$queue_host" "test -d '$source'"; then
     incoming="$source.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' \
       --exclude=__pycache__ --exclude=.pytest_cache --exclude=.venv --exclude=.git \
-      Jivat scripts "$queue_host:$incoming/")
+      "${inputs[@]}" "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$source' 2>/dev/null || { test -d '$source' && rm -rf '$incoming'; }"
   fi
   if ! ssh "$queue_host" "test -d '$before'"; then
     incoming="$before.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
-    git -C "$root" archive "$baseline" Jivat scripts | ssh "$queue_host" "tar -xf - -C '$incoming'"
+    git -C "$root" archive "$baseline" "${inputs[@]}" | ssh "$queue_host" "tar -xf - -C '$incoming'"
     ssh "$queue_host" "mv -T '$incoming' '$before' 2>/dev/null || { test -d '$before' && rm -rf '$incoming'; }"
   fi
   GQ_OWNER=nav-sim-stand-package "$root/scripts/gq" submit \
@@ -134,7 +137,7 @@ common=(--inputs "$inputs" --cache "$task/navmesh-$revision" --manifest "$manife
   --output "$raw/determinism" --revision "$revision"
 comparison_rc=0
 if "$python" -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["deterministic"])' "$raw/determinism/determinism.json"; then
-  build_runner "$task/main/$baseline" "$build/before"
+  build_runner "$task/main/${baseline}-fonts" "$build/before"
   game_environment "$build/before"
   [[ "$fingerprint" == "$JIVAT_BASE_FINGERPRINT" ]]
   "$python" -B -I scripts/navsim/population_runs.py before "${common[@]}" \
