@@ -37,19 +37,14 @@ env:
 
 jobs:
   build-and-test:
-    name: Linux C++ build & contract tests (${{ matrix.limit }})
+    name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 250
-    if: github.event_name == 'pull_request' && github.head_ref == 'codex/jc-2888-cache'
-    strategy:
-      fail-fast: false
-      matrix:
-        limit: [2G, 3G, 4G]
+    timeout-minutes: 45
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
       CCACHE_COMPRESSLEVEL: "6"
-      CCACHE_MAXSIZE: ${{ matrix.limit }}
+      CCACHE_MAXSIZE: "2G"
       CCACHE_COMPILERCHECK: "%compiler% --version"
       CCACHE_SLOPPINESS: "include_file_mtime,include_file_ctime"
     steps:
@@ -131,71 +126,16 @@ jobs:
           path: ${{ runner.temp }}/fetchcontent/ixwebsocket-src
           key: ixwebsocket-src-v1-${{ hashFiles('Jivat/ai_bridge/CMakeLists.txt') }}
 
-      - name: Restore common seed
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - name: Restore ccache
+        id: compiler-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ccache
-          key: ccache-linux-gcc13-v1-main-4dbda1aaa5561dd1962be4acc777aab0807bc0c6
-          fail-on-cache-miss: true
-
-      - name: Prime baseline then Material
-        run: |
-          set -euo pipefail
-          echo "LIMIT $CCACHE_MAXSIZE $GITHUB_SHA"
-          df -h .
-          git fetch --no-tags --depth=1 origin 5e3d100df4f312058742dbd76aff8e716eb0b214 18de3be77837b7cfaa7f4c362eb4bf4d61fe92f1
-          git diff 18de3be77 5e3d100df -- Jivat/common > "$RUNNER_TEMP/change.patch"
-          git apply --check "$RUNNER_TEMP/change.patch"
-          mkdir -p "$CCACHE_DIR"
-          ccache --zero-stats
-          flags=(
-            -G Ninja
-            -DCMAKE_BUILD_TYPE=Release
-            '-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG'
-            '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG'
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
-            -DJIVAT_ENABLE_LTO=OFF
-          )
-          jivat_flags=("${flags[@]}")
-          if [[ "${{ steps.ixwebsocket-cache.outputs.cache-hit }}" == "true" ]]; then
-            jivat_flags+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src")
-          else
-            jivat_flags+=("-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fetchcontent")
-          fi
-
-          cmake -S Jivat -B Jivat/build "${jivat_flags[@]}"
-          cmake --build Jivat/build --target Gothic2Notr
-          ccache --show-stats
-          git apply "$RUNNER_TEMP/change.patch"
-          ccache --zero-stats
-          cmake --build Jivat/build --target Gothic2Notr
-          ccache --show-stats
-          git apply -R "$RUNNER_TEMP/change.patch"
-          git diff --exit-code -- Jivat
-          test ! -f Jivat/common/graphics/foliagewindparams.h
-          mv Jivat/build "$RUNNER_TEMP/prime-build"
-          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)
-          used=$(du -sb "$CCACHE_DIR" | cut -f1)
-          (( available > 2 * used + 2000000000 )) || { echo "Insufficient space for snapshot round trip"; exit 1; }
-          df -h .
-
-      - name: Save trial snapshot
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/ccache
-          key: jc2888-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.limit }}
-
-      - name: Set aside trial data
-        run: mv "$CCACHE_DIR" "$RUNNER_TEMP/prime-cache"
-
-      - name: Restore trial snapshot
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/ccache
-          key: jc2888-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.limit }}
-          fail-on-cache-miss: true
+          key: ccache-linux-gcc13-v1-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-gcc13-v1-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}-
+            ccache-linux-gcc13-v1-main-
+            ccache-linux-gcc13-v1-
 
       - name: Configure and build engine, tools, and C++ unit tests
         run: |
@@ -632,3 +572,15 @@ jobs:
             misses=$(ccache --print-stats | awk '$1 == "cache_miss" {print $2}')
             echo "misses=$misses" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Save ccache
+        if: >-
+          steps.compiler-cache.outputs.cache-hit != 'true' &&
+          (github.event_name != 'pull_request' ||
+           !steps.compiler-cache.outputs.cache-matched-key ||
+           !steps.stats.outputs.misses ||
+           fromJSON(steps.stats.outputs.misses) >= 20)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
