@@ -250,26 +250,17 @@ Baked bake(const WaterMap& map, std::span<const Entry> entries, std::vector<std:
   std::vector<std::pair<int32_t,int32_t>> front;
   std::vector<int32_t>                    steps(of.size(), -1);
   const auto mean = [&](int32_t x, int32_t z) {
-    const uint32_t own    = of[size_t(z) * size_t(w) + size_t(x)] - 1u;
-    std::array<double,9> sum = {};
-    double count = 0.0;
+    const auto idx   = [&](const std::pair<int32_t,int32_t>& c) { return size_t(c.second) * size_t(w) + size_t(c.first); };
+    const auto wayOf = [&](size_t cell) { return waters[of[cell] - 1u].blendM * 50.f / CellCm; };
+    float      way   = wayOf(size_t(z) * size_t(w) + size_t(x)); // both sides of a border take the longer one of the two
     front.assign(1, {x, z});
     steps[size_t(z) * size_t(w) + size_t(x)] = 0;
     for(size_t i = 0; i < front.size(); ++i) {
       const auto [cx, cz] = front[i];
       const size_t  at    = size_t(cz) * size_t(w) + size_t(cx);
-      const Water&  o     = waters[of[at] - 1u];
       const int32_t step  = steps[at];
-      // both sides of a border take the longer way of the two
-      const float   blend = std::max(waters[own].blendM, o.blendM) * 50.f / CellCm;
-      if(float(step) <= blend) {
-        for(size_t k = 0; k < 3; ++k) {
-          sum[k]      += double(o.absorption[k]);
-          sum[k + 3u] += double(o.scattering[k]);
-          sum[k + 6u] += double(o.foam[k]);
-          }
-        count += 1.0;
-        }
+      if(float(step) <= wayOf(at))
+        way = std::max(way, wayOf(at));
       if(float(step) + 1.f > MaxBlendM * 50.f / CellCm)
         continue;
       for(const auto& [dx, dz] : Next) {
@@ -283,8 +274,20 @@ Baked bake(const WaterMap& map, std::span<const Entry> entries, std::vector<std:
         front.emplace_back(nx, nz);
         }
       }
-    for(const auto& [cx, cz] : front)
-      steps[size_t(cz) * size_t(w) + size_t(cx)] = -1;
+    std::array<double,9> sum = {};
+    double count = 0.0;
+    for(const auto& c : front) {
+      if(float(steps[idx(c)]) <= way) {
+        const Water& o = waters[of[idx(c)] - 1u];
+        for(size_t k = 0; k < 3; ++k) {
+          sum[k]      += double(o.absorption[k]);
+          sum[k + 3u] += double(o.scattering[k]);
+          sum[k + 6u] += double(o.foam[k]);
+          }
+        count += 1.0;
+        }
+      steps[idx(c)] = -1;
+      }
     for(auto& s : sum)
       s /= count;
     return sum;
