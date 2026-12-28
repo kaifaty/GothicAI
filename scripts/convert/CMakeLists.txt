@@ -22,12 +22,11 @@ include(../../Jivat/cmake/BaseImport.cmake)
 # runtime manifest reading, cooked chunks, world cloth and the MSVC flag (one list with the game)
 include(../../Jivat/cmake/BaseRuntime.cmake)
 include(../../Jivat/cmake/VideoImport.cmake)
-add_subdirectory(../../Jivat/common/daedalus daedalus)
 add_subdirectory(../../Jivat/ai_bridge/storygraph storygraph EXCLUDE_FROM_ALL)
 endif()
 add_executable(content-convert convert.cpp stressbase.cpp stressmeshes.cpp clusterlodcensus.cpp ../../Jivat/common/basestore.cpp
   treenanitecook.cpp ../../Jivat/tools/treenaniteasset.cpp
-  ../../Jivat/tools/runtimebindingroots.cpp ../../Jivat/tools/nativebasecatalogimport.cpp
+  ../../Jivat/tools/nativebasecatalogimport.cpp
   ../../Jivat/common/game/definitions/nativebasecatalog.cpp
   ../../Jivat/common/world/voblayer.cpp ../../Jivat/common/world/movablevobs.cpp
   ../../Jivat/common/game/definitions/particlecontent.cpp)
@@ -82,7 +81,7 @@ add_executable(gothic-npc-snapshot-contract EXCLUDE_FROM_ALL ../../Jivat/tests/n
   ../../Jivat/common/world/waypoint.cpp)
 target_include_directories(gothic-npc-snapshot-contract PRIVATE "${NPC_SNAPSHOT_GENERATED_DIR}")
 target_include_directories(gothic-npc-snapshot-contract SYSTEM PRIVATE ../../Jivat/lib/rapidjson/include)
-target_link_libraries(gothic-npc-snapshot-contract PRIVATE gothic-npc-snapshot)
+target_link_libraries(gothic-npc-snapshot-contract PRIVATE gothic-npc-snapshot gothic-base-runtime)
 if(NOT MSVC)
   target_compile_options(gothic-npc-snapshot PRIVATE -Wall -Wextra -Wconversion)
   target_compile_options(gothic-npc-snapshot-contract PRIVATE -Wall -Wextra -Wconversion)

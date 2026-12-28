@@ -51,7 +51,7 @@ string(REPLACE "," " or " allowed "${PLATFORM_LAYERS}")
 string(REPLACE "," ";" PLATFORM_LAYERS "${PLATFORM_LAYERS}")
 engine_layer_guard_read_rules("${PLATFORM_RULES}" patterns layers regexes)
 file(READ "${PLATFORM_MAP}" content)
-set(runtime_pattern "gothic-(base|video|rpg|import)-runtime")
+set(runtime_pattern "gothic-(base-runtime|video-runtime|rpg-runtime|import-runtime|content-codecs|definition-codecs|record-codecs)")
 # Mod Kit consumers must extract the manifest. Only the metadata-only
 # contract forbids all mixed runtime objects.
 if(PLATFORM_LAYERS STREQUAL "modkit" OR PLATFORM_LAYERS STREQUAL "platform;modkit")
@@ -60,13 +60,13 @@ if(PLATFORM_LAYERS STREQUAL "modkit" OR PLATFORM_LAYERS STREQUAL "platform;modki
   endif()
   string(REPLACE "\\" "/" content "${content}")
   if(PLATFORM_LAYERS STREQUAL "platform;modkit")
-    set(forbidden "Jivat|engine-rpg|gothic-(rpg|import)-runtime")
+    set(forbidden "Jivat|engine-rpg|gothic-(rpg-runtime|import-runtime|record-codecs)")
   else()
     set(forbidden "Jivat|engine-(rpg|platform)|${runtime_pattern}")
   endif()
   if(PLATFORM_TARGET STREQUAL "engine-game")
     string(APPEND forbidden "|AiBridge|StoryGraph(Runtime|Lift)?|society-core"
-      "|gothic-(base-import|video-import|program-codec|daedalus|script-data|script-state|npc-snapshot|offline-bindings)")
+      "|gothic-(base-import|story-import|video-import|program-codec|daedalus|script-data|script-state|npc-snapshot|offline-bindings)")
     # A LOAD line alone is a link input, not an extracted member.
     if(content MATCHES "(${forbidden})\\.(a|lib)(\\[[0-9]+\\])?\\([^()\r\n]+\\)")
       message(FATAL_ERROR "${PLATFORM_TARGET}: forbidden archive member ${CMAKE_MATCH_0} in ${PLATFORM_MAP}")

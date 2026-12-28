@@ -5,11 +5,6 @@
 
 add_library(gothic-script-data STATIC script.cpp classes.cpp)
 target_include_directories(gothic-script-data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-if(TARGET Tempest)
-  target_link_libraries(gothic-script-data PRIVATE Tempest)
-else()
-  target_link_libraries(gothic-script-data PRIVATE gothic-native-io)
-endif()
 
 add_library(gothic-script-state STATIC vm.cpp)
 target_link_libraries(gothic-script-state PUBLIC gothic-script-data)
