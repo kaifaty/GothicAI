@@ -1,6 +1,7 @@
 #include "societyprojection.h"
 
 #include "asset/activitydefinitions.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "resources.h"
 #include "world.h"

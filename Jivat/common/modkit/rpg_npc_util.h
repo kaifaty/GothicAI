@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/gamerules.h"
 #include "game/npcactivityhost.h"
 #include "modkit/modhost.h"
 #include "modkit/modkit_text.h"

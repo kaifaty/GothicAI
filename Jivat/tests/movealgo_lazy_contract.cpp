@@ -8,6 +8,7 @@
 // (zero Gothic II assets, zero GPU/window).
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/movealgo.h"
 #include "game/serialize.h"

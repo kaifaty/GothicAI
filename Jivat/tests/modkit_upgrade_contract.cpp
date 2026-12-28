@@ -2,6 +2,7 @@
 // `gothic-mod check-upgrade` tells the author is what a GameSession does with the same save.
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"

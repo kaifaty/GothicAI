@@ -3,6 +3,7 @@
 // and Sound::Sound() (zero Gothic II assets, zero GPU/window).
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"

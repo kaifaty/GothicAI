@@ -6,6 +6,7 @@
 #include <zenkit/Vfs.hh>
 #include "commandline.h"
 #include "gothic.h"
+#include "game/gamerules.h"
 #include "game/savegameheader.h"
 #include "game/physicssave.h"
 #include "world/staticobjects.h"

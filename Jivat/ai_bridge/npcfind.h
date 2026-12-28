@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "game/gamerules.h"
 #include "game/scripttypes.h"
 #include "game/storyscripthost.h"
 #include "modkit/contentregistry.h"

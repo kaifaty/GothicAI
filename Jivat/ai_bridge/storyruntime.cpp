@@ -8,6 +8,7 @@
 #include "definitionjson.h"
 #include "execcore.h"
 #include "exprjson.h"
+#include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/storyscripthost.h"
 #include "resources.h"

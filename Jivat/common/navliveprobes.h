@@ -1,6 +1,7 @@
 #pragma once
 
 #include "navbench.h"
+#include "game/gamerules.h"
 #include "game/navigationeyeworld.h"
 #include "physics/navmesh.h"
 #include "physics/dynamicworld.h"

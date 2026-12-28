@@ -2,6 +2,7 @@
 // every NPC of the world. The list must always equal a scan of npcArr. Headless, without Gothic II files.
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/constants.h"
 #include "game/gamesession.h"
 #include "game/savegameheader.h"

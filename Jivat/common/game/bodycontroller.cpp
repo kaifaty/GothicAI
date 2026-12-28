@@ -1,4 +1,5 @@
 #include "bodycontroller.h"
+#include "game/gamerules.h"
 #include "bodyclock.h"
 #include "bodyobservations.h"
 #include "bodyenginepolicy.h"

@@ -5,6 +5,7 @@
 #include "modkit/sdkschema.h"
 #include "modkit/worldadapter.h"
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/inventory.h"
 #include "game/savegameheader.h"

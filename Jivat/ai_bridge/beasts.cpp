@@ -7,6 +7,7 @@
 
 #include <Tempest/Log>
 
+#include "game/gamerules.h"
 #include "game/storyscripthost.h"
 #include "graphics/mesh/animation.h"
 #include "world/aiqueue.h"
