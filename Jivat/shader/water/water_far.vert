@@ -23,7 +23,8 @@ layout(location = 0) out vec3 outPos;
 layout(location = 1) out vec2 outFall; // under the highest and over the lowest water next to it, cm
 layout(location = 2) out flat uint outTile;
 
-const int Stride = 4;
+const int Stride    = 4;
+const int FallCells = 16;
 
 void main() {
   const ivec2 corner[6] = ivec2[6](ivec2(0,0), ivec2(1,0), ivec2(0,1), ivec2(0,1), ivec2(1,0), ivec2(1,1));
@@ -51,16 +52,19 @@ void main() {
   vec4 here = farSurface(tile, p);
   if(here.x<SurfaceWaterY)
     here.x = top; // the last cell under a bank
-  float high = here.x, low = here.x;
-  for(int z=-1; z<=1; ++z)
-    for(int x=-1; x<=1; ++x) {
-      const float n = farSurface(tile, p+ivec2(x,z)*Stride).x;
-      if(n>SurfaceWaterY) {
-        high = max(high, n);
-        low  = min(low,  n);
+  const ivec2 square = first/FallCells;
+  if((farFalls(tile) & (1u<<uint(square.y*(FarCells/FallCells)+square.x)))!=0u) {
+    float high = here.x, low = here.x;
+    for(int z=-1; z<=1; ++z)
+      for(int x=-1; x<=1; ++x) {
+        const float n = farSurface(tile, p+ivec2(x,z)*Stride).x;
+        if(n>SurfaceWaterY) {
+          high = max(high, n);
+          low  = min(low,  n);
+          }
         }
-      }
-  outFall = vec2(high-here.x, here.x-low);
+    outFall = vec2(high-here.x, here.x-low);
+    }
 
   outPos = vec3((vec2(world+p)+0.5)*SurfaceCellCm, here.x).xzy;
   if(here.z>0.5)

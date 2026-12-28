@@ -25,6 +25,7 @@ class FarRiver final {
   public:
     static constexpr int32_t TileCells = RiverState::TileSize;
     static constexpr int32_t QuadCells = 4;             // along a side of the grid's squares
+    static constexpr int32_t FallCells = 16;            // as the solver's tiles
     static constexpr int32_t Row       = TileCells + 2; // with the cells around the tile
     static constexpr float   LevelCm   = 0.25f;         // a unit of Cell::height and map
     static constexpr float   Range     = 8.f;           // of slopes and of speeds in m/s
@@ -47,7 +48,7 @@ class FarRiver final {
     struct Tile {
       float   base = 0.f; // cm
       int32_t x = 0, z = 0;
-      float   pad = 0.f;
+      uint32_t falls = 0; // by square of FallCells: whether water falls in it, by x and then z
       Cell    cells[size_t(Row) * size_t(Row)];
       };
     struct Bounds {

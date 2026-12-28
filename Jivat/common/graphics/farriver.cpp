@@ -22,7 +22,7 @@ namespace {
 constexpr int32_t N = FarRiver::TileCells;
 
 // As in water_surface.comp.
-constexpr float   Dry   = 1e-3f, FilmM = 0.03f, FallM = 0.5f;
+constexpr float   Dry   = 1e-3f, FilmM = 0.03f, FallM = 0.5f, DropM = 0.4f;
 constexpr int32_t Reach = 3; // cells under the bank
 
 int16_t part(float v, float range) { return int16_t(std::lround(std::clamp(v / range, -1.f, 1.f) * 32767.f)); }
@@ -138,6 +138,12 @@ FarRiver::Baked FarRiver::bake(const WaterMap& map, std::span<const float> looks
     tile.base = from.base;
     tile.x    = from.x;
     tile.z    = from.z;
+    // Marks the squares that hold a cell and the one dx, dz further. Squares share the cells of their border.
+    const auto fallsAt = [&](int32_t x, int32_t z, int32_t dx, int32_t dz) {
+      for(int32_t sz = std::max(z + dz - 1, 0) / FallCells; sz <= std::min(z, N - 1) / FallCells; ++sz)
+        for(int32_t sx = std::max(x + dx - 1, 0) / FallCells; sx <= std::min(x, N - 1) / FallCells; ++sx)
+          tile.falls |= 1u << uint32_t(sz * (N / FallCells) + sx);
+      };
     const auto level = [&](float m) { return int16_t(std::clamp(std::lround((m * 100.f - tile.base) / LevelCm), -32767l, 32767l)); };
     for(int32_t z = -1; z <= N; ++z)
       for(int32_t x = -1; x <= N; ++x) {
@@ -181,8 +187,12 @@ FarRiver::Baked FarRiver::bake(const WaterMap& map, std::span<const float> looks
           o.speedX = part(0.5f * (here.vx + at(x + 1, z).vx), Range);
           o.speedZ = part(0.5f * (here.vz + at(x, z + 1).vz), Range);
           }
-        else if(count[0] > 0.f)
-          o.height = level(sum[0] > here.bed ? here.bed - 0.05f : sum[0]);
+        else if(count[0] > 0.f) {
+          const float under = sum[0] > here.bed ? here.bed - 0.05f : sum[0];
+          o.height = level(under);
+          if(sum[0] - under > DropM)
+            fallsAt(x, z, 0, 0);
+          }
         if(here.mapped)
           o.map = level(here.map);
         else if(count[1] > 0.f)
@@ -193,6 +203,15 @@ FarRiver::Baked FarRiver::bake(const WaterMap& map, std::span<const float> looks
           bounds.high = std::max(bounds.high, h + 2.f * wave);
           }
         }
+    // The surface may end only where the water drops between two cells or over a dry one. A steep river runs on.
+    for(int32_t z = 0; z <= N; ++z)
+      for(int32_t x = 0; x <= N; ++x)
+        for(const auto& [dx, dz] : {std::pair(1, 0), std::pair(0, 1)}) {
+          const Column &a = at(x, z), &b = at(x + dx, z + dz);
+          if(x + dx > N || z + dz > N || !a.wet || !b.wet || std::abs(a.height - b.height) < DropM)
+            continue;
+          fallsAt(x, z, dx, dz);
+          }
     out.tiles.push_back(bounds);
     std::memcpy(out.bytes.data() + size_t(head.first) * 4u + n * sizeof(Tile), &tile, sizeof(tile));
     }

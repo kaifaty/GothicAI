@@ -23,6 +23,7 @@ uint farTileAt(vec2 worldXZ) {
   }
 
 float farBase  (uint tile) { return uintBitsToFloat(farWords[tile]); }
+uint  farFalls (uint tile) { return farWords[tile+3u]; } // graphics/farriver.h
 ivec2 farOrigin(uint tile) { return ivec2(farWords[tile+1u], farWords[tile+2u])*FarCells; }
 
 // The cell p of the tile; those around the tile are known too.
