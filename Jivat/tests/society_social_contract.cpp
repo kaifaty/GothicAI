@@ -836,7 +836,6 @@ void testBfsAndCandStamp(const Society::SimConfig& cfg) {
     };
 
   std::string bfsCfg = SyntheticConfig;
-  bfsCfg = replaceFirstStr(bfsCfg,R"("menu": 32,)",R"("menu": 64,)");
   bfsCfg = replaceFirstStr(bfsCfg,R"("travel_limit_min": 60,)",R"("travel_limit_min": 240,)");
   bfsCfg = replaceFirstStr(bfsCfg,R"("merchant_ids": ["ZURIS"],)",R"("merchant_ids": ["SHOP_"],)");
   bfsCfg = replaceFirstStr(bfsCfg,R"("chat_range_min": 15,)",R"("chat_range_min": 240,)");
