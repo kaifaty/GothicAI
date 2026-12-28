@@ -3345,6 +3345,15 @@ int main() {
         work(60);
         check(store.foodCargo[2]==1 && supply.flows[2].supplySlow==1 && supply.flows[2].supplyFull==1,
               "full stores permit one buffered lot only after an hour of work");
+        auto anchored = supply;
+        anchored.traceMarket = true;
+        anchored.s.entry[2] = 0; // Lobart's field routine, without a duty group.
+        anchored.s.now = anchored.s.social.nextDailyAt;
+        Society::detail::onSocialEvent(anchored,0);
+        const auto& losses = anchored.marketObservations;
+        check(losses.size()==1 && losses.front().npc==2 && losses.front().anchored &&
+              std::string(losses.front().kind)=="cargo_loss" && losses.front().cargo==1 &&
+              !anchored.s.social.foodCargo[2],"a routine anchor prevents rescue of a lost field lot");
         store.merchantFood[0] = 0;
         work(29);
         check(store.foodCargo[2]==1,"high prices must not skip the labor floor");
