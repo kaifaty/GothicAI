@@ -523,6 +523,9 @@ void emptyTable(Tempest::Device& device, const Fixture& fixture) {
 void projectionRecords(Tempest::Device& device, const Fixture& fixture) {
   ddsFile(fixture.root/"_work/ROCK_ALPHA.dds",false,true);
   textFile(fixture.root/"materials/materials.json",R"({
+    "PAVING.TGA":{"albedo":"solid.dds","normal":"alpha.dds","orm":"alpha.dds","scale":2,
+                  "displacement":{"scale_cm":4,"source":"alpha","center":1},"parallax":{"scale":0.02,"source":"alpha"}},
+    "TRIM.TGA":{"albedo":"solid.dds","orm":"alpha.dds","parallax":{"scale":0.02,"source":"alpha"}},
     "FINE.TGA":{"albedo":"solid.dds","orm":"alpha.dds","projection":{"tile_m":1},"displacement":{"scale_cm":8,"center":0.25}},
     "COARSE.TGA":{"albedo":"solid.dds","orm":"solid.dds","projection":{"tile_m":2},"displacement":{"scale_cm":8,"source":"ao"}},
     "SEPARATE.TGA":{"albedo":"solid.dds","projection":{"tile_m":2},"displacement":{"scale_cm":8,"height":"solid.dds"}},
@@ -541,6 +544,14 @@ void projectionRecords(Tempest::Device& device, const Fixture& fixture) {
     "ROCK_ALPHA.TGA":{"albedo":"alpha.dds","projection":{"tile_m":5.75}}
   })");
   Resources resources(device);
+  const Material paving(source("PAVING.TGA"),true);
+  const Material trim(source("TRIM.TGA"),true);
+  require(!paving.hasProjection() && paving.textureUvPerMetre(0.25f)==0.5f &&
+          paving.displacement.params.source==Displacement::Source::OrmAlpha &&
+          paving.displacement.params.minOffsetCm()==-4.f && paving.displacement.params.maxOffsetCm()==0.f &&
+          paving.parallax.source==Parallax::Source::Alpha && paving.parallax.scale==0.02f &&
+          !trim.displacement.enabled() && trim.parallax==paving.parallax,
+          "UV paving and trim share ORM alpha and a 4 cm recess per 2 m repeat");
   const auto maps = Resources::loadMaterialMaps("ROCK_PROJECTED.TGA");
   require(maps.present && maps.projectionTile==5.75f,"a projection record must carry its tile in metres");
   require(Resources::loadMaterialMaps("ROCK_ANTITILE_OFF.TGA").projectionTile==2.f,
@@ -603,7 +614,7 @@ void fringeRecords(Tempest::Device& device, const Fixture& fixture) {
     };
   const std::string both = "{" + maps + R"(,"tile_m":2,"top":[0.2,0.4],"bottom":[0.14,0.26]})";
   textFile(fixture.root/"materials/materials.json", std::string("{") +
-    R"("FRINGE_ROCK.TGA":{)" + rock + R"(,"orm":"alpha.dds","displacement":{"scale_cm":8},"fringe":)" + both + "}," +
+    R"("FRINGE_ROCK.TGA":{)" + rock + R"(,"normal":"alpha.dds","orm":"alpha.dds","scale":2,"displacement":{"scale_cm":8},"fringe":)" + both + "}," +
     R"("FRINGE_SLOT.TGA":{)" + rock + R"(,"displacement":{"source":"height","height":"solid.dds","scale_cm":8},"fringe":)" + both + "}," +
     record("FRINGE_BOTH.TGA", both) + "," +
     record("FRINGE_TOP.TGA", "{" + maps + R"(,"tile_m":2,"top":[0.2,0.2]})") + "," +
@@ -630,6 +641,11 @@ void fringeRecords(Tempest::Device& device, const Fixture& fixture) {
     "}");
   Resources resources(device);
   const Material relief(source("FRINGE_ROCK.TGA"),true);
+  const Material movable = relief.forMovable();
+  require(!movable.hasProjection() && !movable.hasFringe() && !movable.displacement.enabled() &&
+          movable.normal!=nullptr && movable.normal==relief.normal && movable.orm==relief.orm &&
+          movable.tex==relief.tex && movable.textureUvPerMetre(0.25f)==0.5f,
+          "a moving copy must keep the original UV maps without changing the static material");
   require(relief.hasFringe() && relief.displacement.enabled() &&
           !Resources::loadMaterialMaps("FRINGE_SLOT.TGA").present,
           "projected fringe supports ORM height but owns the separate height slot");
@@ -3440,6 +3456,8 @@ int main(int argc, char** argv) {
     if(projectedOnly) {
       projectionRecords(device,fixture);
       fringeRecords(device,fixture);
+      groundRecords(device,fixture);
+      trackRecords(device,fixture);
       projectedHeight(device);
       std::cout << "{\"test\":\"projected_height\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;

@@ -91,6 +91,36 @@ source without DXT5 disables displacement for that material. Inspect the
 restores mesh UV displacement. Removing `displacement` keeps the existing
 projected surface shading.
 
+#### Choosing relief by surface
+
+| Surface | Coordinates and height | What to check |
+|---|---|---|
+| Opaque static rock | World planes and one shared height field | Match tile, normals, source, amplitude and center on adjoining pieces. |
+| Meadow and track | World XZ for soil layers, mesh UV for the track ribbon. ORM blue controls layer blending. | Preserve grass, the verge and wheel ruts. These layers exclude displacement. Keep the adjoining rock flat if its edge opens. |
+| Paving and masonry | Authored UV and ORM alpha or red | Align mortar in all maps. Match the POM source to displacement for handoff. |
+| Small trim | UV and POM alone | No silhouette change. Use `JIVAT_PARALLAX=0` for comparison. |
+| Moving prop and skinned character | Mesh UV and tangent-space normals | Turn the object or pose the arm. A landmark should stay on its vertex. Give each a UV material. |
+
+For a rigid movable copy of a projected mesh, `VisualObjects::get` uses
+`Material::forMovable` before bucket lookup. This keeps the original UV
+scale and maps and drops projection, its fringe and projected height.
+A static instance can still use the same source record. Skinning transforms
+normals with the pose. World projection is unavailable on the skin path.
+
+With a 4 m source UV repeat and `scale: 2`, a repeat covers 200 cm.
+A 4 cm recess corresponds to POM scale 4/200 = 0.02 at unit global gain.
+Use `center: 1` so white is the unshifted crest. This matches the nominal
+range on a square UV grid. Stretch, angle limiting and mip filtering
+affect the apparent depth. A separate height texture cannot supply POM.
+With both effects enabled in visibility resolve, geometry fades from 8 to
+16 m by default. POM ramps up with the missing geometry weight and fades
+out from 12 to 20 m. POM alone fades from 8 to 16 m.
+
+See [package examples](../sdk/v4/llms.txt#surface-examples).
+Check `gothic-material-texture-test --projected-height` for material
+selection, `gothic-cluster-lod-test` for handoff, `gothic-grass-test` for
+ground cover and `gothic-skin-normal-test` for skinned normals.
+
 #### Rock projection cost
 
 One exclusive RTX 3080 run (#2760), Vulkan, TAA, 2560×1440. Three modes
