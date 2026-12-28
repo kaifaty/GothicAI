@@ -44,6 +44,7 @@ class GameSession final {
     ~GameSession();
 
     static void  checkPackages(Serialize& archive);
+    void         requireSaveAllowed() const;
     void         save(Serialize& fout, std::string_view name, const Tempest::Pixmap &screen);
     void         setupSettings();
 

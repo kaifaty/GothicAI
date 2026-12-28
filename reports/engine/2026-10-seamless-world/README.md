@@ -1649,7 +1649,8 @@ travel. The portal effect runs on the application clock while the loader parks
 the old frame, binds the new scene and runs the normal entry scripts. The
 arrival gate checks collision coverage, the view and a safe floor before
 returning control. An in-memory checkpoint preserves the departure session
-until arrival succeeds.
+until arrival succeeds. Saving is blocked during this handoff because a
+normal save does not contain the departure checkpoint.
 
 ### Limitations
 

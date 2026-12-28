@@ -452,8 +452,15 @@ GameSession::~GameSession() {
   BodyController::reset("load_or_session_destroyed");
   }
 
-void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& screen) {
+void GameSession::requireSaveAllowed() const {
   wrld->requireSinglePlayer();
+  // The departure checkpoint exists only in memory until the landing commits.
+  if(!portalBackup.empty())
+    throw std::runtime_error("Wait for portal arrival before saving");
+  }
+
+void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& screen) {
+  requireSaveAllowed();
   saveState(fout,name,&screen);
   }
 

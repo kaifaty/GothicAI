@@ -1356,8 +1356,8 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
 
   const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
   try {
-    if(auto* world = Gothic::inst().world())
-      world->requireSinglePlayer();
+    if(auto* session = Gothic::inst().gameSession())
+      session->requireSaveAllowed();
     SaveGameHeader::requireWritable(slot,profile);
     }
   catch(const std::exception& e) {
