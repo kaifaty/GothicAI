@@ -370,6 +370,7 @@ def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, bu
         "StoryGraphLift", "society-core", "gothic-base-import", "gothic-video-import", "gothic-rpg-runtime",
         "gothic-import-runtime", "gothic-daedalus", "gothic-program-codec", "gothic-script-data",
         "gothic-script-state", "gothic-npc-snapshot", "gothic-offline-bindings",
+        "gothic-story-import", "gothic-record-codecs",
     }
     counts = Counter()
     for node in sorted(nodes):

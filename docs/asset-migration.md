@@ -8,6 +8,8 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 ## How it works now
 
+[Offline libraries](asset-migration-converter.md#offline-libraries) share the record readers and isolate program execution from the game.
+
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
 [World preparation](#world-preparation) binds motion rates, terrain classes, streaming eligibility and cape profiles during import. Rebuild the base and repack waterfall effects to pick up these hints.
@@ -662,6 +664,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-28 — #2908 separated record I/O, schema generation, snapshot capture and story bindings from the application build.
 
 2026-12-27 — BaseStore can recover a compatible native catalog after a pointer change even if the combined base was evicted. Windows delegates selection to the converter. Linux prepares missing bases in the queue.
 
