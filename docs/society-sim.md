@@ -1712,3 +1712,29 @@ Use #2961 margin including tools and wages, divided by cargo deliveries as a thr
 **Seed 73.** In all four runs the first unavailable sales were at seconds 4,594 for resident 28 and 46,275 for 13. First free cargo losses followed at 172,800 and 86,400 respectively. In base and split, 28 first failed to buy at shop 6 at 178,835 with 16 coins. For 13 this happened at 899,542 with 21 coins versus 1,578,905 with 12. All were unavailable, not cash failures. At 26,348,541 both shops were hostile to 13 despite seven coins in split. Critical hours for 28 / 13 went from 0.25 / 0.08 to 90.42 / 161.92 in split, below shelf's 1,551.50 / 999.75.
 
 **Decision.** Protecting the bid restored aggregate income. It also more than doubled cash rejections relative to base and increased personal waste. Keep this as a research candidate outside #3038 until shop liquidity and individual regressions are addressed. No new price policy ships.
+
+### Feasibility before changing relief (#3036)
+
+**Frozen roster.** Reuse [#2930](#duty-demand-and-relief-2930) group-days. Bound attendance by the minimum of scheduled demand, required time less vacancies, and eligible headcount times shift length (12 hours for pairs, eight otherwise). Only explicit members qualify in mixed groups. This optimistic bound allows perfect phase placement and full payment. A second ceiling also caps each group-day at staffed time less observed uncovered sleep, critical hunger, disconnected route and travel. Hold those misses fixed, allow every other miss to recover. These are bounds, not a reconstruction of individual paid intervals. A meal break can cost more than observed hunger.
+
+| Annual hours, seed 1 | Original demand | Roster ceiling | Fixed misses ceiling | Attended |
+|---|---:|---:|---:|---:|
+| Explicit posts | 297,840 | 175,200 | 148,982 | 133,002 |
+| Mixed | 122,640 | 67,160 | 63,466 | 45,379 |
+| Long work | 227,760 | 115,948 | 103,368 | 85,254 |
+
+Both 30-day controls cap at 29,450 of 53,280 hours, or 26,015 / 26,063 with fixed misses. The three annual seeds cap at 358,308 of 648,240, or 315,815 / 315,368 / 316,181 with fixed misses. The 95% target needs 615,828 hours. Even ignoring job type, vacancies alone leave a 183,668-hour shortfall. With frozen eligibility at least 257,520 additional eligible hours are needed. For #2644 distinguish relief for lone guards, qualified post workers in mixed groups and actual night service where only daytime work exists. Preserve the denominator. Faster handoffs alone cannot close this gap.
+
+**Earlier preparation.** Repeat the six 30-day pair worlds on b780d0bec. At the five-minute sample 15 minutes before each guard's own shift, send an awake, stationary, uncommitted guard without a chosen activity to the routine point if reachable within 15 minutes. Wait in a neutral state until the boundary. Keep duty and wage clocks unchanged. A neutral wait earns no coverage or paid overlap. No relief contract or paid break was added. Check actual attendance and hunger separately.
+
+| Pair totals | Control | Preparation |
+|---|---:|---:|
+| Attendance / required hours | 3,488.67 / 4,320 | 3,598.50 / 4,320 |
+| On-shift travel / missed to sleep, h | 35.17 / 29.00 | 29.67 / 19.17 |
+| Guard sleep, h | 2,429.00 | 2,427.75 |
+| Critical hunger on shift / while serving, h | 1.83 / 1.83 | 0.75 / 0 |
+| Village critical hunger, h | 2,033.58 | 1,412.25 |
+| Guard / village harvest | 67 / 9,332 | 70 / 9,408 |
+| Shift pay / closing treasury | 8,626 / 60,508 | 8,639 / 60,414 |
+
+Of 360 windows, 141 starts reserved up to 35.25 unpaid hours including 4.24 planned travel hours. Only 114 reached the boundary at the point, 27 cancelled or missed it. No vacancy or missed pay. Relative to the single guard, the field cost of assigning relief remains. The pair still lacks 505.5 hours for 95%. Retain preparation as a diagnostic only. This small, fully staffed post cannot validate city transfer.
