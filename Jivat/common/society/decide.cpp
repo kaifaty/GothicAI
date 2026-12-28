@@ -1618,6 +1618,13 @@ size_t buildBatchInPlace(Sim& sim) {
     if(allowed>1)
       continue;
     const Option sole = allowed==1 ? b.menu[row*K+soleIdx] : Option{};
+    if(npc==sim.traceBuyer)
+      for(auto& r:sim.sellerObservations)
+        if(r.menu==sim.buyerMenu && r.choice<0) {
+          r.choice = int(soleIdx);
+          r.automatic = true;
+          r.selected = sole;
+          }
     // Only one option is allowed: the core answers itself.
     b.npc.pop_back();
     b.cause.pop_back();
@@ -1672,6 +1679,12 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
   const auto apply = [&](size_t r) {
     const uint32_t npc = rows.npc[r];
     const auto& o = rows.menu[r*K+choices[r].option];
+    if(npc==sim.traceBuyer)
+      for(auto& seller:sim.sellerObservations)
+        if(seller.menu==sim.buyerMenu && seller.choice<0) {
+          seller.choice = choices[r].option;
+          seller.selected = o;
+          }
     const uint32_t evA = o.type==OptionType::Social ? uint32_t(NoKind)-1u : uint32_t(o.kind);
     const uint32_t evC = o.type==OptionType::Social ? uint32_t(o.socialAction) : o.object;
     emit(sim,EventKind::ActionChosen,npc,uint8_t(choices[r].by),evA,o.point,evC);
