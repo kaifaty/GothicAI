@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV11 = 11; // v7-v10 strict layout with sparse unfinished field work
 constexpr uint32_t VersionV10 = 10; // v8 + household and food reserve flags, optional homes and supply orders
 constexpr uint32_t VersionV9 = 9; // v7 + hiring flag, optional v8 records and shared households
 constexpr uint32_t VersionV8 = 8; // v7 + careers and private jobs
@@ -757,6 +758,15 @@ void validateConsignments(const State& s, const World& w) {
     }
   }
 
+void validateFieldProgress(const State& s, const World& w, uint32_t npc, const FieldProgress& work) {
+  require(npc<s.flags.size() && !(s.flags[npc] & (Dead|Absent)) && work.point<w.points.size(),
+          "invalid field worker or point");
+  if(npc>=w.npcs.size())
+    require(s.guests[npc-w.npcs.size()].flags & Guest::Active,"inactive guest field worker");
+  require(work.day>=w.startTime()/DaySeconds && work.day<=s.now/DaySeconds &&
+          work.seconds>=1800 && work.seconds<3600,"invalid field work interval");
+  }
+
 void validateHomes(const State& s, const World& w) {
   const auto& homes = s.social.homes;
   const auto n = w.npcs.size();
@@ -1001,7 +1011,10 @@ std::string serialize(const Sim& sim) {
   const auto strictVersion = w.config.social.supplyOrders ? VersionV10 :
                              w.config.social.households ? VersionV9 :
                              w.config.social.privateHiring ? VersionV8 : VersionV7;
-  writer.scalar(hasSocial ? (w.config.social.strictEconomy ? strictVersion : VersionV5) : Version);
+  const bool hasProgress = !s.social.fieldProgress.empty();
+  require(!hasProgress || (hasSocial && w.config.social.strictEconomy),"field work requires strict economy");
+  const auto socialVersion = w.config.social.strictEconomy ? strictVersion : VersionV5;
+  writer.scalar(hasProgress ? VersionV11 : (hasSocial ? socialVersion : Version));
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -1035,6 +1048,17 @@ std::string serialize(const Sim& sim) {
     if(w.config.social.strictEconomy) {
       writer.array(s.social.foodCargo,w.npcs.size()+s.guests.size());
       writer.array(s.social.forageReady,w.points.size());
+      if(hasProgress) {
+        writer.scalar(uint8_t(strictVersion));
+        writer.scalar(uint32_t(s.social.fieldProgress.size()));
+        for(const auto& [npc,work]:s.social.fieldProgress) {
+          validateFieldProgress(s,w,npc,work);
+          writer.scalar(npc);
+          writer.scalar(work.point);
+          writer.scalar(work.day);
+          writer.scalar(work.seconds);
+          }
+        }
       writer.scalar(uint32_t(s.social.consignments.size()));
       for(const auto& [shop,lot]:s.social.consignments) {
         writer.scalar(shop);
@@ -1103,7 +1127,8 @@ void deserialize(Sim& sim, std::string_view bytes) {
   uint8_t decisions = 0;
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
-          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10,
+          version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10 ||
+          version==VersionV11,
           "unsupported version");
   reader.scalar(world);
   reader.scalar(config);
@@ -1168,6 +1193,25 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
+        if(version==VersionV11) {
+          uint8_t layout = 0;
+          reader.scalar(layout);
+          require(layout>=VersionV7 && layout<=VersionV10,"invalid strict economy layout");
+          version = layout;
+          uint32_t count = 0;
+          reader.scalar(count);
+          require(count && count<=state.flags.size(),"invalid field worker count");
+          for(uint32_t i=0; i<count; ++i) {
+            uint32_t npc = 0;
+            FieldProgress work{};
+            reader.scalar(npc);
+            reader.scalar(work.point);
+            reader.scalar(work.day);
+            reader.scalar(work.seconds);
+            validateFieldProgress(state,w,npc,work);
+            require(state.social.fieldProgress.emplace(npc,work).second,"duplicate field worker");
+            }
+          }
         require((version==VersionV10)==cfg.supplyOrders,"supply checkpoint mismatch");
         if(version>=VersionV7) {
           uint32_t count = 0;
@@ -1259,6 +1303,9 @@ void deserialize(Sim& sim, std::string_view bytes) {
   detail::rebuildPlaces(sim);
   if(version<VersionV4)
     detail::rebuildSocialIndex(sim);
+  if(w.config.social.strictEconomy && !sim.s.social.empty())
+    for(uint32_t npc=0;npc<sim.s.state.size();++npc)
+      detail::rememberFieldTarget(sim,npc);
   sim.sameSecCache.clear();
   sim.seed = seed;
   sim.drained = 0;

@@ -921,6 +921,7 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
 
 void runDailyMaintenance(Sim& sim) {
   auto& ss = sim.s.social;
+  std::erase_if(ss.fieldProgress,[&](const auto& entry) { return entry.second.day<sim.s.now/DaySeconds; });
   const auto& cfg = sim.world->config.social;
   if(cfg.strictEconomy)
     settleLoans(sim);
@@ -2395,6 +2396,8 @@ void socialClearForSync(Sim& sim, uint32_t npc, bool dead) {
   cancelSocialActivity(sim,npc);
   auto& ss = sim.s.social;
   if(dead) {
+    ss.fieldProgress.erase(npc);
+    ss.fieldTargets.erase(npc);
     leaveHome(sim,npc,true);
     cancelJobs(sim,npc);
     returnLots(sim,npc);
@@ -2556,8 +2559,23 @@ void socialOnNeedFilled(Sim& sim, uint32_t npc, uint16_t state, Time durationSec
           }
         const Time perLot = bid>3*cfg.baseFoodPrice/4 ? 1800 : 3600;
         if(durationSec<perLot) {
-          recordFlow(sim,npc,&SocialFlows::supplySlow);
-          return;
+          // A short, otherwise productive field visit can finish one interrupted lot.
+          // The half-hour floor above means two eligible visits always suffice.
+          const auto target = ss.fieldTargets.find(npc);
+          const auto point = target==ss.fieldTargets.end() ? sim.s.place[npc] : target->second;
+          if(!harvest || point==NoPoint || (sim.s.now-durationSec)/DaySeconds!=sim.s.now/DaySeconds) {
+            recordFlow(sim,npc,&SocialFlows::supplySlow);
+            return;
+            }
+          const auto day = toSimTime(sim.s.now/DaySeconds);
+          auto& pending = ss.fieldProgress[npc];
+          if(!pending.seconds || pending.day!=day || pending.point!=point) {
+            pending = {point,day,uint16_t(durationSec)};
+            recordFlow(sim,npc,&SocialFlows::supplySlow);
+            return;
+            }
+          durationSec += pending.seconds;
+          ss.fieldProgress.erase(npc);
           }
         const int room = std::min((bid ? 4 : 1)-lots,16-int(ss.goodsStock[npc]));
         const auto made = uint8_t(std::min<Time>(room,durationSec/perLot));
@@ -3777,6 +3795,8 @@ void socialExportTraveler(Sim& sim, uint32_t npc, Traveler& t) {
   if(!socialEnabled(sim) || npc>=sim.s.social.gold.size())
     return;
   auto& ss = sim.s.social;
+  ss.fieldProgress.erase(npc);
+  ss.fieldTargets.erase(npc);
   leaveHome(sim,npc,false);
   cancelJobs(sim,npc);
   returnLots(sim,npc);
@@ -3838,6 +3858,8 @@ void socialImportTraveler(Sim& sim, uint32_t slot, const Traveler& t) {
     return;
   sizeSocialGuest(sim,slot);
   auto& ss = sim.s.social;
+  ss.fieldProgress.erase(slot);
+  ss.fieldTargets.erase(slot);
   // Reset any resident-specific social memory before applying incoming payload (recycled freeGuests slot safety).
   ss.relCount[slot] = 0;
   if(ss.beliefBucket[slot]!=NoBeliefBucket) ss.beliefBuckets[ss.beliefBucket[slot]].count = 0;

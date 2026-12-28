@@ -965,6 +965,19 @@ int traitScale(const World& w, uint32_t npc, std::string_view scaleName) {
   return w.config.middle;
   }
 
+// A nearby field can be worked from a different waypoint. By settlement time
+// the chosen activity may have been released or the routine entry replaced.
+void rememberFieldTarget(Sim& sim, uint32_t npc) {
+  auto& s = sim.s;
+  const auto& fields = sim.world->socialIdx.stateIsFoodProd;
+  if(s.state[npc]>=fields.size() || !fields[s.state[npc]])
+    return;
+  const auto* act = chosenActivity(s,npc);
+  const auto point = act ? act->point : entryPoint(sim,npc,s.stateEntry[npc]);
+  if(point!=NoPoint)
+    s.social.fieldTargets[npc] = point;
+  }
+
 void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uint32_t at) {
   auto& s = sim.s;
   const uint16_t prevState = s.state[npc];
@@ -976,6 +989,12 @@ void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uin
   if(socialEnabled(sim))
     s.social.dutyFlags[npc] &= uint8_t(~DutyPaidMeal);
   s.state[npc]      = state;
+  if(socialEnabled(sim) && sim.world->config.social.strictEconomy) {
+    const auto& fields = sim.world->socialIdx.stateIsFoodProd;
+    if(prevState<fields.size() && fields[prevState])
+      s.social.fieldTargets.erase(npc);
+    rememberFieldTarget(sim,npc);
+    }
   s.stateStart[npc] = toSimTime(s.now);
   if(socialEnabled(sim) && npc<s.social.workLastTick.size())
     s.social.workLastTick[npc] = toSimTime(s.now);
@@ -1312,6 +1331,8 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   const uint32_t prevPlace = s.place[npc];
   const bool     wasOff    = (s.flags[npc] & (Dead | Absent))!=0;
   const SimTime  prevEnd   = s.stateEnd[npc];
+  if(w.config.social.strictEconomy && moving(s,npc) && npc<s.social.workLastTick.size())
+    s.social.workLastTick[npc] = toSimTime(s.now);
   s.place[npc]   = sync.point;
   s.flags[npc]   = sync.dead ? uint8_t((s.flags[npc] | Dead) & ~Absent) : uint8_t(s.flags[npc] & ~(Dead | Absent));
   socialOnPlaceChange(sim,npc,wasOff ? NoPoint : prevPlace,sync.dead ? NoPoint : sync.point);
@@ -1409,6 +1430,8 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
     }
   if(s.state[npc]==NoState && !w.stateNames.empty())
     s.state[npc] = 0;
+  if(socialEnabled(sim) && w.config.social.strictEconomy)
+    rememberFieldTarget(sim,npc);
   emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),curPoint,curPoint);
   follow(sim,npc);
   }
