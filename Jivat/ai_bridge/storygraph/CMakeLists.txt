@@ -30,44 +30,12 @@ if(PROJECT_IS_TOP_LEVEL)
   include(../../cmake/BaseRuntime.cmake)
   # basestore.cpp, linked into the tool below, also resolves the video part
   include(../../cmake/VideoImport.cmake)
-  add_subdirectory(../../common/daedalus daedalus)
   if(MSVC)
     # M_PI in the Dx8 mixer (gothic-base-import) and Bink decoder (gothic-video-import);
     # the game's root CMakeLists.txt defines this for every target
     target_compile_definitions(gothic-base-import PRIVATE _USE_MATH_DEFINES)
     target_compile_definitions(gothic-video-import PRIVATE _USE_MATH_DEFINES)
   endif()
-endif()
-
-add_library(StoryGraphRuntime STATIC
-  expr.cpp expr.h
-  exprjson.cpp exprjson.h exprjsonwrite.h
-  predicates.cpp predicates.h
-  nativeexec.cpp nativeexec.h execcore.h
-  program.h vocab.h
-  ../../common/game/definitions/stockstoryprograms.cpp ../../common/game/definitions/stockstoryprograms.h)
-target_include_directories(StoryGraphRuntime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_include_directories(StoryGraphRuntime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
-target_include_directories(StoryGraphRuntime SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/rapidjson/include)
-
-add_library(StoryGraphLift STATIC
-  bytecode.cpp bytecode.h
-  lifter.cpp lifter.h)
-target_link_libraries(StoryGraphLift PUBLIC StoryGraphRuntime gothic-script-data)
-
-add_library(StoryGraph STATIC
-  eval.cpp eval.h
-  exec.cpp exec.h
-  graphjson.cpp graphjson.h
-  model.cpp model.h
-  program.cpp)
-target_link_libraries(StoryGraph PUBLIC StoryGraphLift gothic-script-state)
-target_link_libraries(StoryGraph PRIVATE gothic-base-runtime)
-
-if(NOT MSVC)
-  target_compile_options(StoryGraphRuntime PRIVATE -Wall -Wconversion -Werror)
-  target_compile_options(StoryGraphLift PRIVATE -Wall -Wconversion -Werror)
-  target_compile_options(StoryGraph PRIVATE -Wall -Wconversion -Werror)
 endif()
 
 # The game build exposes the tool as an explicit target, without building it by default.

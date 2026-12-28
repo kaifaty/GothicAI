@@ -20,6 +20,27 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## Offline libraries
+
+Build the C++20 record readers and capture tools without configuring the application, graphics, ZenKit, audio or server. From the repository root run
+
+```sh
+cmake -S Jivat/cmake/offline -B build/offline -G Ninja
+cmake --build build/offline
+ctest --test-dir build/offline --output-on-failure
+```
+
+| Owner | Inputs and consumers |
+|---|---|
+| `gothic-content-codecs` | SHA-256, GLB file I/O, meshes, models, world data and chunks. The platform and offline tools use the same implementations. The world reader contract exercises versions 1 and 2. |
+| `gothic-definition-codecs` and `gothic-record-codecs` | The first reads NPC, helper, routine and activity records. The second adds RPG records, effects, dialogue metadata and output units. Only the RPG layer and tools link the second library. |
+| `gothic-program-codec` and `gothic-npc-snapshot` | Read prepared programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
+| `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
+
+The full checkout supplies the native client's literal references at configure time. For a reduced source tree pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from the matching full build's `runtime-bindings-generated` directory. A partial client scan would change the recipe. Keep the same relative paths for the source files, RapidJSON, cgltf, schema generator and contract. The integrated build always derives its own roots.
+
+The module is a library boundary. Raw archive conversion still uses the source adapters in `gothic-base-import`. Cache generation stays in `Jivat/tools/prepare`. The portable manifest validator never executes game rules. To compare captures, use a fresh directory with the reference programs, output units and worlds, regenerate definitions and story data, then compare their bytes against the combined base. Run `gothic-npc-snapshot-contract` with that base selected for the runtime comparison.
+
 ## Converter commands
 
 - **converter** [`scripts/convert/convert.cpp`](../scripts/convert/convert.cpp),  CMake `content-convert` ( `gothic-base-import` / `gothic-video-import`, share with the game own codecs `gothic-base-runtime` / `gothic-video-runtime`, ZenKit, without a window):

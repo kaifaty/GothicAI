@@ -202,7 +202,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market, contracts, freshness;
+  std::ofstream out, residents, market, contracts, freshness, duty;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -212,6 +212,21 @@ class FlowReport {
   Time firstSecond = 0;
   bool firstRation = false;
   int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
+
+  void writeDuty(Time day) {
+    for(size_t g=0; g<durations.posts.size(); ++g) {
+      const auto& old = durations.posts[g];
+      const auto& d = durations.duty[g];
+      if(old.covered+old.vacant+d.sleep+d.hunger+d.noRoute+d.travel+d.other!=old.required ||
+         d.attended>d.demand || d.demand>old.required || d.attended>old.covered)
+        throw std::runtime_error("duty balance mismatch at day "+std::to_string(day));
+      duty << day << ',' << g << ',' << unsigned(durations.roster[g].memberCount)
+           << ',' << durations.explicitMembers[g] << ',' << old.required << ',' << old.covered
+           << ',' << old.vacant << ',' << d.demand << ',' << d.attended << ',' << d.sleep
+           << ',' << d.hunger << ',' << d.noRoute << ',' << d.travel << ',' << d.other
+           << ',' << d.onShiftTravel << ',' << d.onShiftHunger << '\n';
+      }
+    }
 
   void writeFreshness(const Sim& sim, Time day) {
     const auto& s = sim.s.social;
@@ -435,6 +450,10 @@ class FlowReport {
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
+      duty.exceptions(std::ios::failbit | std::ios::badbit);
+      duty.open(dir/"society-duty.csv",std::ios::binary);
+      duty << "day,group,members,explicit_members,required_sec,covered_sec,vacant_sec,demand_sec,attended_sec,"
+              "sleep_sec,hunger_sec,no_route_sec,travel_sec,other_sec,on_shift_travel_sec,on_shift_hunger_sec\n";
       if(sim.world->config.social.foodLifetime>0) {
         freshness.exceptions(std::ios::failbit | std::ios::badbit);
         freshness.open(dir/"society-freshness.csv",std::ios::binary);
@@ -553,6 +572,7 @@ class FlowReport {
           writeFreshness(sim,day);
         if(sim.traceMarket)
           writeResidents(sim,day);
+        writeDuty(day);
         write(sim,day,"world","all",people,true);
         if(day%30==0 || day==7 || day%365==0 || elapsed==end) {
           for(const auto& [name,ids]:roles)
@@ -577,6 +597,7 @@ class FlowReport {
         sample(sim);
       else {
         out.close();
+        duty.close();
         if(freshness.is_open())
           freshness.close();
         if(sim.traceMarket) {

@@ -265,7 +265,7 @@ Mechanisms readMechanisms(const Catalogue& catalogue, const WorldCellManifest& m
   for(const auto& block:catalogue.blocks()) {
     if(block.kind!=Kind::Interaction && block.kind!=Kind::Signal && block.kind!=Kind::Motion) continue;
     for(auto& row:catalogue.read(block.kind,block.cell)) {
-      auto& m=result[catalogue.entities()[row.entity].key];
+      auto& m=result[catalogue.identities()[row.entity].key];
       if(auto* spec=std::get_if<Interaction>(&row.value)) {
         m.interaction=std::move(*spec);
         m.use.locked=m.interaction->locked;

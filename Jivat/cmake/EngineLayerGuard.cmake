@@ -93,7 +93,8 @@ if(NOT CMAKE_SCRIPT_MODE_FILE)
   # engine-game is defined after the layer rules have split the runtime.
   file(GLOB_RECURSE guard_sources CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/application/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/application/*.h")
-  foreach(target Jivat engine-modkit gothic-base-runtime gothic-video-runtime gothic-script-data gothic-script-state gothic-daedalus
+  foreach(target Jivat engine-modkit gothic-content-codecs gothic-definition-codecs gothic-record-codecs
+                 gothic-base-runtime gothic-video-runtime gothic-script-data gothic-script-state gothic-daedalus
                  AiBridge StoryGraphRuntime StoryGraphLift StoryGraph Gothic2Notr gothic-body-runner)
     if(NOT TARGET ${target})
       continue()

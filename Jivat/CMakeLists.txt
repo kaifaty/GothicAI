@@ -340,8 +340,6 @@ target_link_libraries(gothic-cluster-voxels-test PRIVATE gothic-cluster-lod goth
 if(NOT MSVC)
   target_compile_options(gothic-cluster-voxels-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
-# Only import tools and explicit comparison contracts link Daedalus.
-add_subdirectory(common/daedalus EXCLUDE_FROM_ALL)
 target_link_libraries(${PROJECT_NAME} gothic-base-runtime gothic-video-runtime)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/convert/CMakeLists.txt")
   add_subdirectory(../scripts/convert content-convert)
@@ -1125,7 +1123,7 @@ endif()
   target_include_directories(gothic-worlddata-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   # Asset-free WorldData::read / parseZen & gothicglb::utf8ToBytes parity, error-parity, allocation & A/B/B/A benchmark contract.
   add_executable(gothic-worlddata-read-contract EXCLUDE_FROM_ALL tests/worlddata_read_contract.cpp)
-  target_link_libraries(gothic-worlddata-read-contract PRIVATE gothic-base-runtime)
+  target_link_libraries(gothic-worlddata-read-contract PRIVATE gothic-content-codecs)
   target_include_directories(gothic-worlddata-read-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   if(NOT MSVC)
     target_compile_options(gothic-worlddata-read-contract PRIVATE -Wall -Wconversion -Werror)

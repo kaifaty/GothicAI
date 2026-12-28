@@ -1410,6 +1410,37 @@ int main() {
     duration.sample(watch);
     check(duration.required==2*Society::Marks::Period && duration.covered==Society::Marks::Period &&
           duration.vacant==Society::Marks::Period,"an absent guard leaves one interval vacant without reducing demand");
+    check(duration.explicitMembers[0]==2 && duration.duty[0].demand==duration.required &&
+          duration.duty[0].attended==duration.covered,"both guards share one continuous post");
+    auto split = w;
+    watch = sim;
+    watch.world = &split;
+    watch.s.place[3] = 0;
+    ++split.points.component[0];
+    duration.reset();
+    duration.sample(watch);
+    watch.s.needLevel[3*Society::needCount(w)+w.socialIdx.needFood] = 0;
+    duration.sample(watch);
+    check(duration.duty[0].noRoute==Society::Marks::Period && duration.duty[0].hunger==Society::Marks::Period,
+          "disconnected post and hunger are separate misses even when both apply");
+    }
+    {
+    // Stretch the field entry to 13 hours, leaving its evening and night off the new schedule.
+    auto farm = w;
+    const auto field = farm.entryIndex(2,0);
+    farm.routines.end[field] = farm.routines.start[field+1] = 21*60;
+    auto town = Society::makeSim(farm,cfg);
+    const auto g = town.s.social.dutyGroupOf[2];
+    check(g!=Society::NoDutyGroup && town.s.social.dutyGroups[g].memberCount==1,"long field work needs relief");
+    Society::DayDurations duration(town);
+    town.s.social.dutyGroups[g].memberCount = 0;
+    duration.sample(town);
+    town.s.now += 13*3600;
+    duration.sample(town);
+    check(duration.posts[g].vacant==2*Society::Marks::Period && duration.duty[g].demand==Society::Marks::Period &&
+          !duration.duty[g].attended,"a resignation leaves authored hours open, with both legacy vacancies visible");
+    duration.reset();
+    check(!duration.duty[g].demand && !duration.posts[g].required,"daily reset clears both series");
     }
     check(Society::dutyPartner(sim,3)==4,"Pablo's duty partner must be Mika");
     check(Society::findRelation(sim,3,4)!=nullptr &&
