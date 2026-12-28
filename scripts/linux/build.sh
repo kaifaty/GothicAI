@@ -52,7 +52,7 @@ cmake -S "$graph" -B "$graph/build" "${flags[@]}"
 cmake --build "$graph/build" --target storygraph storygraph-ou ${parallel[@]+"${parallel[@]}"} -- -k 0
 
 out="$engine/build/jivat"
-built=("$out/Gothic2Notr" "$out/content-convert" "$graph/build/storygraph" "$graph/build/storygraph-ou")
+built=("$out/Gothic2Notr" "$out/content-convert" "$out/gothic2-import" "$graph/build/storygraph" "$graph/build/storygraph-ou")
 for file in "${built[@]}"; do
   [[ -x "$file" ]] || { echo "the build finished without $file" >&2; exit 1; }
 done

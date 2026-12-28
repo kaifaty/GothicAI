@@ -58,7 +58,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native assets/engine-core/fonts > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/reference/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -163,20 +163,20 @@ cp "$task_root/reference/save_slot_1.sav" "$out/run/world-components/save_slot_1
 mkdir -p "$out/reference"
 cp "$binary" "$out/reference/Gothic2Notr"
 if [[ -x "$(dirname "$binary")/content-convert" ]]; then
-  cp "$(dirname "$binary")/content-convert" "$out/reference/"
+  cp "$(dirname "$binary")"/{content-convert,gothic2-import,content-validate.py} "$out/reference/"
 fi
 [[ ! -f "$task_root/reference/source.patch" ]] || cp "$task_root/reference/source.patch" "$out/source.patch"
 suite_source="$task_root/source"
 source_provenance="$task_root/reference"
 if gq_available; then
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts scripts evals
   suite_source="$out/reference/source"
   mkdir -p "$suite_source"
   tar -xzf "$out/source.tar.gz" -C "$suite_source"
   [[ ! -f "$task_root/reference/source-head.txt" ]] || cp "$task_root/reference/source-head.txt" "$out/source-head.txt"
   source_provenance="$out"
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native assets/engine-core/fonts
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts
 fi
 cat > "$out/run/Gothic.ini" <<'INI'
 [INTERNAL]

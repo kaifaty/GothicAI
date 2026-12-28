@@ -378,7 +378,9 @@ if [[ "$MAC" == 1 ]]; then
   [[ -x "$BIN" && -d "$GOTHIC_DIR" ]] || { echo 'missing Mac binary or game directory' >&2; exit 2; }
   [[ "$(uname)" == Darwin ]] || { echo '--mac-city-fps requires macOS' >&2; exit 2; }
   cp -p "$BIN" "$STAGING/Gothic2Notr"
-  cp -p "${CONTENT_CONVERT:-$(dirname "$BIN")/content-convert}" "$STAGING/content-convert"
+  converter="${CONTENT_CONVERT:-$(dirname "$BIN")/content-convert}"
+  cp -p "$converter" "$STAGING/content-convert"
+  cp -p "$(dirname "$converter")"/{gothic2-import,content-validate.py} "$STAGING/"
   export BIN="$STAGING/Gothic2Notr" SAVE="$STAGING/save_slot_1.sav"
   cp "$TOOLS/gpu-apple.py" "$STAGING/tools/"
   mkdir "$STAGING/tools/empty-textures"
@@ -473,7 +475,7 @@ mkdir "$task/inputs/$run"
 runtime="$task/inputs/$run/runtime"
 mkdir -p "$runtime/build/jivat" "$runtime/tools" "$runtime/hd-textures/textures" "$task/inputs/$run/content"
 cp -p "$bin" "$runtime/build/jivat/Gothic2Notr"
-cp -p "$(dirname "$bin")/content-convert" "$runtime/build/jivat/content-convert"
+cp -p "$(dirname "$bin")"/{content-convert,gothic2-import,content-validate.py} "$runtime/build/jivat/"
 printf '%s\n' "$digest" >"$runtime/build/source.sha256"
 SH
 RUNTIME="$TASK/inputs/$RUN/runtime"

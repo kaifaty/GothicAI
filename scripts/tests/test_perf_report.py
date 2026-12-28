@@ -61,7 +61,8 @@ def test_perf_source_fingerprint_hashes_content_without_builds(tmp_path):
     assert fingerprint() != original
     added.unlink()
     assert fingerprint() == original
-    for path in ("converters/zengin/baseimport.cpp", "sdk/content/native/common/baseidentity.cpp",
+    for path in ("converters/gothic2/main.cpp", "sdk/content/validate.py",
+                 "converters/zengin/baseimport.cpp", "sdk/content/native/common/baseidentity.cpp",
                  "assets/engine-core/fonts/engine_font.json", "scripts/convert/convert.cpp"):
         source = tmp_path / path
         source.parent.mkdir(parents=True, exist_ok=True)

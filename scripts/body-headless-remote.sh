@@ -82,7 +82,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native assets/engine-core/fonts > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/provenance/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -188,14 +188,14 @@ save="$reference/run/world-components/save_slot_1.sav"
 cp "$binary" "$out/reference/gothic-body-runner"
 cp "$rendered" "$out/reference/Gothic2Notr"
 if [[ -x "$(dirname "$rendered")/content-convert" ]]; then
-  cp "$(dirname "$rendered")/content-convert" "$out/reference/"
+  cp "$(dirname "$rendered")"/{content-convert,gothic2-import,content-validate.py} "$out/reference/"
 fi
 cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" \
    "$task_root/provenance/configure.log" "$task_root/provenance/build.log" "$out/"
 if gq_available; then
   # Derive every executed source/config/scenario path from this exact archive.
   # Later syncs and builds may proceed while the immutable run is queued.
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$source_root" Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$source_root" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts scripts evals
   source_root="$out/reference/source"
   mkdir -p "$source_root"
   tar -xzf "$out/source.tar.gz" -C "$source_root"
@@ -211,7 +211,7 @@ if gq_available; then
   engine_library="$out/reference/engine-libraries"
   exec 8>&-
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native assets/engine-core/fonts
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts
 fi
 unit="gothic-body-headless-$run_name"
 if gq_available; then

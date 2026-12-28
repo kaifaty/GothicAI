@@ -66,9 +66,10 @@ ACTIVE
     local destination="$1" root="$2" incoming
     shift 2
     if ssh "$queue_host" "test -d '$destination'"; then return; fi
-    if [[ -d "$root/converters/zengin" ]]; then set -- "$@" converters/zengin; fi
-    if [[ -d "$root/sdk/content/native" ]]; then set -- "$@" sdk/content/native; fi
-    if [[ -d "$root/assets/engine-core/fonts" ]]; then set -- "$@" assets/engine-core/fonts; fi
+    local tree
+    for tree in converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts; do
+      if [[ -e "$root/$tree" ]]; then set -- "$@" "$tree"; fi
+    done
     incoming="$destination.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
@@ -76,7 +77,7 @@ ACTIVE
     ssh "$queue_host" "mv -T '$incoming' '$destination' 2>/dev/null || rm -rf '$incoming'"
   }
   snapshot="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat converters/zengin sdk/content/native scripts assets/engine-core/fonts)" ]] || {
+  [[ -z "$(git -C "$ROOT" status --porcelain -- Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py scripts assets/engine-core/fonts)" ]] || {
     echo 'Commit engine sources, fonts and scripts first: the snapshot is named by HEAD' >&2; exit 2; }
   git -C "$ROOT" fetch -q origin main
   main_revision="$(git -C "$ROOT" rev-parse --short=12 "${NAV_ROADS_MAIN_REVISION:-origin/main}")"

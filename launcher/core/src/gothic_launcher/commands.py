@@ -624,7 +624,16 @@ def preparation(
                 f"and set JIVAT_BASE. For source builds, {build} installs the converter at {converter}"
             ) from error
         return None
-    return Proc("prepare", [str(converter), "resolve", str(game_dir)], cwd, env or {}, restart=False)
+    return resolve_content(converter, game_dir, cwd, env)
+
+
+def resolve_content(
+    converter: Path, source: Path, cwd: Path, env: dict[str, str] | None = None, *, game: str | None = None
+) -> Proc:
+    argv = [str(converter), "resolve", str(source)]
+    if game:
+        argv.extend(["--game", game])
+    return Proc("prepare", argv, cwd, env or {}, restart=False)
 
 
 def stock_game_home(root: Path, program: str | None) -> Path:

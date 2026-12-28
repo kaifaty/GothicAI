@@ -66,6 +66,9 @@ root = Path(sys.argv[1])
 skip = lambda name: name in ('build', '.git', '__pycache__', '.pytest_cache', '.venv') or name.startswith('build-')
 files = []
 for name in sys.argv[2:]:
+    if (root / name).is_file():
+        files.append(Path(name))
+        continue
     for directory, folders, names in os.walk(root / name):
         folders[:] = sorted(folder for folder in folders if not skip(folder))
         base = Path(directory).relative_to(root)
@@ -76,14 +79,15 @@ for relative in sorted(files):
 print(digest.hexdigest()[:20])
 HASH
   }
-  engine="$(hash_tree Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts/convert)"
-  snapshot="$(hash_tree Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts)"
+  inputs=(Jivat converters/zengin sdk/content/native converters/gothic2/main.cpp sdk/content/validate.py assets/engine-core/fonts)
+  engine="$(hash_tree "${inputs[@]}" scripts/convert)"
+  snapshot="$(hash_tree "${inputs[@]}" scripts)"
   ssh "$queue_host" "mkdir -p '$task/source' '$archive/logs'"
   if ! ssh "$queue_host" "test -d '$task/source/$snapshot'"; then
     incoming="$task/source/$snapshot.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$ROOT" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts "$queue_host:$incoming/")
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git "${inputs[@]}" scripts "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
   fi
   case "$stage" in

@@ -148,7 +148,8 @@ name, args = Path(sys.argv[0]).name, sys.argv[1:]
 if name == 'git':
     if 'rev-parse' in args:
         print(('1' if args[-1] == 'HEAD' else '2') * 40)
-    elif 'status' not in args or not {'assets/engine-core/fonts', 'converters/zengin', 'sdk/content/native'} <= set(args):
+    elif 'status' not in args or not {'assets/engine-core/fonts', 'converters/zengin', 'sdk/content/native',
+                                     'converters/gothic2/main.cpp', 'sdk/content/validate.py'} <= set(args):
         sys.exit('Unexpected git operation: ' + str(args))
 elif name == 'ssh':
     environment = dict(os.environ, HOME=os.environ['MOCK_REMOTE_HOME'])

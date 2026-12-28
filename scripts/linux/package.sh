@@ -115,7 +115,7 @@ for project in "${PYTHON_PROJECTS[@]}"; do
 done
 
 # the game and the native dialogue reader
-for needed in "$GAME/Gothic2Notr" "$GAME/content-convert" "$STORYGRAPH/storygraph" "$STORYGRAPH/storygraph-ou"; do
+for needed in "$GAME/Gothic2Notr" "$GAME/content-convert" "$GAME/gothic2-import" "$STORYGRAPH/storygraph" "$STORYGRAPH/storygraph-ou"; do
   [[ -x "$ROOT/$needed" ]] || fail "not built: $ROOT/$needed (scripts/linux/build.sh)"
 done
 while IFS= read -r -d '' file; do
@@ -181,6 +181,8 @@ cp -Rp "$stage/licenses" "$tools_stage/licenses"
 (
   stage="$tools_stage"
   copy_from_repo "$GAME/content-convert"
+  copy_from_repo "$GAME/gothic2-import"
+  copy_from_repo "$GAME/content-validate.py"
   copy_from_repo "$STORYGRAPH/storygraph"
   copy_from_repo LICENSE
 )
@@ -314,7 +316,7 @@ EOF
 }
 
 pack_stage "$NAME" "$UV_VERSION" "$GAME/Gothic2Notr" "$STORYGRAPH/storygraph" tools/uv/uv
-pack_stage "$tools_name" '' "$GAME/content-convert" "$STORYGRAPH/storygraph"
+pack_stage "$tools_name" '' "$GAME/content-convert" "$GAME/gothic2-import" "$STORYGRAPH/storygraph"
 (
   cd "$work"
   for name in "$NAME" "$tools_name"; do

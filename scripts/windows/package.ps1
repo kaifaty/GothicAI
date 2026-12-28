@@ -183,6 +183,8 @@ Remove-Item -LiteralPath $source
 $gameStage = $stage
 $stage = $toolStage
 Copy-FromRepo "$Game\content-convert.exe"
+Copy-FromRepo "$Game\gothic2-import.exe"
+Copy-FromRepo "$Game\content-validate.py"
 Copy-FromRepo "$Storygraph\storygraph.exe"
 Copy-FromRepo 'LICENSE'
 foreach ($relative in $Game, $Storygraph) {
@@ -280,10 +282,10 @@ $gameBinaries = @('Jivat/build/jivat/Gothic2Notr.exe', 'Jivat/ai_bridge/storygra
 $gameFiles = @('Start-GothicAI.cmd', 'Setup-GothicAI.cmd', 'Prepare-GothicAI-Game.cmd', 'Check-Microphone.cmd',
                'Jivat/build/jivat/native-catalog-version.txt',
                'scripts/windows/game_profile.py', 'scripts/windows/microphone-check.ps1', 'server/uv.lock')
-$toolBinaries = @('Jivat/build/jivat/content-convert.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe')
+$toolBinaries = @('Jivat/build/jivat/content-convert.exe', 'Jivat/build/jivat/gothic2-import.exe', 'Jivat/ai_bridge/storygraph/build/storygraph.exe')
 try {
     $outputs = @(Write-Archive $Name $gameBinaries $gameFiles $UvVersion)
-    $outputs += @(Write-Archive $toolName $toolBinaries @() '')
+    $outputs += @(Write-Archive $toolName $toolBinaries @('Jivat/build/jivat/content-validate.py') '')
     $sums = foreach ($file in $outputs) {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
     }

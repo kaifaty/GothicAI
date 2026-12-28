@@ -404,5 +404,8 @@ function Copy-RunnerTarget([string]$Build, [string]$Target, [string]$Destination
     $bin = Join-Path $Build 'jivat'
     [void][IO.Directory]::CreateDirectory($Destination)
     Copy-Item -LiteralPath "$bin\$Target.exe" -Destination $Destination -Force
+    if ($Target -eq 'content-convert') {
+        Copy-Item -LiteralPath "$bin\gothic2-import.exe", "$bin\content-validate.py" -Destination $Destination -Force
+    }
     Copy-Item -Path "$bin\*.dll" -Destination $Destination -Force
 }

@@ -20,6 +20,47 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## Launcher import
+
+Run `gothic-launcher prepare DIR` for Gothic II or a ready SDK package. Select a provider explicitly with
+`gothic-launcher prepare DIR --game gothic2`. The underlying command is
+`content-convert resolve DIR [--game gothic1|gothic2|gothic3]`. It accepts a single source per invocation.
+Use separate invocations for separate installations. The launcher’s game profile for play is independent of this option.
+
+- `resolve-base` selects the combined Gothic II base. `resolve-videos` selects the independent video cache.
+  `resolve` projects the native base and prepares world caches plus packed meshes in the engine build.
+  A nonempty `JIVAT_BASE` or fingerprint keeps the existing ready selection. An empty
+  `JIVAT_VIDEOS_FINGERPRINT` disables video preparation in `resolve`.
+- On a cache miss the [coordinator](../scripts/convert/provider.cpp) starts the sibling
+  `gothic2-import base DIR STAGE` or `gothic2-import videos DIR STAGE`. BaseStore holds the part lock,
+  validates metadata and payloads against the installation and publishes the completed directory by rename.
+  A failed video import warns in `resolve` and fails in `resolve-videos`.
+- A ready `manifest.json` bypasses provider execution. Keep `content-validate.py` beside the converter
+  and Python 3 on PATH for SDK packages. Validation uses the [SDK rules](../sdk/content/README.md).
+  Gothic II combined packages additionally require their loss report, base inventory and matching videos.
+  Author packages return their validated directory. Loading an author game still requires its game adapter.
+
+### Provider process contract
+
+Use trusted sibling executables only. On Windows append `.exe`. Progress goes to stderr.
+Exit zero after closing all output files and print one UTF-8 JSON object on stdout, at most 64 KiB.
+For example, a Gothic I provider would return
+`{"schema":1,"game":"gothic1","kind":"package","status":"complete"}`.
+Use the requested game and kind. A diagnostic result uses `"status":"diagnostic"` and cannot be published.
+The coordinator returns only the selected path on stdout, exits 1 on execution or validation failures and 2 for usage errors.
+
+The Gothic I and III interfaces are tested with synthetic providers. Neither game ships an importer yet.
+Automatic CLI detection uses the ZenGin edition markers or a root `Gothic3.exe`. Mixed executable markers fail.
+`gothic1-import package DIR STAGE` and `gothic3-import package DIR STAGE` receive an existing empty directory.
+Include `report.json` with the completion fields as a hashed resource. Validated packages are published
+under `packages/GAME/MANIFEST_SHA256` in the base cache. Concurrent producers may share only a validated winner.
+Pass the resulting directory directly to avoid another import. Separate video selection is specific to Gothic II.
+
+Run `python3 scripts/tests/test_content_package.py /path/to/content-convert` on Linux with pytest installed
+for Unicode paths, concurrent calls, interrupted imports, incompatible results and ready packages.
+For Gothic II compare a fresh import, repeated selection and a ready package using separate empty caches.
+Check `resolve-videos` independently and exercise `prepare` with the engine tools.
+
 ## Standalone Gothic II package
 
 The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
