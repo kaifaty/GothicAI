@@ -730,8 +730,9 @@ class WorldObjects final {
     const Npc* npcTierHero = nullptr;
     const Npc* npcPolicyHero = nullptr;
     std::optional<std::pair<ChunkId,ChunkId>> npcTierFocus;
-    std::optional<Tempest::Vec3> npcPhysicsFocus;
-    std::optional<Tempest::Vec3> npcPolicyPosition;
+    bool npcPhysicsEmpty = false;
+    std::vector<Tempest::Vec3> npcPhysicsCenters;
+    std::vector<Tempest::Vec3> npcPolicyCenters;
     std::vector<Npc*> npcTierChanges, npcPolicyChanges;
     DenseNpcSet npcNearMembers, npcCombat, npcBodyCandidates;
     std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
@@ -759,6 +760,7 @@ class WorldObjects final {
     uint64_t societyDueStep(const Npc& npc, uint64_t entered) const;
     bool           makeAnimationLodView(AnimationLod::View& view) const;
     void           pinAnimationLodTargets();
+    bool           mustUpdateAnimation(const Npc& npc, bool allowSettledFurniture=false) const;
     bool           mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture=false) const;
     // worldobjects_animtail.cpp: the main-thread steps after the animation pass (world/animationtail.h)
     static bool    animationTailKeepsShadow();
@@ -1452,6 +1454,7 @@ class WorldObjects final {
     bool                               npcBodiesSuspended = false;
     static bool                       keepsFullSimulation(const Npc& npc);
     static bool                       keepsNearPolicy(const Npc& npc);
+    bool                              inNpcPhysicsRange(const Tempest::Vec3& position) const;
     void                              updateSimTiers(bool beforeTick);
     void                              updateSimTiers(bool beforeTick, bool physics);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
@@ -1480,6 +1483,7 @@ class WorldObjects final {
     struct InterestEnd { uint64_t due, tie; Npc* npc; };
     std::vector<InterestEnd>          interestEnds;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
+    float                             npcPolicyDistance2(const Tempest::Vec3& position) const;
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 
     std::vector<SignalReceiver*>      triggers;
@@ -1500,6 +1504,7 @@ class WorldObjects final {
     bool testObj(T &src, const Npc &pl, const SearchOpt& opt, float& rlen);
 
     void             setMobState(std::string_view scheme, int32_t st, bool neighbour);
+    void             periodicPerceptionProcess(Npc& npc);
     void             passivePerceptionProcess(PerceptionMsg& msg, Npc& npc);
 
     void             tickNear(uint64_t dt);

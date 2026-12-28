@@ -7,12 +7,26 @@
 #include <functional>
 #include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 struct StaticShape;
 namespace WorldEntities { class ComponentQueue; }
+
+struct TerrainRange {
+  ChunkId lo,hi;
+  bool operator==(const TerrainRange&) const = default;
+  bool overlaps(ChunkId a,ChunkId b) const {
+    return lo.x<=b.x && lo.z<=b.z && hi.x>=a.x && hi.z>=a.z;
+    }
+  static bool overlapsAny(std::span<const TerrainRange> ranges,ChunkId a,ChunkId b) {
+    for(const auto& range:ranges)
+      if(range.overlaps(a,b)) return true;
+    return false;
+    }
+  };
 
 // The game owns a placement for as long as its VOB exists. Only the native
 // body is resident. Model instances and draw cells have no ownership here.
@@ -61,6 +75,28 @@ class TerrainObjects final {
           if(it!=cells.end())
             visit(int32_t(x),int32_t(z),it->second);
           }
+        }
+      }
+
+    // Scan only changed strips when possible. A wide entry can be reported by
+    // several ranges, so callers deduplicate owners before creating bodies.
+    template<class T,class Fn>
+    static void visitChanges(const Cells<T>& cells,std::span<const TerrainRange> ranges,
+                             std::span<const TerrainRange> skip,Fn visit) {
+      for(const auto& range:ranges) {
+        const TerrainRange* previous=nullptr;
+        for(const auto& old:skip)
+          if(old.overlaps(range.lo,range.hi)) {
+            previous=&old;
+            break;
+            }
+        if(previous && *previous==range) continue;
+        visitChanges(cells,range.lo,range.hi,previous!=nullptr,
+                     previous ? previous->lo : ChunkId{},previous ? previous->hi : ChunkId{},
+                     [&](int32_t x,int32_t z,const auto& row) {
+          if(skip.size()<2 || !TerrainRange::overlapsAny(skip,{x,z},{x,z}))
+            visit(range,x,z,row);
+          });
         }
       }
 
@@ -120,10 +156,14 @@ class TerrainObjects final {
       void build();
       void install();
       };
-    std::vector<Preparation> prepare(ChunkId first,ChunkId last) const;
+    std::vector<Preparation> prepare(std::span<const TerrainRange> ranges) const;
     // Gather live poses only at publication. Keep the old set until every
     // entrant and the rest of the terrain transaction have succeeded.
-    void publish(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
+    void publish(std::span<const TerrainRange> ranges,const std::function<void()>& commit);
+    void publish(ChunkId lo,ChunkId hi,const std::function<void()>& commit) {
+      const TerrainRange range{lo,hi};
+      publish({&range,1},commit);
+      }
     struct PublishStats {
       size_t entering=0,leaving=0;
       double selectMs=0,createMs=0,addMs=0,removeMs=0,commitMs=0;
@@ -138,7 +178,7 @@ class TerrainObjects final {
       };
     using Entries=std::set<Entry*,ById>;
     WorldEntities::ComponentQueue* queue=nullptr;
-    void publishBatch(ChunkId first,ChunkId last,const std::function<void()>& commit);
+    void publishBatch(std::span<const TerrainRange> ranges,const std::function<void()>& commit);
     void unlink(Entry& entry);
     CollisionWorld& world;
     PublishStats publishStats;
@@ -148,6 +188,5 @@ class TerrainObjects final {
     std::mutex startupMutex;
     std::unordered_map<Entry*,Surface> startup;
     Surface makeSurface(const Entry& entry) const;
-    ChunkId lo{},hi{};
-    bool installed=false;
+    std::vector<TerrainRange> installed;
   };

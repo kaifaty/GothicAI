@@ -12,7 +12,6 @@
 #include <condition_variable>
 #include <ios>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -21,13 +20,46 @@ bool contains(ChunkId lo,ChunkId hi,ChunkId a,ChunkId b) {
   return lo.x<=a.x && lo.z<=a.z && hi.x>=b.x && hi.z>=b.z;
   }
 
-void validate(const TerrainDemand& target) {
-  if(!contains(target.lo,target.hi,target.requiredLo,target.requiredHi) ||
-     target.requiredLo.x>target.requiredHi.x || target.requiredLo.z>target.requiredHi.z ||
-     target.objectReserve<0 ||
-     int64_t(target.objectsHi.x)-target.objectsLo.x<2*int64_t(target.objectReserve) ||
-     int64_t(target.objectsHi.z)-target.objectsLo.z<2*int64_t(target.objectReserve))
-    throw std::invalid_argument("invalid terrain window");
+// A query may straddle adjoining windows. Walk rectangle edges rather than
+// scanning every cell or admitting a query across an unloaded gap.
+template<class RangeAt>
+bool coversUnion(ChunkId lo,ChunkId hi,size_t count,RangeAt at) {
+  for(size_t i=0;i<count;++i) {
+    const auto [a,b]=at(i);
+    if(contains(a,b,lo,hi)) return true;
+    }
+  if(count<2) return false;
+  for(int64_t x=lo.x;x<=hi.x;) {
+    int64_t endX=hi.x;
+    for(int64_t z=lo.z;z<=hi.z;) {
+      int64_t endZ=z-1;
+      for(size_t i=0;i<count;++i) {
+        const auto [a,b]=at(i);
+        if(a.x<=x && x<=b.x && a.z<=z && b.z>endZ) {
+          endZ=b.z;
+          endX=std::min<int64_t>(endX,b.x);
+          }
+        }
+      if(endZ<z) return false;
+      z=endZ+1;
+      }
+    x=endX+1;
+    }
+  return true;
+  }
+
+using Demands=std::span<const TerrainDemand>;
+
+void validate(Demands targets) {
+  if(targets.empty())
+    throw std::invalid_argument("missing terrain demand");
+  for(const auto& target:targets)
+    if(!contains(target.lo,target.hi,target.requiredLo,target.requiredHi) ||
+       target.requiredLo.x>target.requiredHi.x || target.requiredLo.z>target.requiredHi.z ||
+       target.objectReserve<0 ||
+       int64_t(target.objectsHi.x)-target.objectsLo.x<2*int64_t(target.objectReserve) ||
+       int64_t(target.objectsHi.z)-target.objectsLo.z<2*int64_t(target.objectReserve))
+      throw std::invalid_argument("invalid terrain window");
   }
 
 // A slot can survive a turn, but never a session change. Its last reference
@@ -74,15 +106,25 @@ struct Surface {
     }
   };
 
+bool samePages(Demands a,Demands b) {
+  return std::equal(a.begin(),a.end(),b.begin(),b.end(),[](const auto& x,const auto& y) { return x.samePages(y); });
+  }
+
 struct Batch {
-  TerrainDemand demand;
-  ChunkId lo,hi;
+  std::vector<TerrainDemand> demands;
+  bool requiredOnly=false;
   std::vector<std::shared_ptr<Block>> blocks;
   std::vector<size_t> order;
   std::unique_ptr<Surface> surface;
   uint64_t bytes=0;
 
-  std::pair<ChunkId,ChunkId> objectRange(const TerrainDemand& target) const {
+  TerrainRange range(size_t index) const {
+    const auto& d=demands[index];
+    return requiredOnly ? TerrainRange{d.requiredLo,d.requiredHi} : TerrainRange{d.lo,d.hi};
+    }
+
+  TerrainRange objectRange(size_t index,const TerrainDemand& target) const {
+    const auto [lo,hi]=range(index);
     const auto lower=[](int32_t cell,int32_t limit) {
       return std::max<int64_t>(int64_t(cell)*TerrainObjects::Subdivisions,limit);
       };
@@ -96,8 +138,13 @@ struct Batch {
     return {{int32_t(x0),int32_t(z0)},{int32_t(x1),int32_t(z1)}};
     }
 
-  bool matches(const TerrainDemand& target) const {
-    return demand.samePages(target) && contains(lo,hi,target.requiredLo,target.requiredHi);
+  bool matches(Demands targets) const {
+    if(!samePages(demands,targets)) return false;
+    for(size_t i=0;i<targets.size();++i) {
+      const auto [lo,hi]=range(i);
+      if(!contains(lo,hi,targets[i].requiredLo,targets[i].requiredHi)) return false;
+      }
+    return true;
     }
 
   std::shared_ptr<Block> find(uint32_t id) const {
@@ -197,9 +244,16 @@ std::unique_ptr<Surface> assemble(const CollisionPages& pages,const Batch& batch
         throw std::runtime_error("invalid original cloth triangle");
       const auto lo=JPH::Vec3::sMin(v[0],JPH::Vec3::sMin(v[1],v[2]));
       const auto hi=JPH::Vec3::sMax(v[0],JPH::Vec3::sMax(v[1],v[2]));
-      if(hi.GetX()<float(batch.lo.x)*cell || hi.GetZ()<float(batch.lo.z)*cell ||
-         lo.GetX()>=(float(batch.hi.x)+1)*cell || lo.GetZ()>=(float(batch.hi.z)+1)*cell)
-        continue;
+      bool selected=false;
+      for(size_t i=0;i<batch.demands.size();++i) {
+        const auto [a,b]=batch.range(i);
+        if(hi.GetX()>=float(a.x)*cell && hi.GetZ()>=float(a.z)*cell &&
+           lo.GetX()<(float(b.x)+1)*cell && lo.GetZ()<(float(b.z)+1)*cell) {
+          selected=true;
+          break;
+          }
+        }
+      if(!selected) continue;
       const auto first=uint32_t(result->vertices.size());
       result->vertices.insert(result->vertices.end(),v,v+3);
       result->cloth.addIndex({first,first+2,first+1},0,3,originalCloth->materialId(t));
@@ -237,26 +291,28 @@ struct TerrainWindow::Impl {
   std::unique_ptr<Surface> spare;
   Stats counters;
   std::string failure;
-  std::optional<TerrainDemand> failedWalk;
+  std::vector<TerrainDemand> failedWalk;
   std::chrono::steady_clock::time_point retryAt;
   std::shared_ptr<Batch> active,pending;
-  ChunkId objectsLo{},objectsHi{};
+  std::vector<TerrainRange> objects,requested;
   struct Shapes {
-    ChunkId lo,hi;
+    std::vector<TerrainRange> ranges;
     std::vector<TerrainObjects::Preparation> jobs;
     size_t next=0,finished=0;
     };
   std::shared_ptr<Shapes> shapes;
   bool shapesReady() const { return !shapes || shapes->finished==shapes->jobs.size(); }
 
-  void prepareShapes(ChunkId lo,ChunkId hi) {
-    if(shapes && shapes->lo==lo && shapes->hi==hi) return;
+  void prepareShapes(const Batch& batch,Demands targets) {
+    requested.clear();
+    for(size_t i=0;i<targets.size();++i)
+      requested.push_back(batch.objectRange(i,targets[i]));
+    if(shapes && shapes->ranges==requested) return;
     shapes.reset();
-    if(active && objectsLo==lo && objectsHi==hi) return;
-    auto jobs=owner.objects()->prepare(lo,hi);
+    if(active && objects==requested) return;
+    auto jobs=owner.objects()->prepare(requested);
     shapes=std::make_shared<Shapes>();
-    shapes->lo=lo;
-    shapes->hi=hi;
+    shapes->ranges=requested;
     shapes->jobs=std::move(jobs);
     // Keep already loaded geometry pinned during preparation without
     // stalling an ordinary walking step to dispatch an empty job.
@@ -303,7 +359,7 @@ struct TerrainWindow::Impl {
     }
 
   void cancel() {
-    failedWalk.reset();
+    failedWalk.clear();
     failure.clear();
     discardPending();
     }
@@ -333,21 +389,32 @@ struct TerrainWindow::Impl {
     return true;
     }
 
-  void request(const TerrainDemand& target) {
-    if(active && active->matches(target)) {
+  // One catalogue block can span a seam or intersect several players.
+  // Stable block order also keeps the source triangle mapping deterministic.
+  std::vector<uint32_t> select(Demands targets,bool required) const {
+    std::vector<uint32_t> ids;
+    for(const auto& target:targets) {
+      auto part=required ? pages->select(target.requiredLo,target.requiredHi) : pages->select(target.lo,target.hi);
+      if(targets.size()==1) return part;
+      ids.insert(ids.end(),part.begin(),part.end());
+      }
+    std::sort(ids.begin(),ids.end());
+    ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
+    return ids;
+    }
+
+  void request(Demands targets) {
+    if(active && active->matches(targets)) {
       cancel();
       return;
       }
-    const auto required=pages->select(target.requiredLo,target.requiredHi);
-    auto ids=pages->select(target.lo,target.hi);
+    const auto required=select(targets,true);
+    auto ids=select(targets,false);
     auto next=std::make_shared<Batch>();
-    next->demand=target;
-    next->lo=target.lo;
-    next->hi=target.hi;
+    next->demands.assign(targets.begin(),targets.end());
     if(!fits(ids)) {
       ids=required;
-      next->lo=target.requiredLo;
-      next->hi=target.requiredHi;
+      next->requiredOnly=true;
       }
     // A verified cell may contain only a bridge, a mover or water.
     if(!fits(ids)) {
@@ -508,18 +575,16 @@ void TerrainWindow::stop() {
   impl->stop();
   }
 
-void TerrainWindow::prepare(const TerrainDemand& target) {
-  validate(target);
+void TerrainWindow::prepare(Demands targets) {
+  validate(targets);
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
   if(s.stopping)
     return;
-  if(!s.failure.empty() || (s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target)))
-    s.request(target);
-  if(s.failure.empty()) {
-    const auto [lo,hi]=(s.pending ? s.pending : s.active)->objectRange(target);
-    s.prepareShapes(lo,hi);
-    }
+  if(!s.failure.empty() || (s.pending ? !s.pending->matches(targets) : !s.active || !s.active->matches(targets)))
+    s.request(targets);
+  if(s.failure.empty())
+    s.prepareShapes(*(s.pending ? s.pending : s.active),targets);
   }
 
 void TerrainWindow::cancelPreparation() {
@@ -528,44 +593,42 @@ void TerrainWindow::cancelPreparation() {
   s.cancel();
   }
 
-TerrainWindow::State TerrainWindow::update(const TerrainDemand& target) {
-  return update(target,false);
+TerrainWindow::State TerrainWindow::update(Demands targets) {
+  return update(targets,false);
   }
 
-TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walking) {
-  validate(target);
+TerrainWindow::State TerrainWindow::update(Demands targets,bool walking) {
+  validate(targets);
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
   if(s.stopping)
     return State::Failed;
-  if(s.failedWalk) {
-    if(walking && s.failedWalk->samePages(target) && std::chrono::steady_clock::now()<s.retryAt)
+  if(!s.failedWalk.empty()) {
+    if(walking && samePages(s.failedWalk,targets) && std::chrono::steady_clock::now()<s.retryAt)
       return State::Failed;
     s.cancel();
     }
-  if(s.pending ? !s.pending->matches(target) : !s.active || !s.active->matches(target))
-    s.request(target);
+  if(s.pending ? !s.pending->matches(targets) : !s.active || !s.active->matches(targets))
+    s.request(targets);
   if(!s.failure.empty())
     return State::Failed;
   // A walk can advance its placements on the old surface while the next
   // one loads. Teleports must keep the departure untouched until commit.
   const bool replace=s.pending && s.pending->surface;
-  if(s.pending && !replace && (!walking || !covers(target.requiredLo,target.requiredHi))) {
-    const auto [lo,hi]=s.pending->objectRange(target);
-    s.prepareShapes(lo,hi);
-    return State::Loading;
+  const auto covered=[&] {
+    return walking && std::all_of(targets.begin(),targets.end(),[&](const auto& d) {return coversStep(d);});
+    };
+  if(s.pending && !replace && (!walking || targets.size()!=1 || !s.active || s.active->demands.size()!=1 ||
+                               !covers(targets.front().requiredLo,targets.front().requiredHi))) {
+    s.prepareShapes(*s.pending,targets);
+    return covered() ? State::Ready : State::Loading;
     }
   const auto& batch=replace ? *s.pending : *s.active;
-  const auto [lo,hi]=batch.objectRange(target);
-  s.prepareShapes(lo,hi);
-  if(!s.shapesReady()) {
-    // Keep the entire old batch until the replacement can be published.
-    // A missing shape in the prefetch band must not hold a covered step.
-    if(walking && coversStep(target))
-      return State::Ready;
-    return State::Loading;
-    }
-  const bool moveObjects=!s.active || lo!=s.objectsLo || hi!=s.objectsHi;
+  s.prepareShapes(batch,targets);
+  // A missing shape in the prefetch band must not hold a covered step.
+  if(!s.shapesReady())
+    return covered() ? State::Ready : State::Loading;
+  const bool moveObjects=!s.active || s.requested!=s.objects;
   if(!replace && !moveObjects)
     return State::Ready;
   if(!s.owner.publishingAllowed())
@@ -586,7 +649,7 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
       s.shapes.reset();
       }
     if(moveObjects)
-      s.owner.publishObjects(lo,hi,swapSurface);
+      s.owner.publishObjects(s.requested,swapSurface);
     else
       swapSurface();
     }
@@ -595,8 +658,7 @@ TerrainWindow::State TerrainWindow::update(const TerrainDemand& target,bool walk
     return State::Failed;
     }
   const auto publishMs=LoadProbe::msSince(started);
-  s.objectsLo=lo;
-  s.objectsHi=hi;
+  s.objects.swap(s.requested);
   if(replace) {
     if(s.active) {
       for(const auto& block:s.active->blocks)
@@ -641,27 +703,27 @@ void TerrainWindow::prime(const TerrainDemand& target) {
     throw std::runtime_error("cannot install initial physics window: "+error());
   }
 
-bool TerrainWindow::tryPrime(const TerrainDemand& target) {
+bool TerrainWindow::tryPrime(Demands targets) {
   auto& s=*impl;
-  prepare(target);
+  prepare(targets);
   {
     std::unique_lock lock(s.mutex);
     s.changed.wait(lock,[&] { return s.stopping || !s.failure.empty() ||
                                      ((!s.pending || s.pending->surface) && s.shapesReady()); });
   }
-  return update(target)==State::Ready;
+  return update(targets)==State::Ready;
   }
 
-TerrainWindow::State TerrainWindow::walk(const TerrainDemand& target) {
-  const auto state=update(target,true);
+TerrainWindow::State TerrainWindow::walk(Demands targets) {
+  const auto state=update(targets,true);
   if(state==State::Ready)
     return state;
   auto& s=*impl;
   std::lock_guard lock(s.mutex);
-  if(state==State::Failed && !s.stopping && !s.failedWalk) {
+  if(state==State::Failed && !s.stopping && s.failedWalk.empty()) {
     // Free incomplete pages immediately. The simulation clock may be paused here.
     s.discardPending();
-    s.failedWalk=target;
+    s.failedWalk.assign(targets.begin(),targets.end());
     s.retryAt=std::chrono::steady_clock::now()+std::chrono::seconds(2);
     Tempest::Log::e("[physics-window] walking request failed: ",s.failure);
     }
@@ -676,11 +738,11 @@ uint64_t TerrainWindow::installs() const {
 
 bool TerrainWindow::covers(ChunkId lo,ChunkId hi) const {
   const auto& active=impl->active;
-  return active && contains(active->lo,active->hi,lo,hi);
+  return active && coversUnion(lo,hi,active->demands.size(),[&](size_t i) {return active->range(i);});
   }
 
 bool TerrainWindow::coversObjects(ChunkId lo,ChunkId hi) const {
-  return impl->active && contains(impl->objectsLo,impl->objectsHi,lo,hi);
+  return impl->active && coversUnion(lo,hi,impl->objects.size(),[&](size_t i) {return impl->objects[i];});
   }
 
 uint32_t TerrainWindow::sourceTriangle(uint32_t local,bool water) const {

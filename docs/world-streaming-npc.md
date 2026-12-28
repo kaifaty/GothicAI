@@ -124,3 +124,31 @@ In the repeat version with three optimizations, P50/P95 was 1,129/1,384 ms by th
 In the final 359 build, 73 pairs of references were matched with the same root positions, six bone matrices and collision ray results. Nine appearances came in the middle of the gesture. The check record is in `.bench-out/npc-four-steps/pose-parity.json`.
 
 Raw profiles lie in `.bench-out/npc-four-steps/`. Forest control is taken from `.bench-out/npc-idle-fist/candidate-repeat/`. All recordings were made without windows, Ryzen took 0 minutes.
+
+## Player activity areas
+
+**How it works now.** Each controlled body contributes a position. [WorldObjects](../Jivat/common/world/worldobjects_walk.cpp) visits the old and new cells when a player moves, joins or leaves. Candidate sets remove duplicates before the existing ordered update. The nearest participant sets the 30 m and 60 m AI rings. A periodic player assessment chooses the closest sensed participant, breaking ties by player ID. Passive events still run once per eligible observer.
+
+In `auto`, additional players or a moving terrain window select full physical simulation within 128 m horizontally of any participant. Other NPCs keep their logical state and scheduled updates. Society checks proximity to all players before sleeping or waking an actor. A local camera independently determines visible chunks and animation quality. It can require a pose without promoting the whole area to physical simulation. A server has no view.
+
+[World](../Jivat/common/world/world.cpp) asks [TerrainWindow](../Jivat/common/physics/terrainwindow.cpp) for the union of terrain pages and placement cells, including static collision and movable bodies. A handoff checks coverage before releasing the old body. On a failed read the old surface stays live. Only an uncovered participant returns to their last supported position. During local teleport preparation guests can move within published coverage. The next physics step after the last participant leaves releases the streamed window. A server with resident terrain or still on its startup mesh retains playerless simulation.
+
+**Configuration and limits.** Leave additional slots unassigned for single-player play. Use `JIVAT_PHYSICS_STREAMING=0` and `JIVAT_NPC_SIM_TIER=full` for resident terrain and full simulation. The shared terrain budget still applies. If required pages do not fit, a new assignment fails without displacing an existing player. All participants share one world. Network replication and per-peer rendering are outside this layer.
+
+**Checks.** Run `check-standalone-game` for reactions and support, `check-world-npccells` for ordering, ticks and tier counts, `check-physics` for dynamic bodies, and `gothic-worldcollision-chunks-contract --d4` for disjoint page coverage. The `teleport-streaming` scenario exercises single-player transfers.
+
+**Plan and log.** M4 (#2794) extends the existing NPC cell index and collision publication transaction to all controlled bodies.
+
+The five-actor server contract on the generated meadow recorded these counts after asynchronous publication. The two controlled bodies count toward the five actors. Each full actor received one update in each sampled 16 ms step.
+
+| Phase | Full | Simplified | Near | Active terrain blocks |
+|---|---:|---:|---:|---:|
+| Players apart | 4 | 1 | 4 | 144 |
+| Cell crossing | 5 | 0 | 4 | 144 |
+| Players together | 3 | 2 | 3 | 96 |
+| One disconnected | 2 | 3 | 2 | 72 |
+| Both back | 4 | 1 | 4 | 144 |
+| Both disconnected | 0 | 5 | 0 | 0 |
+| First returned | 2 | 3 | 2 | 72 |
+
+The D4 fixture measured 7 blocks for one demand, 7 for two identical demands and 14 for two disjoint demands. Disconnect and return restored 7 and 14 respectively. These counts describe the fixtures and their prefetch margins. The single-player `teleport-streaming` run completed 317 steps, including recovery from a simulated read failure.

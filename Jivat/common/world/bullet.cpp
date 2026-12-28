@@ -189,10 +189,15 @@ void Bullet::projectFlight() {
     }
   }
 
-void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
-  const auto start=position();
-  if(!remote && NpcSimTiers::inPhysicsRange(focus,start))
+void Bullet::updateStreaming(std::span<const Vec3> centers,uint64_t dt) {
+  // Keep detached shots advancing even after the last participant leaves.
+  if(centers.empty() && !remote && !wrld->emptyPhysicsWindow())
     return;
+  const auto start=position();
+  if(!remote)
+    for(const auto& focus:centers)
+      if(NpcSimTiers::inPhysicsRange(focus,start))
+        return;
   const auto v=direction();
   const float horizontal=v.x*v.x+v.z*v.z;
   const float gravity=isSpell() ? 0.f : DynamicWorld::gravity;
@@ -209,26 +214,27 @@ void Bullet::updateStreaming(const Vec3& focus,uint64_t dt) {
     setRemote(true);
     }
 
-  // Solve the first entry into the current player disk. No offscreen
-  // collision object, gravity integration loop or repeated terrain queries.
-  const Vec3 delta=start-focus;
-  const float r=NpcSimTiers::PhysicsRadius;
-  const float b=delta.x*v.x+delta.z*v.z;
-  const float c=delta.x*delta.x+delta.z*delta.z-r*r;
-  const float disc=b*b-horizontal*c;
+  // Solve the earliest entry into any interaction disk. Advance the shot once.
   float until=flightMs;
   bool entering=false;
-  if(horizontal>1.e-8f && disc>=0) {
-    const float root=std::sqrt(disc);
-    const float entry=std::max(elapsed,(-b-root)/horizontal);
-    if(entry<=until && entry<=(-b+root)/horizontal) {
-      until=entry;
+  for(const auto& focus:centers) {
+    const Vec3 delta=start-focus;
+    const float r=NpcSimTiers::PhysicsRadius;
+    const float b=delta.x*v.x+delta.z*v.z;
+    const float c=delta.x*delta.x+delta.z*delta.z-r*r;
+    const float disc=b*b-horizontal*c;
+    if(horizontal>1.e-8f && disc>=0) {
+      const float root=std::sqrt(disc);
+      const float entry=std::max(elapsed,(-b-root)/horizontal);
+      if(entry<=until && entry<=(-b+root)/horizontal) {
+        until=entry;
+        entering=true;
+        }
+      }
+    else if(horizontal<=1.e-8f && c<=0) {
+      until=elapsed;
       entering=true;
       }
-    }
-  else if(horizontal<=1.e-8f && c<=0) {
-    until=elapsed;
-    entering=true;
     }
   const float before=elapsed;
   if(elapsed<until) {

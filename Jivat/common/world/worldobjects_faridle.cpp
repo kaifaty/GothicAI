@@ -278,28 +278,31 @@ void WorldObjects::updateFarIdleInterest() {
     farIdle.reset(new FarIdleState());
   const auto* hero = owner.player();
   AnimationLod::View next;
-  if(hero==nullptr || !makeAnimationLodView(next)) {
+  const bool camera = makeAnimationLodView(next);
+  if(!owner.hasPlayers() || (hero && !camera)) {
     farIdle->view.reset();
     wakeAllFarIdle();
     return;
     }
-  const auto at = hero->position();
-  const bool unchanged = farIdle->view && farIdle->view->sameView(next) && at==farIdle->viewHero;
+  const auto at = hero ? hero->position() : Tempest::Vec3{};
+  const bool unchanged = owner.otherPlayers.empty() && farIdle->view && farIdle->view->sameView(next) && at==farIdle->viewHero;
   if(unchanged)
     return;
   ++farIdle->viewGeneration;
-  farIdle->view     = next;
+  if(camera)
+    farIdle->view = next;
+  else
+    farIdle->view.reset();
   farIdle->viewHero = at;
   if(farIdle->sleeping.empty())
     return;
   constexpr float FarDistance = SocietyProjection::FarDistance;
   farIdle->interestWakes.clear();
   farIdle->cells.visit([&](const Tempest::Vec3& lo, const Tempest::Vec3& hi) {
-    const Tempest::Vec3 closest(std::clamp(at.x,lo.x,hi.x),std::clamp(at.y,lo.y,hi.y),std::clamp(at.z,lo.z,hi.z));
-    return (closest-at).quadLength()<FarDistance*FarDistance || next.couldSee(lo,hi);
+    return owner.withinPlayerRange(lo,hi,FarDistance) || (camera && next.couldSee(lo,hi));
     },[&](uint32_t seq) {
     const auto found = farIdle->sleeping.find(seq);
-    if(found!=farIdle->sleeping.end() && !owner.societyVisibilityBlocker(*found->second.npc,next).empty())
+    if(found!=farIdle->sleeping.end() && !owner.societyVisibilityBlocker(*found->second.npc,farIdleInterestView()).empty())
       farIdle->interestWakes.push_back(seq);
     });
   std::sort(farIdle->interestWakes.begin(),farIdle->interestWakes.end());
@@ -418,7 +421,7 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
   }
 
 bool WorldObjects::tryFarIdle(Npc& npc, bool enabledChecked) {
-  if((!enabledChecked && !farIdleEnabled()) || !farIdle || !farIdle->view || npc.societySleeping || npc.walkInterval ||
+  if((!enabledChecked && !farIdleEnabled()) || !farIdle || npc.societySleeping || npc.walkInterval ||
      npc.farOpponent || npc.currentTarget!=nullptr || !npc.go2.empty() ||
      !npc.aiState.started || npc.aiQueue.size()!=0 || npc.hasAiQueueOverlay() ||
      npc.externalCtrl || npc.isDead())
@@ -426,12 +429,11 @@ bool WorldObjects::tryFarIdle(Npc& npc, bool enabledChecked) {
   const auto now = owner.tickCount();
   if(npc.waitTime>=now || npc.aniWaitTime>=now || npc.outWaitTime>now)
     return false;
-  const auto* hero = owner.player();
-  if(hero==nullptr)
+  if(!owner.hasPlayers() || (owner.player() && !farIdle->view))
     return false;
   const auto pos = npc.position();
   constexpr float FarDistance = SocietyProjection::FarDistance;
-  if((hero->position()-pos).quadLength()<FarDistance*FarDistance)
+  if(owner.withinPlayerRange(pos,pos,FarDistance))
     return false;
   if(npc.farIdleVisibleGen==farIdle->viewGeneration &&
      npc.farIdleVisiblePos==pos &&
@@ -443,7 +445,7 @@ bool WorldObjects::tryFarIdle(Npc& npc, bool enabledChecked) {
   // societyVisibilityBlocker (which tests farIdle->view->visible(npc) unless
   // persistent society is active). Check view visibility eagerly only in the
   // persistent-society case so >99% ineligible calls never touch the frustum.
-  if(owner.persistentSocietyEnabled() && farIdle->view->visible(npc))
+  if(owner.persistentSocietyEnabled() && farIdle->view && farIdle->view->visible(npc))
     return false;
   if(npc.isMonster()) {
     gtime windowEnd;

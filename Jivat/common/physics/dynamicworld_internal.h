@@ -166,13 +166,13 @@ struct DynamicWorld::Stream {
   ~Stream();
   void changed(BodyData& obj);
   void refresh();
-  void publish(ChunkId first,ChunkId last,const std::function<void()>& commit);
+  void publish(std::span<const TerrainRange> next,const std::function<void()>& commit);
   void reset();
   DynamicWorld& scene;
   TerrainObjects::Cells<Entry> cells;
   Entries active;
   uint64_t nextOrder=0,selection=0;
-  ChunkId lo{},hi{};
+  std::vector<TerrainRange> ranges;
   bool installed=false,dirty=false;
   };
 

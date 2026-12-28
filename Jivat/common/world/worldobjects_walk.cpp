@@ -13,6 +13,7 @@
 #include <bit>
 #include <cassert>
 #include <cmath>
+#include <limits>
 
 void WorldObjects::invalidateNpcOrder() {
   clearWalkIntervals();
@@ -212,18 +213,16 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   const bool combat = !npc.farOpponent && npc.target()!=nullptr;
   const bool bodyCandidate = !npc.farOpponent && !npc.logicalPhysics() && (npc.hasCampfireActivity() || npc.bodySuspended() ||
       (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity()));
-  const bool needsTierUpdate = npcPhysicsFocus && npc.npcCellPosition!=position &&
+  const bool needsTierUpdate = !npcPhysicsCenters.empty() && npc.npcCellPosition!=position &&
     (npc.logicalPhysics()!=(npc.simTier()==NpcSimTier::Simplified) ||
-     NpcSimTiers::inPhysicsRange(*npcPhysicsFocus,position)==npc.logicalPhysics());
+     inNpcPhysicsRange(position)==npc.logicalPhysics());
   const bool playerChanged = (npc.npcCellPolicy==NpcProcessPolicy::Player)!=npc.isPlayer();
   if(!hasPrevious || prevKey!=key || npc.npcCellTierOverride!=override || needsTierUpdate || playerChanged)
     noteNpcTierChange(npc);
   if(hasPrevious && (npc.npcCellPosition!=position || npc.npcCellPolicy!=policy)) {
-    const auto step=position-npc.npcCellPosition;
-    // Ordinary movement cannot make an already far NPC near. Explicit policy
-    // changes and any jump still request the exact distance re-evaluation.
+    // Even a small step can cross the outer ring of a stationary player.
     const bool farMove = npc.npcCellPolicy==NpcProcessPolicy::AiFar2 && policy==npc.npcCellPolicy &&
-                         step.quadLength()<300.f*300.f && !npc.isPlayer();
+                         npcPolicyDistance2(position)>=6000.f*6000.f;
     if(!farMove)
       noteNpcPolicyChange(npc);
     }
@@ -432,6 +431,13 @@ void WorldObjects::orderNpcCandidates(const std::vector<Npc*>& candidates) {
     });
   }
 
+bool WorldObjects::inNpcPhysicsRange(const Tempest::Vec3& position) const {
+  for(const auto& center:npcPhysicsCenters)
+    if(NpcSimTiers::inPhysicsRange(center,position))
+      return true;
+  return false;
+  }
+
 void WorldObjects::updateSimTiers() {
   updateSimTiers(false);
   }
@@ -471,42 +477,69 @@ void WorldObjects::updateSimTiers(bool beforeTick, bool physics) {
       NpcSimTiers::desired(mode,false,false,residency,{key.first,key.second},NpcSimTier::Simplified)};
     };
   const bool recount = npcTiersRebuild;
-  const bool all = recount || !beforeTick || fixture || npcTierFixture || npcTierHero!=pl;
-  if(physics && pl) {
-    const auto at=owner.physicsFocus();
-    // Visit only the old and new neighbourhoods. A jump must not enumerate
-    // the intervening world or instantiate anyone from ResidentDistrict.
-    if(!all && npcPhysicsFocus && (at.x!=npcPhysicsFocus->x || at.z!=npcPhysicsFocus->z)) {
-      const auto before=World::terrainDemand(*npcPhysicsFocus,NpcSimTiers::PhysicsRadius,0,0,0);
-      const auto after=World::terrainDemand(at,NpcSimTiers::PhysicsRadius,0,0,0);
-      const auto visit=[&](const TerrainDemand& demand,bool skipOverlap) {
-        for(int64_t x=demand.requiredLo.x;x<=demand.requiredHi.x;++x)
-          for(int64_t z=demand.requiredLo.z;z<=demand.requiredHi.z;++z) {
-            if(skipOverlap && x>=before.requiredLo.x && x<=before.requiredHi.x &&
-               z>=before.requiredLo.z && z<=before.requiredHi.z)
-              continue;
-            const auto* cell=npcCells.find(int32_t(x),int32_t(z));
-            if(cell==nullptr) continue;
-            for(auto* actor:cell->actors)
-              if(actor->logicalPhysics()==NpcSimTiers::inPhysicsRange(at,actor->position()))
-                noteNpcTierChange(*actor);
-            }
-        };
-      visit(before,false);
-      visit(after,true);
+  const bool empty = physics && owner.emptyPhysicsWindow();
+  const bool active = physics && owner.hasPlayers();
+  const bool wasActive = !npcPhysicsCenters.empty();
+  const bool all = recount || !beforeTick || fixture || npcTierFixture || npcTierHero!=pl ||
+                   mode!=simTiers.mode || empty!=npcPhysicsEmpty || active!=wasActive;
+  if(empty!=npcPhysicsEmpty)
+    npcPoliciesRebuild = true;
+  npcPhysicsEmpty = empty;
+  // Visit only old and new neighbourhoods. A jump never scans intervening
+  // cells. Overlap and reordered participants share the same candidate set.
+  const auto visit = [&](const TerrainDemand& area,const TerrainDemand* skip,const Tempest::Vec3* next) {
+    for(int64_t x=area.requiredLo.x;x<=area.requiredHi.x;++x)
+      for(int64_t z=area.requiredLo.z;z<=area.requiredHi.z;++z) {
+        if(skip && x>=skip->requiredLo.x && x<=skip->requiredHi.x &&
+           z>=skip->requiredLo.z && z<=skip->requiredHi.z)
+          continue;
+        const auto* cell=npcCells.find(int32_t(x),int32_t(z));
+        if(cell==nullptr) continue;
+        for(auto* actor:cell->actors)
+          if(actor->logicalPhysics()==(next && NpcSimTiers::inPhysicsRange(*next,actor->position())))
+            noteNpcTierChange(*actor);
+        }
+    };
+  const auto area = [](const Tempest::Vec3& p) {
+    return World::terrainDemand(p,NpcSimTiers::PhysicsRadius,0,0,0);
+    };
+  size_t count = 0;
+  const auto addCenter = [&](const Tempest::Vec3& at) {
+    if(count==npcPhysicsCenters.size()) {
+      if(!all)
+        visit(area(at),nullptr,&at);
+      npcPhysicsCenters.push_back(at);
+      } else {
+      auto& old=npcPhysicsCenters[count];
+      if(!all && (at.x!=old.x || at.z!=old.z)) {
+        const auto before=area(old);
+        visit(before,nullptr,&at);
+        visit(area(at),&before,&at);
+        }
+      old=at;
       }
-    npcPhysicsFocus=at;
+    ++count;
+    };
+  if(physics) {
+    if(pl)
+      addCenter(owner.physicsFocus());
+    for(const auto& entry:owner.otherPlayers)
+      addCenter(entry.second->position());
     }
-  else
-    npcPhysicsFocus.reset();
+  if(!all)
+    for(size_t i=count;i<npcPhysicsCenters.size();++i)
+      visit(area(npcPhysicsCenters[i]),nullptr,nullptr);
+  npcPhysicsCenters.resize(count);
   const auto actorTier=[&](const Npc& npc) {
-    if(!pl || &npc==pl || npc.isPlayer())
+    if(empty)
+      return NpcSimTier::Simplified;
+    if(!active || &npc==pl || npc.isPlayer())
       return NpcSimTier::Full;
     // The transition fixture can drop an actor's body early. An override
     // must never force a body into an unprepared cell.
     if(npc.simTierOverride()==NpcSimTier::Simplified)
       return NpcSimTier::Simplified;
-    return (fixture && keepsFullSimulation(npc)) || NpcSimTiers::inPhysicsRange(*npcPhysicsFocus,npc.position()) ?
+    return (fixture && keepsFullSimulation(npc)) || inNpcPhysicsRange(npc.position()) ?
            NpcSimTier::Full : NpcSimTier::Simplified;
     };
   const bool focusChanged = npcTierFocus!=focus || npcTierResidency!=residency;
@@ -564,6 +597,9 @@ void WorldObjects::updateSimTiers(bool beforeTick, bool physics) {
       }
     if(!recount && npc.hasSimTier())
       full -= size_t(prev==NpcSimTier::Full);
+    // The last remote player left a world with permanently resident terrain.
+    if(!physics && simTiers.mode==NpcSimTiers::Mode::Physics && !npc.inTransit())
+      npc.setLogicalPhysics(false);
     npc.publishSimTier(next,physics);
     full += size_t(next==NpcSimTier::Full);
     if(npc.farOpponent)
@@ -680,52 +716,85 @@ void WorldObjects::updateSimTiers(bool beforeTick, bool physics) {
   FrameProfile::add(FrameProfile::Amount::NpcTierCandidates,npcSpatialOrder.size());
   }
 
+float WorldObjects::npcPolicyDistance2(const Tempest::Vec3& pos) const {
+  // Keep server startup and permanent terrain active. Once the last
+  // streamed area is evicted, no actor has a nearby participant.
+  if(npcPolicyCenters.empty())
+    return npcPhysicsEmpty ? std::numeric_limits<float>::infinity() : 0.f;
+  float d = (pos-npcPolicyCenters.front()).quadLength();
+  for(size_t i=1; i<npcPolicyCenters.size(); ++i)
+    d = std::min(d,(pos-npcPolicyCenters[i]).quadLength());
+  return d;
+  }
+
 void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& position) {
   FrameProfile::Scope timing(FrameProfile::Zone::NpcPolicy);
   refreshNpcCells();
   const bool fixture = npcSimulationFixtureActive();
-  // Server sessions have no camera focus. Keep perception active away from the origin too.
-  const bool server = !player && !GameHost::inst().sessionCamera(owner.gameSession());
+  // A camera is only a fallback for a client without participants.
+  const bool primary = player || (owner.otherPlayers.empty() && GameHost::inst().sessionCamera(owner.gameSession()));
+  const bool unbounded = !primary && owner.otherPlayers.empty();
+  const bool full = npcPoliciesRebuild || fixture || npcPolicyFixture || player!=npcPolicyHero ||
+                    unbounded!=npcPolicyCenters.empty();
   bool nearChanged = npcPoliciesRebuild;
-  if(npcPoliciesRebuild) {
+  if(npcPoliciesRebuild)
     npcNearMembers.clear([](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; });
-    }
-  if(npcPoliciesRebuild || fixture || npcPolicyFixture || player!=npcPolicyHero) {
+
+  // Revisit both ends of a move, including a teleport or a departing player.
+  // Overlapping cells feed the same deduplicated change list.
+  const auto collect = [&](const Tempest::Vec3& pos, const Tempest::Vec3* previous) {
+    const auto lo = ChunkId::fromPosition(pos.x-6000.f,pos.z-6000.f);
+    const auto hi = ChunkId::fromPosition(pos.x+6000.f,pos.z+6000.f);
+    if(previous) {
+      const auto a = ChunkId::fromPosition(previous->x-6000.f,previous->z-6000.f);
+      const auto b = ChunkId::fromPosition(previous->x+6000.f,previous->z+6000.f);
+      if(a.x==lo.x && a.z==lo.z && b.x==hi.x && b.z==hi.z)
+        return;
+      }
+    for(int32_t x=lo.x; x<=hi.x; ++x)
+      for(int32_t z=lo.z; z<=hi.z; ++z)
+        if(const auto* cell = npcCells.find(x,z))
+          for(auto* npc:cell->actors)
+            noteNpcPolicyChange(*npc);
+    };
+  size_t count = 0;
+  const auto addCenter = [&](const Tempest::Vec3& pos) {
+    if(count==npcPolicyCenters.size()) {
+      if(!full)
+        collect(pos,nullptr);
+      npcPolicyCenters.push_back(pos);
+      } else {
+      auto& old = npcPolicyCenters[count];
+      if(!full && old!=pos) {
+        collect(pos,nullptr);
+        collect(old,&pos);
+        }
+      old = pos;
+      }
+    ++count;
+    };
+  if(primary)
+    addCenter(position);
+  for(auto& entry:owner.otherPlayers)
+    addCenter(entry.second->position());
+  if(full) {
     npcSpatialOrder.clear();
     for(auto& npc:npcArr)
       npcSpatialOrder.push_back(npc.get());
     } else {
-    if(npcPolicyPosition && *npcPolicyPosition!=position) {
-      // Revisit the old and new rings so a teleport also demotes actors left
-      // behind. Cells are only a broad phase; the policy still uses 3D distance.
-      const auto collectBox = [&](ChunkId lo, ChunkId hi) {
-        for(int32_t x=lo.x; x<=hi.x; ++x)
-          for(int32_t z=lo.z; z<=hi.z; ++z) {
-            if(const auto* cell = npcCells.find(x,z))
-              for(auto* npc:cell->actors)
-                noteNpcPolicyChange(*npc);
-            }
-        };
-      const auto& prevPos = *npcPolicyPosition;
-      const auto loOld = ChunkId::fromPosition(prevPos.x-6000.f,prevPos.z-6000.f);
-      const auto hiOld = ChunkId::fromPosition(prevPos.x+6000.f,prevPos.z+6000.f);
-      const auto loNew = ChunkId::fromPosition(position.x-6000.f,position.z-6000.f);
-      const auto hiNew = ChunkId::fromPosition(position.x+6000.f,position.z+6000.f);
-      collectBox(loNew,hiNew);
-      if(loOld.x!=loNew.x || loOld.z!=loNew.z || hiOld.x!=hiNew.x || hiOld.z!=hiNew.z)
-        collectBox(loOld,hiOld);
-      }
+    for(size_t i=count; i<npcPolicyCenters.size(); ++i)
+      collect(npcPolicyCenters[i],nullptr);
     npcSpatialOrder.assign(npcPolicyChanges.begin(),npcPolicyChanges.end());
     }
+  npcPolicyCenters.resize(count);
   clearNpcPolicyChanges();
   npcPoliciesRebuild = false;
   npcPolicyHero = player;
-  npcPolicyPosition = position;
   npcPolicyFixture = fixture;
 
   for(auto* npc:npcSpatialOrder) {
-    const float dist = (npc->position()-position).quadLength();
-    if(server || dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
+    const float dist = npcPolicyDistance2(npc->position());
+    if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
       if(npcNearMembers.insert(*npc,[](Npc& n) -> uint32_t& { return n.npcNearMemberSlot; }))
         nearChanged = true;
       if(!npc->isPlayer())
@@ -747,8 +816,8 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
 #ifndef NDEBUG
   size_t near = 0;
   for(const auto& ptr:npcArr) {
-    const auto dist = (ptr->position()-position).quadLength();
-    if(server || dist<NpcNearPolicyRadius*NpcNearPolicyRadius || keepsNearPolicy(*ptr)) {
+    const auto dist = npcPolicyDistance2(ptr->position());
+    if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || keepsNearPolicy(*ptr)) {
       assert(near<npcNear.size() && npcNear[near++]==ptr.get());
       assert(ptr->isPlayer() || ptr->processPolicy()==NpcProcessPolicy::AiNormal);
       } else {

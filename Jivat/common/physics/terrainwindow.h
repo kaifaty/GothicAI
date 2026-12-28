@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 
 class TerrainQueries;
@@ -44,14 +45,18 @@ class TerrainWindow final {
                   const PhysicVbo* originalCloth);
     ~TerrainWindow();
     // Start the same read without replacing the active surface during a cast.
-    void prepare(const TerrainDemand& demand);
+    void prepare(std::span<const TerrainDemand> demands);
+    void prepare(const TerrainDemand& demand) { return prepare({&demand,1}); }
     void cancelPreparation();
-    State update(const TerrainDemand& demand);
+    State update(std::span<const TerrainDemand> demands);
+    State update(const TerrainDemand& demand) { return update({&demand,1}); }
     // Initial placement and explicit benchmark jumps, never a walking step.
     void prime(const TerrainDemand& demand);
-    bool tryPrime(const TerrainDemand& demand);
+    bool tryPrime(std::span<const TerrainDemand> demands);
+    bool tryPrime(const TerrainDemand& demand) { return tryPrime({&demand,1}); }
     // Loading defers the step. On failure the caller may retreat on published terrain.
-    State walk(const TerrainDemand& demand);
+    State walk(std::span<const TerrainDemand> demands);
+    State walk(const TerrainDemand& demand) { return walk({&demand,1}); }
     bool canAdvance(const TerrainDemand& demand) { return walk(demand)==State::Ready; }
     uint64_t installs() const; // Published on the game thread only.
     bool covers(ChunkId lo,ChunkId hi) const;
@@ -68,7 +73,7 @@ class TerrainWindow final {
     std::string error() const;
 
   private:
-    State update(const TerrainDemand& demand,bool walking);
+    State update(std::span<const TerrainDemand> demands,bool walking);
     struct Impl;
     std::unique_ptr<Impl> impl;
   };

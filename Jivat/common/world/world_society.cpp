@@ -5,6 +5,7 @@
 #include "world/objects/npc.h"
 #include "world/societyprojection.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -100,50 +101,56 @@ bool World::societyAnimationEnabled() const {
   return societyProjection && societyProjection->animationEnabled();
   }
 
+bool World::withinPlayerRange(const Tempest::Vec3& lo, const Tempest::Vec3& hi, float range) const {
+  const auto near = [&](const Npc& actor) {
+    const auto at = actor.position();
+    const Tempest::Vec3 closest(std::clamp(at.x,lo.x,hi.x),std::clamp(at.y,lo.y,hi.y),std::clamp(at.z,lo.z,hi.z));
+    return (closest-at).quadLength()<range*range;
+    };
+  if(npcPlayer && near(*npcPlayer))
+    return true;
+  for(const auto& entry:otherPlayers)
+    if(near(*entry.second))
+      return true;
+  return false;
+  }
+
 bool World::societyHoldsAnimation(const Npc& npc, uint64_t leadMs) const {
   if(npc.societyWalkOwned()) {
-    const auto* hero = player();
-    return npc.societyPoseSuspended && npc.canPauseDistantPose(leadMs) && hero!=nullptr &&
-           (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+    if(!npc.societyPoseSuspended || !npc.canPauseDistantPose(leadMs))
+      return false;
+    } else {
+    if(npc.societySleeping || !societyAnimationEnabled() || !societyProjection->holdsRoutineAfterTick(npc))
+      return false;
+    if(societyProjection->wideGroupEnabled() && npc.societyGestureNeedsPose(leadMs))
+      return false;
     }
-  if(npc.societySleeping || !societyAnimationEnabled() || !societyProjection->holdsRoutineAfterTick(npc))
-    return false;
-  if(societyProjection->wideGroupEnabled() && npc.societyGestureNeedsPose(leadMs))
-    return false;
-  // Bench and player movement can move the hero after the world tick admitted the routine.
-  const auto* hero = player();
-  return hero!=nullptr &&
-         (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+  // Players can move after the world tick admitted the routine.
+  const auto pos = npc.position();
+  return hasPlayers() && !withinPlayerRange(pos,pos,SocietyProjection::FarDistance);
   }
 
 std::string_view World::societyVisibilityBlocker(const Npc& npc) const {
-  const auto* hero = player();
-  AnimationLod::View camera;
-  if(hero==nullptr)
-    return "no_hero";
-  if(!((hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance))
-    return "hero_near";
-  if(persistentSocietyEnabled()) {
-    const auto* view = societyProjection->interestView();
-    return view!=nullptr ? societyVisibilityBlocker(npc,*view) : "no_camera";
-    }
+  if(persistentSocietyEnabled())
+    return societyVisibilityBlocker(npc,societyProjection->interestView());
   if(const auto* view = wobj().farIdleInterestView())
-    return societyVisibilityBlocker(npc,*view);
-  if(!wobj().makeAnimationLodView(camera))
-    return "no_camera";
-  return societyVisibilityBlocker(npc,camera);
+    return societyVisibilityBlocker(npc,view);
+  AnimationLod::View camera;
+  return societyVisibilityBlocker(npc,wobj().makeAnimationLodView(camera) ? &camera : nullptr);
   }
 
-std::string_view World::societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const {
-  const auto* hero = player();
-  if(hero==nullptr)
+std::string_view World::societyVisibilityBlocker(const Npc& npc, const AnimationLod::View* view) const {
+  if(!hasPlayers())
     return "no_hero";
-  if((hero->position()-npc.position()).quadLength()<SocietyProjection::FarDistance*SocietyProjection::FarDistance)
+  const auto pos = npc.position();
+  if(withinPlayerRange(pos,pos,SocietyProjection::FarDistance))
     return "hero_near";
-  if(view.visible(npc))
+  if(!view && player())
+    return "no_camera";
+  if(view && view->visible(npc))
     return "camera_visible";
   const bool furniture = persistentIdleEnabled() && (npc.societyFurnitureHold() || npc.isSettledSleep());
-  if(wobj().mustUpdateAnimation(npc,view,furniture))
+  if(view ? wobj().mustUpdateAnimation(npc,*view,furniture) : wobj().mustUpdateAnimation(npc,furniture))
     return "native_pose_needed";
   return {};
   }

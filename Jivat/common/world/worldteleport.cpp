@@ -22,10 +22,6 @@
 using namespace Tempest;
 
 namespace {
-TerrainDemand targetArea(const Vec3& p) {
-  return World::terrainDemand(p,NpcSimTiers::PhysicsRadius,0,0,0);
-  }
-
 bool validPosition(const Vec3& p) {
   return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
          std::abs(p.x)<1.e9f && std::abs(p.y)<1.e9f && std::abs(p.z)<1.e9f;
@@ -52,7 +48,7 @@ void World::prepareTeleport(const WayPoint& to,int32_t mana) {
   transfer.mana=std::max(0,mana);
   if(LoadProbe::enabled()) Log::i("[teleport] prepare id=",transfer.id," tick=",tickCount());
   if(wdynamic->movingTerrain())
-    wdynamic->terrainWindow().prepare(targetArea(transfer.destination));
+    wdynamic->terrainWindow().prepare(playerAreas(PlayerId::Local,transfer.destination));
   }
 
 void World::cancelTeleport() {
@@ -161,7 +157,7 @@ void World::tickTeleport() {
     if(!npcPlayer->isCasting())
       cancelTeleport();
     else if(wdynamic->movingTerrain())
-      wdynamic->terrainWindow().prepare(targetArea(transfer.destination));
+      wdynamic->terrainWindow().prepare(playerAreas(PlayerId::Local,transfer.destination));
     return;
     }
 
@@ -176,7 +172,7 @@ void World::tickTeleport() {
   const char* failure=gate==Gate::Failure ? "read failed" : nullptr;
   if(!failure && wdynamic->movingTerrain()) {
     const auto before=physicsFocus();
-    const auto state=wdynamic->terrainWindow().update(targetArea(dest));
+    const auto state=wdynamic->terrainWindow().update(playerAreas(PlayerId::Local,dest));
     if(state==TerrainWindow::State::Ready && before!=physicsFocus() && npcPhysicsStreaming())
       wobj().updateSimTiers();
     if(state==TerrainWindow::State::Loading)
@@ -249,7 +245,7 @@ void World::tickTeleport() {
   if(hero.position()!=dest && !hero.setPosition(dest))
     throw std::runtime_error("cannot place teleport traveller");
   hero.setDirection(returning ? transfer.sourceYaw : transfer.yaw);
-  lastCoveredPosition=dest;
+  lastCoveredPosition[npcPlayer]=dest;
   auto finished=std::move(transfer);
   transfer={};
   hero.durtyTranform=Npc::TR_Pos | Npc::TR_Rot | Npc::TR_Scale;
