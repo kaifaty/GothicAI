@@ -55,7 +55,7 @@ MACHO_LINE = re.compile(r"^(?:[0-9a-fA-F]+)?\s*\((?P<section>[^)]*)\)(?:\s+\(ali
                         r"(?:\(was a private external\)\s+)?(?:\[[a-z ]+\]\s+)*(?P<name>\S.*?)"
                         r"(?:\s+\((?:from|weak import)[^)]*\))?$")
 DAEDALUS_DISPATCH = re.compile(r"^_ZN8daedalus10DaedalusVm4execEv(?:[.$@].*)?$")
-OFFLINE_ARCHIVES = {"StoryGraph", "StoryGraphLift", "gothic-program-codec"}
+OFFLINE_ARCHIVES = {"StoryGraph", "StoryGraphLift", "gothic-program-codec", "gothic-story-import"}
 OFFLINE_SOURCE = re.compile(
     r"/(?:ai_bridge/storygraph/(?:bytecode|eval|exec|graphjson|lifter|model|program)"
     r"|common/import/programcodec|common/game/definitions/symbolcatalog)\.cpp$"

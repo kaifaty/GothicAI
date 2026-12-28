@@ -509,6 +509,7 @@ class DynamicWorld final {
     friend struct NpcBodyRayContract;
     friend struct WayHeightsContract;
     friend struct StaticCollisionProbe;
+    friend struct DynamicWorldElementalContract;
     friend class TerrainQueries;
     void enableStreaming();
     void updateSupport(BodyData& obj);

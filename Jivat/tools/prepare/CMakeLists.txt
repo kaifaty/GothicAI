@@ -1,0 +1,20 @@
+add_library(jivat-content-prepare OBJECT prepare.cpp worldcook.cpp)
+target_link_libraries(jivat-content-prepare PRIVATE gothic-base-runtime gothic-cluster-lod meshoptimizer)
+target_include_directories(jivat-content-prepare SYSTEM PRIVATE ../../lib/rapidjson/include ../../lib/miniz)
+if(NOT MSVC)
+  target_compile_options(jivat-content-prepare PRIVATE -Wall -Wconversion)
+endif()
+
+# World diagnostics also work in standalone builds. Packing and timing of
+# physics meshes require the graphics implementation from the engine build.
+if(TARGET Tempest)
+  target_sources(jivat-content-prepare PRIVATE
+    ../../common/graphics/mesh/submesh/packedmesh.cpp
+    ../../common/graphics/mesh/submesh/packedmeshcache.cpp
+    ../../common/graphics/mesh/texeldensity.cpp ../../common/game/compatibility/phoenix.cpp)
+  target_compile_definitions(jivat-content-prepare PRIVATE CONTENT_CONVERT_PACKED_MESH=1)
+  if(JIVAT_ENABLE_FRAME_PROFILE)
+    target_sources(jivat-content-prepare PRIVATE ../../common/frameprofile.cpp)
+    target_compile_definitions(jivat-content-prepare PRIVATE JIVAT_ENABLE_FRAME_PROFILE=1)
+  endif()
+endif()

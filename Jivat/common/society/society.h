@@ -678,6 +678,8 @@ struct Guest {
 
 // Transfer packet carried across a region border by exportTraveler / importTraveler / returnHome.
 struct Traveler {
+  std::vector<FoodUnit> foodDates, cargoDates;
+  int32_t foodLifetime = 0;
   uint32_t             residentId = NoNpc;
   uint32_t             guild      = 0;
   float                walkCmPerS = 113.1f;
@@ -1065,6 +1067,8 @@ struct MarketObservation {
   int64_t amount=0;
   const char* reason="";
   int64_t quota=0;
+  uint32_t partner=NoNpc;
+  Time storeTripSec=-1;
   };
 
 struct JobObservation {

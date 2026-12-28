@@ -483,7 +483,7 @@ struct ComponentStream::Impl {
     if(!slot.block) {
       slot.catalogue=catalogue;
       slot.block=catalogue->block(kind,row->cell);
-      slot.row=uint32_t(row-catalogue->entities().data());
+      slot.row=uint32_t(row-catalogue->identities().data());
       slot.generation=ticket;
       slot.queued=Clock::now();
       watch(target,slot,position(game,id));
@@ -606,7 +606,7 @@ struct ComponentStream::Impl {
       else if(slot.job!=flight) {
         const auto* obj=game.find(target.first);
         auto& job=*slot.job;
-        if(!obj || obj->prototype!=slot.catalogue->entities()[slot.row].key ||
+        if(!obj || obj->prototype!=slot.catalogue->identities()[slot.row].key ||
            job.cancelled || job.users.at(target)!=slot.generation) {
           ++m.discarded;
           drop(target,false);
@@ -924,7 +924,7 @@ bool ComponentStream::soundChanges(std::vector<SoundLocation>& changes) {
     chain=std::move(where.chain);
     for(auto key:chain) feed.soundParents[key].insert(id);
     const auto* row=impl->game.catalogueFor(obj->prototype)->find(obj->prototype);
-    changes.push_back({id,where.point,row->soundRadius,row->soundOrder});
+    changes.push_back({id,where.point,row->sound->radius,row->sound->order});
     }
   feed.movedSounds.clear();
   return reset;

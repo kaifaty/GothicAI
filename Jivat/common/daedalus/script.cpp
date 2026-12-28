@@ -6,7 +6,6 @@
 #include "script.h"
 
 #include "asset/program.h"
-#include <Tempest/Log>
 
 #include <algorithm>
 #include <cinttypes>
@@ -28,26 +27,22 @@ namespace daedalus {
 		log_level = level;
 	}
 
-	void log(LogLevel level, char const*, char const* format, ...) {
+	void log(LogLevel level, char const* component, char const* format, ...) {
 		if (!log_level || level > *log_level) return;
-		char message[4096];
+		char message[4096] = {};
 		va_list args;
 		va_start(args, format);
-		vsnprintf(message, sizeof message - 1, format, args);
+		std::vsnprintf(message, sizeof message, format, args);
 		va_end(args);
+		const char* severity = "unknown";
 		switch (level) {
-		case LogLevel::ERROR:
-		case LogLevel::WARNING:
-			Tempest::Log::e("[zenkit] ", message);
-			break;
-		case LogLevel::INFO:
-			Tempest::Log::i("[zenkit] ", message);
-			break;
-		case LogLevel::DEBUG:
-		case LogLevel::TRACE:
-			Tempest::Log::d("[zenkit] ", message);
-			break;
+		case LogLevel::ERROR: severity = "error"; break;
+		case LogLevel::WARNING: severity = "warning"; break;
+		case LogLevel::INFO: severity = "info"; break;
+		case LogLevel::DEBUG: severity = "debug"; break;
+		case LogLevel::TRACE: severity = "trace"; break;
 		}
+		std::fprintf(stderr, "[zenkit] %s %s: %s\n", component ? component : "Daedalus", severity, message);
 	}
 
 	DaedalusSymbolNotFound::DaedalusSymbolNotFound(std::string&& sym_name)

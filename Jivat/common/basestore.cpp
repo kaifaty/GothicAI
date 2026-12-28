@@ -606,6 +606,7 @@ void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& 
   Temporary staging(root/std::string(fingerprint));
   const auto file=staging.path/"models.gpa";
   cook(file);
+  verify(file);
   fs::rename(file,archive);
   }
 

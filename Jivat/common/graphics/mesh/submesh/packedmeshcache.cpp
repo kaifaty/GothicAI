@@ -117,13 +117,9 @@ class PackedMeshCache {
       }
   };
 
-std::shared_ptr<PackedMeshCache> PackedMesh::openCache(const fs::path& path) {
-  auto cache=std::make_shared<PackedMeshCache>();
-  if(fs::is_directory(path)) {
-    cache->directory=path;
-    return cache;
-    }
-  auto& in=cache->archive;
+namespace {
+std::vector<Entry> openArchive(PackedMeshCache& cache,const fs::path& path) {
+  auto& in=cache.archive;
   in.exceptions(std::ios::failbit|std::ios::badbit);
   in.open(path,std::ios::binary|std::ios::ate);
   const auto length=std::streamoff(in.tellg());
@@ -142,10 +138,20 @@ std::shared_ptr<PackedMeshCache> PackedMesh::openCache(const fs::path& path) {
   uint64_t offset=0;
   for(const auto& entry:entries) {
     check(entry.size>=sizeof(Header)+4 && entry.size<=maxRecord && entry.size<=end-offset);
-    check(cache->index.emplace(std::string(entry.source.data(),64),PackedMeshCache::Range{offset,entry.size}).second);
+    check(cache.index.emplace(std::string(entry.source.data(),64),PackedMeshCache::Range{offset,entry.size}).second);
     offset+=entry.size;
     }
   check(offset==end);
+  return entries;
+  }
+}
+
+std::shared_ptr<PackedMeshCache> PackedMesh::openCache(const fs::path& path) {
+  auto cache=std::make_shared<PackedMeshCache>();
+  if(fs::is_directory(path))
+    cache->directory=path;
+  else
+    openArchive(*cache,path);
   return cache;
   }
 
@@ -262,6 +268,25 @@ PackedMesh::TextureTail PackedMesh::readTextureTail(PackedMeshCache& cache,std::
   }
 
 #if CONTENT_CONVERT_PACKED_MESH
+void PackedMesh::verifyCache(const fs::path& path) {
+  PackedMeshCache cache;
+  const auto entries=openArchive(cache,path);
+  // Both GPM and DDT records start with a CRC, magic and source digest.
+  // Scan in file order without decoding meshes or loading textures.
+  cache.archive.seekg(0);
+  std::vector<uint8_t> bytes;
+  for(const auto& entry:entries) {
+    bytes.resize(entry.size);
+    cache.archive.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));
+    Reader r{bytes};
+    const auto crc=r.get<uint32_t>();
+    check(checksum(r.data)==crc);
+    const auto magic=r.get<uint32_t>();
+    check(magic==Header{}.magic || magic==tailMagic);
+    check(r.get<Digest>()==entry.source);
+    }
+  }
+
 namespace {
 struct Writer {
   std::vector<uint8_t> data;

@@ -2,6 +2,7 @@
 # EngineLayerGuard.cmake has already defined the shared LAYER_RULES reader/classifier.
 if(NOT EXISTS "${guard_rules}")
   message(WARNING "Engine platform library and link check skipped: no layer rules at ${guard_rules}")
+  target_link_libraries(gothic-base-runtime PUBLIC gothic-record-codecs)
   return()
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${guard_rules}")
@@ -31,10 +32,7 @@ foreach(layer rpg import)
     target_compile_options(gothic-${layer}-runtime PRIVATE -Wall -Wconversion)
   endif()
 endforeach()
-# The program codec and graph writer use OutputUnits. The converter also
-# reads quest closures, death trophies and trade inventories.
-target_link_libraries(gothic-program-codec PUBLIC gothic-rpg-runtime)
-target_link_libraries(StoryGraph PRIVATE gothic-rpg-runtime)
+target_link_libraries(gothic-rpg-runtime PUBLIC gothic-record-codecs)
 target_link_libraries(gothic-base-import PUBLIC gothic-rpg-runtime gothic-import-runtime)
 
 set(platform_sources)
@@ -87,7 +85,7 @@ target_link_libraries(Jivat engine-platform)
 
 # Archive member names come from the actual runtime source lists, never a second layer list.
 set(members)
-foreach(runtime gothic-base-runtime gothic-video-runtime gothic-rpg-runtime gothic-import-runtime)
+foreach(runtime gothic-content-codecs gothic-definition-codecs gothic-record-codecs gothic-base-runtime gothic-video-runtime gothic-rpg-runtime gothic-import-runtime)
   get_target_property(sources ${runtime} SOURCES)
   get_target_property(source_dir ${runtime} SOURCE_DIR)
   foreach(source IN LISTS sources)

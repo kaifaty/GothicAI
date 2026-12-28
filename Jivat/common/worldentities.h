@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <compare>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <variant>
@@ -156,19 +157,28 @@ struct Placement {
   };
 
 constexpr uint32_t NoParent = UINT32_MAX;
-struct Entity {
-  Key key;
-  uint32_t parent = NoParent; // local index, never persisted in a game slot
+struct PlacementDetail {
+  uint32_t owner=NoParent;
   std::string socket;
   Pose local;
   asset::Aabb bounds;
+  };
+
+struct SoundDefaults {
+  std::string name;
+  float radius=0;
+  uint32_t order=0;
+  bool enabled=false;
+  };
+
+// Identity and routing live as long as the catalogue. Poses and bounds do not.
+struct Entity {
+  Key key;
+  uint32_t parent = NoParent; // local index, never persisted in a game slot
   ChunkId cell;
   uint32_t mask = 0;
-  // Simulation defaults are needed even when presentation blocks are offline.
-  bool lightEnabled=false, soundEnabled=false;
-  std::string soundName;
-  float soundRadius=0;
-  uint32_t soundOrder=0;
+  bool lightEnabled=false;
+  std::shared_ptr<const SoundDefaults> sound;
   bool has(Kind kind) const { return size_t(kind)<std::variant_size_v<Component> && (mask & (1u<<unsigned(kind)))!=0; }
   };
 
@@ -187,11 +197,19 @@ struct Entry {
 
 class Catalogue final {
   public:
+    struct Page {
+      ChunkId cell;
+      uint64_t offset=0;
+      uint32_t size=0, checksum=0, first=0, count=0;
+      };
     // The destination is a new directory. No existing catalogue is replaced.
     static void write(const std::filesystem::path& destination, const WorldChunkManifest& world,
                       std::vector<Placement> placements);
     static Catalogue open(const std::filesystem::path& directory, const WorldChunkManifest& world);
-    std::span<const Entity> entities() const { return rows; }
+    std::span<const Entity> identities() const { return rows; }
+    std::span<const Page> pages() const { return locations; }
+    // The returned vector owns a snapshot. No pointers into a replaceable cache.
+    std::vector<PlacementDetail> details(ChunkId cell) const;
     std::span<const Block> blocks() const { return directory; }
     const Entity* find(const Key& key) const;
     const Block* block(Kind kind, ChunkId cell) const;
@@ -201,6 +219,9 @@ class Catalogue final {
   private:
     std::filesystem::path root;
     std::vector<Entity> rows;
+    std::vector<Page> locations;
+    std::vector<uint32_t> pageOwners;
+    std::vector<uint8_t> inlinePages; // only for pre-paging v2 bases
     std::vector<Block> directory;
   };
 

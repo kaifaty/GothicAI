@@ -1517,6 +1517,7 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
     auto& stock = s.social.foodStock[npc];
     if(stock==0 && !takeHomeRation(sim,npc))
       return unavailable();
+    takeFood(sim,FoodStore::Personal,npc);
     --stock;
     if(!sim.flows.empty())
       ++sim.flows[npc].foodEaten;

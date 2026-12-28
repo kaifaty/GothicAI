@@ -16,8 +16,10 @@
 #include "world/objects/sound.h"
 #include "world/triggers/abstracttrigger.h"
 #include "world/world.h"
+#include "world/componentstream.h"
 #include "world/worldsound.h"
 #include "world/worldsound_internal.h"
+#include "world/worldsoundcomponents.h"
 #include "worldentities.h"
 #include "worldchunks.h"
 
@@ -28,6 +30,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -40,6 +43,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -48,10 +52,13 @@
 #else
 #include <unistd.h>
 #endif
+#include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -222,6 +229,31 @@ struct WorldSoundContract final {
   static GameSession& game(WorldSound& ws) noexcept { return ws.game; }
   static World& owner(WorldSound& ws) noexcept { return ws.owner; }
   static std::mutex& syncMutex(WorldSound& ws) noexcept { return ws.sync; }
+
+  using CompOrderedEntry   = WorldSound::Components::OrderedEntry;
+  using CompTicketSnapshot = WorldSound::Components::TicketSnapshot;
+
+  static std::unique_ptr<WorldSound::Components> makeHeadlessComponents(WorldEntities::Simulation& sim) {
+    return std::unique_ptr<WorldSound::Components>(new WorldSound::Components(sim, nullptr, nullptr));
+    }
+  static void requestComponentsAt(WorldSound::Components& comp, WorldEntities::ComponentStream& stream,
+                                  const Tempest::Vec3& listener, bool enabled) {
+    comp.requestAt(stream, listener, enabled);
+    }
+  static void applyComponentChanges(WorldSound::Components& comp,
+                                    std::span<const WorldEntities::ComponentStream::SoundLocation> batch,
+                                    bool reset, WorldEntities::ComponentStream* stream = nullptr) {
+    comp.applyLocationChanges(batch, reset, stream);
+    }
+  static void snapshotComponentOrder(const WorldSound::Components& comp, std::vector<CompOrderedEntry>& out) {
+    comp.snapshotOrder(out);
+    }
+  static void snapshotComponentTickets(const WorldSound::Components& comp, std::vector<CompTicketSnapshot>& out) {
+    comp.snapshotTickets(out);
+    }
+  static void setComponentLiveVoice(WorldSound::Components& comp, WorldEntities::EntityId id, bool active) {
+    comp.setLiveVoiceForTest(id, active);
+    }
 
   static PEffect makeFinishedSimEffect(World& world, uint64_t durationMs = 100) {
     auto ex = std::make_shared<Effect>();
@@ -2193,6 +2225,596 @@ void testRestingSoundCastsNoRay(Gothic& gothic) {
   CHECK(rays() == 0);
   }
 
+// ============================================================================
+// 7. #2952 WorldSound::Components flat spatial hash, 0-alloc & paired bench
+// ============================================================================
+struct BaselineSoundComponents final {
+  using Stream   = WorldEntities::ComponentStream;
+  using Id       = WorldEntities::EntityId;
+  using Location = Stream::SoundLocation;
+  using Cell     = std::pair<int32_t, int32_t>;
+  struct Request {
+    Stream::Ticket ticket  = 0;
+    bool           audible = false;
+    };
+
+  static constexpr float Warmup   = 2000.f;
+  static constexpr float Playback = 800.f;
+
+  static Tempest::Vec3 point(const Location& src) {
+    return {src.position.x, src.position.y, src.position.z};
+    }
+
+  static int64_t scale(const Location& source) {
+    int64_t width = ChunkId::Size;
+    while(double(width) < source.radius + Warmup && width < (int64_t(1) << 46))
+      width *= 2;
+    return width;
+    }
+
+  static Cell cell(const Tempest::Vec3& pos, int64_t width) {
+    if(!std::isfinite(pos.x) || !std::isfinite(pos.z))
+      return {0, 0};
+    return {int32_t(std::floor(pos.x / double(width))), int32_t(std::floor(pos.z / double(width)))};
+    }
+
+  WorldEntities::Simulation&                         game;
+  std::map<Id, Location>                             locations;
+  std::map<int64_t, std::map<Cell, std::set<Id>>>    grid;
+  std::vector<Location>                              changes;
+  std::map<Id, Request>                              tickets;
+  std::map<Id, bool>                                 inRange;
+  std::vector<Id>                                    order;
+  std::set<Id>                                       liveVoices;
+
+  explicit BaselineSoundComponents(WorldEntities::Simulation& sim) : game(sim) {}
+
+  Stream::Owner owner() {
+    return {
+      [](const Stream::Resource&, const WorldEntities::Instance&) {},
+      [this](const Stream::Resource& r, WorldEntities::Simulation*) { liveVoices.erase(r.entity); }
+      };
+    }
+
+  void updateIndex(Stream& stream) {
+    if(stream.soundChanges(changes)) {
+      grid.clear();
+      locations.clear();
+      tickets.clear();
+      }
+    for(const auto& src : changes) {
+      if(auto it = tickets.find(src.id); it != tickets.end() && stream.status(it->second.ticket) == Stream::Status::Missing)
+        tickets.erase(it);
+      if(auto it = locations.find(src.id); it != locations.end()) {
+        const auto width = scale(it->second);
+        auto&      cells = grid.at(width);
+        auto       b     = cells.find(cell(point(it->second), width));
+        b->second.erase(src.id);
+        if(b->second.empty())
+          cells.erase(b);
+        if(cells.empty())
+          grid.erase(width);
+        locations.erase(it);
+        }
+      if(src.radius < 0)
+        continue;
+      locations.emplace(src.id, src);
+      const auto width = scale(src);
+      grid[width][cell(point(src), width)].insert(src.id);
+      }
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  void request(Stream& stream, const Tempest::Vec3& listener, bool enabled) {
+    updateIndex(stream);
+    inRange.clear();
+    if(enabled && std::isfinite(listener.x) && std::isfinite(listener.y) && std::isfinite(listener.z)) {
+      for(const auto& [width, cells] : grid) {
+        const auto [x, z] = cell(listener, width);
+        for(int dx = -1; dx <= 1; ++dx) {
+          for(int dz = -1; dz <= 1; ++dz) {
+            auto it = cells.find({x + dx, z + dz});
+            if(it == cells.end())
+              continue;
+            for(auto id : it->second) {
+              const auto* inst = game.find(id);
+              if(inst == nullptr || (!inst->sound.value() && !liveVoices.contains(id)))
+                continue;
+              const auto& loc     = locations.at(id);
+              const auto  dist    = (point(loc) - listener).quadLength();
+              const auto  warm    = loc.radius + Warmup;
+              const auto  audible = loc.radius + Playback;
+              if(dist < warm * warm)
+                inRange[id] = dist < audible * audible;
+              }
+            }
+          }
+        }
+      }
+    std::erase_if(tickets, [&](const auto& entry) {
+      if(inRange.contains(entry.first))
+        return false;
+      stream.cancel(entry.second.ticket);
+      return true;
+      });
+    order.clear();
+    for(const auto& [id, audible] : inRange)
+      order.push_back(id);
+    std::stable_sort(order.begin(), order.end(), [&](Id a, Id b) {
+      if(inRange.at(a) != inRange.at(b))
+        return inRange.at(a);
+      return locations.at(a).order < locations.at(b).order;
+      });
+    for(auto id : order) {
+      auto existing = tickets.find(id);
+      if(existing != tickets.end() && existing->second.audible == inRange.at(id))
+        continue;
+      const auto ticket = stream.request(id, WorldEntities::Kind::Sound,
+                                         {Stream::Reason::Listener, 0, inRange.at(id) ? 1 : 0});
+      if(ticket)
+        tickets[id] = {ticket, inRange.at(id)};
+      }
+    }
+  };
+
+void writeSyntheticSoundScene(const fs::path& dir, const std::string& worldName,
+                              std::vector<WorldEntities::Placement> rows) {
+  auto mesh = buildMeadowMesh();
+  mesh.name = worldName + ".ZEN";
+  const auto manifest = writeWorldChunks(mesh, {worldName, 1, 7}, dir);
+  WorldEntities::Catalogue::write(dir / "entities", manifest, std::move(rows));
+  }
+
+WorldEntities::Placement makeSoundPlacement(const std::string& worldName, const std::string& idName,
+                                            float x, float y, float z, float radius,
+                                            uint32_t orderVal, bool enabled) {
+  WorldEntities::Placement row;
+  row.key            = WorldEntities::Key::placed(worldName, "fixture", idName);
+  row.world.position = {x, y, z};
+  row.bounds         = {{x - 10.f, y - 10.f, z - 10.f}, {x + 10.f, y + 10.f, z + 10.f}};
+  row.soundOrder     = orderVal;
+  WorldEntities::Sound snd;
+  snd.name    = "SND_" + idName;
+  snd.clip    = "TEST_LOOP_100MS.WAV";
+  snd.radius  = radius;
+  snd.enabled = enabled;
+  snd.mode    = 1;
+  row.components.emplace_back(std::move(snd));
+  return row;
+  }
+
+void testWorldSoundComponentsContractAndBench(const fs::path& tmpRoot) {
+  using namespace WorldEntities;
+  using Stream = ComponentStream;
+  using Clock  = std::chrono::steady_clock;
+
+  const fs::path compRoot = tmpRoot / "sound_components_2952";
+  std::error_code ec;
+  fs::remove_all(compRoot, ec);
+  fs::create_directories(compRoot, ec);
+
+  const Stream::Limits limits{16384, 64 * 1024 * 1024, 1024 * 1024};
+  const Stream::Frame  frame{1024 * 1024, 1024 * 1024, Stream::Clock::time_point::max()};
+
+  // --------------------------------------------------------------------------
+  // 7A. Exact parity against pre-optimization RB-tree BaselineSoundComponents:
+  //     scale bands, cell seams, warmup/audible thresholds, equal-order ties,
+  //     live-voice retention, disabled master switch, moves (same/cross cell),
+  //     Status::Missing ticket invalidation, remove, create, NaN/Inf listener,
+  //     and full world switch reset.
+  // --------------------------------------------------------------------------
+  {
+    const fs::path dirA = compRoot / "parity_A";
+    const fs::path dirB = compRoot / "parity_B";
+
+    std::vector<Placement> rowsA;
+    // Exact cell boundaries & multi-band radii (0, 4000 -> band 0; 5000 -> band 1; 12000 -> band 2; 30000 -> band 3; 80000 -> band 4)
+    const float bandRadii[] = {0.f, 500.f, 4000.f, 5000.f, 12000.f, 30000.f, 80000.f};
+    for(size_t i = 0; i < 14; ++i) {
+      const float r = bandRadii[i % 7];
+      // Deliberate equal-order ties on pairs (order = uint32_t(i / 2))
+      rowsA.push_back(makeSoundPlacement("SOUND_A", "band_" + std::to_string(i),
+                                         (i % 2 == 0) ? 6400.f : -6400.f, 0.f,
+                                         float(int(i) - 7) * 600.f, r, uint32_t(i / 2), true));
+      }
+    // Exact warmup / playback boundary probes around origin (radius = 1000 -> audible < 1800, warm < 3000).
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "aud_in",   1799.f, 0.f, 0.f, 1000.f, 50u, true));
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "aud_out",  1801.f, 0.f, 0.f, 1000.f, 50u, true));
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "warm_in",  2999.f, 0.f, 0.f, 1000.f, 50u, true));
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "warm_out", 3001.f, 0.f, 0.f, 1000.f, 50u, true));
+    // Disabled sound for active-voice retention test.
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "disabled_voice", 200.f, 0.f, 0.f, 1000.f, 10u, false));
+    // Movable & removable targets.
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "mover_target",   100.f, 0.f, 100.f, 1200.f, 5u, true));
+    rowsA.push_back(makeSoundPlacement("SOUND_A", "remove_target", -100.f, 0.f, 100.f, 1200.f, 5u, true));
+    // Dense cluster of 240 sources with tied soundOrder values across multiple cells.
+    uint32_t seed = 0x2952A1B2u;
+    auto nextRand = [&]() -> float {
+      seed = seed * 1664525u + 1013904223u;
+      return float(seed & 0xFFFFu) / 65535.f;
+      };
+    for(size_t i = 0; i < 240; ++i) {
+      const float x = -18000.f + nextRand() * 36000.f;
+      const float z = -18000.f + nextRand() * 36000.f;
+      const float r = bandRadii[i % 5];
+      rowsA.push_back(makeSoundPlacement("SOUND_A", "dense_" + std::to_string(i),
+                                         x, 0.f, z, r, uint32_t(i % 16), (i % 7) != 0));
+      }
+    writeSyntheticSoundScene(dirA, "SOUND_A", std::move(rowsA));
+
+    std::vector<Placement> rowsB;
+    for(size_t i = 0; i < 12; ++i) {
+      rowsB.push_back(makeSoundPlacement("SOUND_B", "b_" + std::to_string(i),
+                                         float(i) * 400.f, 0.f, 0.f, 1500.f, uint32_t(i % 3), true));
+      }
+    writeSyntheticSoundScene(dirB, "SOUND_B", std::move(rowsB));
+
+    const std::array<Scene, 2> scenes = {
+      Scene{dirA, {}, {}},
+      Scene{dirB, {}, {}},
+      };
+
+    auto gameOpt  = Simulation::newGame("sound_parity", scenes, "SOUND_A");
+    auto gameBase = Simulation::newGame("sound_parity", scenes, "SOUND_A");
+
+    auto compOpt = WorldSoundContract::makeHeadlessComponents(gameOpt);
+    BaselineSoundComponents compBase(gameBase);
+
+    Stream streamOpt(gameOpt, limits, compOpt->owner());
+    Stream streamBase(gameBase, limits, compBase.owner());
+
+    std::vector<WorldSoundContract::CompOrderedEntry>   actualOrder;
+    std::vector<WorldSoundContract::CompTicketSnapshot> actualTickets;
+
+    auto verifyStep = [&](const Tempest::Vec3& listener, bool enabled) {
+      WorldSoundContract::requestComponentsAt(*compOpt, streamOpt, listener, enabled);
+      compBase.request(streamBase, listener, enabled);
+
+      WorldSoundContract::snapshotComponentOrder(*compOpt, actualOrder);
+      WorldSoundContract::snapshotComponentTickets(*compOpt, actualTickets);
+
+      CHECK(actualOrder.size() == compBase.order.size());
+      for(size_t i = 0; i < std::min(actualOrder.size(), compBase.order.size()); ++i) {
+        const EntityId bid = compBase.order[i];
+        CHECK(actualOrder[i].id == bid);
+        CHECK(actualOrder[i].audible == compBase.inRange.at(bid));
+        CHECK(actualOrder[i].order == compBase.locations.at(bid).order);
+        }
+
+      CHECK(actualTickets.size() == compBase.tickets.size());
+      size_t ti = 0;
+      for(const auto& [bid, breq] : compBase.tickets) {
+        if(ti >= actualTickets.size())
+          break;
+        CHECK(actualTickets[ti].id == bid);
+        CHECK(actualTickets[ti].audible == breq.audible);
+        CHECK(actualTickets[ti].ticket != 0);
+        ++ti;
+        }
+
+      const auto st = compOpt->stats();
+      CHECK(st.sources == compBase.locations.size());
+      CHECK(st.requested == compBase.tickets.size());
+      };
+
+    // 1. Multi-point listener sweep covering entry, priority upgrade/downgrade, exit, cell seams.
+    const Tempest::Vec3 path[] = {
+      {0.f, 0.f, 0.f},
+      {1200.f, 0.f, 0.f},
+      {6400.f, 0.f, 0.f},
+      {-6400.f, 0.f, 1200.f},
+      {12800.f, 0.f, -6400.f},
+      {0.f, 0.f, 0.f},
+      };
+    for(const auto& p : path)
+      verifyStep(p, true);
+
+    // Confirm warmup/audible boundaries around origin.
+    const EntityId audInId   = gameOpt.placed(Key::placed("SOUND_A", "fixture", "aud_in"));
+    const EntityId audOutId  = gameOpt.placed(Key::placed("SOUND_A", "fixture", "aud_out"));
+    const EntityId warmInId  = gameOpt.placed(Key::placed("SOUND_A", "fixture", "warm_in"));
+    const EntityId warmOutId = gameOpt.placed(Key::placed("SOUND_A", "fixture", "warm_out"));
+    auto findInActual = [&](EntityId id) -> const WorldSoundContract::CompOrderedEntry* {
+      for(const auto& e : actualOrder)
+        if(e.id == id)
+          return &e;
+      return nullptr;
+      };
+    CHECK(findInActual(audInId) != nullptr && findInActual(audInId)->audible);
+    CHECK(findInActual(audOutId) != nullptr && !findInActual(audOutId)->audible);
+    CHECK(findInActual(warmInId) != nullptr && !findInActual(warmInId)->audible);
+    CHECK(findInActual(warmOutId) == nullptr);
+
+    // 2. Disabled sound with live voice MUST stay in range; clearing voice removes it.
+    const EntityId disId = gameOpt.placed(Key::placed("SOUND_A", "fixture", "disabled_voice"));
+    CHECK(findInActual(disId) == nullptr);
+    WorldSoundContract::setComponentLiveVoice(*compOpt, disId, true);
+    compBase.liveVoices.insert(disId);
+    verifyStep({0.f, 0.f, 0.f}, true);
+    CHECK(findInActual(disId) != nullptr && findInActual(disId)->audible);
+    WorldSoundContract::setComponentLiveVoice(*compOpt, disId, false);
+    compBase.liveVoices.erase(disId);
+    verifyStep({0.f, 0.f, 0.f}, true);
+    CHECK(findInActual(disId) == nullptr);
+
+    // 3. Pump both streams until reads settle to exercise owner().publish + owner().release,
+    //    then test same-cell move, cross-cell move (Status::Missing), remove, and create.
+    {
+      const auto deadline = Clock::now() + std::chrono::seconds(5);
+      do {
+        streamOpt.pump(frame);
+        streamBase.pump(frame);
+        if(!streamOpt.stats().reading && !streamBase.stats().reading &&
+           streamOpt.stats().pending == 0 && streamBase.stats().pending == 0)
+          break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while(Clock::now() < deadline);
+      CHECK(!streamOpt.stats().reading && streamOpt.stats().pending == 0);
+    }
+    const EntityId moveId = gameOpt.placed(Key::placed("SOUND_A", "fixture", "mover_target"));
+    const EntityId remId  = gameOpt.placed(Key::placed("SOUND_A", "fixture", "remove_target"));
+    // Same-cell move (within cell (0,0)).
+    const WorldEntities::Attachment moveSame{{}, {}, WorldEntities::Pose{{300.f, 0.f, 200.f}, asset::Mat3::identity()}};
+    gameOpt.move(moveId, moveSame);
+    gameBase.move(moveId, moveSame);
+    verifyStep({0.f, 0.f, 0.f}, true);
+    // Cross-cell move (cell (0,0) -> cell (1,0), triggers Status::Missing ticket invalidation & re-request).
+    const WorldEntities::Attachment moveCross{{}, {}, WorldEntities::Pose{{6500.f, 0.f, 0.f}, asset::Mat3::identity()}};
+    gameOpt.move(moveId, moveCross);
+    gameBase.move(moveId, moveCross);
+    verifyStep({6400.f, 0.f, 0.f}, true);
+    CHECK(findInActual(moveId) != nullptr && findInActual(moveId)->audible);
+    // Remove sound (negative radius sentinel).
+    gameOpt.remove(remId);
+    gameBase.remove(remId);
+    verifyStep({0.f, 0.f, 0.f}, true);
+    CHECK(findInActual(remId) == nullptr);
+    // Clone sound (shares soundOrder with prototype, exercises ascending EntityId tie-break).
+    const auto protoKey = Key::placed("SOUND_A", "fixture", "aud_in");
+    const WorldEntities::Attachment cloneAt{{}, {}, WorldEntities::Pose{{500.f, 0.f, 0.f}, asset::Mat3::identity()}};
+    gameOpt.create(protoKey, cloneAt);
+    gameBase.create(protoKey, cloneAt);
+    verifyStep({0.f, 0.f, 0.f}, true);
+
+    // 4. Master disabled switch & non-finite listener (NaN / Inf) cleanly cancel tickets.
+    verifyStep({0.f, 0.f, 0.f}, false);
+    CHECK(actualOrder.empty() && actualTickets.empty());
+    verifyStep({0.f, 0.f, 0.f}, true);
+    CHECK(!actualOrder.empty());
+    verifyStep({std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f}, true);
+    CHECK(actualOrder.empty() && actualTickets.empty());
+    verifyStep({std::numeric_limits<float>::infinity(), 0.f, 0.f}, true);
+    CHECK(actualOrder.empty() && actualTickets.empty());
+
+    // 5. Full world switch reset (SOUND_A -> SOUND_B -> SOUND_A).
+    gameOpt.enter("SOUND_B");
+    gameBase.enter("SOUND_B");
+    verifyStep({1000.f, 0.f, 0.f}, true);
+    CHECK(compOpt->stats().sources == 12u);
+    gameOpt.enter("SOUND_A");
+    gameBase.enter("SOUND_A");
+    verifyStep({0.f, 0.f, 0.f}, true);
+    CHECK(compOpt->error(audInId).empty());
+    std::puts("PASS: WorldSound::Components parity oracle (bands, seams, ties, voice, move/remove, reset)");
+  }
+
+  // --------------------------------------------------------------------------
+  // 7B. ScopedAllocCounter 0-allocation contract on steady-state request() and
+  //     updateIndex() (applyLocationChanges) across 4,000 sound sources.
+  // --------------------------------------------------------------------------
+  {
+    constexpr size_t kN = 4000;
+    const fs::path   dir4k = compRoot / "alloc_4k";
+    std::vector<Placement> rows;
+    rows.reserve(kN);
+    const float radii[4] = {1000.f, 4000.f, 9000.f, 20000.f};
+    uint32_t seed = 0x29524000u;
+    auto nextF = [&]() -> float {
+      seed = seed * 1664525u + 1013904223u;
+      return float(seed & 0xFFFFu) / 65535.f;
+      };
+    for(size_t i = 0; i < kN; ++i) {
+      const float x = -40000.f + nextF() * 80000.f;
+      const float z = -40000.f + nextF() * 80000.f;
+      const float r = (i < 80) ? radii[i % 4] : radii[(i % 10 == 0) ? (1 + (i % 3)) : 0];
+      const float px = (i < 80) ? (-1500.f + nextF() * 3000.f) : x;
+      const float pz = (i < 80) ? (-1500.f + nextF() * 3000.f) : z;
+      rows.push_back(makeSoundPlacement("SOUND_4K", "s_" + std::to_string(i),
+                                        px, 0.f, pz, r, uint32_t(i % 32), true));
+      }
+    writeSyntheticSoundScene(dir4k, "SOUND_4K", std::move(rows));
+    const std::array<Scene, 1> scenes = {Scene{dir4k, {}, {}}};
+
+    auto game = Simulation::newGame("sound_alloc4k", scenes, "SOUND_4K");
+    auto comp = WorldSoundContract::makeHeadlessComponents(game);
+    Stream stream(game, limits, comp->owner());
+
+    // Warm up index, order capacity, and active tickets at origin.
+    WorldSoundContract::requestComponentsAt(*comp, stream, {0.f, 0.f, 0.f}, true);
+    WorldSoundContract::requestComponentsAt(*comp, stream, {0.f, 0.f, 0.f}, true);
+    CHECK(comp->stats().sources == kN);
+    CHECK(comp->stats().requested >= 80u);
+
+    // Steady-state request() frames -> strictly 0 heap allocations.
+    uint64_t reqAllocCnt = 0, reqAllocBytes = 0;
+    {
+      ScopedAllocCounter ac(reqAllocCnt, reqAllocBytes);
+      for(int f = 0; f < 20; ++f)
+        WorldSoundContract::requestComponentsAt(*comp, stream, {0.f, 0.f, 0.f}, true);
+    }
+    CHECK(reqAllocCnt == 0 && reqAllocBytes == 0);
+
+    // Steady-state updateIndex() (applyLocationChanges) with same-cell moves, cross-cell moves,
+    // cross-band updates, and remove+re-add cycles -> strictly 0 heap allocations after bucket warmup.
+    std::vector<Stream::SoundLocation> batchA;
+    std::vector<Stream::SoundLocation> batchB;
+    batchA.reserve(200);
+    batchB.reserve(200);
+    for(size_t i = 0; i < 100; ++i) {
+      const EntityId id = game.placed(Key::placed("SOUND_4K", "fixture", "s_" + std::to_string(100 + i)));
+      const float    bx = -30000.f + float(i) * 200.f;
+      // Same-cell jitter vs cross-cell move vs cross-band radius change.
+      const float xA = (i < 50) ? (bx + 10.f) : (bx + 7000.f);
+      const float xB = bx;
+      const float rA = (i >= 80) ? 12000.f : 1000.f;
+      const float rB = 1000.f;
+      batchA.push_back({id, {xA, 0.f, 20000.f}, rA, uint32_t(i)});
+      batchB.push_back({id, {xB, 0.f, 20000.f}, rB, uint32_t(i)});
+      }
+    // Remove + re-add 20 sources in batchA/batchB.
+    for(size_t i = 0; i < 20; ++i) {
+      const EntityId id = game.placed(Key::placed("SOUND_4K", "fixture", "s_" + std::to_string(250 + i)));
+      batchA.push_back({id, {0.f, 0.f, 0.f}, -1.f, uint32_t(i)});
+      batchB.push_back({id, {-25000.f + float(i) * 300.f, 0.f, -25000.f}, 1000.f, uint32_t(i)});
+      }
+    // Warm up bucket pool & freeBuckets across two full alternating cycles.
+    for(int w = 0; w < 2; ++w) {
+      WorldSoundContract::applyComponentChanges(*comp, batchA, false);
+      WorldSoundContract::applyComponentChanges(*comp, batchB, false);
+      }
+
+    uint64_t updAllocCnt = 0, updAllocBytes = 0;
+    {
+      ScopedAllocCounter ac(updAllocCnt, updAllocBytes);
+      for(int r = 0; r < 10; ++r) {
+        WorldSoundContract::applyComponentChanges(*comp, batchA, false);
+        WorldSoundContract::applyComponentChanges(*comp, batchB, false);
+        }
+    }
+    CHECK(updAllocCnt == 0 && updAllocBytes == 0);
+    std::printf("PASS: WorldSound::Components 0-alloc steady-state (request_allocs=%llu, updateIndex_allocs=%llu)\n",
+                (unsigned long long)reqAllocCnt, (unsigned long long)updAllocCnt);
+  }
+
+  // --------------------------------------------------------------------------
+  // 7C. Paired A/B/B/A Release microbenchmark (1,000 / 4,000 / 8,000 sources,
+  //     32 moving-listener frames across 4 scale bands).
+  // --------------------------------------------------------------------------
+  const size_t benchSizes[]  = {1000u, 4000u, 8000u};
+  const int    benchRounds[] = {9, 7, 5};
+  volatile size_t benchSink  = 0;
+
+  for(size_t sIdx = 0; sIdx < 3; ++sIdx) {
+    const size_t n      = benchSizes[sIdx];
+    const int    rounds = benchRounds[sIdx];
+    const fs::path bDir = compRoot / ("bench_" + std::to_string(n));
+    const std::string wName = "SND_BENCH_" + std::to_string(n);
+
+    std::vector<Placement> rows;
+    rows.reserve(n);
+    const float radii[4] = {1200.f, 4000.f, 9000.f, 22000.f};
+    uint32_t seed = uint32_t(0x29520000u + n);
+    auto nextF = [&]() -> float {
+      seed = seed * 1664525u + 1013904223u;
+      return float(seed & 0xFFFFu) / 65535.f;
+      };
+    for(size_t i = 0; i < n; ++i) {
+      const float x = (i == 0) ? 4000.f : (-32000.f + nextF() * 64000.f);
+      const float z = (i == 0) ? 0.f    : (-32000.f + nextF() * 64000.f);
+      const float r = (i == 0) ? radii[0] : radii[(i % 16 == 0) ? 3 : ((i % 8 == 0) ? 2 : ((i % 4 == 0) ? 1 : 0))];
+      rows.push_back(makeSoundPlacement(wName, "s_" + std::to_string(i), x, 0.f, z, r, uint32_t(i % 64), true));
+      }
+    writeSyntheticSoundScene(bDir, wName, std::move(rows));
+    const std::array<Scene, 1> scenes = {Scene{bDir, {}, {}}};
+
+    // Moving listener trajectory: 32 smooth steps along an 80m x 80m loop (exercises cell crossings + ticket churn).
+    std::vector<Tempest::Vec3> listenerPath;
+    listenerPath.reserve(32);
+    for(size_t f = 0; f < 32; ++f) {
+      const double ang = (2.0 * 3.14159265358979323846 * double(f)) / 32.0;
+      listenerPath.push_back({float(std::cos(ang) * 4000.0), 0.f, float(std::sin(ang) * 4000.0)});
+      }
+
+    auto gameBase = Simulation::newGame("sound_bench", scenes, wName);
+    auto gameOpt  = Simulation::newGame("sound_bench", scenes, wName);
+    BaselineSoundComponents compBase(gameBase);
+    auto compOpt = WorldSoundContract::makeHeadlessComponents(gameOpt);
+    Stream streamBase(gameBase, limits, compBase.owner());
+    Stream streamOpt(gameOpt, limits, compOpt->owner());
+
+    // Warm up both implementations across one full trajectory loop, then settle at listenerPath[0].
+    for(const auto& p : listenerPath) {
+      compBase.request(streamBase, p, true);
+      WorldSoundContract::requestComponentsAt(*compOpt, streamOpt, p, true);
+      }
+    compBase.request(streamBase, listenerPath[0], true);
+    WorldSoundContract::requestComponentsAt(*compOpt, streamOpt, listenerPath[0], true);
+
+    // Measure steady-state single-frame allocations at listenerPath[0] for baseline vs optimized.
+    uint64_t bAllocCnt = 0, bAllocBytes = 0, aAllocCnt = 0, aAllocBytes = 0;
+    {
+      ScopedAllocCounter ac(bAllocCnt, bAllocBytes);
+      compBase.request(streamBase, listenerPath[0], true);
+    }
+    {
+      ScopedAllocCounter ac(aAllocCnt, aAllocBytes);
+      WorldSoundContract::requestComponentsAt(*compOpt, streamOpt, listenerPath[0], true);
+    }
+    CHECK(aAllocCnt == 0 && aAllocBytes == 0);
+    CHECK(bAllocCnt > 0);
+
+    // Paired A/B/B/A rounds across the 32-frame moving listener path.
+    std::vector<double> beforeUs;
+    std::vector<double> afterUs;
+    beforeUs.reserve(size_t(rounds));
+    afterUs.reserve(size_t(rounds));
+
+    auto runBefore = [&]() -> double {
+      size_t     acc = 0;
+      const auto t0  = Clock::now();
+      std::atomic_signal_fence(std::memory_order_acq_rel);
+      for(const auto& p : listenerPath) {
+        compBase.request(streamBase, p, true);
+        acc += compBase.order.size();
+        }
+      std::atomic_signal_fence(std::memory_order_acq_rel);
+      const auto t1 = Clock::now();
+      benchSink     = acc;
+      return std::chrono::duration<double, std::micro>(t1 - t0).count();
+      };
+    auto runAfter = [&]() -> double {
+      size_t     acc = 0;
+      const auto t0  = Clock::now();
+      std::atomic_signal_fence(std::memory_order_acq_rel);
+      for(const auto& p : listenerPath) {
+        WorldSoundContract::requestComponentsAt(*compOpt, streamOpt, p, true);
+        acc += compOpt->stats().requested;
+        }
+      std::atomic_signal_fence(std::memory_order_acq_rel);
+      const auto t1 = Clock::now();
+      benchSink     = acc;
+      return std::chrono::duration<double, std::micro>(t1 - t0).count();
+      };
+
+    for(int r = 0; r < rounds; ++r) {
+      if((r & 1) == 0) {
+        beforeUs.push_back(runBefore());
+        afterUs.push_back(runAfter());
+        } else {
+        afterUs.push_back(runAfter());
+        beforeUs.push_back(runBefore());
+        }
+      }
+    std::sort(beforeUs.begin(), beforeUs.end());
+    std::sort(afterUs.begin(), afterUs.end());
+    const double bMed  = beforeUs[beforeUs.size() / 2];
+    const double aMed  = afterUs[afterUs.size() / 2];
+    const double bP95  = beforeUs[(beforeUs.size() * 95) / 100];
+    const double aP95  = afterUs[(afterUs.size() * 95) / 100];
+    const double speed = aMed > 0.0 ? (bMed / aMed) : 0.0;
+    std::printf("BENCH worldsound_components_request_32 N=%zu rounds=%d before_median_us=%.3f before_p95_us=%.3f "
+                "after_median_us=%.3f after_p95_us=%.3f speedup=%.2fx before_steady_allocs=%llu before_steady_bytes=%llu "
+                "after_steady_allocs=%llu after_steady_bytes=%llu\n",
+                n, rounds, bMed, bP95, aMed, aP95, speed,
+                (unsigned long long)bAllocCnt, (unsigned long long)bAllocBytes,
+                (unsigned long long)aAllocCnt, (unsigned long long)aAllocBytes);
+    }
+
+  fs::remove_all(compRoot, ec);
+  }
+
 } // namespace
 
 int main() {
@@ -2231,6 +2853,7 @@ int main() {
     testSaveLoadAndTeardown(gothic);
     testPairedBenchmarks4k(gothic);
     testLargeDuplicateNameBatchReactivation(gothic);
+    testWorldSoundComponentsContractAndBench(tmpGuard.path);
     }
   catch(const std::exception& e) {
     std::fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());
