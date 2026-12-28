@@ -316,7 +316,7 @@
         "asset-base"
       ],
       "status": "done",
-      "source": "Jivat/common/game/definitions/nativebasecatalog.cpp",
+      "source": "sdk/content/native/common/game/definitions/nativebasecatalog.cpp",
       "start": "sdk/content/native/common/game/definitions/stockstoryprograms.cpp",
       "ru": {
         "label": "Каталог правил",
@@ -4609,7 +4609,7 @@
       ],
       "status": "done",
       "source": "reports/engine/2026-11-24-native-game-runtime/README.md",
-      "start": "Jivat/common/game/definitions/nativebasecatalog.cpp",
+      "start": "sdk/content/native/common/game/definitions/nativebasecatalog.cpp",
       "ru": {
         "label": "Правила Хориниса",
         "now": "Движок читает подготовленные записи «Ночи Ворона», в том числе правила торговли и выдачи трофеев.",
