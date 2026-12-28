@@ -1596,3 +1596,28 @@ In 101/21, shops 6 and 7 accepted 829 and 1,090 theft reports with 707 and 751 d
 With consent and contract credit, 101/21 waited 748,344 and 835,478 seconds from the first downward crossing in the intervention arm to the first exceptional payment at shops 6 and 7. A separate combined 73/13 replay took 135,121 and 683,941 seconds. Only six of 1,010 exceptional sales lifted affinity above the threshold. In the unconditional arm the monitored pairs (13 and 21 against 6 and 7 in each seed) crossed back into refusal three times after an exception. With consent none did, but long exclusions remained.
 
 **Decision.** Reject both overrides. The greater number of meals masks losses elsewhere. Keep the reputation system unchanged for now. Test separating inferred accusations from witnessed theft and counting one penalty per incident before changing decay. Preserve independent crimes, seller losses and the original control. Stop if genuine repeat offenses escape consequences or a smaller penalty simply moves hunger to others.
+
+### Shop attendance and voluntary entry (#3031)
+
+**Prediction.** If missed meetings dominate, a predictable hour should increase completed sales and reduce hunger. If one seller's relationships exclude buyers, a second independent seller should serve them without merely taking the incumbent's deliveries. Reject increases in hunger or persistent poverty. No game change.
+
+**Method.** Six full free villages, 30 residents, seeds 1, 41, 73, 101, 102, 103, 365 days, strict teacher with access reports, contract credit at `b780d0bec`. In all three temporary builds return 1 from `priceMultiplier` (meal 6, bulk 8, capped crop bid 6). No lifetime override. The normal `openReplacementShop` stops at a living seller. There is no waiting list or guaranteed service. Count repeated menus separately from payments. Sample shop state every 300 seconds.
+
+* Hour only. At noon a stocked seller free of critical food, water or sleep needs, commitments, anchors and movement can take a one-hour `OverrideActivity` at the home square if travel fits the hour and normal limit. Time includes the walk. The schedule and square are fixed, with no extra buyer knowledge or routing. Of 474 starts, 376.25 sampled hours were stationary and awake there. This tests seller attendance alone.
+* Entry only. With one shop, an awake nearby resident can hear a critical buyer with no ration or meal offer and at least six available coins. Require a non-hostile prospective seller. Within 24 hours the first eligible free citizen with at least 20 coins and no cargo or outstanding consignment can open with an empty shelf. Retain their own purse and relations. No unmet request means no new outlet. After seven days without a sale, wait for availability and no reserve, consignment, order or hiring obligations. Charge discarded stock to shelf loss and restore the prior role.
+
+| Six annual runs | Control | Hour | Entry |
+|---|---:|---:|---:|
+| Critical hours | 637,054 | 683,211 | 859,756 |
+| Meals paid / lots delivered | 4,163 / 3,424 | 4,244 / 3,427 | 4,269 / 3,396 |
+| Raw / shelf losses | 33,551 / 593 | 34,684 / 581 | 37,988 / 625 |
+| Funded critical menus without rations / without offers | 62,047 / 61,765 | 44,535 / 44,166 | 28,542 / 28,296 |
+| Menus with offers among prior-day poor menus / those menus | 172 / 1,061,556 | 219 / 1,188,741 | 151 / 1,609,130 |
+| Menus with offers despite a hostile seller / menus with hostility | 0 / 245,155 | 0 / 225,756 | 15 / 341,059 |
+| Residents poor at close | 152 | 164 | 163 |
+
+In seed 1 the original shop slept for 29,044 of 104,832 samples and moved for 13,977. Its mean stock was 6.36 portions. It was stationary, awake and stocked for 23,558 samples, rising to 27,183 with the hour. The seller's work fell from 1,426 to 1,063 hours and meals rose from 676 to 708. Hunger worsened in every seed except 73 with the hour and in all six with entry.
+
+**Displacement.** Each entry run had exactly one extra opening and one closure. In seed order the original shops' annual trading margins (shop receipts less goods cost and sales tax, before time costs) were 1,017, 985, 1,016, 1,040, 1,042, 1,096 in control. With entry they earned 836, 736, 627, 710, 780, 784. Entrants earned 238, 121, 430, 313, 312, 298. They received 986 crop lots while the original shops lost 1,014. In matched windows including the entire opening day and ending on the last full day before closure, entrants worked 193.3 hours more overall but 53.3 fewer in seed 103. All six resumed work after closure (8,489 hours excluding the closure days).
+
+**Decision.** Neither arm qualifies. Only four critical menus without rations had two meal offers. A smaller funded population can reduce the unmet count even as hunger increases. The proximity test excludes unobserved demand, and the margin excludes implicit labor costs. Check cash circulation in #3032 before revisiting posted hours together with informed buyers. Keep the #2645 transfer boundary.
