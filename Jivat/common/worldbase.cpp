@@ -7,6 +7,7 @@
 #include "utils/ascii.h"
 #include "loadprobe.h"
 #include "resources.h"
+#include "world/entitysimulation.h"
 #include "settings.h"
 #include "contentcensus.h"
 
@@ -737,6 +738,8 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
             if(auto provider=doc.FindMember("provider");provider!=doc.MemberEnd()) {
               if(!provider->value.IsString()) throw std::runtime_error("invalid world provider");
               data.authored=WorldEntities::readStandalone(dir,provider->value.GetString());
+              if(std::filesystem::exists(dir/"entities/components.wca"))
+                WorldEntities::Simulation::loadCatalogue(dir,manifest)->applyTo(data.authored);
               }
             else if(doc.HasMember("objects") || doc.HasMember("sounds") || doc.HasMember("lights"))
               throw std::runtime_error("component placements require a world provider");

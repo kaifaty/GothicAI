@@ -1,6 +1,9 @@
 #include "entitysimulation.h"
 
 #include "baseidentity.h"
+#include "basestore.h"
+#include "modkit/modcontent.h"
+#include "resources.h"
 
 #include <algorithm>
 #include <Tempest/Log>
@@ -10,6 +13,28 @@
 
 namespace WorldEntities {
 namespace {
+namespace fs=std::filesystem;
+
+std::shared_ptr<const Catalogue> readCatalogue(const fs::path& directory,const WorldChunkManifest& manifest,
+                                              const fs::path& archive,std::string_view fingerprint,
+                                              std::span<const fs::path> roots) {
+  const bool packed=fs::exists(archive);
+  std::string indexHash;
+  if(packed && fingerprint.empty()) {
+    indexHash=BaseImport::sha256File(directory/"entities"/"index.bin");
+    fingerprint=indexHash;
+    }
+  auto catalogue=std::make_shared<Catalogue>(packed ? Catalogue::openArchive(archive,manifest,fingerprint)
+                                                     : Catalogue::open(directory/"entities",manifest));
+  for(const auto& root:roots) {
+    const auto world=Resources::worldContentDir(root,manifest.source.world);
+    if(world==directory) continue;
+    const auto layer=world/"components.wclayer";
+    if(fs::exists(layer)) catalogue->applyLayer(layer);
+    }
+  return catalogue;
+  }
+
 Tempest::Matrix4x4 matrix(const Pose& pose) {
   const auto& r=pose.rotation;
   return {r[0].x,r[1].x,r[2].x,pose.position.x,
@@ -22,11 +47,23 @@ Simulation::Simulation(std::string world) : active(std::move(world)) {
   worlds[active].entered=true;
   }
 
+std::shared_ptr<const Catalogue> Simulation::loadCatalogue(const fs::path& directory,const WorldChunkManifest& manifest) {
+  const auto fingerprint=Resources::selectedBaseFingerprint();
+  auto roots=Resources::extraContentDirs();
+  if(auto local=Resources::contentDir(); !local.empty()) {
+    std::erase(roots,local);
+    roots.insert(roots.begin(),std::move(local));
+    }
+  if(fingerprint.empty() || directory!=Resources::worldBaseDir(manifest.source.world))
+    return readCatalogue(directory,manifest,directory/"entities"/"components.wca",{},roots);
+  return readCatalogue(directory,manifest,BaseStore::componentArchivePath(fingerprint,directory.filename()),fingerprint,roots);
+  }
+
 const Catalogue& Simulation::openCatalogue(const std::filesystem::path& directory) {
   auto& w=current();
   if(w.catalogue) throw std::logic_error("world catalogue already attached");
   const auto manifest=readWorldChunkManifest(directory);
-  w.catalogue=std::make_shared<Catalogue>(Catalogue::open(directory/"entities",manifest));
+  w.catalogue=loadCatalogue(directory,manifest);
   w.definitions=readMechanisms(*w.catalogue,manifest);
   return *w.catalogue;
   }
@@ -90,6 +127,12 @@ bool Simulation::activateSound(std::string_view name) {
 Simulation::Simulation(std::string edition, std::span<const Scene> scenes, const std::filesystem::path& packages) : edition(std::move(edition)) {
   if(this->edition.empty() || scenes.empty())
     throw std::invalid_argument("missing game edition or worlds");
+  std::vector<fs::path> roots;
+  if(!packages.empty()) {
+    std::string error;
+    roots=modkit::resolveModContentDirs(packages,modkit::disabledModIdsFromEnv(),error);
+    if(!error.empty()) throw std::runtime_error(error);
+    }
   for(const auto& scene:scenes) {
     const auto manifest=readWorldChunkManifest(scene.directory);
     const auto& name=manifest.source.world;
@@ -97,9 +140,9 @@ Simulation::Simulation(std::string edition, std::span<const Scene> scenes, const
     if(!inserted) throw std::invalid_argument("duplicate world: "+name);
     auto& w=it->second;
     const auto directory=scene.directory/"entities";
-    w.catalogue=std::make_shared<Catalogue>(Catalogue::open(directory,manifest));
-    w.definitions=readMechanisms(*w.catalogue,manifest);
     w.indexHash=BaseImport::sha256File(directory/"index.bin");
+    w.catalogue=readCatalogue(scene.directory,manifest,directory/"components.wca",w.indexHash,roots);
+    w.definitions=readMechanisms(*w.catalogue,manifest);
     w.onStart=scene.onStart;
     w.triggers=scene.triggers;
     const auto rows=w.catalogue->identities();

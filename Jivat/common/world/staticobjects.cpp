@@ -40,10 +40,14 @@ void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool s
     if(block.kind!=Kind::Collision && !(graphics && block.kind==Kind::Model)) continue;
     for(auto& row:catalogue.read(block.kind,block.cell)) {
       auto& parts=objects.at(catalogue.identities()[row.entity].key);
-      if(block.kind==Kind::Model)
+      if(block.kind==Kind::Model) {
         parts.model=std::get<Model>(std::move(row.value));
-      else
+        parts.modelOverridden=catalogue.overridden(block.kind,row.entity);
+        }
+      else {
         parts.collision=std::get<Collision>(std::move(row.value));
+        parts.collisionOverridden=catalogue.overridden(block.kind,row.entity);
+        }
       }
     }
   }
@@ -87,30 +91,26 @@ const StaticObjects::Registration* StaticObjects::resolve(const WorldEntities::S
   const bool decal=visual.type==Type::DECAL && source.facing==asset::SpriteAlignment::NONE;
   if(visual.name.empty() || !(decal || (mesh && source.visible && !ClothVisual::supports(visual.name))))
     return nullptr;
-  const bool added=VobLayer::isAdded(source);
   const auto& key=source.placement;
-  // The layer adapter runs after base conversion. Apply a mesh swap to
-  // the existing placement, preserving the original collision policy.
   // A full scene override may add models beyond the compiled catalogue.
-  if(added || !objects.contains(key)) {
-    Parts parts;
+  auto [entry,inserted]=objects.try_emplace(key);
+  auto& parts=entry->second;
+  if(inserted) {
     parts.model.asset=visual.name;
     if(source.solid) parts.collision.asset=visual.name;
-    if(!objects.emplace(key,std::move(parts)).second)
-      throw std::runtime_error(key.path+": duplicate layer object");
     }
-  const auto& entry=at(key);
-  if(mesh && !entry.second.model.asset.empty() && entry.second.model.asset!=visual.name) {
-    auto& parts=objects.at(key);
-    parts.model.asset=visual.name;
-    if(!parts.collision.asset.empty()) parts.collision.asset=visual.name;
+  else if(VobLayer::isAdded(source))
+    throw std::runtime_error(key.path+": duplicate layer object");
+  else if(mesh && (parts.modelOverridden || parts.model.asset!=visual.name)) {
+    // Scene swaps affect only components without an explicit layer replacement.
+    // Headless registration skips models but still owns the collision descriptor.
+    if(!parts.modelOverridden && !parts.model.asset.empty()) parts.model.asset=visual.name;
+    if(!parts.collisionOverridden && !parts.collision.asset.empty()) parts.collision.asset=visual.name;
     }
-  else if(mesh && entry.second.model.asset.empty() && !entry.second.collision.asset.empty())
-    objects.at(key).collision.asset=visual.name;
   if(decal) ++decals;
-  else if(entry.second.model.wind) ++vegetation;
+  else if(parts.model.wind) ++vegetation;
   else ++models;
-  return &entry;
+  return &*entry;
   }
 
 DynamicWorld::Item StaticObjects::place(const Registration& entry, DynamicWorld& physics,

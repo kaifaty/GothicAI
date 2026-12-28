@@ -17,6 +17,7 @@ class StaticObjects final {
     struct Parts {
       Model model;
       Collision collision;
+      bool modelOverridden=false, collisionOverridden=false;
       };
     using Registration=std::pair<const Key,Parts>;
 

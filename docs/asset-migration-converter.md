@@ -20,6 +20,39 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## Component archives
+
+`content-convert prepare <base>` validates each world's catalogue and prepares
+`worlds/<fingerprint>/went-v1/<world directory>.wca` under the base cache.
+Automatic preparation uses the same path. A stale or damaged archive is rebuilt
+under the world cache lock and fully decoded before atomic replacement.
+If preparation fails, the previous file and the immutable base stay in place.
+Rerun preparation after repairing the source. An explicitly selected base without
+a cache can still read loose WENT files. A corrupt selected archive fails validation.
+
+For a standalone SDK world, run `content-convert world-entities <world> <provider> <new directory>`.
+Install the output as `entities/`, including `components.wca`. The placement input
+format is unchanged. For a sparse override, prepare a replacement catalogue and run
+`content-convert world-component-layer <base world> <replacement entities> <new components.wclayer>`.
+Install the file under `worlds/<name>/` in the content root. Apply local content first,
+then enabled packages in resolved order. The last layer addressing a block wins.
+Changes to placement or ownership, component membership or indexed defaults require
+a new catalogue. Layer hashes contribute to save requirements.
+
+[WCA1 and WCL1](../Jivat/common/worldentityarchive.cpp) are little-endian.
+Raw records precede a directory and a 12-byte footer (four magic bytes, directory
+length and directory CRC32 as u32). The directory starts with 0x01020304 and
+64 lowercase ASCII hex digits. WCA1 uses the base fingerprint or the SDK index
+SHA-256, then a u32 byte count and canonical WENT v9 index. This index supplies
+the ordered cell pages and (kind, cell) blocks, owners, stored lengths and CRC32.
+Each page then each block has a u64 absolute offset and u32 decoded length.
+WCL1 binds the SHA-256 of the canonical base index, then stores a u32 count
+and strictly increasing records (u32 slot, stored length, CRC32, u64 offset,
+u32 decoded length). Both formats require contiguous ranges with equal stored
+and decoded lengths, at most 256 MiB per record and 512 MiB per directory.
+Runtime reads only the requested ranges, checks each CRC and decodes before
+publication. An entire layer must validate before any replacement becomes visible.
+
 ## Converter commands
 
 - **converter** [`scripts/convert/convert.cpp`](../scripts/convert/convert.cpp),  CMake `content-convert` ( `gothic-base-import` / `gothic-video-import`, share with the game own codecs `gothic-base-runtime` / `gothic-video-runtime`, ZenKit, without a window):

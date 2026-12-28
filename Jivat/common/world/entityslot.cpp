@@ -5,6 +5,7 @@
 #include "modkit/modcontent.h"
 #include "gothicglb.h"
 #include "baseidentity.h"
+#include "resources.h"
 #include "utils/utf8.h"
 #include "game/serialize.h"
 #include "worldchunkbinary.h"
@@ -415,6 +416,18 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
     }
   std::map<std::string,fs::path> assets;
   std::set<std::string> required;
+  // The local override precedes package layers and has no package manifest.
+  if(!root.empty() && !Resources::selectedBaseFingerprint().empty() && root==Resources::baseDir()) {
+    const auto content=Resources::contentDir();
+    if(!content.empty() && fs::is_directory(content/"worlds")) {
+      for(const auto& world:fs::directory_iterator(content/"worlds")) {
+        if(!world.is_directory()) continue;
+        const auto layer=world.path()/"components.wclayer";
+        if(fs::is_regular_file(layer))
+          result["asset/"+layer.lexically_relative(content).generic_string()]=BaseImport::sha256File(layer);
+        }
+      }
+    }
   for(const auto& mod:ordered) {
     const auto& dir=dirs.at(mod.id);
     std::string inputs;
@@ -444,7 +457,15 @@ Requirements packageRequirements(const fs::path& packages,const fs::path& root,s
         auto ext=f.path().extension().string();
         std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){ return char(std::tolower(c)); });
         if(ext==".png" || ext==".dds" || ext==".jpg" || ext==".jpeg") continue;
-        assets[f.path().lexically_relative(content).generic_string()]=f.path();
+        const auto key=f.path().lexically_relative(content).generic_string();
+        // The archive is derived from the indexed data. Sparse layers, unlike
+        // whole-file overrides, can all contribute blocks to the same world.
+        if(f.path().filename()=="components.wca" && f.path().parent_path().filename()=="entities") continue;
+        if(f.path().filename()=="components.wclayer") {
+          auto& chain=result["asset/"+key];
+          chain=BaseImport::sha256(chain+mod.id+"/"+BaseImport::sha256File(f.path()));
+          }
+        else assets[key]=f.path();
         required.insert(mod.id);
         }
       }

@@ -588,11 +588,11 @@ fs::path BaseStore::packedMeshPath(std::string_view fingerprint) {
   return cacheRoot()/"packed"/(std::string(fingerprint)+".gpa");
   }
 
-void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& verify, const Import& cook) {
-  const auto archive=packedMeshPath(fingerprint);
-  const auto root=archive.parent_path();
-  fs::create_directories(root);
-  Lock lock(root/".lock");
+namespace {
+void prepareArchive(const fs::path& root, const fs::path& archive, std::string_view fingerprint,
+                    const BaseStore::Import& verify, const BaseStore::Import& cook) {
+  fs::create_directories(archive.parent_path());
+  BaseStore::Lock lock(root/".lock");
   removeInterrupted(root);
   if(fs::is_regular_file(archive)) {
     try {
@@ -604,20 +604,47 @@ void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& 
       }
     }
   Temporary staging(root/std::string(fingerprint));
-  const auto file=staging.path/"models.gpa";
+  auto file=staging.path/"next";
+  file.replace_extension(archive.extension());
   cook(file);
   verify(file);
   fs::rename(file,archive);
   }
 
-fs::path BaseStore::worldCachePath(std::string_view fingerprint) {
+fs::path worldDerivatives(std::string_view fingerprint) {
   if(!fingerprintName(fingerprint)) throw std::runtime_error("invalid world base fingerprint");
-  return cacheRoot()/"worlds"/std::string(fingerprint)/"d4-v1";
+  return BaseStore::cacheRoot()/"worlds"/std::string(fingerprint);
+  }
+
+void checkWorldName(const fs::path& name) {
+  if(name.empty() || name!=name.filename() || name=="." || name=="..")
+    throw std::runtime_error("invalid world directory");
+  }
+}
+
+void BaseStore::preparePackedMeshes(std::string_view fingerprint, const Import& verify, const Import& cook) {
+  const auto archive=packedMeshPath(fingerprint);
+  prepareArchive(archive.parent_path(),archive,fingerprint,verify,cook);
+  }
+
+fs::path BaseStore::componentArchivePath(std::string_view fingerprint, const fs::path& name) {
+  checkWorldName(name);
+  auto file=worldDerivatives(fingerprint)/"went-v1"/name;
+  file+=".wca";
+  return file;
+  }
+
+void BaseStore::prepareComponentArchive(std::string_view fingerprint, const fs::path& name, const Import& verify, const Import& cook) {
+  const auto archive=componentArchivePath(fingerprint,name);
+  prepareArchive(cacheRoot()/"worlds",archive,fingerprint,verify,cook);
+  }
+
+fs::path BaseStore::worldCachePath(std::string_view fingerprint) {
+  return worldDerivatives(fingerprint)/"d4-v1";
   }
 
 void BaseStore::prepareWorld(std::string_view fingerprint, const fs::path& name, const Import& verify, const Import& cook) {
-  if(name.empty() || name!=name.filename() || name=="." || name=="..")
-    throw std::runtime_error("invalid world directory");
+  checkWorldName(name);
   const auto worlds=worldCachePath(fingerprint);
   const auto root=worlds.parent_path().parent_path();
   const auto destination=worlds/name;

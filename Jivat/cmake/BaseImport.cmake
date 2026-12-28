@@ -20,7 +20,7 @@ endif()
 # memory streams and log the Dx8 wave and DLS parsers use.
 # The game links the whole Tempest target; the converter builds only these sources.
 set(BASE_RUNTIME_SOURCES
-  common/worldentities.cpp
+  common/worldentities.cpp common/worldentityarchive.cpp
   common/baseidentity.cpp common/sha256.cpp common/worldchunks.cpp common/worlddata.cpp common/modeldata.cpp
   common/fontdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp
   common/itemdefinitions.cpp common/routinedefinitions.cpp common/npcdefinitions.cpp common/placementdefinitions.cpp common/activitydefinitions.cpp
