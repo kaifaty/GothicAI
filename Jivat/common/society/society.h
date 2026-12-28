@@ -1053,6 +1053,9 @@ struct MarketObservation {
   uint32_t partner=NoNpc;
   Time storeTripSec=-1;
   int32_t maxStock=0;
+  Time tripAge=-1;
+  uint32_t tripSeller=NoNpc, tripPoint=NoPoint;
+  int32_t tripPrice=0;
   uint64_t mealMenu=0;
   double foodBefore=-1, foodAfter=-1;
   };
@@ -1102,7 +1105,15 @@ struct PriceHistory {
     }
   };
 
+// Stand-only trial. Freeze the last personal quote during the walk.
+struct MealTrip {
+  uint32_t seller=NoNpc, point=NoPoint;
+  int32_t price=0;
+  Time seen=0, age=-1;
+  };
+
 struct Sim {
+  std::vector<MealTrip> mealTrips;
   std::vector<PriceHistory> directPrices, shelfPrices;
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   bool traceMarket=false;
