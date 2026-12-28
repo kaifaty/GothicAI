@@ -24,6 +24,8 @@ The release lock binds one particular base and tool set. `world_lock.py --build-
 
 [The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.
 
+For Gothic I `WORLD.ZEN`, as for the four stock Gothic II worlds, `world` preserves the full source scene and builds the entity catalogue from supported components only. Other scene names require complete placement support.
+
 The selected edition controls VOBs, light presets, cameras and dialogue libraries, including repeat reads and serialization checks. It is independent of text encoding. A single external library has no installation marker. Use `content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]`. Omitting the edition selects Gothic II. The converter self-test covers synthetic archives and loose files for both editions. This support covers resource import only. A playable Gothic I package still needs its own gameplay and content checks.
 
 Build `storygraph` with the source adapters for offline analysis. To read prepared lines without ZenKit, use a separate build directory from the repository root.

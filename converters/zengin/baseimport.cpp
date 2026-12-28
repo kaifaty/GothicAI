@@ -701,10 +701,12 @@ int convertModels(const fs::path& gothic, const fs::path& out, bool verifyOnly) 
 
 
 int convertWorld(const fs::path& gothic, const std::string& name, const fs::path& out) {
-      const auto world = loadWorld(gothic,name,ZenGin::detect(gothic));
+      const auto version=ZenGin::detect(gothic);
+      const auto world = loadWorld(gothic,name,version);
       require(!fs::exists(out/"entities"),"world destination already contains an entity catalogue");
       const auto& id=world.source.world;
-      const bool stock=id=="NEWWORLD.ZEN" || id=="OLDWORLD.ZEN" || id=="ADDONWORLD.ZEN" || id=="DRAGONISLAND.ZEN";
+      const bool stock=version==zenkit::GameVersion::GOTHIC_1 ? id=="WORLD.ZEN" :
+                       id=="NEWWORLD.ZEN" || id=="OLDWORLD.ZEN" || id=="ADDONWORLD.ZEN" || id=="DRAGONISLAND.ZEN";
       auto entities=importEntities(world.data,stock ? EntityScope::Supported : EntityScope::CompleteScene);
       std::cout << world.source.world << ": " << world.source.size << " bytes, crc32 " << world.source.crc32 << "\n";
       const auto t0 = std::chrono::steady_clock::now();
