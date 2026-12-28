@@ -688,15 +688,19 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
     ss.guestOriginTask.clear();
     uint32_t mfSz = 0; io.scalar(mfSz);
     require(size_t(mfSz)<=io.bytes.size()/8,"invalid social merchantFood size");
+    ss.merchantFood.reserve(mfSz);
     for(uint32_t i=0; i<mfSz; ++i) { uint32_t k = 0; int32_t v = 0; io.scalar(k); io.scalar(v); ss.merchantFood.emplace(k,v); }
     uint32_t cdSz = 0; io.scalar(cdSz);
     require(size_t(cdSz)<=io.bytes.size()/12,"invalid social pairCooldowns size");
+    ss.pairCooldowns.reserve(cdSz);
     for(uint32_t i=0; i<cdSz; ++i) { uint64_t k = 0; SimTime v = 0; io.scalar(k); io.scalar(v); ss.pairCooldowns.emplace(k,v); }
     uint32_t scSz = 0; io.scalar(scSz);
     require(size_t(scSz)<=io.bytes.size()/8,"invalid social stealCooldown size");
+    ss.stealCooldown.reserve(scSz);
     for(uint32_t i=0; i<scSz; ++i) { uint32_t k = 0; SimTime v = 0; io.scalar(k); io.scalar(v); ss.stealCooldown.emplace(k,v); }
     uint32_t prSz = 0; io.scalar(prSz);
     require(size_t(prSz)<=io.bytes.size()/29,"invalid social proposals size");
+    ss.proposals.reserve(prSz);
     for(uint32_t i=0; i<prSz; ++i) {
       uint32_t k = 0; SocialProposal p; uint8_t act = 0;
       io.scalar(k); io.scalar(p.pairId); io.scalar(p.fromNpc);
@@ -707,9 +711,11 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
       }
     uint32_t ptSz = 0; io.scalar(ptSz);
     require(size_t(ptSz)<=io.bytes.size()/12,"invalid social pendingTarget size");
+    ss.pendingTarget.reserve(ptSz);
     for(uint32_t i=0; i<ptSz; ++i) { uint32_t k = 0; uint64_t v = 0; io.scalar(k); io.scalar(v); ss.pendingTarget.emplace(k,v); }
     uint32_t gtSz = 0; io.scalar(gtSz);
     require(size_t(gtSz)<=io.bytes.size()/12,"invalid social guestOriginTask size");
+    ss.guestOriginTask.reserve(gtSz);
     for(uint32_t i=0; i<gtSz; ++i) { uint32_t k = 0; uint64_t v = 0; io.scalar(k); io.scalar(v); ss.guestOriginTask.emplace(k,v); }
     ss.atPointHead.assign(pointCount,NoNpc);
     ss.atPointTail.assign(pointCount,NoNpc);
@@ -868,10 +874,23 @@ void validateSocial(const State& s, const World& w) {
           ss.workLastTick.size()==total && ss.relOffset.size()==total && ss.relCount.size()==total &&
           ss.relCap.size()==total && ss.beliefBucket.size()==total,
           "social state array length mismatch");
+  std::vector<uint8_t> live(ss.relPool.size(),0u);
   for(size_t i=0; i<total; ++i) {
     require(ss.foodCargo[i]<=ss.goodsStock[i],"invalid food cargo");
-    require(ss.relCap[i]<=HubRelCap && ss.relCount[i]<=ss.relCap[i],"invalid social relation cap");
-    require(size_t(ss.relOffset[i])+size_t(ss.relCap[i])<=ss.relPool.size(),"invalid social relation offset");
+    const uint8_t cap = ss.relCap[i];
+    require((cap==0 || cap==uint8_t(InitRelCap) || cap==8 || cap==uint8_t(OrdinaryRelCap) || cap==uint8_t(HubRelCap)) &&
+            cap<=relationMaxCap(ss,uint32_t(i)),"invalid social relation cap");
+    if(cap==0)
+      require(ss.relOffset[i]==0 && ss.relCount[i]==0,"invalid empty social relation bucket");
+    require(ss.relCount[i]<=cap,"invalid social relation count");
+    require(size_t(ss.relOffset[i])+size_t(cap)<=ss.relPool.size(),"invalid social relation offset");
+    if(!ss.relPool.empty()) {
+      for(size_t k=0; k<cap; ++k) {
+        const size_t pos = size_t(ss.relOffset[i])+k;
+        require(live[pos]==0u,"overlapping social relation bucket");
+        live[pos] = 1u;
+        }
+      }
     require(ss.beliefBucket[i]==NoBeliefBucket || ss.beliefBucket[i]<ss.beliefBuckets.size(),"invalid social belief bucket");
     require(ss.activeTask[i]==NoTask || ss.activeTask[i]<ss.tasks.size(),"invalid social activeTask");
     require(ss.pairOf[i]==NoPair || ss.pairOf[i]<ss.pairs.size(),"invalid social pairOf");
@@ -1414,6 +1433,32 @@ void deserialize(Sim& sim, std::string_view bytes) {
   validateActors(state,w,sim.config.decisions);
   validateQueue(state,w,sim.config.decisions);
   validateSocial(state,w);
+  if(!state.social.relPool.empty()) {
+    auto& ss = state.social;
+    std::vector<uint8_t> live(ss.relPool.size(),0u);
+    for(size_t i=0; i<ss.relCap.size(); ++i)
+      for(size_t k=0; k<ss.relCap[i]; ++k)
+        live[size_t(ss.relOffset[i])+k] = 1u;
+    size_t pos = 0;
+    while(pos<live.size()) {
+      if(live[pos]!=0u) {
+        ++pos;
+        continue;
+        }
+      size_t end = pos+1;
+      while(end<live.size() && live[end]==0u)
+        ++end;
+      while(end-pos>=InitRelCap) {
+        const size_t rem = end-pos;
+        const uint8_t chunkCap = rem>=HubRelCap ? uint8_t(HubRelCap) :
+                                 rem>=OrdinaryRelCap ? uint8_t(OrdinaryRelCap) :
+                                 rem>=8 ? uint8_t(8) : uint8_t(InitRelCap);
+        ss.relFree[relationBucketIndex(chunkCap)].push_back(uint32_t(pos));
+        pos += chunkCap;
+        }
+      pos = end;
+      }
+    }
   detail::rebuildGuestSlotIndex(state,w.npcs.size());
   sim.s = std::move(state);
   detail::rebuildPlaces(sim);

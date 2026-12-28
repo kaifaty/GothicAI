@@ -16,11 +16,170 @@
 #include "society/society.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define GOTHIC_SOCIAL_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(GOTHIC_SOCIAL_HAS_ASAN) && defined(__SANITIZE_ADDRESS__)
+#  define GOTHIC_SOCIAL_HAS_ASAN 1
+#endif
+#if !defined(GOTHIC_SOCIAL_HAS_ASAN)
+#  define GOTHIC_SOCIAL_HAS_ASAN 0
+#endif
+
+namespace {
+
+constexpr bool kCanCountAllocs = (GOTHIC_SOCIAL_HAS_ASAN == 0);
+
+#if !GOTHIC_SOCIAL_HAS_ASAN
+struct AllocTrackerState final {
+  bool     active = false;
+  uint64_t count  = 0;
+  uint64_t bytes  = 0;
+  };
+
+thread_local AllocTrackerState g_allocTracker{};
+
+void* trackedMallocNoThrow(std::size_t size) noexcept {
+  if(size == 0)
+    size = 1;
+  void* p = std::malloc(size);
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedMalloc(std::size_t size) {
+  void* p = trackedMallocNoThrow(size);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void* trackedAlignedMallocNoThrow(std::size_t size, std::align_val_t al) noexcept {
+  if(size == 0)
+    size = 1;
+  const std::size_t align = std::max(static_cast<std::size_t>(al), sizeof(void*));
+  if(size > std::numeric_limits<std::size_t>::max() - align + 1u)
+    return nullptr;
+  const std::size_t padded = ((size + align - 1u) / align) * align;
+#if defined(_WIN32)
+  void* p = _aligned_malloc(padded, align);
+#else
+  void* p = std::aligned_alloc(align, padded);
+#endif
+  if(p != nullptr && g_allocTracker.active) {
+    ++g_allocTracker.count;
+    g_allocTracker.bytes += uint64_t(size);
+    }
+  return p;
+  }
+
+void* trackedAlignedMalloc(std::size_t size, std::align_val_t al) {
+  void* p = trackedAlignedMallocNoThrow(size, al);
+  if(p == nullptr)
+    throw std::bad_alloc();
+  return p;
+  }
+
+void trackedFree(void* ptr) noexcept {
+  std::free(ptr);
+  }
+
+void trackedAlignedFree(void* ptr) noexcept {
+#if defined(_WIN32)
+  _aligned_free(ptr);
+#else
+  std::free(ptr);
+#endif
+  }
+
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    g_allocTracker.count = 0;
+    g_allocTracker.bytes = 0;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    g_allocTracker.active = true;
+    }
+
+  ~ScopedAllocCounter() noexcept {
+    g_allocTracker.active = false;
+    std::atomic_signal_fence(std::memory_order_acq_rel);
+    outCount = g_allocTracker.count;
+    outBytes = g_allocTracker.bytes;
+    }
+
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#else
+struct ScopedAllocCounter final {
+  uint64_t& outCount;
+  uint64_t& outBytes;
+
+  ScopedAllocCounter(uint64_t& countDst, uint64_t& bytesDst) noexcept
+    : outCount(countDst), outBytes(bytesDst) {
+    outCount = 0;
+    outBytes = 0;
+    }
+
+  ~ScopedAllocCounter() noexcept = default;
+  ScopedAllocCounter(const ScopedAllocCounter&)            = delete;
+  ScopedAllocCounter& operator=(const ScopedAllocCounter&) = delete;
+  };
+#endif
+
+} // namespace
+
+#if !GOTHIC_SOCIAL_HAS_ASAN
+void* operator new(std::size_t size) { return trackedMalloc(size); }
+void* operator new[](std::size_t size) { return trackedMalloc(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return trackedMallocNoThrow(size); }
+void* operator new(std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new[](std::size_t size, std::align_val_t al) { return trackedAlignedMalloc(size, al); }
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+  return trackedAlignedMallocNoThrow(size, al);
+  }
+
+void operator delete(void* ptr) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, std::size_t) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept { trackedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { trackedAlignedFree(ptr); }
+void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept { trackedAlignedFree(ptr); }
+#endif
 
 namespace {
 
@@ -192,6 +351,1006 @@ void runTo(Society::Sim& sim, Society::Time horizon) {
     }
   }
 
+uint64_t splitMix64(uint64_t& state) noexcept {
+  state += 0x9e3779b97f4a7c15ull;
+  uint64_t z = state;
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+  return z ^ (z >> 31);
+  }
+
+bool sameOption(const Society::Option& a, const Society::Option& b) noexcept {
+  return a.type==b.type && a.access==b.access && a.kind==b.kind && a.state==b.state &&
+         a.point==b.point && a.object==b.object && a.use==b.use && a.travel==b.travel &&
+         a.back==b.back && a.socialAction==b.socialAction && a.targetNpc==b.targetNpc &&
+         a.payloadSlot==b.payloadSlot && a.goldDelta==b.goldDelta && a.foodDelta==b.foodDelta;
+  }
+
+std::string replaceFirstStr(std::string s, const std::string& from, const std::string& to) {
+  const size_t pos = s.find(from);
+  if(pos!=std::string::npos)
+    s.replace(pos,from.size(),to);
+  return s;
+  }
+
+std::string buildSparseWorldJson(size_t count, double spacingCm) {
+  std::string out;
+  out.reserve(count*320);
+  out += "{\n"
+         "  \"format\": \"society-world\",\n"
+         "  \"version\": 3,\n"
+         "  \"world\": \"SPARSE_TEST.ZEN\",\n"
+         "  \"data_fingerprint\": \"0000000000000000000000000000000000000000000000000000000000000002\",\n"
+         "  \"engine_commit\": \"test\",\n"
+         "  \"start\": {\"day\": 0, \"minute\": 480},\n"
+         "  \"clock\": {\"game_seconds_per_real_second\": 14.5},\n"
+         "  \"movement\": {\"walk_cm_per_s\": 115.0, \"run_cm_per_s\": 345.0, \"source\": \"synthetic\"},\n"
+         "  \"waypoints\": [\n";
+  for(size_t i=0; i<count; ++i) {
+    out += "    {\"id\": " + std::to_string(i) + ", \"name\": \"WP_" + std::to_string(i) +
+           "\", \"pos\": [" + std::to_string(double(i)*spacingCm) + ", 0.0, 0.0], "
+           "\"freepoint\": false, \"near_waypoint\": null, \"room\": null}";
+    out += (i+1<count) ? ",\n" : "\n";
+    }
+  out += "  ],\n  \"rooms\": [],\n  \"edges\": [\n";
+  const int dist = int(spacingCm);
+  for(size_t i=0; i+1<count; ++i) {
+    out += "    [" + std::to_string(i) + ", " + std::to_string(i+1) + ", " + std::to_string(dist) + "],\n"
+           "    [" + std::to_string(i+1) + ", " + std::to_string(i) + ", " + std::to_string(dist) + "]";
+    out += (i+2<count) ? ",\n" : "\n";
+    }
+  out += "  ],\n"
+         "  \"objects\": [\n"
+         "    {\"id\": 0, \"vob\": \"BENCH_0\", \"scheme\": \"BENCH\", \"focus\": \"\", \"pos\": [0.0, 0.0, 0.0], "
+         "\"waypoint\": 0, \"owner_npc\": null, \"owner_guild\": null, \"room\": null, \"container\": false}\n"
+         "  ],\n"
+         "  \"npcs\": [\n";
+  for(size_t i=0; i<count; ++i) {
+    out += "    {\"id\": \"VLK_S_" + std::to_string(i) + "\", \"key\": \"VLK_S_" + std::to_string(i) +
+           "#0\", \"name\": \"N" + std::to_string(i) + "\", \"guild\": 3, \"person\": true, "
+           "\"start_waypoint\": " + std::to_string(i) + ", \"start_aistate\": null, \"walk_cm_per_s\": 115.0, "
+           "\"mm_schedule\": null, \"routine\": [{\"start\": 0, \"end\": 0, \"state\": \"ZS_STAND_WP\", "
+           "\"waypoint\": " + std::to_string(i) + ", \"waypoint_name\": \"WP_" + std::to_string(i) + "\"}]}";
+    out += (i+1<count) ? ",\n" : "\n";
+    }
+  out += "  ]\n}\n";
+  return out;
+  }
+
+void testLazyRelPoolAndValidation(const Society::SimConfig& cfg) {
+  std::string sparseCfg = SyntheticConfig;
+  sparseCfg = replaceFirstStr(sparseCfg,
+                              R"({"id": "social",  "name": "social",  "empty_hours": 12, "low": 0.5,  "critical": 0.15, "start": 0.4, "awake_only": true})",
+                              R"({"id": "social",  "name": "social",  "empty_hours": 12, "low": 0.5,  "critical": 0.15, "start": 1.0, "awake_only": true})");
+  sparseCfg = replaceFirstStr(sparseCfg, R"("chat_range_min": 15,)", R"("chat_range_min": 5,)");
+
+  auto wSparse = Society::parseWorld(buildSparseWorldJson(128,4000.0),sparseCfg);
+  wSparse.exportHash = 0xCAFEBABE12345678ull;
+  auto simSparse = Society::makeSim(wSparse,cfg);
+
+  check(simSparse.s.social.relPool.empty(),"128-NPC unacquainted world must start with empty relPool");
+  for(uint32_t i=0; i<128u; ++i)
+    check(simSparse.s.social.relOffset[i]==0 && simSparse.s.social.relCount[i]==0 && simSparse.s.social.relCap[i]==0,
+          "unacquainted resident must have 0 relOffset/relCount/relCap");
+
+  runTo(simSparse,wSparse.startTime()+1);
+  Society::drainEvents(simSparse);
+  check(simSparse.s.social.relPool.empty(),"128-NPC sparse world must keep relPool empty with no interactions");
+
+  const std::string emptyCkpt = Society::serialize(simSparse);
+  auto simRoundTrip = Society::makeSim(wSparse,cfg);
+  Society::deserialize(simRoundTrip,emptyCkpt);
+  check(simRoundTrip.s.social.relPool.empty(),"serialize/deserialize round-trip must preserve empty relPool");
+  for(uint32_t i=0; i<128u; ++i)
+    check(simRoundTrip.s.social.relOffset[i]==0 && simRoundTrip.s.social.relCount[i]==0 &&
+          simRoundTrip.s.social.relCap[i]==0,"round-trip unacquainted relOffset/relCount/relCap must remain 0");
+
+  // Imported 0-relation guest must allocate 0 slots in relPool.
+  const auto trav0 = Society::exportTraveler(simSparse,10,9100);
+  const uint32_t g0 = Society::importTraveler(simSparse,trav0,10,10);
+  check(simSparse.s.social.relCap[g0]==0 && simSparse.s.social.relCount[g0]==0 &&
+        simSparse.s.social.relOffset[g0]==0 && simSparse.s.social.relPool.empty(),
+        "imported 0-relation guest must have relCap == 0 and keep relPool empty");
+
+  // Non-person and no-needs native NPC guard in upsertRelation.
+  std::string guardWorldJson = buildSparseWorldJson(3,4000.0);
+  guardWorldJson = replaceFirstStr(guardWorldJson,
+                                   R"("id": "VLK_S_1", "key": "VLK_S_1#0", "name": "N1", "guild": 3, "person": true)",
+                                   R"("id": "VLK_S_1", "key": "VLK_S_1#0", "name": "N1", "guild": 3, "person": false)");
+  guardWorldJson = replaceFirstStr(guardWorldJson,
+                                   R"("id": "VLK_S_2", "key": "VLK_S_2#0", "name": "N2", "guild": 3, "person": true)",
+                                   R"("id": "VLK_S_2", "key": "VLK_S_2#0", "name": "N2", "guild": 59, "person": true)");
+  auto wGuard = Society::parseWorld(guardWorldJson,sparseCfg);
+  auto simGuard = Society::makeSim(wGuard,cfg);
+  Society::upsertRelation(simGuard,1,0,50,10,10,0);
+  Society::upsertRelation(simGuard,2,0,50,10,10,0);
+  check(simGuard.s.social.relPool.empty() &&
+        simGuard.s.social.relCap[1]==0 && simGuard.s.social.relCount[1]==0 &&
+        simGuard.s.social.relCap[2]==0 && simGuard.s.social.relCount[2]==0 &&
+        Society::findRelation(simGuard,1,0)==nullptr && Society::findRelation(simGuard,2,0)==nullptr,
+        "upsertRelation must ignore non-person and no-needs native NPCs");
+
+  // relFree bucket reuse & zero-reset on 4 -> 8 -> 16 growth + deserialize() relFree reconstruction.
+  auto simReuse = Society::makeSim(wSparse,cfg);
+  runTo(simReuse,wSparse.startTime()+1);
+  Society::drainEvents(simReuse);
+  for(uint32_t k=0; k<4u; ++k)
+    Society::upsertRelation(simReuse,0,1000u+k,20,+5,+5,0);
+  check(simReuse.s.social.relOffset[0]==0 && simReuse.s.social.relCount[0]==4 &&
+        simReuse.s.social.relCap[0]==4 && simReuse.s.social.relPool.size()==4,
+        "first 4 relations must allocate a 4-slot bucket at offset 0");
+
+  Society::upsertRelation(simReuse,0,1004u,20,+5,+5,0); // 4 -> 8
+  check(simReuse.s.social.relOffset[0]==4 && simReuse.s.social.relCount[0]==5 &&
+        simReuse.s.social.relCap[0]==8 && simReuse.s.social.relPool.size()==12,
+        "5th relation must grow 4 -> 8 at offset 4");
+  bool zeroReset4 = true;
+  for(size_t s=0; s<4; ++s) {
+    const auto& r = simReuse.s.social.relPool[s];
+    if(r.otherId!=Society::NoNpc || r.fam!=0 || r.aff!=0 || r.trust!=128 ||
+       r.roleBits!=0 || r.debt!=0 || r.lastDay!=0)
+      zeroReset4 = false;
+    }
+  check(zeroReset4 && simReuse.s.social.relFree[0].size()==1 && simReuse.s.social.relFree[0][0]==0u,
+        "4 -> 8 growth must zero-reset freed 4-slot block and push offset 0 to relFree[0]");
+
+  for(uint32_t k=5u; k<=8u; ++k)
+    Society::upsertRelation(simReuse,0,1000u+k,20,+5,+5,0); // 8 -> 16 on k==8
+  check(simReuse.s.social.relOffset[0]==12 && simReuse.s.social.relCount[0]==9 &&
+        simReuse.s.social.relCap[0]==16 && simReuse.s.social.relPool.size()==28,
+        "9th relation must grow 8 -> 16 at offset 12");
+  bool zeroReset8 = true;
+  for(size_t s=4; s<12; ++s) {
+    const auto& r = simReuse.s.social.relPool[s];
+    if(r.otherId!=Society::NoNpc || r.fam!=0 || r.aff!=0 || r.trust!=128 ||
+       r.roleBits!=0 || r.debt!=0 || r.lastDay!=0)
+      zeroReset8 = false;
+    }
+  check(zeroReset8 && simReuse.s.social.relFree[1].size()==1 && simReuse.s.social.relFree[1][0]==4u,
+        "8 -> 16 growth must zero-reset freed 8-slot block and push offset 4 to relFree[1]");
+
+  // Serialize with freed [0..4) and [4..12) gaps, deserialize, and verify relFree reconstruction & reuse.
+  Society::drainEvents(simReuse);
+  const std::string gapCkpt = Society::serialize(simReuse);
+  auto simGapDes = Society::makeSim(wSparse,cfg);
+  Society::deserialize(simGapDes,gapCkpt);
+  check(simGapDes.s.social.relPool.size()==28 &&
+        simGapDes.s.social.relFree[1]==std::vector<uint32_t>({0u}) &&
+        simGapDes.s.social.relFree[0]==std::vector<uint32_t>({8u}),
+        "deserialize() must greedily reconstruct [0..12) gap into relFree[1]={0} (cap 8) and relFree[0]={8} (cap 4)");
+
+  // Verify relFree reuse on live simReuse (0 -> 4 -> 0).
+  for(uint32_t k=0; k<4u; ++k)
+    Society::upsertRelation(simReuse,1,2000u+k,15,+4,+4,0);
+  check(simReuse.s.social.relOffset[1]==0 && simReuse.s.social.relCap[1]==4 &&
+        simReuse.s.social.relPool.size()==28,
+        "simReuse NPC 1 must reuse freed 4-slot block at offset 0 without growing relPool");
+  Society::upsertRelation(simReuse,1,2004u,15,+4,+4,0); // 4 -> 8 reusing offset 4
+  check(simReuse.s.social.relOffset[1]==4 && simReuse.s.social.relCap[1]==8 &&
+        simReuse.s.social.relPool.size()==28,
+        "simReuse NPC 1 growing 4 -> 8 must reuse freed 8-slot block at offset 4 without growing relPool");
+  Society::upsertRelation(simReuse,2,3000u,15,+4,+4,0); // reuses [0..4) freed by NPC 1
+  check(simReuse.s.social.relOffset[2]==0 && simReuse.s.social.relCap[2]==4 &&
+        simReuse.s.social.relPool.size()==28,
+        "simReuse NPC 2 must reuse 4-slot block at offset 0 without growing relPool");
+
+  // Verify relFree reuse on deserialized simGapDes (8 -> 0 -> 8).
+  for(uint32_t k=0; k<4u; ++k)
+    Society::upsertRelation(simGapDes,1,2000u+k,15,+4,+4,0);
+  check(simGapDes.s.social.relOffset[1]==8 && simGapDes.s.social.relCap[1]==4 &&
+        simGapDes.s.social.relPool.size()==28,
+        "simGapDes NPC 1 must reuse reconstructed 4-slot block at offset 8 without growing relPool");
+  Society::upsertRelation(simGapDes,1,2004u,15,+4,+4,0); // 4 -> 8 reusing offset 0, frees offset 8
+  check(simGapDes.s.social.relOffset[1]==0 && simGapDes.s.social.relCap[1]==8 &&
+        simGapDes.s.social.relPool.size()==28,
+        "simGapDes NPC 1 growing 4 -> 8 must reuse reconstructed 8-slot block at offset 0 without growing relPool");
+  Society::upsertRelation(simGapDes,2,3000u,15,+4,+4,0); // reuses [8..12) freed by NPC 1
+  check(simGapDes.s.social.relOffset[2]==8 && simGapDes.s.social.relCap[2]==4 &&
+        simGapDes.s.social.relPool.size()==28,
+        "simGapDes NPC 2 must reuse 4-slot block at offset 8 without growing relPool");
+
+  // validateSocial hardening: overlap, non-power-of-2 cap, nonzero offset with 0 cap, cap > relationMaxCap.
+  const auto expectInvalidCkpt = [&](auto mutator, const std::string& msg) {
+    auto bad = simReuse;
+    Society::drainEvents(bad);
+    mutator(bad);
+    const std::string bytes = Society::serialize(bad);
+    auto dst = Society::makeSim(wSparse,cfg);
+    bool rejected = false;
+    try {
+      Society::deserialize(dst,bytes);
+      }
+    catch(const std::invalid_argument&) {
+      rejected = true;
+      }
+    check(rejected,msg);
+    };
+  expectInvalidCkpt([](Society::Sim& b) {
+    b.s.social.relOffset[3] = b.s.social.relOffset[1];
+    b.s.social.relCap[3]    = 4;
+    b.s.social.relCount[3]  = 1;
+    },"validateSocial must reject overlapping relation buckets");
+  expectInvalidCkpt([](Society::Sim& b) {
+    b.s.social.relCap[1]   = 6;
+    b.s.social.relCount[1] = 1;
+    },"validateSocial must reject non-power-of-2 relCap");
+  expectInvalidCkpt([](Society::Sim& b) {
+    b.s.social.relCap[3]    = 0;
+    b.s.social.relCount[3]  = 0;
+    b.s.social.relOffset[3] = 4;
+    },"validateSocial must reject nonzero relOffset when relCap == 0");
+  expectInvalidCkpt([](Society::Sim& b) {
+    b.s.social.relPool.resize(60,Society::RelationSlot{});
+    b.s.social.relOffset[1] = 28;
+    b.s.social.relCap[1]    = 32;
+    b.s.social.relCount[1]  = 1;
+    },"validateSocial must reject relCap exceeding relationMaxCap");
+  }
+
+void testFlatMapAndSimCopy(const Society::SimConfig& cfg) {
+  if(kCanCountAllocs) {
+    uint64_t allocs = 0, bytes = 0;
+    bool emptyOk = false;
+    {
+      ScopedAllocCounter counter(allocs,bytes);
+      Society::FlatMap<uint32_t,int32_t> fmEmpty32;
+      Society::FlatMap<uint64_t,Society::SimTime> fmEmpty64;
+      emptyOk = fmEmpty32.empty() && fmEmpty64.empty() &&
+                fmEmpty32.find(0)==fmEmpty32.end() && !fmEmpty32.contains(42) &&
+                fmEmpty32.count(7)==0 && fmEmpty32.erase(0)==0 &&
+                fmEmpty64.erase(0)==0 && fmEmpty32==fmEmpty32;
+    }
+    check(emptyOk && allocs==0 && bytes==0,"empty FlatMap must allocate 0 heap bytes");
+    }
+
+  // Differential fuzz vs std::unordered_map on FlatMap<uint32_t, int32_t>.
+  {
+    Society::FlatMap<uint32_t,int32_t> fm;
+    std::unordered_map<uint32_t,int32_t> ref;
+    uint64_t rng = 0x9E3779B97F4A7C15ULL;
+    const uint32_t specialKeys[] = {0u, 1u, 15u, 16u, 31u, 32u, 0x80000000u, 0xFFFFFFFFu};
+    const auto pickKey = [&]() -> uint32_t {
+      const uint64_t r = splitMix64(rng);
+      if((r & 7u)==0u)
+        return specialKeys[(r>>3) & 7u];
+      return uint32_t((r>>8) % 256u);
+      };
+
+    // Explicitly verify literal 0 key erase without iterator ambiguity.
+    fm[0] = 123;
+    ref[0] = 123;
+    check(fm.erase(0)==1 && ref.erase(0)==1 && !fm.contains(0),"FlatMap::erase(0) must erase key 0 unambiguously");
+
+    for(int step=0; step<6000; ++step) {
+      const uint32_t key = pickKey();
+      const uint64_t op = splitMix64(rng) % 10u;
+      const int32_t val = int32_t((splitMix64(rng) % 20001u)) - 10000;
+      if(op<=1u) {
+        fm[key] = val;
+        ref[key] = val;
+        } else if(op==2u) {
+        const auto [itF,insF] = fm.try_emplace(key,val);
+        const auto [itR,insR] = ref.try_emplace(key,val);
+        check(insF==insR && itF->first==itR->first && itF->second==itR->second,
+              "FlatMap try_emplace mismatch");
+        } else if(op==3u) {
+        const auto [itF,insF] = fm.emplace(key,val);
+        const auto [itR,insR] = ref.emplace(key,val);
+        check(insF==insR && itF->first==itR->first && itF->second==itR->second,
+              "FlatMap emplace mismatch");
+        } else if(op==4u) {
+        const size_t eF = fm.erase(key);
+        const size_t eR = ref.erase(key);
+        check(eF==eR,"FlatMap erase(key) count mismatch");
+        } else if(op==5u) {
+        const auto itF = fm.find(key);
+        const auto itR = ref.find(key);
+        check((itF==fm.end())==(itR==ref.end()),"FlatMap find presence mismatch");
+        if(itF!=fm.end())
+          check(itF->second==itR->second,"FlatMap find value mismatch");
+        check(fm.count(key)==ref.count(key) && fm.contains(key)==(ref.count(key)!=0),
+              "FlatMap count/contains mismatch");
+        } else if(op==6u) {
+        bool threwF = false, threwR = false;
+        int32_t vF = 0, vR = 0;
+        try { vF = fm.at(key); } catch(const std::out_of_range&) { threwF = true; }
+        try { vR = ref.at(key); } catch(const std::out_of_range&) { threwR = true; }
+        check(threwF==threwR && (threwF || vF==vR),"FlatMap at() mismatch");
+        } else if(op==7u) {
+        // Conditional erase(iterator) pruning loop: must visit every element exactly once.
+        std::unordered_map<uint32_t,int> visited;
+        const size_t beforeSz = fm.size();
+        for(auto it = fm.begin(); it != fm.end(); ) {
+          ++visited[it->first];
+          if((it->second & 1)!=0) {
+            ref.erase(it->first);
+            it = fm.erase(it);
+            } else {
+            ++it;
+            }
+          }
+        check(visited.size()==beforeSz,"FlatMap erase(it) loop missed elements");
+        for(const auto& [vk, vc] : visited)
+          check(vc==1,"FlatMap erase(it) loop double-visited an element");
+        } else if(op==8u) {
+        // Copy isolation & order-independent operator==.
+        Society::FlatMap<uint32_t,int32_t> copyConstructed(fm);
+        Society::FlatMap<uint32_t,int32_t> copyAssigned;
+        copyAssigned.reserve(64);
+        for(const auto& [rk, rv] : ref)
+          copyAssigned.emplace(rk,rv);
+        check(copyConstructed==fm && copyAssigned==fm,
+              "FlatMap operator== must be order- and capacity-independent");
+        copyConstructed[999999u] = 42;
+        check(!(copyConstructed==fm) && !fm.contains(999999u),
+              "FlatMap copy must stay isolated from source");
+        } else {
+        if(!fm.empty()) {
+          const ptrdiff_t stepIdx = ptrdiff_t(splitMix64(rng) % fm.size());
+          auto it = fm.begin() + stepIdx;
+          const uint32_t kDel = it->first;
+          ref.erase(kDel);
+          fm.erase(it);
+          }
+        }
+      check(fm.size()==ref.size(),"FlatMap size mismatch vs std::unordered_map");
+      if((step % 250)==0) {
+        for(const auto& [rk, rv] : ref) {
+          const auto itF = fm.find(rk);
+          check(itF!=fm.end() && itF->second==rv,"FlatMap full invariant check mismatch");
+          }
+        }
+      }
+    }
+
+  // Differential fuzz vs std::unordered_map on FlatMap<uint64_t, SimTime>.
+  {
+    Society::FlatMap<uint64_t,Society::SimTime> fm64;
+    std::unordered_map<uint64_t,Society::SimTime> ref64;
+    uint64_t rng = 0x123456789ABCDEF0ULL;
+    for(int step=0; step<5500; ++step) {
+      const uint64_t r = splitMix64(rng);
+      const uint64_t key = (r & 15u)==0u ? 0ull :
+                           (r & 15u)==1u ? 0xFFFFFFFFFFFFFFFFull :
+                           ((r & 63u) | ((r & 0xF00u)<<24));
+      const Society::SimTime val = Society::SimTime((splitMix64(rng) % 100000u));
+      const uint64_t op = splitMix64(rng) % 5u;
+      if(op==0u) {
+        fm64[key] = val;
+        ref64[key] = val;
+        } else if(op==1u) {
+        fm64.try_emplace(key,val);
+        ref64.try_emplace(key,val);
+        } else if(op==2u) {
+        check(fm64.erase(key)==ref64.erase(key),"FlatMap<uint64_t> erase mismatch");
+        } else if(op==3u) {
+        for(auto it = fm64.begin(); it != fm64.end(); ) {
+          if((it->first & 3u)==0u) {
+            ref64.erase(it->first);
+            it = fm64.erase(it);
+            } else {
+            ++it;
+            }
+          }
+        } else {
+        check(fm64.contains(key)==(ref64.count(key)!=0),"FlatMap<uint64_t> contains mismatch");
+        }
+      check(fm64.size()==ref64.size(),"FlatMap<uint64_t> size mismatch");
+      }
+    check(fm64.erase(0)==ref64.erase(0),"FlatMap<uint64_t>::erase(0) mismatch");
+  }
+
+  // 256-NPC sparse-population Society::Sim copy parity & telemetry.
+  {
+    std::string sparseCfg = SyntheticConfig;
+    sparseCfg = replaceFirstStr(sparseCfg,
+                                R"({"id": "social",  "name": "social",  "empty_hours": 12, "low": 0.5,  "critical": 0.15, "start": 0.4, "awake_only": true})",
+                                R"({"id": "social",  "name": "social",  "empty_hours": 12, "low": 0.5,  "critical": 0.15, "start": 1.0, "awake_only": true})");
+    sparseCfg = replaceFirstStr(sparseCfg, R"("chat_range_min": 15,)", R"("chat_range_min": 5,)");
+    const auto w256 = Society::parseWorld(buildSparseWorldJson(256,4000.0),sparseCfg);
+    auto sim256 = Society::makeSim(w256,cfg);
+    runTo(sim256,w256.startTime()+1);
+    Society::drainEvents(sim256);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    Society::Sim copy256 = sim256;
+    const auto t1 = std::chrono::steady_clock::now();
+    const double copyUs = std::chrono::duration<double,std::micro>(t1-t0).count();
+
+    check(copy256.s.social.relPool.empty() && sim256.s.social.relPool.empty(),
+          "256-NPC sparse Sim and copy must keep relPool empty");
+    check(copy256.s.social.gold==sim256.s.social.gold &&
+          copy256.s.social.relCap==sim256.s.social.relCap &&
+          copy256.s.social.proposals==sim256.s.social.proposals &&
+          copy256.s.social.pairCooldowns==sim256.s.social.pairCooldowns &&
+          copy256.s.social.merchantFood==sim256.s.social.merchantFood,
+          "256-NPC Sim copy must preserve exact SocialState");
+    std::printf("256-NPC sparse Sim: relPool_slots=%zu sizeof_SocialState=%zu copy_us=%.1f\n",
+                sim256.s.social.relPool.size(),sizeof(Society::SocialState),copyUs);
+  }
+  }
+
+void testBfsAndCandStamp(const Society::SimConfig& cfg) {
+  // 512-waypoint connected 32x16 grid graph.
+  constexpr uint32_t kRows = 16;
+  constexpr uint32_t kCols = 32;
+  constexpr uint32_t kPts  = kRows * kCols; // 512
+
+  auto buildGridWorld = [&](const std::vector<std::pair<uint32_t,bool>>& npcPlacements) {
+    std::string out;
+    out.reserve(128*1024);
+    out += "{\n"
+           "  \"format\": \"society-world\",\n"
+           "  \"version\": 3,\n"
+           "  \"world\": \"BFS512_TEST.ZEN\",\n"
+           "  \"data_fingerprint\": \"0000000000000000000000000000000000000000000000000000000000000003\",\n"
+           "  \"engine_commit\": \"test\",\n"
+           "  \"start\": {\"day\": 0, \"minute\": 480},\n"
+           "  \"clock\": {\"game_seconds_per_real_second\": 14.5},\n"
+           "  \"movement\": {\"walk_cm_per_s\": 115.0, \"run_cm_per_s\": 345.0, \"source\": \"synthetic\"},\n"
+           "  \"waypoints\": [\n";
+    for(uint32_t r=0; r<kRows; ++r) {
+      for(uint32_t c=0; c<kCols; ++c) {
+        const uint32_t id = r*kCols + c;
+        out += "    {\"id\": " + std::to_string(id) + ", \"name\": \"WP_" + std::to_string(id) +
+               "\", \"pos\": [" + std::to_string(double(c)*500.0) + ", 0.0, " + std::to_string(double(r)*500.0) +
+               "], \"freepoint\": false, \"near_waypoint\": null, \"room\": null}";
+        out += (id+1<kPts) ? ",\n" : "\n";
+        }
+      }
+    out += "  ],\n  \"rooms\": [],\n  \"edges\": [\n";
+    bool firstEdge = true;
+    const auto addEdge = [&](uint32_t a, uint32_t b) {
+      if(!firstEdge) out += ",\n";
+      firstEdge = false;
+      out += "    [" + std::to_string(a) + ", " + std::to_string(b) + ", 500]";
+      };
+    for(uint32_t r=0; r<kRows; ++r) {
+      for(uint32_t c=0; c<kCols; ++c) {
+        const uint32_t id = r*kCols + c;
+        if(r>0)       addEdge(id,id-kCols);
+        if(c>0)       addEdge(id,id-1);
+        if(c+1<kCols) addEdge(id,id+1);
+        if(r+1<kRows) addEdge(id,id+kCols);
+        }
+      }
+    out += "\n  ],\n"
+           "  \"objects\": [\n"
+           "    {\"id\": 0, \"vob\": \"BENCH_0\", \"scheme\": \"BENCH\", \"focus\": \"\", \"pos\": [0.0, 0.0, 0.0], "
+           "\"waypoint\": 0, \"owner_npc\": null, \"owner_guild\": null, \"room\": null, \"container\": false}\n"
+           "  ],\n"
+           "  \"npcs\": [\n";
+    for(size_t i=0; i<npcPlacements.size(); ++i) {
+      const uint32_t wp = npcPlacements[i].first;
+      const bool isShop = npcPlacements[i].second;
+      const std::string pfx = isShop ? "SHOP_" : "VLK_B_";
+      out += "    {\"id\": \"" + pfx + std::to_string(i) + "\", \"key\": \"" + pfx + std::to_string(i) +
+             "#0\", \"name\": \"" + pfx + std::to_string(i) + "\", \"guild\": 3, \"person\": true, "
+             "\"start_waypoint\": " + std::to_string(wp) + ", \"start_aistate\": null, \"walk_cm_per_s\": 115.0, "
+             "\"mm_schedule\": null, \"routine\": [{\"start\": 0, \"end\": 0, \"state\": \"ZS_STAND_WP\", "
+             "\"waypoint\": " + std::to_string(wp) + ", \"waypoint_name\": \"WP_" + std::to_string(wp) + "\"}]}";
+      out += (i+1<npcPlacements.size()) ? ",\n" : "\n";
+      }
+    out += "  ]\n}\n";
+    return out;
+    };
+
+  std::string bfsCfg = SyntheticConfig;
+  bfsCfg = replaceFirstStr(bfsCfg,R"("travel_limit_min": 60,)",R"("travel_limit_min": 240,)");
+  bfsCfg = replaceFirstStr(bfsCfg,R"("merchant_ids": ["ZURIS"],)",R"("merchant_ids": ["SHOP_"],)");
+  bfsCfg = replaceFirstStr(bfsCfg,R"("chat_range_min": 15,)",R"("chat_range_min": 240,)");
+  bfsCfg = replaceFirstStr(bfsCfg,R"("gossip_range_min": 30,)",R"("gossip_range_min": 240,)");
+
+  // Independent O(qt^2) BFS/dedup oracle producing the exact expected candidate NPC list.
+  const auto runOracleCands = [](const Society::Sim& sim, uint32_t npc, uint32_t origin) {
+    const auto& w = *sim.world;
+    const auto& ss = sim.s.social;
+    std::vector<uint32_t> cands;
+    const auto activeHuman = [&](uint32_t id) {
+      return id<ss.gold.size() && (sim.s.flags[id] & (Society::Dead | Society::Absent))==0 &&
+             Society::npcPerson(sim,id) && (id<w.npcs.size() ? w.npcNeeds[id]!=0 : (sim.s.guests[id-w.npcs.size()].flags & Society::Guest::HasNeeds)!=0);
+      };
+    const auto addCand = [&](uint32_t other) {
+      if(other==npc || other>=ss.gold.size() || !activeHuman(other))
+        return;
+      if(std::find(cands.begin(),cands.end(),other)==cands.end())
+        cands.push_back(other);
+      };
+    const uint32_t rOff = ss.relOffset[npc];
+    for(uint8_t i=0; i<ss.relCount[npc]; ++i) {
+      const uint32_t oid = ss.relPool[rOff+i].otherId;
+      uint32_t slot = Society::NoNpc;
+      if(oid>=sim.config.residentOffset && oid-sim.config.residentOffset<w.npcs.size())
+        slot = oid-sim.config.residentOffset;
+      if(slot<ss.gold.size())
+        addCand(slot);
+      }
+    const uint32_t originG = w.points.graph[origin];
+    auto scanG = [&](uint32_t g) {
+      ss.forEachAtPoint(g,[&](uint32_t p) {
+        if(cands.size()>=48)
+          return false;
+        addCand(p);
+        return true;
+        });
+      };
+    scanG(originG);
+    for(uint32_t e=w.edgeBegin[originG]; e<w.edgeBegin[originG+1] && cands.size()<48; ++e)
+      scanG(w.edgeTo[e]);
+    size_t merchFound = 0;
+    for(uint32_t c:cands) {
+      const auto role = Society::SocialRole(ss.socialRole[c]);
+      if(role==Society::SocialRole::Merchant || role==Society::SocialRole::Innkeeper)
+        ++merchFound;
+      }
+    if((merchFound<4 || true) && originG<ss.atPointHead.size()) {
+      uint32_t q[512];
+      size_t qh = 0, qt = 0, visited = 0;
+      q[qt++] = originG;
+      const size_t budget = 512u;
+      while(qh<qt && visited<budget) {
+        const uint32_t g = q[qh++];
+        for(uint32_t e=w.edgeBegin[g]; e<w.edgeBegin[g+1] && qt<budget && visited<budget; ++e) {
+          const uint32_t nb = w.edgeTo[e];
+          bool seen = false;
+          for(size_t k=0; k<qt; ++k)
+            if(q[k]==nb) { seen = true; break; }
+          if(!seen) {
+            q[qt++] = nb;
+            ss.forEachAtPoint(nb,[&](uint32_t p) {
+              if(++visited>budget)
+                return false;
+              const auto role = Society::SocialRole(ss.socialRole[p]);
+              if(role==Society::SocialRole::Merchant || role==Society::SocialRole::Innkeeper) {
+                const size_t before = cands.size();
+                addCand(p);
+                if(cands.size()>before) ++merchFound;
+                } else if(cands.size()<48) {
+                addCand(p);
+                }
+              return true;
+              });
+            }
+          }
+        }
+      }
+    std::sort(cands.begin(),cands.end());
+    return cands;
+    };
+
+  // Subcase A: 10 NPCs scattered across >2 hops on the 512-waypoint graph (verifies full candNpcs set & sort order).
+  {
+    const std::vector<std::pair<uint32_t,bool>> sparse10 = {
+      {0u, false}, {4u, false}, {35u, true}, {70u, false}, {102u, true},
+      {150u, false}, {210u, false}, {280u, false}, {360u, false}, {490u, false}
+      };
+    const auto w10 = Society::parseWorld(buildGridWorld(sparse10),bfsCfg);
+    auto sim10 = Society::makeSim(w10,cfg);
+    // NPC 0 has social critical (0.05 -> budget=512) and one distant relation to NPC 9 (at wp 490).
+    const size_t socIdx = Society::detail::cachedNeedIndex(w10,w10.socialIdx.needSocial,"social");
+    sim10.s.needLevel[0*Society::needCount(w10)+socIdx] = 0.05;
+    sim10.s.social.foodStock[0] = 4;
+    Society::upsertRelation(sim10,0,Society::detail::residentIdOf(sim10,9),50,+10,+10,0);
+
+    const auto expectedCands = runOracleCands(sim10,0,0);
+    check(expectedCands.size()==9u,"10-NPC 512-waypoint BFS must discover all 9 other NPCs");
+
+    Society::DecisionBatch b;
+    b.stride = w10.config.decisions.menu;
+    b.npc.push_back(0);
+    b.cause.push_back(Society::CauseStart);
+    b.count.push_back(1);
+    b.menu.resize(b.stride);
+    b.mask.resize(b.stride,0);
+    b.mask[0] = 1;
+    size_t cnt = 1;
+    Society::detail::appendSocialOptions(sim10,0,b,0,cnt,0,0,false);
+
+    std::vector<uint32_t> chatTargets, shopTargets;
+    for(size_t j=1; j<cnt; ++j) {
+      if(!b.mask[j]) continue;
+      const auto& o = b.menu[j];
+      if(o.type==Society::OptionType::Social && o.socialAction==Society::SocialAction::Chat)
+        chatTargets.push_back(o.targetNpc);
+      if(o.type==Society::OptionType::Social && o.socialAction==Society::SocialAction::TradeBuyMeal)
+        shopTargets.push_back(o.targetNpc);
+      }
+    std::vector<uint32_t> expectedChats(expectedCands.begin(),expectedCands.begin()+8);
+    check(chatTargets==expectedChats,"512-waypoint BFS Chat targets must match O(qt^2) oracle in sorted order");
+    check(shopTargets==std::vector<uint32_t>({2u,4u}),"512-waypoint BFS must find >2-hop merchants 2 and 4");
+  }
+
+  // Subcase B: 60 NPCs on 512-waypoint graph (48-candidate cap, budget=512, + pre-warmed 0-alloc steady state).
+  {
+    std::vector<std::pair<uint32_t,bool>> dense60;
+    dense60.push_back({0u,false});
+    for(uint32_t i=1; i<60u; ++i) {
+      const uint32_t wp = (i * 8u + 3u) % kPts;
+      const bool isShop = (i==15u || i==29u || i==43u || i==57u);
+      dense60.push_back({wp,isShop});
+      }
+    const auto w60 = Society::parseWorld(buildGridWorld(dense60),bfsCfg);
+    auto sim60 = Society::makeSim(w60,cfg);
+    const size_t socIdx = Society::detail::cachedNeedIndex(w60,w60.socialIdx.needSocial,"social");
+    sim60.s.needLevel[0*Society::needCount(w60)+socIdx] = 0.05;
+    sim60.s.social.foodStock[0] = 4;
+    Society::upsertRelation(sim60,0,Society::detail::residentIdOf(sim60,58),50,+10,+10,0);
+    Society::upsertRelation(sim60,0,Society::detail::residentIdOf(sim60,59),50,+10,+10,0);
+
+    const auto expectedCands = runOracleCands(sim60,0,0);
+    check(expectedCands.size()>=48u,"60-NPC 512-waypoint BFS must saturate the 48-candidate cap");
+
+    // Pre-warm Nearby::Index, Paths::length, DecisionBatch, and thread_local scratch buffers.
+    (void)sim60.nearbyIndexAt(0);
+    for(uint32_t pt=0; pt<kPts; ++pt)
+      (void)sim60.pathLength(0,pt);
+
+    Society::DecisionBatch bWarm;
+    bWarm.stride = w60.config.decisions.menu;
+    bWarm.npc.push_back(0);
+    bWarm.cause.push_back(Society::CauseStart);
+    bWarm.count.push_back(1);
+    bWarm.menu.resize(bWarm.stride);
+    bWarm.mask.resize(bWarm.stride,0);
+    bWarm.mask[0] = 1;
+    size_t cntWarm = 1;
+    Society::detail::appendSocialOptions(sim60,0,bWarm,0,cntWarm,0,0,false);
+
+    std::vector<uint32_t> chatTargets, shopTargets;
+    for(size_t j=1; j<cntWarm; ++j) {
+      if(!bWarm.mask[j]) continue;
+      const auto& o = bWarm.menu[j];
+      if(o.type==Society::OptionType::Social && o.socialAction==Society::SocialAction::Chat)
+        chatTargets.push_back(o.targetNpc);
+      if(o.type==Society::OptionType::Social && o.socialAction==Society::SocialAction::TradeBuyMeal)
+        shopTargets.push_back(o.targetNpc);
+      }
+    std::vector<uint32_t> expectedChats(expectedCands.begin(),expectedCands.begin()+8);
+    std::vector<uint32_t> expectedShops;
+    for(uint32_t c:expectedCands)
+      if(Society::SocialRole(sim60.s.social.socialRole[c])==Society::SocialRole::Merchant)
+        expectedShops.push_back(c);
+    if(expectedShops.size()>4u)
+      expectedShops.resize(4u);
+    check(chatTargets==expectedChats,"60-NPC 512-waypoint BFS Chat targets must match O(qt^2) oracle");
+    check(shopTargets==expectedShops,"60-NPC 512-waypoint BFS merchant targets must match O(qt^2) oracle");
+
+    // Pre-warmed steady-state 0-alloc check.
+    uint64_t allocs = 0, bytes = 0;
+    size_t cntZero = 1;
+    {
+      ScopedAllocCounter counter(allocs,bytes);
+      bWarm.mask[0] = 1;
+      Society::detail::appendSocialOptions(sim60,0,bWarm,0,cntZero,0,0,false);
+    }
+    if(kCanCountAllocs)
+      check(allocs==0 && bytes==0,"warm 512-waypoint BFS appendSocialOptions must perform 0 heap allocations");
+    check(cntZero==cntWarm,"warm repeat call must produce identical option count");
+  }
+  }
+
+void testWalkMemoAndNearbyFastPath(const Society::SimConfig& cfg) {
+  // Multi-component world exercising:
+  // 0: WP_ORIGIN (0,0,0)
+  // 1: WP_NEAR (300,0,0) <= NearPointCm
+  // 2: WP_MID (1200,0,0) in Nearby::Index::pointSlots
+  // 3: FP_SMALLTALK_01 (1350,0,0) freepoint with graphCm=150 > 0 near WP_MID
+  // 4: WP_NOTARGET (1800,0,0) in unowned room with no objects/freepoints -> findPointCm(4) == -1
+  // 5: WP_FAR (12000,0,0) beyond Nearby::reach (travel_limit_min=5 -> reach ~2488cm), within gossip/task range
+  // 6: WP_COMP1 (50000,0,0) disconnected component
+  const char* WalkMemoWorld = R"JSON({
+    "format": "society-world",
+    "version": 3,
+    "world": "WALK_MEMO_TEST.ZEN",
+    "data_fingerprint": "0000000000000000000000000000000000000000000000000000000000000004",
+    "engine_commit": "test",
+    "start": {"day": 0, "minute": 480},
+    "clock": {"game_seconds_per_real_second": 14.5},
+    "movement": {"walk_cm_per_s": 115.0, "run_cm_per_s": 345.0, "source": "synthetic"},
+    "waypoints": [
+      {"id": 0, "name": "WP_ORIGIN",       "pos": [0.0, 0.0, 0.0],     "freepoint": false, "near_waypoint": null, "room": null},
+      {"id": 1, "name": "WP_NEAR",         "pos": [300.0, 0.0, 0.0],   "freepoint": false, "near_waypoint": null, "room": null},
+      {"id": 2, "name": "WP_MID",          "pos": [1200.0, 0.0, 0.0],  "freepoint": false, "near_waypoint": null, "room": null},
+      {"id": 3, "name": "FP_SMALLTALK_01", "pos": [1350.0, 0.0, 0.0],  "freepoint": true,  "near_waypoint": 2,    "room": null},
+      {"id": 4, "name": "WP_NOTARGET",     "pos": [1800.0, 0.0, 0.0],  "freepoint": false, "near_waypoint": null, "room": "EMPTY_ROOM"},
+      {"id": 5, "name": "WP_FAR",          "pos": [12000.0, 0.0, 0.0], "freepoint": false, "near_waypoint": null, "room": null},
+      {"id": 6, "name": "WP_COMP1",        "pos": [50000.0, 0.0, 0.0], "freepoint": false, "near_waypoint": null, "room": null}
+    ],
+    "rooms": [
+      {"name": "EMPTY_ROOM", "owner_npc": null, "owner_guild": null}
+    ],
+    "edges": [
+      [0, 1, 300],  [0, 2, 1200], [0, 4, 1800],
+      [1, 0, 300],
+      [2, 0, 1200], [2, 5, 10800],
+      [4, 0, 1800],
+      [5, 2, 10800]
+    ],
+    "objects": [
+      {"id": 0, "vob": "BENCH_0", "scheme": "BENCH", "focus": "", "pos": [0.0,0.0,0.0],    "waypoint": 0, "owner_npc": null, "owner_guild": null, "room": null, "container": false},
+      {"id": 1, "vob": "BENCH_2", "scheme": "BENCH", "focus": "", "pos": [1200.0,0.0,0.0], "waypoint": 2, "owner_npc": null, "owner_guild": null, "room": null, "container": false}
+    ],
+    "npcs": [
+      {"id": "VLK_ACTOR", "key": "VLK_ACTOR#0", "name": "Actor", "guild": 3, "person": true, "start_waypoint": 2, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 0, "waypoint_name": "WP_ORIGIN"}]},
+      {"id": "VLK_FAR", "key": "VLK_FAR#0", "name": "Far", "guild": 3, "person": true, "start_waypoint": 5, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 5, "waypoint_name": "WP_FAR"}]},
+      {"id": "VLK_NEAR", "key": "VLK_NEAR#0", "name": "Near", "guild": 3, "person": true, "start_waypoint": 1, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 1, "waypoint_name": "WP_NEAR"}]},
+      {"id": "SHOP_MID", "key": "SHOP_MID#0", "name": "Shop", "guild": 3, "person": true, "start_waypoint": 2, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 2, "waypoint_name": "WP_MID"}]},
+      {"id": "VLK_FP", "key": "VLK_FP#0", "name": "Fp", "guild": 3, "person": true, "start_waypoint": 3, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 3, "waypoint_name": "FP_SMALLTALK_01"}]},
+      {"id": "VLK_NOTGT", "key": "VLK_NOTGT#0", "name": "NoTgt", "guild": 3, "person": true, "start_waypoint": 4, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 4, "waypoint_name": "WP_NOTARGET"}]},
+      {"id": "VLK_COMP1", "key": "VLK_COMP1#0", "name": "Comp1", "guild": 3, "person": true, "start_waypoint": 6, "start_aistate": null, "walk_cm_per_s": 115.0, "mm_schedule": null,
+       "routine": [{"start": 0, "end": 0, "state": "ZS_STAND_WP", "waypoint": 6, "waypoint_name": "WP_COMP1"}]}
+    ]
+  })JSON";
+
+  std::string walkCfg = SyntheticConfig;
+  walkCfg = replaceFirstStr(walkCfg,R"("travel_limit_min": 60,)",R"("travel_limit_min": 5,)");
+  walkCfg = replaceFirstStr(walkCfg,R"("horizon_min": 60,)",R"("horizon_min": 5,)");
+  walkCfg = replaceFirstStr(walkCfg,R"("merchant_ids": ["ZURIS"],)",R"("merchant_ids": ["SHOP_"],)");
+  walkCfg = replaceFirstStr(walkCfg,R"("chat_range_min": 15,)",R"("chat_range_min": 15,)");
+  walkCfg = replaceFirstStr(walkCfg,R"("gossip_range_min": 30,)",R"("gossip_range_min": 60,)");
+  walkCfg = replaceFirstStr(walkCfg,R"("task_range_min": 60,)",R"("task_range_min": 120,)");
+
+  auto wWalk = Society::parseWorld(WalkMemoWorld,walkCfg);
+  size_t hIdx = 0, gIdx = 0;
+  for(size_t k=0; k<wWalk.config.scales.size(); ++k) {
+    if(wWalk.config.scales[k]=="honesty") hIdx = k;
+    if(wWalk.config.scales[k]=="greed")   gIdx = k;
+    }
+  wWalk.npcScale.assign(wWalk.npcs.size()*wWalk.config.scales.size(),uint8_t(wWalk.config.middle));
+  wWalk.npcScale[0*wWalk.config.scales.size()+hIdx] = 1; // honesty <= 2 for Steal
+  wWalk.npcScale[0*wWalk.config.scales.size()+gIdx] = 5; // greed >= 4
+
+  auto simWalk = Society::makeSim(wWalk,cfg);
+  // Move Actor (0) from start_waypoint WP_MID (2) to WP_ORIGIN (0) so SafetyShelter travels 0 -> 2.
+  Society::syncActor(simWalk,0,{0,false});
+  simWalk.s.social.gold[0] = 50;
+  simWalk.s.social.goodsStock[0] = 2;
+  simWalk.s.social.safety[0] = 3000; // lowSafety -> SafetyShelter to WP_MID (2)
+  simWalk.s.social.gold[2] = 25;     // Steal target at WP_NEAR (1)
+
+  // Add a fresh Theft belief on Actor (0) and pre-seed SHOP_MID (3) so Bucket 1 fits all targets including WP_FAR (1).
+  Society::BeliefSlot bl{};
+  bl.subject = 2; bl.object = 0; bl.timeMin = uint32_t(simWalk.s.now/60);
+  bl.kind = uint8_t(Society::BeliefKind::Theft); bl.source = uint8_t(Society::BeliefSource::Saw); bl.strength = 230;
+  Society::addBelief(simWalk,0,bl);
+  Society::addBelief(simWalk,3,bl);
+
+  // Add relations to VLK_FAR (1) and VLK_COMP1 (6) so both are in candNpcs despite distance/component.
+  Society::upsertRelation(simWalk,0,Society::detail::residentIdOf(simWalk,1),50,+10,+10,0);
+  Society::upsertRelation(simWalk,0,Society::detail::residentIdOf(simWalk,6),50,+10,+10,0);
+
+  // Patch active Directive task targeting WP_FAR (5) beyond Nearby::reach!
+  Society::Patch pt{};
+  pt.kind = Society::PatchKind::CreateTask; pt.npc = 0; pt.otherNpc = Society::PlayerId;
+  pt.subKind = uint8_t(Society::TaskKind::Directive); pt.point = 5; pt.minutes = 180; pt.goldDelta = 10;
+  Society::PatchResult rpt{};
+  Society::patch(simWalk,{&pt,1},{&rpt,1});
+  check(rpt.status==Society::PatchRejectReason::Ok,"Directive task at WP_FAR must succeed");
+
+  // Verify Nearby::Index coverage of test cases: freepoint (3) in pointSlots, no-targets (4) and far (5) miss.
+  const auto& originIdx = simWalk.nearbyIndexAt(0);
+  check(originIdx.findPointCm(2)==1200,"WP_MID (2) must be in Nearby::Index::pointSlots");
+  check(originIdx.findPointCm(3)==1350,"FP_SMALLTALK_01 (3) with graphCm=150 must be in Nearby::Index::pointSlots");
+  check(originIdx.findPointCm(4)==-1,"WP_NOTARGET (4) without w.targets must miss Nearby::Index::findPointCm");
+  check(originIdx.findPointCm(5)==-1,"WP_FAR (5) beyond Nearby::reach must miss Nearby::Index::findPointCm");
+
+  // Pre-warm pathLength for all points 0..6 for uncached oracle comparison and 0-alloc test.
+  for(uint32_t ptId=0; ptId<7u; ++ptId)
+    (void)simWalk.pathLength(0,ptId);
+
+  Society::DecisionBatch b;
+  b.stride = wWalk.config.decisions.menu;
+  b.npc.push_back(0);
+  b.cause.push_back(Society::CauseStart);
+  b.count.push_back(1);
+  b.menu.resize(b.stride);
+  b.mask.resize(b.stride,0);
+  b.mask[0] = 1;
+  size_t cnt = 1;
+  Society::detail::appendSocialOptions(simWalk,0,b,0,cnt,0,0,false);
+
+  bool sawChat = false, sawGossip = false, sawBuyMeal = false, sawSellGoods = false;
+  bool sawTaskWork = false, sawShelter = false, sawSteal = false;
+  bool sawNearPt = false, sawFpPt = false, sawNoTargetPt = false, sawFarPt = false;
+  const double walkSpeed = Society::npcWalkSpeed(simWalk,0);
+  for(size_t j=1; j<cnt; ++j) {
+    if(!b.mask[j]) continue;
+    const auto& o = b.menu[j];
+    if(o.type!=Society::OptionType::Social) continue;
+    check(o.point!=6u,"disconnected component point 6 must never produce a reachable social option");
+
+    Society::Time expectedTr = 0;
+    if(o.point!=0u && !Society::detail::near(wWalk,0u,o.point)) {
+      const int64_t cm = simWalk.pathLength(0u,o.point);
+      expectedTr = cm<0 ? Society::Time(-1) : Society::travelSeconds(cm,walkSpeed,wWalk.clockRate);
+      }
+    check(o.travel==expectedTr,"walkTimeBetween memo/Nearby fast-path travel must match uncached pathLength bit-for-bit");
+
+    if(o.socialAction==Society::SocialAction::Chat)           sawChat = true;
+    if(o.socialAction==Society::SocialAction::Gossip)         sawGossip = true;
+    if(o.socialAction==Society::SocialAction::TradeBuyMeal)   sawBuyMeal = true;
+    if(o.socialAction==Society::SocialAction::TradeSellGoods) sawSellGoods = true;
+    if(o.socialAction==Society::SocialAction::TaskWork)       sawTaskWork = true;
+    if(o.socialAction==Society::SocialAction::SafetyShelter)  sawShelter = true;
+    if(o.socialAction==Society::SocialAction::Steal)          sawSteal = true;
+
+    if(o.point==1u) sawNearPt = true;
+    if(o.point==3u) sawFpPt = true;
+    if(o.point==4u) sawNoTargetPt = true;
+    if(o.point==5u) sawFarPt = true;
+    }
+  check(sawChat && sawGossip && sawBuyMeal && sawSellGoods && sawTaskWork && sawShelter && sawSteal,
+        "walk memo test must exercise Chat, Gossip, TradeBuyMeal, TradeSellGoods, TaskWork, SafetyShelter, Steal");
+  check(sawNearPt && sawFpPt && sawNoTargetPt && sawFarPt,
+        "walk memo test must cover NearPointCm, freepoint graphCm>0, no-targets fallback, and beyond-reach fallback");
+
+  // Pre-warmed steady-state 0-alloc check.
+  uint64_t allocs = 0, bytes = 0;
+  size_t cntZero = 1;
+  {
+    ScopedAllocCounter counter(allocs,bytes);
+    b.mask[0] = 1;
+    Society::detail::appendSocialOptions(simWalk,0,b,0,cntZero,0,0,false);
+  }
+  if(kCanCountAllocs)
+    check(allocs==0 && bytes==0,"warm walkMemo appendSocialOptions must perform 0 heap allocations");
+  check(cntZero==cnt,"warm repeat call must preserve exact option count");
+  }
+
+void testRowNeedMemoSameSecondCacheParity(const Society::World& w, const Society::SimConfig& cfg) {
+  auto simMemo = Society::makeSim(w,cfg);
+  const size_t nN = Society::needCount(w);
+  const size_t foodIdx    = Society::detail::cachedNeedIndex(w,w.socialIdx.needFood,"food");
+  const size_t socialIdx  = Society::detail::cachedNeedIndex(w,w.socialIdx.needSocial,"social");
+  const size_t leisureIdx = Society::detail::cachedNeedIndex(w,w.socialIdx.needLeisure,"leisure");
+
+  // Distinct need profiles for Diego (5), Lester (6), and Hagen (7) at WP_SQUARE (0), all needing BENCH_1 (capacity 1).
+  simMemo.s.needLevel[5*nN + foodIdx]    = 0.30;
+  simMemo.s.needLevel[5*nN + socialIdx]  = 0.35;
+  simMemo.s.needLevel[5*nN + leisureIdx] = 0.05;
+  simMemo.s.social.gold[5]               = 40;
+
+  simMemo.s.needLevel[6*nN + foodIdx]    = 0.85;
+  simMemo.s.needLevel[6*nN + socialIdx]  = 0.25;
+  simMemo.s.needLevel[6*nN + leisureIdx] = 0.05;
+  simMemo.s.social.gold[6]               = 40;
+
+  simMemo.s.needLevel[7*nN + foodIdx]    = 0.20;
+  simMemo.s.needLevel[7*nN + socialIdx]  = 0.90;
+  simMemo.s.needLevel[7*nN + leisureIdx] = 0.05;
+  simMemo.s.social.gold[7]               = 40;
+
+  Society::BeliefSlot bSlot{};
+  bSlot.subject = 2; bSlot.object = 0; bSlot.timeMin = uint32_t(simMemo.s.now/60);
+  bSlot.kind = uint8_t(Society::BeliefKind::Theft); bSlot.source = uint8_t(Society::BeliefSource::Saw); bSlot.strength = 220;
+  Society::addBelief(simMemo,6,bSlot);
+  Society::addBelief(simMemo,7,bSlot);
+
+  // Batch 1 at w.startTime(): populates SameSecondCache. Have 5, 6, 7 pick capacity-1 BENCH_1 (object == 2).
+  Society::DecisionBatch b1;
+  const size_t rows1 = Society::advanceToMenu(simMemo,b1,w.startTime());
+  check(rows1>=4,"Batch 1 must include multiple free-entry deciders");
+  std::vector<Society::Choice> ch1;
+  ch1.reserve(b1.size());
+  bool found5 = false, found6 = false, found7 = false;
+  for(size_t r=0; r<b1.size(); ++r) {
+    const uint32_t npc = b1.npc[r];
+    uint16_t pick = 0;
+    if(npc==5u || npc==6u || npc==7u) {
+      for(size_t j=1; j<b1.count[r]; ++j) {
+        const auto& opt = b1.menu[r*b1.stride+j];
+        if(b1.mask[r*b1.stride+j] && opt.type==Society::OptionType::Object && opt.object==2u) {
+          pick = uint16_t(j);
+          if(npc==5u) found5 = true;
+          if(npc==6u) found6 = true;
+          if(npc==7u) found7 = true;
+          break;
+          }
+        }
+      }
+    ch1.push_back({npc,pick,Society::Chooser::External});
+    }
+  check(found5 && found6 && found7,"NPCs 5, 6, 7 must all see BENCH_1 in Batch 1");
+  Society::act(simMemo,ch1);
+
+  // Re-ask Zuris (1) (cache invalidated when he chose Routine) so Batch 2 exercises miss (1) -> hit (6) -> hit (7).
+  Society::detail::askSocial(simMemo,1u,Society::CauseFreeEntry);
+  check(simMemo.sameSecCache.at==w.startTime() &&
+        simMemo.sameSecCache.slotOf[1u]==Society::NoNpc &&
+        simMemo.sameSecCache.slotOf[6u]!=Society::NoNpc &&
+        simMemo.sameSecCache.slotOf[7u]!=Society::NoNpc,
+        "Batch 2 setup must combine cache miss (1) with SameSecondCache hits (6, 7)");
+
+  // Snapshot before Batch 2 for cleared-cache and direct nullptr reference comparison.
+  auto simRef = simMemo;
+  simRef.sameSecCache.clear();
+  auto simDirect = simRef;
+
+  Society::DecisionBatch b2Hit, b2Miss;
+  Society::advanceToMenu(simMemo,b2Hit,w.startTime());
+  Society::advanceToMenu(simRef,b2Miss,w.startTime());
+
+  check(b2Hit.npc==b2Miss.npc && b2Hit.cause==b2Miss.cause && b2Hit.count==b2Miss.count &&
+        b2Hit.mask==b2Miss.mask && b2Hit.menu.size()==b2Miss.menu.size(),
+        "SameSecondCache hit batch shape and masks must match cache-miss batch bit-for-bit");
+  bool menuMatch = b2Hit.menu.size()==b2Miss.menu.size();
+  for(size_t i=0; i<b2Hit.menu.size() && menuMatch; ++i)
+    if(!sameOption(b2Hit.menu[i],b2Miss.menu[i]))
+      menuMatch = false;
+  check(menuMatch,"SameSecondCache hit DecisionBatch menu must match cache-miss menu bit-for-bit");
+
+  std::vector<float> scoresHit(b2Hit.size()*b2Hit.stride);
+  std::vector<float> scoresMiss(b2Miss.size()*b2Miss.stride);
+  Society::teacherScores(simMemo,b2Hit,scoresHit);
+  Society::teacherScores(simRef,b2Miss,scoresMiss);
+  check(scoresHit==scoresMiss,"SameSecondCache hit teacherScores must match cache-miss scores bit-for-bit");
+
+  // Direct comparison against appendSocialOptions(..., nullptr) & scoreSocialOption(..., nullptr) for NPCs 6 and 7.
+  for(uint32_t targetNpc : {6u, 7u}) {
+    size_t rowIdx = b2Hit.size();
+    for(size_t r=0; r<b2Hit.size(); ++r)
+      if(b2Hit.npc[r]==targetNpc) { rowIdx = r; break; }
+    check(rowIdx<b2Hit.size(),"target NPC must appear in Batch 2");
+    if(rowIdx>=b2Hit.size())
+      continue;
+
+    double nowArr[8]{}, decayArr[8]{};
+    Society::detail::RowNeedMemo explicitMemo;
+    explicitMemo.valid = true;
+    for(size_t k=0; k<nN; ++k) {
+      nowArr[k]            = Society::needLevel(simDirect,targetNpc,k);
+      decayArr[k]          = Society::needDecay(simDirect,targetNpc,k);
+      explicitMemo.now[k]   = nowArr[k];
+      explicitMemo.decay[k] = decayArr[k];
+      }
+
+    // Extract object-only prefix before Social options, then compare appendSocialOptions(&explicitMemo) vs (nullptr).
+    Society::DecisionBatch bWithMemo, bNullMemo;
+    bWithMemo.stride = b2Hit.stride;
+    bWithMemo.npc.push_back(targetNpc);
+    bWithMemo.cause.push_back(b2Hit.cause[rowIdx]);
+    bWithMemo.menu.resize(bWithMemo.stride);
+    bWithMemo.mask.resize(bWithMemo.stride,0);
+    size_t prefixCnt = 0;
+    for(size_t j=0; j<b2Hit.count[rowIdx]; ++j) {
+      const auto& opt = b2Hit.menu[rowIdx*b2Hit.stride+j];
+      if(opt.type==Society::OptionType::Social)
+        break;
+      bWithMemo.menu[prefixCnt] = opt;
+      bWithMemo.mask[prefixCnt] = b2Hit.mask[rowIdx*b2Hit.stride+j];
+      ++prefixCnt;
+      }
+    bWithMemo.count.push_back(uint8_t(prefixCnt));
+    bNullMemo = bWithMemo;
+    size_t cntMemo = prefixCnt, cntNull = prefixCnt;
+    Society::detail::appendSocialOptions(simDirect,targetNpc,bWithMemo,0,cntMemo,simDirect.s.place[targetNpc],0,false,&explicitMemo);
+    Society::detail::appendSocialOptions(simDirect,targetNpc,bNullMemo,0,cntNull,simDirect.s.place[targetNpc],0,false,nullptr);
+    check(cntMemo==cntNull,"appendSocialOptions(&memo) vs (nullptr) count must match");
+    bool directMenuOk = cntMemo==cntNull;
+    for(size_t j=0; j<cntMemo && directMenuOk; ++j)
+      if(bWithMemo.mask[j]!=bNullMemo.mask[j] || !sameOption(bWithMemo.menu[j],bNullMemo.menu[j]))
+        directMenuOk = false;
+    check(directMenuOk,"appendSocialOptions(&memo) must match appendSocialOptions(nullptr) bit-for-bit");
+
+    bool directScoreOk = true;
+    for(size_t j=0; j<cntNull; ++j) {
+      if(!bNullMemo.mask[j] || bNullMemo.menu[j].type!=Society::OptionType::Social)
+        continue;
+      const double sDecay = Society::detail::scoreSocialOption(simDirect,targetNpc,bNullMemo.menu[j],nowArr,nN,decayArr);
+      const double sNull  = Society::detail::scoreSocialOption(simDirect,targetNpc,bNullMemo.menu[j],nowArr,nN,nullptr);
+      if(sDecay!=sNull)
+        directScoreOk = false;
+      }
+    check(directScoreOk,"scoreSocialOption(..., decay) must match scoreSocialOption(..., nullptr) bit-for-bit");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -223,10 +1382,21 @@ int main() {
           sim.s.social.gold[1]==4*w.config.social.startGold,"only the uniform start removes shop endowments");
     }
 
-    // 2. Tiered relation caps (32 hubs, 16 ordinary) + DutyGroup creation for Pablo(3) & Mika(4).
-    check(sim.s.social.relCap[0]==Society::HubRelCap,"Cardif (innkeeper) must have 32 relation cap");
-    check(sim.s.social.relCap[1]==Society::HubRelCap,"Zuris (merchant) must have 32 relation cap");
-    check(sim.s.social.relCap[5]==Society::OrdinaryRelCap,"Diego must have 16 relation cap");
+    // 2. Lazy relation caps (0 unacquainted / 4 initial -> 16 ordinary / 32 hub) + DutyGroup creation for Pablo(3) & Mika(4).
+    check(sim.s.social.relCap[2]==0 && sim.s.social.relCount[2]==0 && sim.s.social.relOffset[2]==0,
+          "unacquainted Lobart must start with 0 relCap/relCount/relOffset");
+    check(sim.s.social.relCap[7]==0 && sim.s.social.relCount[7]==0 && sim.s.social.relOffset[7]==0,
+          "unacquainted Hagen must start with 0 relCap/relCount/relOffset");
+    check(sim.s.social.relCap[0]==Society::InitRelCap && sim.s.social.relCap[0]<Society::OrdinaryRelCap,
+          "acquainted Cardif must start with lazy InitRelCap (4)");
+    check(sim.s.social.relCap[1]==Society::InitRelCap && sim.s.social.relCap[5]==Society::InitRelCap,
+          "acquainted Zuris and Diego must start with lazy InitRelCap (4)");
+    check(Society::relationMaxCap(sim.s.social,0)==Society::HubRelCap,
+          "Cardif (innkeeper) max relation cap must be 32");
+    check(Society::relationMaxCap(sim.s.social,1)==Society::HubRelCap,
+          "Zuris (merchant) max relation cap must be 32");
+    check(Society::relationMaxCap(sim.s.social,5)==Society::OrdinaryRelCap,
+          "Diego (ordinary) max relation cap must be 16");
     check(sim.s.social.dutyGroups.size()==1,"Pablo & Mika must form 1 universal DutyGroup");
     check(sim.s.social.dutyGroupOf[3]==0 && sim.s.social.dutyGroupOf[4]==0,"guards assigned to DutyGroup 0");
     check(sim.s.social.dutyPhase[3]!=sim.s.social.dutyPhase[4],"guards must have staggered shift phases");
@@ -276,12 +1446,32 @@ int main() {
     check(Society::findRelation(sim,3,4)!=nullptr &&
           (Society::findRelation(sim,3,4)->roleBits & Society::RelPinned)!=0,"shift partners must be Pinned");
 
-    // 3. Relation eviction protection (Pinned + PlayerId) and overflow handling.
+    // 3. Relation eviction protection (Pinned + PlayerId + ActiveDebt) and lazy bucket growth (4->8->16->32).
     Society::upsertRelation(sim,5,Society::PlayerId,50,+20,+30,0,Society::RelPinned);
     for(uint32_t fake=100; fake<130; ++fake)
       Society::upsertRelation(sim,5,fake,10,+1,0,0,0);
-    check(sim.s.social.relCount[5]==Society::OrdinaryRelCap,"ordinary cap 16 must hold");
+    check(sim.s.social.relCount[5]==Society::OrdinaryRelCap && sim.s.social.relCap[5]==Society::OrdinaryRelCap,
+          "ordinary cap 16 must hold");
     check(Society::findRelation(sim,5,Society::PlayerId)!=nullptr,"Pinned PlayerId relation must never be evicted");
+
+    // Hub NPC Cardif (0) starts at relCount==3, relCap==4: verify 4 -> 8 -> 16 -> 32 growth and cap-32 eviction protection.
+    Society::upsertRelation(sim,0,Society::PlayerId,40,+15,+20,0,Society::RelPinned);
+    check(sim.s.social.relCount[0]==4 && sim.s.social.relCap[0]==4,"Cardif 4th relation must fit in InitRelCap 4");
+    Society::upsertRelation(sim,0,200u,30,+5,+5,15,Society::RelActiveDebt);
+    check(sim.s.social.relCount[0]==5 && sim.s.social.relCap[0]==8,"Cardif 5th relation must grow relCap 4 -> 8");
+    for(uint32_t fake=201u; fake<=204u; ++fake)
+      Society::upsertRelation(sim,0,fake,10,+1,0,0,0);
+    check(sim.s.social.relCount[0]==9 && sim.s.social.relCap[0]==16,"Cardif 9th relation must grow relCap 8 -> 16");
+    for(uint32_t fake=205u; fake<=212u; ++fake)
+      Society::upsertRelation(sim,0,fake,10,+1,0,0,0);
+    check(sim.s.social.relCount[0]==17 && sim.s.social.relCap[0]==32,"Cardif 17th relation must grow relCap 16 -> 32");
+    for(uint32_t fake=213u; fake<=240u; ++fake)
+      Society::upsertRelation(sim,0,fake,10,+1,0,0,0);
+    check(sim.s.social.relCount[0]==Society::HubRelCap && sim.s.social.relCap[0]==Society::HubRelCap,
+          "hub cap 32 must hold on Cardif");
+    check(Society::findRelation(sim,0,Society::PlayerId)!=nullptr &&
+          Society::findRelation(sim,0,200u)!=nullptr,
+          "hub eviction at cap 32 must preserve RelPinned and RelActiveDebt relations");
 
     // 4. Belief deduplication, TTL, and Traveler v2 migration (up to 4 beliefs).
     for(uint8_t k=1; k<=5; ++k) {
@@ -3143,6 +4333,14 @@ int main() {
     for(size_t i=0; i<4; ++i)
       jver |= uint32_t(uint8_t(jh[8+i]))<<(8*i);
     check(jver==Society::Journal::SocialVersion,"social config must write Journal v8 header");
+
+    // 10. Issue #2713 contracts: lazy relPool & validation, FlatMap fuzz & 256-NPC Sim copy,
+    // 512-waypoint O(qt) BFS + 0-alloc, walk memo + Nearby fast-path + 0-alloc, RowNeedMemo SameSecondCache parity.
+    testLazyRelPoolAndValidation(cfg);
+    testFlatMapAndSimCopy(cfg);
+    testBfsAndCandStamp(cfg);
+    testWalkMemoAndNearbyFastPath(cfg);
+    testRowNeedMemoSameSecondCacheParity(w,cfg);
 
     if(failures>0) {
       std::printf("FAILED: %d checks failed\n",failures);
