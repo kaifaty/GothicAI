@@ -2838,14 +2838,16 @@ void testDynamicWorldElementalParity() {
     stepBoth(0.016f, obs, true, 0u);
     require(C::frostBrittle(C::findByZenId(*optW, 1002u)) >= 0.35f, "barrel frosted before shatter");
     const float breakImp = 50.f * oItems.barrelFrost.mass();
-    require(oItems.barrelFrost.addImpulse({breakImp, 0.f, 0.f}) &&
-            bItems.barrelFrost.addImpulse({breakImp, 0.f, 0.f}),
+    require(oItems.barrelFrost.addImpulse({0.f, 0.f, -breakImp}) &&
+            bItems.barrelFrost.addImpulse({0.f, 0.f, -breakImp}),
             "shatter impulse on frosted barrel");
     optW->tick(17);
     baseW->tick(17);
     require(oItems.barrelFrost.isBroken() && bItems.barrelFrost.isBroken(), "frosted barrel must break");
     require(optW->elementalStats().frostBreaks == 1u && baseW->elementalStats().frostBreaks == 1u,
             "frostBreaks must increment for frosted break");
+    require(!oItems.stonePot.isBroken() && !bItems.stonePot.isBroken(),
+            "stonePot must stay unbroken for suspend/resume check");
     require(C::frostBrittle(C::findByZenId(*optW, 1002u)) >= 0.35f,
             "broken prop retains frostBrittle until clearElemental");
     optW->clearElemental();
@@ -3049,6 +3051,7 @@ void testInspectionCountAndZeroAllocInvariants() {
   const Tempest::Vec3 obs{250.f, 0.f, 150.f};
   world->tickElemental(field, 0.016f, obs, true);
   world->tickElemental(field, 0.016f, obs, true);
+  C::reserveSlotCapacities(*world, 64u);
 
   const uint32_t inspected = C::lastInspectedProps(*world);
   const size_t   activeCnt = C::activePropsCount(*world);
@@ -3419,6 +3422,8 @@ void runDynamicWorldBenchmarks() {
       wOpt->tickElemental(field, 0.016f, obs, true);
       C::baselineTickElemental(*wBase, field, 0.016f, obs, true);
       }
+    C::reserveSlotCapacities(*wOpt, 64u);
+    C::reserveSlotCapacities(*wBase, 64u);
     require(C::lastInspectedProps(*wOpt) <= 16u && C::lastInspectedProps(*wBase) == 4104u,
             "bench tickElemental_4096 inspected count mismatch");
 
