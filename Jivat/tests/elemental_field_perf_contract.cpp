@@ -3139,6 +3139,7 @@ void testMovableVobsSlotsAndCallbackSafety() {
   Resources resources;
   FractureEnvGuard fractureEnv({40.f, 40.f, 40.f});
   ProtoMesh crateProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_HARBOUR_CRATE_01.MRM");
+  ProtoMesh fenceProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_NATURE_FENCE_01.MRM");
   ProtoMesh platProto (PackedMesh(makeBoxStaticMesh({800.f, 20.f, 800.f}, asset::MaterialGroup::STONE), PackedMesh::PK_Visual), "CONTRACT_PLAT_WIDE.MRM");
   const auto floorMesh  = makeFloorWorldMesh(4000.f, false);
   const auto itemBounds = makeBoxBounds({15.f, 15.f, 15.f});
@@ -3227,8 +3228,8 @@ void testMovableVobsSlotsAndCallbackSafety() {
       if(!armed)
         return;
       itemA = DynamicWorld::Item{}; // destroy earlier visited element
-      itemB = DynamicWorld::Item{}; // destroy current element (self!)
       C::untrack(w, *bodyD);        // untrack future element
+      itemB = DynamicWorld::Item{}; // destroy current element (self!) last
       });
     itemC.setFractureCallback([&](bool broken, const std::vector<Tempest::Matrix4x4>&) {
       if(!armed || !broken)
@@ -3284,8 +3285,8 @@ void testMovableVobsSlotsAndCallbackSafety() {
     r1.setTransformCallback([&](const Tempest::Matrix4x4&) {
       if(!armed)
         return;
-      r1 = DynamicWorld::Item{}; // destroy self mid movePlatform
       r2 = DynamicWorld::Item{}; // destroy future rider mid movePlatform
+      r1 = DynamicWorld::Item{}; // destroy self mid movePlatform last
       });
     r3.setTransformCallback([&](const Tempest::Matrix4x4&) {
       if(armed)
