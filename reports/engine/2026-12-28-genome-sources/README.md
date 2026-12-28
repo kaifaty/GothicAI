@@ -2,7 +2,7 @@
 
 [Import 3A](https://github.com/kaifaty/GothicAI/issues/2904) · [Gothic III](https://github.com/kaifaty/GothicAI/issues/2385) · [Shared contract](https://github.com/kaifaty/GothicAI/issues/2905)
 
-**Evidence so far.** This compares published reader implementations. The Trelis sample, patch configuration, runtime transforms and actual source versions still require a local installation. No third-party reader was executed or incorporated into Jivat. No original data appears in this report.
+Two readers agreed on the identifiers and positions of all 770 entities in the Trelis sample. The study follows a resident and a quest item through their source records. Only aggregates and an invented example are included.
 
 ## Selecting the same input
 
@@ -44,11 +44,27 @@ This invented graph uses a translation-only parent to expose double application 
 }
 ```
 
-Check that actor world position is [12,0,3], the second material is selected and the second command targets the item. Switching the creator to the item header, dropping an empty column cell or referencing node 2 must fail the example. The concrete mapping from source material switches to variants needs a real sample.
+Check that actor world position is [12,0,3], the second material is selected and the second command targets the item. Switching the creator to the item header, dropping an empty column cell or referencing node 2 must fail the example. The concrete mapping from source material switches to variants needs a rendering check.
 
-## Remaining Trelis checks
+## Trelis sample on disk
 
-1. On a private copy, inventory the active archive generations and select one placed resident, one nearby static reference and the resident's item. Freeze the exact bytes for each reader. Compare counts, versions, identity fields, template resolution and hierarchy. Report a missing reader capability explicitly.
-2. Compare raw axes, local and world transforms, parent composition and distances against two visible landmarks. Establish handedness and units from observation. Trace one material to its textures, check a joint hierarchy and validate influence indices and sums per vertex.
-3. Link a dialogue owner to the resident and the quest to its definition. Verify conditions, ordered actions, item references, localization and resulting state. Separate static links from executed behaviour.
-4. Publish only aggregate matches, differences and limitations. Keep original identifiers, dialogue, coordinates, extracted files and reader logs private. Do not mark the shared contract ready on source inspection alone.
+Steam build 1037023, executable 1.60.25931.29. The sample uses only the original archive family. No balancing or mod layers were present. This checks static data, including archived strings, without starting the game.
+
+### Repeating the comparison
+
+1. Index G3V0 archives by normalized case-insensitive member path, replacing earlier entries in generation order. For Projects_compiled the base exposed 8,066 paths. Of 786 entries in .p00, 781 replaced earlier entries. Both entries in .p01 replaced existing paths. This leaves 8,071 paths. Treat empty entries separately.
+2. Select all paths containing Trelis (case insensitive) ending in .node or .lrentdat, including outdoor files. Read them with the pinned AdanosEdit Go resolver and ParseWorldFile above and separately with a temporary Python reader following the documented structures. The latter walks the archive directory, inflates compressed entries, reads the string table by offset, steps over sized properties and restores parent links. Both readers share format assumptions. g3dit and G3Archive were compared by source only. No reader code was added to Jivat.
+3. Pair files by case-insensitive basename (unique in this sample) and compare SHA-256 of decompressed bytes, entity count and SHA-256 of the ordered concatenation of the first 16 identity bytes and three little-endian float32 world translations per entity. All three checks matched for all nine nodes and three dynamic archives. All had GENOMFLE version 1 and archive version 83, with GENOMEDL in the three dynamic files. The Python reader consumed the entire payload and string table in each.
+4. Across 770 entities (79 NPCs, 248 creator fields present), all 770 identifiers were distinct at both widths. The final four bytes were zero throughout. All local and world matrices were finite. For 758 parent links, multiply the local translation row including its homogeneous component by the parent world matrix. Compare the first three components with child world elements 12–14. Maximum absolute component error was below 0.00126 source units. This verifies stored placement consistency. Absolute scale, handedness and conversion to SDK axes still need calibration against landmarks before importing geometry.
+
+### Following one delivery quest
+
+- Select the city resident targeted by a one-sword delivery with five linked info records and an orc rig. The resident's archive contained 143 records, 142 parent links and 45 NPCs. Match the resident's 20-byte creator to the template reference header. The quest delivery key resolves separately to the sword template by name. No placed instance of that sword was identified by creator in the twelve files. The delivery requirement alone does not establish inventory ownership.
+- For both templates the two archive readers returned identical bytes by SHA-256. Both had GENOMFLE 1, GENOMETP 62 and reference header version 62. Use ParseTemplate to resolve the sword's .xcmsh. ParseMesh returned one part with 1,938 indices. Its .xshmat yielded two texture stems, each with a unique matching .ximg basename. This checks references only, without evaluating shaders.
+- Follow the resident's main, body and head animation slots from .fxa names to .xact actors. Body and head both requested switch 4. All 112 main skeleton nodes (one root) matched by name and parent in both parts. Body had 123 nodes, 5,276 skinned vertices and 9,760 influences on 54 nodes. Head had 113 nodes, 2,251 vertices and 2,599 influences on five nodes. All weighted nodes existed in the main skeleton. No invalid indices or unweighted vertices were found. Maximum absolute deviation of the weight sum from one was below 9e-8. Bind transforms, motion playback and rendered variants remain unverified.
+- Index the archived quest definitions by name. All 2,884 nonempty quest references among 4,381 infos resolved uniquely against 641 definitions. Four of the five selected infos named the resident as owner. Preserve the other speaker and the five distinct condition codes. Splitting all six script columns while retaining empty cells gave equal widths per record and 27 rows in total. The actions include setting an event, granting currency and enabling teaching. They describe possible transitions. Execution order across infos and resulting game state were not tested.
+- All 24 distinct speech keys matched exactly once in the archived string table. Its language header lists five languages without Russian. A fixed ninth-slot lookup would miss every key here. Preserve the declared language order, empty values and unresolved translations. This does not establish the active runtime localization or precedence of compiled caches.
+
+### Requirements for the shared contract
+
+Keep scoped stable identities for instances, reference headers and assets, explicit parent and creator edges, a declared coordinate basis and units, and ordered material, rig and skin bindings. Keep the original identifier width, template overrides, condition codes, column positions, event targets and locale mapping in versioned source extensions. Report ambiguous joins and unsupported versions. Neither a ZenGin object tree nor a Daedalus program is required for these records. The next [Genome importer](https://github.com/kaifaty/GothicAI/issues/2917) must repeat the placement check after basis conversion.
