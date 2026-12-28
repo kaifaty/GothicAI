@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "graphics/landscapeblend.h"
+#include "graphics/displacement.h"
 #include "worldchunkmanifest.h"
 
+class Material;
 class PackedMesh;
 class SceneGlobals;
 namespace Tempest { class Texture2d; }
@@ -46,10 +48,13 @@ class LandscapeSeamField final {
     LandscapeSeamField& operator=(const LandscapeSeamField&) = delete;
 
     // Pure CPU worker-safe extraction: runs on packing threads with zero GPU/Resources access.
-    static RawChunk extractRaw(const PackedMesh& packed);
+    static RawChunk extractRaw(const PackedMesh& packed, bool withRelief);
 
     // Assigns a canonical 13-bit material key per unique texture pointer (shared across all chunks).
     uint16_t internMaterial(const Tempest::Texture2d* tex);
+
+    // Separate from albedo keys. Equal height fields can displace a shared edge together.
+    uint16_t internRelief(const Material& material);
 
     // Register a chunk or whole-world PackedMesh together with its live DrawBuckets IDs per submesh.
     void addChunk(ChunkId id, const PackedMesh& packed, std::span<const SubInfo> subs, bool immediateCommit = true);
@@ -124,6 +129,13 @@ class LandscapeSeamField final {
     void commitChunkData(uint64_t key, std::vector<LandscapeBlend::SeamSeg>&& seams,
                          const std::vector<LandscapeBlend::SeamSeg>& borderEdges, bool immediateCommit);
 
+    struct Relief final {
+      const Tempest::Texture2d* map;
+      Displacement::Params      params;
+      float                     scale;
+      bool operator==(const Relief&) const = default;
+      };
+    std::vector<Relief>                                     reliefs;
     std::unordered_map<const Tempest::Texture2d*, uint16_t> matKeys;
     uint16_t                                                nextMatKey = 1u;
     std::unordered_map<uint64_t, ChunkData>                 chunks;
