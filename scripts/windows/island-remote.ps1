@@ -6,7 +6,7 @@ Exit codes: 0 = ok, 1 = build/contract/program failure, 76 = stand/infrastructur
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)] [ValidateSet('build', 'run')] [string]$Action,
+    [Parameter(Mandatory = $true)] [ValidateSet('build', 'run', 'stop-trace')] [string]$Action,
     [Parameter(Mandatory = $true)] [string]$StateDir,
     [Parameter(Mandatory = $true)] [string]$RunDir,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')] [string]$Target,
@@ -168,6 +168,19 @@ public static class GothicEtwControl {
     }
     $lost = [GothicEtwControl]::Stop($Name)
     return [ordered]@{ events = $lost[0]; buffers = $lost[1] }
+}
+
+# A cancelled or timed out queue job is killed before its finally block, and the
+# machine-wide session keeps writing. The session name holds the runner's PID.
+function Stop-AbandonedEtwSessions {
+    foreach ($line in @(& logman.exe query -ets)) {
+        if ($line -notmatch '^(gothic_island_(\d+))\s') { continue }
+        $name = $Matches[1]
+        $owner = Get-Process -Id ([int]$Matches[2]) -ErrorAction SilentlyContinue
+        if ($owner -and $owner.ProcessName -eq 'powershell' -and $owner.Id -ne $PID) { continue }
+        Stop-EtwSession $name | Out-Null
+        [Console]::Error.WriteLine("island: stopped the abandoned ETW session $name")
+    }
 }
 
 function Parse-EtwTrace([string]$EtlPath, [uint32]$RootPid) {
@@ -491,6 +504,21 @@ function Invoke-StepToLog([string]$File, [string[]]$Arguments, [string]$LogFile)
     return $proc.ExitCode
 }
 
+if ($Action -eq 'stop-trace') {
+    # The cancelled job may take a few seconds to die. Its session holds the log open.
+    $etl = Join-Path $RunDir 'etw-raw.etl'
+    foreach ($attempt in 1..30) {
+        try {
+            Stop-AbandonedEtwSessions
+            if (Test-Path -LiteralPath $etl) { Remove-Item -LiteralPath $etl -Force }
+            exit 0
+        } catch { $problem = $_ }
+        Start-Sleep -Seconds 1
+    }
+    [Console]::Error.WriteLine($problem)
+    exit 76
+}
+
 try {
     $scratch = Open-RunnerTemp (Split-Path -Parent (Split-Path -Parent $StateDir))
 } catch { [Console]::Error.WriteLine($_); exit 76 }
@@ -619,18 +647,9 @@ $rootPid = 0
 $etwStarted = $false
 
 try {
-    # A cancelled or timed out queue job is killed before its finally block, and the
-    # machine-wide session keeps writing. The session name holds the runner's PID.
-    foreach ($line in @(& logman.exe query -ets)) {
-        if ($line -notmatch '^(gothic_island_(\d+))\s') { continue }
-        $stale = $Matches[1]
-        $runnerProcess = Get-Process -Id ([int]$Matches[2]) -ErrorAction SilentlyContinue
-        if ($stale -ne $sessName -and $runnerProcess -and $runnerProcess.ProcessName -eq 'powershell') { continue }
-        try { Stop-EtwSession $stale | Out-Null } catch {
-            [Console]::Error.WriteLine("island: cannot stop the abandoned ETW session ${stale}: $_")
-            exit 76
-        }
-        [Console]::Error.WriteLine("island: stopped the abandoned ETW session $stale")
+    try { Stop-AbandonedEtwSessions } catch {
+        [Console]::Error.WriteLine("island: cannot stop an abandoned ETW session: $_")
+        exit 76
     }
     if (Test-Path -LiteralPath $etlPath) { Remove-Item -LiteralPath $etlPath -Force }
 

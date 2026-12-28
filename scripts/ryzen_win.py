@@ -16,6 +16,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,7 @@ from pathlib import Path, PureWindowsPath
 
 WIN_HOST_DEFAULT = "ryzen-win"
 WIN_ROOT_DEFAULT = r"D:\gothic-ai"
+ISLAND_REMOTE = r"source\scripts\windows\island-remote.ps1"
 STORAGE = Path(__file__).with_name("windows") / "ryzen-storage.ps1"
 
 SYNC_EXCLUDE_DIRS = {
@@ -503,7 +505,7 @@ def download_dir(host: str, remote_dir: str, local_out: Path) -> None:
 
 def island_phase(host: str, action: str, slot: str, worktree_state: str, run_dir: str,
                  target: str | None = None, benchmark: bool = False, queue: list[str] | None = None) -> int:
-    remote_ps = rf"{slot}\source\scripts\windows\island-remote.ps1"
+    remote_ps = rf"{slot}\{ISLAND_REMOTE}"
     options = f"-Target {ps_quote(target)}" if target else ""
     if benchmark:
         options += " -Benchmark"
@@ -527,7 +529,7 @@ try {{
         sys.executable, str(Path(__file__).with_name("gq")), "run", "--class", "quick", *queue,
         "--max", "30m", "--wait-max", os.environ.get("RYZEN_LOCK_WAIT", "900"), "--name", f"island-{action}",
         "--", "powershell.exe", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text",
-        "-EncodedCommand", encode_ps(script),
+        "-EncodedCommand", encode_ps("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n" + script),
     ], env={**os.environ, "GQ_OWNER": PureWindowsPath(worktree_state).name}, check=False).returncode
 
 
@@ -851,6 +853,7 @@ def cmd_island(args: argparse.Namespace) -> int:
         return lock_rc
 
     slot_lock = None
+    run_started = False
     run_finished = False
     archived = False
     try:
@@ -887,18 +890,25 @@ def cmd_island(args: argparse.Namespace) -> int:
                           None if target else ["--threads", "12", "--mem", "10G"])
         if target:
             return rc if rc in (0, 1, 75) else 76
+        if rc not in (0, 1):
+            return 75 if rc == 75 else 76
+        # The queue wait can outlive the locks. Another worktree may own the slot by now.
+        slot_lock.check()
+        lock.check()
         if rc:
-            return rc if rc in (1, 75) else 76
+            return rc
         print(f"island ({host}): build + contract ok in {time.monotonic() - t1:.1f}s", flush=True)
 
         t2 = time.monotonic()
-        slot_lock.check()
-        lock.check()
+        run_started = True
         rc = island_phase(host, "run", slot, worktree_state, run_dir,
                           queue=["--threads", "4", "--mem", "5G", "--gpu-mem", "3G", "--display"])
         if rc not in (0, 1):
             print(f"island ({host}): preserving interrupted run at {run_dir}", file=sys.stderr)
+            run_started = rc != 75
             return 75 if rc == 75 else 76
+        slot_lock.check()
+        lock.check()
         run_finished = True
         slot_lock.release()
         slot_lock = None
@@ -926,6 +936,16 @@ def cmd_island(args: argparse.Namespace) -> int:
         print(f"island ({host}): {exc}", file=sys.stderr)
         return 76
     finally:
+        if run_started and not run_finished:
+            # The queue kills a cancelled job before it can stop its machine-wide trace.
+            remote_ps = rf"{slot}\{ISLAND_REMOTE}"
+            stop = (f"& powershell -NoProfile -ExecutionPolicy Bypass -File "
+                    f"{ps_quote(remote_ps)} -Action stop-trace "
+                    f"-StateDir {ps_quote(slot)} -RunDir {ps_quote(run_dir)}\nexit $LASTEXITCODE")
+            try:
+                run_ps(host, stop, check=True, capture=False, timeout=90)
+            except (OSError, subprocess.SubprocessError):
+                print(f"island ({host}): an ETW session may still write to {run_dir}", file=sys.stderr)
         if slot_lock is not None:
             slot_lock.release()
         try:
@@ -1127,8 +1147,18 @@ def main(argv: list[str] | None = None) -> int:
             elif parsed.host == WIN_HOST_DEFAULT:
                 import gq
                 parsed.host = gq.routes()["ryzen-win"]["ssh"][0]
+            elif parsed.cmd == "island":
+                import gq
+                # The queue picks the machine from the route. The files must be on the same one.
+                if parsed.host not in gq.routes()["ryzen-win"]["ssh"]:
+                    raise ValueError(f"{parsed.host} is not a ryzen-win alias")
         except (ValueError, KeyError, OSError) as exc:
             parser.error(f"Check queue routes in gq.json ({exc})")
+    if parsed.cmd == "island":
+        # Leave through the cleanup and take the queued job along.
+        for name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), lambda *_: sys.exit(76))
     return parsed.func(parsed)
 
 
