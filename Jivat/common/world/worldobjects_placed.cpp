@@ -12,6 +12,7 @@
 #include "sha256.h"
 #include "world.h"
 #include "world/objects/item.h"
+#include "world/objects/npc.h"
 
 #include <Tempest/Log>
 
@@ -399,15 +400,20 @@ void WorldObjects::tickPlacedItems() {
   placedCreatedThisFrame=0;
   if(!Settings::physicsFlags().placedItems)
     return;
-  const auto* hero=owner.player();
-  if(hero==nullptr)
+  if(!owner.hasPlayers() && placedDynamicItems.empty())
     return;
   if(placedItemCellsDirty)
     rebuildPlacedItemCells();
   constexpr float cellSize=2200.f;
   constexpr float enterSquared=2000.f*2000.f, leaveSquared=2200.f*2200.f;
   constexpr size_t creationBudget=4;
-  const auto heroPos=owner.physicsFocus();
+  const auto local=owner.player() ? owner.physicsFocus() : Tempest::Vec3{};
+  const auto eachCenter=[&](auto visit) {
+    if(owner.player())
+      visit(local);
+    for(const auto& entry:owner.otherPlayers)
+      visit(entry.second->position());
+    };
   for(size_t i=placedDynamicItems.size(); i-->0;) {
     auto* item=placedDynamicItems[i];
     if(!item->isDynamic()) {
@@ -418,28 +424,36 @@ void WorldObjects::tickPlacedItems() {
       item->setPhysicsDisable();
       continue;
       }
-    const float distance=(item->position()-heroPos).quadLength();
+    bool near=false;
+    eachCenter([&](const auto& pos) {
+      near |= (item->position()-pos).quadLength()<=leaveSquared;
+      });
     // The proximity pass retires native sleepers. A suspended placement
     // already has no native body and still owns the state for its return.
-    if(distance>leaveSquared && item->physicsBodyId()!=uint32_t(-1) && item->physicsSleeping())
+    if(!near && item->physicsBodyId()!=uint32_t(-1) && item->physicsSleeping())
       item->setPhysicsDisable();
     }
   placedWakeScratch.clear();
-  const int32_t hcx=int32_t(std::floor(heroPos.x/cellSize));
-  const int32_t hcz=int32_t(std::floor(heroPos.z/cellSize));
-  for(int32_t dx=-1; dx<=1; ++dx)
-    for(int32_t dz=-1; dz<=1; ++dz) {
-      const auto it=placedItemCells.find(packPlacedCell(hcx+dx,hcz+dz));
-      if(it==placedItemCells.end())
-        continue;
-      for(const auto& entry:it->second) {
-        if((entry.pos-heroPos).quadLength()<enterSquared && !entry.item->isDynamic())
-          placedWakeScratch.emplace_back(entry.order,entry.item);
+  eachCenter([&](const auto& heroPos) {
+    const int32_t hcx=int32_t(std::floor(heroPos.x/cellSize));
+    const int32_t hcz=int32_t(std::floor(heroPos.z/cellSize));
+    for(int32_t dx=-1; dx<=1; ++dx)
+      for(int32_t dz=-1; dz<=1; ++dz) {
+        const auto it=placedItemCells.find(packPlacedCell(hcx+dx,hcz+dz));
+        if(it==placedItemCells.end())
+          continue;
+        for(const auto& entry:it->second) {
+          if((entry.pos-heroPos).quadLength()<enterSquared && !entry.item->isDynamic())
+            placedWakeScratch.emplace_back(entry.order,entry.item);
+          }
         }
-      }
-  if(placedWakeScratch.size()>1)
+    });
+  if(placedWakeScratch.size()>1) {
     std::sort(placedWakeScratch.begin(),placedWakeScratch.end(),
               [](const auto& a, const auto& b) { return a.first<b.first; });
+    if(!owner.otherPlayers.empty())
+      placedWakeScratch.erase(std::unique(placedWakeScratch.begin(),placedWakeScratch.end()),placedWakeScratch.end());
+    }
   for(const auto& [order,item]:placedWakeScratch) {
     (void)order;
     if(placedCreatedThisFrame>=creationBudget)

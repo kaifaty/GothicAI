@@ -18,6 +18,7 @@
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
+#include "physics/dynamicworld.h"
 #include "playercommand.h"
 #include "resources.h"
 #include "ui/standalonemenu.h"
@@ -460,10 +461,11 @@ void testServerSession(Gothic& gothic) {
       CHECK(loaded.world()->assignPlayer(PlayerId(2), *restored));
       CHECK(loaded.world()->assignPlayer(PlayerId(3), *sender));
       observer->setSensesRange(500);
-      observer->setPerceptionEnable(PERC_ASSESSDAMAGE, callback.ptr);
-      loaded.world()->sendPassivePerc(*restored, *restored, PERC_ASSESSDAMAGE);
+      // Periodic perception must choose the closer participant without a local hero.
+      observer->setSenses(int32_t(SensesBit::SENSE_SMELL));
+      observer->setPerceptionEnable(PERC_ASSESSPLAYER, callback.ptr);
       CHECK(loaded.advanceServer(16, {}) == 1);
-      CHECK(!observer->hasPerc(PERC_ASSESSDAMAGE));
+      observer->setPerceptionDisable(PERC_ASSESSPLAYER);
       CHECK(observer->target() == restored);
       const auto& near = loaded.world()->npcNearList();
       CHECK(std::count(near.begin(), near.end(), observer) == 1);
@@ -479,6 +481,62 @@ void testServerSession(Gothic& gothic) {
       CHECK(std::count(near.begin(), near.end(), observer) == 1);
       }
     }
+  }
+
+void testServerRegions(Gothic& gothic) {
+  GameSession session("meadow.zen", gothic.createStandaloneRules(), GameSession::Mode::Server);
+  auto& world = *session.world();
+  const auto symbol = session.rules()->findSymbolIndex("PC_HERO");
+  const auto callback = session.rules()->findFunction("B_STOPMAGICFLEE");
+  const auto spawn = [&](float x) { return world.addNpc(symbol, Tempest::Vec3{x, 160.f, 500.f}); };
+  auto *first = spawn(-4500.f), *second = spawn(-4100.f);
+  auto *west = spawn(-4650.f), *east = spawn(4650.f);
+  CHECK(first && second && west && east && callback.isValid());
+  if(!first || !second || !west || !east || !callback.isValid())
+    return;
+  CHECK(world.assignPlayer(PlayerId(2), *first));
+  CHECK(world.assignPlayer(PlayerId(3), *second));
+  const auto& near = world.npcNearList();
+  const auto& stats = world.npcSimTierStats();
+  const auto step = [&](const char* phase, size_t expected) {
+    const auto before = stats.fullNpcTicks + stats.simplifiedNpcTicks;
+    CHECK(session.advanceServer(16, {}) == 1);
+    const auto ticks = stats.fullNpcTicks + stats.simplifiedNpcTicks - before;
+    CHECK(ticks == 4 && world.npcCount() == 4);
+    CHECK(near.size() == expected);
+    CHECK(world.societyVisibilityBlocker(*west) == "hero_near");
+    CHECK((world.societyVisibilityBlocker(*east) == "hero_near") == (expected == 4));
+    CHECK(std::count(near.begin(), near.end(), west) == 1);
+    CHECK(std::count(near.begin(), near.end(), east) == (expected == 4 ? 1 : 0));
+    std::cout << "server regions " << phase << " near=" << near.size() << " full=" << stats.full
+              << " simplified=" << stats.simplified << " ticks=" << ticks << '\n';
+    };
+
+  // Cross x=0 between the two 64 m meadow cells. Both landings stay on the mesh.
+  step("overlap", 3);
+  second->setPosition(Tempest::Vec3{4500.f, 160.f, 500.f});
+  for(int i = 0; i < 90; ++i)
+    CHECK(session.advanceServer(16, {}) == 1);
+  step("split", 4);
+  CHECK(world.releasePlayer(PlayerId(3)));
+  step("leave", 2);
+  CHECK(world.assignPlayer(PlayerId(3), *second));
+  for(auto* npc : {west, east}) {
+    npc->setSensesRange(500);
+    npc->setPerceptionEnable(PERC_ASSESSDAMAGE, callback.ptr);
+    }
+  for(auto* player : {first, second}) {
+    const auto pos = player->position();
+    const auto floor = world.physic()->floorRay(pos + Tempest::Vec3{0.f, 100.f, 0.f}, 200.f);
+    CHECK(floor.hasCol && std::abs(pos.y - floor.v.y) < 20.f);
+    const auto chest = pos + Tempest::Vec3{0.f, 90.f, 0.f};
+    const auto line = Tempest::Vec3{0.f, 0.f, 100.f};
+    CHECK(world.physic()->rayNpc(chest - line, chest + line, nullptr).npcHit == player);
+    world.sendPassivePerc(*player, *player, PERC_ASSESSDAMAGE);
+    }
+  step("rejoin", 4);
+  CHECK(west->target() == first && !west->hasPerc(PERC_ASSESSDAMAGE));
+  CHECK(east->target() == second && !east->hasPerc(PERC_ASSESSDAMAGE));
   }
 
 void testServerInputs(Gothic& gothic) {
@@ -585,6 +643,7 @@ void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpG
 
   testServerSession(gothic);
   testServerInputs(gothic);
+  testServerRegions(gothic);
 
   // Boot GameSession with ModGameRules — zero Gothic II files!
   auto session = std::make_unique<GameSession>("meadow.zen", gothic.createStandaloneRules());

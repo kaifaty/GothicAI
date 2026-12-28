@@ -111,10 +111,8 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     syncRagdoll();
   // AI_Teleport can run after tier selection but before a shot or ragdoll
   // support query. Both directions must take effect in that same step.
-  const auto* hero=owner.player();
-  if(!keepBodySuspended && hero && hero!=this && !isPlayer() && owner.npcPhysicsStreaming()) {
-    const bool nearHero=NpcSimTiers::inPhysicsRange(owner.physicsFocus(),pos);
-    setLogicalPhysics(!nearHero && !SimHooks::navDemosFullSimulation(*this) && !SimHooks::arenaIsActor(*this));
+  if(!keepBodySuspended && !isPlayer() && owner.hasPlayers() && owner.npcPhysicsStreaming()) {
+    setLogicalPhysics(!owner.inPlayerPhysicsRange(pos) && !SimHooks::navDemosFullSimulation(*this) && !SimHooks::arenaIsActor(*this));
     }
   return true;
   }
@@ -237,8 +235,8 @@ bool Npc::resetPositionToTA() {
   owner.rules().startupFloorBeforeResetMove(*this,at->position());
   // The resident startup mesh ends at the pass. A distant actor already
   // has an adjusted support point and will be grounded again on promotion.
-  const bool distant=owner.hasJoinedPass() && owner.player() &&
-                     !NpcSimTiers::inPhysicsRange(owner.physicsFocus(),at->position());
+  const bool distant=owner.hasJoinedPass() && owner.hasPlayers() &&
+                     !owner.inPlayerPhysicsRange(at->position());
   setPosition(distant ? at->groundPos : at->position());
   setDirection(at->direction());
   if(distant)

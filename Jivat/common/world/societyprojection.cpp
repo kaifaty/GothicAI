@@ -668,25 +668,27 @@ void SocietyProjection::updateInterest(World& world) {
   const auto start = beginEligibility();
   const auto* hero = world.player();
   AnimationLod::View next;
-  if(hero==nullptr || !world.wobj().makeAnimationLodView(next)) {
+  const bool camera = world.wobj().makeAnimationLodView(next);
+  if(!world.hasPlayers() || (hero && !camera)) {
     view.reset();
     wakeAll(world);
     if(start!=ProfileClock::time_point{})
       bridgeOutsideTickNs += elapsedNs(start);
     return;
     }
-  const auto at = hero->position();
-  const bool unchanged = view && view->sameView(next) && at==viewHero;
+  const auto at = hero ? hero->position() : Tempest::Vec3{};
+  const bool unchanged = world.otherPlayers.empty() && view && view->sameView(next) && at==viewHero;
   if(!unchanged) {
-    view = next;
+    if(camera)
+      view = next;
+    else
+      view.reset();
     viewHero = at;
     interestWakes.clear();
-    // The existing hero distance test is also applied on each candidate.
     cells.visit([&](const Tempest::Vec3& lo, const Tempest::Vec3& hi) {
-      const Tempest::Vec3 closest(std::clamp(at.x,lo.x,hi.x),std::clamp(at.y,lo.y,hi.y),std::clamp(at.z,lo.z,hi.z));
-      return (closest-at).quadLength()<FarDistance*FarDistance || next.couldSee(lo,hi);
+      return world.withinPlayerRange(lo,hi,FarDistance) || (view && view->couldSee(lo,hi));
       },[&](uint32_t actor) {
-      if(!world.societyVisibilityBlocker(*sleeping[actor].npc,next).empty())
+      if(!world.societyVisibilityBlocker(*sleeping[actor].npc,interestView()).empty())
         interestWakes.push_back(actor);
       });
     // one order, whatever the way they went to sleep

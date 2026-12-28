@@ -107,10 +107,12 @@ int meleeHitPermille(const Npc& attacker, const Npc& target) {
 }
 
 bool WorldObjects::farFightOutside(const Npc& npc) const {
-  if(npcPhysicsFocus)
+  if(!npcPhysicsCenters.empty())
     return npc.logicalPhysics();
   constexpr auto radius=SocietyProjection::FarDistance;
-  return (npc.position()-farFightHero).quadLength()>radius*radius &&
+  const auto pos=npc.position();
+  return (pos-farFightHero).quadLength()>radius*radius &&
+         (owner.otherPlayers.empty() || !owner.withinPlayerRange(pos,pos,radius)) &&
          !farFightView->nearCamera(npc) && !farFightView->visible(npc);
   }
 
@@ -225,21 +227,20 @@ void WorldObjects::stopFarFight(Npc& root, std::vector<Npc*>* woken) {
 void WorldObjects::updateFarFightInterest() {
   AnimationLod::View view;
   const auto* hero=owner.player();
-  if(!hero || (!npcPhysicsFocus && !makeAnimationLodView(view))) {
+  if(!owner.hasPlayers() || (npcPhysicsCenters.empty() && (!hero || !makeAnimationLodView(view)))) {
     while(!farStrikes.empty())
       stopFarFight(*farStrikes.top().payload);
     farFightView.reset();
     return;
     }
-  if(npcPhysicsFocus) {
+  if(!npcPhysicsCenters.empty()) {
     // The local interest pass already stopped both sides of each returning
     // fight. A camera move must not walk the entire distant deadline heap.
     if(!farFightView)
       farFightView.emplace();
-    farFightHero=owner.physicsFocus();
     return;
     }
-  if(farFightView && farFightView->sameView(view) && farFightHero==hero->position())
+  if(owner.otherPlayers.empty() && farFightView && farFightView->sameView(view) && farFightHero==hero->position())
     return;
   farFightView=view;
   farFightHero=hero->position();
@@ -289,7 +290,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
        (skeleton && skeleton->BIP01_HEAD!=size_t(-1) && !terrain->ready(eye,target->mapHeadBone())) ||
        (!missile && !terrain->ready(npc.position(),target->position()))) {
       // Keep this strike pending. Do not spend ammo, roll damage or wake either actor.
-      farStrikes.update(npc.farStrikeHandle,owner.tickCount()+(npcPhysicsFocus ? 250 : 1),farStrikeSeq++);
+      farStrikes.update(npc.farStrikeHandle,owner.tickCount()+(!npcPhysicsCenters.empty() ? 250 : 1),farStrikeSeq++);
       return;
       }
     }
@@ -324,8 +325,9 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
         }
       const auto floor=owner.physic()->landRay(next+up,2.f*stepH);
       if(!floor.hasCol || floor.n.y<=0.f || floor.n.y<minSlope ||
-         (npcPhysicsFocus ? NpcSimTiers::inPhysicsRange(farFightHero,floor.v) :
-          (floor.v-farFightHero).quadLength()<=SocietyProjection::FarDistance*SocietyProjection::FarDistance)) {
+         (!npcPhysicsCenters.empty() ? inNpcPhysicsRange(floor.v) :
+          (floor.v-farFightHero).quadLength()<=SocietyProjection::FarDistance*SocietyProjection::FarDistance ||
+          (!owner.otherPlayers.empty() && owner.withinPlayerRange(floor.v,floor.v,SocietyProjection::FarDistance)))) {
         stopFarFight(npc);
         return;
         }

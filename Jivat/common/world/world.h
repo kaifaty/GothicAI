@@ -160,7 +160,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 societyAnimationEnabled() const;
     bool                 societyHoldsAnimation(const Npc& npc, uint64_t leadMs=0) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc) const;
-    std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const;
+    std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View* view) const;
     uint64_t             farIdleViewGeneration() const;
     void                 recordSocietyRoutineExecution(bool skipped);
     void                 recordSocietyEarlyTick(const Npc& npc);
@@ -227,6 +227,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // loading calls updateNpcSimTiers() after the first residency update.
     void                 updateNpcSimTiers();
     bool                 npcPhysicsStreaming() const;
+    bool                 hasPlayers() const { return npcPlayer || !otherPlayers.empty(); }
+    bool                 emptyPhysicsWindow() const;
+    bool                 inPlayerPhysicsRange(const Tempest::Vec3& position) const;
     void                 prepareTeleport(const WayPoint& to, int32_t mana);
     void                 cancelTeleport();
     bool                 teleportPlayer(const WayPoint& to, bool spell=false);
@@ -616,7 +619,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       } bsp, neighbourBsp;
 
     Npc*                                  npcPlayer=nullptr; // Local view and legacy player()
-    std::optional<Tempest::Vec3>          lastCoveredPosition;
+    bool withinPlayerRange(const Tempest::Vec3& lo,const Tempest::Vec3& hi,float range) const;
+    std::span<const TerrainDemand> playerAreas(PlayerId replace={},const Tempest::Vec3& target={});
+    std::vector<TerrainDemand>             physicsAreas;
+    std::unordered_map<Npc*,Tempest::Vec3> lastCoveredPosition;
     std::unordered_map<PlayerId,Npc*>      otherPlayers;
 
     using Transfer=WorldEntities::ActorTransfer;

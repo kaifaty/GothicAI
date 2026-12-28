@@ -10,6 +10,8 @@
 #include "physics/fracture.h"
 #include "physics/staticcollision.h"
 
+#include <span>
+
 class CollisionWorld;
 struct CollisionStaticTriangle;
 struct CollisionQueryResult;
@@ -25,7 +27,7 @@ class PhysicsHost;
 class TerrainQueries;
 class TerrainWindow;
 class WaterMap;
-struct ChunkId;
+struct TerrainRange;
 class Serialize;
 class SaveArchive;
 
@@ -514,7 +516,7 @@ class DynamicWorld final {
     void restoreSupport(BodyData& obj);
     void bindGroup(BodyData& obj,std::string key,bool platform);
     void prepareProjectilesForTerrainChange();
-    void publishDynamics(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
+    void publishDynamics(std::span<const TerrainRange> ranges,const std::function<void()>& commit);
     void resetDynamics();
     void refreshTerrainObstacles();
     void updateIceSlabs();

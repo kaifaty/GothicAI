@@ -67,7 +67,7 @@ class TerrainQueries final {
     void replaceSurfaces(JPH::ShapeRefC land,const PhysicVbo* mesh,JPH::ShapeRefC water,const PhysicVbo* wet,
                          const PhysicVbo* cloth);
     void refreshObstacles(bool reset=false);
-    void publishObjects(ChunkId lo,ChunkId hi,const std::function<void()>& commit);
+    void publishObjects(std::span<const TerrainRange> ranges,const std::function<void()>& commit);
     TerrainQueries(CollisionWorld& owner,std::shared_ptr<const CollisionPages> source,bool split,
                    StaticCollision::Cache cache);
     std::unique_ptr<StaticCollision> build(const std::vector<uint32_t>& ids) const;
