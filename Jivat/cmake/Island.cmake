@@ -91,3 +91,15 @@ if(NOT MSVC)
 endif()
 add_dependencies(gothic-island-program-test island-data)
 engine_link_map_check(gothic-island-program-test "platform;island")
+
+# The headless multiplayer contract uses fork and private pipes to launch two guests.
+if(JIVAT_ENABLE_NETWORK AND UNIX)
+  add_executable(gothic-island-network-test EXCLUDE_FROM_ALL tests/island_network_test.cpp)
+  target_link_libraries(gothic-island-network-test PRIVATE engine-island-lib jivat-network)
+  target_compile_definitions(gothic-island-network-test PRIVATE ISLAND_DATA_DIR="${ISLAND_DATA_DIR}")
+  target_compile_options(gothic-island-network-test PRIVATE -Wall -Wconversion -Werror)
+  add_dependencies(gothic-island-network-test island-data)
+  add_custom_target(check-island-network
+    COMMAND $<TARGET_FILE:gothic-island-network-test>
+    DEPENDS gothic-island-network-test USES_TERMINAL)
+endif()

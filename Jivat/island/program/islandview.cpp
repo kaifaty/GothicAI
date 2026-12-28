@@ -21,15 +21,14 @@ namespace {
 constexpr float Pi = 3.14159265358979f;
 }
 
-std::unique_ptr<ProtoMesh> capsuleMesh() {
+std::unique_ptr<ProtoMesh> capsuleMesh(asset::Color color) {
   // rings of the lower half-sphere, the cylinder's two, the upper half-sphere's; a seam of doubled vertices at u=1
   constexpr int   Around = 32, Cap = 8;
   const float     r = BodyRadius*100.f, h = BodyHeight*100.f;
   asset::StaticMesh mesh;
   asset::SubMesh    sub;
   sub.mat.name  = "ISLAND_HERO";
-  // no texture: the material is its colour, a red that stands out from the sand, the grass and the sea
-  sub.mat.color = asset::Color(168, 52, 38, 255);
+  sub.mat.color = color;
   sub.mat.group = asset::MaterialGroup::NONE;
   std::vector<std::pair<float,float>> rings; // (height of the ring, its radius)
   for(int i=0; i<=Cap; ++i) {

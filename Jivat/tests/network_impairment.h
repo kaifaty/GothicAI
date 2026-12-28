@@ -66,6 +66,7 @@ class NetworkImpairment final {
         if(reply ? downstream.to.sin_port==0 : from.sin_port!=downstream.to.sin_port)
           throw std::runtime_error("Unexpected relay peer");
         auto& path = reply ? downstream : upstream;
+        (reply ? serverBytes : clientBytes) += uint64_t(n);
         const unsigned seq = ++path.received;
         if(seq%10==7) {
           ++lost;
@@ -97,6 +98,7 @@ class NetworkImpairment final {
         }
       }
 
+    uint64_t serverBytes=0, clientBytes=0;
     unsigned delayed=0, lost=0, reordered=0, duplicated=0;
 
   private:
