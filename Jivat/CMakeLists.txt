@@ -151,6 +151,10 @@ add_subdirectory(common/society)
 # runner's --society-export; compile it once into the library.
 list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/game/societyexport.cpp")
 target_sources(${PROJECT_NAME} PRIVATE ${JIVAT_SOURCES} ${ObjCSOURCES})
+# The rivers of a whole world take seconds of several cores: let their loops become vector ones.
+if(NOT MSVC)
+  set_source_files_properties(common/graphics/riverstate.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-fno-trapping-math")
+endif()
 
 # Ship the stock game's regional identities with the executable for existing terrain pairs.
 set(regional_npcs "${CMAKE_CURRENT_SOURCE_DIR}/data/base_gothic/regional-npcs.json")

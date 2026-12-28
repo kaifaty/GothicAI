@@ -1,5 +1,7 @@
 #include "livewater.h"
 
+#include "graphics/riverstate.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Float4.h>
 #include <Jolt/Math/Vec4.h>
@@ -52,6 +54,27 @@ void LiveWater::drop(size_t i) {
   blocks.pop_back();
   }
 
+void LiveWater::setRivers(std::shared_ptr<const RiverStateLoad> state) {
+  rivers  = std::move(state);
+  running = rivers != nullptr ? rivers->get() : nullptr;
+  }
+
+void LiveWater::takeRivers(Held& h) const {
+  h.river = false;
+  if(running == nullptr)
+    return;
+  for(int32_t c = 0; c < int32_t(BlockSize); ++c) {
+    RiverState::Water w;
+    if(!running->water(h.at.x * BlockCells + c % BlockCells, h.at.z * BlockCells + c / BlockCells, w))
+      continue;
+    h.river = true;
+    h.calmly.rest[size_t(c)]   = w.rest;
+    h.calmly.offset[size_t(c)] = w.over;
+    h.calmly.speedX[size_t(c)] = w.speedX;
+    h.calmly.speedZ[size_t(c)] = w.speedZ;
+    }
+  }
+
 void LiveWater::ask(float x, float z) const {
   const Block b = blockOf(x, z);
   auto& slot = requests[slotOf(b)];
@@ -61,7 +84,7 @@ void LiveWater::ask(float x, float z) const {
   }
 
 uint32_t LiveWater::revision(float x, float z) const {
-  return find(blockOf(x, z)) != nullptr ? frame : 0u;
+  return find(blockOf(x, z)) != nullptr ? frame : running != nullptr ? 1u : 0u;
   }
 
 std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
@@ -75,8 +98,22 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
     const int32_t cx = x0 + (i & 1), cz = z0 + (i >> 1);
     const float   w  = ((i & 1) != 0 ? tx : 1.f - tx) * ((i >> 1) != 0 ? tz : 1.f - tz);
     const auto*   h  = find({cx >> 3, cz >> 3});
-    if(h == nullptr || w <= 0.f)
+    if(w <= 0.f)
       continue;
+    if(h == nullptr) {
+      RiverState::Water r;
+      if(running == nullptr || !running->water(cx, cz, r) || r.rest < NoWater)
+        continue;
+      sum       += w;
+      known     += w;
+      out.calm  += w * r.over;
+      out.speed += Tempest::Vec3(r.speedX, 0.f, r.speedZ) * w;
+      if(w > most) {
+        most     = w;
+        out.rest = r.rest;
+        }
+      continue;
+      }
     const size_t c = size_t(cz & (BlockCells - 1)) * size_t(BlockCells) + size_t(cx & (BlockCells - 1));
     const auto&  t = h->target;
     if(t.rest[c] < NoWater)
@@ -84,7 +121,7 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
     sum      += w;
     out.calm += w * h->calm[c];
     out.wave += w * (h->offset[c] - h->calm[c]);
-    if(!h->lost) {
+    if(!h->lost || h->river) {
       known     += w;
       out.speed += Tempest::Vec3(t.speedX[c], 0.f, t.speedZ[c]) * w;
       }
@@ -162,6 +199,14 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
     frame = 1u;
   std::erase_if(splashes, [&](const Splash& s) { return s.time > now || now - s.time > SplashMs; });
 
+  if(running == nullptr && rivers != nullptr && (running = rivers->get()) != nullptr)
+    for(auto& h : blocks) {
+      takeRivers(*h);
+      if(h->lost)
+        h->answeredAt = 0; // goes there now
+      h->lost = false;
+      }
+
   const float step = MaxRise * seconds, calm = 1.f - std::exp(-seconds / CalmSec);
   for(size_t i = 0; i < std::min(answeredBlocks.size(), answeredCells.size()); ++i) {
     const int32_t slot = slots[slotOf(answeredBlocks[i])];
@@ -214,7 +259,11 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
 
   for(auto& h : blocks) {
     if(now - h->answeredAt > LostAfterMs && !h->lost) {
-      h->target.offset = h->target.speedX = h->target.speedZ = {};
+      h->target.offset = h->calmly.offset;
+      h->target.speedX = h->calmly.speedX;
+      h->target.speedZ = h->calmly.speedZ;
+      if(h->river)
+        h->target.rest = h->calmly.rest;
       h->lost    = true;
       h->settled = false;
       }
@@ -250,7 +299,10 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
       }
     auto h = std::make_unique<Held>();
     h->at         = b;
-    h->target.rest.fill(2.f * NoWater);
+    h->calmly.rest.fill(2.f * NoWater);
+    takeRivers(*h);
+    h->target = h->calmly;
+    h->offset = h->calm = h->calmly.offset;
     h->askedOn    = frame;
     h->answeredAt = now;
     if(i >= 0) {

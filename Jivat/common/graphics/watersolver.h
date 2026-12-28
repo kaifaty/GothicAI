@@ -6,6 +6,7 @@
 #include <Tempest/StorageImage>
 #include <Tempest/Vec>
 
+#include "graphics/riverstate.h"
 #include "physics/livewater.h"
 #include "resourcetypes.h"
 
@@ -80,6 +81,8 @@ class WaterSolver final {
     // The world's water, set once while the world loads.
     void setMap(std::shared_ptr<const WaterMap> water);
     void setLive(std::shared_ptr<LiveWater> water) { live = std::move(water); }
+    // What the water of a new cell starts from. Without it from the map.
+    void setRivers(std::shared_ptr<const RiverStateLoad> state) { rivers = std::move(state); }
 
     // Follows the camera, gathers the cells to fill and the steps of game time to take. Without a need or water in the
     // window it lets its memory go.
@@ -137,12 +140,15 @@ class WaterSolver final {
       int32_t  x = 0, z = 0, w = 0, h = 0;
       uint32_t offset = 0;
       };
-    // What the GPU takes from a WaterMap::Column.
+    // What the GPU takes from a WaterMap::Column and the river's state there.
     struct Cell {
       float bed = 0.f, depth = 0.f, currentX = 0.f, currentZ = 0.f, hold = 0.f;
-      float look = 0.f; // 0 without water, KeepsSheet, else the waves' amplitude + 1 cm; of 255
+      float look = 0.f;       // 0 without water, KeepsSheet, else the waves' amplitude + 1 cm; of 255
+      float now  = 0.f;       // the depth to start with
+      float nowX = 0.f, nowZ = 0.f;
+      float foam = 0.f;
       };
-    static_assert(sizeof(Cell) == 24);
+    static_assert(sizeof(Cell) == 40);
     struct Job {
       int32_t           fromX = 0, fromZ = 0, x = 0, z = 0; // the window before and after
       bool              whole = false, dry = false;
@@ -150,7 +156,7 @@ class WaterSolver final {
       std::vector<Cell> cells;
       };
 
-    static Job read(const WaterMap& map, const std::vector<float>& looks, Job job);
+    static Job read(const WaterMap& map, const RiverState* rivers, const std::vector<float>& looks, Job job);
     void take(Job&& done, uint64_t tickCount);
     void upload(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void step(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders);
@@ -168,6 +174,7 @@ class WaterSolver final {
 
     std::shared_ptr<const WaterMap> map;
     std::shared_ptr<LiveWater>      live;
+    std::shared_ptr<const RiverStateLoad> rivers;
     std::vector<LiveWater::Body>    pushed;              // the bodies the water has felt last
     bool                            pushedKnown = false; // since the window was filled
     bool                            liveDue     = false; // the water has changed since it was read last

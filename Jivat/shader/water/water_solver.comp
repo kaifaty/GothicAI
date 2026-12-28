@@ -41,6 +41,9 @@ struct Column { // WaterSolver::Cell
   float currentX, currentZ;
   float hold;
   float look;
+  float now;        // the depth to start with
+  float nowX, nowZ;
+  float foam;
   };
 layout(binding = 0, std430) readonly buffer Columns { Column columns[]; };
 layout(binding = 1, r32f)    uniform writeonly image2D outDepth;
@@ -61,17 +64,17 @@ void main() {
     return;
   const Column c = columns[push.offset + uint(p.y*push.size.x + p.x)];
   const ivec2  a = (push.origin + p) & (GridSize-1);
-  imageStore(outDepth,     a, vec4(c.depth,0,0,0));
-  imageStore(outDepthPrev, a, vec4(c.depth,0,0,0));
+  imageStore(outDepth,     a, vec4(c.now,0,0,0));
+  imageStore(outDepthPrev, a, vec4(c.now,0,0,0));
   imageStore(outLook,      a, vec4(c.look/255.0,0,0,0));
-  imageStore(outVelocity,     a, vec4(c.currentX,c.currentZ,0,0));
-  imageStore(outVelocityPrev, a, vec4(c.currentX,c.currentZ,0,0));
+  imageStore(outVelocity,     a, vec4(c.nowX,c.nowZ,0,0));
+  imageStore(outVelocityPrev, a, vec4(c.nowX,c.nowZ,0,0));
   imageStore(outBed,      a, vec4(c.bed,0,0,0));
   imageStore(outRest,     a, vec4(c.depth,c.currentX,c.currentZ,c.hold));
-  imageStore(outFoam,     a, vec4(0));
-  imageStore(outFoamPrev, a, vec4(0));
+  imageStore(outFoam,     a, vec4(c.foam,0,0,0));
+  imageStore(outFoamPrev, a, vec4(c.foam,0,0,0));
   trace[traceAt(a)] = NeverWet;
-  if(c.depth>Dry)
+  if(max(c.depth, c.now)>Dry)
     wet[groupAt(a)] = push.stepId;
   }
 

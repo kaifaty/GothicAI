@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
@@ -122,21 +123,23 @@ bool surfaceAt(const WaterShore::Tri& t, float x, float z, float& y) {
   return true;
   }
 
-std::string identity(const WaterMap::Cache& cache) {
+} // namespace
+
+std::string WaterMap::identity(const Cache& cache, uint32_t version) {
   return Sha256::hash(cache.base + "\n" + cache.world + "\n" + cache.content + "\n" +
-                      std::to_string(WaterMap::Version) + "\n" +
+                      std::to_string(Version) + (version == 0u ? "" : "." + std::to_string(version)) + "\n" +
                       (std::endian::native == std::endian::little ? "le" : "be"));
   }
 
-fs::path cachePath(const WaterMap::Cache& cache) {
+fs::path WaterMap::cachePath(const Cache& cache, std::string_view extension) {
   if(cache.root.empty() || cache.base.empty() || cache.content.empty() || cache.world.empty() ||
      cache.base.find_first_not_of("0123456789abcdef") != std::string::npos ||
      cache.world.find_first_of("/\\") != std::string::npos || cache.world == "..")
     return {};
-  return cache.root / "derived" / cache.base / (cache.world + ".water");
+  return cache.root / "derived" / cache.base / (cache.world + std::string(extension));
   }
 
-WaterMap::Cache gameCache(std::string_view world, std::span<const std::string_view> ungroupedGround) {
+WaterMap::Cache WaterMap::gameCache(std::string_view world, std::span<const std::string_view> ungroupedGround) {
   WaterMap::Cache out;
   if(Resources::isStandaloneMode())
     return out;
@@ -158,8 +161,6 @@ WaterMap::Cache gameCache(std::string_view world, std::span<const std::string_vi
     }
   return out;
   }
-
-} // namespace
 
 void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uint32_t>* triangles,
                          std::span<const std::string_view> ungroupedGround) {
@@ -276,11 +277,10 @@ void WaterMap::Cell::add(const asset::WorldMesh& mesh, const std::span<const uin
   }
 
 std::shared_ptr<const WaterMap> WaterMap::load(std::string_view world, const ChunkTable& chunks,
-                                               const asset::WorldMesh& landscape,
+                                               const asset::WorldMesh& landscape, const Cache& cache,
                                                std::span<const std::string_view> ungroupedGround) {
   using Clock = std::chrono::steady_clock;
   const auto started = Clock::now();
-  const auto cache   = gameCache(world, ungroupedGround);
   std::shared_ptr<const WaterMap> map = read(cache);
   if(map == nullptr) {
     std::vector<Cell> cells;
@@ -861,6 +861,22 @@ void WaterMap::columns(int32_t x0, int32_t z0, int32_t w, int32_t h, float cellC
     });
   }
 
+std::vector<std::pair<int32_t,int32_t>> WaterMap::flowing(float extentCm) const {
+  constexpr float Still = 0.05f; // m/s, water_solver.comp has the same
+  std::set<std::pair<int32_t,int32_t>> out;
+  for(const auto& t : flowTiles) {
+    const auto& block = flowBlocks[t.block];
+    for(int32_t i = 0; i < int32_t(TileCells); ++i) {
+      const auto* p = &block.rgba[size_t(i) * 4u];
+      if(block.waterY[size_t(i)] <= RiverFlow::EmptyWaterY || std::hypot(RiverFlow::decodeVel(p[0]), RiverFlow::decodeVel(p[1])) <= Still)
+        continue;
+      out.emplace(tileOf((float(t.x * TileSize + i % TileSize) + 0.5f) * RiverFlow::FlowCellSizeCm, extentCm),
+                  tileOf((float(t.z * TileSize + i / TileSize) + 0.5f) * RiverFlow::FlowCellSizeCm, extentCm));
+      }
+    }
+  return {out.begin(), out.end()};
+  }
+
 bool WaterMap::hasWater(float originX, float originZ, float extentCm) const {
   for(const auto& sheet : sheets) {
     const int32_t tx0 = floorDiv(tileOf(originX, sheet.cellCm), TileSize), tx1 = floorDiv(tileOf(originX + extentCm, sheet.cellCm), TileSize);
@@ -884,7 +900,7 @@ bool WaterMap::hasWater(float originX, float originZ, float extentCm) const {
   }
 
 std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
-  const auto file = cachePath(cache);
+  const auto file = cachePath(cache, ".water");
   std::error_code error;
   if(file.empty() || !fs::is_regular_file(file, error))
     return nullptr;
@@ -896,7 +912,7 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
       fail("truncated");
     if(std::memcmp(bytes.data(), Magic.data(), Magic.size()) != 0)
       fail("another format");
-    const auto id = identity(cache);
+    const auto id = identity(cache, 0);
     if(std::memcmp(bytes.data() + IdentityAt, id.data(), 64) != 0)
       fail("another key");
     uint64_t checksum = 0, size[Sizes] = {};
@@ -969,7 +985,7 @@ std::shared_ptr<const WaterMap> WaterMap::read(const Cache& cache) {
   }
 
 void WaterMap::save(const Cache& cache) const {
-  const auto file = cachePath(cache);
+  const auto file = cachePath(cache, ".water");
   if(file.empty())
     return;
   fs::path temporary = file;
@@ -996,7 +1012,7 @@ void WaterMap::save(const Cache& cache) const {
     put(bedTiles);
     put(bedBlocks);
     put(materials);
-    const auto     id       = identity(cache);
+    const auto     id       = identity(cache, 0);
     const uint64_t checksum = CollisionCache::checksum(bytes.data() + HeaderSize, bytes.size() - HeaderSize);
     const uint64_t size[Sizes] = {stored.size(), shoreTiles.size(), shoreBlocks.size(), flowTiles.size(), flowBlocks.size(),
                                   sheets.size(), bodies.size(), bedTiles.size(), bedBlocks.size(), materials.size()};

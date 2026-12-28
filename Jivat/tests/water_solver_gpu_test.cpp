@@ -5,12 +5,14 @@
 //   - a fast river carries foam, more of it behind a rock; it does not notice the window; still water has none
 //   - the ground remembers how high the water was and for how long it has been gone
 //   - nothing runs away from water
+//   - with the state of the rivers (graphics/riverstate.h) a window starts as fast and as foamy as it goes on
 //
 //   gothic-water-solver-gpu-test
 
 #include "platform_services.h"
 
 #include "asset/worldmesh.h"
+#include "graphics/riverstate.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
 #include "graphics/watermap.h"
@@ -40,6 +42,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <unistd.h>
@@ -491,6 +494,50 @@ void testTrace(Bench& bench) {
   require(soon[2] > 1000, "it is dry where none was");
   }
 
+// A river of 60 m between two lakes that hold their level.
+void testRivers(Tempest::Device& device, const Shaders& shaders) {
+  const Height level = [](float x, float) { return 40.f - std::clamp(x - 40.f, 0.f, 60.f) * 0.02f; };
+  const auto   lake  = [&](float x, float z) {
+    const float out = std::max(std::abs(z), 20.f - std::min(x, 140.f - x));
+    return level(x, z) - 2.f + 5.f * std::clamp((out - 14.f) / 6.f, 0.f, 1.f);
+    };
+  Ground ground;
+  ground.add(  0.f,  40.f, -20.f, 20.f, 1.f, lake, false);
+  ground.add(100.f, 140.f, -20.f, 20.f, 1.f, lake, false);
+  ground.add( 40.f, 100.f, -20.f, 20.f, 0.5f, [&](float x, float z) {
+    const float r = std::hypot(x - 70.f, z) / 1.6f;
+    return level(x, z) - 0.8f + 0.02f * z * z + 1.8f * std::exp(-r * r * r * r);
+    }, false);
+  ground.add(  1.f,  40.f, -19.f, 19.f, 1.f, level, true);
+  ground.add( 40.f, 100.f, -9.f, 9.f, 1.f, level, true);
+  ground.add(100.f, 139.f, -19.f, 19.f, 1.f, level, true);
+  const auto map    = ground.bake();
+  const auto rivers = std::make_shared<const RiverStateLoad>(map, WaterMap::Cache{});
+  for(int i = 0; i < 6000 && rivers->get() == nullptr; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  require(rivers->get() != nullptr && rivers->get()->stats().tiles > 0, "the state is found");
+
+  std::vector<uint8_t> zeros(sizeof(SceneGlobals::UboGlobal), 0u);
+  const auto  scene = device.ssbo(zeros.data(), zeros.size());
+  WaterSolver solver;
+  Bench       bench{device, shaders, solver, map, 0, scene};
+  solver.setMap(map);
+  solver.setRivers(rivers);
+  bench.run(70.f, 0.f, 0);
+  const auto  start = solver.report();
+  const float foam  = Bench::mean(bench.foam(), 71.f, 80.f, -3.f, 3.f);
+  print("river, start", start);
+  bench.stay(70.f, 0.f, 60);
+  const auto  after = solver.report();
+  const float later = Bench::mean(bench.foam(), 71.f, 80.f, -3.f, 3.f);
+  print("a minute later", after);
+  std::printf("%-14s foam %.3f, then %.3f\n", "", double(foam), double(later));
+  sound(after, "river between lakes");
+  require(start.riverSpeed[0] > 0.3f && std::abs(start.riverSpeed[0] / after.riverSpeed[0] - 1.f) < 0.1f, "a window starts as fast as it goes on");
+  require(std::abs(start.river[1] - after.river[1]) < 0.02f, "and at the same level");
+  require(foam > 0.f && std::abs(foam - later) < 0.1f, "and with its foam");
+  }
+
 void testSolver(Tempest::Device& device, const Shaders& shaders) {
   Ground ground;
   // Three closed bowls: flat water, water that starts 40 cm out of level over 60 m, and the same 22 m deep.
@@ -634,6 +681,7 @@ int main() {
     {
       Resources          resources(device, Resources::Audio::Off);
       platform::Services services(fixture.root / "game");
+      testRivers(device, Shaders::inst());
       testSolver(device, Shaders::inst());
       device.waitIdle();
     }
