@@ -7,6 +7,11 @@
 
 layout(location = 0) out vec4 outColor;
 
+#if defined(SCATTERING)
+layout(push_constant, std430) uniform Push {
+  float depth; // of the camera under the surface, cm
+  } push;
+#endif
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
@@ -36,7 +41,7 @@ void main() {
   const float f     = fresnel(scene.sunDir,vec3(0,1,0),IorWater);
   const vec3  glint = f * scene.sunColor * (1-exp(-len/20000.0));
   const vec3  light = scene.sunColor*(max(scene.sunDir.y,0.0)*Fd_Lambert) + scene.ambient + texelFetch(irradiance, ivec2(1,1), 0).rgb;
-  outColor = vec4((glint*transmittance + waterInscatter(m, len, light))*scene.exposure, 1);
+  outColor = vec4((glint*transmittance + waterInscatter(m, len, push.depth, (wPos.y-camPos.y)/max(len, 1.0), light))*scene.exposure, 1);
 #else
   outColor = vec4(transmittance, 1);
 #endif

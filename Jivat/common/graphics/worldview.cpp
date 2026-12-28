@@ -13,6 +13,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshobjects.h"
 #include "graphics/streamedvisual.h"
+#include "graphics/watermap.h"
 #include "graphics/wateroptics.h"
 #include "graphics/wetzones.h"
 #include "graphics/worlddecaldata.h"
@@ -129,6 +130,12 @@ void WorldView::setWaterOptics() {
     }
   for(const auto& e:errors)
     Log::e("[water-optics] ", e);
+  }
+
+float WorldView::cameraDepth() const {
+  const auto at    = sGlobal.camPos();
+  const auto level = water!=nullptr ? water->above(at.x,at.z,at.y,at.y+10000.f,true) : std::nullopt;
+  return level ? *level-at.y : 0.f;
   }
 
 void WorldView::setWorldDecals(std::vector<WorldDecalData::Decal> list) {

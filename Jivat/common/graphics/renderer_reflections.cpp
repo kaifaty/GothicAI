@@ -407,6 +407,7 @@ void Renderer::drawUnderwater(Encoder<CommandBuffer>& cmd, const WorldView& wvie
 
   cmd.setPipeline(shaders.underwaterT);
   cmd.draw(nullptr, 0, 3);
+  cmd.setPushData(wview.cameraDepth());
   cmd.setPipeline(shaders.underwaterS);
   cmd.draw(nullptr, 0, 3);
   }

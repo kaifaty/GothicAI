@@ -237,6 +237,7 @@ class WorldView {
       water=std::move(map);
       setWaterOptics();
       }
+    float               cameraDepth() const; // of the camera under the world's water, cm
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
     WaterShore&         waterShore()       { return shore; }
     const WaterShore&   waterShore() const { return shore; }

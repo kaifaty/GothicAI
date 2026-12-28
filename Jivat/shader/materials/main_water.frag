@@ -79,7 +79,8 @@ WaterDepthSample underWaterColorDepth(vec3 normal, float refractScale, vec4 bed)
   return s;
   }
 
-vec3 waterScatter(vec3 back, vec3 normal, float len, float shadow) {
+// depth: of the bed under the surface, cm
+vec3 waterScatter(vec3 back, vec3 normal, float len, float depth, float shadow) {
   const float f     = fresnel(scene.sunDir,normal,IorWater);
   const float down  = max(scene.sunDir.y, 0);
   const vec3  glint = f * scene.sunColor * (1-exp(-len/20000.0)) * down;
@@ -89,7 +90,7 @@ vec3 waterScatter(vec3 back, vec3 normal, float len, float shadow) {
     const float nightW = computeNightWeight();
     const vec3  light  = scene.sunColor*(down*shadow*Fd_Lambert) + scene.ambient + physicalSkyFill(sampleSkyIrradiance(up), nightW) +
                          physicalNightFill(up, nightW);
-    color += waterInscatter(waterMedium, len, light*scene.exposure);
+    color += waterInscatter(waterMedium, len, 0.0, -clamp(depth/max(len, 1.0), 0.0, 1.0), light*scene.exposure);
     }
   return color;
   }
@@ -123,7 +124,7 @@ vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow,
     bedColor = applyWaterCaustics(bedColor, ds.bedPos, ds.vertDepth, camDist, minLength, shadow);
     }
 
-  vec3 color = waterScatter(bedColor, normal, ds.rayDepth, shadow) * (1.0-f);
+  vec3 color = waterScatter(bedColor, normal, ds.rayDepth, ds.vertDepth, shadow) * (1.0-f);
   if(shoreOn) {
     const float       camDist = length(shInp.pos - camPos.xyz);
     const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,

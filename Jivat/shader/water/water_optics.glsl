@@ -53,10 +53,13 @@ vec3 waterTransmittance(WaterMedium m, float len) {
   return exp(-(m.absorption+m.scattering)*max(len, 0.0)*0.01);
   }
 
-// The light that the water itself sends back along this way. light: what a white surface would send.
-vec3 waterInscatter(WaterMedium m, float len, vec3 light) {
+// The light that the water itself sends back along a way of len cm. It comes from straight above and fades with depth.
+// depth: of the way's start under the surface, cm; dirY: how the way goes up; light: what a white surface over the
+// water would send.
+vec3 waterInscatter(WaterMedium m, float len, float depth, float dirY, vec3 light) {
   const vec3 lost = m.absorption + m.scattering;
-  return m.scattering/max(lost, vec3(1e-5))*(1.0-waterTransmittance(m, len))*light*0.25;
+  const vec3 fade = max(lost*(1.0-dirY), vec3(1e-4)); // on the way from the surface and back, 1/m
+  return m.scattering*exp(-lost*max(depth, 0.0)*0.01)*(1.0-exp(-fade*max(len, 0.0)*0.01))/fade*light*0.25;
   }
 
 #endif
