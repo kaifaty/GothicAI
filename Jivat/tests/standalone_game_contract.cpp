@@ -524,6 +524,9 @@ void testServerInputs(Gothic& gothic) {
   for(int i = 0; i < 30; ++i)
     session.advanceServer(16, {});
   CHECK(distance(*first, released) < 5.f);
+  CHECK(world->releasePlayer(p2));
+  auto detached = session.clearWorld();
+  CHECK(detached && !session.disconnectInput(replacement));
   }
 
 void testStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& tmpGameDir, bool solar) {

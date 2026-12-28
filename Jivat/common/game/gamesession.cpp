@@ -840,6 +840,7 @@ void GameSession::setWorld(std::unique_ptr<World> &&w) {
     if(!isWorldKnown(wrld->name()))
       visitedWorlds.emplace_back(*wrld);
     }
+  inputs.clear();
   wrld = std::move(w);
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     if(auto* sp = mr->storyPrograms())
@@ -854,6 +855,7 @@ std::unique_ptr<World> GameSession::clearWorld() {
       visitedWorlds.emplace_back(*wrld);
       }
     }
+  inputs.clear();
   return std::move(wrld);
   }
 
