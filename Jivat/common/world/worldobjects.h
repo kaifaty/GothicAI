@@ -28,6 +28,7 @@
 #include "game/perceptionmsg.h"
 #include "game/rpgvocabulary.h"
 #include "modkit/entityid.h"
+#include "utils/ascii.h"
 #include "objects/placedobject.h"
 #include "npcsimtier.h"
 #include "npcsimtick.h"
@@ -56,6 +57,7 @@ class MoveTrigger;
 class CsCamera;
 class CollisionZone;
 struct PhysicsNoise;
+struct ContainerQueryProbe;
 struct WorldNpcIdContract;
 struct WorldDeadNpcsContract;
 struct WorldNpcCellsContract;
@@ -285,6 +287,13 @@ class WorldObjects final {
     size_t         mobsiCount()    const { return interactiveObj.size();        }
     Interactive&   mobsi(size_t i)       { return *interactiveObj[i]; }
     uint32_t       mobsiId(const void* ptr) const;
+    Interactive*                     findContainerByAddress(std::string_view address);
+    const std::vector<Interactive*>& containersByOwner(std::string_view ownerExactUpper);
+    const std::vector<Interactive*>& keyedContainers();
+    void                             forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
+                                                                     const std::function<void(Interactive&)>& visit);
+    void                             invalidateContainerIndex();
+    void                             setContainerQueryProbe(ContainerQueryProbe* probe) noexcept;
 
     void           setCurrentCs(CsCamera* cs);
     CsCamera*      currentCs() const;
@@ -944,6 +953,53 @@ class WorldObjects final {
       void rebuild(const std::vector<Interactive*>& mobs);
       };
     InteractivesByTagIndex             interactivesByTag;
+    struct ContainerIndex final {
+      struct AsciiUpperHash final {
+        using is_transparent = void;
+        size_t operator()(std::string_view sv) const noexcept {
+          size_t h = 14695981039346656037ULL;
+          for(char c : sv) {
+            h ^= static_cast<unsigned char>(GothicText::asciiUpper(c));
+            h *= 1099511628211ULL;
+            }
+          return h;
+          }
+        size_t operator()(const std::string& s) const noexcept { return (*this)(std::string_view(s)); }
+        size_t operator()(const char* s) const noexcept { return (*this)(std::string_view(s)); }
+        };
+      struct AsciiUpperEqual final {
+        using is_transparent = void;
+        bool operator()(std::string_view a, std::string_view b) const noexcept {
+          if(a.size() != b.size())
+            return false;
+          for(size_t i = 0; i < a.size(); ++i)
+            if(GothicText::asciiUpper(a[i]) != GothicText::asciiUpper(b[i]))
+              return false;
+          return true;
+          }
+        };
+      struct UnownedKdNode final {
+        float    x   = 0.f;
+        float    y   = 0.f;
+        float    z   = 0.f;
+        uint32_t idx = 0;
+        };
+
+      std::unordered_map<std::string, Interactive*, AsciiUpperHash, AsciiUpperEqual>               byAddress;
+      std::unordered_map<std::string, std::vector<Interactive*>, MobStateIndex::TransparentHash, std::equal_to<>> byOwner;
+      std::vector<Interactive*>                                                                     withKey;
+      std::vector<Interactive*>                                                                     unowned;
+      std::vector<UnownedKdNode>                                                                    unownedKd;
+      size_t indexedCount = 0;
+      bool   dirty        = true;
+
+      void clear() noexcept;
+      void invalidate() noexcept { dirty = true; }
+      void rebuild(const std::vector<Interactive*>& mobs);
+      };
+    ContainerIndex                     containerIndex;
+    ContainerQueryProbe*               containerQueryProbe = nullptr;
+    void                               ensureContainerIndex();
     struct HasItemsProbe final {
       uint64_t calls       = 0;
       uint64_t visited     = 0;

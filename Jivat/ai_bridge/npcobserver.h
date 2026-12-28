@@ -16,6 +16,7 @@
 #include "npcsteal.h"
 
 class Npc;
+class WayPoint;
 class World;
 struct PhysicsNoise;
 struct HeroDeed;
@@ -58,6 +59,14 @@ class NpcObserver final {
     // A running soft act already owns movement/queues; a body lease must not overlap it.
     bool isActing(std::string_view symbol) const;
 
+    struct RosterProbe final {
+      uint64_t dijkstraRuns      = 0;
+      uint64_t dijkstraPops      = 0;
+      uint64_t wayInSightCalls   = 0;
+      uint64_t armedPairsChecked = 0;
+      };
+    void setProbe(RosterProbe* probe) noexcept { rosterProbe = probe; }
+
   private:
     struct Running final {
       std::string      id;
@@ -83,51 +92,82 @@ class NpcObserver final {
       bool          nonlethal = false;
       };
 
-    struct TransparentHash final {
-      using is_transparent = void;
-      size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
-      size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
-      size_t operator()(const char* s) const noexcept { return std::hash<std::string_view>{}(s); }
-      };
+    // `kind` must have static storage duration (string literal), as stored in `lastEvent`.
     struct ThrottleKey final {
-      std::string npc;
-      std::string kind;
-      std::string extra;
-      };
-    struct ThrottleKeyView final {
-      std::string_view npc;
-      std::string_view kind;
-      std::string_view extra;
+      modkit::EntityId npc;
+      modkit::EntityId other;
+      std::string_view kind; // static string literal event kind
+      bool operator==(const ThrottleKey& o) const noexcept {
+        return npc==o.npc && other==o.other && kind==o.kind;
+        }
       };
     struct ThrottleHash final {
-      using is_transparent = void;
-      static size_t combine(std::string_view a, std::string_view b, std::string_view c) noexcept {
-        size_t h = std::hash<std::string_view>{}(a);
-        h ^= std::hash<std::string_view>{}(b) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
-        h ^= std::hash<std::string_view>{}(c) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
+      size_t operator()(const ThrottleKey& k) const noexcept {
+        size_t h = std::hash<modkit::EntityId>{}(k.npc);
+        h ^= std::hash<modkit::EntityId>{}(k.other) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
+        h ^= std::hash<std::string_view>{}(k.kind) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
         return h;
-        }
-      size_t operator()(const ThrottleKey& k) const noexcept { return combine(k.npc,k.kind,k.extra); }
-      size_t operator()(const ThrottleKeyView& k) const noexcept { return combine(k.npc,k.kind,k.extra); }
-      };
-    struct ThrottleEqual final {
-      using is_transparent = void;
-      bool operator()(const ThrottleKey& a, const ThrottleKey& b) const noexcept {
-        return a.npc==b.npc && a.kind==b.kind && a.extra==b.extra;
-        }
-      bool operator()(const ThrottleKey& a, const ThrottleKeyView& b) const noexcept {
-        return a.npc==b.npc && a.kind==b.kind && a.extra==b.extra;
-        }
-      bool operator()(const ThrottleKeyView& a, const ThrottleKey& b) const noexcept {
-        return a.npc==b.npc && a.kind==b.kind && a.extra==b.extra;
         }
       };
     struct ThrottleEntry final {
       uint64_t at    = 0;
       uint64_t until = 0;
       };
+    enum class VerdictScope : uint8_t { Pair = 0, Bandit = 1, Room = 2, Deed = 3 };
+    struct VerdictKey final {
+      modkit::EntityId selfId;
+      modkit::EntityId otherId;
+      VerdictScope     scope = VerdictScope::Pair;
+      std::string      deedId; // empty unless scope == VerdictScope::Deed
+      };
+    struct VerdictKeyView final {
+      modkit::EntityId selfId;
+      modkit::EntityId otherId;
+      VerdictScope     scope = VerdictScope::Pair;
+      std::string_view deedId;
+      };
+    struct VerdictHash final {
+      using is_transparent = void;
+      static size_t combine(modkit::EntityId s, modkit::EntityId o, VerdictScope sc, std::string_view d) noexcept {
+        size_t h = std::hash<modkit::EntityId>{}(s);
+        h ^= std::hash<modkit::EntityId>{}(o) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
+        h ^= std::hash<uint8_t>{}(uint8_t(sc)) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
+        if(!d.empty())
+          h ^= std::hash<std::string_view>{}(d) + 0x9e3779b97f4a7c15ULL + (h<<6) + (h>>2);
+        return h;
+        }
+      size_t operator()(const VerdictKey& k) const noexcept { return combine(k.selfId,k.otherId,k.scope,k.deedId); }
+      size_t operator()(const VerdictKeyView& k) const noexcept { return combine(k.selfId,k.otherId,k.scope,k.deedId); }
+      };
+    struct VerdictEqual final {
+      using is_transparent = void;
+      bool operator()(const VerdictKey& a, const VerdictKey& b) const noexcept {
+        return a.selfId==b.selfId && a.otherId==b.otherId && a.scope==b.scope && a.deedId==b.deedId;
+        }
+      bool operator()(const VerdictKey& a, const VerdictKeyView& b) const noexcept {
+        return a.selfId==b.selfId && a.otherId==b.otherId && a.scope==b.scope && a.deedId==b.deedId;
+        }
+      bool operator()(const VerdictKeyView& a, const VerdictKey& b) const noexcept {
+        return a.selfId==b.selfId && a.otherId==b.otherId && a.scope==b.scope && a.deedId==b.deedId;
+        }
+      };
+
+    struct NearNpc final {
+      std::string symbol;
+      float       dist = 0.f;
+      };
+    struct RosterPerson final {
+      Npc*        npc = nullptr;
+      std::string symbol;
+      };
+    struct ArmedMover final {
+      Npc*          npc = nullptr;
+      Tempest::Vec3 prevPos;
+      std::string   symbol;
+      };
 
     void emitRoster(World& world);
+    void runSharedDijkstra(const WayPoint* from, const Tempest::Vec3& head, float limit);
     void armedApproach(World& world, Npc& self, std::string_view symbol);
     // true when the player just came close: the caller emits player_near after the roster
     bool trackProximity(World& world, Npc& npc, std::string_view symbol, float dist);
@@ -135,9 +175,9 @@ class NpcObserver final {
     void emitEvent(std::string_view npc, std::string_view kind, std::string_view other,
                    double distance, std::string_view detail, std::string_view otherName,
                    std::string_view victim = {});
-    bool throttled(std::string_view npc, std::string_view kind, std::string_view extra,
+    bool throttled(modkit::EntityId npc, std::string_view kind, modkit::EntityId other,
                    uint64_t now, uint64_t periodMs);
-    bool throttled(std::string_view npc, std::string_view kind, uint64_t now, uint64_t periodMs) {
+    bool throttled(modkit::EntityId npc, std::string_view kind, uint64_t now, uint64_t periodMs) {
       return throttled(npc,kind,{},now,periodMs);
       }
     void reply(std::string_view id, std::string_view npc, std::string_view status, std::string_view detail,
@@ -146,14 +186,21 @@ class NpcObserver final {
     Emit                                  emit;
     Owner                                 owner;
     uint64_t                              nextRoster = 0;
-    std::unordered_map<std::string,bool,TransparentHash,std::equal_to<>> close; // npc -> the player is within reach
-    std::unordered_map<ThrottleKey,ThrottleEntry,ThrottleHash,ThrottleEqual> lastEvent;
-    std::unordered_map<modkit::EntityId,Tempest::Vec3> previousPositions;
+    std::unordered_map<modkit::EntityId,bool>                         close; // npc -> the player is within reach
+    std::unordered_map<ThrottleKey,ThrottleEntry,ThrottleHash>        lastEvent;
+    std::unordered_map<modkit::EntityId,Tempest::Vec3>                previousPositions;
+    std::unordered_map<modkit::EntityId,Tempest::Vec3>                positionsScratch;
+    std::vector<NearNpc>                                              cameCloseScratch;
+    std::vector<RosterPerson>                                         peopleScratch;
+    std::vector<ArmedMover>                                           armedMoversScratch;
+    std::unordered_map<const WayPoint*,float>                         dijkstraBest;
+    std::vector<std::pair<float,const WayPoint*>>                     dijkstraHeap;
+    RosterProbe*                                                      rosterProbe = nullptr;
     std::vector<Running>                          running;
 
     struct Held final {
       std::string      id;
-      std::string      key;     // actor pair, with separate deed/room keys for the hero
+      VerdictKey       key;     // actor pair, with separate deed/room/bandit scopes
       std::string      item;    // restore the theft's ITEM before a late script delivery
       std::string      deed;    // hero_deed id: rules may consume it without taking the body
       bool             room   = false;  // entry rules may warn or grant time to leave without taking the body
@@ -177,5 +224,5 @@ class NpcObserver final {
     bool                                     holdBandits = false;
     uint64_t                                 nextHold    = 1;
     std::vector<Held>                        held;
-    std::unordered_map<std::string,Verdict,TransparentHash,std::equal_to<>> verdicts;
+    std::unordered_map<VerdictKey,Verdict,VerdictHash,VerdictEqual> verdicts;
   };

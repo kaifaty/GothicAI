@@ -338,6 +338,37 @@ struct WayMatrixContract final {
     return ret;
     }
 
+  // Exact pre-optimization NpcController::buildSnapshot nearby_waypoints linear scan over forEachPoint.
+#if defined(__GNUC__) || defined(__clang__)
+  [[gnu::noinline]]
+#endif
+  static std::vector<NearestWayPoint> baselineFindNearestWayPoints(const WayMatrix& m,
+                                                                   const Tempest::Vec3& at,
+                                                                   float maxRadius,
+                                                                   size_t maxCount) {
+    std::vector<NearestWayPoint> nearby;
+    if(maxCount == 0 || !(maxRadius > 0.f) ||
+       !std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z))
+      return nearby;
+    nearby.reserve(maxCount + 1);
+    const float maxQDist = maxRadius * maxRadius;
+    m.forEachPoint([&](const WayPoint& w) {
+      if(w.isFreePoint())
+        return;
+      const float qd = (w.position() - at).quadLength();
+      if(qd >= maxQDist)
+        return;
+      auto it = std::lower_bound(nearby.begin(), nearby.end(), qd,
+                                 [](const NearestWayPoint& a, float d) { return a.qDist < d; });
+      if(nearby.size() < maxCount || it != nearby.end()) {
+        nearby.insert(it, NearestWayPoint{&w, qd});
+        if(nearby.size() > maxCount)
+          nearby.pop_back();
+        }
+      });
+    return nearby;
+    }
+
   // Exact pre-optimization linear scan WayMatrix::findNextPoint.
 #if defined(__GNUC__) || defined(__clang__)
   [[gnu::noinline]]
@@ -3532,7 +3563,203 @@ void runPairedBenchmarks(World& world, Gothic& gothic) {
           },
         bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
       }
+
+    // 10) #2714 findNearestWayPoints (O(W) forEachPoint scan vs O(log W) wpKdTree k-NN, 64 queries).
+    {
+      constexpr float  kNearbyRadius = 2000.f;
+      constexpr size_t kNearbyCount  = 6;
+      uint64_t bAllocCnt = 0, bAllocByt = 0, aAllocCnt = 0, aAllocByt = 0;
+      {
+        size_t             acc = 0;
+        ScopedAllocCounter ac(bAllocCnt, bAllocByt);
+        for(const auto& q : queryPts)
+          acc += WayMatrixContract::baselineFindNearestWayPoints(matrix, q, kNearbyRadius, kNearbyCount).size();
+        benchSink = acc;
+      }
+      {
+        size_t acc = 0;
+        std::array<NearestWayPoint, kNearbyCount> buf{};
+        ScopedAllocCounter ac(aAllocCnt, aAllocByt);
+        for(const auto& q : queryPts)
+          acc += matrix.findNearestWayPoints(q, kNearbyRadius, buf.data(), buf.size());
+        benchSink = acc;
+      }
+      CHECK(aAllocCnt == 0 && aAllocByt == 0);
+      runPairedBench(
+        "findNearestWayPoints_64", n, warmup, rounds,
+        [&]() -> double {
+          size_t     acc = 0;
+          const auto t0  = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          for(const auto& q : queryPts) {
+            const auto res = WayMatrixContract::baselineFindNearestWayPoints(matrix, q, kNearbyRadius, kNearbyCount);
+            acc += res.size();
+            if(!res.empty())
+              acc += reinterpret_cast<uintptr_t>(res[0].wp);
+            }
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = acc;
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        [&]() -> double {
+          size_t     acc = 0;
+          std::array<NearestWayPoint, kNearbyCount> buf{};
+          const auto t0  = Clock::now();
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          for(const auto& q : queryPts) {
+            const size_t cnt = matrix.findNearestWayPoints(q, kNearbyRadius, buf.data(), buf.size());
+            acc += cnt;
+            if(cnt > 0)
+              acc += reinterpret_cast<uintptr_t>(buf[0].wp);
+            }
+          std::atomic_signal_fence(std::memory_order_acq_rel);
+          const auto t1 = Clock::now();
+          benchSink     = acc;
+          return std::chrono::duration<double, std::micro>(t1 - t0).count();
+          },
+        bAllocCnt, bAllocByt, aAllocCnt, aAllocByt);
     }
+    }
+  }
+
+void testFindNearestWayPointsParity(World& world) {
+  constexpr float  kRadius = 2000.f;
+  constexpr size_t kMaxK   = 6;
+
+  // 1) Empty waynet & invalid parameters.
+  {
+    asset::WayNet emptyNet;
+    WayMatrix m(world, emptyNet);
+    std::array<NearestWayPoint, kMaxK> out{};
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, kRadius, nullptr, kMaxK) == 0u);
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, std::numeric_limits<float>::quiet_NaN(), out.data(), out.size()) == 0u);
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, kRadius, out.data(), out.size()) == 0u);
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, 0.f, out.data(), out.size()) == 0u);
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, -100.f, out.data(), out.size()) == 0u);
+    CHECK(m.findNearestWayPoints({0.f, 0.f, 0.f}, kRadius, out.data(), 0u) == 0u);
+    CHECK(m.findNearestWayPoints({std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f}, kRadius, out.data(), out.size()) == 0u);
+    CHECK(m.findNearestWayPoints({std::numeric_limits<float>::infinity(), 0.f, 0.f}, kRadius, out.data(), out.size()) == 0u);
+  }
+
+  // 2) Exact boundary exclusion (qd == maxRadius^2), coincident/equidistant ties (descending wpIdx),
+  //    freepoint & startpoint exclusion, and pre-buildIndex() fallback vs post-buildIndex() KD tree.
+  {
+    asset::WayNet net;
+    auto pushWp = [&](const std::string& name, float x, float y, float z) {
+      auto wp = std::make_shared<asset::WayPoint>();
+      wp->name     = name;
+      wp->position = {x, y, z};
+      net.points.push_back(std::move(wp));
+      };
+    // 8 equidistant points at distance 500 cm (exact tie: higher wpIdx must win & evict earlier ties).
+    pushWp("TIE_0",  500.f, 0.f,    0.f);
+    pushWp("TIE_1", -500.f, 0.f,    0.f);
+    pushWp("TIE_2",    0.f, 0.f,  500.f);
+    pushWp("TIE_3",    0.f, 0.f, -500.f);
+    pushWp("TIE_4",    0.f, 500.f,  0.f);
+    pushWp("TIE_5",    0.f,-500.f,  0.f);
+    pushWp("TIE_6",  500.f, 0.f,    0.f); // coincident with TIE_0
+    pushWp("TIE_7", -500.f, 0.f,    0.f); // coincident with TIE_1
+    // Exact boundary point at 2000 cm -> MUST be excluded (qd >= maxQDist).
+    pushWp("EXACT_BOUNDARY", 2000.f, 0.f, 0.f);
+    // Just inside boundary at 1999 cm -> included when querying near it.
+    pushWp("INSIDE_BOUNDARY", 1999.f, 0.f, 0.f);
+    // Closer point at 100 cm.
+    pushWp("CLOSEST", 100.f, 0.f, 0.f);
+
+    WayMatrix m(world, net);
+    // Add freepoints & startpoints directly at origin (0 cm) — MUST be excluded!
+    m.addFreePoint({0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, "FP_ORIGIN_0");
+    m.addFreePoint({10.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, "FP_ORIGIN_1");
+    m.addStartPoint({0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, "START_ORIGIN");
+
+    auto checkQuery = [&](const Tempest::Vec3& q, float radius, size_t k) {
+      const auto expected = WayMatrixContract::baselineFindNearestWayPoints(m, q, radius, k);
+      std::vector<NearestWayPoint> actual(k);
+      const size_t cnt = m.findNearestWayPoints(q, radius, actual.data(), k);
+      CHECK(cnt == expected.size());
+      for(size_t i = 0; i < std::min(cnt, expected.size()); ++i) {
+        CHECK(actual[i].wp == expected[i].wp);
+        CHECK(actual[i].qDist == expected[i].qDist);
+        CHECK(!actual[i].wp->isFreePoint());
+        }
+      };
+
+    // Pre-buildIndex() linear fallback parity.
+    checkQuery({0.f, 0.f, 0.f}, kRadius, kMaxK);
+    checkQuery({0.f, 0.f, 0.f}, 2000.f, 16u); // verifies EXACT_BOUNDARY excluded, INSIDE_BOUNDARY included
+
+    // Post-buildIndex() wpKdTree parity (including maxCount > 32 to exercise heap fallback).
+    m.buildIndex();
+    checkQuery({0.f, 0.f, 0.f}, kRadius, kMaxK);
+    checkQuery({0.f, 0.f, 0.f}, 2000.f, 16u);
+    checkQuery({0.f, 0.f, 0.f}, 2000.f, 40u);
+    checkQuery({100.f, 0.f, 0.f}, 50.f, kMaxK);
+    checkQuery({5000.f, 0.f, 5000.f}, kRadius, kMaxK);
+  }
+
+  // 3) Dense 4,096-waypoint + 500-freepoint scenario: bit-exact parity, 0 heap allocs, O(log W) visits.
+  {
+    constexpr size_t kWayCount = 4096;
+    constexpr size_t kFpCount  = 500;
+    const auto       net       = makeRandomWayNet(kWayCount, 0x2714CAFEu);
+    WayMatrix        m(world, net);
+    std::mt19937     rng(0x2714F00Du);
+    std::uniform_real_distribution<float> coord(-25000.f, 25000.f);
+    for(size_t i = 0; i < kFpCount; ++i)
+      m.addFreePoint({coord(rng), 0.f, coord(rng)}, {1.f, 0.f, 0.f}, "FP_DENSE_" + std::to_string(i % 16));
+    m.buildIndex();
+
+    std::vector<Tempest::Vec3> queries;
+    queries.reserve(64);
+    for(size_t i = 0; i < 48; ++i)
+      queries.push_back({coord(rng), 0.f, coord(rng)});
+    for(size_t i = 0; i < 16; ++i)
+      queries.push_back(WayMatrixContract::wayPoints(m)[(i * 257u) % kWayCount].position() + Tempest::Vec3(120.f, 0.f, -80.f));
+
+    WayMatrixContract::QueryProbes probes{};
+    size_t totalMatched = 0;
+    {
+      WayMatrixContract::ScopedQueryProbes scope(m, probes);
+      for(const auto& q : queries) {
+        const auto expected = WayMatrixContract::baselineFindNearestWayPoints(m, q, kRadius, kMaxK);
+        std::array<NearestWayPoint, kMaxK> actual{};
+        uint64_t allocCnt = 0, allocByt = 0;
+        size_t   cnt      = 0;
+        {
+          ScopedAllocCounter ac(allocCnt, allocByt);
+          cnt = m.findNearestWayPoints(q, kRadius, actual.data(), actual.size());
+        }
+        CHECK(allocCnt == 0 && allocByt == 0);
+        CHECK(cnt == expected.size());
+        totalMatched += cnt;
+        for(size_t i = 0; i < std::min(cnt, expected.size()); ++i) {
+          CHECK(actual[i].wp == expected[i].wp);
+          CHECK(actual[i].qDist == expected[i].qDist);
+          }
+        }
+    }
+    CHECK(totalMatched > 0);
+    // Linear forEachPoint would visit (4096 + 500) * 64 = 294,144 nodes; wpKdTree must visit << 25%.
+    CHECK(probes.wpNearestNodesVisited > 0);
+    CHECK(probes.wpNearestNodesVisited < kWayCount * queries.size() / 4u);
+    // Exercise heap-backed idxHeap path (maxCount = 40 > 32) on the dense 4,096-WP tree.
+    {
+      constexpr size_t kLargeK = 40;
+      const auto expected = WayMatrixContract::baselineFindNearestWayPoints(m, queries.front(), 6000.f, kLargeK);
+      std::vector<NearestWayPoint> actual(kLargeK);
+      const size_t cnt = m.findNearestWayPoints(queries.front(), 6000.f, actual.data(), actual.size());
+      CHECK(cnt == expected.size());
+      CHECK(cnt > 32u);
+      for(size_t i = 0; i < std::min(cnt, expected.size()); ++i) {
+        CHECK(actual[i].wp == expected[i].wp);
+        CHECK(actual[i].qDist == expected[i].qDist);
+        }
+    }
+    std::printf("PASS: findNearestWayPoints_4096 (queries=%zu, matched=%zu, kd_visits=%zu vs linear=%zu)\n",
+                queries.size(), totalMatched, probes.wpNearestNodesVisited, (kWayCount + kFpCount) * queries.size());
+  }
   }
 
 } // namespace
@@ -3579,6 +3806,7 @@ int main() {
         testFreePointOrdinalAndAiQueueSaveLoad(*world);
         testWayToWeightedAndAStar(*world);
         testFindFreePointParity(*world);
+        testFindNearestWayPointsParity(*world);
         testCalculateLadderPointsParity(gothic);
         runPairedBenchmarks(*world, gothic);
         }
