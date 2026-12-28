@@ -1,8 +1,7 @@
 # What every build with gothic-base-runtime adds after BaseImport.cmake: the runtime manifest reading and the cooked
 # chunks (.wcb), the catalogue start, world cloth, and the MSVC flag for the base C sources. One list for the game
 # (CMakeLists.txt), content-convert (scripts/convert) and the standalone storygraph (ai_bridge/storygraph): a source
-# added to one copy only once broke the others' link. Outside BaseImport.cmake, since that file is a base format input
-# (BaseFormat.cmake): a runtime source or a flag must not change the base fingerprint.
+# added to one copy only once broke the others' link. Runtime-only sources and flags stay outside the importer digest.
 include(${CMAKE_CURRENT_LIST_DIR}/ClusterLod.cmake)
 target_link_libraries(gothic-base-runtime PRIVATE gothic-cluster-lod)
 include(${CMAKE_CURRENT_LIST_DIR}/RuntimeBindingRecipe.cmake)
