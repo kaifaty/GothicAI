@@ -15,6 +15,7 @@
 #include "graphics/landscapestart.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "loadprobe.h"
 #include "physics/worldcloth.h"
 #include "physics/worldclothbundle.h"
 #include "physics/worldcollisionmesh.h"
@@ -29,9 +30,11 @@
 #include "worldchunk_fixtures.h"
 #include "worldchunk_strip.h"
 #include "worldchunks.h"
+#include "worlddata.h"
 #include "worldentities.h"
 #include "world/chunkresidency.h"
 #include "world/componentstream.h"
+#include "world/movablevobs.h"
 #include "world/staticobjects.h"
 #include "worldcloth_fixtures.h"
 
@@ -49,6 +52,16 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#elif defined(__linux__) || defined(__APPLE__)
+#include <sys/resource.h>
+#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -295,8 +308,9 @@ void entityCatalogue(const fs::path& root) {
   Catalogue::write(dir,world,{child,parent});
   const auto index=Catalogue::open(dir,world);
   const auto* row=index.find(child.key);
-  require(row && row->parent!=NoParent && index.entities()[row->parent].key==parent.key &&
-          row->local.position==asset::Vec3{3,0,0} && row->local.rotation==asset::Mat3::identity() &&
+  const auto pinned=index.details({0,0});
+  require(pinned.size()==2 && row && row->parent!=NoParent && index.identities()[row->parent].key==parent.key &&
+          pinned[1].local.position==asset::Vec3{3,0,0} && pinned[1].local.rotation==asset::Mat3::identity() &&
           row->cell==ChunkId{0,0} && row->has(Kind::Sound),"wrong parent, inverse transform or cell");
 
   auto moved=child;
@@ -306,6 +320,15 @@ void entityCatalogue(const fs::path& root) {
   const auto* same=next.find(child.key);
   require(same && same->cell==ChunkId{-1,0} && next.read(Kind::Sound,{0,0}).empty() &&
           next.read(Kind::Sound,same->cell).size()==1,"crossing a cell must preserve the key");
+  const auto parentPage=next.details({0,0});
+  require(parentPage.size()==1 && next.details({2,3}).empty() &&
+          next.identities()[parentPage.front().owner].key==parent.key,"wrong page membership");
+  for(int visit=0;visit<2;++visit) {
+    const auto other=next.details(same->cell);
+    require(other.size()==1 && other[0].socket=="door" && next.identities()[other[0].owner].key==child.key &&
+            same->parent==parentPage[0].owner && parentPage[0].local==parent.world,
+            "cross-cell parent changed across page release");
+    }
   const auto collision=next.read(Kind::Collision,same->cell);
   require(collision.size()==1 && std::get<Collision>(collision.front().value).massKg==18.f,
           "collision mass must survive catalogue reload in a different cell");
@@ -343,8 +366,14 @@ void entityCatalogue(const fs::path& root) {
   for(const char* file:{"model.bin","collision.bin","animation.bin"})
     fs::rename(dir/file,dir/(std::string(file)+".offline"));
   const auto audio=isolated.read(Kind::Sound,{0,0});
-  require(audio.size()==1 && isolated.entities()[audio.front().entity].key==child.key &&
+  require(audio.size()==1 && isolated.identities()[audio.front().entity].key==child.key &&
           std::get<Sound>(audio.front().value)==bell,"sound must be independent of other files");
+  auto damaged=readText(root/"moved/pages.bin");
+  damaged[0]^=1;
+  writeText(root/"moved/pages.bin",damaged);
+  const auto partial=Catalogue::open(root/"moved",world);
+  require(partial.details({0,0}).size()==1,"distant page damage blocked the active cell");
+  reject("bad placement page",[&]{ partial.details({-1,0}); });
   fs::resize_file(root/"moved/sound.bin",2);
   reject("wrong file size",[&]{ Catalogue::open(root/"moved",world); });
   reject("bad block",[&]{ next.read(Kind::Sound,{-1,0}); });
@@ -1106,12 +1135,107 @@ void refusals(const fs::path& root) {
 
 // ---- the base's NEWWORLD in a scratch copy ----
 
+// Bake in a separate process so the importer and its temporary storage never
+// contribute to the high-water mark of the catalogue reader.
+void bakeCatalogue(const fs::path& world,const fs::path& out,std::string_view mode) {
+  using namespace WorldEntities;
+  const bool dense=mode=="dense";
+  require(mode=="1" || mode=="10" || mode=="100" || dense,"expected 1, 10, 100 or dense");
+  const int copies=mode=="1" ? 1 : mode=="100" ? 100 : 10;
+  const auto manifest=readWorldChunkManifest(world);
+  require(manifest.source.world=="NEWWORLD.ZEN","expected NEWWORLD.ZEN");
+  const auto catalogue=Catalogue::open(world/"entities",manifest);
+  StaticObjects objects(catalogue,true,true);
+  std::vector<Placement> placements;
+  for(const auto& row:WorldData::read(world).scene) {
+    if((row->role!=Role::Model && row->role!=Role::Scenery) || !row->visual || MovableVobs::classify(*row))
+      continue;
+    const auto* entry=objects.resolve(*row);
+    if(!entry || entry->second.collision.asset.empty() || entry->second.model.asset.empty()) continue;
+    // Scene transforms are absolute. Keep the original key on the first copy.
+    // The 19.4 offsets move replicas by 40 cells or retain their XZ coverage.
+    for(int i=0;i<copies;++i) {
+      auto& p=placements.emplace_back();
+      p.key=row->placement;
+      if(i) p.key.path+="-replica-"+std::to_string(i);
+      p.world={row->position,row->rotation};
+      p.bounds=row->bounds;
+      const auto shift=float(i)*(dense ? 5000.f : 256000.f);
+      const unsigned axis=dense ? 1u : 2u;
+      p.world.position[axis]+=shift;
+      p.bounds.min[axis]+=shift;
+      p.bounds.max[axis]+=shift;
+      p.components={entry->second.model,entry->second.collision};
+      }
+    }
+  require(!placements.empty(),"no static collision models in NEWWORLD");
+  std::printf("catalogue-bake mode=%.*s placements=%zu\n",int(mode.size()),mode.data(),placements.size());
+  Catalogue::write(out,manifest,std::move(placements));
+  }
+
+void probeCatalogue(const fs::path& world,const fs::path& dir) {
+  using namespace WorldEntities;
+  const auto manifest=readWorldChunkManifest(world);
+  const auto memory=[] {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX info{};
+    require(GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&info),sizeof(info))!=0,
+            "cannot read working set");
+    return std::tuple{double(info.WorkingSetSize)/1048576.,double(info.PeakWorkingSetSize)/1048576.,size_t(info.PrivateUsage)};
+#else
+    double rss=0,footprint=0,peak=0;
+    LoadProbe::processMb(rss,footprint);
+#if defined(__linux__) || defined(__APPLE__)
+    rusage usage{};
+    require(getrusage(RUSAGE_SELF,&usage)==0,"cannot read peak RSS");
+#if defined(__APPLE__)
+    peak=double(usage.ru_maxrss)/1048576.;
+#else
+    peak=double(usage.ru_maxrss)/1024.;
+#endif
+#endif
+    return std::tuple{rss,peak,LoadProbe::mallocBytes().inUse};
+#endif
+    };
+  const auto [rss0,peak0,used0]=memory();
+  const auto start=Clock::now();
+  const auto index=Catalogue::open(dir,manifest);
+  const auto openMs=msSince(start);
+  const auto [rss,peak,used]=memory();
+  const auto market=ChunkId::fromPosition(9107.f,-3432.f);
+  const auto query=Clock::now();
+  const auto active=index.read(Kind::Model,market);
+  require(!active.empty(),"empty NEWWORLD market");
+  uint32_t crc=0;
+  const auto page=index.details(market);
+  require(page.size()==active.size(),"wrong market page size");
+  for(size_t i=0;i<page.size();++i) {
+    require(page[i].owner==active[i].entity,"market order changed");
+    const auto& row=index.identities()[page[i].owner];
+    require(row.cell==market && row.has(Kind::Collision),"wrong market owner");
+    crc=worldChunkCrc32(row.key.path.data(),row.key.path.size(),crc);
+    for(unsigned axis=0;axis<3;++axis)
+      crc=worldChunkCrc32(&page[i].local.position[axis],sizeof(float),crc);
+    }
+  const auto activeMs=msSince(query);
+  std::printf("catalogue-probe rows=%zu blocks=%zu index_bytes=%zu open_ms=%.4f rss_before_mib=%.3f rss_mib=%.3f "
+              "peak_before_mib=%.3f peak_mib=%.3f "
+#ifdef _WIN32
+              "private_delta_bytes=%lld "
+#else
+              "heap_delta_bytes=%lld "
+#endif
+              "active=%zu crc=%08x active_ms=%.4f\n",index.identities().size(),index.blocks().size(),
+              size_t(fs::file_size(dir/"index.bin")),openMs,rss0,rss,peak0,peak,
+              static_cast<long long>(used)-static_cast<long long>(used0),active.size(),unsigned(crc),activeMs);
+  }
+
 void newWorld(const fs::path& root, const fs::path& world) {
   {
   using namespace WorldEntities;
   const auto manifest=readWorldChunkManifest(world);
   const auto index=Catalogue::open(world/"entities",manifest);
-  const auto rows=index.entities();
+  const auto rows=index.identities();
   const auto sound=std::find_if(rows.begin(),rows.end(),[](const auto& e){ return e.has(Kind::Sound); });
   require(sound!=rows.end(),"NEWWORLD has no sound component");
   const WorldEntities::Scene scenes[]={{world,{},{}}};
@@ -1121,7 +1245,7 @@ void newWorld(const fs::path& root, const fs::path& world) {
   bool loaded=false;
   Stream stream(game,{2,1024*1024,0},{
     [&](const Stream::Resource& r,const Instance& state) {
-      loaded=r.entity==id && state.prototype==sound->key && std::get<WorldEntities::Sound>(*r.data).name==sound->soundName;
+      loaded=r.entity==id && state.prototype==sound->key && std::get<WorldEntities::Sound>(*r.data).name==sound->sound->name;
       },
     [](const Stream::Resource&,Simulation*){}
     });
@@ -1149,9 +1273,18 @@ void newWorld(const fs::path& root, const fs::path& world) {
 
 }
 
-int main() {
+int main(int argc,char** argv) {
   TemporaryDirectory temporary;
   try {
+    if(argc==5 && std::string_view(argv[1])=="--catalogue-bake") {
+      bakeCatalogue(argv[2],argv[3],argv[4]);
+      return EXIT_SUCCESS;
+      }
+    if(argc==4 && std::string_view(argv[1])=="--catalogue-probe") {
+      probeCatalogue(argv[2],argv[3]);
+      return EXIT_SUCCESS;
+      }
+    require(argc==1,"usage: --catalogue-bake WORLD OUTPUT {1|10|100|dense} or --catalogue-probe WORLD OUTPUT");
     fs::create_directories(temporary.path);
     entityCatalogue(temporary.path);
     componentStreaming(temporary.path);

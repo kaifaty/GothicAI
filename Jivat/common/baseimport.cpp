@@ -337,6 +337,8 @@ int verifyWorld(const SourceWorld& world, const fs::path& dir, const fs::path& o
   require(manifest.source.world==world.source.world && manifest.source.size==world.source.size &&
           manifest.source.crc32==world.source.crc32,"world.json source differs");
   const auto catalogue=WorldEntities::Catalogue::open(dir/"entities",manifest);
+  for(const auto& page:catalogue.pages())
+    catalogue.details(page.cell);
   for(const auto& block:catalogue.blocks())
     catalogue.read(block.kind,block.cell);
   const auto json=parseJson(dir/"world.json");
