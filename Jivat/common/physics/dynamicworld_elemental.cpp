@@ -172,7 +172,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
 
     if(!hasBounds) {
       if(!elemental->activeProps.empty()) {
-        SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
+        MovableVobs::SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
                                   elemental->activeDirty, &BodyData::elementalSlot);
         for(size_t i = 0; i < elemental->activeProps.size(); ++i)
           processProp(elemental->activeProps[i], false);
@@ -221,7 +221,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
           }
 
         if(!movableVobs->tracked.empty()) {
-          SlotIterGuard trackedGuard(movableVobs->tracked, movableVobs->trackedIterDepth,
+          MovableVobs::SlotIterGuard trackedGuard(movableVobs->tracked, movableVobs->trackedIterDepth,
                                      movableVobs->trackedDirty, &BodyData::trackedSlot);
           for(size_t i = 0; i < movableVobs->tracked.size(); ++i) {
             auto* obj = movableVobs->tracked[i];
@@ -242,7 +242,7 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
         }
 
       if(!elemental->activeProps.empty()) {
-        SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
+        MovableVobs::SlotIterGuard activeGuard(elemental->activeProps, elemental->activeIterDepth,
                                   elemental->activeDirty, &BodyData::elementalSlot);
         for(size_t i = 0; i < elemental->activeProps.size(); ++i) {
           auto* obj = elemental->activeProps[i];

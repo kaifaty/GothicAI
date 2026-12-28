@@ -467,7 +467,7 @@ void DynamicWorld::loadDynamicGroups(SaveArchive& in) {
     }
 
   {
-    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                               movableVobs->bodiesDirty,&BodyData::bodySlot);
     for(size_t i=0;i<movableVobs->bodies.size();++i) {
       auto* obj=movableVobs->bodies[i];

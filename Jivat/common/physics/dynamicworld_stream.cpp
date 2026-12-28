@@ -120,7 +120,7 @@ void DynamicWorld::updateSupport(BodyData& obj) {
 void DynamicWorld::movePlatform(BodyData& platform,const Tempest::Matrix4x4& pose) {
   if(PhysicsSave::sameTransform(platform.current,pose)) return;
   platform.current=pose;
-  SlotIterGuard ridersGuard(movableVobs->riders,movableVobs->ridersIterDepth,
+  MovableVobs::SlotIterGuard ridersGuard(movableVobs->riders,movableVobs->ridersIterDepth,
                             movableVobs->ridersDirty,&BodyData::riderSlot);
   for(size_t i=0;i<movableVobs->riders.size();++i) {
     auto* obj=movableVobs->riders[i];

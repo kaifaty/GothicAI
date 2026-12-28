@@ -948,7 +948,7 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
           if(tracked[k]!=nullptr)
             tracked[k]->trackedSlot = uint32_t(k);
         }
-      SlotIterGuard trackedGuard(tracked,movableVobs->trackedIterDepth,
+      MovableVobs::SlotIterGuard trackedGuard(tracked,movableVobs->trackedIterDepth,
                                  movableVobs->trackedDirty,&BodyData::trackedSlot);
       for(size_t i=0; i<tracked.size(); ++i) {
         auto* obj = tracked[i];
@@ -989,14 +989,14 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   if(stream) stream->refresh();
   else if(!movableVobs->platforms.empty()) {
     {
-      SlotIterGuard looseGuard(movableVobs->loose,movableVobs->looseIterDepth,
+      MovableVobs::SlotIterGuard looseGuard(movableVobs->loose,movableVobs->looseIterDepth,
                                movableVobs->looseDirty,&BodyData::looseSlot);
       for(size_t i=0;i<movableVobs->loose.size();++i)
         if(auto* body=movableVobs->loose[i]; body!=nullptr)
           updateSupport(*body);
     }
     {
-      SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+      MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                                 movableVobs->bodiesDirty,&BodyData::bodySlot);
       for(size_t i=0;i<movableVobs->bodies.size();++i)
         if(auto* body=movableVobs->bodies[i]; body!=nullptr)

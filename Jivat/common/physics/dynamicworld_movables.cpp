@@ -282,7 +282,7 @@ void DynamicWorld::setMovableVobsEnabled(bool enabled) {
     return;
   movableVobs->enabled = enabled;
   {
-    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                               movableVobs->bodiesDirty,&BodyData::bodySlot);
     for(size_t i=0;i<movableVobs->bodies.size();++i)
       if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
@@ -331,7 +331,7 @@ bool DynamicWorld::furniturePartsEnabled() const {
 void DynamicWorld::setDestructionEnabled(bool enabled) {
   if(movableVobs->destructionEnabled==enabled) return;
   movableVobs->destructionEnabled=enabled;
-  SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+  MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                             movableVobs->bodiesDirty,&BodyData::bodySlot);
   for(size_t i=0;i<movableVobs->bodies.size();++i) {
     auto* obj=movableVobs->bodies[i];
@@ -353,7 +353,7 @@ void DynamicWorld::finalizeMovableVobs() {
   const bool enabled = movableVobs->enabled;
   if(!enabled) {
     movableVobs->enabled = true;
-    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                               movableVobs->bodiesDirty,&BodyData::bodySlot);
     for(size_t i=0;i<movableVobs->bodies.size();++i)
       if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
@@ -362,7 +362,7 @@ void DynamicWorld::finalizeMovableVobs() {
   validateMovableVobs();
   if(!enabled) {
     movableVobs->enabled = false;
-    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                               movableVobs->bodiesDirty,&BodyData::bodySlot);
     for(size_t i=0;i<movableVobs->bodies.size();++i)
       if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
@@ -424,7 +424,7 @@ void DynamicWorld::validateMovableVobs() {
   // Preserve the exact origin geometry for the census, including rejected hulls.
   movableVobs->census = std::move(census);
   {
-    SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
                               movableVobs->bodiesDirty,&BodyData::bodySlot);
     for(size_t i=0;i<movableVobs->bodies.size();++i) {
       auto* obj=movableVobs->bodies[i];

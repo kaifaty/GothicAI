@@ -149,6 +149,7 @@ struct DynamicWorld::MovableVobs {
   bool enabled = true;
   bool furniturePartsEnabled = true;
   bool destructionEnabled = true;
+  struct SlotIterGuard;
   void addBody(BodyData& obj);
   void removeBody(BodyData& obj) noexcept;
   void track(BodyData& obj);
@@ -302,64 +303,63 @@ struct DynamicWorld::ElementalState {
   uint64_t                                lastTickUs   = 0u;
   };
 
-namespace DynamicWorldInternal {
-inline void compactSlotVector(std::vector<DynamicWorldTypes::BodyData*>& vec,
-                              uint32_t DynamicWorldTypes::BodyData::* slotMember,
-                              bool& dirty) noexcept {
-  size_t out = 0;
-  for(size_t i = 0; i < vec.size(); ++i) {
-    auto* elem = vec[i];
-    if(elem != nullptr) {
-      elem->*slotMember = uint32_t(out);
-      vec[out++] = elem;
-      }
-    }
-  vec.resize(out);
-  dirty = false;
-  }
-
-inline void insertSlot(std::vector<DynamicWorldTypes::BodyData*>& vec,
-                       DynamicWorldTypes::BodyData& obj,
-                       uint32_t DynamicWorldTypes::BodyData::* slotMember) {
-  if(obj.*slotMember != DynamicWorldTypes::BodyData::InvalidSlot)
-    return;
-  obj.*slotMember = uint32_t(vec.size());
-  vec.push_back(&obj);
-  }
-
-inline void eraseSlot(std::vector<DynamicWorldTypes::BodyData*>& vec,
-                      DynamicWorldTypes::BodyData& obj,
-                      uint32_t DynamicWorldTypes::BodyData::* slotMember,
-                      uint32_t iterDepth,
-                      bool& dirty) noexcept {
-  const uint32_t slot = obj.*slotMember;
-  if(slot == DynamicWorldTypes::BodyData::InvalidSlot)
-    return;
-  assert(size_t(slot) < vec.size() && vec[slot] == &obj);
-  if(iterDepth > 0u) {
-    vec[slot] = nullptr;
-    obj.*slotMember = DynamicWorldTypes::BodyData::InvalidSlot;
-    dirty = true;
-    return;
-    }
-  const uint32_t lastIdx = uint32_t(vec.size() - 1u);
-  if(slot != lastIdx) {
-    auto* back = vec[lastIdx];
-    vec[slot] = back;
-    back->*slotMember = slot;
-    }
-  vec.pop_back();
-  obj.*slotMember = DynamicWorldTypes::BodyData::InvalidSlot;
-  }
-
-struct SlotIterGuard final {
-  std::vector<DynamicWorldTypes::BodyData*>& vec;
+struct DynamicWorld::MovableVobs::SlotIterGuard final {
+  std::vector<BodyData*>& vec;
   uint32_t& depth;
   bool& dirty;
-  uint32_t DynamicWorldTypes::BodyData::* slotMember;
+  uint32_t BodyData::* slotMember;
 
-  SlotIterGuard(std::vector<DynamicWorldTypes::BodyData*>& vec, uint32_t& depth, bool& dirty,
-                uint32_t DynamicWorldTypes::BodyData::* slotMember) noexcept
+  static void compactSlotVector(std::vector<BodyData*>& vec,
+                                uint32_t BodyData::* slotMember,
+                                bool& dirty) noexcept {
+    size_t out = 0;
+    for(size_t i = 0; i < vec.size(); ++i) {
+      auto* elem = vec[i];
+      if(elem != nullptr) {
+        elem->*slotMember = uint32_t(out);
+        vec[out++] = elem;
+        }
+      }
+    vec.resize(out);
+    dirty = false;
+    }
+
+  static void insertSlot(std::vector<BodyData*>& vec,
+                         BodyData& obj,
+                         uint32_t BodyData::* slotMember) {
+    if(obj.*slotMember != BodyData::InvalidSlot)
+      return;
+    obj.*slotMember = uint32_t(vec.size());
+    vec.push_back(&obj);
+    }
+
+  static void eraseSlot(std::vector<BodyData*>& vec,
+                        BodyData& obj,
+                        uint32_t BodyData::* slotMember,
+                        uint32_t iterDepth,
+                        bool& dirty) noexcept {
+    const uint32_t slot = obj.*slotMember;
+    if(slot == BodyData::InvalidSlot)
+      return;
+    assert(size_t(slot) < vec.size() && vec[slot] == &obj);
+    if(iterDepth > 0u) {
+      vec[slot] = nullptr;
+      obj.*slotMember = BodyData::InvalidSlot;
+      dirty = true;
+      return;
+      }
+    const uint32_t lastIdx = uint32_t(vec.size() - 1u);
+    if(slot != lastIdx) {
+      auto* back = vec[lastIdx];
+      vec[slot] = back;
+      back->*slotMember = slot;
+      }
+    vec.pop_back();
+    obj.*slotMember = BodyData::InvalidSlot;
+    }
+
+  SlotIterGuard(std::vector<BodyData*>& vec, uint32_t& depth, bool& dirty,
+                uint32_t BodyData::* slotMember) noexcept
     : vec(vec), depth(depth), dirty(dirty), slotMember(slotMember) {
     ++depth;
     }
@@ -372,14 +372,13 @@ struct SlotIterGuard final {
   SlotIterGuard(const SlotIterGuard&) = delete;
   SlotIterGuard& operator=(const SlotIterGuard&) = delete;
   };
-}
 
 inline void DynamicWorld::MovableVobs::addBody(BodyData& obj) {
-  DynamicWorldInternal::insertSlot(bodies, obj, &BodyData::bodySlot);
+  SlotIterGuard::insertSlot(bodies, obj, &BodyData::bodySlot);
   }
 
 inline void DynamicWorld::MovableVobs::removeBody(BodyData& obj) noexcept {
-  DynamicWorldInternal::eraseSlot(bodies, obj, &BodyData::bodySlot, bodiesIterDepth, bodiesDirty);
+  SlotIterGuard::eraseSlot(bodies, obj, &BodyData::bodySlot, bodiesIterDepth, bodiesDirty);
   }
 
 inline void DynamicWorld::MovableVobs::track(BodyData& obj) {
@@ -387,27 +386,27 @@ inline void DynamicWorld::MovableVobs::track(BodyData& obj) {
     return;
   if(obj.streamed)
     obj.streamed->refreshBounds = true;
-  DynamicWorldInternal::insertSlot(tracked, obj, &BodyData::trackedSlot);
+  SlotIterGuard::insertSlot(tracked, obj, &BodyData::trackedSlot);
   }
 
 inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) noexcept {
-  DynamicWorldInternal::eraseSlot(tracked, obj, &BodyData::trackedSlot, trackedIterDepth, trackedDirty);
+  SlotIterGuard::eraseSlot(tracked, obj, &BodyData::trackedSlot, trackedIterDepth, trackedDirty);
   }
 
 inline void DynamicWorld::MovableVobs::insertRider(BodyData& obj) {
-  DynamicWorldInternal::insertSlot(riders, obj, &BodyData::riderSlot);
+  SlotIterGuard::insertSlot(riders, obj, &BodyData::riderSlot);
   }
 
 inline void DynamicWorld::MovableVobs::eraseRider(BodyData& obj) noexcept {
-  DynamicWorldInternal::eraseSlot(riders, obj, &BodyData::riderSlot, ridersIterDepth, ridersDirty);
+  SlotIterGuard::eraseSlot(riders, obj, &BodyData::riderSlot, ridersIterDepth, ridersDirty);
   }
 
 inline void DynamicWorld::MovableVobs::insertLoose(BodyData& obj) {
-  DynamicWorldInternal::insertSlot(loose, obj, &BodyData::looseSlot);
+  SlotIterGuard::insertSlot(loose, obj, &BodyData::looseSlot);
   }
 
 inline void DynamicWorld::MovableVobs::eraseLoose(BodyData& obj) noexcept {
-  DynamicWorldInternal::eraseSlot(loose, obj, &BodyData::looseSlot, looseIterDepth, looseDirty);
+  SlotIterGuard::eraseSlot(loose, obj, &BodyData::looseSlot, looseIterDepth, looseDirty);
   }
 
 inline DynamicWorld::ElementalState::~ElementalState() {
@@ -425,13 +424,13 @@ inline void DynamicWorld::ElementalState::activateProp(BodyData& obj) {
   if(obj.elementalOwner != nullptr && obj.elementalOwner != this)
     obj.elementalOwner->eraseProp(obj);
   obj.elementalOwner = this;
-  DynamicWorldInternal::insertSlot(activeProps, obj, &BodyData::elementalSlot);
+  MovableVobs::SlotIterGuard::insertSlot(activeProps, obj, &BodyData::elementalSlot);
   }
 
 inline void DynamicWorld::ElementalState::eraseProp(BodyData& obj) noexcept {
   if(obj.elementalOwner != this || obj.elementalSlot == DynamicWorldTypes::BodyData::InvalidSlot)
     return;
-  DynamicWorldInternal::eraseSlot(activeProps, obj, &BodyData::elementalSlot, activeIterDepth, activeDirty);
+  MovableVobs::SlotIterGuard::eraseSlot(activeProps, obj, &BodyData::elementalSlot, activeIterDepth, activeDirty);
   obj.elementalOwner = nullptr;
   }
 
