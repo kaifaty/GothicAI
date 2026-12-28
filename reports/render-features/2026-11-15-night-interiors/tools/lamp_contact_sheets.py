@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Sheets of the lamps' screen ray (../README.md, "Шаг 4") from two runs of lamp-contact.bench, without the ray
-(OPENGOTHIC_VSM_STUDY=32) and with it: every view as a crop of its two shots and what the ray took away (the
+(JIVAT_VSM_STUDY=32) and with it: every view as a crop of its two shots and what the ray took away (the
 difference, brightened).
 
     uv run --no-project --with numpy --with pillow python lamp_contact_sheets.py <without> <with> <out dir> [view ...]

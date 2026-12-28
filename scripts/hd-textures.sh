@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sharper textures of the game's characters. The originals are small (a face 256x128, bodies and armors
 # mostly 512x512): Real-ESRGAN on the GPU server makes them 4 times as large, then they go down to at
-# most MAX pixels a side. The game loads them instead of the originals from OPENGOTHIC_TEXTURES; the
+# most MAX pixels a side. The game loads them instead of the originals from JIVAT_TEXTURES; the
 # launcher sets it when $HD_DIR/textures exists. Made from the game's own textures: they stay on this
 # machine and never go into git.
 #
@@ -47,14 +47,14 @@ gpu_ssh() {
 # a tool of scripts/hd/ against the engine's build of ZenKit (ZKNO_REM, mmap: other flags read the
 # archives wrong), squish and miniz
 tool() {
-  local name=$1 build="$ROOT/OpenGothic/build" bin="$HD_DIR/bin/$1" src="$ROOT/scripts/hd/$1.cpp"
+  local name=$1 build="$ROOT/Jivat/build" bin="$HD_DIR/bin/$1" src="$ROOT/scripts/hd/$1.cpp"
   [ -f "$build/lib/ZenKit/libzenkit.a" ] || { echo "build the engine first: scripts/build-engine.sh" >&2; exit 1; }
   mkdir -p "$HD_DIR/bin"
   if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ]; then
     c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 -w \
-      -I"$ROOT/OpenGothic/lib/ZenKit/include" -I"$build/lib/ZenKit/include" -I"$ROOT/OpenGothic/lib/miniz" \
-      -I"$ROOT/OpenGothic/lib/ZenKit/vendor/libsquish" -I"$build/lib/ZenKit/vendor/libsquish" \
-      -I"$ROOT/OpenGothic/lib/Tempest/Engine/thirdparty" \
+      -I"$ROOT/Jivat/lib/ZenKit/include" -I"$build/lib/ZenKit/include" -I"$ROOT/Jivat/lib/miniz" \
+      -I"$ROOT/Jivat/lib/ZenKit/vendor/libsquish" -I"$build/lib/ZenKit/vendor/libsquish" \
+      -I"$ROOT/Jivat/lib/Tempest/Engine/thirdparty" \
       "$src" "$build/lib/ZenKit/libzenkit.a" "$build/lib/ZenKit/vendor/libsquish/libsquish.a" "$build/libminiz.a" \
       -o "$bin" || exit 1  # inside $(tool ...): set -e does not stop it there
   fi

@@ -4,7 +4,7 @@
 
 A pose that a ragdoll motor is driven to has to lie inside the limits of its joints: a target outside
 them makes the motor push against the limit for as long as it is held. This script repeats the joint
-table of OpenGothic/common/physics/ragdoll.cpp (`humanJoint`, `anatomicalCone` and the knee and elbow
+table of Jivat/common/physics/ragdoll.cpp (`humanJoint`, `anatomicalCone` and the knee and elbow
 hinges) on the bind pose of HUMANS.MDH and measures a frame of each record in the joints' own terms:
 
 - cone joints: `swing` is how far the bone is from the centre of its elliptic cone, as a share of the

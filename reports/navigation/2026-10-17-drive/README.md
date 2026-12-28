@@ -8,11 +8,11 @@ The direct pass of C++ coincided with `NumpyPolicy` on **1000 step-by-step**: ma
 
 ## Performance and entry
 
-[NavPolicy](../../../OpenGothic/common/navpolicy.cpp) reads `.navbc` and executes two convolutional branches, linear layers and GRU in normal cycles C++ float32. No new libraries; JSON squander rapidjson. Each artist has a GRU state, and at the beginning of the episode it is zero. Action – argmax of each of the six goals on 10 Hz through the existing `NpcKeys`;  NPC 's view is straight forward.
+[NavPolicy](../../../Jivat/common/navpolicy.cpp) reads `.navbc` and executes two convolutional branches, linear layers and GRU in normal cycles C++ float32. No new libraries; JSON squander rapidjson. Each artist has a GRU state, and at the beginning of the episode it is zero. Action – argmax of each of the six goals on 10 Hz through the existing `NpcKeys`;  NPC 's view is straight forward.
 
 The input is taken from the same `NavDemoWriter::Snapshot`, which is recorded immediately. First, byte quantization of memory probabilities is repeated, then `encode_features`: map reduction, relative height, rationing, one-hot, roads, body, and past actual keys. Politics does not read world posture, body turn in the world, memory posture and teacher tips. The contract changes these fields and checks the invariability of the input and the result.
 
-[NavDemos](../../../OpenGothic/common/navdemos.cpp) adds only test bench modes `drive`, `drive-current`, `speed` and metrics. Eye, memory, familiar roads, keys, teacher and writer of records did not change. No new access points were needed. `npc.cpp`, `testbench.cpp`, body/Simulation files, bridge, game and server Python files are unchanged.
+[NavDemos](../../../Jivat/common/navdemos.cpp) adds only test bench modes `drive`, `drive-current`, `speed` and metrics. Eye, memory, familiar roads, keys, teacher and writer of records did not change. No new access points were needed. `npc.cpp`, `testbench.cpp`, body/Simulation files, bridge, game and server Python files are unchanged.
 
 ## Pairs and conditions
 
@@ -189,9 +189,9 @@ flock /home/kaifaty/gothic-ai/body-simulation.lock \
   python3 -I "$task/source/scripts/check_nav_policy.py" --output "$task/parity-real" \
     --weights "$task/policy.navbc" --source /home/kaifaty/gothic-ai/nav-demos --steps 1000
 flock /home/kaifaty/gothic-ai/body-simulation.lock \
-  "$task/build/opengothic/gothic-navpolicy-contract" "$task/policy.navbc" "$task/parity-real/parity.bin.gz"
+  "$task/build/jivat/gothic-navpolicy-contract" "$task/policy.navbc" "$task/parity-real/parity.bin.gz"
 python3 -I "$task/source/scripts/nav_drive.py" prepare --output "$task"
-args=(--output "$task" --runner "$task/build/opengothic/gothic-body-runner"
+args=(--output "$task" --runner "$task/build/jivat/gothic-body-runner"
       --assets /home/kaifaty/gothic-ai/game --save "$task/save_slot_1.sav"
       --cache "$task/cache" --weights "$task/policy.navbc")
 bash "$task/source/scripts/nav-drive-batch.sh" "${args[@]}" --resume

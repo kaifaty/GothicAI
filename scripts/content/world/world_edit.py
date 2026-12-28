@@ -29,10 +29,10 @@ exact boolean of roof_holes.py orders the cut roof's vertices differently from r
 build and build-region publish the set's cooked files with the GLB (world_cook.py, Д3 of docs/landscape-plan.md):
 the set's index chunks.wci is removed before the first GLB is written, content-convert cook-world cooks the set
 folder, and its .wcb beside each GLB, the cloth bundle and last the index are written. --converter (else
-CONTENT_CONVERT, else OpenGothic/build/opengothic/content-convert) names the converter; without one the GLB is still
+CONTENT_CONVERT, else Jivat/build/jivat/content-convert) names the converter; without one the GLB is still
 published, the set is left uncooked and cook <set>/<WORLD> cooks it later.
 
-The base: --base, else OPENGOTHIC_BASE, else the newest base in ~/.cache/gothic-ai/base/current/. The base and its
+The base: --base, else JIVAT_BASE, else the newest base in ~/.cache/gothic-ai/base/current/. The base and its
 cache are only read. Materials a base world does not have must be keys of the set's materials/materials.json or
 of a --materials file under the staging root.
 
@@ -90,8 +90,8 @@ def resolve_base(given: str | None) -> Path:
     if given:
         p = Path(given).expanduser()
         return worlds_root(p) or p
-    if os.environ.get('OPENGOTHIC_BASE'):
-        p = Path(os.environ['OPENGOTHIC_BASE']).expanduser()
+    if os.environ.get('JIVAT_BASE'):
+        p = Path(os.environ['JIVAT_BASE']).expanduser()
         return worlds_root(p) or p
     pointers = sorted((BASE_CACHE / 'current').glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)
     for pointer in pointers:
@@ -102,7 +102,7 @@ def resolve_base(given: str | None) -> Path:
     for p in sorted(found, key=lambda x: (x / 'base.json').stat().st_mtime, reverse=True):
         if (root := worlds_root(p)) is not None:
             return root
-    raise EditError('no base: pass --base or set OPENGOTHIC_BASE')
+    raise EditError('no base: pass --base or set JIVAT_BASE')
 
 
 def split_chunk(chunk: str) -> tuple[str, str]:
@@ -433,7 +433,7 @@ def main(argv=None) -> int:
     k.add_argument('--staging', default=str(STAGING))
     for p in (b, r, k):
         p.add_argument('--converter', help="content-convert to cook with ('' for none); else CONTENT_CONVERT, else "
-                                           'OpenGothic/build/opengothic/content-convert')
+                                           'Jivat/build/jivat/content-convert')
     r.add_argument('--dry-run', action='store_true', help='build and check in the work folder only')
     r.add_argument('--gui', action='store_true', help='open the joined region in Blender with the underlay')
     m = sub.add_parser('compare', help='are two chunks the same geometry')

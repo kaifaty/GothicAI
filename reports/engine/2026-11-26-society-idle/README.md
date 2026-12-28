@@ -4,7 +4,7 @@ Date: 2026-11-26.  1 game - experiment, engine code does not change. Continues [
 
 ## Goal
 
-Check whether the Society (`OPENGOTHIC_SOCIETY_PILOT_WIDE=1` + `OPENGOTHIC_SOCIETY_PILOT_EARLY=1`) **daily-book** keeps a permanent possession against the same binary without Society, and measure its price by zone. This is a crucial experiment before packing the D lever "to default": if parity is not identical, first completeness of awakening contracts, packing later.
+Check whether the Society (`JIVAT_SOCIETY_PILOT_WIDE=1` + `JIVAT_SOCIETY_PILOT_EARLY=1`) **daily-book** keeps a permanent possession against the same binary without Society, and measure its price by zone. This is a crucial experiment before packing the D lever "to default": if parity is not identical, first completeness of awakening contracts, packing later.
 
 ## What's there
 
@@ -17,7 +17,7 @@ What is not: daily parity of the engine with permanent ownership enabled (core 9
 One worktree `society-idle` build ( = `main` `f0a7a723a`, LTO is enabled in both runs) two screenless daily `npc-day-parity` runs on dev-ubuntu in batch, parallel:
 
 - **OFF (control):** variableless Society;
-- **ON:** `OPENGOTHIC_SOCIETY_WORLD=<выгрузка в OUT>`, `OPENGOTHIC_SOCIETY_PILOT_GROUP=32`, `OPENGOTHIC_SOCIETY_PILOT_WIDE=1`, `OPENGOTHIC_SOCIETY_PILOT_EARLY=1`, solutions are turned off (`CONFIG`/`WEIGHTS` is empty). The v3 upload is generated on the host by the same runner and the same base before running (`scripts/ryzen.sh remote_bench`: no file inside the OUT → `gothic-body-runner --society-export`). The transport only loads the script, so unloading is done on the spot; the rest of the benches are not affected by the hook.
+- **ON:** `JIVAT_SOCIETY_WORLD=<выгрузка в OUT>`, `JIVAT_SOCIETY_PILOT_GROUP=32`, `JIVAT_SOCIETY_PILOT_WIDE=1`, `JIVAT_SOCIETY_PILOT_EARLY=1`, solutions are turned off (`CONFIG`/`WEIGHTS` is empty). The v3 upload is generated on the host by the same runner and the same base before running (`scripts/ryzen.sh remote_bench`: no file inside the OUT → `gothic-body-runner --society-export`). The transport only loads the script, so unloading is done on the spot; the rest of the benches are not affected by the hook.
 
 Comparison: `scripts/npc_day_parity.py OFF ON --tolerances scripts/bench/npc-day-parity.tolerances-6c.json --require-journal-identical true --require-done true --require-full-length true`. Price - for `npc-day-cost.csv` zones of both runs (tics Full/Simplified, MS / tick of the world), not for personnel p50.
 
@@ -83,4 +83,4 @@ Total ~8 runs, ~25 min queue.
 
 **Beyond the task:** `society-melee-handoff`  dev-ubuntu falls off "the departing melee swing did not land exactly once" and with Society, and without (main) - pre-existing fixture failure on this host (Mac 24 November was held). Not fixed. Combat safety for D confirmed by byte daily parity hero (all day in combat, magazine identical).
 
-**Harnes (inlit):** `scripts/ryzen.sh` — generation of Society upload inside the OUT on the remote host (`remote_bench`) and enable `OPENGOTHIC_ENABLE_FRAME_PROFILE` for `society-npc-*.bench` (without this bench, prices are not written frameprofile). `scripts/bench/README.md` — description A/B. Artifacts of running: `.bench/parity-*`, `.bench/price-*`, `.bench/combat-melee-*`, `.bench/society-city-on`.
+**Harnes (inlit):** `scripts/ryzen.sh` — generation of Society upload inside the OUT on the remote host (`remote_bench`) and enable `JIVAT_ENABLE_FRAME_PROFILE` for `society-npc-*.bench` (without this bench, prices are not written frameprofile). `scripts/bench/README.md` — description A/B. Artifacts of running: `.bench/parity-*`, `.bench/price-*`, `.bench/combat-melee-*`, `.bench/society-city-on`.

@@ -1,4 +1,4 @@
-# Stage 2 integration: final world bones and native snapshots need OPENGOTHIC_RAGDOLL_TRACE=1.
+# Stage 2 integration: final world bones and native snapshots need JIVAT_RAGDOLL_TRACE=1.
 # Fresh save/seed per declared run; dead bodies are intentionally retained between segments.
 seed 73013
 cheat god

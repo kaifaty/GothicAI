@@ -1,7 +1,7 @@
 # The clip of the face from the voice in the game (scripts/bench/speech-face-clip.bench, engine-plan.md step 10):
 #   uv run --with pillow python speech_clip.py <neutral run> <anger run> <off run> <tracks dir> <head.glb> <out dir>
 # The runs are bench outputs of the same bench: the content with neutral tracks, with tracks of anger:0.8 for the two
-# lines over S_ANGRY, and OPENGOTHIC_SPEECH_FACE=0. <tracks dir> holds neutral/ and anger/ <sound>.face.json.
+# lines over S_ANGRY, and JIVAT_SPEECH_FACE=0. <tracks dir> holds neutral/ and anger/ <sound>.face.json.
 # Writes into <out dir>:
 #   clip.mp4      the neutral run, then the lines over S_ANGRY of the anger run ("стало"), "Реплика N" over each line;
 #   clip-off.mp4  the off run ("было");
@@ -126,7 +126,7 @@ def main():
     ou = texts()
     key = [f'Ключ клипа {NPC}: лицо целиком по звуку (Audio2Face v3.0, дорожки рядом с головой). Время — от начала '
            f'ролика, {FPS} кадров/с. clip.mp4 — «стало»: прогон с нейтральными дорожками, затем реплики 3–4 прогона с '
-           f'дорожками anger:0.8; clip-off.mp4 — «было» (OPENGOTHIC_SPEECH_FACE=0). Реплики 3–4 идут поверх S_ANGRY '
+           f'дорожками anger:0.8; clip-off.mp4 — «было» (JIVAT_SPEECH_FACE=0). Реплики 3–4 идут поверх S_ANGRY '
            f'(faceanim): без эмоции в дорожке выражение ложится сверху, с эмоцией гаснет.', '']
     shots = []
     for take, r, label in ((on, on, 'нейтрально'), (angry, angry, 'anger:0.8')):

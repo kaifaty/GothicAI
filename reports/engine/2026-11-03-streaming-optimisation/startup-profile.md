@@ -29,7 +29,7 @@ Phase boundaries and Linux TID records probe. On Linux clock- the record uses `C
 
 Median difference - +25,898 ms / 2,84 % script and +11,807 ms / 1,94 % placement. This is an assessment of the impact of a diagnostic build, including noise and code placement, not isolated measurement of a single timer. In the original build, sampler adds a median of 38,760 ms/ 4,25 % script and 31,246 ms / 5,12 % placement. Final sampling runs are loaded more heavily, so their milliseconds are separate from the quiet numbers.
 
-Call records are buffered and printed after a stoppage STARTUP clocks. The external `scripts_startup` label includes printing; the time and total load of the instrumented assembly are not used to estimate acceleration. No `OPENGOTHIC_LOADPROBE=1` new scopes they don’t read the clock, build the keys, or change the keys TLS- counters, do not allocate memory and do not print; A quick refusal of the existing flag. In `load_rewind`, the shut-off probe gave 0 strings `[loadprobe...]`.
+Call records are buffered and printed after a stoppage STARTUP clocks. The external `scripts_startup` label includes printing; the time and total load of the instrumented assembly are not used to estimate acceleration. No `JIVAT_LOADPROBE=1` new scopes they don’t read the clock, build the keys, or change the keys TLS- counters, do not allocate memory and do not print; A quick refusal of the existing flag. In `load_rewind`, the shut-off probe gave 0 strings `[loadprobe...]`.
 
 ## Script: where does 0,94 go with
 
@@ -51,7 +51,7 @@ Call records are buffered and printed after a stoppage STARTUP clocks. The exter
 
 `STARTUP_NEWWORLD` takes 1402,366 ms inclusive / 935,809 ms script charge; `INIT_NEWWORLD` — 1,863 ms, `STARTUP_GLOBAL` — 0,002 ms, `INIT_GLOBAL` — 0,001 ms. Daily routine induced 327 NPC: 327 different `RTN_*`Not one heavy common routine. The main repetitive work is the insertion/physics and application of appearance, not global INIT.
 
- [chain `Wld_InsertNpc`](../../../OpenGothic/common/game/gamescript.cpp) is coming after `world.addNpc`  `fixNpcPosition(..., 0, 150)`. After all the scripts, [`Npc::resetPositionToTA`](../../../OpenGothic/common/world/objects/npc.cpp) puts NPC back into TA/WP and calls `fixNpcPosition(..., 0, 100)`. These are **two-way**, but unproven identical queries: the original spawn point, the final routine, the 150/100 cm offset, and the world’s employment may vary. For example, `NW_CITY_ENTRANCE_01` is used to insert 172 once.
+ [chain `Wld_InsertNpc`](../../../Jivat/common/game/gamescript.cpp) is coming after `world.addNpc`  `fixNpcPosition(..., 0, 150)`. After all the scripts, [`Npc::resetPositionToTA`](../../../Jivat/common/world/objects/npc.cpp) puts NPC back into TA/WP and calls `fixNpcPosition(..., 0, 100)`. These are **two-way**, but unproven identical queries: the original spawn point, the final routine, the 150/100 cm offset, and the world’s employment may vary. For example, `NW_CITY_ENTRANCE_01` is used to insert 172 once.
 
 ### Flame summary script
 
@@ -77,7 +77,7 @@ CPU  = loading aggregate of three profiles / 3; the denominator of shares is **1
 
  inclusive VM: External challenges. Self `exec` — 10,7 ms; sum self all-named `zenkit::*`including decode/read helpers, — 37,3 m/ 2,20 % sampled CPU phase. `pop_string` — 1,3  inclusive, `toupper` — 1,7 ms, `std::string::_M_mutate` — 7,0 ms inclusive / 4,3 self. This is not a complete census of all string operations, especially within undeciphered libc, but there is no reason to declare strings or dispatch VM to be the main hotspot.
 
-The model application has a specific repeat within one external: [`Npc::setVisualBody`](../../../OpenGothic/common/world/objects/npc.cpp) creates body view, causes `MdlVisual::setVisualBody`, then `updateArmor`, which puts back in body/armor. Both routes go through [`MdlVisual::implSetBody`](../../../OpenGothic/common/graphics/mdlvisual.cpp), skeleton/pose installation and `fitHitZones`. [`HitZones::fit`](../../../OpenGothic/common/graphics/mesh/hitzones.cpp) recalculates geometry by points of mesh/bones; this CPU result does not become common only from the presence of resource cache.
+The model application has a specific repeat within one external: [`Npc::setVisualBody`](../../../Jivat/common/world/objects/npc.cpp) creates body view, causes `MdlVisual::setVisualBody`, then `updateArmor`, which puts back in body/armor. Both routes go through [`MdlVisual::implSetBody`](../../../Jivat/common/graphics/mdlvisual.cpp), skeleton/pose installation and `fitHitZones`. [`HitZones::fit`](../../../Jivat/common/graphics/mesh/hitzones.cpp) recalculates geometry by points of mesh/bones; this CPU result does not become common only from the presence of resource cache.
 
 ### What's happening again
 
@@ -137,10 +137,10 @@ The denominator — **747,0 ms CPU for download / 2241 samples**. The conditions
 
 ### Which searches are linear
 
-- [`WayMatrix::findPoint`](../../../OpenGothic/common/world/waymatrix.cpp): short return pass start points, then `lower_bound` by sorted names.  inexact fallback scans all points. `addRoutine`  `currentTaPoint` without routine is requested exact; this is not a 1053 full waynet scan by name.  placement — 724 call / 0,392 ms.
+- [`WayMatrix::findPoint`](../../../Jivat/common/world/waymatrix.cpp): short return pass start points, then `lower_bound` by sorted names.  inexact fallback scans all points. `addRoutine`  `currentTaPoint` without routine is requested exact; this is not a 1053 full waynet scan by name.  placement — 724 call / 0,392 ms.
 - `currentRoutine`: linearly over a small routines **this NPC** array, second pass if necessary; already contains a signpost to WP. The entire current TA — 0,766 ms.
 - `findNextPoint`: linearly on `indexPoints`, looking for the nearest unoccupied point; 275 call/ 5,062 ms. Locks change in order of insertions, so a simple cache of the answer by name is incorrect.
-- [`NpcBodyList::hasCollision`](../../../OpenGothic/common/physics/dynamicworld.cpp): frozen-the array is limited to the X range via binary search, and `body` runs entirely; couples are tested first `usesSimplifiedMovement`. This is a repeated linear passage through bodies, **profile-wise**, as opposed to the assumed linear passage WP name lookup.
+- [`NpcBodyList::hasCollision`](../../../Jivat/common/physics/dynamicworld.cpp): frozen-the array is limited to the X range via binary search, and `body` runs entirely; couples are tested first `usesSimplifiedMovement`. This is a repeated linear passage through bodies, **profile-wise**, as opposed to the assumed linear passage WP name lookup.
 - `Inventory::findByClass`, choosing the best weapons: linear passes through inventory. The initial `EquipItem` is cheap, and the auto-equip after TA costs 39,8 ms and re-updates the view/hit zones.
 - Rays/shape queries use tree JoltNot a linear circumvention of all triangles. Possible gain: fewer queries/ narrower candidate sets or reuse of an unchanging part of the answer rather than adding "a first index of physics".
 
@@ -165,7 +165,7 @@ Positions measured by **after** reset/sync for 1050 reset NPC. Three `keepBodies
 | Out Near entry, radius >2 | 899 / 85,4 % | 540,375 / 86,9 % |
 | Out Full/Near exit, radius >3 | 711 / 67,5 % | 408,129 [405,624–410,739] / 65,6 % |
 
-Radial distance: ≤128 m — 67 NPC; 128…256 — 262; 256…512 — 605; >512 — 116. Maximum 3D distance to **743,146 m** hero, no repositioned NPC beyond 1000 m. [`Camera::zFar`](../../../OpenGothic/common/camera.cpp) equal to 100000 cm. **Conclusion (inference):** in a normal camera, most of these characters NPC already Far; expecting to enter Far will not give the expected savings. Real Opportunity: Near/Simplified, with prewarm to Near.  711 is the geometric upper limit of conservative candidates, an unproven list of permitted deferrals  tier, native combat, scripts/read barriers and the ability to materialize immediately before the save.
+Radial distance: ≤128 m — 67 NPC; 128…256 — 262; 256…512 — 605; >512 — 116. Maximum 3D distance to **743,146 m** hero, no repositioned NPC beyond 1000 m. [`Camera::zFar`](../../../Jivat/common/camera.cpp) equal to 100000 cm. **Conclusion (inference):** in a normal camera, most of these characters NPC already Far; expecting to enter Far will not give the expected savings. Real Opportunity: Near/Simplified, with prewarm to Near.  711 is the geometric upper limit of conservative candidates, an unproven list of permitted deferrals  tier, native combat, scripts/read barriers and the ability to materialize immediately before the save.
 
 ## Ranking of possible corrections - only inference
 
@@ -225,7 +225,7 @@ Archived sets: reference **1 407 658 806 byte**, detailed **1 456 486 311 byte**
 
 2026-11-11, user-generated: **regime loose default**. `Wld_InsertNpc`  `STARTUP_*`/`INIT_*` window does not cause a new world `fixNpcPosition`; NPC it stands where the insert put it, and the final arrangement makes its check from the point TA. Delayed inspection is performed (by exact repetition: newer bodies are hidden through the `DynamicWorld::setNpcReplaySeq`) before externalswho read or change NPC (classes none/args/all by name unknowns - all), for newer neighbors of the argument, whose body can change (`npc_changeattribute` with three deaths at the start), and at the end of the window. Code — `common/game/gamescript_startupfloor.*`.
 
-Answer to 1–2 questions below. Scripts read in the 3 window only inserted NPC; the main reader is the layout itself: the final test of each NPC faces the still-unreplaced neighbors in their positions after insertion. Therefore, the exact mode (`OPENGOTHIC_STARTUP_FLOOR_DEFER=exact`, barriers and in the arrangement) is byte the same as the previous path for all 1053 NPC, but still performs 1020 from 1054 deferred checks and no faster. Offline Codex simulation: Even accurate repetition with barriers to each request requires 930–1020 checks – 950 cm verification radius and TA point density make the relationship dense.
+Answer to 1–2 questions below. Scripts read in the 3 window only inserted NPC; the main reader is the layout itself: the final test of each NPC faces the still-unreplaced neighbors in their positions after insertion. Therefore, the exact mode (`JIVAT_STARTUP_FLOOR_DEFER=exact`, barriers and in the arrangement) is byte the same as the previous path for all 1053 NPC, but still performs 1020 from 1054 deferred checks and no faster. Offline Codex simulation: Even accurate repetition with barriers to each request requires 930–1020 checks – 950 cm verification radius and TA point density make the relationship dense.
 
 Loose omits the placement barriers: 1030 from 1054 checks are not performed 24 is executed (3 — externals, 21 – neighbors). Price - 21 from 1053 NPC start at 0,5–2 m sideways (rats, beetles, boars, snappers, harker, sheep, BAU_962 peasant, bandit BDT_10311); the result is determined (5 runs on Ryzen and run on dev-ubuntu gave the same position).
 

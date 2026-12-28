@@ -29,7 +29,7 @@ What's going on:
 - `characters/hero/test-head.face.json` — face profile, copy [`mpfb/test-head.face.json`](mpfb/test-head.face.json). It has old animation names (`S_*`, `R_EYESBLINK`, `T_*`, `VISEME`) translated into ARKit weights and visas. Time taken from `HUM_HEAD_PONY.MMB` morphs: layer, input and output, frame time. The faces are slightly different. The view of each animation checks `render_test_head.py` with a profile of the third argument.
 - `materials/materials.json`  `materials/test-head/*.dds` is the MPFB (CC0) albedo packed `scripts/hd/texpack.cpp`.  `OWN_TEST_HEAD_SKIN`, `EYE`, `BROWS`, `LASHES` (alpha test), `TEETH`, `TONGUE`.
 
- `content-tests/` directory is separate: the head does not enter the game’s working content until it is explicitly connected through the game `OPENGOTHIC_CONTENT`.
+ `content-tests/` directory is separate: the head does not enter the game’s working content until it is explicitly connected through the game `JIVAT_CONTENT`.
 
 **The forms are transferred to all parts.** MPFB it does this by itself (`FaceService.interpolate_targets`) by binding parts to the auxiliary geometry of the body. Therefore:
 - `jawOpen` lowering the lower teeth and tongue;

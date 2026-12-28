@@ -849,7 +849,7 @@ def remote_command(args):
     raw = f"{run}/raw"
     print(bench.ssh(host, f"df -h ~ | tail -1; mkdir -p {src} {task}/captures {task}/weights").stdout, flush=True)
     archive = Path("/tmp") / f"navsim-stand-src-{stamp}.tar"
-    subprocess.run(["tar", "-cf", str(archive), "-C", str(ROOT), *STAGED, "OpenGothic/lib/rapidjson/include"],
+    subprocess.run(["tar", "-cf", str(archive), "-C", str(ROOT), *STAGED, "Jivat/lib/rapidjson/include"],
                    check=True)
     subprocess.run(["scp", "-q", str(archive), f"{host}:{run}/src.tar"], check=True)
     archive.unlink()

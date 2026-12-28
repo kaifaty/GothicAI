@@ -1,6 +1,6 @@
 // C ABI of the nav-sim stand library (docs/nav-sim.md, tasks S1 and S2): the
 // static world from NAVSTAT1 in Embree and N agents, each with the engine's
-// NavigationEye core (OpenGothic/common/game/navigationeye.cpp, compiled as is)
+// NavigationEye core (Jivat/common/game/navigationeye.cpp, compiled as is)
 // and a Jolt CharacterVirtual body on the same dump (motion.cpp).
 // Units are world centimetres, Y up; game time is milliseconds. Every call
 // returns a negative value on error; navsim_last_error() names the cause.

@@ -16,8 +16,8 @@ Acceptance: the same video is written with `speed` from 95 % and the lag is less
 Video - `city-run-clip.bench`: seed 73030, `cheat god`, noon, no overlay and no interface, camera after hero; `rec city-run`, `route 500 NW_CITY_MERCHANT_TRADE_04 NW_CITY_HABOUR_BENCH_01 NW_FOREST_PATH_16`, `stop` — 3809 HR, 127 from the game.  x4 (Texture Set Stress Set of Work on Texture Levels, [report](../2026-11-10-texture-mips/README.md)).
 
 ```bash
-OPENGOTHIC_BASE=<t4-base> OPENGOTHIC_BASE_CACHE=<t4.cache> OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES= \
-OPENGOTHIC_BENCH_REALTIME=1 "OPENGOTHIC_BENCH_ENCODER=-c:v h264_nvenc -preset p4 -b:v 24M" \
+JIVAT_BASE=<t4-base> JIVAT_BASE_CACHE=<t4.cache> JIVAT_CONTENT= JIVAT_TEXTURES= \
+JIVAT_BENCH_REALTIME=1 "JIVAT_BENCH_ENCODER=-c:v h264_nvenc -preset p4 -b:v 24M" \
 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quick scripts/bench.sh city-run-clip.bench <out>
 ```
 
@@ -63,7 +63,7 @@ Stop frames `streaming-shots` (1920×1080, Ryzen, `quick`), `main` 8e59d13aa bra
 | 1 | 3 px, max 1 | 29 px, max 1 | 1 px, max 1 | 35 px, max 2 | 0 |
 | 2 | 0 | 0 | 0 | 0 | 3 px, max 6 |
 
-Every dot gives 0 px at least paired `main` a a branch of four runs a (`--all-pairs`): market and harbor `main` 1 branch 2, timber 1 ↔ `main` 2teleporter, couple 1. The same residue is between runs of one binary `main` 1 ↔ `main` 2  35 px, branch 1 branch 2 - harbor 29 pxteleport 3 px. It is known for [repeater](../2026-11-10-still-shots-repeat/README.md) (under load - 0–3 market, 0–23 harbor, 0–2 forest, island 1–39 px). For stop frames, the edit changes only the type of memory through which the frame is copied, and the copy of bytes in bytes; the image is only reused when `OPENGOTHIC_BENCH_REALTIME`.
+Every dot gives 0 px at least paired `main` a a branch of four runs a (`--all-pairs`): market and harbor `main` 1 branch 2, timber 1 ↔ `main` 2teleporter, couple 1. The same residue is between runs of one binary `main` 1 ↔ `main` 2  35 px, branch 1 branch 2 - harbor 29 pxteleport 3 px. It is known for [repeater](../2026-11-10-still-shots-repeat/README.md) (under load - 0–3 market, 0–23 harbor, 0–2 forest, island 1–39 px). For stop frames, the edit changes only the type of memory through which the frame is copied, and the copy of bytes in bytes; the image is only reused when `JIVAT_BENCH_REALTIME`.
 
 Mac (M1 Pro, Metal, `-c:v h264_videotoolbox -b:v 24M`, `TEMPEST_WINDOW_SIZE=1920x1080`, Mac loaded with other sessions:)short run market → harbor – 532 frame 1920×958 (window limited by screen), and 3 with interface (`ui on`, `screenshotWithUi`) — 90 frames 3840×1918; both h264 videos, whole frames. The rate at loaded Mac — 78 % and 40 %; the goal of this work is Ryzen, on Mac the pace was not measured.
 

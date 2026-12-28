@@ -91,8 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         craft_out,
         {
             "WORLD": "NEWWORLD.ZEN",
-            "OPENGOTHIC_MODS": str(mods_dir),
-            "OPENGOTHIC_MODS_DISABLED": "faulty_listener",
+            "JIVAT_MODS": str(mods_dir),
+            "JIVAT_MODS_DISABLED": "faulty_listener",
         },
         host=args.host,
         window=args.window,
@@ -145,8 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         {
             "WORLD": "NEWWORLD.ZEN",
             "SAVE": str(saved_slot),
-            "OPENGOTHIC_MODS": str(mods_dir),
-            "OPENGOTHIC_MODS_DISABLED": "faulty_listener,ember_smithing,forge_trial,ember_combat",
+            "JIVAT_MODS": str(mods_dir),
+            "JIVAT_MODS_DISABLED": "faulty_listener,ember_smithing,forge_trial,ember_combat",
         },
         host=args.host,
         window=args.window,
@@ -175,8 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         ui_v11_out,
         {
             "WORLD": "NEWWORLD.ZEN",
-            "OPENGOTHIC_MODS": str(mods_dir),
-            "OPENGOTHIC_MODS_DISABLED": "faulty_listener",
+            "JIVAT_MODS": str(mods_dir),
+            "JIVAT_MODS_DISABLED": "faulty_listener",
         },
         host=args.host,
         window=args.window,

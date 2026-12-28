@@ -4,13 +4,13 @@
 
 ## How it works now
 
-In [probe_trace.comp](../../../OpenGothic/shader/lighting/rt/probe_trace.comp), start the scene query and the opaque sky check 1 mm behind the probe along the sampled direction. Extend the range by that amount and subtract it from the stored hit distance, clamping at zero. This includes a front face coincident with the grid point. The existing near-hit test then suppresses unreliable probes. Ray count, back-face culling, visibility weighting and sky radiance are unchanged. This affects traced probes only. Use `-gi 0` to disable them.
+In [probe_trace.comp](../../../Jivat/shader/lighting/rt/probe_trace.comp), start the scene query and the opaque sky check 1 mm behind the probe along the sampled direction. Extend the range by that amount and subtract it from the stored hit distance, clamping at zero. This includes a front face coincident with the grid point. The existing near-hit test then suppresses unreliable probes. Ray count, back-face culling, visibility weighting and sky radiance are unchanged. This affects traced probes only. Use `-gi 0` to disable them.
 
 The overlap is small relative to the 5 cm near-hit threshold and the 25 cm grid. It can include geometry within 1 mm behind the sample. It cannot close real holes in meshes or guarantee the same precision far from the world origin.
 
 ## Plan and log
 
-Use the [baseline room](../2026-12-26-gi-baseline/room.py) at `e9d8e5d8d` with and without the shader change. Follow the [linear capture protocol](../2026-12-27-gi-decay/README.md) at 640×480 on RTX 3090 with lamp events disabled. Use one fresh process per combination of red-side lamp, white-side lamp or empty lights array and OPENGOTHIC_GI_AMBIENT_HALF_RES=0 or 1. Run [seam.bench](seam.bench). Shot 1 is the first capture after camera placement (GI frame 2). Shot 2 follows a ten-second simulated wait (GI frame 302).
+Use the [baseline room](../2026-12-26-gi-baseline/room.py) at `e9d8e5d8d` with and without the shader change. Follow the [linear capture protocol](../2026-12-27-gi-decay/README.md) at 640×480 on RTX 3090 with lamp events disabled. Use one fresh process per combination of red-side lamp, white-side lamp or empty lights array and JIVAT_GI_AMBIENT_HALF_RES=0 or 1. Run [seam.bench](seam.bench). Shot 1 is the first capture after camera placement (GI frame 2). Shot 2 follows a ten-second simulated wait (GI frame 302).
 
 [Room measurements](room.csv) give linear ambient means in rectangles (x, y, width, height). Compare seam (355,84,20,6) with near (388,84,18,6), short (220,192,160,7), wide (220,216,160,18) and back (300,110,100,35). Y uses Rec.709 weights. Check B minus G against the 481-frame [indirect PT values](../2026-12-27-screen-gather/compare.py).
 

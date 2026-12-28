@@ -22,7 +22,7 @@ frames of the loop at the other, a dense root path that speeds up or brakes), th
 6. A foot that stands is pinned where it touched down and the leg bent to it (`finish.lock_feet`), with its turn.
 
 The engine plays a transition to its end before anything else may start. A stop packed with the flag SETTLE (64)
-gives way once its root has come to rest (OpenGothic/common/graphics/mesh/stopfoot.h), so the clip may take its
+gives way once its root has come to rest (Jivat/common/graphics/mesh/stopfoot.h), so the clip may take its
 time to straighten up. Toes under the floor are a job for `fix_layer.py` (`soles`) afterwards.
 """
 from __future__ import annotations

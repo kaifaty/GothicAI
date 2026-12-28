@@ -34,8 +34,8 @@ serial.
 
 By default, off; the game and gate are not changing.
 
-- `OPENGOTHIC_FOOTIK_WATCHED_ONLY=1` — foot IK only the observed participants of the arena.
-- `OPENGOTHIC_ANIM_SKIP_FAR=1` — do not animate NPC further than 60 m from the hero (`AiFar2`),
+- `JIVAT_FOOTIK_WATCHED_ONLY=1` — foot IK only the observed participants of the arena.
+- `JIVAT_ANIM_SKIP_FAR=1` — do not animate NPC further than 60 m from the hero (`AiFar2`),
   except for the arena.
 
 **The mechanics of the arena have not changed:** headless parity standard

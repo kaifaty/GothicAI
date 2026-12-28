@@ -13,7 +13,7 @@
 # QUALITY_PILOT_TIMEOUT=SECONDS gives the game longer than 240 s (a long scenario on a busy Ryzen).
 # QUALITY_PILOT_WAIT_MAX=SECONDS waits longer than 900 s for the window in the gq queue (a busy Ryzen).
 # QUALITY_PILOT_INI="SECTION.key=value ..." adds Gothic.ini settings, e.g. INTERNAL.halfResAoFog=0.
-# QUALITY_PILOT_TEXTURES=DIR (on Ryzen) gives the game OPENGOTHIC_TEXTURES, e.g. an own particle texture;
+# QUALITY_PILOT_TEXTURES=DIR (on Ryzen) gives the game JIVAT_TEXTURES, e.g. an own particle texture;
 #   empty by default, so HD textures never leak into a capture.
 # --compose-house CAPTURES OUTPUT writes original / pilot-3b / house-1 boards.
 # --compose-house-2 CAPTURES OUTPUT writes original / house-1 / house-2 boards.
@@ -42,7 +42,7 @@ if [[ "${1:-}" == --remote-prepare ]]; then
   export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
   mkdir -p "$task/build"
   source "$(dirname "$0")/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
     >"$task/build/configure.log" 2>&1 || { tail -40 "$task/build/configure.log"; exit 1; }
@@ -109,10 +109,10 @@ PYINI
   export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
   export ALSOFT_DRIVERS=null TEMPEST_BACKGROUND=1 TEMPEST_WINDOW_SIZE=1280x720
   export TEMPEST_WINDOW_POS=100,100 GOTHIC_AI=0
-  export OPENGOTHIC_CONTENT="$task/content/$variant"
-  export OPENGOTHIC_TEXTURES="${QUALITY_PILOT_TEXTURES:-}" OPENGOTHIC_FRACTURE=''
-  export OPENGOTHIC_CENSUS="$out/census.json"
-  export OPENGOTHIC_BENCH="$task/scripts/$SCENARIO" OPENGOTHIC_BENCH_OUT="$out"
+  export JIVAT_CONTENT="$task/content/$variant"
+  export JIVAT_TEXTURES="${QUALITY_PILOT_TEXTURES:-}" JIVAT_FRACTURE=''
+  export JIVAT_CENSUS="$out/census.json"
+  export JIVAT_BENCH="$task/scripts/$SCENARIO" JIVAT_BENCH_OUT="$out"
   game="$GOTHIC_DIR"
   if [[ "$TASK" == gothic-ai/harbour-house ]]; then
     # Keep the wide survey lens isolated from the shared settings.
@@ -149,10 +149,10 @@ if not count:
 PYGAME
     game="$task/game"
   fi
-  GAME_BIN="$HOME/$BUILD_TASK/build/opengothic/Gothic2Notr" \
+  GAME_BIN="$HOME/$BUILD_TASK/build/jivat/Gothic2Notr" \
     bash "$(dirname "$0")/base-ensure.sh" "$game"
   rc=0
-  (cd "$out/run" && timeout "${QUALITY_PILOT_TIMEOUT:-240}" "$HOME/$BUILD_TASK/build/opengothic/Gothic2Notr" \
+  (cd "$out/run" && timeout "${QUALITY_PILOT_TIMEOUT:-240}" "$HOME/$BUILD_TASK/build/jivat/Gothic2Notr" \
     -g "$game" -window -devmode -save 1) >"$out/game.log" 2>&1 || rc=$?
   printf '%s\n' "$rc" >"$out/exit.txt"
   [[ "$rc" == 0 ]] || { tail -30 "$out/game.log"; exit "$rc"; }
@@ -172,7 +172,7 @@ fi
 
 if [[ "${1:-}" == --prepare || "${1:-}" == --scenario || "${1:-}" == --capture ]]; then
   GAME_ENV=()
-  for name in OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_VIDEOS_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE; do
+  for name in JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_VIDEOS_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE; do
     [[ ! ${!name+x} ]] || GAME_ENV+=("$name=${!name}")
   done
   printf -v GAME_CHECK '%q ' env ${GAME_ENV[@]+"${GAME_ENV[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")" --check
@@ -181,9 +181,9 @@ if [[ "${1:-}" == --prepare || "${1:-}" == --scenario || "${1:-}" == --capture ]
 fi
 
 if [[ "${1:-}" == --prepare ]]; then
-  ssh -T "$HOST" "mkdir -p ~/$BUILD_TASK/source/OpenGothic ~/$BUILD_TASK/source/scripts ~/$TASK/scripts ~/$TASK/content/original/materials ~/$TASK/runs; df -h ~"
+  ssh -T "$HOST" "mkdir -p ~/$BUILD_TASK/source/Jivat ~/$BUILD_TASK/source/scripts ~/$TASK/scripts ~/$TASK/content/original/materials ~/$TASK/runs; df -h ~"
   rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ \
-    "$ROOT/OpenGothic/" "$HOST:$BUILD_TASK/source/OpenGothic/"
+    "$ROOT/Jivat/" "$HOST:$BUILD_TASK/source/Jivat/"
   rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:$BUILD_TASK/source/scripts/convert/"
   rsync -a "$ROOT/scripts/ryzen-build.sh" "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
     "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$ROOT/scripts/content/$SCENARIO" "$HOST:$TASK/scripts/"

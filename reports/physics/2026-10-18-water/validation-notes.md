@@ -119,7 +119,7 @@ Performance pair from the initial acceptance: Ryzen returned exit 75 due to the 
 
 | Verification | Result |
 | --- | --- |
-| `cmake --build OpenGothic/build --target Gothic2Notr check-physics --parallel 4` | PASS after main a9bb76f4; Physics contracts passed; 8/8 the wreckage sleeps behind 13,800–15,767 s `.ryzen/water/class-final-main-build.log` |
+| `cmake --build Jivat/build --target Gothic2Notr check-physics --parallel 4` | PASS after main a9bb76f4; Physics contracts passed; 8/8 the wreckage sleeps behind 13,800–15,767 s `.ryzen/water/class-final-main-build.log` |
 | `server/.venv/bin/python -m pytest -q scripts/tests/test_water_compare.py` | PASS, 25  0,03 test with; F1, new lobes and former densities Item |
 | `python3 scripts/water_compare.py .bench/water/class-item-sleep-fixed --reload .bench/water/class-reload` | PASS; precipitation, hero swimming, 12/12 box pieces and 29/29 after loading |
 | `water-shallow-rest`, `resting(sleeping)` + posture `sleeping`/`stable` | PASS, 7/7 sleep, matrices are unchanged 30 s, pickup 0→1; `.bench/water/class-shallow-stable` |

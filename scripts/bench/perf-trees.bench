@@ -1,7 +1,7 @@
 # The cost of a forest of the modern spruce A (reports/engine/2026-11-16-modern-trees/tree-cost.md): the sets of
 # `scripts/content/fir_set.py forest` put 64, 256 or 1 024 spruces, full or thinned, in a grid 6.6 m apart in the
 # basin of Akil's farm east of the meadow east of the tavern, x 515 to 726 m, z -161 to 51 m; `--count 0` is the
-# control. Run with the set in PERF_ENV='OPENGOTHIC_CONTENT=<path on the host> OPENGOTHIC_GPU_PASSES=1'.
+# control. Run with the set in PERF_ENV='JIVAT_CONTENT=<path on the host> JIVAT_GPU_PASSES=1'.
 # The basin is closed by cliffs, crowns of the original's trees and big rocks; the views stand where a sight line
 # over them (the world mesh and the boxes of the base's objects) reaches most spruces, all at the south-west of the
 # forest, where the forests nest (NEST_ROW of fir_set.py: the block of 64 is x 515 to 568 m, z -131 to -85 m),

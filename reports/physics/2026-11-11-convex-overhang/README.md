@@ -488,8 +488,8 @@ all five models have a coverage error of 0 cm.
 The game is run from this worktree with `BENCH_HOST=local`, `NO_BUILD=1`,
 `FURNITURE_PARTS=1`, `GOTHIC_AI=0`,  640×360 window, script
 `scripts/bench/furniture-parts.bench`. Copies used:
-`OPENGOTHIC_CONTENT=$PWD/.bench/convex-overhang/content-after` and
-`OPENGOTHIC_CONVEX_PARTS=$PWD/.bench/convex-overhang/stock-after`.
+`JIVAT_CONTENT=$PWD/.bench/convex-overhang/content-after` and
+`JIVAT_CONVEX_PARTS=$PWD/.bench/convex-overhang/stock-after`.
 The game confirmed the download of 25 own mixes from the copy, at the table 21150 —
 16 native. Both runs have table mass **51,2665939 kg**, NPC
 receives the previous pulse 35 N·s from the same position. Source caches on

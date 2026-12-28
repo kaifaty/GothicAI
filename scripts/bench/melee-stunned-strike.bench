@@ -1,6 +1,6 @@
 # Heavy forward dodge and an ordinary frontal 1H hit against a stunned human. Metrics only.
-# WORLD=NEWWORLD.ZEN OPENGOTHIC_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1
-# OPENGOTHIC_CONTENT=<content-staging/anim-strikes>
+# WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1
+# JIVAT_CONTENT=<content-staging/anim-strikes>
 # bench.log: T_1HROLLHEAVYF, cost 30, window 40-390 ms; one normal damage line in stunned-strike.
 # body_combat: one damage event with stun_bonus=1.5, backstab_mult=1 and charge_mult=1.
 # stun-drift and animation snapshots show the target's ordinary stun, without paired alignment or a victim clip.

@@ -10,7 +10,7 @@ The user asked about the frame [second-person](../../content/2026-11-npc-hair/sk
 - **Where do you see.** Face in 38 cm from the camera took so noticeable part of the samples - from its own mirror pixels. Which samples will fall where depends on the slope of the mesh verge, so the spots repeated the edges. On the original head of the game, these are large triangles, on our dense grid - small ripples "and cracks".
 - **You can only see in the shadows:** SSAO it darkens the sky, not the sun and the lamps. The sun and the torch are drowning.
 - **Same mistake on the walls.** The flat wall of the house close to the camera received shading on average 0,36 instead of 0,91 - flat gray with grain.
-- **Change** — in [`ssao.comp`](../../../OpenGothic/shader/ssao/ssao.comp): Sample behind the camera from the screen is not readable and is considered open.
+- **Change** — in [`ssao.comp`](../../../Jivat/shader/ssao/ssao.comp): Sample behind the camera from the screen is not readable and is considered open.
 - **What's not changing:** the usual camera of the game, the market is published and near the ground, the distance of conversation is the average shading of the same to 0,3 from the 255.
 - **Cost:** on the market within noise, in the interior of +0,06 ms video card from 2,5 ([measurement](#price-in-the-frame)).
 
@@ -32,7 +32,7 @@ On the sheet above left frame of the game, on the right one shading (`ssao study
 
 ## Reason
 
-Passage - [`ssao.comp`](../../../OpenGothic/shader/ssao/ssao.comp), one call per texel of half buffer.
+Passage - [`ssao.comp`](../../../Jivat/shader/ssao/ssao.comp), one call per texel of half buffer.
 
 | magnitude | significance |
 |---|---|
@@ -60,7 +60,7 @@ Temporary sample in shaders (in git not included), one frame, test bench switch.
 | without SSAO | face-shade |
 | one-off SSAO | flat-spot |
 | normal-card | same spot; only a light strip of relief on the cheek goes away |
-| A common shadow map instead of a virtual one (`OPENGOTHIC_VSM=0`) | same spot |
+| A common shadow map instead of a virtual one (`JIVAT_VSM=0`) | same spot |
 | sunshine 11.11 (`vsm study 1`) | same spot |
 | skyless | same spot |
 | sample behind camera thrown away | no spots; the eyes, beards and neck have darker grains |
@@ -72,12 +72,12 @@ Why are "they open"rather than "thrown away". At the edge of the camera facing t
 
 ## Change
 
-- [`ssao.comp`](../../../OpenGothic/shader/ssao/ssao.comp):  `w` is considered to be the same projection matrix. If `w ≤ 0`, the test is a miss, the screen is not readable.
+- [`ssao.comp`](../../../Jivat/shader/ssao/ssao.comp):  `w` is considered to be the same projection matrix. If `w ≤ 0`, the test is a miss, the screen is not readable.
 - **Stand switcher** —  `ssao study <биты>` team is always in the game 0:
   - `1` — samples behind the camera are read from the screen, as before editing;
   - `2` — the frame shows one blurred shading, in a red channel.
 
-  Same from the entourage for the whole run: `OPENGOTHIC_SSAO_STUDY=<биты>`.
+  Same from the entourage for the whole run: `JIVAT_SSAO_STUDY=<биты>`.
 - **Scenario** — [`ssao-behind-camera.bench`](../../../scripts/bench/ssao-behind-camera.bench), counting - [`tools/pairs.py`](tools/pairs.py), sheets — [`tools/sheet.py`](tools/sheet.py).
 
 The history of SSAO on personnel edited is not affected: the amount of hits and misses accumulate as before.
@@ -117,7 +117,7 @@ Pictures by pixels are not compared. Under TAA, neighboring frames diverge in a 
 
 ## Price in the frame
 
-One build, two sides: `OPENGOTHIC_SSAO_STUDY=1` – the samples behind the camera read as before, `0` – the current. Test setup `scripts/perf.sh`, Ryzen with RTX 3080window 1920×1080The lights are frozen two repetitions on the side, places `market` and `interior`.
+One build, two sides: `JIVAT_SSAO_STUDY=1` – the samples behind the camera read as before, `0` – the current. Test setup `scripts/perf.sh`, Ryzen with RTX 3080window 1920×1080The lights are frozen two repetitions on the side, places `market` and `interior`.
 
 | place | p50 the video card, it was a | Δ ms | Δ % | repetition-spread | mid-card |
 |---|---|---|---|---|---|
@@ -130,15 +130,15 @@ Reproduce:
 
 ```
 BENCH_HOST=ryzen PERF_WINDOW=1920x1080 PERF_REPEAT=2 \
-  PERF_ENV='OPENGOTHIC_SSAO_STUDY=1 OPENGOTHIC_LIGHT_FREEZE=1' scripts/perf.sh market interior
+  PERF_ENV='JIVAT_SSAO_STUDY=1 JIVAT_LIGHT_FREEZE=1' scripts/perf.sh market interior
 NO_BUILD=1 BENCH_HOST=ryzen PERF_WINDOW=1920x1080 PERF_REPEAT=2 \
-  PERF_ENV='OPENGOTHIC_SSAO_STUDY=0 OPENGOTHIC_LIGHT_FREEZE=1' scripts/perf.sh market interior
+  PERF_ENV='JIVAT_SSAO_STUDY=0 JIVAT_LIGHT_FREEZE=1' scripts/perf.sh market interior
 python3 scripts/perf_report.py compare <папка STUDY=1> <папка STUDY=0>
 ```
 
 ## Limitations and what is not done
 
-- **The price on the aisles is not spread out:** couple of `OPENGOTHIC_GPU_PASSES=1` runs not removed.
+- **The price on the aisles is not spread out:** couple of `JIVAT_GPU_PASSES=1` runs not removed.
 - **Mac untested.** SSAO  Mac is turned off by default (`zCloudShadowScale` is only enabled on a discrete graphics card); the shader is checked by the assembly for Vulkan.
 - **Camera back to wall.** The camera behind the camera is always open. If there is a wall behind the camera in step, the real shading from it is lost. The screen doesn’t know anything about her before: the previous answer was random.
 - **Over-the-frame sample** it is not considered anything, it is the old rule, it has not changed.
@@ -150,9 +150,9 @@ python3 scripts/perf_report.py compare <папка STUDY=1> <папка STUDY=0>
 
 ```
 W=~/.local/share/gothic-ai/mpfb/work/build/face2
-TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=$W/content \
+TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen JIVAT_CONTENT=$W/content \
   scripts/bench.sh ssao-behind-camera <папка>
 python reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <папка> [<папка листов>]
 ```
 
-Without `OPENGOTHIC_CONTENT` - the original head of the game. The two runs are outside git on Mac, in `.bench/ssao-behind-own` and `.bench/ssao-behind-orig` working copy.
+Without `JIVAT_CONTENT` - the original head of the game. The two runs are outside git on Mac, in `.bench/ssao-behind-own` and `.bench/ssao-behind-orig` working copy.

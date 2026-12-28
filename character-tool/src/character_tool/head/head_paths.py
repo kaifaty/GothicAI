@@ -23,7 +23,7 @@ MARK = os.path.join(FACE_SOURCES, 'mark/bs_skin_Mark.npz')
 
 
 def base_cache_root():
-    return env_path('OPENGOTHIC_BASE_CACHE', '~/.cache/gothic-ai/base')
+    return env_path('JIVAT_BASE_CACHE', '~/.cache/gothic-ai/base')
 
 
 def base_cache():

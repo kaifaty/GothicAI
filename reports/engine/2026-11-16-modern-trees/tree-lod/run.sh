@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The runs of the price of tree-lod.md: the forest of 1 024 spruces of the tree cost stand (tree-cost/run.sh,
 # scripts/bench/perf-trees.bench) with the levels of detail of `scripts/content/fir_set.py forest --levels` once with
-# the levels off (OPENGOTHIC_MESH_LEVELS=0: the mesh itself everywhere, in the rays too) and once on, one Ryzen build,
+# the levels off (JIVAT_MESH_LEVELS=0: the mesh itself everywhere, in the rays too) and once on, one Ryzen build,
 # one quiet queue job (the user's limit of 2026-11-18: no control of our own, no repeats; the control without spruces
 # and the noise are those of tree-cost.md). The set goes to ~/gothic-ai/tree-lod/content/ on Ryzen, its files shared
 # with ~/gothic-ai/tree-cost/content/tree-cost-1024 by hard links where they are the same. The frames of the views come
@@ -23,10 +23,10 @@ REMOTE_OUT="$HOME_R/gothic-ai/tree-lod/runs/$RUN"
 COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ')"
 
-ssh "$HOST" "mkdir -p '$SOURCE/OpenGothic' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$CONTENT'"
+ssh "$HOST" "mkdir -p '$SOURCE/Jivat' '$SOURCE/scripts/bench' '$REMOTE_OUT' '$CONTENT'"
 rsync -a --link-dest="$HOME_R/gothic-ai/tree-cost/content/tree-cost-1024/" "$SET/" "$HOST:$CONTENT/tree-lod-1024/"
 rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' \
-  "$ROOT/OpenGothic/" "$HOST:$SOURCE/OpenGothic/"
+  "$ROOT/Jivat/" "$HOST:$SOURCE/Jivat/"
 rsync -a "$ROOT"/scripts/{ryzen-build.sh,perf.sh,perf_report.py,perf_gpu_log.py,base-ensure.sh,ryzen_game.py} "$HOST:$SOURCE/scripts/"
 rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:$SOURCE/scripts/convert/"
 rsync -a "$ROOT"/scripts/bench/perf-*.bench "$HOST:$SOURCE/scripts/bench/"
@@ -45,7 +45,7 @@ VARIANTS=("L-off|0" "L-on|1")
 JOB="set -u"$'\n'
 for v in "${VARIANTS[@]}"; do
   name="${v%%|*}" switch="${v#*|}"
-  JOB+="echo \"tree-lod: $name\"; env ${ENV[*]} NO_BUILD=1 PERF_ENV='OPENGOTHIC_CONTENT=$CONTENT/tree-lod-1024 OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_MESH_LEVELS=$switch' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name/round-1 trees || echo \"tree-lod: $name FAILED\""$'\n'
+  JOB+="echo \"tree-lod: $name\"; env ${ENV[*]} NO_BUILD=1 PERF_ENV='JIVAT_CONTENT=$CONTENT/tree-lod-1024 JIVAT_GPU_PASSES=1 JIVAT_MESH_LEVELS=$switch' bash $SOURCE/scripts/perf.sh __run $REMOTE_OUT/$name/round-1 trees || echo \"tree-lod: $name FAILED\""$'\n'
 done
 "$ROOT/scripts/gq" --host "$HOST" run --class quiet --threads 4 --mem 5G --gpu-mem 4G --display --max 40m \
   --wait-max 10800 --name 'tree-lod runs' --archive "$REMOTE_OUT" -- bash -c "$JOB" 2>&1 | tee "$OUT.log"

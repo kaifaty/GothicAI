@@ -83,7 +83,7 @@ A set of live games, a share of the submitted in the form, %. Triangles and vert
 
 ### Time
 
-`scripts/perf.sh grass-fields`, set of live game, `OPENGOTHIC_GPU_PASSES=1`, one run per variant, MS video card. Options: grass off (`OPENGOTHIC_GRASS=0`); grass-bags only up to 24 m (`OPENGOTHIC_GRASS_RING=2000,2400`); as it is today (going into the ground at 48–64 m); up to 100 m (`OPENGOTHIC_GRASS_RING=8400,10000`).
+`scripts/perf.sh grass-fields`, set of live game, `JIVAT_GPU_PASSES=1`, one run per variant, MS video card. Options: grass off (`JIVAT_GRASS=0`); grass-bags only up to 24 m (`JIVAT_GRASS_RING=2000,2400`); as it is today (going into the ground at 48–64 m); up to 100 m (`JIVAT_GRASS_RING=8400,10000`).
 
 | Type | Meadow: on - off, frame | `Grass` today | `Grass` up to 24 m | Far blades of grass |  `GBuffer` growth without them | `Grass` up to 100 m | 100 - today, `Grass` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -126,7 +126,7 @@ First move, 2026-11-18: five types of `perf-meadow.bench` at the tavern, content
 
 ### How did you think
 
-- **Counter.** Bypassing the wasted blades of grass (`OPENGOTHIC_GRASS_WASTE=1`, `grasswaste.cpp`) now lays out all the blades of grass served along the distance bands from the camera: 0–10, 10–24, 24–48 m and beyond. The distance is three-dimensional, the same as the top shader. Every strip he writes:
+- **Counter.** Bypassing the wasted blades of grass (`JIVAT_GRASS_WASTE=1`, `grasswaste.cpp`) now lays out all the blades of grass served along the distance bands from the camera: 0–10, 10–24, 24–48 m and beyond. The distance is three-dimensional, the same as the top shader. Every strip he writes:
   - number of grasses and small grasses of sod;
   - how many of them are visible by the shader rule: the blade of grass did not go into the ground and did not come out of the pyramid of view;
   - triangles at three sets of step lines 1b.
@@ -249,7 +249,7 @@ Numbers from large fields; where the pilot gives another, it says.
 - the result multiplies the accepted far tone divided by the same calculation for the middle meadow - the average tone remains the same, there is no step at the end of the blades of grass;
 - the layer enters from 43 to 64 m, where the blades of grass go into the ground, and fades when the bump is less than a few pixels.
 
-Sample files: `shader/grass/grass_volume.glsl`, `grass_ground.glsl` call, `VF_GRASS_VOLUME` scene flag, `OPENGOTHIC_GRASS_VOLUME=0`, part of the `grass parts 1024` booth (layer off - the pair "was | became" of one moment), scenario `grass-far-volume.bench`.
+Sample files: `shader/grass/grass_volume.glsl`, `grass_ground.glsl` call, `VF_GRASS_VOLUME` scene flag, `JIVAT_GRASS_VOLUME=0`, part of the `grass parts 1024` booth (layer off - the pair "was | became" of one moment), scenario `grass-far-volume.bench`.
 
 **Shooting.** Ryzen, 2560×1440, set of live game, calm, noon, one run. The cameras above the fields are rearranged: the height of the eye is on the ground and on the rock without crowns, the line of sight is free at the first 45 %. [Couples](shots/far-volume-pairs.jpg), left without layer, right with layer; from top to bottom - the arable land of Onar, the Sekob meadow from above, the Lobart meadow from above, the road from the tavern from the height of the eyes.
 
@@ -281,10 +281,10 @@ The time of the layer is not measured: with this form, the measurement is not ne
 
 Just for counting and measurement, the kind of game does not change:
 
-- `OPENGOTHIC_GRASS_RING=<от>,<до>` (`grassparams.h`, cm) - where the blades of grass go into the ground: a cut for the price of distant blades of grass or a long ring for the view;
+- `JIVAT_GRASS_RING=<от>,<до>` (`grassparams.h`, cm) - where the blades of grass go into the ground: a cut for the price of distant blades of grass or a long ring for the view;
 - [`grass-fields.bench`](../../../scripts/bench/grass-fields.bench), [`perf-grass-fields.bench`](../../../scripts/bench/perf-grass-fields.bench) ( `grass-fields` in `scripts/perf.sh`) and [`grass-overlook.bench`](../../../scripts/bench/grass-overlook.bench) are large fields;
 
-- `grasswaste.*` — roundabout `OPENGOTHIC_GRASS_WASTE=1`;
+- `grasswaste.*` — roundabout `JIVAT_GRASS_WASTE=1`;
 - `grass stats` — field `waste.bands`;
 - `grass parts 512` — strip-colouring (`grass_ground.glsl`, `grass_common.glsl`, `grassdiag.h`);
 - [`grass-bands.bench`](../../../scripts/bench/grass-bands.bench);

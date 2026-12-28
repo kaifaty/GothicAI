@@ -16,7 +16,7 @@ def test_engine_library_set_binds_every_archive_and_ipc_expectation(tmp_path, mo
     import body_headless_ipc_probe as probe
 
     first, second = tmp_path / "first", tmp_path / "second"
-    names = ("libOpenGothic.a", "libengine-platform.a", "ai_bridge/libAiBridge.a")
+    names = ("libJivat.a", "libengine-platform.a", "ai_bridge/libAiBridge.a")
     for directory in (first, second):
         for name in (*names, "lib/libdependency.a", "_deps/vendor/libvendor.a", "libminiz.a"):
             path = directory / name
@@ -25,7 +25,7 @@ def test_engine_library_set_binds_every_archive_and_ipc_expectation(tmp_path, mo
     baseline = suite.engine_library_provenance(first)
     assert baseline["engine_libraries"] == {Path(name).name: suite.sha256(first / name) for name in names}
     expected = baseline["engine_library_sha256"]
-    assert expected != suite.sha256(first / "libOpenGothic.a")
+    assert expected != suite.sha256(first / "libJivat.a")
     assert suite.engine_library_provenance(second) == baseline
 
     reference = tmp_path / "reference"
@@ -58,7 +58,7 @@ def test_engine_library_set_binds_every_archive_and_ipc_expectation(tmp_path, mo
         rejected = ipc(second, expected, f"changed-{index}")
         assert rejected["error"] == "engine library set differs from the recorded full mechanics build"
         (second / name).write_bytes(b"original")
-    legacy = ipc(first, suite.sha256(first / "libOpenGothic.a"), "legacy")
+    legacy = ipc(first, suite.sha256(first / "libJivat.a"), "legacy")
     assert legacy["error"] == "engine library set differs from the recorded full mechanics build"
     (second / "libengine-platform.a").unlink()
     missing = ipc(second, expected, "missing")

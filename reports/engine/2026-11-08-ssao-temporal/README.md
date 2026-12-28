@@ -162,7 +162,7 @@ New video 5: the hero goes along the facade of the bench past the counter, the c
 
 **Cost.**
 
-Ryzen, RTX 3080, Vulkan, graphics card timers (`OPENGOTHIC_GPU_PASSES=1`), four h m m h, spread between runs of one assembly ≤ 0,01 ms:
+Ryzen, RTX 3080, Vulkan, graphics card timers (`JIVAT_GPU_PASSES=1`), four h m m h, spread between runs of one assembly ≤ 0,01 ms:
 
 | ms | Market | Forest | Interior |
 |---|---|---|---|
@@ -180,7 +180,7 @@ Mac M1 Pro, 3456×1918, series A B B A, `SSAO-depth | SSAO | SSAO-blur`. Mac the
 
 Against Quiet `main`, winning around 0,3 / 1,7 / 1,0 ms, or −7 / −27 / −24 %.  8 samples with early output promised 2,80 / 3,84 / 2,45 ms, that is, the history and rejection of early output are still about 0,5–0,7 ms. The goal of "third" on Ryzen trace is made in the forest and interior. On Mac, it must be confirmed by a series on a quiet machine. The market, as predicted by the test, wins little: there the main price is given by a copy of depth and blurring.
 
-**Disable switch:** `OPENGOTHIC_SSAO_HISTORY=0` — all 32 samples in each frame, with no history. Same view (this is a variant of 8 test), the price is the same.
+**Disable switch:** `JIVAT_SSAO_HISTORY=0` — all 32 samples in each frame, with no history. Same view (this is a variant of 8 test), the price is the same.
 
 ## Approach
 

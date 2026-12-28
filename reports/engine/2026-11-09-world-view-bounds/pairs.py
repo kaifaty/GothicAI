@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 LABELS = {"now": "сейчас (main, потоковая)", "fix": "с починкой (потоковая)",
-          "ref": "эталон (OPENGOTHIC_STREAMING=0)"}
+          "ref": "эталон (JIVAT_STREAMING=0)"}
 
 
 def font() -> ImageFont.ImageFont:

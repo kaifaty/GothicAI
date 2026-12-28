@@ -33,23 +33,23 @@ Mac (`gothic-body-runner --game-parity --mode lockstep`, `NEWWORLD.ZEN`):
 
 ## 2. Decision-making
 
-1. ** `C_LivingBody` insulation into a separate broad phase layer `livingLayer(3)`** ([collisionworld_internal.h](../../OpenGothic/common/physics/collisionworld_internal.h)):
+1. ** `C_LivingBody` insulation into a separate broad phase layer `livingLayer(3)`** ([collisionworld_internal.h](../../Jivat/common/physics/collisionworld_internal.h)):
    - `GetNumBroadPhaseLayers() = 4`. `C_LivingBody → livingLayer`.
    - `BroadPhaseFilter::ShouldCollide` exactly `LayerPairFilter`: `C_LivingBody` test only against `dynamicLayer` (Not against it `livingLayer` and not against `staticLayer`);  `livingLayer` is only checked with the `C_Item`, `C_Ragdoll`, `C_MovableVob`.
    - `QueryBroadPhaseFilter` includes `livingLayer` in the `(mask & (1u << C_LivingBody)) != 0`.
-2. **Do not double your `collisionSteps` due to sleepy dynamic ragdoll** ([collisionworld.cpp](../../OpenGothic/common/physics/collisionworld.cpp)):
+2. **Do not double your `collisionSteps` due to sleepy dynamic ragdoll** ([collisionworld.cpp](../../Jivat/common/physics/collisionworld.cpp)):
    - `dynamicRagdolls` checks for `!body->isKinematic() && !body->isSleeping()` (as it is `activeFragments`). The pulses (`AddImpulse`) come earlier in `prepareKinematicStep`, so the corpse awakened by the hit immediately receives the slug `collisionSteps = 2`.
-3. **The parallel step of independent tissues through `JPH::JobSystem`** ([collisionworld.h](../../OpenGothic/common/physics/collisionworld.h), [collisionworld.cpp](../../OpenGothic/common/physics/collisionworld.cpp), [cloth.cpp](../../OpenGothic/common/physics/cloth.cpp)):
-   - `CollisionWorld::jobSystem()` opens an existing `impl->jobs` (respectful `OPENGOTHIC_PHYSICS_THREADS=0`).
+3. **The parallel step of independent tissues through `JPH::JobSystem`** ([collisionworld.h](../../Jivat/common/physics/collisionworld.h), [collisionworld.cpp](../../Jivat/common/physics/collisionworld.cpp), [cloth.cpp](../../Jivat/common/physics/cloth.cpp)):
+   - `CollisionWorld::jobSystem()` opens an existing `impl->jobs` (respectful `JIVAT_PHYSICS_THREADS=0`).
    - In `Cloth::finishFrame()`, `>= 2` active `stepPending` tissues and `jobs.GetMaxConcurrency() > 1`, the `stepBody` steps are run in parallel  `JobSystem::Barrier` (100% deterministic and bitwise identical result).
-4. **Fast ways of synchronizing objects and buoyancy** ([collisionworld.h](../../OpenGothic/common/physics/collisionworld.h), [collisionworld.cpp](../../OpenGothic/common/physics/collisionworld.cpp), [collisionworld_water.cpp](../../OpenGothic/common/physics/collisionworld_water.cpp)):
+4. **Fast ways of synchronizing objects and buoyancy** ([collisionworld.h](../../Jivat/common/physics/collisionworld.h), [collisionworld.cpp](../../Jivat/common/physics/collisionworld.cpp), [collisionworld_water.cpp](../../Jivat/common/physics/collisionworld_water.cpp)):
    - Synchronize items on `rigidItems` with a reused `itemSyncIds` buffer and a `itemSyncedSleeping` flag (skips `Matrix4x4` + `setPhysicsMatrix` for immutable sleeper items, keeping check checks on the items `disable`).
    - `prepareBuoyancy` use `GetBodyInterfaceNoLock().IsActive()` on the main stream, cuts off the kinematics `ragdolls` round them 24 parts and track `anyInWater` quick-out `waterSteps` and `finishBuoyancy`.
-5. **Precalculated `Animation::Sequence::standingAnim` + fast `prepareRagdolls`** ([animation.h](../../OpenGothic/common/graphics/mesh/animation.h), [animation.cpp](../../OpenGothic/common/graphics/mesh/animation.cpp), [pose.cpp](../../OpenGothic/common/graphics/mesh/pose.cpp), [npc_movement.cpp](../../OpenGothic/common/world/objects/npc_movement.cpp), [npc_ragdoll.cpp](../../OpenGothic/common/world/objects/npc_ragdoll.cpp), [npc.h](../../OpenGothic/common/world/objects/npc.h), [worldobjects.cpp](../../OpenGothic/common/world/worldobjects.cpp)):
+5. **Precalculated `Animation::Sequence::standingAnim` + fast `prepareRagdolls`** ([animation.h](../../Jivat/common/graphics/mesh/animation.h), [animation.cpp](../../Jivat/common/graphics/mesh/animation.cpp), [pose.cpp](../../Jivat/common/graphics/mesh/pose.cpp), [npc_movement.cpp](../../Jivat/common/world/objects/npc_movement.cpp), [npc_ragdoll.cpp](../../Jivat/common/world/objects/npc_ragdoll.cpp), [npc.h](../../Jivat/common/world/objects/npc.h), [worldobjects.cpp](../../Jivat/common/world/worldobjects.cpp)):
    - `standingAnim` once-in `Animation::setupIndex()`; `Pose::isStanding()` it is reduced to reading a single flag.
    - `Npc::nativeMobsiTransition()` first, check the `BS_MOBINTERACT | BS_CLIMB` bits, then `!pose.isStanding()`.
    - `WorldObjects::prepareRagdolls()` calculates `usesSimplifiedMovement()` once on NPC and transmits to internal aisles without rechecking.
-6. **Early `BodyController::tick` output and `pumpWatchdogs`** ([bodycontroller.cpp](../../OpenGothic/common/game/bodycontroller.cpp)):
+6. **Early `BodyController::tick` output and `pumpWatchdogs`** ([bodycontroller.cpp](../../Jivat/common/game/bodycontroller.cpp)):
    - Exit to `Clock::now()` when `pending.empty() && leases.empty()`.
 
 ## 3. Acceptance criteria
@@ -86,7 +86,7 @@ Mac (`gothic-body-runner --game-parity --mode lockstep`, `NEWWORLD.ZEN`):
 - **Parity:** all non-timed `FrameProfile` meters on all 6 pairs are identical except for (the expected number of times `water_calls: 3 → 2`).
 - **`tower`:** `physics_ns` med **`-32.20%`** (`343.1 → 232.6 us`, p10 **`-34.77%`**, sum **`-33.21%`**); `water_ns` med **`-10.78%`** (p10 **`-16.78%`**); `prepare_ns` med **`-8.51%`** (p10 **`-11.34%`**).
 - **`city` (1 physics, `bodyrunner` default):** `physics_ns` med **`-16.50%`** (`826.9 → 690.4 us`, p10 **`-28.34%`** `468.7 → 335.9 us`); `prepare_ns` med **`-8.00%`**.
-- **`city` (`OPENGOTHIC_PHYSICS_THREADS=4`, live-play `Gothic2Notr`):**
+- **`city` (`JIVAT_PHYSICS_THREADS=4`, live-play `Gothic2Notr`):**
   - `cloth_ns`: med **`-35.27%`** (`348.8 → 225.8 us`), sum **`-31.39%`** (`91.28 → 62.63 ms`).
   - `physics_ns`: med **`-24.35%`** (`806.1 → 609.8 us`), sum **`-23.60%`** (`205.17 → 156.76 ms`).
 - **`city_scale` (2553 NPC):**

@@ -3,7 +3,7 @@
 # (NW_CITY_FACHWERKBASEMENT_WINDOW_01). The views of market-house.bench, each at noon, through the evening and at
 # night: no glow by day and at sunset (21:00), the windows come up one after another from 21:15, burn at 22:30 and
 # are out by 00:30.
-# Run with OPENGOTHIC_CONTENT=<a folder made by scripts/content/window_glow.py pilot>; with the working content the
+# Run with JIVAT_CONTENT=<a folder made by scripts/content/window_glow.py pilot>; with the working content the
 # same shots show the house without the glow.
 # @timeout 420
 cheat god

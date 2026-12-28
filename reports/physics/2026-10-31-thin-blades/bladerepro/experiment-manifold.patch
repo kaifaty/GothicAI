@@ -1,5 +1,5 @@
---- a/OpenGothic/lib/JoltPhysics/Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp
-+++ b/OpenGothic/lib/JoltPhysics/Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp
+--- a/Jivat/lib/JoltPhysics/Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp
++++ b/Jivat/lib/JoltPhysics/Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp
 @@ -136,0 +137,2 @@
 +int gManifoldMode = 0;
 +

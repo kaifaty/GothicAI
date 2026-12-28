@@ -23,7 +23,7 @@ The calibration hypothesis – contact binding (`Npc::prepareLivingBody`, 20/22 
 - **Getting caught isn't looking for a tie.** Attacker's Blade (`Npc::updateMeleeShadow`) sweeps at target-point capsules (`CollisionWorld::shadowBodies`, `MdlVisual::hitZonesPosed`). Capsules publish every NPC at any distance, postures count everywhere.  `living` binding is only necessary for body reactions (`queueMeleeReaction`) and mass for balance (`physicsMass`).
 - **The impact magnet only works on `CharacterVirtual`.** `MoveAlgo::implTick`  `npc.meleeStep(dt)` only takes `virtualWalking`, and `MoveAlgo::useCharacterVirtual` turns it closer to 20 m from the hero and turns off 22 m. The magnet delivers the attacker to 120 cm forward to contact (2 physical combat phase). Without it, the blade from the native distance of the approach is not enough: the preview sees the gap of the torsoes 70 cm instead of 50, the shift 0 cm.
 - **Defender fails to respond before first strike** (`B_AssessDamage`): he leaves on schedule, the couple leaves on 100–150 m and the fight ends on time. So one missed first strike turns into a timeout.
-- Native AI fights at any distance. Up to 30 m – `AiNormal`, further `AiFar`/`AiFar2`, but animations, `ZS_ATTACK` and impact windows go everywhere; they only miss screenless body training (`OPENGOTHIC_ANIM_SKIP_FAR`).
+- Native AI fights at any distance. Up to 30 m – `AiNormal`, further `AiFar`/`AiFar2`, but animations, `ZS_ATTACK` and impact windows go everywhere; they only miss screenless body training (`JIVAT_ANIM_SKIP_FAR`).
 
  20/22 m ring delivered for price: 10 live NPC near - p95 step physics no greater than 2 ms ([`docs/physics.md`](../../../docs/physics.md), step 5, step 2 and binding of living).
 

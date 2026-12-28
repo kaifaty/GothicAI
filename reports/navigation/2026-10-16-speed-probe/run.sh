@@ -1,7 +1,7 @@
 #!/bin/bash
 # the speed probe of docs/navigation.md, stage 0: one runner per crowd size, lockstep, no window
 T=$HOME/gothic-ai/nav-probe
-R=$T/build/opengothic/gothic-body-runner
+R=$T/build/jivat/gothic-body-runner
 A=$HOME/gothic-ai/body-baseline/assets
 S=$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4/run/save_slot_1.sav
 exec 9>"$HOME/gothic-ai/body-simulation.lock"

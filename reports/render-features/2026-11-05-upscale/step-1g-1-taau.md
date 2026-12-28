@@ -2,7 +2,7 @@
 
 Continues [ 1 study](README.md) and [measurement MetalFX Temporal](step-1g-0.md).  2026-11-14 user "solution: Let's do your TAAU ". The reason was the analysis of open upscalers: Apex Neural Rendering is still without apscale source and license, FSR 4 only works on Windows  Radeon.
 
-Your temporary upscale is built into any backend. With 2026-11-15, it runs by default on Metal, where the game draws in reduced resolution by default (Section "Inclusion by default"); on the other backends is included with the `[INTERNAL] temporalUpscale=1` key or `OPENGOTHIC_UPSCALE=taau`. Four circles were made: the first gave a picture, the second gave a price and fire, the third - sharpness in movement, the fourth closed the remains of the third: the trail of walking figures, relight at 67 %, the return of field after stopping and launching on the ground Vulkan.
+Your temporary upscale is built into any backend. With 2026-11-15, it runs by default on Metal, where the game draws in reduced resolution by default (Section "Inclusion by default"); on the other backends is included with the `[INTERNAL] temporalUpscale=1` key or `JIVAT_UPSCALE=taau`. Four circles were made: the first gave a picture, the second gave a price and fire, the third - sharpness in movement, the fourth closed the remains of the third: the trail of walking figures, relight at 67 %, the return of field after stopping and launching on the ground Vulkan.
 
 ## Outcome
 
@@ -45,7 +45,7 @@ Mac draws a scene in 50–67 % resolution, the full frame collects our shader. T
 - **Footage on** it goes like TAA: Bloom and tonmapping in screen resolution, RCAS in tonmapping, the story remains slurred.
 - **Displacement** — Halton on8·(output/input)²⌉ phase like MetalFX. Mips shifting - `log2(вход/выход) − 0,5`: −1,5 with 50 %.
 - **Displacement sign confirmed:** the still scene does not shift against 100 % (shift to 0,04 px).
-- **Handle for the test bench:** `OPENGOTHIC_TAAU_ALPHA`, `_KERNEL`, `_CLIP_TRUST`, `_GAMMA`, `_BOX_STATIC`, `_BOX_MOTION`, `_MOVE_SHARE` (0 switches off the motion branch), `_MOVE_SPEED`, `_MOVE_WEIGHT`, `_HIST_SHARP`, `_DEPTH_TOL` (0 turns off the depth check), `_DEPTH_CLIP`, `_EDGE_BOX`.
+- **Handle for the test bench:** `JIVAT_TAAU_ALPHA`, `_KERNEL`, `_CLIP_TRUST`, `_GAMMA`, `_BOX_STATIC`, `_BOX_MOTION`, `_MOVE_SHARE` (0 switches off the motion branch), `_MOVE_SPEED`, `_MOVE_WEIGHT`, `_HIST_SHARP`, `_DEPTH_TOL` (0 turns off the depth check), `_DEPTH_CLIP`, `_EDGE_BOX`.
 - **Test** `gothic-taa-test`: selection of input sample, displacement sign, coverage of output pixels per phase cycle, accumulation formula, same share under mask and in motion, weight of history in motion, cube in scale, depth from buffer and threshold of verification.
 
 ## How numbers were selected
@@ -294,7 +294,7 @@ Data: `.bench/perf-20261115T0753*`–`T0800*` (on the go and at rest), `.bench/p
 
  2026-11-15 user "solution: Yes, enable".
 
-**What changed.** New key `[INTERNAL] temporalUpscale`. By default, it is equal to 1 where the game by default draws in reduced resolution, that is, on the basis of the game Metal (`Settings::load`); backend — 0. With it, the reduced frame collects TAAU, and the middle stage of `vidResIndex=1` is the 2/3 frame instead of the 3/4: the view is taken at 67 % and 50 %, with 75 % it is not removed. `[INTERNAL] temporalUpscale=0`  `OPENGOTHIC_UPSCALE=off` returns to its previous path: TAA in internal resolution, 75 %, MetalFX Spatial. Without TAA (`-taa 0`), the mode does not work as before.
+**What changed.** New key `[INTERNAL] temporalUpscale`. By default, it is equal to 1 where the game by default draws in reduced resolution, that is, on the basis of the game Metal (`Settings::load`); backend — 0. With it, the reduced frame collects TAAU, and the middle stage of `vidResIndex=1` is the 2/3 frame instead of the 3/4: the view is taken at 67 % and 50 %, with 75 % it is not removed. `[INTERNAL] temporalUpscale=0`  `JIVAT_UPSCALE=off` returns to its previous path: TAA in internal resolution, 75 %, MetalFX Spatial. Without TAA (`-taa 0`), the mode does not work as before.
 
 **Verification.** `upscale-walk.bench` the default settings give the same numbers as the fourth circle:
 
@@ -302,7 +302,7 @@ Data: `.bench/perf-20261115T0753*`–`T0800*` (on the go and at rest), `.bench/p
 |---|---|---|---|
 | `vidResIndex=1` | 2304×1278 | 1,00/2,62 · 0,98/2,96 · 1,01/2,45 | 1,03/1,93 · 1,05/4,92 · 1,06/4,49 |
 | `vidResIndex=2` | 1728×959 | 0,90/3,85 · 0,91/4,34 · 0,95/3,91 | 0,93/2,49 · 0,95/5,95 · 0,97/5,60 |
-| `vidResIndex=1`, `OPENGOTHIC_UPSCALE=off` | 2592×1438 | 1,35/8,06 · 1,22/5,70 · 1,21/5,52 | 1,37/5,87 · 1,23/5,79 · 1,22/5,31 |
+| `vidResIndex=1`, `JIVAT_UPSCALE=off` | 2592×1438 | 1,35/8,06 · 1,22/5,70 · 1,21/5,52 | 1,37/5,87 · 1,23/5,79 · 1,22/5,31 |
 
 Numbers: clarity to 100 %/error to 100 %. The last line is the previous silence: it is sharper than the full resolution by 21–35 %, and the error is twice as large as that of the previous one TAAU 67 %.
 

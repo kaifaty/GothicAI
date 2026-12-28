@@ -18,7 +18,7 @@ Left frames run before repair, right - after, the root of the content is the sam
 
 A shadow without an object shows that the object is loaded and is in the scene. It was rejected by the basic view visibility check, and shadows are considered their passages without this check.
 
-Visibility in OpenGothic counts GPU, `shader/materials/visibility_pass.comp`.
+Visibility in Jivat counts GPU, `shader/materials/visibility_pass.comp`.
 1. The frame draws large static objects in the depth buffer.
 2.  Hi-Z is built on it: the pyramid 64×64 → 1×1, in each cell the furthest depth is.
 3. Every cluster in the world and every vob is checked with Hi-Z. If the near point of its frame is further than the cell, it does not draw. The meter to check is selected by the size of the frame on the screen: the frame is wider or higher than the 16 cells (in the 800×600 frame it is 256 pixels) is checked by the 5 mipe or 6.
@@ -42,7 +42,7 @@ The [`own-mesh-culling.bench`](../../../scripts/bench/own-mesh-culling.bench) te
 - pole-cart;
 - cabinet.
 
-At each point, there are three frames: through 1 c, 2,5 c and 4 c after transfer. Runs took turns on Mac with original jamming: `WORLD=NEWWORLD.ZEN GOTHIC_AI=0 MOVABLE_VOBS=0 OPENGOTHIC_CONTENT=`.
+At each point, there are three frames: through 1 c, 2,5 c and 4 c after transfer. Runs took turns on Mac with original jamming: `WORLD=NEWWORLD.ZEN GOTHIC_AI=0 MOVABLE_VOBS=0 JIVAT_CONTENT=`.
 
 A frame is considered incomplete if more 0,3 % of the pixels differ from the frame of the corrected build more than on 40 from the frame of the corrected build 255. The full frames match it to the pixel (0,00 %). Incomplete is 0,37–4,7 %, and it is always a missing object or wall.
 
@@ -65,7 +65,7 @@ Before the repair was incomplete 38 frames from 48:
 
 After repairing incomplete 0 frames from 48, all runs matched to pixel. The full `own-mesh-relief` with the root of our GLB after repair gave all 16 frames with all the items pictures (on the right in the picture above).
 
- [`hiz-check.patch`](hiz-check.patch) sample is temporary, not included in the code. S `OPENGOTHIC_HIZ_CHECK=15` once 15 the staff reads all the mips Hi-Z and he writes to the journal how many Texels of each mip are closer or further than the maximum of its four sources. Before reading, the sample waits for GPU downtime, and this changes the frame schedule. Therefore, the damaged 5 mipe she catches less often than the missing are visible in the frames.  1–4 and 6 Mipes relative to 5 Mipes were correct in all tests.
+ [`hiz-check.patch`](hiz-check.patch) sample is temporary, not included in the code. S `JIVAT_HIZ_CHECK=15` once 15 the staff reads all the mips Hi-Z and he writes to the journal how many Texels of each mip are closer or further than the maximum of its four sources. Before reading, the sample waits for GPU downtime, and this changes the frame schedule. Therefore, the damaged 5 mipe she catches less often than the missing are visible in the frames.  1–4 and 6 Mipes relative to 5 Mipes were correct in all tests.
 
 ## Fixing
 
@@ -81,13 +81,13 @@ No separate waiting rule after `goto pos` is required. After repairing the frame
 
 ## Ryzen
 
-21  RTX 3080, Linux, Vulkan, `main` after repair, `BENCH_HOST=ryzen` with the same settings. Two `own-mesh-culling` runs gave 12 full frames of the 12. Seven pairs matched to a pixel, the other five differ in 4–12 of disparate pixels, of which more 40 from 255 - one. In all the shots on the spot, the bookcase, the bench, the lamppost and the ropes at the trolley, the closet. The third run with the breakdown and `OPENGOTHIC_HIZ_CHECK=15` made 35 Hi-Z:  1–6 is equal to `0/0`, all 12 frames are complete. So, on Vulkan barrier Tempest two-way dispatch work. The assembly before repair on Ryzen was not driven, so whether there was a missing, it is unknown.
+21  RTX 3080, Linux, Vulkan, `main` after repair, `BENCH_HOST=ryzen` with the same settings. Two `own-mesh-culling` runs gave 12 full frames of the 12. Seven pairs matched to a pixel, the other five differ in 4–12 of disparate pixels, of which more 40 from 255 - one. In all the shots on the spot, the bookcase, the bench, the lamppost and the ropes at the trolley, the closet. The third run with the breakdown and `JIVAT_HIZ_CHECK=15` made 35 Hi-Z:  1–6 is equal to `0/0`, all 12 frames are complete. So, on Vulkan barrier Tempest two-way dispatch work. The assembly before repair on Ryzen was not driven, so whether there was a missing, it is unknown.
 
 ## Repeat
 
 ```sh
 # two-run; PNG should match to a pixel
-BENCH_HOST=local WORLD=NEWWORLD.ZEN GOTHIC_AI=0 MOVABLE_VOBS=0 OPENGOTHIC_CONTENT= \
+BENCH_HOST=local WORLD=NEWWORLD.ZEN GOTHIC_AI=0 MOVABLE_VOBS=0 JIVAT_CONTENT= \
   scripts/bench.sh own-mesh-culling <absolute out>
-#  git apply reports/engine/2026-10-21-hiz-culling/hiz-check.patch, assembly, then OPENGOTHIC_HIZ_CHECK=15
+#  git apply reports/engine/2026-10-21-hiz-culling/hiz-check.patch, assembly, then JIVAT_HIZ_CHECK=15
 ```

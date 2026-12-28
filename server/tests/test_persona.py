@@ -161,8 +161,8 @@ def test_get_waits_for_the_first_warm_read(game_dir, monkeypatch):
 def test_missing_base_retries_without_breaking_cached_personas(tmp_path, monkeypatch, caplog):
     game, selected, cache = tmp_path / "game", tmp_path / "base", tmp_path / "cache"
     game.mkdir()
-    monkeypatch.setenv("OPENGOTHIC_BASE", "")
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(cache))
+    monkeypatch.setenv("JIVAT_BASE", "")
+    monkeypatch.setenv("JIVAT_BASE_CACHE", str(cache))
     monkeypatch.setenv("STORYGRAPH_TOOL", __file__)
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(persona_module.time, "monotonic", lambda: clock.now)

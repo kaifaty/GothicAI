@@ -283,7 +283,7 @@ def test_hello_v68_protocol_fields_and_backwards_compat() -> None:
             {
                 "type": "hello",
                 "protocol": 68,
-                "client": "opengothic-ai-bridge",
+                "client": "jivat-ai-bridge",
                 "codepage": "cp1251",
                 "game_id": "ashvale",
                 "ai_pack": "/games/ashvale/ai",
@@ -301,7 +301,7 @@ def test_hello_v68_protocol_fields_and_backwards_compat() -> None:
             {
                 "type": "hello",
                 "protocol": 67,
-                "client": "opengothic-ai-bridge",
+                "client": "jivat-ai-bridge",
                 "codepage": "cp1251",
             }
         )
@@ -2030,14 +2030,14 @@ async def test_regression_delayed_hello_past_half_second_resolves_ashvale_demo(
         await server.started.wait()
         url = f"ws://127.0.0.1:{server.port}"
         async with connect(url) as ws:
-            # Simulate OpenGothic's ~850 ms cold GPU/world startup between WS connect and first onTick hello.
+            # Simulate Jivat's ~850 ms cold GPU/world startup between WS connect and first onTick hello.
             await asyncio.sleep(0.8)
             await ws.send(
                 json.dumps(
                     {
                         "type": "hello",
                         "protocol": PROTOCOL_VERSION,
-                        "client": "opengothic-e2e",
+                        "client": "jivat-e2e",
                         "codepage": "utf-8",
                         "game_id": "ashvale_demo",
                         "ai_pack": str(ai_dir),

@@ -27,15 +27,15 @@ def native_messages(game_dir: Path) -> list[tuple[bytes, str]] | None:
     if not tool.exists():
         raise RuntimeError(
             f"Native OU reader is missing: {tool}. Build it with "
-            "`cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build -G Ninja && "
-            "cmake --build OpenGothic/ai_bridge/storygraph/build`, run the launcher install/update, "
+            "`cmake -S Jivat/ai_bridge/storygraph -B Jivat/ai_bridge/storygraph/build -G Ninja && "
+            "cmake --build Jivat/ai_bridge/storygraph/build`, run the launcher install/update, "
             "or set STORYGRAPH_TOOL."
         )
     try:
         with base.resolve(game_dir) as selected:
             result = subprocess.run(
                 [str(tool), str(selected.path), "--ou-messages"],
-                env={**os.environ, "OPENGOTHIC_BASE": str(selected.path)},
+                env={**os.environ, "JIVAT_BASE": str(selected.path)},
                 check=True,
                 capture_output=True,
                 timeout=1800,

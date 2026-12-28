@@ -150,7 +150,7 @@ def resolve(
     env = os.environ if environ is None else environ
     game = Path(game_dir).expanduser().resolve()
     try:
-        cache_name = env.get("OPENGOTHIC_BASE_CACHE", str(Path.home() / ".cache/gothic-ai/base"))
+        cache_name = env.get("JIVAT_BASE_CACHE", str(Path.home() / ".cache/gothic-ai/base"))
         if not cache_name:
             raise ValueError("base cache path is empty")
         cache = Path(cache_name).expanduser().resolve()
@@ -165,16 +165,16 @@ def resolve(
                     raise
             return selected
 
-        explicit = env.get("OPENGOTHIC_BASE")
+        explicit = env.get("JIVAT_BASE")
         if explicit:
             return checked_base(Path(explicit).expanduser())
-        fingerprint = env.get("OPENGOTHIC_BASE_FINGERPRINT")
+        fingerprint = env.get("JIVAT_BASE_FINGERPRINT")
         if verify_native is not None and fingerprint:
             if not _digest(fingerprint):
-                raise ValueError("invalid OPENGOTHIC_BASE_FINGERPRINT")
+                raise ValueError("invalid JIVAT_BASE_FINGERPRINT")
             paths = [cache / fingerprint]
             shared = "/Volumes/shared/gothic-ai" if sys.platform == "darwin" else "/mnt/shared/gothic-ai"
-            store = env.get("OPENGOTHIC_BASE_STORE", shared)
+            store = env.get("JIVAT_BASE_STORE", shared)
             if store:
                 paths.append(Path(store) / "base" / fingerprint)
             failure = None
@@ -204,5 +204,5 @@ def resolve(
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise RuntimeError(
             f"no ready base for {game}; prepare it with content-convert resolve "
-            f"or set OPENGOTHIC_BASE: {error}"
+            f"or set JIVAT_BASE: {error}"
         ) from error

@@ -12,7 +12,7 @@ Give the world projection PBR decals without geometry editing and without baking
 - **moss, mudspots and stuffed trails** over cobblestone, stone and earth with its own map of normals, AO and roughness;
 - **puddles/wet spots** outside the rain (reduced roughness, automatically picking up GI samples and RT `SurfaceRefl`);
 - **full participation in modern lighting**: the decals modify the G buffer **up to** `drawWetSurfaces`, VSM shadows, GI samples, spot lamps and `SurfaceRefl`, therefore, they receive all shadows, reflections, indirect light and rain;
-- **zero-price in the absence of decals** (`0,000 мс` GPU, `0 Б` temporary VRAM) if there are no visible decals in the radius or the mechanism is turned off (`OPENGOTHIC_WORLD_DECALS=0` / `[INTERNAL] worldDecals=0`).
+- **zero-price in the absence of decals** (`0,000 мс` GPU, `0 Б` temporary VRAM) if there are no visible decals in the radius or the mechanism is turned off (`JIVAT_WORLD_DECALS=0` / `[INTERNAL] worldDecals=0`).
 
 ---
 
@@ -27,7 +27,7 @@ In Unreal Engine 5 (`DBufferDecal`, Epic Games) Delayed PBR decals are divided i
 
 ### 2. Reference numbers
 
-| Parameter | Reference (UE5 / AAA) | Choices for OpenGothic |
+| Parameter | Reference (UE5 / AAA) | Choices for Jivat |
 |---|---|---|
 | Angular attenuation (`dot(N_surf, N_proj)`) | `smoothstep(0.15, 0.55, dot)` (~56°–81°), customizable | By default `smoothstep(0.15, 0.55, dot)` with field `angle_fade` (`0..1`) |
 | Attenuation by depth of boxing (`|l.y|`) | `1 - smoothstep(0.55, 1.0, |l.y|)` | Mild decline to the front/back edges of boxing |
@@ -47,19 +47,19 @@ In Unreal Engine 5 (`DBufferDecal`, Epic Games) Delayed PBR decals are divided i
 
 ---
 
-##  OpenGothic engine audit and identified limitations
+##  Jivat engine audit and identified limitations
 
-1. ** G buffer formats** (`OpenGothic/common/graphics/renderer.cpp`, `OpenGothic/shader/common.glsl`):
+1. ** G buffer formats** (`Jivat/common/graphics/renderer.cpp`, `Jivat/shader/common.glsl`):
    - `gbufDiffuse`: `RGBA8` (`.rgb` — sRGB albedo, `.a` — 8-bit flags of the material);
    - `gbufNormal`: `R32U` (integer octahedron, hardware blending is impossible);
    - `gbufOrm`: `RGBA8` (`.r` = AO, `.g` = roughness, `.b` = metallic, `.a` =  `> 0,995` your PBR, `0,5..0,995` issuing, `< 0,5` original Lambert). It is only created under `Shaders::options().doMaterialMaps`, but `Renderer` already has `activeGbufDiffuse/Normal/Orm()` + `hasActiveOrm()` + `*Wet` routing options for light shaders introduced (for the first time `drawWetSurfaces`).
-2. **Limitation `Tempest::RenderState`** (`OpenGothic/lib/Tempest/Engine/graphics/renderstate.h:63-95`):
+2. **Limitation `Tempest::RenderState`** (`Jivat/lib/Tempest/Engine/graphics/renderstate.h:63-95`):
    - `RenderState`  **pair `(blendS, blendD)`** is stored on all color attachments pipiline (there is no separate per-attachment `BlendMode`, there is only one per-attachment `setColorWriteMask`).
    - **Solution**: the entire DBuffer system is built on **single** mixing mode `BlendMode::One` + `BlendMode::OneMinusSrcAlpha` (premultiplied Porter-Duff OVER) for all 4 investments `RGBA8`.
 3. **Hot file `renderer.cpp`** (`scripts/debt.toml`: `open_lines = 2500`, now `2333` lines):
    - all the logic of the passages and resources is transferred to the new modules of the `platform` (`worlddecaldata.{h,cpp}` and `worlddecals.{h,cpp}`),  `renderer.cpp` / `renderer_post.cpp` adds a minimum hook (~15–20 lines).
 4. **Cleanliness of the layer `platform`** (`scripts/engine_layers.py`):
-   - both new modules live in `OpenGothic/common/graphics/` and depend on `platform` (Tempest, RapidJSON, `Resources`, `SceneGlobals`, `Shaders`, `WorldView`), without a single dependency `rpg`/`gothic`. Therefore, decals automatically work in both Gothic II and autonomous worlds (`ashvale_demo`, `island`).
+   - both new modules live in `Jivat/common/graphics/` and depend on `platform` (Tempest, RapidJSON, `Resources`, `SceneGlobals`, `Shaders`, `WorldView`), without a single dependency `rpg`/`gothic`. Therefore, decals automatically work in both Gothic II and autonomous worlds (`ashvale_demo`, `island`).
 
 ---
 
@@ -140,7 +140,7 @@ All fields except `pos` and (`preset` or `albedo`) are optional and have physica
 
 ### 5. Switches
 
-- Environment variable: `OPENGOTHIC_WORLD_DECALS=0|1` (priority above INI).
+- Environment variable: `JIVAT_WORLD_DECALS=0|1` (priority above INI).
 - INI: `[INTERNAL] worldDecals=1` (default `1`).
 - The software switch for the tests: `WorldDecals::setEnabled(bool)` (as in the `SkinWrinkle::setEnabled`).
 
@@ -153,7 +153,7 @@ All fields except `pos` and (`preset` or `albedo`) are optional and have physica
    - atomic failure at JSON bit, unknown preset, `path traversal` (`..`), non-positive `size`, NaN/Inf, parameter output beyond permissible limits (`opacity`, `roughness`, `ao`, `metallic`, `normal_strength`, `angle_fade`);
    - stable-sorting `sort_order`.
 2. ** GPU Contract (`gothic-world-decals-test`, Metal on Mac + Vulkan on the QQ Ryzen RTX 3080)**:
-   - without decals and at `OPENGOTHIC_WORLD_DECALS=0` the frame coincides with the reference (`diff ≤ 1,0` of the brightness level);
+   - without decals and at `JIVAT_WORLD_DECALS=0` the frame coincides with the reference (`diff ≤ 1,0` of the brightness level);
    - **`stain`-decal (`damp`/`soot`)**: it clearly darkens the stone slab inside the projection box, changes the glare (roughness), leaves the pixels outside the box unchanged;
    - **`blend`-decal (`moss`/user PBR with normal map)**: shifts color and significantly changes light due to the outraged normal (`normal_strength > 0` vs `0`);
    - ** G buffer exclusion**: A decal projected onto a surface with a skin flag (`skin: true`) or a window (`window`) does not change its pixels (`diff ≤ 1,0`);

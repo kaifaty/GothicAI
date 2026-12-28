@@ -61,8 +61,8 @@ From [site/](site/README.md), run `bun install --frozen-lockfile` and `bun run t
 | Setup, launch, saves or the desktop app | [Launcher core](launcher/core/src/gothic_launcher/), [tests](launcher/core/tests/), [desktop UI](launcher/app/) |
 | NPC dialogue, decisions or memory | [AI server](server/src/gothic_ai/), [server map](docs/map/server.md), [server conventions](server/AGENTS.md) |
 | Speech recognition or synthesis | [ASR service](asr-service/), [TTS service](tts-service/) |
-| Rendering, physics or movement | [Engine](OpenGothic/common/), [shaders](OpenGothic/shader/), [engine map](docs/map/engine.md) |
-| Messages between the game and server | [Bridge](OpenGothic/ai_bridge/), [bridge conventions](OpenGothic/ai_bridge/AGENTS.md), [protocol](docs/protocol.md) |
+| Rendering, physics or movement | [Engine](Jivat/common/), [shaders](Jivat/shader/), [engine map](docs/map/engine.md) |
+| Messages between the game and server | [Bridge](Jivat/ai_bridge/), [bridge conventions](Jivat/ai_bridge/AGENTS.md), [protocol](docs/protocol.md) |
 | Mods and standalone games | [Mod conventions](mods/AGENTS.md), [SDK v4 reference](sdk/v4/api.md), [SDK v4 guide](sdk/v4/llms.txt), [mod CLI](scripts/gothic_mod.py) |
 
 The [project map](docs/README.md) links the internal guides. If you use a coding agent, read [AGENTS.md](AGENTS.md) and the instructions for the affected directory. Use your own Git identity. The maintainer's machine names, shared test queue and commit identity are specific to the project setup.
@@ -86,8 +86,8 @@ On macOS, use Apple's developer tools and `glslang`. On Linux, see the [Linux bu
 
 ```sh
 scripts/build-engine.sh
-cmake -S OpenGothic/ai_bridge/storygraph -B OpenGothic/ai_bridge/storygraph/build -G Ninja
-cmake --build OpenGothic/ai_bridge/storygraph/build --target storygraph storygraph-ou
+cmake -S Jivat/ai_bridge/storygraph -B Jivat/ai_bridge/storygraph/build -G Ninja
+cmake --build Jivat/ai_bridge/storygraph/build --target storygraph storygraph-ou
 ```
 
 ### Launch from the checkout

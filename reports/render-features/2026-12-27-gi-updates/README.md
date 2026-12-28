@@ -28,7 +28,7 @@ Measure mean linearized sRGB luminance of the three baseline rectangles in the v
 | On | Wide | 122 / 124 | 122 / 121 | 122 | 121 |
 | On | Wall | 108 / 109 | 108 / 105 | 107 | 106 |
 
-Both default runs meet the response allowance. With `OPENGOTHIC_GI_ACTIVE_DISPATCH=0`, movement took six and seven extra frames on the shelves. There is only one dense pair, so the dense mode has no repeat estimate. The two active baseline repeats span two and four frames respectively. In the first active run the median relight count in profile samples 220–289 was 3396 for both builds. Median integration fell from 3396 to 2687.5 with 5374 live probes. This count alone does not demonstrate a frame-time gain.
+Both default runs meet the response allowance. With `JIVAT_GI_ACTIVE_DISPATCH=0`, movement took six and seven extra frames on the shelves. There is only one dense pair, so the dense mode has no repeat estimate. The two active baseline repeats span two and four frames respectively. In the first active run the median relight count in profile samples 220–289 was 3396 for both builds. Median integration fell from 3396 to 2687.5 with 5374 live probes. This count alone does not demonstrate a frame-time gain.
 
 ## Paired performance
 

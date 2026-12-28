@@ -534,7 +534,7 @@ void writeReadme(const fs::path& path,const std::vector<Inventory>& inventories,
        "scripts/content-meshes.sh reports/content/2026-10-world-meshes\n```\n\n"
        "`GOTHIC_DIR` задаёт установленную игру (по умолчанию `/Volumes/DevSSD/Dev/games/Gothic II`); "
        "необязательный аргумент — каталог отчёта. Скрипт использует готовую библиотеку ZenKit или собирает только цель "
-       "`zenkit`; бинарник — `OpenGothic/build/meshes/world-meshes`. Игра, GPU и модели ИИ не запускаются.\n\n"
+       "`zenkit`; бинарник — `Jivat/build/meshes/world-meshes`. Игра, GPU и модели ИИ не запускаются.\n\n"
        "## Состав и метод\n\n"
        "- Смонтированы `Meshes.vdf`, `Meshes_Addon.vdf`, `Worlds.vdf`, `Worlds_Addon.vdf` именно в этом порядке "
        "с `VfsOverwriteBehavior::ALL`: аддон перекрывает базу независимо от временных меток. Loose-файлы и моды не подключаются.\n"
@@ -552,7 +552,7 @@ void writeReadme(const fs::path& path,const std::vector<Inventory>& inventories,
        "Локальная площадь и число треугольников относятся к одному экземпляру без трансформа. "
        "Текстуры — непустые имена материалов, basename в верхнем регистре, без повторов, по алфавиту.\n"
        "- `movable` и `destructible` — совпадение ключа визуала с глобом первого столбца "
-       "`OpenGothic/data/movable-vobs.csv` и `destructible-vobs.csv` (без регистра, `*` — любая строка, `?` — один символ). "
+       "`Jivat/data/movable-vobs.csv` и `destructible-vobs.csv` (без регистра, `*` — любая строка, `?` — один символ). "
        "Это признаки таблиц движка, не вывод из имени семейства или типа vob.\n\n"
        "## Семейства и районы\n\n"
        "Сначала применяется первая подходящая строка явной таблицы визуал-глоб → семейство ниже. "
@@ -836,8 +836,8 @@ int main(int argc,char** argv) {
     zenkit::Logger::set(zenkit::LogLevel::ERROR,[&](auto,const char* component,const char* message) {
       ++zenkitErrors; std::cerr << "ZenKit " << component << ": " << message << '\n';
     });
-    const auto movable=readGlobs(fs::path(argv[3])/"OpenGothic/data/movable-vobs.csv");
-    const auto destructible=readGlobs(fs::path(argv[3])/"OpenGothic/data/destructible-vobs.csv");
+    const auto movable=readGlobs(fs::path(argv[3])/"Jivat/data/movable-vobs.csv");
+    const auto destructible=readGlobs(fs::path(argv[3])/"Jivat/data/destructible-vobs.csv");
     std::map<std::string,fs::path> archives;
     for(const auto& e:fs::directory_iterator(fs::path(argv[1])/"Data"))
       if(e.is_regular_file()) archives[upper(e.path().filename().string())]=e.path();

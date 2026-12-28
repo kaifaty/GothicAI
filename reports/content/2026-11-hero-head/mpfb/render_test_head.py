@@ -21,7 +21,7 @@ for o in parts:
 pivot.rotation_euler = (0, math.radians(90), 0)   # export axes (-up, -forward, across) -> Z up, face to -Y
 
 # the original in the same frame: x up, y across, z forward (cm)
-_base = os.path.expanduser(os.environ.get('OPENGOTHIC_BASE_CACHE', '~/.cache/gothic-ai/base'))
+_base = os.path.expanduser(os.environ.get('JIVAT_BASE_CACHE', '~/.cache/gothic-ai/base'))
 B = max((os.path.join(_base, d) for d in os.listdir(_base) if os.path.isdir(os.path.join(_base, d, 'models'))),
         key=os.path.getmtime)
 j = json.load(open(B+'/models/HUM_HEAD_PONY.MMB.json'))['data']; buf = open(B+'/models/HUM_HEAD_PONY.MMB.bin', 'rb').read()

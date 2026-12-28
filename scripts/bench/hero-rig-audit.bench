@@ -1,7 +1,7 @@
 # The render rig in the hero's whole range of motion (reports/engine/2026-11-modern-skeleton, «Аудит»): the knees in
 # bends and crouches, the posture, the left hand on a 2H hilt, the hands and the seat at mobs. Run it twice with the
 # same build, the content root before and after, and judge the takes side by side. A new game, noon, no armour.
-#   TIMEOUT=900 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root> \
+#   TIMEOUT=900 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root> \
 #     scripts/bench.sh scripts/bench/hero-rig-audit.bench <abs out>
 seed 73013
 cheat god

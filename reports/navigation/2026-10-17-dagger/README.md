@@ -8,7 +8,7 @@
 
 ## Entry, data and training
 
-[Data preparation](../../../scripts/nav_bc_data.py), [teaching](../../../scripts/nav_bc_train.py), [C++ policy](../../../OpenGothic/common/navpolicy.cpp).
+[Data preparation](../../../scripts/nav_bc_data.py), [teaching](../../../scripts/nav_bc_train.py), [C++ policy](../../../Jivat/common/navpolicy.cpp).
 
 Vector reduced by **2174 → 2166**: eye **238×9**, familiar roads **10**, body **14**. The previous memory cards are **9×32×32** and **9×25×25**. Politics doesn't read past keys, world posture, and teacher tips. History preserves GRU. `nav_demos.learner_input()` and the format of the records is retained; the past key field is used only for metrics, not for signs.
 
@@ -157,12 +157,12 @@ flock "$lock" python -I "$task/source/scripts/nav_bc_train.py" verify \
 flock "$lock" python -I "$task/source/scripts/check_nav_policy.py" \
   --output "$out/parity-real" --weights "$out/run/policy.navbc" \
   --source /home/kaifaty/gothic-ai/nav-demos --steps 1000
-flock "$lock" "$task/build/opengothic/gothic-navpolicy-contract" \
+flock "$lock" "$task/build/jivat/gothic-navpolicy-contract" \
   "$out/run/policy.navbc" "$out/parity-real/parity.bin.gz"
 
 cp /home/kaifaty/gothic-ai/nav-drive/pairs.jsonl "$out/pairs.jsonl"
 bash "$task/source/scripts/nav-drive-batch.sh" --output "$out" \
-  --runner "$task/build/opengothic/gothic-body-runner" \
+  --runner "$task/build/jivat/gothic-body-runner" \
   --assets /home/kaifaty/gothic-ai/game --save "$task/save_slot_1.sav" \
   --cache "$task/navmesh-cache" --weights "$out/run/policy.navbc" \
   --limit-ms 240000 --batch-size 3 --lock-wait 3600 --resume

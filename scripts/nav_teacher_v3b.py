@@ -41,7 +41,7 @@ def configure(options):
         if current_task != task:
             raise ValueError("Unexpected task directory")
         args = _ARGS_FOR(current_task, output, npc)
-        args.runner = runtime / "build/opengothic/gothic-body-runner"
+        args.runner = runtime / "build/jivat/gothic-body-runner"
         args.assets = assets
         return args
 
@@ -50,7 +50,7 @@ def configure(options):
             raise ValueError("Unexpected teacher-v3b comparison identity")
         return dict(experiment="teacher-v3b", mode=mode, teacher_version=3,
             limit_ms=30000 if options.phase == "safety" else memory.LIMIT_MS, physics="cv", perception_mode="gaze",
-            runner_sha256=memory.digest(runtime / "build/opengothic/gothic-body-runner"),
+            runner_sha256=memory.digest(runtime / "build/jivat/gothic-body-runner"),
             input_sha256={name: memory.digest(task / "input" / name) for name in INPUTS},
             discovery_sha256={name: memory.digest(task / "discovery" / name) for name in DISCOVERY},
             driver_sha256={name: memory.digest(Path(__file__).with_name(name))
@@ -91,7 +91,7 @@ def run(options):
     mode = options.mode[0]
     current = memory.identity(options.task, mode)
     selected = current["memory_cost_trace_case_ids"]
-    os.environ["OPENGOTHIC_NAV_MEMORY_TRACE"] = ",".join(selected) if selected else "0"
+    os.environ["JIVAT_NAV_MEMORY_TRACE"] = ",".join(selected) if selected else "0"
     if options.phase == "evaluate":
         memory.evaluate(options)
         for value in memory.frozen_cases(options.task):

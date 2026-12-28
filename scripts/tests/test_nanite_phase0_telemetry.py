@@ -396,21 +396,21 @@ def test_run_perf_1440p_ps1_contracts():
     assert text.isascii(), "run_perf_1440p.ps1 must be pure ASCII"
     assert not re.search(r"\?\?", text), "PS7 ?? null-coalescing operator is forbidden in PS 5.1"
 
-    # Never sets empty OPENGOTHIC_CONTENT="" or '' (PowerShell deletes env var!)
-    assert not re.search(r"OPENGOTHIC_CONTENT[^\n]*=\s*(?:''|\"\")", text)
+    # Never sets empty JIVAT_CONTENT="" or '' (PowerShell deletes env var!)
+    assert not re.search(r"JIVAT_CONTENT[^\n]*=\s*(?:''|\"\")", text)
     assert "IsNullOrWhiteSpace($ContentDir)" in text
 
     # Required env vars & nvidia-smi 250 ms polling
     for required_token in (
         "ALSOFT_DRIVERS",
-        "OPENGOTHIC_GPU_PASSES",
-        "OPENGOTHIC_LOADPROBE",
-        "OPENGOTHIC_FRAME_PROFILE",
-        "OPENGOTHIC_BENCH_OUT",
-        "OPENGOTHIC_BASE",
-        "OPENGOTHIC_CONTENT",
-        "OPENGOTHIC_CLUSTER_LOD",
-        "OPENGOTHIC_FAR_TILES",
+        "JIVAT_GPU_PASSES",
+        "JIVAT_LOADPROBE",
+        "JIVAT_FRAME_PROFILE",
+        "JIVAT_BENCH_OUT",
+        "JIVAT_BASE",
+        "JIVAT_CONTENT",
+        "JIVAT_CLUSTER_LOD",
+        "JIVAT_FAR_TILES",
         "'-lms'",
         "[int]$PollMs = 250",
         "WS_POPUP",

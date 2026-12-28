@@ -1,5 +1,5 @@
 # Independent ON/OFF processes; subjects follow native AI_GoToPoint actions.
-# OPENGOTHIC_BENCH_TAKE=off|on selects only the NPC flag. Hero flag stays unchanged.
+# JIVAT_BENCH_TAKE=off|on selects only the NPC flag. Hero flag stays unchanged.
 seed 73013
 cheat god
 set time 12 0

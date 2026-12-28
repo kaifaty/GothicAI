@@ -1,5 +1,5 @@
---- a/OpenGothic/shader/lighting/pt/pathtrace.frag
-+++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
 @@ -221,9 +221,33 @@
    return (intensity * color) / pdf;
    }

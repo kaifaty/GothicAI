@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export and verify OpenGothic modular Parkour Skill Packs (.parkournet / .parkourclips).
+"""Export and verify Jivat modular Parkour Skill Packs (.parkournet / .parkourclips).
 
 Uses the engine's SmallNet::TensorFile layout: one bounded JSON header line followed by
 contiguous little-endian IEEE-754 float32 tensors.
@@ -838,7 +838,7 @@ def export_real(args: argparse.Namespace) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    p = argparse.ArgumentParser(description="Export OpenGothic Parkour Skill Packs")
+    p = argparse.ArgumentParser(description="Export Jivat Parkour Skill Packs")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pf = sub.add_parser("fixture", help="Generate deterministic NumPy-only test fixture")

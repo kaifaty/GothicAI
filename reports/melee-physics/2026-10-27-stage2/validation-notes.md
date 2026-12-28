@@ -294,7 +294,7 @@ In the current native, the "Come/Attack/Step away/ closeup"and the Attack option
 
 ## Assembly and contracts
 
-- Mac: `cmake --build OpenGothic/build --target Gothic2Notr -j 6` — **exit 0**.
+- Mac: `cmake --build Jivat/build --target Gothic2Notr -j 6` — **exit 0**.
 - Linux  `gq quick`: `cmake --build ~/gothic-ai/e2e/claude-melee-2/build --target Gothic2Notr gothic-body-runner check-physics check-ragdoll --parallel 12` — **exit 0**, including ragdoll-save.
 - `physics_contract.cpp`: crossed bodies in order of contacts, miss the displaced body, no repetitions, the ground with `normal.y > 0.99` does not interrupt the passage through two targets, the wall hides the next target;  0,5/1,5 multiplier boundaries and second/third target weakening 0,6/0,36.
 - Allies checked by game log below: **21 pass, 0 HP damage** from these contacts; the reaction path is not called upon when passed.
@@ -366,7 +366,7 @@ ON: native Main/Adversary **26/43**, P30 **78/12**. Requested/passed by the main
 
 Artifacts: `/mnt/shared/gothic-ai/melee-2-stage2/duels/{bench.json,duel-stats.json,launcher.log}`, `hits-off/`, `hits-on/` catalogs with both controls, magazines and tracks. Measurement - `scripts/body_sim_bench.py --variants hits-off,hits-on --episodes 64 --seed 100000 --timeout-ms 30000 --checkpoint .../p30/best.pt`, through `gq`.
 
-Preparation: one attempt stopped **pre-episode 0** with `fork-reset requires a single-threaded template`: base imports were still published in background stream. With an explicit `OPENGOTHIC_BASE` pointing to the already imported base of this task, the same binarys completed all 256 duels. The runner's code hasn't changed. After the linking, the disc descended to **19,8 GiB**; symbols of only three contract binary tasks transferred to its storage, the queue continued at the time of the **21,0 GiB**. Alien files were not deleted.
+Preparation: one attempt stopped **pre-episode 0** with `fork-reset requires a single-threaded template`: base imports were still published in background stream. With an explicit `JIVAT_BASE` pointing to the already imported base of this task, the same binarys completed all 256 duels. The runner's code hasn't changed. After the linking, the disc descended to **19,8 GiB**; symbols of only three contract binary tasks transferred to its storage, the queue continued at the time of the **21,0 GiB**. Alien files were not deleted.
 
 ## `m5b`, single-launch
 
@@ -412,7 +412,7 @@ Claude I watched the original video and confirmed the detection: the hero’s mi
 
 ### Geometry native ON
 
-In the source log there are no capsules and the path of the blade on the window boundary: from the roots alone, you can not restore the direction of the miss. Therefore, before changing behavior, a compact diagnosis was added to the existing journal, which was included only with the following `OPENGOTHIC_BODY_TRACE=1`and repeated **64 native ON** on the same seed and 30 through `gq`. Repeat **64/64 matched** with initial side, number of steps, game time, outcomes, HP and damage.  **13/26/25**, **540 pitch-off**, and other **350 miss, 185 hit, 5 blocked**; jockey — **1316 swing, 844 miss**. Assembling, `check-physics`, `check-ragdoll` and ragdoll-save passed, exit 0.
+In the source log there are no capsules and the path of the blade on the window boundary: from the roots alone, you can not restore the direction of the miss. Therefore, before changing behavior, a compact diagnosis was added to the existing journal, which was included only with the following `JIVAT_BODY_TRACE=1`and repeated **64 native ON** on the same seed and 30 through `gq`. Repeat **64/64 matched** with initial side, number of steps, game time, outcomes, HP and damage.  **13/26/25**, **540 pitch-off**, and other **350 miss, 185 hit, 5 blocked**; jockey — **1316 swing, 844 miss**. Assembling, `check-physics`, `check-ragdoll` and ragdoll-save passed, exit 0.
 
 `initial_gap_cm` here is the distance in XZ from the attacker's root to the nearest segment of the target capsule minus its radius and minus **radial maximum** of the MAN tip. "In" means only this old calculation, not the actual forward reach. All 844 misses had their first active test matched the start of the window: **0 ms delay**. Blade/capsule samples are taken from real published active poses; the minimum gap characterizes these poses, not the continuous mathematical minimum between them.
 
@@ -481,7 +481,7 @@ Instead of independent scalar projections, a private copy of the actual attack p
 
 The root cannot be simply added as a universal reserve: in the first diagnostic duel, the frontal strike was advanced approximately on **54 cm**, the left on **23 cm**, the right shifted to the frontal strike **−2,6 cm**. On 623 suitable windows of the first variant, the frontal displacement median is almost the same for hits and misses — **54,13/53,97 cm**. A big back movement is not the main reason; the normal movement with its sign is maintained, and the achievable contact of the entire trajectory is checked.
 
-Build Mac `cmake --build OpenGothic/build --target Gothic2Notr -j2` — **exit 0**. Linux game/runner, `check-physics`, `check-ragdoll` and ragdoll-save through `gq` — **exit 0**, **137,7 with**, OOM **0**; log `/mnt/shared/gothic-ai/melee-2-stage2/review-coupled-reach-build-contracts.log`. One block has been added to the existing physical contract: contact via 22 cm, insufficient pass, side and altitude misses, the nearest capsule and initial crossing. This checks for a defect that is not detected by the maximum projection of the tip.
+Build Mac `cmake --build Jivat/build --target Gothic2Notr -j2` — **exit 0**. Linux game/runner, `check-physics`, `check-ragdoll` and ragdoll-save through `gq` — **exit 0**, **137,7 with**, OOM **0**; log `/mnt/shared/gothic-ai/melee-2-stage2/review-coupled-reach-build-contracts.log`. One block has been added to the existing physical contract: contact via 22 cm, insufficient pass, side and altitude misses, the nearest capsule and initial crossing. This checks for a defect that is not detected by the maximum projection of the tip.
 
 ```text
 Mac Gothic2Notr:   04fa614c03dfcf4ad1e4a45ca306e3b9cca5afc46bd904b29a9be9a94dd6cfac
@@ -677,7 +677,7 @@ Therefore, with the current brief, the feed and additional turnaround in these a
 
 - `git diff --check` — exit 0;  diff independent reading found dover bypass in the common `wait/aniWait` branch, it corrected before assembly.
 - One pair of backpass checks is added to the existing `physics_contract.cpp`: target behind the blade is not reached forward, back contact on 22 cm. No new file/class of tests was created.
-- Mac: `cmake --build OpenGothic/build --target Gothic2Notr -j2` magnetized — **exit 0**. SHA binary: `1c9284d9571dfdb50ff00614bab5b7a398b1dd7eb8156994429ee18ec20fadee`. After refining the dover protections for zero preparation and removing the unused field, the final reassembly is stopped by the agent's own SIGINT after finding the missing solution: **exit 130**, without compiler errors. This binary is not the final check of all stored sources. Final assembly and contracts remain after the decision; it's not a mechanical failure.
+- Mac: `cmake --build Jivat/build --target Gothic2Notr -j2` magnetized — **exit 0**. SHA binary: `1c9284d9571dfdb50ff00614bab5b7a398b1dd7eb8156994429ee18ec20fadee`. After refining the dover protections for zero preparation and removing the unused field, the final reassembly is stopped by the agent's own SIGINT after finding the missing solution: **exit 130**, without compiler errors. This binary is not the final check of all stored sources. Final assembly and contracts remain after the decision; it's not a mechanical failure.
 - Ryzen- `73930e9e54d6` application cancelled by **line up**, `start:null`, **112,173486 with** waiting, **0 with** execution, code **143**. Linux-the assembly and contracts were not launched; the job of others hasn't changed. Sources are synchronized, distant binary is still the same and do not correspond to the magnet.
 - Native ON/OFF  P30 ON/OFF, conditional 60 s Mac `--hits-pair`, `m5b` ON and three videos **never-started**. Checks of the new **0** mechanism, the two-failure rule not spent. For the new code, there is no measured feed distribution, speed, turnaround or hit proportions; the number of older options above does not replace its acceptance.
 - Prepared a script of three clips in `~/.local/share/gothic-ai/saves/melee/2026-10-27-stage2/magnet/melee-blade-shadow.bench`, without viewing the footage and without launching. Ordinary clips are tuned with sound;  `slowmo 2` recording silence instead of game sound, this clip also requires a choice of recording method.
@@ -700,7 +700,7 @@ After the first physical contact with the body (including an ally, block or slop
 
 ### First check of the contact magnet
 
-Assemblies: Mac `cmake --build OpenGothic/build --target Gothic2Notr -j2` — **exit 0**, SHA `18ee782dea92f8e1f343e62bbde3f74a41fc23d0aec1e317730e5c377dc2a6bb`; Linux  `gq quick` — **exit 0**, `check-physics`, `check-ragdoll` and ragdoll-save. Linux game SHA `70f1eb8abfb445fa59f7bcd993cd2c819fd72a9026aa03321df84a461e4fc20e`, runner SHA `2a6c610c75914c15f7db6b8a7876cae33d60ed06095f079bbcd114c51dfc8f20`. Log: `/mnt/shared/gothic-ai/melee-2-stage2/contact-magnet-attempt1-build-contracts.log`.
+Assemblies: Mac `cmake --build Jivat/build --target Gothic2Notr -j2` — **exit 0**, SHA `18ee782dea92f8e1f343e62bbde3f74a41fc23d0aec1e317730e5c377dc2a6bb`; Linux  `gq quick` — **exit 0**, `check-physics`, `check-ragdoll` and ragdoll-save. Linux game SHA `70f1eb8abfb445fa59f7bcd993cd2c819fd72a9026aa03321df84a461e4fc20e`, runner SHA `2a6c610c75914c15f7db6b8a7876cae33d60ed06095f079bbcd114c51dfc8f20`. Log: `/mnt/shared/gothic-ai/melee-2-stage2/contact-magnet-attempt1-build-contracts.log`.
 
 Native ON, former 64 side/side and 30 s – **exit 0** process but acceptance **failed, attempted 1/2**. **26 winnings / 26 defeats / 12 timeouts**, total **1316,201 with** game combat, duels without damage **0**.
 

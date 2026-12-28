@@ -1,6 +1,6 @@
 """Core game <-> AI server protocol versions, base models, world state, and NPC actions.
 
-Mirrors OpenGothic/ai_bridge. Positions are in Gothic units (centimetres).
+Mirrors Jivat/ai_bridge. Positions are in Gothic units (centimetres).
 Paired sessions use the shared Khorinis origin for AI snapshots and place commands.
 """
 

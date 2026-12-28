@@ -7,8 +7,8 @@ cover = "cover.jpg"
 Gothic AI started on October 10 with a question: what if the people of Gothic II could actually hear you?
 Three days and about eighty commits later, they can.
 
-The game is the original Gothic II: Night of the Raven, running on the open-source
-[OpenGothic](https://github.com/Try/OpenGothic) engine. Inside the engine sits a thin bridge; everything
+The game is the original Gothic II: Night of the Raven, running on an early version of Jivat Engine,
+based on [OpenGothic](https://github.com/Try/OpenGothic). Inside the engine sits a thin bridge; everything
 clever runs in a separate AI server next to the game.
 
 ## What works

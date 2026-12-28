@@ -36,7 +36,7 @@ The lump takes 44 MB of texture vs. less 1 MB. In the frame one such block: Mac 
 
 ## Pitfalls
 
-- **Limit GLB.** The engine takes no more 65 535 positions and 65 535 vertices with attributes on the material (`OpenGothic/common/gltfmesh.cpp`). Above the limit, he writes `meshes: unable to replace` and silently shows the original, so after shooting, look for this line in the video `game.log`.
+- **Limit GLB.** The engine takes no more 65 535 positions and 65 535 vertices with attributes on the material (`Jivat/common/gltfmesh.cpp`). Above the limit, he writes `meshes: unable to replace` and silently shows the original, so after shooting, look for this line in the video `game.log`.
 - **The tight sweep keeps simplification.**  Poly Haven scan not simplified with preservation UV. The work path is simplification without UV, new sweep and bake color, normal and ORM: `scan_decimate.py ... plain`, then `scan_rock.py --diffuse --arm`. The simplification itself has almost failed (66 122 → 65 526 triangles), the reason is not disassembled.
 - **The middle color is only counted on baked teksels.** Black slits of the sweep knocked down the gain: 1,37/1,92/1,48 instead of 0,76/1,06/0,82, and the stone came out too light.
 - **`rock_moss_set_*`  `rock_face_*` with Poly Haven is not a block:** it's a scattering of rocks and slivers. The size in the card there refers to the layout.
@@ -49,10 +49,10 @@ Scans are placed by hand in `~/.local/share/gothic-ai/content-sources/`.
 uv run --no-project --with numpy --with pillow --with scipy python scripts/content/megascans_pilot.py check
 uv run --no-project --with numpy --with pillow --with scipy python scripts/content/megascans_pilot.py build megascans-pilot-3 --size 4096
 uv run --no-project --with numpy --with pillow --with scipy python scripts/content/polyhaven_pilot.py polyhaven-pilot-1
-BENCH_HOST=ryzen TEMPEST_WINDOW_SIZE=1080x1920 OPENGOTHIC_CONTENT=<набор> scripts/bench.sh scripts/bench/megascans-pilot.bench <папка>
+BENCH_HOST=ryzen TEMPEST_WINDOW_SIZE=1080x1920 JIVAT_CONTENT=<набор> scripts/bench.sh scripts/bench/megascans-pilot.bench <папка>
 ```
 
-`megascans-clip.bench` fly-by. Empty `OPENGOTHIC_CONTENT=` gives the original. Copies of scans on Ryzen removes `scripts/ryzen.sh clean`.
+`megascans-clip.bench` fly-by. Empty `JIVAT_CONTENT=` gives the original. Copies of scans on Ryzen removes `scripts/ryzen.sh clean`.
 
 ## Conclusion for content
 

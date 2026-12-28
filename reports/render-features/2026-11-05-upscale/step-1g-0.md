@@ -1,6 +1,6 @@
 # 1 1 step: MetalFX Temporal price on our frame (5.11.2026)
 
-Continues [ 1 study](README.md). MetalFX Temporal built-in behind the switch for measurement (`OPENGOTHIC_UPSCALE=temporal`, [register](../../../docs/features.md)), motion vectors - cameras only. Nothing changes by default.
+Continues [ 1 study](README.md). MetalFX Temporal built-in behind the switch for measurement (`JIVAT_UPSCALE=temporal`, [register](../../../docs/features.md)), motion vectors - cameras only. Nothing changes by default.
 
 ## Outcome
 
@@ -55,7 +55,7 @@ Interior, `-vsm 0`, drawable 3456×1918, `GPU mean` in MS.
 |---|---|---|
 | "Current" (75 %, TAA + Spatial) | 20,8; 22,2; 19,3 | 25,9 |
 | MetalFX 50 % | 21,2 | 24,6–25,7 (five-run) |
-| same 50 % without MetalFX (`OPENGOTHIC_GPU_SKIP=Upscale-temporal`) | 16,5 | 18,0 |
+| same 50 % without MetalFX (`JIVAT_GPU_SKIP=Upscale-temporal`) | 16,5 | 18,0 |
 
 - **Interval MetalFX** — before the beginning of the fragments of the next pass: median 5,8 ms in the net run, 6,4–6,7 ms in the rest. Subtracting ≈4,7 ms.
 - **What's out of frame:** TAA and its sharpness, 1,14 + 0,38 ms. Lighting is cheaper from 2,1 to 1,1–1,2 ms.

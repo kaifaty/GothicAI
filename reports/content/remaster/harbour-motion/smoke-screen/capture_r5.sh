@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # capture_r5.sh ROUND SET... — one gq job: check the own particles and layer of every r5-* set, then capture every set
-#   through harbour-motion-r5.bench (noon, then midnight) on base 15cdc40c; all sets with the same OPENGOTHIC_TEXTURES
+#   through harbour-motion-r5.bench (noon, then midnight) on base 15cdc40c; all sets with the same JIVAT_TEXTURES
 #   (the own particle texture); frames to captures/<ROUND>/<SET>.
 #   r5-* is harbour-motion-3 (hard links) with $LAYERS/r5-*/{harbour-motion.json,particles.d/}; others come from staging.
 #   ENGINE=gothic-ai/... — the game build (default: the shared remaster-engine; r5 ran on its 31.10 22:22 build);
@@ -11,16 +11,16 @@ LAYERS="${LAYERS:?dir of gen_r5.py sets}"; TEXTURES="${TEXTURES:?dir with OWN_HU
 TASK=gothic-ai/remaster-harbour-motion; HOST=ryzen; STAGING=~/.local/share/gothic-ai/content-staging
 ENGINE="${ENGINE:-gothic-ai/remaster-engine}"; INI="${INI:-}"
 # the layer checks keep the shared build's content-convert: the game build may have only Gothic2Notr
-BUILD=gothic-ai/remaster-engine/build/opengothic; BENCH="$ROOT/scripts/content/harbour-motion-r5.bench"
-BASE_ENV="OPENGOTHIC_BASE_CACHE=\$HOME/$TASK/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/$TASK"
+BUILD=gothic-ai/remaster-engine/build/jivat; BENCH="$ROOT/scripts/content/harbour-motion-r5.bench"
+BASE_ENV="JIVAT_BASE_CACHE=\$HOME/$TASK/base-cache JIVAT_BASE_STORE=/mnt/shared/$TASK"
 round="$1"; shift
 rsync -a "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
   "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$BENCH" "$HOST:$TASK/scripts/" || exit 1
 rsync -a --delete "$TEXTURES/" "$HOST:$TASK/textures/" || exit 1
-cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV OPENGOTHIC_BASE_FINGERPRINT=\$fp OPENGOTHIC_VIDEOS_FINGERPRINT="
+cmd="set -o pipefail; fp=\$(cat $TASK/base-fp.txt); export $BASE_ENV JIVAT_BASE_FINGERPRINT=\$fp JIVAT_VIDEOS_FINGERPRINT="
 cmd+=" QUALITY_PILOT_TIMEOUT=600 QUALITY_PILOT_TASK=$TASK QUALITY_PILOT_TEXTURES=\$HOME/$TASK/textures"
 cmd+=" QUALITY_PILOT_BUILD_TASK=$ENGINE QUALITY_PILOT_INI='$INI'; rc=0; mkdir -p $TASK/out/$round"
-cmd+="; b=\$OPENGOTHIC_BASE_CACHE/\$fp"
+cmd+="; b=\$JIVAT_BASE_CACHE/\$fp"
 for v in "$@"; do
   if [[ $v == r5-* ]]; then
     rsync -a --delete "$STAGING/harbour-motion-3/" "$HOST:$TASK/content/harbour-motion-3/" || exit 1

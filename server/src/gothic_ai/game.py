@@ -1,4 +1,4 @@
-"""Connection to the game: one OpenGothic client (ai_bridge) at a time."""
+"""Connection to the game: one Jivat client (ai_bridge) at a time."""
 
 from __future__ import annotations
 

@@ -20,16 +20,16 @@ The time is close to `a + b·scale²`, so the controller predicts the level inst
 
 ## What stood in the way
 
-`Renderer::resetViewport` waited for the GPU and rebuilt everything, including the shadow atlas with its static cache and the TAA history. Changing `OPENGOTHIC_RENDER_SCALE` at run time would have stalled the frame and restarted both.
+`Renderer::resetViewport` waited for the GPU and rebuilt everything, including the shadow atlas with its static cache and the TAA history. Changing `JIVAT_RENDER_SCALE` at run time would have stalled the frame and restarted both.
 
 ## What is built
 
-- [`dynamicscale.h`](../../../OpenGothic/common/graphics/dynamicscale.h) is the controller, without a device or a clock. Levels are 1/2, 7/12, 2/3, 3/4 and 5/6 of the frame, starting at 2/3, the share accepted by view on 2026-11-15.
+- [`dynamicscale.h`](../../../Jivat/common/graphics/dynamicscale.h) is the controller, without a device or a clock. Levels are 1/2, 7/12, 2/3, 3/4 and 5/6 of the frame, starting at 2/3, the share accepted by view on 2026-11-15.
   - **Down.** The median of 12 frames is over the target by 3 %, or of 5 frames by 25 %. It jumps straight to the level predicted to fit.
   - **Up.** One level at a time, after 2 s in which the next level is predicted to fit. If the scale drops within 8 s of going up, the next wait doubles, up to 32 s.
   - **No relief.** If the first settled window still exceeds the threshold and the improvement is negligible, restore the sharper level. Wait 15 s before retrying a decrease, doubling to 120 s. A sustained lighter view can still increase the scale and clear the delay.
   - A cut keeps the current level but discards the old view's samples and retry delays before testing for a new GPU timestamp. Ignore the first six samples after either a cut or a level change.
-- [`renderer_scale.cpp`](../../../OpenGothic/common/graphics/renderer_scale.cpp) allocates the targets of the internal size. A change of the scale alone replaces only them. Old targets go to the recycle bin of the frame slot, without `waitIdle`. The TAAU history, VSM atlas and cache, and UI depth are kept.
+- [`renderer_scale.cpp`](../../../Jivat/common/graphics/renderer_scale.cpp) allocates the targets of the internal size. A change of the scale alone replaces only them. Old targets go to the recycle bin of the frame slot, without `waitIdle`. The TAAU history, VSM atlas and cache, and UI depth are kept.
 - For one frame after a change TAAU has no previous input depth or colour box, so the disocclusion test is skipped for that frame. SSAO, clouds, reflections and tree Hi-Z history start over.
 - `Encoder<CommandBuffer>::measureGpuTime` and `Device::lastGpuTime` in Tempest add up to four timestamps per frame, also in ordinary builds. The result is read when the command buffer is recorded again, without waiting. The wait for the screen's image is taken out ([below](#first-run-on-an-rtx-3080)).
 
@@ -44,7 +44,7 @@ The time is close to `a + b·scale²`, so the controller predicts the level inst
 
 `gothic-taa-test` (`dynamicScaleMath`) simulates light, heavy and swinging loads, spikes, a scene that never fits and a time pinned to a 60 Hz screen. Removing the no-relief rule or the growing wait makes it fail.
 
-The standalone island ran on a software Vulkan driver (llvmpipe, 480×270, `OPENGOTHIC_MS=0`) with the validation layer. This checks the change itself, not the speed.
+The standalone island ran on a software Vulkan driver (llvmpipe, 480×270, `JIVAT_MS=0`) with the validation layer. This checks the change itself, not the speed.
 
 - The timer returned times and the scale changed both ways. There the time hardly depends on the pixels, so the no-relief rule restored 2/3 as intended.
 - In motion the scale was forced to alternate between 2/3 and 1/2 every 10 frames, in a temporary build. The difference from a run fixed at the same scale, as mean absolute error out of 255 over five changes:
@@ -85,7 +85,7 @@ Now only the command buffers from the first pass into the swapchain wait for its
 
 **Cause.** The driver asks for a memory of its own for most render targets, and Tempest's allocator kept only one freed page. A change made about 45 images with 26 new memory blocks, and two frames later gave the old ones back. On Windows both take milliseconds.
 
-**Fix.** While the dynamic scale is on, `Device::keepImageMemory` places render targets, storage images and transient heaps in shared 128 MB pages that stay when they become empty. The images are still made anew, only their memory is reused. A set of targets per level is not needed: in any order of changes the pages hold two sets of the largest level and at most a page more (`keptImagePages` in `gothic-taa-test`). `OPENGOTHIC_DYNAMIC_SCALE_KEEP_MEMORY=0` restores the old way.
+**Fix.** While the dynamic scale is on, `Device::keepImageMemory` places render targets, storage images and transient heaps in shared 128 MB pages that stay when they become empty. The images are still made anew, only their memory is reused. A set of targets per level is not needed: in any order of changes the pages hold two sets of the largest level and at most a page more (`keptImagePages` in `gothic-taa-test`). `JIVAT_DYNAMIC_SCALE_KEEP_MEMORY=0` restores the old way.
 
 RTX 3080, 2560×1440, `perf-market-walk`, TAAU, the scale forced through all five levels every 120 frames in a temporary build. Medians over 28 to 30 changes per run, in ms:
 
@@ -126,10 +126,10 @@ Software Vulkan, 480×270 in a real window. A shim held the second part of each 
 
 ## Next: RTX 3080
 
-1. **Speed.** `perf-trees`, `perf-market-walk` and `highpoly-nanite` in A/B/B/A order, fixed `OPENGOTHIC_RENDER_SCALE=0.6667 OPENGOTHIC_UPSCALE=taau` against `OPENGOTHIC_DYNAMIC_SCALE=1`. Compare GPU and frame P50/P95/P99 and the lines `render: dynamic scale A -> B` in the log.
+1. **Speed.** `perf-trees`, `perf-market-walk` and `highpoly-nanite` in A/B/B/A order, fixed `JIVAT_RENDER_SCALE=0.6667 JIVAT_UPSCALE=taau` against `JIVAT_DYNAMIC_SCALE=1`. Compare GPU and frame P50/P95/P99 and the lines `render: dynamic scale A -> B` in the log.
 2. **Stall.** Full frame time of the frames next to a change. Accept if none is longer than 1.5 times its neighbours. Failed on the first run; with the kept pages 1 or 2 changes of 30 exceed it. Repeat with the controller's own changes.
 3. **View.** A clip from the meadow into the forest and back. Look for a visible jump of sharpness, trails behind figures on the frame of the change, and clouds or reflections starting over.
-4. **Vsync.** The same market at 120 Hz with the corrected timer: about 5.8 ms reported at 2/3 with TAAU (5.5 ms with `OPENGOTHIC_ASYNC_COMPUTE=0`). With the 7.5 ms target the scale stays between 2/3 and 3/4 after a try at 5/6, which takes 8.0–8.1 ms (two runs with TAAU on 2026-12-22). With DLSS the GPU takes about 7.1 ms at a fixed 2/3, too close to the target for a steady scale: it moved between 1/2 and 3/4 in one run (3 changes, the last to 1/2) and between 1/2 and 2/3 in the other (5 changes, the last to 7/12), at 6.0–6.7 ms P50 by view. Then the same at 60 Hz.
+4. **Vsync.** The same market at 120 Hz with the corrected timer: about 5.8 ms reported at 2/3 with TAAU (5.5 ms with `JIVAT_ASYNC_COMPUTE=0`). With the 7.5 ms target the scale stays between 2/3 and 3/4 after a try at 5/6, which takes 8.0–8.1 ms (two runs with TAAU on 2026-12-22). With DLSS the GPU takes about 7.1 ms at a fixed 2/3, too close to the target for a steady scale: it moved between 1/2 and 3/4 in one run (3 changes, the last to 1/2) and between 1/2 and 2/3 in the other (5 changes, the last to 7/12), at 6.0–6.7 ms P50 by view. Then the same at 60 Hz.
 
 ## Recovery after an ineffective downshift (#2727)
 
@@ -141,7 +141,7 @@ use the light updated for this frame.
 
 ### Controller check
 
-Use `ScaleRun` in [the TAA contract](../../../OpenGothic/tests/taa_test.cpp)
+Use `ScaleRun` in [the TAA contract](../../../Jivat/tests/taa_test.cpp)
 with its two-frame delay, a 7.5 ms target and scale `s`. Compare the previous
 controller at `3837dd197d22788f0c53d1950be44f219d5e49dd` and the change
 above. These are simulated costs.

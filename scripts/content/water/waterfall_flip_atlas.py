@@ -59,7 +59,7 @@ def load_exr_rgba(path: Path) -> np.ndarray:
 
 
 def write_dxt5(path: Path, rgba_u8: np.ndarray) -> None:
-    """Write DXT5 DDS with box-filtered mip chain (matches fire_atlas.py / OpenGothic)."""
+    """Write DXT5 DDS with box-filtered mip chain (matches fire_atlas.py / Jivat)."""
     rgba = rgba_u8.astype(np.float32) / 255.0
     h, w = rgba.shape[:2]
     if (w & (w - 1)) or (h & (h - 1)):

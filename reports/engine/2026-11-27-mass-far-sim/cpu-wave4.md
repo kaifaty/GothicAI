@@ -47,13 +47,13 @@ After 9 waves (PR #2012–#2028) the largest remaining CPU zone is **`encode` (`
 
 ## 3. Composition of changes
 
-- `OpenGothic/lib/Tempest/Engine/graphics/texture2d.h`: `Texture2d::sharesImpl(const Texture2d&)`.
-- `OpenGothic/common/graphics/pfx/pfxbucket.{h,cpp}`, `pfxobjects.cpp`: `Draw::count`, elevation `Upload`-SSBO + `updateAsync`,  `PubDraw` (`alpha` + `texAniFPSInv`) and `shared()` pass through `sharesImpl()`.
-- `OpenGothic/common/graphics/lightgroup.cpp`: `sharesImpl()` for `pubCookie`.
-- `OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.{h,cpp}`: `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`, working delta cache `VK_KHR_push_descriptor` with matching `VkPipelineLayout`, cache `(curIbo, curIboCls)`.
-- `OpenGothic/lib/Tempest/Engine/gapi/vulkan/vsamplercache.{h,cpp}`:  32 compact lock-free slot `fastKeys`/`fastVals` (1 key cache line) + fast path `tex->isFilterable`.
-- `OpenGothic/lib/Tempest/Engine/gapi/vulkan/vpipeline.{h,cpp}`: lock-free inline- `fastDr[4]` cache in `VPipeline::instance()` with release in `cleanup()`.
-- `OpenGothic/common/world/worldobjects_walk.cpp`, `worldobjects.cpp`, `animationlod.cpp`:  `bodyCheckDirty` point in `pinAnimationLodTargets()`, `!animLodPinned.empty()` removal from `needBodyScan`,  `1e-6f` tolerance over `shadowDir`  `AnimationLod::View::sameView`.
+- `Jivat/lib/Tempest/Engine/graphics/texture2d.h`: `Texture2d::sharesImpl(const Texture2d&)`.
+- `Jivat/common/graphics/pfx/pfxbucket.{h,cpp}`, `pfxobjects.cpp`: `Draw::count`, elevation `Upload`-SSBO + `updateAsync`,  `PubDraw` (`alpha` + `texAniFPSInv`) and `shared()` pass through `sharesImpl()`.
+- `Jivat/common/graphics/lightgroup.cpp`: `sharesImpl()` for `pubCookie`.
+- `Jivat/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.{h,cpp}`: `VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT`, working delta cache `VK_KHR_push_descriptor` with matching `VkPipelineLayout`, cache `(curIbo, curIboCls)`.
+- `Jivat/lib/Tempest/Engine/gapi/vulkan/vsamplercache.{h,cpp}`:  32 compact lock-free slot `fastKeys`/`fastVals` (1 key cache line) + fast path `tex->isFilterable`.
+- `Jivat/lib/Tempest/Engine/gapi/vulkan/vpipeline.{h,cpp}`: lock-free inline- `fastDr[4]` cache in `VPipeline::instance()` with release in `cleanup()`.
+- `Jivat/common/world/worldobjects_walk.cpp`, `worldobjects.cpp`, `animationlod.cpp`:  `bodyCheckDirty` point in `pinAnimationLodTargets()`, `!animLodPinned.empty()` removal from `needBodyScan`,  `1e-6f` tolerance over `shadowDir`  `AnimationLod::View::sameView`.
 
 ---
 

@@ -8,7 +8,7 @@ Runs on `dev-ubuntu` (RTX 3090, `.venv-trellis2`, zero nvdiffrast):
         --out-dir ~/gothic-ai/mesh3d/tmp/itpl_19/baked \\
         --tex-size 1024
 
-For each `<name>_lod0.npz` in `--qem-dir` (already in OpenGothic Y-up coordinates), bakes
+For each `<name>_lod0.npz` in `--qem-dir` (already in Jivat Y-up coordinates), bakes
 closest-point albedo, tangent-space normal, Fibonacci-hemisphere dual-sided AO, and true
 per-vertex `roughness` from `<raw-dir>/<name>/raw.npz` (TRELLIS.2 / Direct3D-V3 Z-up) into:
   - `<name>_baked.npz`   (v, f, n, t, tsign, uv)
@@ -37,7 +37,7 @@ def extract_roughness(raw: dict[str, np.ndarray] | np.lib.npyio.NpzFile, n_verts
 
 
 def trellis_zup_to_yup(verts: np.ndarray) -> np.ndarray:
-    """Convert TRELLIS.2 Z-up vertices to OpenGothic right-handed Y-up `(x, z, -y)`."""
+    """Convert TRELLIS.2 Z-up vertices to Jivat right-handed Y-up `(x, z, -y)`."""
     v = np.empty_like(verts, dtype=np.float32)
     v[:, 0] = verts[:, 0]
     v[:, 1] = verts[:, 2]

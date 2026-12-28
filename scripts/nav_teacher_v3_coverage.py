@@ -161,7 +161,7 @@ def prepare(args):
 
 
 def query_truth(args):
-    worker = SimpleNamespace(output=args.output / "runner", runner=args.runner or args.task / "build/opengothic/gothic-body-runner",
+    worker = SimpleNamespace(output=args.output / "runner", runner=args.runner or args.task / "build/jivat/gothic-body-runner",
                              assets=args.assets or Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=args.save or args.task / "input/save.sav",
                              cache=args.cache or args.task / "cache", links=args.links or args.task / "input/accepted-links.txt",
                              roads=args.roads or args.task / "input/places.json", ini=None, npc="BAU_954_MALETH", seed=args.seed,

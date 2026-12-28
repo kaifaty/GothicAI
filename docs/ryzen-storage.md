@@ -4,7 +4,7 @@ Receiving results, accounting for downtime, cleaning rules and verified data tra
 
 ### Builds from older worktrees
 
-Use [ryzen-run](../scripts/ryzen-run) from the source checkout. It reads runner files from the local `origin/main` ref into a temporary directory, keeps the checkout identity and syncs the selected source including uncommitted changes. Refresh the ref before testing a historical branch. A checkout without the launcher can run it from Git.
+Use [ryzen-run](../scripts/ryzen-run) from the source checkout. It reads runner files from the local `origin/main` ref into a temporary directory, keeps the checkout identity and syncs the selected source including uncommitted changes. Refresh the ref before testing a historical branch. For any checkout from before the Jivat rename, run the launcher from Git as shown below. It selects the last controller on main that supports the old source layout. A leftover build directory does not determine the layout.
 
 ```sh
 git fetch origin main
@@ -72,7 +72,7 @@ For a new contract job, use both calls in the same shell inside `gq` after setti
 
 ```bash
 source "$source/scripts/ryzen-build.sh"
-ryzen_cmake -S "$source/OpenGothic" -B "$task/runtime" -G Ninja \
+ryzen_cmake -S "$source/Jivat" -B "$task/runtime" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo "${RYZEN_CMAKE_FLAGS[@]}"
 ryzen_cmake --build "$task/runtime" --target check-navmesh --parallel 3
 ```

@@ -13,7 +13,7 @@ HELPER = Path(__file__).resolve().parents[1] / "ryzen-build.sh"
 BUILD_FLAGS = [
     "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG",
     "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG",
-    "-DOPENGOTHIC_ENABLE_LTO=ON",
+    "-DJIVAT_ENABLE_LTO=ON",
 ]
 SOURCE = r'''
 set -euo pipefail
@@ -90,11 +90,11 @@ source "$1"
 cmake() {
     if [[ "$1" == -S ]]; then
         [[ "$4" == "$HOME/gothic-ai/.build-pool/slot-2/engine" ]] || return 1
-        mkdir -p "$4/opengothic"
-        echo "$5" > "$4/opengothic/game"
+        mkdir -p "$4/jivat"
+        echo "$5" > "$4/jivat/game"
     else
         [[ "$2" == "$HOME/gothic-ai/.build-pool/slot-2/engine" ]] || return 1
-        chmod +x "$2/opengothic/game"
+        chmod +x "$2/jivat/game"
     fi
 }
 ryzen_cmake -S "$HOME/engine" -B "$HOME/$2" "$3"
@@ -120,8 +120,8 @@ ryzen_cmake --build "$HOME/$2" --target game
         assert (slot / "object.o").exists()
         assert build("two", "-DA=2").returncode == 0
         assert not (slot / "object.o").exists()
-        assert (tmp_path / "one/opengothic/game").read_text() == "-DA=1\n"
-        assert (tmp_path / "two/opengothic/game").read_text() == "-DA=2\n"
+        assert (tmp_path / "one/jivat/game").read_text() == "-DA=1\n"
+        assert (tmp_path / "two/jivat/game").read_text() == "-DA=2\n"
         (slot / ".keep").touch()
         assert build("other", "-DA=3").returncode == 76
         assert (slot / ".keep").exists()
@@ -137,8 +137,9 @@ ryzen_cmake --build "$HOME/$2" --target game
 def test_historical_checkout_uses_controller_from_main(tmp_path):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    checkout = tmp_path / "OpenGothic"
+    checkout = tmp_path / "Jivat"
     checkout.mkdir()
+    (checkout / "CMakeLists.txt").touch()
     (checkout / "main.cpp").write_text("local edits")
     for name in ("ryzen-run", "ryzen-build.sh", "island.sh"):
         shutil.copyfile(HELPER.with_name(name), scripts / name)
@@ -150,7 +151,7 @@ def test_historical_checkout_uses_controller_from_main(tmp_path):
     (scripts / "ryzen_win.py").write_text(
         "import sys, pathlib\n"
         "root = pathlib.Path(sys.argv[2])\n"
-        "assert (root / 'OpenGothic/main.cpp').read_text() == 'local edits'\n"
+        "assert (root / 'Jivat/main.cpp').read_text() == 'local edits'\n"
         "assert pathlib.Path(__file__).parent != root / 'scripts'\n"
         "print('controller from main')\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "RYZEN_"))}

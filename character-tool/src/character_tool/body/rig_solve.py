@@ -1,4 +1,4 @@
-"""The render rig's solve in numpy: a copy of RenderRig::solve (OpenGothic/common/graphics/mesh/renderrig.cpp) for
+"""The render rig's solve in numpy: a copy of RenderRig::solve (Jivat/common/graphics/mesh/renderrig.cpp) for
 offline previews and measurements, plus the leg variants under study (reports/engine/2026-11-modern-skeleton,
 «Ноги»).
 

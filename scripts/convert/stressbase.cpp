@@ -330,12 +330,12 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
   std::cout << "stress base: " << out.string() << " (subdivide " << subdivide << ", meshes " << meshLevel << ", " << linked << " files linked, "
             << copied << " copied, " << std::fixed << std::setprecision(1) << seconds << " s)\n"
             << "run the game with:\n"
-            << "OPENGOTHIC_BASE=" << out.string() << "\n"
-            << "OPENGOTHIC_BASE_CACHE=" << out.string() << ".cache\n";
+            << "JIVAT_BASE=" << out.string() << "\n"
+            << "JIVAT_BASE_CACHE=" << out.string() << ".cache\n";
   // Fracture shards and convex parts are keyed by the mesh name only and live outside the base cache.
   if(meshLevel>0)
-    std::cout << "OPENGOTHIC_FRACTURE=\n"
-              << "OPENGOTHIC_CONVEX_PARTS=" << out.string() << ".convex-parts\n";
+    std::cout << "JIVAT_FRACTURE=\n"
+              << "JIVAT_CONVEX_PARTS=" << out.string() << ".convex-parts\n";
   return 0;
   }
 

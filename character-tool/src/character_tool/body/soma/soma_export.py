@@ -1,4 +1,4 @@
-"""Export SOMA-X Hero body + V9 outfit into OpenGothic MDM, 110-joint MDH, render-rigs.json, and 4K DDS PBR.
+"""Export SOMA-X Hero body + V9 outfit into Jivat MDM, 110-joint MDH, render-rigs.json, and 4K DDS PBR.
 
 Usage:
     uv run --with numpy --with pillow --with scipy python3 -m character_tool.body.soma.soma_export \
@@ -949,7 +949,7 @@ def export_hero(
     else:
         if not shared_skin:
             # 1. Skin maps: anatomically zoned 4K realistic skin (de-lit Tripo + exact head-rim color/roughness
-            #    match + concave pores/Langer normal + zoned ORM.b skin biology for OpenGothic skin_brdf.glsl)
+            #    match + concave pores/Langer normal + zoned ORM.b skin biology for Jivat skin_brdf.glsl)
             skin_alb_raw = np.asarray(Image.open(bake_dir / "skin_albedo.png").convert("RGB"), dtype=np.float32) / 255.0
             skin_nrm_raw = _process_normal_png(bake_dir / "skin_normal.png", flip_y=True, strength=1.0)
             skin_rgh_raw = np.asarray(Image.open(bake_dir / "skin_roughness.png").convert("L"), dtype=np.float32) / 255.0
@@ -1032,7 +1032,7 @@ def export_hero(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Export SOMA-X Hero body + V9 outfit for OpenGothic.")
+    ap = argparse.ArgumentParser(description="Export SOMA-X Hero body + V9 outfit for Jivat.")
     ap.add_argument("--run", type=Path, required=True)
     ap.add_argument("--mdh", type=Path, required=True)
     ap.add_argument("--orig-mdm", type=Path, required=True)

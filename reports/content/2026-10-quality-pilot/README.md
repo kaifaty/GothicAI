@@ -11,7 +11,7 @@
 - **B** — new [pilot-pattern](../../../docs/content-style.md#pilot-pattern), numbers and scale from [step-plan 1](../2026-10-pilot-measures/scale-plan.csv), narrow CPU docking of permitted axes, channel correction of middle color.
 - **C** — save B → Marigold IID Lighting v1-1  dev-ubuntu: A correction of the middle color. Both normal/ORM cards are obtained by the same CPU filter.
 
-Two sets are in `~/.local/share/gothic-ai/content-staging/pilot-b/` and `pilot-c/`. In each 58 record, only seven pilots have been replaced. **51  153 DDS on the set coincide with the city-3**; city-3, work content and OpenGothic source codes have not changed. The current engine of this worktree is assembled in its folder for shooting Ryzen; all four games have one binary and one script. The strict census here refers to seven target materials, does not close the previous problem of other ways to download city-3 from a separate source PR #307.
+Two sets are in `~/.local/share/gothic-ai/content-staging/pilot-b/` and `pilot-c/`. In each 58 record, only seven pilots have been replaced. **51  153 DDS on the set coincide with the city-3**; city-3, work content and Jivat source codes have not changed. The current engine of this worktree is assembled in its folder for shooting Ryzen; all four games have one binary and one script. The strict census here refers to seven target materials, does not close the previous problem of other ways to download city-3 from a separate source PR #307.
 
 ## Part size, direction and color B
 

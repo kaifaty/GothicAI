@@ -42,8 +42,8 @@ The glare was the lesser of the reasons: the option "no glare" in the direct sun
 
 ## Engine capabilities
 
--  GGX, reflection of 4 % in the forehead for all dielectrics;  1 glare weight to 0,5 and 0 roughness 0,8 ([`material_brdf.glsl`](../../../OpenGothic/shader/lighting/material_brdf.glsl)). Body of the original - without recording material: only diffuse.
-- The reflection of the sky in ambient light is a mixture of sharp sky and scattered with weight `r²` ([`ambient_light.frag`](../../../OpenGothic/shader/lighting/ambient_light.frag)): with 0,57 of a sharp sky, 68 % remains, with Filament with the same roughness, the reflection is almost completely blurred. Vertical face reflects the sky at the horizon, the brightest.
+-  GGX, reflection of 4 % in the forehead for all dielectrics;  1 glare weight to 0,5 and 0 roughness 0,8 ([`material_brdf.glsl`](../../../Jivat/shader/lighting/material_brdf.glsl)). Body of the original - without recording material: only diffuse.
+- The reflection of the sky in ambient light is a mixture of sharp sky and scattered with weight `r²` ([`ambient_light.frag`](../../../Jivat/shader/lighting/ambient_light.frag)): with 0,57 of a sharp sky, 68 % remains, with Filament with the same roughness, the reflection is almost completely blurred. Vertical face reflects the sky at the horizon, the brightest.
 - There is no separate skin sign in the G buffer: it is recorded in [step 7 of the engine plan](../2026-11-hero-head/engine-plan.md#7-shaders-of-skin-eyes-and-hair) along with scattering.
 
 Conclusion: in the current light of the engine, the physically true roughness of the skin (0,4–0,55) gives a more glare than that of real skin, and next to the matte body it is read with plastic. While the skin does not have its shader, its roughness is inside the strip, where the engine extinguishes the glare.
@@ -206,7 +206,7 @@ Trying the substitution: reassembled head with the same scale of hair color. Not
 ```
 W=~/.local/share/gothic-ai/mpfb/work/build/face2
 python scripts/content/npc/build_head.py ~/.local/share/gothic-ai/content-sources/npc/face2
-TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=$W/content scripts/bench.sh npc-head-look <папка>
+TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen JIVAT_CONTENT=$W/content scripts/bench.sh npc-head-look <папка>
 ```
 
 A comparison option is a copy of `$W/content`, which replaces one card in `materials/head/` (packaging — `texpack`).

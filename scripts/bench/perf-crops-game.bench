@@ -1,7 +1,7 @@
 # The rye of Onar's north field by time from the game's own camera behind the hero (docs/grass-plan.md, step 6):
 # tall dense grass, 160 cm stalks of the grass system, 480 a m². Four held views at noon, the hero standing in the
-# rye. Run with a crop set that has rye by stalks (worlds/NEWWORLD/grass.d) in PERF_ENV and OPENGOTHIC_GPU_PASSES=1;
-# a pair with OPENGOTHIC_GRASS_GPU_CULL=0. Each view also writes `grass stats` and a shot for the look.
+# rye. Run with a crop set that has rye by stalks (worlds/NEWWORLD/grass.d) in PERF_ENV and JIVAT_GPU_PASSES=1;
+# a pair with JIVAT_GRASS_GPU_CULL=0. Each view also writes `grass stats` and a shot for the look.
 # @timeout 600
 seed 73013
 cheat god

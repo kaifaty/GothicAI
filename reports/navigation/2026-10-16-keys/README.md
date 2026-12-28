@@ -6,13 +6,13 @@ Two limitations apply to physics when CV is turned on: passive drift on a zero-i
 
 ## Design
 
-[`NpcKeys::applyKeys`](../../../OpenGothic/common/game/npckeys.cpp) accepts `Npc`, `KeyState`, `dt`, does not access the register of the test bench and does not own the body. Digital input: axle sign forward/back, sideways, turn; step/run, jump, climb, yaw/pitch head.  strafe/turn positive to the right, head yaw to the left, pitch up. Head's limited yaw ±65°, pitch −35…30°.
+[`NpcKeys::applyKeys`](../../../Jivat/common/game/npckeys.cpp) accepts `Npc`, `KeyState`, `dt`, does not access the register of the test bench and does not own the body. Digital input: axle sign forward/back, sideways, turn; step/run, jump, climb, yaw/pitch head.  strafe/turn positive to the right, head yaw to the left, pitch up. Head's limited yaw ±65°, pitch −35…30°.
 
 Order coincides with hero: existing `MoveAlgo::tick`, then movement/animation choice. Used `Move`, `MoveBack`, `MoveL/R`, rotation, `Jump`, `tryJump`, `startClimb`, `setWalkMode`. At the time of the step, the limitation of the native target `go2` is suspended, then the target is restored. Existing NPC reactions to collision remain in place `MoveAlgo`. `PlayerControl` unchanged.
 
 The test bench holds input to the next command or TTL in game milliseconds. The early hook immediately after `archAi.tick` replaces the residue of the native tick with only the switched on NPC. By TTL, fields are zeroed and layers of walking / running are removed; air layers and fall are completed normally. `off` restores walk mode and native AI without clearing its queue and target.  NPC Destructor Deletes Registry Record. Future `BodyController` could trigger `applyKeys` directly.
 
-Relative gaze passes through `Gaze` and the real head bone. The eye didn't change. The commands and measurements are in separate [`NpcKeysBench`](../../../OpenGothic/common/game/npckeysbench.cpp); inserts in `npc.cpp`/`testbench.cpp` are minimal. Bridge protocol, server, body/arbitrator files, PlayerControl and physics didn't change. Live people checked; down/ragdoll and the spells weren't tested here. When the interception is enabled, such states pass the remainder of the native tick to `off`.
+Relative gaze passes through `Gaze` and the real head bone. The eye didn't change. The commands and measurements are in separate [`NpcKeysBench`](../../../Jivat/common/game/npckeysbench.cpp); inserts in `npc.cpp`/`testbench.cpp` are minimal. Bridge protocol, server, body/arbitrator files, PlayerControl and physics didn't change. Live people checked; down/ragdoll and the spells weren't tested here. When the interception is enabled, such states pass the remainder of the native tick to `off`.
 
 ## Conditions and data
 
@@ -147,7 +147,7 @@ Commands: [`scripts/bench/README.md`](../../../scripts/bench/README.md#npc-movem
 
 ```bash
 python3 reports/navigation/2026-10-16-keys/run.py \
-  --runner "$HOME/gothic-ai/nav-keys/build/opengothic/gothic-body-runner" \
+  --runner "$HOME/gothic-ai/nav-keys/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/game" \
   --save "$HOME/gothic-ai/nav-keys/save_slot_1.sav" \
   --output "$HOME/gothic-ai/nav-keys/runs/repeat" \

@@ -1660,8 +1660,8 @@ int main(int argc, char** argv) {
       BaseStore::Selection base;
       if(args[0]!="resolve-videos") {
         BaseImport::Files archives;
-        const auto* explicitBase=std::getenv("OPENGOTHIC_BASE");
-        const auto* fingerprint=std::getenv("OPENGOTHIC_BASE_FINGERPRINT");
+        const auto* explicitBase=std::getenv("JIVAT_BASE");
+        const auto* fingerprint=std::getenv("JIVAT_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
           for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
@@ -1675,7 +1675,7 @@ int main(int argc, char** argv) {
           const auto baseKey=BaseImport::readIdentity(selected).fingerprint;
           WorldCook::prepareWorlds(selected,baseKey);
 #if CONTENT_CONVERT_PACKED_MESH
-          if(!std::getenv("OPENGOTHIC_PACKED_MESHES")) {
+          if(!std::getenv("JIVAT_PACKED_MESHES")) {
             try {
               BaseStore::preparePackedMeshes(baseKey,
                 [](const auto& file) { PackedMesh::openCache(file); },
@@ -1688,10 +1688,10 @@ int main(int argc, char** argv) {
 #endif
           }
         }
-      const auto* videoFingerprint=std::getenv("OPENGOTHIC_VIDEOS_FINGERPRINT");
+      const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;
       if(videosDisabled)
-        std::cerr << "video base: disabled by OPENGOTHIC_VIDEOS_FINGERPRINT\n";
+        std::cerr << "video base: disabled by JIVAT_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
           auto videos=BaseStore::ensureVideos(installation,progress);

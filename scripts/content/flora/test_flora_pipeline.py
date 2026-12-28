@@ -220,7 +220,7 @@ def test_vob_export_glb_roundtrip_critic_and_safe_install(tmp_path: Path) -> Non
     assert "EXISTING_BARREL" in merged_m and "NW_NATURE_FERN_01" in merged_m
     merged_mat = json.loads((content_root / "materials/materials.json").read_text())
     assert "EXISTING.TGA" in merged_mat and "OWN_FLORA_TEST_FERN.TGA" in merged_mat
-    # OpenGothic resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a bool
+    # Jivat resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a bool
     assert merged_mat["OWN_FLORA_TEST_FERN.TGA"]["two_sided"] == "flip"
 
 

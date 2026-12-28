@@ -2,7 +2,7 @@
 
 20 october 2026. The numerical targets of all **71** originals are prepared  **58** tested selected city-3 albedo, **3/3** run Marigold IID run on dev-ubuntu. New Part Size Plan gives **5,41%** maximum of 53 calculation error of known 60 axes of materials allowed to be replaced; limit — ±15%. After IID and color correction, the detector removes the risk of the STAIRS_03;  STAIRS_01 and WALL_03 are at risk.
 
-The original pixels in this step were not saved, nor were they transmitted to Python or the model. Generations image_gen — **0**. Registry, staging city-3, Work Content and OpenGothic remain unchanged.  git: Numbers, code and reduced comparisons of **ours** images. This is the preparation of the next pilot; current DDS and scale unpacked.
+The original pixels in this step were not saved, nor were they transmitted to Python or the model. Generations image_gen — **0**. Registry, staging city-3, Work Content and Jivat remain unchanged.  git: Numbers, code and reduced comparisons of **ours** images. This is the preparation of the next pilot; current DDS and scale unpacked.
 
 ## Numerical results and reproduction
 

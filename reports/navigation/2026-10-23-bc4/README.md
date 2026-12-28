@@ -72,7 +72,7 @@ The greatest recurring loss is `detour-62f4bde2858b5a1c`, PASS, cliff/jam: hd 3/
 
 ## 2. Memory of the hike
 
-Measurement complete for all 121 detour-val, seed 18102027. Weights of each model are unchanged, sample performance, 1, β=0. The regime replaced the existing one `OPENGOTHIC_NAV_JOURNEY_MEMORY=0|1`. The familiar map is turned off in both modes, knowledge of local roads (`roads on`) is preserved: the comparison does not mix memory change with on familiar. HD memory3 from the historical validation on the same seed; the remaining cases are now being carried out.
+Measurement complete for all 121 detour-val, seed 18102027. Weights of each model are unchanged, sample performance, 1, β=0. The regime replaced the existing one `JIVAT_NAV_JOURNEY_MEMORY=0|1`. The familiar map is turned off in both modes, knowledge of local roads (`roads on`) is preserved: the comparison does not mix memory change with on familiar. HD memory3 from the historical validation on the same seed; the remaining cases are now being carried out.
 
 | Model, map off | Memory 3 | Memory 4 | Difference 4 − 3 |  3 memory only / memory only 4 |
 |---|---:|---:|---:|---:|

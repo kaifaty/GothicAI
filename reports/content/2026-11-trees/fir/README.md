@@ -441,7 +441,7 @@ $B -b --factory-startup --python-exit-code 1 -P $D/fir_views.py -- --glb $WORK/f
   --boughs $WORK/tex/boughs.png --boughs-normal $WORK/tex/boughs-normal.png \
   --bark $WORK/tex/bark.png --bark-normal $WORK/tex/bark-normal.png
 $U scripts/content/fir_set.py probe fir-probe-4 --textures $WORK/tex
-OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/remaster/trees-fir/fir-probe-4 TEMPEST_WINDOW_SIZE=2560x1440 \
+JIVAT_CONTENT=$HOME/.local/share/gothic-ai/remaster/trees-fir/fir-probe-4 TEMPEST_WINDOW_SIZE=2560x1440 \
   BENCH_HOST=ryzen scripts/bench.sh fir-probe /absolute/out
 ```
 

@@ -2905,8 +2905,8 @@ def test_pool_bench_selects_linux_and_reclaims_dead_client(tmp_path, monkeypatch
     import gq_pool as pool
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "OPENGOTHIC_FPS_LOG",
-                "OPENGOTHIC_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW", "TEMPEST_OFFSCREEN_FPS"):
+    for key in ("BENCH_HEADLESS", "KEEP", "RYZEN_BENCH_CLASS", "JIVAT_FPS_LOG",
+                "JIVAT_BENCH_VISIBLE", "RYZEN_BENCH_WINDOW", "TEMPEST_OFFSCREEN_FPS"):
         monkeypatch.delenv(key, raising=False)
     root = tmp_path / ".local/share/gothic-ai/dispatch"
     root.mkdir(parents=True)

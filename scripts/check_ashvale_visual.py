@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".bench-out/ashvale-visual")
     parser.add_argument("--stage", type=Path, default=ROOT / ".bench-out/ashvale_demo")
-    parser.add_argument("--binary", type=Path, default=ROOT / "OpenGothic/build/opengothic/Gothic2Notr")
+    parser.add_argument("--binary", type=Path, default=ROOT / "Jivat/build/jivat/Gothic2Notr")
     parser.add_argument("--window", default="1280x720")
     parser.add_argument("--skip-stage", action="store_true")
     args = parser.parse_args(argv)
@@ -87,9 +87,9 @@ def main(argv: list[str] | None = None) -> int:
 
     env = os.environ.copy()
     env["TEMPEST_WINDOW_SIZE"] = args.window
-    env["OPENGOTHIC_ENGINE_CORE"] = str(engine_core)
-    env["OPENGOTHIC_BENCH"] = str(bench_file)
-    env["OPENGOTHIC_BENCH_OUT"] = str(out_dir)
+    env["JIVAT_ENGINE_CORE"] = str(engine_core)
+    env["JIVAT_BENCH"] = str(bench_file)
+    env["JIVAT_BENCH_OUT"] = str(out_dir)
 
     game_log_path = out_dir / "game.log"
     cmd = [str(binary), "-window", "--game", str(stage_dir), "-nomenu", "-nointro"]

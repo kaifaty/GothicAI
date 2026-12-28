@@ -72,7 +72,7 @@ Balancing the whole fight (the blade, stamina, parries) is planned as one pass o
 Not playable yet: it runs from source on macOS and needs your own copy of Gothic II: Night of the Raven.
 How it works now is in [`docs/physics.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/physics.md)
 (stage 7), the multiplier in
-[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/damagecalculator.cpp),
-the push in [`meleeimpact.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/meleeimpact.cpp).
+[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/damagecalculator.cpp),
+the push in [`meleeimpact.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/meleeimpact.cpp).
 The short was filmed on the [test bench](https://github.com/kaifaty/GothicAI/tree/main/scripts/bench) and
 drawn with [`shorts/explain`](https://github.com/kaifaty/GothicAI/tree/0061fde837235378936b735d9669f20bfeef56f8/shorts/explain).

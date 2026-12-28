@@ -1,8 +1,8 @@
 # Big fields of the live game, not the pilot meadow (reports/engine/2026-11-18-grass-volume, «Большие поля»): five
 # places where the ground of the grass fills the view to 100 m, picked by a census of the top surface by waypoint,
 # the game's camera behind the hero. A count, not a time: run once per content set on Ryzen at 2560x1440 with
-# OPENGOTHIC_GRASS_WASTE=1,
-#   OPENGOTHIC_GRASS_WASTE=1 TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh grass-fields <out>
+# JIVAT_GRASS_WASTE=1,
+#   JIVAT_GRASS_WASTE=1 TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh grass-fields <out>
 # Each view: `grass stats` (waste.bands), a shot as it is, the ground painted by the bands between the blades
 # (`grass parts 512`) and the whole ground without the blades (640); count the paint with
 # `python3 scripts/grass_look.py farbands`. A shot takes the frame after the commands of its tick: a wait after each.

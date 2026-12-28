@@ -1,5 +1,5 @@
 # Same real geometry and held keys in independent OFF / ON processes.
-# CHARACTER_VIRTUAL controls the initial flag; OPENGOTHIC_BENCH_TAKE selects it here too.
+# CHARACTER_VIRTUAL controls the initial flag; JIVAT_BENCH_TAKE selects it here too.
 seed 73013
 cheat god
 set time 12 0

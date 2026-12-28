@@ -271,7 +271,7 @@ def test_population_cli_allows_parallel_recording(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("version", [3, 5])
 def test_pace_input_weights_refuse_drive_without_forced_pace(tmp_path, monkeypatch, version):
-    monkeypatch.setenv("OPENGOTHIC_NAV_FORCE_PACE", "")
+    monkeypatch.setenv("JIVAT_NAV_FORCE_PACE", "")
     weights = tmp_path / "policy.navbc"
     weights.write_bytes(json.dumps({"format": "gothic-nav-bc", "version": version}).encode() + b"\n")
     args = SimpleNamespace(weights=weights, force_pace=None, action_mode="sample")
@@ -283,7 +283,7 @@ def test_pace_input_weights_refuse_drive_without_forced_pace(tmp_path, monkeypat
         assert args.force_pace is None
     args.force_pace = "walk"
     rl.configure_forced_pace(args)
-    assert rl.os.environ["OPENGOTHIC_NAV_FORCE_PACE"] == "walk"
+    assert rl.os.environ["JIVAT_NAV_FORCE_PACE"] == "walk"
 
 
 @pytest.mark.parametrize("parallel,pace", [(None, None), (1, "walk"), (2, "run"), (4, None),
@@ -583,7 +583,7 @@ def test_shared_runner_forks_with_serial_physics_and_loads_navmesh_on_each_reset
         return SimpleNamespace()
 
     monkeypatch.setattr(shared.subprocess, "Popen", popen)
-    monkeypatch.setenv("OPENGOTHIC_PHYSICS_THREADS", "8")
+    monkeypatch.setenv("JIVAT_PHYSICS_THREADS", "8")
     initial = tmp_path / "prepare.bench"
     mesh = f"navmesh build {tmp_path / 'cache'} {tmp_path / 'links.txt'}"
     initial.write_text(mesh + "\nlabel done\n")
@@ -593,7 +593,7 @@ def test_shared_runner_forks_with_serial_physics_and_loads_navmesh_on_each_reset
     try:
         assert {"--stdio", "--fork-reset", "--serial-workers"} <= set(launch["command"])
         assert "--fork-prefix" not in launch["command"]
-        assert launch["env"]["OPENGOTHIC_PHYSICS_THREADS"] == "0"
+        assert launch["env"]["JIVAT_PHYSICS_THREADS"] == "0"
         assert launch["start_new_session"] is True
         requests = []
         monkeypatch.setattr(runner, "request", lambda command, timeout: requests.append(command) or {"done": True})
@@ -1119,7 +1119,7 @@ def test_detour_drive_cli_requires_no_pairs_and_rejects_other_commands(tmp_path,
 @pytest.mark.parametrize("pace", [None, "walk", "run"])
 def test_detour_drive_is_sampled_record_off_and_keeps_policy_outputs_separate(tmp_path, monkeypatch,
                                                                            validation_disk_space, pace):
-    monkeypatch.setenv("OPENGOTHIC_NAV_FORCE_PACE", "walk" if pace == "walk" else "")
+    monkeypatch.setenv("JIVAT_NAV_FORCE_PACE", "walk" if pace == "walk" else "")
     path, value = frozen_detour(tmp_path)
     calls = []
     monkeypatch.setattr(rl, "checked_paths", lambda *args, **kwargs: None)
@@ -1127,7 +1127,7 @@ def test_detour_drive_is_sampled_record_off_and_keeps_policy_outputs_separate(tm
     monkeypatch.setattr(rl, "module", lambda name: pytest.fail("Detour evaluation must not read NAVDEMO or retain a tail"))
     def scenario(args, runner, name, commands, directory):
         assert "navdemos record off" in commands
-        assert (rl.os.environ.get("OPENGOTHIC_NAV_FORCE_PACE") or None) == pace
+        assert (rl.os.environ.get("JIVAT_NAV_FORCE_PACE") or None) == pace
         seed = int(directory.name.removeprefix("seed-"))
         calls.append((args.weights.stem, args.seed, seed))
         metadata = validation_runner_metadata(value, seed)
@@ -1193,7 +1193,7 @@ def test_eval_screen_reader_rejects_test_or_changed_selection(tmp_path, corrupti
 
 def test_eval_screen_cli_drives_mixed_families_lean_without_selection_overrides(tmp_path, monkeypatch,
                                                                             validation_disk_space):
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "a" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "a" * 64)
     _, groups = validation_manifest(tmp_path)
     _, detour = frozen_detour(tmp_path)
     safety = dict(id="water-case", family="safety", goal_kind="point", split="validation",
@@ -1420,7 +1420,7 @@ def test_lean_metrics_match_recorded_physical_outcomes_without_navdemo(tmp_path,
 
 
 def test_lean_summary_pools_families_seeds_and_physical_evidence_without_samples(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "b" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "b" * 64)
     episodes = []
     for seed in (7, 19, 43):
         for family in ("point", "object", "follow_below_gate", "jump", "safety"):
@@ -1472,9 +1472,9 @@ def test_lean_manifest_drive_keeps_three_action_seeds_and_never_retains_navdemo(
     args.weights.write_text(json.dumps(dict(preprocessing=dict(navdemo_version=3 if memory_version == 4 else 2,
         navigation_memory_version=memory_version))) + "\n")
     if journey_override is None:
-        monkeypatch.delenv("OPENGOTHIC_NAV_JOURNEY_MEMORY", raising=False)
+        monkeypatch.delenv("JIVAT_NAV_JOURNEY_MEMORY", raising=False)
     else:
-        monkeypatch.setenv("OPENGOTHIC_NAV_JOURNEY_MEMORY", journey_override)
+        monkeypatch.setenv("JIVAT_NAV_JOURNEY_MEMORY", journey_override)
     effective_memory_version = memory_version if journey_override is None else 4 if journey_override == "1" else 3
     effective_demo_version = 3 if memory_version == 4 or effective_memory_version == 4 else 2
     if effective_memory_version == 4:
@@ -1698,7 +1698,7 @@ def test_validation_summary_removes_shared_setup_refusals_from_both_policies(tmp
 
 
 def test_validation_resume_recovers_completed_episode_without_collector_metadata(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "b" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "b" * 64)
     manifest, groups = validation_manifest(tmp_path)
     args = validation_drive_args(tmp_path, manifest, family="point", resume=True)
     args.action_seeds = "7"
@@ -1897,7 +1897,7 @@ def test_dagger_round_compare_serializes_known_and_unknown_base_without_environm
     round_one = rl.module("nav_dagger4_round")
     monkeypatch.setattr(round_one, "ARCHIVE", tmp_path / "r1")
     monkeypatch.setattr(round_one, "BASELINE", tmp_path / "baseline")
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "b" * 64)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "b" * 64)
     normal_episodes = [dict(family="point", id=f"p{index}", action_seed=7,
         teacher_control_decisions=0, recording="text_only") for index in range(1491)]
     detour_episodes = [dict(family="detour", id=f"d{index}", action_seed=7,
@@ -1942,12 +1942,12 @@ def test_dagger_round_base_pin_survives_changed_or_missing_global_settings(tmp_p
     pin.symlink_to(stored_base, target_is_directory=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setenv("GOTHIC_DIR", "/changed/missing/settings")
-    monkeypatch.setenv("OPENGOTHIC_BASE", "/changed/missing/base")
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", "changed")
-    expected = dict(GOTHIC_DIR=str(settings), OPENGOTHIC_BASE=str(pin),
-        OPENGOTHIC_BASE_FINGERPRINT=round_one.ROUND_BASE_FINGERPRINT,
-        OPENGOTHIC_VIDEOS_FINGERPRINT=round_one.ROUND_VIDEOS_FINGERPRINT,
-        OPENGOTHIC_BASE_CACHE=str(task / "base-cache"), OPENGOTHIC_BASE_STORE=str(task / "base-store"))
+    monkeypatch.setenv("JIVAT_BASE", "/changed/missing/base")
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", "changed")
+    expected = dict(GOTHIC_DIR=str(settings), JIVAT_BASE=str(pin),
+        JIVAT_BASE_FINGERPRINT=round_one.ROUND_BASE_FINGERPRINT,
+        JIVAT_VIDEOS_FINGERPRINT=round_one.ROUND_VIDEOS_FINGERPRINT,
+        JIVAT_BASE_CACHE=str(task / "base-cache"), JIVAT_BASE_STORE=str(task / "base-store"))
     assert round_one.round_environment(task) == expected
     global_base.unlink()
     assert rl.module("nav_dagger4_round").round_environment(task) == expected
@@ -1961,8 +1961,8 @@ def test_eval_screen_reuses_only_matching_finished_runner(tmp_path, monkeypatch)
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     screen = rl.module("nav_eval_screen")
     source, runs = tmp_path / "source", tmp_path / "runs"
-    (source / "OpenGothic").mkdir(parents=True)
-    native = source / "OpenGothic/runner.cpp"
+    (source / "Jivat").mkdir(parents=True)
+    native = source / "Jivat/runner.cpp"
     native.write_text("native source")
     (source / "scripts").mkdir()
     launcher = source / "scripts/nav-eval-screen-remote.sh"

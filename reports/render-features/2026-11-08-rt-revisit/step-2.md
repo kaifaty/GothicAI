@@ -49,7 +49,7 @@ What the standard does not see and where the comparison (can lie 2b-1, [`step-2b
 - **Noise.** The benchmark saves around 360 frames. To compare with it can only be frames accumulated in linear light to the tonmapper. Noise frame in the display scale is overstated (convex sock ACES), in linear understated (pruning emissions), and TAA also darkens it.
 
 Scripts:
-- `scripts/bench/gi-clips.bench` — 18 from the perspectives and two clips: a house in the harbor at night, a hut of a poor quarter day and night, Onara stable, Lobart's house, night harbor, forest, a gangster cave day and night, market. The new `OPENGOTHIC_RT` switches are used and `OPENGOTHIC_GI`.
+- `scripts/bench/gi-clips.bench` — 18 from the perspectives and two clips: a house in the harbor at night, a hut of a poor quarter day and night, Onara stable, Lobart's house, night harbor, forest, a gangster cave day and night, market. The new `JIVAT_RT` switches are used and `JIVAT_GI`.
 - `scripts/bench/gi-reference.bench` — same frames under the track tracer.
 
 Forest, Night Harbor, `interior-night-1` and `farmhouse-day-1` are unsuccessful: camera in foliage or wall, harbour lamps in the frame are not. We'll re-take them 2a, they're not in the table.
@@ -220,7 +220,7 @@ Separately, until `-rt 1` is silent: loading the landscape with rays - BLAS per 
   - `gi_compare.py` — at least 75 % of cells within ±15 % of the reference, median 0,9–1,1;
   - in a hut in the sun outside, no cell is brighter than the standard by 15 % (leakages).
 - **Time:** after the fire is lit or the door is opened, the rebound reaches 90 % per 0,5 with or faster.
-- **Cost:** all GI is no greater than 1,5 ms GPU in 1440p on 3080 five-in booths (`scripts/perf.sh` with `OPENGOTHIC_GPU_PASSES=1`), CPU - no more than +0,1 ms.
+- **Cost:** all GI is no greater than 1,5 ms GPU in 1440p on 3080 five-in booths (`scripts/perf.sh` with `JIVAT_GPU_PASSES=1`), CPU - no more than +0,1 ms.
 
 ## 2a: done
 

@@ -1,4 +1,4 @@
-"""Re-bake the lower jets with measured inflow and recorded OpenGothic poses."""
+"""Re-bake the lower jets with measured inflow and recorded Jivat poses."""
 import argparse
 import json
 import math
