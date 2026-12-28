@@ -110,7 +110,7 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access] [--price-trial direct|shelf|both] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -126,7 +126,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  std::optional<std::string> shock, dutyTrial;
+  std::optional<std::string> shock, dutyTrial, priceTrial;
   bool summaryOnly = false, flows = false, access = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -148,6 +148,8 @@ int main(int argc, char** argv) {
       access = true;
     else if(std::strcmp(argv[i],"--flows")==0)
       flows = true;
+    else if(std::strcmp(argv[i],"--price-trial")==0 && hasValue && !priceTrial)
+      priceTrial = argv[++i];
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
       dutyTrial = argv[++i];
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
@@ -206,6 +208,9 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--flows requires --summary-only");
     if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
       throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
+    if(priceTrial && (w.config.social.foodLifetime || !access || shock || dutyTrial ||
+                      (*priceTrial!="direct" && *priceTrial!="shelf" && *priceTrial!="both")))
+      throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
     if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
                      (*dutyTrial!="meal" && *dutyTrial!="handoff")))
       throw std::runtime_error("--duty-trial needs meal or handoff, strict teacher flows and no opening shock");
@@ -242,6 +247,13 @@ int main(int argc, char** argv) {
     config.decisions = decide;
     auto sim = Society::makeSim(w,config);
     sim.traceMarket = access;
+    if(priceTrial && *priceTrial!="shelf")
+      sim.directPrices.resize(w.npcs.size());
+    if(priceTrial && *priceTrial!="direct") {
+      sim.shelfPrices.resize(w.npcs.size());
+      for(const auto& [shop,count]:sim.s.social.merchantFood)
+        sim.shelfPrices.at(shop).received.assign(size_t(count),sim.s.now);
+      }
     // Apply the intervention before both the balance checks and the flow report take their baseline.
     if(shock=="empty-treasury")
       sim.s.social.treasuryGold = 0;

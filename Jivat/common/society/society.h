@@ -1069,6 +1069,14 @@ struct MarketObservation {
   int64_t quota=0;
   uint32_t partner=NoNpc;
   Time storeTripSec=-1;
+  int32_t maxStock=0;
+  };
+
+struct PeerSettlement {
+  Time elapsed;
+  uint32_t buyer, seller;
+  int32_t amount;
+  const char* reason;
   };
 
 struct JobObservation {
@@ -1079,11 +1087,26 @@ struct JobObservation {
   int32_t wage, gold;
   };
 
+// Stand-only seller observations. Time is measured since receipt in this store,
+// independent of physical expiry or the age of an input bought elsewhere.
+struct PriceHistory {
+  std::vector<Time> received;
+  int today=0, yesterday=0;
+  bool refused=false;
+
+  bool surplus(Time now) const {
+    return !received.empty() && now-received.front()>=DaySeconds/2 &&
+           (refused || int(received.size())>yesterday);
+    }
+  };
+
 struct Sim {
+  std::vector<PriceHistory> directPrices, shelfPrices;
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   bool traceMarket=false;
   std::vector<MarketObservation> marketObservations;
   std::vector<JobObservation> jobObservations;
+  std::vector<PeerSettlement> peerSettlements;
   const World*    world  = nullptr;
   SharedCaches*   shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
   SimConfig       config;

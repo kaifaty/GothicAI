@@ -1028,6 +1028,11 @@ void reviewSupply(Sim& sim, uint32_t shop, Time deadline) {
   }
 
 void runDailyMaintenance(Sim& sim) {
+  for(auto* prices:{&sim.directPrices,&sim.shelfPrices})
+    for(auto& history:*prices) {
+      history.yesterday = history.today;
+      history.today = 0;
+      }
   auto& ss = sim.s.social;
   std::erase_if(ss.fieldProgress,[&](const auto& entry) { return entry.second.day<sim.s.now/DaySeconds; });
   const auto& cfg = sim.world->config.social;
@@ -1064,6 +1069,7 @@ void runDailyMaintenance(Sim& sim) {
           }
         if(reserved)
           lapseJob(sim,i,"spoiled");
+        takeFood(sim,Store::Cargo,i);
         --ss.foodCargo[i];
         --ss.goodsStock[i];
         recordFlow(sim,i,&SocialFlows::cargoSpoiled);
@@ -1078,6 +1084,7 @@ void runDailyMaintenance(Sim& sim) {
       if(cfg.supplyOrders)
         reviewSupply(sim,i,sim.s.now+DaySeconds);
       if(cfg.strictEconomy && !cfg.foodLifetime && stock>cfg.merchantTargetFood/2) {
+        takeFood(sim,Store::Shelf,i);
         --stock;
         recordFlow(sim,i,&SocialFlows::shopSpoiled);
         }
@@ -1398,6 +1405,8 @@ bool localPartners(const Sim& sim, uint32_t buyer, uint32_t seller) {
 int32_t peerPrice(const SocialConfig& cfg, uint8_t terms) {
   if(terms==PeerBarter)
     return 0;
+  if(terms==PeerDiscount)
+    return std::max(1,cfg.baseFoodPrice/2);
   const int32_t bid = std::max(1,3*cfg.baseFoodPrice/4);
   return terms==PeerBid ? bid : (bid+cfg.baseFoodPrice+1)/2;
   }
@@ -1525,7 +1534,8 @@ uint8_t peerQuote(const Sim& sim, uint32_t buyer, uint32_t seller) {
   if(!cfg.strictEconomy || !cfg.directTrade || !localPartners(sim,buyer,seller) ||
      ss.foodStock[buyer]>14 || !ss.foodCargo[seller] || ss.privateJobs.count(seller) || ss.merchantFood.count(seller))
     return 0;
-  const auto terms = ss.foodCargo[seller]>1 ? PeerBid : PeerCounter;
+  const auto terms = !sim.directPrices.empty() && sim.directPrices.at(seller).surplus(sim.s.now) ?
+                     PeerDiscount : ss.foodCargo[seller]>1 ? PeerBid : PeerCounter;
   if(ss.gold[buyer]>=peerPrice(cfg,terms))
     return terms;
   if(ss.goodsStock[buyer]>ss.foodCargo[buyer] && ss.goodsStock[seller]-ss.foodCargo[seller]<2)
@@ -1587,6 +1597,12 @@ bool settleLocalPurchase(Sim& sim, uint32_t buyer, uint32_t seller, uint8_t term
     recordFlow(sim,seller,&SocialFlows::peerRevenue,price);
     recordFlow(sim,buyer,&SocialFlows::peerBought);
     recordFlow(sim,seller,&SocialFlows::peerSold);
+    if(!sim.directPrices.empty())
+      ++sim.directPrices.at(seller).today;
+    if(sim.traceMarket)
+      sim.peerSettlements.push_back({sim.s.now-sim.world->startTime(),buyer,seller,price,
+                                    terms==PeerBid ? "bid" : terms==PeerCounter ? "counter" :
+                                    terms==PeerBarter ? "barter" : "discount"});
     }
   ss.gold[buyer] -= price;
   ss.foodStock[buyer] += 2;
@@ -1620,6 +1636,9 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
   const auto rejectTrade = [&](int64_t SocialFlows::*reason) {
     if(o.socialAction==SocialAction::TradeSellGoods)
       markOffer(sim,npc,o.payloadSlot,reason==&SocialFlows::failCapacity ? 2 : reason==&SocialFlows::failCash ? 4 : 0);
+    if(!sim.directPrices.empty() && ordinarySale(o.socialAction,o.payloadSlot) &&
+       !(o.payloadSlot&ToolLot) && (reason==&SocialFlows::failCapacity || reason==&SocialFlows::failCash))
+      sim.directPrices.at(npc).refused = true;
     if(sim.traceMarket && (ordinarySale(o.socialAction,o.payloadSlot) || o.socialAction==SocialAction::TradeBuyMeal)) {
       const auto* why = reason==&SocialFlows::failCash ? "cash" : reason==&SocialFlows::failStock ? "stock" :
                         reason==&SocialFlows::failCapacity ? "capacity" : "unavailable";
@@ -1663,6 +1682,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       if(sim.traceMarket)
         marketEvent(sim,npc,"meal_paid",target,price);
       recordFlow(sim,target,&SocialFlows::shopMeals);
+      if(!sim.shelfPrices.empty())
+        ++sim.shelfPrices.at(target).today;
       ss.dutyFlags[npc] |= DutyPaidMeal;
       if(foodNeed<needCount(w))
         detail::adjustNeedLevel(sim,npc,foodNeed,+0.75);
@@ -1714,6 +1735,8 @@ bool executeUnilateralSocial(Sim& sim, uint32_t npc, const Option& o) {
       recordFlow(sim,npc,&SocialFlows::foodBought,2);
       recordFlow(sim,npc,&SocialFlows::bulkFilled);
       recordFlow(sim,target,&SocialFlows::shopBulk,2);
+      if(!sim.shelfPrices.empty())
+        sim.shelfPrices.at(target).today += 2;
       ss.foodStock[npc]  = uint8_t(std::min<int>(16,int(ss.foodStock[npc])+2));
       if(sim.traceMarket)
         marketEvent(sim,npc,"stock_paid",target,price);
@@ -3503,6 +3526,7 @@ void appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt,
     const int32_t mp = mealPrice(sim,other);
     if(market && mStock>0) {
       ++market->stocked;
+      market->maxStock = std::max(market->maxStock,mStock);
       if(!market->price || mp<market->price) {
         market->price = mp;
         market->travel = ahead+tr;

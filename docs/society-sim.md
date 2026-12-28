@@ -1318,3 +1318,64 @@ Run `scripts/society_khorinis_audit.py` with fresh flows to compare `coverage`, 
 The pair works 12-hour shifts versus eight for one or three. Worker 9's harvest fell from 461 to 21 lots on joining. Worker 10's fell from 414 to 94 as third guard even as total harvest recovered. Handoff changed 420 choices (13.72 planned travel hours) and raised completed exchanges from 356 to 412, yet attendance fell on four seeds. Meal changed 288 of 343 eligible choices (12.84 planned hours). The pair consumed 1,095 versus 936 rations and spent 28.33 versus 17.75 hours critically hungry across the day. On day 13 of seed 101 they spent an hour hungry on duty with zero misses attributed to hunger.
 
 **Decision.** Keep both preferences experimental. Neither reliably solves its target. Test staggered relief against the same paid pair next, tracking displaced work and individual hunger. Check mixed roles with package authors before changing schedules. These gaps alone cannot establish a population shortage.
+
+### Seller prices (#2961)
+
+**Prediction.** [Sanders' grocery study](https://doi.org/10.1287/mksc.2020.0214) models how markdowns shift purchases before spoilage. Here a seller sees receipts and local sales, without an estimated demand curve. A cheaper shelf should help cash-limited buyers, but the bid cap may cut grower earnings. Direct discounts can clear old lots only when partners meet. Reject wider use if hunger grows, spoilage moves to buyers or supplier receipts collapse. Check individual outcomes even when totals improve.
+
+**Mechanism.** In the social contract, 22 of 24 portions allow one more two-portion lot, then refuse another. The legacy multiplier rounds the meal to 6 and the bid to 6. With `--price-trial shelf`, at least half the target, an oldest receipt aged 12 hours and more portions than sold during the last maintenance interval (including zero sales) give a multiplier of 0.8. The meal rounds to 5, pack to 6 and capped bid falls to 4. The tax reserve also depends on that bid. Empty stock or recovered demand removes the markdown. With `direct`, a similarly aged cargo lot and excess over prior direct sales or a cash/capacity refusal on that lot trigger a four-coin quote instead of six or seven. Barter remains possible. Receipt age resets on re-entry. FIFO receipt order requires legacy losses. Contracts and consignments retain agreed terms, peer quotes are checked on arrival and ordinary shop trades still settle at arrival prices.
+
+**Reproduction.** Build the day runner at this revision and a #2950 control on the same sources. In the latter's `social.cpp` remove the assignment to `ss.workLastTick[worker]` in lapseJob and replace the two partial-credit writes under `total<needed` with zero assignments to `job.worked` and `job.creditedUntil`. This retains hiring, traces and personal work. Use that control binary for every arm below. No port or lifetime override. From the repository root with `PYTHONPATH=scripts`, generate each input directory using the following loop.
+
+```python
+from pathlib import Path
+from society_village import village
+from society_worldgen import encode
+
+for seed in (1, 41, 73, 101, 102, 103):
+    for layout in ("assigned", "free"):
+        folder = Path(f"{layout}-{seed}")
+        folder.mkdir()
+        for key, value in village(seed, layout == "free", "full").items():
+            (folder/key).write_text(encode(value), encoding="utf-8")
+```
+
+For each folder run `$CONTROL --world "$folder/world.json" --config "$folder/config.json" --policy teacher --seed "${folder##*-}" --days 365 --summary-only --flows --access --out "$out"` in fresh output directories with no flag, then `--price-trial direct`, `shelf`, `both` separately. Base e825b0967, world v3 and strict v1 (assigned 101 hashes 8323154900f41a35 and 54cbc4fa53c7c51f). `society-prices.csv` records peer payments including zero for barter. Market `max_stock` is the maximum among eligible shops inspected, possibly different from the cheapest shop. A missing route, closed door, rejected payment and no offer are different observations. Unseen customers cannot establish lack of demand.
+
+**Observed.** Six assigned villages pooled through each day. Prices are means per completed meal, pack, crop delivery including freight, and peer lot including barter. Margin is shop receipts less goods purchases (including tools and consignment payouts), sales levy and private coin wages. Receipts per hour divide goods and peer receipts by all sampled work hours. Food hours are the resident median of six coins times hours worked divided by positive earnings before food spending (wages and sales less taxes, purchases of goods and job payments), excluding zero work. Losses count two portions per lost lot.
+
+| Day | Arm | Meal / pack / crop / peer | Margin | Receipts/h | Food h | Critical h | Lost portions |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 7 | Control | 6.73 / 8.71 / 6.40 / 6.03 | 619 | 1.785 | 2.94 | 5.6 | 1,549 |
+| 7 | Direct | 6.60 / 8.58 / 6.41 / 5.94 | 592 | 1.780 | 2.91 | 3.9 | 1,513 |
+| 7 | Shelf | 6.52 / 7.97 / 6.16 / 5.91 | 651 | 1.752 | 3.01 | 8.7 | 1,508 |
+| 7 | Both | 6.45 / 8.07 / 6.10 / 5.88 | 637 | 1.745 | 3.01 | 6.0 | 1,570 |
+| 30 | Control | 6.31 / 8.31 / 6.32 / 6.38 | 4,001 | 1.664 | 3.21 | 1,131 | 6,424 |
+| 30 | Direct | 6.26 / 8.28 / 6.34 / 6.23 | 3,915 | 1.657 | 3.13 | 909 | 6,505 |
+| 30 | Shelf | 5.65 / 6.76 / 5.20 / 6.30 | 3,994 | 1.502 | 3.41 | 2,074 | 6,549 |
+| 30 | Both | 5.66 / 6.85 / 5.29 / 6.18 | 3,907 | 1.529 | 3.42 | 1,422 | 6,469 |
+| 365 | Control | 6.21 / 8.25 / 6.24 / 6.61 | 55,242 | 1.645 | 3.06 | 40,436 | 67,088 |
+| 365 | Direct | 6.19 / 8.26 / 6.25 / 6.50 | 56,267 | 1.645 | 2.96 | 33,199 | 66,900 |
+| 365 | Shelf | 5.45 / 6.60 / 4.98 / 6.60 | 52,008 | 1.478 | 3.32 | 50,153 | 66,058 |
+| 365 | Both | 5.39 / 6.53 / 4.92 / 6.45 | 51,006 | 1.486 | 3.32 | 44,623 | 65,658 |
+
+| Losses, day and arm | Raw lots | Personal portions | Shelf | Reserve | Consigned lots | Residents with more hunger |
+|---|---:|---:|---:|---:|---:|---:|
+| 7 control | 551 | 390 | 45 | 12 | 0 | — |
+| 7 direct | 528 | 400 | 45 | 12 | 0 | 10 |
+| 7 shelf | 523 | 405 | 45 | 12 | 0 | 9 |
+| 7 both | 563 | 385 | 47 | 12 | 0 | 8 |
+| 30 control | 2,418 | 1,224 | 316 | 48 | 0 | — |
+| 30 direct | 2,431 | 1,280 | 315 | 48 | 0 | 49 |
+| 30 shelf | 2,505 | 1,180 | 311 | 48 | 0 | 80 |
+| 30 both | 2,420 | 1,264 | 317 | 48 | 0 | 59 |
+| 365 control | 26,085 | 10,143 | 4,151 | 624 | 0 | — |
+| 365 direct | 25,916 | 10,270 | 4,174 | 624 | 0 | 64 |
+| 365 shelf | 26,217 | 9,048 | 3,952 | 624 | 0 | 119 |
+| 365 both | 25,769 | 9,352 | 4,144 | 624 | 0 | 107 |
+
+Direct discounts settled 3,080 times. Personal losses rose by 127 portions. The ledger cannot attribute those units to particular purchases. Assigned hunger fell in five seeds but rose from 2,667 to 4,720 hours in 73. With both rules, resident 13 there went from 0.08 to 2,594.42 hours despite working 973 versus 836 hours. Earnings before food fell from 1,430 to −235 coins. Across the six controls 394 critical menus without rations saw an accessible full shelf, 290 without a meal offer. No disconnected path appeared in the unstocked critical menu sample. A stock count alone misses hostility, closures and travel limits.
+
+**Decision.** Reject the shelf rule. Lower retail prices coincided with lower bids and more poverty (6,041 to 8,932 person-days). In free villages annual hunger was 815,921 / 633,106 / 859,069 / 679,205 hours in the same arm order. Carry direct alone into the interaction test, retaining the control for deployment. No annual arm passed #2643 on every seed. All daily balances held at 10,900 and repeating both on assigned 101 matched every CSV. A next test could hold wholesale bids fixed, charging the difference to the shop and stopping on insolvency.
+
+**Failure trace.** In that combined run, resident 13 spent all of day 138 critically hungry. Of 51 critical menus without rations that day, all shops were hostile on 26 and closed or hostile on the other 25. At day 180 the resident still had 45 coins. By year end 240 of 301 harvested lots had spoiled. The matching control recorded just five critical minutes. Check access to a second independent seller before attributing this failure to price alone.

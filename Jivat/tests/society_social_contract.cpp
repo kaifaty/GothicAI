@@ -2252,6 +2252,32 @@ int main() {
           const Society::Choice choice{who,0,Society::Chooser::Teacher};
           Society::act(test,{&choice,1});
           };
+        {
+          auto retail = wMage;
+          retail.config.social.merchantTargetFood = 24;
+          retail.config.social.economicMemory = false;
+          auto shop = Society::makeSim(retail,cfg);
+          auto& ledger = shop.s.social;
+          ledger.merchantFood[0] = 22;
+          ledger.goodsStock[2] = ledger.foodCargo[2] = 2;
+          check(Society::mealPrice(shop,0)==6 && Society::goodsPrice(shop,0)==6,
+                "22 of 24 portions still round to base meal and bid");
+          trade(shop,2,0,Action::TradeSellGoods,0);
+          trade(shop,2,0,Action::TradeSellGoods,0);
+          check(ledger.merchantFood[0]==24 && ledger.foodCargo[2]==1,"accept exactly one more two-portion lot");
+          shop.shelfPrices.resize(retail.npcs.size());
+          auto& shelf = shop.shelfPrices[0];
+          shelf.received.assign(22,shop.s.now);
+          ledger.merchantFood[0] = 22;
+          shop.s.now += Society::DaySeconds/2;
+          check(Society::mealPrice(shop,0)==5 && Society::foodPrice(shop,0)==6 && Society::goodsPrice(shop,0)==4,
+                "aged shelf with zero sales gets a discount before full capacity and lowers the capped bid");
+          shelf.yesterday = 22;
+          check(Society::mealPrice(shop,0)==6,"a day of demand restores the price");
+          shelf.received.clear();
+          ledger.merchantFood[0] = 0;
+          check(Society::mealPrice(shop,0)==7,"an empty shelf never discounts");
+        }
         // Lots harvested on opposite sides of the daily tick get the same shelf life.
         {
           using Store = Society::FoodStore;
@@ -2342,6 +2368,23 @@ int main() {
         stock.gold[2] = 0;
         stock.foodStock[5] = 0;
         stock.goodsStock[2] = stock.foodCargo[2] = 2;
+        {
+          auto direct = market;
+          direct.traceMarket = true;
+          direct.directPrices.resize(wMage.npcs.size());
+          auto& lots = direct.directPrices[2];
+          lots.received = {direct.s.now,direct.s.now+1};
+          direct.s.now += Society::DaySeconds/2;
+          lots.yesterday = 2;
+          check(!lots.surplus(direct.s.now),"one day of sales covers the old lot");
+          lots.refused = true;
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerBid);
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerDiscount);
+          trade(direct,5,2,Action::TradeBuyFood,Society::PeerDiscount);
+          check(direct.peerSettlements.size()==1 && direct.peerSettlements.front().amount==4 &&
+                direct.s.social.gold[5]==9 && lots.today==1 && !lots.refused,
+                "stale bids fail and the discount clears with the refused lot");
+        }
         wMage.config.social.marketExchange = false;
         trade(market,5,2,Action::TradeBuyFood,Society::PeerBid);
         check(stock.gold[5]==13 && stock.foodCargo[2]==2 && !market.flows[5].firstTradeAt,
