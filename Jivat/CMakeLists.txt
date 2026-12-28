@@ -710,6 +710,16 @@ endif()
     COMMAND $<TARGET_FILE:gothic-society-queue-contract>
     DEPENDS gothic-society-queue-contract USES_TERMINAL)
 
+  # Society::Paths & SharedCaches contract: admissible A* + 4-ary heap, 64-shard flat caches, RouteSlab, prefixCm binary search & paired Release A/B/B/A; no game data.
+  add_executable(gothic-society-paths-contract EXCLUDE_FROM_ALL tests/society_paths_contract.cpp)
+  target_link_libraries(gothic-society-paths-contract PRIVATE society-core)
+  if(NOT MSVC)
+    target_compile_options(gothic-society-paths-contract PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
+  endif()
+  add_custom_target(check-society-paths
+    COMMAND $<TARGET_FILE:gothic-society-paths-contract>
+    DEPENDS gothic-society-paths-contract USES_TERMINAL)
+
 # Asset-free contracts; run explicitly with their check-* targets.
   add_executable(gothic-navpolicy-contract EXCLUDE_FROM_ALL
     tests/navpolicy_contract.cpp common/navpolicy.cpp common/game/navigationmemory.cpp)
