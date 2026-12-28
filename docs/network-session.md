@@ -41,16 +41,44 @@ delivers one ordered reliable hello (36 bytes of fields) and one decision (two b
 Refusals distinguish protocol, package set and capacity before world access.
 Transport failure is separate. No game messages are allowed during admission.
 
+### Entity snapshots
+
+Use a fresh [Publisher and Replica](../Jivat/network/replication.h) for each admitted
+connection. Supply public poses with stable, nonzero `modkit::EntityId` values from
+the authoritative world. The caller filters permissions before submission. A pose
+has no inventory, dialogue, account, input or connection fields. Never reuse an ID
+after destroying an entity. Returning to the area keeps the original ID.
+
+For each viewer the publisher selects the nearest 24 poses within the supplied 3D
+radius. Distance ties resolve by ID. The wire order is canonical by ID, independent
+of distance. Three little-endian 32-bit words give the new sequence, the last
+acknowledged base sequence and a bit mask of retained rows from that base. A zero
+base means full replacement. Each new or changed row adds a 64-bit ID and four
+signed 32-bit fields for x, y, z and yaw. Island uses centimetres and whole degrees.
+Omitted rows disappear on commit. Each snapshot occupies 12 to 588 bytes.
+
+Only acknowledge a snapshot after applying it. Repeat the acknowledgement with
+each input. Both endpoints retain 16 frames. Losing the required baseline reports
+acknowledgement zero until a full replacement arrives. An expired server baseline
+also forces a full snapshot. The receiver rejects old and duplicate sequences
+before applying any rows, including after a reset. Start a new connection before
+the 32-bit sequence is exhausted.
+
+Reliable channel 0 handles admission. Channel 1 carries replaceable packets of
+1 to 1024 bytes in either direction. A second send before tick replaces the first.
+`queuedBytes` measures pending application payload only. Drain receive after each
+tick. The transport receive queue holds up to 16 messages. No offline game needs
+a transport object.
+
 ### Limitations
 
 This milestone does not define invitation delivery UI, host discovery, NAT traversal,
-package digest generation or player persistence. The host must supply trusted IDs
+package digest generation or player persistence. The host supplies trusted IDs
 and compatibility data. No player authority comes from the compatibility check.
-For #2796 use channel 0 for reliable ordered events and channel 1 for replaceable,
-unreliable unordered snapshots. Bound individual game records to 1024 bytes including
-their application header. Discard stale sequences and replace queued snapshots before
-sending. Larger initial state needs bounded chunks and a resynchronization policy.
-Those payloads and their queues are outside the admission API.
+The bounded view is for small scenes. Selection scans the supplied candidates.
+Larger worlds need spatial preselection by the caller. The test command format
+is private to the fixture. Player prediction, interpolation, release protocol
+versioning and graphical multiplayer sessions remain outside this contract.
 
 ### Check
 
@@ -64,7 +92,40 @@ counts each direction independently. In each ten datagrams it holds the fourth
 for twelve ticks, drops the seventh and duplicates the ninth. Other deliveries wait
 two ticks. The check requires an observed reordering.
 
+Build `check-replication` for lifecycle, lost baselines, visibility, stale packets
+and priority. On Unix build `check-island-network` for the
+[headless Island scenario](../Jivat/tests/island_network_test.cpp). The server
+steps two Island capsules and a shared physics world at 60 Hz. Two child processes
+join at ticks 0 and 60, send inputs, observe each other's movement, drop their
+baselines at tick 210 and stop walking after tick 270. At tick 360 their last
+remote poses must match the server exactly. Private socket pairs carry only
+invitations, clock barriers and the final test result. Gameplay crosses UDP.
+
+The relay counts UDP payload bytes observed at its input during the 360 ticks,
+before simulated loss or duplication, including connection traffic. The host must
+see a nonzero acknowledgement, a request for a full snapshot and a new nonzero
+acknowledgement from each guest. Join time runs from the first scheduled
+guest tick to the first applied snapshot. Recovery runs from reset to the first
+restored remote pose. Durations use simulation ticks, independent of machine speed.
+The test does not open a window or measure rendering.
+
+### Observed result
+
+Linux Release, 360 ticks at 60 Hz with the impairment profile above. Both guests
+matched the final authoritative remote pose exactly after stopping. Each guest
+sent seven bytes of application input per admitted tick. The two-pose snapshot
+queue peaked at 60 bytes per guest.
+
+| Guest | Join ticks | Recovery ticks | Position updates including first | Server to guest bytes | Guest to server bytes | Dropped / reordered / duplicated |
+|---|---:|---:|---:|---:|---:|---:|
+| First | 20 | 9 | 149 | 25,983 | 13,775 | 71 / 69 / 69 |
+| Late | 19 | 8 | 154 | 22,167 | 11,622 | 59 / 57 / 57 |
+
+The first guest ran for six simulated seconds and the late guest for five.
+These values describe one loopback run. The acceptance checks use convergence
+and actual delivery faults, without requiring identical packet counts.
+
 ## Plan and log
 
-M5a (#2795) introduces private-session admission. M5b (#2796) integrates two
-independent island clients and measures state replication and recovery.
+M5a (#2795) introduces private-session admission. M5b (#2796) adds
+acknowledged pose replication and the two-process Island client contract.

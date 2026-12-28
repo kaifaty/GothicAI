@@ -27,6 +27,13 @@ struct Invitation {
 
 enum class Admission { Pending, Accepted, WrongProtocol, WrongPackages, Full, Disconnected };
 
+// Unreliable, unordered application data. A send replaces the payload waiting
+// for the next tick. Drain receive until false after each tick.
+struct Packet {
+  std::array<uint8_t,1024> bytes{};
+  uint16_t size = 0;
+};
+
 class Host final {
   public:
     Host(const std::string& address, int capacity, Compatibility version);
@@ -36,6 +43,9 @@ class Host final {
     Invitation invite(uint32_t participant, const std::string& publicAddress) const;
     void tick(double seconds);
     uint32_t participant(int slot) const;
+    bool send(int slot, const Packet& packet);
+    bool receive(int slot, Packet& packet);
+    uint16_t queuedBytes(int slot) const;
 
   private:
     struct Impl;
@@ -47,6 +57,9 @@ class Guest final {
     Guest(const Invitation& invitation, Compatibility version);
     ~Guest();
     Admission tick(double seconds);
+    bool send(const Packet& packet);
+    bool receive(Packet& packet);
+    uint16_t queuedBytes() const;
 
   private:
     struct Impl;
