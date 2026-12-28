@@ -143,6 +143,7 @@ function Add-License([string]$Source, [string]$Relative) {
     $licenses.Add($Relative)
 }
 Add-License (Join-Path $Root 'Jivat\LICENSE') 'Jivat\LICENSE'
+Add-License (Join-Path $Root 'Jivat\THIRD_PARTY_NOTICES.md') 'Jivat\THIRD_PARTY_NOTICES.md'
 Add-License (Join-Path $Root 'assets\engine-core\fonts\OFL.txt') 'ptserif\OFL.txt'
 Add-License (Join-Path $Root 'Jivat\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
 Add-License (Join-Path $Root 'Jivat\lib\VENDORED.md') 'Jivat\lib\VENDORED.md'

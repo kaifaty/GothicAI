@@ -1990,6 +1990,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ModkitM8Tests.cmake")
 endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)
+install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/licenses/Jivat)
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/Jivat/ptserif)
 install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/Jivat/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
