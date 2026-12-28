@@ -399,9 +399,7 @@ struct DynamicWorldTypes::NpcBody {
 
 struct DynamicWorld::NpcBodyList final {
   struct Record final {
-    NpcBody* body  = nullptr;
-    float    x     = 0.f;
-    float    sortX = 0.f; // frozen only: x as adjustSort left it, in order between two sorts
+    NpcBody* body = nullptr;
     };
 
   NpcBodyList(DynamicWorld& wrld, bool indexActive):wrld(wrld){
@@ -458,10 +456,13 @@ struct DynamicWorld::NpcBodyList final {
     b->activeSlot=body.size();
     if(cells)
       cells->add(b->pos.x,b->pos.z);
-    Record r;
-    r.body = b;
-    r.x    = b->pos.x;
-    body.push_back(r);
+    body.push_back(Record{b});
+    }
+
+  void addFrozen(NpcBody* b) {
+    b->frozen=frozen.size();
+    frozenCells.add(b->pos.x,b->pos.z);
+    frozen.push_back(Record{b});
     }
 
   // Place in the active list followed by the frozen one.
@@ -476,6 +477,14 @@ struct DynamicWorld::NpcBodyList final {
     body.pop_back();
     }
 
+  void removeFrozen(size_t i) {
+    frozenCells.eraseSwap(i);
+    frozen.back().body->frozen=i;
+    frozen[i].body->frozen=size_t(-1);
+    frozen[i]=frozen.back();
+    frozen.pop_back();
+    }
+
   bool del(NpcBody* b) {
     if(b==nullptr)
       return false;
@@ -484,7 +493,7 @@ struct DynamicWorld::NpcBodyList final {
       return true;
       }
     if(b->frozen<frozen.size() && frozen[b->frozen].body==b) {
-      eraseFrozenAt(b->frozen);
+      removeFrozen(b->frozen);
       return true;
       }
     // Defensive linear fallback if cached slot indices are ever stale.
@@ -496,69 +505,17 @@ struct DynamicWorld::NpcBodyList final {
       }
     for(size_t i=0;i<frozen.size();++i) {
       if(frozen[i].body==b) {
-        eraseFrozenAt(i);
+        removeFrozen(i);
         return true;
         }
       }
     return false;
     }
 
-  void eraseFrozenAt(size_t idx) {
-    NpcBody* b = frozen[idx].body;
-    frozen[idx].body = nullptr;
-    if(b!=nullptr)
-      b->frozen = size_t(-1);
-    ++frozenTombstones;
-    frozenDirty = true;
-    if(frozenTombstones==frozen.size()) {
-      frozen.clear();
-      frozenTombstones = 0;
-      frozenSorted     = true;
-      frozenDirty      = false;
-      }
-    else if(frozenTombstones>64 && frozenTombstones*2>=frozen.size()) {
-      compactFrozenTombstones();
-      }
-    }
-
-  void compactFrozenTombstones() {
-    size_t w = 0;
-    for(size_t r=0;r<frozen.size();++r) {
-      if(frozen[r].body!=nullptr) {
-        if(w!=r)
-          frozen[w] = frozen[r];
-        frozen[w].body->frozen = w;
-        ++w;
-        }
-      }
-    frozen.resize(w);
-    frozenTombstones = 0;
-    if(w==0) {
-      frozenSorted = true;
-      frozenDirty  = false;
-      }
-    else if(frozenSorted) {
-      frozenDirty = false;
-      }
-    }
-
-  void moveFrozenX(Record& fr, float x) {
-    fr.x = x;
-    frozenShift = std::max(frozenShift,std::abs(x-fr.sortX));
-    }
-
-  void syncFrozenX(NpcBody& n) {
+  void syncFrozenCell(NpcBody& n) {
     if(n.frozen==size_t(-1))
       return;
-    auto& fr = frozen[n.frozen];
-    if(fr.x==n.pos.x)
-      return;
-    moveFrozenX(fr,n.pos.x);
-    if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
-       (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
-      frozenSorted = false;
-      frozenDirty  = true;
-      }
+    frozenCells.move(n.frozen,n.pos.x,n.pos.z);
     }
 
   void onMove(NpcBody& n){
@@ -567,33 +524,14 @@ struct DynamicWorld::NpcBodyList final {
       return;
       }
 
-    // A teleported body would widen the search among the frozen ones for everybody. Steps, also the long ones
-    // of walkers (at most 250 cm from their start), must keep their slot.
-    static constexpr float MaxFrozenShift = 512.f;
-
-    auto&       fr = frozen[n.frozen];
-    const float x  = fr.x;
-    if(std::abs(n.pos.x-fr.sortX)<=MaxFrozenShift &&
-       (n.frozen==0 || frozen[n.frozen-1].x<x) &&
-       (n.frozen+1==frozen.size() || x<frozen[n.frozen+1].x)) {
-      // still ordered (legacy check on previous x)
-      moveFrozenX(fr,fr.body->pos.x);
-      if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
-         (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
-        frozenSorted = false;
-        frozenDirty  = true;
-        }
+    // A teleported body or a step across a 512 cm cell boundary promotes the
+    // body back to active. Steps within the same cell keep their frozen slot.
+    if(frozenCells.sameCell(n.frozen,n.pos.x,n.pos.z))
       return;
-      }
 
-    fr.body = nullptr;
-    ++frozenTombstones;
-    frozenDirty = true;
-
+    removeFrozen(n.frozen);
     add(&n);
-
     n.lastMove = tick;
-    n.frozen   = size_t(-1);
     }
 
   float raySphereTest(const Tempest::Vec3& origin, const Tempest::Vec3& dir, const Tempest::Vec3& sphere, float R) const {
@@ -716,34 +654,54 @@ struct DynamicWorld::NpcBodyList final {
   void visitRay(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, F visit) {
     // Off pos in the plane: the box's middle by up to sqrt(2)*maxRXZ, then the doubled ellipsoid of rayTest or
     // the 2*maxR of nearTest. 8 cm cover the rounding of long rays.
-    const float pad = 1.5f*maxRXZ + 2.f*std::max(maxRXZ,maxRY) + extR + maxWalkXZ + 8.f;
-    const float loX = std::min(s.x,e.x)-pad, hiX = std::max(s.x,e.x)+pad;
-    const float loZ = std::min(s.z,e.z)-pad, hiZ = std::max(s.z,e.z)+pad;
+    const float  pad      = 1.5f*maxRXZ + 2.f*std::max(maxRXZ,maxRY) + extR + maxWalkXZ + 8.f;
+    const size_t estCells = NpcContactGrid::estimateSegmentCells(s.x,s.z,e.x,e.z,pad);
 
-    // A box of more cells than there are bodies costs more than the bodies.
-    const float cellsX = (hiX-loX)/float(NpcContactGrid::CellSize)+2.f;
-    const float cellsZ = (hiZ-loZ)/float(NpcContactGrid::CellSize)+2.f;
-    if(cells && cellsX*cellsZ<float(body.size())) {
-      cells->candidatesBox(loX,hiX,loZ,hiZ,querySlots);
-      for(auto slot:querySlots)
-        visit(*body[slot].body);
-      } else {
-      for(auto& i:body)
-        visit(*i.body);
+    if(!body.empty()) {
+      if(cells && estCells<body.size()) {
+        cells->candidatesSegment(s.x,s.z,e.x,e.z,pad,querySlots);
+        for(auto slot:querySlots)
+          visit(*body[slot].body);
+        } else {
+        for(auto& i:body)
+          visit(*i.body);
+        }
       }
 
-    visitFrozen(loX,hiX,visit);
+    if(!frozen.empty()) {
+      if(estCells<frozen.size()) {
+        frozenCells.candidatesSegment(s.x,s.z,e.x,e.z,pad,querySlots);
+        for(auto slot:querySlots)
+          visit(*frozen[slot].body);
+        } else {
+        for(auto& i:frozen)
+          visit(*i.body);
+        }
+      }
     }
 
-  // The frozen bodies with x in the range, and some around it, in the order of frozen.
+  // The frozen bodies in the XZ box and its cell neighborhood, in the order of frozen.
   template<class F>
-  void visitFrozen(float loX, float hiX, F&& visit) const {
-    // Frozen bodies move in place too, and x falls out of order until the next sort. sortX does not.
-    auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-frozenShift,[](const Record& b,float x){ return b.sortX<x; });
-    auto r = std::upper_bound(l,frozen.end(),hiX+frozenShift,[](float x,const Record& b){ return x<b.sortX; });
-    for(;l!=r;++l)
-      if(l->body!=nullptr)
-        visit(*l->body);
+  void visitFrozen(float loX, float hiX, float loZ, float hiZ, F&& visit) const {
+    if(frozen.empty() || !std::isfinite(loX) || !std::isfinite(hiX) || !std::isfinite(loZ) || !std::isfinite(hiZ) ||
+       static_cast<double>(hiX)+2.0<static_cast<double>(loX) ||
+       static_cast<double>(hiZ)+2.0<static_cast<double>(loZ))
+      return;
+    const double cs     = static_cast<double>(NpcContactGrid::CellSize);
+    const double cellsX = (static_cast<double>(hiX)-static_cast<double>(loX))/cs+2.0;
+    const double cellsZ = (static_cast<double>(hiZ)-static_cast<double>(loZ))/cs+2.0;
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    if(NpcContactGrid::tryCellBounds(static_cast<double>(loX)-1.0,static_cast<double>(hiX)+1.0,
+                                     static_cast<double>(loZ)-1.0,static_cast<double>(hiZ)+1.0,
+                                     x0,x1,z0,z1) &&
+       cellsX*cellsZ<static_cast<double>(frozen.size())) {
+      frozenCells.candidatesBox(loX,hiX,loZ,hiZ,querySlots);
+      for(auto slot:querySlots)
+        visit(*frozen[slot].body);
+      } else {
+      for(const auto& r:frozen)
+        visit(*r.body);
+      }
     }
 
   NpcBody* rayTest(const Tempest::Vec3& s, const Tempest::Vec3& e, float extR, const Npc* except, float* distance = nullptr) {
@@ -853,7 +811,7 @@ struct DynamicWorld::NpcBodyList final {
         }
       };
     const float reach = maxRXZ + n.maxRXZ;
-    visitFrozen(n.pos.x-reach,n.pos.x+reach,test);
+    visitFrozen(n.pos.x-reach,n.pos.x+reach,n.pos.z-reach,n.pos.z+reach,test);
     if(ret)
       return true;
     if(cells) {
@@ -870,19 +828,6 @@ struct DynamicWorld::NpcBodyList final {
   bool hasCollision(const NpcBody& a, const NpcBody& b, Tempest::Vec3& normal, float& colDepth) const;
   bool hiddenByReplay(const NpcBody& b) const;
 
-  void adjustSort() {
-    std::sort(frozen.begin(),frozen.end(),[](Record& a,Record& b){
-      return a.x < b.x;
-      });
-    for(size_t i=0; i<frozen.size(); ++i) {
-      frozen[i].body->frozen = i;
-      frozen[i].sortX        = frozen[i].x;
-      }
-    frozenShift  = 0;
-    frozenSorted = true;
-    frozenDirty  = false;
-    }
-
   void tickAabbs() {
     for(size_t i=0;i<body.size();) {
       auto& npc=*body[i].body;
@@ -890,42 +835,14 @@ struct DynamicWorld::NpcBodyList final {
         npc.walkPhysicsFrame=npc.walk->visibleFrame();
         npc.lastMove=tick;
         }
-      if(body[i].body->lastMove!=tick){
-        auto b = body[i];
+      if(npc.lastMove!=tick) {
         removeActive(i);
-
-        b.x = b.body->pos.x;
-        frozen.push_back(b);
-        frozenDirty = true;
+        addFrozen(&npc);
         } else {
         ++i;
         }
       }
-
-    if(frozenTombstones!=0) {
-      for(size_t i=0;i<frozen.size();) {
-        if(frozen[i].body==nullptr) {
-          frozen[i]=frozen.back();
-          frozen.pop_back();
-          frozenDirty = true;
-          }
-        else if(frozen[i].body->lastMove==tick){
-          frozen[i].body->frozen=size_t(-1);
-          add(frozen[i].body);
-          frozen[i]=frozen.back();
-          frozen.pop_back();
-          frozenDirty = true;
-          }
-        else {
-          ++i;
-          }
-        }
-      frozenTombstones = 0;
-      }
-
-    if(frozenDirty)
-      adjustSort();
-    tick++;
+    ++tick;
     }
 
   struct ClipObstacle final {
@@ -936,6 +853,7 @@ struct DynamicWorld::NpcBodyList final {
   DynamicWorld&         wrld;
   std::vector<Record>   body, frozen;
   std::unique_ptr<NpcContactGrid> cells;
+  NpcContactGrid        frozenCells;
   mutable std::vector<size_t> querySlots;
   std::vector<ClipObstacle>   clipObstacles;
   std::vector<std::pair<size_t,Npc*>> riders; // of moving supports, with their order
@@ -945,12 +863,8 @@ struct DynamicWorld::NpcBodyList final {
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;
   float                 maxWalkXZ = 0;
-  float                 frozenShift = 0; // the farthest a frozen record's x is from its sortX
   uint32_t              replaySeq = 0;
   float                 maxRY  = 0;
-  size_t                frozenTombstones = 0;
-  bool                  frozenSorted = true;
-  bool                  frozenDirty  = false;
   };
 
 struct DynamicWorld::BulletsList final {

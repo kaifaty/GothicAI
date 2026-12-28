@@ -76,7 +76,7 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspe
     resetVirtual();
     implSetPosition(pos);
     if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame()) {
-      owner->npcList->syncFrozenX(*obj);
+      owner->npcList->syncFrozenCell(*obj);
       return; // Materializing an already observed step is not another physical move.
       }
     owner->npcList->onMove(*obj);
@@ -157,7 +157,7 @@ bool DynamicWorld::NpcItem::isWalkFrozen() const {
 bool DynamicWorld::NpcItem::publishWalkIndex() {
   if(obj->frozen==size_t(-1))
     return false;
-  // The sorted X record can move or switch into the active list. Later NPCs
+  // The frozen cell can update or promote the body into the active list. Later NPCs
   // must see exactly the change onMove would have made in this actor's slot.
   obj->pos=obj->walk->read().position;
   owner->npcList->noteWalk(*obj);
@@ -423,7 +423,8 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       for(const auto& record:owner->npcList->body)
         consider(record.body);
       }
-    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,[&](NpcBody& other) { consider(&other); });
+    owner->npcList->visitFrozen(loX-maxReachXZ,hiX+maxReachXZ,loZ-maxReachXZ,hiZ+maxReachXZ,
+                                [&](NpcBody& other) { consider(&other); });
     const auto delta = target-initial;
     if(obstacles.empty())
       return initial+delta;
