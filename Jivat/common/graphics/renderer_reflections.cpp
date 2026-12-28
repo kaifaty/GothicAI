@@ -58,9 +58,12 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
     return;
   // First, so that it hides the sheets it stands for.
   const auto& solver = view.waterSolver();
-  if(solver.active()) {
+  const auto& far    = view.farRiver();
+  if(solver.active() || far.active()) {
     DrawCommands::bindWaterSurface(cmd, view.sceneGlobals());
     solver.drawSurface(cmd, shaders);
+    far.draw(cmd, shaders, view.sceneGlobals().frustrum[SceneGlobals::V_Main], solver.active(),
+             solver.originX() + WaterSolver::EdgeCells, solver.originZ() + WaterSolver::EdgeCells);
     }
   view.drawWater(cmd);
   }

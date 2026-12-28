@@ -12,6 +12,7 @@
 #include "platform_services.h"
 
 #include "asset/worldmesh.h"
+#include "graphics/farriver.h"
 #include "graphics/riverstate.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -521,7 +522,7 @@ void testRivers(Tempest::Device& device, const Shaders& shaders) {
   const auto  scene = device.ssbo(zeros.data(), zeros.size());
   WaterSolver solver;
   Bench       bench{device, shaders, solver, map, 0, scene};
-  solver.setMap(map);
+  solver.setMap(map, WaterSolver::looksOf(*map));
   solver.setRivers(rivers);
   bench.run(70.f, 0.f, 0);
   const auto  start = solver.report();
@@ -536,6 +537,60 @@ void testRivers(Tempest::Device& device, const Shaders& shaders) {
   require(start.riverSpeed[0] > 0.3f && std::abs(start.riverSpeed[0] / after.riverSpeed[0] - 1.f) < 0.1f, "a window starts as fast as it goes on");
   require(std::abs(start.river[1] - after.river[1]) < 0.02f, "and at the same level");
   require(foam > 0.f && std::abs(foam - later) < 0.1f, "and with its foam");
+
+  // Where the window ends in the middle of the river, its surface and that of the river beyond it are one.
+  bench.run(10.f, 0.f, 0);
+  bench.stay(10.f, 0.f, 10);
+  const auto baked = FarRiver::bake(*map, *WaterSolver::looksOf(*map), *rivers->get());
+  FarRiver::Header head;
+  std::memcpy(&head, baked.bytes.data(), sizeof(head));
+  const auto cellOf = [&](int32_t x, int32_t z, float& base) {
+    const auto down = [](int32_t a) { return a >= 0 ? a / FarRiver::TileCells : -((FarRiver::TileCells - 1 - a) / FarRiver::TileCells); };
+    const int32_t tx = down(x) - head.x, tz = down(z) - head.z;
+    uint32_t number = 0;
+    if(tx >= 0 && tz >= 0 && tx < head.w && tz < head.h)
+      std::memcpy(&number, baked.bytes.data() + sizeof(head) + size_t(tz * head.w + tx) * 4u, 4);
+    FarRiver::Cell out;
+    if(number == 0)
+      return out;
+    FarRiver::Tile tile;
+    std::memcpy(&tile, baked.bytes.data() + size_t(head.first) * 4u + size_t(number - 1u) * sizeof(tile), sizeof(tile));
+    base = tile.base;
+    return tile.cells[size_t(z - tile.z * FarRiver::TileCells + 1) * size_t(FarRiver::Row) + size_t(x - tile.x * FarRiver::TileCells + 1)];
+    };
+  const auto half = [](uint16_t v) { // no speed here is below the normal ones that count
+    const int exponent = (v >> 10u) & 0x1f;
+    return exponent == 0 ? 0.f : std::ldexp((v & 0x8000u) != 0 ? -1.f - float(v & 0x3ffu) / 1024.f : 1.f + float(v & 0x3ffu) / 1024.f, exponent - 15);
+    };
+  constexpr int32_t n = WaterSolver::GridSize;
+  std::vector<std::array<float,4>>    near(size_t(n) * size_t(n));
+  std::vector<std::array<uint16_t,4>> flow(near.size());
+  const auto nearPm = device.readPixels(solver.surface()), flowPm = device.readPixels(solver.flow());
+  std::memcpy(near.data(), nearPm.data(), near.size() * sizeof(near[0]));
+  std::memcpy(flow.data(), flowPm.data(), flow.size() * sizeof(flow[0]));
+  const auto foams = bench.foam();
+  float  offLevel = 0.f, offMap = 0.f, offSpeed = 0.f, offFoam = 0.f;
+  size_t seam = 0, bare = 0;
+  const int32_t x = solver.originX() + n - WaterSolver::EdgeCells;
+  for(int32_t z = -36; z < 36; ++z) {
+    float        base = 0.f;
+    const auto   c = cellOf(x, z, base);
+    const size_t i = size_t(z & (n - 1)) * size_t(n) + size_t(x & (n - 1));
+    if((c.height == FarRiver::NoLevel) != (near[i][0] < -1e5f))
+      ++bare;
+    if(c.height == FarRiver::NoLevel || c.depth < 50 || near[i][0] < -1e5f)
+      continue;
+    ++seam;
+    offLevel = std::max(offLevel, std::abs(base + float(c.height) * FarRiver::LevelCm - near[i][0]));
+    offMap   = std::max(offMap,   std::abs(base + float(c.map) * FarRiver::LevelCm - near[i][1]));
+    offSpeed = std::max(offSpeed, std::abs(float(c.speedX) / 32767.f * FarRiver::Range - half(flow[i][2])));
+    offFoam  = std::max(offFoam,  std::abs(float(c.foam) / 255.f - foams[i]));
+    }
+  std::printf("%-14s %zu tiles, %zu bytes; at the window's end %zu cells: level off %.2f cm, map %.2f cm, speed %.3f m/s, foam %.3f, %zu without a pair\n", "far river",
+              baked.tiles.size(), baked.bytes.size(), seam, double(offLevel), double(offMap), double(offSpeed), double(offFoam), bare);
+  require(seam > 20 && bare == 0, "the far river has the same water");
+  require(offLevel < 0.5f && offMap < 0.5f, "at the same level");
+  require(offSpeed < 0.05f && offFoam < 0.05f, "with the same current and foam");
   }
 
 void testSolver(Tempest::Device& device, const Shaders& shaders) {
@@ -566,7 +621,7 @@ void testSolver(Tempest::Device& device, const Shaders& shaders) {
     std::printf("body %.0f m2, %.2f-%.2f m, %.2f m deep\n", double(b.area), double(b.lowest) / 100, double(b.highest) / 100, double(b.depth) / 100);
 
   WaterSolver solver;
-  solver.setMap(map);
+  solver.setMap(map, WaterSolver::looksOf(*map));
   solver.tuning.hold = 0.f;
   std::vector<uint8_t> zeros(sizeof(SceneGlobals::UboGlobal), 0u);
   const auto scene = device.ssbo(zeros.data(), zeros.size());

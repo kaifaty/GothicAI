@@ -41,6 +41,19 @@ float rfFbm2(vec2 p) {
 #if defined(WATER)
 #include "water_surface.glsl"
 
+#if !defined(WATER_SURFACE)
+// The current of a river that nothing else is known about, from its slope (m/s).
+vec2 riverCurrentOfSlope(vec2 slope) {
+  const float s = length(slope);
+  return s>0.003 ? -slope/s*min(14.0*sqrt(s), 3.0)*smoothstep(0.003, 0.01, s) : vec2(0.0);
+  }
+#else
+// The surface at this pixel, which main_water.frag reads once.
+vec4  surfaceFlow;  // slope xz, velocity xz (m/s)
+float surfaceFoam;  // [0..1]
+float surfaceKnown; // RiverSample::solved
+#endif
+
 struct RiverSample {
   vec2  flowVelMs;   // world XZ river current velocity (m/s)
   float flowSpeed;   // length(flowVelMs) (m/s)
@@ -50,7 +63,7 @@ struct RiverSample {
   float simHeight;   // cm, live 2.5D wave height
   vec2  simGrad;     // dh/dx, dh/dz (dimensionless slope)
   float simFoam;     // [0..1] flow-advected dynamic wake & bow-wave foam
-  float solved;      // [0..1] share of the solver's foam, the rest is guessed from the slope and the banks
+  float solved;      // [0..1] the water is the solver's or that of its steady river; elsewhere foam is guessed from the slope and the banks
   };
 
 RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
@@ -67,8 +80,13 @@ RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
   if(!enabled)
     return r;
 
-  // Beyond the maps only the slope tells the current. Both fade into it, so their windows have no edge.
   const vec2 slope = -geomNormal.xz/max(abs(geomNormal.y), 0.2)*(geomNormal.y<0.0 ? -1.0 : 1.0);
+#if defined(WATER_SURFACE)
+  r.flowVelMs = surfaceFlow.zw;
+  r.rapids    = smoothstep(0.08, 0.45, length(slope));
+  r.solved    = surfaceKnown;
+#else
+  // Beyond the map only the slope tells the current. It fades into it, so its window has no edge.
   r.flowVelMs = riverCurrentOfSlope(slope);
   r.rapids    = smoothstep(0.08, 0.45, length(slope));
   if(scene.riverFlow.w > 0.5) {
@@ -81,13 +99,6 @@ RiverSample sampleRiverData(vec3 worldPos, vec3 geomNormal, bool enabled) {
       r.rapids    = mix(r.rapids,    rf.b, near);
       r.openWater = mix(r.openWater, rf.a, near);
       }
-    }
-#if defined(WATER_SURFACE)
-  {
-    const vec2 p   = worldPos.xz - scene.waterSurface.xy;
-    const vec2 rim = min(p, scene.waterSurface.z-p);
-    r.solved    = smoothstep(0.0, 800.0, min(rim.x, rim.y));
-    r.flowVelMs = mix(riverCurrentOfSlope(slope), texture(surfaceFlowMap, worldPos.xz/(SurfaceCellCm*float(SurfaceGrid))).zw, r.solved);
     }
 #endif
   r.flowSpeed = length(r.flowVelMs);
@@ -186,8 +197,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
 
   float solverFoam = 0.0;
 #if defined(WATER_SURFACE)
-  if(info.solved > 0.0)
-    solverFoam = textureLod(surfaceFoamMap, worldPos.xz/(SurfaceCellCm*float(SurfaceGrid)), 0.0).r * info.solved;
+  solverFoam = surfaceFoam;
 #endif
   const float hasFlowFoam = (info.solved < 1.0 && info.flowSpeed > 0.45 && (info.rapids > 0.02 || info.openWater < 0.72 || info.flowSpeed > 1.0)) ? 1.0 : 0.0;
   const float hasSimFoam  = (info.simFoam > 0.015) ? 1.0 : 0.0;

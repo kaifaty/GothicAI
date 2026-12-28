@@ -105,6 +105,7 @@ layout(binding = 7, rgba16f) uniform writeonly image2D outFlow;
 layout(binding = 8, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 layout(binding = 9, std430) buffer Bounds { ivec4 bounds[]; };
 layout(binding = 10, std430) buffer Trace { vec2 trace[]; };
+layout(binding = 11) uniform sampler2D steadyMap; // the river that nobody disturbs: depth over the one at rest, velocity xz
 
 const float Dry      = 1e-3;
 const float FilmM    = 0.03; // thinner water sinks into the ground instead of showing an edge
@@ -136,12 +137,13 @@ void load(ivec2 p, uint first) {
   const bool water = any(notEqual(look, vec4(0.0))) || any(greaterThan(deep, vec4(Dry)));
   const vec4 bed   = water ? textureGather(bedMap,  uv) : vec4(0.0);
   const vec4 rest  = water ? textureGather(restMap, uv) : vec4(0.0);
+  const vec4 calm  = water ? max(rest + textureGather(steadyMap, uv), 0.0) : vec4(0.0);
   const ivec2 of[4] = ivec2[4](ivec2(0,1), ivec2(1,1), ivec2(1,0), ivec2(0,0)); // the order of a gather
   for(int i=0; i<4; ++i) {
     const ivec2 q = p + of[i];
     vec3 cell = vec3(NoWater, NoWater, 0.0);
     if(water && all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, ivec2(SurfaceGrid)))) {
-      const float depth = mix(rest[i], deep[i], share(q));
+      const float depth = mix(calm[i], deep[i], share(q));
       cell = vec3(depth>Dry ? bed[i] + depth - 2.0*max(FilmM-depth, 0.0) : NoWater, rest[i]>Dry ? bed[i] + rest[i] : NoWater, look[i]);
       if(cell.x!=NoWater || cell.y!=NoWater || cell.z!=0.0)
         anyWater = true;
@@ -214,11 +216,13 @@ void surfaceOf(ivec2 p) {
       flow.x = slope(cells[c-1].x,    here.x, cells[c+1].x);
       flow.y = slope(cells[c-Side].x, here.x, cells[c+Side].x);
       const float s    = share(p);
-      const vec4  rest = texelFetch(restMap, a, 0);
+      const vec2  calm = texelFetch(steadyMap, a, 0).yz;
       const vec2  v0   = texelFetch(velocityMap, a, 0).rg;
       const vec2  v    = 0.5*(v0 + vec2(texelFetch(velocityMap, at(p+ivec2(1,0)), 0).x,
                                         texelFetch(velocityMap, at(p+ivec2(0,1)), 0).y));
-      flow.zw = mix(rest.yz, v, s);
+      const vec2  c    = 0.5*(calm + vec2(texelFetch(steadyMap, at(p+ivec2(1,0)), 0).y,
+                                          texelFetch(steadyMap, at(p+ivec2(0,1)), 0).z));
+      flow.zw = mix(c, v, s);
       }
     else if(weight.x>0.0)
       surface.x = mean.x>bed ? bed-0.05 : mean.x;

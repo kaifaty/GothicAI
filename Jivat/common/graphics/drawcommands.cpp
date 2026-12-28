@@ -286,6 +286,9 @@ void DrawCommands::bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cm
   cmd.setBinding(L_GDepth,     *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
   bindWaterfallMaps(cmd, scene);
   bindRiverMaps(cmd, scene);
+  cmd.setBinding(L_FarRiver,   *scene.farRiver);
+  if(scene.waterSurfaceTex==nullptr)
+    return;
   cmd.setBinding(L_WaterSurface,     *scene.waterSurfaceTex, Sampler::nearest());
   cmd.setBinding(L_WaterSurfaceFlow, *scene.waterFlowTex,    Sampler::bilinear(ClampMode::Repeat));
   cmd.setBinding(L_WaterSurfaceFoam, *scene.waterFoamTex,    Sampler::bilinear(ClampMode::Repeat));
@@ -494,8 +497,9 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
       cmd.setBinding(L_WaterSurface, *scene.waterSurfaceTex, Sampler::nearest());
     else
       cmd.setBinding(L_WaterSurface, Resources::fallbackBlack(), Sampler::nearest());
+    cmd.setBinding(L_FarRiver, *scene.farRiver);
     st.surfaceBound = true;
-    st.fogBound     = false; // shares slot 17
+    st.fogBound     = false; // shares slots 17 and 22
     }
 
   if(v==SceneGlobals::V_Main && cx.fogReq && !st.fogBound) {

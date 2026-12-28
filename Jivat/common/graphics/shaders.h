@@ -121,7 +121,7 @@ class Shaders {
     Tempest::ComputePipeline waterSolverFill, waterSolverVelocity, waterSolverDepth;
     Tempest::ComputePipeline waterFoam, waterSpray, waterLive, waterBodies, waterBodiesCopy;
     Tempest::ComputePipeline waterGroupsClear, waterGroups, waterDrawsClear, waterSurfacePrepare, waterSurfaceTiles;
-    Tempest::RenderPipeline  waterSurface;
+    Tempest::RenderPipeline  waterSurface, waterFar;
     Tempest::RenderPipeline  waterSolverView;
     Tempest::RenderPipeline  waterfallMist, waterfallParticles, waterfallAccum, waterfallSurface, waterfallDetail, waterfallResolve, waterfallResolveTiles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;

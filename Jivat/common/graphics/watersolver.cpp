@@ -17,8 +17,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int32_t UploadRows = 64;   // of a whole window in one frame
-constexpr float   KeepsSheet = 255.f;
+constexpr int32_t UploadRows = 64; // of a whole window in one frame
 
 struct SprayList { // water_foam.comp
   uint32_t           count = 0, pad[3] = {};
@@ -60,19 +59,20 @@ WaterSolver::~WaterSolver() {
   release();
   }
 
-void WaterSolver::setMap(std::shared_ptr<const WaterMap> water) {
+std::shared_ptr<const std::vector<float>> WaterSolver::looksOf(const WaterMap& map) {
+  auto list = std::make_shared<std::vector<float>>();
+  for(const auto& look : map.looks())
+    list->push_back(Resources::hasWaterMaterial(look.texture.data()) ? KeepsSheet : std::clamp(look.waveCm + 1.f, 1.f, KeepsSheet - 1.f));
+  return list;
+  }
+
+void WaterSolver::setMap(std::shared_ptr<const WaterMap> water, std::shared_ptr<const std::vector<float>> l) {
   if(job.valid())
     (void)job.get(); // Discard the result for the old map.
   release();
-  dry = false;
-  map = std::move(water);
-  looks.reset();
-  if(map == nullptr)
-    return;
-  auto list = std::make_shared<std::vector<float>>();
-  for(const auto& look : map->looks())
-    list->push_back(Resources::hasWaterMaterial(look.texture.data()) ? KeepsSheet : std::clamp(look.waveCm + 1.f, 1.f, KeepsSheet - 1.f));
-  looks = std::move(list);
+  dry   = false;
+  map   = std::move(water);
+  looks = std::move(l);
   }
 
 void WaterSolver::allocate() {
@@ -84,6 +84,7 @@ void WaterSolver::allocate() {
     i = image(TextureFormat::RG16F);
   bedImg     = image(TextureFormat::R32F);
   restImg    = image(TextureFormat::RGBA32F);
+  steadyImg  = image(TextureFormat::RGBA16F);
   lookImg    = image(TextureFormat::R8);
   surfaceImg = image(TextureFormat::RGBA32F);
   flowImg    = image(TextureFormat::RGBA16F);
@@ -127,7 +128,7 @@ void WaterSolver::release() {
     f.hasSpray = false;
     }
   sprayed.clear();
-  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &lookImg,
+  for(auto* i : {&depthImg[0], &depthImg[1], &velocityImg[0], &velocityImg[1], &bedImg, &restImg, &steadyImg, &lookImg,
                  &surfaceImg, &flowImg, &foamImg[0], &foamImg[1]})
     if(!i->isEmpty())
       Resources::recycle(std::move(*i));
@@ -142,7 +143,7 @@ void WaterSolver::release() {
   }
 
 // On another thread.
-WaterSolver::Job WaterSolver::read(const WaterMap& map, const RiverState* rivers, const std::vector<float>& looks, Job job) {
+WaterSolver::Job WaterSolver::read(const WaterMap& map, const std::vector<float>& looks, Job job) {
   job.dry = !map.hasWater(float(job.x) * CellCm, float(job.z) * CellCm, float(GridSize) * CellCm);
   if(job.dry)
     return job;
@@ -154,7 +155,7 @@ WaterSolver::Job WaterSolver::read(const WaterMap& map, const RiverState* rivers
     for(size_t i = 0; i < columns.size(); ++i) {
       const auto& c = columns[i];
       Cell cell = {c.bed, c.depth, c.currentX, c.currentZ, c.hold, c.look < 0 ? 0.f : looks[size_t(c.look)], c.depth, c.currentX, c.currentZ};
-      if(const auto* r = rivers != nullptr ? rivers->cell(x + int32_t(i) % w, z + int32_t(i) / w) : nullptr) {
+      if(const auto* r = job.state != nullptr ? job.state->cell(x + int32_t(i) % w, z + int32_t(i) / w) : nullptr) {
         cell.now  = float(r->depth) * 0.001f;
         cell.nowX = float(r->speedX) * 0.001f;
         cell.nowZ = float(r->speedZ) * 0.001f;
@@ -193,6 +194,7 @@ void WaterSolver::take(Job&& done, uint64_t tickCount) {
   cells = std::move(done.cells);
   if(!done.whole)
     return;
+  state = done.state;
   if(!running)
     allocate();
   whole    = false;
@@ -215,17 +217,17 @@ void WaterSolver::update(const Vec3& camera, uint64_t tickCount, bool needed) {
     take(job.get(), tickCount);
 
   const int32_t nx = snapped(camera.x), nz = snapped(camera.z);
-  const bool    known = whole ? nx == x0 && nz == z0 : !fills.empty() || (dry && nx == dryX && nz == dryZ);
+  const auto*   now   = rivers != nullptr ? rivers->get() : nullptr;
+  const bool    known = whole ? nx == x0 && nz == z0 && state == now : !fills.empty() || (dry && nx == dryX && nz == dryZ);
   if(!job.valid() && !known) {
     Job next;
     next.fromX = x0;
     next.fromZ = z0;
     next.x     = nx;
     next.z     = nz;
-    next.whole = !whole || std::abs(nx - x0) >= GridSize || std::abs(nz - z0) >= GridSize;
-    job = std::async(std::launch::async, [map = map, rivers = rivers, looks = looks, next] {
-      return read(*map, rivers != nullptr ? rivers->get() : nullptr, *looks, next);
-      });
+    next.state = now;
+    next.whole = !whole || state != now || std::abs(nx - x0) >= GridSize || std::abs(nz - z0) >= GridSize;
+    job = std::async(std::launch::async, [map = map, rivers = rivers, looks = looks, next] { return read(*map, *looks, next); });
     }
   if(!whole)
     return;
@@ -262,6 +264,7 @@ void WaterSolver::upload(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setBinding(9, foamImg[foamCur]);
   cmd.setBinding(10, foamImg[foamCur ^ 1u]);
   cmd.setBinding(11, traceBuf);
+  cmd.setBinding(12, steadyImg);
   cmd.setPipeline(shaders.waterSolverFill);
   for(size_t i = 0; i < count; ++i) {
     const auto& f = fills[i];
@@ -300,6 +303,7 @@ void WaterSolver::step(Encoder<CommandBuffer>& cmd, const Shaders& shaders) {
     cmd.setBinding(2, bedImg,                   nearest);
     cmd.setBinding(3, restImg,                  nearest);
     cmd.setBinding(6, groups);
+    cmd.setBinding(8, steadyImg,                nearest);
     cmd.setPushData(push);
     };
   bind();
@@ -402,6 +406,7 @@ void WaterSolver::moveFoam(Encoder<CommandBuffer>& cmd, const Shaders& shaders, 
   cmd.setBinding(4, groups);
   cmd.setBinding(5, sprays);
   cmd.setBinding(6, scene);
+  cmd.setBinding(7, steadyImg, Sampler::nearest());
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterFoam);
   cmd.dispatchIndirect(groups, 0);
@@ -490,6 +495,7 @@ void WaterSolver::record(Encoder<CommandBuffer>& cmd, const Shaders& shaders, ui
   cmd.setBinding(8, groups);
   cmd.setBinding(9, bounds);
   cmd.setBinding(10, traceBuf);
+  cmd.setBinding(11, steadyImg,               nearest);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.waterSurfacePrepare);
   cmd.dispatchIndirect(groups, 0);
@@ -575,8 +581,10 @@ WaterSolver::Report WaterSolver::report() const {
         continue;
       out.fastest = std::max(out.fastest, speed);
       const float over = b[at] + h - r.bed - r.depth;
-      if(x == 0 || z == 0 || x == GridSize - 1 || z == GridSize - 1)
-        out.edgeStep = std::max(out.edgeStep, std::abs(over));
+      if(x == 0 || z == 0 || x == GridSize - 1 || z == GridSize - 1) {
+        const auto* s = state != nullptr ? state->cell(x0 + x, z0 + z) : nullptr;
+        out.edgeStep  = std::max(out.edgeStep, std::abs(s != nullptr ? h - float(s->depth) * 0.001f : over));
+        }
       const float current = std::hypot(r.currentX, r.currentZ);
       if(r.hold > 0.f) {
         lake.push_back(over);
