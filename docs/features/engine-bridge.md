@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| [Island client capture](../network-session.md#visual-demonstration) | Unset `ISLAND_SHOTS_DIR` (default) | `tests/island_network_view.h` | `check-island-network` on Unix | [Private sessions](../network-session.md) |
 | Public entity snapshots | `JIVAT_ENABLE_NETWORK=OFF` (default) | `network/replication.*` | `check-replication`, `check-island-network` | [Private sessions](../network-session.md) |
 | Private game session admission | `JIVAT_ENABLE_NETWORK=OFF` (default) | `network/session.*` | `check-network` | [Private sessions](../network-session.md) |
 | Bridge to the AI server | `GOTHIC_AI=0` | `ai_bridge/aibridge.cpp`, `ai_bridge/bridge_host.cpp` | `gothic-ai-bridge-contract` and e2e | [protocol.md](../protocol.md) |

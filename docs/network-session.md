@@ -78,7 +78,7 @@ and compatibility data. No player authority comes from the compatibility check.
 The bounded view is for small scenes. Selection scans the supplied candidates.
 Larger worlds need spatial preselection by the caller. The test command format
 is private to the fixture. Player prediction, interpolation, release protocol
-versioning and graphical multiplayer sessions remain outside this contract.
+versioning and interactive multiplayer windows remain outside this contract.
 
 ### Check
 
@@ -94,10 +94,10 @@ two ticks. The check requires an observed reordering.
 
 Build `check-replication` for lifecycle, lost baselines, visibility, stale packets
 and priority. On Unix build `check-island-network` for the
-[headless Island scenario](../Jivat/tests/island_network_test.cpp). The server
+[Island scenario](../Jivat/tests/island_network_test.cpp). The server
 steps two Island capsules and a shared physics world at 60 Hz. Two child processes
 join at ticks 0 and 60, send inputs, observe each other's movement, drop their
-baselines at tick 210 and stop walking after tick 270. At tick 360 their last
+baselines at tick 210 and stop issuing forward input at tick 300. At tick 360 their last
 remote poses must match the server exactly. Private socket pairs carry only
 invitations, clock barriers and the final test result. Gameplay crosses UDP.
 
@@ -107,7 +107,29 @@ see a nonzero acknowledgement, a request for a full snapshot and a new nonzero
 acknowledgement from each guest. Join time runs from the first scheduled
 guest tick to the first applied snapshot. Recovery runs from reset to the first
 restored remote pose. Durations use simulation ticks, independent of machine speed.
-The test does not open a window or measure rendering.
+The test opens no window and measures no render performance.
+
+### Visual demonstration
+
+By default the clients run without graphics. To capture both views, set
+`ISLAND_SHOTS_DIR` to an absolute, empty output directory when running
+`check-island-network` on a graphics-capable Unix host. Use the shared queue
+and its offscreen limits on shared machines. Leave the variable unset for CI.
+Each [guest view](../Jivat/tests/island_network_view.h) uses its own device,
+camera and Island scene. The only source of player transforms is the UDP
+replica. The client holds the last drawn pose while recovering its baseline.
+
+The red capsule belongs to guest 0, looking uphill. The blue capsule belongs to
+guest 1, looking toward the sea. They start 1.9 m apart across the path. Guest 0
+pauses input on ticks 120–173 and guest 1 on ticks 195–248. Both stop at tick
+300. Delivery delay and simulation affect when motion stops on screen.
+The first guest initially sees one entity and the late guest must receive both
+IDs in its first valid snapshot.
+
+Each output directory (`0` and `1`) contains 90 PNGs at 640×480 named by
+simulation tick, from `90.png` to `357.png` in steps of three. Pair equal ticks
+and play at 20 frames per second for 4.5 seconds of simulated time. Neither
+camera follows a player. The renderer warms up before saving the first pair.
 
 ### Observed result
 
@@ -118,14 +140,22 @@ queue peaked at 60 bytes per guest.
 
 | Guest | Join ticks | Recovery ticks | Position updates including first | Server to guest bytes | Guest to server bytes | Dropped / reordered / duplicated |
 |---|---:|---:|---:|---:|---:|---:|
-| First | 20 | 9 | 149 | 25,983 | 13,775 | 71 / 69 / 69 |
-| Late | 19 | 8 | 154 | 22,167 | 11,622 | 59 / 57 / 57 |
+| First | 20 | 9 | 136 | 25,431 | 13,775 | 71 / 69 / 69 |
+| Late | 19 | 8 | 136 | 21,591 | 11,622 | 59 / 57 / 57 |
 
 The first guest ran for six simulated seconds and the late guest for five.
-These values describe one loopback run. The acceptance checks use convergence
+The Linux Vulkan capture and the run without graphics returned identical counts.
+Both players were visible in all 90 frame pairs. From ticks 132 to 174 the red
+capsule moved at most one pixel on either camera while the blue one moved at
+least nine. From ticks 207 to 249 the blue one moved at most one pixel while
+the red one moved at least thirteen. Positions here are median pixel coordinates
+of the red and blue regions. Both ended stationary and both remote poses matched
+the authoritative world after the impaired link recovered.
+
+These values describe the loopback fixture. The acceptance checks use convergence
 and actual delivery faults, without requiring identical packet counts.
 
 ## Plan and log
 
 M5a (#2795) introduces private-session admission. M5b (#2796) adds
-acknowledged pose replication and the two-process Island client contract.
+acknowledged pose replication and synchronized capture from two Island client processes.

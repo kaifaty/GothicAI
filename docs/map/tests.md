@@ -4,7 +4,7 @@
 
 | What | How |
 |---|---|
-| [Island multiplayer](../network-session.md#check) | Enable `JIVAT_ENABLE_NETWORK` and build `check-island-network` on Unix for two UDP guests and one authoritative world. |
+| [Island multiplayer](../network-session.md#check) | Enable `JIVAT_ENABLE_NETWORK` and build `check-island-network` on Unix for two UDP guests and one authoritative world. Set [`ISLAND_SHOTS_DIR`](../network-session.md#visual-demonstration) for synchronized views. |
 | [4K reconstruction](../../reports/render-features/2026-12-27-upscale-4k/README.md) | [Route](../../scripts/bench/upscale-4k.bench), [Windows launcher](../../scripts/windows/upscale-4k.ps1), [frame times](../../scripts/bench/upscale_timing.py), [motion crops and quality](../../scripts/bench/upscale_quality.py) |
 | [Waterfall benchmark](../../scripts/bench/falls59/README.md) | [Build the shared gorge](../../scripts/bench/falls59/prepare.py), [run the island and Niagara probes](../../scripts/bench/falls59/Pass.ps1) and [compare the paired runs](../../scripts/bench/falls59/series.py). |
 | [Jivat V4.5 and UE 5.9 forest benchmark](../../scripts/bench/forest59/README.md) | [Prepare the shared scene](../../scripts/bench/forest59/prepare.py), [run the native, editor and packaged probes](../../scripts/bench/forest59/ForestPass.ps1) and [check paired frame timings](../../scripts/bench/forest59/series.py) for 1,024 spruces and empty terrain. |

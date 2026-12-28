@@ -2,6 +2,7 @@
 // invitations, clock barriers and the final test result. Gameplay uses UDP.
 #include "network_impairment.h"
 #include "replication.h"
+#include "island_network_view.h"
 #include "islandhero.h"
 #include "islandservices.h"
 #include "islandworld.h"
@@ -23,7 +24,7 @@ namespace {
 constexpr Compatibility Build{42,{1,2,3}};
 constexpr int Steps = 360;
 constexpr int ResetAt = 210;
-constexpr int StopAt = 270;
+constexpr int StopAt = 300;
 constexpr int Start[] = {0,60};
 
 void require(bool ok,const char* why) {
@@ -56,6 +57,8 @@ Result follow(int fd,int index) {
   Guest guest(invitation,Build);
   Replica view;
   Result result;
+  const char* shots = std::getenv("ISLAND_SHOTS_DIR");
+  std::unique_ptr<IslandNetworkView> display;
   Jivat::Network::Pose first{};
   for(int frame=Start[index];frame<Steps;++frame) {
     require(readTest<int>(fd)==frame,"Clock barrier mismatch");
@@ -66,8 +69,12 @@ Result follow(int fd,int index) {
       while(guest.receive(packet)) {
         if(!view.apply(packet))
           continue;
-        if(result.joined<0)
+        if(result.joined<0) {
+          const auto initial = view.poses();
+          require(initial.size()==size_t(index+1) && initial[0].id.raw==1 &&
+                  (index==0 || initial[1].id.raw==2),"Wrong initial visible set");
           result.joined = frame-Start[index];
+          }
         for(auto& pose:view.poses()) {
           if(pose.id.raw!=uint64_t(2-index))
             continue;
@@ -89,10 +96,16 @@ Result follow(int fd,int index) {
       input.size = 7;
       for(unsigned j=0;j<4;++j)
         input.bytes[j] = uint8_t(view.acknowledgement()>>(8*j));
-      input.bytes[4] = frame<StopAt ? 1 : 0;
+      const bool pause = index==0 ? (frame>=120 && frame<174) : (frame>=195 && frame<249);
+      input.bytes[4] = frame<StopAt && !pause ? 1 : 0;
       input.bytes[5] = uint8_t(frame);
       input.bytes[6] = uint8_t(frame>>8);
       require(guest.send(input) && guest.queuedBytes()==input.size,"Guest input queue");
+      }
+    if(shots && *shots && frame>=90 && frame%3==0) {
+      if(!display)
+        display = std::make_unique<IslandNetworkView>(index,shots);
+      display->draw(view.poses(),frame);
       }
     writeTest(fd,frame);
     }
@@ -154,8 +167,8 @@ void run() {
   services.physics = &world.physics();
   const auto& start = world.start();
   const float angle = start.yaw*3.14159265f/180.f;
-  const float x = start.feet.x+200.f*std::cos(angle);
-  const float z = start.feet.z+200.f*std::sin(angle);
+  const float x = start.feet.x-190.f*std::sin(angle);
+  const float z = start.feet.z+190.f*std::cos(angle);
   island::Hero heroes[] = {{world.physics(),start.feet+Vec3(0,5,0),start.yaw},
                            {world.physics(),Vec3(x,world.land(x,z)+5,z),start.yaw}};
   modkit::IdGenerator ids;
@@ -247,7 +260,7 @@ void run() {
 }
 
 int main() try {
-  alarm(90);
+  alarm(std::getenv("ISLAND_SHOTS_DIR") ? 480 : 90);
   run();
   return 0;
   }
