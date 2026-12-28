@@ -117,6 +117,7 @@ struct Vertex {
 uint bucketId;
 #if defined(VIS_HAS_DISP)
 #define DISP_HAS_HEIGHT_SAMPLER 1
+#define DISP_LANDSCAPE_CONTACTS 1
 #define DISP_HEIGHT_SAMPLER samplerMain
 #include "materials/vis_displacement.glsl"
 #endif

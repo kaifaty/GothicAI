@@ -2,6 +2,7 @@
 
 #include <Tempest/Log>
 
+#include "resources.h"
 #include "settings.h"
 #include "worldchunkcookedsource.h"
 #include "worldchunksruntime.h"
@@ -174,7 +175,7 @@ std::unique_ptr<LandscapeFarTiles::PackedTile> LandscapeFarTiles::packTile(size_
     triIds[i] = uint32_t(i);
   auto out = std::make_unique<PackedTile>();
   out->mesh  = std::make_unique<PackedMesh>(mesh,triIds);
-  out->seams = LandscapeSeamField::extractRaw(*out->mesh);
+  out->seams = LandscapeSeamField::extractRaw(*out->mesh,Resources::projectedReliefPresent());
   return out;
   }
 

@@ -16,34 +16,25 @@ TILE = 5.75
 RANGE_CM = 24
 
 
-def bake(scan: Path, reference: Path, output: Path) -> None:
+def write_maps(folder, palettes, colour, arm, height, normal, tile_m, range_cm):
+    """Warp all palettes and shared linear maps together from one square scan."""
     write_dds = sibling('test-material.py').write_dds
     pilot = sibling('megascans_pilot.py')
-
-    def load(suffix):
-        with Image.open(scan / f'{SCAN}_{suffix}') as image:
-            if image.size != (SIZE, SIZE):
-                raise ValueError(f'Expected a 4K scan for {suffix}')
-            return np.asarray(image, dtype=np.float32)
-
-    folder = output / 'materials/landscape_rock'
-    output.mkdir(parents=True, exist_ok=False)
-    folder.mkdir(parents=True)
-    # Match the existing pilot in linear light without baking its BC1 compression into the new maps.
-    with Image.open(reference) as ref:
-        target = pilot.linear(np.asarray(ref.convert('RGB'))).mean(axis=(0, 1))
-    colour = pilot.linear(load('diff_4k.jpg')).astype(np.float32)
-    colour *= (target / colour.mean(axis=(0, 1), dtype=np.float64)).astype(np.float32)
-    arm = load('arm_4k.jpg') / 255
-    height = load('disp_4k.png')
+    width = height.shape[0]
+    if (height.shape != (width, width) or width < 4 or width & (width - 1)
+            or any(image.shape != (width, width, 3) for image in (normal, arm, colour))):
+        raise ValueError('Expected registered power-of-two RGB maps and grayscale height')
+    mean = colour.mean(axis=(0, 1), dtype=np.float64)
+    if np.any(mean <= 0):
+        raise ValueError('Missing diffuse channel')
     low, high = np.percentile(height, (1, 99))
     if high <= low:
         raise ValueError('The scan has no height range')
     # A 6 mm Gaussian separates the geometry from the fine tangent-space grain.
-    sigma = 0.006 * SIZE / TILE
+    sigma = 0.006 * width / tile_m
     height = gaussian_filter(np.clip((height - low) / (high - low), 0, 1).astype(np.float32), sigma, mode='wrap')
     orm = np.dstack((arm, height))
-    normal = load('nor_gl_4k.png')[:, :, :3] / 127.5 - 1
+    normal = normal[:, :, :3] / 127.5 - 1
     normal[:, :, 1] *= -1  # V grows downwards in the material.
     slope = normal[:, :, :2] / np.maximum(normal[:, :, 2:], 0.25)
     slope -= gaussian_filter(slope, (sigma, sigma, 0), mode='wrap')
@@ -51,15 +42,18 @@ def bake(scan: Path, reference: Path, output: Path) -> None:
     # Combine the residual grain with the physical slope of the filtered relief.
     for component, axis in enumerate((1, 0)):
         difference = np.roll(height, 1, axis) - np.roll(height, -1, axis)
-        slope[:, :, component] += difference * (RANGE_CM * 0.01 * SIZE / (2 * TILE))
+        slope[:, :, component] += difference * (range_cm * 0.01 * width / (2 * tile_m))
     del normal, arm, height
 
-    size = 2 * SIZE
+    size = 2 * width
     u = (np.arange(size, dtype=np.float32) + 0.5)[None, :] / size
     tau = 2 * np.pi
     # Two periodic shears keep the orientation and area of the strata. Their
     # Jacobian transports fine slopes to the new texture coordinates.
-    for name, source, channels in [('albedo', colour, 3), ('normal', slope, 3), ('orm', orm, 4)]:
+    layers = [(path, 'albedo', colour * (target / mean).astype(np.float32), 3)
+              for path, target in palettes.items()]
+    layers.extend([(folder / 'normal.dds', 'normal', slope, 3), (folder / 'orm.dds', 'orm', orm, 4)])
+    for path, name, source, channels in layers:
         result = np.empty((size, size, channels), dtype=np.float32)
         for row in range(0, size, 128):
             v = u[:, row:row+128].T
@@ -79,8 +73,28 @@ def bake(scan: Path, reference: Path, output: Path) -> None:
                 patch[:, :, 2] = 1
             else:
                 patch[:, :, 1] = np.clip(patch[:, :, 1] + 0.045*weather, 0, 1)
-        write_dds(folder / f'{name}.dds', result, normal=name == 'normal', linear_alpha=name == 'orm')
+        write_dds(path, result, normal=name == 'normal', linear_alpha=name == 'orm')
         del result
+
+
+def bake(scan: Path, reference: Path, output: Path) -> None:
+    pilot = sibling('megascans_pilot.py')
+
+    def load(suffix):
+        with Image.open(scan / f'{SCAN}_{suffix}') as image:
+            if image.size != (SIZE, SIZE):
+                raise ValueError(f'Expected a 4K scan for {suffix}')
+            return np.asarray(image, dtype=np.float32)
+
+    folder = output / 'materials/landscape_rock'
+    output.mkdir(parents=True, exist_ok=False)
+    folder.mkdir(parents=True)
+    # Match the existing pilot in linear light without baking its BC1 compression into the new maps.
+    with Image.open(reference) as ref:
+        target = pilot.linear(np.asarray(ref.convert('RGB'))).mean(axis=(0, 1))
+    colour = pilot.linear(load('diff_4k.jpg')).astype(np.float32)
+    write_maps(folder, {folder / 'albedo.dds': target}, colour, load('arm_4k.jpg') / 255,
+               load('disp_4k.png'), load('nor_gl_4k.png')[:, :, :3], TILE, RANGE_CM)
 
     entry = dict(albedo='landscape_rock/albedo.dds', normal='landscape_rock/normal.dds',
                  orm='landscape_rock/orm.dds', projection=dict(tile_m=2*TILE),

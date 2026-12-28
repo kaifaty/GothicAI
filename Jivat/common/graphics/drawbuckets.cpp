@@ -851,7 +851,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         bx.dispMaxCm      = grow;
         bx.dispParams     = d.params.packParams();
         bx.dispFadePacked = d.params.packFade();
-        bx.extraFlags    |= BK2_DISPLACEMENT;
+        bx.extraFlags    |= BK2_DISPLACEMENT | (uint32_t(i.mat.reliefKey) << 16u);
         }
       }
     // Dynamic facial wrinkle maps (graphics/skinwrinkle.h): reuses fringeMaps/fringeTex on skin buckets

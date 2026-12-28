@@ -1350,6 +1350,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
       cmd.setBinding(4, *poolBuf);
       cmd.setBinding(5, activePageList);
       cmd.setBinding(6, vsmDispPatches);
+      cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
       cmd.setBinding(7, buckets.orm());
       cmd.setBinding(8, Sampler::trillinear());
       if(Shaders::options().doMeshShading && !shaders.vsmDispRasterMesh.isEmpty()) {
