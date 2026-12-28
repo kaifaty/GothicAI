@@ -1,6 +1,7 @@
 #include "testbench_internal.h"
 #include "gothic.h"
 #include "npcdayjournal.h"
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "world/npcactivityprobe.h"
 #include "world/objects/interactive.h"

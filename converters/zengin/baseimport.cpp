@@ -147,7 +147,7 @@ SourceWorld loadWorld(const fs::path& gothic, const std::string& name, zenkit::G
 int verify(const asset::WorldMesh& source, const fs::path& dir, const fs::path& overrideDir) {
   const auto t0 = std::chrono::steady_clock::now();
   const auto expected = canonicalWorldMesh(source);
-  const auto actual   = readWorldChunks(dir,overrideDir);
+  const auto actual   = readWorldChunkMesh(dir,overrideDir);
   const auto diff     = compareWorldMeshes(expected,actual);
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count();
   std::cout << "triangles " << actual.polygons.material_indices.size()

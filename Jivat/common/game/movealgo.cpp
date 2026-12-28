@@ -1,4 +1,5 @@
 #include "movealgo_internal.h"
+#include "game/gamerules.h"
 
 #include "physics/dynamicworld.h"
 #include "world/objects/interactive.h"

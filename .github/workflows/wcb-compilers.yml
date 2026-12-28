@@ -16,8 +16,11 @@ on:
       - "Jivat/common/worldfartile*"
       - "Jivat/common/gltfmesh.*"
       - "Jivat/common/gothicglb.*"
+      - "sdk/content/native/common/worldchunk*"
+      - "sdk/content/native/common/gltfmesh.*"
+      - "sdk/content/native/common/gothicglb.*"
       - "Jivat/common/graphics/mesh/cluster*"
-      - "Jivat/lib/cgltf/**"
+      - "sdk/content/native/lib/cgltf/**"
       - "Jivat/lib/meshoptimizer/**"
   workflow_dispatch:
 

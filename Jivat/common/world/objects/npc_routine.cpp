@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "asset/activitydefinitions.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/gamehost.h"
 #include "game/npckeys.h"

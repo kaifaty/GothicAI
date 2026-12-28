@@ -1,5 +1,6 @@
 #include "sceneglobals.h"
 #include "resources.h"
+#include "graphics/foliagetree.h"
 #include "graphics/foliagefront.h"
 #include "graphics/contactao.h"
 #include "graphics/grass/grassdiag.h"

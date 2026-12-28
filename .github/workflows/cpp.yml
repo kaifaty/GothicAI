@@ -6,6 +6,8 @@ on:
     paths:
       - "Jivat/**"
       - "converters/zengin/**"
+      - "sdk/content/native/**"
+      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -17,6 +19,8 @@ on:
     paths:
       - "Jivat/**"
       - "converters/zengin/**"
+      - "sdk/content/native/**"
+      - "converters/gothic2/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -216,6 +220,7 @@ jobs:
             gothic-animation-lookup-contract \
             gothic-skeleton-lookup-contract \
             gothic-society-social-contract \
+            gothic-society-queue-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
@@ -366,6 +371,7 @@ jobs:
             gothic-animation-lookup-contract
             gothic-skeleton-lookup-contract
             gothic-society-social-contract
+            gothic-society-queue-contract
             gothic-placeindex-contract
             gothic-npc-deeds-contract
             gothic-npc-server-deed-contract

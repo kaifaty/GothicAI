@@ -27,7 +27,7 @@
 #include "graphics/lightgroup.h"
 #include "graphics/meshobjects.h"
 #include "graphics/itemview.h"
-#include "game/gamerules.h"
+#include "game/guildtraits.h"
 #include "game/gametime.h"
 #include "game/rpgvocabulary.h"
 #include "modkit/entityid.h"
@@ -55,6 +55,8 @@
 // Session-local controller slots. Zero has no authority.
 enum class PlayerId : uint32_t { Local = 1 };
 
+class AiOuputPipe;
+class GameRules;
 class GameSession;
 class Bullet;
 class CsCamera;

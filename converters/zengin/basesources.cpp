@@ -19,10 +19,7 @@
 #include "dmusic/sourcefile.h"
 #include "dmusic/style.h"
 #include "utils/fileutil.h"
-
-#include <Tempest/Dir>
-#include <Tempest/File>
-#include <Tempest/TextCodec>
+#include "utils/utf8path.h"
 
 #include <zenkit/Archive.hh>
 #include <zenkit/CutsceneLibrary.hh>
@@ -82,7 +79,7 @@ std::string hex(const uint8_t (&bytes)[16]) {
   return s;
   }
 
-using Tempest::Dir;
+namespace Dir = FileUtil::Directory;
 
 // CommandLine's form of the installation path: forward slashes and a trailing '/'.
 std::u16string installation(const fs::path& gothic) {
@@ -547,9 +544,7 @@ std::string Manifest::musicJson() {
 std::string Manifest::dx8Json(const std::vector<std::u16string>& dirs, const std::u16string& root, bool& closed) {
   const auto open = [&](const std::u16string& file, std::vector<uint8_t>* bytes) {
     std::u16string opened;
-    auto fin = Dx8::openSourceFile(dirs,file.c_str(),opened);
-    std::vector<uint8_t> data(fin.size());
-    (void)fin.read(data.data(),data.size());
+    auto data = Dx8::openSourceFile(dirs,file.c_str(),opened);
     Choice c;
     c.step = "dx8";
     c.host = fs::path(opened);
@@ -1880,11 +1875,8 @@ std::vector<uint8_t> MusicImport::resolveMusicBytes(std::string_view file) const
   if(!clean.empty()) {
     try {
       std::u16string openedPath;
-      auto u16 = Tempest::TextCodec::toUtf16(clean);
-      auto in = Dx8::openSourceFile(dirs,u16.c_str(),openedPath);
-      std::vector<uint8_t> bytes(size_t(in.size()));
-      in.read(bytes.data(),bytes.size());
-      return bytes;
+      auto u16 = FileUtil::pathFromUtf8(clean).u16string();
+      return Dx8::openSourceFile(dirs,u16.c_str(),openedPath);
       }
     catch(...) {
       }

@@ -7,6 +7,7 @@
 #include <exception>
 #include <memory>
 
+#include "game/gamerules.h"
 #include "game/serialize.h"
 #include "settings.h"
 #include "physics/dynamicworld.h"

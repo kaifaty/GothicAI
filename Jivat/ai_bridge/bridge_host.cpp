@@ -9,6 +9,7 @@
 
 #include "aibridge_impl.h"
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/herodeed.h"
 #include "game/serialize.h"

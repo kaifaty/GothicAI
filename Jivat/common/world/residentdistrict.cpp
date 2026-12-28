@@ -137,11 +137,11 @@ size_t computePrepPoolThreads(size_t regionCount) {
 
 size_t stateArrayBytes(const Society::State& s) {
   const auto bytes = [](const auto& v) { return v.capacity()*sizeof(typename std::decay_t<decltype(v)>::value_type); };
-  return bytes(s.place)+bytes(s.dest)+bytes(s.depart)+bytes(s.arrive)+bytes(s.bodySeq)+
+  return bytes(s.place)+bytes(s.dest)+bytes(s.depart)+bytes(s.arrive)+bytes(s.bodyHandle)+
          bytes(s.entry)+bytes(s.stateEntry)+bytes(s.stateEnd)+bytes(s.state)+bytes(s.stateStart)+bytes(s.flags)+
-         bytes(s.needLevel)+bytes(s.needZones)+bytes(s.needState)+bytes(s.needSince)+bytes(s.needSeq)+bytes(s.needAt)+
+         bytes(s.needLevel)+bytes(s.needZones)+bytes(s.needState)+bytes(s.needSince)+bytes(s.needHandle)+bytes(s.needAt)+
          bytes(s.mode)+bytes(s.want)+bytes(s.deferred)+bytes(s.actSlot)+bytes(s.chosenActs)+bytes(s.freeActSlots)+
-         bytes(s.actSeq)+bytes(s.recheckSeq)+bytes(s.objectUse)+bytes(s.pointUse)+
+         bytes(s.actHandle)+bytes(s.recheckHandle)+bytes(s.objectUse)+bytes(s.pointUse)+
          bytes(s.routineTarget)+bytes(s.routineKind)+bytes(s.routineWait)+bytes(s.forecastFor)+bytes(s.asked)+
          bytes(s.guests)+bytes(s.freeGuests);
   }
@@ -1966,7 +1966,7 @@ ResidentDistrict::MemoryStats ResidentDistrict::memoryStats() const {
     const auto& tl = *r->front;
     ++m.liveTimelines;
     m.stateBytes += stateArrayBytes(tl.sim.s);
-    m.queueBytes += tl.sim.s.queue.capacity()*sizeof(Society::Pending)+tl.sim.s.events.capacity()*sizeof(Society::Event);
+    m.queueBytes += tl.sim.s.queue.memoryBytes()+tl.sim.s.events.capacity()*sizeof(Society::Event);
     m.indexBytes += tl.indexBytes();
     m.batchBytes += batchBufferBytes(tl.sim.s.batch)+tl.choices.capacity()*sizeof(Society::Choice);
     }

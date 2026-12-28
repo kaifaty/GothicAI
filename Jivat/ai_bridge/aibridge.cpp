@@ -11,6 +11,7 @@
 
 #include "chronicledata.h"
 #include "frameprofile.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/bodyenginepolicy.h"
 #include "game/bodyobservations.h"

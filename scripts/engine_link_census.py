@@ -4,8 +4,8 @@
 Reads a CMake + Ninja build dir where `Gothic2Notr` is built. The object set is exactly what the
 build system links into the target: its explicit and implicit `.o` and `.a` inputs, and the
 objects of every archive built in the same tree (`ninja -t query`). Each object is mapped to its
-source (`ninja -t compdb`); a source in Jivat/ outside lib/ and the build dir is our code and
-gets its layer from `engine_layers.layer_of`, anything else is a third-party library.
+source (`ninja -t compdb`); engine and native content sources outside lib/ and the build dir are ours and
+get their layers from `engine_layers.layer_of`, anything else is a third-party library.
 
 A hole is an undefined symbol of a platform object that is defined only by our objects of
 another layer: no platform object and no third-party object defines it. Weak definitions
@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine_layers import LAYERS, layer_of, standalone_graph
+from engine_layers import LAYERS, layer_of, project_source, standalone_graph
 
 LINKABLE = (".o", ".obj", ".a", ".lib")
 OBJECT = (".o", ".obj")
@@ -187,13 +187,9 @@ def classify(source: str | None, engine: Path, build: Path) -> tuple[str, str | 
     """(path relative to Jivat/, layer) for our code; (source, None) for a third-party one."""
     if source is None:
         return "", None
-    path = Path(source)
-    for outside in (engine / "lib", build):
-        if path.is_relative_to(outside):
-            return source, None
-    if not path.is_relative_to(engine):
+    rel = project_source(Path(source), engine, build)
+    if rel is None:
         return source, None
-    rel = path.relative_to(engine).as_posix()
     return rel, layer_of(rel)
 
 

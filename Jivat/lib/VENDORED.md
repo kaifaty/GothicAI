@@ -1,6 +1,6 @@
 # Engine libraries
 
-Paths are relative to this directory. The [ZenGin importer](../../converters/zengin/) owns ZenKit and its copy of libsquish.
+Paths are relative to this directory. The [native content SDK](../../sdk/content/native/lib/) owns the libraries shared by the standalone Gothic II importer and the engine. The [ZenGin importer](../../converters/zengin/) owns ZenKit and its copy of libsquish.
 
 The libraries are plain files in this repository (no git submodules). Only what the build uses is
 kept: examples, tests, documentation and sample data were left out. They are not updated
@@ -16,12 +16,12 @@ automatically; to update one, copy the needed parts of a newer upstream version 
 | `recastnavigation/` | https://github.com/recastnavigation/recastnavigation | 6dc1667f580357e8a2154c28b7867bea7e8ad3a7 (v1.6.0) | zlib | everything but `Recast/{Include,Source}`, `Detour/{Include,Source}` and `License.txt`; local minimal CMake builds these two libraries only |
 | `JoltPhysics/` | https://github.com/jrouwe/JoltPhysics | e77f175595e64cb44218cc9d9d56fc365ad0e36a (v5.6.0) | MIT | everything but `Jolt/`, `Build/CMakeLists.txt` and `LICENSE` (examples, test framework, unit/performance tests, viewer, documentation, assets and build helper scripts omitted) |
 | `meshoptimizer/` | https://github.com/zeux/meshoptimizer | 9e1f07b159d3cb777f1c67ed31fc11fd117986f4 (v1.3) | MIT (`LICENSE.md`) | everything but `src/` and `LICENSE.md`; local CMake builds the library. The cluster hierarchy builder adapts upstream `demo/clusterlod.h` in `common/graphics/mesh/clusterlod.cpp` |
-| `dmusic/` | https://github.com/GothicKit/dmusic | b73b270b94714b8ec8d9d0b2a9f3a5c445da52d1 | MIT | `docs/`, `examples/` |
-| `rapidjson/` | https://github.com/Tencent/rapidjson | f54b0e47a08782a6131cc3d60f94d038fa6e0a51 (v1.1.0) | MIT | everything but `include/` (header-only) |
-| `cgltf/` | https://github.com/jkuhlmann/cgltf | 360db1a95480fe102ae9c69b27c5d101167ff5ba (v1.15) | MIT | everything but `cgltf.h` and `LICENSE` (single-header GLB parser) |
-| `TinySoundFont/` | https://github.com/schellingb/TinySoundFont | 92a8f0e9fe3c98358be7d8564db21fc4b1142d04 | MIT | `examples/`, `sfotool/` |
+| `../../sdk/content/native/lib/dmusic/` | https://github.com/GothicKit/dmusic | b73b270b94714b8ec8d9d0b2a9f3a5c445da52d1 | MIT | `docs/`, `examples/` |
+| `../../sdk/content/native/lib/rapidjson/` | https://github.com/Tencent/rapidjson | f54b0e47a08782a6131cc3d60f94d038fa6e0a51 (v1.1.0) | MIT | everything but `include/` (header-only) |
+| `../../sdk/content/native/lib/cgltf/` | https://github.com/jkuhlmann/cgltf | 360db1a95480fe102ae9c69b27c5d101167ff5ba (v1.15) | MIT | everything but `cgltf.h` and `LICENSE` (single-header GLB parser) |
+| `../../sdk/content/native/lib/TinySoundFont/` | https://github.com/schellingb/TinySoundFont | 92a8f0e9fe3c98358be7d8564db21fc4b1142d04 | MIT | `examples/`, `sfotool/` |
 | `luau/` | https://github.com/luau-lang/luau | 3d91c9d5c280c95bfc4be63aac46012cf861d394 (0.748) | MIT (`LICENSE.txt`, `lua_LICENSE.txt`) | everything except `Common/`, `Ast/`, `Bytecode/`, `Compiler/`, `VM/` and licenses (`Analysis/`, `CodeGen/`, `CLI/`, `Config/`, `Inliner/`, `Require/`, `extern/`, `tests/`, `bench/`, `fuzz/`, `tools/` omitted); local minimal CMake builds the five static libraries |
-| `edd-dbg/`, `miniz/` | as in upstream OpenGothic | — | see the directories | — |
+| `edd-dbg/`, `../../sdk/content/native/lib/miniz/` | as in upstream OpenGothic | — | see the directories | — |
 
 Git metadata of the libraries (`.git`, `.github`, `.gitmodules`, `.gitignore`) was not copied.
 
@@ -42,7 +42,7 @@ Keep these when updating a library from upstream.
   `currentAllocatedSize` and live Vulkan allocations (including cached allocator pages).
   `tempestLoadProbeEnabled()` caches the exact `JIVAT_LOADPROBE=1` switch once for the
   engine and counters; ordinary runs skip GPU sampling and allocation bookkeeping.
-- `cgltf/` `cgltf.h`: removed a tab from an otherwise empty line to pass the repository's
+- `../../sdk/content/native/lib/cgltf/` `cgltf.h`: removed a tab from an otherwise empty line to pass the repository's
   diff whitespace check; parser code is unchanged.
 - `../../converters/zengin/vendor/ZenKit/` `Vfs::set_open_observer` (`Vfs.hh`, `Vfs.cc`): optional successful-open callback
   with the winning archive filename or host file path, set before mounting. File nodes keep
@@ -70,6 +70,7 @@ Keep these when updating a library from upstream.
   measures the loudness of a voice line, `common/graphics/mesh/lipsync.cpp`).
 - `Tempest/Engine/gapi/vulkan/vdevice.h`, `gapi/directx12/dxdevice.h`: `TextureFormat::RG16F` (added for Metal with
   MetalFX Temporal) maps to `VK_FORMAT_R16G16_SFLOAT` and `DXGI_FORMAT_R16G16_FLOAT`: the G-buffer's motion vectors.
+  In `gapi/metal/mtdevice.mm` it is also a storage format: compute shaders write the velocity of the water solver.
 - `Tempest/Engine/gapi/metal/mtshader.cpp`: shader compile errors (SPIRV-Cross and MSL) go to `Log::e` in
   every build, not only without `NDEBUG`; the MSL source is still dumped only in debug builds. The
   unconditional `Log::d(msl)` of every mesh shader is removed (with `-ms 1` it put about 24 000 lines
@@ -84,7 +85,7 @@ Keep these when updating a library from upstream.
   `gapi/directx12/dxpipeline.cpp`: `RenderState::setColorWriteMask` sets the written channels per color
   attachment (all by default). Blood decals change the GBuffer albedo without its alpha, which holds the
   material hint bits (`shader/blood/blood_decal.frag`).
-- `rapidjson/include/rapidjson/document.h`: `GenericStringRef::operator=` deleted (GCC 15 diagnoses the
+- `../../sdk/content/native/lib/rapidjson/include/rapidjson/document.h`: `GenericStringRef::operator=` deleted (GCC 15 diagnoses the
   old one), and `memcpy` into `GenericValue`/`Member` storage goes through `void*`, as upstream does now
   (clang's `-Wnontrivial-memcall`; the engine builds with `-Werror`). The symmetric comparison operators
   call the member explicitly to prevent recursive overload resolution under GCC 13 in C++20.

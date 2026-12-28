@@ -31,6 +31,18 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def engine_source_provenance(source: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    files = 0
+    for root in (source, source.parent / "converters/zengin", source.parent / "sdk/content/native"):
+        for path in sorted(root.rglob("*")):
+            if path.is_file():
+                digest.update(str(path.relative_to(source.parent)).encode())
+                digest.update(bytes.fromhex(sha256(path)))
+                files += 1
+    return digest.hexdigest(), files
+
+
 def engine_library_provenance(directory: Path) -> dict[str, Any]:
     """Hash our build archives by name; vendored archives are outside this set."""
     for name in ("libJivat.a", "libengine-platform.a"):
@@ -126,18 +138,12 @@ def provenance(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("reset save differs from archived baseline")
     if sha256(args.config) != reference_manifest["config_sha256"]:
         raise RuntimeError("scenario config differs from archived baseline")
-    source = hashlib.sha256()
-    source_files = 0
-    for path in sorted(args.source.rglob("*")):
-        if path.is_file():
-            source.update(str(Path("Jivat") / path.relative_to(args.source)).encode())
-            source.update(bytes.fromhex(sha256(path)))
-            source_files += 1
+    source, source_files = engine_source_provenance(args.source)
     return {"schema_version": 1, "kind": "body_headless_stage2",
             "recorded_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(), "platform": platform.platform(),
             "python": platform.python_version(), "headless": True,
-            "binary_sha256": sha256(args.runner), "source_sha256": source.hexdigest(),
+            "binary_sha256": sha256(args.runner), "source_sha256": source,
             **(engine_library_provenance(args.engine_library) if args.engine_library else {}),
             "source_files_hashed": source_files,
             "save_sha256": sha256(args.save), "config_sha256": sha256(args.config),

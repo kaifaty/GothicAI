@@ -24,7 +24,7 @@ ssh "$queue_host" 'df -h "$HOME"'
 if [[ "$stage" == measure-hd ]]; then
   ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   ssh "$queue_host" "cat > '$task/measure-hd.sh'" <<'MEASURE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -179,7 +179,7 @@ if [[ "$stage" == train-hd ]]; then
   # Keep the running baseline's source and build untouched.
   ssh "$queue_host" "mkdir -p '$task/hd-source' '$task/logs'"
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/hd-source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/hd-source/"
   ssh "$queue_host" "cat > '$task/train-hd.sh'" <<'HD'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -267,7 +267,7 @@ HD
 fi
 ssh "$queue_host" "mkdir -p '$task/source' '$task/logs'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 ssh "$queue_host" "cat > '$task/prepare-detours.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail

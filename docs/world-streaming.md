@@ -157,7 +157,7 @@ ordinary reads and CPU model preparation. The collision reserve applies to file
 demand even for nearby views. Already scheduled cell work follows the normal
 publication order. A promotion joins an existing read of the same block.
 
-[Archive reads](../Jivat/common/worldentityarchive.cpp) use independent offsets
+[Archive reads](../sdk/content/native/common/worldentityarchive.cpp) use independent offsets
 and at most 1 MiB per transfer. A short response can only supply fully received,
 CRC-checked blocks. Removing the last subscriber cancels that block. The owner
 checks the world epoch and subscription before publication. Shutdown drains

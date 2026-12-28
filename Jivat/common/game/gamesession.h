@@ -10,7 +10,6 @@
 #include <memory>
 #include <unordered_map>
 
-#include "game/gamerules.h"
 #include "game/scripttypes.h"
 #include "modkit/contentregistry.h"
 #include "modkit/entityid.h"
@@ -20,6 +19,8 @@
 
 enum class PlayerId : uint32_t;
 struct PlayerCommand;
+class AiOuputPipe;
+class GameRules;
 class World;
 class WorldRegions;
 struct PreparedWorld;

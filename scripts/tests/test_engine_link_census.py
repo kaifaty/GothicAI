@@ -84,6 +84,9 @@ def test_object_mapping(tmp_path):
     assert census.classify(str(engine / "common/ui/consolewidget.cpp"), engine, build) == ("common/ui/consolewidget.cpp", "rpg")
     assert census.classify(str(engine / "lib/Tempest/Engine/x.cpp"), engine, build)[1] is None
     assert census.classify(str(build / "shader/sprv/shader.cpp"), engine, build)[1] is None
+    sdk = tmp_path / "sdk/content/native"
+    assert census.classify(str(sdk / "common/programdata.cpp"), engine, build)[1] == "import"
+    assert census.classify(str(sdk / "lib/miniz/miniz.c"), engine, build)[1] is None
     assert census.classify(None, engine, build) == ("", None)
     rule, inputs = census.query_inputs(
         "jivat/Gothic2Notr:\n  input: CXX_EXECUTABLE_LINKER__Gothic2Notr\n    main.cpp.o\n    | libJivat.a\n"

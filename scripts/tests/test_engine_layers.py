@@ -74,6 +74,15 @@ def test_census_counts_violations_and_vm_reach(repo):
     assert c["per_layer"]["platform"]["vm_transitive"] == 1
     assert c["per_layer"]["platform"]["vm_direct"] == 0
 
+    # A forwarding header cannot mask a transitive dependency on the SDK's VM.
+    write(repo, "common/daedalus/vm.h", '#include "../../../sdk/content/native/common/daedalus/vm.h"\n')
+    native = repo / "sdk/content/native/common/daedalus/vm.h"
+    native.parent.mkdir(parents=True)
+    native.write_text("#pragma once\n")
+    moved = layers.census(repo / "Jivat")
+    assert moved["layer_of"]["../sdk/content/native/common/daedalus/vm.h"] == "import"
+    assert moved["per_layer"]["platform"]["vm_transitive"] == 1
+
 
 def test_check_warns_only_about_added_edges(repo, monkeypatch, capsys):
     monkeypatch.chdir(repo)

@@ -1,4 +1,5 @@
 #include "navtransitions.h"
+#include "game/gamerules.h"
 #include "game/navigationeyeworld.h"
 #include "navdemos.h"
 

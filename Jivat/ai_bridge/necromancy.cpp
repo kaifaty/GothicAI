@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/storyscripthost.h"
 #include "gameservices.h"

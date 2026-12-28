@@ -74,6 +74,7 @@
 #include "graphics/mesh/clusterlod.h"
 #include "graphics/mesh/clusterpages.h"
 #include "worldchunkmanifest.h"
+#include "worldbinary.h"
 
 #include <array>
 #include <cstdint>
@@ -208,32 +209,17 @@ asset::PolygonFlagSet unpackFlags(uint16_t flags, int16_t sector);
 
 // ---- what the cooked files share (this chunk and the index, worldchunkindex.h) ----
 
-constexpr uint32_t ByteOrder    = 0x01020304u;
 constexpr uint32_t EntrySize    = 32;  // a directory entry
 constexpr uint32_t SectionAlign = 16;
-
-inline uint32_t le32(const uint8_t* p) {
-  return uint32_t(p[0]) | (uint32_t(p[1])<<8) | (uint32_t(p[2])<<16) | (uint32_t(p[3])<<24);
-  }
-inline uint64_t le64(const uint8_t* p) { return uint64_t(le32(p)) | (uint64_t(le32(p+4))<<32); }
 
 // "<what> <name>: <part>: <reason>", the error of every rejected cooked file.
 [[noreturn]] void reject(const std::string& what, const std::string& name, const std::string& part,
                          const std::string& reason);
 
 // Little-endian writer: a header, the directory, then sections in type order.
-class Writer {
+class Writer : public ByteWriter {
   public:
-    std::vector<uint8_t> out;
-
-    void u8(uint8_t v) { out.push_back(v); }
-    void u16(uint16_t v) { u8(uint8_t(v)); u8(uint8_t(v>>8)); }
-    void u32(uint32_t v) { for(unsigned i=0;i<4;++i) u8(uint8_t(v>>(8*i))); }
-    void u64(uint64_t v) { for(unsigned i=0;i<8;++i) u8(uint8_t(v>>(8*i))); }
-    void i32(int32_t v)  { u32(uint32_t(v)); }
     void f32(float v);
-    void put32(size_t at, uint32_t v) { for(unsigned i=0;i<4;++i) out[at+i]=uint8_t(v>>(8*i)); }
-    void put64(size_t at, uint64_t v) { for(unsigned i=0;i<8;++i) out[at+i]=uint8_t(v>>(8*i)); }
     // Room for count directory entries at the current end; then section() fills them in type order.
     void directory(uint32_t count);
     // Aligns, writes the body and its directory entry (type is 1-based).

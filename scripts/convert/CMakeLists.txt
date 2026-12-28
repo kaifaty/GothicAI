@@ -14,10 +14,10 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
   set(BUILD_SQUISH_WITH_SSE2 OFF CACHE BOOL "" FORCE)
 endif()
 add_subdirectory(../../converters/zengin/vendor/ZenKit zenkit EXCLUDE_FROM_ALL)
-add_library(miniz STATIC ../../Jivat/lib/miniz/miniz.c)
+add_library(miniz STATIC ../../sdk/content/native/lib/miniz/miniz.c)
 set(DM_BUILD_STATIC ON CACHE INTERNAL "")
 set(DM_ENABLE_ASAN OFF CACHE INTERNAL "")
-add_subdirectory(../../Jivat/lib/dmusic dmusic EXCLUDE_FROM_ALL)
+add_subdirectory(../../sdk/content/native/lib/dmusic dmusic EXCLUDE_FROM_ALL)
 include(../../Jivat/cmake/BaseImport.cmake)
 # runtime manifest reading, cooked chunks, world cloth and the MSVC flag (one list with the game)
 include(../../Jivat/cmake/BaseRuntime.cmake)
@@ -27,7 +27,7 @@ endif()
 add_executable(content-convert convert.cpp stressbase.cpp stressmeshes.cpp clusterlodcensus.cpp ../../Jivat/common/basestore.cpp
   treenanitecook.cpp ../../Jivat/tools/treenaniteasset.cpp
   ../../Jivat/tools/nativebasecatalogimport.cpp
-  ../../Jivat/common/game/definitions/nativebasecatalog.cpp
+  ../../sdk/content/native/common/game/definitions/nativebasecatalog.cpp
   ../../Jivat/common/world/voblayer.cpp ../../Jivat/common/world/movablevobs.cpp
   ../../Jivat/common/game/definitions/particlecontent.cpp)
 if(WIN32)
@@ -50,7 +50,7 @@ target_include_directories(content-convert PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 target_include_directories(content-convert PRIVATE ../../Jivat/common ../../Jivat/tools)
 add_subdirectory(../../Jivat/tools/prepare prepare)
 target_link_libraries(content-convert PRIVATE jivat-content-prepare)
-target_include_directories(content-convert SYSTEM PRIVATE ../../Jivat/lib/rapidjson/include ../../Jivat/lib/miniz)
+target_include_directories(content-convert SYSTEM PRIVATE ../../sdk/content/native/lib/rapidjson/include ../../sdk/content/native/lib/miniz)
 if(NOT MSVC)
   target_compile_options(content-convert PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wconversion>)
 endif()
@@ -75,12 +75,12 @@ target_include_directories(content-convert PRIVATE "${NPC_SNAPSHOT_GENERATED_DIR
 add_executable(gothic-npc-snapshot-contract EXCLUDE_FROM_ALL ../../Jivat/tests/npc_snapshot_contract.cpp
   ${native_definition_readers}
   ../../Jivat/tools/itemdefinitionimport.cpp
-  ../../Jivat/common/game/definitions/nativebasecatalog.cpp
+  ../../sdk/content/native/common/game/definitions/nativebasecatalog.cpp
   ../../Jivat/common/game/placementdefinitionruntime.cpp
   ../../Jivat/common/world/objects/npcroutinetable.cpp
   ../../Jivat/common/world/waypoint.cpp)
 target_include_directories(gothic-npc-snapshot-contract PRIVATE "${NPC_SNAPSHOT_GENERATED_DIR}")
-target_include_directories(gothic-npc-snapshot-contract SYSTEM PRIVATE ../../Jivat/lib/rapidjson/include)
+target_include_directories(gothic-npc-snapshot-contract SYSTEM PRIVATE ../../sdk/content/native/lib/rapidjson/include)
 target_link_libraries(gothic-npc-snapshot-contract PRIVATE gothic-npc-snapshot gothic-base-runtime)
 if(NOT MSVC)
   target_compile_options(gothic-npc-snapshot PRIVATE -Wall -Wextra -Wconversion)

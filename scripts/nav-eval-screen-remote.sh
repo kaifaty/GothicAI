@@ -27,7 +27,7 @@ for name in save.sav accepted-links.txt jump-links.txt places.json familiar.bin;
 done
 SETUP
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$queue_host:$runtime/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$queue_host:$runtime/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
   "$queue_host:$runtime/input/"
 printf -v phase 'cat > %q' "$runtime/phase.sh"

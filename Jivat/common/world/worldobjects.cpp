@@ -1,3 +1,4 @@
+#include "game/gamerules.h"
 #include "game/worldstatestorage.h"
 #include "worldobjects.h"
 

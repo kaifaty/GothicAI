@@ -1,4 +1,5 @@
 #include "npccontroller.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 
 #include <Tempest/Log>

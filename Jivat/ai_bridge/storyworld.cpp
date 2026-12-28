@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/inventory.h"
 #include "game/storyscripthost.h"

@@ -1,6 +1,7 @@
 #include "gothic.h"
 #include "resources.h"
 
+#include "game/gamerules.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/musicdefinitions.h"
 #include "game/definitions/nativebasecatalog.h"

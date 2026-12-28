@@ -15,6 +15,7 @@
 #endif
 
 #include "../game/societyexport.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "world/world.h"
 #include "world/residentdistrict.h"
