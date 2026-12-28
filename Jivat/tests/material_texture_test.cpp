@@ -1533,6 +1533,9 @@ void projectedHeight(Tempest::Device& device) {
   checkNormal(22,0.36f,0.48f,-0.8f);
   // On the arch, projected +X is (0.64,0.48,0), length 0.8, while +Z keeps its full length.
   checkNormal(23,0.7104f,-0.4672f,-0.48f);
+  require(samples[17].control==1.f && samples[20].control==2.f && samples[22].control==4.f &&
+          samples[23].control==3.f && samples[27].control==7.f,
+          "resolve must visit exactly the active axes on faces, the arch and a diagonal");
   const auto checkPlane=[&](size_t index,float u,float v) {
     const auto& p=samples[index];
     require(p.x==u && p.y==v && p.z==-u && p.control==-v,
