@@ -1,0 +1,295 @@
+diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+index 94ec881a5..2a0795c4e 100644
+--- a/OpenGothic/common/graphics/renderer.cpp
++++ b/OpenGothic/common/graphics/renderer.cpp
+@@ -1,5 +1,6 @@
+ #include "renderer.h"
+ #include "resources.h"
++#include <fstream>
+ #include "settings.h"
+ #include "gameservices.h"
+ #include "renderer_internal.h"
+@@ -1050,6 +1051,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
+     } else {
+     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+     }
++  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    drawAmbient(cmd, wview);
++    cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
++    }
+   drawAmbient(cmd, wview);
+   drawLights(cmd, wview);
+   drawSky(cmd, wview);
+@@ -1563,6 +1569,8 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+   {
+   auto enc = cmd.startEncoding(device);
+   taa.shot = true;
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
+   captureLandscapeDepth = landscapeCoverage!=nullptr;
+   draw(img,enc,frameId,*wview,*camera);
+   captureLandscapeDepth = false;
+@@ -1571,6 +1579,25 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
+
+   auto sync = device.submit(cmd);
+   sync.wait();
++  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    static unsigned id = 0;
++    auto dump = [&](auto& buf,const char* name) {
++      std::vector<char> bytes(buf.byteSize());
++      if(bytes.size()<=16) return;
++      device.readBytes(buf,bytes.data(),bytes.size());
++      std::ofstream dst(std::string(name)+std::to_string(id+1)+".bin",std::ios::binary);
++      dst.write(bytes.data(),bytes.size());
++      Log::i("audit: ",name," ",bytes.size());
++      };
++    dump(gi.audit,"audit");
++    dump(gi.taps,"taps");
++    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
++    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
++    const auto file = std::string("linear-")+std::to_string(++id)+".rgba16f";
++    std::ofstream out(file,std::ios::binary);
++    out.write(reinterpret_cast<const char*>(frame.data()),frame.dataSize());
++    Log::i("linear: ",file," ",frame.w(),"x",frame.h()," PT frames ",pt.numFrames);
++    }
+   if(landscapeCoverage!=nullptr) {
+     const auto depth = device.readPixels(landscapeDepth);
+     *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
+diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+index e6ba3f559..b75857c7e 100644
+--- a/OpenGothic/common/graphics/renderer.h
++++ b/OpenGothic/common/graphics/renderer.h
+@@ -448,6 +448,7 @@ class Renderer final {
+     RenderGraph::TransientPool transientPool;
+     RenderGraph::FrameGraph    frameGraph;
+
++    Tempest::Attachment       linearProbeShot;
+     Tempest::Attachment       sceneLinear;
+     // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
+     // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
+@@ -622,6 +623,8 @@ class Renderer final {
+       Tempest::StorageBuffer    voteTable, hashTable, freeList, newList, voteTiles;
+       Tempest::StorageBuffer    requests;           // the age histogram and the requests of probes at hits
+       Tempest::StorageBuffer    probes;
++      Tempest::StorageBuffer    audit, taps;
++      Tempest::StorageImage     pointLit, originLit;
+       Tempest::StorageBuffer    activeProbes;       // indirect dispatch headers + compacted active probe IDs
+       Tempest::StorageImage     probesGBuffDiff;
+       Tempest::StorageImage     probesGBuffNorm;
+diff --git a/OpenGothic/common/graphics/renderer_gi.cpp b/OpenGothic/common/graphics/renderer_gi.cpp
+index 4a41d969b..f2026e9fe 100644
+--- a/OpenGothic/common/graphics/renderer_gi.cpp
++++ b/OpenGothic/common/graphics/renderer_gi.cpp
+@@ -669,6 +669,8 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
+   cmd.setBinding(14,probes);
+   cmd.setBinding(15,lightsTree.bvh);
+   cmd.setBinding(16,probesRadiance);
++  cmd.setBinding(22, usesImage2d(gi.pointLit,TextureFormat::R32U,4096,4096));
++  cmd.setBinding(23, usesImage2d(gi.originLit,TextureFormat::R32U,4096,4096));
+   cmd.setBinding(17,newList);
+   cmd.setBinding(18,voteTable);
+   cmd.setBinding(19,requests);
+@@ -773,6 +775,12 @@ void Renderer::prepareGiAmbientHalf(Encoder<CommandBuffer>& cmd, const WorldView
+   cmd.setBinding(7, halfDiffSky);
+   cmd.setBinding(8, halfDepth);
+   cmd.setBinding(9, halfNormal);
++  cmd.setBinding(12, usesSsboInit(gi.audit, taa.shot ? 248*540*26*16 : 16));
++  cmd.setBinding(13, gi.probesRadiance);
++  cmd.setBinding(14, gi.probesGBuffDiff, Sampler::nearest());
++  cmd.setBinding(15, gi.pointLit);
++  cmd.setBinding(16, gi.originLit);
++  usesSsboInit(gi.taps, taa.shot ? 480*1080*4*16 : 16);
+   if(useOrm) {
+     cmd.setBinding(10, activeGbufOrm(),  Sampler::nearest());
+     cmd.setBinding(11, gi.halfFolCrown);
+@@ -988,6 +996,7 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
+                          gi.halfDiffSky.size()==halfSize;
+     if(useHalf) {
+       cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
++      cmd.setBinding(15, gi.taps);
+       cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
+       cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+       if(useOrm) {
+diff --git a/OpenGothic/shader/lighting/pt/pathtrace.frag b/OpenGothic/shader/lighting/pt/pathtrace.frag
+index 131bace19..a6c7f78a0 100644
+--- a/OpenGothic/shader/lighting/pt/pathtrace.frag
++++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+@@ -223,7 +223,7 @@ vec3 sampleLocalLight(vec3 norm, vec3 rayOrigin, inout Random rngState) {
+
+ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+   // Bound work even for paths trapped between nearly lossless surfaces.
+-  const int numBounces = 129;
++  const int numBounces = 2;
+
+   Random rngState   = srand(uvec2(gl_FragCoord.xy), scene.tickCount32);
+   vec3   thruput    = vec3(1);
+@@ -294,7 +294,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
+     direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
+ #endif
+
+-    //if(bounce==0)
++    if(bounce>0)
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
+diff --git a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+index 49c6c0a27..39124f6f7 100644
+--- a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
++++ b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+@@ -42,6 +42,7 @@ vec3 unprojectDepthAt(ivec2 fragCoord, float z, ivec2 screenSize, mat4 viewProje
+   return ret.xyz / ret.w;
+   }
+
++layout(binding=15,std430) buffer Taps { vec4 data[]; } taps;
+ void main() {
+   const ivec2 fragCoord = ivec2(gl_FragCoord.xy);
+   const ivec2 fullSize  = ivec2(textureSize(depth, 0));
+@@ -82,6 +83,7 @@ void main() {
+   const float wx[2]      = float[2](1.0 - f.x, f.x);
+   const float wy[2]      = float[2](1.0 - f.y, f.y);
+   const float sigmaZInv2 = 1.0 / (0.06 * 0.06);
++  vec4 weights=vec4(0);
+
+   vec3  ambAcc  = vec3(0.0);
+   float wAcc    = 0.0;
+@@ -120,6 +122,7 @@ void main() {
+
+       const vec4 t0 = texelFetch(halfDiffSky, hc, 0);
+       ambAcc += t0.rgb * w;
++      weights[oy*2+ox]=w;
+       wAcc   += w;
+ #if defined(MATERIAL_MAPS)
+       skyAcc += t0.a * w;
+@@ -159,6 +162,13 @@ void main() {
+
+   vec3 color = linear;
+   color *= ambient * ao;
++  if(taps.data.length()>1 && fragCoord.y<1080 && (fragCoord.x<240 || fragCoord.x>=1680) && fragCoord.x<1920) {
++    int k=(fragCoord.y*480+(fragCoord.x<240 ? fragCoord.x : fragCoord.x-1440))*4;
++    taps.data[k]=vec4(linear*scene.exposure,ao);
++    taps.data[k+1]=vec4(ambient,wAcc);
++    taps.data[k+2]=weights;
++    taps.data[k+3]=vec4(bestTap,base);
++    }
+ #if defined(MATERIAL_MAPS)
+   if(orm.a > 0.5 && isGBufHair(diff4.a)) {
+     color *= hairMultiScatterTint(linear, orm.r);
+diff --git a/OpenGothic/shader/lighting/rt/probe_ambient_half.comp b/OpenGothic/shader/lighting/rt/probe_ambient_half.comp
+index 6bede17c8..7b6890cb3 100644
+--- a/OpenGothic/shader/lighting/rt/probe_ambient_half.comp
++++ b/OpenGothic/shader/lighting/rt/probe_ambient_half.comp
+@@ -34,6 +34,78 @@ layout(binding = 11, rgba16f) uniform writeonly image2D outFolCrown;
+ #endif
+
+ #include "lighting/rt/probe_ambient_common.glsl"
++layout(binding=12,std430) buffer Capture { vec4 data[]; } audit;
++layout(binding=13,r32ui) uniform readonly uimage2D samplesRGB;
++layout(binding=14) uniform sampler2D samplesHit;
++layout(binding=15,r32ui) uniform readonly uimage2D pointLit;
++layout(binding=16,r32ui) uniform readonly uimage2D originLit;
++
++void recordProbe(ivec2 hc,vec3 p,vec3 n,int lod,vec3 stored) {
++  if(audit.data.length()<2 || hc.y>=540 || (hc.x>=124 && hc.x<836) || hc.x>=960)
++    return;
++  int off = (hc.y*248 + (hc.x<124 ? hc.x : hc.x-712))*26;
++  audit.data[off] = vec4(p,lod);
++  audit.data[off+1] = vec4(n,scene.exposure);
++  audit.data[off+2] = vec4(stored / probeStoreScale,1);
++  probeQuery q;
++  probeQueryInitialize(q,p+n*probeCageBias,lod);
++  int j=0;
++  bool err=false;
++  float total=0;
++  vec3 exact=vec3(0), est=vec3(0), rear=vec3(0), sky=vec3(0), raw=vec3(0);
++  vec3 pointSum=vec3(0),originSum=vec3(0);
++  while(probeQueryProceed(q)) {
++    vec3 node=probeQueryWorldPos(q);
++    vec3 d=node-p;
++    uint id=0;
++    Probe pr=readProbe(probeQueryGridPos(q),node,id,err);
++    float w=dot(d,n)>0.0 ? max(.01,dot(normalize(d),n))/(dot(d,d)+.00001) : 0.;
++    bool valid=(pr.bits & TRACED_BIT)!=0u;
++    bool bad=(pr.bits & BAD_BIT)!=0u;
++    float weight=valid ? w*(bad ? .00001 : 1.) : 0.;
++    audit.data[off+8+j*2]=vec4(valid ? pr.pos : node,valid ? float(id) : -1.);
++    audit.data[off+9+j*2]=vec4(w,weight,float(valid),float(bad));
++    ++j;
++    if(weight<=0.) continue;
++    total+=weight;
++    float count=0.;
++    vec3 a=vec3(0), b=vec3(0), c=vec3(0), e=vec3(0);
++    vec3 ps=vec3(0),os=vec3(0);
++    for(uint i=0u;i<256u;++i) {
++      ivec2 uv=gbufferCoord(id,i);
++      uint v=imageLoad(samplesRGB,uv).r;
++      if(v==0xffffffffu) continue;
++      vec3 l=unpackRGB9E5(v)/probeStoreScale;
++      float x=dot(n,sampleSphere(i,256u,0.));
++      vec3 s=l*(1.+2.*x+.625*(3.*x*x-1.));
++      a+=l*4.*max(x,0.);
++      b+=s;
++      if(x<=0.) c+=s;
++      if((uint(texelFetch(samplesHit,uv,0).a*255.+.5)&4u)!=0u) e+=l*4.*max(x,0.);
++      else {
++        ps+=unpackRGB9E5(imageLoad(pointLit,uv).r)/probeStoreScale*4.*max(x,0.);
++        os+=unpackRGB9E5(imageLoad(originLit,uv).r)/probeStoreScale*4.*max(x,0.);
++        }
++      count++;
++      }
++    float f=weight/max(count,1.);
++    exact+=a*f;
++    pointSum+=(ps+e)*f;
++    originSum+=(os+e)*f;
++    est+=max(b,vec3(0))*f;
++    rear+=c*f;
++    sky+=e*f;
++    raw+=a*weight/256.;
++    }
++  float div=total>0. ? total : 1.;
++  audit.data[off+3]=vec4(exact/div,total);
++  audit.data[off+4]=vec4(est/div,float(err));
++  audit.data[off+5]=vec4(rear/div,0.);
++  audit.data[off+6]=vec4(sky/div,0.);
++  audit.data[off+7]=vec4(raw/div,0.);
++  audit.data[off+24]=vec4(pointSum/div,0.);
++  audit.data[off+25]=vec4(originSum/div,0.);
++  }
+
+ void main() {
+   const ivec2 halfCoord = ivec2(gl_GlobalInvocationID.xy);
+@@ -103,6 +175,7 @@ void main() {
+   ProbeGatherResult res;
+   bool err = false;
+   probeGather(basePos, pos, norm, lod, true, probeSpecOn, reflDir, crownThrough, throughDir, false, res, err);
++  recordProbe(halfCoord,basePos,norm,lod,res.colorSum.rgb);
+
+   imageStore(outDiffSky, halfCoord, vec4(res.colorSum.rgb, res.skyVisibilitySum));
+ #if defined(MATERIAL_MAPS)
+diff --git a/OpenGothic/shader/lighting/rt/probe_lighting.comp b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+index 6bc6302fb..edd51daa9 100644
+--- a/OpenGothic/shader/lighting/rt/probe_lighting.comp
++++ b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+@@ -67,6 +67,8 @@ layout(binding = 13, std430) readonly buffer Hbo { uint hashTable[]; };
+ layout(binding = 14, std430) buffer Pbo { ProbesHeader probeHeader; Probe probe[]; };
+ layout(binding = 15, std430) readonly buffer BVH { BVHNode node[]; } lightsTree; // lights_bvh.comp
+ layout(binding = 16, r32ui) uniform restrict uimage2D probesRadiance;
++layout(binding=22,r32ui) uniform writeonly uimage2D pointLit;
++layout(binding=23,r32ui) uniform writeonly uimage2D originLit;
+ layout(binding = 17, std430) readonly buffer Nbo { uint newList[]; }; // the new probes, probe_allocation.comp
+ layout(binding = 18, std430) buffer Hbo0 { uint voteTable[]; };          // requests of probes at hits
+ layout(binding = 19, std430) buffer Rbo  { uint ageHistogram[probeAgeBuckets]; ProbeRequest request[]; } req;
+@@ -508,7 +510,12 @@ vec4 shadeSample(const vec3 rayOrigin, const vec3 rayDirection, uint probeId, ui
+   direct += localLight(sp, key) * (max(1.0, scene.exposure) / scene.exposure);
+
+   vec3 hit = albedo * direct * Fd_Lambert;
+-  hit += albedo * bounce(pos, norm, probeId, sampleId, stamp, hasPrev); // Fd_Lambert is in the probes' integration
++  sp.a=0.; sp.b=0.;
++  vec3 lamps=localLight(sp,key)*(max(1.,scene.exposure)/scene.exposure);
++  vec3 pointColor=albedo*(sunLight(norm,at)*scene.sunColor+lamps)*Fd_Lambert;
++  vec3 originColor=albedo*(sunLight(norm,pos)*scene.sunColor+lamps)*Fd_Lambert;
++  imageStore(pointLit,uv,uvec4(packRGB9E5(pointColor*probeStoreScale)));
++  imageStore(originLit,uv,uvec4(packRGB9E5(originColor*probeStoreScale)));
+   return vec4(hit, 1);
+   }
+ #endif
