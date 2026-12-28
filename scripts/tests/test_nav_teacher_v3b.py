@@ -27,7 +27,7 @@ def test_runtime_binary_and_assets_are_separate_from_shared_inputs_and_outputs(t
         path = task / "discovery" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
-    binary = runtime / "build/opengothic/gothic-body-runner"
+    binary = runtime / "build/jivat/gothic-body-runner"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"teacher-v3b")
     monkeypatch.setattr(measurement.memory, "frozen_cases", lambda _: selected_cases())
@@ -57,12 +57,12 @@ def test_trace_allowlist_is_fixed_before_parallel_evaluation(tmp_path, monkeypat
     monkeypatch.setattr(measurement, "configure", lambda _: None)
     monkeypatch.setattr(measurement.memory, "identity", lambda *_: dict(memory_cost_trace_case_ids=selected))
     monkeypatch.setattr(measurement.memory, "frozen_cases", lambda _: cases)
-    monkeypatch.setenv("OPENGOTHIC_NAV_MEMORY_TRACE", "inherited setting")
+    monkeypatch.setenv("JIVAT_NAV_MEMORY_TRACE", "inherited setting")
     invoked = []
 
     def evaluate(options):
         invoked.append(options)
-        assert measurement.os.environ["OPENGOTHIC_NAV_MEMORY_TRACE"] == (",".join(selected) if selected else "0")
+        assert measurement.os.environ["JIVAT_NAV_MEMORY_TRACE"] == (",".join(selected) if selected else "0")
         for row in cases:
             if row["id"] in selected:
                 trace = tmp_path / "evaluation" / mode / row["cohort"] / row["id"] / "memory-cost.bin"

@@ -102,11 +102,11 @@ The exact entrance lies in the accepted set `~/.local/share/gothic-ai/remaster/t
 ```bash
 content-convert cook-tree-nanite "$fir_glb" "$materials_json" "$out/fir-a.tndg" > "$out/fir-a.tsv"
 
-shader_src=OpenGothic/shader/materials
+shader_src=Jivat/shader/materials
 compile() {
   local source=$1 target=$2
   shift 2
-  glslangValidator -V --target-env vulkan1.2 -IOpenGothic/shader "$@" \
+  glslangValidator -V --target-env vulkan1.2 -IJivat/shader "$@" \
     "$shader_src/tree_nanite_$source" -o "$out/tree_nanite_$target.spv"
   spirv-val --target-env vulkan1.2 "$out/tree_nanite_$target.spv"
 }
@@ -118,8 +118,8 @@ compile raster.mesh direct_verify.mesh -DDIRECT_RASTER -DVERIFY
 compile direct.frag direct_verify.frag -DVERIFY
 compile resolve.frag resolve_verify.frag -DVERIFY
 
-c++ -std=c++20 -O3 -I"$vulkan_headers/include" -IOpenGothic/common \
-  OpenGothic/tools/treenanitepilot.cpp OpenGothic/tools/treenaniteasset.cpp \
+c++ -std=c++20 -O3 -I"$vulkan_headers/include" -IJivat/common \
+  Jivat/tools/treenanitepilot.cpp Jivat/tools/treenaniteasset.cpp \
   -l:libvulkan.so.1 -o "$out/tree-nanite-pilot"
 ```
 

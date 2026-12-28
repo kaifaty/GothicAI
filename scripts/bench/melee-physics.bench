@@ -1,4 +1,4 @@
-# OPENGOTHIC_MELEE_BENCH=fixture BENCH_HOST=local; change only the setup row for the matrix.
+# JIVAT_MELEE_BENCH=fixture BENCH_HOST=local; change only the setup row for the matrix.
 seed 73013
 cheat god
 set time 12 0

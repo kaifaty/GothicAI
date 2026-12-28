@@ -177,9 +177,9 @@ run="$3"
 cpu_quota="$4"
 renderer_threads="$5"
 lock_wait="$6"
-binary="$HOME/gothic-ai/physics-stage1/$engine/build/opengothic/Gothic2Notr"
+binary="$HOME/gothic-ai/physics-stage1/$engine/build/jivat/Gothic2Notr"
 if [[ "$engine" == bullet ]]; then
-  binary="$HOME/gothic-ai/physics-stage1/bullet/reference/opengothic/Gothic2Notr"
+  binary="$HOME/gothic-ai/physics-stage1/bullet/reference/jivat/Gothic2Notr"
 fi
 [[ -z "$7" ]] || binary="$7"
 out="$root/runs/$run"
@@ -278,7 +278,7 @@ PY
     --setenv="VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" \
     --setenv="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json" \
     --setenv="LP_NUM_THREADS=$renderer_threads" --setenv=ALSOFT_DRIVERS=null --setenv=GOTHIC_AI=1 \
-    --setenv="OPENGOTHIC_TEXTURES=" --setenv="DECIDER_URL=" \
+    --setenv="JIVAT_TEXTURES=" --setenv="DECIDER_URL=" \
     --setenv=LLM=off --setenv=ASR=fake --setenv=TTS=fake \
     --setenv=UV_NO_DEV=1 --setenv=UV_FROZEN=1 \
     --setenv="PHYSICS_E2E_BINARY=$binary" --setenv="GAME_BIN=$out/game-wrapper.sh" \

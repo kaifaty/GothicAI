@@ -38,10 +38,10 @@ After the 1A–3A steps, the engine has lightweight `Npc`/`ObjVisual`, SoA table
 
 ## 3. Implementation plan
 
-1. `OpenGothic/common/world/simeventbus.{h,cpp}` — typed event bus.
-2. `OpenGothic/common/world/statuseffects.{h,cpp}` —  `StatusDef` declarative registry, sparse storage, tag interactions, `WorldScheduler` scheduling, cache `StatusModifiers`, `forget(Npc&)`.
+1. `Jivat/common/world/simeventbus.{h,cpp}` — typed event bus.
+2. `Jivat/common/world/statuseffects.{h,cpp}` —  `StatusDef` declarative registry, sparse storage, tag interactions, `WorldScheduler` scheduling, cache `StatusModifiers`, `forget(Npc&)`.
 3. Integration into `WorldObjects` / `World` (`World::events()`, `World::statuses()`), `Npc` (`hasStatusEffects()`, `~Npc()`), `npc_damage.cpp`, `movealgo.cpp`, `meleestamina.{h,cpp}` + `npc_melee_moves.cpp`.
-4.  `gothic-mechanics-contract` (`OpenGothic/tests/mechanics_contract.cpp`) contract: complete verification of `SimEventBus`, all 4 glass politics, tag element interactions DOT/HoT, `forget`, Modifiers and Scale `100k` Test of Unaffected NPC + `1k` Active Statuses.
+4.  `gothic-mechanics-contract` (`Jivat/tests/mechanics_contract.cpp`) contract: complete verification of `SimEventBus`, all 4 glass politics, tag element interactions DOT/HoT, `forget`, Modifiers and Scale `100k` Test of Unaffected NPC + `1k` Active Statuses.
 
 ## 4. Acceptance criteria
 

@@ -1,6 +1,6 @@
 # Sky and fog with the observer's height (plPosY) from WorldView::bbox().
 # Four viewpoints of streaming-shots at noon and at 20:00 (sun ~18 degrees up).
-# Run on one host: main and the fix with streaming, and OPENGOTHIC_STREAMING=0 as the reference.
+# Run on one host: main and the fix with streaming, and JIVAT_STREAMING=0 as the reference.
 seed 73013
 deterministic on
 cheat god

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The price of a round of shadow-flicker.md: scripts/bench/perf-trees.bench, 2560x1440, the GPU's passes
-# (OPENGOTHIC_GPU_PASSES=1), on sets of `scripts/content/fir_set.py forest`. Each checkout is built on the perf stand
+# (JIVAT_GPU_PASSES=1), on sets of `scripts/content/fir_set.py forest`. Each checkout is built on the perf stand
 # under its own folder; then one quiet queue job runs the runs of PRICE_RUNS on each set. The results come back to
 # <out>/<label> with one set, <out>/<set>/<label> with more.
 #   reports/engine/2026-11-16-modern-trees/shadow_flicker_price.sh /absolute/local/out /main/checkout [local set]
 # The second round (the defaults): the forest of 1 024 full spruces, this checkout, main, this checkout again - two
 # runs of the change, the control of main once (the user's limit of 2026-11-18). The third round:
-#   PRICE_TASK=tree-shadow-rhythm PRICE_RUNS='fix:0 main:1' PRICE_ENV='OPENGOTHIC_MESH_LEVELS=1' \
+#   PRICE_TASK=tree-shadow-rhythm PRICE_RUNS='fix:0 main:1' PRICE_ENV='JIVAT_MESH_LEVELS=1' \
 #   PRICE_SETS="levels=$S/round-3/sets/tree-cost-1024-levels control=$S/sets/tree-cost-0" shadow_flicker_price.sh ...
 # PRICE_TASK: the folder of the task on the host (~/gothic-ai/<task>, /mnt/shared/gothic-ai/<task>); PRICE_SETS:
 # name=local path, separated by spaces; PRICE_RUNS: label:checkout (0 this one, 1 main) in their order; PRICE_ENV: more
@@ -41,9 +41,9 @@ for i in 0 1; do
   name="${NAMES[$i]}" root="${ROOTS[$i]}"
   fingerprint="$(ROOT="$root" source_fingerprint)"
   source="$HOME_R/gothic-ai/perf-stand/$(perf_checkout "$root")/source"
-  ssh "$HOST" "mkdir -p '$source/OpenGothic' '$source/scripts/bench'"
+  ssh "$HOST" "mkdir -p '$source/Jivat' '$source/scripts/bench'"
   rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' \
-    "$root/OpenGothic/" "$HOST:$source/OpenGothic/"
+    "$root/Jivat/" "$HOST:$source/Jivat/"
   rsync -a "$root"/scripts/{ryzen-build.sh,perf.sh,perf_report.py,perf_gpu_log.py,base-ensure.sh,ryzen_game.py} "$HOST:$source/scripts/"
   rsync -a --delete --exclude='/build*/' "$root/scripts/convert/" "$HOST:$source/scripts/convert/"
   rsync -a "$root"/scripts/bench/perf-*.bench "$HOST:$source/scripts/bench/"
@@ -68,7 +68,7 @@ for set in "${SET_LIST[@]}"; do
     label="${run%%:*}" i="${run#*:}"
     [[ ${#SET_LIST[@]} == 1 ]] || label="${set%%=*}/$label"
     LABELS+=("$label")
-    JOB+="echo \"price: $label\"; env ${ENVS[$i]} NO_BUILD=1 PERF_ENV='OPENGOTHIC_CONTENT=$TASK/content/${set%%=*} OPENGOTHIC_GPU_PASSES=1 ${PRICE_ENV:-}' bash ${SRC[$i]}/scripts/perf.sh __run $REMOTE_OUT/$label trees || echo \"price: $label FAILED\""$'\n'
+    JOB+="echo \"price: $label\"; env ${ENVS[$i]} NO_BUILD=1 PERF_ENV='JIVAT_CONTENT=$TASK/content/${set%%=*} JIVAT_GPU_PASSES=1 ${PRICE_ENV:-}' bash ${SRC[$i]}/scripts/perf.sh __run $REMOTE_OUT/$label trees || echo \"price: $label FAILED\""$'\n'
   done
 done
 "$ROOT/scripts/gq" --host "$HOST" run --class quiet --threads 4 --mem 5G --gpu-mem 4G --display \

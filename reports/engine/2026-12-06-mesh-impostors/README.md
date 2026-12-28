@@ -38,7 +38,7 @@ Distribute the already adopted pipeline of octahedral imposters ([`tree-impostor
    - `VisualObjects::get` registers static objects with `mesh.levels.empty() && mesh.impostor.px > 0` (as normal objects so `obj.clusterLod`) in `objectsLevels` and reserve `impostorShadowCmd` (`shadowOnly=true`by the number of clusters `obj.clusterCount` for `.clod`).
    - V `preFrameUpdateLevels()` when entering the imposter `.clod` switch `commandId` all `obj.clusterCount` clusters on `obj.impostorShadowCmd` (`pMain=nullptr`, `pHiZ=nullptr`, `pShadow`/`pVsm` active); the main G buffer receives one instantaneous card (2 triangle) on the all multi-material object (`obj.levelSub == 0`) and shadows and `RtScene` (BLAS) retain 3D geometry.
    - When `setAsGhost` is changed, `obj.level` is reset so that when the ghost returns, the clusters synchronize purely.
-   - The old switches: `OPENGOTHIC_IMPOSTORS=0`, `[INTERNAL] impostors=0`, test bench commands `impostor force|off|auto`.
+   - The old switches: `JIVAT_IMPOSTORS=0`, `[INTERNAL] impostors=0`, test bench commands `impostor force|off|auto`.
 3. **Content Tools and Converter.**
    - `scripts/convert/clusterlodcensus.cpp` (`cook-mesh-lod`, `cluster-lod-census`) builds `.clod` for top-level `"impostor"` interstitials, skipping only discrete interstitials `"levels"`.
    - `scripts/content/impostor_bake.py` supports `"levels"` -free mixes (writes top-level `"impostor"`, takes optional `--source <glb>`, multiple visuals in one run, and checks for no simlinks on indexes, lock file, and atlases before reading/write on the `SECURITY.md`).
@@ -46,7 +46,7 @@ Distribute the already adopted pipeline of octahedral imposters ([`tree-impostor
 
 ## 3. Acceptance criteria
 
-- ** C++ (CPU + GPU contracts without Gothic base):** `gothic-mesh-impostor-test` (`check-mesh-impostor`) checks the loading of the upper-level `"impostor"` for single GLB and `.clod`,  `pickLevel` hysteresis without `levels`, `rtSlice` 0 level retention, `OPENGOTHIC_IMPOSTORS=0`, independence from `OPENGOTHIC_MESH_LEVELS=0` and `OPENGOTHIC_CLUSTER_LOD=0`, deviation of conflict with `"levels"`, transparent/window material and broken fields/atlases without breaking the interference itself; regime `--gpu` confirms the switch 3D / `.clod` imposter card in `Off`, `Force` and `Auto` (far → imposter, back close → 3D) on the real world `WorldView` + `Renderer` (Apple Metal / Vulkan).
+- ** C++ (CPU + GPU contracts without Gothic base):** `gothic-mesh-impostor-test` (`check-mesh-impostor`) checks the loading of the upper-level `"impostor"` for single GLB and `.clod`,  `pickLevel` hysteresis without `levels`, `rtSlice` 0 level retention, `JIVAT_IMPOSTORS=0`, independence from `JIVAT_MESH_LEVELS=0` and `JIVAT_CLUSTER_LOD=0`, deviation of conflict with `"levels"`, transparent/window material and broken fields/atlases without breaking the interference itself; regime `--gpu` confirms the switch 3D / `.clod` imposter card in `Off`, `Force` and `Auto` (far → imposter, back close → 3D) on the real world `WorldView` + `Renderer` (Apple Metal / Vulkan).
 - **Build `.clod` + imposter:** `content-convert cook-mesh-lod`  `cluster-lod-census --meshes` builds and accounts for `.clod` for top-level interference `"impostor"`.
 - **Tests Python:** `scripts/content/test_fir_set.py` and `scripts/content/test_building_set.py` check baking without `levels` (idempotence, stripping of old atlases, refusal on simlinks, multi-material object) and transfer of atlases to the `compose`.
 - **Live check on Mac Metal:** baking real-life props `working-43` (single GLB `NW_HARBOUR_CRATEPILE_01` and  `.clod` `NW_HARBOUR_CANON_01`)multi-material, collect `.clod` via `content-convert cook-mesh-lod`, render the paired frames of "3D / `.clod` | Imposter" on Metal near and at the threshold distance (~48 px).
@@ -54,7 +54,7 @@ Distribute the already adopted pipeline of octahedral imposters ([`tree-impostor
 ## 4. Results of the audits
 
 1. **Auto contract C++ (`gothic-mesh-impostor-test`, Apple M1 Pro / Metal):**
-   - `check-mesh-impostor` (without GPU and Gothic)base: `46` base contract checks + `19` `--check-switch impostors-off` (`OPENGOTHIC_IMPOSTORS=0` disables imposter  `.clod`) + `19` `--check-switch levels-off` (`OPENGOTHIC_MESH_LEVELS=0` does not interfere with the upper level imposter and `.clod`) — **84/84 PASS**.
+   - `check-mesh-impostor` (without GPU and Gothic)base: `46` base contract checks + `19` `--check-switch impostors-off` (`JIVAT_IMPOSTORS=0` disables imposter  `.clod`) + `19` `--check-switch levels-off` (`JIVAT_MESH_LEVELS=0` does not interfere with the upper level imposter and `.clod`) — **84/84 PASS**.
    - `gothic-mesh-impostor-test --gpu` (Apple Metal, `WorldView` + `Renderer`): **57/57 PASS**.
      -  `OWN_WIN_PROP` window/emission material rejects imposter with preservation `.clod` (`28 clusters`).
      - `.clod`- `OWN_PROP`: the center of the frame `3d=(64,44,30)` (`green=0`), `force=(81,176,87)` (`green=9216/9216`), `far_auto=(81,175,89)` (`green=1024/1024` on `z=1600`), return `back=(64,43,30)` (`green=10`).

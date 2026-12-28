@@ -1,6 +1,6 @@
 # Item effects (reports/engine/2026-11-19-item-effects) at night by the tavern: items of every kind of effect lying on
 # the ground (potions, a rune, a stone, an amulet, the fire bow, Beliar's claw), then the claw and the fire bow carried,
-# the claw drawn, the bow drawn. `itemfx` counts the live effects. Run it again with OPENGOTHIC_ITEM_EFFECTS=0 for
+# the claw drawn, the bow drawn. `itemfx` counts the live effects. Run it again with JIVAT_ITEM_EFFECTS=0 for
 # «off | on», or with a content set of own particles (magic_fire_set.py fire_bow) for «the game's | ours».
 seed 73013
 cheat god

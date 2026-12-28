@@ -17,7 +17,7 @@
 2. Откройте в терминале распакованную папку `GothicAI-linux-x64-…-tools` и подготовьте базу. Укажите путь к вашей чистой установке Gothic II.
 
    ```bash
-   ./OpenGothic/build/opengothic/content-convert resolve "/путь/к/Gothic II"
+   ./Jivat/build/jivat/content-convert resolve "/путь/к/Gothic II"
    ```
 
    Это занимает несколько минут. Готовые данные и ролики хранятся в `~/.cache/gothic-ai/base`.

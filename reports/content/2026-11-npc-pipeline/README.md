@@ -169,6 +169,6 @@ blender -b $R/c1/reg_sub.blend -P $H/skin/render_skin.py -- $R/views.json $K/ski
 $PY $H/skin/likeness.py $R/views.json $H/fit/params-3a.json $RAW front_ref.png profile_ref.png $K $K/likeness.jpg $M
 blender -b $W/probe.blend -P $H/mpfb/export_test_head.py -- <каталог контента> --hero $R/c1 $R eye.png \
   --skin $K/skin.png --brows brows_none.png --hair $K/hair.npz $K/hair.png --beard $K/beard.npz $K/beard.png
-TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<каталог контента> \
+TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen JIVAT_CONTENT=<каталог контента> \
   scripts/bench.sh scripts/bench/hero-head.bench <папка клипов>
 ```

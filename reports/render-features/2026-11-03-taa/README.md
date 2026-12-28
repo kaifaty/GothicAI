@@ -14,7 +14,7 @@ The second is important Mac. On Retina M1 Pro street stands 25–41 ms GPU per f
 
 - **Still frame:** converging TAA is close to supersampling 8–16 samples per pixel. Each frame is shifted by a fraction of a pixel by the Holton sequence (2, 3), the story accumulates with a weight of about 0,9: a new frame gives a new picture of the camera ~10 %. After ~16 frames, the contribution of the first frame is less 20 % ([Karis 2014](#sources)).
 - **Movement:** edges do not "crawl the ladder", foliage and thin lines (ropes, railings, branches) do not flicker. There is no plume behind the moving NPC: in the frame where the background opened, it is not cloudy longer than a few frames.
-- **Cost:** one full screen pass: current frame 3×3 window and bicubic history sampling. We measure our prices through `perf.sh` and `OPENGOTHIC_GPU_SKIP`. We don’t trust other people’s Metal numbers.
+- **Cost:** one full screen pass: current frame 3×3 window and bicubic history sampling. We measure our prices through `perf.sh` and `JIVAT_GPU_SKIP`. We don’t trust other people’s Metal numbers.
 
 ## How others do and where are the traps
 

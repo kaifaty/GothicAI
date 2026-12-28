@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sheets of the contact-shadow measure (../README.md, "Замер контактных теней") from three runs of
-contact-shadow.bench: the game, the reference (OPENGOTHIC_VSM=0: shadows by a ray) and the run without GI
-(OPENGOTHIC_GI=0: the ambient light takes SSAO).
+contact-shadow.bench: the game, the reference (JIVAT_VSM=0: shadows by a ray) and the run without GI
+(JIVAT_GI=0: the ambient light takes SSAO).
 
     uv run --no-project --with pillow python contact_sheets.py <game> <reference> <without GI> <out dir>
 

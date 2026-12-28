@@ -28,7 +28,7 @@ Materials Epic Games / CD Projekt Red (*Unreal Fest 2025 / SIGGRAPH 2025: Nanite
 
 ### Reference numbers and principles
 
-| Parameter | Industry benchmark (UE 5.6/5.7 Nanite Foliage) | Adaptation for OpenGothic (`.clod` v5) |
+| Parameter | Industry benchmark (UE 5.6/5.7 Nanite Foliage) | Adaptation for Jivat (`.clod` v5) |
 |---|---|---|
 | Base cell | Brick **`4×4×4`** voxels with **`uint64` bat-mask** (`64` bit = `8 Б`) | Exactly **`4×4×4`**, `uvec2 occMask` (`64` bit = `8 Б`) |
 | Granularity of the cluster | The cluster combines many `4×4×4` bricks (a single BVH/page unit) | **Up to `64` bricks per cluster** (`≤ 4 096` voxels/clusters –) fits perfectly into our 6-bit `primId (0..63)`  `VisBuffer` |
@@ -42,32 +42,32 @@ Materials Epic Games / CD Projekt Red (*Unreal Fest 2025 / SIGGRAPH 2025: Nanite
 1. **Mixing bark and foliage in one voxel cluster** → "soapy" patches of green on the trunk and brown on the needles.
    - *Protection:* strong `material` (`Triangle::locked` /flag `materialIsFoliage`). The stem and skeletal branches (`6 422` triug. in spruce) remain common opaque triangular clusters at all distances to the impostor; oxelize **foliage/needle-only**.
 2. **"Cubic" lighting and brightness/glare jump at the junction `3D-иглы ↔ Воксели`.**
-   - *Protection:* **never use the cube face** in quality lighting-standard. Each occupied voxel stores **square-weighted** (already with **Crown Normal Transfer**), **linear** (tone shift tolerance `≤ 0,5 %`), **Crown Openness (`AO`)** in the [`crown_light.glsl`](../../../OpenGothic/shader/lighting/crown_light.glsl) (`CrownShadeFloor = 0,25`) convention and **normalization (Toksvig)** added to the `roughness` bricks to prevent far voxels from flickering speculatively.
+   - *Protection:* **never use the cube face** in quality lighting-standard. Each occupied voxel stores **square-weighted** (already with **Crown Normal Transfer**), **linear** (tone shift tolerance `≤ 0,5 %`), **Crown Openness (`AO`)** in the [`crown_light.glsl`](../../../Jivat/shader/lighting/crown_light.glsl) (`CrownShadeFloor = 0,25`) convention and **normalization (Toksvig)** added to the `roughness` bricks to prevent far voxels from flickering speculatively.
 3. **"Baldness" (holes) or "blowning" (cotton comas) when voxelizing thin needles.**
    - *Protection:* instead of spot sampling (loss 80 % of needles) or blind dilatation (inflates to 16–32 cm), we consider **continuous 3 axial coating `cov ∈ [0, 1]`** for each voxel. When convolution `2×2×2 → 1` combine coating according to the optical law pass-through $c_{\text{parent}} = 1 - \prod (1 - c_{\text{child}})$ along-axis and binarize `4×4×4` brick with preservation total projection coating (light in the tolerance `≤ 1,0 п.п.`, the technique from [`tree-nanite-step2.md`](../2026-11-16-modern-trees/tree-nanite-step2.md)).
 4. **The gap between the crown wind and the branches / false screening at the borders.**
-   - *Protection:* OpenGothic already has bone wind (`274` bones in spruce, `tree_pose.comp`) and offline-bloating spheres `offlineWindBounds` (`computeTreeWindTravel`). Each `4×4×4` brick is attached to the dominant `boneId` (`12 бит`) bone and rotated/shifted entirely by a single matrix `TreePose` – zero gap with branches, accurate `motionVectors` via `meta.y` (past frame) and strict conservatism of Hi-Z boundaries and VSM.
+   - *Protection:* Jivat already has bone wind (`274` bones in spruce, `tree_pose.comp`) and offline-bloating spheres `offlineWindBounds` (`computeTreeWindTravel`). Each `4×4×4` brick is attached to the dominant `boneId` (`12 бит`) bone and rotated/shifted entirely by a single matrix `TreePose` – zero gap with branches, accurate `motionVectors` via `meta.y` (past frame) and strict conservatism of Hi-Z boundaries and VSM.
 5. **Degradation of VSM shadows on voxel foliage** (keynote UE 5.7).
-   - *Protection:*  OpenGothic `vsm.pageData` – hardware Z buffer (`D16/D32F`, [`renderer_vsm.cpp:131`](../../../OpenGothic/common/graphics/renderer_vsm.cpp#L131)). Voxel clusters in `-DVSM` are sent to the dedicated `vsmVoxelClusters[]` queue (on the finished `vsmDispClusters[]` template) with **`2×` the more severe `lodPx` threshold on the `mip >= 2`** and are drawn by the hardware piplin `vsm_voxel_raster.{mesh,vert,frag}`: for `≤ 2×2` bricks of VSM texel, a dense depth without DDA (`0` texture samples is output pure Early-Z), and 10-step DDA is only enabled on large nearby bricks `mip 0`.  `VsmCache` (`mip >= 2` static is fully maintained).
+   - *Protection:*  Jivat `vsm.pageData` – hardware Z buffer (`D16/D32F`, [`renderer_vsm.cpp:131`](../../../Jivat/common/graphics/renderer_vsm.cpp#L131)). Voxel clusters in `-DVSM` are sent to the dedicated `vsmVoxelClusters[]` queue (on the finished `vsmDispClusters[]` template) with **`2×` the more severe `lodPx` threshold on the `mip >= 2`** and are drawn by the hardware piplin `vsm_voxel_raster.{mesh,vert,frag}`: for `≤ 2×2` bricks of VSM texel, a dense depth without DDA (`0` texture samples is output pure Early-Z), and 10-step DDA is only enabled on large nearby bricks `mip 0`.  `VsmCache` (`mip >= 2` static is fully maintained).
 6. **Bad or expensive RT shadows / GI rays on voxels and cards.**
-   - *Protection:* [`ClusterPagePool::decodeRootProxyGraph`](../../../OpenGothic/common/graphics/clusterpagepool.cpp#L117) building RT Proxy-BLAS from root pages `.clod`. For voxel root clusters, it deterministically generates **100 % opaque greedy-meshed shell (`~400–600` triug. per crown + trunk)** without a single `any-hit` alpha test. This automatically closes the target **7.2b** (`GI-Trace` + `GI-Lighting`).
+   - *Protection:* [`ClusterPagePool::decodeRootProxyGraph`](../../../Jivat/common/graphics/clusterpagepool.cpp#L117) building RT Proxy-BLAS from root pages `.clod`. For voxel root clusters, it deterministically generates **100 % opaque greedy-meshed shell (`~400–600` triug. per crown + trunk)** without a single `any-hit` alpha test. This automatically closes the target **7.2b** (`GI-Trace` + `GI-Lighting`).
 
 ---
 
-## 3. Audit of opportunities and gaps OpenGothic
+## 3. Audit of opportunities and gaps Jivat
 
-Analysis of the codebase (`origin/main`, `d52c5d211`) showed that that the Nanite core in OpenGothic **structurally** to Nanite Voxels is without altering the visibility buffers BVH and page streaming:
+Analysis of the codebase (`origin/main`, `d52c5d211`) showed that that the Nanite core in Jivat **structurally** to Nanite Voxels is without altering the visibility buffers BVH and page streaming:
 
 ### What is already available and reused without changing contracts
 
 | Subsystem | Files | Ready for Nanite Voxels |
 |---|---|---|
-| **Free flag of the cluster** | [`clusterpages.h:22-24`](../../../OpenGothic/common/graphics/mesh/clusterpages.h#L22-L24), [`cluster_page_decode.glsl:16-18`](../../../OpenGothic/shader/materials/cluster_page_decode.glsl#L16-L18) |  4-bit `clusterFlags` (`colorBitsAndStride[31:28]`) has bits occupied `1`, `2`, `4`. ** `3` (`ClusterFlagVoxel = 8u`) bit free!** |
-| **64- Vulkan bit and 32 bit Metal `VisBuffer`** | [`vis_sw_raster.comp`](../../../OpenGothic/shader/materials/vis_sw_raster.comp), [`vis_resolve.frag:350-440`](../../../OpenGothic/shader/materials/vis_resolve.frag#L350-L440) | `visId = ((visClusterIdx + 1) << 7) \| (bit6 << 6) \| (primId & 0x3F)`. 6- `primId (0..63)` addresses **`brickIdx (0..63)`** directly in **`+0 Б` pixel-wise** and **0 format-shift** `visBuf64` / `visDepth32` / `visSwId32` / `visIdTex`! |
-| **64 KiB  4-Ar BVH pages and LRU** | [`clusterpages.h`](../../../OpenGothic/common/graphics/mesh/clusterpages.h), [`cluster_bvh_eval.comp`](../../../OpenGothic/shader/materials/cluster_bvh_eval.comp), [`cluster_page_cull.comp`](../../../OpenGothic/shader/materials/cluster_page_cull.comp) | `InPageCluster` fixed to 64 B (1 cache line). `ClusterBVH`, prefixed LRU, 2-Pass Hi-Z (`vis_hiz_retest.comp`) and `selectCutBvh` work strictly `bounds` and `InPageGroup::errorCm` are independent of the type of primitive within the cluster. |
-| **Bone wind and `motionVectors`** | [`tree_pose.comp`](../../../OpenGothic/shader/materials/tree_pose.comp), [`vis_tree_deform.glsl`](../../../OpenGothic/shader/materials/vis_tree_deform.glsl) | `treePoseMeta[rigIdx]` stores pointers to the `TreePose` palettes of current (`meta.x`) and past (`meta.y`) frames. |
-| ** `VIS_RESOLVE_FOLIAGE` basket and crown light** | [`vis_tile_classify.comp:134-138`](../../../OpenGothic/shader/materials/vis_tile_classify.comp#L134-L138), [`vis_resolve.frag:878-897`](../../../OpenGothic/shader/materials/vis_resolve.frag#L878-L897), [`crown_light.glsl`](../../../OpenGothic/shader/lighting/crown_light.glsl) | Bin 3 already routing all objects with `rigPoseRef != 0` / `BK_FOLIAGE` / `BK_CROWN` and displays `GBufFoliageBit`, `GBufCrownBit`, `outOrm.{b,a}`. |
-| ** VSM-Special Geometry queue** | [`clusterpagepool.cpp:856-872`](../../../OpenGothic/common/graphics/clusterpagepool.cpp#L856-L872), [`renderer_vsm.cpp:480-520`](../../../OpenGothic/common/graphics/renderer_vsm.cpp#L480-L520), [`vsm_disp_raster.vert`](../../../OpenGothic/shader/virtual_shadow/vsm_disp_raster.vert) | Ready-made `vsmDispClusters[]` + `vsmDispInd[]` + `vsm_page_prepare.comp` + Z graphics pass for Vulkan and Metal (`MS=1/0`). |
+| **Free flag of the cluster** | [`clusterpages.h:22-24`](../../../Jivat/common/graphics/mesh/clusterpages.h#L22-L24), [`cluster_page_decode.glsl:16-18`](../../../Jivat/shader/materials/cluster_page_decode.glsl#L16-L18) |  4-bit `clusterFlags` (`colorBitsAndStride[31:28]`) has bits occupied `1`, `2`, `4`. ** `3` (`ClusterFlagVoxel = 8u`) bit free!** |
+| **64- Vulkan bit and 32 bit Metal `VisBuffer`** | [`vis_sw_raster.comp`](../../../Jivat/shader/materials/vis_sw_raster.comp), [`vis_resolve.frag:350-440`](../../../Jivat/shader/materials/vis_resolve.frag#L350-L440) | `visId = ((visClusterIdx + 1) << 7) \| (bit6 << 6) \| (primId & 0x3F)`. 6- `primId (0..63)` addresses **`brickIdx (0..63)`** directly in **`+0 Б` pixel-wise** and **0 format-shift** `visBuf64` / `visDepth32` / `visSwId32` / `visIdTex`! |
+| **64 KiB  4-Ar BVH pages and LRU** | [`clusterpages.h`](../../../Jivat/common/graphics/mesh/clusterpages.h), [`cluster_bvh_eval.comp`](../../../Jivat/shader/materials/cluster_bvh_eval.comp), [`cluster_page_cull.comp`](../../../Jivat/shader/materials/cluster_page_cull.comp) | `InPageCluster` fixed to 64 B (1 cache line). `ClusterBVH`, prefixed LRU, 2-Pass Hi-Z (`vis_hiz_retest.comp`) and `selectCutBvh` work strictly `bounds` and `InPageGroup::errorCm` are independent of the type of primitive within the cluster. |
+| **Bone wind and `motionVectors`** | [`tree_pose.comp`](../../../Jivat/shader/materials/tree_pose.comp), [`vis_tree_deform.glsl`](../../../Jivat/shader/materials/vis_tree_deform.glsl) | `treePoseMeta[rigIdx]` stores pointers to the `TreePose` palettes of current (`meta.x`) and past (`meta.y`) frames. |
+| ** `VIS_RESOLVE_FOLIAGE` basket and crown light** | [`vis_tile_classify.comp:134-138`](../../../Jivat/shader/materials/vis_tile_classify.comp#L134-L138), [`vis_resolve.frag:878-897`](../../../Jivat/shader/materials/vis_resolve.frag#L878-L897), [`crown_light.glsl`](../../../Jivat/shader/lighting/crown_light.glsl) | Bin 3 already routing all objects with `rigPoseRef != 0` / `BK_FOLIAGE` / `BK_CROWN` and displays `GBufFoliageBit`, `GBufCrownBit`, `outOrm.{b,a}`. |
+| ** VSM-Special Geometry queue** | [`clusterpagepool.cpp:856-872`](../../../Jivat/common/graphics/clusterpagepool.cpp#L856-L872), [`renderer_vsm.cpp:480-520`](../../../Jivat/common/graphics/renderer_vsm.cpp#L480-L520), [`vsm_disp_raster.vert`](../../../Jivat/shader/virtual_shadow/vsm_disp_raster.vert) | Ready-made `vsmDispClusters[]` + `vsmDispInd[]` + `vsm_page_prepare.comp` + Z graphics pass for Vulkan and Metal (`MS=1/0`). |
 | **Generator of opaque spruce and bone rig** | [`scripts/content/mesh3d/blender/fir_nanite.py`](../../../scripts/content/mesh3d/blender/fir_nanite.py), [`scripts/convert/convert.cpp:1414`](../../../scripts/convert/convert.cpp#L1414) | He can collect 480k squirrel 274- with bone rig and pack it through `content-convert cook-tree-clod`. |
 
 ### Specific gaps what (needs to be implemented)
@@ -89,7 +89,7 @@ Analysis of the codebase (`origin/main`, `d52c5d211`) showed that that the Nanit
 
 ### 4.1.  `.clod` v5 version and header `InPageCluster` (64 byte)
 
--  [`OpenGothic/common/meshclusterlod.h`](../../../OpenGothic/common/meshclusterlod.h) adds `constexpr uint32_t VoxelVersion = 5u;` (reading `v2/v3/v4` is unchanged; assets without voxel clusters can remain `v4`, with voxels written as `v5`).
+-  [`Jivat/common/meshclusterlod.h`](../../../Jivat/common/meshclusterlod.h) adds `constexpr uint32_t VoxelVersion = 5u;` (reading `v2/v3/v4` is unchanged; assets without voxel clusters can remain `v4`, with voxels written as `v5`).
 - V `ClusterPages`:
   - `constexpr uint32_t PageFlagVoxels    = 8u;` (in `PageHeader::flags` / `InPageHeader::flags`).
   - `constexpr uint32_t ClusterFlagVoxel  = 8u;` (bit 3  `InPageCluster::colorBitsAndStride[31:28]`).
@@ -219,14 +219,14 @@ uint voxelRank(uvec2 mask, uint vIdx) {
     - If the size of the brick projection in VSM-texels `<= 2×2` → fragmentary shader does not start DDA and writes the depth of the front surface of the brick (`0` branches, hardware Z test).
     - If `> 2×2` Texels (Near `mip 0` Pages) → 10 Step Orthographic 3D DDA by `uvec2 occMask` in registers, `discard` by miss, `gl_FragDepth = hitDepth` by hit.
 - **RT Proxy-BLAS (`decodeRootProxyGraph`):**
-  - When decoding the root pages in [`clusterpagepool.cpp:117`](../../../OpenGothic/common/graphics/clusterpagepool.cpp#L117):
+  - When decoding the root pages in [`clusterpagepool.cpp:117`](../../../Jivat/common/graphics/clusterpagepool.cpp#L117):
     - Ordinary triangular clusters (trunk and main branches) are decoded as before.
     - For root voxel clusters (`V3`, `voxelSize = 32 см`, `~25` bricks per spruce) a deterministic **greedy meshing** of the outer faces is performed (`32 см` or `2×2×2` enlarged `64 см`) → `~400–600` **100 % opaque** triangles with averaged crown color/normality.
     - The proxy crown material is labeled **opaque** in RT scene (`0` `any-hit` shaders in `GI-Trace`, `GI-Lighting` and QQ `Reflections`!).
 
 ### 4.7. Sliding flag and compatibility
 
--  **`OPENGOTHIC_NANITE_VOXELS=0|1`** / `[INTERNAL] naniteVoxels=1` (`env > ini`, default `1` after acceptance V4).
+-  **`JIVAT_NANITE_VOXELS=0|1`** / `[INTERNAL] naniteVoxels=1` (`env > ini`, default `1` after acceptance V4).
 - With `naniteVoxels=0`, the cookie and the runtime work on a pure triangular `.clod` v4 /staff content path without changing existing scenes and assets.
 
 ---
@@ -257,7 +257,7 @@ uint voxelRank(uvec2 mask, uint vIdx) {
    - 0 holes 0 double-drawing `selectCutBvh` (triangles ↔ `V0 ↔ V1 ↔ V2 ↔ V3`), 100 compliance `parent.errorCm > refined.errorCm`.
    - Offline deviation of the `V0..V3` crown lumen from the reference 3D spruce: **`≤ 1,0 п.п.`**, linear albedo shift: **`≤ 0,5 %`**.
 2. ** Vulkan parity and Apple Silicon Metal (V2–V3):**
-   - Synthetic GPU Contract (`gothic-mesh-impostor-test --gpu` / New Voxel Test) `vis_voxel_raster` (Vulkan 64-bit vs Metal 32-bit 2-pass) and `vis_resolve` (voxel vs reference CPU raycast) — **`MAE ≤ 0,5/255`**, `0` Lost Pixels at the Brick Seats, `OPENGOTHIC_MS=1` and `=0` PASS.
+   - Synthetic GPU Contract (`gothic-mesh-impostor-test --gpu` / New Voxel Test) `vis_voxel_raster` (Vulkan 64-bit vs Metal 32-bit 2-pass) and `vis_resolve` (voxel vs reference CPU raycast) — **`MAE ≤ 0,5/255`**, `0` Lost Pixels at the Brick Seats, `JIVAT_MS=1` and `=0` PASS.
    - `scripts/engine_layers.py check --base origin/main --strict` = `0` breach; `scripts/debt.py check` = PASS; `TAA=0` parity on existing non-Voxel scenes (`highpoly-nanite`) **`MAE = 0`**.
 3. **Wind, VSM and RT-GI (V3):**
    - At maximum wind (`84,75 см` deviations in spruce) 0 gaps between the trunk and voxel crown 0 clipping Hi-Z/VSM borders, exact `motionVectors` (`0` doubles TAA).
@@ -274,9 +274,9 @@ uint voxelRank(uvec2 mask, uint vIdx) {
 
 | Stage | Contents | Audits and budget `ryzen-win` / `gq` |
 |---|---|---|
-| **V0. Research and specification** *(current PR)* |  UE 5.6/5.7, OpenGothic audit, `.clod` v5,  GPU algorithms and acceptance criteria | **0 run / 0 min** (paperwork) |
+| **V0. Research and specification** *(current PR)* |  UE 5.6/5.7, Jivat audit, `.clod` v5,  GPU algorithms and acceptance criteria | **0 run / 0 min** (paperwork) |
 | **V1. Offline vocciliator and `.clod` v5** | `ClusterLod::buildFoliageVoxels`, `ClusterFlagVoxel`  `ClusterPages`, `.clod` v5 in `MeshClusterLod`, `decodeRootProxyGraph` (greedy-meshed RT proxy), `content-convert cook-tree-clod --voxels`, CPU coating/tone/determinism tests | **0 run Ryzen / 0 min** (build and unit tests Mac + CI) |
-| **V2. `VisBuffer` Voxel Rasterizer + Resolve** | Routing `VisBuffer-Voxel` (`cluster_bvh_eval`, `cluster_page_cull`, `vis_hiz_retest`), `vis_voxel_raster.comp` (`VISBUF_64` + Metal `32_DEPTH/32_ID`), oxel-line `vis_resolve.frag`, `OPENGOTHIC_NANITE_VOXELS=0\|1`synthetic GPU-test Metal and Vulkan | **1 run Ryzen / ≤ 3 min** (validation Vulkan 64-bit on RTX 3080; Metal test Mac) |
+| **V2. `VisBuffer` Voxel Rasterizer + Resolve** | Routing `VisBuffer-Voxel` (`cluster_bvh_eval`, `cluster_page_cull`, `vis_hiz_retest`), `vis_voxel_raster.comp` (`VISBUF_64` + Metal `32_DEPTH/32_ID`), oxel-line `vis_resolve.frag`, `JIVAT_NANITE_VOXELS=0\|1`synthetic GPU-test Metal and Vulkan | **1 run Ryzen / ≤ 3 min** (validation Vulkan 64-bit on RTX 3080; Metal test Mac) |
 | **V3. Bone wind, `VSM` and RT Proxy-BLAS** | `TreePose` + `motionVectors`  `vis_voxel_raster`/`vis_resolve`, `vsmVoxelClusters[]` + `vsm_voxel_raster.{mesh,vert,frag}` + `vsm_page_prepare.comp`, opaque RT Proxy-BLAS, `VsmCache` verification and `GI-Trace` | **2 run Ryzen / ≤ 6 min** (shadow-checking/wind /GI  RTX 3080; parity Metal on Mac) |
 | **V4. Pilot AAA-ere and bench `perf-trees` (1 024 spruce)** | Upgrade of the spruce generator (3D-needles + Crown Normal Transfer + baked deep AO + per-instance)tone, `fir-a.clod` v5, A/B `perf-trees.bench` (`45k AlphaTest` vs `3D+Voxels+D6.6`), near/medium/long-range frames and transition clip for user acceptance | **4 run Ryzen / ≤ 12 min** (2× A/B timed + 1× `TAA=0` parity + 1 x clip / frames) |
 | **V5. Replication to 7 of the remaining breeds** *(after-admission V4)* | Tall spruce, groups of fir trees, oak (wide-leaved calibration `voxelSize`), small deciduous, semi-naked, dead, seedling | Separate budget after the acceptance of the pilot spruce |

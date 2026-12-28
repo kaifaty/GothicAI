@@ -56,7 +56,7 @@ Shadow rastering, GI computation, full-screen aisles – all add 5–9 % on the 
 
 ## 4. Frequency log check
 
-One `gq quiet` application for 10,4 min window agreed with the user.  [#1670](https://github.com/kaifaty/GothicAI/pull/1670) code on the `16340ba48`, `BENCH_HOST=ryzen PERF_REPEAT=2 scripts/perf.sh trees` commite, same forest and environment as the pair #1652: `OPENGOTHIC_HIZ_PRECISE=0 OPENGOTHIC_HIZ_HISTORY=0 OPENGOTHIC_GPU_PASSES=1 OPENGOTHIC_VSM_STATS=frames`, 2560×1440. Before the application, the card was idle in P8 when 40 °C. Raw data - `/mnt/shared/gothic-ai/perf-stand/runs/perf-20261120T132526Z-25053/` on Ryzen.
+One `gq quiet` application for 10,4 min window agreed with the user.  [#1670](https://github.com/kaifaty/GothicAI/pull/1670) code on the `16340ba48`, `BENCH_HOST=ryzen PERF_REPEAT=2 scripts/perf.sh trees` commite, same forest and environment as the pair #1652: `JIVAT_HIZ_PRECISE=0 JIVAT_HIZ_HISTORY=0 JIVAT_GPU_PASSES=1 JIVAT_VSM_STATS=frames`, 2560×1440. Before the application, the card was idle in P8 when 40 °C. Raw data - `/mnt/shared/gothic-ai/perf-stand/runs/perf-20261120T132526Z-25053/` on Ryzen.
 
 **Log**,  20 averages s (`gpu.csv`, counting once per second):
 
@@ -88,7 +88,7 @@ Passes, the price of which depends only on the permit, were separated into −0,
 
 ## How to reproduce
 
-[`clock.py`](clock.py) reads `frameprofile.csv` and `.gpu.csv` launches ( `OPENGOTHIC_GPU_PASSES=1` needed) and prints 4 second baskets: time, view, frame count, GPU frame and passes `TAA`, `SSAO-blur`, `Tonemapping`, `VSM-visibility`, `AmbientLight`, `GI-Alloc`, `Fog`. On Ryzen, on folders with `frameprofile.csv`, in order of application:
+[`clock.py`](clock.py) reads `frameprofile.csv` and `.gpu.csv` launches ( `JIVAT_GPU_PASSES=1` needed) and prints 4 second baskets: time, view, frame count, GPU frame and passes `TAA`, `SSAO-blur`, `Tonemapping`, `VSM-visibility`, `AmbientLight`, `GI-Alloc`, `Fog`. On Ryzen, on folders with `frameprofile.csv`, in order of application:
 
 ```bash
 python3 clock.py /mnt/shared/gothic-ai/tree-cost-drift/runs/drift-20261119T230155Z/P{1,2,3}/trees/repeat-1 > clock.jsonl

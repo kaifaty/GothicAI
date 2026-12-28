@@ -1,6 +1,6 @@
 # Lamp shadows under TAA (step 2d): still frames of the vsm-clips views, each after 1.5 s of a still camera (TAA has
 # converged), then 8 consecutive frames (<view>, <view>-f1 .. -f7) for the flicker of the penumbra.
-#   TEMPEST_WINDOW_SIZE=1920x1080 OPENGOTHIC_VSM=1 BENCH_HOST=local scripts/bench.sh <this file>
+#   TEMPEST_WINDOW_SIZE=1920x1080 JIVAT_VSM=1 BENCH_HOST=local scripts/bench.sh <this file>
 # Report: reports/render-features/2026-11-04-lamp-pcss/step-2d.md
 seed 73013
 cheat god

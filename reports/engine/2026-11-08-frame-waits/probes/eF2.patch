@@ -1,5 +1,5 @@
---- a/OpenGothic/shader/ssao/ssao.comp
-+++ b/OpenGothic/shader/ssao/ssao.comp
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
 @@ -100,7 +100,7 @@
      atomicAdd(vCnt, 1);
    barrier();

@@ -48,7 +48,7 @@ the operation is performed by P30 in the engine. Without it, the fields are exte
 beforehand. The server owner still supports the `body_heartbeat`; watchdog lease
 change. In the absence of a loaded `.bodynet` acquire deviates from
 `body_net_unavailable`. The engine loads the network once at start from
-`OPENGOTHIC_BODY_NET`, by default, from
+`JIVAT_BODY_NET`, by default, from
 `~/.local/share/gothic-ai/body/nets/p30.bodynet`; `hello.body_net` report
 `loaded`, `checkpoint_sha256` and `error`. The download error does not stop the game.
 
@@ -106,7 +106,7 @@ The end log retains the format `neural-body end … decisions=… policy=engine|
 field-free.
 Launcher transmits `llm.body_policy` server, but this setting only works when
 server running `--neural-body`. The launcher itself does not transmit the flag and launches the game
-without P30. The optional `llm.body_net` path is passed to the game as `OPENGOTHIC_BODY_NET`.
+without P30. The optional `llm.body_net` path is passed to the game as `JIVAT_BODY_NET`.
 
 ### Waiting for a secure border (v41)
 
@@ -201,9 +201,9 @@ Without uv and Python, it's going with previous body checks, no network fixtures
 
  `AiFar`/`AiFar2` and current distance  30 m release and realtime watchdog return native no later than the next tick, clearing the combat posture and its waits; physical reactions persist for native, cause remains in `release_reason` event `native_restored`. The test bench checks the removal of the hero at 90 m as an observer and as a real target, as well as his return near the recalculation of the long-range mode. Its C++ `statusJson(&actor,true)` call adds to `body_control_status` the `process_policy` (0 is the player 1 - ordinary, 2 - far from 30 m, 3 - from 60 m), `segment_remaining_ms`, `fai_gate`, `ani_gate`, `ai_gate`, `output_gate`, `interruptible`;  wire status retains the same pattern. Learning actors can keep a full update away.
 
-Build: `cmake --build OpenGothic/build --target gothic-body-watch-test`. Starting from the root of the repository: `OpenGothic/build/opengothic/gothic-body-watch-test -g "$GOTHIC_DIR" -devmode --scenario "$PWD/scripts/bench/body-api.bench"`. We need a game assets; retention. On Ryzen, assembly and launch go through `scripts/gq`.
+Build: `cmake --build Jivat/build --target gothic-body-watch-test`. Starting from the root of the repository: `Jivat/build/jivat/gothic-body-watch-test -g "$GOTHIC_DIR" -devmode --scenario "$PWD/scripts/bench/body-api.bench"`. We need a game assets; retention. On Ryzen, assembly and launch go through `scripts/gq`.
 
- melee AI reaction block requires `OPENGOTHIC_CONTENT=<content-staging/anim-strikes>`. Without the `T_1HDASHB` clip, he writes `melee AI fixture skipped: needs OPENGOTHIC_CONTENT with anim-strikes` and skips; the remaining phases of the test are performed.
+ melee AI reaction block requires `JIVAT_CONTENT=<content-staging/anim-strikes>`. Without the `T_1HDASHB` clip, he writes `melee AI fixture skipped: needs JIVAT_CONTENT with anim-strikes` and skips; the remaining phases of the test are performed.
 
 ## Launch on dev-ubuntu
 

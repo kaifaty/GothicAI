@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The lighting encoder's GPU interval per view from perf.sh runs with OPENGOTHIC_GPU_PASSES=1.
+"""The lighting encoder's GPU interval per view from perf.sh runs with JIVAT_GPU_PASSES=1.
 
     python3 lamp_passes.py <perf dir> [<perf dir> ...]
 

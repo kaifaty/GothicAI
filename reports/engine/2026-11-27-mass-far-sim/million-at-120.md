@@ -11,12 +11,12 @@
 | [Test setup Society](../2026-11-26-npc-10k-logical/README.md#phase-journal-0): 11 053 resident, day orders for 0,311 s, 120 058 records after initial placement. | With the same schedule, ×14,5 and linear growth of *record* million would give 10,86 million records per game day, on average **1 823 real-time**. It's not the metering of a million, the number of tasks a scheduler has, or the cost of a full AI. |
 | In the same stored journal in **23:00:20** — **8 108  4 085 residents** is per time stamp 4 083 starts classes, 4 023 goes on the road and two arrivals.  **2 001** outputs with the same pair of dots `957 → 1323`. It's after the start, not the download price. | If you synchronized the same routines per million would be about **734 thousands of records with one label**. This is a stress scenario, not a forecast for any world. Average bandwidth does not solve peak. For a 2 001 person, you can once prepare a common path, but the speed, consequences, armor and queue for each remain their own. |
 
-Source of peak: `~/.local/share/gothic-ai-main/npc-10k-logical-bench/stand-10k/society-day.journal`, SHA-256 begins with `f1a0e4b7d426b48a`.  `time`, unique `npc` and record type [journal v2](../../../OpenGothic/common/society/journal.cpp); first 08:00 tag is excluded. This is `routine` policy, without needs, decisions or fights. Game measurements for this note were not launched.
+Source of peak: `~/.local/share/gothic-ai-main/npc-10k-logical-bench/stand-10k/society-day.journal`, SHA-256 begins with `f1a0e4b7d426b48a`.  `time`, unique `npc` and record type [journal v2](../../../Jivat/common/society/journal.cpp); first 08:00 tag is excluded. This is `routine` policy, without needs, decisions or fights. Game measurements for this note were not launched.
 
 ## How should I live alone NPC
 
 1. **The permanent resident, not the body.** Each has a stable ID, routine, current occupation or section of the clock route, place/armor and changed personal condition. General schedules, models and routes are stored once. Inventory, relationships, quest changes, and memory belong to a specific person, but do not require a hot object for each frame. There is no instance of `Npc`, VM, Jolt capsule, skeleton or model task per person. The request "Where is he now?" is answered by the state for the requested playing time. This allows you to lead to a **same** hero after a few days of play.
-2. **The world is changing for reasons.** Getting to work, arriving, releasing the stove, the appearance of an opponent or changing the task - reasons to do the job. Between them, sleep is worthless; walking stores the path section and the rule for calculating the position, the need - the value, speed and deadline for crossing the threshold. The region has a queue of the nearest dates, at the place - the index of suitable waiting in the same order. No round-up of the population, including "checking if he is sleeping". The original [Society `refill`](../../../OpenGothic/common/society/decide.cpp) when vacating the place was overtaken by **everyone** residents; replacement of the index checked below.
+2. **The world is changing for reasons.** Getting to work, arriving, releasing the stove, the appearance of an opponent or changing the task - reasons to do the job. Between them, sleep is worthless; walking stores the path section and the rule for calculating the position, the need - the value, speed and deadline for crossing the threshold. The region has a queue of the nearest dates, at the place - the index of suitable waiting in the same order. No round-up of the population, including "checking if he is sleeping". The original [Society `refill`](../../../Jivat/common/society/decide.cpp) when vacating the place was overtaken by **everyone** residents; replacement of the index checked below.
 3. **The frame reads only what can affect the player.** For the street ahead of the movement and turn of the camera in advance preparing performances; A far-flung visible crowd can have cheap rendering without a full playing body. The full engine serves the hero and those for whom accurate collision, combat, conversation or scripting dependency are now important. Selection – by spatial index, floor, visibility and causal relationships: the quest order or flying projectile are important and abroad. Before the first visible frame, hitting or reading the script, the posture, support, direction and state are already correct. Long-range combat can be [catch up](far-fight.md), rather than getting the result backdated. The budget of the number of bodies is derived from the price of the most difficult necessary scene; the nearest enemy cannot be turned off due to a filled pool.
 4. **Mass event does not become a barrier to rendering.** Independent regions are preparing changes in parallel. A known schedule change can be prepared in advance or presented by one general immutable entry for a period with individual exceptions. Changing the door, ordering the hero or taking a seat invalidates only dependent calculation. When two NPC claim one furnace, the right is decided once, in a game order; the following observers are already reading the results. The frame gets a consistent shot and only changes to the visible area, not a copy of a million records. Do not shift the clock, do not miss decisions and do not show outdated NPC for the sake of the FPS. If the work cannot be prepared or grouped equivalently, it is included in the measured peak load.
 5. **Transfer has a single owner and a verifiable result.** When materialization is transmitted ID, site / floor, state of action and its clock, purpose, armor and effects; when leaving - change back. Interregional events and total RNG are seen in the same order relative to the rest of NPC, including readings before and after the original slot. The allocation of independent RNG streams would be a game changer. Saving captures agreed moment, deadlines and unfinished actions; after the loading, the same world continues. [City checks](next-step.md) I have already shown why the coordinates of the ends of the route are not enough: the graph has put his feet on the wrong floor in the NPC part. Until the exact continuation of the action is proven, it requires native work. Massive pullback on physics means budget failure, not a lethal hidden backup path.
@@ -44,7 +44,7 @@ After that, the proposed budget of the first ladder: **3 screenless run one on 1
 
 ## First district in the engine
 
-29 november. `OPENGOTHIC_SOCIETY_DISTRICT=<farm.json>` uploads additional population directly to Society when a new game starts. ID in the area - the source line index and the unalterable key. The data does not depend on the order of the native array.  `worlds/<имя>/resident-district` is written with the source data and the checkpoint with the queue; when downloading the area file is not required. Without this parameter and section in the save area is not created.
+29 november. `JIVAT_SOCIETY_DISTRICT=<farm.json>` uploads additional population directly to Society when a new game starts. ID in the area - the source line index and the unalterable key. The data does not depend on the order of the native array.  `worlds/<имя>/resident-district` is written with the source data and the checkpoint with the queue; when downloading the area file is not required. Without this parameter and section in the save area is not created.
 
 **What's running.** From the above journal, all selected ID with `time=82820`, `kind=TravelStarted`, `from=957`, `to=1323`; from the v3 upload, their source lines are taken in the same order, the graph and objects are left entirely. It's **2 001 additional resident, 1 053 native NPC in the game**. The `BAU_904_BAUER#1000` key in the area has ID 1000. People start the day in different places. Completely matching schedule inputs with the exception of the key gave 1 206 individual hours. They are separated only in schedule, without decisions, armor and throws RNG. When several groups travel the same path at the same time, the cell query checks the position once. When there is no deadline in the queue, tick does not visit residents. The processing of the deadlines is synchronized; the 0,25 limit is not proven by this.
 
@@ -56,7 +56,7 @@ After that, the proposed budget of the first ladder: **3 screenless run one on 1
 
 **Meeting.** Support check uses the game profile of the `NW_BIGFARM_PATH_021 → NW_BIGFARM_PATH_02` rib: in the `clock` pair, the height of the 3218,36 network cm, the legs - 3162,81 cm. Search in the vicinity uses the same support and distinguishes guilds for which the permissible step and slope may differ. Distance to the same name staff peasant in the small world - 11,48 cm, after eight steps - 14,34 cm. By the end, the native peasant performs the 5 stage at the furniture, at 1,73 m from the waypoint. The staff peasant here is a test of geometry, not a witness for the ID 1000.
 
-For reproduction on the finished assembly: `WORLD=NEWWORLD.ZEN OPENGOTHIC_SOCIETY_DISTRICT=<путь на машине игры> scripts/bench.sh society-npc-district <выход>`; later `SAVE=<выход>/session-district-mid.sav scripts/bench.sh society-npc-district-resume <выход-повтора>`. Native control — `WORLD=NEWWORLD.ZEN scripts/bench.sh society-npc-district-native <выход-контроля>`. He finds **starting-point** `SYMBOL#ordinal` just as the population was created and continues to observe the same object, not the nearest surname.
+For reproduction on the finished assembly: `WORLD=NEWWORLD.ZEN JIVAT_SOCIETY_DISTRICT=<путь на машине игры> scripts/bench.sh society-npc-district <выход>`; later `SAVE=<выход>/session-district-mid.sav scripts/bench.sh society-npc-district-resume <выход-повтора>`. Native control — `WORLD=NEWWORLD.ZEN scripts/bench.sh society-npc-district-native <выход-контроля>`. He finds **starting-point** `SYMBOL#ordinal` just as the population was created and continues to observe the same object, not the nearest surname.
 
 **Individual solutions in the game.**  Society configuration: 2 001 residents have their own clocks and teacher decisions. On the way, the query found 1 970 residents by checking 160 groups; ID 0  1000 was waiting for the place to arrive. This is a different set of actions than in the experience with forced routine choices.  23:00:20 in the game stream processed **2 004  37,796 ms** (included solutions and updates spatial index). This is a single screenless measurement, not a p99 frame. The budget 0,25 ms already in the area is not sustained. After the continuation with the same configuration matched 2 837 550 byte section of the area, SHA-256 `716d74fc5636fd077e32acda06f8bc43ca69418b98e8abbfb449553322d41ddc`.
 
@@ -73,12 +73,12 @@ Repeat without starting the game (from the root of the repository, after assembl
 ```sh
 d="$HOME/.local/share/gothic-ai/mass-far-sim/694968608-resident-district"
 python3 reports/engine/2026-11-27-mass-far-sim/check_district.py "$d/clock" "$d/clock-resume"
-c++ -std=c++20 -O2 -IOpenGothic/common "$d/warm-read.cpp" \
-    OpenGothic/build/common/society/libsociety-core.a -o "$d/warm-read"
+c++ -std=c++20 -O2 -IJivat/common "$d/warm-read.cpp" \
+    Jivat/build/common/society/libsociety-core.a -o "$d/warm-read"
 python3 "$d/warm-witness.py" "$d/warm-read"
 ```
 
- `OPENGOTHIC_SOCIETY_CONFIG=<путь к fixture/config.json на машине игры>` is used for the game run with the teacher at start and boot.  `publish_ns` time includes advances to `last_due`; `queue_pops` — the number of deadlines in this call, not the number of unique residents.
+ `JIVAT_SOCIETY_CONFIG=<путь к fixture/config.json на машине игры>` is used for the game run with the teacher at start and boot.  `publish_ns` time includes advances to `last_due`; `queue_pops` — the number of deadlines in this call, not the number of unique residents.
 
 ## Body on the route
 
@@ -113,7 +113,7 @@ On the final assembly, a separate reading of the save with the `#1000` body befo
 
 Decision price – two sets of variable data, repeating events between deadlines and employee time. The new population at the time of publication is not enough. Unplanned mass arrival and exchange of armor with native game this mechanism is not covered. Before the memory check and other peaks, the result cannot be carried over to a million.
 
-For memory, there is already a lower limit on [massif `State`](../../../OpenGothic/common/society/snapshot.cpp): with seven needs per inhabitant, there are 55 bytes of routine, 24 bytes of needs hours, `7 × 25` bytes of levels and speeds, 70 bytes of solutions and armor. Total **324 byte by version, 648 byte by two** - before queues, solutions and indices. With a million of these inhabitants, only these arrays would occupy 618 MiB. This is the calculation of the real allocated fields, not frozen RSS.  256 bytes target for permanently stored hot state requires changing data representation.
+For memory, there is already a lower limit on [massif `State`](../../../Jivat/common/society/snapshot.cpp): with seven needs per inhabitant, there are 55 bytes of routine, 24 bytes of needs hours, `7 × 25` bytes of levels and speeds, 70 bytes of solutions and armor. Total **324 byte by version, 648 byte by two** - before queues, solutions and indices. With a million of these inhabitants, only these arrays would occupy 618 MiB. This is the calculation of the real allocated fields, not frozen RSS.  256 bytes target for permanently stored hot state requires changing data representation.
 
 The next specific date is already visible in the saved queue: **23:12:21** arrives 1 834 walking resident with a teacher; in net routine – 1 206 watches representing 2 001 resident. The numbers are taken from `arrive` moving into `places/session-district-mid.sav` and `clock/session-district-mid.sav`, not from a single farmer sample. It's coming to a place and the potential competition for it, not another schedule change.
 
@@ -149,7 +149,7 @@ python3 reports/engine/2026-11-27-mass-far-sim/check_district.py \
   --arrival "$a/prepared" "$teacher" "$a/sync"
 # Repeat: .bench-out/district/fixture/ in the source stand - the archived configuration of the teacher.
 SAVE="$teacher/session-district-mid.sav" BENCH_HOST=dev-ubuntu \
-  OPENGOTHIC_SOCIETY_CONFIG=../../../source/.bench-out/district/fixture/config.json \
+  JIVAT_SOCIETY_CONFIG=../../../source/.bench-out/district/fixture/config.json \
   scripts/bench.sh society-npc-district-arrival "$a/repeat"
 ```
 
@@ -157,7 +157,7 @@ SAVE="$teacher/session-district-mid.sav" BENCH_HOST=dev-ubuntu \
 
 ## Area memory during loading and change
 
-** 2 001 Resident with Teacher Has Largest Measured Expenditures – Decision Buffers.** After the change, both versions of the area have already finished the calculation and do not contain active menu bars, but their buffers are still holding **30,99 MiB**.  **26,18 MiB** is the `own` and `options` traits that [teacher](../../../OpenGothic/common/society/decide.cpp) does not read. For comparison, all the permanent individual `State` arrays in the two versions are taken together **1,24 MiB**.
+** 2 001 Resident with Teacher Has Largest Measured Expenditures – Decision Buffers.** After the change, both versions of the area have already finished the calculation and do not contain active menu bars, but their buffers are still holding **30,99 MiB**.  **26,18 MiB** is the `own` and `options` traits that [teacher](../../../Jivat/common/society/decide.cpp) does not read. For comparison, all the permanent individual `State` arrays in the two versions are taken together **1,24 MiB**.
 
 **Controlling.** Two screenless runs on `dev-ubuntu`, build `7e89a65d5` with time meters, 5 and 7 run seconds. Both loaded the farm into 22:59 with the same 1 053 native NPC. Only a section has been removed from the control save `resident-district`; the contents of all other 28 042 records matched the ZIP.  RSS — `VmHWM` Linux process: Reset meter at start of boot, before shift and immediately after publication. In the peak difference table **two processes in the same interval**, not the sum of the area allocations.
 
@@ -180,7 +180,7 @@ Before reading the section itself, the difference in RSS was 0,016 MiB. Once pub
 | The output decision buffers, both versions | **32 492 368 byte** | Including 27 451 200 bytes of features 5 008 400 byte of the usual menu with masks and ID, 32 768 byte of selected actions. |
 | Internal core menu and teacher assessments | 2 699 264 and 243 200 byte | The largest game on one version; not included in the previous line. |
 
-Biggest party — **1 900 decision-making**.  [coder](../../../OpenGothic/common/society/encode.cpp) writes 78 numbers about the inhabitant and 54 for each of the 32 possible actions: exactly `1900 × (78 + 32 × 54) × 4 = 13 725 600` bytes per copy. Teacher evaluates a regular menu and mask based on simulation state. Therefore **first change before 10k Do not build these two arrays of characters for the built-in teacher of the district**. Menu order, RNG and application of choice need not be changed; consumers of signs still need them. The 26,18 MB potential refers to dedicated buffers on this farm, not guaranteed falls RSS. Even after their removal, there will remain a separate task to reduce the 648 byte of the hot state.
+Biggest party — **1 900 decision-making**.  [coder](../../../Jivat/common/society/encode.cpp) writes 78 numbers about the inhabitant and 54 for each of the 32 possible actions: exactly `1900 × (78 + 32 × 54) × 4 = 13 725 600` bytes per copy. Teacher evaluates a regular menu and mask based on simulation state. Therefore **first change before 10k Do not build these two arrays of characters for the built-in teacher of the district**. Menu order, RNG and application of choice need not be changed; consumers of signs still need them. The 26,18 MB potential refers to dedicated buffers on this farm, not guaranteed falls RSS. Even after their removal, there will remain a separate task to reduce the 648 byte of the hot state.
 
 Convergence without starting a game:
 
@@ -260,11 +260,11 @@ In the game runner `gothic-body-runner` (windowless on Mac, `NEWWORLD.ZEN`, 1 
 
 ### Implemented features
 
-1. **`Society::syncActor(Sim&, uint32_t npc, ActorSync)`** ([society.h](../../../OpenGothic/common/society/society.h), [sim.cpp](../../../OpenGothic/common/society/sim.cpp), [decide.cpp](../../../OpenGothic/common/society/decide.cpp)):
+1. **`Society::syncActor(Sim&, uint32_t npc, ActorSync)`** ([society.h](../../../Jivat/common/society/society.h), [sim.cpp](../../../Jivat/common/society/sim.cpp), [decide.cpp](../../../Jivat/common/society/decide.cpp)):
    - returns the dematerialized resident to an event simulation at his actual waypoint (`World::points`), releasing old armor (selected occupation and routine), updating the segment of needs and launching the continuation of the path to the current goal of the routine;
    - when the body dies, the slot is inactive (`state=NoState`, `stateEnd=NeverSimTime`, `NeedInactive`) without resurrection or unnecessary events; both outcomes are validated in `snapshot.cpp` and fixed in `gothic-society-core-contract`.
-2. **Automatic double-sided pool in `ResidentDistrict`** ([residentdistrict.h](../../../OpenGothic/common/world/residentdistrict.h), [residentdistrict.cpp](../../../OpenGothic/common/world/residentdistrict.cpp)):
-   - it is enabled via `OPENGOTHIC_SOCIETY_DISTRICT_BODIES=<N>` or `society bodies <N>` booth command (by default 0 – compatibility with old test benchs); `society meet <id>` preserved as a fixed body;
+2. **Automatic double-sided pool in `ResidentDistrict`** ([residentdistrict.h](../../../Jivat/common/world/residentdistrict.h), [residentdistrict.cpp](../../../Jivat/common/world/residentdistrict.cpp)):
+   - it is enabled via `JIVAT_SOCIETY_DISTRICT_BODIES=<N>` or `society bodies <N>` booth command (by default 0 – compatibility with old test benchs); `society meet <id>` preserved as a fixed body;
    - **materialization (≤ 60 m, up to 4 tel/tic):** it works for walking and standing people, including with individual decisions of the teacher (`Mode::Chosen` transfers `actEnd`); used stored `hp` from a sparse table `overrides`;
    - **dematerialization (> 75 m, shutter speed ≥ 1 s, out of frame and visible shadow by `World::societyVisibilityBlocker`, not in combat/talk/knockout):** save the altered `hp` or sign of death in a sparse `overrides` (0 bytes for untouched residents), synchronize the point back through `Society::syncActor`, reset an outdated background copy of the region, and remove the native body through the `World::removeNpc`;
    - `nearby()`  `resident()` counts living bodies and dead without double counting; saving updated to **v5** (active bodies + `overrides` + `autoMaxBodies`) with reading **v1–v4**.
@@ -296,7 +296,7 @@ In the game runner `gothic-body-runner` (windowless on Mac, `NEWWORLD.ZEN`, 1 
    - **Correction:** non-blocking `bgWave` background wave on `PrepPool` (`in-place`, without extra copies and RAM) for the usual step-by-step promotion of distant regions without active bodies; when `nearby`/`resident`/`save`/materialization is applied, the wave is synchronized (`syncBgWave`).
 3. Team of the `society status` booth (works with and without the area) and the `rss_bytes`, `peak_rss_bytes`, `max_advance_ns`, `total_wait_ns`, `missed_deadlines` added to the `testbench_society_export.cpp`.
 
-### Screenless staircase (`dev-ubuntu`, `gothic-body-runner`, teacher with 7 needs, `OPENGOTHIC_SOCIETY_DISTRICT_BODIES=8`)
+### Screenless staircase (`dev-ubuntu`, `gothic-body-runner`, teacher with 7 needs, `JIVAT_SOCIETY_DISTRICT_BODIES=8`)
 
 Screenplay [`society-npc-district-ladder.bench`](../../../scripts/bench/society-npc-district-ladder.bench) (`NEWWORLD.ZEN`, `1 053` native NPC,  `set time 22 55` → `23:00:00` and `23:00:20` → Farm approach → 75 m care). Budget `dev-ubuntu`: 3 run (10k and 100k before editing L1/chain 1M after editing).
 
@@ -335,10 +335,10 @@ Frame intervals shown (`begin_ns` in `frameprofile.csv`, MS; GPU 3,34–4,10 ms 
 Reproduction of window pairs on Ryzen (if `data/society/{farm.json,regions-1m.json,config/*}` is present in the `~/gothic-ai/e2e/mass-far-sim/`):
 
 ```sh
-BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_WINDOW_SIZE=2560x1440 BENCH_VID_RES=0 OPENGOTHIC_BENCH_VISIBLE=1 \
+BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_WINDOW_SIZE=2560x1440 BENCH_VID_RES=0 JIVAT_BENCH_VISIBLE=1 \
   WORLD=NEWWORLD.ZEN scripts/bench.sh society-npc-1m-windowed .bench-out/step3-windowed-control
-BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_WINDOW_SIZE=2560x1440 BENCH_VID_RES=0 OPENGOTHIC_BENCH_VISIBLE=1 \
-  WORLD=NEWWORLD.ZEN OPENGOTHIC_SOCIETY_DISTRICT=../../../data/society/regions-1m.json \
-  OPENGOTHIC_SOCIETY_CONFIG=../../../data/society/config/config.json OPENGOTHIC_SOCIETY_DISTRICT_BODIES=8 \
+BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet TEMPEST_WINDOW_SIZE=2560x1440 BENCH_VID_RES=0 JIVAT_BENCH_VISIBLE=1 \
+  WORLD=NEWWORLD.ZEN JIVAT_SOCIETY_DISTRICT=../../../data/society/regions-1m.json \
+  JIVAT_SOCIETY_CONFIG=../../../data/society/config/config.json JIVAT_SOCIETY_DISTRICT_BODIES=8 \
   scripts/bench.sh society-npc-1m-windowed .bench-out/step3-windowed-1m
 ```

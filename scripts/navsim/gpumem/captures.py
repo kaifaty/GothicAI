@@ -1,4 +1,4 @@
-"""memory-cost.bin captures: OpenGothic/common/navmemorycosttrace.h.
+"""memory-cost.bin captures: Jivat/common/navmemorycosttrace.h.
 
 Header: magic, the three struct sizes, the familiar atlas and its mask. Then a
 stream of events: Update (pose, ray count, changed slots with their rays) and

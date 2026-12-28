@@ -1,5 +1,5 @@
 # Variant I End-to-End 6-Layer Architecture Bench on X-SOMA (Steps 0-3 in ONE continuous Khorinis run):
-# Run with: PARKOUR_SKILLPACKS=1 MOTION_MATCHING=1 TRAVERSAL=1 OPENGOTHIC_CONTENT=...hero-soma-v1
+# Run with: PARKOUR_SKILLPACKS=1 MOTION_MATCHING=1 TRAVERSAL=1 JIVAT_CONTENT=...hero-soma-v1
 # 1) Layers 1 + 2A + 3 + 4 + 6: free locomotion (walk, run, turn, strafe) on X-SOMA MotionMatcher
 # 2) Layer 2A -> Layer 5 Push-Recovery (220 N*s) -> direct 1-pass PhysicsHandoff back to Layer 2A
 # 3) Layer 2A -> Layer 2C Traversal (T_ROLL_FORWARD + T_MANTLE_LOW + T_VAULT_R with Reach v2) -> Layer 2A

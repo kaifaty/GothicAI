@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Anatomical joint angles of human corpses in a bench run (OPENGOTHIC_RAGDOLL_TRACE=1).
+"""Anatomical joint angles of human corpses in a bench run (JIVAT_RAGDOLL_TRACE=1).
 
 Every angle is measured from the standing pose the body had when it died (the
 part reference transforms), in the body's own anatomical frame: x to its left,
@@ -266,7 +266,7 @@ def main():
     for run in args.runs:
         results[run] = summary(read(run))
         if not results[run]:
-            print(f"{run}: no human ragdoll frames (OPENGOTHIC_RAGDOLL_TRACE=1?)", file=sys.stderr)
+            print(f"{run}: no human ragdoll frames (JIVAT_RAGDOLL_TRACE=1?)", file=sys.stderr)
             return 1
         print_run(run, results[run])
         print()

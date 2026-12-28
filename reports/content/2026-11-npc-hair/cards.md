@@ -53,7 +53,7 @@ What do you see in Blender:
 
 ## In game
 
- [`hair-cards.bench`](../../../scripts/bench/hair-cards.bench) test bench: Khorinis Market at noon, head full in frame on five sides, then running from the back. Engine - branch of step 1 ([PR #1165](https://github.com/kaifaty/GothicAI/pull/1165), draft), runs with `OPENGOTHIC_HASHED_ALPHA=0` and `=1` on Ryzen, 1920×1080. Clips outside git: `~/.local/share/gothic-ai/remaster/npc-hair/step2/`, comparisons - `compare/run-0.5-vs-hash.mp4` and `compare/back-quarter-0.5-vs-hash.mp4`. In the game log: `loaded head for PC_HERO: 9 parts`.
+ [`hair-cards.bench`](../../../scripts/bench/hair-cards.bench) test bench: Khorinis Market at noon, head full in frame on five sides, then running from the back. Engine - branch of step 1 ([PR #1165](https://github.com/kaifaty/GothicAI/pull/1165), draft), runs with `JIVAT_HASHED_ALPHA=0` and `=1` on Ryzen, 1920×1080. Clips outside git: `~/.local/share/gothic-ai/remaster/npc-hair/step2/`, comparisons - `compare/run-0.5-vs-hash.mp4` and `compare/back-quarter-0.5-vs-hash.mp4`. In the game log: `loaded head for PC_HERO: 9 parts`.
 
 ![Top threshold 0,5, bottom hash: full face, three-quarters, profile, over the shoulder, back](cards-3a-ingame.jpg)
 

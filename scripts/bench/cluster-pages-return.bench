@@ -2,8 +2,8 @@
 # One warm-up round trip and three measured laps in one process. The measured laps use the
 # streaming-flythrough/ segment prefix only so streaming.csv and the frame profile keep the
 # same per-frame telemetry as the shared streaming route bench.
-# Run twice with the same binary/base: default OPENGOTHIC_CLUSTER_POOL_MB and a small pool,
-# both with OPENGOTHIC_LANDSCAPE_VISBUFFER=1 so the .wcb v7 landscape pages enter ClusterPagePool.
+# Run twice with the same binary/base: default JIVAT_CLUSTER_POOL_MB and a small pool,
+# both with JIVAT_LANDSCAPE_VISBUFFER=1 so the .wcb v7 landscape pages enter ClusterPagePool.
 # The return camera is the market view (yaw 0). `cam hold` freezes it on the frame the route
 # ends, before the first return shot; the settled shot uses the same held camera. The follow
 # camera is restored before the next lap.

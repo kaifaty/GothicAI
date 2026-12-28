@@ -62,10 +62,10 @@ Take the last one. Both sides of the world are equal, and both sides are (equal)
 - 303 A cluster of Khorinis lamps lit as the engine does (`voblight.cpp`);
 -  6 angles for each: 4 around at the height of the lamp and 2 at 3,3 m below, under the floor;
 - each angle is shot twice in one frame: `vsm sides 1` (as it was) and `vsm sides 2`;
--  NPC and fire are hidden, light is frozen (`OPENGOTHIC_LIGHT_FREEZE=1`), without TAA and GI, 960×540;
+-  NPC and fire are hidden, light is frozen (`JIVAT_LIGHT_FREEZE=1`), without TAA and GI, 960×540;
 - new `cam at` test bench team puts camera in a point of the world.
 
-**Cut-off sign in the mesh shader** separately checked. In `vsm sides 1`, the mesh-path frames coincide to a pixel with the top-path frames where the pipeline itself cuts off (`OPENGOTHIC_MS=0`, a new sample variable `OPENGOTHIC_VSM`). Check: market and hut during the day, bags and interior at night - 0,000–0,001 % pixels with a difference greater than 2 from the 255. The sun hasn't changed.
+**Cut-off sign in the mesh shader** separately checked. In `vsm sides 1`, the mesh-path frames coincide to a pixel with the top-path frames where the pipeline itself cuts off (`JIVAT_MS=0`, a new sample variable `JIVAT_VSM`). Check: market and hut during the day, bags and interior at night - 0,000–0,001 % pixels with a difference greater than 2 from the 255. The sun hasn't changed.
 
 **Outcome of the bypass** — [`tools/rank.py`](tools/rank.py):  8×8"blocks," darker than 6 from 255 and more 25 %. There were two sides to everything and one.
 
@@ -117,7 +117,7 @@ For two-way card (`vsmLampSides` 2 and 3) – three edits:
   - `2` — both sides of the grid of the (world by default);
   - `3` — both sides and objects for (experiments).
 
-  Setting up — `[INTERNAL] vsmLampSides`; for test benchs above `OPENGOTHIC_VSM_LAMP_SIDES=1|2|3`, the test bench team — `vsm sides 1|2|3|0`. No mesh shaders, always `1`.
+  Setting up — `[INTERNAL] vsmLampSides`; for test benchs above `JIVAT_VSM_LAMP_SIDES=1|2|3`, the test bench team — `vsm sides 1|2|3|0`. No mesh shaders, always `1`.
 
 ## Verification
 
@@ -166,7 +166,7 @@ Without TAA, less 0,4 % of pixels change in standard angles than 8 from 255, in 
 
 ### vsm-clips
 
-1280×720, `OPENGOTHIC_VSM_LAMP_SIDES=1` silently, [sheet](13-vsm-clips.jpg).
+1280×720, `JIVAT_VSM_LAMP_SIDES=1` silently, [sheet](13-vsm-clips.jpg).
 
 - Harbour roast, hero's pass by the brazier, night and day harbor - unchanged (up to 0,006 % pixels more than on 8 from the 255).
 -  2–4 — 0,5–0,9 % pixels, mostly lighter: edges near the fireplace and figures near the candle. It's the same weakening of contact shadows.
@@ -174,7 +174,7 @@ Without TAA, less 0,4 % of pixels change in standard angles than 8 from 255, in 
 
 ### The price of the frame
 
-`BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_REPEAT=2 scripts/perf.sh harbour-night interior`, `-rt 0`, VSM soft-shaded. Comparison - `main` `2f95a0c42` vs. branch, and branch with `OPENGOTHIC_VSM_LAMP_SIDES=1`: cut-off in a mesh shader without a second side.
+`BENCH_HOST=ryzen PERF_WINDOW=2560x1440 PERF_REPEAT=2 scripts/perf.sh harbour-night interior`, `-rt 0`, VSM soft-shaded. Comparison - `main` `2f95a0c42` vs. branch, and branch with `JIVAT_VSM_LAMP_SIDES=1`: cut-off in a mesh shader without a second side.
 
 | Place | GPU mean, MS: main → branch (→ one side) | GPU p95, ms | FPS | p95 frame, ms |
 |---|---|---|---|---|

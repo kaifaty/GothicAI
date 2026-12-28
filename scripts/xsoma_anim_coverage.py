@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze and compare OpenGothic OPENGOTHIC_ANIM_COVERAGE JSON dumps.
+"""Analyze and compare Jivat JIVAT_ANIM_COVERAGE JSON dumps.
 
 Classifies played animations into migration waves/categories, separates human (HUMANS*/LOCOMATCH/PARKOUR)
 from monster skeletons, computes cumulative visible-time coverage for remaining legacy-bip01 clips,
@@ -342,7 +342,7 @@ def format_markdown(summary: dict) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Analyze OpenGothic OPENGOTHIC_ANIM_COVERAGE JSON dumps")
+    ap = argparse.ArgumentParser(description="Analyze Jivat JIVAT_ANIM_COVERAGE JSON dumps")
     ap.add_argument("files", nargs="*", type=Path, help="One or more gothic-anim-coverage JSON files")
     ap.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE", "AFTER"), help="Compare two coverage dumps")
     ap.add_argument("--humans-only", action="store_true", help="Filter strictly to HUMANS*/LOCOMATCH/PARKOUR keys")

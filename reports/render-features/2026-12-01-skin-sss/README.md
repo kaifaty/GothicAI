@@ -37,7 +37,7 @@ Human skin in reality and in modern games (UE5 MetaHuman, Witcher 3 Next-Gen, RD
    - **Bilateral Barrier of Depth and Normal:** A jump in depth `|z_s - z_c|` (`exp(-|dz| / depthFalloffCm)`) and a sharp fracture of normal (`smoothstep(0.25, 0.85, dot(n_c, n_s))`) prevent light from flowing over the edge of the nose onto the cheek or through the chin to the neck.
    - **Restricting neighbour's emissions:** the contribution of the bright sample is limited relative to the center (`min(irrad, max(centerIrrad * 2.5, vec3(0.05)))` - softened clamp at superbly bright speculator points), excluding pink halos around the highlights.
 3. ** 3 Trap – Excess MRT or frame drawdown on 95 % non-skin pixels:**
-   - `sceneLinear`  OpenGothic — `R11G11B10UF` (32 bit/px). Adding a second MRT to all 12+ lighting pipelines would double the full screen bandwidth.
+   - `sceneLinear`  Jivat — `R11G11B10UF` (32 bit/px). Adding a second MRT to all 12+ lighting pipelines would double the full screen bandwidth.
    - Instead, 2 passes `sss_blur` run on existing `sceneLinear` + one lazy `sss.temp` (`R11G11B10UF`) at once after `drawLights`/`drawSky` and before `stashSceneAux`/`drawGWater`/fog/TAA. Non-skin pixels go beyond 1 `texelFetch` (`~0,08–0,12 мс` in 1440p on RTX 3080).
 
 ---
@@ -65,7 +65,7 @@ Human skin in reality and in modern games (UE5 MetaHuman, Witcher 3 Next-Gen, RD
 2. **Shaders of lighting and Separable SSS:**
    - `shader/lighting/skin_brdf.glsl` (wrap-terminator, counterlight, double-petal `F0 = 0.028` speculator) → connection to `direct_light.frag`, `light.frag`, `probe_ambient.frag`, `ambient_light.frag`.
    - `shader/sss/sss_blur.frag` (single 2 pass shader with `dir = (1,0)` / `(0,1)` in push constants, full albedo demodulation, bilateral depth/normal/skin mask barrier).
-   - Connection to `shaders.{h,cpp}`, `renderer.{h,cpp}`, `renderer_post.cpp` (`drawSkinSss`), `[INTERNAL] skinSss=1`, `OPENGOTHIC_SKIN_SSS=0|1`, test bench team `sss off|on [widthCm] [strength]`.
+   - Connection to `shaders.{h,cpp}`, `renderer.{h,cpp}`, `renderer_post.cpp` (`drawSkinSss`), `[INTERNAL] skinSss=1`, `JIVAT_SKIN_SSS=0|1`, test bench team `sss off|on [widthCm] [strength]`.
 3. **Acceptance:**
    - Unit tests in `gothic-taa-test` (`skinSssMath`: sum of `= 1.0` core weights, order of `σ_R > σ_G > σ_B`, identity in uniform light, parser skin textures, `GBufSkinBits` does not overlap with `hair`/`eye`).
    - Visual acceptance on RTX 3080 (1920×1080): close-ups of the hero’s face and NPC (`OFF | ON` + `1:1` crop) in 4 conditions – **midday**, **sidelight**, **night-torch**, **candle-to-fire**, including checking for eye/brow/beard sharpness and absence "of" wax and halos.
@@ -128,5 +128,5 @@ To approximate the realism of the SOMA-X body skin and the ICT-FaceKit head with
 2. **Pixel mask of biology/skin thickness in free `gbufOrm.b` (`skinSssMask`, `skinBackscatterScale`):**
    - full backwards compatibility: with `orm.b < 0.02` (all existing head and body maps), the behavior remains neutral (`sssMask = 1.0`, `backscatter = 1.0`);
    -  `orm.b >= 0.02`: `0.04` (bristles/body hair/mud) suppresses red bending and greasy glare, `0.50` is normal dense body skin, `0.85..1.00` is thin translucent areas (fingers, membranes, ear edges);
-   - when the `OPENGOTHIC_SKIN_SSS=0` / `sss off` pixels are turned off, `isGBufSkin` is forced to substitute `metallic = 0.0` in the overall PBR fallback so that skin with non-zero `orm.b` never becomes metallic.
+   - when the `JIVAT_SKIN_SSS=0` / `sss off` pixels are turned off, `isGBufSkin` is forced to substitute `metallic = 0.0` in the overall PBR fallback so that skin with non-zero `orm.b` never becomes metallic.
 3. **Attenuation of direct speculator in pores/folds and vellus gun:** direct double-petaled glare `skinSpecular()` fades in the cavities by `orm.r` (`mix(0.35, 1.0, ormAo)`),  `probe_ambient.frag` corrects the `skinEnvSpecular` multiplication by `skinAo * ao` (as in `ambient_light.frag`), and on the sliding corners, a delicate warm microgun rim was added (`pow(1 - N·V, 4.0)`).

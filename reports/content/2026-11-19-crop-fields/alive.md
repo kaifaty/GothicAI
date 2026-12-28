@@ -51,7 +51,7 @@ The general conclusion: in others, the field is animated not by a more detailed 
 
 | Need to | What's there | Gap |
 |---|---|---|
-| A wave visible to light | grass has: the impulse tilts the normal and brightens the tone (`GrassNormalLean`, `GrassLeanSheen`, [`grass_ground.glsl`](../../../OpenGothic/shader/grass/grass_ground.glsl)) | at the foliage-beam (`foliage`, anchor "line") the wind moves only the tops, the normal stands ([`vertex_process.glsl`](../../../OpenGothic/shader/materials/vertex_process.glsl), "The normal stays"). Rifle - 12,5 % of slope (`FoliageWaveSwing`), slope no more 17°. Wave length 24 m with the standard coincides |
+| A wave visible to light | grass has: the impulse tilts the normal and brightens the tone (`GrassNormalLean`, `GrassLeanSheen`, [`grass_ground.glsl`](../../../Jivat/shader/grass/grass_ground.glsl)) | at the foliage-beam (`foliage`, anchor "line") the wind moves only the tops, the normal stands ([`vertex_process.glsl`](../../../Jivat/shader/materials/vertex_process.glsl), "The normal stays"). Rifle - 12,5 % of slope (`FoliageWaveSwing`), slope no more 17°. Wave length 24 m with the standard coincides |
 | Dark depth of the wall | [crownlight](../../engine/2026-11-16-modern-trees/crown-light.md): shading by the openness of the color of the top, the spruce gave a contrast of twice | plug-in `"anchor": "tree"` (`crownlight.h`) |
 | His land under the strip |  `ground` layers of earth and track `track` | the layer is tied to the texture of the original, not to the strip: arable land and stubble have one texture. Bypass content - its own mesh of land, laid on the relief |
 | Stubble and weeds by geometry | grass system: grass blades to 60 cm, wind, lowering of objects | grass recording applies to the entire texture of `ACKER`, no strips are divided; grass-colour |
@@ -132,7 +132,7 @@ Shooting: [`crop-onar-alive.bench`](../../../scripts/bench/crop-onar-alive.bench
 
 - swings like a beam (`line`), but the ripples of two traveling waves on the slope are deeper: 0,6 + 0,4 instead of 0,875 + 0,125, the crest is the same, the boundaries of the mesh do not change;
 - gets depth shading like a crown of spruce (`BK_CROWN`): openness of the alpha top `COLOR_0`. The collector cards carry it: at the root of the inner 0,1 series, at the edge of the 0,4 band, at the top 0,68–0,74;
-- **light-wave:** where the rye lies (the crest of the wave, stronger in the gust), the normal top tilts against the wind (tangent to 0,5), and openness increases up to the (gust +0,32). It is considered in the place of the row, in the top shader ([`foliage_wind.glsl`](../../../OpenGothic/shader/materials/foliage_wind.glsl), `foliageFieldLight`).
+- **light-wave:** where the rye lies (the crest of the wave, stronger in the gust), the normal top tilts against the wind (tangent to 0,5), and openness increases up to the (gust +0,32). It is considered in the place of the row, in the top shader ([`foliage_wind.glsl`](../../../Jivat/shader/materials/foliage_wind.glsl), `foliageFieldLight`).
 
 Weeds remain at anchor `line`.  `gothic-material-texture-test` test on Ryzen passed (record with `field`, crown shadow for her).
 

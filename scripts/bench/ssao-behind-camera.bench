@@ -6,7 +6,7 @@
 # (`ssao study 1`), `-new` the game's, `-old2` the old again (the world does not stand still between shots: what
 # differs between the two old ones is not the fix), and the same three as the occlusion alone, `-ao-old`, `-ao-new`,
 # `-ao-old2` (`ssao study 3`, `2`: the frame's red channel, 1 open).
-#   TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen [OPENGOTHIC_CONTENT=<content with a head>] \
+#   TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen [JIVAT_CONTENT=<content with a head>] \
 #     scripts/bench.sh ssao-behind-camera <out>
 #   python reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <out> [<sheets dir>]
 # @timeout 900

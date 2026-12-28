@@ -24,8 +24,8 @@ Prepared commands and tools of the 2: `scripts/monster-character-virtual-videos.
 Ryzen, RTX 3080,  `gq quick` turn, one game at a time; the same binary, `NEWWORLD.ZEN`, seed 73024, standard pitch 33/34 ms. No `rec` in the script: no video recorded. Both final processes ended with 0, **7/7** segments and **11/11** tolerance checks in each of the three phases.
 
 ```sh
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=0 OPENGOTHIC_BENCH_TAKE=off scripts/bench.sh monster-character-virtual "$PWD/.bench/monster-character-virtual-verified-off"
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=1 OPENGOTHIC_BENCH_TAKE=on scripts/bench.sh monster-character-virtual "$PWD/.bench/monster-character-virtual-verified-on"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=0 JIVAT_BENCH_TAKE=off scripts/bench.sh monster-character-virtual "$PWD/.bench/monster-character-virtual-verified-off"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=1 JIVAT_BENCH_TAKE=on scripts/bench.sh monster-character-virtual "$PWD/.bench/monster-character-virtual-verified-on"
 ```
 
 Time - a game timer before the first goal is reached. For the chase, the standard attack distance of the wolf +30 cm (290 cm); the hero's goal is behind the chosen obstacle. For the point, 60 cm horizontally and 80 cm height are allowed. Stucking - less than 5 cm horizontal advance for more than a second with an active target, individual episodes are considered. ΔY is the neighboring frame difference module, separately the physical root and the visible root. Fall - InAir/Falling episode with a decrease of more than 100 cm from the last support, including the touchdown frame; swimming and intentional movement of attack are excluded.
@@ -62,7 +62,7 @@ After route windows, both processes separately include ON for validation and pre
 
 ## Contracts and assembly
 
-`Gothic2Notr`  `check-physics` compiled and executed on Ryzen via `gq`: final output code 0. V `OpenGothic/tests/physics_contract.cpp`:
+`Gothic2Notr`  `check-physics` compiled and executed on Ryzen via `gq`: final output code 0. V `Jivat/tests/physics_contract.cpp`:
 
 - 48 combinations of live /down/flying state, independent hero/human flags and OFF→ON→OFF check the runtime policy used; default OFF checked separately.
 - The 15/83 cm wolf and the 68/272 cm troll pass three steps of 48/80 cm up and down within the 60/100 pitch see: **4/4**, maximum stop **0 ms**.
@@ -128,7 +128,7 @@ Troll: Two processes complete, but camera is not suitable for reception. The bar
 
 ### Attacks, performance and inspections
 
-- Build `cmake --build OpenGothic/build --target Gothic2Notr`: code **0**; final incremental launch — `ninja: no work to do`. The last `testbench.cpp` compilation and linking also ended with the code 0. [Final magazine](../../../.bench/monster-videos/build-follow-delivery.log).
+- Build `cmake --build Jivat/build --target Gothic2Notr`: code **0**; final incremental launch — `ninja: no work to do`. The last `testbench.cpp` compilation and linking also ended with the code 0. [Final magazine](../../../.bench/monster-videos/build-follow-delivery.log).
 - Flock: `SCENE=wolf_pack RYZEN_LOCK_WAIT=5 scripts/monster-character-virtual-videos.sh "$PWD/.bench/monster-videos"`: Ryzen **75**, followed by two Mac doubles **0/0**,  **pass** metrics, preparation errors **0/0**. Others were expected to play between the two pytest; pair taken with one binary. `metrics` water is also **pass**, errors **0/0**. The analyzer now rejects an ON-ground actor with zero active CV frames and separately shows real starts, not only given given.
 - One `MONSTER_CHARACTER_VIRTUAL=1 SCENARIO=m5b LLM=fake scripts/ryzen.sh e2e` has already been completed: Ryzen **75**, Mac fallback **14/14**, 0 errors, code **0**;  [Gothic.ini](../../../.bench/monster-videos/m5b-on/Gothic.ini) flag **1**, [server-log](../../../.bench/monster-videos/m5b-on/server.log). The preparation was completed, no comparison with `origin/main` was required. After editing only the test bench and editing, the script was not repeated.
 - A separate numerical pair of **pre-site** attacks: wolf attack **347,765625/348,093781 cm**, **+0,094%**, **733/733 ms**; predatory **292,707855/293,104614 cm**, **+0,136%**, **1067/1067 ms**, native callbacks **10/10**. Both range changes are smaller 10%. Control fly: **90/90** frames for the entire 3 window with, coordinates and animations matched, CV always OFF. It's a mechanical test, **stage-less 6**. [Comparison of attacks](../../../.bench/monster-videos/attacks-comparison.json).
@@ -174,14 +174,14 @@ In the first test of new physics, the root was already **11,999756 cm**, but rel
 
 One binary, fresh processes, seed **73024**, 12:00. `watch id:<волк>`, `cam follow 350 100 270`, `view clean 300`; same static **0:100:1280:540** cropping saves the model and surface in the frame; continuous visibility of the legs is not claimed. Wolf of the first frame near **170 px**: **31,5%** image, **27,8%** with the total signature band.
 
-Both takes are equally hidden **leaf-only**, standard `OPENGOTHIC_TEXTURES` and 12 transparent PNG. Collisions, earth meddling and trunks preserved. Before the measured Dogon, all **66/66** physical positions and animations of ON matched the numerical run without this texture substitution; after Dogon, the script shoots the movement command and leaves the native animation completion and idle physics. The frame and caption clearly indicate that the foliage is hidden; it's not a change in the physical scene.  **2/2** training used: height 160 cm; then 100 cm and finish the chase command after the measured catch-up. The second is saved in the final pair. The hero and the edge of the ground are still partially covered by the paws; no individual steps visible. Therefore, this is a comparison of a given point, not a video of steps. Third preparations and search for other locations were not carried out. MP4/PNG and raw logs local, out git.
+Both takes are equally hidden **leaf-only**, standard `JIVAT_TEXTURES` and 12 transparent PNG. Collisions, earth meddling and trunks preserved. Before the measured Dogon, all **66/66** physical positions and animations of ON matched the numerical run without this texture substitution; after Dogon, the script shoots the movement command and leaves the native animation completion and idle physics. The frame and caption clearly indicate that the foliage is hidden; it's not a change in the physical scene.  **2/2** training used: height 160 cm; then 100 cm and finish the chase command after the measured catch-up. The second is saved in the final pair. The hero and the edge of the ground are still partially covered by the paws; no individual steps visible. Therefore, this is a comparison of a given point, not a video of steps. Third preparations and search for other locations were not carried out. MP4/PNG and raw logs local, out git.
 
 Reproduction of texture preparation and installation:
 
 ```sh
 uv run scripts/monster_character_virtual_videos.py foliage --out "$PWD/.bench/monster-stairs-physical/no-foliage"
 # For both takes monster-character-virtual-stairs:
-# OPENGOTHIC_TEXTURES="$PWD/.bench/monster-stairs-physical/no-foliage"
+# JIVAT_TEXTURES="$PWD/.bench/monster-stairs-physical/no-foliage"
 uv run scripts/monster_character_virtual_videos.py compose --off .bench/monster-stairs-physical/video2-off/wolf_stairs.mp4 --on .bench/monster-stairs-physical/video2-on/wolf_stairs.mp4 --out .bench/monster-stairs-physical/pairs/wolf_stairs.mp4 --crop 0:100:1280:540 --title 'Wolf chase: NW_CITY_TO_FARM2_09 (foliage hidden equally)'
 ```
 

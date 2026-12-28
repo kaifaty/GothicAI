@@ -1272,7 +1272,7 @@ def g2_chance(h, d):
 
 
 def og_chance(h, path):
-    """OpenGothic's (DamageCalculator::rangeDamage), by the arrow's path"""
+    """Jivat's (DamageCalculator::rangeDamage), by the arrow's path"""
     if path < 1500:
         return 100 + (h - 100) * path / 1500
     if path < 4500:
@@ -1282,7 +1282,7 @@ def og_chance(h, path):
 
 def dice(data):
     """the dice's arrows per segment and shooter: the hits the logged chances expect against those rolled; the same
-    rolls under the chance recomputed as OpenGothic and as vanilla G2 take it"""
+    rolls under the chance recomputed as Jivat and as vanilla G2 take it"""
     groups = defaultdict(lambda: [0, []])
     for x in data["shots"]:
         if x["kind"] == "dice":
@@ -1308,17 +1308,17 @@ def dice(data):
                     f"{f2(detour, 0)} |")
         js.append({"segment": seg, "shooter": by, "shots": shots, "rolls": len(rs), "dist_m": dist,
                    "chance": mean([r["chance"] for r in rs]), "expected": exp, "sd": sd, "hits": hits, "z": z,
-                   "opengothic": {"chance": mean(og), "hits": sum(og_hit), "flips": flips[0]},
+                   "jivat": {"chance": mean(og), "hits": sum(og_hit), "flips": flips[0]},
                    "g2": {"chance": mean(g2), "hits": sum(g2_hit), "flips": flips[1]}, "path_minus_dist": detour})
     if not rows:
         return [], {}
     return ["## Dice", "",
             "`arrow dice` rolls: expected hits Σp ± sqrt(Σp(1-p)) by the logged chance, the hits, z. Recomputed from "
-            "each line, with its roll: OpenGothic (by the path: 100+(H-100)·p/1500, then H·(1-(p-1500)/3000), 0 past "
+            "each line, with its roll: Jivat (by the path: 100+(H-100)·p/1500, then H·(1-(p-1500)/3000), 0 past "
             "45 m) and vanilla G2 (by the straight distance, truncated: 100+(H-100)·d/1500, then H-H·d/4500): mean "
             "chance %, hits, outcomes that flip against the log.", "",
             "| segment | shooter | dice shots | rolls | dist m | chance % | expected hits | hits | z | "
-            "OpenGothic again: chance, hits, flips | vanilla G2: chance, hits, flips | path - dist cm |",
+            "Jivat again: chance, hits, flips | vanilla G2: chance, hits, flips | path - dist cm |",
             "|" + "---|" * 12] + rows + [""], {"dice": clean(js)}
 
 

@@ -130,7 +130,7 @@
      },
      "disabled": {
       "default": [],
-      "description": "ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
+      "description": "ID модов, пропускаемых при запуске (JIVAT_MODS_DISABLED)",
       "items": {
        "type": "string"
       },
@@ -183,7 +183,7 @@
        }
       ],
       "default": null,
-      "description": "Пусто: OpenGothic/build/opengothic/Gothic2Notr",
+      "description": "Пусто: Jivat/build/jivat/Gothic2Notr",
       "title": "Исполняемый файл игры"
      },
      "game_home": {

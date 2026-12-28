@@ -1,5 +1,5 @@
 # Four still-air views from grass-frames.bench, plus a view along the meadow and a run in natural wind.
-# Run once per OPENGOTHIC_GRASS_LINKS value on Ryzen at 2560x1440 with meadow content.
+# Run once per JIVAT_GRASS_LINKS value on Ryzen at 2560x1440 with meadow content.
 seed 73013
 cheat god
 overlay off

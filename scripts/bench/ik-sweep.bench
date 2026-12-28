@@ -1,8 +1,9 @@
-# Bug hunt for foot IK: slopes all over the world; on each one run up, run down, walk across
+# Isolate foot placement from nearby attackers. Keep the route in sync with ik-sweep-combat.
 cheat god
 set time 12 0
 view clean
 foreach slope 12 35 12
+  clear 4500
   cam auto 240 40
   face uphill
   walkmode run

@@ -13,7 +13,7 @@
 # pushes it, 2: back from it), qv_gon (rays on), qv_clear (cm the tube's lowest point is over the ground), qv_rays,
 # qv_rayus, qv_cpu (the step's CPU time on its thread), qv_need* (the least turn out of the ground, ignoring the body).
 # TEMPEST_WINDOW_SIZE=1280x720 WORLD=NEWWORLD.ZEN BENCH_HOST=local
-# OPENGOTHIC_CONTENT=<models of anim-strikes + meshes, materials of quiver>
+# JIVAT_CONTENT=<models of anim-strikes + meshes, materials of quiver>
 seed 73013
 cheat god
 set time 16 0

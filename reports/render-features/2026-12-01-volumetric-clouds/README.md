@@ -46,24 +46,24 @@ Classical standard (Schneider — *Horizon Zero Dawn / Nubis*, Hillaire — *Fro
 
 ## 3. Audit of our engine (by code)
 
-- **`OpenGothic/shader/sky/clouds.glsl`:** flat 2D layer of two original textures with dummy 4 point sampling `skyLUT` and additive overlay (`skyColor + cloud.rgb * cloud.a`). There's even a comment in the code `// TODO: ... Siggraph15_Schneider_Real-Time_Volumetric_Cloudscapes_of_Horizon_Zero_Dawn.pdf`.
-- **`OpenGothic/common/graphics/renderer_sky.cpp`:**
+- **`Jivat/shader/sky/clouds.glsl`:** flat 2D layer of two original textures with dummy 4 point sampling `skyLUT` and additive overlay (`skyColor + cloud.rgb * cloud.a`). There's even a comment in the code `// TODO: ... Siggraph15_Schneider_Real-Time_Volumetric_Cloudscapes_of_Horizon_Zero_Dawn.pdf`.
+- **`Jivat/common/graphics/renderer_sky.cpp`:**
   - `prepareSky()` once builds `cloudsLut` (`2×1`), `transLut`, `multiScatLut`, and each frame updates `viewLut` (`128×64 RGBA32F`) and `viewCldLut` (`512×256 RGBA32F`).
   - `viewCldLut` already tied to `prepareExposure`, `prepareIrradiance`, `drawSurfaceReflections`, `drawReflections` and `prepareGi`.
   - `drawSky()` is drawn after `drawLights()` with `ZTestMode::LEqual` at `z = 1.0` (`triangle.vert`), i.e. only from the pixels of the sky (`zbuffer == 1.0`).
   - `drawSunMoon()` later drawn with `ZTestMode::Equal`, `Blend(One, SrcAlpha)`.
-- **`OpenGothic/shader/lighting/direct_light.frag`:** direct sunlight for all opaque surfaces (VSM, RQ, cascades, Wet — 8 piplins). Free bidding `14` allows you to connect 2D-weather map (`cloudWeather2D`) single `cmd.setBinding(14, ...)` in `Renderer::drawShadowResolve`.
-- **`OpenGothic/common/graphics/sceneglobals.h` / `shader/scene.glsl`:** end-of-life `UboGlobal` (`SceneDesc`) after `pomParams` add two `vec4` (`cloudParams`, `cloudWind`) from `static_assert` to `std140` displacements - all 8 shaders of the sky fog, exposure and shadows are given a uniform state of clouds and storms.
+- **`Jivat/shader/lighting/direct_light.frag`:** direct sunlight for all opaque surfaces (VSM, RQ, cascades, Wet — 8 piplins). Free bidding `14` allows you to connect 2D-weather map (`cloudWeather2D`) single `cmd.setBinding(14, ...)` in `Renderer::drawShadowResolve`.
+- **`Jivat/common/graphics/sceneglobals.h` / `shader/scene.glsl`:** end-of-life `UboGlobal` (`SceneDesc`) after `pomParams` add two `vec4` (`cloudParams`, `cloudWind`) from `static_assert` to `std140` displacements - all 8 shaders of the sky fog, exposure and shadows are given a uniform state of clouds and storms.
 - **Weather (`wet.state` / `GameServices::worldRainIntensity()` / `benchRain`):** already alive and synchronized with the rain of the world (`zstartrain`/`zstoprain`) and the team of the test bench `rain <0..1|off|light|heavy|default>`.
 
 ## 4. Architecture, management and budget
 
 ### Modules and shaders
-- `OpenGothic/common/graphics/volumetricclouds.h`: pure C++ mathematics and parameters (`Params`, `evaluate(rain, wetness, override, coverageOverride, tickMs)`, `parseSwitch`, `computeCoverage`, `computeStormFactor`, `computeCloudShadowFloor`, `dualPhase`, `multiScatterOctaves`) – covered by unit tests in the `OpenGothic/tests/taa_test.cpp`.
-- `OpenGothic/shader/sky/cloud_noise_gen.comp`:  3D noise is generated in the form (`128³ RGBA8`, Perlin–Worley + 3 Worley FBM), 3D noise of parts (`32³ RGBA8`, 3 Worley FBM) and 2D-weather maps (`256² RGBA8`) - three options through `-DGEN_SHAPE`, `-DGEN_DETAIL`, `-DGEN_WEATHER`.
-- `OpenGothic/shader/sky/clouds_volumetric.glsl`: general library of 3D density multiple scattering (3 octave + Beer–Powder + dual-lobe HG), lunar lighting, cirrus clouds, airborne perspective and the projection of cloud shadows onto the ground (`evalCloudShadow`).
-- `OpenGothic/shader/sky/cloud_march.frag`: quarter resolution (`1/4` from internal), 2×2 chess shift over `scene.taaFrame`, early skip of blocks of depth without sky, adaptive reymarsh (32–48 steps + 5 light steps to the sun / moon).
-- `OpenGothic/shader/sky/cloud_resolve.frag`: half resolution (`1/2`), temporary projection through `scene.viewProjectPrev` (for `vec4(viewDir, 0)`), 3×3 neighborhood clamp by valid celestial samples, instant fallback on first frame/camera tear.
+- `Jivat/common/graphics/volumetricclouds.h`: pure C++ mathematics and parameters (`Params`, `evaluate(rain, wetness, override, coverageOverride, tickMs)`, `parseSwitch`, `computeCoverage`, `computeStormFactor`, `computeCloudShadowFloor`, `dualPhase`, `multiScatterOctaves`) – covered by unit tests in the `Jivat/tests/taa_test.cpp`.
+- `Jivat/shader/sky/cloud_noise_gen.comp`:  3D noise is generated in the form (`128³ RGBA8`, Perlin–Worley + 3 Worley FBM), 3D noise of parts (`32³ RGBA8`, 3 Worley FBM) and 2D-weather maps (`256² RGBA8`) - three options through `-DGEN_SHAPE`, `-DGEN_DETAIL`, `-DGEN_WEATHER`.
+- `Jivat/shader/sky/clouds_volumetric.glsl`: general library of 3D density multiple scattering (3 octave + Beer–Powder + dual-lobe HG), lunar lighting, cirrus clouds, airborne perspective and the projection of cloud shadows onto the ground (`evalCloudShadow`).
+- `Jivat/shader/sky/cloud_march.frag`: quarter resolution (`1/4` from internal), 2×2 chess shift over `scene.taaFrame`, early skip of blocks of depth without sky, adaptive reymarsh (32–48 steps + 5 light steps to the sun / moon).
+- `Jivat/shader/sky/cloud_resolve.frag`: half resolution (`1/2`), temporary projection through `scene.viewProjectPrev` (for `vec4(viewDir, 0)`), 3×3 neighborhood clamp by valid celestial samples, instant fallback on first frame/camera tear.
 - Integration into existing shaders:
   - `sky.frag`: reading smoothed `cloudTex` with protection of edges of silhouettes + stars `textureNightL0 * cloudTrans` (with `cloudParams.w < 0.5` - the former 2D path `clouds.glsl`).
   - `sky_view_clouds_lut.frag`: 16-step-range 3D-rimarch for the upper hemisphere (`viewCldLut.rgb = skyWithClouds`, `viewCldLut.a = cloudTrans`).
@@ -74,7 +74,7 @@ Classical standard (Schneider — *Horizon Zero Dawn / Nubis*, Hillaire — *Fro
 
 ### Switches
 - `[INTERNAL] volumetricClouds=1` (default `1`; `0` returns the previous 2D cloud with zero cost).
-- `OPENGOTHIC_VOLUMETRIC_CLOUDS=0|1` (interrupt INI).
+- `JIVAT_VOLUMETRIC_CLOUDS=0|1` (interrupt INI).
 - Stand team: `clouds off|on|default [coverage]`.
 
 ### Target budget and acceptance criteria
@@ -104,7 +104,7 @@ Classical standard (Schneider — *Horizon Zero Dawn / Nubis*, Hillaire — *Fro
 - **Interior (`interior-ctrl`, Xardas Tower):** zero side effect (`mean |Δ| = 1,26` from candle animation only).
 
 ### Productivity GPU (2560×1440, RTX 3080, `quiet` exclusive)
-Measurement through `OPENGOTHIC_GPU_PASSES=1` (`219–330` frames per segment, median):
+Measurement through `JIVAT_GPU_PASSES=1` (`219–330` frames per segment, median):
 
 | Passage GPU | `harbour_off` (OFF) | `harbour_on` (Okay, ON) | `storm_on` (Storm ON) | `interior_on` (ON's interior) |
 |---|---:|---:|---:|---:|

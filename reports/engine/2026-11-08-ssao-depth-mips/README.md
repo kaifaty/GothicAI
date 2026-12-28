@@ -48,6 +48,6 @@ Clips of the `scripts/bench/ssao-clips.bench` test bench on Ryzen, 1920×1080, b
 
 ## Measurement method
 
-- Mac: `scripts/perf.sh market forest interior`  `OPENGOTHIC_GPU_PASSES=1`, RelWithDebInfo builds with profiler. The series waited for GPU load to be below 30 %, the average CPU load was 100–250 from other tasks.
+- Mac: `scripts/perf.sh market forest interior`  `JIVAT_GPU_PASSES=1`, RelWithDebInfo builds with profiler. The series waited for GPU load to be below 30 %, the average CPU load was 100–250 from other tasks.
 - " AO"-only images – the `shot` assembly location to which the sample is added `ao-view.patch`.
 - Ryzen: `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/ssao-clips.bench`,  `metrics.py` from [report TAA](../../render-features/2026-11-03-taa/metrics.py) with mask `ssao-*.mp4`.

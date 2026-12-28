@@ -1,6 +1,6 @@
 """Export Kimodo SOMA (.npz), BVH (100STYLE/LAFAN1), or .parkourclips directly to native X-SOMA (.json / .glb).
 
-Zero BIP01 retargeting: writes local joint tracks directly on HUM_RIG_SOMA.MDH so OpenGothic's
+Zero BIP01 retargeting: writes local joint tracks directly on HUM_RIG_SOMA.MDH so Jivat's
 XsomaSidecar loader consumes them natively via animations/xsoma/*.json.
 
 Examples:
@@ -80,7 +80,7 @@ BONE_NAMES_65: List[str] = (
 
 
 def _mat_to_asset_quat(R_col: np.ndarray) -> np.ndarray:
-    """Convert column-vector 3x3 rotation matrix to OpenGothic asset::Quat (conjugate w, x, y, z)."""
+    """Convert column-vector 3x3 rotation matrix to Jivat asset::Quat (conjugate w, x, y, z)."""
     q = rs.mat_to_quat(R_col.T)
     if q[0] < 0.0:
         q = -q
@@ -398,7 +398,7 @@ def _axis_angle_mat(axis: np.ndarray, rad: float) -> np.ndarray:
 
 
 def _asset_quat_to_mat(q_wxyz: np.ndarray) -> np.ndarray:
-    """Inverse of _mat_to_asset_quat: OpenGothic conjugate asset::Quat (w, x, y, z) -> column-vector 3x3 R."""
+    """Inverse of _mat_to_asset_quat: Jivat conjugate asset::Quat (w, x, y, z) -> column-vector 3x3 R."""
     w, x, y, z = [float(v) for v in q_wxyz]
     R_conj = np.array([
         [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z),       2.0 * (x * z + w * y)],
@@ -714,7 +714,7 @@ def solve_soma_to_xsoma(
         skel: HUM_RIG_SOMA Skeleton
         bone_names: ordered list of exported node names ["Root", ...BONE_NAMES_65]
         local_pos_cm: [T, B, 3] local translations in Gothic LH cm
-        local_quat_wxyz: [T, B, 4] local rotations in OpenGothic asset::Quat (conjugate w, x, y, z)
+        local_quat_wxyz: [T, B, 4] local rotations in Jivat asset::Quat (conjugate w, x, y, z)
         stats: dict of quality diagnostics
     """
     skel, ni, W_bind = _load_rig(rig_mdh_path)
@@ -1008,7 +1008,7 @@ def close_loop_seam(
     2) Symmetric Hermite boundary tangent reconciliation s(u) = u*(1-u)^p + (1-u)*u^p
        (s(0)=s(1)=0, s[1]=s[-2]) matches wrap velocities [T-2->T-1] and [0->1] smoothly
        without disturbing the interior of the clip.
-    3) When `drop_duplicate_end=True` (default for stationary OpenGothic loops where
+    3) When `drop_duplicate_end=True` (default for stationary Jivat loops where
        `Animation::AnimData::loopFrames()` returns `numFrames`), removes the duplicate final
        keyframe `T-1` so the engine's cyclic wrap interval `(N-1 -> 0)` reproduces `[T-2 -> T-1]`
        directly with no 1-frame pause at wrap.

@@ -1,4 +1,4 @@
-area,name,locations_under_OpenGothic,test_files,script_files,github_files
+area,name,locations_under_Jivat,test_files,script_files,github_files
 CLI,-aa,common/commandline.cpp:177,,,
 CLI,-bl,common/commandline.cpp:202,,,
 CLI,-dx12,common/commandline.cpp:146,,,
@@ -132,45 +132,45 @@ INI,[SKY_OUTDOOR] zSunSize,common/graphics/renderer_settings.cpp:141,,,
 INI,[VIDEO] zVidBrightness,common/graphics/renderer_settings.cpp:137,,,
 INI,[VIDEO] zVidContrast,common/graphics/renderer_settings.cpp:138,,,
 INI,[VIDEO] zVidGamma,common/graphics/renderer_settings.cpp:139,,,
-adjacent,OPENGOTHIC_AIM,common/graphics/mesh/aim.cpp:42,0,1,0
-adjacent,OPENGOTHIC_AIMWALK,common/graphics/mesh/aimwalk.cpp:36,0,1,0
-adjacent,OPENGOTHIC_ANIBLEND,common/graphics/mesh/animblend.cpp:33,0,1,0
-adjacent,OPENGOTHIC_ANIBLEND_LOG,common/graphics/mdlvisual.cpp:1065,0,1,0
-adjacent,OPENGOTHIC_ANIM_COVERAGE_ENABLED,common/graphics/mesh/anim_coverage.cpp:34,1,0,0
-adjacent,OPENGOTHIC_ANIM_RETARGET,common/graphics/mesh/animretarget.cpp:49,1,0,0
-adjacent,OPENGOTHIC_ANIM_SMOOTH,common/graphics/mesh/animsample.cpp:10,0,1,0
-adjacent,OPENGOTHIC_BLINK,common/graphics/mesh/eyeblink.cpp:37,0,1,0
-adjacent,OPENGOTHIC_BOWDRAW,common/graphics/mesh/bowdraw.cpp:67,0,1,0
-adjacent,OPENGOTHIC_BOWRELEASE,common/graphics/mesh/bowdraw.cpp:87,0,1,0
-adjacent,OPENGOTHIC_FACE_TRACKS,common/graphics/mesh/speechface.cpp:250,1,0,0
-adjacent,OPENGOTHIC_FLINCH,common/graphics/mesh/flinch.cpp:60,0,1,0
-adjacent,OPENGOTHIC_FOOTIK,common/graphics/mesh/footik.cpp:92,0,2,0
-adjacent,OPENGOTHIC_FOOTIK_LOG,common/graphics/mesh/footik.cpp:93,0,0,0
-adjacent,OPENGOTHIC_GAZE,common/graphics/mesh/gaze.cpp:95,0,1,0
-adjacent,OPENGOTHIC_GESTURES,common/graphics/mesh/talkgestures.cpp:71,0,1,0
-adjacent,OPENGOTHIC_GESTURE_HEAD,common/graphics/mesh/gaze.cpp:50,0,2,0
-adjacent,OPENGOTHIC_LEAN,common/graphics/mesh/lean.cpp:42,0,1,0
-adjacent,OPENGOTHIC_LEANACCEL,common/graphics/mesh/leanaccel.cpp:26,0,0,0
-adjacent,OPENGOTHIC_LIPSYNC,common/graphics/mesh/lipsync.cpp:63,0,1,0
-adjacent,OPENGOTHIC_LISTEN_FACE,common/graphics/mesh/listenface.cpp:7,0,2,0
-adjacent,OPENGOTHIC_QUIVER,common/graphics/mesh/quiver.cpp:191,0,0,0
-adjacent,OPENGOTHIC_QUIVERRELOAD,common/graphics/mesh/bowdraw.cpp:72,0,2,0
-adjacent,OPENGOTHIC_SPEECH_BROWS,common/graphics/mesh/speechbrows.cpp:12,0,2,0
-adjacent,OPENGOTHIC_SPEECH_FACE,common/graphics/mesh/speechface.cpp:23,1,2,0
-adjacent,OPENGOTHIC_STOPFOOT,common/graphics/mesh/stopfoot.cpp:44,0,1,0
-adjacent,OPENGOTHIC_STOPFOOT_LOG,common/graphics/mesh/pose.cpp:846,0,2,0
-adjacent,OPENGOTHIC_TRANSEND,common/graphics/mesh/transend.h:16,0,0,0
-atmosphere,OPENGOTHIC_AQUATIC_FIELD,common/graphics/aquaticfield.cpp:289,0,0,0
-atmosphere,OPENGOTHIC_AQUATIC_FLORA,common/graphics/aquaticflora.h:146,0,0,0
-atmosphere,OPENGOTHIC_FOG_GRID,common/graphics/volumetriclights.h:26,0,0,0
-atmosphere,OPENGOTHIC_RAIN_WETNESS,common/graphics/renderer_settings.cpp:551,0,0,0
-atmosphere,OPENGOTHIC_RIVER_FLOW,common/graphics/riverflow.cpp:86,0,0,0
-atmosphere,OPENGOTHIC_VOLUMETRIC_CLOUDS,common/graphics/renderer_settings.cpp:759,1,0,0
-atmosphere,OPENGOTHIC_VOLUMETRIC_LIGHTS,common/graphics/renderer_settings.cpp:747,0,0,0
-atmosphere,OPENGOTHIC_WATERFALLS,common/graphics/waterfalls.cpp:73,0,0,0
-atmosphere,OPENGOTHIC_WATERFALL_FLIPBOOK,common/graphics/waterfalls.cpp:92,0,0,0
-atmosphere,OPENGOTHIC_WATER_SHORE,common/graphics/watershore.cpp:52,0,0,0
-atmosphere,OPENGOTHIC_WATER_V2,common/graphics/watermaterial.h:169,1,2,0
+adjacent,JIVAT_AIM,common/graphics/mesh/aim.cpp:42,0,1,0
+adjacent,JIVAT_AIMWALK,common/graphics/mesh/aimwalk.cpp:36,0,1,0
+adjacent,JIVAT_ANIBLEND,common/graphics/mesh/animblend.cpp:33,0,1,0
+adjacent,JIVAT_ANIBLEND_LOG,common/graphics/mdlvisual.cpp:1065,0,1,0
+adjacent,JIVAT_ANIM_COVERAGE_ENABLED,common/graphics/mesh/anim_coverage.cpp:34,1,0,0
+adjacent,JIVAT_ANIM_RETARGET,common/graphics/mesh/animretarget.cpp:49,1,0,0
+adjacent,JIVAT_ANIM_SMOOTH,common/graphics/mesh/animsample.cpp:10,0,1,0
+adjacent,JIVAT_BLINK,common/graphics/mesh/eyeblink.cpp:37,0,1,0
+adjacent,JIVAT_BOWDRAW,common/graphics/mesh/bowdraw.cpp:67,0,1,0
+adjacent,JIVAT_BOWRELEASE,common/graphics/mesh/bowdraw.cpp:87,0,1,0
+adjacent,JIVAT_FACE_TRACKS,common/graphics/mesh/speechface.cpp:250,1,0,0
+adjacent,JIVAT_FLINCH,common/graphics/mesh/flinch.cpp:60,0,1,0
+adjacent,JIVAT_FOOTIK,common/graphics/mesh/footik.cpp:92,0,2,0
+adjacent,JIVAT_FOOTIK_LOG,common/graphics/mesh/footik.cpp:93,0,0,0
+adjacent,JIVAT_GAZE,common/graphics/mesh/gaze.cpp:95,0,1,0
+adjacent,JIVAT_GESTURES,common/graphics/mesh/talkgestures.cpp:71,0,1,0
+adjacent,JIVAT_GESTURE_HEAD,common/graphics/mesh/gaze.cpp:50,0,2,0
+adjacent,JIVAT_LEAN,common/graphics/mesh/lean.cpp:42,0,1,0
+adjacent,JIVAT_LEANACCEL,common/graphics/mesh/leanaccel.cpp:26,0,0,0
+adjacent,JIVAT_LIPSYNC,common/graphics/mesh/lipsync.cpp:63,0,1,0
+adjacent,JIVAT_LISTEN_FACE,common/graphics/mesh/listenface.cpp:7,0,2,0
+adjacent,JIVAT_QUIVER,common/graphics/mesh/quiver.cpp:191,0,0,0
+adjacent,JIVAT_QUIVERRELOAD,common/graphics/mesh/bowdraw.cpp:72,0,2,0
+adjacent,JIVAT_SPEECH_BROWS,common/graphics/mesh/speechbrows.cpp:12,0,2,0
+adjacent,JIVAT_SPEECH_FACE,common/graphics/mesh/speechface.cpp:23,1,2,0
+adjacent,JIVAT_STOPFOOT,common/graphics/mesh/stopfoot.cpp:44,0,1,0
+adjacent,JIVAT_STOPFOOT_LOG,common/graphics/mesh/pose.cpp:846,0,2,0
+adjacent,JIVAT_TRANSEND,common/graphics/mesh/transend.h:16,0,0,0
+atmosphere,JIVAT_AQUATIC_FIELD,common/graphics/aquaticfield.cpp:289,0,0,0
+atmosphere,JIVAT_AQUATIC_FLORA,common/graphics/aquaticflora.h:146,0,0,0
+atmosphere,JIVAT_FOG_GRID,common/graphics/volumetriclights.h:26,0,0,0
+atmosphere,JIVAT_RAIN_WETNESS,common/graphics/renderer_settings.cpp:551,0,0,0
+atmosphere,JIVAT_RIVER_FLOW,common/graphics/riverflow.cpp:86,0,0,0
+atmosphere,JIVAT_VOLUMETRIC_CLOUDS,common/graphics/renderer_settings.cpp:759,1,0,0
+atmosphere,JIVAT_VOLUMETRIC_LIGHTS,common/graphics/renderer_settings.cpp:747,0,0,0
+atmosphere,JIVAT_WATERFALLS,common/graphics/waterfalls.cpp:73,0,0,0
+atmosphere,JIVAT_WATERFALL_FLIPBOOK,common/graphics/waterfalls.cpp:92,0,0,0
+atmosphere,JIVAT_WATER_SHORE,common/graphics/watershore.cpp:52,0,0,0
+atmosphere,JIVAT_WATER_V2,common/graphics/watermaterial.h:169,1,2,0
 bench,bench clouds,common/testbench_camera.cpp:1029,,,
 bench,bench cluster-lod,common/testbench_camera.cpp:755,,,
 bench,bench dof,common/testbench_camera.cpp:946,,,
@@ -189,216 +189,216 @@ bench,bench volfog,common/testbench_camera.cpp:1017,,,
 bench,bench vsm,common/testbench_camera.cpp:904 | common/testbench_camera.cpp:910,,,
 bench,bench waterfall,common/testbench_camera.cpp:1057,,,
 bench,bench wet,common/testbench_camera.cpp:997,,,
-character,OPENGOTHIC_CLOTH_GPU,common/graphics/clothgpu.h:286,0,0,0
-character,OPENGOTHIC_EYE_SHADER,common/graphics/eyeshader.h:11,1,1,0
-character,OPENGOTHIC_GROOM_LOD,common/graphics/hair/hairlod.h:26 | common/graphics/visualobjects.cpp:1794,2,1,0
-character,OPENGOTHIC_GROOM_SHARE,common/resources.cpp:348 | common/resources.cpp:372,0,0,0
-character,OPENGOTHIC_HAIR_DEBUG,common/graphics/hair/hairrenderer.cpp:23 | common/graphics/sceneglobals.cpp:212,0,1,0
-character,OPENGOTHIC_HAIR_OIT,common/graphics/hair/hairrenderer.cpp:194,0,0,0
-character,OPENGOTHIC_HAIR_PHYSICS,common/graphics/hair/hairlod.h:49,1,0,0
-character,OPENGOTHIC_HAIR_SKIN_ATTACH,common/graphics/hair/hairlod.h:41,0,0,0
-character,OPENGOTHIC_HAIR_V2,common/graphics/hair/hairlod.h:33,2,0,0
-character,OPENGOTHIC_HAIR_WETNESS,common/graphics/hair/hairwetness.h:38,0,0,0
-character,OPENGOTHIC_HELMET_HIDE_HAIR,common/graphics/hair/hairhelmet.h:32,1,0,0
-character,OPENGOTHIC_SKIN_DQS,common/graphics/mesh/renderrig.cpp:1385,0,0,0
-character,OPENGOTHIC_SKIN_SSS,common/graphics/renderer_settings.cpp:539,0,0,0
-character,OPENGOTHIC_SKIN_VISBUFFER,common/graphics/renderer_settings.cpp:682 | common/graphics/visbuffer_skin.cpp:66,0,0,0
-character,OPENGOTHIC_WRINKLE_MAPS,common/graphics/skinwrinkle.h:33,1,0,0
-character,OPENGOTHIC_XSOMA_SIDECAR,common/graphics/mesh/xsoma_sidecar.cpp:635,1,0,0
-effects,OPENGOTHIC_FIRE_HAZE,common/graphics/pfx/firehaze.h:168,0,0,0
-effects,OPENGOTHIC_FLICKER_LOG,common/graphics/pfx/pfxmotion.cpp:153,0,1,0
-effects,OPENGOTHIC_GPU_PARTICLES,common/graphics/pfx/gpuparticles.h:310,0,0,0
-effects,OPENGOTHIC_HEARTH_FIRE,common/graphics/hearthfire.h:213,0,0,0
-effects,OPENGOTHIC_HOUSES,common/graphics/houselamps.cpp:15,0,1,0
-effects,OPENGOTHIC_ITEM_EFFECTS,common/graphics/itemview.cpp:119,0,3,0
-effects,OPENGOTHIC_SPECULAR_AA,common/graphics/specularaa.h:23,0,0,0
-effects,OPENGOTHIC_WINDOW_AUTO,common/graphics/windowauto.h:178,0,0,0
-effects,OPENGOTHIC_WORLD_DECALS,common/graphics/worlddecals.cpp:278,1,0,0
-frame,OPENGOTHIC_ASYNC_COMPUTE,common/graphics/rendergraph.cpp:354,0,0,0
-frame,OPENGOTHIC_BENCH_OUT,common/graphics/eyeadaptation.cpp:136 | common/graphics/hizhistoryverify.cpp:58 | common/graphics/renderer.cpp:1563,0,20,0
-frame,OPENGOTHIC_BENCH_VISIBLE,common/mainwindow.cpp:63,0,5,0
-frame,OPENGOTHIC_BUCKET_SELECTIVE_REFRESH,common/graphics/drawbuckets.cpp:150,0,0,0
-frame,OPENGOTHIC_ENCODE_BATCH,common/graphics/encodebatch.h:101,1,0,0
-frame,OPENGOTHIC_ENCODE_PROFILE_MARKERS,common/graphics/encodebatch.h:171,1,0,0
-frame,OPENGOTHIC_FPS_LOG,common/appcadence.cpp:24,0,6,0
-frame,OPENGOTHIC_FRAME_PROFILE,common/frameprofile.cpp:161,1,12,0
-frame,OPENGOTHIC_GLOBALS_BATCH,common/graphics/globalsopt.h:54,1,0,0
-frame,OPENGOTHIC_GLOBALS_PROFILE_MARKERS,common/graphics/globalsopt.h:102,1,0,0
-frame,OPENGOTHIC_MSL_CACHE,game/main.cpp:89,0,0,0
-frame,OPENGOTHIC_MSL_CACHE_CHECK,game/main.cpp:90,0,0,0
-frame,OPENGOTHIC_PARALLEL_PREP,common/graphics/visualobjects.cpp:1311 | common/graphics/worldview.cpp:1650,0,0,0
-frame,OPENGOTHIC_PIPELINE_CACHE,game/main.cpp:87,0,0,0
-frame,OPENGOTHIC_RENDER_PIPELINE,common/commandline.cpp:32,0,1,0
-frame,OPENGOTHIC_RG_DUMP,common/graphics/rendergraph.cpp:593,0,0,0
-frame,OPENGOTHIC_TRANSIENT_HEAP_ALIASING,common/graphics/rendergraph.cpp:363,0,0,0
-geometry,OPENGOTHIC_CLUSTER_BVH,common/graphics/clusterpagepool.cpp:91,1,1,0
-geometry,OPENGOTHIC_CLUSTER_LOD,common/graphics/clusterpagepool.cpp:83 | common/graphics/drawcommands.cpp:81 | common/graphics/landscapefartiles.cpp:85 | common/resources.cpp:822 | common/worldchunkcookedsource.cpp:244,3,6,0
-geometry,OPENGOTHIC_CLUSTER_LOD_MESHES,common/graphics/clusterpagepool.cpp:85 | common/resources.cpp:823,0,0,0
-geometry,OPENGOTHIC_CLUSTER_LOD_PX,common/graphics/drawcommands.cpp:92 | common/graphics/landscapefartiles.cpp:69 | common/graphics/rtproxyblas.h:62,2,2,0
-geometry,OPENGOTHIC_CLUSTER_POOL_MB,common/graphics/clusterpagepool.cpp:114,0,1,0
-geometry,OPENGOTHIC_CLUSTER_STREAMING,common/graphics/clusterpagepool.cpp:87,0,1,0
-geometry,OPENGOTHIC_DISPLACEMENT,common/graphics/displacement.h:138 | common/graphics/renderer_settings.cpp:575,0,0,0
-geometry,OPENGOTHIC_DISPLACEMENT_PX,common/graphics/displacement.h:167 | common/graphics/renderer_settings.cpp:581,0,0,0
-geometry,OPENGOTHIC_DISP_MULTIPATCH,common/graphics/displacement.h:189,0,0,0
-geometry,OPENGOTHIC_FAR_TILES,common/graphics/landscapefartiles.cpp:78,1,2,0
-geometry,OPENGOTHIC_HASHED_ALPHA,common/commandline.cpp:44,0,3,0
-geometry,OPENGOTHIC_HIZ_HISTORY,common/graphics/drawcommands_history.cpp:21,0,1,0
-geometry,OPENGOTHIC_HIZ_PRECISE,common/graphics/sceneglobals.cpp:214,0,0,0
-geometry,OPENGOTHIC_HIZ_SKIP_CROWNS,common/graphics/hizoccluders.h:29,1,0,0
-geometry,OPENGOTHIC_IMPOSTORS,common/graphics/meshlevels.h:69,2,6,0
-geometry,OPENGOTHIC_LANDSCAPE_BLEND,common/graphics/landscapeblend.h:134,0,0,0
-geometry,OPENGOTHIC_LANDSCAPE_VISBUFFER,common/graphics/renderer_settings.cpp:670 | common/graphics/visbuffer.cpp:175,0,0,0
-geometry,OPENGOTHIC_LOD_CACHE_VERIFY,common/graphics/visualobjects.cpp:1248 | common/graphics/visualobjects.cpp:1431,0,0,0
-geometry,OPENGOTHIC_MESH_LEVELS,common/graphics/meshlevels.h:55,2,7,0
-geometry,OPENGOTHIC_MOVABLE_VISBUFFER,common/graphics/renderer_settings.cpp:676 | common/graphics/visbuffer.cpp:186,0,0,0
-geometry,OPENGOTHIC_MS,common/commandline.cpp:47,0,2,0
-geometry,OPENGOTHIC_NANITE_VOXELS,common/graphics/renderer_settings.cpp:734 | common/graphics/visbuffer.cpp:204,1,1,0
-geometry,OPENGOTHIC_PARALLAX,common/graphics/renderer_settings.cpp:563,0,0,0
-geometry,OPENGOTHIC_VISBUFFER,common/graphics/visbuffer.cpp:162,2,0,0
-geometry,OPENGOTHIC_VISBUFFER_ATEST,common/graphics/renderer_settings.cpp:700 | common/graphics/visbuffer.cpp:213,0,0,0
-geometry,OPENGOTHIC_VISBUFFER_ATEST_EARLY_REJECT,common/graphics/renderer_settings.cpp:706 | common/graphics/visbuffer.cpp:222,0,0,0
-geometry,OPENGOTHIC_VISBUFFER_ATEST_SW,common/graphics/renderer_settings.cpp:712 | common/graphics/visbuffer.cpp:233,0,0,0
-geometry,OPENGOTHIC_VISBUFFER_ATEST_SW_PX,common/graphics/renderer_settings.cpp:713 | common/graphics/visbuffer.cpp:240,0,0,0
-geometry,OPENGOTHIC_VISBUFFER_HIZ,common/graphics/visbuffer.cpp:153,0,0,0
-geometry,OPENGOTHIC_VISBUFFER_SW_PX,common/graphics/visbuffer.cpp:136,1,0,0
-geometry,OPENGOTHIC_VIS_FOLIAGE_BIN,common/graphics/renderer_settings.cpp:722 | common/graphics/visbuffer.cpp:267,0,0,0
-geometry,OPENGOTHIC_VIS_PAYLOAD_CAP,common/graphics/clusterpagepool.cpp:390,0,0,0
-geometry,OPENGOTHIC_VIS_SURFACE_BIN,common/graphics/renderer_settings.cpp:728 | common/graphics/visbuffer.cpp:276,0,0,0
-geometry,OPENGOTHIC_VIS_TILE_BINNING,common/graphics/renderer_settings.cpp:694 | common/graphics/visbuffer.cpp:258,0,0,0
-light,OPENGOTHIC_EYE,common/commandline.cpp:58,0,3,0
-light,OPENGOTHIC_EYE_LOG,common/graphics/eyeadaptation.cpp:134,0,0,0
-light,OPENGOTHIC_GI,common/commandline.cpp:53,0,8,0
-light,OPENGOTHIC_GI_ACTIVE_DISPATCH,common/graphics/giopt.h:103,1,0,0
-light,OPENGOTHIC_GI_ALLOC_STRIDE,common/graphics/giopt.h:86,1,0,0
-light,OPENGOTHIC_GI_AMBIENT_HALF_RES,common/graphics/giambienthalfres.h:50,0,0,0
-light,OPENGOTHIC_GI_CONTACT_AO,common/graphics/contactao.h:19,0,0,0
-light,OPENGOTHIC_GI_JUMP_RESET,common/graphics/renderer_gi.cpp:449,0,2,0
-light,OPENGOTHIC_GI_STABLE_RELIT,common/graphics/giopt.h:120,1,0,0
-light,OPENGOTHIC_LIGHT_FREEZE,common/graphics/lightgroup.cpp:652,0,2,0
-light,OPENGOTHIC_REFLECTIONS,common/graphics/renderer_settings.cpp:482,0,1,0
-light,OPENGOTHIC_REFL_HALF_RES,common/graphics/reflections.h:73,1,0,0
-light,OPENGOTHIC_REFL_HZB,common/graphics/reflections.h:114,1,0,0
-light,OPENGOTHIC_RT,common/commandline.cpp:51 | common/graphics/raytracingrule.cpp:44,1,10,0
-light,OPENGOTHIC_RT_PROXY_BLAS,common/graphics/rtproxyblas.h:61,1,0,0
-light,OPENGOTHIC_SSAO_HISTORY,common/graphics/renderer_settings.cpp:263,0,0,0
-light,OPENGOTHIC_SSAO_STUDY,common/graphics/renderer_settings.cpp:106,0,1,0
-post,OPENGOTHIC_AGX_LOOK,common/graphics/renderer_settings.cpp:457,1,0,0
-post,OPENGOTHIC_BLOOM,common/graphics/renderer_settings.cpp:359,0,1,0
-post,OPENGOTHIC_BLOOM_GLARE,common/graphics/renderer_settings.cpp:361,0,1,0
-post,OPENGOTHIC_DOF,common/graphics/renderer_settings.cpp:527,0,0,0
-post,OPENGOTHIC_GRADING,common/graphics/renderer_settings.cpp:516,0,0,0
-post,OPENGOTHIC_HDR16F,common/graphics/renderer_settings.cpp:464,0,0,0
-post,OPENGOTHIC_TONEMAP,common/graphics/renderer_settings.cpp:454,0,0,0
-shadows,OPENGOTHIC_LAMP_CONTACT,common/graphics/lampcontact.h:18,0,0,0
-shadows,OPENGOTHIC_LAMP_KNEE,common/graphics/renderer_settings.cpp:82,0,0,0
-shadows,OPENGOTHIC_SHADOW_LEVELS,common/graphics/meshlevels.h:82,1,0,0
-shadows,OPENGOTHIC_SHADOW_LEVEL_NEAR_PX,common/graphics/meshlevels.h:106,1,0,0
-shadows,OPENGOTHIC_SHADOW_LEVEL_PROBE_PX,common/graphics/meshlevels.h:127,0,1,0
-shadows,OPENGOTHIC_VSM,common/commandline.cpp:41,0,3,0
-shadows,OPENGOTHIC_VSM_CACHE,common/graphics/renderer_settings.cpp:601 | common/graphics/vsmcache.h:71,0,0,0
-shadows,OPENGOTHIC_VSM_CACHE_SUN_DEG,common/graphics/vsmcache.h:193,0,0,0
-shadows,OPENGOTHIC_VSM_EMPTY_SKIP,common/graphics/vsmcache.h:123,1,0,0
-shadows,OPENGOTHIC_VSM_LAMP,common/graphics/renderer.cpp:97,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_CENTRE,common/graphics/renderer.cpp:132,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_EXP,common/graphics/renderer.cpp:138,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_FLOOR,common/graphics/renderer.cpp:127,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_NARROW,common/graphics/renderer.cpp:104,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_SIDES,common/graphics/renderer_settings.cpp:91,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_SOFT,common/graphics/renderer_settings.cpp:128,1,0,0
-shadows,OPENGOTHIC_VSM_LAMP_STOCHASTIC,common/graphics/renderer_settings.cpp:129,1,0,0
-shadows,OPENGOTHIC_VSM_LAMP_TAA,common/graphics/renderer.cpp:114,0,0,0
-shadows,OPENGOTHIC_VSM_LAMP_TAPS,common/graphics/renderer.cpp:116,0,0,0
-shadows,OPENGOTHIC_VSM_OMNI_CACHE,common/graphics/renderer_settings.cpp:611 | common/graphics/vsmcache.h:89,0,0,0
-shadows,OPENGOTHIC_VSM_PAIRS,common/graphics/drawcommands.cpp:137,0,2,0
-shadows,OPENGOTHIC_VSM_STATS,common/graphics/meshlevels.h:119 | common/graphics/renderer.cpp:91,0,7,0
-shadows,OPENGOTHIC_VSM_STUDY,common/graphics/renderer_settings.cpp:99,0,1,0
-shadows,OPENGOTHIC_VSM_SUN_EARLY_OUT,common/graphics/phase7opt.h:79 | common/graphics/phase7opt.h:98,0,0,0
-streaming,OPENGOTHIC_TEXTURES,common/resources_textures.cpp:129,13,34,0
-streaming,OPENGOTHIC_TEXTURE_BUDGET_MB,common/resources_textures.cpp:970,3,0,0
-streaming,OPENGOTHIC_TEXTURE_DUMP,common/graphics/visualobjects.cpp:398 | common/resources_texturebudget.cpp:109 | common/resources_texturejump.cpp:184 | common/texturedump.cpp:14,0,0,0
-streaming,OPENGOTHIC_TEXTURE_FAR_SKIP_MIPS,common/resources_textures.cpp:973,1,0,0
-streaming,OPENGOTHIC_TEXTURE_JUMP_MS,common/resources_textures.cpp:976 | common/resources_textures.cpp:995,1,0,0
-streaming,OPENGOTHIC_TEXTURE_LOOKAHEAD,common/resources_textureflow.cpp:227,1,0,0
-streaming,OPENGOTHIC_TEXTURE_MIPS,common/resources_textures.cpp:972,1,1,0
-streaming,OPENGOTHIC_TEXTURE_MIP_RESERVE,common/resources_textures.cpp:975 | common/resources_textures.cpp:994,1,0,0
-streaming,OPENGOTHIC_TEXTURE_SCREEN_MIPS,common/resources_textures.cpp:974,1,2,0
-streaming,OPENGOTHIC_TEXTURE_STREAMING,common/resources_textures.cpp:969,3,0,0
-streaming,OPENGOTHIC_TEXTURE_TARGET_MB,common/resources_textures.cpp:971,1,2,0
-streaming,OPENGOTHIC_TEXTURE_VRAM_MB,common/resources_textures.cpp:991,1,0,0
-streaming,OPENGOTHIC_VOB_STREAMING,common/graphics/worldview.cpp:55,1,2,0
-temporal,OPENGOTHIC_MOTION_BLUR,common/graphics/renderer_post.cpp:74,0,1,0
-temporal,OPENGOTHIC_MOTION_BLUR_ADAPTIVE,common/graphics/phase7opt.h:86 | common/graphics/phase7opt.h:100,0,0,0
-temporal,OPENGOTHIC_MOTION_VECTORS,common/graphics/renderer_settings.cpp:181,0,3,0
-temporal,OPENGOTHIC_MOTION_VIEW,common/graphics/renderer_settings.cpp:185,0,2,0
-temporal,OPENGOTHIC_MOTION_VIEW_PX,common/graphics/renderer_settings.cpp:188,0,1,0
-temporal,OPENGOTHIC_RENDER_SCALE,common/graphics/renderer_settings.cpp:281,0,1,0
-temporal,OPENGOTHIC_TAA,common/graphics/renderer_settings.cpp:156,0,6,0
-temporal,OPENGOTHIC_TAAU_ALPHA,common/graphics/renderer_settings.cpp:324,0,0,0
-temporal,OPENGOTHIC_TAAU_ANTI_FLICKER,common/graphics/renderer_settings.cpp:306,0,0,0
-temporal,OPENGOTHIC_TAAU_BOX_MOTION,common/graphics/renderer_settings.cpp:322,0,0,0
-temporal,OPENGOTHIC_TAAU_BOX_STATIC,common/graphics/renderer_settings.cpp:320,0,0,0
-temporal,OPENGOTHIC_TAAU_CLIP_TRUST,common/graphics/renderer_settings.cpp:328,0,0,0
-temporal,OPENGOTHIC_TAAU_DEPTH_CLIP,common/graphics/renderer_settings.cpp:310,0,0,0
-temporal,OPENGOTHIC_TAAU_DEPTH_TOL,common/graphics/renderer_settings.cpp:308,0,0,0
-temporal,OPENGOTHIC_TAAU_EDGE_BOX,common/graphics/renderer_settings.cpp:312,0,0,0
-temporal,OPENGOTHIC_TAAU_GAMMA,common/graphics/renderer_settings.cpp:330,0,0,0
-temporal,OPENGOTHIC_TAAU_HIST_SHARP,common/graphics/renderer_settings.cpp:316,0,0,0
-temporal,OPENGOTHIC_TAAU_KERNEL,common/graphics/renderer_settings.cpp:326,0,0,0
-temporal,OPENGOTHIC_TAAU_MOVE_SHARE,common/graphics/renderer_settings.cpp:318,0,0,0
-temporal,OPENGOTHIC_TAAU_MOVE_SPEED,common/graphics/renderer_settings.cpp:314,0,0,0
-temporal,OPENGOTHIC_TAAU_MOVE_WEIGHT,common/graphics/renderer_settings.cpp:301,0,0,0
-temporal,OPENGOTHIC_TAA_MIP_BIAS,common/graphics/renderer_settings.cpp:167,0,0,0
-temporal,OPENGOTHIC_TAA_REACTIVE,common/graphics/renderer_settings.cpp:201,0,3,0
-temporal,OPENGOTHIC_TAA_REACTIVE_LREF,common/graphics/renderer_settings.cpp:211,0,0,0
-temporal,OPENGOTHIC_TAA_REACTIVE_MAX,common/graphics/renderer_settings.cpp:208,0,0,0
-temporal,OPENGOTHIC_TAA_REACTIVE_VIEW,common/graphics/renderer_settings.cpp:205,1,3,0
-temporal,OPENGOTHIC_TAA_SHARPNESS,common/graphics/renderer_settings.cpp:163,0,0,0
-temporal,OPENGOTHIC_UPSCALE,common/graphics/renderer_settings.cpp:285 | common/graphics/renderer_settings.cpp:338,0,2,0
-temporal,OPENGOTHIC_UPSCALE_JITTER_SIGN,common/graphics/renderer_post.cpp:1070,0,0,0
-temporal,OPENGOTHIC_UPSCALE_MIP_BIAS,common/graphics/renderer_settings.cpp:333,0,0,0
-vegetation,OPENGOTHIC_BOUGH_HIZ_DIAG_EVERY,common/graphics/renderer_hiz_history.cpp:61,0,0,0
-vegetation,OPENGOTHIC_CROWN_LIGHT,common/graphics/crownlight.h:36,1,2,0
-vegetation,OPENGOTHIC_FOLIAGE,common/graphics/foliagewind.h:111,1,5,0
-vegetation,OPENGOTHIC_FOLIAGE_AUTO,common/graphics/foliageauto.h:175,0,0,0
-vegetation,OPENGOTHIC_FOLIAGE_INTERACT,common/graphics/foliageactors.h:33,0,0,0
-vegetation,OPENGOTHIC_FOLIAGE_OPT,common/graphics/foliagebush.h:81,0,0,0
-vegetation,OPENGOTHIC_FOLIAGE_RT,common/graphics/foliagebush.h:93,0,0,0
-vegetation,OPENGOTHIC_FOREST_FIELD,common/graphics/forestfield.cpp:479,0,0,0
-vegetation,OPENGOTHIC_GRASS,common/graphics/grass/grassparams.h:107,1,4,0
-vegetation,OPENGOTHIC_GRASS_AUTO,common/graphics/grass/grassauto.h:68,0,0,0
-vegetation,OPENGOTHIC_GRASS_BEND,common/graphics/grass/grassauto.h:75,0,0,0
-vegetation,OPENGOTHIC_GRASS_BLADE_TEX,common/graphics/grass/grassdiag.h:120,1,0,0
-vegetation,OPENGOTHIC_GRASS_BROAD,common/graphics/grass/grassdiag.h:196,0,2,0
-vegetation,OPENGOTHIC_GRASS_CARPET,common/graphics/grass/grassdiag.h:177,0,0,0
-vegetation,OPENGOTHIC_GRASS_CLUMP_FOLD,common/graphics/grass/grassdiag.h:140,0,0,0
-vegetation,OPENGOTHIC_GRASS_CONTACT,common/graphics/grasscontact.h:28,0,0,0
-vegetation,OPENGOTHIC_GRASS_CONTACT_MASK,common/graphics/grasscontact.h:39,0,0,0
-vegetation,OPENGOTHIC_GRASS_CONTACT_STUDY,common/graphics/grasscontact.h:49,0,0,0
-vegetation,OPENGOTHIC_GRASS_FINE,common/graphics/grass/grassdiag.h:186,0,2,0
-vegetation,OPENGOTHIC_GRASS_FLORA,common/graphics/grass/grassflora.h:91,0,0,0
-vegetation,OPENGOTHIC_GRASS_FLORA_3D,common/graphics/grass/grassdiag.h:130,0,1,0
-vegetation,OPENGOTHIC_GRASS_FLORA_MESH,common/graphics/grass/grassdiag.h:159,0,0,0
-vegetation,OPENGOTHIC_GRASS_GPU_CULL,common/graphics/grass/grasscull.cpp:42,0,1,0
-vegetation,OPENGOTHIC_GRASS_INDIRECT,common/graphics/grass/grassindirect.cpp:14,0,0,0
-vegetation,OPENGOTHIC_GRASS_LINKS,common/graphics/grass/grassdiag.h:224,1,1,0
-vegetation,OPENGOTHIC_GRASS_OPT,common/graphics/phase7opt.h:72 | common/graphics/phase7opt.h:96,0,0,0
-vegetation,OPENGOTHIC_GRASS_ORDER,common/graphics/grass/grassdiag.h:70,1,0,0
-vegetation,OPENGOTHIC_GRASS_PACK,common/graphics/grass/grasspack.h:37,0,0,0
-vegetation,OPENGOTHIC_GRASS_PATCH,common/graphics/grass/grassdiag.h:209,0,2,0
-vegetation,OPENGOTHIC_GRASS_PLAIN,common/graphics/grass/grassdiag.h:91,1,0,0
-vegetation,OPENGOTHIC_GRASS_RING,common/graphics/grass/grassparams.h:151,0,2,0
-vegetation,OPENGOTHIC_GRASS_SQUARES,common/graphics/grass/grassdiag.h:80,0,0,0
-vegetation,OPENGOTHIC_GRASS_SQUARE_LINKS,common/graphics/grass/grassdiag.h:100,1,0,0
-vegetation,OPENGOTHIC_GRASS_TIGHT,common/graphics/grass/grassdiag.h:110,1,0,0
-vegetation,OPENGOTHIC_GRASS_VBLADE,common/graphics/grass/grassdiag.h:168,0,0,0
-vegetation,OPENGOTHIC_GRASS_VELVET_GROUND,common/graphics/grass/grassdiag.h:149,0,0,0
-vegetation,OPENGOTHIC_GRASS_WASTE,common/graphics/grass/grasswaste.cpp:16,0,4,0
-vegetation,OPENGOTHIC_TREE_BOUGH_LOD,common/graphics/treeboughasset.cpp:410,1,4,0
-vegetation,OPENGOTHIC_TREE_COVERAGE_LOD,common/graphics/treeboughasset.cpp:421,0,0,0
-vegetation,OPENGOTHIC_TREE_OCCLUSION_PROBE,common/graphics/renderer.cpp:1674,0,0,0
-vegetation,OPENGOTHIC_TREE_POSE_OPT,common/graphics/clusterpagepool.cpp:103 | common/graphics/renderer_settings.cpp:688,0,0,0
-vegetation,OPENGOTHIC_TREE_VISBUFFER,common/graphics/visbuffer.cpp:195,0,0,0
-vegetation,OPENGOTHIC_TREE_WIND_FADE,common/graphics/treewindfade.h:22,1,2,0
-vegetation,OPENGOTHIC_WIND_GPU,common/graphics/visualobjects.cpp:410,0,0,0
-vegetation,OPENGOTHIC_WIND_LOD,common/graphics/visualobjects.cpp:1688,0,0,0
-vegetation,OPENGOTHIC_WIND_PARALLEL,common/graphics/visualobjects.cpp:1692,0,1,0
+character,JIVAT_CLOTH_GPU,common/graphics/clothgpu.h:286,0,0,0
+character,JIVAT_EYE_SHADER,common/graphics/eyeshader.h:11,1,1,0
+character,JIVAT_GROOM_LOD,common/graphics/hair/hairlod.h:26 | common/graphics/visualobjects.cpp:1794,2,1,0
+character,JIVAT_GROOM_SHARE,common/resources.cpp:348 | common/resources.cpp:372,0,0,0
+character,JIVAT_HAIR_DEBUG,common/graphics/hair/hairrenderer.cpp:23 | common/graphics/sceneglobals.cpp:212,0,1,0
+character,JIVAT_HAIR_OIT,common/graphics/hair/hairrenderer.cpp:194,0,0,0
+character,JIVAT_HAIR_PHYSICS,common/graphics/hair/hairlod.h:49,1,0,0
+character,JIVAT_HAIR_SKIN_ATTACH,common/graphics/hair/hairlod.h:41,0,0,0
+character,JIVAT_HAIR_V2,common/graphics/hair/hairlod.h:33,2,0,0
+character,JIVAT_HAIR_WETNESS,common/graphics/hair/hairwetness.h:38,0,0,0
+character,JIVAT_HELMET_HIDE_HAIR,common/graphics/hair/hairhelmet.h:32,1,0,0
+character,JIVAT_SKIN_DQS,common/graphics/mesh/renderrig.cpp:1385,0,0,0
+character,JIVAT_SKIN_SSS,common/graphics/renderer_settings.cpp:539,0,0,0
+character,JIVAT_SKIN_VISBUFFER,common/graphics/renderer_settings.cpp:682 | common/graphics/visbuffer_skin.cpp:66,0,0,0
+character,JIVAT_WRINKLE_MAPS,common/graphics/skinwrinkle.h:33,1,0,0
+character,JIVAT_XSOMA_SIDECAR,common/graphics/mesh/xsoma_sidecar.cpp:635,1,0,0
+effects,JIVAT_FIRE_HAZE,common/graphics/pfx/firehaze.h:168,0,0,0
+effects,JIVAT_FLICKER_LOG,common/graphics/pfx/pfxmotion.cpp:153,0,1,0
+effects,JIVAT_GPU_PARTICLES,common/graphics/pfx/gpuparticles.h:310,0,0,0
+effects,JIVAT_HEARTH_FIRE,common/graphics/hearthfire.h:213,0,0,0
+effects,JIVAT_HOUSES,common/graphics/houselamps.cpp:15,0,1,0
+effects,JIVAT_ITEM_EFFECTS,common/graphics/itemview.cpp:119,0,3,0
+effects,JIVAT_SPECULAR_AA,common/graphics/specularaa.h:23,0,0,0
+effects,JIVAT_WINDOW_AUTO,common/graphics/windowauto.h:178,0,0,0
+effects,JIVAT_WORLD_DECALS,common/graphics/worlddecals.cpp:278,1,0,0
+frame,JIVAT_ASYNC_COMPUTE,common/graphics/rendergraph.cpp:354,0,0,0
+frame,JIVAT_BENCH_OUT,common/graphics/eyeadaptation.cpp:136 | common/graphics/hizhistoryverify.cpp:58 | common/graphics/renderer.cpp:1563,0,20,0
+frame,JIVAT_BENCH_VISIBLE,common/mainwindow.cpp:63,0,5,0
+frame,JIVAT_BUCKET_SELECTIVE_REFRESH,common/graphics/drawbuckets.cpp:150,0,0,0
+frame,JIVAT_ENCODE_BATCH,common/graphics/encodebatch.h:101,1,0,0
+frame,JIVAT_ENCODE_PROFILE_MARKERS,common/graphics/encodebatch.h:171,1,0,0
+frame,JIVAT_FPS_LOG,common/appcadence.cpp:24,0,6,0
+frame,JIVAT_FRAME_PROFILE,common/frameprofile.cpp:161,1,12,0
+frame,JIVAT_GLOBALS_BATCH,common/graphics/globalsopt.h:54,1,0,0
+frame,JIVAT_GLOBALS_PROFILE_MARKERS,common/graphics/globalsopt.h:102,1,0,0
+frame,JIVAT_MSL_CACHE,game/main.cpp:89,0,0,0
+frame,JIVAT_MSL_CACHE_CHECK,game/main.cpp:90,0,0,0
+frame,JIVAT_PARALLEL_PREP,common/graphics/visualobjects.cpp:1311 | common/graphics/worldview.cpp:1650,0,0,0
+frame,JIVAT_PIPELINE_CACHE,game/main.cpp:87,0,0,0
+frame,JIVAT_RENDER_PIPELINE,common/commandline.cpp:32,0,1,0
+frame,JIVAT_RG_DUMP,common/graphics/rendergraph.cpp:593,0,0,0
+frame,JIVAT_TRANSIENT_HEAP_ALIASING,common/graphics/rendergraph.cpp:363,0,0,0
+geometry,JIVAT_CLUSTER_BVH,common/graphics/clusterpagepool.cpp:91,1,1,0
+geometry,JIVAT_CLUSTER_LOD,common/graphics/clusterpagepool.cpp:83 | common/graphics/drawcommands.cpp:81 | common/graphics/landscapefartiles.cpp:85 | common/resources.cpp:822 | common/worldchunkcookedsource.cpp:244,3,6,0
+geometry,JIVAT_CLUSTER_LOD_MESHES,common/graphics/clusterpagepool.cpp:85 | common/resources.cpp:823,0,0,0
+geometry,JIVAT_CLUSTER_LOD_PX,common/graphics/drawcommands.cpp:92 | common/graphics/landscapefartiles.cpp:69 | common/graphics/rtproxyblas.h:62,2,2,0
+geometry,JIVAT_CLUSTER_POOL_MB,common/graphics/clusterpagepool.cpp:114,0,1,0
+geometry,JIVAT_CLUSTER_STREAMING,common/graphics/clusterpagepool.cpp:87,0,1,0
+geometry,JIVAT_DISPLACEMENT,common/graphics/displacement.h:138 | common/graphics/renderer_settings.cpp:575,0,0,0
+geometry,JIVAT_DISPLACEMENT_PX,common/graphics/displacement.h:167 | common/graphics/renderer_settings.cpp:581,0,0,0
+geometry,JIVAT_DISP_MULTIPATCH,common/graphics/displacement.h:189,0,0,0
+geometry,JIVAT_FAR_TILES,common/graphics/landscapefartiles.cpp:78,1,2,0
+geometry,JIVAT_HASHED_ALPHA,common/commandline.cpp:44,0,3,0
+geometry,JIVAT_HIZ_HISTORY,common/graphics/drawcommands_history.cpp:21,0,1,0
+geometry,JIVAT_HIZ_PRECISE,common/graphics/sceneglobals.cpp:214,0,0,0
+geometry,JIVAT_HIZ_SKIP_CROWNS,common/graphics/hizoccluders.h:29,1,0,0
+geometry,JIVAT_IMPOSTORS,common/graphics/meshlevels.h:69,2,6,0
+geometry,JIVAT_LANDSCAPE_BLEND,common/graphics/landscapeblend.h:134,0,0,0
+geometry,JIVAT_LANDSCAPE_VISBUFFER,common/graphics/renderer_settings.cpp:670 | common/graphics/visbuffer.cpp:175,0,0,0
+geometry,JIVAT_LOD_CACHE_VERIFY,common/graphics/visualobjects.cpp:1248 | common/graphics/visualobjects.cpp:1431,0,0,0
+geometry,JIVAT_MESH_LEVELS,common/graphics/meshlevels.h:55,2,7,0
+geometry,JIVAT_MOVABLE_VISBUFFER,common/graphics/renderer_settings.cpp:676 | common/graphics/visbuffer.cpp:186,0,0,0
+geometry,JIVAT_MS,common/commandline.cpp:47,0,2,0
+geometry,JIVAT_NANITE_VOXELS,common/graphics/renderer_settings.cpp:734 | common/graphics/visbuffer.cpp:204,1,1,0
+geometry,JIVAT_PARALLAX,common/graphics/renderer_settings.cpp:563,0,0,0
+geometry,JIVAT_VISBUFFER,common/graphics/visbuffer.cpp:162,2,0,0
+geometry,JIVAT_VISBUFFER_ATEST,common/graphics/renderer_settings.cpp:700 | common/graphics/visbuffer.cpp:213,0,0,0
+geometry,JIVAT_VISBUFFER_ATEST_EARLY_REJECT,common/graphics/renderer_settings.cpp:706 | common/graphics/visbuffer.cpp:222,0,0,0
+geometry,JIVAT_VISBUFFER_ATEST_SW,common/graphics/renderer_settings.cpp:712 | common/graphics/visbuffer.cpp:233,0,0,0
+geometry,JIVAT_VISBUFFER_ATEST_SW_PX,common/graphics/renderer_settings.cpp:713 | common/graphics/visbuffer.cpp:240,0,0,0
+geometry,JIVAT_VISBUFFER_HIZ,common/graphics/visbuffer.cpp:153,0,0,0
+geometry,JIVAT_VISBUFFER_SW_PX,common/graphics/visbuffer.cpp:136,1,0,0
+geometry,JIVAT_VIS_FOLIAGE_BIN,common/graphics/renderer_settings.cpp:722 | common/graphics/visbuffer.cpp:267,0,0,0
+geometry,JIVAT_VIS_PAYLOAD_CAP,common/graphics/clusterpagepool.cpp:390,0,0,0
+geometry,JIVAT_VIS_SURFACE_BIN,common/graphics/renderer_settings.cpp:728 | common/graphics/visbuffer.cpp:276,0,0,0
+geometry,JIVAT_VIS_TILE_BINNING,common/graphics/renderer_settings.cpp:694 | common/graphics/visbuffer.cpp:258,0,0,0
+light,JIVAT_EYE,common/commandline.cpp:58,0,3,0
+light,JIVAT_EYE_LOG,common/graphics/eyeadaptation.cpp:134,0,0,0
+light,JIVAT_GI,common/commandline.cpp:53,0,8,0
+light,JIVAT_GI_ACTIVE_DISPATCH,common/graphics/giopt.h:103,1,0,0
+light,JIVAT_GI_ALLOC_STRIDE,common/graphics/giopt.h:86,1,0,0
+light,JIVAT_GI_AMBIENT_HALF_RES,common/graphics/giambienthalfres.h:50,0,0,0
+light,JIVAT_GI_CONTACT_AO,common/graphics/contactao.h:19,0,0,0
+light,JIVAT_GI_JUMP_RESET,common/graphics/renderer_gi.cpp:449,0,2,0
+light,JIVAT_GI_STABLE_RELIT,common/graphics/giopt.h:120,1,0,0
+light,JIVAT_LIGHT_FREEZE,common/graphics/lightgroup.cpp:652,0,2,0
+light,JIVAT_REFLECTIONS,common/graphics/renderer_settings.cpp:482,0,1,0
+light,JIVAT_REFL_HALF_RES,common/graphics/reflections.h:73,1,0,0
+light,JIVAT_REFL_HZB,common/graphics/reflections.h:114,1,0,0
+light,JIVAT_RT,common/commandline.cpp:51 | common/graphics/raytracingrule.cpp:44,1,10,0
+light,JIVAT_RT_PROXY_BLAS,common/graphics/rtproxyblas.h:61,1,0,0
+light,JIVAT_SSAO_HISTORY,common/graphics/renderer_settings.cpp:263,0,0,0
+light,JIVAT_SSAO_STUDY,common/graphics/renderer_settings.cpp:106,0,1,0
+post,JIVAT_AGX_LOOK,common/graphics/renderer_settings.cpp:457,1,0,0
+post,JIVAT_BLOOM,common/graphics/renderer_settings.cpp:359,0,1,0
+post,JIVAT_BLOOM_GLARE,common/graphics/renderer_settings.cpp:361,0,1,0
+post,JIVAT_DOF,common/graphics/renderer_settings.cpp:527,0,0,0
+post,JIVAT_GRADING,common/graphics/renderer_settings.cpp:516,0,0,0
+post,JIVAT_HDR16F,common/graphics/renderer_settings.cpp:464,0,0,0
+post,JIVAT_TONEMAP,common/graphics/renderer_settings.cpp:454,0,0,0
+shadows,JIVAT_LAMP_CONTACT,common/graphics/lampcontact.h:18,0,0,0
+shadows,JIVAT_LAMP_KNEE,common/graphics/renderer_settings.cpp:82,0,0,0
+shadows,JIVAT_SHADOW_LEVELS,common/graphics/meshlevels.h:82,1,0,0
+shadows,JIVAT_SHADOW_LEVEL_NEAR_PX,common/graphics/meshlevels.h:106,1,0,0
+shadows,JIVAT_SHADOW_LEVEL_PROBE_PX,common/graphics/meshlevels.h:127,0,1,0
+shadows,JIVAT_VSM,common/commandline.cpp:41,0,3,0
+shadows,JIVAT_VSM_CACHE,common/graphics/renderer_settings.cpp:601 | common/graphics/vsmcache.h:71,0,0,0
+shadows,JIVAT_VSM_CACHE_SUN_DEG,common/graphics/vsmcache.h:193,0,0,0
+shadows,JIVAT_VSM_EMPTY_SKIP,common/graphics/vsmcache.h:123,1,0,0
+shadows,JIVAT_VSM_LAMP,common/graphics/renderer.cpp:97,0,0,0
+shadows,JIVAT_VSM_LAMP_CENTRE,common/graphics/renderer.cpp:132,0,0,0
+shadows,JIVAT_VSM_LAMP_EXP,common/graphics/renderer.cpp:138,0,0,0
+shadows,JIVAT_VSM_LAMP_FLOOR,common/graphics/renderer.cpp:127,0,0,0
+shadows,JIVAT_VSM_LAMP_NARROW,common/graphics/renderer.cpp:104,0,0,0
+shadows,JIVAT_VSM_LAMP_SIDES,common/graphics/renderer_settings.cpp:91,0,0,0
+shadows,JIVAT_VSM_LAMP_SOFT,common/graphics/renderer_settings.cpp:128,1,0,0
+shadows,JIVAT_VSM_LAMP_STOCHASTIC,common/graphics/renderer_settings.cpp:129,1,0,0
+shadows,JIVAT_VSM_LAMP_TAA,common/graphics/renderer.cpp:114,0,0,0
+shadows,JIVAT_VSM_LAMP_TAPS,common/graphics/renderer.cpp:116,0,0,0
+shadows,JIVAT_VSM_OMNI_CACHE,common/graphics/renderer_settings.cpp:611 | common/graphics/vsmcache.h:89,0,0,0
+shadows,JIVAT_VSM_PAIRS,common/graphics/drawcommands.cpp:137,0,2,0
+shadows,JIVAT_VSM_STATS,common/graphics/meshlevels.h:119 | common/graphics/renderer.cpp:91,0,7,0
+shadows,JIVAT_VSM_STUDY,common/graphics/renderer_settings.cpp:99,0,1,0
+shadows,JIVAT_VSM_SUN_EARLY_OUT,common/graphics/phase7opt.h:79 | common/graphics/phase7opt.h:98,0,0,0
+streaming,JIVAT_TEXTURES,common/resources_textures.cpp:129,13,34,0
+streaming,JIVAT_TEXTURE_BUDGET_MB,common/resources_textures.cpp:970,3,0,0
+streaming,JIVAT_TEXTURE_DUMP,common/graphics/visualobjects.cpp:398 | common/resources_texturebudget.cpp:109 | common/resources_texturejump.cpp:184 | common/texturedump.cpp:14,0,0,0
+streaming,JIVAT_TEXTURE_FAR_SKIP_MIPS,common/resources_textures.cpp:973,1,0,0
+streaming,JIVAT_TEXTURE_JUMP_MS,common/resources_textures.cpp:976 | common/resources_textures.cpp:995,1,0,0
+streaming,JIVAT_TEXTURE_LOOKAHEAD,common/resources_textureflow.cpp:227,1,0,0
+streaming,JIVAT_TEXTURE_MIPS,common/resources_textures.cpp:972,1,1,0
+streaming,JIVAT_TEXTURE_MIP_RESERVE,common/resources_textures.cpp:975 | common/resources_textures.cpp:994,1,0,0
+streaming,JIVAT_TEXTURE_SCREEN_MIPS,common/resources_textures.cpp:974,1,2,0
+streaming,JIVAT_TEXTURE_STREAMING,common/resources_textures.cpp:969,3,0,0
+streaming,JIVAT_TEXTURE_TARGET_MB,common/resources_textures.cpp:971,1,2,0
+streaming,JIVAT_TEXTURE_VRAM_MB,common/resources_textures.cpp:991,1,0,0
+streaming,JIVAT_VOB_STREAMING,common/graphics/worldview.cpp:55,1,2,0
+temporal,JIVAT_MOTION_BLUR,common/graphics/renderer_post.cpp:74,0,1,0
+temporal,JIVAT_MOTION_BLUR_ADAPTIVE,common/graphics/phase7opt.h:86 | common/graphics/phase7opt.h:100,0,0,0
+temporal,JIVAT_MOTION_VECTORS,common/graphics/renderer_settings.cpp:181,0,3,0
+temporal,JIVAT_MOTION_VIEW,common/graphics/renderer_settings.cpp:185,0,2,0
+temporal,JIVAT_MOTION_VIEW_PX,common/graphics/renderer_settings.cpp:188,0,1,0
+temporal,JIVAT_RENDER_SCALE,common/graphics/renderer_settings.cpp:281,0,1,0
+temporal,JIVAT_TAA,common/graphics/renderer_settings.cpp:156,0,6,0
+temporal,JIVAT_TAAU_ALPHA,common/graphics/renderer_settings.cpp:324,0,0,0
+temporal,JIVAT_TAAU_ANTI_FLICKER,common/graphics/renderer_settings.cpp:306,0,0,0
+temporal,JIVAT_TAAU_BOX_MOTION,common/graphics/renderer_settings.cpp:322,0,0,0
+temporal,JIVAT_TAAU_BOX_STATIC,common/graphics/renderer_settings.cpp:320,0,0,0
+temporal,JIVAT_TAAU_CLIP_TRUST,common/graphics/renderer_settings.cpp:328,0,0,0
+temporal,JIVAT_TAAU_DEPTH_CLIP,common/graphics/renderer_settings.cpp:310,0,0,0
+temporal,JIVAT_TAAU_DEPTH_TOL,common/graphics/renderer_settings.cpp:308,0,0,0
+temporal,JIVAT_TAAU_EDGE_BOX,common/graphics/renderer_settings.cpp:312,0,0,0
+temporal,JIVAT_TAAU_GAMMA,common/graphics/renderer_settings.cpp:330,0,0,0
+temporal,JIVAT_TAAU_HIST_SHARP,common/graphics/renderer_settings.cpp:316,0,0,0
+temporal,JIVAT_TAAU_KERNEL,common/graphics/renderer_settings.cpp:326,0,0,0
+temporal,JIVAT_TAAU_MOVE_SHARE,common/graphics/renderer_settings.cpp:318,0,0,0
+temporal,JIVAT_TAAU_MOVE_SPEED,common/graphics/renderer_settings.cpp:314,0,0,0
+temporal,JIVAT_TAAU_MOVE_WEIGHT,common/graphics/renderer_settings.cpp:301,0,0,0
+temporal,JIVAT_TAA_MIP_BIAS,common/graphics/renderer_settings.cpp:167,0,0,0
+temporal,JIVAT_TAA_REACTIVE,common/graphics/renderer_settings.cpp:201,0,3,0
+temporal,JIVAT_TAA_REACTIVE_LREF,common/graphics/renderer_settings.cpp:211,0,0,0
+temporal,JIVAT_TAA_REACTIVE_MAX,common/graphics/renderer_settings.cpp:208,0,0,0
+temporal,JIVAT_TAA_REACTIVE_VIEW,common/graphics/renderer_settings.cpp:205,1,3,0
+temporal,JIVAT_TAA_SHARPNESS,common/graphics/renderer_settings.cpp:163,0,0,0
+temporal,JIVAT_UPSCALE,common/graphics/renderer_settings.cpp:285 | common/graphics/renderer_settings.cpp:338,0,2,0
+temporal,JIVAT_UPSCALE_JITTER_SIGN,common/graphics/renderer_post.cpp:1070,0,0,0
+temporal,JIVAT_UPSCALE_MIP_BIAS,common/graphics/renderer_settings.cpp:333,0,0,0
+vegetation,JIVAT_BOUGH_HIZ_DIAG_EVERY,common/graphics/renderer_hiz_history.cpp:61,0,0,0
+vegetation,JIVAT_CROWN_LIGHT,common/graphics/crownlight.h:36,1,2,0
+vegetation,JIVAT_FOLIAGE,common/graphics/foliagewind.h:111,1,5,0
+vegetation,JIVAT_FOLIAGE_AUTO,common/graphics/foliageauto.h:175,0,0,0
+vegetation,JIVAT_FOLIAGE_INTERACT,common/graphics/foliageactors.h:33,0,0,0
+vegetation,JIVAT_FOLIAGE_OPT,common/graphics/foliagebush.h:81,0,0,0
+vegetation,JIVAT_FOLIAGE_RT,common/graphics/foliagebush.h:93,0,0,0
+vegetation,JIVAT_FOREST_FIELD,common/graphics/forestfield.cpp:479,0,0,0
+vegetation,JIVAT_GRASS,common/graphics/grass/grassparams.h:107,1,4,0
+vegetation,JIVAT_GRASS_AUTO,common/graphics/grass/grassauto.h:68,0,0,0
+vegetation,JIVAT_GRASS_BEND,common/graphics/grass/grassauto.h:75,0,0,0
+vegetation,JIVAT_GRASS_BLADE_TEX,common/graphics/grass/grassdiag.h:120,1,0,0
+vegetation,JIVAT_GRASS_BROAD,common/graphics/grass/grassdiag.h:196,0,2,0
+vegetation,JIVAT_GRASS_CARPET,common/graphics/grass/grassdiag.h:177,0,0,0
+vegetation,JIVAT_GRASS_CLUMP_FOLD,common/graphics/grass/grassdiag.h:140,0,0,0
+vegetation,JIVAT_GRASS_CONTACT,common/graphics/grasscontact.h:28,0,0,0
+vegetation,JIVAT_GRASS_CONTACT_MASK,common/graphics/grasscontact.h:39,0,0,0
+vegetation,JIVAT_GRASS_CONTACT_STUDY,common/graphics/grasscontact.h:49,0,0,0
+vegetation,JIVAT_GRASS_FINE,common/graphics/grass/grassdiag.h:186,0,2,0
+vegetation,JIVAT_GRASS_FLORA,common/graphics/grass/grassflora.h:91,0,0,0
+vegetation,JIVAT_GRASS_FLORA_3D,common/graphics/grass/grassdiag.h:130,0,1,0
+vegetation,JIVAT_GRASS_FLORA_MESH,common/graphics/grass/grassdiag.h:159,0,0,0
+vegetation,JIVAT_GRASS_GPU_CULL,common/graphics/grass/grasscull.cpp:42,0,1,0
+vegetation,JIVAT_GRASS_INDIRECT,common/graphics/grass/grassindirect.cpp:14,0,0,0
+vegetation,JIVAT_GRASS_LINKS,common/graphics/grass/grassdiag.h:224,1,1,0
+vegetation,JIVAT_GRASS_OPT,common/graphics/phase7opt.h:72 | common/graphics/phase7opt.h:96,0,0,0
+vegetation,JIVAT_GRASS_ORDER,common/graphics/grass/grassdiag.h:70,1,0,0
+vegetation,JIVAT_GRASS_PACK,common/graphics/grass/grasspack.h:37,0,0,0
+vegetation,JIVAT_GRASS_PATCH,common/graphics/grass/grassdiag.h:209,0,2,0
+vegetation,JIVAT_GRASS_PLAIN,common/graphics/grass/grassdiag.h:91,1,0,0
+vegetation,JIVAT_GRASS_RING,common/graphics/grass/grassparams.h:151,0,2,0
+vegetation,JIVAT_GRASS_SQUARES,common/graphics/grass/grassdiag.h:80,0,0,0
+vegetation,JIVAT_GRASS_SQUARE_LINKS,common/graphics/grass/grassdiag.h:100,1,0,0
+vegetation,JIVAT_GRASS_TIGHT,common/graphics/grass/grassdiag.h:110,1,0,0
+vegetation,JIVAT_GRASS_VBLADE,common/graphics/grass/grassdiag.h:168,0,0,0
+vegetation,JIVAT_GRASS_VELVET_GROUND,common/graphics/grass/grassdiag.h:149,0,0,0
+vegetation,JIVAT_GRASS_WASTE,common/graphics/grass/grasswaste.cpp:16,0,4,0
+vegetation,JIVAT_TREE_BOUGH_LOD,common/graphics/treeboughasset.cpp:410,1,4,0
+vegetation,JIVAT_TREE_COVERAGE_LOD,common/graphics/treeboughasset.cpp:421,0,0,0
+vegetation,JIVAT_TREE_OCCLUSION_PROBE,common/graphics/renderer.cpp:1674,0,0,0
+vegetation,JIVAT_TREE_POSE_OPT,common/graphics/clusterpagepool.cpp:103 | common/graphics/renderer_settings.cpp:688,0,0,0
+vegetation,JIVAT_TREE_VISBUFFER,common/graphics/visbuffer.cpp:195,0,0,0
+vegetation,JIVAT_TREE_WIND_FADE,common/graphics/treewindfade.h:22,1,2,0
+vegetation,JIVAT_WIND_GPU,common/graphics/visualobjects.cpp:410,0,0,0
+vegetation,JIVAT_WIND_LOD,common/graphics/visualobjects.cpp:1688,0,0,0
+vegetation,JIVAT_WIND_PARALLEL,common/graphics/visualobjects.cpp:1692,0,1,0

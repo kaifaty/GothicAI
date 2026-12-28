@@ -30,12 +30,12 @@ def test_perf_checkout_paths_are_stable_and_isolated(tmp_path):
     assert first == again
     assert re.fullmatch(r"task-[0-9a-f]{12}", first)
     assert first != second
-    assert len({f"perf-stand/{name}/source/OpenGothic/build-perf" for name in (first, second)}) == 2
+    assert len({f"perf-stand/{name}/source/Jivat/build-perf" for name in (first, second)}) == 2
 
 
 def test_perf_source_fingerprint_hashes_content_without_builds(tmp_path):
     script = Path(__file__).parents[1] / "perf.sh"
-    engine = tmp_path / "OpenGothic"
+    engine = tmp_path / "Jivat"
     engine.mkdir()
     source = engine / "main.cpp"
     source.write_text("original")
@@ -67,9 +67,9 @@ def test_perf_no_build_rejects_mismatched_run_before_launch(tmp_path, built):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copyfile(Path(__file__).parents[1] / "perf.sh", scripts / "perf.sh")
-    build = tmp_path / "OpenGothic/build-perf"
+    build = tmp_path / "Jivat/build-perf"
     build.mkdir(parents=True)
-    source = tmp_path / "OpenGothic/main.cpp"
+    source = tmp_path / "Jivat/main.cpp"
     source.write_text("before")
     fingerprint = subprocess.check_output(
         ["bash", "-c", 'source "$1"; ROOT="$2"; source_fingerprint',
@@ -100,8 +100,8 @@ def test_perf_no_build_rejects_mismatched_run_before_launch(tmp_path, built):
 
 def test_perf_remote_build_rejects_changed_tree_before_cmake(tmp_path):
     script = Path(__file__).parents[1] / "perf.sh"
-    (tmp_path / "OpenGothic/build-perf").mkdir(parents=True)
-    (tmp_path / "OpenGothic/main.cpp").write_text("before")
+    (tmp_path / "Jivat/build-perf").mkdir(parents=True)
+    (tmp_path / "Jivat/main.cpp").write_text("before")
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts/ryzen-build.sh").write_text("RYZEN_CMAKE_FLAGS=(-DTEST=ON)\n")
     sdk = tmp_path / "gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
@@ -112,10 +112,10 @@ def test_perf_remote_build_rejects_changed_tree_before_cmake(tmp_path):
     result = subprocess.run(
         ["bash", "-c", r'''
 source "$1"
-ROOT="$2" BUILD="$2/OpenGothic/build-perf" PERF_REMOTE=1
+ROOT="$2" BUILD="$2/Jivat/build-perf" PERF_REMOTE=1
 PERF_SOURCE_FINGERPRINT="$(source_fingerprint)"
 printf '%s\n' "$PERF_SOURCE_FINGERPRINT" >"$BUILD/source_fingerprint"
-printf changed >"$ROOT/OpenGothic/main.cpp"
+printf changed >"$ROOT/Jivat/main.cpp"
 cmake() { touch "$ROOT/cmake-called"; return 1; }
 build_game "$ROOT/logs"
 ''', "bash", str(script), str(tmp_path)],
@@ -124,7 +124,7 @@ build_game "$ROOT/logs"
     assert result.returncode == 2
     assert "uploaded source_fingerprint" in result.stderr
     assert "does not match run" in result.stderr
-    assert not (tmp_path / "OpenGothic/build-perf/source_fingerprint").exists()
+    assert not (tmp_path / "Jivat/build-perf/source_fingerprint").exists()
 
 
 @pytest.mark.parametrize("cache", (None, "/custom/base-cache"))
@@ -132,9 +132,9 @@ def test_remote_perf_uses_setup_cache_unless_caller_overrides(monkeypatch, cache
     source = (Path(__file__).parents[1] / "perf.sh").read_text()
     collect = "GAME_ENV=()" + source.split("    GAME_ENV=()", 1)[1].split("    remote env", 1)[0]
     remote = "REMOTE_ENV=(" + source.split("    REMOTE_ENV=(", 1)[1].split("\n    if [[", 1)[0]
-    monkeypatch.delenv("OPENGOTHIC_BASE_CACHE", raising=False)
+    monkeypatch.delenv("JIVAT_BASE_CACHE", raising=False)
     if cache is not None:
-        monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", cache)
+        monkeypatch.setenv("JIVAT_BASE_CACHE", cache)
     harness = r'''
 set -euo pipefail
 for name in PERF_VID_RES PERF_INI PERF_WINDOW PERF_REPEAT PERF_WAIT PERF_WARMUP PERF_WARMUP_MAX PERF_ARGS PERF_ENV PERF_COMMIT PERF_DIRTY PERF_SOURCE_FINGERPRINT; do
@@ -144,7 +144,7 @@ TASK=/remote/task
 ''' + collect + remote + '\nprintf "%s\\0" "${REMOTE_ENV[@]}"\n'
     result = subprocess.run(["bash", "-c", harness], check=True, capture_output=True)
     environment = dict(value.decode().split("=", 1) for value in result.stdout.split(b"\0") if value)
-    assert environment.get("OPENGOTHIC_BASE_CACHE") == cache
+    assert environment.get("JIVAT_BASE_CACHE") == cache
 
 
 @pytest.mark.parametrize("stalled_games", (0, 1, 2))
@@ -163,7 +163,7 @@ def test_perf_stall_guard(tmp_path, stalled_games):
 import json, os, time
 from pathlib import Path
 
-leaf = Path(os.environ["OPENGOTHIC_BENCH_OUT"])
+leaf = Path(os.environ["JIVAT_BENCH_OUT"])
 games = Path(os.environ["FAKE_GAMES"])
 started = int(games.read_text()) if games.exists() else 0
 games.write_text(str(started + 1))
@@ -222,17 +222,17 @@ def test_remote_perf_picks_base_of_stand_engine_format(tmp_path, converter):
         archives = ["other"] if fingerprint == foreign else ["Data/Worlds.vdf"]
         (directory / "base.json").write_text(json.dumps(
             {"format_sha256": format_sha256, "archives": archives, "loose_files": []}))
-    game = tmp_path / "build/opengothic/Gothic2Notr"
+    game = tmp_path / "build/jivat/Gothic2Notr"
     game.parent.mkdir(parents=True)
     if converter:
         tool = game.parent / "content-convert"
         tool.write_text(f"#!/bin/sh\necho '{json.dumps({'base': new, 'videos': '0' * 64})}'\n")
         tool.chmod(0o755)
     harness = ('set -euo pipefail\nfail() { echo "perf: $*" >&2; exit 2; }\n'
-               f'ROOT={shlex.quote(str(scripts.parent))}\nGAME_BIN={shlex.quote(str(game))}\n' + select + 'echo "selected=$OPENGOTHIC_BASE_FINGERPRINT"\n')
+               f'ROOT={shlex.quote(str(scripts.parent))}\nGAME_BIN={shlex.quote(str(game))}\n' + select + 'echo "selected=$JIVAT_BASE_FINGERPRINT"\n')
     environment = {key: value for key, value in os.environ.items()
-                   if not key.startswith(("OPENGOTHIC_", "GOTHIC_"))}
-    environment.update(HOME=str(tmp_path), OPENGOTHIC_BASE_STORE="")
+                   if not key.startswith(("JIVAT_", "GOTHIC_"))}
+    environment.update(HOME=str(tmp_path), JIVAT_BASE_STORE="")
     result = subprocess.run(["bash", "-c", harness], env=environment, capture_output=True, text=True)
     if converter:
         assert result.returncode == 0, result.stderr
@@ -290,21 +290,21 @@ def test_perf_content_arguments_and_abba(monkeypatch, tmp_path):
     monkeypatch.setattr(content.subprocess, "run", lambda command, **kwargs: calls.append((command, kwargs["env"])))
     reports = []
     monkeypatch.setattr(content, "write_report", lambda *values: reports.append(values))
-    monkeypatch.setenv("PERF_ENV", "OPENGOTHIC_CONTENT=/wrong OPENGOTHIC_FOOTIK=0")
+    monkeypatch.setenv("PERF_ENV", "JIVAT_CONTENT=/wrong JIVAT_FOOTIK=0")
     content.run_attempts(tmp_path, tmp_path / "content", args)
     assert [command[-1] for command, _ in calls] == ["harbour"] * 4 + ["market"] * 4
-    assert [env["OPENGOTHIC_CONTENT"] for _, env in calls] == ["", str(tmp_path / "content/working-8"),
+    assert [env["JIVAT_CONTENT"] for _, env in calls] == ["", str(tmp_path / "content/working-8"),
                                                                str(tmp_path / "content/working-8"), ""] * 2
     assert all(env["PERF_REPEAT"] == "1" and env["NO_BUILD"] == "1" and "/wrong" not in env["PERF_ENV"]
                for _, env in calls)
     assert reports == [(tmp_path, 1, 3)]
     calls.clear()
-    monkeypatch.setenv("PERF_ENV_A", "OPENGOTHIC_ITEM_EFFECTS=0")
+    monkeypatch.setenv("PERF_ENV_A", "JIVAT_ITEM_EFFECTS=0")
     content.run_attempts(tmp_path, tmp_path / "content", content.parse_args(["working-8", "working-8", "itemfx"]))
-    assert ["OPENGOTHIC_ITEM_EFFECTS=0" in env["PERF_ENV"].split() for _, env in calls] == [True, False, False, True]
-    assert all(env["PERF_ENV"].split()[-1] == "OPENGOTHIC_CONTENT=" + str(tmp_path / "content/working-8")
+    assert ["JIVAT_ITEM_EFFECTS=0" in env["PERF_ENV"].split() for _, env in calls] == [True, False, False, True]
+    assert all(env["PERF_ENV"].split()[-1] == "JIVAT_CONTENT=" + str(tmp_path / "content/working-8")
                for _, env in calls)
-    for invalid in ("OPENGOTHIC_CONTENT=/other", "rm -rf"):
+    for invalid in ("JIVAT_CONTENT=/other", "rm -rf"):
         monkeypatch.setenv("PERF_ENV_B", invalid)
         with pytest.raises(ValueError, match="PERF_ENV_B"):
             content.run_attempts(tmp_path, tmp_path / "content", args)
@@ -330,7 +330,7 @@ def test_perf_content_base_follows_stand_engine_format(monkeypatch, tmp_path):
     tool = tmp_path / "content-convert"
     tool.write_text(f"#!/bin/sh\necho '{json.dumps({'base': new, 'videos': '0' * 64})}'\n")
     tool.chmod(0o755)
-    for key in [key for key in os.environ if key.startswith(("OPENGOTHIC_", "GOTHIC_"))]:
+    for key in [key for key in os.environ if key.startswith(("JIVAT_", "GOTHIC_"))]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(content, "SHARED", shared)
@@ -344,10 +344,10 @@ def test_perf_content_base_follows_stand_engine_format(monkeypatch, tmp_path):
     assert [path.name for path in (task / "base-cache").iterdir()] == [compatible]
     assert (tree(home / ".cache"), tree(shared)) == before
     # A caller's fingerprint wins over the pick.
-    monkeypatch.setenv("OPENGOTHIC_BASE_FINGERPRINT", pointed)
+    monkeypatch.setenv("JIVAT_BASE_FINGERPRINT", pointed)
     assert content.prepare_base(task, tool) == pointed
     assert (task / "base-cache" / pointed / "world.bin").read_text() == pointed
-    monkeypatch.delenv("OPENGOTHIC_BASE_FINGERPRINT")
+    monkeypatch.delenv("JIVAT_BASE_FINGERPRINT")
     with pytest.raises(ValueError, match="content-convert"):
         content.prepare_base(task, tmp_path / "missing/content-convert")
     shutil.rmtree(shared / "base" / compatible)
@@ -367,7 +367,7 @@ def test_perf_content_runs_on_base_picked_after_build(monkeypatch, tmp_path):
     monkeypatch.setattr(content.subprocess, "run", run)
     monkeypatch.setattr(content.subprocess, "check_output", lambda command, **kwargs: "")
     monkeypatch.setattr(content, "ROOT", tmp_path / "repo")
-    for key in ("BENCH_HOST", "OPENGOTHIC_BASE_FINGERPRINT"):
+    for key in ("BENCH_HOST", "JIVAT_BASE_FINGERPRINT"):
         monkeypatch.delenv(key, raising=False)
     assert content.launch(content.parse_args(["none", "none", "harbour"])) == 0
     build, pick, measure = (next(index for index, command in enumerate(calls) if marker(command))
@@ -375,8 +375,8 @@ def test_perf_content_runs_on_base_picked_after_build(monkeypatch, tmp_path):
                                            lambda command: command[0] == "ssh" and "__base" in command[-1],
                                            lambda command: "__run" in command))
     assert build < pick < measure
-    assert f"OPENGOTHIC_BASE_FINGERPRINT={base}" in calls[measure]
-    assert not any(value.startswith("OPENGOTHIC_BASE_FINGERPRINT=") for value in calls[build])
+    assert f"JIVAT_BASE_FINGERPRINT={base}" in calls[measure]
+    assert not any(value.startswith("JIVAT_BASE_FINGERPRINT=") for value in calls[build])
     metadata, = (tmp_path / "repo/.bench").glob("*/metadata.json")
     assert json.loads(metadata.read_text())["base"] == base
 
@@ -725,7 +725,7 @@ def test_gpu_completion_and_matching_cpu_duration(tmp_path):
     summary = report.build_report(tmp_path)["places"]["market"]["summary"]
     assert "gpu_passes" not in summary
     assert "GPU pass" not in report.report_markdown(report.build_report(tmp_path))
-    # Without OPENGOTHIC_GPU_PASSES the profiler still writes the sidecar header.
+    # Without JIVAT_GPU_PASSES the profiler still writes the sidecar header.
     (tmp_path / "frameprofile.csv.gpu.csv").write_text(
         "attempt,cmd_id,segment,frame,encoder,type,labels,gpu_ns,vertex_ns,fragment_ns,draw_calls,dispatch_calls,valid\n")
     result = report.build_report(tmp_path)

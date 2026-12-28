@@ -3,7 +3,7 @@
 Outputs two pose-matched SOMA-X vertex configurations sharing identical topology & UVs:
 - ``verts_naked``: SOMA-X fitted & arm-posed to Tripo 3.5 ``naked/model.glb`` (for 4K Cycles skin bake)
 - ``verts_outfit`` + ``bind_transforms``: SOMA-X fitted & arm-posed to Tripo 3.5 ``outfit_v9/model.glb``
-  (for clean clothing weight transfer, hidden-skin culling, and OpenGothic MDM/MDH export).
+  (for clean clothing weight transfer, hidden-skin culling, and Jivat MDM/MDH export).
 
 Usage:
     uv run --with numpy --with scipy --with trimesh python3 -m character_tool.body.soma.soma_fit \

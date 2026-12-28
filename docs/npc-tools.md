@@ -372,7 +372,7 @@ How to get and use it:
    - Dictionary of conditions and execution at once, new module `deals.py`.
    -  `propose_deal` tools and `withdraw_deal`. Open offer is visible in the environment, after adoption - remark.
    - Protocol v10: `deal_show`, `deal_hide`, `deal_accept`.
-   -  [chatoverlay.cpp](../OpenGothic/ai_bridge/chatoverlay.cpp) window: `Y` key, highlighting changes, pause after change.
+   -  [chatoverlay.cpp](../Jivat/ai_bridge/chatoverlay.cpp) window: `Y` key, highlighting changes, pause after change.
 
    Ready when:
    - tests on the fake game: trading in three versions, acceptance of the old version rejected, lack of gold, all or nothing;
@@ -403,7 +403,7 @@ How to get and use it:
    - measurement of the length of the fast model and its delays in the test environment decider.
 
    **Done:**
-   - `npc_view` once-in-a-second `npc_views` ([npcview.cpp](../OpenGothic/ai_bridge/npcview.cpp)), [perception.py](../server/src/gothic_ai/perception.py), `look`;
+   - `npc_view` once-in-a-second `npc_views` ([npcview.cpp](../Jivat/ai_bridge/npcview.cpp)), [perception.py](../server/src/gothic_ai/perception.py), `look`;
    - `SCENARIO=see` — 7 from 7;
    - fast model: state +55 characters, same 36 ms delay, with strangers more cautious in 4 scenes from the 6.
 
@@ -433,7 +433,7 @@ At every step, regression is done in all scenarios e2e: `m5e`, `rescue`, `graph`
 
 ## Done: core of the deal
 
-2026-10-12, protocol v10 ([protocol.md](protocol.md#deals-v10)). Code: [deals.py](../server/src/gothic_ai/deals.py), [chatoverlay.cpp](../OpenGothic/ai_bridge/chatoverlay.cpp) window, "all-or-nothing check"  `story_effect` ([storyworld.cpp](../OpenGothic/ai_bridge/storyworld.cpp)).
+2026-10-12, protocol v10 ([protocol.md](protocol.md#deals-v10)). Code: [deals.py](../server/src/gothic_ai/deals.py), [chatoverlay.cpp](../Jivat/ai_bridge/chatoverlay.cpp) window, "all-or-nothing check"  `story_effect` ([storyworld.cpp](../Jivat/ai_bridge/storyworld.cpp)).
 
 - **Tools** `propose_deal{npc_gives, hero_gives}`  `withdraw_deal`: Each NPC has a conversation. Conditions: Gold and items on both sides.  NPC checks its side on its inventory, the hero’s items on scripts (`story_state`), how many of them the hero has, does not know. Open offer is visible in the model setting.
 - **Window** — contract on the parchment of the game letters (`LETTERS.TGA`), their ink (`FONT_20_BOOK`, `FONT_10_BOOK`), on the right over the game. Two columns: what gives NPC, what gives the hero. The modified version is marked with a golden marker, it goes out for 4 s a; what the hero lacks - a red background and a mark "not enough".  `Y` and `N` keys are drawn with strokes within the framework: the game fonts draw Latin Y as a Cyrillic U. "Accept" a pale first second after the change and while something is missing.
@@ -960,7 +960,7 @@ B4. **NPC they talk to each other in conversation.** ✅ 2026-10-14,  v27, [grou
 
 Continuation of [perception NPC](#perception-npc) of the first wave. Four layers, one structure for both models. In the situation there is a short summary, details - tools on request, changes - events.
 
-M1. **I see it now.** Protocol v18. ✅ 2026-10-14: [perception.py](../server/src/gothic_ai/perception.py), [npcview.cpp](../OpenGothic/ai_bridge/npcview.cpp),outcomes [below](#done-m1i-see-now).
+M1. **I see it now.** Protocol v18. ✅ 2026-10-14: [perception.py](../server/src/gothic_ai/perception.py), [npcview.cpp](../Jivat/ai_bridge/npcview.cpp),outcomes [below](#done-m1i-see-now).
    - The bridge adds to `npc_view`:
      - each person is seen with his or her attitude and attitude (`Npc_GetAttitude`) toward this NPC and the hero;
      - where the hero looks and who is in focus.
@@ -1168,7 +1168,7 @@ B1 M1 B2 B3 M2 B4 M3 M4.
 
 ## Chests
 
-✅ 2026-10-14, protocol v28, [chests.py](../server/src/gothic_ai/chests.py), [npcchests.cpp](../OpenGothic/ai_bridge/npcchests.cpp). The author's request: "Brago must remember what is in his chest, and if necessary, come and take it".
+✅ 2026-10-14, protocol v28, [chests.py](../server/src/gothic_ai/chests.py), [npcchests.cpp](../Jivat/ai_bridge/npcchests.cpp). The author's request: "Brago must remember what is in his chest, and if necessary, come and take it".
 
 **Chest identity.** A named chest keeps its world name. An anonymous chest keeps the `MOB_x_y_z` address of its original placement when it moves. If two anonymous chests share that address, each gets a distinct world name based on its saved entity ID. The bridge still sends the current position in `pos`.
 

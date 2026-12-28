@@ -2,7 +2,7 @@
 """Measure the grass of the fringe layer on frames of the game against the original's painted grass.
 
     uv run --no-project --with numpy --with pillow --with scipy python scripts/content/landscape_grass_measure.py \
-        --mask <frames of the mask set> --original <frames with OPENGOTHIC_CONTENT=> \
+        --mask <frames of the mask set> --original <frames with JIVAT_CONTENT=> \
         --layer now=<frames> --layer new=<frames> [--views ledge road-3] [--json out.json]
 
 The frames are those of scripts/bench/landscape-rock-material.bench, one folder per set. The mask set

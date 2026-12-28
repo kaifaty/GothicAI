@@ -26,7 +26,7 @@ Remove the last notable 2002 artifact of the year near the water bodies of Khori
 
 ## 1. Standard with numbers and other people's decisions
 
-| The effect | (UE5 Water / Ghost of Tsushima / Witcher 3 / RDR2) | Choices for OpenGothic |
+| The effect | (UE5 Water / Ghost of Tsushima / Witcher 3 / RDR2) | Choices for Jivat |
 |---|---|---|
 | Soft edge of water | `smoothstep(0, 10..18 см, contactDist)` for alpha water, refractive distortion and mask reflections | `contactDist = min(rayDepth, vertDepth)`, `softEdge = smoothstep(0, 14 см, contactDist)`, `reflMask = softEdge * (1 - 0,92 * foam)` via `gbufDiffuse.r` |
 | Contact foam | Width `18..35 см`, fine-mesh lace (`30..80 см` scale), suppression of Fresnel under foam | `contactBand = 1 - smoothstep(0, 28 см, contactDist)`, pyrofoam antialiasing `minLength` |
@@ -37,7 +37,7 @@ Remove the last notable 2002 artifact of the year near the water bodies of Khori
 
 ### The Traps of Others’ Realizations and How We Avoid Them
 
-1. **Double foam illumination and sharp seam of reflection on the shore.** In OpenGothic, water reflections are added by a separate additive passage `water_reflection_apply.frag` over the top `sceneLinear`. If you do not weaken the reflection on the edge and under the foam, the foam glows with a mirrored sky, and the shore remains sharp.
+1. **Double foam illumination and sharp seam of reflection on the shore.** In Jivat, water reflections are added by a separate additive passage `water_reflection_apply.frag` over the top `sceneLinear`. If you do not weaken the reflection on the edge and under the foam, the foam glows with a mirrored sky, and the shore remains sharp.
    - *Circumvention:*  `drawGWater` passes `mainWater` already write `gbufDiffuse` (cleared in `0`),  `water_reflection*.frag` reads only `diff.a` (`isGBufWater`) and `diff.rgb` is not used anywhere else. Write `outDiffuse.r = reflMask` (`softEdge * (1 - 0,92 * foamCover)`) and read it in `water_reflection_apply.frag` with **zero additional memory traffic**.
 2. **Confusion between `rayDepth` beam length and vertical depth `vertDepth`.** On a gentle beach with a sliding look, `rayDepth` is great even at a depth of 2 cm, and at the vertical stone embankment, `vertDepth` is great even in 1 cm from the wall.
    - *Circumvention:* `underWaterColorDepth` it is already reconstructing the 3D position of the bottom `bedPos`. Return both numbers: `rayDepth = length(bedPos - shInp.pos)` and `vertDepth = max(shInp.pos.y - bedPos.y, 0)`. For soft edge and contact foam, we use `contactDist = min(rayDepth, vertDepth)`, for caustics and coasting attenuation — `vertDepth`.
@@ -55,13 +55,13 @@ Remove the last notable 2002 artifact of the year near the water bodies of Khori
 ## 2. Engine audit and architecture plan
 
 - ** `platform` layer (without dependencies on the `rpg`/`gothic`):**
-  - `OpenGothic/common/graphics/watershore.h` / `watershore.cpp` —  `[INTERNAL] waterShore=1`, `OPENGOTHIC_WATER_SHORE=0|1` switch, flow-safe storage of water triangles by buckets (`addChunk` / `dropChunk` / `addPackedMesh`), CPU rasterization of 128×128 `RG16F` (`waterY`, `distXZ`) with precise geometric distance to the edges of the triangles, lazy loading of texture on GPU (`0 Б` VRAM away from water or when switched off).
-  - `OpenGothic/shader/water/water_shore.glsl` — pure procedural mathematics: soft edge, two-layer chromatic caustics, lace contact foam, wave roll, crest lambs, physical foam illumination and calming waves off the coast.
-  - `OpenGothic/shader/materials/main.frag` (`mainWater`) —  `water_shore.glsl` call at `(scene.viewFlags2 & VF2_WATER_SHORE) != 0u && turbidity <= 0.0`, recording `outDiffuse.r = reflMask`.
-  - `OpenGothic/shader/water/water_reflection_apply.frag` — multiplication of the contribution of reflection by `diff.r` with active `VF2_WATER_SHORE`.
-  - `OpenGothic/common/graphics/wetness.h` & `OpenGothic/shader/lighting/wet_surface.frag` — adding `WetFlagHasShore` and `WaterShore` parameters to `pad0..pad2`, binding `waterShoreMap` to free `binding = 5`, combining rain and coastal sputum `effWet = max(rainWet, shoreWet)` without extra RT rays in dry weather.
-  - `OpenGothic/common/graphics/sceneglobals.{h,cpp}` & `OpenGothic/shader/scene.glsl` — flag `VF2_WATER_SHORE = 0x4` in `viewFlags2`.
-  - `OpenGothic/common/graphics/worldview.{h,cpp}`, `renderer.{h,cpp}`, `renderer_post.cpp`, `testbench_camera.cpp` — chanc hooks, update of the shore map, activation of `wet.activeThisFrame` in the presence of water nearby, test bench command `shore off|on|default`.
+  - `Jivat/common/graphics/watershore.h` / `watershore.cpp` —  `[INTERNAL] waterShore=1`, `JIVAT_WATER_SHORE=0|1` switch, flow-safe storage of water triangles by buckets (`addChunk` / `dropChunk` / `addPackedMesh`), CPU rasterization of 128×128 `RG16F` (`waterY`, `distXZ`) with precise geometric distance to the edges of the triangles, lazy loading of texture on GPU (`0 Б` VRAM away from water or when switched off).
+  - `Jivat/shader/water/water_shore.glsl` — pure procedural mathematics: soft edge, two-layer chromatic caustics, lace contact foam, wave roll, crest lambs, physical foam illumination and calming waves off the coast.
+  - `Jivat/shader/materials/main.frag` (`mainWater`) —  `water_shore.glsl` call at `(scene.viewFlags2 & VF2_WATER_SHORE) != 0u && turbidity <= 0.0`, recording `outDiffuse.r = reflMask`.
+  - `Jivat/shader/water/water_reflection_apply.frag` — multiplication of the contribution of reflection by `diff.r` with active `VF2_WATER_SHORE`.
+  - `Jivat/common/graphics/wetness.h` & `Jivat/shader/lighting/wet_surface.frag` — adding `WetFlagHasShore` and `WaterShore` parameters to `pad0..pad2`, binding `waterShoreMap` to free `binding = 5`, combining rain and coastal sputum `effWet = max(rainWet, shoreWet)` without extra RT rays in dry weather.
+  - `Jivat/common/graphics/sceneglobals.{h,cpp}` & `Jivat/shader/scene.glsl` — flag `VF2_WATER_SHORE = 0x4` in `viewFlags2`.
+  - `Jivat/common/graphics/worldview.{h,cpp}`, `renderer.{h,cpp}`, `renderer_post.cpp`, `testbench_camera.cpp` — chanc hooks, update of the shore map, activation of `wet.activeThisFrame` in the presence of water nearby, test bench command `shore off|on|default`.
 
 ---
 
@@ -77,7 +77,7 @@ Remove the last notable 2002 artifact of the year near the water bodies of Khori
    - **Slow coast / beach (day):** rhythmic rolling of foam waves, soft dissolution of the water edge in wet sand, solar caustics on the sandy bottom.
    - **Night in port:** foam does not glow neon, naturally illuminated by the moon / torches, the wet edge of the embankment catches the warm glare of port lights.
    - **Deep in the city (market, away from the water):** `shore off`  `shore on` is pixel-based, `WaterShore` is not active (`0,000 мс`).
-3. **Measurement of price GPU (`scripts/perf.sh harbour` per RTX 3080, 1440p):**  `< 0,25 мс` in port and `0,000 мс` in port budget `OPENGOTHIC_WATER_SHORE=0`.
+3. **Measurement of price GPU (`scripts/perf.sh harbour` per RTX 3080, 1440p):**  `< 0,25 мс` in port and `0,000 мс` in port budget `JIVAT_WATER_SHORE=0`.
 4. **Platform and regression:** `scripts/island.sh`  Ryzen, `SCENARIO=load_rewind`, `engine-platform-link`/`engine-rpg-link`, CI-guards (`debt`, `engine_layers`, `large_files`, `commit_identity`).
 
 ---

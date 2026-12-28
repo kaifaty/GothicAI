@@ -2,7 +2,7 @@
 
 Pure Python + numpy, so the same module runs in Blender and outside it.
 
-Conventions of the base (see OpenGothic/common/modeldata.cpp, graphics/mesh/animmath.cpp):
+Conventions of the base (see Jivat/common/modeldata.cpp, graphics/mesh/animmath.cpp):
 - 4x4 matrices are stored column-major: translation is elements 12..14.
 - A MAN sample is (position, quaternion w x y z) of a node relative to its parent.
   The quaternion is the conjugate of the usual column-vector rotation: the engine writes

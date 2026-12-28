@@ -54,7 +54,7 @@ def processes(root):
 workers, episodes, out, extra = int(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]).resolve(), sys.argv[4:]
 source = HOME/"gothic-ai/body/source"
 command = [str(HOME/"gothic-ai/body/.venv/bin/python"), str(source/"scripts/body_rl_collect.py"),
-           "--runner", str(HOME/"gothic-ai/body-api/build/opengothic/gothic-body-runner"),
+           "--runner", str(HOME/"gothic-ai/body-api/build/jivat/gothic-body-runner"),
            "--assets", str(HOME/"gothic-ai/body-baseline/assets"),
            "--save", str(HOME/"gothic-ai/body-baseline/runs/melee-reference-stage1-v4/run/save_slot_1.sav"),
            "--reference", str(HOME/"gothic-ai/body-baseline/runs/melee-reference-stage1-v4"),

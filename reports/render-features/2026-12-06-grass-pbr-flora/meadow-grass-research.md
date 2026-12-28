@@ -21,11 +21,11 @@ Branch: `feat/grass-pbr-flora`
   2. **Multilayer (grains + broad-leaved lower tier + 3D flowers + rare high broomsticks):** in KCD II / RDR2 ~30–40% visual realism of the field is **broadleaf** (clover plantain) + **3D-flower-florescence** + **rare high cereal broomsticks (45–75 cm)**, catching the golden counterlight over the grass carpet.
   3. **The compromise of width:** density ~300–500 single-handed stems/m² play-width form **4–10 mm** (iv *Ghost of Tsushima* 5–15 mm 83k grass-film;  UE5 8–20 mm on cards).
 
-## 3. Audit of our engine (`OpenGothic`) against the benchmark
+## 3. Audit of our engine (`Jivat`) against the benchmark
 
 Coded `grassplace.h`, `grassparams.h`, `grassauto.h`, `grasspatch.cpp`, `grass_blade.glsl`, `grass.vert`:
 
-| Indicator | Now in OpenGothic | Conclusion / What is hindering photorealism |
+| Indicator | Now in Jivat | Conclusion / What is hindering photorealism |
 |---|---|---|
 | **Grid and density** | `NodeStep = 4 см` (`625 узлов/м²`), `BladesPerM2 = 320`. Meadow: **~240–400/m²** (in heaps up to ~550), forest: **~180–260/m²**. | V 4–10less than reality; single blades of grass every 4–6 cm without micro-bundles read like "a rare brush". |
 | **Bundling in bundles** | `TuftStep = 75 см` (large curtains 0,75 m), maximum tightening `pull` ~65% (on the `fine` ~30%). **No `Ø 3–8 см` micro sockets.** | **Gap №1:** on macro frames (`east_forest_low`, `meadow_macro_close`) blades of grass stand single stems in 4–6 cm from each other, and not bundles of fans from one stone. |

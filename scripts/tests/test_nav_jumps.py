@@ -141,8 +141,8 @@ if '"$HOME/gothic-ai/bin/gq"' in command:
     Path(os.environ["SSH_QUEUE"]).write_text(command)
     raise SystemExit(0)
 remote_env = {key: value for key, value in os.environ.items()
-              if key != "GOTHIC_DIR" and not key.startswith("OPENGOTHIC_BASE")
-              and key != "OPENGOTHIC_VIDEOS_FINGERPRINT"}
+              if key != "GOTHIC_DIR" and not key.startswith("JIVAT_BASE")
+              and key != "JIVAT_VIDEOS_FINGERPRINT"}
 raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returncode)
 """)
     ssh.chmod(0o755)
@@ -152,7 +152,7 @@ raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returnc
     home = tmp_path / "home"
     home.mkdir()
     for key in tuple(os.environ):
-        if key == "GOTHIC_DIR" or key.startswith("OPENGOTHIC_BASE") or key == "OPENGOTHIC_VIDEOS_FINGERPRINT":
+        if key == "GOTHIC_DIR" or key.startswith("JIVAT_BASE") or key == "JIVAT_VIDEOS_FINGERPRINT":
             monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
@@ -164,7 +164,7 @@ raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returnc
     monkeypatch.setenv("SSH_QUEUE", str(queue))
     for filename, action, message, expected_calls in (
         ("nav-jumps-remote.sh", "build", "Run scripts/ryzen.sh setup first", ["ssh"]),
-        ("ryzen.sh", "e2e", "Start the game once on the Mac on this version", ["ssh"]),
+        ("ryzen.sh", "e2e", "No compatible base or installation inputs", ["ssh"]),
     ):
         calls.write_text("")
         monkeypatch.setenv("GOTHIC_DIR", "/Volumes/x")
@@ -182,7 +182,7 @@ raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returnc
     fingerprints = {"base": "a" * 64, "videos": "b" * 64}
     (home / "gothic-ai/game-base.json").write_text(json.dumps(fingerprints))
     monkeypatch.setenv("GOTHIC_DIR", "/Volumes/x")
-    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", "/custom/base-cache")
+    monkeypatch.setenv("JIVAT_BASE_CACHE", "/custom/base-cache")
     script = Path(__file__).resolve().parents[1] / "nav-jumps-remote.sh"
     result = subprocess.run(["bash", str(script), "recheck"], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -191,7 +191,7 @@ raise SystemExit(subprocess.run(["bash", "-c", command], env=remote_env).returnc
     assert payload[payload.index("--max-seconds") + 1] == "7200"
     assert "/Volumes/x" not in queue.read_text()
     assert not any(value.startswith("GOTHIC_DIR=") for value in payload)
-    assert f"OPENGOTHIC_BASE_FINGERPRINT={fingerprints['base']}" in payload
-    assert f"OPENGOTHIC_VIDEOS_FINGERPRINT={fingerprints['videos']}" in payload
-    assert "OPENGOTHIC_BASE_CACHE=/custom/base-cache" in payload
+    assert f"JIVAT_BASE_FINGERPRINT={fingerprints['base']}" in payload
+    assert f"JIVAT_VIDEOS_FINGERPRINT={fingerprints['videos']}" in payload
+    assert "JIVAT_BASE_CACHE=/custom/base-cache" in payload
     assert payload[payload.index("--assets") + 1] == str(settings)

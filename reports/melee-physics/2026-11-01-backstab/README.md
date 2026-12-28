@@ -33,7 +33,7 @@ Marvin `toggle melee_backstab` inverts mode without restart: a separate fresh ba
 
 ## Journal and heroic deed
 
- `OPENGOTHIC_BODY_TRACE=1` saves the previous event envelope:
+ `JIVAT_BODY_TRACE=1` saves the previous event envelope:
 
 ```json
 {"kind":"body_combat","phase":"backstab","backstab":{"kind":"sleeping","angle_deg":0,"sneak_talent":1,"mult":3}}
@@ -45,7 +45,7 @@ The code tested the previous path: `Npc::takeDamage` calculates the ratio to `He
 
 ## Testing and repetition
 
-- `cmake --build OpenGothic/build --target gothic-physics-contract && OpenGothic/build/opengothic/gothic-physics-contract` — exit 0; added 16 checks 119,9°/120Talent/sleep/stupidity, awareness 9900/10000 ms, x3/×1,5 huge and replacing the stun bonus.
+- `cmake --build Jivat/build --target gothic-physics-contract && Jivat/build/jivat/gothic-physics-contract` — exit 0; added 16 checks 119,9°/120Talent/sleep/stupidity, awareness 9900/10000 ms, x3/×1,5 huge and replacing the stun bonus.
 - `scripts/build-engine.sh` — exit 0; final contract repeated after editing the journal format, exit 0.
 - `python3 scripts/check.py run` — 38 + 137 + 2 = **177 passed**, still **124 subtests passed**, exit 0.
 - `bash -n scripts/bench.sh scripts/ryzen.sh`, `git diff --check` — exit 0.
@@ -54,11 +54,11 @@ For repetition, `BACKSTAB_BASE` indicates a ready base. The explicit path used t
 
 ```bash
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 GOTHIC_AI=0 \
-  OPENGOTHIC_BASE="$BACKSTAB_BASE" OPENGOTHIC_BODY_TRACE=1 \
+  JIVAT_BASE="$BACKSTAB_BASE" JIVAT_BODY_TRACE=1 \
   MELEE_STAGGER=1 MELEE_BACKSTAB=1 \
   scripts/bench.sh melee-backstab "$PWD/.bench/melee-backstab-on-2"
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 GOTHIC_AI=0 \
-  OPENGOTHIC_BASE="$BACKSTAB_BASE" OPENGOTHIC_BODY_TRACE=1 \
+  JIVAT_BASE="$BACKSTAB_BASE" JIVAT_BODY_TRACE=1 \
   MELEE_STAGGER=1 MELEE_BACKSTAB=0 \
   scripts/bench.sh melee-backstab "$PWD/.bench/melee-backstab-off"
 ```

@@ -34,9 +34,9 @@ Candidate with drawn letters rejected. By the decision of the user, the best opt
 | Upper quarter | [It was](upper.jpg) | [It was](upper_night.jpg) |
 | Inside the house | [It was](house.jpg) | [It was](house_night.jpg) |
 
-Ryzen,  `gq` **62636d4288f1**: Two games ended with 0, **15 staff**, no booth errors; 128 c without set and 214 with set. All 10 pairs viewed, house shot from inside. Census `OPENGOTHIC_CENSUS`: without a set - **0 substitution / 36 of Open Originals**, with a set — **36 substitution / 0 of Open Originals**.  `-C.TEX` Archival Names and Ways to DDS Set. Before the game, a clear blank index is used, with a set of `OPENGOTHIC_CONTENT` on its separate copy. Local pair assembly was continued from ready-made PNG after editing the read shell file; there were no repeat Ryzen games.
+Ryzen,  `gq` **62636d4288f1**: Two games ended with 0, **15 staff**, no booth errors; 128 c without set and 214 with set. All 10 pairs viewed, house shot from inside. Census `JIVAT_CENSUS`: without a set - **0 substitution / 36 of Open Originals**, with a set — **36 substitution / 0 of Open Originals**.  `-C.TEX` Archival Names and Ways to DDS Set. Before the game, a clear blank index is used, with a set of `JIVAT_CONTENT` on its separate copy. Local pair assembly was continued from ready-made PNG after editing the read shell file; there were no repeat Ryzen games.
 
-**Mac, M1 Pro:** free at launch, waiting for the slot is not required. Method of initial render measurement: 6 with warm-up and 20 with play time between markers, FPS = presented frames / real time;  960×540 window points, Retina 1920×1080, RelWithDebInfo with `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`.
+**Mac, M1 Pro:** free at launch, waiting for the slot is not required. Method of initial render measurement: 6 with warm-up and 20 with play time between markers, FPS = presented frames / real time;  960×540 window points, Retina 1920×1080, RelWithDebInfo with `JIVAT_ENABLE_FRAME_PROFILE=ON`.
 
 | | FPS | Staffing | Real window | Playing window |
 |---|---:|---:|---:|---:|

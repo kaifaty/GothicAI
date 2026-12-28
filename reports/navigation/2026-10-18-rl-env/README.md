@@ -6,7 +6,7 @@ Two limitations are left out: one pair loses success in transferring the hero un
 
 ## Design
 
-[`NavDemos`](../../../OpenGothic/common/navdemos.cpp) uses a common `drive` path `observe` / `decide` / `tickEpisode`. Each slot has its own NPC, GRU, 238 eye, memory, familiar roads, carrots, keys and other keys RNG. Unchangeable weights `NavPolicy` total. Entry - former C++ `encode()` v2 / Python `learner_input()` v2: netting world posture and teacher response are not added to the entrance. Eye, memory, keys, roads, carrots, teacher and `NavPolicy` were unchanged.
+[`NavDemos`](../../../Jivat/common/navdemos.cpp) uses a common `drive` path `observe` / `decide` / `tickEpisode`. Each slot has its own NPC, GRU, 238 eye, memory, familiar roads, carrots, keys and other keys RNG. Unchangeable weights `NavPolicy` total. Entry - former C++ `encode()` v2 / Python `learner_input()` v2: netting world posture and teacher response are not added to the entrance. Eye, memory, keys, roads, carrots, teacher and `NavPolicy` were unchanged.
 
 Six goals are independently selected from softmax;  15 logits, six indexes, six log-prob and their sum are stored. RNG the slot is given seed and NPC number, continues between episodes and does not consume the RNG of the world. It's still there for measurements `argmax`.
 

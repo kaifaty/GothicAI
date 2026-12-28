@@ -15,8 +15,8 @@
 #   lamp-through  from the west across the crown's southern flank at the fire: the boughs between the eye and
 #                 the flame, lit from behind.
 # The cameras of the night stand by the spruce's place in PROBE of scripts/content/fir_set.py and by the lamp's
-# file: change them together. Pair a run with OPENGOTHIC_CROWN_LIGHT=0.
-#   OPENGOTHIC_CONTENT=<set with the lamp> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh crown-light
+# file: change them together. Pair a run with JIVAT_CROWN_LIGHT=0.
+#   JIVAT_CONTENT=<set with the lamp> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh crown-light
 # @timeout 600
 seed 73013
 cheat god

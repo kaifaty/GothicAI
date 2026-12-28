@@ -97,8 +97,8 @@ The 002 duel was edited, the second bar did not play in it. Its convergence on 1
 Raw materials: `/mnt/shared/gothic-ai/stun-second-beat/20261102T163155Z-drift/` and `.../20261102T163357Z-look/`. The runs were run with the base `032e902a…`: the index base Ryzen `~/gothic-ai/game-base.json` looks at `0c959283…` of the previous format of import, and the game from this branch with it does not start. S #780 `ryzen_game.py` choose the appropriate format, and `export` below is no longer needed.
 
 ```bash
-export OPENGOTHIC_BASE_FINGERPRINT=032e902aee6fef6ccc54fd01fdc4f018e0a2cb80ed470cdae2e79d5ee150b14b
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1 OPENGOTHIC_PHYSICS_THREADS=0 scripts/bench.sh knockdown-drift "$PWD/.bench/stun-second-beat/drift"
+export JIVAT_BASE_FINGERPRINT=032e902aee6fef6ccc54fd01fdc4f018e0a2cb80ed470cdae2e79d5ee150b14b
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 JIVAT_BODY_TRACE=1 JIVAT_PHYSICS_THREADS=0 scripts/bench.sh knockdown-drift "$PWD/.bench/stun-second-beat/drift"
 python3 reports/physics/2026-11-02-knockdown-launch/analyze.py --drift "$PWD/.bench/stun-second-beat/drift"
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1 scripts/bench.sh melee-stun-posture-look "$PWD/.bench/stun-second-beat/look"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN GOTHIC_AI=0 JIVAT_BODY_TRACE=1 scripts/bench.sh melee-stun-posture-look "$PWD/.bench/stun-second-beat/look"
 ```

@@ -27,7 +27,7 @@ User decisions (2026-12-02):
   | `slide_angle` | `50°` | Limit of the passable slope of the surface |
   | `climb_heading/horiz/ground_angle` | `50°` | Stored in `GuildRecord`, `MoveAlgo`/`tryJump` is not yet used |
 
-- **Subtlety in `Npc::tryJump()` (`OpenGothic/common/world/objects/npc_motion.cpp:483`):**  `if(dY >= jumpUp || dY >= jumpMid)` branch is checked first;  `jumpUp = 200 < jumpMid = 205`, the real range of `JumpUpMid` in vanilla is `105..200 см`, and `200..305 см` is going to be in the vanilla `JumpUp → JumpHang`.
+- **Subtlety in `Npc::tryJump()` (`Jivat/common/world/objects/npc_motion.cpp:483`):**  `if(dY >= jumpUp || dY >= jumpMid)` branch is checked first;  `jumpUp = 200 < jumpMid = 205`, the real range of `JumpUpMid` in vanilla is `105..200 см`, and `200..305 см` is going to be in the vanilla `JumpUp → JumpHang`.
 
 ### 1.2 Current code gaps
 1. **Only get in from the place (`playercontrol.cpp:1117`, `npckeys.cpp:111`):** `pl.tryJump()` called only when `pl.isStanding()`. On the run of the key, the jump always gives a normal jump `T_RUNL_2_JUMP` / `T_RUNR_2_JUMP`.

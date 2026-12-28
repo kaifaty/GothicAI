@@ -293,11 +293,11 @@ class SoakVideoTests(unittest.TestCase):
                 game.write_text('#!/bin/bash\nexec "$RYZEN_GAME_BIN" "$@" -window\n', newline="\n")
             else:
                 runtime = None
-                game = root / "OpenGothic/build/opengothic/Gothic2Notr"
+                game = root / "Jivat/build/jivat/Gothic2Notr"
                 game.parent.mkdir(parents=True)
                 if cadence is not None:
                     (game.parent.parent / "CMakeCache.txt").write_text(
-                        f"OPENGOTHIC_ENABLE_APP_CADENCE:BOOL={cadence}\n")
+                        f"JIVAT_ENABLE_APP_CADENCE:BOOL={cadence}\n")
             env = dict(os.environ, HOME=str(home), ROOT=str(root), LOG_DIR=str(run),
                        GAME_BIN=str(game), SCENARIO="neural-soak", PORT="47817",
                        GQ_PROFILE=profile)
@@ -314,7 +314,7 @@ class SoakVideoTests(unittest.TestCase):
 
     def test_ryzen_cache_hit_records_without_a_worktree_build(self):
         observed = self.video_environment(cached=True)
-        self.assertIn("OPENGOTHIC_BENCH_REALTIME=1", observed)
+        self.assertIn("JIVAT_BENCH_REALTIME=1", observed)
         self.assertTrue(any(line.endswith("/scripts/bench/neural-soak-e2e.bench")
                             for line in observed))
         self.assertFalse(any("video unavailable" in line for line in observed))
@@ -323,14 +323,14 @@ class SoakVideoTests(unittest.TestCase):
         for options in ({"profile": "local"}, {"executable": False}):
             with self.subTest(options=options):
                 observed = self.video_environment(cached=True, **options)
-                self.assertNotIn("OPENGOTHIC_BENCH_REALTIME=1", observed)
+                self.assertNotIn("JIVAT_BENCH_REALTIME=1", observed)
                 self.assertTrue(any("video unavailable" in line for line in observed))
 
     def test_local_build_still_requires_cadence(self):
         for cadence in (None, "OFF", "ON"):
             with self.subTest(cadence=cadence):
                 observed = self.video_environment(profile="local", cadence=cadence)
-                self.assertEqual("OPENGOTHIC_BENCH_REALTIME=1" in observed, cadence == "ON")
+                self.assertEqual("JIVAT_BENCH_REALTIME=1" in observed, cadence == "ON")
 
 
 class RunSettingsTests(unittest.TestCase):
@@ -358,7 +358,7 @@ class RunSettingsTests(unittest.TestCase):
                 systempack_path.write_bytes(systempack_bytes)
             env = dict(os.environ)
             for name in ("E2E_MAX_FPS", "CHARACTER_VIRTUAL", "NPC_CHARACTER_VIRTUAL",
-                         "MONSTER_CHARACTER_VIRTUAL", "GOTHIC_TTS_RECORD", "OPENGOTHIC_FPS_LOG"):
+                         "MONSTER_CHARACTER_VIRTUAL", "GOTHIC_TTS_RECORD", "JIVAT_FPS_LOG"):
                 env.pop(name, None)
             env.update(LOG_DIR=str(log_dir), GOTHIC_DIR=str(game_dir), SCENARIO=scenario,
                        PATH=path_with_python3(root))
@@ -376,7 +376,7 @@ class RunSettingsTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(ini.getint("ENGINE", "zMaxFps"), 30)
         self.assertIn("zMaxFps=30", done.stdout)
-        self.assertIn("OPENGOTHIC_FPS_LOG=1", done.stdout)
+        self.assertIn("JIVAT_FPS_LOG=1", done.stdout)
 
     def test_explicit_limit_overrides_existing_ini(self):
         for value in ("0", "60"):

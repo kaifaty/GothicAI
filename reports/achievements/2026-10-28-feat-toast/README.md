@@ -6,7 +6,7 @@ How to remove: [`toast_probe.py`](toast_probe.py) - a fake AI server. After down
 
 ```
 uv run --with websockets python toast_probe.py 47899 server/src/gothic_ai/assets/feats/categories
-OPENGOTHIC_BENCH=toast.bench OPENGOTHIC_BENCH_OUT=out OPENGOTHIC_BENCH_REALTIME=1 GOTHIC_AI_URL=ws://127.0.0.1:47899 \
+JIVAT_BENCH=toast.bench JIVAT_BENCH_OUT=out JIVAT_BENCH_REALTIME=1 GOTHIC_AI_URL=ws://127.0.0.1:47899 \
   Gothic2Notr -g <Gothic II> -window -devmode -nomenu -nointro
 ```
 

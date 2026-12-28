@@ -1,7 +1,7 @@
 # The path-traced reference (5 bounces, sun, sky and lamps; shader/lighting/pt/pathtrace.frag) of the gi-clips
 # views: the same shots, accumulated while the camera holds still. The hero, NPC and grass are not in the ray
 # scene, so they are missing from it. Run with rays on and no GI, the window of gi-clips:
-#   OPENGOTHIC_RT=1 OPENGOTHIC_GI=0 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-reference
+#   JIVAT_RT=1 JIVAT_GI=0 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh gi-reference
 # Made from gi-clips.bench: shots get 12 s to accumulate, a clip becomes a 2 s wait (a path-traced shot is
 # written a few slow frames later: the next goto must not come first). Change both together.
 seed 73013

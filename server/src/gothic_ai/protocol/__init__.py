@@ -1,6 +1,6 @@
 """Game <-> AI server protocol (WebSocket, one JSON object per message).
 
-Mirrors OpenGothic/ai_bridge. Positions are in Gothic units (centimetres).
+Mirrors Jivat/ai_bridge. Positions are in Gothic units (centimetres).
 """
 
 from __future__ import annotations

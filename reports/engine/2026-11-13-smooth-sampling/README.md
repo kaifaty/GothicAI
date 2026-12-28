@@ -5,12 +5,12 @@ Research and editing 13.11.2026. The reason is the third reason for jerks when s
 ## How it works now
 
 - **What it does.** A clip with keys less than 16 per second goes between keys on a cubic curve, not a straight line: the speed of the bone on the key does not change with a jump. The rest of the clips (in the database it is 19 and 25 keys per second - all the beats, walking and running people) go in a straight line, as before, frame in frame.
-- **Curve** (`AnimSample::mix`, `OpenGothic/common/graphics/mesh/animsample.*`). Hermitian cube through two keys around the moment. Touch key – half sum of chords to neighboring keys (Catmull-Rom), but not longer than three lengths of the shorter of them. The rotation is considered as four quaternion numbers and is normalized. Pose in key equals key. Retention (two equal keys in a row) remains a retention. The neighbors are taken through the seam at the loop.
+- **Curve** (`AnimSample::mix`, `Jivat/common/graphics/mesh/animsample.*`). Hermitian cube through two keys around the moment. Touch key – half sum of chords to neighboring keys (Catmull-Rom), but not longer than three lengths of the shorter of them. The rotation is considered as four quaternion numbers and is normalized. Pose in key equals key. Retention (two equal keys in a row) remains a retention. The neighbors are taken through the seam at the loop.
 - **Beginning and end of the clip.** The clip, which is not a loop, comes to rest in the last key (touching there is zero): the game holds the last key another interval of keys after the keys have run out, and at the speed of the extreme chord joints stood up in one frame. The clip begins, as before, at the speed of the first chord: the clip begins with a switch from another pose, and the acceleration makes an inertial transition `AnimBlend`.
 - **Root and foot** (`Pose::updateFrame`, `Pose::settleRootShift`). The body is still moving on the ground – in a straight line between the root keys (`Animation::Sequence::translateXZ`), the logic of moving is not touched. The legs follow a curve, so the root of the posture shifts from the body to the difference of "root curve minus straight" (up to 3,7 cm, usually less than 0,9): otherwise the supporting foot would slide on this difference. On the keys, the shift is zero. When the root moves to another animation, the remainder of the shift goes beyond 0,15 s the.
 - **Transitions** (`AnimBlend::drive`, `prepare`). When switching to a clip with a curve, the inertial transition takes the speed of the new animation with the curve at that moment, rather than from the chords between the keys.
 - **What clips.** `AnimData::sparse`: key frequency below 16 per second (`AnimSample::SparseRate`) and frames at least three times. In the database, this is the 433 clip from 3977: 141 in humans (gestures, gun racks, sitting, sleeping, working at objects, guard gestures, dancing, falling and rising), 292 in creatures.
-- **Disable switch:** `OPENGOTHIC_ANIM_SMOOTH=0`, in the `sample off` booth - all clips go in a straight line, as it was.
+- **Disable switch:** `JIVAT_ANIM_SMOOTH=0`, in the `sample off` booth - all clips go in a straight line, as it was.
 - **Checked out:**  `gothic-animsample-contract` (`check-animsample`), `smoothSwitchCases` case in `gothic-facerig-test`, [`anim-smooth-clip.bench`](../../../scripts/bench/anim-smooth-clip.bench) test bench with speakers `an_hand`, `an_head`, `an_chest`, `sm_on`.
 
 **Limitations.**
@@ -121,7 +121,7 @@ Price: 50 ns bone vs 20 ns straight (M1) - about 1 μs per person per frame, and
 
 1.  `gothic-animsample-contract` contract blushes on the previous sample (speed jump on the 45,7° / s key) and on the usual Catmull-Rom (retention is not held).
 2.  `anim-smooth-clip.bench` test bench on Ryzen: each take twice in the same run, on straights and on the curve. According to the gestures 3, 6, 8, 9 - the ladder of the hand, head and chest is no larger than 2,5, the largest step change does not grow (`tools/steps.py`). In the clips of the whole body - the slide of the supporting foot is no worse.
-3. Stands `anim`, `ik-ab`, `ik-moves` with and without `OPENGOTHIC_ANIM_SMOOTH=0`: report flags and stop contact is no worse (`tools/compare.py`).
+3. Stands `anim`, `ik-ab`, `ik-moves` with and without `JIVAT_ANIM_SMOOTH=0`: report flags and stop contact is no worse (`tools/compare.py`).
 4. Clip "Was | Became" shared plan - takes the user's eye.
 
 ## Verification
@@ -157,7 +157,7 @@ Runs 13.11.2026. Video "Was | Became", Key and Graph — `~/.local/share/gothic-
 - The biggest change in the step of the hand in the examination of the sword (11,8 cm) - the beginning of the clip: the transition from the stand with a difference in the poses 67° for 0,19 s the first step. This is `AnimBlend`, it doesn't depend on the sample.
 - In dance (15 keys / s), the ladder for every third frame is not considered; the largest change in hand pitch fell from 22,8 to 18,6 cm.
 
-**Control test benchs**, `OPENGOTHIC_ANIM_SMOOTH=0` default-build (`tools/compare.py`). Stands repeat bit to bit: two runs on straight lines give the same reports.
+**Control test benchs**, `JIVAT_ANIM_SMOOTH=0` default-build (`tools/compare.py`). Stands repeat bit to bit: two runs on straight lines give the same reports.
 
 | test bench | doubles | final |
 |---|---|---|

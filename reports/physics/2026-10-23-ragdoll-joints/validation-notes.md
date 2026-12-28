@@ -13,7 +13,7 @@ Friction in the joint - 0,15 N·m, almost zero. The collarbone was physically ha
 
 ## Work completed
 
-- Limits of bipeds in anatomy, with different boundaries in different directions: the cone Jolt is centered within the range of the shifted coordinate system of the parent. Table - `humanJoint` in [ragdoll.cpp](../../../OpenGothic/common/physics/ragdoll.cpp).
+- Limits of bipeds in anatomy, with different boundaries in different directions: the cone Jolt is centered within the range of the shifted coordinate system of the parent. Table - `humanJoint` in [ragdoll.cpp](../../../Jivat/common/physics/ragdoll.cpp).
 - The collarbone is attached to the chest, not the neck; elbow 0–145°.
 - Joint friction is proportional to the mass of the part: 0,2 N·m / kg in the legs, 0,3 in the neck and head, 0,4 in the hands, 0,6 in the spine.
 - Muscle extinction: motors hold the corners of the joints of the last live frame and release them - legs for 0,15 s, arms for 0,5 s, spine for 0,7 s, neck and head for 0,85 s

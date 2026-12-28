@@ -4,7 +4,7 @@ Continuation [piplin](pipeline-cache.md#spir-v--msl-to-mac-the-initial-data-for-
 
 ## Work completed
 
-- **Cash on the disk** — `gapi/metal/mtshadercache.*` in Tempest. One `<OPENGOTHIC_BASE_CACHE>/derived/msl/msl-<хеш>.bin` file per set of translator options. The device reads it when creating: 215 shaders, 2,16 MB, 3–13 ms.
+- **Cash on the disk** — `gapi/metal/mtshadercache.*` in Tempest. One `<JIVAT_BASE_CACHE>/derived/msl/msl-<хеш>.bin` file per set of translator options. The device reads it when creating: 215 shaders, 2,16 MB, 3–13 ms.
 - **What's stored.**  MSL, `needs_buffer_size_buffer` and the final binding table after the same merger: the number of the original reference reflection, `mslBinding`, `mslBinding2`, `mslSize`. The remaining binding fields (`layout`, class, stages, dimensions, `spvId`) are taken from fresh shader reflection, as before. Recording is found on two 64-bit hashes SPIR-V with different seed and size SPIR-V.
 - **Key to the file.**
   - Translator version: In a CMake configuration, it counts the SHA-256 of all `thirdparty/spirv_cross/` source code and the code that sets options and reads anchors (`mtshader.cpp`, `shader.cpp`, `shaderreflection.*`). Editing any of these files restarts the configuration (`CMAKE_CONFIGURE_DEPENDS`) and gives a new file name. You do not need to manually upgrade the version.
@@ -14,9 +14,9 @@ Continuation [piplin](pipeline-cache.md#spir-v--msl-to-mac-the-initial-data-for-
 - **Refusal is quiet.** No file, other magic, size, checksum of the body, key or go beyond the boundaries of the record – one line of `msl cache: ignored <файл>: <причина>`, empty cache and live translation. If the record does not converge with the reflection of the shader (number of bindings, numbers), this is a mistake.
 - **Recording.** Temp + rename with the piplin cache: once via 20 from the game in the background (`Device::savePipelineCache`) and when exiting. It's only written when you miss. Only shaders of this session go into the file, so it doesn't grow from shader edits.
 - **Switches** (`game/main.cpp`):
-  - `OPENGOTHIC_MSL_CACHE=0` — without reading or writing, regardless of `OPENGOTHIC_PIPELINE_CACHE`;
-  - `OPENGOTHIC_MSL_CACHE_CHECK=1` — on each hit, the shader is translated anew, the text of MSL, flag and **everything** of the final binding fields are compared. Any difference between `msl cache: MISMATCH for shader "<имя>" (…)` and the journal `abort()`; number of entries is written in a row `msl cache: saved|unchanged (…, verified=N)`.
-- **probe.** `convert` when hit, measures the search in the cache (SPIR-V hash and a copy of the record). New `[loadprobe-shaders] compile_ms=` strings (all background `Shader compilation` stream) and `wait_ms=` strings (how much `Shaders::inst()` call this stream was waiting for) `OPENGOTHIC_LOADPROBE=1`.
+  - `JIVAT_MSL_CACHE=0` — without reading or writing, regardless of `JIVAT_PIPELINE_CACHE`;
+  - `JIVAT_MSL_CACHE_CHECK=1` — on each hit, the shader is translated anew, the text of MSL, flag and **everything** of the final binding fields are compared. Any difference between `msl cache: MISMATCH for shader "<имя>" (…)` and the journal `abort()`; number of entries is written in a row `msl cache: saved|unchanged (…, verified=N)`.
+- **probe.** `convert` when hit, measures the search in the cache (SPIR-V hash and a copy of the record). New `[loadprobe-shaders] compile_ms=` strings (all background `Shader compilation` stream) and `wait_ms=` strings (how much `Shaders::inst()` call this stream was waiting for) `JIVAT_LOADPROBE=1`.
 - **`scripts/loadprobe.sh`.**  Mac employment is checked by `pgrep -x Gothic2Notr`, not `-f`: the previous test was triggered by the command lines of the agent sessions where the word is used ([open-ended past PR](pipeline-cache.md#open-questions)). `LOADPROBE_LA1_MAX` (8) raises the LA1 threshold for runs marked with noisy.
 
 Vulkan the cache does not touch: on Linux define, the translator version is not set, and `mtshadercache.cpp` is compiled empty under the code `TEMPEST_BUILD_METAL`. Shaders, view, translation itself and its options did not change: the translation code was transferred to the `translate()` function unchanged, only the reference number was added during the merger.
@@ -42,7 +42,7 @@ Selected **(a)cache on disk during operation**.
 Apple M1 Pro, Metal, `RelWithDebInfo`. `scripts/loadprobe.sh local orig:NEWWORLD:par` with `NO_BUILD=1`. Piplin cache and derivative cache of the world - ordinary, custom.
 
 Conditions:
-- **off** — `OPENGOTHIC_MSL_CACHE=0`;
+- **off** — `JIVAT_MSL_CACHE=0`;
 - **cold** —  `derived/msl` directory removed before launch;
 - **warm** — file recorded cold.
 
@@ -71,7 +71,7 @@ What do you see:
 
 ## Equivalence
 
-- **Full start NEWWORLD with `OPENGOTHIC_MSL_CACHE_CHECK=1`** (check1, LA1 906). Downloaded 215 shaders, `unchanged (play, hits=297 misses=0, verified=297)`, `MISMATCH` — 0. On each of the 297 hits, the MSL text, the `buffer_size_buffer` flag and all final binding fields coincided byte with the live translation.
+- **Full start NEWWORLD with `JIVAT_MSL_CACHE_CHECK=1`** (check1, LA1 906). Downloaded 215 shaders, `unchanged (play, hits=297 misses=0, verified=297)`, `MISMATCH` — 0. On each of the 297 hits, the MSL text, the `buffer_size_buffer` flag and all final binding fields coincided byte with the live translation.
 - **Stand of three dots with the same flag** (pixel-point). The test bench file contains 219 shaders: four added test bench. `verified=299`, there's no discrepancy.
 - **The verification mechanism.** In the corrected checksum file, the first entry received the modified MSL (text line translation → space). Start with the flag gave `msl cache: MISMATCH for shader "main.vert" (msl differs, bindings same, buffer size buffer same)`, then `SIGABRT` in `MtShader::MtShader` (crashlog in Q `game.log`). The test bench fell with "scenario did not finish", `loadprobe.sh` - with non-zero code.
 - **Damage.** 8 byte in the middle of the file overwritten. Next start: `msl cache: ignored …: checksum mismatch`, then `empty, will write`, `saved 2160212 bytes … (play, shaders=215 …)`; play-off, exit 0.
@@ -90,7 +90,7 @@ Stand - the first three points of `streaming-shots.bench` (`perf-market`, `perf-
 
 **Quiet couple.** After 70 the window came in for a minute offq1 with LA1 7,44 and warmq1 with LA1 8,00. The same divergence: perf-market 71,7 %, max 60; perf-harbour 60,1 %, max 78; perf-forest 50,7 %, max 131.  perf-market average |Δ| — 1,3 level;  4 levels differ from 3,4 % pixels, more 8 — 0,33 %. This is noise in 1–2 level throughout the frame, not the difference of any material or passage. Quiet couple off ↔ off I didn’t get it off: the window closed.
 
-**Why the test bench stopped matching: probably, TAA.** TAA by default (#852) injected after the piplein cache pairs have been filmed. The Holton projection shift and the accumulated history depend on how many frames and with what steps it took to `shot`, and this varies from launch to launch. Testing: one point (perf-market) with `OPENGOTHIC_TAA=0` (in `render: taa = 0`), quiet window: offt1 at LA1 6,53, warmt1 at LA1 6,25 (warmt1 — 219 shaders from the cache 299 hits). The difference dropped from 71,7 % pixels to **17,3 %**,  |Δ| - from 1,3 to 0,36 level  4 levels are higher than 0,56 % pixels (2 710), max 71. There is no coincidence without TAA. The remainder is not smeared on the frame, but sits in separate places: NPC at the counter, tree foliage, the angle of the lantern shadow and weak ripples on the pavement. It is the animated content of the scene, not the difference between the material or passage. **Receiving pixels** therefore, it is based on two arguments: the byte coincidence of MSL and bindings on all 299 shaders of the test bench and that the spread off, warm is not more than the spread off, off, off.
+**Why the test bench stopped matching: probably, TAA.** TAA by default (#852) injected after the piplein cache pairs have been filmed. The Holton projection shift and the accumulated history depend on how many frames and with what steps it took to `shot`, and this varies from launch to launch. Testing: one point (perf-market) with `JIVAT_TAA=0` (in `render: taa = 0`), quiet window: offt1 at LA1 6,53, warmt1 at LA1 6,25 (warmt1 — 219 shaders from the cache 299 hits). The difference dropped from 71,7 % pixels to **17,3 %**,  |Δ| - from 1,3 to 0,36 level  4 levels are higher than 0,56 % pixels (2 710), max 71. There is no coincidence without TAA. The remainder is not smeared on the frame, but sits in separate places: NPC at the counter, tree foliage, the angle of the lantern shadow and weak ripples on the pavement. It is the animated content of the scene, not the difference between the material or passage. **Receiving pixels** therefore, it is based on two arguments: the byte coincidence of MSL and bindings on all 299 shaders of the test bench and that the spread off, warm is not more than the spread off, off, off.
 
 ## e2e
 
@@ -104,7 +104,7 @@ Stand - the first three points of `streaming-shots.bench` (`perf-market`, `perf-
 
 ## Open questions
 
-- **Pixels by chance.** The three-point test bench is not deterministic between launches. The main reason, probably TAA (#852):  `OPENGOTHIC_TAA=0` pair difference drops from 71,7 to 17,3 % pixels. Remainder – animated NPC, foliage and shadows. To return the test bench by-byte reception, you need TAA off and freeze animations and wind for a while `shot`; it's a separate task.
+- **Pixels by chance.** The three-point test bench is not deterministic between launches. The main reason, probably TAA (#852):  `JIVAT_TAA=0` pair difference drops from 71,7 to 17,3 % pixels. Remainder – animated NPC, foliage and shadows. To return the test bench by-byte reception, you need TAA off and freeze animations and wind for a while `shot`; it's a separate task.
 - **Quiet load numbers.** n=5 stripped LA1 200–1024.  off/cold/warm series at LA1 ≤ 8 should be repeated when Mac is released.
 - **Cold system cache Metal**  Mac is the main threat to start: when `newLibrary` misses, the loading is waiting for the flow of shaders of the minute (off2). This can only be removed by transferring the MSL → AIR compilation from the critical path or from the start: warming up, lazy creation, `.metallib` when assembled through the `xcrun metal`. It's a separate task.
 - **Reflection in the base `Shader`** (`spirv_cross::Compiler` for anchors and) vertices inputs, SPIR-V is still disassembled at each start and is not included in `convert`. How much it costs, not measured.

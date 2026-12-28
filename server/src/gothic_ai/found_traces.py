@@ -22,7 +22,7 @@ also a find:
 
 Suspicion is decided on the finder's first view whose game minute is later than the finding view's.
 Both pushed and requested views count: distant finders receive only requested views. They share
-world.time() (OpenGothic/ai_bridge/npcview.cpp:338-339), read before the world update
+world.time() (Jivat/ai_bridge/npcview.cpp:338-339), read before the world update
 (common/gothic.cpp:674-677). A hit queues its deed after the tick's passive queue was taken
 (common/world/worldobjects.cpp:418-419, 1388); that deed is sent at the end of the following world update
 (:590-592), possibly after the first view of its trace. A view in a later game minute is from a later

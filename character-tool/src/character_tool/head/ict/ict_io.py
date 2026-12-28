@@ -2,7 +2,7 @@
 
 ICT-FaceKit neutral coordinate system:
   +X = subject's left, +Y = up, +Z = forward (nose), units = centimetres.
-Canonical OpenGothic head-tool coordinate system:
+Canonical Jivat head-tool coordinate system:
   +X = subject's left, +Y = back (-Y = forward), +Z = up, units = metres.
 Conversion:
   canonical_m(v_cm) = [v_x, -v_z, v_y] / 100.0

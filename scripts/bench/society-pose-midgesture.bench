@@ -1,6 +1,6 @@
 # @headless
-# Diagnostic only. Use --game-parity --step-ms 8 and OPENGOTHIC_SOCIETY_POSE_TRACE=1.
-# Keep the cohort on for both takes; toggle only OPENGOTHIC_SOCIETY_PILOT_ANIM.
+# Diagnostic only. Use --game-parity --step-ms 8 and JIVAT_SOCIETY_POSE_TRACE=1.
+# Keep the cohort on for both takes; toggle only JIVAT_SOCIETY_PILOT_ANIM.
 seed 73106
 cheat god
 world-check NEWWORLD.ZEN

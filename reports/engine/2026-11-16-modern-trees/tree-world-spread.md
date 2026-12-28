@@ -14,12 +14,12 @@ V `~/.local/share/gothic-ai/remaster/trees-fir/world-spread/` lay `forest-1024/`
 
 ## Test setup
 
-Ryzen 3950X, RTX 3080, Vulkan IMMEDIATE, TAAU 1280 × 720 → 2560 × 1440. Control Binary C `3af6f2c67`, regular VSM, GI, HiZ, tree shadows and wind attenuation. For new launches, `OPENGOTHIC_TREE_BOUGH_LOD=1`, `OPENGOTHIC_GPU_PASSES=1` and `OPENGOTHIC_VSM_STATS=frames`.  40 is scheduled from warming up in the first scene of each launch, to 26 from boot and to 80 from the process. The first 250 ms.
+Ryzen 3950X, RTX 3080, Vulkan IMMEDIATE, TAAU 1280 × 720 → 2560 × 1440. Control Binary C `3af6f2c67`, regular VSM, GI, HiZ, tree shadows and wind attenuation. For new launches, `JIVAT_TREE_BOUGH_LOD=1`, `JIVAT_GPU_PASSES=1` and `JIVAT_VSM_STATS=frames`.  40 is scheduled from warming up in the first scene of each launch, to 26 from boot and to 80 from the process. The first 250 ms.
 
 - **R1** — spruces, three cameras of the `perf-trees` archive route from [party 1](tree-8ms.md). The passage begins at the same position of the hero. For comparison, both archival shoulders are taken C.
 - **R2 and R3** — the first `market` and `meadow` cameras from `perf.sh`, combined into a single scenario with the same shutter speeds. R2 using separated spruces, R3 - the original forest.  `streaming-flythrough.bench` flight is not on the list of places `perf.sh`. It wasn't filmed.
 
-Archival C used the crown of variant B and `OPENGOTHIC_VSM_STATS=0`.  R1 windows are shorter and the shutter speed is longer before the first window. During this time, the playing hours continue to go. Comparison of R1 with C gives historical benchmark. The effect of the arrangement checks the pair R2/R3 with one version of the asset and one profiling mode.
+Archival C used the crown of variant B and `JIVAT_VSM_STATS=0`.  R1 windows are shorter and the shutter speed is longer before the first window. During this time, the playing hours continue to go. Comparison of R1 with C gives historical benchmark. The effect of the arrangement checks the pair R2/R3 with one version of the asset and one profiling mode.
 
 ## Result
 

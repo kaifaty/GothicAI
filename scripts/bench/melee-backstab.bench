@@ -1,5 +1,5 @@
 # Functional backstab smoke; run unchanged with MELEE_BACKSTAB=1 and 0.
-# BENCH_HOST=local WORLD=NEWWORLD.ZEN MELEE_STAGGER=1 OPENGOTHIC_BODY_TRACE=1
+# BENCH_HOST=local WORLD=NEWWORLD.ZEN MELEE_STAGGER=1 JIVAT_BODY_TRACE=1
 # Each direct strike enters ordinary melee defence, damage and hero-deed handling.
 # A final real sword swing also exercises the blade journal.
 # Watch/place keeps the nearest inserted actor; near resolves the original script instance elsewhere.

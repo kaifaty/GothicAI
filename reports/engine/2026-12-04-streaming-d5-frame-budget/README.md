@@ -9,11 +9,11 @@ Study Note Before Implementing Step D5 ([`docs/landscape-plan.md`](../../../docs
   - 32-bit numbers of baskets (`DrawBuckets::Id`) with search, free slot issuance and disability for **O(1)** (without 16-bit ceiling 65 535 and without line scanning across all baskets).
   - Packaging of the near ring outside the main stream: parallel at start/teleport and in the background pool with priority distance when driving.
   - Publication and unloading of pieces and vobs to the staff budget (`ChunkResidency::WorkBudget = 2 мс`), without multi-millisecond jerks when publishing pieces on ×1 and ×16.
-  - Full contract retention: `streaming wait`, first frame after teleport (`streaming-shots`), `vobNearMissing == 0`, `OPENGOTHIC_STREAMING=0`, `OPENGOTHIC_VOB_STREAMING=0`, 24 hour `npc-day-parity` bit match and all contracts C++.
+  - Full contract retention: `streaming wait`, first frame after teleport (`streaming-shots`), `vobNearMissing == 0`, `JIVAT_STREAMING=0`, `JIVAT_VOB_STREAMING=0`, 24 hour `npc-day-parity` bit match and all contracts C++.
 
 ## Basic measurement on Ryzen (until edited, `origin/main` `67c8ce178`)
 
-Conditions Ryzen 3950X, RTX 3080 10 GB Vulkan + RT/GI by default, window `800×600`, `gq quiet --display-exclusive`, `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`, `OPENGOTHIC_CONTENT=`, `OPENGOTHIC_TEXTURES=`, `OPENGOTHIC_LOADPROBE=1`.
+Conditions Ryzen 3950X, RTX 3080 10 GB Vulkan + RT/GI by default, window `800×600`, `gq quiet --display-exclusive`, `JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`, `JIVAT_CONTENT=`, `JIVAT_TEXTURES=`, `JIVAT_LOADPROBE=1`.
 - **×1:**  `NEWWORLD` (403 piece, 473 thousand triangles, `glb_reads=403`).
 - **`g16` (×16):** a copy of `content-convert stress-base --subdivide 2` (463 baked `.wcb` piece, 7,58 million landscape triangles 3,69 million triangles in a 1351 static mix).
 
@@ -38,16 +38,16 @@ Conditions Ryzen 3950X, RTX 3080 10 GB Vulkan + RT/GI by default, window `800×6
 
 ## Code audit: the exact reasons for jerks
 
-1. **`DrawBuckets` (`OpenGothic/common/graphics/drawbuckets.{h,cpp}`):**
+1. **`DrawBuckets` (`Jivat/common/graphics/drawbuckets.{h,cpp}`):**
    - `DrawBuckets::Id::id` — `uint16_t` (ceiling 65 535); `bucketId` also packed in 16 bit in `DrawClusters::Cluster` / `shader/scene.glsl` (`bucketId_commandId`), intermediate VSM buffer (`vsm_cull_meshlets.comp` → `vsm_pack_draws.comp`), `MAT_CLUSTER_LEVEL` (`main.vert` / `main_gbuffer.frag` / `main_water.frag` / `main_translucent.frag`), `TreeBoughRender::command` and `LandscapeSeamField` (`SeamWords = 8`).
    - `alloc(StaticMesh)` makes two `O(B)` linear passes across all ~5 500 baskets (Coincidence search + empty slot search); `alloc(AnimMesh)` makes a linear pass and does not reuse free slots; `invalidate(StaticMesh)` linear `O(B)`.
    - `publishBuckets()` with each `cpuDirty`, all `std::vector<BucketPub>` is redistributed and the ~55 000 of the reference counters is copied (**1,5–2,4 ms** per frame of each publication).
-2. **`LandscapeSeamField` (`OpenGothic/common/graphics/landscapeseamfield.{h,cpp}`, `mesh/landscape.cpp`):**
+2. **`LandscapeSeamField` (`Jivat/common/graphics/landscapeseamfield.{h,cpp}`, `mesh/landscape.cpp`):**
    - When a piece of `Landscape::init()` is published, it causes `seams->addChunk()`, which hashes all the ribs of all the main streams L0- triangulars of the piece (`unordered_map<EdgeKey, EdgeEntry>`before 150 thousands of smears on a tight `g16`-A piece of it **11,86–15,02 ms** in `publish()`).
    - In the same frame, `LandscapeSeamField::commit()` inside `world_pre_frame` reunites all the seams of all the 463 pieces reconfigures global `borderMap` across all the edges of the world and repacks all 256×256 SSBO (**6,12–7,75 ms** in every warm-up frame `g16`).
-3. **`DrawClusters::commit()` (`OpenGothic/common/graphics/drawclusters.cpp`):**
+3. **`DrawClusters::commit()` (`Jivat/common/graphics/drawclusters.cpp`):**
    - The size of `clustersGpu` is rounded only to 4 KiB (`0xFFF`), so almost every piece publication overshoots the and re-infuses the entire multi-megabyte cluster buffer (**2,63–4,61 ms** on `g16`, plus pressure on staging/fence in the clusters `encode`).
-4. **`WorldView::LandscapeStreaming` and `VobStreaming` (`OpenGothic/common/graphics/worldview.cpp`, `common/world/chunkresidency.cpp`):**
+4. **`WorldView::LandscapeStreaming` and `VobStreaming` (`Jivat/common/graphics/worldview.cpp`, `common/world/chunkresidency.cpp`):**
    - One background packing stream with `readyCount == 0` condition and FIFO `jobs` queue without distance priority.
    - When a piece enters `Near`, the package is synchronously on one main stream (**586,6 ms** for 25 Near pieces on `g16`), without parallelism at start/teleport and without background preparation/budget for smooth movement.
    - `LandscapeStreaming` looks for a piece index linear `std::find_if` instead `residency.indexOf(id)`.
@@ -111,5 +111,5 @@ Note on single peaks `g16` (2 from 420 publications: 33,59 and 14,68 ms; other 4
 - **`gothic-material-texture-test --vsm` (Ryzen):** PASS (824  `vsm_cull_meshlets.comp`, `vsm_pack_draws.comp`, `vsm_visibility_pass.comp`, 48-byte `Cluster`, 32-bit `bucketId`, spruce shadow LOD, pageOrigin, pair cap & hysteresis).
 - **`gothic-taa-test` (Ryzen):** PASS (15 774 inspections, including `LandscapeBlend::nearestSeam`).
 - **`gothic-wcb-contract` (Ryzen):** PASS (including 48 B `DrawClusters::Cluster` step in `cluster_lod_cut.comp` and visibility shaders).
-- **`streaming-shots` on Ryzen (`OPENGOTHIC_STREAMING=1` vs `=0`):** `perf-forest` `mean_abs=0,0013` (0,000 % > 2/255), `perf-harbour` `0,0127` (0,003 %), `perf-market` `0,0282` (0,050 %), **`perf-market-teleport` (first post-return shot without `streaming wait`) `0,0931` (0,205 %)**, `perf-island` `0,2431` (1,517 %).
+- **`streaming-shots` on Ryzen (`JIVAT_STREAMING=1` vs `=0`):** `perf-forest` `mean_abs=0,0013` (0,000 % > 2/255), `perf-harbour` `0,0127` (0,003 %), `perf-market` `0,0282` (0,050 %), **`perf-market-teleport` (first post-return shot without `streaming wait`) `0,0931` (0,205 %)**, `perf-island` `0,2431` (1,517 %).
 - **24-clock-time `npc-day-parity`  `dev-ubuntu`:** bit match (`cmp`) `npc-day.csv` (67 MiB) and `npc-day-events.csv` (891 KiB) with the reference.

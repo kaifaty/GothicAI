@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = ROOT / "OpenGothic/cmake/EngineLayerGuard.cmake"
-PLATFORM_MAP = ROOT / "OpenGothic/cmake/EnginePlatformMap.cmake"
+GUARD = ROOT / "Jivat/cmake/EngineLayerGuard.cmake"
+PLATFORM_MAP = ROOT / "Jivat/cmake/EnginePlatformMap.cmake"
 RULES = ROOT / "scripts/engine_layers.py"
 SPEC = importlib.util.spec_from_file_location("gothic_engine_layers_guard", RULES)
 layers = importlib.util.module_from_spec(SPEC)
@@ -32,7 +32,7 @@ TREE = {
 
 
 def guard(tmp_path: Path, tree: dict[str, str], rules: Path = RULES) -> subprocess.CompletedProcess:
-    engine = tmp_path / "with space" / "OpenGothic"
+    engine = tmp_path / "with space" / "Jivat"
     for path, text in tree.items():
         (engine / path).parent.mkdir(parents=True, exist_ok=True)
         (engine / path).write_text(text)
@@ -53,7 +53,7 @@ def test_clean_tree_and_gothic_reaching_the_vm_pass(tmp_path):
     assert stamp.is_file()
     depfile = (tmp_path / "with space/guard.stamp.d").read_text()
     assert depfile.split(": ", 1)[0] == str(stamp).replace(" ", "\\ ")
-    assert "with\\ space/OpenGothic/common/world/world.cpp" in depfile
+    assert "with\\ space/Jivat/common/world/world.cpp" in depfile
 
 
 @pytest.mark.parametrize("source,include,error", [
@@ -167,7 +167,7 @@ def test_rules_read_by_the_guard_are_layer_rules(tmp_path):
 
 
 def test_guard_layers_match_layer_of_on_the_real_tree(tmp_path):
-    engine = ROOT / "OpenGothic"
+    engine = ROOT / "Jivat"
     paths = sorted(p.relative_to(engine).as_posix() for d in layers.SCAN_DIRS
                    for p in (engine / d).rglob("*") if p.suffix in layers.EXTS and p.is_file())
     listing = tmp_path / "paths.txt"

@@ -1,6 +1,6 @@
 # Onar's north field from above (reports/content/2026-11-19-crop-fields/top.md): what the top of the rye reads as.
 # Two cameras of crop-onar-alive.bench for the pairs, three over a strip of rye and one beside it (stalk.md).
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-onar-top <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-onar-top <out>
 # @timeout 600
 seed 73013
 cheat god

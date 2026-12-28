@@ -2,7 +2,7 @@
 
 Plain Python and numpy, no Blender: world_edit.py runs the check after the Blender step, the tests run it on
 synthetic chunks. Positions are glTF centimetres (-x, y, z of Gothic) as the chunk stores them; vertices are
-compared by their exact float32 bits, as the engine's chunk reader merges them (OpenGothic/common/worldchunks.cpp).
+compared by their exact float32 bits, as the engine's chunk reader merges them (Jivat/common/worldchunks.cpp).
 
 The checks of an edited chunk:
 - border: a vertex the base chunk shares with a neighbour chunk (its _VERTEX id is in that chunk too) keeps its

@@ -119,7 +119,7 @@ def patch_glb_alpha_mask(glb_path: Path, mask_material_keys: set[str]) -> bool:
 
 
 def validate_glb(glb_path: Path, valid_materials: set[str]) -> Dict[str, object]:
-    """Validate OpenGothic GLB contract (attributes, uint16 vertex limit, material keys)."""
+    """Validate Jivat GLB contract (attributes, uint16 vertex limit, material keys)."""
     doc = parse_glb_json(glb_path)
     meshes = doc.get("meshes", [])
     if not meshes:

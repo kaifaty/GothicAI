@@ -3,7 +3,7 @@
 # clip of each: along the wall from 1 m, where the dark rock is behind the flame; in front from 1 m, where the wall
 # the torch lights is behind it; three-quarter from 3 m. A shot is taken on a later frame, so each is followed by
 # a wait before the camera moves. The hero (hidden with the animated draw type) only keeps the place loaded.
-# Run it twice: with OPENGOTHIC_CONTENT= (the original FIRE_MEDIUM and its flare) and with a content folder made
+# Run it twice: with JIVAT_CONTENT= (the original FIRE_MEDIUM and its flare) and with a content folder made
 # by scripts/content/fire/torch_fire_content.py (OWN_TORCH_FLAME, sparks, drops, soot).
 seed 73013
 cheat god

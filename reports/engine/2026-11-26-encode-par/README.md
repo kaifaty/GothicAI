@@ -45,7 +45,7 @@ Parallel only the ~69 commands record is not enough (8 's conclusion "of Novembe
 
 ## C1: parallel-wind
 
-`OPENGOTHIC_WIND_PARALLEL=0` leaves the cycle on the caller stream; by default, the `objectsWind` image is given to the pool Workers (`parallelFor`, grain 64). Code-independence order:
+`JIVAT_WIND_PARALLEL=0` leaves the cycle on the caller stream; by default, the `objectsWind` image is given to the pool Workers (`parallelFor`, grain 64). Code-independence order:
 - matrix is a pure function (`WorldWind::shaderMatrix`, worldwind.h:22);
 - `InstanceStorage::Id::set` — memcmp/memcpy non-intersecting `dataCpu` + atomic slots `bitSet` dirty-bitmap (instancestorage.cpp:28-33,133-155);
 - `DrawClusters::markClusters` — atomic `fetch_or` (drawclusters.cpp:289-297); cluster spheres - non-overlapping slots on the object;
@@ -71,7 +71,7 @@ View: shot frames OFF/ON are structurally (identical same ferns and geometry; sh
 
 Scaling: Winning ~2–2,5x, not by number of cores.  perf test bench application comes with `--threads 4`, gq puts `CPUQuota=400%` (scripts/gq.py:822-824),  Workers creates up to 16 streams – quota cuts parallelism; plus wind recording – scattered memcpy/atomics (memory-bound). On a machine without a quota, the winnings are more; measurement.
 
-Conclusion: C1 accepted by criteria (counters, price, type).  2026-11-26 user decision: default switch on (`OPENGOTHIC_WIND_PARALLEL=0` - sequential cycle).  encode_main residue after C1: ~1,32 ms market (storage 0,34, world residue 0,22, unlabeled 0,35, other). Next step is C2 (remainder of preparation), budget: 1 diagnostic run + pair OFF/ON.
+Conclusion: C1 accepted by criteria (counters, price, type).  2026-11-26 user decision: default switch on (`JIVAT_WIND_PARALLEL=0` - sequential cycle).  encode_main residue after C1: ~1,32 ms market (storage 0,34, world residue 0,22, unlabeled 0,35, other). Next step is C2 (remainder of preparation), budget: 1 diagnostic run + pair OFF/ON.
 
 ## Diagnosis of C2 (perf-20261126T113613Z-51545 run, market, 6929 frames, C1 ON, ms/frame)
 

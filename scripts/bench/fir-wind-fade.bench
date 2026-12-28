@@ -1,6 +1,6 @@
 # The fade of a tree's wind with the distance (reports/engine/2026-11-16-modern-trees/tree-wind.md, section 4), on
 # the modern spruce A of the probe of fir-probe.bench (scripts/content/fir_set.py probe; run with
-# OPENGOTHIC_CONTENT=<that set>), at noon. Six standing clips of 20 s on one line of sight from the south-south-west,
+# JIVAT_CONTENT=<that set>), at noon. Six standing clips of 20 s on one line of sight from the south-south-west,
 # each from 3 s before the peak of a gust, as fir-wind.bench. The name of a clip is the camera's distance to the
 # spruce's root in metres, the measure the fade takes. At 1920x1080 the needles of this spruce (18 m) fade from
 # 20 to 32 m, its boughs from 76 to 127 m, its trunk from 110 to 175 m:
@@ -10,10 +10,10 @@
 #   fade-100  the boughs at four tenths of their way;
 #   fade-140  the boughs stand, the trunk at four tenths of its lean;
 #   fade-190  beyond the last threshold: the spruce and its shadow stand.
-# Run twice, with OPENGOTHIC_TREE_WIND_FADE=0 and without, and put the clips side by side. Far cameras stand 10 to
+# Run twice, with JIVAT_TREE_WIND_FADE=0 and without, and put the clips side by side. Far cameras stand 10 to
 # 25 m over the ground: lower, the crowns of the original's trees and the hill hide the spruce. The cameras stand by
 # PROBE of the script (spruce A: 41250, 3323.5, 650): change both together.
-#   OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-wind-fade
+#   JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-wind-fade
 # @timeout 1200
 seed 73013
 cheat god

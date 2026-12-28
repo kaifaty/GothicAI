@@ -26,7 +26,7 @@ if [[ "$ACTION" == build ]]; then
   if [[ "$(uname -s)" == Linux ]]; then
     FLAGS+=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS=-I$VULKAN_SDK/include" "-DCMAKE_EXE_LINKER_FLAGS=-L$VULKAN_SDK/lib")
   fi
-  cmake -S "$ROOT/OpenGothic" -B "$BUILD" -G Ninja "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1 || { tail -40 "$BUILD/configure.log"; exit 1; }
+  cmake -S "$ROOT/Jivat" -B "$BUILD" -G Ninja "${FLAGS[@]}" >"$BUILD/configure.log" 2>&1 || { tail -40 "$BUILD/configure.log"; exit 1; }
   TARGETS=(Gothic2Notr)
   if [[ "$(uname -s)" == Linux ]]; then
     TARGETS+=(gothic-body-runner)
@@ -46,9 +46,9 @@ fi
 mkdir -p "$OUT"
 awk -v places="$PLACES" '{if($0=="roads load @PLACES_JSON@") print "roads load " places; else print}' "$2" >"$OUT/scenario.bench"
 cd "$OUT"
-env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_BODY_TRACE=0 \
+env -u DISPLAY -u WAYLAND_DISPLAY GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_BODY_TRACE=0 \
   VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent \
-  nice -n 10 "$BUILD/opengothic/gothic-body-runner" -g "$GOTHIC_DIR" -g2 -devmode \
+  nice -n 10 "$BUILD/jivat/gothic-body-runner" -g "$GOTHIC_DIR" -g2 -devmode \
   --save "$SAVE" --scenario "$OUT/scenario.bench" --output "$OUT" --mode lockstep \
   >"$OUT/stdout.log" 2>"$OUT/stderr.log"
 [[ -s "$OUT/roads-events.jsonl" ]] || { echo 'No roads commands executed' >&2; exit 1; }

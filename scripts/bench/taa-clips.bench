@@ -1,8 +1,8 @@
-# TAA by the camera (docs/graphics-plan.md, step 1a): the same four clips with OPENGOTHIC_TAA=0 (CMAA2) and =1,
+# TAA by the camera (docs/graphics-plan.md, step 1a): the same four clips with JIVAT_TAA=0 (CMAA2) and =1,
 # judged side by side as clips, not stills (reports/render-features/2026-11-03-taa).
 # 1920x1080, as the player sees it:
-#   OPENGOTHIC_TAA=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/taa-clips.bench
-#   OPENGOTHIC_TAA=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/taa-clips.bench
+#   JIVAT_TAA=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/taa-clips.bench
+#   JIVAT_TAA=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/taa-clips.bench
 # measure: reports/render-features/2026-11-03-taa/metrics.py <CMAA2 out> <TAA out>
 seed 73013
 cheat god

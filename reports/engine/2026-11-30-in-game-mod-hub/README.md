@@ -1,7 +1,7 @@
 # In-Game Mod Hub and panel registration (`ui.register_panel`, SDK v1.3)
 
 Date: 2026-11-30
-Area: `OpenGothic/common/modkit/` ( `rpg`), `OpenGothic/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/{ember_combat,guild_renown}/`
+Area: `Jivat/common/modkit/` ( `rpg`), `Jivat/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/{ember_combat,guild_renown}/`
 
 ## 1. Goal and quantitative reference
 

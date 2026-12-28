@@ -1,11 +1,11 @@
 # The wind on the modern spruce A (reports/content/2026-11-trees/fir/README.md): the set and the places of
-# fir-probe.bench (scripts/content/fir_set.py probe; run with OPENGOTHIC_CONTENT=<that set>), at noon. Clips, not
+# fir-probe.bench (scripts/content/fir_set.py probe; run with JIVAT_CONTENT=<that set>), at noon. Clips, not
 # stills: a motion is judged by the eye on a clip. Each clip starts 3 s before the peak of a gust and runs 20 s,
 # through the gust and the calm after it. The world's wind blows along +Z, away from the cameras and to their left.
 #   wind-far    30 m from spruce A (18 m), the eye 1.7 m over the ground;
 #   wind-near   5 m from its lower boughs;
 #   wind-bough  3 m from a bough in the sun, from the side.
-#   OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-wind
+#   JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-wind
 # @timeout 900
 seed 73013
 cheat god
