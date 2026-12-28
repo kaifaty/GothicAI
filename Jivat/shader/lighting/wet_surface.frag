@@ -9,6 +9,7 @@
 #include "common.glsl"
 #include "lighting/wetness.glsl"
 #include "common/env_field.glsl"
+#include "water/water_surface.glsl"
 #if defined(RAY_QUERY)
 #include "lighting/rt/rt_common.glsl"
 #endif
@@ -32,6 +33,7 @@ layout(push_constant, std140) uniform WetPush {
   float shoreInvExtent;
   vec4  sprayBottom; // xyz: nearest waterfall plunge base (cm), w: spray radius (cm; 0 = inactive)
   vec4  sprayTop;    // xyz: nearest waterfall crest top (cm), w: spray wetness strength [0..1]
+  vec4  trace;       // x: the water solver's time (s)
   } push;
 
 layout(binding = 0, std140) uniform UboScene {
@@ -45,9 +47,12 @@ layout(binding = 5) uniform sampler2D  waterShoreMap; // 128x128 RG32F: R = wate
 // When RAY_QUERY is defined, bindings 6..11 belong to rt_common.glsl (topLevelAS at binding 6).
 layout(binding = 12) uniform sampler2D envFieldMap;   // 128x128 RGBA8: R=fireHeat, G=burn, B=frost, A=updraft
 
+layout(binding = 13, std430) readonly buffer Trace { vec2 trace[]; }; // WaterSolver::trace
+
 const uint WetFlagHasOrm   = 1u << 0;
 const uint WetFlagHasRt    = 1u << 1;
 const uint WetFlagHasShore = 1u << 2;
+const uint WetFlagHasTrace = 1u << 3;
 
 // Validity-weighted 4-tap bilinear lookup in waterShoreMap (RG32F nearest) so empty sentinel texels (-1e5)
 // never corrupt the local water elevation along the outer 4 m border.
@@ -82,6 +87,32 @@ bool sampleWaterShore(vec2 worldXZ, out float outWaterY, out float outDistCm) {
   const float d11 = min(s11.y, 400.0);
   outDistCm = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
   return outDistCm < 360.0;
+  }
+
+const float DryingSec = 70.0;
+const float BankDark  = 0.2; // soaked ground, of which the sheen of the sky on it takes a part back
+
+// How wet the water has left this place: the ground it covers or reaches, drying since. bank: of that above its level.
+float tracedWetness(vec3 at, out float bank) {
+  const float noise = wetValueNoise(at.xz*0.036)*0.6 + wetValueNoise(at.xz*0.011 + vec2(3.7,-8.1))*0.4;
+  const vec2  p     = at.xz/SurfaceCellCm - 0.5;
+  const ivec2 c     = ivec2(floor(p));
+  const vec2  f     = p - vec2(c);
+  float wet = 0.0, over = 0.0;
+  for(int i=0; i<4; ++i) {
+    const ivec2 o     = ivec2(i&1, i>>1);
+    const vec2  t     = trace[traceAt(c+o)];
+    const float above = at.y - t.x;
+    const float share = (o.x==1 ? f.x : 1.0-f.x)*(o.y==1 ? f.y : 1.0-f.y);
+    const float here  = share*exp(-max(push.trace.x-t.y, 0.0)/DryingSec)*
+                        smoothstep(-400.0, -5.0, above)*
+                        (1.0-smoothstep(6.0, 26.0+28.0*noise, above)); // the damp climbs above the water
+    wet  += here;
+    over += here*smoothstep(-15.0, 0.0, above);
+    }
+  const float ragged = smoothstep(0.0, 0.45, wet+(noise-0.5)*0.35);
+  bank = over*ragged;
+  return wet*ragged;
   }
 
 vec3 unprojectPx(ivec2 px, float d) {
@@ -211,9 +242,10 @@ void main() {
 
   const bool hasRain  = push.wetness > 0.001;
   const bool hasShore = (push.flags & WetFlagHasShore) != 0u;
+  const bool hasTrace = (push.flags & WetFlagHasTrace) != 0u;
   const bool hasSpray = push.sprayBottom.w > 1.0 && push.sprayTop.w > 0.001;
   const bool hasEnvOn = scene.envField.w > 0.0;
-  if(!hasRain && !hasShore && !hasSpray && !hasEnvOn)
+  if(!hasRain && !hasShore && !hasTrace && !hasSpray && !hasEnvOn)
     return;
 
   const float depth = texelFetch(zbuffer, px, 0).r;
@@ -245,9 +277,19 @@ void main() {
   if(farFade <= 0.001)
     return;
 
-  // 0. Shoreline capillary & wave-splash wet band on dry shore/rocks/quay walls above local waterY.
-  float shoreWet = 0.0;
-  if(hasShore) {
+  // 0. Around the solver's water the ground remembers how high it was. Over the last 8 m of its window, and beyond,
+  // a band above the map's water is taken for that.
+  float shoreWet = 0.0, traced = 0.0, bank = 0.0;
+  if(hasTrace) {
+    const vec2 p = worldP.xz - scene.waterSurface.xy;
+    traced = smoothstep(0.0, 800.0, min(min(p.x,p.y), scene.waterSurface.z-max(p.x,p.y)));
+    if(traced > 0.0) {
+      const float seen = traced*smoothstep(-0.45, -0.05, geomN.y)*farFade;
+      shoreWet = tracedWetness(worldP, bank)*seen;
+      bank    *= seen;
+      }
+    }
+  if(hasShore && traced < 1.0) {
     float waterY = 0.0, distCm = 0.0;
     if(sampleWaterShore(worldP.xz, waterY, distCm)) {
       const float aboveY = worldP.y - waterY;
@@ -260,7 +302,7 @@ void main() {
         const float vertW = smoothstep(-400.0, -5.0, aboveY) * (1.0 - smoothstep(10.0, bandH, aboveY));
         const float horzW = 1.0 - smoothstep(125.0, 340.0, distCm);
         const float faceW = smoothstep(-0.45, -0.05, geomN.y);
-        shoreWet = vertW * horzW * faceW * farFade;
+        shoreWet += vertW * horzW * faceW * farFade * (1.0-traced);
         }
       }
     }
@@ -338,7 +380,8 @@ void main() {
   if(combWet > 0.001 || puddle > 0.001) {
     // 1. Porous albedo darkening (deeper in soaked puddles & wave-washed shoreline; deepens wet stone chroma).
     const float darkStrength = clamp(max(max(localWet * 0.85, shoreWet * 0.96), puddle * 1.15), 0.0, 1.0);
-    outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength);
+    outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength)*
+                     (1.0 - BankDark*bank*(1.0-baseMet)*smoothstep(0.22, 0.9, baseR));
 
     // 2. Roughness drop:
     //    - Rain damp stays in 0.46..0.54; wave-washed shoreline glosses down to 0.22..0.34 right above waterline;

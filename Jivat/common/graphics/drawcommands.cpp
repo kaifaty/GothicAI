@@ -288,6 +288,7 @@ void DrawCommands::bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cm
   bindRiverMaps(cmd, scene);
   cmd.setBinding(L_WaterSurface,     *scene.waterSurfaceTex, Sampler::nearest());
   cmd.setBinding(L_WaterSurfaceFlow, *scene.waterFlowTex,    Sampler::bilinear(ClampMode::Repeat));
+  cmd.setBinding(L_WaterSurfaceFoam, *scene.waterFoamTex,    Sampler::bilinear(ClampMode::Repeat));
   }
 
 void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const BindTarget& cx,

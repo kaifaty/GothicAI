@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <utility>
 #include <vector>
 
 class Shaders;
@@ -27,6 +28,7 @@ class WaterMap;
 //   - another thread reads the WaterMap. A whole window goes to the GPU over several frames and shows once it is there
 //   - the surface is a grid of 4 m tiles in three densities. It takes the place of the world's own water sheets inside
 //     (shownX(),shownZ(),ShownCm), except for those with a water material of their own
+//   - foam is born where the stream loses energy and the water carries it; the ground remembers where water was
 //   - bodies push the water and learn its level and velocity through LiveWater
 // It holds no memory and records no pass until something needs it and the map has water in the window.
 class WaterSolver final {
@@ -41,6 +43,7 @@ class WaterSolver final {
     static constexpr int32_t EdgeCells = SnapCells;                              // of the window without a surface
     static constexpr int32_t TileCount = (GridSize - 2*EdgeCells)/TileCells;     // a side
     static constexpr uint32_t Densities = 3;                                     // of a tile's grid
+    static constexpr uint32_t MaxSprays = 64;                                    // a frame
     static constexpr float   ShownCm   = float(TileCount*TileCells)*CellCm;
 
     struct Tuning {
@@ -49,6 +52,12 @@ class WaterSolver final {
       float hold    = 1.f;    // 1/s, pull of standing water to the map's level
       float level   = 0.3f;   // 1/s, the same for a river that stands above it
       float feed    = 0.02f;  // 1/s, for one far below it (water_solver.comp)
+      };
+
+    // A place where water breaks up into drops.
+    struct Spray {
+      Tempest::Vec4 pos;      // cm; w: the head the water loses there, m/s
+      Tempest::Vec4 velocity; // of the water, m/s
       };
 
     // The solver's state against the map, read back from the GPU for the bench and the tests.
@@ -98,6 +107,12 @@ class WaterSolver final {
     // under the banks; the waves' amplitude (cm); the depth (m).
     const Tempest::StorageImage& surface()  const { return surfaceImg; }
     const Tempest::StorageImage& flow()     const { return flowImg; }                  // slope and velocity along x, z
+    const Tempest::StorageImage& foam()     const { return foamImg[foamCur]; }         // 0..1
+    // Per cell the height water reached (cm) and when it was last there, in seconds of now().
+    const Tempest::StorageBuffer& trace()   const { return traceBuf; }
+    float now() const { return float(stepId)*StepSec; }
+    // Where drops fly since the last call, a few frames late.
+    std::vector<Spray> takeSpray() { return std::exchange(sprayed, {}); }
 
     // Share of the solver in the visible level this far from the camera along x or z, whichever is more. The rest is
     // the map, so that neither the rim nor a strip that has just come in shows (water_solver_view.glsl has the same).
@@ -142,6 +157,9 @@ class WaterSolver final {
     void pushWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
     void readLive (uint8_t fId);
     void askLive  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId);
+    void readSpray(uint8_t fId);
+    void moveFoam (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Shaders& shaders, uint8_t fId,
+                   const Tempest::StorageBuffer& scene, float passed);
     bool inWindow (LiveWater::Block b) const;
     void allocate();
     void release();
@@ -170,6 +188,9 @@ class WaterSolver final {
 
     Tempest::StorageImage           depthImg[2], velocityImg[2], bedImg, restImg, lookImg;
     Tempest::StorageImage           surfaceImg, flowImg;
+    Tempest::StorageImage           foamImg[2];
+    uint32_t                        foamCur = 0;
+    Tempest::StorageBuffer          traceBuf, sprays;
     Tempest::StorageBuffer          tiles, draws; // visible tiles by density, and an indirect draw for each
     // By 8x8 cells: the last step with water, the surface's bounds, and the list of those in work with its dispatch.
     Tempest::StorageBuffer          wet, bounds, groups;
@@ -182,7 +203,10 @@ class WaterSolver final {
       Tempest::StorageBuffer        bodies, reach; // displaced water and the blocks it reaches
       Tempest::StorageBuffer        asked, cells;
       std::vector<LiveWater::Block> blocks;        // on their way back in cells
+      Tempest::StorageBuffer        spray;
+      bool                          hasSpray = false;
       };
     LiveFrame                       liveFrames[ResourceTypes::MaxFramesInFlight];
     std::vector<LiveWater::Cells>   answer;
+    std::vector<Spray>              sprayed;
   };
