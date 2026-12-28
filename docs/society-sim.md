@@ -1647,3 +1647,23 @@ In seed 1 the original shop slept for 29,044 of 104,832 samples and moved for 13
 **Distribution.** Take the opening bottom decile by accessible funds, including ties. Net income counts earned receipts less food, inputs, hired labor and taxes, excluding theft and household transfers. In week 25 the mean of village group means was +0.16 / +1.85 / +2.03 coins respectively. Only 7/127, 9/48 and 7/38 members could afford a six-coin meal at week end. That price is a purchasing power reference, not a local quote. The populations change as balances diverge.
 
 **For #2647.** Cash loss precedes the collapse but restoring the total does not give everyone a buyer or an income. Reject both as complete repairs. Fund a recurring useful service from realized receipts with a hard reserve and a deadline. Verify the beneficiary and delivery before paying. Guard against repeated claims and ration cycling. Track displacement of private work, bottom-decile access, treasury arrears and hunger against these controls. Stop if the expenditure exhausts available funds or increases exclusion.
+
+### Home cooking (#3033)
+
+**Question.** Can a grower eat an unsold lot? A household can direct new work to the pantry. Neither an unpooled grower nor a family member can process existing cargo at home in this village. The template supplies no kitchen. Treat one usable hearth per home as a counterfactual, with no free inputs or extra shelf life.
+
+**Method.** Stand-only copies of b780d0bec, teacher, contract credit, 30 residents, 365 days, seeds 1/41/73/101/102/103, both layouts. Unmodified decisions reproduced archived control CSVs. Every five minutes, at low food without a personal or household ration, send an available grower with uncommitted food cargo home within the travel limit. This forces uptake when eligible. Exclude sleep, social engagements, merchants, duty groups, tasks, private contracts and consignors. Walk to HOME and spend an hour there in a neutral activity with no stove need bonus. On completion recheck activity, location, ration, commitments and any intervening raw removal. Debit one cargo and goods unit for two personal portions once. Include conversions in stock reconciliation. A vanished activity ends the attempt without output.
+
+| Six annual worlds | Free control | Free hearth | Assigned control | Assigned hearth |
+|---|---:|---:|---:|---:|
+| Completed batches (pooled cooks) | 0 | 31,844 (14,447) | 0 | 3,580 (511) |
+| Critical person-hours | 811,012 | 132,761 | 39,050 | 13,210 |
+| Raw cargo lost / consignment lost | 36,212 / 0 | 25,404 / 0 | 26,359 / 0 | 26,426 / 0 |
+| Personal / shelf / reserve losses | 2,111 / 675 / 156 | 2,269 / 658 / 199 | 10,511 / 4,180 / 624 | 11,030 / 4,193 / 624 |
+| Cargo delivered / goods revenue including tools, excluding wages | 3,674 / 23,574 | 3,590 / 23,324 | 28,806 / 187,201 | 28,860 / 188,296 |
+| Peer receipts / mean paid shop price | 141,149 / 6.121 | 157,215 / 6.151 | 391,769 / 6.206 | 381,525 / 6.212 |
+| Closing poor residents | 155 | 156 | 14 | 18 |
+
+Completed batches alone cost 31,844 / 3,580 labor hours plus 2,526 / 304 travel hours (free / assigned). Of 38,691 / 4,519 starts, 3,002 / 167 were interrupted, 1,881 / 196 saw spoilage, 1,373 / 454 lost eligibility or stock and 591 / 122 acquired a ration. Legacy losses have no individual dates. In a separate free seed 1 pair with a 24-hour lifetime, 3,694 batches preserved the oldest input timestamp on both portions. Raw cargo / consignment losses fell from 2,264 / 323 to 547 / 236, personal / home losses rose from 2,287 / 2,048 to 2,917 / 2,547 and shelf / reserve losses fell from 34 / 329 to 27 / 282. Critical hours fell from 67,806 to 5,994.
+
+**Decision.** Among residents losing cargo in control, critical hours fell from 786,838 to 120,839 in free and 39,038 to 13,198 in assigned. Nobody worsened in free. In assigned 63 of 167 such owners worsened, as did six of twelve residents with zero control harvest (10.8 → 11.1 hours combined). That group is a proxy for non-growers. Processing helps even without lower raw losses in assigned, but fails the distribution check and leaves severe poverty. Keep it out of acceptance. Test voluntary access to actual equipment and displaced sales before proposing a gameplay action.
