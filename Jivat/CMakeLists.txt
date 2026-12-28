@@ -887,6 +887,15 @@ endif()
   add_custom_target(check-aimwalk
     COMMAND $<TARGET_FILE:gothic-aimwalk-contract>
     DEPENDS gothic-aimwalk-contract USES_TERMINAL)
+  add_executable(gothic-melee-network-contract EXCLUDE_FROM_ALL tests/melee_network_contract.cpp)
+  target_link_libraries(gothic-melee-network-contract PRIVATE Jivat AiBridge gothic-base-import)
+  if(JIVAT_ENABLE_NETWORK)
+    target_link_libraries(gothic-melee-network-contract PRIVATE jivat-network)
+    target_compile_definitions(gothic-melee-network-contract PRIVATE MELEE_NETWORK_UDP)
+  endif()
+  add_custom_target(check-melee-network
+    COMMAND $<TARGET_FILE:gothic-melee-network-contract>
+    DEPENDS gothic-melee-network-contract USES_TERMINAL)
   add_executable(gothic-physics-contract EXCLUDE_FROM_ALL
     tests/physics_contract.cpp
     tests/physics_contract_common.cpp
