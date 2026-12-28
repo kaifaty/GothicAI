@@ -71,7 +71,7 @@ void publish(const fs::path& file,Write write,Verify verify) {
   require(!fs::exists(file),"destination already exists");
   auto staging=file;
   staging+=".tmp";
-  require(fs::create_directory(staging),"staging directory exists");
+  require(fs::create_directories(staging),"staging directory exists");
   const auto next=staging/"archive";
   try {
     write(next);
