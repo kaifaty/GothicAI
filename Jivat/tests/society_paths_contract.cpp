@@ -1374,6 +1374,71 @@ void testSharedCachesConcurrencyAndSharding() {
 
 // --- Suite 6: Paired Release A/B/B/A Microbenchmarks ----------------------------------------------------------
 
+// Exact pre-#2954 reusable stamped Dijkstra scratch (mirrors HEAD Paths::search / SharedCaches::search).
+struct BaselineDijkstraScratch final {
+  std::vector<uint32_t>                     previous, stamp;
+  std::vector<int64_t>                      dist;
+  std::vector<std::pair<int64_t, uint32_t>> heap;
+  uint32_t                                  round = 0;
+
+  void prepare(size_t n) {
+    if(stamp.size() != n) {
+      previous.assign(n, Society::NoPoint);
+      dist.assign(n, 0);
+      stamp.assign(n, 0u);
+      round = 0;
+      }
+    }
+  };
+
+int64_t runBaselineStampedDijkstra(const Society::World& w, BaselineDijkstraScratch& sc,
+                                   uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) {
+  const size_t n = w.points.size();
+  if(from >= n || to >= n)
+    return -1;
+  sc.prepare(n);
+  if(++sc.round == 0u) {
+    std::fill(sc.stamp.begin(), sc.stamp.end(), 0u);
+    sc.round = 1u;
+    }
+  const auto later = [](const std::pair<int64_t, uint32_t>& x, const std::pair<int64_t, uint32_t>& y) {
+    return x > y;
+    };
+  sc.heap.clear();
+  sc.dist[from]     = 0;
+  sc.stamp[from]    = sc.round;
+  sc.previous[from] = Society::NoPoint;
+  sc.heap.emplace_back(0, from);
+  while(!sc.heap.empty()) {
+    std::pop_heap(sc.heap.begin(), sc.heap.end(), later);
+    const auto [d, u] = sc.heap.back();
+    sc.heap.pop_back();
+    if(d != sc.dist[u])
+      continue;
+    if(u == to) {
+      if(points != nullptr) {
+        points->clear();
+        for(uint32_t q = to; q != Society::NoPoint; q = sc.previous[q])
+          points->push_back(q);
+        std::reverse(points->begin(), points->end());
+        }
+      return d;
+      }
+    for(uint32_t k = w.edgeBegin[u]; k < w.edgeBegin[u + 1u]; ++k) {
+      const uint32_t v  = w.edgeTo[k];
+      const int64_t  nd = d + int64_t(w.edgeCm[k]);
+      if(sc.stamp[v] != sc.round || nd < sc.dist[v]) {
+        sc.stamp[v]    = sc.round;
+        sc.dist[v]     = nd;
+        sc.previous[v] = u;
+        sc.heap.emplace_back(nd, v);
+        std::push_heap(sc.heap.begin(), sc.heap.end(), later);
+        }
+      }
+    }
+  return -1;
+  }
+
 // Baseline pre-#2954 SharedCaches: exact mirror of HEAD's single shared_mutex + node-allocated std::unordered_map
 // + unique_ptr<CachedRoute> + thread_local L1 slots (LenSlot 8192 / RouteSlot 2048) + uninformed Dijkstra.
 class BaselineSharedCaches final {
@@ -1389,63 +1454,8 @@ class BaselineSharedCaches final {
       };
 
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const {
-      struct Scratch final {
-        std::vector<uint32_t>                   previous, stamp;
-        std::vector<int64_t>                    dist;
-        std::vector<std::pair<int64_t, uint32_t>> heap;
-        uint32_t                                round = 0;
-        };
-      thread_local Scratch sc;
-      const auto& w  = *world;
-      const size_t n = w.points.size();
-      if(from >= n || to >= n)
-        return -1;
-      if(sc.stamp.size() != n) {
-        sc.previous.assign(n, Society::NoPoint);
-        sc.dist.assign(n, 0);
-        sc.stamp.assign(n, 0u);
-        sc.round = 0;
-        }
-      if(++sc.round == 0u) {
-        std::fill(sc.stamp.begin(), sc.stamp.end(), 0u);
-        sc.round = 1u;
-        }
-      const auto later = [](const std::pair<int64_t, uint32_t>& x, const std::pair<int64_t, uint32_t>& y) {
-        return x > y;
-        };
-      sc.heap.clear();
-      sc.dist[from]     = 0;
-      sc.stamp[from]    = sc.round;
-      sc.previous[from] = Society::NoPoint;
-      sc.heap.emplace_back(0, from);
-      while(!sc.heap.empty()) {
-        std::pop_heap(sc.heap.begin(), sc.heap.end(), later);
-        const auto [d, u] = sc.heap.back();
-        sc.heap.pop_back();
-        if(d != sc.dist[u])
-          continue;
-        if(u == to) {
-          if(points != nullptr) {
-            points->clear();
-            for(uint32_t q = to; q != Society::NoPoint; q = sc.previous[q])
-              points->push_back(q);
-            std::reverse(points->begin(), points->end());
-            }
-          return d;
-          }
-        for(uint32_t k = w.edgeBegin[u]; k < w.edgeBegin[u + 1u]; ++k) {
-          const uint32_t v  = w.edgeTo[k];
-          const int64_t  nd = d + int64_t(w.edgeCm[k]);
-          if(sc.stamp[v] != sc.round || nd < sc.dist[v]) {
-            sc.stamp[v]    = sc.round;
-            sc.dist[v]     = nd;
-            sc.previous[v] = u;
-            sc.heap.emplace_back(nd, v);
-            std::push_heap(sc.heap.begin(), sc.heap.end(), later);
-            }
-          }
-        }
-      return -1;
+      thread_local BaselineDijkstraScratch sc;
+      return runBaselineStampedDijkstra(*world, sc, from, to, points);
       }
 
     int64_t length(uint32_t from, uint32_t to) {
@@ -1578,6 +1588,10 @@ void benchmarkSearchAStar4VsBaseline() {
     }
 
   Society::Paths paths(w);
+  BaselineDijkstraScratch baseSc;
+  baseSc.prepare(w.points.size());
+  baseSc.heap.reserve(w.points.size());
+
   const auto runAStar = [&](int64_t& sum) {
     sum = 0;
     uint64_t pop = 0, rel = 0;
@@ -1592,7 +1606,7 @@ void benchmarkSearchAStar4VsBaseline() {
     sum = 0;
     const auto t0 = Clock::now();
     for(const auto& [u, v] : queries)
-      sum += baselineDijkstraGraph(w, u, v);
+      sum += runBaselineStampedDijkstra(w, baseSc, u, v, nullptr);
     const auto t1 = Clock::now();
     return ms(t0, t1);
     };
