@@ -1010,11 +1010,12 @@ std::string buildRichWorldJson(size_t extraTownsfolk = 0) {
     {"name": "TAVERN",   "owner_npc": null, "owner_guild": null}
   ],
   "edges": [
-    [0, 1, 600],  [1, 0, 600],
-    [0, 2, 600],  [2, 0, 600],
-    [2, 3, 300],  [3, 2, 300],
-    [0, 4, 800],  [4, 0, 800],
-    [0, 5, 700],  [5, 0, 700]
+    [0, 1, 600],  [0, 2, 600],  [0, 4, 800],  [0, 5, 700],
+    [1, 0, 600],
+    [2, 0, 600],  [2, 3, 300],
+    [3, 2, 300],
+    [4, 0, 800],
+    [5, 0, 700]
   ],
   "objects": [
     {"id": 0, "vob": "BED_1",   "scheme": "BEDHIGH", "focus": "", "pos": [-900.0,0.0,0.0], "waypoint": 3, "owner_npc": null, "owner_guild": null, "room": "BARRACKS", "container": false},
