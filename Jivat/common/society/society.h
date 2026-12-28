@@ -1323,6 +1323,10 @@ struct MealTrip {
   };
 
 struct Sim {
+  // Optional day-runner experiments, disabled by empty vectors.
+  std::vector<uint8_t> civicSellers;
+  std::vector<Time> nextRelief;
+  int64_t reliefCredit=0; // Unspent levy allowance, already included in treasuryGold.
   std::vector<MealTrip> mealTrips;
   std::vector<PriceHistory> directPrices, shelfPrices;
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
