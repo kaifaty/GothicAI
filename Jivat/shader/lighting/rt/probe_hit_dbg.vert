@@ -4,6 +4,7 @@
 #extension GL_GOOGLE_include_directive          : enable
 #extension GL_EXT_samplerless_texture_functions : enable
 
+#define PROBE_TURN
 #include "lighting/rt/probe_common.glsl"
 #include "common.glsl"
 #include "scene.glsl"
@@ -56,7 +57,7 @@ void main() {
     return;
     }
 
-  const vec3 rayDirection = sampleSphere(sampleId, samplesTotal, 0);
+  const vec3 rayDirection = probeRay(p.pos, sampleId);
 
   const ivec2 uv   = gbufferCoord(probeId, sampleId);
   const float rt   = texelFetch(gbufferRayT, uv, 0).r;

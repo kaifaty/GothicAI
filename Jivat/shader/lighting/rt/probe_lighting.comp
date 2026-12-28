@@ -7,6 +7,7 @@
 #define RAY_QUERY_AT
 
 #include "lighting/rt/rt_common.glsl"
+#define PROBE_TURN
 #include "lighting/rt/probe_common.glsl"
 #include "lighting/lightstree/lights_common.glsl"
 #include "lighting/tonemapping.glsl"
@@ -342,7 +343,7 @@ float readHit(ivec2 uv, vec3 origin, vec3 dir, out vec3 pos, out vec3 norm) {
 ProbeRequest hitRequest(uint ray) {
   const uint id = ray/samplesTotal, sampleId = ray%samplesTotal;
   vec3 pos, norm;
-  readHit(gbufferCoord(id, sampleId), probe[id].pos, sampleSphere(sampleId, samplesTotal, 0), pos, norm);
+  readHit(gbufferCoord(id, sampleId), probe[id].pos, probeRay(probe[id].pos, sampleId), pos, norm);
   const int stride = 1 << probeGridLod(pos, scene.camPos, scene.probeLodScale);
   return ProbeRequest(hitCorner(pos, norm, probeGridStep*stride)*stride, packSnorm4x8(vec4(norm, 0)));
   }
@@ -552,7 +553,7 @@ void main() {
       if(probeId>=probe.length())
         continue;
       const uint sampleId = gl_LocalInvocationIndex;
-      const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+      const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
       const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), false);
       imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
       }
@@ -572,7 +573,7 @@ void main() {
     if(probeId>=probe.length())
       continue; // as in probe_trace.comp; the same for the whole workgroup
     const uint sampleId = gl_LocalInvocationIndex;
-    const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+    const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
     const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), false);
     imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
     }
@@ -595,7 +596,7 @@ void main() {
         continue;
       const uint turn     = probe[probeId].turn;
       const uint sampleId = (tid%perProbe)*relitPeriod + turn%relitPeriod;
-      const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+      const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
       const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), true);
       imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
       }
@@ -618,7 +619,7 @@ void main() {
   // for good, squares in a hut at night after noon (step-2b.md, «2б-1: пересмотр»).
   const uint turn     = probe[probeId].turn;
   const uint sampleId = (gl_GlobalInvocationID.x%perProbe)*relitPeriod + turn%relitPeriod;
-  const vec3 dir      = sampleSphere(sampleId, samplesTotal, 0);
+  const vec3 dir      = probeRay(probe[probeId].pos, sampleId);
   const vec4 clr      = shadeSample(probe[probeId].pos, dir, probeId, sampleId, sourceStamp(probeId), true);
   imageStore(probesRadiance, gbufferCoord(probeId, sampleId), uvec4(clr.a>0 ? packRGB9E5(clr.rgb*probeStoreScale) : NoSample));
   }
@@ -647,7 +648,7 @@ void loadSamples(const uint probeId, const bool fresh) {
     sum[k] = vec4(0);
   for(uint i=0; i<samplesCount; ++i) {
     const uint  sampleId = gl_LocalInvocationIndex*samplesCount+i;
-    const vec3  dir      = sampleSphere(sampleId, samplesTotal, 0);
+    const vec3  dir      = probeRay(probe[probeId].pos, sampleId);
     const ivec2 uv       = gbufferCoord(probeId, sampleId);
 
     // a new probe's samples were lit this frame in probe_relight_new.comp, the others in turns

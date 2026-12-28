@@ -171,6 +171,23 @@ uint probePositionKey(vec3 pos) {
   return probeGridPosHash(ivec3(round(pos / probeGridStep)));
   }
 
+#ifdef PROBE_TURN
+#include "random.glsl"
+
+// Adjacent probes would otherwise miss or oversample the same lamp.
+// Keep the orientation stable across relights, evictions and slot reuse.
+vec3 probeRay(vec3 pos, uint i) {
+  const vec3 d = sampleSphere(i, 256u, 0);
+  const uint turn = probePositionKey(pos)%6u;
+  if(turn==0u)
+    return d;
+  Random r = srand(turn*9719u);
+  const vec3 axis = randVec3(r);
+  const float a = 6.2831853*randf(r);
+  return d*cos(a) + cross(axis,d)*sin(a) + axis*dot(axis,d)*(1.-cos(a));
+  }
+#endif
+
 // fetch the 7 packed RGBA16F L2 SH texels of a probe once so callers can evaluate multiple directions
 void probeFetchSh(in sampler2D irradiance, uint id, out vec4 t[7]) {
   for(int i=0; i<7; ++i)
