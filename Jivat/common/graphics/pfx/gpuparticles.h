@@ -41,6 +41,7 @@ enum class Kind : uint32_t {
   DebrisWood  = 4u,
   DebrisStone = 5u,
   DebrisIce   = 6u,
+  Water       = 7u, // drops of whitewater (WaterSolver::takeSpray)
   };
 
 enum Flags : uint32_t {
@@ -244,6 +245,19 @@ inline SpawnParams preset(Kind kind, const Tempest::Vec3& pos, uint32_t count) {
       p.flags    = FlagBounce | FlagLit | FlagSpin;
       p.color    = {0.68f, 0.88f, 1.0f, 0.82f};
       break;
+    case Kind::Water:
+      p.radius   = 12.f;
+      p.dir      = {0.f, 1.f, 0.f};
+      p.spread   = 0.45f;
+      p.speedMin = 90.f;
+      p.speedMax = 230.f;
+      p.lifeMin  = 0.30f;
+      p.lifeMax  = 0.60f;
+      p.sizeMin  = 0.7f;
+      p.sizeMax  = 1.9f;
+      p.flags    = FlagLit | FlagStretch;
+      p.color    = {0.86f, 0.91f, 0.94f, 0.55f};
+      break;
     }
   return p;
   }
@@ -348,6 +362,7 @@ inline bool parseKind(std::string_view s, Kind& out) {
   if(s == "wood"   || s == "splinters")    { out = Kind::DebrisWood;  return true; }
   if(s == "stone"  || s == "debris")       { out = Kind::DebrisStone; return true; }
   if(s == "ice")                           { out = Kind::DebrisIce;   return true; }
+  if(s == "water"  || s == "spray")        { out = Kind::Water;       return true; }
   return false;
   }
 

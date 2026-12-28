@@ -69,14 +69,14 @@ for relative in sorted(files):
 print(digest.hexdigest()[:20])
 HASH
   }
-  engine="$(hash_tree Jivat)"
-  snapshot="$(hash_tree Jivat scripts)"
+  engine="$(hash_tree Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts/convert)"
+  snapshot="$(hash_tree Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts)"
   ssh "$queue_host" "mkdir -p '$task/source' '$archive/logs'"
   if ! ssh "$queue_host" "test -d '$task/source/$snapshot'"; then
     incoming="$task/source/$snapshot.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$ROOT" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat scripts "$queue_host:$incoming/")
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat converters/zengin sdk/content/native assets/engine-core/fonts scripts "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
   fi
   case "$stage" in
@@ -157,7 +157,7 @@ if [[ "$stage" == smoke ]]; then
   # Later snapshots with the same engine reuse the published binaries.
   if [[ ! -f "$build_dir/built" ]]; then
     source "$source/scripts/ryzen-build.sh"
-    ryzen_cmake -S "$source/Jivat" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+    ryzen_cmake -S "$source/Jivat" -B "$build_dir" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
       -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
     ryzen_cmake --build "$build_dir" --target gothic-body-runner Gothic2Notr content-convert gothic-followtrail-contract --parallel 4

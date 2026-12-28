@@ -160,8 +160,24 @@ void packChosenActivities(State& s, size_t choosing,
     }
   }
 
+struct RawQueue {
+  std::vector<Seq>     body;
+  std::vector<Seq>     need;
+  std::vector<Seq>     act;
+  std::vector<Seq>     recheck;
+  std::vector<Pending> items;
+  };
+
+void writeHandleSeq(Writer& io, const EventQueue& queue, const std::vector<uint32_t>& handles, size_t count) {
+  require(handles.size()==count,"state size does not match the world");
+  for(uint32_t h:handles) {
+    require(h==0 || queue.isLive(h-1u),"invalid queue handle");
+    io.scalar(h!=0 ? Seq(queue.node(h-1u).p.seq+1u) : Seq(0));
+    }
+  }
+
 template<class Codec, class S>
-void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
+void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs, RawQueue* rawQ) {
   const size_t n = needCount(w);
   const size_t needing = n!=0 ? npcs : 0;
   const size_t needs = npcs*n;
@@ -180,7 +196,11 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
   io.array(s.dest,npcs);
   io.array(s.depart,npcs);
   io.array(s.arrive,npcs);
-  io.array(s.bodySeq,npcs);
+  if constexpr(std::is_same_v<Codec,Writer>) {
+    (void)rawQ;
+    writeHandleSeq(io,s.queue,s.bodyHandle,npcs);
+    } else
+    io.array(rawQ->body,npcs);
   io.array(s.entry,npcs);
   io.array(s.stateEntry,npcs);
   io.array(s.stateEnd,npcs);
@@ -191,7 +211,10 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
   io.array(s.needZones,zoneBytes);
   io.array(s.needState,needing);
   io.array(s.needSince,needing);
-  io.array(s.needSeq,needing);
+  if constexpr(std::is_same_v<Codec,Writer>)
+    writeHandleSeq(io,s.queue,s.needHandle,needing);
+  else
+    io.array(rawQ->need,needing);
   io.array(s.needAt,needing);
   io.array(s.mode,choosing);
   io.array(s.want,choosing);
@@ -245,21 +268,29 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
     io.array(actFinish,choosing);
     packChosenActivities(s,choosing,actType,actKind,actPoint,actObject,actBegin,actMin,actEnd,actFinish);
     }
-  io.array(s.actSeq,choosing);
-  io.array(s.recheckSeq,choosing);
+  if constexpr(std::is_same_v<Codec,Writer>) {
+    writeHandleSeq(io,s.queue,s.actHandle,choosing);
+    writeHandleSeq(io,s.queue,s.recheckHandle,choosing);
+    } else {
+    io.array(rawQ->act,choosing);
+    io.array(rawQ->recheck,choosing);
+    }
   io.array(s.objectUse,decisions ? w.objects.size() : 0);
   io.array(s.pointUse,decisions ? w.points.size() : 0);
   io.array(s.routineTarget,choosing);
   io.array(s.routineKind,choosing);
   io.array(s.routineWait,choosing);
   io.array(s.forecastFor,choosing);
-  if constexpr(std::is_same_v<Codec,Writer>)
-    io.queue(s.queue,s.seq-s.processed);
-  else
-    io.queueV2(s.queue,s.seq-s.processed);
+  if constexpr(std::is_same_v<Codec,Writer>) {
+    std::vector<Pending> sorted;
+    s.queue.collectSorted(sorted);
+    io.queue(sorted,s.seq-s.processed);
+    } else {
+    io.queueV2(rawQ->items,s.seq-s.processed);
+    }
   }
 
-void readV1(Reader& io, State& s, const World& w, bool decisions) {
+void readV1(Reader& io, State& s, RawQueue& rawQ, const World& w, bool decisions) {
   const size_t npcs = w.npcs.size();
   const size_t n = needCount(w);
   const size_t needing = n!=0 ? npcs : 0;
@@ -303,7 +334,7 @@ void readV1(Reader& io, State& s, const World& w, bool decisions) {
   io.array(s.dest,npcs);
   readTimeArr(s.depart,npcs,false,false);
   readTimeArr(s.arrive,npcs,false,false);
-  readSeqArr(s.bodySeq,npcs);
+  readSeqArr(rawQ.body,npcs);
   io.array(s.entry,npcs);
   io.array(s.stateEntry,npcs);
   readTimeArr(s.stateEnd,npcs,false,false);
@@ -335,7 +366,7 @@ void readV1(Reader& io, State& s, const World& w, bool decisions) {
       }
     }
   readTimeArr(s.needSince,needing,false,false);
-  readSeqArr(s.needSeq,needing);
+  readSeqArr(rawQ.need,needing);
   readTimeArr(s.needAt,needing,false,false);
   io.array(s.mode,choosing);
   io.array(s.want,choosing);
@@ -355,15 +386,15 @@ void readV1(Reader& io, State& s, const World& w, bool decisions) {
     io.array(actFinish,choosing);
     packChosenActivities(s,choosing,actType,actKind,actPoint,actObject,actBegin,actMin,actEnd,actFinish);
   }
-  readSeqArr(s.actSeq,choosing);
-  readSeqArr(s.recheckSeq,choosing);
+  readSeqArr(rawQ.act,choosing);
+  readSeqArr(rawQ.recheck,choosing);
   io.array(s.objectUse,decisions ? w.objects.size() : 0);
   io.array(s.pointUse,decisions ? w.points.size() : 0);
   io.array(s.routineTarget,choosing);
   io.array(s.routineKind,choosing);
   io.array(s.routineWait,choosing);
   readTimeArr(s.forecastFor,choosing,true,false);
-  io.queueV1(s.queue,s.seq-s.processed);
+  io.queueV1(rawQ.items,s.seq-s.processed);
   }
 
 bool slotHasNeeds(const State& s, const World& w, uint32_t i) {
@@ -378,28 +409,28 @@ bool slotDecides(const State& s, const World& w, uint32_t i) {
   return (s.guests[i-w.npcs.size()].flags & (Guest::Active | Guest::Decider))==(Guest::Active | Guest::Decider);
   }
 
-void validateQueue(const State& s, const World& w, bool decisions) {
+void validateRawQueue(const RawQueue& rawQ, const State& s, const World& w, bool decisions) {
   enum : uint8_t { Body = 1, Need = 2, Activity = 4, Recheck = 8 };
   const size_t total = s.place.size();
   std::vector<uint8_t> active(total);
   std::vector<Seq> serial;
-  serial.reserve(s.queue.size());
-  for(const auto& p:s.queue) {
+  serial.reserve(rawQ.items.size());
+  for(const auto& p:rawQ.items) {
     const uint32_t i = p.npc();
     const auto kind = p.kind();
     require(i<total && validTime(p.time) && p.time>=s.now && p.seq<s.queueSeq,"invalid scheduled event");
     serial.push_back(p.seq);
     const auto key = p.seq+1;
     if(kind==Pending::Arrival || kind==Pending::Settle) {
-      if(s.bodySeq[i]==key) {
+      if(rawQ.body[i]==key) {
         const bool moving = (s.flags[i] & Moving)!=0;
         require((kind==Pending::Arrival)==moving && (!moving || s.arrive[i]==p.time),"invalid body event");
         active[i] |= Body;
         }
       }
     else if(kind==Pending::Need) {
-      require(!s.needSeq.empty() && (s.needSeq[i]!=key || slotHasNeeds(s,w,i)),"unexpected need event");
-      if(s.needSeq[i]==key) {
+      require(!rawQ.need.empty() && (rawQ.need[i]!=key || slotHasNeeds(s,w,i)),"unexpected need event");
+      if(rawQ.need[i]==key) {
         require(s.needAt[i]==p.time,"invalid need event time");
         active[i] |= Need;
         }
@@ -407,28 +438,70 @@ void validateQueue(const State& s, const World& w, bool decisions) {
     else if(kind==Pending::Activity || kind==Pending::Recheck) {
       require(decisions && (i<w.npcs.size() ? decides(w,i) : (s.guests[i-w.npcs.size()].flags & Guest::Decider)!=0),
               "unexpected decision event");
-      if(kind==Pending::Activity && s.actSeq[i]==key)
+      if(kind==Pending::Activity && rawQ.act[i]==key)
         active[i] |= Activity;
-      if(kind==Pending::Recheck && s.recheckSeq[i]==key)
+      if(kind==Pending::Recheck && rawQ.recheck[i]==key)
         active[i] |= Recheck;
       }
     else if(kind==Pending::RoutineChange)
       require(i<w.npcs.size() && w.entryCount(i)!=0,"unexpected routine event");
-    else if(kind==Pending::Social) {
+    else if(kind==Pending::Social)
       require(!s.social.empty() && i<s.social.socialSeq.size(),"unexpected social event");
-      }
     }
   std::sort(serial.begin(),serial.end());
   require(std::adjacent_find(serial.begin(),serial.end())==serial.end(),"duplicate event sequence");
-  require(std::is_heap(s.queue.begin(),s.queue.end(),detail::later),"invalid event heap");
+  require(std::is_heap(rawQ.items.begin(),rawQ.items.end(),detail::later),"invalid event heap");
   for(size_t i=0; i<active.size(); ++i) {
-    require(bool(active[i] & Body)==(s.bodySeq[i]!=0),"missing body event");
-    if(!s.needSeq.empty())
-      require(bool(active[i] & Need)==(s.needSeq[i]!=0),"missing need event");
+    require(bool(active[i] & Body)==(rawQ.body[i]!=0),"missing body event");
+    if(!rawQ.need.empty())
+      require(bool(active[i] & Need)==(rawQ.need[i]!=0),"missing need event");
     if(decisions)
-      require(bool(active[i] & Activity)==(s.actSeq[i]!=0) && bool(active[i] & Recheck)==(s.recheckSeq[i]!=0),
+      require(bool(active[i] & Activity)==(rawQ.act[i]!=0) && bool(active[i] & Recheck)==(rawQ.recheck[i]!=0),
               "missing decision event");
     }
+  }
+
+void populateEventQueue(State& s, const RawQueue& rawQ, const World& w, bool decisions) {
+  require(validTime(s.now) && s.now>=w.startTime(),"invalid world time");
+  const size_t total = s.place.size();
+  s.bodyHandle.assign(total,0u);
+  if(!rawQ.need.empty())
+    s.needHandle.assign(total,0u);
+  if(decisions) {
+    s.actHandle.assign(total,0u);
+    s.recheckHandle.assign(total,0u);
+    }
+  s.queue.clear();
+  s.queue.initAt(SimTime(s.now));
+  s.queue.reserve(rawQ.items.size());
+  for(const Pending& p:rawQ.items) {
+    const uint32_t i = p.npc();
+    const Seq key = p.seq+1u;
+    const auto kind = p.kind();
+    bool live = true;
+    uint32_t* dst = nullptr;
+    if(kind==Pending::Arrival || kind==Pending::Settle) {
+      live = rawQ.body[i]==key;
+      dst = &s.bodyHandle[i];
+      } else if(kind==Pending::Need) {
+      live = !rawQ.need.empty() && rawQ.need[i]==key;
+      dst = &s.needHandle[i];
+      } else if(kind==Pending::Activity) {
+      live = decisions && rawQ.act[i]==key;
+      dst = &s.actHandle[i];
+      } else if(kind==Pending::Recheck) {
+      live = decisions && rawQ.recheck[i]==key;
+      dst = &s.recheckHandle[i];
+      }
+    if(!live) {
+      ++s.processed;
+      continue;
+      }
+    const uint32_t idx = s.queue.push(p);
+    if(dst!=nullptr)
+      *dst = idx+1u;
+    }
+  require(s.queue.validateStructure() && s.queue.size()==s.seq-s.processed,"corrupt event queue");
   }
 
 void validateActors(const State& s, const World& w, bool decisions) {
@@ -453,7 +526,7 @@ void validateActors(const State& s, const World& w, bool decisions) {
     require(s.place[i]<w.points.size() && !(s.flags[i] & ~(Moving | AtStart | NeedMoving | NeedInactive | Dead | Absent)),
             "invalid actor placement or flags");
     if(s.flags[i] & Moving) {
-      require(s.dest[i]<w.points.size() && s.bodySeq[i]!=0 && validTime(s.depart[i]) && validTime(s.arrive[i]) &&
+      require(s.dest[i]<w.points.size() && s.bodyHandle[i]!=0 && validTime(s.depart[i]) && validTime(s.arrive[i]) &&
               s.depart[i]<=s.now && s.now<=s.arrive[i],"invalid actor travel");
       }
     else
@@ -488,7 +561,7 @@ void validateActors(const State& s, const World& w, bool decisions) {
     else
       require(s.routineKind[i]==NoKind,"invalid routine reservation kind");
     if(s.mode[i]!=uint8_t(Mode::Chosen)) {
-      require(s.actSlot[i]==NoActSlot && s.actSeq[i]==0 && s.deferred[i]==0,"invalid inactive activity");
+      require(s.actSlot[i]==NoActSlot && s.actHandle[i]==0 && s.deferred[i]==0,"invalid inactive activity");
       continue;
       }
     require(s.actSlot[i]<s.chosenActs.size(),"invalid chosen activity slot");
@@ -688,15 +761,19 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
     ss.guestOriginTask.clear();
     uint32_t mfSz = 0; io.scalar(mfSz);
     require(size_t(mfSz)<=io.bytes.size()/8,"invalid social merchantFood size");
+    ss.merchantFood.reserve(mfSz);
     for(uint32_t i=0; i<mfSz; ++i) { uint32_t k = 0; int32_t v = 0; io.scalar(k); io.scalar(v); ss.merchantFood.emplace(k,v); }
     uint32_t cdSz = 0; io.scalar(cdSz);
     require(size_t(cdSz)<=io.bytes.size()/12,"invalid social pairCooldowns size");
+    ss.pairCooldowns.reserve(cdSz);
     for(uint32_t i=0; i<cdSz; ++i) { uint64_t k = 0; SimTime v = 0; io.scalar(k); io.scalar(v); ss.pairCooldowns.emplace(k,v); }
     uint32_t scSz = 0; io.scalar(scSz);
     require(size_t(scSz)<=io.bytes.size()/8,"invalid social stealCooldown size");
+    ss.stealCooldown.reserve(scSz);
     for(uint32_t i=0; i<scSz; ++i) { uint32_t k = 0; SimTime v = 0; io.scalar(k); io.scalar(v); ss.stealCooldown.emplace(k,v); }
     uint32_t prSz = 0; io.scalar(prSz);
     require(size_t(prSz)<=io.bytes.size()/29,"invalid social proposals size");
+    ss.proposals.reserve(prSz);
     for(uint32_t i=0; i<prSz; ++i) {
       uint32_t k = 0; SocialProposal p; uint8_t act = 0;
       io.scalar(k); io.scalar(p.pairId); io.scalar(p.fromNpc);
@@ -707,9 +784,11 @@ void transferSocial(Codec& io, SS& ss, size_t total, size_t pointCount) {
       }
     uint32_t ptSz = 0; io.scalar(ptSz);
     require(size_t(ptSz)<=io.bytes.size()/12,"invalid social pendingTarget size");
+    ss.pendingTarget.reserve(ptSz);
     for(uint32_t i=0; i<ptSz; ++i) { uint32_t k = 0; uint64_t v = 0; io.scalar(k); io.scalar(v); ss.pendingTarget.emplace(k,v); }
     uint32_t gtSz = 0; io.scalar(gtSz);
     require(size_t(gtSz)<=io.bytes.size()/12,"invalid social guestOriginTask size");
+    ss.guestOriginTask.reserve(gtSz);
     for(uint32_t i=0; i<gtSz; ++i) { uint32_t k = 0; uint64_t v = 0; io.scalar(k); io.scalar(v); ss.guestOriginTask.emplace(k,v); }
     ss.atPointHead.assign(pointCount,NoNpc);
     ss.atPointTail.assign(pointCount,NoNpc);
@@ -868,10 +947,23 @@ void validateSocial(const State& s, const World& w) {
           ss.workLastTick.size()==total && ss.relOffset.size()==total && ss.relCount.size()==total &&
           ss.relCap.size()==total && ss.beliefBucket.size()==total,
           "social state array length mismatch");
+  std::vector<uint8_t> live(ss.relPool.size(),0u);
   for(size_t i=0; i<total; ++i) {
     require(ss.foodCargo[i]<=ss.goodsStock[i],"invalid food cargo");
-    require(ss.relCap[i]<=HubRelCap && ss.relCount[i]<=ss.relCap[i],"invalid social relation cap");
-    require(size_t(ss.relOffset[i])+size_t(ss.relCap[i])<=ss.relPool.size(),"invalid social relation offset");
+    const uint8_t cap = ss.relCap[i];
+    require((cap==0 || cap==uint8_t(InitRelCap) || cap==8 || cap==uint8_t(OrdinaryRelCap) || cap==uint8_t(HubRelCap)) &&
+            cap<=relationMaxCap(ss,uint32_t(i)),"invalid social relation cap");
+    if(cap==0)
+      require(ss.relOffset[i]==0 && ss.relCount[i]==0,"invalid empty social relation bucket");
+    require(ss.relCount[i]<=cap,"invalid social relation count");
+    require(size_t(ss.relOffset[i])+size_t(cap)<=ss.relPool.size(),"invalid social relation offset");
+    if(!ss.relPool.empty()) {
+      for(size_t k=0; k<cap; ++k) {
+        const size_t pos = size_t(ss.relOffset[i])+k;
+        require(live[pos]==0u,"overlapping social relation bucket");
+        live[pos] = 1u;
+        }
+      }
     require(ss.beliefBucket[i]==NoBeliefBucket || ss.beliefBucket[i]<ss.beliefBuckets.size(),"invalid social belief bucket");
     require(ss.activeTask[i]==NoTask || ss.activeTask[i]<ss.tasks.size(),"invalid social activeTask");
     require(ss.pairOf[i]==NoPair || ss.pairOf[i]<ss.pairs.size(),"invalid social pairOf");
@@ -1123,7 +1215,7 @@ std::string serialize(const Sim& sim) {
     writer.scalar(slot);
     writer.scalar(pt);
     }
-  transferV2(writer,s,w,sim.config.decisions,w.npcs.size()+s.guests.size());
+  transferV2(writer,s,w,sim.config.decisions,w.npcs.size()+s.guests.size(),nullptr);
   if(hasSocial) {
     transferSocial(writer,s.social,w.npcs.size()+s.guests.size(),w.points.size());
     writer.scalar(uint32_t(s.social.unpaidTasks.size()));
@@ -1238,12 +1330,13 @@ void deserialize(Sim& sim, std::string_view bytes) {
           "world, config or decision mode mismatch");
 
   State state;
+  RawQueue rawQ;
   if(sim.config.decisions)
     state.batch.stride = w.config.decisions.menu;
   if(version==VersionV1) {
-    readV1(reader,state,w,sim.config.decisions);
+    readV1(reader,state,rawQ,w,sim.config.decisions);
     } else if(version==VersionV2) {
-    transferV2(reader,state,w,sim.config.decisions,w.npcs.size());
+    transferV2(reader,state,w,sim.config.decisions,w.npcs.size(),&rawQ);
     } else {
     uint32_t guestCount = 0;
     reader.scalar(guestCount);
@@ -1273,7 +1366,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
       reader.scalar(pt);
       state.travelGoals.emplace(slot,pt);
       }
-    transferV2(reader,state,w,sim.config.decisions,w.npcs.size()+state.guests.size());
+    transferV2(reader,state,w,sim.config.decisions,w.npcs.size()+state.guests.size(),&rawQ);
     if(version>=VersionV4) {
       require(w.config.social.enabled && sim.config.decisions,"social checkpoint requires social config");
       transferSocial(reader,state.social,w.npcs.size()+state.guests.size(),w.points.size());
@@ -1411,9 +1504,36 @@ void deserialize(Sim& sim, std::string_view bytes) {
       }
     }
   require(reader.bytes.empty(),"trailing data");
+  validateRawQueue(rawQ,state,w,sim.config.decisions);
+  populateEventQueue(state,rawQ,w,sim.config.decisions);
   validateActors(state,w,sim.config.decisions);
-  validateQueue(state,w,sim.config.decisions);
   validateSocial(state,w);
+  if(!state.social.relPool.empty()) {
+    auto& ss = state.social;
+    std::vector<uint8_t> live(ss.relPool.size(),0u);
+    for(size_t i=0; i<ss.relCap.size(); ++i)
+      for(size_t k=0; k<ss.relCap[i]; ++k)
+        live[size_t(ss.relOffset[i])+k] = 1u;
+    size_t pos = 0;
+    while(pos<live.size()) {
+      if(live[pos]!=0u) {
+        ++pos;
+        continue;
+        }
+      size_t end = pos+1;
+      while(end<live.size() && live[end]==0u)
+        ++end;
+      while(end-pos>=InitRelCap) {
+        const size_t rem = end-pos;
+        const uint8_t chunkCap = rem>=HubRelCap ? uint8_t(HubRelCap) :
+                                 rem>=OrdinaryRelCap ? uint8_t(OrdinaryRelCap) :
+                                 rem>=8 ? uint8_t(8) : uint8_t(InitRelCap);
+        ss.relFree[relationBucketIndex(chunkCap)].push_back(uint32_t(pos));
+        pos += chunkCap;
+        }
+      pos = end;
+      }
+    }
   detail::rebuildGuestSlotIndex(state,w.npcs.size());
   sim.s = std::move(state);
   detail::rebuildPlaces(sim);

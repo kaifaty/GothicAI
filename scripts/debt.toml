@@ -1,4 +1,4 @@
-exclude = ["Jivat/lib", "reports", "research_notes"]
+exclude = ["Jivat/lib", "sdk/content/native/lib", "converters/zengin/vendor/ZenKit", "reports", "research_notes"]
 
 [ratchet]
 # Warn before this UTC date; fail on growth from this date onward.

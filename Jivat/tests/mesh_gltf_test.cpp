@@ -2,6 +2,7 @@
 #include "commandline.h"
 #include "gothic.h"
 #include "gamemusic.h"
+#include "game/gamerules.h"
 #include "game/constants.h"
 #include "graphics/pfx/particlefx.h"
 #include "graphics/visualfx.h"

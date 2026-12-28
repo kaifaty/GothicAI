@@ -47,7 +47,7 @@ def test_layers_follow_rules():
     assert layers.layer_of("common/modkit/contentregistry.h") == "rpg"
     assert layers.layer_of("common/world/objects/npc.h") == "rpg"
     assert layers.layer_of("common/game/gamescript.h") == "gothic"
-    assert layers.layer_of("common/asset/worldfromzenkit.cpp") == "import"
+    assert layers.layer_of("common/import/worldsource.h") == "import"
     assert layers.layer_of("ai_bridge/aibridge.cpp") == "bridge"
     assert layers.layer_of("common/testbench_water.cpp") == "tools"
     assert layers.layer_of("game/newtool.cpp") == "tools"
@@ -73,6 +73,15 @@ def test_census_counts_violations_and_vm_reach(repo):
                                     ["common/world/world.h", "common/import/loader.h"]]
     assert c["per_layer"]["platform"]["vm_transitive"] == 1
     assert c["per_layer"]["platform"]["vm_direct"] == 0
+
+    # A forwarding header cannot mask a transitive dependency on the SDK's VM.
+    write(repo, "common/daedalus/vm.h", '#include "../../../sdk/content/native/common/daedalus/vm.h"\n')
+    native = repo / "sdk/content/native/common/daedalus/vm.h"
+    native.parent.mkdir(parents=True)
+    native.write_text("#pragma once\n")
+    moved = layers.census(repo / "Jivat")
+    assert moved["layer_of"]["../sdk/content/native/common/daedalus/vm.h"] == "import"
+    assert moved["per_layer"]["platform"]["vm_transitive"] == 1
 
 
 def test_check_warns_only_about_added_edges(repo, monkeypatch, capsys):

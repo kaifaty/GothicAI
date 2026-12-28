@@ -253,11 +253,15 @@ def launch(args):
     staging = Path.home() / ".local/share/gothic-ai/content-staging"
     sha = {name: tree_sha(staging / name) for name in set((args.a, args.b)) if name != "none"}
     remote("df", "-h", home, "/mnt/shared")
-    remote("mkdir", "-p", source + "/Jivat", source + "/scripts/bench", task + "/content", remote_out)
+    remote("mkdir", "-p", source + "/Jivat", source + "/scripts/bench",
+           source + "/assets/engine-core/fonts", task + "/content", remote_out)
     out.mkdir(parents=True)
     def sync(local, destination, *flags):
         subprocess.run(["rsync", "-a", *flags, str(local), f"{host}:{destination}"], check=True)
     sync(str(ROOT / "Jivat") + "/", source + "/Jivat/", "--delete", "--exclude=/build*/", "--exclude=.git")
+    sync(str(ROOT / "assets/engine-core/fonts") + "/", source + "/assets/engine-core/fonts/", "--delete")
+    sync(ROOT / "converters", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
+    sync(ROOT / "sdk", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
     sync(str(ROOT / "scripts/convert") + "/", source + "/scripts/convert/", "--delete", "--exclude=/build*/")
     for name in ("perf-content.sh", "perf_content.py", "perf.sh", "perf_report.py", "perf_gpu_log.py", "ryzen_game.py",
                  "base-ensure.sh", "ryzen-build.sh"):

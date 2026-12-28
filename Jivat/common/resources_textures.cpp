@@ -5,6 +5,7 @@
 #include "contentcensus.h"
 #include "texturelevels.h"
 #include "graphics/material.h"
+#include "graphics/foliagebush.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "utils/fileext.h"
 #include "utils/string_frm.h"
@@ -673,6 +674,10 @@ void Resources::indexMaterialMaps() {
     Log::i("materials: ",materialMaps.size()," entries from \"",root.string(),"\"");
     }
   materialMapsPresent = !materialMaps.empty();
+  // Immutable after indexing. Landscape workers must not inspect the mutable map table.
+  hasProjectedRelief = std::any_of(materialMaps.begin(),materialMaps.end(),[](const auto& entry) {
+    return entry.second.projectionTile>0.f && entry.second.displacement.enabled();
+    });
   }
 
 const Texture2d* Resources::implLoadMaterialTexture(const std::string& path, TextureKind kind, bool strandRamp) {
@@ -2104,6 +2109,10 @@ void Resources::materialAlbedoReplaced(std::string_view name) {
   const auto it = inst->materialMaps.find(key);
   if(it!=inst->materialMaps.end() && !it->second.albedoReplacement.empty())
     inst->census->replaced(name,it->second.albedoReplacement);
+  }
+
+bool Resources::projectedReliefPresent() {
+  return inst!=nullptr && inst->hasProjectedRelief;
   }
 
 bool Resources::materialMapsEnabled() {

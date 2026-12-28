@@ -306,6 +306,8 @@ void Shaders::compileWaterAndReflectionShaders() {
   waterDrawsClear      = computeShader("water_draws_clear.comp.sprv");
   waterSurfacePrepare  = computeShader("water_surface_prepare.comp.sprv");
   waterSurfaceTiles    = computeShader("water_surface_tiles.comp.sprv");
+  waterFoam            = computeShader("water_foam.comp.sprv");
+  waterSpray           = computeShader("water_spray.comp.sprv");
   waterLive            = computeShader("water_live.comp.sprv");
   waterBodies          = computeShader("water_bodies.comp.sprv");
   waterBodiesCopy      = computeShader("water_bodies_copy.comp.sprv");

@@ -498,7 +498,7 @@ struct ResidentDistrict::Timeline {
   Society::Time nextEventTime() const {
     if(!sim.s.asked.empty())
       return sim.s.now;
-    const Society::Time next = sim.s.queue.empty() ? std::numeric_limits<Society::Time>::max() : sim.s.queue.front().time;
+    const Society::Time next = sim.s.queue.minTime();
     const auto& dates = sim.s.social.foodExpiry;
     return dates.empty() ? next : std::min(next,std::get<0>(*dates.begin()));
     }

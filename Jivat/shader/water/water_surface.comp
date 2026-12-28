@@ -12,6 +12,8 @@ layout(push_constant, std430) uniform Push {
   ivec2 origin; // world cell of the window's corner
   vec2  focus;  // camera, m
   float time;   // from the step before the last one to the last one
+  float now;    // s of the solver's time
+  float passed; // since the last frame
   } push;
 
 // Bounds by group: lowest and highest water (cm; the lowest is above the highest without water), wave (cm), HasFall
@@ -102,6 +104,7 @@ layout(binding = 6, rgba32f) uniform writeonly image2D outSurface;
 layout(binding = 7, rgba16f) uniform writeonly image2D outFlow;
 layout(binding = 8, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
 layout(binding = 9, std430) buffer Bounds { ivec4 bounds[]; };
+layout(binding = 10, std430) buffer Trace { vec2 trace[]; };
 
 const float Dry      = 1e-3;
 const float FilmM    = 0.03; // thinner water sinks into the ground instead of showing an edge
@@ -110,6 +113,8 @@ const float DropM    = 0.4;  // between two cells: the surface may end there (wa
 const int   Reach    = 3;    // cells under the bank
 const int   Side     = 8+2*Reach;
 const float Kept     = 255.0;
+const float CreepSec = 5.0;  // of drying for the first cell of a bank
+const float SinkCmS  = 0.3;  // how fast the wet line follows water that falls
 
 shared vec3 cells[Side*Side]; // height, the map's height (m; NoWater), look
 shared bool anyWater;
@@ -149,6 +154,30 @@ void load(ivec2 p, uint first) {
 float slope(float behind, float here, float ahead) {
   const bool b = abs(here-behind)<FallM, a = abs(ahead-here)<FallM;
   return (a && b ? 0.5*(ahead-behind) : a ? ahead-here : b ? here-behind : 0.0)/(SurfaceCellCm*0.01);
+  }
+
+// How high the water of a cell wets what stands in it, m: the wind's waves wash over their level.
+float wash(vec3 cell) {
+  return cell.x==NoWater || cell.z<1.5 || cell.z==Kept ? cell.x : cell.x + 0.006*max(10.0, 0.5*(cell.z-1.0));
+  }
+
+// The ground stays wet where water was. It creeps up to three cells into a bank, where it has dried a little already.
+void wetGround(ivec2 p, int c) {
+  const int id = traceAt(push.origin + p);
+  float level = wash(cells[c]), late = 0.0;
+  for(int ring=1; ring<=Reach && level==NoWater; ++ring) {
+    late = float(ring*ring)*CreepSec;
+    for(int z=-ring; z<=ring; ++z)
+      for(int x=-ring; x<=ring; x += abs(z)==ring ? 1 : 2*ring)
+        level = max(level, wash(cells[c + z*Side + x]));
+    }
+  if(level==NoWater)
+    return;
+  // What a wave has reached does not dry with the wave's fall, and what the water has left keeps its own time until the
+  // damp from the water that remains is fresher.
+  const vec2 old = trace[id];
+  if(push.now-late > old.y)
+    trace[id] = vec2(max(level*100.0, old.x - SinkCmS*push.passed), push.now-late);
   }
 
 void surfaceOf(ivec2 p) {
@@ -237,8 +266,11 @@ void main() {
 
   const ivec2 p     = first + ivec2(gl_LocalInvocationID.xy);
   const int   group = groupAt(push.origin + p);
-  if(anyWater)
+  if(anyWater) {
     surfaceOf(p);
+    if(push.passed>0.0)
+      wetGround(p, (int(gl_LocalInvocationID.y)+Reach)*Side + int(gl_LocalInvocationID.x)+Reach);
+    }
   else if(bounds[group].w!=0) {
     imageStore(outSurface, at(p), vec4(NoWater, NoWater, 0.0, 0.0));
     imageStore(outFlow,    at(p), vec4(0.0));

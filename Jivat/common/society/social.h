@@ -3,15 +3,21 @@
 // S6-a social simulation structures and interfaces (reports/society/2026-12-15-social-policy-architecture/README.md).
 // Included by society.h; zero engine dependencies (stdlib + fixed-layout value types only).
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <set>
 #include <tuple>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Society {
@@ -26,6 +32,7 @@ constexpr uint32_t NoPair        = 0xFFFFFFFFu;
 constexpr uint32_t NoDutyGroup    = 0xFFFFFFFFu;
 constexpr uint32_t NoBeliefBucket = 0xFFFFFFFFu;
 
+constexpr size_t InitRelCap      = 4;
 constexpr size_t OrdinaryRelCap  = 16;
 constexpr size_t HubRelCap       = 32;
 constexpr size_t BeliefCap       = 8;
@@ -176,7 +183,7 @@ enum TradeTerms : uint8_t {
   ToolLot = 1, Hauled = 2, Consign = 4, Reclaim = 8, BuyConsigned = 16,
   // TradeSellGoods offers carry the agreed wage in the payload through travel.
   DeliverJob = 9, HireBase = 10, HireMax = 26,
-  PeerBid = 32, PeerCounter = 64, PeerBarter = 128
+  PeerBid = 32, PeerDiscount = 33, PeerCounter = 64, PeerBarter = 128
   };
 
 struct Consignment {
@@ -236,6 +243,7 @@ struct PairedSession {
 
 // Incoming bilateral proposal waiting for target's 2-option [Accept, Decline] SocPolicy response.
 struct SocialProposal {
+  bool operator==(const SocialProposal&) const = default;
   uint32_t     pairId      = NoPair;
   uint32_t     fromNpc     = 0xFFFFFFFFu;
   SocialAction action      = SocialAction::None;
@@ -466,6 +474,276 @@ struct FoodUnit {
   uint8_t attempts = 0; // attempted, capacity refused, quote unaffordable
   };
 
+// Dense packed flat hash map with power-of-2 bucket table and Knuth Algorithm R backward-shift deletion.
+// Zero heap allocations when empty; swap-remove on erase preserves O(N) packed iteration.
+template<class K, class V>
+struct FlatMap {
+  struct Entry {
+    K first;
+    V second;
+    bool operator==(const Entry&) const = default;
+    };
+
+  using key_type        = K;
+  using mapped_type     = V;
+  using value_type      = Entry;
+  using size_type       = size_t;
+  using difference_type = ptrdiff_t;
+
+  struct const_iterator;
+  struct iterator {
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type        = Entry;
+    using difference_type   = ptrdiff_t;
+    using pointer           = Entry*;
+    using reference         = Entry&;
+
+    iterator() = default;
+    reference operator*() const noexcept { return *ptr; }
+    pointer   operator->() const noexcept { return ptr; }
+    reference operator[](difference_type n) const noexcept { return ptr[n]; }
+    iterator& operator++() noexcept { ++ptr; return *this; }
+    iterator  operator++(int) noexcept { iterator tmp = *this; ++ptr; return tmp; }
+    iterator& operator--() noexcept { --ptr; return *this; }
+    iterator  operator--(int) noexcept { iterator tmp = *this; --ptr; return tmp; }
+    iterator& operator+=(difference_type n) noexcept { ptr += n; return *this; }
+    iterator& operator-=(difference_type n) noexcept { ptr -= n; return *this; }
+    iterator  operator+(difference_type n) const noexcept { return iterator(ptr + n); }
+    iterator  operator-(difference_type n) const noexcept { return iterator(ptr - n); }
+    friend iterator operator+(difference_type n, const iterator& it) noexcept { return iterator(it.ptr + n); }
+    difference_type operator-(const iterator& o) const noexcept { return ptr - o.ptr; }
+    bool operator==(const iterator& o) const noexcept = default;
+    auto operator<=>(const iterator& o) const noexcept = default;
+  private:
+    friend struct FlatMap;
+    friend struct const_iterator;
+    explicit iterator(Entry* p) noexcept : ptr(p) {}
+    Entry* ptr = nullptr;
+    };
+
+  struct const_iterator {
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type        = Entry;
+    using difference_type   = ptrdiff_t;
+    using pointer           = const Entry*;
+    using reference         = const Entry&;
+
+    const_iterator() = default;
+    const_iterator(const iterator& it) noexcept : ptr(it.ptr) {}
+    reference operator*() const noexcept { return *ptr; }
+    pointer   operator->() const noexcept { return ptr; }
+    reference operator[](difference_type n) const noexcept { return ptr[n]; }
+    const_iterator& operator++() noexcept { ++ptr; return *this; }
+    const_iterator  operator++(int) noexcept { const_iterator tmp = *this; ++ptr; return tmp; }
+    const_iterator& operator--() noexcept { --ptr; return *this; }
+    const_iterator  operator--(int) noexcept { const_iterator tmp = *this; --ptr; return tmp; }
+    const_iterator& operator+=(difference_type n) noexcept { ptr += n; return *this; }
+    const_iterator& operator-=(difference_type n) noexcept { ptr -= n; return *this; }
+    const_iterator  operator+(difference_type n) const noexcept { return const_iterator(ptr + n); }
+    const_iterator  operator-(difference_type n) const noexcept { return const_iterator(ptr - n); }
+    friend const_iterator operator+(difference_type n, const const_iterator& it) noexcept { return const_iterator(it.ptr + n); }
+    friend difference_type operator-(const const_iterator& a, const const_iterator& b) noexcept { return a.ptr - b.ptr; }
+    friend bool operator==(const const_iterator& a, const const_iterator& b) noexcept { return a.ptr == b.ptr; }
+    friend auto operator<=>(const const_iterator& a, const const_iterator& b) noexcept { return a.ptr <=> b.ptr; }
+  private:
+    friend struct FlatMap;
+    explicit const_iterator(const Entry* p) noexcept : ptr(p) {}
+    const Entry* ptr = nullptr;
+    };
+
+  static constexpr uint32_t EmptySlot  = 0xFFFFFFFFu;
+  static constexpr uint32_t MinBuckets = 16u;
+
+  std::vector<Entry>    entries;
+  std::vector<uint32_t> buckets;
+
+  bool   empty() const noexcept { return entries.empty(); }
+  size_t size() const noexcept { return entries.size(); }
+
+  iterator       begin() noexcept { return iterator(entries.data()); }
+  iterator       end() noexcept { return iterator(entries.data() + entries.size()); }
+  const_iterator begin() const noexcept { return const_iterator(entries.data()); }
+  const_iterator end() const noexcept { return const_iterator(entries.data() + entries.size()); }
+  const_iterator cbegin() const noexcept { return begin(); }
+  const_iterator cend() const noexcept { return end(); }
+
+  void clear() noexcept {
+    entries.clear();
+    buckets.clear();
+    }
+
+  void reserve(size_t n) {
+    if(n==0)
+      return;
+    constexpr size_t maxPow2 = size_t(1) << (sizeof(size_t) * 8u - 1u);
+    const size_t need = n >= maxPow2 / 2u ? maxPow2 : std::bit_ceil(std::max<size_t>(MinBuckets, n * 2u));
+    if(need > buckets.size())
+      rehash(need);
+    entries.reserve(n);
+    }
+
+  iterator find(const K& key) {
+    if(entries.empty())
+      return end();
+    const uint32_t slot = probeBucket(key);
+    return buckets[slot]==EmptySlot ? end() : iterator(entries.data() + buckets[slot]);
+    }
+
+  const_iterator find(const K& key) const {
+    if(entries.empty())
+      return end();
+    const uint32_t slot = probeBucket(key);
+    return buckets[slot]==EmptySlot ? end() : const_iterator(entries.data() + buckets[slot]);
+    }
+
+  bool   contains(const K& key) const { return find(key)!=end(); }
+  size_t count(const K& key) const { return contains(key) ? size_t(1) : size_t(0); }
+
+  V& at(const K& key) {
+    auto it = find(key);
+    if(it==end())
+      throw std::out_of_range("FlatMap::at");
+    return it->second;
+    }
+
+  const V& at(const K& key) const {
+    auto it = find(key);
+    if(it==end())
+      throw std::out_of_range("FlatMap::at");
+    return it->second;
+    }
+
+  template<class... Args>
+  std::pair<iterator,bool> try_emplace(const K& key, Args&&... args) {
+    uint32_t slot = 0;
+    if(!buckets.empty()) {
+      slot = probeBucket(key);
+      if(buckets[slot]!=EmptySlot)
+        return {iterator(entries.data() + buckets[slot]), false};
+      }
+    if(buckets.empty() || (entries.size() + 1u) * 2u > buckets.size()) {
+      rehash(buckets.empty() ? size_t(MinBuckets) : buckets.size() * 2u);
+      slot = probeBucket(key);
+      }
+    const uint32_t newIdx = uint32_t(entries.size());
+    entries.push_back(Entry{key, V(std::forward<Args>(args)...)});
+    buckets[slot] = newIdx;
+    return {iterator(entries.data() + newIdx), true};
+    }
+
+  template<class... Args>
+  std::pair<iterator,bool> emplace(const K& key, Args&&... args) {
+    return try_emplace(key, std::forward<Args>(args)...);
+    }
+
+  std::pair<iterator,bool> emplace(const Entry& e) {
+    return try_emplace(e.first, e.second);
+    }
+
+  std::pair<iterator,bool> emplace(Entry&& e) {
+    return try_emplace(e.first, std::move(e.second));
+    }
+
+  V& operator[](const K& key) {
+    return try_emplace(key).first->second;
+    }
+
+  size_t erase(const K& key) {
+    if(entries.empty())
+      return 0;
+    const uint32_t slot = probeBucket(key);
+    if(buckets[slot]==EmptySlot)
+      return 0;
+    eraseAtIndex(buckets[slot], slot);
+    return 1;
+    }
+
+  iterator erase(const_iterator pos) {
+    if(entries.empty() || pos.ptr==nullptr)
+      return end();
+    const ptrdiff_t diff = pos.ptr - entries.data();
+    if(diff < 0 || size_t(diff) >= entries.size())
+      return end();
+    const uint32_t idx = uint32_t(diff);
+    const uint32_t slot = probeBucket(entries[idx].first);
+    eraseAtIndex(idx, slot);
+    return iterator(entries.data() + idx);
+    }
+
+  bool operator==(const FlatMap& other) const {
+    if(entries.size()!=other.entries.size())
+      return false;
+    for(const auto& e : entries) {
+      const auto it = other.find(e.first);
+      if(it==other.end() || !(it->second==e.second))
+        return false;
+      }
+    return true;
+    }
+
+private:
+  static uint64_t hashKey(const K& key) noexcept {
+    uint64_t x = uint64_t(key);
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return x;
+    }
+
+  uint32_t probeBucket(const K& key) const {
+    const uint32_t mask = uint32_t(buckets.size() - 1u);
+    uint32_t slot = uint32_t(hashKey(key)) & mask;
+    while(true) {
+      const uint32_t idx = buckets[slot];
+      if(idx==EmptySlot || entries[idx].first==key)
+        return slot;
+      slot = (slot + 1u) & mask;
+      }
+    }
+
+  void rehash(size_t newCap) {
+    size_t cap = MinBuckets;
+    while(cap < newCap)
+      cap <<= 1u;
+    buckets.assign(cap, EmptySlot);
+    const uint32_t mask = uint32_t(cap - 1u);
+    for(size_t i = 0; i < entries.size(); ++i) {
+      uint32_t slot = uint32_t(hashKey(entries[i].first)) & mask;
+      while(buckets[slot]!=EmptySlot)
+        slot = (slot + 1u) & mask;
+      buckets[slot] = uint32_t(i);
+      }
+    }
+
+  void eraseAtIndex(uint32_t deadIdx, uint32_t bucketSlot) {
+    const uint32_t mask = uint32_t(buckets.size() - 1u);
+    uint32_t hole = bucketSlot;
+    uint32_t scan = (hole + 1u) & mask;
+    while(buckets[scan]!=EmptySlot) {
+      const uint32_t candIdx = buckets[scan];
+      const uint32_t ideal = uint32_t(hashKey(entries[candIdx].first)) & mask;
+      if(((hole - ideal) & mask) < ((scan - ideal) & mask)) {
+        buckets[hole] = candIdx;
+        hole = scan;
+        }
+      scan = (scan + 1u) & mask;
+      }
+    buckets[hole] = EmptySlot;
+
+    const uint32_t lastIdx = uint32_t(entries.size() - 1u);
+    if(deadIdx != lastIdx) {
+      const uint32_t movedSlot = probeBucket(entries[lastIdx].first);
+      buckets[movedSlot] = deadIdx;
+      entries[deadIdx] = std::move(entries[lastIdx]);
+      }
+    entries.pop_back();
+    if(entries.empty())
+      buckets.clear();
+    }
+  };
+
 struct SocialState {
   std::map<std::pair<FoodStore,uint32_t>,std::vector<FoodUnit>> foodDates;
   std::set<std::tuple<Time,FoodStore,uint32_t>> foodExpiry;
@@ -514,22 +792,23 @@ struct SocialState {
   // --- Sparse / pooled social memory ---
   std::vector<uint32_t>               relOffset;   // start offset in relPool per NPC
   std::vector<uint8_t>                relCount;    // live relations count
-  std::vector<uint8_t>                relCap;      // 16 ordinary / 32 hub
+  std::vector<uint8_t>                relCap;      // current bucket capacity: 0, 4, 8, 16, or 32
   std::vector<RelationSlot>           relPool;     // contiguous flat relation storage
+  std::array<std::vector<uint32_t>,4> relFree;     // free relOffset blocks for cap {4, 8, 16, 32}; empty when idle
   std::vector<uint32_t>               beliefBucket;// index in beliefBuckets or NoBeliefBucket
   std::vector<BeliefBucket>           beliefBuckets;
   std::vector<Task>                   tasks;
   std::vector<uint32_t>               unpaidTasks; // completed tasks awaiting a resident or funds
   std::vector<PairedSession>          pairs;
   std::vector<uint32_t>               freePairs;
-  std::unordered_map<uint32_t,SocialProposal> proposals;     // targetNpc -> incoming proposal
-  std::unordered_map<uint32_t,uint64_t>       pendingTarget; // npc -> (resId<<32)|targetSlot (or (taskId<<32)|taskId for TaskWork)
-  std::unordered_map<uint32_t,uint64_t>       guestOriginTask; // guestSlot -> (srcTaskId<<32)|localTaskId
-  std::unordered_map<uint64_t,SimTime>        pairCooldowns; // (min<<32)|max -> expiry
-  std::unordered_map<uint32_t,SimTime>        stealCooldown; // npc -> expiry
+  FlatMap<uint32_t,SocialProposal>    proposals;     // targetNpc -> incoming proposal
+  FlatMap<uint32_t,uint64_t>          pendingTarget; // npc -> (resId<<32)|targetSlot (or (taskId<<32)|taskId for TaskWork)
+  FlatMap<uint32_t,uint64_t>          guestOriginTask; // guestSlot -> (srcTaskId<<32)|localTaskId
+  FlatMap<uint64_t,SimTime>           pairCooldowns; // (min<<32)|max -> expiry
+  FlatMap<uint32_t,SimTime>           stealCooldown; // npc -> expiry
   std::map<uint32_t,Consignment>              consignments; // shop slot -> one harvest lot
   std::vector<Time>                           forageReady; // when each point will next be full
-  std::unordered_map<uint32_t,int32_t>        merchantFood;  // merchant npc -> stock
+  FlatMap<uint32_t,int32_t>           merchantFood;  // merchant npc -> stock
   std::vector<DutyGroup>              dutyGroups;
   static constexpr int64_t            OpeningTreasury = 10000;
   int64_t                             treasuryGold = OpeningTreasury;
@@ -571,6 +850,15 @@ struct SocialState {
   bool empty() const noexcept { return gold.empty(); }
   void clear() { *this = SocialState{}; }
   };
+
+inline uint8_t relationBucketIndex(uint8_t cap) noexcept {
+  return cap<=4 ? uint8_t(0) : cap<=8 ? uint8_t(1) : cap<=16 ? uint8_t(2) : uint8_t(3);
+  }
+
+inline uint8_t relationMaxCap(const SocialState& ss, uint32_t npc) noexcept {
+  return (npc<ss.dutyFlags.size() && (ss.dutyFlags[npc] & DutyIsHub)!=0)
+         ? uint8_t(HubRelCap) : uint8_t(OrdinaryRelCap);
+  }
 
 struct Sim;
 bool takeHomeRation(Sim& sim, uint32_t npc);

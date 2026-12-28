@@ -5,6 +5,7 @@
 // single-alloc wayTo, and probeCpuBytes; zero Gothic II files, zero GPU/window).
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"

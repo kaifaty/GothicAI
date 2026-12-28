@@ -2,7 +2,7 @@
 add_executable(gothic-modkit-m6e-contract EXCLUDE_FROM_ALL tests/modkit_m6_e2e_contract.cpp)
 target_link_libraries(gothic-modkit-m6e-contract PRIVATE Jivat AiBridge)
 target_include_directories(gothic-modkit-m6e-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(gothic-modkit-m6e-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_include_directories(gothic-modkit-m6e-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include)
 target_compile_definitions(gothic-modkit-m6e-contract PRIVATE MODKIT_REPO_ROOT="${PROJECT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-modkit-m6e-contract PRIVATE -Wall -Wconversion -Werror)

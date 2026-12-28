@@ -9,6 +9,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include "game/gamerules.h"
 #include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/objects/npc.h"

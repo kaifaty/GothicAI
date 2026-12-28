@@ -48,14 +48,14 @@ gpu_ssh() {
 # archives wrong), squish and miniz
 tool() {
   local name=$1 build="$ROOT/Jivat/build" bin="$HD_DIR/bin/$1" src="$ROOT/scripts/hd/$1.cpp"
-  [ -f "$build/lib/ZenKit/libzenkit.a" ] || { echo "build the engine first: scripts/build-engine.sh" >&2; exit 1; }
+  [ -f "$build/zenkit/libzenkit.a" ] || { echo "build the engine first: scripts/build-engine.sh" >&2; exit 1; }
   mkdir -p "$HD_DIR/bin"
   if [ ! -x "$bin" ] || [ "$src" -nt "$bin" ]; then
     c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 -w \
-      -I"$ROOT/Jivat/lib/ZenKit/include" -I"$build/lib/ZenKit/include" -I"$ROOT/Jivat/lib/miniz" \
-      -I"$ROOT/Jivat/lib/ZenKit/vendor/libsquish" -I"$build/lib/ZenKit/vendor/libsquish" \
+      -I"$ROOT/converters/zengin/vendor/ZenKit/include" -I"$build/zenkit/include" -I"$ROOT/sdk/content/native/lib/miniz" \
+      -I"$ROOT/converters/zengin/vendor/ZenKit/vendor/libsquish" -I"$build/zenkit/vendor/libsquish" \
       -I"$ROOT/Jivat/lib/Tempest/Engine/thirdparty" \
-      "$src" "$build/lib/ZenKit/libzenkit.a" "$build/lib/ZenKit/vendor/libsquish/libsquish.a" "$build/libminiz.a" \
+      "$src" "$build/zenkit/libzenkit.a" "$build/zenkit/vendor/libsquish/libsquish.a" "$build/libminiz.a" \
       -o "$bin" || exit 1  # inside $(tool ...): set -e does not stop it there
   fi
   echo "$bin"

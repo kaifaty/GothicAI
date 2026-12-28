@@ -728,13 +728,13 @@ class CacheTests(unittest.TestCase):
 
     def test_import_key_follows_content_across_directory_moves(self):
         repo = SCRIPT.parents[1]
-        engine = repo / 'Jivat'
-        recipe = engine / 'cmake/BaseFormat.cmake'
+        content = repo / 'sdk/content/native'
+        recipe = content / 'cmake/BaseFormat.cmake'
         pin = json.loads((repo / 'data/content/world.lock.json').read_text())
 
         def keys(script):
             return subprocess.check_output([
-                'cmake', f'-DBASE_ROOT={engine}', '-DPRINT_BASE_IMPORT=ON', '-P', script,
+                'cmake', f'-DBASE_ROOT={content}', '-DPRINT_BASE_IMPORT=ON', '-P', script,
             ], text=True).strip().split()
 
         reader, importer = keys(recipe)
@@ -743,10 +743,10 @@ class CacheTests(unittest.TestCase):
         # Move one implementation input while leaving the checkout untouched.
         source = 'common/baseidentity.cpp'
         moved = self.root / 'baseidentity.cpp'
-        shutil.copyfile(engine / source, moved)
+        shutil.copyfile(content / source, moved)
         shutil.copyfile(recipe.with_name('NpcSnapshot.cmake'), self.root / 'NpcSnapshot.cmake')
         relocated = self.root / recipe.name
-        relocated.write_text(recipe.read_text().replace(source, os.path.relpath(moved, engine)))
+        relocated.write_text(recipe.read_text().replace(source, os.path.relpath(moved, content)))
         self.assertEqual(keys(relocated), [reader, importer])
         moved.write_text('// changed implementation\n' + moved.read_text())
         after, changed = keys(relocated)
@@ -767,7 +767,7 @@ class CacheTests(unittest.TestCase):
         shutil.copyfile(SCRIPT.with_name('ryzen-build.sh'), self.source / 'scripts/ryzen-build.sh')
         shutil.copyfile(SCRIPT.with_name('e2e-services.sh'), self.source / 'scripts/e2e-services.sh')
         (self.source / 'Jivat/ai_bridge/storygraph').mkdir(parents=True)
-        catalog = self.source / 'Jivat/common/game/definitions/nativebasecatalog.h'
+        catalog = self.source / 'sdk/content/native/common/game/definitions/nativebasecatalog.h'
         catalog.parent.mkdir(parents=True)
         catalog.write_text('inline constexpr int catalogVersion = 7;\n')
         prepare_settings(self.home)
@@ -791,18 +791,18 @@ if '--build' in args:
     build = Path(args[args.index('--build') + 1])
     targets = args[args.index('--target') + 1:args.index('--parallel')]
     for target in targets:
-        output = build / (f'jivat/{target}' if target in ('Gothic2Notr', 'gothic-body-runner') else 'storygraph')
+        output = build / ('storygraph' if target == 'storygraph' else f'jivat/{target}')
         output.parent.mkdir(parents=True, exist_ok=True)
+        if target == 'content-convert':
+            output.write_text('#!/bin/sh\nexit 0\n')
+            output.chmod(0o755)
+            continue
         output.write_text('#!/usr/bin/env python3\nimport os, sys\nfrom pathlib import Path\n'
                           'Path(os.environ["TEST_GAME_PATH"]).write_text(str(Path(sys.argv[0]).resolve()))\n'
                           'if sys.argv[0].endswith("Gothic2Notr"):\n'
                           '    assert Path(sys.argv[0]).with_name("runtime.dat").read_text() == "runtime"\n')
         output.chmod(0o755)
         output.with_name('runtime.dat').write_text('runtime')
-        if target == 'Gothic2Notr':
-            converter = output.with_name('content-convert')
-            converter.write_text('#!/bin/sh\nexit 0\n')
-            converter.chmod(0o755)
 else:
     build = Path(args[args.index('-B') + 1])
     build.mkdir(parents=True, exist_ok=True)
@@ -919,8 +919,8 @@ remote_bench "$TEST_ROOT/worktree" run smoke
         calls = [json.loads(line) for line in (self.root / 'cmake-calls.jsonl').read_text().splitlines()]
         builds = [call for call in calls if '--build' in call]
         self.assertEqual([call[call.index('--target') + 1:call.index('--parallel')] for call in builds],
-                         [['Gothic2Notr', 'gothic-body-runner'], ['Gothic2Notr'],
-                          ['Gothic2Notr', 'gothic-body-runner']])
+                         [['Gothic2Notr', 'content-convert', 'gothic-body-runner'], ['Gothic2Notr', 'content-convert'],
+                          ['Gothic2Notr', 'content-convert', 'gothic-body-runner']])
         self.assertTrue(os.access(cached / 'gothic-body-runner', os.X_OK))
         self.assertEqual((self.root / 'game-path').read_text(), str(cached / 'Gothic2Notr'))
         self.assertFalse((self.state / 'runs/run/game.sh').exists())
@@ -1425,9 +1425,9 @@ ACTION="$TEST_ACTION"
 ROOT="$TEST_ROOT/source"
 cmake() {
   case "$*" in
-    "-DBASE_ROOT=$ROOT/Jivat -DPRINT_BASE_IMPORT=ON -P $ROOT/Jivat/cmake/BaseFormat.cmake")
+    "-DBASE_ROOT=$ROOT/sdk/content/native -DPRINT_BASE_IMPORT=ON -P $ROOT/sdk/content/native/cmake/BaseFormat.cmake")
       printf '%064d ' 0 | tr 0 a; printf '%064d\n' 0 | tr 0 9 ;;
-    "-DVIDEO_ROOT=$ROOT/Jivat -P $ROOT/Jivat/cmake/VideoFormat.cmake") printf '%064d\n' 0 | tr 0 b ;;
+    "-DVIDEO_ROOT=$ROOT/sdk/content/native -P $ROOT/sdk/content/native/cmake/VideoFormat.cmake") printf '%064d\n' 0 | tr 0 b ;;
     *) return 99 ;;
   esac
 }
@@ -2058,6 +2058,8 @@ build_storygraph "$TEST_ROOT/worktree" "'''+self.story_digest+r'''"
 ''')
         calls = [json.loads(line) for line in (self.root / 'cmake-calls.jsonl').read_text().splitlines()]
         self.assertEqual(len(calls), 4)
+        self.assertIn('-DJIVAT_BUILD_TOOLS=ON', calls[0])
+        self.assertIn('content-convert', calls[1])
         self.assertEqual([call[call.index('--target') + 1] for call in calls if '--build' in call],
                          ['Gothic2Notr', 'storygraph'])
         for call in calls:
@@ -2201,11 +2203,12 @@ remote() { "$@"; }
         self.assertTrue((storygraph / 'storygraph').exists())
 
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
-        # storygraph links base and video import from the engine tree, so it
-        # shares the engine digest: Jivat plus scripts/convert.
-        inputs = ['Jivat/ai_bridge/storygraph/main.cpp', 'Jivat/common/utils/utf8.h',
-                  'Jivat/lib/ZenKit/src/Archive.cc', 'Jivat/common/basestore.cpp',
-                  'Jivat/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh']
+        # Both builds depend on Jivat, ZenGin, the content SDK and scripts/convert.
+        inputs = ['Jivat/ai_bridge/storygraph/main.cpp', 'Jivat/common/basestore.cpp',
+                  'converters/zengin/vendor/ZenKit/src/Archive.cc', 'converters/zengin/baseimport.cpp',
+                  'sdk/content/native/common/baseidentity.cpp', 'sdk/content/native/common/utils/utf8.h',
+                  'Jivat/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh',
+                  'assets/engine-core/fonts/engine_font.json']
         for relative in inputs:
             path = self.source / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -2228,8 +2231,8 @@ remote() { "$@"; }
                 path.write_text(relative)
         self.assertEqual(digest('storygraph_digest'), original)
         for relative in ['Jivat/ai_bridge/storygraph/build/generated.cpp',
-                         'Jivat/build/generated.cpp', 'Jivat/lib/ZenKit/build/generated.cpp',
-                         'scripts/convert/build/generated.cpp', 'scripts/other/tool.py']:
+                         'Jivat/build/generated.cpp', 'converters/zengin/vendor/ZenKit/build/generated.cpp',
+                         'sdk/content/native/build/generated.cpp', 'scripts/convert/build/generated.cpp', 'scripts/other/tool.py']:
             path = self.source / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('generated output')

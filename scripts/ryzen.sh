@@ -201,7 +201,7 @@ digest = hashlib.sha256()
 if sys.argv[2] == 'ON':
     digest.update(b'JIVAT_ENABLE_FRAME_PROFILE=ON\0')
 digest.update((root / 'scripts/ryzen-build.sh').read_bytes())
-for source in ('Jivat', 'scripts/convert'):
+for source in ('Jivat', 'converters/zengin', 'sdk/content/native', 'scripts/convert', 'assets/engine-core/fonts'):
     for path in sorted((root / source).rglob('*')):
         if 'build' in path.relative_to(root).parts:
             continue
@@ -529,14 +529,14 @@ build_engine() {
       if [[ -s "$cached_ix/CMakeLists.txt" ]]; then ix="$cached_ix"; fi
       RYZEN_CMAKE_FLAGS+=("-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$ix")
     fi
-    ryzen_cmake -S "$ROOT/Jivat" -B "$state/build" -G Ninja \
+    ryzen_cmake -S "$ROOT/Jivat" -B "$state/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       "${RYZEN_CMAKE_FLAGS[@]}" \
       -DJIVAT_ENABLE_APP_CADENCE=ON -DJIVAT_ENABLE_FRAME_PROFILE="$frame_profile" \
       -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib" \
       >"$state/build/configure.log" 2>&1 || { local rc=$?; cat "$state/build/configure.log"; return "$rc"; }
     rm -f "$state/build/source.sha256"
-    local targets=(Gothic2Notr)
+    local targets=(Gothic2Notr content-convert)
     if [[ "${5:-}" == converter ]]; then
       targets=(content-convert)
     elif [[ "$require_runner" == 1 ]]; then
@@ -941,18 +941,20 @@ PY
 }
 
 select_mac_base_parts() {
-  local parts base_keys
+  local parts base_keys content_root="$ROOT/sdk/content/native"
+  # The shared launcher also runs checkouts from before the SDK extraction.
+  [[ -d "$content_root" ]] || content_root="$ROOT/Jivat"
   base_format='' base_import='' videos_format='' base_catalog_version=''
   if [[ "$auto_base" == 1 ]]; then
-    base_keys="$(cmake -DBASE_ROOT="$ROOT/Jivat" -DPRINT_BASE_IMPORT=ON -P "$ROOT/Jivat/cmake/BaseFormat.cmake")"
+    base_keys="$(cmake -DBASE_ROOT="$content_root" -DPRINT_BASE_IMPORT=ON -P "$content_root/cmake/BaseFormat.cmake")"
     read -r base_format base_import <<<"$base_keys"
     if [[ "$ACTION" != pytest ]]; then
       base_catalog_version="$(sed -nE 's/^inline constexpr int catalogVersion = ([0-9]+);$/\1/p' \
-        "$ROOT/Jivat/common/game/definitions/nativebasecatalog.h")"
+        "$content_root/common/game/definitions/nativebasecatalog.h")"
       [[ -n "$base_catalog_version" ]] || { echo 'Missing native catalog version' >&2; return 1; }
     fi
   fi
-  if [[ "$auto_videos" == 1 ]]; then videos_format="$(cmake -DVIDEO_ROOT="$ROOT/Jivat" -P "$ROOT/Jivat/cmake/VideoFormat.cmake")"; fi
+  if [[ "$auto_videos" == 1 ]]; then videos_format="$(cmake -DVIDEO_ROOT="$content_root" -P "$content_root/cmake/VideoFormat.cmake")"; fi
   GOTHIC_DIR="${GOTHIC_DIR:-/Volumes/DevSSD/Dev/games/Gothic II}"
   # Select checkout-compatible ready parts without identifying or changing the installation.
   parts="$(python3 - "$GOTHIC_DIR" "$base_format" "$videos_format" "$auto_base" "$auto_videos" "$ACTION" "$ROOT/scripts" "$base_catalog_version" "$base_import" <<'PY'

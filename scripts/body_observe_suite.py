@@ -21,7 +21,7 @@ import sys
 import time
 from typing import Any
 
-from body_headless_suite import (engine_library_provenance, process_sample, rng_environment,
+from body_headless_suite import (engine_library_provenance, engine_source_provenance, process_sample, rng_environment,
                                  service_snapshot, sha256, write_json)
 
 
@@ -132,17 +132,12 @@ def provenance(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError("reset save changed from archived reference")
     if sha256(args.reference / "run/Gothic.ini") != baseline["settings_sha256"]:
         raise RuntimeError("archived settings changed")
-    digest, files = hashlib.sha256(), 0
-    for path in sorted(args.source.rglob("*")):
-        if path.is_file():
-            digest.update(str(Path("Jivat") / path.relative_to(args.source)).encode())
-            digest.update(bytes.fromhex(sha256(path)))
-            files += 1
+    digest, files = engine_source_provenance(args.source)
     return {"schema_version": 1, "kind": "body_observe_stage3",
             "recorded_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": platform.node(), "platform": platform.platform(), "python": platform.python_version(),
             "binary_sha256": sha256(args.runner), **engine_library_provenance(args.engine_library),
-            "source_sha256": digest.hexdigest(), "source_files_hashed": files,
+            "source_sha256": digest, "source_files_hashed": files,
             "save_sha256": sha256(args.save), "settings_sha256": baseline["settings_sha256"],
             "game_version": baseline["game_version"],
             "config_sha256": sha256(args.config), "scenario_sha256": sha256(args.scenario),

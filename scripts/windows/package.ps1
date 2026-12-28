@@ -147,6 +147,8 @@ Add-License (Join-Path $Root 'Jivat\THIRD_PARTY_NOTICES.md') 'Jivat\THIRD_PARTY_
 Add-License (Join-Path $Root 'assets\engine-core\fonts\OFL.txt') 'ptserif\OFL.txt'
 Add-License (Join-Path $Root 'Jivat\common\utils\Unicode-LICENSE.txt') 'unicode\Unicode-LICENSE.txt'
 Add-License (Join-Path $Root 'Jivat\lib\VENDORED.md') 'Jivat\lib\VENDORED.md'
+Add-License (Join-Path $Root 'converters\zengin\vendor\ZenKit\license.md') 'converters\zengin\vendor\ZenKit\license.md'
+Add-License (Join-Path $Root 'converters\zengin\vendor\ZenKit\vendor\libsquish\LICENSE.txt') 'converters\zengin\vendor\ZenKit\vendor\libsquish\LICENSE.txt'
 $lib = Join-Path $Root 'Jivat\lib'
 Get-ChildItem -LiteralPath $lib -Recurse -File | Where-Object { $_.Name -match $LicenseName } |
     ForEach-Object { Add-License $_.FullName "Jivat\lib\$(Get-Relative $_.FullName $lib)" }

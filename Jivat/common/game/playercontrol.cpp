@@ -8,6 +8,7 @@
 #include "world/world.h"
 #include "modkit/contentregistry.h"
 #include "physics/dynamicworld.h"
+#include "game/gamerules.h"
 #include "game/meleecharge.h"
 #include "camera.h"
 #include "graphics/mesh/aim.h"

@@ -1,4 +1,5 @@
 #include "benchhooks.h"
+#include "game/gamerules.h"
 #include "objects/npc.h"
 #include "world.h"
 #include "utils/hotpath.h"

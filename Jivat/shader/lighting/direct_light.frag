@@ -254,7 +254,18 @@ float shadowFactor(const float depth, const vec3 normal, float light) {
 void main(void) {
   const ivec2 fragCoord = ivec2(gl_FragCoord.xy);
   const float d         = texelFetch(depth, fragCoord, 0).r;
-  if(d==1.0) {
+  bool        sky       = d==1.0;
+#if defined(MATERIAL_MAPS)
+  // the quad shares its rays over the grass: the sky's pixels leave together or stay till the rays are done
+  const bool  grassRay = (scene.viewFlags & VF_GRASS_CONTACT)!=0u;
+  const bvec2 even     = equal(fragCoord & 1, ivec2(0));
+  float       skies    = sky ? 1.0 : 0.0;
+  skies += quadAcrossX(skies, even);
+  skies += quadAcrossY(skies, even);
+  if(grassRay && skies<3.5)
+    sky = false;
+#endif
+  if(sky) {
     outColor = vec4(0);
     return;
     }
@@ -308,10 +319,20 @@ void main(void) {
                                     (through>0.0 ? directNdotL + through :
                                     (isFlat ? 0 : dot(scene.sunDir,normal)))));
   uint grassClass = 0u;
-  if((scene.viewFlags & VF_GRASS_CONTACT)!=0u && light>0.0)
-    light *= grassContact(depth, gbufDiffuse, grassContactMask, gl_FragCoord.xy, d,
-                          isGBufGrass(diff.a) ? vec3(0) : normal, push.useGrassContactMask!=0u,
-                          push.grassContactStudy, grassClass);
+  if(grassRay) {
+    const bool blade   = isGBufGrass(diff.a);
+    const bool traced  = light>0.0 && d<1.0;
+    float      contact = 1.0;
+    if(traced)
+      contact = grassContact(depth, gbufDiffuse, grassContactMask, gl_FragCoord.xy, d,
+                             blade ? vec3(0) : normal, push.useGrassContactMask!=0u,
+                             push.grassContactStudy, grassClass);
+    light *= grassContactQuad(contact, traced, blade, linearDepth(d, scene.clipInfo), gl_FragCoord.xy);
+    if(d==1.0) {
+      outColor = vec4(0);
+      return;
+      }
+    }
   if(push.grassContactStudy!=0u) {
     const vec3 color = grassClass==3u ? vec3(1,0,1) : grassClass==2u ? vec3(0,0,1) : grassClass==1u ? vec3(0,1,0) :
                        light>0.0 ? vec3(1,0,0) : vec3(0);

@@ -47,7 +47,7 @@ Status: step 1 (streaming one `NEWWORLD` over pieces 64 m) started 2026-10-30. [
 
 - **Session component runtime.** Each [World](../Jivat/common/world/world.cpp) has one [Simulation](../Jivat/common/world/entitysimulation.h) with the session’s ID generator, clock and script host. It owns the catalogue, mechanisms, routes and pending deliveries. [RPG v65](../Jivat/common/world/entityslot.cpp) saves fields, schema signatures and deadlines in the world archive. The offline WECS v6 contract shares the state codec and uses its own files. See [stage 14](../reports/engine/2026-12-20-world-components/implementation.md#component-runtime).
 
-- **World entity catalogue.** [Base import](../Jivat/common/baseimport.cpp) writes start points, lights, sounds, static model and collision descriptions, interactions, signals, motion tracks and parent transforms alongside the existing game data. [WorldEntities](../Jivat/common/worldentities.h) reads one component kind and 64 m cell at a time. Standalone worlds can use `content-convert world-entities`. WENT v9 keeps stable keys, parent indices, component membership and simulation defaults in `index.bin`. The converter writes the block directory once. `pages.bin` contains separately checksummed local poses, attachment sockets and bounds. Each placement belongs to its world origin cell, even when its bounds span several cells. Resolving a parent key never requires reading its page. A request owns the returned records until it drops them. Standalone simulation consumes one page at a time to initialize persistent transforms. The game uses the layered scene for transforms and bounds. Navigation and static registrations still read their descriptors independently. The catalogue has no runtime switch. See [format, limits and contracts](../reports/engine/2026-12-20-world-components/stage-1.md).
+- **World entity catalogue.** [WCA1](asset-migration-converter.md#component-archives) serves pages and typed blocks through one open handle per prepared world. Sparse WCL1 overrides bind to the original index. Worlds without an archive use the loose catalogue. Selection is automatic. [Base import](../converters/zengin/baseimport.cpp) writes start points, lights, sounds, static model and collision descriptions, interactions, signals, motion tracks and parent transforms alongside the existing game data. [WorldEntities](../Jivat/common/worldentities.h) reads one component kind and 64 m cell at a time. Standalone worlds can use `content-convert world-entities`. WENT v9 keeps stable keys, parent indices, component membership and simulation defaults in `index.bin`. The converter writes the block directory once. `pages.bin` contains separately checksummed local poses, attachment sockets and bounds. Each placement belongs to its world origin cell, even when its bounds span several cells. Resolving a parent key never requires reading its page. A request owns the returned records until it drops them. Standalone simulation consumes one page at a time to initialize persistent transforms. The game uses the layered scene for transforms and bounds. Navigation and static registrations still read their descriptors independently. The catalogue has no runtime switch. See [format, limits and contracts](../reports/engine/2026-12-20-world-components/stage-1.md).
 - **At the terrain boundary.** [MoveAlgo](../Jivat/common/game/movealgo.cpp) tests detours from the NPC's world position. [Wet surfaces](../Jivat/common/graphics/renderer_post.cpp) keep the selected material buffers through drawing. The test camera treats rays outside prepared physics as occluded. See [stage 9](../reports/engine/2026-10-seamless-world/README.md#regional-stage-9).
 
 - **Jharkendar.** The [Adanos portal](../reports/engine/2026-10-seamless-world/README.md#jharkendar-portal) prepares the destination on approach. Its effect covers the switch between the active region and its saved counterpart until the floor and view are ready. Travel uses the original triggers and story gates. See the [outbound and return checks](../scripts/bench/README.md#how-it-works-now).
@@ -146,7 +146,40 @@ Answers to research questions, 2026-10-30. The user accepted the proposed option
 
 Irdorat remains a separate world, there they sail on a ship. Degradability in the future – hybrid: the original mesh until the place was hit, local SDF for funnels, pre-cut buildings. Streaming solutions should not close this path: a piece of 64 m remains a unit that can be rebuilt.
 
+## Component range reads
+
+[ComponentStream](../Jivat/common/world/componentstream.cpp) shares a single decoded
+job across subscribers to one source block. At the frame boundary it extends the
+highest eligible request in both directions across contiguous blocks of the same
+priority tier and file generation, within the read and memory budgets. A missing
+request breaks the range. Separate lazy workers handle mandatory collision,
+ordinary reads and CPU model preparation. The collision reserve applies to file
+demand even for nearby views. Already scheduled cell work follows the normal
+publication order. A promotion joins an existing read of the same block.
+
+[Archive reads](../sdk/content/native/common/worldentityarchive.cpp) use independent offsets
+and at most 1 MiB per transfer. A short response can only supply fully received,
+CRC-checked blocks. Removing the last subscriber cancels that block. The owner
+checks the world epoch and subscription before publication. Shutdown drains
+workers before reporting totals. Each reader retains one reusable encoded buffer.
+Its capacity is at most half the stream byte limit because the reservation also
+charges decoded storage. Idle buffers yield to new reservations and world changes.
+Device fences can keep decoded data alive without pinning a buffer or file.
+
+**Checks and limits.** The world catalogue contract covers sharing, cancellation,
+split frame budgets, CRC failure, short reads and delayed completion across worlds.
+The process accepts up to 128 simultaneous component file handles, including
+temporary loose reads. Exhaustion fails explicitly to avoid reopening a different
+generation by name. Batching follows component streaming automatically.
+`JIVAT_LOADPROBE=1` reports requests, transfers, cancelled bytes and publication
+samples. In game, sound uses this file queue. Prepared mesh and terrain callbacks
+are separate from file reads.
+
 ## Plan and log
+
+2026-12-28 — [Stage 20.3](https://github.com/kaifaty/GothicAI/issues/2867) introduced [component range reads](#component-range-reads) and bounded buffer reuse.
+
+2026-12-28 — [Stage 20.2](https://github.com/kaifaty/GothicAI/issues/2866) added indexed component archives and validated package layers. The world catalogue and world base contracts check range isolation, damaged records and round trips.
 
 2026-12-28 — [Offline preparation #2907](https://github.com/kaifaty/GothicAI/issues/2907) moved world cooking into Jivat tools and added `prepare` for installations with a complete base and no original game files.
 

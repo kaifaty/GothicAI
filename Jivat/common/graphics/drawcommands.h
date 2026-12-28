@@ -162,6 +162,7 @@ class DrawCommands {
       L_FogLutMs   = 18,
       L_WaterSurface     = L_FogLut,   // the solver's surface (landscape's water)
       L_WaterSurfaceFlow = L_FogLutMs, // its slope and velocity (WaterSolver::drawSurface)
+      L_WaterSurfaceFoam = L_Normal,   // its foam
       L_VsmPageTbl = 19,
       L_VsmPageAtlas = 20,
       L_InstancePrev = 21, // the instance buffer after the previous frame (motion vectors, G-buffer pass)

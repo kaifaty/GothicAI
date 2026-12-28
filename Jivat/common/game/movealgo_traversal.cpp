@@ -317,12 +317,23 @@ bool MoveAlgo::tryStartTraversal(bool running) {
   if(!xsomaClipOk && customClip != nullptr)
     sq = npc.visual.startAnimAndGet(customClip, now, true);
   if(sq == nullptr) {
-    Npc::Anim fallback = Npc::Anim::JumpUpLow;
-    if(plan.kind == TraversalSignal::Kind::MantleMid)
+    Npc::Anim   fallback = Npc::Anim::JumpUpLow;
+    const char* name     = "S_JUMPUPLOW";
+    BodyState   bs       = BS_CLIMB;
+    if(plan.kind == TraversalSignal::Kind::MantleMid) {
       fallback = Npc::Anim::JumpUpMid;
-    else if(plan.kind == TraversalSignal::Kind::ClimbHigh)
+      name     = "S_JUMPUPMID";
+      }
+    else if(plan.kind == TraversalSignal::Kind::ClimbHigh) {
       fallback = Npc::Anim::JumpUp;
+      name     = "S_JUMPUP";
+      bs       = BS_JUMP;
+      }
     sq = npc.setAnimAngGet(fallback);
+    // A transition such as the start of a run refuses to be interrupted, and the press is spent by now: the climb
+    // begins over it, as it does with a clip of its own.
+    if(sq == nullptr)
+      sq = npc.visual.startAnimAndGet(npc, name, 0, bs, true);
     }
   if(!xsomaClipOk && sq == nullptr) {
     cancelTraversal();

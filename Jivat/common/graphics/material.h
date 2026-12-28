@@ -8,7 +8,7 @@
 #include "asset/worldtypes.h"
 #include "records/definitions.h"
 #include "graphics/displacement.h"
-#include "graphics/foliagetree.h"
+#include "graphics/foliagewindparams.h"
 #include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grasstrack.h"
@@ -172,6 +172,7 @@ class Material final {
     WaterMaterial::Params     water;                   // "water": water/waterfall v2 params (graphics/watermaterial.h)
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
     DisplacementMap           displacement;            // Nanite geometric displacement (materials.json): BK2_DISPLACEMENT, Phase 3
+    uint16_t                  reliefKey        = 0;    // shared height field of a projected landscape material
     uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
     Waterfalls::Kind          waterfallKind    = Waterfalls::Kind::None;
     uint8_t                   aquaticFlora     = 0;     // AquaticFlora::Class packed in Bucket::extraFlags (bits 1..3)

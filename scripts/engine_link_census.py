@@ -4,8 +4,8 @@
 Reads a CMake + Ninja build dir where `Gothic2Notr` is built. The object set is exactly what the
 build system links into the target: its explicit and implicit `.o` and `.a` inputs, and the
 objects of every archive built in the same tree (`ninja -t query`). Each object is mapped to its
-source (`ninja -t compdb`); a source in Jivat/ outside lib/ and the build dir is our code and
-gets its layer from `engine_layers.layer_of`, anything else is a third-party library.
+source (`ninja -t compdb`); engine and native content sources outside lib/ and the build dir are ours and
+get their layers from `engine_layers.layer_of`, anything else is a third-party library.
 
 A hole is an undefined symbol of a platform object that is defined only by our objects of
 another layer: no platform object and no third-party object defines it. Weak definitions
@@ -14,6 +14,7 @@ build are system ones; they are only counted.
 
     python3 scripts/engine_link_census.py Jivat/build             # markdown report
     python3 scripts/engine_link_census.py Jivat/build --check-standalone  # Linux Ninja graph of engine-game
+    python3 scripts/engine_link_census.py Jivat/build --check-readers  # game, standalone game and OU reader
     python3 scripts/engine_link_census.py Jivat/build --json      # the same as JSON
     python3 scripts/engine_link_census.py Jivat/build --check-native-game --json
     python3 scripts/engine_link_census.py Jivat/build --check-native-v3 --target gothic-body-runner
@@ -39,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine_layers import LAYERS, layer_of, standalone_graph
+from engine_layers import LAYERS, layer_of, project_source, standalone_graph
 
 LINKABLE = (".o", ".obj", ".a", ".lib")
 OBJECT = (".o", ".obj")
@@ -64,12 +65,13 @@ OFFLINE_SYMBOL = re.compile(
     r"^(?:_ZN10storygraph11liftProgram|_ZNK?10storygraph8Bytecode"
     r"|_ZN11ProgramData(?:11readProgram|12(?:writeProgram|recordSha256)|13encodeProgram"
     r"|18(?:readSymbolMetadata|symbolMetadataPath)|19writeSymbolMetadata|25symbolMetadataPayloadPath|7compare)"
+    r"|_ZNK?6zenkit|_ZN10BaseImport(?:5build|12mountRuntime)|_ZN9VideoData5build"
     r"|_ZN19ScriptSymbolCatalog(?:4load|5write))"
 )
-V3_SCRIPT_ARCHIVES = {"gothic-script-state", "gothic-script-data",
+V3_SCRIPT_ARCHIVES = {"gothic-script-state", "gothic-script-data", "gothic-program-index",
                       "gothic-base-import", "gothic-npc-snapshot", "gothic-video-import"}
 V3_SCRIPT_SOURCE = re.compile(
-    r"/(?:common/(?:daedalus/|import/|programdata\.cpp$|asset/programfromzenkit\.cpp$"
+    r"/(?:converters/zengin/|common/(?:daedalus/|import/|programdata\.cpp$"
     r"|game/definitions/(?:baseprogram|runtimebindings)\.cpp$)|tools/runtimebindingroots\.cpp$)"
 )
 # Itanium names include namespace components in direct symbols, RTTI and instantiated templates.
@@ -187,13 +189,9 @@ def classify(source: str | None, engine: Path, build: Path) -> tuple[str, str | 
     """(path relative to Jivat/, layer) for our code; (source, None) for a third-party one."""
     if source is None:
         return "", None
-    path = Path(source)
-    for outside in (engine / "lib", build):
-        if path.is_relative_to(outside):
-            return source, None
-    if not path.is_relative_to(engine):
+    rel = project_source(Path(source), engine, build)
+    if rel is None:
         return source, None
-    rel = path.relative_to(engine).as_posix()
     return rel, layer_of(rel)
 
 
@@ -254,6 +252,25 @@ def check_native_game(build: Path, target: str, nm: str, fmt: str, *, v3: bool =
             compatibility_symbols=sorted(name for name in symbol_names if V3_SCRIPT_SYMBOL.match(name)),
         )
     return {"binary": str(binary), **findings, "status": "leaked" if any(findings.values()) else "clean"}
+
+
+def check_reader(build: Path, target: str, nm: str, fmt: str) -> dict:
+    # Only the OU reader may select the locale from a combined base's program index.
+    result = check_native_game(build, target, nm, fmt, v3=target != "storygraph-ou")
+    forbidden = OFFLINE_ARCHIVES | V3_SCRIPT_ARCHIVES | {
+        "zenkit", "content-convert", "gothic2-import", "gothic-import-runtime",
+        "gothic-offline-bindings", "gothic-daedalus",
+    }
+    if target == "storygraph-ou":
+        forbidden.remove("gothic-program-index")
+    # Include order-only dependencies which never appear in the link command or binary.
+    graph = ninja(build, "-t", "graph", target)
+    nodes = set(re.findall(r'\[label="([^"]+)"', graph))
+    result["import_dependencies"] = sorted(n for n in nodes if archive_name(n) in forbidden
+                                           or "/converters/zengin/" in n)
+    if result["import_dependencies"]:
+        result["status"] = "leaked"
+    return result
 
 
 def demangle(names: list[str], cxxfilt: str) -> dict[str, str]:
@@ -419,10 +436,17 @@ def main() -> int:
                               help="check the v2 game for bytecode dispatch and offline tooling")
     native_check.add_argument("--check-native-v3", action="store_true",
                               help="also reject compatibility VM, symbol data and runtime bindings")
+    native_check.add_argument("--check-readers", action="store_true",
+                              help="check the build graphs and linked game and dialogue reader binaries")
     native_check.add_argument("--check-standalone", action="store_true",
                               help="check the complete Linux Ninja build graph of engine-game")
     args = ap.parse_args()
     build = args.build.resolve()
+    if args.check_readers:
+        readers = ("Gothic2Notr", "engine-game", "storygraph-ou")
+        results = {t: check_reader(build, t, args.nm, args.format) for t in readers}
+        print(json.dumps(results, indent=1))
+        return int(any(r["status"] == "leaked" for r in results.values()))
     if args.check_standalone:
         # query_inputs intentionally skips order-only prerequisites. Graph includes them.
         graph = ninja(build, "-t", "graph", "engine-game")

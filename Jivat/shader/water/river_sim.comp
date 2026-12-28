@@ -81,7 +81,8 @@ void main() {
       }
     }
 
-  float waveC = WAVE_C;
+  float waveC  = WAVE_C;
+  bool  solved = false; // the solver has the foam of its rocks
   const vec2 onSurface = worldXZ - push.surface.xy;
   if(push.surface.w > 0.0 && min(onSurface.x,onSurface.y) >= 0.0 && max(onSurface.x,onSurface.y) <= push.surface.z) {
     const ivec2 cell = surfaceCell(worldXZ);
@@ -89,6 +90,7 @@ void main() {
     if(s.x > SurfaceWaterY) {
       openWater  = s.w > 0.03 ? 1.0 : 0.0;
       flowVelCms = texelFetch(surfaceFlowMap, cell, 0).zw * 100.0;
+      solved     = true;
       waveC      = clamp(sqrt(981.0 * s.w * 100.0), 40.0, MAX_WAVE_C);
       }
     }
@@ -192,13 +194,15 @@ void main() {
       if(impact > 0.25) {
         // Raised water pillow & frothy collar piling up on the upstream side of rocks & bridge piers.
         hNext    += impact * flowK * 22.0 * push.dt;
-        foamNext  = max(foamNext, clamp(impact * flowK * 0.86, 0.0, 0.86));
+        if(!solved)
+          foamNext = max(foamNext, clamp(impact * flowK * 0.86, 0.0, 0.86));
         }
       else if(impact < -0.15) {
         // Turbulent lee wake + foam ribbon shedding downstream behind boulders & piers.
         const float flutter = sin(push.timeSec * 10.5 + worldXZ.x * 0.06 + worldXZ.y * 0.06);
         vNext   += flutter * (-impact) * flowK * 145.0 * push.dt;
-        foamNext = max(foamNext, clamp((-impact) * flowK * 0.62, 0.0, 0.66));
+        if(!solved)
+          foamNext = max(foamNext, clamp((-impact) * flowK * 0.62, 0.0, 0.66));
         }
       }
     }

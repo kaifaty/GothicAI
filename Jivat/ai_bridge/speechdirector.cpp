@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base64.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/gamehost.h"
 #include "game/storyscripthost.h"

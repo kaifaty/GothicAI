@@ -3,6 +3,7 @@
 // neither lets the player through nor leaves them in the air.
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/movealgo.h"
 #include "gothic.h"

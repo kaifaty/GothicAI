@@ -6,6 +6,7 @@
 #include <zenkit/Vfs.hh>
 #include "commandline.h"
 #include "gothic.h"
+#include "game/gamerules.h"
 #include "game/savegameheader.h"
 #include "game/physicssave.h"
 #include "world/staticobjects.h"
@@ -1302,7 +1303,7 @@ components.define("ruins:rune_lock", {
     auto reader=sourceVfs().find(manifest.source.world)->open_read();
     zenkit::World source;
     source.load(reader.get(),zenkit::GameVersion::GOTHIC_2);
-    const auto original=WorldData::fromWorld(source,manifest.source);
+    const auto original=WorldData::fromWorld(source,manifest.source,zenkit::GameVersion::GOTHIC_2);
     const asset::VSoundDaytime* day=nullptr;
     auto visit=[&](auto& self,const asset::VirtualObject& v) -> void {
       if(v.id==50 && v.type==asset::VirtualObjectType::zCVobSoundDaytime)
@@ -1586,7 +1587,7 @@ components.define("ruins:rune_lock", {
         if(!useBase) {
           auto reader=sourceVfs().find(file)->open_read();
           zenkit::World archive; archive.load(reader.get(),zenkit::GameVersion::GOTHIC_2);
-          original=WorldData::fromWorld(archive,manifest.source);
+          original=WorldData::fromWorld(archive,manifest.source,zenkit::GameVersion::GOTHIC_2);
           loadedMesh=asset::fromZenKit(archive.world_mesh);
           // Feed the same runtime consumers from an independently decoded archive
           // fixture. There is no archive selection mode in the engine any more.
@@ -1762,7 +1763,7 @@ components.define("ruins:rune_lock", {
       std::vector<std::byte> bytes(source->tell()); source->seek(0,zenkit::Whence::BEG);
       require(source->read(bytes.data(),bytes.size())==bytes.size(),"incomplete archive ZEN");
       WorldData::ZenFile zen,converted;
-      require(WorldData::loadZen(bytes,{name,bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},zen),"meshless ZEN expected");
+      require(WorldData::loadZen(bytes,{name,bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},zen,zenkit::GameVersion::GOTHIC_2),"meshless ZEN expected");
       if(zen.kind=="cameras") {
         require(!Resources::inst->baseZen.files.contains(name),"dialog cameras leaked into the runtime bundle index");
         converted=WorldData::readZen(base/"content/zen"/entry.value.GetString());

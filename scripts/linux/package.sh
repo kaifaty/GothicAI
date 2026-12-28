@@ -145,6 +145,8 @@ add_license "$ROOT/Jivat/THIRD_PARTY_NOTICES.md" Jivat/THIRD_PARTY_NOTICES.md
 add_license "$ROOT/assets/engine-core/fonts/OFL.txt" ptserif/OFL.txt
 add_license "$ROOT/Jivat/common/utils/Unicode-LICENSE.txt" unicode/Unicode-LICENSE.txt
 add_license "$ROOT/Jivat/lib/VENDORED.md" Jivat/lib/VENDORED.md
+add_license "$ROOT/converters/zengin/vendor/ZenKit/license.md" converters/zengin/vendor/ZenKit/license.md
+add_license "$ROOT/converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt" converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt
 while IFS= read -r -d '' file; do
   if grep -Eiq "$LICENSE_NAME" <<< "$(basename "$file")"; then
     add_license "$file" "Jivat/lib/${file#"$ROOT/Jivat/lib/"}"

@@ -288,6 +288,7 @@ void DrawCommands::bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cm
   bindRiverMaps(cmd, scene);
   cmd.setBinding(L_WaterSurface,     *scene.waterSurfaceTex, Sampler::nearest());
   cmd.setBinding(L_WaterSurfaceFlow, *scene.waterFlowTex,    Sampler::bilinear(ClampMode::Repeat));
+  cmd.setBinding(L_WaterSurfaceFoam, *scene.waterFoamTex,    Sampler::bilinear(ClampMode::Repeat));
   }
 
 void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const BindTarget& cx,
@@ -1349,6 +1350,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
       cmd.setBinding(4, *poolBuf);
       cmd.setBinding(5, activePageList);
       cmd.setBinding(6, vsmDispPatches);
+      cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
       cmd.setBinding(7, buckets.orm());
       cmd.setBinding(8, Sampler::trillinear());
       if(Shaders::options().doMeshShading && !shaders.vsmDispRasterMesh.isEmpty()) {

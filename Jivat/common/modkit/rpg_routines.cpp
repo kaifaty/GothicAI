@@ -2,6 +2,7 @@
 #include "modkit/modhooks.h"
 #include "modkit_text.h"
 
+#include "game/gamerules.h"
 #include "game/npcactivityhost.h"
 #include "world/aiqueue.h"
 #include "world/objects/npc.h"

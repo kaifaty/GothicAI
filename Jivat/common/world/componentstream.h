@@ -66,6 +66,8 @@ class ComponentStream final : public ComponentQueue {
       uint64_t retainedGeometryBytes=0;
       uint64_t modelsPrepared=0, modelsReleased=0, modelsCancelled=0;
       uint64_t predicted=0, predictionHits=0, predictionDrops=0;
+      uint64_t ioRequests=0, ioBlocks=0, ioReads=0, ioBytes=0, ioExtraBytes=0;
+      uint64_t bufferBytes=0, bufferPeak=0, bufferReuses=0, poolBytes=0, poolPeak=0, openHandles=0;
       bool reading=false;
       };
     using Read=std::function<std::vector<Entry>(const Catalogue&,const Block&,const std::atomic_bool&)>;

@@ -65,7 +65,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 5242880 ]] || { echo 'Less than 5 GiB free' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --delete --exclude=build/ --exclude=.git/ --exclude=.DS_Store --exclude='*.o' --exclude='*.a' \
-    "$ROOT/Jivat/" "$HOST:$REMOTE/source/Jivat/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-api-remote.sh" "$ROOT/scripts/body_api_suite.py" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_api_report.py" "$ROOT/scripts/body_observe_suite.py" \
@@ -77,7 +77,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/provenance/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -179,7 +179,7 @@ cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" 
    "$task_root/provenance/configure.log" "$task_root/provenance/build.log" \
    "$task_root/provenance/resolver-tests.json" "$out/"
 cp "$task_root/build/jivat/gothic-body-resolver-test" "$out/reference/"
-nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat scripts evals
+nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native scripts evals
 if gq_available; then
   # Execute the exact archived bytes, including Python imports and scenarios.
   # Sync may replace the development tree while this run waits for admission.

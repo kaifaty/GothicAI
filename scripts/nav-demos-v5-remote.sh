@@ -46,7 +46,7 @@ mkdir -p "$task/discovery"
 rsync -rlt --no-links --ignore-existing "$HOME/gothic-ai/nav-memory-v4/discovery/" "$task/discovery/"
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -rt --no-links --ignore-existing \
   "$ROOT/reports/navigation/2026-10-21-demos-v4/manifest.json" "$queue_host:$task/input/v4-manifest.json"
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'

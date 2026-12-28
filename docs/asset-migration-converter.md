@@ -4,7 +4,7 @@ Converter commands, common modules, numerical results and edits of pieces of the
 
 ## Reading, importing and preparing caches
 
-Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P Jivat/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
+Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P sdk/content/native/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
 
 | Decision | Key and update rule |
 |---|---|
@@ -20,12 +20,97 @@ Use an explicit compatible base or fingerprint for offline reads. Existing v2 da
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
 
+## Standalone Gothic II package
+
+The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
+
+```sh
+cmake -S converters/gothic2 -B build/gothic2 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gothic2 --target gothic2-import
+export GOTHIC_AI_GAMEDATA="$PWD/server/src/gothic_ai/gamedata"
+python3 converters/gothic2/package.py build/gothic2/gothic2-import "$INSTALL" "$OUTPUT"
+python3 -I sdk/content/validate.py "$OUTPUT"
+```
+
+For the full base, point `GOTHIC_AI_GAMEDATA` to the same [authored data](../server/src/gothic_ai/gamedata/) on every run. Supply a separate copy with a reduced checkout. Without that input the [AI exporter](../sdk/content/native/common/import/basegothic_ai.cpp) searches upward from the working directory and can omit `base/ai/`. The installation fingerprint alone does not identify those files.
+
+The [import command](../converters/gothic2/main.cpp) calls the same `BaseImport::build` and video implementation as `content-convert`. It selects the game, menu and dialogue library together. The supported [Night of the Raven profiles](../sdk/content/native/common/stocklanguage.h) are Russian (Windows-1251, including compatible replacement subtitles) and Polish Steam (Windows-1250). The [Polish media check](../sdk/content/native/common/polishmedia.cpp) verifies the selected font, glyphs, atlas and a speech sample. Unsupported selections fail.
+
+Use the [Python entry point](../converters/gothic2/package.py) to publish. It stages the combined base and separate videos beside the destination, writes the [SDK manifest](../sdk/content/mapping.md#the-gothic-ii-package) and `report.json`, runs the SDK validator, then renames the staged directory. It refuses an existing output. Review the report for resource, program, NPC, quest, dialogue, sound and video counts, uncaptured definitions, skipped sources and repeated video frames. Keep the installation, package and detailed logs private.
+
+### Verification and limitations
+
+Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/engine/2026-12-28-import-baseline/README.md) using `scripts/content/import_baseline.py`. Repeat from a different installation directory and compare the manifest's placement IDs, parents and transforms. Compare the prepared story graph and output unit records as well as the sampled key and link hashes. Investigate every difference, including changes in the importer digest.
+
+The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
+
+## Component archives
+
+`content-convert prepare <base>` validates each world's catalogue and prepares
+`worlds/<fingerprint>/went-v1/<world directory>.wca` under the base cache.
+Automatic preparation uses the same path. A stale or damaged archive is rebuilt
+under the world cache lock and fully decoded before atomic replacement.
+If preparation fails, the previous file and the immutable base stay in place.
+Rerun preparation after repairing the source. An explicitly selected base without
+a cache can still read loose WENT files. A corrupt selected archive fails validation.
+
+For a standalone SDK world, run `content-convert world-entities <world> <provider> <new directory>`.
+Install the output as `entities/`, including `components.wca`. The placement input
+format is unchanged. For a sparse override, prepare a replacement catalogue and run
+`content-convert world-component-layer <base world> <replacement entities> <new components.wclayer>`.
+Install the file under `worlds/<name>/` in the content root. Apply local content first,
+then enabled packages in resolved order. The last layer addressing a block wins.
+Changes to placement or ownership, component membership or indexed defaults require
+a new catalogue. Layer hashes contribute to save requirements.
+
+[WCA1 and WCL1](../sdk/content/native/common/worldentityarchive.cpp) are little-endian.
+Raw records precede a directory and a 12-byte footer (four magic bytes, directory
+length and directory CRC32 as u32). The directory starts with 0x01020304 and
+64 lowercase ASCII hex digits. WCA1 uses the base fingerprint or the SDK index
+SHA-256, then a u32 byte count and canonical WENT v9 index. This index supplies
+the ordered cell pages and (kind, cell) blocks, owners, stored lengths and CRC32.
+Each page then each block has a u64 absolute offset and u32 decoded length.
+WCL1 binds the SHA-256 of the canonical base index, then stores a u32 count
+and strictly increasing records (u32 slot, stored length, CRC32, u64 offset,
+u32 decoded length). Both formats require contiguous ranges with equal stored
+and decoded lengths, at most 256 MiB per record and 512 MiB per directory.
+Runtime reads only the requested ranges, checks each CRC and decodes before
+publication. An entire layer must validate before any replacement becomes visible.
+
+## ZenGin import profiles
+
+[The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.
+
+For Gothic I `WORLD.ZEN`, as for the four stock Gothic II worlds, `world` preserves the full source scene and builds the entity catalogue from supported components only. Other scene names require complete placement support.
+
+The selected edition controls VOBs, light presets, cameras and dialogue libraries, including repeat reads and serialization checks. It is independent of text encoding. A single external library has no installation marker. Use `content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251] [gothic1|gothic2]`. Omitting the edition selects Gothic II. The converter self-test covers synthetic archives and loose files for both editions. This support covers resource import only. A playable Gothic I package still needs its own gameplay and content checks.
+
+Build `storygraph` with the source adapters for offline analysis. To read prepared lines without ZenKit, use a separate build directory from the repository root.
+
+```sh
+cmake -S Jivat/ai_bridge/storygraph -B build/ou -G Ninja -DSTORYGRAPH_TOOL=OFF
+cmake --build build/ou --target storygraph-ou
+```
+
+### Dependency inventory
+
+[Vendored revisions and local changes](../Jivat/lib/VENDORED.md) track the source snapshots. License links below point to the notices in those snapshots.
+
+| Component | Purpose and license |
+|---|---|
+| [ZenKit](../converters/zengin/vendor/ZenKit/license.md) | GothicKit archive and resource parsers, MIT. The separate Daedalus code in `sdk/content/native/common/daedalus/` derives from the same project. |
+| [libsquish](../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt) | ZenKit texture blocks, MIT. [Cluster fitting](../converters/zengin/vendor/ZenKit/vendor/libsquish/clusterfit.cpp) also credits Ignacio Castano. The importer uses distinct symbols from the copy in Tempest. |
+| [miniz](../sdk/content/native/lib/miniz/LICENSE) | Image and video compression in the converter, MIT. ZenKit's optional zipped VDF support is off by default. |
+| [RapidJSON](../sdk/content/native/lib/rapidjson/license.txt), [cgltf](../sdk/content/native/lib/cgltf/LICENSE), [meshoptimizer](../Jivat/lib/meshoptimizer/LICENSE.md) | Record I/O, GLB and geometry preparation. MIT, with separate third-party notices in the RapidJSON license. |
+| [dmusic](../sdk/content/native/lib/dmusic/LICENSE.md), [TinySoundFont](../sdk/content/native/lib/TinySoundFont/LICENSE) | DirectMusic parsing and soundfont processing, MIT Modern Variant and MIT respectively. |
+| [Tempest](../Jivat/lib/Tempest/LICENSE) | MIT. Jivat uses Tempest. The standalone Gothic II importer and offline libraries build independently. |
+
 ## Offline libraries
 
 Build the C++20 record readers and capture tools without configuring the application, graphics, ZenKit, audio or server. From the repository root run
 
 ```sh
-cmake -S Jivat/cmake/offline -B build/offline -G Ninja
+cmake -S sdk/content/native/cmake/offline -B build/offline -G Ninja
 cmake --build build/offline
 ctest --test-dir build/offline --output-on-failure
 ```
@@ -34,10 +119,11 @@ ctest --test-dir build/offline --output-on-failure
 |---|---|
 | `gothic-content-codecs` | SHA-256, GLB file I/O, meshes, models, world data and chunks. The platform and offline tools use the same implementations. The world reader contract exercises versions 1 and 2. |
 | `gothic-definition-codecs` and `gothic-record-codecs` | The first reads NPC, helper, routine and activity records. The second adds RPG records, effects, dialogue metadata and output units. Only the RPG layer and tools link the second library. |
-| `gothic-program-codec` and `gothic-npc-snapshot` | Read prepared programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
+| `gothic-program-index` | Read `programs.json` metadata. On a combined base, `storygraph-ou` uses this index to match the dialogue language without decoding bytecode. |
+| `gothic-program-codec` and `gothic-npc-snapshot` | Decode complete programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
 | `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
 
-The full checkout supplies the native client's literal references at configure time. For a reduced source tree pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from the matching full build's `runtime-bindings-generated` directory. A partial client scan would change the recipe. Keep the same relative paths for the source files, RapidJSON, cgltf, schema generator and contract. The integrated build always derives its own roots.
+The standalone [binding recipe](../sdk/content/native/cmake/RuntimeBindingRecipe.cmake) scans the SDK sources. The integrated build also passes the client sources through `RUNTIME_CLIENT_ROOT`. To reproduce that client's literal references when building the offline libraries alone, pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from its matching `runtime-bindings-generated` directory. Keep the relative layout of the SDK sources, RapidJSON, cgltf, schema generator and contract.
 
 The module is a library boundary. Raw archive conversion still uses the source adapters in `gothic-base-import`. Cache generation stays in `Jivat/tools/prepare`. The portable manifest validator never executes game rules. To compare captures, use a fresh directory with the reference programs, output units and worlds, regenerate definitions and story data, then compare their bytes against the combined base. Run `gothic-npc-snapshot-contract` with that base selected for the runtime comparison.
 
@@ -61,10 +147,10 @@ The module is a library boundary. Raw archive conversion still uses the source a
   - `resolve-base`  `base` is preparing a full base for offline tools. `native-base` creates a v2 profile for comparison checks. These teams work with the original data of the state game. Transferring DAT modes remains a separate task.
 - **Archives** converter mounts according to the same rules of the game: all `Data/*.vdf` with `OLDER`, each name wins the newest archive.
 - **Common modules**, they're taken by the engine loader:
-  - `common/baseimport.*` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
+  - `converters/zengin/baseimport.cpp` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
   - `common/worlddata.{h,cpp}` — world data and other `.ZEN`, without Tempest: writing, reading, room volumes and independent verification through ASCII ZenKit;
   - `common/modeldata.{h,cpp}` — own records of models, skeletons, animations and morphs: JSON, binary arrays and reconciliation;
-  - `common/asset/` — their own mixes, materials, data of the world and models; `fromzenkit.*`, `worldfromzenkit.cpp`, `modelfromzenkit.cpp` — archetype;
+  - `common/asset/` contains the record types. [Source adapters](../converters/zengin/asset/) translate the ZenKit objects into these types.
   - `common/worldchunks.{h,cpp}` — chunks of the world (`asset::WorldMesh`): writing, reading with edits over, canonical view of the mesh and bit-by-bit comparison;
   - `common/basemesh.{h,cpp}` — (`asset::StaticMesh`): Write, read, and compare `.MRM` fields that the engine reads;
   - `common/gothicglb.{h,cpp}` — general format assistants: complete Gothic recording of `extras` material, accurate number recording, assembly and strict parsing GLB.
@@ -85,7 +171,7 @@ The rest of what the plan is based on:
 
 The entire database is one command - `scripts/content/build-base.sh [папка]` (by default `~/.local/share/gothic-ai/base/v1`): collects a converter, runs a self-test, four worlds, `zen/`, textures, mixes and models, each is checked with the source. Freeze to P6on Mac — 9 s 416 MB  104 MB (Khorinis 473 502 triangle, 87 963,  331 888, Dragon Island 93 002),  287 MB textures, mixing 25 MB. New dimensions and time of the data of the world are given in the journal P6below.  Ryzen – with an explicit task folder only.
 
-Collect and check the converter:
+Build and check the standalone converter in a full checkout. For engine-specific preparation commands use the [developer build](development.md#developer-tools).
 
 ```sh
 cmake -S scripts/convert -B ~/.cache/gothic-ai/content-convert-build -G Ninja -DCMAKE_BUILD_TYPE=Release

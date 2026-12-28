@@ -1,4 +1,5 @@
 #include "npckeys.h"
+#include "game/gamerules.h"
 #include "game/rpgvocabulary.h"
 #include "world/objects/npc.h"
 #include "world/world.h"

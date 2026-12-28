@@ -103,6 +103,8 @@ class Simulation final {
     explicit Simulation(std::string world);
     const Catalogue* catalogueFor(const Key& key) const { return worlds.at(active).catalogueFor(key).get(); }
     void attachNeighbour(std::string_view world,std::shared_ptr<const Catalogue> catalogue);
+    static std::shared_ptr<const Catalogue> loadCatalogue(const std::filesystem::path& directory,
+                                                          const WorldChunkManifest& manifest);
     const Catalogue& openCatalogue(const std::filesystem::path& directory);
     Mechanisms& mechanisms() { return current().definitions; }
     void bindReceiver(std::string_view name,uint32_t handle);

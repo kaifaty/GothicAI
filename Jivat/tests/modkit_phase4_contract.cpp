@@ -13,6 +13,7 @@
 //      - Real `evaluateItemTooltip` + `Gothic::onShowModPanel`/`onCloseModPanel` round-trip.
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "gamemusic.h"
 #include "gothic.h"

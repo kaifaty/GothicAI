@@ -56,6 +56,7 @@ const uint L_VsmPageAtlas = 20;
 const uint L_InstancePrev = 21; // instanceMem after the previous frame (InstanceStorage::ssboPrev), motion vectors
 const uint L_WaterSurface     = L_FogLut;   // the solver's surface (WATER)
 const uint L_WaterSurfaceFlow = L_FogLutMs; // its slope and velocity (WATER_SURFACE)
+const uint L_WaterSurfaceFoam = L_Normal;   // its foam (WATER_SURFACE)
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
 const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
@@ -283,6 +284,7 @@ layout(binding = L_RiverFlow)        uniform sampler2D riverFlowMap;
 layout(binding = L_RiverSim)         uniform sampler2D riverSimMap;
 #if defined(WATER_SURFACE)
 layout(binding = L_WaterSurfaceFlow) uniform sampler2D surfaceFlowMap;
+layout(binding = L_WaterSurfaceFoam) uniform sampler2D surfaceFoamMap;
 #endif
 #endif
 

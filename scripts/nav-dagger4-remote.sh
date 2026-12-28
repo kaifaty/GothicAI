@@ -327,7 +327,7 @@ print(json.dumps(dict(event="dagger4_round1_collection_preserved", **counts)))
 TRAIN_CHECK
 TRAIN_INPUTS
   rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.pytest_cache --exclude=.git \
-    "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" "$queue_host:$task/input/v5-compact.json"
   ssh "$queue_host" "mkdir -p '$task/source/reports/navigation/2026-10-31-eval-screen'"
   rsync -rt --no-links "$ROOT/reports/navigation/2026-10-31-eval-screen/eval-screen.jsonl" \
@@ -965,7 +965,7 @@ target.write_text(content)
 SELECT
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 ssh "$queue_host" "cat > '$task/smoke.sh'" <<'PHASE'
 #!/usr/bin/env bash
 set -euo pipefail

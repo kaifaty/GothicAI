@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace zenkit { enum class GameVersion; }
+
 namespace daedalus {
   class DaedalusVm;
   }
@@ -29,8 +31,8 @@ std::unique_ptr<daedalus::DaedalusVm> loadVm(CheckSource source);
 // on original saves (check.cpp); with `traceNode`, both computations of that dialog are printed. With
 // `effects`, what the dialogs and choices do is checked instead of when they are offered (effects.h); with
 // `exec`, their programs run by the Interpreter against the VM (execcheck.h).
-int checkSaves(CheckSource source, const Model& m, const std::vector<std::string>& saves, const char* traceNode,
-               bool verbose, bool effects = false, bool exec = false);
+int checkSaves(CheckSource source, zenkit::GameVersion version, const Model& m, const std::vector<std::string>& saves,
+               const char* traceNode, bool verbose, bool effects = false, bool exec = false);
 // in `rounds` random states per dialog (fuzz.cpp); `only`: one dialog
 int fuzzConditions(CheckSource source, const Model& m, uint32_t rounds, const char* only, bool verbose);
 // what dialogs and choices do, in `rounds` random states each (fuzz.cpp)

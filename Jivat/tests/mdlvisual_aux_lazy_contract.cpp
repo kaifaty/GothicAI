@@ -13,6 +13,7 @@
 
 #include "asset/modeltypes.h"
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"

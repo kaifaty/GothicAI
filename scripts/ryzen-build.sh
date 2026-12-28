@@ -128,8 +128,6 @@ def publish(path, name=None):
         os.replace(shutil.copy2(path, temp), out)
 
 targets = set(sys.argv[3:])
-if 'Gothic2Notr' in targets:
-    targets.add('content-convert')
 # These two check targets produce binaries consumed by later teacher jobs.
 if 'check-navmemoryteacher' in targets:
     targets.add('gothic-navmemoryteacher-contract')

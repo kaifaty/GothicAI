@@ -4,6 +4,7 @@
 #include "physics/terrainobjects.h"
 #include "physics/itemwakepath.h"
 #include "graphics/mesh/protomesh.h"
+#include "game/gamerules.h"
 #include "game/rpgvocabulary.h"
 #include "objects/item.h"
 #include "objects/npc.h"

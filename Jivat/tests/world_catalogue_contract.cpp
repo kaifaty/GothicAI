@@ -11,6 +11,7 @@
 // Needs GOTHIC_DIR and a ready base for NEWWORLD.
 
 #include "basestore.h"
+#include "sceneinstance.h"
 #include "commandline.h"
 #include "graphics/landscapestart.h"
 #include "graphics/mesh/protomesh.h"
@@ -632,8 +633,137 @@ void componentStreaming(const fs::path& root) {
   other.components={Collision{"next"},bell};
   Catalogue::write(dir/"entities",manifest,{first,second,other});
   const auto index=Catalogue::open(dir/"entities",manifest);
+  {
+  const auto fingerprint=BaseImport::sha256File(dir/"entities/index.bin");
+  const auto archive=dir/"entities/components.wca",copy=root/"copy.wca",layer=root/"sound.wca";
+  auto rejects=[](const char* reason,auto operation) {
+    try { operation(); }
+    catch(const std::runtime_error&) { return; }
+    throw std::runtime_error(reason);
+    };
+  index.pack(archive,manifest,fingerprint);
+  index.pack(copy,manifest,fingerprint);
+  const auto bytes=readText(archive);
+  require(bytes.size()>=12 && bytes==readText(copy),"non-deterministic component archive");
+  rejects("accepted stale fingerprint",[&]{ Catalogue::openArchive(archive,manifest,std::string(64,'f')); });
+  auto damaged=bytes;
+  damaged[bytes.size()-9]^=1; // WCA version in the footer
+  writeText(copy,damaged);
+  rejects("accepted unknown archive version",[&]{ Catalogue::openArchive(copy,manifest,fingerprint); });
+  writeText(copy,bytes.substr(0,bytes.size()-1));
+  rejects("accepted truncated archive",[&]{ Catalogue::openArchive(copy,manifest,fingerprint); });
+  {
+  // Keep the outer checksum valid to reach structural checks.
+  auto corruptDirectory=[&](const fs::path& source,auto change) {
+    auto data=fileBytes(source);
+    const auto length=get32(data,data.size()-8);
+    const auto start=data.size()-12-length;
+    change(data,start);
+    put32(data,data.size()-4,worldChunkCrc32(data.data()+start,length));
+    writeBytes(copy,data);
+    };
+  corruptDirectory(archive,[](auto& data,size_t start) {
+    put32(data,start+72+get32(data,start+68),UINT32_MAX);
+    });
+  rejects("accepted invalid range",[&]{ Catalogue::openArchive(copy,manifest,fingerprint); });
+  auto packed=Catalogue::openArchive(archive,manifest,fingerprint);
+  packed.verify();
+  auto damage=[&](Kind kind) {
+    const auto* part=packed.block(kind,{0,0});
+    require(part && part->size,"missing archived block");
+    damaged.at(size_t(part->offset)+part->size-1)^=1;
+    };
+  damaged=bytes;
+  damage(Kind::Model);
+  damage(Kind::Collision);
+  writeText(copy,damaged);
+  const auto isolated=Catalogue::openArchive(copy,manifest,fingerprint);
+  require(isolated.read(Kind::Sound,{0,0}).size()==2,"unrelated archive damage blocked sound");
+  for(auto kind:{Kind::Model,Kind::Collision})
+    rejects("accepted corrupt component",[&]{ isolated.read(kind,{0,0}); });
+  rejects("verified corrupt archive",[&]{ isolated.verify(); });
+
+  auto changed=other;
+  std::get<WorldEntities::Sound>(changed.components.back()).clip="chime";
+  Catalogue::write(root/"modified",manifest,{changed,second,first});
+  const auto replacement=Catalogue::open(root/"modified",manifest);
+  packed.writeLayer(layer,replacement);
+  packed.writeLayer(root/"repeat.wca",replacement);
+  require(readText(layer)==readText(root/"repeat.wca"),"non-deterministic sound layer");
+  {
+  auto localChange=second;
+  std::get<WorldEntities::Sound>(localChange.components.front()).clip="gong";
+  Catalogue::write(root/"both",manifest,{changed,localChange,first});
+  const auto both=root/"both.wclayer";
+  packed.writeLayer(both,Catalogue::open(root/"both",manifest));
+  corruptDirectory(both,[](auto& data,size_t start) {
+    put32(data,start+72+24,get32(data,start+72));
+    });
+  rejects("accepted duplicate layer key",[&]{ packed.applyLayer(copy); });
+  require(std::get<WorldEntities::Sound>(packed.read(Kind::Sound,{0,0})[1].value)==bell,
+          "failed layer partially published");
+  }
+  packed.applyLayer(root/"both.wclayer");
+  const auto* localOwners=packed.block(Kind::Sound,{0,0});
+  require(!packed.overridden(Kind::Sound,localOwners->owners.at(0)) &&
+          packed.overridden(Kind::Sound,localOwners->owners.at(1)),"unchanged neighbour marked as overridden");
+  packed.applyLayer(layer);
+  std::vector<Placement> authored={first,second,other};
+  packed.applyTo(authored);
+  require(std::get<WorldEntities::Sound>(authored[1].components.front()).clip=="gong" &&
+          std::get<WorldEntities::Sound>(authored[2].components.back()).clip=="chime","SDK layer order differs");
+  packed=Catalogue::openArchive(archive,manifest,fingerprint);
+  packed.applyLayer(layer);
+  const auto local=packed.read(Kind::Sound,{0,0}),remote=packed.read(Kind::Sound,{1,0});
+  require(local.size()==2 && std::get<WorldEntities::Sound>(local[0].value)==bell &&
+          std::get<WorldEntities::Sound>(local[1].value)==bell && remote.size()==1 &&
+          packed.identities()[remote[0].entity].key==other.key &&
+          std::get<WorldEntities::Sound>(remote[0].value).clip=="chime","sound layer crossed cell boundaries");
+  auto swap=first;
+  std::get<Model>(swap.components[1]).asset="replacement";
+  std::get<Collision>(swap.components[2]).asset="collider";
+  Catalogue::write(root/"swapped",manifest,{swap,second,other});
+  index.writeLayer(root/"swap.wclayer",Catalogue::open(root/"swapped",manifest));
+  packed.applyLayer(root/"swap.wclayer");
+  SceneEntry source;
+  source.placement=first.key;
+  source.visible=true;
+  source.visual=std::make_shared<asset::VisualMesh>();
+  source.visual->type=asset::VisualType::MESH;
+  source.visual->name="mesh";
+  for(bool graphics:{false,true}) {
+    StaticObjects objects(packed,graphics,true);
+    const auto* entry=objects.resolve(source);
+    require(entry && (!graphics || entry->second.model.asset=="replacement") &&
+            entry->second.collision.asset=="collider","scene overwrote a component layer");
+    }
+  auto effect=first;
+  WorldEntities::Particle fx;
+  fx.visual="fire";
+  effect.components={fx};
+  Catalogue::write(root/"fire",manifest,{effect});
+  auto particles=Catalogue::open(root/"fire",manifest);
+  std::get<WorldEntities::Particle>(effect.components.front()).visual="sparks";
+  Catalogue::write(root/"sparks",manifest,{effect});
+  particles.writeLayer(root/"effect.wclayer",Catalogue::open(root/"sparks",manifest));
+  particles.applyLayer(root/"effect.wclayer");
+  source.visual->name="fire";
+  StaticObjects effects(particles,true,false);
+  const auto installed=effects.takeScene(effect.key,source.visual.get());
+  require(installed && std::get<WorldEntities::Particle>(*installed).visual=="sparks","particle override lost");
+  damaged=bytes;
+  damage(Kind::Light);
+  }
+  require(readText(archive)==bytes,"layer modified the base archive");
   const auto lamp=dir/"entities/light.bin";
-  writeText(lamp,std::string(size_t(fs::file_size(lamp)),'X'));
+  const auto original=readText(lamp);
+  writeText(lamp,std::string(original.size(),'X'));
+  rejects("packed corrupt source",[&]{ index.pack(root/"failed.wca",manifest,fingerprint); });
+  require(!fs::exists(root/"failed.wca"),"published incomplete archive");
+  writeText(lamp,original);
+  // Only the archive has a broken light, so the session must use it to detect the error.
+  writeText(archive,damaged);
+  }
   const auto away=root/"other";
   Catalogue::write(away/"entities",writeWorldChunks(selectionMesh(),{"AWAY",1,7},away),{});
   const WorldEntities::Scene scenes[]={{dir,{},{}},{away,{},{}}};
@@ -704,6 +834,56 @@ void componentStreaming(const fs::path& root) {
   auto drain=[&](Stream& stream) {
     waitComponent([&]{ stream.pump(frame); return !stream.stats().pending && !stream.stats().reading; });
     };
+  {
+  // Two neighbouring ranges, with two consumers of one placement and a
+  // second placement in the same block. Cancel only one consumer in flight.
+  size_t sounds=0;
+  Stream stream(game,limits,{
+    [&](const Stream::Resource& r,const Instance&) {
+      require(r.kind==Kind::Sound && std::get<WorldEntities::Sound>(*r.data)==bell,"wrong batched component");
+      ++sounds;
+      },
+    [](const Stream::Resource&,Simulation*){}
+    });
+  const auto localBytes=index.block(Kind::Sound,{0,0})->size;
+  const auto remoteBytes=index.block(Kind::Sound,{1,0})->size;
+  const auto total=localBytes+remoteBytes;
+  const auto local=stream.request(a,Kind::Sound,{Reason::Listener,1});
+  const auto child=stream.request(b,Kind::Sound,{Reason::Listener});
+  const auto remote=stream.request(c,Kind::Sound,{Reason::Listener});
+  stream.pump({total,0,frame.until});
+  const auto keep=stream.request(a,Kind::Sound,{Reason::Listener,2});
+  stream.cancel(local);
+  drain(stream);
+  const auto stats=stream.stats();
+  require(local && sounds==3 && stream.status(local)==Status::Missing && stream.status(keep)==Status::Resident &&
+          stream.status(child)==Status::Resident && stream.status(remote)==Status::Resident &&
+          stats.ioBlocks==2 && stats.ioReads==1 && stats.ioBytes==total && !stats.ioExtraBytes &&
+          stats.openHandles && stats.bufferPeak>=total && stats.poolPeak>=stats.bufferPeak && stats.poolPeak<=limits.bytes,
+          "shared range was reread, overread or cancelled for a live consumer");
+  for(auto ticket:{keep,child,remote}) stream.cancel(ticket);
+  require(!stream.stats().bytes && !stream.stats().bufferBytes,"shared read leaked a reservation");
+
+  // The next frame permits only the first range, reusing the same buffer.
+  const auto again=stream.request(a,Kind::Sound,{Reason::Listener});
+  const auto far=stream.request(c,Kind::Sound,{Reason::Listener});
+  stream.pump({localBytes,0,frame.until});
+  waitComponent([&]{ stream.pump({0,UINT64_MAX,frame.until}); return !stream.stats().reading; });
+  require(stream.status(again)==Status::Resident && stream.status(far)==Status::Pending &&
+          stream.stats().ioBytes==total+localBytes && stream.stats().bufferReuses,"batch exceeded frame budget or lost buffer");
+  stream.cancel(again);
+  stream.cancel(far);
+
+  // A CRC failure in one range must not poison its neighbour.
+  const auto bad=stream.request(a,Kind::Light,{Reason::View});
+  const auto good=stream.request(a,Kind::Sound,{Reason::Listener});
+  drain(stream);
+  require(stream.status(bad)==Status::Failed && stream.status(good)==Status::Resident &&
+          stream.stats().ioReads==3 && sounds==5,"bad CRC escaped its range");
+  stream.cancel(bad);
+  stream.cancel(good);
+  require(!stream.stats().bytes && !stream.stats().bufferBytes,"failed block retained a buffer");
+  }
   {
   Stream stream(game,limits,callbacks);
   const auto listen=stream.request(a,Kind::Sound,{Reason::Listener,1});
@@ -830,6 +1010,16 @@ void componentStreaming(const fs::path& root) {
   require(stream.status(blocked)==Status::Resident,"deferred component never resumed");
   }
   {
+  const auto charge=Stream::reservation(*index.block(Kind::Collision,{0,0}));
+  Stream stream(game,{3,charge,charge},callbacks);
+  const auto optional=stream.request(a,Kind::Collision,{Reason::Prefetch});
+  stream.pump(frame);
+  const auto mandatory=stream.request(a,Kind::Collision,{Reason::Support});
+  drain(stream);
+  require(optional && stream.status(optional)==Status::Missing && stream.status(mandatory)==Status::Resident &&
+          stream.stats().ioReads==1,"rejected prediction poisoned mandatory support");
+  }
+  {
   // Complete a genuine old read after each invalidation, even if cancellation
   // has been observed. The final session deliberately reuses the same IDs.
   std::atomic_bool started=false,allow=false,stopped=false;
@@ -840,7 +1030,7 @@ void componentStreaming(const fs::path& root) {
     return cat.read(block.kind,block.cell);
     });
   published.clear();
-  for(int step=0;step<3;++step) {
+  for(int step=0;step<4;++step) {
     started=false;
     allow=false;
     stopped=false;
@@ -853,10 +1043,14 @@ void componentStreaming(const fs::path& root) {
       game.move(a,transform);
       }
     if(step==1) game.remove(c);
-    if(step==2) game=fresh();
+    if(step==2) {
+      game.enter("AWAY");
+      game.enter("SESSION");
+      }
+    if(step==3) game=fresh();
     require(stream.status(stale)==Status::Missing,"obsolete ticket survived invalidation");
     if(step==1) game=fresh();
-    if(step==2) {
+    if(step==3) {
       require(game.placed(other.key)==c,"expected reused entity id");
       stream.request(c,Kind::Sound,{Reason::Listener});
       game.setSound(c,true);
@@ -865,7 +1059,7 @@ void componentStreaming(const fs::path& root) {
     allow=true;
     drain(stream);
     require(stream.stats().kinds[size_t(Kind::Sound)].discarded==uint64_t(step+1) &&
-            (step==2 ? published.size()==1 && latest : stopped && published.empty()),"published obsolete work");
+            (step==3 ? published.size()==1 && latest : stopped && published.empty()),"published obsolete work");
     }
   }
   {
@@ -890,22 +1084,36 @@ void componentStreaming(const fs::path& root) {
   }
   std::atomic_bool started=false,cancelled=false;
   {
-  Stream stream(game,limits,callbacks,[&](const Catalogue&,const Block&,const std::atomic_bool& stop) {
+  Stream stream(game,limits,callbacks,[&](const Catalogue& cat,const Block& block,const std::atomic_bool& stop) {
+    if(block.kind==Kind::Collision) return cat.read(block.kind,block.cell,&stop);
     started=true;
     waitComponent([&]{ return stop.load(); });
     cancelled=true;
     return std::vector<Entry>{};
     });
-  stream.request(a,Kind::Model,{Reason::View});
+  const auto background=stream.request(a,Kind::Model,{Reason::NearView});
   stream.pump(frame);
   waitComponent([&]{ return started.load(); });
+  const auto support=stream.request(a,Kind::Collision,{Reason::Support});
+  waitComponent([&]{ stream.pump(frame); return stream.status(support)==Status::Resident; });
+  require(!cancelled && stream.status(background)==Status::Pending,"support waited for the background reader");
   }
   require(cancelled,"shutdown did not stop the reader");
   Stream reopened(game,limits,callbacks);
   const auto model=reopened.request(a,Kind::Model,{Reason::View});
   drain(reopened);
   require(reopened.status(model)==Status::Resident,"stream did not reopen");
-  std::puts("Component stream: independent owners, budgets, cancellation, 3 late reads discarded, shutdown and reopen passed");
+  reopened.cancel(model);
+  // Truncate a live generation after indexing, leaving all but one byte of
+  // the requested range. A partial response must not reach the owner.
+  const auto* part=game.catalogueFor(first.key)->block(Kind::Sound,{0,0});
+  fs::resize_file(dir/"entities/components.wca",part->offset+part->size-1);
+  const auto before=published.size();
+  const auto partial=reopened.request(a,Kind::Sound,{Reason::Listener});
+  drain(reopened);
+  require(reopened.status(partial)==Status::Failed && published.size()==before &&
+          !reopened.stats().bytes && !reopened.stats().bufferBytes,"partial range published or leaked a reservation");
+  std::puts("Component stream: batched ranges, independent owners, budgets, cancellation, 4 late reads discarded, shutdown and reopen passed");
   }
 
 void fixtureSets(const fs::path& root) {

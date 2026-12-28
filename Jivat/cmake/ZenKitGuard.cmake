@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 function(zenkit_guard_is_game_path root path result)
-  foreach(directory common ai_bridge game)
+  foreach(directory common ai_bridge game ../sdk/content/native/common ../sdk/content/native/ai_bridge)
     set(prefix "${root}/${directory}")
     cmake_path(IS_PREFIX prefix "${path}" NORMALIZE matches)
     if(matches)

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,16 @@ inline bool isWorldProjected(Class cls) {
 
 inline bool canSeamBlend(Class a, Class b) {
   return a!=Class::None && b!=Class::None && (isWorldProjected(a) || isWorldProjected(b));
+  }
+
+// A valid bucket with key zero contributes only an undisplaced edge. Height field keys
+// live above the color key range and match across materials sharing the same projection.
+inline bool needsSeam(Class a, uint16_t keyA, Class b, uint16_t keyB) {
+  if(keyA==keyB)
+    return false;
+  if(keyA>MaxMatKey || keyB>MaxMatKey)
+    return true;
+  return keyA!=0u && keyB!=0u && canSeamBlend(a,b);
   }
 
 // Packed per-bucket landscape metadata (stored in BucketGpu::landscapeMeta):
@@ -167,7 +178,7 @@ inline float bitsFloat(uint32_t u) {
   }
 
 // Pack 3D seam segments into the GPU 256x256 wrapped spatial hash grid SSBO.
-// Header (4 words): [GridSide (0 if empty), GridBinCm, segCount, 0]
+// Header (4 words): [GridSide (0 if empty), GridBinCm, segCount, optional relief table offset]
 // Table  (GridSide*GridSide words): (wordOffset << 6) | count
 // Payload: 9 words per segment instance in each covered bin:
 //   [0..2] ax, ay, az (floatBits)
@@ -175,8 +186,8 @@ inline float bitsFloat(uint32_t u) {
 //   [6]    bucketA (32-bit DrawBuckets::Id)
 //   [7]    bucketB (32-bit DrawBuckets::Id)
 //   [8]    matKeyA | (matKeyB << 13) | (clsA << 26) | (clsB << 29)
-inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
-  if(segs.empty())
+inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs, std::span<const SeamSeg> contacts = {}) {
+  if(segs.empty() && contacts.empty())
     return {0u, GridBinCm, 0u, 0u};
 
   const size_t cellCount = size_t(GridSide) * size_t(GridSide);
@@ -184,27 +195,30 @@ inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
   const float invBin = 1.f / float(GridBinCm);
   const uint32_t mask = GridSide - 1u;
 
-  auto visitBins = [&](const SeamSeg& s, auto&& fn) {
-    const float loX = std::min(s.ax, s.bx) - SeamPadCm;
-    const float hiX = std::max(s.ax, s.bx) + SeamPadCm;
-    const float loZ = std::min(s.az, s.bz) - SeamPadCm;
-    const float hiZ = std::max(s.az, s.bz) + SeamPadCm;
+  constexpr float contactPadCm = 24.f;
+  auto visitBins = [&](const SeamSeg& s, bool contact, auto&& fn) {
+    const float pad = contact ? contactPadCm : SeamPadCm;
+    const float loX = std::min(s.ax, s.bx) - pad;
+    const float hiX = std::max(s.ax, s.bx) + pad;
+    const float loZ = std::min(s.az, s.bz) - pad;
+    const float hiZ = std::max(s.az, s.bz) + pad;
     const int32_t ix0 = int32_t(std::floor(loX * invBin));
     const int32_t ix1 = int32_t(std::floor(hiX * invBin));
     const int32_t iz0 = int32_t(std::floor(loZ * invBin));
     const int32_t iz1 = int32_t(std::floor(hiZ * invBin));
     // Guard against huge degenerate spans (cap to 32 cells per axis = 128 m)
-    if(ix1 - ix0 > 32 || iz1 - iz0 > 32)
+    if(!contact && (ix1 - ix0 > 32 || iz1 - iz0 > 32))
       return;
-    for(int32_t iz = iz0; iz<=iz1; ++iz) {
+    // A long contact can wrap, but each bin needs at most one copy.
+    for(int32_t iz = iz0; iz<=std::min(iz1,iz0+int32_t(GridSide)-1); ++iz) {
       const uint32_t rz = (uint32_t(iz) & mask) * GridSide;
-      for(int32_t ix = ix0; ix<=ix1; ++ix)
+      for(int32_t ix = ix0; ix<=std::min(ix1,ix0+int32_t(GridSide)-1); ++ix)
         fn(rz + (uint32_t(ix) & mask));
       }
     };
 
   for(const auto& s : segs) {
-    visitBins(s, [&](uint32_t bin) {
+    visitBins(s, false, [&](uint32_t bin) {
       if(counts[bin]<MaxBinEntries)
         ++counts[bin];
       });
@@ -236,7 +250,7 @@ inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
                         ((uint32_t(s.clsB) & 0x7u) << 29u);
     const uint32_t fax = floatBits(s.ax), fay = floatBits(s.ay), faz = floatBits(s.az);
     const uint32_t fbx = floatBits(s.bx), fby = floatBits(s.by), fbz = floatBits(s.bz);
-    visitBins(s, [&](uint32_t bin) {
+    visitBins(s, false, [&](uint32_t bin) {
       if(written[bin]>=counts[bin])
         return;
       const uint32_t at = writeAt[bin] + written[bin] * SeamWords;
@@ -251,6 +265,39 @@ inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
       out[at + 8u] = w8;
       ++written[bin];
       });
+    }
+  // Geometry contacts cannot be dropped at MaxBinEntries. Keep their uncapped ranges
+  // separate so they neither evict shading seams nor cost a scan through unrelated materials.
+  if(!contacts.empty()) {
+    constexpr uint32_t words = 7u;
+    std::fill(counts.begin(),counts.end(),0u);
+    for(const auto& s:contacts)
+      visitBins(s,true,[&](uint32_t bin) { ++counts[bin]; });
+    out[3] = cursor;
+    size_t end = out.size()+cellCount+2u;
+    for(size_t i=0;i<cellCount;++i) {
+      writeAt[i] = uint32_t(end);
+      end += size_t(counts[i])*words;
+      if(end>UINT32_MAX)
+        throw std::overflow_error("Landscape contact table exceeds GPU word range");
+      }
+    out.resize(end);
+    out[cursor] = floatBits(contactPadCm);
+    std::copy(writeAt.begin(),writeAt.end(),out.begin()+cursor+1u);
+    out[cursor+1u+cellCount] = uint32_t(end);
+    for(const auto& s:contacts) {
+      visitBins(s,true,[&](uint32_t bin) {
+        const uint32_t at = writeAt[bin];
+        writeAt[bin] += words;
+        out[at] = s.matKeyA | (uint32_t(s.matKeyB)<<16u);
+        out[at+1] = floatBits(s.ax);
+        out[at+2] = floatBits(s.ay);
+        out[at+3] = floatBits(s.az);
+        out[at+4] = floatBits(s.bx);
+        out[at+5] = floatBits(s.by);
+        out[at+6] = floatBits(s.bz);
+        });
+      }
     }
   return out;
   }
