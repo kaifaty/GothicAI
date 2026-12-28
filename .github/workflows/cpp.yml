@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && github.head_ref == 'codex/jd-pch-01a2' && 180 || 60 }}
+    timeout-minutes: 60
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -594,70 +594,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Compare standard library PCH on cold builds, Material rebuilds and cache replay
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/jd-pch-01a2'
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/probe.cmake" <<'CMAKE'
-          function(enable_probe_pch)
-            foreach(target IN ITEMS engine-platform engine-rpg)
-              set_property(TARGET ${target} PROPERTY DISABLE_PRECOMPILE_HEADERS OFF)
-              target_precompile_headers(${target} PRIVATE <algorithm> <array> <cmath> <vector>)
-              target_compile_options(${target} PRIVATE -Werror=invalid-pch)
-            endforeach()
-          endfunction()
-          cmake_language(DEFER CALL enable_probe_pch)
-          CMAKE
-
-          measure() {
-            local phase=$1 log="$RUNNER_TEMP/$variant-$1.log"
-            ccache --zero-stats
-            # Maximum RSS is per process, not the sum of all parallel workers.
-            /usr/bin/time -f "PCH $variant $phase wall_s=%e user_s=%U sys_s=%S max_process_kib=%M" \
-              cmake --build "$build" --target Gothic2Notr > "$log" 2>&1 || { tail -80 "$log"; exit 1; }
-            grep '^PCH ' "$log"
-            grep -c 'Building CXX object' "$log"
-            ccache --show-stats --verbose
-          }
-
-          for variant in plain pch; do
-            export CCACHE_DIR="$RUNNER_TEMP/ccache-$variant"
-            mkdir "$CCACHE_DIR"
-            build="Jivat/build-$variant"
-            flags=()
-            if [[ "$variant" == pch ]]; then
-              flags+=("-DCMAKE_PROJECT_Jivat_INCLUDE=$RUNNER_TEMP/probe.cmake")
-            fi
-            cmake -S Jivat -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              '-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG' '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG' \
-              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-              -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DJIVAT_ENABLE_LTO=OFF \
-              -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "${flags[@]}" \
-              "-DFETCHCONTENT_SOURCE_DIR_IXWEBSOCKET=$RUNNER_TEMP/fetchcontent/ixwebsocket-src"
-            measure cold
-            if [[ "$variant" == pch ]]; then
-              # Ask GCC to report the actual PCH used by a representative TU in each target.
-              python3 - "$build" <<'PY'
-          import json, pathlib, shlex, subprocess, sys
-          root = pathlib.Path(sys.argv[1])
-          commands = json.loads((root / "compile_commands.json").read_text())
-          for target in ("engine-platform", "engine-rpg"):
-              pch = root / "CMakeFiles" / (target + ".dir") / "cmake_pch.hxx.gch"
-              print(target, "pch_bytes", pch.stat().st_size)
-              row = next(r for r in commands if r["file"].endswith(".cpp") and
-                         f"CMakeFiles/{target}.dir/cmake_pch.hxx" in r["command"])
-              cmd = shlex.split(row["command"])
-              cmd[cmd.index("-o") + 1] = "/dev/null"
-              result = subprocess.run(cmd + ["-H"], cwd=row["directory"], stderr=subprocess.PIPE, text=True)
-              used = [line for line in result.stderr.splitlines() if line.startswith("! ") and line.endswith("cmake_pch.hxx.gch")]
-              if result.returncode or not used:
-                  sys.exit(result.stderr[:2500] + "\nPCH was not used for " + row["file"])
-              print(row["file"], used)
-          PY
-            fi
-            touch Jivat/common/graphics/material.h
-            CCACHE_DISABLE=1 measure material
-            ninja -C "$build" -t clean Gothic2Notr
-            measure replay
-          done
