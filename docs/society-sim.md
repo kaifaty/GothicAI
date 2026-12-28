@@ -1386,3 +1386,26 @@ Direct discounts settled 3,080 times. Personal losses rose by 127 portions. The 
 **Decision.** Reject the shelf rule. Lower retail prices coincided with lower bids and more poverty (6,041 to 8,932 person-days). In free villages annual hunger was 815,921 / 633,106 / 859,069 / 679,205 hours in the same arm order. Carry direct alone into the interaction test, retaining the control for deployment. No annual arm passed #2643 on every seed. All daily balances held at 10,900 and repeating both on assigned 101 matched every CSV. A next test could hold wholesale bids fixed, charging the difference to the shop and stopping on insolvency.
 
 **Failure trace.** In that combined run, resident 13 spent all of day 138 critically hungry. Of 51 critical menus without rations that day, all shops were hostile on 26 and closed or hostile on the other 25. At day 180 the resident still had 45 coins. By year end 240 of 301 harvested lots had spoiled. The matching control recorded just five critical minutes. Check access to a second independent seller before attributing this failure to price alone.
+
+### Work selection (#2962)
+
+**Prediction.** [Jensen's fisheries study](https://files.givewell.org/files/DWDA%202009/Interventions/jensen2007.pdf) links market information to less unsold fish. These villagers have only local beliefs and personal history. If speculative harvesting drives waste, selling inventory or accepting funded work should reduce losses. If legal alternatives are scarce, choice alone may barely change. Reject adoption if shortages, hunger or income among previously poor residents worsen.
+
+Use the [seller price controls](#seller-prices-2961) with unchanged prices and compare with `--work-trial`. The external policy requires memory and private hiring. After Teacher selects work, rank legal alternatives from other work categories by estimated coins per hour. Include travel, waiting and a dwell penalty for switching. Use prior receipts and losses with one assumed success and failure, remembered bids and shortages, family food value, commission and a conservative hour in the field for hires. This is a proxy. Sales menus and rejected deliveries can include tools, barter has zero cash proceeds and actual harvest time depends on skill. Active contracts keep their existing settlement and cancellation rules. Meals, sleep and non-work choices keep Teacher priority.
+
+With `--access`, sum `society-work.csv` through each checkpoint including day zero. Switches compare successive work choices across breaks. A return requires a previous field choice. These counts measure decisions, including interrupted ones. Use the job ledger for completed contracts.
+
+**Results.** Six assigned worlds per arm. The income cohort contains anyone with at least one seven-day poverty flag in the control through that horizon. Net cash is wages and sales less goods, job payments, taxes, food and peer purchases. Transfers, borrowing and changes in stores are outside this measure. Shortage days have fewer than 30 ready portions across the village.
+
+| Day | Arm | Switches | Field exits / returns | Starts / paid | Poor cohort net | Poor person-days | Critical h | Shortage days |
+|---:|---|---:|---|---|---:|---:|---:|---:|
+| 7 | Teacher | 2,193 | 1,130 / 1,033 | 14 / 7 | No cohort | 0 | 5.6 | 0 |
+| 7 | Trial | 2,236 | 1,148 / 1,051 | 20 / 7 | No cohort | 0 | 4.6 | 0 |
+| 30 | Teacher | 9,387 | 4,717 / 4,640 | 14 / 7 | −2,028 (62) | 331 | 1,131 | 0 |
+| 30 | Trial | 9,351 | 4,694 / 4,618 | 20 / 7 | −1,903 (62) | 246 | 936 | 0 |
+| 365 | Teacher | 104,047 | 52,039 / 51,978 | 14 / 7 | −16,005 (124) | 6,041 | 40,436 | 0 |
+| 365 | Trial | 104,982 | 52,505 / 52,438 | 20 / 7 | −16,505 (124) | 5,648 | 37,644 | 0 |
+
+Against unchanged prices there were 6,163 overrides. At most 25 distinct residents switched away from a field within a day versus 24 before. This bounds collective movement at daily resolution, without establishing simultaneous departure. Extra starts yielded no extra paid jobs. Contrary to the prediction, harvest rose from 115,131 to 116,882 lots and lost portions from 67,088 to 69,621. Free villages had 1,537 shortage days versus 1,511 despite critical hours falling from 815,921 to 767,644. The contract test isolates a masked alternative, a funded hire, return on a local shortage, a loss history and reserved delivery. Seed 101 repeated byte for byte with strict balances.
+
+**Failure and decision.** Hunger increased for 81 of 180 assigned residents. In seed 41, worker 4 went from 436.5 to 2,589.1 hours. Crop losses rose from 176 of 947 to 293 of 473. Meal purchases fell from 248 to 34. On day 155 all 24 hours were critical. All 54 critical menus without rations encountered hostile or closed sellers. Better pay estimates alone cannot open a closed shop. Reject default use. Test the interaction with direct sales in #2931 and keep the original policy as control. Next isolate a reachable second outlet at fixed prices, measuring the cost in travel and lost work.
