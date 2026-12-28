@@ -369,8 +369,10 @@ def project_source(path: Path, engine: Path, build: Path) -> str | None:
     if path.is_relative_to(engine):
         return path.relative_to(engine).as_posix()
     sdk = engine.parent / CONTENT_ROOT
-    if path.is_relative_to(sdk) and path.relative_to(sdk).parts[0] in SCAN_DIRS:
-        return CONTENT_PREFIX + path.relative_to(sdk).as_posix()
+    if path.is_relative_to(sdk):
+        rel = path.relative_to(sdk)
+        if rel.parts and rel.parts[0] in SCAN_DIRS:
+            return CONTENT_PREFIX + rel.as_posix()
     return None
 
 
