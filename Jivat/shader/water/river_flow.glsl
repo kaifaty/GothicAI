@@ -235,9 +235,9 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
     const float bubbles = froth * 0.60 + broad * 0.36 * (1.0 - 0.5 * smoothstep(2.0, 8.0, minLength)) +
                           (foamLace.r - 0.25) * 0.26 * (1.0 - smoothstep(0.6, 2.5, minLength)) +
                           (rfNoise2(worldPos.xz * (1.0 / 170.0)) - 0.5) * 0.30;
-    const float need    = mix(0.70, -0.15, pow(solverFoam, 0.75));
+    const float need    = mix(0.70, -0.15, pow(solverFoam, 0.6));
     const float patches = smoothstep(need, need + 0.36, bubbles) * smoothstep(0.02, 0.20, solverFoam);
-    foam = max(foam, mix(patches, smoothstep(0.1, 1.0, solverFoam) * 0.8, smoothstep(5.0, 18.0, minLength)) * 0.86);
+    foam = max(foam, mix(patches, smoothstep(0.03, 0.75, solverFoam) * 0.8, smoothstep(5.0, 18.0, minLength)) * 0.86);
     }
 
   foam = clamp(foam * distFade, 0.0, 0.86);

@@ -3,8 +3,9 @@
 #extension GL_GOOGLE_include_directive    : enable
 
 // Foam on the solver's water (graphics/watersolver.h), once for a frame with steps. It is born where the stream loses
-// energy: behind rocks, in rapids and under falls, and where waves break on a shoal. The water carries it and it fades.
-// The strongest places also throw spray. SPRAY hands these to the CPU, which has GpuParticles draw the drops.
+// energy: behind rocks, in rapids and under falls, where fast water rubs against slow, here and there on any fast water,
+// and where waves break on a shoal. The water carries it and it fades. The strongest places also throw spray. SPRAY
+// hands these to the CPU, which has GpuParticles draw the drops.
 
 #include "scene.glsl"
 #include "water_surface.glsl"
@@ -42,7 +43,13 @@ layout(binding = 6, std140) uniform UboScene { SceneDesc scene; };
 
 const float Cell      = SurfaceCellCm*0.01;
 const float BirthRate = 2.6; // 1/s where the most is lost
-const vec2  LossMs    = vec2(0.055, 0.32); // head lost per second, m/s: a smooth stream has no foam, and all of it
+const vec2  LossMs    = vec2(0.04, 0.26); // head lost per second, m/s: none of this foam, and all of it
+const float RubRate   = 0.7;              // 1/s where streams of different speed meet: at narrows, bends and rocks
+const vec2  RubPerSec = vec2(0.6, 2.4);   // change of the speed across the flow, 1/s
+const float RaftRate  = 0.6;              // 1/s in the boils of a fast stream, which leave rafts of foam
+const vec2  RaftMs    = vec2(0.6, 1.7);   // speed of the water
+const int   RaftCells = 6;                // size of a boil
+const uint  RaftSteps = 72u;              // of the solver, the life of a boil
 const vec2  FadeSec   = vec2(5.0, 2.6);   // in still and in fast water
 const float SprayLoss = 0.75;             // m/s, from here on drops fly
 
@@ -52,6 +59,28 @@ float hash(uvec3 v) {
   v ^= v>>16u;
   v.x += v.y*v.z;
   return float(v.x & 0xffffffu)/16777216.0;
+  }
+
+vec2 mapOf(vec2 cell) { return cell/float(SurfaceGrid); }
+
+// 0..1, the places where a stream boils up now. They stay with the world, not with the window.
+float boils(ivec2 cell) {
+  const vec2  at = (vec2(cell)+0.5)/float(RaftCells);
+  const ivec2 i  = ivec2(floor(at));
+  const uint  t  = push.stepId/RaftSteps;
+  vec3 f = vec3(fract(at), float(push.stepId%RaftSteps)/float(RaftSteps));
+  f = f*f*(3.0-2.0*f);
+  vec2 k;
+  for(uint n=0u; n<2u; ++n)
+    k[n] = mix(mix(hash(uvec3(i,            t+n)), hash(uvec3(i+ivec2(1,0), t+n)), f.x),
+               mix(hash(uvec3(i+ivec2(0,1), t+n)), hash(uvec3(i+ivec2(1,1), t+n)), f.x), f.y);
+  return smoothstep(0.55, 0.8, mix(k.x, k.y, f.z));
+  }
+
+// Speed of the water beside a cell. A bank does not count, foam there comes from what the stream loses.
+float speedAt(vec2 at, float here) {
+  const vec4 s = texelFetch(surfaceMap, ivec2(floor(at)) & (SurfaceGrid-1), 0);
+  return s.x>SurfaceWaterY && s.w>0.02 ? length(textureLod(flowMap, mapOf(at), 0.0).zw) : here;
   }
 
 // Share of the solver's foam at a place: the bowls of the world's falls have foam and spray of their own
@@ -65,8 +94,6 @@ float outsideFalls(vec3 pos) {
     }
   return k;
   }
-
-vec2 mapOf(vec2 cell) { return cell/float(SurfaceGrid); }
 
 // Catmull-Rom in five reads. A bilinear one 60 times a second would smear the foam over a metre before it fades.
 float carried(vec2 at) {
@@ -115,6 +142,12 @@ void main() {
       }
     }
   float born = BirthRate*smoothstep(LossMs.x, LossMs.y, loss);
+  if(speed>RaftMs.x && here.w>0.02) {
+    const vec2  across = vec2(-v.y, v.x)/speed;
+    const float rub    = abs(speedAt(mid+across, speed)-speedAt(mid-across, speed))/(2.0*Cell);
+    born += RubRate*smoothstep(RubPerSec.x, RubPerSec.y, rub)*smoothstep(0.7, 1.8, speed);
+    born += RaftRate*smoothstep(RaftMs.x, RaftMs.y, speed)*boils(p);
+    }
 
   // The wind's waves break where the water is shallower than they are high, crest by crest.
   if(here.z>0.5) {
