@@ -2556,12 +2556,14 @@ void testWorldSoundComponentsContractAndBench(const fs::path& tmpRoot) {
     const EntityId moveId = gameOpt.placed(Key::placed("SOUND_A", "fixture", "mover_target"));
     const EntityId remId  = gameOpt.placed(Key::placed("SOUND_A", "fixture", "remove_target"));
     // Same-cell move (within cell (0,0)).
-    gameOpt.move(moveId, Attachment{{}, {}, Pose{{300.f, 0.f, 200.f}, asset::Mat3::identity()}});
-    gameBase.move(moveId, Attachment{{}, {}, Pose{{300.f, 0.f, 200.f}, asset::Mat3::identity()}});
+    const WorldEntities::Attachment moveSame{{}, {}, WorldEntities::Pose{{300.f, 0.f, 200.f}, asset::Mat3::identity()}};
+    gameOpt.move(moveId, moveSame);
+    gameBase.move(moveId, moveSame);
     verifyStep({0.f, 0.f, 0.f}, true);
     // Cross-cell move (cell (0,0) -> cell (1,0), triggers Status::Missing ticket invalidation & re-request).
-    gameOpt.move(moveId, Attachment{{}, {}, Pose{{6500.f, 0.f, 0.f}, asset::Mat3::identity()}});
-    gameBase.move(moveId, Attachment{{}, {}, Pose{{6500.f, 0.f, 0.f}, asset::Mat3::identity()}});
+    const WorldEntities::Attachment moveCross{{}, {}, WorldEntities::Pose{{6500.f, 0.f, 0.f}, asset::Mat3::identity()}};
+    gameOpt.move(moveId, moveCross);
+    gameBase.move(moveId, moveCross);
     verifyStep({6400.f, 0.f, 0.f}, true);
     CHECK(findInActual(moveId) != nullptr && findInActual(moveId)->audible);
     // Remove sound (negative radius sentinel).
@@ -2571,8 +2573,9 @@ void testWorldSoundComponentsContractAndBench(const fs::path& tmpRoot) {
     CHECK(findInActual(remId) == nullptr);
     // Clone sound (shares soundOrder with prototype, exercises ascending EntityId tie-break).
     const auto protoKey = Key::placed("SOUND_A", "fixture", "aud_in");
-    gameOpt.create(protoKey, Attachment{{}, {}, Pose{{500.f, 0.f, 0.f}, asset::Mat3::identity()}});
-    gameBase.create(protoKey, Attachment{{}, {}, Pose{{500.f, 0.f, 0.f}, asset::Mat3::identity()}});
+    const WorldEntities::Attachment cloneAt{{}, {}, WorldEntities::Pose{{500.f, 0.f, 0.f}, asset::Mat3::identity()}};
+    gameOpt.create(protoKey, cloneAt);
+    gameBase.create(protoKey, cloneAt);
     verifyStep({0.f, 0.f, 0.f}, true);
 
     // 4. Master disabled switch & non-finite listener (NaN / Inf) cleanly cancel tickets.
