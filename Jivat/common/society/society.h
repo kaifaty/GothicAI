@@ -1067,10 +1067,19 @@ struct MarketObservation {
   int64_t quota=0;
   };
 
+struct JobObservation {
+  Time elapsed;
+  uint32_t worker, shop;
+  const char* event;
+  Time seconds;
+  int32_t wage, gold;
+  };
+
 struct Sim {
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   bool traceMarket=false;
   std::vector<MarketObservation> marketObservations;
+  std::vector<JobObservation> jobObservations;
   const World*    world  = nullptr;
   SharedCaches*   shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
   SimConfig       config;

@@ -436,11 +436,15 @@ struct FieldProgress {
   uint16_t seconds;
   };
 
+constexpr Time JobTerm = 8*3600;
+
 struct PrivateJob {
   uint32_t employer = 0;
   int32_t wage = 0; // zero denotes one personal ration
   Time deadline = 0;
   uint8_t harvested = 0;
+  uint16_t worked = 0;
+  Time creditedUntil = 0;
   };
 
 struct Home {
