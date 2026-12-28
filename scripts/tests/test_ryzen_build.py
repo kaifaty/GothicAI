@@ -143,7 +143,7 @@ def test_historical_checkout_uses_controller_from_main(tmp_path):
     (checkout / "main.cpp").write_text("local edits")
     for name in ("ryzen-run", "ryzen-build.sh", "island.sh"):
         shutil.copyfile(HELPER.with_name(name), scripts / name)
-    for name in ("ryzen.sh", "ryzen-lock.py", "ryzen_game.py", "bench.sh", "gq", "gq.py", "island-remote.sh", "island_check.py",
+    for name in ("ryzen.sh", "ryzen-lock.py", "ryzen_game.py", "bench.sh", "gq", "gq.py", "gq_pool.py", "island-remote.sh", "island_check.py",
                  "perf.sh", "perf_lock.py", "perf_report.py", "perf_gpu_log.py", "base-ensure.sh"):
         (scripts / name).touch()
     (scripts / "windows").mkdir()

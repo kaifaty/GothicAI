@@ -619,7 +619,19 @@ $rootPid = 0
 $etwStarted = $false
 
 try {
-    & logman.exe stop $sessName -ets 2>&1 | Out-Null
+    # A cancelled or timed out queue job is killed before its finally block, and the
+    # machine-wide session keeps writing. The session name holds the runner's PID.
+    foreach ($line in @(& logman.exe query -ets)) {
+        if ($line -notmatch '^(gothic_island_(\d+))\s') { continue }
+        $stale = $Matches[1]
+        $runnerProcess = Get-Process -Id ([int]$Matches[2]) -ErrorAction SilentlyContinue
+        if ($stale -ne $sessName -and $runnerProcess -and $runnerProcess.ProcessName -eq 'powershell') { continue }
+        try { Stop-EtwSession $stale | Out-Null } catch {
+            [Console]::Error.WriteLine("island: cannot stop the abandoned ETW session ${stale}: $_")
+            exit 76
+        }
+        [Console]::Error.WriteLine("island: stopped the abandoned ETW session $stale")
+    }
     if (Test-Path -LiteralPath $etlPath) { Remove-Item -LiteralPath $etlPath -Force }
 
     # Microsoft-Windows-Kernel-File: 0x1C90 = FILENAME(0x10)|CREATE(0x80)|DELETE_PATH(0x400)|RENAME(0x800)|CREATE_NEW(0x1000)
