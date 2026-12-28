@@ -2035,6 +2035,67 @@ int main() {
         }
 
         wMage.config.social.economicMemory = false;
+        // Two short visits to the same field can finish a single unfunded lot.
+        {
+        auto farm = Society::makeSim(wMage,cfg);
+        auto& ledger = farm.s.social;
+        ledger.socialRole[2] = uint8_t(Society::SocialRole::Producer);
+        ledger.goodsStock[2] = 0;
+        const auto field = uint16_t(std::find(wMage.stateNames.begin(),wMage.stateNames.end(),"ZS_PICK_FP")-
+                                    wMage.stateNames.begin());
+        const auto visit = [&](Society::Sim& sim) {
+          Society::detail::socialOnNeedFilled(sim,2,field,35*60);
+          };
+        runTo(farm,farm.s.now+1);
+        Society::drainEvents(farm);
+        visit(farm);
+        check(!ledger.foodCargo[2],"unfinished work must not create harvest");
+        const auto saved = Society::serialize(farm);
+        auto invalid = farm;
+        invalid.s.social.fieldProgress.at(2).seconds = 3600;
+        bool rejected = false;
+        try {
+          (void)Society::serialize(invalid);
+          } catch(const std::exception&) {
+          rejected = true;
+          }
+        check(rejected,"a complete lot cannot be saved as unfinished work");
+        auto resumed = Society::makeSim(wMage,cfg);
+        Society::deserialize(resumed,saved);
+        resumed.s.now += 45*60;
+        visit(resumed);
+        check(resumed.s.social.foodCargo[2]==1 && resumed.s.social.goodsStock[2]==1 &&
+              resumed.s.social.fieldProgress.empty(),"two short visits across reload must yield one lot");
+        auto other = farm;
+        const auto first = ledger.fieldProgress.at(2).point;
+        const auto second = first==1 ? 2u : 1u;
+        Society::allocChosenActivity(other.s,2).point = second;
+        Society::detail::setState(other,2,field,Society::ActivityReason::Chosen,first);
+        Society::freeChosenActivity(other.s,2);
+        other.s.now += 35*60;
+        Society::detail::setState(other,2,Society::NoState,Society::ActivityReason::Return,first);
+        check(!other.s.social.foodCargo[2] && other.s.social.fieldProgress.at(2).point==second,
+              "two fields reached from one waypoint must not share work");
+        Society::detail::setState(other,2,Society::NoState,Society::ActivityReason::Return,first);
+        check(!other.s.social.foodCargo[2],"repeated settlement must not credit the same interval");
+        auto moving = farm;
+        moving.s.state[2] = field;
+        moving.s.flags[2] |= Society::Moving;
+        moving.s.now += 35*60;
+        Society::syncActor(moving,2,{first,false});
+        check(!moving.s.social.foodCargo[2],"sync must not count travel as field work");
+        auto tomorrow = farm;
+        tomorrow.s.now += Society::DaySeconds;
+        visit(tomorrow);
+        check(!tomorrow.s.social.foodCargo[2],"unfinished work must expire at the day boundary");
+        auto full = farm;
+        full.s.social.goodsStock[2] = 16;
+        visit(full);
+        check(!full.s.social.foodCargo[2] && full.s.social.goodsStock[2]==16,"respect inventory limit");
+        Society::Traveler traveler;
+        Society::detail::socialExportTraveler(farm,2,traveler);
+        check(ledger.fieldProgress.empty() && !traveler.foodCargo,"work in progress belongs to the source field");
+        }
         // Follow a field lot from labor through a funded delivery to one meal.
         {
         auto supply = Society::makeSim(wMage,cfg);
