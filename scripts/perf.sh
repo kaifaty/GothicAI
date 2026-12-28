@@ -237,12 +237,12 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     fi
     REMOTE_OUT="$TASK/runs/$RUN_ID"
     NAS_OUT="/mnt/shared/gothic-ai/perf-stand/runs/$RUN_ID"
-    remote mkdir -p "$SOURCE/Jivat" "$SOURCE/scripts/bench" "$REMOTE_OUT"
+    remote mkdir -p "$SOURCE/Jivat" "$SOURCE/scripts/bench" "$SOURCE/assets/engine-core/fonts" "$REMOTE_OUT"
     remote df -h "$REMOTE_HOME"
     # Stamp changed sources now: old source mtimes could otherwise skip rebuilding newer objects.
     rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/Jivat/" "$RYZEN_HOST:$SOURCE/Jivat/"
     if [[ -d "$ROOT/assets/engine-core/fonts" ]]; then
-      rsync -aR --checksum --no-times "$ROOT/./assets/engine-core/fonts" "$RYZEN_HOST:$SOURCE/"
+      rsync -a --checksum --no-times --delete "$ROOT/assets/engine-core/fonts/" "$RYZEN_HOST:$SOURCE/assets/engine-core/fonts/"
     fi
     if [[ -d "$ROOT/converters/zengin" ]]; then
       rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/converters" "$RYZEN_HOST:$SOURCE/"
