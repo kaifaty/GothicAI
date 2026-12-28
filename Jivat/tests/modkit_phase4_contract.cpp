@@ -166,6 +166,75 @@ void testEmberCombatHeadless() {
   std::puts("PASS: Headless Phase 4 ember_combat (damage, combat_hit, spell, loot, tooltip, panel)");
   }
 
+// The authority serializes two pickup intents in one tick. The actors and
+// chest are server bindings, not entity handles supplied by a guest.
+void testSharedPickupRetry() {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("gothic_pickup_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const auto mod = dir / "pickup";
+  require(std::filesystem::create_directories(mod / "scripts"), "create pickup fixture");
+  std::ofstream(mod / "mod.json") << R"({"id":"pickup","version":"1.0.0","sdk_api":"^4.0","state_schema":1})";
+  std::ofstream(mod / "scripts" / "main.luau") << R"(
+events.on("test:pickup", function(cmd)
+  local key = "take/" .. cmd.participant .. "/" .. cmd.sequence
+  local item = "gothic:itmiswordraw"
+  assert(world.transaction(function(tx)
+    tx:once(key, function()
+      local available = query.item_count(cmd.chest, item) > 0
+      if available then
+        tx:consume_item(cmd.chest, item, 1)
+        tx:give_item(cmd.actor, item, 1)
+      end
+      tx:set_state(key, available and "taken" or "empty")
+    end)
+  end))
+  state.set("reply", state.get(key))
+end)
+)";
+
+  modkit::ContentRegistry reg;
+  std::string err;
+  constexpr auto item = "gothic:itmiswordraw";
+  ItemRecord steel{};
+  steel.name = "Raw Steel";
+  require(reg.registerStockItem(item, 1001, steel, err), err);
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto first  = world.addActor("FIRST", true);
+  const auto second = world.addActor("SECOND");
+  const auto chest  = world.addActor("SHARED_CHEST");
+  world.giveItem(chest, item, 1, std::nullopt);
+  std::vector<std::string> warnings;
+  auto take = [&](modkit::ModHost& host, int64_t participant, modkit::EntityId actor, const char* expected) {
+    host.stateStore().erase("pickup", "reply");
+    host.emitEvent(world, {"test:pickup", {{"participant",participant}, {"sequence",int64_t(1)},
+                                           {"actor",int64_t(actor.raw)}, {"chest",int64_t(chest.raw)}}});
+    require(host.stateStore().get("pickup", "reply") == modkit::ItemPropValue(std::string(expected)),
+            "wrong pickup receipt for participant " + std::to_string(participant));
+    };
+
+  modkit::ModHost host;
+  require(host.loadFromDirectory(dir, reg, warnings, err), err);
+  take(host, 11, first, "taken");
+  take(host, 22, second, "empty");
+  require(world.itemCount(chest,item)==0 && world.itemCount(first,item)==1 && world.itemCount(second,item)==0,
+          "only one participant may receive the last item");
+
+  // Both replies were lost. Restock before retry to distinguish replay from a fresh query.
+  modkit::ContentRegistry restoredRegistry;
+  require(restoredRegistry.registerStockItem(item, 1001, steel, err), err);
+  modkit::ModHost restored;
+  require(restored.loadFromDirectory(dir, restoredRegistry, warnings, err), err);
+  require(restored.stateStore().deserializeModJson("pickup", host.stateStore().serializeModJson("pickup"), err), err);
+  require(restored.stateStore().deserializeOnceJson(host.stateStore().serializeOnceJson(), err), err);
+  world.giveItem(chest, item, 1, std::nullopt);
+  take(restored, 22, second, "empty");
+  take(restored, 11, first, "taken");
+  require(world.itemCount(chest,item)==1 && world.itemCount(first,item)==1 && world.itemCount(second,item)==0,
+          "replaying a pickup must not consume the restocked item");
+  std::filesystem::remove_all(dir);
+  std::puts("PASS: shared pickup and persisted receipts after lost replies");
+  }
+
 void testSyncHookIsolationAndMicrobench() {
   const auto tmpDir = std::filesystem::temp_directory_path() / "gothic_modkit_phase4_iso";
   std::filesystem::remove_all(tmpDir);
@@ -696,6 +765,7 @@ void testLiveWorldPhase4(const char* gameDir) {
 
 int main(int argc, const char** argv) {
   testEmberCombatHeadless();
+  testSharedPickupRetry();
   testSyncHookIsolationAndMicrobench();
   testProtectedPhase4ArgsAndMetamethodResults();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {
