@@ -376,7 +376,7 @@ std::vector<std::shared_ptr<WorldEntities::SceneEntry>> WorldRegions::neighbourO
     for(const auto& block:catalogue.blocks()) {
       if(block.kind!=Kind::Start && block.kind!=Kind::Sound) continue;
       for(const auto& part:catalogue.read(block.kind,block.cell)) {
-        const auto& key=catalogue.entities()[part.entity].key;
+        const auto& key=catalogue.identities()[part.entity].key;
         if(const auto* point=std::get_if<Start>(&part.value)) {
           if(point->freePoint) selected.insert(key.path);
           }

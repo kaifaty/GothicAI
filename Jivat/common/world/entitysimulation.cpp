@@ -73,8 +73,8 @@ void Simulation::registerSound(const Key& key,const Pose& pose) {
     throw std::invalid_argument("invalid sound placement: "+key.path);
   auto& source=w.sources[key];
   source.transform.local=pose;
-  source.sound=row->soundEnabled;
-  source.soundName=row->soundName;
+  source.sound=row->sound->enabled;
+  source.soundName=row->sound->name;
   if(catalogue==w.neighbour && !source.soundName.empty())
     source.soundName=w.neighbourPrefix+source.soundName;
   }
@@ -102,17 +102,21 @@ Simulation::Simulation(std::string edition, std::span<const Scene> scenes, const
     w.indexHash=BaseImport::sha256File(directory/"index.bin");
     w.onStart=scene.onStart;
     w.triggers=scene.triggers;
-    const auto rows=w.catalogue->entities();
-    for(const auto& row:rows) {
-      auto& source=w.sources[row.key];
-      if(row.parent!=NoParent) source.parent=rows[row.parent].key;
-      source.pickup=row.has(Kind::Pickup);
-      source.transform.socket=row.socket;
-      source.transform.local=row.local;
-      if(row.has(Kind::Light)) source.light=row.lightEnabled;
-      if(row.has(Kind::Sound)) {
-        source.sound=row.soundEnabled;
-        source.soundName=row.soundName;
+    const auto rows=w.catalogue->identities();
+    // Standalone simulation owns every transform. Process one page at a time.
+    for(const auto& page:w.catalogue->pages()) {
+      for(auto& d:w.catalogue->details(page.cell)) {
+        const auto& row=rows[d.owner];
+        auto& source=w.sources[row.key];
+        if(row.parent!=NoParent) source.parent=rows[row.parent].key;
+        source.pickup=row.has(Kind::Pickup);
+        source.transform.socket=std::move(d.socket);
+        source.transform.local=d.local;
+        if(row.has(Kind::Light)) source.light=row.lightEnabled;
+        if(row.sound) {
+          source.sound=row.sound->enabled;
+          source.soundName=row.sound->name;
+          }
         }
       }
     }
@@ -156,7 +160,7 @@ void Simulation::State::bind() {
         const auto& x=objects.at(a);
         const auto& y=objects.at(b);
         if(x.created || y.created) return !x.created && y.created;
-        return catalogueFor(x.prototype)->find(x.prototype)->soundOrder<catalogueFor(y.prototype)->find(y.prototype)->soundOrder;
+        return catalogueFor(x.prototype)->find(x.prototype)->sound->order<catalogueFor(y.prototype)->find(y.prototype)->sound->order;
         });
   }
 

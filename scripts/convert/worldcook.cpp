@@ -264,7 +264,7 @@ const WorldEntities::SceneEntry* startPoint(const WorldData::Data& data,const st
     if(block.kind==WorldEntities::Kind::Start)
       for(const auto& row:catalogue.read(block.kind,block.cell))
         if(!std::get<WorldEntities::Start>(row.value).freePoint)
-          starts.insert(catalogue.entities()[row.entity].key);
+          starts.insert(catalogue.identities()[row.entity].key);
   for(const auto& row:data.scene)
     if(starts.contains(row->placement)) return row.get();
   return nullptr;

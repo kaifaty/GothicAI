@@ -319,12 +319,12 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   auto placements=BaseImport::importEntities(original,BaseImport::EntityScope::Supported);
   std::reverse(original.vobs.begin(),original.vobs.end());
   Catalogue::write(root/"rebuilt",manifest,std::move(placements));
-  for(const char* file:{"index.bin","start.bin","light.bin","sound.bin","model.bin","collision.bin","interaction.bin","signal.bin","motion.bin",
+  for(const char* file:{"index.bin","pages.bin","start.bin","light.bin","sound.bin","model.bin","collision.bin","interaction.bin","signal.bin","motion.bin",
                         "pickup.bin","music.bin","particle.bin","camera.bin","damage.bin"})
     require(readText(root/"rebuilt"/file)==readText(world/"entities"/file),
             std::string("non-deterministic NEWWORLD import: ")+file);
   size_t starts=0,lights=0,sounds=0,models=0,collisions=0,interactions=0,signals=0,movers=0;
-  for(const auto& row:prepared.entities()) {
+  for(const auto& row:prepared.identities()) {
     starts+=row.has(Kind::Start);
     lights+=row.has(Kind::Light);
     sounds+=row.has(Kind::Sound);
@@ -338,7 +338,7 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   std::printf("Mechanisms: %zu interactions, %zu signals, %zu movers\n",interactions,signals,movers);
   require(starts>0 && lights>0 && sounds>0 && models>collisions && collisions>0,"missing NEWWORLD component kind");
   std::printf("NEWWORLD: %zu entities, %zu starts, %zu lights, %zu sounds, %zu models, %zu collisions, identical reversed import\n",
-              prepared.entities().size(),starts,lights,sounds,models,collisions);
+              prepared.identities().size(),starts,lights,sounds,models,collisions);
 
   WorldData::Source scene;
   scene.source={"SCENE.ZEN",12,34};
@@ -378,19 +378,27 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   json.insert(json.find('{')+1,R"(
     "start_point":[0,0,0],
     "lights":[{"key":"lamp","pos":[4,0,0],"name":"same","range":300,"color":[12,34,56]}],
-    "sounds":[{"key":"flame","parent":"lamp","socket":"top","pos":[4,5,0],"name":"same","clip":"fire","radius":200}],
+    "sounds":[{"key":"flame","parent":"lamp","socket":"top","pos":[-1,5,0],"name":"same","clip":"fire","radius":200}],
   )");
   writeText(dir/"world.json",json);
   writeStandalone(dir,"island",dir/"entities");
   const auto authored=Catalogue::open(dir/"entities",grid);
   const auto key=Key::placed("SCENE.ZEN","island","lamp");
   const auto* child=authored.find(key.child("top","flame"));
-  require(authored.entities().size()==3 && child && child->parent!=NoParent &&
-          authored.entities()[child->parent].key==key && child->local.position==asset::Vec3{0,5,0} &&
+  require(authored.identities().size()==3 && child && child->parent!=NoParent &&
+          authored.identities()[child->parent].key==key && child->cell==ChunkId{-1,0} &&
           std::get<Sound>(authored.read(Kind::Sound,child->cell).at(0).value).clip=="fire" &&
           std::get<Light>(authored.read(Kind::Light,{0,0}).at(0).value).color==asset::Color{12,34,56,255} &&
           std::get<Start>(authored.read(Kind::Start,{0,0}).at(0).value).name=="START" && !fs::exists(dir/"vobs.json"),
           "direct standalone catalogue differs");
+  for(int visit=0;visit<2;++visit) {
+    const auto home=authored.details({0,0});
+    const auto adjacent=authored.details(child->cell);
+    require(home.size()==2 && adjacent.size()==1 && &authored.identities()[adjacent[0].owner]==child &&
+            adjacent[0].local.position==asset::Vec3{-5,5,0} && adjacent[0].socket=="top" &&
+            std::any_of(home.begin(),home.end(),[&](const auto& d){return d.owner==child->parent;}),
+            "standalone attachment lost across page release");
+    }
   json.insert(json.find('{')+1,R"("mobs":[{"key":"door"}],)");
   writeText(dir/"world.json",json);
   error.clear();
@@ -516,7 +524,7 @@ void regionContract(const WorldData::Data& khorinis, const asset::WorldMesh& lan
       if(block.kind==Kind::Start)
         for(const auto& point:catalogue.read(Kind::Start,block.cell))
           if(std::get<Start>(point.value).freePoint)
-            freePoints.insert(catalogue.entities()[point.entity].key);
+            freePoints.insert(catalogue.identities()[point.entity].key);
     for(size_t i=0;i<tree.size();++i) {
       const auto& node=*tree[i];
       require(node.parent==NoParent || node.parent<i,"invalid regional parent");
@@ -944,12 +952,17 @@ void chunkContract(const fs::path& root) {
 
   const auto* previous=std::getenv("JIVAT_STREAMING");
   const std::string previousValue=previous==nullptr ? "" : previous;
-  setenv("JIVAT_STREAMING","0",1);
+  const auto setStreaming=[](const char* value) {
+#ifdef _WIN32
+    _putenv_s("JIVAT_STREAMING",value ? value : "");
+#else
+    if(value) setenv("JIVAT_STREAMING",value,1);
+    else unsetenv("JIVAT_STREAMING");
+#endif
+    };
+  setStreaming("0");
   require(ChunkResidency::create(single)==nullptr,"JIVAT_STREAMING=0 must not create the manager");
-  if(previous==nullptr)
-    unsetenv("JIVAT_STREAMING");
-  else
-    setenv("JIVAT_STREAMING",previousValue.c_str(),1);
+  setStreaming(previous ? previousValue.c_str() : nullptr);
   std::puts("Chunks: negative boundaries, converter ownership/AABBs, independent rings, hysteresis and disabled manager passed");
 
   using Mode=NpcSimTiers::Mode;

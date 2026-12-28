@@ -17,7 +17,7 @@ StaticObjects::StaticObjects(const Catalogue& catalogue,bool graphics,bool strea
   }
 
 void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool streamSounds) {
-  for(const auto& row:catalogue.entities())
+  for(const auto& row:catalogue.identities())
     if(row.has(Kind::Model) || row.has(Kind::Collision)) objects.try_emplace(row.key);
   // Only immutable descriptors here. In particular navigation needs to know
   // about colliders even when neither the camera nor the player is present.
@@ -26,7 +26,7 @@ void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool s
     if(block.kind==Kind::Start || block.kind==Kind::Light || block.kind==Kind::Music ||
        block.kind==Kind::Sound || block.kind==Kind::SceneCamera || block.kind==Kind::Damage || block.kind==Kind::Particle) {
       for(auto& row:catalogue.read(block.kind,block.cell)) {
-        const auto& key=catalogue.entities()[row.entity].key;
+        const auto& key=catalogue.identities()[row.entity].key;
         if(!scene.emplace(key,std::move(row.value)).second)
           throw std::runtime_error(key.path+": conflicting scene roles");
         }
@@ -34,12 +34,12 @@ void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool s
       }
     if(block.kind==Kind::Pickup) {
       for(auto& row:catalogue.read(block.kind,block.cell))
-        pickups.emplace(catalogue.entities()[row.entity].key,std::get<Pickup>(std::move(row.value)));
+        pickups.emplace(catalogue.identities()[row.entity].key,std::get<Pickup>(std::move(row.value)));
       continue;
       }
     if(block.kind!=Kind::Collision && !(graphics && block.kind==Kind::Model)) continue;
     for(auto& row:catalogue.read(block.kind,block.cell)) {
-      auto& parts=objects.at(catalogue.entities()[row.entity].key);
+      auto& parts=objects.at(catalogue.identities()[row.entity].key);
       if(block.kind==Kind::Model)
         parts.model=std::get<Model>(std::move(row.value));
       else

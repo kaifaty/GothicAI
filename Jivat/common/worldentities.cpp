@@ -15,7 +15,7 @@
 namespace WorldEntities {
 namespace {
 namespace fs = std::filesystem;
-constexpr uint32_t Version = 8;
+constexpr uint32_t Version = 9;
 constexpr uint32_t Magic = 0x544e4557; // WENT
 constexpr const char* Files[] = {"start.bin","light.bin","sound.bin","model.bin","collision.bin","animation.bin",
                                  "interaction.bin","signal.bin","motion.bin","pickup.bin",
@@ -207,24 +207,31 @@ Component emptyComponent(Kind kind) {
   }
 
 template<class IO>
-void geometry(IO& io, Entity& e) {
+void geometry(IO& io, PlacementDetail& e) {
+  io.field(e.socket);
   auto vec=[&](asset::Vec3& v){ fields(io,v.x,v.y,v.z); };
   vec(e.local.position);
   for(auto& axis:e.local.rotation.columns) vec(axis);
   vec(e.bounds.min);
   vec(e.bounds.max);
   for(unsigned i=0;i<3;++i)
-    check(e.bounds.min[i]<=e.bounds.max[i],"invalid bounds: "+e.key.path);
+    check(e.bounds.min[i]<=e.bounds.max[i],"invalid placement bounds");
   }
 
 template<class IO>
 void defaults(IO& io, Entity& e) {
   if(e.has(Kind::Light)) io.field(e.lightEnabled);
   if(e.has(Kind::Sound)) {
-    fields(io,e.soundEnabled,e.soundName,e.soundRadius);
-    if constexpr(std::is_same_v<IO,Output>) io.u32(e.soundOrder);
-    else e.soundOrder=io.u32();
-    check(e.soundRadius>=0,"invalid sound radius");
+    if constexpr(std::is_same_v<IO,Output>) {
+      const auto& d=*e.sound;
+      fields(io,d.enabled,d.name,d.radius,d.order);
+      }
+    else {
+      auto d=std::make_shared<SoundDefaults>();
+      fields(io,d->enabled,d->name,d->radius,d->order);
+      check(d->radius>=0,"invalid sound radius");
+      e.sound=std::move(d);
+      }
     }
   }
 
@@ -250,8 +257,7 @@ using Group = std::tuple<Kind,int32_t,int32_t>;
 Group group(Kind kind, ChunkId cell) { return {kind,cell.x,cell.z}; }
 
 // Parent references and block membership are local to this immutable index.
-std::vector<Block> layout(const std::vector<Entity>& rows, const std::string& world) {
-  std::map<Group,std::vector<uint32_t>> grouped;
+void validate(const std::vector<Entity>& rows, const std::string& world) {
   std::vector<uint8_t> state(rows.size(),0);
   for(uint32_t i=0;i<rows.size();++i) {
     const auto& e=rows[i];
@@ -261,11 +267,8 @@ std::vector<Block> layout(const std::vector<Entity>& rows, const std::string& wo
           !e.key.path.ends_with('/') && e.key.path.find('\0')==std::string::npos &&
           separators>=2 && separators%2==0,"invalid placement key: "+e.key.path);
     check(e.mask<(1u<<std::size(Files)),"invalid component mask");
-    if(!e.socket.empty() || separators>2) {
-      const auto object=std::string_view(e.key.path).substr(e.key.path.rfind('/')+1);
-      check(e.parent<rows.size() && rows[e.parent].key.child(e.socket,object)==e.key,
-            "invalid attachment: "+e.key.path);
-      }
+    if(separators>2)
+      check(e.parent<rows.size(),"invalid attachment: "+e.key.path);
     uint32_t j=i;
     while(j!=NoParent) {
       check(j<rows.size(),"invalid parent: "+e.key.path);
@@ -275,16 +278,18 @@ std::vector<Block> layout(const std::vector<Entity>& rows, const std::string& wo
       j=rows[j].parent;
       }
     for(j=i;j!=NoParent && state[j]==1;j=rows[j].parent) state[j]=2;
-    for(unsigned k=0;k<std::size(Files);++k)
-      if(e.has(Kind(k))) grouped[group(Kind(k),e.cell)].push_back(i);
     }
-  std::vector<Block> blocks;
-  for(auto& [key,owners]:grouped) {
-    auto [kind,x,z]=key;
-    blocks.push_back({kind,{x,z},0,0,0,std::move(owners)});
-    }
-  return blocks;
   }
+
+void checkSocket(const std::vector<Entity>& rows,const PlacementDetail& d) {
+  const auto& e=rows[d.owner];
+  if(d.socket.empty() && std::count(e.key.path.begin(),e.key.path.end(),'/')==2) return;
+  const auto object=std::string_view(e.key.path).substr(e.key.path.rfind('/')+1);
+  check(e.parent<rows.size() && rows[e.parent].key.child(d.socket,object)==e.key,
+        "invalid attachment: "+e.key.path);
+  }
+
+auto cellKey(ChunkId cell) { return std::pair{cell.x,cell.z}; }
 
 void checkGrid(const WorldChunkManifest& world) {
   fragment(world.source.world);
@@ -317,18 +322,16 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
   index.u32(count(placements.size()));
   std::vector<Entity> entities;
   entities.reserve(placements.size());
+  std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>> cells;
+  std::map<Group,std::vector<uint32_t>> grouped;
   for(auto& p:placements) {
     auto& e=entities.emplace_back();
     e.key=p.key;
-    e.socket=p.socket;
-    e.local=p.world;
     if(!p.parent.path.empty()) {
       auto parent=std::lower_bound(placements.begin(),placements.end(),p.parent,[](auto& a,auto& b){return a.key<b;});
       check(parent!=placements.end() && parent->key==p.parent,"missing parent "+p.parent.path+" for "+p.key.path);
       e.parent=count(size_t(parent-placements.begin()));
-      e.local=relative(parent->world,p.world);
       }
-    e.bounds=p.bounds;
     const auto& pos=p.world.position;
     check(std::abs(pos.x)<1.e13f && std::abs(pos.z)<1.e13f,"invalid position: "+p.key.path);
     e.cell=ChunkId::fromPosition(pos.x,pos.z);
@@ -337,28 +340,51 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
       e.mask|=1u<<c.index();
       if(const auto* light=std::get_if<Light>(&c)) e.lightEnabled=light->enabled;
       if(const auto* sound=std::get_if<Sound>(&c)) {
-        e.soundEnabled=sound->enabled;
-        e.soundName=sound->name;
-        e.soundRadius=sound->radius;
-        e.soundOrder=p.soundOrder;
+        check(sound->radius>=0,"invalid sound radius");
+        e.sound=std::make_shared<SoundDefaults>(SoundDefaults{sound->name,sound->radius,p.soundOrder,sound->enabled});
         }
+      grouped[group(Kind(c.index()),e.cell)].push_back(count(entities.size()-1));
       }
+    cells[cellKey(e.cell)].push_back(count(entities.size()-1));
     index.field(e.key.path);
     index.u32(e.parent);
-    index.field(e.socket);
-    geometry(index,e);
-    index.i32(e.cell.x); index.i32(e.cell.z);
     index.u32(e.mask);
     defaults(index,e);
     }
-  const auto blocks=layout(entities,world.source.world);
+  validate(entities,world.source.world);
+  Output pages;
+  index.u32(count(cells.size()));
+  for(const auto& [cell,owners]:cells) {
+    index.i32(cell.first);
+    index.i32(cell.second);
+    index.u32(count(owners.size()));
+    const auto at=pages.out.size();
+    for(auto owner:owners) {
+      index.u32(owner);
+      const auto& p=placements[owner];
+      const auto parent=entities[owner].parent;
+      const auto pose=parent==NoParent ? p.world : relative(placements[parent].world,p.world);
+      PlacementDetail d{owner,p.socket,pose,p.bounds};
+      checkSocket(entities,d);
+      geometry(pages,d);
+      }
+    index.u32(count(pages.out.size()-at));
+    index.u32(worldChunkCrc32(pages.out.data()+at,pages.out.size()-at));
+    }
   std::array<Output,std::size(Files)> packs;
-  for(const auto& block:blocks) {
-    auto& pack=packs[size_t(block.kind)];
+  index.u32(count(grouped.size()));
+  for(const auto& [key,owners]:grouped) {
+    const auto [kind,x,z]=key;
+    index.u8(uint8_t(kind));
+    index.i32(x);
+    index.i32(z);
+    index.u32(count(owners.size()));
+    auto& pack=packs[size_t(kind)];
     const auto at=pack.out.size();
-    for(auto owner:block.owners) {
+    for(auto owner:owners) {
+      index.u32(owner);
       auto& parts=placements[owner].components;
-      auto part=std::find_if(parts.begin(),parts.end(),[&](auto& c){return c.index()==size_t(block.kind);});
+      auto part=std::find_if(parts.begin(),parts.end(),[&](auto& c){return c.index()==size_t(kind);});
       component(pack,*part);
       }
     index.u32(count(pack.out.size()-at));
@@ -373,8 +399,18 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
     for(size_t i=0;i<packs.size();++i)
       if(!packs[i].out.empty())
         gothicglb::writeFile(staging/Files[i],packs[i].out.data(),packs[i].out.size());
+    if(!pages.out.empty())
+      gothicglb::writeFile(staging/"pages.bin",pages.out.data(),pages.out.size());
     gothicglb::writeFile(staging/"index.bin",index.out.data(),index.out.size());
     const auto cooked=open(staging,world);
+    for(const auto& page:cooked.pages())
+      for(const auto& d:cooked.details(page.cell)) {
+        const auto& p=placements[d.owner];
+        const auto parent=entities[d.owner].parent;
+        const auto pose=parent==NoParent ? p.world : relative(placements[parent].world,p.world);
+        check(d.local==pose && d.socket==p.socket && d.bounds.min==p.bounds.min &&
+              d.bounds.max==p.bounds.max,"placement round trip differs");
+        }
     for(const auto& block:cooked.blocks())
       for(const auto& entry:cooked.read(block.kind,block.cell)) {
         const auto& parts=placements[entry.entity].components;
@@ -401,20 +437,73 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
   Catalogue result;
   result.root=directory;
   const auto n=in.u32();
-  check(n<=in.bytes.size()/96,"invalid entity count");
+  check(n<=in.bytes.size()/16,"invalid entity count");
   result.rows.resize(n);
   for(auto& e:result.rows) {
     in.field(e.key.path);
     e.parent=in.u32();
-    in.field(e.socket);
-    geometry(in,e);
-    e.cell={std::bit_cast<int32_t>(in.u32()),std::bit_cast<int32_t>(in.u32())};
     e.mask=in.u32();
     defaults(in,e);
     }
-  result.directory=layout(result.rows,name);
+  validate(result.rows,name);
+  const auto pageCount=in.u32();
+  check(pageCount<=n && pageCount<=in.bytes.size()/24,"invalid page count");
+  result.locations.reserve(pageCount);
+  result.pageOwners.reserve(n);
+  uint64_t end=0;
+  std::vector<uint32_t> remaining(n,UINT32_MAX);
+  for(uint32_t i=0;i<pageCount;++i) {
+    const ChunkId cell{std::bit_cast<int32_t>(in.u32()),std::bit_cast<int32_t>(in.u32())};
+    check(i==0 || cellKey(result.locations.back().cell)<cellKey(cell),"unsorted page");
+    Page page;
+    page.cell=cell;
+    page.first=count(result.pageOwners.size());
+    page.count=in.u32();
+    check(page.count>0 && page.count<=n-page.first,"invalid page length");
+    for(uint32_t j=0;j<page.count;++j) {
+      const auto owner=in.u32();
+      check(owner<n && remaining[owner]==UINT32_MAX && (!j || result.pageOwners.back()<owner),"bad page owner");
+      result.pageOwners.push_back(owner);
+      result.rows[owner].cell=cell;
+      remaining[owner]=result.rows[owner].mask;
+      }
+    page.offset=end;
+    page.size=in.u32();
+    page.checksum=in.u32();
+    check(page.count<=page.size/76,"short placement page");
+    result.locations.push_back(page);
+    end+=page.size;
+    }
+  check(result.pageOwners.size()==n,"missing page owner");
+  if(end)
+    check(fs::file_size(directory/"pages.bin")==end,"wrong file size: pages.bin");
   std::array<uint64_t,std::size(Files)> sizes{};
-  for(auto& block:result.directory) {
+  const auto blocks=in.u32();
+  check(blocks<=in.bytes.size()/25,"invalid block count");
+  result.directory.reserve(blocks);
+  for(uint32_t i=0;i<blocks;++i) {
+    uint8_t tag=0;
+    in.field(tag);
+    check(tag<std::size(Files),"unknown block kind");
+    const auto kind=Kind(tag);
+    const ChunkId cell{std::bit_cast<int32_t>(in.u32()),std::bit_cast<int32_t>(in.u32())};
+    if(i) {
+      const auto& prev=result.directory.back();
+      check(group(prev.kind,prev.cell)<group(kind,cell),"unsorted block");
+      }
+    auto& block=result.directory.emplace_back();
+    block.kind=kind;
+    block.cell=cell;
+    const auto owners=in.u32();
+    check(owners>0 && owners<=n && owners<=in.bytes.size()/4,"bad owner count");
+    block.owners.reserve(owners);
+    for(uint32_t j=0;j<owners;++j) {
+      const auto owner=in.u32();
+      check(owner<n && result.rows[owner].cell==cell && (remaining[owner]&(1u<<tag)) &&
+            (!j || block.owners.back()<owner),"bad block owner");
+      remaining[owner]&=~(1u<<tag);
+      block.owners.push_back(owner);
+      }
     block.size=in.u32();
     block.checksum=in.u32();
     check(block.size>=block.owners.size()*4,"invalid block size");
@@ -422,6 +511,7 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
     block.offset=offset;
     offset+=block.size;
     }
+  check(std::all_of(remaining.begin(),remaining.end(),[](auto mask){return mask==0;}),"missing component block");
   check(in.bytes.size()==4 && in.u32()==worldChunkCrc32(bytes.data(),bytes.size()-4),"corrupt index");
   for(size_t i=0;i<sizes.size();++i)
     if(sizes[i]!=0)
@@ -438,6 +528,27 @@ const Block* Catalogue::block(Kind kind, ChunkId cell) const {
   const auto key=group(kind,cell);
   auto it=std::lower_bound(directory.begin(),directory.end(),key,[](auto& b,auto& k){return group(b.kind,b.cell)<k;});
   return it!=directory.end() && it->kind==kind && it->cell==cell ? &*it : nullptr;
+  }
+
+std::vector<PlacementDetail> Catalogue::details(ChunkId cell) const {
+  auto page=std::lower_bound(locations.begin(),locations.end(),cellKey(cell),
+                             [](const Page& p,auto key){return cellKey(p.cell)<key;});
+  if(page==locations.end() || page->cell!=cell) return {};
+  std::ifstream file(root/"pages.bin",std::ios::binary);
+  file.seekg(std::streamoff(page->offset));
+  std::vector<uint8_t> bytes(page->size);
+  file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));
+  check(file && worldChunkCrc32(bytes.data(),bytes.size())==page->checksum,"bad placement page");
+  Input in{bytes};
+  std::vector<PlacementDetail> result(page->count);
+  for(uint32_t i=0;i<page->count;++i) {
+    auto& d=result[i];
+    d.owner=pageOwners[page->first+i];
+    geometry(in,d);
+    checkSocket(rows,d);
+    }
+  check(in.bytes.empty(),"trailing placement data");
+  return result;
   }
 
 std::vector<Entry> Catalogue::read(Kind kind, ChunkId cell, const std::atomic_bool* cancelled) const {
@@ -469,7 +580,7 @@ std::vector<Entry> Catalogue::read(Kind kind, ChunkId cell, const std::atomic_bo
     if(const auto* l=std::get_if<Light>(&value))
       check(row.lightEnabled==l->enabled,"light defaults differ");
     if(const auto* s=std::get_if<Sound>(&value))
-      check(row.soundEnabled==s->enabled && row.soundName==s->name && row.soundRadius==s->radius,"sound defaults differ");
+      check(row.sound->enabled==s->enabled && row.sound->name==s->name && row.sound->radius==s->radius,"sound defaults differ");
     result.push_back({owner,std::move(value)});
     }
   check(in.bytes.empty(),"unexpected trailing data: "+path.string());
