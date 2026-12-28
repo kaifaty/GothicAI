@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 230
+    timeout-minutes: 60
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -596,69 +596,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-
-      - name: Compare header invalidation and interleaved World ticks
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/jd-displacement-01a2'
-        run: |
-          set -euo pipefail
-          build=Jivat/build
-          bin="$build/jivat/gothic-world-npcid-contract"
-          src=Jivat/tests/world_npcid_contract.cpp
-          measure() {
-            local label=$1
-            if [[ "$label" == after || "$label" == before ]]; then
-              cmake --build "$build" --target Gothic2Notr > "$RUNNER_TEMP/$label-warm.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-warm.log"; exit 1; }
-              touch Jivat/common/graphics/displacement.h
-              local start=$(date +%s%N)
-              CCACHE_DISABLE=1 cmake --build "$build" --target Gothic2Notr | tee "$RUNNER_TEMP/$label.log"
-              local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
-              local count=$(grep -c 'Building CXX object' "$RUNNER_TEMP/$label.log" || true)
-              local rpg=$(grep -c 'Building CXX object CMakeFiles/engine-rpg.dir/' "$RUNNER_TEMP/$label.log" || true)
-              (( count > 0 ))
-              echo "REBUILD $label objects=$count elapsed_ms=$elapsed rpg=$rpg"
-            fi
-            cp "$src" "$RUNNER_TEMP/source.cpp"
-            sed -i '/^    testBaselineSanity(gothic);/i\    runTickBench(gothic, 10000); return failCount == 0 ? 0 : 1;' "$src"
-            sed -i "s/kBenchTicks  = 60;/kBenchTicks  = 360;/" "$src"
-            grep -q 'runTickBench(gothic, 10000); return' "$src"
-            cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label-test.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-test.log"; exit 1; }
-            cp "$bin" "$bin-$label"
-            sha256sum "$bin-$label"
-            objcopy -O binary --only-section=.text "$bin-$label" "$RUNNER_TEMP/$label.text"
-            sha256sum "$RUNNER_TEMP/$label.text"
-            (cd "$build"; find CMakeFiles/engine-rpg.dir -name '*.cpp.o' -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/$label.hashes"
-            cp "$RUNNER_TEMP/source.cpp" "$src"
-          }
-          cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
-          cmake --build "$build" --target gothic-material-texture-test gothic-mesh-impostor-test -- -k 0
-          "$build/jivat/gothic-mesh-impostor-test"
-          measure after
-          base=$(git cat-file -p HEAD | awk '/^parent / {if (++n == 1) print $2} END {if(n!=2) exit 1}')
-          echo "BASE $base"
-          git fetch --no-tags --depth=1 origin "$base"
-          git diff "$base" HEAD -- Jivat > "$RUNNER_TEMP/disp.patch"
-          git restore --source="$base" --staged --worktree -- Jivat
-          cmake -S Jivat -B "$build"
-          measure before
-          git add --refresh -- Jivat/common/graphics/displacement.h
-          for entry in falls:df6426837b410d140444b7fb0407e912fcaf3e78 water:5a3545ab327c826d55ecea97fdfbff5fbc0a77a5 switch:38f7baa05977686a46979ecbe942b5e0d2d12246 grass:48de87e8a7dd08327011e83992244ff219c09141; do
-            sha=${entry#*:}
-            git fetch --no-tags --depth=2 origin "$sha"
-            git diff "$sha^" "$sha" -- Jivat | git apply --3way
-            if [[ "$entry" != water:* ]]; then measure "${entry%:*}"; fi
-          done
-          git add --refresh -- Jivat/common/graphics/displacement.h
-          git apply --3way "$RUNNER_TEMP/disp.patch"
-          measure combined
-          cmake --build "$build" --target Gothic2Notr gothic-taa-test gothic-water-material-test gothic-grass-test gothic-material-texture-test gothic-mesh-impostor-test
-          for test in taa water-material grass mesh-impostor; do
-            "$build/jivat/gothic-$test-test"
-          done
-          for i in {1..20}; do
-            for label in before falls switch grass combined after after combined grass switch falls before; do
-              taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
-              grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
-              test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
-              sed "s/^/SAMPLE $label /" "$RUNNER_TEMP/ticks"
-            done
-          done
