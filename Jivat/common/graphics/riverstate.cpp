@@ -237,6 +237,18 @@ void stepDepth(Work& w, size_t d, size_t v, const Rates& rates) {
     }
   }
 
+// A function of its own: MSVC takes no loop pragma inside a lambda.
+void addToMean(Work& w, size_t d, size_t v, float share) {
+  const float *h = w.depth[d].data(), *ux = w.vx[v].data(), *uz = w.vz[v].data();
+  float       *sh = w.sumDepth.data(), *sx = w.sumX.data(), *sz = w.sumZ.data();
+  RIVER_ROW
+  for(size_t c = 0; c < Area; ++c) {
+    sh[c] += h[c] * share;
+    sx[c] += ux[c] * share;
+    sz[c] += uz[c] * share;
+    }
+  }
+
 // 0..1 of a place and a time.
 float hash(uint32_t x, uint32_t y, uint32_t z) {
   x = x * 1664525u + 1013904223u; y = y * 1664525u + 1013904223u; z = z * 1664525u + 1013904223u;
@@ -450,17 +462,7 @@ std::shared_ptr<const RiverState> RiverState::solve(const WaterMap& map, uint32_
       d ^= 1u;
       if(++step % 2u != 0u)
         continue;
-      eachRunning([&](Work& w) {
-        const float share = 2.f / float(period);
-        const float *h = w.depth[d].data(), *ux = w.vx[v].data(), *uz = w.vz[v].data();
-        float       *sh = w.sumDepth.data(), *sx = w.sumX.data(), *sz = w.sumZ.data();
-        RIVER_ROW
-        for(size_t c = 0; c < Area; ++c) {
-          sh[c] += h[c] * share;
-          sx[c] += ux[c] * share;
-          sz[c] += uz[c] * share;
-          }
-        });
+      eachRunning([&](Work& w) { addToMean(w, d, v, 2.f / float(period)); });
       }
     info.seconds = float(step) * Dt;
     eachRunning([](Work& w) {
