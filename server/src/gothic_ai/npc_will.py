@@ -9,9 +9,9 @@ import asyncio
 import logging
 import math
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .characters import Card
@@ -108,6 +108,75 @@ class LoopGuard:
             return False
         starts.append(now)
         return True
+
+
+@dataclass
+class _WillIndex:
+    branch: str | None = None
+    seq: int = 0
+    motives_by_id: dict[Any, Fact] = field(default_factory=dict)
+    motive_ids: set[Any] = field(default_factory=set)
+    live_motives: list[Fact] = field(default_factory=list)
+    live_motives_dirty: bool = False
+    start_count: int = 0
+    ordinals: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    motive_start_counts: Counter[Any] = field(default_factory=Counter)
+    starts: list[tuple[int, Fact]] = field(default_factory=list)
+    starts_by_id: dict[str, Fact] = field(default_factory=dict)
+    starts_by_action: dict[str, list[Fact]] = field(default_factory=dict)
+    latest_by_npc_action: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    latest_start_by_motive: dict[Any, Fact] = field(default_factory=dict)
+    outcomes: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    terminal_seq: dict[tuple[str, str], int] = field(default_factory=dict)
+    open_greed_by_npc: dict[str, tuple[int, Fact, Fact]] = field(default_factory=dict)
+    implicit_crime: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    begun_motives: set[Any] = field(default_factory=set)
+    greed_commits_by_npc: dict[str, dict[tuple[str, str], int]] = field(default_factory=dict)
+    last_greed_commit: dict[str, int] = field(default_factory=dict)
+    recovery_greed: dict[tuple[str, str], Fact] = field(default_factory=dict)
+    resolved_crimes: set[Any] = field(default_factory=set)
+    reactions_by_crime_npc: dict[tuple[Any, Any], list[Fact]] = field(default_factory=dict)
+    unresolved_thefts: list[Fact] = field(default_factory=list)
+    unresolved_thefts_dirty: bool = False
+    pending_suspicions: list[Fact] = field(default_factory=list)
+    pending_suspicions_dirty: bool = False
+    out_of_order_motive: bool = False
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.motives_by_id.clear()
+        self.motive_ids.clear()
+        self.live_motives.clear()
+        self.live_motives_dirty = False
+        self.start_count = 0
+        self.ordinals.clear()
+        self.motive_start_counts.clear()
+        self.starts.clear()
+        self.starts_by_id.clear()
+        self.starts_by_action.clear()
+        self.latest_by_npc_action.clear()
+        self.latest_start_by_motive.clear()
+        self.outcomes.clear()
+        self.terminal_seq.clear()
+        self.open_greed_by_npc.clear()
+        self.implicit_crime.clear()
+        self.begun_motives.clear()
+        self.greed_commits_by_npc.clear()
+        self.last_greed_commit.clear()
+        self.recovery_greed.clear()
+        self.resolved_crimes.clear()
+        self.reactions_by_crime_npc.clear()
+        self.unresolved_thefts.clear()
+        self.unresolved_thefts_dirty = False
+        self.pending_suspicions.clear()
+        self.pending_suspicions_dirty = False
+        self.out_of_order_motive = False
+
+    def record_greed_commit(self, npc: str, key: tuple[str, str], finished_at: int) -> None:
+        commits = self.greed_commits_by_npc.setdefault(npc, {})
+        commits[key] = finished_at
+        self.last_greed_commit[npc] = max(commits.values())
 
 
 class NpcWill:
@@ -217,23 +286,22 @@ class NpcWill:
                     self._now += (minute - previous) % DAY
             self._kick()
         elif isinstance(message, NpcIdle) and message.act:
-            active = self._active.get(message.npc.upper())
-            attempt = next((a for a in self.attempts()
-                            if a["id"] == active and a.get("action") == message.act), None)
-            if attempt is not None:
-                self._active.pop(message.npc.upper(), None)
-                self._finished(attempt, message)
+            npc = message.npc.upper()
+            active = self._active.get(npc)
+            if active is not None:
+                attempt = self._attempt_by_id(active)
+                if attempt is not None and attempt.get("action") == message.act:
+                    self._active.pop(npc, None)
+                    self._finished(attempt, message)
 
     def _on_fact(self, fact: Fact) -> None:
         if fact.get("fact") == "npc_crime" and fact.get("kind") == "theft":
             npc = str(fact.get("culprit") or "")
             if npc in self._starting:
                 self._starting[npc].append(fact)
-            else:
-                attempt = next((a for a in reversed(self.attempts())
-                                if a.get("kind") == "greed" and self._matches(a, fact)
-                                and self._active.get(npc) == a["id"]), None)
-                if attempt is not None:
+            elif (active := self._active.get(npc)) is not None:
+                attempt = self._attempt_by_id(active)
+                if attempt is not None and attempt.get("kind") == "greed" and self._matches(attempt, fact):
                     self._transferred(attempt, fact)
         if fact.get("fact") in {
             "npc_crime", "npc_crime_seen", "npc_crime_suspected", "rumor", "blamed", "blame_refuted",
@@ -290,7 +358,212 @@ class NpcWill:
 
     evaluate = tick
 
+    def _ingest_entry(
+        self, idx: _WillIndex, seq: int, fact: Fact, *, preloaded_motives: bool = False
+    ) -> None:
+        kind = fact.get("fact")
+        if kind == "npc_motive":
+            mid = fact.get("id")
+            if not preloaded_motives:
+                if mid in idx.latest_start_by_motive:
+                    idx.out_of_order_motive = True
+                idx.motives_by_id[mid] = fact
+            idx.motive_ids.add(mid)
+            crime_id = fact.get("crime")
+            if mid not in idx.begun_motives and not (crime_id and crime_id in idx.resolved_crimes):
+                idx.live_motives.append(fact)
+            if fact.get("kind") == "reclaim" and crime_id:
+                idx.unresolved_thefts_dirty = True
+            elif fact.get("kind") == "suspect" and crime_id:
+                idx.pending_suspicions_dirty = True
+        elif kind == "npc_will":
+            raw_motive = fact.get("motive")
+            idx.motive_start_counts[raw_motive] += 1
+            motive_str = str(raw_motive or "legacy")
+            idx.ordinals[motive_str] += 1
+            identity = fact.get("id") or f"{motive_str}:attempt:{idx.ordinals[motive_str]}"
+            start = {**fact, "id": identity}
+            idx.start_count += 1
+            idx.starts.append((seq, start))
+            idx.starts_by_id[identity] = start
+            idx.starts_by_action.setdefault(start["action"], []).append(start)
+            npc = start["npc"]
+            idx.latest_by_npc_action[(npc, start["action"])] = start
+            idx.latest_start_by_motive[raw_motive] = start
+            idx.open_greed_by_npc.pop(npc, None)
+            if start.get("kind") != "greed":
+                idx.begun_motives.add(raw_motive)
+                idx.live_motives_dirty = True
+            else:
+                key = (identity, start["action"])
+                outcome = idx.outcomes.get(key)
+                if outcome is not None and outcome.get("outcome") == "committed":
+                    idx.begun_motives.add(raw_motive)
+                    idx.live_motives_dirty = True
+                    if "finished_at" in outcome:
+                        idx.record_greed_commit(npc, key, outcome["finished_at"])
+                else:
+                    if key not in idx.terminal_seq:
+                        motive = idx.motives_by_id.get(raw_motive, {})
+                        merged = {
+                            **{k: motive[k] for k in ("owner", "item") if k in motive},
+                            **start,
+                        }
+                        idx.open_greed_by_npc[npc] = (seq, start, merged)
+                    if outcome is None:
+                        idx.recovery_greed[key] = start
+        elif kind == "npc_will_outcome":
+            identity = fact.get("attempt")
+            if not identity:
+                preceding = idx.latest_by_npc_action.get((fact["npc"], fact["action"]))
+                if preceding is None or preceding.get("motive") != fact.get("motive"):
+                    return
+                identity = preceding["id"]
+            key = (identity, fact["action"])
+            idx.terminal_seq.setdefault(key, seq)
+            start = idx.starts_by_id.get(identity)
+            owner_npc = start["npc"] if start is not None else fact.get("npc")
+            open_entry = idx.open_greed_by_npc.get(owner_npc) if owner_npc is not None else None
+            if open_entry is not None and (open_entry[1]["id"], open_entry[1]["action"]) == key:
+                idx.open_greed_by_npc.pop(owner_npc, None)
+            old = idx.outcomes.get(key)
+            if old is None or old.get("outcome") != "committed":
+                idx.outcomes[key] = fact
+                if fact.get("outcome") == "committed":
+                    if (
+                        start is not None
+                        and start.get("kind") == "greed"
+                        and start.get("action") == fact["action"]
+                    ):
+                        idx.begun_motives.add(start.get("motive"))
+                        idx.live_motives_dirty = True
+                        if "finished_at" in fact:
+                            idx.record_greed_commit(start["npc"], key, fact["finished_at"])
+                    idx.recovery_greed.pop(key, None)
+                elif key not in idx.implicit_crime:
+                    idx.recovery_greed.pop(key, None)
+        elif kind == "npc_crime":
+            if fact.get("kind") == "theft":
+                culprit = fact.get("culprit")
+                open_entry = idx.open_greed_by_npc.get(culprit) if culprit is not None else None
+                if open_entry is not None:
+                    _, start, merged = open_entry
+                    if self._matches(merged, fact):
+                        key = (start["id"], start["action"])
+                        idx.implicit_crime[key] = fact
+                        idx.open_greed_by_npc.pop(culprit, None)
+                        idx.begun_motives.add(start.get("motive"))
+                        idx.live_motives_dirty = True
+                        if idx.outcomes.get(key, {}).get("outcome") != "committed":
+                            idx.record_greed_commit(culprit, key, self._at(fact))
+                            idx.recovery_greed[key] = start
+                owner, cid = fact.get("owner"), fact.get("id")
+                if (
+                    owner
+                    and culprit
+                    and cid
+                    and cid not in idx.resolved_crimes
+                    and (cid, owner) not in idx.reactions_by_crime_npc
+                    and f"reclaim:{owner}:{cid}" not in idx.motive_ids
+                ):
+                    idx.unresolved_thefts.append(fact)
+        elif kind in {"npc_crime_settled", "npc_crime_restitution"}:
+            cid = fact.get("crime")
+            if cid is not None:
+                idx.resolved_crimes.add(cid)
+                idx.live_motives_dirty = True
+                idx.unresolved_thefts_dirty = True
+                idx.pending_suspicions_dirty = True
+        elif kind == "npc_crime_reaction":
+            cid, npc = fact.get("crime"), fact.get("npc")
+            idx.reactions_by_crime_npc.setdefault((cid, npc), []).append(fact)
+            idx.unresolved_thefts_dirty = True
+        elif kind == "npc_crime_suspected":
+            npc, target, cid = fact.get("npc"), fact.get("suspect"), fact.get("crime")
+            if (
+                npc
+                and target
+                and target not in {"PLAYER", "HERO", "PC_HERO"}
+                and cid
+                and cid not in idx.resolved_crimes
+                and f"suspect:{npc}:{cid}:{target}" not in idx.motive_ids
+            ):
+                idx.pending_suspicions.append(fact)
+
+    def _sync_index(self) -> _WillIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_index", None)
+        if idx is None:
+            idx = self._index = _WillIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        for seq, fact in entries:
+            self._ingest_entry(idx, seq, fact)
+        idx.seq = head
+        if idx.out_of_order_motive:
+            branch, head, all_entries = self.chronicle.entries_since(0)
+            idx.reset(branch)
+            for _, fact in all_entries:
+                if fact.get("fact") == "npc_motive":
+                    idx.motives_by_id[fact.get("id")] = fact
+            for seq, fact in all_entries:
+                self._ingest_entry(idx, seq, fact, preloaded_motives=True)
+            idx.seq = head
+        return idx
+
+    def _project_attempt(self, idx: _WillIndex, start: Fact) -> Fact:
+        motive = idx.motives_by_id.get(start.get("motive"), {})
+        attempt = {**{key: motive[key] for key in ("owner", "item") if key in motive}, **start}
+        key = (start["id"], start["action"])
+        outcome = idx.outcomes.get(key)
+        if outcome is not None:
+            attempt.update({
+                field_key: outcome[field_key]
+                for field_key in ("outcome", "reason", "detail", "retry_at", "crime", "finished_at")
+                if field_key in outcome
+            })
+        if start.get("kind") == "greed" and attempt.get("outcome") != "committed":
+            crime = idx.implicit_crime.get(key)
+            if crime is not None:
+                attempt.update(
+                    outcome="committed",
+                    reason="native_transfer",
+                    crime=crime["id"],
+                    finished_at=self._at(crime),
+                )
+        return attempt
+
+    def _attempt_by_id(self, attempt_id: str) -> Fact | None:
+        if (idx := self._sync_index()) is not None:
+            start = idx.starts_by_id.get(attempt_id)
+            return self._project_attempt(idx, start) if start is not None else None
+        return next((a for a in reversed(self.attempts()) if a["id"] == attempt_id), None)
+
+    def _attempt_by_action(self, action: str) -> Fact | None:
+        if (idx := self._sync_index()) is not None:
+            starts = idx.starts_by_action.get(action)
+            if not starts:
+                return None
+            return self._project_attempt(idx, starts[-1])
+        return next((a for a in reversed(self.attempts()) if a["action"] == action), None)
+
     def pending(self) -> list[Fact]:
+        if (idx := self._sync_index()) is not None:
+            if idx.live_motives_dirty:
+                idx.live_motives = [
+                    f
+                    for f in idx.live_motives
+                    if f.get("id") not in idx.begun_motives
+                    and not (f.get("crime") and f["crime"] in idx.resolved_crimes)
+                ]
+                idx.live_motives_dirty = False
+            return [f for f in idx.live_motives if self._belief_current(f)]
         begun = {f.get("motive") for f in self.attempts()
                  if f.get("kind") != "greed" or f.get("outcome") == "committed"}
         return [f for f in self.chronicle.facts("npc_motive") if f.get("id") not in begun
@@ -373,6 +646,8 @@ class NpcWill:
         lacking outcomes can still be proved by their subsequent physical deed; absent that
         proof, a load recovers the motive rather than inventing a completed theft.
         """
+        if (idx := self._sync_index()) is not None:
+            return [self._project_attempt(idx, start) for _, start in idx.starts]
         facts, starts, outcomes, terminal = self._attempt_history()
         motives = {f.get("id"): f for f in facts if f.get("fact") == "npc_motive"}
         result = []
@@ -399,8 +674,11 @@ class NpcWill:
 
     def _outcome(self, attempt: Fact, outcome: str, reason: str, *, at: int | None = None,
                  detail: str = "", crime: str = "") -> None:
-        _, _, outcomes, _ = self._attempt_history()
-        previous = outcomes.get((attempt["id"], attempt["action"]))
+        if (idx := self._sync_index()) is not None:
+            previous = idx.outcomes.get((attempt["id"], attempt["action"]))
+        else:
+            _, _, outcomes, _ = self._attempt_history()
+            previous = outcomes.get((attempt["id"], attempt["action"]))
         if previous is not None and (outcome != "committed" or previous.get("outcome") == "committed"):
             return
         finished = self._now if at is None else at
@@ -432,9 +710,11 @@ class NpcWill:
                       detail=receipt.detail or "")
 
     def _recover_attempts(self) -> None:
-        for attempt in self.attempts():
-            if attempt["kind"] != "greed":
-                continue
+        if (idx := self._sync_index()) is not None:
+            candidates = [self._project_attempt(idx, start) for start in idx.recovery_greed.values()]
+        else:
+            candidates = [a for a in self.attempts() if a["kind"] == "greed"]
+        for attempt in candidates:
             if attempt.get("outcome") == "committed":
                 crime = self.npc_crimes.crime(str(attempt.get("crime") or ""))
                 if crime is not None:
@@ -443,7 +723,11 @@ class NpcWill:
                 self._outcome(attempt, "aborted", "load_interrupted")
 
     def _retry_ready(self, motive: Fact) -> bool:
-        last = next((a for a in reversed(self.attempts()) if a.get("motive") == motive["id"]), None)
+        if (idx := self._sync_index()) is not None:
+            start = idx.latest_start_by_motive.get(motive["id"])
+            last = self._project_attempt(idx, start) if start is not None else None
+        else:
+            last = next((a for a in reversed(self.attempts()) if a.get("motive") == motive["id"]), None)
         return last is None or (
             last.get("outcome") == "aborted" and (self._now or 0) >= last.get("retry_at", math.inf)
         )
@@ -453,7 +737,10 @@ class NpcWill:
         return {"at": now, "day": now // DAY, "hour": now % DAY // 60, "minute": now % 60}
 
     def _remember(self, npc: str, kind: str, target: str, key: str, why: str, **extra: Any) -> None:
-        if any(f.get("id") == key for f in self.chronicle.facts("npc_motive")):
+        if (idx := self._sync_index()) is not None:
+            if key in idx.motive_ids:
+                return
+        elif any(f.get("id") == key for f in self.chronicle.facts("npc_motive")):
             return
         self.chronicle.record({
             "fact": "npc_motive", "id": key, "npc": npc, "kind": kind, "target": target,
@@ -461,6 +748,8 @@ class NpcWill:
         })
 
     def _resolved(self, crime: str) -> bool:
+        if (idx := self._sync_index()) is not None:
+            return crime in idx.resolved_crimes
         return self.npc_crimes.settled(crime) or any(
             f.get("crime") == crime for f in self.chronicle.facts("npc_crime_restitution")
         )
@@ -474,6 +763,29 @@ class NpcWill:
                 npc, culprit, cid = belief["npc"], belief["culprit"], belief["crime"]
                 self._remember(npc, "reclaim", culprit, f"reclaim:{belief['id']}",
                                "считает его виновным в пропаже", crime=cid, blamed=belief["id"])
+        if (idx := self._sync_index()) is not None:
+            if idx.unresolved_thefts_dirty:
+                idx.unresolved_thefts = [
+                    crime
+                    for crime in idx.unresolved_thefts
+                    if crime.get("id") not in idx.resolved_crimes
+                    and (crime.get("id"), crime.get("owner")) not in idx.reactions_by_crime_npc
+                    and f"reclaim:{crime.get('owner')}:{crime.get('id')}" not in idx.motive_ids
+                ]
+                idx.unresolved_thefts_dirty = False
+            for crime in list(idx.unresolved_thefts):
+                owner, culprit, cid = crime["owner"], crime["culprit"], crime["id"]
+                if f"reclaim:{owner}:{cid}" in idx.motive_ids:
+                    continue
+                if any(
+                    k.kind == "npc_theft" and k.subject == culprit and k.key == f"npc_crime_seen:{cid}"
+                    for k in self.people.of(owner)
+                ):
+                    self._remember(
+                        owner, "reclaim", culprit, f"reclaim:{owner}:{cid}",
+                        "знает, кто украл его вещь", crime=cid,
+                    )
+            return
         for crime in self.npc_crimes.facts():
             owner, culprit, cid = crime.get("owner"), crime.get("culprit"), crime.get("id")
             if crime.get("kind") != "theft" or not owner or not culprit or self._resolved(cid):
@@ -489,6 +801,24 @@ class NpcWill:
                                "знает, кто украл его вещь", crime=cid)
 
     async def _discover_suspect(self, generation: int) -> None:
+        if (idx := self._sync_index()) is not None:
+            if idx.pending_suspicions_dirty:
+                idx.pending_suspicions = [
+                    s
+                    for s in idx.pending_suspicions
+                    if s.get("crime") not in idx.resolved_crimes
+                    and f"suspect:{s.get('npc')}:{s.get('crime')}:{s.get('suspect')}"
+                    not in idx.motive_ids
+                ]
+                idx.pending_suspicions_dirty = False
+            for suspicion in list(idx.pending_suspicions):
+                npc, target, cid = suspicion["npc"], suspicion["suspect"], suspicion["crime"]
+                if self.npc_crimes.crime(cid) is not None and not self._resolved(cid):
+                    self._remember(
+                        npc, "suspect", target, f"suspect:{npc}:{cid}:{target}",
+                        "вспомнил его около сундука во время пропажи; доказательств нет", crime=cid,
+                    )
+            return
         for suspicion in self.chronicle.facts("npc_crime_suspected"):
             npc, target, cid = suspicion.get("npc"), suspicion.get("suspect"), suspicion.get("crime")
             if not npc or not target or target in {"PLAYER", "HERO", "PC_HERO"} or not cid:
@@ -501,6 +831,9 @@ class NpcWill:
         interval = greed_interval(card)
         if not interval:
             return False
+        if (idx := self._sync_index()) is not None:
+            last = idx.last_greed_commit.get(npc)
+            return last is None or (self._now or 0) - last >= interval
         transfers = [f["finished_at"] for f in self.attempts()
                      if f.get("npc") == npc and f.get("kind") == "greed"
                      and f.get("outcome") == "committed"]
@@ -551,21 +884,34 @@ class NpcWill:
         await self._discover_far_greed(generation)
         if not self._current(generation, world_gen):
             return
+        pending_greed: set[str] | None = None
+        chest_positions_by_owner: dict[str, list[tuple[float, float, float]]] = {}
         for npc in list(self.roster):
             card = self.cards.get(npc)
-            if not self._free(npc) or not self._cool(npc, card):
+            if card is None or not greed_interval(card):
                 continue
             hour = (self._now or 0) // 60
             if self._hours.get(npc) == hour:
                 continue
+            if not self._free(npc) or not self._cool(npc, card):
+                continue
             self._hours[npc] = hour
-            if any(f.get("npc") == npc and f.get("kind") == "greed" for f in self.pending()):
+            if pending_greed is None:
+                pending_greed = {
+                    f["npc"] for f in self.pending() if f.get("kind") == "greed" and f.get("npc")
+                }
+            if npc in pending_greed:
                 continue
             spots = [s.pos for s in social.days.get(npc, ()) if s.pos is not None]
             if not spots:
                 continue
             for owner in list(self.roster):
                 if owner == npc or not self._free(owner):
+                    continue
+                known_positions = chest_positions_by_owner.get(owner)
+                if known_positions is not None and not any(
+                    math.dist(cpos, pos) <= ROUTINE_CM for cpos in known_positions for pos in spots
+                ):
                     continue
                 try:
                     chests = await self.link.npc_chests(owner)
@@ -576,6 +922,7 @@ class NpcWill:
                     continue
                 if not self._current(generation, world_gen):
                     return
+                chest_positions_by_owner[owner] = [c.pos for c in chests if c.why == "owner"]
                 for chest in chests:
                     if not self._current(generation, world_gen):
                         return
@@ -607,6 +954,7 @@ class NpcWill:
                             "чужой сундук в обычном месте",
                             owner=owner, item=item.item,
                         )
+                        pending_greed.add(npc)
                         break
                     else:
                         continue
@@ -633,20 +981,39 @@ class NpcWill:
     async def _discover_far_greed(self, generation: int) -> None:
         world, hour = self.far_world, (self._now or 0) // 60
         world_gen = getattr(self.link, "world_generation", 0)
-        for npc in world.all_names():
+        names = world.all_names()
+        pending_greed: set[str] | None = None
+        chest_positions_by_owner: dict[str, list[tuple[float, float, float]]] = {}
+        for npc in names:
             card = self.cards.get(npc)
-            if (not world.free(npc) or not self._cool(npc, card)
-                    or self._hours.get(npc) == hour or not await world.far(npc, generation)):
+            if (card is None or not greed_interval(card) or self._hours.get(npc) == hour
+                    or not world.free(npc) or not self._cool(npc, card)):
+                continue
+            if not await world.far(npc, generation):
                 if not self._current(generation, world_gen):
                     return
                 continue
             if not self._current(generation, world_gen):
                 return
             self._hours[npc] = hour
-            if any(f.get("npc") == npc and f.get("kind") == "greed" for f in self.pending()):
+            if pending_greed is None:
+                pending_greed = {
+                    f["npc"] for f in self.pending() if f.get("kind") == "greed" and f.get("npc")
+                }
+            if npc in pending_greed:
                 continue
-            for owner in world.all_names():
-                if owner == npc or not await world.far(owner, generation):
+            spot = world.routine(npc)
+            if spot is None or spot.pos is None:
+                continue
+            for owner in names:
+                if owner == npc:
+                    continue
+                known_positions = chest_positions_by_owner.get(owner)
+                if known_positions is not None and not any(
+                    math.dist(cpos, spot.pos) <= ROUTINE_CM for cpos in known_positions
+                ):
+                    continue
+                if not await world.far(owner, generation):
                     if not self._current(generation, world_gen):
                         return
                     continue
@@ -660,6 +1027,7 @@ class NpcWill:
                     continue
                 if not self._current(generation, world_gen):
                     return
+                chest_positions_by_owner[owner] = [c.pos for c in chests if c.why == "owner"]
                 for chest in chests:
                     if not await self._far_chest(npc, owner, chest, generation):
                         if not self._current(generation, world_gen):
@@ -682,6 +1050,7 @@ class NpcWill:
                             f"честность {card.honesty}, жадность {card.greed}; чужой сундук вдали",
                             owner=owner, item=item.item, far=True,
                         )
+                        pending_greed.add(npc)
                         break
                     else:
                         continue
@@ -789,14 +1158,17 @@ class NpcWill:
         if not self._current(generation, world_gen) or not self.loop_guard.claim(npc):
             return
         started_at = self._stamp()
-        action = f"far:{motive['id']}:{len(self.attempts()) + 1}"
+        idx = self._sync_index()
+        next_num = idx.start_count + 1 if idx is not None else len(self.attempts()) + 1
+        action = f"far:{motive['id']}:{next_num}"
         await self.link.story_effect(npc, [{
             "do": "chest_take", "chest": chest.id, "item": motive["item"], "count": 1,
         }], check=True)
         if not self._current(generation, world_gen):
             return
         self._started(motive, "steal", action, generation, started_at=started_at, far=True)
-        attempt = next(a for a in reversed(self.attempts()) if a["action"] == action)
+        attempt = self._attempt_by_action(action)
+        assert attempt is not None
         self.npc_crimes.record(NpcDeed(
             type="npc_deed", id=action, kind="take_item", culprit=npc,
             culprit_guild=metadata[npc]["guild"], culprit_npctype=metadata[npc]["npctype"],
@@ -915,7 +1287,8 @@ class NpcWill:
             return
         self._started(motive, act, action, generation, far=True)
         self._active.pop(npc, None)
-        attempt = next(a for a in reversed(self.attempts()) if a["action"] == action)
+        attempt = self._attempt_by_action(action)
+        assert attempt is not None
         if act == "accuse":
             self._accused(motive, far=True)
         if defense is not None and defense.get("outcome") == "timeout":
@@ -925,6 +1298,13 @@ class NpcWill:
 
     def _reacted(self, motive: Fact) -> bool:
         original = self.npc_crimes.crime(motive["crime"])
+        if (idx := self._sync_index()) is not None:
+            reactions = idx.reactions_by_crime_npc.get((motive["crime"], motive["npc"]), ())
+            return any(
+                f.get("culprit", (original or {}).get("culprit")) == motive["target"]
+                and (not motive.get("blamed") or f.get("blamed") == motive["blamed"])
+                for f in reactions
+            )
         return any(
             f.get("crime") == motive["crime"] and f.get("npc") == motive["npc"]
             and f.get("culprit", (original or {}).get("culprit")) == motive["target"]
@@ -936,7 +1316,10 @@ class NpcWill:
                  started_at: dict[str, int] | None = None, far: bool = False) -> None:
         if generation != self._generation:
             return
-        ordinal = 1 + sum(f.get("motive") == motive["id"] for f in self.chronicle.facts("npc_will"))
+        if (idx := self._sync_index()) is not None:
+            ordinal = 1 + idx.motive_start_counts[motive["id"]]
+        else:
+            ordinal = 1 + sum(f.get("motive") == motive["id"] for f in self.chronicle.facts("npc_will"))
         identity = f"{motive['id']}:attempt:{ordinal}"
         if action not in self.npc_crimes._completed:
             self._active[motive["npc"]] = identity
@@ -952,7 +1335,8 @@ class NpcWill:
             if self._matches(attempt, crime):
                 self._transferred(attempt, crime)
         if receipt := self.npc_crimes._completed.get(action):
-            current = next(a for a in self.attempts() if a["id"] == identity)
+            current = self._attempt_by_id(identity)
+            assert current is not None
             self._finished(current, receipt)
 
     def _name(self, npc: str) -> str:
