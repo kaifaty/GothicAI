@@ -307,6 +307,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const std::vector<Interactive*>& keyedContainers();
     void                             forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
                                                                      const std::function<void(Interactive&)>& visit);
+    uint32_t                         containerOrder(const Interactive* ptr);
     void                             invalidateContainerIndex();
     void                             setContainerQueryProbe(ContainerQueryProbe* probe) noexcept;
 

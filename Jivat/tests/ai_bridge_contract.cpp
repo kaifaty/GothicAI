@@ -82,6 +82,8 @@
 namespace fs = std::filesystem;
 
 struct AiBridgePerfContract final {
+  using QueryProbes = WayMatrix::QueryProbes;
+
   struct ScopedWayMatrixSwap final {
     World&                     world;
     std::unique_ptr<WayMatrix> saved;
@@ -1305,7 +1307,7 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
               Npc* probeNpc = spawnedNpcs[200];
               probeNpc->setPosition({-150.f, 0.f, -3500.f});
               NpcController snapCtrl([](std::string&&) {});
-              WayMatrix::QueryProbes wpProbes{};
+              AiBridgePerfContract::QueryProbes wpProbes{};
               std::string snapStr;
               {
                 AiBridgePerfContract::ScopedWayMatrixProbes pScope(wmSwap.active(), wpProbes);
@@ -1528,6 +1530,12 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
             }
           CHECK(coincidentChecked >= 2u);
           CHECK(cProbe.indexBuilds == 1u);
+          // O(1) containerOrder() matches linear mobsiId() across named, owned, keyed, and unnamed containers.
+          if(Interactive* dupC = NpcChests::find(*world, "CHEST_DUP_2714"))
+            CHECK(world->containerOrder(dupC) == world->mobsiId(dupC));
+          if(Interactive* keyC = NpcChests::find(*world, "CHEST_KEYED_KALE"))
+            CHECK(world->containerOrder(keyC) == world->mobsiId(keyC));
+          CHECK(world->containerOrder(nullptr) == uint32_t(-1));
 
           // NpcChests::of() exact parity vs linear oracle (covers owner, key, and k-d tree unowned routine radius).
           kale->setPosition({500.f, 0.f, -3400.f});

@@ -292,6 +292,7 @@ class WorldObjects final {
     const std::vector<Interactive*>& keyedContainers();
     void                             forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
                                                                      const std::function<void(Interactive&)>& visit);
+    uint32_t                         containerOrder(const Interactive* ptr);
     void                             invalidateContainerIndex();
     void                             setContainerQueryProbe(ContainerQueryProbe* probe) noexcept;
 
@@ -987,6 +988,7 @@ class WorldObjects final {
 
       std::unordered_map<std::string, Interactive*, AsciiUpperHash, AsciiUpperEqual>               byAddress;
       std::unordered_map<std::string, std::vector<Interactive*>, MobStateIndex::TransparentHash, std::equal_to<>> byOwner;
+      std::unordered_map<const Interactive*, uint32_t>                                              orderByPtr;
       std::vector<Interactive*>                                                                     withKey;
       std::vector<Interactive*>                                                                     unowned;
       std::vector<UnownedKdNode>                                                                    unownedKd;

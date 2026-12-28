@@ -177,7 +177,7 @@ std::string NpcChests::of(World& world, Npc& npc) {
   for(Interactive* m : world.containersByOwner(me)) {
     if(m == nullptr || alreadyAdded(m))
       continue;
-    mine.push_back({m, "owner", dist(npcPos, m->position()), world.mobsiId(m), npcHasKey(*m)});
+    mine.push_back({m, "owner", dist(npcPos, m->position()), world.containerOrder(m), npcHasKey(*m)});
     }
 
   // 2) Keyed containers (checked before other-owner exclusion, matching `whose()`).
@@ -185,7 +185,7 @@ std::string NpcChests::of(World& world, Npc& npc) {
     if(m == nullptr || alreadyAdded(m))
       continue;
     if(npcHasKey(*m))
-      mine.push_back({m, "key", dist(npcPos, m->position()), world.mobsiId(m), true});
+      mine.push_back({m, "key", dist(npcPos, m->position()), world.containerOrder(m), true});
     }
 
   // 3) Unowned containers within HomeRange of any point in the NPC's daily routine (resolved once).
@@ -202,7 +202,7 @@ std::string NpcChests::of(World& world, Npc& npc) {
     world.forEachUnownedContainerInRadius(wp->position(), HomeRange, [&](Interactive& c) {
       if(alreadyAdded(&c))
         return;
-      mine.push_back({&c, "home", dist(npcPos, c.position()), world.mobsiId(&c), false});
+      mine.push_back({&c, "home", dist(npcPos, c.position()), world.containerOrder(&c), false});
       });
     }
 

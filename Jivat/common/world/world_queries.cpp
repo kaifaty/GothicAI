@@ -122,6 +122,10 @@ void World::forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radiu
   wobj().forEachUnownedContainerInRadius(at, radius, visit);
   }
 
+uint32_t World::containerOrder(const Interactive* ptr) {
+  return wobj().containerOrder(ptr);
+  }
+
 void World::invalidateContainerIndex() {
   wobj().invalidateContainerIndex();
   }

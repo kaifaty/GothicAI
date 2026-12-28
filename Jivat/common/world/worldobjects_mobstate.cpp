@@ -322,6 +322,7 @@ void buildContainerKd(KdNode* nodes, size_t cnt, uint8_t depth) {
 void WorldObjects::ContainerIndex::clear() noexcept {
   byAddress.clear();
   byOwner.clear();
+  orderByPtr.clear();
   withKey.clear();
   unowned.clear();
   unownedKd.clear();
@@ -332,6 +333,7 @@ void WorldObjects::ContainerIndex::clear() noexcept {
 void WorldObjects::ContainerIndex::rebuild(const std::vector<Interactive*>& mobs) {
   byAddress.clear();
   byOwner.clear();
+  orderByPtr.clear();
   withKey.clear();
   unowned.clear();
   unownedKd.clear();
@@ -339,9 +341,11 @@ void WorldObjects::ContainerIndex::rebuild(const std::vector<Interactive*>& mobs
   dirty        = false;
 
   bool allFinite = true;
-  for(Interactive* m : mobs) {
+  for(size_t i = 0; i < mobs.size(); ++i) {
+    Interactive* m = mobs[i];
     if(m == nullptr || !m->isContainer())
       continue;
+    orderByPtr.emplace(m, uint32_t(i));
     std::string addr = asciiUpperCopy(m->chestAddress());
     byAddress.try_emplace(std::move(addr), m);
 
@@ -483,6 +487,14 @@ void WorldObjects::forEachUnownedContainerInRadius(const Tempest::Vec3& at, floa
     if(nearCnt > 0 && entry.minDist2 <= maxQDistPad && sp < 64)
       stk[sp++] = KdStackEntry{nearLo, nearCnt, nextDepth, entry.minDist2};
     }
+  }
+
+uint32_t WorldObjects::containerOrder(const Interactive* ptr) {
+  if(ptr == nullptr)
+    return uint32_t(-1);
+  ensureContainerIndex();
+  const auto it = containerIndex.orderByPtr.find(ptr);
+  return it != containerIndex.orderByPtr.end() ? it->second : uint32_t(-1);
   }
 
 void WorldObjects::invalidateContainerIndex() {

@@ -3703,10 +3703,10 @@ void testFindNearestWayPointsParity(World& world) {
   {
     constexpr size_t kWayCount = 4096;
     constexpr size_t kFpCount  = 500;
-    const auto       net       = makeRandomWayNet(kWayCount, 0x2714CAFEu);
+    const auto       net       = makeRandomWayNet(kWayCount, kWayCount * 2, 0x2714CAFEu, false);
     WayMatrix        m(world, net);
     std::mt19937     rng(0x2714F00Du);
-    std::uniform_real_distribution<float> coord(-25000.f, 25000.f);
+    std::uniform_real_distribution<float> coord(-5000.f, 5000.f);
     for(size_t i = 0; i < kFpCount; ++i)
       m.addFreePoint({coord(rng), 0.f, coord(rng)}, {1.f, 0.f, 0.f}, "FP_DENSE_" + std::to_string(i % 16));
     m.buildIndex();
