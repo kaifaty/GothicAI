@@ -104,7 +104,7 @@ void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<Liv
     }
   }
 
-WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Vec3& posCm) const {
+WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Vec3& posCm, float levelCm) const {
   auto flow=waterField ? waterField->sample(posCm) : WaterVelocityField::Sample{};
   if(streams) {
     const auto v=streams->velocity(posCm);
@@ -114,9 +114,9 @@ WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Ve
     }
   Tempest::Vec3 river;
   const auto near=liveWater ? liveWater->at(posCm.x,posCm.z) : std::nullopt;
-  if(near && near->flows && posCm.y<near->rest+near->calm+near->wave+100.f)
+  if(near && near->flows && near->covers(levelCm-near->calm))
     river=near->speed;
-  else if(rivers) {
+  else if(rivers && std::abs(rivers->height(posCm.x,posCm.z)-levelCm)<LiveWater::SheetCm) {
     const auto current=rivers->current(posCm.x,posCm.z);
     river={current.vx,0.f,current.vz};
     }
@@ -531,7 +531,7 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
     const float factor=target.fraction>0.f ? 1.f/target.fraction : 1000.f*total*inverseMass;
     JPH::Vec3 fluidVel=JPH::Vec3::sZero();
     if(waterField || streams || rivers || liveWater) {
-      const auto flow=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()));
+      const auto flow=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY);
       fluidVel=JPH::Vec3(flow.velocityMs.x,flow.velocityMs.y,flow.velocityMs.z);
       }
     // Dampen velocity relative to the local fluid current (exact identity when fluidVel == 0).
@@ -559,7 +559,7 @@ void CollisionWorld::finishBuoyancy(float seconds) {
       const float pointSpeed=body.GetLinearVelocity().Length()+radius*body.GetAngularVelocity().Length();
       float fluidSpeed=0.f;
       if(waterField || streams || rivers || liveWater)
-        fluidSpeed=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition())).velocityMs.length();
+        fluidSpeed=sampleWaterVelocity(toCentimeters(body.GetCenterOfMassPosition()),target.waterY).velocityMs.length();
       target.restTime=(pointSpeed<.01f && fluidSpeed<.15f) ? target.restTime+seconds : 0.f;
       // Let Jolt sleep the whole contact island together. Deactivating one
       // float by itself can freeze a support while its neighbour still moves,

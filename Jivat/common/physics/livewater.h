@@ -28,6 +28,7 @@ class LiveWater final {
     static constexpr size_t  MaxBodies  = 64;
     static constexpr float   MaxRise    = 100.f;      // cm/s
     static constexpr float   NoWater    = -1e5f;      // rests below hold no water
+    static constexpr float   SheetCm    = 100.f;      // levels this close are of one water
 
     struct Block {
       int32_t x = 0, z = 0;                           // of the world, in blocks
@@ -93,7 +94,6 @@ class LiveWater final {
     size_t blocksHeld() const { return blocks.size(); }
 
   private:
-    static constexpr float    SheetCm     = 100.f;
     static constexpr float    CalmSec     = 1.f;
     static constexpr float    Ripple      = 0.5f;     // cm, of a wave that moves nobody, so that things fall asleep
     static constexpr float    Creep       = 0.05f;    // m/s, of a current that carries nobody, twice as much carries fully
@@ -118,6 +118,7 @@ class LiveWater final {
     static size_t slotOf(Block b) { return size_t(b.z & (Slots-1))*size_t(Slots) + size_t(b.x & (Slots-1)); }
     static Block  blockOf(float x, float z);
     const Held*   find(Block b) const;
+    void          drop(size_t i);
 
     std::vector<std::unique_ptr<Held>>      blocks;
     std::array<int32_t, size_t(Slots)*size_t(Slots)> slots = [] { std::array<int32_t, size_t(Slots)*size_t(Slots)> s; s.fill(-1); return s; }();

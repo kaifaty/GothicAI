@@ -268,6 +268,15 @@ void testLiveWater() {
       live.ask(x+float(i-30)*200.f, z+float(k-30)*200.f);
   frame({});
   require(live.wanted().size()==LiveWater::MaxBlocks && live.revision(x, z)!=0, "the list is bounded and starts at the camera");
+  // All of them go on asking when the camera comes to another swimmer.
+  const float swimmer = x+4000.f;
+  for(int k=0; k<3; ++k) {
+    for(const auto& b : std::vector<LiveWater::Block>(live.wanted().begin(), live.wanted().end()))
+      live.ask((float(b.x)+0.5f)*LiveWater::BlockCm, (float(b.z)+0.5f)*LiveWater::BlockCm);
+    live.ask(swimmer, z);
+    frame({}, 0.f, swimmer);
+    }
+  require(live.wanted().size()==LiveWater::MaxBlocks && live.revision(swimmer, z)!=0, "a full list yields to the nearest");
   // Bodies keep their volume in the column the solver gets.
   for(float volume:{0.01f, 0.1f, 0.5f}) {
     const auto  b = LiveWater::body({}, 0.f, 30.f, volume, {});

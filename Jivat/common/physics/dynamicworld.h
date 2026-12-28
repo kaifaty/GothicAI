@@ -207,7 +207,7 @@ class DynamicWorld final {
     // Once a frame between two ticks.
     void           advanceWater(const Tempest::Vec3& camera, uint64_t tickCount, std::vector<LiveWater::Body>&& characters);
     void           setWaterVelocityField(std::shared_ptr<const WaterVelocityField> field);
-    WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm) const;
+    WaterVelocityField::Sample waterVelocityAt(const Tempest::Vec3& posCm, float levelCm) const;
     void           setItemWakeEnabled(bool enabled);
     void           setItemDeepestContactEnabled(bool enabled);
     void           setRagdollBirthGuardEnabled(bool enabled);

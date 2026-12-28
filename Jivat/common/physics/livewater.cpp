@@ -13,6 +13,7 @@ namespace {
 constexpr float SplashReachCm = 800.f;
 constexpr float SplashSpeedCm = 550.f; // a second, as fast as the solver carries waves over deep water
 constexpr uint64_t SplashMs   = 5000;
+constexpr float YieldCm       = 800.f; // a held block goes to one this much nearer to the camera, so that they do not take turns
 
 // Coordinates of a block with a bit that tells it from an empty slot.
 uint64_t packed(LiveWater::Block b) {
@@ -40,6 +41,15 @@ LiveWater::Block LiveWater::blockOf(float x, float z) {
 const LiveWater::Held* LiveWater::find(Block b) const {
   const int32_t i = slots[slotOf(b)];
   return i >= 0 && blocks[size_t(i)]->at == b ? blocks[size_t(i)].get() : nullptr;
+  }
+
+void LiveWater::drop(size_t i) {
+  slots[slotOf(blocks[i]->at)] = -1;
+  if(i + 1u != blocks.size()) {
+    blocks[i] = std::move(blocks.back());
+    slots[slotOf(blocks[i]->at)] = int32_t(i);
+    }
+  blocks.pop_back();
   }
 
 void LiveWater::ask(float x, float z) const {
@@ -224,12 +234,20 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
     h->settled = !moving.TestAnyTrue();
     }
 
+  bool yields = true;
   for(const auto& b : missing) {
     if(find(b) != nullptr)
       continue; // asked for twice
     const int32_t i = slots[slotOf(b)];
-    if(i < 0 && blocks.size() >= MaxBlocks)
-      continue; // until an old one is forgotten
+    if(i < 0 && blocks.size() >= MaxBlocks) {
+      if(!yields)
+        continue;
+      const auto last = std::max_element(blocks.begin(), blocks.end(), [&](const auto& a, const auto& b) { return far(a->at) < far(b->at); });
+      yields = far((*last)->at) > far(b) + YieldCm;
+      if(!yields)
+        continue; // nor to those after it, who are farther
+      drop(size_t(last - blocks.begin()));
+      }
     auto h = std::make_unique<Held>();
     h->at         = b;
     h->target.rest.fill(2.f * NoWater);
@@ -245,12 +263,7 @@ void LiveWater::advance(const Tempest::Vec3& cameraCm, uint64_t tickCount, std::
   for(size_t i = blocks.size(); i-- > 0;) {
     if(frame - blocks[i]->askedOn <= ForgetAfter)
       continue;
-    slots[slotOf(blocks[i]->at)] = -1;
-    if(i + 1u != blocks.size()) {
-      blocks[i] = std::move(blocks.back());
-      slots[slotOf(blocks[i]->at)] = int32_t(i);
-      }
-    blocks.pop_back();
+    drop(i);
     }
 
   asked.clear();

@@ -273,7 +273,8 @@ class CollisionWorld final {
     void setRivers(std::shared_ptr<const WaterMap> map, std::shared_ptr<const LiveWater> live);
     // What the bodies in the water displace, one entry for a whole ragdoll.
     void displacedWater(const Tempest::Vec3& camera, std::vector<LiveWater::Body>& out) const;
-    WaterVelocityField::Sample sampleWaterVelocity(const Tempest::Vec3& posCm) const;
+    // In the water that stands at levelCm: sheets over and under it have their own currents.
+    WaterVelocityField::Sample sampleWaterVelocity(const Tempest::Vec3& posCm, float levelCm) const;
     void setBuoyancyEnabled(bool enabled);
     struct FlowBody { uint64_t id; Tempest::Vec3 center, halfSize, velocity; };
     void setStreams(std::shared_ptr<WaterfallStream> value) { streams=std::move(value); }

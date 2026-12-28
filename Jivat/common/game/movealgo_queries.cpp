@@ -256,7 +256,7 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   const float wave=physics->waveHeight(surface);
   // Downward flow depresses a swimmer's buoyant equilibrium, without
   // changing the waterline or triggering a dive.
-  const float push=flags==Swim ? std::clamp(-physics->waterVelocityAt(surface).velocityMs.y*2.f,0.f,18.f) : 0.f;
+  const float push=flags==Swim ? std::clamp(-physics->waterVelocityAt(surface,surface.y).velocityMs.y*2.f,0.f,18.f) : 0.f;
   return cacheW.wdepth+wave-push;
   }
 
