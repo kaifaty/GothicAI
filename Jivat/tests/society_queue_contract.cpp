@@ -1398,8 +1398,8 @@ void testMultiDayEndToEndParity() {
       // Corrupt tombstone rejection checks (must throw std::invalid_argument and leave sim untouched)
       const auto expectReject = [&](const std::string& badBytes, const char* reason) {
         auto guard = Society::makeSim(w, cfg);
-        Society::drainEvents(guard);
-        const std::string before = Society::serialize(guard);
+        Society::deserialize(guard, ckptMid);
+        const std::string& before = ckptMid;
         bool threw = false;
         try {
           Society::deserialize(guard, badBytes);
