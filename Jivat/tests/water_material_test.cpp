@@ -709,7 +709,7 @@ void testWaterOptics(const WaterMap& map) {
     WaterOptics::parse(json, "a.json", entries, errors);
     return WaterOptics::bake(map, entries, errors);
     };
-  // red absorption in 1/m and whether water is known, in a cell of the world
+  // red absorption in 1/m and what is there (255 water, 1 bank, 0 land), in a cell of the world
   const auto at = [](const WaterOptics::Baked& b, int32_t x, int32_t z) {
     WaterOptics::Header h;
     std::memcpy(&h, b.bytes.data(), sizeof(h));
@@ -718,7 +718,7 @@ void testWaterOptics(const WaterMap& map) {
       std::memcpy(&c, b.bytes.data() + sizeof(h) + size_t((z - h.z) * h.w + x - h.x) * sizeof(c), sizeof(c));
     const uint16_t v = c.medium[0];
     const float    a = std::ldexp(1.f + float(v & 0x3ffu) / 1024.f, int(v >> 10u) - 15);
-    return std::pair(c.foam[3] == 255, a);
+    return std::pair(int(c.foam[3]), a);
     };
   require(WaterOptics::half(1.f) == 0x3c00 && WaterOptics::half(0.f) == 0 && WaterOptics::half(65504.f) == 0x7bff && WaterOptics::half(0.99999f) == 0x3c00, "half floats");
 
@@ -732,10 +732,12 @@ void testWaterOptics(const WaterMap& map) {
   float before = 1.f;
   for(int32_t x = 15; x < 25; ++x) {
     const auto [wet, red] = at(brown, x, 1);
-    require(wet && red <= before + 1e-3f && before - red < 0.25f, "two waters change over without a step");
+    require(wet == 255 && red <= before + 1e-3f && before - red < 0.25f, "two waters change over without a step");
     before = red;
     }
   require(std::abs(at(brown, 15, 1).second - 1.f) < 1e-3f && std::abs(before - 0.2f) < 1e-3f, "and are themselves away from there");
+  const auto shore = at(brown, 15, 0), bank = at(brown, 15, -WaterOptics::BankCells);
+  require(shore.first == 255 && bank == std::pair(1, shore.second) && at(brown, 15, -WaterOptics::BankCells - 1).first == 0, "the bank has the colour of its water");
   const auto sharp = bake(R"({"format":1,"waters":[{"at":[7000,5000,500],"absorption":[1,2,4],"blend_m":0},{"at":[9000,4000,500],"blend_m":0}]})", errors);
   require(errors.empty() && std::abs(at(sharp, 19, 1).second - 1.f) < 1e-3f && std::abs(at(sharp, 20, 1).second - 0.2f) < 1e-3f, "a border without a blend");
 

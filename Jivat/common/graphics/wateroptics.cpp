@@ -205,9 +205,9 @@ Baked bake(const WaterMap& map, std::span<const Entry> entries, std::vector<std:
     minZ = std::min(minZ, t.minZ); maxZ = std::max(maxZ, t.maxZ);
     }
   Header head;
-  head.x = cellOf(minX, CellCm);
-  head.z = cellOf(minZ, CellCm);
-  const int32_t w = cellOf(maxX, CellCm) - head.x + 1, h = cellOf(maxZ, CellCm) - head.z + 1;
+  head.x = cellOf(minX, CellCm) - BankCells;
+  head.z = cellOf(minZ, CellCm) - BankCells;
+  const int32_t w = cellOf(maxX, CellCm) + BankCells - head.x + 1, h = cellOf(maxZ, CellCm) + BankCells - head.z + 1;
 
   std::vector<uint32_t>         of(size_t(w) * size_t(h), 0u); // the water of a cell, from 1; 0: dry
   std::vector<WaterMap::Column> row(size_t(w * Fine) * size_t(Fine));
@@ -311,6 +311,27 @@ Baked bake(const WaterMap& map, std::span<const Entry> entries, std::vector<std:
         c.foam[k] = uint8_t(std::lround(std::clamp(m[k + 6u], 0.0, 1.0) * 255.0));
       c.foam[3] = 255;
       }
+  // The bank has the colour of the water beside it: a view from below or a wave may be over it.
+  for(int32_t step = 0; step < BankCells; ++step) {
+    const auto was = cells;
+    for(int32_t z = 0; z < out.h; ++z)
+      for(int32_t x = 0; x < out.w; ++x) {
+        const size_t at = size_t(z) * size_t(out.w) + size_t(x);
+        if(was[at].foam[3] != 0)
+          continue;
+        for(const auto& [dx, dz] : Next) {
+          const int32_t nx = x + dx, nz = z + dz;
+          if(nx < 0 || nz < 0 || nx >= out.w || nz >= out.h)
+            continue;
+          const Cell& from = was[size_t(nz) * size_t(out.w) + size_t(nx)];
+          if(from.foam[3] == 0)
+            continue;
+          cells[at]         = from;
+          cells[at].foam[3] = 1;
+          break;
+          }
+        }
+    }
   ret.bytes.resize(sizeof(Header) + cells.size() * sizeof(Cell));
   std::memcpy(ret.bytes.data(), &out, sizeof(out));
   std::memcpy(ret.bytes.data() + sizeof(Header), cells.data(), cells.size() * sizeof(Cell));

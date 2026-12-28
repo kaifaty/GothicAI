@@ -37,11 +37,12 @@ struct Entry {
 
 static constexpr float CellCm    = 400.f;
 static constexpr float MaxBlendM = 32.f;
+static constexpr int   BankCells = 3; // how far the colour of a water goes over the bank
 
 // water_optics.glsl reads these as words.
 struct Cell {
   std::array<uint16_t,6> medium = {}; // half floats: absorption and scattering, 1/m
-  std::array<uint8_t,4>  foam   = {}; // of 255; the last one is 255 where the cell has water
+  std::array<uint8_t,4>  foam   = {}; // of 255; the last one is 255 where the cell has water, 1 on the bank beside it
   };
 static_assert(sizeof(Cell) == 16);
 struct Header {

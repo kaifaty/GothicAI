@@ -17,7 +17,7 @@ const float OpticsCellCm = 400.0;
 WaterMedium plainWater() { return WaterMedium(vec3(0.2, 0.1, 0.05), vec3(0.0), vec3(1.0)); }
 
 #if defined(WATER_OPTICS_MAP)
-// Between the middles of four cells, over those with water.
+// Between the middles of four cells, over those with water. The bank counts only where no water is near.
 WaterMedium waterMediumAt(vec2 worldXZ) {
   const ivec2 size = ivec2(opticsWords[2], opticsWords[3]);
   const vec2  at   = worldXZ/OpticsCellCm - 0.5 - vec2(ivec2(opticsWords[0], opticsWords[1]));
