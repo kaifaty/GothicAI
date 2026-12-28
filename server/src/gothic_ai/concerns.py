@@ -19,11 +19,12 @@ others are not concerns.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from .chronicle import Chronicle, Fact
 from .crime_law import CrimeLaw
-from .crimes import Crimes
+from .crimes import HERO, Crimes
 from .deals import GOLD, Deals, Debt
 from .game import GameLink
 from .people_knowledge import rumor_subject
@@ -69,6 +70,28 @@ class Concern:
     ru: str  # the occasion, for the conversational model's cue
 
 
+@dataclass
+class _DeliveryIndex:
+    branch: str | None = None
+    seq: int = 0
+    crime_known: set[Any] = field(default_factory=set)
+    rumor_delivered: set[tuple[Any, Any]] = field(default_factory=set)
+    uncovered_testimony_delivered: set[tuple[Any, Any]] = field(default_factory=set)
+    covered_testimonies: dict[tuple[Any, Any], list[Fact]] = field(default_factory=dict)
+    seen_latest: dict[tuple[Any, Any], Fact] = field(default_factory=dict)
+    witnesses_by_crime: dict[Any, list[Any]] = field(default_factory=dict)
+
+    def reset(self, branch: str | None) -> None:
+        self.branch = branch
+        self.seq = 0
+        self.crime_known.clear()
+        self.rumor_delivered.clear()
+        self.uncovered_testimony_delivered.clear()
+        self.covered_testimonies.clear()
+        self.seen_latest.clear()
+        self.witnesses_by_crime.clear()
+
+
 class Concerns:
     """Each npc's concerns about the hero, kept until a fact or a new game day changes them."""
 
@@ -80,6 +103,7 @@ class Concerns:
         self.on_change: list[Callable[[str], None]] = []  # an npc whose concerns may have changed
         self.extra: list[Callable[[str], list[Concern]]] = []  # more kinds, from other desks (witnesses.py)
         self._cache: dict[str, list[Concern]] = {}
+        self._delivery = _DeliveryIndex()
         chronicle.on_fact.append(self._on_fact)
         deals.on_day.append(self._on_day)
         deals.on_reload.append(self._on_reload)
@@ -129,10 +153,88 @@ class Concerns:
             out += more(npc)
         return sorted(out, key=lambda c: c.rank)
 
+    def _sync_delivery(self) -> _DeliveryIndex | None:
+        if not isinstance(self.chronicle, Chronicle):
+            return None
+        idx = getattr(self, "_delivery", None)
+        if idx is None:
+            idx = self._delivery = _DeliveryIndex()
+        if idx.branch != self.chronicle.branch:
+            idx.reset(self.chronicle.branch)
+        branch, head, entries = self.chronicle.entries_since(idx.seq)
+        if branch != idx.branch or head < idx.seq:
+            idx.reset(branch)
+            branch, head, entries = self.chronicle.entries_since(0)
+            idx.branch = branch
+        for _, f in entries:
+            kind = f.get("fact")
+            if kind == "crime_known":
+                idx.crime_known.add(f.get("crime"))
+            elif kind == "crime_seen":
+                npc_raw = f.get("npc")
+                cid = f.get("crime")
+                idx.seen_latest[(npc_raw, cid)] = f
+                witnesses = idx.witnesses_by_crime.setdefault(cid, [])
+                if npc_raw not in witnesses:
+                    witnesses.append(npc_raw)
+            elif kind == "rumor":
+                if rumor_subject(f) == "PLAYER" and f.get("crime"):
+                    idx.rumor_delivered.add((f.get("crime"), f.get("to")))
+            elif kind == "testimony":
+                about = f.get("about")
+                if isinstance(about, str) and about.upper() not in HERO:
+                    continue
+                npc_raw = f.get("npc")
+                if f.get("cover"):
+                    seen_cids: set[Any] = set()
+                    for cid in f.get("crime_told", ()):
+                        if cid not in seen_cids:
+                            seen_cids.add(cid)
+                            idx.covered_testimonies.setdefault((cid, npc_raw), []).append(f)
+                    for cid in f.get("crime_saw", ()):
+                        if cid not in seen_cids:
+                            seen_cids.add(cid)
+                            idx.covered_testimonies.setdefault((cid, npc_raw), []).append(f)
+                else:
+                    for cid in f.get("crime_told", ()):
+                        idx.uncovered_testimony_delivered.add((cid, npc_raw))
+        idx.seq = head
+        return idx
+
     def _crime_witnesses(self, npc: str) -> list[Concern]:
         crimes, law = self.deals.crimes, self._crime_law
         if crimes is None or law is None:
             return []
+        idx = self._sync_delivery()
+        if idx is not None:
+            out = []
+            for knowledge in crimes.known(npc):
+                crime = knowledge.crime
+                cid = crime["id"]
+                victim = crime.get("victim") or crime.get("owner")
+                metadata = idx.seen_latest.get((npc, cid), {})
+                community = law.community_of(npc, metadata)
+                if (
+                    knowledge.degree != "seen"
+                    or knowledge.suspect != "PLAYER"
+                    or knowledge.silenced
+                    or knowledge.forgiven
+                    or crimes.side(npc, cid) is not None
+                    or victim == npc
+                    or law.is_guard(npc, community, metadata)
+                    or cid in idx.crime_known
+                    or _is_delivered_to_victim(idx, cid, victim, crimes)
+                ):
+                    continue
+                ru = (
+                    f"you witnessed this: {crimes.describe(crime)}. You may tell others, keep quiet, "
+                    "or ask for payment for silence. Decide in character. To demand payment, propose a "
+                    f"deal with silence ID crime:{cid} and the price in hero_gives"
+                )
+                out.append(
+                    Concern(f"crime_witness:{cid}", npc, RANK["crime_witness"], CRIME_WITNESS_EN, ru)
+                )
+            return out
         facts = self.chronicle.facts()
         delivered = {f.get("crime") for f in facts if f.get("fact") == "crime_known"}
         seen = {
@@ -179,17 +281,25 @@ class Concerns:
             ids = set(self.deals.crimes.testimony_crimes(f)) if f.get("fact") == "testimony" else set()
             if f.get("crime"):
                 ids.add(f["crime"])
+            delivery_idx: _DeliveryIndex | None = None
+            synced = False
             for crime_id in ids:
                 crime = self.deals.crimes.crime(crime_id)
                 if crime is None:
                     continue
                 victim = crime.get("victim") or crime.get("owner")
                 if f.get("fact") == "crime_known" or _delivers_crime(f, crime_id, victim, self.deals.crimes):
-                    affected += [
-                        seen.get("npc")
-                        for seen in self.chronicle.facts("crime_seen")
-                        if seen.get("crime") == crime_id
-                    ]
+                    if not synced:
+                        delivery_idx = self._sync_delivery()
+                        synced = True
+                    if delivery_idx is not None:
+                        affected += delivery_idx.witnesses_by_crime.get(crime_id, ())
+                    else:
+                        affected += [
+                            seen.get("npc")
+                            for seen in self.chronicle.facts("crime_seen")
+                            if seen.get("crime") == crime_id
+                        ]
         for npc in dict.fromkeys(str(n).upper() for n in affected if n):
             self._changed(npc)
 
@@ -227,6 +337,20 @@ def _debt_en(d: Debt) -> str:
         return f"make the hero pay back {owed}; his day has passed"
     owed = f"{d.give.count} gold to you" if gold else "what he borrowed from you"
     return f"remind the hero to pay back {owed} by tonight"
+
+
+def _is_delivered_to_victim(
+    idx: _DeliveryIndex, crime: str, victim: str | None, crimes: Crimes
+) -> bool:
+    if not victim:
+        return False
+    key = (crime, victim)
+    if key in idx.rumor_delivered or key in idx.uncovered_testimony_delivered:
+        return True
+    return any(
+        crime in crimes.testimony_crimes(t)
+        for t in idx.covered_testimonies.get(key, ())
+    )
 
 
 def _delivers_crime(f: Fact, crime: str, victim: str | None, crimes: Crimes) -> bool:

@@ -50,18 +50,10 @@ target_include_directories(gothic-record-codecs PUBLIC "${NPC_SNAPSHOT_GENERATED
 target_link_libraries(gothic-record-codecs PUBLIC gothic-definition-codecs)
 
 add_subdirectory("${COMMON_ROOT}/daedalus" daedalus)
-record_library(gothic-program-codec programdata.cpp import/programcodec.cpp)
-target_link_libraries(gothic-program-codec PUBLIC gothic-record-codecs)
+# The packaged OU reader selects a language from the index without decoding bytecode.
+record_library(gothic-program-index programdata.cpp)
+target_link_libraries(gothic-program-index PUBLIC gothic-record-codecs)
 include(StoryGraph.cmake)
-record_library(gothic-npc-snapshot import/npcsnapshot.cpp import/npcdefinitions.cpp
-  import/placementdefinitions.cpp import/activitydefinitions.cpp import/npchelperdefinitions.cpp
-  import/gameplaydefinitions.cpp import/itemdefinitions.cpp import/routinedefinitions.cpp
-  import/effectdefinitions.cpp)
-target_include_directories(gothic-npc-snapshot PUBLIC "${COMMON_ROOT}/import")
-target_link_libraries(gothic-npc-snapshot PUBLIC gothic-daedalus gothic-program-codec)
-record_library(gothic-story-import import/storygraph.cpp import/stockstoryprograms.cpp
-  game/definitions/symbolcatalog.cpp import/dialoginfodata.cpp import/questclosuredata.cpp)
-target_link_libraries(gothic-story-import PUBLIC gothic-npc-snapshot StoryGraph)
 
 # The native client owns its literal roots. A source-only kit takes the header
 # generated from that client, never a partial scan of the exported readers.
@@ -82,12 +74,26 @@ inline constexpr std::array<std::string_view,@RUNTIME_BINDING_NAME_COUNT@> Runti
     };
 ]=] @ONLY)
 endif()
-record_library(gothic-offline-bindings game/definitions/runtimebindings.cpp game/definitions/definitiontypes.cpp
-  game/definitions/questclosuredata.cpp)
-target_sources(gothic-offline-bindings PRIVATE "${BASE_ROOT}/tools/runtimebindingroots.cpp")
-target_include_directories(gothic-offline-bindings PUBLIC "${RUNTIME_BINDING_GENERATED_DIR}")
-target_link_libraries(gothic-offline-bindings PRIVATE gothic-program-codec gothic-script-data StoryGraphRuntime)
-target_link_libraries(gothic-story-import PUBLIC gothic-offline-bindings)
+
+if(NOT BASE_READER_ONLY)
+  record_library(gothic-program-codec import/programcodec.cpp)
+  target_link_libraries(gothic-program-codec PUBLIC gothic-program-index)
+  record_library(gothic-npc-snapshot import/npcsnapshot.cpp import/npcdefinitions.cpp
+    import/placementdefinitions.cpp import/activitydefinitions.cpp import/npchelperdefinitions.cpp
+    import/gameplaydefinitions.cpp import/itemdefinitions.cpp import/routinedefinitions.cpp
+    import/effectdefinitions.cpp)
+  target_include_directories(gothic-npc-snapshot PUBLIC "${COMMON_ROOT}/import")
+  target_link_libraries(gothic-npc-snapshot PUBLIC gothic-daedalus gothic-program-codec)
+  record_library(gothic-story-import import/storygraph.cpp import/stockstoryprograms.cpp
+    game/definitions/symbolcatalog.cpp import/dialoginfodata.cpp import/questclosuredata.cpp)
+  target_link_libraries(gothic-story-import PUBLIC gothic-npc-snapshot StoryGraph)
+  record_library(gothic-offline-bindings game/definitions/runtimebindings.cpp game/definitions/definitiontypes.cpp
+    game/definitions/questclosuredata.cpp)
+  target_sources(gothic-offline-bindings PRIVATE "${BASE_ROOT}/tools/runtimebindingroots.cpp")
+  target_include_directories(gothic-offline-bindings PUBLIC "${RUNTIME_BINDING_GENERATED_DIR}")
+  target_link_libraries(gothic-offline-bindings PRIVATE gothic-program-codec gothic-script-data StoryGraphRuntime)
+  target_link_libraries(gothic-story-import PUBLIC gothic-offline-bindings)
+endif()
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()

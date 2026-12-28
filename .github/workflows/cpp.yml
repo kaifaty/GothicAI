@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 230
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -169,6 +169,7 @@ jobs:
           cmake --build Jivat/build --target engine-game
           test -s Jivat/build/engine-game-Release.map
           python3 scripts/engine_link_census.py Jivat/build --check-standalone
+          cmake -S Jivat -B Jivat/build -DJIVAT_BUILD_TOOLS=ON
           cmake --build Jivat/build --target gothic-scene-contract
           (
             root="$PWD"
@@ -182,7 +183,7 @@ jobs:
           )
           cmake --build Jivat/build --target \
             engine-platform-link engine-island gothic-island-program-test gothic-standalone-game-contract \
-            Gothic2Notr \
+            Gothic2Notr engine-game storygraph-ou \
             content-convert \
             gothic-body-runner \
             gothic-ai-bridge-contract \
@@ -221,6 +222,7 @@ jobs:
             gothic-skeleton-lookup-contract \
             gothic-society-social-contract \
             gothic-society-queue-contract \
+            gothic-society-paths-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
@@ -320,6 +322,7 @@ jobs:
             test -x "$bin"
           done
           grep -q GOTHIC_AI_URL "$out/Gothic2Notr"
+          python3 scripts/engine_link_census.py Jivat/build --check-readers
           python3 scripts/engine_link_census.py Jivat/build --target Gothic2Notr --check-native-v3 --json
           python3 scripts/engine_link_census.py Jivat/build --target gothic-body-runner --check-native-v3 --json
           "$out/content-convert" --self-test
@@ -372,6 +375,7 @@ jobs:
             gothic-skeleton-lookup-contract
             gothic-society-social-contract
             gothic-society-queue-contract
+            gothic-society-paths-contract
             gothic-placeindex-contract
             gothic-npc-deeds-contract
             gothic-npc-server-deed-contract
@@ -592,6 +596,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
       - name: Compare header invalidation and interleaved World ticks
         if: github.event_name == 'pull_request' && github.head_ref == 'codex/jd-displacement-01a2'
         run: |
@@ -635,12 +640,14 @@ jobs:
           git restore --source="$base" --staged --worktree -- Jivat
           cmake -S Jivat -B "$build"
           measure before
-          for entry in falls:df6426837b410d140444b7fb0407e912fcaf3e78 water:5a3545ab327c826d55ecea97fdfbff5fbc0a77a5 grass:48de87e8a7dd08327011e83992244ff219c09141; do
+          git add --refresh -- Jivat/common/graphics/displacement.h
+          for entry in falls:df6426837b410d140444b7fb0407e912fcaf3e78 water:5a3545ab327c826d55ecea97fdfbff5fbc0a77a5 switch:38f7baa05977686a46979ecbe942b5e0d2d12246 grass:48de87e8a7dd08327011e83992244ff219c09141; do
             sha=${entry#*:}
             git fetch --no-tags --depth=2 origin "$sha"
             git diff "$sha^" "$sha" -- Jivat | git apply --3way
-            measure "${entry%:*}"
+            if [[ "$entry" != water:* ]]; then measure "${entry%:*}"; fi
           done
+          git add --refresh -- Jivat/common/graphics/displacement.h
           git apply --3way "$RUNNER_TEMP/disp.patch"
           measure combined
           cmake --build "$build" --target Gothic2Notr gothic-taa-test gothic-water-material-test gothic-grass-test gothic-material-texture-test gothic-mesh-impostor-test
@@ -648,7 +655,7 @@ jobs:
             "$build/jivat/gothic-$test-test"
           done
           for i in {1..20}; do
-            for label in before falls water grass combined after after combined grass water falls before; do
+            for label in before falls switch grass combined after after combined grass switch falls before; do
               taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
               grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
               test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2

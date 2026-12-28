@@ -38,6 +38,8 @@ const uint L_ClusterShadow      = 13;
 #include "materials/cluster_shadow.glsl"
 
 shared uint sAdmit[VSM_BIN_WORDS]; // the bins drawn this frame
+shared uint sDemand[VSM_PAIR_BINS]; // the header's demand: one lane reading it word by word took 0.1 ms
+shared uint sPrev[VSM_BIN_WORDS];
 shared uint sBase;  // the first slot of the candidate's pairs
 shared uint sPass;  // its meshlets found so far
 
@@ -184,8 +186,8 @@ void admit() {
     sAdmit[i] = 0;
   uint sum = 0;
   for(uint bin=0; bin<VSM_PAIR_BINS; ++bin) {
-    const uint d     = vsm.header.pairDemand[bin];
-    const bool drawn = (vsm.header.admitPrevBits[bin/32] & (1u << (bin%32)))!=0u;
+    const uint d     = sDemand[bin];
+    const bool drawn = (sPrev[bin/32] & (1u << (bin%32)))!=0u;
     const uint limit = drawn ? push.pairCap : push.pairCap - push.pairCap/8u;
     if(d > limit || sum > limit - d)
       break;
@@ -201,6 +203,13 @@ void main() {
   if(count == 0u && (push.emit == 0u || gl_WorkGroupID.x != 0u))
     return;
 
+  if(push.emit!=0u) {
+    for(uint i=gl_LocalInvocationIndex; i<VSM_PAIR_BINS; i+=gl_WorkGroupSize.x)
+      sDemand[i] = vsm.header.pairDemand[i];
+    if(gl_LocalInvocationIndex<VSM_BIN_WORDS)
+      sPrev[gl_LocalInvocationIndex] = vsm.header.admitPrevBits[gl_LocalInvocationIndex];
+    }
+  barrier();
   if(push.emit!=0u && gl_LocalInvocationIndex==0) {
     admit();
     if(gl_WorkGroupID.x==0) {

@@ -6,8 +6,23 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
-#include <mutex>
 #include <stdexcept>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace WorldEntities {
 namespace {
@@ -88,22 +103,106 @@ void publish(const fs::path& file,Write write,Verify verify) {
   fs::remove(staging,ec);
   }
 
-Bytes readRange(std::ifstream& in,uint64_t offset,uint32_t size,uint32_t expected,
-                const std::atomic_bool* cancelled,const char* why,std::mutex* cursor=nullptr) {
+// A published file can be replaced while the previous world is retiring.
+// Never evict and reopen by name: a handle pins exactly one generation.
+constexpr uint64_t MaxHandles=128;
+std::atomic_uint64_t handles{0};
+
+class RangeFile {
+  public:
+    RangeFile()=default;
+    RangeFile(const RangeFile&)=delete;
+    RangeFile& operator=(const RangeFile&)=delete;
+    ~RangeFile() {
+#ifdef _WIN32
+      if(file==INVALID_HANDLE_VALUE) return;
+      ::CloseHandle(file);
+#else
+      if(file<0) return;
+      ::close(file);
+#endif
+      --handles;
+      }
+
+    void open(const fs::path& path) {
+      auto used=handles.load();
+      do {
+        require(used<MaxHandles,"open file limit exceeded");
+        } while(!handles.compare_exchange_weak(used,used+1));
+#ifdef _WIN32
+      file=::CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                         nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr);
+      if(file==INVALID_HANDLE_VALUE) {
+        const auto error=::GetLastError();
+        --handles;
+        throw std::system_error(int(error),std::system_category(),"open component file");
+        }
+#else
+      file=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+      if(file<0) {
+        const int error=errno;
+        --handles;
+        throw std::system_error(error,std::generic_category(),"open component file");
+        }
+#endif
+      }
+
+    uint64_t size() const {
+#ifdef _WIN32
+      LARGE_INTEGER length{};
+      require(::GetFileSizeEx(file,&length) && length.QuadPart>=0,"cannot size file");
+      return uint64_t(length.QuadPart);
+#else
+      struct stat info{};
+      require(::fstat(file,&info)==0 && info.st_size>=0,"cannot size file");
+      return uint64_t(info.st_size);
+#endif
+      }
+
+    // A short read is a failed range. Keep its actual byte count for diagnostics.
+    bool readAt(uint64_t offset,std::span<uint8_t> dst,uint64_t& reads,uint64_t& bytes) const {
+#ifdef _WIN32
+      OVERLAPPED op{};
+      op.Offset=DWORD(offset);
+      op.OffsetHigh=DWORD(offset>>32);
+      op.hEvent=::CreateEventW(nullptr,TRUE,FALSE,nullptr);
+      if(!op.hEvent) return false;
+      DWORD n=0;
+      ++reads;
+      const bool started=::ReadFile(file,dst.data(),DWORD(dst.size()),nullptr,&op) || ::GetLastError()==ERROR_IO_PENDING;
+      const bool ok=started && ::GetOverlappedResult(file,&op,&n,TRUE);
+      ::CloseHandle(op.hEvent);
+      if(!ok) return false;
+#else
+      ssize_t n=0;
+      do {
+        ++reads;
+        n=::pread(file,dst.data(),dst.size(),off_t(offset));
+        } while(n<0 && errno==EINTR);
+      if(n<0) return false;
+#endif
+      bytes+=uint64_t(n);
+      return size_t(n)==dst.size();
+      }
+
+  private:
+#ifdef _WIN32
+    HANDLE file=INVALID_HANDLE_VALUE;
+#else
+    int file=-1;
+#endif
+  };
+
+Bytes readRange(const RangeFile& in,uint64_t offset,uint32_t size,uint32_t expected,
+                const std::atomic_bool* cancelled,const char* why) {
   require(size<=MaxBlock,why);
   Bytes bytes(size);
   uint32_t hash=0;
+  uint64_t reads=0,total=0;
   for(size_t pos=0;pos<size;) {
     if(cancelled && cancelled->load(std::memory_order_relaxed)) return {};
     const size_t n=std::min<size_t>(64*1024,size-pos);
-    {
-    std::unique_lock<std::mutex> lock;
-    if(cursor) lock=std::unique_lock(*cursor);
-    in.clear();
-    in.seekg(std::streamoff(offset+pos));
-    in.read(reinterpret_cast<char*>(bytes.data()+pos),std::streamsize(n));
-    require(bool(in),why);
-    }
+    require(in.readAt(offset+pos,std::span(bytes).subspan(pos,n),reads,total),why);
     hash=worldChunkCrc32(bytes.data()+pos,n,hash);
     pos+=n;
     }
@@ -113,29 +212,25 @@ Bytes readRange(std::ifstream& in,uint64_t offset,uint32_t size,uint32_t expecte
 
 }
 
-// Keep a single handle to one generation. Only seek/read is serialized.
+uint64_t Catalogue::openHandles() { return handles.load(); }
+
 struct Catalogue::Archive {
-  std::ifstream file;
-  std::mutex cursor;
+  RangeFile file;
   uint64_t end=0;
 
   Bytes open(const fs::path& path,uint32_t magic,std::string_view key) {
     require(validKey(key),"invalid fingerprint");
-    file.rdbuf()->pubsetbuf(nullptr,0); // Do not read ahead into unrelated payloads.
-    file.open(path,std::ios::binary|std::ios::ate);
-    const auto length=std::streamoff(file.tellg());
-    require(length>=std::streamoff(FooterSize),"truncated footer");
+    file.open(path);
+    const auto length=file.size();
+    require(length>=FooterSize,"truncated footer");
     std::array<uint8_t,FooterSize> footer{};
-    file.seekg(length-std::streamoff(FooterSize));
-    file.read(reinterpret_cast<char*>(footer.data()),FooterSize);
-    require(file && wcb::le32(footer.data())==magic,"unsupported version");
+    uint64_t reads=0,total=0;
+    require(file.readAt(length-FooterSize,footer,reads,total) && wcb::le32(footer.data())==magic,"unsupported version");
     const auto size=wcb::le32(footer.data()+4);
     require(size>=KeySize+8 && size<=MaxIndex && uint64_t(size)+FooterSize<=uint64_t(length),"invalid index length");
     end=uint64_t(length)-FooterSize-size;
     Bytes index(size);
-    file.seekg(std::streamoff(end));
-    file.read(reinterpret_cast<char*>(index.data()),size);
-    require(file && crc(index)==wcb::le32(footer.data()+8),"index CRC mismatch");
+    require(file.readAt(end,index,reads,total) && crc(index)==wcb::le32(footer.data()+8),"index CRC mismatch");
     require(wcb::le32(index.data())==wcb::ByteOrder && std::equal(key.begin(),key.end(),index.begin()+4),"wrong base or byte order");
     return index;
     }
@@ -155,17 +250,98 @@ Bytes Catalogue::pageBytes(const Page& page) const {
     return {bytes.begin(),bytes.end()};
     }
   constexpr auto why="bad placement page";
-  if(archive) return readRange(archive->file,page.offset,page.size,page.checksum,nullptr,why,&archive->cursor);
-  std::ifstream file(root/"pages.bin",std::ios::binary);
+  if(archive) return readRange(archive->file,page.offset,page.size,page.checksum,nullptr,why);
+  RangeFile file;
+  file.open(root/"pages.bin");
   return readRange(file,page.offset,page.size,page.checksum,nullptr,why);
   }
 
-Bytes Catalogue::blockBytes(const Block& part,const std::atomic_bool* cancelled) const {
+const Catalogue::Archive* Catalogue::ownerOf(const Block& part) const {
   const auto it=layers.find(size_t(&part-directory.data()));
-  const auto& owner=it==layers.end() ? archive : it->second.file;
-  if(owner) return readRange(owner->file,part.offset,part.size,part.checksum,cancelled,"bad block",&owner->cursor);
-  std::ifstream file(root/blockFile(part.kind),std::ios::binary);
+  return it==layers.end() ? archive.get() : it->second.file.get();
+  }
+
+Bytes Catalogue::blockBytes(const Block& part,const std::atomic_bool* cancelled) const {
+  if(auto* owner=ownerOf(part)) return readRange(owner->file,part.offset,part.size,part.checksum,cancelled,"bad block");
+  RangeFile file;
+  file.open(root/blockFile(part.kind));
   return readRange(file,part.offset,part.size,part.checksum,cancelled,"bad block");
+  }
+
+bool Catalogue::adjacent(const Block& left,const Block& right) const {
+  if(left.offset+left.size!=right.offset || block(left.kind,left.cell)!=&left ||
+     block(right.kind,right.cell)!=&right) return false;
+  const auto* file=ownerOf(left);
+  return file==ownerOf(right) && (file || left.kind==right.kind);
+  }
+
+void Catalogue::readBatch(std::span<ReadPart> parts,std::span<uint8_t> buffer,uint64_t& reads,uint64_t& bytes) const {
+  const auto stopped=[](const ReadPart& p) {
+    return p.cancelled && p.cancelled->load(std::memory_order_relaxed);
+    };
+  const Block* previous=nullptr;
+  size_t available=buffer.size();
+  for(auto& part:parts) {
+    require(part.block && part.entries && part.error,"invalid read destination");
+    const auto& b=*part.block;
+    require(previous ? adjacent(*previous,b) : block(b.kind,b.cell)==&b,"invalid block sequence");
+    require(b.size<=MaxBlock && b.size<=available,"invalid batch length");
+    available-=b.size;
+    previous=&b;
+    part.transferred=0;
+    part.entries->clear();
+    part.error->clear();
+    }
+
+  // Recheck cancellation after dispatch. A withdrawn middle range splits
+  // the transfer, while its neighbours still get independent CRC checks.
+  RangeFile loose;
+  const RangeFile* file=nullptr;
+  while(!parts.empty()) {
+    if(stopped(parts.front())) {
+      parts=parts.subspan(1);
+      continue;
+      }
+    const Block& first=*parts.front().block;
+    if(!file) {
+      if(auto* owner=ownerOf(first)) file=&owner->file;
+      else {
+        loose.open(root/blockFile(first.kind));
+        file=&loose;
+        }
+      }
+    size_t count=1,length=first.size;
+    while(count<parts.size() && !stopped(parts[count]))
+      length+=parts[count++].block->size;
+    const auto group=parts.first(count);
+    parts=parts.subspan(count);
+    const auto before=bytes;
+    size_t pos=0;
+    while(pos<length) {
+      if(pos && std::all_of(group.begin(),group.end(),stopped)) break;
+      const auto n=std::min<size_t>(length-pos,1024*1024);
+      if(!file->readAt(first.offset+pos,buffer.subspan(pos,n),reads,bytes)) break;
+      pos+=n;
+      }
+    auto received=bytes-before;
+    for(auto& part:group) {
+      const Block& b=*part.block;
+      part.transferred=std::min<uint64_t>(received,b.size);
+      received-=part.transferred;
+      if(stopped(part)) continue;
+      try {
+        require(part.transferred==b.size,"bad block: short range read");
+        const auto data=buffer.subspan(size_t(b.offset-first.offset),b.size);
+        uint32_t hash=0;
+        for(size_t i=0;i<data.size() && !stopped(part);i+=64*1024)
+          hash=worldChunkCrc32(data.data()+i,std::min<size_t>(64*1024,data.size()-i),hash);
+        if(stopped(part)) continue;
+        require(hash==b.checksum,"bad block: CRC mismatch");
+        *part.entries=decodeBlock(b,data,part.cancelled);
+        }
+      catch(const std::exception& e) { *part.error=e.what(); }
+      }
+    }
   }
 
 void Catalogue::verify() const {

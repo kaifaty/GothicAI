@@ -154,7 +154,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
     else if((a.size()==3 || a.size()==4) && a[1]=="bandit") {
       // melee-shadow bandit 1h|2h|none [npc]: the fixture's bandit takes the stock one- or two-hander in hand, or puts
       // his away (a clear gap between a blade and his body, no blade of his in between)
-      if(state.meleeShadowActors.size()!=3) {arenaAbort("melee shadow setup is required");return true;}
+      if(a.size()==3 && state.meleeShadowActors.size()!=3) {arenaAbort("melee shadow setup is required");return true;}
       if(a[2]!="1h" && a[2]!="2h" && a[2]!="none") {arenaAbort("melee shadow bandit expects 1h, 2h or none");return true;}
       auto* actor=a.size()==4 ? findNpc(w,pl,a[3]) : state.meleeShadowActors[2];
       if(actor==nullptr) {arenaAbort("melee shadow bandit is absent");return true;}
@@ -167,6 +167,29 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       if(!npc.currentMeleeWeapon() || npc.currentMeleeWeapon()->clsId()!=*symbol) {
         arenaAbort("melee shadow bandit weapon did not equip");return true;
         }
+      }
+    else if(a.size()==4 && a[1]=="pair") {
+      // Both controllers request an ordinary swing before the next animation step.
+      auto* partner=findNpc(w,pl,a[2]);
+      auto* target=findNpc(w,pl,a[3]);
+      if(!partner || !target || partner==target || partner==&pl || target==&pl ||
+         !partner->isExternalControl() || !target->isExternalControl() ||
+         pl.isDown() || partner->isDown() || target->isDown()) {
+        arenaAbort("melee pair requires two distinct placed actors and a living hero");return true;
+        }
+      for(auto* fighter:{&pl,partner}) {
+        fighter->setTarget(target);
+        fighter->setDirection(target->position()-fighter->position());
+        fighter->updateTransform();
+        if(!fighter->doAttack(Npc::Anim::Attack,BS_HIT)) {
+          arenaAbort("melee pair swing refused");return true;
+          }
+        }
+      event("melee_pair","\"tick_ms\":"+std::to_string(w.tickCount())+
+            ",\"hero_id\":"+std::to_string(w.npcId(&pl))+
+            ",\"partner_id\":"+std::to_string(w.npcId(partner))+
+            ",\"target_id\":"+std::to_string(w.npcId(target))+
+            ",\"target_hp\":"+std::to_string(target->attribute(ATR_HITPOINTS)));
       }
     else if(a.size()==2 && a[1]=="stamina-backstep") {
       if(state.meleeShadowActors.size()!=3) {arenaAbort("melee shadow setup is required");return true;}
@@ -234,7 +257,7 @@ bool meleeCommand(const MeleeContext& context,const std::vector<std::string>& a,
       for(auto* npc:state.meleeShadowActors) if(w.npcId(npc)!=uint32_t(-1)) w.removeNpc(*npc);
       state.meleeShadowActors.clear();state.meleeShadowPlaces.clear();
       }
-    else {arenaAbort("melee shadow expects setup/weapon <1h|2h|fist>, controls <g2|classic>, target <0|1|2>, wall, live or clear");return true;}
+    else {arenaAbort("melee shadow expects setup/weapon <1h|2h|fist>, controls <g2|classic>, target <0|1|2>, pair <partner> <target>, wall, live or clear");return true;}
     }
   else if(c=="melee-physics" && a.size()==6 && a[1]=="setup") {
     const auto* enabled=std::getenv("JIVAT_MELEE_BENCH");

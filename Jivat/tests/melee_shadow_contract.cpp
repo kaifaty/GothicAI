@@ -1624,6 +1624,50 @@ void testEqualTimeBoneTieBreakingAfterSwapRemoves() {
   verifyWorldParity(world, ref, owners, "equal-time-bone-tie-break");
   }
 
+// Two attackers may use the same local swing number against one target.
+// Drain contacts between passes as the RPG resolver does after each flush.
+void testSimultaneousSwingsAtOneTarget() {
+  CollisionWorld world;
+  uint8_t tags[3]{};
+  auto* left   = reinterpret_cast<Npc*>(&tags[0]);
+  auto* right  = reinterpret_cast<Npc*>(&tags[1]);
+  auto* target = reinterpret_cast<Npc*>(&tags[2]);
+  world.updateShadowBody(target, {{{0.f, 80.f, 0.f}, {0.f, 120.f, 0.f}, 5.f, 7u, 2u}});
+  const auto publish = [&](uint64_t swing, uint64_t ms, float x) {
+    const auto blade = [](float at) {
+      return MeleeBladeSegment{{at, 40.f, 0.f}, {at, 160.f, 0.f}, {1.f, 0.f, 0.f}, 4.f};
+      };
+    world.updateShadowBlade(left,  swing, {blade(x)},  ms, 0.0, 300.0);
+    world.updateShadowBlade(right, swing, {blade(-x)}, ms, 0.0, 300.0);
+    };
+
+  publish(1, 0, -50.f);
+  publish(1, 100, 50.f);
+  world.flushShadowBlades();
+  const auto a = world.takeShadowBladeContacts(left);
+  const auto b = world.takeShadowBladeContacts(right);
+  CHECK(a.size() == 1 && a.front().npc == target);
+  CHECK(b.size() == 1 && b.front().npc == target);
+  CHECK(!a.empty() && !b.empty() && a.front().step == b.front().step);
+
+  // The return stroke crosses the same body again within the active window.
+  publish(1, 200, -50.f);
+  world.flushShadowBlades();
+  CHECK(world.takeShadowBladeContacts(left).empty());
+  CHECK(world.takeShadowBladeContacts(right).empty());
+
+  // A new swing can hit again. Only the left approach is obstructed.
+  auto wall = world.addCollisionBody(new JPH::BoxShape({0.025f, 2.f, 1.f}, 0.001f),
+                                     makePos(-25.f, 100.f, 0.f), 0.7f, DynamicWorld::C_Object);
+  (void)wall;
+  publish(2, 300, 10.f);
+  world.flushShadowBlades();
+  const auto blocked = world.takeShadowBladeContacts(left);
+  const auto clear = world.takeShadowBladeContacts(right);
+  CHECK(blocked.size() == 1 && blocked.front().world && blocked.front().stopsSwing);
+  CHECK(clear.size() == 1 && clear.front().npc == target);
+  }
+
 // ============================================================================
 // Part 3: Probe Counter O(1) Complexity Proofs
 // ============================================================================
@@ -1757,6 +1801,7 @@ int main() {
   testShadowGridZeroAllocSteadyState();
   testCollisionWorldParityN2000B32();
   testEqualTimeBoneTieBreakingAfterSwapRemoves();
+  testSimultaneousSwingsAtOneTarget();
   testProbeCountersO1Proof();
 
   if(g_failCount != 0) {

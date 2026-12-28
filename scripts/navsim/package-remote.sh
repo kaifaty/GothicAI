@@ -82,7 +82,7 @@ uv venv --python 3.12 "$task/venv-$revision"
 uv pip install --python "$python" numpy
 source scripts/ryzen-build.sh
 build_runner() {
-  ryzen_cmake -S "$1/Jivat" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  ryzen_cmake -S "$1/Jivat" -B "$2" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
     -DPython3_EXECUTABLE="$python" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
