@@ -36,10 +36,81 @@ double since(Clock::time_point from) {
   return std::chrono::duration<double>(Clock::now()-from).count();
   }
 
+// Change only the priority of existing allowed choices. Arrival and settlement
+// still run through the same simulation as the control.
+struct DutyTrial {
+  uint64_t eligible=0, changed=0;
+  Society::Time plannedTravel=0;
+
+  void choose(Society::Sim& sim,const Society::DecisionBatch& batch,std::vector<Society::Choice>& choices,bool meal) {
+    using namespace Society;
+    const auto& w = *sim.world;
+    const auto& s = sim.s;
+    const auto& ss = s.social;
+    for(size_t row=0; row<batch.size(); ++row) {
+      auto& choice = choices[row];
+      const auto npc = choice.npc;
+      const auto group = ss.dutyGroupOf[npc];
+      if(group==NoDutyGroup || isOnDutyShift(sim,npc,s.now))
+        continue;
+      Time start = 0;
+      uint32_t post = NoPoint;
+      if(meal) {
+        const auto food = w.socialIdx.needFood;
+        if(food>=needCount(w) || !ss.hasRation(npc))
+          continue;
+        // Shift boundaries are whole hours. Predict hunger without a refill.
+        start = (s.now/3600+1)*3600;
+        if(!isOnDutyShift(sim,npc,start))
+          start += 3600;
+        if(!isOnDutyShift(sim,npc,start))
+          continue;
+        const auto untilEnd = start-s.now+3600*ss.dutyGroups[group].shiftHours;
+        if(needLevel(sim,npc,food)-double(untilEnd)*needDecay(sim,npc,food)>w.config.needs.critical[food])
+          continue;
+        const auto e = entryAt(w,npc,start);
+        if(e==NoEntry)
+          continue;
+        post = w.routines.point[w.entryIndex(npc,e)];
+        if(post==NoPoint)
+          continue;
+        } else if(!(ss.dutyFlags[npc]&DutyHandoffDue))
+        continue;
+      for(uint16_t j=1; j<batch.count[row]; ++j) {
+        const auto index = row*batch.stride+j;
+        const auto& o = batch.menu[index];
+        if(!batch.mask[index])
+          continue;
+        Time travel = o.travel;
+        if(meal) {
+          if(o.point==NoPoint || o.kind>=w.socialIdx.objectKindFlags.size() ||
+             !(w.socialIdx.objectKindFlags[o.kind]&World::SocialIndices::ObjConsumesMeal))
+            continue;
+          const auto cm = sim.pathLength(o.point,post);
+          if(cm<0)
+            continue;
+          travel += travelSeconds(cm,npcWalkSpeed(sim,npc),w.clockRate);
+          if(travel+60*Time(w.config.objectKinds.minutes[o.kind])>start-s.now)
+            continue;
+          } else if(o.socialAction!=SocialAction::ShiftHandoff || !isOnDutyShift(sim,o.targetNpc,s.now))
+          continue;
+        ++eligible;
+        if(choice.option!=j) {
+          ++changed;
+          plannedTravel += travel;
+          choice.option = j;
+          choice.by = Chooser::External;
+          }
+        break;
+        }
+      }
+    }
+  };
+
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -55,7 +126,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  std::optional<std::string> shock;
+  std::optional<std::string> shock, dutyTrial;
   bool summaryOnly = false, flows = false, access = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -77,6 +148,8 @@ int main(int argc, char** argv) {
       access = true;
     else if(std::strcmp(argv[i],"--flows")==0)
       flows = true;
+    else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
+      dutyTrial = argv[++i];
     else if(std::strcmp(argv[i],"--opening-shock")==0 && hasValue && !shock)
       shock = argv[++i];
     else if(std::strcmp(argv[i],"--summary-only")==0)
@@ -133,6 +206,9 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--flows requires --summary-only");
     if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
       throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
+    if(dutyTrial && (!flows || policy!="teacher" || !w.config.social.strictEconomy || shock ||
+                     (*dutyTrial!="meal" && *dutyTrial!="handoff")))
+      throw std::runtime_error("--duty-trial needs meal or handoff, strict teacher flows and no opening shock");
     if(shock && (!flows || !w.config.social.strictEconomy))
       throw std::runtime_error("--opening-shock requires strict_economy and --summary-only --flows");
     if(shock && *shock!="empty-treasury" && *shock!="concentration")
@@ -182,6 +258,7 @@ int main(int argc, char** argv) {
       }
     Society::DecisionBatch batch;
     std::vector<Society::Choice> choices;
+    DutyTrial trial;
     uint64_t rows = 0;
     int64_t initialMoney = sim.s.social.treasuryGold;
     for(auto balance:sim.s.social.gold)
@@ -193,6 +270,8 @@ int main(int argc, char** argv) {
         if(policy=="teacher")
           Society::teacher(sim,batch,choices); else
           Society::randomPolicy(sim,batch,choices);
+        if(dutyTrial)
+          trial.choose(sim,batch,choices,*dutyTrial=="meal");
         Society::act(sim,choices);
         }
       if(w.config.social.strictEconomy && (t-w.startTime())%Society::DaySeconds==0) {
@@ -274,6 +353,10 @@ int main(int argc, char** argv) {
             << ',' << homes.gold << ',' << homes.food << ',' << orders.escrow << ',' << orders.food << std::endl;
         }
       out.close();
+      if(flows)
+        std::printf("duty: eligible %llu, changed %llu, planned travel %lld s, completed handoffs %llu\n",
+                    (unsigned long long)trial.eligible,(unsigned long long)trial.changed,
+                    (long long)trial.plannedTravel,(unsigned long long)sim.s.social.stats.shiftHandoffs);
       return EXIT_SUCCESS;
       }
 
