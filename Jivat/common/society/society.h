@@ -1263,6 +1263,25 @@ struct MarketObservation {
   uint32_t partner=NoNpc;
   Time storeTripSec=-1;
   int32_t maxStock=0;
+  uint64_t mealMenu=0;
+  double foodBefore=-1, foodAfter=-1;
+  };
+
+// Stand-only census, including sellers outside the buyer's candidate set.
+struct SellerObservation {
+  int choice=-1;
+  bool automatic=false;
+  Option selected;
+  uint64_t menu=0;
+  Time elapsed=0, ahead=0, travel=-1;
+  uint32_t buyer=NoNpc, seller=NoNpc, origin=NoPoint, point=NoPoint;
+  int64_t distanceCm=-1, gold=0, homeGold=0, food=0, homeFood=0;
+  double foodNeed=-1;
+  int32_t stock=0, price=0, buyerAff=0, sellerAff=0;
+  uint32_t bid=0, shortage=0;
+  bool critical=false, anchored=false, candidate=false, inspected=false, quota=false;
+  bool inactive=false, asleep=false, moving=false, hostile=false, remote=false;
+  bool noRoute=false, tooFar=false, poor=false, empty=false, blockedAnchor=false, offered=false;
   };
 
 struct PeerSettlement {
@@ -1298,6 +1317,10 @@ struct Sim {
   std::vector<SocialFlows> flows; // Optional stand diagnostics, outside checkpoints and decision state.
   bool traceMarket=false;
   std::vector<MarketObservation> marketObservations;
+  uint32_t traceBuyer=NoNpc;
+  uint64_t buyerMenu=0, pendingMealMenu=0;
+  std::vector<SellerObservation> sellerObservations;
+  Paths sellerPaths; // Never warm or evict policy routes with diagnostic queries.
   std::vector<JobObservation> jobObservations;
   std::vector<PeerSettlement> peerSettlements;
   const World*    world  = nullptr;

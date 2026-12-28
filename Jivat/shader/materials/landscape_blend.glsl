@@ -29,7 +29,9 @@ const float LsProjLimitCos  = 0.93969262; // cos(20 deg)
 #ifndef L_LandscapeSeam
 const uint L_LandscapeSeam = 27u;
 #endif
+#ifndef DISP_LANDSCAPE_CONTACTS
 layout(binding = L_LandscapeSeam, std430) readonly buffer LandscapeSeamBuf { uint landscapeSeams[]; };
+#endif
 #endif
 
 bool lsIsRock(uint cls) {

@@ -41,6 +41,7 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
   std::vector<LandscapeSeamField::SubInfo> seamSubs;
   if(seams!=nullptr)
     seamSubs.resize(packed.subMeshes.size());
+  const bool withRelief = seams!=nullptr && Resources::projectedReliefPresent();
   const bool hierarchy = !packed.clusterLevels.empty();
   blocks.reserve(packed.subMeshes.size());
   for(size_t i=0; i<packed.subMeshes.size(); ++i) {
@@ -66,6 +67,12 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
         }
       }
 
+    // Register geometry contacts without opting projected surfaces into landscape color blending.
+    if(withRelief && material.hasProjection() && material.displacement.enabled() && material.alpha==Material::Solid) {
+      lsCls = sub.material.landscapeClass;
+      lsMatKey = material.reliefKey = seams->internRelief(material);
+      }
+
     if(!material.grass.on && Grass::autoEnabled() && material.isSolid() && !material.isAlphaTestRequired() &&
        !material.hasFrameAnimation() && !material.hasUvAnimation() && material.waveMaxAmplitude==0.f &&
        material.emissive<=0.f && !material.hasProjection() && !material.foliage.on && !material.window.on) {
@@ -79,7 +86,10 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
     block.setObjMatrix(Matrix4x4::mkIdentity());
     if(!block.isEmpty())
       levelRecords += levels.size();
-    if(seams!=nullptr && lsCls!=LandscapeBlend::Class::None && lsMatKey!=0u && !block.isEmpty())
+    // A flat neighbor can constrain geometry without donating its color (POM, projection, unclassified).
+    const bool flat = withRelief && material.alpha==Material::Solid &&
+                      !material.displacement.enabled() && material.waveMaxAmplitude==0.f && !material.foliage.on;
+    if(seams!=nullptr && (lsMatKey!=0u || flat) && !block.isEmpty())
       seamSubs[i] = {block.bucketId(), lsMatKey, lsCls};
 
     const bool useProxy = hierarchy && RtProxyBlas::enabled() && sub.rtProxyLength>0;
