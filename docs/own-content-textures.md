@@ -121,6 +121,22 @@ Check `gothic-material-texture-test --projected-height` for material
 selection, `gothic-cluster-lod-test` for handoff, `gothic-grass-test` for
 ground cover and `gothic-skin-normal-test` for skinned normals.
 
+#### Active planes in visibility resolve
+
+Resolve builds a three-bit mask from positive weights **after** the fade.
+It takes the lowest set bit first to keep XYZ accumulation order. With
+one plane it copies the samples directly. A rounded weight of one alone
+cannot identify this case because another axis may still contribute.
+
+In the #2855 heavy material variant (`glslangValidator -V -H
+-DVIS_RESOLVE_HEAVY -DMATERIAL_MAPS`), SPIR-V replaced the three-index
+scan with `FindILsb` and a mask loop. The single-plane branch exits before
+the three vector multiplies and adds for color, ORM and normal. With all
+maps present, one, two and three active axes still require 3, 6 and 9
+gradient samples respectively. The mask adds integer work. Driver
+optimization and divergence determine the net cost. The earlier timings
+below predate this change. See #2857 for the joint measurement.
+
 #### Rock projection cost
 
 The [joint pilot](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#joint-pilot-2764)
