@@ -613,6 +613,7 @@ jobs:
             cp "$RUNNER_TEMP/source.cpp" "$src"
           }
           cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
+          cmake --build "$build" --target gothic-material-texture-test
           measure after
           base=$(git cat-file -p HEAD | awk '/^parent / {if (++n == 1) print $2} END {if(n!=2) exit 1}')
           echo "BASE $base"

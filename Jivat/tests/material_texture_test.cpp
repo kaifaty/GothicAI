@@ -1,6 +1,7 @@
 #include "commandline.h"
 #include "settings.h"
 #include "graphics/crownlight.h"
+#include "graphics/foliagetree.h"
 #include "graphics/material.h"
 #include "graphics/mesh/submesh/animmesh.h"
 #include "graphics/mesh/skeleton.h"
