@@ -504,7 +504,7 @@ How to improve the plan when the arrangement or shape will touch:
 
 ## Projected rock candidate v2 (#2761)
 
-Staging only, pending the joint pilot. The local package is
+Staging only. The [joint pilot](#joint-pilot-2764) ruled out rollout. The local package is
 `.bench-out/relief/candidate/`. It has no installation or acceptance decision.
 All three pilot keys (`NW_NATURE_STEIN_02/03/04.TGA`) share the same maps,
 world origin, period and height parameters. No geometry or collision data changes.
@@ -568,3 +568,76 @@ d054d12c004de8c237bc4d55eda9aa2ffbf2c0662799b0d92217f948c81c24a9
 0a14eadc2da3abf0466e70162c99043b3b56307a96c99ab04089cd47b6d07f6d
 d95f145d17bcf252e67d49058707921728ad65629737d7474d6fcabf282915cf
 ```
+
+## Joint pilot (#2764)
+
+**Keep the installed rock materials.** The 4K projection comparison exceeded
+the GPU budget on two views. The 8K candidate has no separate timing result.
+A dark line also appears at the road where displaced stone
+meets flat soil. Keep projected relief available for explicit static
+material records only. No package was installed and no owner acceptance
+or manifest change was recorded.
+
+### Comparison and rollback
+
+Use the original NEWWORLD triangles, Vulkan, TAA, 2560×1440, landscape
+blend, grass level 2, automatic grass assignment off and displacement on.
+Both runs used the #2763 executable. The control copies the installed
+overlay's six `NW_NATURE_` entries and their maps, leaving the original
+game's three rock textures in place. The candidate adds only the three
+v2 records above, with the existing 4 m grass fringe on 02 and 04.
+Both roots omit unrelated content. No mesh replacements or scattered
+tufts were added.
+
+Start the game with the candidate content root, then restart with the
+saved control root. This exercised rollback. The log showed nine entries
+and three 8192² rock textures followed by six entries and no 8K rock
+loads. Both routes finished. Peak device use was 4215 and 4002 MiB
+respectively. These functional runs do not establish frame costs.
+
+Use [the rock route](../../../scripts/bench/landscape-rock-material.bench)
+at noon with seed 73013. Local captures are in
+`.bench-out/relief/{live2764,pilot2764}` with the route in `pilot.bench`
+one directory above. In the paired previews the control is on the left.
+
+- Road views 2 and 3 lose the mirrored pattern and keep fine cracks in
+  oblique light. The candidate is lighter and less mottled. There is a
+  dark contact line at the foot of the wall even with terrain blending.
+- From the near ledge slide 302 cm along X in 3 s, keeping the viewing
+  direction fixed. The start, middle and end frames retain the grass edge
+  and rock layers. A triangular shadow remains on the grass. The #2762
+  out-and-back flight also crossed the 8–16 m fade without an obvious
+  pattern change in the sampled frames. These samples cannot exclude
+  brief shimmer. The distant ledge has less conspicuous repetition.
+- The arch keeps its opening and outline. The large rock to the right
+  also changes appearance. No broad highlight flash was apparent.
+- Outside the tuning area, use `goto pos 23244 997.9 -10263.6` and
+  `cam at 23244 1150 -10264 23469 1129 -10208` in the valley near Xardas.
+  The very close shaded wall resolves fractures in place of blurred
+  bands. Foliage partly obscures it. At 17:30 shadows limit the highlight
+  check. [City road view 4](../../../scripts/bench/landscape-pilot.bench)
+  at the same hour retains the distant skyline.
+
+### Budget and scope
+
+The [exclusive RTX 3080 comparison](../../../docs/own-content-textures.md#rock-projection-cost)
+isolated projection on the same 4K material at 5.75 m per repeat. It
+measures the technique before the 8K package and fringe changes. The
+reference uses projected height with UV shading. The limit is +0.20 ms
+for the median per-frame sum of displacement and resolve passes on
+**each** view. Positive headroom means time left before 8.33 ms.
+
+| View | Surface delta (ms) | Full GPU p50 / p95 (ms) | p95 headroom (ms) |
+|---|---:|---:|---:|
+| Road | +0.151 | 7.575 / 7.775 | +0.555 |
+| Ledge | +0.293 | 7.669 / 8.054 | +0.276 |
+| Slide | +0.282 | 8.004 / 8.340 | −0.010 |
+
+Keep the existing boulders and cave interiors. Neither has a dedicated
+acceptance pass. Retain layered ground and ruts without displacement,
+authored UV on paving and masonry, compatible POM on trim, and local UV on
+props and characters. See the [surface matrix](../../../docs/own-content-textures.md#choosing-relief-by-surface).
+The temporary routing controls stayed outside the shipped sources. No
+screen-space displacement pass or player algorithm selector was added.
+Reconsider rock rollout when the edge is sealed and all three views meet
+the surface budget with stable lighting in motion.
