@@ -23,6 +23,7 @@
 #include "graphics/worldview.h"
 #include "physics/terrainqueries.h"
 #include "loadprobe.h"
+#include "resources.h"
 #include "physics/dynamicworld.h"
 #include "world/npcsimtier.h"
 #include "world/aiqueue.h"
