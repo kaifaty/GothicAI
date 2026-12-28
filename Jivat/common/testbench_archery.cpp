@@ -1,4 +1,5 @@
 #include "testbench_internal.h"
+#include "physics/ragdoll.h"
 
 #include <algorithm>
 #include <cctype>
