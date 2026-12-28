@@ -25,7 +25,7 @@ The release lock binds one particular base and tool set. `world_lock.py --build-
 Run `gothic-launcher prepare DIR` for Gothic II or a ready SDK package. Select a provider explicitly with
 `gothic-launcher prepare DIR --game gothic2`. The underlying command is
 `content-convert resolve DIR [--game gothic1|gothic2|gothic3]`. It accepts a single source per invocation.
-Use separate invocations for separate installations. The launcher’s game profile for play is independent of this option.
+Use separate invocations for separate installations. The launcher passes the configured repository’s authored `server/src/gothic_ai/gamedata` to Gothic II imports when present. The launcher’s game profile for play is independent of this option.
 
 - `resolve-base` selects the combined Gothic II base. `resolve-videos` selects the independent video cache.
   `resolve` projects the native base and prepares world caches plus packed meshes in the engine build.

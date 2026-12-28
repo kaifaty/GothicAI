@@ -747,10 +747,14 @@ def test_prepare_cli_selects_installation_without_starting_services(setup, monke
     monkeypatch.setattr(sv, "SessionFile", lambda: SessionFile(root / "prepare-session.json"))
     monkeypatch.setattr(cli, "new_log_dir", lambda: root / "prepare-logs")
     monkeypatch.setattr(cli, "services", lambda *args, **kwargs: pytest.fail("prepare started services"))
+    data = root / "repo/server/src/gothic_ai/gamedata"
+    data.mkdir(parents=True)
+    expected_data = str(data.resolve()) if game in (None, "gothic2") else None
     trace = root / "resolve.json"
     (root / "Gothic2Notr").write_text("#!/bin/sh\nexit 77\n")
     (root / "content-convert").write_text(
-        f"#!{sys.executable}\nimport json, pathlib, sys\n"
+        f"#!{sys.executable}\nimport json, os, pathlib, sys\n"
+        f"assert os.getenv('GOTHIC_AI_GAMEDATA') == {expected_data!r}\n"
         f"pathlib.Path({str(trace)!r}).write_text(json.dumps(sys.argv[1:]))\n"
         f"print('converter exit {code}', file=sys.stderr)\nsys.exit({code})\n"
     )

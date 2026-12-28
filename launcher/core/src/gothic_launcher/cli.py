@@ -116,7 +116,7 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
         session=session,
         echo=_echo if args.verbose else None,
         preparation=(
-            preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env) if game_proc else None
+            preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env, repo=layout.repo) if game_proc else None
         ),
         continue_after_prepare=args.continue_ and layout.standalone_game is None,
     )
@@ -191,9 +191,9 @@ def prepare(args: argparse.Namespace) -> int:
         # A provider or an SDK package does not need a Gothic II installation or a native catalog.
         if source is None:
             raise LaunchError("specify a source directory or set game.dir")
+        repo = repo_dir(config)
         binary = config.settings.paths.game_bin
         if binary is None:
-            repo = repo_dir(config)
             if repo is None:
                 raise LaunchError("set paths.game_bin or paths.repo to locate content-convert")
             binary = default_game_bin(repo)
@@ -201,11 +201,11 @@ def prepare(args: argparse.Namespace) -> int:
         if not converter.is_file() or not os.access(converter, os.X_OK):
             raise LaunchError(f"missing executable converter: {converter}")
         log_dir = new_log_dir()
-        proc = resolve_content(converter, source.absolute(), log_dir, game=args.game)
+        proc = resolve_content(converter, source.absolute(), log_dir, game=args.game, repo=repo)
     else:
         layout = find_layout(config)
         log_dir = new_log_dir()
-        proc = preparation(layout.game_bin, layout.game_dir, log_dir, layout.game_env)
+        proc = preparation(layout.game_bin, layout.game_dir, log_dir, layout.game_env, repo=layout.repo)
     sup = Supervisor([], None, log_dir, print_event, preparation=proc)
     return asyncio.run(_run(sup))
 
