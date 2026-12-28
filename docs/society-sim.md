@@ -1667,3 +1667,24 @@ In seed 1 the original shop slept for 29,044 of 104,832 samples and moved for 13
 Completed batches alone cost 31,844 / 3,580 labor hours plus 2,526 / 304 travel hours (free / assigned). Of 38,691 / 4,519 starts, 3,002 / 167 were interrupted, 1,881 / 196 saw spoilage, 1,373 / 454 lost eligibility or stock and 591 / 122 acquired a ration. Legacy losses have no individual dates. In a separate free seed 1 pair with a 24-hour lifetime, 3,694 batches preserved the oldest input timestamp on both portions. Raw cargo / consignment losses fell from 2,264 / 323 to 547 / 236, personal / home losses rose from 2,287 / 2,048 to 2,917 / 2,547 and shelf / reserve losses fell from 34 / 329 to 27 / 282. Critical hours fell from 67,806 to 5,994.
 
 **Decision.** Among residents losing cargo in control, critical hours fell from 786,838 to 120,839 in free and 39,038 to 13,198 in assigned. Nobody worsened in free. In assigned 63 of 167 such owners worsened, as did six of twelve residents with zero control harvest (10.8 → 11.1 hours combined). That group is a proxy for non-growers. Processing helps even without lower raw losses in assigned, but fails the distribution check and leaves severe poverty. Keep it out of acceptance. Test voluntary access to actual equipment and displaced sales before proposing a gameplay action.
+
+### Who sees paid harvest orders? (#3034)
+
+**Hypothesis.** A wider local audience could connect a cash-poor worker to a funded vacancy. Replay the six assigned annual [seller price controls](#seller-prices-2961) on b780d0bec with contract credit and unchanged prices. Compare byte-matched controls to one extra Teacher option within one graph edge of the original posting point. Advertise the posted wage, destination and deadline while the order remains open, only with menu space, no prior economic option in the menu, a positive trip within range and enough time for travel and an eight-hour contract. Recheck on arrival. A notice cannot reserve a vacancy and can be stale during another hire. No change to funding, posting time, field choice or payment.
+
+| Annual totals | Local | With notices |
+|---|---:|---:|
+| Shop checks / below two portions / funded posts | 4,392 / 12 / 12 | 4,392 / 12 / 12 |
+| Distinct orders shown / order-worker pairs | 12 / 18 | 12 / 24 |
+| Local / extra menu appearances | 23 / 0 | 19 / 13 |
+| Chosen / signed / harvested / delivered and paid | 10 / 10 / 10 / 10 | 14 / 12 / 12 / 11 |
+| Escrow locked / paid / refunded | 168 / 70 / 98 | 168 / 77 / 91 |
+| Total attempt seconds / coins per hour | 51,594 / 4.88 | 65,500 / 4.23 |
+| Peer lots / cargo delivered | 59,387 / 28,806 | 59,786 / 29,000 |
+| Critical person-hours | 39,050 | 33,000 |
+
+**Bottleneck.** All posts were on day one. All twelve closed by cancellation in both arms, including partial fills. Independent supply kept every later check above the trigger. Before personal progress, 725 of 1,473 appearances reached wallets below six coins. With personal progress alone, zero of 43 did. With contract credit, zero in either arm fell below six personally or including family funds at display time. The historical funnel in #2927 counted 449 posts, then 13 under personal progress. The work trial on personal progress signed 20 of 22 attempts but paid seven. Replicating offers cannot restore sustained demand.
+
+Each signed worker reached harvest in time. Two extra trips were rejected and one harvested job was cancelled by the shop. Divide actual pay by time from hire choice to settlement, rejection or cancellation including travel, waiting and interruptions. There is no trip charge. This excludes foregone trading income. A meal followed every payment eventually, seven / eight within a day, allowing the same purchase to follow two payments. On seed 41 worker 27 signed at 4,072, collected seven at 9,844 and next bought a meal for seven at 144,020. The wallet already held 44 at signing. Resident 4 still suffered 2,231 hours versus 437 before contract credit, without signing. The day 118 exclusion persisted.
+
+**For #2963.** Reject notices as a poverty intervention. Seed 101 gained 6,257 hours, 103 lost 207 and four were unchanged. Twenty residents worsened. Twenty-one delivered or sold fewer lots (802 fewer combined), despite higher aggregate trade. These differences cannot identify the displaced counterparties. Target real unmet delivery demand and verify a willing solvent buyer before redirecting independent sellers. No new hiring rule ships.
