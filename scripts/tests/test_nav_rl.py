@@ -187,7 +187,10 @@ def test_parallel_population_recording_keeps_worker_outputs_and_pair_provenance(
                            roads=Path("/roads.json"), weights=Path("/policy.navbc"),
                            limit_ms=40000, episodes=20, hero="far", run_ms=40000,
                            watchdog_seconds=30)
+    barrier = threading.Barrier(args.parallel)
+    monkeypatch.setattr(rl, "threading", SimpleNamespace(Barrier=lambda count: barrier))
     rl.population(args)
+    assert not barrier.broken
     result = rl.read_json(tmp_path / "throughput-n20-r4.json")
     directories = [Path(worker["directory"]) for worker in result["workers"]]
     assert len(set(directories)) == 4
