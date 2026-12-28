@@ -56,6 +56,36 @@ class PfxTrailPool final {
       releaseRing(ringIdx);
       }
 
+    // O(1) swap-tail compaction hook: releases any trail at `dst` and moves `src`'s trail ring handle to `dst`
+    // without allocating or copying ring buffers. Safe for `dst == src`, inactive/1-point slots, and `src` at
+    // `activeSlots.back()`.
+    void moveSlot(size_t dst, size_t src) noexcept {
+      if(dst == src) {
+        clear(dst);
+        return;
+        }
+      // Must clear `dst` BEFORE reading `src`'s `activePos`, because `removeActive(dst)` may swap `src`
+      // from `activeSlots.back()` into `dst`'s former active slot and update `pool[srcRing].activePos`.
+      clear(dst);
+      if(src >= slotByParticle.size())
+        return;
+      if(dst >= slotByParticle.size()) {
+        clear(src);
+        return;
+        }
+      const uint32_t ringIdx = slotByParticle[src];
+      if(ringIdx == kInvalid)
+        return;
+      slotByParticle[dst] = ringIdx;
+      slotByParticle[src] = kInvalid;
+      auto& ring = pool[ringIdx];
+      if(ring.activePos != kInvalid) {
+        activeSlots[ring.activePos] = uint32_t(dst);
+        if(activeSlots.size() > 1u)
+          activeSorted = false;
+        }
+      }
+
     void tick(size_t particleIdx, const Tempest::Vec3& pos, uint64_t dt, uint64_t maxTrlTime) {
       if(particleIdx >= slotByParticle.size())
         slotByParticle.resize(particleIdx + 1u, kInvalid);

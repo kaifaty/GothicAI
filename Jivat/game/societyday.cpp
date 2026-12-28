@@ -15,6 +15,7 @@
 #include "society/journal.h"
 #include "society/society.h"
 
+#include "societybuyer.h"
 #include "societyflows.h"
 #include "societywork.h"
 
@@ -111,7 +112,7 @@ struct DutyTrial {
 int usage() {
   std::fprintf(stderr,"usage: gothic-society-day --world <export.json> --out <dir> [--days N] [--seed S] [--config <config.json>] "
                       "[--policy routine|teacher|random] [--trace <npc_key_or_id> | --summary-only "
-                      "[--flows [--access] [--price-trial direct|shelf|both] [--work-trial] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
+                      "[--flows [--access [--trace <npc_key_or_id>]] [--price-trial direct|shelf|both] [--work-trial] [--meal-trip control|visit] [--duty-trial handoff|meal] [--opening-shock empty-treasury|concentration]]]\n");
   return 2;
   }
 
@@ -127,7 +128,7 @@ void write(std::ofstream& out, std::string& bytes) {
 int main(int argc, char** argv) {
   std::filesystem::path world, outDir, configPath;
   std::string policy = "routine", traceNpc;
-  std::optional<std::string> shock, dutyTrial, priceTrial;
+  std::optional<std::string> shock, dutyTrial, priceTrial, mealTrip;
   bool summaryOnly = false, flows = false, access = false, workTrial = false;
   unsigned long days = 1;
   unsigned long long seed = 0;
@@ -151,6 +152,8 @@ int main(int argc, char** argv) {
       flows = true;
     else if(std::strcmp(argv[i],"--price-trial")==0 && hasValue && !priceTrial)
       priceTrial = argv[++i];
+    else if(std::strcmp(argv[i],"--meal-trip")==0 && hasValue && !mealTrip)
+      mealTrip = argv[++i];
     else if(std::strcmp(argv[i],"--work-trial")==0 && !workTrial)
       workTrial = true;
     else if(std::strcmp(argv[i],"--duty-trial")==0 && hasValue && !dutyTrial)
@@ -211,6 +214,9 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--flows requires --summary-only");
     if(access && (!flows || policy!="teacher" || !w.config.social.strictEconomy))
       throw std::runtime_error("--access requires strict_economy, teacher and --summary-only --flows");
+    if(mealTrip && (!access || !w.config.social.economicMemory || !w.config.social.marketExchange ||
+                    dutyTrial || shock || (*mealTrip!="control" && *mealTrip!="visit")))
+      throw std::runtime_error("--meal-trip needs control or visit, --access, exchange and economic memory");
     if(priceTrial && (w.config.social.foodLifetime || !access || shock || dutyTrial ||
                       (*priceTrial!="direct" && *priceTrial!="shelf" && *priceTrial!="both")))
       throw std::runtime_error("--price-trial needs direct, shelf or both, legacy losses, --access and no shock or duty trial");
@@ -223,8 +229,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--opening-shock requires strict_economy and --summary-only --flows");
     if(shock && *shock!="empty-treasury" && *shock!="concentration")
       throw std::runtime_error("unknown --opening-shock: "+*shock);
-    if(summaryOnly && (!decide || !traceNpc.empty() || !w.config.social.enabled))
-      throw std::runtime_error("--summary-only requires a social config, teacher or random policy and no trace");
+    if(summaryOnly && (!decide || (!traceNpc.empty() && !access) || !w.config.social.enabled))
+      throw std::runtime_error("--summary-only requires a social config, teacher or random policy and --access for tracing");
     if(summaryOnly && days>=static_cast<unsigned long>((Society::NeverSimTime-w.startTime())/Society::DaySeconds))
       throw std::runtime_error("summary horizon exceeds the simulation clock");
     std::filesystem::create_directories(outDir);
@@ -251,7 +257,24 @@ int main(int argc, char** argv) {
     config.seed      = seed;
     config.decisions = decide;
     auto sim = Society::makeSim(w,config);
+    uint32_t traceIdx = Society::NoNpc;
+    if(!traceNpc.empty()) {
+      for(uint32_t i=0; i<w.npcs.size(); ++i)
+        if(w.npcs.key[i]==traceNpc || w.npcs.id[i]==traceNpc) {
+          traceIdx = i;
+          break;
+          }
+      if(traceIdx==Society::NoNpc)
+        throw std::runtime_error("unknown --trace NPC: "+traceNpc);
+      }
     sim.traceMarket = access;
+    if(mealTrip=="visit")
+      sim.mealTrips.resize(w.npcs.size());
+    std::optional<Society::BuyerReport> buyer;
+    if(access && traceIdx!=Society::NoNpc) {
+      sim.traceBuyer = traceIdx;
+      buyer.emplace(outDir);
+      }
     if(priceTrial && *priceTrial!="shelf")
       sim.directPrices.resize(w.npcs.size());
     if(priceTrial && *priceTrial!="direct") {
@@ -328,18 +351,47 @@ int main(int argc, char** argv) {
         workOut.open(outDir/"society-work.csv",std::ios::binary);
         workOut << "day,npc,field,sell,hire,deliver,switches,left_field,returned_field,changed\n";
         }
+      std::ofstream trips;
+      std::vector<Society::Time> sleep;
+      if(mealTrip) {
+        sleep.resize(w.npcs.size());
+        trips.exceptions(std::ios::failbit | std::ios::badbit);
+        trips.open(outDir/"society-trips.csv",std::ios::binary);
+        trips << "elapsed,npc,kind,seller,point,age,quote,travel,amount,reason,sleep_sec\n";
+        }
       uint64_t forageStarts = 0;
       Society::Time emptyDay = -1;
       // Match the journal runner's time boundaries and release events at the same cadence.
       const auto end = Society::Time(days)*Society::DaySeconds;
       for(Society::Time elapsed=0; elapsed<=end; elapsed+=Society::Marks::Period) {
         playTo(w.startTime()+elapsed);
-        for(const auto& event:Society::drainEvents(sim))
+        for(const auto& event:Society::drainEvents(sim)) {
+          if(buyer)
+            buyer->threshold(sim,event);
           if(event.kind==Society::EventKind::ActivityStarted && event.a==w.forageState && event.b!=Society::NoPoint) {
             ++forageStarts;
             if(report)
               ++sim.flows[event.npc].forageStarts;
             }
+          }
+        if(buyer) {
+          buyer->decisions(sim);
+          buyer->settlements(sim);
+          }
+        if(mealTrip) {
+          for(const auto& m:sim.marketObservations)
+            if(m.tripAge>=0)
+              trips << m.elapsed << ',' << m.npc << ',' << m.kind << ',' << m.tripSeller << ',' << m.tripPoint
+                    << ',' << m.tripAge << ',' << m.tripPrice << ',' << m.travel << ',' << m.amount << ',' << m.reason << ",\n";
+          for(size_t i=0; i<sleep.size(); ++i) {
+            const auto state = sim.s.state[i];
+            const auto row = state==Society::NoState ? Society::NoState : w.stateRow[state];
+            if(row!=Society::NoState && w.config.states.asleep[row] && !(sim.s.flags[i]&Society::Moving) && elapsed<end)
+              sleep[i] += Society::Marks::Period;
+            if(elapsed==end)
+              trips << elapsed << ',' << i << ",sleep,,,,,,,," << sleep[i] << '\n';
+            }
+          }
         if(report)
           report->mark(sim,elapsed,end);
         const auto day = elapsed/Society::DaySeconds;
@@ -382,6 +434,12 @@ int main(int argc, char** argv) {
             << ',' << forageStarts << ',' << emptyDay << ',' << homes.members << ',' << homes.brokeWithAccess
             << ',' << homes.gold << ',' << homes.food << ',' << orders.escrow << ',' << orders.food << std::endl;
         }
+      if(buyer) {
+        buyer->events.close();
+        buyer->sellers.close();
+        }
+      if(mealTrip)
+        trips.close();
       out.close();
       if(access)
         workOut.close();
@@ -398,16 +456,6 @@ int main(int argc, char** argv) {
     if(!journal || !marksFile)
       throw std::runtime_error("cannot create the output in "+outDir.string());
 
-    uint32_t traceIdx = Society::NoNpc;
-    if(!traceNpc.empty()) {
-      for(uint32_t i=0; i<w.npcs.size(); ++i)
-        if(w.npcs.key[i]==traceNpc || w.npcs.id[i]==traceNpc) {
-          traceIdx = i;
-          break;
-          }
-      if(traceIdx==Society::NoNpc)
-        throw std::runtime_error("unknown --trace NPC: "+traceNpc);
-      }
     std::ofstream traceFile;
     if(traceIdx!=Society::NoNpc)
       traceFile.open(outDir/"society-trace.txt",std::ios::binary);

@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && github.head_ref == 'codex/jd-pch-01a2' && 180 || 45 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.head_ref == 'codex/jd-pch-01a2' && 180 || 60 }}
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -169,6 +169,7 @@ jobs:
           cmake --build Jivat/build --target engine-game
           test -s Jivat/build/engine-game-Release.map
           python3 scripts/engine_link_census.py Jivat/build --check-standalone
+          cmake -S Jivat -B Jivat/build -DJIVAT_BUILD_TOOLS=ON
           cmake --build Jivat/build --target gothic-scene-contract
           (
             root="$PWD"
@@ -182,7 +183,7 @@ jobs:
           )
           cmake --build Jivat/build --target \
             engine-platform-link engine-island gothic-island-program-test gothic-standalone-game-contract \
-            Gothic2Notr \
+            Gothic2Notr engine-game storygraph-ou \
             content-convert \
             gothic-body-runner \
             gothic-ai-bridge-contract \
@@ -320,6 +321,7 @@ jobs:
             test -x "$bin"
           done
           grep -q GOTHIC_AI_URL "$out/Gothic2Notr"
+          python3 scripts/engine_link_census.py Jivat/build --check-readers
           python3 scripts/engine_link_census.py Jivat/build --target Gothic2Notr --check-native-v3 --json
           python3 scripts/engine_link_census.py Jivat/build --target gothic-body-runner --check-native-v3 --json
           "$out/content-convert" --self-test

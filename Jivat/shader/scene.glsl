@@ -326,7 +326,7 @@ struct Bucket {
   float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
   uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
   uint  emberAuto;      // GBUFFER: HearthFire::EmberStyle; WATER/WATERFALL: WaterParams[] index (waterId)
-  uint  extraFlags;     // BK2_* second 32-bit flag word (scalar fields avoid Metal array bug)
+  uint  extraFlags;     // BK2_* flags in bits 0..15, landscape height field key in 16..31
   float sheen;          // BK2_SHEEN: Charlie fabric sheen strength [0..1]
   float dispScaleCm;    // BK2_DISPLACEMENT: world displacement range in cm (0 = off)
   float dispMaxCm;      // BK2_DISPLACEMENT: max |displacement| in cm for frustum/Hi-Z/VSM bounds inflation

@@ -10,7 +10,7 @@ The goal is to first transfer all Gothic resources to their open formats, and im
 
 [ZenGin import profiles](asset-migration-converter.md#zengin-import-profiles) select the archive layout for Gothic I or II. The game consumes prepared records.
 
-[Offline libraries](asset-migration-converter.md#offline-libraries) share the record readers and isolate program execution from the game.
+[Jivat](development.md#jivat-engine) builds and installs without converters. Enable `JIVAT_BUILD_TOOLS` to build import commands and their contracts alongside the shared [record readers](asset-migration-converter.md#offline-libraries).
 
 [Reading, importing and preparing caches](asset-migration-converter.md#reading-importing-and-preparing-caches) describes the compatibility rules, checks and rollback.
 
@@ -666,6 +666,8 @@ Inside ZenKit VM and classes of scripts no one except themselves, so after trans
 - **Size.** Mesh Khorinis – hundreds of thousands of triangles. The 64 m pieces keep each `.glb` small for the Blender.
 
 ## Plan and log
+
+2026-12-28 — #2911 made offline tools optional in the [engine build](development.md#developer-tools).
 
 2026-12-28 — #2909 moved ZenKit and source adapters to `converters/zengin/`. Archive readers and round-trip checks now use the same edition.
 

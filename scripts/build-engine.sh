@@ -11,8 +11,8 @@ RYZEN_CMAKE_FLAGS=()
 builder=cmake
 if [[ "$(uname -s)" == Linux ]]; then
   source "$ROOT/scripts/ryzen-build.sh"
-  if [[ "$ROOT" == "$HOME/gothic-ai/"* ]]; then builder=ryzen_cmake; fi
+  if [[ "${RYZEN_HOST:-}" == dev-ubuntu || "$ROOT" == "$HOME/gothic-ai/"* ]]; then builder=ryzen_cmake; fi
 fi
-"$builder" -S "$ROOT/Jivat" -B "$ROOT/Jivat/build" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-RelWithDebInfo}" \
+"$builder" -S "$ROOT/Jivat" -B "$ROOT/Jivat/build" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-RelWithDebInfo}" \
   ${RYZEN_CMAKE_FLAGS[@]+"${RYZEN_CMAKE_FLAGS[@]}"}
-"$builder" --build "$ROOT/Jivat/build" --target Gothic2Notr
+"$builder" --build "$ROOT/Jivat/build" --target Gothic2Notr content-convert

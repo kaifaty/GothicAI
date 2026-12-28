@@ -2,6 +2,7 @@
 
 #include <string>
 #include <memory>
+#include <random>
 #include <thread>
 #include <exception>
 #include <functional>

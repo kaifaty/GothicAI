@@ -188,6 +188,7 @@ class Resources final {
     static void                      rejectMaterialMaps(std::string_view name, std::string_view reason);
     static void                      materialAlbedoReplaced(std::string_view name);
     static bool                      materialMapsEnabled();
+    static bool                      projectedReliefPresent();
 
     using TextureCategory = ResourceTypes::TextureCategory;
     enum class TextureSource : uint8_t { Base, Hd, Material, Other };
@@ -760,6 +761,7 @@ class Resources final {
     const MaterialMapFiles*                                           groundOf(const std::string& key) const;
     TextureCache                                                     materialTextureCache;
     bool                                                             materialMapsPresent = false;
+    bool                                                             hasProjectedRelief = false;
     struct MeshImpostor {
       std::array<std::filesystem::path,3> files;
       float                              px = 0;
