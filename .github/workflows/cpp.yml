@@ -222,6 +222,7 @@ jobs:
             gothic-skeleton-lookup-contract \
             gothic-society-social-contract \
             gothic-society-queue-contract \
+            gothic-society-paths-contract \
             gothic-placeindex-contract \
             gothic-npc-deeds-contract \
             gothic-npc-server-deed-contract \
@@ -374,6 +375,7 @@ jobs:
             gothic-skeleton-lookup-contract
             gothic-society-social-contract
             gothic-society-queue-contract
+            gothic-society-paths-contract
             gothic-placeindex-contract
             gothic-npc-deeds-contract
             gothic-npc-server-deed-contract

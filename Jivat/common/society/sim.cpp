@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace Society {
 
@@ -12,7 +13,7 @@ namespace {
 // The length of each step as length() sums it: the edge's integer length on the waynet, the straight segment
 // between a freepoint and its near_waypoint.
 void populateRouteLengths(const World& w, Paths::CachedRoute& out) {
-  out.stepCm.clear();
+  out.prefixCm.clear();
   out.totalCm = 0;
   if(out.points.size()<2)
     return;
@@ -24,31 +25,184 @@ void populateRouteLengths(const World& w, Paths::CachedRoute& out) {
         return w.edgeCm[k];
     return 0;
     };
-  out.stepCm.reserve(out.points.size()-1);
+  out.prefixCm.reserve(out.points.size()-1);
   for(size_t i=1; i<out.points.size(); ++i) {
-    const int32_t cm = step(out.points[i-1],out.points[i]);
-    out.stepCm.push_back(cm);
-    out.totalCm += int64_t(cm);
+    out.totalCm += int64_t(step(out.points[i-1],out.points[i]));
+    out.prefixCm.push_back(out.totalCm);
     }
   }
 
 Paths::Sample sampleCachedRoute(const World& w, const Paths::CachedRoute& r,
-                                uint32_t from, uint32_t to, double fraction) {
-  if(r.points.size()<2)
-    return {w.points.pos[from],from,from};
-  double left = std::clamp(fraction,0.0,1.0)*double(r.totalCm);
-  for(size_t i=1; i<r.points.size(); ++i) {
-    const double l = double(r.stepCm[i-1]);
-    if(left<=l || i+1==r.points.size()) {
-      const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
-      const auto& a = w.points.pos[r.points[i-1]];
-      const auto& b = w.points.pos[r.points[i]];
-      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},
-              r.points[i-1],r.points[i]};
-      }
-    left -= l;
+                                uint32_t from, uint32_t /*to*/, double fraction) {
+  if(r.points.size()<2 || r.prefixCm.empty()) {
+    const std::array<float,3> p = from<w.points.pos.size() ? w.points.pos[from] : std::array<float,3>{};
+    return {p,from,from};
     }
-  return {w.points.pos[to],to,to};
+  size_t seg = 0;
+  double f   = 1.0;
+  if(std::isnan(fraction)) {
+    seg = r.prefixCm.size()-1;
+    } else {
+    const double target = std::clamp(fraction,0.0,1.0)*double(r.totalCm);
+    const auto it = std::lower_bound(
+      r.prefixCm.begin(),r.prefixCm.end(),target,
+      [](int64_t cumCm, double t) { return double(cumCm)<t; });
+    seg = it==r.prefixCm.end()
+      ? r.prefixCm.size()-1
+      : size_t(it-r.prefixCm.begin());
+    const int64_t prev = seg>0 ? r.prefixCm[seg-1] : 0;
+    const double  l    = double(r.prefixCm[seg]-prev);
+    const double  left = target-double(prev);
+    f = l>0.0 ? std::clamp(left/l,0.0,1.0) : 1.0;
+    }
+  const auto& a = w.points.pos[r.points[seg]];
+  const auto& b = w.points.pos[r.points[seg+1]];
+  return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},
+          r.points[seg],r.points[seg+1]};
+  }
+
+inline bool heapLess(const detail::PathHeapNode& a, const detail::PathHeapNode& b) noexcept {
+  if(a.f!=b.f)
+    return a.f<b.f;
+  if(a.g!=b.g)
+    return a.g>b.g; // prefer higher g (smaller h) on equal f
+  return a.idx<b.idx; // deterministic lowest point id tie-break
+  }
+
+inline void pushHeap4(std::vector<detail::PathHeapNode>& heap, const detail::PathHeapNode& node) {
+  size_t i = heap.size();
+  heap.push_back(node);
+  while(i>0) {
+    const size_t p = (i-1)>>2;
+    if(!heapLess(node,heap[p]))
+      break;
+    heap[i] = heap[p];
+    i = p;
+    }
+  heap[i] = node;
+  }
+
+inline detail::PathHeapNode popHeap4(std::vector<detail::PathHeapNode>& heap) noexcept {
+  const detail::PathHeapNode top  = heap[0];
+  const detail::PathHeapNode last = heap.back();
+  heap.pop_back();
+  if(!heap.empty()) {
+    const size_t n = heap.size();
+    size_t i = 0;
+    for(;;) {
+      const size_t c0 = (i<<2)+1;
+      if(c0>=n)
+        break;
+      const size_t cEnd = std::min(n,c0+4);
+      size_t best = c0;
+      for(size_t c=c0+1; c<cEnd; ++c) {
+        if(heapLess(heap[c],heap[best]))
+          best = c;
+        }
+      if(!heapLess(heap[best],last))
+        break;
+      heap[i] = heap[best];
+      i = best;
+      }
+    heap[i] = last;
+    }
+  return top;
+  }
+
+template<bool WithStats>
+int64_t searchAStar4(const World& w, double hScale, detail::SearchScratch& sc,
+                     uint32_t from, uint32_t to, std::vector<uint32_t>* points,
+                     uint64_t& popped, uint64_t& relaxed) {
+  const size_t n = w.points.size();
+  if(from>=n || to>=n || w.edgeBegin.size()<n+1 || w.edgeTo.size()!=w.edgeCm.size())
+    return -1;
+  if(sc.stamp.size()!=n) {
+    sc.previous.assign(n,NoPoint);
+    sc.dist.assign(n,0);
+    sc.stamp.assign(n,0);
+    sc.round = 0;
+    }
+  if(++sc.round==0) {
+    std::fill(sc.stamp.begin(),sc.stamp.end(),0u);
+    sc.round = 1;
+    }
+  const bool hasPos = w.points.pos.size()==n;
+  const std::array<float,3> tpos = hasPos ? w.points.pos[to] : std::array<float,3>{};
+  const bool useH = hasPos && hScale>0.0 && std::isfinite(tpos[0]) && std::isfinite(tpos[1]) && std::isfinite(tpos[2]);
+  const auto heuristic = [&](uint32_t v) noexcept -> double {
+    if(!useH || v==to)
+      return 0.0;
+    const auto& p = w.points.pos[v];
+    // One operation per statement: no fused multiply-add.
+    const double dx  = double(p[0])-double(tpos[0]);
+    const double dy  = double(p[1])-double(tpos[1]);
+    const double dz  = double(p[2])-double(tpos[2]);
+    const double xx  = dx*dx;
+    const double yy  = dy*dy;
+    const double zz  = dz*dz;
+    const double sum = xx+yy;
+    const double d   = std::sqrt(sum+zz);
+    if(!std::isfinite(d))
+      return 0.0;
+    const double h = hScale*d;
+    return std::isfinite(h) ? h : 0.0;
+    };
+
+  sc.heap.clear();
+  sc.dist[from]     = 0;
+  sc.stamp[from]    = sc.round;
+  sc.previous[from] = NoPoint;
+  pushHeap4(sc.heap,{heuristic(from),0,from});
+
+  const size_t m = w.edgeTo.size();
+  while(!sc.heap.empty()) {
+    const auto cur = popHeap4(sc.heap);
+    const uint32_t u = cur.idx;
+    if(cur.g!=sc.dist[u])
+      continue;
+    if constexpr(WithStats)
+      ++popped;
+    if(u==to) {
+      if(points!=nullptr) {
+        points->clear();
+        for(uint32_t q=to; q!=NoPoint; q=sc.previous[q])
+          points->push_back(q);
+        std::reverse(points->begin(),points->end());
+        }
+      return cur.g;
+      }
+    const uint32_t begin = w.edgeBegin[u];
+    const uint32_t end   = w.edgeBegin[u+1];
+    if(begin>end || size_t(end)>m)
+      return -1;
+    for(uint32_t k=begin; k<end; ++k) {
+      const uint32_t v    = w.edgeTo[k];
+      const int32_t  cost = w.edgeCm[k];
+      if(size_t(v)>=n || cost<0 || cur.g>std::numeric_limits<int64_t>::max()-int64_t(cost))
+        continue;
+      const int64_t nd = cur.g+int64_t(cost);
+      if(sc.stamp[v]!=sc.round || nd<sc.dist[v]) {
+        sc.stamp[v]    = sc.round;
+        sc.dist[v]     = nd;
+        sc.previous[v] = u;
+        if constexpr(WithStats)
+          ++relaxed;
+        pushHeap4(sc.heap,{double(nd)+heuristic(v),nd,v});
+        }
+      }
+    }
+  return -1;
+  }
+
+detail::SearchScratch& sharedSearchScratch() {
+  thread_local detail::SearchScratch sc;
+  return sc;
+  }
+
+inline double resolveHeuristicScale(const World& w) noexcept {
+  if(!std::isfinite(w.heuristicScale))
+    return 0.0;
+  return w.heuristicScale>=0.0 ? w.heuristicScale : detail::computeWorldHeuristicScale(w);
   }
 
 }
@@ -56,14 +210,24 @@ Paths::Sample sampleCachedRoute(const World& w, const Paths::CachedRoute& r,
 // --- Paths -------------------------------------------------------------------------------------------------
 
 Paths::Paths(const World& w)
-  : world(&w), previous(w.points.size(),NoPoint), dist(w.points.size(),0), stamp(w.points.size(),0) {
+  : world(&w),
+    heuristicScale(resolveHeuristicScale(w)) {
+  const size_t n = w.points.size();
+  scratch.previous.assign(n,NoPoint);
+  scratch.dist.assign(n,0);
+  scratch.stamp.assign(n,0);
   }
 
 int64_t Paths::length(uint32_t from, uint32_t to) {
+  const size_t n = world ? world->points.size() : 0;
+  if(from>=n || to>=n || from==NoPoint || to==NoPoint)
+    return -1;
   if(from==to)
     return 0;
   const auto& p = world->points;
   const uint32_t a = p.graph[from], b = p.graph[to];
+  if(a>=n || b>=n || a==NoPoint || b==NoPoint)
+    return -1;
   if(p.component[from]!=p.component[to])
     return -1;
   const int64_t ends = int64_t(p.graphCm[from])+p.graphCm[to];
@@ -71,40 +235,50 @@ int64_t Paths::length(uint32_t from, uint32_t to) {
     return ends;
   // The waynet is symmetric (the export's contract checks it): one entry per unordered pair.
   const uint64_t key = a<b ? ((uint64_t(a)<<32) | b) : ((uint64_t(b)<<32) | a);
-  auto it = cache.find(key);
-  if(it==cache.end())
-    it = cache.emplace(key,search(a,b)).first;
-  return it->second<0 ? -1 : ends+it->second;
+  if(const int64_t* found = cache.find(key))
+    return *found<0 ? -1 : ends+*found;
+  const int64_t d = search(a,b);
+  cache.tryInsert(key,d);
+  return d<0 ? -1 : ends+d;
   }
 
 const Paths::CachedRoute& Paths::routeEntry(uint32_t from, uint32_t to) {
+  static const CachedRoute emptyRoute{};
+  const size_t n = world ? world->points.size() : 0;
+  if(from>=n || to>=n || from==NoPoint || to==NoPoint)
+    return emptyRoute;
   const uint64_t key = (uint64_t(from)<<32) | to;
-  if(auto it = routes.find(key); it!=routes.end())
-    return it->second;
-  auto& entry = routes[key];
-  auto& ret   = entry.points;
+  if(const uint32_t* found = routeMap.find(key)) {
+    if(const CachedRoute* ptr = routeSlab.get(*found))
+      return *ptr;
+    }
+  CachedRoute built;
+  auto& ret = built.points;
   const auto& p = world->points;
   if(from==to) {
     ret.push_back(from);
-    return entry;
+    } else if(p.component[from]==p.component[to]) {
+    ret.push_back(from);
+    const uint32_t a = p.graph[from], b = p.graph[to];
+    if(a!=b) {
+      walk.clear();
+      if(search(a,b,&walk)>=0) {
+        for(auto q:walk)
+          if(q!=ret.back())
+            ret.push_back(q);
+        } else {
+        ret.clear();
+        }
+      } else if(a!=from) {
+      ret.push_back(a);
+      }
+    if(!ret.empty() && ret.back()!=to)
+      ret.push_back(to);
+    populateRouteLengths(*world,built);
     }
-  if(p.component[from]!=p.component[to])
-    return entry;
-  ret.push_back(from);
-  const uint32_t a = p.graph[from], b = p.graph[to];
-  if(a!=b) {
-    walk.clear();
-    search(a,b,&walk);
-    for(auto q:walk)
-      if(q!=ret.back())
-        ret.push_back(q);
-    } else if(a!=from) {
-    ret.push_back(a);
-    }
-  if(ret.back()!=to)
-    ret.push_back(to);
-  populateRouteLengths(*world,entry);
-  return entry;
+  const auto emplaced = routeSlab.emplace(std::move(built));
+  routeMap.tryInsert(key,emplaced.first);
+  return *emplaced.second;
   }
 
 const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
@@ -112,55 +286,24 @@ const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
   }
 
 Paths::Sample Paths::sample(uint32_t from, uint32_t to, double fraction) {
+  if(!world)
+    return {{},from,from};
   return sampleCachedRoute(*world,routeEntry(from,to),from,to,fraction);
   }
 
 int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) {
+  if(!world)
+    return -1;
   ++searchCount;
-  if(++round==0) {
-    std::fill(stamp.begin(),stamp.end(),0u);
-    round = 1;
-    }
-  const auto later = [](const std::pair<int64_t,uint32_t>& x, const std::pair<int64_t,uint32_t>& y) { return x>y; };
-  heap.clear();
-  dist[from]     = 0;
-  stamp[from]    = round;
-  previous[from] = NoPoint;
-  heap.emplace_back(0,from);
-  const auto& w = *world;
-  while(!heap.empty()) {
-    std::pop_heap(heap.begin(),heap.end(),later);
-    const auto [d,u] = heap.back();
-    heap.pop_back();
-    if(d!=dist[u])
-      continue;
-    if(u==to) {
-      if(points!=nullptr) {
-        points->clear();
-        for(uint32_t q=to; q!=NoPoint; q=previous[q])
-          points->push_back(q);
-        std::reverse(points->begin(),points->end());
-        }
-      return d;
-      }
-    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k) {
-      const uint32_t v  = w.edgeTo[k];
-      const int64_t  nd = d+w.edgeCm[k];
-      if(stamp[v]!=round || nd<dist[v]) {
-        stamp[v]    = round;
-        dist[v]     = nd;
-        previous[v] = u;
-        heap.emplace_back(nd,v);
-        std::push_heap(heap.begin(),heap.end(),later);
-        }
-      }
-    }
-  return -1;
+  uint64_t popped = 0, relaxed = 0;
+  return searchAStar4<false>(*world,heuristicScale,scratch,from,to,points,popped,relaxed);
   }
 
 // --- SharedCaches: thread-safe waynet & nearby caches shared across regions ---------------------------------
 
-SharedCaches::SharedCaches(const World& w) : world(&w) {
+SharedCaches::SharedCaches(const World& w)
+  : world(&w),
+    heuristicScale(resolveHeuristicScale(w)) {
   static std::atomic<uint64_t> nextCacheId{1};
   cacheId = nextCacheId.fetch_add(1,std::memory_order_relaxed);
   if(w.config.decisions.loaded && w.clockRate>0) {
@@ -175,66 +318,22 @@ SharedCaches::SharedCaches(const World& w) : world(&w) {
   }
 
 int64_t SharedCaches::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) const {
-  struct Scratch {
-    std::vector<uint32_t> previous, stamp;
-    std::vector<int64_t>  dist;
-    std::vector<std::pair<int64_t,uint32_t>> heap;
-    uint32_t round = 0;
-    };
-  thread_local Scratch sc;
-  const auto& w = *world;
-  const size_t n = w.points.size();
-  if(sc.stamp.size()!=n) {
-    sc.previous.assign(n,NoPoint);
-    sc.dist.assign(n,0);
-    sc.stamp.assign(n,0);
-    sc.round = 0;
-    }
-  if(++sc.round==0) {
-    std::fill(sc.stamp.begin(),sc.stamp.end(),0u);
-    sc.round = 1;
-    }
-  const auto later = [](const std::pair<int64_t,uint32_t>& x, const std::pair<int64_t,uint32_t>& y) { return x>y; };
-  sc.heap.clear();
-  sc.dist[from]     = 0;
-  sc.stamp[from]    = sc.round;
-  sc.previous[from] = NoPoint;
-  sc.heap.emplace_back(0,from);
-  while(!sc.heap.empty()) {
-    std::pop_heap(sc.heap.begin(),sc.heap.end(),later);
-    const auto [d,u] = sc.heap.back();
-    sc.heap.pop_back();
-    if(d!=sc.dist[u])
-      continue;
-    if(u==to) {
-      if(points!=nullptr) {
-        points->clear();
-        for(uint32_t q=to; q!=NoPoint; q=sc.previous[q])
-          points->push_back(q);
-        std::reverse(points->begin(),points->end());
-        }
-      return d;
-      }
-    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k) {
-      const uint32_t v  = w.edgeTo[k];
-      const int64_t  nd = d+w.edgeCm[k];
-      if(sc.stamp[v]!=sc.round || nd<sc.dist[v]) {
-        sc.stamp[v]    = sc.round;
-        sc.dist[v]     = nd;
-        sc.previous[v] = u;
-        sc.heap.emplace_back(nd,v);
-        std::push_heap(sc.heap.begin(),sc.heap.end(),later);
-        }
-      }
-    }
-  return -1;
+  if(!world)
+    return -1;
+  uint64_t popped = 0, relaxed = 0;
+  return searchAStar4<false>(*world,heuristicScale,sharedSearchScratch(),from,to,points,popped,relaxed);
   }
 
 int64_t SharedCaches::length(uint32_t from, uint32_t to) {
+  const size_t n = world ? world->points.size() : 0;
+  if(from>=n || to>=n || from==NoPoint || to==NoPoint)
+    return -1;
   if(from==to)
     return 0;
   const auto& p = world->points;
   const uint32_t a = p.graph[from], b = p.graph[to];
+  if(a>=n || b>=n || a==NoPoint || b==NoPoint)
+    return -1;
   if(p.component[from]!=p.component[to])
     return -1;
   const int64_t ends = int64_t(p.graphCm[from])+p.graphCm[to];
@@ -246,44 +345,58 @@ int64_t SharedCaches::length(uint32_t from, uint32_t to) {
   thread_local std::vector<LenSlot> l1;
   if(l1.empty())
     l1.resize(L1Size);
-  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>51) & (L1Size-1);
+  const uint64_t h = detail::mixKey64(key);
+  const size_t slot = size_t(h>>51) & (L1Size-1);
   if(l1[slot].owner==cacheId && l1[slot].key==key)
     return l1[slot].dist<0 ? -1 : ends+l1[slot].dist;
+  auto& shard = lengthShards[size_t(h) & (ShardCount-1)];
+  const uint64_t probeHash = h>>6;
   {
-    std::shared_lock lock(lengthMu);
-    if(auto it = lengthCache.find(key); it!=lengthCache.end()) {
-      l1[slot] = {cacheId,key,it->second};
-      return it->second<0 ? -1 : ends+it->second;
+    std::shared_lock lock(shard.mu);
+    if(const int64_t* found = shard.table.findWithHash(key,probeHash)) {
+      l1[slot] = {cacheId,key,*found};
+      return *found<0 ? -1 : ends+*found;
       }
   }
   const int64_t d = search(a,b);
+  int64_t stored = d;
   {
-    std::unique_lock lock(lengthMu);
-    lengthCache.emplace(key,d);
+    std::unique_lock lock(shard.mu);
+    const auto [ptr,inserted] = shard.table.tryInsertWithHash(key,d,probeHash);
+    (void)inserted;
+    stored = *ptr;
   }
-  l1[slot] = {cacheId,key,d};
-  return d<0 ? -1 : ends+d;
+  l1[slot] = {cacheId,key,stored};
+  return stored<0 ? -1 : ends+stored;
   }
 
 const Paths::CachedRoute& SharedCaches::routeEntry(uint32_t from, uint32_t to) {
+  static const Paths::CachedRoute emptyRoute{};
+  const size_t n = world ? world->points.size() : 0;
+  if(from>=n || to>=n || from==NoPoint || to==NoPoint)
+    return emptyRoute;
   const uint64_t key = (uint64_t(from)<<32) | to;
   struct RouteSlot { uint64_t owner = 0, key = 0; const Paths::CachedRoute* entry = nullptr; };
   constexpr size_t L1Size = 2048;
   thread_local std::vector<RouteSlot> l1;
   if(l1.empty())
     l1.resize(L1Size);
-  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>53) & (L1Size-1);
+  const uint64_t h = detail::mixKey64(key);
+  const size_t slot = size_t(h>>53) & (L1Size-1);
   if(l1[slot].owner==cacheId && l1[slot].key==key)
     return *l1[slot].entry;
+  auto& shard = routeShards[size_t(h) & (ShardCount-1)];
+  const uint64_t probeHash = h>>6;
   {
-    std::shared_lock lock(routeMu);
-    if(auto it = routeCache.find(key); it!=routeCache.end()) {
-      l1[slot] = {cacheId,key,it->second.get()};
-      return *it->second;
+    std::shared_lock lock(shard.mu);
+    if(const uint32_t* idx = shard.table.findWithHash(key,probeHash)) {
+      const Paths::CachedRoute* ptr = shard.slab.get(*idx);
+      l1[slot] = {cacheId,key,ptr};
+      return *ptr;
       }
   }
-  auto entry = std::make_unique<Paths::CachedRoute>();
-  auto& vec  = entry->points;
+  Paths::CachedRoute built;
+  auto& vec = built.points;
   const auto& p = world->points;
   if(from==to) {
     vec.push_back(from);
@@ -293,21 +406,33 @@ const Paths::CachedRoute& SharedCaches::routeEntry(uint32_t from, uint32_t to) {
     if(a!=b) {
       thread_local std::vector<uint32_t> walk;
       walk.clear();
-      search(a,b,&walk);
-      for(auto q:walk)
-        if(q!=vec.back())
-          vec.push_back(q);
+      if(search(a,b,&walk)>=0) {
+        for(auto q:walk)
+          if(q!=vec.back())
+            vec.push_back(q);
+        } else {
+        vec.clear();
+        }
       } else if(a!=from) {
       vec.push_back(a);
       }
-    if(vec.back()!=to)
+    if(!vec.empty() && vec.back()!=to)
       vec.push_back(to);
-    populateRouteLengths(*world,*entry);
+    populateRouteLengths(*world,built);
     }
-  std::unique_lock lock(routeMu);
-  auto [it,inserted] = routeCache.emplace(key,std::move(entry));
-  l1[slot] = {cacheId,key,it->second.get()};
-  return *it->second;
+  const Paths::CachedRoute* ptr = nullptr;
+  {
+    std::unique_lock lock(shard.mu);
+    if(const uint32_t* existingIdx = shard.table.findWithHash(key,probeHash)) {
+      ptr = shard.slab.get(*existingIdx);
+      } else {
+      const auto emplaced = shard.slab.emplace(std::move(built));
+      shard.table.tryInsertWithHash(key,emplaced.first,probeHash);
+      ptr = emplaced.second;
+      }
+  }
+  l1[slot] = {cacheId,key,ptr};
+  return *ptr;
   }
 
 const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
@@ -315,7 +440,108 @@ const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
   }
 
 Paths::Sample SharedCaches::sample(uint32_t from, uint32_t to, double fraction) {
+  if(!world)
+    return {{},from,from};
   return sampleCachedRoute(*world,routeEntry(from,to),from,to,fraction);
+  }
+
+// --- SocietyPathsContractAccess (white-box test seam) ------------------------------------------------------
+
+struct SocietyPathsContractAccess {
+  static int64_t searchWithStats(Paths& p, uint32_t from, uint32_t to, std::vector<uint32_t>* points,
+                                 uint64_t& popped, uint64_t& relaxed);
+  static int64_t searchWithStats(const SharedCaches& c, uint32_t from, uint32_t to, std::vector<uint32_t>* points,
+                                 uint64_t& popped, uint64_t& relaxed);
+  static double  heuristicScale(const Paths& p);
+  static double  heuristicScale(const SharedCaches& c);
+  static size_t  lengthShardCount();
+  static size_t  routeShardCount();
+  static size_t  lengthShardIndex(uint32_t a, uint32_t b);
+  static size_t  routeShardIndex(uint32_t from, uint32_t to);
+  static size_t  lengthShardSize(const SharedCaches& c, size_t shard);
+  static size_t  routeShardSize(const SharedCaches& c, size_t shard);
+  static size_t  routeSlabBlocks(const SharedCaches& c, size_t shard);
+  static const std::vector<int64_t>& cachedRoutePrefixCm(const Paths& p, uint32_t from, uint32_t to);
+  };
+
+int64_t SocietyPathsContractAccess::searchWithStats(Paths& p, uint32_t from, uint32_t to,
+                                                    std::vector<uint32_t>* points,
+                                                    uint64_t& popped, uint64_t& relaxed) {
+  popped  = 0;
+  relaxed = 0;
+  if(!p.world)
+    return -1;
+  ++p.searchCount;
+  return searchAStar4<true>(*p.world,p.heuristicScale,p.scratch,from,to,points,popped,relaxed);
+  }
+
+int64_t SocietyPathsContractAccess::searchWithStats(const SharedCaches& c, uint32_t from, uint32_t to,
+                                                    std::vector<uint32_t>* points,
+                                                    uint64_t& popped, uint64_t& relaxed) {
+  popped  = 0;
+  relaxed = 0;
+  if(!c.world)
+    return -1;
+  return searchAStar4<true>(*c.world,c.heuristicScale,sharedSearchScratch(),from,to,points,popped,relaxed);
+  }
+
+double SocietyPathsContractAccess::heuristicScale(const Paths& p) {
+  return p.heuristicScale;
+  }
+
+double SocietyPathsContractAccess::heuristicScale(const SharedCaches& c) {
+  return c.heuristicScale;
+  }
+
+size_t SocietyPathsContractAccess::lengthShardCount() {
+  return SharedCaches::ShardCount;
+  }
+
+size_t SocietyPathsContractAccess::routeShardCount() {
+  return SharedCaches::ShardCount;
+  }
+
+size_t SocietyPathsContractAccess::lengthShardIndex(uint32_t a, uint32_t b) {
+  const uint64_t key = a<b ? ((uint64_t(a)<<32) | b) : ((uint64_t(b)<<32) | a);
+  return size_t(detail::mixKey64(key)) & (SharedCaches::ShardCount-1);
+  }
+
+size_t SocietyPathsContractAccess::routeShardIndex(uint32_t from, uint32_t to) {
+  const uint64_t key = (uint64_t(from)<<32) | to;
+  return size_t(detail::mixKey64(key)) & (SharedCaches::ShardCount-1);
+  }
+
+size_t SocietyPathsContractAccess::lengthShardSize(const SharedCaches& c, size_t shard) {
+  if(shard>=SharedCaches::ShardCount)
+    return 0;
+  std::shared_lock lock(c.lengthShards[shard].mu);
+  return c.lengthShards[shard].table.size();
+  }
+
+size_t SocietyPathsContractAccess::routeShardSize(const SharedCaches& c, size_t shard) {
+  if(shard>=SharedCaches::ShardCount)
+    return 0;
+  std::shared_lock lock(c.routeShards[shard].mu);
+  return c.routeShards[shard].table.size();
+  }
+
+size_t SocietyPathsContractAccess::routeSlabBlocks(const SharedCaches& c, size_t shard) {
+  if(shard>=SharedCaches::ShardCount)
+    return 0;
+  std::shared_lock lock(c.routeShards[shard].mu);
+  return c.routeShards[shard].slab.blockCount();
+  }
+
+const std::vector<int64_t>& SocietyPathsContractAccess::cachedRoutePrefixCm(const Paths& p, uint32_t from, uint32_t to) {
+  static const std::vector<int64_t> empty;
+  if(!p.world || from>=p.world->points.size() || to>=p.world->points.size() || from==NoPoint || to==NoPoint)
+    return empty;
+  const uint64_t key = (uint64_t(from)<<32) | to;
+  if(const uint32_t* found = p.routeMap.find(key)) {
+    if(const Paths::CachedRoute* ptr = p.routeSlab.get(*found))
+      return ptr->prefixCm;
+    }
+  return empty;
   }
 
 // --- Generator ---------------------------------------------------------------------------------------------
