@@ -11,6 +11,7 @@
 // - Validated Patch API (Hero -> Diego -> Lester task chain, StaleSeq rejection, InsufficientResource rejection);
 // - Snapshot / serialize v5 / deserialize bit-for-bit replay determinism & trace formatting.
 #include "../game/societyduration.h"
+#include "../game/societywork.h"
 #include "society/core.h"
 #include "society/journal.h"
 #include "society/society.h"
@@ -3049,6 +3050,45 @@ int main() {
         }
         wMage.config.social.privateHiring = false;
         wMage.config.social.economicMemory = true;
+        // A worker can leave the field only for a legal offer and reconsider when local demand returns.
+        {
+        auto local = wMage;
+        local.config.social.privateHiring = true;
+        auto town = Society::makeSim(local,cfg);
+        town.flows.resize(local.npcs.size());
+        Society::DecisionBatch menu;
+        menu.stride = 2;
+        menu.count = {2};
+        menu.mask = {1,0};
+        menu.menu.resize(2);
+        menu.menu[0].state = uint16_t(std::find(local.stateNames.begin(),local.stateNames.end(),"ZS_PICK_FP")-
+                                     local.stateNames.begin());
+        auto& offer = menu.menu[1];
+        offer.type = Society::OptionType::Social;
+        offer.socialAction = Society::SocialAction::TradeSellGoods;
+        offer.targetNpc = 0;
+        offer.payloadSlot = Society::HireBase+2;
+        offer.goldDelta = 2;
+        Society::WorkTrial trial;
+        Society::Choice choice{5,0};
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==0,"a masked hire cannot displace field work");
+        menu.mask[1] = 1;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1 && trial.left==1,"prefer a funded offer over an unknown outlet");
+        Society::addBelief(town,5,{7,3,uint32_t(town.s.now/60),uint8_t(Society::BeliefKind::Shortage),0,240,0});
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==0 && trial.returned==1,"local shortage can bring a worker back");
+        town.flows[5].cargoSpoiled = 20;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1,"the worker discounts a history of spoiled lots");
+        town.s.social.privateJobs[5] = {0,2,town.s.now+3600,1};
+        town.s.social.foodCargo[5] = 1;
+        offer.payloadSlot = Society::DeliverJob;
+        choice.option = 0;
+        trial.choose(town,menu,0,choice,true);
+        check(choice.option==1,"deliver a contracted lot before seeking new work");
+        }
         // A retracted quote cannot monopolize gossip ahead of a live report.
         {
         auto news = Society::makeSim(wMage,cfg);
