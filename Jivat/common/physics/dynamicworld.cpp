@@ -359,9 +359,17 @@ DynamicWorld::~DynamicWorld(){
   if(bodies!=nullptr && Settings::exists())
     Settings::inst().onSettingsChanged.ubind(bodies.get(),&WorldBodies::onSettingsChanged);
   for(auto* body:movableVobs->bodies)
-    body->movableOwner = nullptr;
-  for(auto& [key,body]:movableVobs->entities) body->registry=nullptr;
-  for(auto& [key,body]:movableVobs->platforms) body->registry=nullptr;
+    if(body!=nullptr) body->movableOwner = nullptr;
+  for(auto* body:movableVobs->tracked)
+    if(body!=nullptr) body->movableOwner = nullptr;
+  for(auto* body:movableVobs->riders)
+    if(body!=nullptr) body->registry = nullptr;
+  for(auto* body:movableVobs->loose)
+    if(body!=nullptr) body->registry = nullptr;
+  for(auto& [key,body]:movableVobs->entities)
+    if(body!=nullptr) body->registry=nullptr;
+  for(auto& [key,body]:movableVobs->platforms)
+    if(body!=nullptr) body->registry=nullptr;
   }
 
 Cloth& DynamicWorld::cloth() { return *clothWorld; }
@@ -767,6 +775,7 @@ std::vector<DynamicWorld::WaterBodySnapshot> DynamicWorld::waterBodySnapshot() c
   std::vector<WaterBodySnapshot> result;
   std::unordered_map<const CollisionWorld::CollisionBody*,std::pair<const BodyData*,size_t>> identity;
   for(const auto* obj:movableVobs->bodies) {
+    if(obj==nullptr) continue;
     if(obj->body!=nullptr) identity.emplace(obj->body.get(),std::make_pair(obj,size_t(-1)));
     // A bond group reports its first piece.
     for(size_t i=0;i<obj->fragmentGroup.size();++i)
@@ -845,6 +854,7 @@ std::vector<DynamicWorld::RagdollSupport> DynamicWorld::ragdollSupports(const Ra
         }
       };
     for(const auto* obj:movableVobs->bodies) {
+      if(obj==nullptr) continue;
       size_t piece=size_t(-1);
       bool matches=obj->body.get()==contact.body;
       std::string kind=matches ? "hull" : "query";
@@ -934,22 +944,30 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
         std::sort(tracked.begin(),tracked.end(),[](const BodyData* a, const BodyData* b) {
           return a->movableOrderIndex < b->movableOrderIndex;
           });
+        for(size_t k=0; k<tracked.size(); ++k)
+          if(tracked[k]!=nullptr)
+            tracked[k]->trackedSlot = uint32_t(k);
         }
-      for(size_t i=0; i<tracked.size(); ) {
+      MovableVobs::SlotIterGuard trackedGuard(tracked,movableVobs->trackedIterDepth,
+                                 movableVobs->trackedDirty,&BodyData::trackedSlot);
+      for(size_t i=0; i<tracked.size(); ++i) {
         auto* obj = tracked[i];
+        if(obj==nullptr)
+          continue;
         if(movableVobs->enabled || obj->className=="fence" || obj->pose->broken) {
           if(obj->pendingBreak) breakMovableVob(*obj); else if(obj->pose->broken) breakRemnants(*obj);
+          if(tracked[i]!=obj)
+            continue;
           syncMovableVob(*obj);
+          if(tracked[i]!=obj)
+            continue;
           cleanupFragments(*obj);
           syncFragments(*obj);
+          if(tracked[i]!=obj)
+            continue;
           }
-        if(!obj->pendingBreak && !obj->pose->broken && obj->wasSleeping && obj->fragments.empty()) {
-          obj->inTracked = false;
-          tracked[i] = tracked.back();
-          tracked.pop_back();
-          } else {
-          ++i;
-          }
+        if(!obj->pendingBreak && !obj->pose->broken && obj->wasSleeping && obj->fragments.empty())
+          movableVobs->untrack(*obj);
         }
       }
     }
@@ -970,8 +988,20 @@ void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
     }
   if(stream) stream->refresh();
   else if(!movableVobs->platforms.empty()) {
-    for(auto* body:movableVobs->loose) updateSupport(*body);
-    for(auto* body:movableVobs->bodies) updateSupport(*body);
+    {
+      MovableVobs::SlotIterGuard looseGuard(movableVobs->loose,movableVobs->looseIterDepth,
+                               movableVobs->looseDirty,&BodyData::looseSlot);
+      for(size_t i=0;i<movableVobs->loose.size();++i)
+        if(auto* body=movableVobs->loose[i]; body!=nullptr)
+          updateSupport(*body);
+    }
+    {
+      MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                                movableVobs->bodiesDirty,&BodyData::bodySlot);
+      for(size_t i=0;i<movableVobs->bodies.size();++i)
+        if(auto* body=movableVobs->bodies[i]; body!=nullptr)
+          updateSupport(*body);
+    }
     }
   }
 
@@ -1035,6 +1065,7 @@ DynamicWorld::BodyDigest DynamicWorld::bodyDigest() const {
   size_t movables=0;
   if(movableVobs!=nullptr)
     for(const auto* vob:movableVobs->bodies) {
+      if(vob==nullptr) continue;
       ++movables;
       u32(vob->pose->zenId);
       u32(uint32_t(vob->visual.size()));

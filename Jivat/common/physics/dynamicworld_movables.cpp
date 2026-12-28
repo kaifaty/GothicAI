@@ -141,7 +141,7 @@ DynamicWorld::Item DynamicWorld::addMovableVob(const ProtoMesh& proto, std::stri
   obj->pose->placement=entityKey;
   if(!entityKey.empty()) bindGroup(*obj,std::move(entityKey),false);
   obj->movableOrderIndex = movableVobs->nextOrderIndex++;
-  movableVobs->bodies.push_back(obj.get());
+  movableVobs->addBody(*obj);
   if(stream) stream->changed(*obj);
   return Item(this,obj.release());
   }
@@ -174,7 +174,9 @@ void DynamicWorld::prepareMovableVobShape(BodyData& obj) {
   }
 
 void DynamicWorld::rebuildMovableVob(BodyData& obj) {
-  movableVobs->riders.erase(&obj);
+  movableVobs->eraseRider(obj);
+  if(obj.elementalOwner!=nullptr)
+    obj.elementalOwner->eraseProp(obj);
   obj.supportChecked=false;
   obj.body.reset();
   obj.query.clear();
@@ -236,10 +238,15 @@ void DynamicWorld::rebuildMovableVob(BodyData& obj) {
       }
     }
   obj.pose->transform = obj.current;
-  if(obj.transformCallback)
-    obj.transformCallback(obj.current);
-  if(obj.fractureCallback) obj.fractureCallback(false,{});
   if(obj.streamed) stream->changed(obj);
+  if(obj.transformCallback) {
+    const uint32_t slot = obj.bodySlot;
+    obj.transformCallback(obj.current);
+    if(slot!=BodyData::InvalidSlot &&
+       (slot>=movableVobs->bodies.size() || movableVobs->bodies[slot]!=&obj))
+      return;
+    }
+  if(obj.fractureCallback) obj.fractureCallback(false,{});
   }
 
 void DynamicWorld::syncMovableVob(BodyData& obj) {
@@ -274,9 +281,13 @@ void DynamicWorld::setMovableVobsEnabled(bool enabled) {
   if(movableVobs->enabled==enabled)
     return;
   movableVobs->enabled = enabled;
-  for(auto* obj:movableVobs->bodies)
-    if(obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
-      rebuildMovableVob(*obj);
+  {
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                              movableVobs->bodiesDirty,&BodyData::bodySlot);
+    for(size_t i=0;i<movableVobs->bodies.size();++i)
+      if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
+        rebuildMovableVob(*obj);
+  }
   if(enabled && movableVobs->finalized && movableVobs->census.empty())
     validateMovableVobs();
   }
@@ -286,7 +297,7 @@ void DynamicWorld::setFurniturePartsEnabled(bool enabled) {
     return;
   movableVobs->furniturePartsEnabled = enabled;
   for(auto* obj:movableVobs->bodies) {
-    if((obj->className!="table" && obj->className!="cupboard") || obj->pose->broken || obj->body==nullptr)
+    if(obj==nullptr || (obj->className!="table" && obj->className!="cupboard") || obj->pose->broken || obj->body==nullptr)
       continue;
     prepareMovableVobShape(*obj);
     const auto& shape = *obj->movableShape;
@@ -320,7 +331,11 @@ bool DynamicWorld::furniturePartsEnabled() const {
 void DynamicWorld::setDestructionEnabled(bool enabled) {
   if(movableVobs->destructionEnabled==enabled) return;
   movableVobs->destructionEnabled=enabled;
-  for(auto* obj:movableVobs->bodies) {
+  MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                            movableVobs->bodiesDirty,&BodyData::bodySlot);
+  for(size_t i=0;i<movableVobs->bodies.size();++i) {
+    auto* obj=movableVobs->bodies[i];
+    if(obj==nullptr) continue;
     obj->pendingBreak=false;
     obj->health=obj->fractureRule!=nullptr ? obj->fractureRule->health : 0.f;
     if(!enabled && obj->pose->broken) rebuildMovableVob(*obj);
@@ -338,15 +353,19 @@ void DynamicWorld::finalizeMovableVobs() {
   const bool enabled = movableVobs->enabled;
   if(!enabled) {
     movableVobs->enabled = true;
-    for(auto* obj:movableVobs->bodies)
-      if(obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                              movableVobs->bodiesDirty,&BodyData::bodySlot);
+    for(size_t i=0;i<movableVobs->bodies.size();++i)
+      if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
         rebuildMovableVob(*obj);
     }
   validateMovableVobs();
   if(!enabled) {
     movableVobs->enabled = false;
-    for(auto* obj:movableVobs->bodies)
-      if(obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                              movableVobs->bodiesDirty,&BodyData::bodySlot);
+    for(size_t i=0;i<movableVobs->bodies.size();++i)
+      if(auto* obj=movableVobs->bodies[i]; obj!=nullptr && obj->authoredMassKg==0 && obj->className!="fence" && !obj->pose->broken)
         rebuildMovableVob(*obj);
     }
   }
@@ -359,7 +378,7 @@ void DynamicWorld::validateMovableVobs() {
   const auto start = std::chrono::steady_clock::now();
   if(auto* terrain=world->terrainQueries()) {
     for(const auto* obj:movableVobs->bodies)
-      if(obj->body && obj->className!="fence")
+      if(obj!=nullptr && obj->body && obj->className!="fence")
         terrain->requestBounds(*obj->body,1.f);
     terrain->preparePending();
     }
@@ -404,14 +423,21 @@ void DynamicWorld::validateMovableVobs() {
     }
   // Preserve the exact origin geometry for the census, including rejected hulls.
   movableVobs->census = std::move(census);
-  for(auto* obj:movableVobs->bodies)
-    for(const auto& entry:movableVobs->census)
-      if(obj->pose->zenId==entry.zenId) {
-        obj->disposition = entry.disposition;
-        if(!entry.enabled)
-          rebuildMovableVob(*obj);
-        break;
-        }
+  {
+    MovableVobs::SlotIterGuard bodiesGuard(movableVobs->bodies,movableVobs->bodiesIterDepth,
+                              movableVobs->bodiesDirty,&BodyData::bodySlot);
+    for(size_t i=0;i<movableVobs->bodies.size();++i) {
+      auto* obj=movableVobs->bodies[i];
+      if(obj==nullptr) continue;
+      for(const auto& entry:movableVobs->census)
+        if(obj->pose->zenId==entry.zenId) {
+          obj->disposition = entry.disposition;
+          if(!entry.enabled)
+            rebuildMovableVob(*obj);
+          break;
+          }
+      }
+  }
   movableVobs->validationMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
   Tempest::Log::i("movable vob geometry: ",movableVobs->census.size()," candidates, ",rejected,
                  " static, ",movableVobs->validationMs," ms");
@@ -425,7 +451,7 @@ std::shared_ptr<const DynamicWorld::MovableVobPose> DynamicWorld::movableVobPose
   if(zenId==uint32_t(-1))
     return {};
   for(const auto* obj:movableVobs->bodies)
-    if(obj->pose->zenId==zenId)
+    if(obj!=nullptr && obj->pose->zenId==zenId)
       return obj->pose;
   return {};
   }
@@ -433,7 +459,7 @@ std::shared_ptr<const DynamicWorld::MovableVobPose> DynamicWorld::movableVobPose
 std::shared_ptr<const DynamicWorld::MovableVobPose> DynamicWorld::movableVobPose(std::string_view placement) const {
   if(!placement.empty())
     for(const auto* obj:movableVobs->bodies)
-      if(obj->pose->placement==placement) return obj->pose;
+      if(obj!=nullptr && obj->pose->placement==placement) return obj->pose;
   return {};
   }
 
@@ -517,7 +543,7 @@ bool DynamicWorld::meleeStoppedMovableVob(const MeleeBladeContact& contact,float
   // The id came from a swept query; it is only trusted while the body still exists.
   BodyData* found=nullptr;
   for(auto* obj:movableVobs->bodies)
-    if(reinterpret_cast<uintptr_t>(obj)==contact.movableVob) {found=obj;break;}
+    if(obj!=nullptr && reinterpret_cast<uintptr_t>(obj)==contact.movableVob) {found=obj;break;}
   if(found==nullptr || !meleeEligible(*found)) return false;
   // The blade's own travel at the contact pushes the board; a contact
   // without travel pushes into the struck face.
@@ -544,7 +570,7 @@ bool DynamicWorld::setMovableVobTransform(uint32_t zenId, const Tempest::Matrix4
   if(!movableVobs->enabled || zenId==uint32_t(-1) || !PhysicsSave::validTransform(matrix))
     return false;
   for(auto* obj:movableVobs->bodies) {
-    if(obj->pose->zenId!=zenId || obj->body==nullptr || !PhysicsSave::sameScale(matrix,obj->origin))
+    if(obj==nullptr || obj->pose->zenId!=zenId || obj->body==nullptr || !PhysicsSave::sameScale(matrix,obj->origin))
       continue;
     obj->body->setTraceCulprit(culprit);
     obj->body->restoreTransform(matrix,true);
@@ -561,7 +587,7 @@ std::vector<DynamicWorld::MovableVobContacts> DynamicWorld::movableVobContacts(f
     auto result = movableVobs->census;
     for(auto& entry:result)
       for(const auto* obj:movableVobs->bodies)
-        if(obj->pose->zenId==entry.zenId) {
+        if(obj!=nullptr && obj->pose->zenId==entry.zenId) {
           entry.enabled = obj->body!=nullptr && obj->body->resident();
           break;
           }
@@ -571,7 +597,7 @@ std::vector<DynamicWorld::MovableVobContacts> DynamicWorld::movableVobContacts(f
   constexpr uint32_t mask = (1u<<C_Landscape)|(1u<<C_Object)|(1u<<C_MovableVob);
   std::vector<MovableVobContacts> result;
   for(const auto* obj:movableVobs->bodies) {
-    if(obj->body==nullptr || !obj->body->resident() || obj->className=="fence")
+    if(obj==nullptr || obj->body==nullptr || !obj->body->resident() || obj->className=="fence")
       continue;
     MovableVobContacts entry;
     entry.zenId = obj->pose->zenId;
@@ -638,7 +664,7 @@ std::vector<DynamicWorld::MovableVobContacts> DynamicWorld::movableVobContacts(f
 size_t DynamicWorld::wakeMovableVobs() {
   size_t count = 0;
   for(auto* obj:movableVobs->bodies)
-    if(obj->body!=nullptr && obj->body->resident()) {
+    if(obj!=nullptr && obj->body!=nullptr && obj->body->resident()) {
       obj->body->restoreTransform(obj->body->matrix(),false);
       ++count;
       }
@@ -649,6 +675,7 @@ std::vector<DynamicWorld::MovableVobSnapshot> DynamicWorld::movableVobSnapshot()
   std::vector<MovableVobSnapshot> result;
   result.reserve(movableVobs->bodies.size());
   for(auto* obj:movableVobs->bodies) {
+    if(obj==nullptr) continue;
     MovableVobSnapshot entry;
     entry.id = reinterpret_cast<uintptr_t>(obj);
     entry.zenId = obj->pose->zenId;
@@ -692,7 +719,8 @@ std::vector<DynamicWorld::MovableVobSnapshot> DynamicWorld::movableVobSnapshot()
 
 std::vector<DynamicWorld::FragmentSnapshot> DynamicWorld::fragmentSnapshot() const {
   std::vector<FragmentSnapshot> result;
-  for(const auto* obj:movableVobs->bodies)
+  for(const auto* obj:movableVobs->bodies) {
+    if(obj==nullptr) continue;
     for(size_t i=0;i<obj->fragmentGroup.size();++i) {
       const auto group=obj->fragmentGroup[i];
       if(obj->fragments[group]==nullptr || !obj->fragments[group]->resident())
@@ -703,12 +731,13 @@ std::vector<DynamicWorld::FragmentSnapshot> DynamicWorld::fragmentSnapshot() con
                         obj->fragmentSleepTime[group],body.friction(),body.centerOfMass(),group,
                         reinterpret_cast<uintptr_t>(&body)});
       }
+    }
   return result;
   }
 
 float DynamicWorld::fragmentGroundPenetration(uintptr_t parentId, size_t piece) const {
   for(const auto* obj:movableVobs->bodies) {
-    if(reinterpret_cast<uintptr_t>(obj)!=parentId || piece>=obj->fragmentGroup.size() ||
+    if(obj==nullptr || reinterpret_cast<uintptr_t>(obj)!=parentId || piece>=obj->fragmentGroup.size() ||
        obj->fragments[obj->fragmentGroup[piece]]==nullptr || !obj->fragments[obj->fragmentGroup[piece]]->resident())
       continue;
     float depth=0;
@@ -750,6 +779,7 @@ size_t DynamicWorld::applyMovableVobImpulse(const Tempest::Vec3& center, float r
   PhysicsDemand::Query query(demand(),"area",center,center,radius);
   size_t count = 0;
   for(auto* obj:movableVobs->bodies) {
+    if(obj==nullptr) continue;
     if(obj->body==nullptr) {
       // A broken prop: its remnants take the force and break.
       count+=spellRemnants(*obj,center,radius,impulse,culprit,pointCm);

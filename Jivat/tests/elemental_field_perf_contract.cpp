@@ -1,8 +1,21 @@
-// Headless contract test, 1-to-1 parity vs BaselineElementalField (std::unordered_map),
-// global operator new zero-alloc invariants, and paired A/B/B/A microbenchmarks for
-// ElementalField flat open-addressed storage, persistent scratch buffers, and fast radius reject.
+// Headless contract test, 1-to-1 parity vs BaselineElementalField (std::unordered_map) &
+// pre-optimization DynamicWorld::tickElemental / MovableVobs scans, global operator new
+// zero-alloc invariants, callback-safe intrusive slot-list checks, and paired A/B/B/A
+// microbenchmarks for ElementalField, Stream::cells spatial queries, and MovableVobs.
 
 #include "physics/elementalfield.h"
+#include "physics/dynamicworld_internal.h"
+#include "physics/cloth.h"
+#include "physics/fracture.h"
+#include "physics/terrainqueries.h"
+#include "physics/worldcollisionpages.h"
+#include "worldchunkcookedsource.h"
+#include "graphics/bounds.h"
+#include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/submesh/packedmesh.h"
+#include "asset/staticmesh.h"
+#include "asset/worldmesh.h"
+#include "resources.h"
 #include "savearchive.h"
 
 #include <Tempest/MemReader>
@@ -17,16 +30,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -104,6 +122,382 @@ struct ElementalFieldPerfContract final {
       if(seen[i] == 0u)
         fail("entry missing from buckets");
       }
+    }
+  };
+
+// White-box test seam declared as `friend struct DynamicWorldElementalContract;` in DynamicWorld.
+struct DynamicWorldElementalContract final {
+  using Body           = DynamicWorld::BodyData;
+  using MovableVobs    = DynamicWorld::MovableVobs;
+  using Stream         = DynamicWorld::Stream;
+  using ElementalState = DynamicWorld::ElementalState;
+
+  static bool streamInstalled(const DynamicWorld& w) noexcept {
+    return w.stream != nullptr && w.stream->installed;
+    }
+
+  static uint32_t lastInspectedProps(const DynamicWorld& w) noexcept {
+    return w.elemental != nullptr ? w.elemental->lastInspectedProps : 0u;
+    }
+
+  static size_t activePropsCount(const DynamicWorld& w) noexcept {
+    return w.elemental != nullptr ? w.elemental->activeProps.size() : 0u;
+    }
+
+  static size_t bodiesCount(const DynamicWorld& w) noexcept {
+    return w.movableVobs != nullptr ? w.movableVobs->bodies.size() : 0u;
+    }
+
+  static size_t trackedCount(const DynamicWorld& w) noexcept {
+    return w.movableVobs != nullptr ? w.movableVobs->tracked.size() : 0u;
+    }
+
+  static size_t ridersCount(const DynamicWorld& w) noexcept {
+    return w.movableVobs != nullptr ? w.movableVobs->riders.size() : 0u;
+    }
+
+  static size_t looseCount(const DynamicWorld& w) noexcept {
+    return w.movableVobs != nullptr ? w.movableVobs->loose.size() : 0u;
+    }
+
+  static Body* findEntity(DynamicWorld& w, const std::string& key) {
+    if(w.movableVobs == nullptr)
+      return nullptr;
+    const auto it = w.movableVobs->entities.find(key);
+    return it != w.movableVobs->entities.end() ? it->second : nullptr;
+    }
+
+  static Body* findByZenId(DynamicWorld& w, uint32_t zenId) noexcept {
+    if(w.movableVobs == nullptr)
+      return nullptr;
+    for(auto* b : w.movableVobs->bodies)
+      if(b != nullptr && b->pose->zenId == zenId)
+        return b;
+    return nullptr;
+    }
+
+  static void track(DynamicWorld& w, Body& obj) {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->track(obj);
+    }
+
+  static void untrack(DynamicWorld& w, Body& obj) noexcept {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->untrack(obj);
+    }
+
+  static void insertRider(DynamicWorld& w, Body& obj) {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->insertRider(obj);
+    }
+
+  static void eraseRider(DynamicWorld& w, Body& obj) noexcept {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->eraseRider(obj);
+    }
+
+  static void insertLoose(DynamicWorld& w, Body& obj) {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->insertLoose(obj);
+    }
+
+  static void eraseLoose(DynamicWorld& w, Body& obj) noexcept {
+    if(w.movableVobs != nullptr)
+      w.movableVobs->eraseLoose(obj);
+    }
+
+  static void updateSupport(DynamicWorld& w, Body& obj) {
+    w.updateSupport(obj);
+    }
+
+  static void movePlatform(DynamicWorld& w, Body& platform, const Tempest::Matrix4x4& pose) {
+    w.movePlatform(platform, pose);
+    }
+
+  static void resumeEntry(Body& obj) {
+    if(obj.streamed != nullptr)
+      obj.streamed->resume();
+    }
+
+  static bool isTracked(const Body* b) noexcept {
+    return b != nullptr && b->isTracked();
+    }
+
+  static float frostBrittle(const Body* b) noexcept {
+    return b != nullptr ? b->frostBrittle : 0.f;
+    }
+
+  static float health(const Body* b) noexcept {
+    return b != nullptr ? b->health : 0.f;
+    }
+
+  static void setHealth(Body* b, float h) noexcept {
+    if(b != nullptr)
+      b->health = h;
+    }
+
+  static bool pendingBreak(const Body* b) noexcept {
+    return b != nullptr && b->pendingBreak;
+    }
+
+  static bool burnBreak(const Body* b) noexcept {
+    return b != nullptr && b->burnBreak;
+    }
+
+  static bool isBroken(const Body* b) noexcept {
+    return b != nullptr && b->pose->broken;
+    }
+
+  static bool isResident(const Body* b) noexcept {
+    return b != nullptr && b->body != nullptr && b->body->resident();
+    }
+
+  static bool inActiveProps(const DynamicWorld& w, const Body* b) noexcept {
+    return b != nullptr && w.elemental != nullptr &&
+           b->elementalOwner == w.elemental.get() &&
+           b->elementalSlot != Body::InvalidSlot;
+    }
+
+  static void reserveSlotCapacities(DynamicWorld& w, size_t n) {
+    if(w.movableVobs != nullptr) {
+      w.movableVobs->tracked.reserve(n);
+      w.movableVobs->riders.reserve(n);
+      w.movableVobs->loose.reserve(n);
+      }
+    if(w.elemental != nullptr)
+      w.elemental->activeProps.reserve(n);
+    }
+
+  static void verifyInvariants(const DynamicWorld& w, const char* context) {
+    auto fail = [&](const char* detail) {
+      std::fprintf(stderr, "FAIL [%s]: %s\n", context, detail);
+      std::exit(EXIT_FAILURE);
+      };
+
+    if(w.movableVobs == nullptr)
+      return;
+
+    const auto& mv = *w.movableVobs;
+    if(mv.bodiesIterDepth != 0u || mv.trackedIterDepth != 0u ||
+       mv.ridersIterDepth != 0u || mv.looseIterDepth != 0u)
+      fail("iterDepth must be 0 outside iteration");
+    if(mv.bodiesDirty || mv.trackedDirty || mv.ridersDirty || mv.looseDirty)
+      fail("dirty flag must be false when iterDepth == 0");
+
+    auto checkList = [&](const std::vector<Body*>& vec,
+                         uint32_t Body::* slotMember,
+                         const char* name,
+                         std::unordered_set<const Body*>& outMembers) {
+      outMembers.clear();
+      outMembers.reserve(vec.size());
+      for(size_t i = 0; i < vec.size(); ++i) {
+        const Body* b = vec[i];
+        if(b == nullptr) {
+          std::fprintf(stderr, "FAIL [%s]: %s contains nullptr outside iteration\n", context, name);
+          std::exit(EXIT_FAILURE);
+          }
+        if(b->*slotMember != uint32_t(i)) {
+          std::fprintf(stderr, "FAIL [%s]: %s slot index mismatch at %zu (slot=%u)\n",
+                       context, name, i, b->*slotMember);
+          std::exit(EXIT_FAILURE);
+          }
+        if(!outMembers.insert(b).second) {
+          std::fprintf(stderr, "FAIL [%s]: %s contains duplicate BodyData*\n", context, name);
+          std::exit(EXIT_FAILURE);
+          }
+        }
+      };
+
+    std::unordered_set<const Body*> bodySet, trackedSet, riderSet, looseSet, activeSet;
+    checkList(mv.bodies,  &Body::bodySlot,    "bodies",  bodySet);
+    checkList(mv.tracked, &Body::trackedSlot, "tracked", trackedSet);
+    checkList(mv.riders,  &Body::riderSlot,   "riders",  riderSet);
+    checkList(mv.loose,   &Body::looseSlot,   "loose",   looseSet);
+
+    for(const Body* b : bodySet) {
+      if(b->movableOwner != &mv)
+        fail("body in bodies has wrong movableOwner");
+      if(!trackedSet.count(b) && b->trackedSlot != Body::InvalidSlot)
+        fail("untracked body has non-InvalidSlot trackedSlot");
+      if(!riderSet.count(b) && b->riderSlot != Body::InvalidSlot)
+        fail("non-rider body has non-InvalidSlot riderSlot");
+      if(!looseSet.count(b) && b->looseSlot != Body::InvalidSlot)
+        fail("movable body has non-InvalidSlot looseSlot");
+      }
+    for(const Body* b : trackedSet) {
+      if(!bodySet.count(b))
+        fail("tracked body missing from bodies");
+      }
+    for(const Body* b : riderSet) {
+      if(b->registry != &mv)
+        fail("rider missing registry");
+      }
+    for(const Body* b : looseSet) {
+      if(b->registry != &mv || b->platform || b->movableOwner != nullptr)
+        fail("loose body invalid registry/platform/movableOwner");
+      }
+
+    if(w.elemental != nullptr) {
+      const auto& el = *w.elemental;
+      if(el.activeIterDepth != 0u || el.activeDirty)
+        fail("elemental activeProps iterDepth/dirty non-zero outside iteration");
+      checkList(el.activeProps, &Body::elementalSlot, "activeProps", activeSet);
+      for(const Body* b : activeSet) {
+        if(b->elementalOwner != &el)
+          fail("activeProp has wrong elementalOwner");
+        if(!bodySet.count(b))
+          fail("activeProp missing from bodies");
+        }
+      for(const Body* b : bodySet) {
+        if(!activeSet.count(b) &&
+           (b->elementalSlot != Body::InvalidSlot || b->elementalOwner != nullptr))
+          fail("inactive body has dangling elementalSlot/elementalOwner");
+        }
+      }
+    }
+
+  static bool baselineOutsideField(const Tempest::Matrix4x4& m, const Tempest::Vec3 (&bounds)[2],
+                                   const Tempest::Vec2& lo, const Tempest::Vec2& hi) {
+    constexpr float slack = ElementalCfg::CellSizeCm + 300.f;
+    const auto  half  = (bounds[1] - bounds[0]) * 0.5f;
+    auto        c     = bounds[0] + half;
+    float       scale = 0.f;
+    for(int i = 0; i < 3; ++i)
+      scale = std::max(scale, Tempest::Vec3(m.at(i, 0), m.at(i, 1), m.at(i, 2)).quadLength());
+    m.project(c);
+    const float r = half.length() * std::sqrt(scale) + slack;
+    return c.x < lo.x - r || c.x > hi.x + r || c.z < lo.y - r || c.z > hi.y + r;
+    }
+
+  // Verbatim pre-optimization DynamicWorld::tickElemental oracle (full movableVobs->bodies scan).
+  static uint32_t baselineTickElemental(DynamicWorld& w, const ElementalField& field, float dtSec,
+                                        const Tempest::Vec3& observerPos, bool hasObserver) {
+    constexpr float kObsRadiusCm = 4800.f;
+    constexpr float kIceKeep     = 0.35f;
+    constexpr float kFireBurnThr = 0.30f;
+    constexpr float kFireDps     = 22.0f;
+    constexpr float kFrostThr    = 0.35f;
+
+    const bool fieldEmpty = field.empty();
+    if(w.elemental != nullptr) {
+      w.elemental->observer    = observerPos;
+      w.elemental->hasObserver = hasObserver;
+      if(fieldEmpty)
+        w.elemental->frozen.clear();
+      }
+    if(!ElementalCfg::enabled()) {
+      if(w.elemental != nullptr &&
+         (!w.elemental->iceSlabs.empty() || w.elemental->burningProps != 0u ||
+          w.elemental->frozenProps != 0u || !w.elemental->activeProps.empty()))
+        w.clearElemental();
+      if(w.elemental != nullptr)
+        w.elemental->lastInspectedProps = 0u;
+      w.releaseIceLoads();
+      return 0u;
+      }
+    if(fieldEmpty) {
+      if(w.elemental == nullptr)
+        return 0u;
+      if(w.elemental->iceSlabs.empty() && w.elemental->burningProps == 0u && w.elemental->frozenProps == 0u) {
+        w.elemental->lastTickUs = 0u;
+        w.elemental->lastInspectedProps = 0u;
+        w.releaseIceLoads();
+        return 0u;
+        }
+      }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    if(w.elemental == nullptr)
+      w.elemental = std::make_unique<ElementalState>();
+
+    const float dt        = std::clamp(dtSec, 0.f, 0.1f);
+    const float maxDistSq = kObsRadiusCm * kObsRadiusCm;
+    w.elemental->observer    = observerPos;
+    w.elemental->hasObserver = hasObserver;
+    w.elemental->frozen.clear();
+    if(!fieldEmpty)
+      field.collectFrozenCells(w.elemental->frozen, kIceKeep);
+    w.updateIceSlabs();
+
+    uint32_t burningProps   = 0u;
+    uint32_t frozenProps    = 0u;
+    uint32_t inspectedProps = 0u;
+    if(w.movableVobs != nullptr && w.movableVobs->destructionEnabled) {
+      Tempest::Vec2 lo, hi;
+      field.boundsXZ(lo, hi);
+      for(auto* obj : w.movableVobs->bodies) {
+        if(obj == nullptr || obj->body == nullptr || !obj->body->resident() || obj->fractureRule == nullptr ||
+           obj->movableShape == nullptr || obj->movableShape->fracture == nullptr ||
+           obj->pose->broken || obj->pendingBreak)
+          continue;
+
+        ++inspectedProps;
+
+        if(fieldEmpty) {
+          obj->frostBrittle = 0.f;
+          continue;
+          }
+
+        if(baselineOutsideField(obj->current, obj->localBounds, lo, hi)) {
+          obj->frostBrittle = 0.f;
+          continue;
+          }
+
+        const Tempest::Vec3 pos = obj->body->centerOfMass();
+        if(hasObserver) {
+          const float dx = pos.x - observerPos.x;
+          const float dz = pos.z - observerPos.z;
+          if(dx * dx + dz * dz > maxDistSq) {
+            obj->frostBrittle = 0.f;
+            continue;
+            }
+          }
+
+        const auto s = field.sample(pos);
+        if(s.frost >= kFrostThr) {
+          obj->frostBrittle = std::clamp(s.frost, 0.f, 1.f);
+          ++frozenProps;
+          } else {
+          obj->frostBrittle = 0.f;
+          }
+
+        if(s.temp > kFireBurnThr &&
+           fracturePropFlammable(obj->fractureRule->className, obj->movableShape->material)) {
+          ++burningProps;
+          if(dt > 0.f) {
+            const float heat01 = std::clamp((s.temp - kFireBurnThr) / (1.f - kFireBurnThr), 0.f, 1.f);
+            const float burnDmg = kFireDps * heat01 * dt;
+            obj->health = std::max(0.f, obj->health - burnDmg);
+            if(obj->health <= 0.001f) {
+              obj->pendingBreak   = true;
+              obj->burnBreak      = true;
+              w.movableVobs->track(*obj);
+              obj->traceTime      = w.traceTime;
+              obj->traceCulprit   = "fire";
+              obj->breakHit       = FractureHit::Spell;
+              obj->breakPoint     = pos;
+              obj->breakDirection = Tempest::Vec3(0.f, 1.f, 0.f);
+              obj->breakImpulse   = 65.f;
+              ++w.elemental->burnedBreaks;
+              }
+            }
+          }
+        }
+      }
+
+    if(w.clothWorld != nullptr) {
+      if(!fieldEmpty)
+        w.clothWorld->applyElementalField(field);
+      else
+        w.clothWorld->clearElementalField();
+      }
+
+    w.elemental->burningProps       = burningProps;
+    w.elemental->frozenProps        = frozenProps;
+    w.elemental->lastInspectedProps = inspectedProps;
+    w.elemental->lastTickUs         = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - t0).count());
+    return inspectedProps;
     }
   };
 
@@ -1988,6 +2382,1210 @@ void runPairedBenchmarks() {
   }
   }
 
+// ============================================================================
+// 6. DynamicWorld::tickElemental Spatial Query & MovableVobs Contract Tests
+// ============================================================================
+
+struct TempDirGuard final {
+  std::filesystem::path path;
+
+  explicit TempDirGuard(const char* prefix) {
+    static std::atomic<uint64_t> seq{0};
+    const uint64_t id = seq.fetch_add(1u, std::memory_order_relaxed);
+    const auto stamp = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+    path = std::filesystem::temp_directory_path() /
+           (std::string(prefix) + "-" + std::to_string(stamp) + "-" + std::to_string(id));
+    std::filesystem::create_directories(path);
+    }
+
+  ~TempDirGuard() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+    }
+
+  TempDirGuard(const TempDirGuard&)            = delete;
+  TempDirGuard& operator=(const TempDirGuard&) = delete;
+  };
+
+struct FractureEnvGuard final {
+  TempDirGuard dir{"gothic-elem-fracture"};
+  std::string  oldEnv;
+  bool         hadOld = false;
+
+  static void writeSubBoxFracture(const std::filesystem::path& filePath, const Tempest::Vec3& dimCm) {
+    std::ofstream out(filePath);
+    out << "GOTHIC_FRACTURE 1\npieces 8\n";
+    const float sx = dimCm.x * 0.5f;
+    const float sy = dimCm.y * 0.5f;
+    const float sz = dimCm.z * 0.5f;
+    const double vol = double(sx) * double(sy) * double(sz);
+    static constexpr int kFaces[12][3] = {
+      {0, 1, 2}, {0, 2, 3}, {4, 6, 5}, {4, 7, 6},
+      {0, 7, 4}, {0, 3, 7}, {1, 6, 2}, {1, 5, 6},
+      {0, 5, 1}, {0, 4, 5}, {3, 6, 7}, {3, 2, 6}
+      };
+    for(int ox : {-1, 1}) {
+      for(int oy : {-1, 1}) {
+        for(int oz : {-1, 1}) {
+          const float cx = float(ox) * (sx * 0.5f);
+          const float cy = float(oy) * (sy * 0.5f);
+          const float cz = float(oz) * (sz * 0.5f);
+          const float hx = sx * 0.5f;
+          const float hy = sy * 0.5f;
+          const float hz = sz * 0.5f;
+          const Tempest::Vec3 pts[8] = {
+            {cx - hx, cy - hy, cz - hz}, {cx + hx, cy - hy, cz - hz},
+            {cx + hx, cy + hy, cz - hz}, {cx - hx, cy + hy, cz - hz},
+            {cx - hx, cy - hy, cz + hz}, {cx + hx, cy - hy, cz + hz},
+            {cx + hx, cy + hy, cz + hz}, {cx - hx, cy + hy, cz + hz}
+            };
+          out << "piece " << vol << ' ' << cx << ' ' << cy << ' ' << cz << " 12\n";
+          for(int f = 0; f < 12; ++f) {
+            out << "tri WOOD.TGA\n";
+            for(int c = 0; c < 3; ++c) {
+              const auto& p = pts[kFaces[f][c]];
+              out << p.x << ' ' << p.y << ' ' << p.z << " 0 1 0 0 0\n";
+              }
+            }
+          }
+        }
+      }
+    out.close();
+    require(bool(out), "failed to write synthetic v1 fracture cache");
+    }
+
+  explicit FractureEnvGuard(const Tempest::Vec3& dimCm = {40.f, 40.f, 40.f}) {
+    if(const char* v = std::getenv("JIVAT_FRACTURE")) {
+      oldEnv = v;
+      hadOld = true;
+      }
+    const auto cratePath = dir.path / "NW_HARBOUR_CRATE_01.fracture";
+    writeSubBoxFracture(cratePath, dimCm);
+    std::filesystem::copy_file(cratePath, dir.path / "NW_HARBOUR_BARREL_01.fracture");
+    std::filesystem::copy_file(cratePath, dir.path / "NW_NATURE_FENCE_01.fracture");
+    std::filesystem::copy_file(cratePath, dir.path / "CONTRACT_STONE_POT.fracture");
+    const std::string dirStr = dir.path.string();
+#if defined(_WIN32)
+    _putenv_s("JIVAT_FRACTURE", dirStr.c_str());
+#else
+    setenv("JIVAT_FRACTURE", dirStr.c_str(), 1);
+#endif
+    FractureRule potRule;
+    potRule.visualPattern = "CONTRACT_STONE_POT*";
+    potRule.className     = "pot";
+    potRule.health        = 100.f;
+    potRule.threshold     = 5.f;
+    potRule.impactDamage  = 250.f;
+    potRule.arrowDamage   = 8.333334f;
+    potRule.meleeWeapon   = 0.5f;
+    potRule.meleeStrength = 0.5f;
+    potRule.fist          = 0.35f;
+    potRule.oneHand       = 1.0f;
+    potRule.twoHand       = 1.3f;
+    FractureRule::setRuntimeRules({potRule}, true);
+    }
+
+  ~FractureEnvGuard() {
+    FractureRule::clearRuntimeRules();
+#if defined(_WIN32)
+    _putenv_s("JIVAT_FRACTURE", hadOld ? oldEnv.c_str() : "");
+#else
+    if(hadOld)
+      setenv("JIVAT_FRACTURE", oldEnv.c_str(), 1);
+    else
+      unsetenv("JIVAT_FRACTURE");
+#endif
+    }
+
+  FractureEnvGuard(const FractureEnvGuard&)            = delete;
+  FractureEnvGuard& operator=(const FractureEnvGuard&) = delete;
+  };
+
+Tempest::Matrix4x4 makeTransform(float x, float y, float z) {
+  auto m = Tempest::Matrix4x4::mkIdentity();
+  m.translate(x, y, z);
+  return m;
+  }
+
+asset::StaticMesh makeBoxStaticMesh(const Tempest::Vec3& dimCm, asset::MaterialGroup mat) {
+  asset::StaticMesh mesh;
+  const float hx = dimCm.x * 0.5f;
+  const float hy = dimCm.y * 0.5f;
+  const float hz = dimCm.z * 0.5f;
+  mesh.positions = {
+    {-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {-hx, hy, -hz},
+    {-hx, -hy,  hz}, {hx, -hy,  hz}, {hx, hy,  hz}, {-hx, hy,  hz}
+    };
+  mesh.bbox = {{-hx, -hy, -hz}, {hx, hy, hz}};
+  mesh.sub_meshes.resize(1);
+  auto& part = mesh.sub_meshes[0];
+  part.mat.group = mat;
+  for(size_t i = 0; i < mesh.positions.size(); ++i)
+    part.wedges.push_back({{0.f, 1.f, 0.f}, {0.f, 0.f}, uint16_t(i)});
+  part.triangles = {
+    {{0, 1, 2}}, {{0, 2, 3}}, {{4, 6, 5}}, {{4, 7, 6}},
+    {{0, 7, 4}}, {{0, 3, 7}}, {{1, 6, 2}}, {{1, 5, 6}},
+    {{0, 5, 1}}, {{0, 4, 5}}, {{3, 6, 7}}, {{3, 2, 6}}
+    };
+  return mesh;
+  }
+
+asset::WorldMesh makeFloorWorldMesh(float halfSpanCm, bool withRemoteIsland = false) {
+  asset::WorldMesh mesh;
+  mesh.materials.resize(1);
+  mesh.materials[0].group = asset::MaterialGroup::STONE;
+  mesh.vertices = {
+    {-halfSpanCm, 0.f, -halfSpanCm},
+    {-halfSpanCm, 0.f,  halfSpanCm},
+    { halfSpanCm, 0.f,  halfSpanCm},
+    { halfSpanCm, 0.f, -halfSpanCm}
+    };
+  mesh.polygons.vertex_indices   = {0u, 2u, 1u, 0u, 3u, 2u};
+  mesh.polygons.material_indices = {0u, 0u};
+  if(withRemoteIsland) {
+    // Chunk (3, 0) spans [19200, 25600) x [0, 6400)
+    const uint32_t v0 = uint32_t(mesh.vertices.size());
+    mesh.vertices.push_back({19300.f, 0.f,  100.f});
+    mesh.vertices.push_back({19300.f, 0.f, 1100.f});
+    mesh.vertices.push_back({20300.f, 0.f, 1100.f});
+    mesh.vertices.push_back({20300.f, 0.f,  100.f});
+    mesh.polygons.vertex_indices.insert(mesh.polygons.vertex_indices.end(),
+                                        {v0, v0 + 2u, v0 + 1u, v0, v0 + 3u, v0 + 2u});
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), {0u, 0u});
+    }
+  return mesh;
+  }
+
+Bounds makeBoxBounds(const Tempest::Vec3& halfCm) {
+  Bounds b;
+  b.assign(std::pair{Tempest::Vec3(-halfCm.x, -halfCm.y, -halfCm.z), halfCm});
+  return b;
+  }
+
+std::unique_ptr<DynamicWorld> createStreamedWorld(const std::filesystem::path& pageDir,
+                                                  const asset::WorldMesh& mesh) {
+  CookedSet set{};
+  set.index = pageDir / "chunks.wci";
+  require(CollisionPages::cook(set, mesh, {}), "CollisionPages::cook failed");
+  auto pages = std::make_shared<CollisionPages>(CollisionPages::open(set));
+  return TerrainQueries::createMoving(pages, {128u, 1024u * 1024u});
+  }
+
+void publishWindow(DynamicWorld& w, ChunkId lo, ChunkId hi) {
+  auto& win = w.terrainWindow();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while(win.update({lo, hi, lo, hi}) == TerrainWindow::State::Loading) {
+    require(std::chrono::steady_clock::now() < deadline, "TerrainWindow::update timed out");
+    std::this_thread::yield();
+    }
+  require(win.error().empty(), "TerrainWindow::update failed");
+  }
+
+void assertWorldElementalParity(DynamicWorld& optW, DynamicWorld& baseW,
+                                const std::vector<uint32_t>& zenIds,
+                                const char* label) {
+  using C = DynamicWorldElementalContract;
+  C::verifyInvariants(optW, label);
+
+  const auto os = optW.elementalStats();
+  const auto bs = baseW.elementalStats();
+  require(os.iceSlabs == bs.iceSlabs &&
+          os.burningProps == bs.burningProps &&
+          os.frozenProps == bs.frozenProps &&
+          os.burnedBreaks == bs.burnedBreaks &&
+          os.frostBreaks == bs.frostBreaks,
+          label);
+
+  for(const uint32_t id : zenIds) {
+    const auto* o = C::findByZenId(optW, id);
+    const auto* b = C::findByZenId(baseW, id);
+    require(o != nullptr && b != nullptr, label);
+    require(nearF(C::frostBrittle(o), C::frostBrittle(b), 1e-5f), label);
+    require(nearF(C::health(o), C::health(b), 1e-4f), label);
+    require(C::pendingBreak(o) == C::pendingBreak(b), label);
+    require(C::burnBreak(o) == C::burnBreak(b), label);
+    require(C::isBroken(o) == C::isBroken(b), label);
+    require(C::isTracked(o) == C::isTracked(b), label);
+    }
+  }
+
+void testDynamicWorldElementalParity() {
+  using C = DynamicWorldElementalContract;
+
+  Resources resources;
+  FractureEnvGuard fractureEnv({40.f, 40.f, 40.f});
+  TempDirGuard dirOpt("gothic-elem-pages-opt");
+  TempDirGuard dirBase("gothic-elem-pages-base");
+
+  ProtoMesh crateProto (PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD),  PackedMesh::PK_Visual), "NW_HARBOUR_CRATE_01.MRM");
+  ProtoMesh barrelProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD),  PackedMesh::PK_Visual), "NW_HARBOUR_BARREL_01.MRM");
+  ProtoMesh fenceProto (PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD),  PackedMesh::PK_Visual), "NW_NATURE_FENCE_01.MRM");
+  ProtoMesh potProto   (PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::STONE), PackedMesh::PK_Visual), "CONTRACT_STONE_POT.MRM");
+  ProtoMesh platProto  (PackedMesh(makeBoxStaticMesh({400.f, 20.f, 400.f}, asset::MaterialGroup::STONE), PackedMesh::PK_Visual), "CONTRACT_PLAT.MRM");
+
+  const auto floorMesh = makeFloorWorldMesh(5000.f, true);
+  const auto itemBounds = makeBoxBounds({15.f, 15.f, 15.f});
+
+  // -------------------------------------------------------------------------
+  // A) Streamed DynamicWorld 1-to-1 parity vs baselineTickElemental
+  // -------------------------------------------------------------------------
+  {
+    auto optW  = createStreamedWorld(dirOpt.path, floorMesh);
+    auto baseW = createStreamedWorld(dirBase.path, floorMesh);
+    publishWindow(*optW,  ChunkId{-1, -1}, ChunkId{0, 0});
+    publishWindow(*baseW, ChunkId{-1, -1}, ChunkId{0, 0});
+    require(C::streamInstalled(*optW) && C::streamInstalled(*baseW), "streamed worlds must be installed");
+
+    struct SceneItems final {
+      DynamicWorld::Item crateBurn, barrelFrost, stonePot, crateImpulse, crateTransform, fenceAttach, crateRider, crateFar;
+      DynamicWorld::Item platform, looseItem;
+      };
+    auto populate = [&](DynamicWorld& w) -> SceneItems {
+      SceneItems s;
+      s.crateBurn      = w.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform(  250.f, 20.f,  250.f), 0.04f, true,  "crate", true, 1001u);
+      s.barrelFrost    = w.addMovableVob(barrelProto, "NW_HARBOUR_BARREL_01.MRM", makeTransform(  600.f, 20.f,  200.f), 0.04f, true,  "barrel",true, 1002u);
+      s.stonePot       = w.addMovableVob(potProto,    "CONTRACT_STONE_POT.MRM",   makeTransform(  650.f, 20.f,  200.f), 0.04f, true,  "pot",   true, 1003u);
+      s.crateImpulse   = w.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform(  100.f, 20.f, 1050.f), 0.04f, true,  "crate", true, 1004u);
+      s.crateTransform = w.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform( 1400.f, 20.f,  200.f), 0.04f, true,  "crate", true, 1005u);
+      s.fenceAttach    = w.addMovableVob(fenceProto,  "NW_NATURE_FENCE_01.MRM",   makeTransform( 1800.f, 20.f,  200.f), 0.04f, true,  "fence", true, 1006u);
+      s.platform       = w.addMovableObj(platProto.attach.at(0).shape.get(),      makeTransform( 2400.f, 10.f,  200.f), "platform");
+      s.platform.bindPlatform("TEST/plat/0", makeTransform(2400.f, 10.f, 200.f));
+      s.crateRider     = w.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform( 2400.f, 40.f,  200.f), 0.04f, true,  "crate", true, 1007u);
+      s.crateFar       = w.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform(-3200.f, 20.f,-3200.f), 0.04f, true,  "crate", true, 1008u);
+      s.looseItem      = w.addDynamicObj(makeTransform(200.f, 20.f, 200.f), itemBounds, asset::MaterialGroup::WOOD);
+      s.looseItem.bindEntity("TEST/loose/0");
+      return s;
+      };
+
+    auto oItems = populate(*optW);
+    auto bItems = populate(*baseW);
+    const std::vector<uint32_t> allIds = {1001u, 1002u, 1003u, 1004u, 1005u, 1006u, 1007u, 1008u};
+
+    for(int t = 0; t < 30; ++t) {
+      optW->tick(17);
+      baseW->tick(17);
+      }
+    require(C::ridersCount(*optW) == 1u && C::looseCount(*optW) == 1u,
+            "rider crate and loose item must register in riders and loose");
+    C::verifyInvariants(*optW, "streamed_after_settle");
+
+    ElementalField field;
+    const Tempest::Vec3 obs{400.f, 0.f, 200.f};
+    auto stepBoth = [&](float dtSec, const Tempest::Vec3& oPos, bool hasObs, uint64_t physDt = 17u) {
+      optW->tickElemental(field, dtSec, oPos, hasObs);
+      C::baselineTickElemental(*baseW, field, dtSec, oPos, hasObs);
+      if(physDt > 0u) {
+        optW->tick(physDt);
+        baseW->tick(physDt);
+        }
+      };
+
+    // 1. Fire burn -> burnBreak + burnedBreaks, frost buildup on barrel + non-flammable stone pot.
+    field.addFire({250.f, 0.f, 250.f}, 120.f, 1.0f, 1.0f);
+    field.addFrost({625.f, 0.f, 200.f}, 140.f, 0.95f);
+    stepBoth(0.05f, obs, true, 17u);
+    require(optW->elementalStats().burningProps == 1u && optW->elementalStats().frozenProps == 2u,
+            "fire + frost counts must match expected burning & frozen props");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_fire_frost_initial");
+
+    // Non-flammable stone pot inside fire ignores fire burn while staying frosted.
+    field.addFire({650.f, 0.f, 200.f}, 60.f, 0.9f, 1.0f);
+    stepBoth(0.05f, obs, true, 17u);
+    require(nearF(C::health(C::findByZenId(*optW, 1003u)), 100.f, 1e-4f),
+            "non-flammable stone pot must take 0 fire burn damage");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_stone_pot_nonflammable");
+
+    // Burn crate 1001 to collapse.
+    field.clear();
+    field.addFire({250.f, 0.f, 250.f}, 120.f, 1.0f, 1.0f);
+    field.addFrost({625.f, 0.f, 200.f}, 140.f, 0.95f);
+    for(int step = 0; step < 150; ++step) {
+      stepBoth(0.05f, obs, true, 17u);
+      if((step % 15) == 0 || optW->elementalStats().burnedBreaks > 0u)
+        assertWorldElementalParity(*optW, *baseW, allIds, "streamed_burn_to_break");
+      if(oItems.crateBurn.isBroken())
+        break;
+      }
+    require(oItems.crateBurn.isBroken() && bItems.crateBurn.isBroken(),
+            "flammable crate must burn to spontaneous collapse");
+    require(optW->elementalStats().burnedBreaks == 1u && baseW->elementalStats().burnedBreaks == 1u,
+            "burnedBreaks must increment to 1");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_after_burn_break");
+
+    // 2. Moving props entering/leaving frost field:
+    // 2a) Impulse across cell boundary (z=1050 -> z=1350..1450)
+    field.clear();
+    field.addFrost({100.f, 0.f, 1400.f}, 180.f, 0.95f);
+    stepBoth(0.016f, {100.f, 0.f, 1100.f}, true, 0u);
+    require(nearF(C::frostBrittle(C::findByZenId(*optW, 1004u)), 0.f, 1e-5f),
+            "crate outside frost patch starts with 0 frostBrittle");
+    const float impMag = 4.5f * oItems.crateImpulse.mass(); // below threshold (5*mass), no impact fracture
+    require(oItems.crateImpulse.addImpulse({0.f, 0.f, impMag}) &&
+            bItems.crateImpulse.addImpulse({0.f, 0.f, impMag}),
+            "impulse must wake and push crate");
+    for(int f = 0; f < 90; ++f) {
+      stepBoth(0.016f, {100.f, 0.f, 1100.f}, true, 17u);
+      assertWorldElementalParity(*optW, *baseW, allIds, "streamed_impulse_move_in");
+      if(oItems.crateImpulse.isSleeping() && bItems.crateImpulse.isSleeping())
+        break;
+      }
+    require(C::frostBrittle(C::findByZenId(*optW, 1004u)) >= 0.35f,
+            "moving prop crossing cell boundary into frost field must acquire frostBrittle");
+
+    // Push back out of field -> frostBrittle resets to 0
+    require(oItems.crateImpulse.addImpulse({0.f, 0.f, -impMag}) &&
+            bItems.crateImpulse.addImpulse({0.f, 0.f, -impMag}),
+            "reverse impulse must push crate out of frost field");
+    for(int f = 0; f < 90; ++f) {
+      stepBoth(0.016f, {100.f, 0.f, 1100.f}, true, 17u);
+      assertWorldElementalParity(*optW, *baseW, allIds, "streamed_impulse_move_out");
+      if(C::frostBrittle(C::findByZenId(*optW, 1004u)) == 0.f &&
+         oItems.crateImpulse.isSleeping() && bItems.crateImpulse.isSleeping())
+        break;
+      }
+    require(C::frostBrittle(C::findByZenId(*optW, 1004u)) == 0.f,
+            "moving prop leaving frost field must reset frostBrittle to 0");
+
+    // 2b) setMovableVobTransform in & out of frost field
+    field.clear();
+    field.addFrost({625.f, 0.f, 200.f}, 220.f, 0.95f);
+    require(optW->setMovableVobTransform(1005u, makeTransform(625.f, 20.f, 200.f)) &&
+            baseW->setMovableVobTransform(1005u, makeTransform(625.f, 20.f, 200.f)),
+            "setMovableVobTransform into field");
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1005u)) >= 0.35f,
+            "setMovableVobTransform into frost field must acquire frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_transform_in");
+
+    require(optW->setMovableVobTransform(1005u, makeTransform(1400.f, 20.f, 200.f)) &&
+            baseW->setMovableVobTransform(1005u, makeTransform(1400.f, 20.f, 200.f)),
+            "setMovableVobTransform out of field");
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1005u)) == 0.f,
+            "setMovableVobTransform out of field must reset frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_transform_out");
+
+    // 2c) setAttachmentMatrix on static fence (mass == 0) in & out of frost field
+    oItems.fenceAttach.setAttachmentMatrix(makeTransform(625.f, 20.f, 200.f));
+    bItems.fenceAttach.setAttachmentMatrix(makeTransform(625.f, 20.f, 200.f));
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1006u)) >= 0.35f,
+            "setAttachmentMatrix into frost field must acquire frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_attachment_in");
+
+    oItems.fenceAttach.setAttachmentMatrix(makeTransform(1800.f, 20.f, 200.f));
+    bItems.fenceAttach.setAttachmentMatrix(makeTransform(1800.f, 20.f, 200.f));
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1006u)) == 0.f,
+            "setAttachmentMatrix out of frost field must reset frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_attachment_out");
+
+    // 2d) Platform-carried prop (riders + movePlatform) in & out of frost field
+    oItems.platform.setObjMatrix(makeTransform(625.f, 10.f, 320.f));
+    bItems.platform.setObjMatrix(makeTransform(625.f, 10.f, 320.f));
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1007u)) >= 0.35f,
+            "platform-carried rider moved into frost field must acquire frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_rider_in");
+
+    oItems.platform.setObjMatrix(makeTransform(2400.f, 10.f, 200.f));
+    bItems.platform.setObjMatrix(makeTransform(2400.f, 10.f, 200.f));
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1007u)) == 0.f,
+            "platform-carried rider moved out of frost field must reset frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_rider_out");
+
+    // 3. All 4 frostBrittle reset paths:
+    // 3a) Observer moves beyond kObserverRadiusCm (4800 cm), then hasObserver=false restores
+    stepBoth(0.016f, {6000.f, 0.f, 200.f}, true, 0u);
+    require(optW->elementalStats().frozenProps == 0u &&
+            C::frostBrittle(C::findByZenId(*optW, 1002u)) == 0.f &&
+            C::frostBrittle(C::findByZenId(*optW, 1003u)) == 0.f,
+            "observer > 4800 cm must reset frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_observer_far");
+
+    stepBoth(0.016f, {6000.f, 0.f, 200.f}, false, 0u);
+    require(optW->elementalStats().frozenProps == 2u &&
+            C::frostBrittle(C::findByZenId(*optW, 1002u)) >= 0.35f,
+            "hasObserver=false must ignore observer distance");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_no_observer");
+
+    // 3b) Field shrinks / relocates away from props
+    field.clear();
+    field.addFrost({-2500.f, 0.f, -2500.f}, 120.f, 0.95f);
+    stepBoth(0.016f, {-2500.f, 0.f, -2500.f}, true, 0u);
+    require(optW->elementalStats().frozenProps == 0u &&
+            C::frostBrittle(C::findByZenId(*optW, 1002u)) == 0.f &&
+            C::frostBrittle(C::findByZenId(*optW, 1003u)) == 0.f,
+            "relocated/shrunk field must reset previous frosted props to 0");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_field_shrink");
+
+    // 3c) Field empties (fieldEmpty)
+    field.clear();
+    field.addFrost({625.f, 0.f, 200.f}, 180.f, 0.95f);
+    stepBoth(0.016f, obs, true, 0u);
+    require(optW->elementalStats().frozenProps == 2u, "re-frosted barrel & pot");
+    field.clear();
+    stepBoth(0.016f, obs, true, 0u);
+    require(optW->elementalStats().frozenProps == 0u &&
+            C::activePropsCount(*optW) == 0u &&
+            C::frostBrittle(C::findByZenId(*optW, 1002u)) == 0.f,
+            "empty field must reset activeProps and frostBrittle");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_field_empty");
+
+    // 3d) clearElemental() resets even already-broken frosted prop
+    field.addFrost({625.f, 0.f, 200.f}, 180.f, 0.95f);
+    stepBoth(0.016f, obs, true, 0u);
+    require(C::frostBrittle(C::findByZenId(*optW, 1002u)) >= 0.35f, "barrel frosted before shatter");
+    const float breakImp = 50.f * oItems.barrelFrost.mass();
+    require(oItems.barrelFrost.addImpulse({0.f, 0.f, -breakImp}) &&
+            bItems.barrelFrost.addImpulse({0.f, 0.f, -breakImp}),
+            "shatter impulse on frosted barrel");
+    optW->tick(17);
+    baseW->tick(17);
+    require(oItems.barrelFrost.isBroken() && bItems.barrelFrost.isBroken(), "frosted barrel must break");
+    require(optW->elementalStats().frostBreaks == 1u && baseW->elementalStats().frostBreaks == 1u,
+            "frostBreaks must increment for frosted break");
+    require(!oItems.stonePot.isBroken() && !bItems.stonePot.isBroken(),
+            "stonePot must stay unbroken for suspend/resume check");
+    require(C::frostBrittle(C::findByZenId(*optW, 1002u)) >= 0.35f,
+            "broken prop retains frostBrittle until clearElemental");
+    optW->clearElemental();
+    baseW->clearElemental();
+    require(C::frostBrittle(C::findByZenId(*optW, 1002u)) == 0.f &&
+            C::frostBrittle(C::findByZenId(*optW, 1003u)) == 0.f &&
+            C::activePropsCount(*optW) == 0u,
+            "clearElemental() must reset frostBrittle even on already-broken props");
+    assertWorldElementalParity(*optW, *baseW, allIds, "streamed_clear_elemental");
+
+    // 4. Suspended vs resident prop (Entry::suspend removes from activeProps without zeroing frostBrittle,
+    //    and Entry::resume re-activates into activeProps).
+    auto* potBody = C::findByZenId(*optW, 1003u);
+    field.clear();
+    field.addFrost({650.f, 0.f, 200.f}, 120.f, 0.95f);
+    optW->tickElemental(field, 0.016f, obs, true);
+    require(C::inActiveProps(*optW, potBody) && C::frostBrittle(potBody) >= 0.35f,
+            "resident frosted pot must be in activeProps");
+
+    publishWindow(*optW, ChunkId{3, 0}, ChunkId{3, 0});
+    require(!C::isResident(potBody) && C::frostBrittle(potBody) >= 0.35f,
+            "suspend must preserve frostBrittle while dropping residency");
+    optW->tickElemental(field, 0.016f, obs, true);
+    require(!C::inActiveProps(*optW, potBody) && C::frostBrittle(potBody) >= 0.35f,
+            "tickElemental must drop suspended prop from activeProps without zeroing frostBrittle");
+
+    publishWindow(*optW, ChunkId{-1, -1}, ChunkId{0, 0});
+    require(C::isResident(potBody) && C::inActiveProps(*optW, potBody),
+            "Entry::resume must re-activate frosted prop into activeProps");
+    optW->tickElemental(field, 0.016f, obs, true);
+    require(optW->elementalStats().frozenProps >= 1u && C::frostBrittle(potBody) >= 0.35f,
+            "resumed frosted prop remains active when field still covers it");
+
+    // Suspend again, clear field while away, then resume and verify reset on next tickElemental.
+    publishWindow(*optW, ChunkId{3, 0}, ChunkId{3, 0});
+    optW->tickElemental(field, 0.016f, obs, true);
+    require(!C::inActiveProps(*optW, potBody), "suspended pot dropped from activeProps");
+    field.clear();
+    publishWindow(*optW, ChunkId{-1, -1}, ChunkId{0, 0});
+    require(C::inActiveProps(*optW, potBody),
+            "Entry::resume re-inserts frosted pot into activeProps even when field cleared while away");
+    optW->tickElemental(field, 0.016f, obs, true);
+    require(!C::inActiveProps(*optW, potBody) && C::frostBrittle(potBody) == 0.f,
+            "tickElemental after resume with empty field resets frostBrittle to 0");
+    C::verifyInvariants(*optW, "streamed_suspend_resume_final");
+  }
+
+  // -------------------------------------------------------------------------
+  // B) Unstreamed (stream == nullptr) parity vs baselineTickElemental
+  // -------------------------------------------------------------------------
+  {
+    DynamicWorld optUn(nullptr, floorMesh);
+    DynamicWorld baseUn(nullptr, floorMesh);
+
+    auto oCrate = optUn.addMovableVob(crateProto,  "NW_HARBOUR_CRATE_01.MRM",  makeTransform(250.f, 20.f, 250.f), 0.04f, true, "crate",  true, 2001u);
+    auto bCrate = baseUn.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",  makeTransform(250.f, 20.f, 250.f), 0.04f, true, "crate",  true, 2001u);
+    auto oBar   = optUn.addMovableVob(barrelProto, "NW_HARBOUR_BARREL_01.MRM", makeTransform(600.f, 20.f, 200.f), 0.04f, true, "barrel", true, 2002u);
+    auto bBar   = baseUn.addMovableVob(barrelProto,"NW_HARBOUR_BARREL_01.MRM", makeTransform(600.f, 20.f, 200.f), 0.04f, true, "barrel", true, 2002u);
+    const std::vector<uint32_t> unIds = {2001u, 2002u};
+
+    ElementalField field;
+    field.addFire({250.f, 0.f, 250.f}, 120.f, 1.0f, 1.0f);
+    field.addFrost({600.f, 0.f, 200.f}, 120.f, 0.9f);
+    for(int s = 0; s < 150 && !oCrate.isBroken(); ++s) {
+      optUn.tickElemental(field, 0.05f, {300.f, 0.f, 200.f}, true);
+      C::baselineTickElemental(baseUn, field, 0.05f, {300.f, 0.f, 200.f}, true);
+      optUn.tick(17);
+      baseUn.tick(17);
+      }
+    require(oCrate.isBroken() && bCrate.isBroken(), "unstreamed crate burns to break");
+    require(C::frostBrittle(C::findByZenId(optUn, 2002u)) >= 0.35f, "unstreamed barrel frosted");
+    assertWorldElementalParity(optUn, baseUn, unIds, "unstreamed_burn_frost");
+
+    field.clear();
+    optUn.tickElemental(field, 0.016f, {300.f, 0.f, 200.f}, true);
+    C::baselineTickElemental(baseUn, field, 0.016f, {300.f, 0.f, 200.f}, true);
+    require(C::frostBrittle(C::findByZenId(optUn, 2002u)) == 0.f && C::activePropsCount(optUn) == 0u,
+            "unstreamed empty field resets activeProps");
+    assertWorldElementalParity(optUn, baseUn, unIds, "unstreamed_empty_reset");
+    (void)oBar;
+    (void)bBar;
+  }
+
+  // -------------------------------------------------------------------------
+  // C) Bootstrap (!stream->installed) parity vs baselineTickElemental
+  // -------------------------------------------------------------------------
+  {
+    TempDirGuard bootDirOpt("gothic-elem-boot-opt");
+    TempDirGuard bootDirBase("gothic-elem-boot-base");
+    auto optBoot  = createStreamedWorld(bootDirOpt.path, floorMesh);
+    auto baseBoot = createStreamedWorld(bootDirBase.path, floorMesh);
+    require(!C::streamInstalled(*optBoot) && !C::streamInstalled(*baseBoot),
+            "bootstrap world starts with !stream->installed");
+
+    auto oCrate = optBoot->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(200.f, 20.f, 200.f), 0.04f, true, "crate", true, 3001u);
+    auto bCrate = baseBoot->addMovableVob(crateProto,"NW_HARBOUR_CRATE_01.MRM", makeTransform(200.f, 20.f, 200.f), 0.04f, true, "crate", true, 3001u);
+    auto* oBody = C::findByZenId(*optBoot, 3001u);
+    auto* bBody = C::findByZenId(*baseBoot, 3001u);
+    require(oBody != nullptr && bBody != nullptr, "bootstrap body lookup");
+
+    // Pre-publish suspended state: safe 0-inspected no-op
+    ElementalField field;
+    field.addFrost({200.f, 0.f, 200.f}, 120.f, 0.9f);
+    optBoot->tickElemental(field, 0.016f, {200.f, 0.f, 200.f}, true);
+    C::baselineTickElemental(*baseBoot, field, 0.016f, {200.f, 0.f, 200.f}, true);
+    require(C::lastInspectedProps(*optBoot) == 0u, "suspended pre-publish crate not inspected");
+    assertWorldElementalParity(*optBoot, *baseBoot, {3001u}, "bootstrap_suspended");
+
+    // Simulate startup census resident body while !stream->installed -> falls back to bodies scan
+    C::resumeEntry(*oBody);
+    C::resumeEntry(*bBody);
+    require(C::isResident(oBody) && !C::streamInstalled(*optBoot),
+            "resumed bootstrap body is resident while !installed");
+    optBoot->tickElemental(field, 0.016f, {200.f, 0.f, 200.f}, true);
+    C::baselineTickElemental(*baseBoot, field, 0.016f, {200.f, 0.f, 200.f}, true);
+    require(C::frostBrittle(oBody) >= 0.35f && C::inActiveProps(*optBoot, oBody),
+            "bootstrap resident body acquires frostBrittle via bodies fallback");
+    assertWorldElementalParity(*optBoot, *baseBoot, {3001u}, "bootstrap_resident_frost");
+
+    field.clear();
+    optBoot->tickElemental(field, 0.016f, {200.f, 0.f, 200.f}, true);
+    C::baselineTickElemental(*baseBoot, field, 0.016f, {200.f, 0.f, 200.f}, true);
+    require(C::frostBrittle(oBody) == 0.f && C::activePropsCount(*optBoot) == 0u,
+            "bootstrap empty field resets frostBrittle via activeProps");
+    assertWorldElementalParity(*optBoot, *baseBoot, {3001u}, "bootstrap_empty_reset");
+    (void)oCrate;
+    (void)bCrate;
+  }
+  }
+
+// ============================================================================
+// 7. 4096-Prop Inspection Count & 0-Alloc Steady-State Assertions
+// ============================================================================
+
+void testInspectionCountAndZeroAllocInvariants() {
+  using C = DynamicWorldElementalContract;
+
+  Resources resources;
+  FractureEnvGuard fractureEnv({40.f, 40.f, 40.f});
+  TempDirGuard pageDir("gothic-elem-4096");
+
+  ProtoMesh crateProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_HARBOUR_CRATE_01.MRM");
+  ProtoMesh platProto (PackedMesh(makeBoxStaticMesh({400.f, 20.f, 400.f}, asset::MaterialGroup::STONE), PackedMesh::PK_Visual), "CONTRACT_PLAT.MRM");
+
+  const auto floorMesh = makeFloorWorldMesh(5000.f, false);
+  auto world = createStreamedWorld(pageDir.path, floorMesh);
+
+  std::vector<DynamicWorld::Item> props;
+  props.reserve(4106u);
+
+  // Place 4096 resident movable props outside [-800, 800]^2 and inside [-3800, 3800]^2.
+  uint32_t bgPlaced = 0u;
+  for(int gx = -35; gx <= 35 && bgPlaced < 4096u; ++gx) {
+    for(int gz = -35; gz <= 35 && bgPlaced < 4096u; ++gz) {
+      const float x = float(gx) * 105.f;
+      const float z = float(gz) * 105.f;
+      if(std::fabs(x) < 820.f && std::fabs(z) < 820.f)
+        continue;
+      auto item = world->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                       makeTransform(x, 20.f, z), 0.04f, false, "crate", false, uint32_t(-1));
+      require(!item.isEmpty(), "4096 background crate creation");
+      props.push_back(std::move(item));
+      ++bgPlaced;
+      }
+    }
+  require(bgPlaced == 4096u, "exactly 4096 background props placed");
+
+  // Place L = 8 local props inside [-100, 500] x [-100, 400].
+  for(int i = 0; i < 4; ++i) {
+    props.push_back(world->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                         makeTransform(150.f + float(i % 2) * 45.f, 20.f, 150.f + float(i / 2) * 45.f),
+                                         0.04f, true, "crate", true, uint32_t(5000 + i)));
+    }
+  for(int i = 0; i < 4; ++i) {
+    props.push_back(world->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                         makeTransform(350.f + float(i % 2) * 45.f, 20.f, 150.f + float(i / 2) * 45.f),
+                                         0.04f, true, "crate", true, uint32_t(5010 + i)));
+    }
+
+  // Platform + rider + loose item for riders/loose/track steady-state 0-alloc verification.
+  auto plat = world->addMovableObj(platProto.attach.at(0).shape.get(), makeTransform(-500.f, 10.f, -500.f), "plat");
+  plat.bindPlatform("ALLOC/plat/0", makeTransform(-500.f, 10.f, -500.f));
+  auto riderItem = world->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                        makeTransform(-500.f, 40.f, -500.f), 0.04f, true, "crate", true, 5020u);
+  auto looseItem = world->addDynamicObj(makeTransform(-500.f, 20.f, -600.f), makeBoxBounds({15.f, 15.f, 15.f}), asset::MaterialGroup::WOOD);
+  looseItem.bindEntity("ALLOC/loose/0");
+
+  publishWindow(*world, ChunkId{-1, -1}, ChunkId{0, 0});
+  for(int t = 0; t < 30; ++t)
+    world->tick(17);
+
+  require(C::bodiesCount(*world) == 4105u, "bodiesCount == 4096 + 8 + 1");
+  require(C::ridersCount(*world) == 1u && C::looseCount(*world) == 1u, "rider and loose registered");
+  C::reserveSlotCapacities(*world, 64u);
+
+  ElementalField field;
+  field.addFrost({150.f, 0.f, 150.f}, 130.f, 0.95f);
+  field.addFire ({350.f, 0.f, 150.f}, 130.f, 0.95f, 1.0f);
+
+  // Warmup ticks so activeProps, noSlab, frozen, desired reach steady capacity.
+  const Tempest::Vec3 obs{250.f, 0.f, 150.f};
+  world->tickElemental(field, 0.016f, obs, true);
+  world->tickElemental(field, 0.016f, obs, true);
+  C::reserveSlotCapacities(*world, 64u);
+
+  const uint32_t inspected = C::lastInspectedProps(*world);
+  const size_t   activeCnt = C::activePropsCount(*world);
+  require(activeCnt >= 6u && activeCnt <= 8u, "local patch activates the 8 local props");
+  require(inspected <= 16u, "spatial query must inspect only local + active props (<= 16, not 4096)");
+  require(world->elementalStats().frozenProps >= 3u && world->elementalStats().burningProps >= 3u,
+          "local frost & fire props active");
+
+  // Steady-state active tickElemental: 0 heap allocations.
+  {
+    uint64_t cnt = 0u, bytes = 0u;
+    {
+      ScopedAllocCounter c(cnt, bytes);
+      for(int t = 0; t < 16; ++t)
+        world->tickElemental(field, 0.0f, obs, true);
+    }
+    if(kCanCountAllocs)
+      require(cnt == 0u && bytes == 0u, "steady-state active tickElemental must perform 0 allocs");
+    require(C::lastInspectedProps(*world) <= 16u, "steady-state inspected props stays <= 16");
+  }
+
+  // Empty-field reset & idle ticks: 0 heap allocations.
+  field.clear();
+  {
+    uint64_t cnt = 0u, bytes = 0u;
+    {
+      ScopedAllocCounter c(cnt, bytes);
+      world->tickElemental(field, 0.016f, obs, true); // resets activeProps
+      world->tickElemental(field, 0.016f, obs, true); // idle fast-path
+      world->tickElemental(field, 0.016f, obs, true);
+    }
+    if(kCanCountAllocs)
+      require(cnt == 0u && bytes == 0u, "empty-field reset & idle tickElemental must perform 0 allocs");
+    require(C::activePropsCount(*world) == 0u && C::lastInspectedProps(*world) == 0u,
+            "idle tickElemental inspects 0 props with empty activeProps");
+  }
+
+  // Warm steady-state track/untrack, riders (updateSupport / same-cell movePlatform), and loose: 0 allocs.
+  {
+    auto* riderBody = C::findByZenId(*world, 5020u);
+    auto* looseBody = C::findEntity(*world, "ALLOC/loose/0");
+    auto* platBody  = C::findByZenId(*world, 5000u); // local crate for track/untrack
+    auto* testPlat  = C::findEntity(*world, "ALLOC/plat/0"); // unused entity lookup check
+    (void)testPlat;
+    require(riderBody != nullptr && looseBody != nullptr && platBody != nullptr, "alloc bodies present");
+
+    // Warm up track/untrack, riders/loose slots, and same-cell movePlatform first.
+    C::track(*world, *platBody);
+    C::untrack(*world, *platBody);
+    C::eraseLoose(*world, *looseBody);
+    C::insertLoose(*world, *looseBody);
+    C::eraseRider(*world, *riderBody);
+    C::insertRider(*world, *riderBody);
+    C::updateSupport(*world, *riderBody);
+    plat.setObjMatrix(makeTransform(-499.f, 10.f, -500.f));
+    plat.setObjMatrix(makeTransform(-500.f, 10.f, -500.f));
+
+    uint64_t cnt = 0u, bytes = 0u;
+    {
+      ScopedAllocCounter c(cnt, bytes);
+      for(int k = 0; k < 16; ++k) {
+        C::track(*world, *platBody);
+        C::untrack(*world, *platBody);
+        C::eraseLoose(*world, *looseBody);
+        C::insertLoose(*world, *looseBody);
+        C::eraseRider(*world, *riderBody);
+        C::insertRider(*world, *riderBody);
+        C::updateSupport(*world, *riderBody);
+        }
+      // Small same-cell platform move (stays inside same 400 cm Stream::cells bucket)
+      plat.setObjMatrix(makeTransform(-498.f, 10.f, -500.f));
+      plat.setObjMatrix(makeTransform(-500.f, 10.f, -500.f));
+    }
+    if(kCanCountAllocs)
+      require(cnt == 0u && bytes == 0u, "steady-state track/untrack, riders, loose, and same-cell movePlatform must perform 0 allocs");
+  }
+  C::verifyInvariants(*world, "after_4096_zero_alloc");
+  (void)riderItem;
+  }
+
+// ============================================================================
+// 8. MovableVobs Intrusive Swap-Tail, Sort, Callback Safety & Teardown
+// ============================================================================
+
+void testMovableVobsSlotsAndCallbackSafety() {
+  using C = DynamicWorldElementalContract;
+
+  Resources resources;
+  FractureEnvGuard fractureEnv({40.f, 40.f, 40.f});
+  ProtoMesh crateProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_HARBOUR_CRATE_01.MRM");
+  ProtoMesh fenceProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_NATURE_FENCE_01.MRM");
+  ProtoMesh platProto (PackedMesh(makeBoxStaticMesh({800.f, 20.f, 800.f}, asset::MaterialGroup::STONE), PackedMesh::PK_Visual), "CONTRACT_PLAT_WIDE.MRM");
+  const auto floorMesh  = makeFloorWorldMesh(4000.f, false);
+  const auto itemBounds = makeBoxBounds({15.f, 15.f, 15.f});
+
+  // 8A. Head / middle / tail intrusive swap-tail removals across all 5 lists
+  {
+    DynamicWorld w(nullptr, floorMesh);
+    constexpr size_t N = 12u;
+    std::vector<DynamicWorld::Item> movItems, looseItems;
+    std::vector<C::Body*> movBodies, looseBodies;
+    for(size_t i = 0; i < N; ++i) {
+      const float x = float(i) * 100.f - 500.f;
+      movItems.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                         makeTransform(x, 20.f, 0.f), 0.04f, true, "crate", true, uint32_t(6000u + i)));
+      movBodies.push_back(C::findByZenId(w, uint32_t(6000u + i)));
+      C::track(w, *movBodies.back());
+      C::insertRider(w, *movBodies.back());
+
+      const std::string lk = "SLOT/loose/" + std::to_string(i);
+      looseItems.push_back(w.addDynamicObj(makeTransform(x, 20.f, 200.f), itemBounds, asset::MaterialGroup::WOOD));
+      looseItems.back().bindEntity(lk);
+      looseBodies.push_back(C::findEntity(w, lk));
+      }
+
+    // Activate all 12 in activeProps via a frost field covering [-600, 700] x [-100, 100]
+    ElementalField field;
+    for(size_t i = 0; i < N; ++i)
+      field.addFrost({float(i) * 100.f - 500.f, 0.f, 0.f}, 180.f, 0.95f);
+    w.tickElemental(field, 0.016f, {0.f, 0.f, 0.f}, true);
+    require(C::activePropsCount(w) == N, "all 12 props in activeProps");
+    C::verifyInvariants(w, "slot_bijection_initial");
+
+    // Remove head (0), middle (5), tail (last) across tracked, riders, loose, and ~BodyData (bodies + activeProps)
+    const size_t order[] = {0u, 5u, N - 1u, 3u, 8u, 1u};
+    for(const size_t idx : order) {
+      C::untrack(w, *movBodies[idx]);
+      C::verifyInvariants(w, "slot_untrack");
+      C::eraseRider(w, *movBodies[idx]);
+      C::verifyInvariants(w, "slot_erase_rider");
+      C::eraseLoose(w, *looseBodies[idx]);
+      C::verifyInvariants(w, "slot_erase_loose");
+      movItems[idx]   = DynamicWorld::Item{};
+      looseItems[idx] = DynamicWorld::Item{};
+      C::verifyInvariants(w, "slot_destroy_body");
+      }
+  }
+
+  // 8B. std::sort(tracked) in DynamicWorld::tick() preserves trackedSlot bijection
+  {
+    DynamicWorld w(nullptr, floorMesh);
+    std::vector<DynamicWorld::Item> items;
+    for(int i = 0; i < 6; ++i)
+      items.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                      makeTransform(float(i) * 120.f, 20.f, 0.f), 0.04f, true, "crate", true, uint32_t(6100 + i)));
+    // Track in reverse movableOrderIndex order, then wake with tiny impulse.
+    for(int i = 5; i >= 0; --i) {
+      auto* b = C::findByZenId(w, uint32_t(6100 + i));
+      C::track(w, *b);
+      items[size_t(i)].addImpulse({0.5f * items[size_t(i)].mass(), 0.f, 0.f});
+      }
+    C::verifyInvariants(w, "before_sort_tracked");
+    w.tick(17);
+    C::verifyInvariants(w, "after_sort_tracked");
+    for(int t = 0; t < 180 && C::trackedCount(w) > 0u; ++t)
+      w.tick(17);
+    C::verifyInvariants(w, "after_sort_tracked_settled");
+  }
+
+  // 8C. Callback-mutating iteration during DynamicWorld::tick() (tracked loop)
+  {
+    DynamicWorld w(nullptr, floorMesh);
+    auto itemA = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(  0.f, 20.f, 0.f), 0.04f, true, "crate", true, 6200u);
+    auto itemB = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(150.f, 20.f, 0.f), 0.04f, true, "crate", true, 6201u);
+    auto itemC = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(300.f, 20.f, 0.f), 0.04f, true, "crate", true, 6202u);
+    auto itemD = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(450.f, 20.f, 0.f), 0.04f, true, "crate", true, 6203u);
+    auto itemE = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(600.f, 20.f, 0.f), 0.04f, true, "crate", true, 6204u);
+
+    auto* bodyD = C::findByZenId(w, 6203u);
+    require(bodyD != nullptr, "bodyD lookup");
+
+    bool armed = false;
+    int  eVisits = 0;
+    int  cBrokenVisits = 0;
+
+    itemB.setTransformCallback([&](const Tempest::Matrix4x4&) {
+      if(!armed)
+        return;
+      itemA = DynamicWorld::Item{}; // destroy earlier visited element
+      C::untrack(w, *bodyD);        // untrack future element
+      itemB = DynamicWorld::Item{}; // destroy current element (self!) last
+      });
+    itemC.setFractureCallback([&](bool broken, const std::vector<Tempest::Matrix4x4>&) {
+      if(!armed || !broken)
+        return;
+      ++cBrokenVisits;
+      itemC = DynamicWorld::Item{}; // destroy current element inside breakMovableVob -> syncFragments!
+      });
+    itemE.setTransformCallback([&](const Tempest::Matrix4x4&) {
+      if(armed)
+        ++eVisits;
+      });
+
+    // Wake A, B, D, E gently; break C via strong impulse so pendingBreak=true.
+    itemA.addImpulse({1.f * itemA.mass(), 0.f, 0.f});
+    itemB.addImpulse({1.f * itemB.mass(), 0.f, 0.f});
+    itemC.addImpulse({50.f * itemC.mass(), 0.f, 0.f});
+    itemD.addImpulse({1.f * itemD.mass(), 0.f, 0.f});
+    itemE.addImpulse({1.f * itemE.mass(), 0.f, 0.f});
+
+    armed = true;
+    w.tick(17);
+    armed = false;
+
+    require(cBrokenVisits == 1, "itemC fractureCallback must fire before self-destruction");
+    require(eVisits == 1, "itemE must still be visited when earlier/middle elements are destroyed or untracked");
+    require(itemA.isEmpty() && itemB.isEmpty() && itemC.isEmpty(), "A, B, C destroyed inside callbacks");
+    require(!C::isTracked(bodyD), "D must remain untracked after callback untrack");
+    C::verifyInvariants(w, "after_tick_callback_mutation");
+    (void)itemD;
+  }
+
+  // 8D. Callback-mutating iteration during DynamicWorld::movePlatform() (riders loop)
+  {
+    DynamicWorld w(nullptr, floorMesh);
+    auto plat = w.addMovableObj(platProto.attach.at(0).shape.get(), makeTransform(0.f, 10.f, 0.f), "wide_plat");
+    plat.bindPlatform("CB/plat/0", makeTransform(0.f, 10.f, 0.f));
+
+    auto r0 = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(-200.f, 40.f, 0.f), 0.04f, true, "crate", true, 6300u);
+    auto r1 = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform( -70.f, 40.f, 0.f), 0.04f, true, "crate", true, 6301u);
+    auto r2 = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(  70.f, 40.f, 0.f), 0.04f, true, "crate", true, 6302u);
+    auto r3 = w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform( 200.f, 40.f, 0.f), 0.04f, true, "crate", true, 6303u);
+
+    for(int t = 0; t < 40; ++t)
+      w.tick(17);
+    require(C::ridersCount(w) == 4u, "all 4 crates must attach as riders on wide platform");
+
+    bool armed = false;
+    int r0Visits = 0, r3Visits = 0;
+    r0.setTransformCallback([&](const Tempest::Matrix4x4&) {
+      if(armed)
+        ++r0Visits;
+      });
+    r1.setTransformCallback([&](const Tempest::Matrix4x4&) {
+      if(!armed)
+        return;
+      r2 = DynamicWorld::Item{}; // destroy future rider mid movePlatform
+      r1 = DynamicWorld::Item{}; // destroy self mid movePlatform last
+      });
+    r3.setTransformCallback([&](const Tempest::Matrix4x4&) {
+      if(armed)
+        ++r3Visits;
+      });
+
+    armed = true;
+    plat.setObjMatrix(makeTransform(25.f, 10.f, 0.f));
+    armed = false;
+
+    require(r0Visits == 1 && r3Visits == 1, "surviving riders R0 and R3 must still move with platform");
+    require(r1.isEmpty() && r2.isEmpty() && C::ridersCount(w) == 2u, "R1 and R2 removed cleanly during movePlatform");
+    C::verifyInvariants(w, "after_movePlatform_callback_mutation");
+  }
+
+  // 8E. Item handles outliving DynamicWorld (~DynamicWorld() before ~Item())
+  {
+    DynamicWorld::Item crateOutlive, fenceOutlive, platOutlive, looseOutlive;
+    {
+      auto w = std::make_unique<DynamicWorld>(nullptr, floorMesh);
+      crateOutlive = w->addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM", makeTransform(0.f, 20.f, 0.f), 0.04f, true, "crate", true, 6400u);
+      fenceOutlive = w->addMovableVob(fenceProto, "NW_NATURE_FENCE_01.MRM",  makeTransform(100.f, 20.f, 0.f), 0.04f, true, "fence", true, 6401u);
+      platOutlive  = w->addMovableObj(platProto.attach.at(0).shape.get(),   makeTransform(500.f, 10.f, 0.f), "outlive_plat");
+      platOutlive.bindPlatform("OUTLIVE/plat", makeTransform(500.f, 10.f, 0.f));
+      looseOutlive = w->addDynamicObj(makeTransform(500.f, 35.f, 0.f), itemBounds, asset::MaterialGroup::WOOD);
+      looseOutlive.bindEntity("OUTLIVE/loose");
+
+      auto* bCrate = C::findByZenId(*w, 6400u);
+      C::track(*w, *bCrate);
+      C::insertRider(*w, *bCrate);
+      ElementalField field;
+      field.addFrost({0.f, 0.f, 0.f}, 180.f, 0.95f);
+      w->tickElemental(field, 0.016f, {0.f, 0.f, 0.f}, true);
+      require(C::inActiveProps(*w, bCrate), "outliving crate active in ElementalState before DynamicWorld dtor");
+      w.reset(); // ~DynamicWorld() runs first!
+    }
+    // ~Item() for all four handles runs here after DynamicWorld is destroyed -> must not UAF/crash.
+    crateOutlive = DynamicWorld::Item{};
+    fenceOutlive = DynamicWorld::Item{};
+    platOutlive  = DynamicWorld::Item{};
+    looseOutlive = DynamicWorld::Item{};
+    require(true, "Items outliving DynamicWorld destroyed cleanly");
+  }
+  }
+
+// ============================================================================
+// 9. Paired Release A/B/B/A Microbenchmarks: tickElemental_4096 & movables_churn
+// ============================================================================
+
+void runDynamicWorldBenchmarks() {
+  using C = DynamicWorldElementalContract;
+  constexpr size_t Rounds = 25;
+
+  auto printBench = [](const char* name,
+                       const std::vector<double>& bUs, const std::vector<double>& aUs,
+                       uint64_t bAllocs, uint64_t bBytes,
+                       uint64_t aAllocs, uint64_t aBytes) {
+    const BenchStats sb = computeBenchStats(bUs);
+    const BenchStats sa = computeBenchStats(aUs);
+    const double speedup = (sa.p50Us > 0.0) ? (sb.p50Us / sa.p50Us) : 0.0;
+    std::printf("  %-26s base p50=%8.2f us (p95=%8.2f us, allocs=%5llu / %7llu B) | "
+                "opt p50=%8.2f us (p95=%8.2f us, allocs=%3llu / %5llu B) | speedup=%.2fx\n",
+                name,
+                sb.p50Us, sb.p95Us,
+                static_cast<unsigned long long>(bAllocs), static_cast<unsigned long long>(bBytes),
+                sa.p50Us, sa.p95Us,
+                static_cast<unsigned long long>(aAllocs), static_cast<unsigned long long>(aBytes),
+                speedup);
+    };
+
+  std::printf("[DynamicWorld paired A/B/B/A microbenchmarks] (rounds=%zu)\n", Rounds);
+
+  Resources resources;
+  FractureEnvGuard fractureEnv({40.f, 40.f, 40.f});
+  ProtoMesh crateProto(PackedMesh(makeBoxStaticMesh({40.f, 40.f, 40.f}, asset::MaterialGroup::WOOD), PackedMesh::PK_Visual), "NW_HARBOUR_CRATE_01.MRM");
+
+  // 1. tickElemental_4096_patch: Stream::cells spatial query vs full bodies scan baseline
+  {
+    TempDirGuard dirOpt("gothic-bench-elem-opt");
+    TempDirGuard dirBase("gothic-bench-elem-base");
+    const auto floorMesh = makeFloorWorldMesh(5000.f, false);
+    auto wOpt  = createStreamedWorld(dirOpt.path, floorMesh);
+    auto wBase = createStreamedWorld(dirBase.path, floorMesh);
+
+    std::vector<DynamicWorld::Item> optItems, baseItems;
+    optItems.reserve(4104u);
+    baseItems.reserve(4104u);
+
+    auto seedWorld = [&](DynamicWorld& w, std::vector<DynamicWorld::Item>& dst) {
+      uint32_t bg = 0u;
+      for(int gx = -35; gx <= 35 && bg < 4096u; ++gx) {
+        for(int gz = -35; gz <= 35 && bg < 4096u; ++gz) {
+          const float x = float(gx) * 105.f;
+          const float z = float(gz) * 105.f;
+          if(std::fabs(x) < 820.f && std::fabs(z) < 820.f)
+            continue;
+          dst.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                        makeTransform(x, 20.f, z), 0.04f, false, "crate", false, uint32_t(-1)));
+          ++bg;
+          }
+        }
+      for(int i = 0; i < 4; ++i)
+        dst.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                      makeTransform(150.f + float(i % 2) * 45.f, 20.f, 150.f + float(i / 2) * 45.f),
+                                      0.04f, true, "crate", true, uint32_t(7000 + i)));
+      for(int i = 0; i < 4; ++i)
+        dst.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                      makeTransform(350.f + float(i % 2) * 45.f, 20.f, 150.f + float(i / 2) * 45.f),
+                                      0.04f, true, "crate", true, uint32_t(7010 + i)));
+      publishWindow(w, ChunkId{-1, -1}, ChunkId{0, 0});
+      C::reserveSlotCapacities(w, 64u);
+      };
+
+    seedWorld(*wOpt, optItems);
+    seedWorld(*wBase, baseItems);
+
+    std::vector<C::Body*> optLocal, baseLocal;
+    for(uint32_t id : {7000u, 7001u, 7002u, 7003u, 7010u, 7011u, 7012u, 7013u}) {
+      optLocal.push_back(C::findByZenId(*wOpt, id));
+      baseLocal.push_back(C::findByZenId(*wBase, id));
+      }
+
+    ElementalField field;
+    field.addFrost({150.f, 0.f, 150.f}, 130.f, 0.95f);
+    field.addFire ({350.f, 0.f, 150.f}, 130.f, 0.95f, 1.0f);
+    const Tempest::Vec3 obs{250.f, 0.f, 150.f};
+
+    // Warmup both worlds so noSlab & activeProps reach steady capacity
+    for(int w = 0; w < 3; ++w) {
+      wOpt->tickElemental(field, 0.016f, obs, true);
+      C::baselineTickElemental(*wBase, field, 0.016f, obs, true);
+      }
+    C::reserveSlotCapacities(*wOpt, 64u);
+    C::reserveSlotCapacities(*wBase, 64u);
+    require(C::lastInspectedProps(*wOpt) <= 16u && C::lastInspectedProps(*wBase) == 4104u,
+            "bench tickElemental_4096 inspected count mismatch");
+
+    uint64_t bAlloc = 0u, bBytes = 0u, oAlloc = 0u, oBytes = 0u;
+    {
+      ScopedAllocCounter c(bAlloc, bBytes);
+      for(int i = 0; i < 8; ++i)
+        C::baselineTickElemental(*wBase, field, 0.016f, obs, true);
+    }
+    {
+      ScopedAllocCounter c(oAlloc, oBytes);
+      for(int i = 0; i < 8; ++i)
+        wOpt->tickElemental(field, 0.016f, obs, true);
+    }
+    if(kCanCountAllocs)
+      require(oAlloc == 0u && oBytes == 0u, "bench tickElemental_4096 opt must perform 0 allocs");
+
+    std::vector<double> bSamples(Rounds), oSamples(Rounds);
+    for(size_t r = 0; r < Rounds; ++r) {
+      for(auto* b : optLocal)
+        C::setHealth(b, 100.f);
+      for(auto* b : baseLocal)
+        C::setHealth(b, 100.f);
+
+      auto runB = [&]() {
+        return measureBatchUs(8u, [&](size_t) {
+          C::baselineTickElemental(*wBase, field, 0.016f, obs, true);
+          });
+        };
+      auto runO = [&]() {
+        return measureBatchUs(8u, [&](size_t) {
+          wOpt->tickElemental(field, 0.016f, obs, true);
+          });
+        };
+      if((r % 2u) == 0u) {
+        bSamples[r] = runB();
+        oSamples[r] = runO();
+        } else {
+        oSamples[r] = runO();
+        bSamples[r] = runB();
+        }
+      }
+    printBench("tickElemental_4096_patch", bSamples, oSamples, bAlloc, bBytes, oAlloc, oBytes);
+  }
+
+  // 2. movables_churn_2048: O(1) swap-tail track/riders/loose vs std::remove + std::set baseline
+  {
+    const auto floorMesh  = makeFloorWorldMesh(4000.f, false);
+    const auto itemBounds = makeBoxBounds({15.f, 15.f, 15.f});
+    DynamicWorld w(nullptr, floorMesh);
+
+    constexpr size_t N = 2048u;
+    constexpr size_t ChurnCount = 256u;
+    std::vector<DynamicWorld::Item> movItems, looseItems;
+    std::vector<C::Body*> movBodies, looseBodies;
+    movItems.reserve(N);
+    looseItems.reserve(N);
+    movBodies.reserve(N);
+    looseBodies.reserve(N);
+
+    for(size_t i = 0; i < N; ++i) {
+      const float x = float(i % 64u) * 50.f - 1600.f;
+      const float z = float(i / 64u) * 50.f - 800.f;
+      movItems.push_back(w.addMovableVob(crateProto, "NW_HARBOUR_CRATE_01.MRM",
+                                         makeTransform(x, 20.f, z), 0.04f, false, "crate", false, uint32_t(8000u + i)));
+      movBodies.push_back(C::findByZenId(w, uint32_t(8000u + i)));
+      const std::string lk = "BENCH/loose/" + std::to_string(i);
+      looseItems.push_back(w.addDynamicObj(makeTransform(x, 20.f, z + 2000.f), itemBounds, asset::MaterialGroup::WOOD));
+      looseItems.back().bindEntity(lk);
+      looseBodies.push_back(C::findEntity(w, lk));
+      }
+    C::reserveSlotCapacities(w, N + 16u);
+    for(size_t i = 0; i < N; ++i) {
+      C::track(w, *movBodies[i]);
+      C::insertRider(w, *movBodies[i]);
+      }
+
+    // Pre-optimization baseline containers: std::vector + std::remove for tracked, std::set for riders/loose
+    struct BaselineMovables final {
+      std::vector<C::Body*> tracked;
+      std::set<C::Body*>    riders;
+      std::set<C::Body*>    loose;
+      };
+    BaselineMovables baseMv;
+    baseMv.tracked.reserve(N);
+    for(size_t i = 0; i < N; ++i) {
+      baseMv.tracked.push_back(movBodies[i]);
+      baseMv.riders.insert(movBodies[i]);
+      baseMv.loose.insert(looseBodies[i]);
+      }
+
+    auto runBaseChurn = [&]() {
+      for(size_t k = 0; k < ChurnCount; ++k) {
+        const size_t idx = (k * 7u) % N;
+        C::Body* mb = movBodies[idx];
+        C::Body* lb = looseBodies[idx];
+        baseMv.tracked.erase(std::remove(baseMv.tracked.begin(), baseMv.tracked.end(), mb), baseMv.tracked.end());
+        baseMv.riders.erase(mb);
+        baseMv.loose.erase(lb);
+        baseMv.tracked.push_back(mb);
+        baseMv.riders.insert(mb);
+        baseMv.loose.insert(lb);
+        }
+      doNotOptimize(baseMv.tracked.size());
+      doNotOptimize(baseMv.riders.size());
+      doNotOptimize(baseMv.loose.size());
+      };
+
+    auto runOptChurn = [&]() {
+      for(size_t k = 0; k < ChurnCount; ++k) {
+        const size_t idx = (k * 7u) % N;
+        C::Body* mb = movBodies[idx];
+        C::Body* lb = looseBodies[idx];
+        C::untrack(w, *mb);
+        C::eraseRider(w, *mb);
+        C::eraseLoose(w, *lb);
+        C::track(w, *mb);
+        C::insertRider(w, *mb);
+        C::insertLoose(w, *lb);
+        }
+      doNotOptimize(C::trackedCount(w));
+      doNotOptimize(C::ridersCount(w));
+      doNotOptimize(C::looseCount(w));
+      };
+
+    uint64_t bAlloc = 0u, bBytes = 0u, oAlloc = 0u, oBytes = 0u;
+    {
+      ScopedAllocCounter c(bAlloc, bBytes);
+      runBaseChurn();
+    }
+    {
+      ScopedAllocCounter c(oAlloc, oBytes);
+      runOptChurn();
+    }
+    if(kCanCountAllocs) {
+      require(oAlloc == 0u && oBytes == 0u, "bench movables_churn_2048 opt must perform 0 allocs");
+      require(bAlloc > 0u, "bench movables_churn_2048 baseline std::set allocates");
+      }
+
+    std::vector<double> bSamples(Rounds), oSamples(Rounds);
+    for(size_t r = 0; r < Rounds; ++r) {
+      auto runB = [&]() {
+        return measureBatchUs(4u, [&](size_t) { runBaseChurn(); });
+        };
+      auto runO = [&]() {
+        return measureBatchUs(4u, [&](size_t) { runOptChurn(); });
+        };
+      if((r % 2u) == 0u) {
+        bSamples[r] = runB();
+        oSamples[r] = runO();
+        } else {
+        oSamples[r] = runO();
+        bSamples[r] = runB();
+        }
+      }
+    printBench("movables_churn_2048", bSamples, oSamples, bAlloc, bBytes, oAlloc, oBytes);
+    require(baseMv.tracked.size() == N && baseMv.riders.size() == N && baseMv.loose.size() == N,
+            "bench movables_churn_2048 baseline sizes preserved");
+    C::verifyInvariants(w, "bench_movables_churn_end");
+  }
+  }
+
 } // namespace
 
 int main() {
@@ -1998,6 +3596,11 @@ int main() {
   testOneToOneParity();
   testConcurrentStress();
   runPairedBenchmarks();
+
+  testDynamicWorldElementalParity();
+  testInspectionCountAndZeroAllocInvariants();
+  testMovableVobsSlotsAndCallbackSafety();
+  runDynamicWorldBenchmarks();
 
   std::printf("gothic-elemental-perf-contract: %d checks passed, %d failed\n",
               g_passed.load(std::memory_order_relaxed),
