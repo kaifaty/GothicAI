@@ -4,6 +4,7 @@
 #include "frameprofile.h"
 #include "contentcensus.h"
 #include "texturelevels.h"
+#include "graphics/grass/grassparams.h"
 #include "graphics/material.h"
 #include "graphics/foliagebush.h"
 #include "graphics/mesh/submesh/packedmesh.h"
