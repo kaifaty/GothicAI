@@ -245,7 +245,7 @@ bool Material::operator ==(const Material& other) const {
          sheen==other.sheen &&
          parallax==other.parallax &&
          displacement==other.displacement &&
-         landscapeMeta==other.landscapeMeta &&
+         reliefKey==other.reliefKey && landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
          aquaticFlora==other.aquaticFlora &&
          foliage==other.foliage &&

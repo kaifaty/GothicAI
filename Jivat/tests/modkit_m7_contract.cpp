@@ -499,7 +499,7 @@ void testSaveLoadRoundTrip() {
   }
 
 void testStoryHooksSwampratFix() {
-  const std::string path = std::string(MODKIT_REPO_ROOT) + "/Jivat/common/import/basegothic_story.cpp";
+  const std::string path = std::string(MODKIT_REPO_ROOT) + "/sdk/content/native/common/import/basegothic_story.cpp";
   std::ifstream in(path);
   check(bool(in), "basegothic_story.cpp should be readable");
   const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

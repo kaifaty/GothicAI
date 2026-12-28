@@ -756,6 +756,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
         cmd.setBinding(9,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
         cmd.setBinding(10, buckets.orm());
         cmd.setBinding(11, Sampler::trillinear());
+        cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
         cmd.setPushData(dispSwPush);
         cmd.setPipeline(shaders.visDispSwRaster);
         cmd.dispatchIndirect(visDispIndirect_, 32u);
@@ -814,6 +815,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(7, visDispPatches_);
       cmd.setBinding(8, buckets.orm());
       cmd.setBinding(9, Sampler::trillinear());
+      cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
       if(useMesh)
         cmd.setBinding(10, visDispIndirect_);
       cmd.setPushData(push);
@@ -883,6 +885,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(7, visDispPatches_);
     cmd.setBinding(8, buckets.orm());
     cmd.setBinding(9, Sampler::trillinear());
+    cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
     if(useMesh)
       cmd.setBinding(10, visDispIndirect_);
     cmd.setPushData(push);
@@ -945,6 +948,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(9,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
       cmd.setBinding(10, buckets.orm());
       cmd.setBinding(11, Sampler::trillinear());
+      cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
       cmd.setPushData(dispSwPush);
       cmd.setPipeline(shaders.visDispSwRaster32Depth);
       cmd.dispatchIndirect(visDispIndirect_, 32u);
@@ -989,6 +993,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(9,  zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
       cmd.setBinding(10, buckets.orm());
       cmd.setBinding(11, Sampler::trillinear());
+      cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
       cmd.setBinding(12, visSwId32_);
       cmd.setPushData(dispSwPush);
       cmd.setPipeline(shaders.visDispSwRaster32Id);
@@ -1377,6 +1382,7 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
       cmd.drawIndirect(tileIndirect_, 64u);
       }
 
+    cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
     // Bin 1: TILE_HEAVY (displacement & rare surface+foliage / fallback tiles).
     if(Shaders::options().doMaterialMaps)
       cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
@@ -1396,7 +1402,6 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
       }
 
     // Bin 2: TILE_LANDSCAPE (natural terrain height-blend & grass/track; zero object/disp/tree/pom/antitile/proj VGPRs).
-    cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
     if(Shaders::options().doMaterialMaps)
       cmd.setBinding(17, scene.grassBorder != nullptr ? *scene.grassBorder : scene.grassBorderNone);
     push.tileOffset = tileMaxCount_ * 2u;

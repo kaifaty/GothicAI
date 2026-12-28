@@ -119,7 +119,8 @@ ctest --test-dir build/offline --output-on-failure
 |---|---|
 | `gothic-content-codecs` | SHA-256, GLB file I/O, meshes, models, world data and chunks. The platform and offline tools use the same implementations. The world reader contract exercises versions 1 and 2. |
 | `gothic-definition-codecs` and `gothic-record-codecs` | The first reads NPC, helper, routine and activity records. The second adds RPG records, effects, dialogue metadata and output units. Only the RPG layer and tools link the second library. |
-| `gothic-program-codec` and `gothic-npc-snapshot` | Read prepared programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
+| `gothic-program-index` | Read `programs.json` metadata. On a combined base, `storygraph-ou` uses this index to match the dialogue language without decoding bytecode. |
+| `gothic-program-codec` and `gothic-npc-snapshot` | Decode complete programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
 | `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
 
 The standalone [binding recipe](../sdk/content/native/cmake/RuntimeBindingRecipe.cmake) scans the SDK sources. The integrated build also passes the client sources through `RUNTIME_CLIENT_ROOT`. To reproduce that client's literal references when building the offline libraries alone, pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from its matching `runtime-bindings-generated` directory. Keep the relative layout of the SDK sources, RapidJSON, cgltf, schema generator and contract.
@@ -170,7 +171,7 @@ The rest of what the plan is based on:
 
 The entire database is one command - `scripts/content/build-base.sh [папка]` (by default `~/.local/share/gothic-ai/base/v1`): collects a converter, runs a self-test, four worlds, `zen/`, textures, mixes and models, each is checked with the source. Freeze to P6on Mac — 9 s 416 MB  104 MB (Khorinis 473 502 triangle, 87 963,  331 888, Dragon Island 93 002),  287 MB textures, mixing 25 MB. New dimensions and time of the data of the world are given in the journal P6below.  Ryzen – with an explicit task folder only.
 
-Collect and check the converter:
+Build and check the standalone converter in a full checkout. For engine-specific preparation commands use the [developer build](development.md#developer-tools).
 
 ```sh
 cmake -S scripts/convert -B ~/.cache/gothic-ai/content-convert-build -G Ninja -DCMAKE_BUILD_TYPE=Release

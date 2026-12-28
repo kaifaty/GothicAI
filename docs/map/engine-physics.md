@@ -77,6 +77,10 @@ Placed `Item`: Census of original shapes after furniture, sleeping bodies next t
 | Society Lab seller prices | [Implementation](../../Jivat/game/societyday.cpp) | [Experiment](../society-sim.md#seller-prices-2961) |
 | Society Lab work selection | [Implementation](../../Jivat/game/societywork.h) | [Experiment](../society-sim.md#work-selection-2962) |
 | Society Lab village stability | [Implementation](../../scripts/society_stability.py) | [Experiment](../society-sim.md#matched-village-stability-2931) |
+| Society Lab buyer access | [Implementation](../../Jivat/game/societybuyer.h) | [Experiment](../society-sim.md#buyer-access-3027) |
+| Society Lab village factors | [Implementation](../../scripts/society_factors.py), [daily report](../../scripts/society_factor_report.py) | [Experiment](../society-sim.md#village-factors-3028) |
+| Society Lab remembered meal trips | [Implementation](../../Jivat/game/societyday.cpp) | [Experiment](../society-sim.md#remembered-meal-trips-3029) |
+| Society Lab weekly cash report | [Implementation](../../scripts/society_weekly_cash.py) | [Experiment](../society-sim.md#weekly-village-cash-3032) |
 | Duty demand, attendance and relief | [Daily samples](../../Jivat/game/societyduration.h), [Khorinis audit](../../scripts/society_khorinis_audit.py) | [Duty trials](../society-sim.md#duty-demand-and-relief-2930) with fixed legacy demand |
 | Resident poverty and trade decisions | [Comparison](../../scripts/society_poverty.py), [CSV export](../../Jivat/game/societyflows.h) | Paired daily ledgers, market observations and [contract events](../society-sim.md#contract-work-2927) | [Access audit](../society-sim.md#resident-access-2926) |
 | Synthetic Society Lab worlds and paired villages | [`scripts/society_worldgen.py`](../../scripts/society_worldgen.py), [`scripts/society_village.py`](../../scripts/society_village.py) | Asset-free v3 graphs, paired annual runs and [viability sweep](../../scripts/society_viability_sweep.py) | [Generation and replay](../society-sim.md#synthetic-worlds) |

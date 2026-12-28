@@ -1370,7 +1370,17 @@ void landscapeBlendMath() {
   segs.push_back({500.f, 0.f, 500.f, 700.f, 0.f, 500.f, 30u, 40u, 3u, 4u, Class::Path, Class::Ground});
   segs.push_back({500.f, 0.f, 500.f, 500.f, 0.f, 700.f, 30u, 20u, 3u, 2u, Class::Path, Class::Rock});
 
-  const auto grid = packSeamGrid(segs);
+  constexpr uint16_t field = MaxMatKey+1u;
+  require(needsSeam(Class::None,field,Class::None,0) && needsSeam(Class::Path,0,Class::Rock,field) &&
+          needsSeam(Class::Rock,field,Class::Rock,field+1) && !needsSeam(Class::Rock,field,Class::Rock,field) &&
+          !needsSeam(Class::Ground,1,Class::Path,0), "flat neighbors constrain relief without opting into color blending");
+  const SeamSeg edge{100,0,100,200,0,100,10,20,field,0,Class::Rock,Class::None};
+  const std::vector<SeamSeg> contacts(MaxBinEntries+1u,edge);
+  const auto grid = packSeamGrid(segs,contacts);
+  const size_t table = grid[3];
+  require(table>0 && table+2<grid.size() && grid[2]==segs.size() &&
+          grid[table+2]-grid[table+1]==7u*contacts.size() && grid.at(grid[table+1])==field,
+          "all geometry contacts must survive a full bin without consuming color seams");
   // Query Ground side 40 cm from Ground<->Rock seam
   const auto hG = nearestSeam(grid, Vec3(0.f, 100.f, 40.f), 1u, Class::Ground);
   require(hG.found && hG.symmetric && hG.otherBucket == 20u && hG.otherCls == Class::Rock &&

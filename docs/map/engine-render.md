@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Incident radiance on screen gather rays](../../reports/render-features/2026-12-28-gather-radiance/README.md)
+
 [Screen hit and replacement audit](../../reports/render-features/2026-12-28-gather-audit/README.md)
 
 [Screen Probe Gather after probe rotation](../../reports/render-features/2026-12-28-gather-rotated/README.md)

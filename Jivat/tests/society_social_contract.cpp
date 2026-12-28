@@ -3108,6 +3108,55 @@ int main() {
         check(useful,"offer the live shortage instead of the withdrawn price");
         }
 
+        // A remembered counter is a destination, not a reservation or a moving target.
+        for(const std::string outcome:{"stock","closed","moved","paid"}) {
+          auto visit = Society::makeSim(wMage,cfg);
+          visit.traceMarket = true;
+          visit.mealTrips.resize(wMage.npcs.size());
+          auto& ledger = visit.s.social;
+          ledger.foodStock[5] = 0;
+          ledger.gold[5] = 30;
+          ledger.merchantFood[0] = 2;
+          visit.s.needLevel[5*wMage.config.needs.size()+wMage.socialIdx.needFood] = 0;
+          Society::detail::socialOnPlaceChange(visit,5,visit.s.place[5],4);
+          visit.s.place[5] = 4;
+          visit.s.place[0] = 1;
+          visit.mealTrips[5] = {0,1,6,visit.s.now-60};
+          auto options = bmb;
+          size_t count = 1;
+          Society::detail::appendSocialOptions(visit,5,options,0,count,4,0,false);
+          const auto& menu = visit.marketObservations.back();
+          check(menu.tripSeller==0 && menu.tripPoint==1 && menu.tripAge==60,
+                "a hungry buyer can visit a personally remembered shop");
+          visit.s.batch = bmb;
+          for(size_t j=1; j<count; ++j)
+            if(options.menu[j].socialAction==Society::SocialAction::TradeBuyMeal)
+              visit.s.batch.menu[0] = options.menu[j];
+          Society::act(visit,{&bmc,1});
+          check((visit.s.flags[5]&Society::Moving) && visit.s.dest[5]==1 && visit.s.arrive[5]>visit.s.now &&
+                ledger.gold[5]==30,"walk to the remembered counter before paying");
+          if(outcome=="stock")
+            ledger.merchantFood[0] = 0;
+          if(outcome=="moved")
+            visit.s.place[0] = 4;
+          if(outcome=="closed")
+            for(uint16_t st=0; st<wMage.stateRow.size(); ++st)
+              if(wMage.stateRow[st]!=Society::NoState && wMage.config.states.asleep[wMage.stateRow[st]]) {
+                visit.s.state[0] = st;
+                break;
+                }
+          // Finish just this walk, keeping the other residents fixed.
+          visit.s.now = visit.s.arrive[5];
+          visit.s.place[5] = visit.s.dest[5];
+          visit.s.flags[5] &= uint8_t(~Society::Moving);
+          check(Society::detail::arrivedSocial(visit,5),"settle the chosen trip at its destination");
+          const auto& result = visit.marketObservations.back();
+          check(result.tripAge==60 && visit.mealTrips[5].seller==Society::NoNpc &&
+                (outcome=="paid" ? std::string(result.kind)=="meal_paid" && ledger.gold[5]==30-result.amount :
+                 std::string(result.kind)=="meal_failed" && result.reason==outcome && ledger.gold[5]==30),
+                "recheck a remembered shop before payment and consume the tip");
+          }
+
         // A distant shortage must not hide a reachable harvest bid.
         {
         auto routes = Society::makeSim(wMage,cfg);

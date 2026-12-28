@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <unordered_map>
 
+#include "graphics/material.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/sceneglobals.h"
 #include "resources.h"
@@ -17,6 +19,7 @@ struct EdgeEntry final {
   uint16_t               matKey = 0u;
   LandscapeBlend::Class  cls    = LandscapeBlend::Class::None;
   bool                   matched = false;
+  bool                   shared  = false;
   };
 
 struct RawEdgeEntry final {
@@ -26,6 +29,7 @@ struct RawEdgeEntry final {
   uint32_t               texId  = 0u;
   LandscapeBlend::Class  cls    = LandscapeBlend::Class::None;
   bool                   matched = false;
+  bool                   shared  = false;
   };
 
 struct LocalQuantPt final {
@@ -111,7 +115,20 @@ uint16_t LandscapeSeamField::internMaterial(const Tempest::Texture2d* tex) {
   return id;
   }
 
-LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& packed) {
+uint16_t LandscapeSeamField::internRelief(const Material& material) {
+  const auto& d = material.displacement;
+  const Relief key{d.params.source==Displacement::Source::HeightMap ? d.height : material.orm,
+                   d.params, material.projectionUvScale()};
+  const auto it = std::find(reliefs.begin(), reliefs.end(), key);
+  const size_t id = LandscapeBlend::MaxMatKey + 1u + size_t(it-reliefs.begin());
+  if(id>UINT16_MAX)
+    throw std::overflow_error("Too many landscape height fields");
+  if(it==reliefs.end())
+    reliefs.push_back(key);
+  return uint16_t(id);
+  }
+
+LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& packed, bool withRelief) {
   RawChunk out;
   if(packed.vertices.empty() || packed.indices.empty() || packed.subMeshes.empty())
     return out;
@@ -124,29 +141,29 @@ LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& pa
   std::vector<uint32_t>              subTexId(subCount, 0u);
   std::unordered_map<std::string_view, uint32_t> texIds;
   uint32_t nextTexId = 1u;
-  bool anyNatural = false;
+  bool anyCandidate = false;
   for(size_t s = 0; s<subCount; ++s) {
     const auto& sub = packed.subMeshes[s];
     if(sub.iboLength==0u)
       continue;
     const auto cls = sub.material.landscapeClass;
-    if(cls==LandscapeBlend::Class::None)
+    if(!withRelief && cls==LandscapeBlend::Class::None)
       continue;
     subCls[s] = cls;
     auto [it, ins] = texIds.emplace(sub.material.texture, nextTexId);
     if(ins)
       ++nextTexId;
     subTexId[s] = it->second;
-    anyNatural = true;
+    anyCandidate = true;
     }
-  if(!anyNatural)
+  if(!anyCandidate)
     return out;
 
   std::unordered_map<LocalEdgeKey, RawEdgeEntry, LocalEdgeKeyHash> edges;
   edges.reserve(packed.indices.size() / 6u + 64u);
 
   for(size_t s = 0; s<subCount; ++s) {
-    if(subCls[s]==LandscapeBlend::Class::None)
+    if(subTexId[s]==0u)
       continue;
     const auto& sub = packed.subMeshes[s];
     const size_t len = hierarchy ? sub.clusterL0Length : sub.iboLength;
@@ -174,11 +191,14 @@ LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& pa
 
         const LocalEdgeKey key = makeLocalEdgeKey(v0.pos, v1.pos);
         auto [it, inserted] = edges.try_emplace(key);
+        it->second.shared = !inserted;
         if(inserted) {
           it->second = {v0.pos[0], v0.pos[1], v0.pos[2], v1.pos[0], v1.pos[1], v1.pos[2],
                         uint32_t(s), subTexId[s], subCls[s], false};
-          } else if(!it->second.matched && it->second.texId!=subTexId[s]) {
-          if(LandscapeBlend::canSeamBlend(it->second.cls, subCls[s])) {
+          } else if(!it->second.matched && it->second.subIdx!=s) {
+          // A package can displace an unclassified material. Decide using the actual
+          // height fields in addPrecomputedChunk once both buckets are available.
+          if(withRelief || (it->second.texId!=subTexId[s] && LandscapeBlend::canSeamBlend(it->second.cls,subCls[s]))) {
             RawSeg seg;
             seg.ax   = it->second.ax;
             seg.ay   = it->second.ay;
@@ -197,7 +217,7 @@ LandscapeSeamField::RawChunk LandscapeSeamField::extractRaw(const PackedMesh& pa
     }
 
   for(const auto& [key, e] : edges) {
-    if(e.matched || !isBorderCoords(e.ax, e.az, e.bx, e.bz))
+    if(e.matched || ((!withRelief || e.shared) && !isBorderCoords(e.ax, e.az, e.bx, e.bz)))
       continue;
     RawSeg seg;
     seg.ax   = e.ax;
@@ -229,7 +249,7 @@ void LandscapeSeamField::extractFromMesh(const PackedMesh& packed, std::span<con
 
   for(size_t s = 0; s<subCount; ++s) {
     const auto& info = subs[s];
-    if(info.cls==LandscapeBlend::Class::None || info.matKey==0u || info.bucketId==UINT32_MAX)
+    if(info.bucketId==UINT32_MAX)
       continue;
     const auto& sub = packed.subMeshes[s];
     const size_t len = hierarchy ? sub.clusterL0Length : sub.iboLength;
@@ -257,11 +277,12 @@ void LandscapeSeamField::extractFromMesh(const PackedMesh& packed, std::span<con
 
         const LocalEdgeKey key = makeLocalEdgeKey(v0.pos, v1.pos);
         auto [it, inserted] = edges.try_emplace(key);
+        it->second.shared = !inserted;
         if(inserted) {
           it->second = {v0.pos[0], v0.pos[1], v0.pos[2], v1.pos[0], v1.pos[1], v1.pos[2],
                         info.bucketId, info.matKey, info.cls, false};
           } else if(!it->second.matched && it->second.matKey!=info.matKey) {
-          if(LandscapeBlend::canSeamBlend(it->second.cls, info.cls)) {
+          if(LandscapeBlend::needsSeam(it->second.cls,it->second.matKey,info.cls,info.matKey)) {
             LandscapeBlend::SeamSeg seg;
             seg.ax      = it->second.ax;
             seg.ay      = it->second.ay;
@@ -285,7 +306,7 @@ void LandscapeSeamField::extractFromMesh(const PackedMesh& packed, std::span<con
 
   if(outBorderEdges!=nullptr) {
     for(const auto& [key, e] : edges) {
-      if(e.matched || !isBorderCoords(e.ax, e.az, e.bx, e.bz))
+      if(e.matched || (e.shared && !isBorderCoords(e.ax, e.az, e.bx, e.bz)))
         continue;
       LandscapeBlend::SeamSeg seg;
       seg.ax      = e.ax;
@@ -309,7 +330,12 @@ void LandscapeSeamField::refreshBorderSlot(BorderSlot& slot) {
     const auto& a = slot.entries[i];
     for(size_t j = i + 1u; j<slot.entries.size(); ++j) {
       const auto& b = slot.entries[j];
-      if(a.matKey!=b.matKey && LandscapeBlend::canSeamBlend(a.cls, b.cls)) {
+      // Chunks own whole triangles by centroid. A shared edge can lie off the grid.
+      // Keep the original grid filter for color blending only.
+      if(a.matKey<=LandscapeBlend::MaxMatKey && b.matKey<=LandscapeBlend::MaxMatKey &&
+         !isBorderCoords(a.ax,a.az,a.bx,a.bz))
+        continue;
+      if(LandscapeBlend::needsSeam(a.cls,a.matKey,b.cls,b.matKey)) {
         seg.ax      = a.ax;
         seg.ay      = a.ay;
         seg.az      = a.az;
@@ -425,10 +451,8 @@ void LandscapeSeamField::addPrecomputedChunk(ChunkId id, const RawChunk& raw, st
       continue;
     const auto& a = subs[r.subA];
     const auto& b = subs[r.subB];
-    if(a.cls==LandscapeBlend::Class::None || b.cls==LandscapeBlend::Class::None ||
-       a.matKey==0u || b.matKey==0u || a.matKey==b.matKey ||
-       a.bucketId==UINT32_MAX || b.bucketId==UINT32_MAX ||
-       !LandscapeBlend::canSeamBlend(a.cls, b.cls))
+    if(a.bucketId==UINT32_MAX || b.bucketId==UINT32_MAX ||
+       !LandscapeBlend::needsSeam(a.cls,a.matKey,b.cls,b.matKey))
       continue;
     LandscapeBlend::SeamSeg seg;
     seg.ax      = r.ax; seg.ay = r.ay; seg.az = r.az;
@@ -448,7 +472,7 @@ void LandscapeSeamField::addPrecomputedChunk(ChunkId id, const RawChunk& raw, st
     if(r.subA>=subs.size())
       continue;
     const auto& a = subs[r.subA];
-    if(a.cls==LandscapeBlend::Class::None || a.matKey==0u || a.bucketId==UINT32_MAX)
+    if(a.bucketId==UINT32_MAX)
       continue;
     LandscapeBlend::SeamSeg seg;
     seg.ax      = r.ax; seg.ay = r.ay; seg.az = r.az;
@@ -487,6 +511,7 @@ void LandscapeSeamField::clear(SceneGlobals* scene) {
   crossSeams.clear();
   crossSeamKeys.clear();
   matKeys.clear();
+  reliefs.clear();
   nextMatKey = 1u;
   dirty = false;
   dirtyImmediate = false;
@@ -532,7 +557,12 @@ void LandscapeSeamField::commit(SceneGlobals& scene, bool forceFlush) {
   if(!seamGpu.isEmpty())
     Resources::recycle(std::move(seamGpu));
 
-  const auto packed = LandscapeBlend::packSeamGrid(allSeams);
+  auto firstContact = allSeams.end();
+  if(!reliefs.empty())
+    firstContact = std::stable_partition(allSeams.begin(),allSeams.end(),[](const auto& s) {
+      return s.matKeyA<=LandscapeBlend::MaxMatKey && s.matKeyB<=LandscapeBlend::MaxMatKey;
+      });
+  const auto packed = LandscapeBlend::packSeamGrid({allSeams.begin(),firstContact},{firstContact,allSeams.end()});
   seamGpu = Resources::ssbo(packed.data(), packed.size() * sizeof(uint32_t));
   hasGpu = true;
   scene.landscapeSeams = &seamGpu;

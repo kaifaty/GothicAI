@@ -56,6 +56,8 @@ shared uint  sGlobalLeafBase;
 shared uint  sInstPages[INST_PAGE_CAP];
 shared uint  sInstPageCount;
 shared uint  sInstPageBase;
+shared uint  sPageMask[VSM_PAGE_MIPS*VSM_PAGE_TBL_SIZE]; // the instance's sun pages, a bit each, a word to a row of a mip
+shared uint  sPageMips;
 #endif
 
 Instance pullInstance(uint i) {
@@ -249,12 +251,36 @@ bool vsmTestEntry(const vec4 sphere, const bool sunOk, const vec4 sunAabb, const
   return vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
   }
 
+// The test of vsmEntryOverlap against all of the instance's sun pages at once.
+bool vsmPageMaskHit(const vec4 sunAabb, const uint lodMask) {
+  uint mips = sPageMips;
+  while(mips != 0u) {
+    const int z = findLSB(mips);
+    mips &= mips-1u;
+    if((lodMask & vsmSunLodBit(z)) == 0u)
+      continue;
+    const vec4 box = vsmPageTableBox(sunAabb, uint(z), scene.vsmPageOrigin);
+    if(box.z < 0.0 || box.w < 0.0 || box.x >= float(VSM_PAGE_TBL_SIZE) || box.y >= float(VSM_PAGE_TBL_SIZE))
+      continue;
+    const ivec2 lo   = ivec2(floor(max(box.xy, vec2(0.0))));
+    const ivec2 hi   = ivec2(floor(min(box.zw, vec2(float(VSM_PAGE_TBL_SIZE-1)))));
+    const uint  bits = (0xFFFFFFFFu >> uint(31-(hi.x-lo.x))) << uint(lo.x);
+    for(int y = lo.y; y <= hi.y; ++y) {
+      if((sPageMask[z*VSM_PAGE_TBL_SIZE + y] & bits) != 0u)
+        return true;
+      }
+    }
+  return false;
+  }
+
 bool vsmAnyOverlapLocal(const vec4 sphere, const uint instPagesCount,
                         const bool skipSun, const bool skipOmni,
                         const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn, const uint lodMask, const uint flags) {
   vec4 sunAabb = vec4(0.0);
   float sunDepthMax = 0.0;
   const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, sphere, sunAabb, sunDepthMax);
+  if(skipOmni && instPagesCount <= INST_PAGE_CAP)
+    return sunOk && vsmPageMaskHit(sunAabb, lodMask);
   if(instPagesCount <= INST_PAGE_CAP) {
     for(uint i = 0u; i < instPagesCount; ++i) {
       if(vsmTestEntry(sphere, sunOk, sunAabb, sInstPages[i], skipSun, skipOmni, casterMask, isAlwaysDyn, isWindDyn, lodMask, flags))
@@ -613,6 +639,24 @@ void main() {
   if(pageBase != INVALID_INDEX) {
     for(uint i = tid; i < instPagesCount; i += 64u)
       vsmInstPages[pageBase + i] = sInstPages[i];
+    }
+
+  if(skipOmni && instPagesCount <= INST_PAGE_CAP) {
+    // A crown tests hundreds of nodes, each against up to INST_PAGE_CAP pages: rows of bits instead of the list.
+    for(uint i = tid; i < uint(sPageMask.length()); i += 64u)
+      sPageMask[i] = 0u;
+    if(tid == 0u)
+      sPageMips = 0u;
+    barrier();
+    for(uint i = tid; i < instPagesCount; i += 64u) {
+      const uint  data = vsm.pageList[sInstPages[i]];
+      const ivec3 page = unpackVsmPageInfo(data);
+      const ivec2 hi   = min(page.xy + unpackVsmPageSize(data), ivec2(VSM_PAGE_TBL_SIZE)) - 1;
+      const uint  bits = (0xFFFFFFFFu >> uint(31-(hi.x-page.x))) << uint(page.x);
+      for(int y = page.y; y <= hi.y; ++y)
+        atomicOr(sPageMask[page.z*VSM_PAGE_TBL_SIZE + y], bits);
+      atomicOr(sPageMips, 1u << uint(page.z));
+      }
     }
 #endif
 

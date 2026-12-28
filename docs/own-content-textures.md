@@ -91,6 +91,70 @@ source without DXT5 disables displacement for that material. Inspect the
 restores mesh UV displacement. Removing `displacement` keeps the existing
 projected surface shading.
 
+#### Contacts between projected terrain and its neighbours
+
+On opaque landscape geometry, the loaded material determines the height
+field. The colour-blend class alone cannot identify displaced cliffs.
+The packing worker records candidate L0 edges when the package contains
+projected relief. At publication, `LandscapeSeamField` compares the actual
+height texture, displacement parameters and world repeat. An identical
+field keeps its relief across UV islands. At a shared edge with a static
+flat neighbour (including POM) or a different projected field, both sides
+must meet at the original mesh. The contact does not opt either surface
+into colour blending.
+
+`vis_displacement.glsl` evaluates distance in 3D from the original sample
+to nearby segments of that field. Offset is zero within 4 cm to cover edge
+quantization and returns smoothly to full strength at 24 cm. Hardware,
+software, visibility resolve and virtual shadow passes share this rule.
+The wrapped 4 m bins keep contact ranges separate from the 63 colour seams
+per bin. An empty table leaves displacement unchanged. No per-site settings
+are required. Remove the material's displacement entry to restore a flat
+surface. Restore the original material table for a complete rollback.
+
+This requires two resident matching edges. It does not repair open meshes,
+T-junctions, sub-4 cm edges, independent object meshes or inconsistent
+displacement normals. At a non-manifold edge the first pair can hide a
+third owner. Inspect these sites before accepting a material assignment.
+The [inventory](../reports/engine/2026-12-28-world-relief/README.md#boundaries-to-protect)
+counts 75 / 55 / 219 such edges across the three regions.
+
+The CPU check in `landscapeBlendMath` covers flat and
+unclassified surfaces, identical and different fields and 64 contacts
+sharing a bin with ordinary colour seams.
+
+The 1440p comparison in the [arch run](../reports/engine/2026-12-28-world-relief/profile.md#in-game-with-height)
+uses the same scan for all three rock keys. To isolate actual gaps,
+unproject every second pixel along both axes from the previous-frame
+depth and VP, then intersect its ray with the original opaque L0.
+Count distances over 1 m behind a first rock hit within 15 m. Compare
+counts per camera because TAA shifts the projection between captures.
+
+| View | Before | With contacts |
+|---|---:|---:|
+| Wall | 1,307 | 5 |
+| Road | 738 | 0 |
+| Ledge | 509 | 10 |
+| End of lateral move | 148 | 11 |
+
+Of the 738 road hits, 590 were within 4 cm of a contact and another
+138 within 4–24 cm. The original black strip samples background depth,
+ruling out dark albedo or an inverted normal as the sole cause.
+The 5th and 95th percentiles of front-facing road rock depth offsets
+are −5.93 / +3.40 cm before and −5.93 / +3.38 after. The lip closes
+without flattening the wall. The low-sun shoulder pan keeps the ruts
+and grass and shows no continuous strip. The interior grass wedge
+persists independently (#2943).
+
+These counts include silhouette changes. On the flat side of the road
+there are still 18 isolated samples over 1 m behind the mesh, down from
+24, mostly on the left at faces 197252 / 228490. Do not infer a watertight
+mesh from the right wall. The different-field case is covered by the
+CPU contract. Check actual multi-scan transitions during regional staging.
+Local evidence under `~/.local/share/gothic-ai/relief2938/2941/` includes
+`shape.bench`, `base.log`, `fixed.log` and `pair0.jpg` through `pair4.jpg`.
+
+
 #### Choosing relief by surface
 
 | Surface | Coordinates and height | What to check |

@@ -219,15 +219,57 @@ vec3 dispPlaneNormal(const int axis, const vec3 n, const vec4 tex) {
   return dot(mapped, mapped) > 1e-12 ? normalize(mapped) : n;
   }
 
+#ifdef DISP_LANDSCAPE_CONTACTS
+layout(binding = 16, std430) readonly buffer LandscapeSeamBuf { uint landscapeSeams[]; };
+
+// The contact table follows the color seams in LandscapeBlend::packSeamGrid.
+// Test the undisplaced position, including snapped edge samples and whole-cluster corners.
+float dispContactWeight(vec3 pos, uint key) {
+  const uint table = landscapeSeams[3];
+  if(table==0u)
+    return 1.0;
+  const uint side = landscapeSeams[0];
+  const uvec2 cell = uvec2(ivec2(floor(pos.xz / float(landscapeSeams[1])))) & (side-1u);
+  const uint bin = table + 1u + cell.y*side + cell.x;
+  const uint end = landscapeSeams[bin+1u];
+  uint at = landscapeSeams[bin];
+  if(at==end)
+    return 1.0;
+  const float width = uintBitsToFloat(landscapeSeams[table]);
+  float nearest2 = width*width;
+  for(;at<end;at+=7u) {
+    const uint keys = landscapeSeams[at];
+    if((keys & 0xFFFFu)!=key && (keys >> 16u)!=key)
+      continue;
+    const vec3 a = uintBitsToFloat(uvec3(landscapeSeams[at+1u],landscapeSeams[at+2u],landscapeSeams[at+3u]));
+    const vec3 b = uintBitsToFloat(uvec3(landscapeSeams[at+4u],landscapeSeams[at+5u],landscapeSeams[at+6u]));
+    const vec3 ab = b-a;
+    const vec3 ap = pos-a;
+    const vec3 delta = ap - ab*clamp(dot(ap,ab)/max(dot(ab,ab),1e-8),0.0,1.0);
+    nearest2 = min(nearest2,dot(delta,delta));
+    }
+  // Seam endpoints match on a 2 cm lattice. Allow for that and the compressed page grid.
+  return smoothstep(4.0,width,sqrt(nearest2));
+  }
+#endif
+
 // Evaluates signed displacement offset in cm at a world vertex using a vertex-only distance LOD
 // so every shared corner/edge across adjacent triangles, clusters, and chunks samples identical height.
 float dispSampleOffsetCm(const vec3 worldPos, const vec3 smoothN, const vec2 rawUv, const vec2 texAnim,
                          const uint bId, const Bucket b, const float screenH) {
   const float distCm = length(worldPos - scene.camPos);
-  const float fadeW  = dispFadeWeight(distCm, b.dispFadePacked);
+  float fadeW = dispFadeWeight(distCm, b.dispFadePacked);
   if(fadeW <= 0.0 || b.dispScaleCm <= 0.0)
     return 0.0;
 
+#ifdef DISP_LANDSCAPE_CONTACTS
+  const uint reliefKey = b.extraFlags >> 16u;
+  if(reliefKey!=0u) {
+    fadeW *= dispContactWeight(worldPos,reliefKey);
+    if(fadeW==0.0)
+      return 0.0;
+    }
+#endif
   const uint hTexIdx = ((b.extraFlags & BK2_DISPLACEMENT_TEX) != 0u) ? b.fringeTex : bId;
   nonuniformEXT uint hTex = hTexIdx;
   const ivec2 hSz = textureSize(textureOrm[hTex], 0);

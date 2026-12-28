@@ -3,8 +3,8 @@
 #include <Tempest/VertexBuffer>
 #include <memory>
 #include <vector>
-#include <random>
 #include <map>
+#include <type_traits>
 #include <unordered_set>
 
 #include "graphics/encodebatch.h"
@@ -46,8 +46,11 @@ class PfxBucket {
       S_Active,
       };
 
+    static constexpr uint32_t kInvalidLivePos = 0xFFFFFFFFu;
+
     struct ImplEmitter final {
       AllocState    st           = S_Free;
+      uint32_t      livePos      = kInvalidLivePos; // intrusive index in PfxBucket::liveEmitters
       size_t        block        = size_t(-1);
       bool          textureDemand = false;
       std::pair<int32_t,int32_t> textureChunk;
@@ -142,6 +145,7 @@ class PfxBucket {
 
     size_t                      allocEmitter();
     void                        freeEmitter(size_t& id);
+    bool                        setEmitterActive(size_t id, bool act);
 
     ImplEmitter&                get(size_t id) { return impl[id]; }
     void                        tick(uint64_t dt, const Tempest::Vec3& viewPos);
@@ -176,11 +180,11 @@ class PfxBucket {
 
     struct Block final {
       bool          allocated = false;
+      uint32_t      activePos = kInvalidLivePos; // intrusive index in PfxBucket::activeBlocks
       uint64_t      timeTotal = 0;
 
       size_t        offset    = 0;
       size_t        count     = 0;
-      PfxSlots::Births births; // where the next particle is born
 
       Tempest::Vec3 pos       = {};
       float         flicker   = 1.f;  // the emitter's brightness this frame (ImplEmitter::flicker)
@@ -193,11 +197,59 @@ class PfxBucket {
     struct ParState final {
       uint16_t      life=0, maxLife=1;
       Tempest::Vec3 pos, dir;
+      uint16_t      seed   = 0;     // stable per-particle flipbook seed (invariant across swap-tail moves)
       bool          landed = false; // met the ground (particles.d "land"): stays, no sprite, its trail draws in
 
       float         lifeTime() const;
       };
     static_assert(sizeof(ParState) <= 32, "PfxBucket::ParState must stay <= 32 bytes");
+    static_assert(std::is_trivially_destructible_v<ParState>, "PfxBucket::ParState must stay trivially destructible");
+
+    // Fast deterministic per-bucket PCG32 PRNG (thread-safe for parallel bucket ticking, no global mt19937).
+    struct PfxRng final {
+      uint64_t state = 0x853c49e6748fea9bULL;
+      uint64_t inc   = 0xda3e39cb94b95bdbULL;
+
+      void seed(uint64_t s, uint64_t seq = 1u) noexcept {
+        state = 0u;
+        inc   = (seq << 1u) | 1u;
+        (void)nextU32();
+        state += s;
+        (void)nextU32();
+        }
+
+      uint32_t nextU32() noexcept {
+        const uint64_t old = state;
+        state = old * 6364136223846793005ULL + inc;
+        const uint32_t xorshifted = uint32_t(((old >> 18u) ^ old) >> 27u);
+        const uint32_t rot        = uint32_t(old >> 59u);
+        return (xorshifted >> rot) | (xorshifted << ((0u - rot) & 31u));
+        }
+
+      // Strict [0.f, 1.f) matching randf() contract (never returns 1.f).
+      float nextFloat() noexcept {
+        return float(nextU32() >> 8u) * (1.f / 16777216.f);
+        }
+      };
+
+    // Persistent per-bucket SoA light scratch padded to 4-wide lanes for SIMD pointLightAt in buildSsbo().
+    struct PfxPointLightsSoA final {
+      std::vector<float> px, py, pz;
+      std::vector<float> invRangeSq;
+      std::vector<float> cr, cg, cb;
+      size_t             count = 0;
+
+      void          pack(const std::vector<LightGroup::Near>& lights);
+      Tempest::Vec3 evalScalar(const Tempest::Vec3& at) const noexcept;
+      Tempest::Vec3 evalSimd(const Tempest::Vec3& at) const noexcept;
+      };
+
+    // Pure CPU helpers shared directly between PfxBucket production paths and gothic-pfx-perf-contract.
+    static bool   emitterNeedsTick(const ImplEmitter& e, bool isDecal, size_t blockCount) noexcept;
+    static void   syncLiveList(std::vector<uint32_t>& liveList, uint32_t id, uint32_t& posSlot, bool needLive,
+                               std::vector<ImplEmitter>& allEmitters);
+    static void   swapTailKillParticle(std::vector<ParState>& particles, PfxTrailPool* trails,
+                                       size_t offset, size_t& count, size_t& liveTotal, size_t localIdx) noexcept;
 
     struct Draw {
       const Tempest::RenderPipeline* pMain    = nullptr;
@@ -223,20 +275,23 @@ class PfxBucket {
     bool                        shrink();
     void                        updateTextureDemand(size_t id);
     void                        setTextureDemand(ImplEmitter& emitter, bool active);
+    void                        syncEmitterLive(size_t id);
+    void                        syncBlockActive(Block& b);
+    void                        killParticle(Block& p, size_t localIdx) noexcept;
+    void                        clearBlockParticles(Block& p) noexcept;
 
     size_t                      allocBlock();
     void                        releaseEmitter(ImplEmitter& e);
     void                        freeBlock(size_t& s);
 
-    static float                randf();
-    static float                randf(float base, float var);
+    float                       randf() noexcept;
+    float                       randf(float base, float var) noexcept;
 
     Block&                      getBlock(ImplEmitter& emitter);
     Block&                      getBlock(PfxSlot&     emitter);
 
     void                        init     (Block& block, ImplEmitter& emitter, size_t particle);
-    void                        finalize (Block& block, size_t particle);
-    void                        tick     (Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt);
+    bool                        tick     (Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt);
     void                        tickTrail(size_t particleIdx, const ParState& ps, ImplEmitter& emitter, uint64_t dt);
 
     void                        implTickCommon(uint64_t dt, const Tempest::Vec3& viewPos);
@@ -266,9 +321,14 @@ class PfxBucket {
     std::unique_ptr<PfxTrailPool> trails;
     std::vector<ImplEmitter>    impl;
     std::vector<Block>          block;
+    std::vector<uint32_t>       liveEmitters;
+    std::vector<uint32_t>       activeBlocks;
+    size_t                      liveParticlesCount  = 0;
     PfxSlots::Lowest            freeEmitters;
     PfxSlots::Lowest            freeBlocks;
     std::vector<LightGroup::Near> scratchNearLights;
+    PfxPointLightsSoA           scratchLightsSoA;
+    PfxRng                      rng;
     bool                        forceUpdate[ResourceTypes::MaxFramesInFlight] = {};
     uint32_t                    dirtyGpuMask        = (1u << ResourceTypes::MaxFramesInFlight) - 1u;
     bool                        decalSsboDirty      = true;
@@ -280,8 +340,6 @@ class PfxBucket {
     float                       fireRateScale       = 0.5f;
     FireHaze::Scale             fireHazeScale       = FireHaze::Scale::None;
     uint32_t                    bits0Base           = 0;
-
-    static std::mt19937         rndEngine;
 
     friend class PfxSlot;
     friend class PfxObjects;
