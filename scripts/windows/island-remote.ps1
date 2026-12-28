@@ -636,7 +636,9 @@ try {
 
     # Microsoft-Windows-Kernel-File: 0x1C90 = FILENAME(0x10)|CREATE(0x80)|DELETE_PATH(0x400)|RENAME(0x800)|CREATE_NEW(0x1000)
     # Excludes FILEIO(0x20)/READ(0x100)/WRITE(0x200)/OP_END(0x40) so only path operations (including failed opens) are logged.
-    $lm1Code = Invoke-Console 'logman.exe' @('start', $sessName, '-p', 'Microsoft-Windows-Kernel-File', '0x1C90', '4', '-bs', '128', '-nb', '64', '256', '-o', $etlPath, '-ets')
+    # The session records the whole machine and drops events once every buffer waits for the drive.
+    # A copy or a build can hold one write for seconds, so allow 512 MiB in large buffers.
+    $lm1Code = Invoke-Console 'logman.exe' @('start', $sessName, '-p', 'Microsoft-Windows-Kernel-File', '0x1C90', '4', '-bs', '1024', '-nb', '64', '512', '-o', $etlPath, '-ets')
     if ($lm1Code -ne 0) { Write-Error "island: logman start failed with exit $lm1Code"; exit 76 }
     $etwStarted = $true
     $lm2Code = Invoke-Console 'logman.exe' @('update', $sessName, '-p', 'Microsoft-Windows-Kernel-Process', '0x10', '4', '-ets')
