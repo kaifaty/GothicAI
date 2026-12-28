@@ -869,21 +869,21 @@ void compareVobTree(const std::vector<std::shared_ptr<VirtualObject>>& a,
     }
   }
 std::string compareVobs(const std::vector<std::shared_ptr<VirtualObject>>& a,
-                        const std::vector<std::shared_ptr<VirtualObject>>& b) {
+                        const std::vector<std::shared_ptr<VirtualObject>>& b, GameVersion version) {
   compareVobTree(a,b,"vobs");
-  const auto serialize=[](const auto& vobs) {
+  const auto serialize=[version](const auto& vobs) {
     return ascii([&](WriteArchive& w) {
       require(vobs.size()<=INT32_MAX,"too many root vobs");
       w.write_int("roots",int32_t(vobs.size()));
       for(const auto& v:vobs) {
         require(v!=nullptr,"null root vob");
-        save_vob_tree(w,GameVersion::GOTHIC_2,v);
+        save_vob_tree(w,version,v);
         }
       });
     };
   return textDifference(serialize(a),serialize(b),"vobs");
   }
-std::string compareWaynet(const std::shared_ptr<WayNet>& a, const std::shared_ptr<WayNet>& b) {
+std::string compareWaynet(const std::shared_ptr<WayNet>& a, const std::shared_ptr<WayNet>& b, GameVersion version) {
   equalInt(bool(a),bool(b),"waynet present");
   if(a) {
     equalInt(a->points.size(),b->points.size(),"waynet points count");
@@ -910,7 +910,7 @@ std::string compareWaynet(const std::shared_ptr<WayNet>& a, const std::shared_pt
       equalInt(aIndices.at(x.second.get()),bIndices.at(y.second.get()),where+"[1]");
       }
     }
-  auto serialize=[](const auto& p) { return ascii([&](WriteArchive& w){ w.write_object(p,GameVersion::GOTHIC_2); }); };
+  auto serialize=[version](const auto& p) { return ascii([&](WriteArchive& w){ w.write_object(p,version); }); };
   return textDifference(serialize(a),serialize(b),"waynet");
   }
 void appendAttachment(AttachmentGroup& group, const asset::VirtualObject& v, uint32_t parent,
@@ -973,22 +973,22 @@ void appendAttachment(AttachmentGroup& group, const asset::VirtualObject& v, uin
     appendAttachment(group,*v.children[i],index,path+"/"+std::to_string(i));
   }
 
-template<class A, class Z, class Compare> void importChecked(A& a, Z& z, Compare compare) {
+template<class A, class Z, class Compare> void importChecked(A& a, Z& z, GameVersion version, Compare compare) {
   WorldCopy<> copy; copy.field(a,z);
   Z restored;
   WorldCopy<true> reverse; reverse.field(a,restored);
-  const auto difference=compare(z,restored);
+  const auto difference=compare(z,restored,version);
   require(difference.empty(),"own type conversion: "+difference);
   }
 } // namespace
 
-Source fromWorld(const zenkit::World& world, const WorldChunkSource& source) {
+Source fromWorld(const zenkit::World& world, const WorldChunkSource& source, GameVersion version) {
   Source d;
   d.source=source; d.name=world.world_mesh.name; d.bbox=asset::fromZenKit(world.world_mesh.bbox);
   // The copier reads the source only; the direction is fixed at compile time.
   auto& w=const_cast<zenkit::World&>(world);
-  importChecked(d.vobs,w.world_vobs,compareVobs);
-  importChecked(d.waynet,w.way_net,compareWaynet);
+  importChecked(d.vobs,w.world_vobs,version,compareVobs);
+  importChecked(d.waynet,w.way_net,version,compareWaynet);
   d.bsp.mode=static_cast<asset::BspTreeType>(world.world_bsp_tree.mode);
   d.bsp.leaf_node_indices=world.world_bsp_tree.leaf_node_indices;
   for(const auto& n:world.world_bsp_tree.nodes)
@@ -1000,7 +1000,7 @@ Source fromWorld(const zenkit::World& world, const WorldChunkSource& source) {
   return d;
   }
 
-bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out) {
+bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out, GameVersion version) {
   out=ZenFile{};
   out.source=source;
   auto stream=Read::from(&bytes);
@@ -1022,11 +1022,11 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
     for(int i=0;i<count;++i) {
       ArchiveObject obj;
       require(archive->read_object_begin(obj),"missing light preset object");
-      LightPreset preset; preset.load(*archive,GameVersion::GOTHIC_2);
+      LightPreset preset; preset.load(*archive,version);
       auto& converted=out.light_presets.emplace_back();
-      importChecked(converted,preset,[](const auto& a,const auto& b) {
+      importChecked(converted,preset,version,[](const auto& a,const auto& b,GameVersion profile) {
         compareLight(a,b,"light preset ");
-        const auto dump=[](const auto& p) { return ascii([&](WriteArchive& w) { p.save(w,GameVersion::GOTHIC_2); }); };
+        const auto dump=[profile](const auto& p) { return ascii([&](WriteArchive& w) { p.save(w,profile); }); };
         return textDifference(dump(a),dump(b),"light preset");
         });
       require(archive->read_object_end(),"unread light preset fields");
@@ -1046,7 +1046,7 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
       require(obj.class_name=="zCCSCamera:zCVob","unknown camera class "+obj.class_name);
       auto camera=std::make_shared<VCutsceneCamera>();
       camera->type=VirtualObjectType::zCCSCamera; camera->id=obj.index;
-      camera->load(*archive,GameVersion::GOTHIC_2);
+      camera->load(*archive,version);
       require(archive->read_object_end(),"unread camera fields");
       require(stream->tell()<=objectsEnd,"camera overlaps BIN_SAFE key table");
       cameras.push_back(camera);
@@ -1054,7 +1054,7 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
     // Check the source graph while still in the importer. Only camera values
     // and local indices survive, including keys shared by different presets.
     std::vector<std::shared_ptr<asset::VirtualObject>> roots;
-    importChecked(roots,cameras,compareVobs);
+    importChecked(roots,cameras,version,compareVobs);
     std::unordered_map<const asset::VCameraTrajectoryFrame*,uint32_t> indices;
     auto track=[&](const auto& frames, int32_t count, std::vector<uint32_t>& dst) {
       require(count>=0 && size_t(count)==frames.size(),"dialog camera key count mismatch");
@@ -1080,28 +1080,28 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
     }
   World world;
   stream=Read::from(&bytes);
-  world.load(stream.get(),GameVersion::GOTHIC_2);
+  world.load(stream.get(),version);
   if(!world.world_mesh.vertices.empty()) return false;
   out.kind="attachments";
   require(!world.way_net || (world.way_net->points.empty() && world.way_net->edges.empty()),
           source.world+": navigation in an attachment group");
   std::vector<std::shared_ptr<asset::VirtualObject>> roots;
-  importChecked(roots,world.world_vobs,compareVobs);
+  importChecked(roots,world.world_vobs,version,compareVobs);
   for(size_t i=0;i<roots.size();++i)
     appendAttachment(out.group,*roots[i],UINT32_MAX,source.world+"/"+std::to_string(i));
   return true;
   }
 
 void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out,
-                         GothicText::Codepage page) {
+                         GothicText::Codepage page, GameVersion version) {
   out=ZenFile{};
   out.source=source;
   out.kind="cutscene_library";
   // The roots as written to a library, as one ZenKit ASCII archive (graph references included).
-  const auto libraryText=[](const std::vector<std::shared_ptr<CutsceneBlock>>& blocks) {
+  const auto libraryText=[](const std::vector<std::shared_ptr<CutsceneBlock>>& blocks, GameVersion profile) {
     auto library=std::make_shared<CutsceneLibrary>();
     library->blocks=blocks;
-    return ascii([&](WriteArchive& w) { w.write_object(library,GameVersion::GOTHIC_2); });
+    return ascii([&](WriteArchive& w) { w.write_object(library,profile); });
     };
   // CutsceneLibrary::load inside ReadArchive::read_object, without the sort.
   std::vector<std::shared_ptr<CutsceneBlock>> roots;
@@ -1114,31 +1114,31 @@ void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSo
   require(obj.class_name=="zCCSLib",source.world+": root is "+obj.class_name+", not zCCSLib");
   const auto count=archive->read_int(); // NumOfItems
   for(int32_t i=0;i<count;++i) {
-    auto block=archive->read_object<CutsceneBlock>(GameVersion::GOTHIC_2);
+    auto block=archive->read_object<CutsceneBlock>(version);
     require(block!=nullptr,source.world+": null library root "+std::to_string(i));
     roots.push_back(std::move(block));
     }
   if(!archive->read_object_end())
     archive->skip_object(true);
   }
-  importChecked(out.blocks,roots,[&](const auto& a,const auto& b) {
-    return textDifference(libraryText(a),libraryText(b),source.world+" library");
+  importChecked(out.blocks,roots,version,[&](const auto& a,const auto& b,GameVersion profile) {
+    return textDifference(libraryText(a,profile),libraryText(b,profile),source.world+" library");
     });
   // ZenKit's own reader: its sorted blocks must be the same std::sort of these roots.
   auto stream=Read::from(&bytes);
   auto archive=ReadArchive::from(stream.get());
   require(archive!=nullptr,source.world+": not a ZenGin archive");
-  const auto library=archive->read_object<CutsceneLibrary>(GameVersion::GOTHIC_2);
+  const auto library=archive->read_object<CutsceneLibrary>(version);
   require(library!=nullptr,source.world+": ZenKit reads no cutscene library");
   auto sorted=roots;
   std::sort(sorted.begin(),sorted.end(),[](auto const& a, auto const& b) { return a->name < b->name; });
-  const auto difference=textDifference(libraryText(library->blocks),libraryText(sorted),source.world+" sorted library");
+  const auto difference=textDifference(libraryText(library->blocks,version),libraryText(sorted,version),source.world+" sorted library");
   require(difference.empty(),difference);
   for(const auto& message:OutputUnits::messagesInArchiveOrder(out))
     message->text = GothicText::fromLegacy(page,message->text,true);
   }
 
-void selfTest(const fs::path& dir) {
+void selfTest(const fs::path& dir, GameVersion version) {
   World world;
   auto& mesh=world.world_mesh;
   mesh.name="ROOM_\xE4";
@@ -1211,7 +1211,7 @@ void selfTest(const fs::path& dir) {
     }
   world.way_net->edges={{world.way_net->points[2],world.way_net->points[0]},
                        {world.way_net->points[1],world.way_net->points[2]}};
-  const auto original=fromWorld(world,{"TEST.ZEN",1234,0xDEADBEEFu});
+  const auto original=fromWorld(world,{"TEST.ZEN",1234,0xDEADBEEFu},version);
   require(original.rooms[0].triangles.size()==12 && original.rooms[1].triangles.empty(),"room polygon fan or portal cap");
   require(isIndoor(static_cast<asset::BspTreeType>(bsp.mode),original.rooms,{0,0,0}) && !isIndoor(static_cast<asset::BspTreeType>(bsp.mode),original.rooms,{200,0,0}),"closed room containment");
   write(original,dir);
@@ -1261,23 +1261,31 @@ void selfTest(const fs::path& dir) {
     auto stream=Write::to(&bytes);
     auto archive=WriteArchive::to(stream.get(),format);
     if(lights) {
-      archive->write_int("count",1);
-      archive->write_object_begin("preset","zCLightPreset",0);
-      LightPreset preset; preset.preset="TEST_LIGHT"; preset.is_static=true; preset.range=12.5f;
-      preset.save(*archive,GameVersion::GOTHIC_2);
-      archive->write_object_end();
+      archive->write_int("count",2);
+      for(bool fixed:{true,false}) {
+        archive->write_object_begin("preset","zCLightPreset",0);
+        LightPreset preset; preset.preset=fixed ? "TEST_LIGHT" : "DYNAMIC_LIGHT";
+        preset.is_static=fixed; preset.can_move=false; preset.range=12.5f;
+        preset.save(*archive,version);
+        archive->write_object_end();
+        }
       } else {
       camera->visual=decal;
-      archive->write_object(camera,GameVersion::GOTHIC_2);
+      archive->write_object(camera,version);
       auto second=std::make_shared<VCutsceneCamera>(*camera);
-      archive->write_object(second,GameVersion::GOTHIC_2);
+      archive->write_object(second,version);
       }
     archive->write_header();
     ZenFile zen;
     const WorldChunkSource source{lights ? "LIGHTPRESETS.ZEN" : "DIALOGCAMS.ZEN",bytes.size(),
                                   worldChunkCrc32(bytes.data(),bytes.size())};
-    require(loadZen(bytes,source,zen),"synthetic presets must be meshless");
-    if(!lights) {
+    require(loadZen(bytes,source,zen,version),"synthetic presets must be meshless");
+    if(lights) {
+      // Gothic I omits canMove. Gothic II stores the explicit false value.
+      require(zen.light_presets.size()==2 && zen.light_presets[0].is_static && !zen.light_presets[1].is_static &&
+              zen.light_presets[1].can_move==(version==GameVersion::GOTHIC_1),
+              "dynamic light profile mismatch");
+      } else {
       require(zen.cameras.size()==2 && zen.cameraKeys.size()==1,"flat dialog camera tracks");
       for(const auto& preset:zen.cameras)
         require(preset.positions==std::vector<uint32_t>{0} && preset.targets==preset.positions,

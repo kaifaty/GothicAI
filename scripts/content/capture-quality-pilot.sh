@@ -183,7 +183,7 @@ fi
 if [[ "${1:-}" == --prepare ]]; then
   ssh -T "$HOST" "mkdir -p ~/$BUILD_TASK/source/Jivat ~/$BUILD_TASK/source/scripts ~/$TASK/scripts ~/$TASK/content/original/materials ~/$TASK/runs; df -h ~"
   rsync -a --delete --exclude=.git --exclude=build --exclude=__pycache__ \
-    "$ROOT/Jivat/" "$HOST:$BUILD_TASK/source/Jivat/"
+    "$ROOT/Jivat" "$ROOT/converters" "$HOST:$BUILD_TASK/source/"
   rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$HOST:$BUILD_TASK/source/scripts/convert/"
   rsync -a "$ROOT/scripts/ryzen-build.sh" "$ROOT/scripts/content/capture-quality-pilot.sh" "$ROOT/scripts/content/capture-quality-pilot.py" \
     "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen_game.py" "$ROOT/scripts/content/$SCENARIO" "$HOST:$TASK/scripts/"

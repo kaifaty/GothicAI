@@ -48,7 +48,7 @@ $B -b --factory-startup -P scripts/content/mesh3d/blender/crate.py -- \
 $B -b --factory-startup -P scripts/content/mesh3d/blender/bake_atlas.py -- \
   scripts/content/mesh3d/blender/crate-atlas.json $ST/build/crate/atlas
 # C++20  ZenKit as target-measures.cpp: position in NEWWORLD.ZEN and the average color of the texels of the mesh
-c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 -IJivat/lib/ZenKit/include -I<zenkit build>/include \
+c++ -std=c++20 -O2 -DZKNO_REM=1 -D_ZK_WITH_MMAP=1 -Iconverters/zengin/vendor/ZenKit/include -I<zenkit build>/include \
   scripts/content/mesh3d/prop-survey.cpp <zenkit build>/libzenkit.a <zenkit build>/vendor/libsquish/libsquish.a -o prop-survey
 ./prop-survey "<Gothic II>" NW_HARBOUR_CRATE_01.MRM
 ```

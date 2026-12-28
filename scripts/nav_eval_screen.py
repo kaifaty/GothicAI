@@ -36,7 +36,8 @@ def identity(value):
 def reuse_runner(source, runs, output):
     """Copy a matching finished runner from this screen's own NAS results."""
     digest = hashlib.sha256()
-    paths = sorted(path for path in (source / "Jivat").rglob("*") if path.is_file())
+    paths = sorted(path for tree in ("Jivat", "converters/zengin")
+                   for path in (source / tree).rglob("*") if path.is_file())
     # Include the launcher and shared flags so any compiler/configuration change invalidates reuse.
     paths += [source / "scripts/nav-eval-screen-remote.sh", source / "scripts/ryzen-build.sh"]
     for path in paths:

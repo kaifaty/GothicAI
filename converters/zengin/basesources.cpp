@@ -2,6 +2,7 @@
 // engine and the production tools select, from where, and their content identity.
 // Import evidence only: nothing here converts a payload or changes a loader.
 #include "baseimport.h"
+#include "profile.h"
 #include "basemusic.h"
 #include "gothicglb.h"
 #include "audiodata.h"
@@ -748,6 +749,7 @@ std::string Manifest::scriptsJson() {
 // language setting. Candidates are looked at only when the game reaches them: it returns
 // after the first CutsceneLibrary that parses completely.
 std::string Manifest::outputUnitsJson() {
+  const auto version = ZenGin::detect(gothic);
   // CommandLine::cutscenePath() and cutscenePath(lang).
   const auto cutscene = nested({u"_work",u"Data",u"Scripts",u"content",u"CUTSCENE"},Dir::FT_Dir);
   // Host branch: any failure lets the game try the next candidate. A null object is
@@ -763,7 +765,7 @@ std::string Manifest::outputUnitsJson() {
       auto zen = in==nullptr ? nullptr : zenkit::ReadArchive::from(in.get());
       if(zen==nullptr)
         reason = "not a ZenGin archive";
-      else if(zen->read_object<zenkit::CutsceneLibrary>(zenkit::GameVersion::GOTHIC_2)==nullptr)
+      else if(zen->read_object<zenkit::CutsceneLibrary>(version)==nullptr)
         reason = "no object";
       }
     catch(const std::exception& e) { reason = e.what(); }
@@ -780,7 +782,7 @@ std::string Manifest::outputUnitsJson() {
       auto in = node->open_read();
       auto zen = zenkit::ReadArchive::from(in.get());
       require(zen!=nullptr,"not a ZenGin archive");
-      require(zen->read_object<zenkit::CutsceneLibrary>(zenkit::GameVersion::GOTHIC_2)!=nullptr,"no object");
+      require(zen->read_object<zenkit::CutsceneLibrary>(version)!=nullptr,"no object");
       }
     catch(const std::exception& e) { throw std::runtime_error(name+" in the VFS does not load: "+e.what()); }
     return vfsParsed[name] = choice;
@@ -1331,7 +1333,7 @@ GothicText::Codepage outputUnitEncoding(std::string_view sha256) {
 class OutputUnitsImport {
   public:
     explicit OutputUnitsImport(const fs::path& root)
-      : root16(installation(fs::absolute(root))), gothic(fs::path(root16).parent_path()) {
+      : root16(installation(fs::absolute(root))), gothic(fs::path(root16).parent_path()), version(ZenGin::detect(gothic)) {
       vfs.set_open_observer([this](std::string_view, std::string_view source) { opened = source; });
       archives = mountRuntime(vfs,gothic,work);
       collectPaths(vfs.root(),"",paths);
@@ -1372,6 +1374,7 @@ class OutputUnitsImport {
 
     std::u16string                               root16;
     fs::path                                     gothic, work, out;
+    const zenkit::GameVersion                    version;
     bool                                         verifyOnly = false;
     zenkit::Vfs                                  vfs;
     std::string                                  opened;
@@ -1439,7 +1442,7 @@ void OutputUnitsImport::add(const Key& key, const std::string& archive, std::vec
     const auto name = upper(fs::path(key.second).filename().string());
     const WorldChunkSource source{name,bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())};
     WorldData::ZenFile library;
-    WorldData::loadCutsceneLibrary(raw,source,library,outputUnitEncoding(d.sha256));
+    WorldData::loadCutsceneLibrary(raw,source,library,outputUnitEncoding(d.sha256),version);
     e.library = std::move(library);
     e.bytes = std::move(bytes);
     }
@@ -2141,7 +2144,8 @@ int convertOutputUnits(const fs::path& gothic, const fs::path& out, bool verifyO
   return 0;
   }
 
-int convertOutputUnitsFile(const fs::path& source, const fs::path& record, std::optional<GothicText::Codepage> encoding) {
+int convertOutputUnitsFile(const fs::path& source, const fs::path& record,
+                           std::optional<GothicText::Codepage> encoding, zenkit::GameVersion version) {
   auto in = zenkit::Read::from(source);
   require(in!=nullptr,"cannot open "+source.string());
   std::vector<uint8_t> bytes;
@@ -2150,7 +2154,7 @@ int convertOutputUnitsFile(const fs::path& source, const fs::path& record, std::
                                    reinterpret_cast<const std::byte*>(bytes.data())+bytes.size());
   const WorldChunkSource origin{upper(source.filename().string()),bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())};
   WorldData::ZenFile library;
-  WorldData::loadCutsceneLibrary(raw,origin,library,encoding.value_or(outputUnitEncoding(d.sha256)));
+  WorldData::loadCutsceneLibrary(raw,origin,library,encoding.value_or(outputUnitEncoding(d.sha256)),version);
   const auto identity = OutputUnits::writeLibrary(library,record);
   std::string actual;
   const auto back = OutputUnits::readLibrary(record,&actual);

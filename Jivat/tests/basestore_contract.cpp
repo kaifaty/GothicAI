@@ -879,7 +879,7 @@ void syntheticSources(const fs::path& game) {
   const auto rawLibraryBytes=std::vector<std::byte>(reinterpret_cast<const std::byte*>(archiveOu.data()),
                                                    reinterpret_cast<const std::byte*>(archiveOu.data())+archiveOu.size());
   WorldData::ZenFile polish;
-  WorldData::loadCutsceneLibrary(rawLibraryBytes,library.source,polish,GothicText::Codepage::Windows1250);
+  WorldData::loadCutsceneLibrary(rawLibraryBytes,library.source,polish,GothicText::Codepage::Windows1250,zenkit::GameVersion::GOTHIC_2);
   const auto polishMessage=OutputUnits::message(*polish.blocks[0]);
   require(polishMessage && polishMessage->text==std::string(" �ąraw\0tail ",15) &&
           polishMessage->name==rawMessage->name && std::get<1>(polish.blocks[0]->block)->name==nested->name,

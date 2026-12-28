@@ -9,8 +9,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/NpcSnapshot.cmake")
 npc_snapshot_fields("${BASE_ROOT}" BASE_NPC_FIELDS BASE_ITEM_FIELDS)
 set(BASE_SOURCES
   common/worldentities.cpp common/import/worldentities.cpp
-  common/baseidentity.cpp common/sha256.cpp common/baseimport.cpp common/basesources.cpp common/basemusic.c common/worldchunks.cpp common/worlddata.cpp common/modeldata.cpp common/fontdata.cpp
-  common/programdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp common/gothicglb.cpp common/gltfmesh.cpp common/asset/fromzenkit.cpp common/asset/worldfromzenkit.cpp common/asset/modelfromzenkit.cpp common/asset/programfromzenkit.cpp
+  common/baseidentity.cpp common/sha256.cpp ../converters/zengin/baseimport.cpp ../converters/zengin/basesources.cpp ../converters/zengin/profile.cpp common/basemusic.c common/worldchunks.cpp common/worlddata.cpp common/modeldata.cpp common/fontdata.cpp
+  common/programdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp common/gothicglb.cpp common/gltfmesh.cpp ../converters/zengin/asset/fromzenkit.cpp ../converters/zengin/asset/worldfromzenkit.cpp ../converters/zengin/asset/modelfromzenkit.cpp ../converters/zengin/asset/programfromzenkit.cpp
   # The game's own path helpers, Dx8 file search and Dx8 parsers, owned here once.
   common/utils/fileutil.cpp common/dmusic/sourcefile.cpp common/dmusic/riff.cpp common/dmusic/segment.cpp common/dmusic/track.cpp
   common/dmusic/style.cpp common/dmusic/band.cpp common/dmusic/reference.cpp common/dmusic/info.cpp common/dmusic/pattern.cpp
@@ -39,18 +39,22 @@ set(BASE_NATIVE_IO
   lib/Tempest/Engine/utility/textcodec.cpp lib/Tempest/Engine/exceptions/exception.cpp
   lib/Tempest/Engine/io/memreader.cpp lib/Tempest/Engine/io/memwriter.cpp lib/Tempest/Engine/io/odevice.cpp
   lib/Tempest/Engine/io/wfile.cpp lib/Tempest/Engine/utility/log.cpp)
+if(BASE_READER_ONLY)
+  set(BASE_IMPORT_SHA256 "")
+  return()
+endif()
 if(CMAKE_SCRIPT_MODE_FILE)
   set(BASE_FORMAT_CONFIGURE_DEPENDS)
 else()
   set(BASE_FORMAT_CONFIGURE_DEPENDS CONFIGURE_DEPENDS)
 endif()
 file(GLOB_RECURSE BASE_FORMAT_INPUTS ${BASE_FORMAT_CONFIGURE_DEPENDS} RELATIVE "${BASE_ROOT}"
-  "${BASE_ROOT}/common/asset/*.h" "${BASE_ROOT}/common/asset/fromzenkit.cpp"
+  "${BASE_ROOT}/common/asset/*.h" "${BASE_ROOT}/../converters/zengin/asset/fromzenkit.h"
   "${BASE_ROOT}/common/import/npcsnapshot.*" "${BASE_ROOT}/common/daedalus/*" "${BASE_ROOT}/common/world/records/*"
   "${BASE_ROOT}/common/game/definitions/nativebasecatalog.*" "${BASE_ROOT}/common/game/definitions/nativeworldplacement.*"
   "${BASE_ROOT}/tools/nativebasecatalogimport.*" "${BASE_ROOT}/tools/nativeworldplacementimport.*"
-  "${BASE_ROOT}/lib/ZenKit/src/*" "${BASE_ROOT}/lib/ZenKit/include/*"
-  "${BASE_ROOT}/lib/ZenKit/vendor/libsquish/*.h" "${BASE_ROOT}/lib/ZenKit/vendor/libsquish/*.cpp"
+  "${BASE_ROOT}/../converters/zengin/vendor/ZenKit/src/*" "${BASE_ROOT}/../converters/zengin/vendor/ZenKit/include/*"
+  "${BASE_ROOT}/../converters/zengin/vendor/ZenKit/vendor/libsquish/*.h" "${BASE_ROOT}/../converters/zengin/vendor/ZenKit/vendor/libsquish/*.cpp"
   "${BASE_ROOT}/lib/rapidjson/include/*.h"
   "${BASE_ROOT}/lib/dmusic/src/*" "${BASE_ROOT}/lib/dmusic/include/*"
   "${BASE_ROOT}/lib/Tempest/Engine/io/*" "${BASE_ROOT}/lib/Tempest/Engine/utility/*" "${BASE_ROOT}/lib/Tempest/Engine/exceptions/*")
@@ -58,7 +62,7 @@ file(GLOB_RECURSE BASE_FORMAT_INPUTS ${BASE_FORMAT_CONFIGURE_DEPENDS} RELATIVE "
 # Runtime chunk reading (worldchunksruntime.*) is deliberately outside this
 # fingerprint: changing residency metadata or reading must not reimport the base.
 list(APPEND BASE_FORMAT_INPUTS ${BASE_SOURCES} ${BASE_NATIVE_IO}
-  common/worldentities.h common/sceneinstance.h common/import/worldsource.h common/import/worldentities.h
+  ../converters/zengin/profile.h common/worldentities.h common/sceneinstance.h common/import/worldsource.h common/import/worldentities.h
   common/sha256.h common/baseimport.h common/baseidentity.h common/basemusic.h common/worldchunks.h common/worlddata.h common/modeldata.h common/fontdata.h common/programdata.h common/programdatajson.h common/import/programcodec.cpp common/outputunits.h common/audiodata.h common/basemesh.h
   common/gothicglb.h common/gltfmesh.h common/utils/fileutil.h common/dmusic/sourcefile.h common/dmusic/riff.h common/dmusic/segment.h
   common/dmusic/track.h common/dmusic/style.h common/dmusic/band.h common/dmusic/reference.h common/dmusic/info.h common/dmusic/pattern.h

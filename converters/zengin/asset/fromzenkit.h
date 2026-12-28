@@ -1,13 +1,14 @@
 #pragma once
 
 #include <zenkit/Boxes.hh>
+#include <zenkit/Misc.hh>
 
-#include "font.h"
-#include "program.h"
-#include "staticmesh.h"
-#include "modeltypes.h"
-#include "worldmesh.h"
-#include "../import/worldsource.h"
+#include "asset/font.h"
+#include "asset/program.h"
+#include "asset/staticmesh.h"
+#include "asset/modeltypes.h"
+#include "asset/worldmesh.h"
+#include "import/worldsource.h"
 
 namespace GothicText { enum class Codepage : uint8_t; }
 
@@ -65,16 +66,16 @@ std::vector<WorldData::Room> roomVolumesFromZenKit(const zenkit::Mesh& mesh, con
 
 // Original archives only enter the engine through the import boundary.
 namespace WorldData {
-Source fromWorld(const zenkit::World& world, const WorldChunkSource& source);
+Source fromWorld(const zenkit::World& world, const WorldChunkSource& source, zenkit::GameVersion version);
 // Returns false for worlds with a mesh. Unknown archive classes are errors.
-bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out);
+bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out, zenkit::GameVersion version);
 // P14: a ZenGin cutscene library (OU.BIN/OU.DAT) as kind "cutscene_library": the zCCSLib root is read
 // like zenkit::CutsceneLibrary::load but without its sort, so the roots keep archive order. Converted with
 // the shared graph copy and checked back; then the bytes are parsed again with ZenKit's own reader and
 // std::sort of the roots by name must give exactly CutsceneLibrary::blocks. Throws on a root that is not
 // zCCSLib, a null root and any parse or comparison error.
 void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out,
-                         GothicText::Codepage page);
+                         GothicText::Codepage page, zenkit::GameVersion version);
 // Converter contract, including all supported archive classes and graph references.
-void selfTest(const std::filesystem::path& dir);
+void selfTest(const std::filesystem::path& dir, zenkit::GameVersion version);
 }

@@ -32,6 +32,7 @@
 #include "lifter.h"
 #include "model.h"
 #include "oumessages.h"
+#include "profile.h"
 #include "program.h"
 #include "programdata.h"
 #include "game/definitions/runtimebindings.h"
@@ -339,7 +340,7 @@ static int run(int argc, char** argv) {
     auto id = node ? upper(node) : std::string();
     int  r  = 0;
     if(!saves.empty())
-      r |= checkSaves(checkSource, m, saves, node ? id.c_str() : nullptr, verbose, effects, exec);
+      r |= checkSaves(checkSource, ZenGin::detect(gothic), m, saves, node ? id.c_str() : nullptr, verbose, effects, exec);
     if(fuzz>0 && exec)
       r |= fuzzExec(checkSource, m, fuzz, node ? id.c_str() : nullptr, verbose);
     else if(fuzz>0 && effects)

@@ -7,8 +7,11 @@ target_include_directories(gothic-video-runtime PUBLIC "${VIDEO_ROOT}/common"
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/videoimport-generated")
 target_include_directories(gothic-video-runtime SYSTEM PRIVATE "${VIDEO_ROOT}/lib/miniz" "${VIDEO_ROOT}/lib/rapidjson/include")
 target_link_libraries(gothic-video-runtime PUBLIC gothic-base-runtime)
+if(BASE_READER_ONLY)
+  return()
+endif()
 add_library(gothic-video-import STATIC
-  "${VIDEO_ROOT}/common/videoimport.cpp" "${VIDEO_ROOT}/common/basestoreimport.cpp" "${VIDEO_ROOT}/common/bink/video.cpp" "${VIDEO_ROOT}/common/bink/frame.cpp")
+  "${VIDEO_ROOT}/../converters/zengin/videoimport.cpp" "${VIDEO_ROOT}/common/basestoreimport.cpp" "${VIDEO_ROOT}/common/bink/video.cpp" "${VIDEO_ROOT}/common/bink/frame.cpp")
 target_include_directories(gothic-video-import PUBLIC "${VIDEO_ROOT}/common"
   PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/videoimport-generated")
 target_include_directories(gothic-video-import SYSTEM PRIVATE "${VIDEO_ROOT}/lib/miniz" "${VIDEO_ROOT}/lib/rapidjson/include")

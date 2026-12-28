@@ -4,6 +4,8 @@ Status: Graf, quest repair, lies and its consequences work; transfer of the stor
 
 ## How it works now
 
+The [ZenGin profile guide](asset-migration-converter.md#zengin-import-profiles) describes how to import a raw dialogue library and build the prepared `storygraph-ou` reader without ZenKit.
+
 - Bennett's order, ore tip, delivery and subsequent training use prepared programs. Conditions and answers read the state of the engine, and transfers use a prepared recording of the subject.  v57 format writes commission and training flags in `game/bennet`. [Transition and contract](../reports/engine/2026-11-24-native-game-runtime/legacy-cutover-plan.md)
 
 In the verified "Crow Night" staffing conditions, answers, options and nested calls perform `NativeInterpreter`. The game session loads `definitions/native-catalog.json` and `story-programs.json`. The first directory stores NPC ads, items, dialogues, routines and initial state. The second stores the StoryGraph and ID programs they refer to. Live recordings and engine operations are available through typed anchors C++. The game, bridge and windowless runner are used `StoryGraphRuntime`. The regular dialogues are available at `GOTHIC_AI=0`.
@@ -50,6 +52,8 @@ Tests: `graph`, `programs`, `repair`, `vgive`, `vspare`, `vcheck` in [scripts/e2
 Validator Achievability Assessment Approximate. In the game engine, the author’s program can call a prepared function with a full chain of dependencies or an active native handler. Reimbursement for theft or punch is available to the victim who saw the misconduct or received a hero's fault statement.
 
 ## Plan and log
+
+2026-12-28 — #2909 separated the standalone prepared-line reader from the source archive dependencies of the full analysis tool.
 
 2026-12-06. When importing, StoryGraph reads DAT lines in the game profile encoding. Programs save the `AI_OUTPUT` key encoding when exporting and downloading edits. The author's lines remain in UTF-8.
 

@@ -14,13 +14,14 @@
 #include <vector>
 
 namespace zenkit {
+  enum class GameVersion;
   struct VNpc;
   class  WayNet;
   }
 
 namespace storygraph {
 
-// The world of an original Gothic II save (ZenGin format: SAVEDAT.SAV and <WORLD>.SAV) as dialog conditions
+// The world of an original Gothic save (ZenGin format: SAVEDAT.SAV and <WORLD>.SAV) as dialog conditions
 // see it: story variables, the dialogs the hero knows, npcs with attributes, inventories, AI states and
 // positions. Engine functions answer from it, mirroring Jivat; the ones it does not model return
 // 0, "" or null and are counted, so a check run shows how much of the world it actually exercised.
@@ -30,7 +31,7 @@ class SaveWorld final : public Externals {
 
     // false and `error` when the script state can't be read; worlds that can't be read are skipped
     // (`worldErrors`), their npcs are then missing
-    bool  load(const std::filesystem::path& dir, std::string& error);
+    bool  load(const std::filesystem::path& dir, zenkit::GameVersion version, std::string& error);
     Value call(const daedalus::DaedalusSymbol& fn, const std::vector<Value>& args) override;
 
     struct Npc final {

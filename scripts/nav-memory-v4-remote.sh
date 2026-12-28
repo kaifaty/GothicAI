@@ -17,7 +17,7 @@ ssh "$queue_host" "mkdir -p '$task/source/scripts'"
 rsync -rt --no-links "$ROOT/scripts/nav_job.py" "$queue_host:$task/source/scripts/"
 if [[ "$stage" != cleanup ]]; then
   rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-    "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+    "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
   rsync -a --ignore-existing "$ROOT/server/src/gothic_ai/gamedata/places.json" "$queue_host:$task/input/"
   ssh "$queue_host" "TASK='$task' bash -s" <<'INPUT'
 set -euo pipefail

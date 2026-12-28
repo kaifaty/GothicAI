@@ -72,7 +72,7 @@ case "$stage" in
     fi
     ssh "$host" "mkdir -p '$source_dir' '$task/input'"
     rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$host:$source_dir/"
+      "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$host:$source_dir/"
     rsync -a "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" \
       "$host:$task/input/accepted-links-legacy.txt"
     rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" "$host:$task/input/places.json"

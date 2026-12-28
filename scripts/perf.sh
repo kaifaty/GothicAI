@@ -18,7 +18,7 @@ PY
 }
 
 source_fingerprint() {
-  python3 - "$ROOT/Jivat" <<'PY'
+  python3 - "$ROOT" <<'PY'
 import hashlib
 import os
 from pathlib import Path
@@ -26,15 +26,16 @@ import sys
 
 root = Path(sys.argv[1])
 digest = hashlib.sha256()
-for directory, dirs, files in os.walk(root):
-    dirs[:] = sorted(name for name in dirs if name != '.git'
-                     and not name.startswith(('build', 'cmake-build-')))
-    for name in sorted(files):
-        if name == '.git':
-            continue
-        path = Path(directory) / name
-        digest.update(path.relative_to(root).as_posix().encode() + b'\0')
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+for tree in ("Jivat", "converters/zengin"):
+    for directory, dirs, files in os.walk(root / tree):
+        dirs[:] = sorted(name for name in dirs if name != '.git'
+                         and not name.startswith(('build', 'cmake-build-')))
+        for name in sorted(files):
+            if name == '.git':
+                continue
+            path = Path(directory) / name
+            digest.update(path.relative_to(root).as_posix().encode() + b'\0')
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
 print(digest.hexdigest())
 PY
 }
@@ -240,6 +241,9 @@ if [[ "$REMOTE_RUN" == 0 ]]; then
     remote df -h "$REMOTE_HOME"
     # Stamp changed sources now: old source mtimes could otherwise skip rebuilding newer objects.
     rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/Jivat/" "$RYZEN_HOST:$SOURCE/Jivat/"
+    if [[ -d "$ROOT/converters/zengin" ]]; then
+      rsync -a --checksum --no-times --delete --exclude='build*/' --exclude='cmake-build-*/' --exclude='.git' "$ROOT/converters" "$RYZEN_HOST:$SOURCE/"
+    fi
     rsync -a "$runner/ryzen-build.sh" "$runner/perf.sh" "$runner/perf_report.py" "$runner/perf_gpu_log.py" "$runner/base-ensure.sh" "$runner/ryzen_game.py" "$RYZEN_HOST:$SOURCE/scripts/"
     rsync -a --delete --exclude='/build*/' "$ROOT/scripts/convert/" "$RYZEN_HOST:$SOURCE/scripts/convert/"
     rsync -a "$ROOT"/scripts/bench/perf-*.bench "$RYZEN_HOST:$SOURCE/scripts/bench/"

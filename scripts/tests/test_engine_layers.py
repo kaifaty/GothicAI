@@ -47,7 +47,7 @@ def test_layers_follow_rules():
     assert layers.layer_of("common/modkit/contentregistry.h") == "rpg"
     assert layers.layer_of("common/world/objects/npc.h") == "rpg"
     assert layers.layer_of("common/game/gamescript.h") == "gothic"
-    assert layers.layer_of("common/asset/worldfromzenkit.cpp") == "import"
+    assert layers.layer_of("common/import/worldsource.h") == "import"
     assert layers.layer_of("ai_bridge/aibridge.cpp") == "bridge"
     assert layers.layer_of("common/testbench_water.cpp") == "tools"
     assert layers.layer_of("game/newtool.cpp") == "tools"
