@@ -3170,7 +3170,7 @@ void testMovableVobsSlotsAndCallbackSafety() {
     // Activate all 12 in activeProps via a frost field covering [-600, 700] x [-100, 100]
     ElementalField field;
     for(size_t i = 0; i < N; ++i)
-      field.addFrost({float(i) * 100.f - 500.f, 0.f, 0.f}, 60.f, 0.9f);
+      field.addFrost({float(i) * 100.f - 500.f, 0.f, 0.f}, 180.f, 0.95f);
     w.tickElemental(field, 0.016f, {0.f, 0.f, 0.f}, true);
     require(C::activePropsCount(w) == N, "all 12 props in activeProps");
     C::verifyInvariants(w, "slot_bijection_initial");
@@ -3321,7 +3321,7 @@ void testMovableVobsSlotsAndCallbackSafety() {
       C::track(*w, *bCrate);
       C::insertRider(*w, *bCrate);
       ElementalField field;
-      field.addFrost({0.f, 0.f, 0.f}, 120.f, 0.9f);
+      field.addFrost({0.f, 0.f, 0.f}, 180.f, 0.95f);
       w->tickElemental(field, 0.016f, {0.f, 0.f, 0.f}, true);
       require(C::inActiveProps(*w, bCrate), "outliving crate active in ElementalState before DynamicWorld dtor");
       w.reset(); // ~DynamicWorld() runs first!
