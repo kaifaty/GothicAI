@@ -7,10 +7,13 @@
 
 const float RF_MAX_FLOW_MS = 6.0;
 
+// Of whole numbers, in integers: rounding would give the two sides of a cell's border different values for one corner,
+// which shows as a straight cut through the pattern.
 float rfHash21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.53);
-  return fract(p.x * p.y);
+  const uvec2 q = uvec2(ivec2(p)) * uvec2(1597334677u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334677u;
+  n = (n ^ (n >> 15u)) * 2246822519u;
+  return float(n >> 8u) / 16777216.0;
   }
 
 float rfNoise2(vec2 p) {
@@ -206,6 +209,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   const float lace      = clamp(foamLace.r * streakMod, 0.0, 1.0);
 
   float foam = 0.0;
+  vec2  relief = vec2(0.0);
 
   // A. Slope-driven whitewater rapids, crisp longitudinal foam ribbons & fast-current bank collars.
   if(hasFlowFoam > 0.5) {
@@ -237,7 +241,11 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
                           (rfNoise2(worldPos.xz * (1.0 / 170.0)) - 0.5) * 0.30;
     const float need    = mix(0.70, -0.15, pow(solverFoam, 0.6));
     const float patches = smoothstep(need, need + 0.36, bubbles) * smoothstep(0.02, 0.20, solverFoam);
-    foam = max(foam, mix(patches, smoothstep(0.03, 0.75, solverFoam) * 0.8, smoothstep(5.0, 18.0, minLength)) * 0.86);
+    // Dense froth has no clear water left, so its own thick and thin places and bumps have to show, above all in the shade.
+    const float detail  = 1.0 - smoothstep(5.0, 18.0, minLength);
+    const float body    = mix(0.42, 1.0, smoothstep(0.16, 0.62, bubbles));
+    relief = (foamLace.ba * 2.0 - 1.0) * (0.55 * patches * detail);
+    foam   = max(foam, mix(smoothstep(0.03, 0.75, solverFoam) * 0.8, patches * body, detail) * 0.86);
     }
 
   foam = clamp(foam * distFade, 0.0, 0.86);
@@ -246,7 +254,7 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
 
   // Physically lit whitewater foam (consistent with water_shore.glsl & waterfall.glsl).
   const vec3  nUp   = waveNormal.y < 0.0 ? -waveNormal : waveNormal;
-  const float nDotL = max(dot(nUp, scene.sunDir), 0.0);
+  const float nDotL = max(dot(normalize(nUp + vec3(relief.x, 0.0, relief.y)), scene.sunDir), 0.0);
   const vec3  sun   = scene.sunColor * (nDotL * 0.82 + 0.18) * shadow * Fd_Lambert;
   const vec3  amb   = scene.ambient * 1.15 + NightAmbient * 0.85 * Fd_Lambert;
   const vec3  albedo = mix(vec3(0.82, 0.88, 0.91), vec3(0.95, 0.97, 0.99), smoothstep(0.35, 0.85, foam));
