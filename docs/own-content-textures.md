@@ -66,7 +66,24 @@ DXT5nm slopes follow increasing U and V in world space on either side of
 a plane. Geometry fades with distance while this mapping remains active.
 Projection without displacement keeps its biplanar mapping.
 
-**Limitations.** Leave `antitile` off and omit `fringe`, `wrinkle`,
+With `JIVAT_DISPLACEMENT=0` the visibility buffer keeps the same three
+planes on the base mesh. The ordinary G-buffer uses the existing two-plane
+projection. A projected surface owns its maps even with landscape blending
+enabled. Neighbouring terrain can blend as usual. A grass `fringe` replaces
+the rock shading in a strip selected by mesh V. Pack height in ORM alpha
+or red because the strip uses the separate height slot. The rock height
+continues under the strip. Different height fields across a mesh boundary
+can still separate.
+
+Near sun VSM pages (mips 0–2) can rasterize displaced geometry. Coarser
+pages and local lights use the base mesh. Screen-space reflections reuse
+the rendered image. Ray-query reflections and GI probes intersect base
+triangles (proxy cut where enabled and available, otherwise L0 or source).
+They interpolate mesh UV and vertex normals without projection or normal
+maps. Reflections use a ray-cone mip and probes use mip 0. Expect a possible
+change in appearance where reflections leave the screen.
+
+**Limitations.** Leave `antitile` off and omit `wrinkle`,
 `detail_normal` and emissive lighting. Incompatible records are logged
 and skipped. A missing separate height texture or a projected ORM alpha
 source without DXT5 disables displacement for that material. Inspect the

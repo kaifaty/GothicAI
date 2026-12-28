@@ -114,7 +114,7 @@ uint classifyPixel(const uvec2 px) {
 
   // Whole N=1 meshlets have ordinary visibility IDs. The heavy resolve reconstructs
   // projected relief on world geometry as well as on static instances.
-  if((bFlags & BK_PROJECTION) != 0u && (b.extraFlags & BK2_DISPLACEMENT) != 0u)
+  if((b.extraFlags & BK2_PROJECTED_RELIEF) != 0u)
     return TILE_OBJ_HEAVY_BIT;
 
   if(isLandscape) {

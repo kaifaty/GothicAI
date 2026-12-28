@@ -602,7 +602,9 @@ void fringeRecords(Tempest::Device& device, const Fixture& fixture) {
            ",\"fringe\":" + std::string(fringe) + "}";
     };
   const std::string both = "{" + maps + R"(,"tile_m":2,"top":[0.2,0.4],"bottom":[0.14,0.26]})";
-  textFile(fixture.root/"materials/materials.json", "{" +
+  textFile(fixture.root/"materials/materials.json", std::string("{") +
+    R"("FRINGE_ROCK.TGA":{)" + rock + R"(,"orm":"alpha.dds","displacement":{"scale_cm":8},"fringe":)" + both + "}," +
+    R"("FRINGE_SLOT.TGA":{)" + rock + R"(,"displacement":{"source":"height","height":"solid.dds","scale_cm":8},"fringe":)" + both + "}," +
     record("FRINGE_BOTH.TGA", both) + "," +
     record("FRINGE_TOP.TGA", "{" + maps + R"(,"tile_m":2,"top":[0.2,0.2]})") + "," +
     "\"FRINGE_NONE.TGA\":{" + rock + "}," +
@@ -627,6 +629,10 @@ void fringeRecords(Tempest::Device& device, const Fixture& fixture) {
     record("FRINGE_ABSENT_FILE.TGA", R"({"albedo":"solid.dds","normal":"alpha.dds","orm":"absent.dds","tile_m":2,"top":[0.2,0.4]})") +
     "}");
   Resources resources(device);
+  const Material relief(source("FRINGE_ROCK.TGA"),true);
+  require(relief.hasFringe() && relief.displacement.enabled() &&
+          !Resources::loadMaterialMaps("FRINGE_SLOT.TGA").present,
+          "projected fringe supports ORM height but owns the separate height slot");
   const auto accepted = Resources::loadMaterialMaps("FRINGE_BOTH.TGA");
   const auto& f = accepted.fringe;
   require(accepted.present && f.tile==2.f && f.top[0]==0.2f && f.top[1]==0.4f && f.bottom[0]==0.14f &&
@@ -3432,6 +3438,8 @@ int main(int argc, char** argv) {
 #endif
     Tempest::Device device(api);
     if(projectedOnly) {
+      projectionRecords(device,fixture);
+      fringeRecords(device,fixture);
       projectedHeight(device);
       std::cout << "{\"test\":\"projected_height\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;

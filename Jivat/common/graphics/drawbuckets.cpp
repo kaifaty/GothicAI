@@ -818,7 +818,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       }
     // Nanite geometric displacement (graphics/displacement.h, Phase 3.1):
     // expands culling bounds by maxDisplacement and exposes packed parameters in BucketGpu.
-    if(i.staticMesh!=nullptr && i.mat.displacement.enabled() && Displacement::enabled() &&
+    if(i.staticMesh!=nullptr && i.mat.displacement.enabled() &&
        (bx.flags & (BK_ANTITILE | BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE |
                     BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK | BK_MORPH))==0 &&
        (bx.extraFlags & (BK2_CARPET | BK2_BUSH_OPT))==0 &&
@@ -828,7 +828,9 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       const bool texOk = useHeightTex
         ? (d.height!=nullptr && (bx.flags & (BK_FRINGE | BK_WRINKLE))==0 && (bx.extraFlags & BK2_DETAIL_NORMAL)==0)
         : ((bx.flags & BK_ORM)!=0);
-      if(texOk) {
+      if(texOk && (bx.flags & BK_PROJECTION)!=0)
+        bx.extraFlags |= BK2_PROJECTED_RELIEF;
+      if(texOk && Displacement::enabled()) {
         if(useHeightTex) {
           const std::array<const Tempest::Texture2d*,3> set = {
             &Resources::fallbackTexture(), &Resources::fallbackTexture(), d.height
