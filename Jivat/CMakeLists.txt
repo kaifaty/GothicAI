@@ -234,6 +234,11 @@ target_sources(${PROJECT_NAME} PRIVATE "${PLACED_CENSUS_BUILDER_HEADER}")
 add_subdirectory(shader)
 target_link_libraries(${PROJECT_NAME} GothicShaders)
 
+option(JIVAT_ENABLE_NETWORK "Build the multiplayer transport and its contract" OFF)
+if(JIVAT_ENABLE_NETWORK)
+  add_subdirectory(network)
+endif()
+
 include_directories("common")
 
 ## submodule dependencies
