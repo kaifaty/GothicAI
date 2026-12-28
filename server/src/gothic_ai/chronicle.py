@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -75,7 +76,9 @@ class Chronicle:
         self._cached: str | None = None
         self._seq = 0
         self._all: list[tuple[int, Fact]] = []
+        self._all_seqs: list[int] = []
         self._by_kind: dict[str | None, list[tuple[int, Fact]]] = {}
+        self._kind_seqs: dict[str | None, list[int]] = {}
         self._killed_total: Counter[str] = Counter()
         self._killed_by: Counter[tuple[str, str]] = Counter()
         self._defeated_latest: dict[tuple[Any, Any], int] = {}
@@ -90,7 +93,9 @@ class Chronicle:
         self._cached = branch
         self._seq = 0
         self._all = []
+        self._all_seqs = []
         self._by_kind = {}
+        self._kind_seqs = {}
         self._killed_total = Counter()
         self._killed_by = Counter()
         self._defeated_latest = {}
@@ -102,7 +107,9 @@ class Chronicle:
         entry = (seq, fact)
         kind = fact.get("fact")
         self._all.append(entry)
+        self._all_seqs.append(seq)
         self._by_kind.setdefault(kind, []).append(entry)
+        self._kind_seqs.setdefault(kind, []).append(seq)
         if kind == "died":
             tag = fact.get("tag")
             if isinstance(tag, str):
@@ -168,6 +175,36 @@ class Chronicle:
         """The branch's facts (of one `kind`), oldest first. The list is the caller's own, but the dicts
         in it are shared by every reader: read them, never change them."""
         return [fact for _, fact in self.entries(kind)]
+
+    def entries_since(
+        self, seq: int = 0, kind: str | None = None
+    ) -> tuple[str | None, int, list[tuple[int, Fact]]]:
+        """Return ``(branch, head_seq, new_entries)`` for facts with sequence number ``> seq``.
+
+        Returns raw append-only entries in ascending ``seq`` order (including all ``defeated``
+        snapshots) so incremental projections can advance in ``O(delta_F)`` without copying the
+        whole chronicle. Callers compare ``branch`` with their cached branch to reset on save load
+        or rollback.
+        """
+        if not self._sync():
+            return None, 0, []
+        head = self._seq
+        if seq >= head:
+            return self.branch, head, []
+        if kind is None:
+            entries: list[tuple[int, Fact]] = self._all
+            seqs: list[int] = self._all_seqs
+        else:
+            entries = self._by_kind.get(kind, [])
+            seqs = self._kind_seqs.get(kind, [])
+        if not entries:
+            return self.branch, head, []
+        if seq <= 0:
+            return self.branch, head, list(entries)
+        idx = bisect_right(seqs, seq)
+        if idx >= len(entries):
+            return self.branch, head, []
+        return self.branch, head, entries[idx:]
 
     def entries(self, kind: str | None = None) -> list[tuple[int, Fact]]:
         """The branch's facts with their save sequence numbers, oldest first, optionally by kind.
