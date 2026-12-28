@@ -951,6 +951,7 @@ void testZeroAllocAndCrowdedTableCap() {
 
 // Live DynamicWorld + NpcBodyList::del integration test (both cells enabled and disabled).
 void testDynamicWorldNpcBodyList(bool cellsEnabled) {
+  using R = NpcBodyRayContract;
   asset::ModelHierarchy hierarchy{};
   hierarchy.collision_bbox.min = {-25.f, 0.f, -25.f};
   hierarchy.collision_bbox.max = {25.f, 180.f, 25.f};
@@ -1033,7 +1034,6 @@ void testDynamicWorldNpcBodyList(bool cellsEnabled) {
   // 3. Mass freeze-then-delete (2,000 frozen NPCs): exercises O(1) swap-tail eraseSwap
   //    on frozenCells and full drain to empty.
   {
-    using R = NpcBodyRayContract;
     constexpr int kMass = 2000;
     std::vector<DynamicWorld::NpcItem> crowd;
     std::vector<int> tokens(kMass, 0);
@@ -2358,7 +2358,7 @@ void testZeroAllocSteadyState() {
 class Baseline1DFrozenNpcIndex final {
   public:
     struct Actor final {
-      const DynamicWorld::NpcBody* body = nullptr;
+      const NpcBodyRayContract::Body* body = nullptr;
       float    x        = 0.f;
       float    y        = 0.f;
       float    z        = 0.f;
@@ -2377,7 +2377,7 @@ class Baseline1DFrozenNpcIndex final {
       float    sortX = 0.f;
       };
 
-    void init(const std::vector<Tempest::Vec3>& positions, const std::vector<const DynamicWorld::NpcBody*>& bodies,
+    void init(const std::vector<Tempest::Vec3>& positions, const std::vector<const NpcBodyRayContract::Body*>& bodies,
               float maxRXZIn, float maxRYIn) {
       actors.clear();
       actors.resize(positions.size());
@@ -2532,7 +2532,7 @@ class Baseline1DFrozenNpcIndex final {
       return hits;
       }
 
-    bool hasCollision(const DynamicWorld& wrld, const DynamicWorld::NpcBody& probe,
+    bool hasCollision(const DynamicWorld& wrld, const NpcBodyRayContract::Body& probe,
                       Tempest::Vec3& normal, float& colDepth) const {
       bool ret = false;
       const float reach = maxRXZ + probe.maxRXZ;
@@ -2545,8 +2545,8 @@ class Baseline1DFrozenNpcIndex final {
       return ret;
       }
 
-    const DynamicWorld::NpcBody* rayTestFirst(DynamicWorld& wrld, const Tempest::Vec3& s,
-                                              const Tempest::Vec3& e, float extR, float& outDist) {
+    const NpcBodyRayContract::Body* rayTestFirst(DynamicWorld& wrld, const Tempest::Vec3& s,
+                                                 const Tempest::Vec3& e, float extR, float& outDist) {
       const auto diff = e - s;
       const float tMax = diff.length();
       if(tMax <= 0.f) {
@@ -2562,13 +2562,13 @@ class Baseline1DFrozenNpcIndex final {
       const float cellsX = (hiX - loX) / static_cast<float>(NpcContactGrid::CellSize) + 2.f;
       const float cellsZ = (hiZ - loZ) / static_cast<float>(NpcContactGrid::CellSize) + 2.f;
 
-      const DynamicWorld::NpcBody* best = nullptr;
+      const NpcBodyRayContract::Body* best = nullptr;
       float bestT = tMax;
       auto consider = [&](const Actor& a) {
         if(a.body == nullptr)
           return;
         float proj = 0.f;
-        if(NpcBodyRayContract::rayTestBody(wrld, *const_cast<DynamicWorld::NpcBody*>(a.body),
+        if(NpcBodyRayContract::rayTestBody(wrld, *const_cast<NpcBodyRayContract::Body*>(a.body),
                                            s, dir, tMax, extR, proj) && proj < bestT) {
           best  = a.body;
           bestT = proj;
