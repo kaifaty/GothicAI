@@ -124,6 +124,8 @@ class PackedMesh {
       uint32_t width=0, height=0, levels=0;
       };
     static TextureTail readTextureTail(PackedMeshCache& cache,std::string_view digest,uint32_t skip);
+    // Offline GPA validation scans every record. Runtime openCache reads only the index.
+    static void verifyCache(const std::filesystem::path& path);
     static void cookCache(const std::filesystem::path& meshes,const std::filesystem::path& output,bool compress);
 
     void debug(std::ostream &out) const;

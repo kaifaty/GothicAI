@@ -48,6 +48,7 @@
 //   content-convert sources|verify-sources <gothic dir> <dir>
 //       sources.json: selected FNT/audio/BIK/music/DAT/OU inputs of the engine
 //       and server readers, their origin and SHA-256; no payload conversion.
+//   content-convert prepare <combined base>  (engine build, no installation)
 //   content-convert resolve-base|resolve <gothic dir>
 //       Select or import the base through BaseStore; resolve also prepares videos.
 //       Progress goes to stderr and the selected base path goes to stdout.
@@ -85,9 +86,6 @@
 #include "daedalus/script.h"
 #include "definitionjson.h"
 #include "basemesh.h"
-#if CONTENT_CONVERT_PACKED_MESH
-#include "graphics/mesh/submesh/packedmesh.h"
-#endif
 #include "fontdata.h"
 #include "programdata.h"
 #include "outputunits.h"
@@ -119,7 +117,8 @@
 #include "npcsnapshot.h"
 #include "nativebasecatalogimport.h"
 #include "nativeworldplacementimport.h"
-#include "worldcook.h"
+#include "prepare/worldcook.h"
+#include "prepare/prepare.h"
 #include "treenanitecook.h"
 
 #include <zenkit/Archive.hh>
@@ -1420,46 +1419,7 @@ int selfTest() {
   require(!videoId.fingerprint.empty(),"VideoData::identify must tolerate non-UTF8 VFS entries");
   }
 
-#if CONTENT_CONVERT_PACKED_MESH
-  // Use only the temporary cache for this last check in the self-test process.
-  const auto cache=dir/"base-cache";
-#ifdef _WIN32
-  require(_wputenv_s(L"JIVAT_BASE_CACHE",cache.c_str())==0,"set temporary cache");
-#else
-  require(setenv("JIVAT_BASE_CACHE",cache.c_str(),1)==0,"set temporary cache");
-#endif
-  const auto meshes=dir/"meshes";
-  fs::create_directories(meshes);
-  fs::copy_file(dir/"mesh.glb",meshes/"mesh.glb");
-  const auto original=gothicglb::readFile(meshes/"mesh.glb");
-  const auto key=BaseImport::sha256("packing fixture");
-  const auto index=gothicglb::readFile(dir/"cooked"/"chunks.wci");
-  size_t worldCooks=0, meshCooks=0;
-  auto prepare=[&] {
-    BaseStore::prepareWorld(key,"TEST",
-      [&](const auto& out) { require(gothicglb::readFile(out/"chunks.wci")==index,"cached world index"); },
-      [&](const auto& out) {
-        ++worldCooks;
-        fs::copy_file(dir/"cooked"/"chunks.wci",out/"chunks.wci");
-        });
-    BaseStore::preparePackedMeshes(key,
-      [](const auto& file) { PackedMesh::openCache(file); },
-      [&](const auto& file) { ++meshCooks; PackedMesh::cookCache(meshes,file,true); });
-    };
-  prepare();
-  prepare();
-  require(worldCooks==1 && meshCooks==1,"reuse current world and packing revision");
-  const auto packed=BaseStore::packedMeshPath(key);
-  auto stale=gothicglb::readFile(packed);
-  // First record follows its CRC. The 12-byte footer starts with the archive tag.
-  require(stale.size()>19 && stale[7]==stale[stale.size()-9],"matching GPM and GPA revisions");
-  stale[stale.size()-9]='0';
-  gothicglb::writeFile(packed,stale.data(),stale.size());
-  prepare();
-  require(worldCooks==1 && meshCooks==2 && gothicglb::readFile(meshes/"mesh.glb")==original,
-          "a stale packing revision must rebuild only the derived mesh archive");
-  PackedMesh::openCache(packed);
-#endif
+  ContentPrepare::selfTest(dir);
   fs::remove_all(dir);
   std::cout << "self-test passed\n";
   return 0;
@@ -1502,6 +1462,10 @@ int main(int argc, char** argv) {
       return 0;
       }
     if(const auto stress=StressBase::run(args)) return *stress;
+    if(args.size()==2 && args[0]=="prepare") {
+      ContentPrepare::prepare(path(1));
+      return 0;
+      }
     if(const auto cooked=WorldCook::run(args)) return *cooked;
     if(!args.empty() && args[0]=="cook-tree-nanite") {
       if(args.size()!=4 && args.size()!=5) {
@@ -1642,14 +1606,10 @@ int main(int argc, char** argv) {
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
       return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
     if(!args.empty() && args[0]=="pack-meshes") {
-#if CONTENT_CONVERT_PACKED_MESH
       if(args.size()!=4 || (args[3]!="raw" && args[3]!="meshopt"))
         throw std::runtime_error("usage: content-convert pack-meshes <base meshes dir> <cache dir or .gpa file> raw|meshopt");
-      PackedMesh::cookCache(path(1),path(2),args[3]=="meshopt");
+      ContentPrepare::packMeshes(path(1),path(2),args[3]=="meshopt");
       return 0;
-#else
-      throw std::runtime_error("pack-meshes requires the engine build of content-convert");
-#endif
       }
     if(args.size()==3 && (args[0]=="meshes" || args[0]=="verify-meshes"))
       return BaseImport::convertMeshes(path(1),path(2),args[0]=="verify-meshes");
@@ -1712,22 +1672,7 @@ int main(int argc, char** argv) {
           base=BaseStore::ensure(installation,archives,progress);
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
-        if(args[0]=="resolve") {
-          const auto baseKey=BaseImport::readIdentity(selected).fingerprint;
-          WorldCook::prepareWorlds(selected,baseKey);
-#if CONTENT_CONVERT_PACKED_MESH
-          if(!std::getenv("JIVAT_PACKED_MESHES")) {
-            try {
-              BaseStore::preparePackedMeshes(baseKey,
-                [](const auto& file) { PackedMesh::openCache(file); },
-                [&](const auto& file) { PackedMesh::cookCache(selected/"content"/"meshes",file,true); });
-              }
-            catch(const std::exception& e) {
-              std::cerr << "PackedMesh: " << e.what() << ", using source assets if unavailable\n";
-              }
-            }
-#endif
-          }
+        if(args[0]=="resolve") ContentPrepare::prepareResolved(selected);
         }
       const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;
@@ -1778,6 +1723,7 @@ int main(int argc, char** argv) {
                  "       content-convert native-base <ready stock base> <new dir>\n"
                  "       content-convert native-base-v3 <ready stock base> <new dir>\n"
                  "       content-convert formats\n"
+                 "       content-convert prepare <combined base>\n"
                  "       content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n" << StressBase::usage << WorldCook::usage <<
                  "       " << clusterLodCensusUsage <<
                  "       content-convert --self-test\n";
