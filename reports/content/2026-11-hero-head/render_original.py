@@ -4,8 +4,8 @@
 #   blender -b --factory-startup -P render_original.py -- <out dir>
 import bpy, json, struct, math, sys, os
 from mathutils import Vector
-# the newest imported base: OPENGOTHIC_BASE_CACHE (default ~/.cache/gothic-ai/base)/<fingerprint>
-_root=os.path.expanduser(os.environ.get('OPENGOTHIC_BASE_CACHE','~/.cache/gothic-ai/base'))
+# the newest imported base: JIVAT_BASE_CACHE (default ~/.cache/gothic-ai/base)/<fingerprint>
+_root=os.path.expanduser(os.environ.get('JIVAT_BASE_CACHE','~/.cache/gothic-ai/base'))
 B=max((os.path.join(_root,d) for d in os.listdir(_root) if os.path.isdir(os.path.join(_root,d,'models'))),key=os.path.getmtime)
 OUT=sys.argv[sys.argv.index('--')+1] if '--' in sys.argv else '.'
 j=json.load(open(B+'/models/HUM_HEAD_PONY.MMB.json'))['data']; buf=open(B+'/models/HUM_HEAD_PONY.MMB.bin','rb').read()

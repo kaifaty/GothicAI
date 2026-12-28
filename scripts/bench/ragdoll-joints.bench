@@ -1,5 +1,5 @@
 # Human corpse anatomy: the same deaths before and after a joint change.
-# Run with OPENGOTHIC_RAGDOLL_TRACE=1, then scripts/ragdoll_joints.py <output> reads the angles.
+# Run with JIVAT_RAGDOLL_TRACE=1, then scripts/ragdoll_joints.py <output> reads the angles.
 seed 73013
 cheat god
 set time 12 0

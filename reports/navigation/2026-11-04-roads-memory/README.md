@@ -17,17 +17,17 @@
 
 ## Change
 
-- **[`KnownRoads`](../../../OpenGothic/common/game/knownroads.h)** geometryless. Caller transmits `PassageCheck`: verdict of memory of the direct passage - `Free` (all passage was seen free), `Closed` (seen static danger), `Unknown`.
+- **[`KnownRoads`](../../../Jivat/common/game/knownroads.h)** geometryless. Caller transmits `PassageCheck`: verdict of memory of the direct passage - `Free` (all passage was seen free), `Closed` (seen static danger), `Unknown`.
   - **Catch-up.** After the rule of the window, the nearest point of the whole broken is taken. Progress passes to it if it is further along the route, closer to NPC (1 cm stock) and pass to it `Free`. The same thing, immediately after the restructuring. Diagnostics — `Guidance::caughtUp`.
   - **Start of restructuring.** From 32 the nearest familiar nodes are taken the first, the passage to which is not `Closed`. If everyone is closed, the start is a node of the previous route, which has already passed (where NPC left the route). For the first route of the episode, the nearest node, as before. Diagnostics — `Path::startSkipped`, `startFallback`, `startDeparture`.
   - **Initial projection after restructuring.** If the passage from NPC to the projection point on the new `Closed` route, progress remains at the start (node, F8). Diagnostics — `Guidance::projectionRejected`.
   - **Asymmetry of intention.** Catch-up misses a piece of road and requires positive evidence (`Free`). The start and initial projection are rejected only on evidence of danger (`Closed`): the unseen ground is not a wall, and at the beginning of the episode, memory is almost empty.
   - Without verification (empty predicate) the rule is the same. Offline re-confirms this: carrots matched all 356 934 solutions.
-- **[`NavigationPassage`](../../../OpenGothic/common/game/navigationpassage.h)** — memory check-up `followtrail.cpp`.
+- **[`NavigationPassage`](../../../Jivat/common/game/navigationpassage.h)** — memory check-up `followtrail.cpp`.
   - `near()` — previous near card check. `FollowTrail::nearFree`/`nearClear` it is caused by the signature and behavior (`gothic-followtrail-contract` passes).
   - `check()` the near card reads the far card (2 m).  far cells only close the passageway if there is no free land or danger; free, but without danger. Familiar cells (`familiar`) – a priori knowledge, like a teacher, and do not decide.
-- **[`navdemos`](../../../OpenGothic/common/navdemos.cpp)** before driving, point reads the NPC memory view and passes the check. Each decision is written in `roads-guidance.txt` (progress, rebuilding, catching up, shift start, backup, carrot, abandonment of projection, broken after restructuring). Counters added to `episode.json`  `roads_*`.  `OPENGOTHIC_NAV_ROADS_CLOSED_TRACE=N` writes `roads-closed.jsonl` for diagnosis only: on each restructuring, all the verdicts of the passage and the memory cell that closed the passage (channel, distance from NPC, under the body of a li) do not exceed N lines per episode. Network input, teacher and `NavigationMemory` have not changed.
-- Contract [`gothic-navigation-roads-contract`](../../../OpenGothic/tests/navigation_roads_contract.cpp), case `guidanceMemory`:
+- **[`navdemos`](../../../Jivat/common/navdemos.cpp)** before driving, point reads the NPC memory view and passes the check. Each decision is written in `roads-guidance.txt` (progress, rebuilding, catching up, shift start, backup, carrot, abandonment of projection, broken after restructuring). Counters added to `episode.json`  `roads_*`.  `JIVAT_NAV_ROADS_CLOSED_TRACE=N` writes `roads-closed.jsonl` for diagnosis only: on each restructuring, all the verdicts of the passage and the memory cell that closed the passage (channel, distance from NPC, under the body of a li) do not exceed N lines per episode. Network input, teacher and `NavigationMemory` have not changed.
+- Contract [`gothic-navigation-roads-contract`](../../../Jivat/tests/navigation_roads_contract.cpp), case `guidanceMemory`:
   - the hairpin cut, seen free, catches up;
   - the area behind the wall and the area behind the unseen land - no;
   - restructuring misses the knot behind the wall seen;
@@ -139,7 +139,7 @@ Branch vs. first run of main: outcomes and times coincide on 40 routes. Differen
 
 - **200ffb1a.** In the first decision, the memory closed the passage to the nearest node. The route started at the node (96,6; 40,4)  8,2 m and NPC stood at the obstacle in the (90,1; 31,8)  10 from end to end. Main I started at the nearest node and got there. Accepted as the price rule (decision below).
   - Diagnostics. NPC in (89,46; 36,28), gate-knot — (96,49; 34,34), 7,31 m. And the path to it is almost straight: 7,76  7,29 (×1,06). Edge in between - in 1,19 m from NPC (normal −x), bypassing around it 0,47 m. The land between them is flat and smoothly rises from 2,74 to 3,03 m.
-  - Channel set by repeating the episode with output of cells (F4 review): run F8 on 60 point, the same seed, `OPENGOTHIC_NAV_ROADS_CLOSED_TRACE=64`, `roads-closed.jsonl`.
+  - Channel set by repeating the episode with output of cells (F4 review): run F8 on 60 point, the same seed, `JIVAT_NAV_ROADS_CLOSED_TRACE=64`, `roads-closed.jsonl`.
     - The first decision coincided with the previous run: the same posture, the nearest node is closed, the start is the same node (96,60; 40,37). The carrot on the first solution is different: the F8 edit rejected the initial projection (4,23 m → 0). Trajectories diverge from decision 5.
     - Passage closed the near card cage with the channel **wall** (255; in the same cage and free earth, 255), center (90,96; 36,17),  **1,51 m** from NPC, at 1,375 m along a straight line. **Not under the body.**
     - It is not a class of false marks in the body that examines the nav-teacher-stall. It is a narrow obstacle that sees and intervenes: edge in 1,19 m, bypass 0,47 m.
@@ -279,8 +279,8 @@ Same move revisited:
 
 ## Checks
 
-- `cmake --build OpenGothic/build --target check-navigation-roads check-followtrail`  Mac: both contracts are completed.
-- `cmake --build OpenGothic/build --target Gothic2Notr gothic-body-runner` on Mac: assembled.
+- `cmake --build Jivat/build --target check-navigation-roads check-followtrail`  Mac: both contracts are completed.
+- `cmake --build Jivat/build --target Gothic2Notr gothic-body-runner` on Mac: assembled.
 - `python3 scripts/check.py plan`: Python-tests not selected.
 - Ryzen, via gq under `nav_job.py` ([`nav-roads-carrot-remote.sh`](../../../scripts/nav-roads-carrot-remote.sh) with `NAV_ROADS_TASK=nav-roads-memory`):
   - 05-wall-pocket, reserve start - nearest node: `8a0f473f985b` application, game `49ecf85c…`;

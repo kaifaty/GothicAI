@@ -28,7 +28,7 @@ Cash doesn't change the look, so the benchmark is the same frame without cache:
 
  UE5 has a cache map (green is from cache, red is drawn again, blue is mobile on top of statics) and counters Cached, Invalidated, Merged, Cleared. Without this card, you can't debug the cache.
 
-Upstream OpenGothic  VSM has no cache (last edits to VSM there - April 2025, "rework provoking pages").
+Upstream Jivat  VSM has no cache (last edits to VSM there - April 2025, "rework provoking pages").
 
 ## Our engine's capabilities
 
@@ -42,7 +42,7 @@ Code `main` on 4.11 (`7cb0769d`):
 | Direction of the sun | `wview.mainLight().dir()` every time of day, every frame | The turn of the sun throws off the whole sun. Need a turn threshold, and the price of a full re-drawing will remain the peak |
 | Knowing what's moved | All the matrix changes are going through `VisualObjects::updateInstance(id, …)`; type `DrawCommands::Type`: `Landscape`, `Static`, `Movable`, `Animated`, `Morph` | There is no "before and after" list for GPU. Wind (`preFrameUpdateWind`) and morphs update the matrixes of each frame: trees in the wind would shed their pages always |
 | The size of the lamp face is stable | The edges of the lamps -- from 4×4 up to 1×1 pages by importance and distance (step 2) | Size change - redrawing the edge. Without hysteresis, the size will be "squabbled" at the border |
-| Debugging | `OPENGOTHIC_VSM_STATS=1` writes pool, records, smulets | No "cache/re-cache" counters and a cache card |
+| Debugging | `JIVAT_VSM_STATS=1` writes pool, records, smulets | No "cache/re-cache" counters and a cache card |
 
 ## Approach
 
@@ -51,7 +51,7 @@ Three parts for price and risk:
 2. **Cash of the sunshine.** Linking view to the grid of pages, table with shifted addresses, threshold of rotation of the sun. Separate step after lamps: by step measurement 2and the sun in the interior is worth it2 in the daytime market, more.
 3. **Selection for re-drawing only.** `VSM-visibility` selects clusters only for pages that are drawn in this frame.
 
-The switch – `[INTERNAL] vsmCache` and `OPENGOTHIC_VSM_CACHE=0`: for comparison and in case of error. By default, it is turned on wherever it is turned on VSM.
+The switch – `[INTERNAL] vsmCache` and `JIVAT_VSM_CACHE=0`: for comparison and in case of error. By default, it is turned on wherever it is turned on VSM.
 
 ## Acceptance
 
@@ -62,8 +62,8 @@ The switch – `[INTERNAL] vsmCache` and `OPENGOTHIC_VSM_CACHE=0`: for compariso
   - flickering torch - shadow flickers just as it does without cache.
 
   Clips judge the user with his eyes; number-fence.
-- **Counters** `OPENGOTHIC_VSM_STATS=1`: the share of pages from the cache on the still camera ≥ 90 %, when walking - in the journal.
-- **Price for Mac:** `VSM-rendering`  `VSM-visibility` by `OPENGOTHIC_GPU_PASSES` / `OPENGOTHIC_GPU_SKIP`, `perf.sh` `harbour-night`, `interior`, `market`, 2560×1440, cache and no cache. Purpose - the sum of two passes in the interior below 3 ms (now ≈10).
+- **Counters** `JIVAT_VSM_STATS=1`: the share of pages from the cache on the still camera ≥ 90 %, when walking - in the journal.
+- **Price for Mac:** `VSM-rendering`  `VSM-visibility` by `JIVAT_GPU_PASSES` / `JIVAT_GPU_SKIP`, `perf.sh` `harbour-night`, `interior`, `market`, 2560×1440, cache and no cache. Purpose - the sum of two passes in the interior below 3 ms (now ≈10).
 - **Ryzen:** build under Linux and `perf.sh -vsm 1` with cache - the frame is no worse than without it.
 
 ## Sources

@@ -26,7 +26,7 @@ Score for single spruce (inference from these numbers, not direct measurement): 
 
 ## 2. What's wrong with the current shot
 
- `fir-probe-4` Set, `fir-probe.bench` script, noon, 2560×1440, Ryzen.  `OPENGOTHIC_CROWN_LIGHT=mask` mode paints the crown pixels by the openness of A, and this mask divides the frame without the crown light into three classes: depth (A < 1/3), middle, outer needles (A ≥ 2/3). The brightness is linear Rec. 709; "shadow" - 25 percentile class, "sun" - 90-th.
+ `fir-probe-4` Set, `fir-probe.bench` script, noon, 2560×1440, Ryzen.  `JIVAT_CROWN_LIGHT=mask` mode paints the crown pixels by the openness of A, and this mask divides the frame without the crown light into three classes: depth (A < 1/3), middle, outer needles (A ≥ 2/3). The brightness is linear Rec. 709; "shadow" - 25 percentile class, "sun" - 90-th.
 
 With rays (GI) as in the test environment:
 
@@ -37,7 +37,7 @@ With rays (GI) as in the test environment:
 | 2 m | 20 % / 59 % | `(39, 49, 44)` | `(49, 60, 49)` | 1,20 | 1,50 | 1,13 |
 | paw, 3 m | 43 % / 33 % | `(55, 67, 49)` | `(61, 73, 53)` | 0,77 | 1,20 | 1,06 |
 
-Without rays (`OPENGOTHIC_RT=0`), the whole frame is darker:
+Without rays (`JIVAT_RT=0`), the whole frame is darker:
 
 | Type | Median depth, sRGB | Median outdoors, sRGB | Outer ÷ depth: shadow | median | sunshine |
 |---|---|---|---|---|---|
@@ -99,7 +99,7 @@ Scattered light formulas – like on `main`: AO maps still extinguish only the s
 - Material without `"anchor": "tree"` does not receive either a basket bit or a pixel bit: `line` beams, grass, everything else is drawn as if it were a pixel `main`.
 - Mesh without `COLOR_0` carries A = 1: shading equals one, alpha ORM - the former. From `main`, such wood material differs only in the lumen of the sky and lamps.
 - Base format and print: shaders, basket and flag rule; loaders don't touch. No new recording field is needed - the lumen force is taken from `translucency`.
-- Switch one: `OPENGOTHIC_CROWN_LIGHT=0` ( `[INTERNAL] crownLight=0`)key, by the "rule on by default". Without it, the `BK_CROWN` bit is not put and the frame is equal `main`. The light of the crown turns off and with the light of the living foliage (`OPENGOTHIC_FOLIAGE=0|wind`).
+- Switch one: `JIVAT_CROWN_LIGHT=0` ( `[INTERNAL] crownLight=0`)key, by the "rule on by default". Without it, the `BK_CROWN` bit is not put and the frame is equal `main`. The light of the crown turns off and with the light of the living foliage (`JIVAT_FOLIAGE=0|wind`).
 
 **Acceptance.** Couples of frames "off | on" the same scenario at noon, one run at dusk, night by fire. Mask: ratio of outer needles to deep needles against the target 2,5–4, median depth is not darker than `(12, 17, 21)`, spruce with 30 m against the original fir in the same frame. Eyes: is the crown readable with a volume of 5 m and 2 m, is not the bottom of the crown blackened.
 
@@ -109,14 +109,14 @@ Scattered light formulas – like on `main`: AO maps still extinguish only the s
 
 | File | What's in it |
 |---|---|
-| `OpenGothic/common/graphics/crownlight.h` | flag and its modes, method numbers and the same rule on the processor - for the test |
-| `OpenGothic/shader/lighting/crown_light.glsl` | openness from the length of the normal, shading, petal of the sky, the color of the mask |
-| `OpenGothic/shader/common.glsl` | krone bit, the shading code in alpha ORM and its reading (`gbufCrownShade`); crown is not glowing |
-| `OpenGothic/shader/materials/vertex_process.glsl`, `main.frag` | A in length normal; recording of shading or mask in a G buffer |
-| `OpenGothic/shader/lighting/direct_light.frag`, `light.frag`, `ambient_light.frag`, `rt/probe_ambient.frag` | slurring and lighting in four passages of light |
-| `OpenGothic/common/graphics/drawbuckets.*`, `sceneglobals.*`, `shader/scene.glsl`, `common/settings.cpp` |  `BK_CROWN` basket bit, `VF_CROWN_MASK` frame bit, key `crownLight` |
-| `OpenGothic/tests/foliage_tree_test.h` | `crownLightMaths` in `gothic-material-texture-test` |
-| `OpenGothic/tests/crown_light_test.h` | `gothic-material-texture-test --crown-light` draws a triangle through the shader of the material and the passage `SURFEL_GI` |
+| `Jivat/common/graphics/crownlight.h` | flag and its modes, method numbers and the same rule on the processor - for the test |
+| `Jivat/shader/lighting/crown_light.glsl` | openness from the length of the normal, shading, petal of the sky, the color of the mask |
+| `Jivat/shader/common.glsl` | krone bit, the shading code in alpha ORM and its reading (`gbufCrownShade`); crown is not glowing |
+| `Jivat/shader/materials/vertex_process.glsl`, `main.frag` | A in length normal; recording of shading or mask in a G buffer |
+| `Jivat/shader/lighting/direct_light.frag`, `light.frag`, `ambient_light.frag`, `rt/probe_ambient.frag` | slurring and lighting in four passages of light |
+| `Jivat/common/graphics/drawbuckets.*`, `sceneglobals.*`, `shader/scene.glsl`, `common/settings.cpp` |  `BK_CROWN` basket bit, `VF_CROWN_MASK` frame bit, key `crownLight` |
+| `Jivat/tests/foliage_tree_test.h` | `crownLightMaths` in `gothic-material-texture-test` |
+| `Jivat/tests/crown_light_test.h` | `gothic-material-texture-test --crown-light` draws a triangle through the shader of the material and the passage `SURFEL_GI` |
 | `scripts/tests/test_crown_light.py` | compares the GLSL constants with the C++ reference to rounding in the G buffer |
 | `scripts/bench/crown-light.bench`, [`crown-light-lamp.json`](crown-light-lamp.json) | dusk and night by fire; fire-layer |
 
@@ -132,7 +132,7 @@ The method is changed once: shading takes all the light of the pixel and goes to
 
 ### Noon, with the rays
 
- `fir-probe-4` set, `fir-probe.bench`, 2560×1440, Ryzen script, one run each. Classes - on the mask of the noon run `OPENGOTHIC_CROWN_LIGHT=mask`. Media class, sRGB:
+ `fir-probe-4` set, `fir-probe.bench`, 2560×1440, Ryzen script, one run each. Classes - on the mask of the noon run `JIVAT_CROWN_LIGHT=mask`. Media class, sRGB:
 
 | Type | Crona: off → on | Depth: off → on | Outer: off → on |
 |---|---|---|---|
@@ -170,9 +170,9 @@ The scorching of the sky (is the sky; they get a dark forest behind the)lumens, 
 
 ### No mesmerlets or rays
 
-**`OPENGOTHIC_MS=0`**: numbers equal to running with mellets within a unit (relationships on the median 1,76 / 2,07 / 3,29 / 3,55).
+**`JIVAT_MS=0`**: numbers equal to running with mellets within a unit (relationships on the median 1,76 / 2,07 / 3,29 / 3,55).
 
-**`OPENGOTHIC_RT=0`**: the frame is twice as dark as the `main` (section 2). External ÷ deep median: 0,87 → 1,66 s 30 m 0,95 → 1,63 s 5 m 1,23 → 1,96 s 2 m 1,14 → 2,17 on the paw. Crohn with 5 m: median `(19, 24, 22)` → `(16, 20, 20)`, light 10 % `(38, 45, 33)` → `(36, 43, 32)`.
+**`JIVAT_RT=0`**: the frame is twice as dark as the `main` (section 2). External ÷ deep median: 0,87 → 1,66 s 30 m 0,95 → 1,63 s 5 m 1,23 → 1,96 s 2 m 1,14 → 2,17 on the paw. Crohn with 5 m: median `(19, 24, 22)` → `(16, 20, 20)`, light 10 % `(38, 45, 33)` → `(36, 43, 32)`.
 
 Without rays, depth goes below the boundary: median `(13, 16, 17)` with 5 m, `(9, 12, 13)` with 2 m, `(11, 13, 12)` on the paw. The proportion of pixels of the crown is darker than `(12, 17, 21)`, off → on: 0,1 → 0,6 % with 30 m 26 → 37 % with 5 m 43 → 51 % with 2 m, 38 → 53 % on the paw. A third, half the crown, is dark and dark `main`; the crown light adds around 10 points.
 
@@ -221,7 +221,7 @@ Rough assessment: lockstep step between magazine marks, one run each, test bench
 
 -  GI rays and reflections see a crown without A: the light reflected by the crown on neighboring objects does not darken.
 - Shading is a mean depth, not a shadow: it does not know which side of the light is from. The depth from the sun and from the shadow darkens equally.
-- Without rays (`OPENGOTHIC_RT=0`) the depth of the crown goes lower `(12, 17, 21)`.
+- Without rays (`JIVAT_RT=0`) the depth of the crown goes lower `(12, 17, 21)`.
 - The sky is 3–6 % and cannot be seen by the eye; the light of the lamp is a weak glow of the feet before the fire.
 - With 5 m and 30 m, the ratio is below the 2,5–4 target, at dusk — 1,3–1,6.
 - The material of wood with glow and material without its cards crown are not considered.
@@ -238,14 +238,14 @@ The generator ate this task did not touch, and it is not necessary to change it 
 
 ### How to reproduce
 
-`gothic-material-texture-test --crown-light` it works with Vulkan without game data. It sets three alpha vertex values (0, 114 and 255), reads the crown bit and ORM alpha from the G buffer, and compares scattered light to the open edge. At `OPENGOTHIC_FOLIAGE=wind`, even the top with zero alpha gets full light.
+`gothic-material-texture-test --crown-light` it works with Vulkan without game data. It sets three alpha vertex values (0, 114 and 255), reads the crown bit and ORM alpha from the G buffer, and compares scattered light to the open edge. At `JIVAT_FOLIAGE=wind`, even the top with zero alpha gets full light.
 
 ```
 SET=$HOME/.local/share/gothic-ai/remaster/trees-fir/fir-probe-4
-OPENGOTHIC_CONTENT=$SET TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh fir-probe <папка>
+JIVAT_CONTENT=$SET TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen scripts/bench.sh fir-probe <папка>
 ```
 
-The pair is the second run with `OPENGOTHIC_CROWN_LIGHT=0`; classes - third, with `OPENGOTHIC_CROWN_LIGHT=mask`: depth red, middle green, outer needles blue, purple bark. Twilight and Night – `scripts/bench.sh crown-light <папка>` on a copy of a [`crown-light-lamp.json`](crown-light-lamp.json) set `worlds/NEWWORLD/vobs.d/`; pair, too.
+The pair is the second run with `JIVAT_CROWN_LIGHT=0`; classes - third, with `JIVAT_CROWN_LIGHT=mask`: depth red, middle green, outer needles blue, purple bark. Twilight and Night – `scripts/bench.sh crown-light <папка>` on a copy of a [`crown-light-lamp.json`](crown-light-lamp.json) set `worlds/NEWWORLD/vobs.d/`; pair, too.
 
 ## 5. Noon in a dense forest (24.12.2026)
 
@@ -290,4 +290,4 @@ Clips of the market, a walk through the city, a house by day and by night, and t
 - Boxes with their own colour and one-sided faces alone did not help (0.044 inside); the density did.
 - Not run on Metal, AMD or Intel.
 
-`OPENGOTHIC_RT_CROWN=0` returns the old rays and the double shade.
+`JIVAT_RT_CROWN=0` returns the old rays and the double shade.

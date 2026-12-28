@@ -10,14 +10,14 @@ Connecting working content, source base, resource accounting and remaster order.
   - walls, window and pediment of port huts and beam of farms `hut-10`;
   - port-barrel.
 
-  The game and launcher take it without it `OPENGOTHIC_CONTENT`. The set collects `building_set.py compose`, puts `building_set.py enable`, the composition is recorded in `enabled.json`. You can turn off in two ways: `OPENGOTHIC_CONTENT=` or remove from the `materials/` directory and `meshes/`. On Ryzen, the directory is not filled by default: it is read by benches and e2e. The personal setup receives the same set in `~/.local/share/gothic-ai/play-content` with `scripts/ryzen-play.sh install|update`The launcher passes it to the game through `OPENGOTHIC_CONTENT`.
+  The game and launcher take it without it `JIVAT_CONTENT`. The set collects `building_set.py compose`, puts `building_set.py enable`, the composition is recorded in `enabled.json`. You can turn off in two ways: `JIVAT_CONTENT=` or remove from the `materials/` directory and `meshes/`. On Ryzen, the directory is not filled by default: it is read by benches and e2e. The personal setup receives the same set in `~/.local/share/gothic-ai/play-content` with `scripts/ryzen-play.sh install|update`The launcher passes it to the game through `JIVAT_CONTENT`.
 - The basic content of the game is original: the world, sets of objects, cameras, light, static mixes and textures are read from a mandatory database imported from `.VDF` and the game’s content `_work`; characters, animations, sound and scripts - still from archives through ZenKit ([P8b](asset-migration.md#how-it-works-now)). Your materials and meds are connected by separate indexes of the content catalog described below. Logic, dialogs and objects – Daedalus scripts from `GOTHIC.DAT` and others `.DAT`.
-- HD-character textures (`scripts/hd-textures.sh`, `OPENGOTHIC_TEXTURES`) replace textures by name, but are made with the originals’ upscale, that is, derivatives. This is a transitional path: it will not be in his game.
+- HD-character textures (`scripts/hd-textures.sh`, `JIVAT_TEXTURES`) replace textures by name, but are made with the originals’ upscale, that is, derivatives. This is a transitional path: it will not be in his game.
 - Original voices of actors are cloned for play (only user decision 2026-10-27); shorts remain on invented voices ([current behavior TTS](MVP.md#how-it-works-now)). Vanilla lines of scripts sound original voiceover.
 
 ## Accounting and limitations
 
-- Session Census: `OPENGOTHIC_CENSUS=<путь к json>` records open original files by type, source and number of discoveries, separately HD-substitution; JSON is stored at the output and Marvin `census`, summary — `python3 scripts/content-census.py <json...>`; for Ryzen, set the absolute path inside the `BENCH_HOST=ryzen scripts/bench.sh smoke <out>` (output directory no variable counting off).
+- Session Census: `JIVAT_CENSUS=<путь к json>` records open original files by type, source and number of discoveries, separately HD-substitution; JSON is stored at the output and Marvin `census`, summary — `python3 scripts/content-census.py <json...>`; for Ryzen, set the absolute path inside the `BENCH_HOST=ryzen scripts/bench.sh smoke <out>` (output directory no variable counting off).
 
 Restrictions Now: Without Gothic 2 installed, the game won't start.
 

@@ -2,11 +2,11 @@
 # game draws it. Things by a candle, the hero's face and feet at a torch, his feet on the market's cobbles in the
 # noon sun, in the evening shade and at a lantern at night, his feet in the meadow's grass.
 # Three runs of the same shots:
-#   the game       OPENGOTHIC_RT=1
-#   the reference  OPENGOTHIC_RT=1 OPENGOTHIC_VSM=0   lamps and the sun take their shadow from a ray through the ray
+#   the game       JIVAT_RT=1
+#   the reference  JIVAT_RT=1 JIVAT_VSM=0   lamps and the sun take their shadow from a ray through the ray
 #                  scene: exact for the world's mesh and static objects; items, the hero and grass are not in it
-#   without GI     OPENGOTHIC_RT=1 OPENGOTHIC_GI=0    the ambient light takes SSAO instead of the probes
-# all with OPENGOTHIC_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<the working
+#   without GI     JIVAT_RT=1 JIVAT_GI=0    the ambient light takes SSAO instead of the probes
+# all with JIVAT_LIGHT_FREEZE=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen JIVAT_CONTENT=<the working
 # content>: scripts/bench.sh reports/render-features/2026-11-15-night-interiors/tools/contact-shadow.bench <out>
 # Sheets: tools/contact_sheets.py <game> <reference> <without GI> <out dir>
 # @timeout 900

@@ -7,7 +7,7 @@ case "$stage" in build|bootstrap|prepare|campaign|evaluate|diagnose|retry|visibl
 export GQ_OWNER=nav-teacher-v3
 # Validate the shared settings before creating task directories or queue jobs.
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 printf -v game_command '%q ' env ${game_env[@]+"${game_env[@]}"} python3 -c "$(cat "$ROOT/scripts/ryzen_game.py")"
@@ -15,13 +15,13 @@ queue_host="$("$ROOT/scripts/gq" resolve ryzen)"
 game_settings="$(ssh -o ConnectTimeout=10 "$queue_host" "$game_command")"
 eval "$game_settings"
 game_env=()
-for key in OPENGOTHIC_VIDEOS_FINGERPRINT ${!OPENGOTHIC_BASE@}; do
+for key in JIVAT_VIDEOS_FINGERPRINT ${!JIVAT_BASE@}; do
   [[ -z "${!key+x}" ]] || game_env+=("$key=${!key}")
 done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-teacher-v3" "$HOME"')"
 ssh "$queue_host" "mkdir -p '$task/source' '$task/input'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/OpenGothic" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" \
   "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" \
   "$ROOT/reports/navigation/2026-10-18-rl-env/holdout-cv.jsonl" "$queue_host:$task/input/"
@@ -45,10 +45,10 @@ if [[ ! -x "$task/.venv/bin/python" ]]; then uv venv "$task/.venv"; fi
 uv pip install --python "$task/.venv/bin/python" numpy pytest
 if [[ "$stage" != prepare && "$stage" != evaluate && "$stage" != visible && "$stage" != oracle-resume ]]; then
   source "$task/source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$task/source/OpenGothic" -B "$task/build" -G Ninja \
+  ryzen_cmake -S "$task/source/Jivat" -B "$task/build" -G Ninja \
     "${RYZEN_CMAKE_FLAGS[@]}" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+    -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   targets=(gothic-body-runner check-navmemoryteacher check-navkeyteacher)
   tests=(scripts/tests/test_nav_teacher_v3.py scripts/tests/test_nav_teacher_v3_campaign.py
@@ -70,14 +70,14 @@ if [[ "$stage" != prepare && "$stage" != evaluate && "$stage" != visible && "$st
   "$task/.venv/bin/python" -m pytest -q "${tests[@]}"
 fi
 if [[ "$stage" == oracle-resume ]]; then
-  test -x "$task/build/opengothic/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-body-runner"
   test -f "$task/oracle-experiment/state.json"
   "$task/.venv/bin/python" -m pytest -q scripts/tests/test_nav_teacher_v3_oracle.py \
     scripts/tests/test_nav_teacher_v3_coverage.py
 fi
 if [[ "$stage" == visible ]]; then
-  test -x "$task/build/opengothic/gothic-body-runner"
-  test -x "$task/build/opengothic/gothic-navmemoryteacher-contract"
+  test -x "$task/build/jivat/gothic-body-runner"
+  test -x "$task/build/jivat/gothic-navmemoryteacher-contract"
   "$task/.venv/bin/python" -m pytest -q scripts/tests/test_nav_teacher_v3_campaign.py \
     scripts/tests/test_nav_teacher_v3_point_analysis.py scripts/tests/test_nav_demos.py
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3_point_analysis.py \
@@ -93,7 +93,7 @@ elif [[ "$stage" == diagnose ]]; then
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3_failures.py prepare "${analysis[@]}"
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3_failures.py detour "${analysis[@]}"
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3_failures.py analyze "${analysis[@]}" \
-    --diagnostics "$task/build/opengothic/gothic-navmemoryteacher-diagnostics" \
+    --diagnostics "$task/build/jivat/gothic-navmemoryteacher-diagnostics" \
     --detour-plans "$task/failures-v3-first/detour/detour-plans-v3.jsonl" --parallel 3
 elif [[ "$stage" == campaign || "$stage" == evaluate || "$stage" == retry || "$stage" == visible ]]; then
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3_campaign.py \
@@ -111,7 +111,7 @@ elif [[ "$stage" != build ]]; then
   selection=(--output "$data" --roads "$task/input/places.json"
     --training-pairs "$task/input/training-pairs.jsonl" --holdout "$task/input/holdout-cv.jsonl"
     --ppo-validation "$task/input/ppo-validation.jsonl")
-  runner=(--runner "$task/build/opengothic/gothic-body-runner" --assets "$GOTHIC_DIR"
+  runner=(--runner "$task/build/jivat/gothic-body-runner" --assets "$GOTHIC_DIR"
     --save "$task/input/save.sav" --cache "$task/cache" --links "$task/input/accepted-links.txt"
     --roads "$task/input/places.json" --output "$data")
   "$task/.venv/bin/python" -X faulthandler -I scripts/nav_teacher_v3.py candidates "${selection[@]}"

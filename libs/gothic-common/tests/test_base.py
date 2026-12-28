@@ -60,14 +60,14 @@ def test_resolve_explicit_and_pointer_base(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with resolve(game_dir, environ={"OPENGOTHIC_BASE_CACHE": str(cache)}) as selected:
+    with resolve(game_dir, environ={"JIVAT_BASE_CACHE": str(cache)}) as selected:
         assert isinstance(selected, Base)
         assert selected.fingerprint == fp
         assert selected.has_file("data/sample.json")
         assert selected.json("data/sample.json") == {"ok": True}
         assert (cache / f"{fp}.use").is_file()
 
-    env = {"OPENGOTHIC_BASE": str(base_dir), "OPENGOTHIC_BASE_CACHE": str(cache)}
+    env = {"JIVAT_BASE": str(base_dir), "JIVAT_BASE_CACHE": str(cache)}
     with resolve(game_dir, environ=env) as selected:
         assert selected.read("data/sample.json") == b'{"ok": true}'
 
@@ -79,7 +79,7 @@ def test_base_rejects_corrupted_file(tmp_path: Path) -> None:
     _make_base(base_dir, fingerprint=fp, files={"data/x.bin": b"hello"})
     (base_dir / "data/x.bin").write_bytes(b"world")
 
-    env = {"OPENGOTHIC_BASE": str(base_dir), "OPENGOTHIC_BASE_CACHE": str(cache)}
+    env = {"JIVAT_BASE": str(base_dir), "JIVAT_BASE_CACHE": str(cache)}
     with resolve(tmp_path, environ=env) as selected:
         with pytest.raises(RuntimeError, match="SHA-256 differs"):
             selected.read("data/x.bin")
@@ -98,5 +98,5 @@ def test_resolve_closes_base_when_verify_native_fails(tmp_path: Path) -> None:
         resolve(
             tmp_path,
             verify_native=reject,
-            environ={"OPENGOTHIC_BASE": str(base_dir), "OPENGOTHIC_BASE_CACHE": str(cache)},
+            environ={"JIVAT_BASE": str(base_dir), "JIVAT_BASE_CACHE": str(cache)},
         )

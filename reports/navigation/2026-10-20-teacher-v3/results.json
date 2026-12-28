@@ -1237,13 +1237,13 @@
       ],
       "exit_code": 0,
       "source_head": "3f9e8fdc7ab7ba2e7a2ee505e6341f2ecc53d104",
-      "opengothic_tree": "5229c50366ded3b1e021e7cb7365dbc21146022c",
+      "jivat_tree": "5229c50366ded3b1e021e7cb7365dbc21146022c",
       "executed_binaries": false
     },
     "new_rollouts_in_final_turn": 0,
     "own_builds_removed": [
       "Ryzen ~/gothic-ai/nav-teacher-v3/build",
-      "Mac worktree OpenGothic/build"
+      "Mac worktree Jivat/build"
     ],
     "final_storage_bytes": {
       "nav_demos_v3": 4093893764,

@@ -15,7 +15,7 @@ Report the gap even when it exceeds this tolerance. The median alone does not es
 
 Engine `f1a8579a709e6b2b4d8b5f4537fa57f4c8cf5668`, Windows Vulkan, RTX 3080,
 driver 621.47. Use the same game base and content throughout. Build RelWithDebInfo with
-`OPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, `OPENGOTHIC_ENABLE_APP_CADENCE=ON`
+`JIVAT_ENABLE_FRAME_PROFILE=ON`, `JIVAT_ENABLE_APP_CADENCE=ON`
 and `TEMPEST_BUILD_DLSS=ON` as in the [DLSS setup](../2026-12-22-dlss/README.md).
 No frame generation or dynamic resolution. Ray queries, RT reflections, GI and
 full motion blur at strength 1 on, VSM and async compute off. Keep the desktop
@@ -212,16 +212,16 @@ fell at both sizes. The experimental changes have been removed.
 ### What changed in the test
 
 At engine `727054fb1e94e6ea6562c4fd2e1cfe598b07dc53`,
-[prepare](../../../OpenGothic/shader/upscale/taau_prepare.frag) chooses motion
+[prepare](../../../Jivat/shader/upscale/taau_prepare.frag) chooses motion
 at the nearest depth in a 3×3 input patch and estimates visibility and a YCoCg
-colour box. [Resolve](../../../OpenGothic/shader/antialiasing/temporal_resolve.glsl)
+colour box. [Resolve](../../../Jivat/shader/antialiasing/temporal_resolve.glsl)
 maps the jittered input position to a texel by flooring each coordinate.
 That groups 1, 2 or 4 output pixels at 1.5× and four at 2× away from the border.
 They share the same clipping bounds, motion and depth rejection even though
 the history coordinates and current sample weights can differ.
 
 For the comparison only, use bilinear clamp-to-edge for bindings 1 and 2
-in [drawTaau](../../../OpenGothic/common/graphics/renderer_post.cpp). Read
+in [drawTaau](../../../Jivat/common/graphics/renderer_post.cpp). Read
 the YCoCg box centre and half extent from the `.rgb` channels at
 `pos/inSize` with `textureLod` at LOD 0
 for clipping, before the existing extent multiplier. Keep point loads for
@@ -235,7 +235,7 @@ Use the same RTX 3080, RT settings and four viewpoints as above. Run TAA,
 TAAU 1440p and TAAU 1080p, alternating stock and experiment within each mode,
 then reverse both orders. Record separately with normal RCAS (0.75) and
 repeat the stock TAAU captures. For the two TAAU sizes also record both builds
-with `OPENGOTHIC_TAA_SHARPNESS=0`. This is a final-output control with sharpening
+with `JIVAT_TAA_SHARPNESS=0`. This is a final-output control with sharpening
 disabled. Blur and tonemapping remain active. Use one common mask across all
 12 captures, including the same shoulder columns. The 1:1 motion grids and
 paired measurements are in `.bench-out/aa2723/2725/compare/` outside Git.
@@ -277,7 +277,7 @@ warm-up. Record 700 ms still, `cloth camera-turn 40 400`, then
 `cloth camera-turn -40 400` without a cut and wait 2200 ms. For the second
 shot cut to [mv-a-walk](../../../scripts/bench/motion-vectors-clips.bench)
 with `walkmode run`, UI on and 3200 ms of recording. Compare against native
-scale with `OPENGOTHIC_TAA=0` and upscale off (CMAA2, no temporal history).
+scale with `JIVAT_TAA=0` and upscale off (CMAA2, no temporal history).
 
 The camera returned at frame 46. No rope losses in the next 67 samples.
 Compare a fixed 31-pixel profile around each row's reference rope centre
@@ -344,7 +344,7 @@ then follow device → context → hardware queue where available. Packet events
 may be emitted by another process. These four traced runs are diagnostic. There is no corrected untraced repeat here.
 
 The measurement build added two graphics markers around `newChunk()` in
-[`upscaleTemporal`](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp).
+[`upscaleTemporal`](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vcommandbuffer.cpp).
 `Upscale-restore` ends before the switch, `Upscale-chunk` spans the switch
 and `Upscale-next` ends at the next normal marker. To reproduce the alignment,
 enable `VK_EXT_calibrated_timestamps` and sample
@@ -357,11 +357,11 @@ queries. Join on the attempt's CPU `begin_ns`. Add the GPU offset from
 
 ### Resource dependencies
 
-- [Motion preparation](../../../OpenGothic/common/graphics/renderer_post.cpp)
+- [Motion preparation](../../../Jivat/common/graphics/renderer_post.cpp)
   draws a low-resolution motion field from depth and object motion.
   `Upscale-temporal` includes the pending resource-state flush and depth
   transition to shader read. The output stays in general layout.
-- [NGX](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) wraps
+- [NGX](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdlss.cpp) wraps
   existing image views and records one evaluation in the current buffer.
   The fallback blit is only on failure. Returning depth to its normal layout
   orders subsequent depth reads. The feature is reused while input stays
@@ -369,7 +369,7 @@ queries. Join on the attempt's CPU `begin_ns`. Add the GPU offset from
   wait in `ensureFeature` is on replacement. History reset alone sets `InReset`.
 - Starting a fresh command buffer invalidates cached bindings after NGX.
   The allocator reuses retired buffers. The switch records no CPU wait or
-  queue submission. With async compute off the [submit path](../../../OpenGothic/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp)
+  queue submission. With async compute off the [submit path](../../../Jivat/lib/Tempest/Engine/gapi/vulkan/vdevice.cpp)
   groups the buffers before the first swapchain use separately from the
   acquire-dependent group in one graphics submit call.
 
@@ -384,7 +384,7 @@ processes, including TAAU. It is outside the sample.
 The first four traces exposed a profiler bug. On TAAU attempt 2232 the
 swapchain marker alone ended 8.071 ms from the start, beyond the reported
 7.866 ms total. Passes used the recording thread's adopted attempt while
-the total used the main thread's current attempt. The [recorder](../../../OpenGothic/common/frameprofile.cpp)
+the total used the main thread's current attempt. The [recorder](../../../Jivat/common/frameprofile.cpp)
 now uses the same context for both. The delayed submission check in
 `gothic-frame-profile-test` failed before the fix and passed afterwards.
 The 4K analysis rejected all four original traces and accepted the four
@@ -441,3 +441,172 @@ Compute each sum per frame before taking medians.
   queue packets nor these timestamps separate NGX kernels, intra-packet stalls
   and GPU pipeline overlap. Determining their shares requires a finer GPU
   trace. No removal or performance change is justified by this evidence.
+
+## Choosing reconstruction at 1440p and 4K (#2730)
+
+Windows Vulkan, RTX 3080, driver 621.47, commit
+`ed437ee9aa6cd5865d13f249f4a29114ce46536e`. All five preceding changes
+are present. Use the same build flags, RT reflections, ray queries, GI,
+motion blur and [four shots](../../../scripts/bench/upscale-4k.bench)
+as above. Fixed sizes, no dynamic resolution, VSM, async compute or frame
+generation. The 26 processes ran in one exclusive session and exited normally.
+
+- For each of the 12 SDK-enabled rows, run [the Windows runner](../../../scripts/windows/run_perf_1440p.ps1)
+  twice with the indicated output width and height. For timing add
+  `cadence normal` after `cheat god`, replace `rec NAME` with
+  `perf sample aa/NAME` and `stop` with `perf stop`. For capture leave
+  the route intact. This gives 12 timing runs and 48 separate 30 Hz clips.
+  One sample per configuration supports a comparison on this card.
+  It cannot establish a repeatable gain under the [change criteria](#comparison-gates-for-changes).
+- Set `JIVAT_TAA=1`. For TAA and TAAU use `JIVAT_UPSCALE=off`
+  and `taau` with `JIVAT_RENDER_SCALE=1` and `0.6667` respectively.
+  For `dlaa`, `dlss`, `dlss-performance` and `dlss-ultra` leave scale unset.
+  Use `JIVAT_DLSS_PRESET=K` or `0` for the library choice.
+  With `JIVAT_DLSS_LOG=1` the Super Resolution log confirmed M for
+  Performance and L for Ultra Performance on this installation. Zero
+  requests the library default and does not guarantee a particular model.
+- Run each timing-only control once from the same source with `TEMPEST_BUILD_DLSS=OFF`.
+  Request native TAA at 1440p and plain `dlss` with the fixed 0.6667
+  override at 4K. The latter preserves a reduced input for the fallback.
+  Check the selected backend, actual input and drawable in the log.
+  A fallback alone does not force a particular scale.
+
+### Frame delivery
+
+Use the [corrected timing method](#queue-trace-at-fixed-input-2726).
+Subtract `Swapchain-wait` once from total GPU time. Count the resolve
+markers inside that total. The native TAA marker excludes work fused into
+tonemapping. Inspect each submitted frame for one reconstruction path,
+including the preparation and restore passes where applicable.
+Report the arithmetic mean of four scene percentiles, in ms, with
+linear interpolation within each scene. The 120 Hz budget is 8.33 ms.
+
+Record [PresentMon 2.6.1](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1)
+alongside timing runs only. Filter to the game process and use
+`--v1_metrics --qpc_time --no_track_input --no_track_gpu`.
+Convert QPC at 10 MHz and select events between the first and last
+CPU present call starts per scene. Drop the first interval at each boundary.
+
+Present uses consecutive event timestamps. Display uses
+`msBetweenDisplayChange` for displayed frames. Each scene had a single
+process and swap chain. The first and last calls only approximate the
+capture boundaries. For example, 4K TAAU had 2,606 submissions and 2,604
+in-window events. No in-window event had the dropped flag. A long display
+interval can still occur. Count intervals over 12.5 ms (1.5 refresh periods)
+across all scenes to expose missed refreshes hidden by P95. This diagnostic
+threshold leaves the GPU target at 8.33 ms.
+
+| Output | Mode | Input | Resolve P50 | GPU P50/P95 | Present P50/P95 | Display P50/P95 | Long / intervals |
+|---|---|---|---:|---|---|---|---:|
+| 2560×1440 | TAA | 2560×1440 | 0.175 | 7.098/7.415 | 8.332/8.431 | 8.334/8.379 | 16/2617 |
+| 2560×1440 | DLAA K | 2560×1440 | 1.302 | 8.321/8.657 | 8.338/14.584 | 8.336/14.579 | 197/2439 |
+| 2560×1440 | TAAU | 1706×960 | 0.260 | 4.771/4.966 | 8.332/8.424 | 8.333/8.373 | 0/2634 |
+| 2560×1440 | Quality K | 1707×960 | 1.219 | 5.744/6.054 | 8.331/8.425 | 8.334/8.374 | 0/2634 |
+| 3840×2160 | TAA | 3840×2160 | 0.377 | 10.878/11.361 | 10.428/16.750 | 10.422/16.706 | 676/1961 |
+| 3840×2160 | DLAA K | 3840×2160 | 2.558 | 13.677/14.229 | 14.577/16.775 | 14.580/16.720 | 1061/1573 |
+| 3840×2160 | TAAU | 2560×1440 | 0.547 | 7.113/7.469 | 8.333/8.442 | 8.334/8.381 | 33/2600 |
+| 3840×2160 | Quality K | 2560×1440 | 2.433 | 9.355/9.818 | 8.349/14.652 | 8.340/14.614 | 374/2257 |
+| 3840×2160 | Performance K | 1920×1080 | 2.385 | 7.942/8.363 | 8.336/12.554 | 8.336/12.517 | 124/2511 |
+| 3840×2160 | Performance M (SDK) | 1920×1080 | 5.013 | 10.486/10.960 | 8.375/16.748 | 8.349/16.702 | 631/2000 |
+| 3840×2160 | Ultra Performance K | 1280×720 | 2.280 | 6.092/6.450 | 8.332/8.420 | 8.333/8.368 | 0/2634 |
+| 3840×2160 | Ultra Performance L (SDK) | 1280×720 | 3.546 | 7.593/8.204 | 8.530/14.071 | 8.337/14.637 | 293/2343 |
+| 2560×1440 | TAA, SDK-free | 2560×1440 | 0.175 | 7.048/7.414 | 8.332/8.440 | 8.333/8.384 | 21/2613 |
+| 3840×2160 | TAAU fallback, SDK-free | 2560×1440 | 0.555 | 7.355/7.731 | 8.335/10.502 | 8.334/10.451 | 86/2549 |
+
+The timing profiles contained exactly one resolve family per submitted frame.
+Both SDK-free controls completed without NGX initialization. The reduced
+case logged the missing capability and used TAAU. These controls check
+functionality. They cannot isolate the cost of linking the SDK.
+
+**At the same 2560×1440 input for 4K output**, Quality K cost 2.242 ms more GPU
+time at P50 than TAAU. The reconstruction markers account for a 1.886 ms
+difference in medians. At 1440p the SDK rounded the input one pixel wider
+than the fixed scale and Quality K cost 0.973 ms more.
+
+**Matching frame cost.** No tested DLSS mode matched TAAU within 0.40 ms.
+The nearest at 4K was Ultra Performance L (+0.480 ms), or Performance K
+(+0.829 ms) if holding the preset fixed. The latter was slower in all four
+scenes. TAAU GPU P95 reached 8.657 ms in the forest and 8.531 ms on the
+market. Those two scenes accounted for 29 and 4 long display intervals.
+The forest peaked at 25.05 ms between displayed frames. At 1440p native
+TAA missed 16 refresh opportunities in the forest. Even a clean short
+sample cannot establish sustained 120 FPS.
+
+### Motion at the selected sizes
+
+Use the [quality method](#quality-method) at each output independently.
+Scale the 4K crop, tracking coordinates and travel by 2/3 for 1440p, rounding
+crop origins to even pixels. Use 134 rows, a ±4 px rope centroid, 15 shoulder
+columns and a 14×15 hair patch there. Keep the ten-triple minimum.
+The ship, forest and night port each retained 110/110 frames per mode,
+including 109 adjacent rope pairs. Lower jitter means less wobble.
+Higher luma residual RMS can also mean more noise. The second value in the
+last two columns measures correlation with native TAA.
+
+| Output | Mode | Rope jitter px | Rope contrast | Foliage RMS / correlation | Hair RMS / correlation |
+|---|---|---:|---:|---|---|
+| 1440p | TAA | 0.115 | 23.50 | 2.94 / 1 | 9.69 / 1 |
+| 1440p | DLAA K | 0.175 | 22.25 | 2.80 / 0.75 | 3.07 / 0.63 |
+| 1440p | TAAU | 0.243 | 22.94 | 3.11 / 0.69 | 3.11 / 0.32 |
+| 1440p | Quality K | 0.246 | 22.50 | 2.86 / 0.69 | 2.84 / 0.47 |
+| 4K | TAA | 0.149 | 22.75 | 1.70 / 1 | 9.93 / 1 |
+| 4K | DLAA K | 0.271 | 23.88 | 1.78 / 0.64 | 3.10 / 0.61 |
+| 4K | TAAU | 0.245 | 24.75 | 1.72 / 0.58 | 3.31 / 0.30 |
+| 4K | Quality K | 0.286 | 24.25 | 1.73 / 0.57 | 2.79 / −0.07 |
+| 4K | Performance K | 0.331 | 24.75 | 1.68 / 0.53 | 2.37 / −0.03 |
+| 4K | Ultra Performance K | 0.472 | 23.88 | 1.57 / 0.45 | 1.62 / 0.05 |
+| 4K | Performance M | 0.122 | 26.25 | 1.86 / 0.56 | 1.93 / 0.00 |
+| 4K | Ultra Performance L | 0.113 | 26.50 | 1.90 / 0.50 | 1.30 / 0.04 |
+
+At 4K compare frame 70 in motion with 143 and 160 after the stop. The
+rope remains continuous in the stopped samples, including Ultra Performance K
+despite its motion jitter. Foliage shows fine speckling with TAAU, while
+the smallest inputs soften the edges. At night the head tracks across modes
+but the background differs between the native and reduced DLSS runs.
+The hair inset passes the larger face match yet individual strands can
+shift. Treat low hair correlations as inconclusive about reconstruction
+alone. Native TAA shows distinct strands even after the stop.
+
+The market walk varied between processes. At 1440p, 23/110 frames passed
+for all four modes. Median shoulder step / width in pixels was 0.118/1.270
+for TAA, 0.098/1.140 for DLAA, 0.234/1.177 for TAAU and 0.115/1.192 for
+Quality. At 4K only 3/110 passed together. Even pairwise comparisons
+retained just 3–4 frames. For example the Quality patch scored 0.566
+against TAA at frame 70, below the 0.80 threshold. Leave the 4K shoulder
+ranking open. The [earlier controlled experiment](#taau-silhouette-experiment-2725)
+still gives no reason to adopt the proposed clipping change.
+
+### Decision for this card
+
+- **Detail at either size.** Keep native TAA. It held the rope better than
+  the K modes and retained fine hair, although some high-frequency energy
+  can be shimmer. Accept the 4K frame-time cost only with a lower frame-rate
+  target. DLAA is an optional native alternative for smoother edges with
+  headroom. It softened hair and cost more in both resolutions.
+- **1440p with a tight budget.** Use TAAU for the most headroom. Quality K
+  is a reasonable RTX option for a smoother moving shoulder at roughly
+  one extra millisecond. Both showed more rigging motion than native TAA.
+- **4K with a tight budget.** Start with TAAU at 1440p input. Expect softer
+  hair and occasional long intervals. Quality K saves GPU time over native
+  TAA, but misses the budget at this input. Performance K trades input
+  detail for time relative to Quality and still loses to TAAU on cost and
+  rope stability. Reserve Ultra Performance K for severe pressure where
+  lost foliage and hair detail and a wavering rope are acceptable. Balanced
+  remains an intermediate SDK size without a fresh measurement here.
+- **Model choice.** Keep K as the existing hint. M and L held the diagonal
+  better at the same respective inputs but raised median GPU cost by
+  2.544 and 1.501 ms. Neither justifies a global switch. RTX 40 and 50
+  were unavailable. Keep DLSS opt-in there and repeat both preset pairs
+  on each target before changing policy.
+
+Keep the [settings](../../../Jivat/common/graphics/renderer_settings.cpp)
+and defaults unchanged. Choose native detail or reduced resolution for
+performance. The built-in temporal paths work without a vendor SDK.
+At reduced size enable `[INTERNAL] temporalUpscale=1` for TAAU where
+it is not already enabled. On a capable build and device the existing
+`dlss` choice replaces that resolve or native TAA. Keep model hints on
+the bench. No new player controls or SDK distribution are needed.
+Keep [dynamic scale](../2026-12-22-dynamic-scale/README.md) off by
+default. Recovery improved but some transitions still exceed the 1.5×
+interval limit. Use the [standalone and game checks](../2026-12-22-dlss/README.md)
+separately for isolation and NGX shutdown.

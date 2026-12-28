@@ -95,14 +95,14 @@ From the root worktree:
 
 ```sh
 RYZEN_CLEAN_IDLE_HOURS=0 \
-REMOTE_ENV='OPENGOTHIC_BASE_CACHE=/home/kaifaty/gothic-ai/item-wake/base-cache OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/item-wake/base-store' \
+REMOTE_ENV='JIVAT_BASE_CACHE=/home/kaifaty/gothic-ai/item-wake/base-cache JIVAT_BASE_STORE=/mnt/shared/gothic-ai/item-wake/base-store' \
   ~/.codex/checks/gothic/engine-targets.sh . \
   gothic-physics-contract gothic-ragdoll-contract gothic-ragdoll-save-contract
 
 export BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet RYZEN_CLEAN_IDLE_HOURS=0
 export RYZEN_LOCK_WAIT=3600 TIMEOUT=600 WORLD=NEWWORLD.ZEN
-export OPENGOTHIC_BASE_CACHE=/home/kaifaty/gothic-ai/item-wake/base-cache
-export OPENGOTHIC_BASE_STORE=/mnt/shared/gothic-ai/item-wake/base-store
+export JIVAT_BASE_CACHE=/home/kaifaty/gothic-ai/item-wake/base-cache
+export JIVAT_BASE_STORE=/mnt/shared/gothic-ai/item-wake/base-store
 ITEM_WAKE=0 ITEM_HULLS=1 scripts/bench.sh item-wake "$PWD/.bench/item-wake-20261030-resume/off-grid"
 ITEM_WAKE=1 ITEM_HULLS=1 scripts/bench.sh item-wake "$PWD/.bench/item-wake-20261030-resume/on-grid"
 

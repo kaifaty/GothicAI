@@ -24,14 +24,14 @@ The rule "cut the corner – start issue" is based on the honesty of the author.
 
 ## Current implementation
 
-- **A week for `main`** — 2026-10-26 `7d18eb5dc` … 2026-11-02 `b2f951d2a`: 298 PR. Without `reports/`, `docs/` and `OpenGothic/lib` — 1 130 files are +168 thousand lines. The largest parts: `scripts/` +70 thousand (of which `scripts/content` +24 thousand) `OpenGothic/common` +36 thousand `server` +28 thousand, `OpenGothic/tests` +12 thousand. One run does not read so much, so the audit is divided into sections, and Codex he chooses where to dig `git log` and `git diff`.
+- **A week for `main`** — 2026-10-26 `7d18eb5dc` … 2026-11-02 `b2f951d2a`: 298 PR. Without `reports/`, `docs/` and `Jivat/lib` — 1 130 files are +168 thousand lines. The largest parts: `scripts/` +70 thousand (of which `scripts/content` +24 thousand) `Jivat/common` +36 thousand `server` +28 thousand, `Jivat/tests` +12 thousand. One run does not read so much, so the audit is divided into sections, and Codex he chooses where to dig `git log` and `git diff`.
 - **`codex-worker scout`** — Codex only reads an existing folder, without worktree and branch. It is based on a ChatGPT subscription Mac.  GitHub CI Codex works only on the API-key with payment for tokens, and the subscription token is not put in the secrets of GitHub.
 - **Bridging `debt.py sync`** already leads issues on the hidden key. The new `ingest` team is reusing it.
 
 ## Border
 
  Codex doesn’t get visual work, even on a review. Excluded from audit:
-- `OpenGothic/shader`, `OpenGothic/common/graphics`, `OpenGothic/common/ui`;
+- `Jivat/shader`, `Jivat/common/graphics`, `Jivat/common/ui`;
 - `scripts/content`, `scripts/meshes`, `scripts/hd`;
 - `shorts/`, `site/`, `launcher/app`.
 
@@ -41,7 +41,7 @@ In the rest of the code, Codex misses everything that serves the view: render, m
 
 - **Audit slices of the week.** Each slice is a separate slice scout. His answer is JSON according to the [task](codex-audit-prompt.md) scheme, no more than 8 finds, the most expensive first-class finds.
   - A: `server`, `*-service`, `evals`, `libs`.
-  - B: `OpenGothic/common` excluded, `OpenGothic/ai_bridge`, `OpenGothic/tests`.
+  - B: `Jivat/common` excluded, `Jivat/ai_bridge`, `Jivat/tests`.
   - C: `scripts` excluded, `launcher/core`, `.github`.
 - **Discussion.** Separate scout on issues `долг-авто`, in which "Percent" and "How to repay" more plugs.
 - **`debt.py ingest <файл>`.** Checks JSON on the scheme and every quote: the file is in HEAD, the lines within it. Finding without correct quotes throws away with a reason in terms of. Key key — `codex:<вид>:<путь>#<символ>`. The find that Codex compared "#N"or the key that you already have issuedoes not create.

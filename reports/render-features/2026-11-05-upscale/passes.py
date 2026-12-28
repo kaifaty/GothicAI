@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GPU encoder intervals of perf.sh runs with OPENGOTHIC_GPU_PASSES=1, for the temporal upscale (graphics plan 1г).
+"""GPU encoder intervals of perf.sh runs with JIVAT_GPU_PASSES=1, for the temporal upscale (graphics plan 1г).
 
     python3 passes.py <perf dir> [<perf dir> ...]
 

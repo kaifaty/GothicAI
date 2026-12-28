@@ -46,9 +46,9 @@ Close two visual gaps left over from `GrassAuto v1` and the remaster of waterfal
 
 ## 3. Switches
 
-- `[INTERNAL] grassBend=1`, `OPENGOTHIC_GRASS_BEND=0|1`,  `grass bend on|off|default` test bench - multi-actor elastic remining (extension of the existing key).
-- `[INTERNAL] grassFlora=1`, `OPENGOTHIC_GRASS_FLORA=0|1`,  `grass flora on|off|default` test bench - wildflowers, forest ferns and swamp horn.
-- `[INTERNAL] aquaticFlora=1`, `OPENGOTHIC_AQUATIC_FLORA=0|1`,  `aquatic on|off|default` test bench - modern aquatic and coastal vegetation (`VF2_AQUATIC_FLORA = 0x400`).
+- `[INTERNAL] grassBend=1`, `JIVAT_GRASS_BEND=0|1`,  `grass bend on|off|default` test bench - multi-actor elastic remining (extension of the existing key).
+- `[INTERNAL] grassFlora=1`, `JIVAT_GRASS_FLORA=0|1`,  `grass flora on|off|default` test bench - wildflowers, forest ferns and swamp horn.
+- `[INTERNAL] aquaticFlora=1`, `JIVAT_AQUATIC_FLORA=0|1`,  `aquatic on|off|default` test bench - modern aquatic and coastal vegetation (`VF2_AQUATIC_FLORA = 0x400`).
 
 ## 4. Acceptance criteria
 
@@ -59,7 +59,7 @@ Close two visual gaps left over from `GrassAuto v1` and the remaster of waterfal
    - **Waterfalls and Lakes (`4_-4` Xardas and `6_-5` Second Falls, `aquatic off | on` + Live clips):** the duckweed turned into a living wet carpet of small leaves with soft edges; lilies and lotuses - clear wax with veins, shine and swaying on the waves without a black 1-bit border; the reed is ribbed, with a gradient and parting when the hero passes through shallow water.
    - **Meadows and Dark Forests (`SWEETGRASS_01` / `WALDBODEN_03` / `DARKWOOD_BODEN_01`, `grass flora off | on`):** natural spots of wild flowers in meadows (without motley noise), arc-like ferns in the Dark Forest, a horn in the swamp.
    - **Multi-actor elastic recoiling (live video of walking / running hero + NPC next to you):** smooth divergence of grass under the hero and NPC with visible elastic restoration of the trail behind the `~2 с`, `0` plumes TAAU.
-3. **Productivity (2560×1440 `quiet` RTX 3080, `OPENGOTHIC_GPU_PASSES=1`):**
+3. **Productivity (2560×1440 `quiet` RTX 3080, `JIVAT_GPU_PASSES=1`):**
    - `GrassBend` compute `<= 0,02 мс`  `0,000 мс` in the city (`> 0` only if grass is available);
    - the total delta `GrassFlora` + `AquaticFlora` is placed in `<= 0,35 мс`  1440p (~`100+ FPS`).
 4. **Mandatory inspections PR:** `engine-platform-link`, `engine-rpg-link`, `scripts/island.sh` ( `platform`), `python3 scripts/check.py run --all`, `debt.py`, `engine_layers.py`, 4/4 green CI.
@@ -77,7 +77,7 @@ Implemented in the pure layer of `platform` (`0` B binary assets in git, `0` str
 - **Circle 2:** in 1080p the ferns at the crypt and the nearby duckweed/jugs at the waterfall of Xardas looked great but `pickFlora` there were two exact errors 1) hash bit correlation (`(h >> 23) & 0x3FFu` crossed over with the survival filter `(h >> 20) & 1023u` in `grassplace.cpp`); 2) excessive shift of `>> 8` instead of `>> 16` to `floraPatchDensity`, which is why `patchA` went beyond `0..255` and turned the pockets of the meadow into a solid carpet of flowers; plus duckweed in the distance (`>8 м`) serela from the flat speculative reflection of the sky (`roughness 0,22..0,38`).
 - **Circle 3 (adopted):** corrected the shift `>> 16` (fixed with the `<= 255` assert and the upper threshold `< 8 %` colors in `gothic-grass-test`), introduced an independent hash `floraCellHash`, soft organic fields of species natural diameter of the flower `4,6 см`, velvet roughness of the top of the duckweed `0,48..0,56` with macro islands of drift and the hero's race through the Lobart meadow (`meadow_bend_live.mp4`, 144 frame). All 6 scenes (`xardas_aquatic`, `xardas_lily`, `second_aquatic`, `meadow_flora`, `forest_flora`, `farm_flora`) and 3 live MP4 clips clean of artifacts and plumes TAAU.
 
-### Productivity on the RTX 3080 (`2560×1440`, `quiet`, `OPENGOTHIC_GPU_PASSES=1`)
+### Productivity on the RTX 3080 (`2560×1440`, `quiet`, `JIVAT_GPU_PASSES=1`)
 
 | Scene (`grass_v2_perf.bench`) | `GrassBend` | `Grass` | `GBuffer` | `TOTAL_GPU` p50 | GPU-FPS | Staffing |
 |---|---:|---:|---:|---:|---:|---:|

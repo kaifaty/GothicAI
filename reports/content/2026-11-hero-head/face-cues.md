@@ -52,7 +52,7 @@ Hence the conclusion for the game: the real signs of lying are almost invisible,
 
 ## Current implementation
 
-**Engine** (the path from `OpenGothic/common/graphics/`, except `ai_bridge/`):
+**Engine** (the path from `Jivat/common/graphics/`, except `ai_bridge/`):
 - **`FaceRig`** (`mesh/facerig.*`).
   - Expression - ready-made animation from the profile `face`: frames with shape weights by their names, their `frame_ms`, frames loop (`facerig.cpp:376-379`).
   - Running — `startAnim(name, intensity, timeUntil)`. New animation on the layer extinguishes the former on the same layer (`facerig.cpp:266-273`), there are no priorities between the layers.

@@ -243,7 +243,7 @@ def main() -> int:
     parser.add_argument("--legacy-placement", default="NEWWORLD.ZEN/base_gothic/19355")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     parser.add_argument("--output", type=Path, default=Path.home() / ".local/share/gothic-ai/saves/destruction" / f"step3-traces-{stamp}")
-    parser.add_argument("--game-bin", type=Path, default=ROOT / "OpenGothic/build/opengothic/Gothic2Notr")
+    parser.add_argument("--game-bin", type=Path, default=ROOT / "Jivat/build/jivat/Gothic2Notr")
     parser.add_argument("--gothic-dir", type=Path, default=Path(os.environ.get("GOTHIC_DIR", "/Volumes/DevSSD/Dev/games/Gothic II")))
     parser.add_argument("--port", type=int, default=47831)
     parser.add_argument("--timeout", type=float, default=180)

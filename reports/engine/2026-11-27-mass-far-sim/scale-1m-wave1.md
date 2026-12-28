@@ -30,7 +30,7 @@
 
 ## 2. Root causes (by code)
 
-1. **Double complete linear circumvention of `Nearby::at(g)` in `buildRow()` (`OpenGothic/common/society/decide.cpp:572-609, 664-673`):**
+1. **Double complete linear circumvention of `Nearby::at(g)` in `buildRow()` (`Jivat/common/society/decide.cpp:572-609, 664-673`):**
    - Primary `travel_limit_min = 60` list `Nearby::at(g)` it contains thousands of goals, of which >75 % — `pee_outdoors` and `sleep_ground`.
    - `buildRow()` linearly scans the entire menu list (even when almost all the views are already saturated) and then scans the entire `Nearby::at(home)` again to calculate `Option::back` (if there is even one option outside of `reach`, the cycle goes all the way to the end of the list).
    - Each element is called `guildMay` (`std::binary_search`) and `fillsCritical` (7 cycle needs).

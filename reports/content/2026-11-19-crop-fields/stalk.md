@@ -66,7 +66,7 @@ View: user, 2026-11-20 - "stems look much better". Circle of edits C2 - below.
 
 ## Cost (2026-11-20)
 
-`PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh crop-field-10 crop-field-11 crops-onar`:  [`perf-crops-onar.bench`](../../../scripts/bench/perf-crops-onar.bench) script, four types of Onar field, noon, 8 with appearance, order A B B A with one application on assembly `main` `2ee2a9352`. A - `crop-field-10`, rye with cards (step A); B — `crop-field-11`, same arrangement, rye stalks. Ryzen, Vulkan, 1728×1117. Report: `.bench/perf-content-20261120T113006Z-63588/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261120T113006Z-63588/`.
+`PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh crop-field-10 crop-field-11 crops-onar`:  [`perf-crops-onar.bench`](../../../scripts/bench/perf-crops-onar.bench) script, four types of Onar field, noon, 8 with appearance, order A B B A with one application on assembly `main` `2ee2a9352`. A - `crop-field-10`, rye with cards (step A); B — `crop-field-11`, same arrangement, rye stalks. Ryzen, Vulkan, 1728×1117. Report: `.bench/perf-content-20261120T113006Z-63588/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261120T113006Z-63588/`.
 
 Time of video card in aisles, average of two repetitions, MS:
 
@@ -137,7 +137,7 @@ Footage – one run of [`crop-fields-stalks.bench`](../../../scripts/bench/crop-
 
 ### Price after lap C2
 
-`PERF_ENV='OPENGOTHIC_GPU_PASSES=1' scripts/perf-content.sh crop-field-11 crop-field-15 crops-onar`: the same four views of the north field of Onar, order A B B A one application on the assembly `main` `b41075773` (plus the new shooting script, the code does not change). A — `crop-field-11` (Stems of step C1, 480 on m² stripless), B — `crop-field-15`. Report: `.bench/perf-content-20261120T180313Z-10171/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261120T180313Z-10171/`.
+`PERF_ENV='JIVAT_GPU_PASSES=1' scripts/perf-content.sh crop-field-11 crop-field-15 crops-onar`: the same four views of the north field of Onar, order A B B A one application on the assembly `main` `b41075773` (plus the new shooting script, the code does not change). A — `crop-field-11` (Stems of step C1, 480 on m² stripless), B — `crop-field-15`. Report: `.bench/perf-content-20261120T180313Z-10171/`, in storage `/mnt/shared/gothic-ai/perf-content-worktrees/runs/perf-content-20261120T180313Z-10171/`.
 
 | Type | `Grass` S1Ms | `Grass` S3Ms | All passes C1Ms | All passes C3Ms |
 |---|---:|---:|---:|---:|
@@ -161,7 +161,7 @@ According to the user ("Yes, turn on"). Work Content – `working-35`: `working-
 - Two tool edits for this: `building_set.py compose` transfers `grass.d` (test to the test `test_building_set.py`); `crop_field_life.py` puts the relief of the arable land with its `crop_ground/earth_normal.dds` file - the record used to refer to the meadow file, and `compose` refused.
 - `working-35` it is also associated with `crop-field-15` (except `composition.json` and licenses).
 - The game in the main copy was collected by 18 November, before the stem code: with it, the rye record would be discarded. Reassembled from `main`, the previous file is next to `Gothic2Notr.before-rye-stalks`.
-- Check: run `crop-onar-top` on Mac with the main copy without `OPENGOTHIC_CONTENT`: the layer applied (added=12710, removed=73), rye is stems. Footage off git: `.bench-out/working-35-check/`.
+- Check: run `crop-onar-top` on Mac with the main copy without `JIVAT_CONTENT`: the layer applied (added=12710, removed=73), rye is stems. Footage off git: `.bench-out/working-35-check/`.
 
 User comments after inclusion, in the work the following step: stems "bending in half, as if broken" - broken line; the ear looks good in the distance, not close to similar - you need levels of detail of the ear over the distance.
 

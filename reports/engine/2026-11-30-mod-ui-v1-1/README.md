@@ -1,7 +1,7 @@
 # Mod-UI v1.1: declarative widget tree and permanent HUD layer for mods
 
 Date: 2026-11-30
-Area: `OpenGothic/common/modkit/` ( `rpg`), `OpenGothic/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/ember_combat/`
+Area: `Jivat/common/modkit/` ( `rpg`), `Jivat/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/ember_combat/`
 
 ## 1. Goal and quantitative reference
 
@@ -31,11 +31,11 @@ Area: `OpenGothic/common/modkit/` ( `rpg`), `OpenGothic/common/ui/` (layer `goth
 - **What's there:**
   - `Tempest::Painter` + `Resources::loadTexture` (it already supports the `mods/<id>/content/` stack from Phase 5A).
   - `Item::drawInventoryRecord(InventoryRenderer&, const ItemRecord&, ...)` (brought out PR #1897) - allows rendering 3DPreview of any object inside the widget `item_preview`.
-  - `ModPanelMenu` (`OpenGothic/common/ui/modpanelmenu.*`) it is already built into `MainWindow` and routing `modkit:panel_action`.
+  - `ModPanelMenu` (`Jivat/common/ui/modpanelmenu.*`) it is already built into `MainWindow` and routing `modkit:panel_action`.
 - **The gaps that we close:**
-  1. `PanelSpec` contains only flat `rows`/`actions` – add a typed `UiNode` (`vstack`, `hstack`, `card`, `text`, `kv`, `bar`, `badge`, `button`, `item_preview`, `image`, `divider`, `spacer`) and optional panel sizes `width`/`height` in the new `OpenGothic/common/modkit/modui.h` module ( `rpg` layer without inflating `modcombat.h`).
-  2. There is no permanent HUD layer for mods – add `HudWidgetSpec`, `tx:set_hud(spec)` / `tx:remove_hud(id)` transactional operations (with namespace owner verification)  `Gothic::onSetModHud` / `onRemoveModHud` / `onClearModHud` signals and `ModHudOverlay` (`OpenGothic/common/ui/modhudoverlay.*`,  `gothic`), which does not intercept input and is hidden when hidden HUD / download / main menu.
-  3. There is no common widget tree layout engine – we take out a common two-pass folder/renderer `OpenGothic/common/ui/moduirenderer.{h,cpp}` (measure → layout → paint + hit-test buttons + 3D `item_preview`),  `ModPanelMenu` and `ModHudOverlay` are used simultaneously without duplication of code.
+  1. `PanelSpec` contains only flat `rows`/`actions` – add a typed `UiNode` (`vstack`, `hstack`, `card`, `text`, `kv`, `bar`, `badge`, `button`, `item_preview`, `image`, `divider`, `spacer`) and optional panel sizes `width`/`height` in the new `Jivat/common/modkit/modui.h` module ( `rpg` layer without inflating `modcombat.h`).
+  2. There is no permanent HUD layer for mods – add `HudWidgetSpec`, `tx:set_hud(spec)` / `tx:remove_hud(id)` transactional operations (with namespace owner verification)  `Gothic::onSetModHud` / `onRemoveModHud` / `onClearModHud` signals and `ModHudOverlay` (`Jivat/common/ui/modhudoverlay.*`,  `gothic`), which does not intercept input and is hidden when hidden HUD / download / main menu.
+  3. There is no common widget tree layout engine – we take out a common two-pass folder/renderer `Jivat/common/ui/moduirenderer.{h,cpp}` (measure → layout → paint + hit-test buttons + 3D `item_preview`),  `ModPanelMenu` and `ModHudOverlay` are used simultaneously without duplication of code.
   4. `ModPanelMenu` did not participate in `drawGameFrame` (for 3D previews) and did not have deterministic hooks for visual test bench – connect `modPanel.draw(cmd)` to `drawGameFrame`, `onWorldChanged()` to `MainWindow`, and expand the test environment commands `modui` (`panel-open`, `panel-action`, `panel-status`, `panel-close`, `hud-status`).
 
 ## 4. Acceptance criteria

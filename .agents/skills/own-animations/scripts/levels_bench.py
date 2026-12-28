@@ -7,7 +7,7 @@ are filmed from the side first; --side (left and right moves) puts the front vie
 view to the side the hero goes. --wait covers the move and the settle (1700 ms for a 1.12 s roll, longer for a heavy
 one). Run it on the Mac twice, with the game's content and with the new one:
 
-    TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local OPENGOTHIC_CONTENT=<content dir> scripts/bench.sh <out.bench> <bench dir>
+    TIMEOUT=900 WORLD=NEWWORLD.ZEN BENCH_HOST=local JIVAT_CONTENT=<content dir> scripts/bench.sh <out.bench> <bench dir>
 """
 import argparse
 
@@ -24,7 +24,7 @@ if args.side:
 else:
     views = [("", (400, 110, 270)), ("-q", (420, 140, 315)), ("-front", (420, 120, 0)), ("-slow", (400, 110, 270))]
 out = [f"# {args.ani} by 1H talent: novice (HUMANS), fighter (HUMANS_1HST1), master (HUMANS_1HST2); four views, the last slowed 3x.",
-       "# WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=/abs/content",
+       "# WORLD=NEWWORLD.ZEN JIVAT_CONTENT=/abs/content",
        "seed 73013", "cheat god", "set time 12 0", "release all", "overlay off", f"goto {SPOT}", "wait 500", "watch player", "clear 3000",
        "melee-shadow weapon 1h", "wait 1500", ""]
 for key, (skill, talent) in (("nov", (10, 0)), ("fig", (40, 1)), ("mas", (80, 2))):

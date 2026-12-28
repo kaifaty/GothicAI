@@ -10,7 +10,7 @@
 # signature keeps the microphone permission across rebuilds; without one the app is signed ad hoc and
 # macOS asks for the microphone again after every build.
 #
-# The app runs the services and the game from this repository (launcher/core, OpenGothic/build), so
+# The app runs the services and the game from this repository (launcher/core, Jivat/build), so
 # it is built for this checkout and this Mac.
 set -euo pipefail
 
@@ -81,7 +81,7 @@ if [ "$INSTALL" = 1 ] && pgrep -f "$TARGET/Contents/MacOS/" >/dev/null; then
 fi
 
 # the game's own bundle, so it has a name and an icon in the Dock (the launcher prefers it)
-if [ -x "$ROOT/OpenGothic/build/opengothic/Gothic2Notr" ]; then
+if [ -x "$ROOT/Jivat/build/jivat/Gothic2Notr" ]; then
   "$ROOT/scripts/make-dev-app.sh" >/dev/null
 fi
 

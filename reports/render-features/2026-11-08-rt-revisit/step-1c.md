@@ -50,12 +50,12 @@ The samples are five times shorter than the Far range, so they don’t need piec
 
 **A piece in the ray scene - up to two BLAS: solid and alpha test, on geometry on the mix.** So the frames do not overlap (except for the edges of neighboring pieces), no more 806 is added to the instances, and changing the piece only touches it.
 
-1. **`RtScene`: record-line.** The slot recording is taken from the `rtDesc` segment allocator, not by number `prefix + слот`. The whole landscape (`OPENGOTHIC_STREAMING=0`, `-benchmark`) remains: either the former prefix, or two of the same slots - to choose from the artist, the picture is the same.
+1. **`RtScene`: record-line.** The slot recording is taken from the `rtDesc` segment allocator, not by number `prefix + слот`. The whole landscape (`JIVAT_STREAMING=0`, `-benchmark`) remains: either the former prefix, or two of the same slots - to choose from the artist, the picture is the same.
 2. **Geometry for rays in pages.** Two candidates, meter and code selection, with a record in the report:
    - **And.** In the third page buffer - 32-bit indexes of the slug in the coordinates of the page (768 bytes per meglet, about +27 % to the memory of the pages). He's only in the ray scene. Buckets "are texture, page: few"are, and they are permanent.
    - **B.** Indices for the BLAS build are temporary, and the hit shader reads the 8-bit indices of the damper by bit in the `rtDesc`. Memory does not add, but all shaders of hitting have a second reading path.
 3. **BLAS build up** and released through `Resources::recycle` when the piece is removed. Flag is a fast track. Compression is not in this step: memory is measured and recorded.
-4. **`World::World`:**  `streamLandscape` ray condition goes away; `-benchmark` and `OPENGOTHIC_STREAMING=0` keeps the whole path.
+4. **`World::World`:**  `streamLandscape` ray condition goes away; `-benchmark` and `JIVAT_STREAMING=0` keeps the whole path.
 
 **Rejected in advance:**
 - BLAS for each mix with a regular slot - the easiest, but the mixing of one piece overlaps entirely; this is the case that NVIDIA warns against Unreal.
@@ -67,7 +67,7 @@ The view does not change, so acceptance - numbers and frame comparisons; the use
 
 - **Picture.**
   - `gi-eye-check.sh` it is a fast-paced, the previous sills.
-  - Four `streaming-shots` locations with loading and with `OPENGOTHIC_STREAMING=0`: `scripts/gi_compare.py` cells at least 95 % of cells within the range ±5 %. The frames under GI between runs are bitwise not the same, so the tolerance.
+  - Four `streaming-shots` locations with loading and with `JIVAT_STREAMING=0`: `scripts/gi_compare.py` cells at least 95 % of cells within the range ±5 %. The frames under GI between runs are bitwise not the same, so the tolerance.
   - Open place at low sun (rise or sunset): a couple of frames and a number - catches mountains outside Far.
 - **Frame.**
   - `streaming-flythrough` under the beams: p99 frame is not worse than a single path under the beams than on 1 ms.
@@ -98,7 +98,7 @@ Not agreed – analysis and stop with numbers, not selection.
 - **Price A is memory, and it is known in advance.** Mashlet in page – 2304 byte of vertices and 256 bytes of 8-bit indices; the third buffer adds 768 bytes, which is **+30 %** to pages and only with `-rt 1`. On warming up, the pages are occupied at 34,34 MB ([streaming](../../../docs/world-streaming-measurements.md)), which means about +10 MiB. The whole path holds 32-bit indexes all over the world, so that in pieces there are no more than there.
 - **Buckets of "text, page" are permanent.** The page doesn’t move and lives until the end of the world, so the bucket isn’t freed or recreated: a new one only appears when the texture first hits the page.
 
-**Slot with a segment `rtDesc`.** Slot recording is taken from the segment allocator (the least suitable free, freed merge with neighbors), `instanceCustomIndex` is the first entry. **Whole landscape** (`OPENGOTHIC_STREAMING=0`, `-benchmark`) — the same slots, not the prefix `Landscape` the whole world gives the same two BLAS (Same geometry in the same order, mask `0xFF`flags), only in slot instances, not 0 and 1. One code path instead of two.
+**Slot with a segment `rtDesc`.** Slot recording is taken from the segment allocator (the least suitable free, freed merge with neighbors), `instanceCustomIndex` is the first entry. **Whole landscape** (`JIVAT_STREAMING=0`, `-benchmark`) — the same slots, not the prefix `Landscape` the whole world gives the same two BLAS (Same geometry in the same order, mask `0xFF`flags), only in slot instances, not 0 and 1. One code path instead of two.
 
 **BLAS build-up `Landscape`** when creating, that is, when publishing a piece, and gives to `Resources::recycle` when leaving. Slot takes the next frame in `VisualObjects::updateRtScene`, like objects. Water as before: its BLAS mix and regular slot, now from page buffers.
 
@@ -183,7 +183,7 @@ Data - `/mnt/shared/gothic-ai/rt-1c/2026-11-13/`: `before/`, `after/`, `perf/`, 
 | Verification | Outcome |
 |---|---|
 | `gi-eye-check.sh` loaded, the thresholds are the same | passed. `gi-clips`: 77 % ±15 % of cells, dark interiors 80 %. Outside the box, the same cells as `main` (in one frame 5 → 4). Rotation - 1,6 %, attenuation - 900 ms, watchman of addiction - ok, GI in places ≤1,13 ms |
-| `streaming-shots`, snippets against `OPENGOTHIC_STREAMING=0`, cells ±5 % (`gi_compare.py --tolerance 5`) | **100 %  96 cells**, deviation ≤1 %. Before the addition of arrays and after - the same |
+| `streaming-shots`, snippets against `JIVAT_STREAMING=0`, cells ±5 % (`gi_compare.py --tolerance 5`) | **100 %  96 cells**, deviation ≤1 %. Before the addition of arrays and after - the same |
 | Low sun low sun (`streaming-shots-low-sun`four places in 20:30The island is also in 6:00) | **100 %  103 cells** ±5 %, harbor 0,97–1,00. Pairs indistinguishable (`view/low-sun-*-pair.png`) |
 
 Pairs differ most in the harbor: in 38 % of pixels are greater than in 2 level, the average difference is the difference 3,3. The phase correlation is a shift of the frame to (0,09; −0,06) pixel, the sharpness of the frames is the same. The camera looks from the hero, and the hero after `goto pos` settles down in physics in a different number of frames, as the loading waits for pieces. Light does not change: the cells converge 1 %.
@@ -245,7 +245,7 @@ Both new protections are tested by breakdown: without shifting the indexes to th
 |---|---|
 | rayless, loading | script completed, 5 frames, 109 s |
 | `-rt 1`, without GI, loading | completed, 5 frames, 48 s; `ray query = 1`, `streaming=1` |
-| `-rt 1 -gi 1`, solid (`OPENGOTHIC_STREAMING=0`) | completed, 140 s |
+| `-rt 1 -gi 1`, solid (`JIVAT_STREAMING=0`) | completed, 140 s |
 | `-rt 1 -gi 1`, loading, three launches | two completed (145 and 156 s), one lost the device at 82 second |
 
 -  `-rt 1 -gi 1` frames on pieces vs. whole (`gi_compare.py --tolerance 5`): 100 % of 120 cells in ±5 %, median 1,00 on all five frames.

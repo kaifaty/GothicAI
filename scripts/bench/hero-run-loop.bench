@@ -2,7 +2,7 @@
 # and in three quarters from the front, then the legs close from the side three times slowed down - judge the feet on
 # the ground and the seam of the loop. Run it twice with the same build, the content root before and after, and judge
 # the takes side by side. A new game, noon, no armour.
-#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=<root> \
+#   TIMEOUT=600 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=local WORLD=NEWWORLD.ZEN JIVAT_CONTENT=<root> \
 #     scripts/bench.sh scripts/bench/hero-run-loop.bench <abs out>
 seed 73013
 cheat god

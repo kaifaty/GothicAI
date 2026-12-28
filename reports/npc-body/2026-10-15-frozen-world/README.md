@@ -34,13 +34,13 @@ The battle in the arena depended on the whole world.
 
 ## Design
 
-- **The generator at the participants of the arena** (`OPENGOTHIC_BODY_SCRIPT_RNG=isolated`). `GameScript`
+- **The generator at the participants of the arena** (`JIVAT_BODY_SCRIPT_RNG=isolated`). `GameScript`
   it maintains a separate stream for each registered NPC. `rand()` the NPC stream is the one whose code is
   executed: Owner of `FightAlgo`, attacking in damage calculation, NPC in its methods.
   `Hlp_Random` takes the `self` stream from the script. The rest of NPC, as before, take the overall flow.
   `BodyArena` sowing streams of participants from the seed arena and roles in the same three points where the common is re-exposed.
   Without the flag, the behavior is the same: on 64 duels, tick-to-tick with the old realtime standard.
-- **A Frozen World** (`OPENGOTHIC_FREEZE_WORLD=1`). While the arena is set up, ticking and
+- **A Frozen World** (`JIVAT_FREEZE_WORLD=1`). While the arena is set up, ticking and
   animated only its participants and hero. Other NPC, interactive objects and the sound of the world stand.
   Geometry, collisions and NPC itself remain in place. Freezing is effective from the beginning of preparation
   arenas, so the dumping has become cheaper.
@@ -51,7 +51,7 @@ An isolated generator changes specific episodes, but not distribution: randomnes
 chance. In the same 64 duels, BC wins 64 with a common generator and 63 with an isolated one. Therefore
 the assessment that is compared to the training should be carried with the same flag. For example,
 [`body-stage9-duels.sh`](../../../scripts/body-stage9-duels.sh) with
-`DUELS_SETENV=OPENGOTHIC_BODY_SCRIPT_RNG=isolated`. The gate configuration has not changed.
+`DUELS_SETENV=JIVAT_BODY_SCRIPT_RNG=isolated`. The gate configuration has not changed.
 
 ## Equivalence test
 

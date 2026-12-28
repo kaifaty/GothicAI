@@ -1,0 +1,63 @@
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
+@@ -221,9 +221,33 @@
+   return (intensity * color) / pdf;
+   }
+
+-vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
++#include "lighting/rt/probe_common.glsl"
++
++// Sample the receiver's eight possible probes, assuming every slot is valid.
++vec3 sampleOrigin(vec3 pos, vec3 norm, out float missing) {
++  probeQuery q;
++  probeQueryInitialize(q, pos + norm * probeCageBias, probeGridLod(pos, scene.camPos, scene.probeLodScale));
++  Random pick = srand(uvec2(gl_FragCoord.xy), frameId ^ 0x7f4a7c15u);
++  vec3 result = pos;
++  float total = 0.0;
++  while(probeQueryProceed(q)) {
++    vec3 node = probeQueryWorldPos(q);
++    vec3 d = node - pos;
++    if(dot(d,norm)<=0.0)
++      continue;
++    float w = max(0.01,dot(normalize(d),norm)) / (dot(d,d)+0.00001);
++    total += w;
++    if(randf(pick)*total < w)
++      result = node;
++    }
++  missing = total>0.0 ? 0.0 : 1.0;
++  return result;
++  }
++
++vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection, bool shift, out float missing) {
++  missing = 0.0;
+   // Bound work even for paths trapped between nearly lossless surfaces.
+-  const int numBounces = 129;
++  const int numBounces = 2;
+
+   Random rngState   = srand(uvec2(gl_FragCoord.xy), scene.tickCount32);
+   vec3   thruput    = vec3(1);
+@@ -298,7 +322,7 @@
+       color += thruput*direct*Fd_Lambert;
+
+     if(bounce==0)
+-      ;//color += thruput*(hit.norm.y*0.25+0.75) * NightAmbient;
++      if(shift) rayOrigin = sampleOrigin(rayOrigin,hit.norm,missing);
+     }
+
+   return vec4(color, depth);
+@@ -337,10 +361,13 @@
+   const vec3 origin = s.xyz/s.w;
+   const vec3 dir    = normalize(e.xyz/e.w - origin);
+
+-  const vec4 pt = pathtrace(origin, dir);
++  float unused, missing;
++  const vec4 pt = pathtrace(origin, dir, false, unused);
++  const vec4 moved = pathtrace(origin, dir, true, missing);
+   if(pt.a==0)
+     discard;
+
+-  outColor = vec4(pt.rgb * scene.exposure, 1.0/(frameId+1.0));
++  const vec3 y = vec3(0.2126,0.7152,0.0722)*scene.exposure;
++  outColor = vec4(dot(pt.rgb,y),dot(moved.rgb,y),missing,1.0/(frameId+1.0));
+   gl_FragDepth = nonLinearDepth(pt.a, scene.clipInfo);
+   }

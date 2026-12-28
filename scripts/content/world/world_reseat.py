@@ -12,8 +12,8 @@ emits a valid vob layer (`worlds/<WORLD>/vobs.d/<layer>`) with `"move"` entries 
 burial/clearance relative to the ground (`y_new = y_orig + (ground_b - ground_a)`), its horizontal position and its
 3x3 rotation matrix.
 
-Every rule of OpenGothic/common/world/voblayer.cpp is enforced before writing:
-- only base `Model` nodes without save-bound classes, movable physics (`OpenGothic/data/movable-vobs.csv`) or
+Every rule of Jivat/common/world/voblayer.cpp is enforced before writing:
+- only base `Model` nodes without save-bound classes, movable physics (`Jivat/data/movable-vobs.csv`) or
   save-bound descendants are moved; all others (lamps, items, mobs, triggers, movable furniture, parents with
   save-bound children, layer-added meshes) are left untouched and listed under `skipped` with an explicit reason;
 - earlier layers in `vobs.d/` (`filename < target`) are replayed in order (removals, moves, visual swaps), while the
@@ -53,16 +53,16 @@ import world_census as census
 import world_classes as wc
 import world_walk_check as walk
 
-MOVABLE_VOBS_CSV = REPO_ROOT / 'OpenGothic' / 'data' / 'movable-vobs.csv'
+MOVABLE_VOBS_CSV = REPO_ROOT / 'Jivat' / 'data' / 'movable-vobs.csv'
 DEFAULT_LAYER = 'reseat.json'
 DEFAULT_TOLERANCE_M = walk.OBJECT_TOLERANCE_M
 DEFAULT_MAX_SHIFT_M = 1.5
-ORTHO_TOL = 0.001           # OpenGothic/common/world/voblayer.cpp:126,132
+ORTHO_TOL = 0.001           # Jivat/common/world/voblayer.cpp:126,132
 DRIFT_SNAP_MAX = 0.05       # max singular-value drift from 1.0 we safely orthonormalize
 MESH_EXTS = ('.3DS', '.MRM')
 
 
-# --- MovableVobs::classify (OpenGothic/common/world/movablevobs.cpp)
+# --- MovableVobs::classify (Jivat/common/world/movablevobs.cpp)
 
 @dataclass(frozen=True)
 class MovableRule:
@@ -72,7 +72,7 @@ class MovableRule:
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern:
-    """Exact '*' and '?' glob matching OpenGothic/common/world/movablevobs.cpp:matches."""
+    """Exact '*' and '?' glob matching Jivat/common/world/movablevobs.cpp:matches."""
     parts = []
     for ch in pattern:
         if ch == '*':
@@ -85,7 +85,7 @@ def _glob_to_regex(pattern: str) -> re.Pattern:
 
 
 def load_movable_rules(csv_path: Path = MOVABLE_VOBS_CSV) -> list[MovableRule]:
-    """Read MovableVobs rules from OpenGothic/data/movable-vobs.csv."""
+    """Read MovableVobs rules from Jivat/data/movable-vobs.csv."""
     rules: list[MovableRule] = []
     if not csv_path.is_file():
         return rules
@@ -269,7 +269,7 @@ def load_vob_state(
 
 
 def movable_class(node: VobNode, rules: list[MovableRule]) -> str | None:
-    """Exact mirror of MovableVobs::classify (OpenGothic/common/world/movablevobs.cpp:62-73)."""
+    """Exact mirror of MovableVobs::classify (Jivat/common/world/movablevobs.cpp:62-73)."""
     if node.vob_class != 'Model' or not node.show_visual or not node.visual_name:
         return None
     if node.visual_type not in ('MESH', 'MULTI_RESOLUTION_MESH'):
@@ -281,7 +281,7 @@ def movable_class(node: VobNode, rules: list[MovableRule]) -> str | None:
 
 def save_bound_reason(node: VobNode, removed: set[str], rules: list[MovableRule],
                       is_root: bool = True) -> tuple[str, str | None] | None:
-    """Exact mirror of saveBound() in OpenGothic/common/world/voblayer.cpp:340-345.
+    """Exact mirror of saveBound() in Jivat/common/world/voblayer.cpp:340-345.
 
     Returns None if `node` can be moved by a vob layer, otherwise `(reason_key, optional_detail)`.
     """
@@ -750,8 +750,8 @@ def find_converter(given: Path | None = None) -> Path | None:
     if given is not None:
         return given if given.is_file() else None
     candidates = [
-        REPO_ROOT / 'OpenGothic' / 'build' / 'opengothic' / 'content-convert',
-        REPO_ROOT / 'OpenGothic' / 'build' / 'content-convert',
+        REPO_ROOT / 'Jivat' / 'build' / 'jivat' / 'content-convert',
+        REPO_ROOT / 'Jivat' / 'build' / 'content-convert',
         REPO_ROOT / 'scripts' / 'convert' / 'build' / 'content-convert',
     ]
     for path in candidates:

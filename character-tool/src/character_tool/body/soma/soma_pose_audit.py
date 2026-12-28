@@ -1,7 +1,7 @@
 """Automated 6-pose extreme deformation validator & multi-pose dynamic skin-tuck for SOMA-X bodies.
 
 Evaluates both body skin and garment meshes through exact 110-joint FK + 33-twist + Dual-Quaternion
-Skinning (matching OpenGothic's ``skin_dqs.glsl``) across 6 extreme Gothic combat/locomotion poses:
+Skinning (matching Jivat's ``skin_dqs.glsl``) across 6 extreme Gothic combat/locomotion poses:
     1. ``Idle``           (relaxed arms-down stance with clavicle drop)
     2. ``HeadTurn60``     (60 deg yaw head turn with Neck2 50% twist)
     3. ``ArmsUp2H``       (overhead two-handed swing, clavicles elevated)

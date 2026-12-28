@@ -100,7 +100,7 @@ Debugging builds a linear frame up to the tone curve while the camera is standin
 
 | Run | Footage |
 |---|---|
-| without GI (`OPENGOTHIC_RT=0`) | `a` light; `b` only direct light from the first hit |
+| without GI (`JIVAT_RT=0`) | `a` light; `b` only direct light from the first hit |
 | GI (`-rt 1 -gi 1`) | `a`, `b`; `c` — the sky is full of (light and no light); `d` — the sky is only (visible the black rays are rays); `e` — sky without obscurity (sample 0) |
 | standard (traceer, `-gi 0`) | `a`, `b`, `c` like GI; `nf` — hazeless |
 
@@ -316,7 +316,7 @@ Branch `codex/gi-eye`, Ryzen, RTX 3080, 2560×1440. Data - `/mnt/shared/gothic-a
 - `shader/lighting/eye_meter.comp`: one group of 16×16 takes the 128×72 grid from a frame to TAA, a bloom and a curve (bilinear sample in the center of the cell is the average 2×2 of pixels) the brightness logarithm puts in the 64 histogram baskets from −16 to +8, the sky (depth 1) - separately; the sum of logarithms is the sum of the basket, so the average is accurate. The buffer is read CPU through the (frame slot frame, like sample counters).
 - `common/graphics/eyeadaptation.*`: measurement - geometric mean without sky, in EV from gray 0,18 (solution 3). The key is day and night, between them – the night share of the scene exposure: `1 − exposure·1,5` (compound 1,5 `sky_exposure.comp`) is 1 at noon and 0,015 at night (solution 4). The goal of = key is to measure, from 0 to 2,5 (solutions 5, 6). Move - 1 step/s up, 3 down the clock world (solution 7). Reset without moving: first frames, hours back, jump time of day more than 10 game minutes, camera jump more than 3 m per frame (teleport, cut with camera transfer). *Editing of the review F4:* cut with a turn at the reset site does not give - the multiplier goes to the new goal in the usual course; there's no sign of a world change, she's caught jumping up the camera and hours ago.
 - `renderer_eye.cpp`, `renderer_post.cpp`: multiplier – `mulExposure` of all four tone passes (solution 1). It only works when GI (`-gi 1`) samples are taken, without a track tracer. Without GI, the multiplier is exactly 1, no measurement pass is put (solution 2).
-- **Disable switch** — `-eye 0|1`  `OPENGOTHIC_EYE=0|1` (main flag,)by default enabled (solution 9); `bench.sh` transmits `OPENGOTHIC_*` to Ryzen. `OPENGOTHIC_EYE_LOG=<файл>` writes line by frame: measurements of all four options, key, goal, multiplier.
+- **Disable switch** — `-eye 0|1`  `JIVAT_EYE=0|1` (main flag,)by default enabled (solution 9); `bench.sh` transmits `JIVAT_*` to Ryzen. `JIVAT_EYE_LOG=<файл>` writes line by frame: measurements of all four options, key, goal, multiplier.
 -  **day-day −3,0** – Market at Noon After Veil Editing, −2,98 (*editing by experience: −2,9 parsing - with a veil*). **Night −6,6** — lobar and Onar fields in 23:00, −6,35 and −6,88 (lead H solution1). *Edit by experience: the key of the streets −4,5 by the solution 4 did not pass E1.*
 
 ### Multiplier by angle
@@ -375,7 +375,7 @@ Waiting - the scale in the forest is no more 0,5. No one goes through the same o
 
 ### Cost
 
-Ryzen, RTX 3080, 2560×1440, `-rt 1 -gi 1`, `OPENGOTHIC_GPU_PASSES=1`, `perf.sh` five seats, addictive included.
+Ryzen, RTX 3080, 2560×1440, `-rt 1 -gi 1`, `JIVAT_GPU_PASSES=1`, `perf.sh` five seats, addictive included.
 
 | Place | all GI, ms | `Eye-meter`, ms | `Fog`, MS (base `8e59d13aa`) | `Tonemapping`, MS (base) | GPU frame, MS (base) |
 |---|---|---|---|---|---|
@@ -389,11 +389,11 @@ The habituation is 0,025 ms (0,05 threshold): the metering pass, the multiplier 
 
 ### GI not (affected addiction off)
 
-* 2 Circle, the decision of the leading 12.11.2026:* the base of thresholds is new, with the veil editing: `~/.codex/checks/gothic/baselines/gi-main-eye-*` (run the 1 circle below) and the `gi-eye-check.sh` script - a copy of `gi-2b4-check.sh` with a new base, `OPENGOTHIC_EYE=0`, common thresholds of "the base minus 2 point" (76 % and 80 %) and the reference key, which includes shaders of haze. Run on the branch after the 2 circle (key of the night −6,6, fusion `main`): **ok** — 78 % of cells in ±15 %, premises 82 %, foresight cells as in the database, 67 ms response, 1,1 % rotation, 967 ms attenuation, all GI 0,97–1,12 ms.
+* 2 Circle, the decision of the leading 12.11.2026:* the base of thresholds is new, with the veil editing: `~/.codex/checks/gothic/baselines/gi-main-eye-*` (run the 1 circle below) and the `gi-eye-check.sh` script - a copy of `gi-2b4-check.sh` with a new base, `JIVAT_EYE=0`, common thresholds of "the base minus 2 point" (76 % and 80 %) and the reference key, which includes shaders of haze. Run on the branch after the 2 circle (key of the night −6,6, fusion `main`): **ok** — 78 % of cells in ±15 %, premises 82 %, foresight cells as in the database, 67 ms response, 1,1 % rotation, 967 ms attenuation, all GI 0,97–1,12 ms.
 
 Circle 1:
 
- `gi-2b4-check.sh` verification (copy with an empty cache of the reference: the haze is common to GI and the reference, and the cache of the reference is keyed only by tracer files) with `OPENGOTHIC_EYE=0 MAX_LEAK=1.35 BARE_HOT=`; remove the standard with the haze. Python- Ryzen and Mac tests and builds passed. Comparison with the standard on **it didn't go away, and it just moved the veil** thresholds - a pair of runs:
+ `gi-2b4-check.sh` verification (copy with an empty cache of the reference: the haze is common to GI and the reference, and the cache of the reference is keyed only by tracer files) with `JIVAT_EYE=0 MAX_LEAK=1.35 BARE_HOT=`; remove the standard with the haze. Python- Ryzen and Mac tests and builds passed. Comparison with the standard on **it didn't go away, and it just moved the veil** thresholds - a pair of runs:
 
 | | before the veil is edited (tree `main` + design, standard with veil) | after (branch, standard without veil) | threshold |
 |---|---|---|---|
@@ -408,7 +408,7 @@ Circle 1:
 
 ### Acceptance clips (circle 2)
 
-`scripts/bench/gi-accept.bench`, three runs on Ryzen in 2560×1440: `OPENGOTHIC_RT=0`; `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 OPENGOTHIC_EYE=0`; `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1`. Slatting "without GI | GI | GI + addictive" - third on 1280×720, 30 f/s, H.264 crf 18, signatures in corners, no sound. Clips – `/mnt/shared/gothic-ai/gi-eye/2026-11-12/clips/` and `.bench/gi-eye/2026-11-12/clips/` in worktree task:
+`scripts/bench/gi-accept.bench`, three runs on Ryzen in 2560×1440: `JIVAT_RT=0`; `JIVAT_RT=1 JIVAT_GI=1 JIVAT_EYE=0`; `JIVAT_RT=1 JIVAT_GI=1`. Slatting "without GI | GI | GI + addictive" - third on 1280×720, 30 f/s, H.264 crf 18, signatures in corners, no sound. Clips – `/mnt/shared/gothic-ai/gi-eye/2026-11-12/clips/` and `.bench/gi-eye/2026-11-12/clips/` in worktree task:
 
 | clip | what | noticed |
 |---|---|---|
@@ -582,7 +582,7 @@ The path near the cave and the slope in front of the forest are not open places:
 
 A pair of runs - the base of the circle 2 (And the smog is the same as) the smog, and the smog is the same as the smog4And he's the same GI and the standard. The light of the sky in the air is a common component of both. Without it, the relations in the shadow diverge from 1 in the same way as after the veil in the 2 circle: the light GI cell becomes lighter than the standard, the dark one becomes darker. The base was resaved by the rule of the circle 3 (`gi-main-eye-cmp-all.txt`, the former - `gi-main-eye-r2-cmp-all.txt`, explanation — `gi-main-eye-README.txt`). I didn't change my thresholds. Rerun with new base - **ok**: 77 % / 80 %, rotation 1,2 %, attenuation 967 ms. The new watchdog of habituation in `gi-eye-check.sh` (remark F5: `gi-eye-guard.bench`, `gi-eye-guard.py`) – the 0,02 market (0 ±0,05), `cave-day-1` 2,50 (circle 2: 2,21 ±0,3, no higher than 2,5), no GI journal.
 
-**The price is also above the threshold.** `perf.sh`, five seats, 2560×1440, `-rt 1 -gi 1`, `OPENGOTHIC_GPU_PASSES=1`, habituation off; circle 3 circle 2:
+**The price is also above the threshold.** `perf.sh`, five seats, 2560×1440, `-rt 1 -gi 1`, `JIVAT_GPU_PASSES=1`, habituation off; circle 3 circle 2:
 
 | Place | `Fog-sky`, ms | `Fog`, ms (circle 2) | haze together, increase | all GI, ms (circle 2) |
 |---|---|---|---|---|
@@ -596,7 +596,7 @@ Threshold - +0,02 ms; came out +0,039…+0,092. `Fog-sky` — one group of 64 ra
 
 ### Acceptance clips (circle 3)
 
-Three runs `gi-accept.bench` s4:less GI, GI with `OPENGOTHIC_EYE=0`, GI with habituation. Run without GI reshot: his frames do not match the circle 2 - encoding and NPC, the path code without GI is the same. Slugs "without GI | GI | GI + addictive"  12 clips: `/mnt/shared/gothic-ai/gi-eye/2026-11-12/clips-3/` and `.bench/gi-eye/2026-11-12/clips-3/` in worktree. The clips of the 2 circle lie next to the `clips/`. Multiplier and `visCam` from the magazine during recording. "Brightness x is" the ratio of the average brightness of a third of "GI + addiction" to a third of "GI" on the screen, not the steps.
+Three runs `gi-accept.bench` s4:less GI, GI with `JIVAT_EYE=0`, GI with habituation. Run without GI reshot: his frames do not match the circle 2 - encoding and NPC, the path code without GI is the same. Slugs "without GI | GI | GI + addictive"  12 clips: `/mnt/shared/gothic-ai/gi-eye/2026-11-12/clips-3/` and `.bench/gi-eye/2026-11-12/clips-3/` in worktree. The clips of the 2 circle lie next to the `clips/`. Multiplier and `visCam` from the magazine during recording. "Brightness x is" the ratio of the average brightness of a third of "GI + addiction" to a third of "GI" on the screen, not the steps.
 
 | clip | multiplier, steps | `visCam` | brightness × | noticed |
 |---|---|---|---|---|
@@ -812,7 +812,7 @@ View unchanged: cone, window, keys, stroke and formula D4 same. Re-shot only `fo
 - **F3–F5, habituator** (`gi-eye-guard.bench`, `gi-eye-guard.py`, in `gi-eye-check.sh`):
   - **F3:** night cave `cave-night-1` - multiplier +0,27 ±0,3;
   - **F4:**  `cave-day-1` is measured to the ceiling (`scene` −1,67 ±0,3), multiplier is separately not "higher than 2,5"; on each species the multiplier is equal `clamp(ключ − замер, 0, 2,5)` ±0,05;
-  - **F5:** without GI, the `forest-1` frame without a hero with `OPENGOTHIC_EYE=1` and `=0` with `deterministic on` are bitwise equal (from the perspectives of parsing only it is bitwise stable between runs);
+  - **F5:** without GI, the `forest-1` frame without a hero with `JIVAT_EYE=1` and `=0` with `deterministic on` are bitwise equal (from the perspectives of parsing only it is bitwise stable between runs);
   - speed and reset guard does not check - recorded in the script;
   - run: 0,030, `cave-day-1` measurement −1,724 and 2,500, `cave-night-1` 0,285, without GI frames are beat-to-bit equal — **ok**;
   - **breakages blush:** `KeyNight = KeyDay` — `cave-night-1: multiplier 2.500, not 0.27 +-0.3`; `MaxEv = 2.2f` — `cave-day-1: multiplier 2.200 != clamp(key - measure, 0, 2.5) 2.500` (edits locally in temporary worktree, without commit).
@@ -861,7 +861,7 @@ View unchanged: cone, window, keys, stroke and formula D4 same. Re-shot only `fo
 - **The transparent one didn't turn blue near.** `cave-day-2` (fire and smoke) and `forest-1`: average brightness of the "frame | after" 37,5 / 37,5 and 44,0 / 43,8 (addicted). On the sheet of the cave wall in the "up" lighter is the flickering of the fire light at the time of the picture, the average brightness is the same.
 - **A way out GI** — 1–135 pixels on 1–2 level against the previous code, within the noise of repetitions (up to 269 pixels with the same code). Mac (Metal, without GI): 8 frames, 135 piplins, failures 0.
 - **Watchman, F1:**  `hut-day-1` is a +1,00 ±0,3 multiplier, it does not rest on either zero or ceiling. On the branch 1,07.  `KeyDay = 1.0f` breakage (locally, no commit) paints the watchman: `hut-day-1: multiplier 0.465, not 1.00 +-0.3`.
-- **Watchman, F5 - unstable.** A broken comparison of a frame without GI with `OPENGOTHIC_EYE=1` and `=0` on `forest-1` without a hero twice showed 27–33 pixel levels to 3 levels in crowns and sky. It's noise, not code:
+- **Watchman, F5 - unstable.** A broken comparison of a frame without GI with `JIVAT_EYE=1` and `=0` on `forest-1` without a hero twice showed 27–33 pixel levels to 3 levels in crowns and sky. It's noise, not code:
   -  5 `EYE=1` without a journal matched `EYE=0` bitwise, and `EYE=1` with a magazine did not (27 pixels);
   -  6 `EYE=1` without log is also different (27 pixels);
   - two-run `EYE=1` between them `EYE=0` they are the same or different between them 0–6 pixel.
@@ -881,7 +881,7 @@ View unchanged: cone, window, keys, stroke and formula D4 same. Re-shot only `fo
 
 ###  6: Leader's decisions and the result of the audit
 
-- **Bite check without GI replaced by noise tolerance.** Frames of a single code without GI diverge by 0–269 pixels to 2 levels so the guard doesn't want more 300 pixels and 3 level `OPENGOTHIC_EYE=1` and `=0`. A multiplier other than 1 changes millions of pixels, so that the failure of the path without GI tolerance still catches the.
+- **Bite check without GI replaced by noise tolerance.** Frames of a single code without GI diverge by 0–269 pixels to 2 levels so the guard doesn't want more 300 pixels and 3 level `JIVAT_EYE=1` and `=0`. A multiplier other than 1 changes millions of pixels, so that the failure of the path without GI tolerance still catches the.
 - **Multiplier in frame (review of circle 6, F2).** The watchman compares `hut-day-1` under GI with habituation and the same kind of `gi-clips` without it: the average brightness should increase by at least 1,25 times. On the branch - in 1,47 times at the +1,07 multiplier of the step.
 - **`gi-eye-check.sh` green-green:**  77 % / 80 %, 1,3 % rotation, 967 ms; watchdog - 0,03, `hut-day-1` 1,07, `cave-day-1` 2,50 ( −1,67), `cave-night-1` 0,29, without GI 15 pixels to 2 levels; all GI 0,97–1,12 ms.
 

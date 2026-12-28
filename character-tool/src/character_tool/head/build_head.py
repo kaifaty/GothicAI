@@ -25,7 +25,7 @@ Relative paths are relative to the concept dir.
 
 GOTHIC_AI_DATA holds the mpfb environments, Blender resources, template inputs, detector, Mark and texpack.
 BLENDER, BLENDER_USER_RESOURCES, MPFB_PYTHON, MEDIAPIPE_PYTHON, FACE_LANDMARKER and TEXPACK can override
-their individual paths. OPENGOTHIC_BASE_CACHE contains the imported game bases.
+their individual paths. JIVAT_BASE_CACHE contains the imported game bases.
 Uncached Pixal3D uses the packaged mesh3d runner with --gpu-authorization. To use another installed runner,
 pass its path with --mesh-runner. The remote generator and its weights must already be available.
 
@@ -112,7 +112,7 @@ def run(step, work):
     print(f'> {step.name} {step.note}', flush=True); t0 = time.time()
     env = dict(os.environ, GOTHIC_AI_DATA=DATA_ROOT, BLENDER_USER_RESOURCES=BLENDER_RESOURCES,
                FACE_LANDMARKER=FACE_LANDMARKER, TEXPACK=TEXPACK,
-               OPENGOTHIC_BASE_CACHE=base_cache_root())
+               JIVAT_BASE_CACHE=base_cache_root())
     with open(os.path.join(d, 'log.txt'), 'w') as log:
         for c in step.cmds:
             if callable(c):

@@ -19,15 +19,15 @@ Plan: [docs/nanite-geometry-plan.md](../../../docs/nanite-geometry-plan.md#4-pha
 ## 2. Engine audit and identified gaps
 
 1. **Excluding trees from `.clod` and `ClusterPagePool`:**
-   - `OpenGothic/common/resources.cpp:844`  `.clod` bans `foliage.on` (`rigid &= !found->second.foliage.on`) interference, and `anyLocked` bans `ClusterPagePool` for bifacial materials.
+   - `Jivat/common/resources.cpp:844`  `.clod` bans `foliage.on` (`rigid &= !found->second.foliage.on`) interference, and `anyLocked` bans `ClusterPagePool` for bifacial materials.
    - `scripts/convert/clusterlodcensus.cpp:826` o omits `Deforming` meshes in `cook-mesh-lod` and has no baking trees with `ClusterLod::buildFoliage` and bone rig.
 2. **Removing trees from `VisBuffer`:**
-   - `OpenGothic/common/graphics/visualobjects.cpp:213, 617, 1138` it duplicates `visEligible` testing three times, prohibiting `mat.foliage.on` and `mat.twoSided != Off`.
+   - `Jivat/common/graphics/visualobjects.cpp:213, 617, 1138` it duplicates `visEligible` testing three times, prohibiting `mat.foliage.on` and `mat.twoSided != Off`.
 3. **No skid/riga and wind boundaries in `ClusterPages`:**
    - `InPageCluster` (64) B has free bits in `clusterFlags` (`bits 28..31` of `colorBitsAndStride`): only 0 (`GreyRgb`) bits are occupied and 1 (`SmoothNormal`).  2 (`ClusterFlagTreeSkin = 4u`) bit allows you to store `first:12 | second:12 | weight:8` (32 bit up to 4 096 bones) with **0-bat-head** for conventional static clusters.
    -  `ClusterPages::BuildOptions` does not have `vertexSkin` and `vertexWindPadCm`/`materialWindPadCm` for conservative expansion clusters and 4-ar BVH under the wind.
 4. **No GPU-calculation of tree positions in `ClusterPagePool`:**
-   - `tree_nanite_pose.comp` it exists only in an isolated `OpenGothic/tools/treenanitepilot.cpp` pilot and is not associated with a game pilot `SceneDesc` (`foliageWind`, `foliagePhase`, `foliageSwing`, `foliageFront`, `foliageFade`).
+   - `tree_nanite_pose.comp` it exists only in an isolated `Jivat/tools/treenanitepilot.cpp` pilot and is not associated with a game pilot `SceneDesc` (`foliageWind`, `foliagePhase`, `foliageSwing`, `foliageFront`, `foliageFade`).
 5. **Gaps in `VisBuffer` and `vis_resolve.frag`:**
    - No deformation of the vertices (no bone skin `TreePose`, no analytical `foliageMove` for `BK_FOLIAGE`) in `vis_sw_raster.comp`, `vis_hw_raster.{vert,mesh}`, `vis_resolve.frag` and VSM (`main.vert`).
    - No `BK_TWO_SIDED` support in SW (`areaSub > 0` discarded) and HW (`CullMode::Front`).
@@ -54,7 +54,7 @@ Plan: [docs/nanite-geometry-plan.md](../../../docs/nanite-geometry-plan.md#4-pha
    -  `vis_resolve.frag`: Full `BK_FOLIAGE` (translucency + `GBufFoliageBit`), `BK_CROWN` (`COLOR_0.a` → `crownOpenness` → `gbufCrownShadeCode` + `GBufCrownBit` + `VF_CROWN_MASK`) and wind motion vectors.
 4. **Conservative wind bounds and VSM `mip ≥ 2` cache:**
    - In `cluster_bvh_traverse.comp`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp` added runtime-bounds wind for non-offline `BK_FOLIAGE` and level-by-level filtering VSM (`BK_FOLIAGE` cached `staticPageData` on `mip ≥ 2`updated in `DynamicOverlay` on `mip ≤ 1`).
-5. **Disable switch:** `OPENGOTHIC_TREE_VISBUFFER=0|1` / `[INTERNAL] treeVisBuffer=0|1` (default `1`).
+5. **Disable switch:** `JIVAT_TREE_VISBUFFER=0|1` / `[INTERNAL] treeVisBuffer=0|1` (default `1`).
 
 ## 4. Acceptance criteria and measurement budget
 
@@ -70,10 +70,10 @@ Plan: [docs/nanite-geometry-plan.md](../../../docs/nanite-geometry-plan.md#4-pha
 
 ### Measurement budget (`ryzen-win`, RTX 3080, 1440p)
 3–4 × 1 run (`≤ 8` min total):
-1. `forest-1024-base` — forest-control (`OPENGOTHIC_TREE_VISBUFFER=0`, `OPENGOTHIC_VSM_CACHE=0`)
-2. `forest-1024-on` — full-way 4 (`OPENGOTHIC_TREE_VISBUFFER=1`, `OPENGOTHIC_VISBUFFER=1`, `OPENGOTHIC_VSM_CACHE=1`)
+1. `forest-1024-base` — forest-control (`JIVAT_TREE_VISBUFFER=0`, `JIVAT_VSM_CACHE=0`)
+2. `forest-1024-on` — full-way 4 (`JIVAT_TREE_VISBUFFER=1`, `JIVAT_VISBUFFER=1`, `JIVAT_VSM_CACHE=1`)
 3. `forest-1024-det-wind` — deterministic parity + series of wind frames for visual acceptance
-4. `forest-1024-sw0` (optional) – checking the contribution of the SW raster on the fine geometry of needles (`OPENGOTHIC_VISBUFFER_SW_PX=0`)
+4. `forest-1024-sw0` (optional) – checking the contribution of the SW raster on the fine geometry of needles (`JIVAT_VISBUFFER_SW_PX=0`)
 
 ## 5. Measurement and acceptance results
 
@@ -90,7 +90,7 @@ Plan: [docs/nanite-geometry-plan.md](../../../docs/nanite-geometry-plan.md#4-pha
 
 Stand: `scripts/bench/perf-trees.bench`, 1 024 instance of spruce A with 274 bone rig (`cards-rig.json`, 45 167 triug. / spruce = `46,25M` ex. triug baked `content-convert cook-tree-clod` in `.clod` v4 `1,14 МиБ`, `19` pages `1 000` clusters, `80` nodes BVH, `max_wind = 115,5 см`) in full light (`GI=1`, `VSM=1`, `VsmCache=1`, `RT reflections=1`, `Grass=2`, `MotionBlur=1`). Full Logs and Frames: `D:\gothic-ai\nanite-phase0\runs\p41{,b,c}-*` (Outside git).
 
-#### Gate mode `docs/trees-nanite-plan.md` (`1280×720 → 2560×1440` TAAU, `OPENGOTHIC_RENDER_SCALE=0.5`)
+#### Gate mode `docs/trees-nanite-plan.md` (`1280×720 → 2560×1440` TAAU, `JIVAT_RENDER_SCALE=0.5`)
 
 | Camera (`perf-trees.bench`) | Party archive 1 (`tree-8ms.md`) | `treeVisBuffer=0` (`OFF`, `DrawCommands`) | **`treeVisBuffer=1` (`ON`, Phase 4 VisBuffer + 2-Pass Hi-Z + `VsmCache`)** | Winning vs `OFF` / vs archive |
 |---|---:|---:|---:|---:|

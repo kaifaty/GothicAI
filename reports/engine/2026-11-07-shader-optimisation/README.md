@@ -8,7 +8,7 @@ User question: what else can be accelerated by shaders after editing the layout 
 
 ## SSAO: time-lapse (2026-11-08)
 
-The second round began with analysis, not with edits: diagnostic builds of `ssao.comp` on the Internet Mac, M1 Pro, 3456×1918. Time - GPU interval of `SSAO` and `SSAO-blur` tags from `OPENGOTHIC_GPU_PASSES`, MS.
+The second round began with analysis, not with edits: diagnostic builds of `ssao.comp` on the Internet Mac, M1 Pro, 3456×1918. Time - GPU interval of `SSAO` and `SSAO-blur` tags from `JIVAT_GPU_PASSES`, MS.
 
 | Build | Market | Forest | Interior |
 |---|---:|---:|---:|
@@ -16,7 +16,7 @@ The second round began with analysis, not with edits: diagnostic builds of `ssao
 | No trace: depth, normal, record | 1,91 | 2,39 | 1,38 |
 | Same thing without normal | 1,85 | 2,30 | 1,28 |
 | All 8 steps without early exit | 9,57 | 9,95 | 8,63 |
-| Just blur (`OPENGOTHIC_GPU_SKIP=SSAO`) | 1,12 | 1,25 | 0,70 |
+| Just blur (`JIVAT_GPU_SKIP=SSAO`) | 1,12 | 1,25 | 0,70 |
 
 From here:
 
@@ -108,7 +108,7 @@ The interior has not changed much: there are no shadow maps there, and there is 
 
 ### Price list
 
-Mac,  `main`, `OPENGOTHIC_GPU_SKIP` build, how much ms the frame drops. Base - average of two runs. `Stash scene` not removed: my script in the series did not screen a gap in the tag.
+Mac,  `main`, `JIVAT_GPU_SKIP` build, how much ms the frame drops. Base - average of two runs. `Stash scene` not removed: my script in the series did not screen a gap in the tag.
 
 | Mark | Market | Forest | Interior | Night harbor |
 |---|---:|---:|---:|---:|
@@ -168,13 +168,13 @@ Mac, M1 Pro, 3456×1918 (6,6 Mpix), market, meter recording, MS. The recording i
 | TAA-sharpen | 0,69 | 77 | 32 | 55 |
 | Tonemapping | 0,27 | 78,5 | 20 | 85 |
 
-"Multiply"line - almost certainly not Multiply. The encoder in the track is signed with a tag active in its creation, and the encoder `renderer.cpp:969` is created under this tag and draws reflections and fog.  1,11 ms is `fog.frag` and reflections. Check it out: `OPENGOTHIC_GPU_SKIP=Fog`.
+"Multiply"line - almost certainly not Multiply. The encoder in the track is signed with a tag active in its creation, and the encoder `renderer.cpp:969` is created under this tag and draws reflections and fog.  1,11 ms is `fog.frag` and reflections. Check it out: `JIVAT_GPU_SKIP=Fog`.
 
 Breakdown of compute block is outdated: fog 4–6 ms and SSAO 2,7–7,7 ms filmed 2026-10-29, to several edits. The first step is a new price list.
 
 ## Step 0: Price list
 
-`OPENGOTHIC_GPU_SKIP` on the market, forest, interior and night harbour labels, order A B B A: SSAO, Fog-LUTs, Irradiance, Fog, Reflections, GWater, Stash scene, TAA-sharpen, Bloom. This will also close the old Irradiance question "from Next Steps". At the same time counters: errors in the texture cache in SSAO and whether shadow maps overlap with the shadows compute. Need free Mac, about an hour.
+`JIVAT_GPU_SKIP` on the market, forest, interior and night harbour labels, order A B B A: SSAO, Fog-LUTs, Irradiance, Fog, Reflections, GWater, Stash scene, TAA-sharpen, Bloom. This will also close the old Irradiance question "from Next Steps". At the same time counters: errors in the texture cache in SSAO and whether shadow maps overlap with the shadows compute. Need free Mac, about an hour.
 
 ## First round: cheap, the view almost does not change
 

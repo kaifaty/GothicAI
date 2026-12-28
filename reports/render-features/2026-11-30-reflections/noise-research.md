@@ -7,13 +7,13 @@
 Check our code (`temporal_resolve.glsl`, `rcas.glsl`, `gerstner_wave.glsl`, `water_reflection.frag`) and analysis of the approaches **UE5 Lumen**, **NVIDIA NRD ReBLUR**, **Frostbite / RDR2 / Horizon** showed **four systemic causes**, which can not be completely cured by local selection in one shader:
 
 1. **Conflict of animated Gerstner waves and temporary accumulation (TAA):**
-   -  [temporal_resolve.glsl](../../../OpenGothic/shader/antialiasing/temporal_resolve.glsl#L78-L115) TAA reproduces water over **depth surface** (20 m) not in **virtual depth of the object** (`camToWater + rayT` = 100 m). When the camera moves, the parallax doesn't match, and TAA resets the story.
+   -  [temporal_resolve.glsl](../../../Jivat/shader/antialiasing/temporal_resolve.glsl#L78-L115) TAA reproduces water over **depth surface** (20 m) not in **virtual depth of the object** (`camToWater + rayT` = 100 m). When the camera moves, the parallax doesn't match, and TAA resets the story.
    - Even with a fixed camera, Gerstner wave (`scene.tickCount32`) each frame shifts the normal water - the point of hitting the beam jumps meters per frame. 3×3  TAA color box considers this a scene change and **cuts the story down to a 1 frame**, so the temporary rotation of `4× RGSS` does not have time to accumulate before the time of the change 16×–32×.
 2. **Divergence of rays along curved waves + `mip 0` alpha-test:**
    - In `gerstner_wave.glsl`, small octaves (the 3–4 period of the pixel on the sliding angle) change the normal to ±10–15° between neighboring pixels; at 80–100 m, this gives a scatter of ray points on the **5–12 pixel-square**.
    -  `rt_common.glsl:132` alpha-test leaves are always read `mip 0` (`d.a > 0.5`). Even the 4 subpixel beams on the sharp waves and holes of the foliage give residual dispersion, which TAA does not smooth out.
 3. **Increased micro-noise in RCAS (`taaSharpness = 0.75`):**
-   -  [rcas.glsl](../../../OpenGothic/shader/antialiasing/rcas.glsl#L4-L6) is used in the AMD FSR 1 RCAS **noise-free** (`without its noise removal`). Any residual 1-px water-dispersion RCAS reinforce contrast-point.
+   -  [rcas.glsl](../../../Jivat/shader/antialiasing/rcas.glsl#L4-L6) is used in the AMD FSR 1 RCAS **noise-free** (`without its noise removal`). Any residual 1-px water-dispersion RCAS reinforce contrast-point.
 4. **Why a simple 3×3 filter gave "you soap"and `4× RGSS` left you noise:**
    -  3×3 Gauss (`v2`) gives 75 % of the weight to its neighbors even on clean beams and "taps".
    - `4× RGSS` (`v4`) without working time accumulation remains a 4-selective point estimate, which is not enough for the 10-meter divergence of rays on moving waves and foliage.

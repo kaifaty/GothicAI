@@ -280,7 +280,7 @@ def content_meshes(root):
     if not isinstance(table, dict):
         raise ValueError("meshes.json must contain an object")
     rules = []
-    listing = Path(__file__).resolve().parents[2] / "OpenGothic/data/destructible-vobs.csv"
+    listing = Path(__file__).resolve().parents[2] / "Jivat/data/destructible-vobs.csv"
     with listing.open() as stream:
         for row in csv.reader(line for line in stream if not line.startswith("#")):
             if row and row[1] in ("crate", "barrel", "pot", "fence"):

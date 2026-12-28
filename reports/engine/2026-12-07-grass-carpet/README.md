@@ -10,7 +10,7 @@ Limitations:
 - **pitch** the accepted meadows are preserved, without a step on the boundary 6–10 m;
 - **without `discard` and geometric overdrop** — one landfill, Early-Z is retained (grass is drawn before the ground), runs the same on Vulkan and Apple Metal;
 - **flickerlessly TAA** and without changing the format of the base, print and size of `BucketGpu` (176 bytes);
-- **manageability:** is turned on by `ground.carpet` field in `materials.json`, switched off by `OPENGOTHIC_GRASS_CARPET=0` variable for pure A/B comparison.
+- **manageability:** is turned on by `ground.carpet` field in `materials.json`, switched off by `JIVAT_GRASS_CARPET=0` variable for pure A/B comparison.
 
 ## 2. How the carpet is actually arranged - a standard with numbers
 
@@ -35,10 +35,10 @@ Geometry of gaze in 3rd-person (gaming camera 1,6–2,2 m above the ground, reso
 
 ## 4. What our engine can do is code
 
-- `OpenGothic/common/resources_textures.cpp`: `implLoadMaterialTexture(..., TextureKind::Color)` already accepts `TextureFormat::DXT5` (BC3 RGBA with full 8-bit alpha) and automatically puts textures under streaming control (`implTextureDemand`).
-- `OpenGothic/common/graphics/drawbuckets.cpp`: layer `ground` lay down their threes `{albedo, normal, orm}` in bindlesssmack `fringeMaps` hardware-wise `REPEAT` and full mips -- no satin stitches.
-- `OpenGothic/common/graphics/drawbuckets.h`  `OpenGothic/shader/scene.glsl`: at the end of `BucketGpu` there is a free field `uint32_t padding` (alignment to 144 bytes), and in `flags` there is a free bit `BK_CARPET = 0x4000000`. In 32, the `BucketGpu::carpet` bits are packed without changing the size of the structure: the shift of slices from `fringeTex` (3 bit) number of slices (3 bit, 2.6), carpet thickness in 0,25 mm (10 bit up to 25,5 cm) and tile size in cm (16 bit).
-- `OpenGothic/shader/grass/grass_layers.glsl`: is called in the G landscape buffer (`main.frag`), it already has `pos`, `normal`, `dpdx`, `dpdy`, `scene.camPos`, `scene.sunDir`, and `fringeTexture`.
+- `Jivat/common/resources_textures.cpp`: `implLoadMaterialTexture(..., TextureKind::Color)` already accepts `TextureFormat::DXT5` (BC3 RGBA with full 8-bit alpha) and automatically puts textures under streaming control (`implTextureDemand`).
+- `Jivat/common/graphics/drawbuckets.cpp`: layer `ground` lay down their threes `{albedo, normal, orm}` in bindlesssmack `fringeMaps` hardware-wise `REPEAT` and full mips -- no satin stitches.
+- `Jivat/common/graphics/drawbuckets.h`  `Jivat/shader/scene.glsl`: at the end of `BucketGpu` there is a free field `uint32_t padding` (alignment to 144 bytes), and in `flags` there is a free bit `BK_CARPET = 0x4000000`. In 32, the `BucketGpu::carpet` bits are packed without changing the size of the structure: the shift of slices from `fringeTex` (3 bit) number of slices (3 bit, 2.6), carpet thickness in 0,25 mm (10 bit up to 25,5 cm) and tile size in cm (16 bit).
+- `Jivat/shader/grass/grass_layers.glsl`: is called in the G landscape buffer (`main.frag`), it already has `pos`, `normal`, `dpdx`, `dpdy`, `scene.camPos`, `scene.sunDir`, and `fringeTexture`.
 - Assets baking: `scripts/content/mesh3d/blender/meadow_patch.py` and `grass_patch.py` already bake seamless 3D torus meadows in Blender Cycles on Metal GPU,  `character_tool.body.dds.bc3` is already able to compress RGBA into DXT5.
 
 ## 5. Way to do it
@@ -74,7 +74,7 @@ When the material is `BK_CARPET`, `sward == true` and the distance to the camera
 ## 6. Acceptance procedure
 
 The volume of the carpet is taken by **pairs of frames and motion clip** (camera rotation around the hero):
-- **A/B on the same build and set `meadow-carpet-1`:** `OPENGOTHIC_GRASS_CARPET=0` (flat `sward`) vs. `OPENGOTHIC_GRASS_CARPET=1` (virtual 6 layers) and checking with current `working-47`.
+- **A/B on the same build and set `meadow-carpet-1`:** `JIVAT_GRASS_CARPET=0` (flat `sward`) vs. `JIVAT_GRASS_CARPET=1` (virtual 6 layers) and checking with current `working-47`.
 - **Footage:** `feet` (large under the boots of the hero), `meadow-1`, `meadow-2`, `game-short` (short sod), `bare-low` (bald edge), `game-verge-across` (junction with the road).
 - **clip:** `meadow-turn` (full circle of the game camera around the hero - check the smoothness of parallax, no stratification, TAA flicker and seam on 6–10 m).
 - **Cost:** separate Ryzen measurement (when Linux Ryzen is available), check the stowage in the 1,5 ms.
@@ -92,19 +92,19 @@ Complete archive of intermediate runs, the original PNG, 4K clips (`feet-turn`, 
   - Composite vs. Full Render and 1:1 Near Crop: [`shots/preview-composite.jpg`](shots/preview-composite.jpg)
 
 ### Integration into the (engine relevant `main`, G-buffer + Landscape VisBuffer)
-- Support for `ground.carpet` in `grassground.h`, `grassdiag.h`, `material.h`, `resources.h`, `resources_textures.cpp`, `drawbuckets.*`, `scene.glsl`, `grass_layers.glsl`, `grass_track.glsl` with switch `OPENGOTHIC_GRASS_CARPET=0`.
+- Support for `ground.carpet` in `grassground.h`, `grassdiag.h`, `material.h`, `resources.h`, `resources_textures.cpp`, `drawbuckets.*`, `scene.glsl`, `grass_layers.glsl`, `grass_track.glsl` with switch `JIVAT_GRASS_CARPET=0`.
 -  `BucketExtraFlg::BK2_CARPET = 0x400` flag, packed parameters (`Grass::packCarpet`) in free  `BK_GROUND`/`BK_VERGE` slot `BucketGpu::dispParams` ( `BucketGpu` size remains 176 byte); the raymarsh uses explicit gradients `dpdx`/`dpdy`It works the same way in the normal G-bufferand Landscape VisBuffer (`vis_resolve.frag`).
-- **Harmonization of the bright greens of 3D flora**  `OpenGothic/shader/grass/grass_mesh.frag`: green foliage in `grass_flora_mesh/albedo.dds` (`orm.a ≈ 0,89–1,0`, especially the socket of the plantain `tile(1,1)` with `G = 0,290`) relation `G/R = 2,27..3,76` it was clearly out in the background of a warm olive meadow (`G/R = 0,75`). The `isGreen = texO.a` mask added a shift of excess green (`gOver = max(G - 1,05*R, 0)`) to the warm olive chlorophyll and soft ceiling brightness (`lumaCap` above `0,10`); the petals of chamomile, butterflies and cornflowers (`texO.a ≈ 0,02–0,13`) remained intact. The proportion of pixels that are "acid green" fell from `8,98 %` to `0,27 %`.
+- **Harmonization of the bright greens of 3D flora**  `Jivat/shader/grass/grass_mesh.frag`: green foliage in `grass_flora_mesh/albedo.dds` (`orm.a ≈ 0,89–1,0`, especially the socket of the plantain `tile(1,1)` with `G = 0,290`) relation `G/R = 2,27..3,76` it was clearly out in the background of a warm olive meadow (`G/R = 0,75`). The `isGreen = texO.a` mask added a shift of excess green (`gOver = max(G - 1,05*R, 0)`) to the warm olive chlorophyll and soft ceiling brightness (`lumaCap` above `0,10`); the petals of chamomile, butterflies and cornflowers (`texO.a ≈ 0,02–0,13`) remained intact. The proportion of pixels that are "acid green" fell from `8,98 %` to `0,27 %`.
 
 ### Checks and adopted A/B (Mac M1 Pro / Metal, `NEWWORLD.ZEN`, `meadow-carpet-3`)
 - `gothic-grass-test`: **23 142 824** checks passed (including `ground.carpet` and `packCarpet` in the `grass_cover_test.cpp`).
 - `python3 scripts/check.py run`: **17 passed**.
 - Metal pipeline cache: **214** pipelines, `failures=0`, 3D PBR flora `grass_flora_mesh` active (`105 899` vertices).
--  A/B (`OPENGOTHIC_GRASS_CARPET=0` vs. `1` + 3D flora harmonisation):
+-  A/B (`JIVAT_GRASS_CARPET=0` vs. `1` + 3D flora harmonisation):
   - Top underfoot: [`shots/feet-final-ab.jpg`](shots/feet-final-ab.jpg) · 1:1 macro [`shots/feet-final-macro.jpg`](shots/feet-final-macro.jpg)
   - Low angles on boots and chamomiles: [`shots/feet-low-final-ab.jpg`](shots/feet-low-final-ab.jpg)
   - Evening lights: [`shots/feet-eve-final-ab.jpg`](shots/feet-eve-final-ab.jpg)
   - Playing camera along the road: [`shots/meadow-1-final-ab.jpg`](shots/meadow-1-final-ab.jpg)
   - Harmonization of greenery (before/after): [`shots/harmony-before-after.jpg`](shots/harmony-before-after.jpg)
 - **Acceptance and installation (2026-12-08):** result accepted by the user; 12 DDS- `materials/meadow_carpet/slice_{0..5}_{albedo,normal}.dds` and `ground.carpet` slices in `NW_NATURE_WALDBODEN_03.TGA` are set to `~/.local/share/gothic-ai/content` and fixed in [`data/content/manifest.json`](../../../data/content/manifest.json) as a component of `meadow-carpet-tripo-1` (`accepted`, `compare_install.py`  0).
-- Measurement of the exact price of Ryzen RTX 3080 (`perf-meadow.bench`) remained a step  Linux Ryzen returns to the network ( `OPENGOTHIC_GRASS_CARPET=0` switch saved).
+- Measurement of the exact price of Ryzen RTX 3080 (`perf-meadow.bench`) remained a step  Linux Ryzen returns to the network ( `JIVAT_GRASS_CARPET=0` switch saved).

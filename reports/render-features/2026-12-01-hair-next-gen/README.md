@@ -15,7 +15,7 @@ Related documents:
 
 ## 1. Objective and target budgets
 
-Raise the already working in the engine hair render with strands ([`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp), [`hair_brdf.glsl`](../../../OpenGothic/shader/lighting/hair_brdf.glsl)) to the level of **GTA 6 (RAGE 9) / UE5 Groom / Frostbite Strand Hair** - with live physics, facial binding of the beard, getting wet in the rain and clean smoothing - and at the same time **cut down the memory and price of the render in 4–8×** to make the system work:
+Raise the already working in the engine hair render with strands ([`groommesh.cpp`](../../../Jivat/common/graphics/mesh/groommesh.cpp), [`hair_brdf.glsl`](../../../Jivat/shader/lighting/hair_brdf.glsl)) to the level of **GTA 6 (RAGE 9) / UE5 Groom / Frostbite Strand Hair** - with live physics, facial binding of the beard, getting wet in the rain and clean smoothing - and at the same time **cut down the memory and price of the render in 4–8×** to make the system work:
 - not just the hero but also on **crowd NPC** (Gothic II and Q standalone games via Modkit SDK v2.0, like-minded `ashvale_demo`);
 - similarly on **Vulkan (RTX 3080)** and **Metal (Apple M1 Pro)**;
 - fully within the new engine standards the net layer of `platform` + `rpg` (0 dependencies on `gothic`/`daedalus`), `SkeletonProfile`/`BoneRole` (0 of hard code `BIP01`), 0 bones from the 255 palette of the bones of the body compatibility with `FaceRig` (ARKit 52 + `correctives` + `wrinkle_zones` + Audio2Face/LAM), `Skin SSS` and `Wetness + RT shelter`.
@@ -37,7 +37,7 @@ Raise the already working in the engine hair render with strands ([`groommesh.cp
 
 ## 2. Standards with numbers, other people's decisions and their traps
 
-| Reference | Hair Architecture and Physics | Figures | The main traps | How to film in OpenGothic |
+| Reference | Hair Architecture and Physics | Figures | The main traps | How to film in Jivat |
 |---|---|---|---|---|
 | **GTA 6 (RAGE 9)** | Strand-based hair heroism; dynamic physics of inertia, wind and water (clumping and darkening of wet strands); honest light with RTGI and aggressive light LOD | 30 FPS on consoles due to the sum of strand crowd + physics + RTGI | The price of a render of strands in a crowd and overspending on long-distance NPC | 2D-LOD (strands × segments) + automatic **sack-cap (Cap Mesh)** further 8–12 m + instantiation of hairstyle library |
 | **UE5 Groom + MetaHuman** | Single source of curves; 4× MSAA / visibility buffer;  Niagara XPBD/Cosserat physics on the 5–10 % guide strands; LOD: slats of cards of caps; scalp grid binding (`RBF`/triangles) | 50k / 25k strands near 10k / 5k beard;  Mac Epic strands **switch off** (cards only) | Requires MSAA/separate pass, heavy memory and abandonment of strands on Metal | Compact SSBO + vertex pulling + segmental LOD `16→8→4` permit leave the real strands even on M1 Pro (with density profile Metal) |
@@ -109,7 +109,7 @@ Raise the already working in the engine hair render with strands ([`groommesh.cp
 
 ### 4.1.  `GRM2` binary format and memory calculation
 
-The [`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp) bootloader saves the `GRM1` reading (backward compatibility for the migration period) and adds the `GRM2`:
+The [`groommesh.cpp`](../../../Jivat/common/graphics/mesh/groommesh.cpp) bootloader saves the `GRM1` reading (backward compatibility for the migration period) and adds the `GRM2`:
 
 1. **Title (`GRM2`):**
    - `magic[4] = "GRM2"`, `version = 2`, `flags`, `groupCount`, `guideCount`, `skinAttachCount`, `materialName[64]`, `bbox[6]`, optional path/block of built-in cap `capMesh`.
@@ -159,7 +159,7 @@ The [`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp) bo
    - It works on **Vulkan (RTX)** and **Metal (M1 Pro)** without mesh shaders and without 64 tops slug-pruning ( `GRM1` 23 466 slugs overloaded `Visibility` and `VSM-visibility`).
 2. **Group by group 2D-LOD (`HairManager::prepareFrame`):**
    - For each group of `g`, the screen size of the hair is considered separately `pxWidth = (g.meanWidthCm * scale) / pixelAtHeadCm`:
-     - **Proportion of strands** `share_g = clamp(pxWidth / (targetPx * platformScale), minShare_g, 1.0)` (on Metal `platformScale` by default `1.6`–`2.0`, on RTX — `1.0`; tune in `OPENGOTHIC_GROOM_LOD`).
+     - **Proportion of strands** `share_g = clamp(pxWidth / (targetPx * platformScale), minShare_g, 1.0)` (on Metal `platformScale` by default `1.6`–`2.0`, on RTX — `1.0`; tune in `JIVAT_GROOM_LOD`).
      - **Step of segments** by the projection length of the strand on the screen `strandPxLen`:
        - `> 48 px` → `stride = 1` (16 point);
        - `18..48 px` → `stride = 2` (8 points – half the number of triangles);
@@ -183,7 +183,7 @@ The [`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp) bo
    - ** `(lodRoughness, wetness)` encoding in `outOrm.a` without G buffer extension:**
      - Now for hair `outOrm.a = 1.0`. Since `isGBufHair` is mutually exclusive from `emissive` and `crown` (check `if(isGBufHair(hint))` in `emissiveMeshGlow`), `outOrm.a ∈ [0.55..1.0]` carries the packed `effectiveRoughness` (6 bit) + flag/step of sputum, and `albedo` darkens from `wetness` already on the record in the `outDiffuse` (`wetHairAlbedo`). All `orm.a > 0.5` readers remain fully compatible.
    - **Elimination "of the" pigtail TAA:**
-     - In [`main.frag`](../../../OpenGothic/shader/materials/main.frag#L1121), link the phase shift of the hashed alpha to a stable `strandId` + coordinate along the strand (not just to a screen pixel grid that interferes with the regular pitch of thin parallel tapes at 3 m);
+     - In [`main.frag`](../../../Jivat/shader/materials/main.frag#L1121), link the phase shift of the hashed alpha to a stable `strandId` + coordinate along the strand (not just to a screen pixel grid that interferes with the regular pitch of thin parallel tapes at 3 m);
      - Provide accurate `outMotion` (by `prevPos`) and check the contribution of `specularAa` / `taa_resolve.frag` in a separate test `hair-lod.bench`.
 
 ---
@@ -213,7 +213,7 @@ Compatible with `GltfHeadMesh` (`common/gltfmesh.h`) and the new face standard (
 
 #### Solver mathematics (`hair_sim.comp`)
 
-- **Simulation space:** local bone space `BoneRole::Head` (in centimeters OpenGothic).
+- **Simulation space:** local bone space `BoneRole::Head` (in centimeters Jivat).
   - **Why Local Space:** when running, jumping and sharp turns of the camera / character, the roots do not shake at all relative to the skull, and the force of inertia we control clearly two coefficients of `inertiaLinear ∈ [0.4..0.7]` and `inertiaAngular ∈ [0.35..0.65]` with a strict restriction of `maxAccelCmS2 = 1500` and `maxAngVelRadS = 10`.
   - When teleporting (`|Δpos| > 150 см`), a sharp change of posture (`Δangle > 90°`), when changing a helmet or leaving `Tier 2` in `Tier 0/1`, the `RESET` → `curr = prev = rest` (flag is displayed zero chance of explosion).
 - **1 flow = 1 guide strand** (`layout(local_size_x = 64)`), all `k ≤ 16` points in the local register array (0 barriers, equally fast on Vulkan and Apple Metal):
@@ -298,10 +298,10 @@ Armor/headgear in the (armor manifest / `data/items.json`):
 - `hide_hair`: `"none"` (open head), `"crown"` (cap/hood – hides the `HairCrown`/`HairShort`, leaves `Beard`/`Stubble` and, if desired, lower `HairDynamic`), `"all"` (closed helmet – disables both render and hairstyle physics, leaving behind a closed helmet `0 мс`).
 
 ### Switches and debugging
-- `OPENGOTHIC_HAIR_V2=0` — temporary rollback to the previous `GRM1` (path during the migration period, prior to removal `GRM1`).
-- `OPENGOTHIC_HAIR_PHYSICS=0` — switching off GPU physics (for paired measurements and clips "statics | physics").
-- `OPENGOTHIC_GROOM_LOD=<px>` — target width of strands fusion on the screen (by default `0.5` on Vulkan, `0.65` on the screen Metal; `0` — disconnect LOD).
-- `OPENGOTHIC_HAIR_DEBUG=1|2|3|4`:
+- `JIVAT_HAIR_V2=0` — temporary rollback to the previous `GRM1` (path during the migration period, prior to removal `GRM1`).
+- `JIVAT_HAIR_PHYSICS=0` — switching off GPU physics (for paired measurements and clips "statics | physics").
+- `JIVAT_GROOM_LOD=<px>` — target width of strands fusion on the screen (by default `0.5` on Vulkan, `0.65` on the screen Metal; `0` — disconnect LOD).
+- `JIVAT_HAIR_DEBUG=1|2|3|4`:
   - `1` — stained color (as now);
   - `2` — zone (`Rigid` blue, `SkinAttached` green, `Simulated` orange + rendering of the zone guide strands);
   - `3` —  2D-LOD card (color = `stride` segments and strand proportion / transition boundary `Cap Mesh`);
@@ -373,7 +373,7 @@ Each phase is given to a separate PR, has rigid autotests (including Metal and V
 1. ** Metal profile by default (Mac M1 Pro) – accepted 2026-12-01:** to keep 60+ FPS in the market with a crowd on Metal, a more aggressive approach is used `GROOM_LOD` (`0.8` vs. `0.5` on RTX) and shadows `Cap Mesh` for all NPC, except for the hero/interlocutor.
 2. **Total G buffer vs. separate compute rasterizer – adopted 2026-12-01 (total G buffer + optional Ultra backend later):**
    - In the H0–H4 stages, we remain in general G buffers (vertex-pulling SSBO + hashed alpha  per-vertex motion vectors + `hairRoughnessLod(wider)` + Stable local hash phase).
-   - **Why:** A common G buffer saves integration with all OpenGothic (VSM, hundreds of omni lamps, GI samples, RT reflections, fog, DoF), work equally Vulkan and Metal (without 64- bit atoms and no bit atoms 300–600 MB screen OIT buffers) and saves ~1–2 month of development.
+   - **Why:** A common G buffer saves integration with all Jivat (VSM, hundreds of omni lamps, GI samples, RT reflections, fog, DoF), work equally Vulkan and Metal (without 64- bit atoms and no bit atoms 300–600 MB screen OIT buffers) and saves ~1–2 month of development.
    - **A backup path without alteration:**  `GRM2`, `Skin Attachment` and `hair_sim.comp` are completely orthogonal to the rasterization method. If after H3 on the 0,4–5 m ride clips on RTX there is still noticeable noise / ripples of thin edges A separate compute rasterizer (Frostbite/idTech level) can be added later as PC/Vulkan Ultra mode over the same buffers `GRM2`.
 3. **Reference long hairstyle for testing physics (Phase H2) – accepted 2026-12-01:** add one reference long loose NPC hairstyle to `character-tool` / `ashvale_demo` to take the H2 phase on two hairstyle classes at once - the short tail of the Nameless and long curls with shoulder and back collisions.
 4. **Collisions of bits with `feat/skin-wrinkle-maps`:** `#1948` frozen `origin/main` (`f82360cf5`); implementation `GRM2` no longer takes up new bits `BK_*` and GBuffers, working on top of existing `GBufHairBit` and isolated from `emissiveMeshGlow`/`Skin SSS`/`Wrinkle Maps`.
@@ -385,9 +385,9 @@ Each phase is given to a separate PR, has rigid autotests (including Metal and V
 ###  H0 phase – implemented by 2026-12-01 (macOS / Apple M1 Pro Metal checked)
 
 **Implemented features:**
-- **Format and CPU core (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.h,hairformat.cpp,hairlod.h}` —  `GRM2` (`16 Б/точку` in `fp16` relative to the center of the head + `8 Б/прядь`, without VBO and IBO), transparent upgrade of `GRM1`, separate groups (`HairCrown`, `HairDynamic`, `HairShort`, `Beard`, `Stubble`, `Brows`), group-by-group quenching thresholds, segmental LOD (`stride 1|2|4` with the `k-1`), switching to `Cap Mesh` (`8–11 м`), `HairLod::roughnessLod` and encoding to `outOrm.a ∈ [0.55..0.99]`.
-- **GPU-pipeline vertex-pulling (`platform`):** `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag,hair_shadow.vert,hair_shadow.frag}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}` — shared `HairAsset` in `Resources::hairAssetCache`, `HairRenderer` in `WorldView` (with automatic `Cap Mesh` control, early z-test after `visuals.drawGBuffer`, rare `drawShadow` shadows, honest per-vertex motion vectors `outMotion` and wet darkening).
-- **Light and integration (`platform` + `rpg`):** `hairDecodeRoughness(orm.a)`  `common.glsl`, `hair_brdf.glsl`, `direct_light.frag`, `light.frag` (inversely compatible with `orm.a == 1.0 → 0.40`, isolated from the `emissiveMeshGlow`); connecting to `MdlVisual` via `BoneRole::Head` with a switch `OPENGOTHIC_HAIR_V2=0`.
+- **Format and CPU core (`platform`):** `Jivat/common/graphics/hair/{hairformat.h,hairformat.cpp,hairlod.h}` —  `GRM2` (`16 Б/точку` in `fp16` relative to the center of the head + `8 Б/прядь`, without VBO and IBO), transparent upgrade of `GRM1`, separate groups (`HairCrown`, `HairDynamic`, `HairShort`, `Beard`, `Stubble`, `Brows`), group-by-group quenching thresholds, segmental LOD (`stride 1|2|4` with the `k-1`), switching to `Cap Mesh` (`8–11 м`), `HairLod::roughnessLod` and encoding to `outOrm.a ∈ [0.55..0.99]`.
+- **GPU-pipeline vertex-pulling (`platform`):** `Jivat/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag,hair_shadow.vert,hair_shadow.frag}`, `Jivat/common/graphics/hair/{hairasset.*,hairrenderer.*}` — shared `HairAsset` in `Resources::hairAssetCache`, `HairRenderer` in `WorldView` (with automatic `Cap Mesh` control, early z-test after `visuals.drawGBuffer`, rare `drawShadow` shadows, honest per-vertex motion vectors `outMotion` and wet darkening).
+- **Light and integration (`platform` + `rpg`):** `hairDecodeRoughness(orm.a)`  `common.glsl`, `hair_brdf.glsl`, `direct_light.frag`, `light.frag` (inversely compatible with `orm.a == 1.0 → 0.40`, isolated from the `emissiveMeshGlow`); connecting to `MdlVisual` via `BoneRole::Head` with a switch `JIVAT_HAIR_V2=0`.
 - **Offline tool:** `character-tool/src/character_tool/head/hair/groom_export.py` received the `--v2` (Native Export `GRM2`) flag and `--cap <cap.glb>`.
 
 **Checks on macOS (Clang + Apple M1 Pro Metal):**
@@ -411,14 +411,14 @@ Each phase is given to a separate PR, has rigid autotests (including Metal and V
 ###  H1 — Skin Attachment (beard/bristles/eyebrows tied to `FaceRig`) – implemented 2026-12-01
 
 **Implemented features:**
-- ** `GRM2` format and module `HairSkin` (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.*,hairskin.h,hairskin.cpp,hairlod.h}`:
+- ** `GRM2` format and module `HairSkin` (`platform`):** `Jivat/common/graphics/hair/{hairformat.*,hairskin.h,hairskin.cpp,hairlod.h}`:
   - section of active triangles `skinTris` (`HairSkinTri`: `v0, v1, v2` in the `GltfHeadMesh::mesh.positions`, back-to-compatible `GRM2` booting at `skinAttachCount == 0` and saving at `share < 1.0`);
   - binding to the nearest skin triangle (`HairSkin::bindToHeadMesh` with 3D-network 1 cm, Erickson's exact `closestPointOnTriangle` algorithm, excluding parts of the eyes / teeth / tongue / eyelashes and compacting unique triangles);
   - quantum `HairSkin::computeTriTransform` / `HairSkin::evaluate` score in `HairSkinTriGpu` (`48 Б/треуг.`, `dA/dB/dC` + canonical quaternion of rotation orthonormalized `F1 · F0ᵀ` base with `qw >= 0`, bit-precise identity at rest).
-- **GPU-pipeline and shadows (`platform`):** `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}`:
+- **GPU-pipeline and shadows (`platform`):** `Jivat/shader/hair/{hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `Jivat/common/graphics/hair/{hairasset.*,hairrenderer.*}`:
   - dynamic SSBO `skinSsbo[fId]` (binding 5) with 4 state logic `skinCurr`/`skinPrev` (0 B loading alone 1× loading while holding facial expressions, accurate transition of `prev -> curr` for TAA motion vectors and return to rest);
   -  `hairApplySkinAttach` in `hair_strand.vert` (tangent, normal and `localPosPrev` position for `outMotion`) and `hair_shadow.vert` (synchronous beard/whistle shadows);
-  -  `OPENGOTHIC_HAIR_SKIN_ATTACH=0` switch for A/B check.
+  -  `JIVAT_HAIR_SKIN_ATTACH=0` switch for A/B check.
 - **Integration with `FaceRig` and exporter:** `FaceRig::{logicalPositions,restPositions}` (`common/graphics/mesh/facerig.h`), auto-binding old `GRM1` when loaded into `Resources::loadCharacterHairAsset` / `HairAsset::load`, synchronization to `MdlVisual::updateFace`, offline `--head <head.glb>` baking to `character-tool/src/character_tool/head/hair/groom_export.py`.
 
 **Checks on macOS (Clang + Apple M1 Pro Metal):**
@@ -436,12 +436,12 @@ Each phase is given to a separate PR, has rigid autotests (including Metal and V
 ###  H2 — GPU Guide Strands (`hair_sim.comp`) + 6 capsules `BoneRole` + `WorldWind` - implemented 2026-12-02
 
 **Implemented features:**
-- ** `GRM2` format and module `HairPhysics` (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.*,hairphysics.h,hairphysics.cpp,hairlod.h}`:
+- ** `GRM2` format and module `HairPhysics` (`platform`):** `Jivat/common/graphics/hair/{hairformat.*,hairphysics.h,hairphysics.cpp,hairlod.h}`:
   - the backward-compatible section of the guides `HairGuideDesc` (`16 Б`) + `HairGuideRestPoint` (`16 Б`, `k <= 16`) in `GRM2` (`guideCount` + flag `bit 1`);
   - `HairPhysics::generateGuides`: selection of farthest-point guides by roots, smooth attenuation of `(1 - t)^2.5` stiffness, binding of all render rows to 2 by the nearest guides `(guide0, guide1, guideWeight, clumpRadius)`;
   - `HairPhysics::buildCapsules`: 6 analytical capsules (`Head`, `Neck`, `Chest`, `L/R Shoulder`, `Collar`) in local space `BoneRole::Head` via `SkeletonProfile::find` (operates on `BIP01`, UE/MPFB, Mixamo, VRM) with account `collarPadCm`/`shoulderPadCm`;
-  - `HairPhysics::buildFrameParams`: local gravity (`+35 %` on wet hair), wind speed `WorldWind` (`SceneGlobals::worldWindVelocity()`), linear and angular inertia (`1500 см/с²`, `10 рад/с`), `RESET` at start, teleport (`> 150 см` / `> 90°`), rewind and wake from Tier 2; thirting Tier 0 (`< 6 м`, 4 step) / Tier 1 (`6..15 м`, 2 step) / Tier 2 (`> 15 м`, 0 dispatch/ 0 ms GPU); switcher `OPENGOTHIC_HAIR_PHYSICS=0`.
-- **GPU Compute-renderer (`platform`):** `OpenGothic/shader/hair/{hair_sim.comp,hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}`, `worldview.*`, `renderer.cpp`, `mdlvisual.cpp`:
+  - `HairPhysics::buildFrameParams`: local gravity (`+35 %` on wet hair), wind speed `WorldWind` (`SceneGlobals::worldWindVelocity()`), linear and angular inertia (`1500 см/с²`, `10 рад/с`), `RESET` at start, teleport (`> 150 см` / `> 90°`), rewind and wake from Tier 2; thirting Tier 0 (`< 6 м`, 4 step) / Tier 1 (`6..15 м`, 2 step) / Tier 2 (`> 15 м`, 0 dispatch/ 0 ms GPU); switcher `JIVAT_HAIR_PHYSICS=0`.
+- **GPU Compute-renderer (`platform`):** `Jivat/shader/hair/{hair_sim.comp,hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `Jivat/common/graphics/hair/{hairasset.*,hairrenderer.*}`, `worldview.*`, `renderer.cpp`, `mdlvisual.cpp`:
   - `hair_sim.comp`: 1  = 1 stream guide in registers (`k <= 16`, 0 shared memory, 0 barriers) Verlet + relative aerodynamic drag of `k_drag · (v_air − v_hair)` with the indirect phase gust + XPBD local shape restriction + FTL with precise length restoration along the tangential plane of the capsule and second pass at the junctions of the capsules;
   -  3 slice SSBO `guideStateSsbo` (`currPos`, `prevSubstepPos`, `prevFramePos`) on NPC + General per-frame `simParamsSsbo[fId]`;
   -  `wview.simulateHair(cmd, fId)` call in `Renderer::recordFrame` before G buffer and shadows; interpolation of deltas 2 guides, *wet clumping*, tangent recalculation and exact `outMotion` in `hair_strand.vert` + synchronous shadows in `hair_shadow.vert`;
@@ -469,19 +469,19 @@ Each phase is given to a separate PR, has rigid autotests (including Metal and V
 ###  H3 phase – Wetting (`Wetness` + shelter + water), wet shine and antialiasing at 3 m – implemented 2026-12-02
 
 **Implemented features:**
-- **Time-lapse hair wetting NPC (`platform`):** `OpenGothic/common/graphics/hair/hairwetness.h`, `hairrenderer.{h,cpp}`, `worldview.{h,cpp}`, `renderer.cpp`, `mdlvisual.cpp`:
-  -  `Renderer::wet` (`Wetness::State`, including `[INTERNAL] rainWetness`, `OPENGOTHIC_RAIN_WETNESS`,  `rain`/`wet` and `worldRainIntensity()`) benches with each instance `HairRenderer`;
+- **Time-lapse hair wetting NPC (`platform`):** `Jivat/common/graphics/hair/hairwetness.h`, `hairrenderer.{h,cpp}`, `worldview.{h,cpp}`, `renderer.cpp`, `mdlvisual.cpp`:
+  -  `Renderer::wet` (`Wetness::State`, including `[INTERNAL] rainWetness`, `JIVAT_RAIN_WETNESS`,  `rain`/`wet` and `worldRainIntensity()`) benches with each instance `HairRenderer`;
   - check of shelter over the head `HairRenderer::setShelter` (3 static beam `DynamicWorld::rayStatic` up and with displacement 35 cm for a smooth transition under the eaves, cache `0,25 с` / `25 см`; in dry-weather — **strictly 0 rays and 0,000 ms**);
-  - immersion in water from `MdlVisual::updateAnimation` (`isDive() -> 1.0` per `0,25 с`, `isSwim() -> 0.9` per `1,5 с`), drying faster in the open sun (`45 с`) than in the shade/under the roof (`75 с`); switcher `OPENGOTHIC_HAIR_WETNESS=0`.
-- **Wet Marschner/Karis and shine under cloudy skies/samples:** `OpenGothic/shader/{common.glsl,lighting/hair_brdf.glsl,lighting/ambient_light.frag,lighting/rt/probe_ambient.frag}`:
+  - immersion in water from `MdlVisual::updateAnimation` (`isDive() -> 1.0` per `0,25 с`, `isSwim() -> 0.9` per `1,5 с`), drying faster in the open sun (`45 с`) than in the shade/under the roof (`75 с`); switcher `JIVAT_HAIR_WETNESS=0`.
+- **Wet Marschner/Karis and shine under cloudy skies/samples:** `Jivat/shader/{common.glsl,lighting/hair_brdf.glsl,lighting/ambient_light.frag,lighting/rt/probe_ambient.frag}`:
   - `hairWetHint(roughness)` ( `0` for all dry hair and `orm.a == 1.0`, `1` cards `roughness = 0.22`);
   -  `hair_brdf.glsl`: smoothing the cuticle tilt (`×0,55`), increased glossy `R` (`×1,35`) glare and fading of internal `TRT` (`×0,60`) on wet hair;
   -  `ambient_light.frag` and `probe_ambient.frag`: Sliding wet glare of water film (`F0 = 0,032`) from the sky outside and from warm GI samples indoors in (the rain and when out of the water, hair shines even when the sun is hidden by clouds; on dry hair 0 additional calculations).
-- **Elimination of ripples by "tailtailtail" at 3 m under TAA:** `OpenGothic/common/graphics/hair/hairlod.h`, `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag}`:
+- **Elimination of ripples by "tailtailtail" at 3 m under TAA:** `Jivat/common/graphics/hair/hairlod.h`, `Jivat/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag}`:
   - 2D-lattice-shift `interleavedGradientNoise(gl_FragCoord.xy + ignShift)` each strand (breaks the diagonal beat IGN parallel 1-px with ribbons) + golden step `taaFrame % 64` only `VF_TAA != 0`;
   - a roughness filter for the full aliasing coefficient `aliasRatio = max(wider, drawnW / hairW)` (works with `GROOM_LOD=0`, retains a clear glare in the face `aliasRatio <= 1.5` and smoothly filters `1,2–4 м`);
   - remote compression of the `strandId` (`hairStrandIdFilter` → `0.5` on `3 м`), removing the interpixel "zebra" from the `HairShiftVary`;
-  - debugging modes `OPENGOTHIC_HAIR_DEBUG=2` (Rigid/Skin/Sim zones) and `4` (wet map).
+  - debugging modes `JIVAT_HAIR_DEBUG=2` (Rigid/Skin/Sim zones) and `4` (wet map).
 
 **Checks on macOS (Clang + Apple M1 Pro Metal):**
 - `gothic-groom-test`: **721/721** inspections passed (including `HairWetness` dry/rain/roof/water/sun and `HairLod::{roughnessLod,strandIdFilter,wetHintFromRoughness}`).
@@ -509,17 +509,17 @@ After watching the first living 1080p-Shoots in Khorinis on Metal TAAU revealed 
 3. The flat rectangular coating of the tape (`cover = 1.0` to the very edge) and the uncut root gave a rigid "brush" line of growth.
 
 **Implemented features:**
-- **Portrait Density Threshold 2D-LOD (`platform`):** `OpenGothic/common/graphics/hair/hairlod.h`:
+- **Portrait Density Threshold 2D-LOD (`platform`):** `Jivat/common/graphics/hair/hairlod.h`:
   - basic `targetMergePx` on Metal downgraded `0.8` up to `0.65` (on Vulkan preserved `0.5`);
   - near the face (`distM < 1,8 м`) there is a smooth tightening of the fusion threshold (`nearBlend = clamp((distM - 0.5) / 1.3, 0, 1)`, `effMergePx = targetMergePx * (0.30 + 0.70 * nearBlend)`) and additional `×0,55` multiplier for facial hair (`Beard`/`Stubble`/`Brows`): in the portrait (`0,4–0,6 м`) even on Metal TAAU paint `85–100 %` strands (`wider ≈ 1.0`),  `2,0 м` is completely preserved the previous crowd compression.
-- **Cylindrical profile, narrowing of the root/tip and soft entry into the skin:** `OpenGothic/shader/hair/{hair_strand.vert,hair_strand.frag}`:
+- **Cylindrical profile, narrowing of the root/tip and soft entry into the skin:** `Jivat/shader/hair/{hair_strand.vert,hair_strand.frag}`:
   - `outAa`/`inAa` extended `vec4(effRandId, attachMode, side, tipWeight)`;
   - geometric narrowing at the root (`0.68..1.0` on the first `9 %` length, `0.85..1.0` for the bristles) and the tip (`1.0..0.42` on the last `28 %`), plus soft dissolution of the coating at the outlet of the skin (`rootAlpha: 0.38..1.0`, for bristles `0.78..1.0`) and the tip (`tipAlpha: 1.0..0.48`);
   - cylindrical section profile with preservation of mass (`hairW * 1.18` in the top shader + `cylProf = sqrt(max(1.0 - 0.80 * c2, 0.0))` in the fragment), light microcylindrical slope of normal along the width of the tape (`cylTilt = 0.26`, fades to `3 м`) and smooth darkening at the scalp itself (`mix(0.78, 1.0, smoothstep(0.0, 0.22, tipWeight))`).
-- **chromatic Dual Scattering:** `OpenGothic/shader/common.glsl`, `shader/lighting/{hair_brdf.glsl,direct_light.frag,light.frag,ambient_light.frag,rt/probe_ambient.frag}`:
+- **chromatic Dual Scattering:** `Jivat/shader/common.glsl`, `shader/lighting/{hair_brdf.glsl,direct_light.frag,light.frag,ambient_light.frag,rt/probe_ambient.frag}`:
   - `hairMultiScatterTint(linearAlbedo, reach)` replaces the gray linear shading with warm pigment-saturated multiple scattering in the back of the (hairstyle energy safe from black to gray hair);
   - 8- `hairBrdf(..., roughness, reach)` shares the occlusion of the outer glare of the `R` (`mix(0.10, 1.0, reach²)`, removes "white dandruff" in the) slits and warm internal `TT`/`TRT`/repeated filling; the same for the sky and GI samples in `ambient_light.frag` and `probe_ambient.frag`.
-- **Determinism of tests `volumetricClouds`:** `OpenGothic/tests/hair_render_test.cpp` captures `OPENGOTHIC_VOLUMETRIC_CLOUDS=0` in `Fixture` and checks `wet_rain_roof` over `centerMeanDiff` so that floating storm clouds do not shift the background of the test patch.
+- **Determinism of tests `volumetricClouds`:** `Jivat/tests/hair_render_test.cpp` captures `JIVAT_VOLUMETRIC_CLOUDS=0` in `Fixture` and checks `wet_rain_roof` over `centerMeanDiff` so that floating storm clouds do not shift the background of the test patch.
 
 **Checks on macOS (Clang + Apple M1 Pro Metal):**
 - `gothic-groom-test`: **724/724** checks passed (including 3 new Metal portrait density threshold checks against compression by the `2,5 м`).
@@ -541,10 +541,10 @@ After a detailed zoom of the living 1080p- frames with a new (groom approved by 
 3. **Shining strip of forehead in full face:** roots sat on `−1,2 мм` under the skull, the chord of segments dived under the curvature of the forehead, and at a sliding angle, the optical thickness of the first millimeters of roots passed the light skin of the skull.
 
 **Implemented features:**
-- **Forward Log-Transmittance WBOIT (`platform`):** `OpenGothic/shader/hair/{hair_oit.frag,hair_oit_resolve.frag,hair_strand.vert,hair_common.glsl}`, `OpenGothic/shader/CMakeLists.txt`, `OpenGothic/common/graphics/{shaders.h,renderer.*,renderer_post.cpp,worldview.*,hair/hairrenderer.*}`:
+- **Forward Log-Transmittance WBOIT (`platform`):** `Jivat/shader/hair/{hair_oit.frag,hair_oit_resolve.frag,hair_strand.vert,hair_common.glsl}`, `Jivat/shader/CMakeLists.txt`, `Jivat/common/graphics/{shaders.h,renderer.*,renderer_post.cpp,worldview.*,hair/hairrenderer.*}`:
   - two-pass forward pass after fog and up to `drawEyeMeter` / `drawTranslucent` / `drawTaau`: accumulation in `hairOit.accum` (`RGBA16F`) and optical thickness `hairOit.tau` (`RG16F`, `tau = -log(1 - alpha)`) with a single additive `BlendMode::One, One` (works identically  Metal and Vulkan without Tempest edits and without `discard`), then a full-screen composite of `hair_oit_resolve.frag` over `sceneLinear` with an exact product `reveal = exp(-tau)`;
   - direct physical lighting of hairs in `hair_oit.frag`: Marschner/Karis `hairBrdf` + chromatic Dual Scattering (`hairMultiScatterTint` with depth  `0.22`) shadows + Sun shadows (`hair_oit_vsm.frag` with `-DVIRTUAL_SHADOW` on Vulkan and Cascading `calcShadow` with `Resources::shadowSampler()` to Metal) + Sky + dry keratin (`F0 = 0,044`) and wet (`F0 = 0,032`) shine + up to 4 of the nearest point lamps (`HairInstanceGpu::lightPosR/lightCol`) + Optical sealing of the root zone `tauScale` (`2.25 → 1.28`) and weight priority of the front strands `exp(-relZ * 18)`;
-  -  `OPENGOTHIC_HAIR_OIT=0` switch for A/B comparison with G buffer rollback (`hair_strand.frag`), where a thin dry keratin sky shine is also added/GI (`ambient_light.frag`, `probe_ambient.frag`).
+  -  `JIVAT_HAIR_OIT=0` switch for A/B comparison with G buffer rollback (`hair_strand.frag`), where a thin dry keratin sky shine is also added/GI (`ambient_light.frag`, `probe_ambient.frag`).
 - **Fixing the scalp and head capsules in physics (`platform`):**
   - `hair_sim.comp`: strong fixation of scalp points (`stiff >= 0.99`) to `rest` in all phases of Verlet /capsules / FTL;
   - `hair_strand.vert`: `wetClump` it is scaled by `mobile = clamp((1 - guideRest.w) * 2.5, 0, 1)` mobility, so wet roots on the skull dome never pull inward;
@@ -556,7 +556,7 @@ After a detailed zoom of the living 1080p- frames with a new (groom approved by 
 **Checks on macOS (Clang + Apple M1 Pro Metal):**
 - `gothic-groom-test`: **724/724** check-ups passed.
 - `gothic-hair-render-test` (WBOIT)ON: **42/42** checks (`close 0.55m`: `2142/2200` / `50 168` tris; `wet_rain_open diff=9.06`; `wet_rain_roof meanDiff_vs_open=9.01, meanDiff_vs_forced_dry=0.209`; `wet_water diff=8.94`; `aa_3m frameDiff=0.181`; `skin_jaw +29.0 px, skin_clear diff=1.07`).
-- `gothic-hair-render-test` (`OPENGOTHIC_HAIR_OIT=0`): **42/42** check-up (`aa_3m frameDiff=0.195`, `wet_rain_open diff=14.64`).
+- `gothic-hair-render-test` (`JIVAT_HAIR_OIT=0`): **42/42** check-up (`aa_3m frameDiff=0.195`, `wet_rain_open diff=14.64`).
 - `gothic-hair-physics-test`: **20/20**; `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `EngineLayerGuard` (480 `platform` + 306 `rpg`), `ZenKitGuard` (568 TU), `Gothic2Notr`, `scripts/check.py run` (12/12), `engine_layers.py check` (0) `debt.py check` (0 of debt growth) – purely.
 - Live reshoot in Khorinis 1080p (`hero-head-variant-a`, `75 530` strands / `16,4 МБ` `GRM2`, outside git: `.bench-out/hair-wboit-v3/`, `zoom-ponytail-before-after.jpg`, `zoom-forehead-before-after.jpg`, `compare-concept-vs-ingame.jpg`, video by `08-dry-orbit.mp4`): 0 pixel points on the tail, fully closed line of forehead to face, 0 dips into the skull in the rain.
 
@@ -564,14 +564,14 @@ After a detailed zoom of the living 1080p- frames with a new (groom approved by 
 - `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 488** path `strace`, `forbidden_paths: []`, `failures: []`.
 - `gothic-groom-test`: **724/724** check-ups passed.
 - `gothic-hair-render-test` (WBOIT ON + VSM `hair_oit_vsm.frag`): **42/42** checks (`close 0.55m`: `2200/2200` / `52 000` tris, `diff=28.87`; `wet_rain_open diff=8.95`; `wet_rain_roof meanDiff_vs_open=8.24, meanDiff_vs_forced_dry=0.316`; `wet_water diff=8.98`; `aa_3m frameDiff=0.150`; `skin_jaw +32.8 px, skin_clear diff=0.585`).
-- `gothic-hair-render-test` (`OPENGOTHIC_HAIR_OIT=0`): **42/42** check-up (`aa_3m frameDiff=0.173`, `wet_rain_open diff=13.29`, `skin_jaw +32.4 px`).
+- `gothic-hair-render-test` (`JIVAT_HAIR_OIT=0`): **42/42** check-up (`aa_3m frameDiff=0.173`, `wet_rain_open diff=13.29`, `skin_jaw +32.4 px`).
 - `gothic-hair-physics-test`: **20/20** (`crosswind tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0`, `torso_wind=-0.00141 см`, `teleport=0`, `T2=0`); `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**) — ok.
 
 ### 2026-12-05 — Grey/blond hair and spot torches in `hair_oit.frag`
 
 When Xardas was transferred (`NONE_100_XARDAS`, elephant-silver hair and beard) to GRM2, two physical inaccuracies in the shaders were found, invisible on the dark hair of the hero:
-- **`OpenGothic/shader/common.glsl` (`hairMultiScatterTint`):** the depth of `deep` volume shading was fixed in `0.22` regardless of the brightness of the hair. For light/gray hair without melanin, internal scattering is significantly higher;  `deepBase = mix(0.22, 0.58, smoothstep(0.18, 0.72, luma))` (for dark hair of `luma <= 0.18` character, the value does not change in bitwise).
-- **`OpenGothic/shader/hair/hair_oit.frag`:**
+- **`Jivat/shader/common.glsl` (`hairMultiScatterTint`):** the depth of `deep` volume shading was fixed in `0.22` regardless of the brightness of the hair. For light/gray hair without melanin, internal scattering is significantly higher;  `deepBase = mix(0.22, 0.58, smoothstep(0.18, 0.72, luma))` (for dark hair of `luma <= 0.18` character, the value does not change in bitwise).
+- **`Jivat/shader/hair/hair_oit.frag`:**
   - Local dot torches are translated from simplified `(1 - d/R)^2` to the exact formula `lighting/light.frag` (`(hairShell(noL) / max(factor, 0.005)) * (1 - factor^2)^2` with knee `scene.lampNearKnee`), so that the hair and beard in the rooms with torches (tower Xardas) catch the same warm light as the skin of the face.
   - The direct sun attenuation for facial vegetation (`isFacial`) is scaled by hair brightness (`mix(0.50, 0.96, smoothstep(0.14, 0.55, fLuma))`): the hero's dark bristles retain `0.50`, and Xardas's gray beard in the sun coincides in brightness and tone with gray hair on his head.
 - Checks on macOS (Metal): `gothic-hair-render-test` **48/48**, `gothic-hair-physics-test` **20/20**, `gothic-groom-test` **733/733**; live `xardas-verify-v4` shooting in the tower and in the noon sun of Khorinis - accepted (`reports/content/2026-12-xardas-head/README.md`).

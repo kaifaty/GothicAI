@@ -1,4 +1,4 @@
-# Native NEWWORLD, OPENGOTHIC_CLUSTER_LOD=1 OPENGOTHIC_CLUSTER_LOD_PX=8.
+# Native NEWWORLD, JIVAT_CLUSTER_LOD=1 JIVAT_CLUSTER_LOD_PX=8.
 # Force L0 for the first mask so both comparisons fit in one launch.
 world-check NEWWORLD.ZEN
 seed 73013

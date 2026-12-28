@@ -1,7 +1,7 @@
 # Mod-UI v1.2: interactive (`tabs`, `list`, `toggle`, `slider`, `input`)
 
 Date: 2026-11-30
-Area: `OpenGothic/common/modkit/` ( `rpg`), `OpenGothic/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/ember_combat/`
+Area: `Jivat/common/modkit/` ( `rpg`), `Jivat/common/ui/` (layer `gothic`), `sdk/v1/`, `mods/examples/ember_combat/`
 
 ## 1. Goal and quantitative reference
 

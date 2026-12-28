@@ -135,7 +135,7 @@ def provenance(args: argparse.Namespace) -> dict[str, Any]:
     digest, files = hashlib.sha256(), 0
     for path in sorted(args.source.rglob("*")):
         if path.is_file():
-            digest.update(str(Path("OpenGothic") / path.relative_to(args.source)).encode())
+            digest.update(str(Path("Jivat") / path.relative_to(args.source)).encode())
             digest.update(bytes.fromhex(sha256(path)))
             files += 1
     return {"schema_version": 1, "kind": "body_observe_stage3",

@@ -1,0 +1,220 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// Shallow water around the camera (graphics/watersolver.h): Chentanez and Mueller 2010 on a staggered grid, with the
+// outflow of a cell limited by the water in it. One step is VELOCITY, then the depth; FILL writes cells of the water map.
+// Metres and seconds. The world is addressed modulo the grid, so the window moves without copying.
+// Velocity: x through the face towards -X of a cell, y through the face towards -Z.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant, std430) uniform Push {
+  ivec2 origin; // world cell of the window's corner
+  ivec2 size;   // FILL: cells to write
+  uint  offset; // FILL: the first column
+  float drag;   // Manning n squared
+  float guide;  // share of the way to the map's current per step
+  float hold;   // share of the way to the level at rest per step, in standing water
+  float level;  // the same in a river above that level
+  float feed;   // and far below it
+  uint  stepId; // of this step; FILL: of the last one
+  } push;
+
+#include "water_surface.glsl"
+
+const int   GridSize  = SurfaceGrid;
+const float Cell      = 0.25;
+const float Dt        = 1.0/60.0;
+const float G         = 9.81;
+const float Dry       = 1e-3;
+// A step stays stable while waves cross less than half a cell: deeper water carries them as if it were this deep.
+const float FlowDepth = 3.06;
+const float MaxSpeed  = 0.5*Cell/Dt;
+const float RimCells  = 16.0; // over these cells the water returns to the map, which holds the rim itself
+
+#if defined(FILL)
+
+struct Column { // WaterSolver::Cell
+  float bed;
+  float depth;
+  float currentX, currentZ;
+  float hold;
+  float look;
+  };
+layout(binding = 0, std430) readonly buffer Columns { Column columns[]; };
+layout(binding = 1, r32f)    uniform writeonly image2D outDepth;
+layout(binding = 2, rg16f)   uniform writeonly image2D outVelocity;
+layout(binding = 3, r32f)    uniform writeonly image2D outBed;
+layout(binding = 4, rgba32f) uniform writeonly image2D outRest;
+layout(binding = 5, r32f)    uniform writeonly image2D outDepthPrev;
+layout(binding = 6, r8)      uniform writeonly image2D outLook;
+layout(binding = 7, std430) buffer Wet { uint wet[]; };
+layout(binding = 8, rg16f)   uniform writeonly image2D outVelocityPrev; // groups out of work keep it
+
+void main() {
+  const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(p, push.size)))
+    return;
+  const Column c = columns[push.offset + uint(p.y*push.size.x + p.x)];
+  const ivec2  a = (push.origin + p) & (GridSize-1);
+  imageStore(outDepth,     a, vec4(c.depth,0,0,0));
+  imageStore(outDepthPrev, a, vec4(c.depth,0,0,0));
+  imageStore(outLook,      a, vec4(c.look/255.0,0,0,0));
+  imageStore(outVelocity,     a, vec4(c.currentX,c.currentZ,0,0));
+  imageStore(outVelocityPrev, a, vec4(c.currentX,c.currentZ,0,0));
+  imageStore(outBed,      a, vec4(c.bed,0,0,0));
+  imageStore(outRest,     a, vec4(c.depth,c.currentX,c.currentZ,c.hold));
+  if(c.depth>Dry)
+    wet[groupAt(a)] = push.stepId;
+  }
+
+#else
+
+layout(binding = 0) uniform sampler2D depthMap;
+layout(binding = 1) uniform sampler2D velocityMap;
+layout(binding = 2) uniform sampler2D bedMap;
+layout(binding = 3) uniform sampler2D restMap; // depth, current xz, hold
+layout(binding = 6, std430) readonly buffer Groups { uint sizeX, sizeY, sizeZ, pad; uint groups[]; };
+#if defined(VELOCITY)
+layout(binding = 4, rg16f) uniform writeonly image2D outVelocity;
+#else
+layout(binding = 5, r32f)  uniform writeonly image2D outDepth;
+layout(binding = 7, std430) buffer Wet { uint wet[]; };
+#endif
+
+const ivec2 ex = ivec2(1,0), ez = ivec2(0,1);
+
+// This invocation's cell of the window.
+ivec2 cellOfGroup() {
+  const uint id = groups[gl_WorkGroupID.x];
+  return ivec2(id & 0xffffu, id>>16)*8 + ivec2(gl_LocalInvocationID.xy);
+  }
+
+ivec2 at(ivec2 p) { return (push.origin + clamp(p, ivec2(0), ivec2(GridSize-1))) & (GridSize-1); }
+
+float depthAt(ivec2 p) { return texelFetch(depthMap, at(p), 0).r; }
+float bedAt  (ivec2 p) { return texelFetch(bedMap,   at(p), 0).r; }
+vec2  velocityAt(ivec2 p) {
+  if(any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, ivec2(GridSize))))
+    return vec2(0);
+  return texelFetch(velocityMap, at(p), 0).rg;
+  }
+// Share of the way to the map in one step.
+float edge(ivec2 p) {
+  const ivec2 e = min(p, GridSize-1-p);
+  const float s = max(1.0 - float(min(e.x,e.y))/RimCells, 0.0);
+  return s*s*s;
+  }
+
+#if defined(VELOCITY)
+// The velocity in the group and two cells around it, as far as the advection of its faces reads.
+const int Block = 12;
+shared vec2 v[Block*Block];
+int id(int x, int z) { return (int(gl_LocalInvocationID.y)+z+2)*Block + int(gl_LocalInvocationID.x)+x+2; }
+
+vec2 centre(int x, int z) {
+  return 0.5*(v[id(x,z)] + vec2(v[id(x+1,z)].x, v[id(x,z+1)].y));
+  }
+
+// Upwind transport of the velocity in one step.
+vec2 transport(int x, int z) {
+  const vec2 c  = centre(x,z);
+  const vec2 dx = c.x>0 ? c - centre(x-1,z) : centre(x+1,z) - c;
+  const vec2 dz = c.y>0 ? c - centre(x,z-1) : centre(x,z+1) - c;
+  return -(c.x*dx + c.y*dz)*(Dt/Cell);
+  }
+
+// The face between cell a, behind it, and cell b.
+float face(float speed, float current, float pull, float depthA, float depthB, float bedA, float bedB) {
+  speed -= G*Dt/Cell*((bedB+depthB) - (bedA+depthA));
+  const float donor = speed>0 ? depthA : depthB;
+  if(donor<=Dry || (depthA<=Dry && bedA>bedB+depthB) || (depthB<=Dry && bedB>bedA+depthA))
+    return 0;
+  speed /= 1.0 + Dt*G*push.drag*abs(speed)/pow(max(donor,0.02), 4.0/3.0);
+  return clamp(mix(speed, current, pull), -MaxSpeed, MaxSpeed);
+  }
+
+void main() {
+  const ivec2 p     = cellOfGroup();
+  const ivec2 first = p-ivec2(gl_LocalInvocationID.xy)-2;
+  for(int i=int(gl_LocalInvocationIndex); i<Block*Block; i+=64)
+    v[i] = velocityAt(first + ivec2(i%Block, i/Block));
+  barrier();
+  const float d0 = depthAt(p), dx = depthAt(p-ex), dz = depthAt(p-ez);
+  vec2 r = vec2(0);
+  if(max(d0, max(dx,dz)) > Dry) {
+    const vec2  t    = transport(0,0);
+    const float b0   = bedAt(p);
+    const vec4  rest = texelFetch(restMap, at(p), 0);
+    const float pull = max(edge(p), rest.w>0.0 ? 0.0 : push.guide);
+    r.x = face(v[id(0,0)].x + 0.5*(t.x + transport(-1,0).x), rest.y, pull, dx, d0, bedAt(p-ex), b0);
+    r.y = face(v[id(0,0)].y + 0.5*(t.y + transport(0,-1).y), rest.z, pull, dz, d0, bedAt(p-ez), b0);
+    }
+  if(p.x==0) r.x = 0;
+  if(p.y==0) r.y = 0;
+  imageStore(outVelocity, at(p), vec4(r,0,0));
+  }
+
+#else
+// The group with a cell around it. A face lies at -X or -Z of its cell, so the last ones belong to the cells after.
+const int Side  = 10;
+const int Faces = 11;
+shared float depths[Side*Side];
+shared float limits[Side*Side];
+shared vec2  speeds[Faces*Faces];
+
+int cell(ivec2 q) { return (q.y+1)*Side  + q.x+1; }
+int face(ivec2 q) { return (q.y+1)*Faces + q.x+1; }
+
+// Share of the outflow of a cell that its water allows. Water leaves through a face only from this cell.
+float limitOf(ivec2 q) {
+  const float depth = depths[cell(q)];
+  if(depth<=0)
+    return 1;
+  const vec2  a = speeds[face(q)];
+  const float r = speeds[face(q+ex)].x, f = speeds[face(q+ez)].y;
+  const float leaves = (max(r,0)+max(f,0)-min(a.x,0)-min(a.y,0))*min(depth,FlowDepth)*(Dt/Cell);
+  return leaves>depth ? depth/leaves*0.999 : 1.0; // rounding must not let out more than there is
+  }
+
+float flux(float speed, ivec2 behind, ivec2 ahead) {
+  const int from = cell(speed>0 ? behind : ahead);
+  return speed*min(depths[from], FlowDepth)*limits[from];
+  }
+
+void main() {
+  const ivec2 p     = cellOfGroup();
+  const ivec2 q     = ivec2(gl_LocalInvocationID.xy);
+  const ivec2 first = p-q-1;
+  for(int i=int(gl_LocalInvocationIndex); i<Faces*Faces; i+=64)
+    speeds[i] = velocityAt(first + ivec2(i%Faces, i/Faces));
+  for(int i=int(gl_LocalInvocationIndex); i<Side*Side; i+=64)
+    depths[i] = depthAt(first + ivec2(i%Side, i/Side));
+  barrier();
+  for(int i=int(gl_LocalInvocationIndex); i<Side*Side; i+=64)
+    limits[i] = limitOf(ivec2(i%Side, i/Side)-1);
+  barrier();
+
+  const float d = depths[cell(q)];
+  const float l = flux(speeds[face(q)].x,    q-ex, q);
+  const float r = flux(speeds[face(q+ex)].x, q,    q+ex);
+  const float n = flux(speeds[face(q)].y,    q-ez, q);
+  const float f = flux(speeds[face(q+ez)].y, q,    q+ez);
+  const vec4  rest = texelFetch(restMap, at(p), 0);
+  const float next = max(d - (Dt/Cell)*(r-l+f-n), 0);
+  float pull = 0.0; // still ponds keep their water
+  if(rest.w>0.0)
+    pull = rest.w*push.hold;
+  else if(dot(rest.yz,rest.yz)>0.0025)
+    // A river gives its excess away. Water that a steep reach lacks must not be added, it floods the banks below.
+    // Only a river without a source in the window gets some, or it would run dry.
+    pull = next>rest.x ? push.level : push.feed*clamp((rest.x-next-0.4)/0.4, 0.0, 1.0);
+  const float depth = mix(next, rest.x, max(edge(p), pull));
+  imageStore(outDepth, at(p), vec4(depth,0,0,0));
+  const int group = groupAt(push.origin+p);
+  if((depth>Dry || rest.x>Dry) && wet[group]!=push.stepId)
+    wet[group] = push.stepId;
+  }
+#endif
+#endif

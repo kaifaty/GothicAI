@@ -11,7 +11,7 @@ A user saw on a Ryzen screen during [timber-measurement](tree-cost.md) that "par
 1. **The reason is the overflow of the limit of pairs "meshlet-page" and the tail of the pair buffer from the last frame.** The VSM (`vsm_visibility_pass.comp`) Visibility Pass reserves pair slots with a counter. The cluster that crossed the 524 288 limit left its slots below the limit unwritten. They had a couple of past shots in them. Packaging (`vsm_pack_draws.comp`, 1 pass) reads all slots below the limit. She counted these pairs to their drawings beyond the ranges that the 0 pass had spread out on the score of this frame. Couples fell into the range of the next drawing, and she drew other people's meslets with her pipeline. These are the meslets of another bucket, read in someone else's top layout. Garbage triangles cut in the rectangle of the page, filled the entire page with near depth: the whole page in the "shadows".
 2. **Eat is the first thing that fills the limit.** The cluster of the object is its entire mesh: spruce A - about 724 smorglets. Its cluster goes entirely to every page that its sphere touches.  `near-30` 64 spruces ask for about 0,56 million pairs 256 – about 1 million, 1 024 – about 3 million. Control without fir asks for 24–26 thousand.
 3. **Not every frame** — because which cluster will hit the limit and whose pairs lie in the tail, decides the order in which the graphics card performs the groups of visibility passage. Not every other couple gives away garbage. Without oils at the limit lowered to 16 384, the pairs also shimmer (5–63 per frame), but the slope does not blacken once.
-4. **Fixing:** the cluster that has crossed the limit fills its slots below the limit with a `VSM_PAIR_SKIP` pair and the packaging misses it. The new `spilled` counter in `OPENGOTHIC_VSM_STATS=1` magazine counts pairs that lie beyond the range of their rendering: before editing 24–680 per frame, after — 0.
+4. **Fixing:** the cluster that has crossed the limit fills its slots below the limit with a `VSM_PAIR_SKIP` pair and the packaging misses it. The new `spilled` counter in `JIVAT_VSM_STATS=1` magazine counts pairs that lie beyond the range of their rendering: before editing 24–680 per frame, after — 0.
 5. **Outcome:** 0 dark frames from 750 on 64, 256 and 1 024 firs;  `main` — 3,2–4,4 % on 1 024 spruces  64 — 35,6 % (in old behaviour). Control without fir has not changed.  VSM passes are not more expensive: +0,004 ms `VSM-rendering`.
 6. **What the editing doesn't do:** pairs above the limit are still not drawn. Shadows of distant rough meeps and shadows of lamps fall out when overflowing. Here the first circle was wrong: they fell out not "steadily, without blinking.". Which clusters will be pushed to the limit, decided the order of the video card groups, and in the distance shadows appeared and disappeared from frame to frame. The average brightness of a large frame did not see this; scavenging and repairing [second-round](#second-round). Coarsening of the mip does not cure: a forest of 1 024 firs - 741 thousand meslets, more than the limit even for one page per spruce. Treat levels of detail for shadows ([debt #1556](https://github.com/kaifaty/GothicAI/issues/1556)).
 
@@ -20,12 +20,12 @@ A user saw on a Ryzen screen during [timber-measurement](tree-cost.md) that "par
  `scripts/bench/tree-shadow-flicker.bench` scenario: `near-30` view from [`perf-trees.bench`](tree-cost.md) - camera on a rock hill 30 m from the edge of the forest, noon. First stop frame and clip 25 s, then stop frame view `inside`. Forest sets build `scripts/content/fir_set.py forest` (`--count 0` ).
 
 ```bash
-OPENGOTHIC_CONTENT=<набор> OPENGOTHIC_VSM_STATS=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
+JIVAT_CONTENT=<набор> JIVAT_VSM_STATS=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
   scripts/bench.sh tree-shadow-flicker <папка>
 python3 reports/engine/2026-11-16-modern-trees/shadow_flicker.py <папка>/near-30.mp4 [--ref <клип-эталон>]
 ```
 
-Measure – the proportion of frames of the clip where the average brightness of the slope under the camera (frame 0,08–0,40 × 0,60–0,95 frame) fell by more than a third from the benchmark. Reference - the median of the slope in the clip without limit (`OPENGOTHIC_VSM_PAIRS=4194304`): 73,5 from 255. `OPENGOTHIC_VSM_PAIRS=<n>` sets another limit of pairs: with it you can see the real demand of the scene and reproduce the overflow without a forest. When overflowing, the `meshletCount` counter is the lower limit of demand: the cluster throws the remaining pages after the first failure.
+Measure – the proportion of frames of the clip where the average brightness of the slope under the camera (frame 0,08–0,40 × 0,60–0,95 frame) fell by more than a third from the benchmark. Reference - the median of the slope in the clip without limit (`JIVAT_VSM_PAIRS=4194304`): 73,5 from 255. `JIVAT_VSM_PAIRS=<n>` sets another limit of pairs: with it you can see the real demand of the scene and reproduce the overflow without a forest. When overflowing, the `meshletCount` counter is the lower limit of demand: the cluster throws the remaining pages after the first failure.
 
 ## Least reproduction
 
@@ -36,14 +36,14 @@ Ryzen, RTX 3080, 1920×1080, video clip 25 s (750 frames; run-down 500). Experie
 | 64 eating, old behavior | 0,559–0,563 million | 197–625 | 267 / 750 (35,6 %) |
 | 256 oil, old | 0,962–0,968 million | 129–680 | 69 / 750 (9,2 %) |
 | 1 024 eat, old | 2,14–2,19 million | 24–572 | 31 / 500 (6,2 %) |
-| 1 024, old, without mesh shaders (`OPENGOTHIC_MS=0`) | 2,14–2,15 million | 202–604 | 27 / 750 (3,6 %) |
-| 1 024, old, windless (`OPENGOTHIC_FOLIAGE=light`) | 1,86–1,92 million | 40–447 | 24 / 750 (3,2 %) |
-| 1 024, rayless (`OPENGOTHIC_RT=0`) | 2,14–2,16 million | 65–179 | 34 / 750 (4,5 %) |
+| 1 024, old, without mesh shaders (`JIVAT_MS=0`) | 2,14–2,15 million | 202–604 | 27 / 750 (3,6 %) |
+| 1 024, old, windless (`JIVAT_FOLIAGE=light`) | 1,86–1,92 million | 40–447 | 24 / 750 (3,2 %) |
+| 1 024, rayless (`JIVAT_RT=0`) | 2,14–2,16 million | 65–179 | 34 / 750 (4,5 %) |
 | without oil, limit 16 384, old | 19,5–20,6 thousand. | 5–63 | 0 / 750 |
 | without oil, limit 16 384, with omissions | 19,6–20,2 thousand. | 0 | 0 / 750 |
 | oilless, no edits | 24–26 below (the limit) | 0 | 0 / 750 |
 | 1 024, just skips | 2,15–2,17 million | 0 | 0 / 750 |
-| 1 024 limitless (`OPENGOTHIC_VSM_PAIRS=4194304`) | 2,94–3,17 million | 0 | 0 / 750 |
+| 1 024 limitless (`JIVAT_VSM_PAIRS=4194304`) | 2,94–3,17 million | 0 | 0 / 750 |
 | `main` `3f071ac2e`, 1 024 | — | — | 24 / 750 (3,2 %) |
 | `main` `24de3fddb`, 1 024 | — | — | 33 / 750 (4,4 %) |
 
@@ -55,7 +55,7 @@ Conclusion: blinking comes with overflow and only with a transfusion of steam. W
 - `vsm_pack_draws.comp`,  1 pass: misses pairs `VSM_PAIR_SKIP`. The couple who fell behind the range of their drawing, consider in `VsmHeader::pairSpill`.
 - `vsm_common.glsl`: `VSM_PAIR_SKIP`, field `pairSpill`; `vsm_clear.comp` zero it out.
 - `renderer_vsm.cpp`:  `vsm stats` string writes `spilled = …` and the limit of this run.
-- `DrawCommands::vsmPairCap`:  524 288 or `OPENGOTHIC_VSM_PAIRS=<n>` limit for experiments;  VSM cluster buffers follow it.
+- `DrawCommands::vsmPairCap`:  524 288 or `JIVAT_VSM_PAIRS=<n>` limit for experiments;  VSM cluster buffers follow it.
 - Test: `tests/vsm_pair_cap_test.h` in `gothic-material-texture-test`. The real `vsm_clear`, `vsm_visibility_pass` and `vsm_pack_draws` on the graphics card receive six clusters of three renderings: 42 pairs at the limit 40. Buffer tail filled with "'past frame'". The test checks that there is no overflow, each render takes only its own meslets, and the cluster that crossed the limit is not drawn. With an old shader, the test falls to "no pair is. packed past its draw's range".
 
 ## Numbers after editing
@@ -82,7 +82,7 @@ What you see when you overflow now. Visibility passes through the mipas from sma
 
 ## Remaining work
 
-- **The pair limit is full on any kind with 64 and more full firs.** Treat your level of detail for shadows (p. 3 [level-proposals](tree-cost.md#what-this-implies-for-levels)) or selecting the blocklets of the subject on the page. Measure of readiness – `meshletCount` below the limit on all `perf-trees.bench` types `OPENGOTHIC_VSM_STATS=1`. Recorded in [debt #1556](https://github.com/kaifaty/GothicAI/issues/1556). The selection of slugs is done in the second round: 64 spruces are now placed, 256 and 1 024 are not.
+- **The pair limit is full on any kind with 64 and more full firs.** Treat your level of detail for shadows (p. 3 [level-proposals](tree-cost.md#what-this-implies-for-levels)) or selecting the blocklets of the subject on the page. Measure of readiness – `meshletCount` below the limit on all `perf-trees.bench` types `JIVAT_VSM_STATS=1`. Recorded in [debt #1556](https://github.com/kaifaty/GothicAI/issues/1556). The selection of slugs is done in the second round: 64 spruces are now placed, 256 and 1 024 are not.
 - **The shadows of the lamps fall first when overflowing:** the passing of sight puts them last. In the second round, the lamps are allowed first.
 - **The overflow meter is understated:** after the first refusal, the cluster does not count the remaining pages. In the second round, demand is counted before the pairs are recorded, and `demand` in the journal is total demand.
 -  `VSM` in [forestry](tree-cost.md) tables cannot be read as shadow price. The black pages are gone, but the shadows beyond the limit are not drawn.
@@ -148,7 +148,7 @@ The forest on the screen lies in the mips 2–5.  5–8 also detects fog (`vsm_f
    - and then the pages of the sun go from small to large, and in the mipe, the ring of the table of pages that the record reaches, from the center out.
 
    `vsm_clear.comp` at the beginning of the frame zeroes demand and transfers baskets drawn in the previous frame, in the `admitPrevBits`. The header buffer is zeroed when creating: in the first frame, no basket is listed as drawn. The first pass of `vsm_cull_meshlets.comp` counts the pairs of each basket, the second writes them. Before writing, he takes the baskets in order until the amount is placed in the limit. The first basket is over the limit and everything behind it is thrown away entirely. Demand is calculated before at least one pair is recorded, so the order of the video card groups does not solve anything: with a fixed camera, the same baskets are discarded. The basket discarded in the previous frame only returns if it fits into the 7/8 limit. The basket drawn in the last frame holds the entire limit. So the demand at the border does not include and does not turn off the ring of pages: early baskets walk on ±12 thousand pairs, and the 1/8 limit is 65 thousand.
-3. **Counters.** `OPENGOTHIC_VSM_STATS=1`  `meshletCount` (drawn), `demand` (post-selection demand; `OVERFLOW`, if it is above the limit,) `whole clusters` (demand if we take clusters as a whole), `candidates` and `vsm pairs by class` string with the demand for lamps and each mip and with what is discarded.
+3. **Counters.** `JIVAT_VSM_STATS=1`  `meshletCount` (drawn), `demand` (post-selection demand; `OVERFLOW`, if it is above the limit,) `whole clusters` (demand if we take clusters as a whole), `candidates` and `vsm pairs by class` string with the demand for lamps and each mip and with what is discarded.
 4. **Test** `vsmPairCapRecords` (`tests/vsm_pair_cap_test.h`) it runs real `vsm_visibility_pass`, `vsm_cull_meshlets` and `vsm_pack_draws` on a graphics card. Data: three sun records (0–2 mips) and lamp face, seven meslet object and earth cluster. Test checks:
    - `vsm_clear.comp` it zeroes out demand, candidates and pairs of entire clusters and transfers the painted baskets to "the past frame";
    - the object records only the slugs whose spheres touch it, and the spheres are read by the displacement of the basket;
@@ -185,7 +185,7 @@ In all `spilled = 0` runs, candidates are no more than 20,5 thousand at capacity
 
 ### Cost
 
-One Quiet `shadow_flicker_price.sh`: `perf-trees.bench`, 1 024 Eat, 2560×1440, `OPENGOTHIC_GPU_PASSES=1`. Branch `c544ed714` - the code of the second circle, merged with `main` `60a42adf2`; squashing of "the branch, main, branch". Time in MS:
+One Quiet `shadow_flicker_price.sh`: `perf-trees.bench`, 1 024 Eat, 2560×1440, `JIVAT_GPU_PASSES=1`. Branch `c544ed714` - the code of the second circle, merged with `main` `60a42adf2`; squashing of "the branch, main, branch". Time in MS:
 
 | Type | Footage: main /branch | `VSM-rendering` | `VSM-visibility` |  VSM passes together |
 |---|---|---|---|---|
@@ -232,7 +232,7 @@ The barn has a strict rhythm: 2 frame of the clip with a shadow, 2 without. The 
 
 ### How found
 
-**Time-story** `OPENGOTHIC_VSM_STATS=frames` (`Renderer::logVsmFrame`, `renderer_vsm.cpp`). After passing the slugs, `VsmHeader` is copied to the read buffer of its frame slot, and read when the slot comes again: there is no expectation of the graphics card. The line for each frame in a row contains:
+**Time-story** `JIVAT_VSM_STATS=frames` (`Renderer::logVsmFrame`, `renderer_vsm.cpp`). After passing the slugs, `VsmHeader` is copied to the read buffer of its frame slot, and read when the slot comes again: there is no expectation of the graphics card. The line for each frame in a row contains:
 - frame number, candidates, page records, pairs drawn, demand;
 - the first discarded basket and whether it was drawn in the last frame;
 - `admitBits` and `admitPrevBits`;
@@ -393,7 +393,7 @@ The presenter accepted the third version (2026-11-19): no loops through the layo
 
 ### Price of the third version
 
-One Quiet `shadow_flicker_price.sh`: `perf-trees.bench`, Five Species, 2560×1440, `OPENGOTHIC_GPU_PASSES=1`, One Run. Compare the branch merged with `main` (`4b7c7e839`), and the `main` (`426eec6c3`).  1 024 Eats with Levels and Controls Without Oils. Time in MS, " VSM passes" - the sum of `VSM-pages`, `VSM-pages-alloc`, `VSM-pages-epipolar`, `VSM-epipolar-fog`, `VSM-visibility`, and `VSM-rendering`;  +0,3 ms threshold in any form.
+One Quiet `shadow_flicker_price.sh`: `perf-trees.bench`, Five Species, 2560×1440, `JIVAT_GPU_PASSES=1`, One Run. Compare the branch merged with `main` (`4b7c7e839`), and the `main` (`426eec6c3`).  1 024 Eats with Levels and Controls Without Oils. Time in MS, " VSM passes" - the sum of `VSM-pages`, `VSM-pages-alloc`, `VSM-pages-epipolar`, `VSM-epipolar-fog`, `VSM-visibility`, and `VSM-rendering`;  +0,3 ms threshold in any form.
 
 | Type | Eating with levels: frame GPU, main → branch | Passages VSM | among `VSM-rendering` | `VSM-visibility` | Control: passages VSM |
 |---|---|---|---|---|---|
@@ -464,7 +464,7 @@ U="uv run --no-project --with numpy --with pillow --with scipy python"
 T=~/.local/share/gothic-ai/remaster/trees-fir/fir-probe-4/materials/trees_fir
 $U scripts/content/fir_set.py forest shadow-flicker/round-3/sets/tree-cost-1024-levels --textures $T --from working-34 \
   --count 1024 --levels --base ~/.cache/gothic-ai/base/95b3827d5c2d6e588b2398018d7a749cfd242df8eebf76a2c8c455f9113c03d2
-OPENGOTHIC_CONTENT=<набор> OPENGOTHIC_VSM_STATS=frames TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
+JIVAT_CONTENT=<набор> JIVAT_VSM_STATS=frames TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
   scripts/bench.sh tree-shadow-flicker <папка>
 uv run --no-project --with numpy python reports/engine/2026-11-16-modern-trees/shadow_flicker.py --blocks <папка>/near-30.mp4
 ```

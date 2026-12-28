@@ -101,7 +101,7 @@ for name in ("engine_library", "config", "scenario", "melee_scenario", "senses_s
         if name == "engine_library":
             for library in path.rglob("*.a"):
                 result[library.name] = library.read_text()
-            path = path / "libOpenGothic.a"
+            path = path / "libJivat.a"
         result[name] = path.read_text()
 if args.scenario is None:
     result["scenario"] = (args.source.parent / "scripts/bench/body-melee.bench").read_text()
@@ -172,7 +172,7 @@ sys.exit(subprocess.run(args[index + 4:], cwd=cwd, env=env).returncode)
     ("physics-e2e-front-diagnostic.sh", ["missing-converter"], "diagnostics"),
 ])
 def test_physics_requires_converter_before_run_setup(remote, script, args, output):
-    binary = remote["home"] / "gothic-ai/physics-stage1/bullet/reference/opengothic/Gothic2Notr"
+    binary = remote["home"] / "gothic-ai/physics-stage1/bullet/reference/jivat/Gothic2Notr"
     binary.parent.mkdir(parents=True)
     executable(binary, "raise SystemExit('unexpected game launch')\n")
     executable(remote["root"] / "bin/flock", "raise SystemExit(97)\n")
@@ -191,13 +191,13 @@ def prepare(remote, task_name, suite):
         prepare(remote, "body-api", "body_api_suite.py")
     task = remote["home"] / "gothic-ai" / task_name
     source = task / "source"
-    for directory in ("OpenGothic", "scripts/bench", "evals/npc-body"):
+    for directory in ("Jivat", "scripts/bench", "evals/npc-body"):
         (source / directory).mkdir(parents=True)
     (source / "scripts" / suite).write_text(SUITE)
     (source / "scripts/snapshot_dependency.py").write_text('VERSION = "v1"\n')
     shutil.copy2(SCRIPTS / "base-ensure.sh", source / "scripts/base-ensure.sh")
     (source / "scripts/body_trajectory_report.py").write_text(REPORT)
-    (source / "OpenGothic/native.cpp").write_text("v1")
+    (source / "Jivat/native.cpp").write_text("v1")
     for name in ("body-api.bench", "body-observe.bench", "body-melee.bench", "body-headless-senses.bench", "body-arena.bench"):
         (source / "scripts/bench" / name).write_text("v1")
     for name in ("body-api-v1.json", "body-observe-v1.json", "melee-v1.json", "body-arena-v1.json", "body-trajectories-v1.json"):
@@ -207,19 +207,19 @@ def prepare(remote, task_name, suite):
     for name in ("source-head.txt", "source.patch", "configure.log", "build.log", "resolver-tests.json"):
         (provenance / name).write_text("v1")
     build = task / "build"
-    (build / "opengothic").mkdir(parents=True)
+    (build / "jivat").mkdir(parents=True)
     for name in ("gothic-body-runner", "Gothic2Notr", "gothic-body-resolver-test"):
-        path = build / "opengothic" / name
+        path = build / "jivat" / name
         path.write_text("v1")
         path.chmod(0o755)
-    executable(build / "opengothic/content-convert", '''import json
+    executable(build / "jivat/content-convert", '''import json
 import os
 from pathlib import Path
 import sys
 (Path(os.environ["FAKE_REMOTE"]) / "base-ensure-call.json").write_text(json.dumps({
     "version": "v1", "args": sys.argv[1:], "queued": os.environ.get("FAKE_GQ_JOB")}))
 ''')
-    for name in ("libOpenGothic.a", "libengine-platform.a", "ai_bridge/libAiBridge.a"):
+    for name in ("libJivat.a", "libengine-platform.a", "ai_bridge/libAiBridge.a"):
         path = build / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("v1")
@@ -284,7 +284,7 @@ def test_queued_body_suite_runs_archived_snapshot_after_sync(remote, script, act
         assert process.returncode == 0, stdout + stderr + (out / "launcher.log").read_text()
         result = json.loads((out / "snapshot-result.json").read_text())
         assert result and set(result.values()) == {"v1"}
-        assert {"libOpenGothic.a", "libengine-platform.a", "libAiBridge.a"} <= result.keys()
+        assert {"libJivat.a", "libengine-platform.a", "libAiBridge.a"} <= result.keys()
         if task_name == "body":
             assert set(json.loads((out / "snapshot-report.json").read_text()).values()) == {"v1"}
         with tarfile.open(out / "source.tar.gz") as archive:
@@ -306,7 +306,7 @@ def test_legacy_body_launch_keeps_shared_paths_and_unit_properties(remote, scrip
     assert result.returncode == 0, result.stdout + result.stderr
     args = json.loads((remote["root"] / "legacy-command.json").read_text())
     assert str(task / "source/scripts" / suite) in args
-    assert args[args.index("--source") + 1] == str(engine_task(task) / "source/OpenGothic")
+    assert args[args.index("--source") + 1] == str(engine_task(task) / "source/Jivat")
     assert args[args.index("--config") + 1] == str(task / "source/evals/npc-body" / config)
     assert args[args.index("--engine-library") + 1] == str(engine_task(task) / "build")
     assert "--property=CPUQuota=200%" in args
@@ -400,13 +400,13 @@ root = Path(__file__).resolve().parents[1]
     "config": (root / "evals/npc-body/melee-v1.json").read_text()}))
 '''
     (source / "scripts/body_baseline_report.py").write_text(reporter)
-    binary = task / "build/opengothic/Gothic2Notr"
+    binary = task / "build/jivat/Gothic2Notr"
     executable(binary, '''import json
 import os
 from pathlib import Path
-out = Path(os.environ["OPENGOTHIC_BENCH_OUT"])
+out = Path(os.environ["JIVAT_BENCH_OUT"])
 (out / "baseline-result.json").write_text(json.dumps({
-    "binary": "v1", "scenario": Path(os.environ["OPENGOTHIC_BENCH"]).read_text()}))
+    "binary": "v1", "scenario": Path(os.environ["JIVAT_BENCH"]).read_text()}))
 (out / "bench.log").write_text("done\\n")
 Path("log.txt").write_text("test runner\\n")
 ''')
@@ -478,7 +478,7 @@ def prepare_bc_run(remote):
     runner.chmod(0o755)
     (out / "environment.json").write_text("{}")
     with tarfile.open(out / "source.tar.gz", "w:gz") as archive:
-        archive.add(engine_task(task) / "source/OpenGothic", arcname="OpenGothic")
+        archive.add(engine_task(task) / "source/Jivat", arcname="Jivat")
     (task / ".venv/bin").mkdir(parents=True)
     (task / ".venv/bin/python").symlink_to(sys.executable)
     binary_dir = Path(remote["env"]["GQ_BIN"]).parent
@@ -491,16 +491,16 @@ def test_queued_bc_phase_keeps_frozen_native_inputs(remote, existing_snapshot):
     task, out = prepare_bc_run(remote)
     engine = engine_task(task)
     if existing_snapshot:
-        shutil.copytree(engine / "source/OpenGothic", out / "reference/source/OpenGothic")
-        for name in ("libOpenGothic.a", "libengine-platform.a", "ai_bridge/libAiBridge.a"):
+        shutil.copytree(engine / "source/Jivat", out / "reference/source/Jivat")
+        for name in ("libJivat.a", "libengine-platform.a", "ai_bridge/libAiBridge.a"):
             destination = out / "reference/engine-libraries" / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(engine / "build" / name, destination)
     # Native source belongs to the prepared archive, including older runs that
     # do not yet have an extracted reference. Existing snapshots stay intact.
-    (engine / "source/OpenGothic/native.cpp").write_text("v2")
+    (engine / "source/Jivat/native.cpp").write_text("v2")
     if existing_snapshot:
-        (engine / "build/libOpenGothic.a").write_text("v2")
+        (engine / "build/libJivat.a").write_text("v2")
     process = subprocess.Popen(["bash", str(SCRIPTS / "body-bc-remote.sh"), "setup", out.name],
                                env=remote["env"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -510,16 +510,16 @@ def test_queued_bc_phase_keeps_frozen_native_inputs(remote, existing_snapshot):
         with (engine / "build.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         command = json.loads((remote["root"] / "command.json").read_text())["command"]
-        assert command[command.index("--source") + 1] == str(out / "reference/source/OpenGothic")
+        assert command[command.index("--source") + 1] == str(out / "reference/source/Jivat")
         assert command[command.index("--engine-library") + 1] == str(out / "reference/engine-libraries")
-        (engine / "source/OpenGothic/native.cpp").write_text("v3")
+        (engine / "source/Jivat/native.cpp").write_text("v3")
         for library in (engine / "build").rglob("*.a"):
             library.write_text("v3")
         (remote["root"] / "release").touch()
         stdout, stderr = process.communicate(timeout=5)
         assert process.returncode == 0, stdout + stderr + (out / "launcher-setup.log").read_text()
         result = json.loads((out / "setup-probe/snapshot-result.json").read_text())
-        assert all(result[name] == "v1" for name in ("libOpenGothic.a", "libengine-platform.a", "libAiBridge.a"))
+        assert all(result[name] == "v1" for name in ("libJivat.a", "libengine-platform.a", "libAiBridge.a"))
         assert {key: result[key] for key in ("suite", "dependency", "source", "engine_library", "runner")} == {
             key: "v1" for key in ("suite", "dependency", "source", "engine_library", "runner")}
     finally:
@@ -535,7 +535,7 @@ def test_legacy_bc_phase_keeps_shared_native_paths(remote):
                             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stdout + result.stderr
     args = json.loads((remote["root"] / "legacy-command.json").read_text())
-    assert args[args.index("--source") + 1] == str(engine_task(task) / "source/OpenGothic")
+    assert args[args.index("--source") + 1] == str(engine_task(task) / "source/Jivat")
     assert args[args.index("--engine-library") + 1] == str(engine_task(task) / "build")
     assert not (out / "reference/source").exists()
     assert not (out / "reference/engine-libraries").exists()

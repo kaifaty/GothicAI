@@ -160,7 +160,7 @@ Average to goal. Metallicity of Iron ×0,3: Rusty and Dirty.
 - Wear a quiver in the rain: the bottom is darker and dirtier.
 
 **Files.**
--  `ITRW_QUIVER`: `~/.local/share/gothic-ai/content-staging/quiver/content/`, the root of content for the body `OPENGOTHIC_CONTENT`. In it:
+-  `ITRW_QUIVER`: `~/.local/share/gothic-ai/content-staging/quiver/content/`, the root of content for the body `JIVAT_CONTENT`. In it:
   - `meshes/meshes.json`: `ITRW_QUIVER → quiver/model.glb`;
   - `meshes/quiver/model.glb`, SHA-256 `bf863b0824997b29…`;
   - `materials/materials.json`: `OWN_QUIVER_LEATHER.TGA`, `OWN_QUIVER_IRON.TGA` → `materials/quiver/{albedo,normal,orm}.dds`.

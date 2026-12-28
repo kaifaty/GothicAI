@@ -128,6 +128,7 @@ describe("the generated site", () => {
     expect(html).toMatch(/data-words(="")?>Nobody wrote Xardas/);
     expect(html.split('class="step-n"').length - 1).toBe(5);
     expect(html).toContain("<h3>Recognition</h3>");
+    expect(html).toContain("Jivat Engine");
     expect(html).toContain('href="https://github.com/Try/OpenGothic">OpenGothic</a>'); // the footer's credit
     expect(html).toContain('content="https://kaifaty.github.io/GothicAI/static/brand/og.jpg"');
     const post = read("posts/blade-hits/index.html");

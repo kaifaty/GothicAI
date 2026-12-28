@@ -96,7 +96,7 @@ def _story_graph(args: argparse.Namespace, game_dir: Path | None) -> storygraph.
     if path is None or not path.exists():
         log.warning(
             "no story graph, so no director and no npc knowledge "
-            "(build OpenGothic/ai_bridge/storygraph or --story-graph)"
+            "(build Jivat/ai_bridge/storygraph or --story-graph)"
         )
         return None
     return storygraph.load(path)

@@ -247,7 +247,7 @@ Against the `main` itself, walking and gait diverge in separate scenes (`q_bdt_r
 
 Without its clips in the content, the game behaves as before: no substitution, recharging — G2.
 
-- **Switch and switch.** Their records are called `T_BOWRELOADQ` in overlays `HUMANS`, `HUMANS_BOWT1`, `HUMANS_BOWT2`. If `OPENGOTHIC_QUIVERRELOAD` is not `0` and there is such a record, `Animation::setupIndex` puts it in the place of `T_BOWRELOAD` and tags it `ownReload`. Speed by agility (`setAnimSpeed`), solver, `animProgress` checks and events work without edits. With `=0` playing recharging G2.
+- **Switch and switch.** Their records are called `T_BOWRELOADQ` in overlays `HUMANS`, `HUMANS_BOWT1`, `HUMANS_BOWT2`. If `JIVAT_QUIVERRELOAD` is not `0` and there is such a record, `Animation::setupIndex` puts it in the place of `T_BOWRELOAD` and tags it `ownReload`. Speed by agility (`setAnimSpeed`), solver, `animProgress` checks and events work without edits. With `=0` playing recharging G2.
 - **`BowDraw` clip-on.**
   - `hold` holds the spine and ray hand.
   - The right hand from the collarbone and head go on the clip relative to the neck. The hand turns from `Aim` and loses to grip and takes again to the bow.

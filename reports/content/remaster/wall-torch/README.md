@@ -174,7 +174,7 @@ View decides the user by clips, numbers - only fences.
   - no stitch at the holder;
   - the mareze doesn't pull the foreground.
 - **Xardas Tower** (23 torch:)clip and price of many lights.
-- **Cost** — Mac M1 Pro, `perf.sh`, `OPENGOTHIC_GPU_PASSES=1`:
+- **Cost** — Mac M1 Pro, `perf.sh`, `JIVAT_GPU_PASSES=1`:
   - one torch near - no more than ≈0,5 ms GPU;
   - xardas Tower - no more than ≈1,5 ms GPU over the original;
   - CPU particles, no more than 0,1 ms.
@@ -247,12 +247,12 @@ Analysis, numbers and samples — [flame-wall](fire-on-wall.md#3c-analysis-and-m
 **Flame: form of amplification and glow (13.11.2026)paragraph 3, step 3b.** It was not accepted separately: it is included in the accepted form 3in. On Mac removed 3in.
 
 - **Form of night amplification** —  `hdr` field of its effect (`particles.d`): the edges of the flame take 6 % of night gain and remain orange, the core takes everything and reaches 128 white.  `OWN_TORCH_FLAME` — `{"from": 1, "to": 10, "edge": 0.06}`, the color of the 255 particle instead of Q 210.
-- **Glow** — the first step of the blomb gives pixels brighter than the 2–6 white frame to ×11 of their light: a halo around the core of the flame instead of the removed one `ZFLARE6`. General editing, switch `OPENGOTHIC_BLOOM_GLARE=0`.
+- **Glow** — the first step of the blomb gives pixels brighter than the 2–6 white frame to ×11 of their light: a halo around the core of the flame instead of the removed one `ZFLARE6`. General editing, switch `JIVAT_BLOOM_GLARE=0`.
 - **Outcome.** Against a dark background, the flame turned orange with a hot core and a warm halo. On light plaster it did not get better: the wall is almost white, additive flames have nowhere to add. A sample with an orange light of the lamp showed that the 3 in step solves there.
 
 Analysis, numbers and samples — [flame-wall](fire-on-wall.md#3b-analysis-and-method).
 
-**Limit of light of the lamp near (13.11.2026)paragraph 3, step 3.** The light of the lamp on the surface above the 0,4 limit is smoothly bent and the limit does not exceed the limit;  30 units of light at the edge of the range. The wall in 40 cm from the torch no longer fades into white, the light of the lanterns at 1 m and does not change further. `OPENGOTHIC_LAMP_KNEE=0` returns. View accepted by user 13.11.2026. On Mac removed 3in. Disassembly and sampling — [flame-wall](fire-on-wall.md).
+**Limit of light of the lamp near (13.11.2026)paragraph 3, step 3.** The light of the lamp on the surface above the 0,4 limit is smoothly bent and the limit does not exceed the limit;  30 units of light at the edge of the range. The wall in 40 cm from the torch no longer fades into white, the light of the lanterns at 1 m and does not change further. `JIVAT_LAMP_KNEE=0` returns. View accepted by user 13.11.2026. On Mac removed 3in. Disassembly and sampling — [flame-wall](fire-on-wall.md).
 
 **Torch effect, sample (13.11.2026): item 8 "Method".** Fire at the Red "Lantern Torch". The type of flame and light is accepted with step 3 in the working content - with the set `working-16`; general reception of the torch (soot, drops, passage at 8 m, Xardas Tower, price) ahead.
 
@@ -263,7 +263,7 @@ Analysis, numbers and samples — [flame-wall](fire-on-wall.md#3b-analysis-and-m
   - `OWN_TORCH_SOOT` — soot: 2,5 clubs per second on 2,2 s, from 10 to 40 cm, smoke texture of huts.
 - **Layer** — [`fire/content/worlds/NEWWORLD/vobs.d/wall-torch-fire.json`](fire/content/worlds/NEWWORLD/vobs.d/wall-torch-fire.json): removes `FIRE_MEDIUM` (id 20158) and the halo of `ZFLARE6` (id 20161), puts four emitters, with the step 3 in ruled by the torch lamp (id 20160). Flame - with `flicker` 6 Hz ± 20 %. Center of the card of the flame - `406.4 144.3 -3086.5`: its bottom on 3,5 cm below the top of the head. The situation is adjusted by personnel from both sides.
 - **Installation in the content folder** — `scripts/content/fire/torch_fire_content.py <папка> --atlas smallflame01.dds`. The script does not write to the installed content: the torch gets there as part of the working set (`--set`, the record above).
-- **Shooting** — `scripts/content/wall-torch-fire.bench`: night, three views with clips on 6 s - along the wall with 1 m, front with 1 m, three quarters with 3 m. Filmed on Ryzen in 1920 × 1080, original (`OPENGOTHIC_CONTENT=`) and our. On Mac this script was shot later, with stepping 3in.
+- **Shooting** — `scripts/content/wall-torch-fire.bench`: night, three views with clips on 6 s - along the wall with 1 m, front with 1 m, three quarters with 3 m. Filmed on Ryzen in 1920 × 1080, original (`JIVAT_CONTENT=`) and our. On Mac this script was shot later, with stepping 3in.
 
 **What the footage showed.**
 - **In a dark background, the flame reads.** View along the wall: languages with clear edges, yellow core, orange edges, standing on the head. The original has a rainbow halo ring and a blurred yellow spot on this spot.
@@ -283,7 +283,7 @@ Files - `wall-torch/fire/` on storage: pairs of `pairs.png`, videos `pair-side-1
 - `drag` (1/) c speed attenuates to zero. A step with `curl` or `drag` is divided into steps up to 20 ms, resistance and gravity on the step are considered exactly.
 - `stretch` (c) - orientation of 3 to `pfx.vert`: the card looks at the camera and stretches along the apparent speed, length = size + |v|·stretch.
 - `minPixels` — the smaller sprites are drawn by this size, the alpha falls in relation to the area.
-- `flicker` emitter {`pulse_hz`, `jitter_hz`, `amount`, `seed`} multiplies the brightness of its particles when unloaded. Lamp with `flicker_from` takes the same signal, with `jitter_cm` shaking position. Journal of both — `OPENGOTHIC_FLICKER_LOG=1`.
+- `flicker` emitter {`pulse_hz`, `jitter_hz`, `amount`, `seed`} multiplies the brightness of its particles when unloaded. Lamp with `flicker_from` takes the same signal, with `jitter_cm` shaking position. Journal of both — `JIVAT_FLICKER_LOG=1`.
 
 **Checks.**
 - `gothic-vob-layer-test`: 3115 check-up. The path at 15–144 k / s differs from the step 1 ms less than by 5 %.
@@ -295,14 +295,14 @@ Files - `wall-torch/fire/` on storage: pairs of `pairs.png`, videos `pair-side-1
 | Footage | branch ↔ main | branch () |
 |---|---|---|
 | `city-hearth-fire-fb`, 10 edda-field | 8 non-distinguished; `edda-12`  `edda-12-b` — 391 and 308 pixels, up to 2 and 4 | 6 non-distinguished; `edda-12`  `edda-12-b` — 70 and 66 pixels, up to 2; `edda-12-close(-b)` — 1 and 2 pixel |
-| `harbour-night-1..4`, `OPENGOTHIC_VSM=0` | 5, 0, 1, 50 pixels, before 1, 0, 1, 16 | 2, 0, 17, 61 pixel, before 2, 0, 2, 5 |
+| `harbour-night-1..4`, `JIVAT_VSM=0` | 5, 0, 1, 50 pixels, before 1, 0, 1, 16 | 2, 0, 17, 61 pixel, before 2, 0, 2, 5 |
 
 The difference lies in fire and particles, where the noise; in the first run of the harbor, `harbour-night-1` noise gave 95 pixels to the pixels 74. The harbour angles are shot with `harbour-night.bench` screenshot ( `harbour-night-1..4` angles from the `vsm-clips`). Script, `cmp2.py` comparison and frames of all runs - in `wall-torch/particles/compare/` on storage.
 
 **Mechanics display** — `scripts/content/wall-torch-particles.bench`, layer and effect — [`particles/content`](particles/content). Night, 2 m, camera along the wall, a little closer to it than the flame: behind the torch dark rock and sky. Filmed in 1920×1080 (`BENCH_VID_RES=0 TEMPEST_WINDOW_SIZE=960x540`), in the same content: the original `FIRE_MEDIUM` and the same with `OWN_TORCH_SPARKS_DEMO` from the `FIRE_SPARKS`. Sparks: 8 per second, 3 mm, `minPixels` 1,5, `stretch` 1/40 s `curl` 1,5 m/s² × 4 period per metre `drag` 2/s  1300 → 900 K (`255 95 10` → `255 50 0`, alpha to the end 1/4ok T⁴), life 0,7–1,5 s Files on `/Volumes/shared/gothic-ai/wall-torch/particles/`:
 - `torch-2m-orig-vs-demo.mp4` — video by 6 s "Original | ", 3840×1080;
 - `torch-2m-orig-vs-demo-crop.mp4` — the same is the 640×720 cutout around the flame;
-- `torch-2m-orig-vs-demo-taa0-crop.mp4` — showing with `OPENGOTHIC_TAA=0` vs. the original;
+- `torch-2m-orig-vs-demo-taa0-crop.mp4` — showing with `JIVAT_TAA=0` vs. the original;
 - `torch-2m-orig-vs-demo.png`, `torch-2m-b-orig-vs-demo.png` — two-shot;
 - `runs/` — source footage, clips and flicker magazine.
 

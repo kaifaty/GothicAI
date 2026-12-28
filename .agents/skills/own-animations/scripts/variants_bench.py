@@ -29,7 +29,7 @@ for line in open(args.picks):
 VIEWS = {"F": (270, 315), "B": (270, 315), "L": (0, 35), "R": (0, 325)}
 SPOT = "NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02"
 out = ["# Variants of a move side by side: the move in the game, then Kimodo samples (finished only), two views each.",
-       "# WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT=/abs/content",
+       "# WORLD=NEWWORLD.ZEN JIVAT_CONTENT=/abs/content",
        "seed 73013", "cheat god", "set time 12 0", "release all", "overlay off", f"goto {SPOT}", "wait 500", "watch player", "clear 3000",
        "melee-shadow weapon 1h", "wait 1500", ""]
 for code, letters in moves.items():

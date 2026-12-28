@@ -37,7 +37,7 @@ Live `sample` (1 ms, `gothic-body-runner` on `1d7e2f186`, `NEWWORLD.ZEN`):
   - Even `GetNarrowPhaseQueryNoLock()` in Jolt enters `BroadPhaseQuadTree::{CastRay,CollideAABox,...}`, which takes the `shared_lock lock(mQueryLocks[mQueryLockIdx])`. On libc++/macOS `std::shared_mutex` uses an internal exclusive `pthread_mutex`, what gave **83% time (`708/855` samples)** in `__psynch_mutexwait`/`__psynch_mutexdrop` at 10–16 streams. Solution: `BroadPhase::SetReadOnlyQueries(bool)` in vendored Jolt (similar to existing `CastAABoxNoLock`/`FindCollidingPairs`),  `DynamicWorld::ReadOnlyQueryScope` only switched on for a time, with no parallel mutations guaranteed, plus the `NoLock` pathway in the `CollisionWorld::raySweep`.
   - `Workers::execWork`  `workWait.notify_all()` was called and woke up all 16 pool streams at `taskCount < 16` (on 10-core Mac this caused barrier jumps `p99 = 8–25 мс`). Replacement `notify_one()` flatly `taskCount` I took off the horse races (`max = 1.21 мс` on `city_scale`) and accelerated `parallel_animation_ns` on `5–7%`.
   - With a small number of moving NPC (`< 256`), reading the `Npc`/`MoveAlgo` structures from other cores knocks out the L1/L2 cache of the main stream; the default launch threshold is set in `256` moving NPC.
-- **Switch for A/B:** `OPENGOTHIC_PARALLEL_MOVE=0` switch off pre-pass; the default threshold `256` (a positive number ≥ 16 sets a clear threshold).
+- **Switch for A/B:** `JIVAT_PARALLEL_MOVE=0` switch off pre-pass; the default threshold `256` (a positive number ≥ 16 sets a clear threshold).
 
 ## 3. Implementation plan
 
@@ -51,7 +51,7 @@ Live `sample` (1 ms, `gothic-body-runner` on `1d7e2f186`, `NEWWORLD.ZEN`):
 
 - **100% parity:**
   - Mac A/B (`day30`, `city`, `tower`, `city_scale`): `0` non-timed differences of `FrameProfile`, byte-byte `npc-day.csv` (`2ffbfc2987d0ec49`) and `npc-day-events.csv` (`05b2ec40e6a58e1d`).
-  - 24 `npc-day-parity` (`dev-ubuntu`): byte-byte between `OPENGOTHIC_PARALLEL_MOVE=0` and `=1` (`npc-day.csv = 5dcf93ad69210be0`, `npc-day-events.csv = 7c700f8a7530de76` base `1d7e2f186` after PR #1991), free from regression `wall_s`.
+  - 24 `npc-day-parity` (`dev-ubuntu`): byte-byte between `JIVAT_PARALLEL_MOVE=0` and `=1` (`npc-day.csv = 5dcf93ad69210be0`, `npc-day-events.csv = 7c700f8a7530de76` base `1d7e2f186` after PR #1991), free from regression `wall_s`.
 - **Contracts and layers:** `gothic-physics-contract`, `gothic-archery-contract`, `gothic-render-rig-test`, `gothic-wayheights-contract`, `gothic-workers-test`, `engine-platform-link`, `engine-rpg-link`, `scripts/island.sh` (necessarily - the layer is affected `platform`), `engine_layers.py` (`+0`), `debt.py`, `scripts/check.py run`.
 
 ## 5. Measurement results
@@ -72,10 +72,10 @@ Live `sample` (1 ms, `gothic-body-runner` on `1d7e2f186`, `NEWWORLD.ZEN`):
 | Run | `wall_s` | `npc_full_tick_ms` | `npc_simplified_tick_ms` | `npc-day.csv` | `npc-day-events.csv` |
 |---|---|---|---|---|---|
 | `main` up to PR #1991 (`172022`) | `191.92 s` | `37 320.7 ms` | `29 371.9 ms` | `b33fe7f9dc15f308` | `be8cefbe4093e9b7` |
-| Branch (`OPENGOTHIC_PARALLEL_MOVE=0`, `191850`) | **`184.78 s`** (`-3.7%`) | `36 746.8 ms` | `28 494.2 ms` | **`5dcf93ad69210be0`** | **`7c700f8a7530de76`** |
+| Branch (`JIVAT_PARALLEL_MOVE=0`, `191850`) | **`184.78 s`** (`-3.7%`) | `36 746.8 ms` | `28 494.2 ms` | **`5dcf93ad69210be0`** | **`7c700f8a7530de76`** |
 | Branch (default, threshold `256`, `192836`) | **`189.88 s`** (`-1.1%`) | `36 822.4 ms` | `28 819.4 ms` | **`5dcf93ad69210be0`** | **`7c700f8a7530de76`** |
 
--  `OPENGOTHIC_PARALLEL_MOVE=0`, `=1` (32) threshold and default (threshold 256) **100% byte-like** (`5dcf93ad69210be0` / `7c700f8a7530de76`); hash-shift `172022` induced PR #1991 (`feat/active-ragdoll-v2-stage5`), that further confirmed byte-byte `day40` vs. exact commit `1d7e2f186` (`base == off == on = 469781533db302b1` / `d31dc8fe67221fdb`).
+-  `JIVAT_PARALLEL_MOVE=0`, `=1` (32) threshold and default (threshold 256) **100% byte-like** (`5dcf93ad69210be0` / `7c700f8a7530de76`); hash-shift `172022` induced PR #1991 (`feat/active-ragdoll-v2-stage5`), that further confirmed byte-byte `day40` vs. exact commit `1d7e2f186` (`base == off == on = 469781533db302b1` / `d31dc8fe67221fdb`).
 
 ### Contracts, `island.sh` and Guardians
 

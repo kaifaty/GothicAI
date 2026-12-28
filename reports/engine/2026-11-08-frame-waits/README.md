@@ -23,9 +23,9 @@ In the forest and night harbor, p95 on Mac rose by 0,7–1,3 ms at the same aver
 
 | Step | Change | Outcome |
 |---|---|---|
-| 0 | Profiler zones: `animation_npc_pass`, `melee_shadow`, `melee_contacts`, `interactive_animation`, `logical_body_sync` inside `parallel_animation`; `pfx_prepare`; `upload_wait` — waiting for synchronous buffering Metal.  `Fog-occlusion` tag at the mask of fog shadows; `OPENGOTHIC_GPU_SKIP` misses the gaps (`ShadowMap#1`) | markup, frame doesn't change |
+| 0 | Profiler zones: `animation_npc_pass`, `melee_shadow`, `melee_contacts`, `interactive_animation`, `logical_body_sync` inside `parallel_animation`; `pfx_prepare`; `upload_wait` — waiting for synchronous buffering Metal.  `Fog-occlusion` tag at the mask of fog shadows; `JIVAT_GPU_SKIP` misses the gaps (`ShadowMap#1`) | markup, frame doesn't change |
 | 2 | The particle decal buffer is updated without waiting GPU (`updateAsync`, `pfxbucket.cpp`) | Mac, interior: `upload_wait` 11,3 ms → 0,  19,77 → 16,71 ms (−3,0 ms); with step 4 — 16,43 ms |
-| 3 | Close-range shadow bodies are posed in a parallel animation aisle, the body is on the owner's slot, not linear `find_if` ([#986](https://github.com/kaifaty/GothicAI/pull/986), Claude performer, review Codex) | Ryzen: `melee_shadow` 2,74 → 0,30 ms frame 9,99 / 9,54 / 9,70 → 7,61 / 7,21 / 7,38 ms. Mac: 1,73–1,90 → 0,27–0,30 the picture does not change - it rests on the GPU.  `OPENGOTHIC_MELEE_SHADOW_CHECK=1`: 7,2 million bodies, discrepancies 0 |
+| 3 | Close-range shadow bodies are posed in a parallel animation aisle, the body is on the owner's slot, not linear `find_if` ([#986](https://github.com/kaifaty/GothicAI/pull/986), Claude performer, review Codex) | Ryzen: `melee_shadow` 2,74 → 0,30 ms frame 9,99 / 9,54 / 9,70 → 7,61 / 7,21 / 7,38 ms. Mac: 1,73–1,90 → 0,27–0,30 the picture does not change - it rests on the GPU.  `JIVAT_MELEE_SHADOW_CHECK=1`: 7,2 million bodies, discrepancies 0 |
 | 4 | Mask shadows of fog with an empty map of the sun (the sun below `Camera::minShadowY`) is considered without reading the map: the `fog3d_empty.comp` variant with zero, which cleared the map | Mac:  compute block with 0,93–0,98 → 0,68–0,69 ms at night and in the interior; night Harbor shot 13,63 → 13,40 ms. The map is drawn in the day, the way is the same |
 | 1 | Precise early output of SSAO blur when AO of the entire tile with the rim is the same: blurring the normalized weight of the constant input gives the same input |  SSAO 4,45 → 4,29 ms, 15,40 → 15,25 ms; wood and interior without changes - there are few flat tiles |
 | — |  Ryzen booth: Sources in general `perf-stand` are copied from the content and over time copy (`rsync --checksum --no-times`) | previously, changing the work tree might not have reassembled the changed files: `rsync -a` kept them old, and ninja considered objects fresh. So first freeze #986 on Ryzen base-up |
@@ -34,7 +34,7 @@ The first version of the early exit read first only AO rim, and the depth - the 
 
 ## Price list of the second round
 
-Mac, 100 %, `OPENGOTHIC_GPU_SKIP`, how much ms the frame drops. Base - the average of two runs of `i0` (markup without edits): 15,43 market, 19,21 forest, 19,74 interior, 13,63 ms.
+Mac, 100 %, `JIVAT_GPU_SKIP`, how much ms the frame drops. Base - the average of two runs of `i0` (markup without edits): 15,43 market, 19,21 forest, 19,74 interior, 13,63 ms.
 
 | Mark | Market | Forest | Interior | Night harbor |
 |---|---:|---:|---:|---:|
@@ -68,12 +68,12 @@ Vulkan, RTX 3080, markup and the result of steps 1, 2, 4 in a row: the 10,05 →
 
 ## Measurement method
 
-- Mac M1 Pro, 3456×1918 (100 %), `scripts/perf.sh` with `OPENGOTHIC_GPU_PASSES=1`, assemblies RelWithDebInfo with profiler, by running on the option order A B C D D C B A. The run waits for GPU below 30 % and the load below 12 and goes into repetition if the market is longer than 19 ms: on this night Mac shared assemblies of Xcode and Codex other sessions.
+- Mac M1 Pro, 3456×1918 (100 %), `scripts/perf.sh` with `JIVAT_GPU_PASSES=1`, assemblies RelWithDebInfo with profiler, by running on the option order A B C D D C B A. The run waits for GPU below 30 % and the load below 12 and goes into repetition if the market is longer than 19 ms: on this night Mac shared assemblies of Xcode and Codex other sessions.
 - Ryzen 3950X  RTX 3080, Vulkan, base and variant in a row. Comparing the time-spread runs is not possible.
 -  Mac simultaneously ran an incomplete first-circle diagnostic series from another working tree. Two games have started together twice, such runs thrown away. Then the series alternated: this circle began to run seconds after the end of someone else’s, and that series needs a minute of silence.
 
 ## It didn't go in
 
--  `OPENGOTHIC_PSO_STATS` flag not added: registers and spills take a separate sample on this Mac (`research/apple_gpu_low_level.md`). Private API is not in the game.
+-  `JIVAT_PSO_STATS` flag not added: registers and spills take a separate sample on this Mac (`research/apple_gpu_low_level.md`). Private API is not in the game.
 - Build with `-fno-semantic-interposition`, ThinLTO and PGO (5) – a separate step.
 - Next, on the expected win on Mac: SSAO 2×2 or 4×4 deinterly with acceptance by video; cheaper mask shadows of fog (about 1 ms during the day); depth-mip SSAO. On PC after #986 frame 7,4 ms: Next comes `world_logic` and `tick`.

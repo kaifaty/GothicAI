@@ -20,8 +20,8 @@ Family functions take that state by reference; the dispatcher also passes the me
 
 Water and corpse-water fixtures, observations and helpers live in `common/testbench_water.cpp`.
 
-[Waterfall crossings](waterfall-xardas-crossing.bench) uses `WORLD=NEWWORLD.ZEN`, `OPENGOTHIC_WATER_V2=1`
-and an `OPENGOTHIC_CONTENT` tree with the stream export. After both camera passes,
+[Waterfall crossings](waterfall-xardas-crossing.bench) uses `WORLD=NEWWORLD.ZEN`, `JIVAT_WATER_V2=1`
+and an `JIVAT_CONTENT` tree with the stream export. After both camera passes,
 `water setup xardas-crossing` drops a barrel and an NPC into the jets beside a swimmer and
 an initially sleeping second barrel. For the control use `water setup xardas-control`.
 Each `water checkpoint` records the first completed trajectory in centimetres and seconds and
@@ -48,7 +48,7 @@ Add `--compute` for the GPU particle path and `--bench <scenario.bench>` for ano
 Compare CPU and GPU P95 per segment and for the active, hit and double-step subsets.
 The optional task sum includes caller participation and overlaps physics. Historical captures without whole-water counters show physics only.
 Check the GPU idle samples and asset hashes separately. Use [world return](water-bengar-streaming.bench)
-with the two-site pack and `OPENGOTHIC_WATER_PRELOAD=0` to exercise the rolling window.
+with the two-site pack and `JIVAT_WATER_PRELOAD=0` to exercise the rolling window.
 Record [camera cuts](water-bengar-motion.bench) and [barrel transit](water-bengar-drift.bench)
 separately. The latter follows one barrel from `water setup bengar` to the lower pond.
 With physics streaming enabled, the fixture can move its saved city barrel from an unloaded
@@ -147,9 +147,9 @@ Each family runs at its first original branch, guarded only by its command names
 Intervening animation commands retain their positions in `exec`; tick lives in `testbench_loop.cpp`, reset in `testbench.cpp`.
 
 Camera placement, `views`, framing/track/sight/aim telemetry and the body of `TestBench::capture` live in
-[`common/testbench_camera.cpp`](../../OpenGothic/common/testbench_camera.cpp).
+[`common/testbench_camera.cpp`](../../Jivat/common/testbench_camera.cpp).
 Raster overlays, exposure, hit zones, arrow trails, video piping and recording finalization live in
-[`common/testbench_overlay.cpp`](../../OpenGothic/common/testbench_overlay.cpp).
+[`common/testbench_overlay.cpp`](../../Jivat/common/testbench_overlay.cpp).
 `CameraBench` / `OverlayBench` own their original fields in `testbench_internal.h`; `Bench` inherits them
 so tick/reset and the other families keep their shared field access. `CameraContext` / `OverlayContext`
 carry references to that state and the other fields used by these families.
@@ -177,8 +177,8 @@ passes its exact fingerprint without copying. If videos have no compatible repla
 either machine, the original host video fingerprint is retained.
 The run receives the exact fingerprints without changing a prepared host's `game-base.json`;
 a fresh host gets settings and that pointer automatically. `scripts/ryzen.sh setup` is optional.
-Explicit nonempty `OPENGOTHIC_BASE` or `OPENGOTHIC_BASE_FINGERPRINT` skips base selection/copy;
-an explicit `OPENGOTHIC_VIDEOS_FINGERPRINT`, including empty, does the same for videos.
+Explicit nonempty `JIVAT_BASE` or `JIVAT_BASE_FINGERPRINT` skips base selection/copy;
+an explicit `JIVAT_VIDEOS_FINGERPRINT`, including empty, does the same for videos.
 If neither Mac nor host has a compatible base, `bench`/`e2e` stop before locks or queue requests:
 start the game on Mac on this version to import it. Remote `pytest` instead prints one warning
 and continues with the host's `game-base.json`, without forcing a base fingerprint.
@@ -199,7 +199,7 @@ A line `# @headless` in the scenario selects `gothic-body-runner --game-parity -
 without a window, GPU or sound. `BENCH_HEADLESS=1` selects this path for any scenario;
 `BENCH_HEADLESS=0` selects the window even for a marked scenario. `KEEP=1` with the headless path
 exits with code 2. The runner defaults to `gothic-body-runner` beside `GAME_BIN`; `RUNNER_BIN`
-overrides it for local runs. It uses the same `Gothic.ini`, `[GAME]` flags and `OPENGOTHIC_*` environment as the
+overrides it for local runs. It uses the same `Gothic.ini`, `[GAME]` flags and `JIVAT_*` environment as the
 window; `WORLD` becomes `--world`, otherwise the copied save becomes `--save`. Window variables
 `TEMPEST_*` are not needed. A local build selects the `gothic-body-runner` target. On remote hosts,
 preparation builds both `Gothic2Notr` and the runner together; a cached engine without an executable
@@ -229,7 +229,7 @@ windowed run. Nothing waits for the screen, so the limiter at the end of `render
 `1000 / TEMPEST_OFFSCREEN_FPS` ms: default 200, the pace of a FIFO window on Ryzen's 199.92 Hz screen, one
 frame per game step; `0` removes the limit. `bench.sh` records the run mode `offscreen`; `rec` still needs
 `ffmpeg`. Without presenting these are meaningless: the frame profile's `Present` zone,
-`LoadProbe::presented`, `[app-cadence]` (`OPENGOTHIC_FPS_LOG=1`), FPS and low-1 %; frame timing stays
+`LoadProbe::presented`, `[app-cadence]` (`JIVAT_FPS_LOG=1`), FPS and low-1 %; frame timing stays
 with windowed benches. `scripts/ryzen.sh` runs benches offscreen by default; `RYZEN_BENCH_WINDOW=1` and
 the other [window conditions](../../docs/ryzen.md#how-it-works-now) bring the window back. Explicit `TEMPEST_OFFSCREEN=1` keeps `quiet` offscreen unless a visible window or presentation timing is requested. `metrics.csv.wall_ms` records elapsed wall time per frame; heartbeat events retain wall time and total steps every 10 s, so offscreen frame throughput can be checked without presentation FPS.
 [Note](../../reports/compute/2026-11-09-offscreen-bench/README.md).
@@ -237,9 +237,9 @@ the other [window conditions](../../docs/ryzen.md#how-it-works-now) bring the wi
 For performance comparisons use one exclusive Ryzen reservation for both takes. Use `BENCH_HOST=ryzen scripts/perf.sh` for FPS.
 `host.txt` and the report header identify the host, including `dev-ubuntu` when its SSH alias is overridden.
 
-`melee-stunned-strike` — short test of logic: entering evasion forward in heavy armor plays `T_1HROLLHEAVYF` (price 30, window 40–390 ms), then one short direct hit of the hero on the stunned bandit goes the usual way.  `bench.log` – rollover name, one hit, animations and distance; in `body_combat` — `stun_bonus=1.5`, `backstab_mult=1`, `charge_mult=1`. `stun-drift` shows the movement of the root of the target. We need `OPENGOTHIC_CONTENT` with `anim-strikes`; launch: `WORLD=NEWWORLD.ZEN OPENGOTHIC_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1 BENCH_HOST=ryzen scripts/bench.sh melee-stunned-strike`.
+`melee-stunned-strike` — short test of logic: entering evasion forward in heavy armor plays `T_1HROLLHEAVYF` (price 30, window 40–390 ms), then one short direct hit of the hero on the stunned bandit goes the usual way.  `bench.log` – rollover name, one hit, animations and distance; in `body_combat` — `stun_bonus=1.5`, `backstab_mult=1`, `charge_mult=1`. `stun-drift` shows the movement of the root of the target. We need `JIVAT_CONTENT` with `anim-strikes`; launch: `WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 MELEE_DODGE=1 MELEE_CHARGE=1 MELEE_STAGGER=1 MELEE_STAMINA=1 BENCH_HOST=ryzen scripts/bench.sh melee-stunned-strike`.
 
-`knockdown-launch` checks for protection of ragdoll birth: SLD_826 s `ITMW_2H_SLD_AXE` (W2H) knocks down a stunned SLD_815,  20 samples in alternating ranges 30–40, 50–90 and 100–170 cm, then 5 stuns without impact at the checkpoint and 5 on the duel slope. `RAGDOLL_BIRTH_GUARD=1|0`  `[GAME] ragdoll_birth_guard` is set before loading the world. The script generates `reports/physics/2026-11-02-knockdown-launch/generate.py`; fixed grains and preparation are the same in ON/OFF. `ragdoll_birth_peak` writes peaks of COM pelvis/back/head speeds for the first 300 ms simulation, root distance, culprit and removal of defenses; measurement after each non-zero `Update`. `stun-drift <цель> <атакующий|player>` before `stun <цель> posture` observes the root every 100 ms from 0 to 1600 ms: projection to the attacker, horizontal shift, height, animation, stun, slip, flight and second-stroke flag. A separate `knockdown-drift` from the same generator runs only 5 flat and 5 slope samples; source of stunning - hero, the target before the stunner is freed from external control. `put-at <npc|player> <x> <y> <z>` places the object on the ground at its exact coordinates (NPC freezes and looks at the hero). Analysis: `python3 reports/physics/2026-11-02-knockdown-launch/analyze.py --drift <папка>`; `summary.csv` knockdowns don't change. `RAGDOLL_BRACE=1|0`  `OPENGOTHIC_CONTENT`, where the `S_BRACE_*` poses lie, compares the fall with the protection and without: in `run/melee-posture.jsonl`, `knockdown` field `brace`,  `brace` event writes down measures when the script removes the body (no rises in this scenario: the scene is cleared via 900 ms). `RAGDOLL_BRACE=0 OPENGOTHIC_BRACE_MEASURE=1` gives the same measures for falling without protection: the event `brace` with `"pose":"none"`, the body moves as if it were a `=0`. `brace-profile <группа> <ключ> <значение>` changes the table of the motors protection for the next knockdown, without arguments prints it. The second pose adds `land enter|hold|yield|torque <число>`, `arms rest <число>`, and `legs front|back|side <0|1>`; without `S_BRACELAND_*`, the new numbers are not valid. [Report, teams and analyzer](../../reports/physics/2026-11-02-knockdown-launch/README.md).
+`knockdown-launch` checks for protection of ragdoll birth: SLD_826 s `ITMW_2H_SLD_AXE` (W2H) knocks down a stunned SLD_815,  20 samples in alternating ranges 30–40, 50–90 and 100–170 cm, then 5 stuns without impact at the checkpoint and 5 on the duel slope. `RAGDOLL_BIRTH_GUARD=1|0`  `[GAME] ragdoll_birth_guard` is set before loading the world. The script generates `reports/physics/2026-11-02-knockdown-launch/generate.py`; fixed grains and preparation are the same in ON/OFF. `ragdoll_birth_peak` writes peaks of COM pelvis/back/head speeds for the first 300 ms simulation, root distance, culprit and removal of defenses; measurement after each non-zero `Update`. `stun-drift <цель> <атакующий|player>` before `stun <цель> posture` observes the root every 100 ms from 0 to 1600 ms: projection to the attacker, horizontal shift, height, animation, stun, slip, flight and second-stroke flag. A separate `knockdown-drift` from the same generator runs only 5 flat and 5 slope samples; source of stunning - hero, the target before the stunner is freed from external control. `put-at <npc|player> <x> <y> <z>` places the object on the ground at its exact coordinates (NPC freezes and looks at the hero). Analysis: `python3 reports/physics/2026-11-02-knockdown-launch/analyze.py --drift <папка>`; `summary.csv` knockdowns don't change. `RAGDOLL_BRACE=1|0`  `JIVAT_CONTENT`, where the `S_BRACE_*` poses lie, compares the fall with the protection and without: in `run/melee-posture.jsonl`, `knockdown` field `brace`,  `brace` event writes down measures when the script removes the body (no rises in this scenario: the scene is cleared via 900 ms). `RAGDOLL_BRACE=0 JIVAT_BRACE_MEASURE=1` gives the same measures for falling without protection: the event `brace` with `"pose":"none"`, the body moves as if it were a `=0`. `brace-profile <группа> <ключ> <значение>` changes the table of the motors protection for the next knockdown, without arguments prints it. The second pose adds `land enter|hold|yield|torque <число>`, `arms rest <число>`, and `legs front|back|side <0|1>`; without `S_BRACELAND_*`, the new numbers are not valid. [Report, teams and analyzer](../../reports/physics/2026-11-02-knockdown-launch/README.md).
 
  ON/OFF knockdowns and drift experience results - in report; the drift scenario does not trigger 60 knockdowns.
 
@@ -247,9 +247,9 @@ For performance comparisons use one exclusive Ryzen reservation for both takes. 
 
 The body response to the crash is written in `metrics.csv` hero or observed NPC: `b_pitch` (tilt of the body from the springs of the cut forward +), `b_roll`, `b_twist`, `b_head` (head relative to body, forward +), `b_hits` (answer counter), degrees. `bump-form <wall|waist|person|pushed> <trunk|twist|head|freq|damp|headfreq|headdamp|floor> <число>` changes the form of the answer without reassembly (`Flinch::BumpForm`). Acceptance scenario - `python3 reports/physics/2026-11-15-run-bumps/bump_bench.py <file.bench>`: wall in the forehead, at an angle and step, person, table; printer `bump_look.py <папка прогона>`.
 
-`WALL_REACH=0|1` sets `[GAME] wall_reach` before loading the world (by default 1): hands to the wall and the rack of the resistant; `WALL_STOP=0|1` — stop at the wall `[GAME] wall_stop` (by default 1). Hero columns in `metrics.csv`: `rc_press` (weight "upheld", 0.1), `rc_warn` (wall warning), `rc_stop` (stop against the wall holds the hero) `rc_halt` (weight of the rack shown), `rc_wl`/`rc_wr` (hand weight), `rc_pl`/`rc_pr` (hand position) `rc_gapl`/`rc_gapr` (see from the surface to the palm, less than zero in the wall), `rc_slipl`/`rc_slipr` (see palm shift from touch point) `rc_elbl`/`rc_elbr` (angular angle in the elbow), `rc_wrl`/`rc_wrr` (bending of the wrist) `rc_arm` (arm length, cm), `rc_curl0`/`rc_curl1` (Gothic finger bending before and after passing). Event `reach` in `run/melee-posture.jsonl`: `who`, `phase` (`warn`, `press`, `free`), `time_to_hit_s`, `closing_cm_s`, `moved`, `person`. Stop at the wall writes at the beginning of contact hero `wall_flat`: `flat`, `hit`, `gap`, `facing` four views (45 cm left, body left and right, 45 cm right) and `radius`; when the stop takes and releases the hero - `wall_stop`: `phase` (`begin`, `end`), `angle_deg` from the perpendicular. `reach-form <guard|in|out|follow|wrist|lean|elbow|side|rise|palmflip> <число>` shape-shifting (`Reach::Form`);  `bump-form` has the appearance of `braced` - the answer of the body when the palms are already on the wall. Acceptance scenario - `python3 reports/physics/2026-11-15-reach-wall/reach_bench.py <file.bench> [дубль ...]`, numbers by doubles — `reach_look.py <папка> [<папка другого прогона>]`. The new body of the hero with an open palm test benchs takes from `OPENGOTHIC_CONTENT`; without it, the hero in the body of Gothic, whose hand is a fist.
+`WALL_REACH=0|1` sets `[GAME] wall_reach` before loading the world (by default 1): hands to the wall and the rack of the resistant; `WALL_STOP=0|1` — stop at the wall `[GAME] wall_stop` (by default 1). Hero columns in `metrics.csv`: `rc_press` (weight "upheld", 0.1), `rc_warn` (wall warning), `rc_stop` (stop against the wall holds the hero) `rc_halt` (weight of the rack shown), `rc_wl`/`rc_wr` (hand weight), `rc_pl`/`rc_pr` (hand position) `rc_gapl`/`rc_gapr` (see from the surface to the palm, less than zero in the wall), `rc_slipl`/`rc_slipr` (see palm shift from touch point) `rc_elbl`/`rc_elbr` (angular angle in the elbow), `rc_wrl`/`rc_wrr` (bending of the wrist) `rc_arm` (arm length, cm), `rc_curl0`/`rc_curl1` (Gothic finger bending before and after passing). Event `reach` in `run/melee-posture.jsonl`: `who`, `phase` (`warn`, `press`, `free`), `time_to_hit_s`, `closing_cm_s`, `moved`, `person`. Stop at the wall writes at the beginning of contact hero `wall_flat`: `flat`, `hit`, `gap`, `facing` four views (45 cm left, body left and right, 45 cm right) and `radius`; when the stop takes and releases the hero - `wall_stop`: `phase` (`begin`, `end`), `angle_deg` from the perpendicular. `reach-form <guard|in|out|follow|wrist|lean|elbow|side|rise|palmflip> <число>` shape-shifting (`Reach::Form`);  `bump-form` has the appearance of `braced` - the answer of the body when the palms are already on the wall. Acceptance scenario - `python3 reports/physics/2026-11-15-reach-wall/reach_bench.py <file.bench> [дубль ...]`, numbers by doubles — `reach_look.py <папка> [<папка другого прогона>]`. The new body of the hero with an open palm test benchs takes from `JIVAT_CONTENT`; without it, the hero in the body of Gothic, whose hand is a fist.
 
-`ragdoll-brace-look` takes a knockdown for the eye on the resistance in four directions on a flat field: back, forward and on both sides. The victim always faces the hero, the attacker - in front of her, behind her or from the side. Each fall is three takes: side of the fall, three quarters and side with a slowdown three times, names `<сторона>-<вид>[-slow]`. The script writes [`look_bench.py`](../../reports/physics/2026-11-14-fall-bracing/look_bench.py); he is chased at the game before and after editing and reduce takes by name ([note](../../reports/physics/2026-11-14-fall-bracing/README.md)). The script waits for 4,5 after the impact, so `brace` events are written when lifted, with the `getup_start`; the pair for comparison is `RAGDOLL_BRACE=1` and `RAGDOLL_BRACE=0 OPENGOTHIC_BRACE_MEASURE=1`.
+`ragdoll-brace-look` takes a knockdown for the eye on the resistance in four directions on a flat field: back, forward and on both sides. The victim always faces the hero, the attacker - in front of her, behind her or from the side. Each fall is three takes: side of the fall, three quarters and side with a slowdown three times, names `<сторона>-<вид>[-slow]`. The script writes [`look_bench.py`](../../reports/physics/2026-11-14-fall-bracing/look_bench.py); he is chased at the game before and after editing and reduce takes by name ([note](../../reports/physics/2026-11-14-fall-bracing/README.md)). The script waits for 4,5 after the impact, so `brace` events are written when lifted, with the `getup_start`; the pair for comparison is `RAGDOLL_BRACE=1` and `RAGDOLL_BRACE=0 JIVAT_BRACE_MEASURE=1`.
 
 `ragdoll-brace-places` — same knockdown on the slope and against the wall. Slope - open grass, 16,5°, above Lobart Farm (`NW_FARM1_OUT_07`): falling down backwards, forwards and side, upwards and forwards. The wall is a boardwalk hut in the port: back into the wall from a meter and forward into the wall from one and a half. Each drop is two takes from the side, the second is slowed three times: `<место>-<падение>[-slow]`. The script writes [`places_bench.py`](../../reports/physics/2026-11-14-fall-bracing/places_bench.py); the pair, for comparison, is the same as the `ragdoll-brace-look`. There is no ladder in the script: the `stairs` search puts the hero by the bed next to the stairs in the house, and the city steps from `character route` look like a grassy slope.
 
@@ -261,7 +261,7 @@ the control instead waits for the ordinary get-up. No new engine command is need
 
 ```bash
 RAGDOLL_BRACE=1 MELEE_POSTURE=1 MELEE_STAGGER=1 WORLD=NEWWORLD.ZEN \
-  OPENGOTHIC_CONTENT="$HOME/.local/share/gothic-ai/content" \
+  JIVAT_CONTENT="$HOME/.local/share/gothic-ai/content" \
   scripts/bench.sh ragdoll-brace-death /absolute/out
 python3 scripts/brace_death_check.py /absolute/out/run/melee-posture.jsonl
 ```
@@ -279,7 +279,7 @@ The checker reports this limit explicitly, and its `PASS` covers termination eve
 Use automatic dispatch for headless runs. Set `BENCH_HOST=ryzen` to pin Ryzen.
 To verify sensitivity, temporarily remove only the `finishRagdollBrace` call in `Npc::onNoHealth`,
 rebuild and rerun in a separate output directory: both early-end cells must fail. Restore the call
-afterwards and verify `git diff origin/main -- OpenGothic/common/world` is empty.
+afterwards and verify `git diff origin/main -- Jivat/common/world` is empty.
 
 `game.log` must contain `[bench] done` for a complete scenario (including an explicit `quit`).
 Closing the window, a crash, `TIMEOUT` (default 300 seconds), or the stall watchdog before that marker
@@ -289,7 +289,7 @@ report/checks; code 2 covers invalid setup/options. Ryzen admission/transport co
 scenario interruption never returns the special codes 75 or 76. After the marker, closing or timing
 out a game left open by `KEEP=1` keeps the usual report/check exit status.
 
-With `OPENGOTHIC_BENCH_OUT`, the engine publishes `heartbeat.json` at scenario start and about every
+With `JIVAT_BENCH_OUT`, the engine publishes `heartbeat.json` at scenario start and about every
 10 wall seconds, including long `wait` and `npcday` commands. It writes a temporary file and renames
 it over the previous pulse. Fields are `elapsed_seconds` since scenario start, `frame`, one-based
 `command_index`, `command_count`, full `command` text, and `game_time` (`day N HH:MM`). While `npcday`
@@ -313,7 +313,7 @@ Fake-game checks live in `scripts/tests/test_ryzen.py`; a short live bench check
 [`cluster-pages-return`](cluster-pages-return.bench) follows the market–city hall route in both
 directions once for warm-up and three more times for measurement. Run it with
 [`run_perf_1440p.ps1`](../windows/run_perf_1440p.ps1), a cooked v7 world and
-`OPENGOTHIC_LANDSCAPE_VISBUFFER=1`. Change only `OPENGOTHIC_CLUSTER_POOL_MB` between runs.
+`JIVAT_LANDSCAPE_VISBUFFER=1`. Change only `JIVAT_CLUSTER_POOL_MB` between runs.
 Use a fresh output directory for each run. Each lap captures the same market view on arrival
 and after streaming settles.
 [`cluster_pages_report.py`](../cluster_pages_report.py) reads the run directories and joins
@@ -365,7 +365,7 @@ Outside chunks can be released along the route.
 
 When recording a route with `rec`, compare positions in `metrics.csv` from the
 `route_start` frame up to **but excluding** the `route_end` frame in the same segment.
-[The route controller](../../OpenGothic/common/testbench_loop.cpp) holds the final
+[The route controller](../../Jivat/common/testbench_loop.cpp) holds the final
 waypoint for one update, then restores the previous control mode on `route_end`.
 Compare elapsed simulation time relative to the start as well as frame numbers.
 At 2000 cm/s a 1 ms difference accounts for 2 cm of travel. To check the return
@@ -383,10 +383,10 @@ at the end of each pass. An empty route publication sample is `n/a`, not zero. A
 warmup table measures Far publications before each pass: count, per-chunk p99/max,
 maximum publications in one frame and maximum queue time. These samples begin before
 the ten-second wait and end at `streaming_ready`; they do not enter route frame or
-publication/release counts. Local execution requires `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` as
-well as `OPENGOTHIC_ENABLE_APP_CADENCE=ON`; an unsupported build exits before opening a game.
+publication/release counts. Local execution requires `JIVAT_ENABLE_FRAME_PROFILE=ON` as
+well as `JIVAT_ENABLE_APP_CADENCE=ON`; an unsupported build exits before opening a game.
 The run fails if either route does not finish or either pass lacks metrics. Use the same
-host, resolution and content overrides for later comparisons; `OPENGOTHIC_STREAMING=0`
+host, resolution and content overrides for later comparisons; `JIVAT_STREAMING=0`
 disables the manager and deliberately cannot produce this residency measurement.
 
 Run comparison series in alternating order (OFF, ON, OFF, ON), with at least two runs
@@ -402,21 +402,21 @@ python3 scripts/perf_report.py series --off /path/off-1 /path/off-2 \
   --on /path/on-1 /path/on-2 --tolerance-ms 1.0 --out /path/series
 ```
 
-`BENCH_HOST=local OPENGOTHIC_STREAMING=0 scripts/bench.sh streaming-shots` and the same
-command with `OPENGOTHIC_STREAMING=1` capture `perf-market.png`, `perf-harbour.png` and
+`BENCH_HOST=local JIVAT_STREAMING=0 scripts/bench.sh streaming-shots` and the same
+command with `JIVAT_STREAMING=1` capture `perf-market.png`, `perf-harbour.png` and
 `perf-forest.png` from the first viewpoints of those performance scenarios. `streaming wait`
 yields a frame for camera/residency updates, then waits until the publication queue is empty
 and all desired Near/Far chunks are published (default timeout 60000 real milliseconds).
 The wait also includes static vob views. The disabled-streaming path is already ready.
 `streaming-shots` ends with `perf-market-teleport.png`: after one update beyond the city's Far
 range, it captures the first frame back in the market without waiting for Far publication.
-Compare the default run with `OPENGOTHIC_STREAMING=0` for whole-world residency.
+Compare the default run with `JIVAT_STREAMING=0` for whole-world residency.
 Use the same views and frame timing in both runs.
 
 `streaming-shots-low-sun` takes the four views of `streaming-shots` at 20:30 (the sun 12.6° high in the west) and
 the island view again at 6:00 (15° in the east), as `low-sun-*`, for the ray scene with the landscape by chunks: the
 sun's shadow ray from a hit is longer than the Far range (1 km), so a hill beyond it that shades the view goes
-missing. Run it with `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1`, once with `OPENGOTHIC_STREAMING=0`, and compare the pairs
+missing. Run it with `JIVAT_RT=1 JIVAT_GI=1`, once with `JIVAT_STREAMING=0`, and compare the pairs
 cell by cell: `uv run scripts/gi_compare.py <root> --variants chunks --tolerance 5 <shots>` with the whole
 landscape's frames as `<root>/pt` ([step 1c](../../reports/render-features/2026-11-08-rt-revisit/step-1c.md)).
 
@@ -425,8 +425,8 @@ distance (NPCs, items in the world, interactive vobs): `owner-npc-face`, `owner-
 `owner-npc-10m`, `owner-npc-15m`, `owner-chest`, `owner-sword`, `owner-bench`, and
 `owner-npc-teleport` — the first frame after a jump back to the NPC, shot without a streaming wait.
 The hero waits 20 m under the ground, so the camera alone sets the distance. Compare levels against
-the ring rule (`OPENGOTHIC_TEXTURE_SCREEN_MIPS=0`) with `shots_diff.py --shots <names>`; with
-`OPENGOTHIC_TEXTURE_TARGET_MB=0` every texture stands on its wanted level. Claude compares the frames.
+the ring rule (`JIVAT_TEXTURE_SCREEN_MIPS=0`) with `shots_diff.py --shots <names>`; with
+`JIVAT_TEXTURE_TARGET_MB=0` every texture stands on its wanted level. Claude compares the frames.
 
 `streaming-shots` runs with `deterministic on`: the world stands still while `streaming wait`
 waits and four frames more once everything is loaded (also when it was loaded on arrival), then the
@@ -460,28 +460,28 @@ so `max Δ <= 1` is accepted on this driver (`#946` closed).
 `motion-vectors` and `motion-vectors-clips` check the motion vectors of objects (graphics plan 1b,
 [report](../../reports/render-features/2026-11-10-motion-vectors/step-1b.md)). `motion-vectors` takes stills: a still
 world with a moving camera (creatures hidden, indoors), an NPC walking past a still camera, the hero running with
-`cam follow`, a tree, the forest and the town banner in the wind. With `OPENGOTHIC_MOTION_VIEW=1` they show the vectors
-(hue the direction, brightness the length, black exactly 0; `OPENGOTHIC_MOTION_VIEW_PX` the scale); with
-`OPENGOTHIC_MOTION_VECTORS=0` every such still is black. `motion-vectors-clips` records clips a–e (walk, run, fight,
-banner and tree, market turn); run it with `OPENGOTHIC_MOTION_VECTORS=0`, `=1` and `OPENGOTHIC_TAA=0` at 1920x1080 on
+`cam follow`, a tree, the forest and the town banner in the wind. With `JIVAT_MOTION_VIEW=1` they show the vectors
+(hue the direction, brightness the length, black exactly 0; `JIVAT_MOTION_VIEW_PX` the scale); with
+`JIVAT_MOTION_VECTORS=0` every such still is black. `motion-vectors-clips` records clips a–e (walk, run, fight,
+banner and tree, market turn); run it with `JIVAT_MOTION_VECTORS=0`, `=1` and `JIVAT_TAA=0` at 1920x1080 on
 Ryzen and measure with `reports/render-features/2026-11-10-motion-vectors/metrics.py`.
 
 `taa-reactive-stills` and `taa-reactive-clips` check the TAA reactive mask of particles and animated translucent
 (graphics plan 1v, [report](../../reports/render-features/2026-11-10-taa-reactive/step-1v.md)); the mask is on by
 default (the user accepted the clips on 2026-11-10). `taa-reactive-stills` takes stills of the night torch, the harbour braziers,
 a campfire by day, the waterfall below Xardas' tower, the thunderstorm rune and the shore; with
-`OPENGOTHIC_TAA_REACTIVE_VIEW=1` they show the mask (black exactly 0, red to white 0..1). `taa-reactive-clips` records
+`JIVAT_TAA_REACTIVE_VIEW=1` they show the mask (black exactly 0, red to white 0..1). `taa-reactive-clips` records
 clips 1-5 (the torch with its sparks, standing and passed by; braziers and smoke by day with the water; a fireball; the
-waterfall); run it with `OPENGOTHIC_CONTENT=<abs>/reports/content/remaster/wall-torch/particles/content` (the sparks
-layer), `OPENGOTHIC_TAA_REACTIVE=0`, `=1`, `=1` with the view and `OPENGOTHIC_TAA=0` at 1920x1080 on Ryzen with
+waterfall); run it with `JIVAT_CONTENT=<abs>/reports/content/remaster/wall-torch/particles/content` (the sparks
+layer), `JIVAT_TAA_REACTIVE=0`, `=1`, `=1` with the view and `JIVAT_TAA=0` at 1920x1080 on Ryzen with
 `WORLD=NEWWORLD.ZEN`, and measure with `reports/render-features/2026-11-10-taa-reactive/metrics.py`.
 
 `rt-default-sheet`, `rt-default-soak` and `rt-default-unload` belong to ray tracing by default on a PC
 ([step-default](../../reports/render-features/2026-11-08-rt-revisit/step-default.md#done-1415112026)): since
 2026-11-14 the engine turns ray tracing (with the GI probes and the eye) on by itself on a discrete NVIDIA RTX on
-Vulkan, so every bench on Ryzen runs with it unless `OPENGOTHIC_RT=0` or `-rt 0`; the Mac stays without.
+Vulkan, so every bench on Ryzen runs with it unless `JIVAT_RT=0` or `-rt 0`; the Mac stays without.
 `rt-default-sheet` shoots the views accepted without GI (the torch of the Red Lantern, the harbour at night, the
-harbour house, the market, the hut, the hero's face); run it with `OPENGOTHIC_RT=0` and without, the same build, and
+harbour house, the market, the hut, the hero's face); run it with `JIVAT_RT=0` and without, the same build, and
 put the halves side by side. `rt-default-soak` (ten laps of the flythrough route) and `rt-default-unload` (eighteen
 cycles: the market, 2 km outside the world, Xardas' valley, the big farm, back to the market, so every chunk unloads
 and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for the frame-profile build and its
@@ -513,7 +513,7 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
   hero cast a rune.
 - 2026-11-10: `deterministic on` also starts the SSAO history over at phase 0 of its sample cycle
   (stills of one binary differed by 350–775 thousand pixels at 1920x1080); the exact comparison on
-  Ryzen runs with `OPENGOTHIC_VSM=0`, VSM stills take a tolerance; `shots_diff.py --all-pairs`.
+  Ryzen runs with `JIVAT_VSM=0`, VSM stills take a tolerance; `shots_diff.py --all-pairs`.
 - 2026-11-09: offscreen run mode (`TEMPEST_OFFSCREEN=1`, `TEMPEST_OFFSCREEN_FPS`): the game draws into its
   own image without a window or display; Ryzen benches use it by default.
 - 2026-11-05: `deterministic on` for `streaming-shots`: frozen world during `streaming wait`, TAA reset,
@@ -531,12 +531,12 @@ and its landscape BLAS is freed) run as a copy named `streaming-flythrough` for 
 
 ### How it works now
 
-Build with `cmake -S OpenGothic -B OpenGothic/build -G Ninja
--DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, then
-`cmake --build OpenGothic/build --target Gothic2Notr`. Set
-`OPENGOTHIC_FRAME_PROFILE=/absolute/path/frames.csv` when starting the game.
+Build with `cmake -S Jivat -B Jivat/build -G Ninja
+-DCMAKE_BUILD_TYPE=RelWithDebInfo -DJIVAT_ENABLE_FRAME_PROFILE=ON`, then
+`cmake --build Jivat/build --target Gothic2Notr`. Set
+`JIVAT_FRAME_PROFILE=/absolute/path/frames.csv` when starting the game.
 For a short existing scenario use `BENCH_HOST=ryzen
-OPENGOTHIC_FRAME_PROFILE=<absolute output>/frames.csv scripts/bench.sh cloth-on <absolute output>`;
+JIVAT_FRAME_PROFILE=<absolute output>/frames.csv scripts/bench.sh cloth-on <absolute output>`;
 the Ryzen engine must also have been configured with the option ON (the runner normally builds it OFF).
 The recorder buffers up to 20,000 render attempts and writes once at shutdown. Clear the environment
 variable to disable recording; build with the option OFF (default) to remove all clocks and Metal handlers.
@@ -561,7 +561,7 @@ The complete column set is:
 | `gi_probes_relit`, `gi_probes_integrated` | Scheduled existing probes receiving partial sample updates and total probes scheduled for SH integration (including fresh probes and the sky slot when selected). Both use the same delayed readback as live counts. Compare older GPU profiles against the sum of `GI-Lighting` and `GI-Integrate` on the same queue, since integration used to share the lighting marker. |
 | `gi_probes_live`, `gi_probes_traced`, `gi_probes_from_hits`, `gi_probes_freed` | With `-gi 1`: probes alive after the allocation, probes traced anew (allocated by pixels and at hits), of them allocated at the hits of other probes' rays (requests of the last frame), and probes freed (unused for longer than the expiry, or the oldest when places run out); of a frame one or two frames back (`probe_stats` writes them into a host-visible buffer of the frame slot, the CPU reads it when the slot's fence is done; no wait); `per_frame` in the report is the mean |
 | `main_clusters`, `main_meshlets`, `main_canopy_clusters`, `main_canopy_meshlets` | Clusters and meshlets of the main view that passed its culling (frustum and HiZ), and of them those of the crowns of trees (`BK_CANOPY`, `graphics/hizoccluders.h`); a landscape meshlet is a cluster of its own, an object's submesh one cluster. The pass `Visibility-stats` (`visibility_stats.comp`, 0.03–0.04 ms on the RTX 3080, profiled builds only) sums the payload into a host-visible buffer of the frame slot; the CPU reads it when the slot's fence is done, no wait; of a frame one or two frames back; `per_frame` in the report is the mean |
-| `mesh_level0`, `mesh_level1`, `mesh_level2`, `mesh_level3`, `mesh_level4` | Objects of meshes with levels of detail (`graphics/meshlevels.h`, the field `levels` of `meshes.json`) drawn at the mesh itself and at its levels 1–4 in the frame, by the choice of `VisualObjects::preFrameUpdateLevels`; an object counts once, by its first submesh (a spruce of bark and boughs is one); `per_frame` in the report is the mean. Zero without such meshes or with `OPENGOTHIC_MESH_LEVELS=0` |
+| `mesh_level0`, `mesh_level1`, `mesh_level2`, `mesh_level3`, `mesh_level4` | Objects of meshes with levels of detail (`graphics/meshlevels.h`, the field `levels` of `meshes.json`) drawn at the mesh itself and at its levels 1–4 in the frame, by the choice of `VisualObjects::preFrameUpdateLevels`; an object counts once, by its first submesh (a spruce of bark and boughs is one); `per_frame` in the report is the mean. Zero without such meshes or with `JIVAT_MESH_LEVELS=0` |
 | `tree_bough_nodes`, `tree_bough_source_cards`, `tree_bough_parent_cards`, `tree_bough_triangles`, `tree_bough_height_mpx` | Main-view foliage from trees with the hierarchy enabled. The first four columns sum submissions and the height is the maximum across visible hierarchy trees in thousandths of a pixel. The readback is delayed by the frame slots, with all five values sampled from the same draw. |
 | `mesh_impostors` | Impostor cards submitted to the main G-buffer after frustum culling. Each card submits two triangles. |
 | `gpu_ns`, `gpu_done`, `gpu_buffers` | Sum of the attempt's command buffer GPU time in nanoseconds (Metal `GPUEndTime-GPUStartTime`, Vulkan a timestamp pair per buffer); 1 only when all submitted buffers have valid timing; submitted buffer count |
@@ -605,7 +605,7 @@ them (index ranges / 3), the TLAS storage, the sum over the unique BLAS storage,
 `VisualObjects::preFrameUpdate` within it, split into `wind_prepare`, `morph_prepare`, `strands_prepare`,
 `trees_prepare` and `levels_prepare` (the legacy wind, morphs, strands, tree fade and mesh LOD loops).
 `prepare_uniforms` is `Renderer::prepareUniforms`. They attribute the CPU preparation before command
-recording; the wind loop runs on the worker pool by default (`OPENGOTHIC_WIND_PARALLEL=0` keeps it on the caller).
+recording; the wind loop runs on the worker pool by default (`JIVAT_WIND_PARALLEL=0` keeps it on the caller).
 
 `storage_plan_scan`, `storage_plan_copy` and `storage_plan_history` split `InstanceStorage::planCommit`:
 the dirty-bit scan, the payload memcpy into the patch buffer, and the motion-history copy runs.
@@ -615,14 +615,14 @@ the dirty-bit scan, the payload memcpy into the patch buffer, and the motion-his
 preparation and recording. Small loops (lights tick, plan copy) measured negative on the worker pool
 under the stand's CPU quota: the dispatch wake and join cost more than the loop saves.
 `encode_record` is the command-recording half of the frame when the render pipeline is on
-(the default with Vulkan, `OPENGOTHIC_RENDER_PIPELINE=0` turns it off): it runs on the recording thread while the main thread ticks the next
+(the default with Vulkan, `JIVAT_RENDER_PIPELINE=0` turns it off): it runs on the recording thread while the main thread ticks the next
 frame; `encode_main` then covers only the preparation half on the main thread.
 
 `npc_full_tick` and `npc_simplified_tick` split the `Npc::tick` loop inside `world_logic` by NPC simulation
 tier (`common/world/npcsimtier.h`); their calls count runs of consecutive same-tier NPCs, not NPCs. The
 amounts `npc_full`, `npc_simplified` and `npc_tier_transitions` count NPCs per tier and tier changes.
 
-`OPENGOTHIC_NPC_LOGIC_AUDIT=1` enables the logical-body shadow audit (default 0). `npc_logic_shadow`
+`JIVAT_NPC_LOGIC_AUDIT=1` enables the logical-body shadow audit (default 0). `npc_logic_shadow`
 measures clock advancement and mutation-input processing. Audit compares the previous forecast before
 applying the tick's inputs. `npc_logic_samples`, `npc_logic_body_samples`, `npc_logic_weapon_samples`,
 `npc_logic_body_mismatch` and `npc_logic_weapon_mismatch` count scalar comparisons after excluding fields
@@ -665,14 +665,14 @@ buffer's fence is seen signalled, like the pipeline statistics of `triangles`. T
 outside `VDevice::submit` (uploads, acceleration-structure builds of the data manager) are not counted.
 Pending completions at CSV flush are left incomplete. This is diagnostic timing, not a performance stand.
 
-On Metal, `OPENGOTHIC_GPU_PASSES=1` additionally samples native encoder stage boundaries and writes
+On Metal, `JIVAT_GPU_PASSES=1` additionally samples native encoder stage boundaries and writes
 `<frames.csv>.gpu.csv`: attempt, slot, segment, frame, encoder index/type, joined pass labels,
 GPU/vertex/fragment nanoseconds, draw/dispatch counts and validity. Passes sharing an encoder stay
 joined; intervals may overlap and must not be summed into total GPU time. Unsupported or invalid
 samples have `valid=0`. Detailed counters have measurable overhead: leave them off for the GPU
 acceptance runs, then enable them separately when a pass breakdown is needed.
 
-On Vulkan, `OPENGOTHIC_GPU_PASSES=1` writes the same `.gpu.csv` columns with one row per
+On Vulkan, `JIVAT_GPU_PASSES=1` writes the same `.gpu.csv` columns with one row per
 `setDebugMarker` region (from the marker to the next marker or the buffer's end): `labels` is the marker,
 `type` is `render` when the region issued draws and `compute` otherwise, `vertex_ns`/`fragment_ns` are 0.
 Each region is a pair of `BOTTOM_OF_PIPE` timestamps, so a row runs from the end of the earlier work to the
@@ -690,8 +690,8 @@ the start of the frame, empty when unknown. `scripts/perf_report.py run` sums a 
 `own-mesh-barrel` frames the complete authored `NW_HARBOUR_BARREL_01` cargo barrel
 in Khorinis harbour at noon, writes `own-mesh-barrel.png`, then measures thirty
 seconds of normal app cadence without video. Use a fresh `WORLD=NEWWORLD.ZEN`, `MOVABLE_VOBS=0`,
-`OPENGOTHIC_CENSUS=<absolute output>/census.json`, and `OPENGOTHIC_CONTENT=<test content>`
-for the GLB replacement; `OPENGOTHIC_CONTENT=` gives the original-mesh comparison.
+`JIVAT_CENSUS=<absolute output>/census.json`, and `JIVAT_CONTENT=<test content>`
+for the GLB replacement; `JIVAT_CONTENT=` gives the original-mesh comparison.
 For FPS comparisons use `RYZEN_BENCH_CLASS=quiet`; [the barrel report](../../reports/content/2026-10-own-meshes/README.md)
 records the replacement, original-mesh screenshots and alternating branch/main runs.
 `own-mesh-crate` is the same take two metres away, framed on the `NW_HARBOUR_CRATE_01`
@@ -701,13 +701,13 @@ candle and books stay on it) and writes `own-mesh-table.png`.
 `own-mesh-market` frames one copy of each of the 21 market-set visuals (`NW_CITY_MERCHANT`, see
 [the market report](../../reports/content/2026-10-market-set/README.md)), writes `<visual>.png` per frame,
 then the census, an overview `market-overview.png` and thirty seconds of app cadence. Run it twice on the
-same host with `WORLD=NEWWORLD.ZEN`, `OPENGOTHIC_CENSUS=<absolute output>/census.json` and either
-`OPENGOTHIC_CONTENT=` (originals) or the set root `~/.local/share/gothic-ai/content-staging/market-set/content`.
+same host with `WORLD=NEWWORLD.ZEN`, `JIVAT_CENSUS=<absolute output>/census.json` and either
+`JIVAT_CONTENT=` (originals) or the set root `~/.local/share/gothic-ai/content-staging/market-set/content`.
 A `shot` is written at the end of its frame, so the scenario waits after each one before moving the camera.
 `own-mesh-relief` takes daylight and indoor close-ups of the props' textures (barrel, crate, table, bench,
 chest, cart, signpost, stall roof, inner window, cupboard; `<prop>_view.png` and `<prop>_near.png`), then the census.
 It checks the tile relief of the atlases ([report](../../reports/content/2026-10-prop-relief/README.md)): run it with
-the props' root and with a root of the earlier bake, `OPENGOTHIC_CENSUS=<absolute output>/census.json`, `TIMEOUT=900`.
+the props' root and with a root of the earlier bake, `JIVAT_CENSUS=<absolute output>/census.json`, `TIMEOUT=900`.
 `own-mesh-culling` frames four of those spots (the room with the bookshelf, the bench, the cart with the lamp post and
 rope coils, the cupboard) 1 s, 2.5 s and 4 s after the teleport; two runs give the same PNGs to the pixel. Until
 2026-10-21 props went missing from such frames on the Mac at random, their shadows kept: the Hi-Z mips 5-6 were built
@@ -721,19 +721,19 @@ then the census. Run it with the set root and with a root of the earlier bake.
 (prop-survey 20649, ZEN vob.id 23479), then uses the native `AI_UseMob` seat/stand
 fixture at `NW_CITY_HABOUR_BENCH_01`. It writes empty, seated and standing screenshots,
 NPC motion traces and a final census. Run with `WORLD=NEWWORLD.ZEN`, `BENCH_HOST=ryzen`,
-`GOTHIC_AI=0`, `OPENGOTHIC_TEXTURES=`, an explicit `OPENGOTHIC_CONTENT=<test content>`
-and `OPENGOTHIC_CENSUS=<absolute output>/census.json`; pass an absolute output directory
-to `scripts/bench.sh own-mesh-mob`. Repeat with `OPENGOTHIC_CONTENT=` for the original.
+`GOTHIC_AI=0`, `JIVAT_TEXTURES=`, an explicit `JIVAT_CONTENT=<test content>`
+and `JIVAT_CENSUS=<absolute output>/census.json`; pass an absolute output directory
+to `scripts/bench.sh own-mesh-mob`. Repeat with `JIVAT_CONTENT=` for the original.
 [The paired Ryzen check](../../reports/content/2026-10-own-meshes-mob/README.md)
 records matching seated positions/yaw, native standing and mesh census entries.
 
 `own-mesh-fracture` breaks `NW_HARBOUR_BARREL_01` with the real one-handed
 attack animation from `destruction-step2-melee`. It takes before/after screenshots,
 records the attack, writes a checkpoint with the fragments, and flushes the resource
-census. Use `WORLD=NEWWORLD.ZEN`, `GOTHIC_AI=0`, `OPENGOTHIC_TEXTURES=`,
-`OPENGOTHIC_CONTENT=<generated test content with its .fracture>` and an absolute
-`OPENGOTHIC_CENSUS=<absolute output>/census.json`. Repeat with `OPENGOTHIC_CONTENT=`
-and the unchanged original `OPENGOTHIC_FRACTURE` cache for comparison.
+census. Use `WORLD=NEWWORLD.ZEN`, `GOTHIC_AI=0`, `JIVAT_TEXTURES=`,
+`JIVAT_CONTENT=<generated test content with its .fracture>` and an absolute
+`JIVAT_CENSUS=<absolute output>/census.json`. Repeat with `JIVAT_CONTENT=`
+and the unchanged original `JIVAT_FRACTURE` cache for comparison.
 NEWWORLD has other visuals sharing `NW_CITY_BARREL_01.TGA`; for a zero-original-texture
 census, map this name to the procedural barrel DDS in the temporary test material index
 as shown in the report. The replacement mesh and pieces still use `OWN_TEST_BARREL_WOOD.TGA`.
@@ -743,9 +743,9 @@ source identity, piece volume, native hits and original resource opens.
 
 `own-content-fracture` breaks the barrel and then the crate of a content set the same way,
 with before/after screenshots and a checkpoint of the pieces each. Run it with
-`WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 OPENGOTHIC_TEXTURES=`,
-`OPENGOTHIC_CONTENT=<a copy of the working content>` and, for the originals,
-`OPENGOTHIC_CONTENT= OPENGOTHIC_FRACTURE=~/.local/share/gothic-ai/fracture`. Each
+`WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 JIVAT_TEXTURES=`,
+`JIVAT_CONTENT=<a copy of the working content>` and, for the originals,
+`JIVAT_CONTENT= JIVAT_FRACTURE=~/.local/share/gothic-ai/fracture`. Each
 `destruction2_melee_complete` event gives hits and pieces, `destruction_checkpoint` the
 `max_displacement_cm` of every piece: how far the prop fell apart.
 `own-wood-fracture-clip` is the acceptance take of the same pair for the
@@ -778,8 +778,8 @@ A bond group retires whole, one event per piece. `destruction_compare.py` does n
 lost; a piece missing without one fails, and so does a bond group that is only partly present. Its
 15 s sleep gate counts bodies (`bond_group`; without it, pieces) and requires every body on land asleep; a piece in water passes when it is not under
 the ground, and the result line reports whether it sleeps at the final checkpoint. Run with the
-`own-content-fracture` settings plus `TEMPEST_WINDOW_SIZE=1280x720`; `OPENGOTHIC_FRACTURE_MOTION`
-varies the version 3 piece motion, `OPENGOTHIC_FRACTURE_BONDS` the bond rule. Inside a `movable measure` window the pieces are not sampled: the
+`own-content-fracture` settings plus `TEMPEST_WINDOW_SIZE=1280x720`; `JIVAT_FRACTURE_MOTION`
+varies the version 3 piece motion, `JIVAT_FRACTURE_BONDS` the bond rule. Inside a `movable measure` window the pieces are not sampled: the
 timed frames stay free of bench work.
 
 `own-wood-remnant-clip` takes the [repeat blows on remnants](../../reports/physics/2026-11-destruction-bonds/README.md#clip-of-re-blows)
@@ -914,14 +914,22 @@ Recast internals are metres):
 
 Use `reports/navigation/2026-10-16-navmesh/run.sh` on Ryzen under the shared simulation
 lock. It runs `scripts/navmesh_measure.py`, which resets the saved world for every take,
-uses `OPENGOTHIC_STUCK_LOG`, and can resume a measured series. `summarize` writes the
+uses `JIVAT_STUCK_LOG`, and can resume a measured series. `summarize` writes the
 coverage/walk tables and two top-down PNGs using only the Python standard library.
 
-A line `off: <command>` or `on: <command>` runs in that take only: `OPENGOTHIC_BENCH_TAKE=off|on`, set by
-`compare/film.sh` in gothic-shorts (without it the take is `on`). `OPENGOTHIC_NPCAIM=0|1`
+A line `off: <command>` or `on: <command>` runs in that take only: `JIVAT_BENCH_TAKE=off|on`, set by
+`compare/film.sh` in gothic-shorts (without it the take is `on`). `JIVAT_NPCAIM=0|1`
 sets the NPC archers' manual aim over Gothic.ini.
 
-Scenarios for foot IK: `ik-sweep` (12 slopes all over the world: run up, run down, walk across; ~2 min),
+Run `ik-sweep` for foot placement and `ik-sweep-combat` for movement around hostile NPCs.
+Both visit 12 slopes and record a run uphill, a run downhill and a walk across each slope.
+The first clears NPCs within 45 m at each stop before recording. The physics suite rejects
+hero damage in that run. The second keeps the population active. God mode still allows
+hit reactions. Check `damage PC_HERO:` in `bench.log` and compare trajectories in `metrics.csv`
+before attributing changes in foot contact counts to IK. Each turn starts where the previous
+pass ended. Encounter timing and the number of hits depend on the world state.
+
+Other foot IK scenarios include
 `ik-stairs` (8 stairs: walk up and down, run up), `ik-moves` (stand, turn on the spot, strafe, walk
 backwards, sneak), `ik-ab` (IK off and on on the same run), `smoke` (the bench itself).
 Four legs: `quad-wolf` (the player as a wolf on 6 slopes), `quad-zoo` (molerat, shadowbeast, waran,
@@ -961,7 +969,7 @@ and the side and close on the eyes, in the torch light of Xardas' tower and in t
 with the sun above and behind, then at an open spot with the sun in the face, where the head's skin and the body's
 neck are under one light: [skin-sun.md](../../reports/content/2026-11-npc-hair/skin-sun.md)); nobody blinks, and the overlay is off: a shot is the
 game's frame (until 2026-11-13 the scenario left the overlay on, and its `bright` stretched every still). Run it with the content root of a head built by `scripts/content/npc/build_head.py`
-(`OPENGOTHIC_CONTENT=<work>/content`, `TEMPEST_WINDOW_SIZE=1920x1080`, `BENCH_HOST=ryzen`); to see what a map adds,
+(`JIVAT_CONTENT=<work>/content`, `TEMPEST_WINDOW_SIZE=1920x1080`, `BENCH_HOST=ryzen`); to see what a map adds,
 run it again with a copy of the root in which that map is replaced
 ([likeness.md](../../reports/content/2026-11-npc-pipeline/likeness.md), "In game").
 Its stills are taken from 38 cm, where the game's lens narrows a face by 15 %: they show the skin, not the likeness.
@@ -985,7 +993,7 @@ The necromancer's answer: `necro` (docs/xardas-wrath.md: Xardas kills the hero w
 a skeleton, the screen goes black and the end card comes up; `ai necro`, no server needed).
 Blinks: `blink` (Xardas' face close up: quiet, saying a line, his eyes jumping after the hero put here
 and there, a frightened face, the eyes closed; with `blink off` on top of a copy nobody blinks, as
-OpenGothic was). Columns `bk_on`, `bk_w` (how shut a blink keeps the eyes, 0..1), `bk_n`, `bk_pause`,
+Jivat was). Columns `bk_on`, `bk_w` (how shut a blink keeps the eyes, 0..1), `bk_n`, `bk_pause`,
 `bk_shift`, `bk_double` (counters: blinks, of them in a pause of the voice, at a shift of the eyes, the
 second of a double one).
 Gestures: `gestures` (the hero picks the first dialog choice of Xardas three times, the camera at his
@@ -1040,7 +1048,7 @@ runs: no rates then). A table is there only when its lines are:
 |---|---|
 | Archery accuracy | per segment and shooter: shots, shots a minute; each hand's arrow flown from `arrow shot` (`p = from + v·t - ½·g·t²`) to where it passes closest to the point meant (the hero: the last `aim zone` before it; an npc: `true` of its `arrow aim`), the miss as the shooter sees it in degrees, + right / + up: bias, σ (RMS about the bias, 95% CI by chi-square; MAD / 0.6745); an npc's row `- err` with its own `err` taken off (the body and the bow alone); hits by zone with Wilson 95% intervals; the hero's `stats` (skill, sway, cone) or the npc's aim (`sigma`, settled / waited / flinch) |
 | Predicted hits from σ | when `zones` dumped the target in the same log: its capsules seen from the shooter in 1 cm cells (the first capsule a ray enters takes the cell, as `HitZones::rayTest`) under a Gaussian of the bias and σ above: P(head), P(body), P(limb), P(any) against the counted. The dump is moved to where the shots aimed when the target stood elsewhere (`dump moved cm`; the hero aims at the middle of its `aimat` zone, an npc's point meant counts for the trunk's); its turn is not |
-| Dice | per segment and shooter: `dice shot`s, rolls (`arrow dice`: arrows that reached someone), the mean logged chance, expected hits Σp ± sqrt(Σp(1-p)), hits, z; each roll again under OpenGothic's chance (by the path) and vanilla G2's (by the straight distance, truncated; hit iff roll < chance): mean chance, hits, outcomes that flip against the log; how much longer the path is than the distance |
+| Dice | per segment and shooter: `dice shot`s, rolls (`arrow dice`: arrows that reached someone), the mean logged chance, expected hits Σp ± sqrt(Σp(1-p)), hits, z; each roll again under Jivat's chance (by the path) and vanilla G2's (by the straight distance, truncated; hit iff roll < chance): mean chance, hits, outcomes that flip against the log; how much longer the path is than the distance |
 | Damage and fights | per segment, shooter and victim: shots (melee and spells: the blows that landed), hits by zone, net damage per hit, damage a minute (per shot times the cadence), the cadence (gaps between the shooter's shots), `fight over` of the victim |
 | Time to kill | each sequence of shots (time, raw, k, hit) replayed on hero ch1 160 HP / 20 protection, ch3 400/50, ch4 520/100, Bandit_M 160/35, a paladin 520/100: from every shot as the first one, round the sequence (after its last shot the mean gap), the time and the shots until the HP is gone: mean and 5-95%. Per hit `max(round(raw·draw) - prot, 0)·zone` (head 2, body 1, limb 0.6) as the game does since 2026-10-13, or as it did before, the zone before the armour `max(round(raw·k) - prot, 0)`; at least 5 a hit (G2) |
 
@@ -1177,9 +1185,9 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `bodylive wait /absolute/file [timeout ms]` | pause scenario commands until the file exists while the normal bridge keeps running; default timeout 120000 ms. Used to finish NPC preparation before recording |
 | `view clean [margin]\|nopfx\|full` | `clean` clips away everything closer to the camera than the subject minus `margin` (default 100 cm): trees and bushes in between; particles are hidden. The ground right in front of the camera is clipped too (white) |
 | `view hide static movable morph pfx animated` | hide draw types (debugging only: static and movable objects share draw commands, hiding them hides parts of creatures too); `pfx` here hides the particles and sprites of `PfxObjects` too (fires, lamp flames; `view clean` and `nopfx` keep them). A `shot` is written with the next frame drawn: change the view a frame after it (`wait 200`), or the shot shows the change |
-| `vsm sides 1\|2\|3\|0` | the sides a lamp's cube face keeps from the next frame: `1` the side away from the light alone (before 2026-11-10), `2` both sides of the world mesh alone (2026-11-10), `3` both sides of objects too (the default since 2026-11-11, [report](../../reports/render-features/2026-11-11-lamp-objects-two-sided/README.md)), `0` as `[INTERNAL] vsmLampSides` says; A/B shots of one frame. Without mesh shaders (`-ms 0`, `OPENGOTHIC_MS=0`, Metal) always `1` ([report](../../reports/render-features/2026-11-10-lamp-one-sided/README.md)) |
-| `vsm study <bits>` | the shadow test on a mesh's facets from the next frame, for shots of one view ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)); bits add up: `1` the sun reads the facet's plane over one pixel and `2` the lamps keep the facet's plane on facets edge-on to them — both as before 2026-11-11; `4` instead of the light, the facets by the cosine of their plane to the light (red turned away, yellow steeper than 84°, blue-grey the rest; dark where the shadow test answers shadowed); `8` instead of the sun's light, where the plane over a shadow texel's footprint changes the sun's shadow against the plane over a pixel (magenta darker, green lighter; bright by more than a tenth of the sun, dim by more than a fiftieth); `0` the game's. The same bits from the environment — `OPENGOTHIC_VSM_STUDY=<bits>`, read once at startup — hold for a whole run, so `scripts/perf.sh` measures the cost of the test with one binary ([numbers](../../reports/render-features/2026-11-11-facet-shards/README.md#price-in-the-frame)) |
-| `ssao study <bits>` | the screen-space occlusion from the next frame, for shots of one view ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)); bits add up: `1` a sample behind the camera is read off the screen as before 2026-11-13 (at the pixel mirrored through the frame's centre, as an occluder), `2` the frame is the blurred occlusion alone, in the red channel (255 open, the sky 0); `0` the game's. The same bits from the environment — `OPENGOTHIC_SSAO_STUDY=<bits>`, read once at startup — hold for a whole run |
+| `vsm sides 1\|2\|3\|0` | the sides a lamp's cube face keeps from the next frame: `1` the side away from the light alone (before 2026-11-10), `2` both sides of the world mesh alone (2026-11-10), `3` both sides of objects too (the default since 2026-11-11, [report](../../reports/render-features/2026-11-11-lamp-objects-two-sided/README.md)), `0` as `[INTERNAL] vsmLampSides` says; A/B shots of one frame. Without mesh shaders (`-ms 0`, `JIVAT_MS=0`, Metal) always `1` ([report](../../reports/render-features/2026-11-10-lamp-one-sided/README.md)) |
+| `vsm study <bits>` | the shadow test on a mesh's facets from the next frame, for shots of one view ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)); bits add up: `1` the sun reads the facet's plane over one pixel and `2` the lamps keep the facet's plane on facets edge-on to them — both as before 2026-11-11; `4` instead of the light, the facets by the cosine of their plane to the light (red turned away, yellow steeper than 84°, blue-grey the rest; dark where the shadow test answers shadowed); `8` instead of the sun's light, where the plane over a shadow texel's footprint changes the sun's shadow against the plane over a pixel (magenta darker, green lighter; bright by more than a tenth of the sun, dim by more than a fiftieth); `0` the game's. The same bits from the environment — `JIVAT_VSM_STUDY=<bits>`, read once at startup — hold for a whole run, so `scripts/perf.sh` measures the cost of the test with one binary ([numbers](../../reports/render-features/2026-11-11-facet-shards/README.md#price-in-the-frame)) |
+| `ssao study <bits>` | the screen-space occlusion from the next frame, for shots of one view ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)); bits add up: `1` a sample behind the camera is read off the screen as before 2026-11-13 (at the pixel mirrored through the frame's centre, as an occluder), `2` the frame is the blurred occlusion alone, in the red channel (255 open, the sky 0); `0` the game's. The same bits from the environment — `JIVAT_SSAO_STUDY=<bits>`, read once at startup — hold for a whole run |
 | `overlay on\|off`, `overlay zoom on\|off`, `overlay bright on\|off` | `bright` stretches dark images (forests, interiors) |
 | `overlay trail [off] [keep ms] [line]` | the arrows' ways in gold (with the zones of `showzones`), no legs, no text; turns the overlay on. A way stays `keep` ms (1500) after its arrow stops; `line`: also the straight line the arrow left along (where the bow pointed), dashed white, as far as the arrow has flown: the drop is the gap between them |
 | `rec <name> [novideo]`, `stop [shadow]` | record a segment (video and metrics, or metrics only); `stop shadow` also copies both rolling melee shadow journals into segment files (filter cumulative rows by fight game-time interval) |
@@ -1205,7 +1213,7 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `gazeinfo` | gaze state of the watched npc to `bench.log`: why it looks, at whom |
 | `lean on\|off` | the lean into turns and on slopes |
 | `blend on\|off`, `blend param <name> <value>` | transitions between animations (`AnimBlend`; off: the old cross-fade); params `min`, `max`, `scale` (blend time, s), `turn` (rad/s), `move` (cm/s), `out`, `side`, `blow` (the longest switch into a blow of a weapon body, s) |
-| `sample on\|off` | clips with few keys (under 16 a second: the dialog gestures, the stances with a weapon, sitting, dances) on a cubic curve through the keys (`AnimSample`, on by default) or on straight lines between them as before (`OPENGOTHIC_ANIM_SMOOTH=0`) |
+| `sample on\|off` | clips with few keys (under 16 a second: the dialog gestures, the stances with a weapon, sitting, dances) on a cubic curve through the keys (`AnimSample`, on by default) or on straight lines between them as before (`JIVAT_ANIM_SMOOTH=0`) |
 | `flinch on\|off` | the upper body giving way to blows |
 | `hit <npc\|player> <angle> [strength] [height] [twist]` | a blow from that side of it (angle from its facing, 0 in front, as `place`) to the flinch only: no damage, no stumble; strength 0..1 (1), height 0 the hips .. 1 the head (0.6), twist -1..1 about up (0) |
 | `strike <victim\|player> [attacker\|player]` | the attacker's blow lands as the game deals it (the stumble, the damage, the flinch); the victim gets its hit points back below a third |
@@ -1222,7 +1230,7 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `npcscale <count> [spread cm 2000] [symbols=CSV]`, `npcscale stats <label>` | the population scale probe: that many peaceful civilians (default `BAU_904_BAUER,BAU_951_HILDA,BAU_950_LOBART,VLK_451_BUERGER,VLK_452_BUERGER`) with their native routines, spread over the map waypoints with a jitter of `spread`, none within 150 m of the hero; prints the spawn wall ms. `stats`: a one-pass life histogram (ZS states, routine indexes, dead/down) and the tier tick counters into `npc-scale-<label>.json`. The day journal is not used: its per-tick poll of every NPC would dominate the frame at this scale ([note](../../reports/engine/2026-11-26-npc-scale/README.md)) |
 | `society export <name>`, `society start <name>` | writes the society stand's world (format v3, `SocietyExport::build`) of the LIVE world into `<out>/<name>` — the same export as the runner's `--society-export`, but after bench commands such as `npcscale` have changed the world; a Society ownership A/B at scale needs the export of the spawned world (the pilot matches the NPC list). `start` writes that export and engages the permanent Society pilot (`GROUP=32 WIDE=1 EARLY=1`) on it at the current game time, atomically (no world step between export and start, so the fresh-world `startTime == now` check passes); reports active/inactive. Reads the world for the export; the pilot is the existing flag-gated engine path, off by default |
 | `wander [radius cm 3000] [walk\|run]`, `wander stats` | the npcs of `arc` are held (as the AI server holds a body) and walk by the waynet to a random waypoint within the radius of the hero, then to another: a crowd for the speed probe of docs/navigation.md; `stats`: how many walk, how many ways they went |
-| `stuck begin <label> [radius cm 3000]`, `stuck end` | measure native routine walks around the hero's position at `begin`, without controlling NPCs; requires `OPENGOTHIC_STUCK_LOG=<absolute JSONL path>`. Default observation radius is 30 m. `end` writes the observation summary to `<path>.summary.json` and closes ongoing episodes as censored (`observation_end`). |
+| `stuck begin <label> [radius cm 3000]`, `stuck end` | measure native routine walks around the hero's position at `begin`, without controlling NPCs; requires `JIVAT_STUCK_LOG=<absolute JSONL path>`. Default observation radius is 30 m. `end` writes the observation summary to `<path>.summary.json` and closes ongoing episodes as censored (`observation_end`). |
 | `fight <npc\|all> <target\|player> [deed]` | it attacks as the game starts a fight (`ZS_ATTACK`, attack reason to kill: archers keep the bow beyond 9 m); `deed` uses the nonlethal native `npc_act fight{deed:true}` start for a standing human NPC target |
 | `waitdown <npc\|player> [ms] [other npc]` | waits till either participant is down, or times out; writes `waitdown_end` with outcome, elapsed time and HP |
 | `npcaim on [second\|arrow] \| off \| sigma <deg\|off> \| lead on\|off` | npc archers aim by hand (game/archerai, `[GAME] npcManualAim`, on by default: `npcaim off` for the dice): as many hits a second as G2's dice (`second`) or as sure an arrow (`arrow`); an error forced, degrees per axis (0: the bow's own spread only); the lead on a runner. Each release logs `arrow aim: at, true <the point meant>, err <right up> deg, sigma, pv <dice %> p <target %> rho, lead, hold, disturb, settled\|waited, by <npc>` |
@@ -1251,32 +1259,32 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `crossbow.bench` | the crossbow by hand: a weak and a strong shooter (`stats ... reload x`: the reload by strength), lowered loaded and raised, lowered right after a shot; the bolt lies in the left hand, the aim lines it up (`bowgeom` prints where it lies) |
 | `humiliate-look.bench` | the humiliation after a surrender staged without the AI server: the hero kneels, Lobart 100 cm in front plays `T_STAND_2_PEE` and the aimed stream `PFX_GAI_PEE` arcs to the hero's chest; stills round them and a 2 s video from the side. Judge it at `TEMPEST_WINDOW_SIZE=1600x1000`: at 800x600 the stream is a few pixels |
 | `gi-clips.bench` | reflected light (`-gi 0/1/2`): shots and clips of the places where it shows, for step 2 of the ray-tracing revisit — the harbour house by candle and torch at night, the plank hut of the poor quarter at noon and at night (and the clip `hut-response`, 22:00 → 12:00), Onar's stable and Lobart's house at noon, a harbour street at midnight, the forest at noon, the bandit cave at noon and at night, the market at noon. Every shot `X` is taken twice: as the player sees it and `X-bare` without the hero, the npc and the particles (`view hide animated morph pfx`; the ray scene and so the reference lack them). The views `leak-*` test light through thin plank walls (thinner than a probe cell of lod 0): `leak-lamp-night` (a lamp inside hut 1 behind its north wall, the camera outside), `leak-fire-night` (the fireplace of hut 3 behind its north wall, the camera in the alley), `leak-sun-day` (the west wall of hut 6 in the noon sun, the camera inside). `uv run scripts/gi_compare.py <root> --variants gi,bare <shots>` compares them with `gi-reference.bench` cell by cell ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md#2b-2-done)) |
-| `gi-reference.bench` | the path-traced reference of the shots of `gi-clips.bench` (the same views, leaks included; 12 s to accumulate each; `OPENGOTHIC_RT=1 OPENGOTHIC_GI=0`): change both together. Its shadow rays skip the back faces of triangles (`rayQueryProceedShadow`): a one-sided surface that faces a lamp lets the lamp's light through in the reference too ([report](../../reports/render-features/2026-11-10-lamp-one-sided/README.md)); alpha-tested triangles skip their back faces in `rayQueryProceedAlphaTest` besides, and the reflected light lights places a lamp does not reach: judge lamp shadows against direct light alone ([report](../../reports/render-features/2026-11-11-lamp-objects-two-sided/README.md)) |
-| `gi-turn.bench` | reflected light (`-gi 1`) through a turn of the camera: the plank hut of `gi-clips` at noon (view `hut-day-2`), clip `hut-turn` — the camera stands 1 s, turns 180° round the hero at once (`cam cut`, `cam world` at +180°), stands 3 s, turns back, stands 2 s. `uv run scripts/gi_compare.py --turn <out>/hut-turn.mp4` prints the largest and the median cell change between the frame before the turn and the first frame after the return (8×4 cells without the two middle columns). Run it with `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md)) |
-| `landscape-rock-material.bench` | the rock material of the landscape pilot (step V3): the views of the layers probe — the wall and the boulder by the road south of Akil's farm (`road-1`…`road-4` at noon, `eve-1`, `eve-3` at 17:30), a ledge from afar (`ledge`, a held camera) and the grass band at the top of its lower wall from 5 m (`ledge-near`), the rock arch at the bandit camp (`arch`), the clip `walk-rock` along the wall; the clips of living foliage: `ledge-wind` (5 m, timed to the world's own gust), `ledge-steady` (14 m, between gusts), `walk-ledge` (a walk west under the band, not timed), `eve-backlit` at 20:15 with a still, timed to a gust — pair a run with `OPENGOTHIC_FOLIAGE=0` and one without ([note](../../reports/engine/2026-11-14-living-foliage/README.md#clips)). Run it with `OPENGOTHIC_CONTENT=<set>` and with `OPENGOTHIC_CONTENT=` for the original, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; 10 s before the stills lets reflected light settle when it is on ([note](../../reports/content/2026-11-landscape-pilot/b3-rock-material.md)) |
-| `landscape-meadow.bench` | the meadow east of the tavern under the grass system (step V5): the four `meadow-1`…`meadow-4` views of `landscape-pilot.bench`, the meadow from 12 m above and 40 m away where the ring's end could show (`far`), the ground at the hero's feet (`feet`), a stone in the grass from 70 cm (`stone`), the game's camera behind the hero standing still in three places of the meadow (`game-turn`, `game-bare`, `game-short`), the border with the road across the track and along it (`game-verge-across`, `game-verge-along`), a spot of bare earth from 80 cm (`bare-low`), the low sun behind the grass (`eve`, 19:30) and the night (`night-2`); the clips `meadow-walk` (the cart track, the game's camera), `meadow-verge` (back along the track's edge, a low camera; each walk ends with `waitarrive`), `meadow-turn` (a full circle from behind the hero), `meadow-gust` (22 s, timed to the world's own gust at the camera's place; the front crosses the frame from right to left) and `meadow-eve`. Run it twice in the same window, with `OPENGOTHIC_GRASS=0` and without, and put the halves side by side; `OPENGOTHIC_GRASS=ground` leaves the ground's look without the blades. Needs `OPENGOTHIC_CONTENT=<a set whose ground record has "grass">`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`. Every view waits for the ring with `grass wait`, so the shots of two runs are not at the same game time: compare frames bit by bit only with a scenario without it. `perf-meadow.bench` is its place `meadow` of `scripts/perf.sh` ([note](../../reports/engine/2026-11-14-grass-system/README.md#outcome)); its `view-5` stands on the cart track, and the samples `view-1-noroad`, `view-3-noroad`, `view-5-noroad` repeat those views with the road as its `verge` alone (`grass parts 16384`), so the track's own material is read by difference within one run. |
-| `tree-wind-probe.bench` | the tree's wind on a probe: six rough spruces of 12 m on the meadow east of the tavern, built by `scripts/content/tree_wind_probe.py` (`OPENGOTHIC_CONTENT=<that set>`). Stills only, each timed with `foliage wait-gust`: `far` from 26 m at the peak of a gust and `far-lull` in the calm after it, `shade` from the east back at the spruces for their shadows on the slope, `near` from 5 m up into the lower tiers. Run it twice, with `OPENGOTHIC_FOLIAGE=0` and without, and put the halves side by side: the tops lean down the wind (+Z) and the shadows with them. `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; the cameras stand by `SPOTS` of the script ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#sample-frames)) |
-| `fir-probe.bench` | the modern spruce A on a probe: five spruces of 14 to 22 m along the north edge of the meadow east of the tavern, beside the original's firs, built by `scripts/content/fir_set.py probe` (`OPENGOTHIC_CONTENT=<that set>`). Stills only, at noon, each in the calm after a gust (`foliage wait-lull`): `row` and `far` from the meadow's south-west corner (`far` is 30 m from the 18 m spruce), `near` 5 m from its lower boughs, `close` 2 m from the skirt up into the lower tiers. The noon sun stands in the west, so the cameras look north-east; they stand by `PROBE` of the script. `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/content/2026-11-trees/fir/README.md#model)) |
-| `fir-wind.bench` | the wind on the modern spruce A, on the probe of `fir-probe.bench` (`OPENGOTHIC_CONTENT=<that set>`), at noon. Clips, not stills: three of 20 s, each from 3 s before the peak of a gust (`foliage wait-gust 3000 0`) through the gust and the calm after it: `wind-far` 30 m from the 18 m spruce, `wind-near` 5 m from its lower boughs, `wind-bough` 3 m from a bough in the sun. The world's wind blows along +Z, away from the cameras and to their left, so the windward side of the spruce is on the right. A motion is judged on the clip, two runs side by side. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#clips-was-and-became)) |
-| `fir-wind-fade.bench` | the fade of a tree's wind with the distance, on the modern spruce A of the probe of `fir-probe.bench` (`OPENGOTHIC_CONTENT=<that set>`), at noon. Six standing clips of 20 s on one line of sight, each from 3 s before the peak of a gust: `fade-15`, `fade-26`, `fade-45`, `fade-100`, `fade-140`, `fade-190` — the name is the camera's distance to the spruce's root in metres. At 1920x1080 the needles of this spruce fade from 20 to 32 m, its boughs from 76 to 127 m, its trunk from 110 to 175 m. Run it twice, with `OPENGOTHIC_TREE_WIND_FADE=0` and without: the gusts are the same tick for tick, so the clips go side by side. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#clips-off-and-on)) |
-| `fir-lod.bench` | the levels of detail of the modern spruce A (`fir_set.py probe <set> --levels`, `OPENGOTHIC_CONTENT=<that set>`), at noon: one 48 s clip `lod-fly`. The camera flies from 25 to about 400 m from the centre of spruce A. At 1920x1080 the spruce crosses the 400, 200, 100 and 50 px thresholds and ends below 40 px. Run once with `OPENGOTHIC_MESH_LEVELS=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen`. [Clip and calculated transition frames](../../reports/engine/2026-11-16-modern-trees/tree-lod.md#clip-of-the-2-step) |
-| `fir-eye-threshold.bench` | one 1920×1080 noon recording on `fir_set.py eye-threshold <set>` (`OPENGOTHIC_CONTENT=<that set>`). The camera backs away from the four spruces (control, k=4, k=8, k=16 from left to right) to their impostors and returns along the same line. Use `WORLD=NEWWORLD.ZEN BENCH_HOST=ryzen RYZEN_BENCH_WINDOW=1 TEMPEST_WINDOW_SIZE=1920x1080 OPENGOTHIC_MESH_LEVELS=1 OPENGOTHIC_IMPOSTORS=1`. Write the frame CSV with `python3 scripts/content/fir_eye_frames.py <set> <bench output> <csv>`. [Setup and measurements](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#eye-threshold-test) |
+| `gi-reference.bench` | the path-traced reference of the shots of `gi-clips.bench` (the same views, leaks included; 12 s to accumulate each; `JIVAT_RT=1 JIVAT_GI=0`): change both together. Its shadow rays skip the back faces of triangles (`rayQueryProceedShadow`): a one-sided surface that faces a lamp lets the lamp's light through in the reference too ([report](../../reports/render-features/2026-11-10-lamp-one-sided/README.md)); alpha-tested triangles skip their back faces in `rayQueryProceedAlphaTest` besides, and the reflected light lights places a lamp does not reach: judge lamp shadows against direct light alone ([report](../../reports/render-features/2026-11-11-lamp-objects-two-sided/README.md)) |
+| `gi-turn.bench` | reflected light (`-gi 1`) through a turn of the camera: the plank hut of `gi-clips` at noon (view `hut-day-2`), clip `hut-turn` — the camera stands 1 s, turns 180° round the hero at once (`cam cut`, `cam world` at +180°), stands 3 s, turns back, stands 2 s. `uv run scripts/gi_compare.py --turn <out>/hut-turn.mp4` prints the largest and the median cell change between the frame before the turn and the first frame after the return (8×4 cells without the two middle columns). Run it with `JIVAT_RT=1 JIVAT_GI=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md)) |
+| `landscape-rock-material.bench` | the rock material of the landscape pilot (step V3): the views of the layers probe — the wall and the boulder by the road south of Akil's farm (`road-1`…`road-4` at noon, `eve-1`, `eve-3` at 17:30), a ledge from afar (`ledge`, a held camera) and the grass band at the top of its lower wall from 5 m (`ledge-near`), the rock arch at the bandit camp (`arch`), the clip `walk-rock` along the wall; the clips of living foliage: `ledge-wind` (5 m, timed to the world's own gust), `ledge-steady` (14 m, between gusts), `walk-ledge` (a walk west under the band, not timed), `eve-backlit` at 20:15 with a still, timed to a gust — pair a run with `JIVAT_FOLIAGE=0` and one without ([note](../../reports/engine/2026-11-14-living-foliage/README.md#clips)). Run it with `JIVAT_CONTENT=<set>` and with `JIVAT_CONTENT=` for the original, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; 10 s before the stills lets reflected light settle when it is on ([note](../../reports/content/2026-11-landscape-pilot/b3-rock-material.md)) |
+| `landscape-meadow.bench` | the meadow east of the tavern under the grass system (step V5): the four `meadow-1`…`meadow-4` views of `landscape-pilot.bench`, the meadow from 12 m above and 40 m away where the ring's end could show (`far`), the ground at the hero's feet (`feet`), a stone in the grass from 70 cm (`stone`), the game's camera behind the hero standing still in three places of the meadow (`game-turn`, `game-bare`, `game-short`), the border with the road across the track and along it (`game-verge-across`, `game-verge-along`), a spot of bare earth from 80 cm (`bare-low`), the low sun behind the grass (`eve`, 19:30) and the night (`night-2`); the clips `meadow-walk` (the cart track, the game's camera), `meadow-verge` (back along the track's edge, a low camera; each walk ends with `waitarrive`), `meadow-turn` (a full circle from behind the hero), `meadow-gust` (22 s, timed to the world's own gust at the camera's place; the front crosses the frame from right to left) and `meadow-eve`. Run it twice in the same window, with `JIVAT_GRASS=0` and without, and put the halves side by side; `JIVAT_GRASS=ground` leaves the ground's look without the blades. Needs `JIVAT_CONTENT=<a set whose ground record has "grass">`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`. Every view waits for the ring with `grass wait`, so the shots of two runs are not at the same game time: compare frames bit by bit only with a scenario without it. `perf-meadow.bench` is its place `meadow` of `scripts/perf.sh` ([note](../../reports/engine/2026-11-14-grass-system/README.md#outcome)); its `view-5` stands on the cart track, and the samples `view-1-noroad`, `view-3-noroad`, `view-5-noroad` repeat those views with the road as its `verge` alone (`grass parts 16384`), so the track's own material is read by difference within one run. |
+| `tree-wind-probe.bench` | the tree's wind on a probe: six rough spruces of 12 m on the meadow east of the tavern, built by `scripts/content/tree_wind_probe.py` (`JIVAT_CONTENT=<that set>`). Stills only, each timed with `foliage wait-gust`: `far` from 26 m at the peak of a gust and `far-lull` in the calm after it, `shade` from the east back at the spruces for their shadows on the slope, `near` from 5 m up into the lower tiers. Run it twice, with `JIVAT_FOLIAGE=0` and without, and put the halves side by side: the tops lean down the wind (+Z) and the shadows with them. `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; the cameras stand by `SPOTS` of the script ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#sample-frames)) |
+| `fir-probe.bench` | the modern spruce A on a probe: five spruces of 14 to 22 m along the north edge of the meadow east of the tavern, beside the original's firs, built by `scripts/content/fir_set.py probe` (`JIVAT_CONTENT=<that set>`). Stills only, at noon, each in the calm after a gust (`foliage wait-lull`): `row` and `far` from the meadow's south-west corner (`far` is 30 m from the 18 m spruce), `near` 5 m from its lower boughs, `close` 2 m from the skirt up into the lower tiers. The noon sun stands in the west, so the cameras look north-east; they stand by `PROBE` of the script. `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/content/2026-11-trees/fir/README.md#model)) |
+| `fir-wind.bench` | the wind on the modern spruce A, on the probe of `fir-probe.bench` (`JIVAT_CONTENT=<that set>`), at noon. Clips, not stills: three of 20 s, each from 3 s before the peak of a gust (`foliage wait-gust 3000 0`) through the gust and the calm after it: `wind-far` 30 m from the 18 m spruce, `wind-near` 5 m from its lower boughs, `wind-bough` 3 m from a bough in the sun. The world's wind blows along +Z, away from the cameras and to their left, so the windward side of the spruce is on the right. A motion is judged on the clip, two runs side by side. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#clips-was-and-became)) |
+| `fir-wind-fade.bench` | the fade of a tree's wind with the distance, on the modern spruce A of the probe of `fir-probe.bench` (`JIVAT_CONTENT=<that set>`), at noon. Six standing clips of 20 s on one line of sight, each from 3 s before the peak of a gust: `fade-15`, `fade-26`, `fade-45`, `fade-100`, `fade-140`, `fade-190` — the name is the camera's distance to the spruce's root in metres. At 1920x1080 the needles of this spruce fade from 20 to 32 m, its boughs from 76 to 127 m, its trunk from 110 to 175 m. Run it twice, with `JIVAT_TREE_WIND_FADE=0` and without: the gusts are the same tick for tick, so the clips go side by side. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/tree-wind.md#clips-off-and-on)) |
+| `fir-lod.bench` | the levels of detail of the modern spruce A (`fir_set.py probe <set> --levels`, `JIVAT_CONTENT=<that set>`), at noon: one 48 s clip `lod-fly`. The camera flies from 25 to about 400 m from the centre of spruce A. At 1920x1080 the spruce crosses the 400, 200, 100 and 50 px thresholds and ends below 40 px. Run once with `JIVAT_MESH_LEVELS=1 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen`. [Clip and calculated transition frames](../../reports/engine/2026-11-16-modern-trees/tree-lod.md#clip-of-the-2-step) |
+| `fir-eye-threshold.bench` | one 1920×1080 noon recording on `fir_set.py eye-threshold <set>` (`JIVAT_CONTENT=<that set>`). The camera backs away from the four spruces (control, k=4, k=8, k=16 from left to right) to their impostors and returns along the same line. Use `WORLD=NEWWORLD.ZEN BENCH_HOST=ryzen RYZEN_BENCH_WINDOW=1 TEMPEST_WINDOW_SIZE=1920x1080 JIVAT_MESH_LEVELS=1 JIVAT_IMPOSTORS=1`. Write the frame CSV with `python3 scripts/content/fir_eye_frames.py <set> <bench output> <csv>`. [Setup and measurements](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#eye-threshold-test) |
 | `fir-bough-lod.bench` | one 1920×1080 noon recording on `trees-fir/bough-x4/content`, with a hierarchy spruce on the left and the current levels on the right. The camera repeats the `fir-eye-threshold` round trip to their impostors. Run the [command in the scenario](fir-bough-lod.bench) once on Ryzen. The output includes `fir-bough-lod.mp4` and `frameprofile.csv` with the hierarchy spruce's screen height and foliage submission counts. A row of hierarchies from `fir_set.py bough --labels` (or `--k 4 8 16`) takes the same places; write its per-frame heights, impostor joint stages and counters with `python3 scripts/content/fir_bough_frames.py <set> <bench output> <csv> --visuals <names left to right>` ([staggered merges](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#spread-mergers)). `scripts/content/fir_bough_pops.py` with the same arguments finds the one-frame jumps of each spruce ([smooth wood and shadow](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#smooth-change-of-wood-and-shade)). |
 | `fir-bough-near.bench` | one 1920×1080 noon recording of the first two spruces of a `fir_set.py bough --labels` row (`trees-fir/bough-early/content`: the S122 control and variant B). The camera backs away and returns on the view line of `fir-bough-lod.bench`: 905 → 540 → 905 px of height for the second spruce, 3.7 to 3.9 % of height a second. Above 810 px the frame cuts the tips of the crowns; the third spruce is cut by the right edge. Run the [command in the scenario](fir-bough-near.bench) once on Ryzen; `fir_bough_frames.py` and `fir_bough_pops.py` take `--name fir-bough-near` ([near approach of B](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#acceptance-b-near-range-and-price-in-the-woods)). |
 | `fir-bough-shadow.bench` | Offscreen round trip past the 800, 400 and 240 px shadow thresholds of all three spruces. Use the [command in the scenario](fir-bough-shadow.bench) on Ryzen. `fir_bough_frames.py` and `fir_bough_pops.py` take `--name fir-bough-shadow`. |
 | `fir-level-pop.bench` | the 400 px level switch of the `bough-stagger` row, out and back twice in one game: with the usual shadow scale, then with `shadow levels full`. Two 1920×1080 segments, `level-pop-normal` and `level-pop-full`; run the [command in the scenario](fir-level-pop.bench) once on Ryzen ([cause of the jump](../../reports/engine/2026-11-16-modern-trees/tree-bough-lod.md#reason)). |
-| `fir-impostor.bench` | spruce A with a baked impostor, at noon. `lone-100px` and `lone-50px` capture the mesh. `lone-100px-on` and `lone-50px-on` force the impostor from the same cameras. Those four stills include object ID masks. `forest-fly` retreats from the edge of the forest to about 400 m with normal level selection. `forest-300-off` and `forest-300-on` capture stills and count frame triangles at the same 300 m view. Run at 1920×1080 with `OPENGOTHIC_CONTENT` pointing to the baked set and `OPENGOTHIC_FRAME_PROFILE` pointing inside the output directory. [Setup and results](../../reports/engine/2026-11-16-modern-trees/tree-impostor.md) |
-| `crown-light.bench` | the light of a tree's crown away from the noon sun, on the probe of `fir-probe.bench` (set `fir-probe-4`): `dusk-far`, `dusk-near`, `dusk-close` at 21:15 with that scenario's cameras (the sun 2 degrees high behind the spruces, the sky lights the side the cameras see), then at night by a fire `lamp-far`, `lamp-near` (the lit boughs and the depth) and `lamp-through` (the boughs between the eye and the flame). The fire is one more file of the item layer: copy the set and put `reports/engine/2026-11-16-modern-trees/crown-light-lamp.json` into its `worlds/NEWWORLD/vobs.d/` (`OPENGOTHIC_CONTENT=<that copy>`). Pair a run with `OPENGOTHIC_CROWN_LIGHT=0`; the noon pair is `fir-probe.bench` run the same way, and `OPENGOTHIC_CROWN_LIGHT=mask` at noon paints the crown by its openness (the mask is wrong at dusk and at night). `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/crown-light.md#how-to-reproduce)) |
-| `perf-trees.bench` | the cost of a forest of the modern spruce A, place `trees` of `scripts/perf.sh`: sets of `scripts/content/fir_set.py forest` (64, 256 or 1 024 spruces 6.6 m apart in the basin of Akil's farm, full or thinned; `--count 0` is the control), `PERF_ENV='OPENGOTHIC_CONTENT=<path on the host> OPENGOTHIC_GPU_PASSES=1'`. Five samples at noon: `view-1` inside the block of 64, `view-2` 30 m from the edge (from the rock hill), `view-3` 100 m, `view-4` 300 m (70 m over the ground), `view-5` the hero runs 9 s through the forest; the views look over the basin's obstacles. All variants in one quiet job: `reports/engine/2026-11-16-modern-trees/tree-cost/run.sh` ([note](../../reports/engine/2026-11-16-modern-trees/tree-cost.md)) |
+| `fir-impostor.bench` | spruce A with a baked impostor, at noon. `lone-100px` and `lone-50px` capture the mesh. `lone-100px-on` and `lone-50px-on` force the impostor from the same cameras. Those four stills include object ID masks. `forest-fly` retreats from the edge of the forest to about 400 m with normal level selection. `forest-300-off` and `forest-300-on` capture stills and count frame triangles at the same 300 m view. Run at 1920×1080 with `JIVAT_CONTENT` pointing to the baked set and `JIVAT_FRAME_PROFILE` pointing inside the output directory. [Setup and results](../../reports/engine/2026-11-16-modern-trees/tree-impostor.md) |
+| `crown-light.bench` | the light of a tree's crown away from the noon sun, on the probe of `fir-probe.bench` (set `fir-probe-4`): `dusk-far`, `dusk-near`, `dusk-close` at 21:15 with that scenario's cameras (the sun 2 degrees high behind the spruces, the sky lights the side the cameras see), then at night by a fire `lamp-far`, `lamp-near` (the lit boughs and the depth) and `lamp-through` (the boughs between the eye and the flame). The fire is one more file of the item layer: copy the set and put `reports/engine/2026-11-16-modern-trees/crown-light-lamp.json` into its `worlds/NEWWORLD/vobs.d/` (`JIVAT_CONTENT=<that copy>`). Pair a run with `JIVAT_CROWN_LIGHT=0`; the noon pair is `fir-probe.bench` run the same way, and `JIVAT_CROWN_LIGHT=mask` at noon paints the crown by its openness (the mask is wrong at dusk and at night). `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/crown-light.md#how-to-reproduce)) |
+| `perf-trees.bench` | the cost of a forest of the modern spruce A, place `trees` of `scripts/perf.sh`: sets of `scripts/content/fir_set.py forest` (64, 256 or 1 024 spruces 6.6 m apart in the basin of Akil's farm, full or thinned; `--count 0` is the control), `PERF_ENV='JIVAT_CONTENT=<path on the host> JIVAT_GPU_PASSES=1'`. Five samples at noon: `view-1` inside the block of 64, `view-2` 30 m from the edge (from the rock hill), `view-3` 100 m, `view-4` 300 m (70 m over the ground), `view-5` the hero runs 9 s through the forest; the views look over the basin's obstacles. All variants in one quiet job: `reports/engine/2026-11-16-modern-trees/tree-cost/run.sh` ([note](../../reports/engine/2026-11-16-modern-trees/tree-cost.md)) |
 | `tree-cost.bench` | spruce A alone on the top of the rock hill west of the forest of `perf-trees.bench` (`LONE` of `fir_set.py`), from the west at the height of the middle of its crown, from 24, 48, 97, 194 and 388 m: 800 to 50 px high at 2560x1440; each still in the calm after a gust. Run once per set of `fir_set.py forest` (the lone spruce is thinned with its set) and put the halves side by side. `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/tree-cost.md#complete-or-simplified-silhouette)) |
-| `tree-shadow-flicker.bench` | the sun's shadow over a forest of the modern spruce: view `near-30` of `perf-trees.bench` at noon, a still and a 25 s clip, then a still of view `inside`. Run with a set of `scripts/content/fir_set.py forest` (`--count 0` is the control) and `OPENGOTHIC_VSM_STATS=1` (the meshlet-page pairs and the `spilled` ones every 5 s); `OPENGOTHIC_VSM_PAIRS=<n>` sets another cap of the pairs (`4194304`: the demand without the cap). `reports/engine/2026-11-16-modern-trees/shadow_flicker.py <out>/near-30.mp4 [--ref <clip>]` counts the frames whose slope under the camera falls more than a third below the reference. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/shadow-flicker.md)) |
-| `landscape-meadow-parts.bench` | the look of the meadow's grass by measure, in still air (`cloth wind calm`), from the camera spots of `landscape-meadow.bench`: the meadow's ground painted (`mask-<view>`, `grass parts 193`) — the area whose tone `scripts/grass_look.py tone` reads; the view `meadow-2` and the meadow from afar with the parts of the look switched off one at a time (`near-<mask>`, `far-<mask>`: 0 is the look, 63 all six off); `calm`, 3 s of the view `meadow-2` in still air, for the frame-to-frame difference (`grass_look.py still`); from the game's camera in two patches, the blades red over the ground in bands of the distance and the bands alone (`cover-<place>-paint`, `-bands`, for `grass_look.py cover`); the frames without blades (`near-ground`, `far-ground`, `cover-<place>-ground`, for `grass_look.py blades`); the view `meadow-3` plain and with the meadow's own ground painted by its cover (`road-0`, `road-cover`, `grass parts 256`: the road past the verge's strip). `landscape-meadow-variety.bench` is its companion for `grass_look.py variety`: five views, each with the ground painted (`mask-<view>`), its squares of 0.5 m and 5 m painted (`cells-<view>`, `grass parts 8385`) and the frame (`<view>-0`), on three of them also with the ground's own layers shown as a painted ground (`<view>-4096`); `OPENGOTHIC_GRASS_FINE=0` gives the short sward its broad blades back ([note](../../reports/engine/2026-11-14-meadow-ground/README.md#what-took-a-life)); `OPENGOTHIC_GRASS_BROAD=<percent>` (0..100) forces the share of the broad blades that stand among the fine ones ([the probe](../../reports/engine/2026-11-14-meadow-ground/README.md#testing)). `OPENGOTHIC_GRASS_PATCH=22000` makes the whole meadow short grass, `36000` the main one. Needs `OPENGOTHIC_CONTENT=<a set whose ground record has "grass">`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-14-grass-system/README.md#editing-circle)) |
-| `landscape-meadow-road.bench` | the cart track through the meadow under its own material (the `track` field, step V3), in still air at noon: standing on the track with the game's camera along it (`track-along`), 70 cm over a rut (`track-low`), the views of `landscape-meadow.bench` where the road's tone is measured (`game-verge-across`, `meadow-2`, `far`), the T-cross, its end piece and another T-cross from 2.5 m above (`track-cross`, `track-end`, `track-cross-2`), the footpath `PATH_05` up to its turn into the track (`track-path05`), the same road texture outside the meadow (`track-rock`, `track-sweet`), and the low sun of 19:30 behind the camera, against it and on a rut (`track-along-eve`, `track-down-eve`, `track-low-eve`). `cover-<view>` is the ground painted by its cover (`grass parts 256`: the road's crust blue, its loose earth cyan, the verge's strip magenta to orange, the meadow's sward green and earth red) — the mask the road's tone is read by; `<view>-16384` on the five measured views is the road as with its `verge` alone. Run it was for "was" and "became" with the same scenario, `OPENGOTHIC_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; `reports/engine/2026-11-15-meadow-road/road_look.py` counts the tables `tone`, `colour`, `bands`, `guards`, `away`, `same` ([note](../../reports/engine/2026-11-15-meadow-road/README.md#outcome)) |
-| `own-glb-probe.bench` | how the engine draws a card of an own GLB with an alpha mask: panels of 40 cm over the meadow of the `ledge` view of `landscape-rock-material.bench`, shot from the front and from behind at noon (`front`, `back`) and from the front at 17:30 (`front-eve`). The upper row differs only by its vertex normals, the lower one by its winding, the two flags by the layer's `rotation`. A second group over the meadow east of the tavern shows the sides of a material (`"two_sided"` of its record): a row of cards over a grey plate — one copy, a pair, the two-sided `same` and `flip`, wound to the noon sun and away from it — shot from the sun's side (`sides-sun`), from the lee side (`sides-lee`) and from the lee side low toward the sun (`sides-through`). The set is built by `scripts/content/own_glb_probe.py`; run it with `OPENGOTHIC_CONTENT=<that set>`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-13-grass/README.md#4-engine-capabilities), [two-sided materials](../../reports/engine/2026-11-16-modern-trees/two-sided.md#sample-of-the-sides)) |
-| `gi-accept.bench` | the acceptance clips of reflected light (step 2 of the ray-tracing revisit): the user judges "without GI \| GI" by eye, so the scenario records clips only, no shots. The places and camera set-ups of `gi-clips.bench`; each clip is a slow turn of the held camera, 1 s still, 9 s turn (`cloth camera-turn`), 1 s still, after a turn of 1 ms that sets the first view and 10 s for the probes to light: `interior-night` (the harbour house at 22:00, cabinet → candle and lit wall → shelves in the dark corner), `hut-day` (the plank hut at noon, sunlit wall → dark corner), `harbour-night` (the street with lamp posts at midnight), `forest-day` (rock → sunlit valley → slope in the shade), `cave-day` and `cave-night` (the bandit cave: the mouth → the fire). `harbour-night-walk` follows the hero 5 m behind down the same street (`route 120` PATH_04 → PATH_06, 9 s; the hero and the npcs hidden, he would slide without steps; `route` lifts him 50 cm to the waypoint on its first step, so the camera jumps at 1.0 s and the side-by-side starts at frame 31): probes are placed by the distance to the camera, so light popping in shows there. The fixed step makes both runs frame for frame alike. The clips of the eye's adaptation under GI ([step 2](../../reports/render-features/2026-11-08-rt-revisit/step-2-shade.md#eye-habituation-done-12112026)): `forest-walk` (the hero runs from the open slope at `NW_FOREST_PATH_67` under the crowns to `PATH_66` and back, the camera following), `cave-walk` (from the path outside the bandit cave to the fire and out), `cave-mouth-turn` and `forest-turn` (360° in 12 s at the cave's mouth and under the crowns), `market-day` (the open sun, the control). Run it with `OPENGOTHIC_RT=0`, with `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 OPENGOTHIC_EYE=0` and with `OPENGOTHIC_RT=1 OPENGOTHIC_GI=1` (the eye on), `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`, and put the thirds side by side (" GI \| GI \| GI + addictive") |
-| `gi-decay.bench` | how the light of `-gi 1` dies out in the chains of probes: the plank hut and the bandit cave of `gi-clips` (views `hut-night-1`, `cave-night-1`), clips `hut-decay` and `cave-decay` — 1 s of noon, then `set time 22 0` and 14 s of night, the camera still. A jump of the time of day relights the probes from nothing; `OPENGOTHIC_GI_JUMP_RESET=0` turns that off, and the clip shows the day's light dying out as after a fire put out. `uv run scripts/gi_compare.py --decay <out>/hut-decay.mp4` prints how many times brighter than its end (night) the brightest and the median cell are 0.5, 1 and 2 s after the change, and when every cell is within 10% of it; cells that flicker at the end by more than 10% (flames) are left out, each cell is the median of 15 frames (sparks). Run it with `OPENGOTHIC_GI_JUMP_RESET=0 OPENGOTHIC_RT=1 OPENGOTHIC_GI=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md#2b-1revision)) |
-| `facet-shards.bench` | the shadow test on a dense mesh's facets ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)): the hero's own head (`OPENGOTHIC_CONTENT` with it) close to the camera under the noon sun of the market and the candle of the harbour house, then the market and the harbour at a low sun and the lamps at night; every view as stills of one camera — `-old` (`vsm study 1` or `2`), `-new`, `-old2`, `-class`, for the sun `-diff`. Run with `OPENGOTHIC_LIGHT_FREEZE=1`; `reports/render-features/2026-11-11-facet-shards/tools/pairs.py <out>` counts the changed pixels against the noise of the two old shots |
-| `ssao-behind-camera.bench` | SSAO samples behind the camera ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)): the hero's face in its own shade under the noon sun of the market, close (38 cm), three quarters and at a talk's distance, then the views the fix must not change — the game's camera, the market from afar and near the ground, the harbour house inside; every view as stills of one camera — `-old` (`ssao study 1`), `-new`, `-old2`, and the occlusion alone `-ao-old`, `-ao-new`, `-ao-old2`. With or without `OPENGOTHIC_CONTENT` (our head or the original one); `reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <out> [<sheets>]` counts the changed pixels against the noise of the two old shots |
+| `tree-shadow-flicker.bench` | the sun's shadow over a forest of the modern spruce: view `near-30` of `perf-trees.bench` at noon, a still and a 25 s clip, then a still of view `inside`. Run with a set of `scripts/content/fir_set.py forest` (`--count 0` is the control) and `JIVAT_VSM_STATS=1` (the meshlet-page pairs and the `spilled` ones every 5 s); `JIVAT_VSM_PAIRS=<n>` sets another cap of the pairs (`4194304`: the demand without the cap). `reports/engine/2026-11-16-modern-trees/shadow_flicker.py <out>/near-30.mp4 [--ref <clip>]` counts the frames whose slope under the camera falls more than a third below the reference. `TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-16-modern-trees/shadow-flicker.md)) |
+| `landscape-meadow-parts.bench` | the look of the meadow's grass by measure, in still air (`cloth wind calm`), from the camera spots of `landscape-meadow.bench`: the meadow's ground painted (`mask-<view>`, `grass parts 193`) — the area whose tone `scripts/grass_look.py tone` reads; the view `meadow-2` and the meadow from afar with the parts of the look switched off one at a time (`near-<mask>`, `far-<mask>`: 0 is the look, 63 all six off); `calm`, 3 s of the view `meadow-2` in still air, for the frame-to-frame difference (`grass_look.py still`); from the game's camera in two patches, the blades red over the ground in bands of the distance and the bands alone (`cover-<place>-paint`, `-bands`, for `grass_look.py cover`); the frames without blades (`near-ground`, `far-ground`, `cover-<place>-ground`, for `grass_look.py blades`); the view `meadow-3` plain and with the meadow's own ground painted by its cover (`road-0`, `road-cover`, `grass parts 256`: the road past the verge's strip). `landscape-meadow-variety.bench` is its companion for `grass_look.py variety`: five views, each with the ground painted (`mask-<view>`), its squares of 0.5 m and 5 m painted (`cells-<view>`, `grass parts 8385`) and the frame (`<view>-0`), on three of them also with the ground's own layers shown as a painted ground (`<view>-4096`); `JIVAT_GRASS_FINE=0` gives the short sward its broad blades back ([note](../../reports/engine/2026-11-14-meadow-ground/README.md#what-took-a-life)); `JIVAT_GRASS_BROAD=<percent>` (0..100) forces the share of the broad blades that stand among the fine ones ([the probe](../../reports/engine/2026-11-14-meadow-ground/README.md#testing)). `JIVAT_GRASS_PATCH=22000` makes the whole meadow short grass, `36000` the main one. Needs `JIVAT_CONTENT=<a set whose ground record has "grass">`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-14-grass-system/README.md#editing-circle)) |
+| `landscape-meadow-road.bench` | the cart track through the meadow under its own material (the `track` field, step V3), in still air at noon: standing on the track with the game's camera along it (`track-along`), 70 cm over a rut (`track-low`), the views of `landscape-meadow.bench` where the road's tone is measured (`game-verge-across`, `meadow-2`, `far`), the T-cross, its end piece and another T-cross from 2.5 m above (`track-cross`, `track-end`, `track-cross-2`), the footpath `PATH_05` up to its turn into the track (`track-path05`), the same road texture outside the meadow (`track-rock`, `track-sweet`), and the low sun of 19:30 behind the camera, against it and on a rut (`track-along-eve`, `track-down-eve`, `track-low-eve`). `cover-<view>` is the ground painted by its cover (`grass parts 256`: the road's crust blue, its loose earth cyan, the verge's strip magenta to orange, the meadow's sward green and earth red) — the mask the road's tone is read by; `<view>-16384` on the five measured views is the road as with its `verge` alone. Run it was for "was" and "became" with the same scenario, `JIVAT_CONTENT=<set> TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`; `reports/engine/2026-11-15-meadow-road/road_look.py` counts the tables `tone`, `colour`, `bands`, `guards`, `away`, `same` ([note](../../reports/engine/2026-11-15-meadow-road/README.md#outcome)) |
+| `own-glb-probe.bench` | how the engine draws a card of an own GLB with an alpha mask: panels of 40 cm over the meadow of the `ledge` view of `landscape-rock-material.bench`, shot from the front and from behind at noon (`front`, `back`) and from the front at 17:30 (`front-eve`). The upper row differs only by its vertex normals, the lower one by its winding, the two flags by the layer's `rotation`. A second group over the meadow east of the tavern shows the sides of a material (`"two_sided"` of its record): a row of cards over a grey plate — one copy, a pair, the two-sided `same` and `flip`, wound to the noon sun and away from it — shot from the sun's side (`sides-sun`), from the lee side (`sides-lee`) and from the lee side low toward the sun (`sides-through`). The set is built by `scripts/content/own_glb_probe.py`; run it with `JIVAT_CONTENT=<that set>`, `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([note](../../reports/engine/2026-11-13-grass/README.md#4-engine-capabilities), [two-sided materials](../../reports/engine/2026-11-16-modern-trees/two-sided.md#sample-of-the-sides)) |
+| `gi-accept.bench` | the acceptance clips of reflected light (step 2 of the ray-tracing revisit): the user judges "without GI \| GI" by eye, so the scenario records clips only, no shots. The places and camera set-ups of `gi-clips.bench`; each clip is a slow turn of the held camera, 1 s still, 9 s turn (`cloth camera-turn`), 1 s still, after a turn of 1 ms that sets the first view and 10 s for the probes to light: `interior-night` (the harbour house at 22:00, cabinet → candle and lit wall → shelves in the dark corner), `hut-day` (the plank hut at noon, sunlit wall → dark corner), `harbour-night` (the street with lamp posts at midnight), `forest-day` (rock → sunlit valley → slope in the shade), `cave-day` and `cave-night` (the bandit cave: the mouth → the fire). `harbour-night-walk` follows the hero 5 m behind down the same street (`route 120` PATH_04 → PATH_06, 9 s; the hero and the npcs hidden, he would slide without steps; `route` lifts him 50 cm to the waypoint on its first step, so the camera jumps at 1.0 s and the side-by-side starts at frame 31): probes are placed by the distance to the camera, so light popping in shows there. The fixed step makes both runs frame for frame alike. The clips of the eye's adaptation under GI ([step 2](../../reports/render-features/2026-11-08-rt-revisit/step-2-shade.md#eye-habituation-done-12112026)): `forest-walk` (the hero runs from the open slope at `NW_FOREST_PATH_67` under the crowns to `PATH_66` and back, the camera following), `cave-walk` (from the path outside the bandit cave to the fire and out), `cave-mouth-turn` and `forest-turn` (360° in 12 s at the cave's mouth and under the crowns), `market-day` (the open sun, the control). Run it with `JIVAT_RT=0`, with `JIVAT_RT=1 JIVAT_GI=1 JIVAT_EYE=0` and with `JIVAT_RT=1 JIVAT_GI=1` (the eye on), `TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen`, and put the thirds side by side (" GI \| GI \| GI + addictive") |
+| `gi-decay.bench` | how the light of `-gi 1` dies out in the chains of probes: the plank hut and the bandit cave of `gi-clips` (views `hut-night-1`, `cave-night-1`), clips `hut-decay` and `cave-decay` — 1 s of noon, then `set time 22 0` and 14 s of night, the camera still. A jump of the time of day relights the probes from nothing; `JIVAT_GI_JUMP_RESET=0` turns that off, and the clip shows the day's light dying out as after a fire put out. `uv run scripts/gi_compare.py --decay <out>/hut-decay.mp4` prints how many times brighter than its end (night) the brightest and the median cell are 0.5, 1 and 2 s after the change, and when every cell is within 10% of it; cells that flicker at the end by more than 10% (flames) are left out, each cell is the median of 15 frames (sparks). Run it with `JIVAT_GI_JUMP_RESET=0 JIVAT_RT=1 JIVAT_GI=1 TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen` ([step 2b](../../reports/render-features/2026-11-08-rt-revisit/step-2b.md#2b-1revision)) |
+| `facet-shards.bench` | the shadow test on a dense mesh's facets ([report](../../reports/render-features/2026-11-11-facet-shards/README.md)): the hero's own head (`JIVAT_CONTENT` with it) close to the camera under the noon sun of the market and the candle of the harbour house, then the market and the harbour at a low sun and the lamps at night; every view as stills of one camera — `-old` (`vsm study 1` or `2`), `-new`, `-old2`, `-class`, for the sun `-diff`. Run with `JIVAT_LIGHT_FREEZE=1`; `reports/render-features/2026-11-11-facet-shards/tools/pairs.py <out>` counts the changed pixels against the noise of the two old shots |
+| `ssao-behind-camera.bench` | SSAO samples behind the camera ([report](../../reports/engine/2026-11-13-ssao-behind-camera/README.md)): the hero's face in its own shade under the noon sun of the market, close (38 cm), three quarters and at a talk's distance, then the views the fix must not change — the game's camera, the market from afar and near the ground, the harbour house inside; every view as stills of one camera — `-old` (`ssao study 1`), `-new`, `-old2`, and the occlusion alone `-ao-old`, `-ao-new`, `-ao-old2`. With or without `JIVAT_CONTENT` (our head or the original one); `reports/engine/2026-11-13-ssao-behind-camera/tools/pairs.py <out> [<sheets>]` counts the changed pixels against the noise of the two old shots |
 | `give <item> [count]`, `equip <item>` | into the hero's inventory; `equip` puts it on whatever the strength (`ItRw_Bow_L_01`, `ItRw_Arrow`, `ItRw_Crossbow_L_01`, `ItRw_Bolt`, `ItRu_FireBolt`) |
 | `put <npc\|nearest> <dist> <angle>` | the npc stands there on the ground from the hero (angle from the hero's facing), frozen |
 | `item put <instance> <dist> <angle> [height]` | the item lies in the world by the hero as a thrown one (physics on): `dist` cm away, `angle` from the hero's facing (0 in front, as `put`), dropped from `height` cm (30) over the ground; the log names its effect ([item effects](../../reports/engine/2026-11-19-item-effects/README.md#how-it-works-now)) |
@@ -1302,7 +1310,7 @@ game when it is done (`KEEP=1` keeps it open). Anything not listed is passed to 
 | `dialog <npc\|nearest>` | the hero talks to it, as with the action key: the dialog window opens |
 | `choose <n>` | runs the n-th choice (from 1) of the dialog with the watched npc, as if the player picked it |
 | `faceanim <npc\|nearest\|player> <anim> [ms] [intensity]` | a face animation of the head (`S_ANGRY`, `S_FRIENDLY`, `T_HURT`...) |
-| `gestures pick [<n> ...]`, `gestures head on\|off` | `pick 6 3`: the next dialog gestures are `T_DIALOGGESTURE_06`, `03`, `06`... instead of ones at random (whatever the mood and the line left), `pick` alone: at random again; `head off`: the head goes with the gesture's animation and a gesture whose voice is over is cut in 0.3 s, as before (`OPENGOTHIC_GESTURE_HEAD=0`) |
+| `gestures pick [<n> ...]`, `gestures head on\|off` | `pick 6 3`: the next dialog gestures are `T_DIALOGGESTURE_06`, `03`, `06`... instead of ones at random (whatever the mood and the line left), `pick` alone: at random again; `head off`: the head goes with the gesture's animation and a gesture whose voice is over is cut in 0.3 s, as before (`JIVAT_GESTURE_HEAD=0`) |
 | `facecue <npc\|nearest\|player> <gesture> [L\|R]` | a facial gesture of its own head (`flash`, `doubt`, `smirk`...: the `cues` of its face profile); a one-sided one without a side goes on a side by the seed; columns `cue_*` show the gestures |
 | `faceleak <npc\|nearest\|player> <felt> <upper\|lower>` | a leak of the felt emotion (`friendly`, `angry`, `hostile`, `afraid`, `pain`) on half of its own head's face (the `leaks` of its face profile) now, as a line that hides a lie: with the liar's two blinks in the 2 s after it; column `cue_leak` shows its strongest weight |
 | `lips on\|off`, `lips param <name> <value>`, `lips params` | lip sync (off: the old talk loop) and its parameters |
@@ -1340,7 +1348,7 @@ by its distance to the hero: such a line is never heard), and an `output` event.
 Environment of `scripts/bench.sh`: `GOTHIC_DIR`, `SAVE` (default: `save_slot_1.sav` of the main
 checkout), `WORLD` (a fresh game in that world instead), `GOTHIC_INTRO=1` (the game starts with
 `-nointro` by default, as in e2e: no new-game intro and no script videos; Marvin `playvideo` still
-plays), `NO_BUILD=1`, `TIMEOUT` (seconds, default 300), `KEEP=1`, `OPENGOTHIC_TEXTURES` (sharper
+plays), `NO_BUILD=1`, `TIMEOUT` (seconds, default 300), `KEEP=1`, `JIVAT_TEXTURES` (sharper
 textures; by default those of `scripts/hd-textures.sh` when they have been made, as the launcher does;
 empty: the game's own), `SOUND` and `MUSIC` (volumes 0..1, default 0; with `TEMPEST_AUDIO_LOOPBACK=48000` a
 segment's sound goes into `<segment>.wav`).
@@ -1369,8 +1377,8 @@ W=/tmp/face-cues-clip; mkdir -p $W
 (cd server && uv run gothic-ai serve --port 47921 --scenario face_cues_demo --llm off --exit-after --no-console \
   --no-voice --no-brain --no-quick --tts-url ws://127.0.0.1:47920 --debug-leak upper \
   --memory-db $W/memory.sqlite3 --trace-dir $W/traces) > $W/server.log 2>&1 &
-GOTHIC_AI_URL=ws://127.0.0.1:47921 OPENGOTHIC_CONTENT=<content root> TEMPEST_WINDOW_SIZE=1280x720 \
-  OPENGOTHIC_BENCH_REALTIME=1 TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen \
+GOTHIC_AI_URL=ws://127.0.0.1:47921 JIVAT_CONTENT=<content root> TEMPEST_WINDOW_SIZE=1280x720 \
+  JIVAT_BENCH_REALTIME=1 TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen \
   scripts/bench.sh scripts/bench/face-cues-clip.bench
 uv run --with pillow python reports/content/2026-11-hero-head/cues/ingame_clip.py .bench/face-cues-clip-<time> <out>
 ```
@@ -1397,7 +1405,7 @@ angry line; no gesture tags), then `face-brows-clip.bench` has him say two long 
 [Face cues clip](#face-cues-clip); the face profile needs `speech_brows` (e.g. the hero head of `hero-head-2` with the
 sections of [`test-head.face.json`](../../reports/content/2026-11-hero-head/mpfb/test-head.face.json)). The same
 commands with `--scenario face_brows_demo`, without `--debug-leak`, and the bench `face-brows-clip`;
-`OPENGOTHIC_SPEECH_BROWS=0` films the same without the layer. `--provider inworld` spends three paid requests a take.
+`JIVAT_SPEECH_BROWS=0` films the same without the layer. `--provider inworld` spends three paid requests a take.
 `reports/content/2026-11-hero-head/cues/brows_clip.py <bench out> <out>` writes `clip.mp4`, `key.txt` (each line's
 text and voice, each accent with its time, the word it falls on — an estimate by characters — the rise of the tone and
 up, down or no move, the start and apex of `br_w`) and `sheet.jpg` (before and apex of the strongest moves); with
@@ -1415,7 +1423,7 @@ has the hero speak to him as the bridge does with his voice (`hear BAU_952_VINO 
 the last word sets his attitude to the hero); the scenario holds him 45 s after Lobart's lines. Staging as in
 [Face cues clip](#face-cues-clip); the face profile needs `speech_brows` and `listen_face` (the sections of
 [`test-head.face.json`](../../reports/content/2026-11-hero-head/mpfb/test-head.face.json)). The same commands with
-`--scenario face_listen_demo`, without `--debug-leak`, and the bench `face-listen-clip`; `OPENGOTHIC_LISTEN_FACE=0`
+`--scenario face_listen_demo`, without `--debug-leak`, and the bench `face-listen-clip`; `JIVAT_LISTEN_FACE=0`
 films the same without the layer (the nods stay). `--provider inworld` spends two paid requests a take.
 `reports/content/2026-11-hero-head/cues/listen_clip.py <bench out> <out>` writes `clip.mp4`, `key.txt` (the parts,
 Lobart's lines and the accents Vino heard, each nod with its time and the face that came with it or none, the apex of
@@ -1431,12 +1439,12 @@ his original voice to Xardas in the tower of the default save, close up (`cam fa
 gesture the bench names (`gestures pick 3`: takes `g3`, `g6`, `g8`, `g9`); the nod and the sway of the voice are off,
 so the gesture alone moves the head. In `g6` and `g9` the line ends while the gesture plays and it is stopped half a
 second later. Take `wide` shows that stop whole from the front, take `npc` Xardas saying a line with gesture 06. No AI
-server. `OPENGOTHIC_GESTURE_HEAD=0` films "was" (the head goes with the gesture's animation, the gesture is cut in
+server. `JIVAT_GESTURE_HEAD=0` films "was" (the head goes with the gesture's animation, the gesture is cut in
 0.3 s):
 
 ```bash
-OPENGOTHIC_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 OPENGOTHIC_BENCH_REALTIME=1 \
-  TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen [OPENGOTHIC_GESTURE_HEAD=0] \
+JIVAT_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 JIVAT_BENCH_REALTIME=1 \
+  TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen [JIVAT_GESTURE_HEAD=0] \
   scripts/bench.sh scripts/bench/gesture-head-clip.bench <out>
 uv run --with opencv-python-headless --with numpy python reports/content/2026-11-hero-head/gesture/track.py <out> g3 g6 g8 g9 npc
 uv run --with pillow --with numpy --with matplotlib python reports/content/2026-11-hero-head/gesture/clip.py <before out> <after out> <clip dir>
@@ -1460,7 +1468,7 @@ its end before the next take: standing with a sword drawn (the stance `S_1HRUN`)
 (`T_1HSINSPECT`), sitting down and getting up, a dance (`T_DANCE_01`, fifteen keys a second). No AI server:
 
 ```bash
-OPENGOTHIC_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 OPENGOTHIC_BENCH_REALTIME=1 \
+JIVAT_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 JIVAT_BENCH_REALTIME=1 \
   TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/anim-smooth-clip.bench <out>
 uv run --with pillow --with numpy --with matplotlib python reports/engine/2026-11-13-smooth-sampling/tools/steps.py <out> <clip dir>
 ```
@@ -1489,10 +1497,10 @@ game's speech VDFs at 16 kHz, `a2f-weights` (`audio2face.md`) solves them on `de
 gen/v3/model.json 2`, Mark; the last argument `anger=0.8` for the angry take), `face_track.py json` writes the tracks.
 Three takes on three content copies: neutral tracks for all four lines; the same with the tracks of `anger:0.8` for the
 two lines over `S_ANGRY` (the expression must give way to the track then; with the neutral ones it shows over it); and
-the neutral content with `OPENGOTHIC_SPEECH_FACE=0` ("was" the mouth by loudness, the brows on the accents):
+the neutral content with `JIVAT_SPEECH_FACE=0` ("was" the mouth by loudness, the brows on the accents):
 
 ```bash
-OPENGOTHIC_CONTENT=<content with neutral tracks> TEMPEST_WINDOW_SIZE=1280x720 OPENGOTHIC_BENCH_REALTIME=1 \
+JIVAT_CONTENT=<content with neutral tracks> TEMPEST_WINDOW_SIZE=1280x720 JIVAT_BENCH_REALTIME=1 \
   TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen scripts/bench.sh scripts/bench/speech-face-clip.bench <out>
 uv run --with pillow --with numpy python reports/content/2026-11-hero-head/a2f/speech_clip.py \
   <neutral out> <anger out> <off out> <tracks dir with neutral/ and anger/> <head.glb> <clip dir>
@@ -1523,8 +1531,8 @@ films "" (was mouth still):
 (cd server && uv run gothic-ai serve --port 47931 --llm off --no-console --no-tts --a2f off --no-brain --no-quick \
   --no-director --no-showrunner --no-embeddings --voice-files --asr-url ws://127.0.0.1:47930 \
   --memory-db $W/memory.sqlite3 --trace-dir $W/traces [--no-player-face]) > $W/server.log 2>&1 &
-GOTHIC_AI_URL=ws://127.0.0.1:47931 OPENGOTHIC_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 \
-  OPENGOTHIC_BENCH_REALTIME=1 TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen \
+GOTHIC_AI_URL=ws://127.0.0.1:47931 JIVAT_CONTENT=<content with the hero's own head> TEMPEST_WINDOW_SIZE=1280x720 \
+  JIVAT_BENCH_REALTIME=1 TEMPEST_AUDIO_LOOPBACK=48000 SOUND=1 MUSIC=0 BENCH_HOST=ryzen \
   scripts/bench.sh scripts/bench/player-voice-clip.bench <out>
 uv run --with pillow --with numpy python reports/content/2026-11-hero-head/a2f/player_voice_clip.py \
   <now out> <before out> <MPFB head.glb> <head.glb> <clip dir> --clock-ms <game clock - server clock>
@@ -1563,12 +1571,12 @@ actors within the trace even if two have the same instance. Hits involving a par
 `npc_fight_record_error`. The trace captures the chosen window. An oracle for a combat model also needs scenarios
 with verified starting conditions and an episode-level outcome rule.
 
-With `OPENGOTHIC_NPC_SIM_TIER=physics`, `npcscale stats` reports `logical` actors outside the player disk,
+With `JIVAT_NPC_SIM_TIER=physics`, `npcscale stats` reports `logical` actors outside the player disk,
 `logical_bodies` with unexpected capsule, living or ragdoll bodies, and `other_suspended` actors.
 Expect zero `logical_bodies` even with the camera on a distant fight.
 
 [`far-fight.bench`](far-fight.bench) starts a regular duel with `fight`, moves the hero away, saves during the
-exchange, then returns. Run with `OPENGOTHIC_FAR_FIGHT=1 WORLD=NEWWORLD.ZEN scripts/bench.sh far-fight`.
+exchange, then returns. Run with `JIVAT_FAR_FIGHT=1 WORLD=NEWWORLD.ZEN scripts/bench.sh far-fight`.
 In `npc-scale-{distant,before_return,returned}.json`, expect two far fighters, more attempts before the return,
 then zero fighters. `far_strikes` counts attempts, including misses. Check `events.jsonl` for actual HP losses
 and a fresh native hit after returning. `session-midway.sav` can be passed back to the bench as `SAVE`
@@ -1587,7 +1595,7 @@ For one-handed melee use `npcfight-handoff arm_melee <actor A> <actor B>` with t
 After `wait native_hit`, `wait native_swing` waits for a single swing before contact. Move the hero away on that tick.
 The native animation and its blade contacts finish the existing swing while the bench holds combat decisions.
 Use `wait far_hits` before returning the hero and the same `wait returned_hit` and `end` milestones as for archers.
-The native swing number is logged at start, contact and end. `OPENGOTHIC_BODY_TRACE=1` also records the physical
+The native swing number is logged at start, contact and end. `JIVAT_BODY_TRACE=1` also records the physical
 contact in `melee-blade-shadow.jsonl`.
 
 `npcfight-handoff arm_magic <caster> <target> <rune symbol> <mana cost symbol>` exercises a single caster with a
@@ -1595,7 +1603,7 @@ reusable projectile rune. Keep the recipient passive with `freeze` so only the c
 charge mana before the cast animation launches the projectile. The bench requires one matching debit per release.
 Use `wait native_hit` and `wait native_projectile` before moving the hero away. `wait far_release` and
 `wait returned_hit` check the round trip. The handoff journal records mana at release, HP at impact, and the
-inherited state of both NPCs. `OPENGOTHIC_ARROW_TRACE=<absolute CSV path>` records native
+inherited state of both NPCs. `JIVAT_ARROW_TRACE=<absolute CSV path>` records native
 spell projectile IDs and contacts.
 
 `npcduel <attacker instance> <defender instance> <seed> [timeout_ms]` creates two fresh
@@ -1666,7 +1674,7 @@ python3 scripts/far_fight_duels.py report .bench/far-fight-run/duels-* --out .be
 by default at most 59 duels (120 s timeout) fit a two-hour batch request. `run` calls
 `BENCH_HOST=ryzen scripts/bench.sh` per chunk, which builds there through `gq quick`
 and launches through `gq batch` (`smoke`: `quick`). It reads the prepared base directly
-from the cache or NAS via `OPENGOTHIC_BASE`. It uses absolute paths, including
+from the cache or NAS via `JIVAT_BASE`. It uses absolute paths, including
 base cache/store below `~/gothic-ai/far-fight/`. Bench's existing output is collected
 back to the supplied output directory. `RYZEN_BENCH_ARCHIVE` gives the game request
 an `--archive` source at `~/gothic-ai/far-fight/<output-name>/<chunk>`; before finishing,
@@ -1756,11 +1764,11 @@ out="$PWD/.bench-out/society-handoff"
 mkdir -p "$out"
 export GOTHIC_DIR RUNNER_BIN
 export BENCH_HOST=local NO_BUILD=1 GOTHIC_AI=0
-export OPENGOTHIC_SOCIETY_CONFIG= OPENGOTHIC_SOCIETY_PILOT_NPC=
-export OPENGOTHIC_SOCIETY_PILOT_ROUTE= OPENGOTHIC_SOCIETY_PILOT_POST=
-export OPENGOTHIC_SOCIETY_PILOT_GROUP= OPENGOTHIC_SOCIETY_PILOT_CSV=
+export JIVAT_SOCIETY_CONFIG= JIVAT_SOCIETY_PILOT_NPC=
+export JIVAT_SOCIETY_PILOT_ROUTE= JIVAT_SOCIETY_PILOT_POST=
+export JIVAT_SOCIETY_PILOT_GROUP= JIVAT_SOCIETY_PILOT_CSV=
 "$RUNNER_BIN" -g "$GOTHIC_DIR" --world NEWWORLD.ZEN --society-export "$out/world.json"
-export OPENGOTHIC_SOCIETY_WORLD="$out/world.json"
+export JIVAT_SOCIETY_WORLD="$out/world.json"
 ```
 
 #### Combat
@@ -1776,11 +1784,11 @@ agree with the separate `npc_fight_record_hit` rows.
 | [Magic](society-magic-handoff.bench) | Xardas commits a Fireball before departure. Its native hit spends no additional mana. Society inherits the live HP and mana, resolves its last committed hit during return, and Xardas lands a new native projectile. |
 
 ```bash
-WORLD=NEWWORLD.ZEN OPENGOTHIC_ARROW_TRACE="$out/ranged-flight.csv" \
+WORLD=NEWWORLD.ZEN JIVAT_ARROW_TRACE="$out/ranged-flight.csv" \
   scripts/bench.sh society-ranged-handoff "$out/ranged"
-WORLD=NEWWORLD.ZEN OPENGOTHIC_BODY_TRACE=1 \
+WORLD=NEWWORLD.ZEN JIVAT_BODY_TRACE=1 \
   scripts/bench.sh society-melee-handoff "$out/melee"
-WORLD=NEWWORLD.ZEN OPENGOTHIC_ARROW_TRACE="$out/magic-flight.csv" \
+WORLD=NEWWORLD.ZEN JIVAT_ARROW_TRACE="$out/magic-flight.csv" \
   scripts/bench.sh society-magic-handoff "$out/magic"
 ```
 
@@ -1789,18 +1797,18 @@ WORLD=NEWWORLD.ZEN OPENGOTHIC_ARROW_TRACE="$out/magic-flight.csv" \
 Generate the two saves with the matching Society export active and the pilot off. The [standing preparation](society-standing-handoff-prep.bench)
 saves after the night guard settles. The [route preparation](society-route-handoff-prep.bench) saves just before his
 23:00 route. Run each scenario from the corresponding save. For a native control, replay that same save and
-scenario into a separate output directory with `OPENGOTHIC_SOCIETY_PILOT_NPC=`.
+scenario into a separate output directory with `JIVAT_SOCIETY_PILOT_NPC=`.
 
 ```bash
 WORLD=NEWWORLD.ZEN \
   scripts/bench.sh society-standing-handoff-prep "$out/standing-prep"
-WORLD= SAVE="$out/standing-prep/session-pilot-night.sav" OPENGOTHIC_SOCIETY_PILOT_NPC='PAL_238_RITTER#0' \
+WORLD= SAVE="$out/standing-prep/session-pilot-night.sav" JIVAT_SOCIETY_PILOT_NPC='PAL_238_RITTER#0' \
   scripts/bench.sh society-standing-handoff "$out/standing"
 
 WORLD=NEWWORLD.ZEN \
   scripts/bench.sh society-route-handoff-prep "$out/route-prep"
-WORLD= SAVE="$out/route-prep/session-route-start.sav" OPENGOTHIC_SOCIETY_PILOT_NPC='PAL_238_RITTER#0' \
-  OPENGOTHIC_SOCIETY_PILOT_ROUTE=1 \
+WORLD= SAVE="$out/route-prep/session-route-start.sav" JIVAT_SOCIETY_PILOT_NPC='PAL_238_RITTER#0' \
+  JIVAT_SOCIETY_PILOT_ROUTE=1 \
   scripts/bench.sh society-route-handoff "$out/route"
 ```
 
@@ -1816,17 +1824,17 @@ runs one game minute on the shared script RNG, saves on confirmed edges and turn
 Run the native and persistent-owner pair with the same binary:
 
 ```bash
-WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=0 \
+WORLD=NEWWORLD.ZEN JIVAT_NPC_SIM_TICK_MS=66 JIVAT_SOCIETY_WALK=0 \
   scripts/bench.sh society-walk-handoff "$out/walk-off"
-WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=2 \
-  OPENGOTHIC_SOCIETY_POSE_TRACE=1 scripts/bench.sh society-walk-handoff "$out/walk-on"
+WORLD=NEWWORLD.ZEN JIVAT_NPC_SIM_TICK_MS=66 JIVAT_SOCIETY_WALK=2 \
+  JIVAT_SOCIETY_POSE_TRACE=1 scripts/bench.sh society-walk-handoff "$out/walk-on"
 ```
 
 The world exports, NPC-day journals and saved NPC entries must match. `society_walk_holds` and
-`society_walk_materializations` must be nonzero. With `OPENGOTHIC_SOCIETY_POSE_TRACE=1` on both runs,
+`society_walk_materializations` must be nonzero. With `JIVAT_SOCIETY_POSE_TRACE=1` on both runs,
 `society_pose` events compare the root, six bones and four capsule rays at the first exposed tick.
 
-For skipped dispatch slots use the default 33 ms period and compare `OPENGOTHIC_SOCIETY_WALK=2` with `=3`.
+For skipped dispatch slots use the default 33 ms period and compare `JIVAT_SOCIETY_WALK=2` with `=3`.
 Require `society_walk_slots_skipped > 0` in the latter, and compare gameplay entries in both
 `session-walk-mid.sav` and `session-walk-turned.sav`. The game log identifies saves taken with live intervals.
 
@@ -1837,13 +1845,13 @@ change. In `npc_character_place_probe`, the original guard holds the sole lock a
 by Pablo to reach the point. After the guard leaves, Pablo reaches the post and acquires it.
 
 ```bash
-WORLD=NEWWORLD.ZEN OPENGOTHIC_SOCIETY_PILOT_NPC='MIL_322_MILIZ#0' OPENGOTHIC_SOCIETY_PILOT_POST=1 \
+WORLD=NEWWORLD.ZEN JIVAT_SOCIETY_PILOT_NPC='MIL_322_MILIZ#0' JIVAT_SOCIETY_PILOT_POST=1 \
   scripts/bench.sh society-guard-handoff "$out/guard"
 ```
 
 ### Society NPC CPU
 
-Use a `gothic-body-runner` built with `-DOPENGOTHIC_ENABLE_FRAME_PROFILE=ON`, a prepared `GOTHIC_DIR` and an absolute
+Use a `gothic-body-runner` built with `-DJIVAT_ENABLE_FRAME_PROFILE=ON`, a prepared `GOTHIC_DIR` and an absolute
 `RUNNER_BIN`. The [city](society-npc-city.bench) and [forest](society-npc-forest.bench) routes use fresh Khorinis,
 the same seed, and an 8 ms fixed step. Compare native execution, Society in observation mode, and its routine pilot
 with a limit of 24 NPCs. The settled, approach and arrived windows are marked in `events.jsonl`.
@@ -1852,9 +1860,9 @@ with a limit of 24 NPCs. The settled, approach and arrived windows are marked in
 root="$PWD"
 out="$root/.bench-out/society-npc-cpu"
 mkdir -p "$out"
-export GOTHIC_AI=0 OPENGOTHIC_SOCIETY_CONFIG= OPENGOTHIC_SOCIETY_WEIGHTS=
-export OPENGOTHIC_SOCIETY_PILOT_NPC= OPENGOTHIC_SOCIETY_PILOT_ROUTE= OPENGOTHIC_SOCIETY_PILOT_POST=
-export OPENGOTHIC_SOCIETY_PILOT_ANIM=0 OPENGOTHIC_SOCIETY_PILOT_EARLY=0 OPENGOTHIC_SOCIETY_PILOT_WIDE=0 OPENGOTHIC_SOCIETY_POSE_TRACE=0
+export GOTHIC_AI=0 JIVAT_SOCIETY_CONFIG= JIVAT_SOCIETY_WEIGHTS=
+export JIVAT_SOCIETY_PILOT_NPC= JIVAT_SOCIETY_PILOT_ROUTE= JIVAT_SOCIETY_PILOT_POST=
+export JIVAT_SOCIETY_PILOT_ANIM=0 JIVAT_SOCIETY_PILOT_EARLY=0 JIVAT_SOCIETY_PILOT_WIDE=0 JIVAT_SOCIETY_POSE_TRACE=0
 "$RUNNER_BIN" -g "$GOTHIC_DIR" --world NEWWORLD.ZEN --society-export "$out/world.json"
 for scene in city forest; do
   for mode in stock shadow group; do
@@ -1865,9 +1873,9 @@ for scene in city forest; do
       shadow) world="$out/world.json"; count=; society_csv="$run/society.csv" ;;
       group) world="$out/world.json"; count=24; society_csv="$run/society.csv" ;;
     esac
-    (cd "$run" && OPENGOTHIC_FRAME_PROFILE="$run/frameprofile.csv" \
-      OPENGOTHIC_SOCIETY_WORLD="$world" OPENGOTHIC_SOCIETY_PILOT_GROUP="$count" \
-      OPENGOTHIC_SOCIETY_PILOT_CSV="$society_csv" "$RUNNER_BIN" -g "$GOTHIC_DIR" --game-parity \
+    (cd "$run" && JIVAT_FRAME_PROFILE="$run/frameprofile.csv" \
+      JIVAT_SOCIETY_WORLD="$world" JIVAT_SOCIETY_PILOT_GROUP="$count" \
+      JIVAT_SOCIETY_PILOT_CSV="$society_csv" "$RUNNER_BIN" -g "$GOTHIC_DIR" --game-parity \
       --world NEWWORLD.ZEN --scenario "$root/scripts/bench/society-npc-$scene.bench" \
       --output "$run" --mode lockstep --step-ms 8 > game.log 2>&1)
   done
@@ -1882,18 +1890,18 @@ Start with an empty output directory on each comparison. The cohort CSV distingu
 routine holds. The report joins it to the frame profile by world tick, checks the transition journal against the
 individual NPC IDs, and reports animation worker elapsed time separately from the main-thread pass.
 
-For the animation A/B, keep `OPENGOTHIC_SOCIETY_PILOT_GROUP=24` in both takes and toggle
-`OPENGOTHIC_SOCIETY_PILOT_ANIM=0/1`. Use the same city and forest routes and keep the pose trace off.
+For the animation A/B, keep `JIVAT_SOCIETY_PILOT_GROUP=24` in both takes and toggle
+`JIVAT_SOCIETY_PILOT_ANIM=0/1`. Use the same city and forest routes and keep the pose trace off.
 The report includes the parallel animation pass, its serial tail and the late catch-up after camera movement.
 Use the animation worker update count to compare actual calls. The Society deferral counter also includes
 ticks that the normal animation LOD would have skipped.
 
-To measure early ownership, keep the group at 24 and `OPENGOTHIC_SOCIETY_PILOT_ANIM=1` in both takes.
-Toggle `OPENGOTHIC_SOCIETY_PILOT_EARLY=0/1`. Compare the marked `steady..return` window on each route.
+To measure early ownership, keep the group at 24 and `JIVAT_SOCIETY_PILOT_ANIM=1` in both takes.
+Toggle `JIVAT_SOCIETY_PILOT_EARLY=0/1`. Compare the marked `steady..return` window on each route.
 The `society_npc_tick_skipped` counter records calls to `Npc::tick` avoided after the ordinary cadence check.
 
-For the world-wide standing and waiting cohort, keep `OPENGOTHIC_SOCIETY_PILOT_EARLY=1` in both takes and
-toggle `OPENGOTHIC_SOCIETY_PILOT_WIDE=0/1`. The wide take uses the eligible population across the world.
+For the world-wide standing and waiting cohort, keep `JIVAT_SOCIETY_PILOT_EARLY=1` in both takes and
+toggle `JIVAT_SOCIETY_PILOT_WIDE=0/1`. The wide take uses the eligible population across the world.
 Count `Society group early tick` records for distinct actors that actually skipped a native tick, and keep the
 frame profile skip counter for the timed window. For a pose comparison, enable wide selection in both takes
 so the native reference tracks the newly eligible actors, then toggle early ownership and pose deferral together.
@@ -1908,7 +1916,7 @@ native tick. Once admitted, a dormant NPC is absent from the dispatch mask. To v
 pose, use the animation-on control and enable the pose trace in both runs.
 
 For a separate pose check, run [mid-gesture return](society-pose-midgesture.bench) with
-`OPENGOTHIC_SOCIETY_POSE_TRACE=1` under both animation modes. Compare the two output directories with
+`JIVAT_SOCIETY_POSE_TRACE=1` under both animation modes. Compare the two output directories with
 `python3 scripts/society_pose_report.py <control> <paused> --min-wakes 8 --require-active-gesture --require-live-debt`.
 The comparison checks the root, six rendered bones, gesture name and phase, and collider rays on the first exposed
 tick and the next four ticks. It requires both a real first-exposure catch-up and a return during a guard gesture.
@@ -1975,7 +1983,7 @@ eleven stage 1 scenarios without rendering. Temporary frame timing instrumentati
 in isolated source copies (`scripts/physics_profile.py`); its output is not a renderer benchmark.
 Frame timing sums public physics work across worker threads, so it can exceed elapsed frame time.
 For a hotspot diagnostic, `--method-breakdown` additionally writes per-method inclusive and outer
-work to `OPENGOTHIC_PHYSICS_TRACE_METHODS`. Keep this extra instrumentation out of formal timing runs.
+work to `JIVAT_PHYSICS_TRACE_METHODS`. Keep this extra instrumentation out of formal timing runs.
 
 `body-impact.bench` checks body impact damage: knockdown falls from 2/5/10 m
 require actual torso contact speed within 10% of `sqrt(2gh)`. Ragdoll and
@@ -2059,19 +2067,19 @@ living npc of that name and lose him), stills 5 min, 1 h, 6 h and 10 h later in 
 is written at the end of its frame, so each one waits before the clock moves. `blood-cost.bench` lays
 256 stains (`blood_stains fill 256 125`, a 20 m grid round the hero) and measures 30 s of normal app
 cadence (`blood_stains measure` starts the window); it needs a build with
-`OPENGOTHIC_ENABLE_APP_CADENCE=ON`, and `OPENGOTHIC_GPU_PASSES=1` on a frame-profile build gives the
+`JIVAT_ENABLE_APP_CADENCE=ON`, and `JIVAT_GPU_PASSES=1` on a frame-profile build gives the
 "Blood decals" pass alone.
 
 ```bash
 WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh blood-look /abs/out/look
-GAME_BIN=OpenGothic/build-profile-on/opengothic/Gothic2Notr BLOOD=1 WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh blood-cost /abs/out/on
-GAME_BIN=OpenGothic/build-profile-on/opengothic/Gothic2Notr BLOOD=0 WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh blood-cost /abs/out/off
+GAME_BIN=Jivat/build-profile-on/jivat/Gothic2Notr BLOOD=1 WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh blood-cost /abs/out/on
+GAME_BIN=Jivat/build-profile-on/jivat/Gothic2Notr BLOOD=0 WORLD=NEWWORLD.ZEN BENCH_HOST=local scripts/bench.sh blood-cost /abs/out/off
 python3 scripts/blood_cost_read.py /abs/out/on -- /abs/out/off
 ```
 
 For stage 2, `ragdoll.bench` exercises death, sleeping/wake, controlled unconscious recovery,
 slopes, stairs, a cliff and the human/Wolf/Scavenger/Molerat/Orc models. Run it with
-`OPENGOTHIC_RAGDOLL_TRACE=1` to append `ph_ms,ph_bodies,ph_rays,rd_mode,rd_weight,rd_sleep`
+`JIVAT_RAGDOLL_TRACE=1` to append `ph_ms,ph_bodies,ph_rays,rd_mode,rd_weight,rd_sleep`
 to the existing metric columns and write every watched actor's final world bone positions and
 native part state to `events.jsonl`. Without this flag the established CSV schema stays unchanged.
 `scripts/ragdoll_compare.py --help` describes the required segment, archive and removal controls;
@@ -2083,7 +2091,7 @@ before the fixture manually restores any NPC archive.
 water, NPC save/load while the return is pending, and normal AI get-up at the last dry support.
 The mortal and feature-off controls get up at their fallen positions. The feature defaults on;
 disable it with `[GAME] ragdoll_quest_guard=0` or Marvin `toggle ragdoll_quest_guard`.
-Run with `OPENGOTHIC_RAGDOLL_TRACE=1`, then check the output with
+Run with `JIVAT_RAGDOLL_TRACE=1`, then check the output with
 `python3 scripts/immortal_return_compare.py <output-directory> --output <result.json>`.
 The `ig_*` columns record eligibility, anchor, latched hazards and actual returns. `ph_ms` records
 the native physics step; observer wall throughput is informative and is not ordinary-game FPS.
@@ -2092,7 +2100,7 @@ the native physics step; observer wall throughput is informative and is not ordi
 |---|---|
 | `ragdoll on\|off` | Set the same `GAME/ragdoll` switch as the Marvin toggle. Enabled by default; set `[GAME] ragdoll=0` or use Marvin `toggle ragdoll` to disable it. |
 | `down <npc> dead\|ko` | Invoke the normal NPC down lifecycle and prepare its body. |
-| `brace-profile [<group> <key> <value>]` | Edit the protective fall's `RagdollBrace::Profile` for the next knockdowns; bare, print it. Keys: `arms enter\|hold\|drop\|level\|rest\|yield\|torque\|stiff`, `neck enter\|hold\|yield\|torque`, `spine enter`, `legs enter\|front\|back\|side`, `land enter\|hold\|yield\|torque`. Leg switches accept only 0 or 1. Defaults: arms drop 0.25 s, level 0.70, rest 0.10 s, yield 0.20 s, torque 90 N·m/kg, stiff 25 Hz; land enter 0.18 s, hold 0.12 s, yield 0.30 s, torque 10 N·m/kg; legs front/back/side 1/1/1. Arm springs use 6 Hz until their own contact, then stiff (at least 1 Hz); the other arm, neck, spine and legs stay at 6 Hz. Without `S_BRACELAND_*`, only land values, arms rest and leg switches have no effect; the old profile with arms yield 0.4 and stiff 6 preserves the single-pose fall bit for bit. Event `brace_profile`; unknown, negative or nonfinite values abort the scenario; arms level is 0..1. With `RAGDOLL_BRACE=0 OPENGOTHIC_BRACE_MEASURE=1`, event `brace` measures the unchanged unprotected fall with `"pose":"none"`. |
+| `brace-profile [<group> <key> <value>]` | Edit the protective fall's `RagdollBrace::Profile` for the next knockdowns; bare, print it. Keys: `arms enter\|hold\|drop\|level\|rest\|yield\|torque\|stiff`, `neck enter\|hold\|yield\|torque`, `spine enter`, `legs enter\|front\|back\|side`, `land enter\|hold\|yield\|torque`. Leg switches accept only 0 or 1. Defaults: arms drop 0.25 s, level 0.70, rest 0.10 s, yield 0.20 s, torque 90 N·m/kg, stiff 25 Hz; land enter 0.18 s, hold 0.12 s, yield 0.30 s, torque 10 N·m/kg; legs front/back/side 1/1/1. Arm springs use 6 Hz until their own contact, then stiff (at least 1 Hz); the other arm, neck, spine and legs stay at 6 Hz. Without `S_BRACELAND_*`, only land values, arms rest and leg switches have no effect; the old profile with arms yield 0.4 and stiff 6 preserves the single-pose fall bit for bit. Event `brace_profile`; unknown, negative or nonfinite values abort the scenario; arms level is 0..1. With `RAGDOLL_BRACE=0 JIVAT_BRACE_MEASURE=1`, event `brace` measures the unchanged unprotected fall with `"pose":"none"`. |
 | `push <npc> <x> <y> <z> <impulse>` | Apply an impulse in Newton seconds along a finite nonzero direction. Requires a physical body. |
 | `waitragdoll <npc> sleep\|recovery\|getup [timeout ms]` | Wait for the actual body/animation state; a bounded timeout is an explicit command error. |
 | `standup <npc>` | End the controlled unconscious state and queue the normal AI stand-up action. The test controls the state end; this does not measure the natural script loop's timing. |
@@ -2127,7 +2135,7 @@ State 3 retains native COM/quaternion/velocity float values and immutable initia
 preserving positive nonuniform NPC scale and carrying nonphysical ancestor bones with a native child.
 
 The stage-2 game FPS check uses `ragdoll20-natural-{off,on}.bench` with
-`OPENGOTHIC_ENABLE_APP_CADENCE=ON` and `OPENGOTHIC_ENABLE_FRAME_PROFILE=OFF`.
+`JIVAT_ENABLE_APP_CADENCE=ON` and `JIVAT_ENABLE_FRAME_PROFILE=OFF`.
 Twenty NPCs die together; the next 30 real seconds include body creation, falling and natural sleep.
 The ordinary application clock and render loop are used. There is no forced-awake mode or warm-up
 after death. Run three OFF/ON pairs and use `scripts/ragdoll_cadence_read.py` for the median results.
@@ -2136,7 +2144,7 @@ Check `pgrep Gothic2Notr` before starting so another game does not overlap the m
 
 The older `ragdoll20-{disabled,active,sleeping}.bench` scenarios are supplementary stress tools.
 They use the same 20 actors and camera, with an accelerated fixed simulation clock.
-Run with `OPENGOTHIC_RAGDOLL_TRACE=0 OPENGOTHIC_RAGDOLL_PERF=1`: lightweight counters and actual
+Run with `JIVAT_RAGDOLL_TRACE=0 JIVAT_RAGDOLL_PERF=1`: lightweight counters and actual
 monotonic full-cycle/native-step times are buffered, then written to `ragdoll-performance.csv` at
 the end. Full pose JSON and ordinary per-frame metric writes are disabled during this measurement.
 `scripts/ragdoll_performance.py --help` checks every frame's actor/visibility/awake coverage and
@@ -2163,7 +2171,7 @@ walking test and an actual equipped instant fireball (`spellId=23`). No fixture 
 forces a dynamic body asleep. The 15-second fireball checkpoint requires all fixture vobs
 to be sleeping, at least five displaced over 20 cm, including a table or barrel.
 
-Configure the build with `-DOPENGOTHIC_ENABLE_APP_CADENCE=ON`. Run one game at a time,
+Configure the build with `-DJIVAT_ENABLE_APP_CADENCE=ON`. Run one game at a time,
 checking `pgrep -fl Gothic2Notr` before each launch. A complete example (from the repository):
 
 ```sh
@@ -2219,7 +2227,7 @@ through the standard launcher only:
 
 ```bash
 BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN MOVABLE_VOBS=0 CHARACTER_VIRTUAL=1 \
-  OPENGOTHIC_CONTENT=/absolute/temporary/content \
+  JIVAT_CONTENT=/absolute/temporary/content \
   scripts/bench.sh own-mesh-physics /absolute/output
 ```
 
@@ -2250,13 +2258,13 @@ the visual-name CSV rules and fracture protection are preserved. Mesh/hull cache
 memory, and the disk navmesh key already includes the selected geometry.
 [Results](../../reports/content/2026-10-own-meshes-physics/README.md).
 
-Film mode (what `gothic-shorts film` sets): `OPENGOTHIC_BENCH_REALTIME=1` keeps the fixed steps to the wall
+Film mode (what `gothic-shorts film` sets): `JIVAT_BENCH_REALTIME=1` keeps the fixed steps to the wall
 clock and draws only the captured frame; `TEMPEST_AUDIO_LOOPBACK=48000` records the game's sound into
 `<segment>.wav` instead of playing it; `TEMPEST_WINDOW_SIZE=<w>x<h>` (points) sets the frame;
-`OPENGOTHIC_BENCH_ENCODER` replaces the x264 options (e.g. `-c:v h264_videotoolbox -b:v 24M`).
+`JIVAT_BENCH_ENCODER` replaces the x264 options (e.g. `-c:v h264_videotoolbox -b:v 24M`).
 
 Recording in real time on Ryzen (clips that judge loading and streaming at the player's pace):
-`OPENGOTHIC_BENCH_REALTIME=1 TEMPEST_WINDOW_SIZE=1920x1080 "OPENGOTHIC_BENCH_ENCODER=-c:v h264_nvenc -preset p4 -b:v 24M"
+`JIVAT_BENCH_REALTIME=1 TEMPEST_WINDOW_SIZE=1920x1080 "JIVAT_BENCH_ENCODER=-c:v h264_nvenc -preset p4 -b:v 24M"
 BENCH_HOST=ryzen scripts/bench.sh <scenario> <out>`. Read `[bench] rec stop … speed=` and `[bench] realtime:`
 in `game.log`: a take that kept pace says `speed=` 95 % or more and `kept to the wall clock` (or a lag under
 1000 ms). A 127 s city run on the x4 texture set gave 99 % and a 0.6–0.7 s lag three times in a row with
@@ -2276,9 +2284,9 @@ tower (the valley's rats and bloodflies attack him all day). Start it once per N
 compare two runs:
 
 ```sh
-OPENGOTHIC_NPC_SIM_TIER=full BENCH_HOST=dev-ubuntu \
+JIVAT_NPC_SIM_TIER=full BENCH_HOST=dev-ubuntu \
   scripts/bench.sh npc-day-parity /absolute/out/full-1
-OPENGOTHIC_NPC_SIM_TIER=simplified BENCH_HOST=dev-ubuntu \
+JIVAT_NPC_SIM_TIER=simplified BENCH_HOST=dev-ubuntu \
   scripts/bench.sh npc-day-parity /absolute/out/simplified-1
 scripts/npc_day_parity.py /absolute/out/full-1 /absolute/out/simplified-1 --label-a full --label-b simplified \
   --tolerances scripts/bench/npc-day-parity.tolerances-6c.json --out /absolute/out/report.md --json /absolute/out/report.json
@@ -2303,18 +2311,18 @@ by the dialogue menu in the window; the runner has no menu. The current exact-jo
 also checks those fields, so window/runner comparisons need to report this difference explicitly.
 Compare only runs from the same build,
 base and environment. Days of one build are byte-identical on a host and between dev-ubuntu and Ryzen, so a difference is a real change, not noise; nothing in the simulation may depend on heap addresses ([why](../../docs/world-streaming.md#why-the-day-stopped-repeating-the-lod-animation-phase-2026-11-07)). A day writes about 55 MB.
-With `OPENGOTHIC_NPC_LOGIC_AUDIT=1`, `npc-day-heights.csv` compares sampled Simplified positions with a ground ray; movement itself does not cast these verification rays. The comparer splits position errors into `stationary_both` and `moving_either` from the existing body-state column, and accepts final-HP, matched-death and stationary-p95 guards.
+With `JIVAT_NPC_LOGIC_AUDIT=1`, `npc-day-heights.csv` compares sampled Simplified positions with a ground ray; movement itself does not cast these verification rays. The comparer splits position errors into `stationary_both` and `moving_either` from the existing body-state column, and accepts final-HP, matched-death and stationary-p95 guards.
 
 A Society ownership A/B runs the same day twice from one build: the control without Society variables,
-the other with `OPENGOTHIC_SOCIETY_WORLD=<out>/world.json`, `OPENGOTHIC_SOCIETY_PILOT_GROUP=32`,
-`OPENGOTHIC_SOCIETY_PILOT_WIDE=1`, `OPENGOTHIC_SOCIETY_PILOT_EARLY=1` and empty
-`OPENGOTHIC_SOCIETY_CONFIG`/`OPENGOTHIC_SOCIETY_WEIGHTS`. The transport uploads only the scenario, so
+the other with `JIVAT_SOCIETY_WORLD=<out>/world.json`, `JIVAT_SOCIETY_PILOT_GROUP=32`,
+`JIVAT_SOCIETY_PILOT_WIDE=1`, `JIVAT_SOCIETY_PILOT_EARLY=1` and empty
+`JIVAT_SOCIETY_CONFIG`/`JIVAT_SOCIETY_WEIGHTS`. The transport uploads only the scenario, so
 `scripts/ryzen.sh` produces the export inside the run output with the same runner and base before the
 game starts (`gothic-body-runner --society-export`); a file already present is left as is. Compare with
 `--require-journal-identical true --require-done true --require-full-length true`
 ([D1 note](../../reports/engine/2026-11-26-society-idle/README.md)).
 
-Use `npc-day-parity.tolerances.json` for Full and `OPENGOTHIC_NPC_SIMPLE_MOVE=0` controls against
+Use `npc-day-parity.tolerances.json` for Full and `JIVAT_NPC_SIMPLE_MOVE=0` controls against
 the current-main noise floor. It requires identical nonhero sample fields except `tier` and all
 nonhero events, including the final post-sample tick. Active Simplified/auto use
 `npc-day-parity.tolerances-6c.json`: TA ≥99.5%, ZS and standard start coverage ≥99%, stationary
@@ -2679,14 +2687,14 @@ The native placed-Item contract also moves the mover-child Item before saving
 and checks its identity and exact matrix on reload. Linux builds and all four
 physics contracts pass after explicit signed Guild comparisons in the fixture.
 
-`OpenGothic/common/testbench.cpp` and `testbench_<family>.cpp` (including healing in
+`Jivat/common/testbench.cpp` and `testbench_<family>.cpp` (including healing in
 `testbench_healing.cpp`, cloth in `testbench_cloth.cpp`, water film in `testbench_water_film.cpp`, water / corpse-water in `testbench_water.cpp` and hero / human NPC
-CharacterVirtual in `testbench_character.cpp` and ground monsters in `testbench_monster.cpp`, destruction in `testbench_destruction.cpp`, physics-trace debug commands in `testbench_traces.cpp`, movable objects/candles, physics noise and spells in `testbench_movables.cpp`, item wake in `testbench_item_wake.cpp` and living bodies in `testbench_living.cpp`, ragdolls in `testbench_ragdoll.cpp` and own meshes / chests in `testbench_own_mesh.cpp`, archery in `testbench_archery.cpp`, melee in `testbench_melee.cpp` and routine return / guard in `testbench_routine.cpp`, manual-aim spot probes in `testbench_aim_spots.cpp`, hero / NPC commands in `testbench_npc_commands.cpp`, physics / world / time in `testbench_world.cpp`, scenario control in `testbench_control.cpp` and conversation / AI probes in `testbench_dialog.cpp`), inert unless `OPENGOTHIC_BENCH` is set. Hooks: the fixed time step and
+CharacterVirtual in `testbench_character.cpp` and ground monsters in `testbench_monster.cpp`, destruction in `testbench_destruction.cpp`, physics-trace debug commands in `testbench_traces.cpp`, movable objects/candles, physics noise and spells in `testbench_movables.cpp`, item wake in `testbench_item_wake.cpp` and living bodies in `testbench_living.cpp`, ragdolls in `testbench_ragdoll.cpp` and own meshes / chests in `testbench_own_mesh.cpp`, archery in `testbench_archery.cpp`, melee in `testbench_melee.cpp` and routine return / guard in `testbench_routine.cpp`, manual-aim spot probes in `testbench_aim_spots.cpp`, hero / NPC commands in `testbench_npc_commands.cpp`, physics / world / time in `testbench_world.cpp`, scenario control in `testbench_control.cpp` and conversation / AI probes in `testbench_dialog.cpp`), inert unless `JIVAT_BENCH` is set. Hooks: the fixed time step and
 the capture in `MainWindow` (in film mode the captured frame replaces the window's), the AI bridge's lines
 and voices (`TestBench::aiLine`, `aiVoiceEnd`, `aiHeard`, `aiBusy`), an npc's lines of the game and SVMs
 (`TestBench::npcOutput` in `Npc::nextAiAction`), the OpenAL loopback device in Tempest's
 `SoundDevice`, `TEMPEST_WINDOW_SIZE` in Tempest's macOS and X11 backends, `FootIk::playerProbe` (legs before and after IK),
-`Pose::playerProbe` (the animated pose, what plays, `AnimBlend`; `OPENGOTHIC_ANIBLEND_LOG=1` logs the hero's
+`Pose::playerProbe` (the animated pose, what plays, `AnimBlend`; `JIVAT_ANIBLEND_LOG=1` logs the hero's
 switches bone by bone),
 `LipSync::subjectProbe` (the mouth), `Flinch::subjectProbe` (blows), `TalkGestures::subjectProbe` (the hands), `EyeBlink::subjectProbe` (blinks), `Camera::setNearClip`
 (`view clean`), `DrawCommands::hiddenTypes` (`view hide`), `Npc::transformInto` (`transform`), and
@@ -2700,8 +2708,8 @@ run and wait for any other game's process to finish.
 
 ```sh
 NO_BUILD=1 MOVABLE_VOBS=1 CHARACTER_VIRTUAL=0 scripts/bench.sh character-virtual-probe .bench/character-probe
-NO_BUILD=1 MOVABLE_VOBS=1 CHARACTER_VIRTUAL=0 OPENGOTHIC_BENCH_TAKE=off scripts/bench.sh character-virtual .bench/character-off
-NO_BUILD=1 MOVABLE_VOBS=1 CHARACTER_VIRTUAL=1 OPENGOTHIC_BENCH_TAKE=on scripts/bench.sh character-virtual .bench/character-on
+NO_BUILD=1 MOVABLE_VOBS=1 CHARACTER_VIRTUAL=0 JIVAT_BENCH_TAKE=off scripts/bench.sh character-virtual .bench/character-off
+NO_BUILD=1 MOVABLE_VOBS=1 CHARACTER_VIRTUAL=1 JIVAT_BENCH_TAKE=on scripts/bench.sh character-virtual .bench/character-on
 ```
 
 Preparation searches actual supported geometry deterministically, in waypoint-name order. Nearby NPCs use
@@ -2753,7 +2761,7 @@ that mode's initial `CHARACTER_VIRTUAL`. Its first command snapshots the loaded 
 first world tick. The comparator checks saved-versus-loaded and OFF-versus-ON positions to 1 cm.
 
 Performance uses `character-virtual-performance` in two more fresh processes, with a build
-configured with `-DOPENGOTHIC_ENABLE_APP_CADENCE=ON`. It records an uncaptured 30-second normal app-clock
+configured with `-DJIVAT_ENABLE_APP_CADENCE=ON`. It records an uncaptured 30-second normal app-clock
 window of walking to and fro; `appcadence.csv` supplies complete app-frame intervals and
 `character-frames.csv` supplies native physics-step cost. Video capture runs at a fixed 30 Hz and
 must never be presented as game FPS. Limits are +0.3 ms native physics p95 and 5% mean FPS loss.
@@ -2768,7 +2776,7 @@ for the single requested `SCENARIO=m5b` check, without changing the user's Gothi
 
 `NPC_CHARACTER_VIRTUAL=0|1` sets the independent `[GAME] npc_character_virtual` before loading
 in both `bench.sh` and `e2e.sh`. The production default is **1** since 2026-10-16; the hero's setting is independent.
-`OPENGOTHIC_BENCH_TAKE=off|on` selects the same NPC flag inside the comparison scripts.
+`JIVAT_BENCH_TAKE=off|on` selects the same NPC flag inside the comparison scripts.
 
 `npc-character-virtual` sends its own human NPC through the stock forest stairs, doorway and
 Coragon tavern using native `AI_GoToPoint`, then records native bench sitting and standing.
@@ -2783,7 +2791,7 @@ The mug must settle on the floor before recording. `npc-character-frames.csv` an
 stalls, prop mass/contact/displacement and the maximum frame-to-frame height change.
 Sitting also records the authored animation-socket alignment, which is included in that maximum.
 
-`OPENGOTHIC_NPC_CHARACTER_TRACE=1` enables opt-in support/contact diagnostics for the route actor.
+`JIVAT_NPC_CHARACTER_TRACE=1` enables opt-in support/contact diagnostics for the route actor.
 On a physical or model height change above 10 cm, `npc_character_support_trace` records that frame
 and five preceding frames, with native body ID, layer, mass, visual/class, support normal/velocity
 and all active contacts. Each sample distinguishes the state before movement, after native update
@@ -2817,8 +2825,8 @@ analyzer; the report then explicitly states the selected coverage.
 video. Run the same binary and save in separate fresh OFF/ON processes:
 
 ```sh
-NO_BUILD=1 MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=0 OPENGOTHIC_BENCH_TAKE=off scripts/bench.sh monster-character-virtual .bench/monster-character-off
-NO_BUILD=1 MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=1 OPENGOTHIC_BENCH_TAKE=on scripts/bench.sh monster-character-virtual .bench/monster-character-on
+NO_BUILD=1 MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=0 JIVAT_BENCH_TAKE=off scripts/bench.sh monster-character-virtual .bench/monster-character-off
+NO_BUILD=1 MOVABLE_VOBS=1 MONSTER_CHARACTER_VIRTUAL=1 JIVAT_BENCH_TAKE=on scripts/bench.sh monster-character-virtual .bench/monster-character-on
 ```
 
 The wolf follows the actual hero with native `AI_GoToNpc` across stock city stairs
@@ -2928,7 +2936,7 @@ and releases it separately for each case. Run both `npc_character_virtual` setti
 The `eye` commands are an independent navigation sensor fixture. They leave combat's 16 body rays
 and bridge observations unchanged. Run with `gothic-body-runner --mode lockstep`; all output paths
 must be absolute. The runner also builds on macOS (POSIX target).
-For timing, set `OPENGOTHIC_BODY_TRACE=0` to suppress the runner's default combat journal;
+For timing, set `JIVAT_BODY_TRACE=0` to suppress the runner's default combat journal;
 `run.sh` below sets this explicitly. Eye timing and snapshots use their own journals.
 
 ```text
@@ -2960,7 +2968,7 @@ collision with the fence; the performance pool `lobart` stays inside the field a
 
 ### Cached destruction
 
-Build the local stock-world cache once with `scripts/fracture.sh`; `OPENGOTHIC_FRACTURE` overrides
+Build the local stock-world cache once with `scripts/fracture.sh`; `JIVAT_FRACTURE` overrides
 `~/.local/share/gothic-ai/fracture`. `scripts/fracture.sh verify` repeats the cut with seed 601 and
 compares bytes, closed surfaces, convexity, UVs and shell volume. Game assets stay outside git.
 
@@ -2976,14 +2984,14 @@ DESTRUCTION=0 scripts/bench.sh destruction-off .bench/destruction-performance/of
 DESTRUCTION=1 scripts/bench.sh destruction-on .bench/destruction-performance/on
 python3 scripts/destruction_compare.py performance .bench/destruction-performance
 DESTRUCTION=0 scripts/bench.sh destruction-disabled .bench/destruction-disabled
-OPENGOTHIC_FRACTURE= scripts/bench.sh destruction-disabled .bench/destruction-no-cache
+JIVAT_FRACTURE= scripts/bench.sh destruction-disabled .bench/destruction-no-cache
 python3 scripts/destruction_compare.py disabled .bench/destruction-disabled
 python3 scripts/destruction_compare.py disabled .bench/destruction-no-cache
 ```
 
 Use the same host and binary for both performance runs. They measure thirty seconds of completed app
 frames with the normal game clock, including the exact frame containing five native breaks, and
-native physics-step costs. Configure local builds with `-DOPENGOTHIC_ENABLE_APP_CADENCE=ON`;
+native physics-step costs. Configure local builds with `-DJIVAT_ENABLE_APP_CADENCE=ON`;
 the Ryzen runner enables it automatically. Capture cadence is not game FPS.
 The five-body comparison uses an open stock-world arena with native floor and projectile/blast
 visibility checks; the crate/barrel acceptance pair stays in Coragon's tavern.
@@ -3044,7 +3052,7 @@ video or per-frame mesh snapshots. `appcadence.csv` contains completed app frame
 intervals; `cloth-physics.csv` contains native physics step costs.
 `cloth_measure_before` and `cloth_measure_after` include actual soft-body counts
 and physics p95. Capture cadence is not game FPS. Local performance builds need
-`-DOPENGOTHIC_ENABLE_APP_CADENCE=ON`; Ryzen enables this option automatically.
+`-DJIVAT_ENABLE_APP_CADENCE=ON`; Ryzen enables this option automatically.
 `RYZEN_BENCH_CLASS=quiet` waits for the other queued work to finish and reserves
 the machine for the timing run; ordinary benches retain `quick`. Set
 `BENCH_HOST=ryzen` for the complete ON/OFF pair. A local cadence scenario refuses
@@ -3060,7 +3068,7 @@ to start when its build lacks this option, including after an automatic fallback
 | `cloth wind calm\|natural\|gust` | Smoothly set the common world wind scale to 0, 1 or 2. |
 | `foliage wait-gust\|wait-lull [lead_ms] [z_cm]` | Wait until the peak of the world's next gust (or the middle of the calm between two) is `lead_ms` ahead (4000) at the place `z_cm` (the camera of the last frame): the gust travels along +Z at 5 m/s, so a place hears it 2 ms per cm of `z` later. Changes nothing in the world, writes the event `foliage_wait` with `front_delay_ms`. |
 | `grass wait [timeout_ms]` | Hold the scenario in real time until the grass ring of the camera's place is built (20000); returns at once without a grass field, takes at least 90 ms with one. Writes the event `grass_ready` with the counts of `grass stats`; a timeout aborts the run. |
-| `grass stats` | Write the event `grass_stats` with the last frame's counts: `cells`, `blades_stored`, `blades_drawn`, `triangles`, `buffer_bytes`, `cells_waiting`, `draws`. With `OPENGOTHIC_GRASS_WASTE=1` also `draw_us` (the mean CPU time of the field's draw, microseconds) and `waste`: of the submitted blades those the vertex shader drops (`gone`), those out of the view (`out`), and what cells cut into squares of 4, 2 and 1 m would submit (`squares`); counted once in 30 frames. |
+| `grass stats` | Write the event `grass_stats` with the last frame's counts: `cells`, `blades_stored`, `blades_drawn`, `triangles`, `buffer_bytes`, `cells_waiting`, `draws`. With `JIVAT_GRASS_WASTE=1` also `draw_us` (the mean CPU time of the field's draw, microseconds) and `waste`: of the submitted blades those the vertex shader drops (`gone`), those out of the view (`out`), and what cells cut into squares of 4, 2 and 1 m would submit (`squares`); counted once in 30 frames. |
 | `grass parts <mask>` | Switch parts of the grass's look off, to weigh what each does to the tone (`Grass::Part`, `common/graphics/grass/grassdiag.h`): 1 the ground's shade between the blades, 2 the ground's look of the grass from afar, 4 the tips' tint, 8 the blade's darker root, 16 the ambient shade at the root, 32 the blade's own normal; 64 paints the blades red and the ground in bands of the distance from the camera (2, 3.5, 5 and 10 m), 128 hides the blades. `193` paints the ground of the grass material alone (the mask of `scripts/grass_look.py`); `16384` draws a road with `track` as with its `verge` alone, the painted road and the strip; `32768` takes the blades through their whole vertex stage and then off the screen, so nothing of them is rasterised (`perf-grass.bench`: the blades' cost by parts); `0` gives the look back. |
 | `cloth checkpoint <label>` | Record physical/rendered vertex counts, anchor error, current and lifetime maximum vertex speed, recovery count, projectile counters and the selected cloth's rendered vertices in cm. |
 | `cloth arrow-npc behind\|ahead` | Invoke one synchronous production `moveBullet` segment with a native precise arrow and a fixture NPC behind or ahead of the selected authored banner. Verify the native bone hit and cloth arrow-pass delta 1 or 0. |
@@ -3101,7 +3109,7 @@ the bloodfly control must stay on the legacy path.
 `monster-character-virtual-attacks` checks wolf lunge and fieldraider charge numerically;
 `monster-character-virtual-performance` measures twenty ground monsters for 30 seconds
 without capture. Run performance on Mac with `BENCH_HOST=local` and a build configured
-with `-DOPENGOTHIC_ENABLE_APP_CADENCE=ON`. The opt-in flag remains OFF by default.
+with `-DJIVAT_ENABLE_APP_CADENCE=ON`. The opt-in flag remains OFF by default.
 
 `monster-character-virtual-stairs` pins the part-1 chase to `NW_CITY_TO_FARM2_09`
 and records a twelve-second `wolf_stairs` take with `watch id`, `cam follow` and
@@ -3111,7 +3119,7 @@ ExtendedUpdate/WalkStairs positions. A recorded take still needs framing review;
 the report documents the accepted pair and the earlier obstructed diagnostics.
 For the stair pair, `uv run scripts/monster_character_virtual_videos.py foliage --out DIR`
 creates twelve transparent leaf/grass PNG overrides. Pass the same absolute
-`OPENGOTHIC_TEXTURES=DIR` to both fresh processes: ground, trunks and all collision
+`JIVAT_TEXTURES=DIR` to both fresh processes: ground, trunks and all collision
 meshes remain intact. The video title discloses the render-only foliage removal.
 The monster stair policy uses only the remaining horizontal request instead of
 Jolt's extra 2 cm minimum advance. It retains the full guild step (wolf 60 cm,

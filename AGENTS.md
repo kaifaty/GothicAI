@@ -1,6 +1,6 @@
 # Instructions for agents
 
-Start with the relevant section of the [project map](docs/README.md). Before working in [server/](server/AGENTS.md), [OpenGothic/ai_bridge/](OpenGothic/ai_bridge/AGENTS.md) or [mods/](mods/AGENTS.md), read its local rules. Codex and Claude Code share [skills](.agents/skills/). Read the applicable `SKILL.md`.
+Start with the relevant section of the [project map](docs/README.md). Before working in [server/](server/AGENTS.md), [Jivat/ai_bridge/](Jivat/ai_bridge/AGENTS.md) or [mods/](mods/AGENTS.md), read its local rules. Codex and Claude Code share [skills](.agents/skills/). Read the applicable `SKILL.md`.
 
 ## Engine, Mod Kit and games
 

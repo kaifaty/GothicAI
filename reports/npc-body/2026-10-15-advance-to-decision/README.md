@@ -9,7 +9,7 @@ Now limits the very tick of the world at parallel load.
 ## Design
 
 - **Runner**, team `arena_advance`
-  ([`bodyrunner.cpp`](../../../OpenGothic/game/bodyrunner.cpp)). Ticks one at a time. After each
+  ([`bodyrunner.cpp`](../../../Jivat/game/bodyrunner.cpp)). Ticks one at a time. After each
   the typology pumps the watchmen of the management, as a survey would do `body_events`. Then he looks at it
   observations queued after a previous inspection. For every observed NPC
   the last line of his lease is taken; if it passes the same condition as the customer checks

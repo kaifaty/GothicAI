@@ -143,7 +143,7 @@ def _stage_qem(recipe: flora_recipe.FloraRecipe, work_dir: Path) -> None:
         mid_p = mid_dir / f"{sp.name}_40k.npz"
         if not mid_p.is_file():
             host = _gpu_host(recipe)
-            # Stage 3A: GPU CuMesh 40k + repair on dev-ubuntu (convert TRELLIS Z-up -> OpenGothic Y-up)
+            # Stage 3A: GPU CuMesh 40k + repair on dev-ubuntu (convert TRELLIS Z-up -> Jivat Y-up)
             _run([
                 "ssh", host,
                 f"mkdir -p {rdir}/mid40k && cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && python - <<'PY'\n"
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Unified GothicAI Flora Pipeline (GrassField pack + standalone vob)")
     p.add_argument("recipe", type=Path, help="Path to flora.json recipe")
     p.add_argument("work_dir", type=Path, help="Working directory for intermediate build/audit files")
-    p.add_argument("content_root", type=Path, help="Target OPENGOTHIC_CONTENT directory (for --install)")
+    p.add_argument("content_root", type=Path, help="Target JIVAT_CONTENT directory (for --install)")
     p.add_argument("--skip-gen", action="store_true")
     p.add_argument("--skip-qem", action="store_true")
     p.add_argument("--skip-bake", action="store_true")

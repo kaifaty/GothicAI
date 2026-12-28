@@ -12,7 +12,7 @@ On closed runs Ryzen reached: 60 point — main 50/60, first 51/60 window, local
 
 ## Change
 
-[`KnownRoads::updateGuidance`](../../../OpenGothic/common/game/knownroads.cpp), commission `705d1601`:
+[`KnownRoads::updateGuidance`](../../../Jivat/common/game/knownroads.cpp), commission `705d1601`:
 
 - **Progress.** The distance from NPC to the route is considered at the `[progress − 6,5 м, progress + 6,5 м]` segment at the end of the segments and the base of the perpendiculars; between these points it is monotonous. Progress is the closest of local minimums, not less than the current one. The minimum at the front edge of the window, where the distance is still decreasing, is the beginning of the section outside the window. It doesn't count, so progress doesn't crawl through the window, even while NPC is standing. The nearest point of the whole broken.
 - **After restructuring** the same is true for the first `startOffset + 6,5 м` route. `startOffset` — distance from NPC to the first node (`Path::startOffsetCm`).
@@ -186,7 +186,7 @@ Before the carrot divergence, the runs coincide in bitwise. "Behind" is the angl
 
 ## Checks
 
-- `gothic-navigation-roads-contract` (`cmake --build OpenGothic/build --target check-navigation-roads` on Mac): passed. Chance `guidanceHairpin`:
+- `gothic-navigation-roads-contract` (`cmake --build Jivat/build --target check-navigation-roads` on Mac): passed. Chance `guidanceHairpin`:
   - U-image road: 20 m east, 10 m north, 40 m west. point (3; 7) m long distance in 3 m, the first in 7 m. Progress remains 3 m, without jumping by 47 m - both during the primary projection and during movement.
   - The passage through the turn gives the same projection as the entire broken one, at eight points.
   - NPC standing on the turn in 17 m ahead: 5 decisions in a row progress remains 3 m.

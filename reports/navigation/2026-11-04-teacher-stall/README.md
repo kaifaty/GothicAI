@@ -38,11 +38,11 @@ Everyone has in common: starting in a "busy" cell is a normal situation due to b
 
 ### Why is that so
 
-The teacher ([`navmemoryteacher.cpp`](../../../OpenGothic/common/navmemoryteacher.cpp)) plans a near card of 64×64 cells over 25 cm with a 15 cm reserve around each dangerous cell "Under the body" it only forgives cells that are touched by the 15 circle (this is the 1–4 central cells). If the leg cell itself is dangerous, it seeks a way out no further than 1 m. Otherwise, it searches for the start cell no further than 125 cm, and the segment to it must pass without touching the supply of other dangerous cells. I didn't find it -- `start_not_found`: no keys. Memory does not change: the eye does not see the cage under the feet, and the teacher stands until the end of the episode.
+The teacher ([`navmemoryteacher.cpp`](../../../Jivat/common/navmemoryteacher.cpp)) plans a near card of 64×64 cells over 25 cm with a 15 cm reserve around each dangerous cell "Under the body" it only forgives cells that are touched by the 15 circle (this is the 1–4 central cells). If the leg cell itself is dangerous, it seeks a way out no further than 1 m. Otherwise, it searches for the start cell no further than 125 cm, and the segment to it must pass without touching the supply of other dangerous cells. I didn't find it -- `start_not_found`: no keys. Memory does not change: the eye does not see the cage under the feet, and the teacher stands until the end of the episode.
 
 The body is much thinner than these 15 cm: capsule CharacterVirtual - radius 8,2 cm ([nav-sim](../2026-11-04-nav-sim-research/README.md)). It is close to what the teacher thinks is impassable.
 
-To see what is under the body, the test bench at `OPENGOTHIC_NAV_STALL_TRACE=1` in the first solution of each `start_not_found` band and then once in 5 with writes a portion of the near card ±10 cells around the legs. Next to the truth is written in the same system (`rasterLocal`, erosion of 20 cm). Run: 20 of follow routes that stuck in previous measurements, teacher without exit. Total 305 of such personnel ([`nav_teacher_stall.py stalls`](../../../scripts/nav_teacher_stall.py)).
+To see what is under the body, the test bench at `JIVAT_NAV_STALL_TRACE=1` in the first solution of each `start_not_found` band and then once in 5 with writes a portion of the near card ±10 cells around the legs. Next to the truth is written in the same system (`rasterLocal`, erosion of 20 cm). Run: 20 of follow routes that stuck in previous measurements, teacher without exit. Total 305 of such personnel ([`nav_teacher_stall.py stalls`](../../../scripts/nav_teacher_stall.py)).
 
 | What's in the shot | Footage from 305 |
 |---|---:|
@@ -64,7 +64,7 @@ Cells closer to 50 cm from the legs (4331 dangerous from the legs 7320):
 
 Median height ledge by frames - 89 cm, quartiles 74 and 124 cm. These are counters, tables, drawers and ledges.
 
-**Conclusion.** The body is standing on the floor close to the object height of about 90 cm. The memory classifier ([`navigationmemory.cpp`](../../../OpenGothic/common/game/navigationmemory.cpp), `classify`) marks both sides of any difference greater than a step (50 cm) between neighboring cells by 25 cm: upper cell is `ledge`, lower cell — `drop`. So the floor at each counter is a `drop` strip, the width of the cage, and the top of the counter — `ledge`. If the body is thin and runs, it presses against the object: legs and neighboring cells fall into this band. Walls behave the same way: the hit of a beam into the wall marks the cage in which the face lies.
+**Conclusion.** The body is standing on the floor close to the object height of about 90 cm. The memory classifier ([`navigationmemory.cpp`](../../../Jivat/common/game/navigationmemory.cpp), `classify`) marks both sides of any difference greater than a step (50 cm) between neighboring cells by 25 cm: upper cell is `ledge`, lower cell — `drop`. So the floor at each counter is a `drop` strip, the width of the cage, and the top of the counter — `ledge`. If the body is thin and runs, it presses against the object: legs and neighboring cells fall into this band. Walls behave the same way: the hit of a beam into the wall marks the cage in which the face lies.
 
 The eye can't fix it:
 
@@ -105,7 +105,7 @@ Shares - from decisions away; the "remainder" is standing - other (rules in the 
 
 ### Teacher: Exit by body certificate
 
-Edited only in [`NavMemoryTeacher::decide`](../../../OpenGothic/common/navmemoryteacher.cpp). `NavigationMemory` the first part of the network is still visible `learner_input`.
+Edited only in [`NavMemoryTeacher::decide`](../../../Jivat/common/navmemoryteacher.cpp). `NavigationMemory` the first part of the network is still visible `learner_input`.
 
 1. **Own body trace.** Each decision is taken by the teacher to transfer the former foot points to the current body system: turn to the previous turn × 9° (NpcKeys without weapons rotates 90°/s, solutions once in 100 ms) and shift to the observed speed × 0,1 s The same model the teacher used to move the target. The last 3 m of track is stored, no more than 100 points. In the air, when falling, climbing and swimming, the trail is erased.
 2. **No start cage - exit.** When `start()` finds nothing, the teacher searches for the near cell path (8 neighbors, no cut corners, no longer than 3 m):
@@ -130,7 +130,7 @@ The previous rules are not affected: found start, A*stock 15 see price unknown, 
 
 ### Carrot follow: Loss without standing
 
-In `FollowTrail::unseen` ([`followtrail.cpp`](../../../OpenGothic/common/game/followtrail.cpp)), the lost object, with the line closed and the direction continued (`heading`), now costs "by ear,"as yet unseen. The direction to the object is turned by steps along 15° in both directions to 90°, the first point in 6 m is taken, the path to which does not cross the observed static hazard and which is not closer to 2,5 m to the object. New source — `aside`. The next one to stand at the last point seen (`last_seen`) will only be if everything is closed. The pass check (`nearFree`/`nearClear`) has not changed.
+In `FollowTrail::unseen` ([`followtrail.cpp`](../../../Jivat/common/game/followtrail.cpp)), the lost object, with the line closed and the direction continued (`heading`), now costs "by ear,"as yet unseen. The direction to the object is turned by steps along 15° in both directions to 90°, the first point in 6 m is taken, the path to which does not cross the observed static hazard and which is not closer to 2,5 m to the object. New source — `aside`. The next one to stand at the last point seen (`last_seen`) will only be if everything is closed. The pass check (`nearFree`/`nearClear`) has not changed.
 
 The `navdemos follow-lost aside|last-seen` switch ( `aside`, `FollowTrail::setLostAside` by default) returns the previous rule to the same runner.
 
@@ -138,7 +138,7 @@ The `navdemos follow-lost aside|last-seen` switch ( `aside`, `FollowTrail::setLo
 
 - `navdemos teacher-pace own|walk|run` imposes a teacher's pace outside follow, as `--force-pace` policy (follow still governs `follow-run`).
 - `episode.json` teachers: `teacher_body_exit`, `teacher_pace`, `teacher_branches` – which rule `decide` gave keys, according to all solutions; `teacher_far_idle` — (forward = strafe = 0) is further from the target  5 m for follow and 2 m for others; `teacher_far_decisions`.  follow 's still out `follow_lost`.
-- `teacher-paths.jsonl`: `teacher_branch`, `body_exit_cm`;  `OPENGOTHIC_NAV_STALL_TRACE=1` – the area of memory and intrusion at the feet (`stall_patch`).
+- `teacher-paths.jsonl`: `teacher_branch`, `body_exit_cm`;  `JIVAT_NAV_STALL_TRACE=1` – the area of memory and intrusion at the feet (`stall_patch`).
 - [`nav_teacher_stall.py`](../../../scripts/nav_teacher_stall.py) and [`nav-teacher-stall-remote.sh`](../../../scripts/nav-teacher-stall-remote.sh) submit all measurements of this report: gq applications under `nav_job.py`, results in `/mnt/shared/gothic-ai/nav-teacher-stall/`.
 
 ## Follow validation

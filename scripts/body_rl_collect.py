@@ -15,7 +15,7 @@ a lockstep-only schedule. The fork template plays the bench opening once (--fork
 episode forks right before `bodyarena`. Between decisions the runner advances on its own (arena_advance) to
 the tick where the per-tick loop would decide next; --per-tick keeps one round trip per tick.
 The world outside the arena is frozen and the actors draw their own script randomness: such a
-rollout equals the realtime driver in the live world with OPENGOTHIC_BODY_SCRIPT_RNG=isolated.
+rollout equals the realtime driver in the live world with JIVAT_BODY_SCRIPT_RNG=isolated.
 
 Stage 9.3 additions. --opponent gives frozen checkpoints of a self-play pool: a duel against one of
 them owns both actors (arena opponent_owned), the opponent's rows go to its own runtime and it
@@ -54,10 +54,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Training culls: foot IK only for arena actors, no animation far away, the rest of the world frozen,
 # and the arena actors' script randomness isolated from it (which makes the frozen world exact).
-TRAINING_ENV = {"OPENGOTHIC_FOOTIK_WATCHED_ONLY": "1", "OPENGOTHIC_ANIM_SKIP_FAR": "1",
-                "OPENGOTHIC_FREEZE_WORLD": "1", "OPENGOTHIC_BODY_SCRIPT_RNG": "isolated", "DISPLAY": "",
+TRAINING_ENV = {"JIVAT_FOOTIK_WATCHED_ONLY": "1", "JIVAT_ANIM_SKIP_FAR": "1",
+                "JIVAT_FREEZE_WORLD": "1", "JIVAT_BODY_SCRIPT_RNG": "isolated", "DISPLAY": "",
                 "WAYLAND_DISPLAY": "", "GOTHIC_AI": "0", "VK_DRIVER_FILES": "/nonexistent/no-vulkan.json",
-                "VK_ICD_FILENAMES": "/nonexistent/no-vulkan.json", "OPENGOTHIC_TEXTURES": "",
+                "VK_ICD_FILENAMES": "/nonexistent/no-vulkan.json", "JIVAT_TEXTURES": "",
                 "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 HEARTBEAT_EVERY_S = 0.25
 # Longest arena_advance; keeps the bounded native queues far from overflow between drains.

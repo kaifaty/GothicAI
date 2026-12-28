@@ -60,7 +60,7 @@ out.write_text(json.dumps({
     "cpu": next(l.split(":", 1)[1].strip() for l in run("lscpu").splitlines() if l.startswith("Model name")),
     "compiler": run("c++", "--version").splitlines()[0], "flags": flags,
     "embree": "4.4.0 release archive, sha256 cb3d4402...3c57",
-    "jolt": "OpenGothic/lib/JoltPhysics 5.6.0, engine options, x86-64-v3, CROSS_PLATFORM_DETERMINISTIC"}, indent=1) + "\n")
+    "jolt": "Jivat/lib/JoltPhysics 5.6.0, engine options, x86-64-v3, CROSS_PLATFORM_DETERMINISTIC"}, indent=1) + "\n")
 EOF
 cache="$task/cache/test-episodes.pkl"
 static="$rays/static.bin"

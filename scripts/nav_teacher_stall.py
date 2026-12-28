@@ -132,7 +132,7 @@ def episode_row(directory, value):
                body_exit=episode.get("teacher_body_exit"), teacher_pace=episode.get("teacher_pace"),
                branches=episode.get("teacher_branches"), far_idle=episode.get("teacher_far_idle"),
                far_decisions=episode.get("teacher_far_decisions"), pace=episode.get("pace"),
-               base_fingerprint=os.environ.get("OPENGOTHIC_BASE_FINGERPRINT"))
+               base_fingerprint=os.environ.get("JIVAT_BASE_FINGERPRINT"))
     if value["goal_kind"] == "follow":
         row["follow"] = follow.episode_follow(directory)
         row["follow_lost"] = episode.get("follow_lost")
@@ -148,13 +148,13 @@ def validation(args):
             raise ValueError("--model must be teacher or a weight file")
         if args.pace not in ("run", "walk"):
             raise ValueError("A pace-input policy needs --pace run|walk")
-        os.environ["OPENGOTHIC_NAV_FORCE_PACE"] = args.pace
+        os.environ["JIVAT_NAV_FORCE_PACE"] = args.pace
     else:
-        os.environ.pop("OPENGOTHIC_NAV_FORCE_PACE", None)
+        os.environ.pop("JIVAT_NAV_FORCE_PACE", None)
     if args.trace:
-        os.environ["OPENGOTHIC_NAV_STALL_TRACE"] = "1"
+        os.environ["JIVAT_NAV_STALL_TRACE"] = "1"
     else:
-        os.environ.pop("OPENGOTHIC_NAV_STALL_TRACE", None)
+        os.environ.pop("JIVAT_NAV_STALL_TRACE", None)
     values = scenarios(args)
     workers = min(args.parallel, len(values))
     started = time.monotonic()
@@ -164,7 +164,7 @@ def validation(args):
                     exit=args.exit, lost=args.lost, pace=args.pace, limit_ms=args.limit_ms,
                     runner_sha256=follow.sha256(args.runner), manifest=str(args.manifest),
                     detour=str(args.detour) if args.detour else None, action_seed=ACTION_SEED,
-                    base_fingerprint=os.environ.get("OPENGOTHIC_BASE_FINGERPRINT"))
+                    base_fingerprint=os.environ.get("JIVAT_BASE_FINGERPRINT"))
     if (args.output / "identity.json").is_file() and read_json(args.output / "identity.json") != identity:
         raise ValueError(f"Refusing different inputs at {args.output}")
     follow.write_json(args.output / "identity.json", identity)
@@ -227,7 +227,7 @@ def validation(args):
 def stalls(args):
     """Why there is no start cell: memory around the feet against the navmesh truth.
 
-    Reads the stall_patch fields of teacher-paths.jsonl (OPENGOTHIC_NAV_STALL_TRACE=1).
+    Reads the stall_patch fields of teacher-paths.jsonl (JIVAT_NAV_STALL_TRACE=1).
     A cell is near the feet when its square lies within 50 cm of the body origin.
     """
     names = ("wall", "ledge", "drop", "water", "movable")

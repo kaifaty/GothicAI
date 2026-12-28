@@ -5,8 +5,8 @@
         reports/archery/2026-11-04-quiver-mount/research/analysis.py [--base <base dir>] [--out <dir>]
 
 Reads HUMANS.MDH, the walk/run/sneak clips, the naked body and armour meshes, a sword and the arrow,
-and the quiver model (OPENGOTHIC_CONTENT of reports/content/2026-11-quiver). Places the quiver as
-OpenGothic/common/graphics/mesh/quiver.cpp does (Quiver::fit), and the candidates of research.md, and prints:
+and the quiver model (JIVAT_CONTENT of reports/content/2026-11-quiver). Places the quiver as
+Jivat/common/graphics/mesh/quiver.cpp does (Quiver::fit), and the candidates of research.md, and prints:
 1. the right hand and forearm path in the pelvis axes, the clearance to the quiver and to the arrows over its
    mouth; the left hand against the sword on the left hip (ZS_SWORD) for comparison;
 2. the pelvis's acceleration from the 25 fps keys as the engine interpolates them (linear) and smooth (cubic),

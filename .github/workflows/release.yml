@@ -151,10 +151,10 @@ jobs:
 
       - name: The converter passes its self-test and refuses a folder without Gothic II
         env:
-          OPENGOTHIC_BASE_CACHE: ${{ runner.temp }}\base-cache  # a throwaway cache, nothing in AppData
+          JIVAT_BASE_CACHE: ${{ runner.temp }}\base-cache  # a throwaway cache, nothing in AppData
         run: |
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
-          $convert = Join-Path $env:GITHUB_WORKSPACE 'OpenGothic\build\opengothic\content-convert.exe'
+          $convert = Join-Path $env:GITHUB_WORKSPACE 'Jivat\build\jivat\content-convert.exe'
           & $convert --self-test
           if ($LASTEXITCODE) { throw "content-convert --self-test failed with exit code $LASTEXITCODE" }
           $empty = Join-Path $env:RUNNER_TEMP 'Игры Götik 🙂'
@@ -206,7 +206,7 @@ jobs:
       - name: Verify the Windows base format and record the world pin
         if: inputs.release != 'none'
         shell: pwsh
-        run: python scripts/content/world/world_lock.py "$env:GITHUB_SHA" --build-format OpenGothic/build/baseimport-generated/baseformat.h --out "$env:PACKAGE_DIR/world.lock.json"
+        run: python scripts/content/world/world_lock.py "$env:GITHUB_SHA" --build-format Jivat/build/baseimport-generated/baseformat.h --out "$env:PACKAGE_DIR/world.lock.json"
 
       - name: Upload the checked archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -340,9 +340,9 @@ jobs:
 
       - name: Verify that the game and headless runner link without Daedalus
         run: |
-          cmake --build OpenGothic/build --target gothic-body-runner
-          python3 scripts/engine_link_census.py OpenGothic/build --target Gothic2Notr --check-native-v3 --json
-          python3 scripts/engine_link_census.py OpenGothic/build --target gothic-body-runner --check-native-v3 --json
+          cmake --build Jivat/build --target gothic-body-runner
+          python3 scripts/engine_link_census.py Jivat/build --target Gothic2Notr --check-native-v3 --json
+          python3 scripts/engine_link_census.py Jivat/build --target gothic-body-runner --check-native-v3 --json
 
       - name: The converter passes its self-test and refuses a folder without Gothic II
         env:
@@ -351,10 +351,10 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/home/.local/share
           XDG_STATE_HOME: ${{ runner.temp }}/home/.local/state
           XDG_CACHE_HOME: ${{ runner.temp }}/home/.cache
-          OPENGOTHIC_BASE_CACHE: ${{ runner.temp }}/base-cache
+          JIVAT_BASE_CACHE: ${{ runner.temp }}/base-cache
         run: |
           mkdir -p "$HOME"
-          convert="$GITHUB_WORKSPACE/OpenGothic/build/opengothic/content-convert"
+          convert="$GITHUB_WORKSPACE/Jivat/build/jivat/content-convert"
           "$convert" --self-test
           empty="$RUNNER_TEMP/no-game"
           mkdir -p "$empty"
@@ -371,7 +371,7 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/home/.local/share
           XDG_STATE_HOME: ${{ runner.temp }}/home/.local/state
           XDG_CACHE_HOME: ${{ runner.temp }}/home/.cache
-          OPENGOTHIC_BASE_CACHE: ${{ runner.temp }}/base-cache
+          JIVAT_BASE_CACHE: ${{ runner.temp }}/base-cache
         run: |
           mkdir -p "$HOME"
           uv run --locked --project launcher/core gothic-launcher --help > /dev/null
@@ -411,7 +411,7 @@ jobs:
       - name: Verify the Linux base format and record the world pin
         if: inputs.release != 'none'
         shell: bash
-        run: python3 scripts/content/world/world_lock.py "$GITHUB_SHA" --build-format OpenGothic/build/baseimport-generated/baseformat.h --out "$PACKAGE_DIR/world.lock.json"
+        run: python3 scripts/content/world/world_lock.py "$GITHUB_SHA" --build-format Jivat/build/baseimport-generated/baseformat.h --out "$PACKAGE_DIR/world.lock.json"
 
       - name: Upload the checked archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

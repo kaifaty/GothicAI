@@ -123,8 +123,8 @@ def test_journal_stamps_rows_survives_na_and_stops_on_sigterm(tmp_path):
 GAME = r'''#!/usr/bin/env python3
 import json, os, signal, time
 from pathlib import Path
-out = Path(os.environ["OPENGOTHIC_BENCH_OUT"])
-profile = os.environ.get("OPENGOTHIC_FRAME_PROFILE", "")
+out = Path(os.environ["JIVAT_BENCH_OUT"])
+profile = os.environ.get("JIVAT_FRAME_PROFILE", "")
 with open(os.environ["FAKE_GAME_LOG"], "a") as log:
     log.write(f"{out}\t{profile}\n")
 if not profile:
@@ -154,10 +154,10 @@ time.sleep(1.5)  # the first view's frames span this second and a half
 def stand(tmp_path, smi, stamp_age=None, warmup=None, slow_checks=False, **extra):
     root = tmp_path / "gothic"
     (root / "scripts/bench").mkdir(parents=True)
-    (root / "OpenGothic/build-perf").mkdir(parents=True)
-    (root / "OpenGothic/build-perf/CMakeCache.txt").write_text(
-        "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\nOPENGOTHIC_ENABLE_FRAME_PROFILE:BOOL=ON\n"
-        "OPENGOTHIC_ENABLE_APP_CADENCE:BOOL=ON\n")
+    (root / "Jivat/build-perf").mkdir(parents=True)
+    (root / "Jivat/build-perf/CMakeCache.txt").write_text(
+        "CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\nJIVAT_ENABLE_FRAME_PROFILE:BOOL=ON\n"
+        "JIVAT_ENABLE_APP_CADENCE:BOOL=ON\n")
     for name in ("perf.sh", "perf_report.py", "perf_gpu_log.py", "base-ensure.sh"):
         shutil.copyfile(SCRIPTS / name, root / "scripts" / name)
     (root / "scripts/bench/perf-market.bench").write_text("")
@@ -170,14 +170,14 @@ def stand(tmp_path, smi, stamp_age=None, warmup=None, slow_checks=False, **extra
         # Hashing the sources takes 3 s, the build checks before the base, display and journal 3 s more.
         stub(tmp_path / "bin", "grep", f"#!/usr/bin/env bash\nsleep 1\nexec {shutil.which('grep')} \"$@\"\n")
         stub(tmp_path / "bin", "python3", "#!/usr/bin/env bash\n"
-             "[[ \"$1 $2\" != *' '*/OpenGothic ]] || sleep 3\n"
+             "[[ \"$1 $2\" != *' '*/Jivat ]] || sleep 3\n"
              f"exec {shutil.which('python3')} \"$@\"\n")
     stamp = tmp_path / "perf-last-game"
     if stamp_age is not None:
         stamp.touch()
         os.utime(stamp, (time.time() - stamp_age,) * 2)
     environment = dict(os.environ, PATH=path, NO_BUILD="1", GAME_BIN=str(tmp_path / "bin/game"),
-                       GOTHIC_DIR=str(tmp_path), OPENGOTHIC_BASE="test-base", PERF_SOURCE_FINGERPRINT="f" * 64,
+                       GOTHIC_DIR=str(tmp_path), JIVAT_BASE="test-base", PERF_SOURCE_FINGERPRINT="f" * 64,
                        PERF_GPU_STAMP=str(stamp), PERF_WARMUP_MAX="3", PERF_WAIT="0",
                        FAKE_GAME_LOG=str(tmp_path / "games"), FAKE_SMI_PID=str(tmp_path / "smi.pid"))
     for name in ("BENCH_HOST", "PERF_WARMUP", "PERF_ENV", "PERF_ARGS", "PERF_INI", "PERF_REPEAT"):

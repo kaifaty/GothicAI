@@ -180,7 +180,7 @@ class RyzenPlayTests(unittest.TestCase):
             install.prepare()
         calls = [call.args[0] for call in run.call_args_list]
         self.assertIn("-DCMAKE_BUILD_TYPE=RelWithDebInfo", calls[0][-1])
-        self.assertIn("ryzen_cmake --build OpenGothic/build --target Gothic2Notr", calls[0][-1])
+        self.assertIn("ryzen_cmake --build Jivat/build --target Gothic2Notr", calls[0][-1])
         self.assertIn('ryzen_cmake --build "$graph/build" --target storygraph', calls[0][-1])
         self.assertEqual([call[-1] for call in calls[1:5]],
                          [repo / name for name in ("server", "asr-service", "tts-service", "launcher/core")])

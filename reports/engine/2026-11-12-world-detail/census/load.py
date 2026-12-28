@@ -5,7 +5,7 @@ import numpy as np
 REPO=str(Path(__file__).resolve().parents[4]/'scripts'/'content'/'world')
 sys.path.insert(0, REPO)
 import chunk_glb as cg
-BASE=Path(os.environ.get('OPENGOTHIC_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))/'worlds'
+BASE=Path(os.environ.get('JIVAT_BASE') or max((p for p in (Path.home()/'.cache'/'gothic-ai'/'base').iterdir() if (p/'base.json').exists()),key=lambda p:(p/'base.json').stat().st_mtime))/'worlds'
 world=sys.argv[1]
 mats=json.load(open(BASE/world/'world.json'))['materials']
 byname={m['name']:i for i,m in enumerate(mats)}

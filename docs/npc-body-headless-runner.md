@@ -4,11 +4,11 @@ Status: ** 2 stage is ready**, 13 October 2026. The `stage2-v3` server series ha
 
 ## How it works now
 
-Origin of samples and body estimates (`body_headless_suite`, `body_observe_suite` and their) receivers SHA-256 all `.a` from the assembly tree  `libOpenGothic.a` and `libengine-platform.a` are mandatory, and the bridge, shader, VM and other archives are also taken into account runtime. Third-party `lib/`, `_deps/` and `libminiz.a` excluded. `--engine-library` catalogue; `engine_libraries` the hashes are stored by name, and the previous `engine_library_sha256` — SHA-256 of the canonical JSON of this (card names sorted, without spaces). `--expected-library-sha256` summarize; the old hash of one archive is not suitable, the lack of a mandatory archive makes an error with its name. Launcher’you keep the whole set in line `reference/engine-libraries/`; repeated BC phases use the first image. Checking – `scripts/tests/test_body_headless_suite.py`, without starting the engine.
+Origin of samples and body estimates (`body_headless_suite`, `body_observe_suite` and their) receivers SHA-256 all `.a` from the assembly tree  `libJivat.a` and `libengine-platform.a` are mandatory, and the bridge, shader, VM and other archives are also taken into account runtime. Third-party `lib/`, `_deps/` and `libminiz.a` excluded. `--engine-library` catalogue; `engine_libraries` the hashes are stored by name, and the previous `engine_library_sha256` — SHA-256 of the canonical JSON of this (card names sorted, without spaces). `--expected-library-sha256` summarize; the old hash of one archive is not suitable, the lack of a mandatory archive makes an error with its name. Launcher’you keep the whole set in line `reference/engine-libraries/`; repeated BC phases use the first image. Checking – `scripts/tests/test_body_headless_suite.py`, without starting the engine.
 
 ## Performance of this engine
 
-Linux target `gothic-body-runner` launches `Gothic`, `GameSession`, Daedalus VM, the real world and the real world native NPC AI. Entry point — [bodyrunner.cpp](../OpenGothic/game/bodyrunner.cpp). He's loading up the test save via `Serialize` synchronously `GameSession`. Physics waypoint graphqueues AI, perceptions, damage CPU pose and animation tags remain in the engine.
+Linux target `gothic-body-runner` launches `Gothic`, `GameSession`, Daedalus VM, the real world and the real world native NPC AI. Entry point — [bodyrunner.cpp](../Jivat/game/bodyrunner.cpp). He's loading up the test save via `Serialize` synchronously `GameSession`. Physics waypoint graphqueues AI, perceptions, damage CPU pose and animation tags remain in the engine.
 
 Headless entry point creates `Resources` without a device. It doesn't make `Tempest::Device`, `MainWindow`, `Window`, `Application`, swapchain, renderer, or `SoundDevice`. Random access to `Resources::device()` without a device throws out an error; such error is considered an implementation failure, not an authorization to include renderer.
 
@@ -24,14 +24,14 @@ No sound device, but the game paths of sound are not broken: the range is preser
 
 The verification clearly separates two modes, which are included only in the environment variable benchmark:
 
-- `OPENGOTHIC_BODY_ANIMATION_RNG=isolated`: two independent xorshift32 threads defined by seed/Duell. Full rendered/headless comparison uses the same streams. Native solve it still uses a full-time `std::rand` once; only the choice of 1H/2H block is changed.
-- `OPENGOTHIC_BODY_ANIMATION_RNG=replay`  `OPENGOTHIC_BODY_ANIMATION_FIXTURE`: real block variants are selected from the stored trace using exact seed/role/play time. Fixture it contains only the name clip and the variant; it does not specify AI intent, queue, position, HP, damage, or outcome. Each record must be used exactly once after the actual accepted/pose_changed block; errors and residues reject the run.
+- `JIVAT_BODY_ANIMATION_RNG=isolated`: two independent xorshift32 threads defined by seed/Duell. Full rendered/headless comparison uses the same streams. Native solve it still uses a full-time `std::rand` once; only the choice of 1H/2H block is changed.
+- `JIVAT_BODY_ANIMATION_RNG=replay`  `JIVAT_BODY_ANIMATION_FIXTURE`: real block variants are selected from the stored trace using exact seed/role/play time. Fixture it contains only the name clip and the variant; it does not specify AI intent, queue, position, HP, damage, or outcome. Each record must be used exactly once after the actual accepted/pose_changed block; errors and residues reject the run.
 
 In the absence of variables, the previous choice is retained `std::rand`. Historical comparison of a normal /isolated launch maintains diagnostic discrepancy. A separate strict branch replay checks the mechanics of recorded random branches, and a full same-source comparison checks the removal of renderer on new reproducible branches. No mode extends numerical tolerances or replaces native with a combat performer.
 
 ## Procedure CPU substep
 
-[SimulationStep](../OpenGothic/common/game/simulationstep.h) it is also used in conventional `MainWindow`, and runner. Preserves the previous phase order:
+[SimulationStep](../Jivat/common/game/simulationstep.h) it is also used in conventional `MainWindow`, and runner. Preserves the previous phase order:
 
  `dialogs.tick()` and `inventory.tick()` are still in front of the common world/player step;  UI callbacks runner does not create any.
 
@@ -49,7 +49,7 @@ The first `finishStep(0, player)` after download repeats rendered load-finalize 
 
 ## Benchi without window: `--world` and `--game-parity`
 
-`--world <ZEN>`  `--save` starts a new game in this world, like `-w` in the game; when runner is downloaded, as `Gothic::finishLoading`, it calls `Gothic::onWorldLoaded`. `--game-parity` he thinks the world is like a window: creates `AiBridge`, like `game/main.cpp` (without a server, the bridge still considers important conversations around the hero in `-nointro` spoken, intercepts the perception of animals and runs dialogues as graph programs; `GOTHIC_AI=0` switch off); after each step, it gives the camera position to `World::setHeadlessViewer`, and `World::isInPfxRange` gives the same 40 m what is the render (events of animations with effects and foot IK – only next to the camera, and not all NPC world);  `OPENGOTHIC_BODY_TRACE=0` is given if the caller has not set his own. With it, an hour of `npc-day-parity` without a window is by by byte equal to a window run of the same assembly and environment and goes 66 instead of a window run 98 ([measurement](../reports/compute/2026-11-02-headless-bench/README.md)). Without the flag, runner behaves as before: body data collection and navigation do not change.
+`--world <ZEN>`  `--save` starts a new game in this world, like `-w` in the game; when runner is downloaded, as `Gothic::finishLoading`, it calls `Gothic::onWorldLoaded`. `--game-parity` he thinks the world is like a window: creates `AiBridge`, like `game/main.cpp` (without a server, the bridge still considers important conversations around the hero in `-nointro` spoken, intercepts the perception of animals and runs dialogues as graph programs; `GOTHIC_AI=0` switch off); after each step, it gives the camera position to `World::setHeadlessViewer`, and `World::isInPfxRange` gives the same 40 m what is the render (events of animations with effects and foot IK – only next to the camera, and not all NPC world);  `JIVAT_BODY_TRACE=0` is given if the caller has not set his own. With it, an hour of `npc-day-parity` without a window is by by byte equal to a window run of the same assembly and environment and goes 66 instead of a window run 98 ([measurement](../reports/compute/2026-11-02-headless-bench/README.md)). Without the flag, runner behaves as before: body data collection and navigation do not change.
 
 ```sh
 gothic-body-runner -g "$GOTHIC_DIR" -devmode -nointro --world NEWWORLD.ZEN --game-parity \

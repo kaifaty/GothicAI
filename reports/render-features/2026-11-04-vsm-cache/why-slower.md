@@ -6,7 +6,7 @@ Study to [step 2b](step-2b.md). The progress of the performer is interrupted by 
 
 On paper, the cache should have speeded up the frame. It didn't accelerate for three reasons:
 
-1. **There was almost nothing to save.** "≈5 + 5 MS" page passes from step 2a - subtraction artifact `OPENGOTHIC_GPU_SKIP`. Without pages of shadows, PCSS lamps come out earlier, and its cheaper was recorded on the account of pages. At intervals encoders, page passages are ≈1,7 ms on Mac and without cache. The winning ceiling is around 1 ms GPU.
+1. **There was almost nothing to save.** "≈5 + 5 MS" page passes from step 2a - subtraction artifact `JIVAT_GPU_SKIP`. Without pages of shadows, PCSS lamps come out earlier, and its cheaper was recorded on the account of pages. At intervals encoders, page passages are ≈1,7 ms on Mac and without cache. The winning ceiling is around 1 ms GPU.
 2. **There was a price error in the code.** The collection of changes wrote spheres from animation streams under one common mutex: ≈4 800 calls per frame, ≈3 μs each, total 14–17 ms over streams. The main stream still bypassed ≈17–18 thousand spheres per frame - ≈0,6 ms. Ryzen it rests on the processor, so these ≈1,6 ms fell into the frame as a whole, and the win on GPU is not visible at all. Mutex in branch removed (`25a0028b`), on Ryzen repair is not measured.
 3. **Almost all the faces are going back anyway.** The hero stands by the candle, trees in the wind are visible in the openings, and each face of the lamps in the interior is collected on top of a copy of statics: from the cache entirely 0–7 % of pages. Without people, 50–65 %, without people and wind — 90–100 %. The same order in UE5: mobile is drawn on top of the cache each frame. But the statics are heavy (Nanite, millions of triangles), and the Gothic is cheap, and there is nothing to save on it.
 
@@ -58,7 +58,7 @@ By intervals of encoders, interior ([step 2](step-2b.md#price-for-mac)):
 
 ### 3. Why the interior on Mac goes to zero
 
- `OPENGOTHIC_VSM_CACHE_IGNORE` (switch measuring only; the shadows of the) unbelievers are removed from the face of the. Test setup `perf-interior`, Mac 1920×1080; pages of lamps "from cache whole" by type:
+ `JIVAT_VSM_CACHE_IGNORE` (switch measuring only; the shadows of the) unbelievers are removed from the face of the. Test setup `perf-interior`, Mac 1920×1080; pages of lamps "from cache whole" by type:
 
 | Removed from discharge | From the cache entirely |
 |---|---:|

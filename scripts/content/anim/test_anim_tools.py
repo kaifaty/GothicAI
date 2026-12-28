@@ -12,7 +12,7 @@ import retarget_soma as rs  # noqa: E402
 
 
 def base_models() -> Path | None:
-    root = Path(os.environ.get("OPENGOTHIC_BASE_CACHE", Path.home() / ".cache/gothic-ai/base"))
+    root = Path(os.environ.get("JIVAT_BASE_CACHE", Path.home() / ".cache/gothic-ai/base"))
     for d in sorted(root.glob("*/models"), key=lambda p: p.stat().st_mtime, reverse=True):
         if (d / "HUMANS.MDH.json").exists() and (d / "HUMANS_1HST1-S_1H.MAN.json").exists():
             return d

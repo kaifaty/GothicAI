@@ -1,6 +1,6 @@
 // Reuse the engine's CPU GLB readers, including its handedness and units.
-#include "../../OpenGothic/common/basemesh.h"
-#include "../../OpenGothic/common/gltfmesh.h"
+#include "../../Jivat/common/basemesh.h"
+#include "../../Jivat/common/gltfmesh.h"
 #include <fstream>
 #include <iomanip>
 #include <iostream>

@@ -25,9 +25,9 @@ Step 1 in [schedule](../../../docs/graphics-plan.md), by [design](README.md). Ma
   - In the alpha of history, the mask of this frame is written, including when resetting and going behind the screen.
   - Same weights repeat `Taa::resolveWeights`. With the 0 mask, they are the same as before.
 - **Switch and debug.**
-  - `[INTERNAL] taaReactive=0` mask off; `OPENGOTHIC_TAA_REACTIVE=0|1` more-tune. In the magazine line `render: taa reactive = 0|1, max, lref`.
-  -  `OPENGOTHIC_TAA_REACTIVE_VIEW=1` mask: black – exactly 0, red to white – from 0 to 1.
-  - For the test bench: ceiling `OPENGOTHIC_TAA_REACTIVE_MAX` (0,9) and `OPENGOTHIC_TAA_REACTIVE_LREF` (0,25).
+  - `[INTERNAL] taaReactive=0` mask off; `JIVAT_TAA_REACTIVE=0|1` more-tune. In the magazine line `render: taa reactive = 0|1, max, lref`.
+  -  `JIVAT_TAA_REACTIVE_VIEW=1` mask: black – exactly 0, red to white – from 0 to 1.
+  - For the test bench: ceiling `JIVAT_TAA_REACTIVE_MAX` (0,9) and `JIVAT_TAA_REACTIVE_LREF` (0,25).
 - **Test setup.**
   - `scripts/bench/taa-reactive-stills.bench` — mask-frame.
   - `scripts/bench/taa-reactive-clips.bench` — clips.
@@ -51,7 +51,7 @@ Step 1 in [schedule](../../../docs/graphics-plan.md), by [design](README.md). Ma
   - The "weight of all 1 intersections and sprites" sample adds a 51 642 pixel to this frame (`shots/probe-mesh-ryzen/`).
 - **Rain not checked by picture.**
   - Weather's not in the engine.
-  - Thunderstorm rune works (`T_MAGRUN_2_STMSHOOT`), but OpenGothic drop doesn't draw: no frame.
+  - Thunderstorm rune works (`T_MAGRUN_2_STMSHOOT`), but Jivat drop doesn't draw: no frame.
   -  0 weight for `MFX_THUNDERSTORM_RAIN` and `SNOW` is given by the rule name of the effect; this rule is not checked by the picture.
 - **SrcAlpha the second investment is taken from the alpha of its own output.** Checked by a breakdown where the mask output from the transparent received alpha 1:
   - Metal: the smoke became solid white squares, values ≥ 0,5 — 26 731 pixel vs 1 380 (`shots/probe-mac/`);
@@ -69,11 +69,11 @@ Step 1 in [schedule](../../../docs/graphics-plan.md), by [design](README.md). Ma
 
 ## Clips
 
-Ryzen, Vulkan, 1920×1080,  `scripts/bench/taa-reactive-clips.bench` script with a layer of sparks of torch (`OPENGOTHIC_CONTENT=reports/content/remaster/wall-torch/particles/content`; the Ryzen layer caught up: `vob layer … applied added=2`). Four runs:
-- `OPENGOTHIC_TAA_REACTIVE=0`;
-- `OPENGOTHIC_TAA_REACTIVE=1`;
+Ryzen, Vulkan, 1920×1080,  `scripts/bench/taa-reactive-clips.bench` script with a layer of sparks of torch (`JIVAT_CONTENT=reports/content/remaster/wall-torch/particles/content`; the Ryzen layer caught up: `vob layer … applied added=2`). Four runs:
+- `JIVAT_TAA_REACTIVE=0`;
+- `JIVAT_TAA_REACTIVE=1`;
 - `=1` masked;
-- `OPENGOTHIC_TAA=0` measurement.
+- `JIVAT_TAA=0` measurement.
 
 Slugs "without a mask | with a mask" (3840×1080, left without a mask) and clips of the mask type lie in `shots/clips-joined/` (in git do not go):
 
@@ -118,7 +118,7 @@ Measuring - `metrics.py` on clips (H.264, 1920×1080).
 | Light sparks, peak, fraction of the frame without TAA | ≥ 0,8 | 1 (167) | 0,30 (50) | **0,81** (135) | accomplished |
 | Light sparks, amount, fraction of the frame without TAA | ≥ 0,8 | 1 | 0,21 | **0,66** | it is not enough (see below) |
 | Flicker by smoke, levels per frame | near-level | 1,10 | 0,98 | 1,13 | +15 % to the mask 0, at frame level without TAA |
-| Ceiling 0,95 (`OPENGOTHIC_TAA_REACTIVE_MAX=0.95`): peak/sum of light sparks/shimmering behind smoke | choice | 1 / 1 / 1,10 | 0,30 / 0,21 / 0,98 | **0,81 / 0,66 / 1,13** | no different 0,9 (0,81 / 0,66 / 1,13) |
+| Ceiling 0,95 (`JIVAT_TAA_REACTIVE_MAX=0.95`): peak/sum of light sparks/shimmering behind smoke | choice | 1 / 1 / 1,10 | 0,30 / 0,21 / 0,98 | **0,81 / 0,66 / 1,13** | no different 0,9 (0,81 / 0,66 / 1,13) |
 | Same thing on the (water control, mask 0) | changeless | 2,54 | 1,25 | 1,25 | changeless |
 | Same thing on the rest of the stationary | changeless | 0,186 | 0,185 | 0,185 | changeless |
 | Cost GPU frame Ryzen 1080pagainst `main` | ≤ +0,1 ms | — | +0,03 / +0,01 / −0,02 | +0,03 / +0,01 / +0,01 | accomplished |
@@ -144,7 +144,7 @@ Pair to choose from - `shots/clips-joined/rv-1-torch-max090-max095.mp4`: torch, 
 - **Ryzen.** Cleaning passes cost 0,007–0,010 ms; frame difference (+0,002…+0,026 ms) within noise ±0,03.
 - **The view hasn't changed.** On Metal, stop frames match bytes to bytes;  Vulkan mask matching byte to byte; number of 1 and 3 clips within the repeat spread.
 
-`scripts/perf.sh harbour-night market forest`  `OPENGOTHIC_GPU_PASSES=1`, two repetitions each. Average GPU, ms.
+`scripts/perf.sh harbour-night market forest`  `JIVAT_GPU_PASSES=1`, two repetitions each. Average GPU, ms.
 
 **Ryzen**, RTX 3080, Vulkan, 1920×1080, `main` (`915a429e8`) /  0 mask/mask 1:
 

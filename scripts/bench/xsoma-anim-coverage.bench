@@ -1,7 +1,7 @@
 # Stage M1 Khorinis animation coverage capture (market + harbour + smith/craftsmen + 1H combat + gesture).
 # Usage:
 #   WORLD=NEWWORLD.ZEN BENCH_HOST=local MOTION_MATCHING=1 \
-#     OPENGOTHIC_ANIM_COVERAGE=/abs/out/anim_coverage.json \
+#     JIVAT_ANIM_COVERAGE=/abs/out/anim_coverage.json \
 #     scripts/bench.sh scripts/bench/xsoma-anim-coverage.bench /abs/out
 # @world NEWWORLD.ZEN
 # @timeout 240

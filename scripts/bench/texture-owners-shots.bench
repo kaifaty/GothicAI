@@ -2,8 +2,8 @@
 # reports/engine/2026-11-10-texture-mips): an NPC's face and body, NPCs at 10 and 15 m, a chest,
 # a sword on the grass, a bench, and the first frame after a jump back to the NPC.
 # The hero waits 20 m under the ground, so the camera alone sets the distance.
-# Compare two runs of one binary (levels / OPENGOTHIC_TEXTURE_SCREEN_MIPS=0 / OPENGOTHIC_TEXTURE_MIPS=0),
-# with OPENGOTHIC_TEXTURE_TARGET_MB=0 to put every texture on its wanted level:
+# Compare two runs of one binary (levels / JIVAT_TEXTURE_SCREEN_MIPS=0 / JIVAT_TEXTURE_MIPS=0),
+# with JIVAT_TEXTURE_TARGET_MB=0 to put every texture on its wanted level:
 #   shots_diff.py --shots owner-npc-face,owner-npc-body,owner-npc-10m,owner-npc-15m,owner-chest,owner-sword,owner-bench,owner-npc-teleport off=<dir> on=<dir>
 seed 73013
 deterministic on

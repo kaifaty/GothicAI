@@ -4,7 +4,7 @@
 # 6 share of hits, 7 weighted share of hits / 2 (no cells, for an offline fit); 8 no cells, a hit weighs 1.3 (the fit)
 # 3 mean of 16 estimates of 8 samples (4 rotations x 4 subsets, a rotation that changes every cycle).
 import sys
-p='OpenGothic/shader/ssao/ssao.comp'
+p='Jivat/shader/ssao/ssao.comp'
 mode=int(sys.argv[1])
 s=open(p).read()
 def rep(a,b):

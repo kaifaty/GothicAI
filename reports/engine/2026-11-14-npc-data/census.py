@@ -6,7 +6,7 @@ docs/asset-migration.md, П12). Only the standard library is used.
 
     python3 reports/engine/2026-11-14-npc-data/census.py [<base dir>]
 
-Without an argument it takes OPENGOTHIC_BASE or the newest base in ~/.cache/gothic-ai/base.
+Without an argument it takes JIVAT_BASE or the newest base in ~/.cache/gothic-ai/base.
 """
 import collections
 import hashlib
@@ -25,14 +25,14 @@ ASSIGN = {9, 19, 20, 21, 22, 70, 71, 72, 73, 74}
 T_CLASS, T_FUNC, T_PROTO, T_INST = 4, 5, 6, 7
 EXTERNAL = 1 << 3
 CONST = 1 << 0
-GAME = Path(__file__).resolve().parents[3] / "OpenGothic/common/game"
+GAME = Path(__file__).resolve().parents[3] / "Jivat/common/game"
 
 
 def base_dir() -> Path:
     if len(sys.argv) > 1:
         return Path(sys.argv[1])
-    if os.environ.get("OPENGOTHIC_BASE"):
-        return Path(os.environ["OPENGOTHIC_BASE"])
+    if os.environ.get("JIVAT_BASE"):
+        return Path(os.environ["JIVAT_BASE"])
     cache = Path.home() / ".cache/gothic-ai/base"
     bases = [p for p in cache.iterdir() if (p / "programs").is_dir()]
     return max(bases, key=lambda p: p.stat().st_mtime)

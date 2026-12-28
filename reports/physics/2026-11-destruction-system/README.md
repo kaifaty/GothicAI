@@ -14,7 +14,7 @@ Every thing that is destroyed breaks down as it is made, and the eye reads it at
 
 ## What's breaking now
 
-Rules — [`destructible-vobs.csv`](../../../OpenGothic/data/destructible-vobs.csv). Number of instances taken from [visualization 2026-10](../../content/2026-10-world-meshes/README.md) in four worlds.
+Rules — [`destructible-vobs.csv`](../../../Jivat/data/destructible-vobs.csv). Number of instances taken from [visualization 2026-10](../../content/2026-10-world-meshes/README.md) in four worlds.
 
 | Class class | Visuals (copies) | Cutting now |
 |---|---|---|

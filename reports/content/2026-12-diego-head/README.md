@@ -25,7 +25,7 @@
 - **2026-12-07 (v15b, work-piece `working-45`):** redesigned `is_mustache_only` moustache generator in `facial_hair.py`: 4-NN interpolation UV-map of darkness (removed 2–3 mm of the vertices)step short-term 1.2–3.2 mm dots on combed 5.5–8.8 mm strands (`72–104 мкм`, 16.6k strand micro-clamping 240 bundles, 11–18° lift, tone scattering within the black ramp), hairdressing the tips of `_barber_trim_mustache_strands` along the edge of the upper lip without root throwing and clean cutting of the wing tips at the bottom of the lower lip (`mustache_stray_cheek_pct = 0.0%`, `mustache_stray_island_pct = 0.0%`, 14/14 `pre-game PASS`).
 - **2026-12-07 (v16, work-piece `working-46`):**
   - head scale increased from `--head-scale 1.10` to `1.18` (width in `~20.6 см` game with `uniformHeadFrame`, level with the original `HUM_HEAD_THIEF × 1.10 = 20.57 см` on the broad shoulders of `Mdl_SetModelScale(1.1, 1.0, 1.0)` in Ghost armor);
-  - corrected inversion of `Y` normal axis from Blender Cycles (OpenGL `+Y` up Vulkan/DirectX `+Y` down under `mappedNormal()` OpenGothic) in `ict_bake.py`, added a slight smoothing of the faceted edges of Tripo (`sigma=1.0`), soft `tanh` compression of extreme benches (`b_cap=0.48`) and baked Toksvig Specular AA on the variance of the final map of normals in the `skin_orm.png` (`pre-game` 14/14 `PASS`, `lip_normal_exploded_pct = 0.0%`, `skin_orm_lip_y_err_px = 0.2 px`);
+  - corrected inversion of `Y` normal axis from Blender Cycles (OpenGL `+Y` up Vulkan/DirectX `+Y` down under `mappedNormal()` Jivat) in `ict_bake.py`, added a slight smoothing of the faceted edges of Tripo (`sigma=1.0`), soft `tanh` compression of extreme benches (`b_cap=0.48`) and baked Toksvig Specular AA on the variance of the final map of normals in the `skin_orm.png` (`pre-game` 14/14 `PASS`, `lip_normal_exploded_pct = 0.0%`, `skin_orm_lip_y_err_px = 0.2 px`);
   -  `head_paths.py` supports new base cache layout (`<hash>/content/models`).
 
 ![Approved concept A](img/diego-concept-a.jpg)
@@ -34,7 +34,7 @@
 
 ![Audit of the skull, profile and low tail v10 1:1 vs. Concept A](img/diego-v10-skull-tail-audit.jpg)
 
-![Six angles and bust v10 in OpenGothic](img/diego-v10-angles.jpg)
+![Six angles and bust v10 in Jivat](img/diego-v10-angles.jpg)
 
 ![Facilitation and twilight lighting v10](img/diego-v10-expr-light.jpg)
 

@@ -1,8 +1,8 @@
-# Fresh NEWWORLD.ZEN, noon. OPENGOTHIC_CENSUS=<absolute output>/census.json.
+# Fresh NEWWORLD.ZEN, noon. JIVAT_CENSUS=<absolute output>/census.json.
 # Peasant table NW_CITY_TABLE_PEASANT_01 indoors in a harbour house, vob 20448 in
 # prop-survey order: origin (3924, -73, -6663) cm; candle and books stay on it.
 # The camera is held independently of the hero; no fixture prop is inserted.
-# Run the same scene with OPENGOTHIC_CONTENT= for original-mesh screenshots/FPS.
+# Run the same scene with JIVAT_CONTENT= for original-mesh screenshots/FPS.
 seed 73013
 cheat god
 set time 12 0

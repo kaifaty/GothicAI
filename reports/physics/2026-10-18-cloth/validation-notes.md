@@ -53,7 +53,7 @@ Texture of signs checked by decoding and viewing `OBJ_CITY_SIGNSALL_01.TGA`: woo
 
 #### Data from self-contained anchorages vob
 
-[Engine table](../../../OpenGothic/data/cloth-vobs.csv) contains a visual, a local coordinate fastening rule, 0–1 stiffness and a material mask. These are geometric rules with reference to the original mess, not the output of the attachments from the name.
+[Engine table](../../../Jivat/data/cloth-vobs.csv) contains a visual, a local coordinate fastening rule, 0–1 stiffness and a material mask. These are geometric rules with reference to the original mess, not the output of the attachments from the name.
 
 Three lines of the table are active - 26 independent cloths. At the same time, only cloths within a radius of 40 m are simulated; the living test benchs reach five bodies at the Old Camp and nine on the ship.
 
@@ -138,7 +138,7 @@ Checked centers of the cloths world mesh, see; the coordinates of both ship worl
 
 ### Level geometry and subdivision
 
- 18 solutions included in the implementation. [Table of tissue level](../../../OpenGothic/data/cloth-world.csv) specifies the material/texture, geometry, fastening, hardness and filter of the island. `WorldCloth::extract` separates only selected triangles to the level packaging for rendering and Jolt. The original subset retains coordinates, UV, normals, materials, `wave_mode` and polygon flags; at OFF it returns to static render and collision. When ON, the original faces are hidden and removed from a solid collision, instead of them, individual cloths are visible. The complete mess of world is not duplicated. Seven tops with the same material of the city banner are not removed.
+ 18 solutions included in the implementation. [Table of tissue level](../../../Jivat/data/cloth-world.csv) specifies the material/texture, geometry, fastening, hardness and filter of the island. `WorldCloth::extract` separates only selected triangles to the level packaging for rendering and Jolt. The original subset retains coordinates, UV, normals, materials, `wave_mode` and polygon flags; at OFF it returns to static render and collision. When ON, the original faces are hidden and removed from a solid collision, instead of them, individual cloths are visible. The complete mess of world is not duplicated. Seven tops with the same material of the city banner are not removed.
 
 Checking real resources with a separate CPU utility: NEWWORLD — **17 silk**,  **473 502** of the = **472 222** triangle remaining + **1 280** extracted; DRAGONISLAND — **10 silk**, **93 002 = 91 750 + 1 252**. OLDWORLD (**87 963**)  ADDONWORLD (**331 888**) does not change. Lost/Added **0** Triangles in All Four Worlds.
 
@@ -148,13 +148,13 @@ The city cloth has 4 starting positions, 2 upper cloth is fixed (`y:max:6`). Shi
 
 ### Realization of tissue
 
-[Jolt SoftBody](../../../OpenGothic/common/physics/cloth.cpp) it is separated by `CustomUpdate` at a fixed interval **1/30 with**. Bodies are registered for possession and locking, but not added to broadphase: total Jolt does not step them repeatedly to 60 Hz. The visible meddling interpolates the previous and current physical postures each frame. Firming has `invMass=0`; free vertices receive length, bending and distance limits to the mounts. Massa- 0,35 kg/m², without double-face; particle radius - 0,5 cm, speed limit - 15 m / s. The matching positions of the seams and backs are combined with a tolerance of 0,01 cm.
+[Jolt SoftBody](../../../Jivat/common/physics/cloth.cpp) it is separated by `CustomUpdate` at a fixed interval **1/30 with**. Bodies are registered for possession and locking, but not added to broadphase: total Jolt does not step them repeatedly to 60 Hz. The visible meddling interpolates the previous and current physical postures each frame. Firming has `invMass=0`; free vertices receive length, bending and distance limits to the mounts. Massa- 0,35 kg/m², without double-face; particle radius - 0,5 cm, speed limit - 15 m / s. The matching positions of the seams and backs are combined with a tolerance of 0,01 cm.
 
 Number of internal steps of fabric per 1/30 c constant: eight, for free flight of more than 6 m - sixteen. This retains the original 1/240 or 1/480 c internal step that was used in the external 60 Hz. It is independent of 1/2/4 collision steps of total Jolt: the appearance of dynamic ragdoll or debris does not change the integration of tissue. Contract of the same tissue in 1/2/4 collision steps gives a difference of posture **0 cm**. Linear attenuation - 1,5 / s, high `NW_SHIP_FLAG_01` — 0,5 / s; aerodynamic resistance - 0,8/s.
 
 According to the user-allowed option of **fabric contact with the world is disconnected** optimization, as well as with characters and other canvases. For the Orc Standard, the measured capsule of its own pole is recorded in the fifth field `cloth-vobs.csv`; local restriction with continuous displacement check keeps free tops outside the pole. The fixed tops don't move. When ON, only the tissue material is excluded from the original standard collider; the hard pole and skull remain. When OFF returns the full original collider. The level fabric also switches exactly the original subset of render and collision facets.
 
-[ClothVisual](../../../OpenGothic/common/graphics/clothvisual.cpp) transmits deformed positions and normals via `InstanceStorage` to normal raster passages, including shadows. The subdivided visible mesh retains the interpolated UV. Conservative borders and HiZ pass do not allow to cut off the curved canvas. This path is checked in a live window **Metal on Apple M1 Pro**. Experimental compute pathways RT shadow/VSM were not included; A separate MoltenVK run was not required for the selected Metal path.
+[ClothVisual](../../../Jivat/common/graphics/clothvisual.cpp) transmits deformed positions and normals via `InstanceStorage` to normal raster passages, including shadows. The subdivided visible mesh retains the interpolated UV. Conservative borders and HiZ pass do not allow to cut off the curved canvas. This path is checked in a live window **Metal on Apple M1 Pro**. Experimental compute pathways RT shadow/VSM were not included; A separate MoltenVK run was not required for the selected Metal path.
 
 The main camera transmits a copy frustum; conservative sphere of possible bending is checked with reserve **2 m**. Outside of it, native state, interpolation phase and last loaded posture are frozen, time does not accumulate. Recalculation of hidden tissue mix skipped; OFF switching and radius transition continue to be updated. The close camera can stay inside the conservative sphere even after looking away.  freeze/resume contract and final live return shot are over: the hidden main flag keeps the 930→930 counter and pose unchanged for 3 s, resumes without catching up steps.
 
@@ -166,9 +166,9 @@ Arrows and FireBall/WindFist check the actual distance to a solid barrier or the
 
 ### Wind and premises
 
-[WorldWind](../../../OpenGothic/common/physics/worldwind.h) it gives one continuous function of direction, force and impulses for the world. Plants and fabrics read it with one hour; used `[ENGINE] zWindEnabled`, `zWindCycleTime`, `zWindCycleTimeVar`. The test bench change of calm and gusts is smoothed out.  `cloth=0` maintains the previous wind path of vegetation.
+[WorldWind](../../../Jivat/common/physics/worldwind.h) it gives one continuous function of direction, force and impulses for the world. Plants and fabrics read it with one hour; used `[ENGINE] zWindEnabled`, `zWindCycleTime`, `zWindCycleTimeVar`. The test bench change of calm and gusts is smoothed out.  `cloth=0` maintains the previous wind path of vegetation.
 
-Shelter is defined by the volumes of real rooms from `is_sector` surfaces and BSP portals, not by a beam up. [PortalRooms](../../../OpenGothic/common/world/portalrooms.h) builds on the original mix before removing the tissue. The old `World::roomAt` for NPC is unchanged: its wide BSP leaves can continue the ship’s room to the sky and is not suitable as a room volume.
+Shelter is defined by the volumes of real rooms from `is_sector` surfaces and BSP portals, not by a beam up. [PortalRooms](../../../Jivat/common/world/portalrooms.h) builds on the original mix before removing the tissue. The old `World::roomAt` for NPC is unchanged: its wide BSP leaves can continue the ship’s room to the sky and is not suitable as a room volume.
 
 External sheds do not cover the fabric; there are no tissue objects under them in the census.
 
@@ -238,7 +238,7 @@ Activity change events exactly **2**. For independent comparison, pairs of contr
 
 ### Performance after the review: Mac and quiet Ryzen – the decision made
 
-One observer of `densest` in NEWWORLD, 15 with warm-up and **30 regular**, without video and frame-by-frame images of the mesh in the measured window. Ryzen is launched via `scripts/bench.sh` and `gq quiet`. Mac it uses the same scenario with `BENCH_HOST=local NO_BUILD=1`; local assembly is configured with `OPENGOTHIC_ENABLE_APP_CADENCE=ON`. In both ON pairs, all **9/9** of the near cloths are visible, with a total **749** of physical particles; result not obtained by excluding cloths from the frame.
+One observer of `densest` in NEWWORLD, 15 with warm-up and **30 regular**, without video and frame-by-frame images of the mesh in the measured window. Ryzen is launched via `scripts/bench.sh` and `gq quiet`. Mac it uses the same scenario with `BENCH_HOST=local NO_BUILD=1`; local assembly is configured with `JIVAT_ENABLE_APP_CADENCE=ON`. In both ON pairs, all **9/9** of the near cloths are visible, with a total **749** of physical particles; result not obtained by excluding cloths from the frame.
 
 ```sh
 BENCH_HOST=ryzen RYZEN_BENCH_CLASS=quiet WORLD=NEWWORLD.ZEN CLOTH=0 scripts/bench.sh cloth-off ~/.local/share/gothic-ai/saves/cloth/opt30-grid-off-ryzen
@@ -271,7 +271,7 @@ The harbor remains the most saturated place. For 53 Census Centers, pairwise dis
 
 ### Final assembly and contracts
 
-Mac: `cmake --build OpenGothic/build --target Gothic2Notr --parallel 3` — **PASS**. Ryzen, in your own folder worktree through `gq quick`: `cmake --build build --target Gothic2Notr check-cloth check-physics --parallel 4` — **PASS, exit 0**. Log `final-calm-validation/final-contracts.log`; local build – `mac-build.log` in the same directory.
+Mac: `cmake --build Jivat/build --target Gothic2Notr --parallel 3` — **PASS**. Ryzen, in your own folder worktree through `gq quick`: `cmake --build build --target Gothic2Notr check-cloth check-physics --parallel 4` — **PASS, exit 0**. Log `final-calm-validation/final-contracts.log`; local build – `mac-build.log` in the same directory.
 
 `check-cloth`: **3/3**, `check-physics`: **Physics contracts passed**. Ordinary fabric via 10 with calm - **0,0201723 sm**, **0 cm**, recoveries **0**, boundary **0,000172143 cm**. Pose at 1/2/4 collision steps and at different frame frequencies differs in the **0 cm**. In a second, exactly 30 of tissue steps.
 
@@ -344,7 +344,7 @@ Second attempt: smaller step only for flybys >6 m (**16/4**, short branch left t
 |---|---|
 | Extractor `scripts/cloth` | PASS: 4 world, 43 654 vob; 26 independent cloths + 27 level cloths. |
 | Build `Gothic2Notr` and Contract Executable Files | PASS on Mac; final assembly of the same source code Ryzen PASS. |
-| `cmake --build OpenGothic/build --target check-physics check-cloth --parallel 4` | PASS; physical Contracts and 3/3 Tissue Contracts. |
+| `cmake --build Jivat/build --target check-physics check-cloth --parallel 4` | PASS; physical Contracts and 3/3 Tissue Contracts. |
 | `check-cloth`: integration, geometry, extraction |  0 cm; regular calm10s 0,0154071 cm/s; boundary 0,000170729 cm; 1/2/4 collision steps delta 0 cm; recoveries 0. UV/reverse facets/mountings and preservation of original triangles PASS. |
 | `BENCH_HOST=ryzen scripts/bench.sh destruction …/destruction-ryzen` | PASS once: 6 full segments, 4 destruction, 4 arrows, 0 errors. |
 | `scripts/ryzen.sh e2e --scenario m5b` save-in | PASS once: **14/14**, 0 failed, 35 s; `m5b-ryzen-save/launcher.log`. |

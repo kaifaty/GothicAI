@@ -193,7 +193,7 @@ def prepare(task, archive_root):
     source = task / "input"
     identity = dict(input_sha256={name: digest(source / name) for name in INPUTS},
         discovery_sha256={name: digest(task / "discovery" / name) for name in ("roads-graph.json", "points-v3.jsonl")},
-        runner_sha256=digest(task / "build/opengothic/gothic-body-runner"), script_sha256=digest(__file__), seed=SEED)
+        runner_sha256=digest(task / "build/jivat/gothic-body-runner"), script_sha256=digest(__file__), seed=SEED)
     identity_file = output / "identity.json"
     if identity_file.exists() and v3.read_json(identity_file) != identity:
         raise ValueError("Water preparation belongs to another binary, input or candidate implementation")
@@ -213,7 +213,7 @@ def prepare(task, archive_root):
     if not native.exists():
         if shutil.disk_usage(task).free < 20 * 1024**3 + 512 * 1024**2:
             raise ValueError("Water preparation needs the 20 GiB local disk reserve")
-        args = SimpleNamespace(output=output, runner=task / "build/opengothic/gothic-body-runner",
+        args = SimpleNamespace(output=output, runner=task / "build/jivat/gothic-body-runner",
             assets=Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=source / "save.sav", cache=task / "cache",
             links=source / "accepted-links.txt", roads=source / "places.json", ini=None,
             npc="BAU_954_MALETH", seed=SEED, watchdog_seconds=3600)

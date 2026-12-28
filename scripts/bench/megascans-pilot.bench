@@ -1,5 +1,5 @@
 # Megascans pilot: the boulder NW_NATURE_STONE_BIGHIGH_01 by Lobart's farm and the forest floor around it.
-# Run with OPENGOTHIC_CONTENT= for the original and with the pilot's staging set for the scans.
+# Run with JIVAT_CONTENT= for the original and with the pilot's staging set for the scans.
 # Boulder at 16635 1765 -16057. In the wide shots the hero stands clear of it; in the others he is parked
 # below the world, so the camera does not depend on the boulder's collision and pairs line up.
 seed 73013

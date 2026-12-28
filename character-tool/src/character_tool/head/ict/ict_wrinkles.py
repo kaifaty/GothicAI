@@ -1,6 +1,6 @@
 """Generate canonical 4-zone dynamic facial wrinkle maps for ICT-FaceKit heads.
 
-Matches OpenGothic's SkinWrinkle contract
+Matches Jivat's SkinWrinkle contract
 (reports/render-features/2026-12-01-skin-wrinkles/README.md, shader/materials/skin_wrinkle.glsl):
   - skin_wrinkle_mask.png   : RGBA 2048x1024 (left 1024x1024 = M_Face, right = M_BackHead zero).
                               R = forehead (browInnerUp / browOuterUp*),
@@ -11,7 +11,7 @@ Matches OpenGothic's SkinWrinkle contract
                               multi-scale groove-plus-pillowing-ridge height field with subtle
                               anatomical asymmetry.
 
-No separate wrinkle ORM is needed: OpenGothic's `applySkinWrinkle` derives crease cavity AO and
+No separate wrinkle ORM is needed: Jivat's `applySkinWrinkle` derives crease cavity AO and
 subtle crease darkening directly from `length(wn.xy) * w`, which stays strictly zero on smooth
 skin and preserves the base skin's T-zone roughness without ever showing mask boundaries.
 
@@ -323,7 +323,7 @@ def generate_ict_wrinkles(out_dir: str, face_size: int = 1024, age: float = 1.0,
     micro = 1.0 + 0.12 * _smooth_noise(S, S, sigma=S * 0.006, rng=rng)
     h_face = ndimage.gaussian_filter(h_face * micro, sigma=S / 1024.0 * 0.9)
 
-    # ---- 3. Convert height field to OpenGothic tangent-space DXT5nm normal map
+    # ---- 3. Convert height field to Jivat tangent-space DXT5nm normal map
     # In main_gbuffer.frag mappedNormal(): T = +du (+col), B = +dv (+row in top-down image).
     # For height h(row, col) where h < 0 is a groove: nx = -dh/dcol, ny = -dh/drow.
     dh_dy, dh_dx = np.gradient(h_face)

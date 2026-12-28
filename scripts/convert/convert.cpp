@@ -1482,10 +1482,15 @@ int main(int argc, char** argv) {
         };
       fs::path voxelSource, shootSource;
       std::string_view crownMotion;
+      bool orientedCrown = false;
       std::vector<std::filesystem::path> pos;
       for(size_t i=1; i<args.size(); ++i) {
         if(args[i]=="--voxels") {
           enableVoxels = true;
+          } else if(args[i]=="--oriented-crown") {
+          if(orientedCrown)
+            throw std::runtime_error("Duplicate --oriented-crown");
+          orientedCrown = true;
           } else if(args[i]=="--crown-motion" && i+1<args.size()) {
           if(!crownMotion.empty())
             throw std::runtime_error("Duplicate crown motion mode");
@@ -1516,11 +1521,11 @@ int main(int argc, char** argv) {
           }
         }
       if(pos.size()!=3 && pos.size()!=4) {
-        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json] [--voxels] [--voxel-cm <cm>] [--transition-error-mult <entry>[,<crown-levels>]] [--voxel-source <instances.txt>] [--shoots <instances.txt>] [--crown-motion fixed|adaptive]\n";
+        std::cerr << "usage: content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json] [--voxels] [--voxel-cm <cm>] [--transition-error-mult <entry>[,<crown-levels>]] [--voxel-source <instances.txt>] [--shoots <instances.txt>] [--crown-motion fixed|adaptive] [--oriented-crown]\n";
         return 2;
         }
       cookTreeClod(pos[0],pos[1],pos[2],pos.size()==4 ? pos[3] : std::filesystem::path{},enableVoxels,baseVoxelCm,
-                   transitionErrorMult,voxelSource,shootSource,crownMotion,crownLevelMult);
+                   transitionErrorMult,voxelSource,shootSource,crownMotion,crownLevelMult,orientedCrown);
       return 0;
       }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {
@@ -1655,8 +1660,8 @@ int main(int argc, char** argv) {
       BaseStore::Selection base;
       if(args[0]!="resolve-videos") {
         BaseImport::Files archives;
-        const auto* explicitBase=std::getenv("OPENGOTHIC_BASE");
-        const auto* fingerprint=std::getenv("OPENGOTHIC_BASE_FINGERPRINT");
+        const auto* explicitBase=std::getenv("JIVAT_BASE");
+        const auto* fingerprint=std::getenv("JIVAT_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
           for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
@@ -1670,7 +1675,7 @@ int main(int argc, char** argv) {
           const auto baseKey=BaseImport::readIdentity(selected).fingerprint;
           WorldCook::prepareWorlds(selected,baseKey);
 #if CONTENT_CONVERT_PACKED_MESH
-          if(!std::getenv("OPENGOTHIC_PACKED_MESHES")) {
+          if(!std::getenv("JIVAT_PACKED_MESHES")) {
             try {
               BaseStore::preparePackedMeshes(baseKey,
                 [](const auto& file) { PackedMesh::openCache(file); },
@@ -1683,10 +1688,10 @@ int main(int argc, char** argv) {
 #endif
           }
         }
-      const auto* videoFingerprint=std::getenv("OPENGOTHIC_VIDEOS_FINGERPRINT");
+      const auto* videoFingerprint=std::getenv("JIVAT_VIDEOS_FINGERPRINT");
       const bool videosDisabled=args[0]=="resolve" && videoFingerprint && !*videoFingerprint;
       if(videosDisabled)
-        std::cerr << "video base: disabled by OPENGOTHIC_VIDEOS_FINGERPRINT\n";
+        std::cerr << "video base: disabled by JIVAT_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
           auto videos=BaseStore::ensureVideos(installation,progress);

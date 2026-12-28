@@ -1,7 +1,7 @@
 # The hero's face close up at noon in the Khorinis market (hair on cards, reports/content/2026-11-npc-hair): the cost
 # of the hair, brows and lashes of the own head, filling the frame. Run with the head's content, with and without
-# the hair (OPENGOTHIC_HASHED_ALPHA=0|1 for the alpha test alone):
-#   BENCH_HOST=local PERF_ENV='OPENGOTHIC_CONTENT=<content>' scripts/perf.sh face
+# the hair (JIVAT_HASHED_ALPHA=0|1 for the alpha test alone):
+#   BENCH_HOST=local PERF_ENV='JIVAT_CONTENT=<content>' scripts/perf.sh face
 seed 73013
 cheat god
 set time 12 0

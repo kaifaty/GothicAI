@@ -1,5 +1,5 @@
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -1,4 +1,5 @@
  #include "renderer.h"
 +#include <fstream>
@@ -10,7 +10,7 @@
      cmd.setBinding(7, gi.halfDepth, Sampler::nearest());
      cmd.setPipeline(shaders.probeScreen);
      cmd.dispatchThreads(grid);
-+    if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++    if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +      for(unsigned i=0;i<3;++i) {
 +        gatherMode = i;
 +        cmd.setFramebuffer({{linearProbeShot[i], Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
@@ -25,7 +25,7 @@
    {
    auto enc = cmd.startEncoding(device);
    taa.shot = true;
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr)
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr)
 +    for(auto& img : linearProbeShot)
 +      if(img.size()!=sceneLinear.size())
 +        img = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
@@ -36,7 +36,7 @@
 
    auto sync = device.submit(cmd);
    sync.wait();
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +    static unsigned id = 0;
 +    ++id;
 +    auto save = [&](const char* name, const Pixmap& frame) {
@@ -53,8 +53,8 @@
    if(landscapeCoverage!=nullptr) {
      const auto depth = device.readPixels(landscapeDepth);
      *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
---- a/OpenGothic/common/graphics/renderer.h
-+++ b/OpenGothic/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
 @@ -441,6 +441,8 @@
      RenderGraph::TransientPool transientPool;
      RenderGraph::FrameGraph    frameGraph;
@@ -64,8 +64,8 @@
      Tempest::Attachment       sceneLinear;
      // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
      // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
---- a/OpenGothic/common/graphics/renderer_gi.cpp
-+++ b/OpenGothic/common/graphics/renderer_gi.cpp
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
 @@ -985,6 +985,7 @@
                           gi.halfDiffSky.size()==halfSize;
      if(useHalf) {
@@ -74,8 +74,8 @@
        cmd.setBinding(5, gi.halfDiffSky, Sampler::nearest(ClampMode::ClampToEdge));
        cmd.setBinding(6, gi.halfDepth,   Sampler::nearest(ClampMode::ClampToEdge));
        cmd.setBinding(7, gi.halfNormal,  Sampler::nearest(ClampMode::ClampToEdge));
---- a/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
-+++ b/OpenGothic/shader/lighting/rt/probe_ambient_apply.frag
+--- a/Jivat/shader/lighting/rt/probe_ambient_apply.frag
++++ b/Jivat/shader/lighting/rt/probe_ambient_apply.frag
 @@ -27,6 +27,7 @@
  layout(binding  = 6) uniform sampler2D  halfDepth;
  layout(binding  = 7) uniform usampler2D halfNormal;

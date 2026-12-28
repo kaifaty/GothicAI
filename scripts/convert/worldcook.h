@@ -1,6 +1,6 @@
 #pragma once
 
-// Cooked binary chunks (.wcb, OpenGothic/common/worldchunkbinary.h), the set's index (chunks.wci,
+// Cooked binary chunks (.wcb, Jivat/common/worldchunkbinary.h), the set's index (chunks.wci,
 // worldchunkindex.h) and its world cloth bundle (cloth.wcl, physics/worldclothbundle.h) from the converter:
 //   cook-world <world dir> [--content <override world dir>] [--out <dir>]
 //   verify-cooked-world <world dir> [--content <dir>] [--out <dir>]

@@ -102,7 +102,7 @@ def validate(run):
         assert probe['hero'] is hero and (probe['human'] if hero else probe['monster']), label
         assert not probe['has_anchor'] and not probe['armed'] and probe['returns'] == 0, (label, 'excluded actor protected')
         result[label] = {'human': probe['human'], 'hero': hero, 'monster': probe['monster'], 'has_anchor': False, 'armed': False, 'returns': 0}
-    return {'pass': True, 'cases': result, 'timing_note': 'native step timing unavailable when OPENGOTHIC_RAGDOLL_TRACE is disabled; timing is informative'}
+    return {'pass': True, 'cases': result, 'timing_note': 'native step timing unavailable when JIVAT_RAGDOLL_TRACE is disabled; timing is informative'}
 
 
 def main():

@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
 index 9eaafd1b8..d34865cd8 100644
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -1,4 +1,7 @@
  #include "renderer.h"
 +#include "lightgroup.h"
@@ -14,7 +14,7 @@ index 9eaafd1b8..d34865cd8 100644
      } else {
      cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
      }
-+  if(taa.shot && std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++  if(taa.shot && std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +    cmd.setFramebuffer({{linearProbeShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
 +    drawAmbient(cmd, wview);
 +    cmd.setFramebuffer({{directShot, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
@@ -28,9 +28,9 @@ index 9eaafd1b8..d34865cd8 100644
    {
    auto enc = cmd.startEncoding(device);
    taa.shot = true;
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && linearProbeShot.size()!=sceneLinear.size())
 +    linearProbeShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr && directShot.size()!=sceneLinear.size())
 +    directShot = device.attachment(TextureFormat::RGBA16F, sceneLinear.size());
    captureLandscapeDepth = landscapeCoverage!=nullptr;
    draw(img,enc,frameId,*wview,*camera);
@@ -39,7 +39,7 @@ index 9eaafd1b8..d34865cd8 100644
 
    auto sync = device.submit(cmd);
    sync.wait();
-+  if(std::getenv("OPENGOTHIC_LINEAR_SHOT")!=nullptr) {
++  if(std::getenv("JIVAT_LINEAR_SHOT")!=nullptr) {
 +    static unsigned id = 0;
 +    const auto& src = settings.pathTraceEnabled ? pt.frame : linearProbeShot;
 +    const auto frame = device.readPixels(textureCast<const Texture2d&>(src));
@@ -61,10 +61,10 @@ index 9eaafd1b8..d34865cd8 100644
    if(landscapeCoverage!=nullptr) {
      const auto depth = device.readPixels(landscapeDepth);
      *landscapeCoverage = Pixmap(depth.w(),depth.h(),TextureFormat::RGBA8);
-diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
 index 6067fdcd6..2878300e9 100644
---- a/OpenGothic/common/graphics/renderer.h
-+++ b/OpenGothic/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
 @@ -441,6 +441,7 @@ class Renderer final {
      RenderGraph::TransientPool transientPool;
      RenderGraph::FrameGraph    frameGraph;
@@ -73,10 +73,10 @@ index 6067fdcd6..2878300e9 100644
      Tempest::Attachment       sceneLinear;
      // bloom chain (6 levels: half..1/64): acquired transiently from transientPool in drawBloom;
      // level 0 stays in bloomOutput until tonemapping mixes it in, levels 1..5 alias immediately.
-diff --git a/OpenGothic/common/graphics/renderer_gi.cpp b/OpenGothic/common/graphics/renderer_gi.cpp
+diff --git a/Jivat/common/graphics/renderer_gi.cpp b/Jivat/common/graphics/renderer_gi.cpp
 index 08d274307..5ca90f808 100644
---- a/OpenGothic/common/graphics/renderer_gi.cpp
-+++ b/OpenGothic/common/graphics/renderer_gi.cpp
+--- a/Jivat/common/graphics/renderer_gi.cpp
++++ b/Jivat/common/graphics/renderer_gi.cpp
 @@ -619,6 +619,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
      uint32_t maxRequests;
      uint32_t activeDispatch;
@@ -95,10 +95,10 @@ index 08d274307..5ca90f808 100644
 
    struct PushHash {
      uint32_t frameId;
-diff --git a/OpenGothic/common/world/scenecomponents.cpp b/OpenGothic/common/world/scenecomponents.cpp
+diff --git a/Jivat/common/world/scenecomponents.cpp b/Jivat/common/world/scenecomponents.cpp
 index b1de407e8..1c6b51ce1 100644
---- a/OpenGothic/common/world/scenecomponents.cpp
-+++ b/OpenGothic/common/world/scenecomponents.cpp
+--- a/Jivat/common/world/scenecomponents.cpp
++++ b/Jivat/common/world/scenecomponents.cpp
 @@ -34,6 +34,8 @@
 
  using namespace Tempest;
@@ -117,10 +117,10 @@ index b1de407e8..1c6b51ce1 100644
      static const WorldEntities::LampExtra defaults;
      const auto& lamp=extra ? *extra : defaults;
      e.offset={lamp.offsetCm[0],lamp.offsetCm[1],lamp.offsetCm[2]};
-diff --git a/OpenGothic/shader/lighting/pt/pathtrace.frag b/OpenGothic/shader/lighting/pt/pathtrace.frag
+diff --git a/Jivat/shader/lighting/pt/pathtrace.frag b/Jivat/shader/lighting/pt/pathtrace.frag
 index 7b50d34ba..83347ccb3 100644
---- a/OpenGothic/shader/lighting/pt/pathtrace.frag
-+++ b/OpenGothic/shader/lighting/pt/pathtrace.frag
+--- a/Jivat/shader/lighting/pt/pathtrace.frag
++++ b/Jivat/shader/lighting/pt/pathtrace.frag
 @@ -299,7 +299,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
      direct += sampleLocalLight(hit.norm, rayOrigin, rngState) * (max(1.0, scene.exposure) / scene.exposure);
  #endif
@@ -130,10 +130,10 @@ index 7b50d34ba..83347ccb3 100644
        color += thruput*direct*Fd_Lambert;
 
      if(bounce==0)
-diff --git a/OpenGothic/shader/lighting/rt/probe_lighting.comp b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
 index 6bc6302fb..f06615df2 100644
---- a/OpenGothic/shader/lighting/rt/probe_lighting.comp
-+++ b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
 @@ -47,6 +47,7 @@ layout(push_constant, std140) uniform Push {
    uint  maxRequests; // requests per frame
    uint  activeDispatch;

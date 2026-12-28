@@ -9,7 +9,7 @@ Related documents [`docs/landscape-plan.md`](../../../docs/landscape-plan.md) (l
 In tasks 1–3 step D6 hierarchy of clusters is being built **inside each 64 m piece** and stored in `.wcb` v6. All edges of the open circuit 64 m piece are permanently fixed so that neighboring pieces can choose different levels without slits. From this follows three measured limits for the far ring `Far` (`~200–1000 м`):
 
 1. ** GPU (`LandscapePages`) memory and CPU reading in the far ring grow linearly with density L0.**
-   Even for a chunk in 400–900 m from the `LandscapeStreaming` (`OpenGothic/common/graphics/worldview.cpp`) camera reads the full `.wcb` v6 (L0 + all levels of the hierarchy), packs all the meslets pours L0 + rough levels into `LandscapePages` (and builds BLAS for L0 at `-rt 1`), creates a 10–25 rendering basket for each piece and holds the `.wcb` file in memory (`CookedChunkSource::setResident`).
+   Even for a chunk in 400–900 m from the `LandscapeStreaming` (`Jivat/common/graphics/worldview.cpp`) camera reads the full `.wcb` v6 (L0 + all levels of the hierarchy), packs all the meslets pours L0 + rough levels into `LandscapePages` (and builds BLAS for L0 at `-rt 1`), creates a 10–25 rendering basket for each piece and holds the `.wcb` file in memory (`CookedChunkSource::setResident`).
    - The measurement of the 3 problem on `NEWWORLD`:
      - `×1` (403 piece, 473 502 triug. L0): Near `13,4 МБ`, all resident **`77,8 МБ`** chunks of useful GPU (L0 + graph).
      - `×4` (439 chunks, 1,89 million tregues. L0): Near `42,5 МБ`, all resident **`248,1 МБ`** pieces of useful bytes GPU.
@@ -35,13 +35,13 @@ In tasks 1–3 step D6 hierarchy of clusters is being built **inside each 64 m p
 
 ## What our engine and tools can do (code audit)
 
-- **`OpenGothic/common/worldchunkcookedsource.{h,cpp}` and `worldchunkcatalogue.{h,cpp}`:**
+- **`Jivat/common/worldchunkcookedsource.{h,cpp}` and `worldchunkcatalogue.{h,cpp}`:**
   - Keep it `CookedSet` (`index`, `indexSha256`, `source`, `cells`, `dir`, `overrideDir`).
   - `ChunkResidency` (`common/world/chunkresidency.{h,cpp}`) divides the cells into `Outside`, `Far` (`<= zFar`, output `zFar + 64 м`) and `Near` (`NearRadius = 2`, output `NearExitRadius = 3` according to Chebyshev).
-- **`OpenGothic/common/physics/worldcollisionbundle.{h,cpp}` and `worldcollisionbuild.{h,cpp}` (D4):**
+- **`Jivat/common/physics/worldcollisionbundle.{h,cpp}` and `worldcollisionbuild.{h,cpp}` (D4):**
   - Ready-proven binary companion package template (`GWCO` v1, 144-byte header 16-byte section alignment, binding to `indexSha256` and `cloth-world.csv`, `BaseFormat.cmake` does not change).
   - Ready-made multithreaded builder on `meshoptimizer` with determinism (`-ffp-contract=off` / `/fp:precise`).
-- **`OpenGothic/common/graphics/mesh/landscape.{h,cpp}` and `worldview.cpp` (`LandscapeStreaming`):**
+- **`Jivat/common/graphics/mesh/landscape.{h,cpp}` and `worldview.cpp` (`LandscapeStreaming`):**
   - `Landscape` accepts any `PackedMesh` (including `LandscapePages`, `texturePosition`, `LandscapeSeamField`, RT BLAS) and already has `setVisible(bool)`!
   - **Important detail from the audit (`landscape.cpp:54–65` + `landscape_blend.glsl:447–479`):** for the world-projected matching of rock/earth materials and macro-tone between detailed pieces and distant tiles at the far tiles  `material.landscapeMeta` must be displayed via `LandscapeSeamField` and `LandscapeSeamField` must be displayed supports extra-flow `extractRaw` + `addPrecomputedChunk`/`dropChunk` for synthetic `ChunkId`!
   - `LandscapeStreaming`  `worldview.cpp` has `MaxReadyPacks`, `Landscape packing` Workshop Pool, `2 мс` Publication Budget and Metrics `LoadProbe` (`[cluster-lod]`).
@@ -94,8 +94,8 @@ It is located next to `chunks.wci`, `cloth.wcl` and `collision.wcol` (`cookedFar
 ### 3. Renttime integration (`common/graphics/landscapefartiles.{h,cpp}` + `worldview.cpp`)
 
 - **Switches and rollbacks:**
-  - `OPENGOTHIC_FAR_TILES=0` (or `[INTERNAL] farTiles=0`) turns off long-distance tiles.
-  - `OPENGOTHIC_CLUSTER_LOD_PX=0` (L0 standard) turns off tiles always, even when clearly `OPENGOTHIC_FAR_TILES=1`. `OPENGOTHIC_CLUSTER_LOD=0` turns them off if `OPENGOTHIC_FAR_TILES` is not explicitly set in `1`.
+  - `JIVAT_FAR_TILES=0` (or `[INTERNAL] farTiles=0`) turns off long-distance tiles.
+  - `JIVAT_CLUSTER_LOD_PX=0` (L0 standard) turns off tiles always, even when clearly `JIVAT_FAR_TILES=1`. `JIVAT_CLUSTER_LOD=0` turns them off if `JIVAT_FAR_TILES` is not explicitly set in `1`.
   - Absent `fartiles.wft` - a quiet pullback to a biting `Far`; broken or outdated file, as well as baked set with a changed after baking GLB piece (`CookedSet::stale`, as in fabric and collision) - one line of `[world-far-tiles]` in the log and rollback.
 - **Tile modes (hysteresis):**
   - `DetailEnterDist = 192 м` (3 piece), `DetailExitDist = 256 м` (4 piece) from 3D AABB tile to the nearest  `{hero, camera}` (and any tiles with at least one `Near` piece `Detail`).
@@ -111,10 +111,10 @@ It is located next to `chunks.wci`, `cloth.wcl` and `collision.wcol` (`cookedFar
 1. **Contracts CPU (`gothic-fartiles-contract`):**
    -  `GWFT` v1: round-trip, check all header/index/boundary/damage errors, rollback.
    - Simplification of `4×4` on dense synthetics (`g16`-equivalent): reduction of `> 4×` triangles, unlocking of internal seams 64 m **bit-matching** of all edges of the outer perimeter 256 m with L0 (0 slits and 0 T junctions) preservation of Material Boundaries and Alpha Card Test.
-   -  `FarTile ↔ Detail ↔ Outside` state machine: no frame with a hole or simultaneous display of tiles and children, correct `pending == 0`, correct `OPENGOTHIC_FAR_TILES=0`.
+   -  `FarTile ↔ Detail ↔ Outside` state machine: no frame with a hole or simultaneous display of tiles and children, correct `pending == 0`, correct `JIVAT_FAR_TILES=0`.
 2. **Measurements on Ryzen (RTX 3080, Vulkan `TEMPEST_OFFSCREEN=1`) on `NEWWORLD` ×1 and `g16`:**
    -  `fartiles.wft` assembly: time, file size, triangle/machelter compression.
-   - `streaming-flythrough` and far panoramas (`OPENGOTHIC_FAR_TILES=0` vs `=1`):
+   - `streaming-flythrough` and far panoramas (`JIVAT_FAR_TILES=0` vs `=1`):
      - The reduction of `live_geom_bytes`, `reserved_geom_bytes`, `live_meshlets` and the number of `Far` publications by `g16`.
      - No jumps in frame time during exchange `FarTile ↔ Detail`.
      - Visual matching of panoramas and flybys (comparison of frames `off | on`, `MAE` / absence of visible slits, holes and jumps of color).
@@ -146,7 +146,7 @@ Note on `NEWWORLD g16`: opaque landscape shrinks to approximately **15×** befor
 
 ### 3. Profiled flyby `streaming-flythrough` (Ryzen RTX 3080, 1280×720, `FRAME_PROFILE=ON`, `APP_CADENCE=ON`, `LOADPROBE=1`, `-nointro`)
 
-#### `NEWWORLD g16` (`OPENGOTHIC_FAR_TILES=0` → `=1`)
+#### `NEWWORLD g16` (`JIVAT_FAR_TILES=0` → `=1`)
 
 | Metric | `FAR_TILES=0` (biting Far) | `FAR_TILES=1` (long-tiles 4×4) | The effect |
 |---|---:|---:|---:|
@@ -161,7 +161,7 @@ Note on `NEWWORLD g16`: opaque landscape shrinks to approximately **15×** befor
 | Frame `run` p50 / p99 | 5,003 / 5,896 ms | **5,016 / 5,892 ms** | `< 8,33 мс` (120 FPS) |
 | Frame `fly` p50 / p99 | 5,021 / 6,257 ms | **5,010 / 7,453 ms** | `< 8,33 мс` (120 FPS) |
 
-#### `NEWWORLD ×1` (`OPENGOTHIC_FAR_TILES=0` → `=1`)
+#### `NEWWORLD ×1` (`JIVAT_FAR_TILES=0` → `=1`)
 
 | Metric | `FAR_TILES=0` | `FAR_TILES=1` | The effect |
 |---|---:|---:|---:|
@@ -194,7 +194,7 @@ Note on `NEWWORLD g16`: opaque landscape shrinks to approximately **15×** befor
 
 - **P1, squash.** The tile was removed as soon as its `Near` pieces were ready, and immediately at the teleport, although `Far` pieces of the same tile were still packed and published one per frame. Now the tile only leaves when each piece is finished not in `Outside` (`farTileSwapReady`, contract `testSwapWaitsForEveryCell`). Expectant `Far` pieces go with near-ring priority.
 - **P1, modified GLB piece.** `checkFarTileBundle` I didn't look at `CookedSet::stale`: after editing GLB with the same results of the mesh, the old tiles would show geometry in the distance before editing. This is a set that is rejected as in `cloth.wcl` and `collision.wcol`.
-- **P2, standard L0.** A clear `OPENGOTHIC_FAR_TILES=1` bypassed the defense `OPENGOTHIC_CLUSTER_LOD_PX=0`. Threshold check now goes first; contract.
+- **P2, standard L0.** A clear `JIVAT_FAR_TILES=1` bypassed the defense `JIVAT_CLUSTER_LOD_PX=0`. Threshold check now goes first; contract.
 
 ### 7. Integration into `cook-world` and `world_cook.py` (2026-12-06)
 

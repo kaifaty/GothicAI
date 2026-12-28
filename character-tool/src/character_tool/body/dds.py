@@ -101,16 +101,19 @@ def write_dds(path: Path, image: np.ndarray, *, normal: bool = False, linear_alp
                 output.write(bc3(blocks(quantize(mip))).tobytes())
             return
         for level in range(levels):
-            if normal:
-                n = image / np.maximum(np.linalg.norm(image, axis=2, keepdims=True), 1e-8)
-                encoded = np.ones((*image.shape[:2], 4), dtype=np.float32)
-                encoded[:, :, 1] = n[:, :, 1] * 0.5 + 0.5
-                encoded[:, :, 3] = n[:, :, 0] * 0.5 + 0.5
-                output.write(bc3(blocks(quantize(encoded))).tobytes())
-            elif has_linear_alpha:
-                output.write(bc3(blocks(quantize(image))).tobytes())
-            else:
-                output.write(bc1(blocks(quantize(image))).tobytes())
+            # Bound BC palette scratch space for 8K maps. Each stripe begins on a block row.
+            for row in range(0, image.shape[0], 128):
+                stripe = image[row:row + 128]
+                if normal:
+                    n = stripe / np.maximum(np.linalg.norm(stripe, axis=2, keepdims=True), 1e-8)
+                    encoded = np.ones((*stripe.shape[:2], 4), dtype=np.float32)
+                    encoded[:, :, 1] = n[:, :, 1] * 0.5 + 0.5
+                    encoded[:, :, 3] = n[:, :, 0] * 0.5 + 0.5
+                    output.write(bc3(blocks(quantize(encoded))).tobytes())
+                elif has_linear_alpha:
+                    output.write(bc3(blocks(quantize(stripe))).tobytes())
+                else:
+                    output.write(bc1(blocks(quantize(stripe))).tobytes())
             if level + 1 < levels:
                 image = downsample(image)
 

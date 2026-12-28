@@ -475,7 +475,7 @@ def generate_assets(
 ) -> dict:
     if tile_grid < 1 or (tile_grid + 1) ** 2 > MRM_LIMIT:
         raise ValueError(
-            f"--tile-grid {tile_grid} produces {(tile_grid + 1) ** 2} vertices/tile, exceeding OpenGothic mrmLimit {MRM_LIMIT}"
+            f"--tile-grid {tile_grid} produces {(tile_grid + 1) ** 2} vertices/tile, exceeding Jivat mrmLimit {MRM_LIMIT}"
         )
     if not 64 <= tex_size <= 2048 or (tex_size & (tex_size - 1)) != 0:
         raise ValueError(f"--tex-size must be a power of two in 64..2048, got {tex_size}")
@@ -642,7 +642,7 @@ def generate_assets(
         conv_bin = _resolve_converter(converter)
         env = os.environ.copy()
         if base_dir is not None:
-            env["OPENGOTHIC_BASE"] = str(base_dir.expanduser().resolve())
+            env["JIVAT_BASE"] = str(base_dir.expanduser().resolve())
         subprocess.run([str(conv_bin), "cook-mesh-lod", str(out_dir)], check=True, env=env)
         clods = sorted(meshes_dir.glob("*.clod"))
         cook_info = {
@@ -690,8 +690,8 @@ def _resolve_converter(explicit: Path | None) -> Path:
     if found:
         return Path(found)
     for candidate in (
-        REPO_ROOT / "OpenGothic" / "build" / "opengothic" / "content-convert",
-        REPO_ROOT / "OpenGothic" / "build" / "opengothic" / "content-convert.exe",
+        REPO_ROOT / "Jivat" / "build" / "jivat" / "content-convert",
+        REPO_ROOT / "Jivat" / "build" / "jivat" / "content-convert.exe",
     ):
         if candidate.is_file():
             return candidate
@@ -709,7 +709,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--out",
         type=Path,
         default=DEFAULT_OUT,
-        help="output OPENGOTHIC_CONTENT root (default: %(default)s)",
+        help="output JIVAT_CONTENT root (default: %(default)s)",
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="deterministic PRNG seed (default: %(default)s)")
     parser.add_argument(
@@ -747,7 +747,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--base",
         type=Path,
         default=None,
-        help="ready base directory exported as OPENGOTHIC_BASE when running --cook-lod",
+        help="ready base directory exported as JIVAT_BASE when running --cook-lod",
     )
     parser.add_argument(
         "--summary-json",

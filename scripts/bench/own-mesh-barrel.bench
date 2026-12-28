@@ -1,8 +1,8 @@
-# Fresh NEWWORLD.ZEN, noon. OPENGOTHIC_CENSUS=<absolute output>/census.json.
+# Fresh NEWWORLD.ZEN, noon. JIVAT_CENSUS=<absolute output>/census.json.
 # Authored harbour cargo barrel NW_HARBOUR_BARREL_01, ZEN id 19986:
 # origin (5391.2266, 319.8680, -5821.8828) cm. Its neighbour is id 19987.
 # The camera is held independently of the hero; no fixture prop is inserted.
-# Run the same scene with OPENGOTHIC_CONTENT= for original-mesh screenshots/FPS.
+# Run the same scene with JIVAT_CONTENT= for original-mesh screenshots/FPS.
 seed 73013
 cheat god
 set time 12 0

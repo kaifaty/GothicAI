@@ -316,7 +316,7 @@ If it becomes noticeable, there is a better way: intermediate frames can be made
 **Shooting** — `hero-head.bench`  Ryzen, 1920×1080, clips lie outside git in `~/.local/share/gothic-ai/remaster/hero-head/hero-1/`:
 
 ```sh
-TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-tests/hero-head-1 \
+TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen JIVAT_CONTENT=~/.local/share/gothic-ai/content-tests/hero-head-1 \
   scripts/bench.sh scripts/bench/hero-head.bench ~/.local/share/gothic-ai/remaster/hero-head/hero-1
 ```
 

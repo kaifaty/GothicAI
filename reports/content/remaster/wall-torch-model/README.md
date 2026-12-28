@@ -149,7 +149,7 @@ uv run --no-project --with numpy --with pillow --with scipy python scripts/conte
   compose torch-model-view-13 working-15 torch-model-13
 ```
 
-The game reads the set `OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-staging/torch-model-view-13`; you need a binary with edits of the `visual` and `offset_cm` (`main` from the 14.11.2026). Including in the working content – the user’s decision: `compose working-<n> working-15 torch-model-13`, then `enable working-<n>`. Cost — `scripts/perf-content.sh <набор без места> <набор с ним> xardas`.
+The game reads the set `JIVAT_CONTENT=~/.local/share/gothic-ai/content-staging/torch-model-view-13`; you need a binary with edits of the `visual` and `offset_cm` (`main` from the 14.11.2026). Including in the working content – the user’s decision: `compose working-<n> working-15 torch-model-13`, then `enable working-<n>`. Cost — `scripts/perf-content.sh <набор без места> <набор с ним> xardas`.
 
 ## Wherever there is
 

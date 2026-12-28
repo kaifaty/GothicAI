@@ -1,5 +1,5 @@
-# Dense NEWWORLD. Use the same scene with OPENGOTHIC_BENCH_TAKE=off/on
-# and OPENGOTHIC_CLUSTER_LOD=0/1 respectively, at a fixed window size.
+# Dense NEWWORLD. Use the same scene with JIVAT_BENCH_TAKE=off/on
+# and JIVAT_CLUSTER_LOD=0/1 respectively, at a fixed window size.
 world-check NEWWORLD.ZEN
 seed 73013
 cheat god

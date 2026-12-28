@@ -18,7 +18,7 @@
 
 ## Design
 
-Code — [`quiver.h`/`quiver.cpp`](../../../OpenGothic/common/graphics/mesh/quiver.cpp), `MdlVisual::updateQuiver`, `Npc::updateQuiver`.
+Code — [`quiver.h`/`quiver.cpp`](../../../Jivat/common/graphics/mesh/quiver.cpp), `MdlVisual::updateQuiver`, `Npc::updateQuiver`.
 
 - **When you see it.** While wearing a bow, in the hands or behind the back. With a crossbow and without a bow, there is no quiver, without arrows it is empty.
 - **Place.** The ring at the mouth is hard on `BIP01 PELVIS`:
@@ -40,7 +40,7 @@ Code — [`quiver.h`/`quiver.cpp`](../../../OpenGothic/common/graphics/mesh/quiv
 - **Reloading backlog.** `Npc::setQuiverTaken(n)` it shows fewer arrows in n.
 - **Body.** Model `ITRW_QUIVER` ([model](../../content/2026-11-quiver/README.md)). The suspension belts are deployed under the place 50° parameter `around` in [`quiver.py`](../../../scripts/content/mesh3d/blender/quiver.py). The shape of the pipe hasn't changed.
 - **Cost.** Only a layer of the species, without Jolt and without collision with the world. Further 25 m from the camera or with an undrawn body, the quiver hangs at rest without calculation.
-- **Disable switch.** `OPENGOTHIC_QUIVER=0`.
+- **Disable switch.** `JIVAT_QUIVER=0`.
 
 ## Stand columns
 
@@ -129,7 +129,7 @@ Arrow steps: `hero_arrows00_fr` — 0; `hero_arrows01_fr` — 1; `hero_arrows05_
 
 `manual-aim.bench` on the final assembly of Mac, on the 44 shot in each run:
 - the speed of the arrows coincides in all pairs;
-- direction: two identical runs with quiver diverge to 0,041, with quiver against `OPENGOTHIC_QUIVER=0` - to 0,040.
+- direction: two identical runs with quiver diverge to 0,041, with quiver against `JIVAT_QUIVER=0` - to 0,040.
 
 The test bench is non-deterministic, therefore, the distributions of `m_off` (arrow angle from the point of sight are compared, °):
 

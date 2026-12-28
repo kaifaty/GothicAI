@@ -1,10 +1,10 @@
 # The short occlusion over the light of the GI probes (../README.md): what stands on a surface where no direct light
 # comes. The market in the evening shade and in the morning, a table and a cup in the houses, a room with a bed,
-# the meadow, the forest. Runs of the same shots, all with OPENGOTHIC_RT=1 OPENGOTHIC_LIGHT_FREEZE=1
-# TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen OPENGOTHIC_CONTENT=<the working content>:
-#   without   OPENGOTHIC_GI_CONTACT_AO=0
+# the meadow, the forest. Runs of the same shots, all with JIVAT_RT=1 JIVAT_LIGHT_FREEZE=1
+# TEMPEST_WINDOW_SIZE=2560x1440 BENCH_HOST=ryzen JIVAT_CONTENT=<the working content>:
+#   without   JIVAT_GI_CONTACT_AO=0
 #   with      (the default)
-#   layer     OPENGOTHIC_SSAO_STUDY=2   the frame is the occlusion alone
+#   layer     JIVAT_SSAO_STUDY=2   the frame is the occlusion alone
 # scripts/bench.sh reports/render-features/2026-11-16-contact-ambient/tools/contact-ambient.bench <out>
 # Sheets: tools/contact_ambient_sheets.py <without> <with> <out dir>
 # @timeout 900
