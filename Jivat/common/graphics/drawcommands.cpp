@@ -287,6 +287,7 @@ void DrawCommands::bindWaterSurface(Tempest::Encoder<Tempest::CommandBuffer>& cm
   bindWaterfallMaps(cmd, scene);
   bindRiverMaps(cmd, scene);
   cmd.setBinding(L_FarRiver,   *scene.farRiver);
+  cmd.setBinding(L_WaterOptics, scene.waterOptics);
   if(scene.waterSurfaceTex==nullptr)
     return;
   cmd.setBinding(L_WaterSurface,     *scene.waterSurfaceTex, Sampler::nearest());
@@ -498,6 +499,7 @@ void DrawCommands::setBindingsImpl(Tempest::Encoder<CommandBuffer>& cmd, const B
     else
       cmd.setBinding(L_WaterSurface, Resources::fallbackBlack(), Sampler::nearest());
     cmd.setBinding(L_FarRiver, *scene.farRiver);
+    cmd.setBinding(L_WaterOptics, scene.waterOptics);
     st.surfaceBound = true;
     st.fogBound     = false; // shares slots 17 and 22
     }

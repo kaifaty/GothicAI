@@ -64,6 +64,8 @@ SceneGlobals::SceneGlobals()
   const uint32_t noBorder[4] = {};
   grassBorderNone    = device.ssbo(noBorder,sizeof(noBorder));
   landscapeSeamsNone = device.ssbo(noBorder,sizeof(noBorder));
+  const int32_t noOptics[4] = {}; // WaterOptics::Header
+  waterOptics = device.ssbo(noOptics,sizeof(noOptics));
 
   for(uint8_t lay=0; lay<V_Count; ++lay) {
     uboGlobal[lay] = device.ssbo(nullptr,sizeof(UboGlobal));

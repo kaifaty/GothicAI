@@ -241,6 +241,7 @@ class SceneGlobals final {
     const Tempest::StorageImage*      waterSurfaceTex = nullptr; // setWaterSurface
     const Tempest::StorageImage*      waterFlowTex    = nullptr;
     const Tempest::StorageBuffer*     farRiver        = nullptr; // FarRiver::buffer, every frame
+    Tempest::StorageBuffer            waterOptics;               // WaterOptics::bake
     const Tempest::StorageImage*      waterFoamTex    = nullptr; // Renderer, once the solver has moved it
     // GrassAuto v2 multi-actor elastic bend ping-pong images (256x256 RGBA16F, graphics/grass/grassbend.h)
     const Tempest::StorageImage*      grassBendTex     = nullptr;

@@ -9,6 +9,8 @@
 #include "materials_common.glsl"
 #include "water/gerstner_wave.glsl"
 #include "water/water_flow.glsl"
+#include "water/water_optics.glsl"
+WaterMedium waterMedium; // of this water, set by mainWater
 #include "water/water_boil.glsl"
 #include "water/water_shore.glsl"
 #include "water/river_flow.glsl"
@@ -77,18 +79,23 @@ WaterDepthSample underWaterColorDepth(vec3 normal, float refractScale, vec4 bed)
   return s;
   }
 
-vec3 waterScatter(vec3 back, vec3 normal, float len, vec3 absorption, float absorptionDepthCm) {
-  vec3  transmittance = waterAbsorptionTransmittance(len, absorption, absorptionDepthCm);
-  // note: less sun light and less obsevable light
-  transmittance = transmittance*transmittance;
-
-  const float f       = fresnel(scene.sunDir,normal,IorWater);
-  const vec3  scatter = f * scene.sunColor * (1-exp(-len/20000.0)) * max(scene.sunDir.y, 0);
-  return (back + scatter*scene.exposure)*transmittance;
+vec3 waterScatter(vec3 back, vec3 normal, float len, float shadow) {
+  const float f     = fresnel(scene.sunDir,normal,IorWater);
+  const float down  = max(scene.sunDir.y, 0);
+  const vec3  glint = f * scene.sunColor * (1-exp(-len/20000.0)) * down;
+  vec3 color = (back + glint*scene.exposure)*waterTransmittance(waterMedium, len);
+  if(any(greaterThan(waterMedium.scattering, vec3(0.0)))) {
+    const vec3  up     = vec3(0.0, 1.0, 0.0);
+    const float nightW = computeNightWeight();
+    const vec3  light  = scene.sunColor*(down*shadow*Fd_Lambert) + scene.ambient + physicalSkyFill(sampleSkyIrradiance(up), nightW) +
+                         physicalNightFill(up, nightW);
+    color += waterInscatter(waterMedium, len, light*scene.exposure);
+    }
+  return color;
   }
 
 vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow, float minLength, float waveAmp,
-                  bool shoreOn, float riverFlowMask, float solved, vec3 absorption, float absorptionDepthCm,
+                  bool shoreOn, float riverFlowMask, float solved,
                   out float outReflMask, out float covered) {
   outReflMask = 1.0;
   covered     = 0.0;
@@ -116,7 +123,7 @@ vec4 waterShading(vec4 bed, float refractScale, const vec3 normal, float shadow,
     bedColor = applyWaterCaustics(bedColor, ds.bedPos, ds.vertDepth, camDist, minLength, shadow);
     }
 
-  vec3 color = waterScatter(bedColor, normal, ds.rayDepth, absorption, absorptionDepthCm) * (1.0-f);
+  vec3 color = waterScatter(bedColor, normal, ds.rayDepth, shadow) * (1.0-f);
   if(shoreOn) {
     const float       camDist = length(shInp.pos - camPos.xyz);
     const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,
@@ -152,13 +159,17 @@ void mainWater(vec4 t) {
   const float rippleScale      = turbidity>0.0 ? 25.0 : 1.0;
   float       waveAmp          = waveAmplitude(waveMaxAmplitude);
 
+  waterMedium = plainWater();
+#if defined(WATER_OPTICS_MAP)
+  if(turbidity<=0.0 && waterId==0u)
+    waterMedium = waterMediumAt(shInp.pos.xz);
+#endif
+
   const vec3  lx = dFdx(shInp.pos), ly = dFdy(shInp.pos);
   const float minLength = max(length(lx),length(ly));
 
   const vec3  macroN = normalize(shInp.normal);
   vec3  surfNormal        = macroN;
-  vec3  absorption        = vec3(4.0, 2.0, 1.0);
-  float absorptionDepthCm = 5000.0;
   float roughness         = turbidity>0.0 ? PotWaterRoughness : WaterRoughness;
   float flowFoam          = 0.0;
   float rawFlowFoam       = 0.0;
@@ -171,8 +182,7 @@ void mainWater(vec4 t) {
 #if !defined(WATER_SURFACE)
   if(waterId!=0u) {
     const WaterParams wp = waterParams[waterId];
-    absorption        = vec3(wp.absorptionR, wp.absorptionG, wp.absorptionB);
-    absorptionDepthCm = wp.absorptionDepthCm;
+    waterMedium.absorption = vec3(wp.absorptionR, wp.absorptionG, wp.absorptionB)*(250.0/max(wp.absorptionDepthCm, 1.0));
     roughness         = wp.roughness;
     scatterK          = wp.foamScatter;
 
@@ -333,7 +343,7 @@ void mainWater(vec4 t) {
   const float riverFlowMask = riverOn
       ? smoothstep(0.22, 1.05, riverInfo.flowSpeed) * mix(0.86, 0.42, smoothstep(0.32, 0.80, riverInfo.openWater))
       : 0.0;
-  outColor = waterShading(bed, smoothstep(0.,18.,contact), surfNormal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, riverInfo.solved, absorption, absorptionDepthCm, reflMask, covered);
+  outColor = waterShading(bed, smoothstep(0.,18.,contact), surfNormal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, riverInfo.solved, reflMask, covered);
   if(wfOn) {
     applyWaterfallPlungeFoam(shInp.pos, surfNormal, camDist, minLength, shadow, outColor.rgb, reflMask, covered);
     }

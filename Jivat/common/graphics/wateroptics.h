@@ -15,7 +15,7 @@ class WaterMap;
 //   {"format": 1, "waters": [{"at": [x,y,z] | "texture": "NAME.TGA", "absorption": [r,g,b], "scattering": [r,g,b],
 //                             "foam": [r,g,b], "blend_m": 8}]}
 // "at" (cm) picks the body of water at that point, "texture" every water of a material; a point is stronger. Absorption
-// and scattering are in 1/m, foam is a linear albedo. What a water does not name it has like all others.
+// and scattering are in 1/m, foam is a tint. What a water does not name it has like all others.
 // The world gets one grid of these values. Every reader takes them from it: the solver's surface, the rivers beyond it,
 // the world's sheets and the view from below. Where two waters meet they change over blend_m along the water.
 namespace WaterOptics {
@@ -23,7 +23,7 @@ namespace WaterOptics {
 struct Water {
   std::array<float,3> absorption = {0.2f, 0.1f, 0.05f};
   std::array<float,3> scattering = {0.f, 0.f, 0.f};
-  std::array<float,3> foam       = {0.88f, 0.93f, 0.96f};
+  std::array<float,3> foam       = {1.f, 1.f, 1.f};
   float               blendM     = 8.f;
   bool operator==(const Water&) const = default;
   };

@@ -61,6 +61,7 @@ const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric 
 const uint L_FarRiver  = L_FogOcc; // the rivers beyond the solver's window (landscape's WATER and WATER_SURFACE)
 const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+const uint L_WaterOptics     = 31; // the colour of the world's water by place (landscape's WATER and WATER_SURFACE)
 const uint L_ClusterPagePool = 30; // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
 const uint L_TreePoseInstMap = L_MorphId; // T_OBJ only (disjoint with T_MORPH L_MorphId)
 const uint L_TreePoseMeta    = L_Morph;   // T_OBJ only (disjoint with T_MORPH L_Morph)
@@ -293,6 +294,8 @@ layout(binding = L_WaterSurfaceFoam) uniform sampler2D surfaceFoamMap;
 
 #if defined(GL_FRAGMENT_SHADER) && defined(FLAT_NORMAL) && defined(WATER) && !defined(OWN_WATER)
 #define UNDER_WATER_SURFACE 1
+#define WATER_OPTICS_MAP 1
+layout(binding = L_WaterOptics, std430) readonly buffer WaterOptics { uint opticsWords[]; };
 #include "water/water_surface.glsl"
 layout(binding = L_FarRiver, std430) readonly buffer FarRiver { uint farWords[]; };
 #include "water/water_far.glsl"

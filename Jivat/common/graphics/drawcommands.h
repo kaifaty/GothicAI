@@ -175,6 +175,7 @@ class DrawCommands {
       L_LandscapeSeam  = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
       L_WaterfallFluid  = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
       L_WaterfallFoam   = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+      L_WaterOptics     = 31, // the colour of the world's water by place (landscape's water, WaterSolver::drawSurface, FarRiver::draw)
       L_ClusterPagePool = 30, // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
       L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
       L_RiverFlow      = 23, // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)

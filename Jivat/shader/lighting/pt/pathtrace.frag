@@ -24,6 +24,9 @@ layout(std140, push_constant) uniform Push {
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
+layout(binding = 1, std430) readonly buffer WaterOptics { uint opticsWords[]; };
+#define WATER_OPTICS_MAP
+#include "water/water_optics.glsl"
 layout(binding = 2) uniform texture2D irradiance;
 layout(binding = 3) uniform sampler2D skyLUT;
 layout(binding = 4) uniform sampler2D textureSm1;
@@ -258,7 +261,7 @@ vec4 pathtrace(vec3 rayOrigin, vec3 rayDirection) {
       }
 
     if(underWater) {
-      thruput *= waterTransmittance(hit.rayT);
+      thruput *= waterTransmittance(waterMediumAt(rayOrigin.xz), hit.rayT);
       }
 
     if(hit.water) {
