@@ -19,6 +19,7 @@
 #include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/displacement.h"
 #include "graphics/visbuffer.h"
 
 using namespace Tempest;

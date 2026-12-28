@@ -7,7 +7,7 @@
 #include "asset/material.h"
 #include "asset/worldtypes.h"
 #include "records/definitions.h"
-#include "graphics/displacement.h"
+#include "graphics/displacementparams.h"
 #include "graphics/foliagewindparams.h"
 #include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
