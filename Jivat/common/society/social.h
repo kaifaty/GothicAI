@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
+#include <tuple>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -309,6 +311,7 @@ struct SocialConfig {
   bool    strictEconomy    = false;   // finite treasury, funded trade and no automatic restocking
   std::unordered_map<std::string,uint8_t> farmingSkill, tradeSkill, localKnowledge;
   bool    marketExchange = true, harvestContracts = true;
+  int32_t foodLifetime = 0; // seconds, zero keeps daily losses
   bool    supplyOrders = false, foodReserve = false;
   bool    households       = false;
   bool    privateHiring    = false;   // strict harvest contracts and career changes
@@ -342,6 +345,8 @@ struct SocialConfig {
 // Optional per-resident totals for the single-world summary runner. Kept outside
 // State so the journal, checkpoint layout and normal player costs stay unchanged.
 struct SocialFlows {
+  int64_t homeSpoiled=0, agedUnits=0, overflowUnits=0, closedUnits=0, convertedLots=0;
+  int64_t lostRawNoAttempt=0, lostRawCapacity=0, lostRawPrice=0, lostRawOther=0;
   int64_t firstTradeAt=0, firstHireAt=0, firstReserveAt=0;
   int64_t orderPosted=0, orderFilled=0, orderExpired=0, orderCancelled=0;
   int64_t orderLocked=0, orderRefund=0, orderPaid=0, orderUnfunded=0;
@@ -454,7 +459,16 @@ struct Home {
   int32_t gold = 0;
   };
 
+enum class FoodStore : uint8_t { Personal, Cargo, Shelf, Home, Reserve, Consigned };
+
+struct FoodUnit {
+  Time born = 0;
+  uint8_t attempts = 0; // attempted, capacity refused, quote unaffordable
+  };
+
 struct SocialState {
+  std::map<std::pair<FoodStore,uint32_t>,std::vector<FoodUnit>> foodDates;
+  std::set<std::tuple<Time,FoodStore,uint32_t>> foodExpiry;
   // The lower native slot holds the pair's only balance.
   std::vector<Home> homes;
   const Home* pool(uint32_t npc) const {
@@ -581,5 +595,7 @@ int32_t                       goodsPrice(const Sim& sim, uint32_t merchantNpc);
 bool                          isOnDutyShift(const Sim& sim, uint32_t npc, Time t);
 uint32_t                      dutyPartner(const Sim& sim, uint32_t npc);
 std::string                   formatTraceLine(const World& world, const Event& ev);
+
+void validateFoodDates(const SocialState&,Time now,int32_t lifetime);
 
 } // namespace Society
