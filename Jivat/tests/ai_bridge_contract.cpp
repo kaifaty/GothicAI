@@ -1170,21 +1170,24 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
           std::vector<Npc*> spawnedNpcs;
           if(humanInst) {
             hero->setPosition({0.f, 50.f, -3500.f});
+            hero->updateTransform();
             spawnedNpcs.reserve(205);
             for(size_t i = 0; i < 200; ++i) {
               const float nx = -1600.f + float(i % 20) * 165.f;
               const float nz = -4400.f + float(i / 20) * 40.f; // behind z = -3800 wall
-              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, nz}))
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, nz})) {
+                n->updateTransform();
                 spawnedNpcs.push_back(n);
+                }
               }
             for(size_t i = 0; i < 5; ++i) {
               const float nx = -400.f + float(i) * 200.f;
-              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, -3300.f}))
+              if(Npc* n = world->addNpc(*humanInst, {nx, 50.f, -3300.f})) {
+                n->updateTransform();
                 spawnedNpcs.push_back(n);
+                }
               }
             CHECK(spawnedNpcs.size() == 205u);
-            // Flush deferred TR_Pos transforms into visual.pos so mapHeadBone() reflects new positions.
-            gothic.tick(16);
 
             std::vector<std::string> obsMsgs;
             NpcObserver obs(
@@ -1374,13 +1377,18 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
             const auto raiderInst = AiNpc::npcInstanceId(*world, "ashvale_demo:raider_scout");
             CHECK(branInst.has_value() && miraInst.has_value() && vardInst.has_value() && raiderInst.has_value());
             if(branInst && miraInst && vardInst && raiderInst) {
-              hero->setPosition({0.f, 0.f, -3300.f});
-              Npc* branTmp   = world->addNpc(*branInst,   {0.f, 0.f, -3000.f});
-              Npc* miraTmp   = world->addNpc(*miraInst,   {0.f, 0.f, -3600.f});
-              Npc* vardTmp   = world->addNpc(*vardInst,   {300.f, 0.f, -3300.f});
-              Npc* raiderTmp = world->addNpc(*raiderInst, {-300.f, 0.f, -3300.f});
+              hero->setPosition({0.f, 50.f, -3300.f});
+              hero->updateTransform();
+              Npc* branTmp   = world->addNpc(*branInst,   {0.f, 50.f, -3000.f});
+              Npc* miraTmp   = world->addNpc(*miraInst,   {0.f, 50.f, -3600.f});
+              Npc* vardTmp   = world->addNpc(*vardInst,   {300.f, 50.f, -3300.f});
+              Npc* raiderTmp = world->addNpc(*raiderInst, {-300.f, 50.f, -3300.f});
               CHECK(branTmp != nullptr && miraTmp != nullptr && vardTmp != nullptr && raiderTmp != nullptr);
               if(branTmp != nullptr && miraTmp != nullptr && vardTmp != nullptr && raiderTmp != nullptr) {
+                branTmp->updateTransform();
+                miraTmp->updateTransform();
+                vardTmp->updateTransform();
+                raiderTmp->updateTransform();
                 const std::string reqJson = "[\"" + AiNpc::npcId(*world, *branTmp) + "\",\"" +
                                             AiNpc::npcId(*world, *miraTmp) + "\",\"" +
                                             AiNpc::npcId(*world, *vardTmp) + "\",\"" +
@@ -1596,6 +1604,7 @@ void testStandaloneSessionAndAiBridgeLifecycle(const fs::path& repoRoot, const f
         }
 
         hero->setPosition(savedHeroPos);
+        hero->updateTransform();
         kale->setPosition(savedKalePos);
         }
       }
