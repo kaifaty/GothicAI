@@ -1738,3 +1738,25 @@ Both 30-day controls cap at 29,450 of 53,280 hours, or 26,015 / 26,063 with fixe
 | Shift pay / closing treasury | 8,626 / 60,508 | 8,639 / 60,414 |
 
 Of 360 windows, 141 starts reserved up to 35.25 unpaid hours including 4.24 planned travel hours. Only 114 reached the boundary at the point, 27 cancelled or missed it. No vacancy or missed pay. Relative to the single guard, the field cost of assigning relief remains. The pair still lacks 505.5 hours for 95%. Retain preparation as a diagnostic only. This small, fully staffed post cannot validate city transfer.
+
+### Live public stock (#3037)
+
+**Prediction.** The 5,516 potential #2929 issues assume that a lot reaches storage at write-off. Actual journeys and competing trades should reduce reach. Use the same six #2950 assigned years, b780d0bec with personal progress only. The disabled copy matched archived CSVs. The live stand adds four slots at the first square with a 48-hour deadline from deposit. No private claim or reward remains.
+
+At a menu in the last hour before daily loss, a noncritical grower with uncommitted cargo and no sale offer can donate one lot per boundary. A critical resident without a ration or meal offer can take the oldest qualifying portion once per 12 hours. Preserve chosen social trades. This models willingness by a priority rule over remaining activities. It cannot measure a learned preference or identify the exact unit that would otherwise spoil. Reject busy, sleeping, moving, on-duty or committed residents. Require a reachable return within an hour and before the relevant deadline. Reserve the slot exclusively. Walk both ways, spend ten / five minutes handling plus one second at return and recheck availability and funds. Use the engine's proximity test on arrival. Requiring exact point equality in an initial trial caused repeated false timeouts at adjacent points. Discard that trial.
+
+Debit the owner's cargo and goods once on successful return for two portions, or consume one directly (+0.75 food, separate from food_eaten). Pay one treasury coin per completed operation into a separate service account. No payment on interruption. Reconcile each day and verify exclusive locks against the event stream.
+
+| Six annual worlds | Off | Replay estimate | Live |
+|---|---:|---:|---:|
+| Deposits / portions consumed | 0 / 0 | 4,618 / 5,516 | 4,052 / 5,023 |
+| Expired / remaining portions | 0 / 0 | 3,704 / 16 | 3,044 / 37 |
+| Fees / trip hours | 0 / 0 | 10,134 / 3,008 | 9,075 / 2,966 |
+| Critical hours / poor person-days | 40,436 / 6,041 | unchanged | 9,092 / 5,645 |
+| Shop deliveries / peer lots | 28,530 / 59,198 | unchanged | 27,655 / 59,814 |
+| Meals purchased / paid hires | 27,616 / 7 | unchanged | 25,812 / 6 |
+| Shift pay / attendance hours | 160,975 / 43,490 | unchanged | 160,586 / 43,633 |
+
+**Check.** The live series served 493 fewer portions than replay. Of 5,023 issues, 4,664 went to someone else. Across 4,226 deposit and 5,167 collection starts, 46 interruptions, 68 timeouts and 204 failed rechecks released reservations. Live time includes these failures. Another 4,870 deposit and 14 collection menus encountered competing locks without an alternative slot. No overlapping claim, outstanding lock or missed wage remained. Repeated decisions include 9,367 time exclusions for donors, 3,139 sale offers and 5,330 competing social choices.
+
+**Decision.** Hunger fell in each seed but 48 residents worsened. Lost shop deliveries, fewer paid hires and lower attendance pay matter even as total attendance rose. Do not add the priority rule to #3038. For #2645 test explicit choice against private work and track who bears the opportunity cost.
