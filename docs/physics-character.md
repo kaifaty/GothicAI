@@ -4,7 +4,7 @@ The scope of the Hero Controller and NPC, movable supports and protection of the
 
 ## How it works now
 
-For NPC `JIVAT_NPC_PAIR_BOUNDS_FIRST` (body pairs default `1`; `=0` switches off) selects active X/Z neighbors and checks the distance to reading the walking state. Contact processing procedure, X testing of frozen bodies and physics support. [Experience with 10k NPC](../reports/engine/2026-11-27-mass-far-sim/README.md).
+For NPC `JIVAT_NPC_PAIR_BOUNDS_FIRST` (body pairs default `1`; `=0` switches off active `cells`) selects active X/Z neighbors and checks the distance before reading the walking state. Contact processing order, 2D XZ `NpcContactGrid` lookup of frozen bodies (always enabled regardless of `JIVAT_NPC_PAIR_BOUNDS_FIRST`) and physics support. [Experience with 10k NPC](../reports/engine/2026-11-27-mass-far-sim/README.md).
 
 `JIVAT_NPC_SIDE_PROBE_BLOCKS` (default `2`; `=0` turns off, `=1` only empty blocks) groups the world checks only when selecting the angle of the side bypass. Each probe rotates the horizontal displacement and adds it to the current body position. Both the grouped and single checks take a world destination. For 32 consecutive steps, one request checks the volume of the capsule with a margin per contact distance. If there are no candidates, only geometry requests are allowed. With any candidate, the block passes the usual checks; coordinates of stepping, checks of other NPC, order of corners and rollback of the test position former. [Implementation and reconciliation](../reports/engine/2026-11-27-mass-far-sim/next-step.md#passing-empty-blocks).
 

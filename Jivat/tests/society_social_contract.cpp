@@ -1590,8 +1590,17 @@ int main() {
             check(store.privateJobs.count(5)==1,"sign a funded order");
             actAtShop(town,sell,Society::DeliverJob);
             check(town.flows[0].orderPaid==lot*bid,"no advance or duplicate pay");
-            town.s.now += 3600;
-            Society::detail::socialOnNeedFilled(town,5,field,3600);
+            town.s.now += 20*60;
+            Society::detail::socialOnNeedFilled(town,5,field,20*60);
+            if(lot==0) {
+              auto cancelled = town;
+              Society::syncActor(cancelled,0,{1,true});
+              check(cancelled.s.social.privateJobs.empty() && !cancelled.s.social.foodCargo[5] &&
+                    !cancelled.flows[0].orderPaid && cancelled.flows[0].orderRefund==2*bid,
+                    "closing the shop during work must release escrow without producing a lot");
+              }
+            town.s.now += 45*60;
+            Society::detail::socialOnNeedFilled(town,5,field,40*60);
             if(lot==0) {
               auto road = town;
               Society::detail::socialOnPlaceChange(road,5,1,4);
@@ -1671,6 +1680,7 @@ int main() {
         for(int scenario=0; scenario<5; ++scenario) {
           auto jobs = Society::makeSim(wMage,cfg);
           jobs.flows.resize(wMage.npcs.size());
+          jobs.traceMarket = true;
           auto& ledger = jobs.s.social;
           ledger.gold[0] = scenario==1 ? 0 : 50;
           ledger.foodStock[0] = 4;
@@ -1688,8 +1698,9 @@ int main() {
             if(options.menu[j].socialAction==Society::SocialAction::TradeSellGoods && options.menu[j].targetNpc==0)
               offer = options.menu[j].payloadSlot;
           check(offer>=Society::HireBase && (offer==Society::HireBase)==(scenario==1),"funded harvest quote");
-          const auto order = [&](uint8_t terms) {
+          const auto order = [&](uint8_t terms, uint32_t shop=0) {
             jobs.s.batch = bmb;
+            jobs.s.batch.menu[0].targetNpc = shop;
             jobs.s.batch.menu[0].socialAction = Society::SocialAction::TradeSellGoods;
             jobs.s.batch.menu[0].payloadSlot = terms;
             Society::act(jobs,{&bmc,1});
@@ -1708,25 +1719,53 @@ int main() {
             auto checkpoint = jobs;
             runTo(checkpoint,checkpoint.s.now+1);
             Society::drainEvents(checkpoint);
+            Society::detail::socialOnNeedFilled(checkpoint,5,crop,1800);
             auto copy = Society::makeSim(wMage,cfg);
             Society::deserialize(copy,Society::serialize(checkpoint));
-            check(copy.s.social.privateJobs.at(5).wage==offer-Society::HireBase &&
+            const auto& restored = copy.s.social.privateJobs.at(5);
+            check(restored.wage==offer-Society::HireBase && restored.worked==1 && restored.creditedUntil==copy.s.now &&
                   copy.s.social.hiredWorker.at(0)==5 && copy.s.social.careers[5].experience==1,
-                  "private order and experience survive checkpoint reload");
+                  "only work since signing may survive checkpoint reload");
+            Society::detail::socialOnNeedFilled(copy,5,crop,1800);
+            check(restored.worked==1,"replaying an interval after reload must not double credit work");
+            copy.s.social.privateJobs.at(5).creditedUntil++;
+            bool rejected = false;
+            try {
+              (void)Society::serialize(copy);
+              }
+            catch(const std::invalid_argument&) {
+              rejected = true;
+              }
+            check(rejected,"future contract credit must be rejected");
             }
+          jobs.s.now += 1800;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,1800);
+          check(!ledger.foodCargo[5] && ledger.privateJobs.at(5).worked==1800 && !ledger.fieldProgress.count(5),
+                "private work must not credit the worker's personal field");
           if(scenario==3) {
             jobs.s.now = ledger.privateJobs.at(5).deadline;
             Society::detail::onSocialEvent(jobs,5);
             check(ledger.privateJobs.empty() && jobs.flows[5].jobLapsed==1,"unfinished order expires once");
+            ledger.merchantFood[1] = 0;
+            ledger.gold[1] = 50;
+            Society::detail::socialOnPlaceChange(jobs,1,jobs.s.place[1],1);
+            jobs.s.place[1] = 1;
+            order(offer,1);
+            jobs.s.now += 1800;
+            Society::detail::socialOnNeedFilled(jobs,5,crop,1800);
+            check(ledger.privateJobs.count(5) && ledger.privateJobs.at(5).employer==1 &&
+                  ledger.privateJobs.at(5).worked==1800 && !ledger.foodCargo[5],
+                  "the next employer must not inherit expired work");
             continue;
             }
-          jobs.s.now += 1800;
+          jobs.s.now += 600;
           Society::detail::socialOnNeedFilled(jobs,5,crop,1800);
-          check(!ledger.foodCargo[5],"an apprentice cannot finish a half-hour harvest");
-          jobs.s.now += 1800;
-          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
-          Society::detail::socialOnNeedFilled(jobs,5,crop,3600);
-          check(ledger.foodCargo[5]==1 && !jobs.flows[5].workPay,"one order produces once without public pay");
+          check(ledger.privateJobs.at(5).worked==2400 && !ledger.foodCargo[5],"credit only the non-overlapping tail");
+          jobs.s.now += 2400;
+          Society::detail::socialOnNeedFilled(jobs,5,crop,1200);
+          Society::detail::socialOnNeedFilled(jobs,5,crop,1200);
+          check(ledger.foodCargo[5]==1 && !jobs.flows[5].workPay && !ledger.privateJobs.at(5).worked &&
+                !ledger.privateJobs.at(5).creditedUntil,"one order produces once without public pay");
           if(scenario==4)
             ledger.gold[0] = 0;
           order(Society::DeliverJob);
@@ -1735,6 +1774,8 @@ int main() {
             check(f.jobLapsed==1 && !f.jobDone && ledger.foodCargo[5]==1,"failed payment leaves the crop with worker");
             continue;
             }
+          check(!jobs.jobObservations.empty() && std::string(jobs.jobObservations.back().event)=="paid" &&
+                jobs.jobObservations.back().wage==offer-Society::HireBase,"trace the agreed payment on delivery");
           check(f.jobDone==1 && ledger.merchantFood[0]==2 && !ledger.foodCargo[5] &&
                 f.jobCoinIn==offer-Society::HireBase && f.jobCoinIn==jobs.flows[0].jobCoinOut &&
                 f.jobFoodIn==scenario && f.jobFoodIn==jobs.flows[0].jobFoodOut &&
@@ -2129,6 +2170,7 @@ int main() {
           Society::act(supply,{&choice,1});
           };
         store.gold[0] = 40;
+        supply.traceMarket = true;
         trade(2,Society::SocialAction::TradeSellGoods);
         check(store.foodCargo[2]==1 && store.merchantFood[0]==2 && supply.flows[2].cargoSold==1 &&
               supply.flows[2].goodsRevenue==supply.flows[0].goodsCost && supply.flows[0].goodsCost>0,
@@ -2140,6 +2182,13 @@ int main() {
         trade(5,Society::SocialAction::TradeBuyMeal);
         check(supply.flows[5].mealsBought==1 && store.merchantFood[0]==1,
               "a purchased meal must leave exactly one portion from this delivery");
+        const auto& events = supply.marketObservations;
+        check(events.size()==6 && std::string(events[0].kind)=="sale_start" &&
+              std::string(events[1].kind)=="sale_paid" && events[1].cargo==1 &&
+              events[1].amount==supply.flows[2].goodsRevenue && events[1].gold==store.gold[2] &&
+              std::string(events[3].kind)=="sale_failed" && std::string(events[3].reason)=="capacity" &&
+              std::string(events[5].kind)=="meal_paid" && events[5].amount==supply.flows[5].foodCost,
+              "market observations must distinguish rejection from settlement and report closing stocks");
         }
 
         wMage.config.social.economicMemory = true;

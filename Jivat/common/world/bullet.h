@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 #include "physics/dynamicworldtypes.h"
 
@@ -22,7 +23,7 @@ class Bullet final : public DynamicWorldTypes::BulletCallback {
     Bullet(World &owner, const Item &itm, const Tempest::Vec3& pos);
     Bullet(World& owner, Serialize& in);
     void save(Serialize& out) const;
-    void updateStreaming(const Tempest::Vec3& focus,uint64_t dt);
+    void updateStreaming(std::span<const Tempest::Vec3> centers,uint64_t dt);
     Bullet(Bullet&&)=default;
     ~Bullet() override;
     Bullet& operator=(Bullet&&)=default;

@@ -105,6 +105,35 @@ Interactive* World::mobsiById(uint32_t id) {
   return nullptr;
   }
 
+Interactive* World::findContainerByAddress(std::string_view address) {
+  return wobj().findContainerByAddress(address);
+  }
+
+const std::vector<Interactive*>& World::containersByOwner(std::string_view ownerExactUpper) {
+  return wobj().containersByOwner(ownerExactUpper);
+  }
+
+const std::vector<Interactive*>& World::keyedContainers() {
+  return wobj().keyedContainers();
+  }
+
+void World::forEachUnownedContainerInRadius(const Tempest::Vec3& at, float radius,
+                                            const std::function<void(Interactive&)>& visit) {
+  wobj().forEachUnownedContainerInRadius(at, radius, visit);
+  }
+
+uint32_t World::containerOrder(const Interactive* ptr) {
+  return wobj().containerOrder(ptr);
+  }
+
+void World::invalidateContainerIndex() {
+  wobj().invalidateContainerIndex();
+  }
+
+void World::setContainerQueryProbe(ContainerQueryProbe* probe) noexcept {
+  wobj().setContainerQueryProbe(probe);
+  }
+
 World::SaveItemRecordIndexScope::SaveItemRecordIndexScope(const World& w) noexcept
   : scope(w.wobj()) {
   }

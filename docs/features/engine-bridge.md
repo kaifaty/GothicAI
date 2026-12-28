@@ -4,6 +4,7 @@ Part of the [feature registry](../features.md). See the [column guide](../featur
 
 | Feature | How to disable | Module | Verification | Document |
 |---|---|---|---|---|
+| Private game session admission | `JIVAT_ENABLE_NETWORK=OFF` (default) | `network/session.*` | `check-network` | [Private sessions](../network-session.md) |
 | Bridge to the AI server | `GOTHIC_AI=0` | `ai_bridge/aibridge.cpp`, `ai_bridge/bridge_host.cpp` | `gothic-ai-bridge-contract` and e2e | [protocol.md](../protocol.md) |
 | Change the `body_watch` list under lease or with a capture application (v45) | no; without owners, there is a complete reset | `ai_bridge/aibridge.cpp`, `common/game/bodyobservations.*`, `common/game/bodycontroller.*` | `gothic-body-watch-test`; e2e `neural` | [npc-body-api.md](../npc-body-api.md), [npc-body-observations.md](../npc-body-observations.md) |
 | Staffing conditions, responses and dialogue options are executed as prepared programs StoryGraph | In the regular game is included constantly | `ai_bridge/dialoggraph.cpp` | e2e `graph`, `programs` | [story-graph.md](../story-graph.md) |

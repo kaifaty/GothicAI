@@ -202,7 +202,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out;
+  std::ofstream out, residents, market, contracts;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -212,6 +212,22 @@ class FlowReport {
   Time firstSecond = 0;
   bool firstRation = false;
   int64_t firstFunds = 0, firstStock = 0, firstShelves = 0;
+
+  void writeResidents(const Sim& sim, Time day) {
+    const auto& s = sim.s.social;
+    for(auto i:people) {
+      // Access is per member. The world total counts the pool just once.
+      const auto* pool = s.pool(i);
+      residents << day << ',' << i << ',' << s.gold[i] << ',' << unsigned(s.foodStock[i])
+                << ',' << (pool ? pool->gold : 0) << ',' << (pool ? pool->food : 0)
+                << ',' << s.mealFunds(i) << ',' << s.hasRation(i)
+                << ',' << sim.world->config.social.baseMealPrice << ',' << (poorDays[i]>=7)
+                << ',' << durations.hungry[i] << ',' << durations.worked[i] << ',' << durations.gathered[i];
+      for(auto c:columns)
+        residents << ',' << sim.flows[i].*c.value;
+      residents << '\n';
+      }
+    }
 
   void sample(const Sim& sim) {
     const auto i = durations.sample(sim);
@@ -378,6 +394,23 @@ class FlowReport {
       : out(dir/"society-flows.csv",std::ios::binary), durations(sim),
         treasury(sim.s.social.treasuryGold), poorDays(sim.world->npcs.size()), activity(poorDays.size()) {
       out.exceptions(std::ios::failbit | std::ios::badbit);
+      if(sim.traceMarket) {
+        residents.exceptions(std::ios::failbit | std::ios::badbit);
+        market.exceptions(std::ios::failbit | std::ios::badbit);
+        residents.open(dir/"society-residents.csv",std::ios::binary);
+        contracts.exceptions(std::ios::failbit | std::ios::badbit);
+        contracts.open(dir/"society-jobs.csv",std::ios::binary);
+        contracts << "elapsed,worker,shop,event,seconds,wage,gold\n";
+        market.open(dir/"society-market.csv",std::ios::binary);
+        residents << "day,npc,gold,food,home_gold,home_food,meal_funds,has_ration,base_meal_price,"
+                     "poor_7d,critical_person_sec,work_sec,forage_sec";
+        for(auto c:columns)
+          residents << ',' << c.name;
+        residents << '\n';
+        market << "elapsed,npc,kind,gold,home_gold,food,home_food,cargo,critical,anchored,shops,closed,"
+                  "hostile,remote,no_route,too_far,stocked,price,travel,meal_offers,sale_offers,full,broke,"
+                  "target,amount,reason,quota\n";
+        }
       out << "day,scope,name,people,gold,food,goods,merchant_food,no_gold,poor_7d,p10,p50,p90,gini,"
              "critical_person_sec,critical_max_sec,treasury,required_sec,covered_sec,vacant_sec";
       for(auto c:columns)
@@ -406,7 +439,21 @@ class FlowReport {
         }
       }
 
-    void mark(const Sim& sim, Time elapsed, Time end) {
+    void mark(Sim& sim, Time elapsed, Time end) {
+      if(sim.traceMarket) {
+        for(const auto& m:sim.marketObservations)
+          market << m.elapsed << ',' << m.npc << ',' << m.kind << ',' << m.gold << ',' << m.homeGold
+                 << ',' << m.food << ',' << m.homeFood << ',' << m.cargo << ',' << m.critical << ',' << m.anchored
+                 << ',' << m.shops << ',' << m.closed << ',' << m.hostile << ',' << m.remote << ',' << m.noRoute
+                 << ',' << m.tooFar << ',' << m.stocked << ',' << m.price << ',' << m.travel << ',' << m.mealOffers
+                 << ',' << m.saleOffers << ',' << m.full << ',' << m.broke << ',' << m.target << ',' << m.amount
+                 << ',' << m.reason << ',' << m.quota << '\n';
+        sim.marketObservations.clear();
+        for(const auto& j:sim.jobObservations)
+          contracts << j.elapsed << ',' << j.worker << ',' << j.shop << ',' << j.event << ',' << j.seconds
+                    << ',' << j.wage << ',' << j.gold << '\n';
+        sim.jobObservations.clear();
+        }
       if(elapsed%DaySeconds==0) {
         const auto day = elapsed/DaySeconds;
         auto expected = treasury;
@@ -454,6 +501,8 @@ class FlowReport {
           }
         if(expected!=sim.s.social.treasuryGold)
           throw std::runtime_error("treasury flow mismatch at day "+std::to_string(day));
+        if(sim.traceMarket)
+          writeResidents(sim,day);
         write(sim,day,"world","all",people,true);
         if(day%30==0 || day==7 || day%365==0 || elapsed==end) {
           for(const auto& [name,ids]:roles)
@@ -476,8 +525,14 @@ class FlowReport {
         }
       if(elapsed<end)
         sample(sim);
-      else
+      else {
         out.close();
+        if(sim.traceMarket) {
+          residents.close();
+          market.close();
+          contracts.close();
+          }
+        }
       }
   };
 

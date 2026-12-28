@@ -62,7 +62,7 @@ void Npc::startDialog(Npc& pl) {
     setOther(&pl);
   }
 
-bool Npc::perceptionProcess(Npc* pl) {
+bool Npc::perceptionProcess(Npc* pl, SensesBit sensedPlayer) {
   if(inTransit() || (pl && pl->inTransit()))
     return false;
   static bool dbg = false;
@@ -74,7 +74,6 @@ bool Npc::perceptionProcess(Npc* pl) {
     return true;
 
   bool ret=false;
-  SensesBit sensedPlayer = SensesBit::SENSE_NONE;
   const auto trace = [&](std::string_view gate) {
     if(!Bench::bodyTracing() || currentTarget==nullptr)
       return;
@@ -92,10 +91,7 @@ bool Npc::perceptionProcess(Npc* pl) {
     return ret;
     }
 
-  const bool assessPlayer = pl && hasPerc(PERC_ASSESSPLAYER);
-  if(assessPlayer)
-    sensedPlayer = canSenseNpc(*pl,false);
-  if(assessPlayer && sensedPlayer!=SensesBit::SENSE_NONE) {
+  if(pl && sensedPlayer!=SensesBit::SENSE_NONE) {
     if(perceptionProcess(*pl,nullptr,pl->qDistTo(*this),PERC_ASSESSPLAYER)) {
       ret = true;
       }

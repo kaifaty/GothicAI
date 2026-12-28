@@ -34,7 +34,7 @@ set(BASE_RUNTIME_SOURCES
   common/game/definitions/deathtrophydefinitions.cpp
   common/gothicglb.cpp common/gltfmesh.cpp common/utils/fileutil.cpp common/musicdata.cpp)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated/baseformat.h"
-  CONTENT "#pragma once\ninline constexpr char BaseFormatSha256[] = \"@BASE_FORMAT_SHA256@\";\n" @ONLY)
+  CONTENT "#pragma once\ninline constexpr char BaseFormatSha256[] = \"@BASE_FORMAT_SHA256@\";\ninline constexpr char BaseImportSha256[] = \"@BASE_IMPORT_SHA256@\";\n" @ONLY)
 set(BASE_IMPORT_SOURCES ${BASE_SOURCES})
 list(REMOVE_ITEM BASE_IMPORT_SOURCES ${BASE_RUNTIME_SOURCES} common/programdata.cpp)
 list(TRANSFORM BASE_IMPORT_SOURCES PREPEND "${BASE_ROOT}/")

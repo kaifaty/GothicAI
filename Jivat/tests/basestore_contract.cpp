@@ -282,6 +282,10 @@ void snapshotSelection(const fs::path& root) {
   auto mounted=BaseImport::Files{{"FIXTURE.VDF",fs::file_size(game/"Data/FIXTURE.VDF")}};
   auto identity=BaseImport::identify(game,mounted);
   auto base=cache/identity.fingerprint;
+  const auto relocated=root/"relocated";
+  fs::copy(game,relocated,fs::copy_options::recursive);
+  require(BaseImport::identify(relocated,mounted).json==identity.json,
+          "installation location must not affect the import key");
   size_t preparations=0;
   std::string missingReason;
   try {
@@ -369,7 +373,17 @@ void snapshotSelection(const fs::path& root) {
     require(BaseStore::resolve(game,mounted,observe).path==base && identifies==0,
             "refreshed importer pointer must skip source identification on the next selection");
   }
+  const BaseImport::Identity unstamped{"","{}"};
+  const auto legacy=BaseImport::identify(game,mounted,&unstamped);
+  const auto legacyPath=cache/legacy.fingerprint;
+  require(legacy.fingerprint!=identity.fingerprint && legacy.json.find("import_sha256")==std::string::npos,
+          "legacy identity must omit the importer stamp");
+  writeBaseFixture(legacyPath,legacy);
+  setenv("JIVAT_BASE",legacyPath.c_str(),1);
+  require(BaseStore::resolve(game,mounted,observe).path==legacyPath,"explicit legacy read with originals");
   unsetenv("JIVAT_BASE");
+  require(BaseStore::resolve(game,mounted,observe).path==base,"automatic selection must replace legacy pointer");
+  identifies=0;
   const auto archive=game/"Data/FIXTURE.VDF";
   fs::last_write_time(archive,fs::last_write_time(archive)+std::chrono::seconds(1));
   require(BaseStore::resolve(game,mounted,observe).path==base && identifies>0,
@@ -378,6 +392,12 @@ void snapshotSelection(const fs::path& root) {
   pointer=read(pointerFile(cache,game));
   { std::ofstream append(archive,std::ios::binary|std::ios::app); append.put('x'); }
   mounted.front().second=fs::file_size(archive);
+  setenv("JIVAT_BASE",legacyPath.c_str(),1);
+  bool rejected=false;
+  try { (void)BaseStore::resolve(game,mounted,observe); }
+  catch(const std::exception& e) { rejected=std::string_view(e.what()).find("base fingerprint differs")!=std::string_view::npos; }
+  unsetenv("JIVAT_BASE");
+  require(rejected,"legacy read must reject a different installation");
   const auto previousBase=base;
   identity=BaseImport::identify(game,mounted);
   base=cache/identity.fingerprint;

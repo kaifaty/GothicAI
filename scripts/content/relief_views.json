@@ -1,0 +1,146 @@
+[
+  {
+    "world": "NEWWORLD",
+    "name": "akil-road-reverse",
+    "eye": [32138, 4365, 3116],
+    "target": [32732, 4365, 4687],
+    "source": "reports/navigation/2026-10-16-roads/raw/roads-graph.json",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "akil-ledge-near",
+    "eye": [34800, 3990, 900],
+    "target": [34800, 4040, 1390],
+    "source": "scripts/bench/landscape-rock-material.bench",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "akil-ledge-slide-end",
+    "eye": [35102, 3990, 900],
+    "target": [35102, 4040, 1390],
+    "source": "reports/content/2026-11-landscape-pilot/b3-rock-material.md",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "akil-ledge-far",
+    "eye": [35110, 3969, 429],
+    "target": [35110, 4139, 1529],
+    "source": "scripts/bench/landscape-rock-material.bench",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "bandit-arch",
+    "eye": [30947, 4333, 89],
+    "target": [30992, 4308, -691],
+    "source": "reports/navigation/2026-10-16-roads/raw/roads-graph.json",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "xardas-valley",
+    "eye": [23244, 1150, -10264],
+    "target": [23469, 1129, -10208],
+    "source": "reports/content/2026-11-landscape-pilot/b3-rock-material.md",
+    "holdout": true
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "valley-slope-1666",
+    "eye": [-20851, 2592, -35828],
+    "target": [-20851, 2442, -35628],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": false
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "valley-slope-1667",
+    "eye": [-20645, 2569, -35907],
+    "target": [-20645, 2419, -35707],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": false
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "valley-north-2427",
+    "eye": [1286, 2930, 21777],
+    "target": [1286, 2780, 21977],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": true
+  },
+  {
+    "world": "ADDONWORLD",
+    "name": "canyon-6895-left",
+    "eye": [-5153, -2535, 25670],
+    "target": [-5053, -2685, 25870],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": false
+  },
+  {
+    "world": "ADDONWORLD",
+    "name": "canyon-6895-right",
+    "eye": [-4953, -2535, 25670],
+    "target": [-5053, -2685, 25870],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": false
+  },
+  {
+    "world": "ADDONWORLD",
+    "name": "east-slope-7707",
+    "eye": [31625, -4305, -6557],
+    "target": [31625, -4455, -6357],
+    "source": "reports/physics/2026-10-31-placed-items/outliers.csv",
+    "holdout": true
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "outer-ridge",
+    "eye": [50329, 7899, 37200],
+    "target": [49593, 8137, 36775],
+    "source": "worlds/NEWWORLD/waynet.json point 503",
+    "holdout": false
+  },
+  {
+    "world": "NEWWORLD",
+    "name": "cave",
+    "eye": [36103, 7051, 33004],
+    "target": [36528, 7289, 32268],
+    "source": "worlds/NEWWORLD/waynet.json point 330",
+    "holdout": false
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "mountain",
+    "eye": [-11013, -699, 4827],
+    "target": [-11834, -461, 5047],
+    "source": "worlds/OLDWORLD/waynet.json point 925",
+    "holdout": false
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "dark-ridge",
+    "eye": [17254, 5944, -36849],
+    "target": [17034, 6182, -36028],
+    "source": "worlds/OLDWORLD/waynet.json point 555",
+    "holdout": false
+  },
+  {
+    "world": "OLDWORLD",
+    "name": "ice",
+    "eye": [-31900, 897, 4856],
+    "target": [-31475, 1135, 4120],
+    "source": "worlds/OLDWORLD/waynet.json point 902",
+    "holdout": true
+  },
+  {
+    "world": "ADDONWORLD",
+    "name": "canyon-wide",
+    "eye": [-33971, -1225, 14816],
+    "target": [-34191, -987, 13995],
+    "source": "worlds/ADDONWORLD/waynet.json point 309",
+    "holdout": false
+  }
+]

@@ -234,6 +234,11 @@ target_sources(${PROJECT_NAME} PRIVATE "${PLACED_CENSUS_BUILDER_HEADER}")
 add_subdirectory(shader)
 target_link_libraries(${PROJECT_NAME} GothicShaders)
 
+option(JIVAT_ENABLE_NETWORK "Build the multiplayer transport and its contract" OFF)
+if(JIVAT_ENABLE_NETWORK)
+  add_subdirectory(network)
+endif()
+
 include_directories("common")
 
 ## submodule dependencies
@@ -1041,6 +1046,16 @@ endif()
   add_custom_target(check-collisionbody-lazy
     COMMAND $<TARGET_FILE:gothic-collisionbody-lazy-contract>
     DEPENDS gothic-collisionbody-lazy-contract USES_TERMINAL)
+  # Local 2D XZ spatial VirtualCharacter rest tracking (ActiveCharacterGrid/MovedCellGrid) & face-polygon FloorHitCache walking raycast elimination; platform layer, CPU only.
+  add_executable(gothic-virtualcharacter-spatial-contract EXCLUDE_FROM_ALL tests/virtualcharacter_spatial_contract.cpp)
+  target_link_libraries(gothic-virtualcharacter-spatial-contract PRIVATE engine-platform)
+  target_include_directories(gothic-virtualcharacter-spatial-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  if(NOT MSVC)
+    target_compile_options(gothic-virtualcharacter-spatial-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-virtualcharacter-spatial
+    COMMAND $<TARGET_FILE:gothic-virtualcharacter-spatial-contract>
+    DEPENDS gothic-virtualcharacter-spatial-contract USES_TERMINAL)
   add_executable(gothic-cloth-contract EXCLUDE_FROM_ALL tests/cloth_contract.cpp)
   target_link_libraries(gothic-cloth-contract PRIVATE Jivat AiBridge gothic-base-import)
   add_executable(gothic-clothgeometry-contract EXCLUDE_FROM_ALL

@@ -108,13 +108,12 @@ void TerrainObjects::Entry::move(const Tempest::Matrix4x4& transform) {
     indexed=true;
     visitCells(lo,hi,[&](auto key) { index->cells[key].push_back(this); });
     }
-  if(!index->installed) index->startup.erase(this);
+  if(index->installed.empty()) index->startup.erase(this);
   minY=bounds.mMin.GetY();
   maxY=bounds.mMax.GetY();
   pose=transform;
   // Never drop a platform merely because its origin or one corner left a cell.
-  const bool wanted=index->installed && lo.x<=index->hi.x && lo.z<=index->hi.z &&
-                    hi.x>=index->lo.x && hi.z>=index->lo.z;
+  const bool wanted=TerrainRange::overlapsAny(index->installed,lo,hi);
   if(wanted==bool(body)) {
     if(body) body->setObjMatrix(pose);
     return;
@@ -127,10 +126,11 @@ void TerrainObjects::Entry::move(const Tempest::Matrix4x4& transform) {
   else change();
   }
 
-std::vector<TerrainObjects::Preparation> TerrainObjects::prepare(ChunkId first,ChunkId last) const {
+std::vector<TerrainObjects::Preparation> TerrainObjects::prepare(std::span<const TerrainRange> ranges) const {
   std::vector<Preparation> result;
   std::unordered_set<StaticShape*> seen;
-  visitChanges(cells,first,last,installed,lo,hi,[&](int32_t x,int32_t z,const auto& row) {
+  visitChanges(cells,ranges,installed,[&](const TerrainRange& range,int32_t x,int32_t z,const auto& row) {
+    const auto first=range.lo;
     for(const auto* entry:row) {
       auto* source=entry->source;
       if(!source || entry->body || x!=std::max(first.x,entry->lo.x) || z!=std::max(first.z,entry->lo.z)) continue;
@@ -173,35 +173,34 @@ void TerrainObjects::Preparation::install() {
   if(!target->resident) target->resident=std::move(ready);
   }
 
-void TerrainObjects::publish(ChunkId first,ChunkId last,const std::function<void()>& commit) {
+void TerrainObjects::publish(std::span<const TerrainRange> ranges,const std::function<void()>& commit) {
   if(queue)
-    queue->commitCollision([&]{ publishBatch(first,last,commit); });
+    queue->commitCollision([&]{ publishBatch(ranges,commit); });
   else
-    publishBatch(first,last,commit);
+    publishBatch(ranges,commit);
   }
 
-void TerrainObjects::publishBatch(ChunkId first,ChunkId last,const std::function<void()>& commit) {
+void TerrainObjects::publishBatch(std::span<const TerrainRange> ranges,const std::function<void()>& commit) {
   const auto started=LoadProbe::now();
   // Keep stable creation and removal order across the changed cells.
   std::vector<Entry*> entering,leaving;
-  auto collect=[&](ChunkId a,ChunkId b,ChunkId skipLo,ChunkId skipHi,bool enteringWindow) {
+  installed.reserve(ranges.size());
+  auto collect=[&](std::span<const TerrainRange> from,std::span<const TerrainRange> skip,bool enteringWindow) {
     auto& out=enteringWindow ? entering : leaving;
-    visitChanges(cells,a,b,installed,skipLo,skipHi,[&](int32_t x,int32_t z,const auto& row) {
+    visitChanges(cells,from,skip,[&](const TerrainRange& range,int32_t x,int32_t z,const auto& row) {
       for(auto* entry:row) {
-        // A wide placement may touch several changed cells. Only its first
-        // overlap owns the transition, and a retained corner keeps it alive.
-        if(x!=std::max(a.x,entry->lo.x) || z!=std::max(a.z,entry->lo.z))
+        if(x!=std::max(range.lo.x,entry->lo.x) || z!=std::max(range.lo.z,entry->lo.z))
           continue;
-        if(enteringWindow ? !entry->body :
-           entry->hi.x<first.x || entry->lo.x>last.x || entry->hi.z<first.z || entry->lo.z>last.z)
+        if(enteringWindow ? !entry->body : !TerrainRange::overlapsAny(ranges,entry->lo,entry->hi))
           out.push_back(entry);
         }
       });
     std::sort(out.begin(),out.end(),ById{});
+    if(from.size()>1)
+      out.erase(std::unique(out.begin(),out.end()),out.end());
     };
-  collect(first,last,lo,hi,true);
-  if(installed)
-    collect(lo,hi,first,last,false);
+  collect(ranges,installed,true);
+  collect(installed,ranges,false);
   // Reserve both phases before committing. Retirement reuses the ID buffer.
   std::vector<Body*> retiring;
   retiring.reserve(leaving.size());
@@ -235,11 +234,9 @@ void TerrainObjects::publishBatch(ChunkId first,ChunkId last,const std::function
   world.removePlacements(retiring,ids);
   for(auto* entry:leaving)
     entry->body.reset();
-  lo=first;
-  hi=last;
-  if(!installed)
+  if(installed.empty())
     decltype(startup){}.swap(startup);
-  installed=true;
+  installed.assign(ranges.begin(),ranges.end());
   stats.removeMs=LoadProbe::msSince(committed);
   publishStats=stats;
   }
@@ -247,7 +244,7 @@ void TerrainObjects::publishBatch(ChunkId first,ChunkId last,const std::function
 void TerrainObjects::reset() {
   for(auto* entry:entries)
     entry->body.reset();
-  installed=false;
+  installed.clear();
   }
 
 std::set<const TerrainObjects::Body*> TerrainObjects::exportShapes(

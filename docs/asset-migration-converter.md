@@ -2,6 +2,26 @@
 
 Converter commands, common modules, numerical results and edits of pieces of the world. Summary - in the section ["How it works now"](asset-migration.md#how-it-works-now).
 
+## Reading, importing and preparing caches
+
+Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P Jivat/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
+
+| Decision | Key and update rule |
+|---|---|
+| Can the reader open the base? | Check `gothic-base` version 2 and `format_sha256` against the verified v2 reader ID or a specific historical catalogue pair in `checkIdentity`. Change the reader ID when the storage contract becomes incompatible. Validate the catalogue profile and manifest as before. Unknown layouts fail before use. |
+| Can an automatic import reuse its output? | The combined fingerprint binds the ordered archive names, sizes, timestamps and hashes, relative loose file names, sizes and hashes, reader ID and `import_sha256`. The latter covers the fixed Gothic II expansion profile, output options, generated record fields and the enumerated implementation and dependency inputs. Update the input list for new dependencies. Bump `BASE_IMPORT_PROFILE` for changes in edition, selection policy, build flags affecting output or other settings outside those files. Native projections additionally bind their source fingerprint and catalogue. |
+| Can derived data be reused? | World directories use the selected fingerprint and `d4-v1` with per-world validation. Change the directory revision for incompatible world preparation. [Mesh archives](world-streaming.md) use the fingerprint plus a checked packing revision. Change that revision for new packing rules. Video selection has its own source identity and `VideoFormat.cmake`. |
+
+Implementation inputs contribute sorted pairs of basename and file digest. Moving directories while updating the source list preserves the key. Renaming a file conservatively invalidates it. If two files with the same basename exchange roles, bump the profile. Reconfigure after source moves. The fast pointer compares the importer and a metadata snapshot. As before, changes to loose bytes that preserve all observed metadata require a fresh identification. Keep the existing file verification and publication checks.
+
+### Transition and rollback
+
+Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.
+
+The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
+
+## Converter commands
+
 - **converter** [`scripts/convert/convert.cpp`](../scripts/convert/convert.cpp),  CMake `content-convert` ( `gothic-base-import` / `gothic-video-import`, share with the game own codecs `gothic-base-runtime` / `gothic-video-runtime`, ZenKit, without a window):
   - `content-convert world <папка Gothic> NEWWORLD.ZEN <папка>` cuts the world's mess into pieces, writes five world data files next to each other and lists `archives` in `world.json`; read it all back and compare it to the original `.ZEN`;
   - `verify-world … <папка> [папка правок]` compares finished chunks, world data, `source` and archive list. The edit folder so far only applies to pieces;
@@ -20,7 +40,7 @@ Converter commands, common modules, numerical results and edits of pieces of the
   - `resolve-base`  `base` is preparing a full base for offline tools. `native-base` creates a v2 profile for comparison checks. These teams work with the original data of the state game. Transferring DAT modes remains a separate task.
 - **Archives** converter mounts according to the same rules of the game: all `Data/*.vdf` with `OLDER`, each name wins the newest archive.
 - **Common modules**, they're taken by the engine loader:
-  - `common/baseimport.*` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` - sum of source;
+  - `common/baseimport.*` — imports with reconciliation and base identity; `common/basestore.*` — selection, locking, copying and storage; `cmake/BaseImport.cmake` — general library, `cmake/BaseFormat.cmake` defines the reader ID and importer digest;
   - `common/worlddata.{h,cpp}` — world data and other `.ZEN`, without Tempest: writing, reading, room volumes and independent verification through ASCII ZenKit;
   - `common/modeldata.{h,cpp}` — own records of models, skeletons, animations and morphs: JSON, binary arrays and reconciliation;
   - `common/asset/` — their own mixes, materials, data of the world and models; `fromzenkit.*`, `worldfromzenkit.cpp`, `modelfromzenkit.cpp` — archetype;

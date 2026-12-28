@@ -726,6 +726,33 @@ class CacheTests(unittest.TestCase):
     engine_digest = 'a' * 64
     story_digest = 'b' * 64
 
+    def test_import_key_follows_content_across_directory_moves(self):
+        repo = SCRIPT.parents[1]
+        engine = repo / 'Jivat'
+        recipe = engine / 'cmake/BaseFormat.cmake'
+        pin = json.loads((repo / 'data/content/world.lock.json').read_text())
+
+        def keys(script):
+            return subprocess.check_output([
+                'cmake', f'-DBASE_ROOT={engine}', '-DPRINT_BASE_IMPORT=ON', '-P', script,
+            ], text=True).strip().split()
+
+        reader, importer = keys(recipe)
+        self.assertEqual(reader, pin['base_format'])
+        self.assertRegex(importer, '^[a-f0-9]{64}$')
+        # Move one implementation input while leaving the checkout untouched.
+        source = 'common/baseidentity.cpp'
+        moved = self.root / 'baseidentity.cpp'
+        shutil.copyfile(engine / source, moved)
+        shutil.copyfile(recipe.with_name('NpcSnapshot.cmake'), self.root / 'NpcSnapshot.cmake')
+        relocated = self.root / recipe.name
+        relocated.write_text(recipe.read_text().replace(source, os.path.relpath(moved, engine)))
+        self.assertEqual(keys(relocated), [reader, importer])
+        moved.write_text('// changed implementation\n' + moved.read_text())
+        after, changed = keys(relocated)
+        self.assertEqual(after, reader)
+        self.assertNotEqual(changed, importer)
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='ryzen-cache-test-'))).resolve()
         self.source = self.root / 'source'
@@ -948,7 +975,7 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
                     'JIVAT_VIDEOS_FINGERPRINT': '',
                 })
 
-    def format_setup(self, script_base=None, catalog_version=None):
+    def format_setup(self, script_base=None, catalog_version=None, import_sha256=None):
         self.base_cache = self.root / 'base-cache'
         self.base_store = self.root / 'base-store'
         for key in tuple(self.env):
@@ -957,6 +984,8 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         self.env.update(JIVAT_BASE_CACHE=str(self.base_cache), JIVAT_BASE_STORE=str(self.base_store))
         self.converter = self.bin / 'content-convert'
         formats = {'base': '2' * 64, 'videos': '4' * 64}
+        if import_sha256 is not None:
+            formats['import_sha256'] = import_sha256
         if script_base is not None:
             formats['script_base'] = script_base
         if catalog_version is not None:
@@ -1008,6 +1037,18 @@ uv() { bash "$TEST_ROOT/source/scripts/bench.sh"; }
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['JIVAT_BASE_FINGERPRINT'], 'd' * 64)
         self.assertEqual(pointer.read_bytes(), previous)
+
+    def test_game_settings_checks_importer_only_for_automatic_selection(self):
+        self.format_setup(import_sha256='9' * 64)
+        self.base_part('c' * 64, '2' * 64, import_sha256='8' * 64)
+        self.base_part('d' * 64, '2' * 64)
+        self.base_part('e' * 64, '2' * 64, import_sha256='9' * 64)
+        automatic = self.game_result()
+        self.assertEqual(automatic.returncode, 0, automatic.stderr)
+        self.assertEqual(json.loads(automatic.stdout)['JIVAT_BASE_FINGERPRINT'], 'e' * 64)
+        pinned = self.game_result(JIVAT_BASE_FINGERPRINT='c' * 64)
+        self.assertEqual(pinned.returncode, 0, pinned.stderr)
+        self.assertEqual(json.loads(pinned.stdout)['JIVAT_BASE_FINGERPRINT'], 'c' * 64)
 
     def test_game_settings_selects_automatic_base_by_script_profile(self):
         pointer = self.home / 'gothic-ai/game-base.json'
@@ -1285,14 +1326,14 @@ rsync() {
                 self.assertTrue((foreign / 'keep').exists())
 
     def setup_part(self, kind, fingerprint, format_digest, *, path=None, source='installation',
-                   native_catalog_version=7):
+                   native_catalog_version=7, import_sha256='9' * 64):
         cache = self.home / '.cache/gothic-ai/base'
         part = path or cache / ('' if kind == 'base' else 'videos') / fingerprint
         part.mkdir(parents=True)
         identity = {'format_sha256': format_digest}
         if kind == 'base':
             identity.update(archives=[{'name': source}], loose_files=[{'path': source}], sources=[{'name': source}])
-            metadata = dict(identity, fingerprint=fingerprint)
+            metadata = dict(identity, fingerprint=fingerprint, import_sha256=import_sha256)
             if native_catalog_version is not None:
                 metadata['native_script_base'] = {'version': 3, 'catalog_version': native_catalog_version}
         else:
@@ -1383,8 +1424,9 @@ set -euo pipefail
 ACTION="$TEST_ACTION"
 ROOT="$TEST_ROOT/source"
 cmake() {
-  case "$1 $2 $3" in
-    "-DBASE_ROOT=$ROOT/Jivat -P $ROOT/Jivat/cmake/BaseFormat.cmake") printf '%064d\n' 0 | tr 0 a ;;
+  case "$*" in
+    "-DBASE_ROOT=$ROOT/Jivat -DPRINT_BASE_IMPORT=ON -P $ROOT/Jivat/cmake/BaseFormat.cmake")
+      printf '%064d ' 0 | tr 0 a; printf '%064d\n' 0 | tr 0 9 ;;
     "-DVIDEO_ROOT=$ROOT/Jivat -P $ROOT/Jivat/cmake/VideoFormat.cmake") printf '%064d\n' 0 | tr 0 b ;;
     *) return 99 ;;
   esac
@@ -1468,13 +1510,14 @@ preparation_needed() { return 1; }
                           f"{expected[kind]['fingerprint']} of format {digest * 64}", result.stderr)
 
     def test_autosync_prefers_current_catalog_version_and_falls_back_to_combined_base(self):
+        previous = self.setup_part('base', '0' * 64, 'a' * 64, import_sha256='8' * 64)
         stale = self.setup_part('base', 'c' * 64, 'a' * 64, native_catalog_version=6)
         combined = self.setup_part('base', 'd' * 64, 'a' * 64, native_catalog_version=None)
         native = self.setup_part('base', 'f' * 64, 'a' * 64)
         cache = self.root / 'remote/.cache/gothic-ai/base'
         self.remote_game_setup(base=stale['fingerprint'])
         parts = {'native_base': stale, 'base': combined}
-        for part in (stale, combined, native):
+        for part in (previous, stale, combined, native):
             shutil.copytree(part['path'], cache / part['fingerprint'])
         for local_parts in (parts, None):
             with self.subTest(source='Mac' if local_parts else 'host'):

@@ -118,14 +118,15 @@ bool monsterInSight(const Npc& self, const Npc& other) {
          self.canRayHitPoint(other.mapHeadBone(),false,extra);
   }
 
+uint64_t* gHeroAxesCallCounter = nullptr;
+
 // where `other` is from the player, as he faces (v18): ahead, left, right or behind him. Left and right
 // are as the player sees them on the screen: the side is checked against the camera when there is one
-std::string_view fromHero(const Npc& pl, const Tempest::Vec3& at) {
+std::string_view fromHero(const Npc& pl, const HeroAxes& ax, const Tempest::Vec3& at) {
   const auto  d   = at-pl.position();
   const float len = std::sqrt(d.x*d.x+d.z*d.z);
   if(len<1)
     return "ahead";
-  const auto  ax    = heroAxes(pl);
   const float ahead = (d.x*ax.aheadX+d.z*ax.aheadZ)/len;
   const float right = (d.x*ax.rightX+d.z*ax.rightZ)/len;
   if(ahead>=0.7f)
@@ -135,8 +136,8 @@ std::string_view fromHero(const Npc& pl, const Tempest::Vec3& at) {
   return right>0 ? "right" : "left";
   }
 
-std::string_view fromHero(const Npc& pl, const Npc& other) {
-  return fromHero(pl,other.position());
+std::string_view fromHero(const Npc& pl, const HeroAxes& ax, const Npc& other) {
+  return fromHero(pl,ax,other.position());
   }
 
 void writeItem(Writer& w, World& world, std::string_view k, const Item* it) {
@@ -150,7 +151,7 @@ void writeItem(Writer& w, World& world, std::string_view k, const Item* it) {
   }
 
 // what one can tell about a person or creature by looking at it
-void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
+void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist, const HeroAxes* cachedAxes) {
   str(w,"id",npcId(world,other));
   str(w,"name",other.displayName());
   const bool human = world.rules().isHumanGuild(other.guild());
@@ -187,12 +188,12 @@ void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
   if(Npc* pl = world.player()) {
     str(w,"att_hero",attitude(rules.personAttitude(other,*pl)));
     w.Key("hero_cm"); w.Double(std::round(double(std::sqrt(other.qDistTo(*pl)))));
-    str(w,"from_hero",fromHero(*pl,other));
+    str(w,"from_hero",fromHero(*pl,cachedAxes!=nullptr ? *cachedAxes : heroAxes(*pl),other));
     }
   }
 
 // things lying about that it sees, the nearest first (v22): what the hero threw down, a body's loot, herbs
-void writeItems(Writer& w, World& world, Npc& npc, float range) {
+void writeItems(Writer& w, World& world, Npc& npc, float range, const HeroAxes* cachedAxes) {
   struct Thing { Item* it; float dist; };
   std::vector<Thing> things;
   world.detectItem(npc.position(),std::min(range,ItemRange),[&](Item& it) {
@@ -214,14 +215,14 @@ void writeItems(Writer& w, World& world, Npc& npc, float range) {
     w.Key("distance"); w.Double(std::round(double(t.dist)));
     if(pl!=nullptr) {
       w.Key("hero_cm"); w.Double(std::round(double(std::sqrt((t.it->position()-pl->position()).quadLength()))));
-      str(w,"from_hero",fromHero(*pl,t.it->position()));
+      str(w,"from_hero",fromHero(*pl,cachedAxes!=nullptr ? *cachedAxes : heroAxes(*pl),t.it->position()));
       }
     w.EndObject();
     }
   w.EndArray();
   }
 
-void writeTraces(Writer& w, World& world, Npc& npc, float range) {
+void writeTraces(Writer& w, World& world, Npc& npc, float range, const HeroAxes* cachedAxes) {
   struct SeenTrace { const World::PhysicsTrace* trace; float dist; };
   const auto maxRange = std::min(range,TraceRange);
   const auto viewer   = npc.position();
@@ -264,15 +265,21 @@ void writeTraces(Writer& w, World& world, Npc& npc, float range) {
       w.Int64(std::max(int64_t(0),minute-trace.appearedAt));
     if(pl!=nullptr) {
       w.Key("hero_cm"); w.Double(std::round(double((trace.position-pl->position()).length())));
-      str(w,"from_hero",fromHero(*pl,trace.position));
+      str(w,"from_hero",fromHero(*pl,cachedAxes!=nullptr ? *cachedAxes : heroAxes(*pl),trace.position));
       }
     w.EndObject();
     }
   w.EndArray();
   }
 
-void writeView(Writer& w, World& world, Npc& npc) {
+void writeView(Writer& w, World& world, Npc& npc, const HeroAxes* sharedAxes = nullptr) {
   Npc* pl = world.player();
+  HeroAxes localAxes;
+  const HeroAxes* ax = sharedAxes;
+  if(pl!=nullptr && ax==nullptr) {
+    localAxes = heroAxes(*pl);
+    ax        = &localAxes;
+    }
   w.StartObject();
   str(w,"npc",npcId(world,npc));
   str(w,"name",npc.displayName());
@@ -315,7 +322,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
     const float dist = std::sqrt(npc.qDistTo(*pl));
     key(w,"hero");
     w.StartObject();
-    writeLook(w,world,npc,*pl,dist);
+    writeLook(w,world,npc,*pl,dist,ax);
     w.Key("seen"); w.Bool(npcSees(npc,*pl));
     if(Npc* focus = pl->target(); focus!=nullptr && focus!=pl)
       str(w,"focus",npcId(world,*focus));  // whom the hero looks at (v18)
@@ -346,15 +353,15 @@ void writeView(Writer& w, World& world, Npc& npc) {
   w.StartArray();
   for(auto& s:seen) {
     w.StartObject();
-    writeLook(w,world,npc,*s.npc,s.dist);
+    writeLook(w,world,npc,*s.npc,s.dist,ax);
     if(s.noticed) {
       w.Key("noticed"); w.Bool(true);  // out of its field of view: behind it or to the side
       }
     w.EndObject();
     }
   w.EndArray();
-  writeItems(w,world,npc,range);
-  writeTraces(w,world,npc,range);
+  writeItems(w,world,npc,range,ax);
+  writeTraces(w,world,npc,range,ax);
   w.EndObject();
   }
 
@@ -405,13 +412,21 @@ void NpcView::tick(World& world) {
     }
 
   const size_t end = std::min(pendingCursor+ViewersPerTick,pendingViewers.size());
+  HeroAxes        tickAxes;
+  const HeroAxes* tickAxesPtr = nullptr;
   for(; pendingCursor<end; ++pendingCursor) {
     Npc* npc = world.findNpcByEntityId(pendingViewers[pendingCursor]);
     if(npc==nullptr || npc->isPlayer() || npc->isDead())
       continue;
+    if(tickAxesPtr==nullptr) {
+      if(Npc* pl = world.player()) {
+        tickAxes    = heroAxes(*pl);
+        tickAxesPtr = &tickAxes;
+        }
+      }
     rapidjson::StringBuffer buf;
     Writer                  w(buf);
-    writeView(w,world,*npc);
+    writeView(w,world,*npc,tickAxesPtr);
     if(!batchViews.empty())
       batchViews.push_back(',');
     batchViews.append(buf.GetString(),buf.GetSize());
@@ -439,19 +454,34 @@ std::string NpcView::views(World& world, const rapidjson::Value& npcs) {
   rapidjson::StringBuffer buf;
   Writer                  w(buf);
   w.StartArray();
+  HeroAxes        batchAxes;
+  const HeroAxes* batchAxesPtr = nullptr;
   if(npcs.IsArray()) {
     for(auto& v:npcs.GetArray()) {
       if(!v.IsString())
         continue;
-      if(Npc* npc = AiNpc::findNpc(world,v.GetString()); npc!=nullptr && !npc->isPlayer())
-        writeView(w,world,*npc);
+      if(Npc* npc = AiNpc::findNpc(world,v.GetString()); npc!=nullptr && !npc->isPlayer()) {
+        if(batchAxesPtr==nullptr) {
+          if(Npc* pl = world.player()) {
+            batchAxes    = heroAxes(*pl);
+            batchAxesPtr = &batchAxes;
+            }
+          }
+        writeView(w,world,*npc,batchAxesPtr);
+        }
       }
     }
   w.EndArray();
   return std::string(buf.GetString(),buf.GetSize());
   }
 
+void setHeroAxesCallCounter(uint64_t* counter) noexcept {
+  gHeroAxesCallCounter = counter;
+  }
+
 HeroAxes heroAxes(const Npc& pl) {
+  if(gHeroAxesCallCounter!=nullptr) [[unlikely]]
+    ++(*gHeroAxesCallCounter);
   const float a  = pl.rotationRad();
   HeroAxes    ax = {std::cos(a),std::sin(a),std::sin(a),-std::cos(a)};  // left-handed, y up: the world's own
   if(auto cam = GameServices::inst().camera()) {

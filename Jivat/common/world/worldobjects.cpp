@@ -110,6 +110,8 @@ WorldObjects::~WorldObjects() {
   interactiveValidSet.clear();
   chestPlacementIndex.clear();
   interactivesByTag.clear();
+  containerIndex.clear();
+  containerQueryProbe = nullptr;
   for(Item* it:unenabledNonPlacedItems) {
     if(it!=nullptr)
       it->unenabledSlot = uint32_t(-1);
@@ -268,6 +270,7 @@ void WorldObjects::load(Serialize &fin) {
   loadItemPhysics(fin);
   mobStateIndex.invalidate();
   interactions.invalidate();
+  containerIndex.invalidate();
 
   routines.clear();
   const auto loadRoutines=[&](bool neighbour) {
@@ -483,10 +486,10 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   tickTriggers(dt);
   }
 
-  if(npcPhysicsFocus && !frozen)
+  if(!frozen)
     for(auto& b:bullets)
       if(!b.isFinished())
-        b.updateStreaming(*npcPhysicsFocus,dt);
+        b.updateStreaming(npcPhysicsCenters,dt);
   bullets.remove_if([](Bullet& b){
     return b.isFinished();
     });
@@ -506,7 +509,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   updateNpcPolicies(pl,pl!=nullptr ? pl->position() : cpos);
   { FrameProfile::Scope timing(FrameProfile::Zone::NpcTickNear); tickNear(dt); }
 
-  if(!pl && camera)
+  if(!owner.hasPlayers() && camera)
     return;
 
   FrameProfile::Scope perception(FrameProfile::Zone::NpcPerception);
@@ -521,7 +524,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
 
       const uint64_t percNextTime = i.percNextTime();
       if(percNextTime<=owner.tickCount()) {
-        i.perceptionProcess(pl);
+        periodicPerceptionProcess(i);
         if(isPendingNpcNearErase(ptr))
           continue;
         }
@@ -699,6 +702,7 @@ void WorldObjects::loadEntityIds(Serialize& fin) {
   for(auto* m:interactiveObj)
     registerInteractiveEntity(*m);
   interactions.invalidate();
+  containerIndex.invalidate();
   }
 
 void WorldObjects::appendNpcToArr(std::unique_ptr<Npc>&& owned) {
@@ -1480,7 +1484,7 @@ void WorldObjects::sendPassivePerc(Npc &self, Npc &other, Npc* victim, Item* itm
   }
 
 void WorldObjects::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* itm, int32_t perc) {
-  if(!owner.player() && GameHost::inst().sessionCamera(owner.gameSession()))
+  if(!owner.hasPlayers() && GameHost::inst().sessionCamera(owner.gameSession()))
     return;
 
   PerceptionMsg r;
@@ -1498,6 +1502,40 @@ void WorldObjects::sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item* i
       continue;
     passivePerceptionProcess(r, *ptr);
     }
+  }
+
+void WorldObjects::periodicPerceptionProcess(Npc& npc) {
+  // One pass per observer. A closer player behind a wall must not mask
+  // a visible one, and equal distances must not depend on map iteration.
+  auto* local = owner.player();
+  const bool assess = npc.hasPerc(PERC_ASSESSPLAYER);
+  if(!assess || owner.otherPlayers.empty()) {
+    const auto sensed = local && assess ? npc.canSenseNpc(*local,false) : SensesBit::SENSE_NONE;
+    npc.perceptionProcess(local,sensed);
+    return;
+    }
+  Npc* target = nullptr;
+  SensesBit sensed = SensesBit::SENSE_NONE;
+  PlayerId selected{};
+  const float range = npc.perceptionRange(PERC_ASSESSPLAYER);
+  float best = range*range;
+  const auto consider = [&](PlayerId id,Npc* actor) {
+    const auto d = npc.qDistTo(*actor);
+    if(d>best || (d==best && target && id>=selected))
+      return;
+    const auto sense = npc.canSenseNpc(*actor,false);
+    if(sense==SensesBit::SENSE_NONE)
+      return;
+    target = actor;
+    selected = id;
+    best = d;
+    sensed = sense;
+    };
+  if(local)
+    consider(PlayerId::Local,local);
+  for(const auto& [id,actor]:owner.otherPlayers)
+    consider(id,actor);
+  npc.perceptionProcess(target,sensed);
   }
 
 void WorldObjects::passivePerceptionProcess(PerceptionMsg& msg, Npc& npc) {

@@ -171,6 +171,8 @@ def discover_base(explicit: str | None, formats: dict, game_dir: Path,
         meta = json.loads((path / "base.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         return None, [f"cannot read {path / 'base.json'}: {error}"]
+    if "import_sha256" in formats and meta.get("import_sha256") != formats["import_sha256"]:
+        return None, [f"current base was prepared by a different importer, run content-convert resolve: {path}"]
     if meta.get("fingerprint") != fingerprint:
         return None, [(f"current pointer fingerprint {fingerprint} != base fingerprint "
                        f"{meta.get('fingerprint')}: {path}")]

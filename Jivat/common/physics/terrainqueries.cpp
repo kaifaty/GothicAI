@@ -212,10 +212,10 @@ std::unique_ptr<DynamicWorld> TerrainQueries::createMoving(std::shared_ptr<const
   return result;
   }
 
-void TerrainQueries::publishObjects(ChunkId lo,ChunkId hi,const std::function<void()>& commit) {
+void TerrainQueries::publishObjects(std::span<const TerrainRange> ranges,const std::function<void()>& commit) {
   if(moving && !bootstrap)
     scene->prepareProjectilesForTerrainChange();
-  placements->publish(lo,hi,[&] { scene->publishDynamics(lo,hi,commit); });
+  placements->publish(ranges,[&] { scene->publishDynamics(ranges,commit); });
   if(bootstrap && moving)
     releaseStartup();
   }

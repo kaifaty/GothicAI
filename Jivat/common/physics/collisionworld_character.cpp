@@ -473,10 +473,13 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
   size_t supportSlot = 0; // in dynamicSupport, while groundDynamic
   bool staticRestValid = false;
   uint64_t staticRestEpoch = 0;
+  uint64_t staticRestSeq = 0;
   float staticRestMaxSlope = -1.f;
   Tempest::Vec3 staticRestPosition = {};
   JPH::Vec3 staticRestNormal = JPH::Vec3::sAxisY();
   JPH::AABox staticRestBounds;
+
+  friend struct VirtualCharacterContractAccess;
 
   void setGroundDynamic(bool on) {
     if(groundDynamic==on)
@@ -521,6 +524,10 @@ CollisionWorld::VirtualCharacter::VirtualCharacter(CollisionWorld& owner, float 
                                                           JPH::Quat::sIdentity(),&owner.impl->system);
   impl->character->SetListener(impl.get());
   impl->self = this;
+  owner.impl->movedCharacterGrid.ensureInitialized();
+  owner.impl->activeCharacterGrid.ensureInitialized();
+  if(owner.impl->preActiveCharacterScratch.capacity() < 512)
+    owner.impl->preActiveCharacterScratch.reserve(512);
   impl->add(owner.impl->virtualCharacters,&Impl::slot);
   impl->passDebrisInside();
   }
@@ -619,7 +626,9 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
      !state.needsInitialUpdate && !state.contactsDirty && state.passed.empty() && state.leaning.empty() &&
      state.limitedSteepFaces.empty() && state.staticRestMaxSlope==maxSlope &&
      state.staticRestEpoch==world.characterStaticEpoch &&
-     !world.overlapsMovedOrActiveCharacterBody(state.staticRestBounds)) {
+     !world.overlapsMovedOrActiveCharacterBody(state.staticRestBounds, state.staticRestSeq)) {
+    ++world.virtualRestHits;
+    state.staticRestSeq = world.characterMoveSeq;
     state.culprit = culprit;
     state.standing = true;
     character.SetMass(std::max(mass,1.f));
@@ -771,6 +780,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
     const bool restOnDebris = state.sleepingDebrisSupport();
     if(restOnDebris)
       character.SetMass(0.f);
+    ++world.virtualExtendedUpdates;
     character.ExtendedUpdate(seconds,JPH::Vec3(0,-DynamicWorld::gravityMS,0),settings,
                              broadFilter,layerFilter,bodyFilter,shapeFilter,world.allocator);
     if(restOnDebris)
@@ -982,6 +992,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
           JPH::Vec3(posM.GetX()-pad, posM.GetY()-padY, posM.GetZ()-pad),
           JPH::Vec3(posM.GetX()+pad, posM.GetY()+state.height+padY, posM.GetZ()+pad));
       state.staticRestEpoch = world.characterStaticEpoch;
+      state.staticRestSeq = world.characterMoveSeq;
       state.staticRestMaxSlope = maxSlope;
       state.staticRestPosition = result.position;
       state.staticRestNormal = normal;
@@ -1096,4 +1107,41 @@ bool CollisionWorld::CollisionBody::keepSleepingItem(const Tempest::Vec3& positi
     if((position-at).LengthSq()<=range*range)
       return true;
   return false;
+  }
+
+bool CollisionWorld::VirtualCharacter::staticSupportContact(
+    JPH::BodyID& bodyId, JPH::SubShapeID& subShapeId, JPH::RVec3& position) const {
+  if(impl==nullptr || impl->character==nullptr)
+    return false;
+  if(impl->character->GetGroundState()!=JPH::CharacterBase::EGroundState::OnGround)
+    return false;
+  bodyId = impl->character->GetGroundBodyID();
+  if(bodyId.IsInvalid())
+    return false;
+  subShapeId = impl->character->GetGroundSubShapeID();
+  position = impl->character->GetGroundPosition();
+  return true;
+  }
+
+uint64_t CollisionWorld::Impl::minLiveCharacterRestSeq() const {
+  uint64_t minSeq = UINT64_MAX;
+  for(const auto* c : virtualCharacters) {
+    if(c==nullptr || c->impl==nullptr)
+      continue;
+    if(c->impl->staticRestValid && c->impl->staticRestEpoch==characterStaticEpoch)
+      minSeq = std::min(minSeq, c->impl->staticRestSeq);
+    }
+  return minSeq;
+  }
+
+bool VirtualCharacterContractAccess::staticRestValid(const CollisionWorld::VirtualCharacter& character) {
+  return character.impl!=nullptr && character.impl->staticRestValid;
+  }
+
+uint64_t VirtualCharacterContractAccess::staticRestEpoch(const CollisionWorld::VirtualCharacter& character) {
+  return character.impl!=nullptr ? character.impl->staticRestEpoch : 0;
+  }
+
+uint64_t VirtualCharacterContractAccess::staticRestSeq(const CollisionWorld::VirtualCharacter& character) {
+  return character.impl!=nullptr ? character.impl->staticRestSeq : 0;
   }
