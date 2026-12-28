@@ -1,6 +1,8 @@
 // Two headless processes on the real island. The socket pairs carry only
 // invitations, clock barriers and the final test result. Gameplay uses UDP.
 #include "network_impairment.h"
+#include "interpolation.h"
+#include "prediction.h"
 #include "replication.h"
 #include "island_network_view.h"
 #include "islandhero.h"
@@ -56,6 +58,10 @@ Result follow(int fd,int index) {
   Runtime runtime;
   Guest guest(invitation,Build);
   Replica view;
+  Interpolation remote;
+  int confirmed = -1;
+  int sampleChanges = 0;
+  Jivat::Network::Pose previous{};
   Result result;
   const char* shots = std::getenv("ISLAND_SHOTS_DIR");
   std::unique_ptr<IslandNetworkView> display;
@@ -67,8 +73,18 @@ Result follow(int fd,int index) {
     if(admission==Admission::Accepted) {
       Packet packet;
       while(guest.receive(packet)) {
+        // The fixture appends server tick and last processed input + 1.
+        // Consume them only if the matching snapshot was accepted.
+        require(packet.size>=4,"Missing Island snapshot trailer");
+        packet.size -= 4;
+        const auto* trailer = packet.bytes.data()+packet.size;
+        const auto tick = uint32_t(trailer[0]+256*trailer[1]);
+        const int processed = trailer[2]+256*trailer[3]-1;
         if(!view.apply(packet))
           continue;
+        require(processed>=confirmed && processed<frame && tick<=uint32_t(frame),
+                "Invalid input confirmation");
+        confirmed = processed;
         if(result.joined<0) {
           const auto initial = view.poses();
           require(initial.size()==size_t(index+1) && initial[0].id.raw==1 &&
@@ -78,6 +94,7 @@ Result follow(int fd,int index) {
         for(auto& pose:view.poses()) {
           if(pose.id.raw!=uint64_t(2-index))
             continue;
+          require(remote.push(frame>ResetAt ? 2u : 1u,tick,pose),"Remote timeline rejected update");
           if(!first.id)
             first = pose;
           if(frame>ResetAt && result.recovered<0)
@@ -86,6 +103,12 @@ Result follow(int fd,int index) {
             ++result.updates;
           result.last = pose;
           }
+        }
+      // Probe a delayed presentation clock independently of raw M5b capture.
+      if(const auto pose=remote.sample(frame-6.); pose && pose->id==result.last.id) {
+        if(previous.id && *pose!=previous)
+          ++sampleChanges;
+        previous = *pose;
         }
       if(frame==ResetAt) {
         require(view.acknowledgement()!=0,"No baseline to invalidate");
@@ -109,6 +132,8 @@ Result follow(int fd,int index) {
       }
     writeTest(fd,frame);
     }
+  require(confirmed>=StopAt && sampleChanges>30 && remote.sample(Steps)==result.last,
+          "Missing stop confirmation or final remote sample");
   require(result.joined>=0 && result.recovered>0 && result.updates>30,"Missing remote movement or recovery");
   require(std::hypot(result.last.x-first.x,result.last.z-first.z)>150,"Remote hero did not travel");
   return result;
@@ -152,6 +177,53 @@ Jivat::Network::Pose poseOf(modkit::EntityId id,const island::Hero& hero) {
           int32_t(std::lround(hero.yaw()))};
   }
 
+// Use the same static collision world for a reference trace and delayed corrections.
+void checkPrediction(island::World& world) {
+  const auto& start = world.start();
+  island::Hero hero(world.physics(),start.feet+Vec3(0,5,0),start.yaw);
+  for(int i=0;i<60;++i)
+    hero.tick({},17);
+  const auto initial = hero.state();
+  require(initial.grounded,"Prediction start is airborne");
+  const modkit::EntityId id{1};
+  Prediction stream;
+  require(stream.reset(1,id,0,0,hero,initial),"Missing prediction baseline");
+  island::Hero::State trace[101]{};
+  for(uint32_t i=1;i<=100;++i) {
+    PlayerCommand input;
+    input.forward = i<25 ? 1.f : (i<42 ? -1.f : 0.f);
+    input.jump = i==21;
+    const auto dt = i*1000/60-(i-1)*1000/60;
+    require(stream.record(i,input,dt),"Lost contiguous input");
+    hero.tick(input,dt);
+    trace[i] = hero.state();
+    if(i==32 || i==48 || i==80 || i==100) {
+      const auto ack = i-16;
+      const auto expected = poseOf(id,hero);
+      hero.teleport(start.feet,0);
+      require(stream.reconcile(1,id,i,ack,hero,trace[ack]),"Correction rejected");
+      const auto actual = hero.state();
+      require(poseOf(id,hero)==expected && actual.inJump==trace[i].inJump &&
+              actual.jumpCount==trace[i].jumpCount && actual.landCount==trace[i].landCount &&
+              std::abs(actual.vy-trace[i].vy)<0.001f,"Prediction diverged after replay");
+      require(!stream.reconcile(1,id,i,ack,hero,trace[ack]),"Duplicate snapshot accepted");
+      }
+    }
+  require(trace[32].inJump && trace[100].grounded && trace[100].jumpCount==initial.jumpCount+1 &&
+          trace[100].landCount==initial.landCount+1,"Expected one jump and landing");
+  require(!stream.record(102,{},17) && !stream.reconcile(1,id,101,101,hero,initial),"Input gap accepted");
+  require(stream.reconcile(1,id,101,100,hero,trace[100]) &&
+          stream.reconcile(1,id,102,100,hero,initial) && hero.state().jumpCount==initial.jumpCount &&
+          !stream.reconcile(1,id,103,99,hero,trace[99]),"Snapshot and input ordering conflated");
+  require(stream.reset(2,id,0,0,hero,initial) && stream.record(1,{},17) &&
+          !stream.reconcile(1,id,1,1,hero,trace[1]),
+          "Teleport retained previous inputs");
+  for(uint32_t i=2;i<=64;++i)
+    require(stream.record(i,{},17),"History filled early");
+  require(!stream.record(65,{},17) && stream.reset(3,{2},0,0,hero,initial) &&
+          stream.record(1,{},17) && !stream.reconcile(3,id,1,1,hero,trace[1]),"Body change mixed streams");
+  }
+
 void run() {
   Child child[2];
   child[0].launch(0);
@@ -165,6 +237,7 @@ void run() {
   island::World world(data);
   require(Resources::selectedBaseFingerprint().empty(),"Unexpected RPG base");
   services.physics = &world.physics();
+  checkPrediction(world);
   const auto& start = world.start();
   const float angle = start.yaw*3.14159265f/180.f;
   const float x = start.feet.x-190.f*std::sin(angle);
@@ -240,6 +313,11 @@ void run() {
         continue;
       const int i = int(host.participant(slot))-10;
       auto packet = publisher[i].snapshot({visible,count},poses[i],5000);
+      require(size_t(packet.size)+4<=packet.bytes.size(),"Island snapshot overflow");
+      packet.bytes[packet.size++] = uint8_t(frame);
+      packet.bytes[packet.size++] = uint8_t(frame>>8);
+      packet.bytes[packet.size++] = uint8_t(lastInput[i]+1);
+      packet.bytes[packet.size++] = uint8_t((lastInput[i]+1)>>8);
       require(host.send(slot,packet),"Snapshot queue rejected pose");
       peak[i] = std::max(peak[i],host.queuedBytes(slot));
       }

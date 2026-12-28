@@ -70,6 +70,30 @@ Reliable channel 0 handles admission. Channel 1 carries replaceable packets of
 tick. The transport receive queue holds up to 16 messages. No offline game needs
 a transport object.
 
+### Movement histories
+
+The opt-in Island fixture appends two little-endian 16-bit integers to each
+snapshot, the server tick and the owner's last processed input frame plus one
+(zero before any input). These fields cover the 360-tick scenario. Only an
+accepted snapshot advances the input confirmation. This is separate from the
+guest's acknowledgement of a replication baseline.
+
+[Prediction](../Jivat/network/prediction.h) keeps 64 contiguous commands with
+their original step durations, just over one second at 60 Hz. Start a new epoch
+from a trusted state after a teleport, body change or missing history. Stop
+predicting if recording fails. Restore the owner's state from each newer
+server tick and replay only steps after the confirmed input. A newer tick can
+carry the same input number while the server keeps moving. Keep external effects
+out of the movement step. Island restores vertical velocity, ground contact,
+water depth and jump state as well as the transform. No dynamic world rollback
+is performed.
+
+[Interpolation](../Jivat/network/interpolation.h) retains 16 accepted poses per
+remote body, matching the replication history length. Sample in server ticks.
+It blends positions and the shortest yaw arc, holds endpoints and clears on
+an epoch change. The UDP check probes six ticks behind the fixture clock and
+starts a new epoch on baseline recovery. These are initial test settings.
+
 ### Limitations
 
 This milestone does not define invitation delivery UI, host discovery, NAT traversal,
@@ -77,8 +101,10 @@ package digest generation or player persistence. The host supplies trusted IDs
 and compatibility data. No player authority comes from the compatibility check.
 The bounded view is for small scenes. Selection scans the supplied candidates.
 Larger worlds need spatial preselection by the caller. The test command format
-is private to the fixture. Player prediction, interpolation, release protocol
-versioning and interactive multiplayer windows remain outside this contract.
+is private to the fixture. The correction check uses a local Island trace with
+16 steps of delay, a reversal and one jump. UDP does not yet carry full owner
+physics state. Capture still shows raw snapshots. Release protocol versioning
+and interactive multiplayer windows remain outside this contract.
 
 ### Check
 
@@ -159,3 +185,4 @@ and actual delivery faults, without requiring identical packet counts.
 
 M5a (#2795) introduces private-session admission. M5b (#2796) adds
 acknowledged pose replication and synchronized capture from two Island client processes.
+M6 (#2797) starts with input confirmations, Island movement replay and remote pose history.
