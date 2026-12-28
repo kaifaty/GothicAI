@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "coordinates": "right-handed-y-up-cm",
+  "locales": ["en"],
+  "resources": [
+    {
+      "id": "sample:card",
+      "path": "card.txt",
+      "codec": "text/plain",
+      "locale": "en",
+      "sha256": "0e2226b5235f0ff94a276eb4d07a3bfea74b7e3b8b85e9efca6c18430f041bf8"
+    }
+  ],
+  "templates": [{"id": "sample:sign", "resources": ["sample:card"]}],
+  "instances": [
+    {
+      "id": "sample:first",
+      "template": "sample:sign",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 100,0,0,1]
+    }
+  ],
+  "extensions": []
+}
