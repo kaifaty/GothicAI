@@ -15,6 +15,7 @@ constexpr std::string_view Magic = "GSOCCKPT";
 constexpr uint32_t VersionV1 = 1;
 constexpr uint32_t VersionV2 = 2;
 constexpr uint32_t Version   = 3;
+constexpr uint32_t VersionV12 = 12; // v11 layout, possibly no field entries, with private job credit
 constexpr uint32_t VersionV11 = 11; // v7-v10 strict layout with sparse unfinished field work
 constexpr uint32_t VersionV10 = 10; // v8 + household and food reserve flags, optional homes and supply orders
 constexpr uint32_t VersionV9 = 9; // v7 + hiring flag, optional v8 records and shared households
@@ -784,6 +785,12 @@ void validateHomes(const State& s, const World& w) {
     }
   }
 
+bool hasJobProgress(const SocialState& ss) {
+  return std::any_of(ss.privateJobs.begin(),ss.privateJobs.end(),[](const auto& entry) {
+    return entry.second.worked!=0;
+    });
+  }
+
 void validateHiring(const State& s, const World& w) {
   const auto& ss = s.social;
   const auto n = w.npcs.size();
@@ -821,6 +828,10 @@ void validateHiring(const State& s, const World& w) {
             ss.hiredWorker.contains(shop) && ss.hiredWorker.at(shop)==worker,"invalid private job participants");
     require(job.wage>=0 && job.wage<=HireMax-HireBase && job.deadline>0 && job.harvested<=1 &&
             job.harvested<=ss.foodCargo[worker],"invalid private job terms");
+    const Time start = job.deadline-JobTerm;
+    require(job.worked==0 ? job.creditedUntil==0 :
+            (!job.harvested && job.worked<3600 && start>=w.startTime() && job.creditedUntil<=s.now &&
+             job.creditedUntil<job.deadline && job.creditedUntil>=start+job.worked),"invalid private job progress");
     }
   }
 
@@ -1011,10 +1022,13 @@ std::string serialize(const Sim& sim) {
   const auto strictVersion = w.config.social.supplyOrders ? VersionV10 :
                              w.config.social.households ? VersionV9 :
                              w.config.social.privateHiring ? VersionV8 : VersionV7;
-  const bool hasProgress = !s.social.fieldProgress.empty();
+  const bool jobProgress = hasJobProgress(s.social);
+  require(!jobProgress || w.config.social.privateHiring,"contract work requires private hiring");
+  const bool hasProgress = jobProgress || !s.social.fieldProgress.empty();
   require(!hasProgress || (hasSocial && w.config.social.strictEconomy),"field work requires strict economy");
   const auto socialVersion = w.config.social.strictEconomy ? strictVersion : VersionV5;
-  writer.scalar(hasProgress ? VersionV11 : (hasSocial ? socialVersion : Version));
+  const auto progressVersion = jobProgress ? VersionV12 : VersionV11;
+  writer.scalar(hasProgress ? progressVersion : (hasSocial ? socialVersion : Version));
   writer.scalar(w.exportHash);
   writer.scalar(w.config.resolvedHash);
   writer.scalar(uint8_t(sim.config.decisions));
@@ -1084,6 +1098,10 @@ std::string serialize(const Sim& sim) {
           writer.scalar(job.wage);
           writer.scalar(job.deadline);
           writer.scalar(job.harvested);
+          if(jobProgress) {
+            writer.scalar(job.worked);
+            writer.scalar(job.creditedUntil);
+            }
           }
         }
       if(w.config.social.households) {
@@ -1128,7 +1146,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   reader.scalar(version);
   require(version==VersionV1 || version==VersionV2 || version==Version || version==VersionV4 || version==VersionV5 ||
           version==VersionV6 || version==VersionV7 || version==VersionV8 || version==VersionV9 || version==VersionV10 ||
-          version==VersionV11,
+          version==VersionV11 || version==VersionV12,
           "unsupported version");
   reader.scalar(world);
   reader.scalar(config);
@@ -1193,14 +1211,15 @@ void deserialize(Sim& sim, std::string_view bytes) {
         const auto& cfg = w.config.social;
         for(auto ready:state.social.forageReady)
           require(ready>=0 && ready<=state.now+cfg.forageCapacity*cfg.forageRegenSec,"invalid forage stock");
-        if(version==VersionV11) {
+        const bool jobProgress = version==VersionV12;
+        if(version>=VersionV11) {
           uint8_t layout = 0;
           reader.scalar(layout);
           require(layout>=VersionV7 && layout<=VersionV10,"invalid strict economy layout");
           version = layout;
           uint32_t count = 0;
           reader.scalar(count);
-          require(count && count<=state.flags.size(),"invalid field worker count");
+          require((jobProgress || count) && count<=state.flags.size(),"invalid field worker count");
           for(uint32_t i=0; i<count; ++i) {
             uint32_t npc = 0;
             FieldProgress work{};
@@ -1257,10 +1276,15 @@ void deserialize(Sim& sim, std::string_view bytes) {
             reader.scalar(it->second.wage);
             reader.scalar(it->second.deadline);
             reader.scalar(it->second.harvested);
+            if(jobProgress) {
+              reader.scalar(it->second.worked);
+              reader.scalar(it->second.creditedUntil);
+              }
             state.social.hiredWorker.emplace(it->second.employer,worker);
             }
           validateHiring(state,w);
           }
+        require(!jobProgress || hasJobProgress(state.social),"missing private job progress");
         if(cfg.households) {
           state.social.homes.resize(w.npcs.size());
           for(auto& home:state.social.homes) {

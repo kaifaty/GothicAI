@@ -202,7 +202,7 @@ class FlowReport {
       }
     };
 
-  std::ofstream out, residents, market;
+  std::ofstream out, residents, market, contracts;
   DayDurations durations;
   std::vector<Stocks> opening;
   int64_t treasury;
@@ -398,6 +398,9 @@ class FlowReport {
         residents.exceptions(std::ios::failbit | std::ios::badbit);
         market.exceptions(std::ios::failbit | std::ios::badbit);
         residents.open(dir/"society-residents.csv",std::ios::binary);
+        contracts.exceptions(std::ios::failbit | std::ios::badbit);
+        contracts.open(dir/"society-jobs.csv",std::ios::binary);
+        contracts << "elapsed,worker,shop,event,seconds,wage,gold\n";
         market.open(dir/"society-market.csv",std::ios::binary);
         residents << "day,npc,gold,food,home_gold,home_food,meal_funds,has_ration,base_meal_price,"
                      "poor_7d,critical_person_sec,work_sec,forage_sec";
@@ -446,6 +449,10 @@ class FlowReport {
                  << ',' << m.saleOffers << ',' << m.full << ',' << m.broke << ',' << m.target << ',' << m.amount
                  << ',' << m.reason << ',' << m.quota << '\n';
         sim.marketObservations.clear();
+        for(const auto& j:sim.jobObservations)
+          contracts << j.elapsed << ',' << j.worker << ',' << j.shop << ',' << j.event << ',' << j.seconds
+                    << ',' << j.wage << ',' << j.gold << '\n';
+        sim.jobObservations.clear();
         }
       if(elapsed%DaySeconds==0) {
         const auto day = elapsed/DaySeconds;
@@ -523,6 +530,7 @@ class FlowReport {
         if(sim.traceMarket) {
           residents.close();
           market.close();
+          contracts.close();
           }
         }
       }
