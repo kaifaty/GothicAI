@@ -16,29 +16,28 @@ if("_DM_USE_NATIVE_THREAD=1" IN_LIST BASE_DMUSIC_DEFINITIONS)
   set_property(SOURCE "${BASE_ROOT}/common/musicnative.c" "${BASE_ROOT}/common/musicnativeimport.c"
     APPEND PROPERTY COMPILE_DEFINITIONS _DM_USE_NATIVE_THREAD=1)
 endif()
-# Tempest's native file, directory and text-codec code that FileUtil and the Dx8 search use, plus the
-# memory streams and log the Dx8 wave and DLS parsers use.
-# The game links the whole Tempest target; the converter builds only these sources.
+add_subdirectory("${BASE_ROOT}/cmake/offline" offline)
 set(BASE_RUNTIME_SOURCES
   common/worldentities.cpp common/worldentityarchive.cpp
-  common/baseidentity.cpp common/sha256.cpp common/worldchunks.cpp common/worlddata.cpp common/modeldata.cpp
-  common/fontdata.cpp common/outputunits.cpp common/audiodata.cpp common/basemesh.cpp
-  common/itemdefinitions.cpp common/routinedefinitions.cpp common/npcdefinitions.cpp common/placementdefinitions.cpp common/activitydefinitions.cpp
-  common/npchelperdefinitions.cpp common/asset/npchelperdefinitions.cpp
+  common/baseidentity.cpp common/fontdata.cpp common/audiodata.cpp
   common/game/definitions/fightdefinitiondata.cpp
   common/game/definitions/cameradefinitiondata.cpp common/game/definitions/sfxdefinitiondata.cpp
   common/game/definitions/musicdefinitiondata.cpp
-  common/game/definitions/questclosuredata.cpp
-  common/game/definitions/effectdefinitiondata.cpp common/game/definitions/dialoginfodata.cpp
   common/game/definitions/npcworlddata.cpp common/game/definitions/tradeinventorydata.cpp
   common/game/definitions/deathtrophydefinitions.cpp
-  common/gothicglb.cpp common/gltfmesh.cpp common/utils/fileutil.cpp common/musicdata.cpp)
+  common/utils/fileutil.cpp common/musicdata.cpp)
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated/baseformat.h"
   CONTENT "#pragma once\ninline constexpr char BaseFormatSha256[] = \"@BASE_FORMAT_SHA256@\";\ninline constexpr char BaseImportSha256[] = \"@BASE_IMPORT_SHA256@\";\n" @ONLY)
 set(BASE_IMPORT_SOURCES ${BASE_SOURCES})
-list(REMOVE_ITEM BASE_IMPORT_SOURCES ${BASE_RUNTIME_SOURCES} common/programdata.cpp)
+list(REMOVE_ITEM BASE_IMPORT_SOURCES ${BASE_RUNTIME_SOURCES})
 list(TRANSFORM BASE_IMPORT_SOURCES PREPEND "${BASE_ROOT}/")
 list(TRANSFORM BASE_RUNTIME_SOURCES PREPEND "${BASE_ROOT}/")
+# BaseFormat still hashes every implementation. Compile each source in its owning library only.
+foreach(owner gothic-content-codecs gothic-definition-codecs gothic-record-codecs gothic-program-codec
+              gothic-npc-snapshot gothic-story-import gothic-offline-bindings)
+  get_target_property(owned ${owner} SOURCES)
+  list(REMOVE_ITEM BASE_IMPORT_SOURCES ${owned})
+endforeach()
 add_library(gothic-base-runtime STATIC ${BASE_RUNTIME_SOURCES})
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/worldchunksruntime.cpp")
 add_library(gothic-base-import STATIC ${BASE_IMPORT_SOURCES})
@@ -48,10 +47,9 @@ target_include_directories(gothic-base-runtime PUBLIC "${BASE_ROOT}/common" "${B
 target_include_directories(gothic-base-runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
 target_include_directories(gothic-base-runtime SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz")
 target_link_libraries(gothic-base-runtime PUBLIC miniz)
-add_library(gothic-program-codec STATIC "${BASE_ROOT}/common/programdata.cpp"
-  "${BASE_ROOT}/common/import/programcodec.cpp")
-target_include_directories(gothic-program-codec SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include")
-target_link_libraries(gothic-program-codec PUBLIC gothic-base-runtime)
+target_link_libraries(gothic-base-runtime PUBLIC gothic-definition-codecs)
+target_include_directories(gothic-base-runtime PUBLIC "${NPC_SNAPSHOT_GENERATED_DIR}")
+target_link_libraries(gothic-base-import PUBLIC gothic-story-import)
 target_link_libraries(gothic-base-import PUBLIC gothic-base-runtime)
 target_include_directories(gothic-base-import PUBLIC "${BASE_ROOT}/common" "${BASE_ROOT}/lib/Tempest/Engine/include")
 target_include_directories(gothic-base-import PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
@@ -62,20 +60,9 @@ target_compile_definitions(gothic-base-import PRIVATE TSF_NO_STDIO)
 # including project) and reads its parsed structures, which need C11.
 set_target_properties(gothic-base-import PROPERTIES C_STANDARD 11)
 target_link_libraries(gothic-base-import PUBLIC zenkit miniz dmusic)
-target_link_libraries(gothic-base-import PRIVATE StoryGraph)
-set(NPC_SNAPSHOT_GENERATED_DIR "${CMAKE_BINARY_DIR}/npc-generated")
-file(CONFIGURE OUTPUT "${NPC_SNAPSHOT_GENERATED_DIR}/npcsnapshotfields.h" CONTENT "@BASE_NPC_FIELDS@" @ONLY)
-file(CONFIGURE OUTPUT "${NPC_SNAPSHOT_GENERATED_DIR}/itemrecordfields.h" CONTENT "@BASE_ITEM_FIELDS@" @ONLY)
-target_include_directories(gothic-base-runtime PUBLIC "${NPC_SNAPSHOT_GENERATED_DIR}")
-add_library(gothic-npc-snapshot STATIC "${BASE_ROOT}/common/import/npcsnapshot.cpp"
-  "${BASE_ROOT}/common/import/npcdefinitions.cpp" "${BASE_ROOT}/common/import/placementdefinitions.cpp"
-  "${BASE_ROOT}/common/import/activitydefinitions.cpp")
-target_sources(gothic-npc-snapshot PRIVATE "${BASE_ROOT}/common/import/npchelperdefinitions.cpp"
-  "${BASE_ROOT}/common/import/gameplaydefinitions.cpp")
-target_include_directories(gothic-npc-snapshot PUBLIC "${BASE_ROOT}/common/import" "${NPC_SNAPSHOT_GENERATED_DIR}")
-target_include_directories(gothic-npc-snapshot SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include")
-target_link_libraries(gothic-npc-snapshot PUBLIC gothic-daedalus gothic-program-codec)
-target_link_libraries(gothic-base-import PUBLIC gothic-npc-snapshot)
+if(NOT TARGET Jivat)
+  target_link_libraries(gothic-base-runtime PUBLIC gothic-record-codecs)
+endif()
 if(TARGET Tempest)
   target_link_libraries(gothic-base-runtime PUBLIC Tempest)
 else()
@@ -98,5 +85,4 @@ target_compile_definitions(zenkit PRIVATE squish=gothic_import_squish)
 if(NOT MSVC)
   target_compile_options(gothic-base-import PRIVATE -Wall -Wconversion)
   target_compile_options(gothic-base-runtime PRIVATE -Wall -Wconversion)
-  target_compile_options(gothic-program-codec PRIVATE -Wall -Wconversion)
 endif()
