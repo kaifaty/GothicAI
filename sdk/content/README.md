@@ -1,0 +1,43 @@
+# Portable content package v1
+
+## How it works now
+
+Run the standalone check with Python 3.9 or later from the repository root.
+
+```sh
+python3 -I sdk/content/validate.py sdk/content/example
+```
+
+Copy [validate.py](validate.py) and the [example directory](example/manifest.json) anywhere to repeat it. Exit status 0 means the manifest, resource hashes and declared graph passed. Errors identify the offending key or field on stderr. This tool runs only on request. The launcher and existing bases are unchanged.
+
+### Directory contract
+
+Each directory has a UTF-8 JSON object in `manifest.json`. Use unique JSON member names. All fields below are required unless marked optional. See the [mapping and rebuild criteria](mapping.md) for codec choices and game boundaries.
+
+- `schema` is integer 1. This governs the interchange format independently of SDK v4, importer revision and derived cache keys. Readers reject other versions. New fields within v1 must be safe to ignore.
+- `coordinates` is `right-handed-y-up-cm`. Use centimetres, +X right, +Y up, +Z toward the viewer. Producers convert source transforms and geometry to this basis once. Existing binary codecs retain their own documented space and require a matching adapter at decode time.
+- `locales` is an ordered array of unique language tags, possibly empty. Use 2–8 ASCII letters followed by zero or more hyphenated groups of 1–8 ASCII letters or digits. Tags differing only by case collide. References use the exact spelling. A game supplies any fallback policy.
+- `resources`, `templates`, `instances` and `extensions` are arrays of objects. Their `id` values share one namespace and match `[a-z][a-z0-9_]{0,63}:[a-z0-9_./-]{1,128}`. A key is opaque. Bind it to a stable source identity or authored name. Preserve the binding across installation moves, language changes and reordering.
+
+### Records
+
+| Array | Fields in addition to id |
+|---|---|
+| resources | `path` relative to the package, nonblank `codec` identifying the payload format, lowercase `sha256` of the exact file bytes and optional `locale`. Use separate keys for different translations. |
+| templates | Ordered `resources` array of resource IDs. Preserve slot order and repeated references. |
+| instances | `template` ID, optional `parent` instance ID and local `transform`. Parents form an acyclic forest. |
+| extensions | Positive integer `version`, boolean `required` and ordered `resources` array of resource IDs. The extension ID and version select the game-specific interpretation. |
+
+A transform has 16 finite numbers in column-major order acting on column vectors. The final row is [0,0,0,1]. Translation starts at index 12. Compose parent world times local. Root transforms are world transforms. The example places a sign one metre along +X.
+
+Use slash-separated file paths with ASCII letters, digits, underscores, hyphens and internal dots. No leading or trailing dots, duplicate case-insensitive paths, manifest references or targets outside the directory. Ship regular files. Only listed files contribute to the graph. The digest checks consistency with the manifest, without authenticating its origin.
+
+### Compatibility and limitations
+
+A reader must reject any required extension ID and version pair it cannot interpret. This core validator implements no game extensions. It skips the semantics of optional extensions while still checking their resource references and file hashes. Preserve opaque optional records and payloads when republishing. Essential dependencies cannot hide in optional fields.
+
+Payload decoding, embedded references, game semantics and reproducible regeneration require the corresponding tools. A minimal author package can pass without supplying a complete game. See the [CLI tests](../../scripts/tests/test_content_package.py) for corruption and compatibility examples.
+
+## Plan and log
+
+[Import contract #2905](https://github.com/kaifaty/GothicAI/issues/2905) introduces the manifest and standalone validation. [Version separation #2906](https://github.com/kaifaty/GothicAI/issues/2906) covers the existing base and cache compatibility checks.
