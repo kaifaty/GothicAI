@@ -55,8 +55,22 @@ void checkTravelerFood(const Sim& sim,const Traveler& t) {
     throw std::invalid_argument("society: incompatible traveler food dates");
   }
 
+static PriceHistory* seller(Sim& sim,FoodStore store,uint32_t i) {
+  if(store==FoodStore::Cargo && !sim.directPrices.empty())
+    return &sim.directPrices.at(i);
+  if(store==FoodStore::Shelf && !sim.shelfPrices.empty())
+    return &sim.shelfPrices.at(i);
+  return nullptr;
+  }
+
 // The expiry index has one deadline per occupied store, even after repeated transfers.
 FoodUnit takeFood(Sim& sim,FoodStore store,uint32_t i) {
+  if(auto* history=seller(sim,store,i)) {
+    if(history->received.empty())
+      throw std::logic_error("price trial: missing stock receipt");
+    history->received.erase(history->received.begin());
+    history->refused = false;
+    }
   const auto life = sim.world->config.social.foodLifetime;
   if(!life)
     return {};
@@ -73,6 +87,8 @@ FoodUnit takeFood(Sim& sim,FoodStore store,uint32_t i) {
   }
 
 void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
+  if(auto* history=seller(sim,store,i))
+    history->received.insert(history->received.end(),size_t(count),sim.s.now);
   const auto life = sim.world->config.social.foodLifetime;
   if(!life || !count)
     return;
@@ -87,11 +103,11 @@ void addFood(Sim& sim,FoodStore store,uint32_t i,FoodUnit unit,int count) {
   }
 
 void moveFood(Sim& sim,FoodStore from,uint32_t src,FoodStore to,uint32_t dst,int count,int yield) {
-  if(!sim.world->config.social.foodLifetime)
+  if(!sim.world->config.social.foodLifetime && sim.directPrices.empty() && sim.shelfPrices.empty())
     return;
   for(int j=0;j<count;++j) {
     auto unit = takeFood(sim,from,src);
-    if(yield==2) {
+    if(yield==2 && sim.world->config.social.foodLifetime) {
       unit.attempts = 0;
       const auto owner = from==FoodStore::Consigned ? sim.s.social.consignments.at(src).owner : src;
       if(owner<sim.flows.size())
