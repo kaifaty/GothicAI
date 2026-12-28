@@ -1540,3 +1540,28 @@ Paired inputs match in homes, map, six fields, beds, wells, traits, skills, need
 | Hours per resident by home district 0–3 | 4,518 / 4,553 / 4,601 / 4,459 | 39 / 55 / 115 / 69 | 207 / 161 / 362 / 181 |
 
 **Decision.** Reproduce with free seed 1 alone (148,738 hours, falling to 393 with service at 25). Rank paid service first, field routines a distant second. Reject seller designation and scheduled presence as standalone repairs. One active crop buyer also supports the strongest result. The annual reversal points to blocked conversion and spending, with production declining later. In #3032 isolate the treasury flow before changing roles. Compare actual paid useful work against the same budget and no intervention. Stop if purchases fail to recover, displaced work worsens other needs or losses shift to the poorest district. Even the best arm leaves a 2,583-hour individual tail. Keep the #2644 gates and game package unchanged.
+
+### Remembered meal trips (#3029)
+
+**Prior and prediction.** With economic memory, `merchantAvailable` requires proximity before a meal enters the menu. The existing remote quote is a raw goods bid for suppliers. If buyers lack only a destination, personal observations should unlock paid meals without worsening hunger elsewhere. A stale location or hostile counter predicts wasted walks.
+
+In the archived #3027 seller census, #2950 seed 101 slot 21 had 6,766 critical menus without rations on days 181–365. Both shops were hostile in all, both unaffordable in 535. At least one was remote in 6,697 and awake and stationary in 5,828 (separate counts). Only five menus had bid or shortage information. No path, travel limit or quota exclusion appeared. Distance alone blocked none. The same holds for all 75 menus of 73/13 on day 186 in the combined #2931 experiment. Those are historical comparisons, not the matched intervention.
+
+**Reproduction.** Use the assigned full inputs of #3028, seeds 1, 41, 73, 101, 102, 103. Use the current contract-credit day runner with strict teacher and `--days 365 --summary-only --flows --access`. Pair `--meal-trip control` with `--meal-trip visit`. Omit the option for normal operation. All six controls matched the eight existing #2962 contract reports byte for byte.
+
+In visit only, the stand remembers one stocked counter personally observed in the last day. Critical hunger without a ration or a local offer, funds for the remembered price, travel budget and an economic slot permit a trip. Teacher still chooses. The destination is fixed. Arrival checks the seller, point, availability, relationship, current price, funds and stock. The attempt consumes the observation. No reservation, price change or reputation exemption. This memory lives outside snapshots. The runner does not resume saved trips.
+
+In `society-trips.csv`, count menu offers separately from starts and outcomes. Age is measured at decision in game seconds. Quote is historical, amount at payment is actual. Travel at start is planned. Sleep rows sum five-minute samples per resident. The social contract selects the actual offered walk, changes the shop during transit and checks the arrival handler with empty stock, closure, relocation and a paid control.
+
+| Seed | Starts / paid trips | All paid meals, control → visit | Critical seconds, control → visit |
+|---|---:|---:|---:|
+| 1 | 65 / 3 | 5,459 → 5,352 | 7,318,500 → 7,866,900 |
+| 41 | 70 / 6 | 5,012 → 4,661 | 22,485,300 → 17,005,500 |
+| 73 | 84 / 10 | 4,923 → 4,619 | 15,129,000 → 22,460,700 |
+| 101 | 180 / 28 | 3,906 → 4,621 | 54,462,300 → 34,509,600 |
+| 102 | 97 / 10 | 4,638 → 4,635 | 18,075,600 → 22,176,000 |
+| 103 | 137 / 16 | 3,850 → 3,782 | 23,107,800 → 27,869,100 |
+
+**Reject for transfer.** Of 635 offers, 633 started and 73 paid. Sellers had moved in 387 cases and were closed in 173. Planned travel totaled 211,647 seconds. Work rose by 270,300 seconds and sleep fell by 160,800. Paid meals fell by 118 while consumed equivalents including gathering rose by 343.4. Critical hours fell from 39,049.6 to 36,635.5, yet four worlds and 89 of 180 residents worsened. Residents with no successful trial purchase lost 528 paid meals in aggregate. This is a descriptive subgroup selected after treatment.
+
+In 101/21 just one remembered trip paid, while total meals rose from 19 to 66. In 73/13 none paid and meals fell from 49 to 29. Changing earlier decisions changes subsequent interactions. These differences cannot be attributed to individual walks. Preserve the baseline. Investigate hostility in #3030 and predictable attendance in #3031 before adding more travel. Reconsider only if completed meals increase without displacing hunger onto other residents.
