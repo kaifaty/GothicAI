@@ -17,8 +17,11 @@ StaticObjects::StaticObjects(const Catalogue& catalogue,bool graphics,bool strea
   }
 
 void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool streamSounds) {
-  for(const auto& row:catalogue.identities())
-    if(row.has(Kind::Model) || row.has(Kind::Collision)) objects.try_emplace(row.key);
+  const auto rows=catalogue.identities();
+  std::vector<Parts*> registrations(rows.size());
+  for(size_t i=0;i<rows.size();++i)
+    if(rows[i].has(Kind::Model) || rows[i].has(Kind::Collision))
+      registrations[i]=&objects.try_emplace(rows[i].key).first->second;
   // Only immutable descriptors here. In particular navigation needs to know
   // about colliders even when neither the camera nor the player is present.
   for(const auto& block:catalogue.blocks()) {
@@ -39,13 +42,13 @@ void StaticObjects::addCatalogue(const Catalogue& catalogue,bool graphics,bool s
       }
     if(block.kind!=Kind::Collision && !(graphics && block.kind==Kind::Model)) continue;
     for(auto& row:catalogue.read(block.kind,block.cell)) {
-      auto& parts=objects.at(catalogue.identities()[row.entity].key);
+      auto& parts=*registrations[row.entity];
       if(block.kind==Kind::Model) {
-        parts.model=std::get<Model>(std::move(row.value));
+        parts.model=&*modelData.insert(std::get<Model>(std::move(row.value))).first;
         parts.modelOverridden=catalogue.overridden(block.kind,row.entity);
         }
       else {
-        parts.collision=std::get<Collision>(std::move(row.value));
+        parts.collision=&*collisionData.insert(std::get<Collision>(std::move(row.value))).first;
         parts.collisionOverridden=catalogue.overridden(block.kind,row.entity);
         }
       }
@@ -99,33 +102,41 @@ const StaticObjects::Registration* StaticObjects::resolve(const WorldEntities::S
   auto [entry,inserted]=objects.try_emplace(key);
   auto& parts=entry->second;
   if(inserted) {
-    parts.model.asset=visual.name;
-    if(source.solid) parts.collision.asset=visual.name;
+    parts.model=&*modelData.insert(Model{visual.name}).first;
+    if(source.solid) parts.collision=&*collisionData.insert(Collision{visual.name}).first;
     }
   else if(VobLayer::isAdded(source))
     throw std::runtime_error(key.path+": duplicate layer object");
-  else if(mesh && (parts.modelOverridden || parts.model.asset!=visual.name)) {
+  else if(mesh && (parts.modelOverridden || parts.model->asset!=visual.name)) {
     // Scene swaps affect only components without an explicit layer replacement.
     // Headless registration skips models but still owns the collision descriptor.
-    if(!parts.modelOverridden && !parts.model.asset.empty()) parts.model.asset=visual.name;
-    if(!parts.collisionOverridden && !parts.collision.asset.empty()) parts.collision.asset=visual.name;
+    if(!parts.modelOverridden && !parts.model->asset.empty()) {
+      auto replacement=*parts.model;
+      replacement.asset=visual.name;
+      parts.model=&*modelData.insert(std::move(replacement)).first;
+      }
+    if(!parts.collisionOverridden && !parts.collision->asset.empty()) {
+      auto replacement=*parts.collision;
+      replacement.asset=visual.name;
+      parts.collision=&*collisionData.insert(std::move(replacement)).first;
+      }
     }
   if(decal) ++decals;
-  else if(parts.model.wind) ++vegetation;
+  else if(parts.model->wind) ++vegetation;
   else ++models;
   return &*entry;
   }
 
 DynamicWorld::Item StaticObjects::place(const Registration& entry, DynamicWorld& physics,
                                         const Tempest::Matrix4x4& transform, ComponentStream* runtime) {
-  const auto& name=entry.second.collision.asset;
+  const auto& name=entry.second.collision->asset;
   if(name.empty()) return {};
   auto found=shapes.find(name);
   if(found==shapes.end()) {
     asset::StaticMeshSource source;
     auto packed=Resources::prepareStaticMesh(name,source,"collision");
     StaticShape shape;
-    const bool shared=runtime && !entry.second.model.decal && entry.second.model.asset==name;
+    const bool shared=runtime && !entry.second.model->decal && entry.second.model->asset==name;
     shape.resident.reset(shared ? PhysicMeshShape::load(*packed) : PhysicMeshShape::load(std::move(*packed)));
     shape.collides=bool(shape.resident);
     found=shapes.emplace(name,std::move(shape)).first;
