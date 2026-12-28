@@ -124,8 +124,10 @@ void encodeOption(const Sim& sim, uint32_t npc, const Option& o, Time routineLef
   const bool routine = o.type==OptionType::Routine;
   const bool chosen = Mode(s.mode[npc])==Mode::Chosen;
   const auto* act = chosen ? chosenActivity(s,npc) : nullptr;
-  const uint32_t pendTgt = (o.type==OptionType::Social && s.social.pendingTarget.count(npc))
-                           ? uint32_t(s.social.pendingTarget.at(npc) & 0xFFFFFFFFu) : NoNpc;
+  uint32_t pendTgt = NoNpc;
+  if(o.type==OptionType::Social)
+    if(const auto it = s.social.pendingTarget.find(npc); it!=s.social.pendingTarget.end())
+      pendTgt = uint32_t(it->second & 0xFFFFFFFFu);
   const bool current = routine ? !chosen
                      : act!=nullptr && OptionType(act->type)==o.type &&
                        (o.type==OptionType::Social

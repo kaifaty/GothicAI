@@ -46,7 +46,7 @@ def test_scalar_cpp_mesh_count_and_mob_hierarchy(tmp_path):
     # Only checkout headers are needed; this mode does not link the ZenKit library.
     subprocess.run([
         os.environ.get("CXX", "c++"), "-std=c++20", "-O1", "-DZKNO_REM=1", "-DTARGET_MEASURES_SELF_TEST",
-        f"-I{measure_targets.ROOT / 'Jivat/lib/ZenKit/include'}",
+        f"-I{measure_targets.ROOT / 'converters/zengin/vendor/ZenKit/include'}",
         str(HERE / "target-measures.cpp"), "-o", str(executable),
     ], check=True, capture_output=True, text=True)
     result = subprocess.run([str(executable), "--self-test"], check=True, capture_output=True, text=True)

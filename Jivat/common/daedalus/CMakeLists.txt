@@ -1,7 +1,7 @@
 # Copyright © 2021-2024 GothicKit Contributors.
 # SPDX-License-Identifier: MIT
 # Copy of ZenKit 1.3.0 with project modifications.
-# MIT license: Jivat/lib/ZenKit/license.md (../../lib/ZenKit/license.md).
+# MIT license: converters/zengin/vendor/ZenKit/license.md (../../../converters/zengin/vendor/ZenKit/license.md).
 
 add_library(gothic-script-data STATIC script.cpp classes.cpp)
 target_include_directories(gothic-script-data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

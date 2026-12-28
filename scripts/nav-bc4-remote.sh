@@ -67,7 +67,7 @@ if [[ "$stage" == validate-* && "$stage" != validate-detour ]]; then
 fi
 INPUTS
 rsync -a --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ --exclude=.git \
-  "$ROOT/Jivat" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -rt --no-links "$ROOT/reports/navigation/2026-10-22-demos-v5/manifest.json" \
   "$queue_host:$task/input/v5-compact.json"
 ssh "$queue_host" "cat > '$task/phase.sh'" <<'PHASE'

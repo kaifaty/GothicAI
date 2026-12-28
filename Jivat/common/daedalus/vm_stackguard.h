@@ -1,7 +1,7 @@
 // Copyright © 2021-2024 GothicKit Contributors.
 // SPDX-License-Identifier: MIT
 // Copy of ZenKit 1.3.0 with project modifications.
-// MIT license: Jivat/lib/ZenKit/license.md (../../lib/ZenKit/license.md).
+// MIT license: converters/zengin/vendor/ZenKit/license.md (../../../converters/zengin/vendor/ZenKit/license.md).
 
 #pragma once
 

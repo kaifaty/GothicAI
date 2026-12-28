@@ -69,7 +69,7 @@ OFFLINE_SYMBOL = re.compile(
 V3_SCRIPT_ARCHIVES = {"gothic-script-state", "gothic-script-data",
                       "gothic-base-import", "gothic-npc-snapshot", "gothic-video-import"}
 V3_SCRIPT_SOURCE = re.compile(
-    r"/(?:common/(?:daedalus/|import/|programdata\.cpp$|asset/programfromzenkit\.cpp$"
+    r"/(?:converters/zengin/|common/(?:daedalus/|import/|programdata\.cpp$"
     r"|game/definitions/(?:baseprogram|runtimebindings)\.cpp$)|tools/runtimebindingroots\.cpp$)"
 )
 # Itanium names include namespace components in direct symbols, RTTI and instantiated templates.

@@ -100,8 +100,8 @@ std::string shorten(std::string s, size_t n) {
   }
 
 // one save: false if it could not be read
-bool checkSave(CheckSource source, const Model& m, const fs::path& dir, const char* traceNode, bool verbose,
-               bool effects, bool exec, Totals& t, EffectTotals& et, ExecTotals& xt) {
+bool checkSave(CheckSource source, zenkit::GameVersion version, const Model& m, const fs::path& dir, const char* traceNode,
+               bool verbose, bool effects, bool exec, Totals& t, EffectTotals& et, ExecTotals& xt) {
   auto vm = loadVm(source);
   if(vm==nullptr) {
     std::fprintf(stderr, "can't open %s\n", source.path);
@@ -116,7 +116,7 @@ bool checkSave(CheckSource source, const Model& m, const fs::path& dir, const ch
     fx = std::make_unique<EffectCheck>(*vm, world);
   bindExternals(*vm, xc ? xc->engine() : fx ? fx->engine() : world);
   std::string error;
-  if(!world.load(dir, error)) {
+  if(!world.load(dir, version, error)) {
     std::printf("== %s: can't read the save: %s\n\n", dir.filename().string().c_str(), error.c_str());
     return false;
     }
@@ -357,15 +357,15 @@ std::unique_ptr<daedalus::DaedalusVm> loadVm(CheckSource source) {
                                               daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
   }
 
-int checkSaves(CheckSource source, const Model& m, const std::vector<std::string>& saves, const char* traceNode,
-               bool verbose, bool effects, bool exec) {
+int checkSaves(CheckSource source, zenkit::GameVersion version, const Model& m, const std::vector<std::string>& saves,
+               const char* traceNode, bool verbose, bool effects, bool exec) {
   // member access on null instances is normal in the scripts and logged by ZenKit on every call
   zenkit::Logger::use_logger([](zenkit::LogLevel, const std::string&){});
   Totals       t;
   EffectTotals et;
   ExecTotals   xt;
   for(auto& s : saves)
-    checkSave(source, m, fs::path(s), traceNode, verbose, effects, exec, t, et, xt);
+    checkSave(source, version, m, fs::path(s), traceNode, verbose, effects, exec, t, et, xt);
   if(exec) {
     std::printf("total: %zu saves\n", t.saves);
     xt.print("all saves", false);

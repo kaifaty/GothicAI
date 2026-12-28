@@ -379,8 +379,8 @@ void SaveWorld::addNpc(const std::shared_ptr<zenkit::VNpc>& v, const std::string
   npcs.push_back(std::move(n));
   }
 
-bool SaveWorld::load(const fs::path& dir, std::string& error) {
-  zenkit::SaveGame sg(zenkit::GameVersion::GOTHIC_2);
+bool SaveWorld::load(const fs::path& dir, zenkit::GameVersion version, std::string& error) {
+  zenkit::SaveGame sg(version);
   try {
     sg.load(dir);
     }

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "Jivat/**"
+      - "converters/zengin/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - "Jivat/**"
+      - "converters/zengin/**"
       - "society-sim/**"
       - "scripts/engine_link_census.py"
       - "scripts/engine_layers.py"

@@ -1,5 +1,7 @@
 ## Engine rendering, materials and lighting
 
+[Screen hit and replacement audit](../../reports/render-features/2026-12-28-gather-audit/README.md)
+
 [Screen Probe Gather after probe rotation](../../reports/render-features/2026-12-28-gather-rotated/README.md)
 
 [Stable probe directions, lamp sampling and full GI checks](../../reports/render-features/2026-12-28-probe-sampling/README.md)

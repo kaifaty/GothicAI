@@ -117,13 +117,13 @@ endif()
 
 # sources
 file(GLOB_RECURSE JIVAT_SOURCES "common/*.h" "common/*.cpp")
-foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 baseimport basesources import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle physics/worldcollisionbuild worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh asset/fromzenkit asset/worldfromzenkit asset/modelfromzenkit asset/programfromzenkit
+foreach(source daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle physics/worldcollisionbuild worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh
                worldentities worldentitiesauthored import/worldentities
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
                import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai import/basegothic_effects import/basegothic_rules import/basegothic_routines import/basegothic_story
-               videodata videoimport bink/video bink/frame)
+               videodata bink/video bink/frame)
   list(REMOVE_ITEM JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
 list(REMOVE_ITEM JIVAT_SOURCES
@@ -262,7 +262,7 @@ set(BUILD_SQUISH_WITH_SSE2     OFF CACHE INTERNAL "")
 set(ZK_ENABLE_ASAN             OFF CACHE INTERNAL "")
 set(ZK_ENABLE_DEPRECATION      OFF CACHE INTERNAL "")
 
-add_subdirectory(lib/ZenKit)
+add_subdirectory(../converters/zengin/vendor/ZenKit zenkit EXCLUDE_FROM_ALL)
 
 # dmusic (import-only: excluded from game runtime)
 set(DM_BUILD_STATIC            ON  CACHE INTERNAL "")
@@ -1165,7 +1165,7 @@ endif()
     add_executable(gothic-video-contract EXCLUDE_FROM_ALL tests/video_contract.cpp)
     target_link_libraries(gothic-video-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
     target_compile_options(gothic-video-contract PRIVATE -Wall -Wconversion -Werror)
-    add_executable(gothic-base-store-contract EXCLUDE_FROM_ALL tests/basestore_contract.cpp common/zenkitlog.cpp)
+    add_executable(gothic-base-store-contract EXCLUDE_FROM_ALL tests/basestore_contract.cpp ../converters/zengin/zenkitlog.cpp)
     target_link_libraries(gothic-base-store-contract PRIVATE Jivat AiBridge gothic-base-import gothic-video-import)
     target_include_directories(gothic-base-store-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
     target_compile_options(gothic-base-store-contract PRIVATE -Wall -Wconversion -Werror)
@@ -2004,6 +2004,10 @@ endif()
 
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/licenses/Jivat)
+install(FILES ../converters/zengin/vendor/ZenKit/license.md
+  DESTINATION share/licenses/converters/zengin/vendor/ZenKit)
+install(FILES ../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt
+  DESTINATION share/licenses/converters/zengin/vendor/ZenKit/vendor/libsquish)
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/Jivat/ptserif)
 install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/Jivat/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
