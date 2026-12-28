@@ -36,6 +36,10 @@ class WayMatrix final {
     WayMatrix(World& owner, const asset::WayNet& dat);
 
     const WayPoint* findWayPoint (const Tempest::Vec3& at, const std::function<bool(const WayPoint&)>& filter) const;
+    // Writes up to `maxCount` non-freepoint WayPoints strictly within `maxRadius` (`qDist < maxRadius^2`),
+    // sorted by ascending `qDist` (breaking exact ties by descending `wpIdx`, matching `forEachPoint` + `lower_bound`).
+    size_t          findNearestWayPoints(const Tempest::Vec3& at, float maxRadius,
+                                         NearestWayPoint* out, size_t maxCount) const;
     const WayPoint* findFreePoint(const Tempest::Vec3& at, std::string_view name, const std::function<bool(const WayPoint&)>& filter) const;
     const WayPoint* findNextPoint(const Tempest::Vec3& at) const;
 
@@ -67,6 +71,7 @@ class WayMatrix final {
     friend struct WorldDataContract;
     friend struct WayHeightsContract;
     friend struct WayMatrixContract;
+    friend struct AiBridgePerfContract;
     struct BuildStats {
       size_t points = 0, hits = 0, misses = 0;
       double keyMs = 0, adjustMs = 0, indexMs = 0, laddersMs = 0, totalMs = 0, writeMs = 0;
@@ -107,12 +112,14 @@ class WayMatrix final {
       bool     settled  = false;
       };
     struct QueryProbes final {
-      size_t wayToExpanded    = 0;
-      size_t wayToRelaxed     = 0;
-      size_t fpNodesVisited   = 0;
-      size_t fpCandidates     = 0;
-      size_t ladderTreeVisits = 0;
-      size_t ladderEdgeChecks = 0;
+      size_t wayToExpanded         = 0;
+      size_t wayToRelaxed          = 0;
+      size_t fpNodesVisited        = 0;
+      size_t fpCandidates          = 0;
+      size_t ladderTreeVisits      = 0;
+      size_t ladderEdgeChecks      = 0;
+      size_t wpNearestNodesVisited = 0;
+      size_t wpNearestCandidates   = 0;
       };
     static constexpr uint32_t InvalidIdx = std::numeric_limits<uint32_t>::max();
 

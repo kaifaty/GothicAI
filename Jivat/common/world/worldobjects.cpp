@@ -110,6 +110,8 @@ WorldObjects::~WorldObjects() {
   interactiveValidSet.clear();
   chestPlacementIndex.clear();
   interactivesByTag.clear();
+  containerIndex.clear();
+  containerQueryProbe = nullptr;
   for(Item* it:unenabledNonPlacedItems) {
     if(it!=nullptr)
       it->unenabledSlot = uint32_t(-1);
@@ -268,6 +270,7 @@ void WorldObjects::load(Serialize &fin) {
   loadItemPhysics(fin);
   mobStateIndex.invalidate();
   interactions.invalidate();
+  containerIndex.invalidate();
 
   routines.clear();
   const auto loadRoutines=[&](bool neighbour) {
@@ -699,6 +702,7 @@ void WorldObjects::loadEntityIds(Serialize& fin) {
   for(auto* m:interactiveObj)
     registerInteractiveEntity(*m);
   interactions.invalidate();
+  containerIndex.invalidate();
   }
 
 void WorldObjects::appendNpcToArr(std::unique_ptr<Npc>&& owned) {

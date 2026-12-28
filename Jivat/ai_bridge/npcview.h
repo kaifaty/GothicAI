@@ -50,3 +50,4 @@ struct HeroAxes {
   float rightX = 0, rightZ = 0;
   };
 HeroAxes heroAxes(const Npc& pl);
+void     setHeroAxesCallCounter(uint64_t* counter) noexcept;

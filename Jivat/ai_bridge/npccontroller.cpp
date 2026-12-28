@@ -4,6 +4,7 @@
 #include <Tempest/Log>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -1289,29 +1290,13 @@ std::string NpcController::buildSnapshot(World& world, Npc& npc, std::string_vie
     }
   j.endArray();
 
-  struct NearWp { const WayPoint* wp = nullptr; float qDist = 0; };
-  std::vector<NearWp> nearby;
-  nearby.reserve(NearbyCount+1);
-  const float maxQDist = NearbyRadius*NearbyRadius;
-  world.forEachWayPoint([&](const WayPoint& w) {
-    if(w.isFreePoint())
-      return;
-    const float qd = (w.position()-pos).quadLength();
-    if(qd>=maxQDist)
-      return;
-    auto it = std::lower_bound(nearby.begin(),nearby.end(),qd,
-                               [](const NearWp& a, float d){ return a.qDist<d; });
-    if(nearby.size()<NearbyCount || it!=nearby.end()) {
-      nearby.insert(it,NearWp{&w,qd});
-      if(nearby.size()>NearbyCount)
-        nearby.pop_back();
-      }
-    });
+  std::array<NearestWayPoint,NearbyCount> nearby{};
+  const size_t nearbyCount = world.findNearestWayPoints(pos,NearbyRadius,nearby.data(),nearby.size());
   j.array("nearby_waypoints");
-  for(const auto& entry : nearby) {
+  for(size_t i = 0; i < nearbyCount; ++i) {
     j.object()
-       .str("name",entry.wp->name)
-       .num("distance",std::sqrt(double(entry.qDist)))
+       .str("name",nearby[i].wp->name)
+       .num("distance",std::sqrt(double(nearby[i].qDist)))
      .end();
     }
   j.endArray();

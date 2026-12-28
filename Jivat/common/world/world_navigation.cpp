@@ -166,6 +166,13 @@ const WayPoint* World::findWayPoint(const Tempest::Vec3& pos, std::string_view n
     });
   }
 
+size_t World::findNearestWayPoints(const Tempest::Vec3& pos, float maxRadius,
+                                   NearestWayPoint* out, size_t maxCount) const {
+  if(wmatrix==nullptr)
+    return 0;
+  return wmatrix->findNearestWayPoints(pos,maxRadius,out,maxCount);
+  }
+
 const WayPoint* World::findFreePoint(const Npc &npc, std::string_view name, std::vector<const WayPoint*>* occupied) const {
   if(auto p = npc.currentWayPoint()){
     if(p->isFreePoint() && p->checkName(name)) {
