@@ -219,7 +219,7 @@ void geometry(IO& io, PlacementDetail& e) {
   }
 
 template<class IO>
-void defaults(IO& io, Entity& e) {
+void defaults(IO& io, auto& e) {
   if(e.has(Kind::Light)) io.field(e.lightEnabled);
   if(e.has(Kind::Sound)) {
     if constexpr(std::is_same_v<IO,Output>) {
@@ -464,12 +464,16 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
   }
 
 Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& world) {
+  return decode(directory,world,gothicglb::readFile(directory/"index.bin"),false);
+  }
+
+Catalogue Catalogue::decode(const fs::path& directory,const WorldChunkManifest& world,
+                            std::span<const uint8_t> bytes,bool archived) {
   checkGrid(world);
-  const auto bytes=gothicglb::readFile(directory/"index.bin");
   Input in{bytes};
   check(in.u32()==Magic,"unsupported index");
   const auto version=in.u32();
-  check(version==Version || version==8,"unsupported index");
+  check(version==Version || (!archived && version==8),"unsupported index");
   check(bytes.size()>=12 && Input{std::span<const uint8_t>(bytes).last(4)}.u32()==worldChunkCrc32(bytes.data(),bytes.size()-4),"corrupt index");
   in.bytes=in.bytes.first(in.bytes.size()-4);
   std::string name;
@@ -478,6 +482,7 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
         in.u32()==ChunkId::Size,"stale world or grid: "+name);
   Catalogue result;
   result.root=directory;
+  result.source=world.source;
   const auto n=in.u32();
   check(n<=in.bytes.size()/(version==8 ? 96 : 12),"invalid entity count");
   result.rows.resize(n);
@@ -525,7 +530,7 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
     end+=page.size;
     }
   check(result.pageOwners.size()==n,"missing page owner");
-  if(end)
+  if(end && !archived)
     check((version==8 ? result.inlinePages.size() : fs::file_size(directory/"pages.bin"))==end,"wrong file size: pages.bin");
   std::array<uint64_t,std::size(Files)> sizes{};
   const auto blocks=in.u32();
@@ -564,9 +569,50 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
   check(std::all_of(remaining.begin(),remaining.end(),[](auto mask){return mask==0;}),"missing component block");
   check(in.bytes.empty(),"trailing index data");
   for(size_t i=0;i<sizes.size();++i)
-    if(sizes[i]!=0)
+    if(!archived && sizes[i]!=0)
       check(fs::file_size(directory/Files[i])==sizes[i],std::string("wrong file size: ")+Files[i]);
   return result;
+  }
+
+const char* Catalogue::blockFile(Kind kind) {return Files[size_t(kind)];}
+
+// WCA embeds the canonical WENT directory, including owner order and payload CRCs.
+std::vector<uint8_t> Catalogue::indexBytes() const {
+  Output index;
+  index.u32(Magic);
+  index.u32(Version);
+  index.field(source.world);
+  index.u64(source.size);
+  index.u32(source.crc32);
+  index.u32(ChunkId::Size);
+  index.u32(count(rows.size()));
+  for(const auto& row:rows) {
+    index.field(row.key.path);
+    index.u32(row.parent);
+    index.u32(row.mask);
+    defaults(index,row);
+    }
+  index.u32(count(locations.size()));
+  for(const auto& page:locations) {
+    index.i32(page.cell.x);
+    index.i32(page.cell.z);
+    index.u32(page.count);
+    for(uint32_t i=0;i<page.count;++i) index.u32(pageOwners[page.first+i]);
+    index.u32(page.size);
+    index.u32(page.checksum);
+    }
+  index.u32(count(directory.size()));
+  for(const auto& block:directory) {
+    index.u8(uint8_t(block.kind));
+    index.i32(block.cell.x);
+    index.i32(block.cell.z);
+    index.u32(count(block.owners.size()));
+    for(auto owner:block.owners) index.u32(owner);
+    index.u32(block.size);
+    index.u32(block.checksum);
+    }
+  index.u32(worldChunkCrc32(index.out.data(),index.out.size()));
+  return std::move(index.out);
   }
 
 const Entity* Catalogue::find(const Key& key) const {
@@ -584,19 +630,7 @@ std::vector<PlacementDetail> Catalogue::details(ChunkId cell) const {
   auto page=std::lower_bound(locations.begin(),locations.end(),cellKey(cell),
                              [](const Page& p,auto key){return cellKey(p.cell)<key;});
   if(page==locations.end() || page->cell!=cell) return {};
-  std::vector<uint8_t> buffer;
-  std::span<const uint8_t> bytes=inlinePages;
-  if(!bytes.empty())
-    bytes=bytes.subspan(size_t(page->offset),page->size);
-  else {
-    std::ifstream file(root/"pages.bin",std::ios::binary);
-    file.seekg(std::streamoff(page->offset));
-    buffer.resize(page->size);
-    file.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(buffer.size()));
-    check(bool(file),"cannot read placement page");
-    bytes=buffer;
-    }
-  check(worldChunkCrc32(bytes.data(),bytes.size())==page->checksum,"bad placement page");
+  const auto bytes=pageBytes(*page);
   Input in{bytes};
   std::vector<PlacementDetail> result(page->count);
   for(uint32_t i=0;i<page->count;++i) {
@@ -613,20 +647,8 @@ std::vector<Entry> Catalogue::read(Kind kind, ChunkId cell, const std::atomic_bo
   const auto* part=block(kind,cell);
   const auto stopped=[&]{ return cancelled && cancelled->load(std::memory_order_relaxed); };
   if(!part || stopped()) return {};
-  const auto path=root/Files[size_t(kind)];
-  std::ifstream file(path,std::ios::binary);
-  file.seekg(std::streamoff(part->offset));
-  std::vector<uint8_t> bytes(part->size);
-  uint32_t crc=0;
-  for(size_t offset=0;offset<bytes.size();) {
-    if(stopped()) return {};
-    const size_t size=std::min<size_t>(64*1024,bytes.size()-offset);
-    file.read(reinterpret_cast<char*>(bytes.data()+offset),std::streamsize(size));
-    check(bool(file),"bad block: "+path.string());
-    crc=worldChunkCrc32(bytes.data()+offset,size,crc);
-    offset+=size;
-    }
-  check(crc==part->checksum,"bad block: "+path.string());
+  const auto bytes=blockBytes(*part,cancelled);
+  if(stopped()) return {};
   Input in{bytes};
   std::vector<Entry> result;
   result.reserve(part->owners.size());
@@ -641,7 +663,7 @@ std::vector<Entry> Catalogue::read(Kind kind, ChunkId cell, const std::atomic_bo
       check(row.sound->enabled==s->enabled && row.sound->name==s->name && row.sound->radius==s->radius,"sound defaults differ");
     result.push_back({owner,std::move(value)});
     }
-  check(in.bytes.empty(),"unexpected trailing data: "+path.string());
+  check(in.bytes.empty(),"unexpected trailing component data");
   return result;
   }
 

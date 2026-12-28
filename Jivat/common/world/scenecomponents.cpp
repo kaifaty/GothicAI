@@ -247,8 +247,12 @@ void SceneComponents::install(std::span<const std::shared_ptr<SceneEntry>> rows,
       light.preset=lamp->preset;
       component=std::move(light);
       }
-    else if(VobLayer::isAdded(row) && row.role==Role::Effect) component=Particle{};
-    else if(auto* table=world.staticObjects()) component=table->takeScene(key);
+    else if(VobLayer::isAdded(row) && row.role==Role::Effect) {
+      Particle fx;
+      if(row.visual) fx.visual=row.visual->name;
+      component=std::move(fx);
+      }
+    else if(auto* table=world.staticObjects()) component=table->takeScene(key,row.visual.get());
     if(!component) throw std::runtime_error(key.path+": missing scene component");
     if((link.flags&PlacedObject::Neighbour)!=PlacedObject::None) {
       if(auto* sound=std::get_if<WorldEntities::Sound>(&*component)) sound->name=row.name;
@@ -263,7 +267,6 @@ void SceneComponents::install(std::span<const std::shared_ptr<SceneEntry>> rows,
             }
         }
       }
-    if(auto* fx=std::get_if<Particle>(&*component);fx && row.visual) fx->visual=row.visual->name;
     place(*component,pose,row.bounds,key,parent,link.flags,&row,direct,link.fire);
     };
 
