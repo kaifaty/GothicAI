@@ -291,6 +291,65 @@ void checkSocket(const std::vector<Entity>& rows,const PlacementDetail& d) {
 
 auto cellKey(ChunkId cell) { return std::pair{cell.x,cell.z}; }
 
+using Cells = std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>>;
+using Groups = std::map<Group,std::vector<uint32_t>>;
+
+template<class Detail,class WriteBlock>
+Output writeDirectory(Output& index,const std::vector<Entity>& entities,const Cells& cells,
+                      const Groups& grouped,Detail detail,WriteBlock block) {
+  Output pages;
+  index.u32(count(cells.size()));
+  for(const auto& [cell,owners]:cells) {
+    index.i32(cell.first);
+    index.i32(cell.second);
+    index.u32(count(owners.size()));
+    const auto at=pages.out.size();
+    for(auto owner:owners) {
+      index.u32(owner);
+      auto d=detail(owner);
+      checkSocket(entities,d);
+      geometry(pages,d);
+      }
+    index.u32(count(pages.out.size()-at));
+    index.u32(worldChunkCrc32(pages.out.data()+at,pages.out.size()-at));
+    }
+  index.u32(count(grouped.size()));
+  for(const auto& [key,owners]:grouped) {
+    const auto [kind,x,z]=key;
+    index.u8(uint8_t(kind));
+    index.i32(x);
+    index.i32(z);
+    index.u32(count(owners.size()));
+    for(auto owner:owners) index.u32(owner);
+    block(index,kind,owners);
+    }
+  return pages;
+  }
+
+// The pinned v2 base has inline WENT v8 records. Normalize just its directory
+// and placement bytes. Component payloads stay in their original files.
+Output projectInline(Input& in,std::vector<Entity>& rows,Output& index,const std::string& name) {
+  Cells cells;
+  Groups grouped;
+  std::vector<PlacementDetail> details(rows.size());
+  for(uint32_t i=0;i<rows.size();++i) {
+    auto& e=rows[i];
+    in.field(e.key.path);
+    e.parent=in.u32();
+    details[i].owner=i;
+    geometry(in,details[i]);
+    fields(in,e.cell.x,e.cell.z,e.mask);
+    defaults(in,e);
+    cells[cellKey(e.cell)].push_back(i);
+    for(size_t t=0;t<std::size(Files);++t)
+      if(e.has(Kind(t))) grouped[group(Kind(t),e.cell)].push_back(i);
+    }
+  validate(rows,name);
+  return writeDirectory(index,rows,cells,grouped,
+    [&](uint32_t i) {return std::move(details[i]);},
+    [&](Output& out,Kind,const auto&) {out.u32(in.u32());out.u32(in.u32());});
+  }
+
 void checkGrid(const WorldChunkManifest& world) {
   fragment(world.source.world);
   check(world.chunkSize==ChunkId::Size,"world grid differs");
@@ -322,8 +381,8 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
   index.u32(count(placements.size()));
   std::vector<Entity> entities;
   entities.reserve(placements.size());
-  std::map<std::pair<int32_t,int32_t>,std::vector<uint32_t>> cells;
-  std::map<Group,std::vector<uint32_t>> grouped;
+  Cells cells;
+  Groups grouped;
   for(auto& p:placements) {
     auto& e=entities.emplace_back();
     e.key=p.key;
@@ -352,44 +411,23 @@ void Catalogue::write(const fs::path& destination, const WorldChunkManifest& wor
     defaults(index,e);
     }
   validate(entities,world.source.world);
-  Output pages;
-  index.u32(count(cells.size()));
-  for(const auto& [cell,owners]:cells) {
-    index.i32(cell.first);
-    index.i32(cell.second);
-    index.u32(count(owners.size()));
-    const auto at=pages.out.size();
-    for(auto owner:owners) {
-      index.u32(owner);
+  std::array<Output,std::size(Files)> packs;
+  auto pages=writeDirectory(index,entities,cells,grouped,[&](uint32_t owner) {
       const auto& p=placements[owner];
       const auto parent=entities[owner].parent;
       const auto pose=parent==NoParent ? p.world : relative(placements[parent].world,p.world);
-      PlacementDetail d{owner,p.socket,pose,p.bounds};
-      checkSocket(entities,d);
-      geometry(pages,d);
-      }
-    index.u32(count(pages.out.size()-at));
-    index.u32(worldChunkCrc32(pages.out.data()+at,pages.out.size()-at));
-    }
-  std::array<Output,std::size(Files)> packs;
-  index.u32(count(grouped.size()));
-  for(const auto& [key,owners]:grouped) {
-    const auto [kind,x,z]=key;
-    index.u8(uint8_t(kind));
-    index.i32(x);
-    index.i32(z);
-    index.u32(count(owners.size()));
+      return PlacementDetail{owner,p.socket,pose,p.bounds};
+      },[&](Output& out,Kind kind,const auto& owners) {
     auto& pack=packs[size_t(kind)];
     const auto at=pack.out.size();
     for(auto owner:owners) {
-      index.u32(owner);
       auto& parts=placements[owner].components;
       auto part=std::find_if(parts.begin(),parts.end(),[&](auto& c){return c.index()==size_t(kind);});
       component(pack,*part);
       }
-    index.u32(count(pack.out.size()-at));
-    index.u32(worldChunkCrc32(pack.out.data()+at,pack.out.size()-at));
-    }
+    out.u32(count(pack.out.size()-at));
+    out.u32(worldChunkCrc32(pack.out.data()+at,pack.out.size()-at));
+    });
   index.u32(worldChunkCrc32(index.out.data(),index.out.size()));
 
   auto staging=destination;
@@ -429,7 +467,11 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
   checkGrid(world);
   const auto bytes=gothicglb::readFile(directory/"index.bin");
   Input in{bytes};
-  check(in.u32()==Magic && in.u32()==Version,"unsupported index");
+  check(in.u32()==Magic,"unsupported index");
+  const auto version=in.u32();
+  check(version==Version || version==8,"unsupported index");
+  check(bytes.size()>=12 && Input{std::span<const uint8_t>(bytes).last(4)}.u32()==worldChunkCrc32(bytes.data(),bytes.size()-4),"corrupt index");
+  in.bytes=in.bytes.first(in.bytes.size()-4);
   std::string name;
   in.field(name);
   check(name==world.source.world && in.u64()==world.source.size && in.u32()==world.source.crc32 &&
@@ -437,15 +479,23 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
   Catalogue result;
   result.root=directory;
   const auto n=in.u32();
-  check(n<=in.bytes.size()/16,"invalid entity count");
+  check(n<=in.bytes.size()/(version==8 ? 96 : 12),"invalid entity count");
   result.rows.resize(n);
-  for(auto& e:result.rows) {
-    in.field(e.key.path);
-    e.parent=in.u32();
-    e.mask=in.u32();
-    defaults(in,e);
+  Output projection;
+  if(version==8) {
+    result.inlinePages=projectInline(in,result.rows,projection,name).out;
+    check(in.bytes.empty(),"trailing inline index data");
+    in.bytes=projection.out;
     }
-  validate(result.rows,name);
+  else {
+    for(auto& e:result.rows) {
+      in.field(e.key.path);
+      e.parent=in.u32();
+      e.mask=in.u32();
+      defaults(in,e);
+      }
+    validate(result.rows,name);
+    }
   const auto pageCount=in.u32();
   check(pageCount<=n && pageCount<=in.bytes.size()/24,"invalid page count");
   result.locations.reserve(pageCount);
@@ -476,7 +526,7 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
     }
   check(result.pageOwners.size()==n,"missing page owner");
   if(end)
-    check(fs::file_size(directory/"pages.bin")==end,"wrong file size: pages.bin");
+    check((version==8 ? result.inlinePages.size() : fs::file_size(directory/"pages.bin"))==end,"wrong file size: pages.bin");
   std::array<uint64_t,std::size(Files)> sizes{};
   const auto blocks=in.u32();
   check(blocks<=in.bytes.size()/25,"invalid block count");
@@ -512,7 +562,7 @@ Catalogue Catalogue::open(const fs::path& directory, const WorldChunkManifest& w
     offset+=block.size;
     }
   check(std::all_of(remaining.begin(),remaining.end(),[](auto mask){return mask==0;}),"missing component block");
-  check(in.bytes.size()==4 && in.u32()==worldChunkCrc32(bytes.data(),bytes.size()-4),"corrupt index");
+  check(in.bytes.empty(),"trailing index data");
   for(size_t i=0;i<sizes.size();++i)
     if(sizes[i]!=0)
       check(fs::file_size(directory/Files[i])==sizes[i],std::string("wrong file size: ")+Files[i]);
@@ -534,11 +584,19 @@ std::vector<PlacementDetail> Catalogue::details(ChunkId cell) const {
   auto page=std::lower_bound(locations.begin(),locations.end(),cellKey(cell),
                              [](const Page& p,auto key){return cellKey(p.cell)<key;});
   if(page==locations.end() || page->cell!=cell) return {};
-  std::ifstream file(root/"pages.bin",std::ios::binary);
-  file.seekg(std::streamoff(page->offset));
-  std::vector<uint8_t> bytes(page->size);
-  file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()));
-  check(file && worldChunkCrc32(bytes.data(),bytes.size())==page->checksum,"bad placement page");
+  std::vector<uint8_t> buffer;
+  std::span<const uint8_t> bytes=inlinePages;
+  if(!bytes.empty())
+    bytes=bytes.subspan(size_t(page->offset),page->size);
+  else {
+    std::ifstream file(root/"pages.bin",std::ios::binary);
+    file.seekg(std::streamoff(page->offset));
+    buffer.resize(page->size);
+    file.read(reinterpret_cast<char*>(buffer.data()),std::streamsize(buffer.size()));
+    check(bool(file),"cannot read placement page");
+    bytes=buffer;
+    }
+  check(worldChunkCrc32(bytes.data(),bytes.size())==page->checksum,"bad placement page");
   Input in{bytes};
   std::vector<PlacementDetail> result(page->count);
   for(uint32_t i=0;i<page->count;++i) {

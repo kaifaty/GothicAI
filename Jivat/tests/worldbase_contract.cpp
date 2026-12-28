@@ -319,7 +319,26 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   auto placements=BaseImport::importEntities(original,BaseImport::EntityScope::Supported);
   std::reverse(original.vobs.begin(),original.vobs.end());
   Catalogue::write(root/"rebuilt",manifest,std::move(placements));
-  for(const char* file:{"index.bin","pages.bin","start.bin","light.bin","sound.bin","model.bin","collision.bin","interaction.bin","signal.bin","motion.bin",
+  if(fs::exists(world/"entities/pages.bin")) {
+    for(const char* file:{"index.bin","pages.bin"})
+      require(readText(root/"rebuilt"/file)==readText(world/"entities"/file),
+              std::string("non-deterministic NEWWORLD import: ")+file);
+    }
+  else {
+    const auto paged=Catalogue::open(root/"rebuilt",manifest);
+    require(prepared.pages().size()==paged.pages().size() && prepared.identities().size()==paged.identities().size(),
+            "inline index membership differs");
+    for(const auto& page:paged.pages()) {
+      const auto a=prepared.details(page.cell), b=paged.details(page.cell);
+      require(a.size()==b.size(),"inline page length differs");
+      for(size_t i=0;i<a.size();++i)
+        require(a[i].owner==b[i].owner && a[i].socket==b[i].socket && a[i].local==b[i].local &&
+                a[i].bounds.min==b[i].bounds.min && a[i].bounds.max==b[i].bounds.max &&
+                prepared.identities()[a[i].owner].key==paged.identities()[b[i].owner].key,
+                "inline placement differs");
+      }
+    }
+  for(const char* file:{"start.bin","light.bin","sound.bin","model.bin","collision.bin","interaction.bin","signal.bin","motion.bin",
                         "pickup.bin","music.bin","particle.bin","camera.bin","damage.bin"})
     require(readText(root/"rebuilt"/file)==readText(world/"entities"/file),
             std::string("non-deterministic NEWWORLD import: ")+file);

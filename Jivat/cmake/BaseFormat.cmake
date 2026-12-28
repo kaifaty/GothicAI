@@ -1,5 +1,5 @@
-# Verified v2 reader with WENT v9 placement pages. Bump only for incompatible data.
-set(BASE_FORMAT_SHA256 "54de9efc3de68a6d17a3e759549b9e1c6e987ec151d79bdba9572eddfd387fe8")
+# Reader contract of the verified v2 catalogue. Bump only for incompatible data.
+set(BASE_FORMAT_SHA256 "54b59a8c9c79685a98d3d8f3d06ef6e14bdb5383002a92620262d27442bd2340")
 # Changing the edition, output policy or parser build options requires a new profile.
 set(BASE_IMPORT_PROFILE "gothic2-notr:combined:all-locales:precise-fp:v1")
 if(NOT DEFINED BASE_ROOT)

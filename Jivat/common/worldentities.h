@@ -221,6 +221,7 @@ class Catalogue final {
     std::vector<Entity> rows;
     std::vector<Page> locations;
     std::vector<uint32_t> pageOwners;
+    std::vector<uint8_t> inlinePages; // only for pre-paging v2 bases
     std::vector<Block> directory;
   };
 
