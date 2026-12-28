@@ -51,7 +51,7 @@ def source_order_evidence(archive_path, declaration, manifest, snapshot):
     with tarfile.open(archive_path,"r:gz") as archive:
         for member in archive:
             path=Path(member.name)
-            if path.parts and path.parts[0]=="Jivat" and member.isfile():
+            if member.name.startswith(("Jivat/", "converters/zengin/", "sdk/content/native/")) and member.isfile():
                 require(".." not in path.parts and str(path) not in files,"ambiguous source archive")
                 source=archive.extractfile(member);require(source is not None,"missing source archive bytes")
                 h=hashlib.sha256()

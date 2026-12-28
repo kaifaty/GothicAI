@@ -259,6 +259,7 @@ def launch(args):
         subprocess.run(["rsync", "-a", *flags, str(local), f"{host}:{destination}"], check=True)
     sync(str(ROOT / "Jivat") + "/", source + "/Jivat/", "--delete", "--exclude=/build*/", "--exclude=.git")
     sync(ROOT / "converters", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
+    sync(ROOT / "sdk", source + "/", "--delete", "--exclude=build*/", "--exclude=.git")
     sync(str(ROOT / "scripts/convert") + "/", source + "/scripts/convert/", "--delete", "--exclude=/build*/")
     for name in ("perf-content.sh", "perf_content.py", "perf.sh", "perf_report.py", "perf_gpu_log.py", "ryzen_game.py",
                  "base-ensure.sh", "ryzen-build.sh"):

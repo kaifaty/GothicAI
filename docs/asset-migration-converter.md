@@ -4,7 +4,7 @@ Converter commands, common modules, numerical results and edits of pieces of the
 
 ## Reading, importing and preparing caches
 
-Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P Jivat/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
+Use `content-convert formats` to inspect the keys. `cmake -DPRINT_BASE_IMPORT=ON -P sdk/content/native/cmake/BaseFormat.cmake` prints the reader and importer digests in that order. Without the option it prints only the reader digest.
 
 | Decision | Key and update rule |
 |---|---|
@@ -19,6 +19,30 @@ Implementation inputs contribute sorted pairs of basename and file digest. Movin
 Use an explicit compatible base or fingerprint for offline reads. Existing v2 data can lack the importer field. An automatic preparation from the originals with this converter needs a matching importer field and may create a new fingerprint on the first run. Use a separate cache for migration, retain the previous base, tools and lock, and compare the [baseline](../reports/engine/2026-12-28-import-baseline/README.md) before publishing. To roll back, reselect the previous tools, cache and pin. Never edit stored digests to make a mismatch pass.
 
 The release lock binds one particular base and tool set. `world_lock.py --build-format` checks the reader ID. It does not certify a new importer or replace the signed restore proof. Check the existing pin separately from a new import. Run `gothic-base-store-contract`, the engine build of `content-convert --self-test` and the cache tests in `scripts/tests/test_ryzen.py` for selection, relocation and isolated recooking.
+
+## Standalone Gothic II package
+
+The [Gothic II project](../converters/gothic2/CMakeLists.txt) builds with CMake 3.21 or later, a C compiler and a C++20 compiler. It uses [ZenGin](../converters/zengin/) and the [native content SDK](../sdk/content/native/). A source checkout containing `converters/gothic2`, `converters/zengin` and `sdk/content` can import without Jivat, Tempest, a GPU or a server process. Use Python 3.9 or later for publication. From the repository root, set `INSTALL` to an original installation and `OUTPUT` to a new directory under an existing parent.
+
+```sh
+cmake -S converters/gothic2 -B build/gothic2 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gothic2 --target gothic2-import
+export GOTHIC_AI_GAMEDATA="$PWD/server/src/gothic_ai/gamedata"
+python3 converters/gothic2/package.py build/gothic2/gothic2-import "$INSTALL" "$OUTPUT"
+python3 -I sdk/content/validate.py "$OUTPUT"
+```
+
+For the full base, point `GOTHIC_AI_GAMEDATA` to the same [authored data](../server/src/gothic_ai/gamedata/) on every run. Supply a separate copy with a reduced checkout. Without that input the [AI exporter](../sdk/content/native/common/import/basegothic_ai.cpp) searches upward from the working directory and can omit `base/ai/`. The installation fingerprint alone does not identify those files.
+
+The [import command](../converters/gothic2/main.cpp) calls the same `BaseImport::build` and video implementation as `content-convert`. It selects the game, menu and dialogue library together. The supported [Night of the Raven profiles](../sdk/content/native/common/stocklanguage.h) are Russian (Windows-1251, including compatible replacement subtitles) and Polish Steam (Windows-1250). The [Polish media check](../sdk/content/native/common/polishmedia.cpp) verifies the selected font, glyphs, atlas and a speech sample. Unsupported selections fail.
+
+Use the [Python entry point](../converters/gothic2/package.py) to publish. It stages the combined base and separate videos beside the destination, writes the [SDK manifest](../sdk/content/mapping.md#the-gothic-ii-package) and `report.json`, runs the SDK validator, then renames the staged directory. It refuses an existing output. Review the report for resource, program, NPC, quest, dialogue, sound and video counts, uncaptured definitions, skipped sources and repeated video frames. Keep the installation, package and detailed logs private.
+
+### Verification and limitations
+
+Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/engine/2026-12-28-import-baseline/README.md) using `scripts/content/import_baseline.py`. Repeat from a different installation directory and compare the manifest's placement IDs, parents and transforms. Compare the prepared story graph and output unit records as well as the sampled key and link hashes. Investigate every difference, including changes in the importer digest.
+
+The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
 
 ## ZenGin import profiles
 
@@ -41,19 +65,19 @@ cmake --build build/ou --target storygraph-ou
 
 | Component | Purpose and license |
 |---|---|
-| [ZenKit](../converters/zengin/vendor/ZenKit/license.md) | GothicKit archive and resource parsers, MIT. The separate Daedalus code in `Jivat/common/daedalus/` derives from the same project. |
+| [ZenKit](../converters/zengin/vendor/ZenKit/license.md) | GothicKit archive and resource parsers, MIT. The separate Daedalus code in `sdk/content/native/common/daedalus/` derives from the same project. |
 | [libsquish](../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt) | ZenKit texture blocks, MIT. [Cluster fitting](../converters/zengin/vendor/ZenKit/vendor/libsquish/clusterfit.cpp) also credits Ignacio Castano. The importer uses distinct symbols from the copy in Tempest. |
-| [miniz](../Jivat/lib/miniz/LICENSE) | Image and video compression in the converter, MIT. ZenKit's optional zipped VDF support is off by default. |
-| [RapidJSON](../Jivat/lib/rapidjson/license.txt), [cgltf](../Jivat/lib/cgltf/LICENSE), [meshoptimizer](../Jivat/lib/meshoptimizer/LICENSE.md) | Record I/O, GLB and geometry preparation. MIT, with separate third-party notices in the RapidJSON license. |
-| [dmusic](../Jivat/lib/dmusic/LICENSE.md), [TinySoundFont](../Jivat/lib/TinySoundFont/LICENSE) | DirectMusic parsing and soundfont processing, MIT Modern Variant and MIT respectively. |
-| [Tempest](../Jivat/lib/Tempest/LICENSE) | Native file, text, memory stream and logging support in the full converter, MIT. The offline libraries below build independently. |
+| [miniz](../sdk/content/native/lib/miniz/LICENSE) | Image and video compression in the converter, MIT. ZenKit's optional zipped VDF support is off by default. |
+| [RapidJSON](../sdk/content/native/lib/rapidjson/license.txt), [cgltf](../sdk/content/native/lib/cgltf/LICENSE), [meshoptimizer](../Jivat/lib/meshoptimizer/LICENSE.md) | Record I/O, GLB and geometry preparation. MIT, with separate third-party notices in the RapidJSON license. |
+| [dmusic](../sdk/content/native/lib/dmusic/LICENSE.md), [TinySoundFont](../sdk/content/native/lib/TinySoundFont/LICENSE) | DirectMusic parsing and soundfont processing, MIT Modern Variant and MIT respectively. |
+| [Tempest](../Jivat/lib/Tempest/LICENSE) | MIT. Jivat uses Tempest. The standalone Gothic II importer and offline libraries build independently. |
 
 ## Offline libraries
 
 Build the C++20 record readers and capture tools without configuring the application, graphics, ZenKit, audio or server. From the repository root run
 
 ```sh
-cmake -S Jivat/cmake/offline -B build/offline -G Ninja
+cmake -S sdk/content/native/cmake/offline -B build/offline -G Ninja
 cmake --build build/offline
 ctest --test-dir build/offline --output-on-failure
 ```
@@ -65,7 +89,7 @@ ctest --test-dir build/offline --output-on-failure
 | `gothic-program-codec` and `gothic-npc-snapshot` | Read prepared programs and evaluate constructors using the shared Daedalus data, state and bytecode targets. Generate field visitors from the record declarations and member bindings. Enabled script diagnostics go to stderr. |
 | `gothic-story-import` and `gothic-offline-bindings` | Capture story callbacks, dialogue and quest links, then retain slots from the selected client and prepared definitions. StoryGraphRuntime remains usable without the bytecode interpreter. |
 
-The full checkout supplies the native client's literal references at configure time. For a reduced source tree pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from the matching full build's `runtime-bindings-generated` directory. A partial client scan would change the recipe. Keep the same relative paths for the source files, RapidJSON, cgltf, schema generator and contract. The integrated build always derives its own roots.
+The standalone [binding recipe](../sdk/content/native/cmake/RuntimeBindingRecipe.cmake) scans the SDK sources. The integrated build also passes the client sources through `RUNTIME_CLIENT_ROOT`. To reproduce that client's literal references when building the offline libraries alone, pass `-DOFFLINE_BINDING_ROOTS=/absolute/path/to/runtimebindingroots.h` from its matching `runtime-bindings-generated` directory. Keep the relative layout of the SDK sources, RapidJSON, cgltf, schema generator and contract.
 
 The module is a library boundary. Raw archive conversion still uses the source adapters in `gothic-base-import`. Cache generation stays in `Jivat/tools/prepare`. The portable manifest validator never executes game rules. To compare captures, use a fresh directory with the reference programs, output units and worlds, regenerate definitions and story data, then compare their bytes against the combined base. Run `gothic-npc-snapshot-contract` with that base selected for the runtime comparison.
 

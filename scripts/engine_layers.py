@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engine layers: includes and member definitions across the engine/Gothic boundary.
 
-Every source file of Jivat/common, game, ai_bridge, application and island gets a
+Every source file of Jivat and the native content SDK under SCAN_DIRS gets a
 layer from LAYER_RULES (first matching rule wins). An include edge is a violation when the
 included file's layer is not in ALLOWED[layer of the including file].
 
@@ -30,7 +30,9 @@ from pathlib import Path
 
 SCAN_DIRS = ("common", "game", "ai_bridge", "island", "application")
 EXTS = {".h", ".cpp", ".c", ".mm"}
-INCLUDE_ROOTS = ("common", ".", "ai_bridge")
+CONTENT_ROOT = "sdk/content/native"
+CONTENT_PREFIX = f"../{CONTENT_ROOT}/"
+INCLUDE_ROOTS = ("common", ".", "ai_bridge", CONTENT_PREFIX + "common", CONTENT_PREFIX + "ai_bridge")
 
 # Layers, bottom to top.
 LAYERS = ("platform", "modkit", "rpg", "gothic", "import", "bridge", "island", "tools")
@@ -250,7 +252,7 @@ LAYER_RULES: list[tuple[str, str]] = [
 ]
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
-SCRIPT_VM = "common/daedalus/"
+SCRIPT_VM = ("common/daedalus/", CONTENT_PREFIX + "common/daedalus/")
 OWN_ANGLE = ("game/", "world/", "graphics/", "daedalus/", "modkit/")
 
 # Keep line numbers while hiding tokens that cannot introduce C++ scopes.
@@ -352,11 +354,24 @@ def repo_root() -> Path:
 
 
 def layer_of(path: str) -> str:
+    path = path.removeprefix(CONTENT_PREFIX)
     stem = re.sub(r"\.(h|cpp|c|mm)$", "", path)
     for pattern, layer in LAYER_RULES:
         if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(stem, pattern):
             return layer
     raise SystemExit(f"no layer rule for {path}")
+
+
+def project_source(path: Path, engine: Path, build: Path) -> str | None:
+    """Keep distinct physical paths for forwarding headers and their SDK sources."""
+    if path.is_relative_to(build) or path.is_relative_to(engine / "lib"):
+        return None
+    if path.is_relative_to(engine):
+        return path.relative_to(engine).as_posix()
+    sdk = engine.parent / CONTENT_ROOT
+    if path.is_relative_to(sdk) and path.relative_to(sdk).parts[0] in SCAN_DIRS:
+        return CONTENT_PREFIX + path.relative_to(sdk).as_posix()
+    return None
 
 
 def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, build: Path) -> Counter:
@@ -378,9 +393,9 @@ def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, bu
         if node not in compiled:
             raise SystemExit(f"engine-game: missing compile input for {node}")
         path = Path(compiled[node]).resolve()
-        if path.is_relative_to(build) or path.is_relative_to(engine / "lib") or not path.is_relative_to(engine):
+        source = project_source(path, engine, build)
+        if source is None:
             continue  # Generated and third-party inputs.
-        source = path.relative_to(engine).as_posix()
         layer = layer_of(source)
         if layer not in ALLOWED["modkit"]:
             raise SystemExit(f"engine-game: {node} compiles [{layer}] {source}")
@@ -393,9 +408,9 @@ def standalone_graph(nodes: set[str], compiled: dict[str, str], engine: Path, bu
 
 def sources(engine: Path) -> list[Path]:
     out = []
-    for d in SCAN_DIRS:
-        if (engine / d).is_dir():
-            out += [p for p in (engine / d).rglob("*") if p.suffix in EXTS and p.is_file()]
+    for root in (engine, engine.parent / CONTENT_ROOT):
+        for d in SCAN_DIRS:
+            out += [p for p in (root / d).rglob("*") if p.suffix in EXTS and p.is_file()]
     return sorted(out)
 
 
@@ -404,7 +419,9 @@ def census(engine: Path) -> dict:
     engine = engine.resolve()
 
     def rel(path: Path) -> str:
-        return path.relative_to(engine).as_posix()
+        if path.is_relative_to(engine):
+            return path.relative_to(engine).as_posix()
+        return CONTENT_PREFIX + path.relative_to(engine.parent / CONTENT_ROOT).as_posix()
 
     files = sources(engine)
     known = {rel(p) for p in files}
@@ -531,7 +548,7 @@ def markdown(c: dict, top: int) -> str:
 
 def tree_at(root: Path, revision: str, dest: Path) -> Path:
     """Read the engine at a revision, including merge bases before the rename."""
-    paths = [f"{engine}/{d}" for engine in ("Jivat", "OpenGothic") for d in SCAN_DIRS]
+    paths = [f"{engine}/{d}" for engine in ("Jivat", "OpenGothic", CONTENT_ROOT) for d in SCAN_DIRS]
     present = subprocess.run(["git", "-C", str(root), "ls-tree", "--name-only", revision, *paths],
                              capture_output=True, text=True, check=True).stdout.split()
     if present:
@@ -553,13 +570,14 @@ def escape(text: str, *, prop: bool = False) -> str:
 def source_object_leaks(engine: Path) -> list[str]:
     """The game may only see compiled placements, even through a shared header."""
     names = {"VirtualObject", "VirtualObjectType", "VobTree", "Vob"}
-    original = engine / "common/import/worldsource.h"
-    if original.is_file():
-        names.update(re.findall(r"^struct (V[A-Z]\w+)\b", original.read_text(), re.M))
+    for root in (engine, engine.parent / CONTENT_ROOT):
+        original = root / "common/import/worldsource.h"
+        if original.is_file():
+            names.update(re.findall(r"^struct (V[A-Z]\w+)\b", original.read_text(), re.M))
     forbidden = re.compile(r"\b(?:" + "|".join(sorted(names)) + r")\b")
     leaks = []
     for path in sources(engine):
-        name = path.relative_to(engine).as_posix()
+        name = Path(os.path.relpath(path, engine)).as_posix()
         # The offline save reader imports original Gothic II archives for storygraph.
         if layer_of(name) == "import" or name in {"ai_bridge/storygraph/saveworld.cpp", "ai_bridge/storygraph/saveworld.h"}:
             continue

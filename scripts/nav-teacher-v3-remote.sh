@@ -21,7 +21,7 @@ done
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-teacher-v3" "$HOME"')"
 ssh "$queue_host" "mkdir -p '$task/source' '$task/input'"
 rsync -a --exclude=build --exclude='build-*' --exclude=__pycache__ \
-  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
+  "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$ROOT/scripts" "$ROOT/AGENTS.md" "$queue_host:$task/source/"
 rsync -a "$ROOT/server/src/gothic_ai/gamedata/places.json" \
   "$ROOT/reports/navigation/2026-10-16-teacher/raw/accepted-links.txt" \
   "$ROOT/reports/navigation/2026-10-18-rl-env/holdout-cv.jsonl" "$queue_host:$task/input/"

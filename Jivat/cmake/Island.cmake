@@ -23,7 +23,7 @@ add_library(island-content-lib STATIC EXCLUDE_FROM_ALL
   "${island_source}/islandterrain.cpp" "${island_source}/islandtextures.cpp")
 target_include_directories(island-content-lib PUBLIC "${island_source}")
 target_include_directories(island-content-lib SYSTEM PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include" "${CMAKE_CURRENT_SOURCE_DIR}/lib/Tempest/Engine/thirdparty/squish")
+  "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include" "${CMAKE_CURRENT_SOURCE_DIR}/lib/Tempest/Engine/thirdparty/squish")
 target_link_libraries(island-content-lib PUBLIC gothic-base-runtime PRIVATE squish-tempest)
 add_executable(island-content EXCLUDE_FROM_ALL "${island_source}/main.cpp")
 target_link_libraries(island-content PRIVATE island-content-lib)
@@ -47,7 +47,7 @@ if(UNIX)
   add_executable(gothic-island-content-test EXCLUDE_FROM_ALL tests/island_content_test.cpp)
   target_link_libraries(gothic-island-content-test PRIVATE Jivat island-content-lib)
   target_include_directories(gothic-island-content-test SYSTEM BEFORE PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
   target_compile_definitions(gothic-island-content-test PRIVATE ISLAND_DATA_DIR="${ISLAND_DATA_DIR}")
   target_compile_options(gothic-island-content-test PRIVATE -Wall -Wconversion -Werror)
   add_dependencies(gothic-island-content-test island-data)
@@ -63,7 +63,7 @@ add_library(engine-island-lib STATIC EXCLUDE_FROM_ALL
   "${island_program}/islandworld.cpp" "${island_program}/islandscript.cpp" "${island_program}/islandevents.cpp")
 target_include_directories(engine-island-lib PUBLIC "${island_program}")
 target_include_directories(engine-island-lib SYSTEM BEFORE PUBLIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+  "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 target_link_libraries(engine-island-lib PUBLIC engine-platform island-content-lib)
 add_executable(engine-island "${island_program}/main.cpp")
 if(MSVC)

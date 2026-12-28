@@ -277,5 +277,5 @@ std::u16string_view CommandLine::rootPath() const {
   }
 
 std::u16string CommandLine::nestedPath(const std::initializer_list<const char16_t*>& name, Tempest::Dir::FileType type) const {
-  return FileUtil::nestedPath(gpath, name, type);
+  return FileUtil::nestedPath(gpath,name,type==Tempest::Dir::FT_File ? FileUtil::Directory::FT_File : FileUtil::Directory::FT_Dir);
   }

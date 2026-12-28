@@ -69,7 +69,7 @@ free_kib=$(df -Pk "$task_root" | awk 'NR==2 {print $4}')
 [[ "$free_kib" -ge 5242880 ]] || { echo 'Less than 5 GiB free for headless build' >&2; exit 1; }
 REMOTE_SCRIPT
   rsync -a --delete --exclude=build/ --exclude=.git/ --exclude=.DS_Store \
-    --exclude='*.o' --exclude='*.a' "$ROOT/Jivat" "$ROOT/converters" "$HOST:$REMOTE/source/"
+    --exclude='*.o' --exclude='*.a' "$ROOT/Jivat" "$ROOT/converters" "$ROOT/sdk" "$HOST:$REMOTE/source/"
   rsync -a --exclude=build/ --exclude=__pycache__/ "$ROOT/scripts/convert" "$HOST:$REMOTE/source/scripts/"
   rsync -a "$ROOT/scripts/body-headless-remote.sh" "$ROOT/scripts/body_headless_suite.py" "$ROOT/scripts/base-ensure.sh" "$ROOT/scripts/ryzen-build.sh" \
     "$ROOT/scripts/body_headless_ipc_probe.py" \
@@ -81,7 +81,7 @@ REMOTE_SCRIPT
   local source_head source_patch
   source_head="$(git -C "$ROOT" rev-parse HEAD)"
   source_patch="$(mktemp)"
-  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin > "$source_patch"
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters/zengin sdk/content/native > "$source_patch"
   rsync -a "$source_patch" "$HOST:$REMOTE/provenance/source.patch"
   rm "$source_patch"
   remote_script "$REMOTE" "$source_head" <<'REMOTE_SCRIPT'
@@ -194,7 +194,7 @@ cp "$task_root/provenance/source-head.txt" "$task_root/provenance/source.patch" 
 if gq_available; then
   # Derive every executed source/config/scenario path from this exact archive.
   # Later syncs and builds may proceed while the immutable run is queued.
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$source_root" Jivat scripts evals
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$source_root" Jivat converters/zengin sdk/content/native scripts evals
   source_root="$out/reference/source"
   mkdir -p "$source_root"
   tar -xzf "$out/source.tar.gz" -C "$source_root"
@@ -210,7 +210,7 @@ if gq_available; then
   engine_library="$out/reference/engine-libraries"
   exec 8>&-
 else
-  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat
+  nice -n 10 tar -czf "$out/source.tar.gz" -C "$task_root/source" Jivat converters/zengin sdk/content/native
 fi
 unit="gothic-body-headless-$run_name"
 if gq_available; then

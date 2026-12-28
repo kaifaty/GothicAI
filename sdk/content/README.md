@@ -8,7 +8,9 @@ Run the standalone check with Python 3.9 or later from the repository root.
 python3 -I sdk/content/validate.py sdk/content/example
 ```
 
-Copy [validate.py](validate.py) and the [example directory](example/manifest.json) anywhere to repeat it. Exit status 0 means the manifest, resource hashes and declared graph passed. Errors identify the offending key or field on stderr. This tool runs only on request. The launcher and existing bases are unchanged.
+Copy [validate.py](validate.py) and the [example directory](example/manifest.json) anywhere to repeat it. Exit status 0 means the manifest, resource hashes and declared graph passed. Errors identify the offending key or field on stderr. Running this check leaves the launcher and existing bases unchanged.
+
+For Gothic II, follow the [standalone build and package instructions](../../docs/asset-migration-converter.md#standalone-gothic-ii-package). The [producer](../../converters/gothic2/package.py) runs this validator before publishing. See [the Gothic II mapping](mapping.md#the-gothic-ii-package) for the combined base, videos and placement IDs. The [C++20 libraries](native/cmake/offline/CMakeLists.txt) provide shared record readers and capture tools. The Python validator needs only the standard library.
 
 ### Directory contract
 
@@ -41,3 +43,5 @@ Payload decoding, embedded references, game semantics and reproducible regenerat
 ## Plan and log
 
 [Import contract #2905](https://github.com/kaifaty/GothicAI/issues/2905) introduces the manifest and standalone validation. [Version separation #2906](https://github.com/kaifaty/GothicAI/issues/2906) covers the existing base and cache compatibility checks.
+
+[Standalone Gothic II import #2910](https://github.com/kaifaty/GothicAI/issues/2910) moves shared codecs and offline capture into `sdk/content/native` and adds the first ZenGin package producer.

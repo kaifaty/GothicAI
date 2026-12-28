@@ -129,7 +129,7 @@ def test_base_helper_matches_server_contract():
 
 
 def test_launcher_profiles_match_the_native_converter():
-    header = Path(__file__).resolve().parents[3] / "Jivat/common/stocklanguage.h"
+    header = Path(__file__).resolve().parents[3] / "sdk/content/native/common/stocklanguage.h"
     source = header.read_text()
     registered = re.search(r"\bprofiles\[\]\s*=\s*\{([^}]*)\}", source)
     assert registered
@@ -143,7 +143,7 @@ def test_launcher_profiles_match_the_native_converter():
     assert {definitions[s] for s in re.findall(r"&\s*(\w+)", registered[1])} == {
         (name, p.encoding, p.game_record, p.menu_record, p.ou) for name, p in checks.STOCK_LANGUAGES.items()
     }
-    store = header.parent.joinpath("basestore.cpp").read_text()
+    store = header.parent.joinpath("polishmedia.cpp").read_text()
     assert dict(re.findall(r'check\("([^"]+)",\s*"([0-9a-f]{64})"\)', store)) == {
         "content/fonts/FONT_OLD_10_WHITE.FNT.json": checks.POLISH_FONT,
         "content/fonts/FONT_OLD_10_WHITE.FNT.bin": checks.POLISH_GLYPHS,

@@ -28,7 +28,7 @@ target_sources(gothic-base-import PRIVATE "${BASE_ROOT}/common/import/basegothic
   "${BASE_ROOT}/tools/nativeworldplacementimport.cpp")
 target_link_libraries(gothic-base-import PUBLIC gothic-story-import)
 target_link_libraries(gothic-base-import PUBLIC gothic-base-runtime)
-target_include_directories(gothic-base-import PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${BASE_ROOT}/common" "${BASE_ROOT}/lib/Tempest/Engine/include")
+target_include_directories(gothic-base-import PUBLIC "${CMAKE_CURRENT_LIST_DIR}" "${BASE_ROOT}/common")
 target_include_directories(gothic-base-import PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/baseimport-generated")
 target_include_directories(gothic-base-import SYSTEM PRIVATE "${BASE_ROOT}/lib/rapidjson/include" "${BASE_ROOT}/lib/miniz"
   "${BASE_ROOT}/lib/TinySoundFont" "${BASE_ROOT}/lib/dmusic/src" "${BASE_ROOT}/lib/dmusic/vendor/TinySoundFont")

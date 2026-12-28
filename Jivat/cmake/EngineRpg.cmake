@@ -28,7 +28,7 @@ set(manifest_sources "${CMAKE_CURRENT_SOURCE_DIR}/common/modkit/manifest.cpp"
 list(REMOVE_ITEM modkit_sources ${manifest_sources})
 add_library(engine-modkit STATIC ${manifest_sources})
 target_include_directories(engine-modkit PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/common")
-target_include_directories(engine-modkit SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(engine-modkit SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 
 add_executable(gothic-manifest-contract EXCLUDE_FROM_ALL tests/manifest_contract.cpp)
 target_link_libraries(gothic-manifest-contract PRIVATE engine-modkit)
@@ -40,7 +40,7 @@ add_custom_target(check-manifest
 add_dependencies(check-standalone-game check-manifest)
 
 add_library(engine-modkit-runtime STATIC ${modkit_sources})
-target_include_directories(engine-modkit-runtime SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(engine-modkit-runtime SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 target_link_libraries(engine-modkit-runtime PUBLIC engine-modkit engine-platform Luau.VM Luau.Compiler)
 # Choose the game stack at the application boundary. Terrain preparation
 # is a separate operation and must never pull the RPG host into engine-game.
@@ -48,7 +48,7 @@ add_executable(engine-game EXCLUDE_FROM_ALL
   application/main.cpp application/gamescene.cpp application/gameservices.cpp
   application/gamescript.cpp application/gamewindow.cpp)
 target_link_libraries(engine-game PRIVATE engine-modkit-runtime)
-target_include_directories(engine-game SYSTEM BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(engine-game SYSTEM BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 if(MSVC)
   target_sources(engine-game PRIVATE "${CMAKE_CURRENT_LIST_DIR}/utf8.manifest")
 else()
@@ -69,7 +69,7 @@ foreach(property COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
   endif()
 endforeach()
 target_include_directories(engine-rpg PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ai_bridge")
-target_include_directories(engine-rpg SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/rapidjson/include")
+target_include_directories(engine-rpg SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/lib/rapidjson/include")
 target_link_libraries(engine-rpg PUBLIC engine-modkit-runtime gothic-rpg-runtime society-core StoryGraphRuntime)
 target_link_libraries(Jivat engine-rpg)
 
