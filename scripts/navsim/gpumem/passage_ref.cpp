@@ -1,7 +1,7 @@
 // The unmodified engine replay and NavigationPassage share the same View.
 // Including the reference keeps its private Replay type in this translation
 // unit, without exposing or changing production engine code.
-#include "../../../OpenGothic/tests/navsim_memory_ref.cpp"
+#include "../../../Jivat/tests/navsim_memory_ref.cpp"
 #include "game/navigationpassage.h"
 
 extern "C" {

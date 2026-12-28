@@ -155,8 +155,8 @@ Raw data outside git: **`/mnt/shared/gothic-ai/melee-1-stage1/`** on NAS:
 Local copies — `.bench/melee-review-map`, `.bench/melee-stage1-m5b`, `.bench/melee-review-mac`, `.bench/melee-close-p30-bench.json`. Source checkpoint  `663e283cc`: Repeated builds, `check-physics`, FIFO sample and all 64 pairs native/P30. Map and Mac ON/OFF taken from `a6856228c`, `check-ragdoll` from the previous test, `m5b` 14/14 from the primary acceptance.
 
 ```sh
-cmake --build OpenGothic/build --target Gothic2Notr check-physics check-ragdoll --parallel 4
-WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 OPENGOTHIC_BODY_TRACE=1 BENCH_HOST=ryzen \
+cmake --build Jivat/build --target Gothic2Notr check-physics check-ragdoll --parallel 4
+WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 JIVAT_BODY_TRACE=1 BENCH_HOST=ryzen \
   scripts/bench.sh melee-blade-shadow "$PWD/.bench/melee-stage1-map-new"
 SCENARIO=m5b LLM=fake MELEE_BLADE_SHADOW=1 scripts/ryzen.sh e2e
 python3 scripts/melee_physics_bench.py "$PWD/.bench/melee-stage1-mac-new" --shadow-pair
@@ -167,11 +167,11 @@ Headless-duels were performed via `gq` batch, **2 threads / 4G**, exclusive wind
 ```sh
 reference="$HOME/gothic-ai/body-baseline/runs/melee-reference-stage1-v4"
 PYTHONPATH="$task_root/source/body-service/src:$task_root/source/scripts" \
-DISPLAY= WAYLAND_DISPLAY= GOTHIC_AI=0 OPENGOTHIC_TEXTURES= OPENGOTHIC_CONTENT= \
+DISPLAY= WAYLAND_DISPLAY= GOTHIC_AI=0 JIVAT_TEXTURES= JIVAT_CONTENT= \
 VK_DRIVER_FILES=/nonexistent/no-vulkan.json VK_ICD_FILENAMES=/nonexistent/no-vulkan.json \
-OPENGOTHIC_PHYSICS_THREADS=0 "$HOME/gothic-ai/body/.venv/bin/python" \
+JIVAT_PHYSICS_THREADS=0 "$HOME/gothic-ai/body/.venv/bin/python" \
   "$task_root/source/scripts/body_sim_bench.py" \
-  --runner "$task_root/build/opengothic/gothic-body-runner" \
+  --runner "$task_root/build/jivat/gothic-body-runner" \
   --assets "$HOME/gothic-ai/body-baseline/assets" \
   --save "$reference/run/save_slot_1.sav" --reference "$reference" \
   --scenario "$task_root/source/scripts/bench/body-arena.bench" \

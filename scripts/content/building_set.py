@@ -69,7 +69,7 @@ from seam_fix import seamless
 
 LUMINANCE = np.array([.2126, .7152, .0722])
 # Caches the engine reads beside an own GLB, checked by the GLB's size and CRC32 (docs/physics.md):
-# suffix → accepted headers, the table of OpenGothic/data and its classes that need the cache, the command that cuts it.
+# suffix → accepted headers, the table of Jivat/data and its classes that need the cache, the command that cuts it.
 # DynamicWorld loads offline convex parts only for tables and cupboards; FractureMesh breaks a destructible
 # only with its pieces, and scripts/fracture.sh content cuts these four classes.
 CACHES = {
@@ -81,7 +81,7 @@ CACHES = {
 # beside it the `.fracture` must be version 3, cut from that debris.
 DEBRIS, DEBRIS_TAG = '.debris.glb', 'GOTHIC_FRACTURE 3'
 CLUSTER_LOD = '.clod'
-# Match the format, GLB loader and builder revisions in OpenGothic/common/meshclusterlod.cpp.
+# Match the format, GLB loader and builder revisions in Jivat/common/meshclusterlod.cpp.
 CLOD_HEADER = struct.Struct('<4s11I')
 CLOD_V3_HEADER = struct.Struct('<4s14If')
 CLOD_SIGNATURE = (b'GCLD', 2, 1, 1)
@@ -392,7 +392,7 @@ def compose(name: str, parts: list[str], without: tuple[str, ...] = ()) -> dict:
     materials. Entries of one part may share files: the barrel's wood and iron use one atlas. A part's
     world chunk edits (`worlds/<WORLD>/chunks/*.glb`, like the harbour stairs) and vob layer files
     (`worlds/<WORLD>/vobs.d/*.json`, like the harbour's traces of life) and its houses
-    (`worlds/<WORLD>/houses.d/*.json`, OpenGothic/common/graphics/houselights.h) and its patches of ground for the
+    (`worlds/<WORLD>/houses.d/*.json`, Jivat/common/graphics/houselights.h) and its patches of ground for the
     grass system (`worlds/<WORLD>/grass.d/*.json`, the rye of a crop field) come along too; such a part may have no
     materials at all. Particle descriptions (`particles.d/*.json`) and vob trees (`vobtrees.d/*.json`)
     come along as well; file and effect names must belong to one part only. A part may be a composed set
@@ -598,7 +598,7 @@ def stale_caches(content: Path) -> dict[str, list[str]]:
     entries = sorted(json.loads(index.read_text()).items())
     stale = {}
     for suffix, (tags, table, classes, _) in CACHES.items():
-        rules = [line.split(',')[:2] for line in (remaster.ROOT / 'OpenGothic/data' / table).read_text().splitlines()
+        rules = [line.split(',')[:2] for line in (remaster.ROOT / 'Jivat/data' / table).read_text().splitlines()
                  if line and not line.startswith('#')]
         for visual, entry in entries:
             key = Path(visual).stem.upper()
@@ -624,7 +624,7 @@ def stale_caches(content: Path) -> dict[str, list[str]]:
 
 def enable(name: str) -> dict:
     """Make the staging set `name` the game's working content: `<data>/content`, which the engine reads
-    when OPENGOTHIC_CONTENT is unset. Its `materials/`, `meshes/`, `worlds/`, `particles.d/` and `vobtrees.d/` are replaced; other folders
+    when JIVAT_CONTENT is unset. Its `materials/`, `meshes/`, `worlds/`, `particles.d/` and `vobtrees.d/` are replaced; other folders
     there stay; `enabled.json` records the set. Enabling is the user's decision (gate `enable`). A set whose
     tables or cupboards lack a fresh `.convex-parts`, or whose destructibles lack a fresh `.fracture`, is
     refused, as is a set with a stale cluster LOD graph."""

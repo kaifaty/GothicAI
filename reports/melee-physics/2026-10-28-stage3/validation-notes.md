@@ -55,7 +55,7 @@ All on the **ff8371…d009** acceptance version, on the wall of `NW_BIGFARM_VORP
 | [Hero, one-handed](~/.local/share/gothic-ai/saves/melee/2026-10-28-stage3/logic-ready-ff8371-1h/posture-hero-1h.mp4), 31,4 s | 00:17.033 → 00:19.033 → 00:23.067 | no |
 | [Two NPCone-handed](~/.local/share/gothic-ai/saves/melee/2026-10-28-stage3/logic-ready-ff8371-npc/posture-npc-1h.mp4), 21,6 s | 00:13.833 → 00:16.567 → 00:20.600 | no |
 
-Videos were run sequentially over `scripts/bench.sh melee-posture-2h <out>` (similar to `1h`, `npc`) `BENCH_HOST=local NO_BUILD=1 WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 MELEE_PHYSICS_HITS=1 MELEE_POSTURE=1 GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1`; before — `until ! pgrep -x Gothic2Notr >/dev/null; do sleep 5; done`.
+Videos were run sequentially over `scripts/bench.sh melee-posture-2h <out>` (similar to `1h`, `npc`) `BENCH_HOST=local NO_BUILD=1 WORLD=NEWWORLD.ZEN MELEE_BLADE_SHADOW=1 MELEE_PHYSICS_HITS=1 MELEE_POSTURE=1 GOTHIC_AI=0 JIVAT_BODY_TRACE=1`; before — `until ! pgrep -x Gothic2Notr >/dev/null; do sleep 5; done`.
 
 ## Other checks
 

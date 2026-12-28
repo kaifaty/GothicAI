@@ -158,9 +158,9 @@ def validation(args):
         if not args.model.is_file():
             raise ValueError("--model must be teacher or a weight file")
         # A companion always runs; v5 reads the pace as an input.
-        os.environ["OPENGOTHIC_NAV_FORCE_PACE"] = "run"
+        os.environ["JIVAT_NAV_FORCE_PACE"] = "run"
     else:
-        os.environ.pop("OPENGOTHIC_NAV_FORCE_PACE", None)
+        os.environ.pop("JIVAT_NAV_FORCE_PACE", None)
     values = rl.validation_scenarios(args.manifest, FAMILY)
     if args.first is not None:
         values = values[:args.first]
@@ -176,7 +176,7 @@ def validation(args):
                     model_sha256=None if teacher else sha256(args.model), guidance=args.guidance,
                     teacher_pace=args.teacher_pace,
                     runner_sha256=sha256(args.runner), manifest=str(args.manifest), action_seed=ACTION_SEED,
-                    base_fingerprint=os.environ.get("OPENGOTHIC_BASE_FINGERPRINT"))
+                    base_fingerprint=os.environ.get("JIVAT_BASE_FINGERPRINT"))
     if (args.output / "identity.json").is_file() and read_json(args.output / "identity.json") != identity:
         raise ValueError(f"Refusing different inputs at {args.output}")
     write_json(args.output / "identity.json", identity)
@@ -208,7 +208,7 @@ def validation(args):
                     runner = rl.new_runner(worker, "follow")
                     continue
                 episode = read_json(directory / "episode.json")
-                episode.update(id=value["id"], base_fingerprint=os.environ.get("OPENGOTHIC_BASE_FINGERPRINT"))
+                episode.update(id=value["id"], base_fingerprint=os.environ.get("JIVAT_BASE_FINGERPRINT"))
                 write_json(directory / "episode.json", episode)
                 if not args.keep_traces:
                     rl.clean_lean_diagnostics(directory)
@@ -248,7 +248,7 @@ def live(args):
     for name in ("save", "roads", "familiar", "links"):
         if not Path(inputs[name]).is_file():
             raise ValueError(f"Missing frozen live input: {inputs[name]}")
-    if not os.environ.get("OPENGOTHIC_BASE_FINGERPRINT"):
+    if not os.environ.get("JIVAT_BASE_FINGERPRINT"):
         raise ValueError("Live follow requires the current base fingerprint")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -277,7 +277,7 @@ def live(args):
             rows.append(row)
     write_json(output / f"{args.guidance}-summary.json",
                dict(place=LIVE_PLACE, guidance=args.guidance, binary_sha256=nav_live.sha256(args.binary),
-                    base_fingerprint=os.environ["OPENGOTHIC_BASE_FINGERPRINT"], weights_sha256=model["sha256"],
+                    base_fingerprint=os.environ["JIVAT_BASE_FINGERPRINT"], weights_sha256=model["sha256"],
                     rows=rows))
     print(json.dumps(dict(event="follow_live_complete", guidance=args.guidance, runs=len(rows))), flush=True)
 

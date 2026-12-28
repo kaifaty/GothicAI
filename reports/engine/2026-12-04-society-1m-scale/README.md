@@ -11,7 +11,7 @@
 
  [million-at-120.md](../2026-11-27-mass-far-sim/million-at-120.md#windowed-1440p-on-ryzen-control-vs-1000500-additional-residents) on 500 regions (1 000 500 individual  7 residents with needs and teachers) have already been met:
 - `Society::State = 153 Б/жителя`, `market-shift` `p99 = 7,69 мс`, `after-leave` `p99 = 6,37 мс`, `publish_ns = 0,250 мс`, `missed_deadlines = 0`.
-- But there are 4 specific code bottlenecks left `OpenGothic/common/world/residentdistrict*.{h,cpp}`:
+- But there are 4 specific code bottlenecks left `Jivat/common/world/residentdistrict*.{h,cpp}`:
 
 1. **The greedy spatial index `Timeline` (`residentdistrict_internal.h:253-445`):**
    - The `Timeline` constructor immediately selects `groupOf`/`prevInGroup`/`nextInGroup` and causes the `updateLocation(i)` for all 2 001 residents (`groups`, `groupByKey`, `cells`, `pathRoute` for footprint).

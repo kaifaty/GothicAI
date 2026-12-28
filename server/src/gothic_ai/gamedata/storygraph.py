@@ -1,6 +1,6 @@
 """The story layer of the game as a graph: dialogs, choices, quests and the variables between them.
 
-`storygraph` (OpenGothic/ai_bridge/storygraph) lifts the imported program record into JSON, see
+`storygraph` (Jivat/ai_bridge/storygraph) lifts the imported program record into JSON, see
 docs/story-graph.md. Nodes are dialogs (C_INFO) and the choices they offer; a dialog has a condition
 (when it is offered) and both have effects (lines, variables, items, journal, choices...), each effect
 with the guard it runs under.
@@ -33,7 +33,7 @@ VERSION = 1
 ALGORITHM_VERSION = 1
 # the converter, built in the repository (docs/story-graph.md, stage 1)
 REPO = Path(__file__).resolve().parents[4]
-TOOL = REPO / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "storygraph"
+TOOL = REPO / "Jivat" / "ai_bridge" / "storygraph" / "build" / "storygraph"
 PREPARED_GRAPH = "storygraph/story.json"
 
 Expr = list
@@ -307,7 +307,7 @@ def _ensure(selected: base.Base, cache: Path, tool: Path | None) -> Path | None:
         cmd = [str(tool), str(selected.path), "--json", str(tmp)]
         subprocess.run(
             cmd,
-            env={**os.environ, "OPENGOTHIC_BASE": str(selected.path)},
+            env={**os.environ, "JIVAT_BASE": str(selected.path)},
             check=True,
             capture_output=True,
             timeout=1800,

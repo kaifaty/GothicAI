@@ -15,7 +15,7 @@ the player meets him and what to do with it.
 - **objects** — objects of the world with these models.
 
 Our content has not yet replaced any of these effects: only spells, bows and arrows have `replaces`. Our engine
-it shows both animation events and the creature effect: it's code OpenGothic (`Animation`, `MdlVisual::setNpcEffect`). V
+it shows both animation events and the creature effect: it's code Jivat (`Animation`, `MdlVisual::setNpcEffect`). V
 they haven't been seen yet.
 
 ## Creatures

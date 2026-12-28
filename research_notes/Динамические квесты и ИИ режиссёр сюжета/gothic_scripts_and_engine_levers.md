@@ -46,16 +46,16 @@ World changes go through `Wld_InsertNpc`, `B_StartOtherRoutine`/`Npc_ExchangeRou
 - **Daily routines.**
   - An NPC instance sets `daily_routine = Rtn_Start_950`. The routine is a list of `TA_*` calls such as `TA_Stand_Guarding(07,30,23,00,"NW_FARM1_LOBART")` and `TA_Sleep(23,00,07,30,"NW_FARM1_INHOUSE_BED_01")`. — [BAU_950_Lobart.d#L37-L49](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/NPC/BAU_950_Lobart.d#L37-L49)
   - `B_StartOtherRoutine(npc, name)` wraps `Npc_ExchangeRoutine` + `AI_ContinueRoutine`. — [B_StartOtherRoutine.d](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/B_Story/B_StartOtherRoutine.d)
-  - OpenGothic resolves `Npc_ExchangeRoutine(npc, "X")` to the script function `Rtn_X_<npc.id>`. — [gamescript.cpp#L2069-L2080](../../OpenGothic/common/game/gamescript.cpp)
-  - `TA_Min` becomes `Npc::addRoutine(start, end, stateFn, waypoint)`. — [gamescript.cpp#L3278-L3282](../../OpenGothic/common/game/gamescript.cpp)
+  - OpenGothic resolves `Npc_ExchangeRoutine(npc, "X")` to the script function `Rtn_X_<npc.id>`. — [gamescript.cpp#L2069-L2080](../../Jivat/common/game/gamescript.cpp)
+  - `TA_Min` becomes `Npc::addRoutine(start, end, stateFn, waypoint)`. — [gamescript.cpp#L3278-L3282](../../Jivat/common/game/gamescript.cpp)
 - **Per-chapter world population.**
   - `B_ENTER_NEWWORLD()` runs every `B_ENTER_NEWWORLD_Kapitel_N()` with `N <= Kapitel`, cumulatively. — [B_Enter_NewWorld.d#L926-L937](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/B_Story/B_Enter_NewWorld.d#L926-L937)
   - That file alone has 374 `Wld_InsertNpc`, 56 routine changes and 17 `B_KillNpc`/`B_RemoveNpc` calls (counted with grep).
   - `Startup.d` (4,801 lines) has 2,356 `Wld_InsertNpc` calls, and calls `B_ENTER_OLDWORLD/NEWWORLD/ADDONWORLD` from the world init functions (e.g. lines 2488, 4722, 4795). — [Startup.d](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/Startup.d)
 - **Event scripts and triggers.**
   - `Content/Story/Events/` holds trigger callbacks: `EVT_*` functions, `Enter_OldWorld_FirstTime_Trigger`, `B_Event_Portal_Earthquake`, `EVT_OC_MainGate` and others. — [tree 2.7-EN](https://github.com/VaanaCZ/gothic-2-addon-scripts/tree/2.7-EN/_work/Data/Scripts/Content/Story/Events)
-  - In OpenGothic a `TriggerScript` vob simply calls its Daedalus function on trigger. — [triggerscript.cpp#L13-L15](../../OpenGothic/common/world/triggers/triggerscript.cpp)
-  - `Wld_SendTrigger(name)` posts a `TriggerEvent` to `World::triggerEvent`. — [gamescript.cpp#L1875-L1889](../../OpenGothic/common/game/gamescript.cpp)
+  - In OpenGothic a `TriggerScript` vob simply calls its Daedalus function on trigger. — [triggerscript.cpp#L13-L15](../../Jivat/common/world/triggers/triggerscript.cpp)
+  - `Wld_SendTrigger(name)` posts a `TriggerEvent` to `World::triggerEvent`. — [gamescript.cpp#L1875-L1889](../../Jivat/common/game/gamescript.cpp)
 - **Perception.** G2 perception intervals are 0.3 s for NPCs with important info and gate guards, 1 s otherwise. Sense range is 20 m; talk and drawn weapon 5 m; threat, theft and others' damage 10 m; fight sounds 30 m. — `docs/npc-scheduler.md` on branch `claude/openai-live-audio-research-8df685` (it quotes `Perception.d`, `AI_Constants.d`)
 - **Kill-driven quest logic lives in the death state.**
   - `ZS_Dead` holds hard-coded per-NPC checks, e.g. `Hlp_GetInstanceID(self) == Hlp_GetInstanceID(Franco)` sets `MIS_HlpLogan/MIS_HlpEdgor = LOG_OBSOLETE`, plus checks on `MIS_Fester_KillBugs` and `MIS_KrokoJagd`. — [ZS_Dead.d#L30-L101](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/AI/Human/ZS_Human/ZS_Dead.d#L30-L101)
@@ -94,7 +94,7 @@ Purely additive content leaves this web intact: new journal topics, XP, items, m
 - **World entry rebuilds chapter state.** On every entry into a world, `B_ENTER_NEWWORLD` re-runs the chapter blocks. Those blocks insert, remove and re-route NPCs; for example chapter 1 runs `B_RemoveNpc` on the KDW mages and `Wld_InsertNpc` for Patrick, Monty and others. — [B_Enter_NewWorld.d#L7-L78](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/B_Story/B_Enter_NewWorld.d#L7-L78)
 - **Chapter changes close journal topics.** `B_CloseTopic` sets still-running vanilla topics to OBSOLETE once their end chapter is reached; only topics listed in `B_CloseTopics_*` are touched. — [B_CloseTopic.d#L20-L24](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/Log_Entries/B_CloseTopic.d#L20-L24)
 - **Specific NPC deaths change quest variables.** `ZS_Dead` changes quest variables when specific NPCs die (Franco, Ramon, Fortuno, DiegoOW and others), and the dragon-kill counter drives the plot. — [ZS_Dead.d](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/AI/Human/ZS_Human/ZS_Dead.d)
-- **Guild attitudes are global and persist.** Each save stores them: `gilAttitudes` is written in `saveQuests`. Scripts set them through `Wld_SetGuildAttitude`/`Wld_ExchangeGuildAttitudes`. — [gamescript.cpp#L536-L556](../../OpenGothic/common/game/gamescript.cpp); [gamescript.h#L250-L252](../../OpenGothic/common/game/gamescript.h)
+- **Guild attitudes are global and persist.** Each save stores them: `gilAttitudes` is written in `saveQuests`. Scripts set them through `Wld_SetGuildAttitude`/`Wld_ExchangeGuildAttitudes`. — [gamescript.cpp#L536-L556](../../Jivat/common/game/gamescript.cpp); [gamescript.h#L250-L252](../../Jivat/common/game/gamescript.h)
 - **The project already knows Xardas is fragile.** The MVP doc picks Xardas as the first test NPC "but he is important for the plot", so experiments run on separate saves and `detach` must restore the routine. — [docs/MVP.md#L17](../../docs/MVP.md)
 - **Personas are chapter-1 only.** Hand-written personas carry "chapter 1 knowledge only". — [persona.py#L21](../../server/src/gothic_ai/persona.py)
 
@@ -140,42 +140,42 @@ Persistence is uneven:
 - our bridge already writes its own entry into the save.
 
 ### Cited Findings
-- **The VM is public, and so are symbol lookups.** `inline auto& getVm() { return vm; }`, `findSymbol(std::string_view)`, `findSymbol(size_t)` and `findSymbolIndex`. The private section starts at line 176. — [gamescript.h#L78](../../OpenGothic/common/game/gamescript.h); [gamescript.h#L111-L114](../../OpenGothic/common/game/gamescript.h)
+- **The VM is public, and so are symbol lookups.** `inline auto& getVm() { return vm; }`, `findSymbol(std::string_view)`, `findSymbol(size_t)` and `findSymbolIndex`. The private section starts at line 176. — [gamescript.h#L78](../../Jivat/common/game/gamescript.h); [gamescript.h#L111-L114](../../Jivat/common/game/gamescript.h)
 - **Calling functions.**
   - ZenKit `DaedalusVm::call_function<R>(name|symbol, args...)`. — [DaedalusVm.hh#L114-L124](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusVm.hh#L114-L124)
-  - OpenGothic already calls script functions from C++ this way: `G_CanNotUse`, `G_PickLock`, `B_RefreshAtInsert`, `initPerceptions`, dialog `information` functions. Before such calls it sets `self`/`other` with a `ScopeVar`. — [gamescript.cpp#L24](../../OpenGothic/common/game/gamescript.cpp); [gamescript.cpp#L956-L976](../../OpenGothic/common/game/gamescript.cpp); [gamescript.cpp#L1190-L1201](../../OpenGothic/common/game/gamescript.cpp)
+  - OpenGothic already calls script functions from C++ this way: `G_CanNotUse`, `G_PickLock`, `B_RefreshAtInsert`, `initPerceptions`, dialog `information` functions. Before such calls it sets `self`/`other` with a `ScopeVar`. — [gamescript.cpp#L24](../../Jivat/common/game/gamescript.cpp); [gamescript.cpp#L956-L976](../../Jivat/common/game/gamescript.cpp); [gamescript.cpp#L1190-L1201](../../Jivat/common/game/gamescript.cpp)
 - **Reading and writing globals.** `DaedalusSymbol::get_int/set_int/set_string(value, index, context)`. — [DaedalusScript.hh#L497-L541](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusScript.hh#L497-L541)
-  - OpenGothic's save loader restores globals with `findSymbol(name)` → `s->set_int(v, j)`, skipping members and constants. — [gamescript.cpp#L567-L658](../../OpenGothic/common/game/gamescript.cpp)
+  - OpenGothic's save loader restores globals with `findSymbol(name)` → `s->set_int(v, j)`, skipping members and constants. — [gamescript.cpp#L567-L658](../../Jivat/common/game/gamescript.cpp)
 - **Instances.** `init_instance` runs the instance constructor; `allocate_instance` creates the instance without running it. — [DaedalusVm.hh#L176-L288](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusVm.hh#L176-L288)
-  - All `C_INFO` instances are created once at session start through `enumerate_instances_by_class_name("C_INFO", …)` into `dialogsInfo`. — [gamescript.cpp#L442-L449](../../OpenGothic/common/game/gamescript.cpp)
+  - All `C_INFO` instances are created once at session start through `enumerate_instances_by_class_name("C_INFO", …)` into `dialogsInfo`. — [gamescript.cpp#L442-L449](../../Jivat/common/game/gamescript.cpp)
   - There is no API to add symbols: `DaedalusScript` exposes only `symbols()`/`find_symbol_by_*` and `enumerate_instances_by_class_name`. — [DaedalusScript.hh#L803-L890](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusScript.hh#L803-L890)
 - **Externals.**
   - `register_external(name, fn)` returns silently if the symbol is absent and throws "symbol is not external" if the symbol is a script function. New externals therefore must be declared in the compiled DAT. — [DaedalusVm.hh#L414-L419](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusVm.hh#L414-L419)
-  - OpenGothic binds 202 externals through `bindExternal`, among them `wld_insertnpc`, `wld_insertitem`, `wld_sendtrigger`, `npc_exchangeroutine`, `npc_knowsinfo`, `log_createtopic`, `log_settopicstatus`, `log_addentry` and `info_addchoice`. — [gamescript.cpp#L118-L325](../../OpenGothic/common/game/gamescript.cpp); [gamescript.h#L201-L205](../../OpenGothic/common/game/gamescript.h)
+  - OpenGothic binds 202 externals through `bindExternal`, among them `wld_insertnpc`, `wld_insertitem`, `wld_sendtrigger`, `npc_exchangeroutine`, `npc_knowsinfo`, `log_createtopic`, `log_settopicstatus`, `log_addentry` and `info_addchoice`. — [gamescript.cpp#L118-L325](../../Jivat/common/game/gamescript.cpp); [gamescript.h#L201-L205](../../Jivat/common/game/gamescript.h)
 - **Overriding script functions.**
   - `override_function(name, callback)` redirects calls of a Daedalus function to C++. — [DaedalusVm.hh#L490-L563](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusVm.hh#L490-L563)
   - The override is checked only at the `BL` opcode, i.e. on script-to-script calls. C++ `call_function` → `unsafe_call` jumps to the function body directly. — [DaedalusVm.cc#L106-L114](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/src/DaedalusVm.cc#L106-L114); [DaedalusVm.cc#L233-L249](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/src/DaedalusVm.cc#L233-L249)
   - OpenGothic already uses `override_function` heavily for Ikarus/LeGo emulation (`MEM_ReplaceFunc`, `ASMINT_*` and others). — [directmemory.cpp#L103-L141](https://github.com/Try/OpenGothic/blob/master/common/game/compatibility/directmemory.cpp#L103-L141)
 - **Inserting NPCs and items.**
-  - `World::addNpc(name|instance, waypoint)`, `addNpc(instance, Vec3)` and `addItem(instance, waypoint|Vec3)` are public. — [world.h#L154-L160](../../OpenGothic/common/world/world.h)
-  - `Wld_InsertNpc` wraps `world().addNpc(...)` + `fixNpcPosition`; `Wld_InsertItem` wraps `world().addItem(...)`. — [gamescript.cpp#L2001-L2020](../../OpenGothic/common/game/gamescript.cpp)
-- **Routines.** `Npc::addRoutine(gtime s, gtime e, uint32_t callback, wp)` and `Npc::excRoutine(callback)` are public. `excRoutine` clears the routines and invokes the `Rtn_*` function. — [npc.h#L320-L321](../../OpenGothic/common/world/objects/npc.h); [npc.cpp#L4347-L4368](../../OpenGothic/common/world/objects/npc.cpp)
-- **Triggers.** `World::triggerEvent(TriggerEvent)` dispatches to vobs and sounds. Unknown targets are logged, with a hard-coded skip list for dragonisland. — [world.cpp#L500-L520](../../OpenGothic/common/world/world.cpp)
-- **Known infos.** Known infos are a `std::set<pair<npcSymbolIndex, infoSymbolIndex>>`. `setNpcInfoKnown`/`doesNpcKnowInfo` are private. — [gamescript.h#L448-L449](../../OpenGothic/common/game/gamescript.h); [gamescript.h#L468](../../OpenGothic/common/game/gamescript.h); [gamescript.cpp#L3425-L3433](../../OpenGothic/common/game/gamescript.cpp)
-- **Mod manifests.** `-game:<modfile.ini>` reads `[FILES] GAME=` (an alternative GOTHIC.DAT), `OUTPUTUNITS=` and `VDF=`, so a patched script DAT can ship without touching the original game files. — [gothic.cpp#L158-L175](../../OpenGothic/common/gothic.cpp); [Try/OpenGothic README](https://github.com/Try/OpenGothic)
+  - `World::addNpc(name|instance, waypoint)`, `addNpc(instance, Vec3)` and `addItem(instance, waypoint|Vec3)` are public. — [world.h#L154-L160](../../Jivat/common/world/world.h)
+  - `Wld_InsertNpc` wraps `world().addNpc(...)` + `fixNpcPosition`; `Wld_InsertItem` wraps `world().addItem(...)`. — [gamescript.cpp#L2001-L2020](../../Jivat/common/game/gamescript.cpp)
+- **Routines.** `Npc::addRoutine(gtime s, gtime e, uint32_t callback, wp)` and `Npc::excRoutine(callback)` are public. `excRoutine` clears the routines and invokes the `Rtn_*` function. — [npc.h#L320-L321](../../Jivat/common/world/objects/npc.h); [npc.cpp#L4347-L4368](../../Jivat/common/world/objects/npc.cpp)
+- **Triggers.** `World::triggerEvent(TriggerEvent)` dispatches to vobs and sounds. Unknown targets are logged, with a hard-coded skip list for dragonisland. — [world.cpp#L500-L520](../../Jivat/common/world/world.cpp)
+- **Known infos.** Known infos are a `std::set<pair<npcSymbolIndex, infoSymbolIndex>>`. `setNpcInfoKnown`/`doesNpcKnowInfo` are private. — [gamescript.h#L448-L449](../../Jivat/common/game/gamescript.h); [gamescript.h#L468](../../Jivat/common/game/gamescript.h); [gamescript.cpp#L3425-L3433](../../Jivat/common/game/gamescript.cpp)
+- **Mod manifests.** `-game:<modfile.ini>` reads `[FILES] GAME=` (an alternative GOTHIC.DAT), `OUTPUTUNITS=` and `VDF=`, so a patched script DAT can ship without touching the original game files. — [gothic.cpp#L158-L175](../../Jivat/common/gothic.cpp); [Try/OpenGothic README](https://github.com/Try/OpenGothic)
 - **What OpenGothic does not support.** "Content mods … that only rely on regular scripting and do not use memory hacking" are supported. Ikarus/LeGo are only partially emulated. Union plugins are "not possible". — [Try/OpenGothic README](https://github.com/Try/OpenGothic). The script-merge tool `zParserExtender` ("Merge or override new scripts for compiled .DAT files") is a Union plugin. — [Gratt-5r2/zParserExtender](https://github.com/Gratt-5r2/zParserExtender)
 - **Ninja.** It injects scripts as an x86 DLL and targets the original Gothic executables only. — [szapp/Ninja](https://github.com/szapp/Ninja)
 - **Compiler.** A cross-platform compiler exists: `dzieje-khorinis/DaedalusCompiler` (C#/.NET Core, ANTLR4) compiles `Gothic.src` + `.d` to `GOTHIC.DAT` plus optional `OU.csl`/`OU.bin`, and runs on Linux and macOS (Docker as well). Last updated 2026-03-30 per the GitHub API. — [dzieje-khorinis/DaedalusCompiler](https://github.com/dzieje-khorinis/DaedalusCompiler)
 - **Save format: what is written.**
-  - `GameSession::save` writes `header`, `preview.jpg`, `game/session` (ticks, world time), `game/camera`, `worlds/<name>/…`, `game/perc`, `game/quests` and `game/daedalus`. Then `Gothic::saveExtFn` lets the bridge add its own entries. — [gamesession.cpp#L180-L233](../../OpenGothic/common/game/gamesession.cpp)
-  - Each world stores every NPC (`/npc/`), items, mobsi vob trees, pending trigger events and routines. — [worldobjects.cpp#L123-L150](../../OpenGothic/common/world/worldobjects.cpp)
-- **Save format: globals by name.** `saveVar` writes every non-member, non-const INT, FLOAT and STRING global with its name. NPC and item instance globals are written as world ids. — [gamescript.cpp#L558-L565](../../OpenGothic/common/game/gamescript.cpp); [gamescript.cpp#L692-L720](../../OpenGothic/common/game/gamescript.cpp)
+  - `GameSession::save` writes `header`, `preview.jpg`, `game/session` (ticks, world time), `game/camera`, `worlds/<name>/…`, `game/perc`, `game/quests` and `game/daedalus`. Then `Gothic::saveExtFn` lets the bridge add its own entries. — [gamesession.cpp#L180-L233](../../Jivat/common/game/gamesession.cpp)
+  - Each world stores every NPC (`/npc/`), items, mobsi vob trees, pending trigger events and routines. — [worldobjects.cpp#L123-L150](../../Jivat/common/world/worldobjects.cpp)
+- **Save format: globals by name.** `saveVar` writes every non-member, non-const INT, FLOAT and STRING global with its name. NPC and item instance globals are written as world ids. — [gamescript.cpp#L558-L565](../../Jivat/common/game/gamescript.cpp); [gamescript.cpp#L692-L720](../../Jivat/common/game/gamescript.cpp)
 - **Save format: indices and addresses.**
-  - An NPC is stored as `symbol_index()` plus its full `INpc` field set, including `name`, `guild`, `attribute[]`, `aivar[]`, `daily_routine` and `exp`. — [serialize.cpp#L311-L345](../../OpenGothic/common/game/serialize.cpp)
-  - `ScriptFn` is stored as a raw `uint32`. — [serialize.cpp#L237-L250](../../OpenGothic/common/game/serialize.cpp)
-  - NPC routines are stored as `(start, end, callback, point, fallbackName)`. — [npc.cpp#L343-L350](../../OpenGothic/common/world/objects/npc.cpp)
-  - Known infos are stored as symbol-index pairs. — [gamescript.cpp#L536-L556](../../OpenGothic/common/game/gamescript.cpp)
-- **Our bridge's own save entry.** The bridge writes `ai_bridge/session` (`{branch, seq}`) through `saveExtFn` and reads it back through `sessionStartFn`, on the loading thread under a mutex. — [aibridge.cpp#L234-L248](../../OpenGothic/ai_bridge/aibridge.cpp); [gothic.h#L185-L196](../../OpenGothic/common/gothic.h); [docs/protocol.md#L139-L145](../../docs/protocol.md)
+  - An NPC is stored as `symbol_index()` plus its full `INpc` field set, including `name`, `guild`, `attribute[]`, `aivar[]`, `daily_routine` and `exp`. — [serialize.cpp#L311-L345](../../Jivat/common/game/serialize.cpp)
+  - `ScriptFn` is stored as a raw `uint32`. — [serialize.cpp#L237-L250](../../Jivat/common/game/serialize.cpp)
+  - NPC routines are stored as `(start, end, callback, point, fallbackName)`. — [npc.cpp#L343-L350](../../Jivat/common/world/objects/npc.cpp)
+  - Known infos are stored as symbol-index pairs. — [gamescript.cpp#L536-L556](../../Jivat/common/game/gamescript.cpp)
+- **Our bridge's own save entry.** The bridge writes `ai_bridge/session` (`{branch, seq}`) through `saveExtFn` and reads it back through `sessionStartFn`, on the loading thread under a mutex. — [aibridge.cpp#L234-L248](../../Jivat/ai_bridge/aibridge.cpp); [gothic.h#L185-L196](../../Jivat/common/gothic.h); [docs/protocol.md#L139-L145](../../docs/protocol.md)
 - **The server already persists per-save state.** It stores state per save branch in an append-only SQLite journal: table `events(branch, seq, npc, kind, role, content, …)`, where `kind` is currently `message | summary`. A load branches off at the `seq` written into the save. — [memory.py#L1-L8](../../server/src/gothic_ai/memory.py); [memory.py#L30-L46](../../server/src/gothic_ai/memory.py)
 
 ### Inferences
@@ -186,7 +186,7 @@ Persistence is uneven:
   - create inventory items (`Npc::addItem`);
   - edit `INpc` fields (rename a spawned template NPC, set `guild` or `aivar`);
   - fire existing ZEN triggers by name.
-  The `NpcController` already resolves instance symbols by name through `world.script().findSymbolIndex(...)`. — [npccontroller.cpp#L48-L94](../../OpenGothic/ai_bridge/npccontroller.cpp)
+  The `NpcController` already resolves instance symbols by name through `world.script().findSymbolIndex(...)`. — [npccontroller.cpp#L48-L94](../../Jivat/ai_bridge/npccontroller.cpp)
 - **Small engine additions are needed for:**
   - creating journal topics and setting their status (`quests` and the `log_*` methods are private; `questLog()` is const). `B_LogEntry` covers only `Log_AddEntry`. Calling the `Log_*` external symbols through `call_function` is unverified: `unsafe_call` jumps to a symbol address, and externals are dispatched by the `BE` opcode;
   - marking infos as known;
@@ -214,13 +214,13 @@ New Daedalus-callable externals can be bound only to external symbols that the D
 - **`QuestLog` data model.**
   - `enum Status {Running=1, Success=2, Failed=3, Obsolete=4}`, `enum Section {Mission=0, Note=1}`, and `struct Quest {name, section, status, vector<string> entry}`.
   - `add(name, s)` returns the existing quest if the name exists. `setStatus` creates the topic as Mission if missing, unless the new status is Obsolete. `addEntry` ignores unknown topics.
-  - Sources: [questlog.h#L9-L48](../../OpenGothic/common/game/questlog.h); [questlog.cpp#L7-L53](../../OpenGothic/common/game/questlog.cpp)
-- **Externals behind it.** `log_createtopic` accepts sections 0 and 1, `log_settopicstatus` accepts statuses 1–4, and `log_addentry` forwards to `quests.addEntry`. — [gamescript.cpp#L3284-L3299](../../OpenGothic/common/game/gamescript.cpp)
-- **Menu rendering.** The menu's listbox items render `drawQuestList(...)` from `Gothic::inst().questLog()`. Categories map to status Running, Failed and Success, plus `Log` = notes. — [gamemenu.cpp#L483-L490](../../OpenGothic/common/ui/gamemenu.cpp); [gamemenu.h#L41-L46](../../OpenGothic/common/ui/gamemenu.h)
-  - `isCompatible`: notes are shown under Log; missions are shown when the status matches the category. Obsolete (4) matches no category. — [gamemenu.cpp#L338-L342](../../OpenGothic/common/ui/gamemenu.cpp)
-- **Access.** `Gothic::questLog()` returns `&game->script()->questLog()` (const). — [gothic.cpp#L293-L295](../../OpenGothic/common/gothic.cpp); [gamescript.h#L79](../../OpenGothic/common/game/gamescript.h)
+  - Sources: [questlog.h#L9-L48](../../Jivat/common/game/questlog.h); [questlog.cpp#L7-L53](../../Jivat/common/game/questlog.cpp)
+- **Externals behind it.** `log_createtopic` accepts sections 0 and 1, `log_settopicstatus` accepts statuses 1–4, and `log_addentry` forwards to `quests.addEntry`. — [gamescript.cpp#L3284-L3299](../../Jivat/common/game/gamescript.cpp)
+- **Menu rendering.** The menu's listbox items render `drawQuestList(...)` from `Gothic::inst().questLog()`. Categories map to status Running, Failed and Success, plus `Log` = notes. — [gamemenu.cpp#L483-L490](../../Jivat/common/ui/gamemenu.cpp); [gamemenu.h#L41-L46](../../Jivat/common/ui/gamemenu.h)
+  - `isCompatible`: notes are shown under Log; missions are shown when the status matches the category. Obsolete (4) matches no category. — [gamemenu.cpp#L338-L342](../../Jivat/common/ui/gamemenu.cpp)
+- **Access.** `Gothic::questLog()` returns `&game->script()->questLog()` (const). — [gothic.cpp#L293-L295](../../Jivat/common/gothic.cpp); [gamescript.h#L79](../../Jivat/common/game/gamescript.h)
 - **Topic titles are localized literals.** For example `TOPIC_Rueben = "Harvest the Turnip Field"` in EN; in the Russian DAT it is a cp1251 string. — [LOG_Constants_Mattes.d#L35](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/Log_Entries/LOG_Constants_Mattes.d#L35)
-- **Encoding.** The bridge declares `codepage: cp1251` in `hello` and converts with `TextCodec`. — [aibridge.cpp#L324-L328](../../OpenGothic/ai_bridge/aibridge.cpp)
+- **Encoding.** The bridge declares `codepage: cp1251` in `hello` and converts with `TextCodec`. — [aibridge.cpp#L324-L328](../../Jivat/ai_bridge/aibridge.cpp)
 - **Native UX on new entries.** `B_LogEntry` shows the "new journal entry" text and plays the sound. — [B_LogEntry.d#L5-L11](https://github.com/VaanaCZ/gothic-2-addon-scripts/blob/2.7-EN/_work/Data/Scripts/Content/Story/B_Story/B_LogEntry.d#L5-L11)
 - **New externals need DAT declarations.** `register_external` needs the symbol to exist and to be declared external. — [DaedalusVm.hh#L414-L419](https://github.com/GothicKit/ZenKit/blob/083cc5f5592726aed435f8e863a6e09e92748a4d/include/zenkit/DaedalusVm.hh#L414-L419)
 
@@ -240,13 +240,13 @@ Today's protocol drives the conversation and the body of a few NPCs: attach/deta
 ### Cited Findings
 - **Game → server (v4).** `hello`, `session`, `world_loaded`, `loading`, `saved`, `result`, `attached`, `detached`, `snapshot`, `action_result`, `perception` (attached NPCs only, throttled to 1/s per pair), `pong`, `chat_open`, `player_text`, `chat_close`, `line_started`, `ptt_*`, `follow_ended`. — [docs/protocol.md#L23-L46](../../docs/protocol.md)
 - **Server → game (v4).** `attach`, `detach`, `action`, `snapshot`, `ping`, `say`, `say_audio`, `chat_text`, `say_end`, `chat_status`, `transcript`, `memory`, `debug` (save/load, devmode), `chat_end`. — [docs/protocol.md#L69-L86](../../docs/protocol.md)
-- **Actions.** `go_to_waypoint`, `go_to_npc`, `turn_to`, `play_ani`, `wait`, `stop`, `follow`, `give_item` (from the NPC's own inventory), `debug_add_item` (devmode), `return_to_routine`. — [docs/protocol.md#L92-L109](../../docs/protocol.md); [npccontroller.cpp#L227-L371](../../OpenGothic/ai_bridge/npccontroller.cpp)
+- **Actions.** `go_to_waypoint`, `go_to_npc`, `turn_to`, `play_ani`, `wait`, `stop`, `follow`, `give_item` (from the NPC's own inventory), `debug_add_item` (devmode), `return_to_routine`. — [docs/protocol.md#L92-L109](../../docs/protocol.md); [npccontroller.cpp#L227-L371](../../Jivat/ai_bridge/npccontroller.cpp)
 - **Snapshot fields.**
   - `npc{id, name, pos, rot, hp, hp_max, busy, action, following, waypoint, nearest_waypoint, inventory[≤40]}`;
   - `player{name, pos, distance, guild, hp, hp_max, armor, melee, ranged}`;
   - `world{name, day, hour, minute}`, `nearby_waypoints[≤6]`, `nearby_npcs[≤8]`;
   - sent only for attached NPCs.
-  - Sources: [docs/protocol.md#L47-L52](../../docs/protocol.md); [npccontroller.cpp#L618-L720](../../OpenGothic/ai_bridge/npccontroller.cpp)
+  - Sources: [docs/protocol.md#L47-L52](../../docs/protocol.md); [npccontroller.cpp#L618-L720](../../Jivat/ai_bridge/npccontroller.cpp)
 - **Server-side LLM tools.** `give_item`, `follow_player`, `stop`, `come_closer`, `gesture`, end conversation. — [npc_tools.py#L41-L71](../../server/src/gothic_ai/npc_tools.py)
 - **v5 additions (newer branch).**
   - `npc_roster` (about every 0.5 s: humans within 60 m with `id`, `name`, `guild`, `distance`, `in_view`, `activity`, plus `hour`/`minute`);
@@ -258,16 +258,16 @@ Today's protocol drives the conversation and the body of a few NPCs: attach/deta
 - **No quest or chapter awareness anywhere.** Grep for `questlog|kapitel|MIS_|set_int|call_function` in `OpenGothic/ai_bridge` and `quest|kapitel|chapter|MIS_` in `server/src` finds only the persona comment "chapter 1 knowledge only" ([persona.py#L21](../../server/src/gothic_ai/persona.py)). The newer branch has no such references either.
 - **Quest generation is out of MVP scope.** "Quest generation, creation of new NPCs and items, combat AI" is listed as out of scope. — [docs/MVP.md#L54](../../docs/MVP.md)
 - **Engine points where director events can be hooked.**
-  - `Npc::onNoHealth(bool death, …)`: death or unconsciousness, entering `ZS_Dead`. — [npc.cpp#L595-L635](../../OpenGothic/common/world/objects/npc.cpp)
-  - `Npc::takeItem`. — [npc.cpp#L3400](../../OpenGothic/common/world/objects/npc.cpp)
-  - `Npc::setTrueGuild`. — [npc.cpp#L1301](../../OpenGothic/common/world/objects/npc.cpp)
-  - `Npc::startDialog` (native dialog start). — [npc.cpp#L4183](../../OpenGothic/common/world/objects/npc.cpp)
-  - `GameScript::exec` (native dialog choice executed, with `setNpcInfoKnown`). — [gamescript.cpp#L956-L976](../../OpenGothic/common/game/gamescript.cpp)
-  - The `log_*` externals. — [gamescript.cpp#L3284-L3299](../../OpenGothic/common/game/gamescript.cpp)
-  - `World::triggerEvent`. — [world.cpp#L500](../../OpenGothic/common/world/world.cpp)
-  - `Gothic::onTick` (polling globals). — [gothic.h#L186](../../OpenGothic/common/gothic.h)
-  - `onWorldLoaded`/`onStartLoading`, already used for `world_loaded`/`loading`. — [aibridge.cpp#L363-L388](../../OpenGothic/ai_bridge/aibridge.cpp)
-- **The server cannot start a conversation.** No server→game message opens the chat: `chat_open` comes only from the player pressing T, and the server can only close it with `chat_end`. — [docs/protocol.md#L39](../../docs/protocol.md); [aibridge.cpp#L493-L545](../../OpenGothic/ai_bridge/aibridge.cpp)
+  - `Npc::onNoHealth(bool death, …)`: death or unconsciousness, entering `ZS_Dead`. — [npc.cpp#L595-L635](../../Jivat/common/world/objects/npc.cpp)
+  - `Npc::takeItem`. — [npc.cpp#L3400](../../Jivat/common/world/objects/npc.cpp)
+  - `Npc::setTrueGuild`. — [npc.cpp#L1301](../../Jivat/common/world/objects/npc.cpp)
+  - `Npc::startDialog` (native dialog start). — [npc.cpp#L4183](../../Jivat/common/world/objects/npc.cpp)
+  - `GameScript::exec` (native dialog choice executed, with `setNpcInfoKnown`). — [gamescript.cpp#L956-L976](../../Jivat/common/game/gamescript.cpp)
+  - The `log_*` externals. — [gamescript.cpp#L3284-L3299](../../Jivat/common/game/gamescript.cpp)
+  - `World::triggerEvent`. — [world.cpp#L500](../../Jivat/common/world/world.cpp)
+  - `Gothic::onTick` (polling globals). — [gothic.h#L186](../../Jivat/common/gothic.h)
+  - `onWorldLoaded`/`onStartLoading`, already used for `world_loaded`/`loading`. — [aibridge.cpp#L363-L388](../../Jivat/ai_bridge/aibridge.cpp)
+- **The server cannot start a conversation.** No server→game message opens the chat: `chat_open` comes only from the player pressing T, and the server can only close it with `chat_end`. — [docs/protocol.md#L39](../../docs/protocol.md); [aibridge.cpp#L493-L545](../../Jivat/ai_bridge/aibridge.cpp)
 
 ### Inferences
 Director event and command gap list. "Have" means already emitted.
@@ -314,15 +314,15 @@ Not with scripts alone: `Info_AddChoice` can only point at existing script funct
   - skips infos the hero already knows unless they are permanent;
   - evaluates the `condition` function;
   - emits `DlgChoice{title=description, scriptFn=information, handle=info*, isTrade, sort=nr}`.
-  - Source: [gamescript.cpp#L871-L930](../../OpenGothic/common/game/gamescript.cpp)
-- **How a choice executes.** `exec` dereferences `*dlg.handle`. If it was the main info, it marks the info known; otherwise it erases the sub-choice. Then it calls `vm.call_function(find_symbol_by_index(dlg.scriptFn))`. — [gamescript.cpp#L956-L976](../../OpenGothic/common/game/gamescript.cpp)
-- **Sub-choices.** `updateDialog` returns the `Info_AddChoice` sub-choices of a handle and returns `{}` when `handle == nullptr`. — [gamescript.cpp#L932-L954](../../OpenGothic/common/game/gamescript.cpp)
-- **`Info_AddChoice` binds to script functions.** It appends `{text, function}` to an existing `IInfo`; `function` must be a script function index. — [gamescript.cpp#L3370-L3385](../../OpenGothic/common/game/gamescript.cpp)
+  - Source: [gamescript.cpp#L871-L930](../../Jivat/common/game/gamescript.cpp)
+- **How a choice executes.** `exec` dereferences `*dlg.handle`. If it was the main info, it marks the info known; otherwise it erases the sub-choice. Then it calls `vm.call_function(find_symbol_by_index(dlg.scriptFn))`. — [gamescript.cpp#L956-L976](../../Jivat/common/game/gamescript.cpp)
+- **Sub-choices.** `updateDialog` returns the `Info_AddChoice` sub-choices of a handle and returns `{}` when `handle == nullptr`. — [gamescript.cpp#L932-L954](../../Jivat/common/game/gamescript.cpp)
+- **`Info_AddChoice` binds to script functions.** It appends `{text, function}` to an existing `IInfo`; `function` must be a script function index. — [gamescript.cpp#L3370-L3385](../../Jivat/common/game/gamescript.cpp)
 - **`DialogMenu`.**
-  - `onStart` fills `choice` from `ot.dialogChoices(...)`, and auto-plays `choice[0]` when its title is empty, which is how important dialogs work. — [dialogmenu.cpp#L270-L285](../../OpenGothic/common/ui/dialogmenu.cpp)
-  - `onEntry` pushes `scriptFn` into `except` and calls `Gothic::inst().dialogExec(...)` → `GameSession::dialogExec` → `GameScript::exec`. — [dialogmenu.cpp#L409-L419](../../OpenGothic/common/ui/dialogmenu.cpp); [gamesession.cpp#L450-L456](../../OpenGothic/common/game/gamesession.cpp)
-- **Dialog data shape.** `DlgChoice{title, sort, scriptFn, isTrade, handle}`; `dialogsInfo` is a `std::vector<std::shared_ptr<zenkit::IInfo>>` filled once in `initDialogs`. — [gamescript.h#L50-L56](../../OpenGothic/common/game/gamescript.h); [gamescript.h#L469](../../OpenGothic/common/game/gamescript.h); [gamescript.cpp#L442-L449](../../OpenGothic/common/game/gamescript.cpp)
-- **Runtime-line hooks already exist.** `Gothic::externalMessageFn` "lets `GameScript::messageByName/messageTime` serve subtitle text and duration for lines that are not in OU.BIN, so generated lines go through the regular `AI_Output` path" (commit `89579191`). `externalSoundFn` serves WAV bytes. — [gothic.h#L189-L192](../../OpenGothic/common/gothic.h); [aibridge.cpp#L228-L233](../../OpenGothic/ai_bridge/aibridge.cpp)
+  - `onStart` fills `choice` from `ot.dialogChoices(...)`, and auto-plays `choice[0]` when its title is empty, which is how important dialogs work. — [dialogmenu.cpp#L270-L285](../../Jivat/common/ui/dialogmenu.cpp)
+  - `onEntry` pushes `scriptFn` into `except` and calls `Gothic::inst().dialogExec(...)` → `GameSession::dialogExec` → `GameScript::exec`. — [dialogmenu.cpp#L409-L419](../../Jivat/common/ui/dialogmenu.cpp); [gamesession.cpp#L450-L456](../../Jivat/common/game/gamesession.cpp)
+- **Dialog data shape.** `DlgChoice{title, sort, scriptFn, isTrade, handle}`; `dialogsInfo` is a `std::vector<std::shared_ptr<zenkit::IInfo>>` filled once in `initDialogs`. — [gamescript.h#L50-L56](../../Jivat/common/game/gamescript.h); [gamescript.h#L469](../../Jivat/common/game/gamescript.h); [gamescript.cpp#L442-L449](../../Jivat/common/game/gamescript.cpp)
+- **Runtime-line hooks already exist.** `Gothic::externalMessageFn` "lets `GameScript::messageByName/messageTime` serve subtitle text and duration for lines that are not in OU.BIN, so generated lines go through the regular `AI_Output` path" (commit `89579191`). `externalSoundFn` serves WAV bytes. — [gothic.h#L189-L192](../../Jivat/common/gothic.h); [aibridge.cpp#L228-L233](../../Jivat/ai_bridge/aibridge.cpp)
 - **Our chat is separate from the native menu.** The player opens it with T while looking at an NPC; the game attaches the NPC; replies stream as `chat_text` and `say`. — [docs/protocol.md#L39-L41](../../docs/protocol.md); [docs/protocol.md#L78-L83](../../docs/protocol.md)
 
 ### Inferences
@@ -379,9 +379,9 @@ The feasible path is option A: keep vanilla and add an AI director layer on top,
 - **Toolchain for a patched DAT:**
   - reconstructed Russian sources (`2.7-RU`) — [VaanaCZ](https://github.com/VaanaCZ/gothic-2-addon-scripts);
   - a cross-platform compiler (DaedalusCompiler, .NET) — [dzieje-khorinis/DaedalusCompiler](https://github.com/dzieje-khorinis/DaedalusCompiler);
-  - OpenGothic `-game:<ini>` with `[FILES] GAME=`. — [gothic.cpp#L158-L175](../../OpenGothic/common/gothic.cpp)
-- **Saves bind to symbol indices.** NPCs, routines and known infos are saved by symbol index or address. — [serialize.cpp#L237-L250](../../OpenGothic/common/game/serialize.cpp); [serialize.cpp#L311-L345](../../OpenGothic/common/game/serialize.cpp); [gamescript.cpp#L536-L556](../../OpenGothic/common/game/gamescript.cpp)
-- **Per-save state that rolls back on load already exists** (`memory.py` branches/seq; `ai_bridge/session` save entry). — [memory.py#L1-L8](../../server/src/gothic_ai/memory.py); [aibridge.cpp#L234-L248](../../OpenGothic/ai_bridge/aibridge.cpp)
+  - OpenGothic `-game:<ini>` with `[FILES] GAME=`. — [gothic.cpp#L158-L175](../../Jivat/common/gothic.cpp)
+- **Saves bind to symbol indices.** NPCs, routines and known infos are saved by symbol index or address. — [serialize.cpp#L237-L250](../../Jivat/common/game/serialize.cpp); [serialize.cpp#L311-L345](../../Jivat/common/game/serialize.cpp); [gamescript.cpp#L536-L556](../../Jivat/common/game/gamescript.cpp)
+- **Per-save state that rolls back on load already exists** (`memory.py` branches/seq; `ai_bridge/session` save entry). — [memory.py#L1-L8](../../server/src/gothic_ai/memory.py); [aibridge.cpp#L234-L248](../../Jivat/ai_bridge/aibridge.cpp)
 
 ### Inferences
 The estimates below are engineering judgement anchored on the precedents above, not measurements.
@@ -441,5 +441,5 @@ A selective "replace parts" (option B) can come later, quest by quest, if the na
 
 ### Gaps
 - No effort estimate here is backed by a spike. The riskiest unknowns are `override_function` wrapping, `call_function` on externals, how many free `aivar` slots there are, and whether the reconstructed RU sources compile byte-identically.
-- How OpenGothic handles a save whose world contains NPCs of a symbol index that no longer exists was not checked: `readNpc` logs "Symbol not found" ([serialize.cpp#L325-L335](../../OpenGothic/common/game/serialize.cpp)). What happens after that log line (a crash, or a skipped NPC) is not known.
+- How OpenGothic handles a save whose world contains NPCs of a symbol index that no longer exists was not checked: `readNpc` logs "Symbol not found" ([serialize.cpp#L325-L335](../../Jivat/common/game/serialize.cpp)). What happens after that log line (a crash, or a skipped NPC) is not known.
 - No source was found that documents OpenGothic save compatibility with original-engine `.sav` files. OpenGothic uses its own entry-based format.

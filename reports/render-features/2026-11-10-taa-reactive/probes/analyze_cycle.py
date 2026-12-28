@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs of the phase-cycling probe build (cycle.patch, OPENGOTHIC_PROBE_CYCLE=<ms>) -> paired differences per phase.
+"""Runs of the phase-cycling probe build (cycle.patch, JIVAT_PROBE_CYCLE=<ms>) -> paired differences per phase.
 
     analyze_cycle.py <runs-dir> [--mode C] [--phase-ms 250] [--skip-ms 60] [--foreign 5] [--labels Translucent,TAA] [--table c|c2|fix]
 

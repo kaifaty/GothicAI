@@ -12,7 +12,7 @@
 - In far, a familiar cell is substituted in the absence of a living memory or a memory confidence<0,35. Her confidence is fixed: 0,35; channel `familiar=1`. Live observation with confidence≥0,35 covers the familiar cell as a whole, including the old wall. When the measured floor height is contradictory, the familiar tile is also deflected. Near remains alive.
 - Memory version — 4; NAVDEMO v3 adds the eighth channel, 187 934 byte to the solution. Reader retains support v1/v2. In this experiment `record=false`new NAVDEMO no. Baseline  3 memory / 2, v4 memory / 4 format 3; the validator checks the identity of his regime and accepts the finished episodes without re-performing.
 
-Switches: `OPENGOTHIC_NAV_FAMILIAR_MAP=0` turns off familiar layer; `OPENGOTHIC_NAV_JOURNEY_MEMORY=0` efface v3. In a normal game, the navigation memory is not connected.
+Switches: `JIVAT_NAV_FAMILIAR_MAP=0` turns off familiar layer; `JIVAT_NAV_JOURNEY_MEMORY=0` efface v3. In a normal game, the navigation memory is not connected.
 
 ## Production and outcome by route
 
@@ -149,8 +149,8 @@ This is a calculation based on the actual native `sizeof`/size, not the RSS proc
 -  `fbdf6f078514`: Linux Build, Memory Contracts and 37 Targeted Python Tests Passed. Rock through 120 s/ 150 m has confidence **0,40657**; the stranger has no unfamiliar rock, the local to the first live view **0,35**, fresh passage covers the familiar wall, movable through 60 s the **<10⁻⁵**. The origin of the tiles is also checked, not only the emptiness of the stranger's mask.
 - After correcting the regime’s identity **27 validator** the series has been completed, including each of the six modes and saving the finished episodes.  NAVDEMO v1/v2/v3 reader was checked separately; old-format hull preserved.
 -  `435da81e2f74`: 51 NPC / 160 starts, native Mask and Budget Check. All six final regimes completed. Failed first attempts of v4 stopped at checking metadata; the first episodes are saved, not re-executed.
-- 2026-10-22, Mac arm64 / AppleClang 21: `CMAKE_BUILD_PARALLEL_LEVEL=3 scripts/build-engine.sh` (RelWithDebInfo,  `Gothic2Notr`) and `cmake --build OpenGothic/build --target check-navigation-memory --parallel 3` passed, **14/14 group** memory contracts; cliff through 120 s/ 150 m – **0,406570**, familiar and movable passed. Local `OpenGothic/build` removed; the game and price measurements were not started.
-- 2026-10-22, learner compatibility: `drive`/`drive-current`/`speed` and each reset population chooses memory from `preprocessing.navigation_memory_version` scales (no field → 3: 30 s / 30 m without familiar; 4 → 300 s/ 300 m m); `OPENGOTHIC_NAV_JOURNEY_MEMORY=0|1` it clearly overrides choice, and metadata and writer use actual mode. Complete Mac-assembly re-passed; `gothic-navpolicy-contract --memory`  NAVDEMO 1/2 x 1/2 scale format passed **36 combinations + 44 failure**, confidence rocks through 120 s / 150 m **0,00012341 / 0,40657**, legacy clears familiar; previous **14/14** memory groups also passed. NAVDEMO v3 for the eight-channel student, it is still rejected. Local build removed; play, training and price measurements were not started.
+- 2026-10-22, Mac arm64 / AppleClang 21: `CMAKE_BUILD_PARALLEL_LEVEL=3 scripts/build-engine.sh` (RelWithDebInfo,  `Gothic2Notr`) and `cmake --build Jivat/build --target check-navigation-memory --parallel 3` passed, **14/14 group** memory contracts; cliff through 120 s/ 150 m – **0,406570**, familiar and movable passed. Local `Jivat/build` removed; the game and price measurements were not started.
+- 2026-10-22, learner compatibility: `drive`/`drive-current`/`speed` and each reset population chooses memory from `preprocessing.navigation_memory_version` scales (no field → 3: 30 s / 30 m without familiar; 4 → 300 s/ 300 m m); `JIVAT_NAV_JOURNEY_MEMORY=0|1` it clearly overrides choice, and metadata and writer use actual mode. Complete Mac-assembly re-passed; `gothic-navpolicy-contract --memory`  NAVDEMO 1/2 x 1/2 scale format passed **36 combinations + 44 failure**, confidence rocks through 120 s / 150 m **0,00012341 / 0,40657**, legacy clears familiar; previous **14/14** memory groups also passed. NAVDEMO v3 for the eight-channel student, it is still rejected. Local build removed; play, training and price measurements were not started.
 - Final offline analysis: 160/160 matching profiles and 151/151 full benchmarks, checking waterways with hashes. There are no full regressions and new game runs after the results are received.
 
 The full source files remain on Ryzen in the `~/gothic-ai/nav-memory-v4/`: `input/`, `discovery/`, `bake/`, `bake-npcs/`, `evaluation/<режим>/<набор>/<id>/`, `safety/<режим>/<метка>/`, `cache/`. Local working copy and large intermediate calculations - in the ignored `.ryzen/nav-memory-v4/`.  git has [numbers, pair changes and coverage of each route](results.json) and three PNG; total less than 1,5 MB.  Linux build removed after analysis; source data retained.
@@ -160,13 +160,13 @@ Build an offline assistant on Mac (games and models do not run):
 ```sh
 c++ -std=c++17 -O2 -DDT_POLYREF64 \
   -Wno-deprecated-declarations -Wno-nontrivial-memcall \
-  -IOpenGothic/common \
-  -IOpenGothic/lib/Tempest/Engine/include \
-  -IOpenGothic/lib/rapidjson/include \
-  -IOpenGothic/lib/recastnavigation/Detour/Include \
+  -IJivat/common \
+  -IJivat/lib/Tempest/Engine/include \
+  -IJivat/lib/rapidjson/include \
+  -IJivat/lib/recastnavigation/Detour/Include \
   scripts/nav_memory_v4_geometry.cpp \
-  OpenGothic/common/game/knownroads.cpp \
-  OpenGothic/lib/recastnavigation/Detour/Source/*.cpp \
+  Jivat/common/game/knownroads.cpp \
+  Jivat/lib/recastnavigation/Detour/Source/*.cpp \
   -o .ryzen/nav-memory-v4/nav-memory-v4-geometry
 uv run --no-project --with numpy --with matplotlib \
   python scripts/nav_memory_v4_report.py \

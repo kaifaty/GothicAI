@@ -6,7 +6,7 @@ Plan of step 8. User 2026-11-13 said to start with 8.1; 8.1–8.7  2026-11-14 (8
 
 - **Goal.**  `engine-island` is built from a platform and its own small code. She opens the window and paints the island in our formats. The hero's capsule on Jolt walks and jumps around the island, the camera follows it. The sun, spot lights and loading pieces of earth work. The program runs on a machine where there is no Gothic installation or its base.
 - **Code readiness high.** Capsule with steps and slope limit is already in the platform (`CollisionWorld::VirtualCharacter`). `WorldView` it is built on one border, without `World`. `Resources` no base, `DynamicWorld` works without a host. Lacking frame loop windows, service plugs, and content source without a database.
-- **The main gap is the assembly.** All layers are assembled into a single `OpenGothic` static library using a common file template. Therefore, inclusions are considered by the census, and references to symbols during the layout are not checked by anyone. The island must be connected to a library that has only a platform, and the linker shows what it lacks.
+- **The main gap is the assembly.** All layers are assembled into a single `Jivat` static library using a common file template. Therefore, inclusions are considered by the census, and references to symbols during the layout are not checked by anyone. The island must be connected to a library that has only a platform, and the linker shows what it lacks.
 - **Jobs - 7 tasks**, approximately 2–4 of the day of work of the performers if the Ryzen queue is free.
 
 ## How other projects solve this
@@ -25,8 +25,8 @@ Code parsing — 2026-11-13. Main statements are checked by line.
 | Window, device, frame cycle | plugged | `MainWindow` gothic. You need your own frame cycle: frame chain, barriers, `Resources::resetRecycled`, `Renderer::draw` (about 60 lines). |
 | `Renderer`, stage-drawing | plugged | We need facilities `GameServices`, `Settings` and `Shaders`.  `renderer.cpp` 's connection to `InventoryMenu` and `VideoWidget` Gothic shot in 8.3: interface draws `ui/gameframe.*`. |
 | `WorldView(границы, небо)`, static smudges, lights | plugged | A mess without texture is not silently drawn.  `lightSourceCm` and `flicker` lights with 8.3 function in the platform (`graphics/voblight.*`). |
-| Mesh glTF | yes | `loadGltfMesh` or `meshes.json` in `OPENGOTHIC_CONTENT`. Only GLB without skins is supported. |
-| Textures | plugged | Images built into glTF are not readable: texture is searched for by the name of the material (`OPENGOTHIC_TEXTURES`, `materials.json`).  `DEFAULT.TGA` is in the base, without a base it is not. |
+| Mesh glTF | yes | `loadGltfMesh` or `meshes.json` in `JIVAT_CONTENT`. Only GLB without skins is supported. |
+| Textures | plugged | Images built into glTF are not readable: texture is searched for by the name of the material (`JIVAT_TEXTURES`, `materials.json`).  `DEFAULT.TGA` is in the base, without a base it is not. |
 | Loading the earth in pieces | plugged |  `world.json` + `chunks/*.glb` format with `extras.gothic` materials is written only by the converter.  `writeWorldChunks` is already a writer, `mesh_gltf_test` has an example. |
 | `DynamicWorld` | yes, without a master | Collision is not loaded with pieces: all the mesh at once (for the island enough). |
 | Hero capsule | yes | `createVirtualCharacter` and `VirtualCharacter::move`. Vertical speed (jump, fall) is now considered `MoveAlgo` from RPG, the island needs its own. |
@@ -37,7 +37,7 @@ Code parsing — 2026-11-13. Main statements are checked by line.
 | Skeletons, animations | no | The index of models is built only inside `loadBase()`. The island is not needed: the hero is a capsule. |
 | Library from platform only | yes | S #1327 platform files are collected in `engine-platform` by `LAYER_RULES`; `engine-platform-link` it is completely integrated with empty `main`, and `Gothic2Notr` depends on it `gothic-body-runner`. |
 
-**Platform layout holes** — symbols of the upper layers, without which the platform will not be assembled.  8.2 Census from 2026-11-13, `origin/main` `491f45236`: `scripts/engine_link_census.py` by object files collected `Gothic2Notr`. Mac  Linux gave the same 35 references to the 32 character in 8 files. Ways from `OpenGothic/common/`.
+**Platform layout holes** — symbols of the upper layers, without which the platform will not be assembled.  8.2 Census from 2026-11-13, `origin/main` `491f45236`: `scripts/engine_link_census.py` by object files collected `Gothic2Notr`. Mac  Linux gave the same 35 references to the 32 character in 8 files. Ways from `Jivat/common/`.
 
 | Platform file | What's on top | Where determined | Layer |
 |---|---|---|---|
@@ -107,8 +107,8 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
 
     2026-11-13 score against `origin/main` `fb9e88a25`: 43 → 22,  174 → 152, `vm_transitive` platform and `foreign_definitions` — 0. Instead 21 left 22: `pfxbucket.h` really use `PfxEmitter`So the right switch moved there from `pfxobjects.h`;  `gothicglb` rule removes one violation RPG (128 → 127). Six listings and four operators were transferred to `engineconstants.h` verbatim, the base fingerprint inputs did not change. `Gothic2Notr`, `gothic-body-runner`, `content-convert` collected on Ryzen via `gq quick` (4 stream, 4 GiB) and on Mac, both guards are green; `check.py run` — 12 passed the test.  Mac assembled 16 from 19 test targets with direct or transitive inclusions of these headers: `gothic-base-store-contract` after adding direct inclusion `daedalus/script.h` is going, no launch required. The remaining three Vulkan targets are not linked in the standard Metal configuration Mac; these failures are reproduced on pure `origin/main` and existed before 8.1. `engine_layers.py check` gives one new warning about the postponed inclusion of `pfxbucket.h → pfxemitter.h`: 158 → 152 by the current script, 174 → 168 by a copy of the script from the database that does not see the new rules. New `pfxbucket.h → pfxemitter.h` Warning: The Same Addiction Moved Where It Is Needed; received in the review, removed in 8.3. Parity benches didn't start.
 2. **8.2. Census layout - done 2026-11-13.** Performer: Claude (pool), review — Codex.
-   - **Approach.** `scripts/engine_link_census.py <папка сборки>` take away Ninja the same objects that are assembled in `Gothic2Notr` (`ninja -t query` by the target and its archives, without ordinal dependencies,)and compares them with the source codes on the `ninja -t compdb`. Source in `OpenGothic/` outside of `lib/` and build folder – our code, layer on `layer_of`; the rest are third-party libraries. Symbols read `nm` (Mac `nm -m`, Linux — ELF), weak definitions are considered definitions. A hole is an indefinite symbol of a platform object that is defined only by our code of another layer. Conclusion – table, results on files and layers and third-party libraries; `--json` gives. Tests — `scripts/tests/test_engine_link_census.py`.
-   - **Why the way has changed.** The plan proposed to build a `engine-platform` library over `LAYER_RULES` and transfer 12 files from the platform to it `gothic-base-runtime`. But `gothic-base-runtime` is set in `cmake/BaseImport.cmake`, and this is the baseprint input (`cmake/BaseFormat.cmake`): any edit in it reassembles all the databases. Also, until the holes are closed, the separate static platform library and `OpenGothic` link to each other. GNU ld it depends on the order of the libraries, and such a collection is fragile. Therefore, the census goes on the object files of the already collected game, without editing the build, and the platform library and the mandatory layout check move to the end of the game 8.3.
+   - **Approach.** `scripts/engine_link_census.py <папка сборки>` take away Ninja the same objects that are assembled in `Gothic2Notr` (`ninja -t query` by the target and its archives, without ordinal dependencies,)and compares them with the source codes on the `ninja -t compdb`. Source in `Jivat/` outside of `lib/` and build folder – our code, layer on `layer_of`; the rest are third-party libraries. Symbols read `nm` (Mac `nm -m`, Linux — ELF), weak definitions are considered definitions. A hole is an indefinite symbol of a platform object that is defined only by our code of another layer. Conclusion – table, results on files and layers and third-party libraries; `--json` gives. Tests — `scripts/tests/test_engine_link_census.py`.
+   - **Why the way has changed.** The plan proposed to build a `engine-platform` library over `LAYER_RULES` and transfer 12 files from the platform to it `gothic-base-runtime`. But `gothic-base-runtime` is set in `cmake/BaseImport.cmake`, and this is the baseprint input (`cmake/BaseFormat.cmake`): any edit in it reassembles all the databases. Also, until the holes are closed, the separate static platform library and `Jivat` link to each other. GNU ld it depends on the order of the libraries, and such a collection is fragile. Therefore, the census goes on the object files of the already collected game, without editing the build, and the platform library and the mandatory layout check move to the end of the game 8.3.
    - **Outcome** (`origin/main` `491f45236`): 35 links to the 32 character in 8 files from 153 to Mac and 152 to Linux. Of these, RPG — 11 characters, Gothic - 13, import — 8. Mac and Linux matched; ld64  GNU ld on platforms with third-party libraries is called the same 32 characters. The table of estimates confirmed 5 lines, one (`phoenix_compat`) removed in 8.1. New lines four: `NpcLogicAudit`, `PfxEmitter`, `OutputUnits`/`ProgramData`, `BaseImport` (examination - under the table of holes). The script works with 7–12 on Mac (903 object) and about 1,3 s to Ryzen with 8 streams (904 object).
 3. **8.3. Close the layout holes and remaining inclusions – made by 2026-11-13, except for the base print inputs.** Performers – Codex and Claude (pool), refactoring.
    - Overload `draw` with the interface transfer from `Renderer` to Gothic: the Gothic window draws a scene, then its interface.
@@ -148,12 +148,12 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
 
    All that is left is DirectMusic in `resources.cpp`: inclusion of `dmusic/directmusic.h` and `dmusic/musicrecord.h`, 5 characters (designer and `load` in `Dx8::DirectMusic`, three characters `decodeDx8*`). That's the task 8.4. There are no holes after that, and then the library is assembled `engine-platform`.
 
-   **The platform library #1327, 2026-11-13after 8.4.** `cmake/EnginePlatform.cmake` divides the previous `OpenGothic` source list by `LAYER_RULES` in the same parsing as the guard. Platform files go to static `engine-platform`, `OpenGothic` connects it. Each file is compiled once: there are as many objects as there are on the `main` (914 on Mac, 916 on Ryzen).
+   **The platform library #1327, 2026-11-13after 8.4.** `cmake/EnginePlatform.cmake` divides the previous `Jivat` source list by `LAYER_RULES` in the same parsing as the guard. Platform files go to static `engine-platform`, `Jivat` connects it. Each file is compiled once: there are as many objects as there are on the `main` (914 on Mac, 916 on Ryzen).
    -  `engine-platform` Dependencies – Explicit List: Third-Party Libraries and Two Mixed Base Libraries. The top layer library drops the setting.
    - `engine-platform-link` — empty `main`, all `engine-platform` (`-force_load`, `--whole-archive`, `/WHOLEARCHIVE`). Undefined symbol – a layout error. The layout map (`cmake/EnginePlatformMap.cmake`) checks that only platform objects are included from `gothic-base-runtime` and `gothic-video-runtime`. In the first step measurement, they were 23. On MSVC public-speaker `/MAP` loading lines of objects are checked `/VERBOSE` (see journal #1324 below).
    - Substitution – the platform’s reference to RPG and `ProgramData::readIndex` – drops the `Gothic2Notr` build on Mac and Ryzen.  `smoke` test bench with census and e2e `m0` matched with `main`.
-   - Without `scripts/`, the `OpenGothic/` build is in the same library as before, with a warning. On the way, it was fixed: on `main`, such a build was not configured, because two test targets required a new model `content-convert`.
-   -  [#1331](https://github.com/kaifaty/GothicAI/issues/1331) debt: Body samples match the hash of one `libOpenGothic.a` and do not see platform edits.
+   - Without `scripts/`, the `Jivat/` build is in the same library as before, with a warning. On the way, it was fixed: on `main`, such a build was not configured, because two test targets required a new model `content-convert`.
+   -  [#1331](https://github.com/kaifaty/GothicAI/issues/1331) debt: Body samples match the hash of one `libJivat.a` and do not see platform edits.
 4. **8.4. Resources without base and without sound - done 2026-11-13.** Performers- Codex (music) and Claude on Opus (sound, texture, test).
    - `Resources(Device&)` flag-shoot. The game's sound includes the island - no.
    - DirectMusic it is created at the first request of music or moves to Gothic along with the music titles.
@@ -194,7 +194,7 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
      - water in the stream is almost not visible, the bed reads like a paved path;
      - hill flat-cone.
    - **Acceptance:** user received the island on three frames 2026-11-14 ("Accept"). Weaknesses of the species remain as they are: for the test island, they do not interfere with the.
-6. **8.6. Programme programme.** Artist: Claude on Opus, Review Claude.  `OpenGothic/island/` folder, `island` layer, it is only allowed platform. In the program:
+6. **8.6. Programme programme.** Artist: Claude on Opus, Review Claude.  `Jivat/island/` folder, `island` layer, it is only allowed platform. In the program:
    - `main`, frame-cycle;
    - `IslandServices : GameServices` clockwise;
    -  `CameraTarget` capsule on `VirtualCharacter` with its vertical speed and jump;
@@ -212,9 +212,9 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
    - 2026-11-15, #1324, native MSVC 14.44: [run-through 43744732687](https://github.com/kaifaty/GothicAI/actions/runs/43744732687) the `/VERBOSE:LIB` flag was found to be incorrect: both targets were aligned, but the magazine contained only `Searching`, without `Found` and `Loaded`, so the check rejected it. Full on `/VERBOSE`; the existing capture test now runs the real `engine_link_map_check` function via Ninja with a simulated linker that only gives downloads when the full flag is in place.
    - 2026-11-15, #1324, revue F2/F3: the path of a single-configuration journal Ninja/Makefiles cross-step `CMAKE_BUILD_TYPE`without the expression of the generator in `RULE_LAUNCH_LINK`; wrapper and `POST_BUILD` read the same way. Visual Studio other unsupported generators retain configuration and layout, and only card check is disabled with warning configure.
    - 2026-11-15, #1324, output capture: [run-through 43748543869](https://github.com/kaifaty/GothicAI/actions/runs/43748543869) with full `/VERBOSE` completed linking again, but after `link.exe` command, the journal did not contain its output. In [CMake `RunCommand`](https://github.com/Kitware/CMake/blob/v4.2.0/Source/cmcmd.cxx), a successful output is completely hidden in the presence of `Resource Compiler Version`, even with a high-quality output `VERBOSE=1`; local imitation of this filter reproduced the loss `Loaded`. The presence of the banner in the initial output of this Windows run is not confirmed: there are no artifacts of the journal. Therefore, the capture is transferred directly to `link.exe`, before filtering `vs_link_exe`, without changing its arguments and embedding the manifest. Acceptance – an existing Ninja test with this filter and banner, then a native Windows run with the number of objects of both targets.
-   - **Back-checking #1324 on Windows, separate branch.** In `common/sha256.cpp` add `#include "programdata.h"`, at the beginning of the `Sha256::update` — `(void)ProgramData::readIndex(std::filesystem::path("debt-1324"));`. Perform `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-engine.ps1 -BuildType Release`. Both goals must fail to verify the `gothic-base-runtime(programdata.cpp.obj) from common/programdata.cpp belongs to gothic`. If Ninja is stopped at the first target, call separately `cmake --build OpenGothic/build --target engine-island`.  `OpenGothic/build/engine-*-Release.map.link.log` should have a line `Loaded ...gothic-base-runtime.lib(...programdata.cpp.obj)`; no need to run modified programs. After inspection, remove the injection.
+   - **Back-checking #1324 on Windows, separate branch.** In `common/sha256.cpp` add `#include "programdata.h"`, at the beginning of the `Sha256::update` — `(void)ProgramData::readIndex(std::filesystem::path("debt-1324"));`. Perform `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-engine.ps1 -BuildType Release`. Both goals must fail to verify the `gothic-base-runtime(programdata.cpp.obj) from common/programdata.cpp belongs to gothic`. If Ninja is stopped at the first target, call separately `cmake --build Jivat/build --target engine-island`.  `Jivat/build/engine-*-Release.map.link.log` should have a line `Loaded ...gothic-base-runtime.lib(...programdata.cpp.obj)`; no need to run modified programs. After inspection, remove the injection.
    - 2026-11-18, #1324,  MSVC 14.44 test and Ninja. Clean Windows assembly and packaging passed. The many objects in MSVC magazines and GNU ld maps matched completely 24 for `engine-platform-link` and 23 for `engine-island`. After the substitution, both targets explicitly rejected `programdata.cpp.obj`, specifying a layer `gothic`. Both swapping checks gave away a success mark, and the temporary step inherited the expected non-zero code of the last call CMake. [Log Windows](https://github.com/kaifaty/GothicAI/actions/runs/44272447131/job/134692170982).
-   - **Component.** The program is combined with `engine-platform` and island code, without a library `OpenGothic`. The layout map check is made into the general `engine_link_map_check` (`cmake/EnginePlatform.cmake`): from mixed libraries, the 22 of the object enters the program, all from the platform or island.  `Gothic::inst()` call drops layout, `ProgramData::readIndex` call drops card check.
+   - **Component.** The program is combined with `engine-platform` and island code, without a library `Jivat`. The layout map check is made into the general `engine_link_map_check` (`cmake/EnginePlatform.cmake`): from mixed libraries, the 22 of the object enters the program, all from the platform or island.  `Gothic::inst()` call drops layout, `ProgramData::readIndex` call drops card check.
    - **What's inside.**
      - The frame cycle: two frames in flight, the time step is exactly 1/60 s, so the `--demo` track gives the same path on any machine.
      - `island::Services : GameServices`: noon, time is up.
@@ -223,7 +223,7 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
      - Land loading – the same 7 calls as in `World::updateLandscape`.
      - Canopy and 8 of boulders with static collision, 2 of fire at the canopy.
      - Flags `--data`, `--frames`, `--capture`, `--demo`, `--time`, `--size`.
-     -  `OPENGOTHIC_*` variables are not required to run.
+     -  `JIVAT_*` variables are not required to run.
    - **Body numbers and slope limit 35°** —  `island/content/islandbody.h`, common to the program and content test.
    - **Test `gothic-island-program-test`** without a window, `Gothic` and base checks: stand on the ground, pace and running, jump, slope limit (32° and 38° ramps), ford, boulder. The world numbers are written in the test itself. Passes on Ryzen (Vulkan) and Mac (Metal).
    - **Window on Mac (M1 Pro):** median frame 8 ms, p95 9 ms, focus in 120 Hz screen. The first run compiles shaders near 45 s, the cache lies in the folder of the island.
@@ -236,14 +236,14 @@ Each task is a separate PR with a pre- and post-census census. Performers - acco
 7. **8.7. Script and acceptance for Ryzen.** Performer - Codex, test bench.
    -  `--script` mode: route through 3 boundary pieces, jump, shots at three points.
    - `events.jsonl`: position, touching the ground, changing pieces, loading textures, all open files (from `contentcensus`).
-   - `scripts/island.sh` runs it on Ryzen via `gq` in a clean environment: empty `HOME`, no `OPENGOTHIC_BASE*`, no path to installation.
+   - `scripts/island.sh` runs it on Ryzen via `gq` in a clean environment: empty `HOME`, no `JIVAT_BASE*`, no path to installation.
 
    Ready when the run is over, no file is open outside the island folder and system paths, and the clip is shown to the user.
 
    **Outcome.**
    - #1353, `main` `bd9b6584c`.
      - The program received `--script` mode ( `island/scripts/route.txt`, 60 s) and a journal `--events`.
-     - `scripts/island.sh` assembles the island on Ryzen and passes the route through `gq` with a window  `env -i` with empty `HOME`, no `OPENGOTHIC_BASE*`, `GOTHIC_DIR` and path to installation. Launching under way `strace -f`.
+     - `scripts/island.sh` assembles the island on Ryzen and passes the route through `gq` with a window  `env -i` with empty `HOME`, no `JIVAT_BASE*`, `GOTHIC_DIR` and path to installation. Launching under way `strace -f`.
      - The verdict passes `scripts/island_check.py`. Allowed places – clear list in the code. Failure to open a file is also considered.
    - **Run:**
      - 4 boundary of pieces: one on z, three on each x;
@@ -275,7 +275,7 @@ After 8.1, 8.4 and 8.5 are independent of 8.2 and 8.3 and can run in parallel. 8
 **Step acceptance result 8** (2026-11-14, `main` `bd9b6584c`):
 - **The layout, yes.**
   - `engine-platform-link` it is a complete platform with empty `main`.
-  - `engine-island`  `gothic-island-program-test` is only compiled with the island’s platform and code, without a library `OpenGothic`. The layout map is checked at each assembly: of the mixed libraries only the platform (23 object) and the island are checked (22).
+  - `engine-island`  `gothic-island-program-test` is only compiled with the island’s platform and code, without a library `Jivat`. The layout map is checked at each assembly: of the mixed libraries only the platform (23 object) and the island are checked (22).
   - Includings of platform versus layers - 0, access to VM — 0, other people's definitions — 0.
 - **Launching without the original - yes.** `scripts/island.sh`  Ryzen in clean environment: 1479 tracks in `strace`, none off-island and system tracks. Motion - on clips 8.6 and 8.7, clips shown to the user.
 - **No regression - partially.**
@@ -284,7 +284,7 @@ After 8.1, 8.4 and 8.5 are independent of 8.2 and 8.3 and can run in parallel. 8
   - **`npc-day-parity` "before and after the 8"step, it was not launched.**  NPC logic is not touched by the 8 step, and transfers without changing behavior on `AGENTS.md` are accepted without bench parity. The base's footprint has also changed in 8.3 (#1312), so the "to" run needs an old base.
 - **Duty of step 8:**
   - #1260 — journal assistants go through the test bench index;
-  - #1331 — body samples only hash `libOpenGothic.a`.
+  - #1331 — body samples only hash `libJivat.a`.
 
 ## Outside the box
 

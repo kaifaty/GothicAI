@@ -27,9 +27,9 @@ worldSounds=1
 INI
 cd "$out/run"
 started=$SECONDS
-env TEMPEST_BACKGROUND=1 TEMPEST_WINDOW_SIZE=800x600 OPENGOTHIC_NPC_SIM_TIER=full \
-  OPENGOTHIC_BENCH="$task/inputs/${SCENARIO:-npc-day-smoke}.bench" OPENGOTHIC_BENCH_OUT="$out" "$@" \
-  timeout "${GAME_TIMEOUT:-900}" "$task/build/opengothic/Gothic2Notr" -g "$GOTHIC_DIR" -window -devmode -nomenu -w NEWWORLD.ZEN -nointro -g2 -window \
+env TEMPEST_BACKGROUND=1 TEMPEST_WINDOW_SIZE=800x600 JIVAT_NPC_SIM_TIER=full \
+  JIVAT_BENCH="$task/inputs/${SCENARIO:-npc-day-smoke}.bench" JIVAT_BENCH_OUT="$out" "$@" \
+  timeout "${GAME_TIMEOUT:-900}" "$task/build/jivat/Gothic2Notr" -g "$GOTHIC_DIR" -window -devmode -nomenu -w NEWWORLD.ZEN -nointro -g2 -window \
   >"$out/game.log" 2>&1
 rc=$?
 echo "wall $((SECONDS-started))s rc=$rc" | tee "$out/wall.txt"

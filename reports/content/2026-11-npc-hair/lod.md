@@ -8,13 +8,13 @@ The rows should be worth the size of the head on the screen: the face - about as
 
 ## Implementation
 
-- **List instead of selection in shader.** The strands in the file are mixed into groups: hair, short hair, beard, bristles. The loader ([`groommesh.cpp`](../../../OpenGothic/common/graphics/mesh/groommesh.cpp)) distributes the clusters interspersed, evenly. So any beginning of the list is the same proportion of hair, beard and bristles. The level is just how many smacks you draw from the beginning. It doesn't add to memory.
-- **Share by size on screen** ([`VisualObjects::preFrameUpdateStrands`](../../../OpenGothic/common/graphics/visualobjects.cpp)). Each frame is counted as how many pixels on the screen is the average strand, 0,15 mm. The strands merge until one becomes the width of the `OPENGOTHIC_GROOM_LOD` pixel (0,5 by default): the proportion of = is the width of the strand / (0,5 × pixel at the head). Lower border — 2 %. Level step - 1/8 doubling. The level changes only when the desired one is a step away, so there is no blinking between two neighboring ones.
+- **List instead of selection in shader.** The strands in the file are mixed into groups: hair, short hair, beard, bristles. The loader ([`groommesh.cpp`](../../../Jivat/common/graphics/mesh/groommesh.cpp)) distributes the clusters interspersed, evenly. So any beginning of the list is the same proportion of hair, beard and bristles. The level is just how many smacks you draw from the beginning. It doesn't add to memory.
+- **Share by size on screen** ([`VisualObjects::preFrameUpdateStrands`](../../../Jivat/common/graphics/visualobjects.cpp)). Each frame is counted as how many pixels on the screen is the average strand, 0,15 mm. The strands merge until one becomes the width of the `JIVAT_GROOM_LOD` pixel (0,5 by default): the proportion of = is the width of the strand / (0,5 × pixel at the head). Lower border — 2 %. Level step - 1/8 doubling. The level changes only when the desired one is a step away, so there is no blinking between two neighboring ones.
 - **The remaining strands are wider**: and the number of the stains is less than the (number of stains, `strandExpand`). The hair covering of the head is the same.
 - **The shadow is the first eighth of what is drawn in the frame** (`StrandShadowList` in `scene.glsl`). Shadow screening (`Visibility` for cascades, `VSM-visibility`) takes only her from the list, tapes in the shadows are eight times wider. Previously, the share for the shadow was chosen by the top shader, and the screening and tops were paid for all strands.
 - **The rods don't block.** Passing the barriers in front of the G buffer (`VF_HIZ`) lets them through: thin tape does not cover anything, and the screening cost as much as everything else.
 
-Turn off levels: `OPENGOTHIC_GROOM_LOD=0` - all strands always, shadow still from part eight.
+Turn off levels: `JIVAT_GROOM_LOD=0` - all strands always, shadow still from part eight.
 
 Share by calculation (vertical angle of camera 67,5°, 1080 rows):
 
@@ -25,7 +25,7 @@ Share by calculation (vertical angle of camera 67,5°, 1080 rows):
 
 ## Cost
 
-Ryzen, RTX 3080, 1920×1080, VSM,  `face` and `face-far` test benchs from [price-measurement](cost.md), through the aisles (`OPENGOTHIC_GPU_PASSES=1`). Addition of passages that draw and sift geometry to the head without strands, MS:
+Ryzen, RTX 3080, 1920×1080, VSM,  `face` and `face-far` test benchs from [price-measurement](cost.md), through the aisles (`JIVAT_GPU_PASSES=1`). Addition of passages that draw and sift geometry to the head without strands, MS:
 
 | Type | Stick it all together | Default levels | among `GBuffer` | shadow (`VSM-visibility` + `VSM-rendering`) |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ What I see in my assessment. The user on the sheet and the clip of the passage a
 
 ```
 # personnel and travel at the same level (Ryzen)
-TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen OPENGOTHIC_GROOM_LOD=0.5 \
-  OPENGOTHIC_CONTENT=<корень контента> scripts/bench.sh scripts/bench/hair-lod.bench <папка>
-# price: as in cost.md, with OPENGOTHIC_GROOM_LOD in PERF_ENV
+TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen JIVAT_GROOM_LOD=0.5 \
+  JIVAT_CONTENT=<корень контента> scripts/bench.sh scripts/bench/hair-lod.bench <папка>
+# price: as in cost.md, with JIVAT_GROOM_LOD in PERF_ENV
 ```

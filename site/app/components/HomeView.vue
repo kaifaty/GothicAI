@@ -29,7 +29,7 @@ const demos = h.features.map((feature: { post: string; title: string; text: stri
           :phone="{ media: '(max-width: 59.99rem)', rest: '(min-width: 60rem)', widths: [800], sizes: '100vw' }" fetchpriority="high" preload />
       </div>
       <div class="pitch">
-        <p class="eyebrow">{{ h.eyebrow }} · OpenGothic</p>
+        <p class="eyebrow">{{ h.eyebrow }} · Jivat Engine</p>
         <h1>{{ h.headline }}<br><span>{{ h.headline_end }}</span></h1>
         <p class="lede">{{ h.lede }}</p>
         <a class="button explore" :href="map">

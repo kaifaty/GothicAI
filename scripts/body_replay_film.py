@@ -3,7 +3,7 @@
 
 The headless runner has no picture. A lockstep episode recorded with the RL collector
 (--keep-journals) is replayed in Gothic2Notr by the bench command `bodyreplay`
-(OpenGothic/common/game/bodyreplay.h): the same arena reset at the same scenario line, the
+(Jivat/common/game/bodyreplay.h): the same arena reset at the same scenario line, the
 primary's accepted commands issued after the same number of steps. The rendered run writes the
 runner's journals, so scripts/body_schedule_equivalence.py checks the film against the
 recording before anyone looks at it.
@@ -134,11 +134,11 @@ def render(args) -> int:
         shutil.copy(args.save, run/"world-components/save_slot_1.sav")
         width, height = args.size.split("x")
         env = {**os.environ, "GOTHIC_AI": "0", "TEMPEST_BACKGROUND": "1",
-               "TEMPEST_WINDOW_SIZE": window_size, "OPENGOTHIC_TEXTURES": args.textures,
-               "OPENGOTHIC_BODY_TRACE": "1", "OPENGOTHIC_BODY_ANIMATION_RNG": "isolated",
-               "OPENGOTHIC_BODY_SCRIPT_RNG": "isolated", "OPENGOTHIC_BENCH_REALTIME": "1",
-               "OPENGOTHIC_PHYSICS_THREADS": "0",
-               "OPENGOTHIC_BENCH": str(out/"scene.bench"), "OPENGOTHIC_BENCH_OUT": str(out)}
+               "TEMPEST_WINDOW_SIZE": window_size, "JIVAT_TEXTURES": args.textures,
+               "JIVAT_BODY_TRACE": "1", "JIVAT_BODY_ANIMATION_RNG": "isolated",
+               "JIVAT_BODY_SCRIPT_RNG": "isolated", "JIVAT_BENCH_REALTIME": "1",
+               "JIVAT_PHYSICS_THREADS": "0",
+               "JIVAT_BENCH": str(out/"scene.bench"), "JIVAT_BENCH_OUT": str(out)}
         for key in ("DISPLAY", "WAYLAND_DISPLAY"):
             env.pop(key, None)
         argv = [str(args.game.resolve()), "-g", str(args.assets.resolve()), "-window", "-devmode", "-save", "1"]
@@ -149,7 +149,7 @@ def render(args) -> int:
             for key in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES", "LP_NUM_THREADS", "ALSOFT_DRIVERS"):
                 env.pop(key, None)
             env["TEMPEST_AUDIO_LOOPBACK"] = "48000"
-            env.setdefault("OPENGOTHIC_BENCH_ENCODER", "-c:v h264_videotoolbox -b:v 24M")
+            env.setdefault("JIVAT_BENCH_ENCODER", "-c:v h264_videotoolbox -b:v 24M")
             (run/"Gothic.ini").write_text("[INTERNAL]\nvidResIndex=0\n[SOUND]\n"
                                          "soundVolume=1\nmusicVolume=0\nmusicEnabled=0\nworldSounds=0\n")
         else:

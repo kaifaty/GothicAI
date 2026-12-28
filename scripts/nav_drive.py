@@ -190,13 +190,13 @@ def collect(args):
     action_mode = getattr(args, "action_mode", "argmax")
     if action_mode not in ("argmax", "sample"):
         raise ValueError("--action-mode must be sample or argmax")
-    args.force_pace = getattr(args, "force_pace", None) or os.environ.get("OPENGOTHIC_NAV_FORCE_PACE") or None
+    args.force_pace = getattr(args, "force_pace", None) or os.environ.get("JIVAT_NAV_FORCE_PACE") or None
     if args.force_pace not in (None, "walk", "run"):
-        raise ValueError("OPENGOTHIC_NAV_FORCE_PACE must be walk or run")
+        raise ValueError("JIVAT_NAV_FORCE_PACE must be walk or run")
     if args.force_pace is not None:
         if action_mode != "sample":
             raise ValueError("Forced pace requires sampled evaluation drive")
-        os.environ["OPENGOTHIC_NAV_FORCE_PACE"] = args.force_pace
+        os.environ["JIVAT_NAV_FORCE_PACE"] = args.force_pace
     pairs = load_pairs(args)
     selected = indices(args, pairs)
     if args.list_indices:
@@ -213,7 +213,7 @@ def collect(args):
             raise ValueError(f"--{name} must exist")
     args.cache.mkdir(parents=True, exist_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)
-    os.environ["OPENGOTHIC_BODY_TRACE"] = "0"
+    os.environ["JIVAT_BODY_TRACE"] = "0"
     collector = module("collect_nav_demos")
     worker_args = copy(args)
     worker_args.output = args.output / "runner-work"
@@ -291,7 +291,7 @@ def speed(args):
     pair = max(candidates, key=lambda value: (value["teacher_elapsed_ms"], -value["index"]))
     args.cache.mkdir(parents=True, exist_ok=True)
     args.output.mkdir(parents=True, exist_ok=True)
-    os.environ["OPENGOTHIC_BODY_TRACE"] = "0"
+    os.environ["JIVAT_BODY_TRACE"] = "0"
     collector = module("collect_nav_demos")
     worker_args = copy(args)
     worker_args.output = args.output / "performance" / "runner-work"

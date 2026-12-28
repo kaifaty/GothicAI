@@ -9,15 +9,15 @@ The weights were read unchanged:
 
 Set: `splits.validation` in `/mnt/shared/gothic-ai/nav-demos-v5/manifest.json`, family `approach,object,point`; detour — `/mnt/shared/gothic-ai/archive/nav-bc4-20261030/input/detour-val.jsonl`, same copy as in round1. Two references setup-rejection reused; one of them is approach. In all four configurations, the `(family, id, action_seed)` set coincided with the historical HD/r1 set on this one seed.
 
-The base in all new `episode.json` and summary: `ea8c24940fb0ddcaf787e842f96babea96a5d639086fda0b69ceb4f765f77220`, format `2e0ce75f8375bf11416a3a84686f41e0afc5f433317afbaad81a7da9f03eda35`. Explicit `OPENGOTHIC_BASE` points to this NAS database via its own link; `OPENGOTHIC_BASE_CACHE/STORE` — inside. CV, gaze, journey memory 4 scaled, without familiar; sampling, β=0, 16 worker. Training didn't start.
+The base in all new `episode.json` and summary: `ea8c24940fb0ddcaf787e842f96babea96a5d639086fda0b69ceb4f765f77220`, format `2e0ce75f8375bf11416a3a84686f41e0afc5f433317afbaad81a7da9f03eda35`. Explicit `JIVAT_BASE` points to this NAS database via its own link; `JIVAT_BASE_CACHE/STORE` — inside. CV, gaze, journey memory 4 scaled, without familiar; sampling, β=0, 16 worker. Training didn't start.
 
 ## Audit runner
 
-Source round1: `~/gothic-ai/nav-dagger4/source/OpenGothic/` on Ryzen. In the tree validation/detour-validation file `identity.json` foundless; the revision is determined by comparing Git blob SHA-1 archive files. All files present (3201) matched `OpenGothic/` revision **`cae7359833965fa1ea4eb856d7afe66a5c7ccef1`**. The only missing 3202 file is `lib/ZenKit/vendor/doctest/doc/markdown/build-systems.md` documentation, not included in the assembly and fingerprint of the importer. The same tree engine has `8043cc5395f04d589f401742e4fe9cab2661478a`; SHA-1 tree-line `OpenGothic/`: `9c77f5484af01c9774ea2ef2ecdffe30061369eb`.
+Source round1: `~/gothic-ai/nav-dagger4/source/Jivat/` on Ryzen. In the tree validation/detour-validation file `identity.json` foundless; the revision is determined by comparing Git blob SHA-1 archive files. All files present (3201) matched `Jivat/` revision **`cae7359833965fa1ea4eb856d7afe66a5c7ccef1`**. The only missing 3202 file is `lib/ZenKit/vendor/doctest/doc/markdown/build-systems.md` documentation, not included in the assembly and fingerprint of the importer. The same tree engine has `8043cc5395f04d589f401742e4fe9cab2661478a`; SHA-1 tree-line `Jivat/`: `9c77f5484af01c9774ea2ef2ecdffe30061369eb`.
 
 In the temporary local branch `codex/nav-pace-runner-20261101` from `cae735983` cherry-pick transferred only `4fbcf6145` and `75b44b58f`; obtained by `c2f7353c1` and `bfad5ec104736fb392938cbfade3626e326b8cd6`. V C++ only six lines added override in `navdemos.cpp`. The branch has not been published; main code PR #676 unchanged. When the configuration of the build separately checked the match `BaseFormatSha256` with `2e0ce75f…eda35`.
 
-`OPENGOTHIC_NAV_FORCE_PACE=walk|run` redefined `keys.walk` to `select()` after all RNG samples. CLI: `nav_rl.py drive --force-pace walk|run`. In the new metrics, `forced_pace` is equal to `run` or `walk`; flagless and variable — `null`.  run episodes of walk = 0 solutions;  walk episodes of walk = 100% solutions. The final line of reset is not included in the share of decisions.
+`JIVAT_NAV_FORCE_PACE=walk|run` redefined `keys.walk` to `select()` after all RNG samples. CLI: `nav_rl.py drive --force-pace walk|run`. In the new metrics, `forced_pace` is equal to `run` or `walk`; flagless and variable — `null`.  run episodes of walk = 0 solutions;  walk episodes of walk = 100% solutions. The final line of reset is not included in the share of decisions.
 
 ## Step limits
 

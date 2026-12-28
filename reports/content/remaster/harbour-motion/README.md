@@ -180,7 +180,7 @@ r4 reception rejected: the pole is too dense, at night the smoke glows. After se
 
 So the texture is different: alpha `FIRESMOKE` multiplied by round soft window, RGB white. The window is equal to 1 inside the 0,45 half-side and 0 further 0,78. At the extreme 12 %, the alpha square is zero, so the edge of the sprit is not visible. Alpha Peak Remains 0,867. The color of the smoke now only sets the color of the top, as the card believes.
 
-Textures collect [`own_texture.py`](smoke-screen/own_texture.py) from the player base. It does not lie in git: it is derived from the original. The game is currently only available through `OPENGOTHIC_TEXTURES`: the name `OWN_HUT_SMOKE.png`, in the game `visName_S` — `OWN_HUT_SMOKE.TGA`. In order to deliver it, particles must read textures from the textures `content/materials` (step E4 research). Without this step, an emitter with such a texture in the game is not created. Both sides are shot with the same `OPENGOTHIC_TEXTURES`: the script transmits it through the camera `QUALITY_PILOT_TEXTURES`.
+Textures collect [`own_texture.py`](smoke-screen/own_texture.py) from the player base. It does not lie in git: it is derived from the original. The game is currently only available through `JIVAT_TEXTURES`: the name `OWN_HUT_SMOKE.png`, in the game `visName_S` — `OWN_HUT_SMOKE.TGA`. In order to deliver it, particles must read textures from the textures `content/materials` (step E4 research). Without this step, an emitter with such a texture in the game is not created. Both sides are shot with the same `JIVAT_TEXTURES`: the script transmits it through the camera `QUALITY_PILOT_TEXTURES`.
 
 **Run.** There is one emitter over each failure, instead of the previous ones 3 + 2. Failures are taken on the grid `roofholes-2`:
 - `HAFEN04` — 120 × 37 see along x, center (2859, −2428), edge at height 207;
@@ -249,7 +249,7 @@ Movement: pro 0,7 plume |ΔY| change 0,5–1,9 level, A, on 0,0–0,3. No synchr
 
 The reason is code:
 - `Renderer::draw` draws fog (`drawFog`) after transparent (`drawTranslucent`).
-- The fog ([`fog.frag`](../../../../OpenGothic/shader/sky/fog.frag)) takes depth from the z buffer, and the particles do not write depth. So the fog considers them to be the background behind them, and folds over the scales One / OneMinusSrcAlpha.
+- The fog ([`fog.frag`](../../../../Jivat/shader/sky/fog.frag)) takes depth from the z buffer, and the particles do not write depth. So the fog considers them to be the background behind them, and folds over the scales One / OneMinusSrcAlpha.
 - On the pixel of the sky, the transparency of the 1 fog, but adds all the haze to the far boundary (`lum × GSunIntensity × exposure`). It grows with the power of the sun, so it is almost gone at night.
 
 In `huts-north` at noon, this haze is about 90 % of the brightness of the sky. Even a very opaque black particle would darken the sky at 2–3 level. Target "darker than the sky on 8–20"^ data is not achievable, and correction of particle illumination (E1) does not change that. The krone smoke is weakened by a 2,7 -fold: g115 a52 without this error would have yielded about +14 at the target +10…+20. This estimate, not frozen, and measurement did not confirm it: after correcting the fog g115 a52 gave +4,9 to the crown (see "r5 after correcting the fog").
@@ -319,7 +319,7 @@ Option: gray 75, alpha 52. Only he has a sign that is true in both angles: day t
 - **engine:** the particle takes texture from `content/materials`, step E4, [#695](https://github.com/kaifaty/GothicAI/pull/695). No4 smoke emitters are not created;
 - **kit:** `motion-4` and `harbour-motion-4` (`lightfix-2` + `rigging-26` + `life-8` + `motion-4`); `compose` now the records are only transferred from `albedo`.
 
-Clip filmed with one entry `gq` assembly-wise `main` `243584ddf` er4paired with side A. Script - [`capture_clip.sh`](smoke-screen/capture_clip.sh), script — [`harbour-motion-clip.bench`](../../../../scripts/content/harbour-motion-clip.bench) (`harbour_motion.py bench --clip`).  `huts` and `huts-north`: Noon, then midnight; frames via 13 c, then 15 with video (30 frames/s). `OPENGOTHIC_TEXTURES` flat.
+Clip filmed with one entry `gq` assembly-wise `main` `243584ddf` er4paired with side A. Script - [`capture_clip.sh`](smoke-screen/capture_clip.sh), script — [`harbour-motion-clip.bench`](../../../../scripts/content/harbour-motion-clip.bench) (`harbour_motion.py bench --clip`).  `huts` and `huts-north`: Noon, then midnight; frames via 13 c, then 15 with video (30 frames/s). `JIVAT_TEXTURES` flat.
 - **E4 work.** In the census, `OWN_HUT_SMOKE.TGA` - a replacement `materials/own-hut-smoke/albedo.dds`. Screening: All 54 recordings of the set have been replaced.
 - **Same smoke as g75 a52 in r5.** ΔY to A in the plume body differs no more than by 0,4 level ([`tone_r6.py`](smoke-screen/tone_r6.py), [`r6-tone.json`](smoke-screen/r6-tone.json)). Restrictions pass: at night to the sky +0,4…+0,7, coverage by day 0,12–0,13.
 - **Movement.** There are no jumps and blinking in the clip: the average change in the brightness of the plume from frame to frame of the 0,03–0,12 level, the maximum ~1, as the codec noise of the A. Breathing is slow: the average ΔY of the plume is within ±0,2 level per 15 s

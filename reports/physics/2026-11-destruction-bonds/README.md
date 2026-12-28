@@ -102,7 +102,7 @@ The rule of determinism.
 6. **Push.** Single chunks get `FractureMotion` as they do now. A group of several pieces receives an inherited movement and a blow with attenuation from its center of mass, without a push from the center of the thing and without rotation.
 7. **Filter hoops - between groups.** The `METAL` group only does not encounter groups of its own fault in which there are `WOOD`.
 
-Numbers change without assembly: `OPENGOTHIC_FRACTURE_BONDS="fist=20,one=35,two=55,arrow=12,impact=30,nail=1,hoop=1,groove=1.2,dowel=0.8,along=0.7,across=1.5,ring=0.75,remnant=0.5"`. They're picked up by clip.
+Numbers change without assembly: `JIVAT_FRACTURE_BONDS="fist=20,one=35,two=55,arrow=12,impact=30,nail=1,hoop=1,groove=1.2,dowel=0.8,along=0.7,across=1.5,ring=0.75,remnant=0.5"`. They're picked up by clip.
 
 **Cleaning, residues and preservation - by group.**
 - The group disappears.
@@ -162,7 +162,7 @@ The boards of one wall are not connected. Each rivet or half of the barrel is he
 
 ## Linked clip
 
-2026-11-08, branch `codex/debris-bonds`. The engine reads the connections (1 and 3 "Method"), the `working-13` set carries them.  `OPENGOTHIC_FRACTURE_BONDS` and fly-off numbers are silent, nothing was picked up. Second circle: the hoop rule (3, the user's decision on the first clip) and the camera from the impact side. Third: the hero leaves the gap in front of a large "couple".
+2026-11-08, branch `codex/debris-bonds`. The engine reads the connections (1 and 3 "Method"), the `working-13` set carries them.  `JIVAT_FRACTURE_BONDS` and fly-off numbers are silent, nothing was picked up. Second circle: the hoop rule (3, the user's decision on the first clip) and the camera from the impact side. Third: the hero leaves the gap in front of a large "couple".
 
 **Test setup** — `own-wood-fracture-clip`, Ryzen,  1280×720 window, the same single-handed weapon hitting +z. "Was" - `working-12` (no ties), "became" - `working-13`, the same engine and the same cameras. Clips (left "was: no ties", right "became: links") collected [`make_clip.py`](../../content/2026-11-wood-fracture/clips/make_clip.py) notes about the tree:
 - [`clips/barrel-was-now.mp4`](clips/barrel-was-now.mp4) — barrel;
@@ -232,7 +232,7 @@ Groups with names of pieces give [`clip_groups.py`](clip_groups.py). Order of th
 
 1. **Remainder** — multi-piece. A single piece is one detail, it does not break further, only pushes, as it is now.
 2. **What's hitting.** The blade and fist as the rest stopped the swing; arch; spell-power. The kind of blow is the same `FractureHit`. The push (`Impact`: body against body, residue against ground) does not break the remainder in this step: otherwise the pieces of the first breakage would break when falling, and the accepted appearance would change. Hitting the ground is the next step.
-3. **Safety margin.** The whole thing accumulates damage to `health` of its class. The rest is saved the same way, his stock — `health × доля объёма × remnant`.  `remnant = 0,5` default: broken thing shattered, nails half out, hoop loose. At `remnant = 0`, breaks every beat. The new number is in `OPENGOTHIC_FRACTURE_BONDS`, along with the rest. A hit below stock only pushes the rest, as it is now.
+3. **Safety margin.** The whole thing accumulates damage to `health` of its class. The rest is saved the same way, his stock — `health × доля объёма × remnant`.  `remnant = 0,5` default: broken thing shattered, nails half out, hoop loose. At `remnant = 0`, breaks every beat. The new number is in `JIVAT_FRACTURE_BONDS`, along with the rest. A hit below stock only pushes the rest, as it is now.
 4. **Rule** —  1–5 "Method", but only over the surviving links within the impact residue. The point of impact is translated into the system of pieces through the posture of the body residue. The next piece of the leftover is not the `METAL`. The hoop ring counts all of its `HOOP` ties, broken before. The power of the spell tears all the remnant's ties.
 5. **New bodies.** Each new group and each piece receives the speed of the old body in its center of mass (`v + ω × r`) and the push on the 6 item "Method": center - center of mass of the residue. Filter hoops - between all groups of things.
 6. **One stroke, one break of the remainder**, whole-piece.
@@ -371,7 +371,7 @@ What you can see:
 - **To 2 lie with rivet (79–90°), almost all out.** Their center goes to 50–55 cm - this is half the length of the rivet 110 cm. And the ones that started in are falling out (`stave-14`, `stave-12`).
 - **The rays give not a push, but a rollover.** The rivet without hoops and neighbors capsizes itself, through the lower edge outwards. The `hoop-1…4` hoops had already fallen by the ring rule by this time.
 
-**Comparison A (`ring=0.5`) and B (`ring=0.75`).** 2026-11-10, same booth, cameras and punches; B then I asked the variable `OPENGOTHIC_FRACTURE_BONDS="ring=0.75"`. Option A is left for comparison.
+**Comparison A (`ring=0.5`) and B (`ring=0.75`).** 2026-11-10, same booth, cameras and punches; B then I asked the variable `JIVAT_FRACTURE_BONDS="ring=0.75"`. Option A is left for comparison.
 
 **User solution (2026-11-10): "B, hoops hold".** Since then, `ring=0.75` has been silenced in the code, and clips of the "Repeat Blow Clip" section are filmed with it.
 

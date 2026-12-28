@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare shader build variants from the A/B runs of perf.sh with OPENGOTHIC_GPU_PASSES=1.
+"""Compare shader build variants from the A/B runs of perf.sh with JIVAT_GPU_PASSES=1.
 
     python3 compare.py <runs.tsv> [--top N]
 

@@ -63,7 +63,7 @@ Body posture before reset in OFF (same in the scene/control):
 
 ## Native contract and inspections
 
-existing `OpenGothic/tests/physics_contract.cpp` added `testItemDeepestContact`: both finished shells (75 and 92 vertices in the frame of the body, meters), quaternions, positions and mass `7800 × исходный объём`. All **167/167 top** checked with unloadings unchanged. Volume of cane/rapier — **0,00205267756 / 0,00332153379 m³**. Each support is one initial horizontal triangle: `C_Object` for the cane shelf and `C_Landscape` for the rapier. Uses real `CollisionWorld` with its settings and native step 1/60 s; the form is not built again from game assets.
+existing `Jivat/tests/physics_contract.cpp` added `testItemDeepestContact`: both finished shells (75 and 92 vertices in the frame of the body, meters), quaternions, positions and mass `7800 × исходный объём`. All **167/167 top** checked with unloadings unchanged. Volume of cane/rapier — **0,00205267756 / 0,00332153379 m³**. Each support is one initial horizontal triangle: `C_Object` for the cane shelf and `C_Landscape` for the rapier. Uses real `CollisionWorld` with its settings and native step 1/60 s; the form is not built again from game assets.
 
 ON leaves full-time refunds on, counts messages `item recovered`checks 300 steps, maximum <5 sm COM flat-foot. OFF only disables insurance refunds of intersections through existing `setItemWakeEnabled(false)`To see your own dynamics Jolt: for 20 stepping-step COM must pass under the plane. The solver parameters in OFF remain standard.
 
@@ -140,4 +140,4 @@ Offline test bench in this task was not started: the diagnosis was accepted read
 
 Prior to the editing was 636/660 (96,364%), except for 74,73 cm and 2 returns.  OLDWORLD 1644 — 0,660 cm  ADDONWORLD 6863 — 1,268 cm, both without return. No new items larger than 1 m. The same four contracts on the merged branch: exit 0.
 
-The runs were off `OPENGOTHIC_BASE_FINGERPRINT=7d2c94ec…`: that night common `~/gothic-ai/game-base.json` on Ryzen pointed `3f6b…` other importer format from the branch (outside the branch `main`), and the game refused to start with `base importer format differs`. The base format inputs between `d73a55aa7` and `main` have not changed.
+The runs were off `JIVAT_BASE_FINGERPRINT=7d2c94ec…`: that night common `~/gothic-ai/game-base.json` on Ryzen pointed `3f6b…` other importer format from the branch (outside the branch `main`), and the game refused to start with `base importer format differs`. The base format inputs between `d73a55aa7` and `main` have not changed.

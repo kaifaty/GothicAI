@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/shader/lighting/rt/probe_aux.comp b/OpenGothic/shader/lighting/rt/probe_aux.comp
+diff --git a/Jivat/shader/lighting/rt/probe_aux.comp b/Jivat/shader/lighting/rt/probe_aux.comp
 index 74a98f9a9..6f42d742f 100644
---- a/OpenGothic/shader/lighting/rt/probe_aux.comp
-+++ b/OpenGothic/shader/lighting/rt/probe_aux.comp
+--- a/Jivat/shader/lighting/rt/probe_aux.comp
++++ b/Jivat/shader/lighting/rt/probe_aux.comp
 @@ -248,6 +248,11 @@ void pruneProbe(const uint probeId) {
          bits |= SEEN_BIT;
        if((bits & TRACED_BIT)!=0)
@@ -53,10 +53,10 @@ index 74a98f9a9..6f42d742f 100644
      }
 
    if(!fresh) {
-diff --git a/OpenGothic/shader/lighting/rt/probe_common.glsl b/OpenGothic/shader/lighting/rt/probe_common.glsl
+diff --git a/Jivat/shader/lighting/rt/probe_common.glsl b/Jivat/shader/lighting/rt/probe_common.glsl
 index 6039eec73..498ace4e2 100644
---- a/OpenGothic/shader/lighting/rt/probe_common.glsl
-+++ b/OpenGothic/shader/lighting/rt/probe_common.glsl
+--- a/Jivat/shader/lighting/rt/probe_common.glsl
++++ b/Jivat/shader/lighting/rt/probe_common.glsl
 @@ -78,12 +78,18 @@ struct ProbesHeader { // 64 bytes
    uint offDrop;    // of 1024: the share of the probes no pixel takes that probe_prune frees this frame
    };
@@ -77,10 +77,10 @@ index 6039eec73..498ace4e2 100644
    uint bits;
    };
 
-diff --git a/OpenGothic/shader/lighting/rt/probe_lighting.comp b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+diff --git a/Jivat/shader/lighting/rt/probe_lighting.comp b/Jivat/shader/lighting/rt/probe_lighting.comp
 index 6bc6302fb..354fd364d 100644
---- a/OpenGothic/shader/lighting/rt/probe_lighting.comp
-+++ b/OpenGothic/shader/lighting/rt/probe_lighting.comp
+--- a/Jivat/shader/lighting/rt/probe_lighting.comp
++++ b/Jivat/shader/lighting/rt/probe_lighting.comp
 @@ -37,6 +37,7 @@ const float TMax         = 500*100;      // the shadow rays of the path tracer
  const vec3  NightSky     = vec3(0.3, 0.26, 1)*0.15; // pathtrace.frag: added to the sky of a miss
  // a change of the cube over this (relative, by luminance) drops its history

@@ -14,7 +14,7 @@
 
 ## 2. Traps and bottlenecks in current code
 
-In a parsing [`residentdistrict.cpp`](../../../OpenGothic/common/world/residentdistrict.cpp):
+In a parsing [`residentdistrict.cpp`](../../../Jivat/common/world/residentdistrict.cpp):
 
 1. **O(R × M)  `hasTraveler` check in `advance()` (line 1383–1391).** Every step of the way for each `R` all regions have moved `M` record `activeJourneys`The presence of a traveling traveler turned off the background wave `bgWave` regionwide. *Solution:* the region stays on the main stream only when it really has expired the term of crossing the border (`borderDue <= now`); the passengers in the middle of the road are counted in parallel in the `bgWave`.
 2. **Linear bypass in `flushBorders()` and repeated `collectMassArrivals()`.** The current `flushBorders()` bypasses all `activeJourneys` and `inTransit` on each tick and calls `collectMassArrivals()` (for each traveler separately). *Solution:* three min indexes (`borderDue`, `transitDue`, `returnDue`) with difficulty O(log M) and batch update of affected regions once per round.
@@ -23,7 +23,7 @@ In a parsing [`residentdistrict.cpp`](../../../OpenGothic/common/world/residentd
 
 ## 3. Architecture
 
-- **Module allocation:** internal structures (`WorldTemplate`, `Timeline`, `Region`, `BgWave`, `PrepPool`) is carried out in [`residentdistrict_internal.h`](../../../OpenGothic/common/world/residentdistrict_internal.h) and the routing logic O(log M) `flushBorders` and autonomous migration – to [`residentdistrict_travel.cpp`](../../../OpenGothic/common/world/residentdistrict_travel.cpp) (reduces hot `residentdistrict.cpp`).
+- **Module allocation:** internal structures (`WorldTemplate`, `Timeline`, `Region`, `BgWave`, `PrepPool`) is carried out in [`residentdistrict_internal.h`](../../../Jivat/common/world/residentdistrict_internal.h) and the routing logic O(log M) `flushBorders` and autonomous migration – to [`residentdistrict_travel.cpp`](../../../Jivat/common/world/residentdistrict_travel.cpp) (reduces hot `residentdistrict.cpp`).
 - ** `society-regions` v2 (Manifest backwards compatible):**
   - optional `"link_topology": {"kind": "ring"|"grid", "point": "...", "transit_sec": 120}` block for generating connections in dozens and hundreds of regions;
   - optional `"migrations"`: `from` (name or `"*"`), `to` (name `"*"` or Empty – Deterministic `linksFrom`), `to_point`, `prefix` (Filter by Name/Guild, e.g. `"BAU_"`), `rate_per_hour`, `dwell_min`, `dwell_max`, `min_hour`, `max_hour`, `max_away_pct`.
@@ -47,7 +47,7 @@ In a parsing [`residentdistrict.cpp`](../../../OpenGothic/common/world/residentd
 1. **`gothic-society-core-contract`** (Mac): **PASS** ( `society_travel_contract.cpp` and 7 days of the teacher).
 2. **Functional cycle + save/load v7 (3 of the `farm_a ↔ farm_b ↔ farm_c`, 3 159 residents, teacher + 7 needs, 120 s):**
    - run-through: `auto_departures=148, migrations=30, auto_returns=2, in_transit=2, border_ns=18,1 мкс`;
-   -  `v7` save loading in the middle of active migration (no `OPENGOTHIC_SOCIETY_DISTRICT`): `auto_departures=148, migrations=30, auto_returns=2, in_transit=2, border_ns=15,5 мкс` — **100% match-up**.
+   -  `v7` save loading in the middle of active migration (no `JIVAT_SOCIETY_DISTRICT`): `auto_departures=148, migrations=30, auto_returns=2, in_transit=2, border_ns=15,5 мкс` — **100% match-up**.
 3. **A ladder of scale 10k → 100k → 1M** (`5 / 50 / 500`  `farm-2001`, `link_topology`, `rate_per_hour = 0.005`, `dwell = 60..120` min, teacher + 7 needs `22:50 → 23:02` through the mass shift `23:00:20`, ~1 650 frames, Mac):
 
 | Step | Regions/streams | Departures/transitions/on the way | `border_ns` (setting.) | `max_border_ns` | `total_border_ns` (midframe) | `state_bytes` / resident | Peak RSS |

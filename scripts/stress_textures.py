@@ -9,10 +9,10 @@ four blocks with the same endpoints and its indices repeated 2x2. That is an exa
 enlargement in the compressed domain, so nothing is re-encoded, the old top level stays as the next
 mip and the picture is the same. Bytes grow about `scale^2` times.
 
-The game reads the result with OPENGOTHIC_TEXTURES=<out dir> (reports/performance/2026-11-10-content-stress).
-With --base the result is a whole ready base for OPENGOTHIC_BASE: the enlarged textures, hard links to
+The game reads the result with JIVAT_TEXTURES=<out dir> (reports/performance/2026-11-10-content-stress).
+With --base the result is a whole ready base for JIVAT_BASE: the enlarged textures, hard links to
 every other file of the source base and a rewritten file manifest; the identity and fingerprint stay.
-Run such a base with its own OPENGOTHIC_BASE_CACHE: the derived caches are keyed by the fingerprint.
+Run such a base with its own JIVAT_BASE_CACHE: the derived caches are keyed by the fingerprint.
 Textures without a mip chain (UI, fonts), other formats and sides that are not a multiple of 4 are
 left out and counted: the game then reads their base file.
 """
@@ -214,7 +214,7 @@ def run_base(base: Path, out: Path, scale: int) -> dict:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", type=Path, help="<base>/textures, or a ready base with --base")
-    parser.add_argument("out", type=Path, help="new folder for OPENGOTHIC_TEXTURES, or for OPENGOTHIC_BASE with --base")
+    parser.add_argument("out", type=Path, help="new folder for JIVAT_TEXTURES, or for JIVAT_BASE with --base")
     parser.add_argument("--scale", type=int, choices=(2, 4, 8), default=2, help="side multiplier")
     parser.add_argument("--base", action="store_true", help="write a whole ready base instead of a texture folder")
     args = parser.parse_args(argv)
@@ -223,10 +223,10 @@ def main(argv: list[str]) -> int:
     print(f"stress-textures: {report['written']} textures x{args.scale}: "
           f"{report['bytes_before'] / mib:.1f} -> {report['bytes_after'] / mib:.1f} MiB; skipped {report['skipped']}")
     if args.base:
-        print(f"OPENGOTHIC_BASE={args.out.resolve()}")
-        print(f"OPENGOTHIC_BASE_CACHE={args.out.resolve()}.cache")
+        print(f"JIVAT_BASE={args.out.resolve()}")
+        print(f"JIVAT_BASE_CACHE={args.out.resolve()}.cache")
     else:
-        print(f"OPENGOTHIC_TEXTURES={args.out.resolve()}")
+        print(f"JIVAT_TEXTURES={args.out.resolve()}")
     return 0
 
 

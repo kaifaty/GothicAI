@@ -7,8 +7,8 @@ if [[ "${1:-}" != run ]]; then
   [[ $# == 0 ]] || { echo 'Usage: scripts/navsim/package-remote.sh' >&2; exit 2; }
   revision="$(git -C "$root" rev-parse HEAD)"
   baseline="$(git -C "$root" rev-parse origin/main)"
-  [[ -z "$(git -C "$root" status --porcelain -- OpenGothic scripts)" ]] || {
-    echo 'Commit OpenGothic/ and scripts/ before submitting revisioned runs' >&2; exit 2; }
+  [[ -z "$(git -C "$root" status --porcelain -- Jivat scripts)" ]] || {
+    echo 'Commit Jivat/ and scripts/ before submitting revisioned runs' >&2; exit 2; }
   queue_host="$("$root/scripts/gq" resolve ryzen)"
   task="$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-stand-package" "$HOME"')"
   ssh "$queue_host" "for target in '/mnt/shared/gothic-ai/nav-sim-research/stand/package/$revision' \
@@ -27,13 +27,13 @@ if [[ "${1:-}" != run ]]; then
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$root" && rsync -aR --no-links --exclude=build --exclude='build-*' \
       --exclude=__pycache__ --exclude=.pytest_cache --exclude=.venv --exclude=.git \
-      OpenGothic scripts "$queue_host:$incoming/")
+      Jivat scripts "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$source' 2>/dev/null || { test -d '$source' && rm -rf '$incoming'; }"
   fi
   if ! ssh "$queue_host" "test -d '$before'"; then
     incoming="$before.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
-    git -C "$root" archive "$baseline" OpenGothic scripts | ssh "$queue_host" "tar -xf - -C '$incoming'"
+    git -C "$root" archive "$baseline" Jivat scripts | ssh "$queue_host" "tar -xf - -C '$incoming'"
     ssh "$queue_host" "mv -T '$incoming' '$before' 2>/dev/null || { test -d '$before' && rm -rf '$incoming'; }"
   fi
   GQ_OWNER=nav-sim-stand-package "$root/scripts/gq" submit \
@@ -64,8 +64,8 @@ export TMPDIR="$task/tmp/$revision" UV_CACHE_DIR="$task/uv-cache"
 export VULKAN_SDK="$HOME/gothic-ai/body-baseline/toolchain/vulkan-1.4.341.0"
 export PATH="$HOME/.local/bin:$VULKAN_SDK/bin:$PATH"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OPENGOTHIC_BODY_TRACE=0
-unset OPENGOTHIC_NAV_FORCE_PACE OPENGOTHIC_NAV_JOURNEY_MEMORY OPENGOTHIC_NAV_FAMILIAR_MAP OPENGOTHIC_NAV_PASSAGE_TRACE
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 JIVAT_BODY_TRACE=0
+unset JIVAT_NAV_FORCE_PACE JIVAT_NAV_JOURNEY_MEMORY JIVAT_NAV_FAMILIAR_MAP JIVAT_NAV_PASSAGE_TRACE
 mkdir -p "$TMPDIR" "$raw" "$task/navmesh-$revision"
 exec > >(tee "$raw/run.log") 2>&1
 cd "$source"
@@ -75,29 +75,29 @@ uv venv --python 3.12 "$task/venv-$revision"
 uv pip install --python "$python" numpy
 source scripts/ryzen-build.sh
 build_runner() {
-  ryzen_cmake -S "$1/OpenGothic" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${RYZEN_CMAKE_FLAGS[@]}" -DOPENGOTHIC_JOLT_X86=x86-64-v3 \
+  ryzen_cmake -S "$1/Jivat" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
     -DPython3_EXECUTABLE="$python" \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target gothic-body-runner content-convert "${@:3}" --parallel 4
 }
 game_environment() {
-  unset OPENGOTHIC_BASE OPENGOTHIC_BASE_FINGERPRINT OPENGOTHIC_BASE_CACHE OPENGOTHIC_BASE_STORE OPENGOTHIC_VIDEOS_FINGERPRINT
-  eval "$("$python" scripts/ryzen_game.py --converter "$1/opengothic/content-convert")"
-  export OPENGOTHIC_BASE="/mnt/shared/gothic-ai/base/$OPENGOTHIC_BASE_FINGERPRINT"
-  export OPENGOTHIC_BASE_CACHE="$task/base-cache" OPENGOTHIC_BASE_STORE="$task/base-store"
-  [[ -d "$OPENGOTHIC_BASE" ]] || { echo "No shared base $OPENGOTHIC_BASE" >&2; exit 1; }
+  unset JIVAT_BASE JIVAT_BASE_FINGERPRINT JIVAT_BASE_CACHE JIVAT_BASE_STORE JIVAT_VIDEOS_FINGERPRINT
+  eval "$("$python" scripts/ryzen_game.py --converter "$1/jivat/content-convert")"
+  export JIVAT_BASE="/mnt/shared/gothic-ai/base/$JIVAT_BASE_FINGERPRINT"
+  export JIVAT_BASE_CACHE="$task/base-cache" JIVAT_BASE_STORE="$task/base-store"
+  [[ -d "$JIVAT_BASE" ]] || { echo "No shared base $JIVAT_BASE" >&2; exit 1; }
 }
 build_runner "$source" "$build/after" gothic-navpolicy-contract
 game_environment "$build/after"
-fingerprint="$OPENGOTHIC_BASE_FINGERPRINT"
+fingerprint="$JIVAT_BASE_FINGERPRINT"
 for version in 2 5; do
   "$python" -B -I scripts/check_nav_policy.py --output "$build/fixture-$version" --steps 3 --weight-version "$version"
-  "$build/after/opengothic/gothic-navpolicy-contract" \
+  "$build/after/jivat/gothic-navpolicy-contract" \
     "$build/fixture-$version/fixture.navbc" "$build/fixture-$version/parity.bin.gz"
 done
 cp -n /mnt/shared/gothic-ai/archive/nav-dagger3-20261030/hd-measure-cache/ordinary/*.navmesh "$task/navmesh-$revision/"
-"$python" -X faulthandler -B -I - "$task" "$revision" "$raw" "$build/after/opengothic/gothic-body-runner" <<'PY'
+"$python" -X faulthandler -B -I - "$task" "$revision" "$raw" "$build/after/jivat/gothic-body-runner" <<'PY'
 import os
 from pathlib import Path
 import sys
@@ -130,22 +130,22 @@ weights=/mnt/shared/gothic-ai/nav-pace-v5/run/policy.navbc
 [[ "$(sha256sum "$weights" | cut -d' ' -f1)" == b70d3185c320af0e3c519adc9fd471d5f5df4abf3844bde7cbb39d96ccd351dc ]]
 common=(--inputs "$inputs" --cache "$task/navmesh-$revision" --manifest "$manifest")
 "$python" -B -I scripts/navsim/population_runs.py determinism "${common[@]}" \
-  --runner "$build/after/opengothic/gothic-body-runner" --weights "$old_weights" \
+  --runner "$build/after/jivat/gothic-body-runner" --weights "$old_weights" \
   --output "$raw/determinism" --revision "$revision"
 comparison_rc=0
 if "$python" -c 'import json,sys;sys.exit(not json.load(open(sys.argv[1]))["deterministic"])' "$raw/determinism/determinism.json"; then
   build_runner "$task/main/$baseline" "$build/before"
   game_environment "$build/before"
-  [[ "$fingerprint" == "$OPENGOTHIC_BASE_FINGERPRINT" ]]
+  [[ "$fingerprint" == "$JIVAT_BASE_FINGERPRINT" ]]
   "$python" -B -I scripts/navsim/population_runs.py before "${common[@]}" \
-    --runner "$build/before/opengothic/gothic-body-runner" --weights "$old_weights" \
+    --runner "$build/before/jivat/gothic-body-runner" --weights "$old_weights" \
     --output "$raw/determinism" --after "$raw/determinism/first" --revision "$baseline" || comparison_rc=$?
 else
   echo 'Population is not deterministic: skip before/after comparison; use the reward contract.'
 fi
 game_environment "$build/after"
-OPENGOTHIC_NAV_PASSAGE_TRACE=1 "$python" -B -I scripts/navsim/population_runs.py reference "${common[@]}" \
-  --runner "$build/after/opengothic/gothic-body-runner" --weights "$weights" \
+JIVAT_NAV_PASSAGE_TRACE=1 "$python" -B -I scripts/navsim/population_runs.py reference "${common[@]}" \
+  --runner "$build/after/jivat/gothic-body-runner" --weights "$weights" \
   --output "$raw/reference" --revision "$revision"
 for item in "package:package/$revision" "determinism:determinism/$revision" "reference:reference/$revision"; do
   "$python" -B -I scripts/nas_archive.py move "$raw/${item%%:*}" \

@@ -1,5 +1,5 @@
 # First numerical OFF/ON comparison; no video capture. The hero/human flags are independent.
-# Run fresh processes with OPENGOTHIC_BENCH_TAKE=off|on and MONSTER_CHARACTER_VIRTUAL=0|1.
+# Run fresh processes with JIVAT_BENCH_TAKE=off|on and MONSTER_CHARACTER_VIRTUAL=0|1.
 seed 73024
 cheat god
 set time 12 0

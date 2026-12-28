@@ -89,7 +89,7 @@ Vertebral rotations – 201 people on the track at 5 km/h (Huthwelker et al., 20
 
 ## What our engine and tools can do
 
-Coded `OpenGothic/common`.
+Coded `Jivat/common`.
 
 - **Speed from the clip.** The path by the cycle – shifting the root from the first frame to the last (`Animation::AnimData::setupMoveTr`). Our cycle is obliged to give the same 3,45 m / s running, 1,43 m / s walking and 0,79 m / s sneaking, with a tolerance ±2%.
 - **Transitions - by name.** `Pose::startAnim` it looks for `T_<было>_2_<стало>`, then `T_STAND_2_…`, and `T_…_2_STAND`.
@@ -639,7 +639,7 @@ At the stop, the right foot stands from the first frame, the left is substituted
 
 ### Engine
 
-Module `OpenGothic/common/graphics/mesh/stopfoot.*`, switch `OPENGOTHIC_STOPFOOT=0`.
+Module `Jivat/common/graphics/mesh/stopfoot.*`, switch `JIVAT_STOPFOOT=0`.
 - **Stopping the leg.** From a loop that has run from a quarter to three-quarters of the cycle, `Pose::startAnim` takes the right foot transition: `T_<петля>R_2_<стойка>`. Otherwise, the old one, the left.
 - **Just a clip of yours.** The right-hand crossing is taken if he has a flag `SETTLE` (64). In the database, one clip on the right leg, `T_WALKR_2_WALK`, and it is cut under the old walking loop: in the test environment with it a jump of the 27,9 pose cm vs. 12,9 with the left. So with base clips, behavior doesn't change.
 - **Early exit.** The transition with the `SETTLE` flag is inferior to any other animation from the frame, starting from which the root to the end of the clip moves slower than the 35 cm/s. The stop clip lasts 0,87 s and the control is returned via 0,30 s.
@@ -661,7 +661,7 @@ Module `OpenGothic/common/graphics/mesh/stopfoot.*`, switch `OPENGOTHIC_STOPFOOT
 | repeated pressing through 0,4 with after release: running begins | immediately | immediately |
 | stop step: jump posture, cm | 12,9 | 12,9 |
 
-- The right stop is chosen in all three takes, where the key is released on the right foot (magazine `OPENGOTHIC_STOPFOOT_LOG=1`).
+- The right stop is chosen in all three takes, where the key is released on the right foot (magazine `JIVAT_STOPFOOT_LOG=1`).
 - Start shorter at 43 cm, stop longer at 37 cm: path per take is almost the same.
 - The video "now | own" and the frame sheets – on the storage, in the `anim/2026-11-10-run-startstop`.
 
@@ -769,7 +769,7 @@ Samples, clips, take-ups and a summary of the study lie in the storage, in `anim
 
 ### What's happened
 
-- **Turning roll and slope** the engine has: module `lean` (`OPENGOTHIC_LEAN=0`). On the run, the body leans into a turn to 14°, the body leans forward uphill and back downhill. It only works in walking and running states.
+- **Turning roll and slope** the engine has: module `lean` (`JIVAT_LEAN=0`). On the run, the body leans into a turn to 14°, the body leans forward uphill and back downhill. It only works in walking and running states.
 - **There was no tilt from acceleration.** Acceleration and braking are visible only where they were played by the clip.
 - **The junction at the end of each transition.** Clip from N frames plays N frame intervals, and the steps of the root it has N−1. At the last interval, the root path wrapped like a loop and repeated the **first** clip step:
   - our start begins slowly - at the junction with the loop, the hero almost stood up on the frame: 303 → 26 → 364 cm / s;
@@ -782,14 +782,14 @@ ALS (Unreal): acceleration divided by the limiting, smoothed from the constant a
 
 ### Work completed
 
-- **`TransEnd`** (`transend.h`, `Sequence::translateXZ`): behind the last frame of the clip, which is not a loop, the root retains the speed with which the clip ended. Start transmits the run loop without stopping, the stop, which ended at rest, remains at rest. The rest of the frame of the game in which the clip ended, also goes with a finite speed (no more than one frame of the clip). Flight clips (jumping) untouched. `OPENGOTHIC_TRANSEND=0` returns.
-- **`LeanAccel`** (`leanaccel.*`, inside `Lean`): the body speed along the gaze is smoothed (0,07 s), its derivative - again (0,09 s). Inclination of the = atan(a/g) × 0,3, no more 7° forward and 5° backward. Acceleration less 2 m/s² not is considered to be root-speed ripple. `Lean` now he monitors the body and in the stand, so braking is visible after the running state has ended. Attack, jump, water and four legs are not working. `OPENGOTHIC_LEANACCEL=0` switch off.
+- **`TransEnd`** (`transend.h`, `Sequence::translateXZ`): behind the last frame of the clip, which is not a loop, the root retains the speed with which the clip ended. Start transmits the run loop without stopping, the stop, which ended at rest, remains at rest. The rest of the frame of the game in which the clip ended, also goes with a finite speed (no more than one frame of the clip). Flight clips (jumping) untouched. `JIVAT_TRANSEND=0` returns.
+- **`LeanAccel`** (`leanaccel.*`, inside `Lean`): the body speed along the gaze is smoothed (0,07 s), its derivative - again (0,09 s). Inclination of the = atan(a/g) × 0,3, no more 7° forward and 5° backward. Acceleration less 2 m/s² not is considered to be root-speed ripple. `Lean` now he monitors the body and in the stand, so braking is visible after the running state has ended. Attack, jump, water and four legs are not working. `JIVAT_LEANACCEL=0` switch off.
 - The share of 0,3 is chosen because the clips are already tilted themselves: the layer adds a little and holds the slope longer than the clip - the body returns to the posture of the run not in the last frame of the start, but in the next half-second.
 -  `check-leanaccel` contract: peace and smooth running do not tilt, start - forward to 3–7°, stop - back to 2–5°, ripples of step - less than a degree, the end of the transition continues the last step.
 
 ### In game
 
- `run3.bench`, Mac, one assembly; "was" — `OPENGOTHIC_LEANACCEL=0 OPENGOTHIC_TRANSEND=0`. The speed of the hero on the frames of the game, cm / s:
+ `run3.bench`, Mac, one assembly; "was" — `JIVAT_LEANACCEL=0 JIVAT_TRANSEND=0`. The speed of the hero on the frames of the game, cm / s:
 
 | | was | became |
 |---|---|---|

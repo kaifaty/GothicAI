@@ -43,14 +43,14 @@ Discussing Real Production Systems (*Red Dead Redemption 2*, *God of War Ragnar�
 - **`OLDWORLD` and `ADDONWORLD`:** `OWODWAT_A0` (rivers of the Rudnikov)Valley, `SWAMP_A0` and `NW_WATER_LAKE01_A0` with nonzero `texAniMapDir=[0.0001, 0]` - are automatically picked up by the extractor of the current from the slope and `texAniMapDir`.
 
 ### Architecture and slots in the engine (pure layer `platform`, 0 bytes of assets in the engine git)
-- **Switches:** `[INTERNAL] riverFlow=1|0` (default `1`), `OPENGOTHIC_RIVER_FLOW=0|1`, Testbench `river on|off|default`.
+- **Switches:** `[INTERNAL] riverFlow=1|0` (default `1`), `JIVAT_RIVER_FLOW=0|1`, Testbench `river on|off|default`.
 - **Free slots:**
   - `SceneDesc::viewFlags2`: `VF2_RIVER_FLOW = 0x200`.
   - `SceneDesc`: `vec4 riverFlow` (`xy: originXZ cm, z: 1/9600, w: active`) and `vec4 riverSim` (`xy: originXZ cm, z: 1/3200, w: active`).
   - `materials_common.glsl` (`WATER`-only): `L_RiverFlow = 23` (`128×128 RGBA8`), `L_RiverSim = 24` (`256×256 RGBA16F`).
   - `Bucket`: renamed `landscapePad1 → extraFlags`, the `BK2_STREAM_BED = 0x1u` (`sizeof(Bucket)` still `160 B`).
   - Reuse of already-linked `WATER` procedure-card `L_WaterfallFluid = 28` and `L_WaterfallFoam = 29` (`1024×1024`).
-- **Module `OpenGothic/common/graphics/riverflow.{h,cpp}` (`RiverSystem`):**
+- **Module `Jivat/common/graphics/riverflow.{h,cpp}` (`RiverSystem`):**
   - Collects in `addChunk`/`dropChunk`/`addPackedMesh` (near `WaterShore` and `WaterfallSystem`) water triangles, stream streams and water-crossing obstacles (boulders, bridge supports, steep banks).
   - Builds **LOD 1 `128×128 RGBA8` (`96×96 м`, `0.75 м/тексель`)** on CPU when the `>= 9 м` camera is shifted or the chunks are changed:
     - `R, G`: encoded flow rate `(vx, vz) ∈ [-6, +6] м/с` (`0.5 + v / 12.0`) extracted from triangle slope (`-normal.xz`), `texAniMapDir` and flow diffusion to adjacent gently gently stretched rivers (4 iterations of smoothing + tangential flowing of obstacles). The ocean/sea (`OCEAN`) has zero current.
@@ -59,18 +59,18 @@ Discussing Real Production Systems (*Red Dead Redemption 2*, *God of War Ragnar�
   - Keep it on CPU net `waterY[128*128]` (64 CB) for accurate high-altitude filtration of actors (`pos.y ∈ [waterY - 190, waterY + 35]`).
   - Manages **LOD 0 `256×256 RGBA16F` (`32×32 м`, `12.5 см/тексель`)** ping-pong `StorageImage` + UBO/SSBO to `16` of the nearest cast (`ActorWake`: `posX, posZ, radius, splash`, `velX, velZ, speed, active`).
   - **Zero price away from the water:** if window-wise `40 м` there is no water around the (chamber `riverFlow=0`), `RiverSim` compute Pass is not launched (`0.000 ms`, `0 B` VRAM under ping-pong buffers).
-- **Compute-shader `OpenGothic/shader/water/river_sim.comp`:**
+- **Compute-shader `Jivat/shader/water/river_sim.comp`:**
   - Executed in `Renderer::prepareRivers` before `drawGWater` (1–2 CFL stable substeps).
   - Channels `RGBA16F`: `R = height h (cm)`, `G = velocity dh/dt (cm/s)`, `B = advected foam & wake trail [0..1]`, `A = obstacle/bank mask [0..1]`.
   - Integer shift transfer origin, height/speed/foam advection along `(vx, vz)`, wave reflection from shores and boulders, windward storm + V trail behind stones, absorbing `16 px` frame, live pulses and plumes from the hero and NPC.
-- **Shayder `OpenGothic/shader/water/river_flow.glsl`:**
+- **Shayder `Jivat/shader/water/river_flow.glsl`:**
   - Integrated into `mainWater` (`main.frag`) and `water_reflection_apply.frag` (`VF2_RIVER_FLOW` includes `reflMask` foam mask).
   - Two-phase flow normal (`waterfallFluidTex`) and lace foam (`waterfallFoamTex`) in flowing rivers + seamless radial mixing of height gradients `riverSimTex.r` and plumes of `riverSimTex.b` foam in the zone LOD 0 (`0..15 м`).
 
 ## 4. Acceptance Plan (which we check before PR)
 
 1. **Unit tests (`gothic-taa-test`, group `riverFlowMath`):**
-   - scraping (`ini`, `OPENGOTHIC_RIVER_FLOW`, `bench`);
+   - scraping (`ini`, `JIVAT_RIVER_FLOW`, `bench`);
    - classification `isStreamBed` / `isOceanWater`;
    - extraction of the downward flow vector from the inclined triangle and zero velocity for the ocean;
    -  origin integer snapping for LOD 1 (`100 см`) and LOD 0 (`12.5 см`);
@@ -81,7 +81,7 @@ Discussing Real Production Systems (*Red Dead Redemption 2*, *God of War Ragnar�
    -  `NW_MISC_SWAMPWATER_01_SEA_01` (`6_-3` / `7_-3`): A/B + live clip `mountain_river_live.mp4` (visibly directed downhill stream, white rapids, streamlined banks/stones).
    - The hero walks / runs on water: live video `hero_wade_live.mp4` (apparently divergent circles, V-shaped kilvater, foam demolition by the current, the absence of "floating" the grid when the camera moves).
    - Control of calm water and land: Monastery River (`6_2..8_2`) and Khorinis Harbour (the sea remains calm, on land zero artifacts).
-3. **Measurement of GPU time (`2560×1440`, `quiet`  RTX 3080, `OPENGOTHIC_GPU_PASSES=1`):**
+3. **Measurement of GPU time (`2560×1440`, `quiet`  RTX 3080, `JIVAT_GPU_PASSES=1`):**
    - Separately on a mountain river, on a hero in the water and at a land/harbour checkpoint (`RiverSim = 0.000 ms` far from the water; water-budget `<= 0.25 ms`).
 4. **Mandatory `platform` Layer Checks:** `scripts/island.sh`, `engine_layers.py`, `debt.py`, `check.py run --all`, `commit_identity.py`, `large_files.py`, 4/4 CI.
 
@@ -99,7 +99,7 @@ Discussing Real Production Systems (*Red Dead Redemption 2*, *God of War Ragnar�
 7. **Upgrading the waterfall splash (Round 9, as noted by the user):**
    -  `waterfall_sim.comp`, `waterfall_particles.vert` and `waterfall_particles.frag` remove large opaque oval "pictures" `kind == 1` (previously 65 % of water bounces were stretched to `5×` with `alpha ≤ 0,82`): 68 % of the rebounds are translated into volumetric 6-way FLIP surge near the bottom (`kind == 2`), the remaining 32 % `kind == 1` is rewritten into a translucent scattering of tiny microdrops with individual UV rotation and a soft spray veil (`alpha ≤ 0,42`, stretching `≤ 1,8×`).
 
-### Measurement of GPU (`2560×1440`, `quiet` exclusive by Ryzen RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
+### Measurement of GPU (`2560×1440`, `quiet` exclusive by Ryzen RTX 3080, `JIVAT_GPU_PASSES=1`)
 
 | Scene (`275–532` frames per segment) | `RiverSim` (ms) | `GWater` (ms) | `GBuffer` (ms) | `Reflections-apply` (ms) | `TOTAL GPU` p50 (ms) | Δ `TOTAL GPU` |
 |---|---:|---:|---:|---:|---:|---:|

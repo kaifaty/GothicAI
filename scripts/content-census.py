@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combine OpenGothic resource census JSON files into a Markdown summary."""
+"""Combine Jivat resource census JSON files into a Markdown summary."""
 
 import argparse
 import json

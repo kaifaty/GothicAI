@@ -5,7 +5,7 @@ Alpha of FIRESMOKE (static, uneven clumps, no plateau, peak 0.867) times a round
 0 beyond r 0.78 of the half-side, so the alpha is zero in the outer 12 % of the square and no sprite edge shows.
 RGB is white: the colour of the smoke is the vertex colour of the PFX alone, as the research card counts it
 (FIRESMOKE's own texel, about 122/111/100, would make a grey of 75-115 three times darker). The game takes it
-through OPENGOTHIC_TEXTURES (upper-case stem; visName_S OWN_HUT_SMOKE.TGA) until particles read content/materials."""
+through JIVAT_TEXTURES (upper-case stem; visName_S OWN_HUT_SMOKE.TGA) until particles read content/materials."""
 import sys
 import numpy as np
 from PIL import Image

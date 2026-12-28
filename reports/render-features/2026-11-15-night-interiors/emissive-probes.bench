@@ -1,8 +1,8 @@
 # The glow of an own mesh under the GI probes (step 0 of the night-and-interiors note): the head of the wall torch
 # at the "Red Lantern" (flame at 406 131 -3086, the wall behind it at +x) at midnight, particles hidden so that the
 # embers in the folds of the tow are seen and the frames repeat. Four held views, a shot of each.
-# Run with OPENGOTHIC_CONTENT=<the working content> OPENGOTHIC_LIGHT_FREEZE=1, once with the default (probes on an
-# RTX card) and once with OPENGOTHIC_RT=0; compare with emissive_probes_compare.py.
+# Run with JIVAT_CONTENT=<the working content> JIVAT_LIGHT_FREEZE=1, once with the default (probes on an
+# RTX card) and once with JIVAT_RT=0; compare with emissive_probes_compare.py.
 # @timeout 240
 seed 73013
 cheat god

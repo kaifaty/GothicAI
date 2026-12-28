@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory file-backed textures traced by OPENGOTHIC_LOADPROBE during NEWWORLD loading.
+"""Inventory file-backed textures traced by JIVAT_LOADPROBE during NEWWORLD loading.
 
 Run scripts/loadprobe.sh with the remaster content and pinned base, then pass its
 runs/local-work-NEWWORLD-par/game.log. Paths come from successful Pixmap loads, so
@@ -133,8 +133,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--base", type=Path, required=True, help="Selected base root, containing textures/")
-    parser.add_argument("--content", type=Path, help="Active OPENGOTHIC_CONTENT root")
-    parser.add_argument("--hd", type=Path, help="Active OPENGOTHIC_TEXTURES directory")
+    parser.add_argument("--content", type=Path, help="Active JIVAT_CONTENT root")
+    parser.add_argument("--hd", type=Path, help="Active JIVAT_TEXTURES directory")
     parser.add_argument("--csv", type=Path, required=True)
     parser.add_argument("--min-side", type=int, default=64)
     args = parser.parse_args()

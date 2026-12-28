@@ -46,7 +46,7 @@ The decisions of the leader and how they are executed.
 4. **Shift is hard,** non-dissolving.
 5. **Rays.** BLAS each mix is built once from the roughest level; his triangles read the alpha test. There is no change in distance in the rays.
 6. **Collision, points of impact, shell of the object and fragments** take the main bag: levels are cut off from the packaged bag before building the mold (`PackedMesh::dropLevels`). The footprint of the track heights does not take them into account: the collision levels do not affect.
-7. **Disable switch** — `OPENGOTHIC_MESH_LEVELS=0` or `[INTERNAL] meshLevels=0`. Off – levels do not load at all, the mesh is drawn and traced as without a field.
+7. **Disable switch** — `JIVAT_MESH_LEVELS=0` or `[INTERNAL] meshLevels=0`. Off – levels do not load at all, the mesh is drawn and traced as without a field.
 
 **Cut-off takes box of all levels** (`StaticMesh::drawn`): cluster sphere and basket box hold and levels. The cards of simplified spruce are larger and go beyond the box full by tens of centimeters. The box of the mesh (`bbox`) remained the main one.
 
@@ -56,17 +56,17 @@ The decisions of the leader and how they are executed.
 
 | File | What |
 |---|---|
-| `OpenGothic/common/graphics/meshlevels.h` | switch, height on the screen, level selection with hysteresis |
-| `OpenGothic/common/resources_base.cpp` | parsing of the `levels` field in the index of disturbances |
-| `OpenGothic/common/resources.{h,cpp}` | `implLoadMeshLevels`: reading GLB levels, matching materials and `COLOR_0`, the order of mixing as the main |
-| `OpenGothic/common/graphics/mesh/submesh/packedmesh.*` | `addLevel` — level in the same buffers after the interference, `dropLevels` - a mix without levels |
-| `OpenGothic/common/graphics/mesh/submesh/staticmesh.*` | levels, cut-off box `drawn`, BLAS at the roughest level, `rtSlice`, level bars `levelMeshlets` |
-| `OpenGothic/common/graphics/mesh/protomesh.cpp` | shape, shell and points of contact - no levels |
-| `OpenGothic/common/graphics/visualobjects.*` | `preFrameUpdateLevels`, cluster-range, ray-slice |
-| `OpenGothic/common/graphics/drawclusters.cpp`, `drawbuckets.cpp` | sphere cut-off `drawn` |
-| `OpenGothic/common/frameprofile.*` | counter `mesh_level0`…`mesh_level4` |
-| `OpenGothic/common/testbench_camera.cpp` | stand-up `cam fly` |
-| `OpenGothic/tests/mesh_gltf_test.cpp` | `levelCases` |
+| `Jivat/common/graphics/meshlevels.h` | switch, height on the screen, level selection with hysteresis |
+| `Jivat/common/resources_base.cpp` | parsing of the `levels` field in the index of disturbances |
+| `Jivat/common/resources.{h,cpp}` | `implLoadMeshLevels`: reading GLB levels, matching materials and `COLOR_0`, the order of mixing as the main |
+| `Jivat/common/graphics/mesh/submesh/packedmesh.*` | `addLevel` — level in the same buffers after the interference, `dropLevels` - a mix without levels |
+| `Jivat/common/graphics/mesh/submesh/staticmesh.*` | levels, cut-off box `drawn`, BLAS at the roughest level, `rtSlice`, level bars `levelMeshlets` |
+| `Jivat/common/graphics/mesh/protomesh.cpp` | shape, shell and points of contact - no levels |
+| `Jivat/common/graphics/visualobjects.*` | `preFrameUpdateLevels`, cluster-range, ray-slice |
+| `Jivat/common/graphics/drawclusters.cpp`, `drawbuckets.cpp` | sphere cut-off `drawn` |
+| `Jivat/common/frameprofile.*` | counter `mesh_level0`…`mesh_level4` |
+| `Jivat/common/testbench_camera.cpp` | stand-up `cam fly` |
+| `Jivat/tests/mesh_gltf_test.cpp` | `levelCases` |
 | `scripts/content/fir_set.py` | `--levels` for `probe` and `forest` |
 | `scripts/bench/fir-lod.bench` | camera-flying through four rapids |
 | [`tree-lod/run.sh`](tree-lod/run.sh), [`tree-lod/tables.py`](tree-lod/tables.py) | initial bid price of three levels and its table |
@@ -74,7 +74,7 @@ The decisions of the leader and how they are executed.
 **Profile counters** `mesh_level0`…`mesh_level4` counting objects with levels at each level per frame. The item is considered once, according to the first mixing; in the `perf_report.py` report, this is `per_frame`. Nothing is written in the frame. The download writes a line to the journal on the mesh, for example `meshes: "OWN_TREE_FIR_A_4" levels of detail: 22570 triangles under 400 px, 11262 …, 5639 …, 1408 triangles under 50 px`.
 
 **Tests** — `gothic-mesh-gltf-test`, `levelCases`:
-- switch - in its test process because it is read once: both `OPENGOTHIC_MESH_LEVELS=0` and `[INTERNAL] meshLevels=0` give the main impediment in drawing and in the rays;
+- switch - in its test process because it is read once: both `JIVAT_MESH_LEVELS=0` and `[INTERNAL] meshLevels=0` give the main impediment in drawing and in the rays;
 - height;
 - selecting the level on four thresholds in both directions, including hysteresis 50–55 pixels;
 - a field with four levels: the cuts after the mesh, the cluster mellets at each level (`StaticMesh::levelMeshlets`), the rays take the roughest level, the cutoff box is wider, the collision and the shell without the tops of the levels;
@@ -107,7 +107,7 @@ lumen deviation decreased from 1,41 p.p., and the number of triangles decreased 
 
 ## Clip of the 2 step
 
-One run of `fir-lod.bench` on Ryzen, 1920×1080, `lod4/fir-probe-4`, `OPENGOTHIC_MESH_LEVELS=1`. The camera flies from 25 to 400 m from the middle of the box of spruce A. At the end of the design height is 37,3 pixel.  `~/.local/share/gothic-ai/remaster/trees-fir/lod4/lod-fly.mp4` clip contains 1 440 frames in 48 seconds. In `game.log`, four levels are loaded for all five firs.
+One run of `fir-lod.bench` on Ryzen, 1920×1080, `lod4/fir-probe-4`, `JIVAT_MESH_LEVELS=1`. The camera flies from 25 to 400 m from the middle of the box of spruce A. At the end of the design height is 37,3 pixel.  `~/.local/share/gothic-ai/remaster/trees-fir/lod4/lod-fly.mp4` clip contains 1 440 frames in 48 seconds. In `game.log`, four levels are loaded for all five firs.
 
 Calculation by straight `cam fly` segments and a box of full GLB height 18,474 m. Vertical angle of the camera - 67,5°, frame height - 1080 pixels, the first segment begins with 1,0 with a clip. Human resources indices are counted from scratch at 30 frames / s.
 
@@ -122,7 +122,7 @@ Footage lies next to the clip in `frames/`: `frame-0160.png`, `frame-0387.png`, 
 
 ## 3. Video: Fly through three rapids
 
-**Original test bench.** `fir-lod.bench`: Ryzen, 1920×1080, noon, `fir-probe-4-lod` set, two runs - with and without `OPENGOTHIC_MESH_LEVELS=0`. The camera flies 30 from the line of sight `fir-wind-fade.bench` from 25 to 187 m to the middle of spruce A, the `cam fly` team without resetting TAA.
+**Original test bench.** `fir-lod.bench`: Ryzen, 1920×1080, noon, `fir-probe-4-lod` set, two runs - with and without `JIVAT_MESH_LEVELS=0`. The camera flies 30 from the line of sight `fir-wind-fade.bench` from 25 to 187 m to the middle of spruce A, the `cam fly` team without resetting TAA.
 
 **Thresholds.** A spruce with a height of 18,5 m becomes below 400, 200 and 100 pixels in 37, 75 and 149 m. Along the way, the camera is frames of 159, 386 and 749 (5,3, 12,9 and 25,0 s) – path and projection calculation.
 
@@ -158,7 +158,7 @@ On the frame 749, both clips give the same jump: in front of him in both recorde
 
 ## 4. Cost
 
-**Test setup.**  1 024 forest (cost 1 007) with levels, `perf-trees.bench`, Ryzen, RTX 3080, 2560×1440, default tracing, `OPENGOTHIC_GPU_PASSES=1`. One `gq quiet` application, two runs: `L-off` (`OPENGOTHIC_MESH_LEVELS=0`) and `L-on`. Engine – branch on `65a0ef89c`: `main` on `2e99469ef` with steps 1 and 3, yet [shadow-blinking](shadow-flicker.md) (#1557 poured in). Runs are in storage: `/mnt/shared/gothic-ai/tree-lod/runs/tree-lod-20261118T150336Z`.
+**Test setup.**  1 024 forest (cost 1 007) with levels, `perf-trees.bench`, Ryzen, RTX 3080, 2560×1440, default tracing, `JIVAT_GPU_PASSES=1`. One `gq quiet` application, two runs: `L-off` (`JIVAT_MESH_LEVELS=0`) and `L-on`. Engine – branch on `65a0ef89c`: `main` on `2e99469ef` with steps 1 and 3, yet [shadow-blinking](shadow-flicker.md) (#1557 poured in). Runs are in storage: `/mnt/shared/gothic-ai/tree-lod/runs/tree-lod-20261118T150336Z`.
 
 **Video card time, MS,** levelless; triangles per frame in all passages; eating at 0/1/2/3 (levels along with single spruce A on the hill):
 
@@ -188,7 +188,7 @@ On the frame 749, both clips give the same jump: in front of him in both recorde
 - **Triangles.** `GBuffer` and the triangles fall as the test predicted. With 300 m, everyone ate at 3, and the frame is 11,5 ms below the simplified 1/8 forest from the sample (12,21 ms without 1 steps and 3).
 - **Residue with 300 m** — 6,7 ms Forest: 3,7 ms `VSM-rendering` over control (0,64 ms) 2,0 ms `GBuffer`, about 1 ms other passes. Then it lowers its level for shadows and imposter.
 - **Rays.** `GI-Lighting` from the inside and in the aisle fell to 2,2–2,5 ms: the probes trace the spruce 1/8 instead of the full. With 30–300 m, the difference is within 0,1 ms: there the probe rays reach the forest almost not.
-- **Shadows.** `VSM-rendering` grew at 0,44–0,72 ms on 1–3 species and fell at 0,56 ms with 300 m. The shadow draws the same level as the picture, so the pair "meshlet – page" on spruce is less.  [`shots/tree-lod-views.jpg`](shots/tree-lod-views.jpg) sheet: without levels with 100 m, the pond under the fir trees of the original is covered with black shadow, with 300 m the hill with single spruce is dark, with a rectangular edge of the page; level-lighted. This is [shadow-blinking](shadow-flicker.md) when the pair limit is overflowing: alien pairs of the past frame flooded the pages.  `main` fixed it after these runs, pairs above the limit are now just not drawn. With levels, the shadow draws the level of the subject, the pair per spruce is less, the limit is overflowed less often, and more pages are drawn - hence, probably, the growth `VSM-rendering`. The pair counter (`OPENGOTHIC_VSM_STATS=1`) in these runs is not removed, so this is the output of one frame in view, not the measurement. The price of shadows with levels must be removed again on `main` with repair.
+- **Shadows.** `VSM-rendering` grew at 0,44–0,72 ms on 1–3 species and fell at 0,56 ms with 300 m. The shadow draws the same level as the picture, so the pair "meshlet – page" on spruce is less.  [`shots/tree-lod-views.jpg`](shots/tree-lod-views.jpg) sheet: without levels with 100 m, the pond under the fir trees of the original is covered with black shadow, with 300 m the hill with single spruce is dark, with a rectangular edge of the page; level-lighted. This is [shadow-blinking](shadow-flicker.md) when the pair limit is overflowing: alien pairs of the past frame flooded the pages.  `main` fixed it after these runs, pairs above the limit are now just not drawn. With levels, the shadow draws the level of the subject, the pair per spruce is less, the limit is overflowed less often, and more pages are drawn - hence, probably, the growth `VSM-rendering`. The pair counter (`JIVAT_VSM_STATS=1`) in these runs is not removed, so this is the output of one frame in view, not the measurement. The price of shadows with levels must be removed again on `main` with repair.
 
 ## 5. Rays and light under the crown
 
@@ -213,7 +213,7 @@ The 2 step clip uses DDS from the `fir-probe-4/materials/trees_fir`. In the text
 S=~/.local/share/gothic-ai/remaster/trees-fir
 uv run --offline --no-project --with numpy --with pillow --with scipy python \
   scripts/content/fir_set.py probe lod4/fir-probe-4 --textures "$S/lod4/textures" --from working-28 --levels
-WORLD=NEWWORLD.ZEN OPENGOTHIC_CONTENT="$S/lod4/fir-probe-4" OPENGOTHIC_MESH_LEVELS=1 \
+WORLD=NEWWORLD.ZEN JIVAT_CONTENT="$S/lod4/fir-probe-4" JIVAT_MESH_LEVELS=1 \
   TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-lod "$S/lod4"
 ```
 
@@ -227,9 +227,9 @@ $U scripts/content/fir_set.py probe fir-probe-4-lod --textures <папка DDS �
 $U scripts/content/fir_set.py forest tree-lod-1024 --textures $T --from working-34 --count 1024 --levels \
   --base ~/.cache/gothic-ai/base/95b3827d5c2d6e588b2398018d7a749cfd242df8eebf76a2c8c455f9113c03d2
 S=~/.local/share/gothic-ai/remaster/trees-fir
-OPENGOTHIC_CONTENT=$S/fir-probe-4-lod OPENGOTHIC_MESH_LEVELS=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
+JIVAT_CONTENT=$S/fir-probe-4-lod JIVAT_MESH_LEVELS=0 TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen \
   scripts/bench.sh fir-lod $S/lod/runs/off
-OPENGOTHIC_CONTENT=$S/fir-probe-4-lod TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-lod $S/lod/runs/on
+JIVAT_CONTENT=$S/fir-probe-4-lod TEMPEST_WINDOW_SIZE=1920x1080 BENCH_HOST=ryzen scripts/bench.sh fir-lod $S/lod/runs/on
 reports/engine/2026-11-16-modern-trees/tree-lod/run.sh $S/lod/price      # одна тихая заявка, два прогона
 python3 reports/engine/2026-11-16-modern-trees/tree-lod/tables.py $S/lod/price
 ```

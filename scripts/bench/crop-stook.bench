@@ -1,7 +1,7 @@
 # A stook of the crop set stands in the way (reports/content/2026-11-19-crop-fields, «Проходимость»): the hero runs
 # from 4 m at the stook `crop-1-01154` of the set crop-field-4 (10065 1326 -13872) along four headings; on the one
 # that leads at the stook he must stop before it, on the others he runs free. Read the `pos` pairs of the log.
-#   OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-stook <out>
+#   JIVAT_CONTENT=<set> scripts/bench.sh crop-stook <out>
 # @timeout 300
 seed 73013
 cheat god

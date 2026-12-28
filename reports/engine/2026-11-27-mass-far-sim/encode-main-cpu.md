@@ -29,7 +29,7 @@ All **100% invisible** (optimizations bit/pixel parity, no visual coarseness and
    - **Solution:**
      - `WorldWind::FrameParams` —  `direction` and `basePhase` 1 prepredictions once per frame; `WorldWind::shaderMatrix(obj, params, mode, intensity)` — bit-by-bitt 1 `std::cos`.
      - Lazyly updated flat-sorted `windEntries` (`{uint32_t id; Vec3 center; float radius; bool hasBounds;}`, 24 B/element, ~65 KiB – whole in size L2); cut-off objects do not touch `objects[]`/`staticMesh` and do not cause any damage `std::sqrt`.
-     - A series of passages without atoms and wake/join pool `windEntries.size() <= 4096` (and thread-local squatters in parallel paths `> 4096`;  `OPENGOTHIC_WIND_LOD=0` and `OPENGOTHIC_WIND_PARALLEL=0` flags retained).
+     - A series of passages without atoms and wake/join pool `windEntries.size() <= 4096` (and thread-local squatters in parallel paths `> 4096`;  `JIVAT_WIND_LOD=0` and `JIVAT_WIND_PARALLEL=0` flags retained).
      - For conventional static wind objects without `clusterLod`, `treeBough` and `bandCluster` unmoved `clustersMem[cId]` (the wind changes only `out[1][0]` and `out[1][2]`but never `pos[3]`).
 
 2. **`InstanceStorage::planCommit()` (`0.173–0.210 мс` → goal `~0.06–0.09 мс`):**

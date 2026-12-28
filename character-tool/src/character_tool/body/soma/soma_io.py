@@ -75,7 +75,7 @@ class SomaAsset:
 
 
 def _parse_twist_specs(proc_json: Path) -> list[tuple[str, str, str, str, float]]:
-    """Build OpenGothic RenderRig twist tuples from SOMA_procedural_transforms.json."""
+    """Build Jivat RenderRig twist tuples from SOMA_procedural_transforms.json."""
     if not proc_json.is_file():
         return []
     data = json.loads(proc_json.read_text(encoding="utf-8"))

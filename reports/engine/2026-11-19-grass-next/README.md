@@ -155,7 +155,7 @@ Samples taken by 2026-11-19…20 Codex tasks, one series in appearance; differen
 
 | Testing | Evaluation before the test, MS | Freeze, ms | Solution |
 |---|---|---|---|
-| 1. Grass in packs in a copy | 0–0,15 | four blades of grass in the `Grass` instance are cheaper on 0,08–0,14 on all eight species;  16 and 64 win less than 0,01–0,04 | measure works; code #1635 (`OPENGOTHIC_GRASS_PACK`). With 2026-11-20, the 4 pack is enabled by default: frames on Metal matched within noise, fencing is performed ([plan-book](../../../docs/grass-plan.md#log)) |
+| 1. Grass in packs in a copy | 0–0,15 | four blades of grass in the `Grass` instance are cheaper on 0,08–0,14 on all eight species;  16 and 64 win less than 0,01–0,04 | measure works; code #1635 (`JIVAT_GRASS_PACK`). With 2026-11-20, the 4 pack is enabled by default: frames on Metal matched within noise, fencing is performed ([plan-book](../../../docs/grass-plan.md#log)) |
 | 2. Probe cage larger for grass | 0,05–0,09 | 0,02–0,03  1 and 2, zero on 3 and 4;  5 type number - a surge in the retracing of probes in the sample "as now", not a gain | measure removed, no code inserted (PR #1636 closed,)no footage filmed |
 | 3. grassland piece by piece | 0,1–0,2 ground-view | whole-layers 0,06–0,10; reading the painted texture under the layers - zero; visible part one: search and drawing of the meadow boundary, 0,11–0,16 on three views of five | skipping the drawn texture and baking the coverage rule removed: nothing to win. Candidate "'cheaper border search'" shot by [parsing](#discussion-of-the-meadow-boundary): this is the price of a curbside lane; the bits of the breakdown remain the tool |
 
@@ -273,7 +273,7 @@ All four species have a mixed pair, which both metrics are lower than both pairs
 
 ## Step 6.1: Indirect rendering
 
-Two `grass-links.bench` runs on one assembly (Ryzen, RTX 3080, Vulkan, offscreen, 2560×1440, `working-34`, pack 4). Footage and `events.jsonl` on storage in `/mnt/shared/gothic-ai/grass-cull-1-indirect/direct/` without flag and `/mnt/shared/gothic-ai/grass-cull-1-indirect/indirect/` with `OPENGOTHIC_GRASS_INDIRECT=1`.
+Two `grass-links.bench` runs on one assembly (Ryzen, RTX 3080, Vulkan, offscreen, 2560×1440, `working-34`, pack 4). Footage and `events.jsonl` on storage in `/mnt/shared/gothic-ai/grass-cull-1-indirect/direct/` without flag and `/mnt/shared/gothic-ai/grass-cull-1-indirect/indirect/` with `JIVAT_GRASS_INDIRECT=1`.
 
 The average difference is calculated on RGB channels from 255, the share is on pixels, where the difference in at least one channel is strictly greater 8. In the noise columns are both pairs with the same pack of [sample 1](#still-footage), average difference / percentage share.
 
@@ -289,7 +289,7 @@ On `far`, the counter of copies was compiled 112 344 / 112 345. This counter is 
 
 ##  6.2 Step: Preparation and the boundaries of squares
 
-One run of `grass-links.bench` on Ryzen (RTX 3080, Vulkan, offscreen, 2560×1440, `working-34`, pack 4, `OPENGOTHIC_GRASS_INDIRECT=1`, `OPENGOTHIC_GRASS_WASTE=1`). Footage and `events.jsonl` preserved `/mnt/shared/gothic-ai/grass-cull-2-prepare/links/`. Control from step 6.1 - in `/mnt/shared/gothic-ai/grass-cull-1-indirect/direct/`. The heights of squares are built during the arrangement and stored in memory.
+One run of `grass-links.bench` on Ryzen (RTX 3080, Vulkan, offscreen, 2560×1440, `working-34`, pack 4, `JIVAT_GRASS_INDIRECT=1`, `JIVAT_GRASS_WASTE=1`). Footage and `events.jsonl` preserved `/mnt/shared/gothic-ai/grass-cull-2-prepare/links/`. Control from step 6.1 - in `/mnt/shared/gothic-ai/grass-cull-1-indirect/direct/`. The heights of squares are built during the arrangement and stored in memory.
 
 The difference and noise are calculated by step method 6.1. The counters are given "as control/new". `blades_drawn` considers the grasses served, `blades_submitted` involves filling incomplete packs.
 
@@ -303,14 +303,14 @@ The difference and noise are calculated by step method 6.1. The counters are giv
 
 ## Step 6.3: Cut-off passage
 
-`OPENGOTHIC_GRASS_GPU_CULL=1` includes the `GrassCull` passage between the preparation of the herb and `GBuffer`. The input is an array of descriptors of existing cell buffers that Tempest supports on Vulkan and Metal. So compute and top shader read the same records of grass grass. One compute call checks the candidate segments of all drawings. Each group reserves a place for its survivors in the drawing window and writes indexes in the cell buffer. The short second call records the number of packs to the indirect command. The order of drawings is maintained.
+`JIVAT_GRASS_GPU_CULL=1` includes the `GrassCull` passage between the preparation of the herb and `GBuffer`. The input is an array of descriptors of existing cell buffers that Tempest supports on Vulkan and Metal. So compute and top shader read the same records of grass grass. One compute call checks the candidate segments of all drawings. Each group reserves a place for its survivors in the drawing window and writes indexes in the cell buffer. The short second call records the number of packs to the indirect command. The order of drawings is maintained.
 
 The boundaries take into account the increased height, the limit inclination in the wind and half-width with the screen minimum. The depth check takes the maximum on 1–4 texels of the current pyramid according to the rule `hiZTestPrecise`. The usual path and reset history use R16, the path with the finished pyramid of history - R32F from the re-visibility check. When touching the near plane or near depth range, the passage retains the blade of grass.
 
-Two launches on Ryzen, RTX 3080, Vulkan, offscreen, 2560×1440both `OPENGOTHIC_GRASS_GPU_CULL=1` and `OPENGOTHIC_GRASS_WASTE=1`. According to `gq` magazine, the total expectation of builds and launches was 52,4 s
+Two launches on Ryzen, RTX 3080, Vulkan, offscreen, 2560×1440both `JIVAT_GRASS_GPU_CULL=1` and `JIVAT_GRASS_WASTE=1`. According to `gq` magazine, the total expectation of builds and launches was 52,4 s
 
 - `grass-links.bench`, `working-34`, pack 4. Staffing and `events.jsonl` in `/mnt/shared/gothic-ai/grass-cull-3-pass/links/`.
-- `grass-fields.bench`, `grass-stress-working-34`, pack 1 (`OPENGOTHIC_GRASS_PACK=1`). Staffing and `events.jsonl` in `/mnt/shared/gothic-ai/grass-cull-3-pass/fields/`.
+- `grass-fields.bench`, `grass-stress-working-34`, pack 1 (`JIVAT_GRASS_PACK=1`). Staffing and `events.jsonl` in `/mnt/shared/gothic-ai/grass-cull-3-pass/fields/`.
 
 Footage of the meadow in calm compared with the eponymous PNG step 6.2 in `/mnt/shared/gothic-ai/grass-cull-2-prepare/links/`. The average absolute difference is calculated on RGB channels from 255, the share is calculated on pixels with a difference strictly greater than 8 in at least one channel. The 6.1 pitch noise columns show the average difference and percentage share for each control pair.
 
@@ -339,7 +339,7 @@ Account from the team's `cull` block `grass stats`. Every single piece of grass 
 
 ## Step 6.4: Cut-off price
 
-Four `scripts/perf.sh` runs on `main` `05a516c5f`, Ryzen, RTX 3080, 2560×1440 window, tracing `OPENGOTHIC_GPU_PASSES=1`, one per variant `meadow` on `working-34` and `grass-fields` on `grass-stress-working-34`, with and without `OPENGOTHIC_GRASS_GPU_CULL=1`. Average transit time in appearance, MS. "Together" - `Grass` with cut-off plus `GrassCull` minus `Grass` without cut-off "The rest of the passes" – how much percent has changed the sum of all other frame passes between the two runs: this is a measure of the test bench drift, cutting them off does not affect them.
+Four `scripts/perf.sh` runs on `main` `05a516c5f`, Ryzen, RTX 3080, 2560×1440 window, tracing `JIVAT_GPU_PASSES=1`, one per variant `meadow` on `working-34` and `grass-fields` on `grass-stress-working-34`, with and without `JIVAT_GRASS_GPU_CULL=1`. Average transit time in appearance, MS. "Together" - `Grass` with cut-off plus `GrassCull` minus `Grass` without cut-off "The rest of the passes" – how much percent has changed the sum of all other frame passes between the two runs: this is a measure of the test bench drift, cutting them off does not affect them.
 
 | Type | `Grass` without | `Grass` cut-off | `GrassCull` | Together | Other passages, % |
 |---|---:|---:|---:|---:|---:|
@@ -358,11 +358,11 @@ Four `scripts/perf.sh` runs on `main` `05a516c5f`, Ryzen, RTX 3080, 2560×1440 w
 - **Fields are drifting.** Between the two field runs, all other passes grew by 8–12 %: next to Ryzen was another application with a window. Adjusted for drift, the total in the fields is about zero. The second pair did not shoot: it does not change the decision.
 - **Failure of the test bench.** The first two runs with a cut-off fell on timeout on 1 frame per second. The reason is a hidden window under Xwayland, it does not depend on cutting off: a repeat on the same commit took place on 108–125 frames per second.  `perf.sh` adds a watchman who interrupts the measurement at 2 frames per second and below (#1678).
 
-**Outcome of step 6.** The cut-off passage works, the view does not change and is turned off by default. On today’s content, it doesn’t pay off; switch on `OPENGOTHIC_GRASS_GPU_CULL=1`. It is worth returning if there is grass, which has the very top work: thicker, with a large number of links in the distance or behind large barriers.
+**Outcome of step 6.** The cut-off passage works, the view does not change and is turned off by default. On today’s content, it doesn’t pay off; switch on `JIVAT_GRASS_GPU_CULL=1`. It is worth returning if there is grass, which has the very top work: thicker, with a large number of links in the distance or behind large barriers.
 
 ## Step 6.5: rye, game camera
 
- 2026-11-20 user: enable cut-off and check on a field with high thick grass, the usual third-person view. Field - rye of the northern field of Onar from the `crop-field-11` set: stems up to 160 cm through the grass system, 480 per m².  [`perf-crops-game.bench`](../../../scripts/bench/perf-crops-game.bench) scenario: Hero stands in rye, game camera behind him, four kinds. Ryzen, RTX 3080,  2560×1440 window, trace, `OPENGOTHIC_GPU_PASSES=1`. Four runs in the "no, c, c, no" order on a single `main` `05a516c5f` build with the cut-off enabled by default in the working copy; "without" — `OPENGOTHIC_GRASS_GPU_CULL=0`. Average of two runs, MS.  190–260 thousand blades of grass in appearance.
+ 2026-11-20 user: enable cut-off and check on a field with high thick grass, the usual third-person view. Field - rye of the northern field of Onar from the `crop-field-11` set: stems up to 160 cm through the grass system, 480 per m².  [`perf-crops-game.bench`](../../../scripts/bench/perf-crops-game.bench) scenario: Hero stands in rye, game camera behind him, four kinds. Ryzen, RTX 3080,  2560×1440 window, trace, `JIVAT_GPU_PASSES=1`. Four runs in the "no, c, c, no" order on a single `main` `05a516c5f` build with the cut-off enabled by default in the working copy; "without" — `JIVAT_GRASS_GPU_CULL=0`. Average of two runs, MS.  190–260 thousand blades of grass in appearance.
 
 | Type | `Grass` without | `Grass` cut-off | `GrassCull` | Video card together | Frame encoding on the processor | The whole shot, p50 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -380,11 +380,11 @@ Four `scripts/perf.sh` runs on `main` `05a516c5f`, Ryzen, RTX 3080, 2560×1440 w
 
 ##  2 sample: probe cell
 
-In probe mode, `grass cage <0|1|2>` changes the level of the cell for the pixels of grass grass on the go. When starting, the same level is set by `OPENGOTHIC_GRASS_CAGE=<n>`, silence — 0. The camera cell has a 25, 50 or 100 cm. The far land maintains the usual level. Voting, highlighting and reading probes use one level calculation.  N = 0 uses the original GI shaders without additional reading of the G buffer. These four variants coincided with the original byte after compilation without debugging information. In the shader of the grass changes only the value of the pixel mark, which allows you to distinguish a blade of grass from the far ground.
+In probe mode, `grass cage <0|1|2>` changes the level of the cell for the pixels of grass grass on the go. When starting, the same level is set by `JIVAT_GRASS_CAGE=<n>`, silence — 0. The camera cell has a 25, 50 or 100 cm. The far land maintains the usual level. Voting, highlighting and reading probes use one level calculation.  N = 0 uses the original GI shaders without additional reading of the G buffer. These four variants coincided with the original byte after compilation without debugging information. In the shader of the grass changes only the value of the pixel mark, which allows you to distinguish a blade of grass from the far ground.
 
 ### Time GPU
 
-One run of `perf-meadow-cage.bench` on Ryzen, RTX 3080, Vulkan traced, 2560×1440, `working-34`, `OPENGOTHIC_GPU_PASSES=1`, assembly `197962c11`. Five species `perf-meadow`on every N = 0, 1, 2 in one run with shutter speed from 4 with switching. For the 4 species, the path is started anew with each N.  15 samples and 16 066 frames obtained over time GPU. Source — `.bench/perf-20261119T201513Z-2815/report.json`.
+One run of `perf-meadow-cage.bench` on Ryzen, RTX 3080, Vulkan traced, 2560×1440, `working-34`, `JIVAT_GPU_PASSES=1`, assembly `197962c11`. Five species `perf-meadow`on every N = 0, 1, 2 in one run with shutter speed from 4 with switching. For the 4 species, the path is started anew with each N.  15 samples and 16 066 frames obtained over time GPU. Source — `.bench/perf-20261119T201513Z-2815/report.json`.
 
 The time in "MS Light" adds up to `DirectSunLight-VSM`, `AmbientLight` and `Point lights`. "GI"adds `GI-Alloc`, `GI-Trace`, `GI-HashMap`, `GI-Lighting` and QQ `GI-Stats`. Summarizing neighboring labels takes into account the expectation of previous work. "Live" is the average `amounts.gi_probes_live.per_frame`, rounded to the whole.
 
@@ -436,7 +436,7 @@ Not removed: the winning measure below the noise, the measure removed. No sample
 
 ##  3 sample: land breakdown
 
-Ryzen, RTX 3080, 2560×1440, `OPENGOTHIC_GPU_PASSES=1`. One run `scripts/perf.sh grass-ground` on `working-34`species 3, 4 (hero stands at the beginning of the passage) 5 from `perf-meadow`. One run of `scripts/perf.sh grass-ground-fields` on `grass-stress-working-34`: 1 and 4 types from the `perf-grass-fields`. In these species, the share of land in the 24–48 m band according to the previous frames was 3,2 % and 3,8 % of the frame. [Big fields](../2026-11-18-grass-volume/README.md#bill-by-strip).
+Ryzen, RTX 3080, 2560×1440, `JIVAT_GPU_PASSES=1`. One run `scripts/perf.sh grass-ground` on `working-34`species 3, 4 (hero stands at the beginning of the passage) 5 from `perf-meadow`. One run of `scripts/perf.sh grass-ground-fields` on `grass-stress-working-34`: 1 and 4 types from the `perf-grass-fields`. In these species, the share of land in the 24–48 m band according to the previous frames was 3,2 % and 3,8 % of the frame. [Big fields](../2026-11-18-grass-volume/README.md#bill-by-strip).
 
 On each view, ten samples of 8 s, after changing the mask pause 2 s. Total 30 samples and 28 206 frames in the meadow  20 samples and 19 834 frames in the fields. Both runs used one Vulkan (`018e750ab95d`) binary, all 48 040 frames have a video card measurement. For each cut-off, the full view time minus the cut-off time is given. Module of difference less than 0,03 ms inside run counted for zero. The minus means that the cut-off option took longer. The pass timer can capture the wait of the previous one, so the sum of `GBuffer` + `Grass` + `GrassContactMask` + `SSAO-depth` and the string are separately given `GBuffer`.
 
@@ -449,7 +449,7 @@ Reports in the `.bench/` of the working tree:
 
 At the proportion of the 1 layer, the cut-off of the drawn base retains the pixel for the construction of opaque materials of the meadow and roadside, in which the features of `GBuffer` do not depend on the base. The layer itself records the color, normal and all of ORM, and `encodeHintBits` and further `grassGround` are executed as before. For an incomplete fraction, the base remains in the mixture, reading color uses explicit gradients. Materials with alpha test or special features continue the usual path.
 
-Before the measurement, compared the type of 3 without bits with `main` (`6980130d0`). In the first scenario, two launches of one `main` binary diverged to 954 358 pixels: the expectation of grass in real time shifted the game beat of shooting on 67 ms. After shooting on a fixed stroke and removing the nearest NPC, there were 46 530 discrepancies in normal lighting, of which 46 322 is one channel level.  `OPENGOTHIC_GI=0 OPENGOTHIC_VSM=0` pair `main` and branches coincided by chance 0 from 3 686 400 pixels. The footage lies in `.bench/grass-ground-probe/capture-flat-lighting/`, a pair with ordinary lighting - in `.bench/grass-ground-probe/capture-default/`.
+Before the measurement, compared the type of 3 without bits with `main` (`6980130d0`). In the first scenario, two launches of one `main` binary diverged to 954 358 pixels: the expectation of grass in real time shifted the game beat of shooting on 67 ms. After shooting on a fixed stroke and removing the nearest NPC, there were 46 530 discrepancies in normal lighting, of which 46 322 is one channel level.  `JIVAT_GI=0 JIVAT_VSM=0` pair `main` and branches coincided by chance 0 from 3 686 400 pixels. The footage lies in `.bench/grass-ground-probe/capture-flat-lighting/`, a pair with ordinary lighting - in `.bench/grass-ground-probe/capture-default/`.
 
 The sum of cutoffs adds up eight differences after cutting off small values and before rounding. In the 3 and 5 meadows and in the 1 field, the `Grass` line spread within the species was 0,047, 0,055 and 0,050 ms with a difference in the number of triangles not more than 0,32 %. Cutoffs can change the coating and choice of the layer.  `4096` control removes `BK_GROUND`'s own layers, leaving the curb and `grassGround` over the painted base. On the large fields in the set there is land with `grass` and without its own layers, including the arable land of Onar. The `grassGround` cutoff also works on it.
 

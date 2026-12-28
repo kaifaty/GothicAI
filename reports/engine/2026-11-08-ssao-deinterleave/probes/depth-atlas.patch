@@ -1,7 +1,7 @@
-diff --git a/OpenGothic/common/graphics/renderer.cpp b/OpenGothic/common/graphics/renderer.cpp
+diff --git a/Jivat/common/graphics/renderer.cpp b/Jivat/common/graphics/renderer.cpp
 index 01cef111..1691edb1 100644
---- a/OpenGothic/common/graphics/renderer.cpp
-+++ b/OpenGothic/common/graphics/renderer.cpp
+--- a/Jivat/common/graphics/renderer.cpp
++++ b/Jivat/common/graphics/renderer.cpp
 @@ -2472,14 +2472,24 @@ void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
  
    auto& device = Resources::device();
@@ -43,10 +43,10 @@ index 01cef111..1691edb1 100644
  
    cmd.setDebugMarker("SSAO-blur");
    cmd.setBinding(0, ssao.ssaoBlur);
-diff --git a/OpenGothic/common/graphics/renderer.h b/OpenGothic/common/graphics/renderer.h
+diff --git a/Jivat/common/graphics/renderer.h b/Jivat/common/graphics/renderer.h
 index b27d19ea..fdd67b64 100644
---- a/OpenGothic/common/graphics/renderer.h
-+++ b/OpenGothic/common/graphics/renderer.h
+--- a/Jivat/common/graphics/renderer.h
++++ b/Jivat/common/graphics/renderer.h
 @@ -239,6 +239,7 @@ class Renderer final {
        Tempest::TextureFormat    aoFormat = Tempest::TextureFormat::R8;
        Tempest::StorageImage     ssaoBuf;
@@ -55,10 +55,10 @@ index b27d19ea..fdd67b64 100644
        } ssao;
  
      struct Cmaa2 {
-diff --git a/OpenGothic/common/graphics/shaders.cpp b/OpenGothic/common/graphics/shaders.cpp
+diff --git a/Jivat/common/graphics/shaders.cpp b/Jivat/common/graphics/shaders.cpp
 index 91c9d358..1a06e840 100644
---- a/OpenGothic/common/graphics/shaders.cpp
-+++ b/OpenGothic/common/graphics/shaders.cpp
+--- a/Jivat/common/graphics/shaders.cpp
++++ b/Jivat/common/graphics/shaders.cpp
 @@ -108,6 +108,7 @@ void Shaders::compileShaders() noexcept {
  
    ssao                = computeShader("ssao.comp.sprv");
@@ -67,10 +67,10 @@ index 91c9d358..1a06e840 100644
  
    bloodDecal       = bloodDecalShader(opts.doMaterialMaps);
    bloodDecalAlbedo = bloodDecalShader(false);
-diff --git a/OpenGothic/common/graphics/shaders.h b/OpenGothic/common/graphics/shaders.h
+diff --git a/Jivat/common/graphics/shaders.h b/Jivat/common/graphics/shaders.h
 index 574729d1..974b93e2 100644
---- a/OpenGothic/common/graphics/shaders.h
-+++ b/OpenGothic/common/graphics/shaders.h
+--- a/Jivat/common/graphics/shaders.h
++++ b/Jivat/common/graphics/shaders.h
 @@ -59,7 +59,7 @@ class Shaders {
      Tempest::RenderPipeline  stash;
      Tempest::RenderPipeline  bink;
@@ -80,10 +80,10 @@ index 574729d1..974b93e2 100644
  
      Tempest::ComputePipeline irradiance;
  
-diff --git a/OpenGothic/shader/CMakeLists.txt b/OpenGothic/shader/CMakeLists.txt
+diff --git a/Jivat/shader/CMakeLists.txt b/Jivat/shader/CMakeLists.txt
 index 4d296445..c9844f42 100644
---- a/OpenGothic/shader/CMakeLists.txt
-+++ b/OpenGothic/shader/CMakeLists.txt
+--- a/Jivat/shader/CMakeLists.txt
++++ b/Jivat/shader/CMakeLists.txt
 @@ -338,6 +338,7 @@ add_shader(patch.comp                patch.comp)
  
  add_shader(ssao.comp                 ssao/ssao.comp)
@@ -92,10 +92,10 @@ index 4d296445..c9844f42 100644
  
  # GPU-driven: HiZ
  if(IOS)
-diff --git a/OpenGothic/shader/ssao/ssao.comp b/OpenGothic/shader/ssao/ssao.comp
+diff --git a/Jivat/shader/ssao/ssao.comp b/Jivat/shader/ssao/ssao.comp
 index 834b235c..fed0e1c6 100644
---- a/OpenGothic/shader/ssao/ssao.comp
-+++ b/OpenGothic/shader/ssao/ssao.comp
+--- a/Jivat/shader/ssao/ssao.comp
++++ b/Jivat/shader/ssao/ssao.comp
 @@ -21,6 +21,7 @@ layout(binding  = 1, std140) uniform UboScene {
  layout(binding  = 2) uniform sampler2D  gbufDiffuse;
  layout(binding  = 3) uniform usampler2D gbufNormal;
@@ -186,10 +186,10 @@ index 834b235c..fed0e1c6 100644
      // if(dbg>4)
      //   imageStore(result, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
      // imageStore(result, ivec2(gl_GlobalInvocationID.xy), vec4(float(dbg)/10.0));
-diff --git a/OpenGothic/shader/ssao/ssao_depth.comp b/OpenGothic/shader/ssao/ssao_depth.comp
+diff --git a/Jivat/shader/ssao/ssao_depth.comp b/Jivat/shader/ssao/ssao_depth.comp
 new file mode 100644
 --- /dev/null
-+++ b/OpenGothic/shader/ssao/ssao_depth.comp
++++ b/Jivat/shader/ssao/ssao_depth.comp
 @@ -0,0 +1,25 @@
 +#version 460
 +#extension GL_ARB_separate_shader_objects : enable

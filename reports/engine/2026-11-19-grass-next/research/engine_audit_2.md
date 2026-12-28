@@ -1,7 +1,7 @@
 # Grass, next round: what the engine can and cannot do (code audit 2)
 
 Read-only code audit, 2026-11-19, worktree `gothic-skeletal-animations-mpfb2-f32f5d` at `main` `b6d7cf6d5`. Paths are
-relative to `OpenGothic/` unless they start with `reports/` or `docs/`. **Code** = read in the code; **Infer** = my
+relative to `Jivat/` unless they start with `reports/` or `docs/`. **Code** = read in the code; **Infer** = my
 inference, not measured. Nothing was built or run.
 
 It continues [`../../2026-11-17-grass-cost/research/engine_audit.md`](../../2026-11-17-grass-cost/research/engine_audit.md)
@@ -31,7 +31,7 @@ slot × kind over the visible 2 m squares, §3), link distances (now 8/12/24 m, 
 | cull distance | **Infer: available, unused.** The features2 path copies every supported core feature into device creation (`vdevice.cpp:332, 346`), so `shaderCullDistance` should be on; `maxClipCullDistances` is read (`vdevice.cpp:733`) | **Infer: unreliable.** SPIRV-Cross emits `cull_distance` (`spirv_msl.cpp` near 16985); MSL has no cull-distance attribute that I know of. Untested in this engine | none |
 
 **When the world uses which path (code).** `opts.doMeshShading = gpu.meshlets.meshShader && -ms` (`shaders.cpp:106`);
-`-ms` defaults to 1 everywhere except macOS, where it is 0 "slower on M1" (`commandline.h:73-77`); `OPENGOTHIC_MS`
+`-ms` defaults to 1 everywhere except macOS, where it is 0 "slower on M1" (`commandline.h:73-77`); `JIVAT_MS`
 overrides (`commandline.cpp:42-44`). So on the RTX 3080 the world is drawn with `dispatchMeshIndirect` (offset +4 of
 the same `IndirectCmd`, reusing `instanceCount` as the group count, `drawcommands.cpp:355-358, 793-795`); on the Mac
 with `drawIndirect` + the vertex shader above. **Fallback** is that same vertex path, chosen per command by

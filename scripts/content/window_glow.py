@@ -11,7 +11,7 @@
         --from market-15 --set market-16
 
 A window lit of an evening is a material with `emissive` and `window` in materials.json whose ORM alpha marks what
-glows (OpenGothic/common/graphics/windowglow.h). `pilot` clones a content folder (APFS clones where the disk can),
+glows (Jivat/common/graphics/windowglow.h). `pilot` clones a content folder (APFS clones where the disk can),
 rewrites the ORM of the window textures below as DXT5 with that mask in the alpha and adds the two fields to their
 records. The source folder is not written to. The mask comes from the albedo: light gets out where the picture
 shows a gap - between the leaves of closed shutters, around them, between their planks - or an opening.
@@ -19,7 +19,7 @@ The ORM's colour channels are decoded and compressed again; a set built from its
 from those instead.
 
 Step 2, one state of a house: `pilot` also writes worlds/NEWWORLD/houses.d/market-house.json with the houses
-below (OpenGothic/common/graphics/houselights.h): the lamps inside a house's box go out before its bedtime and its
+below (Jivat/common/graphics/houselights.h): the lamps inside a house's box go out before its bedtime and its
 lit windows fade with them. `lamps` lists the base's lamps each house takes, by the engine's own rules.
 
 `part` makes the same of a staging set (scripts/content/building_set.py): a copy of the part that holds the window
@@ -188,7 +188,7 @@ def house_of(records: list, point, margin: float):
 
 
 def burns(light: dict) -> bool:
-    """A base lamp the engine leaves burning at load (OpenGothic/common/world/scenecomponents.cpp)."""
+    """A base lamp the engine leaves burning at load (Jivat/common/world/scenecomponents.cpp)."""
     if not light['is_static']:
         return bool(light['on'])
     preset = light.get('preset') or ''

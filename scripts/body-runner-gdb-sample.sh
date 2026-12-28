@@ -3,7 +3,7 @@
 # may only trace its own children: pass this script as --runner. It runs the real runner under gdb,
 # a background loop sends SIGUSR2 every SAMPLE_INTERVAL s, and gdb logs one backtrace per stop to
 # SAMPLE_LOG. The runner keeps the caller's stdin/stdout, so the JSONL protocol is untouched.
-real="${SAMPLE_RUNNER:-$HOME/gothic-ai/body-api/build/opengothic/gothic-body-runner}"
+real="${SAMPLE_RUNNER:-$HOME/gothic-ai/body-api/build/jivat/gothic-body-runner}"
 log="${SAMPLE_LOG:-$HOME/gothic-ai/body/rl/profile/gdb-samples.log}"
 interval="${SAMPLE_INTERVAL:-0.01}"
 exec 3<&0 4>&1

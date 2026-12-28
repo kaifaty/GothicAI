@@ -6,19 +6,19 @@
 
  2026-11-02 measurements by `main` `45936fb`.
 
-- **There's almost no code markings.** TODO/FIXME/HACK off-engine — 1. No 2026-10-10 engine has been added to the system; ~125 in `OpenGothic/` - from the original OpenGothic. Review bans "TODO instead of code," so looking for debt by note is useless.
+- **There's almost no code markings.** TODO/FIXME/HACK off-engine — 1. No 2026-10-10 engine has been added to the system; ~125 in `Jivat/` - from the original Jivat. Review bans "TODO instead of code," so looking for debt by note is useless.
 - **Hot files** (× Commitments in 30 days):
 
   | File | Stroke | Commites | Work |
   |---|---:|---:|---:|
-  | `OpenGothic/common/testbench.cpp` | 22 000 | 271 | 5 962 000 |
-  | `OpenGothic/common/world/objects/npc.cpp` | 10 823 | 201 | 2 175 423 |
+  | `Jivat/common/testbench.cpp` | 22 000 | 271 | 5 962 000 |
+  | `Jivat/common/world/objects/npc.cpp` | 10 823 | 201 | 2 175 423 |
   | `server/src/gothic_ai/cli.py` | 3 821 | 198 | 756 558 |
-  | `OpenGothic/tests/physics_contract.cpp` | 5 727 | 92 | 526 884 |
-  | `OpenGothic/common/physics/collisionworld.cpp` | 3 956 | 94 | 371 864 |
+  | `Jivat/tests/physics_contract.cpp` | 5 727 | 92 | 526 884 |
+  | `Jivat/common/physics/collisionworld.cpp` | 3 956 | 94 | 371 864 |
   | `server/src/gothic_ai/dialogue.py` | 3 420 | 108 | 369 360 |
-  | `OpenGothic/common/physics/dynamicworld.cpp` | 3 780 | 89 | 336 420 |
-  | `OpenGothic/ai_bridge/aibridge.cpp` | 2 967 | 105 | 311 535 |
+  | `Jivat/common/physics/dynamicworld.cpp` | 3 780 | 89 | 336 420 |
+  | `Jivat/ai_bridge/aibridge.cpp` | 2 967 | 105 | 311 535 |
 
    `test_bodypilot.py` (266 819) is the next step `resources.cpp` (225 424).
 - **Section "How it works now"**, KB: `world-streaming` 102, `physics` 102, `own-content` 100, `navigation` 94, `npc-agent` 83, `asset-migration` 69, `ryzen` 59, `npc-wave3` 49. The section that should be read in a minute costs the ~25 agent thousands of tokens for each session.
@@ -51,7 +51,7 @@
 | `ruff:<проект>` | ≥ 10 breach | ≥ 100 | 0 | 1 |
 | `orphan-scripts` | ≥ 1 linkless | — | 0 | 1 |
 
-Total 19 finds today. In the rough measurement, it was 18:line `#` the code block has been broken, and the `docs/ryzen.md` counted 56 CB instead 66. Exceptions: `OpenGothic/lib`, `reports/`, `research_notes/`.
+Total 19 finds today. In the rough measurement, it was 18:line `#` the code block has been broken, and the `docs/ryzen.md` counted 56 CB instead 66. Exceptions: `Jivat/lib`, `reports/`, `research_notes/`.
 
 **Bridging (sync).** Findings are searched for by a hidden tag in the body of issue, not by the title. Reading all issues tagged `долг`open and closed.
 

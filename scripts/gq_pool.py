@@ -311,11 +311,11 @@ def bench(argv):
     headless = os.environ.get("BENCH_HEADLESS", "1" if "# @headless" in lines else "0") == "1"
     if os.environ.get("KEEP") == "1":
         raise ValueError("Use BENCH_HOST=local for KEEP")
-    timing = (os.environ.get("OPENGOTHIC_FPS_LOG") == "1"
+    timing = (os.environ.get("JIVAT_FPS_LOG") == "1"
               or any(line.split()[:1] == ["cadence"] for line in lines)
               or scenario.stem in ("streaming-flythrough", "streaming-shots", "furniture-parts"))
     kind = "quiet" if timing else os.environ.get("RYZEN_BENCH_CLASS", "batch")
-    window = any(os.environ.get(k) == "1" for k in ("RYZEN_BENCH_WINDOW", "OPENGOTHIC_BENCH_VISIBLE"))
+    window = any(os.environ.get(k) == "1" for k in ("RYZEN_BENCH_WINDOW", "JIVAT_BENCH_VISIBLE"))
     shared = (kind == "batch" and not window and not os.environ.get("RYZEN_BENCH_ARCHIVE")
               and (headless or (os.environ.get("TEMPEST_WINDOW_SIZE", "640x480") == "640x480"
                    and "TEMPEST_OFFSCREEN_FPS" not in os.environ

@@ -24,21 +24,21 @@
   1. **Jolt `NoLock` внутри `applyBuoyancyStep`:** поле хранится как иммутабельный `std::shared_ptr<const WaterVelocityField>` без мьютексов и без обращений к `World`.
   2. **Демпфирование к скорости потока, а не к нулю:** в `collisionworld_water.cpp:257` ранее стояло `v *= damping` (торможение к 0). Заменяем на `v = v_fluid + (v - v_fluid) * damping`, что побитово совпадает с прежней формулой при `v_fluid == 0`.
   3. **Засыпание в течении (`finishBuoyancy`):** тело не усыпляется, пока `|v_fluid| > 0.15 м/с`; за пределами чаши спит штатно.
-  4. **Изоляция `OPENGOTHIC_WATER_V2=0`:** `WaterVelocityField::load` возвращает пустое поле при `!WaterMaterial::enabled()`, полностью сохраняя ванильное поведение.
-  5. **Слой `platform` (`scripts/engine_layers.py`):** `OpenGothic/common/physics/watervelocityfield.h` зависит только от `platform` (`Tempest/Point`, `rapidjson`, `graphics/watermaterial.h`).
+  4. **Изоляция `JIVAT_WATER_V2=0`:** `WaterVelocityField::load` возвращает пустое поле при `!WaterMaterial::enabled()`, полностью сохраняя ванильное поведение.
+  5. **Слой `platform` (`scripts/engine_layers.py`):** `Jivat/common/physics/watervelocityfield.h` зависит только от `platform` (`Tempest/Point`, `rapidjson`, `graphics/watermaterial.h`).
 
 ## 3. Способ приёмки и фактические результаты (2026-12-13)
 
 | Проверка | Итог |
 |---|---|
-| `OpenGothic/build/opengothic/gothic-water-material-test` | **160/160 assertions passed** (`WaterVelocityField`: загрузка JSON + `.wvf`, трилинейная интерполяция, обнуление вне AABB, защита от `..`, отключение при `WATER_V2=0`) |
+| `Jivat/build/jivat/gothic-water-material-test` | **160/160 assertions passed** (`WaterVelocityField`: загрузка JSON + `.wvf`, трилинейная интерполяция, обнуление вне AABB, защита от `..`, отключение при `WATER_V2=0`) |
 | `pytest scripts/content/water/test_stflip_bake.py test_stflip_cycles.py` | **9/9 passed** (включая `water-fields.d/*.json`, `.wvf` `196 608` Б, `v_y < -4 м/с` в струе, затухание границ в `0`) |
 | `python3 scripts/engine_layers.py check --base origin/main` | **0 новых нарушений слоёв** (`54 → 54`, `platform → VM: 0`, `engine-platform-link`: 25/25 platform) |
 | Живой парный стенд под водопадом Ксардаса (`waterfall-xardas-physics.bench`, 4.5 с, `NEWWORLD/4,-4,5,-4`) | **`WATER_V2=1` vs `WATER_V2=0` (контроль):** |
 
 ### Телеметрия живого стенда (`events.jsonl`, 4.5 с без ввода клавиш)
 
-| Объект в чаше водопада | `OPENGOTHIC_WATER_V2=0` (контроль) | `OPENGOTHIC_WATER_V2=1` (3D-поле ST-FLIP) |
+| Объект в чаше водопада | `JIVAT_WATER_V2=0` (контроль) | `JIVAT_WATER_V2=1` (3D-поле ST-FLIP) |
 |---|---|---|
 | Плывущий герой (`MoveAlgo`, `Swim`) | `5.2 см` (`-3.9 см` по потоку) | **`509.2 см` (`+5.06 м` строго по потоку)** |
 | Деревянный ящик (`crate`, Jolt buoyancy) | `0.0 см` (`0.0 см` по потоку) | **`715.5 см` (`+6.91 м` строго по потоку, заныривание + вынос)** |

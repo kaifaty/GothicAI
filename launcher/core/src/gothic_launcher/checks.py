@@ -230,14 +230,14 @@ def game_folder(folder: Path | None) -> list[Check]:
     if folder is None:
         return [Check("folder", False, "Папка игры", "Укажите папку установленной Gothic II один раз")]
     env = {**os.environ, **base_cache_env()}
-    pinned = env.get("OPENGOTHIC_BASE_FINGERPRINT")
+    pinned = env.get("JIVAT_BASE_FINGERPRINT")
     data = _child(folder, "data")
     loose = None
     try:
         selected = base.resolve(folder, verify_native=native_catalog if pinned else None, environ=env)
     except RuntimeError as error:
         base_error = str(error)
-        if env.get("OPENGOTHIC_BASE") or pinned:
+        if env.get("JIVAT_BASE") or pinned:
             return [Check("base", False, "Не удалось выбрать базу игры", base_error)]
     else:
         with selected:
@@ -246,7 +246,7 @@ def game_folder(folder: Path | None) -> list[Check]:
                 checks.append(_base_localization(selected))
             except (RuntimeError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
                 checks.append(Check("localization", False, "Язык игры", str(error)))
-            if env.get("OPENGOTHIC_BASE") or pinned or data is None:
+            if env.get("JIVAT_BASE") or pinned or data is None:
                 return checks
             try:
                 loose = _installation_language(folder)
@@ -598,7 +598,7 @@ def game_saves(layout: Layout) -> tuple[Path, str | None]:
     if layout.standalone_game is not None:
         return layout.game_home, latest_save(layout.game_home)
     program = layout.stock_program
-    if program is None and not layout.game_env.get("OPENGOTHIC_BASE"):
+    if program is None and not layout.game_env.get("JIVAT_BASE"):
         # First-run preview. The converter selects the authoritative program before starting the game.
         try:
             program = loose_stock_program(layout.game_dir)

@@ -86,7 +86,7 @@
         <Setting key="game.dev_mode" kind="toggle" />
         <Setting key="game.chat_scale" kind="number" placeholder="1" />
         <Setting key="paths.uv" placeholder="найти самому" mono />
-        <Setting key="paths.game_bin" placeholder="OpenGothic/build/opengothic/Gothic2Notr" mono />
+        <Setting key="paths.game_bin" placeholder="Jivat/build/jivat/Gothic2Notr" mono />
         <Setting key="paths.repo" placeholder="тот, где лежит лаунчер" mono />
         <div class="files faint">
           <span>Настройки: <span class="mono selectable">{launcher.state!.paths.config.replace(/^\/Users\/[^/]+/, "~")}</span>, ключи в secrets.toml</span>

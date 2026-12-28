@@ -61,14 +61,14 @@ The values from the brief are kept exactly. The rest - game scores on the animal
 
 ## Checks of the first part
 
-- `cmake --build OpenGothic/build --target gothic-physics-contract` — exit 0; `OpenGothic/build/opengothic/gothic-physics-contract` — exit 0, `Physics contracts passed`, first attempt. The existing contract has been added to the 54,9 / 55 / 299,9 / 300, prohibition of accumulation of huge, Shadow 250 and Golem 500 without register.
+- `cmake --build Jivat/build --target gothic-physics-contract` — exit 0; `Jivat/build/jivat/gothic-physics-contract` — exit 0, `Physics contracts passed`, first attempt. The existing contract has been added to the 54,9 / 55 / 299,9 / 300, prohibition of accumulation of huge, Shadow 250 and Golem 500 without register.
 - `CMAKE_BUILD_PARALLEL_LEVEL=6 scripts/build-engine.sh` — exit 0, first-assembly.
 - `bash -n scripts/bench.sh scripts/ryzen.sh`, `git diff --check` — exit 0.
 -  `scripts/bench/melee-beast-poise.bench`, Mac, ON/OFF – both exit 0, team errors 0. By 3 segment, 481 recorded frame (101 + 249 + 131), 40 human hits on animals. Local Journals, not included in git: [ON](../../../.bench/beast-poise-on-ready/) and [OFF](../../../.bench/beast-poise-off-ready/).
 
 ```sh
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 MELEE_POSTURE=1 MELEE_STAGGER=1 \
-  MELEE_BEAST_POISE=1 OPENGOTHIC_BODY_TRACE=1 \
+  MELEE_BEAST_POISE=1 JIVAT_BODY_TRACE=1 \
   scripts/bench.sh melee-beast-poise "$PWD/.bench/beast-poise-on-ready"
 # Repeat the same command with MELEE_BEAST_POISE=0 catalogue beast-poise-off-ready.
 ```
@@ -109,13 +109,13 @@ Full scale stuns man on 1500 ms. Bite on the stunned get ×1,5; only an increase
 
 Re-checking of current implementation:
 
-- `CMAKE_BUILD_PARALLEL_LEVEL=6 cmake --build OpenGothic/build --target gothic-physics-contract`  `OpenGothic/build/opengothic/gothic-physics-contract` — exit 0 on first attempt. Added three pulse values, neutral multiplier for the talent of the target 0/100 and the boundary of the severe bite 60/45 N·s.
+- `CMAKE_BUILD_PARALLEL_LEVEL=6 cmake --build Jivat/build --target gothic-physics-contract`  `Jivat/build/jivat/gothic-physics-contract` — exit 0 on first attempt. Added three pulse values, neutral multiplier for the talent of the target 0/100 and the boundary of the severe bite 60/45 N·s.
 - `CMAKE_BUILD_PARALLEL_LEVEL=6 scripts/build-engine.sh` — exit 0 first-time.
 - The same local test bench is supplemented by the `beast-hits-human` (segment g). ON and OFF – exit 0 on first try, team errors 0.  4 segment and 791 recorded frame: the former 481 + new segment 310. Local Journals: [ON](../../../.bench/beast-bite-on/) and [OFF](../../../.bench/beast-bite-off/).
 
 ```sh
 BENCH_HOST=local WORLD=NEWWORLD.ZEN NO_BUILD=1 MELEE_POSTURE=1 MELEE_STAGGER=1 \
-  MELEE_BEAST_POISE=1 OPENGOTHIC_BODY_TRACE=1 \
+  MELEE_BEAST_POISE=1 JIVAT_BODY_TRACE=1 \
   scripts/bench.sh melee-beast-poise "$PWD/.bench/beast-bite-on"
 # Repeat MELEE_BEAST_POISE=0 catalogue beast-bite-off.
 ```

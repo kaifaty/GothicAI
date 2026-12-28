@@ -32,14 +32,14 @@ In multiregional DES simulations (Dwarf Fortress, Mount & Blade, distributed cel
 
 ## 4. Implementation plan and acceptance
 
-1. **The core `society-core`** ([`society.h`](../../../OpenGothic/common/society/society.h), [`core.h`](../../../OpenGothic/common/society/core.h), [`sim.cpp`](../../../OpenGothic/common/society/sim.cpp), [`decide.cpp`](../../../OpenGothic/common/society/decide.cpp), [`snapshot.cpp`](../../../OpenGothic/common/society/snapshot.cpp)):
+1. **The core `society-core`** ([`society.h`](../../../Jivat/common/society/society.h), [`core.h`](../../../Jivat/common/society/core.h), [`sim.cpp`](../../../Jivat/common/society/sim.cpp), [`decide.cpp`](../../../Jivat/common/society/decide.cpp), [`snapshot.cpp`](../../../Jivat/common/society/snapshot.cpp)):
    - `State::guests` + `State::freeGuests` (0 B, when there are no guests), single helpers access the slot profile (native vs guest).
    - `Society::setTravelGoal(Sim&, uint32_t slot, uint32_t point)` — direct the resident to a border point or target in the current region (with the release of old armor and walking on the graph).
    - `Society::exportTraveler(Sim&, uint32_t slot) -> Traveler` — remove the needs for `now`, free up reservations, deactivate the slot (guest slot return to the slot `freeGuests`).
    - `Society::importTraveler(Sim&, const Traveler&) -> uint32_t slot` — to allocate/reuse a guest slot in the target region, transfer needs and start moving to `goalPoint` with full participation in the solutions/armor of the target region.
    - `Society::returnHome(Sim&, uint32_t nativeSlot, uint32_t entryPoint, const Traveler&)` — return the native to his original slot without doubles.
    - Checkpoint `Society::serialize` v3 (reads v1–v2 unchanged;  `guests.empty()` - without extra bytes).
-2. **District `ResidentDistrict`** ([`residentdistrict.h`](../../../OpenGothic/common/world/residentdistrict.h), [`residentdistrict.cpp`](../../../OpenGothic/common/world/residentdistrict.cpp)):
+2. **District `ResidentDistrict`** ([`residentdistrict.h`](../../../Jivat/common/world/residentdistrict.h), [`residentdistrict.cpp`](../../../Jivat/common/world/residentdistrict.cpp)):
    -  `society-regions` v2 (`name` for regions + `links: [{from, from_point, to, to_point, transit_sec, bidirectional}]`; v1 works as before).
    - Stable `ResidentId` with sparse `migrated` (`residentId -> {regionIdx, localSlot}`) rollover table and reverse `guestResidentId` guest slots map in the region; `locate(id)` and `homeLocate(id)`.
    - Macro router (`shortestPathRegions`), `travel(id, targetRegion, targetPoint)`, `activeJourneys`, `inTransit`, deterministic `flushBorders(now)`.
@@ -51,14 +51,14 @@ In multiregional DES simulations (Dwarf Fortress, Mount & Blade, distributed cel
 
 ## 5. Implementation and verification results (2026-11-30)
 
-1. **`gothic-society-core-contract`** (new [`society_travel_contract.cpp`](../../../OpenGothic/tests/society_travel_contract.cpp)): **passed 100%** (including all previous contracts):
+1. **`gothic-society-core-contract`** (new [`society_travel_contract.cpp`](../../../Jivat/tests/society_travel_contract.cpp)): **passed 100%** (including all previous contracts):
    - `A → B`:  `T1` resident on `setTravelGoal` reached `BORDER_A`, exported (`exportTraveler`, native slot moved to `NeedInactive`), the teacher was imported by a guest to `Sim B` (`importTraveler`) where the teacher selected a real `BED_B` bed via `PlaceIndex` and restored sleep (`0.197 → 0.733`).
    - Checkpoint `Society::serialize` **v3** (with active guest in `B` and `travelGoals` + retired native slot in `A`): 2 hours of simulation after recovery matched byte-bytes on `place`, `mode`, `state` and `needLevel`.
    - `B → A`: guest export withdrew `BED_B` (`objectUse[0] == 0`) reservation and put the slot in `freeGuests`; the next guest reused the same slot (`guests.size() == 1`); `returnHome` awakened the native slot in `A` without duplicate (`guests.empty()`) with a transferred sleep, and the resident returned to his native routine `HOME_A`.
 2. ** `gothic-body-runner` (lockstep, `NEWWORLD.ZEN`, 3 of `farm_a ↔ farm_b ↔ farm_c`, 6 003 Resident, Teacher + 7 Needs):**
    - `society travel 0 farm_c NW_CITY_WAY_TO_SHIP_FISCHER_02` launches 2-Hop Route `farm_a → farm_b` (`transit_sec: 120`) → `farm_c` (`transit_sec: 180`).
    - In the middle of the first transition (`now=29017`, `depart=28933`, `arrive=29053`): `society resident 0` gave `region: "farm_b"`, `in_transit: true`, `state: "IN_TRANSIT"`, `in_transit: 1` in `society status`.
-   - **Save and load v6 in the middle of transit** (`session-travel-mid.sav`, loading `OPENGOTHIC_SOCIETY_DISTRICT`): after continuing on 65 real-world `0` (`a:BAU_904_BAUER#0`) arrived in `farm_c` at the same second (`began: 29481`) and the same coordinates (`[-8559.900391, -275.172302, -5758.299805]`) as in a continuous run without a save (`migrations: 2`, `in_transit: 0`).
+   - **Save and load v6 in the middle of transit** (`session-travel-mid.sav`, loading `JIVAT_SOCIETY_DISTRICT`): after continuing on 65 real-world `0` (`a:BAU_904_BAUER#0`) arrived in `farm_c` at the same second (`began: 29481`) and the same coordinates (`[-8559.900391, -275.172302, -5758.299805]`) as in a continuous run without a save (`migrations: 2`, `in_transit: 0`).
    - **Materialization and dematerialization of the guest `farm_c`:** when the hero approaches `NW_CITY_WAY_TO_SHIP_FISCHER_02` with `society bodies 8` `society nearby` found the guest (`nearest: 0`), the pool lifted the bodies (`active_bodies: 8`, `native_npcs: 1053 → 1061`), and after leaving for the tower Xardas returned all the bodies back (`active_bodies: 0`, `materialized: 8`, `dematerialized: 8`, `native_npcs: 1053`).
    - **Return home (`society travel 0 farm_a`):** passed back `farm_c → farm_b → farm_a` (`migrations: 4`, `in_transit: 0`), returned to his native `farm_a` slot and went to his native routine `NW_BIGFARM_KITCHEN_09`.
 3. **Repository fences:** `scripts/debt.py check --base origin/main` — purely; `scripts/engine_layers.py check --base origin/main` — 0 newer; `scripts/check.py run` — 51 pass.

@@ -1,6 +1,6 @@
 # The world is a world of world, and the world is a (world of world)
 
-Detailed analysis to [README.md](README.md). The ratings are given in two phases ("all downloaded at once" and streaming); the order of steps and summary estimates of the plan - in README, they are the main.  README load time measured, not estimated. The code is referred to by `main` = `13aba4226`, the path from `OpenGothic/`.
+Detailed analysis to [README.md](README.md). The ratings are given in two phases ("all downloaded at once" and streaming); the order of steps and summary estimates of the plan - in README, they are the main.  README load time measured, not estimated. The code is referred to by `main` = `13aba4226`, the path from `Jivat/`.
 Data taken from the converted database `worlds/{NEWWORLD,OLDWORLD,ADDONWORLD,DRAGONISLAND}` (base cache on the Mac). The scoring and scoring of the scoring are in [`tools/`](tools/).
 The guesses are marked **(guess)**.
 
@@ -155,7 +155,7 @@ ASCII-map of dense chunks: NW = `N`, OW with shifted pass = `o`. Lines go on Z i
   - SVM-line (`npc.cpp:812`);
   - sound (`gamescript.cpp:1718`, `3471`, `3481`);
   - "fast track" for NPC without a routine (`npc.cpp:6233`);
-  - o omission of animation only in headless-learning (`OPENGOTHIC_ANIM_SKIP_FAR`, `worldobjects.cpp:539-547`).
+  - o omission of animation only in headless-learning (`JIVAT_ANIM_SKIP_FAR`, `worldobjects.cpp:539-547`).
 - **Moving long-range NPC goes through full `MoveAlgo` with beams Jolt** (`landRay`/`waterRay`, `game/movealgo.cpp:1093`, `1135`, `1579`, `1594`). Without a loaded collision, such NPC will fail or get stuck.
 - **NPC inactive world** frozen in blob `visitedWorlds`. When returned, they are teleported by `resetPositionToTA` (section 2).
 - There is no abstract simulation where NPC goes by routine without physics.
@@ -242,7 +242,7 @@ ASCII-map of dense chunks: NW = `N`, OW with shifted pass = `o`. Lines go on Z i
 
 ## 8. Our systems tied to world
 
-- **Bridge (`OpenGothic/ai_bridge`):**
+- **Bridge (`Jivat/ai_bridge`):**
   - `aibridge.cpp:2089`  `world` sends to the server;
   - `npccontroller.cpp:1121` name-transmitter;
   - `storytriggers.cpp:152` filters out triggers by `t.world==upper(world.name())`;

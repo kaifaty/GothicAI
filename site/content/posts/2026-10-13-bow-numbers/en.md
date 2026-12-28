@@ -79,9 +79,9 @@ master puts 17 of 30 arrows into a head at 20 m.
 Plans: whether NPCs should aim at heads, and a balance check with a real player's aim instead of the bot's.
 
 Not playable yet: it runs from source on macOS and needs your own copy of Gothic II: Night of the Raven.
-The engine is [OpenGothic](https://github.com/Try/OpenGothic). The design and the measurements are in
+Jivat Engine is based on [OpenGothic](https://github.com/Try/OpenGothic). The design and the measurements are in
 [`docs/manual-aim.md`](https://github.com/kaifaty/GothicAI/blob/main/docs/manual-aim.md), the numbers in
-[`archery.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/archery.cpp) and
-[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/OpenGothic/common/game/damagecalculator.cpp).
+[`archery.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/archery.cpp) and
+[`damagecalculator.cpp`](https://github.com/kaifaty/GothicAI/blob/main/Jivat/common/game/damagecalculator.cpp).
 The short was filmed on the [test bench](https://github.com/kaifaty/GothicAI/tree/main/scripts/bench) and
 drawn with [`shorts/explain`](https://github.com/kaifaty/GothicAI/tree/0061fde837235378936b735d9669f20bfeef56f8/shorts/explain).

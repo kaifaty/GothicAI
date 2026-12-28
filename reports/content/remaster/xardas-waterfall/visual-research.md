@@ -1,4 +1,4 @@
-# Исследование: как добиться фотореалистичного визуала водопада в OpenGothic
+# Исследование: как добиться фотореалистичного визуала водопада в Jivat
 
 Дата: 2026-12-09  
 Объект пилота: водопад у башни Ксардаса (`NEWWORLD/4,-4,5,-4`, перепад 23.8 м, 2 струи).  
@@ -69,22 +69,22 @@
 
 ---
 
-## 4. Аудит движка OpenGothic и наших инструментов (проверено по коду)
+## 4. Аудит движка Jivat и наших инструментов (проверено по коду)
 
 ### Что у нас уже есть и работает отлично
 - **RTX 3090 + Blender 5.2.5 LTS + ST-FLIP + Cycles OptiX** на `dev-ubuntu` — подтверждено (`('NVIDIA GeForce RTX 3090', 'OPTIX')`). Рендер 64-кадровых path-traced Cycles-флипбуков и бесшовных текстур воды займёт секунды/минуты, а не часы.
 - **Водопадный пайплайн `Material::Waterfall`** (`WaterParams` SSBO, dual-phase flowmap, `taaReactive = 1.0`, vertex billowing в `vertex_process.glsl`, per-pixel `WetZones` в `mainGBuffer`).
 - **64-кадровые флипбуки PFX** с плавным блендингом между кадрами (`pfx.vert:230-238`, `main.frag:449-450`), `curl`, `drag`, `stretch`.
-- **`sky.irradianceLut`** (`3×2` RGBA32F, [renderer.cpp:166](../../../../OpenGothic/common/graphics/renderer.cpp#L166), [irradiance.comp](../../../../OpenGothic/shader/lighting/irradiance.comp)) уже считается каждый кадр на GPU!
+- **`sky.irradianceLut`** (`3×2` RGBA32F, [renderer.cpp:166](../../../../Jivat/common/graphics/renderer.cpp#L166), [irradiance.comp](../../../../Jivat/shader/lighting/irradiance.comp)) уже считается каждый кадр на GPU!
 
 ### Найденные пробелы движка, которые блокируют фотореализм (4 точечных фикса)
 
 | # | Где в коде | Что происходит сейчас | Точечный фикс в движке |
 |---|---|---|---|
-| **1** | [renderer.cpp:1111-1149](../../../../OpenGothic/common/graphics/renderer.cpp#L1111-L1149) | `stashSceneAux(cmd)` копирует `zbuffer → sceneDepth` и `sceneLinear → sceneOpaque` **до `drawGWater`**. Затем `drawGWater` пишет поверхность озера в `zbuffer`, а `drawTranslucent` (водопад + PFX) тестируется по `zbuffer`, но для `softEdgeCm` и `softParticle()` читает старый `sceneDepth` (дно озера на 2.5 м глубже) → **бритвенный 90° срез у воды!** | Вызвать `stashSceneAux(cmd)` повторно после `drawFog` (перед `drawTranslucent` на строке 1144), чтобы `sceneDepth` содержал поверхность озера, а `sceneOpaque` — освещённую воду с отражениями и пеной. |
-| **2** | [main.frag:230](../../../../OpenGothic/shader/materials/main.frag#L230), [main.frag:1232-1255](../../../../OpenGothic/shader/materials/main.frag#L1232-L1255), [scene.glsl](../../../../OpenGothic/shader/scene.glsl) | `diffuseLight` для PFX имеет `vec3 sky = vec3(0); // TODO: irradiance`. `mainWaterfall` и `mainWater` тоже не читают `sky.irradianceLut` → водопад и туман в тени скалы тёмно-серые днём и ловят перенасыщенный синий ambient ночью. | Передать `sky.irradianceLut` (или привязать его / залить 6 векторов `irradiance` в `SceneDesc` или binding) в `WATERFALL`, `WATER` и `FORWARD (PFX)` + добавить физическое Mie-рассеяние (вперёд/назад + внутреннее рассеяние в пене). |
-| **3** | [common.glsl:77](../../../../OpenGothic/shader/common.glsl#L77), [main.frag:784-790](../../../../OpenGothic/shader/materials/main.frag#L784-L790) | `SoftParticleDepth = 15.0` см — жёстко зашито для всех частиц. Для 250-см облака тумана 15 см даёт резкое отсечение о скалу и воду. | Масштабировать глубину мягкого фейда пропорционально размеру спрайта (или поддержать `softDepth` в `particles.d`, например до `90–140 см` для тумана и `35 см` для брызг), сохраняя `15 см` по умолчанию для старых эффектов. |
-| **4** | [main.frag:1169-1261](../../../../OpenGothic/shader/materials/main.frag#L1169-L1261) | `mainWaterfall` сэмплирует текстуру одним слоем на одной скорости без гравитационного растяжения, без динамической эрозии краёв и с низкой непрозрачностью ядра (`0.42`). | Перевести `mainWaterfall` на **двухскоростной многослойный поток** (плотное светлое ледяно-белое ядро `0.7×` + быстрые волокнистые пенные завесы `1.25×` с гравитационным ускорением по `v` + живая шумовая эрозия краёв силуэта + `skyIrradiance` + Mie SSS). |
+| **1** | [renderer.cpp:1111-1149](../../../../Jivat/common/graphics/renderer.cpp#L1111-L1149) | `stashSceneAux(cmd)` копирует `zbuffer → sceneDepth` и `sceneLinear → sceneOpaque` **до `drawGWater`**. Затем `drawGWater` пишет поверхность озера в `zbuffer`, а `drawTranslucent` (водопад + PFX) тестируется по `zbuffer`, но для `softEdgeCm` и `softParticle()` читает старый `sceneDepth` (дно озера на 2.5 м глубже) → **бритвенный 90° срез у воды!** | Вызвать `stashSceneAux(cmd)` повторно после `drawFog` (перед `drawTranslucent` на строке 1144), чтобы `sceneDepth` содержал поверхность озера, а `sceneOpaque` — освещённую воду с отражениями и пеной. |
+| **2** | [main.frag:230](../../../../Jivat/shader/materials/main.frag#L230), [main.frag:1232-1255](../../../../Jivat/shader/materials/main.frag#L1232-L1255), [scene.glsl](../../../../Jivat/shader/scene.glsl) | `diffuseLight` для PFX имеет `vec3 sky = vec3(0); // TODO: irradiance`. `mainWaterfall` и `mainWater` тоже не читают `sky.irradianceLut` → водопад и туман в тени скалы тёмно-серые днём и ловят перенасыщенный синий ambient ночью. | Передать `sky.irradianceLut` (или привязать его / залить 6 векторов `irradiance` в `SceneDesc` или binding) в `WATERFALL`, `WATER` и `FORWARD (PFX)` + добавить физическое Mie-рассеяние (вперёд/назад + внутреннее рассеяние в пене). |
+| **3** | [common.glsl:77](../../../../Jivat/shader/common.glsl#L77), [main.frag:784-790](../../../../Jivat/shader/materials/main.frag#L784-L790) | `SoftParticleDepth = 15.0` см — жёстко зашито для всех частиц. Для 250-см облака тумана 15 см даёт резкое отсечение о скалу и воду. | Масштабировать глубину мягкого фейда пропорционально размеру спрайта (или поддержать `softDepth` в `particles.d`, например до `90–140 см` для тумана и `35 см` для брызг), сохраняя `15 см` по умолчанию для старых эффектов. |
+| **4** | [main.frag:1169-1261](../../../../Jivat/shader/materials/main.frag#L1169-L1261) | `mainWaterfall` сэмплирует текстуру одним слоем на одной скорости без гравитационного растяжения, без динамической эрозии краёв и с низкой непрозрачностью ядра (`0.42`). | Перевести `mainWaterfall` на **двухскоростной многослойный поток** (плотное светлое ледяно-белое ядро `0.7×` + быстрые волокнистые пенные завесы `1.25×` с гравитационным ускорением по `v` + живая шумовая эрозия краёв силуэта + `skyIrradiance` + Mie SSS). |
 
 ---
 

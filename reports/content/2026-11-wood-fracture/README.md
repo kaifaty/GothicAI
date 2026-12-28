@@ -109,7 +109,7 @@ tri <texture>
 
 Motion of the 3 version inherits the body speed at the center of mass of each piece `v + ω × r`. It is added by a push on the normalized direction of impact `hit × exp(−d / falloff)` (the distance `d` from the point of impact to the center of mass of the piece in cm) and `outward` from the center of mass of the body. The amount of these supplements is limited `cap`. Direction comes from the melee beam, the flight of an arrow or the force of a push; collision of direction does not. Additional rotation – around `направление × r`, up to `spin` rad/s;  `spin × (1 + индекс % 8) / 8`, without random numbers. At zero axis, there is no additional rotation.  1–2 versions retain the previous 40 cm/s outwards and rotate the body.
 
-Numbers are collected in `FractureMotion` (`dynamicworld.cpp`): `hit=150`, `falloff=60`, `outward=120`, `spin=3`, `cap=200` (speeds in cm/s, distance in cm; up to 2026-11-08 — 250/45/60/4/450, [selection](#clip-was--became-and-fences)).  `OPENGOTHIC_FRACTURE_MOTION="hit=150,falloff=60,outward=120,spin=3,cap=200"` is analyzed once when creating a variable `DynamicWorld`; missed fields keep silences, gaps around keys and values are allowed. Values are finite and non-negative, `falloff>0`; when `Tempest::Log::e` error writes the cause and the whole set goes back to silence, the failure continues. Destruction turns off entirely `[GAME] destruction=0`.
+Numbers are collected in `FractureMotion` (`dynamicworld.cpp`): `hit=150`, `falloff=60`, `outward=120`, `spin=3`, `cap=200` (speeds in cm/s, distance in cm; up to 2026-11-08 — 250/45/60/4/450, [selection](#clip-was--became-and-fences)).  `JIVAT_FRACTURE_MOTION="hit=150,falloff=60,outward=120,spin=3,cap=200"` is analyzed once when creating a variable `DynamicWorld`; missed fields keep silences, gaps around keys and values are allowed. Values are finite and non-negative, `falloff>0`; when `Tempest::Log::e` error writes the cause and the whole set goes back to silence, the failure continues. Destruction turns off entirely `[GAME] destruction=0`.
 
 Contracts: `gothic-mesh-gltf-test` – loading, groups, compound forms and limits; `gothic-physics-contract` — movement, materials and save; `scripts/content/test_building_set.py` — freshness 2/3. Cutting and rendering of the full material - separate tasks; physical contract does not replace acceptance of the video.
 
@@ -290,14 +290,14 @@ Each piece is read by a tree of the same thing, the box is empty inside. Tests i
 **Test setup** — [`own-wood-fracture-clip`](../../../scripts/bench/own-wood-fracture-clip.bench), near `own-content-fracture`. The hit is the same: the hero hits with a single-handed weapon in the direction of +z, barrel, then box, `seed 73013`, noon, one arena.  Ryzen runs, 1280×720 window, `working-11` sets and `working-12`:
 
 ```sh
-WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 OPENGOTHIC_TEXTURES= TEMPEST_WINDOW_SIZE=1280x720 \
-  OPENGOTHIC_CONTENT=~/.local/share/gothic-ai/content-staging/working-12 BENCH_HOST=ryzen \
+WORLD=NEWWORLD.ZEN MOVABLE_VOBS=1 DESTRUCTION=1 GOTHIC_AI=0 JIVAT_TEXTURES= TEMPEST_WINDOW_SIZE=1280x720 \
+  JIVAT_CONTENT=~/.local/share/gothic-ai/content-staging/working-12 BENCH_HOST=ryzen \
   scripts/bench.sh own-wood-fracture-clip /absolute/out
 ```
 
 - **Cameras.** Side and slightly above: 3 m to the center of the thing, at 1 m above it, in the frame the hero and the whole place where the pieces fly. Close to 2,2 m front-side, from one point "whole" and "pieces" via 15 s The camera puts `destruction2 view <камера xyz> <цель xyz>`: centimeters from the center of the thing.
 - **Recording** — from swing to 11 with after breakdown. The lying chunks of v3 are immobile to 2–5 c, falling asleep between 5 and 13 s
-- **Measurements** —  `destruction2_pieces` event via 0,5, 1, 2, 5, 13 and 15 after breakdown ([`testbench_fracture_pieces.cpp`](../../../OpenGothic/common/testbench_fracture_pieces.cpp)):
+- **Measurements** —  `destruction2_pieces` event via 0,5, 1, 2, 5, 13 and 15 after breakdown ([`testbench_fracture_pieces.cpp`](../../../Jivat/common/testbench_fracture_pieces.cpp)):
   - **displacement** — path of the center of the volume of the piece, not the beginning of its coordinates. Old `max_displacement_cm` in `destruction2 checkpoint` measures the origin of coordinates. Rotating the piece there is considered a displacement: the v3 box is 131 cm vs. 76 cm in the centers;
   - **"worth"** — flat piece with a wide edge closer to 30° to the vertical. Flat - thinner than the 0,35 of the middle side. The rivet is always flat, its thickness is counted from the axis of the barrel: the deflection of the rivet is comparable to its width;
   - **penetration** — `CollideShape` Jolt: shell of the piece against the plane of the earth below it and against the shells of neighbors. Separately measured visible: the tops of the picture under the ground;
@@ -350,7 +350,7 @@ After repairing (2026-11-08) `destruction_compare.py performance` gives `pass`: 
 
 The frame with the breakdown of v2 and v3 are the same, 14–15 ms: the replacement of the body for pieces takes 0,1–0,26 ms (`break_ms`). The first measurement was 61 and 105 ms. They included the work of the test bench: on each breakdown he read `.fracture` anew and built shells of pieces for his measurements. Now inside the measurement window, the test bench does not do this, and `on` is remeasured. The price of v3 is given by the chunks that fail: they fall to the end of the window and do not fall asleep. The journal analysis no longer requires 8–20 chunks: in 3 format, they are up to 64. Neson via 15 with it now shows in output and in `pass` rather than cutting off parsing.
 
-**Selection of flight** — `OPENGOTHIC_FRACTURE_MOTION`, four-run `working-12`:
+**Selection of flight** — `JIVAT_FRACTURE_MOTION`, four-run `working-12`:
 
 | hit/falloff/outward/spin/cap | barrel: decay, cm/stand | box: decay, cm/stand/fail |
 |---|---|---|
@@ -410,7 +410,7 @@ On the test bench the same: 0,5 cm with the previous flight 250/45/60/4/450 — 
 -  0,5 cm tolerance for pieces only. The first version put 0,5 cm globally and worsened the Ragdoll test benchs (below). The user's decision global `mPenetrationSlop` remained 2 cm. Vendor Jolt added `PhysicsSettings::mFineSlopLayers` and `mFinePenetrationSlop` (commentary `GothicAI:`modeled `mDeepestContactLayers`). Contact with at least one body in a mask is resolved in `ContactConstraintManager::sSolvePositionConstraint` with a low tolerance. The body from the mask takes it the limit of penetration of LinearCast into the body `PhysicsSystem.cpp`. The mask is `C_Fragment` only, the tolerance of `CollisionWorld::fragmentPenetrationSlop` = 0,5 cm. All versions, including the original v1, receive it; ragdolls, items and furniture - no.
 -  3 Version Pieces Are Created Without Convolution of Contacts (`CollisionBody::setFracturePiece`).  v1/v2 and all other bodies have the same convolution.
 - Hoops. Every break 3 - Your own group Jolt (`CollisionWorld::newFractureGroup`numbers 2³¹, separate from ragdolls) and `GroupFilterTable` by chunks (`fractureGroupFilter`): only pairs are turned off `METAL`–`WOOD`. You can not use your own filter class: Jolt is assembled without RTTI. The filter lives with the piece to the end, the save restores it. With the earth, the world, pieces of other breakdowns, ragdolls and among themselves, hoops and wood collide as usual.
-- Default flight — `hit=150,falloff=60,outward=120,spin=3,cap=200`. `OPENGOTHIC_FRACTURE_MOTION` it still changes it without assembly.
+- Default flight — `hit=150,falloff=60,outward=120,spin=3,cap=200`. `JIVAT_FRACTURE_MOTION` it still changes it without assembly.
 
 **Test setup:**
 - Numbers in [fence-board](#clip-was--became-and-fences).
@@ -427,7 +427,7 @@ On the test bench the same: 0,5 cm with the previous flight 250/45/60/4/450 — 
 - Low layer tolerance: 4 cm board born in 1,5 cm in one-sided floor. As `C_Fragment` it is beyond 2 with pushed to 0,500 cm how `C_Item` stays on 1,451 cm (its tolerance of 2 cm).
 - Thin blades – like on main: without the deepest point patch, the 1644 cane and 6863 rapier fail at the 7 step, with the patch held.
 
-**Regression "to | after".** Ryzen, `main` (`0dfa5d24`) and branch, `OPENGOTHIC_CONTENT=` (originals), `GOTHIC_AI=0`. Middle column - the first version with a global tolerance of 0,5 see: `ragdoll-joints` and `furniture-parts` there are run twice on each side, the numbers coincided to the sign. Right - the result, 0,5 cm only for `C_Fragment`.
+**Regression "to | after".** Ryzen, `main` (`0dfa5d24`) and branch, `JIVAT_CONTENT=` (originals), `GOTHIC_AI=0`. Middle column - the first version with a global tolerance of 0,5 see: `ragdoll-joints` and `furniture-parts` there are run twice on each side, the numbers coincided to the sign. Right - the result, 0,5 cm only for `C_Fragment`.
 
 | Test setup | up to, `main` | globally 0,5 cm | result: 0,5 cm at pieces |
 |---|---|---|---|

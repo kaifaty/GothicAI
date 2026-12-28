@@ -377,7 +377,7 @@ def prepare(args):
 
 
 def detour(args):
-    worker = SimpleNamespace(output=args.output / "detour-work", runner=args.runner or args.task / "build/opengothic/gothic-body-runner",
+    worker = SimpleNamespace(output=args.output / "detour-work", runner=args.runner or args.task / "build/jivat/gothic-body-runner",
                              assets=args.assets or Path(os.environ.get("GOTHIC_DIR", Path.home() / "gothic-ai/game-settings")), save=args.save or args.task / "input/save.sav",
                              cache=args.cache or args.task / "cache", links=args.links or args.task / "input/accepted-links.txt",
                              roads=args.roads or args.task / "input/places.json", ini=None, npc="BAU_954_MALETH", seed=19102026,

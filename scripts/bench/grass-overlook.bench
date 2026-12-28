@@ -1,7 +1,7 @@
 # Big fields from above (reports/engine/2026-11-18-grass-volume, «Большие поля»): the far look of the grass where
 # 48-150 m of a field fills the frame, a free camera 14 m over the ground at a field's edge looking 90 m across it.
-# Frames and counts, no time: run once per ring on Ryzen at 2560x1440 with OPENGOTHIC_GRASS_WASTE=1 and the set,
-# with and without OPENGOTHIC_GRASS_RING=<from>,<to>. Each view: `grass stats`, a shot as it is, the ground painted
+# Frames and counts, no time: run once per ring on Ryzen at 2560x1440 with JIVAT_GRASS_WASTE=1 and the set,
+# with and without JIVAT_GRASS_RING=<from>,<to>. Each view: `grass stats`, a shot as it is, the ground painted
 # by the bands between the blades (`grass parts 512`) and without them (640).
 seed 73013
 cheat god

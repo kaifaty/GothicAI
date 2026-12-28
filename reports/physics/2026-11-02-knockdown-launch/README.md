@@ -105,9 +105,9 @@ Median five samples, see:
 
 Corrected later in the day: second bar plays in 10 from 10 and then he's drifting with him [second-stroke](../2026-11-02-stun-second-beat/README.md).
 
-V [AnimationSolver](../../../OpenGothic/common/graphics/mesh/animationsolver.cpp) `Anim::StumbleA` correspondently name **`T_STUMBLE`**not `T_STUMBLEA`; analyzer takes into account both names. None of them met. In all ten samples on 600 ms still `T_STUMBLEB` and the flag false, on 700 ms the same clip and already true;  800 to 1400 ms is `S_RUN`, although NPC is still stunned. The root from 700 to 1500 ms did not move.
+V [AnimationSolver](../../../Jivat/common/graphics/mesh/animationsolver.cpp) `Anim::StumbleA` correspondently name **`T_STUMBLE`**not `T_STUMBLEA`; analyzer takes into account both names. None of them met. In all ten samples on 600 ms still `T_STUMBLEB` and the flag false, on 700 ms the same clip and already true;  800 to 1400 ms is `S_RUN`, although NPC is still stunned. The root from 700 to 1500 ms did not move.
 
-The reason for the skip is visible in [Npc::tickMeleeStunLook](../../../OpenGothic/common/world/objects/npc.cpp): the first attempt begins at 700 ms  `T_STUMBLEB` duration 360 ms at 0,5 speed ends only around 720 ms. [Pose::startAnim](../../../OpenGothic/common/graphics/mesh/pose.cpp) refuses to complete the uncompleted transition without permissioned interruption. After a failure, the person still gets `meleeStunBeat=true`, so there is no repeat attempt;  `nullptr` is only for the animal. Flag means the attempt made, not the actual second bar played. The `freeze` withdrawal did not change this result; stunning treatment is located before the external control gate. The logic of stunning didn't work out. The conclusion refers to the measured rhythm of the update: the original duel does not contain a personnel log of the victim's animations, so it is impossible to confirm or exclude the second clip separately from it.
+The reason for the skip is visible in [Npc::tickMeleeStunLook](../../../Jivat/common/world/objects/npc.cpp): the first attempt begins at 700 ms  `T_STUMBLEB` duration 360 ms at 0,5 speed ends only around 720 ms. [Pose::startAnim](../../../Jivat/common/graphics/mesh/pose.cpp) refuses to complete the uncompleted transition without permissioned interruption. After a failure, the person still gets `meleeStunBeat=true`, so there is no repeat attempt;  `nullptr` is only for the animal. Flag means the attempt made, not the actual second bar played. The `freeze` withdrawal did not change this result; stunning treatment is located before the external control gate. The logic of stunning didn't work out. The conclusion refers to the measured rhythm of the update: the original duel does not contain a personnel log of the victim's animations, so it is impossible to confirm or exclude the second clip separately from it.
 
 ### Conclusion 34 cm
 
@@ -123,7 +123,7 @@ Run on Ryzen: `20261102T142521Z-drift`, 10/10 samples, code 0, 23 from the game 
 python3 reports/physics/2026-11-02-knockdown-launch/generate.py
 drift_stamp=$(date -u +%Y%m%dT%H%M%SZ)
 drift_out="$PWD/.bench/knockdown-launch/${drift_stamp}-drift"
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1 OPENGOTHIC_PHYSICS_THREADS=0 RYZEN_BENCH_CLASS=quick RYZEN_BENCH_ARCHIVE="/home/kaifaty/gothic-ai/knockdown-launch/${drift_stamp}-drift" scripts/bench.sh knockdown-drift "$drift_out"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 JIVAT_BODY_TRACE=1 JIVAT_PHYSICS_THREADS=0 RYZEN_BENCH_CLASS=quick RYZEN_BENCH_ARCHIVE="/home/kaifaty/gothic-ai/knockdown-launch/${drift_stamp}-drift" scripts/bench.sh knockdown-drift "$drift_out"
 python3 reports/physics/2026-11-02-knockdown-launch/analyze.py --drift "$drift_out"
 MAC_BUILD=1 RUN_TARGETS=0 ~/.codex/checks/gothic/engine-targets.sh . Gothic2Notr
 ```
@@ -139,8 +139,8 @@ MAC_BUILD=1 RUN_TARGETS=0 ~/.codex/checks/gothic/engine-targets.sh . Gothic2Notr
 
 ```bash
 python3 reports/physics/2026-11-02-knockdown-launch/generate.py
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1 OPENGOTHIC_PHYSICS_THREADS=0 RYZEN_LOCK_WAIT=14400 RYZEN_MAX=40m TIMEOUT=1200 scripts/bench.sh knockdown-launch "$PWD/.bench/knockdown-launch/on"
-BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=0 GOTHIC_AI=0 OPENGOTHIC_BODY_TRACE=1 OPENGOTHIC_PHYSICS_THREADS=0 RYZEN_LOCK_WAIT=14400 RYZEN_MAX=40m TIMEOUT=1200 scripts/bench.sh knockdown-launch "$PWD/.bench/knockdown-launch/off"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=1 GOTHIC_AI=0 JIVAT_BODY_TRACE=1 JIVAT_PHYSICS_THREADS=0 RYZEN_LOCK_WAIT=14400 RYZEN_MAX=40m TIMEOUT=1200 scripts/bench.sh knockdown-launch "$PWD/.bench/knockdown-launch/on"
+BENCH_HOST=ryzen WORLD=NEWWORLD.ZEN RAGDOLL_BIRTH_GUARD=0 GOTHIC_AI=0 JIVAT_BODY_TRACE=1 JIVAT_PHYSICS_THREADS=0 RYZEN_LOCK_WAIT=14400 RYZEN_MAX=40m TIMEOUT=1200 scripts/bench.sh knockdown-launch "$PWD/.bench/knockdown-launch/off"
 python3 reports/physics/2026-11-02-knockdown-launch/analyze.py .bench/knockdown-launch/on .bench/knockdown-launch/off
 ~/.codex/checks/gothic/engine-targets.sh . gothic-ragdoll-contract gothic-physics-contract
 ```

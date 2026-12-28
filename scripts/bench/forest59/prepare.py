@@ -14,7 +14,7 @@ from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import Delaunay
 from scipy.spatial.transform import Rotation
 
-# OpenGothic centimetres to UE centimetres, X forward, Y right, Z up.
+# Jivat centimetres to UE centimetres, X forward, Y right, Z up.
 B = np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
 VIEWS = [
     ('inside', [54140, 1760, -10780], [60000, 2060, -10780]),
@@ -92,7 +92,7 @@ def check_geometry(shoots, parts, templates, fitted, original):
     packed = np.fromfile(shoots, dtype='<u4')
     records = packed[packed[5]:packed[5]+28*7175].reshape(-1, 28)
     if not np.array_equal(records[:, :12].copy().view('<f4'), fitted.reshape(-1, 12).astype('<f4')):
-        raise ValueError('OpenGothic placements do not match fitted transforms')
+        raise ValueError('Jivat placements do not match fitted transforms')
     between = np.zeros(len(fitted))
     errors = np.zeros(len(fitted))
     total = 0
@@ -114,7 +114,7 @@ def check_geometry(shoots, parts, templates, fitted, original):
             errors[group] = np.sqrt(squared.max(1))
             total += squared.sum()
             count += squared.size
-    print('Packed OpenGothic vs UE upper bound (mm)', 10*between.max())
+    print('Packed Jivat vs UE upper bound (mm)', 10*between.max())
     print('Refit vs original RMS, max (mm), placements above 50 mm',
           10*np.sqrt(total/count), 10*errors.max(), np.count_nonzero(errors > 5))
     if between.max() >= .001:

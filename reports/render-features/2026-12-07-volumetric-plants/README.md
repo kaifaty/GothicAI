@@ -7,7 +7,7 @@ Branch: `feat/grass-volumetric-plants`
 
 ## 1. What it looks like now - auditing flat elements
 
-By 4K frames (`meadow_macro_close.png`, `meadow_topdown.png`, `east_forest_low.png`) and code `OpenGothic/common/graphics/grass/`:
+By 4K frames (`meadow_macro_close.png`, `meadow_topdown.png`, `east_forest_low.png`) and code `Jivat/common/graphics/grass/`:
 
 1. **Meadow flowers and grasses (`KindFlower`, 8 species):** in the near belt (`0–14 м`) is drawn as **3 cross-card** (`Flora3DNearLink = 5`, 18 vertices / 12 triangles) with 2D atlas. On top (`meadow_topdown.png`) and at the angle of 30–60°, a flat "postcard star" (`*`) is read, the flowers do not have horizontal 3D cups looking up to the sky, and spread out 3D socket leaves. In addition, without a local `.dds` atlas, they roll back to a single flat SDF card.
 2. **Forest ferns (`KindFern`) and marsh horn (`KindCattail`):** are drawn **flat-card** (`grassFernCard`, `grassCattailCard`) with `discard`. In `east_forest_low.png` in the foreground on the left, a flat fern card immediately gives cardboardity.
@@ -30,16 +30,16 @@ By 4K frames (`meadow_macro_close.png`, `meadow_topdown.png`, `east_forest_low.p
 
 ---
 
-## 3. Architecture in OpenGothic
+## 3. Architecture in Jivat
 
-### Part C – Physical 3D V cross section of near grass grass (`OPENGOTHIC_GRASS_VBLADE=0`)
+### Part C – Physical 3D V cross section of near grass grass (`JIVAT_GRASS_VBLADE=0`)
 -  `grasspack.h` adds `appendVStrip(first, segs)` (`3*s + 1` vertices, `4*s - 2` triangles).
 - `Clump3MacroLink = 12` (`< 60 см` square → `0–2.6 м` meadows) `3 × 12`-segm 3D V grasses (`111` vertices, `138` triug.).
 - `Clump2MacroLink = 13` (`< 60 см` square → `0–2.6 м` forest) `2 × 12`-segm 3D V grasses (`74` vertices, `92` triug.).
 -  `grass.vert`: Central vein (`side == 0`) recessed along `-faceN` on `0.30 * across * sin(t * pi) * (1 - 0.30 * t)` (smoothly goes to zero at the root and tip) left/right edges receive a separate faceted normal, projective UV trapezoids are stored on both sides, `offPrev` takes into account the V shift for accurate motion vectors.
 
-### Parts A + B — 10-specific library of true 3D plants (`OPENGOTHIC_GRASS_FLORA_MESH=0`)
-- New module `OpenGothic/common/graphics/grass/grassfloramesh.{h,cpp}` generates upon initialization `GrassField` static GPU SSBO (`~160 КБ` VRAM) with **10 botanical 3D Messages** (up to `216` triangles / `648` vertices in appearance, **0 `discard`**):
+### Parts A + B — 10-specific library of true 3D plants (`JIVAT_GRASS_FLORA_MESH=0`)
+- New module `Jivat/common/graphics/grass/grassfloramesh.{h,cpp}` generates upon initialization `GrassField` static GPU SSBO (`~160 КБ` VRAM) with **10 botanical 3D Messages** (up to `216` triangles / `648` vertices in appearance, **0 `discard`**):
   0. **Chamomile (`Oxeye Daisy`)**: 3 curved 3D stem, rosette root leaves, 3 inclined 3D cups on 10 volume petals + convex golden core.
   1. **buttercup (`Buttercup`)**: branching 3D stems, fingered root 3D leaves, 3–4 deep glossy 3D bowls over 5 concave petals + stamens.
   2. **Red clover (`Red Clover`)**: 5 sprawled 3D shamrocks with pale V mark + 2–3 voluminous spherical oval pink-purple 3D heads with sepals.
@@ -51,7 +51,7 @@ By 4K frames (`meadow_macro_close.png`, `meadow_topdown.png`, `east_forest_low.p
   8. **Forest and marsh fern (`KindFern`, `3D Fern Bush`)**: a 3D-volume funnel of 6 curved 3D-wai (internal young + external spread), each with a V-fold and pairs of volumetric share-feathers.
   9. **Swamp horn (`KindCattail`, `3D Cattail Clump`)**: 3D-stem, volume 6-faceted velvet brown 3D-cob with apex spike + 4 long sleeve 3D-sheet with V-section.
 - New mode in `packIndices`: `FloraMeshLink = 14` (`216` triangles = `648` consecutive indices per plant; `64 × 648 = 41 472 ≤ 65 535` — compatible with all `PackSizes`, `drawIndexedIndirect` and `GRASS_GPU_CULL`).
-- New shaders `OpenGothic/shader/grass/grass_mesh.{vert,frag}` (`layout(early_fragment_tests) in;`, `0` `discard`):
+- New shaders `Jivat/shader/grass/grass_mesh.{vert,frag}` (`layout(early_fragment_tests) in;`, `0` `discard`):
   -  `blade[bladeIndex]` + `span[]`/`compact[]` (zero flow CPU, `placementKept` does not change).
   - Bind the 3D bush to the normal slope `gn`, turn on `facing`, bending in the wind `bladeTilt` and from the feet of the hero `GrassBend` proportional to `windFlex`, scale smoothly before moving to long-range cards (`10.5–12 м` for flowers, `14–16 м` for ferns / rogoz).
   - Harmonize green stems/leaves with the tone of the local land (`harmonyWeight`), while maintaining the pure natural environment petals and inflorescences, with full PBR (ORM, SSS light, specular AA, `EnvField` fire/fluor, accurate motion vectors).
@@ -94,7 +94,7 @@ By user decision, procedural low-poly flowers are left as an autonomous backup p
    -  4K power-of-two Atlas (`4096×4096`):  `0..9` (`1024×1024` for `LOD0`) +  `10..12` cells by 2×2 (`512×512` for `LOD1`), dilatation of `16 px` per tile, DXT1 (`albedo.dds`, `normal.dds`) and 4 channel DXT5 (`orm.dds`) via `character_tool.body.dds.write_dds`.
 3. **Pack format and engine integration (`materials/grass_flora_mesh/`):**
    - `meshes.bin` ( `"GFLM"` v1, `10.74 MiB`, `161 662` vertices, `LOD0 = 5 400` tris, `LOD1 = 2 246` tris) + 4K `albedo.dds` (11 MB), `normal.dds` (11 MB), `orm.dds` (21 MB).
-   - Dedicated 32-bit `Tempest::IndexBuffer<uint32_t>` (`floraMeshIbo`, `Grass::floraMeshIboIndices`) removes the `uint16_t` restriction for highly polygon `LOD0`/`LOD1` for any `OPENGOTHIC_GRASS_PACK=1|4|16|64`, `INDIRECT`, and `GPU_CULL`.
+   - Dedicated 32-bit `Tempest::IndexBuffer<uint32_t>` (`floraMeshIbo`, `Grass::floraMeshIboIndices`) removes the `uint16_t` restriction for highly polygon `LOD0`/`LOD1` for any `JIVAT_GRASS_PACK=1|4|16|64`, `INDIRECT`, and `GPU_CULL`.
    - Progressive 3-level LOD over distance 2 m square (`grassdraw.cpp`):
      - `LOD0` (`FloraMeshLod0Link = 14`, `~5.4k` tris + `1K` PBR): `0–3.2 м` (flowers,) `0–4.2 м` (ferns), `0–5.0 м` (hornoses);
      - `LOD1` (`FloraMeshLod1Link = 15`, `~2.2k` tris + `512` PBR): `3.2–9.5 м` (flowers,) `4.2–12 м` (ferns), `5.0–15 м` (hornoses);
@@ -118,5 +118,5 @@ By user decision, procedural low-poly flowers are left as an autonomous backup p
   - Multi-scale Sobel normal mapmicro-AO veins and micro-roughness are calculated directly from the photoscans (`_photo_to_pbr`).
 - **Calibration of PBR albedo and lumen (`v4` → `v5`):**
   - In `v4`, dark photoscan + low `ao_floor = 0.42` + hard vertex AO made `fern` too dark in the forest shadow under the spruces; in `v5` albedo calibrated for physical unshadowed PBR diffuse (`~0.48 sRGB`, preserving dark veins and without leaving for acid green, `harmony = 0.34`, `ao_floor = 0.62`, vertex AO `0.50..1.0`).
-  -  [`OpenGothic/shader/grass/grass_mesh.frag`](../../../OpenGothic/shader/grass/grass_mesh.frag) adds soft transmission of celestial light through thin, translucent leaves when viewed from below (`backFace && through > 0.25`), removing the black dip on the underside of the drooping wai fern.
+  -  [`Jivat/shader/grass/grass_mesh.frag`](../../../Jivat/shader/grass/grass_mesh.frag) adds soft transmission of celestial light through thin, translucent leaves when viewed from below (`backFace && through > 0.25`), removing the black dip on the underside of the drooping wai fern.
 - **Verification `volumetric_pbr_v5_dds`:** `pack_v5` (`meshes.bin` `9.35 MiB`, `138 877` tops, `LOD0 = 5 401` tris, `LOD1 = 2 246` tris + 4K DXT1/DXT5 `albedo.dds`, `normal.dds`, `orm.dds`) - on `east_forest_low` and `meadow_eve_backlit` new 3D- fern gets in earth-olive range of the original Gothic fern, surpassing it in 3D volume, veins and details; wild `panicle` cereals look natural in the forest and in the evening meadow.

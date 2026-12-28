@@ -184,7 +184,7 @@ def summarize(inputs, raw, job_class):
         "replay_to_runner_median_ratio": engine["eye_us_per_update"]["eye"]["median_us"] / runner["profile_us"]["eye"]["median"],
         "jolt_added_to_optimized_median_ratio": result["single_thread"]["jolt-added"]["eye_us"]["median"]["median"] / result["single_thread"]["jolt-optimized"]["eye_us"]["median"]["median"],
         "interpretation": "The measured runner cost is authoritative for that N=50 HD workload; replay is a different unstepped world. PhysicsSystem::Update rebuilds dirty broadphase trees through BroadPhaseQuadTree::UpdatePrepare even without OptimizeBroadPhase. Replay also times navigationEyePose and source-face refinements. Their separate numerical contributions cannot be isolated from NAVSTAT1's four-category mesh layout; no causal speedup is claimed.",
-        "code": ["OpenGothic/common/game/navperceptionbench.cpp:390", "OpenGothic/common/game/navigationeye.cpp:146", "OpenGothic/common/navdemos.cpp:1051", "OpenGothic/lib/JoltPhysics/Jolt/Physics/PhysicsSystem.cpp:180", "OpenGothic/lib/JoltPhysics/Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp:106"]}
+        "code": ["Jivat/common/game/navperceptionbench.cpp:390", "Jivat/common/game/navigationeye.cpp:146", "Jivat/common/navdemos.cpp:1051", "Jivat/lib/JoltPhysics/Jolt/Physics/PhysicsSystem.cpp:180", "Jivat/lib/JoltPhysics/Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp:106"]}
     result["character_input"] = json.loads((raw / "character-input.json").read_text())
     result["character_setup"] = next(r for r in rows if r["type"] == "character_setup")
     for count, threads, layout in sorted({(r["count"], r["threads"], r.get("layout", "shared")) for r in rows if r["type"] == "character"}):

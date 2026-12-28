@@ -43,17 +43,17 @@ The 8×8 warm pixel heat map (`r > 0.28 && r > 1.45*g && r > 2.2*b`) measured th
 
 ### Switches
 - `Gothic.ini`: `[INTERNAL] hearthFire=1` (default-on).
-- Circumstances: `OPENGOTHIC_HEARTH_FIRE=0|1|off|on`.
+- Circumstances: `JIVAT_HEARTH_FIRE=0|1|off|on`.
 - Bench: `hearthfire on|off|default`.
 
 ## 3. Acceptance criteria
 1.  `hearthFireMath()` Unit Tests in `gothic-taa-test`: Fire and Coal Style Classification, `particles.d` `flipbook`/`hdr` Priority, Smoke/Magic/Stone/Tree Switching `setSwitch`/`setBenchSwitch`.
-2.  A/B on Mac Metal (`NEWWORLD.ZEN`, `22:30`) in vanilla mode (`OPENGOTHIC_CONTENT=`) on fires, braziers, torches and hearths (`MOSTFIREPLACE02`/`MOWOFIREPLACE01`/`MOMEBRAZIER`/`OBJ_CITY_STOVE_01`):
+2.  A/B on Mac Metal (`NEWWORLD.ZEN`, `22:30`) in vanilla mode (`JIVAT_CONTENT=`) on fires, braziers, torches and hearths (`MOSTFIREPLACE02`/`MOWOFIREPLACE01`/`MOMEBRAZIER`/`OBJ_CITY_STOVE_01`):
    - `hearthfire off` vs `hearthfire on` one-point + two consecutive frames (`t0` and `t0 + 400 ms`) to confirm live upward turbulence of the flames and the respiration of coals;
    - cleanliness control on non-fire sprites and stone/iron frames of foci (0 false glow).
 3. Total `scripts/island.sh` on Ryzen (`passed: true`, 835/835, 900 frames,) `SCENARIO=load_rewind scripts/e2e.sh` on Mac and green CI.
 
-## 4. Results of the audit (Mac Metal, `NEWWORLD.ZEN`, `22:30`, `OPENGOTHIC_CONTENT=`)
+## 4. Results of the audit (Mac Metal, `NEWWORLD.ZEN`, `22:30`, `JIVAT_CONTENT=`)
 
 ### Autotests and layer boundaries
 - `gothic-taa-test` (`hearthFireMath()`): **13 292 / 13 292** check-up.

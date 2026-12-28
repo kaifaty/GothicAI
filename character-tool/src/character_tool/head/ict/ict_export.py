@@ -1,6 +1,6 @@
-"""Export fitted ICT-FaceKit head (MIT, 52 ARKit shapes, zero Mark) + 4K Cycles textures to OpenGothic GLB/DDS.
+"""Export fitted ICT-FaceKit head (MIT, 52 ARKit shapes, zero Mark) + 4K Cycles textures to Jivat GLB/DDS.
 
-Matches OpenGothic's exact GltfHeadMesh & FaceRig contract:
+Matches Jivat's exact GltfHeadMesh & FaceRig contract:
   - Nodes: face (OWN_HERO_HEAD_SKIN), eye_L/eye_R (OWN_HERO_HEAD_EYE),
            teeth (OWN_HERO_HEAD_TEETH), tongue (OWN_HERO_HEAD_TONGUE), lashes (OWN_HERO_HEAD_LASHES)
   - 52 MIT ARKit morph targets (camelCase: eyeBlinkLeft, jawOpen, mouthSmileLeft, ...)
@@ -266,7 +266,7 @@ def _write_hair_tie_textures(out_dir, dark_cord=False):
     alb = np.clip(base[None, None, :] * (1.0 + 0.24 * h[..., None]), 12.0 if dark_cord else 26.0, 148.0).astype(np.uint8)
     alpha_full = np.full((sz, sz, 1), 255, dtype=np.uint8)
     _save_rgba_png_bpy(np.concatenate([alb, alpha_full], axis=-1), os.path.join(out_dir, 'hair_tie.png'))
-    # Tangent normal in OpenGothic DXT5 layout (R,G,B = Y, A = X <= 254)
+    # Tangent normal in Jivat DXT5 layout (R,G,B = Y, A = X <= 254)
     gx = np.clip((np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1)) * 0.55, -0.85, 0.85)
     gy = np.clip((np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0)) * 0.55, -0.85, 0.85)
     xb = np.clip(np.round((gx * 0.5 + 0.5) * 255.0), 0, 254).astype(np.uint8)
@@ -412,7 +412,7 @@ def main():
     # ICT-FaceKit's neutral M_Sclera UV (0.5, 0.5) pupil axis diverges outward by ~6 deg each (~12 deg exotropia!)
     # and pitches ~5 deg down. Compute the TRUE optical axis from M_Sclera vertices near UV (0.5, 0.5) and
     # rotate each eyeball rigidly around its sphere center into clean straight-ahead parallel rest gaze (0 deg
-    # yaw; OpenGothic's runtime gaze rig handles target convergence dynamically!).
+    # yaw; Jivat's runtime gaze rig handles target convergence dynamically!).
     uvs_raw = ict['uvs']
     for (ea, eb), mat_nm, lm_sl, ic_i, oc_i, sgn_in in (
         ((eye_l_a, eye_l_b), 'M_ScleraLeft',  slice(42, 48), 42, 45, -1.0),  # eye_L (+Z export): inward is -Z

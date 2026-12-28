@@ -6,8 +6,8 @@ stage="${1:?Usage: raybench-remote.sh selftest|run|scaling}"
 case "$stage" in selftest|run|scaling) ;; *) echo "Unknown phase: $stage" >&2; exit 2;; esac
 queue_host="$("$root/scripts/gq" resolve ryzen)"
 task="$(ssh -o ConnectTimeout=10 "$queue_host" 'printf "%s/gothic-ai/nav-sim-research/raybench" "$HOME"')"
-ssh "$queue_host" "mkdir -p '$task/source/OpenGothic/lib' '$task/source/scripts/navsim'"
-rsync -a --exclude=.git --exclude=__pycache__ "$root/OpenGothic/lib/JoltPhysics" "$queue_host:$task/source/OpenGothic/lib/"
+ssh "$queue_host" "mkdir -p '$task/source/Jivat/lib' '$task/source/scripts/navsim'"
+rsync -a --exclude=.git --exclude=__pycache__ "$root/Jivat/lib/JoltPhysics" "$queue_host:$task/source/Jivat/lib/"
 rsync -a "$root/scripts/ryzen-build.sh" "$queue_host:$task/source/scripts/"
 rsync -a --exclude=__pycache__ "$root/scripts/navsim/raybench" "$root/scripts/navsim/formats.py" "$queue_host:$task/source/scripts/navsim/"
 export GQ_OWNER=navsim-raybench

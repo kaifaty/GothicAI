@@ -5,10 +5,10 @@
 **What it does.** The game takes shots of "hand movement" on the local UDP. They are sent by a separate program-bridge: first Joy-Con via SDL, then their bracelets on ESP32 on the Internet Wi-Fi. One datagram is one countdown of one hand. The receiver takes the frames apart, holds the last counts on each hand, counts the losses and translates the sender’s time into game hours. Consumer not yet: gestures and punches - a step 2 [research](../reports/engine/2026-11-12-wrist-sword/README.md#where-to-start). The behavior of the game does not change the receiver.
 
 **Modules.**
-- [`OpenGothic/common/input/handmotionframe.h`](../OpenGothic/common/input/handmotionframe.h) —  v1 frame format: structure of `HandMotion::Frame`, `encode` and `decode`, `magic` check, size and `hand`. `static_assert` fix the size of the 64 byte and field displacement. The title is not engine-dependent, but the standard library, so the bridge includes it.
-- [`OpenGothic/common/input/handmotion.*`](../OpenGothic/common/input/handmotion.h) — `HandMotionReceiver`, platform-layer. Socket POSIX, under `_WIN32` — Winsock (`ws2_32`). There's no flow.
+- [`Jivat/common/input/handmotionframe.h`](../Jivat/common/input/handmotionframe.h) —  v1 frame format: structure of `HandMotion::Frame`, `encode` and `decode`, `magic` check, size and `hand`. `static_assert` fix the size of the 64 byte and field displacement. The title is not engine-dependent, but the standard library, so the bridge includes it.
+- [`Jivat/common/input/handmotion.*`](../Jivat/common/input/handmotion.h) — `HandMotionReceiver`, platform-layer. Socket POSIX, under `_WIN32` — Winsock (`ws2_32`). There's no flow.
 - The instance holds `MainWindow` and calls it `tick()` the first line of its `tick()`, until all early outputs. Therefore, the socket is read in the menu, and when downloading, video and pause.
-- [`OpenGothic/tools/hand-motion-bridge/`](../OpenGothic/tools/hand-motion-bridge/README.md) — sender: bridge to Joy-Con on SDL3. A separate project CMake, in the build of the game and CI is not included: it needs SDL3, the game – no.
+- [`Jivat/tools/hand-motion-bridge/`](../Jivat/tools/hand-motion-bridge/README.md) — sender: bridge to Joy-Con on SDL3. A separate project CMake, in the build of the game and CI is not included: it needs SDL3, the game – no.
 
 **Reception.** Socket is non-blocking and only listens `127.0.0.1`. `tick()` once in a frame selects it to the bottom, no more than 4096 datagrams per frame. Each datagram is given a time of reception for `std::chrono::steady_clock`. Receiving buffer (`SO_RCVBUF`) - not less than 256 KB, so that the pause of the game in half a second at 400 frames per second does not lose frames. Larger system buffer is not reduced: on macOS it is 768 KB. Linux shows twice as much in `getsockopt` as requested (the kernel takes into account service data), so the 256 KB issued there is visible as 512 KB (`ReceiveBufferReported`).
 
@@ -24,21 +24,21 @@
 - **shift** — is estimated at rest (window 1 s, SCBO of each axis < 0,5 ° / s spread |a| < 0,05 m/s² |a| within 1 m/s² from 9,81) and subtract, bit 0 `flags`;  1 bit - peace of mind;
 - **orientation** — gravity-adjusted Mahoney filter, 2 `flags` bit from first shift estimate; yaw without a magnetometer floats.
 
-When starting, the bridge selects a random `session`, `seq` of each hand goes with the 0. The bridge also writes raw counts in CSV (`--record`) and reproduces them through the same processing (`--replay`, `--loop`). Keys, format and numbers - in [README bridge](../OpenGothic/tools/hand-motion-bridge/README.md).
+When starting, the bridge selects a random `session`, `seq` of each hand goes with the 0. The bridge also writes raw counts in CSV (`--record`) and reproduces them through the same processing (`--replay`, `--loop`). Keys, format and numbers - in [README bridge](../Jivat/tools/hand-motion-bridge/README.md).
 
-**How to disable.** `--no-hand-motion` in the game command line or `OPENGOTHIC_HAND_MOTION=0`. The socket receiver is not switched off.
+**How to disable.** `--no-hand-motion` in the game command line or `JIVAT_HAND_MOTION=0`. The socket receiver is not switched off.
 
 **Port and variables.**
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENGOTHIC_HAND_MOTION` | included | `0` or `false` - turn off |
-| `OPENGOTHIC_HAND_MOTION_PORT` | `47821` | port UDP  `127.0.0.1` |
-| `OPENGOTHIC_HAND_MOTION_LOG` | switched off | `1` — live-check |
+| `JIVAT_HAND_MOTION` | included | `0` or `false` - turn off |
+| `JIVAT_HAND_MOTION_PORT` | `47821` | port UDP  `127.0.0.1` |
+| `JIVAT_HAND_MOTION_LOG` | switched off | `1` — live-check |
 
 If the port is busy or the socket makes a mistake, one line is left in the journal `[hand-motion] off: …`. The game runs without a receiver and attempts do not repeat.
 
-**Log.** With `OPENGOTHIC_HAND_MOTION_LOG=1`, the receiver writes when `[hand-motion] listening on 127.0.0.1:47821` is opened, then once a second a line is in hand:
+**Log.** With `JIVAT_HAND_MOTION_LOG=1`, the receiver writes when `[hand-motion] listening on 127.0.0.1:47821` is opened, then once a second a line is in hand:
 
 ```
 [hand-motion] right: 186.0 fps, lost 3, dropped 0, overflow 0, restarts 0, last 4 ms ago, roll 12.3 pitch -4.0 yaw 87.1
@@ -63,7 +63,7 @@ Roll, pitch and yaw – turns around the axes of X, Y and Z (Z up), in degrees, 
 
 A frame is discarded and considered broken if the datagram is not 64 byte, doesn't start with `GHM1` or `hand` more 1. Unknown `flags` bits are not checked by the receiver.
 
-**Verification.**  `gothic-hand-motion-test` ([`OpenGothic/tests/hand_motion_test.cpp`](../OpenGothic/tests/hand_motion_test.cpp)), `EXCLUDE_FROM_ALL`, only Unix. Ten cases:
+**Verification.**  `gothic-hand-motion-test` ([`Jivat/tests/hand_motion_test.cpp`](../Jivat/tests/hand_motion_test.cpp)), `EXCLUDE_FROM_ALL`, only Unix. Ten cases:
 - coding and parsing, broken frames;
 - A real socket on a free port, two hands;
 - break-up `seq`;
@@ -73,7 +73,7 @@ A frame is discarded and considered broken if the datagram is not 64 byte, doesn
 - buffer not less than 256 KB and 400 frames between two `tick`;
 - translation of clocks in a frame delayed on 80 ms;
 - port-in-town;
-- switch off `OPENGOTHIC_HAND_MOTION=0`.
+- switch off `JIVAT_HAND_MOTION=0`.
 
 Launching – `~/.codex/checks/gothic/engine-targets.sh . gothic-hand-motion-test` or assembling a target and running its file.
 
@@ -93,9 +93,9 @@ The bridge checks `hand-motion-bridge --self-test` without devices, on the excer
 Study and steps - ["Bracelet sword"](../reports/engine/2026-11-12-wrist-sword/README.md): step 1 - channel "hand movement", step 2 - gestures in the beats, step 3 - blade listens to the hand out of the impact, step 4 - second hand.
 
 - **2026-11-14 — step 1, part of the engine.**  v1 frame format, receiver in `MainWindow`, test `gothic-hand-motion-test`. On by default. The Joy-Con Bridge Program is the Next Task.
-- **2026-11-14 — live-test Ryzen.** Bench from one line of `wait 10000` after downloading the save, next to the sender to Python sends 200 frames per second on hand. With `OPENGOTHIC_HAND_MOTION_LOG=1` in 31 magazine, the receiver line is: 199–200 frames/s on hand 0 discarded and 0 overflows, last frame 0 ms back, yaw from `quat` grows. Loss is only 720 on hand at the end of the loading world. No variable and no sender – 0 of receiver strings.
+- **2026-11-14 — live-test Ryzen.** Bench from one line of `wait 10000` after downloading the save, next to the sender to Python sends 200 frames per second on hand. With `JIVAT_HAND_MOTION_LOG=1` in 31 magazine, the receiver line is: 199–200 frames/s on hand 0 discarded and 0 overflows, last frame 0 ms back, yaw from `quat` grows. Loss is only 720 on hand at the end of the loading world. No variable and no sender – 0 of receiver strings.
 - **2026-11-14 — after-review.** Removed reset `seq` and hours after a second of silence: he hid the loss, took replays and let the detained frame move the scale. Countdowns over a second go before adding new ones, not after, and are not considered overflowing.
 - **2026-11-14 — lead review: field `session`.** The field on the displacement of 6 instead of `reserved` became `session`: sender session.  `session` change at hand – new flow: `seq` and clocks start anew, history clears, grows `restarts`. Rebooting the bridge no longer requires restarting the game.  v1 has never been used before, so the version number does not change.
-- **2026-11-14 — step 1, bridge to Joy-Con.** `OpenGothic/tools/hand-motion-bridge/`: SDL3, project CMake. Packet arrival time, gyroscope shift at rest, Mahoney filter, recording and playback, `--self-test` at excerpt from measurement records.  Bluetooth delivers Joy-Con packet late to 90 ms without missing countdowns (the gyroscope on the break goes smoothly). Therefore, the filter is walking on the sensor time, not the arrival time. Without gravity adjustment, the tilt after the strokes went to 75° at the step on the arrival and 18° at the step on the sensor; corrected: no more than 1,4° in the last second through 3,5. Running on the table at 30 s — 0,17°. Live check with Joy-Con this was not the case: they were not connected to Mac.
+- **2026-11-14 — step 1, bridge to Joy-Con.** `Jivat/tools/hand-motion-bridge/`: SDL3, project CMake. Packet arrival time, gyroscope shift at rest, Mahoney filter, recording and playback, `--self-test` at excerpt from measurement records.  Bluetooth delivers Joy-Con packet late to 90 ms without missing countdowns (the gyroscope on the break goes smoothly). Therefore, the filter is walking on the sensor time, not the arrival time. Without gravity adjustment, the tilt after the strokes went to 75° at the step on the arrival and 18° at the step on the sensor; corrected: no more than 1,4° in the last second through 3,5. Running on the table at 30 s — 0,17°. Live check with Joy-Con this was not the case: they were not connected to Mac.
 - **2026-11-15 — post-review.** The packet that would fit on the previous one is no longer compressed, but moves forward completely: the step inside the packet is always equal to the sensor step, the newest countdown of such a packet is later than arrival (at 23 shutter speed of the packet from 1444, to 4,4 ms). Self-check checks steps without exceptions, tilt after swings - on the worst frame, quaternion - on a unit length, frames on a loop - on all fields. Ctrl+C interrupt.
 - **2026-11-20 — live check of the bridge with two Joy-Con and rest on the scatter.**  41 run (with table, strokes, table; recording outside git — `~/.local/share/gothic-ai/joycon-probe/runs/bridge-20261120-231139/`): left 190 frames/s, right 179, loss on the 0 loop, one `session`; delay "arrival – `t_us`" above the minimum – the median 15 ms p99 22 right-hand 97 ms at left (one delay Bluetooth up to 0,5 s); flap to 975 °/s and 6,1 g; snarl-flapping floated on 22°. There's a defect: left Joy-Con sideways 10,57 m/s², window rest-permit 0,3 m/s² from 9,81 did not recognize it - the shift was put late and wrong (0,43 ° / s at rest versus 0,11 in the right). Now rest - by the spread of the acceleration length (< 0,05 m/s²) with wide tolerance 1 m/s²; on the same record left at rest 48 % of frames, shift from the first second. A New Case of Self-Accounting `bias-off-gravity`; the loop checks the button mask.

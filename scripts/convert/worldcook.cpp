@@ -405,7 +405,7 @@ int timeWorld(const Options& o) {
     series[Stitch].values.push_back(ms(trace.ordered,trace.stitched));
     series[Rest].values.push_back(ms(trace.stitched,t1));
     // The game's streaming reader on the GLB path: one GLB per chunk, IDs from the stitched world's tables.
-    // currentFile always takes that path; the files are unchanged, so it reads what OPENGOTHIC_WCB=0 reads.
+    // currentFile always takes that path; the files are unchanged, so it reads what JIVAT_WCB=0 reads.
     const auto lists = chunkTriangleLists(mesh,table);
     std::vector<std::vector<uint32_t>> sources;
     for(const auto i:nearCells) {
@@ -630,8 +630,8 @@ void clothRoundTrip(const fs::path& dir) {
   if(bundle.cloth.surfaces.size()!=1 || excluded!=4 || cells!=2)
     fail(std::to_string(bundle.cloth.surfaces.size())+" surfaces, "+std::to_string(excluded)+" triangles out of "+
          std::to_string(cells)+" cells; expected one banner of 4 triangles across two cells");
-  // The game's extract takes the bundle (the island search with OPENGOTHIC_WCB=0) and gives the search's result.
-  const char* flag = std::getenv("OPENGOTHIC_WCB");
+  // The game's extract takes the bundle (the island search with JIVAT_WCB=0) and gives the search's result.
+  const char* flag = std::getenv("JIVAT_WCB");
   const bool off = flag!=nullptr && std::string(flag)=="0";
   ChunkTable cookedTable, searchedTable;
   auto cookedMesh = readWorldChunks(dir,{},&cookedTable);
@@ -639,7 +639,7 @@ void clothRoundTrip(const fs::path& dir) {
   searchedTable = cookedTable;
   const auto taken = WorldCloth::extract(cookedMesh,&cookedTable);
   if(WorldCloth::lastPath()!=(off ? WorldCloth::Path::Search : WorldCloth::Path::Bundle))
-    fail(off ? "extract with OPENGOTHIC_WCB=0 took the bundle" : "extract did not take the bundle");
+    fail(off ? "extract with JIVAT_WCB=0 took the bundle" : "extract did not take the bundle");
   const auto searched = WorldCloth::searchIslands(searchedMesh,&searchedTable);
   auto difference = compareWorldCloth(searched,taken);
   if(difference.empty())

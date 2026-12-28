@@ -1,5 +1,5 @@
 # Close-ups of prop textures, stage 2: the tile relief of the atlases (wood, cloth, iron) seen up close in daylight.
-# Run with the props' content root and with the root of the earlier bake; OPENGOTHIC_CENSUS=<absolute out>/census.json.
+# Run with the props' content root and with the root of the earlier bake; JIVAT_CENSUS=<absolute out>/census.json.
 # Spots of own-mesh-{barrel,crate,table,mob,chest} and of the market set; the hero is parked below the world.
 # A shot is written at the end of its frame: wait after it before the camera moves on.
 seed 73013

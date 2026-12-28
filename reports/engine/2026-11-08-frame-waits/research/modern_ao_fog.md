@@ -3,7 +3,7 @@
  SSAO and Mac fog prices are taken from `reports/engine/2026-11-07-shader-optimisation/README.md`. Facts about our code - from reading files in this worktree; I didn't start the game and build it. Published numbers are given with GPU and resolution as in source. Everything that is converted to M1 Pro is marked **"score"**. That's my count, not my freeze.
 
 How we are now doing (by code):
-- **SSAO** (`OpenGothic/shader/ssao/ssao.comp`): half resolution, with 3456×1918 is 1728×959 ≈ 1,66 million streams, groups 8×8. Up to 32 point samples in the cosine hemisphere, 8 iterations over 4. Early exit group-wide (`isSolved`). The radius of the point is `sphereLen*r`, where `r = 0.5 + i/32`, that is, 50–147 cm: **closer to 50 cm sample no**. Noise is white `wangHash`, pixel-free. Normal is restored from 5 depth readings. The hits are accumulated in the 5×5 grid of the octahedron in total memory: 13 words per stream, 3328 bytes per group.
+- **SSAO** (`Jivat/shader/ssao/ssao.comp`): half resolution, with 3456×1918 is 1728×959 ≈ 1,66 million streams, groups 8×8. Up to 32 point samples in the cosine hemisphere, 8 iterations over 4. Early exit group-wide (`isSolved`). The radius of the point is `sphereLen*r`, where `r = 0.5 + i/32`, that is, 50–147 cm: **closer to 50 cm sample no**. Noise is white `wangHash`, pixel-free. Normal is restored from 5 depth readings. The hits are accumulated in the 5×5 grid of the octahedron in total memory: 13 words per stream, 3328 bytes per group.
 - **Blurring** (`ssao_blur.comp`): in **full-fledged** permission, separate 7+7 depth-cut. It's also apscaylit.
 - **Fog on Mac** (default `zFogRadial=1`, `common/gothic.cpp:178` → `VolumetricHQ`; VSM on Mac off):
   - there are two dispatches under the `Fog-LUTs` label. First, `fog_view_lut_sep.comp`: LUT 128×64×32, one thread per column, 32 sequential steps, two `imageStore` entries per step. Second – `fog3d.comp`: shadow mask in half resolution, 32 sampling map of the sun’s shadows on a half pixel, the result is packed in 32 bit (`renderer.cpp:2503–2560`);
@@ -250,7 +250,7 @@ Published froxel grids cost 0,8–3 ms on 2013 consoles of the year. Their price
 
 | # | What | Input | Published | Can be returned from 1,2–2 ms (+0,6 Fog) | View and reception |
 |---|---|---|---|---|---|
-| 0 | Separate the mark `Fog-LUTs` on "view LUT"Shadow "mask and" remove both through `OPENGOTHIC_GPU_SKIP` | — | — | 0, but without it, it's all down | — |
+| 0 | Separate the mark `Fog-LUTs` on "view LUT"Shadow "mask and" remove both through `JIVAT_GPU_SKIP` | — | — | 0, but without it, it's all down | — |
 | 1 | Not count `fog3d.comp`, when the map of the shadows of the sun is not drawn (at night code: `dir().y <= minShadowY`), and write a permanent mask | what is | — | **score:** night-time.  1,21–1,22 ms threshold in interior and night harbor is similar to "mask + LUT on an empty map". For the interior, first check whether there is a map of shadows | the cleaned map gives all 32 samples one answer, so that the frame is the same as the pixel; check out |
 | 2 | Number of steps of the mask by beam length (`distZ`): short beam in the room → 4–8 steps, the remaining bits are copied | what is | — | **score:** −0,2…−0,5 ms in interior and woodland | short-light scattering; couple of shots and clip at the entrance to the house |
 | 3 | Lower shadow map for fog (Wronski) for example 512² from 2048² | shadow-card | Wronski: all fog 1,1 ms | **score:** −0,2…−0,6 ms in the market, if the emphasis in the cache of the shadow card | softer; leaf-light |

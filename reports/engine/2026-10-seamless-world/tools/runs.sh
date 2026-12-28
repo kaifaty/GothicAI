@@ -13,11 +13,11 @@ for tag in "$@"; do
   rm -rf "$out"; mkdir -p "$out"
   envs=(BENCH_HOST=$HOST NO_BUILD=1 TIMEOUT=400)
   [[ $HOST == ryzen ]] && envs+=(RYZEN_BENCH_CLASS=quiet RYZEN_LOCK_WAIT=3600)
-  if [[ $set == orig ]]; then envs+=(OPENGOTHIC_CONTENT= OPENGOTHIC_TEXTURES=)
-  else envs+=(OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content); fi
+  if [[ $set == orig ]]; then envs+=(JIVAT_CONTENT= JIVAT_TEXTURES=)
+  else envs+=(JIVAT_CONTENT=$HOME/.local/share/gothic-ai/content); fi
   scen=$HERE/loadprobe-idle.bench
   case $mode in
-    serial) envs+=(OPENGOTHIC_LOADPROBE_SERIAL=1) ;;
+    serial) envs+=(JIVAT_LOADPROBE_SERIAL=1) ;;
     chain) scen=$HERE/loadprobe-chain.bench ;;
   esac
   if [[ $HOST == local ]]; then

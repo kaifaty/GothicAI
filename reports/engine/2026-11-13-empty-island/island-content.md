@@ -60,11 +60,11 @@ Code parsing — 2026-11-13. All files below - the `platform` layer `LAYER_RULES
 - **Materials of the world.**
   - `asset::Material` (`common/asset/material.h`): name, group (`MaterialGroup::WATER` - water), `texture` type `ИМЯ.TGA`.
   - Texture is what you look for:
-    - PNG or DDS by name in `OPENGOTHIC_TEXTURES` (`Resources::indexHdTextures`);
-    -  `albedo`, `normal`, `orm` cards `<OPENGOTHIC_CONTENT>/materials/materials.json` (`Resources::indexMaterialMaps`). This is **only DDS** and the Tempest codec reads **only DXT1/3/5** (`pixmapcodecdds.cpp`).
+    - PNG or DDS by name in `JIVAT_TEXTURES` (`Resources::indexHdTextures`);
+    -  `albedo`, `normal`, `orm` cards `<JIVAT_CONTENT>/materials/materials.json` (`Resources::indexMaterialMaps`). This is **only DDS** and the Tempest codec reads **only DXT1/3/5** (`pixmapcodecdds.cpp`).
   - `squish` lie `lib/Tempest/Engine/thirdparty`. A sample of DDS writer with mips — `scripts/hd/texpack.cpp`. `stb_image_write.h` — for PNG.
 - **Objects.**
-  - `<OPENGOTHIC_CONTENT>/meshes/meshes.json`: `{"ИМЯ": {"glb": "путь.glb"}}` (`Resources::indexMeshOverrides`).
+  - `<JIVAT_CONTENT>/meshes/meshes.json`: `{"ИМЯ": {"glb": "путь.glb"}}` (`Resources::indexMeshOverrides`).
   - GLB skinless `loadGltfMesh` (`common/gltfmesh.h`); texture has the same search rule for the name of the material.
   - There are two common GLB assistants: `common/gothicglb.h` (`writeFile`, `materialJson`, `parseGlb`) and the piece writer himself. There is no separate writer of static GLB.
 - **Sky** (`common/graphics/sky/sky.cpp`).
@@ -72,7 +72,7 @@ Code parsing — 2026-11-13. All files below - the `platform` layer `LAYER_RULES
   - The sun and moon take their name from `Settings::getS("SKY_OUTDOOR","zSunName"/"zMoonName")`. In the back of the settings is the name she will return.
   - No textures, instead of black.
 - **Footage without window.** `tests/platform_draw_test.cpp` draws `Renderer::draw` in a picture without `Gothic` and without a base, with stubs `tests/platform_services.h`. Time of day is taken from `worldTime()` plug. This is the model used to capture the island's footage.
-- **Build.** `OPENGOTHIC_SOURCES` is collected by the `common/*` template, so the folder outside of `common/` does not enter the engine library.
+- **Build.** `JIVAT_SOURCES` is collected by the `common/*` template, so the folder outside of `common/` does not enter the engine library.
 
 **Gaps – Check at the beginning of the work:**
 - sky without cloud textures: all sky is black or only cloud layers, and which channel or alpha layer reads the shader;
@@ -82,7 +82,7 @@ Code parsing — 2026-11-13. All files below - the `platform` layer `LAYER_RULES
 
 ## Approach
 
-- **Generator** —  `island-content` in `OpenGothic/island/content/`, the `island` layer, it is only allowed on the platform. The purpose of the assembly starts it and writes in `<сборка>/island/`:
+- **Generator** —  `island-content` in `Jivat/island/content/`, the `island` layer, it is only allowed on the platform. The purpose of the assembly starts it and writes in `<сборка>/island/`:
   - `world/` — `world.json` and pieces;
   - `content/materials/` — `materials.json` and DDS;
   - `content/meshes/` — `meshes.json` and GLB;

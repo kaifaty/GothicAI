@@ -50,7 +50,7 @@ Constraints:
 
 ## 3. Wave 6 Implementation Plan
 
-1. **Compact `PfxBucket::pfxCpu` + `flipSteady` / `p.count` early-outs** (`OpenGothic/common/graphics/pfx/pfxbucket.cpp`):
+1. **Compact `PfxBucket::pfxCpu` + `flipSteady` / `p.count` early-outs** (`Jivat/common/graphics/pfx/pfxbucket.cpp`):
    - Compact `pfxCpu` in `buildSsbo()` to live visible particles (`ps.life != 0 && !ps.landed`), breaking per-block once `seen == p.count`. Clear `pfxCpu` and mark `dirtyGpuMask` when `!anyLive && !pfxCpu.empty()`.
    - Remove sparse `pfxCpu` sizing/clearing in `allocBlock()`, `freeBlock()`, `shrink()`, `finalize()`.
    - Skip `tick(p, emitter, i, dt)` loop when `decl.flipSteady`, and break early once all `p.count` live slots are visited in `implTickCommon()`.

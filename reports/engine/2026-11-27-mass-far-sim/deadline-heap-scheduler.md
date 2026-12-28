@@ -5,7 +5,7 @@ Basic committ: `32d1edb25` (after PR #1985, #1988, #1993, #1997).
 
 ## 1. Audit of current queues of timers and polling in the engine
 
- `OpenGothic/common/world/` code reveals 7 independent red-black trees (`std::set` / `std::multimap`) and frame-by-frame polling of mob schedules:
+ `Jivat/common/world/` code reveals 7 independent red-black trees (`std::set` / `std::multimap`) and frame-by-frame polling of mob schedules:
 
 | Subsystem | Current container | The problem with growing to 100k–1M NPC |
 |---|---|---|
@@ -44,10 +44,10 @@ In addition, the engine does not have a single primitive event planner (`WorldSc
 
 ## 3. Implementation plan
 
-1. `OpenGothic/common/utils/deadlineheap.h` —  `IndexedDeadlineHeap<Time, Payload, TieKey>` template without engine dependencies.
-2. `OpenGothic/common/world/simscheduler.{h,cpp}` — `WorldScheduler` with two time scales and reenterable `advance()`.
+1. `Jivat/common/utils/deadlineheap.h` —  `IndexedDeadlineHeap<Time, Payload, TieKey>` template without engine dependencies.
+2. `Jivat/common/world/simscheduler.{h,cpp}` — `WorldScheduler` with two time scales and reenterable `advance()`.
 3. Migration of all 7 RB trees `FarIdleState`, `WorldObjects::{walkEnds,walkWorldEnds,farStrikes}` (`Npc::farStrikeHandle` instead of 8 byte `iterator`), `SocietyProjection`; event `nextMobRoutineAt` for `WorldObjects::routines`; connection `WorldScheduler` in `WorldObjects::tick()`.
-4.  `gothic-scheduler-contract` (`OpenGothic/tests/scheduler_contract.cpp`) contract: randomized order reconciliation against `std::set` and `std::multimap`,  `WorldScheduler` tests and the scaling benchmark on **100k and 1M timers** (`IndexedDeadlineHeap` vs. Q `std::set`).
+4.  `gothic-scheduler-contract` (`Jivat/tests/scheduler_contract.cpp`) contract: randomized order reconciliation against `std::set` and `std::multimap`,  `WorldScheduler` tests and the scaling benchmark on **100k and 1M timers** (`IndexedDeadlineHeap` vs. Q `std::set`).
 
 ## 4. Acceptance criteria
 

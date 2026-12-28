@@ -8,7 +8,7 @@ Live combat uses native `FightAlgo`; start `gothic-ai serve --neural-body` to en
 the existing P30 pilot for experiments. Its default policy runs inside the game
 engine (`--body-policy engine`, v54).
 The engine loads `~/.local/share/gothic-ai/body/nets/p30.bodynet`, or the path in
-`OPENGOTHIC_BODY_NET`; no TCP service is needed. The server keeps the lease alive
+`JIVAT_BODY_NET`; no TCP service is needed. The server keeps the lease alive
 and reads interval `body_policy` summaries. If the engine reports an unavailable
 network in `hello.body_net`, a configured body URL selects this fallback service;
 without a URL, combat stays with native AI. Use

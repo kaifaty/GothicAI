@@ -7,7 +7,7 @@
 # qv_arm (cm the armour, the legs, an arm go into the quiver), qv_bow, qv_2h (the bow and the two-hander on the
 # back), qv_blade (an arrow out of the wall), qv_swing/back/outward (deg of the give), qv_twist (deg against
 # SPINE1), qv_mx..qv_mz (the mouth in the pelvis bone's frame), qv_us (the step's cost). A clip to 60 fps in real
-# time: ffmpeg -i x.mp4 -vf setpts=0.5*PTS -r 60 x60.mp4. The quiver's body: OPENGOTHIC_CONTENT with ITRW_QUIVER
+# time: ffmpeg -i x.mp4 -vf setpts=0.5*PTS -r 60 x60.mp4. The quiver's body: JIVAT_CONTENT with ITRW_QUIVER
 # (reports/content/2026-11-quiver)
 cheat god
 set time 12 0

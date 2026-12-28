@@ -1,6 +1,6 @@
 # The pilot of the crops on Lobart's field (reports/content/2026-11-19-crop-fields): the strips of rye, stubble and
 # plough of a set built by scripts/content/crop_field_set.py. Frames for the eye, no time: run once per set on Ryzen,
-#   TEMPEST_WINDOW_SIZE=2560x1440 OPENGOTHIC_CONTENT=<set> scripts/bench.sh crop-pilot <out>
+#   TEMPEST_WINDOW_SIZE=2560x1440 JIVAT_CONTENT=<set> scripts/bench.sh crop-pilot <out>
 # The first two cameras are those of crop-fields.bench (the field as it is today): the pairs «было | стало».
 # @timeout 600
 seed 73013
