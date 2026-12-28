@@ -45,7 +45,7 @@ jobs:
   build-and-test:
     name: Linux C++ build & contract tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 160
+    timeout-minutes: 45
     env:
       CCACHE_NOHASHDIR: "true"
       CCACHE_COMPRESS: "true"
@@ -592,53 +592,3 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
-      - name: Compare header invalidation and interleaved World ticks
-        if: github.event_name == 'pull_request' && github.head_ref == 'codex/jd-grass-01a2'
-        run: |
-          set -euo pipefail
-          build=Jivat/build
-          bin="$build/jivat/gothic-world-npcid-contract"
-          src=Jivat/tests/world_npcid_contract.cpp
-          measure() {
-            local label=$1
-            cmake --build "$build" --target Gothic2Notr > "$RUNNER_TEMP/$label-warm.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-warm.log"; exit 1; }
-            touch Jivat/common/graphics/grass/grassparams.h
-            local start=$(date +%s%N)
-            CCACHE_DISABLE=1 cmake --build "$build" --target Gothic2Notr | tee "$RUNNER_TEMP/$label.log"
-            local elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
-            local count=$(grep -c 'Building CXX object' "$RUNNER_TEMP/$label.log" || true)
-            local rpg=$(grep -c 'Building CXX object CMakeFiles/engine-rpg.dir/' "$RUNNER_TEMP/$label.log" || true)
-            (( count > 0 ))
-            echo "REBUILD $label objects=$count elapsed_ms=$elapsed rpg=$rpg"
-            cp "$src" "$RUNNER_TEMP/source.cpp"
-            sed -i '/^    testBaselineSanity(gothic);/i\    runTickBench(gothic, 10000); return failCount == 0 ? 0 : 1;' "$src"
-            sed -i "s/kBenchTicks  = 60;/kBenchTicks  = 360;/" "$src"
-            grep -q 'runTickBench(gothic, 10000); return' "$src"
-            cmake --build "$build" --target gothic-world-npcid-contract > "$RUNNER_TEMP/$label-test.log" 2>&1 || { tail -60 "$RUNNER_TEMP/$label-test.log"; exit 1; }
-            cp "$bin" "$bin-$label"
-            sha256sum "$bin-$label"
-            objcopy -O binary --only-section=.text "$bin-$label" "$RUNNER_TEMP/$label.text"
-            sha256sum "$RUNNER_TEMP/$label.text"
-            (cd "$build"; find CMakeFiles/engine-rpg.dir -name '*.cpp.o' -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/$label.hashes"
-            cp "$RUNNER_TEMP/source.cpp" "$src"
-          }
-          cpu=$(python3 -c "import os; print(min(os.sched_getaffinity(0)))")
-          cmake --build "$build" --target gothic-material-texture-test gothic-grass-test -- -k 0
-          "$build/jivat/gothic-grass-test"
-          measure after
-          base=$(git cat-file -p HEAD | awk '/^parent / {if (++n == 1) print $2} END {if(n!=2) exit 1}')
-          echo "BASE $base"
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore --source="$base" --worktree -- Jivat
-          cmake -S Jivat -B "$build"
-          measure before
-          echo "Matching RPG objects: $(comm -12 <(sort "$RUNNER_TEMP/before.hashes") <(sort "$RUNNER_TEMP/after.hashes") | wc -l) / $(wc -l < "$RUNNER_TEMP/before.hashes")"
-          diff -U0 "$RUNNER_TEMP/before.hashes" "$RUNNER_TEMP/after.hashes" | head -40 || true
-          for i in {1..20}; do
-            for label in before after after before; do
-              taskset -c "$cpu" "$bin-$label" > "$RUNNER_TEMP/npc.log" 2>&1 || { tail -40 "$RUNNER_TEMP/npc.log"; exit 1; }
-              grep -E '^BENCH tick_.* N=10000 ' "$RUNNER_TEMP/npc.log" > "$RUNNER_TEMP/ticks"
-              test "$(wc -l < "$RUNNER_TEMP/ticks")" = 2
-              sed "s/^/SAMPLE $label /" "$RUNNER_TEMP/ticks"
-            done
-          done
