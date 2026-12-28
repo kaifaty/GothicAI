@@ -144,6 +144,8 @@ The test opens no window and measures no render performance.
 
 ### Visual demonstration
 
+[Watch both Island clients](../reports/engine/2026-12-28-island-prediction/island-2797.mp4) (4.5 s, silent).
+
 By default the clients run without graphics. To capture both views, set
 `ISLAND_SHOTS_DIR` to an absolute, empty output directory when running
 `check-island-network` on a graphics-capable Unix host. Use the shared queue
