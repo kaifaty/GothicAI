@@ -678,6 +678,10 @@ float Npc::waterImmersion() const {
   return mvAlgo.immersion();
   }
 
+float Npc::waterLevel() const {
+  return mvAlgo.waterLevel();
+  }
+
 bool Npc::isDive() const {
   return mvAlgo.isDive();
   }

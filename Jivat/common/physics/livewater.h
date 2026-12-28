@@ -47,7 +47,8 @@ class LiveWater final {
       float x = 0.f, z = 0.f;                         // m
       float radius = 0.f, height = 0.f;               // m, the height in the middle
       float speedX = 0.f, speedZ = 0.f;               // m/s
-      float drag = 0.f, pad = 0.f;                    // 1/s
+      float drag = 0.f;                               // 1/s
+      float level = 0.f;                              // m, of the water it is in: sheets over and under it do not feel it
       bool operator==(const Body&) const = default;
       };
     static_assert(sizeof(Body)==32);
@@ -57,6 +58,7 @@ class LiveWater final {
       float         calm = 0.f;                       // cm, of the level over it, without waves
       float         wave = 0.f;                       // cm, of the water over the calm level
       Tempest::Vec3 speed;                            // m/s
+      bool          flows = false;                    // the speed is the solver's; else only the map knows the current
       // Whether a level of the map is this water and not another one over or below it.
       bool covers(float levelCm) const { return levelCm>rest-SheetCm && levelCm<rest+SheetCm; }
       };
@@ -69,8 +71,8 @@ class LiveWater final {
 
     // How hard a swimmer holds on to the water around, 1/s. What floats goes with the water and leaves its current alone.
     static constexpr float SwimDrag = 6.f;
-    // Displaced water. Volumes in m3; a body as wide as radiusCm across.
-    static Body body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag = 0.f);
+    // Displaced water at levelCm. Volumes in m3; a body as wide as radiusCm across.
+    static Body body(const Tempest::Vec3& centerCm, float levelCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag = 0.f);
     // The volume the water holds for a body, 0 at first. A body hears of its own wave some frames late, so its bobbing
     // would feed itself for ever: the water follows only a fall or a surfacing.
     static float held(float before, float volume);

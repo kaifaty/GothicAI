@@ -329,6 +329,8 @@ void WaterSolver::pushWater(Encoder<CommandBuffer>& cmd, const Shaders& shaders,
     cmd.setBinding(2, f.reach);
     cmd.setBinding(3, f.bodies);
     cmd.setBinding(4, depthImg[depthCur]);
+    cmd.setBinding(5, bedImg,  Sampler::nearest());
+    cmd.setBinding(6, restImg, Sampler::nearest());
     cmd.setPushData(push);
     cmd.setPipeline(shaders.waterBodies);
     cmd.dispatch(reach.size());

@@ -260,8 +260,14 @@ void testLive(Bench& bench) {
   require(std::abs(level(33.f))<0.05f, "still water stands where the map has it");
   const auto still = solver.report();
 
+  // A swimmer in a cave pool 5 m under the lake.
+  for(int i=0; i<60; ++i)
+    frame({LiveWater::body({3000.f, 400.f, 3000.f}, 500.f, 38.f, 0.08f, {1.5f, 0, 0}, LiveWater::SwimDrag)}, 1000.0/60);
+  require(std::abs(level(33.f))<0.05f && live->at(3000.f, 3000.f)->speed.length()<0.01f &&
+          std::abs(solver.report().volume-still.volume)<0.001, "who swims in the water below leaves the lake alone");
+
   // A barrel of 100 litres falls in 3 m away and floats.
-  const std::vector<LiveWater::Body> barrel{LiveWater::body({3000.f, 990.f, 3000.f}, 35.f, 0.1f, {})};
+  const std::vector<LiveWater::Body> barrel{LiveWater::body({3000.f, 990.f, 3000.f}, 1000.f, 35.f, 0.1f, {})};
   float highest = 0.f, lowest = 0.f;
   for(int i=0; i<240; ++i) {
     frame(barrel, 1000.0/60);
@@ -297,7 +303,7 @@ void testLive(Bench& bench) {
       high = std::max(high, y);
       }
     held = LiveWater::held(held, 1.19f*share);
-    frame({LiveWater::body({3000.f, y, 3000.f}, 46.f, held, {})}, 1000.0/30);
+    frame({LiveWater::body({3000.f, y, 3000.f}, 1000.f, 46.f, held, {})}, 1000.0/30);
     }
   std::printf("a crate bobs by %.2f cm after 35 seconds\n", double(high-low));
   require(high-low<0.7f, "a bobbing body comes to rest");
@@ -308,7 +314,7 @@ void testLive(Bench& bench) {
   float dragged = 0.f;
   for(int i=0; i<120; ++i) {
     const float x = 28.f+float(i)*0.025f;
-    frame({LiveWater::body({x*100.f, 900.f, 3000.f}, 38.f, 0.08f, {1.5f, 0, 0}, LiveWater::SwimDrag)}, 1000.0/60);
+    frame({LiveWater::body({x*100.f, 900.f, 3000.f}, 1000.f, 38.f, 0.08f, {1.5f, 0, 0}, LiveWater::SwimDrag)}, 1000.0/60);
     if(const auto s = live->at(3000.f, 3000.f))
       dragged = std::max(dragged, s->speed.x);
     }
@@ -339,7 +345,7 @@ void testDrift(Bench& bench) {
       live->ask(at.x, at.z);
       std::vector<LiveWater::Body> bodies;
       if(volume>0.f)
-        bodies.push_back(LiveWater::body({at.x, 3600.f, at.z}, 35.f, volume, speed));
+        bodies.push_back(LiveWater::body({at.x, 3600.f, at.z}, bench.map->height(at.x, at.z), 35.f, volume, speed));
       live->advance({220000.f, 0, 0}, uint64_t(bench.time), std::move(bodies));
       bench.run(2200.f, 0.f, 1000.0/fps);
       if(const auto s = live->at(at.x, at.z))

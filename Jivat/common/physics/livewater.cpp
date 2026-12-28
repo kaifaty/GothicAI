@@ -60,7 +60,7 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
   const int32_t x0 = int32_t(std::floor(fx)), z0 = int32_t(std::floor(fz));
   const float   tx = fx - float(x0), tz = fz - float(z0);
   Sample out;
-  float  sum = 0.f, most = 0.f;
+  float  sum = 0.f, known = 0.f, most = 0.f;
   for(int32_t i = 0; i < 4; ++i) {
     const int32_t cx = x0 + (i & 1), cz = z0 + (i >> 1);
     const float   w  = ((i & 1) != 0 ? tx : 1.f - tx) * ((i >> 1) != 0 ? tz : 1.f - tz);
@@ -74,7 +74,10 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
     sum      += w;
     out.calm += w * h->calm[c];
     out.wave += w * (h->offset[c] - h->calm[c]);
-    out.speed += Tempest::Vec3(t.speedX[c], 0.f, t.speedZ[c]) * w;
+    if(!h->lost) {
+      known     += w;
+      out.speed += Tempest::Vec3(t.speedX[c], 0.f, t.speedZ[c]) * w;
+      }
     if(w > most) {
       most     = w;
       out.rest = t.rest[c];
@@ -85,12 +88,15 @@ std::optional<LiveWater::Sample> LiveWater::at(float x, float z) const {
   out.calm /= sum;
   out.wave /= sum;
   out.wave = std::copysign(std::max(std::abs(out.wave) - Ripple, 0.f), out.wave);
-  out.speed *= 1.f / sum;
+  out.flows = known > 0.f;
+  if(!out.flows)
+    return out;
+  out.speed *= 1.f / known;
   out.speed *= std::clamp(out.speed.length() / Creep - 1.f, 0.f, 1.f);
   return out;
   }
 
-LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag) {
+LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float levelCm, float radiusCm, float volume, const Tempest::Vec3& speedMs, float drag) {
   // (1-(d/R)^2)^2 over a circle holds a third of its column.
   constexpr float Pi = 3.14159265f, Widest = 2.f, Tallest = 1.f;
   Body b;
@@ -103,6 +109,7 @@ LiveWater::Body LiveWater::body(const Tempest::Vec3& centerCm, float radiusCm, f
   b.speedX = speedMs.x;
   b.speedZ = speedMs.z;
   b.drag   = drag;
+  b.level  = levelCm * 0.01f;
   return b;
   }
 

@@ -83,10 +83,10 @@ void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<Liv
       continue;
     const auto extent=toCentimeters(bodies.GetTransformedShape(body->id).GetWorldSpaceBounds().GetExtent());
     const auto speed=bodies.GetLinearVelocity(body->id);
-    out.push_back(LiveWater::body(center,std::sqrt(extent.x*extent.z),body->aux->waterHeld,{speed.GetX(),0.f,speed.GetZ()}));
+    out.push_back(LiveWater::body(center,body->aux->waterY,std::sqrt(extent.x*extent.z),body->aux->waterHeld,{speed.GetX(),0.f,speed.GetZ()}));
     }
   for(auto* rig : ragdolls) {
-    float volume=0;
+    float volume=0,level=0;
     Tempest::Vec3 center,velocity;
     for(auto& p : rig->buoyancyParts()) {
       if(!p.inWater || p.volume<=0.f)
@@ -95,11 +95,12 @@ void CollisionWorld::displacedWater(const Tempest::Vec3& camera, std::vector<Liv
       const JPH::BodyID id(p.body);
       const auto speed=bodies.GetLinearVelocity(id);
       volume+=share;
+      level+=p.waterY*share;
       center+=toCentimeters(bodies.GetCenterOfMassPosition(id))*share;
       velocity+=Tempest::Vec3(speed.GetX(),0.f,speed.GetZ())*share;
       }
     if(volume>=Least)
-      out.push_back(LiveWater::body(center/volume,45.f,volume,velocity/volume));
+      out.push_back(LiveWater::body(center/volume,level/volume,45.f,volume,velocity/volume));
     }
   }
 
@@ -113,7 +114,7 @@ WaterVelocityField::Sample CollisionWorld::sampleWaterVelocity(const Tempest::Ve
     }
   Tempest::Vec3 river;
   const auto near=liveWater ? liveWater->at(posCm.x,posCm.z) : std::nullopt;
-  if(near && posCm.y<near->rest+near->calm+near->wave+100.f)
+  if(near && near->flows && posCm.y<near->rest+near->calm+near->wave+100.f)
     river=near->speed;
   else if(rivers) {
     const auto current=rivers->current(posCm.x,posCm.z);

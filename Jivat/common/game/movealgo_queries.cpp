@@ -269,6 +269,10 @@ float MoveAlgo::immersion() const {
   return std::clamp((waterRay(pos)-pos.y)/std::max(1.f,waterDepthChest()),0.f,1.f);
   }
 
+float MoveAlgo::waterLevel() const {
+  return waterRay(npc.position());
+  }
+
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
   const auto* physic = npc.world().physic();
   const uint64_t geomEpoch = physic->geometryEpoch();

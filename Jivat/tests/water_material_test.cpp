@@ -247,7 +247,7 @@ void testLiveWater() {
   auto s = live.at(x, z);
   require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last-40.f)<0.01f, "the level goes to the solver's without a leap");
   require(s->covers(300.f) && s->covers(360.f) && !s->covers(420.f), "it belongs to one sheet of water");
-  require(std::abs(s->speed.x-1.5f)<1e-4f && live.revision(x, z)!=0, "and so does the current");
+  require(s->flows && std::abs(s->speed.x-1.5f)<1e-4f && live.revision(x, z)!=0, "and so does the current");
   // The camera jumps away while someone swims there.
   most = 0.f;
   for(int i=0; i<600; ++i) {
@@ -258,7 +258,7 @@ void testLiveWater() {
     most = std::max(most, std::abs(s->calm+s->wave-last));
     last = s->calm+s->wave;
     }
-  require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last)<0.01f && s->speed.length()==0.f, "a lost window returns to the map without a leap");
+  require(most<=LiveWater::MaxRise*0.02f+1e-3f && std::abs(last)<0.01f && !s->flows, "a lost window returns to the map and its current without a leap");
   for(int i=0; i<70; ++i)
     frame({});
   require(live.blocksHeld()==0 && !live.at(x, z), "what nobody asks for is forgotten");
@@ -270,7 +270,7 @@ void testLiveWater() {
   require(live.wanted().size()==LiveWater::MaxBlocks && live.revision(x, z)!=0, "the list is bounded and starts at the camera");
   // Bodies keep their volume in the column the solver gets.
   for(float volume:{0.01f, 0.1f, 0.5f}) {
-    const auto  b = LiveWater::body({}, 30.f, volume, {});
+    const auto  b = LiveWater::body({}, 0.f, 30.f, volume, {});
     require(std::abs(b.height*b.radius*b.radius*3.14159f/3.f-volume)<volume*0.01f, "a body displaces its volume");
     }
   live.splash({x, 0, z});

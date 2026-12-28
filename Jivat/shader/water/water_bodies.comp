@@ -6,6 +6,7 @@
 //     it leaves the water sinks. A body at rest changes nothing, nor does one the current carries: its column goes with
 //     the water. Else it would dam its own current, the more the shorter the frames
 //   - a swimmer drags the water around along, the more the more of the depth he takes
+//   - the solver has the highest of the waters over one another: who is in a cave under a lake leaves the lake alone
 // COPY brings the velocity back to the image it came from.
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -28,10 +29,15 @@ struct Body { // LiveWater::Body
   vec2  at;
   float radius, height;
   vec2  speed;
-  float drag, pad; // 1/s, of a body that takes the whole depth
+  float drag;      // 1/s, of a body that takes the whole depth
+  float level;     // m, of its water
   };
 layout(binding = 3, std430) readonly buffer Bodies { Body list[]; };
 layout(binding = 4, r32f)   uniform image2D depth;
+layout(binding = 5)         uniform sampler2D bedMap;
+layout(binding = 6)         uniform sampler2D restMap;
+
+const float Sheet = 1.0; // m, LiveWater::SheetCm
 
 float column(Body b, vec2 p) {
   const vec2  d = (p - b.at)/b.radius;
@@ -48,9 +54,13 @@ void main() {
   const vec2  centre = (vec2(p)+0.5)*Cell;
   const float d      = imageLoad(depth, a).r;
   if(d>Dry) {
+    const float rest  = texelFetch(restMap, a, 0).r;
+    const float level = texelFetch(bedMap, a, 0).r + (rest>Dry ? rest : d);
     float change = 0.0;
     for(uint i=0; i<push.bodies; ++i) {
       const Body b = list[i];
+      if(abs(b.level-level)>=Sheet)
+        continue;
       change += column(b, centre);
       // The faces of the cell lie half a cell behind its middle.
       const vec2 h = vec2(column(b, centre-vec2(0.5*Cell,0)), column(b, centre-vec2(0,0.5*Cell)));
@@ -58,6 +68,8 @@ void main() {
       }
     for(uint i=0; i<push.before; ++i) {
       Body b = list[push.bodies+i];
+      if(abs(b.level-level)>=Sheet)
+        continue;
       const vec2 current = texelFetch(velocityMap, ivec2(floor(b.at/Cell)) & (GridSize-1), 0).rg;
       b.at   += b.speed*clamp(dot(b.speed, current)/max(dot(b.speed, b.speed), 1e-6), 0.0, 1.0)*push.seconds;
       change -= column(b, centre);

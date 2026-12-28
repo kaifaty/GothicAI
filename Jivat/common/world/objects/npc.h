@@ -409,6 +409,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool       isInWater() const;
     bool       isDive() const;
     float      waterImmersion() const; // share of the body under water
+    float      waterLevel() const;     // of the water over the feet, cm
     // Passive navigation-dataset readout; no movement or gaze state is changed.
     Tempest::Vec3 navigationGroundNormal() const { return mvAlgo.groundNormal(); }
     bool navigationClimbing() const { return mvAlgo.isClimb(); }
