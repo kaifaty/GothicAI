@@ -142,7 +142,7 @@ if [[ ! -x "$python" ]]; then uv venv --python 3.12 "$(dirname "$(dirname "$pyth
 uv pip install --python "$python" numpy pytest pillow matplotlib
 build() { # SOURCE BUILD TARGET...
   source "$source/scripts/ryzen-build.sh"
-  ryzen_cmake -S "$1" -B "$2" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+  ryzen_cmake -S "$1" -B "$2" -G Ninja -DJIVAT_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     "${RYZEN_CMAKE_FLAGS[@]}" -DJIVAT_JOLT_X86=x86-64-v3 \
     -DCMAKE_CXX_FLAGS="-I$VULKAN_SDK/include" -DCMAKE_EXE_LINKER_FLAGS="-L$VULKAN_SDK/lib"
   ryzen_cmake --build "$2" --target "${@:3}" --parallel 12

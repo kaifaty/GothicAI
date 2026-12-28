@@ -516,7 +516,7 @@ if ($Action -eq 'build') {
 
     $source = Join-Path $StateDir 'source\Jivat'
     $cmakeExe = (Get-Command cmake.exe).Source
-    $options = @(Get-RunnerOptions RelWithDebInfo -Benchmark:$Benchmark)
+    $options = @(Get-RunnerOptions RelWithDebInfo -Benchmark:$Benchmark -Tools:([bool]$Target))
     try {
         $build = Get-RunnerBuildDirectory $StateDir $source $options
         $cfgArgs = @('-S', $source, '-B', $build, '-G', 'Ninja') + $options + (Get-RunnerCompilerFlags $StateDir)
@@ -530,7 +530,9 @@ if ($Action -eq 'build') {
     }
 
     $buildLog = Join-Path $StateDir 'build.log'
-    $targets = if ($Target) { @($Target) } else { @('engine-island', 'gothic-island-program-test') }
+    $targets = @('engine-island', 'gothic-island-program-test')
+    if ($Target) { $targets = @($Target) }
+    if ($Target -eq 'Gothic2Notr') { $targets += 'content-convert' }
     $buildArgs = @('--build', $build, '--target') + $targets + @('--parallel', "$Jobs")
     $buildCode = Invoke-StepToLog $cmakeExe $buildArgs $buildLog
     if ($buildCode -ne 0) {
@@ -542,7 +544,7 @@ if ($Action -eq 'build') {
     & (Get-RunnerCompilerCache $StateDir) --show-stats
     if ($Target) {
         if ($Target -notlike 'check-*') {
-            Copy-RunnerTarget $build $Target $RunDir
+            foreach ($exe in $targets) { Copy-RunnerTarget $build $exe $RunDir }
             if ($Target -eq 'engine-island') { Copy-Item "$build\island" $RunDir -Recurse }
             Write-Host "Ryzen: runtime $RunDir"
         }

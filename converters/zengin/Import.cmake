@@ -18,7 +18,7 @@ set(BASE_IMPORT_SOURCES ${BASE_SOURCES})
 list(REMOVE_ITEM BASE_IMPORT_SOURCES ${BASE_RUNTIME_SOURCES})
 list(TRANSFORM BASE_IMPORT_SOURCES PREPEND "${BASE_ROOT}/")
 # BaseFormat still hashes every implementation. Compile each source in its owning library only.
-foreach(owner gothic-content-codecs gothic-definition-codecs gothic-record-codecs gothic-program-codec
+foreach(owner gothic-content-codecs gothic-definition-codecs gothic-record-codecs gothic-program-index gothic-program-codec
               gothic-npc-snapshot gothic-story-import gothic-offline-bindings)
   get_target_property(owned ${owner} SOURCES)
   list(REMOVE_ITEM BASE_IMPORT_SOURCES ${owned})

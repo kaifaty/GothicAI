@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the game of the Linux x64 release archive (.github/workflows/release.yml, docs/development.md):
 #   Jivat/build/jivat/Gothic2Notr               the game with the AI bridge
-#   Jivat/build/jivat/content-convert           the base and video converter (a dependency of the game)
+#   Jivat/build/jivat/content-convert           the base and video converter
 #   Jivat/ai_bridge/storygraph/build/storygraph      the offline story graph converter
 #   Jivat/ai_bridge/storygraph/build/storygraph-ou   the packaged server's native OU reader
 #
@@ -46,8 +46,8 @@ if [[ -n "${JOBS:-}" ]]; then parallel=(--parallel "$JOBS"); fi
 engine="$ROOT/Jivat"
 graph="$engine/ai_bridge/storygraph"
 # Ninja keeps compiling the other objects after an error (-k 0): one failed build reports every broken file.
-cmake -S "$engine" -B "$engine/build" "${flags[@]}"
-cmake --build "$engine/build" --target Gothic2Notr ${parallel[@]+"${parallel[@]}"} -- -k 0
+cmake -S "$engine" -B "$engine/build" -DJIVAT_BUILD_TOOLS=ON "${flags[@]}"
+cmake --build "$engine/build" --target Gothic2Notr content-convert ${parallel[@]+"${parallel[@]}"} -- -k 0
 cmake -S "$graph" -B "$graph/build" "${flags[@]}"
 cmake --build "$graph/build" --target storygraph storygraph-ou ${parallel[@]+"${parallel[@]}"} -- -k 0
 
