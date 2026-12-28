@@ -141,7 +141,9 @@ the three vector multiplies and adds for color, ORM and normal. With all
 maps present, one, two and three active axes still require 3, 6 and 9
 gradient samples respectively. The mask adds integer work. Driver
 optimization and divergence determine the net cost. The earlier timings
-below predate this change. See #2857 for the joint measurement.
+below predate this change. The [8K comparison](../reports/content/2026-11-landscape-pilot/b3-rock-material.md#optimized-8k-comparison-2857)
+met the surface budget on the road and ledge. The slide added 0.236 ms
+against a 0.20 ms limit. Keep projected relief opt-in.
 
 #### Rock projection cost
 

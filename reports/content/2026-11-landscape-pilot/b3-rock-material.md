@@ -572,7 +572,7 @@ d95f145d17bcf252e67d49058707921728ad65629737d7474d6fcabf282915cf
 ## Joint pilot (#2764)
 
 **Keep the installed rock materials.** The 4K projection comparison exceeded
-the GPU budget on two views. The 8K candidate has no separate timing result.
+the GPU budget on two views. The [later 8K comparison](#optimized-8k-comparison-2857) missed the slide target.
 A dark line also appears at the road where displaced stone
 meets flat soil. Keep projected relief available for explicit static
 material records only. No package was installed and no owner acceptance
@@ -641,3 +641,64 @@ The temporary routing controls stayed outside the shipped sources. No
 screen-space displacement pass or player algorithm selector was added.
 Reconsider rock rollout when the edge is sealed and all three views meet
 the surface budget with stable lighting in motion.
+
+## Optimized 8K comparison (#2857)
+
+**Keep the installed set.** After #2855 and #2856, two views meet the
++0.20 ms surface limit. The slide exceeds it by 0.0362 ms. The full
+GPU frame at p95 on that view exceeds 8.33 ms by 0.5092 ms.
+
+### Method
+
+One benchmark build from `2636c779a` with a temporary shading control,
+one exclusive RTX 3080 booking, Vulkan, TAA, 2560×1440. Both modes use
+the same nine-entry pilot package on original NEWWORLD geometry, noon,
+seed 73013, landscape blending, grass level 2, automatic grass assignment
+off, visibility tile binning on and POM off. The logs confirm all three
+8192² maps in each run. Both use a shared 11.5 m world height field,
+24 cm range, center 0.5, subdivision cap 8 and the 4 m fringe on 02 and 04.
+Both keep the projected tile classification. A uses mesh UV scale 2/2/1
+for rock albedo, normal and ORM. B projects all three maps. Only the
+benchmark copy contained the switch.
+
+Use [the rock views](../../../scripts/bench/perf-rock.bench) with 20 s
+warm-up and a 5 s sample at each static view. After the ledge, shift the
+camera and target 2 cm along X, settle for 590 ms, then slide both 3 m
+along X over 5 s. The oblique and out-and-back fade captures follow the
+timed segments. Local artifacts are under `.bench-out/relief/` in
+`uv2857`, `tri2857` and `route2857.bench`.
+
+### Results
+
+All times in ms. For each completed frame with valid GPU timestamps,
+sum every `VisBuffer-Disp*` and `VisBuffer-Resolve*` duration, then take
+the median of those sums. Delta is B minus A before rounding. Headroom
+is 8.33 minus full GPU p95. Peak device use across the whole run was
+4059 MiB in A and 3937 MiB in B.
+
+| View | Mode | Frames | Surface | Delta | GPU p50 | GPU p95 | Headroom |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Road | A | 642 | 1.17555 | — | 7.52435 | 7.79976 | +0.53024 |
+| Road | B | 614 | 1.31493 | +0.13938 | 7.93934 | 8.19786 | +0.13214 |
+| Ledge | A | 641 | 1.44083 | — | 7.62358 | 7.87955 | +0.45045 |
+| Ledge | B | 613 | 1.57389 | +0.13306 | 7.95251 | 8.20224 | +0.12776 |
+| Slide | A | 641 | 1.41651 | — | 7.51421 | 7.99338 | +0.33662 |
+| Slide | B | 586 | 1.65274 | +0.23622 | 8.25906 | 8.83924 | −0.50924 |
+
+Grouping by elapsed second from the first sampled slide frame gives
+surface deltas of +0.208, +0.236, +0.218, +0.254 and +0.281 ms. In the
+last second the median resolve delta reaches +0.285 ms. Displacement
+medians differ by less than 0.003 ms in every interval. These are
+time windows with different frame counts, not paired pixels. Investigate
+resolve near the end of the slide first. The full-frame difference
+also includes unrelated passes. One ordered pair cannot isolate the
+effect of each optimization. The earlier 4K run used different maps,
+routing and fringe settings and cannot serve as this run's baseline.
+
+Compared with the #2764 captures, fine cracks and the grass boundary
+remain visible at the ledge and slide end. No new opening is apparent
+at the oblique angle. The known triangular shadow on the grass remains.
+The narrow dark contact with soil is still visible along the road.
+Samples near 8, 12 and 16 m in both directions agree with the #2762
+pattern and band placement. Still frames cannot rule out transient
+shimmer. No installed asset or acceptance status changed.
