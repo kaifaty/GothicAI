@@ -12,7 +12,7 @@ A classic Steam installation with Russian resources was inspected on Linux. Inpu
 | Compiled programs | `programs` and `verify-programs` passed for all eight sources without skips. The game script has 36,103 symbols. | Reading bytecode alone does not establish Gothic II class layout or gameplay compatibility. |
 | Menu | The independent Daedalus reader counted 1,094 symbols in MENU.DAT, also covered by the eight program records. | Test menu bindings separately before enabling a playable profile. |
 | Output units | `outputunits` and `verify-outputunits` passed for one library from nine candidates, with eight skips. The Gothic I reader found 7,360 OU.BIN blocks and 7,354 distinct names after ASCII case folding. | Preserve source identity and occurrence. A name-only map loses multiplicity. No claim of OU.CSL equivalence. |
-| WORLD.ZEN | The existing `world` command exited 1 on a BinSafe raw-byte read. ZenKit detected Gothic I on the same input and loaded the mesh, VOB tree and navigation graph. | [The importer](../../../Jivat/common/baseimport.cpp#L136) forces Gothic II. Successful reading with the correct profile rules out an unreadable world archive for this case. |
+| WORLD.ZEN | The existing `world` command exited 1 on a BinSafe raw-byte read. ZenKit detected Gothic I on the same input and loaded the mesh, VOB tree and navigation graph. | [The importer](../../../converters/zengin/baseimport.cpp) at the measured revision forced Gothic II. Successful reading with the correct profile rules out an unreadable world archive for this case. |
 | Other ZEN files | The independent `zen` command stopped on an ASCII enum versus boolean mismatch. | Investigate object layouts per edition. This failure does not establish that every other ZEN file fails or has the same cause. |
 
 ### Recheck on a private worker
@@ -32,7 +32,7 @@ mkdir "$OUT/zen"
 "$TOOL" zen "$GAME" "$OUT/zen" || echo "zen failed ($?)"
 ```
 
-The following measurements used temporary C++ probes against the vendored library. The commands above cover the converter rows only. To repeat archive counting, use a fresh [Vfs](../../../Jivat/lib/ZenKit/include/zenkit/Vfs.hh) per archive, traverse directories recursively and call open_read on each file. For geometry, mount the worlds archive, open WORLD.ZEN and use the version-detecting [World::load](../../../Jivat/lib/ZenKit/src/World.cc). Check the returned edition before walking references.
+The following measurements used temporary C++ probes against the vendored library. The commands above cover the converter rows only. To repeat archive counting, use a fresh [Vfs](../../../converters/zengin/vendor/ZenKit/include/zenkit/Vfs.hh) per archive, traverse directories recursively and call open_read on each file. For geometry, mount the worlds archive, open WORLD.ZEN and use the version-detecting [World::load](../../../converters/zengin/vendor/ZenKit/src/World.cc). Check the returned edition before walking references.
 
 ## One connected Old Camp sample
 
@@ -67,4 +67,4 @@ The following invented identifiers and values illustrate relationships. They are
 
 For #2905, distinguish missing external resources from missing local references. The template, material and output library above require external definitions. Reject a missing local destination or a track outside its rig. Preserve duplicate output names with distinct source positions. Keep edition-specific script state in the game extension.
 
-For #2909, propagate the edition through world and [object serialization](../../../Jivat/common/asset/worldfromzenkit.cpp), [dialogue reading](../../../Jivat/common/basesources.cpp) and resource selection. Test the Gothic II path as a control. For #2915, verify actual spawn, script class bindings, quest outcomes, overlay order, media selection and repeated import. Treat currency, refresh behaviour and animation aliases from the retired mode as profile-specific candidates. This inventory does not establish a playable Gothic I package.
+For #2909, propagate the edition through world and [object serialization](../../../converters/zengin/asset/worldfromzenkit.cpp), [dialogue reading](../../../converters/zengin/basesources.cpp) and resource selection. Test the Gothic II path as a control. For #2915, verify actual spawn, script class bindings, quest outcomes, overlay order, media selection and repeated import. Treat currency, refresh behaviour and animation aliases from the retired mode as profile-specific candidates. This inventory does not establish a playable Gothic I package.

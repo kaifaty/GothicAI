@@ -25,3 +25,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## ZenKit and libsquish
+
+The Daedalus implementation derives from ZenKit. The ZenGin importer also uses ZenKit and its bundled libsquish. Both are distributed under the MIT license.
+
+- [ZenKit license](../converters/zengin/vendor/ZenKit/license.md) — Copyright © 2021-2024 GothicKit Contributors
+- [libsquish license](../converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt) — Copyright (c) 2006 Simon Brown
+- libsquish cluster fitting — Copyright (c) 2007 Ignacio Castano

@@ -102,13 +102,13 @@ mkdir -p "$HOME/$1/source" "$HOME/$1/provenance" "$HOME/$1/runs"
 mkdir -p /mnt/shared/gothic-ai/melee-balance
 df -h "$HOME" /mnt/shared/gothic-ai/melee-balance
 REMOTE
-  for directory in Jivat scripts body-service; do
+  for directory in Jivat converters scripts body-service; do
     rsync -a --delete --exclude=.git --exclude=build/ --exclude='build-*/' \
       --exclude=__pycache__/ --exclude=.pytest_cache/ --exclude=.venv/ --exclude=.DS_Store \
       "$ROOT/$directory/" "$HOST:$TASK/source/$directory/"
   done
   git -C "$ROOT" rev-parse HEAD | ssh -o BatchMode=yes "$HOST" "cat > '$TASK/provenance/source-commit.txt'"
-  git -C "$ROOT" diff --binary HEAD -- Jivat scripts body-service |
+  git -C "$ROOT" diff --binary HEAD -- Jivat converters scripts body-service |
     ssh -o BatchMode=yes "$HOST" "cat > '$TASK/provenance/source.patch'"
 }
 

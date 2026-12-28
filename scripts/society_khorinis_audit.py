@@ -4,6 +4,8 @@ import argparse
 import csv
 import json
 import subprocess
+from collections import Counter
+from itertools import groupby
 from pathlib import Path
 
 import society_day_report as report
@@ -27,11 +29,52 @@ def total(r, *keys):
     return sum(int(r[k]) for k in keys)
 
 
+def duty_series(folder, world):
+    """Reconcile the original 24-hour series before changing the demand window."""
+    causes = ("sleep", "hunger", "no_route", "travel", "other")
+    seconds = Counter(post_demand=0, post_attended=0, day_work_demand=0, day_work_attended=0)
+    cuts = {}
+    groups = set()
+    days = groupby(table(folder / "society-duty.csv"), key=lambda r: int(r["day"]))
+    for row, (day, rows) in zip(world, days, strict=True):
+        daily = list(rows)
+        ids = {int(r["group"]) for r in daily}
+        if day == 0:
+            groups = ids
+        if day != int(row["day"]) or ids != groups or len(ids) != len(daily):
+            raise ValueError(f"{folder}: inconsistent duty groups on day {day}")
+        for key in ("required_sec", "vacant_sec", "covered_sec"):
+            if sum(int(r[key]) for r in daily) != int(row[key]):
+                raise ValueError(f"{folder}: duty mismatch for {key} on day {day}")
+        for r in daily:
+            missed = {cause: int(r[cause+"_sec"]) for cause in causes}
+            demand, attended = int(r["demand_sec"]), int(r["attended_sec"])
+            required = int(r["required_sec"])
+            if (total(r, "vacant_sec", "covered_sec")+sum(missed.values()) != required
+                    or not 0 <= attended <= demand <= required or attended > int(r["covered_sec"])
+                    or (int(r["explicit_members"]) and demand != required)):
+                raise ValueError(f"{folder}: invalid duty balance on day {day}, group {r['group']}")
+            kind = "post" if int(r["explicit_members"]) else "day_work"
+            seconds["required"] += required
+            seconds[kind+"_demand"] += demand
+            seconds[kind+"_attended"] += attended
+            seconds.update({"miss_"+cause: value for cause, value in missed.items()})
+        if day in CUTS:
+            demand = seconds["post_demand"]+seconds["day_work_demand"]
+            attended = seconds["post_attended"]+seconds["day_work_attended"]
+            cuts[day] = {key+"_h": value/3600 for key, value in seconds.items() if key != "required"}
+            cuts[day].update(demand_h=demand/3600, attended_h=attended/3600,
+                             attendance_required=attended/seconds["required"] if seconds["required"] else None,
+                             attendance_demand=attended/demand if demand else None)
+    return cuts
+
+
 def ledger(folder, seed):
     rows = table(folder / "society-flows.csv")
     world = [r for r in rows if r["scope"] == "world"]
     if [int(r["day"]) for r in world] != list(range(366)):
         raise ValueError(f"{folder}: expected daily closing balances")
+    duty = duty_series(folder, world)
     snapshots = []
     for r in world:
         if int(r["people"]) != 347 or total(r, "treasury", "gold", "home_gold", "order_escrow") != 22030:
@@ -52,7 +95,7 @@ def ledger(folder, seed):
         misses = [int(d["shift_miss_count"])+int(d["work_miss_count"]) for d in world[:day+1]]
         missed_days = [i for i in range(1, day+1) if misses[i] > misses[i-1]]
         snapshots.append(dict(seed=seed, day=day, required_h=required/3600, vacant_h=vacant/3600,
-                              covered_h=covered/3600, coverage=covered/required, hunger_h=hunger/3600,
+                              covered_h=covered/3600, coverage=covered/required, **duty[day], hunger_h=hunger/3600,
                               daily_hunger_h=int(r["critical_person_sec"])/3600,
                               worst_today_h=int(r["critical_max_sec"])/3600,
                               min_treasury=min(int(d["treasury"]) for d in period),

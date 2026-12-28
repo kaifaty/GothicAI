@@ -17,7 +17,8 @@ inline uint32_t currentMinute(const Sim& sim) noexcept {
 
 } // namespace
 
-double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds) {
+double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds,
+                         const double* decay) {
   const auto& w   = *sim.world;
   const auto& ss  = sim.s.social;
   const auto& d   = w.config.decisions;
@@ -89,7 +90,7 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       const double personBonus = 0.16*aff + 0.06*fam + 0.40*double(talk)*std::min(1.0,3.0*(1.0-curSocial)) + 0.06*double(strangers)*(1.0-fam);
       // A remote visit has to start before the walk itself consumes the
       // remaining social reserve.
-      const double arrival = socialIdx<nNeeds ? curSocial-double(o.travel)*needDecay(sim,npc,socialIdx) : curSocial;
+      const double arrival = socialIdx<nNeeds ? curSocial-double(o.travel)*(decay ? decay[socialIdx] : needDecay(sim,npc,socialIdx)) : curSocial;
       double urgency = 0;
       if(socialIdx<nNeeds && arrival<=w.config.needs.critical[socialIdx])
         urgency = 1.0;
@@ -98,7 +99,7 @@ double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const do
       if(o.travel>d.travelLimit || (socialIdx<nNeeds && curSocial>w.config.needs.critical[socialIdx])) {
         const auto sleep = findNeedIndex(w,"sleep");
         for(size_t k:{foodIdx,sleep})
-          if(k<nNeeds && levels[k]-double(o.travel+w.config.decisions.minDwell)*needDecay(sim,npc,k)<=w.config.needs.critical[k])
+          if(k<nNeeds && levels[k]-double(o.travel+w.config.decisions.minDwell)*(decay ? decay[k] : needDecay(sim,npc,k))<=w.config.needs.critical[k])
             return -10.0;
         }
       if(o.travel>d.travelLimit && socialIdx<nNeeds)
@@ -339,11 +340,9 @@ void sizeSocialGuest(Sim& sim, uint32_t slot) {
   ss.dutyWorkSec.resize(newN,0);
   ss.dutyLastTick.resize(newN,toSimTime(sim.s.now));
   ss.workLastTick.resize(newN,toSimTime(sim.s.now));
-  const uint32_t off = uint32_t(ss.relPool.size());
-  ss.relOffset.resize(newN,off);
-  ss.relCount.resize(newN,0);
-  ss.relCap.resize(newN,uint8_t(OrdinaryRelCap));
-  ss.relPool.resize(off+OrdinaryRelCap,RelationSlot{});
+  ss.relOffset.resize(newN,0u);
+  ss.relCount.resize(newN,uint8_t(0));
+  ss.relCap.resize(newN,uint8_t(0));
   ss.beliefBucket.resize(newN,NoBeliefBucket);
   ss.atPointPrev.resize(newN,NoNpc);
   ss.atPointNext.resize(newN,NoNpc);

@@ -721,15 +721,6 @@ inline Access targetAccessFast(const World& w, uint32_t npc, uint32_t guild, uin
   return acc;
   }
 
-struct RowNeedMemo {
-  Time   forecastRun = -1;
-  bool   valid       = false;
-  bool   hasUnder    = false;
-  double now[8]{};
-  double decay[8]{};
-  double under[8]{};
-  };
-
 // Each harvest queues one regeneration interval. A full point accumulates no extra stock.
 bool forageAvailable(const Sim& sim, uint32_t point) {
   const auto& cfg = sim.world->config.social;
@@ -1016,7 +1007,12 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
         memo.forecastRun = ce.forecastRun;
         memo.hasUnder    = ce.hasUnder!=0;
         memo.valid       = true;
-        under = {const_cast<double*>(ce.under),n};
+        for(size_t k=0; k<n; ++k) {
+          memo.now[k]   = ce.now[k];
+          memo.decay[k] = ce.decay[k];
+          memo.under[k] = ce.under[k];
+          }
+        under = {memo.under,n};
         }
       }
     if(!hit) {
@@ -1122,7 +1118,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
     for(size_t j=1; j<count; ++j)
       if(b.mask[at+j] && !socialAllowsObjectOption(sim,npc,b.menu[at+j]))
         b.mask[at+j] = 0;
-    appendSocialOptions(sim,npc,b,at,count,origin,ahead,h!=Hold::Free);
+    appendSocialOptions(sim,npc,b,at,count,origin,ahead,h!=Hold::Free,memo.valid ? &memo : nullptr);
     }
 
   // The walk back from each option's place to the routine's point (Option::back), as walk() counts the routine's own
@@ -2025,7 +2021,7 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
                               sim.s.social.proposals.end();
         const bool offeredWork = proposal!=sim.s.social.proposals.end() &&
                                  proposal->second.action==SocialAction::TaskDelegate;
-        out = float(plan.adjust(o,offeredWork)+detail::scoreSocialOption(sim,npc,o,now,n)+(restores ? urgency(o.state,o.travel) : 0.0));
+        out = float(plan.adjust(o,offeredWork)+detail::scoreSocialOption(sim,npc,o,now,n,decay)+(restores ? urgency(o.state,o.travel) : 0.0));
         continue;
         }
       const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&

@@ -152,9 +152,18 @@ void   rememberFieldTarget(Sim& sim, uint32_t npc);
 void   socialOnPlaceChange(Sim& sim, uint32_t npc, uint32_t oldPoint, uint32_t newPoint);
 void   socialClearForSync(Sim& sim, uint32_t npc, bool dead);
 void   onSocialEvent(Sim& sim, uint32_t npc);
+struct RowNeedMemo {
+  Time   forecastRun = -1;
+  bool   valid       = false;
+  bool   hasUnder    = false;
+  double now[8]{};
+  double decay[8]{};
+  double under[8]{};
+  };
+
 bool   buildSocialProposalRow(Sim& sim, uint32_t npc, DecisionBatch& b);
 void   appendSocialOptions(Sim& sim, uint32_t npc, DecisionBatch& b, size_t rowAt, size_t& count,
-                           uint32_t origin, Time ahead, bool anchored);
+                           uint32_t origin, Time ahead, bool anchored, const RowNeedMemo* memo = nullptr);
 bool   applySocialChoice(Sim& sim, uint32_t npc, const Option& o, uint8_t cause);
 bool   arrivedSocial(Sim& sim, uint32_t npc);
 void   cancelSocialActivity(Sim& sim, uint32_t npc);
@@ -167,7 +176,8 @@ struct HouseholdPlan {
   };
 HouseholdPlan householdPlan(const Sim& sim, uint32_t npc);
 int32_t bestSupplyBid(const Sim& sim, uint32_t npc, bool tools);
-double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds);
+double scoreSocialOption(const Sim& sim, uint32_t npc, const Option& o, const double* levels, size_t nNeeds,
+                         const double* decay = nullptr);
 inline bool consumesMealStock(std::string_view id) {
   return id=="eat_ration" || id=="eat_home" || id=="eat_campfire";
   }

@@ -16,7 +16,9 @@ import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "linux" / "package.sh"
-ENGINE_LICENSES = ("Jivat/LICENSE", "Jivat/THIRD_PARTY_NOTICES.md")
+ENGINE_LICENSES = ("Jivat/LICENSE", "Jivat/THIRD_PARTY_NOTICES.md",
+                   "converters/zengin/vendor/ZenKit/license.md",
+                   "converters/zengin/vendor/ZenKit/vendor/libsquish/LICENSE.txt")
 MIC_SCRIPT = Path(__file__).resolve().parents[1] / "linux" / "microphone_check.py"
 MIC_ENTRYPOINT = Path(__file__).resolve().parents[2] / "Check-Microphone.sh"
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("tar") is None,
@@ -69,10 +71,11 @@ def tree(tmp_path):
         (root / relative).chmod(0o755)
     for relative in ("START_HERE.linux.ru.md", "START_HERE.linux.en.md", "LICENSE", "scripts/linux/common.sh",
                      "scripts/linux/microphone_check.py",
-                     "Jivat/lib/VENDORED.md", "Jivat/lib/ZenKit/LICENSE", "assets/engine-core/fonts/OFL.txt",
+                     "Jivat/lib/VENDORED.md", "assets/engine-core/fonts/OFL.txt",
                      "Jivat/common/utils/Unicode-LICENSE.txt", "Jivat/build/_deps/ixwebsocket-src/LICENSE.txt"):
         write(root, relative)
     for relative in ENGINE_LICENSES:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SCRIPT.parents[2] / relative, root / relative)
     for project in ("launcher/core", "server", "asr-service", "tts-service", "libs/chatgpt-auth", "libs/gothic-common"):
         for relative in ("pyproject.toml", "uv.lock", ".python-version", "src/pkg/__init__.py"):

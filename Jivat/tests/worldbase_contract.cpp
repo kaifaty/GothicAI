@@ -455,7 +455,7 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   }
 
 void worldDataContract(const zenkit::World& world, const WorldChunkSource& source, const fs::path& dir) {
-  auto original=WorldData::fromWorld(world,source);
+  auto original=WorldData::fromWorld(world,source,zenkit::GameVersion::GOTHIC_2);
   entityImportContract(original,dir);
   WorldData::write(original,dir);
   const auto restored=WorldData::read(dir);

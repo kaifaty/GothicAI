@@ -61,16 +61,12 @@ ALLOWED = {
 # ("glob", "layer") tuple per line, globs of letters, digits, `_`, `-`, `.`, `/` and `*`.
 LAYER_RULES: list[tuple[str, str]] = [
     # Import of the original install into our formats (ZenKit, DirectMusic, Bink).
-    ("common/asset/*fromzenkit*", "import"),
     ("common/import/*", "import"),
-    ("common/zenkitlog", "import"),
     ("common/baseimport", "import"),
     ("common/basestoreimport", "import"),
-    ("common/basesources", "import"),
     ("common/basemusic", "import"),
     ("common/musicnative", "import"),
     ("common/musicnativeimport", "import"),
-    ("common/videoimport", "import"),
     ("common/dmusic/*", "import"),
     ("common/bink/*", "import"),
     ("ai_bridge/storygraph/main", "tools"),

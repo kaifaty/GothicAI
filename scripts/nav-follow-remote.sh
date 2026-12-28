@@ -69,14 +69,14 @@ for relative in sorted(files):
 print(digest.hexdigest()[:20])
 HASH
   }
-  engine="$(hash_tree Jivat)"
-  snapshot="$(hash_tree Jivat scripts)"
+  engine="$(hash_tree Jivat converters/zengin)"
+  snapshot="$(hash_tree Jivat converters/zengin scripts)"
   ssh "$queue_host" "mkdir -p '$task/source' '$archive/logs'"
   if ! ssh "$queue_host" "test -d '$task/source/$snapshot'"; then
     incoming="$task/source/$snapshot.incoming-$$"
     ssh "$queue_host" "mkdir -p '$incoming'"
     (cd "$ROOT" && rsync -aR --no-links --exclude=build --exclude='build-*' --exclude=__pycache__ \
-      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat scripts "$queue_host:$incoming/")
+      --exclude=.pytest_cache --exclude=.venv --exclude=.git Jivat converters/zengin scripts "$queue_host:$incoming/")
     ssh "$queue_host" "mv -T '$incoming' '$task/source/$snapshot' 2>/dev/null || rm -rf '$incoming'"
   fi
   case "$stage" in

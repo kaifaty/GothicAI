@@ -52,7 +52,7 @@ There are two stages: script `aiQueue` and internal combat `FightAlgo::tr`. Befo
 
 `continue` it means not "to assign a new primitive, to execute the current primitive.". This is a service version of policy, not a `MV_NULL`. MVP vocabulary: `continue`, `approach`, `turn_to_target`, `strafe_left`, `strafe_right`, `jump_back`, `attack_front`, `attack_left`, `attack_right`, `block`, `wait_200`, `wait_300`. Stage 4 publishes this dictionary as IDs 0–11 common resolver and body API.
 
-The native intent vocabulary is derived from [`zenkit::FightAiMove`](../Jivat/lib/ZenKit/include/zenkit/addon/daedalus.hh). Producer [`FightAlgo::nextFromQueue`](../Jivat/common/game/fightalgo.cpp) unfold it like this:
+The native intent vocabulary is derived from [`daedalus::FightAiMove`](../Jivat/common/daedalus/classes.h). Producer [`FightAlgo::nextFromQueue`](../Jivat/common/game/fightalgo.cpp) unfold it like this:
 
 | Script intent | Native queue |
 |---|---|
