@@ -633,12 +633,12 @@ void Resources::indexMaterialMaps() {
       if(ok && dp.enabled()) {
         const bool baseConflict = maps.hair || maps.strand || maps.eye || maps.skin ||
                                   maps.antitile!=Material::Antitile::Off ||
-                                  (maps.projectionTile>0.f && (maps.fringe.tile>0.f || maps.emissive>0.f)) ||
+                                  (maps.projectionTile>0.f && maps.emissive>0.f) ||
                                   maps.foliage.on || maps.grass.on || maps.verge.on || maps.track.on;
         if(baseConflict)
           ok = false;
         if(dp.source==Displacement::Source::HeightMap) {
-          if(maps.wrinkle.on || maps.detailNormalStrength>0.f)
+          if(maps.fringe.tile>0.f || maps.wrinkle.on || maps.detailNormalStrength>0.f)
             ok = false;
           } else {
           if(maps.orm.empty() || (dp.source==Displacement::Source::OrmAlpha && maps.emissive>0.f))
@@ -659,7 +659,7 @@ void Resources::indexMaterialMaps() {
     if(!valid) {
       if(entry.value.HasMember("projection") && entry.value.HasMember("displacement"))
         Log::e("materials: invalid projected displacement for ",entry.name.GetString(),
-               ". Check height source and tile_m. Omit emissive, fringe, wrinkle, detail_normal and antitile.");
+               ". Check height source and tile_m. Use ORM height with fringe. Omit emissive, wrinkle, detail_normal and antitile.");
       else
         Log::e("materials: invalid entry \"",entry.name.GetString(),"\"");
       continue;

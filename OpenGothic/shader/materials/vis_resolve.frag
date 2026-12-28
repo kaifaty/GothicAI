@@ -577,8 +577,7 @@ void main() {
 #if defined(MATERIAL_MAPS) && defined(VIS_HAS_DISP)
   // Keep the material coordinates on the original surface. Interpolation
   // below uses the displaced triangle's perspective weights and derivatives.
-  const bool projectedRelief = (bDispMeta.flags & BK_PROJECTION) != 0u &&
-                               (bDispMeta.extraFlags & BK2_DISPLACEMENT) != 0u;
+  const bool projectedRelief = (bDispMeta.extraFlags & BK2_PROJECTED_RELIEF) != 0u;
   mat3 basePositions = mat3(p0, p1, p2);
   mat3 smoothNormals = mat3(sn0Local, sn1Local, sn2Local);
   if(isDisplaced) {
@@ -634,6 +633,10 @@ void main() {
     p1 += sn1 * o1;
     p2 += sn2 * o2;
     dispClusterOffset = (o0 != 0.0 || o1 != 0.0 || o2 != 0.0);
+    } else if(projectedRelief && hasInst) {
+    // The shading-only fallback still needs world normals on rotated static meshes.
+    for(int c = 0; c < 3; ++c)
+      smoothNormals[c] = normalize(mat * vec4(smoothNormals[c], 0.0));
     }
 #endif
 
@@ -744,14 +747,21 @@ void main() {
 
   const bool isAntitile = (bFlags & (BK_MATERIAL_MAPS | BK_ANTITILE)) == (BK_MATERIAL_MAPS | BK_ANTITILE);
   Projection proj;
+  proj.on = false;
+  proj.fringe = false;
+  if(!skipPaint) {
 #if defined(VIS_HAS_DISP)
-  if(!skipPaint && !projectedRelief)
-#else
-  if(!skipPaint)
+    if(projectedRelief) {
+      // The strip follows the original V coordinate. Its noise and map derivatives
+      // must stay on the undisplaced surface throughout the distance fade.
+      if((bFlags & BK_FRINGE) != 0u) {
+        shInp.pos = basePositions * weights;
+        visProjectionPlanes(proj, shInp.pos, normal, basePositions * dx, basePositions * dy);
+        }
+      } else
 #endif
-    visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
-  else
-    proj.on = false;
+      visProjectionPlanes(proj, pos, normal, dpdx, dpdy);
+    }
   float pomHeight = 1.0;
   if(!skipPaint && (scene.viewFlags2 & VF2_PARALLAX) != 0u &&
      (bFlags & (BK_PARALLAX | BK_ORM)) == (BK_PARALLAX | BK_ORM) &&
@@ -792,7 +802,7 @@ void main() {
   if(skipPaint) {
     t = vec4(0.0, 0.0, 0.0, 1.0);
 #if defined(VIS_HAS_DISP)
-    } else if(projectedRelief) {
+    } else if(projectedRelief && !proj.fringe) {
     const float scale = bDispMeta.uvScale;
     const vec3 smoothN = smoothNormals * (flipNormal ? -weights : weights);
     const vec3 n = dot(smoothN, smoothN) > 1e-12 ? normalize(smoothN) : normalize(normal);
@@ -937,7 +947,7 @@ void main() {
 #else
   if(!skipPaint) {
 #if defined(VIS_HAS_DISP)
-    if(projectedRelief) {
+    if(projectedRelief && !proj.fringe) {
       if((bFlags & BK_ORM) != 0u)
         outOrm.rgb = reliefOrm;
       if(dot(reliefNormal, reliefNormal) > 1e-12)
@@ -984,7 +994,7 @@ void main() {
         }
       }
 #if defined(VIS_HAS_DISP)
-    if((bFlags & BK_NORMAL) == 0u && (isDisplaced || dispClusterOffset)) {
+    if(!proj.fringe && (bFlags & BK_NORMAL) == 0u && (isDisplaced || dispClusterOffset)) {
       vec3 gFace = cross(p1 - p0, p2 - p0);
       if(dot(gFace, gFace) > 1e-12) {
         gFace = normalize(gFace);

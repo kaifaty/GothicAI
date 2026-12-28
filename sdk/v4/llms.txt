@@ -346,7 +346,18 @@ reference and change the second panel's `displacement` object:
 - Separate height: `{"source":"height","height":"height.dds","scale_cm":8,"center":0.5}`.
 
 The shape should remain the same for each source at a given period. Supply
-the referenced DDS files with mipmaps. Omit `fringe`, `wrinkle`, `detail_normal`
+the referenced DDS files with mipmaps. With either ORM source, try this
+additional field on `FINE.PNG` to cover the low-V edge:
+
+```json
+"fringe": {"albedo":"grass.dds","normal":"grass_n.dds","orm":"grass_orm.dds","tile_m":4,"top":[0.2,0.4]}
+```
+
+Supply those three maps and move from 5 to 19 m and back across the default
+8–16 m fade. Check that the strip stays on the same edge. Compare with
+`OPENGOTHIC_DISPLACEMENT=0` in the visibility buffer. The underlying pattern
+should stay fixed as the silhouette flattens. A separate height map and
+fringe compete for one slot and cannot be combined. Omit `wrinkle`, `detail_normal`
 and `emissive`, and leave `antitile` off. Use solid static surfaces only.
 See [authoring limits and fallback behavior](../../docs/own-content-textures.md#projected-geometric-displacement).
 

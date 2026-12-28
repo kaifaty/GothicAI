@@ -152,6 +152,7 @@ class DrawBuckets {
       BK2_NO_SHADOW        = 0x800, // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
       BK2_BUSH_OPT         = 0x1000,// undergrowth opts packed in BucketGpu::dispFadePacked (graphics/foliagebush.h)
       BK2_CROWN_RAYS       = 0x2000,// rays meet this crown at the density of its needles (StaticMesh::crownRays)
+      BK2_PROJECTED_RELIEF = 0x4000, // keep three-plane shading when geometry is disabled
       };
 
     struct BucketGpu final {

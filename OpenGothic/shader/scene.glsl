@@ -278,6 +278,7 @@ const uint BK2_CARPET           = 0x400u; // near volumetric carpet slices under
 const uint BK2_NO_SHADOW        = 0x800u; // undergrowth material casts no shadow map geometry (graphics/foliagebush.h)
 const uint BK2_BUSH_OPT         = 0x1000u;// undergrowth opts packed in Bucket::dispFadePacked (graphics/foliagebush.h)
 const uint BK2_CROWN_RAYS       = 0x2000u;// rays meet this crown at the density of its needles: probe light takes no baked shade on top
+const uint BK2_PROJECTED_RELIEF = 0x4000u; // three-plane material, independent of geometry support
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
