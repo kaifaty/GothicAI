@@ -620,6 +620,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     const bool useSolver = benchWaterSolver<0 ? wview.simulatesWater() : benchWaterSolver!=0;
     solver.update(camera.listenerPosition().pos, tickCount,
                   useSolver && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr);
+    if(solver.active())
+      wet.activeThisFrame = true;
     // The developer views show the solver alone, the water sheets are hidden.
     if(solver.active() && benchWaterSolver<2)
       wview.sceneGlobals().setWaterSurface(Vec4(solver.shownX(), solver.shownZ(), WaterSolver::ShownCm, 1.f), &solver.surface(), &solver.flow());
@@ -863,6 +865,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     FrameProfile::Scope waterRecord(FrameProfile::Zone::WaterRecord);
     prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
     wview.waterSolver().record(cmd, shaders, fId, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
+    wview.sceneGlobals().waterFoamTex = &wview.waterSolver().foam();
     prepareRivers(cmd, wview, wview.sceneGlobals().tickCount);
     frameGraph.recordPass("SkyPrepare", ResNone, ResSky);
     }

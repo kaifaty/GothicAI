@@ -8,6 +8,7 @@
 // towards the sun through the depth buffer finds the blades in its way. Only a blade's pixel casts: the ground, a
 // stone, the hero are in the shadow map and would be counted twice. Near the camera only: further a blade is
 // thinner than a pixel, and the ground's shade under the grass (grass_ground.glsl) stands for the shadow.
+// The rays of a 2x2 pixel quad share their result (grassContactQuad): one ray's yes or no is a one-pixel checkerboard.
 // Needs scene.glsl and common.glsl. [INTERNAL] grassContact=0 or JIVAT_GRASS_CONTACT=0 turn it off
 // (graphics/grasscontact.h, VF_GRASS_CONTACT: set in a frame after one that drew blades).
 // An occupancy mask of the G-buffer rejects empty ray rectangles; JIVAT_GRASS_CONTACT_MASK=0 disables it.
@@ -159,6 +160,37 @@ float grassContact(in sampler2D depthTex, in sampler2D diffTex, in usampler2D ma
     return 1.0 - fade*GrassContactDark*(1.0 - smoothstep(0.75, 1.0, t));
     }
   return 1.0;
+  }
+
+// The other pixel of a 2x2 quad across x (even: this pixel's column or row is even). Only where the whole quad runs.
+// The derivative is taken ahead of the choice: `? :` becomes a branch, where it is undefined and came out as zero.
+float quadAcrossX(float v, bvec2 even) { const float d = dFdxFine(v); return v + (even.x ? d : -d); }
+float quadAcrossY(float v, bvec2 even) { const float d = dFdyFine(v); return v + (even.y ? d : -d); }
+
+// A blade is thinner than a ray's step, so one ray crosses it or steps over it by its noise, and the neighbours
+// disagree pixel by pixel. The noises of a quad lie about a quarter of a step apart: the mean of its rays is a ray of
+// four times the steps with the same expected shade. Only pixels of the same surface share.
+// traced: the pixel is sunlit and has its own ray; z: cm from the eye
+float grassContactQuad(const float contact, const bool traced, const bool blade, const float z, const vec2 frag) {
+  const bvec2 even   = equal(ivec2(frag) & 1, ivec2(0));
+  const float guide  = z + (blade ? 1e4 : 0.0);
+  const float reach  = GrassContactThick*0.5 + 0.01*z;
+  float       weight = traced ? 1.0 : 0.0;
+  float       sum    = traced ? contact : 0.0;
+
+  const float sumX    = quadAcrossX(sum,    even);
+  const float weightX = quadAcrossX(weight, even);
+  if(abs(quadAcrossX(guide, even) - guide) < reach) {
+    sum    += sumX;
+    weight += weightX;
+    }
+  const float sumY    = quadAcrossY(sum,    even);
+  const float weightY = quadAcrossY(weight, even);
+  if(abs(quadAcrossY(guide, even) - guide) < reach) {
+    sum    += sumY;
+    weight += weightY;
+    }
+  return traced ? clamp(sum/weight, 0.0, 1.0) : 1.0;
   }
 
 #endif

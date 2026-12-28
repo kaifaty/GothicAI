@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <compare>
+#include <map>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -206,6 +207,14 @@ class Catalogue final {
     static void write(const std::filesystem::path& destination, const WorldChunkManifest& world,
                       std::vector<Placement> placements);
     static Catalogue open(const std::filesystem::path& directory, const WorldChunkManifest& world);
+    // Derived archives retain the open generation while reads are in flight.
+    void pack(const std::filesystem::path& file,const WorldChunkManifest& world,std::string_view fingerprint) const;
+    static Catalogue openArchive(const std::filesystem::path& file,const WorldChunkManifest& world,std::string_view fingerprint);
+    void verify() const;
+    void writeLayer(const std::filesystem::path& file,const Catalogue& replacement) const;
+    void applyLayer(const std::filesystem::path& file);
+    bool overridden(Kind kind,uint32_t owner) const;
+    void applyTo(std::span<Placement> placements) const;
     std::span<const Entity> identities() const { return rows; }
     std::span<const Page> pages() const { return locations; }
     // The returned vector owns a snapshot. No pointers into a replaceable cache.
@@ -217,6 +226,22 @@ class Catalogue final {
     std::vector<Entry> read(Kind kind, ChunkId cell, const std::atomic_bool* cancelled=nullptr) const;
 
   private:
+    struct Archive;
+    static Catalogue decode(const std::filesystem::path& directory,const WorldChunkManifest& world,
+                            std::span<const uint8_t> bytes,bool archived);
+    std::vector<uint8_t> indexBytes() const;
+    static const char* blockFile(Kind kind);
+    std::vector<uint8_t> pageBytes(const Page& page) const;
+    std::vector<uint8_t> blockBytes(const Block& block,const std::atomic_bool* cancelled) const;
+    std::shared_ptr<Archive> archive;
+    struct Layer {
+      std::shared_ptr<Archive> file;
+      Block original;
+      std::vector<uint32_t> changed;
+      };
+    std::map<size_t,Layer> layers;
+    std::string layerBase;
+    WorldChunkSource source;
     std::filesystem::path root;
     std::vector<Entity> rows;
     std::vector<Page> locations;

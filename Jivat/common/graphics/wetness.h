@@ -15,6 +15,7 @@ namespace Wetness {
 constexpr uint32_t FlagHasOrm   = 1u << 0;
 constexpr uint32_t FlagHasRt    = 1u << 1;
 constexpr uint32_t FlagHasShore = 1u << 2;
+constexpr uint32_t FlagHasTrace = 1u << 3;
 
 // Physical time constants for rain soaking and post-rain drying (seconds).
 constexpr float AccumRatePerSec     = 1.f / 25.f; // 0 -> 1 in ~25 s of full rain
@@ -28,7 +29,7 @@ struct State {
   float rippleIntensity = 0.f; // 0..1 animated concentric ripple amplitude on puddles
   };
 
-// Push constant layout shared verbatim with shader/lighting/wet_surface.frag (64 bytes, std140/std430).
+// Push constant layout shared verbatim with shader/lighting/wet_surface.frag (80 bytes, std140/std430).
 struct Push {
   float    wetness         = 0.f;
   float    puddleLevel     = 0.f;
@@ -40,8 +41,9 @@ struct Push {
   float    shoreInvExtent  = 0.f;
   float    sprayBottom[4]  = {}; // xyz: nearest waterfall plunge base (cm), w: spray radius (cm; 0 = none)
   float    sprayTop[4]     = {}; // xyz: nearest waterfall crest top (cm), w: spray wetness strength [0..1]
+  float    trace[4]        = {}; // x: the water solver's time (s), with FlagHasTrace
   };
-static_assert(sizeof(Push)==64, "Wetness::Push must be 64 bytes to match GLSL push constant layout");
+static_assert(sizeof(Push)==80, "Wetness::Push must be 80 bytes to match GLSL push constant layout");
 
 inline float smoothstep(float edge0, float edge1, float x) {
   const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.f, 1.f);

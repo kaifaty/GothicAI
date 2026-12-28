@@ -228,6 +228,9 @@ static double priceMultiplier(const Sim& sim, uint32_t merchantNpc, bool goods) 
   auto it = sim.s.social.merchantFood.find(merchantNpc);
   const int32_t stock = it==sim.s.social.merchantFood.end() ? cfg.merchantTargetFood : it->second;
   const double ratio = cfg.merchantTargetFood>0 ? double(stock)/double(cfg.merchantTargetFood) : 1.0;
+  if(!goods && !sim.shelfPrices.empty() && it!=sim.s.social.merchantFood.end() &&
+     ratio>=0.5 && sim.shelfPrices.at(merchantNpc).surplus(sim.s.now))
+    return 0.8;
   if(cfg.strictEconomy)
     return 1.0+0.2*std::clamp(1.0-ratio,-1.0,1.0);
   if(goods)

@@ -121,7 +121,7 @@ list(APPEND JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/content/native/com
 foreach(source worldchunksruntime worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble
                worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild
                physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle
-               physics/worldcollisionbuild worldentitiesauthored dmusic/dxmusicsource)
+               physics/worldcollisionbuild worldentityarchive worldentitiesauthored dmusic/dxmusicsource)
   list(REMOVE_ITEM JIVAT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
 list(REMOVE_ITEM JIVAT_SOURCES

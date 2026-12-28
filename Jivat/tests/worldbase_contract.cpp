@@ -1,6 +1,7 @@
 #include "regionalnpcs.h"
 #include "asset/fromzenkit.h"
 #include "baseimport.h"
+#include "baseidentity.h"
 #include "import/worldentities.h"
 #include <zenkit/World.hh>
 #include "commandline.h"
@@ -315,6 +316,32 @@ void entityImportContract(WorldData::Source& original, const fs::path& root) {
   const auto world=Resources::worldBaseDir(original.source.world);
   const auto manifest=readWorldChunkManifest(world);
   const auto prepared=Catalogue::open(world/"entities",manifest);
+  const auto indexDigest=BaseImport::sha256File(world/"entities/index.bin");
+  const auto file=root/"roundtrip.wca";
+  prepared.pack(file,manifest,indexDigest);
+  const auto packed=Catalogue::openArchive(file,manifest,indexDigest);
+  require(prepared.identities().size()==packed.identities().size() && prepared.pages().size()==packed.pages().size() &&
+          prepared.blocks().size()==packed.blocks().size(),"archive membership differs");
+  for(size_t i=0;i<prepared.identities().size();++i)
+    require(prepared.identities()[i].key==packed.identities()[i].key,"archive identity differs");
+  for(const auto& block:prepared.blocks()) {
+    const auto a=prepared.read(block.kind,block.cell), b=packed.read(block.kind,block.cell);
+    require(a.size()==b.size(),"archive block length differs");
+    for(size_t i=0;i<a.size();++i)
+      require(a[i].entity==b[i].entity && a[i].value==b[i].value,"archive component differs");
+    }
+  for(const auto& page:prepared.pages()) {
+    const auto a=prepared.details(page.cell), b=packed.details(page.cell);
+    require(a.size()==b.size(),"archive page length differs");
+    for(size_t i=0;i<a.size();++i)
+      require(a[i].owner==b[i].owner && a[i].socket==b[i].socket && a[i].local==b[i].local &&
+              a[i].bounds.min==b[i].bounds.min && a[i].bounds.max==b[i].bounds.max,"archive placement differs");
+    }
+  uintmax_t loose=0;
+  for(const auto& entry:fs::directory_iterator(world/"entities"))
+    if(entry.path().extension()==".bin") loose+=entry.file_size();
+  std::printf("NEWWORLD entities loose=%ju archive=%ju blocks=%zu pages=%zu\n",
+              loose,fs::file_size(file),prepared.blocks().size(),prepared.pages().size());
   std::reverse(original.vobs.begin(),original.vobs.end());
   auto placements=BaseImport::importEntities(original,BaseImport::EntityScope::Supported);
   std::reverse(original.vobs.begin(),original.vobs.end());

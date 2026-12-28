@@ -44,6 +44,39 @@ Compare `OUTPUT/base` with the same edition's [combined baseline](../reports/eng
 
 The package keeps the original scene keys, imported program records and media. The game expects a native projection and Jivat owns derived caches. With the matching engine tools, run `content-convert native-base-v3 "$OUTPUT/base" "$NATIVE"` into a new directory. Select it with `JIVAT_BASE="$NATIVE"` for the mod and save replay. Server comparisons that require programs use `JIVAT_BASE="$OUTPUT/base"`. The [migration replay](../reports/engine/2026-12-28-import-baseline/README.md#migration-replay) describes both checks. Omit the package command to keep using the existing launcher workflow. The reader ID and published video format remain compatible. Changed implementation inputs can still invalidate automatic import reuse.
 
+## Component archives
+
+`content-convert prepare <base>` validates each world's catalogue and prepares
+`worlds/<fingerprint>/went-v1/<world directory>.wca` under the base cache.
+Automatic preparation uses the same path. A stale or damaged archive is rebuilt
+under the world cache lock and fully decoded before atomic replacement.
+If preparation fails, the previous file and the immutable base stay in place.
+Rerun preparation after repairing the source. An explicitly selected base without
+a cache can still read loose WENT files. A corrupt selected archive fails validation.
+
+For a standalone SDK world, run `content-convert world-entities <world> <provider> <new directory>`.
+Install the output as `entities/`, including `components.wca`. The placement input
+format is unchanged. For a sparse override, prepare a replacement catalogue and run
+`content-convert world-component-layer <base world> <replacement entities> <new components.wclayer>`.
+Install the file under `worlds/<name>/` in the content root. Apply local content first,
+then enabled packages in resolved order. The last layer addressing a block wins.
+Changes to placement or ownership, component membership or indexed defaults require
+a new catalogue. Layer hashes contribute to save requirements.
+
+[WCA1 and WCL1](../Jivat/common/worldentityarchive.cpp) are little-endian.
+Raw records precede a directory and a 12-byte footer (four magic bytes, directory
+length and directory CRC32 as u32). The directory starts with 0x01020304 and
+64 lowercase ASCII hex digits. WCA1 uses the base fingerprint or the SDK index
+SHA-256, then a u32 byte count and canonical WENT v9 index. This index supplies
+the ordered cell pages and (kind, cell) blocks, owners, stored lengths and CRC32.
+Each page then each block has a u64 absolute offset and u32 decoded length.
+WCL1 binds the SHA-256 of the canonical base index, then stores a u32 count
+and strictly increasing records (u32 slot, stored length, CRC32, u64 offset,
+u32 decoded length). Both formats require contiguous ranges with equal stored
+and decoded lengths, at most 256 MiB per record and 512 MiB per directory.
+Runtime reads only the requested ranges, checks each CRC and decodes before
+publication. An entire layer must validate before any replacement becomes visible.
+
 ## ZenGin import profiles
 
 [The ZenGin importer](../converters/zengin/Import.cmake) owns the source archives, models, animations, fonts, world and program adapters. [Profile detection](../converters/zengin/profile.cpp) checks regular files in the installation, ignoring ASCII case. `System/Gothic.exe` selects Gothic I and `System/Gothic2.exe` selects Gothic II. Both markers together are an error. For data-only installations the importer checks the directory of `Data/Worlds.vdf` for `WORLD.ZEN` (I) or `NEWWORLD.ZEN` (II). Both entries together are ambiguous. A partial export without any marker retains the Gothic II default.

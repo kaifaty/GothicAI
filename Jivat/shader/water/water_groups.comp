@@ -3,7 +3,7 @@
 #extension GL_GOOGLE_include_directive    : enable
 
 // The groups of 8x8 cells with water in them or in a neighbour. Only these take part in the solver's steps and in the
-// surface (graphics/watersolver.h). DRAWS starts the surface's draws, each frame.
+// surface (graphics/watersolver.h). DRAWS starts the surface's draws and the list of spray, each frame.
 
 #include "water_surface.glsl"
 
@@ -19,6 +19,7 @@ struct Draw {
   uint vertexCount, instanceCount, firstVertex, firstInstance;
   };
 layout(binding = 0, std430) writeonly buffer Draws  { Draw draws[Densities]; };
+layout(binding = 1, std430) writeonly buffer Sprays { uint sprayCount; };
 #else
 layout(binding = 0, std430) readonly  buffer Wet    { uint  wet[]; };
 layout(binding = 1, std430) readonly  buffer Bounds { ivec4 bounds[]; };
@@ -31,6 +32,8 @@ void main() {
     const int i = int(gl_LocalInvocationIndex);
     draws[i] = Draw(uint((TileCells>>i)*(TileCells>>i)*6), 0u, 0u, 0u);
     }
+  if(gl_LocalInvocationIndex==0u)
+    sprayCount = 0u;
   }
 #elif defined(CLEAR)
 void main() {

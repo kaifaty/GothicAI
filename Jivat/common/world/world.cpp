@@ -348,7 +348,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     std::shared_ptr<const WorldEntities::Catalogue> other;
     if(adjacent) {
       const auto dir=Resources::worldBaseDir(WorldRegions::neighbour(*active).world);
-      other=std::make_shared<WorldEntities::Catalogue>(WorldEntities::Catalogue::open(dir/"entities",readWorldChunkManifest(dir)));
+      other=WorldEntities::Simulation::loadCatalogue(dir,readWorldChunkManifest(dir));
       WorldData::Data rooms;
       neighbour=layout->neighbourObjects(*active,world,passages,*other,neighbourMechanisms,&rooms,prepared.get());
       neighbourBsp.init(rooms);
