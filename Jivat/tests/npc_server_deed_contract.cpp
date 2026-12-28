@@ -3,6 +3,7 @@
 // (zero Gothic II data files).
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
 #include "gothic.h"

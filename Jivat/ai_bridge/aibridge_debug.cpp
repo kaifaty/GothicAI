@@ -6,6 +6,7 @@
 
 #include "camera.h"
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/bodyobservations.h"
 #include "game/inventory.h"
 #include "jsonread.h"

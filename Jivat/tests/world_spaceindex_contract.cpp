@@ -5,6 +5,7 @@
 
 #include "commandline.h"
 #include "../ai_bridge/npcchests.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/savegameheader.h"
 #include "game/serialize.h"

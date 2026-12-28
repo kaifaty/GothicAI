@@ -14,7 +14,9 @@
 #include "game/inventory.h"
 #include "modkit/entityid.h"
 #include "game/fightalgo.h"
-#include "game/gamerules.h"
+#include "game/aistatetraits.h"
+#include "game/damagetypes.h"
+#include "game/scripttypes.h"
 #include "game/rpgvocabulary.h"
 #include "game/guildtraits.h"
 #include "game/ragdollsave.h"
@@ -52,6 +54,9 @@ struct PhysicsHandoffState;
 
 #include "world/records/npcrecord.h"
 
+class AiOuputPipe;
+struct AiState;
+class VisualFx;
 class Ragdoll;
 class Interactive;
 class ArcherAi;

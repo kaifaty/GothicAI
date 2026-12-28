@@ -4,6 +4,7 @@
 
 #include <Tempest/Log>
 
+#include "game/gamerules.h"
 #include "game/bodyobservations.h"
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"

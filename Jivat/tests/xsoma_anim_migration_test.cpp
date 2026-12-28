@@ -3,6 +3,7 @@
 // and standalone world fixtures are generated at runtime in temp_directory_path() and cleaned up.
 
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "gothic.h"
 #include "gothicglb.h"

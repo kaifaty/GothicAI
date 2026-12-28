@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "game/gamerules.h"
 #include "game/globaleffects.h"
 #include "game/playercontrol.h"
 #include "game/gamehost.h"

@@ -10,6 +10,7 @@
 #include "gamemusic.h"
 #include "resources.h"
 #include "basestore.h"
+#include "game/gamerules.h"
 #include "game/playercontrol.h"
 #include "game/serialize.h"
 #include "game/simulationstep.h"

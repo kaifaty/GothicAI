@@ -2,6 +2,7 @@
 #include "modkit/entityid.h"
 #include "modkit/itemprops.h"
 #include "commandline.h"
+#include "game/gamerules.h"
 #include "game/gamesession.h"
 #include "game/definitions/scriptvars.h"
 #include "game/inventory.h"

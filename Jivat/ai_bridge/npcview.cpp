@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/gamehost.h"
 #include "game/rpgvocabulary.h"

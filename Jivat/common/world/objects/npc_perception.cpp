@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "asset/activitydefinitions.h"
+#include "game/gamerules.h"
 #include "game/bodycontroller.h"
 #include "game/deedwitness.h"
 #include "game/herodeed.h"

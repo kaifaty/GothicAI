@@ -5,6 +5,7 @@
 #include "world/bullet.h"
 #include "camera.h"
 #include "gameservices.h"
+#include "game/gamerules.h"
 #include "game/gamehost.h"
 #include "game/serialize.h"
 #include "loadprobe.h"
