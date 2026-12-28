@@ -2,6 +2,8 @@
 
 Part of the engine map: platform, layers, AI bridge, native rules of "Crow’s Night", StoryGraph and Modkit. Other parts: [rendering, materials and light](engine-render.md), [base of assets, streaming and test benchs](engine-streaming.md), [physics, animation, combat and modules](engine-physics.md), [navigation: Research and Training](engine-navigation.md).
 
+[Private game sessions](../network-session.md) – `network/session.*` admits invited participants independently of game rules and AI Bridge. Check with `check-network`.
+
 Platform settings – `common/settings.*`: custom and system INI, omissions, `Options`, `PhysicsFlags` cache and change signal; owner and previous update points - `Gothic`, its `settings*` remain forwarding for the upper layers. Verification - `gothic-settings-test` and `gothic-body-watch-test`.
 
 Platform Game Services – `common/gameservices.*`: A narrow virtual interface for the world, frame, camera, effects and sound definitions; implementation — `Gothic`. Render gets time, tics and `DynamicWorld` without changing the name `World`. [Step 3 of Separating the Layers](../../reports/engine/2026-11-10-engine-layers/README.md#workflow).
