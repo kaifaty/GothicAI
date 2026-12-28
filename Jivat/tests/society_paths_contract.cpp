@@ -319,7 +319,7 @@ Society::World makeSimpleWorld(const std::vector<std::array<float, 3>>& position
   }
 
 Society::World makeSpatialGridWorld(uint32_t side, float stepCm, bool varyCosts, bool addFreepoints,
-                                    uint32_t seed = 2954u) {
+                                    uint32_t seed = 2954u, bool eightConnected = false) {
   const uint32_t gridN = side * side;
   const uint32_t fpN   = addFreepoints ? 8u : 0u;
   const uint32_t total = gridN + fpN;
@@ -345,23 +345,27 @@ Society::World makeSpatialGridWorld(uint32_t side, float stepCm, bool varyCosts,
     }
 
   std::vector<EdgeSpec> edges;
-  edges.reserve(size_t(gridN) * 4u);
+  edges.reserve(size_t(gridN) * (eightConnected ? 8u : 4u));
   for(uint32_t y = 0; y < side; ++y) {
     for(uint32_t x = 0; x < side; ++x) {
       const uint32_t u = y * side + x;
-      if(x + 1u < side) {
-        const uint32_t v = u + 1u;
+      const auto addGridEdge = [&](uint32_t v) {
         const double d   = euclidDist(pos[u], pos[v]);
         const double mul = varyCosts ? (1.0 + 0.35 * double(rng() % 100u) / 100.0) : 1.0;
         const int32_t c  = std::max(1, int32_t(std::ceil(d * mul)));
         addUndirectedEdge(edges, u, v, c);
-        }
-      if(y + 1u < side) {
-        const uint32_t v = u + side;
-        const double d   = euclidDist(pos[u], pos[v]);
+        };
+      if(x + 1u < side)
+        addGridEdge(u + 1u);
+      if(y + 1u < side)
+        addGridEdge(u + side);
+      if(eightConnected && x + 1u < side && y + 1u < side) {
+        addGridEdge(u + side + 1u);
+        const uint32_t a = u + 1u;
+        const uint32_t b = u + side;
+        const double d   = euclidDist(pos[a], pos[b]);
         const double mul = varyCosts ? (1.0 + 0.35 * double(rng() % 100u) / 100.0) : 1.0;
-        const int32_t c  = std::max(1, int32_t(std::ceil(d * mul)));
-        addUndirectedEdge(edges, u, v, c);
+        addUndirectedEdge(edges, a, b, std::max(1, int32_t(std::ceil(d * mul))));
         }
       }
     }
@@ -1032,9 +1036,9 @@ void testDistanceAndSamplingParity() {
 void testAStarPruningEfficiency() {
   using CA = Society::SocietyPathsContractAccess;
 
-  // 1. 32x32 (1024-node) spatial grid
+  // 1. 32x32 (1024-node) 8-connected spatial grid
   {
-    auto wAStar = makeSpatialGridWorld(32u, 1000.f, false, false, 3232u);
+    auto wAStar = makeSpatialGridWorld(32u, 1000.f, false, false, 3232u, true);
     wAStar.computeHeuristicScale();
     require(wAStar.heuristicScale > 0.99, "32x32 grid heuristicScale unexpectedly low");
 
@@ -1063,7 +1067,7 @@ void testAStarPruningEfficiency() {
       require(aPath == sPath, "Paths vs SharedCaches searchWithStats path mismatch");
       require(aPop == sPop && aRel == sRel, "Paths vs SharedCaches searchWithStats count mismatch");
       require(aPop * 2u < dPop, "A* must pop < 50% nodes vs uninformed Dijkstra on long 32x32 queries");
-      require(aRel < dRel, "A* must relax strictly fewer edges than Dijkstra on long 32x32 queries");
+      require(aRel * 2u < dRel, "A* must relax < 50% edges vs uninformed Dijkstra on long 32x32 queries");
       }
   }
 
@@ -1370,15 +1374,79 @@ void testSharedCachesConcurrencyAndSharding() {
 
 // --- Suite 6: Paired Release A/B/B/A Microbenchmarks ----------------------------------------------------------
 
-// Baseline pre-#2954 SharedCaches: single shared_mutex + std::unordered_map + naive binary-heap Dijkstra + stepCm.
+// Baseline pre-#2954 SharedCaches: exact mirror of HEAD's single shared_mutex + node-allocated std::unordered_map
+// + unique_ptr<CachedRoute> + thread_local L1 slots (LenSlot 8192 / RouteSlot 2048) + uninformed Dijkstra.
 class BaselineSharedCaches final {
   public:
-    explicit BaselineSharedCaches(const Society::World& w) : world(&w) {}
+    explicit BaselineSharedCaches(const Society::World& w) : world(&w) {
+      static std::atomic<uint64_t> nextCacheId{1};
+      cacheId = nextCacheId.fetch_add(1u, std::memory_order_relaxed);
+      }
 
     struct CachedRoute final {
       std::vector<uint32_t> points;
       std::vector<int32_t>  stepCm;
       };
+
+    int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const {
+      struct Scratch final {
+        std::vector<uint32_t>                   previous, stamp;
+        std::vector<int64_t>                    dist;
+        std::vector<std::pair<int64_t, uint32_t>> heap;
+        uint32_t                                round = 0;
+        };
+      thread_local Scratch sc;
+      const auto& w  = *world;
+      const size_t n = w.points.size();
+      if(from >= n || to >= n)
+        return -1;
+      if(sc.stamp.size() != n) {
+        sc.previous.assign(n, Society::NoPoint);
+        sc.dist.assign(n, 0);
+        sc.stamp.assign(n, 0u);
+        sc.round = 0;
+        }
+      if(++sc.round == 0u) {
+        std::fill(sc.stamp.begin(), sc.stamp.end(), 0u);
+        sc.round = 1u;
+        }
+      const auto later = [](const std::pair<int64_t, uint32_t>& x, const std::pair<int64_t, uint32_t>& y) {
+        return x > y;
+        };
+      sc.heap.clear();
+      sc.dist[from]     = 0;
+      sc.stamp[from]    = sc.round;
+      sc.previous[from] = Society::NoPoint;
+      sc.heap.emplace_back(0, from);
+      while(!sc.heap.empty()) {
+        std::pop_heap(sc.heap.begin(), sc.heap.end(), later);
+        const auto [d, u] = sc.heap.back();
+        sc.heap.pop_back();
+        if(d != sc.dist[u])
+          continue;
+        if(u == to) {
+          if(points != nullptr) {
+            points->clear();
+            for(uint32_t q = to; q != Society::NoPoint; q = sc.previous[q])
+              points->push_back(q);
+            std::reverse(points->begin(), points->end());
+            }
+          return d;
+          }
+        for(uint32_t k = w.edgeBegin[u]; k < w.edgeBegin[u + 1u]; ++k) {
+          const uint32_t v  = w.edgeTo[k];
+          const int64_t  nd = d + int64_t(w.edgeCm[k]);
+          if(sc.stamp[v] != sc.round || nd < sc.dist[v]) {
+            sc.stamp[v]    = sc.round;
+            sc.dist[v]     = nd;
+            sc.previous[v] = u;
+            sc.heap.emplace_back(nd, v);
+            std::push_heap(sc.heap.begin(), sc.heap.end(), later);
+            }
+          }
+        }
+      return -1;
+      }
 
     int64_t length(uint32_t from, uint32_t to) {
       const size_t n = world->points.size();
@@ -1386,7 +1454,7 @@ class BaselineSharedCaches final {
         return -1;
       if(from == to)
         return 0;
-      const auto& p = world->points;
+      const auto& p    = world->points;
       const uint32_t a = p.graph[from], b = p.graph[to];
       if(p.component[from] != p.component[to])
         return -1;
@@ -1394,70 +1462,98 @@ class BaselineSharedCaches final {
       if(a == b)
         return ends;
       const uint64_t key = a < b ? ((uint64_t(a) << 32) | b) : ((uint64_t(b) << 32) | a);
+      struct LenSlot final { uint64_t owner = 0, key = 0; int64_t dist = 0; };
+      constexpr size_t L1Size = 8192u;
+      thread_local std::vector<LenSlot> l1;
+      if(l1.empty())
+        l1.resize(L1Size);
+      const size_t slot = size_t((key * 0x9e3779b97f4a7c15ull) >> 51) & (L1Size - 1u);
+      if(l1[slot].owner == cacheId && l1[slot].key == key)
+        return l1[slot].dist < 0 ? -1 : ends + l1[slot].dist;
       {
         std::shared_lock lk(lengthMu);
-        if(auto it = lengthCache.find(key); it != lengthCache.end())
+        if(auto it = lengthCache.find(key); it != lengthCache.end()) {
+          l1[slot] = {cacheId, key, it->second};
           return it->second < 0 ? -1 : ends + it->second;
+          }
       }
-      const int64_t d = baselineDijkstraGraph(*world, a, b);
+      const int64_t d = search(a, b);
       {
         std::unique_lock lk(lengthMu);
-        lengthCache.try_emplace(key, d);
+        lengthCache.emplace(key, d);
       }
+      l1[slot] = {cacheId, key, d};
       return d < 0 ? -1 : ends + d;
       }
 
-    CachedRoute routeCopy(uint32_t from, uint32_t to) {
+    const CachedRoute& routeEntry(uint32_t from, uint32_t to) {
+      static const CachedRoute emptyRoute{};
       const size_t n = world->points.size();
       if(from >= n || to >= n)
-        return {};
+        return emptyRoute;
       const uint64_t key = (uint64_t(from) << 32) | to;
+      struct RouteSlot final { uint64_t owner = 0, key = 0; const CachedRoute* entry = nullptr; };
+      constexpr size_t L1Size = 2048u;
+      thread_local std::vector<RouteSlot> l1;
+      if(l1.empty())
+        l1.resize(L1Size);
+      const size_t slot = size_t((key * 0x9e3779b97f4a7c15ull) >> 53) & (L1Size - 1u);
+      if(l1[slot].owner == cacheId && l1[slot].key == key)
+        return *l1[slot].entry;
       {
         std::shared_lock lk(routeMu);
-        if(auto it = routeCache.find(key); it != routeCache.end())
-          return it->second;
+        if(auto it = routeCache.find(key); it != routeCache.end()) {
+          l1[slot] = {cacheId, key, it->second.get()};
+          return *it->second;
+          }
       }
-      CachedRoute built;
+      auto built = std::make_unique<CachedRoute>();
+      auto& vec  = built->points;
       const auto& p = world->points;
       if(from == to) {
-        built.points.push_back(from);
+        vec.push_back(from);
         } else if(p.component[from] == p.component[to]) {
-        built.points.push_back(from);
+        vec.push_back(from);
         const uint32_t a = p.graph[from], b = p.graph[to];
         if(a != b) {
-          std::vector<uint32_t> walk;
-          if(baselineDijkstraGraph(*world, a, b, &walk) >= 0) {
+          thread_local std::vector<uint32_t> walk;
+          walk.clear();
+          if(search(a, b, &walk) >= 0) {
             for(auto q : walk)
-              if(q != built.points.back())
-                built.points.push_back(q);
+              if(q != vec.back())
+                vec.push_back(q);
             } else {
-            built.points.clear();
+            vec.clear();
             }
           } else if(a != from) {
-          built.points.push_back(a);
+          vec.push_back(a);
           }
-        if(!built.points.empty() && built.points.back() != to)
-          built.points.push_back(to);
-        if(built.points.size() >= 2u) {
-          built.stepCm.reserve(built.points.size() - 1u);
-          for(size_t i = 1; i < built.points.size(); ++i)
-            built.stepCm.push_back(routeStepCm(*world, built.points[i - 1u], built.points[i]));
+        if(!vec.empty() && vec.back() != to)
+          vec.push_back(to);
+        if(vec.size() >= 2u) {
+          built->stepCm.reserve(vec.size() - 1u);
+          for(size_t i = 1; i < vec.size(); ++i)
+            built->stepCm.push_back(routeStepCm(*world, vec[i - 1u], vec[i]));
           }
         }
-      {
-        std::unique_lock lk(routeMu);
-        auto [it, ins] = routeCache.try_emplace(key, std::move(built));
-        (void)ins;
-        return it->second;
+      std::unique_lock lk(routeMu);
+      auto [it, ins] = routeCache.emplace(key, std::move(built));
+      (void)ins;
+      l1[slot] = {cacheId, key, it->second.get()};
+      return *it->second;
       }
+
+    const std::vector<uint32_t>& route(uint32_t from, uint32_t to) {
+      return routeEntry(from, to).points;
       }
 
   private:
-    const Society::World*                         world = nullptr;
-    std::shared_mutex                             lengthMu;
-    std::unordered_map<uint64_t, int64_t>         lengthCache;
-    std::shared_mutex                             routeMu;
-    std::unordered_map<uint64_t, CachedRoute>     routeCache;
+    const Society::World*                                        world = nullptr;
+    uint64_t                                                     cacheId = 0;
+    std::shared_mutex                                            lengthMu;
+    std::unordered_map<uint64_t, int64_t>                        lengthCache;
+    std::shared_mutex                                            routeMu;
+    std::unordered_map<uint64_t, std::unique_ptr<CachedRoute>>   routeCache;
   };
 
 void benchmarkSearchAStar4VsBaseline() {
@@ -1467,7 +1563,7 @@ void benchmarkSearchAStar4VsBaseline() {
     return std::chrono::duration<double, std::milli>(b - a).count();
     };
 
-  auto w = makeSpatialGridWorld(32u, 1000.f, false, false, 8801u);
+  auto w = makeSpatialGridWorld(32u, 1000.f, false, false, 8801u, true);
   w.computeHeuristicScale();
 
   std::vector<std::pair<uint32_t, uint32_t>> queries;
@@ -1547,13 +1643,12 @@ void benchmarkSharedCaches8Threads() {
   w.computeHeuristicScale();
   const uint32_t n = uint32_t(w.points.size());
 
-  // 1500 distinct pairs (cold misses + repeated hot shard reads across 8 threads)
+  // 2000 distinct pairs (cold misses + repeated hot shard/L1 reads across 8 threads)
   std::vector<std::pair<uint32_t, uint32_t>> pairs;
-  pairs.reserve(1500u);
-  std::mt19937 rng(7744u);
-  for(int i = 0; i < 1500; ++i) {
-    const uint32_t u = uint32_t(rng() % n);
-    const uint32_t v = uint32_t(rng() % n);
+  pairs.reserve(2000u);
+  for(uint32_t i = 0; i < 2000u; ++i) {
+    const uint32_t u = (i * 19u) % n;
+    const uint32_t v = (i * 101u + 17u + (i / n) * 37u) % n;
     pairs.emplace_back(u, v);
     }
 
@@ -1567,7 +1662,7 @@ void benchmarkSharedCaches8Threads() {
     for(uint32_t tid = 0; tid < Threads; ++tid) {
       workers.emplace_back([&, tid]() {
         int64_t local = 0;
-        for(int rep = 0; rep < 4; ++rep) {
+        for(int rep = 0; rep < 3; ++rep) {
           for(size_t i = 0; i < pairs.size(); ++i) {
             const size_t idx = (i + size_t(tid) * 193u) % pairs.size();
             const auto [u, v] = pairs[idx];
@@ -1594,12 +1689,12 @@ void benchmarkSharedCaches8Threads() {
     for(uint32_t tid = 0; tid < Threads; ++tid) {
       workers.emplace_back([&, tid]() {
         int64_t local = 0;
-        for(int rep = 0; rep < 4; ++rep) {
+        for(int rep = 0; rep < 3; ++rep) {
           for(size_t i = 0; i < pairs.size(); ++i) {
             const size_t idx = (i + size_t(tid) * 193u) % pairs.size();
             const auto [u, v] = pairs[idx];
             local += base.length(u, v);
-            local += int64_t(base.routeCopy(u, v).points.size());
+            local += int64_t(base.route(u, v).size());
             }
           }
         total.fetch_add(local, std::memory_order_relaxed);

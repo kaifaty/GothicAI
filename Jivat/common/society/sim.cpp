@@ -199,15 +199,19 @@ detail::SearchScratch& sharedSearchScratch() {
   return sc;
   }
 
+inline double resolveHeuristicScale(const World& w) noexcept {
+  if(!std::isfinite(w.heuristicScale))
+    return 0.0;
+  return w.heuristicScale>=0.0 ? w.heuristicScale : detail::computeWorldHeuristicScale(w);
+  }
+
 }
 
 // --- Paths -------------------------------------------------------------------------------------------------
 
 Paths::Paths(const World& w)
   : world(&w),
-    heuristicScale(w.heuristicScale>=0.0
-                     ? (std::isfinite(w.heuristicScale) ? w.heuristicScale : 0.0)
-                     : detail::computeWorldHeuristicScale(w)) {
+    heuristicScale(resolveHeuristicScale(w)) {
   const size_t n = w.points.size();
   scratch.previous.assign(n,NoPoint);
   scratch.dist.assign(n,0);
@@ -299,9 +303,7 @@ int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points)
 
 SharedCaches::SharedCaches(const World& w)
   : world(&w),
-    heuristicScale(w.heuristicScale>=0.0
-                     ? (std::isfinite(w.heuristicScale) ? w.heuristicScale : 0.0)
-                     : detail::computeWorldHeuristicScale(w)) {
+    heuristicScale(resolveHeuristicScale(w)) {
   static std::atomic<uint64_t> nextCacheId{1};
   cacheId = nextCacheId.fetch_add(1,std::memory_order_relaxed);
   if(w.config.decisions.loaded && w.clockRate>0) {
