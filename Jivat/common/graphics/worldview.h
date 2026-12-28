@@ -232,7 +232,7 @@ class WorldView {
       riverSys.setMap(map);
       solver.setMap(map, looks);
       solver.setLive(std::move(live));
-      far.setWater(map, looks, rivers);
+      farRivers.setWater(map, looks, rivers);
       solver.setRivers(std::move(rivers));
       water=std::move(map);
       }
@@ -259,8 +259,8 @@ class WorldView {
     WaterSolver&           waterSolver()       { return solver; }
     const WaterSolver&     waterSolver() const { return solver; }
     // The rivers beyond the solver's window.
-    FarRiver&              farRiver()          { return far; }
-    const FarRiver&        farRiver() const    { return far; }
+    FarRiver&              farRiver()          { return farRivers; }
+    const FarRiver&        farRiver() const    { return farRivers; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
       riverSys.setActors(actors, count);
       std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
@@ -301,7 +301,7 @@ class WorldView {
     RiverSystem        riverSys;
     bool                                flowing = false;
     WaterSolver        solver;
-    FarRiver           far;
+    FarRiver           farRivers;
     GrassBendField     grassBend;
     VisualObjects      visuals;
 

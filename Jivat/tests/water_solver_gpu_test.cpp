@@ -563,10 +563,10 @@ void testRivers(Tempest::Device& device, const Shaders& shaders) {
     return exponent == 0 ? 0.f : std::ldexp((v & 0x8000u) != 0 ? -1.f - float(v & 0x3ffu) / 1024.f : 1.f + float(v & 0x3ffu) / 1024.f, exponent - 15);
     };
   constexpr int32_t n = WaterSolver::GridSize;
-  std::vector<std::array<float,4>>    near(size_t(n) * size_t(n));
-  std::vector<std::array<uint16_t,4>> flow(near.size());
+  std::vector<std::array<float,4>>    own(size_t(n) * size_t(n));
+  std::vector<std::array<uint16_t,4>> flow(own.size());
   const auto nearPm = device.readPixels(solver.surface()), flowPm = device.readPixels(solver.flow());
-  std::memcpy(near.data(), nearPm.data(), near.size() * sizeof(near[0]));
+  std::memcpy(own.data(), nearPm.data(), own.size() * sizeof(own[0]));
   std::memcpy(flow.data(), flowPm.data(), flow.size() * sizeof(flow[0]));
   const auto foams = bench.foam();
   float  offLevel = 0.f, offMap = 0.f, offSpeed = 0.f, offFoam = 0.f;
@@ -576,13 +576,13 @@ void testRivers(Tempest::Device& device, const Shaders& shaders) {
     float        base = 0.f;
     const auto   c = cellOf(x, z, base);
     const size_t i = size_t(z & (n - 1)) * size_t(n) + size_t(x & (n - 1));
-    if((c.height == FarRiver::NoLevel) != (near[i][0] < -1e5f))
+    if((c.height == FarRiver::NoLevel) != (own[i][0] < -1e5f))
       ++bare;
-    if(c.height == FarRiver::NoLevel || c.depth < 50 || near[i][0] < -1e5f)
+    if(c.height == FarRiver::NoLevel || c.depth < 50 || own[i][0] < -1e5f)
       continue;
     ++seam;
-    offLevel = std::max(offLevel, std::abs(base + float(c.height) * FarRiver::LevelCm - near[i][0]));
-    offMap   = std::max(offMap,   std::abs(base + float(c.map) * FarRiver::LevelCm - near[i][1]));
+    offLevel = std::max(offLevel, std::abs(base + float(c.height) * FarRiver::LevelCm - own[i][0]));
+    offMap   = std::max(offMap,   std::abs(base + float(c.map) * FarRiver::LevelCm - own[i][1]));
     offSpeed = std::max(offSpeed, std::abs(float(c.speedX) / 32767.f * FarRiver::Range - half(flow[i][2])));
     offFoam  = std::max(offFoam,  std::abs(float(c.foam) / 255.f - foams[i]));
     }
